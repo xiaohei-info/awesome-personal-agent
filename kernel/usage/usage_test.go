@@ -18,7 +18,7 @@ import (
 // 运行记账与汇总：用量取声明的运行目录文件；没回报的只计次数；唤醒运行与非 Agent 运行不记；同一运行只记一次。
 func TestRunsAndSummary(t *testing.T) {
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{executors.Module, Module} {
+	for _, m := range []store.Module{executors.Module, proc.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func TestRunsAndSummary(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := Row{Key{Part: PartAgent, Purpose: "task", Agent: "甲"}, Counts{Requests: 3, Reported: 1, InputTokens: 100, OutputTokens: 7, CacheReadTokens: 60}}
+	want := Row{Key{Part: PartAgent, Purpose: "task", Agent: "甲"}, ClassDaily, Counts{Requests: 3, Reported: 1, InputTokens: 100, OutputTokens: 7, CacheReadTokens: 60}}
 	if len(got.Rows) != 2 || got.Rows[0] != want {
 		t.Fatalf("rows = %+v", got.Rows)
 	}
@@ -101,7 +101,7 @@ func TestRunsAndSummary(t *testing.T) {
 // 声明经内核的解析器；没声明用量的另一个 harness 记为未提供（不是未回报、不计 0），即使它写了同样的输出。
 func TestDeclaredUsageContractAnyHarness(t *testing.T) {
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{executors.Module, Module} {
+	for _, m := range []store.Module{executors.Module, proc.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -147,8 +147,8 @@ func TestDeclaredUsageContractAnyHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Row{
-		{Key{PartAgent, "task", "fake-stream", "m-x"}, Counts{Requests: 1, Reported: 1, InputTokens: 45, OutputTokens: 4, CacheReadTokens: 30, CacheWriteTokens: 5}},
-		{Key{PartAgent, "task", "fake-silent", "configured"}, Counts{Requests: 1, Undeclared: 1}},
+		{Key{PartAgent, "task", "fake-stream", "m-x"}, ClassDaily, Counts{Requests: 1, Reported: 1, InputTokens: 45, OutputTokens: 4, CacheReadTokens: 30, CacheWriteTokens: 5}},
+		{Key{PartAgent, "task", "fake-silent", "configured"}, ClassDaily, Counts{Requests: 1, Undeclared: 1}},
 	}
 	if !slices.Equal(got.Rows, want) {
 		t.Fatalf("rows = %+v", got.Rows)
@@ -158,8 +158,10 @@ func TestDeclaredUsageContractAnyHarness(t *testing.T) {
 // 日界与钟点按调用方时区，不按 UTC：东八区的 00:30 算今天 00 时，前一分钟算昨天。空账本也给出完整时间槽。
 func TestSummaryLocalDayBoundary(t *testing.T) {
 	reg := store.NewRegistry()
-	if err := reg.Register(Module); err != nil {
-		t.Fatal(err)
+	for _, m := range []store.Module{proc.Module, Module} {
+		if err := reg.Register(m); err != nil {
+			t.Fatal(err)
+		}
 	}
 	st, err := store.Open(t.TempDir(), reg)
 	if err != nil {
@@ -194,5 +196,75 @@ func TestSummaryLocalDayBoundary(t *testing.T) {
 	}
 	if s := read(7); len(s.Series) != 2 || s.Series[0].Slot != "2026-03-01" {
 		t.Fatalf("week = %+v", s.Series)
+	}
+}
+
+// 三类归类（§8.6）：一处判定，每类至少一例，查不到运行记录的后台运行归"未归类"；三类加未归类的合计等于总览，按时间的合计也一样。
+func TestClassesAddUp(t *testing.T) {
+	reg := store.NewRegistry()
+	for _, m := range []store.Module{executors.Module, proc.Module, Module} {
+		if err := reg.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := store.Open(t.TempDir(), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	now := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	runs := map[string]string{"bg-task": executors.RunnerTask, "bg-main": executors.RunnerMainSession, "bg-odd": "other"}
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		for id, runner := range runs {
+			r := domain.Run{ID: id, Category: domain.RunBackground, Runner: runner, Launch: "headless", Target: "itm-" + id, Harness: "h", TimeoutSec: 60}
+			if _, err := proc.Enqueue(tx, proc.Request{Run: r, Spec: proc.Spec{Command: []string{"x"}}}, now); err != nil {
+				return err
+			}
+		}
+		recs := []Record{
+			{Key: Key{Part: PartJudge, Purpose: "inbound_urgent"}, Counts: Counts{Requests: 2, Reported: 2, InputTokens: 10, OutputTokens: 1}},
+			{Key: Key{Part: PartModel, Purpose: "one-line-summary"}, Counts: Counts{Requests: 1, Reported: 1, InputTokens: 20, OutputTokens: 2}},
+			{Key: Key{Part: PartAgent, Purpose: "source_batch"}, Counts: Counts{Requests: 1, Reported: 1, InputTokens: 30, OutputTokens: 3}, Run: "sb"},
+			{Key: Key{Part: PartAgent, Purpose: "task"}, Counts: Counts{Requests: 1, Reported: 1, InputTokens: 40, OutputTokens: 4}, Run: "tk"},
+			{Key: Key{Part: PartAgent, Purpose: "background"}, Counts: Counts{Requests: 1, Reported: 1, InputTokens: 50, OutputTokens: 5}, Run: "bg-main"},
+			{Key: Key{Part: PartAgent, Purpose: "background", Agent: "乙"}, Counts: Counts{Requests: 1, Reported: 1, InputTokens: 600, OutputTokens: 6}, Run: "bg-task"},
+			{Key: Key{Part: PartAgent, Purpose: "background"}, Counts: Counts{Requests: 1, Reported: 1, InputTokens: 70, OutputTokens: 7}, Run: "bg-gone"},
+			{Key: Key{Part: PartAgent, Purpose: "background"}, Counts: Counts{Requests: 1, Undeclared: 1}, Run: "bg-odd"},
+		}
+		for _, r := range recs {
+			if err := Add(tx, now, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var s Summary
+	if err := st.View(ctx, func(tx *store.Tx) (err error) { s, err = Summarize(tx, now, 7); return }); err != nil {
+		t.Fatal(err)
+	}
+	byClass, all, series := map[string]Counts{}, Counts{}, Counts{}
+	for _, r := range s.Rows {
+		c := byClass[r.Class]
+		c.add(r.Counts)
+		byClass[r.Class] = c
+		all.add(r.Counts)
+	}
+	for _, p := range s.Series {
+		series.add(p.Counts)
+	}
+	want := map[string]int64{ClassInternal: 33, ClassDaily: 132, ClassDelegated: 606, ClassUnclassified: 77}
+	var sum Counts
+	for class, tokens := range want {
+		c := byClass[class]
+		if c.InputTokens+c.OutputTokens != tokens {
+			t.Errorf("%s = %+v, want %d tokens", class, c, tokens)
+		}
+		sum.add(c)
+	}
+	if len(byClass) != len(want) || sum != all || series != all || byClass[ClassUnclassified].Requests != 2 {
+		t.Fatalf("classes = %+v, all = %+v, series = %+v", byClass, all, series)
 	}
 }

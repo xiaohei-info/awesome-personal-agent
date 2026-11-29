@@ -1,6 +1,6 @@
 // Package usage 记录并汇总 token 用量：内核直接发出的模型请求，与 APA 拉起的 Agent 运行。
 // 数字只取端点或运行自己回报的值，没回报的只计次数、不估算；记录不含内容与事项 id。
-// 本包是 usage_record 的唯一写入方；不判断、不限额、不计费。
+// 本包是 usage_record 的唯一写入方；不判断、不限额、不计费。汇总时按 Classify 把每条记录归到三类之一（§8.6）。
 package usage
 
 import (
@@ -53,6 +53,32 @@ const (
 	PartModel = "model" // 其余直接发出的模型请求
 	PartAgent = "agent" // Agent 后台运行
 )
+
+// 三类（§8.6）：用量页按它分页签。归类只在 Classify 一处判定，不看执行者名字或厂商。
+const (
+	ClassInternal     = "internal"     // APA 内部请求：判断端点与生成端点
+	ClassDaily        = "daily"        // 日常 Agent 处理：来源批处理、任务型运行（简报、定时任务等模板）、主会话角色运行及其续接
+	ClassDelegated    = "delegated"    // 任务型 Agent：委派给执行者的运行（委派即开工、讨论里 @、规则委派）及其续接
+	ClassUnclassified = "unclassified" // 归不进三类：Agent 后台运行查不到运行记录或运行者不认识
+)
+
+// Classify 按部分、用途与运行者判定类别。Agent 部分的用途就是运行类别；后台运行（含续接，续接沿用原运行的运行者）
+// 按运行者分：main_session 是日常，task 是委派给执行者。runner 为空表示查不到运行记录。
+func Classify(part, purpose, runner string) string {
+	switch {
+	case part == PartJudge || part == PartModel:
+		return ClassInternal
+	case part != PartAgent:
+		return ClassUnclassified
+	case purpose == string(domain.RunSourceBatch) || purpose == string(domain.RunTask):
+		return ClassDaily
+	case purpose == string(domain.RunBackground) && runner == executors.RunnerMainSession:
+		return ClassDaily
+	case purpose == string(domain.RunBackground) && runner == executors.RunnerTask:
+		return ClassDelegated
+	}
+	return ClassUnclassified
+}
 
 // Counts 是一组计数。Requests 是请求数（Agent 部分是运行次数），Reported 是其中回报了用量的次数，
 // Undeclared 是执行者声明里没有 headless.usage、所以不会有用量的运行次数（"未提供"；其余没回报的是"未回报"）；
@@ -174,17 +200,24 @@ func AddRun(ctx context.Context, st *store.Store, runsDir string, res proc.Resul
 	})
 }
 
-// Row 是一个分组在整个时间段里的合计。
+// Row 是一个分组在整个时间段里的合计。Class 是 Classify 的结果。
 type Row struct {
 	Key
+	Class string `json:"class"`
 	Counts
 }
 
-// Point 是一个时间槽里一个部分的合计。
+// Point 是一个时间槽里一个部分、一个类别的合计。
 type Point struct {
-	Slot string `json:"slot"`
-	Part string `json:"part"`
+	Slot  string `json:"slot"`
+	Part  string `json:"part"`
+	Class string `json:"class"`
 	Counts
+}
+
+type group struct {
+	Key
+	class string
 }
 
 // Summary 是时间段内的汇总。Since 是最早一条记录的时刻（还没有记录时为空），早于它的时间没有统计。
@@ -231,25 +264,29 @@ func Summarize(tx *store.Tx, now time.Time, days int) (Summary, error) {
 		t := time.Unix(0, at).UTC()
 		s.Since = &t
 	}
-	rows, err := tx.Query(`SELECT at, part, purpose, agent, model, requests, reported, undeclared, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-		FROM usage_record WHERE at >= ?`, from.UnixNano())
+	// 运行者取运行记录（outcall_run 只增不删，运行目录过保留期也还在）。
+	rows, err := tx.Query(`SELECT u.at, u.part, u.purpose, u.agent, u.model, COALESCE(o.runner, ''), u.requests, u.reported, u.undeclared,
+		u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens
+		FROM usage_record u LEFT JOIN outcall_run o ON u.run_id <> '' AND o.id = u.run_id WHERE u.at >= ?`, from.UnixNano())
 	if err != nil {
 		return s, err
 	}
 	defer rows.Close()
 	// shortcut: 逐条读进内存分组；30 天的记录到几十万条、页面变慢时改为按天预聚合。
-	groups, series := map[Key]Counts{}, map[[2]string]Counts{}
+	groups, series := map[group]Counts{}, map[[3]string]Counts{}
 	for rows.Next() {
 		var k Key
+		var runner string
 		var c Counts
-		if err := rows.Scan(&at, &k.Part, &k.Purpose, &k.Agent, &k.Model,
+		if err := rows.Scan(&at, &k.Part, &k.Purpose, &k.Agent, &k.Model, &runner,
 			&c.Requests, &c.Reported, &c.Undeclared, &c.InputTokens, &c.OutputTokens, &c.CacheReadTokens, &c.CacheWriteTokens); err != nil {
 			return s, err
 		}
-		g := groups[k]
+		gk := group{k, Classify(k.Part, k.Purpose, runner)}
+		g := groups[gk]
 		g.add(c)
-		groups[k] = g
-		sk := [2]string{time.Unix(0, at).In(now.Location()).Format(layout), k.Part}
+		groups[gk] = g
+		sk := [3]string{time.Unix(0, at).In(now.Location()).Format(layout), k.Part, gk.class}
 		p := series[sk]
 		p.add(c)
 		series[sk] = p
@@ -258,15 +295,17 @@ func Summarize(tx *store.Tx, now time.Time, days int) (Summary, error) {
 		return s, err
 	}
 	for k, c := range groups {
-		s.Rows = append(s.Rows, Row{k, c})
+		s.Rows = append(s.Rows, Row{k.Key, k.class, c})
 	}
 	slices.SortFunc(s.Rows, func(a, b Row) int {
-		return cmp.Or(cmp.Compare(a.Part, b.Part), cmp.Compare(b.InputTokens+b.OutputTokens, a.InputTokens+a.OutputTokens),
+		return cmp.Or(cmp.Compare(a.Part, b.Part), cmp.Compare(a.Class, b.Class), cmp.Compare(b.InputTokens+b.OutputTokens, a.InputTokens+a.OutputTokens),
 			cmp.Compare(a.Purpose, b.Purpose), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Model, b.Model))
 	})
 	for k, c := range series {
-		s.Series = append(s.Series, Point{k[0], k[1], c})
+		s.Series = append(s.Series, Point{k[0], k[1], k[2], c})
 	}
-	slices.SortFunc(s.Series, func(a, b Point) int { return cmp.Or(cmp.Compare(a.Slot, b.Slot), cmp.Compare(a.Part, b.Part)) })
+	slices.SortFunc(s.Series, func(a, b Point) int {
+		return cmp.Or(cmp.Compare(a.Slot, b.Slot), cmp.Compare(a.Part, b.Part), cmp.Compare(a.Class, b.Class))
+	})
 	return s, nil
 }

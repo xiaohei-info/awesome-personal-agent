@@ -706,6 +706,8 @@ main .usage-card h2 { margin: 0; padding: 0; font: 500 12px/1.5 var(--sans); col
 .usage-card p { margin: 0; font-size: 12px; color: var(--ink-2); }
 .usage-card p > .usage-warn { display: block; }
 .usage-warn { color: var(--warn); }
+.usage-shares.panel { margin: 0 0 14px; padding: 10px 14px; }
+.usage-shares .usage-legend { margin-bottom: 0; }
 main .usage-trend h2, main .usage-split h2 { margin: 0 0 10px; }
 .usage-trend > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 main .usage-trend > header h2 { margin: 0; }
@@ -719,8 +721,6 @@ main .usage-trend > header h2 { margin: 0; }
 .usage-list > li > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; overflow-wrap: anywhere; }
 .usage-bar { display: flex; height: 7px; margin-top: 3px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
 .usage-bar.silent { background: none; border: 1px dashed var(--line-2); }
-.usage-list + details { margin-top: 10px; }
-.usage-list + details .usage-list { margin-top: 10px; }
 .usage-donut { position: relative; width: 160px; margin: 0 auto 10px; }
 .usage-donut > b { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font: 600 15px/1 var(--serif); }
 .usage-models > li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; overflow-wrap: anywhere; }
@@ -732,6 +732,6 @@ main .usage-trend > header h2 { margin: 0; }
 .usage-details th, .usage-details td { padding: 7px 10px; white-space: nowrap; }
 @media (max-width: 820px) {
   .usage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .usage-controls fieldset.seg-radio label, .usage-details > summary, .usage-split summary { min-height: 44px; }
-  .usage-split summary, .usage-details > summary { align-content: center; }
+  .usage-controls fieldset.seg-radio label, .usage-details > summary, .usage-split .more-link { min-height: 44px; }
+  .usage-details > summary { align-content: center; }
 }

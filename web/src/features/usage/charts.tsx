@@ -7,7 +7,7 @@ export type Bucket = { slot: string; unreported: number } & Record<string, numbe
 
 const mix = (v: string, n: number) => `color-mix(in oklch, var(${v}) ${n}%, var(--paper))`;
 export const SEGMENT_COLORS = { read: "var(--ok)", fresh: mix("--ink", 32), write: "var(--warn)", output: "var(--ink)" };
-export const PART_COLORS = { judge: "var(--ink)", model: "var(--ok)", agent: mix("--ink", 40) };
+export const CLASS_COLORS = { internal: "var(--ok)", daily: mix("--ink", 40), delegated: "var(--ink)", unclassified: "var(--line-2)" };
 export const MODEL_COLORS = ["var(--ink)", "var(--ok)", mix("--ink", 55), mix("--ok", 50), mix("--ink", 30), "var(--line-2)"];
 
 /** Recharts 的浮层只用来取当前槽（悬停、点按、键盘都经它）；数值固定显示在图下方，不被手指挡住。 */
