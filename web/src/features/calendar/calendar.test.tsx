@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import type { Item } from "../items/ItemsPage";
 import { entries, lanes, ordered, range, type Entry } from "./layout";
-import { feature } from "./index";
+import { feature, features } from "./index";
 
 const OFF = "+08:00";
 const TODAY = "2030-01-09"; // 周三
@@ -91,11 +91,13 @@ describe("日历的取材（layout）", () => {
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 
-function server(items: Item[]) {
+// done：GET /items?phase=done 的已完成与 done_at（附录 B.2），unknown 是完成日期不详的。
+function server(items: Item[], done: { items: Item[]; at: Record<string, string>; unknown?: string[] } = { items: [], at: {} }) {
   const calls: string[] = [];
   const impl = (async (url: string) => {
     calls.push(url);
-    if (url === "/v1/projects") return json({ projects: [{ id: "p1", name: "家务" }] });
+    if (url === "/v1/projects") return json({ projects: [{ id: "p1", name: "家务" }, { id: "p2", name: "工作" }] });
+    if (url === "/v1/items?phase=done") return json({ items: done.items, last_rejections: {}, done_at: done.at, done_unknown: done.unknown ?? [] });
     if (url === "/v1/today") return json({ planned: [mk("old", { planned_for: "2030-01-02" })], due: [], pending: [], stale: [] });
     if (url.startsWith("/v1/items?")) {
       const q = new URL(url, "http://x").searchParams;
@@ -110,9 +112,9 @@ function server(items: Item[]) {
 
 function mount(f: typeof fetch, path: string) {
   sessionStorage.setItem("apa.csrf", "tok-1");
-  return render(<MemoryRouter initialEntries={[path]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]}><App features={features} fetchImpl={withSession(f)} /></MemoryRouter>);
 }
-const ranges = (calls: string[]) => calls.filter((c) => c.startsWith("/v1/items?") && !c.includes("kind=")).map((c) => {
+const ranges = (calls: string[]) => calls.filter((c) => c.startsWith("/v1/items?from=")).map((c) => {
   const q = new URL(c, "http://x").searchParams;
   return `${q.get("from")}..${q.get("to")}`;
 });
@@ -176,5 +178,74 @@ describe("日历页", () => {
     } finally {
       window.matchMedia = mm;
     }
+  });
+});
+
+describe("日历下方的已完成", () => {
+  const D = (id: string, over: Partial<Item> = {}) => mk(id, { phase: "done", ...over });
+  const done = {
+    items: [
+      D("a", { project: "p1", title: "交电费" }),
+      D("b", { project: "p2", title: "发周报", kind: "delegation" }),
+      D("c", { project: "p2", title: "评审方案" }),
+      D("d", { title: "看牙" }),
+      D("e", { kind: "brief", title: "早间简报" }),
+      D("old", { project: "p1", title: "上周的事" }),
+      D("dec", { project: "p1", title: "去年的事" }),
+      D("u", { title: "迁移来的" }),
+    ],
+    at: {
+      a: "2030-01-07T02:00:00Z",
+      b: "2030-01-09T06:30:00Z", // 主机 14:30
+      c: "2030-01-08T03:00:00Z",
+      d: "2030-01-08T16:00:00Z", // 主机 01-09 00:00：迁移来的只有那天，不写时刻
+      e: "2030-01-09T00:00:00Z",
+      old: "2030-01-06T15:59:00Z", // 主机 01-06 23:59，算上一周
+      dec: "2029-12-31T04:00:00Z", // 在一月的月格里，但不属于一月
+    },
+    unknown: ["u"],
+  };
+
+  it("周视图：按完成那天（主机时区）收本周的、按项目分组、最近完成的在前；简报不算，委派标出；日期旁标完成件数", async () => {
+    mount(server([], done).impl, "/calendar?view=week&date=" + TODAY);
+    const sec = await screen.findByRole("region", { name: "已完成" });
+    expect(within(sec).getByText("01-07 – 01-13 · 4 件")).toBeInTheDocument();
+    expect(within(sec).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["工作 2", "家务 1", "没归项目的 1", "完成日期不详 1"]);
+    const work = within(sec).getByRole("region", { name: "工作" });
+    expect(within(work).getAllByRole("link").map((l) => l.textContent)).toEqual(["工作", "发周报", "评审方案"]);
+    expect(within(work).getByText(/01-09 周三 14:30 完成 · 委派/)).toBeInTheDocument();
+    expect(within(sec).getByText("01-09 周三 完成")).toBeInTheDocument(); // 没有时刻的不写 00:00
+    expect(within(sec).getByRole("link", { name: "交电费" })).toHaveAttribute("href", "/items/a");
+    expect(within(sec).queryByText("早间简报")).toBeNull();
+    expect(within(sec).queryByText("上周的事")).toBeNull();
+    expect(screen.getByRole("button", { name: /三 9.*完成 2 件/ })).toBeInTheDocument(); // 周三：发周报、看牙
+  });
+
+  it("项目组可折叠，开合记在本标签页；换到日、月按各自范围收录（月是自然月）；项目筛选同样生效", async () => {
+    mount(server([], done).impl, "/calendar?view=week&date=" + TODAY);
+    const sec = await screen.findByRole("region", { name: "已完成" });
+    const group = within(sec).getByRole("region", { name: "工作" }).querySelector("details")!;
+    expect(group.open).toBe(true);
+    await userEvent.click(within(group).getAllByRole("heading")[0].closest("summary")!);
+    expect(group.open).toBe(false);
+    expect(sessionStorage.getItem("apa.disc.calendar.done.p2")).toBe("0");
+
+    await userEvent.click(screen.getByRole("button", { name: "日" }));
+    expect(await screen.findByText("01-09 · 2 件")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "月" }));
+    expect(await screen.findByText("01-01 – 01-31 · 5 件")).toBeInTheDocument();
+    expect(screen.queryByText("去年的事")).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /项目/ }), "p1");
+    expect(await screen.findByText("01-01 – 01-31 · 2 件")).toBeInTheDocument();
+  });
+
+  it("范围里没有完成的事写空态；旧的已完成地址落到日历那一周", async () => {
+    const v = mount(server([], done).impl, "/calendar?view=day&date=2030-01-10");
+    expect(await screen.findByText("这段时间没有完成的事")).toBeInTheDocument();
+    v.unmount();
+    mount(server([], done).impl, "/done?week=2030-01-06");
+    expect(await screen.findByText("12-31 – 01-06 · 2 件")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "周", pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "上周的事" })).toBeInTheDocument();
   });
 });

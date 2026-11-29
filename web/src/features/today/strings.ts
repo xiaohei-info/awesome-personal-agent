@@ -42,7 +42,7 @@ const zh = {
   undoFailed: (why: string) => `没改回：${why}`,
   undoReason: "在今天页撤销",
   doneReason: "在今天页完成",
-  allClearNote: "做完的事在已完成里",
+  allClearNote: "做完的事在日历下方的已完成里",
   seeItems: "看全部事项",
   why: {
     plannedToday: "计划今天",
@@ -111,7 +111,7 @@ const en: typeof zh = {
   undoFailed: (why) => `Not undone: ${why}`,
   undoReason: "undone on the Today page",
   doneReason: "completed on the Today page",
-  allClearNote: "Finished work is under Done",
+  allClearNote: "Finished work is listed below the Calendar",
   seeItems: "See all items",
   why: {
     plannedToday: "Planned today",

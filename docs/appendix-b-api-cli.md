@@ -329,9 +329,9 @@
 
 `GET /items?from=YYYY-MM-DD&to=YYYY-MM-DD`：按日期范围读，含首尾，`to` 不早于 `from`，跨度至多 62 天，两个参数须同时给，否则 400。收录 `planned_for` 落在范围内、或 `deadline` 所在的本机日落在范围内的事项，与其他筛选取交集；不按阶段过滤。带范围时响应另有 `today`（本机时区的今天）与 `utc_offset`（本机时区此刻的偏移，如 `+08:00`）。
 
-`GET /items?progress_from=YYYY-MM-DD&progress_to=YYYY-MM-DD`：按进展日读，含首尾，两个参数须同时给，`progress_to` 不早于 `progress_from`，跨度至多 62 天，否则 400。只收至少有一条进展的进展日落在范围内的事项（与其他筛选取交集，不按阶段过滤），响应另有 `progress`（事项 id → 落在范围内的进展条目，形状同 `GET /items/{id}` 的 `progress[]`，按记录先后）。进展日是条目的 `on`；没有 `on` 的取 `at` 所在的本机日。Web「已完成」页按它数一周的进展（界面设计 §9.13）。
+`GET /items?progress_from=YYYY-MM-DD&progress_to=YYYY-MM-DD`：按进展日读，含首尾，两个参数须同时给，`progress_to` 不早于 `progress_from`，跨度至多 62 天，否则 400。只收至少有一条进展的进展日落在范围内的事项（与其他筛选取交集，不按阶段过滤），响应另有 `progress`（事项 id → 落在范围内的进展条目，形状同 `GET /items/{id}` 的 `progress[]`，按记录先后）。进展日是条目的 `on`；没有 `on` 的取 `at` 所在的本机日。Web 今天页按它数本周的进展（界面设计 §9.1）。
 
-`GET /items?phase=done`：响应另有 `done_at`（事项 id → 进入已完成的时刻，UTC）与 `done_unknown`（完成日期不详的事项 id 数组，无则为空数组）：取最近一次转入 `done` 的事件时刻；新建时就是已完成的事项（工作台迁移写入，带 `ext.workbench`）没有转入那一刻，取 `ext.workbench.completed` 那天的本机 00:00，没记完成日期的进 `done_unknown`、不在 `done_at` 里：不拿写入时刻或 `ext.workbench.updated`（最后改动日）顶替，也不猜。非迁移写入而新建即已完成的事项取写入时刻。Web「已完成」页按 `done_at` 所在的本机日分周，`done_unknown` 的事单列一节写"完成日期不详"，不算在任何一周、不计入完成数（界面设计 §9.13）。
+`GET /items?phase=done`：响应另有 `done_at`（事项 id → 进入已完成的时刻，UTC）与 `done_unknown`（完成日期不详的事项 id 数组，无则为空数组）：取最近一次转入 `done` 的事件时刻；新建时就是已完成的事项（工作台迁移写入，带 `ext.workbench`）没有转入那一刻，取 `ext.workbench.completed` 那天的本机 00:00，没记完成日期的进 `done_unknown`、不在 `done_at` 里：不拿写入时刻或 `ext.workbench.updated`（最后改动日）顶替，也不猜。非迁移写入而新建即已完成的事项取写入时刻。Web 日历下方的已完成按 `done_at` 所在的本机日归到选中的日、周、月，`done_unknown` 的事单列一节写"完成日期不详"，不算在任何一天、不计入完成数（界面设计 §9.13）。
 
 `GET /items?phase=proposed`：响应另有 `origins`（建议 id → `{"type"?, "object"?, "ended"?: {"event", "type", "at"}}`）：`type` 是建议第一条来源事件的类型，`object` 是建议所属的上游对象（链接路径），`ended` 是对象已结束的依据事件（判定见主文档 §7.2）；没有来源事件的建议不在其中。只读，不改任何数据；其他阶段不给这个字段。同时另有 `groups`（建议页的分组，主文档 §7.2）：`[{"key", "kind", "topic"?, "items": [...], "bundles"?: [[...]], "first", "last"}]`，`kind` 取 `pinned`（需要本人拍板）、`topic`（标题类别，`topic` 取 `ci_failure`、`review_request`、`alert`、`finance`、`account_security`、`subscription`）、`object`（合并键相同的几条）、`hosted`（代码托管通知）、`history`（历史清单）、`rest`（其余逐条）；`items` 按建立先后，`first`、`last` 是组内最早与最新一条的建立时刻；`bundles` 是组里接受时合成一个事项的几条（至少两条，首条是留下的那条）。每条建议恰好在一组里；按 `q` 等条件筛过的列表只对列出的条目分组。纯读，不存分组。
 

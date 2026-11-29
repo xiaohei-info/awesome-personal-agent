@@ -80,3 +80,9 @@ main.cal { max-width: 1180px; }
   .cal-cell { min-height: 56px; display: flex; flex-direction: column; align-items: flex-start; }
   .cal-grid { grid-template-columns: 40px repeat(var(--cols), minmax(0, 1fr)); }
 }
+
+/* 已完成（界面设计 §9.13）：日期旁只是一个淡色的完成件数，明细在日历下方按项目分组、可折叠 */
+.cal-donemark { font-size: 11px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cal-done { margin-top: 28px; }
+.cal-done > h2 { font: 600 15px/1.4 var(--serif); margin: 0 0 8px; }
+.cal-done > h2 .count-n { font: 400 12px/1.4 var(--sans); color: var(--ink-3); margin-left: 6px; }
