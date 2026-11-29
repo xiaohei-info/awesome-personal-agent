@@ -39,7 +39,6 @@ var (
 )
 
 const (
-	mainRule = "background-run/event_rules/handle-labelled"
 	taskRule = "background-run/event_rules/run-labelled"
 	// 无头运行替身：记下提示词与运行凭据，等测试以运行者身份回执后退出。
 	script = `printf '%s' "$1" > "$2/prompt.seen"
@@ -49,8 +48,9 @@ echo '{"session_id":"s1"}'
 `
 )
 
-// taskRuleYAML 是部署方追加的 runner=task 规则：executor 因部署而异，所以内置包不带它，只带任务型提示词。
-const taskRuleYAML = `  - id: run-labelled
+// taskRuleYAML 是部署方追加的 runner=task 规则：executor 因部署而异，所以内置包不带规则，只带任务型提示词。
+const taskRuleYAML = `event_rules:
+  - id: run-labelled
     mode: observe
     when: {event: item.phase_changed, to_phase: open, kind: [task], tag_any: [run-it]}
     do:
@@ -107,7 +107,7 @@ func newEnv(t *testing.T, taskExecutor string) *env {
 		t.Fatal(err)
 	}
 	eng, err := rules.New(rules.Options{Store: st, Exec: e.x, Packs: ld, Owner: "owner", Now: func() time.Time { return t0 },
-		Handlers: map[string]rules.Handler{background.Action: svc.Handler()}, Ready: map[string]rules.Ready{background.Action: svc.Ready}, OnError: func(err error) { t.Errorf("rules: %v", err) }})
+		Handlers: map[string]rules.Handler{background.Action: svc.Handler()}, OnError: func(err error) { t.Errorf("rules: %v", err) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,20 +195,6 @@ func (e *env) runs_() []proc.Record {
 	return rs
 }
 
-func (e *env) observed() int {
-	n := 0
-	_ = e.st.View(bg, func(tx *store.Tx) error {
-		es, _ := eventlog.Read(tx, 0, 10000)
-		for _, x := range es {
-			if x.Event.Type == rules.EvObserved {
-				n++
-			}
-		}
-		return nil
-	})
-	return n
-}
-
 func waitFile(t *testing.T, p string) string {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
@@ -260,11 +246,8 @@ func readAll(fsys interface {
 	return nil
 }
 
-// C.14：包只声明 start_background_run 规则样例（初始 observe，不是 auto）、主会话角色提示词与任务型提示词；
-// 无 kind、时钟规则；提示词不出现 harness 名。
+// C.14：包只声明委派即开工的任务型提示词（run-task、run-task-remote），没有规则、kind 与时钟规则；提示词不出现 harness 名。
 func TestPackDeclaresWhatC14Lists(t *testing.T) {
-	e := newEnv(t, "")
-	_ = e
 	ld := packs.New(packs.Options{Builtin: rootpacks.FS, Kinds: items.NewKinds()})
 	rej, err := ld.Load()
 	if err != nil {
@@ -279,21 +262,8 @@ func TestPackDeclaresWhatC14Lists(t *testing.T) {
 	if !ok {
 		t.Fatal("background-run is not an active builtin pack")
 	}
-	if len(p.Kinds) != 0 || len(p.ClockRules) != 0 || len(p.EventRules) != 1 {
-		t.Fatalf("kinds=%d clock=%d event=%d", len(p.Kinds), len(p.ClockRules), len(p.EventRules))
-	}
-	r := p.EventRules[0]
-	if r.ID != "handle-labelled" || r.Mode != "observe" || len(r.Do) != 1 || r.Do[0]["action"] != "start_background_run" ||
-		r.Do[0]["runner"] != "main_session" || r.Do[0]["prompt"] != "handle-item" || r.Do[0]["access"] != nil || r.Do[0]["cwd"] != "run_dir" { // 工具档位取权限卡，规则不写 access
-		t.Fatalf("rule: %+v", r)
-	}
-	if _, set := r.Do[0]["harness"]; set {
-		t.Fatal("sample rule pins a harness; it must use the chosen executor")
-	}
-	h := p.Prompts["handle-item"]
-	if h.Meta.RunAs != "main_session" || h.Meta.EscalateTo != "" || !strings.Contains(h.Body, "{item_id}") ||
-		!strings.Contains(h.Body, "apa delegate") || !strings.Contains(h.Body, "apa ask") || !strings.Contains(h.Body, "apa report") {
-		t.Fatalf("handle-item: %+v", h)
+	if len(p.Kinds) != 0 || len(p.ClockRules) != 0 || len(p.EventRules) != 0 || len(p.Prompts) != 2 {
+		t.Fatalf("kinds=%d clock=%d event=%d prompts=%d", len(p.Kinds), len(p.ClockRules), len(p.EventRules), len(p.Prompts))
 	}
 	k := p.Prompts["run-task"]
 	if k.Meta.Agent != "task" || !strings.Contains(k.Body, "{item_id}") || !strings.Contains(k.Body, "apa report {item_id} --outcome done") {
@@ -305,103 +275,6 @@ func TestPackDeclaresWhatC14Lists(t *testing.T) {
 				t.Errorf("prompt %s mentions %q", name, hn)
 			}
 		}
-	}
-}
-
-// flow-bg-main-session（ACT-BGM-01/02）：加载后规则是 observe，命中只记录"本来会做什么"，不拉起运行。
-func TestMainSessionObserveOnlyRecords(t *testing.T) {
-	e := newEnv(t, "")
-	e.newOpen("修复", []string{"agent-ok"}, nil)
-	e.newOpen("无标签", nil, nil)
-	if n := len(e.runs_()); n != 0 {
-		t.Fatalf("observe launched %d runs", n)
-	}
-	if n := e.observed(); n != 1 {
-		t.Fatalf("observed records = %d (only the labelled item matches)", n)
-	}
-}
-
-// flow-bg-main-session（ACT-BGM-03/05）：本人切到 auto 后，内置规则拉起 main_session 无头运行，
-// 目标是事项本身、不占 assignee，access=edit；提示词是包里的处理事项模板并代入事项 id。
-func TestMainSessionAutoLaunchesWithHandleItemPrompt(t *testing.T) {
-	e := newEnv(t, "")
-	e.auto(mainRule)
-	id := e.newOpen("修复", []string{"agent-ok"}, nil)
-	rs := e.runs_()
-	if len(rs) != 1 {
-		t.Fatalf("runs = %d", len(rs))
-	}
-	r := rs[0].Run
-	if r.Category != domain.RunBackground || r.Runner != "main_session" || r.Launch != "headless" || r.Target != id ||
-		r.Access != "edit" || r.Harness != "hx" || r.Basis == nil || r.Basis.RuleID != mainRule {
-		t.Fatalf("run = %+v basis=%+v", r, r.Basis)
-	}
-	if it := e.item(id); it.Assignee != "" {
-		t.Fatalf("runner took the assignee: %q", it.Assignee)
-	}
-	prompt := waitFile(t, filepath.Join(e.runs, r.ID, "prompt.seen"))
-	if !strings.Contains(prompt, "你在处理事项 "+id) || !strings.Contains(prompt, "apa delegate") || strings.Contains(prompt, "{item_id}") {
-		t.Fatalf("prompt = %q", prompt)
-	}
-	// 运行者委派后把事项转 waiting 并退出：内核不再拉起第二次。
-	secret := waitFile(t, filepath.Join(e.runs, r.ID, "token"))
-	e.must(runidentity.Identity{Secret: secret}, "item.transition", map[string]any{"id": id, "to": "waiting", "reason": "delegated",
-		"waiting_on": map[string]any{"kind": "external", "ref": "child"}})
-	e.finish(r.ID)
-	if got := e.item(id).Phase; got != domain.PhaseWaiting || len(e.runs_()) != 1 {
-		t.Fatalf("phase=%s runs=%d", got, len(e.runs_()))
-	}
-}
-
-// 规则的 when 是平铺条件：没有 agent-ok 标签、或 kind 不是 task 的事项即使 auto 也不被拉起。
-func TestUnlabelledItemIsNotLaunched(t *testing.T) {
-	e := newEnv(t, "")
-	e.auto(mainRule)
-	e.newOpen("无标签", []string{"other"}, nil)
-	if n := len(e.runs_()); n != 0 {
-		t.Fatalf("runs = %d", n)
-	}
-}
-
-// 「交给 Agent」就是 Web 对事项做一次 item.update 写 tags：建议阶段加上标签，接受进入 open 时拉起；
-// 去掉标签后不拉起；已在 open 的事项后加标签也拉起（状态规则看的是“现在是不是进行中且交给了 Agent”，C.5）。
-func TestHandoffTagWrittenByItemUpdateDrivesTheRule(t *testing.T) {
-	e := newEnv(t, "")
-	e.auto(mainRule)
-	mk := func(title string) string {
-		var out struct{ ID string }
-		_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "task", "title": title, "phase": "proposed"}), &out)
-		return out.ID
-	}
-	open := func(id string) {
-		e.must(owner, "item.transition", map[string]any{"id": id, "to": "open", "reason": "go"})
-	}
-	tag := func(id string, tags []string) {
-		e.must(owner, "item.update", map[string]any{"id": id, "tags": tags, "reason": "交给 Agent 处理"})
-	}
-
-	on := mk("交出去")
-	tag(on, []string{"mine", "agent-ok"})
-	open(on)
-	if rs := e.runs_(); len(rs) != 1 || rs[0].Run.Target != on {
-		t.Fatalf("handed-over item runs = %+v", rs)
-	}
-
-	off := mk("又收回来")
-	tag(off, []string{"agent-ok"})
-	tag(off, []string{})
-	open(off)
-	if n := len(e.runs_()); n != 1 {
-		t.Fatalf("runs = %d, the untagged item must not start", n)
-	}
-	late := mk("开了才交")
-	open(late)
-	if n := len(e.runs_()); n != 1 {
-		t.Fatalf("runs = %d, an open item without agent-ok must not start", n)
-	}
-	tag(late, []string{"agent-ok"})
-	if n, all := len(e.runsFor(late)), len(e.runs_()); n != 1 || all != 2 {
-		t.Fatalf("tagging an open item: runs for it = %d, all = %d", n, all)
 	}
 }
 
@@ -467,13 +340,10 @@ func TestTaskRunnerExecutorOutsideAllowlistIsRefused(t *testing.T) {
 
 // C.11：包里把 mode 写成 auto 会被加载器拒绝（包不能自行放行无人值守）。
 func TestPackCannotDeclareAuto(t *testing.T) {
-	m := fstest.MapFS{}
-	_ = readAll(rootpacks.FS, "background-run", func(p string, b []byte) {
-		if p == "background-run/pack.yaml" {
-			b = []byte(strings.Replace(string(b), "mode: observe", "mode: auto", 1))
-		}
-		m[p] = &fstest.MapFile{Data: b}
-	})
+	e := &env{t: t}
+	m := e.packFS("work-host.cli")
+	f := m["background-run/pack.yaml"]
+	f.Data = []byte(strings.Replace(string(f.Data), "mode: observe", "mode: auto", 1))
 	ld := packs.New(packs.Options{Builtin: m, Kinds: items.NewKinds()})
 	rej, _ := ld.Load()
 	if len(rej) != 1 || !strings.Contains(rej[0].Reason, "auto") {
@@ -491,7 +361,7 @@ func TestBuiltinBackgroundRunPromptsHaveNoTimeoutAndUse4HourDefault(t *testing.T
 	if !ok {
 		t.Fatal("background-run pack not loaded")
 	}
-	for _, name := range []string{"handle-item", "run-task"} {
+	for _, name := range []string{"run-task", "run-task-remote"} {
 		pr, ok := pk.Prompts[name]
 		if !ok {
 			t.Fatalf("prompt %s missing", name)
@@ -501,10 +371,10 @@ func TestBuiltinBackgroundRunPromptsHaveNoTimeoutAndUse4HourDefault(t *testing.T
 		}
 	}
 	e := newEnv(t, "work-host.cli")
-	e.auto(mainRule)
-	id := e.newOpen("检查默认时限", []string{"agent-ok"}, nil)
+	e.auto(taskRule)
+	e.newOpen("检查默认时限", []string{"run-it"}, nil)
 	rs := e.runs_()
-	if len(rs) != 1 || rs[0].Run.Target != id || rs[0].Run.TimeoutSec != policy.DefaultBackgroundRunTimeoutSec {
+	if len(rs) != 1 || rs[0].Run.TimeoutSec != policy.DefaultBackgroundRunTimeoutSec {
 		t.Fatalf("launched run = %+v, want timeout %d", rs, policy.DefaultBackgroundRunTimeoutSec)
 	}
 	if err := os.WriteFile(filepath.Join(e.runs, rs[0].Run.ID, "go"), nil, 0o600); err != nil {

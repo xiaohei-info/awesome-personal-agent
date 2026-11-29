@@ -15,13 +15,13 @@ import { type RowAct } from "../items/RowActions";
 import { ItemRow } from "../items/ItemRow";
 import { Val, useLabel } from "../../app/values";
 import { ItemDetail } from "../items/ItemsPage";
-import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, MarkdownInline, PeekPanel, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, MarkdownInline, PeekPanel, SelectionBar, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 import { strings } from "./strings";
 
 // 今天（界面设计 §3.2、§5.2）：自上而下五块，空的不显示——要你处理、Agent 交回的、今天的事、提醒、久未推进（默认折叠）。
 // 「要你处理」与导航角标、状态灯取同一份注意力汇总；今天的事取自 GET /v1/today（附录 B.2），操作交给既有事项接口。
 // 今天的事对齐工作台「今日焦点」：计划今天或更早、今天到期、已逾期、高优先级四类合在一起，按项目分组，每行标出它为什么在这；
-// 行上四个快捷操作：排时间（日期与时段）、交给 Agent、完成、记进展。
+// 行上的快捷操作：排时间（日期与时段）、记进展、更多，完成在行首圆圈；派活在事项讨论里 @。
 // 交互（交互样式规格 §3.1）：完成、放弃、改排期之后弹可撤销的提示，撤销就是用现有接口改回去（拍板项 3：立即写入、撤销时改回）；
 // 离开今天的那一行先收起再移除。J/K 移动当前行，Enter 打开，空格或 Shift+点击标题在右侧速览，E 完成，Z 撤销。
 interface Today { planned: Item[]; due: Item[]; pending: Item[]; stale: Item[]; overdue?: Item[]; high_priority?: Item[] }
@@ -371,7 +371,8 @@ function Reminders({ list }: { list: Reminder[] }) {
         {shown.map((d) => (
           <li key={d.id} className="act-row" aria-label={d.content.title} data-delivery={d.id}>
             <div>
-              <span>{d.content.title}</span>
+              {/* 标题进详情：有事项的点进事项，只有网页地址的照旧走「打开」 */}
+              <span>{d.item && !d.content.web_url ? <Link to={"/items/" + encodeURIComponent(d.item)}>{d.content.title}</Link> : d.content.title}</span>
               {/* 提醒正文里的链接只留文字：这一行有自己的"打开" */}
               {d.content.summary && <MarkdownInline className="sub" source={d.content.summary} links={false} />}
               <span className="sub">
@@ -428,7 +429,7 @@ function Stale({ items, act }: { items: Item[]; act: (fn: () => Promise<unknown>
           </li>
         ))}
       </ul>
-      <div className="actions stale-bar">
+      <SelectionBar label={t.groups.stale} count={picked.size} total={items.length} onAll={() => setPicked(new Set(items.map((i) => i.id)))} onClear={() => setPicked(new Set())}>
         <label>{t.how}
           <select value={choice} onChange={(e) => setChoice(e.target.value as StaleChoice)}>
             <option value="continue">{t.choices.continue}</option>
@@ -438,7 +439,7 @@ function Stale({ items, act }: { items: Item[]; act: (fn: () => Promise<unknown>
         </label>
         {choice === "reschedule" && <label>{t.newDate} <input type="date" aria-label={t.batchDate} value={date} onChange={(e) => setDate(e.target.value)} /></label>}
         <button type="button" disabled={!ok} onClick={apply}>{t.apply(picked.size)}</button>
-      </div>
+      </SelectionBar>
     </Disclosure>
   );
 }

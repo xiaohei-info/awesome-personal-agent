@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorNote } from "../../app/errors";
 import { useT } from "../../app/i18n";
-import { HANDOFF_TAG } from "../../app/ids";
 import { useSession } from "../../app/session";
 import { useNarrow } from "../../app/Shell";
-import { AgentBlock } from "./HandOff";
 import { DeleteItem } from "./DeleteItem";
 import type { Item } from "./ItemsPage";
 import { SlotFields, slotForm, slotValue } from "./ScheduleBlock";
@@ -12,15 +10,14 @@ import { useHostClock } from "./schedule";
 import { ProgressForm } from "../today/ProgressForm";
 import { Icon, Menu } from "../../app/ui";
 
-/** 行上做了什么：done、plan、progress、edit（交给 Agent 等其余改动）。 */
+/** 行上做了什么：done、plan、progress、edit（其余改动）。 */
 export type RowAct = "done" | "plan" | "progress" | "edit" | "drop";
 import { strings } from "./strings";
 
-// 列表行上的快捷操作，放在 .act-row 里：按钮与标题同一行，展开的表单与 Agent 处理区（.row-panel）换到下一行占满整行（界面设计 §5.2、§9.3）：对应工作台任务行的「排时间、交给助手、完成」，另加「记进展」，今天页与事项列表共用。
-// 窄屏（<= 820px）下只直接展示主操作（排时间、完成），其余次要动作（交给 Agent、记进展、删除…）收进「更多」弹出菜单，避免横向溢出。
+// 列表行上的快捷操作，放在 .act-row 里：按钮与标题同一行，展开的表单（.row-panel）换到下一行占满整行（界面设计 §5.2、§9.3）：排时间、记进展、更多，完成在行首圆圈；今天页与事项列表共用。
+// 派活不在行上：在事项详情的讨论里 @ 执行者（或 apa delegate）。窄屏（<= 820px）下次要动作（记进展、删除…）收进「更多」弹出菜单，避免横向溢出。
 // 写入走事项详情同样的接口（PATCH 带 If-Match、transition）；写完只重读这一件（GET /items/{id}）交给 onChange 原位替换，
 // 不重读整页、不丢滚动位置。失败时显示服务端原因，并同样重读这一件，不留本地假状态。
-// 「交给 Agent」就是事项详情的 Agent 处理区（AgentBlock）：加上交给 Agent 的标记后在行下展开同一块，选 Agent、看前提、现在开始都在那里。
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -44,20 +41,11 @@ export function RowActions({ item, where, onChange }: { item: Item; where: strin
   const t = useT(strings);
   const { api } = useSession();
   const narrow = useNarrow();
-  const [open, setOpen] = useState<"plan" | "agent" | "progress" | "more" | "delete" | null>(null);
+  const [open, setOpen] = useState<"plan" | "progress" | "more" | "delete" | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const agentPanelRef = useRef<HTMLDivElement>(null);
-  const focusAgentRef = useRef(false);
   const path = "/items/" + encodeURIComponent(item.id);
   const ifMatch = { "If-Match": String(item.version) };
-
-  useEffect(() => {
-    if (open === "agent" && focusAgentRef.current) {
-      focusAgentRef.current = false;
-      agentPanelRef.current?.focus();
-    }
-  }, [open]);
 
   /** 写一次，再重读这一件；返回是否成功。what 告诉页面这次做了什么（今天页据此刷新计数、说明为什么离开了列表）。 */
   const write = async (fn: () => Promise<unknown>, what: RowAct = "edit"): Promise<boolean> => {
@@ -77,27 +65,18 @@ export function RowActions({ item, where, onChange }: { item: Item; where: strin
 
   // 建议要先接受、已结束的事不再有行内操作（同工作台：完成的行不显示按钮）。
   if (["proposed", "done", "dropped"].includes(item.phase)) return null;
-  const handed = !!item.tags?.includes(HANDOFF_TAG);
-  const tagWrite = (tags: string[]) => write(() => api.patch(path, { tags, reason: t.handoffReason(tags.includes(HANDOFF_TAG)) }, ifMatch));
-  const handoff = async () => {
-    if (handed) return setOpen(open === "agent" ? null : "agent");
-    if (await tagWrite([...(item.tags ?? []), HANDOFF_TAG])) setOpen("agent");
-  };
 
   return (
     <>
       {/* data-row-actions：桌面上悬停或聚焦到这一行才浮出（交互样式规格 §5.2）。 */}
       <span className="actions" role="group" aria-label={t.rowActions(item.title)} data-row-actions>
         {!narrow && <button type="button" aria-expanded={open === "plan"} onClick={() => setOpen(open === "plan" ? null : "plan")}>{t.rowPlan}</button>}
-        {/* 交给 Agent 只对任务（交给 Agent 的规则只认任务，§13.6）。 */}
-        {!narrow && item.kind === "task" && <button type="button" aria-expanded={open === "agent"} disabled={busy} onClick={() => void handoff()}>{handed ? t.rowAgent : t.rowHandoff}</button>}
         {!narrow && <button type="button" aria-expanded={open === "progress"} onClick={() => setOpen(open === "progress" ? null : "progress")}>{t.rowProgress}</button>}
         {!narrow ? (
           <button type="button" aria-expanded={open === "more"} onClick={() => setOpen(open === "more" ? null : "more")}>{t.rowMore}</button>
         ) : (
           <Menu trigger={t.rowMore} label={t.rowMoreFor(item.title)} items={[
             { label: t.rowPlan, onSelect: () => setOpen(open === "plan" ? null : "plan") },
-            ...(item.kind === "task" ? [{ label: handed ? t.rowAgent : t.rowHandoff, disabled: busy, onSelect: () => { focusAgentRef.current = true; void handoff(); } }] : []),
             { label: t.rowProgress, onSelect: () => setOpen(open === "progress" ? null : "progress") },
             { label: t.del, disabled: busy, onSelect: () => setOpen(open === "delete" ? null : "delete") },
           ]} />
@@ -122,12 +101,6 @@ export function RowActions({ item, where, onChange }: { item: Item; where: strin
             if (ok) setOpen(null);
             return ok;
           }} />
-        </div>
-      )}
-      {open === "agent" && item.kind === "task" && (
-        <div ref={agentPanelRef} tabIndex={-1} className="row-panel" aria-label={t.rowAgentFor(item.title)} role="group">
-          <AgentBlock key={"h" + item.version} item={item} onSave={(tags) => void tagWrite(tags)}
-            onAgent={(aid) => void write(() => api.patch(path, { preferred_executor: aid, reason: t.handoff }, ifMatch))} />
         </div>
       )}
     </>
