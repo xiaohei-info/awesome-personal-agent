@@ -385,31 +385,31 @@ describe("今天 › 提醒", () => {
 });
 
 describe("今天页降噪：每一行都是本人要知道或要动手的", () => {
-  it("简报成功不占「Agent 交回的」，失败的列出并写明下一步；已关掉的失败不再列；简报类投递不进「提醒」", async () => {
-    const at = new Date(Date.now() + 60_000).toISOString();
-    const run = (id: string, target: string, state: string) => ({ id, target, category: "task", state, finished_at: at });
+  it("没有「Agent 交回的」：做完的运行不占今天页；没做完、没跑起来的逐件进「要你处理」，带看原因、重跑、改派、放弃", async () => {
+    const health = { healthy: false, signals: [{ id: "outcall", ok: false, count: 2, severity: "error", next: "x",
+      detail: { long: { queued: 0 }, short: { queued: 0 }, timeouts: ["r5"], failures: [
+        { run: "r4", target: "T-FAIL", category: "background", fault: { code: "exit_nonzero", params: { exit: "1" } } },
+        { run: "r5", target: "T-TIME", category: "background", fault: { code: "timeout", params: { timeout: "600" } } }] } }] };
     const s = server({ planned: [], due: [], pending: [], stale: [] }, () => false, {
-      "/v1/runs?category=background,task&state=succeeded,failed,timeout&limit=100": { runs: [
-        run("r1", "B-OK", "succeeded"), run("r2", "B-FAIL", "failed"), run("r3", "T-OK", "succeeded"), run("r4", "B-GONE", "failed")] },
-      "/v1/items/B-OK": { item: mk("B-OK", { kind: "brief", phase: "done", title: "brief 11-23" }) },
-      "/v1/items/B-FAIL": { item: mk("B-FAIL", { kind: "brief", title: "brief 11-24" }) },
-      "/v1/items/T-OK": { item: mk("T-OK", { title: "委派的活" }) },
-      "/v1/items/B-GONE": { item: mk("B-GONE", { kind: "brief", phase: "dropped", title: "brief 11-22" }) },
-      "/v1/deliveries/unread": { deliveries: [
-        { id: "brief:B-OK", item: "B-OK", class: "brief", content: { title: "brief 11-23" } },
-        { id: "remind:1", item: "T-OK", class: "reminder", content: { title: "截止已过：交材料" } }] },
+      "/v1/health": health,
+      "/v1/items/T-FAIL": { item: mk("T-FAIL", { title: "整理发票" }) },
+      "/v1/items/T-TIME": { item: mk("T-TIME", { title: "写周报" }) },
+      "/v1/deliveries/unread": { deliveries: [{ id: "remind:1", item: "T-OK", class: "reminder", content: { title: "截止已过：交材料" } }] },
     });
     mount(s.impl);
-    const back = await screen.findByRole("region", { name: "Agent 交回的" });
-    await waitFor(() => expect(within(back).getAllByRole("listitem")).toHaveLength(2));
-    expect(within(back).queryByText("brief 11-23")).not.toBeInTheDocument();
-    expect(within(back).queryByText("brief 11-22")).not.toBeInTheDocument();
-    const rows = within(back).getAllByRole("listitem").map((li) => li.textContent ?? "");
-    expect(rows.filter((x) => x.includes("没做完") && x.includes("打开看原因，决定重跑、改派还是放弃"))).toHaveLength(1);
-    expect(rows.filter((x) => x.includes("做完了"))).toHaveLength(1); // 非模板运行（委派的活）照旧列出
-    const reminders = await screen.findByRole("region", { name: "提醒" });
-    expect(within(reminders).getByText("截止已过：交材料")).toBeInTheDocument();
-    expect(within(reminders).queryByText("brief 11-23")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Agent 交回的" })).not.toBeInTheDocument();
+    const top = await screen.findByRole("region", { name: "要你处理" });
+    await within(top).findByText("整理发票");
+    const row = within(top).getByText("整理发票").closest("li")!;
+    expect(within(row).getByRole("link", { name: "看原因" })).toHaveAttribute("href", "/runs/r4");
+    expect(within(row).getByRole("link", { name: "改派" })).toHaveAttribute("href", "/items/T-FAIL#agent");
+    expect(within(top).getByText("写周报").closest("li")).toHaveTextContent("事项状态未变");
+    expect(s.calls.some((c) => c.path.startsWith("/v1/runs?"))).toBe(false); // 不再按运行记录自己拼「交回的」
+    await userEvent.click(within(row).getByRole("button", { name: "重跑" }));
+    await waitFor(() => expect(writes(s).at(-1)?.path).toBe("/v1/items/T-FAIL/start"));
+    await userEvent.click(within(row).getByRole("button", { name: "放弃" }));
+    await userEvent.click(within(row).getByRole("button", { name: "放弃这件事？" }));
+    await waitFor(() => expect(writes(s).at(-1)).toMatchObject({ path: "/v1/items/T-FAIL/transition", body: { to: "dropped" } }));
   });
 });
 

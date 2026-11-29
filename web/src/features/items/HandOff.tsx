@@ -100,7 +100,7 @@ export function AgentBlock({ item, onSave, onAgent }: { item: Item; onSave: (tag
       {last && (
         <p className="sub">
           {[last.agent_name, label("runState", last.state), when(last.finished_at ?? last.started_at)].filter(Boolean).join(" · ")}{" "}
-          <Link to="/runs">{t.seeRuns}</Link>
+          <Link to={"/runs/" + encodeURIComponent(last.id)}>{t.seeRun}</Link>
         </p>
       )}
       {on && <Prereqs label={t.prereqs} items={pre} />}

@@ -125,7 +125,7 @@ describe("事项 › 交给 Agent", () => {
     expect(note).toHaveTextContent("一条 Agent 后台运行因超时停止（超过 4 小时）。");
     expect(note).toHaveTextContent("事项状态未变，可以继续。");
     expect(note).not.toHaveTextContent(/结果没有落账|没跑起来|事项没被修改/);
-    expect(within(note).getByRole("link", { name: "看运行记录" })).toHaveAttribute("href", "/runs?state=timeout");
+    expect(within(note).getByRole("link", { name: "看这次运行" })).toHaveAttribute("href", "/runs/run_1");
   });
 
   it("事项页非超时故障仍提示未启动与结果未落账", async () => {

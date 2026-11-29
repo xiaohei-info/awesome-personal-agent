@@ -19,6 +19,7 @@ import { ViewTable, useViews } from "./TypeViews";
 import { AgentBlock, tagName } from "./HandOff";
 import { QuestionCard, useAnswer, type DecisionItem } from "../decisions/DecisionsPage";
 import { TraceView } from "../trace/Trace";
+import { RunSide } from "./RunSide";
 import { ItemMaterials, MATERIAL_RELATIONS, type MaterialRel, type MaterialRow } from "./ItemMaterials";
 import { linkTitle, readPrefill, registrable, withLink, type Vault } from "./prefill";
 import { ItemRow, useCircleDone } from "./ItemRow";
@@ -34,6 +35,8 @@ import { Clamp, Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, PeekPanel, Ske
 // 本页只搬运输入并显示服务端的错误原因。
 export interface Item {
   preferred_executor?: string;
+  /** 委派子事项的执行者。 */
+  assignee?: string;
   id: string;
   phase: string;
   version: number;
@@ -518,6 +521,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => (x === HANDOFF_TAG ? t.handoffName : "#" + x)).join(" ")}</dd></> : null}
           </dl>
           {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={load} />}
+          <RunSide item={item} />
           {item.phase !== "dropped" && (
             <div className="actions" aria-label={t.delFor(item.title)} role="group">
               <DeleteItem key={"x" + item.version} title={item.title} onConfirm={() => act(() => api.post(path + "/transition", { to: "dropped", reason: t.delReason(t.detailWhere) }, ifMatch))} />

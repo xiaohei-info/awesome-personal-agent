@@ -78,7 +78,7 @@ export function ExecutorPick({ value, onChange, runner, rule, delegated, collaps
         </select>
       </label>
       {shown && reason && <small className="sub">{t.unusableNow}</small>}
-      {shown && <Go className="quiet" to={"/executors#" + encodeURIComponent("executor-" + shown)}>{t.see}</Go>}
+      {shown && <Go className="quiet" to={"/executors/" + encodeURIComponent(shown)}>{t.see}</Go>}
       {raw && reason && <code className="raw-id">{reason}</code>}
     </span>
   );

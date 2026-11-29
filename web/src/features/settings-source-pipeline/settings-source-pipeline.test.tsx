@@ -114,7 +114,7 @@ describe("设置 › 来源处理", () => {
     expect(options.map((o) => o.textContent)).toEqual(["跟随日常执行者（现在是 小黑）", "小黑", "值班助手", "笔记本上的助手 · 在 mbp 上 · 现在用不了"]);
     expect(options[3]).toBeDisabled();
     await userEvent.selectOptions(pick, "ops");
-    expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors#executor-ops");
+    expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors/ops");
     await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ source_pipeline: { batch_size: 10, executor: "ops" } }));
   });
 

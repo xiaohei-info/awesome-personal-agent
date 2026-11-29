@@ -23,6 +23,10 @@ function server(all: object[]) {
     if (url === "/v1/sources") return json(200, { sources: [{ id: "src1", name: "Gmail" }, { id: "src2", name: "日历" }] });
     if (url === "/v1/items/i1") return json(200, { item: { id: "i1", title: "整理周报" } });
     if (url === "/v1/items/i2") return json(200, { item: { id: "i2", title: "写周报" } });
+    if (url === "/v1/runs/r1/trace") return json(200, { run: { ...bg, executor: "team", agent_id: "hermes", agent_name: "团队", permission_cap: "edit", configured_model: "m1", model_from: "once", thinking_from: "own" },
+      item: { id: "i1", title: "整理周报" }, origin: { kind: "mention" }, host: "mbp", entries: [
+        { seq: 5, at: "2030-01-01T00:01:00Z", object: "i1", who: { kind: "agent", name: "run:r1" }, kind: "progress", args: { id: "p1", text: "开工了" }, run: { id: "r1", executor: "team", name: "团队", state: "running" }, steps: [] },
+      ] });
     if (url.startsWith("/v1/runs?")) {
       const p = new URLSearchParams(url.split("?")[1]);
       const set = (k: string) => (p.get(k) ? p.get(k)!.split(",") : null);
@@ -46,7 +50,8 @@ function mount(fetchImpl: typeof fetch, path = "/runs") {
   );
 }
 
-const lines = () => within(screen.getByRole("list", { name: "运行记录" })).getAllByRole("button").map((b) => b.textContent ?? "");
+// 一行是链接（点进运行轨迹）或折叠组的按钮（就地展开）。
+const lines = () => [...screen.getByRole("list", { name: "运行记录" }).querySelectorAll(":scope > li > .log-line")].map((b) => b.textContent ?? "");
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => localStorage.removeItem("apa.raw"));
@@ -69,30 +74,22 @@ describe("诊断 › 运行记录（flow-bg-main-session、flow-outcall-limits�
     expect(screen.queryByRole("button", { name: "详情" })).not.toBeInTheDocument();
   });
 
-  it("点一行就地展开：规则、会话、权限、连锁层数、退出码、时限；策略版本与 id 在原始值里；再点收起", async () => {
-    localStorage.setItem("apa.raw", "1");
+  it("一行点进这次运行的轨迹 /runs/<id>", async () => {
     mount(server([failed, bg]).impl);
-    const row = await screen.findByRole("button", { name: /Agent 后台运行：整理周报/ });
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("会话 sess-abc")).not.toBeInTheDocument();
-    await userEvent.click(row);
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    for (const part of ["由规则「handle-labelled」发起", "会话 sess-abc", "权限：可改文件", "连锁第 1 层", "时限 10 分钟", "policy v7", "r1"]) {
-      expect(await screen.findByText(new RegExp(part))).toBeInTheDocument();
-    }
-    expect(screen.getByRole("link", { name: "查看事项" })).toHaveAttribute("href", "/items/i1");
-    await userEvent.click(row);
-    expect(screen.queryByText("会话 sess-abc")).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: /拉取 Gmail/ }));
-    expect(await screen.findByText("退出码 3")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /Agent 后台运行：整理周报/ })).toHaveAttribute("href", "/runs/r1");
+    expect(screen.getByRole("link", { name: /拉取 Gmail/ })).toHaveAttribute("href", "/runs/r3");
   });
 
-  it("不开原始值时 id 不出现", async () => {
-    mount(server([bg]).impl);
-    await userEvent.click(await screen.findByRole("button", { name: /Agent 后台运行：/ }));
-    await screen.findByText("会话 sess-abc");
-    expect(document.body).not.toHaveTextContent(/policy v7|hermes/);
+  it("运行轨迹：为哪件事、谁发起、执行者（点进详情）、在哪、实际生效的模型与思考档及出处、做了什么；在途的可停止；id 只在原始值里", async () => {
+    mount(server([bg]).impl, "/runs/r1");
+    expect(await screen.findByRole("link", { name: "整理周报" })).toHaveAttribute("href", "/items/i1");
+    expect(screen.getByText("讨论里 @")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "团队" })[0]).toHaveAttribute("href", "/executors/team");
+    expect(screen.getByText("mbp")).toBeInTheDocument();
+    expect(screen.getByText(/模型 m1（本次指定） · 思考：执行者自带/)).toBeInTheDocument();
+    expect(screen.getByText(/开工了/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/policy v7|sess-abc/);
   });
 
   it("超时用单独的颜色，与失败、成功区分", async () => {
@@ -131,8 +128,7 @@ describe("诊断 › 运行记录（flow-bg-main-session、flow-outcall-limits�
     await userEvent.click(screen.getAllByRole("button", { name: /成功 ×2/ })[0]);
     const kids = screen.getAllByRole("listitem").filter((li) => li.closest("ul.log-children"));
     expect(kids).toHaveLength(2);
-    await userEvent.click(within(kids[0]).getByRole("button"));
-    expect(await screen.findByText(/开始/)).toBeInTheDocument();
+    expect(within(kids[0]).getByRole("link").getAttribute("href")).toMatch(/^\/runs\/p\d$/);
   });
 
   it("底部「加载更多」带 before=最旧一条的 id 续读，读完不再显示", async () => {

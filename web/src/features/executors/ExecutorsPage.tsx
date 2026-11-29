@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, ErrorBoundary, Skeleton } from "../../app/ui";
-import { Link } from "react-router-dom";
+import { Link, Route, Routes } from "react-router-dom";
+import { ExecutorDetail } from "./ExecutorDetail";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { errorText as msg, locale, useT } from "../../app/i18n";
@@ -24,6 +25,15 @@ const TERMINAL = new Set(["done", "dropped"]);
 interface Card { e: Executor; listed: boolean; open: Child[]; last?: Step; sessions: Dispatch[] }
 
 export function ExecutorsPage() {
+  return (
+    <Routes>
+      <Route index element={<ExecutorList />} />
+      <Route path=":id" element={<ExecutorDetail />} />
+    </Routes>
+  );
+}
+
+function ExecutorList() {
   const { api } = useSession();
   const t = useT(strings);
   const [cards, setCards] = useState<Card[] | null>(null);
@@ -102,7 +112,7 @@ export function ExecutorsPage() {
           <ErrorBoundary key={e.id}>
           <article className="card" aria-label={executorName(e)} id={"executor-" + e.id}>
             <h2>
-              {executorName(e)}{" "}
+              {listed ? <Link to={"/executors/" + encodeURIComponent(e.id)}>{executorName(e)}</Link> : executorName(e)}{" "}
               {pol?.default_executor === e.id && <span className="badge plain">{t.isDaily}</span>}{" "}
               {pol?.main_executor === e.id && <span className="badge plain">{t.isMain}</span>}
             </h2>
