@@ -108,6 +108,8 @@ const zh = {
   dispatched: (who: string) => `${who} 开始做`,
   dispatchUpdated: (who: string, state: string) => `${who} 进度：${state}`,
   reported: (who: string, phase: string) => `${who} 交回：${phase}`,
+  alsoPhase: (to: string) => `本事项改成「${to}」`,
+  toComment: "看讨论里这条",
   rejected: "一次操作被挡下",
   internal: "一条内部记录",
   fields: {
@@ -240,6 +242,8 @@ const en: typeof zh = {
   dispatched: (who) => `${who} started`,
   dispatchUpdated: (who, state) => `${who}: ${state}`,
   reported: (who, phase) => `${who} reported: ${phase}`,
+  alsoPhase: (to) => `this item moved to "${to}"`,
+  toComment: "see it in the discussion",
   rejected: "an action was blocked",
   internal: "an internal record",
   fields: {

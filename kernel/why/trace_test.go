@@ -307,9 +307,12 @@ func TestTraceItemWithDelegation(t *testing.T) {
 	})
 	e.ev(4*time.Minute, evDispatched, child, agent, "dispatched to coder", map[string]any{"dispatch": map[string]any{"executor": "coder", "harness": "h", "state": "running"}})
 	e.ev(5*time.Minute, evDispatchUpd, child, agent, "dispatch ended", map[string]any{"dispatch": map[string]any{"executor": "coder", "state": "ended"}})
+	summary := "改好了登录页\n第二行：验证过了"
+	e.ev(6*time.Minute, domain.EvDelegationReported, child, agent, "reported done", map[string]any{"op": "delegate.report",
+		"item": map[string]any{"phase": "done", "assignee": "coder"}, "report": map[string]any{"outcome": "done", "summary": summary}})
 
 	tr := e.trace(it, authz.LevelWeb)
-	if got := kinds(tr.Entries); got != "created,edited,accepted,delegated,phase,dispatched,dispatch_updated" {
+	if got := kinds(tr.Entries); got != "created,edited,accepted,delegated,phase,dispatched,dispatch_updated,reported" {
 		t.Fatalf("kinds %s", got)
 	}
 	ed := tr.Entries[1].Args
@@ -325,9 +328,17 @@ func TestTraceItemWithDelegation(t *testing.T) {
 	if u := tr.Entries[6]; !u.Mech || u.Args["state"] != "ended" {
 		t.Fatalf("dispatch_updated %+v", u)
 	}
-	// 子事项自己的经过与它在父事项里的几行同一写法。
-	if got := kinds(e.trace(child, authz.LevelWeb).Entries); got != "delegated,dispatched,dispatch_updated" {
+	// 父事项里子事项的交回行不带回执全文（全文在父事项的发言里）。
+	if r := tr.Entries[7]; r.Item == nil || r.Item.ID != child || r.Args["phase"] != "done" || r.Args["text"] != nil {
+		t.Fatalf("parent reported %+v", r)
+	}
+	// 子事项自己的经过与它在父事项里的几行同一写法；它自己的交回行另带回执全文。
+	ct := e.trace(child, authz.LevelWeb).Entries
+	if got := kinds(ct); got != "delegated,dispatched,dispatch_updated,reported" {
 		t.Fatalf("child kinds %s", got)
+	}
+	if r := ct[3]; r.Item != nil || r.Args["outcome"] != "done" || r.Args["text"] != summary {
+		t.Fatalf("child reported %+v", r)
 	}
 	// observer 只见信封：原始记录不带 reason 与 payload。
 	for _, en := range e.trace(it, authz.LevelObserver).Entries {

@@ -13,6 +13,10 @@ import { ExecutorLink } from "../executors/RunBits";
 
 // 处理经过（设计 §15.1）：GET /v1/source-events/{id}/trace 与 GET /v1/items/{id}/trace 的展示。每行「谁 · 做了什么 · 结果」，
 // 句子由本目录的词表按行的种类与参数生成；相邻的同类机械记录折成一行；时间就近显示；原始记录只在「显示原始值」里。
+// 事项详情页里（传入本页讨论的发言 id）：已在讨论里的发言与递话缩成一行并链到那条，同一时刻、等同一执行者的「等待中」并入派出行。
+
+/** 发言在事项详情页内的锚点（讨论区的一条）。 */
+export const commentAnchor = (id: string) => "c-" + id;
 
 export interface TraceStep { seq: number; type: string; object: string; actor: { type: string; principal: string; via: string }; at: string; reason?: string; payload?: unknown; basis?: unknown; tombstone?: boolean }
 export interface TraceEntry {
@@ -196,8 +200,8 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
       return <>{w ? t.generatedOf[st](w) : t.generated[st]}</>;
     }
     case "alert": return <>{t.alert}</>;
-    case "delegated": return <>{t.delegated(executor(String(a.assignee ?? "")))} {item}</>;
-    case "dispatched": return <>{t.dispatched(executor(String(a.executor ?? "")))} {item}</>;
+    case "delegated": return <>{t.delegated(executor(String(a.assignee ?? "")))} {item}{a.waiting ? ` · ${t.alsoPhase(label("phase", "waiting"))}` : ""}</>;
+    case "dispatched": return <>{t.dispatched(executor(String(a.executor ?? "")))} {item}{a.waiting ? ` · ${t.alsoPhase(label("phase", "waiting"))}` : ""}</>;
     case "dispatch_updated": return <>{t.dispatchUpdated(executor(String(a.executor ?? "")), t.dispatchState[String(a.state)] ?? String(a.state ?? ""))}</>;
     case "reported": return <>{t.reported(executor(String(a.assignee ?? "")), label("phase", String(a.phase)))} {item}</>;
     case "rejected": return <>{t.rejected}</>;
@@ -225,7 +229,30 @@ function Raw({ steps }: { steps: TraceStep[] }) {
   return <PreText className="raw-steps">{steps.map((s) => JSON.stringify(s, null, 1)).join("\n")}</PreText>;
 }
 
-function Line({ e, prev, subjects, extra }: { e: TraceEntry; prev?: string; subjects?: boolean; extra?: ReactNode }) {
+/** 这一行已在本页讨论里的那条发言：发言本身，或作为递话写下的发言。 */
+function saidIn(e: TraceEntry, said?: Set<string>): string | undefined {
+  const id = e.kind === "progress" ? e.args?.id : e.kind === "run" && e.args?.state === "steered" ? e.args?.comment : undefined;
+  return said && id != null && said.has(String(id)) ? String(id) : undefined;
+}
+
+/** 同一时刻「本事项等待中 · 等 X」与「派给 X」（没有时是「X 开始做」）是同一次派活：并成派出那一行，原始记录一起并过去。 */
+export function absorbWaiting(es: TraceEntry[]): TraceEntry[] {
+  const out = [...es];
+  const gone = new Set<number>();
+  es.forEach((p, i) => {
+    const a = p.args ?? {};
+    if (p.kind !== "phase" || a.to !== "waiting" || a.waiting_kind !== "executor") return;
+    const same = (e: TraceEntry, kind: string, key: string) => e.kind === kind && !e.args?.waiting && String(e.args?.[key]) === String(a.waiting_ref) && Date.parse(e.at) === Date.parse(p.at);
+    let j = out.findIndex((e) => same(e, "delegated", "assignee"));
+    if (j < 0) j = out.findIndex((e) => same(e, "dispatched", "executor"));
+    if (j < 0) return;
+    out[j] = { ...out[j], args: { ...out[j].args, waiting: true }, steps: [...out[j].steps, ...p.steps] };
+    gone.add(i);
+  });
+  return out.filter((_, i) => !gone.has(i));
+}
+
+function Line({ e, prev, subjects, extra, said }: { e: TraceEntry; prev?: string; subjects?: boolean; extra?: ReactNode; said?: Set<string> }) {
   const who = useWho();
   // 导入的变更只知道日期时（payload.precision 为 day）只显示到日（§7.1）。
   const day = e.steps.some((x) => (x.payload as { precision?: string } | undefined)?.precision === "day");
@@ -235,11 +262,19 @@ function Line({ e, prev, subjects, extra }: { e: TraceEntry; prev?: string; subj
   const fmt = (n: number) => n.toLocaleString(locale());
   // 运行写的行：主语是那个执行者（点进执行者详情）；运行起止与派出带一个去运行轨迹的链接。
   const runChip = e.run && (e.kind === "run" || e.kind === "dispatched") ? <> · <Link className="run-chip" to={"/runs/" + encodeURIComponent(e.run.id)}>{t.runLink}</Link></> : null;
+  const c = saidIn(e, said);
+  const what = c ? (
+    // 全文在讨论里：这里只留一行，点链接滚到讨论里的那条（锁点在地址里，可转发）
+    <span className="what said-line">
+      <span className="line-1"><What e={e} subjects={subjects} /></span>
+      <Link to={{ hash: commentAnchor(c) }} onClick={() => document.getElementById(commentAnchor(c))?.scrollIntoView?.({ block: "start" })}>{t.toComment}</Link>{runChip}{extra}
+    </span>
+  ) : <span className="what"><What e={e} subjects={subjects} />{mat ? ` · ${t.material(fmt(mat.sent_chars), fmt(mat.original_chars))}` : ""}{runChip}{extra}</span>;
   return (
     <li data-kind={e.kind}>
       <div className="trace-line">
         <span className="who">{e.run?.executor ? <ExecutorLink id={e.run.executor} name={e.run.name} /> : who(e.who)}</span>
-        <span className="what"><What e={e} subjects={subjects} />{mat ? ` · ${t.material(fmt(mat.sent_chars), fmt(mat.original_chars))}` : ""}{runChip}{extra}</span>
+        {what}
         <time className="when" dateTime={e.at} title={day ? at : new Date(e.at).toLocaleString(locale())}>{at}</time>
       </div>
       <Raw steps={e.steps} />
@@ -247,26 +282,27 @@ function Line({ e, prev, subjects, extra }: { e: TraceEntry; prev?: string; subj
   );
 }
 
-function Group({ g, prev, subjects }: { g: TraceEntry[]; prev?: string; subjects?: boolean }) {
+function Group({ g, prev, subjects, said }: { g: TraceEntry[]; prev?: string; subjects?: boolean; said?: Set<string> }) {
   const t = useT(strings);
   const [open, setOpen] = useState(false);
-  if (g.length === 1) return <Line e={g[0]} prev={prev} subjects={subjects} />;
+  if (g.length === 1) return <Line e={g[0]} prev={prev} subjects={subjects} said={said} />;
   const toggle = <> <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t.hideMore : t.showMore(g.length - 1)}</button></>;
   return (
     <>
-      <Line e={g[0]} prev={prev} subjects={subjects} extra={toggle} />
-      {open && g.slice(1).map((e, i) => <Line key={i} e={e} prev={g[i].at} subjects={subjects} />)}
+      <Line e={g[0]} prev={prev} subjects={subjects} extra={toggle} said={said} />
+      {open && g.slice(1).map((e, i) => <Line key={i} e={e} prev={g[i].at} subjects={subjects} said={said} />)}
     </>
   );
 }
 
-/** 一份经过的列表：事项经过先列来源消息，再列事项本身。 */
-export function TraceList({ data }: { data: TraceData }) {
+/** 一份经过的列表：事项经过先列来源消息，再列事项本身。said 是本页讨论里的发言 id（只在事项详情页传）。 */
+export function TraceList({ data, said }: { data: TraceData; said?: Set<string> }) {
   const t = useT(strings);
   const origins = data.origins ?? [];
   // 事项经过里的来源消息写出标题，并能单独打开那条消息的经过。
   const from = (o: TraceData) => o.entries.map((e) => (e.kind === "arrived" && o.message ? { ...e, args: { ...e.args, subject: o.message.subject, origin: o.message.id } } : e));
-  const entries = expand([...origins.flatMap(from), ...[...data.entries].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))]);
+  const own = [...data.entries].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const entries = expand([...origins.flatMap(from), ...(said ? absorbWaiting(own) : own)]);
   if (!entries.length) return <p className="sub">{t.empty}</p>;
   const subjects = origins.length > 0;
   const groups = fold(entries);
@@ -274,7 +310,7 @@ export function TraceList({ data }: { data: TraceData }) {
     <>
       <ol aria-label={t.title} className="rows trace">
         {groups.map((g, i) => (
-          <Group key={i} g={g} subjects={subjects} prev={i > 0 ? groups[i - 1][groups[i - 1].length - 1].at : undefined} />
+          <Group key={i} g={g} subjects={subjects} said={said} prev={i > 0 ? groups[i - 1][groups[i - 1].length - 1].at : undefined} />
         ))}
       </ol>
       {data.more_origins ? <p className="sub">{t.moreOrigins(data.more_origins)}</p> : null}
@@ -283,7 +319,7 @@ export function TraceList({ data }: { data: TraceData }) {
 }
 
 /** 按路径取一份经过并显示；rev 变化时重取（事项详情写入后）。 */
-export function TraceView({ path, rev }: { path: string; rev?: unknown }) {
+export function TraceView({ path, rev, said }: { path: string; rev?: unknown; said?: Set<string> }) {
   const t = useT(strings);
   const { api } = useSession();
   const [data, setData] = useState<TraceData | null>(null);
@@ -297,7 +333,7 @@ export function TraceView({ path, rev }: { path: string; rev?: unknown }) {
   }, [api, path, rev]);
   if (error != null) return <ErrorNote error={error} />;
   if (!data) return <Skeleton label={t.loading} />;
-  return <TraceList data={data} />;
+  return <TraceList data={data} said={said} />;
 }
 
 /** /sources/events/:id：一条消息的处理经过单独成页（消息来源下的子页，不是一级页面）。 */
