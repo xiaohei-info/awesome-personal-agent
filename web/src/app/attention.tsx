@@ -22,12 +22,20 @@ export interface Confirm {
   /** 启动请求：待确认的声明本身（声明名、命令、提交者、警示，declaration.tsx）。 */
   decl?: DeclRec;
 }
+/** 来源处理结论的一条（§9.3）：要你定指向建议（item），知道一下指向来源事件（event）；state 由服务端现算，页面不自己判。 */
+export interface ReminderEntry {
+  kind: "decide" | "notice";
+  item?: string;
+  event?: string;
+  title: string;
+  state?: "pending" | "accepted" | "dropped" | "converted";
+}
 /** 提醒：退回网页、还没确认的投递，扣除决策类、系统类与简报类（它们各在问题卡、状态页、简报页出现，不在这里再算）。 */
 export interface Reminder {
   id: string;
   item: string;
   class: string;
-  content: { title: string; summary?: string; web_url?: string };
+  content: { title: string; summary?: string; web_url?: string; entries?: ReminderEntry[] };
   injections?: { injected_to_session: string; at: string }[];
   suppressed?: string;
 }

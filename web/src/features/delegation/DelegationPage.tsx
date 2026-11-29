@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { Link } from "react-router-dom";
+import { EmptyState, MarkdownInline, Skeleton } from "../../app/ui";
 import { ApiError } from "../../app/api";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -85,7 +86,7 @@ function Row({ c, report, kinds, stalled, onDone }: { c: Child; report?: Step; k
 
   return (
     <article aria-label={c.title} id={"d-" + c.id}>
-      <h3>{c.title}</h3>
+      <h3><Link to={"/items/" + encodeURIComponent(c.id)}>{c.title}</Link></h3>
       <p className="meta">
         {t.executor}
         <strong>{c.assignee ?? t.unassigned}</strong>
@@ -97,7 +98,7 @@ function Row({ c, report, kinds, stalled, onDone }: { c: Child; report?: Step; k
       </p>
       <p>
         {t.progress}
-        {c.status_label || t.noReport}
+        {c.status_label ? <MarkdownInline source={c.status_label} /> : t.noReport}
         {r && t.report(label("outcome", r.outcome), new Date(report!.at).toLocaleString(locale()))}
       </p>
       {ev.length > 0 && (
@@ -136,7 +137,7 @@ function Row({ c, report, kinds, stalled, onDone }: { c: Child; report?: Step; k
 }
 
 // 派给执行者的活（界面设计 §9.6）：「执行者」入口的「委派」页签；状态页「久无回音」、委派事项详情也链到这里。
-// Agent 后台运行看诊断 › 运行记录与事项详情的 Agent 处理。判定都在服务端，本页只读并提供改派、重新委派。
+// Agent 后台运行看诊断 › 运行记录与事项详情的讨论。判定都在服务端，本页只读并提供改派、重新委派。
 export function DelegationPage() {
   const { api } = useSession();
   const t = useT(strings);

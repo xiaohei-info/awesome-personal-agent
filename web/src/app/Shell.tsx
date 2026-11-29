@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, typ
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { BackBar, COUNTS_EVENT } from "./page";
 import { AttentionProvider, useAttention } from "./attention";
+import { RunningProvider, useRunning } from "./running";
 import { DIAG, MOBILE, SETTINGS, SETTINGS_HOME, buildNav, featureAt, settingsGroups, type Entry, type Feature, type NavModel } from "./registry";
 import { SettingsHome } from "./SettingsHome";
 import { useLang, useT } from "./i18n";
@@ -35,7 +36,9 @@ export function Shell(props: { features: Feature[] }) {
   const { pathname } = useLocation();
   return (
     <AttentionProvider api={api} lang={lang} pathname={pathname}>
-      <ShellBody {...props} />
+      <RunningProvider api={api}>
+        <ShellBody {...props} />
+      </RunningProvider>
     </AttentionProvider>
   );
 }
@@ -55,6 +58,7 @@ function ShellBody({ features: all }: { features: Feature[] }) {
   const [more, setMore] = useState(false);
   const [help, setHelp] = useState(false);
   const attention = useAttention();
+  const { active: running } = useRunning();
   const status = attention?.status ?? null;
   useHashLanding(pathname, hash);
   useLeaveGuard(t.leaveUnsaved);
@@ -93,6 +97,7 @@ function ShellBody({ features: all }: { features: Feature[] }) {
   // 入口上的数字只取注意力汇总：等你决定是红色，建议是灰色；页签上的灰色数量（抽查）不上浮到入口（界面设计 §5.1）。
   const badgeOf = (fs: Feature[]): { n: number; quiet: boolean } => {
     const b = fs.find((f) => f.badge)?.badge;
+    if (b === "running") return { n: running?.length ?? 0, quiet: true };
     if (!b || !attention) return { n: 0, quiet: true };
     return b === "decide" ? { n: attention.decide, quiet: false } : { n: attention.proposals, quiet: true };
   };

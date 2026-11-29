@@ -118,3 +118,33 @@ func delegationRow(tx *store.Tx, child string) (row, error) {
 	from, agent, err := originOf(tx, child)
 	return row{keys: []string{policy.RowDelegationResult}, floor: true, from: from, fromAgent: agent}, err
 }
+
+// runStopped 处理一条 run.stopped（§13.6）：同一次停止只给发起方一条通知。由 APA 拉起的委派走委派结果那一行（发起方那一层，
+// 后台运行发起的不推）；其余运行走"Agent 运行"那一行。不另推失败、不问本人：事项保持原样，可重跑或改派。
+func (a *Attention) runStopped(tx *store.Tx, pol policy.Policy, e domain.Event) error {
+	it, err := items.Get(tx, e.Object)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	started, err := delegation.Started(tx, it.ID)
+	if err != nil {
+		return err
+	}
+	id := fmt.Sprintf("push:run:%s:stopped:%d", it.ID, e.Seq)
+	if started {
+		from, _, err := originOf(tx, it.ID)
+		if err != nil || from == "" {
+			return err
+		}
+		id = DelegationResultID(it.ID, e.Seq)
+	}
+	who := "Agent"
+	if e.Actor.Type == domain.ActorHuman {
+		who = "你"
+	}
+	return a.offer(tx, pol, held{id: id, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: 1,
+		content: domain.DeliveryContent{Title: "已停止：" + it.Title, Summary: who + "停下了这次运行，事项保持原样 —— 可重跑或改派。", WebURL: a.o.WebURL(it.ID)}})
+}

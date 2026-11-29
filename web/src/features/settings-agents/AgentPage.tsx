@@ -219,9 +219,9 @@ function Records({ e }: { e: Entry }) {
     <section aria-label={t.records} className="panel stack">
       <h2>{t.records}</h2>
       <ul className="plain">
-        <li><Link to={"/agent-changes" + q}>{t.recChanges}</Link></li>
-        <li><Link to={"/rule-changes" + q}>{t.recRules}</Link></li>
-        <li><Link to="/runs?kind=agent">{t.recRuns}</Link></li>
+        <li><Link to={"/audit" + q + "&view=agents"}>{t.recChanges}</Link></li>
+        <li><Link to={"/audit" + q + "&view=rules"}>{t.recRules}</Link></li>
+        <li><Link to={"/runs" + q}>{t.recRuns}</Link></li>
       </ul>
     </section>
   );

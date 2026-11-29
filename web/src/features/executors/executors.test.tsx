@@ -101,7 +101,8 @@ describe("谁在替你干活（§6.17）", () => {
     expect(within(await screen.findByRole("article", { name: "自动化" })).getByText("日常")).toBeInTheDocument();
     const main = roles.getByRole("combobox", { name: "主执行者" });
     expect(main).toHaveValue("");
-    expect(within(main).getByRole("option", { name: /Paseo · quick @ mbp/ })).toBeDisabled();
+    expect(within(main).queryByRole("option", { name: /Paseo · quick @ mbp/ })).toBeNull(); // 不在本机的收在折叠分组里
+    expect(within(roles.getByText("在其他机器上，只能用于委派").closest("details")!).getByText(/Paseo · quick @ mbp · 在 mbp 上/)).toBeInTheDocument();
     expect(within(main).getByRole("option", { name: "Acc · 声明已停用" })).toBeDisabled(); // 声明停用的置灰并注明
     expect(within(screen.getByRole("article", { name: "Acc" })).getByText("声明已停用")).toBeInTheDocument();
     await userEvent.selectOptions(main, "hermes.delegate_task.apa");

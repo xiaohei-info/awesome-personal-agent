@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { EmptyState, ErrorBoundary, Skeleton } from "../../app/ui";
-import { Link } from "react-router-dom";
+import { EmptyState, ErrorBoundary, MarkdownInline, Skeleton } from "../../app/ui";
+import { Link, Route, Routes } from "react-router-dom";
+import { ExecutorDetail } from "./ExecutorDetail";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { errorText as msg, locale, useT } from "../../app/i18n";
 import { Val } from "../../app/values";
 import { evidenceEntries, type Evidence } from "../../app/evidence";
 import { usePolicyDocs, type Doc, type Save } from "../../app/policy-cards";
-import { executorName, type Executor } from "./ExecutorPick";
+import { Elsewhere, executorName, type Executor } from "./ExecutorPick";
 import { strings } from "./strings";
 
 // 形状对应 GET /v1/executors、GET /v1/items?kind=delegation、GET /v1/audit/events?type=delegation.reported、
@@ -24,6 +25,15 @@ const TERMINAL = new Set(["done", "dropped"]);
 interface Card { e: Executor; listed: boolean; open: Child[]; last?: Step; sessions: Dispatch[] }
 
 export function ExecutorsPage() {
+  return (
+    <Routes>
+      <Route index element={<ExecutorList />} />
+      <Route path=":id" element={<ExecutorDetail />} />
+    </Routes>
+  );
+}
+
+function ExecutorList() {
   const { api } = useSession();
   const t = useT(strings);
   const [cards, setCards] = useState<Card[] | null>(null);
@@ -102,7 +112,7 @@ export function ExecutorsPage() {
           <ErrorBoundary key={e.id}>
           <article className="card" aria-label={executorName(e)} id={"executor-" + e.id}>
             <h2>
-              {executorName(e)}{" "}
+              {listed ? <Link to={"/executors/" + encodeURIComponent(e.id)}>{executorName(e)}</Link> : executorName(e)}{" "}
               {pol?.default_executor === e.id && <span className="badge plain">{t.isDaily}</span>}{" "}
               {pol?.main_executor === e.id && <span className="badge plain">{t.isMain}</span>}
             </h2>
@@ -135,7 +145,7 @@ export function ExecutorsPage() {
             <h3>{t.lastResult}</h3>
             {last?.payload?.report ? (
               <p>
-                <Link to={"/items/" + last.object}>{last.payload.report.summary}</Link>{" "}
+                <Link to={"/items/" + last.object}><MarkdownInline source={last.payload.report.summary} links={false} /></Link>{" "}
                 <span className="sub">{new Date(last.at).toLocaleString(locale())}</span>
                 {evidenceEntries(last.payload.report.evidence).map(([k, v], i) => (
                   <span key={i} className="sub"> · {v.startsWith("http") ? <a href={v} target="_blank" rel="noreferrer">{k}</a> : v}</span>
@@ -161,7 +171,7 @@ export function ExecutorsPage() {
   );
 }
 
-/** 分工：日常执行者、主执行者，选了就存（§6.1 即改即存），旁边短暂写「已保存」；失败时控件回到原值，旁边写原因。不在本机的不能担任。 */
+/** 分工：日常执行者、主执行者，选了就存（§6.1 即改即存），旁边短暂写「已保存」；失败时控件回到原值，旁边写原因。不在本机的不能担任，收在折叠分组里。 */
 function Roles({ pol, save, list }: { pol: Doc; save: Save; list: Executor[] }) {
   const t = useT(strings);
   const [note, setNote] = useState<{ role: string; ok: boolean; text: string } | null>(null);
@@ -179,14 +189,15 @@ function Roles({ pol, save, list }: { pol: Doc; save: Save; list: Executor[] }) 
       <h2>{t.roles}</h2>
       {(["default_executor", "main_executor"] as const).map((role) => {
         const cur = (pol[role] as string | undefined) ?? "";
+        const curEx = list.find((e) => e.id === cur);
         return (
           <div key={role} className="act-row">
             <div>
               <label>{role === "default_executor" ? t.dailyRole : t.mainRole}
                 <select value={cur} onChange={(e) => void pick(role, e.target.value)}>
                   <option value="">{t.roleNone}</option>
-                  {cur && !list.some((e) => e.id === cur) && <option value={cur} disabled>{cur}</option>}
-                  {list.map((e) => <option key={e.id} value={e.id} disabled={e.remote || e.disabled}>{executorName(e)}{e.disabled ? " · " + t.declDisabled : e.remote ? t.unusable : ""}</option>)}
+                  {cur && (!curEx || curEx.remote) && <option value={cur} disabled>{curEx ? executorName(curEx) : cur}</option>}
+                  {list.filter((e) => !e.remote).map((e) => <option key={e.id} value={e.id} disabled={e.disabled}>{executorName(e)}{e.disabled ? " · " + t.declDisabled : ""}</option>)}
                 </select>
               </label>
               <span className="sub">{!cur ? t.roleNoneHint : role === "default_executor" ? t.dailyHint : t.mainHint}</span>
@@ -195,6 +206,7 @@ function Roles({ pol, save, list }: { pol: Doc; save: Save; list: Executor[] }) 
           </div>
         );
       })}
+      <Elsewhere list={list.filter((e) => e.remote)} />
     </section>
   );
 }

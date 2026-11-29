@@ -146,3 +146,29 @@ func TestAgentsMDReaderFailureIsLoggedAndRecordsNoCheck(t *testing.T) {
 		t.Fatalf("no check may be recorded on failure: %+v", v.LastCheck)
 	}
 }
+
+// 读取器随主程序发行：同目录优先，其次发布包的 ../sources/，都没有时按名字走 PATH（只装了主程序的部署也找得到包里的那个）。
+func TestReaderNearExecutable(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "bin", "apa")
+	put := func(p string) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(exe)
+	if got := readerNear(exe); len(got) != 1 || got[0] != "hosted-reader" {
+		t.Fatalf("nothing shipped: %v", got)
+	}
+	put(filepath.Join(root, "sources", "hosted-reader"))
+	if got := readerNear(exe); got[0] != filepath.Join(root, "sources", "hosted-reader") {
+		t.Fatalf("release layout: %v", got)
+	}
+	put(filepath.Join(root, "bin", "hosted-reader"))
+	if got := readerNear(exe); got[0] != filepath.Join(root, "bin", "hosted-reader") {
+		t.Fatalf("beside the binary: %v", got)
+	}
+}

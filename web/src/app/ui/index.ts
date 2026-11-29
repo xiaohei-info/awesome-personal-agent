@@ -13,3 +13,5 @@ export { collapse } from "./motion";
 export { ErrorBoundary } from "./ErrorBoundary";
 export { Highlight, terms } from "./Highlight";
 export { useAutoSave } from "./autosave";
+export { SelectionBar } from "./SelectionBar";
+export { Markdown, MarkdownInline } from "./Markdown";

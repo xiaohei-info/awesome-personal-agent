@@ -131,7 +131,7 @@ func notFound(id string) error {
 	return domain.NewError(domain.CodeNotFound, "delivery "+id+" not found", "check the delivery id")
 }
 
-const cols = "id, item, run, class, route, content, version, state, attempts, next_attempt_at, external_ref, suppressed, origin"
+const cols = "id, item, run, class, route, content, version, state, attempts, next_attempt_at, external_ref, suppressed, origin, created_at"
 
 func ns(t time.Time) int64 { return t.UnixNano() }
 
@@ -155,11 +155,12 @@ func (q *Queue) list(tx *store.Tx, where string, args ...any) ([]domain.Delivery
 		var (
 			d                          domain.Delivery
 			class, content, st, origin string
-			attempts, next             int64
+			attempts, next, created    int64
 		)
-		if err := r.Scan(&d.ID, &d.Item, &d.Run, &class, &d.Route, &content, &d.Version, &st, &attempts, &next, &d.ExternalRef, &d.Suppressed, &origin); err != nil {
+		if err := r.Scan(&d.ID, &d.Item, &d.Run, &class, &d.Route, &content, &d.Version, &st, &attempts, &next, &d.ExternalRef, &d.Suppressed, &origin, &created); err != nil {
 			return err
 		}
+		d.CreatedAt = time.Unix(0, created).UTC()
 		if origin != "" {
 			if err := json.Unmarshal([]byte(origin), &d.Origin); err != nil {
 				return fmt.Errorf("delivery %s origin: %w", d.ID, err)
@@ -481,6 +482,12 @@ func (q *Queue) Injectable(tx *store.Tx) ([]domain.Delivery, error) {
 // Unread 返回 Web 未读：退回 Web 且本人还没确认的投递，按创建顺序。
 func (q *Queue) Unread(tx *store.Tx) ([]domain.Delivery, error) {
 	return q.list(tx, "WHERE state = 'fallback_web' AND read_at = 0 ORDER BY created_at, rowid")
+}
+
+// Created 返回 id 以 prefix 开头、创建于 [from, to) 且没作废的投递，按创建顺序；只读。
+func (q *Queue) Created(tx *store.Tx, prefix string, from, to time.Time) ([]domain.Delivery, error) {
+	return q.list(tx, "WHERE substr(id, 1, ?) = ? AND created_at >= ? AND created_at < ? AND state != 'superseded' ORDER BY created_at, rowid",
+		len(prefix), prefix, ns(from), ns(to))
 }
 
 // Backlog 返回还没送出的投递（pending 与 claimed），按创建顺序；健康视图只读。

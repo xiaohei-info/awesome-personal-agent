@@ -44,6 +44,8 @@ export interface Row {
   /** 被拒的操作者凭据与命令（receipt_failures）。 */
   who?: string;
   cmd?: string;
+  /** 运行故障那一次运行的 id（outcall 的 failures）：看原因落到它的运行轨迹。 */
+  run?: string;
 }
 
 export interface Status {
@@ -86,14 +88,15 @@ export function rowsOf(s: Signal): Row[] {
       const q = (d ?? {}) as { long?: { queued: number }; short?: { queued: number }; timeouts?: string[]; failures?: { run: string; target: string; fault?: { code: string; params?: Record<string, string> } }[] };
       const queued = (q.long?.queued ?? 0) + (q.short?.queued ?? 0);
       const runs = list<string>(q.timeouts);
-      // Agent 运行故障（2026-11-20）：每件事一行，带故障类别码；运行故障是事件，不在「等你决定」里。
+      // Agent 运行故障（失败与超时，2026-11-29 起超时也在 failures 里）：每件事一行，带故障类别码与运行 id；运行故障是事件，不在「等你决定」里。
       const failures = list<{ run: string; target: string; fault?: { code: string; params?: Record<string, string> } }>(q.failures).map((f) => ({
-        ...row("runFail", true, 1, "/items/" + enc(f.target) + "#agent", f.target), code: f.fault?.code, params: f.fault?.params,
+        ...row("runFail", true, 1, "/runs/" + enc(f.run), f.target), code: f.fault?.code, params: f.fault?.params, run: f.run,
       }));
-      const timeouts = runs.length
-        ? [row("outcall", true, runs.length, "/runs?state=timeout&ids=" + enc(runs.join(",")), runs.join(","))]
-        : failures.length
-          ? []
+      // 旧服务端的 failures 不含超时：只有超时 id 时合成一行去运行记录。
+      const timeouts = failures.length
+        ? []
+        : runs.length
+          ? [row("outcall", true, runs.length, "/runs?state=timeout&ids=" + enc(runs.join(",")), runs.join(","))]
           : [row("outcall", true, s.count, "/runs?state=timeout")];
       return [...timeouts, ...failures, ...(queued ? [row("queue", false, queued)] : [])];
     }
