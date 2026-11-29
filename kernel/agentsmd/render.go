@@ -159,18 +159,24 @@ func dropEmptySections(s string) string {
 
 // guideline 读一个范围（project 为空是全局）的规范当前修订；没有规范或尚未生效返回空。
 func guideline(tx *store.Tx, project string) (content, rev string, err error) {
+	content, rev, _, err = guidelineOf(tx, project)
+	return content, rev, err
+}
+
+// guidelineOf 同 guideline，另返回材料 id。
+func guidelineOf(tx *store.Tx, project string) (content, rev, id string, err error) {
 	ms, err := materials.List(tx, project)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	for _, m := range ms {
 		if m.Kind != materials.KindGuideline || m.Project != project || m.Location != "" || m.CurrentRev == "" {
 			continue
 		}
 		_, v, err := materials.Show(tx, m.ID, "")
-		return v.Content, v.ID, err
+		return v.Content, v.ID, m.ID, err
 	}
-	return "", "", nil
+	return "", "", "", nil
 }
 
 // designIndex 只列本仓库托管的、路径仍在默认分支上的文档。

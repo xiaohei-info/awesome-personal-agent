@@ -300,6 +300,14 @@ func (s *Service) evaluate(c *command.Ctx, in checkIn) (Verdict, Render, string,
 			return vd, rec, "", err
 		}
 	}
+	if !known && fh != "" {
+		// 已合回并确认的手写文件（导入）：正文就是项目规范，sync 用渲染替换它，不再当作新的手改。
+		pc, _, err := guideline(c.Tx, p.ID)
+		if err != nil {
+			return vd, rec, "", err
+		}
+		known = pc != "" && fh == sum(dropEmptySections(pc))
+	}
 	state := ""
 	switch {
 	case fh == rec.Hash:

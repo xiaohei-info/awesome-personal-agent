@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
@@ -213,8 +214,25 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID string, remote boo
 		if mention {
 			b.WriteString(discussion(tx, parentID))
 		}
+		b.WriteString(remoteGuide(tx, child.Project))
 	}
 	return b.String()
+}
+
+// remoteGuide 是远程运行随提示词带的项目规范（§12.5）：本机运行经 apa context 读，委派提示词不放正文。
+// 读不到规范时不带，不挡启动。
+func remoteGuide(tx *store.Tx, project string) string {
+	if project == "" {
+		return ""
+	}
+	g, err := agentsmd.RemoteGuide(tx, project)
+	switch {
+	case err != nil || g == nil:
+		return ""
+	case g.Mode == agentsmd.ModeLink:
+		return fmt.Sprintf("项目规范（rev=%s）：正文 %dKB，超过 %dKB 未随附；工作目录有本项目的 AGENTS.md 时以它为准。\n", g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024)
+	}
+	return "项目规范（rev=" + g.Rev + "）：\n----- 项目规范 -----\n" + strings.TrimRight(g.Content, "\n") + "\n----- 项目规范结束 -----\n"
 }
 
 // 不在本机的执行者随提示词带的讨论：最近 threadN 条发言，每条至多 threadRunes 字。

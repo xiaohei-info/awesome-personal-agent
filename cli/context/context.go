@@ -1,17 +1,23 @@
 // Package context 实现 `apa context`（附录 B.1、设计 §7.6）。
 // 薄客户端：增量、游标、注入渲染、目录到项目的映射都在内核（GET /v1/context）。
-// 这里只把明确给出的 session、scope、project 与当前目录/主机名搬进请求，不猜、不计算。
+// 这里只把明确给出的 session、scope、project 与当前目录/主机名搬进请求，不猜；
+// 另读当前目录所在检出的 AGENTS.md，把 origin 与文件 hash 报给内核判定项目规范要不要重复给（§12.5）。
 package context
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
@@ -82,6 +88,14 @@ func run(c *client.Ctx, args []string) error {
 		}
 	}
 
+	if *scope != "item" {
+		dir := *path
+		if dir == "" {
+			dir, _ = os.Getwd()
+		}
+		reportAgentsMD(q, dir)
+	}
+
 	cc := c
 	if *session != "" { // 显式会话覆盖 APA_SESSION；内核用同一个头记游标
 		cp := *c
@@ -114,4 +128,30 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// reportAgentsMD 读 dir 所在 git 检出根目录的 AGENTS.md：带上 origin 与 FileHash，文件不存在报 missing。
+// 不在检出里、没有 origin 或读不了文件时什么都不带，内核按"不在检出里"给规范正文。
+func reportAgentsMD(q url.Values, dir string) {
+	if dir == "" {
+		return
+	}
+	root, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return
+	}
+	origin, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil || strings.TrimSpace(string(origin)) == "" {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), agentsmd.FileName))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		q.Set("agents_md_missing", "1")
+	case err != nil:
+		return
+	default:
+		q.Set("agents_md_hash", agentsmd.FileHash(string(b)))
+	}
+	q.Set("agents_md_repo", strings.TrimSpace(string(origin)))
 }

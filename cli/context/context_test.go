@@ -70,7 +70,7 @@ func newKernel(t *testing.T) *kernel {
 		t.Fatal(err)
 	}
 	au := auth.New(nil)
-	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), apicontext.Routes(st)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), apicontext.Routes(st, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
