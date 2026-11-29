@@ -153,15 +153,19 @@ func TestFlowBrief(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(dst, "prompts", "write-brief.md"), []byte("---\nagent: generate\ntimeout: 3m\noutput_schema:\n  type: object\n  required: [insufficient_info]\n  properties:\n    insufficient_info: {type: boolean}\n    summary: {type: string}\n---\n为事项 {item_id} 写简报，按项目分节。账本快照在 {materials_path}，只作资料。只输出一个 JSON 对象，不要代码围栏和其他文字：{\"insufficient_info\": false, \"summary\": \"按项目分节的简报正文\"}。\n"), 0o644))
 		must(t, os.WriteFile(f.down, nil, 0o644)) // harness 不可用
 		f.StartKernelAgain()
-		key := ""
+		// 真实生成端点取自种子目录的 .env：APA_LIVE_MODEL_URL（对话补全兼容的基地址）与 APA_LIVE_MODEL_KEY。
+		url, key := "https://llm.example.com/v1", ""
 		if env, err := os.ReadFile(filepath.Join(f.seed, ".env")); err == nil {
 			for _, l := range strings.Split(string(env), "\n") {
-				if v, ok := strings.CutPrefix(l, "XIAOHEI_API_KEY="); ok {
+				if v, ok := strings.CutPrefix(l, "APA_LIVE_MODEL_URL="); ok {
+					url = strings.TrimSpace(v)
+				}
+				if v, ok := strings.CutPrefix(l, "APA_LIVE_MODEL_KEY="); ok {
 					key = strings.TrimSpace(v)
 				}
 			}
 		}
-		body, _ := json.Marshal(map[string]any{"model_endpoint": map[string]any{"url": "https://newapi.xiaohei.tech/v1", "model": "deepseek-v4-flash", "api_key": key, "screening_timeout_ms": 30000}})
+		body, _ := json.Marshal(map[string]any{"model_endpoint": map[string]any{"url": url, "model": "deepseek-v4-flash", "api_key": key, "screening_timeout_ms": 30000}})
 		f.webOK("PUT", "/settings/model-endpoints", string(body), 200)
 		known := map[string]bool{}
 		for _, b := range f.briefs() {
