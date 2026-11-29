@@ -14,6 +14,7 @@ import { PROJECT_STATUS } from "../../app/ids";
 import { Pick, Val } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { ScopeRadios } from "../sources/Outbound";
+import { GuidelineCard } from "./GuidelineCard";
 
 // 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、
 // GET /v1/executors、PUT /v1/settings/projects/{id}/allowed-executors（附录 B.2；body 带 executors 与 match）。
@@ -149,6 +150,7 @@ function ProjectDetail() {
       <p className="backbar"><Link to="/projects">{t.back}</Link></p>
       <h1>{p.name} {inbox && <span className="badge">{t.builtin}</span>}</h1>
       {p.intro ? <p className="lede">{p.intro}</p> : inbox && <p className="lede">{t.inboxHint}</p>}
+      <GuidelineCard key={p.id} p={p} />
       <ProjectItems id={p.id} />
       <ProjectMaterials project={p.id} />
       {/* 进项目是来看事的：名称、仓库、执行者这些设置低频，收在页底，仍是它们唯一的编辑处。 */}

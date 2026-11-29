@@ -152,7 +152,7 @@ describe("ACT-HST-06 发起修改走委派", () => {
 });
 
 describe("ACT-HST-08 项目页集中查看", () => {
-  it("材料视图只含本项目、托管型与自有型并列标明来源；规范单列；托管型只读且可展开", async () => {
+  it("材料视图只含本项目、托管型与自有型并列标明来源；规范在页顶的规范卡片；托管型只读且可展开", async () => {
     mount(server({ content: [READY] }).impl, "/projects/acc-work");
     const mats = within(await screen.findByRole("region", { name: "材料" }));
     expect(await mats.findByText(/登录方案/)).toBeInTheDocument();
@@ -161,7 +161,7 @@ describe("ACT-HST-08 项目页集中查看", () => {
     expect(lis.find((l) => l.textContent?.includes("周会纪要"))).toHaveTextContent("在 APA 里");
     expect(mats.queryByText("别的项目纪要")).not.toBeInTheDocument();
     expect(mats.queryByText("项目规范")).not.toBeInTheDocument();
-    const rules = within(screen.getByRole("region", { name: "规范" }));
+    const rules = within(screen.getByRole("region", { name: "项目规范" }));
     expect(await rules.findByText(/先问再做/)).toBeInTheDocument();
     await userEvent.click(mats.getByRole("button", { name: "登录方案" }));
     expect(await screen.findByTestId("hosted-content")).toHaveTextContent("默认分支正文");
