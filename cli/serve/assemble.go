@@ -383,7 +383,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		_, pol, err := kpolicy.Current(tx)
 		return pol.Limits.Long(cfg.MaxSubprocesses), pol.Limits.Short(cfg.MaxShortSubprocesses), err
 	}
-	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result,
+	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result,
 		OnStarted: func(r domain.Run) { bg.Started(r) }}) // bg 在调度器之后建好，运行在 Recover 或 Dispatch 之后才会拉起
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn

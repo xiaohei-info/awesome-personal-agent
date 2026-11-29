@@ -181,11 +181,10 @@ func (t Target) AccessReason(request string) string {
 	if t.Reason != "" {
 		return t.Reason
 	}
-	ranks := map[string]int{"read": 1, "edit": 2, "full": 3}
 	if _, ok := t.Record.Declaration.Headless.Access[request]; !ok {
 		return "无头运行声明未提供权限档位：" + request
 	}
-	if ranks[request] == 0 || ranks[request] > ranks[t.Access] {
+	if accessRank[request] == 0 || accessRank[request] > accessRank[t.Access] {
 		return fmt.Sprintf("权限卡上的工具档位已调低：这次运行要 %s，%s 现在是 %s", request, t.Name(), t.Access)
 	}
 	return ""
@@ -290,9 +289,17 @@ func replaceAll(in []string, old, v string) []string {
 	return out
 }
 
-// CheckRun 在入队与出队时按运行快照复核（§14.5）：所属声明仍是拉起时那一版，权限卡仍放到这次的工具档。
-// 快照里没有执行者的旧运行（执行者统一切换前入队）按声明复核。
-func CheckRun(tx *store.Tx, run domain.Run) error {
+// CheckRun 在入队与出队（要执行拉起命令）时按运行快照复核（§14.5）：所属声明仍是拉起时那一版且没停用，执行者仍在名录里，
+// 权限卡仍放到这次的工具档。快照里没有执行者的旧运行（执行者统一切换前入队）按声明复核。
+func CheckRun(tx *store.Tx, run domain.Run) error { return checkRun(tx, run, false) }
+
+// CheckStarted 复核已经拉起的运行（续等、重启后对账）：只看授权——执行者仍在名录里、权限卡仍放到这次的工具档；
+// 不比声明版本、不看停用。续等、取消与递话用入队时冻结在运行规格里的命令，换声明或停用只拦新的拉起（§13.6、§14.12）。
+func CheckStarted(tx *store.Tx, run domain.Run) error { return checkRun(tx, run, true) }
+
+var accessRank = map[string]int{"read": 1, "edit": 2, "full": 3}
+
+func checkRun(tx *store.Tx, run domain.Run, started bool) error {
 	snap := run.AgentSnapshot
 	if snap == nil {
 		return nil
@@ -303,6 +310,19 @@ func CheckRun(tx *store.Tx, run domain.Run) error {
 	}
 	key := policy.AgentKey(snap.AgentID)
 	t := Target{Key: key, Access: pol.Card(key).Tool, Entry: Entry{Executor: Executor{ID: snap.Executor, Label: snap.AgentName}}}
+	if snap.Executor != "" {
+		if e, ok, err := Get(tx, snap.Executor); err != nil {
+			return err
+		} else if !ok || e.Harness != key {
+			return conflict("执行者 %s 已不在名录里或换了声明，请重新运行", snap.Executor)
+		}
+	}
+	if started {
+		if r := accessRank[run.Access]; r == 0 || r > accessRank[t.Access] {
+			return conflict("权限卡上的工具档位已调低：这次运行要 %s，%s 现在是 %s", run.Access, t.Name(), t.Access)
+		}
+		return nil
+	}
 	rec, ok, err := record(tx, key, 0, StateActive)
 	if err != nil {
 		return err
@@ -318,18 +338,11 @@ func CheckRun(tx *store.Tx, run domain.Run) error {
 		return conflict("%s 没有已确认的无头运行声明", t.Name())
 	}
 	t.Record = rec
-	if snap.Executor != "" {
-		if e, ok, err := Get(tx, snap.Executor); err != nil {
-			return err
-		} else if !ok || e.Harness != key {
-			return conflict("执行者 %s 已不在名录里或换了声明，请重新运行", snap.Executor)
-		}
-	}
 	if reason := t.AccessReason(run.Access); reason != "" {
 		return conflict("%s", reason)
 	}
 	if rec.Rev != snap.DeclarationRev {
-		return conflict("启动声明已变更，请重新运行")
+		return conflict("%s 的声明已换版，请重跑", t.Name())
 	}
 	return nil
 }

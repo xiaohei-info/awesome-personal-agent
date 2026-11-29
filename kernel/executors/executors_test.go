@@ -765,6 +765,19 @@ func TestDisabledDeclarationStopsNewRunsUntilReconfirmed(t *testing.T) {
 		if err := CheckRun(tx, run); exit(err) != domain.ExitConflict || !strings.Contains(err.Error(), "停用") {
 			t.Fatalf("queued run must not start: %v", err)
 		}
+		if err := CheckStarted(tx, run); err != nil {
+			t.Fatalf("a started run keeps going on a disabled declaration (decision 105): %v", err)
+		}
+		gone := run
+		gone.AgentSnapshot = &domain.AgentSnapshot{AgentID: "acme", Executor: "acme.removed", DeclarationRev: 1}
+		if err := CheckStarted(tx, gone); exit(err) != domain.ExitConflict {
+			t.Fatalf("an executor no longer in the roster stops even a started run: %v", err)
+		}
+		full := run
+		full.Access = "full"
+		if err := CheckStarted(tx, full); exit(err) != domain.ExitConflict || !strings.Contains(err.Error(), "调低") {
+			t.Fatalf("a narrowed tool tier stops even a started run: %v", err)
+		}
 		if _, ok, _ := RunHeadless(tx, run); !ok {
 			t.Fatal("a run already started must still find its declaration")
 		}
