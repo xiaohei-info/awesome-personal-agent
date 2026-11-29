@@ -79,10 +79,6 @@ export const CRED_KIND = ["observer", "worker", "delegate", "ext", "webhook"] as
 /** 执行者种类：kernel/executors/executors.go Kind* */
 export const EXECUTOR_KIND = ["native-subagent", "external-cli", "remote-agent", "human"] as const;
 
-/** 「交给 Agent」在账本里就是这个标签：packs/background-run 的 handle-labelled 规则按它拉起后台运行；界面不露出标签名 */
-export const HANDOFF_TAG = "agent-ok";
-export const HANDOFF_RULE = "background-run/event_rules/handle-labelled";
-
 /** 规则模式：kernel/rules/rules.go Mode* */
 export const RULE_MODE = ["off", "observe", "auto"] as const;
 /** 规则组：kernel/packs/pack.go 的 yaml 键 */
@@ -186,7 +182,7 @@ export const PACK = ["brief", "review", "routine", "follow-up", "decision-card",
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "guideline-draft/guideline-check", "background-run/handle-labelled", "delegation-verify/verify-report",
+  "routine/scheduled-routine", "guideline-draft/guideline-check", "delegation-verify/verify-report",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
 export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result"] as const;

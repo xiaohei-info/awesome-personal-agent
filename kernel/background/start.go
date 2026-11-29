@@ -57,18 +57,6 @@ func (s *Service) Attach(x *command.Executor) {
 
 func (s *Service) onDelegate(c *command.Ctx) error {
 	for _, e := range c.Events() {
-		if e.Type == items.EvStartRequested { // 委派子事项的"现在开工"（重跑，如被中断之后）：按它的执行者再走一次委派即开工
-			it, err := items.Get(c.Tx, e.Object)
-			if err != nil {
-				return err
-			}
-			if it.Kind == domain.KindDelegation {
-				if err := s.startIn(c, it.ID, nil); err != nil {
-					return err
-				}
-			}
-			continue
-		}
 		if e.Type != domain.EvDelegationCreated {
 			continue
 		}

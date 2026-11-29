@@ -152,8 +152,7 @@ webhook_mappings:
 | 字段 | 语义 |
 |---|---|
 | `id` | 规则 id |
-| `when` | 平铺的条件：事件类型、kind、阶段变化、tag、项目、来源，以及 `agent_ready: true`（见下）。只支持相等与成员判断，不支持表达式，避免成为第二个规则引擎 |
-| `trigger` | 可选。省略时按事件流匹配；为 `state` 时是状态规则，按事项的当前状态求值（见下） |
+| `when` | 平铺的条件，键只有 `event`、`kind`、`phase`、`to_phase`、`from_phase`、`tag`、`tag_any`、`project`、`assignee`、`source`。只支持相等与成员判断，不支持表达式，避免成为第二个规则引擎；规则只按事件流匹配，命中的是刚发生的事件 |
 | `mode` | 初始模式，只能是 `off` 或 `observe`（事件规则都是动作类） |
 | `do[]` | 枚举动作 |
 
@@ -167,15 +166,6 @@ webhook_mappings:
 | `start_background_run` | 拉起后台运行：`runner`、`prompt`、`cwd`、`access`，可选 `executor`（执行者 id；没写时按主文档 §13.6 的选择顺序取：事项指定的 > 规则固定用的 > 分工，`runner: main_session` 取主执行者，其余取日常执行者）。`runner: task` 时内核先把子事项委派给选出的执行者（与 `apa delegate` 同一路径），运行者在子事项上回执；不在 APA 主机上的执行者不能用于规则拉起的运行。~~可选 `harness`（默认用 Web 设置的默认 harness）~~ **已取消（2026-11-28）**：谁来干活统一为执行者（主文档决定 102），执行者所属的声明决定怎么拉起；写了 `harness` 的包拒绝加载 | §13.6 的前置校验 |
 
 规则动作产生的 Event 不再触发规则。规则内容 hash 记入账本，动作类规则内容变化后回到 `observe`，提醒类规则保持本人上一次的选择（主文档 §14.8）。
-
-**状态规则（`trigger: state`）。** 要表达“事项处在某种状态就该做”而不是“刚发生了某事就该做”时用它，例如“进行中、交给了 Agent 的任务就开工”：新建即 `open`、事后补打标签、从等待转回进行中都一样命中。
-
-- 求值：规则引擎每一轮（每条命令提交后，以及维护循环的每次周期）按 `phase` 取出候选事项，用它们的当前状态匹配其余条件；不看事件流，也不区分状态是谁改出来的。`when` 必须写 `phase`，只能用 `phase`、`kind`、`tag`、`tag_any`、`project`、`assignee`、`source`、`agent_ready`；写 `event`、`to_phase`、`from_phase` 的包被拒绝。
-- 一次性：幂等键是（规则, 事项）。`auto` 命中时先在事项上记一条 `rule.fired`（`trigger: state`），再执行 `do[]`；该事项上已有这条规则的 `rule.fired` 或 `background.launched` 时不再自动执行，执行失败也不重试。`observe` 对每件事只记一条 `rule.observed`。`off` 不求值。
-- 本人“现在开工”不受一次性限制：每次记一条 `trigger: manual` 的 `rule.fired`，`background.launched` 带 `manual: true`；这条记录同样让状态规则之后不再自动为这件事开工。
-- `agent_ready: true`：只能写 `true`，`do[]` 要有 `start_background_run`。按拉起时同一口径选出的执行者能拉起（在执行者名录里、所属声明有已确认的无头运行、在 APA 主机上、声明里有权限卡上那一档工具，主文档 §13.6、§14.5），且事项没有在途运行，才算满足。不满足时这一轮不命中、不留记录，条件成立后的下一轮照常命中。“现在开工”不看它，由动作处理器照旧拒绝并告警。
-- 链路：状态规则也会看到规则动作改出来的状态；拉起的运行取事项当前的链路深度加一，与每事项一次的记录共同防止回环。
-- 切到 `auto` 的那一轮就会对此刻全部满足条件、还没记录的事项动作；切换前可在 `observe` 的记录里看到会动哪些事。
 
 ## C.7 提示词模板
 
@@ -343,23 +333,24 @@ Markdown 模板，占位符由连接模块提供。`agents-md` 包的 `templates
 
 规则模式按（包，规则 id）记在账本里。内置包沿用 v0.1 的规则 id，本人切换过的模式在升级后保持；升级时对提醒类规则初始模式的处理见主文档 §16.5。
 
+事件规则没有 `trigger` 字段：写了它的包按未知字段整包拒收，去掉它、把条件改成按事件匹配（如 `event: item.phase_changed` 加 `to_phase`）即可。条件里写了 `agent_ready` 的规则能加载，命中时按不支持的条件记告警、不执行，删去这个条件即可（主文档 §16.5）。
+
 ## C.12 示例：后台执行规则
 
-用户覆盖 `background-run` 包，增加一条规则：
+本人在数据目录里加一个自己的包，写一条按事件匹配的规则：带 `bg` 标签的任务进入 `open` 时，以主会话角色无人值守处理。
 
 ```yaml
-name: background-run
+name: my-background
 version: 1.0.0
-description: 无人值守运行与续接
+description: 带 bg 标签的任务进入进行中时后台处理
 event_rules:
-  - id: handle-labelled
+  - id: handle-tagged
     mode: observe
-    trigger: state
     when:
-      phase: open
+      event: item.phase_changed
+      to_phase: open
       kind: [task]
-      tag_any: [agent-ok]
-      agent_ready: true
+      tag_any: [bg]
     do:
       - action: start_background_run
         runner: main_session
@@ -380,7 +371,7 @@ run_as: main_session
 结束前用 apa report 写下进展。
 ```
 
-这条规则属于动作类，生效需要三步：加载后是 `observe`，只记录"本来会做什么"；本人在 Web 审阅并切到 `auto`；运行时仍受权限上限、项目允许的执行者、转发白名单和链路深度约束。
+这条规则属于动作类，生效需要三步：加载后是 `observe`，只记录"本来会做什么"；本人在 Web 审阅并切到 `auto`；运行时仍受权限上限、项目允许的执行者、转发白名单和链路深度约束。规则只认事件：建出来就是 `open` 的事项、已在 `open` 时才补上标签的事项都不命中。只想把一件事派出去时不必写规则，在事项讨论里 @ 执行者或用 `apa delegate --start` 即可（主文档 §13.6）。
 
 ## C.13 示例：简报包
 
@@ -451,7 +442,7 @@ default_instruction: |-
 | `review` | 实例参数（周期、项目范围、内容要求 `instruction`、`schedule_days`）；周期时钟规则；任务型提示词（带 `default_instruction`；`materials` 为 `context`、`prior`、`activity`、`open_items`、`due_waiting`、`decisions`、`planned`、`schedule`，不带知会与抽检；`result_fields` 为 `period` 与 `sections[].body`）；写回 `brief` kind，由 `spec.period` 区分周期。开箱默认安排每周五 17:30 |
 | `follow-up` | 跟进梯度时钟规则 `follow-up-interval`（`follow_up`，72 小时一轮，`remind_rounds: 2`~~，`defer_with: follow-up-defer`~~；规则 id 沿用 v0.1）；久未推进规则 `stale-check`（`stale`，每天检查，`stale_after: 14d`）；~~判断型模板 `follow-up-defer`（是非题，上限 0.85，未定取"否"即照常提醒）~~ **已取消（2026-11-23）**：模板已删除，包里不再带模板。v0.1 的三选一判断型模板与逐级升级用的生成型、任务型模板移除 |
 | `decision-card` | 生成型提示词（决策卡片文案，选项按事项上的选项 id 对齐；一句话摘要；材料修订摘要）；~~判断型模板 `delivery-defer`（是非题"这条决策可以晚点送吗"，`single_shot`，上限 0.85，未定取"否"；取代 v0.1 的三选一模板 `delivery-threshold`，"只留 Web 未读"这一去向不再由模型决定）~~ **已取消（2026-11-23）**：模板已删除，推迟多久不可预期、推迟了也不告诉本人，少打扰由安静时段、每天上限、合并与暂停承担；判断型提示词 `web-only-screening`（是非题，`single_shot`，下限 0.20，未定取"是"即升级；**已取消（2026-11-20）**：初筛取消，内核不再调用，文件只读保留）。消费方都是内核：触达（卡片文案~~、投递推迟~~，主文档 §7.4）、事项中心的摘要起草（一句话摘要、修订摘要，主文档 §6.3、§12.4） |
-| `background-run` | `start_background_run` 的状态规则样例（`trigger: state`，每件事自动只开工一次），初始 `observe`；主会话角色的"处理事项"提示词 `handle-item`；委派即开工的任务型提示词 `run-task`（执行者在 APA 主机上，带运行凭据自己回执）与 `run-task-remote`（执行者在别的机器上，不带运行凭据，回报走结构化输出，主文档 §13.6） |
+| `background-run` | 没有规则；委派即开工（`apa delegate --start` 与讨论里的 @）用的任务型提示词 `run-task`（执行者在 APA 主机上，带运行凭据自己回执）与 `run-task-remote`（执行者在别的机器上，不带运行凭据，回报走结构化输出，主文档 §13.6） |
 | `guideline-draft` | 缺规范检测时钟规则；任务型起草提示词 |
 | `agents-md` | AGENTS.md 渲染模板 |
 | `inbound-triage` | 来源规则，按语义类型匹配，包内不出现工具名，适配器换了规则不用改（主文档 §9.7、附录 D）。沿用 v0.1 规则 id 的三条：`github-issue`（代码托管来源的 Issue 新建与打标签，`process`，按仓库归项目）、`calendar-event`（日程新建与更新，`proposed`）、`mail-received`（邮件，`process`，`on_update: attach`）。结构化规则：`reminder-due`（到期的提醒事项，`proposed`）、`reminder-open`（没有到期日的提醒事项 `reminder.open`，`proposed`；只在来源配了 `undated_lists` 时才有这类事件）、`reminder-status`（离开未完成集合的提醒：`reminder.completed` 与 `reminder.out_of_view`，`ignore`，`on_update: attach`；`reminder.completed` 以及 PR 的合并、关闭挂到仍是建议的事项时关掉建议，主文档 §9.4）、`pr-review-requested`（评审与审批请求通知 `notification.review_requested`、`notification.approval_requested`，没有正文，`proposed` 直通进队列，按仓库归项目）、`agents-md-changed`（规范文件变化事件，`ignore`，已由规范检测消费）、`pr-activity`（PR 的合并、关闭与更新，`ignore`）、`pr-discussion`（PR 上的评论与评审，`ignore`，`on_update: attach`）、`issue-comment`（issue 上的评论，`process`，`on_update: attach`）。webhook 校验方案与字段映射（`github-issues`、`github-issue-comments`、`github-pr-reviews`、`github-pr-review-comments`）。判断型提示词 `triage-screen`（统一 judge 模板，是非题，下限 0.15、上限 0.60，未定取"是"，声明 `event_stats`；一次请求同时问"要不要处理"与"急不急"）；任务型提示词 `source-batch`（来源批处理运行说明，正文即设置 › 来源处理里的内置默认，主文档 §9.3、§13.6）。~~`triage-draft`、`triage-extract`、`capture-prescreen`、`merge-batch`~~ **已取消（2026-11-26）**：由统一 judge 与后台批处理 Agent 取代，文件已删除 |

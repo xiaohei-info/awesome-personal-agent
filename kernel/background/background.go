@@ -101,7 +101,8 @@ type Options struct {
 	ContextDir string
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
-	// RerunInterrupted 为真时，运行被中断后由内核重跑一次（item.start，与 Web 上的"重跑"同一条路）；同一事项只自动重跑一次（运行配置 rerun_interrupted，默认关）。
+	// RerunInterrupted 为真时，委派子事项的运行被中断后由内核重跑一次：讨论里的那条说明 @ 同一个执行者，与本人在讨论里重跑同一条路；
+	// 自动重跑出来的那次再被中断不再重跑（运行配置 rerun_interrupted，默认关）。
 	RerunInterrupted bool
 }
 
@@ -278,23 +279,6 @@ func InFlight(tx *store.Tx, item string) (bool, error) {
 // Handler 返回 start_background_run 动作的处理器。
 func (s *Service) Handler() rules.Handler { return s.start }
 
-// Ready 是 start_background_run 的就绪检查（规则条件 agent_ready，C.6）：事项没有在途运行，且与拉起时同一口径选中的 Agent
-// 可用（存在、未停用、有已确认的无头声明、权限上限够这次的 access）。规则本身写不对也按不就绪处理：本人“现在开工”时由 Handler 报错。
-func (s *Service) Ready(ctx context.Context, c rules.Call) (string, error) {
-	sp, err := s.parse(c)
-	if err != nil {
-		return err.Error(), nil
-	}
-	f, err := s.read(ctx, c, sp)
-	if err != nil {
-		return "", err
-	}
-	if f.busy {
-		return "该事项已有在途运行", nil
-	}
-	return f.target.Reason, nil
-}
-
 func (s *Service) start(ctx context.Context, c rules.Call) error {
 	if c.Item == nil {
 		return invalid("start_background_run needs a triggering item, but this rule has none")
@@ -327,7 +311,7 @@ func (s *Service) start(ctx context.Context, c rules.Call) error {
 	wakes := how.launch == policy.LaunchWake
 	var reason string
 	switch {
-	case f.mode != rules.ModeAuto && !c.Requested: // 本人“现在开工”不看规则模式，其余复核照旧
+	case f.mode != rules.ModeAuto:
 		reason = "规则已不是 auto"
 	case t.Reason != "":
 		reason = t.Reason
@@ -482,7 +466,7 @@ func (s *Service) enqueue(ctx context.Context, c rules.Call, f facts, how launch
 			}
 		}
 		p := map[string]any{"agent": run.AgentSnapshot, "run_id": run.ID, "rule": c.Rule, "runner": run.Runner, "launch": run.Launch,
-			"harness": run.Harness, "access": run.Access, "target": run.Target, "manual": c.Requested}
+			"harness": run.Harness, "access": run.Access, "target": run.Target}
 		if c.Instance != nil { // 定时安排拉起的：正在跑与运行轨迹据它写"定时"（§15.3）
 			p["instance"] = c.Instance.ID
 		}
@@ -665,10 +649,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}
 	switch {
 	case run.State == domain.RunStopped: // 有人停下的：事项不动、不代记回执；发起方只收到停止那一条通知（run.stopped，§13.6）
-	case run.State == domain.RunInterrupted: // 被中断：事项不动、不代记"卡住"回执；讨论里记一条说明，发起方经 run.finished 只收到一条"被中断"（§13.6）
-		if err := s.interruptedNote(ctx, run, it); err != nil {
-			return err
-		}
+	case run.State == domain.RunInterrupted: // 被中断：事项不动、不代记"卡住"回执；讨论里的说明在委派记录结束后记（下面），发起方经 run.finished 只收到一条（§13.6）
 	case started: // 委派即开工：结局只经委派结果通知告诉发起方（delegation.Started），不另问本人
 		if failure != "" && !resulted && (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting) {
 			if err := s.unreported(ctx, run, it.ID, failure); err != nil {
@@ -688,16 +669,18 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if err := s.record(ctx, run, it.ID, sid, failure, started && len(hl.Resume) > 0); err != nil {
 		return err
 	}
-	if run.State == domain.RunInterrupted && s.o.RerunInterrupted && it.Phase == domain.PhaseOpen {
-		return s.rerun(ctx, run, it.ID)
+	if run.State == domain.RunInterrupted {
+		return s.interruptedNote(ctx, run, it)
 	}
 	return nil
 }
 
 // interruptedNote 在事项讨论里以内核身份记一条"运行被中断"：委派子事项记在所属事项的讨论里（由 @ 建出的回复发起那条发言），
 // 其余记在事项自己的讨论里；所属事项已结束时记在子事项上。同一次运行只记一次（幂等键带运行 id）。
+// 设置了 rerun_interrupted 时，委派子事项的这条说明同时 @ 原来的执行者（delegate.mention），即重跑一次；
+// 被中断的这次本身是自动重跑出来的（发起它的发言是内核记的）就不再重跑，留给本人。
 func (s *Service) interruptedNote(ctx context.Context, run domain.Run, it domain.Item) error {
-	where, reply := it.ID, ""
+	where, reply, rerun := it.ID, "", false
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
 		parent, ok, err := items.ParentOf(tx, it.ID)
 		if err != nil || !ok || it.Kind != domain.KindDelegation {
@@ -707,11 +690,18 @@ func (s *Service) interruptedNote(ctx context.Context, run domain.Run, it domain
 		if err != nil || p.Phase.Terminal() {
 			return err
 		}
-		where = parent
-		if it.Origin != nil && it.Origin.Source == delegation.OriginMention {
-			reply = it.Origin.Ref
+		where, rerun = parent, s.o.RerunInterrupted && it.Assignee != "" && it.Assignee != s.o.Owner
+		if it.Origin == nil || it.Origin.Source != delegation.OriginMention {
+			return nil
 		}
-		return nil
+		reply = it.Origin.Ref
+		ps, err := items.Progress(tx, parent)
+		for _, pr := range ps {
+			if pr.ID == reply && pr.Actor == systemPrincipal { // 自动重跑出来的
+				rerun = false
+			}
+		}
+		return err
 	}); err != nil {
 		return err
 	}
@@ -719,40 +709,24 @@ func (s *Service) interruptedNote(ctx context.Context, run domain.Run, it domain
 	if f := faultOf(run); f != nil && f.Code == domain.FaultUnreachable {
 		why = "执行者那边一直连不上，重试已用完"
 	}
-	text := "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。事项保持原样，可重跑、改派或放弃；已做的部分以执行者那边为准。"
+	text := "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。事项保持原样，可在讨论里再 @ 执行者重跑、改派，或放弃；已做的部分以执行者那边为准。"
 	in := map[string]any{"id": where, "text": text}
 	if reply != "" {
 		in["reply_to"] = reply
 	}
+	cmd := "item.progress"
+	if rerun {
+		cmd, in["mentions"] = "delegate.mention", []string{it.Assignee}
+		in["text"] = "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。按设置自动重跑一次（@" + it.Assignee + "）；原来那件保持原样，已做的部分以执行者那边为准。"
+	}
 	b, _ := json.Marshal(in)
 	a := system
-	a.OnBehalfOf, a.Run = s.o.Owner, run.ID
-	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: "item.progress",
-		Input: b, Owner: s.o.Owner, IdemKey: "background:interrupted:" + run.ID})
-	return err
-}
-
-// rerun 按设置自动重跑被中断的运行一次：与 Web 上的"重跑"同一条路（item.start），拉起与否照常由后台运行判定。
-// 同一事项已经被中断过的不再自动重跑（上一次自动重跑又被中断，多半是同一个原因），留给本人。
-func (s *Service) rerun(ctx context.Context, run domain.Run, item string) error {
-	n := 0
-	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
-		es, err := eventlog.Query(tx, eventlog.Filter{Object: item, Type: domain.EvRunFinished}, 0, 500)
-		for _, e := range es {
-			var p struct{ State string }
-			if json.Unmarshal(e.Event.Payload, &p) == nil && p.State == string(domain.RunInterrupted) {
-				n++
-			}
-		}
-		return err
-	}); err != nil || n > 1 {
-		return err
-	}
-	b, _ := json.Marshal(map[string]any{"id": item})
-	a := system
 	a.OnBehalfOf = s.o.Owner
-	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: "item.start",
-		Input: b, Owner: s.o.Owner, IdemKey: "background:rerun:" + run.ID})
+	if !rerun { // @ 时不带运行：带上会被认成这次运行的执行者自己 @ 自己
+		a.Run = run.ID
+	}
+	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: cmd,
+		Input: b, Owner: s.o.Owner, IdemKey: "background:interrupted:" + run.ID})
 	return err
 }
 

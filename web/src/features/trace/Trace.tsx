@@ -7,7 +7,6 @@ import { useRaw } from "../../app/raw";
 import { ErrorNote } from "../../app/errors";
 import { useNames } from "../../app/names";
 import { entryOf, useLabel } from "../../app/values";
-import { HANDOFF_TAG } from "../../app/ids";
 import { strings } from "./strings";
 import { RawColumn } from "./RawColumn";
 import { ExecutorLink } from "../executors/RunBits";
@@ -162,13 +161,10 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "edited": {
       const add = strs(a.tags_added), del = strs(a.tags_removed);
       const parts: string[] = [];
-      if (add.includes(HANDOFF_TAG)) parts.push(t.handedToAgent);
-      if (del.includes(HANDOFF_TAG)) parts.push(t.takenBack);
       const rest = strs(a.fields).filter((f) => f !== "tags");
       if (rest.length) parts.push(t.edited(fields(rest)));
-      const plainAdd = add.filter((x) => x !== HANDOFF_TAG), plainDel = del.filter((x) => x !== HANDOFF_TAG);
-      if (plainAdd.length) parts.push(t.tagsAdded(plainAdd.join(t.listSep)));
-      if (plainDel.length) parts.push(t.tagsRemoved(plainDel.join(t.listSep)));
+      if (add.length) parts.push(t.tagsAdded(add.join(t.listSep)));
+      if (del.length) parts.push(t.tagsRemoved(del.join(t.listSep)));
       return <>{parts.length ? parts.join(" · ") : t.editedNothing}</>;
     }
     case "synced": return <>{strs(a.fields).length ? t.synced(fields(a.fields)) : t.editedNothing}</>;

@@ -379,8 +379,8 @@ func TestInterruptedDelegationNotesDiscussionAndNotifiesOnce(t *testing.T) {
 	}
 }
 
-// 设置 rerun_interrupted 打开时，被中断的运行由内核重跑一次（与 Web 上的"重跑"同一条路：item.start，委派子事项按它的执行者
-// 再走一次委派即开工）；默认关；重跑的那次又被中断时不再自动重跑。
+// 设置 rerun_interrupted 打开时，被中断的委派由内核重跑一次：所属事项讨论里的那条说明 @ 原来的执行者（与本人在讨论里重跑同一条路），
+// 默认关；自动重跑出来的那次又被中断时不再重跑。
 func TestRerunInterruptedOnlyWhenSetAndOnce(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		e := setup(t, 0)
@@ -394,28 +394,29 @@ func TestRerunInterruptedOnlyWhenSetAndOnce(t *testing.T) {
 		}
 		parent := e.newItem("ship it", nil, nil)
 		e.open(parent)
-		var child struct{ ID string }
-		_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "README", "start": true}).Value, &child)
+		e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "README", "start": true})
 		e.waitResult()
-		if on { // 重跑的那次又被中断：同一事项不再自动重跑
-			if r := e.waitResult(); r.Run.State != domain.RunInterrupted || r.Run.Target != child.ID {
+		if on { // 重跑的那次又被中断：不再重跑
+			if r := e.waitResult(); r.Run.State != domain.RunInterrupted {
 				t.Fatalf("rerun: %+v", r.Run)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		n, runs := 0, 0
-		for _, ev := range e.ofType(items.EvStartRequested) {
-			if ev.Object == child.ID {
-				n++
+		mentions := 0
+		if err := e.st.View(bg, func(tx *store.Tx) error {
+			ps, err := items.Progress(tx, parent)
+			for _, p := range ps {
+				if strings.Contains(p.Text, "被中断") && slices.Contains(p.Mentions, "px.quick") {
+					mentions++
+				}
 			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
-		for _, r := range e.runList() {
-			if r.Run.Target == child.ID {
-				runs++
-			}
-		}
-		if want := map[bool]int{false: 0, true: 1}[on]; n != want || runs != want+1 {
-			t.Fatalf("rerun_interrupted=%v: %d reruns and %d runs, want %d reruns", on, n, runs, want)
+		want := map[bool]int{false: 0, true: 1}[on]
+		if mentions != want || len(e.runList()) != want+1 {
+			t.Fatalf("rerun_interrupted=%v: %d reruns and %d runs, want %d reruns", on, mentions, len(e.runList()), want)
 		}
 	}
 }

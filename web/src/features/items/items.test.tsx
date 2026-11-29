@@ -310,7 +310,7 @@ describe("关联与按 tag 筛选（ACT-ITEM-12）", () => {
   it("标签、阶段在取回的列表上筛；选项带条数；正在筛一行可逐项去掉或清除全部", async () => {
     const l = ledger();
     l.items[1].phase = "done";
-    mount(l.impl);
+    mount(l.impl, "/items?phase=all");
     expect(await screen.findByRole("link", { name: "item-b" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "已完成 (1)" })).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText("标签"), "urgent");
@@ -331,7 +331,7 @@ describe("关联与按 tag 筛选（ACT-ITEM-12）", () => {
   it("每页 50 条，上一页 / 下一页带位置；换筛选回到第一页", async () => {
     const l = ledger();
     for (let n = 0; n < 60; n++) l.items.push({ id: "item_p" + n, phase: n < 55 ? "open" : "done", version: 1, kind: "task", title: "p-" + n });
-    mount(l.impl);
+    mount(l.impl, "/items?phase=all");
     const pager = within(await screen.findByRole("navigation", { name: "翻页" }));
     expect(pager.getByText("第 1–50 条，共 62 条")).toBeInTheDocument();
     expect(pager.getByRole("button", { name: "上一页" })).toBeDisabled();
@@ -353,7 +353,7 @@ describe("关联与按 tag 筛选（ACT-ITEM-12）", () => {
 
   it("搜索框有字时走统一检索：命中的词标出，阶段与变更时间交给服务端，一页往后翻，展开列出含命中词的段落", async () => {
     const l = ledger();
-    mount(l.impl);
+    mount(l.impl, "/items?phase=all");
     await screen.findByRole("link", { name: "item-b" });
     await userEvent.type(screen.getByLabelText("搜索"), "item");
     const results = await screen.findByRole("list", { name: "检索结果" });
@@ -370,5 +370,13 @@ describe("关联与按 tag 筛选（ACT-ITEM-12）", () => {
     await userEvent.type(screen.getByLabelText("变更起"), "2030-01-01");
     await waitFor(() => expect(l.calls.some((c) => c.path === "/v1/search?q=item&type=item&limit=20&after=2030-01-01")).toBe(true));
     expect(l.calls.some((c) => c.path.startsWith("/v1/items?q="))).toBe(false);
+  });
+
+  it("默认的「进行中」下搜索：在所选筛选内搜，检索带 phase=open", async () => {
+    const l = ledger();
+    mount(l.impl);
+    await screen.findByRole("link", { name: "item-a" });
+    await userEvent.type(screen.getByLabelText("搜索"), "item");
+    await waitFor(() => expect(l.calls.some((c) => c.path.startsWith("/v1/search?q=item") && c.path.includes("phase=open"))).toBe(true));
   });
 });

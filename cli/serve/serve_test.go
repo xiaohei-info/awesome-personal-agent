@@ -1058,7 +1058,12 @@ func TestServeFollowUpOverrideWithDoRejected(t *testing.T) {
 // extra 是追加到 config.yaml 的配置行。
 func assembled(t *testing.T, extra ...string) *kernel {
 	t.Helper()
-	l := config.LayoutOf(initOnFreePort(t))
+	return assembledAt(t, initOnFreePort(t), extra...)
+}
+
+func assembledAt(t *testing.T, home string, extra ...string) *kernel {
+	t.Helper()
+	l := config.LayoutOf(home)
 	if len(extra) > 0 {
 		f, err := os.OpenFile(l.Config, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
@@ -1106,7 +1111,36 @@ func TestEveryPackActionHasHandler(t *testing.T) {
 	}
 }
 
-const labelledRule = "background-run/event_rules/handle-labelled"
+// labelledRule 是测试用户包 acc-bg 里拉起后台运行的事件规则：内置包没有拉起后台运行的规则，测试自带一条（附录 C.12）。
+const labelledRule = "acc-bg/event_rules/handle-labelled"
+
+var bgPackFiles = map[string]string{
+	"pack.yaml": `name: acc-bg
+version: 1.0.0
+description: 测试用：进入进行中、带 bg 标签的任务拉起主会话角色的后台运行
+event_rules:
+  - id: handle-labelled
+    mode: observe
+    when: {event: item.phase_changed, to_phase: open, kind: [task], tag_any: [bg]}
+    do: [{action: start_background_run, runner: main_session, prompt: handle-item, cwd: run_dir}]
+`,
+	"prompts/handle-item.md": "---\nrun_as: main_session\n---\n你在处理事项 {item_id}，本人不在场。\n",
+}
+
+// withBgPack 把测试用户包放进 home/packs。
+func withBgPack(t *testing.T, home string) string {
+	t.Helper()
+	for name, body := range bgPackFiles {
+		p := filepath.Join(home, "packs", "acc-bg", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
 
 func (k *kernel) do(t *testing.T, chain command.Chain, cmd string, in any) json.RawMessage {
 	t.Helper()
@@ -1130,13 +1164,13 @@ func (k *kernel) deepItem(t *testing.T) string {
 			chain = command.Chain{}
 		}
 		var o struct{ ID string }
-		_ = json.Unmarshal(k.do(t, chain, "item.create", map[string]any{"title": "deep", "kind": "task", "phase": "proposed", "tags": []string{"agent-ok"}}), &o)
+		_ = json.Unmarshal(k.do(t, chain, "item.create", map[string]any{"title": "deep", "kind": "task", "phase": "proposed", "tags": []string{"bg"}}), &o)
 		id = o.ID
 	}
 	return id
 }
 
-// usableAgent 登记一个能后台运行的默认 harness：handle-labelled 带 agent_ready，没有可用 Agent 时规则不命中（附录 C.6）。
+// usableAgent 登记一个能后台运行的默认 harness，规则命中时按它拉起。
 func (k *kernel) usableAgent(t *testing.T) {
 	t.Helper()
 	k.do(t, command.Chain{}, "executor.register", map[string]any{"harness": "hx", "headless": map[string]any{
@@ -1185,7 +1219,7 @@ func (k *kernel) healthAlertDelivered(t *testing.T, item string) {
 
 // start_background_run 已登记：规则命中链路超限的事项时只记 health.alert，装配处把它追赶成健康类投递（§14.9）。
 func TestBackgroundChainDepthAlertIsDelivered(t *testing.T) {
-	k := assembled(t)
+	k := assembledAt(t, withBgPack(t, initOnFreePort(t)))
 	k.do(t, command.Chain{}, "rule.set_mode", map[string]string{"rule": labelledRule, "mode": "auto"})
 	k.usableAgent(t)
 	id := k.deepItem(t)
@@ -1196,7 +1230,7 @@ func TestBackgroundChainDepthAlertIsDelivered(t *testing.T) {
 // config.yaml 的 chain_depth_threshold 交给命令管线与后台运行（§14.9、§16.2）：深度 2 的事项转 open，
 // 规则拉起的运行深度 3 已超阈值 2，只记录并产出健康类投递。
 func TestChainDepthThresholdFromConfig(t *testing.T) {
-	k := assembled(t, "chain_depth_threshold: 2\n")
+	k := assembledAt(t, withBgPack(t, initOnFreePort(t)), "chain_depth_threshold: 2\n")
 	if k.x.MaxChainDepth != 2 {
 		t.Fatalf("executor threshold = %d", k.x.MaxChainDepth)
 	}
@@ -1209,7 +1243,7 @@ func TestChainDepthThresholdFromConfig(t *testing.T) {
 			chain = command.Chain{}
 		}
 		var o struct{ ID string }
-		_ = json.Unmarshal(k.do(t, chain, "item.create", map[string]any{"title": "deep", "kind": "task", "phase": "proposed", "tags": []string{"agent-ok"}}), &o)
+		_ = json.Unmarshal(k.do(t, chain, "item.create", map[string]any{"title": "deep", "kind": "task", "phase": "proposed", "tags": []string{"bg"}}), &o)
 		id = o.ID
 	}
 	k.do(t, command.Chain{}, "proposal.accept", map[string]string{"id": id})
@@ -1253,7 +1287,7 @@ func TestServeRunsBackgroundRunsAndResumesAfterAnswer(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})))
 	defer slog.SetDefault(prev)
 
-	home := initOnFreePort(t)
+	home := withBgPack(t, initOnFreePort(t))
 	out := t.TempDir()
 	// 运行者替身：记下凭据与两次 API 调用的状态码；第一次提决策请求（带 resume_note）后结束，续接那次停一会儿再不回执结束。
 	script := filepath.Join(t.TempDir(), "runner.sh")
@@ -1296,7 +1330,7 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 			t.Fatalf("%s %s: %d %s", c.method, c.path, code, b)
 		}
 	}
-	code, b := s.do("POST", "/items", `{"title":"labelled","kind":"task","phase":"proposed","tags":["agent-ok"]}`)
+	code, b := s.do("POST", "/items", `{"title":"labelled","kind":"task","phase":"proposed","tags":["bg"]}`)
 	var it struct{ ID string }
 	if json.Unmarshal([]byte(b), &it); code != 201 || it.ID == "" {
 		t.Fatalf("create item: %d %s", code, b)
@@ -1415,7 +1449,7 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 	addr, stop = start(t, home)
 	s = webLogin(t, addr)
 	it.ID = crashed.ID
-	// 2026-11-29 起重启时没有存活进程的 Agent 运行记被中断（interrupted，原为按 lost 落账），事项留在 open、不挂问题（§13.6，决定 104）。
+	// 2026-11-29 起重启时没有存活进程的 Agent 运行记被中断（interrupted，原为按 lost 落账），事项留在 open、不挂问题（§13.6，决定 105）。
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		_, rb := s.do("GET", "/runs?target="+crashed.ID, "")

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
 
-// 事项列表 = 工作台任务库的对等页：按项目分组、先阶段后优先级的默认排序、行上排时间 / 交给 Agent / 完成，写完原位反映。
+// 事项列表 = 工作台任务库的对等页：按项目分组、先阶段后优先级的默认排序、行上排时间 / 记进展 / 完成，写完原位反映。
 // 替身按 api/items 的契约应答：GET /items、GET /items/{id}、PATCH（If-Match）、POST transition。
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 type It = Record<string, any>;
@@ -37,7 +37,8 @@ function server(list: It[]) {
 function Where() {
   return <output data-testid="where">{useLocation().search}</output>;
 }
-function mount(f: typeof fetch, path = "/items") {
+// 默认打开是「进行中」；这里的用例看全部阶段，从「全部」进（默认那一档见文末「默认筛选」）。
+function mount(f: typeof fetch, path = "/items?phase=all") {
   sessionStorage.setItem("apa.csrf", "tok-1");
   return render(<MemoryRouter initialEntries={[path]}><App features={[feature]} fetchImpl={withSession(f)} /><Where /></MemoryRouter>);
 }
@@ -90,7 +91,7 @@ describe("事项列表（对齐工作台任务库）", () => {
     mount(s.impl);
     const user = userEvent.setup();
     const row = (await screen.findByRole("link", { name: "甲" })).closest("li")!;
-    expect(btns(row)).toEqual(["完成", "排时间", "交给 Agent", "记进展", "更多"]);
+    expect(btns(row)).toEqual(["完成", "排时间", "记进展", "更多"]);
     await user.click(within(row).getByRole("button", { name: "记进展" }));
     await user.type(within(within(row).getByRole("group", { name: "记进展：甲" })).getByLabelText("进展"), "联调通过");
     await user.click(within(row).getByRole("button", { name: "保存" }));
@@ -201,17 +202,17 @@ describe("事项列表（对齐工作台任务库）", () => {
       expect(more).toHaveAttribute("aria-expanded", "true");
       const menu = within(row).getByRole("menu", { name: "更多操作：甲" });
       const items = within(menu).getAllByRole("menuitem");
-      expect(items.map((x) => x.textContent)).toEqual(["排时间", "交给 Agent", "记进展", "删除…"]);
+      expect(items.map((x) => x.textContent)).toEqual(["排时间", "记进展", "删除…"]);
       expect(items[0]).toHaveFocus();
 
       await user.keyboard("{ArrowDown}");
       expect(items[1]).toHaveFocus();
       await user.keyboard("{End}");
-      expect(items[3]).toHaveFocus();
+      expect(items[2]).toHaveFocus();
       await user.keyboard("{ArrowDown}");
       expect(items[0]).toHaveFocus();
       await user.keyboard("{ArrowUp}");
-      expect(items[3]).toHaveFocus();
+      expect(items[2]).toHaveFocus();
       await user.keyboard("{Home}");
       expect(items[0]).toHaveFocus();
 
@@ -222,7 +223,7 @@ describe("事项列表（对齐工作台任务库）", () => {
 
       await user.keyboard("{ArrowUp}");
       const menu2 = within(row).getByRole("menu", { name: "更多操作：甲" });
-      expect(within(menu2).getAllByRole("menuitem")[3]).toHaveFocus();
+      expect(within(menu2).getAllByRole("menuitem")[2]).toHaveFocus();
 
       await user.click(screen.getByRole("heading", { level: 1 }));
       expect(within(row).queryByRole("menu")).toBeNull();
@@ -246,5 +247,58 @@ describe("事项列表（对齐工作台任务库）", () => {
     } finally {
       window.matchMedia = mm;
     }
+  });
+});
+
+// 事项页默认显示「进行中」（open，不含等待中、等你决定）：本人改了阶段写进地址，刷新与返回保持；从侧栏点「事项」回到默认。
+describe("默认筛选：进行中", () => {
+  const list = () => [
+    mk("o1", { title: "在做的" }),
+    mk("w1", { phase: "waiting", title: "等回复" }),
+    mk("n1", { phase: "needs_input", title: "等你定" }),
+    mk("d1", { phase: "done", title: "做完的" }),
+  ];
+  const shownTitles = () => within(screen.getByRole("group", { name: "事项列表" })).getAllByRole("listitem").map((li) => li.querySelector("a")!.textContent);
+
+  it("打开 /items 只列进行中，阶段选择器停在「进行中」，正在筛一行写明", async () => {
+    mount(server(list()).impl, "/items");
+    await screen.findByRole("link", { name: "在做的" });
+    expect(shownTitles()).toEqual(["在做的"]);
+    expect(screen.getByLabelText("阶段")).toHaveValue("open");
+    expect(screen.getByRole("button", { name: "去掉筛选：阶段" })).toHaveTextContent("阶段：进行中");
+    expect(screen.getByTestId("where")).toHaveTextContent(/^$/);
+  });
+
+  it("改成别的阶段或全部：写进地址（phase=waiting / phase=all），带着这个地址重开仍是所选", async () => {
+    const s = server(list());
+    const { unmount } = mount(s.impl, "/items");
+    await screen.findByRole("link", { name: "在做的" });
+    await userEvent.selectOptions(screen.getByLabelText("阶段"), "waiting");
+    expect(screen.getByTestId("where")).toHaveTextContent("?phase=waiting");
+    expect(shownTitles()).toEqual(["等回复"]);
+    await userEvent.selectOptions(screen.getByLabelText("阶段"), "");
+    expect(screen.getByTestId("where")).toHaveTextContent("?phase=all");
+    expect(shownTitles()).toEqual(["在做的", "等你定", "等回复", "做完的"]);
+    unmount();
+    mount(s.impl, "/items?phase=all"); // 刷新：地址带着所选
+    await screen.findByRole("link", { name: "做完的" });
+    expect(screen.getByLabelText("阶段")).toHaveValue("");
+  });
+
+  it("去掉阶段筛选或清除全部就是「全部」，不落回进行中", async () => {
+    mount(server(list()).impl, "/items");
+    await screen.findByRole("link", { name: "在做的" });
+    await userEvent.click(screen.getByRole("button", { name: "清除全部" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("?phase=all");
+    expect(shownTitles()).toHaveLength(4);
+  });
+
+  it("从侧栏点「事项」进入：回到默认的进行中", async () => {
+    mount(server(list()).impl, "/items?phase=waiting");
+    await screen.findByRole("link", { name: "等回复" });
+    await userEvent.click(within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: /^事项/ }));
+    await screen.findByRole("link", { name: "在做的" });
+    expect(screen.getByTestId("where")).toHaveTextContent(/^$/);
+    expect(shownTitles()).toEqual(["在做的"]);
   });
 });
