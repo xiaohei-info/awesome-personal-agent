@@ -49,12 +49,12 @@ type Row struct {
 
 // ActivityRequest 是一次操作记录查询。Principal 匹配操作者；Agent 匹配所属 Agent（声明 id）；Rules 为真时规矩改动带前值后值。
 type ActivityRequest struct {
-	Actor                                    domain.Actor
-	Level                                    authz.Level
+	Actor                                     domain.Actor
+	Level                                     authz.Level
 	View, Agent, Principal, Object, Run, Type string
-	Before                                   int64
-	Limit                                    int
-	Rules                                    bool
+	Before                                    int64
+	Limit                                     int
+	Rules                                     bool
 }
 
 // Activity 是一页操作记录，最新的在前。Before 是下一页的游标（传回 before），0 表示已到最早。

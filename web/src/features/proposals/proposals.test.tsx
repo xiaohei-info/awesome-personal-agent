@@ -317,48 +317,6 @@ describe("补到已有事项（ACT-PRH-10）", () => {
 });
 
 
-// 主流程路径一（界面设计 §7）：建议卡上直接「接受并交给 Agent」。
-describe("接受并交给 Agent", () => {
-  const RULE = "background-run/event_rules/handle-labelled";
-  function wrap(mode: string, ready: boolean) {
-    const s = server([{ ...prop("a"), version: 4, tags: ["mine"] } as P, prop("b")]);
-    const order: string[] = [];
-    const impl = (async (url: string, init: RequestInit = {}) => {
-      const method = init.method ?? "GET";
-      if (url === "/v1/rules") return json(200, { rules: [{ key: RULE, mode }] });
-      if (url.startsWith("/v1/executors?")) return json(200, { executors: [{ id: "agt_1", kind: "external-cli", harness: "hx", label: "小黑" }], selected: ready ? { executor: "agt_1", source: "main" } : { executor: "", source: "main", reason: "还没选主执行者" } });
-      if (method !== "GET") order.push(method + " " + url + (init.body ? " " + init.body : "") + ((init.headers as Record<string, string>)?.["If-Match"] ? " If-Match:" + (init.headers as Record<string, string>)["If-Match"] : ""));
-      if (method === "PATCH") return json(200, { id: "a", version: 5 });
-      return s.impl(url, init);
-    }) as unknown as typeof fetch;
-    return { impl, order };
-  }
-
-  it("前提都满足：先给建议加上「交给 Agent」再接受；卡片收成回执，链到事项的 Agent 处理", async () => {
-    const w = wrap("auto", true);
-    mount(w.impl);
-    const card = (await screen.findByText("建议 a")).closest("article")!;
-    await waitFor(() => expect(within(card).getByRole("button", { name: "接受并交给 Agent" })).toHaveClass("primary"));
-    await userEvent.click(within(card).getByRole("button", { name: "接受并交给 Agent" }));
-    const receipt = (await screen.findByText(/已接受 · 已交给 小黑，排队中/)).closest("li")!;
-    expect(within(receipt).getByRole("link", { name: "查看事项" })).toHaveAttribute("href", "/items/a#agent");
-    expect(w.order).toEqual([
-      'PATCH /v1/items/a {"tags":["mine","agent-ok"],"reason":"交给 Agent 处理"} If-Match:4',
-      "POST /v1/items/a/accept {}",
-    ]);
-  });
-
-  it("前提没满足：只接受、不交出，回执写明，并列出还差的几步", async () => {
-    const w = wrap("observe", true);
-    mount(w.impl);
-    const card = (await screen.findByText("建议 a")).closest("article")!;
-    await userEvent.click(within(card).getByRole("button", { name: "接受并交给 Agent" }));
-    const receipt = (await screen.findByText(/已接受，还没交给 Agent/)).closest("li")!;
-    expect(within(receipt).getByRole("link", { name: "去打开" })).toHaveAttribute("href", "/settings/agents#rule-" + encodeURIComponent(RULE));
-    expect(w.order).toEqual(["POST /v1/items/a/accept {}"]);
-  });
-});
-
 describe("建议合并：展开看来源与依据，一键拆分（§9.3）", () => {
   it("展开列出每个来源的名字、时间、原话与合并依据；点「拆出来」发 POST /source-events/{id}/split，回执指向新建议", async () => {
     const merged = prop("m", { origin: { source: "src_mail_qq" }, proposal: { low_confidence: false, sources: ["e1", "e2"],
@@ -745,6 +703,63 @@ describe("建议页按主题分组：组头、折叠、按组与跨组批量", (
     await waitFor(() => expect(screen.queryByRole("region", { name: "已选中的建议" })).toBeNull()); // 处理完清空选择
   });
 
+  it("多选操作条：在「其余」里勾一条就出现在列表之后（吸底）；有全选与取消选择，写明拍板项不在多选里；全选后批量忽略、批量并入都生效", async () => {
+    const s = backend();
+    const impl = (async (url: string, init?: RequestInit) =>
+      url === "/v1/items?phase=open" ? json(200, { items: [{ id: "t3", phase: "open", title: "T3 事项" }] }) : s.impl(url, init)) as unknown as typeof fetch;
+    mount(impl);
+    const rest = await screen.findByRole("region", { name: "其余" });
+    expect(screen.queryByRole("region", { name: "已选中的建议" })).toBeNull();
+    await userEvent.click(within(rest).getByRole("checkbox", { name: "选中「普通邮件一」" }));
+    const bar = screen.getByRole("region", { name: "已选中的建议" });
+    expect(bar).toHaveClass("sticky-bar");
+    // 放在所有列表之后：sticky 的 bottom 才能把它钉在视口底部
+    expect(rest.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bar).toHaveTextContent("已选 1 条");
+    expect(bar).toHaveTextContent("「需要你拍板」的建议不在多选里，请逐条处理");
+    await userEvent.click(within(bar).getByRole("button", { name: "取消选择" }));
+    expect(screen.queryByRole("region", { name: "已选中的建议" })).toBeNull();
+
+    await userEvent.click(within(rest).getByRole("checkbox", { name: "选中「普通邮件二」" }));
+    await userEvent.click(within(screen.getByRole("region", { name: "已选中的建议" })).getByRole("button", { name: /^全选（\d+ 条）$/ }));
+    const all = screen.getByRole("region", { name: "已选中的建议" });
+    const n = items.length - 2; // 两条拍板项不可选
+    expect(all).toHaveTextContent(`已选 ${n} 条`);
+    expect(within(all).queryByRole("button", { name: /^全选/ })).toBeNull();
+    await userEvent.click(within(all).getByRole("button", { name: `忽略所选 ${n} 条…` }));
+    await userEvent.click(within(all).getByRole("button", { name: `确认忽略 ${n} 条` }));
+    await waitFor(() => expect(posts(s.calls)).toHaveLength(1));
+    expect(posts(s.calls)[0].body.mode).toBe("selected");
+    expect(posts(s.calls)[0].body.do).toBe("dismiss");
+    expect(posts(s.calls)[0].body.filter.ids).toHaveLength(n);
+    await userEvent.click(within(await screen.findByRole("status", { name: "批量处理结果" })).getByRole("button", { name: "撤销" }));
+    await userEvent.click(screen.getByRole("button", { name: `确认撤销 ${n} 条` }));
+    await screen.findByRole("status", { name: "批量撤销" });
+
+    const rest2 = await screen.findByRole("region", { name: "其余" });
+    await userEvent.click(within(rest2).getByRole("checkbox", { name: "选中「普通邮件一」" }));
+    await userEvent.click(within(rest2).getByRole("checkbox", { name: "选中「普通邮件二」" }));
+    const bar2 = screen.getByRole("region", { name: "已选中的建议" });
+    await userEvent.click(within(bar2).getByRole("button", { name: "所选 2 条并入已有事项…" }));
+    const combo = within(bar2).getByRole("combobox", { name: "补到哪个事项" });
+    await waitFor(() => expect(combo).not.toBeDisabled());
+    await userEvent.click(combo);
+    await userEvent.click(await within(bar2).findByRole("option", { name: "T3 事项" }));
+    expect(bar2).toHaveTextContent("并入不能按批撤销");
+    await userEvent.click(within(bar2).getByRole("button", { name: "确认并入 2 条" }));
+    await waitFor(() => expect(posts(s.calls)).toHaveLength(3));
+    expect(posts(s.calls)[2].body).toEqual({ mode: "explicit", actions: [{ id: "m1", do: "attach", to: "t3" }, { id: "m2", do: "attach", to: "t3" }] });
+    expect(posts(s.calls)[2].key).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("建议标题可点：进同一个事项详情，返回回到建议页；操作按钮不变", async () => {
+    mount(backend().impl);
+    const rest = await screen.findByRole("region", { name: "其余" });
+    const card = within(rest).getByRole("article", { name: "普通邮件一" });
+    expect(within(card).getByRole("link", { name: "普通邮件一" })).toHaveAttribute("href", "/items/m1");
+    for (const n of ["接受", "忽略", "补到已有事项"]) expect(within(card).getByRole("button", { name: n })).toBeInTheDocument();
+  });
+
   it("跳过的逐条写明原因（可读标签，悬停看服务端原文）；没有确知结果时留在确认里，重发用同一个幂等键", async () => {
     let fail = true;
     const s = backend((body) => {
@@ -926,9 +941,10 @@ describe("建议页瘦身：单一「合并自 N 条」与 360px 窄屏（主文
       more.focus();
       await userEvent.keyboard("{ArrowDown}");
       const menu = await screen.findByRole("menu", { name: "「建议 m」的更多操作" });
-      const first = within(menu).getByRole("menuitem", { name: "接受并交给 Agent" });
-      expect(document.activeElement).toBe(first);
+      expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "补到已有事项" }));
       await userEvent.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "目标项目" }));
+      await userEvent.keyboard("{Home}");
       expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "补到已有事项" }));
       await userEvent.keyboard("{End}");
       expect(document.activeElement).toBe(within(menu).getByRole("menuitem", { name: "目标项目" }));

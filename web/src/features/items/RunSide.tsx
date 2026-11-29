@@ -26,7 +26,7 @@ export function RunSide({ item }: { item: Item }) {
   }, [api, item.id, item.version, busy, active]);
   const executor = last?.executor || item.assignee || item.preferred_executor;
   return (
-    <section aria-label={t.sideRun} className="side-run">
+    <section aria-label={t.sideRun} className="side-run" id="agent">
       <h3>{t.sideRun}</h3>
       {executor ? <p><ExecutorLink id={executor} name={last && last.executor === executor ? last.agent_name : undefined} /></p> : <p className="sub">{t.sideNone}</p>}
       {last && (

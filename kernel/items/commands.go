@@ -466,10 +466,10 @@ func syncTimer(tx *store.Tx, cur, it domain.Item) error {
 //
 // 范围（§14.2）：以 proposed 新建所有钥匙可；其余写入改自己的事项为 update_own、改他人的为 edit_any_item。
 // 档位（§14.3）：事项写入是一档；按状态变化归档——以非 proposed 新建（立项）、离开 proposed（处理建议）、
-// 离开 needs_input（回答）是二档；改事项的指定 Agent、item.revert、item.start 是 3a。assignee 与 project 的写入都过名单校验。
+// 离开 needs_input（回答）是二档；改事项的指定 Agent、item.revert 是 3a。assignee 与 project 的写入都过名单校验。
 func Register(x *command.Executor, kinds *Kinds) error {
 	s := &svc{kinds: kinds}
-	for _, sp := range []command.Spec{s.create(), s.update(), s.transition(), s.relate(), s.revert(), s.progress(), s.start()} {
+	for _, sp := range []command.Spec{s.create(), s.update(), s.transition(), s.relate(), s.revert(), s.progress()} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}

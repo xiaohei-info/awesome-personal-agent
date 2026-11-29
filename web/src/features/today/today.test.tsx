@@ -57,7 +57,7 @@ describe("今天页（flow-web-workbench）", () => {
     expect(writes(s)).toHaveLength(0); // 浏览不改任何事项（不自动改期）
   });
 
-  // 对齐工作台「今日焦点」的行上按钮：排时间、交给助手（APA 里是交给 Agent）、完成，另加记进展。
+  // 行上按钮：排时间、记进展、更多，完成在行首圆圈。
   // 写入后重读那一件（GET /items/{id}），再静默重取 /today 按新分组就地重排；替身的 /today 按当前状态算（未结束、计划不晚于 TODAY）。
   // 本机日期（页面没取到主机时钟时按浏览器本地的今天算）；用 UTC 的日期在本地午夜到 8 点之间会差一天。
   const TODAY = new Date().toLocaleDateString("sv-SE");
@@ -84,11 +84,10 @@ describe("今天页（flow-web-workbench）", () => {
       if (url === "/v1/rules") return json(200, { rules: [{ key: "background-run/event_rules/handle-labelled", mode: "auto" }] });
       if (url.startsWith("/v1/executors?")) return json(200, { executors: [{ id: "hx", kind: "external-cli", harness: "hx", label: "主执行者" }], selected: { executor: "hx", source: "main" } });
       if (url.startsWith("/v1/runs?target=")) return json(200, { runs: [] });
-      const m = /^\/v1\/items\/([^/]+)(\/transition|\/comments|\/start)?$/.exec(url);
+      const m = /^\/v1\/items\/([^/]+)(\/transition|\/comments)?$/.exec(url);
       const it = m && items.get(m[1]);
       if (!it) return json(404, { code: "not_found", why: "no route", next: "x" });
       if (method === "GET") return json(200, { item: it, relations: [] });
-      if (m![2] === "/start") return json(202, { id: it.id });
       if (m![2] === "/comments") {
         (progress[it.id] ??= []).push({ id: it.id + ".p" + (progress[it.id]?.length ?? 0), text: body.text, at: new Date().toISOString() });
         return json(201, { id: it.id });
@@ -140,24 +139,12 @@ describe("今天页（flow-web-workbench）", () => {
     expect(await screen.findByRole("link", { name: "事项 WB-A" })).toBeInTheDocument();
   });
 
-  it("ACT-WBN-08 交给 Agent：行上一键加交给 Agent 的标记，在行下展开事项详情同一块 Agent 处理，可直接现在开始；不是任务的没有这个按钮", async () => {
-    const s = live([mk("WB-B", { tags: ["home"], planned_for: TODAY }), mk("WB-C", { kind: "commitment", planned_for: TODAY })]);
+  it("行上没有「交给 Agent」：派活在事项讨论里 @；agent-ok 只是普通标签", async () => {
+    const s = live([mk("WB-B", { tags: ["agent-ok"], planned_for: TODAY })]);
     mount(s.impl);
-    const user = userEvent.setup();
-    await user.click(within(await rowOf("事项 WB-B")).getByRole("button", { name: "交给 Agent" }));
-    await waitFor(() => expect(writes(s)).toHaveLength(1));
-    expect(writes(s)[0]).toMatchObject({ method: "PATCH", path: "/v1/items/WB-B", body: { tags: ["home", "agent-ok"], reason: "交给 Agent 处理" } });
-    expect(writes(s)[0].headers["If-Match"]).toBe("1");
     const row = await rowOf("事项 WB-B");
-    const block = await within(row).findByRole("group", { name: "Agent 处理：事项 WB-B" });
-    expect(within(block).getByRole("checkbox", { name: "交给 Agent 处理", checked: true })).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "Agent 处理" })).toBeInTheDocument(); // 已交出：按钮改为收放这一块
-    await user.click(within(block).getByRole("button", { name: "现在开始" }));
-    await waitFor(() => expect(writes(s).map((c) => c.path)).toEqual(["/v1/items/WB-B", "/v1/items/WB-B/start"]));
-    expect(within(row).queryByText(/agent-ok/)).toBeNull();
-    const other = await rowOf("事项 WB-C");
-    expect(within(other).queryByRole("button", { name: "交给 Agent" })).toBeNull();
-    expect(within(other).getByRole("button", { name: "完成" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "交给 Agent" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Agent 处理" })).toBeNull();
   });
 
   it("ACT-WBN-08 完成：一次写入；做完的这一件按服务端的新分组离开今天的事，块顶说明它已完成，其余行不动", async () => {
@@ -170,7 +157,7 @@ describe("今天页（flow-web-workbench）", () => {
     expect(await screen.findByText("已完成：事项 WB-B")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("link", { name: "事项 WB-B" })).toBeNull());
     // 行首圆圈就是「完成」（Multica 式），其余操作排在行尾
-    expect(within(await rowOf("事项 WB-A")).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["完成", "排时间", "交给 Agent", "记进展", "更多"]);
+    expect(within(await rowOf("事项 WB-A")).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["完成", "排时间", "记进展", "更多"]);
     expect(within(screen.getByRole("region", { name: "今天的事" })).getByRole("heading", { level: 2 })).toHaveTextContent("（1）");
   });
 
@@ -259,8 +246,13 @@ describe("今天页（flow-web-workbench）", () => {
     const s = server({ planned: [], due: [], pending: [], stale: [mk("S1"), mk("S2")] }, (p) => p === "/v1/items/S2/comments");
     mount(s.impl);
     const user = userEvent.setup();
+    expect(screen.queryByRole("region", { name: "久未推进" })).toBeNull(); // 没选时没有操作条
     await user.click(await screen.findByLabelText("选择 事项 S1"));
-    await user.click(screen.getByLabelText("选择 事项 S2"));
+    const bar = screen.getByRole("region", { name: "久未推进" }); // 与建议页同一个吸底操作条
+    expect(bar).toHaveClass("sticky-bar");
+    expect(bar).toHaveTextContent("已选 1 条");
+    await user.click(within(bar).getByRole("button", { name: "全选（2 条）" }));
+    expect(bar).toHaveTextContent("已选 2 条");
     await user.click(screen.getByRole("button", { name: /应用到所选/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("事项 S2：内容已被改动（version moved）");
     expect(writes(s).map((c) => c.path)).toEqual(["/v1/items/S1/comments", "/v1/items/S2/comments"]);
@@ -385,7 +377,7 @@ describe("今天 › 提醒", () => {
 });
 
 describe("今天页降噪：每一行都是本人要知道或要动手的", () => {
-  it("没有「Agent 交回的」：做完的运行不占今天页；没做完、没跑起来的逐件进「要你处理」，带看原因、重跑、改派、放弃", async () => {
+  it("没有「Agent 交回的」：做完的运行不占今天页；没做完、没跑起来的逐件进「要你处理」，带看原因、重跑或改派（到讨论里 @）、放弃", async () => {
     const health = { healthy: false, signals: [{ id: "outcall", ok: false, count: 2, severity: "error", next: "x",
       detail: { long: { queued: 0 }, short: { queued: 0 }, timeouts: ["r5"], failures: [
         { run: "r4", target: "T-FAIL", category: "background", fault: { code: "exit_nonzero", params: { exit: "1" } } },
@@ -402,11 +394,9 @@ describe("今天页降噪：每一行都是本人要知道或要动手的", () =
     await within(top).findByText("整理发票");
     const row = within(top).getByText("整理发票").closest("li")!;
     expect(within(row).getByRole("link", { name: "看原因" })).toHaveAttribute("href", "/runs/r4");
-    expect(within(row).getByRole("link", { name: "改派" })).toHaveAttribute("href", "/items/T-FAIL#agent");
+    expect(within(row).getByRole("link", { name: "重跑或改派" })).toHaveAttribute("href", "/items/T-FAIL#discussion");
     expect(within(top).getByText("写周报").closest("li")).toHaveTextContent("事项状态未变");
     expect(s.calls.some((c) => c.path.startsWith("/v1/runs?"))).toBe(false); // 不再按运行记录自己拼「交回的」
-    await userEvent.click(within(row).getByRole("button", { name: "重跑" }));
-    await waitFor(() => expect(writes(s).at(-1)?.path).toBe("/v1/items/T-FAIL/start"));
     await userEvent.click(within(row).getByRole("button", { name: "放弃" }));
     await userEvent.click(within(row).getByRole("button", { name: "放弃这件事？" }));
     await waitFor(() => expect(writes(s).at(-1)).toMatchObject({ path: "/v1/items/T-FAIL/transition", body: { to: "dropped" } }));

@@ -117,7 +117,7 @@
 | 整理事项 | `decision.request`；`delegate.create`、`delegate.attach`、`delegate.mention`、`delegate.report`、`delegate.dispatch`、`delegate.dispatch_update`；`followmsg.handback`；`rule.create_timer`；`material.commit`、`material.link`、`material.add`、`blob.put`；`inbound.capture`；`project.create`、`project.update`、`project.checkout.set`、`project.checkout.remove`；`executor.declare`；`agents.check`、`agents.sync`；`item.create`、`item.update`、`item.transition`、`item.relate`、`item.progress`。按状态归组：以 `proposed` 之外的阶段新建、使事项离开 `proposed` 或 `needs_input` 的转阶段为"替我拍板"；改事项的指定 Agent、改项目的对话捕获开关为"改日常规则与提醒" | 退出码 23；做过的可在"Agent 改动"撤回 |
 | 处理来源事件 | `inbound.propose_unjudged`、`inbound.attach_event`、`inbound.remind`、`inbound.split`、`inbound.unmerge`、`inbound.ignore_unjudged`、`inbound.backlog_rules`、`inbound.backlog_score`、`inbound.backlog_rejudge`、`inbound.backlog_restore`；`source.replay`、`source.fetch_attachment` | 退出码 23 |
 | 替我拍板 | `decision.answer`、`proposal.accept`、`proposal.dismiss`、`proposal.attach`、`proposal.merge`、`revision.confirm`、`revision.reject`、`channel.answer`。按状态归组：回答 AGENTS.md 漂移问题、确认或拒绝规范类修订为"改日常规则与提醒"。`channel.answer` 是本人经渠道回答，只看渠道回答人白名单，不看权限卡 | 退出码 23，不写入；`web_url` 指向该对象。修订在这一组没开时留待确认（主文档 §14.3） |
-| 改日常规则与提醒 | `source.set_enabled`、`source.rename`、`source.set_content_retention`、`source.set_handling_mode`（只有 Web 上的本人能改，组开着时 Agent 得 20）、`retention.set`；`instance.create`、`instance.update`、`instance.toggle`、`instance.run`；`item.start`、`run.stop`、`item.revert`；`rule.set_mode`；`judgment.review`；`material.revert`、`material.update`；`agents.resolve`。按状态归组：新建或修改实例时改了它的执行 Agent 为"Agent 与执行者配置" | 退出码 23，`web_url` 指向该动作的设置页 |
+| 改日常规则与提醒 | `source.set_enabled`、`source.rename`、`source.set_content_retention`、`source.set_handling_mode`（只有 Web 上的本人能改，组开着时 Agent 得 20）、`retention.set`；`instance.create`、`instance.update`、`instance.toggle`、`instance.run`；`run.stop`、`item.revert`；`rule.set_mode`；`judgment.review`；`material.revert`、`material.update`；`agents.resolve`。按状态归组：新建或修改实例时改了它的执行 Agent 为"Agent 与执行者配置" | 退出码 23，`web_url` 指向该动作的设置页 |
 | 接入来源 | `source.webhook_key`、`source.webhook_revoke`、`source.register`、`source.register_script`、`source.update`、`source.update_script` | 退出码 23 |
 | 数据去向 | `source.set_outbound`、`project.capture_outbound.set` | 退出码 23 |
 | 渠道 | `connection.create`、`connection.configure`、`connection.enable`、`connection.disable`、`connection.rename`、`connection.remove` | 退出码 23 |
@@ -181,7 +181,6 @@
 | | `GET /items/{id}/messages` | 事项的全部挂靠消息 | observer；运行身份和无人值守事项按转发白名单过滤；ext 密钥不可用 |
 | | `POST /items/{id}/transition`，`POST /items/{id}/relations` | 转阶段、关联 | 同上 |
 | | `POST /items/{id}/revert` | 撤销 agent 变更，含 Agent 替本人的回答（3a） | Web 登录；Agent 按权限卡 |
-| | `POST /items/{id}/start` | 现在开工（`item.start`，主文档 §13.6）：事项须是 `open`，否则 409；记内部事件 `item.start_requested`，规则引擎随后执行能为它拉起后台运行的规则，不看规则模式，权限上限、项目允许的执行者、链路深度与在途运行照常复核；返回 202 与 `{"id"}`（3a） | Web 登录；Agent 按权限卡 |
 | 决策 | `POST /items/{id}/ask` | 写入决策请求 | worker |
 | | `POST /items/{id}/decide`，`/accept`，`/dismiss` | 回答或处理建议（二档）：Agent 按权限卡，"替我拍板"没开为 403（退出码 23）；旧客户端带的 `X-APA-Evidence`、`X-APA-Grant`、`X-APA-Session-Kind` 一律忽略 | Web 登录、delegate |
 | | `POST /items/{id}/attach` | 把建议补到已有事项，请求体 `{to, reason?}`（二档） | Web 登录、delegate |
@@ -271,7 +270,7 @@
 | | `GET /version` | 版本与各协议版本（B.5） | 不需要凭据 |
 | 能力包 | `GET /packs`，`GET/POST /instances`，`PATCH /instances/{id}` | 能力包与实例。`GET /packs` 的每个包另带 `default_instruction`（实例驱动的 `call_agent` 模板的默认内容要求，没有时省略，附录 C.7）；`GET /instances` 另带顶层 `agent_ready`（分工里选了日常执行者、它所属的无头运行声明已确认、在 APA 主机上且声明提供权限卡上的那一档；为假时周期简报到点跳过，主文档 §7.3）。实例参数 `instruction` 不超过 2000 字；`executor` 是这份安排固定用的执行者 id（旧的 `agent_id` 写入为 400） | observer 读，Agent 按权限卡写（改 `executor` 属"Agent 与执行者配置"） |
 | | `POST /instances/{id}/run` | 立即跑一次（`instance.run`，3a）：以当前时刻为到期时刻记 `instance.fired`，与定时到期同一路径，含 Agent 不能后台运行时的跳过；返回 202 与实例 | delegate 按档位 |
-| | `GET /rules`，`PATCH /rules/{id}/mode` | 规则与模式；每条带 `class`（`reminder` 提醒类或 `action` 动作类，由加载器推定，主文档 §14.8）；实例驱动的时钟规则（`schedule` 含 `{instance.…}`）不是可见规则，不列出，对它改模式与规则不存在同为 404 `not_found`（主文档 §7.3）；切换模式是 3a | Web 登录；切换 delegate 按档位 |
+| | `GET /rules`，`PATCH /rules/{id}/mode` | 规则与模式；每条带 `class`（`reminder` 提醒类或 `action` 动作类，由加载器推定，主文档 §14.8）；实例驱动的时钟规则（`schedule` 含 `{instance.…}`）不是可见规则，不列出，对它改模式与规则不存在同为 404 `not_found`（主文档 §7.3）；账本里有模式记录、但已加载的能力包里已没有的规则（包被删除、规则下线或包没加载上）同样不列出；切换模式是 3a | Web 登录；切换 delegate 按档位 |
 | 设置 | `/settings/policy`、`/settings/tokens`、`/settings/ext-keys`、`/settings/allowlists`、`/settings/executors`、`/settings/commands`、`/settings/declarations`、`/settings/model-endpoints`、`/settings/access-limits`、`/settings/projects/{id}/allowed-executors`、`/settings/purge`、`POST /settings/proactive/preview`、`GET /settings/notify/overview` | 策略（含人格、打扰上限与静音、主动提醒）、两个模型端点、凭据、白名单、名单、命令登记、声明确认、物理删除（`POST /settings/purge` 的 `object` 可以是事项、材料或来源事件 id；删除事项时可带 `"with_source_events": true` 连同它的来源事件一并删除，对其他对象带它是 400；去重键留作墓碑，主文档 §6.15）。策略各段按 B.1"不走命令的设置路由"定档：3a 段 delegate 按档位可读可写；3b 段与凭据、名单、命令登记、声明确认、物理删除只有 Web 登录 | 只有 Web 登录；3a 段 delegate 按档位 |
 | | `/settings/judgment` | 不确定带与影子模式（3a） | Web 登录；Agent 按权限卡 |
 | | `/settings/source-pipeline` | 来源处理线设置（"Agent 与执行者配置"，取代原 `/settings/merge`，主文档 §9.3）：`source_pipeline`（`executor` 处理来源的执行者 id，空为日常执行者；队列参数与两份可调提示词；旧的 `agent` 写入返回 400） | Web 登录；Agent 按权限卡 |
@@ -379,7 +378,7 @@
 
 `GET /deliveries/today` 返回 200 `{"pushed", "cap", "suppressed_daily_cap", "suppressed_muted"}`：`pushed` 是当天经渠道推送、计入日上限的决策、提醒与简报条数（不含超限说明），日上限判定用的就是这个数；`cap` 是策略的 `disturb.daily_cap`，`0` 表示不限；后两项是当天被日上限、静音改为只留 Web 未读的条数。自然日按静默时段的时区算，未设置取 UTC。
 
-`GET /rules` 每条规则的 `class` 只在读取时按当前已加载的能力包填写，不存账本；规则已不在加载的能力包里时省略。`runner` 同样只在读取时填写：规则的 `start_background_run` 动作的运行者（`task` 或 `main_session`），不拉起后台运行的规则省略；为 `main_session` 的规则可在策略的 `main_session_launch.by_rule` 覆盖拉起方式。
+`GET /rules` 每条规则的 `class` 只在读取时按当前已加载的能力包填写，不存账本；不在已加载的能力包里的规则整条不列出。`runner` 同样只在读取时填写：规则的 `start_background_run` 动作的运行者（`task` 或 `main_session`），不拉起后台运行的规则省略；为 `main_session` 的规则可在策略的 `main_session_launch.by_rule` 覆盖拉起方式。
 
 `GET /source-events/restorable` 与 `POST /source-events/restore` 对应主文档 §9.3 的"补救旧级联误丢的事件"。`from`、`to` 必填，是 RFC 3339 时刻，按来源事件的落盘时间取左闭右开区间，`from` 不早于 `to` 返回 400；`source` 可选，不存在时返回 404。命中条件：处置为 `ignored`，最近一次处置由内核依判断结论写入（不是规则的 `ignore` 出口，也不是调用者的忽略），且没有判断记录。预览返回 200 `{"matched": n, "sources": [{"source", "count"}]}`，不写入。执行返回 200 `{"restored": n}`：每条命中的事件转 `unjudged`、`unjudged_reason` 为 `restored`，各记一条 `inbound.disposed`，操作者是调用者，载荷带原处置 `ignored` 与本次的 `from`、`to`；不调模型、不建事项。同一时间段再次执行时已放回的不再命中，返回 `{"restored": 0}`；可带 `Idempotency-Key`。`restored` 的事件只经 `/rules`、`/score`、`/rejudge` 重判，不参与自动重判，也不转 `expired`。
 
@@ -403,7 +402,7 @@
 
 `GET /audit/activity` 的每行与处理经过的一行同形（`at`、`who`、`kind`、`args?`、`item?`、`mech?`、`run?`、`steps`），另带 `seq`、`object`、`on?`（事件落在的事项 `{id, title, gone?}`）、`agent?`（所属 Agent：命令管线记下的 `basis.agent`，没有时取运行快照）、`change?`（见上）、`revert?`（Agent 对事项的改动能否按次撤销 `{ok, why?}`，`why` 为 `reverted` 表示已撤销过；撤销仍走 `POST /items/{id}/revert`）、`resumed?`（回答后已续接了运行）。`run` 是写这一行的那次运行 `{id, executor?, name?, model?, model_from?, thinking?, thinking_from?, state}`（运行凭据写入、拉起它的 `background.launched` 或派出它的 `delegation.dispatched`）。`view` 取 `agents`（Agent 做的，不含被挡下的与规则写入）、`rules`（规矩改动：`basis.tier=rules` 的命令与改到 3a 段的 `policy.changed`）、`rejected`（`command.rejected`），缺省是除运行起止（`run.started`、`run.finished`、`background.launched`、`resume.launched`、`agent.queued`）之外的全部；给了 `run` 或 `type` 时运行起止照列。`limit` 缺省 50、上限 200；`before` 是上一页返回的 `before`，按 Agent 或视图筛时一页最多翻看 5000 条事件，没凑满也交回游标；`before` 缺省或为 0 表示已到最早。
 
-`POST /runs/{id}/stop` 先经命令管线执行 `run.stop`（与 `item.start` 同属"改日常规则与提醒"组；运行不存在 404，不是 `background` 或 `task` 类别 400，已有别的终态 409），在运行的目标事项上记一条 `run.stopped`（载荷 `{run_id, category, from}`，操作者是停的人；事项不改、不计版本），再由外呼调用器停下：排队中的直接出队，本机在跑的结束这次运行自己的进程组并调声明的取消命令，外部运行（跨机、唤醒）调声明的取消命令，然后落账 `stopped` 并照常交回调用模块（记 `run.finished`，`state` 为 `stopped`，不代记卡住回执、不转 `needs_input`、不推运行失败）。同一运行再停原样返回 `already: true`，不再记、不再通知。
+`POST /runs/{id}/stop` 先经命令管线执行 `run.stop`（属"改日常规则与提醒"组；运行不存在 404，不是 `background` 或 `task` 类别 400，已有别的终态 409），在运行的目标事项上记一条 `run.stopped`（载荷 `{run_id, category, from}`，操作者是停的人；事项不改、不计版本），再由外呼调用器停下：排队中的直接出队，本机在跑的结束这次运行自己的进程组并调声明的取消命令，外部运行（跨机、唤醒）调声明的取消命令，然后落账 `stopped` 并照常交回调用模块（记 `run.finished`，`state` 为 `stopped`，不代记卡住回执、不转 `needs_input`、不推运行失败）。同一运行再停原样返回 `already: true`，不再记、不再通知。
 
 `GET /usage` 返回 `{"since"?, "rows": [...], "slots": [...], "series": [...]}`。`days` 参数缺省 1，只取 1、7、30，其他值返回 400；时间段是含今天在内的最近这么多个主机日。`since` 是最早一条记录的时刻（RFC 3339，还没有记录时省略）。`rows` 是时间段内按 `part`（`judge`、`model`、`agent`）、`purpose`（判断用途、提示词模板名或运行类别）、`agent?`（显示名）、`model?` 分组的合计。`slots` 是时间段内的全部时间槽，旧的在前、没有记录的也列出：`days` 为 1 时是主机当天的 24 个钟点（`"00"`–`"23"`），否则是 `days` 个日期（`YYYY-MM-DD`）；`series` 是按 `slot` 与 `part` 的合计，只列有记录的，旧的在前。计数字段：`requests`（请求数或运行次数）、`reported`（其中回报了用量的次数）、`undeclared`（其中执行者声明里没有 `headless.usage` 的运行次数，界面写"未提供"；`requests − reported − undeclared` 是声明了但没读到的"未回报"）、`input_tokens`（含缓存读写）、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`。ext、webhook 凭据返回 403；Agent 读它按权限卡的"查看"组。
 
@@ -572,7 +571,14 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 
 ## B.6 v0.2.0 对已有契约的改动
 
-诊断按问题组织与中途停止（2026-11-29，主文档 §13.6、§15.3，决定 103），只做加法与一处删除，账本结构不变：运行状态新增 `stopped`（`outcall_run.state` 新取值，已有记录不变）；对外事件新增 `run.stopped`（B.4）；运行快照（`outcall_run` 的规格 JSON）新增 `model_from`、`thinking_from`，旧运行没有，读时按"未记下"；`background.launched` 载荷新增可选的 `instance`（定时安排拉起的）；`run.finished` 载荷的 `state` 新增取值 `stopped`；新增 `GET /audit/activity`、`GET /runs/active`、`GET /runs/{id}/trace`、`POST /runs/{id}/stop`，`GET /runs` 新增 `agent`、`executor` 筛选；`GET /health` 的 `outcall.detail.failures` 现在也列超时的运行（每条带运行 id 与 `fault.code: timeout`），`timeouts` 照旧给 id。删除 `GET /audit/rule-changes`：规矩改动随操作记录列出（`GET /audit/activity?view=rules`，每行的 `change` 与原清单的一行同形），撤回的两个 POST 不变。Web 地址 `/agent-changes`、`/rule-changes` 改写到 `/audit`（查询串保留）；通知与拒绝体里"Agent 替你答了"的撤回链接改为 `/audit?view=agents`。迁移方式：无需迁移；读 `GET /audit/rule-changes` 的脚本改读 `GET /audit/activity?view=rules` 的 `entries[].change`。
+派活只走讨论里的 @ 与委派（2026-11-29，主文档 §13.6、§16.5，决定 103）不改账本结构、不迁移数据：
+
+- 破坏性改动（BREAKING）：路由 `POST /items/{id}/start` 与命令 `item.start` 删除，调用路由返回 404，按命令名调用为 `invalid_request`（未知命令）；内置包 `background-run` 的规则 `handle-labelled` 与提示词 `handle-item` 删除，包版本 2.0.0，只剩 `run-task`、`run-task-remote`；能力包事件规则的 `trigger` 字段删除，写了它的包按未知字段整包拒收；规则条件 `agent_ready` 删除，写了它的规则命中时按不支持的条件记告警、不执行（实例的 `agent_ready`，即 `GET /instances` 顶层字段，不受影响）。
+- 行为变化：规则引擎不再写 `rule.fired`，也不再有按事项当前状态求值的规则；`GET /rules` 不再列出账本里有模式记录、但已加载的能力包里没有的规则；标签 `agent-ok` 不再有特殊含义，Web 照普通标签显示。
+- 旧数据：带 `agent-ok` 的事项保留标签；`rules_state` 里 `background-run/event_rules/handle-labelled` 的那一行（含本人设过的模式）保留，不显示、不执行；账本里已有的 `rule.fired`、`item.start_requested` 只读保留，处理经过与 `apa why` 照常显示。
+- 调用方要改的：调 `POST /items/{id}/start` 的改为在讨论里 @ 执行者（`POST /items/{id}/comments` 带 `mentions`）或 `POST /delegations` 带 `start: true`；依赖"打上 `agent-ok` 就自动开工"的脚本改为直接委派；自写能力包里的状态规则改成按事件匹配的规则（附录 C.11、C.12）。
+
+诊断按问题组织与中途停止（2026-11-29，主文档 §13.6、§15.3，决定 104），只做加法与一处删除，账本结构不变：运行状态新增 `stopped`（`outcall_run.state` 新取值，已有记录不变）；对外事件新增 `run.stopped`（B.4）；运行快照（`outcall_run` 的规格 JSON）新增 `model_from`、`thinking_from`，旧运行没有，读时按"未记下"；`background.launched` 载荷新增可选的 `instance`（定时安排拉起的）；`run.finished` 载荷的 `state` 新增取值 `stopped`；新增 `GET /audit/activity`、`GET /runs/active`、`GET /runs/{id}/trace`、`POST /runs/{id}/stop`，`GET /runs` 新增 `agent`、`executor` 筛选；`GET /health` 的 `outcall.detail.failures` 现在也列超时的运行（每条带运行 id 与 `fault.code: timeout`），`timeouts` 照旧给 id。删除 `GET /audit/rule-changes`：规矩改动随操作记录列出（`GET /audit/activity?view=rules`，每行的 `change` 与原清单的一行同形），撤回的两个 POST 不变。Web 地址 `/agent-changes`、`/rule-changes` 改写到 `/audit`（查询串保留）；通知与拒绝体里"Agent 替你答了"的撤回链接改为 `/audit?view=agents`。迁移方式：无需迁移；读 `GET /audit/rule-changes` 的脚本改读 `GET /audit/activity?view=rules` 的 `entries[].change`。
 
 账本结构版本 18（执行者统一，2026-11-28，主文档 §6.17、§13.6、§14.5、§16.5，决定 102）：`executors` 迁移 5 只加列 `executors_entry.legacy_agent`（切换时记执行者由哪个旧 Agent——卡 id 或 `legacy:<程序>`——换来，切换前入队、可续接的运行据它找回执行者；其余条目为空）；数据的换算由启动时的一次性切换做（主文档 §16.5"执行者统一切换"，记 `authz.switched{model: "executors"}`），结构版本因此加一，旧二进制打不开切换过的账本。结构版本 17 归讨论里的 @。
 

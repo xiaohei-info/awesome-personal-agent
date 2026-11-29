@@ -27,7 +27,7 @@ type StopResult struct {
 }
 
 // stopSpec 是 run.stop（POST /runs/{id}/stop、apa run stop）：中途停下一次 Agent 后台运行（§13.6）。
-// 与重跑（item.start）同组；命令只判权限并在运行的目标事项上记一条 run.stopped（谁停的、何时、停之前的状态），不改事项。
+// 命令只判权限并在运行的目标事项上记一条 run.stopped（谁停的、何时、停之前的状态），不改事项。
 // 结束进程、调声明的取消命令与落账由外呼调用器做（proc.Dispatcher.Stop），调用方在命令提交后调用；同一运行只记一次。
 func stopSpec() command.Spec {
 	parse := func(tx *store.Tx, in json.RawMessage) (stopIn, proc.Record, error) {
