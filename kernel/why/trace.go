@@ -728,7 +728,7 @@ func (b builder) item(id string, fromMessage bool) ([]Entry, error) {
 		t, principal := en.Event.Type, en.Event.Actor.Principal
 		switch {
 		case en.Tombstone:
-		case t == domain.EvItemCreated && fromMessage:
+		case t == domain.EvItemCreated && fromMessage, launchedByDelegation(en):
 			continue
 		case t == domain.EvItemUpdated && principal == kernelInbound:
 			// 入站并入来源事件时的同步记录：并进上一行（新建或提成建议），没有上一行就作为一条同步记录。
@@ -775,6 +775,13 @@ func (b builder) item(id string, fromMessage bool) ([]Entry, error) {
 		out = append(out, more...)
 	}
 	return out, nil
+}
+
+// launchedByDelegation 认出旧版本委派即开工记在父事项上的 background.launched：同一次拉起已有子事项上带运行的
+// delegation.dispatched，这一条不再单列（经过、运行轨迹与操作记录同一口径）。现在委派即开工不再写它。
+func launchedByDelegation(en eventlog.Entry) bool {
+	b := en.Event.Basis
+	return en.Event.Type == evBgLaunched && b != nil && (b.Command == "delegate.create" || b.Command == "delegate.mention")
 }
 
 // plain 把事项 id 上的一条事件写成一行，不看前后（经过、操作记录与运行轨迹共用，保证三处同一句话）。

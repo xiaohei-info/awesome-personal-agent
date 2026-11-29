@@ -3,7 +3,7 @@ package background
 // 委派即开工（路径 A，§7.5、§13.6）：`apa delegate --start` 建委派子事项的同一事务里，按执行者所属 harness 的
 // 无头运行声明拉起一次 runner=task 的后台运行。与规则拉起同一套前置校验（声明已确认、权限卡工具档位、链路深度、
 // 项目允许的执行者由 delegate.create 本身判定），不通过时整条委派不生效、错误原样交回调用方；
-// 通过则同事务写 Run、运行关联、委派记录（run 列非空）与 background.launched，提交后交调度器。
+// 通过则同事务写 Run、运行关联与委派记录（run 列非空，它的 delegation.dispatched 就是这次拉起的记录），提交后交调度器。
 // 提示词来自能力包 background-run 的任务模板与子事项本身（标题、正文作为资料），不来自调用方的自由文本。
 
 import (
@@ -178,12 +178,9 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	if !remote {
 		d.Cwd = dir
 	}
+	// 这条委派记录（delegation.dispatched，记在子事项上，带 run）就是这次拉起的记录：不另记 background.launched，
+	// 同一次拉起在运行轨迹、事项经过与操作记录里只有一行（§13.6）。生效的模型与思考档在运行快照里。
 	if err := delegation.Record(c, &d); err != nil {
-		return err
-	}
-	body, _ := json.Marshal(map[string]any{"agent": run.AgentSnapshot, "run_id": runID, "runner": run.Runner, "launch": run.Launch,
-		"harness": run.Harness, "access": access, "target": child.ID, "executor": entry.ID, "overrides": built.Effective, "remote": remote})
-	if _, err := c.Emit(domain.Event{Type: EvLaunched, Object: parentID, Reason: startReasonDelegate + ": background run on " + entry.ID, Payload: body}); err != nil {
 		return err
 	}
 	s.queued.Store(true)
