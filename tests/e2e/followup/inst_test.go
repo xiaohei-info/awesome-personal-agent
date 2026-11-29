@@ -48,7 +48,8 @@ func startInst(t *testing.T, bin, home, extra string) *inst {
 	}
 	var lines []string
 	for _, ln := range strings.Split(string(raw), "\n") {
-		if !strings.HasPrefix(ln, "listen:") && ln != "" {
+		// language 只由 extra 给（v0.1 的主程序不认这一键）：上次启动留下的去掉，重启不重复。
+		if !strings.HasPrefix(ln, "listen:") && !strings.HasPrefix(ln, "language:") && ln != "" {
 			lines = append(lines, ln)
 		}
 	}

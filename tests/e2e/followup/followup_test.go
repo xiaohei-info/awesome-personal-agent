@@ -350,7 +350,7 @@ func TestFlowFollowUpUpgrade(t *testing.T) {
 		cls, model := modelstub.NewClsAt("127.0.0.1:0"), modelstub.NewAt("127.0.0.1:0")
 		defer cls.Close()
 		defer model.Close()
-		n := startInst(t, e.Bin["apa"], fx.Home, "")
+		n := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n") // 已有中文部署升级时按附录 B.6 加这一行
 		n.login(fx.M.WebSecret)
 		endpoints, _ := json.Marshal(map[string]any{
 			"judge_endpoint":    map[string]any{"url": cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
