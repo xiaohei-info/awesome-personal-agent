@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -50,6 +51,15 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 			t.Fatalf("%+v: got %s %s", c.sel, id, source)
 		}
 	}
+	// 来源批处理：没选来源处理线时取日常执行者，选了取它；事项、规则不参与（与 inbound 拉起同一取值）。
+	if id, source := Pick(pol, Selection{Runner: RunnerSourceBatch, Rule: "r"}); id != "host.a" || source != SourceDefault {
+		t.Fatalf("source batch default: %s %s", id, source)
+	}
+	pp := pol
+	pp.SourcePipeline.Executor = "host.far"
+	if id, source := Pick(pp, Selection{Runner: RunnerSourceBatch, Item: "y"}); id != "host.far" || source != SourcePipeline {
+		t.Fatalf("source batch pipeline: %s %s", id, source)
+	}
 	if err := e.st.View(bg, func(tx *store.Tx) error {
 		resolve := func(w Want) Target {
 			w.Host = "apa-host"
@@ -82,13 +92,15 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 		}
 		b := build(pol, Spec{RunID: "run_1", RunDir: "/runs/run_1", Prompt: "P", ContextDir: "/ctx"})
 		want := []string{"acme", "run", "P", "--dir", "/runs/run_1", "--ctx", "/ctx/run_1", "--profile", "p1", "--model", "m1", "--bare", "--effort", "medium", "--main", "--rw"}
-		if !slices.Equal(b.Command, want) || b.Snapshot.ConfiguredModel != "m1" || b.Snapshot.Executor != "host.a" || b.Snapshot.AgentID != "host" {
+		if !slices.Equal(b.Command, want) || b.Snapshot.ConfiguredModel != "m1" || b.Snapshot.Executor != "host.a" || b.Snapshot.AgentID != "host" ||
+			b.Snapshot.ModelFrom != FromExecutor || b.Snapshot.ConfiguredThinking != "medium" || b.Snapshot.ThinkingFrom != FromSettings {
 			t.Fatalf("command %v snapshot %+v", b.Command, b.Snapshot)
 		}
 		// 单次覆盖先于执行者默认；执行者有生效的思考档覆盖时不再追加设置里的思考强度；本人开了人格就不加 no_persona。
 		pol.BackgroundPersona = true
 		b = build(pol, Spec{RunID: "run_2", Once: map[string]string{"model": "m2", "think": "hi"}})
-		if !slices.Contains(b.Command, "m2") || slices.Contains(b.Command, "--effort") || slices.Contains(b.Command, "--bare") || b.Snapshot.ConfiguredThinking != "hi" {
+		if !slices.Contains(b.Command, "m2") || slices.Contains(b.Command, "--effort") || slices.Contains(b.Command, "--bare") || b.Snapshot.ConfiguredThinking != "hi" ||
+			b.Snapshot.ModelFrom != FromOnce || b.Snapshot.ThinkingFrom != FromOnce {
 			t.Fatalf("overrides: %v", b.Command)
 		}
 		if _, err := tg.Build(pol, Spec{Once: map[string]string{"model": "m9"}}); err == nil {
@@ -277,6 +289,40 @@ func TestDeclaredStaysPendingUntilOwnerConfirms(t *testing.T) {
 	want := []string{EvDeclared, EvConfirmed}
 	if types := e.eventTypes(t); len(types) != 2 || types[0] != want[0] || types[1] != want[1] {
 		t.Fatalf("events %v", types)
+	}
+}
+
+// 查看声明时带上是谁提交或登记的，以及命令的警示：临时目录里的测试桩、本机没有的程序要让本人一眼看出来（§14.12）。
+func TestPendingViewShowsDeclarerAndCommandWarnings(t *testing.T) {
+	e := setup(t)
+	worker := e.bearer(t, auth.Spec{Kind: auth.Worker, Label: "plugin"})
+	stub := decl("acc")
+	stub.Headless.Command = []string{filepath.Join(os.TempDir(), "apa-e2e-bin-1", "stub-harness"), "{prompt}"}
+	e.must(t, worker, "executor.declare", stub)
+	sh := decl("shell")
+	sh.Headless.Command = []string{"/bin/sh", "-c", "{prompt}"}
+	e.must(t, owner, "executor.register", sh)
+
+	get := func(state, h string) Listed {
+		var v struct{ Declarations []Listed }
+		_ = json.Unmarshal(e.must(t, owner, "executor.pending", map[string]string{"state": state}).Value, &v)
+		for _, l := range v.Declarations {
+			if l.Harness == h {
+				return l
+			}
+		}
+		t.Fatalf("%s missing from %+v", h, v)
+		return Listed{}
+	}
+	acc := get(StatePending, "acc")
+	if acc.DeclaredBy == nil || acc.DeclaredBy.Principal == "" || acc.DeclaredBy.Principal == "owner" {
+		t.Fatalf("declared_by of the plugin submission: %+v", acc.DeclaredBy)
+	}
+	if got := strings.Join(acc.Warnings, ","); got != WarnCommandMissing+","+WarnCommandTemp+","+WarnCommandTest {
+		t.Fatalf("warnings %q", got)
+	}
+	if s := get(StateActive, "shell"); s.DeclaredBy == nil || s.DeclaredBy.Principal != "owner" || len(s.Warnings) != 0 {
+		t.Fatalf("registered by owner: %+v %v", s.DeclaredBy, s.Warnings)
 	}
 }
 

@@ -178,6 +178,23 @@ describe("设置 › Agent", () => {
     expect(c.getByText("这次变化：不能在对话里接着做了（还没指定要唤醒哪个对话）")).toBeInTheDocument();
   });
 
+  it("待确认的声明写明声明名与版本、谁提交的、改了什么；命令是临时目录里的测试替身时，不点开也醒目警示", async () => {
+    const live = hermes(1, "active");
+    const pending = { ...hermes(2, "pending"), declared_by: { type: "agent", principal: "run:run_1", run: "run_1", harness: "paseo" }, warnings: ["command_temp", "command_test"] };
+    pending.declaration.headless.command = ["/tmp/apa-e2e-bin-1/stub-harness", "{prompt}"];
+    mount(server({ live: [live], pending: [pending] }).impl, PAGE);
+    const c = await card();
+    const connect = within(c.getByRole("region", { name: "接入" }));
+    expect(connect.getByRole("alert")).toHaveTextContent("这看起来是测试用的替身程序");
+    await userEvent.click(connect.getByRole("button", { name: "查看并允许" }));
+    const review = within(c.getByTestId("decl-review-hermes"));
+    expect(review.getByText("声明 hermes（Hermes）第 2 版")).toBeInTheDocument();
+    expect(review.getByText("由运行 run_1（paseo）提交")).toBeInTheDocument();
+    expect(review.getByRole("alert")).toHaveTextContent("程序在临时目录里");
+    expect(review.getByText("/tmp/apa-e2e-bin-1/stub-harness {prompt}")).toBeInTheDocument();
+    expect(review.getByText("headless.command").closest("li")).toHaveTextContent('["hermes","chat","--oneshot"] → ["/tmp/apa-e2e-bin-1/stub-harness","{prompt}"]');
+  });
+
   it("以 Agent 本人身份做事：声明支持唤醒时可选「在对话里」，保存只写这个 Agent 的选择，按规则的覆盖原样带回，不重新确认声明", async () => {
     const live = hermes(1, "active");
     (live.declaration as any).main_session = { wake: true };
@@ -235,8 +252,8 @@ describe("设置 › Agent", () => {
     expect(others.getByText("报「完成」要有依据：交给别人做的事写明结果即可，其他事项要带 PR、提交或链接")).toBeInTheDocument();
     expect(others.getByText(/最近 7 天被拦下 1 次/)).toBeInTheDocument();
     const rec = within(c.getByRole("region", { name: "它做过什么" }));
-    expect(rec.getByRole("link", { name: /Agent 改动/ })).toHaveAttribute("href", "/agent-changes?agent=agent_1");
-    expect(rec.getByRole("link", { name: /规矩改动/ })).toHaveAttribute("href", "/rule-changes?agent=agent_1");
+    expect(rec.getByRole("link", { name: /Agent 改动/ })).toHaveAttribute("href", "/audit?agent=agent_1&view=agents");
+    expect(rec.getByRole("link", { name: /规矩改动/ })).toHaveAttribute("href", "/audit?agent=agent_1&view=rules");
   });
 
   it("T15：旧地址 /settings/grants 落到 Agent 列表", async () => {

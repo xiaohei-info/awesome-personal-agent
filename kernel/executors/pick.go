@@ -69,8 +69,11 @@ type Selection struct {
 }
 
 // Pick 按 事项 > 安排 > 规则 > 分工 选出执行者 id（§13.6）；分工在主会话取主执行者，其余取日常执行者。没选为空。
+// 来源批处理只认来源处理线的选择（Pipeline），预览与拉起同一取值。
 func Pick(pol policy.Policy, sel Selection) (id, source string) {
 	switch {
+	case sel.Runner == RunnerSourceBatch:
+		return Pipeline(pol)
 	case sel.Item != "":
 		return sel.Item, SourceItem
 	case sel.Schedule != "":
@@ -230,10 +233,11 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	if !pol.BackgroundPersona {
 		argv = append(argv, hl.NoPersona...)
 	}
-	if bg := pol.Thinking.Effective().Background; bg != policy.ThinkingOff && l.Thinking == "" {
+	if bg := pol.Thinking.Effective().Background; bg != policy.ThinkingOff && l.Thinking == "" && len(hl.Effort) > 0 {
 		for _, a := range hl.Effort {
 			argv = append(argv, strings.ReplaceAll(a, "{effort}", bg))
 		}
+		l.Thinking, l.ThinkingFrom = bg, FromSettings
 	}
 	argv = append(argv, hl.Output...)
 	if t.Runner == RunnerMainSession && d.MainSession != nil {
@@ -255,8 +259,15 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	b.Command = argv
 	b.Cancel = hl.CancelArgv(d, t.Entry, s.RunID, b.SessionID)
 	b.Await = hl.AwaitArgv(d, t.Entry, s.RunID, b.SessionID)
+	if l.ModelFrom == "" {
+		l.ModelFrom = FromOwn
+	}
+	if l.ThinkingFrom == "" {
+		l.ThinkingFrom = FromOwn
+	}
 	b.Snapshot = domain.AgentSnapshot{AgentID: t.Key, AgentName: t.Name(), Executor: t.Entry.ID, DeclarationRev: t.Record.Rev,
-		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking}
+		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking,
+		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom}
 	return b, nil
 }
 

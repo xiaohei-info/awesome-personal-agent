@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
@@ -79,7 +80,7 @@ type ReceiptRejection struct {
 	Credential string      `json:"credential"`
 }
 
-// RunFailure 是 outcall.detail.failures 的一条：失败的 Agent 运行、为哪件事跑、故障类别码。
+// RunFailure 是 outcall.detail.failures 的一条：失败或超时的 Agent 运行、为哪件事跑、故障类别码。
 type RunFailure struct {
 	Run      string             `json:"run"`
 	Target   string             `json:"target"`
@@ -176,8 +177,9 @@ func build(v khealth.View, rejudgeDays int) Report {
 	queue := func(q khealth.QueueHealth) map[string]any {
 		return map[string]any{"running": q.Running, "queued": q.Queued, "longest_wait_seconds": int64(q.LongestWait.Seconds())}
 	}
-	failures := make([]RunFailure, 0, len(v.Outcall.Failures))
-	for _, r := range v.Outcall.Failures {
+	// 失败与超时逐件一行（每条带运行 id 与类别码，超时的类别码是 timeout）：今天页「要你处理」与状态页据它逐件给出看原因、重跑、改派、放弃。
+	failures := make([]RunFailure, 0, len(v.Outcall.Failures)+len(v.Outcall.Timeouts))
+	for _, r := range append(slices.Clone(v.Outcall.Failures), v.Outcall.Timeouts...) {
 		failures = append(failures, RunFailure{Run: r.ID, Target: r.Target, Category: r.Category, Fault: r.Fault})
 	}
 	outcall := map[string]any{"long": queue(v.Outcall.Long), "short": queue(v.Outcall.Short),

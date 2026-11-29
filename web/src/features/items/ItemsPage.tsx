@@ -6,19 +6,18 @@ import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { isMaterialId } from "../../app/relations";
 import { AttachedMessages } from "../attached-messages";
-import { Markdown } from "./Markdown";
 import { BriefBody } from "../briefs/BriefBody";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
 import { strings } from "./strings";
-import { HANDOFF_TAG, WAITING } from "../../app/ids";
+import { WAITING } from "../../app/ids";
 import { Pick, Val, useLabel } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { EntityPick, ItemPick, useItemTitle, useNamed, useNames } from "../../app/names";
 import { ViewTable, useViews } from "./TypeViews";
-import { AgentBlock, tagName } from "./HandOff";
 import { QuestionCard, useAnswer, type DecisionItem } from "../decisions/DecisionsPage";
 import { TraceView } from "../trace/Trace";
+import { RunSide } from "./RunSide";
 import { ItemMaterials, MATERIAL_RELATIONS, type MaterialRel, type MaterialRow } from "./ItemMaterials";
 import { linkTitle, readPrefill, registrable, withLink, type Vault } from "./prefill";
 import { ItemRow, useCircleDone } from "./ItemRow";
@@ -28,12 +27,14 @@ import { DeleteItem } from "./DeleteItem";
 import { ScheduleBlock, SlotFields, slotForm, slotValue } from "./ScheduleBlock";
 import { deadlineText, deadlineValue, useHostClock } from "./schedule";
 import { ApiError } from "../../app/api";
-import { Clamp, Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, PeekPanel, Skeleton, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Clamp, Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, Markdown, PeekPanel, Skeleton, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 
 // 形状对应 GET /v1/items、/v1/items/{id}、/v1/why/{id}（附录 B.2）。校验、授权、版本冲突、阶段进入约束都在服务端，
 // 本页只搬运输入并显示服务端的错误原因。
 export interface Item {
   preferred_executor?: string;
+  /** 委派子事项的执行者。 */
+  assignee?: string;
   id: string;
   phase: string;
   version: number;
@@ -98,6 +99,8 @@ type Dim = (typeof DIMS)[number];
 // 检索时服务端能筛的维度（GET /search 的 project、phase、kind、tag）。
 const SEARCH_DIMS: Dim[] = ["project", "phase", "kind", "tag"];
 const NONE = "-";
+// 阶段默认「进行中」（open，不含等待中）：地址里没有 phase 就是它；选「全部」时写 phase=all，刷新与返回都保持所选。
+const PHASE_DEFAULT = "open", PHASE_ALL = "all";
 // 来源按 origin.source 归组；定时安排建的（instance:<实例>）合成一组。
 const originKey = (s?: string) => (!s ? NONE : s.startsWith("instance:") ? "instance:" : s);
 const valuesOf = (i: Item, d: Dim): string[] =>
@@ -134,11 +137,12 @@ function ItemList() {
   // 搜索框有字时进入检索：列表换成统一检索的命中（SearchResults），筛选只留检索支持的项目、阶段、类型与变更时间。
   const searching = !!q.trim();
   const view = views.find((x) => x.key === get("view"));
-  const f = Object.fromEntries(DIMS.map((d) => [d, get(d)])) as Record<Dim, string>;
-  // 改任何筛选都回到第一页；值为空即去掉这一项。
+  const rawPhase = params.get("phase");
+  const f = { ...Object.fromEntries(DIMS.map((d) => [d, get(d)])), phase: rawPhase === null ? PHASE_DEFAULT : rawPhase === PHASE_ALL ? "" : rawPhase } as Record<Dim, string>;
+  // 改任何筛选都回到第一页；值为空即去掉这一项（阶段去掉就是「全部」，记成 phase=all，免得落回默认）。
   const set = (next: Record<string, string>) => {
     const p = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(next)) (v ? p.set(k, v) : p.delete(k));
+    for (const [k, v] of Object.entries(next)) (v ? p.set(k, v) : k === "phase" ? p.set(k, PHASE_ALL) : p.delete(k));
     if (!("page" in next)) p.delete("page");
     setParams(p, { replace: true });
   };
@@ -171,7 +175,7 @@ function ItemList() {
     : d === "priority" ? label("priority", v)
     : d === "planned" ? t.plannedHas[v as "yes" | "no"]
     : d === "origin" ? (v === "instance:" ? t.fromSchedule : source(v))
-    : tagName(v, t.handoffName);
+    : v;
   // 每个维度的选项按「其余筛选都生效时」的条数从多到少排；只剩一种取值且没被选中的维度不显示。
   const facets = DIMS.map((d) => {
     const n = new Map<string, number>();
@@ -179,6 +183,8 @@ function ItemList() {
     return { d, opts: [...n.entries()].sort((a, b) => b[1] - a[1] || name(d, a[0]).localeCompare(name(d, b[0]))) };
   }).filter((x) => x.opts.length > 1 || f[x.d] || (x.d === "phase" && hidden > 0));
   const active = DIMS.filter((d) => f[d]);
+  // 清除全部：所有筛选去掉，阶段也是「全部」（不是落回默认的进行中）；排序保留。
+  const clearAll = () => setParams({ ...(sort ? { sort } : {}), phase: PHASE_ALL }, { replace: true });
   const filtered = active.length > 0 || !!q || !!plannedFor || !!after || !!before || !!view;
   const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
   const page = Math.min(pages, Math.max(1, Number(get("page")) || 1));
@@ -198,7 +204,7 @@ function ItemList() {
   // 行上靠右的次要字：不是进行中时写阶段（等你决定用醒目色），再是状态标签、标签、计划、截止。
   const meta = (i: Item) => (
     <>
-      {[i.status_label, i.tags?.map((x) => (x === HANDOFF_TAG ? t.handoffName : "#" + x)).join(" ")].filter(Boolean).map((x) => <span key={x}>{x}</span>)}
+      {[i.status_label, i.tags?.map((x) => "#" + x).join(" ")].filter(Boolean).map((x) => <span key={x}>{x}</span>)}
       {i.planned_for && <span className="slot">{t.planAt(i.planned_for, i.planned_slot)}</span>}
       {i.deadline && <span>{t.due(deadlineText(i.deadline, offset))}</span>}
       {i.phase !== "open" && <span className={i.phase === "needs_input" ? "badge bad" : undefined}><Val k="phase" id={i.phase} /></span>}
@@ -266,7 +272,7 @@ function ItemList() {
           {plannedFor && <button type="button" className="badge" onClick={() => set({ date: "" })} aria-label={t.removeFilter(t.plannedDate)}>{t.plannedDate}：{plannedFor} ✕</button>}
           {after && <button type="button" className="badge" onClick={() => set({ after: "" })} aria-label={t.removeFilter(t.changedFrom)}>{t.changedFrom}：{after} ✕</button>}
           {before && <button type="button" className="badge" onClick={() => set({ before: "" })} aria-label={t.removeFilter(t.changedTo)}>{t.changedTo}：{before} ✕</button>}
-          <button type="button" className="link" onClick={() => setParams(sort ? { sort } : {}, { replace: true })}>{t.clearAll}</button>
+          <button type="button" className="link" onClick={clearAll}>{t.clearAll}</button>
         </p>
       )}
       {error != null && <ErrorNote error={error} />}
@@ -274,7 +280,7 @@ function ItemList() {
       {!view && searching && <SearchResults query={{ q, project: f.project === NONE ? "" : f.project, phase: f.phase, kind: f.kind, tag: f.tag, after, before }} />}
       {!items && error == null && !searching && <Skeleton label={t.loading} />}
       {!view && !searching && items && !shown.length && error == null && (filtered
-        ? <EmptyState title={t.noMatch} action={<button type="button" onClick={() => setParams(sort ? { sort } : {}, { replace: true })}>{t.clearFilters}</button>} />
+        ? <EmptyState title={t.noMatch} action={<button type="button" onClick={clearAll}>{t.clearFilters}</button>} />
         : <EmptyState title={t.noItems} note={t.noItemsNote} action={<Link className="btn" to="new">{t.create}</Link>} />)}
       {!view && !searching && hidden > 0 && <p className="sub">{t.hiddenDropped(hidden)}</p>}
       {!view && !searching && items && (
@@ -351,7 +357,9 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   const [editing, setEditing] = useState(false);
   const post = useAnswer(setActErr);
   const { utc_offset: offset } = useHostClock(api);
-  const back = ".." + ((useLocation().state as { list?: string } | null)?.list ?? ""); // 回到列表时带回原来的筛选与页码
+  // 回到来处：从事项列表来时带回原来的筛选与页码（list）；从别的列表（如建议页）点进来时回到那一页（back）。
+  const from = useLocation().state as { list?: string; back?: string } | null;
+  const back = from?.back ?? ".." + (from?.list ?? "");
 
   const load = useCallback(async () => {
     const eid = encodeURIComponent(id);
@@ -402,12 +410,12 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   };
   const ended = ["done", "dropped"].includes(item.phase);
 
-  // 两栏（Multica 的事项详情）：左栏自上而下是标题、随阶段变化的主操作（等你决定时直接是问题卡）、Agent 处理、正文、讨论与经过、
+  // 两栏（Multica 的事项详情）：左栏自上而下是标题、随阶段变化的主操作（等你决定时直接是问题卡）、正文、讨论与经过、
   // 「更多操作」折叠（状态标签、关联、材料、关联键）；右栏是属性（阶段、项目、优先级、计划、截止、标签）与排期、删除。
   // 标题横跨两栏；速览侧栏与窄屏放不下两栏，属性叠在标题下面。
   return (
     <Wrap className="item-detail">
-      {!embedded && <p className="backbar"><Link to={back}>{t.back}</Link></p>}
+      {!embedded && <p className="backbar"><Link to={back}>{from?.back ? t.backPrev : t.back}</Link></p>}
       <h1>{item.title}</h1>
       <div className="detail-cols">
         <div className="detail-main">
@@ -418,18 +426,17 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             <RejectionNote rejection={d.rejection} what="edit" item={item.id} />
           )}
           {!ended && <LastRunNote item={item.id} />}
+          {/* 建议的接受与忽略：一行说明加两个按钮，与讨论输入框同一套边框与圆角，不单独顶在标题下 */}
           {item.phase === "proposed" && (
-            <div className="actions">
-              <button type="button" className="primary" onClick={() => act(() => api.post(path + "/accept", {}))}>{t.accept}</button>
-              <button type="button" onClick={() => act(() => api.post(path + "/dismiss", {}))}>{t.dismiss}</button>
+            <div className="proposal-strip" role="group" aria-label={t.proposalStrip}>
+              <span className="sub">{t.proposalHint}</span>
+              <span className="actions">
+                <button type="button" className="primary" onClick={() => act(() => api.post(path + "/accept", {}))}>{t.accept}</button>
+                <button type="button" onClick={() => act(() => api.post(path + "/dismiss", {}))}>{t.dismiss}</button>
+              </span>
             </div>
           )}
           {item.phase !== "proposed" && <PhaseActions key={"p" + item.version} item={item} onSubmit={(b) => act(() => api.post(path + "/transition", b, ifMatch))} />}
-          {item.kind === "task" && (
-            <ErrorBoundary resetKey={item.version}>
-              <AgentBlock key={"h" + item.version} item={item} onAgent={(aid) => act(() => api.patch(path, { preferred_executor: aid, reason: t.handoff }, ifMatch))} onSave={(tags) => act(() => api.patch(path, { tags, reason: t.handoffReason(tags.includes(HANDOFF_TAG)) }, ifMatch))} />
-            </ErrorBoundary>
-          )}
 
           {/* 正文：编辑时用编辑框替换正文，不并排两份 */}
           {editing ? (
@@ -459,7 +466,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           <Disclosure summary={<h2>{t.moreActions}</h2>} aria-label={t.moreActions} persistKey="item.more">
             <div className="facts">
               <p>{t.label(item.status_label || t.notSet)}</p>
-              {item.tags?.some((x) => x !== HANDOFF_TAG) ? <p>{t.tags(item.tags.filter((x) => x !== HANDOFF_TAG).join(t.listSep))}</p> : null}
+              {item.tags?.length ? <p>{t.tags(item.tags.join(t.listSep))}</p> : null}
             </div>
             {item.kind === "delegation" && <p><Link to={"/delegation#d-" + encodeURIComponent(item.id)}>{t.reassignLink}</Link></p>}
             <LabelForm key={"l" + item.version} item={item} onSave={(v) => act(() => api.patch(path, { status_label: v }, ifMatch))} />
@@ -515,9 +522,10 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             <dt>{t.deadlineField}</dt>
             <dd>{item.deadline ? deadlineText(item.deadline, offset) : t.notSet}</dd>
             {item.status_label && <><dt>{t.statusLabel}</dt><dd>{item.status_label}</dd></>}
-            {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => (x === HANDOFF_TAG ? t.handoffName : "#" + x)).join(" ")}</dd></> : null}
+            {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => "#" + x).join(" ")}</dd></> : null}
           </dl>
           {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={load} />}
+          <RunSide item={item} />
           {item.phase !== "dropped" && (
             <div className="actions" aria-label={t.delFor(item.title)} role="group">
               <DeleteItem key={"x" + item.version} title={item.title} onConfirm={() => act(() => api.post(path + "/transition", { to: "dropped", reason: t.delReason(t.detailWhere) }, ifMatch))} />
@@ -660,9 +668,6 @@ function NewItem() {
   const [deadline, setDeadline] = useState(pre.deadline);
   const [plannedFor, setPlannedFor] = useState(pre.plannedFor);
   const [slot, setSlot] = useState(() => slotForm(pre.plannedSlot));
-  // 建好后交给 Agent（对齐工作台新建表单的「交给助手」）：带上交给 Agent 的标记建出来；规则只在「进入进行中」时开工，
-  // 新建直接是进行中，所以跳到详情后由本人在 Agent 处理区点「现在开始」（§13.6）。
-  const [handoff, setHandoff] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   const [created, setCreated] = useState<string | null>(null);
   const { utc_offset: offset } = useHostClock(api);
@@ -695,7 +700,6 @@ function NewItem() {
         ...(deadline ? { deadline: deadlineValue(deadline.slice(0, 10), deadline.slice(11) === "23:59" ? null : deadline.slice(11), offset) } : {}),
         ...(plannedFor ? { planned_for: plannedFor } : {}),
         ...(slotV.slot ? { planned_slot: slotV.slot } : {}),
-        ...(handoff ? { tags: [HANDOFF_TAG] } : {}),
       }, { "Idempotency-Key": idem.current });
       id = r.id;
     } catch (e) {
@@ -736,8 +740,6 @@ function NewItem() {
             <label>{t.deadlineField} <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></label>
             <label>{t.plannedDate} <input type="date" value={plannedFor} onChange={(e) => setPlannedFor(e.target.value)} /></label>
             <SlotFields date={plannedFor} {...slot} bad={slotV.bad} onChange={(p) => setSlot({ ...slot, ...p })} />
-            <label><input type="checkbox" checked={handoff} onChange={(e) => setHandoff(e.target.checked)} /> {t.createHandoff}</label>
-            {handoff && <p className="sub">{t.createHandoffHint}</p>}
           </>
         }
       />

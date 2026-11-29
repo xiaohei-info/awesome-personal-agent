@@ -24,7 +24,7 @@ func TestBatchResultNotificationAndDeliveryRouting(t *testing.T) {
 		WebURL: func(id string) string { return "http://localhost/items/" + id },
 	})
 	e.svc.o.Batch.Notify = func(ctx context.Context, run domain.Run, summary string) error {
-		return e.st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary) })
+		return e.st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary, nil) })
 	}
 
 	// 1) 正常输出：产生一条投递，默认路由推给 Agent（主会话未配置时退到 next_chat 注入）且不推本人
@@ -71,7 +71,7 @@ func TestBatchResultNotificationAndDeliveryRouting(t *testing.T) {
 
 	// "无需告知"整段不投递
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		if err := att.SourceResult(tx, "run_quiet", "无需告知。\n"); err != nil {
+		if err := att.SourceResult(tx, "run_quiet", "无需告知。\n", nil); err != nil {
 			return err
 		}
 		r, err := tx.Query(`SELECT 1 FROM delivery_delivery WHERE id = ?`, attention.BatchResultID("run_quiet"))
@@ -114,7 +114,7 @@ func TestBatchResultNotificationAndDeliveryRouting(t *testing.T) {
 		long[i] = '字'
 	}
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		return att.SourceResult(tx, "run_long", string(long))
+		return att.SourceResult(tx, "run_long", string(long), nil)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestBatchResultFiltersStreamJSONToolsAndLogs(t *testing.T) {
 		WebURL: func(id string) string { return "http://localhost/items/" + id },
 	})
 	e.svc.o.Batch.Notify = func(ctx context.Context, run domain.Run, summary string) error {
-		return e.st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary) })
+		return e.st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary, nil) })
 	}
 
 	streamFixture := strings.Join([]string{
@@ -258,7 +258,7 @@ func TestBatchResultNotificationPersistsAndRetriesAfterFailure(t *testing.T) {
 		if attempts <= 2 {
 			return errors.New("transient store lock")
 		}
-		return e.st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary) })
+		return e.st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary, nil) })
 	}
 	e.svc.o.Batch.Notify = notify
 

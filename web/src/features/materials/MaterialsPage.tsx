@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState } from "../../app/ui";
+import { EmptyState, Markdown } from "../../app/ui";
 import { Link, useSearchParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -459,7 +459,7 @@ function MaterialDetail(props: { id: string; onNotice: (s: string) => void; onEr
                   </>
                 )}
                 {v === "diff" && <Diff id={r.id} from={prev?.content ?? ""} to={r.content} />}
-                {v === "content" && <pre data-testid={`content-${r.id}`}>{r.content}</pre>}
+                {v === "content" && <div data-testid={`content-${r.id}`}><Markdown source={r.content} from={5} /></div>}
               </li>
             );
           })}

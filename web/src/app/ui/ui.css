@@ -256,7 +256,7 @@ details.disc > summary > :is(h2, h3) { margin: 0; }
 .rows .reasons .badge.warn { color: var(--warn); }
 .rows .reasons .slot { font-variant-numeric: tabular-nums; }
 .trow-line > :is(.row-panel, [role="alert"]) { flex-basis: 100%; margin: 0 0 var(--sp-2) 26px; }
-/* 行内展开（排时间、记进展、删除确认、Agent 处理）：一块浅灰底的紧凑条，不再是浮起的卡片；排时间的字段排成一行 */
+/* 行内展开（排时间、记进展、删除确认）：一块浅灰底的紧凑条，不再是浮起的卡片；排时间的字段排成一行 */
 .trow-line > .row-panel { padding: 10px 12px; background: color-mix(in oklch, var(--ink) 3%, var(--surface)); border: 0; border-radius: var(--r-lg); box-shadow: none; animation: row-in var(--dur-fast) var(--ease-out); }
 .trow-line > form.row-panel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); max-width: none; }
 .trow-line > form.row-panel :is(fieldset, fieldset > .actions) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); max-width: none; margin: 0; padding: 0; border: 0; }
@@ -348,7 +348,7 @@ dl.props select { width: 100%; height: 30px; padding-block: 3px; font-size: 13px
 .avatar { display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 600; line-height: 1; }
 .avatar[data-kind="owner"] { color: var(--paper); background: var(--ink); }
 .avatar[data-kind="agent"] { color: var(--ink-2); background: color-mix(in oklch, var(--ink) 10%, var(--surface)); }
-.comment-text { margin: 2px 0 0 26px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-text { margin: 2px 0 0 26px; }
 .comment-acts { margin-left: 20px; }
 .comment-acts button.quiet { padding: 1px 6px; font-size: 12.5px; }
 .discussion .replies { margin: var(--sp-1) 0 0 9px; padding-left: 16px; border-left: 2px solid var(--line); }
@@ -380,7 +380,7 @@ mark { padding: 0 1px; color: inherit; background: var(--warn-soft); border-radi
 label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
 /* 讨论里的 @：候选弹在输入框下面（主会话与执行者，叫不动的置灰写原因）；选中的是输入框上方的小标签；发言下面写 @ 了谁、各自怎样 */
 .composer-box { position: relative; }
-.mention-pop { left: 0; top: calc(100% + 4px); width: min(360px, 100%); margin: 0; list-style: none; }
+.mention-pop { left: 0; top: calc(100% + 4px); width: min(360px, 100%); max-height: min(320px, 50vh); overflow-y: auto; align-content: start; margin: 0; list-style: none; }
 .mention-pop > li { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; padding: 4px 8px; border-radius: var(--r-md); cursor: pointer; }
 .mention-pop > li.sub { cursor: default; }
 .mention-pop > li[aria-selected="true"] { background: var(--selected); }
@@ -395,3 +395,20 @@ label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .mention-states :is([data-state="blocked"], [data-state="missing"], [data-state="not_delivered"]) { color: var(--seal); background: var(--seal-soft); }
 form.composer > .actions { display: flex; align-items: center; justify-self: stretch; }
 form.composer > .actions > .sub { margin-right: auto; }
+
+/* 多选后的批量操作条（SelectionBar）：一行放不下就折行；条里的确认步骤沿用 .actions，不再套卡片 */
+.selection-bar { flex-wrap: wrap; row-gap: 6px; padding: 6px 8px 6px 16px; }
+.selection-bar p { margin: 0; }
+.selection-bar .sel-count { font-weight: 600; }
+.selection-bar .sel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.selection-bar .sel-actions .actions { margin: 0; }
+.selection-bar .sel-note { flex-basis: 100%; padding-bottom: 2px; }
+
+/* 事项详情里建议的接受与忽略：与讨论输入框同一套边框、圆角与底色，一行说明在左、按钮在右；窄了就折行 */
+.proposal-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);
+  margin: 0 0 var(--sp-4); padding: 10px 10px 10px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+}
+.proposal-strip > .sub { flex: 1 1 260px; }
+.proposal-strip > .actions { margin: 0; }

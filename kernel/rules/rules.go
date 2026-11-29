@@ -42,7 +42,6 @@ const (
 	EvObserved     = "rule.observed"      // observe 档：本来会做什么
 	EvTimerCreated = "rule.timer_created" // create_timer 动作建出的 Timer
 	EvSkipped      = "rule.skipped"       // 实例到期但 Options.Gate 让这次整次跳过（§7.3）
-	EvFired        = "rule.fired"         // 状态规则为某事项动作了一次（trigger=state 自动，或 manual 本人“现在开工”）；它就是幂等键
 )
 
 const (
@@ -159,18 +158,17 @@ func Runners(src PackSource) map[string]string {
 	return out
 }
 
-// Visible 返回本人可见、可管的规则：去掉由实例驱动的时钟规则（schedule 含 {instance.}）。
-// 那是实例执行的内部逻辑，只在简报页管理（§7.3）；账本里它们的 rules_state 行照旧保留，只是不再读出给人看。
+// Visible 返回本人可见、可管的规则：去掉由实例驱动的时钟规则（schedule 含 {instance.}），
+// 也去掉已加载的包里不再有的规则（包被删除、规则被下线或包没加载上）——它们不会执行，留着开关等于摆设。
+// 实例驱动的规则是实例执行的内部逻辑，只在简报页管理（§7.3）；账本里这些 rules_state 行照旧保留，只是不再读出给人看。
 func Visible(src PackSource, l []State) []State {
-	hidden := map[string]bool{}
+	shown := map[string]bool{}
 	for _, d := range defs(src) {
-		if instanceDriven(d) {
-			hidden[d.Key] = true
-		}
+		shown[d.Key] = !instanceDriven(d)
 	}
 	out := make([]State, 0, len(l))
 	for _, s := range l {
-		if !hidden[s.Key] {
+		if shown[s.Key] {
 			out = append(out, s)
 		}
 	}
@@ -383,7 +381,6 @@ type ruleDef struct {
 	State
 	// State.Mode 在这里是包里写的 mode（可能为空）；初始模式由类别决定（sync）。
 	Reminder bool   // 提醒类：follow_up、stale 时钟规则（§14.8）；类别由规则类型推定，包不能自报
-	ByState  bool   // 状态规则：trigger: state 的事件规则，按事项当前状态求值（scan）
 	Type     string // 时钟规则类型
 	When     map[string]any
 	Do       []packs.Action
@@ -400,7 +397,7 @@ func defs(src PackSource) []ruleDef {
 		for _, r := range p.EventRules {
 			k := key(p.Name, groupEvent, r.ID)
 			out = append(out, ruleDef{State: State{Key: k, Pack: p.Name, Group: groupEvent, ID: r.ID, Mode: r.Mode, Hash: p.RuleHashes[groupEvent+"/"+r.ID]},
-				When: r.When, Do: r.Do, ByState: r.StateRule()})
+				When: r.When, Do: r.Do})
 		}
 	}
 	// 只有 accept: auto 与 then: alert 的来源规则会自动产生动作，需要模式；其余来源规则是确定性映射，没有模式。
