@@ -149,8 +149,31 @@ var builtinConnectors = func() []conn.Plugin { return []conn.Plugin{bark.Plugin(
 // senderInterval 是渠道发送器领取投递的间隔。
 const senderInterval = 2 * time.Second
 
-// hostedReader 是只读读取器的 argv；托管文档与 AGENTS.md 触发共用，按名字解析（PATH）。
-var hostedReader = []string{"hosted-reader"}
+// hostedReader 是只读读取器的 argv；托管文档与 AGENTS.md 触发共用。
+var hostedReader = readerArgv()
+
+// readerArgv 找随主程序发行的读取器（附录 D）：主程序同目录，再发布包里的 ../sources/（bin/apa 与 sources/hosted-reader 同包），
+// 都没有时按名字从 PATH 找。只按 PATH 找时，只装了主程序的部署读不到 AGENTS.md 与托管文档。
+func readerArgv() []string {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return []string{"hosted-reader"}
+	}
+	return readerNear(exe)
+}
+
+func readerNear(exe string) []string {
+	dir := filepath.Dir(exe)
+	for _, p := range []string{filepath.Join(dir, "hosted-reader"), filepath.Join(dir, "..", "sources", "hosted-reader")} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return []string{filepath.Clean(p)}
+		}
+	}
+	return []string{"hosted-reader"}
+}
 
 // hostOwner 是启动流程读主机配置文件时的身份：本人在主机上写的配置，与 Web 上的本人同级（§14.12）。
 // 主机终端是恢复通道，按"刚验过口令"处理，3b 的登记照旧生效。
@@ -304,7 +327,6 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	startBackground := func(ctx context.Context, c rules.Call) error { return bg.Handler()(ctx, c) }
 	if k.eng, err = rules.New(rules.Options{Store: st, Exec: x, Packs: ld, Owner: owner,
 		Handlers: map[string]rules.Handler{"call_agent": callAgent, background.Action: startBackground}, Reminder: att, OnError: logErr("rules"),
-		Ready: map[string]rules.Ready{background.Action: func(ctx context.Context, c rules.Call) (string, error) { return bg.Ready(ctx, c) }},
 		Gate: func(ctx context.Context, pack string, do []kpacks.Action, params json.RawMessage) (string, error) {
 			return tk.Gate(ctx, pack, do, params)
 		}}); err != nil {
@@ -368,7 +390,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if herr != nil {
 		host = "localhost"
 	}
-	// 读取器随发行附带，与拉取程序一样按名字解析（PATH）；它是只读的子进程，凭据由 git 自身配置持有。
+	// 读取器随发行附带（readerArgv）；它是只读的子进程，凭据由 git 自身配置持有。
 	if hs, err = hosted.New(x, hosted.Options{Reader: hostedReader, Host: host, Owner: owner,
 		Kick: func() {
 			if err := k.disp.Dispatch(context.Background()); err != nil {
@@ -382,7 +404,13 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.wh.Attach(k.disp)
 	k.in.AttachBatch(inbound.BatchOptions{RunsDir: l.Runs, APIURL: apiURL, Queue: k.disp, ContextDir: l.RunCredentials, Host: host,
 		Notify: func(ctx context.Context, run domain.Run, summary string) error {
-			return st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary) })
+			return st.Update(ctx, func(tx *store.Tx) error {
+				entries, err := inbound.BatchEntries(tx, run.ID)
+				if err != nil {
+					return err
+				}
+				return att.SourceResult(tx, run.ID, summary, entries)
+			})
 		}})
 	if tk, err = task.New(task.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, WebBase: base, ContextDir: l.RunCredentials, Host: host,
 		OnError: func(run string, err error) { slog.Error("task run", "run", run, "err", err) }}); err != nil {
@@ -410,6 +438,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 
 	if err := errors.Join(
 		kitems.Register(x, kinds),
+		background.Register(x),
 		kdecisions.Register(x),
 		kchannel.Register(x, kchannel.Options{Queue: q}),
 		conns.Register(x),
@@ -484,7 +513,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if k.srv, err = core.New(core.Deps{Store: st, Auth: a, Web: web.Handler(), Groups: []core.RouteGroup{
 		apiitems.Routes(x, st, k.stale.After), apidecisions.Routes(x, ""), apiprojects.Routes(st, x), apipolicy.Routes(st, a), apipolicy.ProbeRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld}), apipolicy.OverviewRoutes(st, ld, k.stale.After), creds,
 		apicapture.Routes(x), apicontext.Routes(st), apidelegation.Routes(x), apideliveries.Routes(st, q, 0), apichannel.Routes(x, st, nil), apichannel.IdentifyRoutes(kchannel.NewIdentifier(nil)), apiconnections.Routes(st, x, conns, caller, k.send),
-		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, wk), apievents.Routes(st, 0),
+		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, wk, x, k.disp), apievents.Routes(st, 0),
 		apiexec.Routes(st, x), apiexec.LimitsRoutes(st, apiexec.Fallback{Long: cfg.MaxSubprocesses, Short: cfg.MaxShortSubprocesses, Chain: x.MaxChainDepth}), apioutbound.Routes(st, x), apipurge.Routes(x), apiretention.Routes(x, st, retention.Defaults(cfg.RunRetention, cfg.IngestRetention, cfg.JudgmentRetention)), sources, apiwhy.Routes(st), apiwhy.RuleChangeRoutes(st, x), apijudgments.Routes(st, &spotcheck.Service{Store: st, Exec: x, Proposer: k.in, Clock: clock.Now}), apihealth.Routes(st, q, ld, cfg.DelegationStallAfter, cfg.UnjudgedRejudgeWindow), apihealth.DoctorRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld, Conns: conns, KeyFile: vault.Path()}), apimaterials.Routes(st, x, hs), apisearch.Routes(st), apiagentsmd.Routes(x, k.agm), apiusage.Routes(st), apiversion.Routes(ledger)}}); err != nil {
 		return nil, err
 	}

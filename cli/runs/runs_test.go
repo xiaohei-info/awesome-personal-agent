@@ -61,7 +61,7 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiruns.Routes(st, wk)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiruns.Routes(st, wk, nil, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}

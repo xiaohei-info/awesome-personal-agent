@@ -37,6 +37,9 @@ const zh = {
   builtinLoading: "正在读取内置默认……",
   builtinFailed: "内置默认没读到，稍后再试。",
   resetDefault: "恢复默认",
+  promptBuiltin: "当前：跟随内置。内置说明随 APA 升级自动更新。",
+  promptCustom: "当前：自定义。内置说明升级后不会自动跟上。",
+  followBuiltin: "恢复跟随内置",
 
   rules: {
     title: "当前生效的来源规则",
@@ -137,6 +140,9 @@ const en: typeof zh = {
   builtinLoading: "Loading built-in default…",
   builtinFailed: "Could not load the built-in default.",
   resetDefault: "Use default",
+  promptBuiltin: "Now: following the built-in text, which updates with APA.",
+  promptCustom: "Now: custom. Built-in updates won't reach it.",
+  followBuiltin: "Follow the built-in again",
 
   rules: {
     title: "Source rules in effect",

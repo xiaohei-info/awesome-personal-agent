@@ -172,3 +172,44 @@ const sharedEn: typeof sharedZh = {
   any: "Any",
 };
 export const shared: Dict<typeof sharedZh> = { zh: sharedZh, en: sharedEn };
+
+// 声明待确认时让本人看清的几件事（declaration.tsx）：声明名、命令、谁提交的、改了什么、命令的警示。
+const declZh = {
+  declTitle: (id: string, rev: number, name?: string) => `声明 ${id}${name && name !== id ? `（${name}）` : " "}第 ${rev} 版`,
+  declCommand: "要运行的命令：",
+  declByOwner: "由你在网页上登记",
+  declByRun: (run: string, agent?: string) => `由运行 ${run}${agent ? `（${agent}）` : ""}提交`,
+  declByKey: (who: string) => `由 ${who} 的钥匙提交`,
+  declByUnknown: "提交者不明",
+  declFirst: "第一次登记，没有上一版",
+  declChanged: "与生效中的版本相比：",
+  declSame: "与生效中的版本相同",
+  declUnset: "（没有）",
+  declWarnTitle: "允许前请看清：",
+  declWarn: {
+    command_missing: "本机找不到这个程序，允许了也启动不起来",
+    command_temp: "程序在临时目录里，重启或清理后就会消失",
+    command_test: "这看起来是测试用的替身程序，不是真正的 Agent",
+  } as Record<string, string>,
+  declWarnOther: (code: string) => `命令有异常（${code}）`,
+};
+const declEn: typeof declZh = {
+  declTitle: (id, rev, name) => `Declaration ${id}${name && name !== id ? ` (${name})` : ""}, version ${rev}`,
+  declCommand: "Command to run: ",
+  declByOwner: "Registered by you on the web",
+  declByRun: (run, agent) => `Submitted by run ${run}${agent ? ` (${agent})` : ""}`,
+  declByKey: (who) => `Submitted with the key of ${who}`,
+  declByUnknown: "Submitter unknown",
+  declFirst: "First registration, no previous version",
+  declChanged: "Compared with the version in use:",
+  declSame: "Same as the version in use",
+  declUnset: "(none)",
+  declWarnTitle: "Check before you allow:",
+  declWarn: {
+    command_missing: "This program is not on this machine; it cannot start even if allowed",
+    command_temp: "The program is in a temporary folder and disappears after a restart or cleanup",
+    command_test: "This looks like a test stand-in, not a real Agent",
+  },
+  declWarnOther: (code) => `Something is off with the command (${code})`,
+};
+export const declStrings: Dict<typeof declZh> = { zh: declZh, en: declEn };

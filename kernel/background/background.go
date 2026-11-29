@@ -276,23 +276,6 @@ func InFlight(tx *store.Tx, item string) (bool, error) {
 // Handler 返回 start_background_run 动作的处理器。
 func (s *Service) Handler() rules.Handler { return s.start }
 
-// Ready 是 start_background_run 的就绪检查（规则条件 agent_ready，C.6）：事项没有在途运行，且与拉起时同一口径选中的 Agent
-// 可用（存在、未停用、有已确认的无头声明、权限上限够这次的 access）。规则本身写不对也按不就绪处理：本人“现在开工”时由 Handler 报错。
-func (s *Service) Ready(ctx context.Context, c rules.Call) (string, error) {
-	sp, err := s.parse(c)
-	if err != nil {
-		return err.Error(), nil
-	}
-	f, err := s.read(ctx, c, sp)
-	if err != nil {
-		return "", err
-	}
-	if f.busy {
-		return "该事项已有在途运行", nil
-	}
-	return f.target.Reason, nil
-}
-
 func (s *Service) start(ctx context.Context, c rules.Call) error {
 	if c.Item == nil {
 		return invalid("start_background_run needs a triggering item, but this rule has none")
@@ -325,7 +308,7 @@ func (s *Service) start(ctx context.Context, c rules.Call) error {
 	wakes := how.launch == policy.LaunchWake
 	var reason string
 	switch {
-	case f.mode != rules.ModeAuto && !c.Requested: // 本人“现在开工”不看规则模式，其余复核照旧
+	case f.mode != rules.ModeAuto:
 		reason = "规则已不是 auto"
 	case t.Reason != "":
 		reason = t.Reason
@@ -480,7 +463,10 @@ func (s *Service) enqueue(ctx context.Context, c rules.Call, f facts, how launch
 			}
 		}
 		p := map[string]any{"agent": run.AgentSnapshot, "run_id": run.ID, "rule": c.Rule, "runner": run.Runner, "launch": run.Launch,
-			"harness": run.Harness, "access": run.Access, "target": run.Target, "manual": c.Requested}
+			"harness": run.Harness, "access": run.Access, "target": run.Target}
+		if c.Instance != nil { // 定时安排拉起的：正在跑与运行轨迹据它写"定时"（§15.3）
+			p["instance"] = c.Instance.ID
+		}
 		reason := "rule " + c.Rule + ": background run"
 		if how.from != "" {
 			p["launch_from"] = how.from
@@ -659,6 +645,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		failure = "运行结束，事项仍是 open，没有回执"
 	}
 	switch {
+	case run.State == domain.RunStopped: // 有人停下的：事项不动、不代记回执；发起方只收到停止那一条通知（run.stopped，§13.6）
 	case started: // 委派即开工：结局只经委派结果通知告诉发起方（delegation.Started），不另问本人
 		if failure != "" && !resulted && (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting) {
 			if err := s.unreported(ctx, run, it.ID, failure); err != nil {
@@ -743,8 +730,8 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 	if failure != "" {
 		state = "failed"
 	}
-	if run.State == domain.RunTimeout { // 超时是独立终态，写进载荷；推送与健康视图按它说“到点停止”而不是“失败”（§15.2）
-		state = string(domain.RunTimeout)
+	if run.State == domain.RunTimeout || run.State == domain.RunStopped { // 超时与停止是独立终态，写进载荷；推送与健康视图按它说“到点停止”或“已停止”而不是“失败”（§15.2）
+		state = string(run.State)
 	}
 	body, err := json.Marshal(map[string]any{"run_id": run.ID, "category": "background", "runner": run.Runner, "state": state,
 		"session_id": sessionID, "error": failure, "recorded": failure == "", "fault": faultOf(run)})

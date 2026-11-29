@@ -316,7 +316,12 @@ func ReadMentioning(tx *store.Tx, message string) ([]Entry, error) {
 type Filter struct {
 	Actor, Object, Type, Grant, Imported string
 	Tier                                 string // 事件依据里的档位（basis.tier），如 rules：规矩改动清单按它取（§14.3）
-	Live                                 bool
+	// Run 只取与一次运行有关的事件：运行凭据写的（actor.run）、拉起它的（载荷 run_id）与派出它的（载荷 dispatch.run）。
+	// shortcut: 按 JSON 字段全表扫描，事件量大到拖慢运行轨迹时给 actor.run 建表达式索引。
+	Run string
+	// Types 非空时只取这些类型；Skip 里的类型不取。
+	Types, Skip []string
+	Live        bool
 }
 
 // Query 返回序号大于 after、满足 f 的至多 limit 条事件，按序号升序（审计页用）。
@@ -342,26 +347,26 @@ func query(tx *store.Tx, f Filter, cursor string, bound int64, order string, lim
 			sql, args = sql+" AND "+c.col+" = ?", append(args, c.val)
 		}
 	}
+	if f.Run != "" {
+		sql += " AND (json_extract(actor, '$.run') = ? OR (json_valid(payload) AND (json_extract(payload, '$.run_id') = ? OR json_extract(payload, '$.dispatch.run') = ?)))"
+		args = append(args, f.Run, f.Run, f.Run)
+	}
+	for _, set := range []struct {
+		op    string
+		types []string
+	}{{" IN ", f.Types}, {" NOT IN ", f.Skip}} {
+		if len(set.types) == 0 {
+			continue
+		}
+		sql += " AND type" + set.op + "(?" + strings.Repeat(", ?", len(set.types)-1) + ")"
+		for _, t := range set.types {
+			args = append(args, t)
+		}
+	}
 	if f.Live {
 		sql += live
 	}
 	return collect(tx, sql+" ORDER BY "+order+" LIMIT ?", append(args, int64(limit))...)
-}
-
-// RuleRecorded 报告对象上有没有依据为规则 rule（basis.rule_id）、类型在 types 之内的事件（墓碑化的也算）。
-// 状态规则用它作幂等键（§7.3）：同一规则对同一事项只留一份记录就不再重复。
-func RuleRecorded(tx *store.Tx, object, rule string, types ...string) (bool, error) {
-	if len(types) == 0 {
-		return false, invalid("rule record types are empty")
-	}
-	args := []any{object, rule}
-	for _, t := range types {
-		args = append(args, t)
-	}
-	found := false
-	err := queryRows(tx, func(*store.Rows) error { found = true; return nil },
-		`SELECT 1 FROM eventlog_event WHERE object = ? AND json_extract(NULLIF(basis, ''), '$.rule_id') = ? AND type IN (?`+strings.Repeat(", ?", len(types)-1)+`) LIMIT 1`, args...)
-	return found, err
 }
 
 // Head 返回当前最大序号，空日志为 0。

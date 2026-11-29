@@ -20,12 +20,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 )
 
 const (
@@ -138,13 +140,25 @@ func buildBinaries() (map[string]string, error) {
 
 // Run 跑完 m.Run 后删除本进程构建的二进制目录，用 defer 保证测试 panic 时也清。
 // 每个用到 New/Setup 的测试包在 TestMain 里 os.Exit(baseline.Run(m))；二进制仍是每个进程只构建一次。
-// 以看管进程身份被拉起时（reap.go）只做看管，不跑测试。
+// 以看管进程身份被拉起时（reap.go）只做看管，不跑测试；带着别处继承来的看管标记则直接失败。
 func Run(m *testing.M) int {
-	if os.Getenv(reaperEnv) == "1" {
+	if v, ok := os.LookupEnv(reaperEnv); ok {
+		if v != strconv.Itoa(os.Getppid()) {
+			fmt.Fprintf(os.Stderr, "e2e: 环境里有 %s=%s 却不是由父进程拉起的看管进程，拒绝运行（先 unset %s）\n", reaperEnv, v, reaperEnv)
+			return 2
+		}
 		reap()
 		return 0
 	}
+	// 先清掉继承的 APA_ 变量：在委派运行里跑测试时，APA_RUN_CONTEXT 会让 CLI 连到线上内核。
+	home, err := isolation.Scrub()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	viaRun = true
 	defer func() {
+		os.RemoveAll(home)
 		if buildDir != "" {
 			os.RemoveAll(buildDir)
 		}
@@ -156,6 +170,9 @@ func Run(m *testing.M) int {
 // DeclareStubHarness 的顺序逐步建立环境，或直接用 Setup。
 func New(t testing.TB) *Env {
 	t.Helper()
+	if err := requireRun(); err != nil {
+		t.Fatal(err)
+	}
 	bin, err := buildBinaries()
 	if err != nil {
 		t.Fatal(err)
@@ -256,10 +273,15 @@ func (e *Env) fatal(format string, a ...any) {
 	e.T.Fatalf(format, a...)
 }
 
+// env 是拉起 apa 的环境：不带继承的 APA_ 变量，只指向本环境；会连到线上时直接失败（isolation.Check）。
 func (e *Env) env(url, token string) []string {
-	env := append(os.Environ(), "APA_HOME="+e.Home, "APA_URL="+url)
+	extra := []string{"APA_HOME=" + e.Home, "APA_URL=" + url}
 	if token != "" {
-		env = append(env, "APA_TOKEN="+token)
+		extra = append(extra, "APA_TOKEN="+token)
+	}
+	env, err := isolation.Env(extra...)
+	if err != nil {
+		e.fatal("拒绝拉起 apa: %v", err)
 	}
 	return env
 }

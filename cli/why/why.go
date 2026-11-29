@@ -5,7 +5,9 @@ package why
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 
@@ -15,13 +17,16 @@ import (
 	kwhy "github.com/xiaohei-info/awesome-personal-agent/kernel/why"
 )
 
-const whyUsage = "usage: apa why <id> [--pretty] | denied [--agent <id>]"
+const whyUsage = "usage: apa why <id> [--pretty] | denied [--agent <id>] | activity [--view agents|rules|rejected] [--agent <id>] [--actor <principal>] [--object <id>] [--run <id>] [--type <event type>] [--before <n>] [--limit <n>]"
 
 func init() { client.Register("why", whyUsage, run) }
 
 func run(c *client.Ctx, args []string) error {
 	if len(args) >= 1 && args[0] == "denied" {
 		return denied(c, args[1:])
+	}
+	if len(args) >= 1 && args[0] == "activity" {
+		return activity(c, args[1:])
 	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return domain.NewError(domain.CodeInvalidRequest, "apa why takes exactly one item or run id", whyUsage)
@@ -167,4 +172,24 @@ func denied(c *client.Ctx, args []string) error {
 	}
 	_, err := fmt.Fprint(c.Env.Stdout, b.String())
 	return err
+}
+
+// activity 是 `apa why activity`（§15.3）：操作记录一页，与 Web 诊断 › 操作记录同一份（GET /audit/activity）。
+func activity(c *client.Ctx, args []string) error {
+	fs := flag.NewFlagSet("why activity", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	vals := map[string]*string{}
+	for _, n := range []string{"view", "agent", "actor", "object", "run", "type", "before", "limit"} {
+		vals[n] = fs.String(n, "", "")
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return domain.NewError(domain.CodeInvalidRequest, "invalid arguments for apa why activity", whyUsage)
+	}
+	q := url.Values{}
+	fs.Visit(func(f *flag.Flag) { q.Set(f.Name, *vals[f.Name]) })
+	var out json.RawMessage
+	if err := c.Do(context.Background(), "GET", "/audit/activity?"+q.Encode(), nil, &out); err != nil {
+		return err
+	}
+	return c.Print(out)
 }

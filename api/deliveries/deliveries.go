@@ -6,27 +6,31 @@
 //	GET  /deliveries/unread          Web 未读
 //	GET  /deliveries/today           今天的推送计数（与日上限同口径）
 //	POST /deliveries/{id}/read       本人在 Web 点击：确认（acknowledged）
+//	GET  /source-results?date=       某天的来源处理结论卡与条目处理状态（查看）
 //
 // 路由里没有业务规则：租约、幂等、版本冲突、退避都在 kernel/delivery。本层只决定"这把凭据能碰哪条路由"：
 //   - 渠道 ext 密钥（scope 为 channel.<名>）只碰路由 channel:<名>，渠道由密钥确定，请求里没有渠道参数；
 //   - 网关插件 token（worker、delegate）只碰唤醒类路由；
 //   - 其他凭据（observer、导出与转发 ext、webhook、运行凭据）一律拒绝；
-//   - 未读、已读与今天的计数只有 Web 登录。
+//   - 未读、已读与今天的计数只有 Web 登录；来源处理结论按"查看"读。
 //
 // 凭据在每个请求里重新校验，吊销下一次请求即生效。回答回流（/answer）不在这里。
 package deliveries
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -53,6 +57,7 @@ func Routes(st *store.Store, q *delivery.Queue, poll time.Duration) core.RouteGr
 		r.Handle(core.Route{Method: "GET", Path: "/deliveries/unread", Handler: h.unread})
 		r.Handle(core.Route{Method: "GET", Path: "/deliveries/today", Handler: h.today})
 		r.Handle(core.Route{Method: "POST", Path: "/deliveries/{id}/read", Handler: h.read})
+		r.Handle(core.Route{Method: "GET", Path: "/source-results", Handler: h.sourceResults})
 	}
 }
 
@@ -186,14 +191,68 @@ func (h *handlers) unread(w http.ResponseWriter, r *http.Request, p *core.Princi
 	if err := webOnly(p); err != nil {
 		return err
 	}
-	var ds []domain.Delivery
-	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) { ds, err = h.q.Unread(tx); return }); err != nil {
+	ds := []domain.Delivery{}
+	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
+		all, err := h.q.Unread(tx)
+		if err == nil {
+			all, err = inbound.ResolveEntries(tx, all)
+		}
+		for _, d := range all {
+			if !inbound.AllHandled(d) { // 整卡条目都已处理的视同已读（§9.3）
+				ds = append(ds, d)
+			}
+		}
+		return err
+	}); err != nil {
 		return err
 	}
-	if ds == nil {
-		ds = []domain.Delivery{}
-	}
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"deliveries": ds})
+}
+
+type sourceResult struct {
+	domain.Delivery
+	Handled bool `json:"handled"`
+}
+
+// sourceResults 返回某个本地日（默认今天）的来源处理结论卡：条目与处理状态按与 Web 未读同一处判定现算，
+// handled 为真的卡在 Web 已视同已读。两层都推时只列基础那份，不列 <id>@agent。
+func (h *handlers) sourceResults(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	if p.Caller.Kind == auth.Ext || p.Caller.Kind == auth.Webhook {
+		return denied("credential kind cannot read source results", "use an owner or agent credential")
+	}
+	day := clock.Now().In(time.Local)
+	if v := r.URL.Query().Get("date"); v != "" {
+		var err error
+		if day, err = time.ParseInLocation(time.DateOnly, v, time.Local); err != nil {
+			return domain.NewError(domain.CodeInvalidRequest, "date must be YYYY-MM-DD", "send date=2026-01-31 or omit it")
+		}
+	}
+	from := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
+	out := []sourceResult{}
+	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
+		ds, err := h.q.Created(tx, attention.BatchResultID(""), from, from.AddDate(0, 0, 1))
+		if err != nil {
+			return err
+		}
+		ids := map[string]bool{}
+		for _, d := range ds {
+			ids[d.ID] = true
+		}
+		ds = slices.DeleteFunc(ds, func(d domain.Delivery) bool {
+			base, _, two := strings.Cut(d.ID, "@")
+			return two && ids[base]
+		})
+		if ds, err = inbound.ResolveEntries(tx, ds); err != nil {
+			return err
+		}
+		for _, d := range ds {
+			out = append(out, sourceResult{Delivery: d, Handled: inbound.AllHandled(d)})
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"date": from.Format(time.DateOnly), "results": out})
 }
 
 // today 返回当前自然日的推送计数（delivery.TodayCounts）：只读，不写 Event。

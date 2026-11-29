@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState, ErrorBoundary, Skeleton } from "../../app/ui";
+import { EmptyState, ErrorBoundary, Markdown, MarkdownInline, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { Go, PageHead } from "../../app/page";
 import { useSession } from "../../app/session";
@@ -11,6 +11,7 @@ import { useNames } from "../../app/names";
 import { useLabel, Val } from "../../app/values";
 import { strings } from "./strings";
 import { useAskSay } from "../../app/notice";
+import { LaunchFacts } from "../../app/declaration";
 
 // 等你决定（界面设计 §5.2）：两节——问题（卡片）与待确认（Agent 的启动请求、文档修改，各一行加「去确认」）。
 // 形状对应 GET /v1/items 返回的 domain.Item（只取本页用到的字段）。排序之外的判定（web_only、权限、只认第一次回答）都在服务端；
@@ -140,13 +141,13 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
   return (
     <article aria-label={item.title} className={"decision" + (focused ? " focus" : "")} onFocus={onFocus}>
       <header>
-        <h2>{said ?? ask.question}</h2>
+        <h2>{said ?? <MarkdownInline source={ask.question} />}</h2>
         {ask.deadline && <Due deadline={ask.deadline} />}
       </header>
       {said && (
         <details className="sub">
           <summary>{t.details}</summary>
-          <p>{ask.params?.detail ?? ask.question}</p>
+          <Markdown source={ask.params?.detail ?? ask.question} />
         </details>
       )}
       <p className="meta">
@@ -165,7 +166,7 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
         {!single && (ask.options ?? []).map((o, n) => (
           <button key={o.id} disabled={busy} onClick={() => void answer({ choice: o.id }, o.label)}>
             {n < 9 && <kbd aria-hidden="true">{n + 1}</kbd>}
-            {o.label}
+            <MarkdownInline source={o.label} links={false} />
             {ask.recommend === o.id ? t.recommended : ""}
           </button>
         ))}
@@ -324,7 +325,10 @@ export function DecisionsPage() {
               <ul className="rows">
                 {confirms.map((c) => (
                   <li key={c.kind + c.id} className="act-row">
-                    <div><span>{c.kind === "launch" ? t.launchAsk(c.name) : t.revisionAsk(c.name)}</span></div>
+                    <div className="stack">
+                      <span>{c.kind === "launch" ? t.launchAsk(c.name) : t.revisionAsk(c.name)}</span>
+                      {c.decl && <LaunchFacts d={c.decl} />}
+                    </div>
                     <Go className="btn" to={c.to}>{t.goConfirm}</Go>
                   </li>
                 ))}

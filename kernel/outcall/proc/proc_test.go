@@ -995,3 +995,99 @@ func TestLimitsChangeTakesEffectOnNextDispatch(t *testing.T) {
 		h.next()
 	}
 }
+
+// 中途停止（§13.6）：本机在跑的只结束它自己的进程组、照超时那条路调取消命令；排队的直接出队；外部运行只调取消命令；
+// 重复停止原样返回、不再交回第二次；别的终态不能再停。
+func TestStopRunningQueuedExternalAndIdempotent(t *testing.T) {
+	h := newHarness(t, 1, 1, Options{})
+	dir := t.TempDir()
+	pidfile, other := filepath.Join(dir, "child.pid"), filepath.Join(dir, "other.pid")
+	// 一个不属于任何运行的进程：停止不得碰它。
+	bystander := exec.Command("/bin/sh", "-c", "sleep 300")
+	bystander.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := bystander.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bystander.Process.Kill(); bystander.Wait() })
+	_ = os.WriteFile(other, []byte(strconv.Itoa(bystander.Process.Pid)), 0o600)
+
+	var run, queued domain.Run
+	h.st.Update(ctx, func(tx *store.Tx) (err error) {
+		run, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunTask, Target: "item_a", TimeoutSec: 300},
+			Spec: Spec{Command: []string{"/bin/sh", "-c", `sleep 300 & echo $! > "$1"; wait`, "sh", pidfile},
+				Cancel: []string{"/bin/sh", "-c", "echo cancelled > " + filepath.Join(dir, "cancel-a")}}}, time.Now())
+		if err != nil {
+			return err
+		}
+		queued, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunTask, Target: "item_b", TimeoutSec: 300},
+			Spec: Spec{Command: []string{"/bin/sh", "-c", "exit 0"}}}, time.Now())
+		return
+	})
+	h.dispatch()
+	waitFor(t, "child pid", func() bool { _, err := os.Stat(pidfile); return err == nil })
+
+	// 排队中的：直接出队，交回一次。
+	got, err := h.d.Stop(ctx, queued.ID, "stopped by owner")
+	if err != nil || got.State != domain.RunStopped {
+		t.Fatalf("stop queued: %v %+v", err, got)
+	}
+	if r := h.next(); r.Run.ID != queued.ID || r.Run.State != domain.RunStopped {
+		t.Fatalf("queued result: %+v", r.Run)
+	}
+	// 在跑的：结束进程组，调取消命令，落账 stopped。
+	got, err = h.d.Stop(ctx, run.ID, "stopped by owner")
+	if err != nil || got.State != domain.RunStopped {
+		t.Fatalf("stop running: %v %+v", err, got)
+	}
+	if r := h.next(); r.Run.ID != run.ID || r.Run.State != domain.RunStopped || !strings.Contains(r.Reason, "stopped by owner") {
+		t.Fatalf("running result: %+v", r)
+	}
+	b, _ := os.ReadFile(pidfile)
+	child, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	waitFor(t, "grandchild to die", func() bool { return !pidAlive(child) })
+	if _, err := os.Stat(filepath.Join(dir, "cancel-a")); err != nil {
+		t.Fatal("the declared cancel command must run on stop")
+	}
+	if syscall.Kill(bystander.Process.Pid, 0) != nil {
+		t.Fatal("stop must not touch processes outside the run's own group")
+	}
+	if rec := h.get(run.ID); rec.PGID != 0 || rec.Run.State != domain.RunStopped {
+		t.Fatalf("%+v", rec)
+	}
+	// 重复停止：原样返回，不再交回。
+	if got, err := h.d.Stop(ctx, run.ID, "again"); err != nil || got.State != domain.RunStopped {
+		t.Fatalf("repeat stop: %v %+v", err, got)
+	}
+	select {
+	case r := <-h.results:
+		t.Fatalf("stopped twice: %+v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// 外部运行（跨机、唤醒）：没有本机进程，调声明的取消命令（替身）后落账。
+	var ext domain.Run
+	h.st.Update(ctx, func(tx *store.Tx) (err error) {
+		ext, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunBackground, Launch: "wake", Target: "item_w", TimeoutSec: 60}, External: true,
+			Spec: Spec{Cancel: []string{"/bin/sh", "-c", "echo cancelled > " + filepath.Join(dir, "cancel-w")}}}, time.Now())
+		return
+	})
+	if got, err := h.d.Stop(ctx, ext.ID, "stopped by owner"); err != nil || got.State != domain.RunStopped {
+		t.Fatalf("stop external: %v %+v", err, got)
+	}
+	if r := h.next(); r.Run.ID != ext.ID || r.Run.State != domain.RunStopped {
+		t.Fatalf("external result: %+v", r.Run)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cancel-w")); err != nil {
+		t.Fatal("an external run is stopped through its cancel command")
+	}
+
+	// 已有别的终态的不能再停。
+	done := h.enqueue(domain.RunTask, "item_c", false, "exit 0")
+	h.dispatch()
+	if r := h.next(); r.Run.ID != done.ID {
+		t.Fatalf("%+v", r.Run)
+	}
+	if _, err := h.d.Stop(ctx, done.ID, "late"); err == nil {
+		t.Fatal("a finished run cannot be stopped")
+	}
+}

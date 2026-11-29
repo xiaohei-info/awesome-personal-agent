@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,11 +13,15 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -33,17 +38,19 @@ var bg = context.Background()
 
 type env struct {
 	t      *testing.T
+	x      *command.Executor
 	st     *store.Store
 	auth   *auth.Auth
 	srv    *core.Server
 	cookie *http.Cookie
+	csrf   string
 }
 
 // setup 装配真实账本与 Run 表、runs 路由，并以本人口令登录一个 Web 会话。
 func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, proc.Module, projects.Module, clock.Module, kitems.Module, command.Module, runidentity.Module, wake.Module, core.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, proc.Module, projects.Module, clock.Module, kitems.Module, command.Module, runidentity.Module, wake.Module, core.Module, delegation.Module, executors.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -67,11 +74,20 @@ func setup(t *testing.T) *env {
 			return core.WriteJSON(w, 200, map[string]string{"level": string(p.Caller.Level)})
 		}})
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{Routes(st, wk), whoami}})
+	x := command.New(st, time.Now)
+	if err := kitems.Register(x, kitems.NewKinds()); err != nil {
+		t.Fatal(err)
+	}
+	if err := background.Register(x); err != nil {
+		t.Fatal(err)
+	}
+	disp := proc.New(st, config.Default(), proc.Options{})
+	t.Cleanup(disp.Close)
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{Routes(st, wk, x, disp), whoami}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, st: st, auth: a, srv: srv}
+	e := &env{t: t, x: x, st: st, auth: a, srv: srv}
 	rec := e.do("POST", "/v1/auth/login", `{"password":"`+ownerPW+`"}`, nil)
 	if rec.Code != 200 {
 		t.Fatalf("login: %d %s", rec.Code, rec.Body)
@@ -81,6 +97,11 @@ func setup(t *testing.T) *env {
 			e.cookie = c
 		}
 	}
+	var login struct {
+		CSRF string `json:"csrf_token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &login)
+	e.csrf = login.CSRF
 	return e
 }
 
@@ -96,7 +117,7 @@ func (e *env) do(method, path, body string, mod func(*http.Request)) *httptest.R
 	return rec
 }
 
-func (e *env) web(r *http.Request) { r.AddCookie(e.cookie) }
+func (e *env) web(r *http.Request) { r.AddCookie(e.cookie); r.Header.Set(core.CSRFHeader, e.csrf) }
 
 func (e *env) token(kind auth.Kind) func(*http.Request) {
 	e.t.Helper()
@@ -284,10 +305,7 @@ func TestErrors(t *testing.T) {
 // POST /runs/{id}/credential（§13.6）：插件 token 换出运行凭据，换出的凭据认证为该运行；其他凭据 403。
 func TestExchangeWakeRunCredentialRoute(t *testing.T) {
 	e := setup(t)
-	x := command.New(e.st, time.Now)
-	if err := kitems.Register(x, kitems.NewKinds()); err != nil {
-		t.Fatal(err)
-	}
+	x := e.x
 	owner := command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true}
 	res, err := x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"t"}`)})
 	if err != nil {
@@ -352,5 +370,73 @@ func TestExchangeWakeRunCredentialRoute(t *testing.T) {
 	}
 	if rec := e.do("POST", path, "", dlg); rec.Code != 200 { // 运行中仍能再换（插件续期）
 		t.Fatalf("delegate re-exchange: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// POST /runs/{id}/stop（§13.6）：排队中的直接出队、记一条 run.stopped（操作者是停的人），事项不动；重复停止幂等，不再记；
+// 停下之后同一事项可以再排一次（重跑）。正在跑与运行轨迹读得到它；观察者钥匙不能停。
+func TestStopRunRoute(t *testing.T) {
+	e := setup(t)
+	owner := command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true}
+	res, err := e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"t"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item struct{ ID string }
+	_ = json.Unmarshal(res.Value, &item)
+	run := e.enqueue(domain.Run{Category: domain.RunBackground, Target: item.ID, TimeoutSec: 60})
+
+	rec := e.do("GET", "/v1/runs/active", "", e.web)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), run) {
+		t.Fatalf("active: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/v1/runs/"+run+"/stop", "", e.token(auth.Observer)); rec.Code == 200 {
+		t.Fatalf("observer stopped a run: %s", rec.Body)
+	}
+	stop := func() (state string, already bool) {
+		rec := e.do("POST", "/v1/runs/"+run+"/stop", "", e.web)
+		var out struct {
+			Run     domain.Run
+			Already bool
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("stop: %d %s", rec.Code, rec.Body)
+		}
+		return string(out.Run.State), out.Already
+	}
+	if st, already := stop(); st != "stopped" || already {
+		t.Fatalf("first stop: %s %v", st, already)
+	}
+	if st, already := stop(); st != "stopped" || !already {
+		t.Fatalf("repeat stop: %s %v", st, already)
+	}
+	var n int
+	var phase string
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvRunStopped}, 0, 10)
+		n = len(es)
+		if n == 1 && (es[0].Event.Actor.Type != domain.ActorHuman || es[0].Event.Object != item.ID) {
+			t.Fatalf("stopped by: %+v", es[0].Event)
+		}
+		it, err2 := kitems.Get(tx, item.ID)
+		phase = string(it.Phase)
+		return errors.Join(err, err2)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || phase != "proposed" { // 建出来就是 proposed；停止不改它
+		t.Fatalf("run.stopped written %d times, item %s", n, phase)
+	}
+	rec = e.do("GET", "/v1/runs/"+run+"/trace", "", e.web)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"stopped"`) {
+		t.Fatalf("trace: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/runs/active", "", e.web); strings.Contains(rec.Body.String(), run) {
+		t.Fatalf("a stopped run is still active: %s", rec.Body)
+	}
+	// 重跑：同一事项可以再排一次。
+	again := e.enqueue(domain.Run{Category: domain.RunBackground, Target: item.ID, TimeoutSec: 60})
+	if again == run {
+		t.Fatal("rerun reused the stopped run")
 	}
 }

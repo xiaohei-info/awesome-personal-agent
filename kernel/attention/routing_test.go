@@ -2,6 +2,7 @@ package attention
 
 import (
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"strings"
 	"testing"
 	"time"
@@ -440,5 +441,31 @@ func TestDelegationResultGoesToWhoStartedIt(t *testing.T) {
 	}
 	if l := r(fromUser, ""); l.user != delivery.RouteWeb || l.agent != "" {
 		t.Errorf("the owner started it: %+v", l)
+	}
+}
+
+// 中途停止（§13.6）：一条 run.stopped 只产出一条通知，事项不动；重复同步不再出。
+func TestRunStoppedNotifiesOnce(t *testing.T) {
+	e := setup(t)
+	id := e.item(nil)
+	before := e.phase(id)
+	var n int64
+	e.update(func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvRunStopped, Object: id, Actor: owner.Actor, Payload: []byte(`{"run_id":"run_1","category":"background","from":"running"}`), At: e.now})
+		return err
+	})
+	e.update(e.a.Sync)
+	e.update(e.a.Sync)
+	e.update(func(tx *store.Tx) error {
+		r, err := tx.Query(`SELECT COUNT(*) FROM delivery_delivery WHERE item = ? AND id LIKE 'push:run:%:stopped:%'`, id)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		r.Next()
+		return r.Scan(&n)
+	})
+	if n != 1 || e.phase(id) != before {
+		t.Fatalf("stopped notices %d, phase %s → %s", n, before, e.phase(id))
 	}
 }

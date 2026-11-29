@@ -1,5 +1,6 @@
 // Package runs 是运行记录分组的 HTTP 路由（附录 B.2，设计 §6.11）：
-// GET /runs（可按 state、category、target 筛选，before 翻页）、GET /runs/{id}，以及网关插件换取唤醒运行凭据的 POST /runs/{id}/credential（§13.6）。
+// GET /runs（可按 state、category、target、agent、executor 筛选，before 翻页）、GET /runs/{id}、正在跑 GET /runs/active、
+// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop（§13.6），以及网关插件换取唤醒运行凭据的 POST /runs/{id}/credential（§13.6）。
 //
 // 路由里没有业务规则：Run 的读取在 kernel/outcall/proc，授权判定在 kernel/authz；
 // 本层只做认证后的参数校验与搬运。响应只含 §6.11 的字段（状态、执行统计、授权依据），
@@ -8,6 +9,8 @@
 package runs
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,10 +19,14 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
+	kwhy "github.com/xiaohei-info/awesome-personal-agent/kernel/why"
 )
 
 const (
@@ -27,19 +34,93 @@ const (
 	maxLimit     = 500
 )
 
-// Routes 返回运行记录路由分组，交给 core.Deps.Groups。wk 是唤醒模块：换取凭据时顺带为换取的 delegate 开租约。
-func Routes(st *store.Store, wk *wake.Service) core.RouteGroup {
-	h := &handlers{st: st, wk: wk}
+// Stopper 是外呼调用器的中途停止（proc.Dispatcher.Stop）。
+type Stopper interface {
+	Stop(ctx context.Context, id, why string) (domain.Run, error)
+}
+
+// Routes 返回运行记录路由分组，交给 core.Deps.Groups。wk 是唤醒模块：换取凭据时顺带为换取的 delegate 开租约；
+// x 执行 run.stop 的授权与留痕，stop 在命令提交后真正停下运行。
+func Routes(st *store.Store, wk *wake.Service, x *command.Executor, stop Stopper) core.RouteGroup {
+	h := &handlers{st: st, wk: wk, x: x, stop: stop}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/runs", Handler: h.list})
+		r.Handle(core.Route{Method: "GET", Path: "/runs/active", Handler: h.active})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}", Handler: h.get})
+		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}/trace", Handler: h.trace})
+		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/stop", MaxBody: 1 << 10, Handler: h.stopRun})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/credential", MaxBody: 1 << 10, Handler: h.credential})
 	}
 }
 
 type handlers struct {
-	st *store.Store
-	wk *wake.Service
+	st   *store.Store
+	wk   *wake.Service
+	x    *command.Executor
+	stop Stopper
+}
+
+// level：外部钥匙只给信封（§14.14），运行轨迹的行里有进展正文。
+func level(p *core.Principal) authz.Level {
+	if p.Caller.External() {
+		return authz.LevelObserver
+	}
+	return p.Caller.Level
+}
+
+// active 是正在跑（§15.3）：排队与在跑的 Agent 运行，以及执行者自己派出、还在跟的派活。
+func (h *handlers) active(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var out []kwhy.Active
+	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) {
+		if err := authorize(tx, p); err != nil {
+			return err
+		}
+		out, err = kwhy.ActiveOf(tx, kwhy.Request{Actor: p.Caller.Actor, Level: level(p)})
+		return err
+	}); err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"runs": out})
+}
+
+// trace 是一次运行的轨迹：运行记录、为哪件事跑、谁发起，以及这次运行写下的每一行。规矩改动的前值后值只给 Web 本人。
+func (h *handlers) trace(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var out kwhy.RunTrail
+	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
+		if err := authorize(tx, p); err != nil {
+			return err
+		}
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		out, err = kwhy.RunTrailOf(tx, pol, kwhy.Request{Actor: p.Caller.Actor, Level: level(p), ID: r.PathValue("id")}, p.Web)
+		return err
+	}); err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, out)
+}
+
+// stopRun 中途停下一次运行（§13.6）：先经命令管线判权限并记 run.stopped（与重跑同组），再由外呼调用器停下。
+// 已停过的不再记，照样确认一次停下（幂等）。返回停下之后的运行记录。
+func (h *handlers) stopRun(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	id := r.PathValue("id")
+	in, _ := json.Marshal(map[string]string{"run": id})
+	ctx := context.WithoutCancel(r.Context())
+	res, err := h.x.Do(ctx, command.Request{Identity: p.Identity, Command: "run.stop", Input: in, WebURL: p.WebURL})
+	if err != nil {
+		return err
+	}
+	var sr background.StopResult
+	if err := json.Unmarshal(res.Value, &sr); err != nil {
+		return err
+	}
+	run, err := h.stop.Stop(ctx, id, "stopped by "+p.Caller.Actor.Principal)
+	if err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"run": run, "item": sr.Item, "already": sr.Already})
 }
 
 // authorize：observer 及以上可读；ext 与 webhook 凭据另有用途，不能读账本。判定交给 authz。
@@ -90,13 +171,14 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 	q := r.URL.Query()
 	// state、category 可逗号分隔多个（任一匹配）；before 是上一页最旧一条的 id，只取它之前入队的。
 	states, categories, target, before := q.Get("state"), q.Get("category"), q.Get("target"), q.Get("before")
+	agent, executor := q.Get("agent"), q.Get("executor") // 所属 Agent（声明 id）、执行者 id：运行快照里记下的
 	stateSet, categorySet := map[domain.RunState]bool{}, map[domain.RunCategory]bool{}
 	for _, s := range strings.Split(states, ",") {
 		if s == "" {
 			continue
 		}
 		if !validState(domain.RunState(s)) {
-			return invalid("state is not a run state", "use queued, running, succeeded, failed or timeout, comma separated")
+			return invalid("state is not a run state", "use queued, running, succeeded, failed, timeout or stopped, comma separated")
 		}
 		stateSet[domain.RunState(s)] = true
 	}
@@ -133,7 +215,9 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 				found = true
 				break
 			}
-			if (len(stateSet) == 0 || stateSet[run.State]) && (len(categorySet) == 0 || categorySet[run.Category]) && (target == "" || run.Target == target) {
+			if (len(stateSet) == 0 || stateSet[run.State]) && (len(categorySet) == 0 || categorySet[run.Category]) && (target == "" || run.Target == target) &&
+				(agent == "" || run.AgentSnapshot != nil && policy.AgentKey(run.AgentID) == policy.AgentKey(agent)) &&
+				(executor == "" || run.AgentSnapshot != nil && run.Executor == executor) {
 				out = append(out, run)
 			}
 		}
@@ -157,7 +241,7 @@ func invalid(why, next string) error {
 
 func validState(s domain.RunState) bool {
 	switch s {
-	case domain.RunQueued, domain.RunRunning, domain.RunSucceeded, domain.RunFailed, domain.RunTimeout:
+	case domain.RunQueued, domain.RunRunning, domain.RunSucceeded, domain.RunFailed, domain.RunTimeout, domain.RunStopped:
 		return true
 	}
 	return false

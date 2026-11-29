@@ -36,10 +36,10 @@ function daily() {
   return { ...r, harness: "agent_1", declaration: { ...r.declaration, harness: "agent_1", base: "hermes", name: L("日常", "Daily") } };
 }
 
-interface Opts { pending?: any[]; live?: any[]; tokens?: any[]; rules?: { key: string; mode: string }[] }
+interface Opts { pending?: any[]; live?: any[]; disabled?: any[]; tokens?: any[]; rules?: { key: string; mode: string }[] }
 function server(o: Opts = {}) {
   const s = policyServer({ rules: o.rules, executors: [{ id: "hermes", kind: "external-cli", harness: "hermes", agent: "Hermes" }] });
-  const st = { pending: o.pending ?? [], live: o.live ?? [], tokens: o.tokens ?? [], perm: {} as Record<string, any> };
+  const st = { pending: o.pending ?? [], live: o.live ?? [], disabled: o.disabled ?? [], tokens: o.tokens ?? [], perm: {} as Record<string, any> };
   const calls: { method: string; url: string; body?: any }[] = [];
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -47,6 +47,17 @@ function server(o: Opts = {}) {
     if (method !== "GET") calls.push({ method, url, body });
     if (url === "/v1/settings/declarations") return json(200, { declarations: st.pending });
     if (url === "/v1/settings/commands" && method === "GET") return json(200, { declarations: st.live });
+    if (url === "/v1/settings/declarations?state=disabled") return json(200, { declarations: st.disabled });
+    if (url === "/v1/settings/declarations/hermes/disable") {
+      st.disabled = st.live.map((r) => ({ ...r, state: "disabled" }));
+      st.live = [];
+      return json(200, { harness: "hermes", rev: st.disabled[0].rev });
+    }
+    if (url === "/v1/settings/declarations/hermes/enable") {
+      st.pending = st.disabled.map((r) => ({ ...r, state: "pending" }));
+      st.disabled = [];
+      return json(200, { harness: "hermes", rev: st.pending[0].rev });
+    }
     let m = /^\/v1\/settings\/declarations\/([^/]+)\/(\d+)\/confirm$/.exec(url);
     if (m) {
       const r = st.pending.find((x) => x.harness === m![1] && x.rev === Number(m![2]));
@@ -118,6 +129,22 @@ describe("设置 › Agent", () => {
     expect(c.getByText("已接好，可以用了")).toBeInTheDocument();
   });
 
+  it("停用声明：已生效时可停用，停用后写明已停用；重新启用回到待确认，要再看命令并允许", async () => {
+    const s = server({ live: [hermes(3, "active")], tokens: [{ id: "k1", kind: "delegate", harness: "hermes" }] });
+    mount(s.impl, PAGE);
+    const c = await card();
+    const connect = within(c.getByRole("region", { name: "接入" }));
+    await userEvent.click(await connect.findByRole("button", { name: "停用" }));
+    expect(await connect.findByText("已停用：APA 不会在后台启动它")).toBeInTheDocument();
+    expect(writes(s, "/disable")).toEqual([{ method: "POST", url: "/v1/settings/declarations/hermes/disable", body: {} }]);
+    await userEvent.click(connect.getByRole("button", { name: "重新启用" }));
+    await userEvent.click(await connect.findByRole("button", { name: "查看并允许" }));
+    expect(c.getByText("hermes chat --oneshot")).toBeInTheDocument();
+    await userEvent.click(c.getByRole("button", { name: "允许" }));
+    expect(await c.findByText(/APA 可以在后台启动它/)).toBeInTheDocument();
+    expect(writes(s, "/confirm")[0].url).toBe("/v1/settings/declarations/hermes/3/confirm");
+  });
+
   it("权限卡：工具档位列出声明里这一档的工具，没声明的置灰；十组按卡显示，高风险五组折叠；即改即存，只调权限卡路由", async () => {
     const s = server({ live: [hermes(1, "active", ["read", "edit"])] });
     mount(s.impl, PAGE);
@@ -178,6 +205,23 @@ describe("设置 › Agent", () => {
     expect(c.getByText("这次变化：不能在对话里接着做了（还没指定要唤醒哪个对话）")).toBeInTheDocument();
   });
 
+  it("待确认的声明写明声明名与版本、谁提交的、改了什么；命令是临时目录里的测试替身时，不点开也醒目警示", async () => {
+    const live = hermes(1, "active");
+    const pending = { ...hermes(2, "pending"), declared_by: { type: "agent", principal: "run:run_1", run: "run_1", harness: "paseo" }, warnings: ["command_temp", "command_test"] };
+    pending.declaration.headless.command = ["/tmp/apa-e2e-bin-1/stub-harness", "{prompt}"];
+    mount(server({ live: [live], pending: [pending] }).impl, PAGE);
+    const c = await card();
+    const connect = within(c.getByRole("region", { name: "接入" }));
+    expect(connect.getByRole("alert")).toHaveTextContent("这看起来是测试用的替身程序");
+    await userEvent.click(connect.getByRole("button", { name: "查看并允许" }));
+    const review = within(c.getByTestId("decl-review-hermes"));
+    expect(review.getByText("声明 hermes（Hermes）第 2 版")).toBeInTheDocument();
+    expect(review.getByText("由运行 run_1（paseo）提交")).toBeInTheDocument();
+    expect(review.getByRole("alert")).toHaveTextContent("程序在临时目录里");
+    expect(review.getByText("/tmp/apa-e2e-bin-1/stub-harness {prompt}")).toBeInTheDocument();
+    expect(review.getByText("headless.command").closest("li")).toHaveTextContent('["hermes","chat","--oneshot"] → ["/tmp/apa-e2e-bin-1/stub-harness","{prompt}"]');
+  });
+
   it("以 Agent 本人身份做事：声明支持唤醒时可选「在对话里」，保存只写这个 Agent 的选择，按规则的覆盖原样带回，不重新确认声明", async () => {
     const live = hermes(1, "active");
     (live.declaration as any).main_session = { wake: true };
@@ -235,8 +279,8 @@ describe("设置 › Agent", () => {
     expect(others.getByText("报「完成」要有依据：交给别人做的事写明结果即可，其他事项要带 PR、提交或链接")).toBeInTheDocument();
     expect(others.getByText(/最近 7 天被拦下 1 次/)).toBeInTheDocument();
     const rec = within(c.getByRole("region", { name: "它做过什么" }));
-    expect(rec.getByRole("link", { name: /Agent 改动/ })).toHaveAttribute("href", "/agent-changes?agent=agent_1");
-    expect(rec.getByRole("link", { name: /规矩改动/ })).toHaveAttribute("href", "/rule-changes?agent=agent_1");
+    expect(rec.getByRole("link", { name: /Agent 改动/ })).toHaveAttribute("href", "/audit?agent=agent_1&view=agents");
+    expect(rec.getByRole("link", { name: /规矩改动/ })).toHaveAttribute("href", "/audit?agent=agent_1&view=rules");
   });
 
   it("T15：旧地址 /settings/grants 落到 Agent 列表", async () => {

@@ -27,6 +27,7 @@ function server(sp: Record<string, unknown> = {}) {
         executors: [
           { id: "agent_main", kind: "external-cli", harness: "hermes", label: "小黑", agent: "Hermes" },
           { id: "ops", kind: "external-cli", harness: "hermes", label: "值班助手", agent: "Hermes" },
+          { id: "nohead", kind: "external-cli", harness: "hermes", label: "没声明的助手", agent: "Hermes", reason: "没有已确认的无头运行声明，APA 不知道怎么拉起它" },
           { id: "far", kind: "remote-agent", host: "mbp", harness: "paseo", label: "笔记本上的助手", remote: true, reason: "不在 APA 主机上" },
         ],
         selected: { executor: "agent_main", source: "default" },
@@ -105,16 +106,21 @@ describe("设置 › 来源处理", () => {
     );
   });
 
-  it("谁来处理：选执行者（不指定时跟随日常执行者），不在本机、现在用不了的列出但置灰；选了就存 source_pipeline.executor", async () => {
+  it("谁来处理：选执行者（不指定时跟随日常执行者），本机用不了的置灰并悬停写原因，不在本机的不进选择框、收在折叠分组里；选了就存 source_pipeline.executor", async () => {
     const s = server({ batch_size: 10 });
     open(s.impl);
     const card = await screen.findByRole("region", { name: "谁来处理" });
     const pick = await within(card).findByRole("combobox", { name: "处理的执行者" });
     const options = within(pick).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["跟随日常执行者（现在是 小黑）", "小黑", "值班助手", "笔记本上的助手 · 在 mbp 上 · 现在用不了"]);
+    expect(options.map((o) => o.textContent)).toEqual(["跟随日常执行者（现在是 小黑）", "小黑", "值班助手", "没声明的助手 · 现在用不了"]);
+    // 本机上现在用不了的置灰，悬停是接口给的原因；不在本机的不进选择框
     expect(options[3]).toBeDisabled();
+    expect(options[3]).toHaveAttribute("title", "没有已确认的无头运行声明，APA 不知道怎么拉起它");
+    const away = within(card).getByText("在其他机器上，只能用于委派").closest("details")!;
+    expect(away).not.toHaveAttribute("open");
+    expect(within(away).getByText("笔记本上的助手 · 在 mbp 上")).toHaveAttribute("title", "不在 APA 主机上");
     await userEvent.selectOptions(pick, "ops");
-    expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors#executor-ops");
+    expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors/ops");
     await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ source_pipeline: { batch_size: 10, executor: "ops" } }));
   });
 
@@ -128,21 +134,31 @@ describe("设置 › 来源处理", () => {
     expect(s.puts.at(-1)?.body.source_pipeline.judge_prompt).toBeUndefined();
   });
 
-  it("提示词框填着生效的全文；恢复默认只换框里内容，保存与默认相同的内容按没改过存", async () => {
+  it("提示词框填着生效的全文，写明跟随内置还是自定义；自定义时「恢复跟随内置」当场存空串，保存与内置相同的内容按没改过存", async () => {
     const s = server({ batch_prompt: "我的说明" });
     open(s.impl);
     expect(await screen.findByRole("textbox", { name: "判断标准（哪些值得处理）" })).toHaveValue("内置判断标准");
     const judge = within(screen.getByRole("region", { name: "判断标准（哪些值得处理）" }));
-    expect(judge.queryByRole("button", { name: "恢复默认" })).toBeNull();
+    expect(judge.getByText(/当前：跟随内置/)).toBeInTheDocument();
+    expect(judge.queryByRole("button", { name: /恢复/ })).toBeNull();
     const box = await screen.findByRole("textbox", { name: "给处理 Agent 的说明" });
     const batch = within(screen.getByRole("region", { name: "给处理 Agent 的说明" }));
     expect(box).toHaveValue("我的说明");
-    await userEvent.click(batch.getByRole("button", { name: "恢复默认" }));
+    expect(batch.getByText(/当前：自定义/)).toBeInTheDocument();
+    await userEvent.click(batch.getByRole("button", { name: "恢复跟随内置" }));
     expect(box).toHaveValue("内置批处理说明");
-    // 恢复默认当场存：与默认相同的内容按没改过存（发空串）
     await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.batch_prompt).toBe(""));
     expect(s.puts).toHaveLength(1);
+    expect(await batch.findByText(/当前：跟随内置/)).toBeInTheDocument();
     expect(box).toHaveValue("内置批处理说明");
+  });
+
+  it("存的说明与内置正文一字不差也算自定义，「恢复跟随内置」照样清空", async () => {
+    const s = server({ batch_prompt: "内置批处理说明" });
+    open(s.impl);
+    await screen.findByRole("textbox", { name: "给处理 Agent 的说明" });
+    await userEvent.click(within(screen.getByRole("region", { name: "给处理 Agent 的说明" })).getByRole("button", { name: "恢复跟随内置" }));
+    await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.batch_prompt).toBe(""));
   });
 
   it("高级项：重试次数、每日上限与拿不准的范围各自校验与保存", async () => {

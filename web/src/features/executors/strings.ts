@@ -15,6 +15,7 @@ const zh = {
   remove: "移除",
   notListed: "未登记",
   startable: "可由 APA 直接派活",
+  declDisabled: "声明已停用",
   asDeclared: "沿用自带的默认",
   remote: (host: string) => `不在本机（在 ${host} 上）`,
   ofAgent: (name: string) => `属于 ${name}`,
@@ -27,7 +28,6 @@ const zh = {
   mainHint: "以你的身份做事：你交给它的事，由它像平时对话那样处理",
   roleNone: "还没选",
   roleNoneHint: "还没选，要它做的事会停下来告诉你",
-  unusable: " · 现在用不了",
 };
 
 const en: typeof zh = {
@@ -43,6 +43,7 @@ const en: typeof zh = {
   remove: "Remove",
   notListed: "Not registered",
   startable: "APA can start it",
+  declDisabled: "Declaration disabled",
   asDeclared: "Its own default",
   remote: (host) => `Not on this machine (on ${host})`,
   ofAgent: (name) => `Part of ${name}`,
@@ -55,7 +56,6 @@ const en: typeof zh = {
   mainHint: "Works as you: things you hand over, handled like your usual chats",
   roleNone: "Not chosen",
   roleNoneHint: "Not chosen; work meant for it stops and tells you",
-  unusable: " · Can't be used now",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };
@@ -75,7 +75,9 @@ const pickZh = {
   see: "去看这个执行者",
   onHost: (host: string) => ` · 在 ${host} 上`,
   unusable: " · 现在用不了",
+  declDisabled: " · 声明已停用",
   unusableNow: "它现在用不了，到执行者页看看",
+  elsewhere: "在其他机器上，只能用于委派",
 };
 const pickEn: typeof pickZh = {
   label: "Which executor",
@@ -91,6 +93,70 @@ const pickEn: typeof pickZh = {
   see: "Open this executor",
   onHost: (host) => ` · on ${host}`,
   unusable: " · can't be used now",
+  declDisabled: " · declaration disabled",
   unusableNow: "It can't be used now; see the executors page",
+  elsewhere: "On other machines; only for delegation",
 };
 export const pick: Dict<typeof pickZh> = { zh: pickZh, en: pickEn };
+
+// 执行者与单次运行的共用件（RunBits.tsx）与执行者详情（ExecutorDetail.tsx）。
+const bitsZh = {
+  model: "模型",
+  thinking: "思考",
+  colon: "：",
+  own: "执行者自带",
+  unknown: "未记下",
+  from: { once: "本次指定", executor: "执行者默认", settings: "设置里的后台思考档", own: "执行者自带" } as Record<string, string>,
+  stop: "停止",
+  stopAsk: "停下这次运行？事项保持原样，之后可以重跑或改派。",
+  stopConfirm: "停止",
+  cancel: "取消",
+  // 执行者详情
+  back: "全部执行者",
+  defaults: "默认的模型与思考档",
+  defaultsHint: "每次运行按：本次指定 > 这里的默认 > 执行者自带。",
+  noOverrides: "这个执行者没有可换的参数，按它自带的设置运行。",
+  host: "在哪",
+  thisHost: "本机",
+  kind: "类型",
+  agent: "属于",
+  cap: "工具档",
+  running: "在跑的活",
+  noneRunning: "现在没有在跑的",
+  recent: "最近的运行",
+  noRuns: "还没有运行",
+  usage: "用量",
+  seeUsage: "看它的用量",
+  seeAllRuns: "看全部运行",
+  notFound: "名录里没有这个执行者",
+};
+const bitsEn: typeof bitsZh = {
+  model: "Model",
+  thinking: "Thinking",
+  colon: ": ",
+  own: "executor's own",
+  unknown: "not recorded",
+  from: { once: "set for this run", executor: "executor default", settings: "background thinking setting", own: "executor's own" },
+  stop: "Stop",
+  stopAsk: "Stop this run? The item stays as it is; you can rerun or reassign later.",
+  stopConfirm: "Stop",
+  cancel: "Cancel",
+  back: "All executors",
+  defaults: "Default model and thinking",
+  defaultsHint: "Each run uses: set for this run > these defaults > the executor's own.",
+  noOverrides: "This executor has nothing to switch; it runs with its own settings.",
+  host: "Where",
+  thisHost: "This machine",
+  kind: "Kind",
+  agent: "Part of",
+  cap: "Tool level",
+  running: "Running now",
+  noneRunning: "Nothing running now",
+  recent: "Recent runs",
+  noRuns: "No runs yet",
+  usage: "Usage",
+  seeUsage: "See its usage",
+  seeAllRuns: "See all runs",
+  notFound: "This executor is not in the directory",
+};
+export const runBits: Dict<typeof bitsZh> = { zh: bitsZh, en: bitsEn };

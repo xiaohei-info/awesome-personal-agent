@@ -1,11 +1,14 @@
-// Package runs 是 apa 的运行记录命令组（附录 B.1「可观测」，设计 §6.11）：run list、run show。
+// Package runs 是 apa 的运行记录命令组（附录 B.1「可观测」，设计 §6.11、§13.6、§15.3）：run list、run show、
+// run active（正在跑）、run trace（一次运行的轨迹）、run stop（中途停止）。
 //
-// 薄客户端：只调 GET /v1/runs 与 GET /v1/runs/{id}，筛选、授权与字段裁剪（不含命令规格）全由内核完成；
+// 薄客户端：只调 GET /v1/runs、GET /v1/runs/{id}、GET /v1/runs/active、GET /v1/runs/{id}/trace 与 POST /v1/runs/{id}/stop，
+// 筛选、授权与字段裁剪（不含命令规格）全由内核完成；
 // 这里不做业务判定，也不直接访问存储。
 package runs
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -19,7 +22,7 @@ import (
 
 func init() { client.Register("run", usageHint, run) }
 
-const usageHint = "usage: apa run list [--state <s>] [--category <c>] [--target <id>] [--limit <n>] | show <id> [--pretty]"
+const usageHint = "usage: apa run list [--state <s>] [--category <c>] [--target <id>] [--agent <id>] [--executor <id>] [--limit <n>] | show <id> [--pretty] | active | trace <id> | stop <id>"
 
 func usage(why string) error { return domain.NewError(domain.CodeInvalidRequest, why, usageHint) }
 
@@ -32,6 +35,29 @@ func run(c *client.Ctx, args []string) error {
 		return list(c, args[1:])
 	case "show":
 		return show(c, args[1:])
+	case "active":
+		if len(args) != 1 {
+			return usage("apa run active takes no arguments")
+		}
+		var out json.RawMessage
+		if err := c.Do(context.Background(), "GET", "/runs/active", nil, &out); err != nil {
+			return err
+		}
+		return c.Print(out)
+	case "trace", "stop":
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+			return usage("apa run " + args[0] + " takes exactly one run id")
+		}
+		method, path := "GET", "/runs/"+url.PathEscape(args[1])+"/trace"
+		var body any
+		if args[0] == "stop" {
+			method, path, body = "POST", "/runs/"+url.PathEscape(args[1])+"/stop", map[string]any{}
+		}
+		var out json.RawMessage
+		if err := c.Do(context.Background(), method, path, body, &out); err != nil {
+			return err
+		}
+		return c.Print(out)
 	}
 	return usage("unknown run subcommand " + args[0])
 }
@@ -40,7 +66,7 @@ func list(c *client.Ctx, args []string) error {
 	fs := flag.NewFlagSet("run list", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	vals := map[string]*string{}
-	for _, n := range []string{"state", "category", "target", "limit"} {
+	for _, n := range []string{"state", "category", "target", "agent", "executor", "limit"} {
 		vals[n] = fs.String(n, "", "")
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {

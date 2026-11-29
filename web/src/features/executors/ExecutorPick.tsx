@@ -15,6 +15,8 @@ export interface Executor {
   /** 不在 APA 主机上。 */
   remote?: boolean;
   reason?: string;
+  /** 所属声明已被本人停用：置灰并注明。 */
+  disabled?: boolean;
 }
 export interface ExecutorView { executors: Executor[]; selected?: { executor: string; source: string; reason?: string } }
 export type Runner = "task" | "main_session" | "source_batch";
@@ -38,8 +40,9 @@ export function useExecutors(runner: Runner, rule = "", delegated = false) {
 
 /**
  * 「用哪个执行者」选择器（界面设计 §3.2 公共件，全站只有这一份）：写的是所在对象自己的属性（事项、安排、规则、来源处理），
- * 第一项是「不指定」，并说明不指定时现在会用谁（跟随默认、跟随主执行者、跟随规则）。列出全部执行者，含不在本机的；
- * 现在用不了的置灰并说明，不剔除。生效顺序由服务端判定（§13.6），这里只取预览。collapsed 为真时先收成一行「由某某处理」。
+ * 第一项是「不指定」，并说明不指定时现在会用谁（跟随默认、跟随主执行者、跟随规则）。不在本机、这种运行用不了的（只能经委派派活）
+ * 不进选择框，收在下面的折叠分组里；其余现在用不了的置灰，悬停写接口给的原因。生效顺序由服务端判定（§13.6），这里只取预览。
+ * collapsed 为真时先收成一行「由某某处理」。
  */
 export function ExecutorPick({ value, onChange, runner, rule, delegated, collapsed, label, item }: {
   value: string; onChange: (id: string) => void; runner: Runner; rule?: string; delegated?: boolean; collapsed?: boolean; label?: string; item?: boolean;
@@ -53,6 +56,8 @@ export function ExecutorPick({ value, onChange, runner, rule, delegated, collaps
   const fallbackId = view.selected?.executor ?? "";
   const fallback = fallbackId ? (byId(fallbackId) ? executorName(byId(fallbackId)!) : fallbackId) : "";
   const follow = view.selected?.source === "rule" ? t.followRule : view.selected?.source === "main" ? t.followMain : t.followDefault;
+  const away = view.executors.filter((e) => e.remote && e.reason);
+  const here = view.executors.filter((e) => !away.includes(e));
   const chosen = byId(value);
   const now = value ? (chosen ? executorName(chosen) : value) : fallback;
   const reason = value ? chosen?.reason : view.selected?.reason;
@@ -69,17 +74,32 @@ export function ExecutorPick({ value, onChange, runner, rule, delegated, collaps
       <label>{label ?? (item ? t.forItem : t.label)}
         <select value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">{fallback ? t.follow(follow, fallback) : t.followNone(follow)}</option>
-          {value && !chosen && <option value={value} disabled>{value}</option>}
-          {view.executors.map((e) => (
-            <option key={e.id} value={e.id} disabled={!!e.reason}>
-              {executorName(e)}{e.remote && e.host ? t.onHost(e.host) : ""}{e.reason ? t.unusable : ""}
+          {value && !here.includes(chosen!) && <option value={value} disabled title={chosen?.reason}>{now}</option>}
+          {here.map((e) => (
+            <option key={e.id} value={e.id} disabled={!!e.reason || e.disabled} title={e.reason}>
+              {executorName(e)}{e.remote && e.host ? t.onHost(e.host) : ""}{e.disabled ? t.declDisabled : e.reason ? t.unusable : ""}
             </option>
           ))}
         </select>
       </label>
-      {shown && reason && <small className="sub">{t.unusableNow}</small>}
-      {shown && <Go className="quiet" to={"/executors#" + encodeURIComponent("executor-" + shown)}>{t.see}</Go>}
+      {shown && reason && <small className="sub" title={reason}>{t.unusableNow}</small>}
+      {shown && <Go className="quiet" to={"/executors/" + encodeURIComponent(shown)}>{t.see}</Go>}
       {raw && reason && <code className="raw-id">{reason}</code>}
+      <Elsewhere list={away} />
     </span>
+  );
+}
+
+/** 只能在本机运行的选人框里，不在本机的执行者不逐条置灰，收进一个折叠分组；委派与 @ 的候选里它们照常可选。 */
+export function Elsewhere({ list }: { list: Executor[] }) {
+  const t = useT(strings);
+  if (!list.length) return null;
+  return (
+    <details className="exec-away">
+      <summary>{t.elsewhere} <span className="count-n">{list.length}</span></summary>
+      <ul className="sub-list">
+        {list.map((e) => <li key={e.id} title={e.reason}>{executorName(e)}{e.host ? t.onHost(e.host) : ""}</li>)}
+      </ul>
+    </details>
   );
 }
