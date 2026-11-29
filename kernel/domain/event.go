@@ -115,11 +115,16 @@ const (
 	EvRunStarted                     = "run.started"
 	EvRunFinished                    = "run.finished"
 	// EvRunStopped 是有人中途停下一次 Agent 后台运行（§13.6）：对象是运行的目标事项，载荷 {run_id, category, from}，操作者是停的人。
-	EvRunStopped      = "run.stopped"
-	EvSourceFailed    = "source.failed"
-	EvImportCompleted = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
-	EvHealthAlert     = "health.alert"
-	EvCaptureFailed   = "inbound.capture_failed" // 内部事件，不在 B.4 的对外稳定集合里：一次对话增量没能捕获，类别与时间，不含内容（诊断页 capture_failures 读它）
+	EvRunStopped = "run.stopped"
+	// EvRunSteered 是有人给在跑（或排队中）的 Agent 后台运行递了一段话（§13.6）：对象是运行的目标事项，
+	// 载荷 {run_id, comment, item, executor, text, delivery}（delivery 为 sending 或 queued），操作者是递话的人。
+	EvRunSteered = "run.steered"
+	// EvRunSteerDelivered 是一次递话的结果：载荷 {run_id, comment, delivered, fault, detail, deferred, by}，操作者是内核。没送达不判运行失败。
+	EvRunSteerDelivered = "run.steer_delivered"
+	EvSourceFailed      = "source.failed"
+	EvImportCompleted   = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
+	EvHealthAlert       = "health.alert"
+	EvCaptureFailed     = "inbound.capture_failed" // 内部事件，不在 B.4 的对外稳定集合里：一次对话增量没能捕获，类别与时间，不含内容（诊断页 capture_failures 读它）
 	// EvAuthzSwitched 记权限模型第二版的一次性切换（§16.5）：撤了哪些授权单、清了哪些问题、写了哪一版策略。
 	// 内部事件，不在 B.4 的对外稳定集合里。
 	EvAuthzSwitched = "authz.switched"
@@ -147,7 +152,7 @@ var RegisteredEventTypes = []string{
 	EvAgentConfigured, EvAgentQueued, EvRunStarted, EvRunFinished, EvSourceFailed, EvHealthAlert,
 	EvAuthLogin, EvAuthLoginLocked, EvAuthPasswordChanged, EvAuthSessionRevoked,
 	EvItemProgressAdded, EvProposalAttached, EvImportCompleted,
-	EvRunStopped,
+	EvRunStopped, EvRunSteered, EvRunSteerDelivered,
 }
 
 var registered = func() map[string]bool {

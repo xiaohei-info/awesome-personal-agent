@@ -265,6 +265,8 @@ type Run struct {
 	Fingerprint string      `json:"fingerprint,omitempty"` // 判断型与生成型的输入指纹
 	// Fault 是失败与超时的类别码（读取时由外呼调用器按终态、退出码与失败附注归类，不另存）；成功与未结束为空。
 	Fault *Fault `json:"fault,omitempty"`
+	// Steerable 为真表示这次运行还没结束、且拉起它的声明有递话命令，可以给它追加要求（§13.6，读取时由外呼调用器按运行规格得出，不另存）。
+	Steerable bool `json:"steerable,omitempty"`
 }
 
 // InstanceID 是唤醒路由与网关钥匙绑定用的 Agent：运行所属声明是隔离另写的（声明键不是程序名）时为声明键，

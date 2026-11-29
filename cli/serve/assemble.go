@@ -385,7 +385,8 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}); err != nil {
 		return nil, err
 	}
-	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, ContextDir: l.RunCredentials, OnResult: k.result})
+	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, ContextDir: l.RunCredentials, OnResult: k.result,
+		OnStarted: func(r domain.Run) { bg.Started(r) }}) // bg 在调度器之后建好，运行在 Recover 或 Dispatch 之后才会拉起
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
 	host, herr := os.Hostname()
@@ -422,7 +423,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	wk := k.wk
 	wk.Attach(x, k.result, logErr("wake receipt"))
 	if bg, err = background.New(background.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, Owner: owner, Host: host,
-		ContextDir: l.RunCredentials, Wake: wk, MaxChainDepth: x.MaxChainDepth, OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
+		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, MaxChainDepth: x.MaxChainDepth, OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
 		return nil, err
 	}
 	if k.rs, err = resume.New(resume.Options{Store: st, Packs: ld, Queue: k.disp, RunsDir: l.Runs, Owner: owner, Host: host, ContextDir: l.RunCredentials,
@@ -509,7 +510,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if k.srv, err = core.New(core.Deps{Store: st, Auth: a, Web: web.Handler(), Groups: []core.RouteGroup{
 		apiitems.Routes(x, st, k.stale.After), apidecisions.Routes(x, ""), apiprojects.Routes(st, x), apipolicy.Routes(st, a), apipolicy.ProbeRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld}), apipolicy.OverviewRoutes(st, ld, k.stale.After), creds,
 		apicapture.Routes(x), apicontext.Routes(st), apidelegation.Routes(x), apideliveries.Routes(st, q, 0), apichannel.Routes(x, st, nil), apichannel.IdentifyRoutes(kchannel.NewIdentifier(nil)), apiconnections.Routes(st, x, conns, caller, k.send),
-		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, wk, x, k.disp), apievents.Routes(st, 0),
+		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, wk, x, k.disp, bg), apievents.Routes(st, 0),
 		apiexec.Routes(st, x), apiexec.LimitsRoutes(st, apiexec.Fallback{Long: cfg.MaxSubprocesses, Short: cfg.MaxShortSubprocesses, Chain: x.MaxChainDepth}), apioutbound.Routes(st, x), apipurge.Routes(x), apiretention.Routes(x, st, retention.Defaults(cfg.RunRetention, cfg.IngestRetention, cfg.JudgmentRetention)), sources, apiwhy.Routes(st), apiwhy.RuleChangeRoutes(st, x), apijudgments.Routes(st, &spotcheck.Service{Store: st, Exec: x, Proposer: k.in, Clock: clock.Now}), apihealth.Routes(st, q, ld, cfg.DelegationStallAfter, cfg.UnjudgedRejudgeWindow), apihealth.DoctorRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld, Conns: conns, KeyFile: vault.Path()}), apimaterials.Routes(st, x, hs), apisearch.Routes(st), apiagentsmd.Routes(x, k.agm), apiusage.Routes(st), apiversion.Routes(ledger)}}); err != nil {
 		return nil, err
 	}

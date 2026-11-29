@@ -196,6 +196,7 @@ type Spec struct {
 // Built 是拼好的命令与运行记录要写的字段。
 type Built struct {
 	Command, Cancel, Await []string
+	Steer                  []string // 递话命令（声明的 headless.steer），{text} 未替换；没声明为空
 	SessionID              string
 	Resumed                bool
 	Effective              map[string]string
@@ -259,6 +260,7 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	b.Command = argv
 	b.Cancel = hl.CancelArgv(d, t.Entry, s.RunID, b.SessionID)
 	b.Await = hl.AwaitArgv(d, t.Entry, s.RunID, b.SessionID)
+	b.Steer = hl.SteerArgv(d, t.Entry, s.RunID, b.SessionID)
 	if l.ModelFrom == "" {
 		l.ModelFrom = FromOwn
 	}

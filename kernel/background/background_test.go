@@ -171,9 +171,10 @@ func setup(t *testing.T, maxDepth int) *env {
 	}
 	var svc *Service
 	e.disp = proc.New(st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{
-		Env:      func(r domain.Run) map[string]string { return svc.Env(r) },
-		OnResult: func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
-		Now:      e.clock,
+		Env:       func(r domain.Run) map[string]string { return svc.Env(r) },
+		OnResult:  func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
+		OnStarted: func(r domain.Run) { svc.Started(r) },
+		Now:       e.clock,
 	})
 	t.Cleanup(e.disp.Close)
 	e.gate = &gate{d: e.disp}
@@ -181,7 +182,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake,
+	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake, Steer: e.disp,
 		Now: e.svcNow(), MaxChainDepth: maxDepth, OnError: func(_ string, err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)

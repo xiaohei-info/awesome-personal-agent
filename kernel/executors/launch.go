@@ -66,7 +66,7 @@ func (d Declaration) validateArgs() error {
 		}
 	}
 	if h := d.Headless; h != nil {
-		for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await} {
+		for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await, "steer": h.Steer} {
 			for _, key := range c.keys() {
 				if _, ok := d.ExecutorArgs[key]; !ok {
 					return invalid("headless.%s.executor_args: %s is not an executor_args key", name, key)
@@ -200,6 +200,14 @@ func (h Headless) CancelArgv(d Declaration, e Entry, runID, sessionID string) []
 // AwaitArgv 是这次运行的续等命令；声明没有 await 时为空。
 func (h Headless) AwaitArgv(d Declaration, e Entry, runID, sessionID string) []string {
 	return h.Await.argv(d, e, runID, sessionID)
+}
+
+// SteerText 是递话命令里递的正文的占位符：拼命令时保留，递话时由外呼调用器换成正文（proc.Dispatcher.Steer）。
+const SteerText = "{text}"
+
+// SteerArgv 是这次运行的递话命令，{text} 留待递话时替换；声明没有 steer 时为空。
+func (h Headless) SteerArgv(d Declaration, e Entry, runID, sessionID string) []string {
+	return h.Steer.argv(d, e, runID, sessionID)
 }
 
 func (c *Cancel) keys() []string {

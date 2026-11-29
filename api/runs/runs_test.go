@@ -44,6 +44,15 @@ type env struct {
 	srv    *core.Server
 	cookie *http.Cookie
 	csrf   string
+	steers []string // 递话桩收到的发言 id
+}
+
+// steerStub 代替后台运行模块的递话：记下收到的发言，排队中的交回 queued，其余算送达。
+type steerStub struct{ e **env }
+
+func (s steerStub) SteerNow(_ context.Context, run, comment string, queued bool) (background.Delivery, error) {
+	(*s.e).steers = append((*s.e).steers, comment)
+	return background.Delivery{Delivered: !queued, Queued: queued}, nil
 }
 
 // setup 装配真实账本与 Run 表、runs 路由，并以本人口令登录一个 Web 会话。
@@ -83,11 +92,12 @@ func setup(t *testing.T) *env {
 	}
 	disp := proc.New(st, config.Default(), proc.Options{})
 	t.Cleanup(disp.Close)
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{Routes(st, wk, x, disp), whoami}})
+	var e *env
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{Routes(st, wk, x, disp, steerStub{&e}), whoami}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, x: x, st: st, auth: a, srv: srv}
+	e = &env{t: t, x: x, st: st, auth: a, srv: srv}
 	rec := e.do("POST", "/v1/auth/login", `{"password":"`+ownerPW+`"}`, nil)
 	if rec.Code != 200 {
 		t.Fatalf("login: %d %s", rec.Code, rec.Body)
@@ -438,5 +448,62 @@ func TestStopRunRoute(t *testing.T) {
 	again := e.enqueue(domain.Run{Category: domain.RunBackground, Target: item.ID, TimeoutSec: 60})
 	if again == run {
 		t.Fatal("rerun reused the stopped run")
+	}
+}
+
+// 递话路由（§13.6）：observer 不能递；声明没有递话命令的运行 400；能递的运行把话记成一条发言、交给后台运行模块递出，响应带送达状态。
+func TestSteerRunRoute(t *testing.T) {
+	e := setup(t)
+	owner := command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true}
+	res, err := e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"t"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item, other struct{ ID string }
+	_ = json.Unmarshal(res.Value, &item)
+	res, err = e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"u"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(res.Value, &other)
+	plain := e.enqueue(domain.Run{Category: domain.RunBackground, Target: other.ID, TimeoutSec: 60})
+	var steerable domain.Run
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
+		steerable, err = proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunTask, Target: item.ID, TimeoutSec: 60},
+			Spec: proc.Spec{Command: []string{"/bin/true"}, Steer: []string{"/bin/true", "{text}"}}}, time.Now())
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := runOf(t, e.do("GET", "/v1/runs/"+steerable.ID, "", e.web)); !r.Steerable {
+		t.Fatalf("a run with a steer command reads as steerable: %+v", r)
+	}
+	if rec := e.do("POST", "/v1/runs/"+steerable.ID+"/steer", `{"text":"x"}`, e.token(auth.Observer)); rec.Code == 200 {
+		t.Fatalf("observer steered a run: %s", rec.Body)
+	}
+	if rec := e.do("POST", "/v1/runs/"+plain+"/steer", `{"text":"x"}`, e.web); rec.Code != 400 || !strings.Contains(rec.Body.String(), "headless.steer") {
+		t.Fatalf("no steer command: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/v1/runs/"+steerable.ID+"/steer", `{"text":"  "}`, e.web); rec.Code != 400 {
+		t.Fatalf("empty text: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("POST", "/v1/runs/"+steerable.ID+"/steer", `{"text":"也看看重试"}`, e.web)
+	var out struct {
+		Item, Comment     string
+		Delivered, Queued bool
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Item != item.ID || !out.Queued || out.Delivered {
+		t.Fatalf("steer: %d %s", rec.Code, rec.Body)
+	}
+	if len(e.steers) != 1 || e.steers[0] != out.Comment {
+		t.Fatalf("handed to the background module once: %v", e.steers)
+	}
+	var n int
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvRunSteered, Run: steerable.ID}, 0, 10)
+		n = len(es)
+		return err
+	}); err != nil || n != 1 {
+		t.Fatalf("run.steered: %d %v", n, err)
 	}
 }

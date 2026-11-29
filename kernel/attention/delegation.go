@@ -119,6 +119,29 @@ func delegationRow(tx *store.Tx, child string) (row, error) {
 	return row{keys: []string{policy.RowDelegationResult}, floor: true, from: from, fromAgent: agent}, err
 }
 
+// steerFailed 处理一条 run.steer_delivered（§13.6）：排队时存下、拉起后才递而没送达的，给发起递话的本人发一条通知，同一次递话只发一次。
+// 当场递的结果已经在发起人的请求里交回，Agent 发起的看自己的命令结果与运行轨迹，都不另推。
+func (a *Attention) steerFailed(tx *store.Tx, pol policy.Policy, e domain.Event) error {
+	var p struct {
+		Comment   string       `json:"comment"`
+		Delivered bool         `json:"delivered"`
+		Deferred  bool         `json:"deferred"`
+		By        domain.Actor `json:"by"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil || p.Delivered || !p.Deferred || p.By.Type != domain.ActorHuman {
+		return nil
+	}
+	it, err := items.Get(tx, e.Object)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return a.offer(tx, pol, held{id: "push:run:" + it.ID + ":steer:" + p.Comment, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: 1,
+		content: domain.DeliveryContent{Title: "没递到：" + it.Title, Summary: "你在讨论里追加的话没能递给正在跑的执行者，已记在讨论里；运行照常进行。", WebURL: a.o.WebURL(it.ID)}})
+}
+
 // runStopped 处理一条 run.stopped（§13.6）：同一次停止只给发起方一条通知。由 APA 拉起的委派走委派结果那一行（发起方那一层，
 // 后台运行发起的不推）；其余运行走"Agent 运行"那一行。不另推失败、不问本人：事项保持原样，可重跑或改派。
 func (a *Attention) runStopped(tx *store.Tx, pol policy.Policy, e domain.Event) error {

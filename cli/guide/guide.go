@@ -39,6 +39,9 @@ Commands:
   settings     settings get|put|post|delete, purge
   observe      why, why activity, why denied, health, run (list, show, active = running now, trace <run> = what it did)
   stop a run   apa run stop <run>: queued ones leave the queue, running ones end; the item stays as it is (change everyday rules group)
+  add to a run apa run steer <run> --text <t>: hands more instructions to a running executor and records them as a comment in the
+               discussion (queued runs get it once they start; same group as stop). delivered:false means it did not arrive;
+               the run goes on. Only runs whose declaration has headless.steer can take it; otherwise comment with apa item comment
 
 Exit codes:
   0 ok

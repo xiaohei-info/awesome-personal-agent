@@ -78,6 +78,8 @@ type Options struct {
 	ContextDir string
 	// OnResult 在终态提交后被调用（可并发）。
 	OnResult func(Result)
+	// OnStarted 在一次运行的进程拉起、进程组落账之后被调用（另起 goroutine，含重启后的续等）：调用模块据它递出排队时存下的话（§13.6）。
+	OnStarted func(domain.Run)
 	// Now 默认 clock.Now。
 	Now func() time.Time
 }
@@ -500,6 +502,9 @@ func (d *Dispatcher) exec(rec Record, argv []string, timeout time.Duration, stdo
 		syscall.Kill(-pgid, syscall.SIGKILL)
 		cmd.Wait()
 		return domain.RunFailed, nil, "record process group: " + err.Error()
+	}
+	if d.opt.OnStarted != nil {
+		go d.opt.OnStarted(rec.Run)
 	}
 
 	done := make(chan error, 1)
