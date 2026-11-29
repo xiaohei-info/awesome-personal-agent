@@ -8,7 +8,7 @@ import { ErrorNote } from "../../app/errors";
 import { Markdown, Skeleton } from "../../app/ui";
 import { useLabel } from "../../app/values";
 import { near, What, type RunRef, type TraceData, type TraceEntry } from "../trace/Trace";
-import { ExecutorLink, ModelLine } from "../executors/RunBits";
+import { ExecutorLink, ModelLine, SteerNote, type SteerOutcome } from "../executors/RunBits";
 import type { Item } from "./ItemsPage";
 import { strings } from "./strings";
 
@@ -16,6 +16,8 @@ import { strings } from "./strings";
 // 显示名取 Agent 的名字、不露凭据 id；回复按 reply_to 挂在被回复的那条下面（楼中楼）；决定、派活与交回、后续消息作为流里的小字行，
 // 派出去的子事项旁边写它现在的阶段。发言取 GET /items/{id} 的 progress[]（全文、reply_to、只到日的导入条目），
 // 流里的其余行取 GET /items/{id}/trace（与讨论流同一份合成、不分页截断），写入走 POST /items/{id}/comments。
+// 回复一条 @ 了执行者、那次运行还在跑且能递话的发言时，输入框下有「同时递给正在跑的 …」（默认勾选）：勾着时这条回复走
+// POST /runs/{run}/steer（同样记成这条讨论里的回复，并递给那次运行），递没递到在发言下写一次（§13.6）。
 
 /** GET /items/{id} 的 progress[] 的一条：actor 是 owner 或凭据 id。 */
 export interface Said { id: string; text: string; on?: string; reply_to?: string; actor: string; at: string; precision?: string }
@@ -25,7 +27,11 @@ const EVENTS = new Set(["decision", "delegated", "dispatched", "reported", "foll
 /** 讨论里 @ 的一个对象（GET /items/{id}/mentionable）：主会话与名录里的执行者，含不在 APA 主机上的；ok 为假时 reason 是类别码。 */
 export interface Candidate { id: string; kind: "main" | "executor"; label?: string; host?: string; remote?: boolean; ok: boolean; reason?: string }
 /** 一条发言 @ 的对象现在怎样（讨论流发言行的 args.mentions）。 */
-export interface MentionState { target: string; kind: "executor" | "main"; state: string; item?: string; run?: string }
+export interface MentionState { target: string; kind: "executor" | "main"; state: string; item?: string; run?: string; steerable?: boolean }
+/** 回复时可以递给的那次运行：执行者与运行 id。 */
+interface SteerTo { run: string; target: string }
+/** 一条发言作为递话的现状：递给谁、到哪一步（经过里 kind 为 run、args.state 为 steered 与送达结果的行）。 */
+interface Steered { executor?: string; state: string }
 const MAX_MENTIONS = 3;
 
 interface Comment { p: Said; kids: Comment[] }
@@ -69,8 +75,14 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
   }, [api, data, item.id]);
 
   /** 发一条（回复时带 reply_to，@ 了谁带 mentions）；成功后重读讨论并告诉详情（版本号变了）。返回是否写成；失败的原因交给输入框。 */
-  const post = async (text: string, replyTo?: string, mentions: string[] = []): Promise<boolean> => {
-    await api.post(path + "/comments", { text, ...(replyTo ? { reply_to: replyTo } : {}), ...(mentions.length ? { mentions } : {}) });
+  const [steerOut, setSteerOut] = useState<SteerOutcome | null>(null);
+  const post = async (text: string, replyTo?: string, mentions: string[] = [], steerRun?: string): Promise<boolean> => {
+    if (steerRun) {
+      const out = await api.post<SteerOutcome>("/runs/" + encodeURIComponent(steerRun) + "/steer", { text, ...(replyTo ? { reply_to: replyTo } : {}) });
+      setSteerOut(out);
+    } else {
+      await api.post(path + "/comments", { text, ...(replyTo ? { reply_to: replyTo } : {}), ...(mentions.length ? { mentions } : {}) });
+    }
     setReplying(null);
     await load();
     onPosted?.();
@@ -83,6 +95,15 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
   const states = new Map(data.entries.filter((e) => e.kind === "progress" && Array.isArray(e.args?.mentions)).map((e) => [String(e.args!.id), e.args!.mentions as MentionState[]]));
   // 运行写的发言：作者是那个执行者，旁边写这次回复用的模型与思考档。
   const runs = new Map(data.entries.filter((e) => e.kind === "progress" && e.run).map((e) => [String(e.args?.id), e.run!]));
+  // 作为递话写下的发言：先是 steered（递给谁、sending 或 queued），之后的送达结果改写它的状态。
+  const steered = new Map<string, Steered>();
+  for (const e of data.entries) {
+    if (e.kind !== "run" || !e.args?.comment) continue;
+    const c = String(e.args.comment);
+    if (e.args.state === "steered") steered.set(c, { executor: e.args.executor ? String(e.args.executor) : undefined, state: String(e.args.delivery ?? "sending") });
+    else if (steered.has(c) && (e.args.state === "steer_delivered" || e.args.state === "steer_failed")) steered.get(c)!.state = e.args.state === "steer_delivered" ? "delivered" : "failed";
+  }
+  const ctx: Ctx = { itemId: item.id, states, runs, steered, replying, setReplying, post, steerOut };
   const n = said.length;
   return (
     <section aria-label={t.discussion} className="discussion" id="discussion">
@@ -91,7 +112,7 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
       {stream.length === 0 && <p className="sub">{t.noDiscussion}</p>}
       <ol className="stream" aria-label={t.discussion}>
         {stream.map((x, i) => isComment(x)
-          ? <CommentView key={x.p.id} c={x} itemId={item.id} states={states} runs={runs} replying={replying} setReplying={setReplying} post={post} />
+          ? <CommentView key={x.p.id} c={x} ctx={ctx} />
           : <EventLine key={"e" + i} e={x} phase={x.item && phases[x.item.id]} />)}
       </ol>
       <Composer itemId={item.id} onSubmit={(text, mentions) => post(text, undefined, mentions)} />
@@ -155,19 +176,31 @@ function Author({ actor, run }: { actor?: string; run?: RunRef }) {
 // 只知道日期的导入条目只显示到日（§7.1）。
 const stamp = (p: Said) => (p.precision === "day" ? new Date(p.at).toLocaleDateString(locale()) : near(p.at));
 
-function CommentView({ c, itemId, states, runs, replying, setReplying, post, depth = 0 }: {
-  c: Comment;
+interface Ctx {
   itemId: string;
   states: Map<string, MentionState[]>;
   runs: Map<string, RunRef>;
+  steered: Map<string, Steered>;
   replying: string | null;
   setReplying: (id: string | null) => void;
-  post: (text: string, replyTo?: string, mentions?: string[]) => Promise<boolean>;
-  depth?: number;
-}) {
+  post: (text: string, replyTo?: string, mentions?: string[], steerRun?: string) => Promise<boolean>;
+  steerOut: SteerOutcome | null;
+}
+
+/** 顶层发言 @ 的执行者里，运行还在跑、能递话的第一个；它下面的回复都可以递给它。 */
+const steerTarget = (ms?: MentionState[]): SteerTo | undefined => {
+  const m = ms?.find((x) => x.kind === "executor" && x.state === "running" && x.steerable && x.run);
+  return m ? { run: m.run!, target: m.target } : undefined;
+};
+
+function CommentView({ c, ctx, depth = 0, steerTo }: { c: Comment; ctx: Ctx; depth?: number; steerTo?: SteerTo }) {
   const t = useT(strings);
+  const { itemId, states, runs, steered, replying, setReplying, post, steerOut } = ctx;
   const { p } = c;
   const author = useAuthor(p.actor);
+  const targetName = useTargetName();
+  const to = depth === 0 ? steerTarget(states.get(p.id)) : steerTo;
+  const st = steered.get(p.id);
   return (
     <li className="comment" data-comment={p.id} data-depth={Math.min(depth, 2)}>
       <div className="comment-head">
@@ -177,13 +210,16 @@ function CommentView({ c, itemId, states, runs, replying, setReplying, post, dep
       </div>
       <Markdown className="comment-text" source={p.text} />
       {states.get(p.id)?.length ? <Mentions list={states.get(p.id)!} /> : null}
+      {st && <p className={"sub steer-badge" + (st.state === "failed" ? " bad" : "")} data-state={st.state}>{t.steerBadge(st.executor ? targetName(st.executor) : t.unnamedExecutor, t.steerState[st.state] ?? st.state)}</p>}
+      {steerOut && steerOut.comment === p.id && !steerOut.delivered && !steerOut.queued && <SteerNote out={steerOut} />}
       <div className="comment-acts">
         <button type="button" className="quiet" aria-expanded={replying === p.id} onClick={() => setReplying(replying === p.id ? null : p.id)}>{t.reply}</button>
       </div>
-      {replying === p.id && <Composer itemId={itemId} autoFocus label={t.replyTo(author)} onSubmit={(text, mentions) => post(text, p.id, mentions)} onCancel={() => setReplying(null)} />}
+      {replying === p.id && <Composer itemId={itemId} autoFocus label={t.replyTo(author)} steer={to && { name: targetName(to.target) }}
+        onSubmit={(text, mentions, handOver) => post(text, p.id, mentions, handOver && to ? to.run : undefined)} onCancel={() => setReplying(null)} />}
       {c.kids.length > 0 && (
         <ol className="replies" aria-label={t.repliesOf(author)}>
-          {c.kids.map((k) => <CommentView key={k.p.id} c={k} itemId={itemId} states={states} runs={runs} replying={replying} setReplying={setReplying} post={post} depth={depth + 1} />)}
+          {c.kids.map((k) => <CommentView key={k.p.id} c={k} ctx={ctx} depth={depth + 1} steerTo={to} />)}
         </ol>
       )}
     </li>
@@ -234,12 +270,15 @@ function Mentions({ list }: { list: MentionState[] }) {
  * 写一条：多行输入，⌘/Ctrl+Enter 发送；发送失败保留输入并写原因。输入 @ 弹出候选（主会话与执行者，含别的机器上的），
  * ↑↓ 选、回车或 Tab 选中、Esc 关；选中的成为输入框上方的小标签，至多 3 个；叫不动的（在跑、不在名单……）置灰并写原因。
  */
-function Composer({ itemId, onSubmit, onCancel, label, autoFocus }: {
+function Composer({ itemId, onSubmit, onCancel, label, autoFocus, steer }: {
   itemId: string;
-  onSubmit: (text: string, mentions: string[]) => Promise<boolean>;
+  /** handOver：勾着「同时递给正在跑的 …」且没有新 @ 任何人。 */
+  onSubmit: (text: string, mentions: string[], handOver: boolean) => Promise<boolean>;
   onCancel?: () => void;
   label?: string;
   autoFocus?: boolean;
+  /** 回复的这条讨论里有能递话的在跑运行：给出默认勾选的「同时递给」。 */
+  steer?: { name: string };
 }) {
   const t = useT(strings);
   const { api } = useSession();
@@ -251,6 +290,7 @@ function Composer({ itemId, onSubmit, onCancel, label, autoFocus }: {
   const [cands, setCands] = useState<Candidate[] | null>(null);
   const [query, setQuery] = useState<{ at: number; q: string } | null>(null);
   const [sel, setSel] = useState(0);
+  const [handOver, setHandOver] = useState(true);
   const box = useRef<HTMLTextAreaElement>(null);
   // 候选在第一次输入 @ 时取一次。
   useEffect(() => {
@@ -279,7 +319,7 @@ function Composer({ itemId, onSubmit, onCancel, label, autoFocus }: {
     setBusy(true);
     setErr(null);
     try {
-      if (await onSubmit(text.trim(), picked.map((p) => p.id))) {
+      if (await onSubmit(text.trim(), picked.map((p) => p.id), !!steer && handOver && picked.length === 0)) {
         setText("");
         setPicked([]);
       }
@@ -345,6 +385,9 @@ function Composer({ itemId, onSubmit, onCancel, label, autoFocus }: {
         )}
       </div>
       {err != null && <ErrorNote error={err} />}
+      {steer && picked.length === 0 && (
+        <label className="hand-over"><input type="checkbox" checked={handOver} onChange={(e) => setHandOver(e.target.checked)} /> {t.handOver(steer.name)}</label>
+      )}
       <div className="actions">
         <span className="sub">{t.mentionHint}</span>
         {onCancel && <button type="button" onClick={onCancel}>{t.cancel}</button>}

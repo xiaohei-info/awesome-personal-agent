@@ -11,7 +11,7 @@ import { feature } from "./index";
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const at = (m: number) => new Date(Date.UTC(2030, 0, 2, 1, m)).toISOString();
 
-function server(withRun = false) {
+function server(withRun = false, steer = false) {
   const progress = [
     { id: "p1", text: "先查一下日志", actor: "owner", at: at(0) },
     { id: "p2", text: "日志里是缓存过期", actor: "cred_hermes", at: at(5), reply_to: "p1" },
@@ -33,7 +33,7 @@ function server(withRun = false) {
       ...(!withRun ? [] : [{ at: at(5), who: { kind: "agent", name: "run:run_9" }, kind: "progress", args: { id: "p2", text: "日志里是缓存过期" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", model: "opus", model_from: "once", thinking_from: "own", state: "running" }, steps: [] },
       { at: at(14), who: { kind: "owner" }, kind: "run", args: { state: "stopped" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", state: "stopped" }, steps: [] }]),
       { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "delegated", args: { assignee: "exe_1" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
-      { at: at(12), who: { kind: "owner" }, kind: "progress", args: { id: "p4", text: "另起一条：周五前上线", mentions: [{ target: "exe_1", kind: "executor", state: "running", item: "itm_c" }, { target: "team-quick", kind: "executor", state: "replied" }, { target: "session:main", kind: "main", state: "delivered" }] }, steps: [] },
+      { at: at(12), who: { kind: "owner" }, kind: "progress", args: { id: "p4", text: "另起一条：周五前上线", mentions: [{ target: "exe_1", kind: "executor", state: "running", item: "itm_c", ...(steer && { run: "run_7", steerable: true }) }, { target: "team-quick", kind: "executor", state: "replied" }, { target: "session:main", kind: "main", state: "delivered" }] }, steps: [] },
     ] });
     if (url === "/v1/executors") return json(200, { executors: [{ id: "exe_1", kind: "external-cli", label: "构建机 · Codex" }, { id: "team-quick", kind: "external-cli", label: "team-quick" }] });
     if (url === "/v1/runs/run_1") return json(200, { id: "run_1", executor: "exe_1", agent_name: "旧名字" });
@@ -43,6 +43,12 @@ function server(withRun = false) {
       { id: "exe_2", kind: "executor", label: "笔记本 · Claude", host: "laptop", remote: true, ok: true },
       { id: "exe_3", kind: "executor", host: "nas", ok: true },
     ] });
+    if (url === "/v1/runs/run_7/steer" && m === "POST") {
+      const b = JSON.parse(String(init.body));
+      posts.push({ steer: b });
+      progress.push({ id: "p" + (progress.length + 1), text: b.text, actor: "owner", at: at(20), reply_to: b.reply_to });
+      return json(200, { run: "run_7", item: "itm_a", target: "itm_c", comment: progress[progress.length - 1].id, delivered: false, fault: "steer_failed" });
+    }
     if (url === "/v1/items/itm_a/comments" && m === "POST") {
       const b = JSON.parse(String(init.body));
       posts.push(b);
@@ -156,5 +162,24 @@ describe("事项的讨论", () => {
     expect(within(reply).getAllByRole("link", { name: "构建机 · Codex" })[0]).toHaveAttribute("href", "/executors/exe_1");
     expect(within(reply).getByText("模型 opus（本次指定） · 思考：执行者自带")).toBeInTheDocument();
     expect(stream.getByText(/停下了这次运行/)).toBeInTheDocument();
+  });
+  it("回复在跑的 @：默认勾着「同时递给正在跑的 …」，发送走 POST /runs/{run}/steer 并带 reply_to；没递到在那条下写一次；取消勾选照常发言", async () => {
+    const { impl, posts } = server(false, true);
+    mount(impl);
+    const stream = await screen.findByRole("list", { name: "讨论" });
+    const p4 = await waitFor(() => stream.querySelector('[data-comment="p4"]') as HTMLElement);
+    await userEvent.click(within(p4).getByRole("button", { name: "回复" }));
+    const hand = await within(p4).findByRole("checkbox", { name: /同时递给正在跑的 构建机 · Codex/ });
+    expect(hand).toBeChecked();
+    await userEvent.type(within(p4).getByRole("combobox"), "也看看重试");
+    await userEvent.click(within(p4).getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(posts).toContainEqual({ steer: { text: "也看看重试", reply_to: "p4" } }));
+    expect(await screen.findByText("没递到：已记在讨论里，运行照常进行。")).toBeInTheDocument();
+
+    await userEvent.click(within(p4).getAllByRole("button", { name: "回复" })[0]); // 刚递的那条已挂在 p4 下面
+    await userEvent.click(await within(p4).findByRole("checkbox", { name: /同时递给/ }));
+    await userEvent.type(within(p4).getByRole("combobox"), "只是记一下");
+    await userEvent.click(within(p4).getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(posts).toContainEqual({ text: "只是记一下", reply_to: "p4" }));
   });
 });
