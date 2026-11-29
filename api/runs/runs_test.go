@@ -291,6 +291,9 @@ func TestErrors(t *testing.T) {
 			}
 		}
 	}
+	if rec := e.do("GET", "/v1/runs?state=interrupted,stopped", "", e.token(auth.Observer)); rec.Code != 200 { // 只增的终态都能筛
+		t.Fatalf("state=interrupted = %d %s", rec.Code, rec.Body)
+	}
 	for _, q := range []string{"state=bogus", "category=bogus", "state=failed,bogus", "category=task,bogus", "before=run_missing", "limit=0", "limit=501", "limit=x"} {
 		rec := e.do("GET", "/v1/runs?"+q, "", e.token(auth.Observer))
 		if rec.Code != 400 || codeOf(t, rec) != domain.CodeInvalidRequest {
