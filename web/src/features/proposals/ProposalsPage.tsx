@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { EmptyState, ErrorBoundary, Skeleton } from "../../app/ui";
-import { Link } from "react-router-dom";
+import { EmptyState, ErrorBoundary, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
+import { Link, useLocation } from "react-router-dom";
 import { PageReminder, ProposalsMin } from "../settings-notify/Reminder";
 import { ApiError, type ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
@@ -12,11 +12,7 @@ import { ErrorNote } from "../../app/errors";
 import { strings } from "./strings";
 import { EntityPick, ItemPick, useItemTitle, useNamed, useNames } from "../../app/names";
 import { Val } from "../../app/values";
-import { HANDOFF_TAG } from "../../app/ids";
-import { Prereqs } from "../../app/Prereqs";
-import { handoffPrereqs, useHandoff } from "../items/HandOff";
-import { executorName } from "../executors/ExecutorPick";
-import { strings as itemStrings } from "../items/strings";
+import { ItemDetail } from "../items/ItemsPage";
 import { acceptPlan, fallback, groupBy, objectName, type Group, type Origin } from "./groups";
 import { deadlineText, deadlineValue, hostParts, useHostClock } from "../items/schedule";
 import { SlotFields, slotForm, slotValue } from "../items/ScheduleBlock";
@@ -53,9 +49,9 @@ interface Integrated { title: string; summary?: string; members: string[]; at: s
 interface Sweep { state: string; action?: string; target?: string; why?: string; by?: string; at?: string; group?: string; topic?: string }
 interface SourceRead { event: { id: string; source_id: string; subject: string; summary?: string; occurred_at: string; link?: string; disposition?: string; merge_key?: string } }
 
-type Action = "accept" | "dismiss" | "attach" | "handoff" | "split" | "unmerge" | "project";
+type Action = "accept" | "dismiss" | "attach" | "split" | "unmerge" | "project";
 /** 处理完的一行回执：说清结果，并给去处（界面设计 §5.2、§7 路径一）。 */
-interface Receipt { id: string; title: string; text: string; to?: string; missing?: boolean }
+interface Receipt { id: string; title: string; text: string; to?: string }
 /** POST /proposals/batch 的一条结果；skip 是事先或执行中判定不处理的原因码，merge 的 into 是合进的那一条，undo_until 是接受的撤销截止。 */
 interface BatchResult { id: string; do: string; ok: boolean; code?: string; why?: string; skip?: string; into?: string; batch?: string; undo_until?: string }
 /** GET /items?phase=dropped 的 dismissals：这次忽略属于哪一批（逐条的没有）、理由、时刻。 */
@@ -160,7 +156,7 @@ function ProposalTime({ item, onSaved }: { item: Proposal; onSaved: () => Promis
   );
 }
 
-function Card({ item, failure, rejection, candidates, onAct, onSaved, ready, checked, onCheck }: { item: Proposal; failure?: unknown; rejection?: Rejection; candidates: () => Promise<Proposal[]>; onAct: (id: string, action: Action, body: object) => Promise<void>; onSaved: () => Promise<void>; ready: boolean; checked?: boolean; onCheck?: (on: boolean) => void }) {
+function Card({ item, failure, rejection, candidates, onAct, onSaved, checked, onCheck, onPeek }: { item: Proposal; failure?: unknown; rejection?: Rejection; candidates: () => Promise<Proposal[]>; onAct: (id: string, action: Action, body: object) => Promise<void>; onSaved: () => Promise<void>; checked?: boolean; onCheck?: (on: boolean) => void; onPeek?: () => void }) {
   const t = useT(strings);
   const narrow = useNarrow();
   const [mode, setMode] = useState<"dismiss" | "attach" | "project" | null>(null);
@@ -249,6 +245,7 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, ready, che
   const projects = useNamed("project");
   const credential = useNames("credential");
   const sourceName = useNames("source");
+  const here = useLocation();
   const p = item.proposal;
   const from = item.origin && t.from(item.origin.actor ? credential(item.origin.actor) : sourceName(item.origin.source));
   const targetProjectName = item.project ? project(item.project) : t.noProject;
@@ -271,13 +268,15 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, ready, che
   );
 
   return (
-    <article aria-label={item.title}>
+    <article aria-label={item.title} data-item={item.id}>
       {onCheck && (
         <label className="sub">
           <input type="checkbox" checked={!!checked} onChange={(e) => onCheck(e.target.checked)} aria-label={t.select(item.title)} /> {t.selectLabel}
         </label>
       )}
-      <h3>{item.title}</h3>
+      {/* 标题进这件事的详情（与事项页同一详情）；宽屏 Shift+点击在右侧速览，与事项列表同一手势。 */}
+      <h3><Link to={"/items/" + encodeURIComponent(item.id)} state={{ back: here.pathname + here.search }}
+        onClick={(e) => { if (e.shiftKey && onPeek) { e.preventDefault(); onPeek(); } }}>{item.title}</Link></h3>
       <div className="meta">
         <span>{targetProjectName}</span>
         {from && <span> · {from}</span>}
@@ -319,7 +318,6 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, ready, che
             </button>
             {menuOpen && (
               <div id={menuId} ref={menuRef} className="row-more-menu" role="menu" aria-label={t.moreFor(item.title)} onKeyDown={onMenuKeyDown}>
-                <button type="button" role="menuitem" disabled={busy} className={ready ? "primary" : undefined} onClick={() => { setMenuOpen(false); void act("handoff", {}); }}>{t.acceptHandoff}</button>
                 <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenuOpen(false); void openAttach(); }}>{t.do.attach}</button>
                 {projects.length > 0 && <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenuOpen(false); setMode("project"); }}>{t.targetProjectField}</button>}
               </div>
@@ -327,7 +325,6 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, ready, che
           </span>
         ) : (
           <>
-            <button disabled={busy} className={ready ? "primary" : undefined} onClick={() => act("handoff", {})}>{t.acceptHandoff}</button>
             <button disabled={busy} onClick={openAttach}>{t.do.attach}</button>
             {projectPick}
           </>
@@ -548,6 +545,28 @@ function Bulk({ label, plan, confirm, reason, onConfirm }: { label: string; plan
   );
 }
 
+/** 批量并入已有事项：先选目标（进行中的事项），写明会怎样，再确认；幂等键同 Bulk。 */
+function BulkAttach({ n, candidates, onConfirm }: { n: number; candidates: () => Promise<Proposal[]>; onConfirm: (to: string, key: string) => Promise<boolean> }) {
+  const t = useT(strings);
+  const [targets, setTargets] = useState<Proposal[] | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const key = useRef(crypto.randomUUID());
+  if (!asking) return <p><button type="button" onClick={() => { setAsking(true); void candidates().then(setTargets); }}>{t.attachSelected(n)}</button></p>;
+  return (
+    <div role="group" aria-label={t.attachSelectedHead} className="actions">
+      <div className="item-field">
+        <span>{t.attachTo}</span>
+        <ItemPick label={t.attachTo} items={targets ?? []} loading={targets === null} disabled={busy || targets === null} value={to} onChange={setTo} placeholder={t.chooseItem} />
+      </div>
+      <span className="sub">{t.attachPlan(n)}</span>
+      <button type="button" disabled={busy || !to} onClick={async () => { setBusy(true); try { if (await onConfirm(to, key.current)) { key.current = crypto.randomUUID(); setAsking(false); setTo(""); } } finally { setBusy(false); } }}>{t.confirmAttachN(n)}</button>
+      <button type="button" disabled={busy} onClick={() => setAsking(false)}>{t.cancel}</button>
+    </div>
+  );
+}
+
 /** 已忽略：按批列出被批量忽略的建议（哪一次、理由、时刻），每批可撤销；逐条忽略的只列出。撤销后它们回到原来的分组与折叠。 */
 function Ignored({ undoBatch, tick }: { undoBatch: (batch: string, key: string) => Promise<boolean>; tick: number }) {
   const t = useT(strings);
@@ -620,10 +639,7 @@ export function ProposalsPage() {
   const [outcome, setOutcome] = useState<{ done: number; skipped: { title: string; why: string; full?: string }[] } | null>(null);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [note, setNote] = useState("");
-  const it = useT(itemStrings);
-  const handoff = useHandoff();
-  const pre = handoffPrereqs(it, handoff, true);
-  const ready = pre.every((x) => x.ok);
+  const peek = usePeek();
 
   const load = useCallback(
     () =>
@@ -657,8 +673,7 @@ export function ProposalsPage() {
     [api],
   );
 
-  // 处理完收成一行回执。「接受并交给 Agent」先给这条建议加上「交给 Agent」再接受：事项进入进行中时带着标记，规则得以触发；
-  // 前提没满足时只接受、不交出，回执写明，下面列出还差的几步（只是两个现有接口，判定都在服务端）。
+  // 处理完收成一行回执，带去处。派活不在这里：接受后在事项讨论里 @ 执行者。
   const act = async (id: string, action: Action, body: object, at = id) => {
     setError(null);
     setFailure(null);
@@ -666,13 +681,7 @@ export function ProposalsPage() {
     const title = item?.title ?? id;
     const path = "/items/" + encodeURIComponent(id);
     try {
-      if (action === "handoff") {
-        if (ready) await api.patch(path, { tags: [...(item?.tags ?? []).filter((x) => x !== HANDOFF_TAG), HANDOFF_TAG], reason: it.handoff }, item?.version ? { "If-Match": String(item.version) } : undefined);
-        await api.post(path + "/accept", {});
-        const sel = handoff.preview?.executors.find((e) => e.id === handoff.preview?.selected?.executor);
-        const who = sel && executorName(sel);
-        setReceipts((r) => [...r, { id, title, to: "/items/" + encodeURIComponent(id) + "#agent", text: ready ? t.handedTo(who || t.agent) : t.acceptedNotHanded, missing: !ready }]);
-      } else if (action === "unmerge") {
+      if (action === "unmerge") {
         await api.post(path + "/unmerge", {});
         setReceipts((x) => [...x, { id, title: item?.title ?? t.foldedOne, text: t.unmergeDone, to: path }]);
       } else if (action === "split") {
@@ -741,6 +750,9 @@ export function ProposalsPage() {
   };
   const selected = (ids: string[], what: "accept" | "dismiss", reason: string, key: string) =>
     send({ mode: "selected", do: what, filter: { ids }, ...(what === "dismiss" && reason && { reason }) }, key);
+  // 批量并入同一件已有事项：explicit 方式逐条 attach（与单条「补到已有事项」同一命令）；并入不进批次，没有按批撤销。
+  const attachSelected = (ids: string[], to: string, key: string) =>
+    send({ mode: "explicit", actions: ids.map((id) => ({ id, do: "attach", to })) }, key);
   // 按批撤销：内核只改回这一批里此后没在别处改过的；接受的过了撤销截止不动；再撤一次是 0 条。回执与「已忽略」共用。
   const undoBatch = async (b: string, key: string): Promise<boolean> => {
     setError(null);
@@ -765,8 +777,8 @@ export function ProposalsPage() {
     // 每张建议卡各自一道错误边界：一张渲染出错只换掉这一张。
     <ErrorBoundary key={i.id}>
       <Card item={i} failure={failure?.id === i.id ? failure.error : undefined} rejection={rejections[i.id]} candidates={() => candidates(i.id)}
-        onAct={(id, action, body) => act(id, action, body, i.id)} onSaved={load} ready={ready}
-        checked={chosen.includes(i.id)} onCheck={selectable ? pick(i.id) : undefined} />
+        onAct={(id, action, body) => act(id, action, body, i.id)} onSaved={load}
+        checked={chosen.includes(i.id)} onCheck={selectable ? pick(i.id) : undefined} onPeek={peek.enabled ? () => peek.open(i.id) : undefined} />
     </ErrorBoundary>
   );
   const stamp = (s: string) => (s ? new Date(s).toLocaleString() : "");
@@ -780,6 +792,8 @@ export function ProposalsPage() {
     return t.acceptPlan(ids.length, p.items, p.merged, p.parts);
   };
   const chosenShown = chosen.filter((id) => keep(byId.get(id)));
+  // 能勾选的：筛选范围内、不在「需要你拍板」组里的建议（那一组逐条处理，内核的批量也不收，§7.2）。
+  const selectable = shown.filter((g) => g.kind !== "pinned").flatMap((g) => g.its.map((i) => i.id));
   const ended = shown.find((g) => g.kind === "hosted")?.its.filter((i) => origins[i.id]?.ended) ?? [];
   const undoable = last && (!last.until || Date.now() < new Date(last.until).getTime());
 
@@ -925,7 +939,6 @@ export function ProposalsPage() {
           {receipts.map((r) => (
             <li key={r.id} role="status">
               {r.title}{t.colon}{r.text}{r.to && <> · <Link to={r.to}>{t.seeItem}</Link></>}
-              {r.missing && <Prereqs label={it.prereqs} items={pre} />}
             </li>
           ))}
         </ul>
@@ -938,15 +951,20 @@ export function ProposalsPage() {
         <EmptyState title={t.empty} />
       ) : (
         <>
-          {chosenShown.length > 0 && (
-            <div className="sticky-bar selected-bar" role="region" aria-label={t.selectedHead}>
-              <p>{t.selected(chosenShown.length)} · <button type="button" className="link" onClick={() => setChosen([])}>{t.clearSelection}</button></p>
-              <Bulk key={"a" + chosenShown.join()} label={t.acceptSelected(chosenShown.length)} plan={acceptText(chosenShown)} confirm={t.confirmAccept(chosenShown.length)} onConfirm={(key) => selected(chosenShown, "accept", "", key)} />
-              <Bulk key={"d" + chosenShown.join()} label={t.ignoreSelected(chosenShown.length)} plan={t.ignorePlan(chosenShown.length)} confirm={t.confirmIgnore(chosenShown.length)} reason onConfirm={(key, r) => selected(chosenShown, "dismiss", r, key)} />
-            </div>
-          )}
           {shown.map(section)}
+          {/* 批量操作条放在列表之后，才能吸在视口底部（见 SelectionBar）；须你拍板的建议没有勾选框，条上写明。 */}
+          <SelectionBar label={t.selectedHead} count={chosenShown.length} total={selectable.length} onAll={() => setChosen(selectable)} onClear={() => setChosen([])}
+            note={shown.some((g) => g.kind === "pinned") ? t.pinnedNotInBulk : undefined}>
+            <Bulk key={"a" + chosenShown.join()} label={t.acceptSelected(chosenShown.length)} plan={acceptText(chosenShown)} confirm={t.confirmAccept(chosenShown.length)} onConfirm={(key) => selected(chosenShown, "accept", "", key)} />
+            <Bulk key={"d" + chosenShown.join()} label={t.ignoreSelected(chosenShown.length)} plan={t.ignorePlan(chosenShown.length)} confirm={t.confirmIgnore(chosenShown.length)} reason onConfirm={(key, r) => selected(chosenShown, "dismiss", r, key)} />
+            <BulkAttach key={"m" + chosenShown.join()} n={chosenShown.length} candidates={() => candidates("")} onConfirm={(to, key) => attachSelected(chosenShown, to, key)} />
+          </SelectionBar>
         </>
+      )}
+      {peek.id && view === "pending" && (
+        <PeekPanel key="peek" id={peek.id} ids={selectable} href={"/items/" + encodeURIComponent(peek.id)} title={byId.get(peek.id)?.title ?? ""} onOpen={peek.open} onClose={peek.close}>
+          <ItemDetail key={peek.id} embedded={peek.id} />
+        </PeekPanel>
       )}
     </main>
   );

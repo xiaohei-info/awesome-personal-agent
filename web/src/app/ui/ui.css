@@ -256,7 +256,7 @@ details.disc > summary > :is(h2, h3) { margin: 0; }
 .rows .reasons .badge.warn { color: var(--warn); }
 .rows .reasons .slot { font-variant-numeric: tabular-nums; }
 .trow-line > :is(.row-panel, [role="alert"]) { flex-basis: 100%; margin: 0 0 var(--sp-2) 26px; }
-/* 行内展开（排时间、记进展、删除确认、Agent 处理）：一块浅灰底的紧凑条，不再是浮起的卡片；排时间的字段排成一行 */
+/* 行内展开（排时间、记进展、删除确认）：一块浅灰底的紧凑条，不再是浮起的卡片；排时间的字段排成一行 */
 .trow-line > .row-panel { padding: 10px 12px; background: color-mix(in oklch, var(--ink) 3%, var(--surface)); border: 0; border-radius: var(--r-lg); box-shadow: none; animation: row-in var(--dur-fast) var(--ease-out); }
 .trow-line > form.row-panel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); max-width: none; }
 .trow-line > form.row-panel :is(fieldset, fieldset > .actions) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); max-width: none; margin: 0; padding: 0; border: 0; }
@@ -395,3 +395,20 @@ label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .mention-states :is([data-state="blocked"], [data-state="missing"], [data-state="not_delivered"]) { color: var(--seal); background: var(--seal-soft); }
 form.composer > .actions { display: flex; align-items: center; justify-self: stretch; }
 form.composer > .actions > .sub { margin-right: auto; }
+
+/* 多选后的批量操作条（SelectionBar）：一行放不下就折行；条里的确认步骤沿用 .actions，不再套卡片 */
+.selection-bar { flex-wrap: wrap; row-gap: 6px; padding: 6px 8px 6px 16px; }
+.selection-bar p { margin: 0; }
+.selection-bar .sel-count { font-weight: 600; }
+.selection-bar .sel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.selection-bar .sel-actions .actions { margin: 0; }
+.selection-bar .sel-note { flex-basis: 100%; padding-bottom: 2px; }
+
+/* 事项详情里建议的接受与忽略：与讨论输入框同一套边框、圆角与底色，一行说明在左、按钮在右；窄了就折行 */
+.proposal-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);
+  margin: 0 0 var(--sp-4); padding: 10px 10px 10px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+}
+.proposal-strip > .sub { flex: 1 1 260px; }
+.proposal-strip > .actions { margin: 0; }
