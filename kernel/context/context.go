@@ -679,7 +679,7 @@ func (r Result) Inject() string {
 		}
 	}
 	if len(r.Overview) > 0 {
-		line(&head, "工作台概览（各组至多 ", strconv.Itoa(OverviewGroupRows), " 条）：")
+		line(&head, "工作台概览（各组至多 ", strconv.Itoa(OverviewGroupRows), " 条；找过去的事用 apa search <词>，看一个项目用 apa project show <id>）：")
 	}
 	for _, m := range r.Materials {
 		line(&tail, "- 材料 ", m.ID, " | ", oneLine(m.Title), " | ", m.Kind, " | 变更：", oneLine(m.Summary))
