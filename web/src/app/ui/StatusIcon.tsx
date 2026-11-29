@@ -6,7 +6,7 @@ import { strings } from "./strings";
 // 事项状态图标（docs/web-ui.md §6.6）：全站显示事项状态只用这一套。形状分阶段，颜色分要不要人处理：
 // 朱砂 = 等你决定、待验收或卡住，琥珀 = 有运行在跑，墨灰 = 进行中，浅灰 = 建议、等待、已完成、已放弃。悬停与读屏给中文状态名。
 // 几何参照 Multica 的 issue 状态图标（packages/views/issues/components/status-icon.tsx）：14 格、外圈半径 6、内饼半径 3.5。
-// review（待验收）为另一批要加的阶段或验收标记预留：属于要你处理，朱砂。
+// review（待验收，主文档 §6.4）：属于要你处理，朱砂。
 export const STATUSES = ["proposed", "open", "running", "waiting", "needs_input", "review", "stuck", "done", "dropped"] as const;
 export type ItemStatus = (typeof STATUSES)[number];
 
