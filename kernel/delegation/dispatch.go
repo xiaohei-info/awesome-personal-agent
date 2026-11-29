@@ -293,7 +293,7 @@ func (o Options) dispatchable(tx *store.Tx, id string) (domain.Item, error) {
 		return it, invalid("the item is assigned to the owner; nothing is dispatched")
 	}
 	switch it.Phase {
-	case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput:
+	case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput, domain.PhaseReview:
 		return it, nil
 	}
 	return it, conflict("the item is already "+string(it.Phase)+"; dispatches are only recorded on live items", "re-read the item")

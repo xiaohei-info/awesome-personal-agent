@@ -121,7 +121,7 @@ func overview(tx *store.Tx, req Request, pol policy.Policy) ([]OverviewGroup, er
 	}
 	byNewest := func(a, b domain.Item) int { return b.UpdatedAt.Compare(a.UpdatedAt) }
 	for _, it := range all {
-		if it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseProposed {
+		if it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseProposed || it.Phase == domain.PhaseReview {
 			shown[it.ID] = true
 		}
 	}

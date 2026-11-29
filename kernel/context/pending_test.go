@@ -233,3 +233,25 @@ func TestPendingMentionPacing(t *testing.T) {
 		t.Fatal("an unknown key must be refused")
 	}
 }
+
+// 待验收（review）与等你决定同属"要你处理"：进"等你处理"一组；Agent 替本人验收属"替我拍板"，卡上没开为 tier_closed。
+func TestPendingIncludesReview(t *testing.T) {
+	e := setup(t)
+	src := e.sources(t)
+	id := e.item(t, map[string]any{"title": "上线了等验收"})
+	e.do(t, owner, "item.transition", map[string]any{"id": id, "to": "review", "reason": "已上线"})
+	e.card(t, policy.GroupView, policy.GroupOrganize)
+	r := e.build(t, Request{Session: "main", Pending: src})
+	p, ok := rowOf(r, PendingReview+":"+id)
+	if !ok || p.Why != WhyReview || p.Proxy.OK || p.Proxy.Reason != "tier_closed" || p.Proxy.Group != policy.GroupDecide {
+		t.Fatalf("review row: %+v %v", p, ok)
+	}
+	if out := r.Inject(); !strings.Contains(out, "待验收，做完了等你验收 | 不能替办：权限卡没开 decide") {
+		t.Fatalf("inject:\n%s", out)
+	}
+	e.card(t, policy.GroupView, policy.GroupOrganize, policy.GroupDecide)
+	r = e.build(t, Request{Session: "main", Pending: src})
+	if p, _ := rowOf(r, PendingReview+":"+id); !p.Proxy.OK || !strings.Contains(r.Inject(), "可替办：apa item transition "+id+" --to done") {
+		t.Fatalf("decide open: %+v\n%s", p.Proxy, r.Inject())
+	}
+}

@@ -235,7 +235,7 @@ func TestBelowFloorDoesNotBotherOwner(t *testing.T) {
 	parent, child := e.delegated()
 	e.report(child, "done")
 
-	if p := e.item(parent); p.Ask != nil || p.Phase != domain.PhaseOpen {
+	if p := e.item(parent); p.Ask != nil || p.Phase != domain.PhaseReview { // 照常交回本人待验收，不另起问题
 		t.Fatalf("parent changed: phase=%s ask=%+v", p.Phase, p.Ask)
 	}
 	rs := e.judgments()
@@ -332,7 +332,7 @@ func TestNoEndpointLeavesReceiptUnverified(t *testing.T) {
 	parent, child := e.delegated()
 	e.report(child, "done")
 
-	if p := e.item(parent); p.Ask != nil || p.Phase != domain.PhaseOpen {
+	if p := e.item(parent); p.Ask != nil || p.Phase != domain.PhaseReview {
 		t.Fatalf("a decision was fabricated: phase=%s ask=%+v", p.Phase, p.Ask)
 	}
 	if rs := e.judgments(); len(rs) != 0 {

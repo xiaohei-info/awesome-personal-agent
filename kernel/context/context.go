@@ -640,6 +640,8 @@ func action(it domain.Item) string {
 		return "apa accept " + it.ID + " | apa dismiss " + it.ID
 	case it.Phase == domain.PhaseNeedsInput:
 		return "apa decide " + it.ID
+	case it.Phase == domain.PhaseReview: // 验收：通过转完成，不通过退回进行中并写意见
+		return "apa item transition " + it.ID + " --to done|open --reason <依据或意见>"
 	}
 	return "apa item show " + it.ID
 }

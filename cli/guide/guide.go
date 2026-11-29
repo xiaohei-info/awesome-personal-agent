@@ -92,6 +92,10 @@ Finding things: the ledger is the user's work context. Read it in steps; every r
   not in memory: apa material commit <guideline id> --from - --reason <why> (no guideline yet: --kind guideline --title <t>
   --project <id>). The user confirms it in the Web UI before it applies.
 
+Phases: proposed, open, waiting, needs_input (a question for the user), review (done, waiting for the user's acceptance:
+  accepted -> done, sent back -> open with the user's notes), done, dropped. When the last delegated child ends, its parent
+  moves to review for the user to wrap up.
+
 Scheduling: --planned-for <YYYY-MM-DD> is the day to do it; --planned-slot "HH:MM - HH:MM" (same day, no midnight crossing, needs a date) is when.
   A date without a slot means that day, no fixed time. Neither sets a reminder; --deadline does. What is planned next week: apa item list --from <Mon> --to <Sun>.
 

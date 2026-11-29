@@ -32,6 +32,7 @@ import (
 const (
 	PendingProposal = "proposal" // 建议：接受、挂靠或忽略
 	PendingQuestion = "question" // 等本人回答的问题
+	PendingReview   = "review"   // 待验收：做完了等本人验收
 	PendingReminder = "reminder" // 今天页未读的提醒卡
 	PendingConfirm  = "confirm"  // 待确认：文档修改、Agent 启动方式
 )
@@ -40,6 +41,9 @@ const (
 const (
 	WhyProposal      = "proposal"       // 建议要本人接受、挂靠或忽略
 	WhyQuestion      = "question"       // 问题要本人回答
+	WhyReview        = "review"         // 做完了，等本人验收
+	WhyChildrenDone  = "children_done"  // 派出的子任务全部做完，等本人确认收尾
+	WhyChildrenEnded = "children_ended" // 派出的子任务有做不下去或被放弃的，等本人看怎么收尾
 	WhyReminder      = "reminder"       // 提醒本人还没看
 	WhyAgentAnswered = "agent_answered" // Agent 替本人答了，等本人核对
 	WhyRevision      = "revision"       // 文档修改等本人确认
@@ -110,6 +114,13 @@ func PendingNow(tx *store.Tx, src Sources) ([]Pending, error) {
 			}
 			out = append(out, Pending{Kind: PendingQuestion, ID: it.ID, Item: it.ID, Title: it.Title, Deadline: d, Why: WhyQuestion,
 				Proxy: Proxy{Command: "apa decide " + it.ID}})
+		case it.Phase == domain.PhaseReview:
+			why, err := reviewWhy(tx, it.ID)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, Pending{Kind: PendingReview, ID: it.ID, Item: it.ID, Title: it.Title, Deadline: it.Deadline, Why: why,
+				Proxy: Proxy{Command: "apa item transition " + it.ID + " --to done --reason <依据>（不通过：--to open --reason <意见>）"}})
 		}
 	}
 	ds, err := delivery.New(delivery.Options{}).Unread(tx)
@@ -184,6 +195,8 @@ func handler(p Pending) (string, any) {
 		return "proposal.accept", map[string]string{"id": p.ID}
 	case p.Kind == PendingQuestion:
 		return "decision.answer", map[string]string{"id": p.ID}
+	case p.Kind == PendingReview:
+		return "item.transition", map[string]string{"id": p.ID, "to": string(domain.PhaseDone), "reason": "check"}
 	case p.Kind == PendingReminder:
 		return "delivery.read", map[string]string{"id": p.ID}
 	case p.Why == WhyRevision:
@@ -443,7 +456,7 @@ func pendingDelta(tx *store.Tx, key, session string, pol policy.Policy, src Sour
 func goneTitle(tx *store.Tx, key string) string {
 	kind, id, _ := strings.Cut(key, ":")
 	switch kind {
-	case PendingProposal, PendingQuestion:
+	case PendingProposal, PendingQuestion, PendingReview:
 		if it, err := items.Get(tx, id); err == nil {
 			return it.Title
 		}
@@ -458,7 +471,9 @@ func goneTitle(tx *store.Tx, key string) string {
 // ---- 注入格式 ----
 
 var (
-	whyText = map[string]string{WhyProposal: "建议，要你接受、挂靠或忽略", WhyQuestion: "问题，要你回答", WhyReminder: "提醒，你还没看",
+	whyText = map[string]string{WhyProposal: "建议，要你接受、挂靠或忽略", WhyQuestion: "问题，要你回答",
+		WhyReview: "待验收，做完了等你验收", WhyChildrenDone: "待验收，派出的子任务全部完成，等你确认收尾",
+		WhyChildrenEnded: "待验收，派出的子任务有没做成的，等你看怎么收尾", WhyReminder: "提醒，你还没看",
 		WhyAgentAnswered: "Agent 替你答了，等你核对", WhyRevision: "文档修改，等你确认", WhyDeclaration: "Agent 的启动方式，等你确认"}
 	mentionText = map[string]string{MentionNew: "没提过", MentionChanged: "提过之后有变化", MentionDue: "临近截止，再提一次", MentionAgain: "上次提过已久，可再提一次", "": "已提过"}
 	entryKind   = map[string]string{domain.EntryDecide: "要你定", domain.EntryNotice: "知道一下"}
@@ -548,4 +563,23 @@ func projectOf(tx *store.Tx, p Pending) (string, error) {
 		return it.Project, err
 	}
 	return "", nil
+}
+
+// reviewWhy 是待验收的事项为什么在等本人：有委派子事项时按它们的现状（全部做完，或有没做成的），否则是一般的待验收。
+func reviewWhy(tx *store.Tx, id string) (string, error) {
+	kids, err := items.Children(tx, id)
+	if err != nil {
+		return "", err
+	}
+	why := WhyReview
+	for _, k := range kids {
+		if k.Kind != domain.KindDelegation {
+			continue
+		}
+		if k.Phase != domain.PhaseDone {
+			return WhyChildrenEnded, nil
+		}
+		why = WhyChildrenDone
+	}
+	return why, nil
 }

@@ -54,7 +54,7 @@ func (f *fx) round(parent string, n int) string {
 // 阈值取默认 8（apa serve 没有调阈值的配置项），所以用真实的规则回环走到超限。
 func TestFlowChainDepth(t *testing.T) {
 	f := setup(t)
-	f.auto("loop")
+	f.auto("loop", "loop-review")
 	var looped string
 	const threshold = 8
 	rounds := 0

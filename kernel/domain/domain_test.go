@@ -42,8 +42,8 @@ func TestItemLifecycleEntryConstraints(t *testing.T) {
 			t.Errorf("%s: 错误码映射 %v", c.name, err)
 		}
 	}
-	if len(Phases) != 6 {
-		t.Fatalf("阶段必须固定为六个，got %d", len(Phases))
+	if len(Phases) != 7 || !PhaseReview.Valid() || PhaseReview.Terminal() {
+		t.Fatalf("阶段必须固定为七个（含待验收 review，不是终态），got %d", len(Phases))
 	}
 	if !PhaseDone.Terminal() || !PhaseDropped.Terminal() || PhaseOpen.Terminal() {
 		t.Fatal("终态应只有 done、dropped")

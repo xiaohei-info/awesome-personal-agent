@@ -102,7 +102,7 @@ func TestFlowDelegateRecover(t *testing.T) {
 	t.Run("ACT-DLG-04 执行者回执并附证据；没有证据时摘要就是结果（2026-11-28）", func(t *testing.T) {
 		f.apa(f.WRK, 0, "report", child, "--outcome", "done", "--summary", "已修复", "--pr", "https://example.invalid/acc/pr/42")
 		eq(t, "子事项阶段", f.phase(child), "done")
-		eq(t, "父事项阶段", f.phase(parent), "open")
+		eq(t, "父事项阶段（交回本人待验收，决定 109）", f.phase(parent), "review")
 		reps := f.events(child, "delegation.reported")
 		if len(reps) != 1 || !strings.Contains(toJSON(reps[0].Payload), "pr/42") {
 			t.Errorf("事件流应有带 PR 证据的 delegation.reported: %+v", reps)
@@ -151,7 +151,7 @@ func TestFlowDelegateRecover(t *testing.T) {
 		eq(t, "回执事件数", len(f.events(c7, "delegation.reported")), 0)
 	})
 
-	t.Run("ACT-DLG-08 全部子事项终态后父事项才回 open", func(t *testing.T) {
+	t.Run("ACT-DLG-08 全部子事项结束后父事项才交回本人待验收", func(t *testing.T) {
 		p8 := f.workItem("DLG8")
 		a, b := f.delegate(p8, "work-host.cli"), f.delegate(p8, "work-host.cli")
 		f.apa(f.WRK, 0, "report", a, "--outcome", "done", "--summary", "第一个完成", "--pr", "https://example.invalid/acc/pr/8")
@@ -159,14 +159,14 @@ func TestFlowDelegateRecover(t *testing.T) {
 		eq(t, "一个 done 一个 needs_input 时的子事项", f.phase(b), "needs_input")
 		eq(t, "一个 done 一个 needs_input 时父事项", f.phase(p8), "waiting")
 		f.apa(f.DEL, 0, "item", "transition", b, "--to", "dropped", "--reason", "不做了")
-		eq(t, "两者都到终态后父事项", f.phase(p8), "open")
+		eq(t, "两者都到终态后父事项", f.phase(p8), "review")
 	})
 
-	t.Run("ACT-DLG-09 回执阻塞，进展可查、父事项仍 waiting", func(t *testing.T) {
+	t.Run("ACT-DLG-09 回执阻塞，进展可查、父事项交回本人", func(t *testing.T) {
 		p9 := f.workItem("DLG9")
 		c9 := f.delegate(p9, "work-host.cli")
 		f.apa(f.WRK, 0, "report", c9, "--outcome", "blocked", "--summary", "本机无检出")
-		eq(t, "父事项", f.phase(p9), "waiting")
+		eq(t, "父事项（唯一的子事项做不下去，交回本人看怎么收尾）", f.phase(p9), "review")
 		reps := f.events(c9, "delegation.reported")
 		if len(reps) != 1 || !strings.Contains(toJSON(reps[0].Payload), "本机无检出") || !strings.Contains(toJSON(reps[0].Payload), "blocked") {
 			t.Errorf("阻塞原因应可查: %+v", reps)

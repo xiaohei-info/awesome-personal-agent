@@ -22,6 +22,7 @@ Waiting for the user ("等你处理"; apa pending list shows all):
 - "Only you" entries (cards, keys, passwords, channel answerers, physical delete) and exit 23 stay with the user: give the Web link.
 - Raise an entry once when marked new, changed, due soon or again, briefly, after answering the user; then apa pending told <key>... Do not raise the others.
 - "Hand it to you": take it over from that entry: apa accept <id> --reason <the user's words>, then do it or delegate it (--start); a question: apa decide <id> --option <o> --reason <the user's words>, then carry on.
+- Review entries ("待验收"): accepted → apa item transition <id> --to done --reason <basis>; sent back → --to open --reason <the user's notes>.
 
 Pushed notices ("[APA ...]", Agent notes after "———"):
 - Relay only what is above the rule: same order and headings, no ids, commands or internal words; one notice, one reply; a delivery id already relayed is not relayed again.

@@ -418,7 +418,7 @@ func dueTimerID(item string) string { return "due_" + item }
 // dueAt 是事项此刻应有的截止 Timer 时刻：已接受且未结束才计时（§6.8），其余阶段保留 deadline 字段但不计时。
 func dueAt(it domain.Item) *time.Time {
 	switch it.Phase {
-	case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput:
+	case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput, domain.PhaseReview:
 		return it.Deadline
 	}
 	return nil
@@ -918,8 +918,9 @@ type revertPlan struct {
 var revertible = []string{domain.EvItemUpdated, domain.EvItemPhaseChanged, domain.EvDecisionResolved}
 
 // leavesPending：离开"建议"（立项或丢弃）与离开"等你决定"（回答）是二档，不论走哪条命令（§14.3）。
+// 离开建议、等你决定或待验收是替本人拍板（"替我拍板"组）：Agent 替本人验收也一样。
 func leavesPending(from, to domain.Phase) bool {
-	return (from == domain.PhaseProposed || from == domain.PhaseNeedsInput) && to != from
+	return (from == domain.PhaseProposed || from == domain.PhaseNeedsInput || from == domain.PhaseReview) && to != from
 }
 
 // planRevert 找出要撤销的事件。只撤销 agent 做的、且是该事项最新的一次事项变更：
