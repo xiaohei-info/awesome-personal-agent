@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { PreText } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { errorText as msg, useT } from "../../app/i18n";
 import { useRaw } from "../../app/raw";
@@ -121,7 +122,7 @@ export function Onboard({ taken, reload, startOpen }: { taken: string[]; reload:
                 <button key={k} type="button" aria-pressed={shownTier === k} disabled={!f.tiers[k].on} onClick={() => setTier(k)}>{label("perm", k)}</button>
               ))}
             </div>
-            <pre className="preview">{t.previewNew}{commandLine(decl, shownTier)}{f.resume ? "\n" + t.previewResume + commandLine(decl, shownTier, true) : ""}</pre>
+            <PreText className="preview">{t.previewNew}{commandLine(decl, shownTier)}{f.resume ? "\n" + t.previewResume + commandLine(decl, shownTier, true) : ""}</PreText>
           </div>
         )}
       </fieldset>
@@ -129,7 +130,7 @@ export function Onboard({ taken, reload, startOpen }: { taken: string[]; reload:
         <summary>{t.editJSON}</summary>
         {json === null ? (
           <>
-            <pre data-testid="onboard-json">{JSON.stringify(decl, null, 2)}</pre>
+            <PreText data-testid="onboard-json">{JSON.stringify(decl, null, 2)}</PreText>
             <div><button type="button" onClick={() => setJson(JSON.stringify(decl, null, 2))}>{t.toJSON}</button></div>
           </>
         ) : (

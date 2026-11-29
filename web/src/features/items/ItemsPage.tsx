@@ -22,6 +22,7 @@ import { linkTitle, readPrefill, registrable, withLink, type Vault } from "./pre
 import { ItemRow, useCircleDone } from "./ItemRow";
 import { Discussion, type Said } from "./Discussion";
 import { SearchResults } from "./SearchResults";
+import { ParentLink, SubItems, childrenOf, parentOf } from "./SubItems";
 import { Board, LayoutSwitch, WaitingFields, useLayout, waitingOf } from "./Board";
 import { DeleteItem } from "./DeleteItem";
 import { ScheduleBlock, SlotFields, slotForm, slotValue } from "./ScheduleBlock";
@@ -53,6 +54,8 @@ export interface Item {
   waiting_on?: { kind: string; ref: string };
   ask?: DecisionItem["ask"];
   origin?: { source: string; ref?: string };
+  created_at?: string;
+  updated_at?: string;
 }
 interface Relation { type: string; from: string; to: string }
 export interface Step {
@@ -138,7 +141,7 @@ function ItemList() {
   const searching = !!q.trim();
   const view = views.find((x) => x.key === get("view"));
   // 看板（layout=board）：列就是阶段，阶段筛选不生效、不分页，其余筛选与列表共用。
-  const [layout] = useLayout();
+  const [layout] = useLayout("items");
   const board = layout === "board" && !view && !searching;
   const rawPhase = params.get("phase");
   const f = { ...Object.fromEntries(DIMS.map((d) => [d, get(d)])), phase: board ? "" : rawPhase === null ? PHASE_DEFAULT : rawPhase === PHASE_ALL ? "" : rawPhase } as Record<Dim, string>;
@@ -261,7 +264,7 @@ function ItemList() {
             </label>
           </>
         )}
-        {!view && !searching && <LayoutSwitch />}
+        {!view && !searching && <LayoutSwitch scope="items" />}
         <Link className="btn primary filters-end" to="new">{t.create}</Link>
       </div>
       {filtered && (
@@ -282,7 +285,7 @@ function ItemList() {
       {view && items && <ViewTable view={view} items={all} />}
       {!view && searching && <SearchResults query={{ q, project: f.project === NONE ? "" : f.project, phase: f.phase, kind: f.kind, tag: f.tag, after, before }} />}
       {!items && error == null && !searching && <Skeleton label={t.loading} />}
-      {board && items && <Board items={arrange(all.filter((i) => keep(i, f)), projectOrder, !!sort)} where={t.listWhere} onChange={replace} linkState={{ list: location.search }} />}
+      {board && items && <Board items={arrange(all.filter((i) => keep(i, f)), projectOrder, !!sort)} where={t.listWhere} onChange={replace} linkState={{ list: location.search }} project={f.project && f.project !== NONE ? f.project : undefined} />}
       {!board && !view && !searching && items && !shown.length && error == null && (filtered
         ? <EmptyState title={t.noMatch} action={<button type="button" onClick={clearAll}>{t.clearFilters}</button>} />
         : <EmptyState title={t.noItems} note={t.noItemsNote} action={<Link className="btn" to="new">{t.create}</Link>} />)}
@@ -415,6 +418,9 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
     return ok;
   };
   const ended = ["done", "dropped"].includes(item.phase);
+  // 父子关系在子事项区与顶部的父事项里显示，「关联」里不再重复列。
+  const parent = parentOf(item.id, d.relations);
+  const kids = childrenOf(item.id, d.relations);
 
   // 两栏（Multica 的事项详情）：左栏自上而下是标题、随阶段变化的主操作（等你决定时直接是问题卡）、正文、讨论与经过、
   // 「更多操作」折叠（状态标签、关联、材料、关联键）；右栏是属性（阶段、项目、优先级、计划、截止、标签）与排期、删除。
@@ -422,6 +428,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   return (
     <Wrap className="item-detail">
       {!embedded && <p className="backbar"><Link to={back}>{from?.back ? t.backPrev : t.back}</Link></p>}
+      {parent && <ParentLink id={parent} />}
       <h1>{item.title}</h1>
       <div className="detail-cols">
         <div className="detail-main">
@@ -460,6 +467,8 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             </div>
           )}
 
+          <ErrorBoundary resetKey={item.version}><SubItems ids={kids} items={d.others} /></ErrorBoundary>
+
           <ErrorBoundary><AttachedMessages itemId={id} /></ErrorBoundary>
 
           <ErrorBoundary resetKey={item.version}><Discussion item={item} said={d.progress} rev={item.version} onPosted={() => void load()} /></ErrorBoundary>
@@ -480,7 +489,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             <section aria-label={t.relationsLabel}>
               <h2>{t.relations}</h2>
               <ul aria-label={t.relations} className="rows">
-                {d.relations.filter((r) => !grouped(r, item.id)).map((r, n) => {
+                {d.relations.filter((r) => !grouped(r, item.id) && r.type !== "parent").map((r, n) => {
                   const out = r.from === item.id;
                   const other = out ? r.to : r.from;
                   const type = label("relation", r.type);

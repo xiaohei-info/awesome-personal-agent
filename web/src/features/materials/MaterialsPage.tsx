@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState, Markdown } from "../../app/ui";
+import { EmptyState, Markdown, PreText } from "../../app/ui";
 import { Link, useSearchParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -92,13 +92,13 @@ export function diffLines(from: string, to: string): DiffLine[] {
 
 function Diff({ id, from, to }: { id: string; from: string; to: string }) {
   return (
-    <pre data-testid={`diff-${id}`}>
+    <PreText data-testid={`diff-${id}`}>
       {diffLines(from, to).map((l, k) => (
         <div key={k} data-op={l.op}>
           <span>{l.op}</span> <span>{l.text}</span>
         </div>
       ))}
-    </pre>
+    </PreText>
   );
 }
 

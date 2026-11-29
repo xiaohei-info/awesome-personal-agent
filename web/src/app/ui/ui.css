@@ -443,3 +443,7 @@ form.composer > .actions > .sub { margin-right: auto; }
 }
 .proposal-strip > .sub { flex: 1 1 260px; }
 .proposal-strip > .actions { margin: 0; }
+
+/* ---- 原样显示的文字（docs/web-ui.md §6.6）：PreText。保留换行与缩进，长行折行、不撑宽卡片，过高在框内滚动 ---- */
+.pre-text { box-sizing: border-box; flex: 1 1 100%; min-width: 0; max-width: 100%; max-height: 32em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.pre-text code { white-space: inherit; overflow-wrap: inherit; }

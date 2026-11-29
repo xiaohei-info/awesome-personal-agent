@@ -4,7 +4,7 @@ import { ApiError } from "../../app/api";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
-import { Markdown } from "../../app/ui";
+import { Markdown, PreText } from "../../app/ui";
 import { strings } from "./strings";
 import { Val, useLabel } from "../../app/values";
 import { useItemTitle } from "../../app/names";
@@ -84,7 +84,7 @@ export function HostedMaterial({ material, pollMs = 3000 }: { material: HostedMa
           {/\.(md|markdown)$/i.test(content.path) ? (
             <div data-testid="hosted-content"><Markdown source={content.content} from={4} /></div>
           ) : (
-            <pre data-testid="hosted-content">{content.content}</pre>
+            <PreText data-testid="hosted-content">{content.content}</PreText>
           )}
         </>
       )}

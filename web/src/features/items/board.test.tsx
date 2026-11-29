@@ -7,7 +7,7 @@ import { App } from "../../app/App";
 import { resetToasts, undoLatest } from "../../app/ui";
 import { feature } from "./index";
 
-// 看板（界面设计 §9.4、决定 115）：列规则、拖放与「移到…」、撤销、窄屏。替身按 api/items 的契约应答，
+// 看板（界面设计 §9.4、决定 115）：列规则、指针拖放（鼠标拖、触屏长按）与键盘移动、撤销、窄屏、视图记忆。替身按 api/items 的契约应答，
 // 进入条件照内核：进等待要 waiting_on，委派进完成要 evidence，进等你决定要已有问题。
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 type It = Record<string, any>;
@@ -48,17 +48,23 @@ function mount(f: typeof fetch, path = "/items?layout=board") {
 const writes = (s: ReturnType<typeof server>) => s.calls.filter((c) => c.method !== "GET");
 const col = (name: string) => screen.getByRole("region", { name });
 const card = (title: string) => screen.getByRole("link", { name: title }).closest("li")!;
-const drag = (title: string, to: string) => {
-  const data = new Map<string, string>();
-  const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", effectAllowed: "", dropEffect: "" };
-  fireEvent.dragStart(card(title), { dataTransfer });
-  fireEvent.dragOver(col(to), { dataTransfer });
-  fireEvent.drop(col(to), { dataTransfer });
+// jsdom 不排版：指针下是哪一列由 elementFromPoint 的替身给出。
+let under: Element | null = null;
+document.elementFromPoint = () => under;
+const p = (x: number, type = "mouse") => ({ pointerId: 1, pointerType: type, button: 0, clientX: x, clientY: 300 });
+/** 鼠标按住卡片、移过去（经过 via 列时停一下）、在 to 列松手。 */
+const drag = (title: string, to: string, opts: { via?: string; up?: boolean } = {}) => {
+  under = card(title);
+  fireEvent.pointerDown(card(title), p(0));
+  if (opts.via) { under = col(opts.via); fireEvent.pointerMove(window, p(20)); }
+  under = col(to);
+  fireEvent.pointerMove(window, p(40));
+  if (opts.up !== false) fireEvent.pointerUp(window, p(40));
 };
-beforeEach(() => { sessionStorage.clear(); resetToasts(); });
+beforeEach(() => { sessionStorage.clear(); localStorage.clear(); resetToasts(); under = null; });
 
 describe("事项看板", () => {
-  it("列表与看板可切换，选择记在地址 layout=board；列按阶段，等你决定在最左；建议只给条数；已放下默认隐藏", async () => {
+  it("列表与看板可切换，选择写进地址 layout 并记在这台浏览器；列按阶段，等你决定在最左；建议只给条数；已放下默认隐藏", async () => {
     const user = userEvent.setup();
     mount(server([mk("a", { title: "甲" }), mk("q", { phase: "needs_input", title: "选供应商" }), mk("p", { phase: "proposed", title: "新建议" }), mk("x", { phase: "dropped", title: "不做了" })]).impl, "/items");
     await user.click(await screen.findByRole("button", { name: "看板" }));
@@ -73,7 +79,27 @@ describe("事项看板", () => {
     await user.click(screen.getByRole("checkbox", { name: "显示已放下" }));
     expect(within(col("已放下")).getByRole("link", { name: "不做了" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "列表" }));
-    expect(screen.getByTestId("where")).not.toHaveTextContent("layout=board");
+    expect(screen.getByTestId("where")).toHaveTextContent("layout=list");
+    expect(screen.queryByRole("group", { name: "看板" })).toBeNull();
+  });
+
+  it("记住上次选的视图：下次不带参数进来仍是看板；地址参数优先", async () => {
+    const user = userEvent.setup();
+    const s = server([mk("a", { title: "甲" })]);
+    const first = mount(s.impl, "/items");
+    await user.click(await screen.findByRole("button", { name: "看板" }));
+    first.unmount();
+    const again = mount(s.impl, "/items");
+    expect(await screen.findByRole("group", { name: "看板" })).toBeInTheDocument();
+    again.unmount();
+    mount(s.impl, "/items?layout=list");
+    await screen.findByRole("link", { name: "甲" });
+    expect(screen.queryByRole("group", { name: "看板" })).toBeNull();
+  });
+
+  it("筛了项目时「去看建议」带上项目", async () => {
+    mount(server([mk("p", { phase: "proposed", title: "新建议" })]).impl, "/items?layout=board&project=p-work");
+    expect(await within(await screen.findByRole("region", { name: "建议" })).findByRole("link", { name: "去看建议" })).toHaveAttribute("href", "/proposals?project=p-work");
   });
 
   it("拖到进行中以外的列走 transition（If-Match、看板理由）；撤销是反向转移回原阶段", async () => {
@@ -88,19 +114,27 @@ describe("事项看板", () => {
     await waitFor(() => expect(within(col("等待")).getByRole("link", { name: "甲" })).toBeInTheDocument());
   });
 
-  it("等你决定与待验收不能拖入拖出，建议不能拖入；不发请求、给出原因", async () => {
+  it("等你决定与待验收不能拖入拖出，建议不能拖入；拖着经过时列上写原因，松手不发请求、给出原因", async () => {
     const s = server([mk("a", { title: "甲" }), mk("q", { phase: "needs_input", title: "选供应商" }), mk("r", { phase: "review", title: "交回的活" })]);
     mount(s.impl);
     await screen.findByRole("link", { name: "甲" });
-    expect(card("选供应商")).not.toHaveAttribute("draggable");
+    expect(card("选供应商")).not.toHaveAttribute("data-draggable");
+    drag("甲", "等你决定", { up: false });
+    expect(col("等你决定")).toHaveAttribute("data-over", "no");
+    expect(within(col("等你决定")).getByRole("note")).toHaveTextContent("需要先有问题");
+    under = col("等待");
+    fireEvent.pointerMove(window, p(60));
+    expect(col("等待")).toHaveAttribute("data-over", "ok");
+    expect(col("等你决定")).not.toHaveAttribute("data-over");
+    fireEvent.keyDown(window, { key: "Escape" }); // Esc 放弃这次拖动
+    expect(col("等待")).not.toHaveAttribute("data-over");
     drag("甲", "等你决定");
     expect(await screen.findByText("需要先有问题，不能拖进等你决定")).toBeInTheDocument();
     drag("甲", "建议");
     expect(await screen.findByText("不能拖回建议")).toBeInTheDocument();
-    expect(within(card("选供应商")).queryByRole("button", { name: "移到…" })).toBeNull();
-    expect(card("交回的活")).not.toHaveAttribute("draggable");
+    expect(card("交回的活")).not.toHaveAttribute("data-draggable");
     expect(within(card("交回的活")).getByRole("link", { name: "去验收" })).toHaveAttribute("href", "/items/r");
-    expect(within(card("交回的活")).queryByRole("button", { name: "移到…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /移到/ })).toBeNull(); // 卡上不再有「移到…」
     drag("甲", "待验收");
     expect(await screen.findByText("待验收由执行者做完交回，不能拖进来")).toBeInTheDocument();
     expect(writes(s)).toEqual([]);
@@ -130,9 +164,9 @@ describe("事项看板", () => {
     await user.click(within(ev).getByRole("button", { name: "移到已完成" }));
     await waitFor(() => expect(writes(s)[1].body).toMatchObject({ to: "done", evidence: "https://x.example/pr/1" }));
 
-    // 「移到…」菜单（键盘与读屏也能用）：放下先确认。
-    await user.click(within(card("丙")).getByRole("button", { name: "移到…" }));
-    await user.click(screen.getByRole("menuitem", { name: "已放下" }));
+    // 放下先确认（先打开「显示已放下」才有这一列）。
+    await user.click(screen.getByRole("checkbox", { name: "显示已放下" }));
+    drag("丙", "已放下");
     const drop = await screen.findByRole("dialog", { name: "把「丙」移到已放下" });
     expect(drop).toHaveTextContent("不会真正抹掉记录");
     await user.click(within(drop).getByRole("button", { name: "移到已放下" }));
@@ -158,18 +192,49 @@ describe("事项看板", () => {
     expect(within(c).getByRole("link", { name: "完成 24", hidden: true })).toBeInTheDocument();
   });
 
-  it("窄屏：各列竖排，卡片不可拖，只用「移到…」", async () => {
+  it("键盘：聚焦卡片空格拿起，→ 选列，回车放下；Esc 取消", async () => {
+    const s = server([mk("a", { title: "甲" })]);
+    mount(s.impl);
+    await screen.findByRole("link", { name: "甲" });
+    const c = card("甲");
+    c.focus();
+    fireEvent.keyDown(c, { key: " " });
+    expect(screen.getByText("已拿起「甲」，放到：进行中")).toBeInTheDocument();
+    fireEvent.keyDown(c, { key: "Escape" });
+    expect(screen.getByText("已取消移动")).toBeInTheDocument();
+    fireEvent.keyDown(c, { key: " " });
+    fireEvent.keyDown(c, { key: "ArrowRight" });
+    fireEvent.keyDown(c, { key: "ArrowRight" });
+    expect(col("已完成")).toHaveAttribute("data-over", "ok");
+    fireEvent.keyDown(c, { key: "Enter" });
+    await waitFor(() => expect(writes(s)[0].body).toMatchObject({ to: "done" }));
+  });
+
+  it("窄屏：各列竖排，长按卡片再拖；长按前手指移动是滚动，不拖", async () => {
     const mq = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
     try {
-      const user = userEvent.setup();
       const s = server([mk("a", { title: "甲" })]);
       mount(s.impl);
       const board = await screen.findByRole("group", { name: "看板" });
       expect(board).toHaveClass("narrow");
-      expect(card("甲")).not.toHaveAttribute("draggable");
-      await user.click(within(card("甲")).getByRole("button", { name: "移到…" }));
-      await user.click(screen.getByRole("menuitem", { name: "已完成" }));
+      expect(screen.getByText(/长按卡片/)).toBeInTheDocument();
+      // 按下就动：是在滚动页面
+      under = col("已完成");
+      fireEvent.pointerDown(card("甲"), p(0, "touch"));
+      fireEvent.pointerMove(window, p(30, "touch"));
+      await new Promise((r) => setTimeout(r, 450));
+      fireEvent.pointerUp(window, p(30, "touch"));
+      expect(writes(s)).toEqual([]);
+      // 长按后再拖
+      fireEvent.pointerDown(card("甲"), p(0, "touch"));
+      await new Promise((r) => setTimeout(r, 450));
+      fireEvent.pointerMove(window, p(30, "touch"));
+      expect(col("已完成")).toHaveAttribute("data-over", "ok");
+      // 有的浏览器长按后松手只发 pointercancel：以 touchend 为准放下
+      fireEvent.pointerCancel(window, p(30, "touch"));
+      expect(col("已完成")).toHaveAttribute("data-over", "ok");
+      fireEvent.touchEnd(window);
       await waitFor(() => expect(writes(s)[0].body).toMatchObject({ to: "done" }));
     } finally {
       window.matchMedia = mq;

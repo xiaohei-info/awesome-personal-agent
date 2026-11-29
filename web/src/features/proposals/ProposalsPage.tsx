@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { EmptyState, ErrorBoundary, LongText, MarkdownInline, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
-import { Link, useLocation } from "react-router-dom";
+import { EmptyState, ErrorBoundary, FilterTags, LongText, MarkdownInline, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PageReminder, ProposalsMin } from "../settings-notify/Reminder";
 import { ApiError, type ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
@@ -634,8 +634,15 @@ export function ProposalsPage() {
   const [error, setError] = useState<unknown>(null);
   // 单条操作的失败挂在发起它的那张卡上。
   const [failure, setFailure] = useState<{ id: string; error: unknown } | null>(null);
-  const [source, setSource] = useState("");
-  const [project, setProject] = useState("");
+  // 来源与项目筛选写在地址里（?source=、?project=）：从看板、项目页等处点过来时直接是那一部分，链接可分享、后退保持。
+  const [params, setParams] = useSearchParams();
+  const source = params.get("source") ?? "";
+  const project = params.get("project") ?? "";
+  const setFilter = (next: { source?: string; project?: string }) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(next)) (v ? p.set(k, v) : p.delete(k));
+    setParams(p, { replace: true });
+  };
   const [outcome, setOutcome] = useState<{ done: number; skipped: { title: string; why: string; full?: string }[] } | null>(null);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [note, setNote] = useState("");
@@ -914,8 +921,9 @@ export function ProposalsPage() {
           <>
             <label>
               {t.source}
-              <select value={source} onChange={(e) => setSource(e.target.value)}>
+              <select value={source} onChange={(e) => setFilter({ source: e.target.value })}>
                 <option value="">{t.all}</option>
+                {source && !opts((i) => i.origin?.source).includes(source) && <option value={source}>{sourceName(source)}</option>}
                 {opts((i) => i.origin?.source).map((v) => (
                   <option key={v} value={v}>{sourceName(v)}</option>
                 ))}
@@ -923,8 +931,9 @@ export function ProposalsPage() {
             </label>
             <label>
               {t.project}
-              <select value={project} onChange={(e) => setProject(e.target.value)}>
+              <select value={project} onChange={(e) => setFilter({ project: e.target.value })}>
                 <option value="">{t.all}</option>
+                {project && !opts((i) => i.project).includes(project) && <option value={project}>{projectName(project)}</option>}
                 {opts((i) => i.project).map((v) => (
                   <option key={v} value={v}>{projectName(v)}</option>
                 ))}
@@ -933,6 +942,15 @@ export function ProposalsPage() {
           </>
         )}
       </div>
+      {view === "pending" && (
+        <FilterTags
+          tags={[
+            ...(project ? [{ key: "project", label: t.project + "：" + projectName(project), onClear: () => setFilter({ project: "" }) }] : []),
+            ...(source ? [{ key: "source", label: t.source + "：" + sourceName(source), onClear: () => setFilter({ source: "" }) }] : []),
+          ]}
+          onClearAll={() => setFilter({ project: "", source: "" })}
+        />
+      )}
       {note && <p role="status" aria-label={t.undoHead}>{note}</p>}
       {receipts.length > 0 && (
         <ul className="rows" aria-label={t.receipts}>
@@ -949,6 +967,8 @@ export function ProposalsPage() {
         error == null && <Skeleton label={t.loading} />
       ) : items.length === 0 ? (
         <EmptyState title={t.empty} />
+      ) : shown.length === 0 ? (
+        <EmptyState title={t.noMatch} action={<button type="button" onClick={() => setFilter({ project: "", source: "" })}>{t.clearFilters}</button>} />
       ) : (
         <>
           {shown.map(section)}

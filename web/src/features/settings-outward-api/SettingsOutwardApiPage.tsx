@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Skeleton } from "../../app/ui";
+import { Skeleton, PreText } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { errorText as msg, useT } from "../../app/i18n";
@@ -148,12 +148,12 @@ function ApiDoc() {
           <p className="sub">{t.methods[i].what}</p>
           {m.params && <p className="sub">{t.params}：<code>{m.params}</code></p>}
           {m.path === "/events" && <ul className="plain sub">{t.eventNotes.map((n) => <li key={n}>{n}</li>)}</ul>}
-          <pre><code>{curl(m.example)}</code></pre>
-          <pre><code>{m.reply}</code></pre>
+          <PreText><code>{curl(m.example)}</code></PreText>
+          <PreText><code>{m.reply}</code></PreText>
         </section>
       ))}
       <h3>{t.docErrors}</h3>
-      <pre><code>{`{"code": "permission_denied", "why": "…", "next": "…"}`}</code></pre>
+      <PreText><code>{`{"code": "permission_denied", "why": "…", "next": "…"}`}</code></PreText>
       <ul className="plain">{t.errors.map((e) => <li key={e[0]}><code>{e[0]}</code> {e[1]}</li>)}</ul>
     </section>
   );

@@ -73,7 +73,7 @@ function useSay(): (r: Row, st: Status) => Said {
         const why = isReason(reason) ? label("rejectReason", reason!) : reason ? label("grantReason", reason) : r.code ? label("error", r.code) : t.receiptNoReason;
         if (r.code === "basis_required" && r.obj)
           return { problem: t.receiptOne(credential(r.who ?? ""), t.receiptCmd[r.cmd ?? ""] ?? r.cmd ?? "", why), impact: t.receiptImpact, button: t.goDecide, to: "/items/" + encodeURIComponent(r.obj),
-            second: { button: t.seeWhy, to: "/audit?object=" + encodeURIComponent(r.obj) } };
+            second: { button: t.seeWhy, to: "/audit?view=rejected&object=" + encodeURIComponent(r.obj) } };
         const tier = reason === "tier_closed" || (!!r.code && TIER_CODES.has(r.code));
         const scope = reason === "out_of_scope" || r.code === "permission_denied";
         return {
@@ -81,7 +81,7 @@ function useSay(): (r: Row, st: Status) => Said {
           impact: t.receiptImpact,
           button: tier ? t.goTier : scope ? t.seeKey : t.seeWhy,
           to: tier ? "/settings/agents#permission-overview" : scope ? "/settings/agents" : r.to, // 权限卡一览与钥匙都在 Agent 设置
-          second: { button: t.seeWhy, to: r.obj ? "/audit?object=" + encodeURIComponent(r.obj) : "/audit" },
+          second: { button: t.seeWhy, to: r.obj ? "/audit?view=rejected&object=" + encodeURIComponent(r.obj) : "/audit?view=rejected" },
         };
       }
       case "receipts": return { problem: t.receipts(r.n), impact: t.receiptsImpact, button: t.seeWhy, to: r.to, second: { button: t.seeAccess, to: "/settings/agents" } };
