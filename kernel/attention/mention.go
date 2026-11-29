@@ -41,13 +41,13 @@ func (a *Attention) mentionWake(tx *store.Tx, pol policy.Policy, e domain.Event)
 	if r := []rune(text); len(r) > summaryRunes {
 		text = string(r[:summaryRunes]) + "…"
 	}
-	who := "本人"
+	who := domain.T("本人", "The user")
 	if e.Actor.Type != domain.ActorHuman {
 		who = e.Actor.Principal
 	}
-	summary := who + " 在讨论里 @ 了你：" + text + "\n回复：apa item comment " + it.ID + " --reply-to " + p.Progress.ID +
-		" --text <回复>；读讨论：apa item thread " + it.ID
+	summary := who + domain.T(" 在讨论里 @ 了你：", " mentioned you in the discussion: ") + text + domain.T("\n回复：", "\nReply: ") + "apa item comment " + it.ID + " --reply-to " + p.Progress.ID +
+		domain.T(" --text <回复>；读讨论：", " --text <reply>; read the discussion: ") + "apa item thread " + it.ID
 	_, _, err = a.o.Queue.Create(tx, domain.Delivery{ID: MentionWakeID(p.Progress.ID), Item: it.ID, Class: domain.DeliveryReminder, Route: route,
-		Version: 1, Content: domain.DeliveryContent{Title: "讨论里有人叫你：" + it.Title, Summary: summary, WebURL: a.o.WebURL(it.ID)}})
+		Version: 1, Content: domain.DeliveryContent{Title: domain.T("讨论里有人叫你：", "You were mentioned: ") + it.Title, Summary: summary, WebURL: a.o.WebURL(it.ID)}})
 	return err
 }

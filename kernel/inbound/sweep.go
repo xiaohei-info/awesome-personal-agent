@@ -87,11 +87,11 @@ func otherChange(a, b string) bool {
 func veto(inbox string, it, t domain.Item) (code, why string) {
 	switch {
 	case !sameOwner(inbox, it, t):
-		return domain.RejectCrossProject, "去处属于另一个项目，跨项目不合并"
+		return domain.RejectCrossProject, domain.T("去处属于另一个项目，跨项目不合并", "the target is in another project; no merging across projects")
 	case otherChange(changeRef(it), changeRef(t)):
-		return domain.RejectOtherChange, "去处是同一仓库的另一个 PR，不合并"
+		return domain.RejectOtherChange, domain.T("去处是同一仓库的另一个 PR，不合并", "the target is another PR in the same repository; not merged")
 	case notSame(it, t):
-		return domain.RejectNotSame, "本人拆开过这两条"
+		return domain.RejectNotSame, domain.T("本人拆开过这两条", "the user split these two apart before")
 	}
 	return "", ""
 }
@@ -293,7 +293,7 @@ func registerUnmerge(x *command.Executor) error {
 				if err := moveBack(c, it, t, false, at); err != nil {
 					return nil, err
 				}
-				w, err := items.AppendProgress(c.Tx, t.ID, "撤回上一条补充：「"+it.Title+"」经本人确认不是这件事，已退回建议。", sweepActor, at)
+				w, err := items.AppendProgress(c.Tx, t.ID, domain.T("撤回上一条补充：「"+it.Title+"」经本人确认不是这件事，已退回建议。", "Withdrew the previous addition: the user confirmed “"+it.Title+"” is not this matter; it went back to proposals."), sweepActor, at)
 				if err != nil {
 					return nil, err
 				}

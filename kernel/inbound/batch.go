@@ -31,7 +31,8 @@ const (
 	// BatchTemplate 是内置能力包 inbound-triage 里的批处理任务型模板名。
 	BatchTemplate = "source-batch"
 	// EmptyBatchOutputNotice 是批处理成功但未产生文字输出时的固定知会句（§2.3、B4）。
-	EmptyBatchOutputNotice = "本批来源已处理完成，未输出文字说明。"
+	EmptyBatchOutputNotice   = "本批来源已处理完成，未输出文字说明。"
+	EmptyBatchOutputNoticeEn = "This batch of sources was processed; no written summary was produced."
 
 	pendingNotifyFile = "notify.pending.json"
 )
@@ -93,7 +94,7 @@ func (s *Service) batchPromptTemplate() (packs.Prompt, bool) {
 func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, turn map[string][]string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
-	b.WriteString("\n\n## 本批待处理来源事件（仅元信息，请用 `apa source event <id>` 读原文）\n")
+	b.WriteString(domain.T("\n\n## 本批待处理来源事件（仅元信息，请用 `apa source event <id>` 读原文）\n", "\n\n## Source events in this batch (metadata only; read the original with `apa source event <id>`)\n"))
 	has := func(mode string) bool {
 		for _, m := range modes {
 			if m == mode {
@@ -104,16 +105,22 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 	}
 	// 以下由内核附加：本人改过批处理说明也一样看得到。
 	if has(domain.HandlingRemindOnly) {
-		b.WriteString("标 mode=remind_only 的事件来自本人设为\"只口头提醒\"的来源：不得建建议（内核会拒绝）。在最后结论里口头带上它的要点，并用 `apa source remind <id>` 落账；" +
-			"确属已有事项的后续用 `apa source attach <id> --to <事项 id>`；纯噪声可以忽略。\n")
+		b.WriteString(domain.T("标 mode=remind_only 的事件来自本人设为\"只口头提醒\"的来源：不得建建议（内核会拒绝）。在最后结论里口头带上它的要点，并用 `apa source remind <id>` 落账；"+
+			"确属已有事项的后续用 `apa source attach <id> --to <事项 id>`；纯噪声可以忽略。\n",
+			"Events marked mode=remind_only come from sources the user set to \"remind only\": do not create proposals (the kernel refuses). Mention their gist in your final result and record it with `apa source remind <id>`; "+
+				"a follow-up of an existing item goes in with `apa source attach <id> --to <item id>`; pure noise can be ignored.\n"))
 	}
 	if has(domain.HandlingCreateItem) {
-		b.WriteString("标 mode=create_item 的事件来自本人设为\"直接立项\"的来源：`apa source propose` 建出的直接是进行中的事项；" +
-			"确属已有事项的后续用 `apa source attach <id> --to <事项 id> --reason <这次推进了什么>`，说明会同时记成那件事的一条进展。\n")
+		b.WriteString(domain.T("标 mode=create_item 的事件来自本人设为\"直接立项\"的来源：`apa source propose` 建出的直接是进行中的事项；"+
+			"确属已有事项的后续用 `apa source attach <id> --to <事项 id> --reason <这次推进了什么>`，说明会同时记成那件事的一条进展。\n",
+			"Events marked mode=create_item come from sources the user set to \"create items directly\": `apa source propose` creates an open item right away; "+
+				"a follow-up of an existing item goes in with `apa source attach <id> --to <item id> --reason <what moved this time>`, and the reason is also recorded as progress on that item.\n"))
 	}
 	if len(turn) > 0 {
-		b.WriteString("带\"本回合已写\"的对话增量：列出的是主会话在这一回合里已经建过或写过的事项。主会话在场、上下文全，以它为准：" +
-			"同一件事只挂到这些事项上（`apa source attach`），不另建；与它们无关的才按上面的规矩处理。\n")
+		b.WriteString(domain.T("带\"本回合已写\"的对话增量：列出的是主会话在这一回合里已经建过或写过的事项。主会话在场、上下文全，以它为准："+
+			"同一件事只挂到这些事项上（`apa source attach`），不另建；与它们无关的才按上面的规矩处理。\n",
+			"Conversation deltas marked \"written this turn\" list the items the main session already created or wrote in that turn. The main session was there with full context, so go by it: "+
+				"attach the same matter only to those items (`apa source attach`), do not create another; handle the unrelated ones by the rules above.\n"))
 	}
 	for i, ev := range evs {
 		at := ev.OccurredAt.UTC().Format(time.RFC3339)
@@ -128,7 +135,7 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 		fmt.Fprintf(&b, "%d. id=%s | source=%s | type=%s | time=%s | level=%s%s\n",
 			i+1, ev.ID, ev.SourceID, ev.Type, at, level, mode)
 		for _, l := range turn[ev.ID] {
-			b.WriteString("   本回合已写：" + l + "\n")
+			b.WriteString(domain.T("   本回合已写：", "   written this turn: ") + l + "\n")
 		}
 	}
 	return b.String()
@@ -171,7 +178,7 @@ func turnWrites(tx *store.Tx, ev domain.SourceEvent) ([]string, error) {
 		if err != nil {
 			continue // 已物理删除
 		}
-		out = append(out, fmt.Sprintf("%s「%s」（阶段 %s；%s）", it.ID, strings.Join(strings.Fields(it.Title), " "), it.Phase, strings.Join(t.Types, ", ")))
+		out = append(out, fmt.Sprintf(domain.T("%s「%s」（阶段 %s；%s）", "%s “%s” (phase %s; %s)"), it.ID, strings.Join(strings.Fields(it.Title), " "), it.Phase, strings.Join(t.Types, ", ")))
 	}
 	return out, nil
 }
@@ -355,7 +362,7 @@ func (s *Service) alertBatchBlocked(ctx context.Context, why string, now time.Ti
 	}
 	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
 		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvHealthAlert, Object: BatchTarget, Actor: system.Actor, At: now, Payload: json.RawMessage(`{"kind":"source_batch_blocked"}`),
-			Reason: "来源事件在排队，但处理 Agent 拉不起来：" + why})
+			Reason: domain.T("来源事件在排队，但处理 Agent 拉不起来：", "source events are queued but the processing agent cannot start: ") + why})
 		return err
 	}); err != nil {
 		return err
@@ -430,7 +437,7 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		if ok && s.o.Batch.Notify != nil {
 			summary = strings.TrimSpace(extractBatchSummary(hl, hasHL, res.Stdout))
 			if summary == "" {
-				summary = EmptyBatchOutputNotice
+				summary = domain.T(EmptyBatchOutputNotice, EmptyBatchOutputNoticeEn)
 			}
 			p, werr := s.writePendingNotify(res.Run, summary)
 			if werr != nil {

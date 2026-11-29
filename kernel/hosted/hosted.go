@@ -329,14 +329,14 @@ func markMissing(c *command.Ctx, e Entry) (any, error) {
 		return Result{Material: e.Material.ID, FixItem: e.FixItem, Changed: true}, err
 	}
 	child := domain.Item{Phase: domain.PhaseNeedsInput, Kind: domain.KindTask, Priority: domain.PriorityNormal,
-		Title:   "托管文档路径已不存在：" + e.Material.Title,
-		Summary: e.Repo + ":" + e.Path + " 在默认分支上已找不到",
+		Title:   domain.T("托管文档路径已不存在：", "Hosted document path no longer exists: ") + e.Material.Title,
+		Summary: e.Repo + ":" + e.Path + domain.T(" 在默认分支上已找不到", " is no longer on the default branch"),
 		Project: e.Material.Project,
 		Ask: &domain.Ask{AskInput: domain.AskInput{
-			Question: "托管文档 " + e.Path + "（" + e.Repo + "）在默认分支上已不存在，请修正登记的路径，或确认已废弃。",
+			Question: domain.T("托管文档 "+e.Path+"（"+e.Repo+"）在默认分支上已不存在，请修正登记的路径，或确认已废弃。", "Hosted document "+e.Path+" ("+e.Repo+") no longer exists on the default branch. Fix the registered path, or confirm it is retired."),
 			Code:     domain.AskHostedMissing, Params: map[string]string{"path": e.Path, "repo": e.Repo},
 			FreeText: true,
-			Options:  []domain.AskOption{{ID: "deprecated", Label: "已废弃，保持现状", Next: domain.PhaseDone}},
+			Options:  []domain.AskOption{{ID: "deprecated", Label: domain.T("已废弃，保持现状", "Retired, leave as is"), Next: domain.PhaseDone}},
 		}},
 		ItemKernelState: domain.ItemKernelState{ChainDepth: c.ChainDepth}}
 	child, snap, err := items.Create(c.Tx, child, "", c.Now())

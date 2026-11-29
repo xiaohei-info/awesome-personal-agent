@@ -667,7 +667,7 @@ func action(it domain.Item) string {
 	case it.Phase == domain.PhaseNeedsInput:
 		return "apa decide " + it.ID
 	case it.Phase == domain.PhaseReview: // 验收：通过转完成，不通过退回进行中并写意见
-		return "apa item transition " + it.ID + " --to done|open --reason <依据或意见>"
+		return "apa item transition " + it.ID + domain.T(" --to done|open --reason <依据或意见>", " --to done|open --reason <basis or notes>")
 	}
 	return "apa item show " + it.ID
 }
@@ -675,7 +675,7 @@ func action(it domain.Item) string {
 // ---- 注入格式 ----
 
 // runningNotice 是事项行下的在途标记；在途时不重复处理的规矩在常驻说明里。外壳与真理源声明在 injection 包的 envelope 模板（§14.10）。
-const runningNotice = "在途运行：该事项有排队或运行中的运行。"
+var runningNotice = domain.Pair{"在途运行：该事项有排队或运行中的运行。", "Running: this item has a queued or running run."}
 
 // oneLine 把用户写的文本压成一行并换掉外壳结束语：换行、控制字符与结束语会让资料伪装成信封结构。
 func oneLine(s string) string {
@@ -697,30 +697,30 @@ func (r Result) Inject() string {
 		}
 		b.WriteByte('\n')
 	}
-	shell := inject.Wrap("账本增量")
+	shell := inject.Wrap(domain.T("账本增量", "ledger delta"))
 	line(&head, shell.Open)
 	line(&head, shell.Truth)
 	if r.Instruction.Stale {
-		line(&head, "常驻指令已过期，请更新 `apa` 插件的指令（当前版本 ", strconv.Itoa(r.Instruction.Current), "）。")
+		line(&head, domain.T("常驻指令已过期，请更新 `apa` 插件的指令（当前版本 ", "The standing instructions are out of date; update the `apa` plugin's instructions (current version "), strconv.Itoa(r.Instruction.Current), domain.T("）。", ")."))
 	}
 	if p := r.Project; p != nil {
-		line(&head, "项目：", oneLine(p.Name), "（", p.ID, "，", string(p.Status), "）")
+		line(&head, domain.T("项目：", "Project: "), oneLine(p.Name), domain.T("（", " ("), p.ID, domain.T("，", ", "), string(p.Status), domain.T("）", ")"))
 		if p.Intro != "" {
-			line(&head, "  简介：", oneLine(p.Intro))
+			line(&head, domain.T("  简介：", "  Intro: "), oneLine(p.Intro))
 		}
 		for _, repo := range p.Repos {
 			line(&head, "  repo：", oneLine(repo.Remote))
 			for _, c := range repo.Checkouts {
-				line(&head, "    检出：", oneLine(c.Host), ":", oneLine(c.Path))
+				line(&head, domain.T("    检出：", "    checkout: "), oneLine(c.Host), ":", oneLine(c.Path))
 			}
 		}
 		switch {
 		case p.AllowedExecutors == nil:
-			line(&head, "  允许的执行者：不限")
+			line(&head, domain.T("  允许的执行者：不限", "  Allowed executors: any"))
 		case len(p.AllowedExecutors) == 0:
-			line(&head, "  允许的执行者：仅本人")
+			line(&head, domain.T("  允许的执行者：仅本人", "  Allowed executors: the user only"))
 		default:
-			line(&head, "  允许的执行者：", oneLine(strings.Join(p.AllowedExecutors, ", ")))
+			line(&head, domain.T("  允许的执行者：", "  Allowed executors: "), oneLine(strings.Join(p.AllowedExecutors, ", ")))
 		}
 	}
 	// 项目规范紧跟项目块；它另有自己的上限（agentsmd.GuideCap），与"等你处理"都不占事项行的字数。
@@ -730,19 +730,19 @@ func (r Result) Inject() string {
 	}
 	pending := r.Pending.render()
 	if len(r.Overview) > 0 {
-		line(&head, "工作台概览（各组至多 ", strconv.Itoa(OverviewGroupRows), " 条；找过去的事用 apa search <词>，看一个项目用 apa project show <id>）：")
+		line(&head, domain.T("工作台概览（各组至多 ", "Workbench overview (at most "), strconv.Itoa(OverviewGroupRows), domain.T(" 条；找过去的事用 apa search <词>，看一个项目用 apa project show <id>）：", " per group; find past work with apa search <words>, see a project with apa project show <id>):"))
 	}
 	for _, m := range r.Materials {
-		line(&tail, "- 材料 ", m.ID, " | ", oneLine(m.Title), " | ", m.Kind, " | 变更：", oneLine(m.Summary))
+		line(&tail, domain.T("- 材料 ", "- material "), m.ID, " | ", oneLine(m.Title), " | ", m.Kind, domain.T(" | 变更：", " | change: "), oneLine(m.Summary))
 		if m.Path != "" {
-			line(&tail, "  位置：", oneLine(m.Path))
+			line(&tail, domain.T("  位置：", "  path: "), oneLine(m.Path))
 		}
 	}
 	if len(r.Materials) > 0 {
-		line(&tail, "  材料正文用 `apa material show <id>` 读取。")
+		line(&tail, domain.T("  材料正文用 `apa material show <id>` 读取。", "  Read material bodies with `apa material show <id>`."))
 	}
 	for _, d := range r.Deliveries {
-		line(&tail, "- 提醒 ", d.ID, " | ", d.Class, " | ", oneLine(d.Title))
+		line(&tail, domain.T("- 提醒 ", "- reminder "), d.ID, " | ", d.Class, " | ", oneLine(d.Title))
 		// 摘要保留换行（分节的结论压成一行读不了）：逐行压平、缩进，并换掉能提前结束信封的结束语。
 		var sum []string
 		for _, l := range strings.Split(d.Summary, "\n") {
@@ -751,48 +751,48 @@ func (r Result) Inject() string {
 			}
 		}
 		if len(sum) == 1 {
-			line(&tail, "  摘要：", sum[0])
+			line(&tail, domain.T("  摘要：", "  summary: "), sum[0])
 		} else if len(sum) > 1 {
-			line(&tail, "  摘要：")
+			line(&tail, domain.T("  摘要：", "  summary:"))
 			for _, l := range sum {
 				line(&tail, "    ", l)
 			}
 		}
 		for _, o := range d.Options {
-			line(&tail, "  选项：", oneLine(o))
+			line(&tail, domain.T("  选项：", "  option: "), oneLine(o))
 		}
 		if d.Action != "" {
-			line(&tail, "  建议：", d.Action)
+			line(&tail, domain.T("  建议：", "  suggested: "), d.Action)
 		}
 		if delivery.AgentReadable(domain.Delivery{ID: d.ID, Class: domain.DeliveryClass(d.Class)}) { // 规则在常驻说明里，这里只给机制
-			line(&tail, "  本人已明确处理过的：apa reminder read ", d.ID, " --reason <依据>")
+			line(&tail, domain.T("  本人已明确处理过的：apa reminder read ", "  Already handled by the user: apa reminder read "), d.ID, domain.T(" --reason <依据>", " --reason <basis>"))
 		}
 	}
 	for _, u := range r.Unattached {
 		who := oneLine(u.Executor)
 		if u.Session != "" {
-			who += "，会话 " + oneLine(u.Session)
+			who += domain.T("，会话 ", ", session ") + oneLine(u.Session)
 		}
-		parent := "<事项>"
+		parent := domain.T("<事项>", "<item>")
 		if u.About != "" {
 			parent = u.About
 		}
-		line(&tail, "- 未挂事项的派活 ", u.ID, " | ", who, " | 挂上：apa dispatch attach ", u.ID, " --parent ", parent, " | 不跟踪：apa dispatch untrack ", u.ID)
+		line(&tail, domain.T("- 未挂事项的派活 ", "- dispatch without an item "), u.ID, " | ", who, domain.T(" | 挂上：apa dispatch attach ", " | attach: apa dispatch attach "), u.ID, " --parent ", parent, domain.T(" | 不跟踪：apa dispatch untrack ", " | stop tracking: apa dispatch untrack "), u.ID)
 	}
 	for _, f := range r.InFlight {
 		who := oneLine(f.Executor)
 		if f.Session != "" {
-			who += "，会话 " + oneLine(f.Session)
+			who += domain.T("，会话 ", ", session ") + oneLine(f.Session)
 		}
-		age := strconv.Itoa(f.Minutes) + " 分钟"
+		age := strconv.Itoa(f.Minutes) + domain.T(" 分钟", " min")
 		if f.Minutes >= 120 {
-			age = strconv.Itoa(f.Minutes/60) + " 小时"
+			age = strconv.Itoa(f.Minutes/60) + domain.T(" 小时", " h")
 		}
-		line(&tail, "- 在途未回执的委派 ", f.Item, " | ", who, " | 派出 ", age, " | 等待若随重启断了，重新等待它的结果；已不需要：apa dispatch untrack ", f.ID)
+		line(&tail, domain.T("- 在途未回执的委派 ", "- delegation in flight, no report yet "), f.Item, " | ", who, domain.T(" | 派出 ", " | sent "), age, domain.T(" | 等待若随重启断了，重新等待它的结果；已不需要：apa dispatch untrack ", " ago | if the wait broke on a restart, wait for its result again; no longer needed: apa dispatch untrack "), f.ID)
 	}
 	line(&tail, shell.Close)
 	for _, m := range r.Messages { // 消息带自己的信封；事项 id 由内核生成，不是外部内容
-		line(&tail, "事项 ", m.Item, " 的跟进消息：")
+		line(&tail, domain.T("事项 ", "Follow-up messages for item "), m.Item, domain.T(" 的跟进消息：", ":"))
 		tail.WriteString(m.Inject())
 	}
 	// 事项行能放几条：从全部往下减，直到连同“另有几条”的说明行整份不超过上限。
@@ -831,23 +831,23 @@ func lastDispatchLine(d LastDispatch, item string) string {
 	if who == "" {
 		who = d.Executor
 	}
-	parts := []string{"上次：" + oneLine(who)}
+	parts := []string{domain.T("上次：", "last: ") + oneLine(who)}
 	if d.Session != "" {
-		parts = append(parts, "会话 "+oneLine(d.Session))
+		parts = append(parts, domain.T("会话 ", "session ")+oneLine(d.Session))
 	}
 	switch {
 	case d.State == delegation.DispatchLost:
-		parts = append(parts, "会话已失效")
+		parts = append(parts, domain.T("会话已失效", "session lost"))
 	case d.Resumable:
-		parts = append(parts, "可续接")
+		parts = append(parts, domain.T("可续接", "resumable"))
 	default:
-		parts = append(parts, "不可续接")
+		parts = append(parts, domain.T("不可续接", "not resumable"))
 	}
 	s := strings.Join(parts, " · ")
 	if !d.Own {
-		s += " · 来自 " + oneLine(d.Harness) + "，仅供参考"
+		s += domain.T(" · 来自 ", " · from ") + oneLine(d.Harness) + domain.T("，仅供参考", ", for reference only")
 	}
-	return s + "（apa context --scope item --item " + item + "）"
+	return s + domain.T("（", " (") + "apa context --scope item --item " + item + domain.T("）", ")")
 }
 
 func isNotFound(err error) bool {
@@ -856,13 +856,13 @@ func isNotFound(err error) bool {
 }
 
 // guideWhy 是带正文时的原因：工作目录的 AGENTS.md 为什么不能替代它。
-var guideWhy = map[string]string{
-	agentsmd.GuideStale:     "工作目录的 AGENTS.md 是旧版，以这里为准；可在检出里执行 `apa agents sync` 更新",
-	agentsmd.GuideMissing:   "检出里没有 AGENTS.md，以这里为准；可在检出里执行 `apa agents sync` 写出",
-	agentsmd.GuideDrift:     "工作目录的 AGENTS.md 与规范不一致（被手改或还没导入），以这里为准；`apa agents check` 会登记漂移，由本人决定合回或覆盖",
-	agentsmd.GuideElsewhere: "当前目录不是本项目仓库的检出",
-	agentsmd.GuideNoRepo:    "本项目没有登记仓库",
-	agentsmd.GuideRemote:    "执行者不在 APA 主机上",
+var guideWhy = map[string]domain.Pair{
+	agentsmd.GuideStale:     {"工作目录的 AGENTS.md 是旧版，以这里为准；可在检出里执行 `apa agents sync` 更新", "the AGENTS.md in the working directory is outdated, go by this one; run `apa agents sync` in the checkout to update it"},
+	agentsmd.GuideMissing:   {"检出里没有 AGENTS.md，以这里为准；可在检出里执行 `apa agents sync` 写出", "the checkout has no AGENTS.md, go by this one; run `apa agents sync` in the checkout to write it"},
+	agentsmd.GuideDrift:     {"工作目录的 AGENTS.md 与规范不一致（被手改或还没导入），以这里为准；`apa agents check` 会登记漂移，由本人决定合回或覆盖", "the AGENTS.md in the working directory differs from the guideline (edited by hand or not imported yet), go by this one; `apa agents check` records the drift and the user decides whether to merge it back or overwrite it"},
+	agentsmd.GuideElsewhere: {"当前目录不是本项目仓库的检出", "the current directory is not a checkout of this project's repository"},
+	agentsmd.GuideNoRepo:    {"本项目没有登记仓库", "this project has no registered repository"},
+	agentsmd.GuideRemote:    {"执行者不在 APA 主机上", "the executor is not on the APA host"},
 }
 
 // GuideText 渲染项目规范一节：指向、正文或查看入口。正文里能提前结束信封的结束语被换掉。g 为 nil 时为空串。
@@ -874,11 +874,15 @@ func GuideText(g *agentsmd.Guide) string {
 	rev := "rev=" + oneLine(g.Rev)
 	switch g.Mode {
 	case agentsmd.ModePointer:
-		return "  项目规范：已在工作目录的 AGENTS.md（" + rev + "），宿主已加载，不再重复。\n"
+		return domain.T("  项目规范：已在工作目录的 AGENTS.md（"+rev+"），宿主已加载，不再重复。\n", "  Project guideline: already in the working directory's AGENTS.md ("+rev+"), loaded by the host, not repeated.\n")
 	case agentsmd.ModeLink:
-		return "  项目规范（" + rev + "）：" + guideWhy[g.State] + "。正文 " + strconv.Itoa(g.Bytes/1024) + "KB，超过 " +
-			strconv.Itoa(agentsmd.GuideCap/1024) + "KB 不随附，用 `apa material show " + strings.ReplaceAll(ids, " ", "` 与 `apa material show ") + "` 读取。\n"
+		cmds := "`apa material show " + strings.ReplaceAll(ids, " ", domain.T("` 与 `apa material show ", "` and `apa material show ")) + "`"
+		return domain.T("  项目规范（"+rev+"）："+guideWhy[g.State].String()+"。正文 "+strconv.Itoa(g.Bytes/1024)+"KB，超过 "+
+			strconv.Itoa(agentsmd.GuideCap/1024)+"KB 不随附，用 "+cmds+" 读取。\n",
+			"  Project guideline ("+rev+"): "+guideWhy[g.State].String()+". The body is "+strconv.Itoa(g.Bytes/1024)+"KB, over "+
+				strconv.Itoa(agentsmd.GuideCap/1024)+"KB, not attached; read it with "+cmds+".\n")
 	}
 	body := inject.Defuse(strings.TrimRight(g.Content, "\n"))
-	return "  项目规范（" + rev + "）：" + guideWhy[g.State] + "。正文如下：\n----- 项目规范 -----\n" + body + "\n----- 项目规范结束 -----\n"
+	return domain.T("  项目规范（"+rev+"）："+guideWhy[g.State].String()+"。正文如下：\n----- 项目规范 -----\n", "  Project guideline ("+rev+"): "+guideWhy[g.State].String()+". Body:\n----- project guideline -----\n") +
+		body + domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n")
 }

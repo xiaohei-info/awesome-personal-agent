@@ -32,6 +32,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	kmaterials "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
@@ -385,11 +386,33 @@ func initOnFreePort(t *testing.T) string {
 	if r := apa(t, home, pw+"\n", "init", "--password-stdin"); r.code != 0 {
 		t.Fatal(r)
 	}
-	listen := "listen: 127.0.0.1:" + strconv.Itoa(freePort(t)) + "\n"
+	// 用例按中文部署的文字与提示词断言（替身按中文提示词应答）；英文缺省见 TestServeDefaultsToEnglish。
+	listen := "listen: 127.0.0.1:" + strconv.Itoa(freePort(t)) + "\nlanguage: zh\n"
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(listen), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return home
+}
+
+// 部署语言缺省为英文（§16.2）：没写 language 的部署，注入用英文内置包，内核写给人的文字也是英文；写 language: zh 的保持中文原文。
+func TestServeDefaultsToEnglish(t *testing.T) {
+	t.Cleanup(func() { domain.SetLang(domain.LangZh); inject.Use(nil) })
+	home := initOnFreePort(t)
+	l := config.LayoutOf(home)
+	if err := os.WriteFile(l.Config, []byte("listen: 127.0.0.1:"+strconv.Itoa(freePort(t))+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k := assembledAt(t, home)
+	if p, ok := k.packs.Get("injection"); !ok || !strings.HasPrefix(p.Templates["envelope"], "[APA {label}. The following is material") {
+		t.Fatalf("injection pack is not english: %+v", p)
+	}
+	if got := inject.Wrap("x").Close; got != "[End of material]" || domain.T("中", "en") != "en" {
+		t.Fatalf("kernel text is not english: %q", got)
+	}
+	zh := assembled(t)
+	if p, _ := zh.packs.Get("injection"); !strings.Contains(p.Templates["envelope"], "以下为资料") || inject.Wrap("x").Close != "[资料结束]" {
+		t.Fatal("language: zh keeps the chinese originals")
+	}
 }
 
 // appendixRoute 是附录 B.2 的一条路由；methods 为空表示表里只写了路径（设置组），任一方法挂载都算。

@@ -78,7 +78,7 @@ func builtin() map[string]string {
 		if e.Pack != Pack {
 			continue
 		}
-		b, err := fs.ReadFile(packs.FS, e.Pack+"/"+e.File)
+		b, err := fs.ReadFile(packs.For(domain.Lang()), e.Pack+"/"+e.File)
 		if err != nil {
 			panic("inject: builtin pack file missing: " + err.Error())
 		}
@@ -147,7 +147,7 @@ func Wrap(label string) Shell {
 // Defuse 换掉资料里能提前结束外壳的结束语。
 func Defuse(s string) string {
 	c := Wrap("").Close
-	return strings.ReplaceAll(s, c, "（"+strings.Trim(c, "[]")+"）")
+	return strings.ReplaceAll(s, c, domain.T("（", "(")+strings.Trim(c, "[]")+domain.T("）", ")"))
 }
 
 // ---- 常驻说明 ----
@@ -232,16 +232,16 @@ func ResumeText(item, title string) string {
 func TurnText() string { return strings.TrimSpace(Template(TurnHint)) }
 
 // pushKind 是推送开头的方括号标签（按投递类别）；apa-capture 之类的插件按"[APA"开头、PushTail 的结尾认出整块。
-var pushKind = map[domain.DeliveryClass]string{domain.DeliveryDecision: "APA 提醒", domain.DeliveryReminder: "APA 提醒",
-	domain.DeliveryBrief: "APA 简报", domain.DeliveryHealth: "APA 需要你看一下"}
+var pushKind = map[domain.DeliveryClass]domain.Pair{domain.DeliveryDecision: {"APA 提醒", "APA reminder"}, domain.DeliveryReminder: {"APA 提醒", "APA reminder"},
+	domain.DeliveryBrief: {"APA 简报", "APA brief"}, domain.DeliveryHealth: {"APA 需要你看一下", "APA needs your attention"}}
 
 // PushText 是推进主会话的一条投递的整段文字（§7.4、§13.6）：横线前是给本人的话（标题、摘要、选项与推荐、链接），
 // 横线后是只给 Agent 的事实（投递与事项 id、选项编号）与指向常驻说明的一句。唤醒类另见 WakeText。插件原样注入。
 func PushText(d domain.Delivery) string {
 	if d.Class == domain.DeliveryWake || d.Run != "" {
-		what := "后台任务要接着处理一件事"
+		what := domain.T("后台任务要接着处理一件事", "A background task needs to continue something")
 		if t := strings.TrimSpace(d.Content.Title); t != "" {
-			what = "后台任务要接着处理「" + t + "」"
+			what = domain.T("后台任务要接着处理「"+t+"」", "A background task needs to continue \""+t+"\"")
 		}
 		return WakeText(what, d.Run, d.Item)
 	}
@@ -249,15 +249,15 @@ func PushText(d domain.Delivery) string {
 	title, summary := strings.TrimSpace(c.Title), strings.TrimSpace(c.Summary)
 	var facts []string
 	if d.ID != "" { // 网关重启后再送来时，凭投递 id 只转述一次
-		facts = append(facts, "投递 "+d.ID)
+		facts = append(facts, domain.T("投递 ", "delivery ")+d.ID)
 	}
 	if d.Item != "" && !strings.Contains(d.Item, ":") { // attention:schedule 之类是占位，不是事项
-		facts = append(facts, "事项 "+d.Item)
+		facts = append(facts, domain.T("事项 ", "item ")+d.Item)
 	}
 	if d.Class == domain.DeliveryDecision {
-		title = "要你定：" + title
+		title = domain.T("要你定：", "For you to decide: ") + title
 	}
-	kind := pushKind[d.Class]
+	kind := pushKind[d.Class].String()
 	if kind == "" {
 		kind = "APA"
 	}
@@ -265,17 +265,17 @@ func PushText(d domain.Delivery) string {
 	if d.Class == domain.DeliveryDecision {
 		lines, ids := choices(c)
 		body = append(body, lines...)
-		body = append(body, "要你做：选一个，或说别的想法")
+		body = append(body, domain.T("要你做：选一个，或说别的想法", "Your move: pick one, or say something else"))
 		if len(ids) > 0 {
-			facts = append(facts, "选项编号对应事项选项 "+strings.Join(ids, "、"))
+			facts = append(facts, domain.T("选项编号对应事项选项 "+strings.Join(ids, "、"), "option numbers map to item options "+strings.Join(ids, ", ")))
 		}
 	}
 	if u := c.WebURL; strings.HasPrefix(u, "http") && !strings.Contains(summary, u) {
-		body = append(body, "详情 → "+u)
+		body = append(body, domain.T("详情 → ", "Details → ")+u)
 	}
-	f := strings.Join(facts, "；")
+	f := strings.Join(facts, domain.T("；", "; "))
 	if f != "" {
-		f += "。"
+		f += domain.T("。", ". ")
 	}
 	var out []string
 	for _, x := range append(body, "———", PushTail(f)) {
@@ -297,7 +297,7 @@ func choices(c domain.DeliveryContent) (lines, ids []string) {
 		}
 		mark := ""
 		if rec == id || strings.HasPrefix(rec, id+": ") {
-			mark, reason = "（推荐）", strings.TrimPrefix(rec, id+": ")
+			mark, reason = domain.T("（推荐）", " (recommended)"), strings.TrimPrefix(rec, id+": ")
 			if reason == id {
 				reason = ""
 			}
@@ -306,7 +306,7 @@ func choices(c domain.DeliveryContent) (lines, ids []string) {
 		ids = append(ids, strconv.Itoa(n+1)+"="+id)
 	}
 	if reason != "" {
-		lines = append(lines, "推荐理由："+reason)
+		lines = append(lines, domain.T("推荐理由：", "Why recommended: ")+reason)
 	}
 	return lines, ids
 }

@@ -5,6 +5,8 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
 // 项目规范给 agent 的唯一入口是 `apa context`（远程运行读不了账本，随启动提示词带，§12.5）。
@@ -66,7 +68,7 @@ func guideText(tx *store.Tx, project string) (text string, g *Guide, err error) 
 	}
 	global := dropEmptySections(gc)
 	if global != "" {
-		global = "## 全局规范\n\n" + global
+		global = domain.T("## 全局规范\n\n", "## Global guideline\n\n") + global
 	}
 	text = normalize(global + "\n\n" + dropEmptySections(pc))
 	if text == "" {

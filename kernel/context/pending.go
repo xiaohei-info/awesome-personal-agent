@@ -120,7 +120,7 @@ func PendingNow(tx *store.Tx, src Sources) ([]Pending, error) {
 				return nil, err
 			}
 			out = append(out, Pending{Kind: PendingReview, ID: it.ID, Item: it.ID, Title: it.Title, Deadline: it.Deadline, Why: why,
-				Proxy: Proxy{Command: "apa item transition " + it.ID + " --to done --reason <依据>（不通过：--to open --reason <意见>）"}})
+				Proxy: Proxy{Command: "apa item transition " + it.ID + domain.T(" --to done --reason <依据>（不通过：--to open --reason <意见>）", " --to done --reason <basis> (sent back: --to open --reason <notes>)")}})
 		}
 	}
 	ds, err := delivery.New(delivery.Options{}).Unread(tx)
@@ -139,7 +139,7 @@ func PendingNow(tx *store.Tx, src Sources) ([]Pending, error) {
 			why = WhyAgentAnswered
 		}
 		p := Pending{Kind: PendingReminder, ID: d.ID, Item: d.Item, Title: d.Content.Title, Why: why, Entries: d.Content.Entries,
-			Proxy: Proxy{Command: "apa reminder read " + d.ID + " --reason <依据>"}}
+			Proxy: Proxy{Command: "apa reminder read " + d.ID + domain.T(" --reason <依据>", " --reason <basis>")}}
 		if it, err := items.Get(tx, d.Item); err == nil {
 			p.Deadline = it.Deadline
 		} else if !isNotFound(err) {
@@ -471,27 +471,27 @@ func goneTitle(tx *store.Tx, key string) string {
 // ---- 注入格式 ----
 
 var (
-	whyText = map[string]string{WhyProposal: "建议，要你接受、挂靠或忽略", WhyQuestion: "问题，要你回答",
-		WhyReview: "待验收，做完了等你验收", WhyChildrenDone: "待验收，派出的子任务全部完成，等你确认收尾",
-		WhyChildrenEnded: "待验收，派出的子任务有没做成的，等你看怎么收尾", WhyReminder: "提醒，你还没看",
-		WhyAgentAnswered: "Agent 替你答了，等你核对", WhyRevision: "文档修改，等你确认", WhyDeclaration: "Agent 的启动方式，等你确认"}
-	mentionText = map[string]string{MentionNew: "没提过", MentionChanged: "提过之后有变化", MentionDue: "临近截止，再提一次", MentionAgain: "上次提过已久，可再提一次", "": "已提过"}
-	entryKind   = map[string]string{domain.EntryDecide: "要你定", domain.EntryNotice: "知道一下"}
-	entryState  = map[string]string{domain.EntryPending: "还没处理", domain.EntryAccepted: "已接受", domain.EntryDropped: "已忽略或并入别处", domain.EntryConverted: "已转成建议"}
+	whyText = map[string]domain.Pair{WhyProposal: {"建议，要你接受、挂靠或忽略", "proposal, to accept, attach or dismiss"}, WhyQuestion: {"问题，要你回答", "question, to answer"},
+		WhyReview: {"待验收，做完了等你验收", "review, done and waiting for your check"}, WhyChildrenDone: {"待验收，派出的子任务全部完成，等你确认收尾", "review, all delegated children are done, waiting for you to wrap up"},
+		WhyChildrenEnded: {"待验收，派出的子任务有没做成的，等你看怎么收尾", "review, some delegated children did not succeed, waiting for you to decide how to wrap up"}, WhyReminder: {"提醒，你还没看", "reminder, not read yet"},
+		WhyAgentAnswered: {"Agent 替你答了，等你核对", "an agent answered for you, waiting for your check"}, WhyRevision: {"文档修改，等你确认", "document revision, waiting for your confirmation"}, WhyDeclaration: {"Agent 的启动方式，等你确认", "how an agent is launched, waiting for your confirmation"}}
+	mentionText = map[string]domain.Pair{MentionNew: {"没提过", "new"}, MentionChanged: {"提过之后有变化", "changed since raised"}, MentionDue: {"临近截止，再提一次", "due soon, raise again"}, MentionAgain: {"上次提过已久，可再提一次", "raised long ago, may raise again"}, "": {"已提过", "already raised"}}
+	entryKind   = map[string]domain.Pair{domain.EntryDecide: {"要你定", "to decide"}, domain.EntryNotice: {"知道一下", "to know"}}
+	entryState  = map[string]domain.Pair{domain.EntryPending: {"还没处理", "not handled"}, domain.EntryAccepted: {"已接受", "accepted"}, domain.EntryDropped: {"已忽略或并入别处", "dismissed or merged elsewhere"}, domain.EntryConverted: {"已转成建议", "turned into a proposal"}}
 )
 
 func (p Proxy) text() string {
 	switch {
 	case p.OK:
-		return "可替办：" + p.Command
+		return domain.T("可替办：", "you may handle it: ") + p.Command
 	case p.Reason == "": // 没判（入口没给判定）：只给处理命令
-		return "处理：" + p.Command
+		return domain.T("处理：", "handle: ") + p.Command
 	case p.Reason == "hard_line":
-		return "只限本人，不能替办"
+		return domain.T("只限本人，不能替办", "only the user, you may not handle it")
 	case p.Reason == "tier_closed":
-		return "不能替办：权限卡没开 " + p.Group
+		return domain.T("不能替办：权限卡没开 ", "you may not handle it: your card lacks ") + p.Group
 	}
-	return "不能替办：钥匙够不到"
+	return domain.T("不能替办：钥匙够不到", "you may not handle it: out of your key's scope")
 }
 
 // render 是注入里的"等你处理"一组；nil 或没有可带的条目时为空串。
@@ -500,17 +500,17 @@ func (d *PendingDelta) render() string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("## 等你处理（" + inject.TurnText() + "）\n")
+	b.WriteString(domain.T("## 等你处理（", "## Waiting for you (") + inject.TurnText() + domain.T("）\n", ")\n"))
 	rows := d.Rows
 	if len(rows) > PendingRows {
 		rows = rows[:PendingRows]
 	}
 	for _, p := range rows {
-		deadline := "无"
+		deadline := domain.T("无", "none")
 		if p.Deadline != nil {
 			deadline = p.Deadline.UTC().Format(time.RFC3339)
 		}
-		b.WriteString("- " + p.Key + " | " + oneLine(p.Title) + " | 截止 " + deadline + " | " + whyText[p.Why] + " | " + p.Proxy.text() + " | " + mentionText[p.Mention] + "\n")
+		b.WriteString("- " + p.Key + " | " + oneLine(p.Title) + domain.T(" | 截止 ", " | deadline ") + deadline + " | " + whyText[p.Why].String() + " | " + p.Proxy.text() + " | " + mentionText[p.Mention].String() + "\n")
 		if len(p.Entries) > 0 {
 			var es []string
 			for _, e := range p.Entries {
@@ -518,13 +518,13 @@ func (d *PendingDelta) render() string {
 				if id == "" {
 					id = e.Event
 				}
-				es = append(es, entryKind[e.Kind]+" "+id+" "+oneLine(e.Title)+"（"+entryState[e.State]+"）")
+				es = append(es, entryKind[e.Kind].String()+" "+id+" "+oneLine(e.Title)+domain.T("（", " (")+entryState[e.State].String()+domain.T("）", ")"))
 			}
-			b.WriteString("  条目：" + strings.Join(es, "；") + "\n")
+			b.WriteString(domain.T("  条目：", "  entries: ") + strings.Join(es, domain.T("；", "; ")) + "\n")
 		}
 	}
 	for _, g := range d.Gone {
-		b.WriteString("- 已不再等你：" + g.Key)
+		b.WriteString(domain.T("- 已不再等你：", "- no longer waiting for you: ") + g.Key)
 		if g.Title != "" {
 			b.WriteString(" " + oneLine(g.Title))
 		}

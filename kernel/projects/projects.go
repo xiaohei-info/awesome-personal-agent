@@ -265,7 +265,7 @@ func WorkDir(cwd string, p *domain.Project, host string) (dir, refuse string) {
 			return c.Path, ""
 		}
 	}
-	return "", "项目在本机（" + host + "）没有可用的检出目录"
+	return "", domain.T("项目在本机（"+host+"）没有可用的检出目录", "the project has no usable checkout on this host ("+host+")")
 }
 
 // ---- 当前目录到项目的映射（§7.6） ----

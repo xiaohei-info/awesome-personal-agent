@@ -34,7 +34,7 @@ func BriefContent(it domain.Item, webURL string) domain.DeliveryContent {
 		}
 	}
 	if len(names) > 0 {
-		c.Summary = "分节：" + strings.Join(names, "、")
+		c.Summary = domain.T("分节：", "Sections: ") + strings.Join(names, domain.T("、", ", "))
 	}
 	return c
 }

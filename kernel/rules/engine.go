@@ -624,6 +624,6 @@ func (e *Engine) handBack(ctx context.Context, d ruleDef, t *trigger, action str
 		return false, nil
 	}
 	_, err := e.do(ctx, d.Key, t, t.ref+":fail:1", "item.transition", map[string]any{"id": it.ID, "to": domain.PhaseDropped,
-		"reason": "规则动作 " + action + " 没有完成（" + string(code) + "），这一份作废：" + cause.Error()})
+		"reason": domain.T("规则动作 "+action+" 没有完成（"+string(code)+"），这一份作废：", "rule action "+action+" did not complete ("+string(code)+"), this one is dropped: ") + cause.Error()})
 	return err == nil, err
 }

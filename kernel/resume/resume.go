@@ -324,17 +324,17 @@ func (s *Service) decide(tx *store.Tx, itemID string, sessionLost bool) (Outcome
 	var reason string
 	switch {
 	case f.base.Run.Basis.RuleID != "" && f.mode != rules.ModeAuto: // 委派即开工与 @ 拉起的运行不经规则，不看规则模式（§13.6）
-		reason = "规则已不是 auto"
+		reason = domain.T("规则已不是 auto", "the rule is no longer auto")
 	case f.base.Run.AgentSnapshot == nil:
-		reason = "原运行没有记下执行者，请重新开会话"
+		reason = domain.T("原运行没有记下执行者，请重新开会话", "the original run recorded no executor; start a new session")
 	case t.Reason != "":
 		reason = t.Reason
 	case t.Record.Rev != f.base.Run.DeclarationRev:
-		reason = "原执行者的声明已变更，请重新开会话"
+		reason = domain.T("原执行者的声明已变更，请重新开会话", "the original executor's declaration changed; start a new session")
 	case f.base.Run.Launch == policy.LaunchWake: // 续接只接无头运行；唤醒回合的会话在真实主会话里（§13.6）
-		reason = "原运行是在对话里接着做的（唤醒 " + t.Name() + "），不是无头运行"
+		reason = domain.T("原运行是在对话里接着做的（唤醒 "+t.Name()+"），不是无头运行", "the original run continued in a conversation (woke "+t.Name()+"), not a headless run")
 	case runner == "task" && f.project != nil && !f.project.ExecutorAllowed(f.executor, s.o.Owner):
-		reason = "执行者 " + f.it.Assignee + " 不在项目允许的执行者名单内"
+		reason = domain.T("执行者 "+f.it.Assignee+" 不在项目允许的执行者名单内", "executor "+f.it.Assignee+" is not in the project's allowed executors")
 	}
 	if reason != "" {
 		return Refused, s.refuse(tx, f, reason)
@@ -372,7 +372,7 @@ func answerText(a *domain.Ask) string {
 	}
 	for _, o := range a.Options {
 		if o.ID == r.Choice {
-			return r.Choice + "（" + o.Label + "）"
+			return r.Choice + domain.T("（"+o.Label+"）", " ("+o.Label+")")
 		}
 	}
 	return r.Choice
@@ -381,21 +381,21 @@ func answerText(a *domain.Ask) string {
 // materials 是新会话要带的事项上下文与提示词：续接提示句在 injection 包的 resume 模板，问题、回答与上下文包在资料外壳里（§14.10）。
 func materials(f facts, runDir string) (prompt, file string) {
 	a := f.it.Ask
-	shell := inject.Wrap("续接资料")
+	shell := inject.Wrap(domain.T("续接资料", "resume material"))
 	head := inject.ResumeText(f.it.ID, strings.Join(strings.Fields(f.it.Title), " ")) + "\n" + shell.Open + "\n" + shell.Truth + "\n"
-	body := inject.Defuse(fmt.Sprintf("问题：%s\n回答：%s\n续接备注（resume_note）：%s\n", a.Question, answerText(a), a.ResumeNote))
-	prompt = head + body + "完整上下文见 " + filepath.Join(runDir, "context.md") + "。\n" + shell.Close + "\n"
+	body := inject.Defuse(fmt.Sprintf(domain.T("问题：%s\n回答：%s\n续接备注（resume_note）：%s\n", "Question: %s\nAnswer: %s\nResume note (resume_note): %s\n"), a.Question, answerText(a), a.ResumeNote))
+	prompt = head + body + domain.T("完整上下文见 ", "Full context: ") + filepath.Join(runDir, "context.md") + domain.T("。\n", ".\n") + shell.Close + "\n"
 	var b strings.Builder
-	heading := "\n## 挂靠消息\n"
+	heading := domain.T("\n## 挂靠消息\n", "\n## Attached messages\n")
 	if allowlist.RunsFiltered(f.pol, f.target.Key) {
-		heading = "\n## 挂靠消息（仅白名单内的发送者）\n"
+		heading = domain.T("\n## 挂靠消息（仅白名单内的发送者）\n", "\n## Attached messages (allowlisted senders only)\n")
 	}
 	b.WriteString(head + body + heading)
 	if len(f.msgs) == 0 {
-		b.WriteString("（无）\n")
+		b.WriteString(domain.T("（无）\n", "(none)\n"))
 	}
 	for _, m := range f.msgs { // 已按权限卡过滤（allowlist.Messages）
-		b.WriteString(inject.Defuse(fmt.Sprintf("- 来源 %s 发送者 %s：%s %s\n", m.Source, m.Sender, m.Subject, m.Summary)))
+		b.WriteString(inject.Defuse(fmt.Sprintf(domain.T("- 来源 %s 发送者 %s：%s %s\n", "- source %s sender %s: %s %s\n"), m.Source, m.Sender, m.Subject, m.Summary)))
 	}
 	b.WriteString(shell.Close + "\n")
 	return prompt, b.String()

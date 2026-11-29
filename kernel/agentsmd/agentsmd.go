@@ -390,17 +390,17 @@ func (s *Service) raiseDrift(c *command.Ctx, p domain.Project, rec Render, fileH
 		return d.item, d.state, nil
 	}
 	opts := []domain.AskOption{
-		{ID: ChoiceMerge, Label: "合回：把手改内容提交为项目规范的修订，确认后重新渲染", Next: domain.PhaseDone},
-		{ID: ChoiceOverride, Label: "覆盖：用渲染结果覆盖手改内容（之后 apa agents sync 才写入）", Next: domain.PhaseDone},
-		{ID: ChoiceIgnore, Label: "本次忽略：不写文件", Next: domain.PhaseDone},
+		{ID: ChoiceMerge, Label: domain.T("合回：把手改内容提交为项目规范的修订，确认后重新渲染", "Merge back: submit the hand edits as a guideline revision, re-render after confirmation"), Next: domain.PhaseDone},
+		{ID: ChoiceOverride, Label: domain.T("覆盖：用渲染结果覆盖手改内容（之后 apa agents sync 才写入）", "Overwrite: replace the hand edits with the rendered file (written on the next apa agents sync)"), Next: domain.PhaseDone},
+		{ID: ChoiceIgnore, Label: domain.T("本次忽略：不写文件", "Ignore this time: write nothing"), Next: domain.PhaseDone},
 	}
 	child := domain.Item{Phase: domain.PhaseNeedsInput, Kind: domain.KindTask, Priority: domain.PriorityNormal,
-		Title:   "AGENTS.md 被手改：" + rec.Repo,
-		Summary: "工作区的 AGENTS.md 与最新渲染不一致，也不是任何历史渲染",
+		Title:   domain.T("AGENTS.md 被手改：", "AGENTS.md edited by hand: ") + rec.Repo,
+		Summary: domain.T("工作区的 AGENTS.md 与最新渲染不一致，也不是任何历史渲染", "The AGENTS.md in the working tree differs from the latest render and matches no earlier render"),
 		Body:    diffText(rec.body, FileBody(content)),
 		Project: p.ID,
 		Ask: &domain.Ask{AskInput: domain.AskInput{
-			Question: "仓库 " + rec.Repo + " 的 AGENTS.md 被手改过（diff 见正文）。合回成项目规范的修订、用渲染结果覆盖，还是本次忽略？",
+			Question: domain.T("仓库 "+rec.Repo+" 的 AGENTS.md 被手改过（diff 见正文）。合回成项目规范的修订、用渲染结果覆盖，还是本次忽略？", "The AGENTS.md in "+rec.Repo+" was edited by hand (diff in the body). Merge it back as a guideline revision, overwrite it with the render, or ignore it this time?"),
 			Code:     domain.AskAgentsMDDrift, Params: map[string]string{"repo": rec.Repo},
 			Options: opts, Recommend: ChoiceMerge,
 		}},
@@ -551,11 +551,11 @@ func planMerge(tx *store.Tx, d driftRow) (p mergePlan, err error) {
 // commitMerge 经 material.commit 提交 proposed 修订。始终以内核身份提交（幂等键按主体计，Resolve 与回答后补提必须同主体才不重复）；
 // 谁做的选择已记在决策结果里，授权在回答命令里已过。
 func (s *Service) commitMerge(ctx context.Context, item string, p mergePlan) (materials.Result, error) {
-	commit := map[string]any{"content": p.content, "reason": "合回 AGENTS.md 手改内容（" + item + "）"}
+	commit := map[string]any{"content": p.content, "reason": domain.T("合回 AGENTS.md 手改内容（"+item+"）", "merge back hand edits of AGENTS.md ("+item+")")}
 	if p.material.ID != "" {
 		commit["id"], commit["based_on"] = p.material.ID, p.material.CurrentRev
 	} else {
-		commit["project"], commit["kind"], commit["title"] = p.project.ID, materials.KindGuideline, p.project.Name+" 规范"
+		commit["project"], commit["kind"], commit["title"] = p.project.ID, materials.KindGuideline, p.project.Name+domain.T(" 规范", " guideline")
 	}
 	b, _ := json.Marshal(commit)
 	var r materials.Result

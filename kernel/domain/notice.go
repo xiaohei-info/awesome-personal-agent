@@ -8,7 +8,7 @@ type AskCode string
 // HandleOrDrop 是"内核问本人怎么收尾"类问题的两个真实选项：我来处理（回到 open）、放弃（转 dropped）。
 // 不给"重新运行""改派"：回答不会再次拉起运行，也不会换执行者，给了就是假选项（§6.14 第 20 条）。
 func HandleOrDrop() []AskOption {
-	return []AskOption{{ID: "handle", Label: "我来处理"}, {ID: "drop", Label: "放弃", Next: PhaseDropped}}
+	return []AskOption{{ID: "handle", Label: T("我来处理", "I will handle it")}, {ID: "drop", Label: T("放弃", "Drop"), Next: PhaseDropped}}
 }
 
 const (

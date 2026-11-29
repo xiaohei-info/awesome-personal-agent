@@ -231,7 +231,7 @@ func (s *Service) item(ctx context.Context, id string) error {
 			material = append(material, it.Body)
 		}
 		for _, p := range prog[max(0, len(prog)-summaryProgress):] {
-			material = append(material, "进展（"+cmp.Or(p.On, p.At.In(time.Local).Format(time.DateOnly))+"）："+p.Text)
+			material = append(material, domain.T("进展（", "Progress (")+cmp.Or(p.On, p.At.In(time.Local).Format(time.DateOnly))+domain.T("）：", "): ")+p.Text)
 		}
 		if skip = len(material) == 0; skip {
 			return nil
@@ -306,7 +306,7 @@ func (s *Service) revision(ctx context.Context, id string) error {
 	}
 	sum := out.Summary
 	if e := strings.TrimSpace(out.EffectOnRules); e != "" {
-		sum += "（对 agent 行为的影响：" + e + "）"
+		sum += domain.T("（对 agent 行为的影响："+e+"）", " (effect on agent behavior: "+e+")")
 	}
 	in, _ := json.Marshal(map[string]any{"id": id, "summary": sum})
 	return s.write(ctx, call, command.Request{Command: "revision.summarize", Input: in})

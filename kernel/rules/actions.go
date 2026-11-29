@@ -159,7 +159,7 @@ func instanceTitle(f *Fired) string {
 	if sc, err := clock.ParseSchedule(p.Schedule); err == nil {
 		loc = sc.Location()
 	}
-	return cmp.Or(map[string]string{"brief": "简报", "review": "复盘", "routine": "例行任务"}[f.Pack], f.Pack) + " " + f.Due.In(loc).Format("2006-01-02 15:04")
+	return cmp.Or(map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}[f.Pack].String(), f.Pack) + " " + f.Due.In(loc).Format("2006-01-02 15:04")
 }
 
 // createTimer：after（时长）或 at（RFC 3339）建一次性提醒，schedule（时长或 cron）建周期 Timer。

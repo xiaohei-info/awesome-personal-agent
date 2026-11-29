@@ -479,11 +479,11 @@ func TestInFlightRunIsHinted(t *testing.T) {
 		if m := running(r); !m[busy] || m[idle] {
 			t.Fatalf("%s: running = %v", name, m)
 		}
-		if !strings.Contains(r.Inject(), runningNotice) {
+		if !strings.Contains(r.Inject(), runningNotice.String()) {
 			t.Fatalf("%s: inject lacks the in-flight notice: %q", name, r.Inject())
 		}
 	}
-	if r := e.build(t, Request{ItemScope: true, Item: idle}); strings.Contains(r.Inject(), runningNotice) {
+	if r := e.build(t, Request{ItemScope: true, Item: idle}); strings.Contains(r.Inject(), runningNotice.String()) {
 		t.Fatalf("idle item hinted: %q", r.Inject())
 	}
 }

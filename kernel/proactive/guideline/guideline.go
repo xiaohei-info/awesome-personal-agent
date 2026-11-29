@@ -186,7 +186,9 @@ func (o Options) record(ctx context.Context, project, item string) error {
 	})
 }
 
-func title(p domain.Project) string { return "起草项目规范：" + p.Name }
+func title(p domain.Project) string {
+	return domain.T("起草项目规范：", "Draft the project guideline: ") + p.Name
+}
 
 // draft 起草一个项目的规范，返回起草事项 id（已建出就返回，即使后续失败，让它被记录而不重复建）。
 func (o Options) draft(ctx context.Context, c rules.Call, pack, tmpl string, m missing) (string, error) {
@@ -198,8 +200,10 @@ func (o Options) draft(ctx context.Context, c rules.Call, pack, tmpl string, m m
 
 func brief(m missing) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "项目「%s」（%s）有仓库但还没有规范（Guideline）。请阅读仓库，起草一份项目规范，"+
+	fmt.Fprintf(&b, domain.T("项目「%s」（%s）有仓库但还没有规范（Guideline）。请阅读仓库，起草一份项目规范，"+
 		"用 `apa material commit --kind guideline --project %s` 提交；它只会成为待确认的修订，由本人确认后生效。\n\n仓库：\n",
+		"Project “%s” (%s) has repositories but no guideline yet. Read the repositories, draft a project guideline and "+
+			"submit it with `apa material commit --kind guideline --project %s`; it only becomes a revision pending the user's confirmation.\n\nRepositories:\n"),
 		m.project.Name, m.project.ID, m.project.ID)
 	for _, r := range m.repos {
 		b.WriteString("- " + r + "\n")
@@ -217,10 +221,10 @@ func (o Options) local(ctx context.Context, c rules.Call, pack, tmpl string, m m
 
 // noExecutor 是未配置委派执行者时的起草事项：转 needs_input 写明原因，交本人处理，之后不会每轮重复建。
 func (o Options) noExecutor(c rules.Call, m missing) (string, error) {
-	ask := map[string]any{"question": "无法委派起草项目规范：运行配置没有 guideline_draft_executor，且本机没有该项目的检出",
+	ask := map[string]any{"question": domain.T("无法委派起草项目规范：运行配置没有 guideline_draft_executor，且本机没有该项目的检出", "Cannot delegate drafting the project guideline: the run config has no guideline_draft_executor and this host has no checkout of the project"),
 		"code": domain.AskGuidelineNoExecutor,
-		"options": []domain.AskOption{{ID: "retry", Label: "已配置，下次检测重新起草", Next: domain.PhaseDone},
-			{ID: "drop", Label: "不需要起草", Next: domain.PhaseDropped}}}
+		"options": []domain.AskOption{{ID: "retry", Label: domain.T("已配置，下次检测重新起草", "Configured; draft again on the next check"), Next: domain.PhaseDone},
+			{ID: "drop", Label: domain.T("不需要起草", "No draft needed"), Next: domain.PhaseDropped}}}
 	res, err := c.Do("item.create", map[string]any{"kind": domain.KindTask, "title": title(m.project), "phase": domain.PhaseNeedsInput,
 		"project": m.project.ID, "ask": ask, "reason": "rule " + c.Rule + ": guideline_draft_executor is not configured"})
 	if err != nil {

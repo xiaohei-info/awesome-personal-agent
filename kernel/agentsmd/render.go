@@ -42,7 +42,8 @@ const headerPrefix = "<!-- apa:"
 // 模板占位符（附录 C.9），渲染时恰好各替换一次。
 var placeholders = []string{"managed_header", "global_summary", "project_sections", "design_doc_index", "fixed_guidance"}
 
-const fixedGuidance = "## 协作约定\n\n设计文档随代码改，走分支与 PR；需求、纪要等项目材料经 `apa context` 查阅。"
+var fixedGuidance = domain.Pair{"## 协作约定\n\n设计文档随代码改，走分支与 PR；需求、纪要等项目材料经 `apa context` 查阅。",
+	"## Working agreements\n\nDesign docs change with the code, through branches and PRs; read project materials such as requirements and notes with `apa context`."}
 
 // Module 是本模块在存储层登记的迁移。
 //   - agentsmd_render：渲染记录，(仓库, hash) 唯一；seq 最大的是最新渲染，规范改回旧内容时旧记录重新成为最新。
@@ -188,14 +189,14 @@ func designIndex(tx *store.Tx, project, repo string) (string, error) {
 	var rows []string
 	for _, e := range es {
 		if projects.SameRepo(e.Repo, repo) && !e.Missing {
-			rows = append(rows, fmt.Sprintf("- %s：`%s`", e.Material.Title, e.Path))
+			rows = append(rows, fmt.Sprintf(domain.T("- %s：`%s`", "- %s: `%s`"), e.Material.Title, e.Path))
 		}
 	}
 	if len(rows) == 0 {
 		return "", nil
 	}
 	sort.Strings(rows)
-	return "## 设计文档索引\n\n" + strings.Join(rows, "\n"), nil
+	return domain.T("## 设计文档索引\n\n", "## Design doc index\n\n") + strings.Join(rows, "\n"), nil
 }
 
 // compose 按模板渲染。头部带 hash，所以先在头部为空时算 hash，再填头部。
@@ -214,9 +215,10 @@ func compose(tpl string, tx *store.Tx, project, repo string) (Render, error) {
 	}
 	global := dropEmptySections(gc)
 	if global != "" {
-		global = "## 全局规范\n\n" + global
+		global = domain.T("## 全局规范\n\n", "## Global guideline\n\n") + global
 	}
 	proj := dropEmptySections(pc)
+	fixedGuidance := fixedGuidance.String()
 	tail := normalize(idx + "\n\n" + fixedGuidance)
 	body := normalize(strings.NewReplacer("{managed_header}", "", "{global_summary}", global, "{project_sections}", proj,
 		"{design_doc_index}", idx, "{fixed_guidance}", fixedGuidance).Replace(tpl))
@@ -232,7 +234,7 @@ func compose(tpl string, tx *store.Tx, project, repo string) (Render, error) {
 	if src == "" {
 		src = "none"
 	}
-	header := headerPrefix + "managed rev=" + src + " hash=" + r.Hash + " -->\n" + headerPrefix + "notice 本文件由 APA 渲染，不要手改；请修改项目规范 -->"
+	header := headerPrefix + "managed rev=" + src + " hash=" + r.Hash + " -->\n" + headerPrefix + domain.T("notice 本文件由 APA 渲染，不要手改；请修改项目规范 -->", "notice rendered by APA, do not edit by hand; change the project guideline instead -->")
 	r.Content = header + "\n\n" + body + "\n"
 	return r, nil
 }

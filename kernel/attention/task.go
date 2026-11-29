@@ -23,7 +23,7 @@ func TaskID(item string) string { return "task:" + item }
 const fullRunes = 1800
 
 // taskLabel 是写在注入内容开头的任务类别。
-var taskLabel = map[string]string{"brief": "简报", "review": "复盘", "routine": "例行任务"}
+var taskLabel = map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}
 
 // taskDone：例行任务等非简报的定时任务产出转 done 时，矩阵给它配了去处就产出一条投递（一次产出只一次）；没配不产出（只记在 APA）。
 // handled 为真表示已经处理（含已入队），调用方不再按普通事项作废它的投递。
@@ -53,9 +53,9 @@ func (a *Attention) taskDone(tx *store.Tx, pol policy.Policy, it domain.Item) (b
 
 // TaskContent 是注入主会话的产出内容：标题带类别（简报、复盘、例行任务），正文按长度取全文或首节加节名。
 func TaskContent(it domain.Item, pack, webURL string) domain.DeliveryContent {
-	label := taskLabel[pack]
+	label := taskLabel[pack].String()
 	if label == "" {
-		label = "定时任务"
+		label = domain.T("定时任务", "Scheduled task")
 	}
 	var spec struct {
 		Sections []struct {
@@ -96,13 +96,13 @@ func TaskContent(it domain.Item, pack, webURL string) domain.DeliveryContent {
 		}
 		text = all[0]
 		if len(rest) > 0 {
-			text += "\n\n其余章节：" + strings.Join(rest, "、")
+			text += domain.T("\n\n其余章节：", "\n\nOther sections: ") + strings.Join(rest, domain.T("、", ", "))
 		}
-		text += "\n\n全文 → " + webURL
+		text += domain.T("\n\n全文 → ", "\n\nFull text → ") + webURL
 	}
 	title := it.Title
 	if !strings.HasPrefix(title, label) {
-		title = "【" + label + "】" + title
+		title = domain.T("【"+label+"】", "["+label+"] ") + title
 	}
 	return domain.DeliveryContent{Title: title, Summary: text, WebURL: webURL}
 }

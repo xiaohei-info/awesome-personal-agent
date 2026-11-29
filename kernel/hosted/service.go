@@ -442,7 +442,7 @@ func (s *Service) RequestChange(ctx context.Context, who command.Identity, in Ch
 				"pass a parent item within your scope")
 		}
 		reason := reasonOr(in.Reason, "change requested for hosted material "+e.Material.Title)
-		b, _ := json.Marshal(map[string]any{"kind": domain.KindTask, "phase": domain.PhaseOpen, "title": "修改文档：" + e.Material.Title,
+		b, _ := json.Marshal(map[string]any{"kind": domain.KindTask, "phase": domain.PhaseOpen, "title": domain.T("修改文档：", "Edit document: ") + e.Material.Title,
 			"summary": e.Repo + ":" + e.Path, "project": e.Material.Project, "assignee": s.opt.Owner, "reason": reason})
 		r, err := s.x.Do(ctx, command.Request{Identity: who, Command: "item.create", Input: b, Owner: s.opt.Owner,
 			IdemKey: in.IdemKey})
@@ -455,9 +455,9 @@ func (s *Service) RequestChange(ctx context.Context, who command.Identity, in Ch
 		}
 		out.Parent, out.ParentCreated = ref.ID, true
 	}
-	body := "仓库: " + e.Repo + "\n路径: " + e.Path + "\n\n修改要求:\n" + in.Request +
-		"\n\n在仓库开分支提 PR，评审在 PR；合并后回执附 PR 作证据。"
-	b, _ := json.Marshal(map[string]any{"parent": out.Parent, "assignee": in.Assignee, "title": "修改文档：" + e.Material.Title,
+	body := domain.T("仓库: ", "Repository: ") + e.Repo + domain.T("\n路径: ", "\nPath: ") + e.Path + domain.T("\n\n修改要求:\n", "\n\nRequested change:\n") + in.Request +
+		domain.T("\n\n在仓库开分支提 PR，评审在 PR；合并后回执附 PR 作证据。", "\n\nOpen a branch and a PR in the repository; review happens on the PR; after merging, report with the PR as evidence.")
+	b, _ := json.Marshal(map[string]any{"parent": out.Parent, "assignee": in.Assignee, "title": domain.T("修改文档：", "Edit document: ") + e.Material.Title,
 		"summary": e.Repo + ":" + e.Path, "body": body, "project": e.Material.Project, "reason": reasonOr(in.Reason, "change hosted material")})
 	// 链路深度由命令管线按调用者推定（§14.9）：本人在 Web 委派开始新链路，其余继承父事项。
 	r, err := s.x.Do(ctx, command.Request{Identity: who, Command: "delegate.create", Input: b, Owner: s.opt.Owner,

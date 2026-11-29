@@ -402,15 +402,15 @@ type Item struct {
 func CheckEntry(it Item, to Phase, reason string, hasEvidence bool) *Error {
 	switch {
 	case !to.Valid():
-		return NewError(CodeInvalidRequest, "未知阶段", "阶段只能是 proposed、open、waiting、needs_input、review、done、dropped")
+		return NewError(CodeInvalidRequest, T("未知阶段", "unknown phase"), T("阶段只能是 proposed、open、waiting、needs_input、review、done、dropped", "phase must be one of proposed, open, waiting, needs_input, review, done, dropped"))
 	case reason == "":
-		return NewError(CodeInvalidRequest, "阶段转移必须带 reason", "补充 reason 后重试")
+		return NewError(CodeInvalidRequest, T("阶段转移必须带 reason", "a phase transition needs a reason"), T("补充 reason 后重试", "add a reason and retry"))
 	case to == PhaseWaiting && it.WaitingOn == nil:
-		return NewError(CodeInvalidRequest, "waiting 阶段必须有 waiting_on", "先设置 waiting_on")
+		return NewError(CodeInvalidRequest, T("waiting 阶段必须有 waiting_on", "the waiting phase needs waiting_on"), T("先设置 waiting_on", "set waiting_on first"))
 	case to == PhaseNeedsInput && it.Ask == nil:
-		return NewError(CodeInvalidRequest, "needs_input 阶段必须有 ask", "先写入决策请求")
+		return NewError(CodeInvalidRequest, T("needs_input 阶段必须有 ask", "the needs_input phase needs an ask"), T("先写入决策请求", "write the decision request first"))
 	case to == PhaseDone && it.Kind == KindDelegation && !hasEvidence: // 回执另有依据（摘要），见 delegate.report
-		return NewError(CodeInvalidRequest, "delegation 转 done 必须写明完成依据", "用 apa report --outcome done 带摘要，或在 --evidence 写明结果")
+		return NewError(CodeInvalidRequest, T("delegation 转 done 必须写明完成依据", "moving a delegation to done needs the basis for completion"), T("用 apa report --outcome done 带摘要，或在 --evidence 写明结果", "use apa report --outcome done with a summary, or state the result in --evidence"))
 	}
 	return nil
 }

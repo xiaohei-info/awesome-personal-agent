@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
 // 裁剪方式（Trace.Mode）。
@@ -40,9 +42,13 @@ type Result struct {
 
 func count(s string) int { return utf8.RuneCountInString(s) }
 
-func headTailMarker(n int) string { return fmt.Sprintf("\n[省略 %d 个字符]\n", n) }
+func headTailMarker(n int) string {
+	return fmt.Sprintf(domain.T("\n[省略 %d 个字符]\n", "\n[%d characters omitted]\n"), n)
+}
 
-func messagesMarker(n int) string { return fmt.Sprintf("[省略更早的 %d 条消息]", n) }
+func messagesMarker(n int) string {
+	return fmt.Sprintf(domain.T("[省略更早的 %d 条消息]", "[%d earlier messages omitted]"), n)
+}
 
 // join 按送出时的顺序拼出完整资料：正文、各条消息各占一行、清单另起一段。
 func join(body string, msgs []string, suffix string) string {
@@ -157,5 +163,5 @@ func ProposalBody(detail, event string) string {
 		return detail
 	}
 	r := []rune(detail)
-	return string(r[:ProposalBodyChars]) + fmt.Sprintf("\n\n（原文较长，这里只写前 %d 个字符，完整原文见[来源原文页](/sources/events/%s)）", ProposalBodyChars, event)
+	return string(r[:ProposalBodyChars]) + fmt.Sprintf(domain.T("\n\n（原文较长，这里只写前 %d 个字符，完整原文见[来源原文页](/sources/events/%s)）", "\n\n(The original is long; only the first %d characters are here. See the full text on the [source event page](/sources/events/%s).)"), ProposalBodyChars, event)
 }

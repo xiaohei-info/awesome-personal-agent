@@ -428,10 +428,10 @@ type Declaration struct {
 	Selfcheck   *Selfcheck          `json:"selfcheck,omitempty"`
 }
 
-// DisplayName 是声明给人看的名字：声明的中文名，没有时为 harness。
+// DisplayName 是声明给人看的名字：声明里部署语言的那个名字，没有时为 harness。
 func (d Declaration) DisplayName() string {
 	if d.Name != nil {
-		return d.Name.Zh
+		return domain.T(d.Name.Zh, d.Name.En)
 	}
 	return d.Harness
 }

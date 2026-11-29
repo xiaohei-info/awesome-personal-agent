@@ -131,16 +131,16 @@ func (o Options) run(ctx context.Context, c rules.Call) error {
 	if v.Answer != "yes" {
 		return nil
 	}
-	why := "判断为需要核实（" + v.DecidedBy + "）"
+	why := domain.T("判断为需要核实（"+v.DecidedBy+"）", "judged to need checking ("+v.DecidedBy+")")
 	if v.LowConfidence {
-		why = "各级判断未定，按保守默认交本人核实"
+		why = domain.T("各级判断未定，按保守默认交本人核实", "no judgment level was sure, so by the conservative default it goes to you")
 	}
 	_, err = c.Do("decision.request", map[string]any{"id": s.parent.ID, "reason": "delegation verify gate: judgment " + v.Record.ID, "ask": domain.AskInput{
-		Question: fmt.Sprintf("委派「%s」已回执完成，需要你核实（%s）。是否采信该结果？", s.child.Title, why),
+		Question: fmt.Sprintf(domain.T("委派「%s」已回执完成，需要你核实（%s）。是否采信该结果？", "Delegation “%s” reported done and needs your check (%s). Accept the result?"), s.child.Title, why),
 		Code:     domain.AskVerifyDelegation, Params: map[string]string{"title": s.child.Title, "low_confidence": strconv.FormatBool(v.LowConfidence)},
 		Options: []domain.AskOption{
-			{ID: OptAccept, Label: "采信该结果"},
-			{ID: OptRework, Label: "不采信，由我决定如何重新委派"},
+			{ID: OptAccept, Label: domain.T("采信该结果", "Accept the result")},
+			{ID: OptRework, Label: domain.T("不采信，由我决定如何重新委派", "Do not accept; I will decide how to delegate again")},
 		},
 		Recommend: OptRework,
 	}})

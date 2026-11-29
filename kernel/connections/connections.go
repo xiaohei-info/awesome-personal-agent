@@ -287,7 +287,7 @@ func (s *Service) applyCreate(c *command.Ctx) (any, error) {
 		return nil, fieldErr(err)
 	}
 	if in.Name == "" {
-		in.Name = d.Default.Zh
+		in.Name = domain.T(d.Default.Zh, d.Default.En)
 	}
 	name, err := cleanName(in.Name)
 	if err != nil {

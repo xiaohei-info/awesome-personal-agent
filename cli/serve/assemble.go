@@ -137,8 +137,8 @@ func declaredName(s domain.Source, lang string) string {
 }
 
 // storedName 是登记没给名字时存下的声明名：账本里只存一种语言的名字（本人改名后也只有一种），
-// 取中文，与通知、简报、卡片的语言一致；Web 新登记表单按界面语言预填，提交的就是本人看到的那一个。
-func storedName(s domain.Source) string { return declaredName(s, "zh") }
+// 取部署语言，与通知、简报、卡片的语言一致；Web 新登记表单按界面语言预填，提交的就是本人看到的那一个。
+func storedName(s domain.Source) string { return declaredName(s, domain.Lang()) }
 
 // sourceKindNames 只用于升级补名：没有接入层声明的旧来源按 source_type 起的兜底名（§16.5）；产品名不进内核，在这里给出。
 // 没列的 source_type 由内核按来源类型起名。
@@ -227,10 +227,11 @@ func logErr(what string) func(error) {
 
 // assemble 构造全部内核服务、登记命令并挂载路由与 Web。apiURL 经运行凭据交给任务型运行者。
 func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string) (*kernel, error) {
+	domain.SetLang(cfg.Language) // 部署语言：内核给人与给 Agent 的文字、内置包都按它取（§16.2）
 	x := command.New(st, nil)
 	x.MaxChainDepth = cfg.ChainDepthThreshold // 后台运行与续接沿用同一阈值（下方传入）
 	kinds := kitems.NewKinds()
-	ld := kpacks.New(kpacks.Options{Builtin: rootpacks.FS, DataDir: l.Packs, Kinds: kinds,
+	ld := kpacks.New(kpacks.Options{Builtin: rootpacks.For(cfg.Language), DataDir: l.Packs, Kinds: kinds,
 		OnReject: func(r kpacks.Rejection) {
 			slog.Warn("pack rejected", "pack", r.Pack, "reason", r.Reason)
 			if err := st.Update(context.Background(), func(tx *store.Tx) error { return khealth.PackRejected(tx, r) }); err != nil {

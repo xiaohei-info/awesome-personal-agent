@@ -115,7 +115,7 @@ func (s *Sender) message(d domain.Delivery) conn.Message {
 // TestMessage 是「发一条测试」的固定内容；标题与摘要由内核给定，插件只渲染。
 func TestMessage(base string) conn.Message {
 	return conn.Message{Key: "test@" + clock.Now().UTC().Format("20060102T150405.000"), Class: string(domain.DeliveryReminder), Test: true,
-		Title: "APA 测试提醒", Summary: "能看到这条，说明提醒会送到这里。", WebURL: strings.TrimRight(base, "/") + "/settings/channels"}
+		Title: domain.T("APA 测试提醒", "APA test reminder"), Summary: domain.T("能看到这条，说明提醒会送到这里。", "If you can see this, reminders will reach you here."), WebURL: strings.TrimRight(base, "/") + "/settings/channels"}
 }
 
 // Probe 是「测试」：插件自检，send 为真时再发一条内容固定的测试消息。draft 是未保存的凭据（编辑时缺省的用已保存的）。

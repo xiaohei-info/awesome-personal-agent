@@ -13,7 +13,10 @@ import (
 )
 
 // SkipAgentNotReady 是周期简报因 Agent 还不能后台运行而跳过时记下的原因（§7.3）。
-const SkipAgentNotReady = "跳过：Agent 还不能后台运行"
+const (
+	SkipAgentNotReady   = "跳过：Agent 还不能后台运行"
+	SkipAgentNotReadyEn = "skipped: the agent cannot run in the background yet"
+)
 
 // AgentReady 报告日常执行者能否后台运行：分工里选了日常执行者，它由已确认的无头运行声明登记、在 APA 主机 host 上，
 // 声明提供权限卡上的那一档（§13.6）。
@@ -66,7 +69,7 @@ func (s *Service) Gate(ctx context.Context, rule string, do []packs.Action, para
 		return "", err
 	}
 	if t.Entry.ID != "" {
-		return SkipAgentNotReady + "：" + t.Reason, nil
+		return domain.T(SkipAgentNotReady+"：", SkipAgentNotReadyEn+": ") + t.Reason, nil
 	}
-	return SkipAgentNotReady, nil
+	return domain.T(SkipAgentNotReady, SkipAgentNotReadyEn), nil
 }

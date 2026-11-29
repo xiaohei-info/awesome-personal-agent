@@ -279,7 +279,7 @@ func (s *Service) launchDepth(ctx context.Context, c rules.Call) (depth int, ove
 		if err := chain.Record(ctx, s.o.Store, s.o.Now(), c.Rule, object, depth, max); err != nil || !c.Bound {
 			return depth, true, err
 		}
-		return depth, true, &domain.NotStarted{Code: domain.NoticeChainTripped, Detail: fmt.Sprintf("链路深度 %d 超过阈值 %d，规则没有派发运行", depth, max)}
+		return depth, true, &domain.NotStarted{Code: domain.NoticeChainTripped, Detail: fmt.Sprintf(domain.T("链路深度 %d 超过阈值 %d，规则没有派发运行", "chain depth %d exceeds the threshold %d; the rule launched no run"), depth, max)}
 	}
 	return depth, false, nil
 }
@@ -341,11 +341,11 @@ func (s *Service) callGenerate(ctx context.Context, g Generator, c rules.Call, p
 		Actor: actor, Basis: basis, ChainDepth: depth})
 	switch {
 	case errors.Is(err, model.ErrNotConfigured):
-		return fmt.Errorf("生成型需要模型端点，请在 Web 设置里配置: %w", err)
+		return fmt.Errorf(domain.T("生成型需要模型端点，请在 Web 设置里配置: %w", "a generate call needs a model endpoint; configure one in Web settings: %w"), err)
 	case errors.Is(err, direct.ErrOutboundBlocked):
-		return &domain.NotStarted{Code: domain.NoticeOutboundBlocked, Detail: "外发范围不允许把该来源的内容送往生成端点，请在来源页选择外发范围后重试", Cause: err}
+		return &domain.NotStarted{Code: domain.NoticeOutboundBlocked, Detail: domain.T("外发范围不允许把该来源的内容送往生成端点，请在来源页选择外发范围后重试", "the outbound scope does not allow sending this source's content to the generate endpoint; choose an outbound scope on the source page and retry"), Cause: err}
 	case err != nil:
-		return fmt.Errorf("生成型调用失败: %w", err)
+		return fmt.Errorf(domain.T("生成型调用失败: %w", "generate call failed: %w"), err)
 	case out.HandoffTask != "":
 		// 接力到任务型：事项上还没处理的挂靠消息一并带上，含未进转发白名单的则 Launch 转 needs_input 交本人（§8.3 末行）。
 		msgs, err := s.attachedMessages(ctx, it.ID)
@@ -358,7 +358,7 @@ func (s *Service) callGenerate(ctx context.Context, g Generator, c rules.Call, p
 		}
 		return s.callTask(ctx, c, pack, out.HandoffTask, msgs, prior)
 	case !out.Settled:
-		return c.Ask(it.ID, "生成型没有给出可用结果："+out.Reason)
+		return c.Ask(it.ID, domain.T("生成型没有给出可用结果：", "the generate call gave no usable result: ")+out.Reason)
 	}
 	if len(out.Steps) == 0 {
 		return errors.New("task: generate outcome has no steps")

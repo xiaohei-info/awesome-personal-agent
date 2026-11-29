@@ -39,7 +39,9 @@ import (
 )
 
 // 提醒给本人的三个动作（展示文字）。
-var ReminderOptions = []string{"已催", "再等", "放弃"}
+func reminderOptions() []string {
+	return []string{domain.T("已催", "Nudged"), domain.T("再等", "Keep waiting"), domain.T("放弃", "Drop")}
+}
 
 // 轮次用完后决策请求的选项 id。继续等 = 回到 waiting（等待对象沿用），我来处理 = 回到 open。
 const (
@@ -160,11 +162,11 @@ func (s *Service) rule() (r rule, ok bool) {
 func waitingText(w domain.WaitingOn) string {
 	switch {
 	case w.Kind == domain.WaitingExecutor:
-		return "在等 Agent 的结果"
+		return domain.T("在等 Agent 的结果", "Waiting for an agent's result")
 	case w.Kind == domain.WaitingTime || strings.HasPrefix(w.Ref, "rule "):
-		return "在等的时间到了"
+		return domain.T("在等的时间到了", "The wait time is up")
 	}
-	return "在等 " + w.Ref
+	return domain.T("在等 ", "Waiting on ") + w.Ref
 }
 
 // next 是从 now 起的下一轮跟进时刻（schedule 是时长或 cron，加载器已校验）。
@@ -514,12 +516,12 @@ func (s *Service) askKeep(ctx context.Context, r rule, it domain.Item, key strin
 		return err
 	}
 	_, err = s.run(ctx, r, it.ID, key+":ask", "decision.request", map[string]any{"id": it.ID, "reason": "follow-up rounds used up", "ask": domain.AskInput{
-		Question: fmt.Sprintf("「%s」已经提醒过 %d 轮，等待仍没有进展。继续等、你来处理，还是放弃？", it.Title, r.rounds),
+		Question: fmt.Sprintf(domain.T("「%s」已经提醒过 %d 轮，等待仍没有进展。继续等、你来处理，还是放弃？", "“%s” has been followed up %d times and the wait is still not moving. Keep waiting, handle it yourself, or drop it?"), it.Title, r.rounds),
 		Code:     domain.AskFollowupRoundsUsed, Params: map[string]string{"title": it.Title, "rounds": strconv.Itoa(r.rounds)},
 		Options: []domain.AskOption{
-			{ID: OptContinue, Label: "继续等"},
-			{ID: OptMine, Label: "我来处理"},
-			{ID: OptDrop, Label: "放弃", Next: domain.PhaseDropped},
+			{ID: OptContinue, Label: domain.T("继续等", "Keep waiting")},
+			{ID: OptMine, Label: domain.T("我来处理", "I will handle it")},
+			{ID: OptDrop, Label: domain.T("放弃", "Drop"), Next: domain.PhaseDropped},
 		},
 	}})
 	return err
@@ -664,9 +666,9 @@ func (s *Service) Register() error {
 			if !ok {
 				return nil, invalid("pack " + s.o.Pack + " has no follow_up clock rule")
 			}
-			if err := s.o.Reminder.RemindWith(c.Tx, it, remindKind, v.Due, "该跟进了："+it.Title,
-				waitingText(*it.WaitingOn)+"，到期没动静 —— 可以问一句；回我「已催 / 再等 / 放弃」",
-				ReminderOptions); err != nil {
+			if err := s.o.Reminder.RemindWith(c.Tx, it, remindKind, v.Due, domain.T("该跟进了：", "Time to follow up: ")+it.Title,
+				waitingText(*it.WaitingOn)+domain.T("，到期没动静 —— 可以问一句；回我「已催 / 再等 / 放弃」", ", nothing by the due time — maybe ask; reply “Nudged / Keep waiting / Drop”"),
+				reminderOptions()); err != nil {
 				return nil, err
 			}
 			_, err = c.Tx.Exec(`INSERT INTO followup_state (item, rounds) VALUES (?, 1) ON CONFLICT(item) DO UPDATE SET rounds = rounds + 1`, it.ID)
