@@ -57,10 +57,10 @@ export function AgentPage() {
           <Records e={e} />
           <details className="panel">
             <summary>{t.advanced}</summary>
-            {(e.live ?? e.pending) && (
+            {(e.live ?? e.pending ?? e.disabled) && (
               <details>
                 <summary>{t.fullDecl}</summary>
-                <pre data-testid={"declaration-" + e.id}>{JSON.stringify((e.pending ?? e.live)!.declaration, null, 2)}</pre>
+                <pre data-testid={"declaration-" + e.id}>{JSON.stringify((e.pending ?? e.live ?? e.disabled)!.declaration, null, 2)}</pre>
               </details>
             )}
           </details>
@@ -108,6 +108,8 @@ function Connect({ e, name, reload, onError }: { e: Entry; name: string; reload:
     setSecret((await api.post<{ secret: string }>("/settings/tokens", body)).secret);
   });
   const decide = (verb: "confirm" | "reject") => act(() => api.post(`/settings/declarations/${encodeURIComponent(e.id)}/${e.pending!.rev}/${verb}`));
+  // 停用与重新启用与「允许」同档（§14.12）：停用后不再在后台启动它；重新启用把那一版放回待确认，看过命令再允许。
+  const toggle = (verb: "disable" | "enable") => act(() => api.post(`/settings/declarations/${encodeURIComponent(e.id)}/${verb}`));
   return (
     <section aria-label={t.connect} id="connect" className="panel stack">
       <h2>{t.connect} <span className="sub">{left ? t.connectLeft(left) : t.connectDone}</span></h2>
@@ -126,11 +128,15 @@ function Connect({ e, name, reload, onError }: { e: Entry; name: string; reload:
         ))}
         <li className="stack">
           <div className="act-row">
-            <div><span>{e.live && !e.pending ? "✓ " + t.stepLaunchDone : e.pending ? t.stepLaunch : t.stepNoRequest}</span></div>
+            <div><span>{e.live && !e.pending ? "✓ " + t.stepLaunchDone : e.pending ? t.stepLaunch : e.disabled ? t.stepDisabled : t.stepNoRequest}</span></div>
             {e.pending && !viewing && <button type="button" className="primary" onClick={() => setViewing(true)}>{t.viewAndAllow}</button>}
+            {e.live && !e.pending && <button type="button" className="quiet" onClick={() => void toggle("disable")}>{t.disable}</button>}
+            {e.disabled && !e.pending && <button type="button" onClick={() => void toggle("enable")}>{t.enable}</button>}
           </div>
+          {e.live && !e.pending && <p className="sub">{t.disableHint}</p>}
+          {e.disabled && !e.pending && <p className="sub">{t.disabledHint}</p>}
           {e.pending && !viewing && <DeclWarnings codes={e.pending.warnings} />}
-          {!e.live && !e.pending && (
+          {!e.live && !e.pending && !e.disabled && (
             <p className="sub">{t.noRequestHow} <code>{t.declareCmd}</code></p>
           )}
           {e.pending && viewing && (

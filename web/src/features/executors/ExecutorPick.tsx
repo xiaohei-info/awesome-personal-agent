@@ -15,6 +15,8 @@ export interface Executor {
   /** 不在 APA 主机上。 */
   remote?: boolean;
   reason?: string;
+  /** 所属声明已被本人停用：置灰并注明。 */
+  disabled?: boolean;
 }
 export interface ExecutorView { executors: Executor[]; selected?: { executor: string; source: string; reason?: string } }
 export type Runner = "task" | "main_session" | "source_batch";
@@ -71,8 +73,8 @@ export function ExecutorPick({ value, onChange, runner, rule, delegated, collaps
           <option value="">{fallback ? t.follow(follow, fallback) : t.followNone(follow)}</option>
           {value && !chosen && <option value={value} disabled>{value}</option>}
           {view.executors.map((e) => (
-            <option key={e.id} value={e.id} disabled={!!e.reason}>
-              {executorName(e)}{e.remote && e.host ? t.onHost(e.host) : ""}{e.reason ? t.unusable : ""}
+            <option key={e.id} value={e.id} disabled={!!e.reason || e.disabled}>
+              {executorName(e)}{e.remote && e.host ? t.onHost(e.host) : ""}{e.disabled ? t.declDisabled : e.reason ? t.unusable : ""}
             </option>
           ))}
         </select>

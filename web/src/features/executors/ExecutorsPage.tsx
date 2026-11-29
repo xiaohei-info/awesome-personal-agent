@@ -111,6 +111,7 @@ export function ExecutorsPage() {
               {e.kind && <> · <Val k="executorKind" id={e.kind} /></>}
               {!listed && t.notListed}
               {e.startable && <> · <span className="badge">{t.startable}</span></>}
+              {e.disabled && <> · <span className="badge plain">{t.declDisabled}</span></>}
             </p>
             {e.startable && Object.keys(e.overridable ?? {}).length > 0 && (
               <div className="row">
@@ -185,7 +186,7 @@ function Roles({ pol, save, list }: { pol: Doc; save: Save; list: Executor[] }) 
                 <select value={cur} onChange={(e) => void pick(role, e.target.value)}>
                   <option value="">{t.roleNone}</option>
                   {cur && !list.some((e) => e.id === cur) && <option value={cur} disabled>{cur}</option>}
-                  {list.map((e) => <option key={e.id} value={e.id} disabled={e.remote}>{executorName(e)}{e.remote ? t.unusable : ""}</option>)}
+                  {list.map((e) => <option key={e.id} value={e.id} disabled={e.remote || e.disabled}>{executorName(e)}{e.disabled ? " · " + t.declDisabled : e.remote ? t.unusable : ""}</option>)}
                 </select>
               </label>
               <span className="sub">{!cur ? t.roleNoneHint : role === "default_executor" ? t.dailyHint : t.mainHint}</span>

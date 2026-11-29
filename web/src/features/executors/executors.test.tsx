@@ -16,6 +16,7 @@ function server(evidence: object = { pr: "https://x/pull/42" }) {
     { id: "hermes.delegate_task.apa", kind: "native-subagent", host: "apa", harness: "hermes", label: "Hermes 子 agent @ apa" },
     { id: "auto-runner", kind: "external-cli", harness: "paseo", label: "自动化", startable: true, overrides: {} as Record<string, string>,
       overridable: { model: { label: { zh: "模型", en: "Model" }, choices: ["provider/model-a", "provider/model-b"] } } },
+    { id: "acc-agent", kind: "external-cli", harness: "acc-agent", agent: "Acc", disabled: true },
   ];
   const puts: unknown[] = [];
   let policy = { version: 3, default_executor: "auto-runner", main_executor: "" };
@@ -101,6 +102,8 @@ describe("谁在替你干活（§6.17）", () => {
     const main = roles.getByRole("combobox", { name: "主执行者" });
     expect(main).toHaveValue("");
     expect(within(main).getByRole("option", { name: /Paseo · quick @ mbp/ })).toBeDisabled();
+    expect(within(main).getByRole("option", { name: "Acc · 声明已停用" })).toBeDisabled(); // 声明停用的置灰并注明
+    expect(within(screen.getByRole("article", { name: "Acc" })).getByText("声明已停用")).toBeInTheDocument();
     await userEvent.selectOptions(main, "hermes.delegate_task.apa");
     expect(await roles.findByText("已保存")).toBeInTheDocument();
     expect(s.policyPuts).toEqual([{ main_executor: "hermes.delegate_task.apa", version: 3 }]);
