@@ -8,7 +8,7 @@ import type { Item } from "../items/ItemsPage";
 import { errorText as msg, locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
 import { useItemTitle, useNamed } from "../../app/names";
-import { loadDone, loadProgress } from "../done/DonePage";
+import { loadDone, loadProgress } from "../calendar/Done";
 import { monday } from "../calendar/layout";
 import { hostClock, hostParts, useHostClock } from "../items/schedule";
 import { type RowAct } from "../items/RowActions";
@@ -78,8 +78,8 @@ export function TodayPage() {
     [api],
   );
   useEffect(() => { load(); }, [load]);
-  // 底部一行完成与进展计数：做完的事从上面消失后仍看得到进度；进展条数与「已完成」页同一口径（同事同日算一条）。
-  // 明细只在「已完成」页，这里不重复列。取不到就不显示。
+  // 底部一行完成与进展计数：做完的事从上面消失后仍看得到进度；进展条数与 loadProgress 同一口径（同事同日算一条）。
+  // 完成的明细在日历下方的已完成，这里不重复列。取不到就不显示。
   const countDone = useCallback(() => hostClock(api).then(async (c) => {
     const [ds, ps] = await Promise.all([loadDone(api, c.utc_offset), loadProgress(api, monday(c.today), c.today, c.utc_offset).catch(() => null)]);
     setDoneN({ today: ds.filter((d) => d.day === c.today).length, week: ds.filter((d) => d.day >= monday(c.today)).length, progress: ps && ps.reduce((n, p) => n + p.records.length, 0) });
@@ -249,7 +249,7 @@ export function TodayPage() {
           {empty && <EmptyState title={t.allClear} note={t.allClearNote} action={<Link className="btn" to="/items">{t.seeItems}</Link>} />}
           {doneN && (
             <p className="sub">
-              {doneN.week ? t.doneLine(doneN.today, doneN.week) : t.doneNone} · {doneN.progress != null && <>{t.progressLine(doneN.progress)} · </>}<Link to="/done">{t.seeDone}</Link>
+              {doneN.week ? t.doneLine(doneN.today, doneN.week) : t.doneNone} · {doneN.progress != null && <>{t.progressLine(doneN.progress)} · </>}<Link to="/calendar?view=week#done">{t.seeDone}</Link>
             </p>
           )}
         </>
