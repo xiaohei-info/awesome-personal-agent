@@ -11,7 +11,8 @@ import (
 func TestScrubDropsInheritedRunEnv(t *testing.T) {
 	t.Setenv("APA_RUN_CONTEXT", "/x/run-credentials/run_1")
 	t.Setenv("APA_URL", "http://127.0.0.1:7777")
-	t.Setenv("APA_HOME", "/Users/someone/.apa")
+	user, _ := os.UserHomeDir()
+	t.Setenv("APA_HOME", filepath.Join(user, ".apa"))
 	t.Setenv("APA_E2E_TEST_REPO", "file:///repo")
 	t.Setenv("APA_V01_BIN", "/bin/old")
 	t.Setenv("PATH", "/x/.apa-run"+string(os.PathListSeparator)+"/usr/bin")
