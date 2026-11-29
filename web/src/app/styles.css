@@ -699,6 +699,8 @@ main .usage-card h2 { margin: 0; padding: 0; font: 500 12px/1.5 var(--sans); col
 .usage-card p { margin: 0; font-size: 12px; color: var(--ink-2); }
 .usage-card p > .usage-warn { display: block; }
 .usage-warn { color: var(--warn); }
+.usage-shares.panel { margin: 0 0 14px; padding: 10px 14px; }
+.usage-shares .usage-legend { margin-bottom: 0; }
 main .usage-trend h2, main .usage-split h2 { margin: 0 0 10px; }
 .usage-trend > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 main .usage-trend > header h2 { margin: 0; }
