@@ -6,14 +6,15 @@ import type { ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
 import { ErrorNote } from "../../app/errors";
 import { Clamp, LongText, Skeleton, StatusTag, statusOf as toStatus } from "../../app/ui";
-import { near, What, type RunRef, type TraceData, type TraceEntry } from "../trace/Trace";
+import { commentAnchor, near, What, type RunRef, type TraceData, type TraceEntry } from "../trace/Trace";
 import { ExecutorLink, ModelLine, SteerNote, type SteerOutcome } from "../executors/RunBits";
 import type { Item } from "./ItemsPage";
 import { strings } from "./strings";
 
 // 事项的讨论（主文档 §6.3、界面设计 §9.4）：按时间的一条流。发言（经过里 kind 为 progress 的行）是评论，作者分本人与各 Agent，
-// 显示名取 Agent 的名字、不露凭据 id；回复按 reply_to 挂在被回复的那条下面（楼中楼）；决定、派活与交回、后续消息作为流里的小字行，
-// 派出去的子事项旁边写它现在的阶段。发言取 GET /items/{id} 的 progress[]（全文、reply_to、只到日的导入条目），
+// 显示名取 Agent 的名字、不露凭据 id；回复按 reply_to 挂在被回复的那条下面（楼中楼）；决定、本事项自己的派活与交回、后续消息作为流里的小字行。
+// 子事项的派出与开工交给子事项区看现状、历次记录在完整经过；子事项的交回已写成同一时刻的一条发言时也不再另起一行，
+// 没有对应发言的交回（如本事项已结束）仍留在流里并写子事项现在的阶段。本事项自己的交回行带回执全文。发言取 GET /items/{id} 的 progress[]（全文、reply_to、只到日的导入条目），
 // 流里的其余行取 GET /items/{id}/trace（与讨论流同一份合成、不分页截断），写入走 POST /items/{id}/comments。
 // 回复一条 @ 了执行者、那次运行还在跑且能递话的发言时，输入框下有「同时递给正在跑的 …」（默认勾选）：勾着时这条回复走
 // POST /runs/{run}/steer（同样记成这条讨论里的回复，并递给那次运行），递没递到在发言下写一次（§13.6）。
@@ -36,10 +37,19 @@ const MAX_MENTIONS = 3;
 interface Comment { p: Said; kids: Comment[] }
 
 /** 发言与流里其余行：顶层按时间排，回复挂到被回复的那条下（找不到被回复的那条时当顶层）。 */
-export function thread(said: Said[], entries: TraceEntry[]): (Comment | TraceEntry)[] {
+export function thread(said: Said[], entries: TraceEntry[], self?: string): (Comment | TraceEntry)[] {
   const byId = new Map(said.map((p): [string, Comment] => [p.id, { p, kids: [] }]));
+  const spoken = new Set(said.map((p) => Date.parse(p.at)));
+  const child = (e: TraceEntry) => !!e.item && e.item.id !== self;
   // 有人停下了一次运行也进流（谁停的、何时；事项保持原样，可重跑或改派）。
-  const top: (Comment | TraceEntry)[] = entries.filter((e) => (EVENTS.has(e.kind) && !e.mech) || (e.kind === "run" && e.args?.state === "stopped"));
+  const top: (Comment | TraceEntry)[] = entries.filter((e) => {
+    if (e.kind === "run") return e.args?.state === "stopped";
+    if (!EVENTS.has(e.kind) || e.mech) return false;
+    if (!child(e)) return true;
+    if (e.kind === "delegated" || e.kind === "dispatched") return false;
+    // 子事项交回时内核同一时刻把回执写成本事项的一条发言（§7.5）：有那条就不再重复。
+    return e.kind !== "reported" || !spoken.has(Date.parse(e.at));
+  });
   for (const c of [...byId.values()].sort((a, b) => Date.parse(a.p.at) - Date.parse(b.p.at))) {
     const parent = c.p.reply_to ? byId.get(c.p.reply_to) : undefined;
     if (parent && parent !== c) parent.kids.push(c);
@@ -63,15 +73,17 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
 
   const load = useCallback(() => api.get<TraceData>(path + "/trace").then((d) => { setData(d); setError(null); }, setError), [api, path]);
   useEffect(() => { void load(); }, [load, rev]);
-  // 派出去的子事项现在的阶段：每个子事项取一次。
+  const stream = data ? thread(said, data.entries, item.id) : [];
+  // 流里留下的子事项行（没有对应发言的交回）写子事项现在的阶段：每个子事项取一次。
+  const kidIds = [...new Set(stream.filter((x): x is TraceEntry => !isComment(x) && !!x.item && !x.item.gone && x.item.id !== item.id).map((e) => e.item!.id))].join(",");
   useEffect(() => {
-    const ids = [...new Set((data?.entries ?? []).filter((e) => ["delegated", "reported", "dispatched"].includes(e.kind) && e.item && !e.item.gone && e.item.id !== item.id).map((e) => e.item!.id))];
+    const ids = kidIds ? kidIds.split(",") : [];
     if (!ids.length) return;
     let live = true;
     Promise.all(ids.map((id) => api.get<{ item: Item }>("/items/" + encodeURIComponent(id)).then((r) => [id, r.item.phase] as const, () => null)))
       .then((rs) => live && setPhases(Object.fromEntries(rs.filter((r): r is readonly [string, string] => !!r))));
     return () => { live = false; };
-  }, [api, data, item.id]);
+  }, [api, kidIds]);
 
   /** 发一条（回复时带 reply_to，@ 了谁带 mentions）；成功后重读讨论并告诉详情（版本号变了）。返回是否写成；失败的原因交给输入框。 */
   const [steerOut, setSteerOut] = useState<SteerOutcome | null>(null);
@@ -89,7 +101,6 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
   };
 
   if (!data) return error != null ? <ErrorNote error={error} /> : <Skeleton label={t.loading} n={3} />;
-  const stream = thread(said, data.entries);
   // 每条发言 @ 的对象现在怎样：取经过里同一条发言（args.id）的 mentions。
   const states = new Map(data.entries.filter((e) => e.kind === "progress" && Array.isArray(e.args?.mentions)).map((e) => [String(e.args!.id), e.args!.mentions as MentionState[]]));
   // 运行写的发言：作者是那个执行者，旁边写这次回复用的模型与思考档。
@@ -201,7 +212,7 @@ function CommentView({ c, ctx, depth = 0, steerTo }: { c: Comment; ctx: Ctx; dep
   const to = depth === 0 ? steerTarget(states.get(p.id)) : steerTo;
   const st = steered.get(p.id);
   return (
-    <li className="comment" data-comment={p.id} data-depth={Math.min(depth, 2)}>
+    <li className="comment" id={commentAnchor(p.id)} data-comment={p.id} data-depth={Math.min(depth, 2)}>
       <div className="comment-head">
         <Author actor={p.actor} run={runs.get(p.id)} />
         <time dateTime={p.at} title={p.precision === "day" ? undefined : new Date(p.at).toLocaleString(locale())}>{stamp(p)}</time>
@@ -225,8 +236,9 @@ function CommentView({ c, ctx, depth = 0, steerTo }: { c: Comment; ctx: Ctx; dep
   );
 }
 
-/** 流里的小字行：决定、派活、交回、后续消息；派出去的子事项写它现在的阶段。 */
+/** 流里的小字行：决定、派活、交回、后续消息；子事项的交回写它现在的阶段；本事项自己的交回带回执全文。 */
 function EventLine({ e, phase }: { e: TraceEntry; phase?: string }) {
+  const t = useT(strings);
   const who = e.who.kind === "agent" || e.run ? <Author actor={e.who.name} run={e.run} /> : e.who.kind === "owner" && e.kind === "run" ? <Author actor={OWNER} /> : null; // 停下运行的那一行写明是谁停的
   return (
     <li className="stream-event" data-kind={e.kind}>
@@ -234,7 +246,9 @@ function EventLine({ e, phase }: { e: TraceEntry; phase?: string }) {
       {who}
       <Clamp lines={2} className="what"><What e={e} /></Clamp>
       {phase && <StatusTag status={toStatus(phase)} />}
+      {e.args?.outcome === "blocked" && <span className="badge">{t.reportBlocked}</span>}
       <time dateTime={e.at} title={new Date(e.at).toLocaleString(locale())}>{near(e.at)}</time>
+      {e.kind === "reported" && !e.item && typeof e.args?.text === "string" && <LongText className="comment-text report-text" source={e.args.text} lines={6} />}
     </li>
   );
 }

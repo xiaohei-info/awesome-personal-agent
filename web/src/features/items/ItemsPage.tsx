@@ -473,9 +473,9 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
 
           <ErrorBoundary resetKey={item.version}><Discussion item={item} said={d.progress} rev={item.version} onPosted={() => void load()} /></ErrorBoundary>
 
-          {/* 完整经过：讨论流只挑发言、决定、派活与后续消息，其余的机械记录在这里 */}
+          {/* 完整经过：发生过的每件事按时间排；讨论里已有的发言缩成一行链过去，子事项的历次派出与交回只在这里 */}
           <Disclosure summary={<h2>{t.fullTrace}</h2>} aria-label={t.changes} persistKey="item.trace">
-            <ErrorBoundary resetKey={item.version}><TraceView path={path + "/trace"} rev={item.version} /></ErrorBoundary>
+            <ErrorBoundary resetKey={item.version}><TraceView path={path + "/trace"} rev={item.version} said={new Set(d.progress.map((p) => p.id))} /></ErrorBoundary>
           </Disclosure>
 
           <Disclosure summary={<h2>{t.moreActions}</h2>} aria-label={t.moreActions} persistKey="item.more">

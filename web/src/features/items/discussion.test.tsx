@@ -32,8 +32,20 @@ function server(withRun = false, steer = false) {
     if (url === "/v1/items/itm_a/trace") return json(200, { entries: [
       ...(!withRun ? [] : [{ at: at(5), who: { kind: "agent", name: "run:run_9" }, kind: "progress", args: { id: "p2", text: "日志里是缓存过期" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", model: "opus", model_from: "once", thinking_from: "own", state: "running" }, steps: [] },
       { at: at(14), who: { kind: "owner" }, kind: "run", args: { state: "stopped" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", state: "stopped" }, steps: [] }]),
+      // 子事项的派出与开工交给子事项区，不进讨论；交回已写成同一时刻的发言（p5）的也不再另起一行
       { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "delegated", args: { assignee: "exe_1" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
+      { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "dispatched", args: { executor: "exe_1" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
+      { at: at(15), who: { kind: "agent", name: "run:run_1" }, kind: "reported", args: { assignee: "exe_1", phase: "done" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
+      // 同一次派活让本事项转「等待中」：完整经过里并进派出那一行
+      { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "phase", args: { to: "waiting", waiting_kind: "executor", waiting_ref: "exe_1" }, steps: [{ seq: 41, type: "item.phase_changed", object: "itm_a", actor: { type: "agent", principal: "cred_hermes", via: "cli" }, at: at(10) }] },
+      // 没有同一时刻发言的交回（如本事项那时已结束）留在流里，写子事项现在的阶段
+      { at: at(11), who: { kind: "agent", name: "cred_hermes" }, kind: "reported", args: { assignee: "exe_1", phase: "open" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
       { at: at(12), who: { kind: "owner" }, kind: "progress", args: { id: "p4", text: "另起一条：周五前上线", mentions: [{ target: "exe_1", kind: "executor", state: "running", item: "itm_c", ...(steer && { run: "run_7", steerable: true }) }, { target: "team-quick", kind: "executor", state: "replied" }, { target: "session:main", kind: "main", state: "delivered" }] }, steps: [] },
+    ] });
+    // 子事项自己的经过：它的交回行带回执全文
+    if (url === "/v1/items/itm_c/trace") return json(200, { entries: [
+      { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "delegated", args: { assignee: "exe_1" }, steps: [] },
+      { at: at(15), who: { kind: "agent", name: "run:run_1" }, kind: "reported", args: { assignee: "exe_1", phase: "done", outcome: "done", text: "已改好配置\n\n- 验证：重启后不再超时" }, steps: [] },
     ] });
     if (url === "/v1/executors") return json(200, { executors: [{ id: "exe_1", kind: "external-cli", label: "构建机 · Codex" }, { id: "team-quick", kind: "external-cli", label: "team-quick" }] });
     if (url === "/v1/runs/run_1") return json(200, { id: "run_1", executor: "exe_1", agent_name: "旧名字" });
@@ -61,18 +73,21 @@ function server(withRun = false, steer = false) {
   return { impl, posts };
 }
 
-function mount(f: typeof fetch) {
+function mount(f: typeof fetch, at = "/items/itm_a") {
   sessionStorage.setItem("apa.csrf", "tok-1");
-  return render(<MemoryRouter initialEntries={["/items/itm_a"]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[at]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
 }
 
 describe("事项的讨论", () => {
-  it("回复挂在被回复的那条下（楼中楼），作者写你或 Agent 的名字，子事项旁写它现在的阶段", async () => {
+  it("回复挂在被回复的那条下（楼中楼），作者写你或 Agent 的名字；子事项的派出、开工与已成发言的交回不进流，没有发言的交回写子事项现在的阶段", async () => {
     mount(server().impl);
     const stream = await screen.findByRole("list", { name: "讨论" });
     const top = [...stream.children] as HTMLElement[];
-    // 顶层：第一条发言、派活那行、另起的一条；回复不在顶层。
+    // 顶层：第一条发言、没有对应发言的那次交回、另起的一条；回复不在顶层。
     expect(top.map((li) => li.className)).toEqual(["comment", "stream-event", "comment"]);
+    expect(top[1]).toHaveAttribute("data-kind", "reported");
+    expect(stream.querySelectorAll('[data-kind="delegated"], [data-kind="dispatched"]')).toHaveLength(0);
+    expect(stream.querySelectorAll('[data-kind="reported"]')).toHaveLength(1);
     const first = top[0];
     expect(within(first).getByRole("list", { name: "对 你 的回复" })).toHaveTextContent("日志里是缓存过期");
     const agentReply = first.querySelector('[data-comment="p2"]') as HTMLElement;
@@ -152,6 +167,30 @@ describe("事项的讨论", () => {
 
     await user.type(screen.getAllByRole("combobox", { name: "发言" }).at(-1)!, "新的一条{Meta>}{Enter}{/Meta}");
     await waitFor(() => expect(s.posts).toEqual([{ text: "收到", reply_to: "p4" }, { text: "新的一条" }]));
+  });
+
+  it("子事项页：自己的交回行带回执全文（父事项已结束时这里是唯一的阅读处）", async () => {
+    mount(server().impl, "/items/itm_c");
+    const stream = await screen.findByRole("list", { name: "讨论" });
+    const own = await waitFor(() => stream.querySelector('[data-kind="reported"]') as HTMLElement);
+    expect(own).toHaveTextContent("已改好配置");
+    expect(within(own).getByRole("listitem")).toHaveTextContent("验证：重启后不再超时");
+    // 本事项自己的派活行照旧留在讨论里
+    expect(stream.querySelector('[data-kind="delegated"]')).not.toBeNull();
+  });
+
+  it("完整经过：讨论里已有的发言缩成一行并链到那条，同一时刻的「等待中」并进派出行，子事项的派出与交回仍在", async () => {
+    mount(server().impl);
+    const trace = await screen.findByRole("list", { name: "处理经过" });
+    const said = await waitFor(() => trace.querySelector('li[data-kind="progress"]') as HTMLElement);
+    expect(said.querySelector(".line-1")).toHaveTextContent("另起一条：周五前上线");
+    const go = within(said).getByRole("link", { name: "看讨论里这条" });
+    expect(go).toHaveAttribute("href", "/items/itm_a#c-p4");
+    expect(document.getElementById("c-p4")).toHaveAttribute("data-comment", "p4");
+    expect(trace.querySelector('li[data-kind="phase"]')).toBeNull();
+    expect(trace.querySelector('li[data-kind="delegated"]')).toHaveTextContent("本事项改成「等待中」");
+    expect(trace.querySelectorAll('li[data-kind="dispatched"], li[data-kind="reported"]')).toHaveLength(3);
+    await userEvent.click(go);
   });
 
   it("运行写的发言：作者名点进执行者详情，旁边小字写这次回复的模型与思考档；停下运行的那一行进流，写明谁停的", async () => {
