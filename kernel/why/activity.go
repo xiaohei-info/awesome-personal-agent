@@ -103,6 +103,9 @@ func ActivityOf(tx *store.Tx, p policy.Policy, r ActivityRequest) (Activity, err
 		}
 		for _, en := range ens {
 			before, scanned = en.Event.Seq, scanned+1
+			if launchedByDelegation(en) {
+				continue
+			}
 			keep, err := b.keep(en, r)
 			if err != nil {
 				return Activity{}, err
@@ -278,13 +281,13 @@ type Origin struct {
 	Agent string `json:"agent,omitempty"` // session 时是发起会话所属的 Agent
 }
 
-// originOf 由拉起这次运行的那条事件认出发起方：后台运行看 background.launched，续接看 resume.launched，
-// 拉起命令出自委派时看子事项的 delegation.created（委派即开工的拉起记录操作者就是委派的人）。
+// originOf 由拉起这次运行的那条事件认出发起方：规则拉起看 background.launched，续接看 resume.launched，
+// 委派即开工与 @ 看子事项上带这次运行的 delegation.dispatched（操作者就是委派的人）。
 func (b builder) originOf(run domain.Run) (*Origin, error) {
 	if run.Category == domain.RunSourceBatch {
 		return &Origin{Kind: "source"}, nil
 	}
-	es, err := eventlog.Query(b.tx, eventlog.Filter{Run: run.ID, Types: []string{evBgLaunched, "resume.launched"}}, 0, 1)
+	es, err := eventlog.Query(b.tx, eventlog.Filter{Run: run.ID, Types: []string{evBgLaunched, "resume.launched", evDispatched}}, 0, 1)
 	if err != nil || len(es) == 0 {
 		return &Origin{Kind: "unknown"}, err
 	}
@@ -357,6 +360,9 @@ func RunTrailOf(tx *store.Tx, p policy.Policy, r Request, rules bool) (RunTrail,
 		return RunTrail{}, err
 	}
 	for _, en := range ens {
+		if launchedByDelegation(en) {
+			continue
+		}
 		row, err := b.row(en, rules)
 		if err != nil {
 			return RunTrail{}, err

@@ -45,7 +45,29 @@ const groupOf = (type: string): Group => {
   return "other";
 };
 const GROUPS: Group[] = ["items", "agents", "projects", "settings", "sources", "login", "other"];
-const show = (v: unknown, none: string) => (v === undefined || v === null ? none : JSON.stringify(v));
+const show = (v: unknown, none: string) => (v === undefined || v === null ? none : JSON.stringify(v, null, 1));
+/** 递话首行的显示上限（字），超过的与多行的全文折叠。 */
+const STEER_LINE = 120;
+
+/** 递话类变更（run.steer）：递给谁、内容首行，全文折叠；不铺原始 JSON（运行写的 run.steered 带执行者，讨论里的那条发言只有正文）。 */
+function SteerChange({ after }: { after: unknown }) {
+  const t = useT(strings);
+  const a = (after ?? {}) as { executor?: string; text?: string; progress?: { text?: string } };
+  const text = a.text ?? a.progress?.text ?? "";
+  const first = text.split("\n")[0];
+  const short = first.length > STEER_LINE ? first.slice(0, STEER_LINE) + "…" : first;
+  return (
+    <div className="steer-change">
+      <p>{a.executor ? <>{t.steerTo} <ExecutorLink id={a.executor} /></> : t.steerToRun}：{short}</p>
+      {short !== text && (
+        <details>
+          <summary>{t.steerFull}</summary>
+          <p className="wrap">{text}</p>
+        </details>
+      )}
+    </div>
+  );
+}
 
 /** 一行操作记录。onChanged 在撤销之后调用（重取这一页）。 */
 export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => void }) {
@@ -86,7 +108,8 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
         </span>
         <time className="when" dateTime={a.at} title={new Date(a.at).toLocaleString(locale())}>{near(a.at)}</time>
       </div>
-      {c && (
+      {c?.command === "run.steer" && <SteerChange after={c.after} />}
+      {c && c.command !== "run.steer" && (
         <dl className="pair">
           <div><dt>{t.before}</dt><dd><code>{show(c.before, t.none)}</code></dd></div>
           <div><dt>{t.after}</dt><dd><code>{show(c.after, t.none)}</code></dd></div>

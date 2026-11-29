@@ -295,7 +295,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if err := executors.CheckRun(tx, run); err != nil {
 			return err
 		}
-		if _, err = proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}}, s.o.Now()); err != nil {
+		if _, err = proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Inspect: built.Inspect, Exits: built.Exits}}, s.o.Now()); err != nil {
 			return err
 		}
 		body, err := json.Marshal(run)

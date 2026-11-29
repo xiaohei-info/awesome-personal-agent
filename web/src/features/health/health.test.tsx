@@ -150,6 +150,21 @@ describe("诊断 › 状态（flow-health / ACT-HLT-01；界面设计 §5.3）",
     expect(main().queryByRole("button", { name: /修复|fix/i })).not.toBeInTheDocument();
   });
 
+  it("连锁被叫停：对象是命令名（没有事项）时不给「看这件事」，链到发出它的那次运行", async () => {
+    const bad = {
+      chain_trips: { ok: false, count: 2, severity: "error", why: "the breaker stopped", detail: ["executor.list", "itm_3"],
+        trips: [{ object: "executor.list", command: "executor.list", run: "run_9" }, { object: "itm_3" }] },
+    };
+    mount(serve(() => json(200, report(bad))).impl);
+    expect(await screen.findByRole("heading", { level: 1, name: "2 件要处理" })).toBeInTheDocument();
+    const links = act().getAllByRole("link");
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/runs/run_9", "/items/itm_3"]);
+    expect(act().getByRole("link", { name: "看这次运行" })).toHaveAttribute("href", "/runs/run_9");
+    expect(document.querySelector('a[href="/items/executor.list"]')).toBeNull();
+    // 每条写明为什么还算待处理、怎样会消失。
+    expect(act().getAllByText("被拦下后没人处理；重派、放弃或写明处理后消失")).toHaveLength(2);
+  });
+
   it("模型已暂停：放在仅供知晓、不计数，页头是中性的「模型已暂停」；暂停期间积下的条数一并说明", async () => {
     const r = report({
       model_unavailable: { detail: { judge: "paused", generate: "paused", endpoint: "", paused: true } },

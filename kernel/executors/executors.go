@@ -93,6 +93,9 @@ type Headless struct {
 	// Command 里除 {run_id}、{session_id} 外必须有 {text}（递的正文，作为一个参数原样交出）；只通知、不等对方答复，
 	// 以零退出为送达。没声明的执行者不能递话，界面不给入口。写法同 Cancel。
 	Steer *Cancel `json:"steer,omitempty"`
+	// Inspect 是回读这次运行实际模型与思考档的命令（附录 A.2，可选）：拉起后外呼调用器调它，stdout 是一个 JSON 对象，
+	// Model、Thinking 是其中的 $.字段 路径；回读到的值记到运行快照上（出处"执行者回报"）。写法同 Cancel。
+	Inspect *Inspect `json:"inspect,omitempty"`
 	// RemoteArgs 只在执行者不在 APA 主机上时追加：那样的运行不发运行凭据，回报走结构化输出（§13.6）。
 	RemoteArgs []string         `json:"remote_args,omitempty"`
 	ExitCodes  map[string][]int `json:"exit_codes,omitempty"`
@@ -396,6 +399,13 @@ type Cancel struct {
 	ExecutorArgs []string `json:"executor_args,omitempty"`
 }
 
+// Inspect 是回读命令：命令与执行者参数同 Cancel，另有 stdout 里模型与思考档的字段路径（至少一项）。
+type Inspect struct {
+	Cancel
+	Model    string `json:"model,omitempty"`
+	Thinking string `json:"thinking,omitempty"`
+}
+
 // Declaration 是 `apa declare` 提交或主机配置文件登记的整份声明。
 type Declaration struct {
 	// InstanceOptions 是已取消（2026-11-28）的 Agent 卡字段说明：只读兼容，旧插件仍可提交，内核不再用它拼参数；
@@ -641,6 +651,19 @@ func (h *Headless) validate() error {
 			if err := checkPlaceholders("headless."+name+".command", a, known); err != nil {
 				return err
 			}
+		}
+	}
+	if i := h.Inspect; i != nil {
+		if len(i.Command) == 0 || slices.Contains(i.Command, "") {
+			return invalid("headless.inspect.command must list non-empty argv elements")
+		}
+		for _, a := range i.Command {
+			if err := checkPlaceholders("headless.inspect.command", a, cancelPlaceholders); err != nil {
+				return err
+			}
+		}
+		if i.Model == "" && i.Thinking == "" || i.Model != "" && !validJSONPath(i.Model) || i.Thinking != "" && !validJSONPath(i.Thinking) {
+			return invalid("headless.inspect needs model and/or thinking as $.field paths")
 		}
 	}
 	for _, a := range h.RemoteArgs {
