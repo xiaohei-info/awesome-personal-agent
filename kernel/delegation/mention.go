@@ -124,12 +124,16 @@ func (o Options) mention() command.Spec {
 					self = append(self, d.Executor)
 				}
 			}
-			if slices.Contains(v.Mentions, domain.MentionMain) && c.CredentialAgentID != "" {
+			if slices.Contains(v.Mentions, domain.MentionMain) && c.Level != authz.LevelRun && c.Agent() != "" {
 				_, pol, err := policy.Current(tx)
 				if err != nil {
 					return err
 				}
-				if pol.MainAgentID != nil && *pol.MainAgentID == c.CredentialAgentID {
+				main, err := executors.MainAgent(tx, pol)
+				if err != nil {
+					return err
+				}
+				if main == c.Agent() {
 					self = append(self, domain.MentionMain)
 				}
 			}
@@ -230,11 +234,13 @@ func (o Options) blocker(tx *store.Tx, pol policy.Policy, it domain.Item, proj *
 	case e.Harness == "":
 		return BlockNotStarted, nil
 	}
-	sel, err := executors.Resolve(tx, pol, executors.Selection{Harness: e.Harness, Runner: "task"})
+	// 与拉起（kernel/background startIn）同一处判定。
+	t, err := executors.Resolve(tx, pol, executors.Want{Executor: e.ID, Source: executors.SourceExplicit, Runner: executors.RunnerTask,
+		Host: o.Host, Delegated: true})
 	if err != nil {
 		return "", err
 	}
-	if sel.AccessReason(sel.Snapshot.PermissionCap) != "" {
+	if t.AccessReason(t.Access) != "" {
 		return BlockUnavailable, nil
 	}
 	busy, err := Busy(tx, it.ID, target)

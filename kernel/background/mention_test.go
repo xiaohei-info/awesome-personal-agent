@@ -206,9 +206,13 @@ func TestMentionMainSessionWakesIt(t *testing.T) {
 	e := setup(t, 0)
 	e.svc.Attach(e.x)
 	e.wakeHarness("hx")
-	e.setPolicy(func(p *policy.Policy) { main := "legacy:hx"; p.MainAgentID = &main })
+	e.setPolicy(func(p *policy.Policy) { p.MainExecutor = "hx" })
 	parent := e.newItem("ask main", nil, nil)
 	e.open(parent)
+	self := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "main", Via: domain.ViaCLI}, Level: authz.LevelDelegate, CredentialAgentID: "hx"}
+	if _, err := e.mention(self, map[string]any{"id": parent, "text": "我自己", "mentions": []string{domain.MentionMain}}); err == nil || !strings.Contains(err.Error(), delegation.BlockSelf) {
+		t.Fatalf("the main agent cannot mention the main session: %v", err)
+	}
 	m, err := e.mention(owner, map[string]any{"id": parent, "text": "你怎么看", "mentions": []string{domain.MentionMain}})
 	if err != nil {
 		t.Fatal(err)
