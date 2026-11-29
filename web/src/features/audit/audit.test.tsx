@@ -110,6 +110,23 @@ describe("诊断 › 操作记录（Agent 改动、规矩改动并入）", () =>
     await waitFor(() => expect(s.posts.at(-1)).toEqual({ url: "/v1/items/itm_a/revert", body: { event: 7 } }));
   });
 
+  it("Agent 替本人标的已读按次撤销：说明回到今天页，确认后 POST /deliveries/{id}/unread 并带理由", async () => {
+    const s = server();
+    ROWS.push(row(5, { args: { type: "delivery.read" }, object: "batch-result:run_9", who: who("agent", "cred_y"), agent: "pi",
+      steps: [{ seq: 5, type: "delivery.read" }], revert: { ok: true } }));
+    try {
+      mount(s.impl, "/audit?agent=pi");
+      const r = await list();
+      expect(await r.findByText("把一条提醒标为已读")).toBeInTheDocument();
+      await userEvent.click(r.getByRole("button", { name: "撤销" }));
+      expect(r.getByText("这条提醒回到今天页，等你自己看。")).toBeInTheDocument();
+      await userEvent.click(r.getByRole("button", { name: "确认" }));
+      await waitFor(() => expect(s.posts.at(-1)).toEqual({ url: "/v1/deliveries/batch-result%3Arun_9/unread", body: { reason: "本人在操作记录里撤销" } }));
+    } finally {
+      ROWS.pop();
+    }
+  });
+
   it("一页装得下时没有「更早的」", async () => {
     const s = server();
     mount(s.impl, "/audit?view=");

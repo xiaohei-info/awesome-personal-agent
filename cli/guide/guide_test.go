@@ -140,3 +140,21 @@ func TestTemplateFollowsTheCallersCard(t *testing.T) {
 		t.Fatalf("unreadable card must fall back to the static template: %s", out)
 	}
 }
+
+// 替本人标已读的规则只在常驻说明里写一次，按权限卡给："处理来源事件"开着才写，且写明边界（拿不准就问、只限本人的不替做）。
+func TestTemplateStatesWhenRemindersMayBeClearedForTheUser(t *testing.T) {
+	open := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{},"source_events":{}},"tool":"read"}}`, "--template")
+	for _, want := range []string{"Settled reminders are yours to clear", "the user said so in chat, or the ledger shows the result",
+		"apa reminder read <id> --reason", "one line or not at all", "Not sure it is settled: ask", "Never for what only the user can do (exit 20)"} {
+		if !strings.Contains(open, want) {
+			t.Errorf("template lacks %q:\n%s", want, open)
+		}
+	}
+	closed := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{}},"tool":"read"}}`, "--template")
+	if strings.Contains(closed, "apa reminder read") {
+		t.Errorf("a card without handle source events must not get the rule:\n%s", closed)
+	}
+	if code, out, _ := runGuide(t); code != 0 || !strings.Contains(out, "reminder read <id> --reason R") {
+		t.Errorf("apa guide lacks the reminder commands: %s", out)
+	}
+}

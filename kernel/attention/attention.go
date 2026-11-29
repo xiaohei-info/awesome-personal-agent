@@ -331,7 +331,7 @@ func (a *Attention) briefDone(tx *store.Tx, pol policy.Policy, it domain.Item) e
 // 一次回答只推一次（id 带回答时刻）：之后的事项变化既不重推也不作废它；撤回后再答是新的一次。
 func (a *Attention) agentAnswered(tx *store.Tx, pol policy.Policy, it domain.Item) error {
 	r := it.Ask.Resolution
-	id := fmt.Sprintf("agent-answer:%s:%d", it.ID, r.ResolvedAt.UnixNano())
+	id := fmt.Sprintf("%s%s:%d", delivery.AgentAnswerPrefix, it.ID, r.ResolvedAt.UnixNano())
 	if known, err := a.known(tx, id); err != nil || known {
 		return err
 	}

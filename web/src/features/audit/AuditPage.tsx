@@ -56,11 +56,13 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const unread = a.steps[0]?.type === "delivery.read"; // Agent 替本人标的已读：撤销即放回未读
   const undo = async () => {
     setBusy(true);
     setError(null);
     try {
       if (a.change) await api.post("/audit/rule-changes/" + a.seq + "/revert");
+      else if (unread) await api.post("/deliveries/" + encodeURIComponent(a.object) + "/unread", { reason: t.unreadReason });
       else await api.post("/items/" + encodeURIComponent(a.object) + "/revert", { event: a.seq });
       setAsking(false);
       onChanged();
@@ -97,7 +99,7 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
       {can && !asking && <button type="button" onClick={() => setAsking(true)}>{c ? t.revertRule : t.revert}</button>}
       {can && asking && (
         <div className="actions">
-          {!c && <p className="sub">{t.revertWhat}</p>}
+          {!c && <p className="sub">{unread ? t.unreadWhat : t.revertWhat}</p>}
           <button type="button" className="primary" disabled={busy} onClick={() => void undo()}>{t.confirm}</button>
           <button type="button" onClick={() => setAsking(false)}>{t.cancel}</button>
         </div>

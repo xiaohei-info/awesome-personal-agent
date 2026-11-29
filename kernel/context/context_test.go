@@ -567,3 +567,24 @@ func TestInjectKeepsSummaryLinesAndDedupesByConversation(t *testing.T) {
 		}
 	}
 }
+
+// 注入的提醒行只附一句机制提示（规则在常驻说明里，不随每轮重复）：只给 Agent 能替本人标已读的提醒类，
+// 决策类与"Agent 替你答了"不带。
+func TestInjectedReminderCarriesOnlyTheReadHint(t *testing.T) {
+	r := Result{Deliveries: []DeliveryEntry{
+		{ID: "batch-result:run_1@agent", Class: "reminder", Title: "并发上限要不要从 4 调到 8"},
+		{ID: "agent-answer:itm_1:5", Class: "reminder", Title: "Agent 替你答了：排期"},
+		{ID: "decision:itm_2", Class: "decision", Title: "选哪个方案", Options: []string{"a: A", "b: B"}},
+	}}
+	out := r.Inject()
+	want := "- 提醒 batch-result:run_1@agent | reminder | 并发上限要不要从 4 调到 8\n  本人已明确处理过的：apa reminder read batch-result:run_1@agent --reason <依据>\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("reminder line lacks the hint:\n%s", out)
+	}
+	if n := strings.Count(out, "apa reminder read"); n != 1 {
+		t.Fatalf("hint on %d lines, want only the plain reminder:\n%s", n, out)
+	}
+	if strings.Contains(out, "拿不准") || strings.Contains(out, "Not sure") {
+		t.Fatalf("the rule itself belongs to the standing instructions, not every turn:\n%s", out)
+	}
+}

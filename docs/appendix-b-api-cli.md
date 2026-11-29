@@ -85,6 +85,10 @@
 | `apa source backlog score [--source]` | 影子打分：用判断端点给积压按批（每批不超过判断端点的 `max_batch`）打分，只写带 `shadow` 的判断记录，不改处置、不建事项、不问对话端点；输出 `scored`、`skipped`（外发范围不允许送出的，或判断端点没有给出概率的）；没有判断端点时返回 6（说明没有判断端点），不写记录；模型已暂停时返回 6（`models_paused`），什么也不做（主文档 §8.7、§9.3） | delegate | |
 | `apa source backlog rejudge [--source] [--limit N]` | 放开重判：剩余积压（含已 `expired` 与旧原因）按分数从高到低（没有判断端点时按落盘顺序，由对话端点逐条回答同一道初筛题）走完整流水线；进入建议流的数量受每日上限 `backlog_release_per_day` 约束，被忽略的不占额度，当天用完只推迟、次日继续；`--limit N` 把本次进入建议流的数量再压到 N 以内；输出 `requeued`、`deferred`；模型已暂停时返回 6（`models_paused`），不放回任何事件（主文档 §8.7、§9.3） | delegate | |
 | `apa source backlog restore --from <时间> --to <时间> [--source] [--dry-run]` | 把时间段内被旧级联的判断忽略、没有判断记录的事件放回积压（未判定原因 `restored`），之后只经上面三步重判（主文档 §9.3）；`--dry-run` 只返回命中条数与按来源的分布，不写入 | delegate（`--dry-run` 为 observer） | |
+| **提醒** | | | |
+| `apa reminder list` | 今天页上本人还没看的提醒（Web 未读里的提醒类，同 `GET /deliveries/unread?class=reminder`）：来源处理结论带条目与各条的处理状态，条目都已处理的不列 | observer | |
+| `apa reminder read <id> --reason <理由>` | 替本人把一条提醒标已读（`delivery.read`，属"处理来源事件"）：理由必填，记进事件；两层都推的另一条（`<id>@agent`）一并标。只能标提醒类，"Agent 替你答了"与决策、简报、健康类只有本人（20）；只在本人已在对话里明确说过、或账本里有可核对的结果时用（主文档 §6.9、§14.3） | delegate、运行凭据（"处理来源事件"） | 2、4、5、6、20、23 |
+| `apa reminder unread <id> [--reason <理由>]` | 撤销一次标已读（`delivery.unread`）：本人那份回到 Web 未读，不重新推送；没标过已读为 6 | delegate、运行凭据（"处理来源事件"） | 2、4、5、6、20、23 |
 | **对外** | | | |
 | `apa events --follow [--cursor]` | 跟随事件流 | observer | |
 | `apa ext list` | 列出仓库提供的 ext | 无 | |
@@ -116,7 +120,7 @@
 |---|---|---|
 | 查看 | `credential.list`（只有 Web 登录）、`executor.list`、`executor.pending`、`delegate.dispatch_list`、`delegate.mentionable`、`blob.get` | 退出码 23 |
 | 整理事项 | `decision.request`；`delegate.create`、`delegate.attach`、`delegate.mention`、`delegate.report`、`delegate.dispatch`、`delegate.dispatch_update`；`followmsg.handback`；`rule.create_timer`；`material.commit`、`material.link`、`material.add`、`blob.put`；`inbound.capture`；`project.create`、`project.update`、`project.checkout.set`、`project.checkout.remove`；`executor.declare`；`agents.check`、`agents.sync`；`item.create`、`item.update`、`item.transition`、`item.relate`、`item.progress`。按状态归组：以 `proposed` 之外的阶段新建、使事项离开 `proposed` 或 `needs_input` 的转阶段为"替我拍板"；改事项的指定 Agent、改项目的对话捕获开关为"改日常规则与提醒" | 退出码 23；做过的可在"Agent 改动"撤回 |
-| 处理来源事件 | `inbound.propose_unjudged`、`inbound.attach_event`、`inbound.remind`、`inbound.split`、`inbound.unmerge`、`inbound.ignore_unjudged`、`inbound.backlog_rules`、`inbound.backlog_score`、`inbound.backlog_rejudge`、`inbound.backlog_restore`；`source.replay`、`source.fetch_attachment` | 退出码 23 |
+| 处理来源事件 | `inbound.propose_unjudged`、`inbound.attach_event`、`inbound.remind`、`inbound.split`、`inbound.unmerge`、`inbound.ignore_unjudged`、`inbound.backlog_rules`、`inbound.backlog_score`、`inbound.backlog_rejudge`、`inbound.backlog_restore`；`source.replay`、`source.fetch_attachment`；`delivery.read`、`delivery.unread`（标提醒已读与撤销；本人在 Web 不看权限卡。按状态归组：Agent 对提醒类以外的投递或"Agent 替你答了"做为"只有本人"） | 退出码 23 |
 | 替我拍板 | `decision.answer`、`proposal.accept`、`proposal.dismiss`、`proposal.attach`、`proposal.merge`、`revision.confirm`、`revision.reject`、`channel.answer`。按状态归组：回答 AGENTS.md 漂移问题、确认或拒绝规范类修订为"改日常规则与提醒"。`channel.answer` 是本人经渠道回答，只看渠道回答人白名单，不看权限卡 | 退出码 23，不写入；`web_url` 指向该对象。修订在这一组没开时留待确认（主文档 §14.3） |
 | 改日常规则与提醒 | `source.set_enabled`、`source.rename`、`source.set_content_retention`、`source.set_handling_mode`（只有 Web 上的本人能改，组开着时 Agent 得 20）、`retention.set`；`instance.create`、`instance.update`、`instance.toggle`、`instance.run`；`run.stop`、`item.revert`；`rule.set_mode`；`judgment.review`；`material.revert`、`material.update`；`agents.resolve`。按状态归组：新建或修改实例时改了它的执行 Agent 为"Agent 与执行者配置" | 退出码 23，`web_url` 指向该动作的设置页 |
 | 接入来源 | `source.webhook_key`、`source.webhook_revoke`、`source.register`、`source.register_script`、`source.update`、`source.update_script` | 退出码 23 |
@@ -253,7 +257,9 @@
 | 投递 | `GET /deliveries/next?wait=` | 长轮询领取；有租约 | 渠道 ext 密钥；网关插件 token（worker 及以上，只领唤醒类投递） |
 | | `POST /deliveries/{id}/ack`，`/fail`，`/answer` | 送达、失败、转达回答 | 同上 |
 | | `POST /channels/identify` | 渠道 ext 上报谁发来了识别口令：`{code, sender, display}`。`sender` 是平台用户 ID；ext 密钥的渠道须与发起识别的渠道一致，口令不符、已用过或过期返回 404。不写名单 | ext（channel） |
-| | `GET /deliveries/unread`，`POST /deliveries/{id}/read` | Web 未读；`read` 即本人确认（投递转 `acknowledged`） | Web 登录 |
+| | `GET /deliveries/unread?class=` | Web 未读（今天页的提醒、诊断里的健康卡）；`class` 只列这一类（如 `reminder`）。条目都已处理的来源处理结论不列。外部钥匙按来源档位裁，与 `GET /context` 的投递同一口径：够不到的不列，只有元信息的不带摘要与选项，出自多个来源的（来源处理结论）只给元信息（主文档 §14.14） | observer |
+| | `POST /deliveries/{id}/read` | 标已读（`delivery.read`）：投递转 `acknowledged`，两层都推的另一条（`<id>@agent` 与本人那份互为另一条）一并标，记 `delivery.read`（操作者、理由、载荷 `{"ids"}`）。请求体可带 `{"reason"}`：本人在 Web 可省略，Agent 必填（缺为 400，超过 500 字为 400）；Agent 只能标提醒类，提醒类以外与"Agent 替你答了"为 20（`hard_line`）；权限卡没开"处理来源事件"为 23；已作废为 409。返回 `{"id", "read": [这次标了的]}` | Web 登录；delegate、运行凭据（"处理来源事件"） |
+| | `POST /deliveries/{id}/unread` | 撤销标已读（`delivery.unread`）：本人那份（`<id>@agent` 取它的基础那份）从 `acknowledged` 回到 Web 未读（`fallback_web`，清掉已读时间），不重新推送；记 `delivery.unread`；没标过已读为 409。请求体与判定同 `read`。返回 `{"id", "unread": [...]}` | Web 登录；delegate、运行凭据（"处理来源事件"） |
 | | `GET /deliveries/today` | 今天的推送计数，与打扰日上限同口径（主文档 §7.4）；只读 | Web 登录 |
 | | `GET /source-results?date=` | 某个本地日（`YYYY-MM-DD`，默认今天）的来源处理结论卡 `{"date", "results": [投递 + "handled"]}`：条目状态与 Web 未读同一处现算，两层都推时只列基础那份；日期写错 400（主文档 §9.3） | observer |
 | | `GET /forms/{令牌}` | 旧的一次性表单链接：302 到需要登录的 `/decisions`，不兑现令牌、不回答 | 不需要凭据 |
@@ -578,6 +584,13 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 声明待确认的说明（2026-11-29，不改账本结构，主文档 §14.12）：只做加法，`GET /settings/declarations` 与 `GET /settings/commands`（命令 `executor.pending`）的每一行多出 `declared_by`（提交或登记该版本的操作者，取自该版本的 `executor.declared`，本人直接登记的取 `executor.confirmed`；早于事件日志的版本没有）与 `warnings`（命令警示类别码 `command_missing`、`command_temp`、`command_test`，没有时省略）。不改已有字段，调用方不必改动。
 
 停用声明与批处理说明跟随内置（2026-11-29，不改账本结构，主文档 §9.3、§14.12，决定 105）：只做加法。声明多一个状态 `disabled`（`executors_declaration.state` 是自由文本，不迁移）；新增命令 `executor.disable`、`executor.enable`，路由 `POST /settings/declarations/{harness}/disable|enable`，CLI `apa executors declaration disable|enable`，内部事件 `executor.disabled`、`executor.enabled`；`GET /executors` 的行多出可选的 `disabled`，讨论 @ 的类别码多出 `declaration_disabled`。已有声明与名录不变。回退到旧二进制时停用的声明在旧程序里找不到生效版本，按"没有已确认的声明"处理，不会被悄悄恢复。批处理说明 `source_pipeline.batch_prompt` 的含义不变（空串跟随内置）；内置 `source-batch` 模板改了内容与条目顺序（先忽略、再挂靠、再并入、再口头提醒，最后才建新建议），存了自定义说明的部署不受影响，要跟随新版在设置页点"恢复跟随内置"（即把这一项存为空串）。
+
+Agent 替本人标提醒已读（2026-11-29，主文档 §6.9、§14.3）不改账本结构、不迁移：
+
+- 新增路由 `POST /deliveries/{id}/unread`、命令 `delivery.read`、`delivery.unread`（属"处理来源事件"）与命令行 `apa reminder list|read|unread`；新增内部事件 `delivery.read`、`delivery.unread`（不在 B.4 的对外稳定集合里）。
+- **行为变化**：`GET /deliveries/unread` 从只给 Web 登录改为按"查看"读（observer 及以上），另接受 `class`；`POST /deliveries/{id}/read` 改走命令管线：Agent 凭据可以标提醒类（理由必填），本人在 Web 照旧不要理由，现在每次标已读都记一条 `delivery.read`；两层都推的提醒标一条即两条都标（本人在 Web 点"知道了"时 Agent 层那条也不再带进下一次对话）。`acknowledged` 不再只表示本人确认，操作者看 `delivery.read` 事件。"Agent 替你答了"不再并入低优先级合并摘要。
+- 常驻指令版本 6 → 7：工作台约定加一条"本人已明确处理过的提醒替本人标已读"；注入里提醒类的每条另带一行 `apa reminder read` 的机制提示；推送尾部的转述约定同步改写。旧插件下一轮会看到"常驻指令已过期"。
+- 回滚到旧二进制：`delivery.read` 事件照旧留在账本里（旧二进制按未知内部事件读），撤销路由与命令不再可用，Agent 标已读被拒；已标的投递保持 `acknowledged`。
 
 来源处理结论的条目（2026-11-29，主文档 §9.3）只做加法，不改账本结构、不迁移：投递内容新增可选的 `entries`，投递新增只读的 `created_at`；新增只读路由 `GET /source-results` 与命令行 `apa source results`。**行为变化**：`GET /deliveries/unread` 里条目都已处理的来源处理结论卡不再列出（视同已读，账本上的投递状态不改），同日多卡里同一对象的条目只留在最新一张。升级前投出的卡没有条目，照旧显示；回滚到旧二进制后 `entries` 被忽略，卡回到只有正文、要手点"知道了"。
 

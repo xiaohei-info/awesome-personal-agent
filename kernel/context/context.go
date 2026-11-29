@@ -33,7 +33,7 @@ import (
 
 // InstructionVersion 是常驻指令的当前版本；插件带着自己持有的版本来问，过期就提示更新。
 // 常驻指令（`apa guide`）的内容变化时递增。
-const InstructionVersion = 6
+const InstructionVersion = 7
 
 // Module 登记会话游标表。游标是事件序号，只属于本模块。
 var Module = store.Module{Name: "context", Migrations: []store.Migration{{
@@ -712,6 +712,9 @@ func (r Result) Inject() string {
 		}
 		if d.Action != "" {
 			line(&tail, "  建议：", d.Action)
+		}
+		if delivery.AgentReadable(domain.Delivery{ID: d.ID, Class: domain.DeliveryClass(d.Class)}) { // 规则在常驻说明里，这里只给机制
+			line(&tail, "  本人已明确处理过的：apa reminder read ", d.ID, " --reason <依据>")
 		}
 	}
 	for _, u := range r.Unattached {
