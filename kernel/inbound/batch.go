@@ -231,7 +231,7 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 			}
 		}
 		// 没指定处理的执行者时与其他后台运行同一口径：日常执行者（default_executor），不借主会话的身份与权限（§9.3）。
-		id, source := executors.Pipeline(pol)
+		id, source := executors.Pick(pol, executors.Selection{Runner: executors.RunnerSourceBatch}) // 与 apa executors --runner source_batch 的预览同一取值
 		target, err = executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerSourceBatch, Host: s.o.Batch.Host})
 		return err
 	}); err != nil {

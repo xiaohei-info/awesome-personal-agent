@@ -1,6 +1,7 @@
 #!/bin/sh
 # 在 macOS 上把 LaunchAgent 跑着的 apa 换成新二进制（设计 §16.5 升级不改写已有数据）。
 # 用法：deploy/launchd/update.sh <新二进制>
+#   新二进制同目录有 hosted-reader（托管文档与 AGENTS.md 的只读读取器）时一并装到主程序旁边；没有时警告，内核退回按 PATH 找。
 #   环境变量（都有默认值）：APA_HOME（~/.apa）、APA_LAUNCHD_LABEL（info.xiaohei.apa）、
 #   APA_INSTALL（~/.local/bin/apa）、APA_SIGN_ID（同 APA_LAUNCHD_LABEL）、APA_FORCE=1 跳过"有在跑的任务"检查。
 # 步骤：重启前确认没有在跑或排队的运行 → 备份账本与旧二进制 → 记下账本序号与阶段分布 →
@@ -63,6 +64,17 @@ chmod 755 "$tmp"
 codesign -f -s - -i "$sign_id" -r="designated => identifier \"$sign_id\"" "$tmp"
 mv -f "$tmp" "$install"
 codesign -dv "$install" 2>&1 | grep '^Identifier='
+# 读取器随主程序发行，内核先找主程序同目录（cli/serve readerArgv）；它会读外置盘上的检出，同样以固定标识重签。
+reader=$(dirname "$new")/hosted-reader
+if [ -x "$reader" ]; then
+	rtmp=$(dirname "$install")/hosted-reader.new
+	cp "$reader" "$rtmp"
+	chmod 755 "$rtmp"
+	codesign -f -s - -i "$sign_id.hosted-reader" -r="designated => identifier \"$sign_id.hosted-reader\"" "$rtmp"
+	mv -f "$rtmp" "$(dirname "$install")/hosted-reader"
+else
+	echo "warning: no hosted-reader beside $new; AGENTS.md and hosted material reads need it on PATH" >&2
+fi
 
 launchctl kickstart -k "gui/$(id -u)/$label"
 sleep 10

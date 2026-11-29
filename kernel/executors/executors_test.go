@@ -50,6 +50,15 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 			t.Fatalf("%+v: got %s %s", c.sel, id, source)
 		}
 	}
+	// 来源批处理：没选来源处理线时取日常执行者，选了取它；事项、规则不参与（与 inbound 拉起同一取值）。
+	if id, source := Pick(pol, Selection{Runner: RunnerSourceBatch, Rule: "r"}); id != "host.a" || source != SourceDefault {
+		t.Fatalf("source batch default: %s %s", id, source)
+	}
+	pp := pol
+	pp.SourcePipeline.Executor = "host.far"
+	if id, source := Pick(pp, Selection{Runner: RunnerSourceBatch, Item: "y"}); id != "host.far" || source != SourcePipeline {
+		t.Fatalf("source batch pipeline: %s %s", id, source)
+	}
 	if err := e.st.View(bg, func(tx *store.Tx) error {
 		resolve := func(w Want) Target {
 			w.Host = "apa-host"
