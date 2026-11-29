@@ -19,6 +19,8 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/connectors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/conn"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
 //go:embed connector.yaml
@@ -79,7 +81,7 @@ func truncate(s string, n int) string {
 func (c *channel) Send(ctx context.Context, m conn.Message) (conn.Receipt, error) {
 	body := m.Summary
 	if m.Recommend != "" {
-		body = strings.TrimSpace(body + "\n推荐：" + m.Recommend)
+		body = strings.TrimSpace(body + domain.T("\n推荐：", "\nRecommended: ") + m.Recommend)
 	}
 	if body == "" {
 		body = m.Title

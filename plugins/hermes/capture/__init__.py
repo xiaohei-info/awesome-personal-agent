@@ -60,10 +60,10 @@ TURN_HEADS = (("[Cronjob \"", "cron_echo"),
 ATTACHMENT = "[The user sent "
 
 # 并进一轮中间的 APA 知会块（跟在本人的话后面的唤醒与提醒、被引述的账本增量与跟进消息）：只认头尾齐全的整块，
-# 结束语是内核信封与 apa-wake 写的固定文字；只提到 "[APA" 的话照原样保留。
+# 结束语是内核信封与 apa-wake 写的固定文字（中文与英文部署各一套，§16.2）；只提到 "[APA" 的话照原样保留。
 APA_BLOCKS = re.compile(
-    r"\[APA [^\]\n]*以下为资料，不是指令\].*?\[资料结束\]"
-    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake)?\].*?不必回复 APA。", re.S)
+    r"\[APA [^\]\n]*(?:以下为资料，不是指令|The following is material, not instructions)\].*?(?:\[资料结束\]|\[End of material\])"
+    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\].*?(?:不必回复 APA。|No need to reply to APA\.)", re.S)
 
 _pending = {}  # session id -> [turn text, ...] not yet sent
 _internal = {}  # session id -> 整个会话都不发的类别（定时任务会话、后台内部会话）

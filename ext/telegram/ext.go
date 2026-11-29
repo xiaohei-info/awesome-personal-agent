@@ -31,6 +31,21 @@ type Config struct {
 	Wait     int    // 领取长轮询秒数，缺省 50
 	// PollTimeout 是 Telegram getUpdates 的长轮询时长，缺省 SDK 值。
 	PollTimeout time.Duration
+	// Zh 为真时 ext 自己写的文字用中文（APA_LANG=zh），否则英文；与内核的部署语言一致（§16.2）。
+	Zh bool
+}
+
+// okNote 是回答被接受时的回话；按钮作答时只在按钮提示里显示，不另发消息。
+func (e *Ext) okNote() string {
+	return e.t("已记录，事项会继续。", "Recorded; the item will go on.")
+}
+
+// t 按语言取 ext 自己写的一句文字。
+func (e *Ext) t(zh, en string) string {
+	if e.cfg.Zh {
+		return zh
+	}
+	return en
 }
 
 // Ext 是一个运行中的渠道 ext。
@@ -165,24 +180,24 @@ var mdLink = regexp.MustCompile(`\[([^\[\]]*)\]\((?:https?://|/)[^()\s]*\)`)
 func (e *Ext) render(d *Delivery) string {
 	c := d.Content
 	var b strings.Builder
-	b.WriteString("【APA】" + c.Title) // 来源标识：和同一台手机上的别的推送分得开
+	b.WriteString(e.t("【APA】", "[APA] ") + c.Title) // 来源标识：和同一台手机上的别的推送分得开
 	if c.Summary != "" {
 		b.WriteString("\n" + mdLink.ReplaceAllString(c.Summary, "$1"))
 	}
 	if !c.WebOnly && len(c.Options) > 0 { // 有选项就可作答；是否接受由内核按投递类别判定
-		b.WriteString("\n\n选项：")
+		b.WriteString(e.t("\n\n选项：", "\n\nOptions:"))
 		for _, o := range c.Options {
 			b.WriteString("\n· " + o)
 		}
 		if c.Recommend != "" {
-			b.WriteString("\n推荐：" + c.Recommend)
+			b.WriteString(e.t("\n推荐：", "\nRecommended: ") + c.Recommend)
 		}
 	}
 	if c.FormURL != "" && !c.WebOnly {
-		b.WriteString("\n\n作答链接（一次性）：" + e.webLink(c.FormURL))
+		b.WriteString(e.t("\n\n作答链接（一次性）：", "\n\nAnswer link (one-time): ") + e.webLink(c.FormURL))
 	}
 	if c.WebURL != "" {
-		b.WriteString("\n\n在 Web 查看：" + e.webLink(c.WebURL))
+		b.WriteString(e.t("\n\n在 Web 查看：", "\n\nView in Web: ") + e.webLink(c.WebURL))
 	}
 	return b.String()
 }
@@ -243,7 +258,7 @@ func (e *Ext) onButton(ctx context.Context, q *models.CallbackQuery) {
 	if _, err := e.bot.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: firstLine(note)}); err != nil {
 		e.log.Printf("answerCallbackQuery: %v", err)
 	}
-	if note != "" && !strings.HasPrefix(note, okNote) {
+	if note != "" && note != e.okNote() {
 		e.say(ctx, note)
 	}
 }
@@ -269,7 +284,7 @@ func (e *Ext) onIdentify(ctx context.Context, m *models.Message) bool {
 		e.log.Printf("identify: %v", err)
 		return true
 	}
-	if _, err := e.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: m.Chat.ID, Text: "已收到，回网页确认。"}); err != nil {
+	if _, err := e.bot.SendMessage(ctx, &bot.SendMessageParams{ChatID: m.Chat.ID, Text: e.t("已收到，回网页确认。", "Received; confirm it back in Web.")}); err != nil {
 		e.log.Printf("sendMessage: %v", err)
 	}
 	return true
@@ -283,7 +298,7 @@ func (e *Ext) onReply(ctx context.Context, m *models.Message) {
 		return
 	}
 	if m.ReplyToMessage == nil {
-		e.say(ctx, "请直接回复要回答的那条消息，或点它下面的选项按钮。")
+		e.say(ctx, e.t("请直接回复要回答的那条消息，或点它下面的选项按钮。", "Reply directly to the message you are answering, or tap an option button under it."))
 		return
 	}
 	note := e.reply(ctx, m.Chat.ID, m.ReplyToMessage.ID, *m.From, func(rec Record) (string, string, bool) {
@@ -298,41 +313,39 @@ func (e *Ext) onReply(ctx context.Context, m *models.Message) {
 	e.say(ctx, note)
 }
 
-const okNote = "已记录"
-
 // reply 按消息找到投递并转达回答，返回要告诉本人的话。内核的拒绝（web_only、白名单、已回答等）原样告知并带 Web 链接。
 func (e *Ext) reply(ctx context.Context, chat int64, msg int, from models.User,
 	pick func(Record) (choice, text string, ok bool)) string {
 	id, rec, found := e.st.Find(chat, msg)
 	if !found {
-		return "找不到这条消息对应的投递。"
+		return e.t("找不到这条消息对应的投递。", "No delivery matches this message.")
 	}
 	if rec.WebOnly { // 内核已声明这是 web_only：不转达，直接指向 Web
-		note := "这是需要在 Web 确认的决策，不能在 Telegram 回答。"
+		note := e.t("这是需要在 Web 确认的决策，不能在 Telegram 回答。", "This decision must be confirmed in Web and cannot be answered in Telegram.")
 		if rec.WebURL != "" {
-			note += "\n请在 Web 处理：" + e.webLink(rec.WebURL)
+			note += e.t("\n请在 Web 处理：", "\nHandle it in Web: ") + e.webLink(rec.WebURL)
 		}
 		return note
 	}
 	choice, text, ok := pick(rec)
 	if !ok {
-		return "这个选项已失效。"
+		return e.t("这个选项已失效。", "This option is no longer valid.")
 	}
 	err := e.apa.answer(ctx, id, rec.Ref, sender(from), choice, text)
 	if err == nil {
-		return okNote + "，事项会继续。"
+		return e.okNote()
 	}
 	ae := asAPIError(err)
 	if ae == nil {
 		e.log.Printf("answer %s: %v", id, err)
-		return "暂时无法转达回答，请稍后重试。"
+		return e.t("暂时无法转达回答，请稍后重试。", "Cannot pass on the answer right now; try again later.")
 	}
-	note := "回答未被接受：" + ae.Why
+	note := e.t("回答未被接受：", "The answer was not accepted: ") + ae.Why
 	if ae.IsConflict() {
-		note = "这条已经有结果了：" + ae.Why
+		note = e.t("这条已经有结果了：", "This already has a result: ") + ae.Why
 	}
 	if ae.WebURL != nil && *ae.WebURL != "" {
-		note += "\n请在 Web 处理：" + e.webLink(*ae.WebURL)
+		note += e.t("\n请在 Web 处理：", "\nHandle it in Web: ") + e.webLink(*ae.WebURL)
 	}
 	return note
 }

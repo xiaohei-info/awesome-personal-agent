@@ -36,7 +36,7 @@ const (
 // Main 读取环境并运行到 ctx 结束。st 为 nil 时用状态文件；测试可注入。
 func Main(ctx context.Context, env func(string) string, stderr io.Writer, st Store) error {
 	lg := log.New(stderr, "telegram-ext: ", log.LstdFlags)
-	cfg := Config{APAURL: env("APA_URL"), APAKey: env("APA_EXT_KEY"), BotToken: env("TG_BOT"), BotAPI: env("TG_API"), WebBase: env("APA_WEB_URL")}
+	cfg := Config{APAURL: env("APA_URL"), APAKey: env("APA_EXT_KEY"), BotToken: env("TG_BOT"), BotAPI: env("TG_API"), WebBase: env("APA_WEB_URL"), Zh: env("APA_LANG") == "zh"}
 
 	if env("APA_EXT_CHECK") == "1" {
 		fb, err := fakebot.New()
@@ -45,7 +45,7 @@ func Main(ctx context.Context, env func(string) string, stderr io.Writer, st Sto
 		}
 		defer fb.Close()
 		fb.OnSend = func(b *fakebot.Bot, s fakebot.Sent) {
-			if len(s.Buttons) > 0 && strings.HasPrefix(s.Text, "【APA】"+checkAnswerTitle) {
+			if len(s.Buttons) > 0 && (strings.HasPrefix(s.Text, "【APA】"+checkAnswerTitle) || strings.HasPrefix(s.Text, "[APA] "+checkAnswerTitle)) {
 				b.Press(s.Chat, s.ID, models.User{ID: checkSenderID, Username: "check-user"}, s.Buttons[0])
 			}
 		}
