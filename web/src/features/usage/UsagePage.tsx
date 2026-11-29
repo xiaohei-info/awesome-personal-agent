@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Skeleton } from "../../app/ui";
+import { CappedList, Skeleton } from "../../app/ui";
 import { PageHead } from "../../app/page";
 import { errorText, locale, useLang, useT } from "../../app/i18n";
 import { useRaw } from "../../app/raw";
@@ -294,17 +294,10 @@ function Uses({ rows, all, byCount, title }: { rows: Row[]; all: Counts; byCount
       </li>
     );
   };
-  const rest = groups.slice(TOP_USES);
   return (
     <section className="panel" aria-label={title}>
       <h2>{title}</h2>
-      <ul className="usage-list">{groups.slice(0, TOP_USES).map(item)}</ul>
-      {rest.length > 0 && (
-        <details>
-          <summary>{t.more(rest.length)}</summary>
-          <ul className="usage-list">{rest.map(item)}</ul>
-        </details>
-      )}
+      <CappedList className="usage-list" items={groups} limit={TOP_USES} render={item} />
     </section>
   );
 }

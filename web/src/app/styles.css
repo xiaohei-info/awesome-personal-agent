@@ -721,8 +721,6 @@ main .usage-trend > header h2 { margin: 0; }
 .usage-list > li > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; overflow-wrap: anywhere; }
 .usage-bar { display: flex; height: 7px; margin-top: 3px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
 .usage-bar.silent { background: none; border: 1px dashed var(--line-2); }
-.usage-list + details { margin-top: 10px; }
-.usage-list + details .usage-list { margin-top: 10px; }
 .usage-donut { position: relative; width: 160px; margin: 0 auto 10px; }
 .usage-donut > b { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font: 600 15px/1 var(--serif); }
 .usage-models > li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; overflow-wrap: anywhere; }
@@ -734,6 +732,6 @@ main .usage-trend > header h2 { margin: 0; }
 .usage-details th, .usage-details td { padding: 7px 10px; white-space: nowrap; }
 @media (max-width: 820px) {
   .usage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .usage-controls fieldset.seg-radio label, .usage-details > summary, .usage-split summary { min-height: 44px; }
-  .usage-split summary, .usage-details > summary { align-content: center; }
+  .usage-controls fieldset.seg-radio label, .usage-details > summary, .usage-split .more-link { min-height: 44px; }
+  .usage-details > summary { align-content: center; }
 }
