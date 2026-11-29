@@ -335,7 +335,9 @@ func (b builder) run(id string) (*RunRef, error) {
 func RefOf(run domain.Run) *RunRef {
 	r := &RunRef{ID: run.ID, State: string(run.State)}
 	if a := run.AgentSnapshot; a != nil {
-		r.Executor, r.Name, r.Model, r.ModelFrom, r.Thinking, r.ThinkingFrom = a.Executor, a.AgentName, a.ConfiguredModel, a.ModelFrom, a.ConfiguredThinking, a.ThinkingFrom
+		r.Executor, r.Name = a.Executor, a.AgentName
+		r.Model, r.ModelFrom = a.Model()
+		r.Thinking, r.ThinkingFrom = a.Thinking()
 	}
 	return r
 }

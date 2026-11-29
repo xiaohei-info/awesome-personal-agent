@@ -160,7 +160,7 @@ describe("事项的讨论", () => {
     await stream.findByText("日志里是缓存过期");
     const reply = stream.getByText("日志里是缓存过期").closest("li")!;
     expect(within(reply).getAllByRole("link", { name: "构建机 · Codex" })[0]).toHaveAttribute("href", "/executors/exe_1");
-    expect(within(reply).getByText("模型 opus（本次指定） · 思考：执行者自带")).toBeInTheDocument();
+    expect(within(reply).getByText("Opus（本次指定） · 思考：执行者自带")).toBeInTheDocument();
     expect(stream.getByText(/停下了这次运行/)).toBeInTheDocument();
   });
   it("回复在跑的 @：默认勾着「同时递给正在跑的 …」，发送走 POST /runs/{run}/steer 并带 reply_to；没递到在那条下写一次；取消勾选照常发言", async () => {

@@ -140,7 +140,8 @@ func AddRun(ctx context.Context, st *store.Store, runsDir string, res proc.Resul
 	return st.Update(ctx, func(tx *store.Tx) error {
 		r := Record{Key: Key{Part: PartAgent, Purpose: string(run.Category)}, Counts: Counts{Requests: 1, Undeclared: 1}, Run: run.ID}
 		if a := run.AgentSnapshot; a != nil {
-			r.Agent, r.Model = a.AgentName, a.ConfiguredModel
+			r.Agent = a.AgentName
+			r.Model, _ = a.Model() // 执行者回报的实际模型优先，其次是生效值
 		}
 		recs, err := executors.Records(tx, executors.StateActive)
 		if err != nil {

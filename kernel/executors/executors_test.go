@@ -440,6 +440,18 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"steer unknown arg key": mod(func(d *Declaration) {
 			d.Headless.Steer = &Cancel{Command: []string{"send", "{text}"}, ExecutorArgs: []string{"nope"}}
 		}),
+		"inspect without paths": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}}
+		}),
+		"inspect bad path": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}, Model: "Model"}
+		}),
+		"inspect bad placeholder": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{prompt}"}}, Model: "$.Model"}
+		}),
+		"inspect unknown arg key": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls"}, ExecutorArgs: []string{"nope"}}, Model: "$.Model"}
+		}),
 		"empty selfcheck":     mod(func(d *Declaration) { d.Selfcheck = &Selfcheck{} }),
 		"half name":           mod(func(d *Declaration) { d.Name = &Label{Zh: "甲"} }),
 		"tools on undeclared": mod(func(d *Declaration) { d.Headless.Tools = map[string][]Label{"full": {{Zh: "终端", En: "Terminal"}}} }),

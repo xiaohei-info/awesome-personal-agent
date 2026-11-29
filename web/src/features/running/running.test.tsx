@@ -61,7 +61,7 @@ describe("正在跑（界面设计 §9.11）", () => {
     expect(list.getByRole("link", { name: "团队执行者" })).toHaveAttribute("href", "/executors/team");
     expect(list.getByRole("link", { name: "整理诊断页" })).toHaveAttribute("href", "/items/itm_1#discussion");
     expect(list.getByText(/已跑 1h 5m · 发起 讨论里 @ · 在哪 mbp/)).toBeInTheDocument();
-    expect(list.getByText("模型 opus（执行者默认） · 思考 high（本次指定）")).toBeInTheDocument();
+    expect(list.getByText("Opus（执行者默认） · 思考 高（本次指定）")).toBeInTheDocument();
     expect(list.getByRole("link", { name: "看这次运行" })).toHaveAttribute("href", "/runs/run_1");
     expect(list.getByText("执行者自己派出的，APA 只在跟")).toBeInTheDocument(); // 没有 Run 的派活不给停止
     expect(list.getAllByRole("button", { name: "停止" })).toHaveLength(1);
