@@ -270,6 +270,10 @@ func TestPackDeclaresWhatC14Lists(t *testing.T) {
 		t.Fatalf("run-task: %+v", k)
 	}
 	for name, pr := range p.Prompts {
+		// §13.6 提示词：结束回合就结束运行，等待要在前台，做完必须回报
+		if !strings.Contains(pr.Body, "结束回合即结束本次运行") || !strings.Contains(pr.Body, "用前台等待") || !strings.Contains(pr.Body, "做完必须") {
+			t.Errorf("prompt %s lacks the end-of-turn rule", name)
+		}
 		for _, hn := range []string{"claude", "codex", "hermes", "openclaw", "himalaya"} {
 			if strings.Contains(strings.ToLower(pr.Body), hn) {
 				t.Errorf("prompt %s mentions %q", name, hn)
