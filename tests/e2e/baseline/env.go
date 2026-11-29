@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 )
 
 const (
@@ -144,7 +145,14 @@ func Run(m *testing.M) int {
 		reap()
 		return 0
 	}
+	// 先清掉继承的 APA_ 变量：在委派运行里跑测试时，APA_RUN_CONTEXT 会让 CLI 连到线上内核。
+	home, err := isolation.Scrub()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	defer func() {
+		os.RemoveAll(home)
 		if buildDir != "" {
 			os.RemoveAll(buildDir)
 		}
@@ -256,10 +264,15 @@ func (e *Env) fatal(format string, a ...any) {
 	e.T.Fatalf(format, a...)
 }
 
+// env 是拉起 apa 的环境：不带继承的 APA_ 变量，只指向本环境；会连到线上时直接失败（isolation.Check）。
 func (e *Env) env(url, token string) []string {
-	env := append(os.Environ(), "APA_HOME="+e.Home, "APA_URL="+url)
+	extra := []string{"APA_HOME=" + e.Home, "APA_URL=" + url}
 	if token != "" {
-		env = append(env, "APA_TOKEN="+token)
+		extra = append(extra, "APA_TOKEN="+token)
+	}
+	env, err := isolation.Env(extra...)
+	if err != nil {
+		e.fatal("拒绝拉起 apa: %v", err)
 	}
 	return env
 }
