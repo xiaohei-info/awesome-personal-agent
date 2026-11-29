@@ -12,8 +12,13 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Register 登记本模块的命令：run.stop。
-func Register(x *command.Executor) error { return x.Register(stopSpec()) }
+// Register 登记本模块的命令：run.stop、run.steer。
+func Register(x *command.Executor) error {
+	if err := x.Register(stopSpec()); err != nil {
+		return err
+	}
+	return x.Register(steerSpec())
+}
 
 type stopIn struct {
 	Run string `json:"run"`

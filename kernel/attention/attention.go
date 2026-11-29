@@ -191,7 +191,7 @@ func (a *Attention) Sync(tx *store.Tx) error {
 		for _, en := range es {
 			after = en.Event.Seq
 			switch en.Event.Type {
-			case domain.EvDelegationReported, domain.EvRunStopped: // 停止只给发起方一条（runStopped）
+			case domain.EvDelegationReported, domain.EvRunStopped, domain.EvRunSteerDelivered: // 停止只给发起方一条（runStopped）；递话没送达同（steerFailed）
 				results = append(results, en.Event)
 			case domain.EvRunFinished: // 被中断也只给发起方一条（runInterrupted）
 				if interrupted(en.Event) {
@@ -221,6 +221,8 @@ func (a *Attention) Sync(tx *store.Tx) error {
 			switch e.Type {
 			case domain.EvRunStopped:
 				handle = a.runStopped
+			case domain.EvRunSteerDelivered:
+				handle = a.steerFailed
 			case domain.EvRunFinished:
 				handle = a.runInterrupted
 			}

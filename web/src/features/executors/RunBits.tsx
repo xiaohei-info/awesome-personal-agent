@@ -79,3 +79,58 @@ export function StopRun({ run, onStopped }: { run: string; onStopped?: () => voi
     </span>
   );
 }
+
+/** 递话的结果（POST /runs/{id}/steer）：delivered 为真是送达，queued 是还在排队、开始后递；都不是即没送达（fault 是类别码）。 */
+export interface SteerOutcome { delivered: boolean; queued?: boolean; fault?: string; comment?: string }
+
+/** 结果只说一次：送达、排队中存下，或没送达（运行照常）。 */
+export function SteerNote({ out }: { out: SteerOutcome }) {
+  const t = useT(strings);
+  const text = out.delivered ? t.steerSent : out.queued ? t.steerQueued : t.steerFailed;
+  return <span className={"sub steer-note" + (out.delivered || out.queued ? "" : " bad")} role="status">{text}</span>;
+}
+
+/** 给在途的运行追加要求：展开一个输入框，POST /runs/{id}/steer；话会记在讨论里。只有 steerable 的运行才给这个入口，能不能递由服务端判。 */
+export function SteerRun({ run, onSent }: { run: string; onSent?: () => void }) {
+  const t = useT(strings);
+  const { api } = useSession();
+  const { reload } = useRunning();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [out, setOut] = useState<SteerOutcome | null>(null);
+  const send = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setOut(await api.post<SteerOutcome>("/runs/" + encodeURIComponent(run) + "/steer", { text: text.trim() }));
+      setText("");
+      setOpen(false);
+      reload();
+      onSent?.();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="actions steer-run">
+      {!open ? (
+        <button type="button" onClick={() => { setOpen(true); setOut(null); }}>{t.steer}</button>
+      ) : (
+        <form className="steer-form" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <textarea rows={2} aria-label={t.steerLabel} value={text} autoFocus onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } if (e.key === "Escape") setOpen(false); }} />
+          <span className="sub">{t.steerHint}</span>
+          <button type="submit" className="primary" disabled={busy || !text.trim()}>{t.steerSend}</button>
+          <button type="button" onClick={() => setOpen(false)}>{t.cancel}</button>
+        </form>
+      )}
+      {out && <SteerNote out={out} />}
+      {error != null && <ErrorNote error={error} />}
+    </span>
+  );
+}

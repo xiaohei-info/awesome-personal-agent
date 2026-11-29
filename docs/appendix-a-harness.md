@@ -69,10 +69,11 @@
 | `overrides` | 可选，需要 `headless`。可覆盖参数：`{键: {label: {zh, en}, args: ["--标志", "{键}"], choices: [...], role?}}`。`choices` 必填，列出允许的取值；`role` 取 `model` 或 `thinking`（各至多一项），据此把生效值写进运行记录的 `configured_model`、`configured_thinking`。键不能与 `executor_args` 重名，不能是凭据形态的名字。生效值按 单次委派（`apa delegate --start --model/--thinking/--override`）> 本人给执行者定的默认（执行者页，`PUT /executors/{id}/overrides`）> 不传 取，取值必须在 `choices` 里；都没有时不追加标志，行为与不声明相同。拼法固定为 [标志, 值]，模型与调用方碰不到命令 |
 | `headless.cancel` | 可选。`{command: [...], executor_args?: [键]}`：停掉执行者那边这次运行所起会话的命令，占位符 `{run_id}`、`{session_id}`，`executor_args` 列出要追加的执行者参数（须是声明里的键）。运行以失败、超时或停服收尾，或内核重启时发现进程已不在，外呼调用器各调一次（30 秒，只带白名单环境、不带凭据），失败附在运行的失败说明里。内核停掉的只是本机进程，执行者自己的会话要靠它停 |
 | `headless.await` | 可选。写法同 `headless.cancel`：按运行 id 或会话句柄找到执行者那边这次运行所起的会话，等到它结束并像 `headless.command` 一样输出结果（会话 id、回报结构）；它也是"这次运行还活着吗"的查询：会话还在跑就等，已正常结束就直接输出结果，已不在时以 `exit_codes.gone` 退出，找不到时以 `exit_codes.not_started` 退出，连不上时以 `exit_codes.unreachable` 退出，其他非零退出按失败。只在执行者的会话不随本机进程结束（由别的守护进程拉起）时声明。带它的委派即开工运行在内核关停时只杀本机进程、不判失败、不调取消命令，重启后在同一个 Run 上改跑它，时限仍从首次拉起算（主文档 §13.6） |
+| `headless.steer` | 可选。写法同 `headless.cancel`，占位符另有 `{text}`（必须出现）：把一段话递给执行者那边这次运行所起的会话，正文作为一个参数原样交出（不经 shell 拼接）。本人或 Agent 给在跑的运行追加要求时（`POST /runs/{id}/steer`、`apa run steer`、讨论里回复在跑的 @，主文档 §13.6），外呼调用器调一次（30 秒，只带白名单环境、不带凭据），零退出即送达；只通知、不等对方答复，输出不入账。排队中的运行拉起后再递，找不到会话时退避重试。没声明的执行者不能递话，界面不给入口，命令返回原因；声明后新拉起的运行才带它 |
 | `headless.remote_args` | 可选。执行者不在 APA 主机上（名录条目的 `host` 不是本机）时追加的标志，占位符只有 `{report_schema}`。这样的运行不发运行凭据，回报走结构化输出：内核从 stdout 取回报结构兜底回执（主文档 §13.6） |
 | `selfcheck.command` | 可选。自检命令，输出格式见 A.1。由 `apa doctor` 在 APA 主机上以运行它的账号执行，不经外呼调用器；与声明的其余部分一样，经本人在 Web 确认后才会被执行 |
 
-**拼法**（所有后台运行同一处：委派即开工与 @、规则后台运行、任务型、来源批处理、续接，主文档 §13.6）：`headless.command`（展开占位符；`executor_args` 与生效的 `overrides` 放在 `{executor_args}` 处，没有就紧跟模板之后）→ 本人没开"带人格和记忆"时的 `headless.no_persona` → 设置的后台思考档对应的 `headless.effort`（执行者有生效的 `role: thinking` 覆盖时不追加）→ `headless.output` → 以本人身份运行时的 `main_session.args` → 权限卡工具档位对应的 `headless.access` 标志 → 执行者不在 APA 主机上时的 `remote_args` → 续接时的 `headless.resume`，否则 `session.assign`。取消与续等命令按 `headless.cancel`、`headless.await` 另拼。命令只来自本人确认的声明；调用方与本人给的只有执行者句柄里的结构化取值与 `choices` 里的值。~~委派即开工的拼法：`headless.command` → 实例选项 → `executor_args` → 生效的 `overrides` → …~~ **已取消（2026-11-28）**：实例选项随 Agent 卡取消，所有后台运行共用一处拼装（决定 102）。
+**拼法**（所有后台运行同一处：委派即开工与 @、规则后台运行、任务型、来源批处理、续接，主文档 §13.6）：`headless.command`（展开占位符；`executor_args` 与生效的 `overrides` 放在 `{executor_args}` 处，没有就紧跟模板之后）→ 本人没开"带人格和记忆"时的 `headless.no_persona` → 设置的后台思考档对应的 `headless.effort`（执行者有生效的 `role: thinking` 覆盖时不追加）→ `headless.output` → 以本人身份运行时的 `main_session.args` → 权限卡工具档位对应的 `headless.access` 标志 → 执行者不在 APA 主机上时的 `remote_args` → 续接时的 `headless.resume`，否则 `session.assign`。取消、续等与递话命令按 `headless.cancel`、`headless.await`、`headless.steer` 另拼（递话命令的 `{text}` 留到递话时由外呼调用器替换）。命令只来自本人确认的声明；调用方与本人给的只有执行者句柄里的结构化取值与 `choices` 里的值。~~委派即开工的拼法：`headless.command` → 实例选项 → `executor_args` → 生效的 `overrides` → …~~ **已取消（2026-11-28）**：实例选项随 Agent 卡取消，所有后台运行共用一处拼装（决定 102）。
 
 通用示例（一个外部 agent 管理器，多个 profile 各是一个执行者；`<agent-manager>`、profile 名与模型名都是占位）：
 
@@ -92,6 +93,7 @@ headless:
   remote_args: ["--output-schema", "{report_schema}"]
   cancel: {command: ["<path>/cancel-by-label", "apa_run={run_id}"]}
   await: {command: ["<path>/await-by-label", "apa_run={run_id}"]}
+  steer: {command: ["<path>/steer-by-label", "apa_run={run_id}", "{text}"]}
   # 包装脚本把管理器的"守护进程不可达、超时、空输出"报为 75，把"会话已关闭"报为 4、"找不到会话"报为 3
   exit_codes: {unreachable: [75], gone: [4], not_started: [3]}
 executors:
@@ -100,6 +102,16 @@ executors:
 ```
 
 这样确认一次，两个执行者共用一张权限卡；本人可在执行者页给 `<profile-a>` 定默认模型，单次委派还能换成另一个列出的值。
+
+外部 agent 管理器 Paseo 的递话（`headless.steer`）：`paseo [--host <主机:端口>] send <agentId> --behavior steer --no-wait --prompt <正文>`。会话 id（`agentId`）要到运行结束才从输出里取到，所以递话命令与取消命令一样按拉起时打的标签 `apa_run=<run_id>` 找回 agent；跨机执行者的句柄带 `host`，在 `steer.executor_args` 里列出 `host` 就会追加 `--host`。APA 主机的服务进程不在 Paseo 的 agent 里（环境里没有 `PASEO_AGENT_ID`），按"人"发送，`steer` 合法（`paseo send --help`）。命令模板里不能出现花括号（会被当成占位符），写成：
+
+```yaml
+  steer:
+    command: ["/bin/sh", "-c", "r=\"$1\"; t=\"$2\"; shift 2; id=$(<paseo> \"$@\" ls -g --label apa_run=\"$r\" -q | head -n 1); if [ -z \"$id\" ]; then echo \"no agent labelled apa_run=$r\" >&2; exit 3; fi; exec <paseo> \"$@\" send \"$id\" --behavior steer --no-wait --prompt \"$t\"", "apa-steer", "{run_id}", "{text}"]
+    executor_args: [host]
+```
+
+刚拉起时 agent 可能还没登记好标签，这时以非零退出即可：排队后才递的话由内核退避重试（主文档 §13.6）。是否真能递进当前回合由 `MEAS-EXTCLI-STEER`（主文档 §21.3）在接入时证实。
 
 **运行用量契约**（`headless.usage`，可选）。内核只按这份声明读运行的 token 用量（主文档 §8.6），任何 harness 的适配器照此声明即可回报，内核没有针对某个 harness 的解析。
 
@@ -211,6 +223,7 @@ Hermes 结构化输出的末行是 `result` 事件，只带 `session_id` 和 `ex
 | MEAS-HERMES-TOKEN | 有条件成立 | 命题：`terminal` 子进程保留 `APA_TOKEN`。条件：以客户端环境带 `APA_TOKEN`、`APA_RUN` 启动 `hermes chat -t terminal`，模型在终端里读到二者均已设置；这是实测构建上一次性运行的结果，没有区分进程内执行与共享网关继承（共享网关会留着拉起它的客户端的变量，见上，因此不能证明按运行隔离的凭据到得了终端）。v0.23.0 及以后按运行传值走 `terminal.client_env_passthrough` 与 `APA_RUN_CONTEXT`，未实测。构建与版本号说明同 MEAS-ALL-CRED |
 | MEAS-HOST-SESSENV | 成立 | 命题：插件能让会话内模型在终端跑的子进程带上这个会话的身份，且不同会话互不串值。读源码：`hermes_cli/plugins_context.py` 的 `register_session_env(names, resolver)`，注入在 `tools/environments/local.py` 的 `_inject_session_context_env`，以子进程所属会话的 `HERMES_SESSION_ID` 调 resolver，结果经凭据清洗（`HERMES_*` 名字保留给核心）。本机探针（2026-11-28，源码 `92f1bd2a56`）：注册 `APA_SESSION`、`APA_HARNESS` 后，两个会话下起的前台终端子进程分别读到各自的会话 id 与 `hermes`，无会话时为空；后台终端未单独测 |
 | MEAS-EXTCLI-ENV | 成立 | 命题：外部 agent 管理器 Paseo 以命令行拉起的 agent 能收到 `--env KEY=VAL` 传入的变量。本机实测（2026-11-28）：`paseo run --profile <profile> --task <标题> --env APA_PROBE=<值>` 拉起的最小 agent 执行 `printenv APA_PROBE` 输出传入的值。同时记下：带 `--profile` 必须带 `--task`；`--json` 返回 `agentId`、`status`；`--output-schema` 时只输出结构化结果、不带 `agentId`；中止 CLI 进程不会停掉守护进程里的 agent，取消要按标签找回 agent；本机包装脚本把 profile 的 `--model`、`--thinking` 插在用户参数之前，后给的同名参数生效（思考档取值不在该模型的可选范围内时由 Paseo 静默回落到默认值），`--cwd` 在调用方自己运行于 agent 管理器的工作区里时被忽略（改用调用方的工作区），APA 主机上的服务进程不在任何工作区里，不受影响（未在服务进程下实测） |
+| MEAS-EXTCLI-STEER | 待证实 | 命题：Paseo 的 `send --behavior steer --no-wait` 能把一段话递进守护进程里正在跑的 agent 的当前回合（声明的 `headless.steer`，主文档 §13.6）。已核对：`paseo send --help` 列出 `--behavior queue\|steer\|interrupt`、`--no-wait`、`--host`，人发出时 `steer` 合法；开发验收用替身验证了拼法、本机与跨机参数、排队后递与没送达（`kernel/background` 的递话用例）。未在真实 agent 上实测 |
 | MEAS-HOST-CTX | 待实测 | 命题：v0.23.0 及以后，一次性命令的工具跑在共享网关里时，`APA_RUN_CONTEXT` 经 `terminal.client_env_passthrough` 到达插件工具与 `terminal` 子进程，且不同运行互不串值。已读源码确认，未在真实运行中验证。由 v0.2.0 本机升级验证清单 L9（第三档运行形态）证实（主文档 §20.4、§21.3） |
 | SPIKE-SESSION-KIND | **已取消（2026-11-20）**：会话类型不再参与判定，不再需要证实。原结论：开发部分已定（取法如下）；真实 harness 上的证实由 L9 承接 | 命题：插件能可靠取得会话类型。取法按 Hermes 源码（`gateway/session_context.py`、`gateway/session.py`）确定：网关为每个回合绑定 `HERMES_SESSION_PLATFORM`、`HERMES_SESSION_SOURCE`（CLI、TUI 绑这一项）、`HERMES_SESSION_CHAT_TYPE`（`dm`、`group`、`channel`、`thread`）和 `HERMES_SESSION_USER_ID`，插件经 `get_session_env` 读取，不经模型。规则（`plugins/hermes/tools/run_context.py:session_kind`，所有发出 `apa` 的插件共用）：平台与来源都为空、`cli`、`tui` 或 `local` 的终端会话固定报 `direct`；网关会话的 `chat_type` 为 `dm` 且有发送者时报 `direct`，为 `group`、`channel`、`thread` 时报 `group`；`api_server`、`webhook` 等非聊天入口、`dm` 却没有发送者、类型缺失或不认识、Hermes 的会话模块读不到或读取抛错，一律报 `unknown`。不继承网关进程环境里已有的 `APA_SESSION_KIND`；唤醒回合用运行凭据，不带会话类型。工具 schema 没有会话类型参数。开发验收用 `STUB_HARNESS` 与会话来源替身验证上报（`plugins/hermes/tests/tools/test_tools.py`、`tests/core/test_core.py`、`tests/wake/test_wake.py`），内核一侧见 `tests/contract/authz/session_kind_test.go`。仍待真实 harness 证实：Telegram 观察模式、Slack 共享话题这类"类型是 `dm` 或频道但本人之外的人也能发言"的共享会话是否都被标成 `group`（源码里有 `shared_session` 标记，但没有对应的 `HERMES_SESSION_*` 变量），以及一个允许多个发送者的私聊是否都是本人；L9 在私聊与多人会话各发起一次凭原话的代答，私聊被接受、多人会话被拒（退出码 23）。证实前如发现共享会话被报成 `direct`，插件改为对该平台报 `unknown`，内核不变 |
 | SPIKE-SESSION-KIND-OWNCHAT | **已取消（2026-11-20）**：会话类型不再参与判定。原状态：待实测 | 命题：Hermes 自带的一对一聊天界面（宿主的 Bot 聊天入口）上报的平台、来源与聊天类型能与多人会话可靠区分。判定顺序见下文"聊天里处置"：多人聊天类型永远先判 `group`；这类界面的平台或来源若不在"只有本人的入口"名单里、聊天类型又不是 `dm`，会落到 `unknown`，凭原话的代答会被拒。取值由 v0.2.0 本机升级验证清单 L17 实测后写回本行（主文档 §20.4、§21.3）；规则的改法见下文"聊天里处置" |

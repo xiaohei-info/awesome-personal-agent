@@ -99,6 +99,8 @@ type Options struct {
 	// ContextDir 是外呼调用器写运行上下文文件的目录（proc.Options.ContextDir）：声明以 {run_context} 把路径交给
 	// 不继承环境变量的执行者（§7.7）。空表示 {run_context} 展开为空。
 	ContextDir string
+	// Steer 是外呼调用器的递话（§13.6）；为空时递话一律按没送达记。
+	Steer Steerer
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
 	// RerunInterrupted 为真时，委派子事项的运行被中断后由内核重跑一次：讨论里的那条说明 @ 同一个执行者，与本人在讨论里重跑同一条路；
@@ -444,7 +446,7 @@ func (s *Service) launch(ctx context.Context, c rules.Call, f facts, sp spec, ho
 		dir = workDir
 	}
 	run.SessionID = built.SessionID
-	return s.enqueue(ctx, c, f, how, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Exits: built.Exits}}, nil)
+	return s.enqueue(ctx, c, f, how, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}}, nil)
 }
 
 // enqueue 在一个事务里写 Run、运行关联与 launched 审计记录（与 also 一起提交），再交调度器。

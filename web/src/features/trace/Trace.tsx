@@ -183,6 +183,8 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "run": {
       // 以 Agent 本人身份运行时写明这次在哪里做、按哪一级设置；选了对话里却还没打开唤醒时说原因（§13.6）。
       if (a.state === "finished" && a.result) return <>{t.runResult[String(a.result)] ?? t.run.finished}</>;
+      if (a.state === "steered") return <>{t.steered(a.executor ? executor(String(a.executor)) : "", a.delivery === "queued")}「<MarkdownInline source={String(a.text ?? "")} />」</>;
+      if (a.state === "steer_failed") return <>{t.run.steer_failed}{a.fault && t.steerFault[String(a.fault)] ? `（${t.steerFault[String(a.fault)]}）` : ""}</>;
       if (a.state !== "launched" || a.runner !== "main_session") return <>{t.run[String(a.state)] ?? t.internal}</>;
       const how = t.launched[String(a.launch)] ?? t.run.launched;
       const from = t.launchFrom[String(a.from)];

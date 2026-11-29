@@ -117,6 +117,8 @@ type Spec struct {
 	// Await 是续等命令（声明的 headless.await，已展开）：执行者那边的会话不随本机进程结束时才有。有它的运行在内核关停时
 	// 只杀本机进程，Run 留在 running、不调 Cancel；重启后 Recover 在同一个 Run 上改跑它，时限从首次拉起算。
 	Await []string `json:"await,omitempty"`
+	// Steer 是递话命令（声明的 headless.steer，已展开，正文占位 {text} 留到递话时替换）：没有它的运行不能递话（Dispatcher.Steer）。
+	Steer []string `json:"steer,omitempty"`
 	// Exits 是声明里与重试、中断有关的退出码语义（headless.exit_codes 的 unreachable、gone、not_started）：
 	// 暂时连不上不判失败、不调 Cancel，按 retry 退避再试；见 Dispatcher.run。
 	Exits domain.RunExits `json:"exits,omitzero"`
@@ -276,6 +278,7 @@ func scan(rows *store.Rows) (Record, error) {
 		return rec, fmt.Errorf("proc: run %s spec: %w", id, err)
 	}
 	r.AgentSnapshot = rec.Spec.Agent
+	r.Steerable = len(rec.Spec.Steer) > 0 && !r.State.Terminal()
 	if n, ok := exit.(int64); ok {
 		c := int(n)
 		r.ExitCode = &c

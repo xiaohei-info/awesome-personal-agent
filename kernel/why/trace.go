@@ -884,6 +884,11 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 		}
 	case t == domain.EvRunStopped: // 谁停下了这次运行；事项保持原样，可重跑或改派（§13.6）
 		e.Kind, e.Args = KRun, map[string]any{"state": "stopped"}
+	case t == domain.EvRunSteered || t == domain.EvRunSteerDelivered: // 递话与它的送达结果（§13.6）
+		e.Kind, e.Args = KRun, steerArgs(t, en.Event.Payload)
+		if t == domain.EvRunSteerDelivered {
+			e.Mech = true
+		}
 	case t == domain.EvHealthAlert:
 		e.Who, e.Kind, e.Mech = Who{Kind: WhoSystem}, KAlert, true
 	case t == domain.EvCommandRejected:
@@ -920,6 +925,9 @@ func (b builder) child(k domain.Item) ([]Entry, error) {
 			e = delegationEntry(e, t, p)
 		case domain.EvCommandRejected:
 			e.Kind = KRejected
+		case domain.EvRunSteered, domain.EvRunSteerDelivered: // 递话写在父事项的讨论里，送没送达跟着显示在那条发言上
+			e.Kind, e.Args = KRun, steerArgs(t, en.Event.Payload)
+			e.Mech = t == domain.EvRunSteerDelivered
 		default:
 			continue
 		}
@@ -1072,4 +1080,37 @@ func strs(v any) []string {
 func isNotFound(err error) bool {
 	e, ok := err.(*domain.Error)
 	return ok && e.Code == domain.CodeNotFound
+}
+
+// steerArgs 是递话一行的参数：state 为 steered（递了一段话，带正文、发言、去向）、steer_delivered 或 steer_failed（带类别码）。
+// run 是递给的那次运行，comment 是它在讨论里的那条发言。
+func steerArgs(t string, payload json.RawMessage) map[string]any {
+	var p struct {
+		Run       string `json:"run_id"`
+		Comment   string `json:"comment"`
+		Item      string `json:"item"`
+		Executor  string `json:"executor"`
+		Text      string `json:"text"`
+		Delivery  string `json:"delivery"`
+		Delivered bool   `json:"delivered"`
+		Fault     string `json:"fault"`
+		Deferred  bool   `json:"deferred"`
+	}
+	_ = json.Unmarshal(payload, &p)
+	a := map[string]any{"run": p.Run, "comment": p.Comment}
+	if t == domain.EvRunSteered {
+		a["state"], a["text"], a["delivery"], a["item"] = "steered", p.Text, p.Delivery, p.Item
+		if p.Executor != "" {
+			a["executor"] = p.Executor
+		}
+		return a
+	}
+	a["state"] = "steer_delivered"
+	if !p.Delivered {
+		a["state"], a["fault"] = "steer_failed", p.Fault
+	}
+	if p.Deferred {
+		a["deferred"] = true
+	}
+	return a
 }

@@ -1,7 +1,7 @@
 // Package runs 是 apa 的运行记录命令组（附录 B.1「可观测」，设计 §6.11、§13.6、§15.3）：run list、run show、
-// run active（正在跑）、run trace（一次运行的轨迹）、run stop（中途停止）。
+// run active（正在跑）、run trace（一次运行的轨迹）、run stop（中途停止）、run steer（给在跑的运行递话）。
 //
-// 薄客户端：只调 GET /v1/runs、GET /v1/runs/{id}、GET /v1/runs/active、GET /v1/runs/{id}/trace 与 POST /v1/runs/{id}/stop，
+// 薄客户端：只调 GET /v1/runs、GET /v1/runs/{id}、GET /v1/runs/active、GET /v1/runs/{id}/trace、POST /v1/runs/{id}/stop 与 POST /v1/runs/{id}/steer，
 // 筛选、授权与字段裁剪（不含命令规格）全由内核完成；
 // 这里不做业务判定，也不直接访问存储。
 package runs
@@ -22,7 +22,7 @@ import (
 
 func init() { client.Register("run", usageHint, run) }
 
-const usageHint = "usage: apa run list [--state <s>] [--category <c>] [--target <id>] [--agent <id>] [--executor <id>] [--limit <n>] | show <id> [--pretty] | active | trace <id> | stop <id>"
+const usageHint = "usage: apa run list [--state <s>] [--category <c>] [--target <id>] [--agent <id>] [--executor <id>] [--limit <n>] | show <id> [--pretty] | active | trace <id> | stop <id> | steer <id> --text <t> [--reply-to <comment>]"
 
 func usage(why string) error { return domain.NewError(domain.CodeInvalidRequest, why, usageHint) }
 
@@ -44,6 +44,8 @@ func run(c *client.Ctx, args []string) error {
 			return err
 		}
 		return c.Print(out)
+	case "steer":
+		return steer(c, args[1:])
 	case "trace", "stop":
 		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
 			return usage("apa run " + args[0] + " takes exactly one run id")
@@ -162,4 +164,26 @@ func detail(r domain.Run) string {
 		add("finished", r.FinishedAt.Format(time.RFC3339))
 	}
 	return b.String()
+}
+
+// steer 给在跑的运行递一段话：记成讨论里的一条发言，运行在跑时当场递，排队中的拉起后递；没送达时 delivered 为 false 并带类别码。
+func steer(c *client.Ctx, args []string) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return usage("apa run steer takes a run id first")
+	}
+	fs := flag.NewFlagSet("run steer", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	text, reply := fs.String("text", "", ""), fs.String("reply-to", "", "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || strings.TrimSpace(*text) == "" {
+		return usage("apa run steer <id> needs --text")
+	}
+	body := map[string]string{"text": *text}
+	if *reply != "" {
+		body["reply_to"] = *reply
+	}
+	var out json.RawMessage
+	if err := c.Do(context.Background(), "POST", "/runs/"+url.PathEscape(args[0])+"/steer", body, &out); err != nil {
+		return err
+	}
+	return c.Print(out)
 }

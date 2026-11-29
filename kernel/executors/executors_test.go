@@ -433,6 +433,13 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"half wake gap": mod(func(d *Declaration) {
 			d.MainSession = &MainSession{WakeMissing: []WakeGap{{Label: Label{"甲", "a"}, How: Label{Zh: "乙"}}}}
 		}),
+		"steer without text": mod(func(d *Declaration) { d.Headless.Steer = &Cancel{Command: []string{"send", "{run_id}"}} }),
+		"steer bad placeholder": mod(func(d *Declaration) {
+			d.Headless.Steer = &Cancel{Command: []string{"send", "{prompt}", "{text}"}}
+		}),
+		"steer unknown arg key": mod(func(d *Declaration) {
+			d.Headless.Steer = &Cancel{Command: []string{"send", "{text}"}, ExecutorArgs: []string{"nope"}}
+		}),
 		"empty selfcheck":     mod(func(d *Declaration) { d.Selfcheck = &Selfcheck{} }),
 		"half name":           mod(func(d *Declaration) { d.Name = &Label{Zh: "甲"} }),
 		"tools on undeclared": mod(func(d *Declaration) { d.Headless.Tools = map[string][]Label{"full": {{Zh: "终端", En: "Terminal"}}} }),

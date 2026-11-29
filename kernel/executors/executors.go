@@ -89,6 +89,10 @@ type Headless struct {
 	// 内核关停时只杀本机进程、不判失败、不调 Cancel；重启后在同一个 Run 上改跑它，等到对方结束并像原命令一样输出结果，
 	// 时限仍从首次拉起算；对方已不在时它以非零退出，按失败落账。写法同 Cancel。
 	Await *Cancel `json:"await,omitempty"`
+	// Steer 是给在跑的这次运行递一段话的命令（附录 A.2，可选）：本人或 Agent 在讨论里给正在跑的执行者追加要求时，外呼调用器调一次。
+	// Command 里除 {run_id}、{session_id} 外必须有 {text}（递的正文，作为一个参数原样交出）；只通知、不等对方答复，
+	// 以零退出为送达。没声明的执行者不能递话，界面不给入口。写法同 Cancel。
+	Steer *Cancel `json:"steer,omitempty"`
 	// RemoteArgs 只在执行者不在 APA 主机上时追加：那样的运行不发运行凭据，回报走结构化输出（§13.6）。
 	RemoteArgs []string         `json:"remote_args,omitempty"`
 	ExitCodes  map[string][]int `json:"exit_codes,omitempty"`
@@ -596,6 +600,7 @@ var (
 	// 回报结构（JSON Schema）的路径，{run_id} 是这次运行的 id。
 	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_context}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
+	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	remotePlaceholders = map[string]bool{"{report_schema}": true}
 	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
 )
@@ -618,15 +623,22 @@ func (h *Headless) validate() error {
 	if n := slices.Index(h.Command, ExecutorArgsMarker); n == 0 || n >= 0 && slices.Contains(h.Command[n+1:], ExecutorArgsMarker) {
 		return invalid("headless.command: %s may appear once, after the program", ExecutorArgsMarker)
 	}
-	for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await} {
+	for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await, "steer": h.Steer} {
 		if c == nil {
 			continue
 		}
 		if len(c.Command) == 0 || slices.Contains(c.Command, "") {
 			return invalid("headless.%s.command must list non-empty argv elements", name)
 		}
+		known := cancelPlaceholders
+		if name == "steer" {
+			known = steerPlaceholders
+			if !slices.ContainsFunc(c.Command, func(a string) bool { return strings.Contains(a, SteerText) }) {
+				return invalid("headless.steer.command must pass the text with %s", SteerText)
+			}
+		}
 		for _, a := range c.Command {
-			if err := checkPlaceholders("headless."+name+".command", a, cancelPlaceholders); err != nil {
+			if err := checkPlaceholders("headless."+name+".command", a, known); err != nil {
 				return err
 			}
 		}

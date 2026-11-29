@@ -20,6 +20,8 @@ export interface RunSnapshot {
   configured_thinking?: string;
   model_from?: string;
   thinking_from?: string;
+  /** 还没结束、且声明有递话命令：可以追加要求（§13.6）。 */
+  steerable?: boolean;
   started_at?: string;
   finished_at?: string;
   exit_code?: number;
@@ -40,7 +42,11 @@ export interface Active {
   origin?: Origin;
   state: string;
   since?: string;
+  /** 递给这次运行的话，按先后；state 为 queued、sending、delivered、failed。 */
+  steers?: SteerRecord[];
 }
+
+export interface SteerRecord { at: string; who: { kind: string; name?: string }; text?: string; item: string; comment: string; state: string; fault?: string }
 
 interface Live { active: Active[] | null; reload: () => void }
 const Ctx = createContext<Live>({ active: null, reload: () => undefined });

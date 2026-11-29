@@ -13,10 +13,12 @@ const started = new Date(Date.now() - 65 * 60000).toISOString();
 const run = { id: "run_1", category: "background", state: "running", target: "itm_1", executor: "team", agent_id: "paseo", agent_name: "团队执行者",
   configured_model: "opus", model_from: "executor", configured_thinking: "high", thinking_from: "once", started_at: started, permission_cap: "edit" };
 
-function server() {
+function server(steerable = false) {
   const posts: string[] = [];
+  const steers: unknown[] = [];
   let active: unknown[] = [
-    { run, item: { id: "itm_1", title: "整理诊断页" }, executor: "team", label: "团队执行者", host: "mbp", origin: { kind: "mention" }, state: "running", since: started },
+    { run: { ...run, steerable }, item: { id: "itm_1", title: "整理诊断页" }, executor: "team", label: "团队执行者", host: "mbp", origin: { kind: "mention" }, state: "running", since: started,
+      ...(steerable && { steers: [{ at: started, who: { kind: "owner" }, text: "先看日志", item: "itm_0", comment: "itm_0.p000002", state: "delivered" }] }) },
     { dispatch: "dsp_1", item: { id: "itm_2", title: "外面派的活" }, executor: "solo", state: "running", since: started, origin: { kind: "session" } },
   ];
   const impl = (async (url: string, init: RequestInit = {}) => {
@@ -27,13 +29,17 @@ function server() {
       active = active.slice(1);
       return json(200, { run: { ...run, state: "stopped" }, item: "itm_1" });
     }
+    if ((init.method ?? "GET") === "POST" && url === "/v1/runs/run_1/steer") {
+      steers.push(JSON.parse(String(init.body)));
+      return json(200, { run: "run_1", item: "itm_0", target: "itm_1", comment: "itm_0.p000003", delivered: true });
+    }
     if (url === "/v1/executors") return json(200, { executors: [{ id: "team", kind: "external-cli", harness: "paseo", agent: "Paseo", label: "团队执行者", host: "mbp", remote: true, startable: true,
       overridable: { model: { label: { zh: "模型", en: "Model" }, choices: ["opus", "sonnet"] } }, overrides: { model: "opus" } }] });
     if (url.startsWith("/v1/runs?executor=team")) return json(200, { runs: [{ ...run, state: "succeeded", id: "run_0", finished_at: started }] });
     if (url.startsWith("/v1/usage")) return json(200, { rows: [{ part: "agent", agent: "团队执行者", requests: 2, input_tokens: 1000, output_tokens: 234 }] });
     return json(404, { code: "not_found", why: "no route", next: "x" });
   }) as unknown as typeof fetch;
-  return { impl, posts };
+  return { impl, posts, steers };
 }
 
 function mount(f: typeof fetch, at: string) {
@@ -70,6 +76,27 @@ describe("正在跑（界面设计 §9.11）", () => {
     await userEvent.click(list.getByRole("button", { name: "停止" }));
     await waitFor(() => expect(s.posts).toEqual(["/v1/runs/run_1/stop"]));
     await waitFor(() => expect(screen.queryByText("整理诊断页")).not.toBeInTheDocument());
+  });
+});
+
+describe("递话（§13.6）", () => {
+  it("能递话的运行行上有「追加要求」：写一句、递过去，说一次结果；递过的话与送没送达列在行下；不能递的不给入口", async () => {
+    const s = server(true);
+    mount(s.impl, "/running");
+    const list = within(await screen.findByRole("list", { name: "正在跑的运行" }));
+    expect(within(list.getByRole("list", { name: "追加的要求" })).getByText(/已递到/)).toBeInTheDocument();
+    await userEvent.click(list.getByRole("button", { name: "追加要求" }));
+    await userEvent.type(list.getByRole("textbox", { name: "要递给正在跑的执行者的话" }), "顺便补测试");
+    await userEvent.click(list.getByRole("button", { name: "递过去" }));
+    await waitFor(() => expect(s.steers).toEqual([{ text: "顺便补测试" }]));
+    expect(await list.findByText("已递到，执行者会在这一轮里看到。")).toBeInTheDocument();
+  });
+
+  it("声明没有递话命令（steerable 为假）：没有「追加要求」", async () => {
+    mount(server().impl, "/running");
+    const list = within(await screen.findByRole("list", { name: "正在跑的运行" }));
+    expect(list.getAllByRole("button", { name: "停止" })).toHaveLength(1);
+    expect(list.queryByRole("button", { name: "追加要求" })).toBeNull();
   });
 });
 

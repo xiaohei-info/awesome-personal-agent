@@ -61,7 +61,7 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiruns.Routes(st, wk, nil, nil)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiruns.Routes(st, wk, nil, nil, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,6 +253,8 @@ func TestRunErrors(t *testing.T) {
 		{"unknown subcommand", obs, []string{"run", "kill"}, domain.CodeInvalidRequest.ExitCode(), "invalid_request"},
 		{"show without id", obs, []string{"run", "show"}, domain.CodeInvalidRequest.ExitCode(), "invalid_request"},
 		{"list stray arg", obs, []string{"run", "list", "extra"}, domain.CodeInvalidRequest.ExitCode(), "invalid_request"},
+		{"steer without text", obs, []string{"run", "steer", "run_x"}, domain.CodeInvalidRequest.ExitCode(), "--text"},
+		{"steer without run", obs, []string{"run", "steer", "--text", "x"}, domain.CodeInvalidRequest.ExitCode(), "run id"},
 		{"no credential", "", []string{"run", "list"}, domain.CodeUnauthenticated.ExitCode(), "unauthenticated"},
 	} {
 		res := r.apa(tc.tok, tc.args...)

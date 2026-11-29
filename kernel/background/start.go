@@ -161,7 +161,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	run := domain.Run{AgentSnapshot: &snap, ID: runID, Category: domain.RunBackground, Runner: executors.RunnerTask, Launch: "headless", Target: child.ID,
 		Harness: t.Program(), Access: access, Basis: &domain.Basis{PolicyVersion: pv, RuleID: ruleOf(c.Basis)}, ChainDepth: depth, SessionID: built.SessionID,
 		TimeoutSec: int(pol.BackgroundRunTimeout() / time.Second)}
-	spec := proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Exits: built.Exits}
+	spec := proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}
 	if err := executors.CheckRun(tx, run); err != nil {
 		return err
 	}
