@@ -28,13 +28,14 @@ const OriginMention = "mention"
 
 // 叫不动的类别码（候选列表的 reason 与命令错误共用，Web 按词表说明）。
 const (
-	BlockItemPhase   = "item_phase"    // 事项不在进行中或等待：只能发言，不能 @ 执行者
-	BlockUnknown     = "unknown"       // 名录里没有这个执行者
-	BlockNotStarted  = "not_startable" // 不是由已确认的无头运行声明登记的，APA 不知道怎么拉起
-	BlockUnavailable = "unavailable"   // 声明所属的 Agent 现在拉不起（停用、权限卡档位不够等）
-	BlockNotAllowed  = "not_allowed"   // 不在项目允许的执行者名单里
-	BlockBusy        = "busy"          // 这个执行者在这件事上还有一次没跑完
-	BlockSelf        = "self"          // 不能 @ 自己
+	BlockItemPhase   = "item_phase"           // 事项不在进行中或等待：只能发言，不能 @ 执行者
+	BlockUnknown     = "unknown"              // 名录里没有这个执行者
+	BlockNotStarted  = "not_startable"        // 不是由已确认的无头运行声明登记的，APA 不知道怎么拉起
+	BlockUnavailable = "unavailable"          // 声明所属的 Agent 现在拉不起（权限卡档位不够等）
+	BlockDisabled    = "declaration_disabled" // 所属声明已被本人停用
+	BlockNotAllowed  = "not_allowed"          // 不在项目允许的执行者名单里
+	BlockBusy        = "busy"                 // 这个执行者在这件事上还有一次没跑完
+	BlockSelf        = "self"                 // 不能 @ 自己
 )
 
 type mentionIn struct {
@@ -239,6 +240,9 @@ func (o Options) blocker(tx *store.Tx, pol policy.Policy, it domain.Item, proj *
 		Host: o.Host, Delegated: true})
 	if err != nil {
 		return "", err
+	}
+	if t.Disabled {
+		return BlockDisabled, nil
 	}
 	if t.AccessReason(t.Access) != "" {
 		return BlockUnavailable, nil

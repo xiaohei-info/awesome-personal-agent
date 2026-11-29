@@ -264,3 +264,17 @@ func TestConnectorRules(t *testing.T) {
 		}
 	}
 }
+
+// 用到 baseline 的测试包必须有调 baseline.Run 的 TestMain（可经包装函数）；testdata 里的反例包不查。
+func TestBaselineTestMain(t *testing.T) {
+	root := t.TempDir()
+	imp := "import (\n\t\"testing\"\n\t\"os\"\n\tb \"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline\"\n)\n"
+	write(t, root, "tests/e2e/missing/a_test.go", "package missing\n"+imp+"var _ = os.Exit\nfunc TestX(t *testing.T) { b.New(t) }\n")
+	write(t, root, "tests/e2e/wrapped/a_test.go", "package wrapped\n"+imp+"func TestMain(m *testing.M) { os.Exit(run(m)) }\nfunc run(m *testing.M) int { return b.Run(m) }\n")
+	write(t, root, "tests/e2e/baseline/testdata/neg/a_test.go", "package neg\n"+imp+"var _ = os.Exit\nfunc TestX(t *testing.T) { b.New(t) }\n")
+	write(t, root, "tests/e2e/baseline/main_test.go", "package baseline\nimport (\"os\"; \"testing\")\nfunc TestMain(m *testing.M) { os.Exit(Run(m)) }\n")
+	got := rules(t, root)
+	if len(got) != 1 || got[0] != "e2e-testmain tests/e2e/missing/a_test.go" {
+		t.Fatalf("got %v", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -544,6 +545,7 @@ func TestPackIsDeclarativeAndToolNeutral(t *testing.T) {
 	if strings.Contains(sb.Body, "另有 N 条在建议页") || !strings.Contains(sb.Body, "口头提醒在消息来源页") {
 		t.Error("source-batch overflow line must name where proposals and verbal reminders actually are")
 	}
+	sourceBatchRulesAgree(t, sb.Body)
 	for _, old := range []string{"triage", "triage-title", "triage-candidates", "triage-draft", "triage-extract", "merge-batch", "capture-prescreen"} {
 		if _, ok := p.Prompts[old]; ok {
 			t.Errorf("removed template %s must not exist", old)
@@ -673,5 +675,40 @@ func TestStructuredRulesDeclareExitsAndSemanticTypes(t *testing.T) {
 	}
 	if got != len(want) {
 		t.Fatalf("found %d of %d structured rules", got, len(want))
+	}
+}
+
+// sourceBatchRulesAgree：批处理说明里"第 N 条"的引用要指向写着对应命令的那一条（调整顺序时最容易错），
+// 并带上吸收进内置的线上规则：先排除后建议、办结回音直接忽略、必须口头提醒的几类、不拼大杂烩、被拦写进「要你定」。
+func sourceBatchRulesAgree(t *testing.T, body string) {
+	t.Helper()
+	item := map[string]string{} // 命令 → 首次出现在第几条
+	num := regexp.MustCompile(`^(\d)\. \*\*`)
+	cur := ""
+	for _, line := range strings.Split(body, "\n") {
+		if m := num.FindStringSubmatch(line); m != nil {
+			cur = m[1]
+		} else if strings.HasPrefix(line, "## ") {
+			cur = ""
+		}
+		for _, cmd := range []string{"apa source ignore", "apa source attach", "--into", "apa source remind", "apa source propose <事件 id>`"} {
+			if _, seen := item[cmd]; !seen && cur != "" && strings.Contains(line, cmd) {
+				item[cmd] = cur
+			}
+		}
+	}
+	if item["apa source ignore"] != "1" || item["apa source attach"] != "2" || item["--into"] != "3" || item["apa source remind"] != "4" || item["apa source propose <事件 id>`"] != "5" {
+		t.Fatalf("source-batch items out of the documented order: %v", item)
+	}
+	for ref, cmd := range map[string]string{"按第 1 条忽略": "apa source ignore", "第 1 条（纯噪声才忽略）": "apa source ignore",
+		"第 2 条（挂到已有事项）": "apa source attach", "第 4 条（口头提醒）": "apa source remind", "按第 2 条挂上": "apa source attach"} {
+		if !strings.Contains(body, ref) || "第 "+item[cmd]+" 条" != ref[strings.Index(ref, "第"):strings.Index(ref, "条")+len("条")] {
+			t.Errorf("reference %q does not point at the %s item", ref, cmd)
+		}
+	}
+	for _, want := range []string{"apa search", "每页 30 条", "conversation.delta", "等你在网页上确认", "先排除、挂靠和口头提醒", "已经办结", "大杂烩", "当天的临时会议", "写进最后结论的「要你定」"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("source-batch lost %q", want)
+		}
 	}
 }

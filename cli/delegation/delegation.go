@@ -52,9 +52,12 @@ func idem(key string) map[string]string {
 
 const (
 	executorsUsage = "usage: apa executors [--project <id>] [--runner task|main_session|source_batch [--rule <rule>] [--schedule <executor>] [--item <executor>] [--delegated]]" +
-		" | set <executor> [--model <m>] [--thinking <t>] [--override <key=value>]... | use <executor> --as daily|main|source | use <executor> --rule <rule>"
+		" | set <executor> [--model <m>] [--thinking <t>] [--override <key=value>]... | use <executor> --as daily|main|source | use <executor> --rule <rule>" +
+		" | declaration disable|enable <declaration>"
 	useUsage = "usage: apa executors use <executor> --as daily|main|source | apa executors use <executor> --rule <rule key>; " +
 		"an empty executor (\"\") clears the choice; daily is for background runs without a chosen executor, main for runs as the owner's own Agent, source for source processing"
+	declUsage = "usage: apa executors declaration disable|enable <declaration>; disable stops new runs of that Agent's executors (runs already started finish), " +
+		"enable puts the disabled version back to pending, to be confirmed again in Web"
 	setUsage = "usage: apa executors set <executor> [--model <m>] [--thinking <t>] [--override <key=value>]...; " +
 		"changes only the keys given, an empty value clears one (the declaration's own default applies); values must be ones apa executors lists under overridable"
 )
@@ -65,6 +68,12 @@ func executors(c *client.Ctx, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "use" {
 		return useExecutor(c, args[1:])
+	}
+	if len(args) > 0 && args[0] == "declaration" {
+		if len(args) != 3 || (args[1] != "disable" && args[1] != "enable") || args[2] == "" || strings.HasPrefix(args[2], "-") {
+			return usage("invalid arguments for executors declaration", declUsage)
+		}
+		return send(c, nil, "POST", "/settings/declarations/"+url.PathEscape(args[2])+"/"+args[1], nil)
 	}
 	fs := flags("executors")
 	q := url.Values{}

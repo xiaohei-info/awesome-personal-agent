@@ -15,6 +15,7 @@ const zh = {
   remove: "移除",
   notListed: "未登记",
   startable: "可由 APA 直接派活",
+  declDisabled: "声明已停用",
   asDeclared: "沿用自带的默认",
   remote: (host: string) => `不在本机（在 ${host} 上）`,
   ofAgent: (name: string) => `属于 ${name}`,
@@ -42,6 +43,7 @@ const en: typeof zh = {
   remove: "Remove",
   notListed: "Not registered",
   startable: "APA can start it",
+  declDisabled: "Declaration disabled",
   asDeclared: "Its own default",
   remote: (host) => `Not on this machine (on ${host})`,
   ofAgent: (name) => `Part of ${name}`,
@@ -73,6 +75,7 @@ const pickZh = {
   see: "去看这个执行者",
   onHost: (host: string) => ` · 在 ${host} 上`,
   unusable: " · 现在用不了",
+  declDisabled: " · 声明已停用",
   unusableNow: "它现在用不了，到执行者页看看",
   elsewhere: "在其他机器上，只能用于委派",
 };
@@ -90,6 +93,7 @@ const pickEn: typeof pickZh = {
   see: "Open this executor",
   onHost: (host) => ` · on ${host}`,
   unusable: " · can't be used now",
+  declDisabled: " · declaration disabled",
   unusableNow: "It can't be used now; see the executors page",
   elsewhere: "On other machines; only for delegation",
 };

@@ -295,12 +295,12 @@ describe("今天页（flow-web-workbench）", () => {
     await waitFor(() => expect(writes(s).map((c) => c.path)).toEqual(["/v1/deliveries/d3/read"]));
   });
 
-  it("底部一行完成计数并指向已完成页；做完的事不在今天页重复列出", async () => {
+  it("底部一行完成计数并指向日历下方的已完成；做完的事不在今天页重复列出", async () => {
     const now = new Date().toISOString();
     const done = { items: [mk("WB-X", { phase: "done" })], done_at: { "WB-X": now } };
     mount(server({ planned: [], due: [], pending: [], stale: [] }, () => false, { "/v1/items?phase=done": done }).impl);
     expect(await screen.findByText(/今天完成 1 件 · 本周完成 1 件/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "看已完成" })).toHaveAttribute("href", "/done");
+    expect(screen.getByRole("link", { name: "看已完成" })).toHaveAttribute("href", "/calendar?view=week#done");
     expect(screen.queryByText("事项 WB-X")).toBeNull();
   });
 
@@ -373,6 +373,54 @@ describe("今天 › 提醒", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("not an unread web item");
     expect(screen.getByRole("listitem", { name: "投递 a" })).toBeInTheDocument();
     await waitFor(() => expect(s.calls.filter((c) => c.path === "/v1/deliveries/unread").length).toBeGreaterThan(1));
+  });
+
+  // 来源处理结论的条目（§9.3）：状态与整卡收起只看服务端。
+  const card = (entries?: object[]) => d("batch-result:r1", { item: "", content: { title: "来源处理结果", summary: "**两件**要你定", ...(entries && { entries }) } });
+
+  it("条目分组、可点；处理过的划掉，已转的链到新建议；原文按 Markdown 折起；旧卡只有正文", async () => {
+    const s = srv([d("old", { content: { title: "旧卡", summary: "只有*正文*" } }), card([
+      { kind: "decide", item: "P1", title: "报销单", state: "pending" },
+      { kind: "decide", item: "P2", title: "续签合同", state: "accepted" },
+      { kind: "notice", event: "E1", title: "快递到了", state: "pending" },
+      { kind: "notice", event: "E2", title: "会议改期", state: "converted", item: "P3" }])]);
+    mount(s.impl);
+    const row = within(within(await region()).getByRole("listitem", { name: "来源处理结果" }));
+    expect(row.getByText("两件").tagName).toBe("STRONG");
+    expect(row.getByText("两件").closest("details")).not.toBeNull(); // 有条目时原文折起来
+    const decide = within(row.getByRole("group", { name: "要你定" }));
+    expect(decide.getByRole("link", { name: "报销单" })).toHaveAttribute("href", "/items/P1");
+    expect(decide.getByText("续签合同").tagName).toBe("DEL");
+    const notice = within(row.getByRole("group", { name: "知道一下" }));
+    expect(notice.getByRole("link", { name: "快递到了" })).toHaveAttribute("href", "/sources/events/E1");
+    expect(notice.getAllByRole("button", { name: "转成事项" })).toHaveLength(1); // 只有还没转的那条有
+    expect(notice.getByRole("link", { name: "看建议" })).toHaveAttribute("href", "/items/P3");
+    const old = within(screen.getByRole("listitem", { name: "旧卡" }));
+    expect(old.getByText("正文").tagName).toBe("EM");
+    expect(old.getByText("正文").closest("details")).toBeNull();
+    expect(old.queryByRole("group")).not.toBeInTheDocument();
+  });
+
+  it("转成事项走 POST propose，这一条显示已转；服务端不再列出整卡后原地收起，不发 read", async () => {
+    let rows: unknown[] = [card([{ kind: "notice", event: "E1", title: "快递到了", state: "pending" }])];
+    const posts: string[] = [];
+    const impl = (async (url: string, init: RequestInit = {}) => {
+      if (url === "/v1/projects") return json(200, { projects: [] });
+      if (url === "/v1/today") return json(200, { planned: [], due: [], pending: [], stale: [] });
+      if (url === "/v1/deliveries/unread") return json(200, { deliveries: rows });
+      if (init.method === "POST") {
+        posts.push(url);
+        rows = []; // 整卡都处理完：服务端视同已读
+        return json(200, { id: "E1", disposition: "proposed", item: "P9" });
+      }
+      return json(404, { code: "not_found", why: "no route", next: "x" });
+    }) as unknown as typeof fetch;
+    mount(impl);
+    await userEvent.click(within(await region()).getByRole("button", { name: "转成事项" }));
+    expect(await screen.findByRole("link", { name: "看建议" })).toHaveAttribute("href", "/items/P9");
+    expect(screen.getByText("快递到了").tagName).toBe("DEL");
+    await waitFor(() => expect(screen.queryByRole("listitem", { name: "来源处理结果" })).not.toBeInTheDocument(), { timeout: 3000 });
+    expect(posts).toEqual(["/v1/source-events/E1/propose"]);
   });
 });
 

@@ -22,6 +22,8 @@ const (
 	EvChanged   = "executor.changed"   // 本人增改清单项
 	EvRemoved   = "executor.removed"   // 本人移除清单项
 	EvEnrolled  = "executor.enrolled"  // 宿主随委派登记或更新名录条目（§6.17）
+	EvDisabled  = "executor.disabled"  // 本人停用生效的声明
+	EvEnabled   = "executor.enabled"   // 本人重新启用停用的声明：回到待确认，再确认一次才生效
 )
 
 // Options 注入本模块读取但不拥有的东西。
@@ -40,6 +42,7 @@ type Options struct {
 //	executor.declare   插件提交声明，进入待确认（worker、delegate 或本人）
 //	executor.pending   查看声明及其状态
 //	executor.confirm / executor.reject   本人在 Web 处理待确认声明
+//	executor.disable / executor.enable   停用生效的声明（不再拉起新运行）；重新启用回到待确认
 //	executor.register  本人直接登记声明（主机配置文件走这里），立即生效
 //	executor.put / executor.remove       本人维护清单项
 //	executor.override  本人给执行者定可覆盖参数的默认值（只能取声明列出的值）
@@ -53,6 +56,8 @@ func Register(x *command.Executor, o Options) error {
 		{Name: "executor.pending", Action: authz.ActionSubmitPlugin, Group: authz.GroupView, Object: noObject, Apply: pending},
 		{Name: "executor.confirm", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/settings/agents", Object: refObject, Apply: apply2(confirm)},
 		{Name: "executor.reject", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/settings/agents", Object: refObject, Apply: apply2(reject)},
+		{Name: "executor.disable", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/settings/agents", Object: harnessObject, Apply: applyHarness(disable)},
+		{Name: "executor.enable", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/settings/agents", Object: harnessObject, Apply: applyHarness(enable)},
 		{Name: "executor.register", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/settings/agents", Object: declObject, Apply: apply(register)},
 		{Name: "executor.put", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/executors", Object: putObject, Apply: put},
 		{Name: "executor.remove", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/executors", Object: idObject, Apply: remove},
@@ -102,6 +107,21 @@ func refObject(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
 	}
 	if r.Harness == "" || r.Rev < 1 {
 		return authz.Object{}, invalid("harness and rev are required")
+	}
+	return authz.Object{ID: "executors:declaration:" + r.Harness}, nil
+}
+
+type harnessIn struct {
+	Harness string `json:"harness"`
+}
+
+func harnessObject(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
+	var r harnessIn
+	if err := decode(in, &r); err != nil {
+		return authz.Object{}, err
+	}
+	if r.Harness == "" {
+		return authz.Object{}, invalid("harness is required")
 	}
 	return authz.Object{ID: "executors:declaration:" + r.Harness}, nil
 }
@@ -173,15 +193,26 @@ func apply2(f func(*command.Ctx, ref) (any, error)) func(*command.Ctx) (any, err
 	}
 }
 
+func applyHarness(f func(*command.Ctx, string) (any, error)) func(*command.Ctx) (any, error) {
+	return func(c *command.Ctx) (any, error) {
+		var r harnessIn
+		if err := decode(c.Input, &r); err != nil {
+			return nil, err
+		}
+		return f(c, r.Harness)
+	}
+}
+
 func declare(c *command.Ctx, d Declaration) (any, error) {
 	// 内容与最新的待确认或已生效版本相同：不产生新版本，本人不必再确认一次（附录 A.2）。
 	// 与已生效版本相同时，插件已退回到生效的状态，仍待确认的旧版本随之作废（插件自动同步的开→关→又开回）。
+	// 已停用的版本同样算：插件每次启动重交同一份时不再弹出待确认，停用保持。
 	if cur, ok, err := record(c.Tx, d.Harness, 0, StatePending); err != nil {
 		return nil, err
 	} else if ok && sameDoc(cur.Declaration, d) {
 		return ref{d.Harness, cur.Rev}, nil
 	}
-	if cur, ok, err := record(c.Tx, d.Harness, 0, StateActive); err != nil {
+	if cur, ok, err := current(c.Tx, d.Harness); err != nil {
 		return nil, err
 	} else if ok && sameDoc(cur.Declaration, d) {
 		_, err := c.Tx.Exec("UPDATE executors_declaration SET state = ? WHERE harness = ? AND state = ?", StateSuperseded, d.Harness, StatePending)
@@ -199,7 +230,8 @@ func declare(c *command.Ctx, d Declaration) (any, error) {
 }
 
 func register(c *command.Ctx, d Declaration) (any, error) {
-	if cur, ok, err := record(c.Tx, d.Harness, 0, StateActive); err != nil {
+	// 主机配置文件每次启动都登记：内容与已停用的版本相同时不产生新版本，停用保持；改了内容才算本人重新登记。
+	if cur, ok, err := current(c.Tx, d.Harness); err != nil {
 		return nil, err
 	} else if ok && sameDoc(cur.Declaration, d) {
 		return ref{d.Harness, cur.Rev}, nil
@@ -223,10 +255,55 @@ func register(c *command.Ctx, d Declaration) (any, error) {
 
 func sameDoc(a, b Declaration) bool { return bytes.Equal(payload(a), payload(b)) }
 
-// retire 让该 harness 之前生效的声明退位。
+// retire 让该 harness 之前生效或已停用的声明退位。
 func retire(tx *store.Tx, harness string, except int64) error {
-	_, err := tx.Exec("UPDATE executors_declaration SET state = ? WHERE harness = ? AND state = ? AND rev <> ?", StateSuperseded, harness, StateActive, except)
+	_, err := tx.Exec("UPDATE executors_declaration SET state = ? WHERE harness = ? AND state IN (?, ?) AND rev <> ?",
+		StateSuperseded, harness, StateActive, StateDisabled, except)
 	return err
+}
+
+// disable 停用 harness 生效的声明：之后不能再拉起新运行（Resolve、CheckRun 给出原因），已拉起的照常收尾；
+// 名录条目保留、选人处置灰。不删历史版本，可重新启用。
+func disable(c *command.Ctx, harness string) (any, error) {
+	rec, ok, err := current(c.Tx, harness)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, notFound("active declaration of " + harness)
+	}
+	if rec.State == StateDisabled {
+		return nil, conflict("declaration %s is already disabled", harness)
+	}
+	if _, err := c.Tx.Exec("UPDATE executors_declaration SET state = ? WHERE harness = ? AND rev = ?", StateDisabled, harness, rec.Rev); err != nil {
+		return nil, err
+	}
+	rec.State = StateDisabled
+	_, err = c.Emit(domain.Event{Type: EvDisabled, Object: c.Object.ID, Payload: payload(rec)})
+	return ref{harness, rec.Rev}, err
+}
+
+// enable 让停用的那一版回到待确认：本人再看一遍命令与警示、确认后才生效（与新提交的声明同一条确认路径）。
+// 已有更新的待确认版本时冲突，先确认或拒绝那一份。
+func enable(c *command.Ctx, harness string) (any, error) {
+	rec, ok, err := record(c.Tx, harness, 0, StateDisabled)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, notFound("disabled declaration of " + harness)
+	}
+	if _, waiting, err := record(c.Tx, harness, 0, StatePending); err != nil {
+		return nil, err
+	} else if waiting {
+		return nil, conflict("a newer declaration of %s is waiting for confirmation; confirm or reject it instead", harness)
+	}
+	if _, err := c.Tx.Exec("UPDATE executors_declaration SET state = ? WHERE harness = ? AND rev = ?", StatePending, harness, rec.Rev); err != nil {
+		return nil, err
+	}
+	rec.State = StatePending
+	_, err = c.Emit(domain.Event{Type: EvEnabled, Object: c.Object.ID, Payload: payload(rec)})
+	return ref{harness, rec.Rev}, err
 }
 
 func pendingRecord(tx *store.Tx, r ref) (Record, error) {
@@ -292,7 +369,11 @@ func pending(c *command.Ctx) (any, error) {
 		in.State = StatePending
 	}
 	recs, err := Records(c.Tx, in.State)
-	return map[string]any{"declarations": recs}, err
+	if err != nil {
+		return nil, err
+	}
+	out, err := reviewed(c.Tx, recs)
+	return map[string]any{"declarations": out}, err
 }
 
 func put(c *command.Ctx) (any, error) {
@@ -416,6 +497,8 @@ type listed struct {
 	Agent       string              `json:"agent,omitempty"`
 	Remote      bool                `json:"remote,omitempty"`
 	Reason      string              `json:"reason,omitempty"`
+	// Disabled 表示所属声明已被本人停用：不能拉起，选人处置灰并注明"声明已停用"。
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // Picked 是选择预览：按拉起时同一口径（Pick）选出的执行者、来源与现在拉不起的原因。
@@ -467,8 +550,10 @@ func (o Options) list(c *command.Ctx) (any, error) {
 		out[i].Entry = e
 		out[i].Remote = Remote(e, o.Host)
 		if e.Harness != "" {
-			if rec, ok, err := record(c.Tx, e.Harness, 0, StateActive); err != nil {
+			if rec, ok, err := current(c.Tx, e.Harness); err != nil {
 				return nil, err
+			} else if ok && rec.State == StateDisabled {
+				out[i].Disabled, out[i].Agent = true, rec.Declaration.DisplayName()
 			} else if ok && rec.Declaration.Headless != nil {
 				out[i].Startable, out[i].Overridable = true, rec.Declaration.Overrides
 				out[i].Agent = rec.Declaration.DisplayName()

@@ -322,7 +322,7 @@ func (s *Service) decide(tx *store.Tx, itemID string, sessionLost bool) (Outcome
 	t, runner := f.target, f.base.Run.Runner // 续接是新进程：工具档位取权限卡现在的值（§14.5）
 	var reason string
 	switch {
-	case f.mode != rules.ModeAuto:
+	case f.base.Run.Basis.RuleID != "" && f.mode != rules.ModeAuto: // 委派即开工与 @ 拉起的运行不经规则，不看规则模式（§13.6）
 		reason = "规则已不是 auto"
 	case f.base.Run.AgentSnapshot == nil:
 		reason = "原运行没有记下执行者，请重新开会话"
@@ -446,15 +446,19 @@ func (s *Service) launch(tx *store.Tx, f facts, sessionLost bool) (Outcome, erro
 		return Skipped, err
 	}
 	body, _ := json.Marshal(map[string]any{"run_id": runID, "rule": basis.RuleID, "mode": mode, "session_id": sid, "harness": harness})
-	if _, err := eventlog.Append(tx, domain.Event{Type: EvResumed, Object: f.it.ID, Actor: ruleActor(basis.RuleID), Basis: basis,
-		Reason: "rule " + basis.RuleID + ": resume after answer", Payload: body, ChainDepth: f.depth, At: s.o.Now()}); err != nil {
+	if _, err := eventlog.Append(tx, domain.Event{Type: EvResumed, Object: f.it.ID, Actor: actorOf(basis.RuleID), Basis: basis,
+		Reason: "resume after answer", Payload: body, ChainDepth: f.depth, At: s.o.Now()}); err != nil {
 		return Skipped, err
 	}
 	s.queued.Store(true)
 	return Outcome(mode), nil
 }
 
-func ruleActor(rule string) domain.Actor {
+// actorOf 是续接记录的操作者：规则拉起的原运行记在该规则名下；委派即开工与 @ 拉起的没有规则，记内核自己。
+func actorOf(rule string) domain.Actor {
+	if rule == "" {
+		return system
+	}
 	return domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + rule, Via: domain.ViaRule}
 }
 
@@ -465,7 +469,7 @@ func (s *Service) audit(tx *store.Tx, f facts, typ, reason string, extra map[str
 		p[k] = v
 	}
 	body, _ := json.Marshal(p)
-	_, err := eventlog.Append(tx, domain.Event{Type: typ, Object: f.it.ID, Actor: ruleActor(rule),
+	_, err := eventlog.Append(tx, domain.Event{Type: typ, Object: f.it.ID, Actor: actorOf(rule),
 		Basis: &domain.Basis{PolicyVersion: f.pv, RuleID: rule}, Reason: reason, Payload: body, ChainDepth: f.depth, At: s.o.Now()})
 	return err
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -291,6 +292,40 @@ func TestDeclaredStaysPendingUntilOwnerConfirms(t *testing.T) {
 	}
 }
 
+// 查看声明时带上是谁提交或登记的，以及命令的警示：临时目录里的测试桩、本机没有的程序要让本人一眼看出来（§14.12）。
+func TestPendingViewShowsDeclarerAndCommandWarnings(t *testing.T) {
+	e := setup(t)
+	worker := e.bearer(t, auth.Spec{Kind: auth.Worker, Label: "plugin"})
+	stub := decl("acc")
+	stub.Headless.Command = []string{filepath.Join(os.TempDir(), "apa-e2e-bin-1", "stub-harness"), "{prompt}"}
+	e.must(t, worker, "executor.declare", stub)
+	sh := decl("shell")
+	sh.Headless.Command = []string{"/bin/sh", "-c", "{prompt}"}
+	e.must(t, owner, "executor.register", sh)
+
+	get := func(state, h string) Listed {
+		var v struct{ Declarations []Listed }
+		_ = json.Unmarshal(e.must(t, owner, "executor.pending", map[string]string{"state": state}).Value, &v)
+		for _, l := range v.Declarations {
+			if l.Harness == h {
+				return l
+			}
+		}
+		t.Fatalf("%s missing from %+v", h, v)
+		return Listed{}
+	}
+	acc := get(StatePending, "acc")
+	if acc.DeclaredBy == nil || acc.DeclaredBy.Principal == "" || acc.DeclaredBy.Principal == "owner" {
+		t.Fatalf("declared_by of the plugin submission: %+v", acc.DeclaredBy)
+	}
+	if got := strings.Join(acc.Warnings, ","); got != WarnCommandMissing+","+WarnCommandTemp+","+WarnCommandTest {
+		t.Fatalf("warnings %q", got)
+	}
+	if s := get(StateActive, "shell"); s.DeclaredBy == nil || s.DeclaredBy.Principal != "owner" || len(s.Warnings) != 0 {
+		t.Fatalf("registered by owner: %+v %v", s.DeclaredBy, s.Warnings)
+	}
+}
+
 // 登记类命令只有本人在 Web 上能做（§14.12）；CLI 凭据、delegate、ext 都不行，且不留下任何生效数据。
 func TestOnlyOwnerCanConfirmOrRegister(t *testing.T) {
 	e := setup(t)
@@ -309,6 +344,7 @@ func TestOnlyOwnerCanConfirmOrRegister(t *testing.T) {
 		for cmd, in := range map[string]any{
 			"executor.confirm": ref{"acme", 1}, "executor.register": decl("other", chat),
 			"executor.put": chat, "executor.remove": idIn{"acme.build"},
+			"executor.disable": harnessIn{"acme"}, "executor.enable": harnessIn{"acme"},
 		} {
 			if _, err := e.do(id, cmd, in); exit(err) != want {
 				t.Errorf("%s %s: exit %d (%v), want %d", name, cmd, exit(err), err, want)
@@ -690,4 +726,81 @@ func TestHeadlessFinalTextValidationAndExtraction(t *testing.T) {
 	if got := h.ExtractFinalText(toolOnly); got != "" {
 		t.Fatalf("tool-only stream-json must not leak raw logs, got %q", got)
 	}
+}
+
+// 停用声明（§14.12）：停用后拉不起新运行、选人处置灰并注明、诊断不再查它；插件或主机文件重交同一份不解除停用；
+// 已拉起的运行照常收尾；重新启用回到待确认，确认后才再生效。
+func TestDisabledDeclarationStopsNewRunsUntilReconfirmed(t *testing.T) {
+	e := setup(t)
+	worker := e.bearer(t, auth.Spec{Kind: auth.Worker})
+	e.must(t, owner, "executor.register", decl("acme", build))
+	if _, err := e.do(owner, "executor.enable", harnessIn{"acme"}); exit(err) != domain.ExitNotFound {
+		t.Fatalf("enable an active declaration: %v", err)
+	}
+	e.must(t, owner, "executor.disable", harnessIn{"acme"})
+	if _, err := e.do(owner, "executor.disable", harnessIn{"acme"}); exit(err) != domain.ExitConflict {
+		t.Fatalf("disable twice: %v", err)
+	}
+	e.must(t, worker, "executor.declare", decl("acme", build)) // 插件重交同一份
+	e.must(t, owner, "executor.register", decl("acme", build)) // 主机文件每次启动重登
+	run := domain.Run{Harness: "acme", Access: "read", AgentSnapshot: &domain.AgentSnapshot{AgentID: "acme", Executor: "acme.build", DeclarationRev: 1}}
+	view := func(f func(tx *store.Tx) error) {
+		t.Helper()
+		if err := e.st.View(bg, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view(func(tx *store.Tx) error {
+		recs, err := Records(tx, "")
+		if err != nil || len(recs) != 1 || recs[0].State != StateDisabled {
+			t.Fatalf("one disabled version and no new one expected: %+v %v", recs, err)
+		}
+		if act, _ := Records(tx, StateActive); len(act) != 0 { // 诊断只查生效的声明
+			t.Fatalf("active %+v", act)
+		}
+		tg, err := Resolve(tx, policy.Default(), Want{Executor: "acme.build", Runner: RunnerTask})
+		if err != nil || !tg.Disabled || !strings.Contains(tg.Reason, "停用") {
+			t.Fatalf("resolve %+v %v", tg, err)
+		}
+		if err := CheckRun(tx, run); exit(err) != domain.ExitConflict || !strings.Contains(err.Error(), "停用") {
+			t.Fatalf("queued run must not start: %v", err)
+		}
+		if _, ok, _ := RunHeadless(tx, run); !ok {
+			t.Fatal("a run already started must still find its declaration")
+		}
+		return nil
+	})
+	r := e.must(t, owner, "executor.list", map[string]any{})
+	if b, _ := json.Marshal(r.Value); !strings.Contains(string(b), `"disabled":true`) || strings.Contains(string(b), `"startable":true`) {
+		t.Fatalf("list %s", b)
+	}
+	if !slices.Contains(e.eventTypes(t), EvDisabled) {
+		t.Fatal("executor.disabled missing")
+	}
+
+	e.must(t, owner, "executor.enable", harnessIn{"acme"})
+	if _, ok := e.headless(t, "acme"); ok {
+		t.Fatal("re-enabled declaration must wait for confirmation")
+	}
+	e.must(t, owner, "executor.confirm", ref{"acme", 1})
+	view(func(tx *store.Tx) error {
+		if err := CheckRun(tx, run); err != nil {
+			t.Fatalf("confirmed again: %v", err)
+		}
+		return nil
+	})
+
+	// 停用期间确认一份新版本：新版本生效，停用的旧版本退位。
+	e.must(t, owner, "executor.disable", harnessIn{"acme"})
+	e.must(t, worker, "executor.declare", decl("acme", build, chat))
+	if _, err := e.do(owner, "executor.enable", harnessIn{"acme"}); exit(err) != domain.ExitConflict {
+		t.Fatalf("enable while a newer version waits: %v", err)
+	}
+	e.must(t, owner, "executor.confirm", ref{"acme", 2})
+	view(func(tx *store.Tx) error {
+		if off, _ := Records(tx, StateDisabled); len(off) != 0 {
+			t.Fatalf("disabled version must be superseded: %+v", off)
+		}
+		return nil
+	})
 }

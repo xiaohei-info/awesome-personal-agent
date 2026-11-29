@@ -11,12 +11,14 @@ import { useNarrow } from "../../app/Shell";
 import { useLabel } from "../../app/values";
 import type { Item } from "../items/ItemsPage";
 import { browserClock, hhmm, hostClock, hostParts, slotOf, type HostClock } from "../items/schedule";
-import { entries, lanes, ordered, range, scrollStart, split, step, VIEWS, type Entry, type View } from "./layout";
+import { DoneSection, loadDoneAll, type Done } from "./Done";
+import { addDays, entries, lanes, ordered, range, scrollStart, split, step, VIEWS, type Entry, type View } from "./layout";
 import { strings } from "./strings";
 import "./calendar.css";
 
 // 日历（界面设计 §9.12）：事项的只读读法。数据取自 GET /items?from=&to=，日界按主机时区；页面不写任何东西，
 // 改期在事项详情的排期区块，新建去新建页（只预填）。地址带 view、date、project，可收藏、可回程还原。
+// 日历下方列出选中的日、周（周一起）、月（自然月）里完成的事（界面设计 §9.13），有完成的那天在日期旁标完成件数。
 
 const VIEW_KEY = "apa.calendar.view"; // 视图选择只记在这台浏览器，与"上次打开今天页"同一类本地记忆
 const SCROLL_KEY = "apa.calendar.scroll";
@@ -33,6 +35,7 @@ export function CalendarPage() {
   const [clock, setClock] = useState<HostClock | null>(null);
   const [items, setItems] = useState<Item[] | null>(null);
   const [overdue, setOverdue] = useState(0);
+  const [done, setDone] = useState<{ done: Done[]; unknown: Item[] } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const grid = useRef<HTMLDivElement>(null);
 
@@ -60,6 +63,7 @@ export function CalendarPage() {
       (td) => setOverdue(td.planned.filter((i) => (i.planned_for ?? "") < clock.today && (!project || i.project === project)).length),
       () => setOverdue(0),
     );
+    loadDoneAll(api, clock.utc_offset).then(setDone, setError);
   }, [api, r?.from, r?.to, project, clock]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(load, [load]);
@@ -102,6 +106,12 @@ export function CalendarPage() {
 
   const byDay = clock && items ? entries(items, clock.today, clock.utc_offset, Date.now()) : null;
   const total = byDay && r ? r.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0) : 0;
+  // 已完成按选中的范围：日是那天，周是周一起七天，月是自然月（不含月格里前后月的那几天）。
+  const doneFrom = !r ? "" : view === "month" ? date.slice(0, 8) + "01" : r.from;
+  const doneTo = !r ? "" : view === "month" ? addDays(step("month", date, 1), -1) : r.to;
+  const doneAll = done?.done.filter((d) => !project || d.item.project === project) ?? [];
+  const doneN = new Map<string, number>();
+  for (const d of doneAll) doneN.set(d.day, (doneN.get(d.day) ?? 0) + 1);
 
   // 回程还原滚动位置；没有可还原的时，时间格滚到 07:00 或最早一条前一小时。
   useLayoutEffect(() => {
@@ -118,7 +128,7 @@ export function CalendarPage() {
 
   const remember = () => sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ url: pathname + search, grid: grid.current?.scrollTop ?? 0, win: window.scrollY }));
   const browserOff = browserClock().utc_offset;
-  const ctx: Ctx = { today: clock?.today ?? "", offset: clock?.utc_offset ?? browserOff, overdue, remember, go, narrow, row: narrow ? 44 : 24 };
+  const ctx: Ctx = { today: clock?.today ?? "", offset: clock?.utc_offset ?? browserOff, overdue, remember, go, narrow, row: narrow ? 44 : 24, doneN };
 
   return (
     <main className="cal">
@@ -148,6 +158,10 @@ export function CalendarPage() {
           {view === "day" && <DayView day={r.days[0]} byDay={byDay} grid={grid} ctx={ctx} />}
           {view === "week" && (narrow ? <WeekList days={r.days} byDay={byDay} ctx={ctx} /> : <WeekView days={r.days} byDay={byDay} grid={grid} ctx={ctx} />)}
           {view === "month" && <MonthView days={r.days} month={date.slice(0, 7)} byDay={byDay} ctx={ctx} />}
+          {done && (
+            <DoneSection list={doneAll.filter((d) => d.day >= doneFrom && d.day <= doneTo)} unknown={done.unknown.filter((i) => !project || i.project === project)}
+              from={doneFrom} to={doneTo} offset={ctx.offset} onLeave={remember} />
+          )}
         </>
       )}
     </main>
@@ -163,6 +177,8 @@ interface Ctx {
   narrow: boolean;
   /** 半小时一行的高度（px）：窄屏按 44px 的触控高度。 */
   row: number;
+  /** 每天完成的件数（按完成那天），日期旁的轻量标记。 */
+  doneN: Map<string, number>;
 }
 type T = (typeof strings)["zh"];
 type ByDay = Map<string, Entry[]>;
@@ -244,6 +260,13 @@ function Line({ e, ctx, range: showRange, project }: { e: Entry; ctx: Ctx; range
   );
 }
 
+/** 日期旁的完成件数：只是标记，明细在下方的已完成。 */
+function DoneMark({ day, ctx }: { day: string; ctx: Ctx }) {
+  const t = useT(strings);
+  const n = ctx.doneN.get(day);
+  return n ? <span className="cal-donemark" title={t.doneMark(n)}><span aria-hidden="true">✓{n}</span><span className="sr-only">{t.doneMark(n)}</span></span> : null;
+}
+
 function OverdueLine({ ctx }: { ctx: Ctx }) {
   const t = useT(strings);
   if (!ctx.overdue) return null;
@@ -284,7 +307,7 @@ function WeekView({ days, byDay, grid, ctx }: { days: string[]; byDay: ByDay; gr
         <span />
         {days.map((d, i) => (
           <button key={d} type="button" className={"link cal-dayhead" + (d === ctx.today ? " is-today" : "")} onClick={() => ctx.go({ view: "day", date: d })}>
-            {t.weekdays[i]} {Number(d.slice(8))}
+            {t.weekdays[i]} {Number(d.slice(8))} <DoneMark day={d} ctx={ctx} />
           </button>
         ))}
       </div>
@@ -364,7 +387,7 @@ function WeekList({ days, byDay, ctx }: { days: string[]; byDay: ByDay; ctx: Ctx
         const list = ordered(byDay.get(d));
         return (
           <div key={d} className={"cal-day" + (d === ctx.today ? " is-today" : "")}>
-            <h2><button type="button" className="link" onClick={() => ctx.go({ view: "day", date: d })}>{t.dayTitle(d, t.weekdays[i])}</button></h2>
+            <h2><button type="button" className="link" onClick={() => ctx.go({ view: "day", date: d })}>{t.dayTitle(d, t.weekdays[i])}</button> <DoneMark day={d} ctx={ctx} /></h2>
             {d === ctx.today && <OverdueLine ctx={ctx} />}
             {list.length ? <ul className="cal-list">{list.map((e) => <li key={e.type + e.item.id}><Line e={e} ctx={ctx} /></li>)}</ul> : <p className="sub">{t.nothing}</p>}
           </div>
@@ -389,13 +412,14 @@ function MonthView({ days, month, byDay, ctx }: { days: string[]; month: string;
               <button key={d} type="button" className={cls} aria-label={`${d} ${t.count(list.length)}`} onClick={() => ctx.go({ view: "day", date: d })}>
                 <span className="cal-num">{Number(d.slice(8))}</span>
                 {list.length > 0 && <span className="cal-dots">{"•".repeat(Math.min(list.length, 3))} {list.length}</span>}
+                <DoneMark day={d} ctx={ctx} />
               </button>
             );
           }
           return (
             <div key={d} className={cls}>
               <div className="cal-cellhead">
-                <button type="button" className="link cal-num" onClick={() => ctx.go({ view: "day", date: d })}>{Number(d.slice(8))}</button>
+                <span><button type="button" className="link cal-num" onClick={() => ctx.go({ view: "day", date: d })}>{Number(d.slice(8))}</button> <DoneMark day={d} ctx={ctx} /></span>
                 <Go className="cal-add" to={"/new?planned_for=" + d} aria-label={t.newOn(d)} onClick={ctx.remember}>+</Go>
               </div>
               {d === ctx.today && <OverdueLine ctx={ctx} />}

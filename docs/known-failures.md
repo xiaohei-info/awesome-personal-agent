@@ -22,6 +22,16 @@ go test -tags e2e -count=1 -timeout 15m -run 'TestFlowSourceMail$' ./tests/e2e/s
 go test -tags e2e -count=1 -timeout 20m -run 'TestFlowCapture$|TestFlowInboundPipeline$|TestFlowTriageFailure$' ./tests/e2e/inbound/
 ```
 
+## 新增 e2e 包必须带 TestMain
+
+凡是用到 `tests/e2e/baseline`（`New`、`Setup`、`StartServe` 等）的测试包，都必须有调 `baseline.Run` 的 TestMain（可经本包的包装函数）：
+
+```go
+func TestMain(m *testing.M) { os.Exit(baseline.Run(m)) }
+```
+
+baseline 在测试进程异常结束时靠一个看管进程收掉 `apa serve` 与临时目录，看管进程是本测试二进制的另一份，只有经 `baseline.Run` 才认得自己是看管。缺了 TestMain，`baseline.New` 直接失败并提示补上，不拉起看管进程；`go run ./tools/redline` 的 `e2e-testmain` 规则在 CI 里提前拦下。看管最多一层：带看管标记的进程进入测试流程即退出，环境里继承来的看管标记（值不是父进程 pid）以退出码 2 拒绝运行。
+
 ## 总览
 
 | 用例 | 定性 | 阻塞上线 | 状态 |
@@ -48,6 +58,7 @@ go test -tags e2e -count=1 -timeout 20m -run 'TestFlowCapture$|TestFlowInboundPi
 | `tests/e2e/channel` `TestCHP11ExtCheck`（见第 20 条） | 断言不稳（依赖时序） | 否 | 未修 |
 | `tests/e2e/judgment` `TestFlowJudgmentRecord/ACT-JRC-06`、`ACT-JRC-21`；`tests/e2e/outbound` `TestOutboundScope/ACT-OBD-14`（见第 21 条） | 断言不稳（依赖时序） | 否 | 未修 |
 | `tests/e2e/agents` `TestFlowDelegateRecover/ACT-DLG-03`；`tests/e2e/workbench` `TestFlowWebWorkbench/ACT-WBN-16`（见第 22 条） | 环境问题（只在本机 macOS 复现，主干同样失败） | 否 | 未修 |
+| `tests/e2e/webhook` `TestFlowWebhook/ACT-HOOK-09`；`tests/e2e/agents` `TestFlowDelegateRecover/ACT-DLG-06`（见第 23 条） | 待定性（基点同样失败） | 否 | 未修 |
 
 ## 明细
 
@@ -235,6 +246,14 @@ go test -tags e2e -count=1 -timeout 20m -run 'TestFlowCapture$|TestFlowInboundPi
 - **定性**：环境问题，与在测的提交无关。CI 的 Linux 机器上前者通过、后者因没有 `ego-browser` 跳过；本机才暴露。前者推测是临时目录在 macOS 上经 `/var` → `/private/var` 符号链接，检出目录对不上项目登记（未证实）；后者是浏览器走查脚本仍找今天页上的"写进展"按钮。
 - **是否阻塞上线**：否。
 - **处理**：未修。前者核对检出目录的路径规范化；后者按今天页现在的行内操作改走查脚本。
+
+### 23. 诊断批基点上同样失败的两条
+
+- **复现**：`go test -tags e2e -count=1 -timeout 30m -run 'TestFlowWebhook$' ./tests/e2e/webhook/`；`python3 -m pytest -q -p no:cacheprovider plugins/hermes/tests/receipt/`（ACT-DLG-06 调的就是它）。2026-11-29 在 `feat/diagnosis-trail-20261129` 的 `fe14e97ea`（前者）与 `739d348a0`（后者）上同样失败，负载低时也稳定复现。
+- **现象**：`webhook_test.go:690: 等待超时（转换出的事件入建议流）`（入站记录已 `processed`、事件已转换，90 秒内没进建议流）；`test_receipt_live.py::test_flow_delegate_recover_subagent_stop_and_terminal_executor_are_captured` 等 2 条失败（`ValueError: not enough values to unpack`）。
+- **定性**：与在测的提交无关，原因未查。前者在诊断批合入派活改动（`item-agent-toggle`）之后出现；后者是要求本机装有 Hermes 的实机门，CI 上跳过。
+- **是否阻塞上线**：否（CI 的冒烟与全量组以 Linux runner 为准，需在那里确认前者）。
+- **处理**：未修。前者由诊断批的负责人核对；后者按本机 Hermes 的当前版本核对实机门。
 
 ## 维护约定
 

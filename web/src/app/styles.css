@@ -108,6 +108,12 @@ kbd {
 .act-row > div { flex: 1 1 220px; min-width: 0; }
 .act-row .sub { display: block; }
 .act-row > .row-panel { flex-basis: 100%; margin: 0; }
+/* 提醒卡的条目（来源处理结论）：一条一行，处理过的划掉、变淡；窄屏整行换行不横向溢出。 */
+.entries { margin-top: 6px; }
+.entries > ul { margin: 2px 0 0; padding-left: 1.2em; }
+.entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+.act-row .entry .sub { display: inline; }
+.entry.done > a { color: var(--ink-3); }
 /* 今天的事：每行一串「为什么在这」的标记（逾期、今天截止、计划），按项目分组；行的样式在 ui.css 的 .trow */
 .sub.reasons { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
 /* 手机宽度：主操作与「更多」菜单入口收紧间距并排一行，次要动作收进「更多」菜单，不换行不横向溢出 */

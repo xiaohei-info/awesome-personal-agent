@@ -129,7 +129,7 @@ func (e *env) waitState(run string, want domain.RunState) {
 	e.t.Fatalf("run %s never became %s (is %s)", run, want, e.state(run))
 }
 
-// 递话（§13.6，决定 106）：排队时递的先存着、拉起后递到；在跑时当场递；递话写成父事项讨论里对发起发言的回复，并记 run.steered；
+// 递话（§13.6，决定 107）：排队时递的先存着、拉起后递到；在跑时当场递；递话写成父事项讨论里对发起发言的回复，并记 run.steered；
 // 没送达只记结果、不判运行失败；正在跑、讨论流与 @ 状态都看得到；运行结束后不能再递。
 func TestSteerHandsTextToTheRunningExecutor(t *testing.T) {
 	steerRetry = []time.Duration{0, 50 * time.Millisecond, 100 * time.Millisecond}

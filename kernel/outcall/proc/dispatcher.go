@@ -78,6 +78,9 @@ type Options struct {
 	EnvErr func(domain.Run) (map[string]string, error)
 	// ContextDir 是运行上下文文件的目录（权限 0700，§7.7）；空表示不写。
 	ContextDir string
+	// Limits 在每次选取时、同一事务里给出两个队列当前的额度（如取策略的 limits，§14.9），改了下一次选取即按新值；
+	// nil 时用 config 的两个额度。调低不打断在跑的运行，只是在跑数降到额度以下之前不再拉起新的。
+	Limits func(*store.Tx) (long, short int, err error)
 	// OnResult 在终态提交后被调用（可并发）。
 	OnResult func(Result)
 	// OnStarted 在一次运行的进程拉起、进程组落账之后被调用（另起 goroutine，含重启后的续等）：调用模块据它递出排队时存下的话（§13.6）。
@@ -86,11 +89,11 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Dispatcher 按两个队列的额度拉起子进程。额度从账本里 running 的 Run 数得出，
-// 重启后仍存活的进程继续占额度。
+// Dispatcher 按两个队列的额度拉起子进程。占用从账本里 running 的 Run 数得出，
+// 重启后仍存活的进程继续占额度；额度每次选取时取（Options.Limits）。
 type Dispatcher struct {
 	st          *store.Store
-	limits      map[Queue]int
+	limits      map[Queue]int   // Options.Limits 为 nil 时的额度
 	maxOutput   int             // 事件流类别单次 stdout 的总上限（字节）
 	backoff     []time.Duration // 执行者暂时连不上时的逐次退避（run_retry_backoff），表长即次数上限
 	opt         Options
@@ -354,8 +357,16 @@ func (d *Dispatcher) expire(ctx context.Context) error {
 func (d *Dispatcher) claim(ctx context.Context, q Queue) (rec Record, ok bool, err error) {
 	err = d.st.Update(ctx, func(tx *store.Tx) error {
 		ok = false
+		limit := d.limits[q]
+		if d.opt.Limits != nil {
+			long, short, err := d.opt.Limits(tx)
+			if err != nil {
+				return err
+			}
+			limit = map[Queue]int{QueueLong: long, QueueShort: short}[q]
+		}
 		running, err := query(tx, "WHERE queue = ? AND state = 'running'", string(q))
-		if err != nil || len(running) >= d.limits[q] {
+		if err != nil || len(running) >= limit {
 			return err
 		}
 		next, err := query(tx, "WHERE queue = ? AND state = 'queued' ORDER BY explicit DESC, seq LIMIT 1", string(q))

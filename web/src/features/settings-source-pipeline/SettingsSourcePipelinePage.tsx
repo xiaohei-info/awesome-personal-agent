@@ -189,9 +189,13 @@ function PromptCard({ packPath, field, ...p }: PromptProps & { packPath: string;
   );
 }
 
+// 存的值为空就是「跟随内置」：内置正文随升级更新；保存别的卡片时 save 原样带回空值，不会把内置正文写进设置。
+// 自定义时「恢复跟随内置」把草稿换回内置正文并立即保存为空；存的值碰巧与内置正文相同也算自定义，同样能清空。
 function PromptEditor({ title, hint, value, builtin, onSave }: PromptProps & { builtin: string }) {
   const t = useT(strings);
   const [text, setText, dirty] = useDraft(value, () => value || builtin);
+  const custom = value !== "";
+  const following = text.trim() === builtin;
 
   const submit = () => {
     const trimmed = text.trim();
@@ -201,11 +205,12 @@ function PromptEditor({ title, hint, value, builtin, onSave }: PromptProps & { b
   };
 
   return (
-    <Card title={title} hint={hint} dirty={dirty} onSave={submit}>
+    <Card title={title} hint={hint} dirty={dirty || (custom && following)} onSave={submit}>
+      <p className="sub">{custom ? t.promptCustom : t.promptBuiltin}</p>
       <textarea rows={16} aria-label={title} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="actions">
-        {text.trim() !== builtin && (
-          <button type="button" className="quiet" data-save onClick={() => setText(builtin)}>{t.resetDefault}</button>
+        {(custom || !following) && (
+          <button type="button" className="quiet" data-save onClick={() => setText(builtin)}>{custom ? t.followBuiltin : t.resetDefault}</button>
         )}
       </div>
     </Card>
