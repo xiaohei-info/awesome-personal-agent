@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { EmptyState, ErrorBoundary, Markdown, MarkdownInline, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
+import { EmptyState, ErrorBoundary, LongText, MarkdownInline, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
 import { Link, useLocation } from "react-router-dom";
 import { PageReminder, ProposalsMin } from "../settings-notify/Reminder";
 import { ApiError, type ApiClient } from "../../app/api";
@@ -283,7 +283,7 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, checked, o
         {item.created_at && <span className="sub"> · {when(item.created_at)}</span>}
         <Val k="priority" id={pri} />
       </div>
-      {item.summary && <Markdown source={p?.integrated ? t.integratedLead(item.summary) : item.summary} />}
+      {item.summary && <LongText source={p?.integrated ? t.integratedLead(item.summary) : item.summary} lines={3} />}
       <ProposalTime item={item} onSaved={onSaved} />
       {hint && (
         <p className="meta">

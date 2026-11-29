@@ -8,7 +8,8 @@ import type { Item } from "./ItemsPage";
 import { SlotFields, slotForm, slotValue } from "./ScheduleBlock";
 import { useHostClock } from "./schedule";
 import { ProgressForm } from "../today/ProgressForm";
-import { Icon, Menu } from "../../app/ui";
+import { Menu, StatusIcon, useStatusOf } from "../../app/ui";
+import { strings as uiStrings } from "../../app/ui/strings";
 
 /** 行上做了什么：done、plan、progress、edit（其余改动）。 */
 export type RowAct = "done" | "plan" | "progress" | "edit" | "drop";
@@ -27,11 +28,14 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
  */
 export function DoneCircle({ item, onDone, busy }: { item: Item; onDone: () => void; busy?: boolean }) {
   const t = useT(strings);
-  if (["proposed", "done", "dropped"].includes(item.phase)) return <span className="status-circle" data-phase={item.phase} aria-hidden="true" />;
-  if (item.kind === "delegation") return <span className="status-circle" data-phase={item.phase} data-off role="img" tabIndex={0} data-tip={t.circleDelegation} aria-label={t.circleDelegation} />;
+  const u = useT(uiStrings);
+  const status = useStatusOf()(item);
+  const name = u.status[status];
+  if (["proposed", "done", "dropped"].includes(item.phase)) return <span className="status-circle" data-status={status}><StatusIcon status={status} /></span>;
+  if (item.kind === "delegation") return <span className="status-circle" data-status={status} data-off role="img" tabIndex={0} data-tip={`${name} · ${t.circleDelegation}`} aria-label={`${name} · ${t.circleDelegation}`}><StatusIcon status={status} label={false} /></span>;
   return (
-    <button type="button" className="bare status-circle" data-phase={item.phase} aria-label={t.done} data-tip={t.circleDone} disabled={busy} onClick={onDone}>
-      <Icon.Check size="sm" />
+    <button type="button" className="bare status-circle" data-status={status} aria-label={t.done} aria-description={name} data-tip={`${name} · ${t.circleDone}`} disabled={busy} onClick={onDone}>
+      <StatusIcon status={status} label={false} />
     </button>
   );
 }

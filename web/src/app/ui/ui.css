@@ -192,10 +192,17 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .empty-state > h2, main .empty-state > h2 { margin: 0; font: 500 17px/1.6 var(--serif); color: var(--ink-2); }
 .empty-state > p { margin: 0; font-size: 13px; color: var(--ink-3); }
 
-/* ---- 长内容收起 ---- */
-.clamp { position: relative; }
+/* ---- 长内容收起（docs/web-ui.md §6.6）：Clamp、LongText、CappedList 与单行截断 .line-1 ---- */
+.clamp { position: relative; min-width: 0; }
+.clamp-body { position: relative; min-width: 0; }
 .clamp[data-clamped="true"] > .clamp-body { max-height: var(--clamp-h); overflow: hidden; }
-.clamp[data-clamped="true"] > .clamp-body::after { content: ""; position: absolute; left: 0; right: 0; bottom: 28px; height: 32px; pointer-events: none; background: linear-gradient(transparent, var(--surface)); }
+.clamp[data-clamped="true"] > .clamp-body::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: min(28px, 45%); pointer-events: none; background: linear-gradient(transparent, var(--surface)); }
+.clamp[data-lines="1"] { display: flex; align-items: baseline; gap: var(--sp-2); }
+.clamp[data-lines="1"] > .clamp-body { flex: 1 1 0; }
+.clamp[data-lines="1"] > button.link { flex: none; margin-top: 0; }
+.clamp[data-lines="1"][data-clamped="true"] > .clamp-body::after { display: none; }
+.more-link { margin-top: 4px; font-size: 12.5px; font-weight: 500; }
+.line-1 { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .clamp > button.link { margin-top: 4px; font-size: 12.5px; font-weight: 500; }
 
 /* ---- 速览侧栏：浮在右侧、没有遮罩、背后的列表照常可用 ---- */
@@ -249,7 +256,10 @@ details.disc > summary > :is(h2, h3) { margin: 0; }
 .trow-title { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: none; }
 .trow-title:hover { text-decoration: none; }
 .trow [data-row-actions] > button, .trow [data-row-actions] > .row-more > button { font-size: 13px; font-weight: 400; }
-.rows .sub.reasons { display: flex; flex: none; flex-wrap: nowrap; gap: var(--sp-3); margin: 0 0 0 auto; font-size: 12px; line-height: 20px; color: var(--ink-3); }
+.rows .sub.reasons { display: flex; flex: 0 1 auto; min-width: 0; max-width: 60%; flex-wrap: nowrap; gap: var(--sp-3); margin: 0 0 0 auto; font-size: 12px; line-height: 20px; color: var(--ink-3); }
+/* 行尾次要字不撑宽：每段单行截断（状态标签可能是一整段回报） */
+.rows .sub.reasons > * { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rows .sub.reasons > .badge { flex: none; }
 .rows .reasons .badge { padding: 0; font-size: 12px; line-height: 20px; color: var(--ink-3); background: none; border-radius: 0; }
 .rows .reasons .badge::before { display: none; }
 .rows .reasons :is(.badge.bad, .bad) { color: var(--seal); }
@@ -269,20 +279,26 @@ details.disc > summary > :is(h2, h3) { margin: 0; }
 .prio { display: inline-flex; flex: none; color: var(--warn); }
 .prio[data-prio="urgent"] { color: var(--seal); }
 
-/* 行首状态圆圈：点一下完成；悬停时圈里预显一个勾（Multica 的状态图标位置） */
+/* 行首状态图标（docs/web-ui.md §6.6）：形状分阶段（StatusIcon），颜色分要不要人处理；可点的悬停加底色，悬停文字是状态名加动作 */
+.status-icon { flex: none; display: block; color: var(--ink-2); }
+.status-icon:is([data-status="proposed"], [data-status="waiting"], [data-status="done"], [data-status="dropped"]) { color: var(--ink-3); }
+.status-icon[data-status="running"] { color: var(--warn); }
+.status-icon:is([data-status="needs_input"], [data-status="review"], [data-status="stuck"]) { color: var(--seal); }
 .status-circle {
-  position: relative; display: inline-grid; flex: none; place-items: center; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 0 2px 0 0;
-  color: transparent; background: none; border: 1.5px solid var(--ink-3); border-radius: 50%; cursor: pointer;
-  transition: border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+  position: relative; display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0 2px 0 -3px;
+  background: none; border: 0; border-radius: var(--r-sm); cursor: default;
+  transition: background-color var(--dur-micro) var(--ease-out);
 }
-.status-circle .icon { width: 10px; height: 10px; }
-button.status-circle:hover:not(:disabled), button.status-circle:focus-visible { color: var(--ink-2); border-color: var(--ink-2); background: var(--hover); }
-.status-circle[data-phase="waiting"] { border-style: dashed; }
-.status-circle[data-off] { border-style: dotted; cursor: help; }
-.status-circle[data-phase="done"] { border-color: var(--ok); background: var(--ok); }
-.status-circle[data-phase="dropped"] { border-color: var(--ink-3); opacity: .6; }
+button.status-circle { cursor: pointer; }
+button.status-circle:hover:not(:disabled), button.status-circle:focus-visible { background: var(--hover); }
+.status-circle[data-off] { cursor: help; }
 .status-circle[data-tip]::after { left: 0; transform: translate(0, 2px); }
 .status-circle[data-tip]:is(:hover, :focus-visible)::after { transform: translate(0, 0); }
+.icon-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.status-tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.status-legend { margin: 0 0 var(--sp-2); font-size: 12.5px; color: var(--ink-3); }
+.status-legend > summary { display: inline-block; padding-block: 2px; }
+.status-legend > ul { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; padding: 0; list-style: none; color: var(--ink-2); }
 
 /* 行上的其余操作：宽屏悬停才浮在行尾，盖住次要信息、不挤动它；窄屏收进「更多」 */
 @media (hover: hover) and (pointer: fine) and (min-width: 821px) {
@@ -354,7 +370,7 @@ dl.props select { width: 100%; height: 30px; padding-block: 3px; font-size: 13px
 .discussion .replies { margin: var(--sp-1) 0 0 9px; padding-left: 16px; border-left: 2px solid var(--line); }
 .stream-event { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 6px 0 6px 6px; font-size: 12.5px; color: var(--ink-3); }
 .stream-event > .dot { width: 6px; height: 6px; }
-.stream-event > .what { min-width: 0; color: var(--ink-2); }
+.stream-event > .what { flex: 1 1 12em; min-width: 0; color: var(--ink-2); }
 .stream-event > time { margin-left: auto; }
 form.composer { max-width: none; gap: var(--sp-2); }
 form.composer textarea { min-height: 64px; }
@@ -397,7 +413,14 @@ label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .hand-over { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 4px 0; }
 .steer-badge { margin: 4px 0 0 26px; }
 .steer-badge.bad, .steer-note.bad { color: var(--seal); }
+/* 正在跑：元信息一行（截断），递话折起只露条数与最新一条首行 */
+.running-row .run-meta > .model-line { display: inline; }
+.steers-disc { margin-top: 2px; }
+details.steers-disc > summary:not(.group-head) { min-width: 0; min-height: 28px; }
+.steers-disc > summary > .line-1 { flex: 1 1 0; }
+.steers-disc .md-inline { display: inline; }
 .steers { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.steers > li { padding: 4px 0; }
 .steers [data-state="failed"] .sub { color: var(--seal); }
 .steer-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .steer-form textarea { flex: 1 1 100%; min-width: 16em; }

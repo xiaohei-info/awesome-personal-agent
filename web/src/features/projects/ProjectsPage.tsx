@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Disclosure, EmptyState, Skeleton } from "../../app/ui";
+import { Disclosure, EmptyState, Skeleton, StatusIcon, StatusLegend, statusOf } from "../../app/ui";
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -392,9 +392,10 @@ function ProjectItems({ id }: { id: string }) {
       {!items && error == null && <Skeleton label={t.loading} n={3} />}
       {items && !items.length && <EmptyState title={t.noItems} />}
       {!!items?.length && !active.length && <p className="sub">{t.noActive}</p>}
+      {active.length > 0 && <StatusLegend />}
       {active.map(([ph, l]) => (
         <section key={ph} aria-label={t.phaseGroup[ph]}>
-          <Disclosure head defaultOpen persistKey={"project.group." + ph} summary={<h2>{t.phaseGroup[ph]} <span className="count-n">{l.length}</span></h2>}>
+          <Disclosure head defaultOpen persistKey={"project.group." + ph} summary={<h2 className="icon-line"><StatusIcon status={statusOf(ph)} label={false} />{t.phaseGroup[ph]} <span className="count-n">{l.length}</span></h2>}>
             <ul className="rows">{l.map((i) => row(i, i.planned_for && t.planned(i.planned_for)))}</ul>
           </Disclosure>
         </section>

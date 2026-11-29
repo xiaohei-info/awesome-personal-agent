@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { Clamp, EmptyState, Skeleton } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { locale, useT } from "../../app/i18n";
@@ -106,12 +106,12 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
     <li className="activity-row" data-kind={a.kind}>
       <div className="trace-line">
         <span className="who">{a.run?.executor ? <ExecutorLink id={a.run.executor} name={a.run.name} /> : who(a.who)}</span>
-        <span className="what">
+        <Clamp lines={2} className="what">
           {what ?? <What e={a} />}
           {a.on && <> · {a.on.gone ? `「${a.on.title || "—"}」` : <Link to={"/items/" + encodeURIComponent(a.on.id)}>{a.on.title || a.on.id}</Link>}</>}
           {a.run && <> · <Link className="run-chip" to={"/runs/" + encodeURIComponent(a.run.id)}>{t.runLink}</Link></>}
           {a.steps.some((s) => s.tombstone) && ` · ${t.hidden}`}
-        </span>
+        </Clamp>
         <time className="when" dateTime={a.at} title={new Date(a.at).toLocaleString(locale())}>{near(a.at)}</time>
       </div>
       {handled && (
@@ -123,8 +123,8 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
       {c?.command === "run.steer" && <SteerChange after={c.after} />}
       {c && c.command !== "run.steer" && (
         <dl className="pair">
-          <div><dt>{t.before}</dt><dd><code>{show(c.before, t.none)}</code></dd></div>
-          <div><dt>{t.after}</dt><dd><code>{show(c.after, t.none)}</code></dd></div>
+          <div><dt>{t.before}</dt><dd><Clamp lines={2}><code>{show(c.before, t.none)}</code></Clamp></dd></div>
+          <div><dt>{t.after}</dt><dd><Clamp lines={2}><code>{show(c.after, t.none)}</code></Clamp></dd></div>
         </dl>
       )}
       {a.resumed && <p className="sub">{t.resumed}</p>}

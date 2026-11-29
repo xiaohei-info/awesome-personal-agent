@@ -20,6 +20,7 @@ const zh = {
   trail: "看这次运行",
   outside: "执行者自己派出的，APA 只在跟",
   steers: "追加的要求",
+  steerCount: (n: number) => `追加要求 ${n} 条`,
   steerState: { queued: "排队中，开始后递", sending: "正在递", delivered: "已递到", failed: "没递到" } as Record<string, string>,
 };
 const en: typeof zh = {
@@ -40,6 +41,7 @@ const en: typeof zh = {
   trail: "Open this run",
   outside: "Dispatched by the executor itself; APA only follows it",
   steers: "Added instructions",
+  steerCount: (n: number) => (n === 1 ? "1 added instruction" : `${n} added instructions`),
   steerState: { queued: "queued; handed over once it starts", sending: "handing over", delivered: "arrived", failed: "did not arrive" },
 };
 export const strings: Dict<typeof zh> = { zh, en };

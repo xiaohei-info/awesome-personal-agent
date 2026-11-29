@@ -5,8 +5,7 @@ import { useNamed, useNames } from "../../app/names";
 import type { ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
 import { ErrorNote } from "../../app/errors";
-import { Markdown, Skeleton } from "../../app/ui";
-import { useLabel } from "../../app/values";
+import { Clamp, LongText, Skeleton, StatusTag, statusOf as toStatus } from "../../app/ui";
 import { near, What, type RunRef, type TraceData, type TraceEntry } from "../trace/Trace";
 import { ExecutorLink, ModelLine, SteerNote, type SteerOutcome } from "../executors/RunBits";
 import type { Item } from "./ItemsPage";
@@ -208,7 +207,7 @@ function CommentView({ c, ctx, depth = 0, steerTo }: { c: Comment; ctx: Ctx; dep
         <time dateTime={p.at} title={p.precision === "day" ? undefined : new Date(p.at).toLocaleString(locale())}>{stamp(p)}</time>
         {p.on && <span className="sub">{t.pointsTo(p.on)}</span>}
       </div>
-      <Markdown className="comment-text" source={p.text} />
+      <LongText className="comment-text" source={p.text} lines={6} />
       {states.get(p.id)?.length ? <Mentions list={states.get(p.id)!} /> : null}
       {st && <p className={"sub steer-badge" + (st.state === "failed" ? " bad" : "")} data-state={st.state}>{t.steerBadge(st.executor ? targetName(st.executor) : t.unnamedExecutor, t.steerState[st.state] ?? st.state)}</p>}
       {steerOut && steerOut.comment === p.id && !steerOut.delivered && !steerOut.queued && <SteerNote out={steerOut} />}
@@ -228,14 +227,13 @@ function CommentView({ c, ctx, depth = 0, steerTo }: { c: Comment; ctx: Ctx; dep
 
 /** 流里的小字行：决定、派活、交回、后续消息；派出去的子事项写它现在的阶段。 */
 function EventLine({ e, phase }: { e: TraceEntry; phase?: string }) {
-  const label = useLabel();
   const who = e.who.kind === "agent" || e.run ? <Author actor={e.who.name} run={e.run} /> : e.who.kind === "owner" && e.kind === "run" ? <Author actor={OWNER} /> : null; // 停下运行的那一行写明是谁停的
   return (
     <li className="stream-event" data-kind={e.kind}>
       <span className="dot paused" aria-hidden="true" />
       {who}
-      <span className="what"><What e={e} /></span>
-      {phase && <span className={"badge" + (phase === "done" ? " ok" : phase === "needs_input" || phase === "review" ? " bad" : "")}>{label("phase", phase)}</span>}
+      <Clamp lines={2} className="what"><What e={e} /></Clamp>
+      {phase && <StatusTag status={toStatus(phase)} />}
       <time dateTime={e.at} title={new Date(e.at).toLocaleString(locale())}>{near(e.at)}</time>
     </li>
   );

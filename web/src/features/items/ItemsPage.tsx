@@ -27,7 +27,7 @@ import { DeleteItem } from "./DeleteItem";
 import { ScheduleBlock, SlotFields, slotForm, slotValue } from "./ScheduleBlock";
 import { deadlineText, deadlineValue, useHostClock } from "./schedule";
 import { ApiError } from "../../app/api";
-import { Clamp, Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, Markdown, PeekPanel, Skeleton, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, LongText, PeekPanel, Skeleton, StatusLegend, StatusTag, useListKeys, usePageKeys, usePeek, useStatusOf } from "../../app/ui";
 
 // 形状对应 GET /v1/items、/v1/items/{id}、/v1/why/{id}（附录 B.2）。校验、授权、版本冲突、阶段进入约束都在服务端，
 // 本页只搬运输入并显示服务端的错误原因。
@@ -201,13 +201,12 @@ function ItemList() {
     onMove: (id) => peek.id && peek.open(id),
     onEscape: () => !!peek.id && (peek.close(), true),
   });
-  // 行上靠右的次要字：不是进行中时写阶段（等你决定用醒目色），再是状态标签、标签、计划、截止。
+  // 行上靠右的次要字：状态标签、标签、计划、截止；阶段由行首的状态图标表示（悬停看状态名）。
   const meta = (i: Item) => (
     <>
       {[i.status_label, i.tags?.map((x) => "#" + x).join(" ")].filter(Boolean).map((x) => <span key={x}>{x}</span>)}
       {i.planned_for && <span className="slot">{t.planAt(i.planned_for, i.planned_slot)}</span>}
       {i.deadline && <span>{t.due(deadlineText(i.deadline, offset))}</span>}
-      {i.phase !== "open" && <span className={i.phase === "needs_input" || i.phase === "review" ? "badge bad" : undefined}><Val k="phase" id={i.phase} /></span>}
     </>
   );
 
@@ -283,6 +282,7 @@ function ItemList() {
         ? <EmptyState title={t.noMatch} action={<button type="button" onClick={clearAll}>{t.clearFilters}</button>} />
         : <EmptyState title={t.noItems} note={t.noItemsNote} action={<Link className="btn" to="new">{t.create}</Link>} />)}
       {!view && !searching && hidden > 0 && <p className="sub">{t.hiddenDropped(hidden)}</p>}
+      {!view && !searching && items && shown.length > 0 && <StatusLegend />}
       {!view && !searching && items && (
         <div aria-label={t.list} role="group">
           {pageGroups(rows).map(([pid, list]) => {
@@ -344,6 +344,7 @@ interface Detail { rejection?: Rejection; item: Item; relations: Relation[]; key
 export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   const t = useT(strings);
   const label = useLabel();
+  const statusOf = useStatusOf();
   const { id: routeId = "" } = useParams();
   const id = embedded ?? routeId;
   const Wrap = embedded ? "div" : "main";
@@ -448,7 +449,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             />
           ) : (
             <div className="item-body">
-              {item.body ? <Clamp><Markdown source={item.body} /></Clamp> : null}
+              {item.body ? <LongText source={item.body} lines={12} /> : null}
               {item.kind === "brief" && <BriefBody spec={item.spec} />}
               <p><button type="button" onClick={() => setEditing(true)}>{t.edit}</button></p>
             </div>
@@ -503,7 +504,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           <h2>{t.props}</h2>
           <dl className="props">
             <dt>{t.dims.phase}</dt>
-            <dd><span className={item.phase === "needs_input" || item.phase === "review" ? "badge bad" : "badge plain"}><Val k="phase" id={item.phase} /></span></dd>
+            <dd><StatusTag status={statusOf(item)} /></dd>
             <dt>{t.projectField}</dt>
             <dd>
               {item.kind !== "delegation" && projects.length > 0 ? (
