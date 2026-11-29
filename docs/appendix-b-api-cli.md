@@ -575,6 +575,8 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 
 ## B.6 v0.2.0 对已有契约的改动
 
+声明待确认的说明（2026-11-29，不改账本结构，主文档 §14.12）：只做加法，`GET /settings/declarations` 与 `GET /settings/commands`（命令 `executor.pending`）的每一行多出 `declared_by`（提交或登记该版本的操作者，取自该版本的 `executor.declared`，本人直接登记的取 `executor.confirmed`；早于事件日志的版本没有）与 `warnings`（命令警示类别码 `command_missing`、`command_temp`、`command_test`，没有时省略）。不改已有字段，调用方不必改动。
+
 来源处理结论的条目（2026-11-29，主文档 §9.3）只做加法，不改账本结构、不迁移：投递内容新增可选的 `entries`，投递新增只读的 `created_at`；新增只读路由 `GET /source-results` 与命令行 `apa source results`。**行为变化**：`GET /deliveries/unread` 里条目都已处理的来源处理结论卡不再列出（视同已读，账本上的投递状态不改），同日多卡里同一对象的条目只留在最新一张。升级前投出的卡没有条目，照旧显示；回滚到旧二进制后 `entries` 被忽略，卡回到只有正文、要手点"知道了"。
 
 派活只走讨论里的 @ 与委派（2026-11-29，主文档 §13.6、§16.5，决定 103）不改账本结构、不迁移数据：

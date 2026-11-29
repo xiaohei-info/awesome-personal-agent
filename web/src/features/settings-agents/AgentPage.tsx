@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { errorText as msg, useLang, useT } from "../../app/i18n";
 import { Val } from "../../app/values";
+import { DeclReview, DeclWarnings } from "../../app/declaration";
 import { Permission } from "./Permission";
 import { PolicyPage, useDraft, usePolicyDocs, type Doc, type Save } from "../../app/policy-cards";
 import { AGENT_KINDS, entries, hasKey, keyOwner, useData, type Credential, type Declaration, type Entry } from "./data";
@@ -128,13 +129,14 @@ function Connect({ e, name, reload, onError }: { e: Entry; name: string; reload:
             <div><span>{e.live && !e.pending ? "✓ " + t.stepLaunchDone : e.pending ? t.stepLaunch : t.stepNoRequest}</span></div>
             {e.pending && !viewing && <button type="button" className="primary" onClick={() => setViewing(true)}>{t.viewAndAllow}</button>}
           </div>
+          {e.pending && !viewing && <DeclWarnings codes={e.pending.warnings} />}
           {!e.live && !e.pending && (
             <p className="sub">{t.noRequestHow} <code>{t.declareCmd}</code></p>
           )}
           {e.pending && viewing && (
             <div className="stack">
+              <DeclReview rec={e.pending} live={e.live} />
               <WakeChange from={e.live?.declaration} to={e.pending.declaration} />
-              <p>{t.wantsToRun(name)}<code>{(e.pending.declaration.headless?.command ?? []).join(" ")}</code></p>
               <div className="actions">
                 <button className="danger" onClick={() => void decide("confirm")}>{t.allow}</button> <button onClick={() => void decide("reject")}>{t.reject}</button>
               </div>
