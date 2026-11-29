@@ -1,0 +1,3 @@
+name: background-run
+version: 2.1.0
+description: "Task prompts for delegate-and-start: run-task when the executor is on the APA host (it reports itself with the run credential), run-task-remote when it is on another machine (the report goes through structured output)"

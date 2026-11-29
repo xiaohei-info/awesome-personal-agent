@@ -1,0 +1,114 @@
+name: inbound-triage
+version: 1.0.0
+description: "Source event pipeline: source rules for code hosting, mail, calendar and reminders, webhook verification and mapping, the unified judge and the batch prompt"
+# Which project mail and calendar belong to depends on the user (project ids are generated locally): put a pack with the same name in the data directory and change project_by to "fixed:<project id>".
+source_rules:
+  - id: github-issue
+    match: {source_type: github, event_type: [issue.opened, issue.labeled]}
+    project_by: repo_remote
+    then: process
+  - id: calendar-event
+    match: {source_type: calendar, event_type: [event.created, event.updated]}
+    kind: task
+    project_by: none
+    then: proposed
+  - id: mail-received
+    match: {source_type: mail, event_type: [mail.received]}
+    project_by: none
+    then: process
+    on_update: attach
+  # Structured rules: no model call. PR merges, closes and updates that attach by correlation key were attached before the rules; those that reach here have no item with that key.
+  - id: reminder-due
+    match: {source_type: reminder, event_type: [reminder.due]}
+    kind: task
+    project_by: none
+    then: proposed
+  # Reminders without a due date only come when the source sets undated_lists; they also become proposals directly.
+  - id: reminder-open
+    match: {source_type: reminder, event_type: [reminder.open]}
+    kind: task
+    project_by: none
+    then: proposed
+  # A reminder left the open set: confirmed completed (reminder.completed), or just moved out of the pulled range and no longer readable (reminder.out_of_view, which does not mean done).
+  # Attach it to the item it created as a follow-up message, without changing title or body and without closing the item; ignore it when there is no item.
+  - id: reminder-status
+    match: {source_type: reminder, event_type: [reminder.completed, reminder.out_of_view]}
+    then: ignore
+    on_update: attach
+  # Notifications asking the user to review or approve have no body, only a title and repository, so the judge tends to ignore them as too thin: the rule sends them straight to the queue and only urgency is asked.
+  - id: pr-review-requested
+    match: {source_type: github, event_type: [notification.review_requested, notification.approval_requested]}
+    project_by: repo_remote
+    then: proposed
+  - id: agents-md-changed
+    match: {source_type: github, event_type: [repo.agents_md_changed]}
+    then: ignore
+  - id: pr-activity
+    match: {source_type: github, event_type: [pr.merged, pr.closed, pr.updated]}
+    then: ignore
+  # Comments and reviews are messages about an object, not updates of it: attached to an existing item they are only follow-up messages and change no title, body or summary (§9.4).
+  - id: pr-discussion
+    match: {source_type: github, event_type: [pr.commented, pr.review_commented, pr.reviewed]}
+    then: ignore
+    on_update: attach
+  - id: issue-comment
+    match: {source_type: github, event_type: [issue.commented]}
+    then: process
+    on_update: attach
+webhook_schemes:
+  - id: hmac-sha256-header
+    signature_header: X-Hub-Signature-256
+    signature_prefix: "sha256="
+    algorithm: hmac-sha256
+    signed_payload: body
+    delivery_id_header: X-GitHub-Delivery
+webhook_mappings:
+  - id: github-issues
+    match: {header: {X-GitHub-Event: issues}}
+    fields:
+      id: "{header.X-GitHub-Delivery}"
+      type: "issue.{$.action}"
+      subject: "{$.issue.title}"
+      summary: "{$.issue.body}"
+      link: "{$.issue.html_url}"
+      occurred_at: "{$.issue.updated_at}"
+      correlation_keys: ["{$.repository.full_name}#{$.issue.number}"]
+      sender: "{$.sender.login}"
+    sender_verified: on_signature
+  # Only new comments and reviews (created, submitted) are taken: edits and deletes produce no new event. issue_comment does not tell issues from PRs, so it is always issue.commented.
+  - id: github-issue-comments
+    match: {header: {X-GitHub-Event: issue_comment}, json_path: "$.action", equals: created}
+    fields:
+      id: "{header.X-GitHub-Delivery}"
+      type: issue.commented
+      subject: "{$.issue.title}"
+      summary: "{$.comment.body}"
+      link: "{$.comment.html_url}"
+      occurred_at: "{$.comment.created_at}"
+      correlation_keys: ["{$.repository.full_name}#{$.issue.number}"]
+      sender: "{$.sender.login}"
+    sender_verified: on_signature
+  - id: github-pr-reviews
+    match: {header: {X-GitHub-Event: pull_request_review}, json_path: "$.action", equals: submitted}
+    fields:
+      id: "{header.X-GitHub-Delivery}"
+      type: pr.reviewed
+      subject: "{$.pull_request.title}"
+      summary: "{$.review.body}"
+      link: "{$.review.html_url}"
+      occurred_at: "{$.review.submitted_at}"
+      correlation_keys: ["{$.repository.full_name}#{$.pull_request.number}"]
+      sender: "{$.sender.login}"
+    sender_verified: on_signature
+  - id: github-pr-review-comments
+    match: {header: {X-GitHub-Event: pull_request_review_comment}, json_path: "$.action", equals: created}
+    fields:
+      id: "{header.X-GitHub-Delivery}"
+      type: pr.review_commented
+      subject: "{$.pull_request.title}"
+      summary: "{$.comment.body}"
+      link: "{$.comment.html_url}"
+      occurred_at: "{$.comment.created_at}"
+      correlation_keys: ["{$.repository.full_name}#{$.pull_request.number}"]
+      sender: "{$.sender.login}"
+    sender_verified: on_signature

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -430,6 +432,37 @@ func TestEmbeddedPacksAreValid(t *testing.T) {
 	}
 	_ = l
 }
+
+// 英文部署的内置包（§16.2）：同样全部通过校验；只换文字，包、模板、规则与模板元数据（除判据与默认说明）与中文原文一致，
+// 切换语言不会被当成规则改动而暂停自动执行。
+func TestEmbeddedEnglishPacksMatchOriginals(t *testing.T) {
+	zh, _ := load(t, Options{Builtin: rootpacks.FS, Kinds: newKinds()})
+	en, rej := load(t, Options{Builtin: rootpacks.For("en"), Kinds: newKinds()})
+	if len(rej) != 0 {
+		t.Fatalf("english packs rejected: %+v", rej)
+	}
+	if len(en.List()) != len(zh.List()) {
+		t.Fatalf("packs: en %d, zh %d", len(en.List()), len(zh.List()))
+	}
+	for _, z := range zh.List() {
+		e, ok := en.Get(z.Name)
+		if !ok || !reflect.DeepEqual(e.RuleHashes, z.RuleHashes) || len(e.Prompts) != len(z.Prompts) || len(e.Templates) != len(z.Templates) {
+			t.Fatalf("%s: english pack differs in structure", z.Name)
+		}
+		for n, zp := range z.Prompts {
+			em, zm := e.Prompts[n].Meta, zp.Meta
+			em.Criteria, zm.Criteria, em.DefaultInstruction, zm.DefaultInstruction = "", "", "", ""
+			if !reflect.DeepEqual(em, zm) {
+				t.Errorf("%s/%s: front matter differs beyond the text fields", z.Name, n)
+			}
+			if e.Prompts[n].Body == zp.Body && han.MatchString(zp.Body) {
+				t.Errorf("%s/%s: no english body", z.Name, n)
+			}
+		}
+	}
+}
+
+var han = regexp.MustCompile(`\p{Han}`)
 
 // apa pack validate <目录>：本地预检，目录名不必等于包名，也不改变加载器。
 func TestValidateDir(t *testing.T) {

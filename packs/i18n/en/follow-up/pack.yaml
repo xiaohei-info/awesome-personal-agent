@@ -1,0 +1,12 @@
+name: follow-up
+version: 2.0.0
+description: "Follow-up steps after a wait is due, and the stale check: the due behavior is fixed by the kernel (nudged, keep waiting, drop) and calls no model"
+clock_rules:
+  - id: follow-up-interval
+    type: follow_up
+    schedule: 72h
+    remind_rounds: 2
+  - id: stale-check
+    type: stale
+    schedule: 24h
+    stale_after: 14d

@@ -1,0 +1,11 @@
+name: guideline-draft
+version: 1.0.0
+description: "Missing-guideline check and drafting: drafts a guideline when a project has repositories but none; the draft becomes a revision pending confirmation and is written to the working tree on the next sync after the user confirms"
+clock_rules:
+  - id: guideline-check
+    type: check
+    schedule: 24h
+    mode: observe
+    do:
+      - action: call_agent
+        prompt: draft-guideline
