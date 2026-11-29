@@ -35,7 +35,6 @@ const (
 	startPack           = "background-run"
 	startPrompt         = "run-task"
 	startPromptRemote   = "run-task-remote"
-	refusedStartPrefix  = "不能由 APA 拉起："
 	startReasonDelegate = "delegate --start"
 )
 
@@ -79,7 +78,7 @@ func (s *Service) onDelegate(c *command.Ctx) error {
 }
 
 func refused(why string) error {
-	return domain.NewError(domain.CodeConflict, refusedStartPrefix+why, "fix it in Web (Settings › Agent, the executor list), or delegate without --start and hand the work over yourself")
+	return domain.NewError(domain.CodeConflict, domain.T("不能由 APA 拉起：", "APA cannot launch it: ")+why, "fix it in Web (Settings › Agent, the executor list), or delegate without --start and hand the work over yourself")
 }
 
 func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string) error {
@@ -140,11 +139,11 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	}
 	pk, ok := s.o.Packs.Get(startPack)
 	if !ok {
-		return refused("能力包 " + startPack + " 没有加载")
+		return refused(domain.T("能力包 "+startPack+" 没有加载", "capability pack "+startPack+" is not loaded"))
 	}
 	pr, ok := pk.Prompts[tmpl]
 	if !ok {
-		return refused("能力包 " + startPack + " 没有任务模板 " + tmpl)
+		return refused(domain.T("能力包 "+startPack+" 没有任务模板 "+tmpl, "capability pack "+startPack+" has no task template "+tmpl))
 	}
 	prompt := renderPrompt(pr.Body, child.ID, runID, child.Project) + startMaterials(tx, child, parentID, remote)
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
@@ -195,22 +194,22 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 // 超了先从最早的发言截起，仍超再截正文，并注明截断与看全文的方法（裁剪不回写账本）。
 func startMaterials(tx *store.Tx, child domain.Item, parentID string, remote bool) string {
 	var b strings.Builder
-	shell := inject.Wrap("子事项资料")
-	b.WriteString("\n\n" + shell.Open + "\n" + shell.Truth + "\n子事项：" + oneLine(child.Title) + "\n")
+	shell := inject.Wrap(domain.T("子事项资料", "child item material"))
+	b.WriteString("\n\n" + shell.Open + "\n" + shell.Truth + domain.T("\n子事项：", "\nChild item: ") + oneLine(child.Title) + "\n")
 	p, perr := items.Get(tx, parentID)
 	if perr == nil {
-		b.WriteString("所属事项：" + parentID + " " + oneLine(p.Title) + "\n")
+		b.WriteString(domain.T("所属事项：", "Parent item: ") + parentID + " " + oneLine(p.Title) + "\n")
 	}
 	mention := child.Origin != nil && child.Origin.Source == delegation.OriginMention
 	if mention {
-		b.WriteString("来自讨论：所属事项上的发言 " + child.Origin.Ref + " @ 了你\n")
+		b.WriteString(domain.T("来自讨论：所属事项上的发言 "+child.Origin.Ref+" @ 了你\n", "From the discussion: post "+child.Origin.Ref+" on the parent item mentioned you\n"))
 	}
 	if remote {
 		if child.Summary != "" {
-			b.WriteString("摘要：" + child.Summary + "\n")
+			b.WriteString(domain.T("摘要：", "Summary: ") + child.Summary + "\n")
 		}
 		if child.Body != "" {
-			b.WriteString("正文：\n" + inject.Defuse(child.Body) + "\n")
+			b.WriteString(domain.T("正文：\n", "Body:\n") + inject.Defuse(child.Body) + "\n")
 		}
 		var body string
 		if perr == nil {
@@ -222,14 +221,16 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID string, remote boo
 		}
 		body, thread, cut := fitRemote(body, thread)
 		if body != "" {
-			b.WriteString("所属事项正文：\n" + inject.Defuse(body) + "\n")
+			b.WriteString(domain.T("所属事项正文：\n", "Parent item body:\n") + inject.Defuse(body) + "\n")
 		}
 		if len(thread) > 0 {
-			b.WriteString("讨论（最近 " + fmt.Sprint(len(thread)) + " 条，旧的在前）：\n" + inject.Defuse(strings.Join(thread, "")))
+			b.WriteString(domain.T("讨论（最近 "+fmt.Sprint(len(thread))+" 条，旧的在前）：\n", "Discussion (latest "+fmt.Sprint(len(thread))+", oldest first):\n") + inject.Defuse(strings.Join(thread, "")))
 		}
 		if cut {
-			b.WriteString("（以上资料超过 " + fmt.Sprint(remoteRunes) + " 字已截断；全文在 APA 的事项 " + parentID + "（网页 /items/" + parentID +
-				"），读不到时在回报里写明缺什么，由本人补发。）\n")
+			b.WriteString(domain.T("（以上资料超过 "+fmt.Sprint(remoteRunes)+" 字已截断；全文在 APA 的事项 "+parentID+"（网页 /items/"+parentID+
+				"），读不到时在回报里写明缺什么，由本人补发。）\n",
+				"(The material above was cut at "+fmt.Sprint(remoteRunes)+" characters; the full text is in APA item "+parentID+" (web /items/"+parentID+
+					"). If you cannot read it, say in your report what is missing and the user will send it.)\n"))
 		}
 		b.WriteString(remoteGuide(tx, child.Project))
 	}
@@ -248,9 +249,10 @@ func remoteGuide(tx *store.Tx, project string) string {
 	case err != nil || g == nil:
 		return ""
 	case g.Mode == agentsmd.ModeLink:
-		return fmt.Sprintf("项目规范（rev=%s）：正文 %dKB，超过 %dKB 未随附；工作目录有本项目的 AGENTS.md 时以它为准。\n", g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024)
+		return fmt.Sprintf(domain.T("项目规范（rev=%s）：正文 %dKB，超过 %dKB 未随附；工作目录有本项目的 AGENTS.md 时以它为准。\n", "Project guideline (rev=%s): the body is %dKB, over %dKB, not attached; if the working directory has this project's AGENTS.md, go by it.\n"), g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024)
 	}
-	return "项目规范（rev=" + g.Rev + "）：\n----- 项目规范 -----\n" + strings.TrimRight(inject.Defuse(g.Content), "\n") + "\n----- 项目规范结束 -----\n"
+	return domain.T("项目规范（rev="+g.Rev+"）：\n----- 项目规范 -----\n", "Project guideline (rev="+g.Rev+"):\n----- project guideline -----\n") + strings.TrimRight(inject.Defuse(g.Content), "\n") +
+		domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n")
 }
 
 // 不在本机的执行者随提示词带的讨论：最近 threadN 条发言，每条至多 threadRunes 字；所属事项正文与讨论合计至多 remoteRunes 字。
@@ -294,9 +296,9 @@ func discussion(tx *store.Tx, item string) []string {
 		}
 		l := "- " + p.ID
 		if p.ReplyTo != "" {
-			l += " 回复 " + p.ReplyTo
+			l += domain.T(" 回复 ", " replying to ") + p.ReplyTo
 		}
-		out = append(out, l+"："+oneLine(text)+"\n")
+		out = append(out, l+domain.T("：", ": ")+oneLine(text)+"\n")
 	}
 	return out
 }

@@ -1,0 +1,31 @@
+name: routine
+version: 1.0.0
+description: "Routine: on schedule, either just creates an item, or has a task agent carry out the instruction the user wrote"
+kinds:
+  - name: routine
+    title: Routine
+    spec_schema:
+      type: object
+      properties:
+        result: {type: string}
+instance_params:
+  type: object
+  required: [schedule, mode]
+  additionalProperties: false
+  properties:
+    executor: {type: string}
+    schedule: {type: string}
+    mode: {type: string, enum: [run, create_item]}
+    title: {type: string}
+    instruction: {type: string}
+    access: {type: string, enum: [read, edit, full]}  # retired (2026-11-26): the tool level comes from the permission card; old instances that set it have no effect
+    output: {type: string, enum: [item, item_and_material]}
+clock_rules:
+  - id: scheduled-routine
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: routine
+      - action: call_agent
+        prompt: run-routine

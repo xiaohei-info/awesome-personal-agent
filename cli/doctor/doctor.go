@@ -195,7 +195,11 @@ func readConnections(ctx context.Context, home string, st *store.Store, f *kdoct
 
 // offlinePacks 以与 apa serve 相同的方式读取内置包与数据目录包（只读文件）。
 func offlinePacks(l config.Layout) *kpacks.Loader {
-	ld := kpacks.New(kpacks.Options{Builtin: rootpacks.FS, DataDir: l.Packs, Kinds: kitems.NewKinds()})
+	lang := config.Default().Language
+	if c, err := config.Load(l.Config); err == nil {
+		lang = c.Language
+	}
+	ld := kpacks.New(kpacks.Options{Builtin: rootpacks.For(lang), DataDir: l.Packs, Kinds: kitems.NewKinds()})
 	_, _ = ld.Load() // 拒绝记在加载器的 Health 里，由能力包检查呈现
 	return ld
 }

@@ -458,7 +458,7 @@ func upgrade(t *testing.T) {
 
 	// 升级后的 serve 在 fx 上运行；tok 是夹具的 observer token。
 	up := func(fx *baseline.Fixture) (*inst, string) {
-		v := startInst(t, e.Bin["apa"], fx.Home, "")
+		v := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n") // 已有中文部署升级时按附录 B.6 加这一行
 		v.login(fx.M.WebSecret)
 		return v, fx.M.Tokens["observer"]
 	}

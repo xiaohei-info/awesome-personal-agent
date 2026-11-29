@@ -9,8 +9,11 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// NothingToTell 是批处理说明约定的"本批没有需要本人知道的事"整段输出（source-batch 模板）。
-const NothingToTell = "无需告知"
+// NothingToTell 是批处理说明约定的"本批没有需要本人知道的事"整段输出（source-batch 模板；英文模板为 NothingToTellEn）。
+const (
+	NothingToTell   = "无需告知"
+	NothingToTellEn = "Nothing to tell"
+)
 
 // BatchResultID 是来源处理线批处理结论的投递 id（§9.3）：按运行 id 唯一，同一次运行只投一次。
 func BatchResultID(runID string) string { return "batch-result:" + runID }
@@ -25,17 +28,17 @@ func (a *Attention) SourceResult(tx *store.Tx, runID, summary string, entries []
 		return err
 	}
 	summary = strings.TrimSpace(summary)
-	if summary == "" || strings.Trim(summary, " 。.*`#「」") == NothingToTell {
+	if t := strings.Trim(summary, " 。.*`#「」"); summary == "" || t == NothingToTell || strings.EqualFold(t, NothingToTellEn) {
 		return nil
 	}
-	title, body := "来源处理结果", summary
+	title, body := domain.T("来源处理结果", "Source processing result"), summary
 	head, rest, _ := strings.Cut(summary, "\n")
 	if head = strings.Trim(head, " #*"); head != "" && utf8.RuneCountInString(head) <= 100 {
 		title, body = head, strings.TrimSpace(rest)
 	}
 	// 摘要过长时截断，保留开头的整体结论（§9.3：结论过长或为空的风险）。
 	if rs := []rune(body); len(rs) > 2000 {
-		body = string(rs[:2000]) + "\n…（结论较长，其余略）"
+		body = string(rs[:2000]) + domain.T("\n…（结论较长，其余略）", "\n… (long result, the rest is omitted)")
 	}
 	content := domain.DeliveryContent{Title: title, Summary: body, Entries: entries}
 	// 来源处理结果不属于任何事项，也没有单一来源事件与规则（一次批处理覆盖多条）：出处记批处理运行本身。

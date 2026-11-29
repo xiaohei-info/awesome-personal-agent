@@ -1,0 +1,11 @@
+name: delegation-verify
+version: 1.0.0
+description: "Delegation result check: on a delegation report, a yes/no judgment screening (undecided counts as yes); when in doubt it raises a decision request on the parent item and never reworks automatically"
+event_rules:
+  - id: verify-report
+    when:
+      event: delegation.reported
+    mode: observe
+    do:
+      - action: call_agent
+        prompt: delegation-screen

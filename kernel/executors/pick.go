@@ -128,17 +128,17 @@ func Remote(e Entry, host string) bool {
 	return e.Host != "" && !strings.EqualFold(e.Host, host) && !strings.EqualFold(e.Host, strings.Split(host, ".")[0])
 }
 
-var sourceWord = map[string]string{SourceItem: "事项指定的", SourceSchedule: "安排指定的", SourceRule: "规则指定的",
-	SourceDefault: "日常", SourceMain: "主", SourcePipeline: "来源处理的", SourceResume: "原运行的", SourceExplicit: ""}
+var sourceWord = map[string]domain.Pair{SourceItem: {"事项指定的", "the item's "}, SourceSchedule: {"安排指定的", "the schedule's "}, SourceRule: {"规则指定的", "the rule's "},
+	SourceDefault: {"日常", "the default "}, SourceMain: {"主", "the main "}, SourcePipeline: {"来源处理的", "the source-processing "}, SourceResume: {"原运行的", "the original run's "}, SourceExplicit: {"", "the "}}
 
 // Resolve 取出执行者 w.Executor 与它的生效声明，判定现在能不能拉起：在名录里、由已确认的无头运行声明登记、
 // 不在本机时只用于委派、声明提供权限卡上的那一档工具（§14.5）。以本人身份运行（main_session）不另要求声明：
 // 声明的 main_session.args 有就追加。
 func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 	t.Source, t.Runner = w.Source, w.Runner
-	who := sourceWord[w.Source] + "执行者"
+	who := sourceWord[w.Source].String() + domain.T("执行者", "executor")
 	if w.Executor == "" {
-		t.Reason = "还没选" + who
+		t.Reason = domain.T("还没选"+who, "no "+strings.TrimPrefix(who, "the ")+" chosen yet")
 		return t, nil
 	}
 	e, ok, err := Get(tx, w.Executor)
@@ -146,7 +146,7 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 		return t, err
 	}
 	if !ok {
-		t.Reason = who + " " + w.Executor + " 不在执行者名录里"
+		t.Reason = who + " " + w.Executor + domain.T(" 不在执行者名录里", " is not in the executor list")
 		return t, nil
 	}
 	t.Entry, t.Key, t.Remote = e, e.Harness, Remote(e, w.Host)
@@ -165,11 +165,11 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 	t.Access = pol.Card(t.Key).Tool
 	switch d := t.Record.Declaration; {
 	case t.Disabled:
-		t.Reason = who + " " + t.Name() + " 所属的声明已停用，要用它先在设置 › Agent 里重新启用并确认"
+		t.Reason = who + " " + t.Name() + domain.T(" 所属的声明已停用，要用它先在设置 › Agent 里重新启用并确认", "'s declaration is disabled; to use it, enable and confirm it again in Settings › Agents")
 	case e.Harness == "" || d.Headless == nil:
-		t.Reason = who + " " + t.Name() + " 没有已确认的无头运行声明，APA 不知道怎么拉起它"
+		t.Reason = who + " " + t.Name() + domain.T(" 没有已确认的无头运行声明，APA 不知道怎么拉起它", " has no confirmed headless declaration, so APA does not know how to launch it")
 	case t.Remote && !w.Delegated:
-		t.Reason = who + " " + t.Name() + " 不在 APA 主机上（" + e.Host + "），读不到账本，只能经委派派活"
+		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation")
 	default:
 		t.Reason = t.AccessReason(t.Access)
 	}
@@ -182,10 +182,10 @@ func (t Target) AccessReason(request string) string {
 		return t.Reason
 	}
 	if _, ok := t.Record.Declaration.Headless.Access[request]; !ok {
-		return "无头运行声明未提供权限档位：" + request
+		return domain.T("无头运行声明未提供权限档位：", "the headless declaration does not offer this tool level: ") + request
 	}
 	if accessRank[request] == 0 || accessRank[request] > accessRank[t.Access] {
-		return fmt.Sprintf("权限卡上的工具档位已调低：这次运行要 %s，%s 现在是 %s", request, t.Name(), t.Access)
+		return fmt.Sprintf(domain.T("权限卡上的工具档位已调低：这次运行要 %s，%s 现在是 %s", "the tool level on the card was lowered: this run needs %s, %s is now %s"), request, t.Name(), t.Access)
 	}
 	return ""
 }
@@ -316,12 +316,12 @@ func checkRun(tx *store.Tx, run domain.Run, started bool) error {
 		if e, ok, err := Get(tx, snap.Executor); err != nil {
 			return err
 		} else if !ok || e.Harness != key {
-			return conflict("执行者 %s 已不在名录里或换了声明，请重新运行", snap.Executor)
+			return conflict(domain.T("执行者 %s 已不在名录里或换了声明，请重新运行", "executor %s is no longer listed or changed its declaration; run again"), snap.Executor)
 		}
 	}
 	if started {
 		if r := accessRank[run.Access]; r == 0 || r > accessRank[t.Access] {
-			return conflict("权限卡上的工具档位已调低：这次运行要 %s，%s 现在是 %s", run.Access, t.Name(), t.Access)
+			return conflict(domain.T("权限卡上的工具档位已调低：这次运行要 %s，%s 现在是 %s", "the tool level on the card was lowered: this run needs %s, %s is now %s"), run.Access, t.Name(), t.Access)
 		}
 		return nil
 	}
@@ -333,18 +333,18 @@ func checkRun(tx *store.Tx, run domain.Run, started bool) error {
 		if _, off, err := record(tx, key, 0, StateDisabled); err != nil {
 			return err
 		} else if off {
-			return conflict("%s 所属的声明已停用", t.Name())
+			return conflict(domain.T("%s 所属的声明已停用", "the declaration of %s is disabled"), t.Name())
 		}
 	}
 	if !ok || rec.Declaration.Headless == nil {
-		return conflict("%s 没有已确认的无头运行声明", t.Name())
+		return conflict(domain.T("%s 没有已确认的无头运行声明", "%s has no confirmed headless declaration"), t.Name())
 	}
 	t.Record = rec
 	if reason := t.AccessReason(run.Access); reason != "" {
 		return conflict("%s", reason)
 	}
 	if rec.Rev != snap.DeclarationRev {
-		return conflict("%s 的声明已换版，请重跑", t.Name())
+		return conflict(domain.T("%s 的声明已换版，请重跑", "the declaration of %s has a new revision; rerun"), t.Name())
 	}
 	return nil
 }

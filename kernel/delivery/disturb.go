@@ -160,8 +160,8 @@ func (q *Queue) noticeOnce(tx *store.Tx, pol policy.Policy, over domain.Delivery
 	_, _, err := q.Create(tx, domain.Delivery{
 		ID: noticePrefix + day, Item: noticeItem, Class: domain.DeliveryReminder, Route: over.Route, Version: 1,
 		Content: domain.DeliveryContent{
-			Title:   "今天的提醒已达日上限",
-			Summary: "今天经渠道推送的提醒已达上限，超出的提醒只留在 Web 未读：目前另有 1 条，之后超出的同样只在 Web，请到 Web 查看。",
+			Title:   domain.T("今天的提醒已达日上限", "Today's reminder limit is reached"),
+			Summary: domain.T("今天经渠道推送的提醒已达上限，超出的提醒只留在 Web 未读：目前另有 1 条，之后超出的同样只在 Web，请到 Web 查看。", "Today's channel reminders hit the daily limit; the rest stay unread in Web only: 1 more so far, and later ones go to Web as well. Please check Web."),
 		},
 	})
 	return err

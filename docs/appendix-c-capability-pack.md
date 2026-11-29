@@ -12,7 +12,7 @@ packs/<name>/
   templates/*.md    render templates
 ```
 
-Built-in packs ship with the release and are read-only. A pack with the same name in the data directory overrides the built-in pack as a whole.
+Built-in packs ship with the release and are read-only. A pack with the same name in the data directory overrides the built-in pack as a whole. English versions of the built-in packs are in `packs/i18n/en/<name>/`, at the same paths as the originals, and replace them file by file when the deployment language is English (main document §16.2); they change only the text, and rules and template metadata match the originals.
 
 ## C.2 Top-level fields of pack.yaml
 

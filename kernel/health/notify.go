@@ -118,7 +118,7 @@ func alertNotice(tx *store.Tx, en eventlog.Entry) (attention.Notice, bool, error
 	say := func(title, action, url string) {
 		d.Content = domain.DeliveryContent{Title: title, Summary: action, WebURL: url}
 	}
-	say("APA 有一处异常", "去健康页看", "/health")
+	say(domain.T("APA 有一处异常", "Something in APA is off"), domain.T("去健康页看", "See the health page"), "/health")
 
 	// 告警说的是哪件事：有标题就用标题，链接指向它。
 	subject, itemURL := "", ""
@@ -133,17 +133,17 @@ func alertNotice(tx *store.Tx, en eventlog.Entry) (attention.Notice, bool, error
 		if err != nil {
 			return d, false, err
 		}
-		subject, itemURL = "「"+it.Title+"」", "/items/"+it.ID
+		subject, itemURL = domain.T("「"+it.Title+"」", "“"+it.Title+"”"), "/items/"+it.ID
 		break
 	}
-	named := cmp.Or(subject, "一条自动处理")
+	named := cmp.Or(subject, domain.T("一条自动处理", "An automation"))
 
 	if t, ok := chain.TripOf(en); ok {
 		runURL := ""
 		if t.Run != "" {
 			runURL = "/runs/" + t.Run
 		}
-		say(named+"连着触发太多层，已停下", fmt.Sprintf("超过 %d 层就只记录不派发 —— 要继续就在页面上重新委派", t.Threshold), cmp.Or(itemURL, runURL, "/health"))
+		say(named+domain.T("连着触发太多层，已停下", " triggered too many levels in a row and was stopped"), fmt.Sprintf(domain.T("超过 %d 层就只记录不派发 —— 要继续就在页面上重新委派", "Beyond %d levels it is only recorded, not dispatched — to continue, delegate again on the page"), t.Threshold), cmp.Or(itemURL, runURL, "/health"))
 		return d, true, nil
 	}
 	switch {
@@ -154,29 +154,29 @@ func alertNotice(tx *store.Tx, en eventlog.Entry) (attention.Notice, bool, error
 		} else if err != nil {
 			return d, false, err
 		}
-		say("来源「"+cmp.Or(src.Name, src.ID)+"」已停用", "遇到无法自动恢复的问题 —— 去来源页看原因，修好后重新启用", "/sources/"+src.ID)
+		say(domain.T("来源「"+cmp.Or(src.Name, src.ID)+"」已停用", "Source “"+cmp.Or(src.Name, src.ID)+"” was disabled"), domain.T("遇到无法自动恢复的问题 —— 去来源页看原因，修好后重新启用", "It hit a problem it cannot recover from — see why on the source page, fix it, then enable it again"), "/sources/"+src.ID)
 	case p.Kind == "pack":
-		say("能力包「"+p.Pack+"」没加载上", "仍在用上一版 —— 去健康页看原因，改好后生效", "/health")
+		say(domain.T("能力包「"+p.Pack+"」没加载上", "Capability pack “"+p.Pack+"” did not load"), domain.T("仍在用上一版 —— 去健康页看原因，改好后生效", "The previous version is still in use — see why on the health page; it takes effect once fixed"), "/health")
 	case p.Kind == "source_batch_blocked":
-		say("来源消息在排队，处理的 Agent 起不来", "去设置里检查处理来源的 Agent", "/settings/source-pipeline")
+		say(domain.T("来源消息在排队，处理的 Agent 起不来", "Source messages are queued but the processing agent cannot start"), domain.T("去设置里检查处理来源的 Agent", "Check the source-processing agent in settings"), "/settings/source-pipeline")
 	case p.Kind == "source_names":
-		say("有来源还没起名字", "先按类型命名了 —— 去来源页改成认得出的名字", "/sources")
+		say(domain.T("有来源还没起名字", "Some sources have no name yet"), domain.T("先按类型命名了 —— 去来源页改成认得出的名字", "They were named by type for now — rename them on the sources page"), "/sources")
 	case p.Kind == "rules_upgrade":
-		say("提醒类自动规则已改为自动执行", "不想要的可以到提醒设置里关掉", "/settings/notify")
+		say(domain.T("提醒类自动规则已改为自动执行", "Reminder rules now run automatically"), domain.T("不想要的可以到提醒设置里关掉", "Turn off the ones you do not want in reminder settings"), "/settings/notify")
 	case e.Reason == RuleFallbackReason:
-		say("一条自动处理规则改过内容，已暂停自动执行", "去设置里确认是否重新开启", "/settings/agents")
+		say(domain.T("一条自动处理规则改过内容，已暂停自动执行", "An automation rule changed and was paused"), domain.T("去设置里确认是否重新开启", "Confirm in settings whether to turn it back on"), "/settings/agents")
 	case p.Code == domain.NoticeResumeRefused:
-		say(named+"没能自动接着做", "去事项里决定是否重新派给 Agent", cmp.Or(itemURL, "/health"))
+		say(named+domain.T("没能自动接着做", " could not continue automatically"), domain.T("去事项里决定是否重新派给 Agent", "Decide in the item whether to hand it to an agent again"), cmp.Or(itemURL, "/health"))
 	case p.Code == domain.NoticeModelUnset:
-		say(named+"没做：需要的模型还没接", "去模型设置接上", "/settings/models")
+		say(named+domain.T("没做：需要的模型还没接", " did not run: the model it needs is not connected"), domain.T("去模型设置接上", "Connect it in model settings"), "/settings/models")
 	case p.Code == domain.NoticeModelsPaused:
-		say(named+"没做：模型已暂停", "去模型设置恢复", "/settings/models")
+		say(named+domain.T("没做：模型已暂停", " did not run: models are paused"), domain.T("去模型设置恢复", "Resume them in model settings"), "/settings/models")
 	case p.Code == domain.NoticeOutboundBlocked:
-		say(named+"没做：内容不允许送给模型", "去来源页选外发范围", "/sources")
+		say(named+domain.T("没做：内容不允许送给模型", " did not run: the content may not be sent to a model"), domain.T("去来源页选外发范围", "Choose an outbound scope on the source page"), "/sources")
 	case p.Code != "" && p.Dropped:
-		say(named+"这一份没生成", "去定时安排点「立即跑一次」，或看事项里的原因", cmp.Or(itemURL, "/health"))
+		say(named+domain.T("这一份没生成", ": this one was not produced"), domain.T("去定时安排点「立即跑一次」，或看事项里的原因", "Click “Run now” in the schedule, or see why in the item"), cmp.Or(itemURL, "/health"))
 	case p.Code != "":
-		say(named+"的自动处理没做成", "去事项里看原因，决定自己处理还是放弃", cmp.Or(itemURL, "/health"))
+		say(named+domain.T("的自动处理没做成", ": automatic handling did not succeed"), domain.T("去事项里看原因，决定自己处理还是放弃", "See why in the item and decide whether to handle it yourself or drop it"), cmp.Or(itemURL, "/health"))
 	}
 	return d, true, nil
 }

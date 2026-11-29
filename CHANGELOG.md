@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
+
+## 0.2.0
+
+The first public release. Compared with 0.1.1:
+
+### Language
+
+- **English by default.** A new `language` key in `config.yaml` (`en`, the default, or `zh`) selects the language of everything APA writes for people and agents: notifications, briefs and reviews, text injected into harness sessions, questions and options, refusal reasons, and the built-in capability pack prompts. The Chinese originals are unchanged and are used with `language: zh`; English versions of the built-in packs live in `packs/i18n/en/`.
+- The Web UI is available in English and Chinese, chosen per browser (Settings › General, or the login page); it follows the browser language by default.
+- The CLI's commands, output keys, error codes and `why`/`next` hints are in English.
+- **Upgrading an existing Chinese deployment:** add `language: zh` to `config.yaml` before restarting, and set `APA_LANG=zh` for the Telegram channel ext, to keep Chinese.
+
+### Inbound and judgment
+
+- Separate judge and generate model endpoints, a probability-judgment protocol with uncertainty bands and conservative defaults, judgment records, spot checks, and backlog release with a daily cap.
+- Structured built-in rules for code hosting, mail, calendar and reminders; per-source handling modes (process, remind only, create items directly) and outbound scopes that control what may be sent to a model.
+- Source originals are stored in full; conversation capture, follow-up messages and correlation keys attach later messages to existing items.
+
+### Workbench
+
+- A Web workbench: Today, items with a list and a board view, projects, proposals, decisions, calendar and time slots, item discussions with replies and @-mentions of executors, global search, and a ⌘K jump palette.
+- Briefs and reviews out of the box, routines, follow-up steps and stale checks.
+- Materials and project guidelines, rendered into `AGENTS.md` and imported back on drift.
+
+### Agents and executors
+
+- "Who does the work" is always an executor: delegations, rules, source processing, schedules and @-mentions all pick an executor, and every background run is launched the same way. Runs can be stopped, steered while running, and survive kernel restarts.
+- Permission cards decide what each agent may do on the user's behalf; actions taken for the user are visible and can be undone.
+- Usage accounting per run, model and executor.
+
+### Channels and operations
+
+- Connections and channels (built-in push and a Telegram ext), quiet hours and daily limits.
+- `apa doctor`, `apa backup`, upgrade snapshots, release packages with a version (`apa version`), and the macOS launchd update script.
+
+### Contract changes
+
+Changes to existing APIs, CLI commands, events and data, with migration notes, are listed in [docs/appendix-b-api-cli.md](docs/appendix-b-api-cli.md) §B.6.
+
+## 0.1.1
+
+Early preview (2026-11). See the `v0.1.1` tag.
+
+## 0.1.0
+
+Early preview (2026-11). See the `v0.1.0` tag.

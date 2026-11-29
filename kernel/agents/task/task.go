@@ -241,11 +241,11 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	workDir, noCheckout := projects.WorkDir(pr.Meta.Cwd, project, s.o.Host)
 	switch {
 	case packs.UsesPlaceholder(pr.Body, "instruction_path") && t.Instruction == "":
-		out.Reason = "实例没有任务说明（instruction），模板要求经 instruction_path 交给运行者"
+		out.Reason = domain.T("实例没有任务说明（instruction），模板要求经 instruction_path 交给运行者", "the instance has no instruction, and the template needs one passed to the runner via instruction_path")
 	case target.Reason != "":
 		out.Reason = target.Reason
 	case !forwarded:
-		out.Reason = "输入含未进转发白名单的挂靠消息，不交给任务型"
+		out.Reason = domain.T("输入含未进转发白名单的挂靠消息，不交给任务型", "the input has attached messages from senders outside the forwarding allowlist; not handed to a task agent")
 	case noCheckout != "":
 		out.Reason = noCheckout
 	}
@@ -379,19 +379,19 @@ func outputFile(res proc.Result) []byte {
 	if res.StdoutDropped == 0 {
 		return res.Stdout
 	}
-	where := "全文没有落盘"
+	where := domain.T("全文没有落盘", "the full text was not saved")
 	if n := len(res.StdoutFiles); n > 0 {
-		where = "全文见 " + res.StdoutFiles[0]
+		where = domain.T("全文见 ", "full text in ") + res.StdoutFiles[0]
 		if n > 1 {
-			where += " 至 " + res.StdoutFiles[n-1] + fmt.Sprintf("（%d 段，按序拼接）", n)
+			where += domain.T(" 至 ", " to ") + res.StdoutFiles[n-1] + fmt.Sprintf(domain.T("（%d 段，按序拼接）", " (%d parts, concatenate in order)"), n)
 		}
 	}
 	if res.StdoutSpoolErr != "" {
-		where += "；落盘出错，全文可能不全：" + res.StdoutSpoolErr
+		where += domain.T("；落盘出错，全文可能不全：", "; saving failed, the full text may be incomplete: ") + res.StdoutSpoolErr
 	}
 	note, _ := json.Marshal(map[string]any{"type": "apa_output_truncated", "total_bytes": res.StdoutTotal, "kept_bytes": len(res.Stdout),
 		"dropped_head_bytes": res.StdoutDropped, "full_text_files": res.StdoutFiles, "spool_error": res.StdoutSpoolErr,
-		"note": fmt.Sprintf("输出共 %d 字节，此处为末尾 %d 字节；%s", res.StdoutTotal, len(res.Stdout), where)})
+		"note": fmt.Sprintf(domain.T("输出共 %d 字节，此处为末尾 %d 字节；%s", "output is %d bytes, here are the last %d bytes; %s"), res.StdoutTotal, len(res.Stdout), where)})
 	out := append(append(note, '\n'), res.Stdout...)
 	if len(res.Stdout) > 0 && res.Stdout[len(res.Stdout)-1] != '\n' {
 		out = append(out, '\n')
@@ -589,7 +589,7 @@ func (d resultDecl) judge(tr runTrace, spec json.RawMessage) (evidence string, a
 		if tr.material != "" {
 			return "material " + tr.material, nil
 		}
-		return "", []string{"材料修订"}
+		return "", []string{domain.T("材料修订", "material revision")}
 	}
 	absent = missingFields(spec, d.Fields)
 	if len(d.Fields) > 0 && len(absent) == 0 && tr.wroteSpec {
@@ -642,7 +642,7 @@ func filled(v any) bool {
 }
 
 func absentText(absent []string) string {
-	return "模板声明的结果没写全，缺 " + strings.Join(absent, "、")
+	return domain.T("模板声明的结果没写全，缺 ", "the result declared by the template is incomplete, missing ") + strings.Join(absent, domain.T("、", ", "))
 }
 
 // missing 说明运行正常结束而事项仍是 open 时缺了什么，让本人不用翻日志就能分清"没调工具""回执被拒""只报了进展""字段没写全"。
@@ -650,23 +650,24 @@ func (tr runTrace) missing(runID string, absent []string) string {
 	var why []string
 	switch tr.outcome {
 	case "blocked":
-		why = append(why, "运行报告受阻（原因见事项状态）")
+		why = append(why, domain.T("运行报告受阻（原因见事项状态）", "the run reported blocked (see the item state for why)"))
 	case "progress":
-		why = append(why, "运行只报了进展（结论见事项状态），没有写回结果")
+		why = append(why, domain.T("运行只报了进展（结论见事项状态），没有写回结果", "the run only reported progress (see the item state) and wrote no result back"))
 	}
 	if tr.rejected != "" {
-		why = append(why, "回执被内核拒绝（"+tr.rejected+"）")
+		why = append(why, domain.T("回执被内核拒绝（"+tr.rejected+"）", "the report was refused by the kernel ("+tr.rejected+")"))
 	}
 	if len(absent) > 0 {
 		why = append(why, absentText(absent))
 	}
 	switch {
 	case tr.writes == 0 && tr.rejected == "":
-		why = append(why, "运行期间没有用运行凭据写过账本（模型没有调用工具，或工具没有拿到运行上下文）")
+		why = append(why, domain.T("运行期间没有用运行凭据写过账本（模型没有调用工具，或工具没有拿到运行上下文）", "nothing was written to the ledger with the run credential (the model called no tool, or the tool did not get the run context)"))
 	case len(why) == 0:
-		why = append(why, "运行写了账本，但没有写回模板声明的结果")
+		why = append(why, domain.T("运行写了账本，但没有写回模板声明的结果", "the run wrote to the ledger but not the result declared by the template"))
 	}
-	return "运行正常结束但事项仍是 open：" + strings.Join(why, "；") + "；stdout 末行也不是含 outcome 的摘要（输出在运行目录 " + runID + "/output.txt）"
+	return domain.T("运行正常结束但事项仍是 open：", "the run ended normally but the item is still open: ") + strings.Join(why, domain.T("；", "; ")) +
+		domain.T("；stdout 末行也不是含 outcome 的摘要（输出在运行目录 "+runID+"/output.txt）", "; the last stdout line is not a summary with an outcome either (output in run directory "+runID+"/output.txt)")
 }
 
 // Settle 在运行结束后处理回执（供 proc.Options.OnResult 调用；非任务型运行忽略）。
@@ -715,7 +716,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	faulted := run.State != domain.RunSucceeded
 	switch {
 	case faulted:
-		failure = "运行" + string(run.State) + "：" + res.Reason
+		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
 	case it.Phase != domain.PhaseOpen:
 		// CLI 回执已生效
 	case evidence != "" && tr.outcome != "blocked" && it.Kind != domain.KindDelegation:
@@ -727,9 +728,9 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	case !hasSum:
 		failure = tr.missing(run.ID, absent)
 	case sm.Outcome != "done":
-		failure = "stdout 摘要的结果是 " + fmt.Sprintf("%q", sm.Outcome)
+		failure = domain.T("stdout 摘要的结果是 ", "the stdout summary outcome is ") + fmt.Sprintf("%q", sm.Outcome)
 	case len(absent) > 0:
-		failure = "stdout 摘要报告完成，但" + absentText(absent)
+		failure = domain.T("stdout 摘要报告完成，但", "the stdout summary reports done, but ") + absentText(absent)
 	default:
 		via = "stdout"
 		in, _ := json.Marshal(map[string]any{"id": it.ID, "to": domain.PhaseDone, "reason": "task run summary", "evidence": "run " + run.ID + " stdout summary"})
@@ -766,7 +767,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 
 // needsInput 把事项转 needs_input：附类别码与原因，选项为我来处理、放弃（§8.3）。
 func (s *Service) needsInput(ctx context.Context, itemID string, code domain.AskCode, reason string) error {
-	ask := map[string]any{"question": "任务型运行未完成：" + reason, "code": code, "params": map[string]string{"detail": reason}, "options": domain.HandleOrDrop()}
+	ask := map[string]any{"question": domain.T("任务型运行未完成：", "Task run did not finish: ") + reason, "code": code, "params": map[string]string{"detail": reason}, "options": domain.HandleOrDrop()}
 	upd, _ := json.Marshal(map[string]any{"id": itemID, "ask": ask, "reason": "task agent failed"})
 	if _, err := s.o.Exec.Do(ctx, command.Request{Identity: system, Command: "item.update", Input: upd}); err != nil {
 		return err

@@ -394,7 +394,7 @@ func (s *Service) dropEnded(ctx context.Context, item string, ev domain.SourceEv
 		return err
 	}
 	in, _ := json.Marshal(map[string]string{"id": item, "to": string(domain.PhaseDropped),
-		"reason": "上游已结束：来源事件 " + ev.ID + "（" + ev.Type + "）"})
+		"reason": domain.T("上游已结束：来源事件 "+ev.ID+"（"+ev.Type+"）", "upstream ended: source event "+ev.ID+" ("+ev.Type+")")})
 	_, err := s.o.Exec.Do(ctx, command.Request{Identity: s.onBehalf(), Command: "item.transition", Input: in, IdemKey: "followmsg:ended:" + ev.ID,
 		ExpectVersion: &version, Chain: command.Chain{Mode: command.ChainKeep, From: item}, Owner: s.o.Owner})
 	return err
@@ -409,7 +409,7 @@ func (s *Service) onBehalf() command.Trusted {
 // 离开 waiting 时未到期的跟进定时由主动服务随阶段变更取消。
 func (s *Service) wake(ctx context.Context, item string, ev domain.SourceEvent) error {
 	in, _ := json.Marshal(map[string]string{"id": item, "to": string(domain.PhaseOpen),
-		"reason": "收到回音：来源事件 " + ev.ID + "（" + ev.Type + "）"})
+		"reason": domain.T(EchoReasonPrefix+"：来源事件 "+ev.ID+"（"+ev.Type+"）", EchoReasonPrefixEn+": source event "+ev.ID+" ("+ev.Type+")")})
 	_, err := s.o.Exec.Do(ctx, command.Request{Identity: s.onBehalf(), Command: "item.transition", Input: in, IdemKey: "followmsg:echo:" + ev.ID,
 		Chain: command.Chain{Mode: command.ChainKeep, From: item}, Owner: s.o.Owner})
 	return err
@@ -989,6 +989,12 @@ func Forward(tx *store.Tx, item string, keep func(domain.SourceEvent) bool) (For
 // detailLimit 是一条消息正文在注入里的字数上限；外壳文字在 injection 包的 envelope 模板（§14.10）。
 const detailLimit = 2000
 
+// 收到回音转回 open 的理由开头；简报按它认出回音（kernel/agents/task 的 echoReasonPrefix，两边须一致）。
+const (
+	EchoReasonPrefix   = "收到回音"
+	EchoReasonPrefixEn = "Echo received"
+)
+
 // oneLine 把外部文本压成一行：换行与控制字符会让资料伪装成信封结构。
 func oneLine(s string, limit int) string {
 	s = inject.Defuse(strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " "))
@@ -1004,22 +1010,22 @@ func (f Forwarded) Inject() string {
 		return ""
 	}
 	var b strings.Builder
-	shell := inject.Wrap("跟进消息")
+	shell := inject.Wrap(domain.T("跟进消息", "follow-up messages"))
 	b.WriteString(shell.Open + "\n")
 	for _, m := range f.Messages {
-		verified := "未核实"
+		verified := domain.T("未核实", "unverified")
 		if m.SenderVerified {
-			verified = "已核实"
+			verified = domain.T("已核实", "verified")
 		}
-		fmt.Fprintf(&b, "- 消息 %s | 来源 %s | 发送者 %s（%s） | %s\n", m.ID, oneLine(m.Source, 200), oneLine(m.Sender, 200), verified, oneLine(m.Subject, 300))
-		for _, t := range []struct{ label, text string }{{"摘要", m.Summary}, {"正文", m.Detail}, {"链接", m.Link}} {
+		fmt.Fprintf(&b, domain.T("- 消息 %s | 来源 %s | 发送者 %s（%s） | %s\n", "- message %s | source %s | sender %s (%s) | %s\n"), m.ID, oneLine(m.Source, 200), oneLine(m.Sender, 200), verified, oneLine(m.Subject, 300))
+		for _, t := range []struct{ label, text string }{{domain.T("摘要", "summary"), m.Summary}, {domain.T("正文", "body"), m.Detail}, {domain.T("链接", "link"), m.Link}} {
 			if t.text != "" {
-				fmt.Fprintf(&b, "  %s：%s\n", t.label, oneLine(t.text, detailLimit))
+				fmt.Fprintf(&b, domain.T("  %s：%s\n", "  %s: %s\n"), t.label, oneLine(t.text, detailLimit))
 			}
 		}
 	}
 	if f.Cursor != "" {
-		fmt.Fprintf(&b, "回执带 --ack-cursor %s 确认以上消息已处理。\n", f.Cursor)
+		fmt.Fprintf(&b, domain.T("回执带 --ack-cursor %s 确认以上消息已处理。\n", "Report with --ack-cursor %s to confirm the messages above are handled.\n"), f.Cursor)
 	}
 	b.WriteString(shell.Close + "\n")
 	return b.String()

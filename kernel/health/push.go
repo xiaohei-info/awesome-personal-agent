@@ -133,7 +133,7 @@ func (p *Pusher) notice(tx *store.Tx, pol policy.Policy, e domain.Event, fresh *
 		*fresh, *last = 0, e.At
 		return attention.Notice{ID: fmt.Sprintf("push:proposals:%d", e.Seq), Class: domain.DeliveryReminder,
 			Origin:  &domain.DeliveryOrigin{SourceEvent: fmt.Sprintf("seq:%d", e.Seq), Rule: "push/" + policy.PushNewProposals},
-			Content: domain.DeliveryContent{Title: fmt.Sprintf("新建议攒了 %d 条", n), Summary: "有空时去建议页看一眼：接受、补到已有事项或忽略。", WebURL: "/proposals"}}, true, nil
+			Content: domain.DeliveryContent{Title: fmt.Sprintf(domain.T("新建议攒了 %d 条", "%d new proposals have piled up"), n), Summary: domain.T("有空时去建议页看一眼：接受、补到已有事项或忽略。", "Take a look at Proposals when you have time: accept, add to an existing item, or dismiss."), WebURL: "/proposals"}}, true, nil
 	}
 	return attention.Notice{}, false, nil
 }
@@ -159,17 +159,17 @@ func sourcePush(tx *store.Tx, pol policy.Policy, e domain.Event) (attention.Noti
 		return attention.Notice{}, false, err
 	}
 	name := orElse(src.Name, src.ID)
-	title, step := "来源「"+name+"」连续失败", "去来源页看失败原因；常见是本机工具没在跑或网络不通。"
-	summary := fmt.Sprintf("已连续失败 %d 次。", st.ConsecutiveFailures)
+	title, step := domain.T("来源「"+name+"」连续失败", "Source “"+name+"” keeps failing"), domain.T("去来源页看失败原因；常见是本机工具没在跑或网络不通。", "See why on the source page; usually a local tool is not running or the network is down.")
+	summary := fmt.Sprintf(domain.T("已连续失败 %d 次。", "Failed %d times in a row. "), st.ConsecutiveFailures)
 	if pl.Kind == "streak" && st.ConsecutiveFailures < runner.StreakFailures { // 低频：失败一次就提醒
-		title = "来源「" + name + "」这次没读到"
-		summary = "这类内容每 " + orElse(pl.Chance, src.Schedule) + " 才有一次机会，所以失败一次就提醒。"
+		title = domain.T("来源「"+name+"」这次没读到", "Source “"+name+"” missed this read")
+		summary = domain.T("这类内容每 "+orElse(pl.Chance, src.Schedule)+" 才有一次机会，所以失败一次就提醒。", "This content only has one chance every "+orElse(pl.Chance, src.Schedule)+", so a single failure is reported. ")
 	}
 	switch pl.Kind {
 	case "auth_or_config":
-		title, step = "来源「"+name+"」要重新登录或改配置", "去来源页按提示重新登录或补全配置，修好之前它不会再读到新内容。"
+		title, step = domain.T("来源「"+name+"」要重新登录或改配置", "Source “"+name+"” needs a new sign-in or a config fix"), domain.T("去来源页按提示重新登录或补全配置，修好之前它不会再读到新内容。", "Sign in again or complete the config on the source page; it reads nothing new until fixed.")
 	case "permanent":
-		title, step = "来源「"+name+"」已停用", "它遇到无法自动恢复的失败，已停用；去来源页看原因，修好后重新启用。"
+		title, step = domain.T("来源「"+name+"」已停用", "Source “"+name+"” was disabled"), domain.T("它遇到无法自动恢复的失败，已停用；去来源页看原因，修好后重新启用。", "It hit a failure it cannot recover from and was disabled; see why on the source page, fix it, then enable it again.")
 	}
 	suffix := "fail"
 	if pl.Kind == "permanent" {
@@ -198,18 +198,18 @@ func runPush(tx *store.Tx, pol policy.Policy, e domain.Event) (attention.Notice,
 	if started, err := delegation.Started(tx, it.ID); err != nil || started { // 结局只经委派结果通知告诉发起方
 		return attention.Notice{}, false, err
 	}
-	cat, title := policy.PushRunFailed, "Agent 没做完：「"+it.Title+"」"
+	cat, title := policy.PushRunFailed, domain.T("Agent 没做完：「"+it.Title+"」", "Agent did not finish: “"+it.Title+"”")
 	if templateKinds[it.Kind] {
-		cat, title = policy.PushTemplateRun, "「"+it.Title+"」没出来"
+		cat, title = policy.PushTemplateRun, domain.T("「"+it.Title+"」没出来", "“"+it.Title+"” was not produced")
 	}
 	r := pol.Disturb.PushRuleFor(cat)
 	if !r.On {
 		return attention.Notice{}, false, nil
 	}
-	summary := "Agent 没跑成 —— 去事项里看原因，决定重跑还是放弃。"
+	summary := domain.T("Agent 没跑成 —— 去事项里看原因，决定重跑还是放弃。", "The agent run failed — see why in the item and decide whether to rerun or drop it.")
 	if pl.State == string(domain.RunTimeout) {
 		// 超时不是失败：这条运行到点停止，事项状态未变，已写的进展保留（§15.2）。不露秒数与内部状态词。
-		summary = "超过时限停下了，事项状态未变 —— 重跑还是放弃？"
+		summary = domain.T("超过时限停下了，事项状态未变 —— 重跑还是放弃？", "It hit the time limit and stopped; the item is unchanged — rerun or drop it?")
 	}
 	return attention.Notice{ID: fmt.Sprintf("push:run:%s:%d", it.ID, e.At.Truncate(runCooldown).Unix()), Item: it.ID, Class: domain.DeliveryHealth,
 		Content: domain.DeliveryContent{Title: title, Summary: summary, WebURL: "/items/" + it.ID + "#agent"}}, true, nil

@@ -297,7 +297,7 @@ func (s *Service) start(ctx context.Context, c rules.Call) error {
 	}
 	f.depth = chain.Next(c.Depth)
 	if f.busy {
-		return s.audit(ctx, c, f, EvSkipped, f.item.ID, "该事项已有在途运行，不重复拉起", nil)
+		return s.audit(ctx, c, f, EvSkipped, f.item.ID, domain.T("该事项已有在途运行，不重复拉起", "the item already has a run in flight; not launching another"), nil)
 	}
 	if limit := f.pol.Limits.Chain(s.o.MaxChainDepth); f.depth > limit { // 与命令管线同一口径：超过阈值只记录不派发，健康类投递由 kernel/health 据该事件统一产出
 		return chain.Record(ctx, s.o.Store, s.o.Now(), c.Rule, f.item.ID, f.depth, limit)
@@ -316,13 +316,13 @@ func (s *Service) start(ctx context.Context, c rules.Call) error {
 	var reason string
 	switch {
 	case f.mode != rules.ModeAuto:
-		reason = "规则已不是 auto"
+		reason = domain.T("规则已不是 auto", "the rule is no longer auto")
 	case t.Reason != "":
 		reason = t.Reason
 	case wakes && s.o.Wake == nil:
-		reason = "选了在对话里接着做（唤醒 " + t.Name() + "），但内核没有接入唤醒"
+		reason = domain.T("选了在对话里接着做（唤醒 "+t.Name()+"），但内核没有接入唤醒", "continuing in a conversation was chosen (wake "+t.Name()+"), but the kernel has no wake connected")
 	case sp.runner == "task" && (f.project != nil && !f.project.ExecutorAllowed(f.executor, s.o.Owner)):
-		reason = "执行者 " + t.Entry.ID + " 不在项目允许的执行者名单内"
+		reason = domain.T("执行者 "+t.Entry.ID+" 不在项目允许的执行者名单内", "executor "+t.Entry.ID+" is not in the project's allowed executors")
 	case noCheckout != "":
 		reason = noCheckout
 	}
@@ -491,7 +491,7 @@ func (s *Service) enqueue(ctx context.Context, c rules.Call, f facts, how launch
 	if err != nil {
 		var de *domain.Error
 		if errors.As(err, &de) && de.Code == domain.CodeConflict { // 并发下别处刚入队：按在途跳过
-			return s.audit(ctx, c, f, EvSkipped, f.item.ID, "该事项已有在途运行，不重复拉起", nil)
+			return s.audit(ctx, c, f, EvSkipped, f.item.ID, domain.T("该事项已有在途运行，不重复拉起", "the item already has a run in flight; not launching another"), nil)
 		}
 		return err
 	}
@@ -527,7 +527,7 @@ func (s *Service) refuse(ctx context.Context, c rules.Call, f facts, reason stri
 }
 
 func askFor(code domain.AskCode, reason string) map[string]any {
-	return map[string]any{"question": "后台运行未完成：" + reason, "code": code, "params": map[string]string{"detail": reason}, "options": domain.HandleOrDrop()}
+	return map[string]any{"question": domain.T("后台运行未完成：", "Background run did not finish: ") + reason, "code": code, "params": map[string]string{"detail": reason}, "options": domain.HandleOrDrop()}
 }
 
 // Env 供 proc.Options.Env 使用：运行启动时为后台运行签发运行凭据并注入环境变量，凭据明文不入账本（落盘只在运行上下文文件，§7.7）。
@@ -647,9 +647,9 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	faulted := run.State != domain.RunSucceeded
 	switch {
 	case faulted:
-		failure = "运行" + string(run.State) + "：" + res.Reason
+		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
 	case it.Phase == domain.PhaseOpen:
-		failure = "运行结束，事项仍是 open，没有回执"
+		failure = domain.T("运行结束，事项仍是 open，没有回执", "the run ended, the item is still open, and there is no report")
 	}
 	switch {
 	case run.State == domain.RunStopped: // 有人停下的：事项不动、不代记回执；发起方只收到停止那一条通知（run.stopped，§13.6）
@@ -709,11 +709,12 @@ func (s *Service) interruptedNote(ctx context.Context, run domain.Run, it domain
 	}); err != nil {
 		return err
 	}
-	why := "执行者的进程没了（主机或 APA 重启，或执行者那边的会话已关闭）"
+	why := domain.T("执行者的进程没了（主机或 APA 重启，或执行者那边的会话已关闭）", "the executor's process is gone (the host or APA restarted, or the executor's session closed)")
 	if f := faultOf(run); f != nil && f.Code == domain.FaultUnreachable {
-		why = "执行者那边一直连不上，重试已用完"
+		why = domain.T("执行者那边一直连不上，重试已用完", "the executor stayed unreachable and the retries are used up")
 	}
-	text := "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。事项保持原样，可在讨论里再 @ 执行者重跑、改派，或放弃；已做的部分以执行者那边为准。"
+	text := domain.T("「"+it.Title+"」的运行 "+run.ID+" 被中断："+why+"。事项保持原样，可在讨论里再 @ 执行者重跑、改派，或放弃；已做的部分以执行者那边为准。",
+		"Run "+run.ID+" of “"+it.Title+"” was interrupted: "+why+". The item is unchanged; @ the executor in the discussion to rerun, reassign, or drop it; what was already done is as the executor left it.")
 	in := map[string]any{"id": where, "text": text}
 	if reply != "" {
 		in["reply_to"] = reply
@@ -721,7 +722,8 @@ func (s *Service) interruptedNote(ctx context.Context, run domain.Run, it domain
 	cmd := "item.progress"
 	if rerun {
 		cmd, in["mentions"] = "delegate.mention", []string{it.Assignee}
-		in["text"] = "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。按设置自动重跑一次（@" + it.Assignee + "）；原来那件保持原样，已做的部分以执行者那边为准。"
+		in["text"] = domain.T("「"+it.Title+"」的运行 "+run.ID+" 被中断："+why+"。按设置自动重跑一次（@"+it.Assignee+"）；原来那件保持原样，已做的部分以执行者那边为准。",
+			"Run "+run.ID+" of “"+it.Title+"” was interrupted: "+why+". Rerunning once automatically as configured (@"+it.Assignee+"); the original is unchanged, and what was already done is as the executor left it.")
 	}
 	b, _ := json.Marshal(in)
 	a := system

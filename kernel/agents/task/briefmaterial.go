@@ -30,7 +30,8 @@ const (
 	maxProposalsBrief   = 40             // 其余必须本人看的建议精简列出的上限
 	firstBriefWindow    = 24 * time.Hour // 定时读不出上一个节拍时，第一份的窗口
 	calendarKind        = "calendar"
-	echoReasonPrefix    = "收到回音"
+	echoReasonPrefix    = "收到回音" // 与 followmsg.EchoReasonPrefix 一致；英文部署为 echoReasonPrefixEn
+	echoReasonPrefixEn  = "Echo received"
 	eventPage           = 500
 	followShown         = 3   // 后续事件给最新几条
 	followSummaryChars  = 300 // 每条后续事件摘要的字符预算
@@ -645,11 +646,11 @@ func proposalsSection(tx *store.Tx, all []domain.Item, w window, names map[strin
 				}
 			}
 		}
-		src := strings.Join(ns, "、")
+		src := strings.Join(ns, domain.T("、", ", "))
 		if slices.Contains(c.why, "new_in_window") {
 			k := src
 			if k == "" {
-				k = "未记来源"
+				k = domain.T("未记来源", "no source recorded")
 			}
 			out.BySource[k]++
 		}
@@ -742,7 +743,7 @@ func dueSection(tx *store.Tx, all []domain.Item, td items.TodayList, w window, n
 			Item   domain.Item  `json:"item"`
 		}
 		if json.Unmarshal(e.Payload, &pl) != nil || pl.Before == nil || pl.Before.Phase != domain.PhaseWaiting ||
-			pl.Item.Phase != domain.PhaseOpen || !strings.HasPrefix(e.Reason, echoReasonPrefix) {
+			pl.Item.Phase != domain.PhaseOpen || !strings.HasPrefix(e.Reason, echoReasonPrefix) && !strings.HasPrefix(e.Reason, echoReasonPrefixEn) {
 			return
 		}
 		if cur, ok := byID[e.Object]; ok && cur.Phase == domain.PhaseOpen {

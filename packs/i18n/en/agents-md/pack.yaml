@@ -1,0 +1,3 @@
+name: agents-md
+version: 1.0.0
+description: AGENTS.md render template; the placeholders are filled by the connection module

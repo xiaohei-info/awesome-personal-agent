@@ -51,6 +51,8 @@ type Config struct {
 	RunRetryBackoff []time.Duration
 	// RerunInterrupted 为真时，委派即开工的运行被中断后由内核自动重跑一次（同一事项、同一执行者）；默认关（§13.6）。
 	RerunInterrupted bool
+	// Language 是部署语言 en 或 zh（默认 en）：通知、简报、注入与内置提示词用哪种语言（§16.2）。Web 界面语言另选。
+	Language string
 }
 
 // Default 返回设计规定的默认值：额度 4/2，来源输出上限 32MB，Ingest 30 天，运行目录 14 天，
@@ -70,6 +72,7 @@ func Default() Config {
 		DeliveryUnclaimedAfter: 30 * time.Minute,
 		DeliveryBackoff:        []time.Duration{time.Minute, 3 * time.Minute, 7 * time.Minute, 15 * time.Minute, 30 * time.Minute},
 		ChainDepthThreshold:    8,
+		Language:               "en",
 		UnjudgedRejudgeWindow:  7 * day,
 		BacklogReleasePerDay:   40,
 		JudgmentRetention:      180 * day,
@@ -125,12 +128,12 @@ func (l Layout) Ensure() error {
 func ResolveHome(getenv func(string) string, userHome string) (string, error) {
 	if h := getenv(EnvHome); h != "" {
 		if !filepath.IsAbs(h) {
-			return "", fmt.Errorf("%s 必须是绝对路径: %q", EnvHome, h)
+			return "", fmt.Errorf("%s must be an absolute path: %q", EnvHome, h)
 		}
 		return filepath.Clean(h), nil
 	}
 	if userHome == "" {
-		return "", errors.New("未设置 APA_HOME 且无法确定用户主目录")
+		return "", errors.New("APA_HOME is not set and the user home directory is unknown")
 	}
 	return filepath.Join(userHome, ".apa"), nil
 }
@@ -176,7 +179,7 @@ func Load(path string) (Config, error) {
 		}
 	}
 	if c.MaxSourceEvent >= c.MaxSourceOutput { // 单条事件放不进一次拉取的输出，上限就没有意义（§16.2）
-		return Config{}, fmt.Errorf("%s: max_source_event_mb (%d) 必须小于 max_source_output_mb (%d)", filepath.Base(path), c.MaxSourceEvent>>20, c.MaxSourceOutput>>20)
+		return Config{}, fmt.Errorf("%s: max_source_event_mb (%d) must be less than max_source_output_mb (%d)", filepath.Base(path), c.MaxSourceEvent>>20, c.MaxSourceOutput>>20)
 	}
 	return c, nil
 }
@@ -187,15 +190,15 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 		return nil
 	}
 	if line[0] == ' ' || line[0] == '\t' {
-		return errors.New("不支持嵌套或缩进")
+		return errors.New("nesting or indentation is not supported")
 	}
 	k, v, ok := strings.Cut(line, ":")
 	if !ok {
-		return errors.New("应为 key: value")
+		return errors.New("expected key: value")
 	}
 	k = strings.TrimSpace(k)
 	if seen[k] {
-		return fmt.Errorf("重复的键 %q", k)
+		return fmt.Errorf("duplicate key %q", k)
 	}
 	seen[k] = true
 	v, err := scalar(v)
@@ -237,7 +240,7 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 		case "true", "false":
 			c.RerunInterrupted = v == "true"
 		default:
-			return fmt.Errorf("%s 必须是 true 或 false: %q", k, v)
+			return fmt.Errorf("%s must be true or false: %q", k, v)
 		}
 	case "unjudged_rejudge_days": // 0 关闭自动重判与到期
 		n, err := nonNegative(k, v)
@@ -257,16 +260,21 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 		return positive(k, v, &c.ChainDepthThreshold)
 	case "guideline_draft_executor":
 		if v == "" {
-			return fmt.Errorf("%s 不能为空；不配置就删掉这一行", k)
+			return fmt.Errorf("%s must not be empty; delete the line to leave it unset", k)
 		}
 		c.GuidelineDraftExecutor = v
+	case "language":
+		if v != "en" && v != "zh" {
+			return fmt.Errorf("language must be en or zh: %q", v)
+		}
+		c.Language = v
 	case "public_url":
 		if err := checkPublicURL(v); err != nil {
 			return err
 		}
 		c.PublicURL = v
 	default:
-		return fmt.Errorf("未知配置项 %q", k)
+		return fmt.Errorf("unknown config key %q", k)
 	}
 	return nil
 }
@@ -290,10 +298,10 @@ func scalar(v string) (string, error) {
 	if v != "" && (v[0] == '"' || v[0] == '\'') {
 		end := strings.IndexByte(v[1:], v[0])
 		if end < 0 {
-			return "", errors.New("引号未闭合")
+			return "", errors.New("unclosed quote")
 		}
 		if rest := strings.TrimSpace(v[end+2:]); rest != "" && rest[0] != '#' {
-			return "", errors.New("引号后有多余内容")
+			return "", errors.New("extra content after the quote")
 		}
 		return v[1 : end+1], nil
 	}
@@ -306,7 +314,7 @@ func scalar(v string) (string, error) {
 func checkPublicURL(v string) error {
 	u, err := url.Parse(v)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("public_url 必须是 https 地址（https://host[:port]）: %q", v)
+		return fmt.Errorf("public_url must be an https address (https://host[:port]): %q", v)
 	}
 	return nil
 }
@@ -314,7 +322,7 @@ func checkPublicURL(v string) error {
 // CheckExposure 校验暴露面（§14.13）：监听非本机地址而没有 https 的 public_url 时返回错误，apa serve 据此拒绝启动。
 func (c Config) CheckExposure() error {
 	if c.PublicURL == "" && !isLocalListen(c.Listen) {
-		return fmt.Errorf("listen %s 不是本机地址，必须在 config.yaml 配置 https 的 public_url", c.Listen)
+		return fmt.Errorf("listen %s is not a local address; set an https public_url in config.yaml", c.Listen)
 	}
 	return nil
 }
@@ -336,10 +344,10 @@ func isLocalListen(listen string) bool {
 func checkListen(v string) error {
 	i := strings.LastIndexByte(v, ':')
 	if i < 0 {
-		return fmt.Errorf("listen 应为 host:port: %q", v)
+		return fmt.Errorf("listen must be host:port: %q", v)
 	}
 	if p, err := strconv.Atoi(v[i+1:]); err != nil || p < 1 || p > 65535 {
-		return fmt.Errorf("listen 端口无效: %q", v)
+		return fmt.Errorf("invalid listen port: %q", v)
 	}
 	return nil
 }
@@ -347,7 +355,7 @@ func checkListen(v string) error {
 func positive(k, v string, dst *int) error {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {
-		return fmt.Errorf("%s 必须是正整数: %q", k, v)
+		return fmt.Errorf("%s must be a positive integer: %q", k, v)
 	}
 	*dst = n
 	return nil
@@ -360,7 +368,7 @@ func megabytes(k, v string, max int, dst *int) error {
 		return err
 	}
 	if mb > max {
-		return fmt.Errorf("%s 不能超过 %d: %q", k, max, v)
+		return fmt.Errorf("%s must not exceed %d: %q", k, max, v)
 	}
 	*dst = mb << 20
 	return nil
@@ -369,7 +377,7 @@ func megabytes(k, v string, max int, dst *int) error {
 func nonNegative(k, v string) (int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%s 必须是非负整数: %q", k, v)
+		return 0, fmt.Errorf("%s must be a non-negative integer: %q", k, v)
 	}
 	return n, nil
 }
@@ -387,7 +395,7 @@ func days(k, v string, dst *time.Duration) error {
 func duration(k, v string, dst *time.Duration) error {
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		return fmt.Errorf("%s 必须是正时长（如 30m、90s）: %q", k, v)
+		return fmt.Errorf("%s must be a positive duration (such as 30m, 90s): %q", k, v)
 	}
 	*dst = d
 	return nil

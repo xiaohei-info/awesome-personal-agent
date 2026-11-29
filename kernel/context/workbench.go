@@ -293,22 +293,22 @@ func unchanged(tx *store.Tx, it domain.Item, after int64) (bool, error) {
 
 // ---- 渲染与字数上限 ----
 
-var groupTitles = map[string]string{GroupDispatches: "在途派活", GroupToday: "今天与逾期", GroupTracking: "本会话在跟"}
+var groupTitles = map[string]domain.Pair{GroupDispatches: {"在途派活", "Dispatches in flight"}, GroupToday: {"今天与逾期", "Today and overdue"}, GroupTracking: {"本会话在跟", "Tracked by this session"}}
 
 func runes(s string) int { return len([]rune(s)) }
 
 func itemLines(e Entry) string {
-	deadline := "无"
+	deadline := domain.T("无", "none")
 	if e.Deadline != nil {
 		deadline = e.Deadline.UTC().Format(time.RFC3339)
 	}
 	var b strings.Builder
-	b.WriteString("- " + e.ID + " | " + oneLine(e.Title) + " | 阶段 " + string(e.Phase) + " | 截止 " + deadline + " | 建议：" + e.Action + "\n")
+	b.WriteString("- " + e.ID + " | " + oneLine(e.Title) + domain.T(" | 阶段 ", " | phase ") + string(e.Phase) + domain.T(" | 截止 ", " | deadline ") + deadline + domain.T(" | 建议：", " | suggested: ") + e.Action + "\n")
 	if e.Progress != "" {
-		b.WriteString("  进展：" + oneLine(e.Progress) + "\n")
+		b.WriteString(domain.T("  进展：", "  progress: ") + oneLine(e.Progress) + "\n")
 	}
 	if e.Running {
-		b.WriteString("  " + runningNotice + "\n")
+		b.WriteString("  " + runningNotice.String() + "\n")
 	}
 	if d := e.Last; d != nil {
 		b.WriteString("  " + lastDispatchLine(*d, e.ID) + "\n")
@@ -317,9 +317,9 @@ func itemLines(e Entry) string {
 }
 
 func moreLine(n int, query string) string {
-	s := "  另有 " + strconv.Itoa(n) + " 条未列出"
+	s := domain.T("  另有 "+strconv.Itoa(n)+" 条未列出", "  "+strconv.Itoa(n)+" more not listed")
 	if query != "" {
-		s += "：" + query
+		s += domain.T("：", ": ") + query
 	}
 	return s + "\n"
 }
@@ -334,15 +334,15 @@ func renderGroups(groups []OverviewGroup, keep *int) string {
 			for _, r := range groups[gi:] {
 				rest += len(r.Items) + r.More
 			}
-			out.WriteString(moreLine(rest, "apa inbox、apa today、apa item list --phase open --project <id>"))
+			out.WriteString(moreLine(rest, domain.T("apa inbox、apa today、apa item list --phase open --project <id>", "apa inbox, apa today, apa item list --phase open --project <id>")))
 			break
 		}
-		title := groupTitles[g.Key]
+		title := groupTitles[g.Key].String()
 		switch {
 		case g.Key == GroupProject && g.Project == "":
-			title = "不属于任何项目的未结"
+			title = domain.T("不属于任何项目的未结", "Open, not in any project")
 		case g.Key == GroupProject:
-			title = "项目 " + oneLine(g.Name) + "（" + g.Project + "）未结"
+			title = domain.T("项目 "+oneLine(g.Name)+"（"+g.Project+"）未结", "Open in project "+oneLine(g.Name)+" ("+g.Project+")")
 		}
 		out.WriteString("## " + title + "\n")
 		n := min(*keep, len(g.Items))

@@ -70,7 +70,7 @@ func (d drafted) content(it domain.Item) domain.DeliveryContent {
 			c.Summary = k.Question
 		}
 		if k.WhyNow != "" {
-			c.Summary += "\n为什么现在：" + k.WhyNow
+			c.Summary += domain.T("\n为什么现在：", "\nWhy now: ") + k.WhyNow
 		}
 	}
 	for _, o := range ask.Options {

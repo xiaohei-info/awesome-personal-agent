@@ -59,9 +59,9 @@ func (a *Attention) delegationResult(tx *store.Tx, pol policy.Policy, e domain.E
 	if err != nil {
 		return err
 	}
-	title := "委派完成：" + it.Title
+	title := domain.T("委派完成：", "Delegation done: ") + it.Title
 	if p.Report.Outcome == delegation.OutcomeBlocked {
-		title = "委派卡住了：" + it.Title
+		title = domain.T("委派卡住了：", "Delegation blocked: ") + it.Title
 	}
 	summary := strings.TrimSpace(p.Report.Summary)
 	if r := []rune(summary); len(r) > summaryRunes {
@@ -152,7 +152,7 @@ func (a *Attention) steerFailed(tx *store.Tx, pol policy.Policy, e domain.Event)
 		return err
 	}
 	return a.offer(tx, pol, held{id: "push:run:" + it.ID + ":steer:" + p.Comment, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: 1,
-		content: domain.DeliveryContent{Title: "没递到：" + it.Title, Summary: "你在讨论里追加的话没能递给正在跑的执行者，已记在讨论里；运行照常进行。", WebURL: a.o.WebURL(it.ID)}})
+		content: domain.DeliveryContent{Title: domain.T("没递到：", "Not delivered: ") + it.Title, Summary: domain.T("你在讨论里追加的话没能递给正在跑的执行者，已记在讨论里；运行照常进行。", "What you added in the discussion could not reach the running executor; it is kept in the discussion and the run goes on."), WebURL: a.o.WebURL(it.ID)}})
 }
 
 // interrupted 报告一条 run.finished 是不是"被中断"（Agent 后台运行与任务型运行的载荷 state）。
@@ -166,9 +166,9 @@ func interrupted(e domain.Event) bool {
 func (a *Attention) runStopped(tx *store.Tx, pol policy.Policy, e domain.Event) error {
 	who := "Agent"
 	if e.Actor.Type == domain.ActorHuman {
-		who = "你"
+		who = domain.T("你", "You")
 	}
-	return a.runNotice(tx, pol, e, "stopped", "已停止：", who+"停下了这次运行，事项保持原样 —— 可重跑或改派。")
+	return a.runNotice(tx, pol, e, "stopped", domain.T("已停止：", "Stopped: "), who+domain.T("停下了这次运行，事项保持原样 —— 可重跑或改派。", " stopped this run; the item is unchanged — rerun or reassign it."))
 }
 
 // runInterrupted 处理一条 state 为 interrupted 的 run.finished（§13.6）：执行者的进程没了或一直连不上。同一次中断只给发起方一条，
@@ -180,7 +180,7 @@ func (a *Attention) runInterrupted(tx *store.Tx, pol policy.Policy, e domain.Eve
 			return err
 		}
 	}
-	return a.runNotice(tx, pol, e, "interrupted", "被中断：", "执行者的进程没了或一直连不上（如主机重启），事项保持原样 —— 可重跑、改派或放弃。")
+	return a.runNotice(tx, pol, e, "interrupted", domain.T("被中断：", "Interrupted: "), domain.T("执行者的进程没了或一直连不上（如主机重启），事项保持原样 —— 可重跑、改派或放弃。", "The executor's process is gone or stayed unreachable (for example after a host restart); the item is unchanged — rerun, reassign or drop it."))
 }
 
 // runNotice 是停止与中断共用的一条通知：由 APA 拉起的委派走委派结果那一行（发起方那一层，后台运行发起的不推），其余走"Agent 运行"那一行。

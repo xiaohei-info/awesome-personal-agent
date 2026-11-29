@@ -192,7 +192,7 @@ var owner = models.User{ID: 7, Username: "owner"}
 func start(t *testing.T, f *fakeAPA, fb *fakebot.Bot, st Store) (stop func()) {
 	t.Helper()
 	e, err := New(Config{APAURL: f.srv.URL, APAKey: testKey, BotToken: "1:t", BotAPI: fb.URL, Chat: chat, Wait: 1,
-		PollTimeout: 2 * time.Second}, st, testLogger(t))
+		PollTimeout: 2 * time.Second, Zh: true}, st, testLogger(t)) // 用例按中文文字断言；英文见 TestEnglishRender
 	if err != nil {
 		t.Fatal(err)
 	}

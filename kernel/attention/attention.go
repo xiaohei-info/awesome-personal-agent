@@ -359,7 +359,7 @@ func (a *Attention) agentAnswered(tx *store.Tx, pol policy.Policy, it domain.Ite
 	}
 	undo := strings.TrimSuffix(a.o.WebURL(""), "/items/") + "/audit?view=agents"
 	return a.offer(tx, pol, held{id: id, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: ver,
-		content: domain.DeliveryContent{Title: "Agent 替你答了：" + it.Title, Summary: "已按「" + answer + "」处理 —— 不对可" + domain.MDLink("撤回", undo), WebURL: "/audit?view=agents"}})
+		content: domain.DeliveryContent{Title: domain.T("Agent 替你答了：", "An agent answered for you: ") + it.Title, Summary: domain.T("已按「"+answer+"」处理 —— 不对可", "Handled as “"+answer+"” — if that is wrong, ") + domain.MDLink(domain.T("撤回", "undo it"), undo), WebURL: "/audit?view=agents"}})
 }
 
 // answeredByPerson：只有本人在 Web 给出了真实回答才算（渠道回答自己已经 Confirm 过）。
@@ -414,7 +414,7 @@ func (a *Attention) remindOverdue(tx *store.Tx, pol policy.Policy) error {
 				if l.Hour() == 23 && l.Minute() == 59 && l.Second() == 59 { // 只到日的截止
 					day = l.Format("01-02")
 				}
-				if err := a.remind(tx, pol, it, "due", *d, "截止已过："+it.Title, "原定 "+day+" 截止，还没完成 —— 完成、改期还是放弃？"); err != nil {
+				if err := a.remind(tx, pol, it, "due", *d, domain.T("截止已过：", "Past due: ")+it.Title, domain.T("原定 "+day+" 截止，还没完成 —— 完成、改期还是放弃？", "It was due "+day+" and is not done — finish, reschedule or drop it?")); err != nil {
 					return err
 				}
 			}
@@ -423,7 +423,7 @@ func (a *Attention) remindOverdue(tx *store.Tx, pol policy.Policy) error {
 				ask.Deadline == nil || ask.Deadline.After(now) {
 				continue
 			}
-			if err := a.remind(tx, pol, it, "ask", *ask.Deadline, "决策仍待回答："+it.Title, ask.Question); err != nil {
+			if err := a.remind(tx, pol, it, "ask", *ask.Deadline, domain.T("决策仍待回答：", "Decision still waiting: ")+it.Title, ask.Question); err != nil {
 				return err
 			}
 		}
@@ -755,9 +755,9 @@ func (a *Attention) deliver(tx *store.Tx, pol policy.Policy, hs []held) error {
 		}
 		sort.Strings(ids)
 		sum := sha256.Sum256([]byte(strings.Join(ids, "\n")))
-		title := fmt.Sprintf("%s 等 %d 条低优先级提醒", hs[0].content.Title, len(hs))
+		title := fmt.Sprintf(domain.T("%s 等 %d 条低优先级提醒", "%s and others: %d low-priority reminders"), hs[0].content.Title, len(hs))
 		if throttleOf(hs[0].id).merge == mergeQuiet {
-			title = fmt.Sprintf("%s 等 %d 条（安静时段攒下）", hs[0].content.Title, len(hs))
+			title = fmt.Sprintf(domain.T("%s 等 %d 条（安静时段攒下）", "%s and others: %d (held during quiet hours)"), hs[0].content.Title, len(hs))
 		} else {
 			class = hs[0].class
 		}

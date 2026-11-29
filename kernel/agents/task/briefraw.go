@@ -19,7 +19,7 @@ import (
 )
 
 // rawNotice 是原文文件开头的资料声明：取 injection 包的资料外壳，不在这里另写一份（§14.10）。
-func rawNotice() string { return inject.Wrap("来源原文").Open }
+func rawNotice() string { return inject.Wrap(domain.T("来源原文", "source original")).Open }
 
 // 简报的来源原文文件（设计 §7.3"来源原文"、§14.14）：digest 与 proposals 引用的来源事件，原文各写一个只读文件。
 const (
@@ -221,11 +221,11 @@ func fillRaw(tx *store.Tx, it *rawItem) error {
 		}
 	}
 	head := func(sent, orig int, mode string) string {
-		lines := []string{rawNotice(), "来源事件 " + it.ev.ID + "（外发范围：" + it.scope + "）",
-			fmt.Sprintf("原文 %d 个字符，写入 %d 个字符，方式 %s", orig, sent, mode)}
-		for _, kv := range [][2]string{{"类型", tr.Type}, {"标题", tr.Subject}, {"发送者", tr.Sender}, {"时间", tr.OccurredAt}, {"链接", tr.Link}, {"摘要", tr.Summary}} {
+		lines := []string{rawNotice(), domain.T("来源事件 "+it.ev.ID+"（外发范围："+it.scope+"）", "Source event "+it.ev.ID+" (outbound scope: "+it.scope+")"),
+			fmt.Sprintf(domain.T("原文 %d 个字符，写入 %d 个字符，方式 %s", "original %d characters, %d written, mode %s"), orig, sent, mode)}
+		for _, kv := range [][2]string{{domain.T("类型", "type"), tr.Type}, {domain.T("标题", "subject"), tr.Subject}, {domain.T("发送者", "sender"), tr.Sender}, {domain.T("时间", "time"), tr.OccurredAt}, {domain.T("链接", "link"), tr.Link}, {domain.T("摘要", "summary"), tr.Summary}} {
 			if kv[1] != "" {
-				lines = append(lines, kv[0]+"："+kv[1])
+				lines = append(lines, kv[0]+domain.T("：", ": ")+kv[1])
 			}
 		}
 		return strings.Join(lines, "\n") + "\n\n"

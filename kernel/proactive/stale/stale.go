@@ -177,12 +177,13 @@ func (s *Service) HandleTimer(tx *store.Tx, c clock.Command) error {
 	ids := make([]string, len(group))
 	titles := make([]string, len(group))
 	for i, it := range group {
-		ids[i], titles[i] = it.ID, "「"+it.Title+"」"
+		ids[i], titles[i] = it.ID, domain.T("「"+it.Title+"」", "“"+it.Title+"”")
 	}
 	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
-	title := fmt.Sprintf("%d 件事项很久没有进展", len(group))
-	summary := fmt.Sprintf("%s 超过 %s 没有进展。到今天的久未推进一组里选继续、改期或放弃；系统不会替你改状态。",
-		strings.Join(titles, "、"), humanDuration(r.after))
+	title := fmt.Sprintf(domain.T("%d 件事项很久没有进展", "%d items have not moved in a long time"), len(group))
+	summary := fmt.Sprintf(domain.T("%s 超过 %s 没有进展。到今天的久未推进一组里选继续、改期或放弃；系统不会替你改状态。",
+		"%s have not moved in over %s. In the Stale group on Today, choose continue, reschedule or drop; APA will not change their state for you."),
+		strings.Join(titles, domain.T("、", ", ")), humanDuration(r.after))
 	return s.o.Reminder.RemindGroup(tx, group[0], "stale:"+hex.EncodeToString(sum[:8]), title, summary, TodayURL)
 }
 
@@ -206,7 +207,7 @@ func (s *Service) observe(tx *store.Tx, r rule, group []domain.Item, due time.Ti
 
 func humanDuration(d time.Duration) string {
 	if d%(24*time.Hour) == 0 {
-		return fmt.Sprintf("%d 天", d/(24*time.Hour))
+		return fmt.Sprintf(domain.T("%d 天", "%d days"), d/(24*time.Hour))
 	}
 	return d.String()
 }

@@ -397,7 +397,8 @@ func (e *Env) ServeWith(extra string) {
 		e.fatal("%v", err)
 	}
 	cfg := filepath.Join(e.Home, "config.yaml")
-	if err := os.WriteFile(cfg, []byte("listen: "+loopback+":"+port+"\n"+extra), 0o644); err != nil {
+	// 验收用例按中文部署的文字与提示词断言（替身按中文提示词应答）；英文缺省由 cli/serve 的 TestServeDefaultsToEnglish 守住。
+	if err := os.WriteFile(cfg, []byte("listen: "+loopback+":"+port+"\nlanguage: zh\n"+extra), 0o644); err != nil {
 		e.fatal("%v", err)
 	}
 	e.startServe(port)

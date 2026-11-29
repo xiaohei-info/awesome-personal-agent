@@ -184,18 +184,18 @@ func headline(p SchedPoint) string {
 	t := p.Item.Title
 	switch p.Why {
 	case whyPlannedDay:
-		return "今天要做：" + t
+		return domain.T("今天要做：", "To do today: ") + t
 	case whySlotStart:
 		_, end, _ := strings.Cut(p.Item.PlannedSlot, " - ")
-		return "现在开始：" + t + "（到 " + end + "）"
+		return domain.T("现在开始：", "Starting now: ") + t + domain.T("（到 "+end+"）", " (until "+end+")")
 	case whySlotEnd:
-		return "时段要结束了：" + t
+		return domain.T("时段要结束了：", "Time slot ending: ") + t
 	case whyDaily:
-		return "现在开始：" + t
+		return domain.T("现在开始：", "Starting now: ") + t
 	case whyDueDay:
-		return "今天截止：" + t
+		return domain.T("今天截止：", "Due today: ") + t
 	}
-	return "快截止了：" + t
+	return domain.T("快截止了：", "Due soon: ") + t
 }
 
 // line 是提醒点在合并消息里的一行："标题 —— 一句判断"，事项链接藏在标题里。
@@ -203,20 +203,20 @@ func line(p SchedPoint, url string) string {
 	var why string
 	switch p.Why {
 	case whyPlannedDay:
-		why = "计划今天做"
+		why = domain.T("计划今天做", "planned for today")
 		if p.Shift {
-			why = "原计划 " + p.Item.PlannedFor + "，非工作日顺延到今天"
+			why = domain.T("原计划 "+p.Item.PlannedFor+"，非工作日顺延到今天", "planned for "+p.Item.PlannedFor+", moved to today past a non-working day")
 		}
 	case whySlotStart:
-		why = slotText(p.Item.PlannedSlot) + " 开始"
+		why = domain.T(slotText(p.Item.PlannedSlot)+" 开始", "starts "+slotText(p.Item.PlannedSlot))
 	case whySlotEnd:
-		why = "时段 " + slotText(p.Item.PlannedSlot) + " 到点，做完了就说一声"
+		why = domain.T("时段 "+slotText(p.Item.PlannedSlot)+" 到点，做完了就说一声", "slot "+slotText(p.Item.PlannedSlot)+" is ending; say so when it is done")
 	case whyDaily:
-		why = "每天 " + p.Item.DailyAt
+		why = domain.T("每天 ", "daily at ") + p.Item.DailyAt
 	case whyDueDay:
-		why = "今天截止"
+		why = domain.T("今天截止", "due today")
 	case whyDueSoon:
-		why = p.Item.Deadline.In(time.Local).Format("01-02 15:04") + " 截止"
+		why = domain.T(p.Item.Deadline.In(time.Local).Format("01-02 15:04")+" 截止", "due "+p.Item.Deadline.In(time.Local).Format("01-02 15:04"))
 	}
 	return "- " + domain.MDLink(p.Item.Title, url) + " —— " + why
 }
@@ -381,7 +381,7 @@ func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held
 		keys[i], lines[i] = h.id, h.content.Summary
 		t := at(h).In(time.Local)
 		if n := now.In(time.Local); t.Year() != n.Year() || t.YearDay() != n.YearDay() {
-			lines[i] += "（原定 " + t.Format("01-02 15:04") + "）"
+			lines[i] += domain.T("（原定 "+t.Format("01-02 15:04")+"）", " (was "+t.Format("01-02 15:04")+")")
 		}
 		if kind, _, _, _ := parseKey(h.id); kind == SchedStart {
 			if k, _, _, _ := parseKey(batch[first].id); k != SchedStart {
@@ -395,10 +395,10 @@ func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held
 		if err != nil {
 			return err
 		}
-		title = "到点提醒：" + it.Title
+		title = domain.T("到点提醒：", "Reminder: ") + it.Title
 	}
 	if len(batch) > 1 {
-		title += " 等 " + strconv.Itoa(len(batch)) + " 件"
+		title += domain.T(" 等 "+strconv.Itoa(len(batch))+" 件", " and "+strconv.Itoa(len(batch)-1)+" more")
 	}
 	sorted := append([]string(nil), keys...)
 	sort.Strings(sorted)

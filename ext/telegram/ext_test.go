@@ -400,3 +400,12 @@ func TestIdentifyCodeInPrivateChatIsReportedWithNumericID(t *testing.T) {
 		t.Fatalf("bot should reply only to the valid code, sent %d messages to the stranger", n)
 	}
 }
+
+// 没设 APA_LANG=zh 时 ext 自己写的文字是英文（§16.2）。
+func TestEnglishRender(t *testing.T) {
+	e := &Ext{cfg: Config{WebBase: "https://apa.example"}}
+	got := e.render(&Delivery{Content: Content{Title: "Pick one", Options: []string{"a: A"}, Recommend: "a", WebURL: "/items/itm_1"}})
+	if want := "[APA] Pick one\n\nOptions:\n· a: A\nRecommended: a\n\nView in Web: https://apa.example/items/itm_1"; got != want {
+		t.Fatalf("render:\n%s", got)
+	}
+}

@@ -179,7 +179,7 @@ func AddRun(ctx context.Context, st *store.Store, runsDir string, res proc.Resul
 			}
 			// 旧设置迁移来的卡名字是 harness 标识，换成声明里的显示名。
 			if n := rec.Declaration.Name; n != nil && (r.Agent == "" || r.Agent == run.Harness) {
-				r.Agent = n.Zh
+				r.Agent = domain.T(n.Zh, n.En)
 			}
 			h := rec.Declaration.Headless
 			if h == nil || h.Usage == nil {

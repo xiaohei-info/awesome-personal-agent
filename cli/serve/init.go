@@ -40,9 +40,10 @@ func usage(why, next string) error { return domain.NewError(domain.CodeInvalidRe
 // defaultConfig 是 apa init 写出的 config.yaml：把默认值显式落盘，本人改监听地址时有处可改。
 func defaultConfig() string {
 	d := config.Default()
-	return "# APA 运行配置。listen 默认只绑本机回环；跨设备访问需改成非回环地址，并经 HTTPS 暴露（设计 §14.13）。\n" +
+	return "# APA run config. listen binds to loopback by default; to reach it from other devices, listen on a non-loopback address and expose it over HTTPS (design §14.13).\n" +
 		"listen: " + d.Listen + "\n" +
-		"# 监听非本机地址时必须再配置 https 的 public_url，否则 apa serve 拒绝启动：\n# public_url: https://apa.example.com\n"
+		"# Listening on a non-local address also requires an https public_url, or apa serve refuses to start:\n# public_url: https://apa.example.com\n" +
+		"# Language of notifications, briefs, injected text and built-in prompts: " + d.Language + " (default) or zh. The Web UI language is chosen in the browser.\n# language: zh\n"
 }
 
 // initCmd 建立数据目录、账本与 config.yaml，并设置 Web 登录口令。

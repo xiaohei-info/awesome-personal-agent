@@ -555,7 +555,7 @@ func (e *Engine) upgradeReminders(tx *store.Tx, pv int, ds []ruleDef) error {
 	}
 	p, _ := json.Marshal(map[string]any{"kind": "rules_upgrade", "rules": switched})
 	_, err := eventlog.Append(tx, domain.Event{Type: domain.EvHealthAlert, Object: "rules:upgrade", Actor: systemActor,
-		Reason:  fmt.Sprintf("升级：%d 条提醒类规则按新默认值切到 auto（%s）；不想要时在 Web 设回 observe 或 off", len(switched), strings.Join(switched, "、")),
+		Reason:  fmt.Sprintf(domain.T("升级：%d 条提醒类规则按新默认值切到 auto（%s）；不想要时在 Web 设回 observe 或 off", "upgrade: %d reminder rules switched to auto by the new default (%s); set them back to observe or off in Web if unwanted"), len(switched), strings.Join(switched, domain.T("、", ", "))),
 		Payload: p, At: e.now()})
 	return err
 }
@@ -611,5 +611,5 @@ func (e *Engine) HandleTimer(tx *store.Tx, c clock.Command) error {
 	if e.o.Reminder == nil {
 		return errors.New("rules: a create_timer timer fired but no Reminder is configured")
 	}
-	return e.o.Reminder.Remind(tx, it, remindKind, c.Due, "提醒："+it.Title, "规则设定的提醒时间已到")
+	return e.o.Reminder.Remind(tx, it, remindKind, c.Due, domain.T("提醒：", "Reminder: ")+it.Title, domain.T("规则设定的提醒时间已到", "The reminder time set by a rule has come"))
 }

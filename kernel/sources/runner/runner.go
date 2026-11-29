@@ -590,7 +590,7 @@ func (r *Runner) recovered(ctx context.Context, in resultIn) error {
 		return err
 	}
 	owner := orElse(r.o.Owner, "owner")
-	body, _ := json.Marshal(map[string]any{"id": item, "to": domain.PhaseDone, "reason": "来源已恢复：拉取 " + in.RunID + " 成功"})
+	body, _ := json.Marshal(map[string]any{"id": item, "to": domain.PhaseDone, "reason": domain.T("来源已恢复：拉取 "+in.RunID+" 成功", "source recovered: pull "+in.RunID+" succeeded")})
 	_, err := r.o.Exec.Do(ctx, command.Request{
 		Identity: command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: systemPrinc, Via: domain.ViaSource, OnBehalfOf: owner}, Level: authz.LevelDelegate},
 		Command:  "item.transition", Input: body, IdemKey: "runner:recovered:" + in.RunID, Owner: owner,
