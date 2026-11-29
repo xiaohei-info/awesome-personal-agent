@@ -956,7 +956,7 @@ func (r *run) upg17(t *testing.T) {
 
 	// 用户文档：回退只有"恢复快照"一条路，不提供逆向迁移脚本。
 	doc := string(mustRead(t, filepath.Join(repoRoot(), "docs", "user", "upgrade.md")))
-	i := strings.Index(doc, "## 回退")
+	i := strings.Index(doc, "## Rollback")
 	if i < 0 {
 		t.Fatal("用户文档没有回退一节")
 	}
@@ -964,7 +964,7 @@ func (r *run) upg17(t *testing.T) {
 	if j := strings.Index(sec[3:], "\n## "); j >= 0 {
 		sec = sec[:j+3]
 	}
-	contains(t, "用户文档的回退一节", sec, "恢复快照", "apa backup restore", "apa backup create")
+	contains(t, "用户文档的回退一节", sec, "restore a snapshot", "apa backup restore", "apa backup create")
 	for _, bad := range []string{"downgrade", "migrate down", "逆向迁移脚本", "反向迁移脚本"} {
 		if strings.Contains(sec, bad) {
 			t.Errorf("回退一节不应要求 %q", bad)

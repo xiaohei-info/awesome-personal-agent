@@ -496,7 +496,7 @@ func TestEventTypesMatchAppendixB4(t *testing.T) {
 // ---- §17.3 退出码 ----
 
 func TestExitCodesMatchSection173(t *testing.T) {
-	sec := between(t, doc(t, "solution-design.md"), "### 17.3 退出码", "Source 程序的退出码")
+	sec := between(t, doc(t, "solution-design.md"), "### 17.3 Exit codes", "Source program exit codes")
 	docCodes := map[int]bool{}
 	for _, cells := range tableRows(sec) {
 		n, err := strconv.Atoi(cells[0])
@@ -533,7 +533,7 @@ func TestExitCodesMatchSection173(t *testing.T) {
 		domain.CodeNotFound:             {404, 5}, domain.CodeConflict: {409, 6}, domain.CodeInternal: {500, 1},
 	}
 	b3 := between(t, doc(t, "appendix-b-api-cli.md"), "## B.3", "## B.4")
-	for _, frag := range []string{"400 → 2", "401 → 3", "404 → 5", "409 → 6", "不可达时 CLI 返回 7", "403 → 4、20、21、23"} {
+	for _, frag := range []string{"400 → 2", "401 → 3", "404 → 5", "409 → 6", "when unreachable, the CLI returns 7", "403 → 4, 20, 21, 23"} {
 		if !strings.Contains(b3, frag) {
 			t.Errorf("B.3 no longer says %q; update this check together with the doc", frag)
 		}
@@ -599,15 +599,15 @@ func nonEmpty(key string) func(packFacts) bool {
 func dir(name string) func(packFacts) bool { return func(p packFacts) bool { return p.dirs[name] } }
 
 var facts = []fact{
-	{"实例参数", nonEmpty("instance_params")},
-	{"时钟规则", nonEmpty("clock_rules")},
-	{"事件规则|规则样例", nonEmpty("event_rules")},
-	{"来源规则", nonEmpty("source_rules")},
-	{"webhook 校验方案", nonEmpty("webhook_schemes")},
-	{"字段映射", nonEmpty("webhook_mappings")},
-	{"提示词", dir("prompts")},
-	{"视图", dir("views")},
-	{"渲染模板", dir("templates")}, // 不写成“模板”：提示词也叫模板
+	{"instance parameters", nonEmpty("instance_params")},
+	{"clock rule", nonEmpty("clock_rules")},
+	{"event rule|rule sample", nonEmpty("event_rules")},
+	{"source rule", nonEmpty("source_rules")},
+	{"webhook verification scheme", nonEmpty("webhook_schemes")},
+	{"field mapping", nonEmpty("webhook_mappings")},
+	{"prompt", dir("prompts")},
+	{"card views", dir("views")},
+	{"render template", dir("templates")}, // 不写成 "template"：提示词也叫模板；"view" 会命中 review，所以用 "card views"
 }
 
 func TestBuiltinPacksMatchC14(t *testing.T) {
@@ -686,8 +686,8 @@ func packProblems(name, text string) []string {
 			errf("pack %s: pack has %q but C.14 does not list it", name, f.phrase)
 		}
 	}
-	// 提示词 `x`：文档点名的提示词必须在包的 prompts/ 里。
-	for _, m := range regexp.MustCompile("提示词 `([^`]+)`").FindAllStringSubmatch(text, -1) {
+	// prompt `x`：文档点名的提示词必须在包的 prompts/ 里。
+	for _, m := range regexp.MustCompile("prompt `([^`]+)`").FindAllStringSubmatch(text, -1) {
 		if _, err := fs.Stat(rootpacks.FS, name+"/prompts/"+m[1]+".md"); err != nil {
 			errf("pack %s: C.14 names prompt %q but prompts/%s.md is missing", name, m[1], m[1])
 		}

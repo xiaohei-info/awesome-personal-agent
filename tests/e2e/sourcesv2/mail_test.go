@@ -205,7 +205,7 @@ func TestFlowSourceMail(t *testing.T) {
 		}
 		// 结论已写回附录 D.3 的 MEAS-MAIL-THREAD。
 		d, err := os.ReadFile(filepath.Join(repoRoot(), "docs/appendix-d-adapters.md"))
-		if err != nil || !strings.Contains(string(d), "MEAS-MAIL-THREAD") || !strings.Contains(string(d), "录制样本部分（W1 开发验收）已有结论") {
+		if err != nil || !strings.Contains(string(d), "MEAS-MAIL-THREAD") || !strings.Contains(string(d), "Recorded-sample part (W1 development acceptance) has a conclusion") {
 			t.Errorf("附录 D 缺 MEAS-MAIL-THREAD 的开发验收结论: %v", err)
 		}
 	})

@@ -1,48 +1,50 @@
-# 快速开始
+# Quickstart
 
-目标：一小时内装好，看到第一次价值，并知道哪里坏了怎么查。
+Chinese version: [简体中文](quickstart.zh-CN.md)
 
-## 1. 安装
+Goal: install within an hour, see the first value, and know how to investigate when something breaks.
 
-从发布包取得与你的系统匹配的 `apa`（单个静态二进制，含内核、CLI、Web 与内置能力包），先核对哈希清单，再放进 `PATH`：
+## 1. Install
 
-```sh
-sha256sum -c SHA256SUMS      # 清单里的每个文件都应为 OK
-apa version                  # 版本号、构建提交、各数据结构版本与协议版本
-```
-
-不需要编译工具链和源码目录。来源程序、ext、插件包、部署样例都在同一发布包里。
-
-## 2. 初始化与启动
+Get the `apa` that matches your system from the release package (a single static binary containing the kernel, CLI, Web UI and built-in capability packs). Check the hash list first, then put it on your `PATH`:
 
 ```sh
-apa init      # 建立数据目录（默认 ~/.apa，可用 APA_HOME 改写）并设置 Web 登录口令
-apa serve     # 启动服务；默认只监听本机
+sha256sum -c SHA256SUMS      # every file in the list should be OK
+apa version                  # version number, build commit, each data structure version and the protocol versions
 ```
 
-口令至少 12 个字符。`apa serve` 默认只监听回环地址，此时不需要任何额外配置。常开主机上请把 `apa serve` 注册成系统服务，样例见发布包里的 `deploy/systemd/`。
+No compiler toolchain or source checkout is needed. Source programs, ext, plugin packages and deployment samples are all in the same release package.
 
-## 3. 第一次看到价值
+## 2. Initialize and start
 
-1. 浏览器打开 `apa serve` 打印的本机地址，用刚设的口令登录。
-2. 在 Web 新建一个项目和一条事项，给它一个截止日期或计划日期（可再给一个时段）；排了期的事项可在“今天 › 日历”里按日、周、月查看。
-3. 打开“今天”视图（Web，或命令行 `apa today`）：到期与计划在今天的事项在这里。
-4. 把事项设为“等待”，到期时会有跟进提醒；这一步只需要内核，不需要模型端点和 Agent。
+```sh
+apa init      # create the data directory (default ~/.apa, override with APA_HOME) and set the Web login password
+apa serve     # start the service; by default it listens on this machine only
+```
 
-## 4. 自检
+The password must be at least 12 characters. By default `apa serve` listens only on the loopback address, and then no extra configuration is needed. On an always-on host, register `apa serve` as a system service; see `deploy/systemd/` in the release package for a sample.
+
+## 3. See the first value
+
+1. Open the local address printed by `apa serve` in a browser and log in with the password you just set.
+2. On the Web, create a project and an item, and give it a deadline or a planned date (optionally also a time slot); scheduled items can be viewed by day, week or month under "Today › Calendar".
+3. Open the "Today" view (on the Web, or `apa today` on the command line): items due or planned for today are here.
+4. Set the item to "Waiting", and a follow-up reminder arrives when it is due; this step needs only the kernel, no model endpoint and no Agent.
+
+## 4. Self-check
 
 ```sh
 apa doctor
 ```
 
-`apa doctor` 只读，逐项给出结论（正常、提醒、错误）和下一步，并说明你现在处于三档运行形态的哪一档、缺什么才到下一档。退出码 0 表示没有错误级结论，1 表示有。
+`apa doctor` is read-only. It gives a conclusion for each check (ok, warning, error) and the next step, and tells you which of the three run tiers you are on and what is missing to reach the next one. Exit code 0 means no error-level conclusions; 1 means there are some.
 
-## 5. 往上加一档（可选）
+## 5. Go up a tier (optional)
 
-- 模型端点：在 Web 的“设置 › 模型”配置生成端点，判断端点可选。填好地址和密钥后点“获取模型”从列表里选（取不到就手动填写），再点“测试连接”确认能用，最后保存；每个端点要选在本机还是外部（`locality`）。外部端点会让来源内容离开你的主机，先读[安全说明](security.md)的“外发范围”。
-  - 生成端点：第一项先选协议，按端点实际讲的接口选：“OpenAI Chat Completions”（`/chat/completions`，默认，本机推理服务一般选它）、“OpenAI Responses”（`/responses`）、“Anthropic Messages”（`/messages`）或“Google Gemini 原生”（`/v1beta/models/...:generateContent`）。经 New API、Magpie 这类网关接 Claude 模型时选“Anthropic Messages”，接 Gemini 模型时选“Google Gemini 原生”；网关把一种接口转成另一种时结构化约束可能丢失，起草会逐条失败。“测试连接”用起草建议的真实约束试一次，结果写明协议与原生结构化输出方式；提示“端点可能不支持结构化输出，试试另一种协议”时换一种再测。详见附录 D.7。
-  - 判断端点：协议默认“TypeSafe Jev（System One 接口）”，地址已预填 `https://api.typesafe.ai/v1`、模型 `jev-latest`，填上密钥即可“测试连接”；直连受地区限制时（“测试连接”会提示“服务在当前网络位置不可用”），可填兼容的网关地址：把地址改成网关的接口根（APA 会在后面追加 `/systemone`），模型名按网关的写法填。超时预填 30000 毫秒，因为首次调用可能需要约 10 秒。自己部署的分类服务选“自建分类服务（probability-judgment/1）”，地址填完整路径。不需要写任何转换程序。
-- Agent：在你用的 Agent 里安装发布包内的 APA 插件，填入 APA 地址和 token；再到“设置 › Agent”允许 APA 在后台拉起它，然后在“执行者”页顶部的分工里把它的执行者选为日常执行者（以你自己的 Agent 身份做事的主执行者同样在这里选）。简报和复盘已经默认安排好（工作日 08:30 简报、每周五 17:30 复盘），这一步之后从下一个时间点开始出；在“今天 › 简报”点开卡片可改时间、项目和写作要求。
-- 来源：仓库自带的来源程序登记时自带名字（如"iCloud 邮件""Apple 日历""GitHub"），表单里预填，可以改；自己写的脚本或程序登记时必须起名。之后可在来源页改名。再选默认项目和外发范围；附带的拉取程序用 `apa source auth <id>` 认证。
+- Model endpoints: configure a generate endpoint under "Settings › Models" on the Web; a judge endpoint is optional. After filling in the address and key, click "Fetch models" and pick from the list (if none can be fetched, type it in), then click "Test connection" to confirm it works, and save; for each endpoint choose whether it is on this machine or external (`locality`). An external endpoint lets source content leave your host, so first read "outbound scope" in the [security notes](security.md).
+  - Generate endpoint: first choose the protocol, matching the interface the endpoint actually speaks: "OpenAI Chat Completions" (`/chat/completions`, the default, usually the choice for local inference servers), "OpenAI Responses" (`/responses`), "Anthropic Messages" (`/messages`) or "Google Gemini native" (`/v1beta/models/...:generateContent`). When you reach Claude models through a gateway such as New API or Magpie, choose "Anthropic Messages"; for Gemini models choose "Google Gemini native". When a gateway converts one interface into another, structured-output constraints may be lost and drafting fails item by item. "Test connection" tries once with the real constraints used for drafting proposals, and the result states the protocol and the native structured-output method; when it says "The endpoint may not support structured output; try another protocol", switch to another one and test again. See Appendix D.7 for details.
+  - Judge endpoint: the protocol defaults to "TypeSafe Jev (System One API)", with the address prefilled as `https://api.typesafe.ai/v1` and the model `jev-latest`; fill in the key and you can "Test connection". When direct access is restricted by region ("Test connection" reports "The service is not available from this network location"), you can enter a compatible gateway address: change the address to the gateway's interface root (APA appends `/systemone`), and write the model name the way the gateway expects. The timeout is prefilled as 30000 milliseconds because the first call may take about 10 seconds. For a classification service you deploy yourself, choose "Self-hosted classifier (probability-judgment/1)" and enter the full path as the address. No conversion program needs to be written.
+- Agent: in the Agent you use, install the APA plugin from the release package and fill in the APA address and token; then under "Settings › Agents" allow APA to start it in the background, and in the roles at the top of the "Executors" page choose its executor as the daily executor (the main executor that acts as your own Agent is chosen here too). Briefs and weekly reviews are scheduled by default (weekday brief at 08:30, weekly review on Fridays at 17:30), and after this step they start from the next scheduled time; open a card under "Today › Briefs" to change the time, projects and writing instructions.
+- Sources: source programs that ship with the repository bring their own name when registered (such as "iCloud Mail", "Apple Calendar", "GitHub"), prefilled in the form and editable; your own scripts or programs must be named when registered. You can rename them later on the Sources page. Then choose the default project and the outbound scope; the bundled pull programs are authenticated with `apa source auth <id>`.
 
-每一档各自能做什么，见[三档运行形态](run-tiers.md)。
+For what each tier can do, see [the three run tiers](run-tiers.md).

@@ -1,11 +1,13 @@
-# 卸载
+# Uninstall
 
-1. **留存数据（可选）**：需要留下数据时先 `apa backup create`，或保留导出目录。备份含来源凭据与接收密钥明文，按敏感数据保管。
-2. **停止并移除系统服务**：停止 `apa serve`，移除你注册的系统服务单元（样例见 `deploy/systemd/`）。
-3. **卸载 Agent 插件**：在你用的 Agent 里卸载 APA 插件，连同它写入的常驻指令与钩子。
-4. **吊销凭据**：在 Web 吊销全部 token 与 ext 密钥——或者直接执行下一步，数据目录一并删除。
-5. **删除数据目录**：确认目录（默认 `~/.apa`，或你设置的 `APA_HOME`）里没有还要用的东西后再删除；其中含 `ledger.db`、`sources/`、`webhook-keys/` 与 `backups/`。
-6. **外部工具的凭据**：来源适配用的邮件、日历、代码托管等工具自己的凭据不在 APA 的数据目录里，不受影响，请按各工具的方式清理。
-7. 反向代理或隧道里为 APA 配的站点（样例在 `deploy/`）一并移除。
+Chinese version: [简体中文](uninstall.zh-CN.md)
 
-卸载不会向任何外部系统发送内容。
+1. **Keep your data (optional)**: if you want to keep data, first run `apa backup create`, or keep the export directory. The backup contains source credentials and intake keys in plaintext; keep it as sensitive data.
+2. **Stop and remove the system service**: stop `apa serve` and remove the system service unit you registered (see `deploy/systemd/` for a sample).
+3. **Uninstall the Agent plugin**: uninstall the APA plugin in the Agent you use, together with the standing instructions and hooks it wrote.
+4. **Revoke credentials**: revoke all tokens and ext keys on the Web, or go straight to the next step, which deletes the data directory along with them.
+5. **Delete the data directory**: delete it only after confirming nothing you still need is in it (default `~/.apa`, or the `APA_HOME` you set); it contains `ledger.db`, `sources/`, `webhook-keys/` and `backups/`.
+6. **Credentials of external tools**: the credentials of the mail, calendar, code hosting and other tools used by source adapters are not in APA's data directory and are not affected; clean them up the way each tool does it.
+7. Also remove the sites configured for APA in your reverse proxy or tunnel (samples in `deploy/`).
+
+Uninstalling does not send content to any external system.

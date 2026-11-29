@@ -1,64 +1,65 @@
-# 文档索引
+# Documentation index
 
-APA 是架在 agent harness（界面与用户文档称 Agent）之上的开源、自部署个人 agent 层，它让只在被调用时才动的 Agent 具备主观能动性，成为真正的个人助手，而不是对话工具或开发工具。
+APA is an open-source, self-hosted personal agent layer that sits on top of an agent harness (called an Agent in the UI and the user docs). It gives an Agent, which otherwise only moves when it is called, initiative of its own, so that it becomes a real personal assistant rather than a chat tool or a development tool.
 
-v0.1 已实现并在主干运行；这里是 v0.2.0 的设计，也是 v0.2.0 实现与验收的依据。本版适配一个宿主，同一宿主下可有多个执行者（谁来干活只选执行者，主文档 §6.17、§13.6）。其他宿主的接入安排见 §20。主文档不写厂商和产品的名字，被适配的对象见附录 A 与附录 D。权威顺序：`docs/` 设计文档 > [`AGENTS.md`](../AGENTS.md) > CI 与代码 > [`README.md`](../README.md)。
+v0.1 is implemented and runs on the main branch; this is the design for v0.2.0, and it is also the basis for implementing and accepting v0.2.0. This release supports one host, and the same host can have several executors (who does the work is chosen only as an executor, main document §6.17, §13.6). The plan for connecting other hosts is in §20. The main document does not name vendors or products; the adapted targets are listed in Appendix A and Appendix D. Order of authority: the `docs/` design documents > [`AGENTS.md`](../AGENTS.md) > CI and code > [`README.md`](../README.md).
 
-## 文档清单
+## Documents
 
-| 文档 | 内容 | 什么时候读 |
+| Document | Contents | When to read |
 |---|---|---|
-| [solution-design.md](solution-design.md) | 主设计文档：本修订采用的决定、为什么做（定位、背景、问题、价值）、目标与承诺、场景、架构、领域模型、模块详设、判断分层与概率判断协议、安全、同类对照、版本路线、已定决定与风险 | 必读 |
-| [web-ui.md](web-ui.md) | Web 界面设计：信息架构与导航、页面职责、每个设置的权威位置、红点与待办的口径、保存方式、主流程、术语表与文案原则、各页面细则；主文档 §4.1 只留概览 | 开发或评审 Web 界面时 |
-| [appendix-a-harness.md](appendix-a-harness.md) | 插件约定、无头运行声明、各 harness 的标志与退出码、钩子全表、首批 harness 的实测结论、其余 harness 的调研结论 | 开发 harness 插件时 |
-| [appendix-b-api-cli.md](appendix-b-api-cli.md) | CLI 逐条清单、HTTP 路由、错误响应、标准事件类型、协议版本、v0.2.0 对已有契约的改动 | 开发内核、CLI、Web、ext 时 |
-| [appendix-c-capability-pack.md](appendix-c-capability-pack.md) | `pack.yaml` 字段、来源规则的出口与字段条件、枚举动作、提示词模板字段、校验规则与 v0.1 包的兼容、示例 | 编写或加载能力包时 |
-| [appendix-d-adapters.md](appendix-d-adapters.md) | 本版适配的对象（harness、渠道、来源工具、校验方案）、各工具的专属约定与实测结论、模型端点的实测写回位置 | 接入或更换来源工具、渠道时 |
-| [changes-v0.2.0.md](changes-v0.2.0.md) | v0.2.0 相对 v0.1 设计的变更清单：契约与写入路径变更、新增能力、默认值变更、删除或收窄，逐条的迁移方式，与评审结论不一致之处，设计确认时的决定；第十节是发布前追加的工作台能力迭代（来源原文、导入、链接型材料等）的变更与迁移 | 评审 v0.2.0 改了什么、升级已有部署时 |
-| [known-failures.md](known-failures.md) | 已定性的 e2e 已知失败清单：用例与复现命令、失败现象、定性（真 bug / 断言过期 / 环境问题）与依据、是否阻塞上线、处理状态与提交 | 上线前判断 e2e 红是不是清单内的已知项时 |
+| [solution-design.md](solution-design.md) | Main design document: the decisions adopted in this revision, why APA exists (positioning, background, problem, value), goals and commitments, scenarios, architecture, domain model, detailed module design, judgment layers and the probability judgment protocol, security, comparison with similar projects, version roadmap, settled decisions and risks | Required reading |
+| [web-ui.md](web-ui.md) | Web UI design: information architecture and navigation, page responsibilities, the authoritative location of each setting, how red dots and to-dos are counted, save methods, main flows, glossary and copy principles, per-page details; main document §4.1 keeps only an overview | When developing or reviewing the web UI |
+| [appendix-a-harness.md](appendix-a-harness.md) | Plugin conventions, headless run declarations, each harness's flags and exit codes, the full hook table, field-verification conclusions for the first harness, research conclusions for the other harnesses | When developing a harness plugin |
+| [appendix-b-api-cli.md](appendix-b-api-cli.md) | Command-by-command CLI list, HTTP routes, error responses, standard event types, protocol versions, v0.2.0 changes to existing contracts | When developing the kernel, CLI, web or an ext |
+| [appendix-c-capability-pack.md](appendix-c-capability-pack.md) | `pack.yaml` fields, source rule outputs and field conditions, enumerated actions, prompt template fields, validation rules and compatibility with v0.1 packs, examples | When writing or loading a capability pack |
+| [appendix-d-adapters.md](appendix-d-adapters.md) | The targets adapted in this release (harness, channels, source tools, verification schemes), each tool's specific conventions and field-verification conclusions, where model endpoint field results are written back | When connecting or replacing a source tool or channel |
+| [changes-v0.2.0.md](changes-v0.2.0.md) | The list of v0.2.0 changes relative to the v0.1 design: contract and write-path changes, new capabilities, default value changes, removals or narrowings, the migration method for each, points that differ from review conclusions, decisions made when the design was confirmed; section 10 covers the changes and migrations of the workbench capability iteration added before release (source originals, import, link materials and more) | When reviewing what v0.2.0 changed, or when upgrading an existing deployment |
+| [known-failures.md](known-failures.md) | The list of characterized known e2e failures: test case and reproduction command, failure symptom, characterization (real bug / stale assertion / environment issue) and basis, whether it blocks going live, handling status and commit | Before going live, when judging whether a red e2e is a known item on the list |
+| [glossary.md](glossary.md) | The Chinese → English terminology used across the documents and aligned with the web UI's English copy, injection hook names, and the runtime literals kept in Chinese | When translating, writing documents, or reading the Chinese UI against the English documents |
 
-## 开发者接入
+## Developer integration
 
-用只读钥匙[拉取事件](appendix-b-api-cli.md#拉取事件)，消费程序自行保存游标。可用 `apa events --follow` 调试。
+Use a read-only key to [pull events](appendix-b-api-cli.md#pulling-events); the consuming program stores its own cursor. You can debug with `apa events --follow`.
 
-## 用户文档
+## User documentation
 
-[`user/`](user/README.md) 是随发布物交付的用户文档：快速开始、三档运行形态、与 Agent 记忆的分工、故障排查、安全说明、升级说明、卸载说明与变更记录。它与设计文档分开，写给装机和使用的人。
+[`user/`](user/README.md) holds the user documentation shipped with the release artifacts: quick start, the three run tiers, the division of work with Agent memory, troubleshooting, security notes, upgrade notes, uninstall notes and the changelog. It is separate from the design documents and is written for the people who install and use APA.
 
-## 图
+## Diagrams
 
-每张图都有可交互的 HTML 和渲染好的 PNG。
+Every diagram has an interactive HTML version and a rendered PNG.
 
-| 图 | 文件 | 正文位置 |
+| Diagram | Files | Where in the text |
 |---|---|---|
-| 系统架构 | [HTML](diagrams/architecture.html) · [PNG](diagrams/architecture.png) | §5.1 |
-| 领域模型 | [HTML](diagrams/domain-model.html) · [PNG](diagrams/domain-model.png) | §6.1 |
-| 事项生命周期 | [HTML](diagrams/item-lifecycle.html) · [PNG](diagrams/item-lifecycle.png) | §6.4 |
-| 判断分层 | [HTML](diagrams/judgment-layers.html) · [PNG](diagrams/judgment-layers.png) | §8.1 |
-| 入站流水线 | [HTML](diagrams/inbound-pipeline.html) · [PNG](diagrams/inbound-pipeline.png) | §9 |
-| 后台执行 | [HTML](diagrams/background-execution.html) · [PNG](diagrams/background-execution.png) | §13.6 |
+| System architecture | [HTML](diagrams/architecture.html) · [PNG](diagrams/architecture.png) | §5.1 |
+| Domain model | [HTML](diagrams/domain-model.html) · [PNG](diagrams/domain-model.png) | §6.1 |
+| Item lifecycle | [HTML](diagrams/item-lifecycle.html) · [PNG](diagrams/item-lifecycle.png) | §6.4 |
+| Judgment layers | [HTML](diagrams/judgment-layers.html) · [PNG](diagrams/judgment-layers.png) | §8.1 |
+| Inbound pipeline | [HTML](diagrams/inbound-pipeline.html) · [PNG](diagrams/inbound-pipeline.png) | §9 |
+| Background execution | [HTML](diagrams/background-execution.html) · [PNG](diagrams/background-execution.png) | §13.6 |
 
-## 界面截图
+## UI screenshots
 
-[`screenshots/`](screenshots/) 存放 README 引用的 Web 中台截图，取自临时实例的演示数据。
+[`screenshots/`](screenshots/) holds the web console screenshots referenced by the README, taken from demo data on a temporary instance.
 
-## 阅读顺序
+## Reading order
 
-| 读者 | 建议顺序 |
+| Reader | Suggested order |
 |---|---|
-| 初次了解 APA 的读者 | §1–§4 → §19.5 |
-| 评审者 | 主文档开头的两张决定表 → §1–§5 → §8 → §9.3 → §14 → §20–§21 |
-| 内核与 Web 开发者 | §5 → §6–§10 → §12–§15 → §17 → 附录 B、C；Web 另读界面设计 |
-| harness 插件开发者 | §5 → §6.13 → §11 → §13.6 → §14 → 附录 A |
-| ext 与 Source 开发者 | §5 → §9 → §10 → §17 → 附录 B、D |
+| Readers new to APA | §1–§4 → §19.5 |
+| Reviewers | The two decision tables at the start of the main document → §1–§5 → §8 → §9.3 → §14 → §20–§21 |
+| Kernel and web developers | §5 → §6–§10 → §12–§15 → §17 → Appendix B, C; web developers also read the UI design |
+| Harness plugin developers | §5 → §6.13 → §11 → §13.6 → §14 → Appendix A |
+| Ext and Source developers | §5 → §9 → §10 → §17 → Appendix B, D |
 
-## 目录约定
+## Directory conventions
 
-- 主文档章节编号保持稳定，其他文档用 `§` 引用。
-- 新增文档必须登记到本页；附录数量保持克制。
-- 主文档不写厂商和商业产品名，用类别称呼；名字只出现在附录 A、附录 D 和各自的适配目录。
-- 标"需实测"的结论先在主文档 §21.3 登记编号和证实方。
-- 用户文档（快速开始、三档运行形态、与 Agent 记忆的分工、故障排查、安全说明、升级说明、变更记录）放在 `docs/user/`，随发布物交付（§16.6），不属于设计文档。
-- `diagrams/<名称>.html` 与同名 `.png` 成对存在，一起更新。
-- 文档写当前设计，用现在时；已定决定写回相应章节，主文档 §21.1 只留结论与理由。
-- 改行为时的同步要求见 [`AGENTS.md`](../AGENTS.md)。
+- Main document section numbers stay stable; other documents refer to them with `§`.
+- Every new document must be registered on this page; keep the number of appendices small.
+- The main document does not name vendors or commercial products and uses category names instead; names appear only in Appendix A, Appendix D and the respective adapter directories.
+- A conclusion marked "needs field verification" is first registered in main document §21.3 with an ID and who confirms it.
+- The user documentation (quick start, three run tiers, division of work with Agent memory, troubleshooting, security notes, upgrade notes, changelog) lives in `docs/user/` and ships with the release artifacts (§16.6); it is not part of the design documents.
+- `diagrams/<name>.html` and the `.png` of the same name come in pairs and are updated together.
+- Documents describe the current design in the present tense; settled decisions are written back into the relevant sections, and main document §21.1 keeps only conclusions and rationale.
+- The synchronization requirements when behavior changes are in [`AGENTS.md`](../AGENTS.md).
