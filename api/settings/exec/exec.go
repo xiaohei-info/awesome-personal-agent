@@ -2,6 +2,7 @@
 //
 //	POST /settings/executors                                              本人维护名录条目（无界面；读名录用 GET /executors，移除用 DELETE /executors/{id}）
 //	GET /settings/declarations、POST /settings/declarations/{harness}/{rev}/confirm|reject   待确认声明
+//	POST /settings/declarations/{harness}/disable|enable                   停用生效的声明；重新启用回到待确认
 //	GET/POST /settings/commands                                           可执行命令（无头运行声明）的直接登记
 //	GET/PUT /settings/projects/{id}/allowed-executors                     项目允许的执行者
 //
@@ -45,6 +46,8 @@ func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
 			{Method: "GET", Path: "/settings/declarations", Handler: gate(st, a.declarations(""))},
 			{Method: "POST", Path: "/settings/declarations/{harness}/{rev}/confirm", MaxBody: 1, Handler: a.decide("executor.confirm")},
 			{Method: "POST", Path: "/settings/declarations/{harness}/{rev}/reject", MaxBody: 1, Handler: a.decide("executor.reject")},
+			{Method: "POST", Path: "/settings/declarations/{harness}/disable", MaxBody: 1, Handler: a.toggle("executor.disable")},
+			{Method: "POST", Path: "/settings/declarations/{harness}/enable", MaxBody: 1, Handler: a.toggle("executor.enable")},
 			{Method: "GET", Path: "/settings/commands", Handler: gate(st, a.declarations(kexec.StateActive))},
 			{Method: "POST", Path: "/settings/commands", Handler: a.registerCommand},
 			{Method: "GET", Path: "/settings/projects/{id}/allowed-executors", Handler: gate(st, a.getAllowed)},
@@ -107,6 +110,12 @@ func (a *api) decide(cmd string) core.Handler {
 			return domain.NewError(domain.CodeInvalidRequest, "rev must be an integer", "use the rev shown in the declaration list")
 		}
 		return a.run(w, r, p, http.StatusOK, cmd, map[string]any{"harness": r.PathValue("harness"), "rev": rev})
+	}
+}
+
+func (a *api) toggle(cmd string) core.Handler {
+	return func(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+		return a.run(w, r, p, http.StatusOK, cmd, map[string]string{"harness": r.PathValue("harness")})
 	}
 }
 

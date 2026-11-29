@@ -36,10 +36,10 @@ function daily() {
   return { ...r, harness: "agent_1", declaration: { ...r.declaration, harness: "agent_1", base: "hermes", name: L("日常", "Daily") } };
 }
 
-interface Opts { pending?: any[]; live?: any[]; tokens?: any[]; rules?: { key: string; mode: string }[] }
+interface Opts { pending?: any[]; live?: any[]; disabled?: any[]; tokens?: any[]; rules?: { key: string; mode: string }[] }
 function server(o: Opts = {}) {
   const s = policyServer({ rules: o.rules, executors: [{ id: "hermes", kind: "external-cli", harness: "hermes", agent: "Hermes" }] });
-  const st = { pending: o.pending ?? [], live: o.live ?? [], tokens: o.tokens ?? [], perm: {} as Record<string, any> };
+  const st = { pending: o.pending ?? [], live: o.live ?? [], disabled: o.disabled ?? [], tokens: o.tokens ?? [], perm: {} as Record<string, any> };
   const calls: { method: string; url: string; body?: any }[] = [];
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -47,6 +47,17 @@ function server(o: Opts = {}) {
     if (method !== "GET") calls.push({ method, url, body });
     if (url === "/v1/settings/declarations") return json(200, { declarations: st.pending });
     if (url === "/v1/settings/commands" && method === "GET") return json(200, { declarations: st.live });
+    if (url === "/v1/settings/declarations?state=disabled") return json(200, { declarations: st.disabled });
+    if (url === "/v1/settings/declarations/hermes/disable") {
+      st.disabled = st.live.map((r) => ({ ...r, state: "disabled" }));
+      st.live = [];
+      return json(200, { harness: "hermes", rev: st.disabled[0].rev });
+    }
+    if (url === "/v1/settings/declarations/hermes/enable") {
+      st.pending = st.disabled.map((r) => ({ ...r, state: "pending" }));
+      st.disabled = [];
+      return json(200, { harness: "hermes", rev: st.pending[0].rev });
+    }
     let m = /^\/v1\/settings\/declarations\/([^/]+)\/(\d+)\/confirm$/.exec(url);
     if (m) {
       const r = st.pending.find((x) => x.harness === m![1] && x.rev === Number(m![2]));
@@ -116,6 +127,22 @@ describe("设置 › Agent", () => {
     expect(await c.findByText(/APA 可以在后台启动它/)).toBeInTheDocument();
     expect(writes(s, "/confirm")[0].url).toBe("/v1/settings/declarations/hermes/2/confirm");
     expect(c.getByText("已接好，可以用了")).toBeInTheDocument();
+  });
+
+  it("停用声明：已生效时可停用，停用后写明已停用；重新启用回到待确认，要再看命令并允许", async () => {
+    const s = server({ live: [hermes(3, "active")], tokens: [{ id: "k1", kind: "delegate", harness: "hermes" }] });
+    mount(s.impl, PAGE);
+    const c = await card();
+    const connect = within(c.getByRole("region", { name: "接入" }));
+    await userEvent.click(await connect.findByRole("button", { name: "停用" }));
+    expect(await connect.findByText("已停用：APA 不会在后台启动它")).toBeInTheDocument();
+    expect(writes(s, "/disable")).toEqual([{ method: "POST", url: "/v1/settings/declarations/hermes/disable", body: {} }]);
+    await userEvent.click(connect.getByRole("button", { name: "重新启用" }));
+    await userEvent.click(await connect.findByRole("button", { name: "查看并允许" }));
+    expect(c.getByText("hermes chat --oneshot")).toBeInTheDocument();
+    await userEvent.click(c.getByRole("button", { name: "允许" }));
+    expect(await c.findByText(/APA 可以在后台启动它/)).toBeInTheDocument();
+    expect(writes(s, "/confirm")[0].url).toBe("/v1/settings/declarations/hermes/3/confirm");
   });
 
   it("权限卡：工具档位列出声明里这一档的工具，没声明的置灰；十组按卡显示，高风险五组折叠；即改即存，只调权限卡路由", async () => {

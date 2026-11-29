@@ -100,9 +100,11 @@ type Target struct {
 	Key    string // 所属声明，也是权限卡的键
 	Access string // 权限卡上的工具档
 	Remote bool
-	Source string
-	Runner string
-	Reason string
+	// Disabled 表示所属声明已被本人停用：执行者仍在名录里，选人处置灰并注明（§14.12）。
+	Disabled bool
+	Source   string
+	Runner   string
+	Reason   string
 }
 
 // Name 是执行者给人看的名字。
@@ -155,10 +157,15 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 		}
 		if !found {
 			t.Record = Record{}
+			if _, t.Disabled, err = record(tx, e.Harness, 0, StateDisabled); err != nil {
+				return t, err
+			}
 		}
 	}
 	t.Access = pol.Card(t.Key).Tool
 	switch d := t.Record.Declaration; {
+	case t.Disabled:
+		t.Reason = who + " " + t.Name() + " 所属的声明已停用，要用它先在设置 › Agent 里重新启用并确认"
 	case e.Harness == "" || d.Headless == nil:
 		t.Reason = who + " " + t.Name() + " 没有已确认的无头运行声明，APA 不知道怎么拉起它"
 	case t.Remote && !w.Delegated:
@@ -295,6 +302,13 @@ func CheckRun(tx *store.Tx, run domain.Run) error {
 	rec, ok, err := record(tx, key, 0, StateActive)
 	if err != nil {
 		return err
+	}
+	if !ok {
+		if _, off, err := record(tx, key, 0, StateDisabled); err != nil {
+			return err
+		} else if off {
+			return conflict("%s 所属的声明已停用", t.Name())
+		}
 	}
 	if !ok || rec.Declaration.Headless == nil {
 		return conflict("%s 没有已确认的无头运行声明", t.Name())

@@ -46,7 +46,7 @@ function AgentRoute() {
 export function useEntryName(): (e: Entry) => string {
   const lang = useLang();
   const t = useT(strings);
-  return (e) => (e.live ?? e.pending)?.declaration.name?.[lang] || e.id || t.agent;
+  return (e) => (e.live ?? e.pending ?? e.disabled)?.declaration.name?.[lang] || e.id || t.agent;
 }
 
 function AgentList() {
@@ -97,7 +97,7 @@ function Row({ e, list, cards }: { e: Entry; list: Entry[]; cards?: Record<strin
   const label = useLabel();
   const base = e.base ? list.find((x) => x.id === e.base) : undefined;
   const to = "/settings/agents/" + encodeURIComponent(e.id);
-  const step = !hasKey(e) ? t.stepKey : !e.live ? (e.pending ? t.stepLaunch : t.stepNoRequest) : "";
+  const step = !hasKey(e) ? t.stepKey : !e.live ? (e.pending ? t.stepLaunch : e.disabled ? t.stepDisabled : t.stepNoRequest) : "";
   return (
     <li className="act-row" aria-label={nameOf(e)}>
       <div>

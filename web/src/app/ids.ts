@@ -168,7 +168,7 @@ export const EVENT_INTERNAL = [
   "rule.observed", "rule.fired", "rule.timer_created", "inbound.disposed", "inbound.requeued", "inbound.captured", "instance.created",
   "instance.updated", "instance.toggled", "instance.fired", "item.start_requested", "material.revision_rejected", "material.revision_summarized",
   "followmsg.attached", "followmsg.processed", "followmsg.handed_back", "followmsg.released", "executor.declared",
-  "executor.confirmed", "executor.rejected", "executor.changed", "executor.removed", "source.registered", "source.updated",
+  "executor.confirmed", "executor.rejected", "executor.disabled", "executor.enabled", "executor.changed", "executor.removed", "source.registered", "source.updated",
   "source.enabled", "source.disabled", "source.renamed", "item.deleted", "run.credential_exchanged", "timer.fired", "credential.assigned", "credential.scope_changed", "credential.scopes_migrated",
   "agents_md.rendered", "background.launched", "background.refused", "background.skipped", "delegation.dispatched", "delegation.dispatch_updated", "executor.enrolled", "followup.deferred", "followup.reminded", "inbound.spot_reviewed", "purge.executed", "resume.launched", "resume.refused", "resume.session_lost", "rule.skipped", "wake.lease_opened", "wake.lease_released", "source.replay_requested", "source.webhook_key_created", "source.webhook_key_revoked", "source.webhook_key_rotated", "source.content_purged", "source.attachment_fetched", "retention.changed", "retention.swept",
   "connection.created", "connection.configured", "connection.enabled", "connection.disabled", "connection.renamed", "connection.removed",

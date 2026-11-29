@@ -31,12 +31,13 @@ const (
 // MaxEntries 是名录条目上限：宿主把每个子 agent 实例都登记成执行者时在这里被拦下（§6.17）。
 const MaxEntries = 256
 
-// 声明状态：待确认 → 生效；被本人拒绝；被同 harness 的新声明取代。
+// 声明状态：待确认 → 生效；被本人拒绝；被同 harness 的新声明取代；生效后被本人停用（停用 → 重新启用回到待确认，§14.12）。
 const (
 	StatePending    = "pending"
 	StateActive     = "active"
 	StateRejected   = "rejected"
 	StateSuperseded = "superseded"
+	StateDisabled   = "disabled"
 )
 
 // Executor 是声明（旧插件）与本人维护时的一项。Host 是自报字段，内核不校验进程实际所在。
@@ -838,6 +839,7 @@ func Active(tx *store.Tx, harness string) (Record, bool, error) {
 }
 
 // RunHeadless 返回运行所属声明的无头运行声明：快照记了声明时按它（隔离另写的声明与程序名不同），否则按运行的 harness。
+// 声明在运行途中被停用时仍取它：已拉起的运行照常收尾（解析输出、取消与续等），停用只拦新的拉起（§14.12）。
 func RunHeadless(tx *store.Tx, run domain.Run) (Headless, bool, error) {
 	key := run.Harness
 	if run.AgentSnapshot != nil && run.AgentID != "" {
@@ -846,7 +848,19 @@ func RunHeadless(tx *store.Tx, run domain.Run) (Headless, bool, error) {
 	if key == "" {
 		return Headless{}, false, nil
 	}
-	return ActiveHeadless(tx, key)
+	rec, ok, err := current(tx, key)
+	if err != nil || !ok || rec.Declaration.Headless == nil {
+		return Headless{}, false, err
+	}
+	return *rec.Declaration.Headless, true, nil
+}
+
+// current 取 harness 生效或已停用的那一版（两者至多一份）；都没有时 ok 为假。
+func current(tx *store.Tx, harness string) (rec Record, ok bool, err error) {
+	if rec, ok, err = record(tx, harness, 0, StateActive); err != nil || ok {
+		return
+	}
+	return record(tx, harness, 0, StateDisabled)
 }
 
 // record 取一份声明；rev 为 0 表示不限版本，state 为空表示不限状态。

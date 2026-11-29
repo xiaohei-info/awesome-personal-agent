@@ -3,7 +3,7 @@ import { useSession } from "../../app/session";
 import { errorText as msg } from "../../app/i18n";
 import type { DeclaredBy } from "../../app/declaration";
 
-// 设置 › Agent 的数据（界面设计 §4）：声明（/settings/declarations 待确认、/settings/commands 已生效）与钥匙（/settings/tokens）。
+// 设置 › Agent 的数据（界面设计 §4）：声明（/settings/declarations 待确认、?state=disabled 已停用、/settings/commands 已生效）与钥匙（/settings/tokens）。
 // 一个 Agent 就是一份声明，id 是声明的标识；它只管接入与权限卡，谁来干活在执行者页选。判定都在服务端，这里只把它们按 Agent 归拢。
 // 隔离另写的声明（base 记所属程序，如由旧的日常卡迁来）：同一程序、单独一张权限卡，钥匙用 agent_id 绑到它。
 
@@ -18,7 +18,7 @@ export interface Declaration {
 }
 export interface Rec { harness: string; rev: number; state: string; declaration: Declaration; declared_by?: DeclaredBy; warnings?: string[] }
 export interface Credential { agent_id?: string; id: string; kind: string; label?: string; harness?: string; seen_harness?: string; revoked_at?: string; audience?: string; source_scopes?: Record<string, string> }
-export interface Data { pending: Rec[]; live: Rec[]; tokens: Credential[] }
+export interface Data { pending: Rec[]; live: Rec[]; disabled: Rec[]; tokens: Credential[] }
 
 export const AGENT_KINDS = ["delegate", "worker"];
 
@@ -28,12 +28,13 @@ export function useData() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
-      const [p, c, t] = await Promise.all([
+      const [p, c, off, t] = await Promise.all([
         api.get<{ declarations: Rec[] }>("/settings/declarations"),
         api.get<{ declarations: Rec[] }>("/settings/commands"),
+        api.get<{ declarations: Rec[] }>("/settings/declarations?state=disabled"),
         api.get<{ credentials: Credential[] }>("/settings/tokens"),
       ]);
-      setData({ pending: p.declarations, live: c.declarations, tokens: t.credentials });
+      setData({ pending: p.declarations, live: c.declarations, disabled: off.declarations, tokens: t.credentials });
       setError(null);
     } catch (e) {
       setError(msg(e));
@@ -44,11 +45,12 @@ export function useData() {
 }
 
 /** 有哪些 Agent：有声明的、有归属钥匙的、钥匙最近自报过的。 */
-export function agentsOf(d: Pick<Data, "pending" | "live" | "tokens">): string[] {
+export function agentsOf(d: Pick<Data, "pending" | "live" | "tokens"> & { disabled?: Rec[] }): string[] {
   const live = d.tokens.filter((c) => !c.revoked_at && AGENT_KINDS.includes(c.kind));
   return [...new Set([
     ...d.pending.map((r) => r.harness),
     ...d.live.map((r) => r.harness),
+    ...(d.disabled ?? []).map((r) => r.harness),
     ...live.flatMap((c) => (c.agent_id ? [c.agent_id] : c.harness ? [c.harness] : c.seen_harness ? [c.seen_harness] : [])),
   ])].sort();
 }
@@ -61,6 +63,8 @@ export interface Entry {
   base?: string;
   pending?: Rec;
   live?: Rec;
+  /** 本人停用的那一版：不再在后台启动，可重新启用（回到待确认）。 */
+  disabled?: Rec;
   keys: Credential[];
   /** 归属不明、最近由这个程序自报使用的钥匙：由本人确认归给它。 */
   unclaimed: Credential[];
@@ -70,13 +74,15 @@ export function entries(d: Data): Entry[] {
   return agentsOf(d).map((id) => {
     const pending = d.pending.find((r) => r.harness === id);
     const live = d.live.find((r) => r.harness === id);
-    const base = (live ?? pending)?.declaration.base || undefined;
+    const disabled = d.disabled.find((r) => r.harness === id);
+    const base = (live ?? pending ?? disabled)?.declaration.base || undefined;
     return {
       id,
       harness: base ?? id,
       base,
       pending,
       live,
+      disabled,
       keys: d.tokens.filter((c) => (base ? c.agent_id === id : c.harness === id && !c.agent_id)),
       unclaimed: base ? [] : d.tokens.filter((c) => !c.harness && c.seen_harness === id && !c.revoked_at && AGENT_KINDS.includes(c.kind)),
     };
