@@ -37,7 +37,7 @@
 
 ## A.2 无头运行声明
 
-插件经 `apa declare <文件>` 提交，本人在 Web 确认后生效；本人也可以直接写主机配置文件（§14.12）。内核只把它当数据处理，不认识具体 harness。界面上一份声明就是一个 Agent（"设置 › Agent"里一行，只管接入、拉起方式与一张权限卡；选人选的是它下面的执行者，主文档 §6.17），确认它即"允许 APA 在后台拉起它"，按声明里的 `name` 称呼，并按 `headless.tools` 列出每一档给 Agent 的工具（主文档 §4.1）。同一 harness 再次提交时，新版本取代仍待确认的旧版本（旧版本转 `superseded`），待确认的始终只有最新一份；本人可以停用生效的版本（转 `disabled`，不再拉起新运行），重新启用把它放回待确认（主文档 §14.12），内容与停用版本相同的重交不产生新版本、停用保持；内容与最新的待确认或已生效版本相同时不产生新版本，返回原版本号，本人不必再确认；与已生效版本相同时，仍待确认的旧版本随之作废（插件按实际情况自动重交时，退回到已生效的状态不留下过时的待确认）。`name` 与 `headless.tools`、`headless.tool_notes` 的中英文字都必填，`tools` 与 `tool_notes` 只能写在 `headless.access` 已声明的档位上。
+插件经 `apa declare <文件>` 提交，本人在 Web 确认后生效；本人也可以写主机配置文件，同样进待确认、确认后生效（主文档 §14.12）。内核只把它当数据处理，不认识具体 harness。界面上一份声明就是一个 Agent（"设置 › Agent"里一行，只管接入、拉起方式与一张权限卡；选人选的是它下面的执行者，主文档 §6.17），确认它即"允许 APA 在后台拉起它"，按声明里的 `name` 称呼，并按 `headless.tools` 列出每一档给 Agent 的工具（主文档 §4.1）。同一 harness 再次提交时，新版本取代仍待确认的旧版本（旧版本转 `superseded`），待确认的始终只有最新一份；本人可以停用生效的版本（转 `disabled`，不再拉起新运行），重新启用把它放回待确认（主文档 §14.12），内容与停用版本相同的重交不产生新版本、停用保持；内容与最新的待确认或已生效版本相同时不产生新版本，返回原版本号，本人不必再确认；与已生效版本相同时，仍待确认的旧版本随之作废（插件按实际情况自动重交时，退回到已生效的状态不留下过时的待确认）。`name` 与 `headless.tools`、`headless.tool_notes` 的中英文字都必填，`tools` 与 `tool_notes` 只能写在 `headless.access` 已声明的档位上。
 
 | 字段 | 语义 |
 |---|---|
@@ -70,6 +70,7 @@
 | `headless.cancel` | 可选。`{command: [...], executor_args?: [键]}`：停掉执行者那边这次运行所起会话的命令，占位符 `{run_id}`、`{session_id}`，`executor_args` 列出要追加的执行者参数（须是声明里的键）。运行以失败、超时或停服收尾，或内核重启时发现进程已不在，外呼调用器各调一次（30 秒，只带白名单环境、不带凭据），失败附在运行的失败说明里。内核停掉的只是本机进程，执行者自己的会话要靠它停 |
 | `headless.await` | 可选。写法同 `headless.cancel`：按运行 id 或会话句柄找到执行者那边这次运行所起的会话，等到它结束并像 `headless.command` 一样输出结果（会话 id、回报结构）；它也是"这次运行还活着吗"的查询：会话还在跑就等，已正常结束就直接输出结果，已不在时以 `exit_codes.gone` 退出，找不到时以 `exit_codes.not_started` 退出，连不上时以 `exit_codes.unreachable` 退出，其他非零退出按失败。只在执行者的会话不随本机进程结束（由别的守护进程拉起）时声明。带它的委派即开工运行在内核关停时只杀本机进程、不判失败、不调取消命令，重启后在同一个 Run 上改跑它，时限仍从首次拉起算（主文档 §13.6） |
 | `headless.steer` | 可选。写法同 `headless.cancel`，占位符另有 `{text}`（必须出现）：把一段话递给执行者那边这次运行所起的会话，正文作为一个参数原样交出（不经 shell 拼接）。本人或 Agent 给在跑的运行追加要求时（`POST /runs/{id}/steer`、`apa run steer`、讨论里回复在跑的 @，主文档 §13.6），外呼调用器调一次（30 秒，只带白名单环境、不带凭据），零退出即送达；只通知、不等对方答复，输出不入账。排队中的运行拉起后再递，找不到会话时退避重试。没声明的执行者不能递话，界面不给入口，命令返回原因；声明后新拉起的运行才带它 |
+| `headless.inspect` | 可选。写法同 `headless.cancel`，另有 `model`、`thinking`（至少一项，`$.字段` 路径）：按运行 id 或会话句柄问执行者那边这次运行实际用的模型与思考档，stdout 是一个 JSON 对象（上限 64 KiB），两条路径指向其中的字符串。拉起后（含重启后续等）外呼调用器调用（30 秒，只带白名单环境、不带凭据），找不到会话或非零退出时退避重试几次，取不到就作罢，不判运行成败；取到的值记进运行快照的 `reported_model`、`reported_thinking`（出处"执行者回报"），界面与用量统计先取它，再取生效值，最后才写"执行者自带"（主文档 §13.6）。执行者不在 APA 主机上时同样在 APA 主机上执行，按 `executor_args` 追加执行者参数（如 `--host`）。声明后新拉起的运行才带它 |
 | `headless.remote_args` | 可选。执行者不在 APA 主机上（名录条目的 `host` 不是本机）时追加的标志，占位符只有 `{report_schema}`。这样的运行不发运行凭据，回报走结构化输出：内核从 stdout 取回报结构兜底回执（主文档 §13.6） |
 | `selfcheck.command` | 可选。自检命令，输出格式见 A.1。由 `apa doctor` 在 APA 主机上以运行它的账号执行，不经外呼调用器；与声明的其余部分一样，经本人在 Web 确认后才会被执行 |
 
@@ -94,6 +95,7 @@ headless:
   cancel: {command: ["<path>/cancel-by-label", "apa_run={run_id}"]}
   await: {command: ["<path>/await-by-label", "apa_run={run_id}"]}
   steer: {command: ["<path>/steer-by-label", "apa_run={run_id}", "{text}"]}
+  inspect: {command: ["<path>/inspect-by-label", "apa_run={run_id}"], model: "$.Model", thinking: "$.Thinking"}
   # 包装脚本把管理器的"守护进程不可达、超时、空输出"报为 75，把"会话已关闭"报为 4、"找不到会话"报为 3
   exit_codes: {unreachable: [75], gone: [4], not_started: [3]}
 executors:
@@ -112,6 +114,18 @@ executors:
 ```
 
 刚拉起时 agent 可能还没登记好标签，这时以非零退出即可：排队后才递的话由内核退避重试（主文档 §13.6）。是否真能递进当前回合由 `MEAS-EXTCLI-STEER`（主文档 §21.3）在接入时证实。
+
+Paseo 的回读（`headless.inspect`）：`paseo [--host <主机:端口>] inspect <agentId> --json` 输出的对象里 `Model` 是 provider 之后的模型（如 `newapi/claude-opus-5-5`），`Thinking` 是思考档（如 `high`）；`paseo ls --json` 的 `provider`（如 `pi/newapi/claude-opus-5-5`）与 `thinking` 是同一组值。同样按标签找回 agent，跨机的列出 `host`：
+
+```yaml
+  inspect:
+    command: ["/bin/sh", "-c", "r=\"$1\"; shift; id=$(<paseo> \"$@\" ls -g --label apa_run=\"$r\" -q | head -n 1); if [ -z \"$id\" ]; then echo \"no agent labelled apa_run=$r\" >&2; exit 3; fi; exec <paseo> \"$@\" inspect \"$id\" --json", "apa-inspect", "{run_id}"]
+    executor_args: [host]
+    model: "$.Model"
+    thinking: "$.Thinking"
+```
+
+字段名取自本机 Paseo 0.17.4 的实际输出（2026-11-29）；换版本时以 `paseo inspect --json` 的输出为准。线上声明换上这段后，新拉起的运行才回读，在跑的不受影响（主文档 §13.6）。
 
 **运行用量契约**（`headless.usage`，可选）。内核只按这份声明读运行的 token 用量（主文档 §8.6），任何 harness 的适配器照此声明即可回报，内核没有针对某个 harness 的解析。
 

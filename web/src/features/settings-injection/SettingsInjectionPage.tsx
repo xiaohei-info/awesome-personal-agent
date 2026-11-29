@@ -4,7 +4,7 @@ import { errorText as msg, useT } from "../../app/i18n";
 import { Card, PolicyPage, reject, useDraft } from "../../app/policy-cards";
 import { strings } from "./strings";
 
-// 设置 › 给 Agent 的说明（§11.6，决定 108）：GET /injections 是清单（每处的时机、触发条件、长度、版本、内置还是自定义与全文，
+// 设置 › 给 Agent 的说明（§11.6，决定 113）：GET /injections 是清单（每处的时机、触发条件、长度、版本、内置还是自定义与全文，
 // 与内核实际渲染同一组函数）；GET/PUT /settings/injection 存常驻说明的自定义全文（空为跟随内置）与等你处理的提醒节奏。校验以服务端为准。
 export interface InjectionRow {
   id: string;

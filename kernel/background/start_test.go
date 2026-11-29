@@ -68,7 +68,7 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 	e.svc.Attach(e.x)
 	e.declareStartable()
 	e.must(owner, "executor.override", map[string]any{"id": "px.quick", "values": map[string]string{"model": "m1"}})
-	parent := e.newItem("ship it", nil, nil)
+	parent := e.newItem("ship it", nil, map[string]any{"body": "PARENT-SPEC"})
 	e.open(parent)
 
 	if _, err := e.do(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "start": true,
@@ -121,6 +121,29 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 	if argv[slices.Index(argv, "--model")+1] != "m2" || argv[slices.Index(argv, "--profile")+1] != "deep" || !slices.Contains(argv, "--ctx=") ||
 		argv[slices.Index(argv, "--schema")+1] != filepath.Join(e.runs, res.Run.ID, executors.ReportSchemaFile) || !strings.Contains(strings.Join(argv, "\n"), "SPEC-TEXT") {
 		t.Fatalf("remote executor argv: %q", argv)
+	}
+	if !strings.Contains(strings.Join(argv, "\n"), "所属事项正文：\nPARENT-SPEC") {
+		t.Fatalf("a remote executor gets the parent item's body: %q", argv)
+	}
+	if n := len(e.ofType(EvLaunched)); n != 0 {
+		t.Fatalf("a delegated start is recorded once, by its dispatch, not by background.launched: %d", n)
+	}
+}
+
+// 远端资料的字数上限：所属事项正文与讨论共用，先丢最早的发言，仍超再截正文，并标明截断。
+func TestRemoteMaterialsFitTheBudget(t *testing.T) {
+	line := strings.Repeat("话", 1000)
+	thread := []string{"old" + line, "mid" + line, "new" + line}
+	body, kept, cut := fitRemote(strings.Repeat("正", 3500), thread)
+	if !cut || len(kept) != 2 || !strings.HasPrefix(kept[0], "mid") || len([]rune(body)) != 3500 {
+		t.Fatalf("drop the oldest lines first: cut=%v kept=%d body=%d", cut, len(kept), len([]rune(body)))
+	}
+	body, kept, cut = fitRemote(strings.Repeat("正", remoteRunes+10), thread)
+	if !cut || len(kept) != 0 || len([]rune(body)) != remoteRunes+1 {
+		t.Fatalf("then cut the body: cut=%v kept=%d body=%d", cut, len(kept), len([]rune(body)))
+	}
+	if body, kept, cut = fitRemote("短", thread[:1]); cut || body != "短" || len(kept) != 1 {
+		t.Fatal("within the budget nothing is cut")
 	}
 }
 

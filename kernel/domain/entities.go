@@ -281,6 +281,14 @@ type RunExits struct {
 	NotStarted  []int `json:"not_started,omitempty"`
 }
 
+// RunInspect 是回读这次运行实际模型与思考档的命令（声明的 headless.inspect，已展开）：stdout 是一个 JSON 对象，
+// Model、Thinking 是其中的 $.字段 路径（附录 A.2）。
+type RunInspect struct {
+	Command  []string `json:"command"`
+	Model    string   `json:"model,omitempty"`
+	Thinking string   `json:"thinking,omitempty"`
+}
+
 type Run struct {
 	*AgentSnapshot
 	ID          string      `json:"id"`
@@ -334,7 +342,30 @@ type AgentSnapshot struct {
 	// own 表示什么都没传、沿用执行者自带的默认（值为空）。这两个字段之前入队的运行没有出处，读取时按"未记下"显示。
 	ModelFrom    string `json:"model_from,omitempty"`
 	ThinkingFrom string `json:"thinking_from,omitempty"`
+	// ReportedModel、ReportedThinking 是拉起后经声明的 headless.inspect 从执行者那边回读到的实际值（出处"执行者回报"）；
+	// 回读不到或声明没有回读命令时为空，界面退回上面两个生效值或"执行者自带"。
+	ReportedModel    string `json:"reported_model,omitempty"`
+	ReportedThinking string `json:"reported_thinking,omitempty"`
 }
+
+// Model 是这次运行的模型与出处：执行者回报的实际值优先，其次是拉起时的生效值。
+func (a AgentSnapshot) Model() (string, string) {
+	if a.ReportedModel != "" {
+		return a.ReportedModel, FromReported
+	}
+	return a.ConfiguredModel, a.ModelFrom
+}
+
+// Thinking 是这次运行的思考档与出处，取法同 Model。
+func (a AgentSnapshot) Thinking() (string, string) {
+	if a.ReportedThinking != "" {
+		return a.ReportedThinking, FromReported
+	}
+	return a.ConfiguredThinking, a.ThinkingFrom
+}
+
+// FromReported 是模型与思考档的出处"执行者回报"（headless.inspect 回读到的实际值）。
+const FromReported = "reported"
 
 // ---- Source 登记、来源事件（§6.10） ----
 

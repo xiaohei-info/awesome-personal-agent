@@ -246,6 +246,9 @@ type Spec struct {
 	// Receipt 标记回执与捕获类命令（§14.5 失败可见）：它们多由插件异步发起、对模型不可见，
 	// 内核可达但拒绝（退出码 2、4、23）时，管线在独立事务里另记 health.alert。
 	Receipt bool
+	// Unbounded 为真时不受链路深度阈值限制（§14.9）：回报与随它收尾父事项只是把已做完的结果写回，拦下只会让结果丢失，
+	// 止不住连锁；连锁的下一步（规则、再派）各自照常判阈值。深度照样记。
+	Unbounded bool
 	// KeepVersion 为真时不改授权对象的版本：命令写的是挂在对象名下的附属记录（如委派记录），对象本身不变，
 	// 事项的版本仍等于它的事项事件条数（投影可由事件折叠重建）。
 	KeepVersion bool
@@ -740,7 +743,8 @@ func (x *Executor) pipeline(tx *store.Tx, spec Spec, req Request, tr *trace) (Re
 	var value any
 	// 超阈值：命令不生效，返回明确的错误，健康告警（健康类投递由 kernel/health 据它统一产出）在独立事务里记。
 	// 本人在 Web 的操作照常生效：深度照样沿用，但本人就是熔断后的处理者，拦下他会让被熔断的事项既改不了也放弃不了。
-	if limit := x.ChainLimit(pol); depth > limit && caller.Level != authz.LevelWeb {
+	// 只读（查看组）与回报不受限：它们不延长连锁。
+	if limit := x.ChainLimit(pol); depth > limit && caller.Level != authz.LevelWeb && group != authz.GroupView && !spec.Unbounded {
 		e := domain.NewError(domain.CodeConflict, fmt.Sprintf("chain depth %d is over the limit %d; nothing was written", depth, limit),
 			"stop and tell the owner; the limit is under Settings › Agent")
 		e.Reason = domain.ReasonChainDepthExceeded
@@ -914,14 +918,18 @@ func loadVersion(tx *store.Tx, object string) (int64, error) {
 //   - 运行凭据发出的命令一律继承自本次运行并加一。基数取运行记录的深度（拉起时已按规则加过一），
 //     不取目标事项最近一条事件，否则同一运行连写几次就把深度推高；
 //   - 进程内调用方指明了来源（规则、时钟、挂靠消息）：按来源对象最近一条事件；
-//   - 未指明（对外入口都如此）：本人在 Web 显式委派开始新链路；其余命令沿用对象当前深度，
-//     回执、委派、提问与回答都不清零。新建的对象还没有事件，从 0 开始。
+//   - 未指明（对外入口都如此）：本人发起的派活开始新链路——Web 上的本人，或持 delegate 钥匙的会话（本人直接对话的主会话）；
+//     其余命令沿用对象当前深度，回执、提问与回答都不清零。新建的对象还没有事件，从 0 开始。
+//
+// 判据只看凭据，不看调用方自报的会话或提示词：APA 拉起的运行只拿运行凭据（CLI 在运行里不退回别的凭据），规则带 ViaRule
+// 且必须指明来源；delegate 钥匙只由本人在 Web 签给在场的 Agent。
 func resolveDepth(tx *store.Tx, spec Spec, caller Caller, obj authz.Object, c Chain) (int, error) {
 	if caller.Level == authz.LevelRun {
 		return caller.RunDepth + 1, nil
 	}
 	if c.Mode == ChainAuto {
-		if obj.ID == "" || (spec.Action == authz.ActionDelegate && caller.Level == authz.LevelWeb) {
+		owner := caller.Level == authz.LevelWeb || caller.Kind == auth.Delegate
+		if obj.ID == "" || (spec.Action == authz.ActionDelegate && owner) {
 			return 0, nil
 		}
 		c = Chain{Mode: ChainKeep, From: obj.ID}

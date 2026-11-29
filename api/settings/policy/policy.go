@@ -250,7 +250,7 @@ var sourcePipelineSections = []section{
 		}},
 }
 
-// injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 108）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话
+// injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 113）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话
 // 看到的说明，归"Agent 与执行者配置"）与"等你处理"的提醒节奏（临近截止的时间窗、同一件事再提的间隔，归"改日常规则与提醒"）。
 // 节奏 GET 给生效值（没设过是默认 24、24），PUT 的 0 按默认规整。
 var injectionSections = []section{

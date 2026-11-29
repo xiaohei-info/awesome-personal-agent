@@ -110,7 +110,7 @@ func Check(root string) ([]Violation, error) {
 		return nil, err
 	}
 	vs = append(vs, got...)
-	// 插件只搬运内核渲染好的文字（§11.6，决定 108）：把文字放进会话的插件模块（常驻说明、每轮注入、推送）里不写给人或 Agent 看的句子。
+	// 插件只搬运内核渲染好的文字（§11.6，决定 113）：把文字放进会话的插件模块（常驻说明、每轮注入、推送）里不写给人或 Agent 看的句子。
 	err = walk(root, "plugins", func(rel string, data []byte) error {
 		if !strings.HasSuffix(rel, ".py") || strings.Contains(rel, "/tests/") || !injectingModule(rel) {
 			return nil

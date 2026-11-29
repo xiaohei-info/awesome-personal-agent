@@ -102,7 +102,7 @@ func TestFlowDelegateRecover(t *testing.T) {
 	t.Run("ACT-DLG-04 执行者回执并附证据；没有证据时摘要就是结果（2026-11-28）", func(t *testing.T) {
 		f.apa(f.WRK, 0, "report", child, "--outcome", "done", "--summary", "已修复", "--pr", "https://example.invalid/acc/pr/42")
 		eq(t, "子事项阶段", f.phase(child), "done")
-		eq(t, "父事项阶段（交回本人待验收，决定 109）", f.phase(parent), "review")
+		eq(t, "父事项阶段（交回本人待验收，决定 114）", f.phase(parent), "review")
 		reps := f.events(child, "delegation.reported")
 		if len(reps) != 1 || !strings.Contains(toJSON(reps[0].Payload), "pr/42") {
 			t.Errorf("事件流应有带 PR 证据的 delegation.reported: %+v", reps)

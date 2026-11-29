@@ -73,6 +73,26 @@ describe("诊断 › 操作记录（Agent 改动、规矩改动并入）", () =>
     expect(r.getAllByRole("link", { name: "写周报" })[0]).toHaveAttribute("href", "/items/itm_a");
   });
 
+  it("递话那条写成可读文字：递给谁、内容首行，全文折叠；不铺原始 JSON", async () => {
+    const long = "先把第三步做完，再回头补测试。".repeat(12);
+    ROWS.unshift(row(10, { kind: "run", args: { state: "steered" }, who: who("owner"),
+      change: { seq: 10, command: "run.steer", object: "itm_a", after: { run_id: "run_1", executor: "team", text: long + "\n第二行补充" }, revert: { ok: false, why: "not_possible" } } }));
+    try {
+      mount(server().impl);
+      const r = await list();
+      await waitFor(() => expect(r.getAllByRole("listitem")).toHaveLength(5));
+      const li = r.getAllByRole("listitem")[0];
+      expect(li).toHaveTextContent("递给 team：先把第三步做完");
+      expect(within(li).getByRole("link", { name: "team" })).toHaveAttribute("href", "/executors/team");
+      expect(li).not.toHaveTextContent("run_id");
+      expect(li.querySelector(".pair")).toBeNull();
+      expect(within(li).getByText("看全文")).toBeInTheDocument();
+      expect(li.querySelector("details")!.textContent).toContain("第二行补充");
+    } finally {
+      ROWS.shift();
+    }
+  });
+
   it("视图走服务端 ?view=：Agent 做的、规矩改动、被挡下的；旧地址的 ?agent= 照常带上", async () => {
     const s = server();
     mount(s.impl, "/audit?agent=hermes");

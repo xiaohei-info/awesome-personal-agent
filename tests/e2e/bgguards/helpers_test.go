@@ -68,7 +68,7 @@ event_rules:
     mode: observe
     when: {event: item.phase_changed, to_phase: open, kind: task, tag_any: [acc-loop]}
     do: [{action: start_background_run, runner: main_session, prompt: handle-item, access: read, cwd: run_dir}]
-  # 回执后父事项交回待验收（2026-11-29，决定 109），回环经这条接上
+  # 回执后父事项交回待验收（2026-11-29，决定 114），回环经这条接上
   - id: loop-review
     mode: observe
     when: {event: item.phase_changed, to_phase: review, kind: task, tag_any: [acc-loop]}

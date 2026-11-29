@@ -66,7 +66,11 @@ func (d Declaration) validateArgs() error {
 		}
 	}
 	if h := d.Headless; h != nil {
-		for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await, "steer": h.Steer} {
+		cs := map[string]*Cancel{"cancel": h.Cancel, "await": h.Await, "steer": h.Steer}
+		if h.Inspect != nil {
+			cs["inspect"] = &h.Inspect.Cancel
+		}
+		for name, c := range cs {
 			for _, key := range c.keys() {
 				if _, ok := d.ExecutorArgs[key]; !ok {
 					return invalid("headless.%s.executor_args: %s is not an executor_args key", name, key)
@@ -208,6 +212,14 @@ const SteerText = "{text}"
 // SteerArgv 是这次运行的递话命令，{text} 留待递话时替换；声明没有 steer 时为空。
 func (h Headless) SteerArgv(d Declaration, e Entry, runID, sessionID string) []string {
 	return h.Steer.argv(d, e, runID, sessionID)
+}
+
+// InspectSpec 是这次运行的回读命令与字段路径；声明没有 inspect 时为 nil。
+func (h Headless) InspectSpec(d Declaration, e Entry, runID, sessionID string) *domain.RunInspect {
+	if h.Inspect == nil {
+		return nil
+	}
+	return &domain.RunInspect{Command: h.Inspect.argv(d, e, runID, sessionID), Model: h.Inspect.Model, Thinking: h.Inspect.Thinking}
 }
 
 func (c *Cancel) keys() []string {

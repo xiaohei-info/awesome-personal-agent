@@ -68,7 +68,9 @@ type Result struct {
 
 // Options 是调度器的依赖与扩展点；零值字段取默认。
 type Options struct {
-	CheckAgent func(*store.Tx, domain.Run) error
+	// CheckAgent 在执行拉起命令前复核运行快照（声明版本、停用、执行者、工具档）；CheckStarted 在执行续等命令前只复核授权
+	// （执行者、工具档），不比声明版本：已拉起的运行用冻结在规格里的命令跑完（§13.6）。不通过时这次执行记失败。
+	CheckAgent, CheckStarted func(*store.Tx, domain.Run) error
 	// Environ 返回内核环境，默认 os.Environ；只有白名单变量会传给子进程。
 	Environ func() []string
 	// Env 返回某次运行额外注入的变量（APA_URL、APA_TOKEN、APA_PROJECT 等）。
@@ -509,7 +511,7 @@ func (d *Dispatcher) run(rec Record, resumed bool, w *watch, delay time.Duration
 		if await || attempt > 0 {
 			timeout = deadline.Sub(d.opt.Now())
 		}
-		state, exit, reason = d.exec(rec, argv, deadline, timeout, out, errb, w)
+		state, exit, reason = d.exec(rec, argv, await, deadline, timeout, out, errb, w)
 		retry, next, to := classify(rec.Spec, await, state, exit)
 		if to != state {
 			state, reason = to, reasonGone+": "+reason
@@ -627,11 +629,15 @@ func (d *Dispatcher) pause(rec Record, wait time.Duration, deadline time.Time, w
 	}
 }
 
-// exec 跑 argv；关停时带续等命令的运行杀掉本机进程后返回 detached（脱开，不落账）。
+// exec 跑 argv（await 为真时是续等命令）；关停时带续等命令的运行杀掉本机进程后返回 detached（脱开，不落账）。
 // deadline 是这次运行的时限（从首次拉起算），测试时钟下的任务型与后台运行按它判到期；timeout 是这次执行的真实计时。
-func (d *Dispatcher) exec(rec Record, argv []string, deadline time.Time, timeout time.Duration, stdout, stderr io.Writer, w *watch) (domain.RunState, *int, string) {
-	if d.opt.CheckAgent != nil && rec.Run.AgentSnapshot != nil {
-		if err := d.st.View(d.ctx, func(tx *store.Tx) error { return d.opt.CheckAgent(tx, rec.Run) }); err != nil {
+func (d *Dispatcher) exec(rec Record, argv []string, await bool, deadline time.Time, timeout time.Duration, stdout, stderr io.Writer, w *watch) (domain.RunState, *int, string) {
+	check := d.opt.CheckAgent
+	if await {
+		check = d.opt.CheckStarted
+	}
+	if check != nil && rec.Run.AgentSnapshot != nil {
+		if err := d.st.View(d.ctx, func(tx *store.Tx) error { return check(tx, rec.Run) }); err != nil {
 			return domain.RunFailed, nil, err.Error()
 		}
 	}
@@ -653,6 +659,9 @@ func (d *Dispatcher) exec(rec Record, argv []string, deadline time.Time, timeout
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // 自成进程组，超时才能连子孙一起杀
 	cmd.WaitDelay = 2 * time.Second                       // 孙进程继承管道时不让 Wait 无限挂住
 	if err := cmd.Start(); err != nil {
+		if await { // 冻结的续等命令已不能执行（如旧包装脚本被换掉）：问不到那边的会话，记中断、不调取消命令
+			return domain.RunInterrupted, nil, reasonGone + ": await: " + err.Error()
+		}
 		return domain.RunFailed, nil, "start: " + err.Error()
 	}
 	pgid := cmd.Process.Pid
