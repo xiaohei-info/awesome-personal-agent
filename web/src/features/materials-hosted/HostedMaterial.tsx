@@ -4,6 +4,7 @@ import { ApiError } from "../../app/api";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
+import { Markdown } from "../../app/ui";
 import { strings } from "./strings";
 import { Val, useLabel } from "../../app/values";
 import { useItemTitle } from "../../app/names";
@@ -79,7 +80,12 @@ export function HostedMaterial({ material, pollMs = 3000 }: { material: HostedMa
       {content?.state === "ready" && (
         <>
           <p className="sub">{t.defaultBranch(content.commit)}</p>
-          <pre data-testid="hosted-content">{content.content}</pre>
+          {/* 仓库里的 Markdown 文件按 Markdown 显示，其余文件（代码、配置）保持原样 */}
+          {/\.(md|markdown)$/i.test(content.path) ? (
+            <div data-testid="hosted-content"><Markdown source={content.content} from={4} /></div>
+          ) : (
+            <pre data-testid="hosted-content">{content.content}</pre>
+          )}
         </>
       )}
       <ChangeForm material={material} />

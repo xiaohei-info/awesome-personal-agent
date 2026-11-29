@@ -22,6 +22,16 @@ go test -tags e2e -count=1 -timeout 15m -run 'TestFlowSourceMail$' ./tests/e2e/s
 go test -tags e2e -count=1 -timeout 20m -run 'TestFlowCapture$|TestFlowInboundPipeline$|TestFlowTriageFailure$' ./tests/e2e/inbound/
 ```
 
+## 新增 e2e 包必须带 TestMain
+
+凡是用到 `tests/e2e/baseline`（`New`、`Setup`、`StartServe` 等）的测试包，都必须有调 `baseline.Run` 的 TestMain（可经本包的包装函数）：
+
+```go
+func TestMain(m *testing.M) { os.Exit(baseline.Run(m)) }
+```
+
+baseline 在测试进程异常结束时靠一个看管进程收掉 `apa serve` 与临时目录，看管进程是本测试二进制的另一份，只有经 `baseline.Run` 才认得自己是看管。缺了 TestMain，`baseline.New` 直接失败并提示补上，不拉起看管进程；`go run ./tools/redline` 的 `e2e-testmain` 规则在 CI 里提前拦下。看管最多一层：带看管标记的进程进入测试流程即退出，环境里继承来的看管标记（值不是父进程 pid）以退出码 2 拒绝运行。
+
 ## 总览
 
 | 用例 | 定性 | 阻塞上线 | 状态 |
@@ -52,7 +62,7 @@ go test -tags e2e -count=1 -timeout 20m -run 'TestFlowCapture$|TestFlowInboundPi
 
 - **复现**：`go test -tags e2e -count=1 -timeout 15m -run 'TestFlowWebWorkbench$' ./tests/e2e/workbench/`（需要 `ego-browser`）。
 - **现象**：`workbench_test.go:103: 列表项 = [周五出发\n航司]，期望 [周五出发]`。正文是 `## 行程` / `- 周五出发` / `[航司](https://example.com)`，链接行紧跟列表项、中间没有空行。
-- **定性**：断言过期。CommonMark 里这行是该列表项的续行（lazy continuation），渲染结果是 `<li>周五出发<br>航司</li>`（`remark-breaks` 把软换行变成 `<br>`），所以列表项的 `textContent` 是「周五出发」换行「航司」。前端 `web/src/features/items/Markdown.tsx` 没有做错；同一条正文的 Web 单测（`web/src/features/items/items-edit.test.tsx`）一直按这个结构断言，e2e 的期望是后来加链接行时漏改的。
+- **定性**：断言过期。CommonMark 里这行是该列表项的续行（lazy continuation），渲染结果是 `<li>周五出发<br>航司</li>`（`remark-breaks` 把软换行变成 `<br>`），所以列表项的 `textContent` 是「周五出发」换行「航司」。前端 `web/src/app/ui/Markdown.tsx`（原 `web/src/features/items/Markdown.tsx`）没有做错；同一条正文的 Web 单测（`web/src/features/items/items-edit.test.tsx`）一直按这个结构断言，e2e 的期望是后来加链接行时漏改的。
 - **是否阻塞上线**：否。
 - **处理**：已修。期望改为真实文字，并在用例里写清为什么链接在列表项内。没有改正文与渲染实现。
 

@@ -252,8 +252,8 @@ describe("设置 › Agent", () => {
     expect(others.getByText("报「完成」要有依据：交给别人做的事写明结果即可，其他事项要带 PR、提交或链接")).toBeInTheDocument();
     expect(others.getByText(/最近 7 天被拦下 1 次/)).toBeInTheDocument();
     const rec = within(c.getByRole("region", { name: "它做过什么" }));
-    expect(rec.getByRole("link", { name: /Agent 改动/ })).toHaveAttribute("href", "/agent-changes?agent=agent_1");
-    expect(rec.getByRole("link", { name: /规矩改动/ })).toHaveAttribute("href", "/rule-changes?agent=agent_1");
+    expect(rec.getByRole("link", { name: /Agent 改动/ })).toHaveAttribute("href", "/audit?agent=agent_1&view=agents");
+    expect(rec.getByRole("link", { name: /规矩改动/ })).toHaveAttribute("href", "/audit?agent=agent_1&view=rules");
   });
 
   it("T15：旧地址 /settings/grants 落到 Agent 列表", async () => {

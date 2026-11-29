@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -139,9 +140,13 @@ func buildBinaries() (map[string]string, error) {
 
 // Run 跑完 m.Run 后删除本进程构建的二进制目录，用 defer 保证测试 panic 时也清。
 // 每个用到 New/Setup 的测试包在 TestMain 里 os.Exit(baseline.Run(m))；二进制仍是每个进程只构建一次。
-// 以看管进程身份被拉起时（reap.go）只做看管，不跑测试。
+// 以看管进程身份被拉起时（reap.go）只做看管，不跑测试；带着别处继承来的看管标记则直接失败。
 func Run(m *testing.M) int {
-	if os.Getenv(reaperEnv) == "1" {
+	if v, ok := os.LookupEnv(reaperEnv); ok {
+		if v != strconv.Itoa(os.Getppid()) {
+			fmt.Fprintf(os.Stderr, "e2e: 环境里有 %s=%s 却不是由父进程拉起的看管进程，拒绝运行（先 unset %s）\n", reaperEnv, v, reaperEnv)
+			return 2
+		}
 		reap()
 		return 0
 	}
@@ -151,6 +156,7 @@ func Run(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	viaRun = true
 	defer func() {
 		os.RemoveAll(home)
 		if buildDir != "" {
@@ -164,6 +170,9 @@ func Run(m *testing.M) int {
 // DeclareStubHarness 的顺序逐步建立环境，或直接用 Setup。
 func New(t testing.TB) *Env {
 	t.Helper()
+	if err := requireRun(); err != nil {
+		t.Fatal(err)
+	}
 	bin, err := buildBinaries()
 	if err != nil {
 		t.Fatal(err)

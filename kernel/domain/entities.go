@@ -167,6 +167,29 @@ type DeliveryContent struct {
 	// WebOnly 由触达在写入决策投递时按事项现状填写，只读。为真时本内容不含 options、recommend、form_url，
 	// 只给标题、摘要与 Web 链接，渠道不得渲染可点选项（§14.4）。
 	WebOnly bool `json:"web_only,omitempty"`
+	// Entries 只在来源处理结论（source_result）上：这一批建出的建议与口头提醒的来源事件，由内核按账本推出，不解析正文（§9.3）。
+	Entries []DeliveryEntry `json:"entries,omitempty"`
+}
+
+// 来源处理结论条目的种类与处理状态（§9.3）。
+const (
+	EntryDecide = "decide" // 要你定：这一批建出或并入的建议
+	EntryNotice = "notice" // 知道一下：口头提醒的来源事件
+
+	EntryPending   = "pending"   // 还没处理
+	EntryAccepted  = "accepted"  // 建议已接受
+	EntryDropped   = "dropped"   // 建议已忽略或并入别处
+	EntryConverted = "converted" // 口头提醒已转成建议（Item 是那条建议）
+)
+
+// DeliveryEntry 是来源处理结论里的一条：要你定指向建议（Item），知道一下指向来源事件（Event）。
+// 投递时只记种类、对象与标题；State 在读取时按对象现状现算，不落账。
+type DeliveryEntry struct {
+	Kind  string `json:"kind"`
+	Item  string `json:"item,omitempty"`
+	Event string `json:"event,omitempty"`
+	Title string `json:"title"`
+	State string `json:"state,omitempty"`
 }
 
 // Injection 记录注入到哪个会话；注入不等于送达。
@@ -191,7 +214,8 @@ type Delivery struct {
 	// Suppressed 记被日上限（daily_cap）或静音（muted）压成"只留 Web 未读"的原因；为空表示没被压。
 	Suppressed string `json:"suppressed,omitempty"`
 	// Origin 只在没有事项（Item 为空）时出现：规则 alert 出口的提醒记触发它的来源事件与规则（§6.9）。
-	Origin *DeliveryOrigin `json:"origin,omitempty"`
+	Origin    *DeliveryOrigin `json:"origin,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 // DeliveryOrigin 是没有事项的提醒的出处：来源事件 id、规则 id（包/组/id）与来源 id（静音按来源对照）。
@@ -225,20 +249,22 @@ const (
 	RunSucceeded RunState = "succeeded"
 	RunFailed    RunState = "failed"
 	RunTimeout   RunState = "timeout"
+	// RunStopped 是有人中途停下了这次运行（§13.6）：排队中的直接出队，运行中的结束它自己的进程组并调声明的取消命令。
+	RunStopped RunState = "stopped"
 )
 
 // Terminal 为运行终态。
 func (s RunState) Terminal() bool {
-	return s == RunSucceeded || s == RunFailed || s == RunTimeout
+	return s == RunSucceeded || s == RunFailed || s == RunTimeout || s == RunStopped
 }
 
-// CanTransition：queued → running → 终态；排队中被取消或拉起失败直接 failed。
+// CanTransition：queued → running → 终态；排队中被取消或拉起失败直接 failed，被停下为 stopped。
 func (s RunState) CanTransition(to RunState) bool {
 	switch s {
 	case RunQueued:
-		return to == RunRunning || to == RunFailed
+		return to == RunRunning || to == RunFailed || to == RunStopped
 	case RunRunning:
-		return to == RunSucceeded || to == RunFailed || to == RunTimeout
+		return to == RunSucceeded || to == RunFailed || to == RunTimeout || to == RunStopped
 	}
 	return false
 }
@@ -288,8 +314,12 @@ type AgentSnapshot struct {
 	SelectionSource string `json:"selection_source"`
 	PermissionCap   string `json:"permission_cap"`
 	ConfiguredModel string `json:"configured_model,omitempty"`
-	// ConfiguredThinking 是这次运行按可覆盖参数生效的思考档（附录 A.2）；没有覆盖为空，由执行者自带的默认决定。
+	// ConfiguredThinking 是这次运行生效的思考档（附录 A.2）：可覆盖参数的值，或执行者没有思考档覆盖时追加的设置值；都没有为空，由执行者自带的默认决定。
 	ConfiguredThinking string `json:"configured_thinking,omitempty"`
+	// ModelFrom、ThinkingFrom 是上面两个值的出处：once（单次委派）、executor（执行者默认）、settings（设置里的后台思考档，只用于思考档），
+	// own 表示什么都没传、沿用执行者自带的默认（值为空）。这两个字段之前入队的运行没有出处，读取时按"未记下"显示。
+	ModelFrom    string `json:"model_from,omitempty"`
+	ThinkingFrom string `json:"thinking_from,omitempty"`
 }
 
 // ---- Source 登记、来源事件（§6.10） ----

@@ -20,7 +20,7 @@ import (
 )
 
 const usageText = "usage: apa source list | show <id> | add --id ID [--name N] [--type pull|webhook|script] [--command C] [--schedule D] [--timeout S] [--source-type T] [--credentials-path P] [--dedupe-domain D] [--default-project P] [--config JSON] [--enabled=false] | " +
-	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM] | ignore <event-id> | remind <event-id> | attach <event-id> --to ITEM [--reason R] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
+	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM] | ignore <event-id> | remind <event-id> | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
 
 func init() { client.Register("source", usageText, source) }
 
@@ -101,6 +101,18 @@ func source(c *client.Ctx, args []string) error {
 		return call(c, "POST", "/source-events/"+url.PathEscape(id)+"/remind", nil)
 	case "attach":
 		return attachEvent(c, rest)
+	case "results":
+		fs := flag.NewFlagSet("source results", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		date := fs.String("date", "", "")
+		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+			return usage("invalid arguments for source results", usageText)
+		}
+		path := "/source-results"
+		if *date != "" {
+			path += "?" + url.Values{"date": {*date}}.Encode()
+		}
+		return call(c, "GET", path, nil)
 	case "rejects":
 		path, err := rejectsPath(rest)
 		if err != nil {
