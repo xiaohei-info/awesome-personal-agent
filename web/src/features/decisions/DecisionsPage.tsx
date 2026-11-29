@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState, ErrorBoundary, Skeleton } from "../../app/ui";
+import { EmptyState, ErrorBoundary, Markdown, MarkdownInline, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { Go, PageHead } from "../../app/page";
 import { useSession } from "../../app/session";
@@ -140,13 +140,13 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
   return (
     <article aria-label={item.title} className={"decision" + (focused ? " focus" : "")} onFocus={onFocus}>
       <header>
-        <h2>{said ?? ask.question}</h2>
+        <h2>{said ?? <MarkdownInline source={ask.question} />}</h2>
         {ask.deadline && <Due deadline={ask.deadline} />}
       </header>
       {said && (
         <details className="sub">
           <summary>{t.details}</summary>
-          <p>{ask.params?.detail ?? ask.question}</p>
+          <Markdown source={ask.params?.detail ?? ask.question} />
         </details>
       )}
       <p className="meta">
@@ -165,7 +165,7 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
         {!single && (ask.options ?? []).map((o, n) => (
           <button key={o.id} disabled={busy} onClick={() => void answer({ choice: o.id }, o.label)}>
             {n < 9 && <kbd aria-hidden="true">{n + 1}</kbd>}
-            {o.label}
+            <MarkdownInline source={o.label} links={false} />
             {ask.recommend === o.id ? t.recommended : ""}
           </button>
         ))}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { EmptyState, ErrorBoundary, Skeleton } from "../../app/ui";
+import { EmptyState, ErrorBoundary, Markdown, MarkdownInline, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { PageReminder, ProposalsMin } from "../settings-notify/Reminder";
 import { ApiError, type ApiClient } from "../../app/api";
@@ -284,14 +284,14 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, ready, che
         {item.created_at && <span className="sub"> · {when(item.created_at)}</span>}
         <Val k="priority" id={pri} />
       </div>
-      {item.summary && <p>{p?.integrated ? t.integratedLead(item.summary) : item.summary}</p>}
+      {item.summary && <Markdown source={p?.integrated ? t.integratedLead(item.summary) : item.summary} />}
       <ProposalTime item={item} onSaved={onSaved} />
       {hint && (
         <p className="meta">
           {p.recommend && p.recommend !== "accept" && (
             <span>
               {t.recommend(t.do[p.recommend] ?? p.recommend)}
-              {p.reason ? ` — ${p.reason}` : ""}
+              {p.reason ? <> — <MarkdownInline source={p.reason} /></> : ""}
             </span>
           )}
           {p.recommend && p.recommend !== "accept" && p.low_confidence && " · "}
@@ -461,7 +461,7 @@ function MergedSources({ item, onSplit, onUnmerge }: { item: Proposal; onSplit: 
     <li key={ev.id} className="act-row" aria-label={sourceName(m?.source || ev.source_id) || ev.id} title={ev.id}>
       <div>
         <span>{sourceName(m?.source || ev.source_id)} · {when(ev.occurred_at)}</span>
-        <span className="sub">{m?.title || ev.subject}{(m?.summary || ev.summary) ? " — " + (m?.summary || ev.summary) : ""}</span>
+        <span className="sub">{m?.title || ev.subject}{(m?.summary || ev.summary) ? <> — <MarkdownInline source={(m?.summary || ev.summary)!} /></> : ""}</span>
         <span className="sub">
           {[how(ev, m, first, to), score(m), m && !m.item ? t.mergedAt(when(m.at)) : ""].filter(Boolean).join(" · ")}
           {m?.judgment && <> · <Link to={"/judgment?id=" + encodeURIComponent(m.judgment)}>{t.seeJudgment}</Link></>}

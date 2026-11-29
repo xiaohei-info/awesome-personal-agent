@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { EmptyState, Markdown, Skeleton } from "../../app/ui";
 import { useSearchParams } from "react-router-dom";
 import { ErrorNote } from "../../app/errors";
 import { useNamed, useNames } from "../../app/names";
@@ -68,7 +68,7 @@ function Row({ s, reverted, resumed, onRevert }: { s: Step; reverted: boolean; r
         {" · "}{new Date(s.at).toLocaleString(locale())}
         {reverted && t.reverted}
       </p>
-      {draftFailed ? <p>{t.draftFailedWhy}</p> : s.reason && <p>{s.reason}</p>}
+      {draftFailed ? <p>{t.draftFailedWhy}</p> : s.reason && <Markdown source={s.reason} />}
       {answered && resumed && <p className="sub">{t.resumed}</p>}
       {canRevert && !asking && <button onClick={() => setAsking(true)}>{t.revert}</button>}
       {canRevert && asking && (
