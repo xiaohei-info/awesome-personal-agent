@@ -368,6 +368,9 @@ type ImportInfo struct {
 
 // Item 是一切事务的统一表示（§6.3）。
 type Item struct {
+	// PreferredExecutor 是本人或 Agent 给这件事指定的执行者（事项 > 安排 > 规则 > 分工，§13.6）。
+	PreferredExecutor string `json:"preferred_executor,omitempty"`
+	// PreferredAgentID 是旧的指定 Agent 卡：已取消（2026-11-28），只读，执行者统一切换时换成 PreferredExecutor 后清空（§16.5）。
 	PreferredAgentID string `json:"preferred_agent_id,omitempty"`
 	ID               string `json:"id"`
 	Phase            Phase  `json:"phase"`
@@ -412,15 +415,20 @@ func CheckEntry(it Item, to Phase, reason string, hasEvidence bool) *Error {
 	return nil
 }
 
+// MentionMain 是 @ 的保留目标：常驻主会话（发唤醒，不建子事项）。它不是另一种选人方式：怎么找到主会话沿用触达送主会话的
+// 同一处判定（kernel/attention.MainRoute）。冒号不会出现在执行者 id 里。
+const MentionMain = "session:main"
+
 // Progress 是事项上一条追加不改的进展（§6.3），也是讨论区里的一条发言：文字、所指日期（可空，不晚于记录当天）、记录时刻、操作者，
-// 以及可选的 ReplyTo（回复同一事项的哪一条进展）。
+// 以及可选的 ReplyTo（回复同一事项的哪一条进展）与 Mentions（这条发言 @ 了谁：执行者 id 或 MentionMain，由入口结构化给出，§6.3）。
 type Progress struct {
-	ID      string    `json:"id"`
-	Text    string    `json:"text"`
-	On      string    `json:"on,omitempty"`
-	ReplyTo string    `json:"reply_to,omitempty"`
-	Actor   string    `json:"actor"`
-	At      time.Time `json:"at"`
+	ID       string    `json:"id"`
+	Text     string    `json:"text"`
+	On       string    `json:"on,omitempty"`
+	ReplyTo  string    `json:"reply_to,omitempty"`
+	Mentions []string  `json:"mentions,omitempty"`
+	Actor    string    `json:"actor"`
+	At       time.Time `json:"at"`
 	// Precision 为 day 表示只知道日期（导入时给了当天的一个时刻），界面只显示到日（§7.1）；空为精确时刻。
 	Precision string `json:"precision,omitempty"`
 }

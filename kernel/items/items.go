@@ -19,6 +19,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -108,6 +109,10 @@ CREATE TABLE item_import_map (
 	// 账本结构版本 16（讨论区，§6.3）：进展可回复同一事项的另一条进展；空串即不是回复，已有行不变。
 	Version: 6, Ledger: 16, Name: "ledger-v16-progress-reply-to",
 	SQL: `ALTER TABLE item_progress ADD COLUMN reply_to TEXT NOT NULL DEFAULT '';`,
+}, {
+	// 账本结构版本 17（讨论区的 @，§6.3）：这条发言 @ 了谁（执行者 id 或主会话，逗号分隔）；空串即没有 @，已有行不变。
+	Version: 7, Ledger: 17, Name: "ledger-v17-progress-mentions",
+	SQL: `ALTER TABLE item_progress ADD COLUMN mentions TEXT NOT NULL DEFAULT '';`,
 }}}
 
 func invalid(why string) error {
@@ -385,4 +390,32 @@ func DoneAt(tx *store.Tx) (known map[string]time.Time, unknown map[string]bool, 
 		}
 	}
 	return known, unknown, r.Err()
+}
+
+// RemapPreferred 是执行者统一切换的一步（§16.5）：把事项上旧的 preferred_agent_id 换成 preferred_executor
+// （m 里没有对应执行者的清空），每条记一次 item.updated。只由切换调用；返回改过的事项 id。
+func RemapPreferred(tx *store.Tx, m map[string]string, actor domain.Actor, at time.Time) ([]string, error) {
+	its, err := query(tx, "WHERE json_extract(data, '$.preferred_agent_id') <> ''")
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, cur := range its {
+		next := cur
+		next.PreferredExecutor, next.PreferredAgentID = m[cur.PreferredAgentID], ""
+		next = stamped(next, at)
+		if err := save(tx, next); err != nil {
+			return nil, err
+		}
+		b, err := marshalPayload(payload{Op: "update", Before: &cur, Item: next})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := eventlog.Append(tx, domain.Event{Type: domain.EvItemUpdated, Object: next.ID, Actor: actor,
+			Reason: "executor switch: preferred agent card → executor", Payload: b, At: at}); err != nil {
+			return nil, err
+		}
+		ids = append(ids, next.ID)
+	}
+	return ids, nil
 }

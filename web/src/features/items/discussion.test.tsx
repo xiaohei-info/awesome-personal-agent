@@ -23,8 +23,8 @@ function server() {
     const m = init.method ?? "GET";
     if (url === "/v1/projects") return json(200, { projects: [] });
     if (url === "/v1/items") return json(200, { items: [] });
-    if (url === "/v1/settings/tokens") return json(200, { credentials: [{ id: "cred_hermes", agent_id: "agt_1" }] });
-    if (url === "/v1/agents") return json(200, { agents: [{ id: "agt_1", name: "小黑" }] });
+    if (url === "/v1/settings/tokens") return json(200, { credentials: [{ id: "cred_hermes", harness: "hermes" }] });
+    if (url === "/v1/settings/commands") return json(200, { declarations: [{ harness: "hermes", declaration: { name: { zh: "小黑", en: "Hei" } } }] });
     if (url === "/v1/items/itm_a" && m === "GET") return json(200, { item: { id: "itm_a", phase: "open", version: 3, kind: "task", title: "修登录超时" }, relations: [], progress, correlation_keys: [] });
     if (url === "/v1/items/itm_c") return json(200, { item: { id: "itm_c", phase: "waiting", version: 1, kind: "delegation", title: "子任务：改配置" }, relations: [], progress: [], correlation_keys: [] });
     if (url === "/v1/items/itm_a/trace") return json(200, { entries: [
