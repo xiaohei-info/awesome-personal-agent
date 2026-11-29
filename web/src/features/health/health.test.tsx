@@ -138,7 +138,7 @@ describe("诊断 › 状态（flow-health / ACT-HLT-01；界面设计 §5.3）",
     expect(within(row(/2 条找回的消息等你放进建议/)).getByRole("link", { name: "去放开" })).toHaveAttribute("href", "/sources");
     expect(within(row(/已退回试运行/)).getByRole("link", { name: "去重新打开" })).toHaveAttribute("href", "/settings/agents#rule-p%2Fevent_rules%2Frule-1");
     const rc = row(/交回的结果被拒了 2 次/);
-    expect(within(rc).getByRole("link", { name: "看被拒的原因" })).toHaveAttribute("href", "/audit");
+    expect(within(rc).getByRole("link", { name: "看被拒的原因" })).toHaveAttribute("href", "/audit?view=rejected");
     expect(within(rc).getByRole("link", { name: "看这个 Agent 的钥匙与档位" })).toHaveAttribute("href", "/settings/agents");
     expect(within(row(/没回音/)).getByRole("link", { name: "去催或改派" })).toHaveAttribute("href", "/delegation#d-itm_5");
     // 仅供知晓：本人停用的来源、排队、等模型恢复、已过期——不计数
@@ -313,7 +313,7 @@ describe("运行故障与被拒的交回说人话（界面设计 §5.3）", () =
     expect(rej).toHaveTextContent("结果没有落账");
     expect(within(rej).getByRole("link", { name: "去决定这件事" })).toHaveAttribute("href", "/items/itm_7");
     expect(within(rej).queryByRole("link", { name: "去放开它的档位" })).toBeNull();
-    expect(within(rej).getByRole("link", { name: "看被拒的原因" })).toHaveAttribute("href", "/audit?object=itm_7");
+    expect(within(rej).getByRole("link", { name: "看被拒的原因" })).toHaveAttribute("href", "/audit?view=rejected&object=itm_7");
     expect(main().queryByText(/缺少你的原话|exit status|basis_required/)).toBeNull();
   });
 

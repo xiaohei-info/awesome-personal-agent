@@ -961,4 +961,24 @@ describe("建议页瘦身：单一「合并自 N 条」与 360px 窄屏（主文
       window.matchMedia = mm;
     }
   });
+
+  it("地址带 ?project= 时只列该项目的建议，顶部写正在筛并可一键清除", async () => {
+    const user = userEvent.setup();
+    mount(server([prop("a", { project: "prj_apa", title: "APA 的建议" }), prop("b", { project: "prj_other", title: "别处的建议" })]).impl, "/proposals?project=prj_apa");
+    expect(await screen.findByText("APA 的建议")).toBeInTheDocument();
+    expect(screen.queryByText("别处的建议")).toBeNull();
+    const bar = screen.getByLabelText("正在筛：");
+    expect(bar).toHaveTextContent("项目：");
+    expect(screen.getByLabelText("项目")).toHaveValue("prj_apa");
+    await user.click(within(bar).getByRole("button", { name: "清除全部" }));
+    expect(await screen.findByText("别处的建议")).toBeInTheDocument();
+    expect(screen.queryByLabelText("正在筛：")).toBeNull();
+  });
+
+  it("筛选下一条都没有时说明并给清除筛选", async () => {
+    const user = userEvent.setup();
+    mount(server([prop("b", { project: "prj_other", title: "别处的建议" })]).impl, "/proposals?project=prj_apa");
+    await user.click(await screen.findByRole("button", { name: "清除筛选" }));
+    expect(await screen.findByText("别处的建议")).toBeInTheDocument();
+  });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PreText } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { useLang, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
@@ -55,7 +56,7 @@ function PreviewView({ scope, p }: { scope: string; p: Preview | "empty" | null 
         <strong>{t.fieldAt}</strong> {when(tier.occurred_at)}
         {tier.link && <> · <strong>{t.fieldLink}</strong> {tier.link}</>}
       </p>
-      {tier.material && <pre>{tier.material}</pre>}
+      {tier.material && <PreText>{tier.material}</PreText>}
       {cut.length > 0 && <p><s>{cut.join(t.listSep)}</s> {t.cut}</p>}
     </div>
   );

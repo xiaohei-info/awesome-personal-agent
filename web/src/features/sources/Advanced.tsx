@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Skeleton } from "../../app/ui";
+import { Skeleton, PreText } from "../../app/ui";
 import { ApiError } from "../../app/api";
 import { useSession } from "../../app/session";
 import { useLang, useT } from "../../app/i18n";
@@ -134,7 +134,7 @@ export function Ingests({ source }: { source: Source }) {
               {g.reason && ` · ${g.reason}`} {raw && <code className="raw-id">{g.id}</code>}{" "}
               <button onClick={() => setOpen(open === g.id ? null : g.id)}>{open === g.id ? t.hide : t.view}</button>{" "}
               <button onClick={() => replay(g.id)}>{t.replay}</button>
-              {open === g.id && <pre data-testid={`ingest-body-${g.id}`}>{g.body ?? (g.body_base64 ? `base64: ${g.body_base64}` : t.noBody)}</pre>}
+              {open === g.id && <PreText data-testid={`ingest-body-${g.id}`}>{g.body ?? (g.body_base64 ? `base64: ${g.body_base64}` : t.noBody)}</PreText>}
             </li>
           ))}
         </ul>
@@ -183,7 +183,7 @@ export function Rejects({ source }: { source: Source }) {
           {items.map((j, i) => (
             <li key={i}>
               {t.reject(when(j.at), j.line, j.reason)} {raw && <code className="raw-id">{j.run_id}</code>}
-              <pre>{j.raw}</pre>
+              <PreText>{j.raw}</PreText>
             </li>
           ))}
         </ul>

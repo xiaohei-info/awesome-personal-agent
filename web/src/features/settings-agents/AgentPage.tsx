@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { EmptyState } from "../../app/ui";
+import { EmptyState, PreText } from "../../app/ui";
 import { Link, useParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { errorText as msg, useLang, useT } from "../../app/i18n";
@@ -60,7 +60,7 @@ export function AgentPage() {
             {(e.live ?? e.pending ?? e.disabled) && (
               <details>
                 <summary>{t.fullDecl}</summary>
-                <pre data-testid={"declaration-" + e.id}>{JSON.stringify((e.pending ?? e.live ?? e.disabled)!.declaration, null, 2)}</pre>
+                <PreText data-testid={"declaration-" + e.id}>{JSON.stringify((e.pending ?? e.live ?? e.disabled)!.declaration, null, 2)}</PreText>
               </details>
             )}
           </details>
