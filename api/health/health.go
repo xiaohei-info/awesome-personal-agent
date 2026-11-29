@@ -304,10 +304,10 @@ func outcallCopy(timeouts, failures int) (why, next string) {
 		return fmt.Sprintf("%d background run(s) timed out and stopped (the item status is unchanged and any written progress is kept), while still the latest run of their target (within 24 hours); timed-out run IDs and queue depth are in detail", timeouts),
 			"runs page (/runs?state=timeout) to inspect the timed-out runs; adjust the background run time limit in Settings › Agents if needed"
 	case timeouts > 0 && failures > 0:
-		return fmt.Sprintf("%d background run(s) timed out and stopped (item status unchanged, written progress kept), and %d Agent run(s) failed (did not start, exited non-zero), while still the latest run of their target (within 24 hours); timed-out run IDs, failure fault codes and queue depth are in detail", timeouts, failures),
+		return fmt.Sprintf("%d background run(s) timed out and stopped (item status unchanged, written progress kept), and %d Agent run(s) failed (did not start, exited non-zero) or were interrupted (the executor process went away), while still the latest run of their target (within 24 hours); timed-out run IDs, failure fault codes and queue depth are in detail", timeouts, failures),
 			"runs page (/runs?state=timeout) to inspect timed-out runs and Settings › Agents to adjust the time limit; for failed runs, fix what the fault code names on the host and start again"
 	case failures > 0:
-		return "an Agent run failed (did not start, exited non-zero), and it is still the latest run of its target (within 24 hours); its result was not recorded and the item was not changed; queue depth, longest wait and each failure's fault code are in detail",
+		return "an Agent run failed (did not start, exited non-zero) or was interrupted (the executor process went away), and it is still the latest run of its target (within 24 hours); its result was not recorded and the item was not changed; queue depth, longest wait and each failure's fault code are in detail",
 			"run detail or the item; fix what the fault code names on the host, then start it again from the item or the schedule; if queues stay backed up, raise the matching quota in run settings"
 	default:
 		return "", "runs page (/runs) to inspect runs, or Settings › Agents to adjust the background run time limit"

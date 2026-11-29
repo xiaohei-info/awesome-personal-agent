@@ -130,6 +130,8 @@ delivery_backoff: 1s, 2s,3s
 chain_depth_threshold: 2
 guideline_draft_executor: wk.cli
 unjudged_rejudge_days: 0
+run_retry_backoff: 1s,5s
+rerun_interrupted: true
 `), 0o600)
 	c, err := Load(p)
 	if err != nil {
@@ -138,7 +140,8 @@ unjudged_rejudge_days: 0
 	if c.Listen != "0.0.0.0:9000" || c.MaxSubprocesses != 8 || c.MaxShortSubprocesses != 1 || c.MaxSourceOutput != 5<<20 || c.MaxSourceEvent != 4<<20 || c.MaxWebhookBody != 2<<20 ||
 		c.IngestRetention != 7*24*time.Hour || c.RunRetention != 3*24*time.Hour ||
 		c.DeliveryUnclaimedAfter != 20*time.Second || !reflect.DeepEqual(c.DeliveryBackoff, []time.Duration{time.Second, 2 * time.Second, 3 * time.Second}) ||
-		c.ChainDepthThreshold != 2 || c.GuidelineDraftExecutor != "wk.cli" || c.UnjudgedRejudgeWindow != 0 {
+		c.ChainDepthThreshold != 2 || c.GuidelineDraftExecutor != "wk.cli" || c.UnjudgedRejudgeWindow != 0 ||
+		!reflect.DeepEqual(c.RunRetryBackoff, []time.Duration{time.Second, 5 * time.Second}) || !c.RerunInterrupted {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -173,6 +176,8 @@ func TestLoadRejectsBadConfig(t *testing.T) {
 		"bad backoff":      "delivery_backoff: 1m,soon\n",
 		"empty backoff":    "delivery_backoff: \n",
 		"negative step":    "delivery_backoff: 1m,-3m\n",
+		"bad retry":        "run_retry_backoff: 15s,later\n",
+		"rerun not bool":   "rerun_interrupted: yes\n",
 		"zero chain":       "chain_depth_threshold: 0\n",
 		"chain not int":    "chain_depth_threshold: deep\n",
 		"empty executor":   "guideline_draft_executor:\n",

@@ -178,7 +178,7 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 			continue
 		}
 		if !validState(domain.RunState(s)) {
-			return invalid("state is not a run state", "use queued, running, succeeded, failed, timeout or stopped, comma separated")
+			return invalid("state is not a run state", "use queued, running, succeeded, failed, timeout, stopped or interrupted, comma separated")
 		}
 		stateSet[domain.RunState(s)] = true
 	}
@@ -241,7 +241,7 @@ func invalid(why, next string) error {
 
 func validState(s domain.RunState) bool {
 	switch s {
-	case domain.RunQueued, domain.RunRunning, domain.RunSucceeded, domain.RunFailed, domain.RunTimeout, domain.RunStopped:
+	case domain.RunQueued, domain.RunRunning, domain.RunSucceeded, domain.RunFailed, domain.RunTimeout, domain.RunStopped, domain.RunInterrupted:
 		return true
 	}
 	return false

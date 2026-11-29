@@ -39,6 +39,9 @@ Commands:
   settings     settings get|put|post|delete, purge
   observe      why, why activity, why denied, health, run (list, show, active = running now, trace <run> = what it did)
   stop a run   apa run stop <run>: queued ones leave the queue, running ones end; the item stays as it is (change everyday rules group)
+  interrupted  a run whose executor process went away (host or APA restart) or stayed unreachable ends as "interrupted", not failed:
+               the item stays as it is, no "blocked" receipt; rerun or reassign by @-mentioning an executor in the thread, or drop. When you are the
+               rerun of an interrupted run, check the item and its thread first: earlier work may already be pushed
 
 Exit codes:
   0 ok

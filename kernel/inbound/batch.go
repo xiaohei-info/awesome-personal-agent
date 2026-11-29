@@ -322,7 +322,7 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 		}
 		if _, err := proc.Enqueue(tx, proc.Request{
 			Run:  run,
-			Spec: proc.Spec{Command: built.Command, Dir: runDir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await},
+			Spec: proc.Spec{Command: built.Command, Dir: runDir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Exits: built.Exits},
 		}, now); err != nil {
 			return err
 		}

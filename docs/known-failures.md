@@ -55,6 +55,10 @@ baseline 在测试进程异常结束时靠一个看管进程收掉 `apa serve` �
 | `tests/e2e/extractalign` `TestFlowExtractAlign/ACT-XAL-04`、`ACT-XAL-06`（见第 17 条） | 断言过期 | 否 | 已修（`4ce8b3fae`） |
 | `tests/e2e/followup`、`tests/e2e/ops` `TestFlowHealth` 的「长时运行与短任务各自排队」；`tests/e2e/agents` `TestFlowGuidelineDraft/ACT-DRF-04`；`tests/e2e/automation` `TestFlowRoutine/ACT-RTN-02`（见第 18 条） | 用例隔离（依赖时刻） | 否 | 已修（`ec4acf532`、`1db9ac5fb`） |
 | `tests/e2e/automation` `TestFlowDigestAlert/ACT-DGA-15`（见第 19 条） | 断言不稳（测试替身竞态） | 否 | 已修（`1db9ac5fb`） |
+| `tests/e2e/channel` `TestCHP11ExtCheck`（见第 20 条） | 断言不稳（依赖时序） | 否 | 未修 |
+| `tests/e2e/judgment` `TestFlowJudgmentRecord/ACT-JRC-06`、`ACT-JRC-21`；`tests/e2e/outbound` `TestOutboundScope/ACT-OBD-14`（见第 21 条） | 断言不稳（依赖时序） | 否 | 未修 |
+| `tests/e2e/agents` `TestFlowDelegateRecover/ACT-DLG-03`；`tests/e2e/workbench` `TestFlowWebWorkbench/ACT-WBN-16`（见第 22 条） | 环境问题（只在本机 macOS 复现，主干同样失败） | 否 | 未修 |
+| `tests/e2e/webhook` `TestFlowWebhook/ACT-HOOK-09`；`tests/e2e/agents` `TestFlowDelegateRecover/ACT-DLG-06`（见第 23 条） | 待定性（基点同样失败） | 否 | 未修 |
 
 ## 明细
 
@@ -218,6 +222,38 @@ baseline 在测试进程异常结束时靠一个看管进程收掉 `apa serve` �
 - **定性**：断言不稳（测试替身竞态）。替身 `accharness` 先建记录目录、后写 `materials.json`，用例看到目录就读文件。
 - **是否阻塞上线**：否。
 - **处理**：已修（`1db9ac5fb`）。输入写进点开头的临时目录后整体改名，`RunRecords` 跳过点开头的目录。
+
+### 20. `tests/e2e/channel` `TestCHP11ExtCheck` 的 answer 一项
+
+- **复现**：`go test -tags e2e -count=1 -timeout 20m -run 'TestCHP11ExtCheck$' ./tests/e2e/channel/`，本机负载 45–60 时偶发（2026-11-29 同一提交 5 次里 2 次失败，基点 `739d348a0` 2 次都通过）。
+- **现象**：`ext_test.go:79: Telegram ext 自测应全部通过`，`answer` 一项为 `answer ref does not match the acked external_ref` 或 `no answer was forwarded (timed out after 25s)`，其余四项通过。
+- **定性**：断言不稳（依赖时序）。`apa ext check` 起的是模拟内核（`cli/ext/check.go`），与账本、外呼调用器无关；answer 一项要在 `--timeout 25` 内走完假 Telegram 的轮询、按键与转达，机器很忙时会超时，或在 ack 落定前先转达而对不上 ref。失败的那次提交没有改到 `cli/ext`、`ext/telegram` 与其替身。
+- **是否阻塞上线**：否。
+- **处理**：未修。建议把用例的 `--timeout` 放宽，或让模拟内核在 ack 之前到达的回答上等 ack 落定，而不是立即判不匹配。
+
+### 21. 高负载下的保留期清理与自动重判
+
+- **复现**：本机负载 45–60 时整组跑 `go test -tags e2e -count=1 -timeout 60m $(.github/e2e/pkgs.sh full-2)`，偶发；单独重跑 `-run 'TestFlowJudgmentRecord$|TestOutboundScope$'` 通过（2026-11-29，同一提交）。
+- **现象**：`flow_helpers_test.go:153: 判断记录 … 过了保留期仍可读`（随后 ACT-JRC-21 `config.yaml 不应残留 judgment_retention_days`）；`outbound_test.go:282: OBD-RSS-1 没有自动重判`。
+- **定性**：断言不稳（依赖时序）。两处都在固定时长内等后台循环（保留期清理、维护循环里的积压重判）走完一轮；同一机器上同时跑别的 e2e 组时一轮超过等待时长。基点与本提交单独跑都通过。
+- **是否阻塞上线**：否。
+- **处理**：未修。建议等待改为以"清理或重判已发生"的事件为准，而不是固定时长。
+
+### 22. 本机 macOS 上主干同样失败的两条
+
+- **复现**：`go test -tags e2e -count=1 -timeout 20m -run 'TestFlowDelegateRecover/ACT-DLG-0[23]' ./tests/e2e/agents/`；`go test -tags e2e -count=1 -timeout 20m -run 'TestFlowWebWorkbench$' ./tests/e2e/workbench/`（需要 `ego-browser`）。2026-11-29 在主干 `a2b390fa6`、`739d348a0` 与其上的提交都失败。
+- **现象**：`delegate_test.go:96: 项目上下文 应含 "acc-work"，实际：`（`apa context --format inject` 在检出目录里输出为空）；`workbench_test.go:463: ego-browser 脚本失败 … page.waitForSelector timed out after 10000ms: loc=role:button[name='写进展']`。
+- **定性**：环境问题，与在测的提交无关。CI 的 Linux 机器上前者通过、后者因没有 `ego-browser` 跳过；本机才暴露。前者推测是临时目录在 macOS 上经 `/var` → `/private/var` 符号链接，检出目录对不上项目登记（未证实）；后者是浏览器走查脚本仍找今天页上的"写进展"按钮。
+- **是否阻塞上线**：否。
+- **处理**：未修。前者核对检出目录的路径规范化；后者按今天页现在的行内操作改走查脚本。
+
+### 23. 诊断批基点上同样失败的两条
+
+- **复现**：`go test -tags e2e -count=1 -timeout 30m -run 'TestFlowWebhook$' ./tests/e2e/webhook/`；`python3 -m pytest -q -p no:cacheprovider plugins/hermes/tests/receipt/`（ACT-DLG-06 调的就是它）。2026-11-29 在 `feat/diagnosis-trail-20261129` 的 `fe14e97ea`（前者）与 `739d348a0`（后者）上同样失败，负载低时也稳定复现。
+- **现象**：`webhook_test.go:690: 等待超时（转换出的事件入建议流）`（入站记录已 `processed`、事件已转换，90 秒内没进建议流）；`test_receipt_live.py::test_flow_delegate_recover_subagent_stop_and_terminal_executor_are_captured` 等 2 条失败（`ValueError: not enough values to unpack`）。
+- **定性**：与在测的提交无关，原因未查。前者在诊断批合入派活改动（`item-agent-toggle`）之后出现；后者是要求本机装有 Hermes 的实机门，CI 上跳过。
+- **是否阻塞上线**：否（CI 的冒烟与全量组以 Linux runner 为准，需在那里确认前者）。
+- **处理**：未修。前者由诊断批的负责人核对；后者按本机 Hermes 的当前版本核对实机门。
 
 ## 维护约定
 

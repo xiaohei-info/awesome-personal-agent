@@ -251,22 +251,34 @@ const (
 	RunTimeout   RunState = "timeout"
 	// RunStopped 是有人中途停下了这次运行（§13.6）：排队中的直接出队，运行中的结束它自己的进程组并调声明的取消命令。
 	RunStopped RunState = "stopped"
+	// RunInterrupted 是运行被中断（§6.11、§13.6）：执行者的进程没了，或执行者那边一直连不上。不是做失败了：
+	// 事项不动、不代记"卡住"回执，发起方收到一条"被中断"，可重跑、改派或放弃。只由运行中转入。
+	RunInterrupted RunState = "interrupted"
 )
 
 // Terminal 为运行终态。
 func (s RunState) Terminal() bool {
-	return s == RunSucceeded || s == RunFailed || s == RunTimeout || s == RunStopped
+	return s == RunSucceeded || s == RunFailed || s == RunTimeout || s == RunStopped || s == RunInterrupted
 }
 
-// CanTransition：queued → running → 终态；排队中被取消或拉起失败直接 failed，被停下为 stopped。
+// CanTransition：queued → running → 终态；排队中被取消或拉起失败直接 failed，被停下为 stopped；interrupted 只从 running 来。
 func (s RunState) CanTransition(to RunState) bool {
 	switch s {
 	case RunQueued:
 		return to == RunRunning || to == RunFailed || to == RunStopped
 	case RunRunning:
-		return to == RunSucceeded || to == RunFailed || to == RunTimeout || to == RunStopped
+		return to == RunSucceeded || to == RunFailed || to == RunTimeout || to == RunStopped || to == RunInterrupted
 	}
 	return false
+}
+
+// RunExits 是声明里与重试、中断有关的退出码语义（headless.exit_codes，附录 A.2），随运行规格落账，外呼调用器据它判定，
+// 不认识声明。Unreachable：执行者那边暂时连不上（守护进程不可达、超时、空输出），不判失败、不调取消，按退避重试；
+// Gone：续等命令确认这次运行起的会话已不在（进程没了），记 interrupted；NotStarted：续等命令找不到这次运行起的会话，改回拉起命令重试。
+type RunExits struct {
+	Unreachable []int `json:"unreachable,omitempty"`
+	Gone        []int `json:"gone,omitempty"`
+	NotStarted  []int `json:"not_started,omitempty"`
 }
 
 type Run struct {

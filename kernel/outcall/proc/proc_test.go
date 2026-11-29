@@ -425,7 +425,7 @@ func TestTimeoutKillsWholeProcessGroup(t *testing.T) {
 	}
 }
 
-// ACT-OUT-07：重启后无存活进程的 running 按失败处理，queued 重新执行，存活进程继续占额度。
+// ACT-OUT-07：重启后无存活进程的 Agent 运行记被中断（不是失败），queued 重新执行，存活进程继续占额度。
 func TestRestartRecoveryFailsDeadRunningAndReexecutesQueued(t *testing.T) {
 	home := t.TempDir()
 	st1 := openStore(t, home)
@@ -457,7 +457,8 @@ func TestRestartRecoveryFailsDeadRunningAndReexecutesQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(failed) != 1 || failed[0].ID != dead.ID || failed[0].State != domain.RunFailed || len(alive) != 0 {
+	if len(failed) != 1 || failed[0].ID != dead.ID || failed[0].State != domain.RunInterrupted ||
+		failed[0].Fault == nil || failed[0].Fault.Code != domain.FaultInterrupted || len(alive) != 0 {
 		t.Fatalf("failed=%+v alive=%+v", failed, alive)
 	}
 	if h2.get(dead.ID).Reason == "" {
@@ -496,6 +497,15 @@ func TestRecoverKeepsLiveProcessRunningAndCountingAgainstQuota(t *testing.T) {
 	if h.get(next.ID).Run.State != domain.RunQueued {
 		t.Fatal("orphan did not hold its quota slot")
 	}
+	// 接管的进程组结束后记被中断（输出已无人读，结果不可知），额度随之释放。
+	syscall.Kill(-live.Process.Pid, syscall.SIGKILL)
+	live.Wait()
+	if r := h.next(); r.Run.ID != orphan.ID || r.Run.State != domain.RunInterrupted {
+		t.Fatalf("adopted run: %+v", r.Run)
+	}
+	if r := h.next(); r.Run.ID != next.ID || r.Run.State != domain.RunSucceeded {
+		t.Fatalf("next run: %+v", r.Run)
+	}
 }
 
 func TestSettleRejectsIllegalTransition(t *testing.T) {
@@ -522,7 +532,7 @@ func TestCloseKillsRunningAndLeavesQueued(t *testing.T) {
 	h.dispatch()
 	waitFor(t, "a running", func() bool { return h.get(a.ID).Run.State == domain.RunRunning })
 	h.d.Close()
-	if r := h.get(a.ID); r.Run.State != domain.RunFailed || r.Reason != "shutdown" {
+	if r := h.get(a.ID); r.Run.State != domain.RunInterrupted || r.Reason != "shutdown" {
 		t.Fatalf("%+v", r)
 	}
 	if h.get(b.ID).Run.State != domain.RunQueued {
@@ -1089,5 +1099,161 @@ func TestStopRunningQueuedExternalAndIdempotent(t *testing.T) {
 	}
 	if _, err := h.d.Stop(ctx, done.ID, "late"); err == nil {
 		t.Fatal("a finished run cannot be stopped")
+	}
+}
+
+// retryHarness 的调度器用很短的退避表（run_retry_backoff），不用等真实的分钟级退避。
+func retryHarness(t *testing.T, home string, backoff ...time.Duration) *harness {
+	t.Helper()
+	h := &harness{t: t, st: openStore(t, home), results: make(chan Result, 16)}
+	cfg := config.Default()
+	cfg.RunRetryBackoff = backoff
+	h.d = New(h.st, cfg, Options{OnResult: func(r Result) { h.results <- r }})
+	t.Cleanup(h.d.Close)
+	return h
+}
+
+// counted 是一段 sh：每跑一次往 $1 追加一行，第 n 次（从 1 起）按 cases 里的第 n 项执行，超出的按最后一项。
+func counted(file string, cases ...string) []string {
+	script := `echo x >> "$1"; n=$(wc -l < "$1" | tr -d ' '); case $n in `
+	for i, c := range cases[:len(cases)-1] {
+		script += fmt.Sprintf("%d) %s;; ", i+1, c)
+	}
+	return []string{"/bin/sh", "-c", script + "*) " + cases[len(cases)-1] + ";; esac", "sh", file}
+}
+
+func lines(t *testing.T, file string) int {
+	t.Helper()
+	b, _ := os.ReadFile(file)
+	return strings.Count(string(b), "\n")
+}
+
+// 守护进程超时不判失败（§7.7、§13.6）：拉起命令报"连不上"后不落账、不调取消命令，退避后改跑续等（对方可能已起了会话，
+// 不再拉第二次）；续等也连不上就再等再试，接上后像原命令一样交回结果。
+func TestUnreachableRetriesAwaitWithoutFailingOrCancelling(t *testing.T) {
+	dir := t.TempDir()
+	h := retryHarness(t, t.TempDir(), 10*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond)
+	launches, awaits, cancelled := filepath.Join(dir, "launch"), filepath.Join(dir, "await"), filepath.Join(dir, "cancel")
+	r := h.enqueueSpec(Spec{
+		Command: counted(launches, "exit 75"),
+		Await:   counted(awaits, "exit 75", `echo '{"agentId":"a1"}'`),
+		Cancel:  []string{"/bin/sh", "-c", "echo x > " + cancelled},
+		Exits:   domain.RunExits{Unreachable: []int{75}, Gone: []int{4}, NotStarted: []int{3}},
+	})
+	h.dispatch()
+	res := h.next()
+	if res.Run.ID != r.ID || res.Run.State != domain.RunSucceeded || !strings.Contains(string(res.Stdout), `"agentId":"a1"`) {
+		t.Fatalf("%+v %q %q", res.Run, res.Stdout, res.Reason)
+	}
+	if lines(t, launches) != 1 || lines(t, awaits) != 2 {
+		t.Fatalf("launch %d await %d: an unreachable launch is followed by awaits, never a second launch", lines(t, launches), lines(t, awaits))
+	}
+	if _, err := os.Stat(cancelled); err == nil {
+		t.Fatal("an unreachable executor must not be cancelled")
+	}
+}
+
+// 续等找不到这次运行的会话（没起来）：改回拉起命令重试；没有续等命令的声明，连不上时直接再拉一次。
+func TestNotStartedRelaunches(t *testing.T) {
+	dir := t.TempDir()
+	h := retryHarness(t, t.TempDir(), 10*time.Millisecond, 10*time.Millisecond, 10*time.Millisecond)
+	launches, awaits := filepath.Join(dir, "launch"), filepath.Join(dir, "await")
+	h.enqueueSpec(Spec{
+		Command: counted(launches, "exit 75", "echo launched"),
+		Await:   counted(awaits, "exit 3"),
+		Exits:   domain.RunExits{Unreachable: []int{75}, NotStarted: []int{3}},
+	})
+	h.dispatch()
+	if res := h.next(); res.Run.State != domain.RunSucceeded || !strings.Contains(string(res.Stdout), "launched") {
+		t.Fatalf("%+v %q", res.Run, res.Stdout)
+	}
+	if lines(t, launches) != 2 || lines(t, awaits) != 1 {
+		t.Fatalf("launch %d await %d", lines(t, launches), lines(t, awaits))
+	}
+}
+
+// 高负载下不放大问题：重试次数以退避表长为上限、每次之间至少等退避的八成；用完仍连不上记被中断（不是失败）、不调取消命令。
+func TestUnreachableBackoffIsBoundedThenInterrupted(t *testing.T) {
+	dir := t.TempDir()
+	h := retryHarness(t, t.TempDir(), 100*time.Millisecond, 200*time.Millisecond)
+	launches, cancelled := filepath.Join(dir, "launch"), filepath.Join(dir, "cancel")
+	h.enqueueSpec(Spec{
+		Command: counted(launches, "exit 75"),
+		Cancel:  []string{"/bin/sh", "-c", "echo x > " + cancelled},
+		Exits:   domain.RunExits{Unreachable: []int{75}},
+	})
+	start := time.Now()
+	h.dispatch()
+	res := h.next()
+	if res.Run.State != domain.RunInterrupted || res.Run.Fault == nil || res.Run.Fault.Code != domain.FaultUnreachable {
+		t.Fatalf("%+v %v", res.Run, res.Run.Fault)
+	}
+	if n := lines(t, launches); n != 3 {
+		t.Fatalf("attempts = %d, want 1 + len(backoff)", n)
+	}
+	if took := time.Since(start); took < 240*time.Millisecond {
+		t.Fatalf("retries did not wait out the backoff: %v", took)
+	}
+	if _, err := os.Stat(cancelled); err == nil {
+		t.Fatal("an unreachable executor must not be cancelled")
+	}
+	// 重试期间可以照常停下：停在退避等待里也立即结束。
+	h2 := retryHarness(t, t.TempDir(), time.Hour)
+	r := h2.enqueueSpec(Spec{Command: []string{"/bin/sh", "-c", "exit 75"}, Exits: domain.RunExits{Unreachable: []int{75}}})
+	h2.dispatch()
+	waitFor(t, "retry note", func() bool { return strings.HasPrefix(h2.get(r.ID).Reason, reasonUnreachable) })
+	if got, err := h2.d.Stop(ctx, r.ID, "stopped by owner"); err != nil || got.State != domain.RunStopped {
+		t.Fatalf("stop during backoff: %v %+v", err, got)
+	}
+}
+
+// APA 重启后接回在跑运行（§13.6）：重启时还在的会话续等到结束、交回结果；续等报告会话已不在的记被中断，不调取消命令。
+func TestRestartReattachesLiveAndInterruptsGone(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	h1 := retryHarness(t, home, 10*time.Millisecond)
+	add := func(target, await string) domain.Run {
+		var r domain.Run
+		if err := h1.st.Update(ctx, func(tx *store.Tx) (err error) {
+			r, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 30},
+				Spec: Spec{Command: []string{"/bin/sleep", "60"}, Await: []string{"/bin/sh", "-c", await},
+					Cancel: []string{"/bin/sh", "-c", "echo x > " + filepath.Join(dir, target)},
+					Exits:  domain.RunExits{Unreachable: []int{75}, Gone: []int{4}}}}, time.Now())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	live := add("live", `echo '{"agentId":"a1","outcome":"done","summary":"s"}'`)
+	gone := add("gone", `echo 'agent closed' >&2; exit 4`)
+	h1.dispatch()
+	for _, r := range []domain.Run{live, gone} {
+		waitFor(t, r.Target+" started", func() bool { return h1.get(r.ID).PGID > 0 })
+	}
+	h1.d.Close()
+	h1.st.Close()
+
+	h2 := retryHarness(t, home, 10*time.Millisecond)
+	if failed, alive, err := h2.d.Recover(ctx); err != nil || len(failed)+len(alive) != 0 {
+		t.Fatalf("%v %v %v", failed, alive, err)
+	}
+	got := map[string]Result{}
+	for range 2 {
+		r := h2.next()
+		got[r.Run.ID] = r
+	}
+	if r := got[live.ID]; r.Run.State != domain.RunSucceeded || !strings.Contains(string(r.Stdout), `"agentId":"a1"`) {
+		t.Fatalf("live: %+v %q", r.Run, r.Stdout)
+	}
+	if r := got[gone.ID]; r.Run.State != domain.RunInterrupted || r.Run.Fault == nil || r.Run.Fault.Code != domain.FaultInterrupted {
+		t.Fatalf("gone: %+v %q", r.Run, r.Reason)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gone")); err == nil {
+		t.Fatal("an interrupted run is not cancelled")
+	}
+	select {
+	case r := <-h2.results:
+		t.Fatalf("one result per run: %+v", r.Run)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

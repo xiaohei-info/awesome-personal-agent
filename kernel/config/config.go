@@ -46,6 +46,11 @@ type Config struct {
 	JudgmentRetention time.Duration
 	// DelegationStallAfter 是委派给执行者的事项多久没有回执就进健康视图（§15.2）。
 	DelegationStallAfter time.Duration
+	// RunRetryBackoff 是执行者暂时连不上（声明的 exit_codes.unreachable）时的逐次退避：第 n 次连不上后等第 n 项再试，
+	// 用完仍连不上记 interrupted（§7.7、§13.6）。表长即次数上限。
+	RunRetryBackoff []time.Duration
+	// RerunInterrupted 为真时，委派即开工的运行被中断后由内核自动重跑一次（同一事项、同一执行者）；默认关（§13.6）。
+	RerunInterrupted bool
 }
 
 // Default 返回设计规定的默认值：额度 4/2，来源输出上限 32MB，Ingest 30 天，运行目录 14 天，
@@ -69,6 +74,8 @@ func Default() Config {
 		BacklogReleasePerDay:   40,
 		JudgmentRetention:      180 * day,
 		DelegationStallAfter:   day,
+		RunRetryBackoff: []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute,
+			5 * time.Minute, 5 * time.Minute, 5 * time.Minute},
 	}
 }
 
@@ -222,15 +229,16 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 	case "delivery_unclaimed_after":
 		return duration(k, v, &c.DeliveryUnclaimedAfter)
 	case "delivery_backoff": // 逗号分隔的时长表，第 n 次失败后等第 n 项
-		var bo []time.Duration
-		for _, part := range strings.Split(v, ",") {
-			var d time.Duration
-			if err := duration(k, strings.TrimSpace(part), &d); err != nil {
-				return err
-			}
-			bo = append(bo, d)
+		return backoff(k, v, &c.DeliveryBackoff)
+	case "run_retry_backoff": // 同上；第 n 次连不上后等第 n 项，表长即次数上限
+		return backoff(k, v, &c.RunRetryBackoff)
+	case "rerun_interrupted":
+		switch v {
+		case "true", "false":
+			c.RerunInterrupted = v == "true"
+		default:
+			return fmt.Errorf("%s 必须是 true 或 false: %q", k, v)
 		}
-		c.DeliveryBackoff = bo
 	case "unjudged_rejudge_days": // 0 关闭自动重判与到期
 		n, err := nonNegative(k, v)
 		c.UnjudgedRejudgeWindow = time.Duration(n) * day
@@ -260,6 +268,19 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 	default:
 		return fmt.Errorf("未知配置项 %q", k)
 	}
+	return nil
+}
+
+func backoff(k, v string, out *[]time.Duration) error {
+	var bo []time.Duration
+	for _, part := range strings.Split(v, ",") {
+		var d time.Duration
+		if err := duration(k, strings.TrimSpace(part), &d); err != nil {
+			return err
+		}
+		bo = append(bo, d)
+	}
+	*out = bo
 	return nil
 }
 

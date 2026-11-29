@@ -117,6 +117,9 @@ type Spec struct {
 	// Await 是续等命令（声明的 headless.await，已展开）：执行者那边的会话不随本机进程结束时才有。有它的运行在内核关停时
 	// 只杀本机进程，Run 留在 running、不调 Cancel；重启后 Recover 在同一个 Run 上改跑它，时限从首次拉起算。
 	Await []string `json:"await,omitempty"`
+	// Exits 是声明里与重试、中断有关的退出码语义（headless.exit_codes 的 unreachable、gone、not_started）：
+	// 暂时连不上不判失败、不调 Cancel，按 retry 退避再试；见 Dispatcher.run。
+	Exits domain.RunExits `json:"exits,omitzero"`
 }
 
 // Request 是入队请求。Run.ID 为空时自动生成；State 总是被置为 queued。
@@ -380,6 +383,12 @@ func Stats(tx *store.Tx, now time.Time) (map[Queue]QueueStat, error) {
 	return out, rows.Err()
 }
 
+// note 给运行中的 Run 记一条过程附注（如"连不上，第 n 次重试"），终态落账时被失败附注取代。
+func note(tx *store.Tx, id, reason string) error {
+	_, err := tx.Exec("UPDATE outcall_run SET reason = ? WHERE id = ? AND state = 'running'", reason, id)
+	return err
+}
+
 // Settle 在调用方事务内把 Run 推进到终态，转移必须合法（queued→failed，running→终态）。
 // exit 为 nil 表示没有退出码（拉起失败、恢复时进程已不在）。
 func Settle(tx *store.Tx, id string, state domain.RunState, exit *int, reason string, now time.Time) error {
@@ -401,8 +410,10 @@ func Settle(tx *store.Tx, id string, state domain.RunState, exit *int, reason st
 
 // 失败附注里由本包写下的固定前缀（dispatcher.exec、Recover）；FaultOf 据它们归类，不解析程序输出。
 const (
-	reasonShutdown  = "shutdown"
-	reasonRestarted = "no live process after restart"
+	reasonShutdown    = "shutdown"
+	reasonRestarted   = "no live process after restart"
+	reasonUnreachable = "executor unreachable"
+	reasonGone        = "executor session gone"
 )
 
 // FaultOf 把终态、退出码与失败附注归成稳定的类别码（§6.11）：成功、未结束返回 nil。
@@ -421,6 +432,10 @@ func FaultOf(state domain.RunState, exit *int, reason string, timeoutSec int) *d
 	switch {
 	case state == domain.RunTimeout:
 		return f(domain.FaultTimeout, "timeout", strconv.Itoa(timeoutSec))
+	case state == domain.RunInterrupted && strings.HasPrefix(reason, reasonUnreachable):
+		return f(domain.FaultUnreachable)
+	case state == domain.RunInterrupted:
+		return f(domain.FaultInterrupted)
 	case state != domain.RunFailed:
 		return nil
 	case reason == reasonShutdown || reason == reasonRestarted || strings.HasPrefix(reason, "record process group"):
