@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to APA are recorded here. The detailed, user-facing notes for each change (in Chinese) are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
+All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
 ## 0.2.0
 
