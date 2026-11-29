@@ -423,7 +423,8 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	wk := k.wk
 	wk.Attach(x, k.result, logErr("wake receipt"))
 	if bg, err = background.New(background.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, Owner: owner, Host: host,
-		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, MaxChainDepth: x.MaxChainDepth, OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
+		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, MaxChainDepth: x.MaxChainDepth, RerunInterrupted: cfg.RerunInterrupted,
+		OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
 		return nil, err
 	}
 	if k.rs, err = resume.New(resume.Options{Store: st, Packs: ld, Queue: k.disp, RunsDir: l.Runs, Owner: owner, Host: host, ContextDir: l.RunCredentials,
@@ -628,8 +629,7 @@ func (k *kernel) start(ctx context.Context) error {
 		return err
 	}
 	k.failed = failed
-	for _, r := range alive {
-		// shortcut: 存活的进程组没有接管逻辑，继续占额度直到下次重启判定；后台运行续接落地时接管。
+	for _, r := range alive { // 调度器接管：等进程组结束后记被中断（proc.Dispatcher.Recover）
 		slog.Warn("run still alive after restart", "run", r.ID)
 	}
 	return nil
@@ -692,7 +692,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 	}()
 	go func() {
 		defer wg.Done()
-		for _, r := range k.failed {
+		for _, r := range k.failed { // 重启对账时已落账的（被中断、超时）：照常收尾，发起方各收到一条
 			k.result(proc.Result{Run: r, Reason: "no live process after restart"})
 		}
 		report("inbound batch recover", k.in.RecoverBatches(ctx))

@@ -398,7 +398,7 @@
 
 `GET /runs` 每条运行在失败或超时时另带 `fault`（`{code, params?}`，故障类别码见主文档 §6.11，参数只有 `exit`、`timeout`），失败附注与 stderr 不返回。`GET /runs` 返回 `{"runs": [...]}`，按入队顺序升序，只留最新的 `limit` 条（缺省 100、上限 500）。`state`、`category` 取值各可逗号分隔多个（任一匹配，如 `state=failed,timeout`、`category=task,background`），`target` 精确匹配；取值不在枚举内返回 400。`before` 是上一页最旧一条的 id，只取在它之前入队的运行，与其他筛选和 `limit` 叠加，Web「运行日志」据此「加载更多」；不是已知运行 id 返回 400。
 
-`GET /runs` 另可按 `agent`（运行快照里的声明 id，旧记录的 `legacy:<程序>` 按 `<程序>` 认）与 `executor`（快照里的执行者 id）精确筛选。运行状态另有 `stopped`（有人中途停下，主文档 §13.6）。运行快照（`agent_id`、`executor`、`configured_model`、`configured_thinking` 等）另带 `model_from`、`thinking_from`：生效值的出处，取 `once`（单次委派指定）、`executor`（执行者默认）、`settings`（设置里的后台思考档，只用于思考档）、`own`（什么都没传，值为空，沿用执行者自带的默认）；这两个字段出现之前入队的运行没有它们，界面写"未记下"。
+`GET /runs` 另可按 `agent`（运行快照里的声明 id，旧记录的 `legacy:<程序>` 按 `<程序>` 认）与 `executor`（快照里的执行者 id）精确筛选。运行状态另有 `stopped`（有人中途停下，主文档 §13.6）与 `interrupted`（被中断：执行者的进程没了或一直连不上，`fault.code` 为 `interrupted` 或 `unreachable`，主文档 §13.6）。运行快照（`agent_id`、`executor`、`configured_model`、`configured_thinking` 等）另带 `model_from`、`thinking_from`：生效值的出处，取 `once`（单次委派指定）、`executor`（执行者默认）、`settings`（设置里的后台思考档，只用于思考档）、`own`（什么都没传，值为空，沿用执行者自带的默认）；这两个字段出现之前入队的运行没有它们，界面写"未记下"。
 
 `GET /runs/active` 列出此刻排队与在跑的 Agent 运行（类别 `background`、`task`、`source_batch`），在跑的在前、各按开始先后，之后是执行者自己派出、还在跟的派活（委派记录 `state=running` 且没有运行 id，只有 `dispatch`、`item?`、`executor`、`since`）。`origin.kind` 取 `owner`（本人在 Web 开工或派活）、`session`（某个 Agent 的会话，`agent` 是它所属的 Agent）、`mention`（讨论里 @）、`run`（另一次运行派出，`ref` 是那次运行）、`schedule`（定时安排，`ref` 是安排 id；`background.launched` 载荷带 `instance` 之前拉起的记为 `rule`）、`rule`（规则，`ref` 是规则键）、`source`（来源处理）、`resume`（续接）、`unknown`（账本里认不出）。`host` 与 `label` 取名录里执行者的主机与标签。
 
@@ -580,6 +580,8 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 `commit` 是构建所在的提交（不是从提交构建时为 `unknown`）；`test_clock` 在 `apa_testclock` 测试构建里为 true，发布构建恒为 false。`schema` 是各存储模块的数据结构版本，随发行只增；旧版本的二进制拒绝打开版本更高的账本（主文档 §16.5）。账本结构版本 3 在第一次有真实账本升级到它之后冻结，此后的结构变更另起迁移、版本依次递增，所以发布物里的 `ledger` 是发布时主干上的最新版本：来源显示名一列在版本 3 冻结之后加入，此后每次结构变更各占一个版本，主干现为 15（版本 7 新增连接与凭据保管的三张表，版本 8 收齐工作台结构变更，版本 9 新增 Agent 实例表与钥匙的 `agent_id`，版本 10 新增 `projects.system_role` 与内置 Inbox 唯一索引，版本 11 至 14 见 B.6，均已按版号递增；版本 15 以统一检索索引取代材料索引）。`connector_contract` 是进程内连接插件接口的版本（主文档 §10.3），仓库内只增不改。概率判断协议以主文档 §8.8 为权威定义，本附录不重复字段。
 
 ## B.6 v0.2.0 对已有契约的改动
+
+运行跨重启对账与暂时性错误不判失败（2026-11-29，主文档 §7.7、§13.6，决定 105），只做加法，账本结构不变：运行状态新增 `interrupted`（`outcall_run.state` 新取值，只从 `running` 转入，已有记录不变）；故障类别码新增 `interrupted`、`unreachable`（只出现在 `interrupted` 终态上）；`run.finished` 载荷的 `state` 新增取值 `interrupted`；运行规格（`outcall_run.spec`）新增可选的 `exits`（`unreachable`、`gone`、`not_started` 三组退出码，取自声明，旧运行没有，按都不认处理）；声明的 `headless.exit_codes` 新增内核认的三个语义键 `unreachable`、`gone`、`not_started`（附录 A.2）；运行配置新增 `run_retry_backoff`、`rerun_interrupted`（主文档 §16.2）；`GET /health` 的 `outcall.detail.failures` 也列被中断的运行（带 `fault.code`）。行为变化：没有续等命令的 Agent 运行（`background`、`task`、`source_batch`）在内核关停或重启时进程不在了，由按失败（`lost`）改记 `interrupted`，事项不动、不代记"卡住"回执，发起方收到一条"被中断"；来源等短任务照旧按失败（`lost`）。重启时仍存活的本机进程组由调度器接管，结束后记 `interrupted`（此前一直占额度到下次重启）。`rerun_interrupted` 打开时，自动重跑表现为所属事项讨论里一条内核写的、@ 原执行者的发言（`delegate.mention`）。迁移方式：无需迁移；声明不带新语义键时外呼调用器的判定与此前相同（除上面两处行为变化）；按 `state=failed` 统计重启中断的脚本改为同时看 `interrupted`。
 
 派活只走讨论里的 @ 与委派（2026-11-29，主文档 §13.6、§16.5，决定 103）不改账本结构、不迁移数据：
 

@@ -193,6 +193,10 @@ func (a *Attention) Sync(tx *store.Tx) error {
 			switch en.Event.Type {
 			case domain.EvDelegationReported, domain.EvRunStopped, domain.EvRunSteerDelivered: // 停止只给发起方一条（runStopped）；递话没送达同（steerFailed）
 				results = append(results, en.Event)
+			case domain.EvRunFinished: // 被中断也只给发起方一条（runInterrupted）
+				if interrupted(en.Event) {
+					results = append(results, en.Event)
+				}
 			case domain.EvItemProgressAdded:
 				mentions = append(mentions, en.Event)
 			}
@@ -219,6 +223,8 @@ func (a *Attention) Sync(tx *store.Tx) error {
 				handle = a.runStopped
 			case domain.EvRunSteerDelivered:
 				handle = a.steerFailed
+			case domain.EvRunFinished:
+				handle = a.runInterrupted
 			}
 			if err := handle(tx, pol, e); err != nil {
 				return err

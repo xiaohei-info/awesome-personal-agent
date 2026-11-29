@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -89,7 +91,8 @@ type Options struct {
 type Dispatcher struct {
 	st          *store.Store
 	limits      map[Queue]int
-	maxOutput   int // 事件流类别单次 stdout 的总上限（字节）
+	maxOutput   int             // 事件流类别单次 stdout 的总上限（字节）
+	backoff     []time.Duration // 执行者暂时连不上时的逐次退避（run_retry_backoff），表长即次数上限
 	opt         Options
 	customClock bool // 仅在测试注入时钟或 apa_testclock 构建为真，生产构建恒为假
 
@@ -122,19 +125,27 @@ func New(st *store.Store, cfg config.Config, opt Options) *Dispatcher {
 		cfg.MaxSourceOutput = config.Default().MaxSourceOutput
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if cfg.RunRetryBackoff == nil {
+		cfg.RunRetryBackoff = config.Default().RunRetryBackoff
+	}
 	return &Dispatcher{st: st, opt: opt, customClock: customClock, ctx: ctx, cancel: cancel, maxOutput: cfg.MaxSourceOutput, live: map[string]*watch{},
-		limits: map[Queue]int{QueueLong: cfg.MaxSubprocesses, QueueShort: cfg.MaxShortSubprocesses}}
+		backoff: cfg.RunRetryBackoff,
+		limits:  map[Queue]int{QueueLong: cfg.MaxSubprocesses, QueueShort: cfg.MaxShortSubprocesses}}
 }
 
-// Recover 在启动时调用一次：进程组已不存在的 running 按失败处理；仍存活的保持 running 并返回，
-// 由调用方接管（它们继续占额度）。queued 的 Run 不动，随后 Dispatch 会重新执行。
-// 带续等命令（Spec.Await）的运行例外：没到时限的在同一个 Run 上改跑续等命令（上次没正常关停留下的本机进程先杀掉，
-// 它的输出已无人读），不算失败也不返回；已过时限的按超时落账、调取消命令，随 failed 返回。
-// 外部 Run 的进程不在本机，内核重启与它无关，不在此判定。
+// Recover 在启动时调用一次，把账本里 running 的运行逐个对账（§13.6）：
+//   - 带续等命令（Spec.Await）的：没到时限的在同一个 Run 上改跑续等命令（上次没正常关停留下的本机进程先杀掉，它的输出已无人读），
+//     由续等命令向执行者查真实状态——还在跑的接着等结果与用量，已经结束的收回结果，会话已不在的记 interrupted（见 run）；
+//     几条续等错开 resumeStagger 依次开始，不在机器刚启动时一齐打到执行者那边。已过时限的按超时落账、调取消命令，随 failed 返回。
+//   - 没有续等命令、进程组已不存在的：Agent 运行（长时队列）记 interrupted，其余按失败（lost），都随 failed 返回。
+//   - 没有续等命令、进程组仍存活的：保持 running 并返回 alive，由本调度器接管——它的输出已无人读，等进程组结束后记 interrupted，
+//     期间运行者用运行凭据的回执照常有效；它继续占额度。
+//
+// queued 的 Run 不动，随后 Dispatch 会重新执行。外部 Run 的进程不在本机，内核重启与它无关，不在此判定。
 func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []domain.Run, err error) {
-	var gone, resume []Record
+	var gone, resume, adopt []Record
 	err = d.st.Update(ctx, func(tx *store.Tx) error {
-		failed, alive, gone, resume = nil, nil, nil, nil
+		failed, alive, gone, resume, adopt = nil, nil, nil, nil, nil
 		recs, err := query(tx, "WHERE state = 'running' AND queue != ? ORDER BY seq", string(QueueExternal))
 		if err != nil {
 			return err
@@ -144,7 +155,7 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 			awaitable := len(rec.Spec.Await) > 0 && rec.Run.StartedAt != nil
 			if rec.PGID > 0 && groupAlive(rec.PGID) {
 				if !awaitable {
-					alive = append(alive, rec.Run)
+					alive, adopt = append(alive, rec.Run), append(adopt, rec)
 					continue
 				}
 				syscall.Kill(-rec.PGID, syscall.SIGKILL)
@@ -171,7 +182,11 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 				failed, gone = append(failed, got.Run), append(gone, rec)
 				continue
 			}
-			if err := Settle(tx, rec.Run.ID, domain.RunFailed, nil, reasonRestarted, d.opt.Now()); err != nil {
+			state := domain.RunFailed
+			if rec.Queue == QueueLong { // Agent 运行：进程没了不是它做失败了（§13.6）
+				state = domain.RunInterrupted
+			}
+			if err := Settle(tx, rec.Run.ID, state, nil, reasonRestarted, d.opt.Now()); err != nil {
 				return err
 			}
 			got, err := Get(tx, rec.Run.ID)
@@ -190,11 +205,54 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 		d.removeContext(rec)
 		d.cancelRemote(rec) // 进程没了，执行者在别处起的会话可能还在
 	}
-	for _, rec := range resume {
+	for i, rec := range resume {
 		d.wg.Add(1)
-		go d.run(rec, true, d.watch(rec.Run.ID))
+		go d.run(rec, true, d.watch(rec.Run.ID), time.Duration(i)*resumeStagger)
+	}
+	for _, rec := range adopt {
+		d.wg.Add(1)
+		go d.adopt(rec)
 	}
 	return failed, alive, nil
+}
+
+// resumeStagger 是重启后几条续等依次开始的间隔；adoptPoll 是接管的本机进程组多久看一次还在不在。
+const (
+	resumeStagger = 2 * time.Second
+	adoptPoll     = 5 * time.Second
+)
+
+// adopt 等重启后接管的本机进程组结束，再记 interrupted 并交回调用模块（结果不可知，见 Recover）。
+// 期间被停下的（Stop 按记录的进程组结束并落账）这里落账冲突，原样放过。
+func (d *Dispatcher) adopt(rec Record) {
+	defer d.wg.Done()
+	tk := time.NewTicker(adoptPoll)
+	defer tk.Stop()
+	for groupAlive(rec.PGID) {
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-tk.C:
+		}
+	}
+	var res Result
+	if err := d.st.Update(context.Background(), func(tx *store.Tx) error {
+		if err := Settle(tx, rec.Run.ID, domain.RunInterrupted, nil, reasonRestarted, d.opt.Now()); err != nil {
+			return err
+		}
+		got, err := Get(tx, rec.Run.ID)
+		res = Result{Run: got.Run, Reason: reasonRestarted}
+		return err
+	}); err != nil {
+		return
+	}
+	d.removeContext(rec)
+	if d.opt.OnResult != nil {
+		d.opt.OnResult(res)
+	}
+	if d.ctx.Err() == nil {
+		d.Dispatch(context.Background())
+	}
 }
 
 // cancelTimeout 是取消命令的时限：它只是通知执行者停下，不等对方收尾。
@@ -249,7 +307,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context) error {
 				break
 			}
 			d.wg.Add(1)
-			go d.run(rec, false, d.watch(rec.Run.ID))
+			go d.run(rec, false, d.watch(rec.Run.ID), 0)
 		}
 	}
 	return nil
@@ -317,8 +375,8 @@ func (d *Dispatcher) claim(ctx context.Context, q Queue) (rec Record, ok bool, e
 	return rec, ok, err
 }
 
-// Close 关停：杀掉所有运行中的进程组并按失败落账（原因 shutdown），等待它们结束。queued 的 Run 保持原样。
-// 带续等命令的运行只杀本机进程：Run 留在 running，不调取消命令，重启后由 Recover 续等。
+// Close 关停：杀掉所有运行中的进程组并落账（原因 shutdown；Agent 运行记 interrupted，其余按失败），等待它们结束。
+// queued 的 Run 保持原样。带续等命令的运行只杀本机进程：Run 留在 running，不调取消命令，重启后由 Recover 续等。
 func (d *Dispatcher) Close() {
 	d.cancel()
 	d.wg.Wait()
@@ -410,24 +468,56 @@ func (d *Dispatcher) removeContext(rec Record) {
 	}
 }
 
-// run 执行一条已置为 running 的 Run 并落账终态。resumed 为真时是重启后的续等：跑 Spec.Await，时限是首次拉起起算的剩余时间。
-// w 在拉起之前（持 d.mu 时）登记，Stop 才不会错过刚被选中的运行。
-func (d *Dispatcher) run(rec Record, resumed bool, w *watch) {
+// run 执行一条已置为 running 的 Run 并落账终态。resumed 为真时是重启后的续等：先跑 Spec.Await（delay 后开始）。
+// 时限总是从首次拉起算。w 在拉起之前（持 d.mu 时）登记，Stop 才不会错过刚被选中的运行。
+//
+// 执行者暂时连不上（退出码在 Spec.Exits.Unreachable）不是失败：不落账、不调取消命令，按 d.backoff 退避后再试——声明了续等命令的
+// 改跑续等（拉起命令可能已在对方那边起了会话，再拉一次会重复），续等报告找不到这次运行的会话（NotStarted）时改回拉起命令；
+// 续等报告会话已不在（Gone），或退避用完仍连不上，记 interrupted，也不调取消命令（§7.7、§13.6）。
+func (d *Dispatcher) run(rec Record, resumed bool, w *watch, delay time.Duration) {
 	defer d.wg.Done()
 	defer d.unwatch(rec.Run.ID, w)
-	argv, timeout := rec.Spec.Command, time.Duration(rec.Run.TimeoutSec)*time.Second
-	if resumed {
-		argv, timeout = rec.Spec.Await, rec.Run.StartedAt.Add(timeout).Sub(d.opt.Now())
+	deadline := rec.Run.StartedAt.Add(time.Duration(rec.Run.TimeoutSec) * time.Second)
+	var (
+		state  domain.RunState
+		exit   *int
+		reason string
+		out    stdoutSink
+		errb   *tail
+	)
+	if delay > 0 {
+		state, reason = d.pause(rec, delay, deadline, w)
 	}
-	errb := tail{limit: tailLimit}
-	var out stdoutSink = &tail{limit: tailLimit, dir: rec.Spec.RunDir}
-	if rec.Spec.StdoutLimit > 0 {
-		out = &rawBytes{limit: rec.Spec.StdoutLimit}
-	} else if eventStream(rec.Run.Category) {
-		out = &whole{limit: d.maxOutput}
+	for attempt, await := 0, resumed; state == ""; attempt++ {
+		argv := rec.Spec.Command
+		if await {
+			argv = rec.Spec.Await
+		}
+		out, errb = d.sink(rec), &tail{limit: tailLimit}
+		timeout := time.Duration(rec.Run.TimeoutSec) * time.Second // 首次拉起按完整时限的真实计时；续等与重试只剩到时限的那段
+		if await || attempt > 0 {
+			timeout = deadline.Sub(d.opt.Now())
+		}
+		state, exit, reason = d.exec(rec, argv, deadline, timeout, out, errb, w)
+		retry, next, to := classify(rec.Spec, await, state, exit)
+		if to != state {
+			state, reason = to, reasonGone+": "+reason
+		}
+		if !retry {
+			break
+		}
+		if attempt >= len(d.backoff) {
+			state, reason = domain.RunInterrupted, fmt.Sprintf("%s after %d attempts: %s", reasonUnreachable, attempt+1, reason)
+			break
+		}
+		// shortcut: 附注落账失败只少一条过程记录，不影响重试与终态。
+		_ = d.st.Update(context.Background(), func(tx *store.Tx) error {
+			return note(tx, rec.Run.ID, fmt.Sprintf("%s, retry %d/%d: %s", reasonUnreachable, attempt+1, len(d.backoff), reason))
+		})
+		state, reason = d.pause(rec, jitter(d.backoff[attempt]), deadline, w)
+		exit, await = nil, next
 	}
-	state, exit, reason := d.exec(rec, argv, timeout, out, &errb, w)
-	if state == "" { // 关停时脱开：执行者那边的会话还在跑，运行上下文留给它，重启后续等
+	if state == detached { // 关停时脱开：执行者那边的会话还在跑，运行上下文留给它，重启后续等
 		if err := d.st.Update(context.Background(), func(tx *store.Tx) error {
 			_, err := tx.Exec("UPDATE outcall_run SET pgid = 0 WHERE id = ?", rec.Run.ID)
 			return err
@@ -437,15 +527,18 @@ func (d *Dispatcher) run(rec Record, resumed bool, w *watch) {
 		return
 	}
 	d.removeContext(rec)
-	if state != domain.RunSucceeded {
+	if state != domain.RunSucceeded && state != domain.RunInterrupted { // 中断：会话已不在，或根本连不上，取消命令无从送达
 		if why := d.cancelRemote(rec); why != "" {
 			reason += "; " + why
 		}
 	}
-	stdout, overflow := out.result()
-	res := Result{Stdout: stdout, Stderr: errb.bytes(), Reason: reason, Overflow: overflow}
-	if t, ok := out.(*tail); ok {
-		res.StdoutTotal, res.StdoutDropped, res.StdoutFiles, res.StdoutSpoolErr = t.finish()
+	res := Result{Reason: reason}
+	if out != nil { // 退避等待中被停下或到时限时，最后一次执行的输出已交过判定，不再交回
+		res.Stdout, res.Overflow = out.result()
+		res.Stderr = errb.bytes()
+		if t, ok := out.(*tail); ok {
+			res.StdoutTotal, res.StdoutDropped, res.StdoutFiles, res.StdoutSpoolErr = t.finish()
+		}
 	}
 	// 落账不能被关停取消，否则 Run 会卡在 running。
 	err := d.st.Update(context.Background(), func(tx *store.Tx) error {
@@ -467,8 +560,65 @@ func (d *Dispatcher) run(rec Record, resumed bool, w *watch) {
 	}
 }
 
-// exec 跑 argv；关停时带续等命令的运行杀掉本机进程后返回空状态（脱开，不落账）。
-func (d *Dispatcher) exec(rec Record, argv []string, timeout time.Duration, stdout, stderr io.Writer, w *watch) (domain.RunState, *int, string) {
+// sink 是这次执行收 stdout 的方式：按类别整份、只留末段（有运行目录时全文分段落盘）或不透明字节。
+func (d *Dispatcher) sink(rec Record) stdoutSink {
+	switch {
+	case rec.Spec.StdoutLimit > 0:
+		return &rawBytes{limit: rec.Spec.StdoutLimit}
+	case eventStream(rec.Run.Category):
+		return &whole{limit: d.maxOutput}
+	}
+	return &tail{limit: tailLimit, dir: rec.Spec.RunDir}
+}
+
+// classify 按声明的退出码语义归类一次执行的结果：retry 表示暂时性的、要退避再试，next 是下一次跑续等（真）还是拉起命令；
+// to 是改写后的状态（续等确认会话已不在时为 interrupted，其余不变）。只看失败且有退出码的执行。
+func classify(spec Spec, await bool, state domain.RunState, exit *int) (retry, next bool, to domain.RunState) {
+	if state != domain.RunFailed || exit == nil {
+		return false, false, state
+	}
+	x := spec.Exits
+	switch {
+	case slices.Contains(x.Unreachable, *exit):
+		return true, len(spec.Await) > 0, state
+	case await && slices.Contains(x.NotStarted, *exit):
+		return true, false, state
+	case await && slices.Contains(x.Gone, *exit):
+		return false, false, domain.RunInterrupted
+	}
+	return false, false, state
+}
+
+// jitter 在退避上加减至多 20%：同一时刻一起连不上的几条运行（守护进程一断全断）不在同一时刻一起重试。
+func jitter(d time.Duration) time.Duration {
+	return d + time.Duration((rand.Float64()*0.4-0.2)*float64(d))
+}
+
+// pause 在两次尝试之间等 wait；期间被停下、关停或到了时限时返回要落的终态（关停且有续等命令时为 detached），否则返回空。
+func (d *Dispatcher) pause(rec Record, wait time.Duration, deadline time.Time, w *watch) (domain.RunState, string) {
+	timeoutWhy := fmt.Sprintf("timeout after %ds", rec.Run.TimeoutSec)
+	left := deadline.Sub(d.opt.Now())
+	if left <= 0 {
+		return domain.RunTimeout, timeoutWhy
+	}
+	t := time.NewTimer(min(wait, left))
+	defer t.Stop()
+	select {
+	case <-t.C:
+		if !d.opt.Now().Before(deadline) {
+			return domain.RunTimeout, timeoutWhy
+		}
+		return "", ""
+	case <-w.stop:
+		return domain.RunStopped, w.why
+	case <-d.ctx.Done():
+		return shutdown(rec)
+	}
+}
+
+// exec 跑 argv；关停时带续等命令的运行杀掉本机进程后返回 detached（脱开，不落账）。
+// deadline 是这次运行的时限（从首次拉起算），测试时钟下的任务型与后台运行按它判到期；timeout 是这次执行的真实计时。
+func (d *Dispatcher) exec(rec Record, argv []string, deadline time.Time, timeout time.Duration, stdout, stderr io.Writer, w *watch) (domain.RunState, *int, string) {
 	if d.opt.CheckAgent != nil && rec.Run.AgentSnapshot != nil {
 		if err := d.st.View(d.ctx, func(tx *store.Tx) error { return d.opt.CheckAgent(tx, rec.Run) }); err != nil {
 			return domain.RunFailed, nil, err.Error()
@@ -524,14 +674,9 @@ func (d *Dispatcher) exec(rec Record, argv []string, timeout time.Duration, stdo
 		case <-w.stop:
 			killed, why = domain.RunStopped, w.why
 		case <-d.ctx.Done():
-			killed, why = shutdown(spec)
+			killed, why = shutdown(rec)
 		}
 	} else {
-		start := d.opt.Now()
-		if rec.Run.StartedAt != nil {
-			start = *rec.Run.StartedAt
-		}
-		deadline := start.Add(timeout)
 		tick := time.NewTicker(20 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -550,7 +695,7 @@ func (d *Dispatcher) exec(rec Record, argv []string, timeout time.Duration, stdo
 				killed, why = domain.RunStopped, w.why
 				goto waited
 			case <-d.ctx.Done():
-				killed, why = shutdown(spec)
+				killed, why = shutdown(rec)
 				goto waited
 			}
 		}
@@ -559,7 +704,7 @@ waited:
 	if killed == detached {
 		syscall.Kill(-pgid, syscall.SIGKILL)
 		<-done
-		return "", nil, ""
+		return detached, nil, ""
 	}
 	if killed != "" {
 		syscall.Kill(-pgid, syscall.SIGKILL)
@@ -680,9 +825,14 @@ func (d *Dispatcher) Stop(ctx context.Context, id, why string) (domain.Run, erro
 // detached 是 exec 内部的标记：关停时带续等命令的运行只杀本机进程、不落账。
 const detached domain.RunState = "detached"
 
-func shutdown(spec Spec) (domain.RunState, string) {
-	if len(spec.Await) > 0 {
+// shutdown 是关停时一次在跑运行的去向：带续等命令的脱开（重启后续等）；其余 Agent 运行（长时队列）的进程随关停结束，
+// 不是它做失败了，记 interrupted；其他类别按失败（lost）。
+func shutdown(rec Record) (domain.RunState, string) {
+	switch {
+	case len(rec.Spec.Await) > 0:
 		return detached, ""
+	case rec.Queue == QueueLong:
+		return domain.RunInterrupted, reasonShutdown
 	}
 	return domain.RunFailed, reasonShutdown
 }

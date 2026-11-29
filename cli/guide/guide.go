@@ -42,6 +42,9 @@ Commands:
   add to a run apa run steer <run> --text <t>: hands more instructions to a running executor and records them as a comment in the
                discussion (queued runs get it once they start; same group as stop). delivered:false means it did not arrive;
                the run goes on. Only runs whose declaration has headless.steer can take it; otherwise comment with apa item comment
+  interrupted  a run whose executor process went away (host or APA restart) or stayed unreachable ends as "interrupted", not failed:
+               the item stays as it is, no "blocked" receipt; rerun or reassign by @-mentioning an executor in the thread, or drop. When you are the
+               rerun of an interrupted run, check the item and its thread first: earlier work may already be pushed
 
 Exit codes:
   0 ok

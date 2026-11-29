@@ -877,7 +877,7 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 		_ = json.Unmarshal(en.Event.Payload, &rp)
 		e.Kind, e.Mech, e.Args = KRun, true, map[string]any{"state": strings.TrimPrefix(t, "run.")}
 		if t == domain.EvRunFinished && rp.State != "" {
-			e.Args["result"] = rp.State // succeeded、failed、timeout、stopped
+			e.Args["result"] = rp.State // succeeded、failed、timeout、stopped、interrupted
 		}
 		if rp.Category != string(domain.RunBackground) && rp.Category != string(domain.RunTask) { // 写作模型的调用不是 Agent 运行
 			e.Who, e.Kind, e.Args = Who{Kind: WhoModel, Role: RoleGenerate}, KGenerated, map[string]any{"state": rp.State, "template": rp.Template}

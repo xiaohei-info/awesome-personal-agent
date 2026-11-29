@@ -25,7 +25,7 @@ type Kind = keyof typeof KINDS;
 const FAILED = "failed,timeout";
 
 const at = (s?: string) => (s ? new Date(s).toLocaleString(locale()) : "—");
-const tone = (state: string) => (state === "succeeded" ? " ok" : state === "failed" ? " bad" : state === "timeout" || state === "stopped" ? " warn" : "");
+const tone = (state: string) => (state === "succeeded" ? " ok" : state === "failed" ? " bad" : state === "timeout" || state === "stopped" || state === "interrupted" ? " warn" : "");
 const isItemRun = (r: Run) => r.category === "background" || r.category === "task";
 
 /** 同一来源连续成功的拉取折成一组；失败、超时与其他运行永远单独一行。 */
