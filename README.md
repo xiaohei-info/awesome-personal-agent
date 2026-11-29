@@ -321,7 +321,8 @@ The ledger is also your work context library: a blank Agent can connect and stil
 - **Web console**: your main interface for *For you to decide*, *Proposals*, items and their discussions, the calendar,
   projects, briefs, sources and settings. The interface is available in English and Chinese: it follows the browser
   language until you choose one on the sign-in page or in settings; the choice is stored in that browser. Server
-  messages, notifications, briefs and built-in prompts do not follow this switch.
+  messages, notifications, briefs and built-in prompts do not follow this switch; they follow the deployment language
+  (`language` in `config.yaml`: `en` by default, or `zh`).
 - **CLI (`apa`)**: the agent's entry point. Output is structured JSON, and `apa guide` carries its own instructions.
   Common settings can be changed from the command line as well, judged by the same permission card.
 - **Agent plugin**: injects the workbench overview, changes and pending decisions into sessions, attaches the session
