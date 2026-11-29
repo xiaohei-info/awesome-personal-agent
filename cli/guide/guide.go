@@ -37,7 +37,8 @@ Commands:
   outward      events --follow, ext run|check, connection
   automation   instance, pack
   settings     settings get|put|post|delete, purge
-  observe      why, why denied, health, run
+  observe      why, why activity, why denied, health, run (list, show, active = running now, trace <run> = what it did)
+  stop a run   apa run stop <run>: queued ones leave the queue, running ones end; the item stays as it is (change everyday rules group)
 
 Exit codes:
   0 ok

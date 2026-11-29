@@ -481,6 +481,9 @@ func (s *Service) enqueue(ctx context.Context, c rules.Call, f facts, how launch
 		}
 		p := map[string]any{"agent": run.AgentSnapshot, "run_id": run.ID, "rule": c.Rule, "runner": run.Runner, "launch": run.Launch,
 			"harness": run.Harness, "access": run.Access, "target": run.Target, "manual": c.Requested}
+		if c.Instance != nil { // 定时安排拉起的：正在跑与运行轨迹据它写"定时"（§15.3）
+			p["instance"] = c.Instance.ID
+		}
 		reason := "rule " + c.Rule + ": background run"
 		if how.from != "" {
 			p["launch_from"] = how.from
@@ -659,6 +662,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		failure = "运行结束，事项仍是 open，没有回执"
 	}
 	switch {
+	case run.State == domain.RunStopped: // 有人停下的：事项不动、不代记回执；发起方只收到停止那一条通知（run.stopped，§13.6）
 	case started: // 委派即开工：结局只经委派结果通知告诉发起方（delegation.Started），不另问本人
 		if failure != "" && !resulted && (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting) {
 			if err := s.unreported(ctx, run, it.ID, failure); err != nil {
@@ -743,8 +747,8 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 	if failure != "" {
 		state = "failed"
 	}
-	if run.State == domain.RunTimeout { // 超时是独立终态，写进载荷；推送与健康视图按它说“到点停止”而不是“失败”（§15.2）
-		state = string(domain.RunTimeout)
+	if run.State == domain.RunTimeout || run.State == domain.RunStopped { // 超时与停止是独立终态，写进载荷；推送与健康视图按它说“到点停止”或“已停止”而不是“失败”（§15.2）
+		state = string(run.State)
 	}
 	body, err := json.Marshal(map[string]any{"run_id": run.ID, "category": "background", "runner": run.Runner, "state": state,
 		"session_id": sessionID, "error": failure, "recorded": failure == "", "fault": faultOf(run)})

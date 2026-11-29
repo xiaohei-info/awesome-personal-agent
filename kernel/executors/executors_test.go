@@ -82,13 +82,15 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 		}
 		b := build(pol, Spec{RunID: "run_1", RunDir: "/runs/run_1", Prompt: "P", ContextDir: "/ctx"})
 		want := []string{"acme", "run", "P", "--dir", "/runs/run_1", "--ctx", "/ctx/run_1", "--profile", "p1", "--model", "m1", "--bare", "--effort", "medium", "--main", "--rw"}
-		if !slices.Equal(b.Command, want) || b.Snapshot.ConfiguredModel != "m1" || b.Snapshot.Executor != "host.a" || b.Snapshot.AgentID != "host" {
+		if !slices.Equal(b.Command, want) || b.Snapshot.ConfiguredModel != "m1" || b.Snapshot.Executor != "host.a" || b.Snapshot.AgentID != "host" ||
+			b.Snapshot.ModelFrom != FromExecutor || b.Snapshot.ConfiguredThinking != "medium" || b.Snapshot.ThinkingFrom != FromSettings {
 			t.Fatalf("command %v snapshot %+v", b.Command, b.Snapshot)
 		}
 		// 单次覆盖先于执行者默认；执行者有生效的思考档覆盖时不再追加设置里的思考强度；本人开了人格就不加 no_persona。
 		pol.BackgroundPersona = true
 		b = build(pol, Spec{RunID: "run_2", Once: map[string]string{"model": "m2", "think": "hi"}})
-		if !slices.Contains(b.Command, "m2") || slices.Contains(b.Command, "--effort") || slices.Contains(b.Command, "--bare") || b.Snapshot.ConfiguredThinking != "hi" {
+		if !slices.Contains(b.Command, "m2") || slices.Contains(b.Command, "--effort") || slices.Contains(b.Command, "--bare") || b.Snapshot.ConfiguredThinking != "hi" ||
+			b.Snapshot.ModelFrom != FromOnce || b.Snapshot.ThinkingFrom != FromOnce {
 			t.Fatalf("overrides: %v", b.Command)
 		}
 		if _, err := tg.Build(pol, Spec{Once: map[string]string{"model": "m9"}}); err == nil {

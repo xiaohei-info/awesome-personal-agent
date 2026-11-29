@@ -191,7 +191,7 @@ func (a *Attention) Sync(tx *store.Tx) error {
 		for _, en := range es {
 			after = en.Event.Seq
 			switch en.Event.Type {
-			case domain.EvDelegationReported:
+			case domain.EvDelegationReported, domain.EvRunStopped: // 停止只给发起方一条（runStopped）
 				results = append(results, en.Event)
 			case domain.EvItemProgressAdded:
 				mentions = append(mentions, en.Event)
@@ -213,7 +213,11 @@ func (a *Attention) Sync(tx *store.Tx) error {
 			}
 		}
 		for _, e := range results {
-			if err := a.delegationResult(tx, pol, e); err != nil {
+			handle := a.delegationResult
+			if e.Type == domain.EvRunStopped {
+				handle = a.runStopped
+			}
+			if err := handle(tx, pol, e); err != nil {
 				return err
 			}
 		}
@@ -344,9 +348,9 @@ func (a *Attention) agentAnswered(tx *store.Tx, pol policy.Policy, it domain.Ite
 			answer = o.Label
 		}
 	}
-	undo := strings.TrimSuffix(a.o.WebURL(""), "/items/") + "/agent-changes"
+	undo := strings.TrimSuffix(a.o.WebURL(""), "/items/") + "/audit?view=agents"
 	return a.offer(tx, pol, held{id: id, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: ver,
-		content: domain.DeliveryContent{Title: "Agent 替你答了：" + it.Title, Summary: "已按「" + answer + "」处理 —— 不对可" + domain.MDLink("撤回", undo), WebURL: "/agent-changes"}})
+		content: domain.DeliveryContent{Title: "Agent 替你答了：" + it.Title, Summary: "已按「" + answer + "」处理 —— 不对可" + domain.MDLink("撤回", undo), WebURL: "/audit?view=agents"}})
 }
 
 // answeredByPerson：只有本人在 Web 给出了真实回答才算（渠道回答自己已经 Confirm 过）。
