@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { ApiClient } from "./api";
 import { COUNTS_EVENT } from "./page";
 import { loadStatus, type Status } from "./status";
+import type { DeclRec } from "./declaration";
 
 // 注意力汇总（界面设计 §5）：一处算出「等你决定、建议、系统要你处理、提醒」，导航角标、状态灯、今天页顶部都取它，数字永远一致。
 // 每一项都是服务端的现状：本页不缓存事项状态做判断依据，换页面或页面里数据变了（COUNTS_EVENT）就重取。
@@ -18,6 +19,8 @@ export interface Confirm {
   id: string;
   name: string;
   to: string;
+  /** 启动请求：待确认的声明本身（声明名、命令、提交者、警示，declaration.tsx）。 */
+  decl?: DeclRec;
 }
 /** 提醒：退回网页、还没确认的投递，扣除决策类、系统类与简报类（它们各在问题卡、状态页、简报页出现，不在这里再算）。 */
 export interface Reminder {
@@ -43,18 +46,16 @@ export interface Attention {
 const OWN_CLASSES = new Set(["decision", "health", "brief"]);
 const unanswered = (i: Question) => !!i.ask && !i.ask.resolution;
 
-type Label = { zh: string; en: string };
-interface Decl { harness: string; rev: number; declaration: { name?: Label } }
 interface PendingRevision { revision: { id: string }; material: { id: string; title: string } }
 
 /** 待确认的行：每一项取不到就当作没有，不影响其余几项。 */
 export async function loadConfirms(api: ApiClient, lang: "zh" | "en"): Promise<Confirm[]> {
   const [decls, revs] = await Promise.all([
-    api.get<{ declarations: Decl[] }>("/settings/declarations").then((r) => r.declarations ?? []).catch(() => [] as Decl[]),
+    api.get<{ declarations: DeclRec[] }>("/settings/declarations").then((r) => r.declarations ?? []).catch(() => [] as DeclRec[]),
     api.get<{ pending: PendingRevision[] }>("/revisions/pending").then((r) => r.pending ?? []).catch(() => [] as PendingRevision[]),
   ]);
   return [
-    ...decls.map((d): Confirm => ({ kind: "launch", id: d.harness, name: d.declaration.name?.[lang] || d.harness, to: "/settings/agents/" + encodeURIComponent(d.harness) + "#connect" })),
+    ...decls.map((d): Confirm => ({ kind: "launch", id: d.harness, name: d.declaration.name?.[lang] || d.harness, to: "/settings/agents/" + encodeURIComponent(d.harness) + "#connect", decl: d })),
     ...revs.map((p): Confirm => ({ kind: "revision", id: p.revision.id, name: p.material.title, to: "/materials?id=" + encodeURIComponent(p.material.id) })),
   ];
 }

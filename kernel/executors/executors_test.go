@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -277,6 +278,40 @@ func TestDeclaredStaysPendingUntilOwnerConfirms(t *testing.T) {
 	want := []string{EvDeclared, EvConfirmed}
 	if types := e.eventTypes(t); len(types) != 2 || types[0] != want[0] || types[1] != want[1] {
 		t.Fatalf("events %v", types)
+	}
+}
+
+// 查看声明时带上是谁提交或登记的，以及命令的警示：临时目录里的测试桩、本机没有的程序要让本人一眼看出来（§14.12）。
+func TestPendingViewShowsDeclarerAndCommandWarnings(t *testing.T) {
+	e := setup(t)
+	worker := e.bearer(t, auth.Spec{Kind: auth.Worker, Label: "plugin"})
+	stub := decl("acc")
+	stub.Headless.Command = []string{filepath.Join(os.TempDir(), "apa-e2e-bin-1", "stub-harness"), "{prompt}"}
+	e.must(t, worker, "executor.declare", stub)
+	sh := decl("shell")
+	sh.Headless.Command = []string{"/bin/sh", "-c", "{prompt}"}
+	e.must(t, owner, "executor.register", sh)
+
+	get := func(state, h string) Listed {
+		var v struct{ Declarations []Listed }
+		_ = json.Unmarshal(e.must(t, owner, "executor.pending", map[string]string{"state": state}).Value, &v)
+		for _, l := range v.Declarations {
+			if l.Harness == h {
+				return l
+			}
+		}
+		t.Fatalf("%s missing from %+v", h, v)
+		return Listed{}
+	}
+	acc := get(StatePending, "acc")
+	if acc.DeclaredBy == nil || acc.DeclaredBy.Principal == "" || acc.DeclaredBy.Principal == "owner" {
+		t.Fatalf("declared_by of the plugin submission: %+v", acc.DeclaredBy)
+	}
+	if got := strings.Join(acc.Warnings, ","); got != WarnCommandMissing+","+WarnCommandTemp+","+WarnCommandTest {
+		t.Fatalf("warnings %q", got)
+	}
+	if s := get(StateActive, "shell"); s.DeclaredBy == nil || s.DeclaredBy.Principal != "owner" || len(s.Warnings) != 0 {
+		t.Fatalf("registered by owner: %+v %v", s.DeclaredBy, s.Warnings)
 	}
 }
 

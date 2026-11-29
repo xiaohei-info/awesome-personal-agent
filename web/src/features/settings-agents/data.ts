@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "../../app/session";
 import { errorText as msg } from "../../app/i18n";
+import type { DeclaredBy } from "../../app/declaration";
 
 // 设置 › Agent 的数据（界面设计 §4）：声明（/settings/declarations 待确认、/settings/commands 已生效）与钥匙（/settings/tokens）。
 // 一个 Agent 就是一份声明，id 是声明的标识；它只管接入与权限卡，谁来干活在执行者页选。判定都在服务端，这里只把它们按 Agent 归拢。
@@ -15,7 +16,7 @@ export interface Declaration {
   headless?: { command?: string[]; access?: Record<string, unknown>; tools?: Record<string, Label[]>; tool_notes?: Record<string, Label> };
   main_session?: { wake?: boolean; launch?: string; wake_missing?: (Label & { how: Label })[] };
 }
-export interface Rec { harness: string; rev: number; state: string; declaration: Declaration }
+export interface Rec { harness: string; rev: number; state: string; declaration: Declaration; declared_by?: DeclaredBy; warnings?: string[] }
 export interface Credential { agent_id?: string; id: string; kind: string; label?: string; harness?: string; seen_harness?: string; revoked_at?: string; audience?: string; source_scopes?: Record<string, string> }
 export interface Data { pending: Rec[]; live: Rec[]; tokens: Credential[] }
 

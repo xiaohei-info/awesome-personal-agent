@@ -554,6 +554,8 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 
 ## B.6 v0.2.0 对已有契约的改动
 
+声明待确认的说明（2026-11-29，不改账本结构，主文档 §14.12）：只做加法，`GET /settings/declarations` 与 `GET /settings/commands`（命令 `executor.pending`）的每一行多出 `declared_by`（提交或登记该版本的操作者，取自该版本的 `executor.declared`，本人直接登记的取 `executor.confirmed`；早于事件日志的版本没有）与 `warnings`（命令警示类别码 `command_missing`、`command_temp`、`command_test`，没有时省略）。不改已有字段，调用方不必改动。
+
 账本结构版本 18（执行者统一，2026-11-28，主文档 §6.17、§13.6、§14.5、§16.5，决定 102）：`executors` 迁移 5 只加列 `executors_entry.legacy_agent`（切换时记执行者由哪个旧 Agent——卡 id 或 `legacy:<程序>`——换来，切换前入队、可续接的运行据它找回执行者；其余条目为空）；数据的换算由启动时的一次性切换做（主文档 §16.5"执行者统一切换"，记 `authz.switched{model: "executors"}`），结构版本因此加一，旧二进制打不开切换过的账本。结构版本 17 归讨论里的 @。
 
 - 只做加法：策略段 `default_executor`、`main_executor`、`rule_executor`（`/settings/policy`）与 `source_pipeline.executor`（`/settings/source-pipeline`），都存执行者 id；事项字段 `preferred_executor`；安排参数 `executor`（`brief`、`routine`、`review` 包）；声明字段 `base`（只由切换写，提交的声明带它为 400）；运行快照字段 `executor`；`GET /executors` 每项的 `agent`、`remote`，查询参数 `runner`、`rule`、`schedule`、`item`、`delegated` 与响应的 `selected`、每项的 `reason`；`selection_source` 新增取值 `explicit`、`pipeline`；命令行 `apa executors --runner …` 与 `apa executors use`。

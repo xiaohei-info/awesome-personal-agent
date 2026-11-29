@@ -11,6 +11,7 @@ import { useNames } from "../../app/names";
 import { useLabel, Val } from "../../app/values";
 import { strings } from "./strings";
 import { useAskSay } from "../../app/notice";
+import { LaunchFacts } from "../../app/declaration";
 
 // 等你决定（界面设计 §5.2）：两节——问题（卡片）与待确认（Agent 的启动请求、文档修改，各一行加「去确认」）。
 // 形状对应 GET /v1/items 返回的 domain.Item（只取本页用到的字段）。排序之外的判定（web_only、权限、只认第一次回答）都在服务端；
@@ -324,7 +325,10 @@ export function DecisionsPage() {
               <ul className="rows">
                 {confirms.map((c) => (
                   <li key={c.kind + c.id} className="act-row">
-                    <div><span>{c.kind === "launch" ? t.launchAsk(c.name) : t.revisionAsk(c.name)}</span></div>
+                    <div className="stack">
+                      <span>{c.kind === "launch" ? t.launchAsk(c.name) : t.revisionAsk(c.name)}</span>
+                      {c.decl && <LaunchFacts d={c.decl} />}
+                    </div>
                     <Go className="btn" to={c.to}>{t.goConfirm}</Go>
                   </li>
                 ))}

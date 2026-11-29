@@ -292,7 +292,11 @@ func pending(c *command.Ctx) (any, error) {
 		in.State = StatePending
 	}
 	recs, err := Records(c.Tx, in.State)
-	return map[string]any{"declarations": recs}, err
+	if err != nil {
+		return nil, err
+	}
+	out, err := reviewed(c.Tx, recs)
+	return map[string]any{"declarations": out}, err
 }
 
 func put(c *command.Ctx) (any, error) {
