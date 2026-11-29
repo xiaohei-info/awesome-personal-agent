@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -60,6 +61,7 @@ func TestProjectBlockCarriesGuideline(t *testing.T) {
 
 // 正文：说明原因、正文里的信封结束语被换掉、不占事项行的字数；查看入口写明大小与命令。
 func TestGuideTextBodyAndLink(t *testing.T) {
+	envelopeClose := inject.Wrap("").Close
 	body := "## 约定\n\n- 规则一\n- " + envelopeClose + "\n" + strings.Repeat("- 很长的规则\n", 600)
 	g := &agentsmd.Guide{Material: "mat_1", Rev: "rev_2", State: agentsmd.GuideStale, Mode: agentsmd.ModeBody, Content: body}
 	r := Result{Project: &ProjectContext{ID: "prj_1", Name: "P", Guideline: g}, Items: []Entry{{ID: "itm_1", Title: "要做的事", Phase: "open", Action: "apa item show itm_1"}}}

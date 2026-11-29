@@ -101,6 +101,8 @@ type Options struct {
 	ContextDir string
 	// Steer 是外呼调用器的递话（§13.6）；为空时递话一律按没送达记。
 	Steer Steerer
+	// Inspect 是外呼调用器的回读（§13.6）：拉起后问执行者这次实际用的模型与思考档；为空时不回读。
+	Inspect Inspector
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
 	// RerunInterrupted 为真时，委派子事项的运行被中断后由内核重跑一次：讨论里的那条说明 @ 同一个执行者，与本人在讨论里重跑同一条路；
@@ -446,7 +448,7 @@ func (s *Service) launch(ctx context.Context, c rules.Call, f facts, sp spec, ho
 		dir = workDir
 	}
 	run.SessionID = built.SessionID
-	return s.enqueue(ctx, c, f, how, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}}, nil)
+	return s.enqueue(ctx, c, f, how, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Inspect: built.Inspect, Exits: built.Exits}}, nil)
 }
 
 // enqueue 在一个事务里写 Run、运行关联与 launched 审计记录（与 also 一起提交），再交调度器。

@@ -16,7 +16,7 @@ import { type RowAct } from "../items/RowActions";
 import { ItemRow } from "../items/ItemRow";
 import { Val, useLabel } from "../../app/values";
 import { ItemDetail } from "../items/ItemsPage";
-import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, Markdown, PeekPanel, SelectionBar, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Disclosure, EmptyState, ErrorBoundary, Icon, CappedList, LIST_KEYS, LongText, PeekPanel, SelectionBar, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 import { strings } from "./strings";
 
 // 今天（界面设计 §3.2、§5.2）：自上而下四块，空的不显示——要你处理、今天的事、提醒、久未推进（默认折叠）。
@@ -55,6 +55,7 @@ export function byProject(entries: Entry[], order: string[]): [string, Entry[]][
   return [...groups].sort(([a], [b]) => rank(a) - rank(b));
 }
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TOP_N = 3; // 要你处理里每类至多列几条
 
 export function TodayPage() {
   const { api } = useSession();
@@ -160,7 +161,11 @@ export function TodayPage() {
     a.decide > 0 && { key: "decide", text: t.top.decide(a.decide), button: t.top.toDecide, to: "/decisions", red: true },
     sys > 0 && { key: "system", text: t.top.system(sys), button: t.top.toSystem, to: "/health", red: false },
     a.proposals > 0 && { key: "proposals", text: t.top.proposals(a.proposals), button: t.top.toProposals, to: "/proposals", red: false },
+    runFaults.length > 0 && { key: "faults", text: t.top.runFaults(runFaults.length), button: t.top.toFaults, to: "/runs?ids=" + encodeURIComponent(runFaults.map((r) => r.run).filter(Boolean).join(",")), red: false },
+    a.reminders.length > 0 && { key: "reminders", text: t.top.reminders(a.reminders.length), button: t.top.toReminders, to: "#reminders", red: false },
   ].filter((x): x is { key: string; text: string; button: string; to: string; red: boolean } => !!x) : [];
+  // 要你处理只给汇总（docs/web-ui.md §6.6：同一份数据只在一个页面列明细）：每类一行条数加入口，等你决定另列最前面至多 3 件的标题。
+  const asks = (a?.asks ?? []).slice(0, TOP_N);
   const todays = data ? todayEntries(data) : [];
   const groups = byProject(todays, projects.map((p) => p.id));
   const order = useRef<string[]>([]);
@@ -187,12 +192,20 @@ export function TodayPage() {
           <ul className="rows">
             {top.map((x) => (
               <li key={x.key} className="act-row">
-                <div><span>{x.red ? <strong>{x.text}</strong> : x.text}</span></div>
-                <Link className="btn" to={x.to}>{x.button}</Link>
+                <div>
+                  <span>{x.red ? <strong>{x.text}</strong> : x.text}</span>
+                  {x.key === "decide" && asks.length > 0 && (
+                    <ul className="plain top-peek">{asks.map((q) => <li key={q.id}><Link className="line-1" to={"/items/" + encodeURIComponent(q.id)}>{q.title}</Link></li>)}</ul>
+                  )}
+                </div>
+                {x.to.startsWith("#") ? <a className="btn" href={x.to}>{x.button}</a> : <Link className="btn" to={x.to}>{x.button}</Link>}
               </li>
             ))}
-            {runFaults.map((r) => <ErrorBoundary key={r.run ?? r.obj}><RunFaultRow r={r} /></ErrorBoundary>)}
           </ul>
+          {runFaults.length > 0 && (
+            <CappedList className="rows" label={t.top.runFaults(runFaults.length)} items={runFaults} limit={TOP_N}
+              render={(r) => <ErrorBoundary key={r.run ?? r.obj}><RunFaultRow r={r} /></ErrorBoundary>} />
+          )}
         </section>
       )}
       {!data ? (
@@ -416,9 +429,9 @@ function Reminders({ list }: { list: Reminder[] }) {
               {d.content.entries?.length ? (
                 <>
                   <Entries entries={d.content.entries} converted={converted} onConvert={convert} />
-                  {d.content.summary && <Disclosure className="sub" summary={<span>{t.fullText}</span>}><Markdown className="sub" source={d.content.summary} from={4} /></Disclosure>}
+                  {d.content.summary && <Disclosure className="sub" summary={<span>{t.fullText}</span>}><LongText className="sub" source={d.content.summary} from={4} lines={12} /></Disclosure>}
                 </>
-              ) : d.content.summary && <Markdown className="sub" source={d.content.summary} from={4} />}
+              ) : d.content.summary && <LongText className="sub" source={d.content.summary} from={4} lines={3} />}
               <span className="sub">
                 <Val k="deliveryClass" id={d.class} />
                 {d.suppressed && <> · <Val k="suppressed" id={d.suppressed} /></>}

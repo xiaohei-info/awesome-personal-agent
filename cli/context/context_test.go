@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	kmaterials "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,7 +53,7 @@ type kernel struct {
 func newKernel(t *testing.T) *kernel {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, kp.Module, clock.Module, kitems.Module, kdelivery.Module, kcontext.Module, proc.Module, background.Module, core.Module, executors.Module, delegation.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, kp.Module, clock.Module, kitems.Module, kdelivery.Module, kcontext.Module, proc.Module, background.Module, core.Module, executors.Module, kmaterials.Module, delegation.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +71,7 @@ func newKernel(t *testing.T) *kernel {
 		t.Fatal(err)
 	}
 	au := auth.New(nil)
-	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), apicontext.Routes(st, nil)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), apicontext.Routes(st, x, nil, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +170,10 @@ type ctxOut struct {
 	Overview []struct {
 		Items []struct{ ID, Title string } `json:"items"`
 	} `json:"overview"`
+	// Pending 是"等你处理"：建议与问题在这一组里，不在概览里（§11.6）。
+	Pending *struct {
+		Rows []struct{ ID, Title string } `json:"rows"`
+	} `json:"pending"`
 }
 
 func (k *kernel) ctx(vars map[string]string, args ...string) (ctxOut, result) {
@@ -193,6 +198,11 @@ func ids(o ctxOut) map[string]bool {
 			m[i.ID] = true
 		}
 	}
+	if o.Pending != nil {
+		for _, i := range o.Pending.Rows {
+			m[i.ID] = true
+		}
+	}
 	return m
 }
 
@@ -208,12 +218,12 @@ func TestContextSessionIncrementalIsKernelOwned(t *testing.T) {
 		t.Fatalf("second read of same session must be empty: %+v", o)
 	}
 	b := k.item("second", "")
-	if o, _ = k.ctx(nil, "--session", "s1"); len(o.Items) != 1 || !ids(o)[b] {
+	if o, _ = k.ctx(nil, "--session", "s1"); len(ids(o)) != 1 || !ids(o)[b] {
 		t.Fatalf("only the new item expected: %+v", o)
 	}
 	// APA_SESSION 与 --session 是同一会话。
 	k.item("third", "")
-	if o, _ = k.ctx(map[string]string{"APA_SESSION": "s1"}); len(o.Items) != 1 {
+	if o, _ = k.ctx(map[string]string{"APA_SESSION": "s1"}); len(ids(o)) != 1 {
 		t.Fatalf("env session must continue s1: %+v", o)
 	}
 	// 另一个会话从头读；无会话总是完整投影。

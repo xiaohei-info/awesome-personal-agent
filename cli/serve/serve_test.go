@@ -763,6 +763,13 @@ echo '{"cursor":"c1"}'
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	// 主机文件里的声明进待确认（§14.12），本人在 Web 确认后生效。
+	if code, body := s.do("GET", "/executors", ""); code != 200 || strings.Contains(body, "acme.cli") {
+		t.Fatalf("host declaration must wait for confirmation: %d %s", code, body)
+	}
+	if code, body := s.do("POST", "/settings/declarations/acme/1/confirm", ""); code != 200 {
+		t.Fatalf("confirm host declaration: %d %s", code, body)
+	}
 	if code, body := s.do("GET", "/executors", ""); code != 200 || !strings.Contains(body, "acme.cli") {
 		t.Fatalf("host declaration not active: %d %s", code, body)
 	}
@@ -1322,6 +1329,7 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 	addr, stop := start(t, home)
 	s := webLogin(t, addr)
 	for _, c := range []struct{ method, path, body string }{
+		{"POST", "/settings/declarations/acme/1/confirm", ""}, // 主机文件里的声明进待确认（§14.12）
 		{"PUT", "/settings/policy", `{"default_executor":"acme","main_executor":"acme"}`},
 		{"PUT", "/settings/agents/acme/card", `{"groups":{"view":{},"organize":{},"source_events":{}},"tool":"edit"}`},
 		{"PATCH", "/rules/" + strings.ReplaceAll(labelledRule, "/", "%2F") + "/mode", `{"mode":"auto"}`},

@@ -53,7 +53,9 @@ func TestActivityRunTrailAndActive(t *testing.T) {
 			return err
 		})
 	}
-	evAt(2*time.Minute, evBgLaunched, child, session, &domain.Basis{Command: "delegate.create", Agent: "hermes"}, `{"run_id":"`+run.ID+`","runner":"task"}`)
+	// 委派即开工的拉起只记一条：子事项上带运行的 delegation.dispatched。旧版本另在父事项上记的 background.launched 不再单列。
+	evAt(2*time.Minute, evDispatched, child, session, &domain.Basis{Command: "delegate.create", Agent: "hermes"}, `{"dispatch":{"executor":"team","run":"`+run.ID+`"}}`)
+	evAt(2*time.Minute, evBgLaunched, parent, session, &domain.Basis{Command: "delegate.create", Agent: "hermes"}, `{"run_id":"`+run.ID+`","runner":"task"}`)
 	runner := domain.Actor{Type: domain.ActorAgent, Principal: "run:" + run.ID, Via: domain.ViaCLI, Run: run.ID}
 	evAt(3*time.Minute, domain.EvItemProgressAdded, child, runner, &domain.Basis{Agent: "paseo"}, `{"op":"progress","progress":{"id":"p1","text":"开工"}}`)
 	e.revise(child, "update", domain.EvItemUpdated, 4*time.Minute, runner, "summary", func(it *domain.Item) { it.Summary = "做完一半" })
@@ -100,7 +102,7 @@ func TestActivityRunTrailAndActive(t *testing.T) {
 		t.Fatalf("an Agent's edit of an item can be reverted: %+v", edit)
 	}
 
-	if ks := kinds(activity(ActivityRequest{View: ViewAgents})); len(ks) != 4 { // 派活、进展、改动、规矩改动；被挡下的不算
+	if ks := kinds(activity(ActivityRequest{View: ViewAgents})); len(ks) != 5 { // 派活、开工、进展、改动、规矩改动；被挡下的不算
 		t.Fatalf("agents view: %v", ks)
 	}
 	if rows := activity(ActivityRequest{View: ViewRules, Rules: true}); len(rows) != 1 || rows[0].Change == nil || rows[0].Change.Command != "rule.set_mode" {
@@ -144,8 +146,16 @@ func TestActivityRunTrailAndActive(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ks := kinds(trail.Entries); len(ks) != 4 || ks[0] != KRun || ks[1] != KProgress || ks[2] != KEdited || ks[3] != KRun {
-		t.Fatalf("run trail: %v", ks)
+	if ks := kinds(trail.Entries); len(ks) != 4 || ks[0] != KDispatch || ks[1] != KProgress || ks[2] != KEdited || ks[3] != KRun {
+		t.Fatalf("run trail (one row for the launch): %v", ks)
+	}
+	if on := trail.Entries[0].On; on == nil || on.ID != child {
+		t.Fatalf("the launch row is on the child item: %+v", on)
+	}
+	for _, r := range activity(ActivityRequest{Run: run.ID}) {
+		if r.Object == parent {
+			t.Fatalf("the old launch record on the parent is not listed again: %+v", r)
+		}
 	}
 	if trail.Origin == nil || trail.Origin.Kind != "session" || trail.Origin.Agent != "hermes" || trail.Item == nil || trail.Item.ID != child {
 		t.Fatalf("trail head: %+v %+v", trail.Origin, trail.Item)

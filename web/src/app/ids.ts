@@ -3,7 +3,7 @@
 // 这里可以比内核多（例如先放进另一个改动即将新增的取值），不能比内核少。
 
 /** 事项阶段：kernel/domain/phase.go */
-export const PHASE = ["proposed", "open", "waiting", "needs_input", "done", "dropped"] as const;
+export const PHASE = ["proposed", "open", "waiting", "needs_input", "review", "done", "dropped"] as const;
 /** 优先级：kernel/domain/item.go Priority* */
 export const PRIORITY = ["low", "normal", "high", "urgent"] as const;
 /** 事项类型：kernel/domain/item.go Kind*；routine 来自 packs/routine */
@@ -172,6 +172,7 @@ export const EVENT_INTERNAL = [
   "source.enabled", "source.disabled", "source.renamed", "item.deleted", "run.credential_exchanged", "timer.fired", "credential.assigned", "credential.scope_changed", "credential.scopes_migrated",
   "agents_md.rendered", "background.launched", "background.refused", "background.skipped", "delegation.dispatched", "delegation.dispatch_updated", "executor.enrolled", "followup.deferred", "followup.reminded", "inbound.spot_reviewed", "purge.executed", "resume.launched", "resume.refused", "resume.session_lost", "rule.skipped", "wake.lease_opened", "wake.lease_released", "source.replay_requested", "source.webhook_key_created", "source.webhook_key_revoked", "source.webhook_key_rotated", "source.content_purged", "source.attachment_fetched", "retention.changed", "retention.swept",
   "connection.created", "connection.configured", "connection.enabled", "connection.disabled", "connection.renamed", "connection.removed",
+  "delivery.read", "delivery.unread",
 ] as const;
 
 // 以下是开放集合：能力包可以扩展，词表只登记内置的，查不到时显示原值。

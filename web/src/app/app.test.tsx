@@ -236,7 +236,7 @@ describe("导航：入口、页签与旧地址（界面设计 §3.1）", () => {
     ["/agent-changes", "诊断", "操作记录"], ["/rule-changes", "诊断", "操作记录"], ["/runs", "诊断", "运行记录"], ["/runs/run_1", "诊断", "运行记录"],
     ["/running", "正在跑", "正在跑"], ["/executors/ex_1", "执行者", "执行者"],
     ["/sources", "消息来源", "来源"], ["/spot-check", "消息来源", "抽查"], ["/judgment", "消息来源", "筛选门槛"],
-    ["/health", "诊断", "状态"], ["/audit", "诊断", "操作记录"], ["/usage", "用量", "用量"],
+    ["/health", "诊断", "状态"], ["/audit", "诊断", "操作记录"], ["/usage", "用量", "总览"], ["/usage/delegated", "用量", "任务型 Agent"],
     ["/executors", "执行者", "执行者"], ["/delegation", "执行者", "委派"], ["/delegation#d-itm_1", "执行者", "委派"],
     ["/settings/channels", "设置", "提醒渠道"], ["/settings/outward-api", "设置", "对外接口"], ["/settings-exec", "设置", "Agent"],
     ["/settings/grants", "设置", "Agent"], ["/settings/agents", "设置", "Agent"], ["/settings-security", "设置", "登录与会话"], ["/purge", "设置", "永久删除"],
@@ -354,7 +354,7 @@ describe("设置的分组（界面设计 §3.1）", () => {
     const sub = await screen.findByRole("navigation", { name: "设置页签" });
     expect(within(sub).getAllByRole("heading").map((h) => h.textContent)).toEqual(["日常", "Agent 与模型", "连接", "数据与安全"]);
     expect(within(sub).getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "通用", "提醒与推送", "Agent", "模型", "来源处理", "提醒渠道", "笔记库", "对外接口", "登录与会话", "存储", "永久删除",
+      "通用", "提醒与推送", "Agent", "模型", "来源处理", "给 Agent 的说明", "提醒渠道", "笔记库", "对外接口", "登录与会话", "存储", "永久删除",
     ]);
     expect(within(sub).getByRole("link", { name: "提醒与推送" })).toHaveAttribute("aria-current", "page");
   });

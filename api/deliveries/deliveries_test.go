@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apidecisions "github.com/xiaohei-info/awesome-personal-agent/api/decisions"
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -78,11 +79,14 @@ func setup(t *testing.T, o delivery.Options) *env {
 	if err := kdec.Register(x); err != nil {
 		t.Fatal(err)
 	}
+	if err := attention.RegisterRead(x, e.q); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Update(bg, func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }); err != nil {
 		t.Fatal(err)
 	}
 	e.srv, err = core.New(core.Deps{Store: st, Auth: e.auth,
-		Groups: []core.RouteGroup{apiitems.Routes(x, st), apidecisions.Routes(x, "http://apa.example"), Routes(st, e.q, 5*time.Millisecond)}})
+		Groups: []core.RouteGroup{apiitems.Routes(x, st), apidecisions.Routes(x, "http://apa.example"), Routes(st, e.q, x, 5*time.Millisecond)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,8 +346,8 @@ func TestFailBacksOffThenFallsBackToWeb(t *testing.T) {
 	}
 }
 
-// Web 未读与已读：只有 Web 登录；读过后不再出现；不是未读的投递 409。
-func TestUnreadAndReadAreWebOnly(t *testing.T) {
+// Web 未读与已读：渠道密钥与未登录碰不到；本人读过后不再出现；没有这条为 404。Agent 的读写见下面两条。
+func TestUnreadAndRead(t *testing.T) {
 	e := setup(t, delivery.Options{})
 	e.enqueue("w1", delivery.RouteWeb, 1)
 	e.enqueue("p1", delivery.ChannelRoute("c"), 1)
@@ -472,8 +476,8 @@ func TestNoDeliveryMeansNothingToClaimOrRead(t *testing.T) {
 	}
 }
 
-// GET /deliveries/today：只有 Web 登录；pushed 与日上限同口径，cap 取当前策略，被静音压下的单独计数。
-func TestTodayCountsAreWebOnly(t *testing.T) {
+// GET /deliveries/today：按"查看"读（Agent 也能读），渠道钥匙与未登录不能；pushed 与日上限同口径，cap 取当前策略，被静音压下的单独计数。
+func TestTodayCountsAreReadable(t *testing.T) {
 	e := setup(t, delivery.Options{})
 	pol := policy.Default()
 	pol.Disturb.Mutes = []policy.Mute{{Scope: policy.MuteItem, ID: "item-m"}}
@@ -484,10 +488,13 @@ func TestTodayCountsAreWebOnly(t *testing.T) {
 		}
 	}
 	obs, _ := e.key(auth.Spec{Kind: auth.Observer})
-	for _, mod := range []func(*http.Request){e.chan_("c"), obs, func(*http.Request) {}} {
+	for _, mod := range []func(*http.Request){e.chan_("c"), func(*http.Request) {}} {
 		if rec := e.do("GET", "/v1/deliveries/today", "", mod); rec.Code != 401 && rec.Code != 403 {
-			t.Fatalf("non-web today: %d", rec.Code)
+			t.Fatalf("channel key or no login: %d", rec.Code)
 		}
+	}
+	if rec := e.do("GET", "/v1/deliveries/today", "", obs); rec.Code != 200 {
+		t.Fatalf("agent key today: %d %s", rec.Code, rec.Body)
 	}
 	rec := e.do("GET", "/v1/deliveries/today", "", e.web)
 	var c map[string]int
@@ -558,5 +565,171 @@ func TestSourceResultEntries(t *testing.T) {
 	}
 	if rec := e.do("GET", "/v1/source-results", "", e.chan_("c")); rec.Code != 403 {
 		t.Fatalf("channel key: %d", rec.Code)
+	}
+}
+
+// put 直接入队一条投递（任意类别与路由）。
+func (e *env) put(id string, class domain.DeliveryClass, route string) {
+	e.t.Helper()
+	d := domain.Delivery{ID: id, Class: class, Route: route, Version: 1, Content: domain.DeliveryContent{Title: id},
+		Origin: &domain.DeliveryOrigin{SourceEvent: "batch:" + id, Rule: "source_batch"}}
+	if err := e.st.Update(bg, func(tx *store.Tx) error { _, _, err := e.q.Create(tx, d); return err }); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) events(typ string) []domain.Event {
+	e.t.Helper()
+	var out []domain.Event
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.Query(tx, eventlog.Filter{Type: typ}, 0, 50)
+		for _, en := range es {
+			out = append(out, en.Event)
+		}
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return out
+}
+
+func (e *env) unreadAs(mod func(*http.Request), query string) []string {
+	e.t.Helper()
+	var out struct{ Deliveries []domain.Delivery }
+	rec := e.do("GET", "/v1/deliveries/unread"+query, "", mod)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 {
+		e.t.Fatalf("unread: %d %s", rec.Code, rec.Body)
+	}
+	ids := []string{}
+	for _, d := range out.Deliveries {
+		ids = append(ids, d.ID)
+	}
+	return ids
+}
+
+// Agent 替本人标已读（§14.3"处理来源事件"）：理由必填并记进事件；两层都推的另一条一并标；撤销回到 Web 未读；
+// 本人在 Web 点"知道了"照旧不要理由。
+func TestAgentMarksReminderReadWithReasonAndCanUndo(t *testing.T) {
+	e := setup(t, delivery.Options{})
+	e.put("batch-result:run_9", domain.DeliveryReminder, delivery.RouteWeb)
+	e.put("batch-result:run_9@agent", domain.DeliveryReminder, delivery.RouteInject)
+	e.put("other", domain.DeliveryReminder, delivery.RouteWeb)
+	e.put("health:x", domain.DeliveryHealth, delivery.RouteWeb)
+	dlg, _ := e.key(auth.Spec{Kind: auth.Delegate, AgentID: "agent_a", Harness: "h"})
+	if got := e.unreadAs(dlg, "?class=reminder"); strings.Join(got, ",") != "batch-result:run_9,other" { // Agent 按"查看"读未读，可只看提醒
+		t.Fatalf("agent unread reminders = %v", got)
+	}
+	if rec := e.do("POST", "/v1/deliveries/batch-result:run_9@agent/read", `{}`, dlg); rec.Code != 400 || codeOf(t, rec) != domain.CodeInvalidRequest {
+		t.Fatalf("read without reason: %d %s", rec.Code, rec.Body)
+	}
+	const why = "本人已在主会话拍板，主会话已改好"
+	if rec := e.do("POST", "/v1/deliveries/batch-result:run_9@agent/read", `{"reason":"`+why+`"}`, dlg); rec.Code != 200 {
+		t.Fatalf("agent read: %d %s", rec.Code, rec.Body)
+	}
+	for _, id := range []string{"batch-result:run_9", "batch-result:run_9@agent"} {
+		if s := e.state(id).State; s != domain.DeliveryAcknowledged {
+			t.Fatalf("%s = %s, want acknowledged", id, s)
+		}
+	}
+	if got := e.unreadAs(e.web, ""); strings.Join(got, ",") != "other,health:x" {
+		t.Fatalf("web unread after agent read = %v", got)
+	}
+	evs := e.events(delivery.EvRead)
+	if len(evs) != 1 || evs[0].Reason != why || evs[0].Actor.Type != domain.ActorAgent || evs[0].Object != "batch-result:run_9@agent" ||
+		evs[0].Basis == nil || evs[0].Basis.Tier != policy.GroupSourceEvents || evs[0].Basis.Agent != "agent_a" {
+		t.Fatalf("read event = %+v", evs)
+	}
+	// 撤销：本人那份回到 Web 未读，事件记谁、为什么。
+	if rec := e.do("POST", "/v1/deliveries/batch-result:run_9@agent/unread", `{"reason":"看错了"}`, dlg); rec.Code != 200 {
+		t.Fatalf("agent unread: %d %s", rec.Code, rec.Body)
+	}
+	if got := e.unreadAs(e.web, ""); strings.Join(got, ",") != "batch-result:run_9,other,health:x" {
+		t.Fatalf("web unread after undo = %v", got)
+	}
+	if evs := e.events(delivery.EvUnread); len(evs) != 1 || evs[0].Reason != "看错了" || evs[0].Actor.Type != domain.ActorAgent {
+		t.Fatalf("unread event = %+v", evs)
+	}
+	if rec := e.do("POST", "/v1/deliveries/other/unread", `{"reason":"x"}`, dlg); rec.Code != 409 { // 没读过的不能"撤销"
+		t.Fatalf("undo of an unread reminder: %d %s", rec.Code, rec.Body)
+	}
+	// 本人在 Web：不要理由，任何类别都能标。
+	for _, id := range []string{"batch-result:run_9", "health:x"} {
+		if rec := e.do("POST", "/v1/deliveries/"+id+"/read", "", e.web); rec.Code != 200 {
+			t.Fatalf("web read %s: %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	if got := e.unreadAs(e.web, ""); strings.Join(got, ",") != "other" {
+		t.Fatalf("web unread after owner read = %v", got)
+	}
+}
+
+// 权限卡关了"处理来源事件"：Agent 标已读为 23 并带组名，不写入；提醒类以外与"Agent 替你答了"只有本人（20）；
+// 钥匙够不到（observer）为 4，渠道 ext 密钥碰不到。
+func TestAgentReadIsJudgedByCardAndOwnerOnlyStays(t *testing.T) {
+	e := setup(t, delivery.Options{})
+	e.put("r1", domain.DeliveryReminder, delivery.RouteWeb)
+	e.put("agent-answer:itm_1:1", domain.DeliveryReminder, delivery.RouteWeb)
+	e.put("health:x", domain.DeliveryHealth, delivery.RouteWeb)
+	e.put("decision:itm_2", domain.DeliveryDecision, delivery.RouteWeb)
+	dlg, _ := e.key(auth.Spec{Kind: auth.Delegate, AgentID: "agent_c", Harness: "h"})
+	body := `{"reason":"本人已在对话里说不用管了"}`
+	for _, id := range []string{"agent-answer:itm_1:1", "health:x", "decision:itm_2"} {
+		rec := e.do("POST", "/v1/deliveries/"+id+"/read", body, dlg)
+		if rec.Code != 403 || codeOf(t, rec) != domain.CodeWebOnly {
+			t.Fatalf("agent read of owner-only %s: %d %s", id, rec.Code, rec.Body)
+		}
+		if e.state(id).State == domain.DeliveryAcknowledged {
+			t.Fatalf("%s was marked read", id)
+		}
+	}
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "test", func(p *policy.Policy) error {
+			p.AgentCards["agent_c"] = policy.Card{Groups: map[string]policy.GroupGrant{policy.GroupView: {}, policy.GroupOrganize: {}}}
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do("POST", "/v1/deliveries/r1/read", body, dlg)
+	var de domain.Error
+	if json.Unmarshal(rec.Body.Bytes(), &de); rec.Code != 403 || de.Code != domain.CodeTierClosed || de.Group != policy.GroupSourceEvents || de.SettingsURL == nil {
+		t.Fatalf("card closed: %d %s", rec.Code, rec.Body)
+	}
+	if e.state("r1").State == domain.DeliveryAcknowledged || len(e.events(delivery.EvRead)) != 0 || len(e.events(domain.EvCommandRejected)) < 4 {
+		t.Fatal("a rejected read changed the ledger or left no trace")
+	}
+	obs, _ := e.key(auth.Spec{Kind: auth.Observer})
+	if rec := e.do("POST", "/v1/deliveries/r1/read", body, obs); rec.Code != 403 || codeOf(t, rec) != domain.CodePermissionDenied {
+		t.Fatalf("observer read: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/deliveries/unread", "", e.chan_("c")); rec.Code != 403 {
+		t.Fatalf("channel key unread: %d", rec.Code)
+	}
+}
+
+// Agent 读未读按钥匙的受众裁（§14.14）：外部钥匙读不到出自多个来源的结论正文，内部钥匙与本人看到的相同。
+func TestUnreadForExternalKeysKeepsOnlyMetadata(t *testing.T) {
+	e := setup(t, delivery.Options{})
+	d := domain.Delivery{ID: "batch-result:run_3", Class: domain.DeliveryReminder, Route: delivery.RouteWeb, Version: 1,
+		Origin: &domain.DeliveryOrigin{SourceEvent: "batch:run_3", Rule: "source_batch"}, Content: domain.DeliveryContent{Title: "来源处理结果", Summary: "邮件原文摘录"}}
+	if err := e.st.Update(bg, func(tx *store.Tx) error { _, _, err := e.q.Create(tx, d); return err }); err != nil {
+		t.Fatal(err)
+	}
+	summary := func(mod func(*http.Request)) string {
+		var out struct{ Deliveries []domain.Delivery }
+		rec := e.do("GET", "/v1/deliveries/unread?class=reminder", "", mod)
+		if json.Unmarshal(rec.Body.Bytes(), &out) != nil || rec.Code != 200 || len(out.Deliveries) != 1 || out.Deliveries[0].Content.Title != "来源处理结果" {
+			t.Fatalf("unread: %d %s", rec.Code, rec.Body)
+		}
+		return out.Deliveries[0].Content.Summary
+	}
+	ext, _ := e.key(auth.Spec{Kind: auth.Delegate})
+	in, _ := e.key(auth.Spec{Kind: auth.Delegate, Audience: auth.AudienceInternal})
+	if got := summary(ext); got != "" {
+		t.Fatalf("external key read the summary: %q", got)
+	}
+	if got := summary(in); got != "邮件原文摘录" || summary(e.web) != got {
+		t.Fatalf("internal key summary = %q", got)
 	}
 }

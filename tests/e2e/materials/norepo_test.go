@@ -73,7 +73,7 @@ func TestFlowNoRepoGuideline(t *testing.T) {
 		if !strings.Contains(ctx, "acc-bare 处理规则") {
 			t.Errorf("context 应列出规范标题:\n%.800s", ctx)
 		}
-		// 决定 109：规范即项目描述，无仓库项目没有 AGENTS.md 可指向，项目块带正文（state no_repo）。
+		// 决定 116：规范即项目描述，无仓库项目没有 AGENTS.md 可指向，项目块带正文（state no_repo）。
 		if !strings.Contains(ctx, marker) || !strings.Contains(ctx, `"state":"no_repo"`) {
 			t.Errorf("context 的项目块应带规范正文（no_repo）:\n%.800s", ctx)
 		}

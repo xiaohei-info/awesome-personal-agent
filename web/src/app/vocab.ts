@@ -119,7 +119,7 @@ const len = (d: DoctorData, k: string) => (Array.isArray(d?.[k]) ? (d![k] as unk
 export const CHANNEL_PREFIX = "channel:";
 
 const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSay; askCode: AskSay; runFault: FaultSay; notice: NoticeSay; captureSource: string } = {
-  phase: { proposed: { label: "建议" }, open: { label: "进行中" }, waiting: { label: "等待中" }, needs_input: { label: "等你决定" }, done: { label: "已完成" }, dropped: { label: "已放弃" } },
+  phase: { proposed: { label: "建议" }, open: { label: "进行中" }, waiting: { label: "等待中" }, needs_input: { label: "等你决定" }, review: { label: "待验收" }, done: { label: "已完成" }, dropped: { label: "已放弃" } },
   priority: { low: { label: "低" }, normal: { label: "普通" }, high: { label: "高" }, urgent: { label: "紧急" } },
   itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" } },
   waiting: { human: { label: "等某人" }, executor: { label: "等执行者" }, external: { label: "等外部回复" }, time: { label: "等到某个时间" } },
@@ -335,6 +335,8 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     "connection.disabled": { label: "停用了提醒渠道" },
     "connection.renamed": { label: "改了提醒渠道的名字" },
     "connection.removed": { label: "删除了提醒渠道" },
+    "delivery.read": { label: "把一条提醒标为已读" },
+    "delivery.unread": { label: "把一条提醒放回未读" },
     "item.deleted": { label: "永久删除了事项" },
     "run.credential_exchanged": { label: "Agent 后台运行领取了钥匙" },
     "timer.fired": { label: "定时器到点" },
@@ -536,7 +538,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
 };
 
 const en: typeof zh = {
-  phase: { proposed: { label: "Proposed" }, open: { label: "Open" }, waiting: { label: "Waiting" }, needs_input: { label: "Needs you" }, done: { label: "Done" }, dropped: { label: "Dropped" } },
+  phase: { proposed: { label: "Proposed" }, open: { label: "Open" }, waiting: { label: "Waiting" }, needs_input: { label: "Needs you" }, review: { label: "To review" }, done: { label: "Done" }, dropped: { label: "Dropped" } },
   priority: { low: { label: "Low" }, normal: { label: "Normal" }, high: { label: "High" }, urgent: { label: "Urgent" } },
   itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" } },
   waiting: { human: { label: "A person" }, executor: { label: "An executor" }, external: { label: "An outside reply" }, time: { label: "A point in time" } },
@@ -751,6 +753,8 @@ const en: typeof zh = {
     "connection.disabled": { label: "disabled a reminder channel" },
     "connection.renamed": { label: "renamed a reminder channel" },
     "connection.removed": { label: "removed a reminder channel" },
+    "delivery.read": { label: "marked a reminder read" },
+    "delivery.unread": { label: "put a reminder back to unread" },
     "item.deleted": { label: "permanently deleted an item" },
     "run.credential_exchanged": { label: "Agent background run picked up its key" },
     "timer.fired": { label: "timer fired" },

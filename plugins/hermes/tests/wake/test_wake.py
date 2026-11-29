@@ -12,7 +12,7 @@ import types
 
 import pytest
 
-from kernel_stub import NOTICE_LINE, NOTICE_TITLE
+from kernel_stub import NOTICE_LINE, NOTICE_TITLE, WAKE_TEXT, notice_text
 
 SESSION = "agent:main:telegram:dm:42"
 
@@ -70,9 +70,8 @@ def test_wake_delivery_opens_turn_with_run_id_and_no_credential(wake, kernel):
     d = wake.poll_once(ctx, SESSION, wait=0)
     assert d["run"] == "r1"
     (text, key), = ctx.injected
-    assert key == SESSION and "r1" in text and "it1" in text and "apa_wake_cli" in text
+    assert key == SESSION and text == WAKE_TEXT  # the kernel's wording, unchanged
     assert "apa_run_" not in text  # the credential never enters the session history
-    assert text.startswith("[APA wake] 后台任务要接着处理「写周报」\n")
     assert _capture_blocks().sub("", text) == ""  # apa-capture drops the whole block
     assert kernel.reports == [("ack", "wake_r1", {"version": 1, "external_ref": "r1"})]
 
@@ -250,18 +249,25 @@ def test_cli_rejects_malformed_args(wake):
 
 
 def test_notice_is_injected_as_facts_without_credential(wake, kernel):
-    """A proactive reminder (no run) reaches the main session as one short message; no run credential is exchanged."""
+    """A proactive reminder (no run) reaches the main session as the kernel wrote it; no run credential is exchanged."""
     kernel.notice()
     ctx = Ctx()
     wake.poll_once(ctx, SESSION, wait=0)
     (text, key), = ctx.injected
-    assert key == SESSION
-    person, agent = text.split("\n———\n")
-    assert person.splitlines()[:2] == [f"[APA 提醒] {NOTICE_TITLE}", NOTICE_LINE]
-    assert "it1" not in person.replace(NOTICE_LINE, "") and agent.endswith("不必回复 APA。")
-    assert "投递 schedbatch:1" in agent and "schedbatch:1" not in person and "同一投递 id" in agent  # relayed once across restarts
-    assert kernel.exchanges == 0 and "apa_wake_cli" not in text and "apa_run_" not in text
+    assert key == SESSION and text == notice_text("schedbatch:1", "reminder", NOTICE_TITLE, NOTICE_LINE)
+    assert _capture_blocks().sub("", text) == ""
+    assert kernel.exchanges == 0 and "apa_run_" not in text
     assert kernel.reports == [("ack", "schedbatch:1", {"version": 1, "external_ref": "main-session"})]
+
+
+def test_delivery_without_text_is_failed_back(wake, kernel):
+    """The wording comes only from the kernel: a delivery without it is failed back, nothing is made up here."""
+    kernel.notice()
+    kernel.deliveries[0].pop("text")
+    ctx = Ctx()
+    with pytest.raises(wake.WakeError, match="no text"):
+        wake.poll_once(ctx, SESSION, wait=0)
+    assert ctx.injected == [] and [r[0] for r in kernel.reports] == ["fail"]
 
 
 def test_brief_notice_names_its_kind(wake, kernel):
@@ -298,15 +304,3 @@ def _capture_blocks():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.APA_BLOCKS
-
-
-def test_decision_notice_carries_options_recommendation_and_link(wake):
-    text = wake.notice({"class": "decision", "item": "itm_1", "content": {
-        "title": "PR 评审改完再合，怎么处理？", "summary": "有 5 个阻断项", "options": ["fix: 让作者改（小改）", "hold: 整条暂缓"],
-        "recommend": "fix: 改动最小", "web_url": "https://apa.example/items/itm_1"}})
-    person, agent = text.split("\n———\n")
-    assert person.splitlines() == ["[APA 提醒] 要你定：PR 评审改完再合，怎么处理？", "有 5 个阻断项", "- 1 让作者改（小改）（推荐）",
-                                   "- 2 整条暂缓", "推荐理由：改动最小", "要你做：选一个，或说别的想法",
-                                   "详情 → https://apa.example/items/itm_1"]
-    assert "事项 itm_1" in agent and "1=fix、2=hold" in agent
-    assert _capture_blocks().sub("", text) == ""

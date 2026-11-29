@@ -159,8 +159,8 @@ func TestMentionStartsExecutorsAndTheirReportsReplyToTheComment(t *testing.T) {
 	if s := e.mentionStates(parent, m.Comment); s["px.quick"] != why.MentionReplied {
 		t.Fatalf("mention state after the report: %v", s)
 	}
-	if p := e.item(parent); p.Phase != domain.PhaseOpen {
-		t.Fatalf("both children done: the item is back to open, got %s", p.Phase)
+	if p := e.item(parent); p.Phase != domain.PhaseReview {
+		t.Fatalf("both children done: the item is handed back for review, got %s", p.Phase)
 	}
 	// 不带 @ 的回复不叫醒任何人。
 	runs := len(e.runList())

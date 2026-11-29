@@ -230,13 +230,16 @@ func TestDelegateAndReceiptRecoverParent(t *testing.T) {
 		t.Fatalf("foreign receipt changed the child: %+v", got)
 	}
 
-	// 绑定凭据回执 done 并附 PR：子事项 done、父事项回 open、PR 登记为关联键。
+	// 绑定凭据回执 done 并附 PR：子事项 done、父事项交回本人待验收、PR 登记为关联键。
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "done", Evidence{PR: "https://x/pr/88", Commit: "abc"}))
 	if got := e.item(t, child); got.Phase != domain.PhaseDone {
 		t.Fatalf("child = %+v", got)
 	}
-	if got := e.item(t, parent); got.Phase != domain.PhaseOpen || got.WaitingOn != nil {
+	if got := e.item(t, parent); got.Phase != domain.PhaseReview || got.WaitingOn != nil {
 		t.Fatalf("parent after receipt = %+v", got)
+	}
+	if evs := e.events(t); evs[len(evs)-1].Reason != ReasonChildrenDone {
+		t.Fatalf("parent hand-back reason = %q", evs[len(evs)-1].Reason)
 	}
 	if countType(e.events(t), domain.EvDelegationReported) != 1 {
 		t.Fatal("delegation.reported not recorded")
@@ -254,7 +257,7 @@ func TestDelegateAndReceiptRecoverParent(t *testing.T) {
 	e.consistent(t)
 }
 
-// 全部子事项终态后父事项才回 open；子事项 needs_input 时保持 waiting；丢弃也算终态。
+// 全部子事项结束后父事项才交回本人（待验收）；子事项 needs_input 时保持 waiting；丢弃也算结束，理由写明有没做成的。
 func TestParentReopensOnlyWhenAllChildrenTerminal(t *testing.T) {
 	e := setup(t)
 	parent := e.parent(t, "")
@@ -273,15 +276,24 @@ func TestParentReopensOnlyWhenAllChildrenTerminal(t *testing.T) {
 		t.Fatalf("parent reopened while child needs input: %+v", got)
 	}
 
-	// 本人把它丢弃：经提交后的订阅补做，父事项回 open。
+	// 本人把它丢弃：经提交后的订阅补做，父事项交回本人，理由是有子事项没做成。
 	e.must(t, owner, "item.transition", map[string]any{"id": b, "to": "dropped", "reason": "not needed"})
-	if got := e.item(t, parent); got.Phase != domain.PhaseOpen {
-		t.Fatalf("parent not reopened after last child dropped: %+v", got)
+	if got := e.item(t, parent); got.Phase != domain.PhaseReview {
+		t.Fatalf("parent not handed back after last child dropped: %+v", got)
+	}
+	reasons := []string{}
+	for _, ev := range e.events(t) {
+		if ev.Object == parent && ev.Type == domain.EvItemPhaseChanged {
+			reasons = append(reasons, ev.Reason)
+		}
+	}
+	if reasons[len(reasons)-1] != ReasonChildrenFailed {
+		t.Fatalf("reasons = %v", reasons)
 	}
 	e.consistent(t)
 }
 
-func TestBlockedReportKeepsParentWaitingAndIsRecorded(t *testing.T) {
+func TestBlockedReportHandsParentBackAndIsRecorded(t *testing.T) {
 	e := setup(t)
 	parent := e.parent(t, "")
 	child := e.delegate(t, e.as("DEL"), parent, workHost)
@@ -293,7 +305,7 @@ func TestBlockedReportKeepsParentWaitingAndIsRecorded(t *testing.T) {
 	if got := e.item(t, child); got.Phase != domain.PhaseOpen || got.StatusLabel != "blocked: no checkout on this host" {
 		t.Fatalf("child = %+v", got)
 	}
-	if got := e.item(t, parent); got.Phase != domain.PhaseWaiting {
+	if got := e.item(t, parent); got.Phase != domain.PhaseReview { // 唯一的子事项做不下去：父事项交回本人看怎么收尾
 		t.Fatalf("parent = %+v", got)
 	}
 	_ = e.st.View(bg, func(tx *store.Tx) error {
@@ -442,7 +454,7 @@ func TestListChangeKeepsInFlightWork(t *testing.T) {
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "progress", Evidence{}))
 	e.wantExit(t, domain.ExitExecutorNotAllowed, e.as("DEL"), "delegate.create", map[string]any{"parent": parent, "assignee": workHost})
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "done", Evidence{PR: "https://x/pr/2"}))
-	if got := e.item(t, parent); got.Phase != domain.PhaseOpen {
+	if got := e.item(t, parent); got.Phase != domain.PhaseReview {
 		t.Fatalf("parent = %+v", got)
 	}
 	e.consistent(t)

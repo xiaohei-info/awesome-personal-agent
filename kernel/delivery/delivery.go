@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -35,6 +36,23 @@ func WakeRoute(agentID string) string {
 }
 
 func ChannelRoute(name string) string { return "channel:" + name }
+
+// 标已读与撤销的审计记录（命令在 kernel/attention）：不在对外稳定的事件类型表里，Object 是投递 id，Reason 是理由，载荷 {"ids": [...]} 是这次改了的投递。
+const (
+	EvRead   = "delivery.read"
+	EvUnread = "delivery.unread"
+)
+
+// AgentSuffix 是两层都推时 Agent 层那条投递的 id 后缀（触达产出）；AgentAnswerPrefix 是"Agent 替你答了"提醒的 id 前缀。
+const (
+	AgentSuffix       = "@agent"
+	AgentAnswerPrefix = "agent-answer:"
+)
+
+// AgentReadable 报告 Agent 能不能替本人把 d 标已读（§6.9）：只有提醒类，且不是"Agent 替你答了"（本人核对 Agent 替答的凭据）。
+func AgentReadable(d domain.Delivery) bool {
+	return d.Class == domain.DeliveryReminder && !strings.HasPrefix(strings.TrimSuffix(d.ID, AgentSuffix), AgentAnswerPrefix)
+}
 
 // AllVersions 传给 Supersede 表示作废该事项的所有未终结投递。
 const AllVersions = math.MaxInt64
@@ -391,6 +409,14 @@ func (q *Queue) Confirm(tx *store.Tx, id string, version int64) (domain.Delivery
 		return d, Applied, err
 	}
 	return q.reload(tx, id)
+}
+
+// Unconfirm 撤销一次标已读（§6.9）：已确认的投递回到 Web 未读（fallback_web、清掉已读时间），返回是否改了。
+// 不是 acknowledged 的不动；撤销不重新推送，只回到今天页的提醒里。
+func (q *Queue) Unconfirm(tx *store.Tx, id string) (bool, error) {
+	n, err := tx.Exec(`UPDATE delivery_delivery SET state = 'fallback_web', read_at = 0, lease_until = 0, next_attempt_at = 0
+		WHERE id = ? AND state = 'acknowledged'`, id)
+	return n > 0, err
 }
 
 // ConfirmAnswered 确认事项上被本人回答的那份决策投递：未终结的决策投递中版本最高的那一版（回答针对的是当时最新的版本），

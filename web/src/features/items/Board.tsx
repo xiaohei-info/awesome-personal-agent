@@ -7,13 +7,14 @@ import { Pick, Val, useLabel } from "../../app/values";
 import { EntityPick, useNames } from "../../app/names";
 import { WAITING } from "../../app/ids";
 import { inFlight, useRunning } from "../../app/running";
-import { Disclosure, Icon, Menu, toast, toastError, undoToast } from "../../app/ui";
+import { Disclosure, Icon, Menu, StatusIcon, StatusTag, statusOf, toast, toastError, undoToast } from "../../app/ui";
 import type { Item } from "./ItemsPage";
 import { deadlineText, useHostClock } from "./schedule";
 import { strings } from "./strings";
 
-// 看板（界面设计 §9.4、决定 108）：列就是阶段，只改前端。拖放（原生 HTML5）与每张卡上的「移到…」走同一个阶段转移接口
+// 看板（界面设计 §9.4、决定 115）：列就是阶段，只改前端。拖放（原生 HTML5）与每张卡上的「移到…」走同一个阶段转移接口
 // （POST /items/{id}/transition，带 If-Match）；进入条件（等待要等谁、委派完成要依据、进等你决定要先有问题）由内核判定，
+// 待验收由执行者交回、在详情里验收通过或退回（退回要写意见），看板上不拖入拖出。
 // 这里只在松手时补齐要填的并如实显示服务端的原因。撤销是反向转移回原阶段（本人自己的改动 item.revert 撤不了）。
 // 列内顺序不持久化，按传进来的顺序显示。
 
@@ -42,14 +43,14 @@ export function LayoutSwitch() {
   );
 }
 
-/** 列的先后：等你决定在最左。 */
-export const COLUMNS = ["needs_input", "open", "waiting", "done", "proposed", "dropped"] as const;
+/** 列的先后：要你处理的（等你决定、待验收）在最左。 */
+export const COLUMNS = ["needs_input", "review", "open", "waiting", "done", "proposed", "dropped"] as const;
 type Col = (typeof COLUMNS)[number];
 /** 已完成只显示最近这么多条。 */
 export const DONE_SHOWN = 20;
 /** 能用「移到…」或拖放去的列；等你决定要先有问题卡，建议要在建议页接受或忽略。 */
 const TARGETS: Col[] = ["open", "waiting", "done", "dropped"];
-const fixed = (phase: string) => phase === "needs_input" || phase === "proposed";
+const fixed = (phase: string) => phase === "needs_input" || phase === "review" || phase === "proposed";
 
 type Pending = { item: Item; to: "waiting" | "done" | "dropped" };
 
@@ -109,8 +110,10 @@ export function Board({ items, where, onChange, showProject = true, linkState }:
   const request = (it: Item, to: Col) => {
     if (it.phase === to) return;
     if (it.phase === "needs_input") return void toast(t.boardFromAsk);
+    if (it.phase === "review") return void toast(t.boardFromReview);
     if (it.phase === "proposed") return void toast(t.boardFromProposed);
     if (to === "needs_input") return void toast(t.boardToAsk);
+    if (to === "review") return void toast(t.boardToReview);
     if (to === "proposed") return void toast(t.boardToProposed);
     if (to === "waiting" || to === "dropped" || (to === "done" && it.kind === "delegation")) return setPending({ item: it, to });
     void move(it, to);
@@ -132,7 +135,7 @@ export function Board({ items, where, onChange, showProject = true, linkState }:
     <Card key={i.id} item={i} offset={offset} draggable={!narrow && !fixed(i.phase)} showProject={showProject} running={running.has(i.id)} linkState={linkState}
       targets={TARGETS.filter((c) => c !== i.phase)} onMove={(to) => request(i, to)} />
   );
-  const head = (col: Col, n: number) => <h2>{t.boardCol[col]} <span className="count-n">{n}</span></h2>;
+  const head = (col: Col, n: number) => <h2><StatusIcon status={statusOf(col)} label={false} /> {t.boardCol[col]} <span className="count-n">{n}</span></h2>;
   const cols = COLUMNS.filter((c) => c !== "dropped" || showDropped);
 
   return (
@@ -187,7 +190,7 @@ function Card({ item: i, offset, draggable, showProject, running, targets, onMov
         <Link to={to} state={linkState}>{i.title}</Link>
       </div>
       <div className="sub reasons">
-        {running && <span className="badge ok">{t.boardRunning}</span>}
+        {running && <StatusTag status="running" />}
         {showProject && i.project && <span>{project(i.project)}</span>}
         {i.kind !== "task" && <span><Val k="itemKind" id={i.kind} /></span>}
         {i.tags?.slice(0, 2).map((x) => <span key={x}>#{x}</span>)}
@@ -196,8 +199,8 @@ function Card({ item: i, offset, draggable, showProject, running, targets, onMov
         {i.assignee && <span>{executor(i.assignee)}</span>}
         {i.phase === "waiting" && i.waiting_on && <span>{t.boardWaitingOn(i.waiting_on.ref)}</span>}
       </div>
-      {i.phase === "needs_input" ? (
-        <Link className="link" to={to} state={linkState}>{t.boardAnswer}</Link>
+      {i.phase === "needs_input" || i.phase === "review" ? (
+        <Link className="link" to={to} state={linkState}>{i.phase === "review" ? t.boardReview : t.boardAnswer}</Link>
       ) : i.phase !== "proposed" && (
         <Menu trigger={t.boardMoveTo} label={t.boardMoveFor(i.title)} items={targets.map((c) => ({ label: t.boardCol[c], onSelect: () => onMove(c) }))} />
       )}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -103,6 +104,9 @@ func ActivityOf(tx *store.Tx, p policy.Policy, r ActivityRequest) (Activity, err
 		}
 		for _, en := range ens {
 			before, scanned = en.Event.Seq, scanned+1
+			if launchedByDelegation(en) {
+				continue
+			}
 			keep, err := b.keep(en, r)
 			if err != nil {
 				return Activity{}, err
@@ -239,7 +243,26 @@ func (b builder) row(en eventlog.Entry, rules bool) (Row, error) {
 			return Row{}, err
 		}
 	}
+	if ev.Type == delivery.EvRead && ev.Actor.Type == domain.ActorAgent && !en.Tombstone { // 替本人标的已读：撤销走 POST /deliveries/{id}/unread
+		if row.Revert, err = b.unreadState(ev); err != nil {
+			return Row{}, err
+		}
+	}
 	return row, nil
+}
+
+// unreadState：之后对同一条投递有过撤销（delivery.unread）就不再给撤销；能否撤成仍由命令判定。
+func (b builder) unreadState(ev domain.Event) (*RevertState, error) {
+	es, err := eventlog.ReadObject(b.tx, ev.Object)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range es {
+		if x.Event.Seq > ev.Seq && x.Event.Type == delivery.EvUnread {
+			return &RevertState{Why: RevertReverted}, nil
+		}
+	}
+	return &RevertState{OK: true}, nil
 }
 
 // revertState：之后有撤销这一条的 item.revert 就不再给撤销；回答之后续接了运行的另标 Resumed。
@@ -278,13 +301,13 @@ type Origin struct {
 	Agent string `json:"agent,omitempty"` // session 时是发起会话所属的 Agent
 }
 
-// originOf 由拉起这次运行的那条事件认出发起方：后台运行看 background.launched，续接看 resume.launched，
-// 拉起命令出自委派时看子事项的 delegation.created（委派即开工的拉起记录操作者就是委派的人）。
+// originOf 由拉起这次运行的那条事件认出发起方：规则拉起看 background.launched，续接看 resume.launched，
+// 委派即开工与 @ 看子事项上带这次运行的 delegation.dispatched（操作者就是委派的人）。
 func (b builder) originOf(run domain.Run) (*Origin, error) {
 	if run.Category == domain.RunSourceBatch {
 		return &Origin{Kind: "source"}, nil
 	}
-	es, err := eventlog.Query(b.tx, eventlog.Filter{Run: run.ID, Types: []string{evBgLaunched, "resume.launched"}}, 0, 1)
+	es, err := eventlog.Query(b.tx, eventlog.Filter{Run: run.ID, Types: []string{evBgLaunched, "resume.launched", evDispatched}}, 0, 1)
 	if err != nil || len(es) == 0 {
 		return &Origin{Kind: "unknown"}, err
 	}
@@ -357,6 +380,9 @@ func RunTrailOf(tx *store.Tx, p policy.Policy, r Request, rules bool) (RunTrail,
 		return RunTrail{}, err
 	}
 	for _, en := range ens {
+		if launchedByDelegation(en) {
+			continue
+		}
 		row, err := b.row(en, rules)
 		if err != nil {
 			return RunTrail{}, err

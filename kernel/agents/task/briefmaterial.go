@@ -721,7 +721,7 @@ func dueSection(tx *store.Tx, all []domain.Item, td items.TodayList, w window, n
 	byID := map[string]domain.Item{}
 	for _, it := range all {
 		byID[it.ID] = it
-		if it.Deadline == nil || !(it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput) {
+		if it.Deadline == nil || !(it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseReview) {
 			continue
 		}
 		switch day := items.Today(*it.Deadline); {
@@ -902,7 +902,7 @@ func openItemsSection(tx *store.Tx, all []domain.Item, now time.Time, p briefPla
 	}
 	var sel []domain.Item
 	for _, it := range all {
-		if it.Kind == domain.KindBrief || !p.inScope(it) || !(it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput) {
+		if it.Kind == domain.KindBrief || !p.inScope(it) || !(it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseReview) {
 			continue
 		}
 		sel = append(sel, it)

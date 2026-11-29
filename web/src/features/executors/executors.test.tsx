@@ -81,8 +81,11 @@ describe("谁在替你干活（§6.17）", () => {
     mount(server().impl);
     const paseo = await screen.findByRole("article", { name: "Paseo · quick @ mbp" });
     expect(within(paseo).getByText("修登录超时")).toBeInTheDocument();
-    expect(within(paseo).queryByText("写周报")).not.toBeInTheDocument(); // 已完成的不算手上的事
-    expect(within(paseo).getByText("周报已写")).toBeInTheDocument();
+    expect(within(within(paseo).getByRole("list", { name: "手上的事" })).queryByText("写周报")).not.toBeInTheDocument(); // 已完成的不算手上的事
+    const reports = within(within(paseo).getByRole("list", { name: "最近交回" }));
+    expect(reports.getByRole("link", { name: "写周报" })).toHaveAttribute("href", "/items/c2"); // 一行：事项 · 结果 · 时间，下面一行摘要
+    expect(reports.getByText(/完成/)).toBeInTheDocument();
+    expect(reports.getByText("周报已写")).toBeInTheDocument();
     expect(within(paseo).getByText("agt_1")).toBeInTheDocument();
     expect(within(paseo).queryByText("agt_0")).not.toBeInTheDocument(); // 失效的会话不列
     expect(within(paseo).queryByRole("button", { name: "移除" })).not.toBeInTheDocument(); // 手上有事不能移除

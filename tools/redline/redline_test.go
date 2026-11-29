@@ -278,3 +278,17 @@ func TestBaselineTestMain(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// 插件只搬运内核渲染好的文字：放进会话的插件模块里出现中文字面量（转述规则之类）即违规；注释、文档字符串、
+// 测试与准备度说明不算。
+func TestPluginInjectingModulesCarryNoText(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "plugins/h/wake/__init__.py", "RELAY = (\"只把横线前的内容转给本人\")\n")
+	write(t, root, "plugins/h/inject/__init__.py", "# 注释可以写中文\n\"\"\"\n文档字符串也可以\n\"\"\"\nx = d[\"text\"]  # 原样注入\n")
+	write(t, root, "plugins/h/wake/readiness.py", "GAP = {\"zh\": \"还没启用\"}\n")
+	write(t, root, "plugins/h/tests/wake/test_wake.py", "T = \"测试里的期望文字\"\n")
+	got := rules(t, root)
+	if !has(got, "plugin-rule-text plugins/h/wake/__init__.py") || len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+}

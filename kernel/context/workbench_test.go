@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
+
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
@@ -33,14 +35,15 @@ func TestWorkbenchOverviewGroupsAndTracking(t *testing.T) {
 	if g := groups[GroupProject+p]; len(g.Items) != OverviewGroupRows || g.More != 2 || g.Query != "apa item list --phase open --project "+p {
 		t.Fatalf("project group: %+v", g)
 	}
-	if g := groups[GroupDecide]; len(g.Items) != 1 || g.Items[0].ID != mine {
-		t.Fatalf("decide group: %+v", g)
+	// 等本人处理的建议只在"等你处理"里（与概览合并成一处），概览里没有单独的"等你决定"组，本会话在跟也不重复列它。
+	if r.Pending == nil || len(r.Pending.Rows) != 1 || r.Pending.Rows[0].Key != PendingProposal+":"+mine {
+		t.Fatalf("pending: %+v", r.Pending)
 	}
 	if _, dup := groups[GroupTracking]; dup {
-		t.Fatal("an item is listed only in its first group")
+		t.Fatal("an item is listed only in one place")
 	}
 	out := r.Inject()
-	for _, want := range []string{"## 等你决定", "## 项目 biz（" + p + "）未结", "另有 2 条未列出：apa item list --phase open --project " + p} {
+	for _, want := range []string{"## 等你处理", "- " + PendingProposal + ":" + mine + " | 主会话建的", "## 项目 biz（" + p + "）未结", "另有 2 条未列出：apa item list --phase open --project " + p} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("lacks %q:\n%s", want, out)
 		}
@@ -74,8 +77,9 @@ func TestWorkbenchIncrementSkipsInvisibleChanges(t *testing.T) {
 	}
 	e.do(t, owner, "item.update", map[string]any{"id": a, "title": "A2"}) // 普通字段，A 不在本会话在跟
 	e.do(t, owner, "item.update", map[string]any{"id": b, "title": "B2"}) // B 是本会话建的
-	if r := e.build(t, Request{Session: "main"}); !eq(ids(r), []string{b}) {
-		t.Fatalf("field updates only for tracked items: %v", ids(r))
+	// B 还是建议：它的变化在"等你处理"里带（一件事只在一处）；A 的普通字段改动不带。
+	if r := e.build(t, Request{Session: "main"}); len(ids(r)) != 0 || !eq(rowKeys(r), []string{PendingProposal + ":" + b}) {
+		t.Fatalf("field updates only for tracked items: %v %v", ids(r), rowKeys(r))
 	}
 	e.do(t, owner, "item.progress", map[string]any{"id": a, "text": "有了新进展"})
 	r := e.build(t, Request{Session: "main"})
@@ -111,7 +115,7 @@ func TestUnattachedDispatchEveryTurnAndInjectBudget(t *testing.T) {
 		many = append(many, Entry{ID: fmt.Sprintf("itm_%04d", i), Title: long, Phase: domain.PhaseOpen, Action: "apa item show x"})
 	}
 	out := Result{Items: many}.Inject()
-	if n := len([]rune(out)); n > InjectBudget || !strings.Contains(out, "条未列出：apa context --scope all") || !strings.HasSuffix(out, envelopeClose+"\n") {
+	if n := len([]rune(out)); n > InjectBudget || !strings.Contains(out, "条未列出：apa context --scope all") || !strings.HasSuffix(out, inject.Wrap("").Close+"\n") {
 		t.Fatalf("budget: %d runes\n%s", n, out[len(out)-200:])
 	}
 	// 工作台概览：多组都满、每组另有未列出的；说明行也计入，整份仍不超过上限。
@@ -121,7 +125,7 @@ func TestUnattachedDispatchEveryTurnAndInjectBudget(t *testing.T) {
 			Query: "apa item list --phase open --project prj_x"})
 	}
 	ov := Result{Overview: groups}.Inject()
-	if n := len([]rune(ov)); n > InjectBudget || !strings.Contains(ov, "条未列出") || !strings.HasSuffix(ov, envelopeClose+"\n") {
+	if n := len([]rune(ov)); n > InjectBudget || !strings.Contains(ov, "条未列出") || !strings.HasSuffix(ov, inject.Wrap("").Close+"\n") {
 		t.Fatalf("overview budget: %d runes", n)
 	}
 }

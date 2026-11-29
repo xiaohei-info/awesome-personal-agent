@@ -45,9 +45,19 @@ type Signal struct {
 	// Notices 只有 other_alerts 给：逐条列出动作没能完成的类别码与机制参数、受影响的事项，展示层据类别码说人话、给下一步。
 	// detail 仍是对象 id 列表；升级前的告警没有类别码。
 	Notices []Notice `json:"notices,omitempty"`
+	// Trips 只有 chain_trips 给：逐条列出被拦下的对象、命令与出自哪次运行；对象不是事项（没有对象的命令记命令名）时
+	// 展示层链到那次运行，不当成事项。detail 仍是对象 id 列表。
+	Trips []TripRow `json:"trips,omitempty"`
 	// Captures 只有 capture_failures 给：按原因类别汇总最近 24 小时没能捕获的对话增量。只含类别、次数、最近时间与项目 id，
 	// 不带对话内容与凭据；展示层据类别说人话。detail 仍是类别列表。
 	Captures []CaptureRow `json:"captures,omitempty"`
+}
+
+// TripRow 是 chain_trips 的一条熔断：object 是被拦下的事项，没有对象的命令为命令名；run 是发出它的运行（有时）。
+type TripRow struct {
+	Object  string `json:"object"`
+	Command string `json:"command,omitempty"`
+	Run     string `json:"run,omitempty"`
 }
 
 // CaptureRow 是 capture_failures 的一类原因：class 取 capture_disabled、kernel_unreachable、no_credentials、
@@ -245,7 +255,7 @@ func build(v khealth.View, rejudgeDays int) Report {
 		sig("outcall", len(v.Outcall.Timeouts)+len(v.Outcall.Failures), outcallWhy, outcallNext, outcall),
 		sig("delivery_backlog", len(v.DeliveryBacklog), "deliveries are queued or retrying without being sent",
 			"channel ext and interruption policy", ids(v.DeliveryBacklog, func(d domain.Delivery) string { return d.ID })),
-		sig("chain_trips", len(v.ChainTrips), "the chain-depth breaker stopped a command or background run, and the owner has not handled that item since (objectless trips clear after 24 hours)",
+		sig("chain_trips", len(v.ChainTrips), "the chain-depth breaker stopped a command or background run, and neither the owner nor an Agent has handled that item since (redelegated, dropped or noted); an objectless trip follows the run that issued it and clears when that run ends, otherwise after 24 hours",
 			"item detail; re-delegate by hand", ids(v.ChainTrips, func(t chain.Trip) string { return t.Object })),
 		sig("agentsmd_drift", len(v.AgentsMDDrift), "a rendered AGENTS.md no longer matches the repo file",
 			"project page", ids(v.AgentsMDDrift, func(d agentsmd.OpenDrift) string { return d.Item })),
@@ -287,6 +297,11 @@ func build(v khealth.View, rejudgeDays int) Report {
 				rep.Signals[i].Captures = append(rep.Signals[i].Captures, CaptureRow{f.Class, f.Count, f.LastAt, f.Project})
 			}
 		}
+		if rep.Signals[i].ID == "chain_trips" {
+			for _, t := range v.ChainTrips {
+				rep.Signals[i].Trips = append(rep.Signals[i].Trips, TripRow{t.Object, t.Command, t.Run})
+			}
+		}
 		if rep.Signals[i].ID == "receipt_failures" {
 			for _, r := range v.ReceiptFailures {
 				rep.Signals[i].Receipts = append(rep.Signals[i].Receipts, ReceiptRejection{r.Object, r.Command, r.Exit, r.Code, r.Reason, r.Credential})
@@ -301,13 +316,13 @@ func build(v khealth.View, rejudgeDays int) Report {
 func outcallCopy(timeouts, failures int) (why, next string) {
 	switch {
 	case timeouts > 0 && failures == 0:
-		return fmt.Sprintf("%d background run(s) timed out and stopped (the item status is unchanged and any written progress is kept), while still the latest run of their target (within 24 hours); timed-out run IDs and queue depth are in detail", timeouts),
+		return fmt.Sprintf("%d background run(s) timed out and stopped (the item status is unchanged and any written progress is kept), while still the latest run of their target (within 24 hours) and the item is neither closed nor picked up by a later delegation under the same parent; timed-out run IDs and queue depth are in detail", timeouts),
 			"runs page (/runs?state=timeout) to inspect the timed-out runs; adjust the background run time limit in Settings › Agents if needed"
 	case timeouts > 0 && failures > 0:
-		return fmt.Sprintf("%d background run(s) timed out and stopped (item status unchanged, written progress kept), and %d Agent run(s) failed (did not start, exited non-zero) or were interrupted (the executor process went away), while still the latest run of their target (within 24 hours); timed-out run IDs, failure fault codes and queue depth are in detail", timeouts, failures),
+		return fmt.Sprintf("%d background run(s) timed out and stopped (item status unchanged, written progress kept), and %d Agent run(s) failed (did not start, exited non-zero), while still the latest run of their target (within 24 hours) and the item is neither closed nor picked up by a later delegation under the same parent; timed-out run IDs, failure fault codes and queue depth are in detail", timeouts, failures),
 			"runs page (/runs?state=timeout) to inspect timed-out runs and Settings › Agents to adjust the time limit; for failed runs, fix what the fault code names on the host and start again"
 	case failures > 0:
-		return "an Agent run failed (did not start, exited non-zero) or was interrupted (the executor process went away), and it is still the latest run of its target (within 24 hours); its result was not recorded and the item was not changed; queue depth, longest wait and each failure's fault code are in detail",
+		return "an Agent run failed (did not start, exited non-zero), and it is still the latest run of its target (within 24 hours); it clears once the item is done or dropped, or a later delegation under the same parent succeeds or is running (interrupted runs are not failures); its result was not recorded and the item was not changed; queue depth, longest wait and each failure's fault code are in detail",
 			"run detail or the item; fix what the fault code names on the host, then start it again from the item or the schedule; if queues stay backed up, raise the matching quota in run settings"
 	default:
 		return "", "runs page (/runs) to inspect runs, or Settings › Agents to adjust the background run time limit"

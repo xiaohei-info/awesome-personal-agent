@@ -327,8 +327,8 @@ func TestCallerCannotWriteDepth(t *testing.T) {
 	}
 }
 
-// 对外入口不指明来源（Chain 零值）时由管线推定：委派、回执、提问、Web 回答都沿用当前深度不清零，
-// 只有本人在 Web 重新委派开始新链路（ACT-DEP-03）。
+// 对外入口不指明来源（Chain 零值）时由管线推定：回执、提问、Web 回答都沿用当前深度不清零；
+// 本人发起的派活开始新链路——Web 上的本人，或持 delegate 钥匙的主会话按本人的话再派（ACT-DEP-03，2026-11-29 改写，决定 108）。
 func TestDefaultChainKeepsDepthUntilOwnerRedelegates(t *testing.T) {
 	e := setup(t, 8)
 	root := e.newID(e.do(owner, "item.create", map[string]any{"kind": "task", "title": "r", "phase": "open"}, command.Chain{}))
@@ -359,8 +359,8 @@ func TestDefaultChainKeepsDepthUntilOwnerRedelegates(t *testing.T) {
 		t.Fatalf("report depth = %d, want %d", got, want)
 	}
 	again := e.newID(e.do(e.as("DEL"), "delegate.create", map[string]any{"parent": root, "assignee": workHost}, command.Chain{}))
-	if got := e.depth(again); got != e.depth(root) || got == 0 {
-		t.Fatalf("main-session delegation depth = %d, parent %d", got, e.depth(root))
+	if got := e.depth(again); got != 0 {
+		t.Fatalf("main-session delegation starts a new chain: depth = %d", got)
 	}
 	fresh := e.newID(e.do(owner, "delegate.create", map[string]any{"parent": root, "assignee": workHost}, command.Chain{}))
 	if got := e.depth(fresh); got != 0 {

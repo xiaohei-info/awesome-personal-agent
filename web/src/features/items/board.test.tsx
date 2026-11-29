@@ -7,7 +7,7 @@ import { App } from "../../app/App";
 import { resetToasts, undoLatest } from "../../app/ui";
 import { feature } from "./index";
 
-// 看板（界面设计 §9.4、决定 108）：列规则、拖放与「移到…」、撤销、窄屏。替身按 api/items 的契约应答，
+// 看板（界面设计 §9.4、决定 115）：列规则、拖放与「移到…」、撤销、窄屏。替身按 api/items 的契约应答，
 // 进入条件照内核：进等待要 waiting_on，委派进完成要 evidence，进等你决定要已有问题。
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 type It = Record<string, any>;
@@ -64,7 +64,7 @@ describe("事项看板", () => {
     await user.click(await screen.findByRole("button", { name: "看板" }));
     expect(screen.getByTestId("where")).toHaveTextContent("layout=board");
     const board = await screen.findByRole("group", { name: "看板" });
-    expect(within(board).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["等你决定", "进行中", "等待", "已完成", "建议"]);
+    expect(within(board).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["等你决定", "待验收", "进行中", "等待", "已完成", "建议"]);
     expect(within(col("进行中")).getByRole("link", { name: "甲" })).toBeInTheDocument();
     expect(within(col("建议")).queryByRole("link", { name: "新建议" })).toBeNull();
     expect(within(col("建议")).getByRole("link", { name: "去看建议" })).toHaveAttribute("href", "/proposals");
@@ -88,8 +88,8 @@ describe("事项看板", () => {
     await waitFor(() => expect(within(col("等待")).getByRole("link", { name: "甲" })).toBeInTheDocument());
   });
 
-  it("等你决定不能拖入拖出，建议不能拖入；不发请求、给出原因", async () => {
-    const s = server([mk("a", { title: "甲" }), mk("q", { phase: "needs_input", title: "选供应商" })]);
+  it("等你决定与待验收不能拖入拖出，建议不能拖入；不发请求、给出原因", async () => {
+    const s = server([mk("a", { title: "甲" }), mk("q", { phase: "needs_input", title: "选供应商" }), mk("r", { phase: "review", title: "交回的活" })]);
     mount(s.impl);
     await screen.findByRole("link", { name: "甲" });
     expect(card("选供应商")).not.toHaveAttribute("draggable");
@@ -98,6 +98,11 @@ describe("事项看板", () => {
     drag("甲", "建议");
     expect(await screen.findByText("不能拖回建议")).toBeInTheDocument();
     expect(within(card("选供应商")).queryByRole("button", { name: "移到…" })).toBeNull();
+    expect(card("交回的活")).not.toHaveAttribute("draggable");
+    expect(within(card("交回的活")).getByRole("link", { name: "去验收" })).toHaveAttribute("href", "/items/r");
+    expect(within(card("交回的活")).queryByRole("button", { name: "移到…" })).toBeNull();
+    drag("甲", "待验收");
+    expect(await screen.findByText("待验收由执行者做完交回，不能拖进来")).toBeInTheDocument();
     expect(writes(s)).toEqual([]);
   });
 

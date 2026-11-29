@@ -88,7 +88,7 @@ describe("诊断 › 运行记录（flow-bg-main-session、flow-outcall-limits�
     expect(screen.getByText("讨论里 @")).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "团队" })[0]).toHaveAttribute("href", "/executors/team");
     expect(screen.getByText("mbp")).toBeInTheDocument();
-    expect(screen.getByText(/模型 m1（本次指定） · 思考：执行者自带/)).toBeInTheDocument();
+    expect(screen.getByText(/M1（本次指定） · 思考：执行者自带/)).toBeInTheDocument();
     expect(screen.getByText(/开工了/)).toBeInTheDocument();
     expect(screen.getByText(/给正在跑的.*追加了要求/)).toHaveTextContent("顺便补测试"); // 递话与它的送达结果在轨迹里
     expect(screen.getByText(/追加的话没递到/)).toHaveTextContent("执行者那边没接收");

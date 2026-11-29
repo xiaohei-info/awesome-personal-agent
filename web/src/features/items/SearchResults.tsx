@@ -3,8 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useT } from "../../app/i18n";
 import { useSession } from "../../app/session";
 import { ErrorNote } from "../../app/errors";
-import { EmptyState, Highlight, Skeleton, terms } from "../../app/ui";
-import { Val } from "../../app/values";
+import { EmptyState, Highlight, Skeleton, StatusTag, statusOf, terms } from "../../app/ui";
 import type { Item } from "./ItemsPage";
 import { strings } from "./strings";
 
@@ -95,7 +94,7 @@ function HitRow({ h, q }: { h: SearchHit; q: string }) {
         <Link className="trow-title" to={to} state={{ list: location.search }}><Highlight text={h.title} q={q} /></Link>
         <span className="sub reasons">
           {h.project_name && <span>{h.project_name}</span>}
-          {h.phase && <span className={h.phase === "needs_input" ? "bad" : undefined}><Val k="phase" id={h.phase} /></span>}
+          {h.phase && <StatusTag status={statusOf(h.phase)} />}
           {h.updated && <span>{h.updated}</span>}
         </span>
         <button type="button" className="quiet" aria-expanded={open} onClick={() => void expand()}>{open ? t.collapse : t.expandHit}</button>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Clamp, Disclosure, Markdown } from "../../app/ui";
+import { Disclosure, LongText } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
@@ -82,7 +82,7 @@ export function GuidelineCard({ p }: { p: Project }) {
       )}
       {g && (
         <>
-          {text ? <Clamp lines={8}><Markdown source={text} from={3} /></Clamp> : <p className="sub">{t.noActiveGuideline}</p>}
+          {text ? <LongText source={text} from={3} lines={12} /> : <p className="sub">{t.noActiveGuideline}</p>}
           {repos.length > 0 && (
             <ul className="plain guideline-repos" aria-label={t.guidelineRepos}>
               {repos.map((r) => <RepoLine key={r.remote} r={r} />)}

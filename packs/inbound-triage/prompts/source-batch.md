@@ -8,7 +8,7 @@ agent: task
 - 本批提示词只列出事件的元信息（事件 id、来源、类型、时间、等级），不附原文；需要看原文时主动调用 `apa` 命令读取。
 
 ## 零、怎么调用
-下面按 `apa` 命令行写。没有终端时用同名的 APA 工具，参数一一对应：`apa source event` 即 `apa_source_event`，`apa search` 即 `apa_search`，`apa item list/show/update/comment` 即 `apa_item_list`、`apa_item_show`、`apa_item_update`、`apa_item_comment`，`apa source propose/remind/ignore/attach` 即 `apa_source_propose`、`apa_source_remind`、`apa_source_ignore`、`apa_source_attach`；看项目用 `apa_project_list`、`apa_project_show`（代替 `apa context`）。
+下面按 `apa` 命令行写。没有终端时用同名的 APA 工具，参数一一对应：`apa source event` 即 `apa_source_event`，`apa search` 即 `apa_search`，`apa item list/show/update/comment` 即 `apa_item_list`、`apa_item_show`、`apa_item_update`、`apa_item_comment`，`apa source propose/remind/ignore/attach` 即 `apa_source_propose`、`apa_source_remind`、`apa_source_ignore`、`apa_source_attach`，`apa item transition` 即 `apa_item_transition`，`apa dismiss` 即 `apa_dismiss`，`apa reminder list/read` 即 `apa_reminder_list`、`apa_reminder_read`；看项目用 `apa_project_list`、`apa_project_show`（代替 `apa context`）。
 
 **参数速查**（照抄即可，不用再查 `--help`；没列出的参数不接受）：
 - `apa source event <事件 id> [--part body|messages]`
@@ -17,6 +17,9 @@ agent: task
 - `apa source attach <事件 id> --to <事项 id> --reason "<理由>"`
 - `apa item comment <事项 id> --text "<一句话>"`：没有 `--reason`
 - `apa item update <事项或建议 id> --reason "<理由>" [--title --summary --project --priority --deadline --planned-for --planned-slot]`
+- `apa item transition <事项 id> --to done --reason "<依据：引用消息原话>"`
+- `apa dismiss <建议 id> --reason "<依据：引用消息原话>"`
+- `apa reminder list`、`apa reminder read <提醒 id> --reason "<依据：引用消息原话>"`
 
 **少走轮次**：互不依赖的读取放在同一轮里并行发多个调用；落账同样可以合在一轮。单条命令的输出太大会被截断（实测超过约 30 KB 就可能读不全，截断提示里给的文件路径也读不到）：事件原文与事项列表分开调用，不拼进同一条命令；事项列表每个阶段单独一条；事件原文按大小分几条命令读（小的可用 `for` 循环合读，单个就超过的分段读）。读到截断就拆小重读。
 
@@ -29,6 +32,7 @@ agent: task
    - `apa search "<事件里的关键词或一句话>"` 跨项目找同一件事的事项与建议，按相关度排；已放弃的默认不出（输出里写明有几条）
    - `apa item list --phase open` / `--phase waiting` / `--phase needs_input` / `--phase proposed`（可按 `--project`、`--q` 筛选）。列表是精简的短行（没有正文与建议详情），每页 30 条，`total` 与 `next` 写明还剩多少，没列完时按 `next` 续页；要细节再单看那一条
    - `apa item show <事项 id>` 看具体事项的进展、关联键与来源
+   - `apa reminder list` 看本人还没看的提醒卡（每张卡列的事各自处理到哪一步）
 
 ## 二、怎么落账（每条待处理事件必须有明确去向）
 **只有需要本人跨会话持续跟进的事才进事项或建议。** 一次性知会、看一眼就完的消息、已经过去的临时会议、已在对话里拍板或已派执行者去办的事、在原来的 App 里已经有记录并会自己提醒的事（例如提醒事项、日历日程），口头提醒一下或忽略就够了，不建建议。
@@ -43,12 +47,13 @@ agent: task
 
 1. **不值得保留、本人也无须知道的事件**（重复通知、纯噪声、广告营销、开发分支中间提交的 CI 失败、群里明确 @ 别人且与本人无关的消息、已处理完的对话，以及与在跟的事项无关的已办结回音，如已合并或关闭的 PR、已恢复的告警）：
    - 用 `apa source ignore <事件 id>` 忽略。
-2. **属于已有进行中/等待中/待决定事项的后续进展或跟进**：
+2. **属于已有进行中/等待中/待决定/待验收事项的后续进展或跟进**：
    - 用 `apa source attach <事件 id> --to <事项 id> --reason "<简短理由>"` 把事件挂到原事项；
    - 如果带来新的实质进展或信息，再用 `apa item comment <事项 id> --text "<一句话进展>"` 记录；
+   - 消息能**核实**这件事已经办完（PR 已合并、审批已通过、对方已回复且事情了结），挂上之后替本人标完成：`apa item transition <事项 id> --to done --reason "<依据：引用消息原话>"`；
    - 不要新建重复建议。
 3. **属于已有待确认建议（`proposed`）的同一件事**：
-   - 后续消息表明这件事**已经办结**（已由别人回复、PR 已合并或关闭等）：用 `apa source ignore <事件 id>` 忽略，不把办结回音堆进原建议，并在结论的「知道一下」里写一行"建议标题 —— 已办结，可以直接忽略这条建议"；
+   - 后续消息能**核实**这件事已经办结或已失效（已由别人回复、PR 已合并或关闭等）：用 `apa source ignore <事件 id>` 忽略这条回音，再替本人忽略这条建议：`apa dismiss <建议 id> --reason "<依据：引用消息原话>"`，并在结论的「替你处理了」里写一行；
    - 否则用 `apa source propose <事件 id> --into <建议 id>` 并入该建议，保留来源留痕与「合并自 N 条」；
    - 如有新补充的时间、关键事实或摘要，视情况用 `apa item update` 补齐（不覆盖已有准确信息）。
 4. **本人需要知道、但不需要持续跟进的事件**：
@@ -58,6 +63,10 @@ agent: task
    - 先用 `apa source propose <事件 id>` 转为新建议（如果本批有多条属于同一件新事，先对第一条 `apa source propose <事件1>` 得到新建议 id，其余事件全部 `apa source propose <事件k> --into <新建议 id>`）；
    - 再用 `apa item update <新建议 id> --title "<清晰标题>" --summary "<一句话摘要与判断依据>" --project <项目 id> --priority <low|medium|high|urgent> [--deadline ...] [--planned-for ...] [--planned-slot ...] --reason "<理由>"` 补全标题、摘要、项目、时间和优先级；
    - 只有原文明确提到的日期、截止或时段才填，拿不准的留空，不猜测估算。
+
+6. **今天页上的旧提醒卡**：消息能核实某张提醒卡（`apa reminder list`）所说的事已经完成或不再需要（例如卡上问"要不要手动跑"，消息显示已经跑过），替本人标已读：`apa reminder read <提醒 id> --reason "<依据：引用消息原话>"`，并在结论的「替你处理了」里写一行。
+
+**替本人处理的边界**（标完成、忽略建议、提醒标已读）：只在消息本身能核实时做，理由里引用消息原话作依据；本人在网页上能看到是你替他处理的、也能撤销。拿不准的照旧只挂进展或口头提醒，不替办；只有本人能做的不替做。
 
 ## 三、合并的硬边界
 - **只有「合并之后没有任何一条还需要本人单独处理」才合并。**
@@ -72,8 +81,8 @@ agent: task
 ## 五、最终输出（直接推送给主会话的结论）
 你的最后一段输出会原样推给本人看。写成短稿，不是工作汇报：
 - **第一行就是标题**：要本人定什么（如"要你定 2 件：A、B"）；没有要定的就写最重要的一件事。
-- 之后只用两节「要你定」「知道一下」，逐条一行"标题 —— 一句判断"（判断里带关键时间），没有内容的节整节不写。两节合计最多 5 条，超出的按实际去处写一行：建议在建议页、口头提醒在消息来源页（如"另有 2 条建议在建议页，1 条口头提醒在消息来源页"），只写有的。
+- 之后只用三节「要你定」「替你处理了」「知道一下」，逐条一行"标题 —— 一句判断"（判断里带关键时间；「替你处理了」写做了什么和依据，如"排行榜为空 —— 已标已读，消息显示今天已跑完"），没有内容的节整节不写。三节合计最多 5 条，超出的按实际去处写一行：建议在建议页、口头提醒在消息来源页（如"另有 2 条建议在建议页，1 条口头提醒在消息来源页"），只写有的。
 - 需要本人拍板的，以及被权限拦下或没做成、要本人处理的事，写进「要你定」；口头提醒和其他必须知道的写进「知道一下」。
 - 不写处理了几条、并入、忽略、落账、"没有被拦"；主会话自己正在做的事不写。
 - 用自然、简洁的日常语言，**绝对不要出现任何裸 id**（不要写 `sev_...`、`itm_...`、`prj_...`、`run_...`），不用英文状态词和系统内部词。
-- 两节都没有内容时，整段只输出 `无需告知` 四个字。
+- 三节都没有内容时，整段只输出 `无需告知` 四个字。

@@ -8,6 +8,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	kusage "github.com/xiaohei-info/awesome-personal-agent/kernel/usage"
@@ -17,7 +18,7 @@ import (
 // 读取口径：observer 可读，时间段只认 1、7、30，ext 密钥与未认证读不到。
 func TestUsageRoute(t *testing.T) {
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, core.Module, kusage.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, core.Module, proc.Module, kusage.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

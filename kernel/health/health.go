@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/direct"
@@ -73,6 +74,8 @@ type Outcall struct {
 	Timeouts    []domain.Run
 	// Failures 是 Agent 运行（任务型、后台）失败且仍是该目标最近一次运行（结束不到 StaleAfter）：运行故障不再转 needs_input，
 	// 这里是它的出口（§6.4、§15.2）。每条带 Run.Fault 类别码；之后同一目标再跑一次（不论成败）即被取代。
+	// 目标事项已完成或放弃、或同一父事项下更晚的委派已成功或还在跑（重派接续）的不算（Timeouts 同）。被中断的不是失败，
+	// 由讨论里的说明与发起方的通知交代（§13.6），不在这里。
 	Failures []domain.Run
 }
 
@@ -320,19 +323,60 @@ func outcall(tx *store.Tx, now time.Time) (Outcall, error) {
 	for _, r := range recs { // 按序号升序
 		latest[key(r.Run)] = r.Run.ID
 	}
-	for _, r := range recs {
+	agent := func(c domain.RunCategory) bool {
+		return c == domain.RunTask || c == domain.RunBackground || c == domain.RunSourceBatch
+	}
+	for i, r := range recs {
 		current := latest[key(r.Run)] == r.Run.ID && (r.Run.FinishedAt == nil || now.Sub(*r.Run.FinishedAt) < StaleAfter)
-		switch {
-		case !current:
-		case r.Run.State == domain.RunTimeout && (r.Run.Category == domain.RunTask || r.Run.Category == domain.RunBackground || r.Run.Category == domain.RunSourceBatch):
-			// 只算 Agent 后台运行（含任务型与来源批处理：同一个时限，同一个说法，§13.6）；来源抓取与判断、生成调用的超时不经这里。
+		bad := agent(r.Run.Category) && (r.Run.State == domain.RunTimeout || r.Run.State == domain.RunFailed)
+		if !current || !bad {
+			continue
+		}
+		if done, err := settledRun(tx, r.Run, recs[i+1:]); err != nil || done {
+			if err != nil {
+				return Outcall{}, err
+			}
+			continue
+		}
+		// 只算 Agent 后台运行（含任务型与来源批处理：同一个时限，同一个说法，§13.6）；来源抓取与判断、生成调用的超时不经这里。
+		if r.Run.State == domain.RunTimeout {
 			out.Timeouts = append(out.Timeouts, r.Run)
-		case (r.Run.State == domain.RunFailed || r.Run.State == domain.RunInterrupted) && (r.Run.Category == domain.RunTask || r.Run.Category == domain.RunBackground || r.Run.Category == domain.RunSourceBatch):
-			// 被中断的也列在这里（类别码 interrupted、unreachable）：今天页逐件一行，带重跑、改派、放弃（§15.2）。
+		} else {
 			out.Failures = append(out.Failures, r.Run)
 		}
 	}
 	return out, nil
+}
+
+// settledRun 报告失败或超时的运行 r 已没有要本人处理的：目标事项已完成或放弃，或同一父事项下的委派子单在 r 之后
+// 又有一次运行成功或还在跑（重派接续了这件事）。later 是 r 之后入队的运行（按序号升序）。
+func settledRun(tx *store.Tx, r domain.Run, later []proc.Record) (bool, error) {
+	if !strings.HasPrefix(r.Target, "itm_") {
+		return false, nil
+	}
+	if ok, err := terminal(tx, r.Target); ok || err != nil {
+		return ok, err
+	}
+	parent, ok, err := items.ParentOf(tx, r.Target)
+	if err != nil || !ok {
+		return false, err
+	}
+	for _, n := range later {
+		switch n.Run.State {
+		case domain.RunSucceeded, domain.RunRunning, domain.RunQueued:
+		default:
+			continue
+		}
+		if !strings.HasPrefix(n.Run.Target, "itm_") {
+			continue
+		}
+		if p, ok, err := items.ParentOf(tx, n.Run.Target); err != nil {
+			return false, err
+		} else if ok && p == parent {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func queueHealth(s proc.QueueStat) QueueHealth {
@@ -463,6 +507,28 @@ func isNotFound(err error) bool {
 	return errors.As(err, &de) && de.Code == domain.CodeNotFound
 }
 
+// tripHandled 报告熔断（序号 seq）所拦的事项此后已被处理：已终结，或本人或在场的 Agent（不是规则、系统，也不是还在连锁里的
+// 后台运行）之后在它上面又做过事（重派、放弃、写进展说明处理）。
+func tripHandled(tx *store.Tx, obj string, seq int64) (bool, error) {
+	if ok, err := terminal(tx, obj); ok || err != nil {
+		return ok, err
+	}
+	after := seq
+	for {
+		es, err := eventlog.Query(tx, eventlog.Filter{Object: obj, Live: true}, after, 500)
+		if err != nil || len(es) == 0 {
+			return false, err
+		}
+		for _, en := range es {
+			after = en.Event.Seq
+			a, t := en.Event.Actor, en.Event.Type
+			if !en.Tombstone && (a.Type == domain.ActorHuman || a.Type == domain.ActorAgent && a.Via != domain.ViaRule && a.Run == "") && t != domain.EvHealthAlert && t != domain.EvCommandRejected {
+				return true, nil
+			}
+		}
+	}
+}
+
 // handled 报告告警（序号 seq）所指的对象此后已被处理：是已终结的事项，或本人之后对它做过操作（告警与拒绝不算）。
 // shortcut: 逐条告警读对象的后续事件，告警很多时按对象合并查询。
 func handled(tx *store.Tx, obj string, seq int64) (bool, error) {
@@ -484,18 +550,29 @@ func handled(tx *store.Tx, obj string, seq int64) (bool, error) {
 	}
 }
 
-// openTrips 只留仍是现状的熔断：被拦下的对象之后既没有终结、本人也没处理过；没有对象的命令（Object 是命令名）
-// 无从看现状，过了 StaleAfter 即清除。
+// openTrips 只留仍是现状的熔断：被拦下的对象之后既没有终结、本人或 Agent 也没在它上面处理过（重派、放弃、写明处理）。
+// 没有对象的命令（Object 是命令名）看发出它的运行：运行已结束、或运行的目标事项之后被处理过即清除；不是运行发出的过了 StaleAfter 清除。
 func openTrips(tx *store.Tx, ts []chain.Trip, now time.Time) ([]chain.Trip, error) {
 	var open []chain.Trip
 	for _, t := range ts {
+		obj := t.Object
 		if t.Object == t.Command {
-			if now.Sub(t.At) < StaleAfter {
-				open = append(open, t)
+			if t.Run == "" {
+				if now.Sub(t.At) < StaleAfter {
+					open = append(open, t)
+				}
+				continue
 			}
-			continue
+			rec, err := proc.Get(tx, t.Run)
+			if isNotFound(err) || err == nil && rec.Run.State.Terminal() {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			obj = rec.Run.Target
 		}
-		ok, err := handled(tx, t.Object, t.Seq)
+		ok, err := tripHandled(tx, obj, t.Seq)
 		if err != nil {
 			return nil, err
 		}

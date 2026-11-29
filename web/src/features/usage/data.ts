@@ -1,10 +1,12 @@
 // GET /usage 的形状与图表用的整形。数字只做合计与分组；没有用量数据的只计次数、不估算，分两种：
 // 未提供（执行者的声明里没有 headless.usage）与未回报（声明了、这次没读到）。
+// 类别由内核一处判定（kernel/usage.Classify，主文档 §8.6），页面只按它分页签，不自己猜。
 export type Part = "judge" | "model" | "agent";
-export const PARTS: Part[] = ["judge", "model", "agent"];
+export type Class = "internal" | "daily" | "delegated" | "unclassified";
+export const CLASSES: Class[] = ["internal", "daily", "delegated", "unclassified"];
 export interface Counts { requests: number; reported: number; undeclared?: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number }
-export interface Row extends Counts { part: Part; purpose: string; agent?: string; model?: string }
-export interface Point extends Counts { part: Part; slot: string }
+export interface Row extends Counts { part: Part; class: Class; purpose: string; agent?: string; model?: string }
+export interface Point extends Counts { part: Part; class: Class; slot: string }
 export interface Summary { since?: string; rows: Row[]; slots: string[]; series: Point[] }
 
 const KEYS = ["requests", "reported", "undeclared", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"] as const;
