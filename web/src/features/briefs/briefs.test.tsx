@@ -118,8 +118,11 @@ describe("简报页", () => {
     expect(a.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
     expect(container.querySelector("script")).toBeNull();
     expect(a.queryByRole("link", { name: "点我" })).toBeNull();
-    expect(a.getByText(/点我 数据 相对/)).toBeInTheDocument(); // 不放行的协议与相对路径只显示文字
-    expect(a.queryByRole("link", { name: /数据|相对/ })).toBeNull();
+    expect(a.getByText(/点我 数据/)).toBeInTheDocument(); // 不放行的协议只显示文字
+    expect(a.queryByRole("link", { name: /数据/ })).toBeNull();
+    const site = a.getByRole("link", { name: "相对" }); // 本站地址走站内路由，不开新窗口
+    expect(site).toHaveAttribute("href", "/judgments/x");
+    expect(site).not.toHaveAttribute("target");
     expect(container.querySelector("a[href^='javascript'], a[href^='data']")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
     expect(a.getByRole("button", { name: "加载图片：x" })).toBeInTheDocument();

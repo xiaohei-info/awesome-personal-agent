@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { errorText as msg, useLang, useT, type Lang } from "../../app/i18n";
 import { useRaw } from "../../app/raw";
+import { MarkdownInline } from "../../app/ui";
 import { rowsUsing, type Delivery } from "../settings-notify/matrix";
 import { rstrings as notify } from "../settings-notify/strings";
 import { strings } from "./strings";
@@ -179,7 +180,7 @@ function Fields({ d, lang, config, setConfig, secrets, setSecrets, saved }: {
       <label key={f.key}>{label}
         <input type={f.kind === "url" ? "url" : f.kind === "number" ? "number" : "text"} value={config[f.key] ?? f.default ?? ""}
           onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })} />
-        {f.hint && <span className="sub">{f.hint[lang]}</span>}
+        {f.hint && <MarkdownInline className="sub" source={f.hint[lang]} />}
       </label>
     );
   };

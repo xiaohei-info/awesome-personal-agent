@@ -3,6 +3,7 @@ import { useSession } from "../../app/session";
 import { HostedMaterial } from "./HostedMaterial";
 import { useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
+import { Markdown } from "../../app/ui";
 import { strings } from "./strings";
 import { Val } from "../../app/values";
 import { LinkWhere, isLink, type LinkInfo } from "./LinkOpen";
@@ -81,7 +82,7 @@ function Guideline({ m }: { m: Mat }) {
       <h3>{m.title}</h3>
       {error != null && <ErrorNote error={error} />}
       {text === "" && <p className="sub">{t.noActiveRevision}</p>}
-      {text && <pre>{text}</pre>}
+      {text && <Markdown source={text} from={4} />}
     </article>
   );
 }
