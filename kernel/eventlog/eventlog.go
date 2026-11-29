@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock/wall"
@@ -315,7 +316,12 @@ func ReadMentioning(tx *store.Tx, message string) ([]Entry, error) {
 type Filter struct {
 	Actor, Object, Type, Grant, Imported string
 	Tier                                 string // 事件依据里的档位（basis.tier），如 rules：规矩改动清单按它取（§14.3）
-	Live                                 bool
+	// Run 只取与一次运行有关的事件：运行凭据写的（actor.run）、拉起它的（载荷 run_id）与派出它的（载荷 dispatch.run）。
+	// shortcut: 按 JSON 字段全表扫描，事件量大到拖慢运行轨迹时给 actor.run 建表达式索引。
+	Run string
+	// Types 非空时只取这些类型；Skip 里的类型不取。
+	Types, Skip []string
+	Live        bool
 }
 
 // Query 返回序号大于 after、满足 f 的至多 limit 条事件，按序号升序（审计页用）。
@@ -339,6 +345,22 @@ func query(tx *store.Tx, f Filter, cursor string, bound int64, order string, lim
 	for _, c := range []struct{ col, val string }{{"json_extract(actor, '$.principal')", f.Actor}, {"object", f.Object}, {"type", f.Type}, {"grant_id", f.Grant}, {"import_batch", f.Imported}, {"json_extract(NULLIF(basis, ''), '$.tier')", f.Tier}} {
 		if c.val != "" {
 			sql, args = sql+" AND "+c.col+" = ?", append(args, c.val)
+		}
+	}
+	if f.Run != "" {
+		sql += " AND (json_extract(actor, '$.run') = ? OR (json_valid(payload) AND (json_extract(payload, '$.run_id') = ? OR json_extract(payload, '$.dispatch.run') = ?)))"
+		args = append(args, f.Run, f.Run, f.Run)
+	}
+	for _, set := range []struct {
+		op    string
+		types []string
+	}{{" IN ", f.Types}, {" NOT IN ", f.Skip}} {
+		if len(set.types) == 0 {
+			continue
+		}
+		sql += " AND type" + set.op + "(?" + strings.Repeat(", ?", len(set.types)-1) + ")"
+		for _, t := range set.types {
+			args = append(args, t)
 		}
 	}
 	if f.Live {

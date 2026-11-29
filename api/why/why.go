@@ -37,6 +37,7 @@ func Routes(st *store.Store) core.RouteGroup {
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/why/{id}", Handler: h.why})
 		r.Handle(core.Route{Method: "GET", Path: "/audit/events", Handler: h.audit})
+		r.Handle(core.Route{Method: "GET", Path: "/audit/activity", Handler: h.activity})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/{id}/trace", Handler: h.messageTrace})
 		r.Handle(core.Route{Method: "GET", Path: "/items/{id}/trace", Handler: h.itemTrace})
 		r.Handle(core.Route{Method: "GET", Path: "/items/{id}/thread", Handler: h.itemThread})
@@ -170,6 +171,57 @@ func (h *handlers) audit(w http.ResponseWriter, r *http.Request, p *core.Princip
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"events": steps})
 }
 
+// activity 是操作记录（?view=&agent=&actor=&object=&run=&type=&before=&limit=，§15.3）。规矩改动的前值后值只给
+// Web 本人与权限卡开放了"改日常规则与提醒"的调用方（与撤回同一组），其余只见这一行本身。外部钥匙只给信封（§14.14）。
+func (h *handlers) activity(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	if err := readable(p); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	before, err := intQuery(q.Get("before"), "before")
+	if err != nil {
+		return err
+	}
+	limit, err := intQuery(q.Get("limit"), "limit")
+	if err != nil {
+		return err
+	}
+	level := p.Caller.Level
+	if p.Caller.External() {
+		level = authz.LevelObserver
+	}
+	rules := p.Web
+	if !rules && !p.Caller.External() {
+		_, rej, err := core.Decide(h.st, r, p, authz.GroupRules, "/audit", "api:"+r.URL.Path)
+		rules = err == nil && rej == nil
+	}
+	req := kwhy.ActivityRequest{Actor: p.Caller.Actor, Level: level, View: q.Get("view"), Agent: q.Get("agent"), Principal: q.Get("actor"),
+		Object: q.Get("object"), Run: q.Get("run"), Type: q.Get("type"), Before: before, Limit: int(limit), Rules: rules}
+	var out kwhy.Activity
+	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		out, err = kwhy.ActivityOf(tx, pol, req)
+		return err
+	}); err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, out)
+}
+
+func intQuery(v, key string) (int64, error) {
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return 0, domain.NewError(domain.CodeInvalidRequest, key+" must be an integer", "send a number")
+	}
+	return n, nil
+}
+
 func isNotFound(err error) bool {
 	var de *domain.Error
 	return errors.As(err, &de) && de.Code == domain.CodeNotFound
@@ -285,9 +337,8 @@ func (h *handlers) itemThread(w http.ResponseWriter, r *http.Request, p *core.Pr
 	return core.WriteJSON(w, http.StatusOK, t)
 }
 
-// RuleChangeRoutes 是规矩改动清单（§14.3 3a 的兜底，附录 B.2）：只给 Web 本人。
+// RuleChangeRoutes 是规矩改动的撤回（§14.3 3a 的兜底，附录 B.2）；改动本身随操作记录列出（GET /audit/activity?view=rules）。
 //
-//	GET  /audit/rule-changes?agent=&before=&limit=   3a 改动，带前值、后值与能否撤回
 //	POST /audit/rule-changes/{seq}/revert            按次撤回一条
 //	POST /audit/rule-changes/revert  {"agent"}       按 Agent 批量撤回（逐条，各自成败）
 //
@@ -295,7 +346,6 @@ func (h *handlers) itemThread(w http.ResponseWriter, r *http.Request, p *core.Pr
 func RuleChangeRoutes(st *store.Store, x *command.Executor) core.RouteGroup {
 	h := &ruleChanges{st: st, x: x}
 	return func(r *core.Router) {
-		r.Handle(core.Route{Method: "GET", Path: "/audit/rule-changes", Handler: h.list})
 		r.Handle(core.Route{Method: "POST", Path: "/audit/rule-changes/{seq}/revert", MaxBody: 1 << 10, Handler: h.revertOne})
 		r.Handle(core.Route{Method: "POST", Path: "/audit/rule-changes/revert", MaxBody: 1 << 10, Handler: h.revertAgent})
 	}
@@ -313,26 +363,6 @@ func (h *ruleChanges) ownerOnly(r *http.Request, p *core.Principal) error {
 	}
 	_, err := core.Authorize(h.st, r, p, authz.GroupRules, "/rule-changes", "api:"+r.URL.Path)
 	return err
-}
-
-func (h *ruleChanges) list(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	if err := h.ownerOnly(r, p); err != nil {
-		return err
-	}
-	q := r.URL.Query()
-	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	var out []kwhy.RuleChange
-	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) {
-		out, err = kwhy.RuleChanges(tx, q.Get("agent"), before, limit)
-		return
-	}); err != nil {
-		return err
-	}
-	if out == nil {
-		out = []kwhy.RuleChange{}
-	}
-	return core.WriteJSON(w, http.StatusOK, map[string]any{"changes": out})
 }
 
 // revert 撤回 seq 那一次；撤不回时返回 409 与原因码（reason）。

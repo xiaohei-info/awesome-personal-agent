@@ -1,35 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyState, Skeleton } from "../../app/ui";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Route, Routes, useParams, useSearchParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
-import { useItemTitle, useNames } from "../../app/names";
+import { useItemTitle, useNamed, useNames } from "../../app/names";
 import { useRaw } from "../../app/raw";
 import { useLabel, Val } from "../../app/values";
+import { inFlight, took, type ItemRef, type Origin, type RunSnapshot } from "../../app/running";
+import { ExecutorLink, ModelLine, StopRun } from "../executors/RunBits";
+import { ActivityList, type Activity } from "../audit/AuditPage";
 import { strings } from "./strings";
 
-// 形状对应 GET /v1/runs?state=&category=&before=&limit=（设计 §6.11，附录 B.2）：按入队顺序升序，本页倒过来当日志读。
-// 只读展示，不做任何判定；失败处理走 needs_input，不提供重试。
-interface Run {
-  agent_name?: string; configured_model?: string; configured_thinking?: string; permission_cap?: string; selection_source?: string;
-  id: string;
-  category: string;
-  runner?: string;
-  launch?: string;
-  target: string;
-  harness?: string;
-  session_id?: string;
-  access?: string;
-  basis?: { policy_version: number; rule_id?: string };
-  chain_depth: number;
-  state: string;
-  exit_code?: number;
-  started_at?: string;
-  finished_at?: string;
-  timeout?: number;
-}
+// 诊断 › 运行记录（设计 §6.11，附录 B.2）：GET /v1/runs?state=&category=&agent=&executor=&before=&limit=，按入队顺序升序，本页倒过来当日志读。
+// 一行一次运行，点开是它的轨迹 /runs/<id>（GET /v1/runs/{id}/trace）：谁发起、为哪件事、哪个执行者、实际生效的模型与思考档、
+// 这次运行写下的每一行；在途的可以停止。连续成功的同一来源拉取折成一组。
+type Run = RunSnapshot & { runner?: string; harness?: string; session_id?: string; access?: string; selection_source?: string; basis?: { policy_version: number; rule_id?: string } };
+interface Trail { run: Run; item?: ItemRef; origin?: Origin; host?: string; label?: string; entries: Activity[] }
 
 const PAGE = 100;
 const KINDS = { all: "", source: "source", agent: "task,background" } as const;
@@ -37,13 +25,7 @@ type Kind = keyof typeof KINDS;
 const FAILED = "failed,timeout";
 
 const at = (s?: string) => (s ? new Date(s).toLocaleString(locale()) : "—");
-const took = (a?: string, b?: string) => {
-  if (!a || !b) return "";
-  const s = Math.max(0, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}`;
-};
-const tone = (state: string) => (state === "succeeded" ? " ok" : state === "failed" ? " bad" : state === "timeout" ? " warn" : "");
-
+const tone = (state: string) => (state === "succeeded" ? " ok" : state === "failed" ? " bad" : state === "timeout" || state === "stopped" ? " warn" : "");
 const isItemRun = (r: Run) => r.category === "background" || r.category === "task";
 
 /** 同一来源连续成功的拉取折成一组；失败、超时与其他运行永远单独一行。 */
@@ -69,56 +51,41 @@ function What({ r, n }: { r: Run; n?: number }) {
   return <>{label("runCategory", r.category)}</>;
 }
 
-function Detail({ r }: { r: Run }) {
-  const t = useT(strings);
-  const label = useLabel();
-  const raw = useRaw();
-  return (
-    <div className="log-detail">
-      <ul aria-label={t.log} className="sub-list">
-        {r.agent_name && <li>{r.agent_name} · {r.runner === "main_session" ? t.mainRole : t.taskRole} · {r.launch === "wake" ? t.wake : t.headless} · {t.cap(label("perm", r.permission_cap ?? "read"))} · {t.sources[r.selection_source as keyof typeof t.sources]}</li>}
-        {r.configured_model && <li>{t.configuredModel(r.configured_model)}</li>}
-        {r.configured_thinking && <li>{t.configuredThinking(r.configured_thinking)}</li>}
-        {r.basis?.rule_id && <li>{t.rule(r.basis.rule_id)}</li>}
-        {r.session_id && <li>{t.session(r.session_id)}</li>}
-        {r.access && <li>{t.access(label("perm", r.access))}</li>}
-        {r.started_at && <li>{t.started(at(r.started_at))}</li>}
-        {r.finished_at && <li>{t.finished(at(r.finished_at))}</li>}
-        {r.chain_depth > 0 && <li>{t.depth(r.chain_depth)}</li>}
-        {r.exit_code !== undefined && <li>{t.exitCode(r.exit_code)}</li>}
-        {r.timeout ? <li>{t.runLimit(r.timeout)}</li> : null}
-        {r.state === "timeout" ? <li>{t.timeoutKept}</li> : null}
-        {isItemRun(r) && <li><Link to={"/items/" + r.target}>{t.openItem}</Link></li>}
-      </ul>
-      {raw && <code className="raw-id">{[r.id, r.target, r.harness, r.runner, r.launch, r.basis ? `policy v${r.basis.policy_version}` : ""].filter(Boolean).join(" · ")}</code>}
-    </div>
-  );
-}
-
-/** 一行日志：时间 · 做了什么 · 结果 · 用时；整行可点，就地展开细节。group 多于一条时是折叠的连续成功拉取。 */
+/** 一行日志：时间 · 做了什么 · 结果 · 用时；整行点进这次运行的轨迹。group 多于一条时是折叠的连续成功拉取，就地展开。 */
 function Line({ runs }: { runs: Run[] }) {
   const [open, setOpen] = useState(false);
   const r = runs[0];
   const many = runs.length > 1;
-  const d = took(r.started_at, r.finished_at);
+  const body = (
+    <>
+      <time className="when" dateTime={r.started_at ?? r.finished_at}>{at(r.started_at ?? r.finished_at)}</time>
+      <span className="what">{r.agent_name && r.agent_name + " · "}<What r={r} n={many ? runs.length : undefined} /></span>
+      <strong className={"badge result" + tone(r.state)}><Val k="runState" id={r.state} /></strong>
+      <span className="took">{many ? "" : took(r.started_at, r.finished_at)}</span>
+    </>
+  );
   return (
     <li>
-      <button type="button" className="quiet log-line" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <time className="when" dateTime={r.started_at ?? r.finished_at}>{at(r.started_at ?? r.finished_at)}</time>
-        <span className="what">{r.agent_name && r.agent_name + " · "}<What r={r} n={many ? runs.length : undefined} /></span>
-        <strong className={"badge result" + tone(r.state)}><Val k="runState" id={r.state} /></strong>
-        <span className="took">{many ? "" : d}</span>
-      </button>
-      {open && (many ? (
-        <ul className="log-children">{runs.map((x) => <Line key={x.id} runs={[x]} />)}</ul>
+      {many ? (
+        <button type="button" className="quiet log-line" aria-expanded={open} onClick={() => setOpen(!open)}>{body}</button>
       ) : (
-        <Detail r={r} />
-      ))}
+        <Link className="log-line" to={"/runs/" + encodeURIComponent(r.id)}>{body}</Link>
+      )}
+      {open && many && <ul className="log-children">{runs.map((x) => <Line key={x.id} runs={[x]} />)}</ul>}
     </li>
   );
 }
 
 export function RunsPage() {
+  return (
+    <Routes>
+      <Route index element={<RunList />} />
+      <Route path=":id" element={<RunTrail />} />
+    </Routes>
+  );
+}
+
+function RunList() {
   const { api } = useSession();
   const t = useT(strings);
   const [runs, setRuns] = useState<Run[] | null>(null);
@@ -127,15 +94,18 @@ export function RunsPage() {
   const [kind, setKind] = useState<Kind>(() => (params.get("kind") ?? "all") in KINDS ? (params.get("kind") as Kind) : "all");
   const [failedOnly, setFailedOnly] = useState(false);
   const timeoutOnly = params.get("state") === "timeout";
+  const executor = params.get("executor") ?? "";
+  const agent = params.get("agent") ?? "";
+  const agents = useNamed("agent");
+  const executorName = useNames("executor");
   const selectedIds = (params.get("ids") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const idsKey = selectedIds.join(",");
   const [error, setError] = useState<unknown>(null);
   const seq = useRef(0); // 换筛选后丢弃迟到的旧响应
 
-  const clearHealthFilter = () => {
+  const drop = (...keys: string[]) => {
     const next = new URLSearchParams(params);
-    next.delete("state");
-    next.delete("ids");
+    for (const k of keys) next.delete(k);
     setParams(next);
   };
 
@@ -145,6 +115,8 @@ export function RunsPage() {
     if (KINDS[kind]) p.set("category", KINDS[kind]);
     if (timeoutOnly) p.set("state", "timeout");
     else if (failedOnly) p.set("state", FAILED);
+    if (executor) p.set("executor", executor);
+    if (agent) p.set("agent", agent);
     if (before) p.set("before", before);
     try {
       const page = (await api.get<{ runs: Run[] }>("/runs?" + p)).runs;
@@ -160,20 +132,26 @@ export function RunsPage() {
       setMore(false);
       setError(e);
     }
-  }, [api, kind, failedOnly, timeoutOnly, idsKey]);
+  }, [api, kind, failedOnly, timeoutOnly, idsKey, executor, agent]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const who = executor ? executorName(executor) : agent ? agents.find((a) => a.id === agent)?.name ?? agent : "";
   return (
     <main>
-      <PageHead lede={t.lede}>{t.title}</PageHead>
+      <PageHead lede={t.lede2}>{t.title}</PageHead>
       {(timeoutOnly || selectedIds.length > 0) && (
         <p role="note" className="panel">
           {selectedIds.length > 0 ? t.timeoutFilter(selectedIds.length) : t.timeoutOnly}{" "}
           <span className="sub">{t.timeoutKept}</span>{" "}
-          <button type="button" className="quiet" onClick={clearHealthFilter}>{t.showAll}</button>
+          <button type="button" className="quiet" onClick={() => drop("state", "ids")}>{t.showAll}</button>
+        </p>
+      )}
+      {who && (
+        <p role="note" className="panel">
+          {t.filterExecutor(who)} <button type="button" className="quiet" onClick={() => drop("executor", "agent")}>{t.showAll}</button>
         </p>
       )}
       <div className="filters">
@@ -188,7 +166,7 @@ export function RunsPage() {
             type="checkbox"
             checked={failedOnly || timeoutOnly}
             onChange={(e) => {
-              if (timeoutOnly || selectedIds.length > 0) clearHealthFilter();
+              if (timeoutOnly || selectedIds.length > 0) drop("state", "ids");
               setFailedOnly(e.target.checked);
             }}
           /> {t.failedOnly}
@@ -209,6 +187,71 @@ export function RunsPage() {
         </ul>
       )}
       {more && runs && <button onClick={() => void load(runs[runs.length - 1].id)}>{t.more}</button>}
+    </main>
+  );
+}
+
+/** 谁发起的一句话。 */
+export function useOriginText() {
+  const t = useT(strings);
+  const agents = useNamed("agent");
+  return (o?: Origin) => {
+    if (!o) return t.origins.unknown;
+    if (o.kind === "session" && o.agent) return t.originAgent(agents.find((a) => a.id === o.agent)?.name ?? o.agent);
+    return t.origins[o.kind] ?? t.origins.unknown;
+  };
+}
+
+/** /runs/<id>：一次运行的轨迹。 */
+function RunTrail() {
+  const { id = "" } = useParams();
+  const t = useT(strings);
+  const label = useLabel();
+  const raw = useRaw();
+  const origin = useOriginText();
+  const { api } = useSession();
+  const [data, setData] = useState<Trail | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const load = useCallback(() => {
+    api.get<Trail>("/runs/" + encodeURIComponent(id) + "/trace").then((d) => { setData(d); setError(null); }, setError);
+  }, [api, id]);
+  useEffect(load, [load]);
+  if (error != null) return <main><p className="backbar"><Link to="/runs">{t.back}</Link></p><ErrorNote error={error} /></main>;
+  if (!data) return <main><Skeleton shape="card" label={t.loading} /></main>;
+  const r = data.run;
+  const stoppable = inFlight(r.state) && isItemRun(r);
+  return (
+    <main>
+      <p className="backbar"><Link to="/runs">{t.back}</Link></p>
+      <PageHead>
+        {data.item ? <Link to={"/items/" + encodeURIComponent(data.item.id)}>{data.item.title || data.item.id}</Link> : <What r={r} />}
+      </PageHead>
+      <div className="detail-cols">
+        <div className="detail-main">
+          <section aria-label={t.did} className="panel stack">
+            <h2>{t.did}</h2>
+            {data.entries.length ? <ActivityList rows={data.entries} label={t.did} onChanged={load} /> : <p className="sub">{t.didNothing}</p>}
+          </section>
+        </div>
+        <aside className="detail-side" aria-label={t.log}>
+          <dl className="props">
+            <dt>{t.stateField}</dt>
+            <dd><strong className={"badge result" + tone(r.state)}><Val k="runState" id={r.state} /></strong>{stoppable && <> <StopRun run={r.id} onStopped={load} /></>}</dd>
+            <dt>{t.origin}</dt><dd>{origin(data.origin)}</dd>
+            {r.executor && <><dt>{t.executorField}</dt><dd><ExecutorLink id={r.executor} name={data.label || r.agent_name} /></dd></>}
+            {(r.executor || data.host) && <><dt>{t.hostField}</dt><dd>{data.host || t.thisHost}</dd></>}
+            {r.agent_id && <><dt>{t.modelField}</dt><dd><ModelLine run={r} /></dd></>}
+            {r.permission_cap && <><dt>{t.capField}</dt><dd>{label("perm", r.permission_cap)}</dd></>}
+            {r.started_at && <><dt>{t.startedField}</dt><dd>{at(r.started_at)}</dd></>}
+            {r.finished_at && <><dt>{t.tookField}</dt><dd>{took(r.started_at, r.finished_at)}</dd></>}
+            {r.exit_code !== undefined && <><dt>{t.exitField}</dt><dd>{r.exit_code}</dd></>}
+            {r.timeout ? <><dt>{t.limitField}</dt><dd>{t.runLimit(r.timeout)}</dd></> : null}
+            {(r.chain_depth ?? 0) > 0 && <><dt>{t.depthField}</dt><dd>{r.chain_depth}</dd></>}
+          </dl>
+          {r.state === "timeout" && <p className="sub">{t.timeoutKept}</p>}
+          {raw && <code className="raw-id">{[r.id, r.target, r.harness, r.runner, r.launch, r.session_id, r.basis ? `policy v${r.basis.policy_version}` : ""].filter(Boolean).join(" · ")}</code>}
+        </aside>
+      </div>
     </main>
   );
 }

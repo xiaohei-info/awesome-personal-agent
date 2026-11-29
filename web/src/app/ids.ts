@@ -25,7 +25,7 @@ export const SUPPRESSED = ["daily_cap", "muted"] as const;
 /** 运行类别：kernel/domain/entities.go RunCategory */
 export const RUN_CATEGORY = ["judge", "generate", "task", "background", "source_batch", "source", "transform", "reader"] as const;
 /** 运行状态：kernel/domain/entities.go RunState */
-export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout"] as const;
+export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout", "stopped"] as const;
 /** 运行者（§13.6，内核按字面量比较，无常量） */
 export const RUNNER = ["task", "main_session"] as const;
 /** 拉起方式（§13.6；kernel/runidentity LaunchWake） */
@@ -160,7 +160,7 @@ export const EVENT = [
   "item.created", "item.updated", "item.phase_changed", "item.deadline_passed", "item.progress_added", "proposal.attached", "import.completed",
   "decision.requested", "decision.resolved", "delegation.created", "delegation.reported", "command.rejected",
   "material.revised", "material.revision_proposed", "guideline.activated", "project.updated", "project.allowed_executors_changed",
-  "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished",
+  "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished", "run.stopped",
   "source.failed", "health.alert", "inbound.capture_failed", "auth.login", "auth.login_locked", "auth.password_changed", "auth.session_revoked", "authz.switched", "proposal.batch_handled", "proposal.batch_undone",
 ] as const;
 /** 内部审计事件类型（各模块写入，不在对外清单里；查不到的显示原值） */

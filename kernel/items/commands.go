@@ -975,7 +975,7 @@ func (s *svc) revert() command.Spec {
 		var v revertIn
 		return v, decode(in, &v)
 	}
-	return command.Spec{Name: "item.revert", Action: authz.ActionChangeSettings, Group: authz.GroupRules, Page: "/agent-changes",
+	return command.Spec{Name: "item.revert", Action: authz.ActionChangeSettings, Group: authz.GroupRules, Page: "/audit?view=agents",
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			v, err := parse(in)
 			if err != nil {

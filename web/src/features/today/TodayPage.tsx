@@ -1,4 +1,5 @@
-import { useFaultSay, type Fault } from "../../app/notice";
+import { useFaultSay } from "../../app/notice";
+import type { Row as StatusRow } from "../../app/status";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSession } from "../../app/session";
@@ -18,8 +19,9 @@ import { ItemDetail } from "../items/ItemsPage";
 import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, MarkdownInline, PeekPanel, SelectionBar, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 import { strings } from "./strings";
 
-// 今天（界面设计 §3.2、§5.2）：自上而下五块，空的不显示——要你处理、Agent 交回的、今天的事、提醒、久未推进（默认折叠）。
-// 「要你处理」与导航角标、状态灯取同一份注意力汇总；今天的事取自 GET /v1/today（附录 B.2），操作交给既有事项接口。
+// 今天（界面设计 §3.2、§5.2）：自上而下四块，空的不显示——要你处理、今天的事、提醒、久未推进（默认折叠）。
+// 「要你处理」与导航角标、状态灯取同一份注意力汇总；Agent 没做完或没跑起来的（健康视图的运行故障）在这里逐件一行，带看原因、重跑、改派、放弃；
+// 做完的运行不在今天页，它们在事项讨论、操作记录与运行记录里。今天的事取自 GET /v1/today（附录 B.2），操作交给既有事项接口。
 // 今天的事对齐工作台「今日焦点」：计划今天或更早、今天到期、已逾期、高优先级四类合在一起，按项目分组，每行标出它为什么在这；
 // 行上的快捷操作：排时间（日期与时段）、记进展、更多，完成在行首圆圈；派活在事项讨论里 @。
 // 交互（交互样式规格 §3.1）：完成、放弃、改排期之后弹可撤销的提示，撤销就是用现有接口改回去（拍板项 3：立即写入、撤销时改回）；
@@ -52,19 +54,14 @@ export function byProject(entries: Entry[], order: string[]): [string, Entry[]][
   const rank = (p: string) => (!p ? order.length + 1 : order.includes(p) ? order.indexOf(p) : order.length);
   return [...groups].sort(([a], [b]) => rank(a) - rank(b));
 }
-interface Run { id: string; target: string; category: string; state: string; finished_at?: string; fault?: Fault }
-
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const SEEN = "apa.today.seen"; // 上次打开今天页的时刻：只存这台浏览器，与改动页「自上次访问以来」同一口径
 
 export function TodayPage() {
   const { api } = useSession();
   const t = useT(strings);
   const attention = useAttention();
   const [data, setData] = useState<Today | null>(null);
-  const [back, setBack] = useState<Run[]>([]);
   const [error, setError] = useState<unknown>(null);
-  const [since] = useState(() => localStorage.getItem(SEEN) ?? "");
   const [doneN, setDoneN] = useState<{ today: number; week: number; progress: number | null } | null>(null);
   const [entering, setEntering] = useState<string | null>(null);
   const projects = useNamed("project");
@@ -85,20 +82,6 @@ export function TodayPage() {
     setDoneN({ today: ds.filter((d) => d.day === c.today).length, week: ds.filter((d) => d.day >= monday(c.today)).length, progress: ps && ps.reduce((n, p) => n + p.records.length, 0) });
   }).catch(() => setDoneN(null)), [api]);
   useEffect(() => { countDone(); }, [countDone]);
-  useEffect(() => {
-    localStorage.setItem(SEEN, new Date().toISOString());
-    // Agent 交回的：上次打开今天页之后结束的 Agent 运行，按事项各取最近一次。取不到就不显示这一块。
-    // 只留本人要看或要动手的：模板型（简报、例行任务）成功了结果就在简报页，不占一行；失败了、事项已关掉的也不再列（本人已处理）。
-    api.get<{ runs: Run[] }>("/runs?category=background,task&state=succeeded,failed,timeout&limit=100").then(async (r) => {
-      const latest = new Map<string, Run>();
-      for (const x of r.runs) if (x.finished_at && (!since || x.finished_at > since)) latest.set(x.target, x);
-      const runs = [...latest.values()].reverse();
-      const keep = await Promise.all(runs.map((x) => api.get<{ item: Item }>("/items/" + encodeURIComponent(x.target)).then(
-        (r) => worthShowing(x, r.item), () => x.state !== "succeeded")));
-      setBack(runs.filter((_, i) => keep[i]));
-    }, () => setBack([]));
-  }, [api, since]);
-
   // 久未推进的批量处理写完整页重读（它会让事项离开这一组）。
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
@@ -171,7 +154,8 @@ export function TodayPage() {
   };
 
   const a = attention;
-  const sys = a?.status?.act.length ?? 0;
+  const runFaults = a?.status?.act.filter((r) => r.kind === "runFail") ?? [];
+  const sys = (a?.status?.act.length ?? 0) - runFaults.length; // 运行故障逐件列在下面，不再算进「系统」那一行
   const top = a ? [
     a.decide > 0 && { key: "decide", text: t.top.decide(a.decide), button: t.top.toDecide, to: "/decisions", red: true },
     sys > 0 && { key: "system", text: t.top.system(sys), button: t.top.toSystem, to: "/health", red: false },
@@ -191,13 +175,13 @@ export function TodayPage() {
   });
   const peeked = peek.id ? todays.find((e) => e.item.id === peek.id)?.item : undefined;
   const reminders = a?.reminders ?? [];
-  const empty = !!data && !top.length && !back.length && !todays.length && !reminders.length && !data.stale.length;
+  const empty = !!data && !top.length && !runFaults.length && !todays.length && !reminders.length && !data.stale.length;
 
   return (
     <main className="today">
       <PageHead>{t.title}</PageHead>
       {error != null && <ErrorNote error={error} reveal />}
-      {top.length > 0 && (
+      {(top.length > 0 || runFaults.length > 0) && (
         <section aria-label={t.blocks.top}>
           <h2>{t.blocks.top}</h2>
           <ul className="rows">
@@ -207,13 +191,8 @@ export function TodayPage() {
                 <Link className="btn" to={x.to}>{x.button}</Link>
               </li>
             ))}
+            {runFaults.map((r) => <ErrorBoundary key={r.run ?? r.obj}><RunFaultRow r={r} /></ErrorBoundary>)}
           </ul>
-        </section>
-      )}
-      {back.length > 0 && (
-        <section aria-label={t.blocks.back}>
-          <h2>{t.blocks.back}</h2>
-          <ErrorBoundary><ul className="rows">{back.map((r) => <BackRow key={r.id} run={r} />)}</ul></ErrorBoundary>
         </section>
       )}
       {!data ? (
@@ -263,30 +242,49 @@ export function TodayPage() {
   );
 }
 
-/** 模板型运行的事项：成功就是结果本身（在简报页），只有没出来时才要本人知道。 */
-const TEMPLATE_KINDS = new Set(["brief", "routine"]);
-
-/** 「Agent 交回的」只列本人需要知道或要动手的运行。 */
-export function worthShowing(run: Run, item: Pick<Item, "kind" | "phase">): boolean {
-  if (run.state === "succeeded") return !TEMPLATE_KINDS.has(item.kind);
-  return item.phase !== "done" && item.phase !== "dropped";
-}
-
-/** Agent 交回的一件事：谁做的不重复写（事项页里有），只说做完没有、多久前，下一步是看结果或去回答。 */
-function BackRow({ run }: { run: Run }) {
+/** Agent 没做完或没跑起来的一件事（健康视图的运行故障，§15.2）：为什么，以及看原因（运行轨迹）、重跑、改派、放弃。
+ * 重跑与改派都是在这件事的讨论里再 @ 一个执行者（派活只走 @ 与委派，§13.6），放弃转 dropped 并给撤销；判定都在服务端。 */
+function RunFaultRow({ r }: { r: StatusRow }) {
   const t = useT(strings);
-  const title = useItemTitle(run.target);
-  const ok = run.state === "succeeded";
-  const fault = useFaultSay()(run.fault); // 运行故障：说清没跑起来的原因与结果没落账，不叫人"去回答"——那里没有问题
-  const when = run.finished_at ? new Date(run.finished_at).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const { api } = useSession();
+  const title = useItemTitle(r.obj);
+  const fault = useFaultSay()(r.code ? { code: r.code, params: r.params } : undefined);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const path = "/items/" + encodeURIComponent(r.obj ?? "");
+  const why = fault ? (r.code === "timeout" ? t.runTimeout(fault.say) : t.runFault(fault.say)) : t.runFaultNone;
+  const run = async (fn: () => Promise<unknown>) => {
+    setError(null);
+    try {
+      await fn();
+      refreshCounts();
+    } catch (e) {
+      setError(e);
+    }
+  };
+  const drop = () => run(async () => {
+    const { item } = await api.get<{ item: Item }>(path);
+    await api.post(path + "/transition", { to: "dropped", reason: t.giveUpReason }, ifMatch(item));
+    const { item: after } = await api.get<{ item: Item }>(path);
+    undoToast(t.toastDrop(after.title), () => run(() => api.post(path + "/transition", { to: item.phase, reason: t.undoReason }, ifMatch(after))));
+  });
   return (
     <li className="act-row">
       <div>
-        <span>{title}</span>
-        <span className="sub">{[ok ? t.backDone : fault ? (run.fault?.code === "timeout" ? t.backTimeout(fault.say) : t.backFault(fault.say)) : t.backNotDone, when].filter(Boolean).join(" · ")}</span>
-        {!ok && <span className="sub">{t.backNext}</span>}
+        <span><Link to={path}>{title}</Link></span>
+        <span className="sub">{why}</span>
+        {error != null && <ErrorNote error={error} />}
       </div>
-      <Go className="btn" to={"/items/" + encodeURIComponent(run.target) + "#agent"}>{ok ? t.seeResult : fault ? t.seeWhy : t.answer}</Go>
+      <span className="actions">
+        <Link className="btn" to={r.to ?? path}>{t.seeWhy}</Link>
+        <Link className="btn" to={path + "#discussion"}>{t.rerun}</Link>
+        {!asking ? <button type="button" onClick={() => setAsking(true)}>{t.giveUp}</button> : (
+          <>
+            <button type="button" className="danger" onClick={() => { setAsking(false); void drop(); }}>{t.giveUpAsk}</button>
+            <button type="button" onClick={() => setAsking(false)}>{t.cancel}</button>
+          </>
+        )}
+      </span>
     </li>
   );
 }

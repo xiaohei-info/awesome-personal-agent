@@ -97,7 +97,17 @@ type Launch struct {
 	Effective map[string]string // 生效的覆盖值（单次委派 > 执行者默认 > 不传）
 	Model     string
 	Thinking  string
+	// ModelFrom、ThinkingFrom 是生效值出自哪一级：once（单次委派）或 executor（执行者默认）；没有生效值为空。
+	ModelFrom, ThinkingFrom string
 }
+
+// 生效值的出处（运行快照的 model_from、thinking_from，附录 A.2）。
+const (
+	FromOnce     = "once"     // 单次委派的覆盖
+	FromExecutor = "executor" // 本人给执行者定的默认
+	FromSettings = "settings" // 设置里的"后台 Agent 运行"思考档（执行者没有思考档覆盖时追加）
+	FromOwn      = "own"      // 什么都没传：沿用执行者自带的默认（如 profile 里定的）
+)
 
 // handleValues 取执行者句柄顶层的字符串字段（executor_args 只认这些）。
 func handleValues(h json.RawMessage) map[string]string {
@@ -137,9 +147,9 @@ func (d Declaration) LaunchFor(e Entry, once map[string]string) (Launch, error) 
 	l := Launch{Args: d.ExecutorArgv(e, nil), Effective: map[string]string{}}
 	for _, key := range slices.Sorted(maps.Keys(d.Overrides)) {
 		o := d.Overrides[key]
-		v := once[key]
+		v, from := once[key], FromOnce
 		if v == "" {
-			v = e.Overrides[key]
+			v, from = e.Overrides[key], FromExecutor
 		}
 		if v == "" || !slices.Contains(o.Choices, v) {
 			continue
@@ -148,9 +158,9 @@ func (d Declaration) LaunchFor(e Entry, once map[string]string) (Launch, error) 
 		l.Effective[key] = v
 		switch o.Role {
 		case RoleModel:
-			l.Model = v
+			l.Model, l.ModelFrom = v, from
 		case RoleThinking:
-			l.Thinking = v
+			l.Thinking, l.ThinkingFrom = v, from
 		}
 	}
 	return l, nil

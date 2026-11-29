@@ -717,3 +717,8 @@ func Purge(tx *store.Tx, item string) error {
 	_, err := tx.Exec("DELETE FROM delegation_link WHERE item = ?", item)
 	return err
 }
+
+// Running 返回仍在跟的派活（state=running），按开始时间先后；正在跑的视图读它（§15.3）。
+func Running(tx *store.Tx) ([]Dispatch, error) {
+	return queryDispatches(tx, "WHERE state = ? ORDER BY started_at", DispatchRunning)
+}
