@@ -8,29 +8,68 @@
 package context
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/api/readscope"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	kcontext "github.com/xiaohei-info/awesome-personal-agent/kernel/context"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // Routes 返回上下文路由分组，交给 core.Deps.Groups。
-func Routes(st *store.Store) core.RouteGroup {
-	h := &handlers{st: st}
+// Routes 返回上下文与注入路由（附录 B.2）：
+//
+//	GET  /context        增量投影（--format inject 为注入文本），本人在场的会话另带"等你处理"的变化
+//	GET  /pending        现在等本人处理的全部条目：能否替办、提醒节奏（按调用者的会话）
+//	POST /context/told   记下本会话已向本人提过这些条目（{"keys": [...]}）
+//	GET  /instructions   按调用者的权限卡渲染的常驻说明（apa guide --template）
+//	GET  /injections     注入清单：每处注入的时机、触发条件、长度、版本、内置还是自定义与全文
+//
+// x 判"等你处理"的能否替办（与真去执行时同一份判定）；packs 给后台运行提示词的生效正文（注入清单）。
+func Routes(st *store.Store, x *command.Executor, packs PackSource) core.RouteGroup {
+	h := &handlers{st: st, x: x, packs: packs}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/context", Handler: readable(h.context)})
+		r.Handle(core.Route{Method: "GET", Path: "/pending", Handler: readable(h.pending)})
+		r.Handle(core.Route{Method: "POST", Path: "/context/told", MaxBody: 16 << 10, Handler: readable(h.told)})
+		r.Handle(core.Route{Method: "GET", Path: "/instructions", Handler: readable(h.instructions)})
+		r.Handle(core.Route{Method: "GET", Path: "/injections", Handler: readable(h.injections)})
 	}
 }
 
-type handlers struct{ st *store.Store }
+// PackSource 给生效的能力包（kernel/packs.Loader 满足它）。
+type PackSource interface {
+	Get(name string) (*kpacks.Pack, bool)
+}
+
+type handlers struct {
+	st    *store.Store
+	x     *command.Executor
+	packs PackSource
+}
+
+// sources 是"等你处理"借用的判定：能否替办绑到调用者上（没有执行器的单测不判），提醒卡条目按来源处理模块现算。
+func (h *handlers) sources(p *core.Principal) kcontext.Sources {
+	src := kcontext.Sources{Cards: func(tx *store.Tx, ds []domain.Delivery) ([]domain.Delivery, error) {
+		ds, err := inbound.ResolveEntries(tx, ds)
+		return slices.DeleteFunc(ds, inbound.AllHandled), err // 整卡条目都已处理的视同已读（§9.3）
+	}}
+	if h.x != nil {
+		src.Check = func(tx *store.Tx, cmd string, in json.RawMessage) error { return h.x.Allowed(tx, p.Caller, cmd, in) }
+	}
+	return src
+}
 
 // readable：ext 与 webhook 凭据另有用途，不能读账本（与其他读路由一致）。
 func readable(h core.Handler) core.Handler {
@@ -47,9 +86,10 @@ func invalid(why, next string) error { return domain.NewError(domain.CodeInvalid
 func (h *handlers) context(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	q := r.URL.Query()
 	req := kcontext.Request{Session: p.Caller.Actor.Session,
-		Scope:  projects.Scope{Flag: q.Get("project"), Cwd: q.Get("path"), Host: q.Get("host")},
-		Item:   q.Get("item"),
-		Reader: kcontext.Reader{Level: p.Caller.Level, Principal: p.Caller.Actor.Principal, Run: p.Caller.Actor.Run, Harness: p.Caller.Actor.Harness, Agent: p.Caller.Agent()}}
+		Scope:   projects.Scope{Flag: q.Get("project"), Cwd: q.Get("path"), Host: q.Get("host")},
+		Item:    q.Get("item"),
+		Reader:  kcontext.Reader{Level: p.Caller.Level, Principal: p.Caller.Actor.Principal, Run: p.Caller.Actor.Run, Harness: p.Caller.Actor.Harness, Agent: p.Caller.Agent()},
+		Pending: h.sources(p)}
 	if req.Scope.Cwd != "" && req.Scope.Host == "" {
 		return invalid("host is required with path", "send the machine's host name")
 	}
@@ -181,5 +221,37 @@ func scoped(tx *store.Tx, p *core.Principal, res *kcontext.Result) error {
 		}
 	}
 	res.History = hs
+	if res.Pending != nil {
+		rows, err := scopedPending(rs, tier, res.Pending.Rows)
+		if err != nil {
+			return err
+		}
+		res.Pending.Rows = rows
+	}
 	return nil
+}
+
+// scopedPending 按外部钥匙的来源档位裁"等你处理"：够不到的事项与投递不列，只有元信息的去掉条目明细。
+func scopedPending(rs *readscope.Reader, tier func(string) (string, error), ps []kcontext.Pending) ([]kcontext.Pending, error) {
+	if rs.All() {
+		return ps, nil
+	}
+	var out []kcontext.Pending
+	for _, p := range ps {
+		if p.Kind == kcontext.PendingConfirm { // 文档修改与启动方式不出自来源；外部钥匙不看
+			continue
+		}
+		t, err := tier(p.Item)
+		if err != nil {
+			return nil, err
+		}
+		switch t {
+		case readscope.None:
+			continue
+		case readscope.Meta:
+			p.Entries = nil
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }

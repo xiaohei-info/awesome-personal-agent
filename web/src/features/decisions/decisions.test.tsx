@@ -218,3 +218,41 @@ describe("内核问题的类别码与旧格式", () => {
     await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ choice: "continue" }));
   });
 });
+
+describe("待验收", () => {
+  function reviewServer() {
+    let reviews = [{ id: "r1", title: "排行榜已上线", version: 3, phase: "review" }, { id: "r2", title: "切换带单员", version: 5, phase: "review" }];
+    const calls: { method: string; path: string; body?: any; ifMatch?: string }[] = [];
+    const impl = (async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(init.body as string) : undefined;
+      calls.push({ method, path: url, body, ifMatch: (init.headers as Record<string, string> | undefined)?.["If-Match"] });
+      if (url === "/v1/projects") return json(200, { projects: [] });
+      if (url === "/v1/items?phase=needs_input") return json(200, { items: [] });
+      if (url === "/v1/items?phase=review") return json(200, { items: reviews });
+      const tr = url.match(/^\/v1\/items\/(.+)\/transition$/);
+      if (tr && method === "POST") {
+        reviews = reviews.filter((r) => r.id !== tr[1]);
+        return json(200, { id: tr[1], version: 9 });
+      }
+      if (/^\/v1\/items\/.+\/comments$/.test(url) && method === "POST") return json(201, { id: "c" });
+      return json(404, { code: "not_found", why: "no such route", next: "x" });
+    }) as unknown as typeof fetch;
+    return { impl, calls };
+  }
+
+  it("与问题同属等你决定：通过转完成；退回要写意见，意见作理由并记进讨论", async () => {
+    const s = reviewServer();
+    mount(s.impl);
+    const sec = within(await screen.findByRole("region", { name: "待验收" }));
+    const first = sec.getByRole("link", { name: "排行榜已上线" }).closest("li") as HTMLElement;
+    await userEvent.click(within(first).getByRole("button", { name: "验收通过" }));
+    await waitFor(() => expect(s.calls.find((c) => c.path === "/v1/items/r1/transition")).toMatchObject({ body: { to: "done", reason: "本人验收通过" }, ifMatch: "3" }));
+    const second = sec.getByRole("link", { name: "切换带单员" }).closest("li") as HTMLElement;
+    await userEvent.click(within(second).getByRole("button", { name: "退回" }));
+    await userEvent.type(within(second).getByRole("textbox", { name: /哪里不行/ }), "带单员名单没更新");
+    await userEvent.click(within(second).getByRole("button", { name: "退回去改" }));
+    await waitFor(() => expect(s.calls.find((c) => c.path === "/v1/items/r2/comments")?.body).toEqual({ text: "带单员名单没更新" }));
+    expect(s.calls.find((c) => c.path === "/v1/items/r2/transition")?.body).toEqual({ to: "open", reason: "带单员名单没更新" });
+  });
+});

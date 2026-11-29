@@ -1,23 +1,26 @@
 // Package deliveries 是投递领取协议的 HTTP 路由（附录 B.2，设计 §10.3、§14.2）：
 //
-//	GET  /deliveries/next?wait=      长轮询领取（带租约）
+//	GET  /deliveries/next?wait=      长轮询领取（带租约）；唤醒路由的响应另带 text：推进主会话的整段文字（kernel/inject）
 //	POST /deliveries/{id}/ack        送达回报（带版本号与外部消息 ref）
 //	POST /deliveries/{id}/fail       失败回报（内核退避重试，超限退回 Web 未读）
-//	GET  /deliveries/unread          Web 未读
-//	GET  /deliveries/today           今天的推送计数（与日上限同口径）
-//	POST /deliveries/{id}/read       本人在 Web 点击：确认（acknowledged）
+//	GET  /deliveries/unread?class=   Web 未读（查看）
+//	GET  /deliveries/today           今天的推送计数（与日上限同口径，查看）
+//	POST /deliveries/{id}/read       标已读（acknowledged）：本人在 Web 点击，或 Agent 写明理由替本人标提醒类
+//	POST /deliveries/{id}/unread     撤销标已读：回到 Web 未读
 //	GET  /source-results?date=       某天的来源处理结论卡与条目处理状态（查看）
 //
 // 路由里没有业务规则：租约、幂等、版本冲突、退避都在 kernel/delivery。本层只决定"这把凭据能碰哪条路由"：
 //   - 渠道 ext 密钥（scope 为 channel.<名>）只碰路由 channel:<名>，渠道由密钥确定，请求里没有渠道参数；
 //   - 网关插件 token（worker、delegate）只碰唤醒类路由；
 //   - 其他凭据（observer、导出与转发 ext、webhook、运行凭据）一律拒绝；
-//   - 未读、已读与今天的计数只有 Web 登录；来源处理结论按"查看"读。
+//   - 未读、来源处理结论与今天的计数按"查看"读；标已读与撤销走命令管线（kernel/attention 的 delivery.read/unread）。
 //
 // 凭据在每个请求里重新校验，吊销下一次请求即生效。回答回流（/answer）不在这里。
 package deliveries
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -25,12 +28,16 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
+	"github.com/xiaohei-info/awesome-personal-agent/api/readscope"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
+	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -44,19 +51,20 @@ const (
 	ChannelScopePrefix = "channel."
 )
 
-// Routes 返回投递路由分组，交给 core.Deps.Groups。poll 为 0 时取 DefaultPoll。
-func Routes(st *store.Store, q *delivery.Queue, poll time.Duration) core.RouteGroup {
+// Routes 返回投递路由分组，交给 core.Deps.Groups。poll 为 0 时取 DefaultPoll；x 上须已登记 attention.RegisterRead。
+func Routes(st *store.Store, q *delivery.Queue, x *command.Executor, poll time.Duration) core.RouteGroup {
 	if poll <= 0 {
 		poll = DefaultPoll
 	}
-	h := &handlers{st: st, q: q, poll: poll}
+	h := &handlers{st: st, q: q, x: x, poll: poll}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/deliveries/next", Handler: h.next})
 		r.Handle(core.Route{Method: "POST", Path: "/deliveries/{id}/ack", Handler: h.ack})
 		r.Handle(core.Route{Method: "POST", Path: "/deliveries/{id}/fail", Handler: h.fail})
 		r.Handle(core.Route{Method: "GET", Path: "/deliveries/unread", Handler: h.unread})
 		r.Handle(core.Route{Method: "GET", Path: "/deliveries/today", Handler: h.today})
-		r.Handle(core.Route{Method: "POST", Path: "/deliveries/{id}/read", Handler: h.read})
+		r.Handle(core.Route{Method: "POST", Path: "/deliveries/{id}/read", MaxBody: 4 << 10, Handler: h.mark(attention.CmdRead)})
+		r.Handle(core.Route{Method: "POST", Path: "/deliveries/{id}/unread", MaxBody: 4 << 10, Handler: h.mark(attention.CmdUnread)})
 		r.Handle(core.Route{Method: "GET", Path: "/source-results", Handler: h.sourceResults})
 	}
 }
@@ -64,6 +72,7 @@ func Routes(st *store.Store, q *delivery.Queue, poll time.Duration) core.RouteGr
 type handlers struct {
 	st   *store.Store
 	q    *delivery.Queue
+	x    *command.Executor
 	poll time.Duration
 }
 
@@ -90,13 +99,6 @@ func route(p *core.Principal) (string, error) {
 	return "", denied("credential kind cannot use the delivery protocol", "use a channel ext key or a gateway plugin token")
 }
 
-func webOnly(p *core.Principal) error {
-	if !p.Web {
-		return denied("only the Web login can read unread deliveries", "open the Web UI")
-	}
-	return nil
-}
-
 func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	rt, err := route(p)
 	if err != nil {
@@ -115,6 +117,12 @@ func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principa
 			return err
 		}
 		if d != nil {
+			if p.Caller.Kind == auth.Worker || p.Caller.Kind == auth.Delegate { // 唤醒路由：推进主会话的整段文字由内核渲染，插件原样注入（§11.6）
+				return core.WriteJSON(w, http.StatusOK, struct {
+					*domain.Delivery
+					Text string `json:"text"`
+				}{d, inject.PushText(*d)})
+			}
 			return core.WriteJSON(w, http.StatusOK, d)
 		}
 		left := deadline.Sub(clock.Now())
@@ -187,26 +195,66 @@ func (h *handlers) fail(w http.ResponseWriter, r *http.Request, p *core.Principa
 	})(w, r, p)
 }
 
+// unread 是 Web 未读（今天页的提醒、诊断里的健康卡都从这里取）：按"查看"读，Agent 据它找本人还没看的提醒；
+// class 非空时只列这一类（如 reminder）。
 func (h *handlers) unread(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	if err := webOnly(p); err != nil {
-		return err
+	if p.Caller.Kind == auth.Ext || p.Caller.Kind == auth.Webhook {
+		return denied("credential kind cannot read unread deliveries", "use an owner or agent credential")
 	}
+	class := domain.DeliveryClass(r.URL.Query().Get("class"))
 	ds := []domain.Delivery{}
 	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
 		all, err := h.q.Unread(tx)
 		if err == nil {
 			all, err = inbound.ResolveEntries(tx, all)
 		}
-		for _, d := range all {
-			if !inbound.AllHandled(d) { // 整卡条目都已处理的视同已读（§9.3）
-				ds = append(ds, d)
-			}
+		if err != nil {
+			return err
 		}
-		return err
+		rs := readscope.New(tx, p.Caller)
+		for _, d := range all {
+			if inbound.AllHandled(d) || class != "" && d.Class != class { // 整卡条目都已处理的视同已读（§9.3）
+				continue
+			}
+			if !rs.All() { // 外部钥匙按来源档位裁，与 apa context 里的投递同一口径（§14.14）
+				t, err := tierOf(tx, rs, d)
+				if err != nil {
+					return err
+				}
+				if t == readscope.None {
+					continue
+				}
+				if t == readscope.Meta {
+					d.Content.Summary, d.Content.Options = "", nil
+				}
+			}
+			ds = append(ds, d)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"deliveries": ds})
+}
+
+// tierOf 是外部钥匙对一条投递的档位：挂事项的按事项，只出自一个来源的按那个来源；
+// 出自多个来源的（来源处理结论等）没有单一档位可比，只给元信息。
+func tierOf(tx *store.Tx, rs *readscope.Reader, d domain.Delivery) (string, error) {
+	if d.Item != "" {
+		it, err := kitems.Get(tx, d.Item)
+		var de *domain.Error
+		if errors.As(err, &de) && de.Code == domain.CodeNotFound {
+			return readscope.Meta, nil // 占位事项（合并摘要等）
+		}
+		if err != nil {
+			return readscope.None, err
+		}
+		return rs.ItemTier(it)
+	}
+	if d.Origin != nil && d.Origin.Source != "" {
+		return rs.Tier(d.Origin.Source), nil
+	}
+	return readscope.Meta, nil
 }
 
 type sourceResult struct {
@@ -255,10 +303,10 @@ func (h *handlers) sourceResults(w http.ResponseWriter, r *http.Request, p *core
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"date": from.Format(time.DateOnly), "results": out})
 }
 
-// today 返回当前自然日的推送计数（delivery.TodayCounts）：只读，不写 Event。
+// today 返回当前自然日的推送计数（delivery.TodayCounts）：只读，不写 Event；按"查看"读，Agent 据它说清今天推了多少。
 func (h *handlers) today(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	if err := webOnly(p); err != nil {
-		return err
+	if p.Caller.Kind == auth.Ext || p.Caller.Kind == auth.Webhook {
+		return denied("credential kind cannot read push counts", "use an owner or agent credential")
 	}
 	var c delivery.TodayCounts
 	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
@@ -274,24 +322,25 @@ func (h *handlers) today(w http.ResponseWriter, r *http.Request, p *core.Princip
 	return core.WriteJSON(w, http.StatusOK, c)
 }
 
-func (h *handlers) read(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	if err := webOnly(p); err != nil {
-		return err
-	}
-	id := r.PathValue("id")
-	err := h.st.Update(r.Context(), func(tx *store.Tx) error {
-		d, err := h.q.Get(tx, id)
+// mark 是标已读与撤销：请求体可带 {"reason"}（Agent 必填），交给命令管线判组、校验与留痕；返回命令结果。
+func (h *handlers) mark(cmd string) core.Handler {
+	return func(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		if r.ContentLength != 0 {
+			if err := core.DecodeJSON(r, &in); err != nil {
+				return err
+			}
+		}
+		raw, err := json.Marshal(map[string]string{"id": r.PathValue("id"), "reason": in.Reason})
 		if err != nil {
 			return err
 		}
-		_, res, err := h.q.Confirm(tx, id, d.Version)
-		if err == nil && res == delivery.Stale {
-			err = domain.NewError(domain.CodeConflict, "delivery "+id+" is superseded", "re-read the unread list")
+		res, err := h.x.Do(r.Context(), command.Request{Identity: p.Identity, Command: cmd, Input: raw, WebURL: p.WebURL})
+		if err != nil {
+			return err
 		}
-		return err
-	})
-	if err != nil {
-		return err
+		return core.WriteJSON(w, http.StatusOK, res.Value)
 	}
-	return core.WriteJSON(w, http.StatusOK, map[string]string{"id": id})
 }

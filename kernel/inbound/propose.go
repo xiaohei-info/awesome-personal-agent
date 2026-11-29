@@ -409,7 +409,7 @@ func (s *Service) planMerge(ctx context.Context, key string) (into, attachTo str
 			if into == "" && now.Sub(it.CreatedAt) <= mergeWindow {
 				into = it.ID
 			}
-		case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput:
+		case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput, domain.PhaseReview:
 			if attachTo == "" {
 				attachTo = it.ID
 			}

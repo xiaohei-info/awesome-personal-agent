@@ -119,6 +119,8 @@ type Spec struct {
 	Await []string `json:"await,omitempty"`
 	// Steer 是递话命令（声明的 headless.steer，已展开，正文占位 {text} 留到递话时替换）：没有它的运行不能递话（Dispatcher.Steer）。
 	Steer []string `json:"steer,omitempty"`
+	// Inspect 是回读实际模型与思考档的命令（声明的 headless.inspect，已展开）：拉起后由调用模块经 Dispatcher.Inspect 调用。
+	Inspect *domain.RunInspect `json:"inspect,omitempty"`
 	// Exits 是声明里与重试、中断有关的退出码语义（headless.exit_codes 的 unreachable、gone、not_started）：
 	// 暂时连不上不判失败、不调 Cancel，按 retry 退避再试；见 Dispatcher.run。
 	Exits domain.RunExits `json:"exits,omitzero"`

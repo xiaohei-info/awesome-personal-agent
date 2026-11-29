@@ -253,7 +253,7 @@ func TestDelegateReportRecoverParent(t *testing.T) {
 	if c := w.get(child); c.Phase != domain.PhaseDone {
 		t.Fatalf("child = %+v", c)
 	}
-	if p := w.get(parent); p.Phase != domain.PhaseOpen || p.WaitingOn != nil {
+	if p := w.get(parent); p.Phase != domain.PhaseReview || p.WaitingOn != nil {
 		t.Fatalf("parent after report = %+v", p)
 	}
 	_ = w.st.View(bg, func(tx *store.Tx) error {

@@ -233,7 +233,7 @@ func TestDoubtfulReportAsksOwnerOnParentWithoutRework(t *testing.T) {
 	e.gate(0.05)
 	p1, c1 := e.delegated()
 	e.report(c1)
-	if it := e.item(p1); it.Ask != nil || it.Phase != domain.PhaseOpen {
+	if it := e.item(p1); it.Ask != nil || it.Phase != domain.PhaseReview { // 没有疑点：照常交回本人待验收
 		t.Fatalf("report below the floor bothered the owner: %s %+v", it.Phase, it.Ask)
 	}
 

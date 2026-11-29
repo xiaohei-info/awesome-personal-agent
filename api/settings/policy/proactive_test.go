@@ -71,7 +71,7 @@ func TestProactivePreviewIsWebOnlyAndReadOnly(t *testing.T) {
 	if v, _ := e.current(); v != v0 {
 		t.Fatal("preview wrote a policy version")
 	}
-	if rec := e.do("POST", "/v1/settings/proactive/preview", proactiveOn, e.bearer(auth.Delegate)); rec.Code != 403 {
+	if rec := e.do("POST", "/v1/settings/proactive/preview", proactiveOn, e.bearer(auth.Delegate)); rec.Code != 200 { // 只读预览属"查看"
 		t.Fatalf("delegate: %d %s", rec.Code, rec.Body)
 	}
 	if rec := e.do("POST", "/v1/settings/proactive/preview", strings.Replace(proactiveOn, `"09:00"`, `"9am"`, 1), e.web); rec.Code != 400 {

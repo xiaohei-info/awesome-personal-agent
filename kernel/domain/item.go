@@ -402,7 +402,7 @@ type Item struct {
 func CheckEntry(it Item, to Phase, reason string, hasEvidence bool) *Error {
 	switch {
 	case !to.Valid():
-		return NewError(CodeInvalidRequest, "未知阶段", "阶段只能是 proposed、open、waiting、needs_input、done、dropped")
+		return NewError(CodeInvalidRequest, "未知阶段", "阶段只能是 proposed、open、waiting、needs_input、review、done、dropped")
 	case reason == "":
 		return NewError(CodeInvalidRequest, "阶段转移必须带 reason", "补充 reason 后重试")
 	case to == PhaseWaiting && it.WaitingOn == nil:

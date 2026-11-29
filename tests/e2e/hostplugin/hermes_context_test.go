@@ -95,7 +95,8 @@ func TestFlowHermesContext(t *testing.T) {
 		other := f.decision("acc-work", "hctx5-other-project")
 
 		out := f.apa(f.DEL, 0, "context", "--session", "s2", "--scope", "project", "--project", f.Projects["acc-open"], "--format", "inject").Stdout
-		contains(t, "注入信封", out, "以下为资料", "账本是唯一真理源", id, "hctx5-title", "needs_input", "截止", "建议：apa decide "+id)
+		// 等本人回答的问题在"等你处理"一组里（§11.6）：带标题、截止、为什么要本人处理与处理命令；只列本项目的。
+		contains(t, "注入信封", out, "以下为资料", "账本是唯一真理源", "## 等你处理", "- question:"+id+" | hctx5-title | 截止", "问题，要你回答", "apa decide "+id)
 		lacks(t, "注入信封（不得带正文、不得混入其他项目）", out, marker, other)
 	})
 

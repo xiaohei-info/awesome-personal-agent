@@ -21,7 +21,7 @@ import (
 )
 
 // AgentSuffix 是两层都推时 Agent 层那条投递的 id 后缀；只推一层时 id 不带后缀。
-const AgentSuffix = "@agent"
+const AgentSuffix = delivery.AgentSuffix
 
 // Notice 是其他模块交给触达的一条提醒（健康推送、健康告警）：与触达自己产出的提醒走同一条流水线。
 // ID 是幂等键：同一 ID 只提醒一次。
@@ -57,7 +57,7 @@ type throttle struct {
 	merge merge
 }
 
-// throttles 是各行的节流属性，按投递 id 前缀认行；没列出的（各类提醒、来源即时提醒、Agent 替你答了）取 reminderThrottle。
+// throttles 是各行的节流属性，按投递 id 前缀认行；没列出的（各类提醒、来源即时提醒）取 reminderThrottle。
 // 定时任务的产出（brief:、task:）不合并：它们按自己的行送，混进低优先级摘要会丢掉去处（§1.4 的缺陷）。
 var throttles = []struct {
 	prefix string
@@ -66,7 +66,8 @@ var throttles = []struct {
 	{"decision:", throttle{quiet: true}},
 	{"brief:", throttle{quiet: true}},
 	{"task:", throttle{quiet: true}},
-	{delivery.ResultPrefix, throttle{quiet: true}}, // 委派结果：一次回执一条，不并入摘要
+	{delivery.ResultPrefix, throttle{quiet: true}},      // 委派结果：一次回执一条，不并入摘要
+	{delivery.AgentAnswerPrefix, throttle{quiet: true}}, // Agent 替你答了：不并入摘要，Agent 能标已读的摘要里不会夹着它（read.go）
 	{schedPrefix, throttle{quiet: true, merge: mergeBatch}},
 	{"push:", throttle{quiet: true, merge: mergeQuiet}}, // 来源失败、运行失败、没出来、新建议攒多了
 	{"health:", throttle{}},                             // 系统告警：不判静默

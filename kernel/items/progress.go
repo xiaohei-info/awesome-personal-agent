@@ -194,7 +194,7 @@ type TodayList struct {
 }
 
 func active(it domain.Item) bool {
-	return it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput
+	return it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseReview
 }
 
 // TodayItems 取材：planned = 计划今天或更早且未完成（过期不自动改期）；due = 今天到期且未结束；

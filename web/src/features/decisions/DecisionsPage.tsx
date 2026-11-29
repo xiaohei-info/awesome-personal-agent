@@ -3,7 +3,7 @@ import { EmptyState, ErrorBoundary, LongText, MarkdownInline, Skeleton } from ".
 import { Link } from "react-router-dom";
 import { Go, PageHead } from "../../app/page";
 import { useSession } from "../../app/session";
-import { refreshCounts, useAttention } from "../../app/attention";
+import { refreshCounts, useAttention, type Review } from "../../app/attention";
 import { RejectionNote, type Rejection } from "./RejectionNote";
 import { locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
@@ -241,8 +241,9 @@ export function DecisionsPage() {
   }, [load]);
 
   const confirms = attention?.confirms ?? [];
-  // 答完的卡在本次停留期间收成回执，所以计数取「还没答」的：与导航角标同口径（问题 + 待确认）。
-  const n = (items?.length ?? 0) + confirms.length;
+  const reviews = attention?.reviews ?? [];
+  // 答完的卡在本次停留期间收成回执，所以计数取「还没答」的：与导航角标同口径（问题 + 待确认 + 待验收）。
+  const n = (items?.length ?? 0) + confirms.length + reviews.length;
   const at = Math.min(cur, Math.max((items?.length ?? 0) - 1, 0));
 
   // 键盘：1–9 选当前卡的第 N 个选项，J/K 切换卡。按键只是点击对应按钮，答复逻辑不变。
@@ -319,6 +320,13 @@ export function DecisionsPage() {
               </div>
             </section>
           )}
+          {reviews.length > 0 && (
+            <section aria-label={t.reviews} className="panel">
+              <h2>{t.reviews}</h2>
+              <p className="sub">{t.reviewHint}</p>
+              <ul className="rows">{reviews.map((r) => <ReviewRow key={r.id} item={r} onError={setError} />)}</ul>
+            </section>
+          )}
           {confirms.length > 0 && (
             <section aria-label={t.confirms} className="panel">
               <h2>{t.confirms}</h2>
@@ -338,5 +346,46 @@ export function DecisionsPage() {
         </>
       )}
     </main>
+  );
+}
+
+/** 待验收的一行：通过转完成；退回写意见，意见是这次转移的理由，同时记成讨论里的一条，执行者接着改时看得到。 */
+function ReviewRow({ item, onError }: { item: Review; onError: (e: unknown) => void }) {
+  const t = useT(strings);
+  const { api } = useSession();
+  const [back, setBack] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const path = "/items/" + encodeURIComponent(item.id);
+  const move = async (to: "done" | "open", reason: string) => {
+    setBusy(true);
+    try {
+      await api.post(path + "/transition", { to, reason }, { "If-Match": String(item.version) });
+      if (to === "open") await api.post(path + "/comments", { text: reason });
+      refreshCounts();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <li className="act-row">
+      <Link to={path}>{item.title}</Link>
+      {!back ? (
+        <div className="actions">
+          <button type="button" className="primary" disabled={busy} onClick={() => void move("done", t.acceptReason)}>{t.accept}</button>
+          <button type="button" disabled={busy} onClick={() => setBack(true)}>{t.sendBack}</button>
+        </div>
+      ) : (
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); if (note.trim()) void move("open", note.trim()); }}>
+          <label>{t.sendBackNote} <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} required /></label>
+          <div className="actions">
+            <button type="submit" className="primary" disabled={busy || !note.trim()}>{t.doSendBack}</button>
+            <button type="button" onClick={() => setBack(false)}>{t.cancel}</button>
+          </div>
+        </form>
+      )}
+    </li>
   );
 }

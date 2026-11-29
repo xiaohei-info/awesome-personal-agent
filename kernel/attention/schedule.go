@@ -147,7 +147,7 @@ func PointsOf(it domain.Item, s policy.Proactive, from, to time.Time) []SchedPoi
 }
 
 // schedPhases 是会提醒的阶段：与截止已过再提醒相同（建议不计承诺，不提醒）。
-var schedPhases = []domain.Phase{domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput}
+var schedPhases = []domain.Phase{domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput, domain.PhaseReview}
 
 // duePoints 返回全部会提醒的事项在 (from, to] 内的提醒点，按时间、事项排序。
 func duePoints(tx *store.Tx, s policy.Proactive, from, to time.Time) ([]SchedPoint, error) {

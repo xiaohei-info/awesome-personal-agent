@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
@@ -122,6 +123,9 @@ func alertNotice(tx *store.Tx, en eventlog.Entry) (attention.Notice, bool, error
 	// 告警说的是哪件事：有标题就用标题，链接指向它。
 	subject, itemURL := "", ""
 	for _, id := range []string{p.Item, e.Object} {
+		if !strings.HasPrefix(id, "itm_") { // 没有对象的命令记在命令名下（如 executor.list），不是事项
+			continue
+		}
 		it, err := items.Get(tx, id)
 		if isNotFound(err) {
 			continue
@@ -135,7 +139,11 @@ func alertNotice(tx *store.Tx, en eventlog.Entry) (attention.Notice, bool, error
 	named := cmp.Or(subject, "一条自动处理")
 
 	if t, ok := chain.TripOf(en); ok {
-		say(named+"连着触发太多层，已停下", fmt.Sprintf("超过 %d 层就只记录不派发 —— 要继续就在页面上重新委派", t.Threshold), cmp.Or(itemURL, "/health"))
+		runURL := ""
+		if t.Run != "" {
+			runURL = "/runs/" + t.Run
+		}
+		say(named+"连着触发太多层，已停下", fmt.Sprintf("超过 %d 层就只记录不派发 —— 要继续就在页面上重新委派", t.Threshold), cmp.Or(itemURL, runURL, "/health"))
 		return d, true, nil
 	}
 	switch {

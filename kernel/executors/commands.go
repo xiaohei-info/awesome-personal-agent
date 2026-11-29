@@ -39,11 +39,11 @@ type Options struct {
 // Register 在命令模型上登记本模块的命令：
 //
 //	executor.list      列出清单；带 project 时标明是否允许
-//	executor.declare   插件提交声明，进入待确认（worker、delegate 或本人）
+//	executor.declare   插件或主机配置文件提交声明，进入待确认（worker、delegate 或本人）
 //	executor.pending   查看声明及其状态
 //	executor.confirm / executor.reject   本人在 Web 处理待确认声明
 //	executor.disable / executor.enable   停用生效的声明（不再拉起新运行）；重新启用回到待确认
-//	executor.register  本人直接登记声明（主机配置文件走这里），立即生效
+//	executor.register  本人在 Web 直接登记声明，立即生效
 //	executor.put / executor.remove       本人维护清单项
 //	executor.override  本人给执行者定可覆盖参数的默认值（只能取声明列出的值）
 //
@@ -70,14 +70,15 @@ func Register(x *command.Executor, o Options) error {
 	return nil
 }
 
-// RegisterHostFile 读取主机上的声明文件并直接登记（本人在主机上写的配置，§14.12）。
-// 相同内容重复登记（例如每次启动）是空操作，不产生新版本；声明有误或登记被拒绝时返回原错误。
-func RegisterHostFile(ctx context.Context, x *command.Executor, id command.Identity, path string) (command.Result, error) {
+// DeclareHostFile 读取主机上的声明文件并提交（本人在主机上写的配置，§14.12）：与 `apa declare` 同一条路径，新版本进待确认，
+// 本人在 Web 确认后才生效，生效中的版本不变。与待确认或生效中的版本内容相同（例如每次启动重读）是空操作，不产生新版本；
+// 声明有误或提交被拒绝时返回原错误。
+func DeclareHostFile(ctx context.Context, x *command.Executor, id command.Identity, path string) (command.Result, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return command.Result{}, err
 	}
-	return x.Do(ctx, command.Request{Identity: id, Command: "executor.register", Input: data})
+	return x.Do(ctx, command.Request{Identity: id, Command: "executor.declare", Input: data})
 }
 
 // ---- 授权对象与解析 ----

@@ -18,6 +18,8 @@ export interface Signal {
   /** capture_failures 按原因类别汇总（api/health.CaptureRow）：类别、次数、最近一次的时间、项目 id；不含对话内容与凭据。 */
   captures?: { class: string; count: number; last_at: string; project?: string }[];
   notices?: { object: string; rule?: string; code?: string; params?: Record<string, string>; item?: string; dropped?: boolean }[];
+  /** chain_trips 的逐条熔断（api/health.TripRow）：被拦下的对象（没有对象的命令是命令名）、命令、发出它的运行。 */
+  trips?: { object: string; command?: string; run?: string }[];
 }
 export interface HealthReport {
   healthy: boolean;
@@ -103,8 +105,13 @@ export function rowsOf(s: Signal): Row[] {
     case "delivery_backlog":
       return [row("delivery", true, s.count, "/settings/channels")];
     case "chain_trips": {
-      const ids = list<string>(d).filter(Boolean);
-      return ids.length ? ids.map((id) => row("chain", true, 1, "/items/" + enc(id), id)) : [row("chain", true, s.count, "/items")];
+      // 对象是事项才链到事项；没有对象的命令（对象是命令名）链到发出它的运行，都没有就留在本页。
+      const trips = s.trips ?? list<string>(d).filter(Boolean).map((object) => ({ object, run: undefined as string | undefined }));
+      if (!trips.length) return [row("chain", true, s.count, "/items")];
+      return trips.map((x) => {
+        if (x.object.startsWith("itm_")) return row("chain", true, 1, "/items/" + enc(x.object), x.object);
+        return { ...row("chain", true, 1, x.run ? "/runs/" + enc(x.run) : undefined), run: x.run };
+      });
     }
     case "agentsmd_drift":
       return [row("drift", true, s.count, "/projects")];
