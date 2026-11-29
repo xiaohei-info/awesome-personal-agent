@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Disclosure, EmptyState, Skeleton } from "../../app/ui";
+import { Disclosure, EmptyState, Skeleton, StatusIcon, StatusLegend, statusOf } from "../../app/ui";
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -101,7 +101,7 @@ function ProjectList() {
                 <span className="sub reasons">
                   {p.tags?.length ? <span>{p.tags.map((t) => "#" + t).join(" ")}</span> : null}
                   {items && <span>{t.openN(count(p.id, "open"))}</span>}
-                  {items && <span className={count(p.id, "needs_input") ? "bad" : undefined}>{t.decideN(count(p.id, "needs_input"))}</span>}
+                  {items && <span className={count(p.id, "needs_input") + count(p.id, "review") ? "bad" : undefined}>{t.decideN(count(p.id, "needs_input") + count(p.id, "review"))}</span>}
                 </span>
               </li>
             ))}
@@ -363,9 +363,9 @@ function ExecutorName({ e }: { e: Executor }) {
   );
 }
 
-// 项目里的事按阶段分组（界面设计 §9.13）：等你决定、进行中、在等在前；已完成默认收起，最近完成的在前。
+// 项目里的事按阶段分组（界面设计 §9.13）：等你决定、待验收、进行中、在等在前；已完成默认收起，最近完成的在前。
 // 建议不在这里处理，只给条数并指向建议页；不做了的不列。
-const GROUPS = ["needs_input", "open", "waiting"] as const;
+const GROUPS = ["needs_input", "review", "open", "waiting"] as const;
 
 function ProjectItems({ id }: { id: string }) {
   const t = useT(strings);
@@ -392,9 +392,10 @@ function ProjectItems({ id }: { id: string }) {
       {!items && error == null && <Skeleton label={t.loading} n={3} />}
       {items && !items.length && <EmptyState title={t.noItems} />}
       {!!items?.length && !active.length && <p className="sub">{t.noActive}</p>}
+      {active.length > 0 && <StatusLegend />}
       {active.map(([ph, l]) => (
         <section key={ph} aria-label={t.phaseGroup[ph]}>
-          <Disclosure head defaultOpen persistKey={"project.group." + ph} summary={<h2>{t.phaseGroup[ph]} <span className="count-n">{l.length}</span></h2>}>
+          <Disclosure head defaultOpen persistKey={"project.group." + ph} summary={<h2 className="icon-line"><StatusIcon status={statusOf(ph)} label={false} />{t.phaseGroup[ph]} <span className="count-n">{l.length}</span></h2>}>
             <ul className="rows">{l.map((i) => row(i, i.planned_for && t.planned(i.planned_for)))}</ul>
           </Disclosure>
         </section>

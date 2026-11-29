@@ -16,7 +16,7 @@ main.cal { max-width: 1180px; }
 .cal-entry { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; min-width: 0; padding: 2px 6px;
   border-radius: 6px; border: 1px solid transparent; background: var(--sunken); text-decoration: none; font-size: 12.5px; line-height: 1.5; }
 .cal-entry:hover, .cal-entry:focus-visible { background: color-mix(in oklch, var(--ink) 9%, var(--sunken)); z-index: 3; }
-.cal-entry .cal-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.cal-entry .cal-title { flex: 1 1 auto; }
 .cal-time { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .cal-time, .cal-mark { flex-shrink: 0; }
 /* 周、月的格子里每条一行：放不下时先省标题（省略号），时间与标记保留 */

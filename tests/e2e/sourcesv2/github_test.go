@@ -77,7 +77,7 @@ func TestFlowSourceGithub(t *testing.T) {
 		}
 		k.noDelivery()
 		ctx := k.apa(k.DEL, 0, "context", "--session", "s1", "--scope", "project", "--project", k.Projects["acc-work"], "--format", "inject").Stdout
-		if !strings.Contains(ctx, accepted) || !strings.Contains(ctx, "阶段 proposed") {
+		if !strings.Contains(ctx, "- proposal:"+accepted+" | ") || !strings.Contains(ctx, "建议，要你接受、挂靠或忽略") { // 建议在"等你处理"一组里（§11.6）
 			t.Errorf("apa context 应能看到这条建议: %s", ctx)
 		}
 	})

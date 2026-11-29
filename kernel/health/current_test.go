@@ -199,3 +199,92 @@ func TestBatchBlockedAlertClearsWhenBatchQueues(t *testing.T) {
 		t.Fatalf("cleared: %+v", v.OtherAlerts)
 	}
 }
+
+// 诊断「要你处理」随事情解决而消失（2026-11-29）：失败运行在目标事项完成或放弃、或同一父事项下的重派成功后不再算；
+// 被中断的不算失败；熔断在本人或 Agent 处理过事项后清除，没有对象的熔断在发出它的运行结束后清除，不必等 24 小时。
+func TestPendingRowsClearWhenTheWorkIsResolved(t *testing.T) {
+	e := setup(t)
+	item := func(parent string, phase domain.Phase) string {
+		var id string
+		e.update(func(tx *store.Tx) error {
+			it, _, err := items.Create(tx, domain.Item{Phase: phase, Kind: domain.KindTask, Title: "t", Priority: domain.PriorityNormal}, parent, t0)
+			id = it.ID
+			return err
+		})
+		return id
+	}
+	settle := func(r domain.Run, state domain.RunState) {
+		e.update(func(tx *store.Tx) error {
+			if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID); err != nil {
+				return err
+			}
+			if state == domain.RunRunning {
+				return nil
+			}
+			one := 1
+			return proc.Settle(tx, r.ID, state, &one, "exit status 1", t0)
+		})
+	}
+	failures := func() (out []string) {
+		for _, r := range e.collect(nil).Outcall.Failures {
+			out = append(out, r.Target)
+		}
+		return
+	}
+	parent := item("", domain.PhaseOpen)
+	closed, redone, interrupted := item(parent, domain.PhaseOpen), item(parent, domain.PhaseOpen), item("", domain.PhaseOpen)
+	settle(e.enqueue(domain.RunBackground, closed, t0), domain.RunFailed)
+	settle(e.enqueue(domain.RunBackground, redone, t0), domain.RunFailed)
+	settle(e.enqueue(domain.RunBackground, interrupted, t0), domain.RunInterrupted)
+	if got := failures(); len(got) != 2 {
+		t.Fatalf("two failed runs, the interrupted one is not a failure: %v", got)
+	}
+	e.update(func(tx *store.Tx) error {
+		_, _, _, err := items.Revise(tx, closed, "test", t0, func(it *domain.Item) error { it.Phase = domain.PhaseDone; return nil })
+		return err
+	})
+	if got := failures(); len(got) != 1 || got[0] != redone {
+		t.Fatalf("a closed item's failed run is no longer pending: %v", got)
+	}
+	// 重派：同一父事项下新建的子单跑起来（还在跑也算接续）。
+	settle(e.enqueue(domain.RunBackground, item(parent, domain.PhaseOpen), t0), domain.RunRunning)
+	if got := failures(); len(got) != 0 {
+		t.Fatalf("a redispatch under the same parent supersedes the failure: %v", got)
+	}
+
+	// 熔断：Agent 在事项上处理过即清除；没有对象的命令由发出它的运行结束后清除。
+	tripped := item("", domain.PhaseOpen)
+	run := e.enqueue(domain.RunBackground, tripped, t0)
+	settle(run, domain.RunRunning)
+	e.event(domain.EvHealthAlert, tripped, chain.ExceededReason, map[string]any{"chain_depth": 9, "threshold": 8})
+	e.update(func(tx *store.Tx) error {
+		p, _ := json.Marshal(map[string]any{"command": "executor.list", "chain_depth": 9, "threshold": 8})
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvHealthAlert, Object: "executor.list", Reason: chain.ExceededReason, Payload: p, At: t0,
+			Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:" + run.ID, Via: domain.ViaCLI, Run: run.ID}})
+		return err
+	})
+	if v := e.collect(nil); len(v.ChainTrips) != 2 {
+		t.Fatalf("two open trips: %+v", v.ChainTrips)
+	}
+	settle(run, domain.RunFailed)
+	if v := e.collect(nil); len(v.ChainTrips) != 1 || v.ChainTrips[0].Object != tripped {
+		t.Fatalf("the objectless trip clears once its run ended: %+v", v.ChainTrips)
+	}
+	// 还在连锁里的后台运行接着写（如在途运行的进展）不算处理。
+	e.update(func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvItemProgressAdded, Object: tripped, Reason: "进展", Payload: []byte(`{}`), At: t0,
+			Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:run_y", Via: domain.ViaCLI, Run: "run_y"}})
+		return err
+	})
+	if v := e.collect(nil); len(v.ChainTrips) != 1 {
+		t.Fatalf("a run's own write does not handle the trip: %+v", v.ChainTrips)
+	}
+	main := domain.Actor{Type: domain.ActorAgent, Principal: "cred_main", Via: domain.ViaCLI}
+	e.update(func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvItemProgressAdded, Object: tripped, Actor: main, Reason: "已改派", Payload: []byte(`{}`), At: t0})
+		return err
+	})
+	if v := e.collect(nil); len(v.ChainTrips) != 0 {
+		t.Fatalf("a trip clears once the main session handled the item: %+v", v.ChainTrips)
+	}
+}

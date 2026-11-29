@@ -19,26 +19,45 @@ export function ExecutorLink({ id, name }: { id?: string; name?: string }) {
   return <Link className="executor-link" to={"/executors/" + encodeURIComponent(id)}>{shown}</Link>;
 }
 
-/** 运行快照里与模型有关的字段（GET /runs 与经过里的 run 共用两种写法）。 */
+/** 运行快照里与模型有关的字段（GET /runs 与经过里的 run 共用两种写法）；reported_* 是拉起后执行者回报的实际值。 */
 export interface ModelFields {
   model?: string; model_from?: string; thinking?: string; thinking_from?: string;
   configured_model?: string; configured_thinking?: string;
+  reported_model?: string; reported_thinking?: string;
 }
 
-/** 这次运行生效的模型与思考档，各带出处；快照里没记下出处（旧运行）且没有值时写「未记下」，不猜。 */
+/** 模型 id 写成产品名：取最后一段，按 - 分词首字母大写，相邻的数字段连成版本号（claude-opus-5-5 → Claude Opus 5.5）。 */
+export function modelName(id: string): string {
+  const out: string[] = [];
+  for (const w of (id.split("/").pop() ?? id).split(/[-_]/).filter(Boolean)) {
+    const prev = out[out.length - 1];
+    if (/^\d+$/.test(w) && prev && /\d$/.test(prev)) out[out.length - 1] = prev + "." + w;
+    else out.push(/^gpt$/i.test(w) ? "GPT" : w[0].toUpperCase() + w.slice(1));
+  }
+  return out.join(" ") || id;
+}
+
+/** 这次运行实际的模型与思考档，产品语言（「Claude Opus 5.5 · 思考 高（执行者回报）」）；执行者回报的实际值优先，其次是拉起时的生效值；
+ * 都没有时写「执行者自带」，快照里没记下出处（旧运行）时写「未记下」，不猜。 */
 export function useModelLine() {
   const t = useT(strings);
   return (r: ModelFields): string => {
-    const one = (label: string, v?: string, from?: string) => {
-      if (v) return `${label} ${v}${from && t.from[from] ? `（${t.from[from]}）` : ""}`;
-      return from === "own" ? `${label}${t.colon}${t.own}` : `${label}${t.colon}${t.unknown}`;
-    };
-    return [one(t.model, r.model ?? r.configured_model, r.model_from), one(t.thinking, r.thinking ?? r.configured_thinking, r.thinking_from)].join(" · ");
+    const pick = (v?: string, from?: string, reported?: string, configured?: string): [string | undefined, string | undefined] =>
+      v !== undefined ? [v, from] : reported ? [reported, "reported"] : [configured, from];
+    const [m, mf] = pick(r.model, r.model_from, r.reported_model, r.configured_model);
+    const [th, tf] = pick(r.thinking, r.thinking_from, r.reported_thinking, r.configured_thinking);
+    const note = (from?: string) => (from && t.from[from] ? `（${t.from[from]}）` : "");
+    const none = (label: string, from?: string) => `${label}${t.colon}${from === "own" ? t.own : t.unknown}`;
+    const model = m ? modelName(m) : none(t.model, mf);
+    const thinking = th ? `${t.thinking} ${t.level[th] ?? th}` : none(t.thinking, tf);
+    if (m && th && mf === tf) return `${model} · ${thinking}${note(mf)}`;
+    return `${model}${m ? note(mf) : ""} · ${thinking}${th ? note(tf) : ""}`;
   };
 }
 
 export function ModelLine({ run }: { run: ModelFields }) {
-  return <span className="sub model-line">{useModelLine()(run)}</span>;
+  const raw = [run.model ?? run.reported_model ?? run.configured_model, run.thinking ?? run.reported_thinking ?? run.configured_thinking].filter(Boolean).join(" · ");
+  return <span className="sub model-line" title={raw || undefined}>{useModelLine()(run)}</span>;
 }
 
 /** 停止一次在途的运行：先问一句，确认后 POST /runs/{id}/stop；成功后重取正在跑与注意力汇总。 */

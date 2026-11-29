@@ -40,10 +40,20 @@ export interface Reminder {
   suppressed?: string;
 }
 
+/** 待验收：做完了等本人验收的事项（review），与问题、待确认同属「等你决定」的红色数字。 */
+export interface Review {
+  id: string;
+  title: string;
+  version: number;
+}
+
 export interface Attention {
   questions: number;
+  reviews: Review[];
+  /** 还没回答的问题本身（今天页「要你处理」只列最前面几条的标题）。 */
+  asks: Question[];
   confirms: Confirm[];
-  /** 等你决定的红色数字：问题数加待确认的条数。 */
+  /** 等你决定的红色数字：问题数、待确认与待验收的条数。 */
   decide: number;
   proposals: number;
   reminders: Reminder[];
@@ -69,15 +79,16 @@ export async function loadConfirms(api: ApiClient, lang: "zh" | "en"): Promise<C
 }
 
 export async function loadAttention(api: ApiClient, lang: "zh" | "en"): Promise<Attention> {
-  const [qs, confirms, proposals, reminders, status] = await Promise.all([
+  const [asks, confirms, proposals, reminders, status, reviews] = await Promise.all([
     // 每一项取不到（或形状不对）就当作没有，不拖累其余几项。
-    api.get<{ items: Question[] }>("/items?phase=needs_input").then((r) => r.items.filter(unanswered).length).catch(() => 0),
+    api.get<{ items: Question[] }>("/items?phase=needs_input").then((r) => r.items.filter(unanswered)).catch(() => [] as Question[]),
     loadConfirms(api, lang),
     api.get<{ items: unknown[] }>("/items?phase=proposed").then((r) => r.items.length).catch(() => 0),
     api.get<{ deliveries: Reminder[] }>("/deliveries/unread").then((r) => [...r.deliveries].reverse().filter((d) => !OWN_CLASSES.has(d.class))).catch(() => [] as Reminder[]),
     loadStatus(api),
+    api.get<{ items: Review[] }>("/items?phase=review").then((r) => r.items ?? []).catch(() => [] as Review[]),
   ]);
-  return { questions: qs, confirms, decide: qs + confirms.length, proposals, reminders, status };
+  return { questions: asks.length, asks, reviews, confirms, decide: asks.length + confirms.length + reviews.length, proposals, reminders, status };
 }
 
 const Ctx = createContext<Attention | null>(null);

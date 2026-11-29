@@ -566,6 +566,71 @@ func TestChainDepthResolvedByCaller(t *testing.T) {
 	}
 }
 
+// 深度只沿自动触发链累加（§14.9）：持 delegate 钥匙的主会话按本人的话派活开新链路，运行里再派与规则累加并在阈值处被拦；
+// 只读命令与回报（Unbounded）超过阈值照常生效。
+func TestChainDepthOnlyAutomaticChainsAccumulate(t *testing.T) {
+	e := setup(t)
+	e.x.MaxChainDepth = 3
+	obj := func(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
+		return authz.Object{ID: parse(in).ID}, nil
+	}
+	emit := func(c *Ctx) (any, error) {
+		_, err := c.Emit(domain.Event{Type: "note.touched", Object: parse(c.Input).ID, Payload: json.RawMessage(`{}`)})
+		return nil, err
+	}
+	for _, s := range []Spec{
+		{Name: "note.delegate", Action: authz.ActionDelegate, Group: authz.GroupOrganize, Object: obj, Apply: emit},
+		{Name: "note.read", Action: authz.ActionRead, Group: authz.GroupView, Object: obj, Apply: func(*Ctx) (any, error) { return "ok", nil }},
+		{Name: "note.report", Action: authz.ActionCreateProposed, Group: authz.GroupOrganize, Unbounded: true, Object: obj, Apply: emit},
+	} {
+		if err := e.x.Register(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := func() int { ev := e.events(t); return ev[len(ev)-1].Event.ChainDepth }
+	do := func(who Identity, cmd, id string, ch Chain) error {
+		_, err := e.x.Do(bg, Request{Identity: who, Command: cmd, Input: in(noteIn{ID: id, Body: "b"}), Chain: ch, RuleID: "r-1"})
+		return err
+	}
+	rule := Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "rules", Via: domain.ViaRule}, Level: authz.LevelDelegate}
+	// 规则链每级加一，到第 4 级超过阈值 3 被拦。
+	if err := do(owner, "note.write", "p", Chain{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 4; i++ {
+		err := do(rule, "note.write", "p", Chain{Mode: ChainInherit, From: "p"})
+		if i <= 3 && (err != nil || last() != i) {
+			t.Fatalf("rule level %d: %v depth %d", i, err, last())
+		}
+		if i == 4 && exit(err) != domain.ExitConflict {
+			t.Fatalf("rule chain over the limit must stop: %v", err)
+		}
+	}
+	// 事项已在第 3 层：主会话（delegate 钥匙）按本人的话再派一次，从 0 开始。
+	main := e.bearer(t, auth.Spec{Kind: auth.Delegate})
+	if err := do(main, "note.delegate", "p", Chain{}); err != nil || last() != 0 {
+		t.Fatalf("main session delegation starts a new chain: %v depth %d", err, last())
+	}
+	if err := do(rule, "note.write", "q", Chain{Mode: ChainInherit, From: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	// 运行里再派：运行深度加一；运行已在阈值上时再派被拦，只读与回报照常生效。
+	run := Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r1", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelRun, RunDepth: 1}
+	if err := do(run, "note.delegate", "q", Chain{}); err != nil || last() != 2 {
+		t.Fatalf("delegation in a run adds one: %v depth %d", err, last())
+	}
+	run.RunDepth = 3
+	if err := do(run, "note.delegate", "q", Chain{}); exit(err) != domain.ExitConflict {
+		t.Fatalf("delegation from a run at the limit must stop: %v", err)
+	}
+	if err := do(run, "note.read", "q", Chain{}); err != nil {
+		t.Fatalf("read-only command is not limited: %v", err)
+	}
+	if err := do(run, "note.report", "q", Chain{}); err != nil || last() != 4 {
+		t.Fatalf("the run's report is written (depth kept): %v depth %d", err, last())
+	}
+}
+
 func TestRegisterValidationAndTrustedLevel(t *testing.T) {
 	e := setup(t)
 	if err := e.x.Register(Spec{Name: "note.write"}); err == nil {

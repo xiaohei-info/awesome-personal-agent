@@ -31,6 +31,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -62,7 +63,7 @@ var useClockNow bool
 func setup(t *testing.T, drafter ...Drafter) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, delivery.Module, kcontext.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module, Module, executors.Module, delegation.Module, instances.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module, Module, executors.Module, delegation.Module, instances.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

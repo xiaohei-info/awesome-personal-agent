@@ -62,7 +62,7 @@ func TestUnattachedDispatchAttachAndReportByHandle(t *testing.T) {
 	}
 	var p domain.Item
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) { p, err = items.Get(tx, parent); return })
-	if p.Phase != domain.PhaseOpen {
+	if p.Phase != domain.PhaseReview {
 		t.Fatalf("all children done: parent back to open, got %s", p.Phase)
 	}
 

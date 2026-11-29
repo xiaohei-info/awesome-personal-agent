@@ -28,7 +28,7 @@ const OriginMention = "mention"
 
 // 叫不动的类别码（候选列表的 reason 与命令错误共用，Web 按词表说明）。
 const (
-	BlockItemPhase   = "item_phase"           // 事项不在进行中或等待：只能发言，不能 @ 执行者
+	BlockItemPhase   = "item_phase"           // 事项不在进行中、等待或待验收：只能发言，不能 @ 执行者
 	BlockUnknown     = "unknown"              // 名录里没有这个执行者
 	BlockNotStarted  = "not_startable"        // 不是由已确认的无头运行声明登记的，APA 不知道怎么拉起
 	BlockUnavailable = "unavailable"          // 声明所属的 Agent 现在拉不起（权限卡档位不够等）
@@ -221,7 +221,7 @@ func (o Options) blocker(tx *store.Tx, pol policy.Policy, it domain.Item, proj *
 		_, why, err := executors.MainWake(tx, pol)
 		return why, err
 	}
-	if it.Phase != domain.PhaseOpen && it.Phase != domain.PhaseWaiting {
+	if it.Phase != domain.PhaseOpen && it.Phase != domain.PhaseWaiting && it.Phase != domain.PhaseReview { // 验收时可在讨论里叫执行者接着改
 		return BlockItemPhase, nil
 	}
 	e, ok, err := executors.Get(tx, target)

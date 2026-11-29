@@ -52,6 +52,7 @@ type Trip struct {
 	Object    string // 被拦下的事项；没有对象的命令则是命令名
 	Command   string // 命令管线拦下时的命令名
 	Rule      string // 后台运行拦下时的规则 id
+	Run       string // 被拦下的命令出自哪次运行（运行凭据发出时有）；Object 不是事项时诊断与提醒链到它
 	Depth     int
 	Threshold int
 	At        time.Time
@@ -75,7 +76,7 @@ func TripOf(en eventlog.Entry) (Trip, bool) {
 	if p.Depth == 0 {
 		p.Depth = e.ChainDepth
 	}
-	return Trip{Seq: e.Seq, Object: e.Object, Command: p.Command, Rule: p.Rule, Depth: p.Depth, Threshold: p.Threshold, At: e.At}, true
+	return Trip{Seq: e.Seq, Object: e.Object, Command: p.Command, Rule: p.Rule, Run: e.Actor.Run, Depth: p.Depth, Threshold: p.Threshold, At: e.At}, true
 }
 
 // Trips 按发生顺序返回全部熔断，是健康视图的数据来源。

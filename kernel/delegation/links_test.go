@@ -78,7 +78,7 @@ func TestDoneReceiptRegistersVaultLinksAsOutputs(t *testing.T) {
 	if got := output(e.relations(t, parent)); len(got) != 2 || !slices.Contains(got, plan.ID) {
 		t.Fatalf("output relations of the parent = %v", got)
 	}
-	if got := e.item(t, parent); got.Phase != domain.PhaseOpen {
+	if got := e.item(t, parent); got.Phase != domain.PhaseReview {
 		t.Fatalf("parent phase = %s (reopen still works)", got.Phase)
 	}
 

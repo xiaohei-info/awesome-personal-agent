@@ -475,6 +475,20 @@ func TestObjectlessTripHasNoItemLink(t *testing.T) {
 	}
 }
 
+// 运行发出的命令被拦下而命令没有对象（Object 是命令名，如 executor.list）：链到那次运行，不当成事项。
+func TestObjectlessTripFromARunLinksTheRun(t *testing.T) {
+	e := setup(t)
+	p, _ := json.Marshal(map[string]any{"command": "executor.list", "chain_depth": 9, "threshold": 8})
+	e.update(func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvHealthAlert, Object: "executor.list", Reason: chain.ExceededReason, Payload: p, At: t0,
+			Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:run_x", Via: domain.ViaCLI, Run: "run_x"}})
+		return err
+	})
+	if ds := e.sync(); len(ds) != 1 || ds[0].Content.WebURL != "/runs/run_x" {
+		t.Fatalf("deliveries = %+v", ds)
+	}
+}
+
 // ACT-PACK-04：能力包加载失败经加载器的 OnReject 记 health.alert，产出一条健康类投递；同一内容再加载不重复。
 func TestPackRejectionYieldsOneHealthDelivery(t *testing.T) {
 	e := setup(t)

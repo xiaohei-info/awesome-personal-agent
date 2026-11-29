@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useState } from "react";
+import { useSession } from "../../app/session";
+import { errorText as msg, useT } from "../../app/i18n";
+import { Card, PolicyPage, reject, useDraft } from "../../app/policy-cards";
+import { strings } from "./strings";
+
+// 设置 › 给 Agent 的说明（§11.6，决定 113）：GET /injections 是清单（每处的时机、触发条件、长度、版本、内置还是自定义与全文，
+// 与内核实际渲染同一组函数）；GET/PUT /settings/injection 存常驻说明的自定义全文（空为跟随内置）与等你处理的提醒节奏。校验以服务端为准。
+export interface InjectionRow {
+  id: string;
+  timings: string[];
+  trigger: string;
+  customizable: boolean;
+  custom: boolean;
+  text: string;
+  builtin: string;
+  length: number;
+  version: string;
+}
+export interface InjectionSettings {
+  version: number;
+  standing_instructions: string;
+  pending_reminders: { due_window_hours: number; repeat_hours: number };
+}
+
+const MAX_STANDING = 12000;
+const MAX_HOURS = 168;
+
+export function SettingsInjectionPage() {
+  const t = useT(strings);
+  const { api } = useSession();
+  const [rows, setRows] = useState<InjectionRow[] | null>(null);
+  const [budget, setBudget] = useState(0);
+  const [doc, setDoc] = useState<InjectionSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const [list, settings] = await Promise.all([
+        api.get<{ injections: InjectionRow[]; turn_budget: number }>("/injections"),
+        api.get<InjectionSettings>("/settings/injection"),
+      ]);
+      setRows(list.injections);
+      setBudget(list.turn_budget);
+      setDoc(settings);
+    } catch (e) {
+      setError(msg(e));
+    }
+  }, [api]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async (body: Partial<InjectionSettings>) => {
+    const next = await api.put<InjectionSettings>("/settings/injection", body);
+    setDoc(next);
+    const list = await api.get<{ injections: InjectionRow[]; turn_budget: number }>("/injections");
+    setRows(list.injections);
+    return next.version;
+  };
+
+  const standing = rows?.find((r) => r.id === "standing");
+  return (
+    <PolicyPage title={t.title} lede={t.lede} error={error} ready={!!rows && !!doc} onRetry={() => void load()}>
+      {rows && doc && (
+        <>
+          <section aria-label={t.listTitle} className="panel stack">
+            <h2>{t.listTitle}</h2>
+            <ul className="rows">
+              {rows.map((r) => <InjectionItem key={r.id} row={r} budget={budget} />)}
+            </ul>
+            <p className="sub">{t.listHint}</p>
+          </section>
+          {standing && (
+            <StandingCard value={doc.standing_instructions} builtin={standing.builtin} onSave={(text) => save({ standing_instructions: text })} />
+          )}
+          <PacingCard doc={doc} save={save} />
+        </>
+      )}
+    </PolicyPage>
+  );
+}
+
+/** 清单的一行：产品语言的名称、时机与触发条件，长度、版本、内置还是自定义；点开看全文。 */
+function InjectionItem({ row, budget }: { row: InjectionRow; budget: number }) {
+  const t = useT(strings);
+  const [open, setOpen] = useState(false);
+  const name = t.names[row.id] ?? row.id;
+  return (
+    <li data-testid={"injection-" + row.id}>
+      <strong>{name}</strong>
+      <p className="sub">
+        {t.when}{t.colon}{row.timings.map((x) => t.timing[x] ?? x).join(t.listSep)} · {t.trigger}{t.colon}{t.triggerText[row.trigger] ?? row.trigger}
+      </p>
+      <p className="sub">
+        {t.length(row.length)} · {t.version(row.version)} · {row.custom ? t.custom : t.builtin}
+        {row.timings.includes("turn") && row.id === "envelope" && budget > 0 && <> · {t.turnBudget(budget)}</>}
+      </p>
+      <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t.hideText : t.showText}</button>
+      {open && <pre aria-label={name}>{row.text}</pre>}
+    </li>
+  );
+}
+
+// 存的值为空就是「跟随内置」（随升级更新）；与内置相同按没改过存；自定义时「恢复跟随内置」当场存空串（同来源处理的说明）。
+function StandingCard({ value, builtin, onSave }: { value: string; builtin: string; onSave: (text: string) => Promise<number> }) {
+  const t = useT(strings);
+  const base = builtin.trim();
+  const [text, setText, dirty] = useDraft(value, () => value || base);
+  const custom = value !== "";
+  const following = text.trim() === base;
+  const submit = () => {
+    const trimmed = text.trim();
+    if (trimmed.length > MAX_STANDING) return reject(t.promptTooLong(MAX_STANDING));
+    return onSave(trimmed === base ? "" : trimmed);
+  };
+  return (
+    <Card title={t.standingTitle} hint={t.standingHint} dirty={dirty || (custom && following)} onSave={submit}>
+      <p className="sub">{custom ? t.promptCustom : t.promptBuiltin}</p>
+      <p className="sub">{t.tagHint}</p>
+      <textarea rows={16} aria-label={t.standingTitle} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="actions">
+        {(custom || !following) && (
+          <button type="button" className="quiet" data-save onClick={() => setText(base)}>{custom ? t.followBuiltin : t.resetDefault}</button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function PacingCard({ doc, save }: { doc: InjectionSettings; save: (b: Partial<InjectionSettings>) => Promise<number> }) {
+  const t = useT(strings);
+  const p = doc.pending_reminders;
+  const init = () => ({ window: String(p.due_window_hours), repeat: String(p.repeat_hours) });
+  const [d, setD, dirty] = useDraft(p, init);
+  const ok = (v: string) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= MAX_HOURS;
+  const onSave = () => {
+    if (!ok(d.window) || !ok(d.repeat)) return reject(t.hoursBad);
+    return save({ pending_reminders: { due_window_hours: Number(d.window), repeat_hours: Number(d.repeat) } });
+  };
+  return (
+    <Card title={t.pacingTitle} hint={t.pacingHint} dirty={dirty} onSave={onSave}>
+      <p>
+        <label>
+          {t.windowLabel}{" "}
+          <input type="number" min={1} max={MAX_HOURS} value={d.window} onChange={(e) => setD({ ...d, window: e.target.value })} /> {t.hours}
+        </label>
+      </p>
+      <p>
+        <label>
+          {t.repeatLabel}{" "}
+          <input type="number" min={1} max={MAX_HOURS} value={d.repeat} onChange={(e) => setD({ ...d, repeat: e.target.value })} /> {t.hours}
+        </label>
+      </p>
+    </Card>
+  );
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { Clamp, EmptyState, Skeleton } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { locale, useT } from "../../app/i18n";
@@ -32,6 +32,7 @@ const EMPTY: Filter = { view: "", agent: "", actor: "", object: "", type: "", ru
 const VIEWS = ["", "agents", "rules", "rejected"];
 const PAGE = 50;
 const OWNER = "owner";
+const PROXY_KINDS = new Set(["accepted", "dismissed", "attach_to"]);
 
 type Group = keyof (typeof strings)["zh"]["typeGroups"];
 const groupOf = (type: string): Group => {
@@ -45,7 +46,29 @@ const groupOf = (type: string): Group => {
   return "other";
 };
 const GROUPS: Group[] = ["items", "agents", "projects", "settings", "sources", "login", "other"];
-const show = (v: unknown, none: string) => (v === undefined || v === null ? none : JSON.stringify(v));
+const show = (v: unknown, none: string) => (v === undefined || v === null ? none : JSON.stringify(v, null, 1));
+/** 递话首行的显示上限（字），超过的与多行的全文折叠。 */
+const STEER_LINE = 120;
+
+/** 递话类变更（run.steer）：递给谁、内容首行，全文折叠；不铺原始 JSON（运行写的 run.steered 带执行者，讨论里的那条发言只有正文）。 */
+function SteerChange({ after }: { after: unknown }) {
+  const t = useT(strings);
+  const a = (after ?? {}) as { executor?: string; text?: string; progress?: { text?: string } };
+  const text = a.text ?? a.progress?.text ?? "";
+  const first = text.split("\n")[0];
+  const short = first.length > STEER_LINE ? first.slice(0, STEER_LINE) + "…" : first;
+  return (
+    <div className="steer-change">
+      <p>{a.executor ? <>{t.steerTo} <ExecutorLink id={a.executor} /></> : t.steerToRun}：{short}</p>
+      {short !== text && (
+        <details>
+          <summary>{t.steerFull}</summary>
+          <p className="wrap">{text}</p>
+        </details>
+      )}
+    </div>
+  );
+}
 
 /** 一行操作记录。onChanged 在撤销之后调用（重取这一页）。 */
 export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => void }) {
@@ -56,11 +79,16 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const unread = a.steps[0]?.type === "delivery.read"; // Agent 替本人标的已读：撤销即放回未读
+  // Agent 替本人处理了等本人处理的事（接受、忽略、挂靠建议，代答问题，标已读）：标出来并写明它给的依据（§11.6）。
+  const handled = a.who.kind === "agent" && (PROXY_KINDS.has(a.kind) || (a.kind === "decision" && a.args?.state === "resolved") || unread);
+  const basis = handled ? a.steps.find((s) => s.reason)?.reason : undefined;
   const undo = async () => {
     setBusy(true);
     setError(null);
     try {
       if (a.change) await api.post("/audit/rule-changes/" + a.seq + "/revert");
+      else if (unread) await api.post("/deliveries/" + encodeURIComponent(a.object) + "/unread", { reason: t.unreadReason });
       else await api.post("/items/" + encodeURIComponent(a.object) + "/revert", { event: a.seq });
       setAsking(false);
       onChanged();
@@ -78,18 +106,25 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
     <li className="activity-row" data-kind={a.kind}>
       <div className="trace-line">
         <span className="who">{a.run?.executor ? <ExecutorLink id={a.run.executor} name={a.run.name} /> : who(a.who)}</span>
-        <span className="what">
+        <Clamp lines={2} className="what">
           {what ?? <What e={a} />}
           {a.on && <> · {a.on.gone ? `「${a.on.title || "—"}」` : <Link to={"/items/" + encodeURIComponent(a.on.id)}>{a.on.title || a.on.id}</Link>}</>}
           {a.run && <> · <Link className="run-chip" to={"/runs/" + encodeURIComponent(a.run.id)}>{t.runLink}</Link></>}
           {a.steps.some((s) => s.tombstone) && ` · ${t.hidden}`}
-        </span>
+        </Clamp>
         <time className="when" dateTime={a.at} title={new Date(a.at).toLocaleString(locale())}>{near(a.at)}</time>
       </div>
-      {c && (
+      {handled && (
+        <p className="sub" data-testid={"proxy-" + a.seq}>
+          <span className="chip">{t.proxyTag}</span>
+          {basis && <> {t.basis(basis)}</>}
+        </p>
+      )}
+      {c?.command === "run.steer" && <SteerChange after={c.after} />}
+      {c && c.command !== "run.steer" && (
         <dl className="pair">
-          <div><dt>{t.before}</dt><dd><code>{show(c.before, t.none)}</code></dd></div>
-          <div><dt>{t.after}</dt><dd><code>{show(c.after, t.none)}</code></dd></div>
+          <div><dt>{t.before}</dt><dd><Clamp lines={2}><code>{show(c.before, t.none)}</code></Clamp></dd></div>
+          <div><dt>{t.after}</dt><dd><Clamp lines={2}><code>{show(c.after, t.none)}</code></Clamp></dd></div>
         </dl>
       )}
       {a.resumed && <p className="sub">{t.resumed}</p>}
@@ -97,7 +132,7 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
       {can && !asking && <button type="button" onClick={() => setAsking(true)}>{c ? t.revertRule : t.revert}</button>}
       {can && asking && (
         <div className="actions">
-          {!c && <p className="sub">{t.revertWhat}</p>}
+          {!c && <p className="sub">{unread ? t.unreadWhat : t.revertWhat}</p>}
           <button type="button" className="primary" disabled={busy} onClick={() => void undo()}>{t.confirm}</button>
           <button type="button" onClick={() => setAsking(false)}>{t.cancel}</button>
         </div>

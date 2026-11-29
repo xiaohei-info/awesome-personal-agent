@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { EmptyState, MarkdownInline, Skeleton } from "../../app/ui";
+import { EmptyState, MarkdownInline, Skeleton, StatusTag, statusOf } from "../../app/ui";
 import { ApiError } from "../../app/api";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -92,7 +92,7 @@ function Row({ c, report, kinds, stalled, onDone }: { c: Child; report?: Step; k
         <strong>{c.assignee ?? t.unassigned}</strong>
         {c.assignee && kinds.get(c.assignee) && <span className="sub"> · <Val k="executorKind" id={kinds.get(c.assignee)} /></span>}
         {t.state}
-        <Val k="phase" id={c.phase} />
+        <StatusTag status={statusOf(c.phase)} />
         {c.project && t.project(projectName(c.project))}
         {stalled && <> <span className="badge warn">{t.stalled}</span></>}
       </p>

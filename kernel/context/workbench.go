@@ -2,7 +2,8 @@ package kcontext
 
 // 工作台概览与增量负载（§7.6、§11.6）：
 //
-//   - 不属于任何项目的会话第一次读（从头读）给工作台概览：等你决定、在途派活、今天与逾期、各项目未结事项、本会话在跟，
+//   - 本人在场的会话每轮另带"等你处理"（pending.go）：等本人决定的建议与问题只在那一组里，概览不再另列一组。
+//   - 不属于任何项目的会话第一次读（从头读）给工作台概览：在途派活、今天与逾期、各项目未结事项、本会话在跟，
 //     每组至多 OverviewGroupRows 行，多出的给条数与查询命令；之后的增量覆盖所有项目，只收事项级变化，
 //     普通字段改动只对"本会话在跟"的事项给出。
 //   - 增量里"渲染出来与游标那一刻相同"的事项不带：事件变了而注入里能看见的那一行没变，不算变化；
@@ -38,7 +39,6 @@ const (
 
 // 概览的分组。
 const (
-	GroupDecide     = "decide"     // 等你决定：待回答的问题与待处理的建议
 	GroupDispatches = "dispatches" // 在途派活
 	GroupToday      = "today"      // 今天与逾期
 	GroupProject    = "project"    // 某个项目的未结事项
@@ -90,7 +90,7 @@ func Tracking(tx *store.Tx, session string, limit int) ([]domain.Item, error) {
 	return out, nil
 }
 
-// overview 组装工作台概览。一件事只出现在它命中的第一组里。
+// overview 组装工作台概览。一件事只出现在它命中的第一组里；等本人处理的建议与问题在"等你处理"里，概览不再列。
 func overview(tx *store.Tx, req Request, pol policy.Policy) ([]OverviewGroup, error) {
 	shown := map[string]bool{}
 	var groups []OverviewGroup
@@ -120,16 +120,10 @@ func overview(tx *store.Tx, req Request, pol policy.Policy) ([]OverviewGroup, er
 		return nil, err
 	}
 	byNewest := func(a, b domain.Item) int { return b.UpdatedAt.Compare(a.UpdatedAt) }
-
-	var decide []domain.Item
 	for _, it := range all {
-		if it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseProposed {
-			decide = append(decide, it)
+		if it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseProposed || it.Phase == domain.PhaseReview {
+			shown[it.ID] = true
 		}
-	}
-	slices.SortStableFunc(decide, func(a, b domain.Item) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	if err := add(OverviewGroup{Key: GroupDecide, Query: "apa inbox"}, decide); err != nil {
-		return nil, err
 	}
 
 	var inflight []domain.Item
@@ -299,7 +293,7 @@ func unchanged(tx *store.Tx, it domain.Item, after int64) (bool, error) {
 
 // ---- 渲染与字数上限 ----
 
-var groupTitles = map[string]string{GroupDecide: "等你决定", GroupDispatches: "在途派活", GroupToday: "今天与逾期", GroupTracking: "本会话在跟"}
+var groupTitles = map[string]string{GroupDispatches: "在途派活", GroupToday: "今天与逾期", GroupTracking: "本会话在跟"}
 
 func runes(s string) int { return len([]rune(s)) }
 

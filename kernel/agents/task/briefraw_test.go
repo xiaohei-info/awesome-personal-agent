@@ -107,7 +107,7 @@ func TestBriefRawFilesAreFullRegardlessOfTheEndpointScope(t *testing.T) {
 		}
 		b, _ := os.ReadFile(dir + "/" + en.Raw[0].File)
 		sc := strings.TrimPrefix(en.Title, "邮件-")
-		if txt := string(b); !strings.HasPrefix(txt, rawNotice) || !strings.Contains(txt, "BODY-"+sc+long+"TAIL-"+sc) || !strings.Contains(txt, "摘要-"+sc) {
+		if txt := string(b); !strings.HasPrefix(txt, rawNotice()) || !strings.Contains(txt, "BODY-"+sc+long+"TAIL-"+sc) || !strings.Contains(txt, "摘要-"+sc) {
 			t.Fatalf("%s must hold the declaration and the whole body: %.200s", en.Title, txt)
 		}
 	}
@@ -132,7 +132,7 @@ func TestBriefRawFileTrimmedToFileBudget(t *testing.T) {
 	if n := len([]rune(string(b))); n > maxRawFileChars || r.Material.Mode != "head_tail" || r.Material.Original < 30000 || r.Material.Sent >= r.Material.Original {
 		t.Fatalf("file must stay within %d chars and record the trim: %d %+v", maxRawFileChars, n, r.Material)
 	}
-	if !strings.HasPrefix(string(b), rawNotice) || !strings.Contains(string(b), "省略") || !strings.Contains(string(b), "原文") {
+	if !strings.HasPrefix(string(b), rawNotice()) || !strings.Contains(string(b), "省略") || !strings.Contains(string(b), "原文") {
 		t.Fatalf("file header must state the trim: %.200s", b)
 	}
 	var stored string

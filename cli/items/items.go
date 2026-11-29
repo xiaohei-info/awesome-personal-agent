@@ -52,7 +52,7 @@ const (
 	threadUsage = "usage: apa item thread <id> [--before <before from the previous page>] [--limit <1-100, default 20>] [--full] [--format json|tree]; " +
 		"newest last, the page stays within the read budget; without --full each entry omits its raw events (steps); " +
 		"comments carry reply_to and mentions (who was mentioned and how far each got); --format tree prints the replies nested under what they answer"
-	transitionUsage = "usage: apa item transition <id> --to <proposed|open|waiting|needs_input|done|dropped> --reason <r> [--waiting-on <kind>:<ref> --evidence <note or result evidence> --version <n>]"
+	transitionUsage = "usage: apa item transition <id> --to <proposed|open|waiting|needs_input|review|done|dropped> --reason <r> [--waiting-on <kind>:<ref> --evidence <note or result evidence> --version <n>]"
 	relateUsage     = "usage: apa item relate <from> --to <item or material id> --type <parent|blocks|derived_from|supersedes|relates|basis|output|minutes> [--remove] [--reason <r> --version <n>]\n   or: apa item relate <from> --key <correlation key> [--domain <dedupe domain>] [--remove]"
 )
 

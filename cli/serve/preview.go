@@ -246,7 +246,7 @@ func commandOf(ev domain.Event) (cmd, group, agent, note string) {
 		}
 		return "item.create", policy.GroupOrganize, agent, ""
 	case domain.EvItemPhaseChanged:
-		if p.Before != nil && (p.Before.Phase == domain.PhaseProposed || p.Before.Phase == domain.PhaseNeedsInput) {
+		if p.Before != nil && (p.Before.Phase == domain.PhaseProposed || p.Before.Phase == domain.PhaseNeedsInput || p.Before.Phase == domain.PhaseReview) {
 			return "item.transition", policy.GroupDecide, agent, "left " + string(p.Before.Phase)
 		}
 		return "item.transition", policy.GroupOrganize, agent, ""

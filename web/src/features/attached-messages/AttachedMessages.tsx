@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MarkdownInline, Skeleton } from "../../app/ui";
+import { Clamp, MarkdownInline, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
@@ -61,26 +61,27 @@ export function AttachedMessages({ itemId }: { itemId: string }) {
         <ul aria-label={t.list} className="rows">
           {list.map((m) => (
             <li key={m.id} data-forward-allowed={m.forward_allowed}>
-              <strong>{m.subject || (m.summary ? <MarkdownInline source={m.summary} links={false} /> : m.id)}</strong>
-              {m.subject && m.summary ? <> — <MarkdownInline source={m.summary} /></> : ""}
-              {" · "}
-              <span aria-label={t.sender}>{m.sender || t.unknownSender}</span>
-              {" · "}
-              <span aria-label={t.verifiedLabel}>{m.sender_verified ? t.verified : t.unverified}</span>
-              {" · "}
-              <span aria-label={t.allowLabel}>{m.forward_allowed ? t.allowed : t.notAllowed}</span>
-              {" · "}
-              <span aria-label={t.stateLabel}><Val k="attachState" id={m.attach_state} /></span>
-              {!m.forward_allowed && m.sender_verified && m.sender && (
-                // 只对已核实的发件人：未核实的加进名单也不会生效（§14.6）
-                <>
-                  {" · "}
-                  <Link to={`/sources?open=${encodeURIComponent(m.source)}&add=${encodeURIComponent(m.sender)}#trusted-senders`}>{t.addToList}</Link>
-                </>
-              )}
-              {" · "}
-              <Link to={"/sources/events/" + encodeURIComponent(m.id)}>{t.trace}</Link>
-              {safeHref(m.link) ? <> · <a href={safeHref(m.link)!} rel="noopener noreferrer">{t.source}</a></> : null}
+              <strong className="line-1">{m.subject || (m.summary ? <MarkdownInline source={m.summary} links={false} /> : m.id)}</strong>
+              {m.subject && m.summary ? <Clamp lines={2}><MarkdownInline source={m.summary} /></Clamp> : null}
+              <span className="sub">
+                <span aria-label={t.sender}>{m.sender || t.unknownSender}</span>
+                {" · "}
+                <span aria-label={t.verifiedLabel}>{m.sender_verified ? t.verified : t.unverified}</span>
+                {" · "}
+                <span aria-label={t.allowLabel}>{m.forward_allowed ? t.allowed : t.notAllowed}</span>
+                {" · "}
+                <span aria-label={t.stateLabel}><Val k="attachState" id={m.attach_state} /></span>
+                {!m.forward_allowed && m.sender_verified && m.sender && (
+                  // 只对已核实的发件人：未核实的加进名单也不会生效（§14.6）
+                  <>
+                    {" · "}
+                    <Link to={`/sources?open=${encodeURIComponent(m.source)}&add=${encodeURIComponent(m.sender)}#trusted-senders`}>{t.addToList}</Link>
+                  </>
+                )}
+                {" · "}
+                <Link to={"/sources/events/" + encodeURIComponent(m.id)}>{t.trace}</Link>
+                {safeHref(m.link) ? <> · <a href={safeHref(m.link)!} rel="noopener noreferrer">{t.source}</a></> : null}
+              </span>
             </li>
           ))}
         </ul>

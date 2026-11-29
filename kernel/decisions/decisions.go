@@ -139,11 +139,11 @@ func request() command.Spec {
 				return err
 			}
 			switch it.Phase {
-			case domain.PhaseOpen, domain.PhaseWaiting:
+			case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseReview: // 待验收时也能问：问题比"等你验收"更具体
 			case domain.PhaseNeedsInput:
 				return conflict("item already has an open decision request", "wait for the answer; one question at a time")
 			default:
-				return conflict("decision requests can only be made on open or waiting items", "re-read the item")
+				return conflict("decision requests can only be made on open, waiting or review items", "re-read the item")
 			}
 			return checkAsk(v.Ask, it)
 		},
