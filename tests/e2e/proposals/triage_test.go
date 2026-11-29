@@ -50,8 +50,21 @@ func (k *kit) runCredential() (tok, runID, item string) {
 	k.webOK("POST", "/settings/declarations/acc-hang/1/confirm", "", 200)
 	k.webOK("PUT", "/settings/policy", `{"default_executor":"acc-hang","main_executor":"acc-hang"}`, 200)
 	k.webOK("PUT", "/settings/agents/acc-hang/card", `{"groups":{"view":{},"organize":{},"source_events":{}},"tool":"edit"}`, 200)
-	k.webOK("PATCH", "/rules/background-run%2Fevent_rules%2Fhandle-labelled/mode", `{"mode":"auto"}`, 200)
-	item = k.idOf(k.apa(k.OBS, 0, "propose", "--kind", "task", "--title", "prop-run 后台运行", "--project", k.Projects["acc-open"], "--tags", "agent-ok"))
+	// 内置包没有拉起后台运行的规则：放一个用户包（附录 C.12），重启后由 Web 切到 auto。
+	for name, body := range map[string]string{
+		"pack.yaml": "name: acc-run\nversion: 1.0.0\ndescription: 验收用：进入进行中、带 acc-run 标签的任务拉起后台运行\nevent_rules:\n" +
+			"  - id: run-labelled\n    mode: observe\n    when: {event: item.phase_changed, to_phase: open, kind: [task], tag_any: [acc-run]}\n" +
+			"    do: [{action: start_background_run, runner: main_session, prompt: handle-item, cwd: run_dir}]\n",
+		"prompts/handle-item.md": "---\nrun_as: main_session\n---\n你在处理事项 {item_id}，本人不在场。\n",
+	} {
+		p := filepath.Join(k.Home, "packs", "acc-run", name)
+		k.must(os.MkdirAll(filepath.Dir(p), 0o755))
+		k.must(os.WriteFile(p, []byte(body), 0o644))
+	}
+	k.StopKernel()
+	k.StartKernelAgain()
+	k.webOK("PATCH", "/rules/acc-run%2Fevent_rules%2Frun-labelled/mode", `{"mode":"auto"}`, 200)
+	item = k.idOf(k.apa(k.OBS, 0, "propose", "--kind", "task", "--title", "prop-run 后台运行", "--project", k.Projects["acc-open"], "--tags", "acc-run"))
 	k.webOK("POST", "/items/"+item+"/accept", `{}`, 200)
 	if !k.WaitFor(30*time.Second, func() bool {
 		envs, _ := filepath.Glob(filepath.Join(k.Home, "runs", "*", "stub-harness-env.json"))
