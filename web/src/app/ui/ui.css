@@ -380,7 +380,7 @@ mark { padding: 0 1px; color: inherit; background: var(--warn-soft); border-radi
 label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
 /* 讨论里的 @：候选弹在输入框下面（主会话与执行者，叫不动的置灰写原因）；选中的是输入框上方的小标签；发言下面写 @ 了谁、各自怎样 */
 .composer-box { position: relative; }
-.mention-pop { left: 0; top: calc(100% + 4px); width: min(360px, 100%); margin: 0; list-style: none; }
+.mention-pop { left: 0; top: calc(100% + 4px); width: min(360px, 100%); max-height: min(320px, 50vh); overflow-y: auto; align-content: start; margin: 0; list-style: none; }
 .mention-pop > li { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; padding: 4px 8px; border-radius: var(--r-md); cursor: pointer; }
 .mention-pop > li.sub { cursor: default; }
 .mention-pop > li[aria-selected="true"] { background: var(--selected); }

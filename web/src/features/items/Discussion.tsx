@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { locale, useT } from "../../app/i18n";
-import { useNames } from "../../app/names";
+import { useNamed, useNames } from "../../app/names";
+import type { ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
 import { ErrorNote } from "../../app/errors";
 import { Skeleton } from "../../app/ui";
@@ -94,21 +95,47 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
   );
 }
 
-/** 作者的显示名：本人写「你」，Agent 写它的名字（凭据归到所属 Agent，不露 id）。 */
-function useAuthor() {
+const RUN = "run:";
+const runExecutors = new WeakMap<ApiClient, Map<string, Promise<{ executor?: string; agent_name?: string }>>>();
+
+/** 运行凭据写的（actor 为 run:<运行>，执行者的回执与回复）：取运行快照里的执行者，按次缓存。 */
+function useRunExecutor(actor?: string): { executor?: string; agent_name?: string } {
+  const { api } = useSession();
+  const [snap, setSnap] = useState<{ executor?: string; agent_name?: string }>({});
+  const run = actor?.startsWith(RUN) ? actor.slice(RUN.length) : "";
+  useEffect(() => {
+    if (!run) return;
+    let m = runExecutors.get(api);
+    if (!m) runExecutors.set(api, (m = new Map()));
+    let p = m.get(run);
+    if (!p) {
+      p = api.get<{ executor?: string; agent_name?: string }>("/runs/" + encodeURIComponent(run));
+      p.catch(() => m!.delete(run));
+      m.set(run, p);
+    }
+    let live = true;
+    p.then((r) => live && setSnap(r), () => undefined);
+    return () => { live = false; };
+  }, [api, run]);
+  return snap;
+}
+
+/** 作者的显示名：本人写「你」；钥匙写所属 Agent 的名字，运行凭据写那次运行的执行者（不露 id）。 */
+function useAuthor(actor?: string): string {
   const t = useT(strings);
   const credential = useNames("credential");
+  const executor = useNames("executor");
+  const run = useRunExecutor(actor);
+  if (actor === OWNER) return t.you;
+  if (actor?.startsWith(RUN)) return (run.executor && executor(run.executor)) || run.agent_name || t.agentFallback;
   // 凭据还没归到哪个 Agent 时名单里只有它的 id：写「Agent」，不露 id（悬停在头像行上有全 id）。
-  return (actor?: string) => {
-    if (actor === OWNER) return t.you;
-    const n = actor ? credential(actor) : "";
-    return n && n !== actor ? n : t.agentFallback;
-  };
+  const n = actor ? credential(actor) : "";
+  return n && n !== actor ? n : t.agentFallback;
 }
 
 function Author({ actor }: { actor?: string }) {
   const t = useT(strings);
-  const name = useAuthor()(actor);
+  const name = useAuthor(actor);
   const owner = actor === OWNER;
   return (
     <span className="author" title={owner ? undefined : actor}>
@@ -133,7 +160,7 @@ function CommentView({ c, itemId, states, replying, setReplying, post, depth = 0
 }) {
   const t = useT(strings);
   const { p } = c;
-  const author = useAuthor()(p.actor);
+  const author = useAuthor(p.actor);
   return (
     <li className="comment" data-comment={p.id} data-depth={Math.min(depth, 2)}>
       <div className="comment-head">
@@ -171,11 +198,11 @@ function EventLine({ e, phase }: { e: TraceEntry; phase?: string }) {
   );
 }
 
-/** @ 对象的显示名：主会话写「主 Agent」，执行者写它的名字；没起名的写「未命名执行者」，全 id 只在悬停里。 */
+/** @ 对象的显示名：主会话写「主 Agent」，执行者写名录里的名字（名字可以就是 id）；名录里没有也没给名字的写「未命名执行者」，全 id 只在悬停里。 */
 function useTargetName() {
   const t = useT(strings);
-  const executor = useNames("executor");
-  return (id: string, label?: string) => (id === "session:main" ? t.mainSession : label || (executor(id) !== id ? executor(id) : t.unnamedExecutor));
+  const known = new Map(useNamed("executor").map((x) => [x.id, x.name]));
+  return (id: string, label?: string) => (id === "session:main" ? t.mainSession : label || known.get(id) || t.unnamedExecutor);
 }
 
 /** 一条发言 @ 了谁、各自现在怎样；建出了子事项的链过去。 */
@@ -274,6 +301,8 @@ function Composer({ itemId, onSubmit, onCancel, label, autoFocus }: {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); }
   };
   const listId = "mention-" + itemId + (label ? "-r" : "");
+  // 候选多时弹层有最大高度、内部滚动：键盘移到的那项滚进可见区。
+  useEffect(() => { if (query) document.getElementById(listId + "-" + sel)?.scrollIntoView?.({ block: "nearest" }); }, [query, sel, listId]);
   return (
     <form className="composer" aria-label={label ?? t.comment} onSubmit={(e) => { e.preventDefault(); void send(); }}>
       {picked.length > 0 && (
