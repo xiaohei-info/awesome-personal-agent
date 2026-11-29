@@ -115,6 +115,7 @@ type env struct {
 	dir  string
 	done chan proc.Result
 	errs chan error
+	opts proc.Options // 调度器的依赖：重启用例据它另起一个调度器
 	now  atomic.Int64
 }
 
@@ -170,19 +171,21 @@ func setup(t *testing.T, maxDepth int) *env {
 		t.Fatalf("load: %v %+v", err, rej)
 	}
 	var svc *Service
-	e.disp = proc.New(st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1, RunRetryBackoff: []time.Duration{10 * time.Millisecond}}, proc.Options{
+	e.opts = proc.Options{
+		CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted,
 		Env:       func(r domain.Run) map[string]string { return svc.Env(r) },
 		OnResult:  func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 		OnStarted: func(r domain.Run) { svc.Started(r) },
 		Now:       e.clock,
-	})
+	}
+	e.disp = proc.New(st, e.cfg(), e.opts)
 	t.Cleanup(e.disp.Close)
 	e.gate = &gate{d: e.disp}
 	e.wake, err = wake.New(wake.Options{Delivery: delivery.New(delivery.Options{}), Now: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake, Steer: e.disp,
+	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake, Steer: e.disp, Inspect: e.disp,
 		Now: e.svcNow(), MaxChainDepth: maxDepth, OnError: func(_ string, err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)
@@ -202,6 +205,10 @@ func setup(t *testing.T, maxDepth int) *env {
 func (e *env) do(id command.Identity, cmd string, in any, chain command.Chain) (command.Result, error) {
 	b, _ := json.Marshal(in)
 	return e.x.Do(bg, command.Request{Identity: id, Command: cmd, Input: b, Owner: "owner", WebURL: "http://web", Chain: chain})
+}
+
+func (e *env) cfg() config.Config {
+	return config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1, RunRetryBackoff: []time.Duration{10 * time.Millisecond}}
 }
 
 func (e *env) must(id command.Identity, cmd string, in any) command.Result {

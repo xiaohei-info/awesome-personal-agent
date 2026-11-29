@@ -48,7 +48,7 @@ function useSay(): (r: Row, st: Status) => Said {
         return { problem: t.outcall(r.n), impact: t.outcallImpact, button: t.seeTimeoutRuns, to: r.to };
       case "queue": return { problem: t.queue(r.n) };
       case "delivery": return { problem: t.delivery(r.n), impact: t.deliveryImpact, button: t.seeChannels, to: r.to };
-      case "chain": return { problem: t.chain, impact: t.halfway, button: r.obj ? t.seeItem : t.seeItems, to: r.to };
+      case "chain": return { problem: t.chain, impact: t.halfway, button: r.obj ? t.seeItem : r.run ? t.seeRun : r.to ? t.seeItems : undefined, to: r.to };
       case "drift": return { problem: t.drift(r.n), impact: t.driftImpact, button: t.seeProjects, to: r.to };
       case "packs": return { problem: t.packs(r.n), impact: t.packsImpact, button: undefined, to: undefined };
       case "modelUnset": return { problem: t.modelUnset(model), impact: t.modelImpact[sub] ?? "", button: t.setupModel, to: r.to };
@@ -115,12 +115,15 @@ function ItemName({ id }: { id?: string }) {
 }
 
 function Line({ r, said, raw }: { r: Row; said: Said; raw: boolean }) {
+  const t = useT(strings);
+  const clears = r.act ? t.clears[r.kind.split(":")[0]] : undefined; // 要你处理的每条写明为什么还算、怎样会消失
   const itemRow = r.kind === "chain" || r.kind === "stalled" || r.kind === "runFail" || (r.kind === "receipt" && !!r.obj?.startsWith("itm_"));
   return (
     <li className="act-row">
       <div>
         <span>{itemRow && <><ItemName id={r.obj} />{" · "}</>}{said.problem}</span>
         {said.impact && <span className="sub">{said.impact}</span>}
+        {clears && <span className="sub clears">{clears}</span>}
         {raw && <code className="raw-id">{[r.signal, r.kind, r.obj].filter(Boolean).join(" · ")}</code>}
       </div>
       {said.to && said.button && <Go className="btn" to={said.to}>{said.button}</Go>}

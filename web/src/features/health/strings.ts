@@ -97,6 +97,28 @@ const zh = {
   seeAccess: "看这个 Agent 的钥匙与档位",
   look: "去看",
   nudge: "去催或改派",
+  /** 每条为什么还算待处理、怎样会自己消失（按行的种类；判定在服务端，这里只说条件）。 */
+  clears: {
+    sourceFail: "最近几次拉取都失败才列在这里；下一次拉取成功就消失",
+    sourceAuth: "最近几次拉取都失败才列在这里；重新登录后下一次拉取成功就消失",
+    outcall: "事项完成、放弃，或重跑改派后成功（或在跑）就消失",
+    runFail: "事项还没了结；完成、放弃或重派成功（或在跑）后消失",
+    delivery: "提醒还在排队或重试；送出去后消失",
+    chain: "被拦下后没人处理；重派、放弃或写明处理后消失",
+    drift: "仓库里的 AGENTS.md 与渲染结果不一致；重新一致后消失",
+    packs: "仍在用上一版；包文件修好、重新加载成功后消失",
+    modelUnset: "有事在等这个模型；接好后消失",
+    modelFail: "这个模型最近一次调用失败；之后调用或测试成功就消失",
+    waitScope: "还没选发给模型多少内容；选好后消失",
+    restored: "找回的消息还没放进建议；放进去或忽略后消失",
+    fallback: "规则改过内容、退回了试运行；重新设一次它的模式后消失",
+    receipt: "这次交回被拒后还没有成功过；同一把钥匙再交回成功、或事项结束后消失",
+    receipts: "交回被拒后还没有成功过；再交回成功、或事项结束后消失",
+    notice: "这件事之后还没被处理过；处理过、或 24 小时后消失",
+    others: "这件事之后还没被处理过；处理过、或 24 小时后消失",
+    stalled: "很久没有回报或进展；执行者回报或有新进展后消失",
+    capture: "24 小时内有过这类失败；之后 24 小时没有新的就消失",
+  } as Record<string, string>,
 };
 
 const en: typeof zh = {
@@ -190,6 +212,27 @@ const en: typeof zh = {
   seeAccess: "Check this Agent's keys and tier",
   look: "Take a look",
   nudge: "Nudge or reassign",
+  clears: {
+    sourceFail: "Listed while the latest pulls keep failing; gone after the next successful pull",
+    sourceAuth: "Listed while the latest pulls keep failing; gone once you sign in again and a pull succeeds",
+    outcall: "Still the latest run of its item; gone once the item is done or dropped, or a rerun or reassignment succeeds (or is running); also gone after 24 hours",
+    runFail: "Still the latest run and the item is not closed; gone once it is done or dropped, or a rerun or reassignment succeeds (or is running)",
+    delivery: "Still queued or retrying; gone once sent",
+    chain: "Nobody has handled the item since it was stopped; gone after a redelegation, dropping it, or a note in the discussion; without an item, gone when that run ends",
+    drift: "The repo's AGENTS.md differs from the rendered one; gone once they match",
+    packs: "The last version is still in use; gone once the fixed file reloads",
+    modelUnset: "Something is waiting for this model; gone once it is set up",
+    modelFail: "The last call to this model failed; gone after a successful call or test",
+    waitScope: "No outbound scope chosen yet; gone once chosen",
+    restored: "Recovered messages are not in proposals yet; gone once released or ignored",
+    fallback: "The rule changed and fell back to a trial; gone once you set its mode again",
+    receipt: "Not accepted since it was rejected; gone after a successful hand-back with the same key, or when the item ends",
+    receipts: "Not accepted since they were rejected; gone after a successful hand-back, or when the item ends",
+    notice: "Not handled since; gone once handled, or after 24 hours",
+    others: "Not handled since; gone once handled, or after 24 hours",
+    stalled: "No report or progress for a long time; gone with the next report or progress",
+    capture: "This kind of failure happened in the last 24 hours; gone after 24 hours without a new one",
+  } as Record<string, string>,
 };
 
 export const strings: Dict<typeof zh> = { zh, en };

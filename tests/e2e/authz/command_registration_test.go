@@ -168,7 +168,7 @@ func TestFlowCommandRegistration(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-CMD-04 本人可在 Web 或主机配置文件登记", func(t *testing.T) {
+	k.step("ACT-CMD-04 本人可在 Web 或主机配置文件登记（声明经待确认）", func(t *testing.T) {
 		webMarker, hostMarker := filepath.Join(work, "web.ran"), filepath.Join(work, "host.ran")
 		webScript, hostScript := script(t, work, "web.sh", webMarker), script(t, work, "host.sh", hostMarker)
 		// Web：本人登记自定义脚本 Source 命令。
@@ -183,8 +183,13 @@ func TestFlowCommandRegistration(t *testing.T) {
 		k.StopKernel()
 		k.StartKernelAgain()
 		k.waitFor("主机配置文件登记的命令被调度执行", 15*time.Second, func() bool { return exists(hostMarker) })
+		// 2026-11-29 改写：主机配置文件里的声明与 apa declare 同一条路径进待确认，本人在 Web 确认后才生效（§14.12，决定 110）。
+		if cmds := k.webOK("GET", "/v1/settings/commands", "", 200); strings.Contains(cmds, "acc-host") {
+			t.Errorf("主机配置文件里的声明应先进待确认: %s", cmds)
+		}
+		k.webOK("POST", "/v1/settings/declarations/acc-host/1/confirm", "", 200)
 		if cmds := k.webOK("GET", "/v1/settings/commands", "", 200); !strings.Contains(cmds, "acc-host") {
-			t.Errorf("主机配置文件里的声明应立即生效: %s", cmds)
+			t.Errorf("确认后主机配置文件里的声明应生效: %s", cmds)
 		}
 
 		// 变更可审计：两种登记都按本人身份记 Event。

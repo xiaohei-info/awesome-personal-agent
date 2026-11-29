@@ -176,8 +176,8 @@ func readerNear(exe string) []string {
 }
 
 // hostOwner 是启动流程读主机配置文件时的身份：本人在主机上写的配置，与 Web 上的本人同级（§14.12）。
-// 主机终端是恢复通道，按"刚验过口令"处理，3b 的登记照旧生效。
-// shortcut: 方案要求主机文件里新增或改动的可执行登记进"等你确认"；还没做，文件改动仍在启动时直接生效。
+// 声明文件与 `apa declare` 同一条路径进待确认，本人在 Web 确认后才生效（executors.DeclareHostFile）。
+// shortcut: 来源文件（sources.json）里的脚本来源仍在启动时直接登记；来源有了待确认流程再一并改。
 var hostOwner = command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: owner, Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true}
 
 // kernel 是装配好的内核：assemble 只构造和登记，不写账本、不起进程，这些都在 start 与 runLoops。
@@ -383,7 +383,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		_, pol, err := kpolicy.Current(tx)
 		return pol.Limits.Long(cfg.MaxSubprocesses), pol.Limits.Short(cfg.MaxShortSubprocesses), err
 	}
-	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result,
+	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result,
 		OnStarted: func(r domain.Run) { bg.Started(r) }}) // bg 在调度器之后建好，运行在 Recover 或 Dispatch 之后才会拉起
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
@@ -427,7 +427,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	wk := k.wk
 	wk.Attach(x, k.result, logErr("wake receipt"))
 	if bg, err = background.New(background.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, Owner: owner, Host: host,
-		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, MaxChainDepth: x.MaxChainDepth, RerunInterrupted: cfg.RerunInterrupted,
+		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, Inspect: k.disp, MaxChainDepth: x.MaxChainDepth, RerunInterrupted: cfg.RerunInterrupted,
 		OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
 		return nil, err
 	}
@@ -640,7 +640,7 @@ func (k *kernel) start(ctx context.Context) error {
 	return nil
 }
 
-// loadHostFiles 读本人在主机上写的登记（§14.12）：文件不存在就跳过；内容有误拒绝启动，不带着半份配置运行。
+// loadHostFiles 读本人在主机上写的登记（§14.12）：来源直接登记，声明进待确认；文件不存在就跳过；内容有误拒绝启动，不带着半份配置运行。
 func (k *kernel) loadHostFiles(ctx context.Context) error {
 	if err := sregistry.LoadFile(ctx, k.x, hostOwner, k.layout.HostSources); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return usage(err.Error(), "fix "+k.layout.HostSources)
@@ -650,7 +650,7 @@ func (k *kernel) loadHostFiles(ctx context.Context) error {
 		return err
 	}
 	for _, f := range files {
-		if _, err := executors.RegisterHostFile(ctx, k.x, hostOwner, f); err != nil {
+		if _, err := executors.DeclareHostFile(ctx, k.x, hostOwner, f); err != nil {
 			return usage(err.Error(), "fix "+f)
 		}
 	}

@@ -430,7 +430,7 @@ func report() command.Spec {
 		v.ID = d.Item
 		return v, nil
 	}
-	return command.Spec{Name: "delegate.report", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Receipt: true,
+	return command.Spec{Name: "delegate.report", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Receipt: true, Unbounded: true,
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			v, err := parse(tx, in)
 			if err != nil {
@@ -664,7 +664,7 @@ func settle() command.Spec {
 		var v settleIn
 		return v, decode(in, &v)
 	}
-	return command.Spec{Name: "delegate.settle", Action: authz.ActionChangeSettings, Group: authz.GroupInternal,
+	return command.Spec{Name: "delegate.settle", Action: authz.ActionChangeSettings, Group: authz.GroupInternal, Unbounded: true,
 		Actions: func(_ *store.Tx, c command.Caller, _ authz.Object, _ json.RawMessage) []authz.Action {
 			if c.Actor.Type == domain.ActorSystem && c.Actor.Via == domain.ViaClock {
 				return []authz.Action{authz.ActionRead}

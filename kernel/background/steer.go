@@ -217,13 +217,44 @@ func (s *Service) SteerNow(ctx context.Context, run, comment string, queued bool
 	return Delivery{Queued: true}, nil // 正在由拉起回调递
 }
 
-// Started 供 proc.Options.OnStarted：运行拉起后递出排队时存下的话，找不到会话时按 steerRetry 退避再试。
+// Started 供 proc.Options.OnStarted：运行拉起后递出排队时存下的话，找不到会话时按 steerRetry 退避再试；
+// 同时另起一次回读实际模型与思考档（readBack）。
 func (s *Service) Started(r domain.Run) {
 	if r.Category != domain.RunBackground && r.Category != domain.RunTask {
 		return
 	}
+	if s.o.Inspect != nil && r.AgentSnapshot != nil && r.ReportedModel == "" && r.ReportedThinking == "" {
+		go s.readBack(r.ID)
+	}
 	if _, err := s.deliverPending(context.Background(), r.ID, true); err != nil {
 		s.fail(r.ID, err)
+	}
+}
+
+// Inspector 是外呼调用器的回读（*proc.Dispatcher 满足它）。
+type Inspector interface {
+	Inspect(ctx context.Context, id string) (model, thinking string, err error)
+}
+
+// inspectRetry 是回读的重试间隔：刚拉起时执行者那边的会话可能还没登记好（按运行 id 找不到）。
+var inspectRetry = []time.Duration{3 * time.Second, 10 * time.Second, 30 * time.Second, 60 * time.Second}
+
+// readBack 回读这次运行实际用的模型与思考档并记到运行上（出处"执行者回报"，§13.6）。声明没有回读命令时什么都不做；
+// 重试用完仍取不到就作罢，界面照旧显示拉起时的生效值或"执行者自带"。回读不判运行成败。
+func (s *Service) readBack(run string) {
+	for _, wait := range inspectRetry {
+		time.Sleep(wait)
+		model, thinking, err := s.o.Inspect.Inspect(context.Background(), run)
+		if errors.Is(err, proc.ErrNoInspect) {
+			return
+		}
+		if err != nil {
+			continue
+		}
+		if err := s.o.Store.Update(context.Background(), func(tx *store.Tx) error { return proc.SetReported(tx, run, model, thinking) }); err != nil {
+			s.fail(run, err)
+		}
+		return
 	}
 }
 
