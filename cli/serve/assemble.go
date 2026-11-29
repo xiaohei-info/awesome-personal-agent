@@ -217,6 +217,7 @@ type kernel struct {
 	draft     chan struct{} // 唤醒决策卡片起草
 	summarize chan struct{} // 唤醒摘要起草
 	failed    []domain.Run  // 上次进程遗留、已按失败落账的运行，由后台循环交给各模块
+	policyVer int           // 时钟循环上次看到的策略版本（policyChanged）
 }
 
 func logErr(what string) func(error) {
@@ -377,15 +378,12 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 			return tk.Env(r), nil
 		}
 	}
-	// 同时运行数取策略的 limits（§14.5），没设过取 config.yaml 的初值；调度器在启动时定额，改了在下次启动时生效。
-	if err := st.View(context.Background(), func(tx *store.Tx) error {
+	// 同时运行数取策略的 limits（§14.9），没设过取 config.yaml 的初值；调度器每次选取时读当前策略，改了即生效。
+	limits := func(tx *store.Tx) (int, int, error) {
 		_, pol, err := kpolicy.Current(tx)
-		cfg.MaxSubprocesses, cfg.MaxShortSubprocesses = pol.Limits.Long(cfg.MaxSubprocesses), pol.Limits.Short(cfg.MaxShortSubprocesses)
-		return err
-	}); err != nil {
-		return nil, err
+		return pol.Limits.Long(cfg.MaxSubprocesses), pol.Limits.Short(cfg.MaxShortSubprocesses), err
 	}
-	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, ContextDir: l.RunCredentials, OnResult: k.result})
+	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result})
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
 	host, herr := os.Hostname()
@@ -684,6 +682,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 				nextReload = now.Add(packReloadInterval)
 				k.reloadPacks(ctx, report)
 			}
+			report("policy watch", k.policyChanged(ctx))
 			nudge(k.drainDue.Swap(false), k.drain)
 			nudge(k.att.DraftDue(), k.draft)
 			nudge(k.sumDue.Swap(false), k.summarize)
@@ -770,6 +769,18 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 		k.disp.Close()
 		k.wh.Wait()
 	}
+}
+
+// policyChanged 是策略变更的唯一订阅处（§14.9）：各组件在判定时读当前策略，改了下一次判定就按新值，不在启动时存副本。
+// 这里只唤醒自己不会马上再判定的组件：版本号变了就让调度器选取一次，调高的额度立即从队列补位。
+// 按版本号轮询而不挂在某个写入口上：设置路由、规矩撤回与启动切换都经 kernel/policy.UpdateWith 写，漏不掉。
+func (k *kernel) policyChanged(ctx context.Context) error {
+	var v int
+	if err := k.st.View(ctx, func(tx *store.Tx) (err error) { v, err = kpolicy.Version(tx); return }); err != nil || v == k.policyVer {
+		return err
+	}
+	k.policyVer = v
+	return k.disp.Dispatch(ctx)
 }
 
 // reloadPacks 是能力包热加载（§7.7）：重新扫描内置与数据目录，加载器按内容 hash 只重装变化的包。

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -932,6 +933,66 @@ func TestShutdownDetachesAwaitableRunAndRestartAwaitsIt(t *testing.T) {
 	}
 	if r := got[gone.ID]; r.Run.State != domain.RunFailed || !strings.Contains(r.Reason, "agent not found") {
 		t.Fatalf("a session that is gone fails the run: %+v %q", r.Run, r.Reason)
+	}
+}
+
+// 额度每次选取时取（Options.Limits）：4→8 后再调度，排队的立刻补位；8→2 时在跑的不被打断，
+// 新的排着，直到在跑数降到 2 以下才再拉起。
+func TestLimitsChangeTakesEffectOnNextDispatch(t *testing.T) {
+	var long atomic.Int32
+	long.Store(4)
+	h := newHarness(t, 1, 1, Options{Limits: func(*store.Tx) (int, int, error) { return int(long.Load()), 1, nil }})
+	dir := t.TempDir()
+	gate := func(i int) string { return filepath.Join(dir, "g"+strconv.Itoa(i)) }
+	var runs []domain.Run
+	for i := range 10 {
+		runs = append(runs, h.enqueue(domain.RunTask, "item-"+strconv.Itoa(i), false, gated, gate(i), strconv.Itoa(i)))
+	}
+	count := func(want domain.RunState) (n int) {
+		for _, s := range h.states() {
+			if s == want {
+				n++
+			}
+		}
+		return n
+	}
+	h.dispatch()
+	if r, q := count(domain.RunRunning), count(domain.RunQueued); r != 4 || q != 6 {
+		t.Fatalf("limit 4: running %d queued %d", r, q)
+	}
+	long.Store(8)
+	h.dispatch()
+	if r, q := count(domain.RunRunning), count(domain.RunQueued); r != 8 || q != 2 {
+		t.Fatalf("raised to 8: running %d queued %d", r, q)
+	}
+	for i := range 8 {
+		waitFor(t, "run started", func() bool { b, _ := os.ReadFile(gate(i) + ".started"); return len(b) > 0 })
+	}
+	long.Store(2)
+	h.dispatch()
+	if r, q := count(domain.RunRunning), count(domain.RunQueued); r != 8 || q != 2 {
+		t.Fatalf("lowered to 2 must not stop running runs: running %d queued %d", r, q)
+	}
+	for i := range 6 { // 在跑数 8 → 2，仍不低于额度：结束时的调度不拉起新的
+		release(t, gate(i))
+		if res := h.next(); res.Run.State != domain.RunSucceeded {
+			t.Fatalf("run %s ended %s", res.Run.ID, res.Run.State)
+		}
+	}
+	if r, q := count(domain.RunRunning), count(domain.RunQueued); r != 2 || q != 2 {
+		t.Fatalf("at the new limit: running %d queued %d", r, q)
+	}
+	release(t, gate(6)) // 降到 1：补上一个
+	h.next()
+	waitFor(t, "one queued run started", func() bool { return h.get(runs[8].ID).Run.State == domain.RunRunning })
+	if s := h.get(runs[9].ID).Run.State; s != domain.RunQueued {
+		t.Fatalf("second queued run %s beyond the new limit", s)
+	}
+	for i := 7; i < 10; i++ {
+		release(t, gate(i))
+	}
+	for range 3 {
+		h.next()
 	}
 }
 
