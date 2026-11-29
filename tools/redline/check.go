@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -24,6 +25,7 @@ const (
 	secretsDir    = "kernel/secrets"
 	senderDir     = "kernel/channel"
 	connPkg       = modulePath + "/" + outcallDir + "/conn"
+	baselineDir   = "tests/e2e/baseline"
 )
 
 // 内核（外呼调用器除外）禁止的网络与子进程库；net/url 等纯解析包不发起外呼，放行。
@@ -59,7 +61,7 @@ func (v Violation) String() string {
 	return fmt.Sprintf("%s:%d: [%s] %s", v.File, v.Line, v.Rule, v.Msg)
 }
 
-// Check 扫描 root 下的 kernel/、api/、cli/（Go 非测试文件）与 sources/ext/packs/，缺失的目录视为无代码。
+// Check 扫描 root 下的 kernel/、api/、cli/（Go 非测试文件）、sources/ext/packs/ 与 tests/（e2e TestMain），缺失的目录视为无代码。
 func Check(root string) ([]Violation, error) {
 	var vs []Violation
 	err := walk(root, "kernel", func(rel string, data []byte) error {
@@ -103,6 +105,11 @@ func Check(root string) ([]Violation, error) {
 			return nil, err
 		}
 	}
+	got, err := checkBaselineTestMain(root)
+	if err != nil {
+		return nil, err
+	}
+	vs = append(vs, got...)
 	sort.Slice(vs, func(i, j int) bool {
 		if vs[i].File != vs[j].File {
 			return vs[i].File < vs[j].File
@@ -293,4 +300,72 @@ func checkTimeNow(rel string, data []byte) ([]Violation, error) {
 		return true
 	})
 	return vs, nil
+}
+
+// checkBaselineTestMain：tests/ 下 import 了 e2e baseline 的每个包都要有调 baseline.Run 的 TestMain。
+// 缺了它，baseline 拉起的看管进程会把测试再跑一遍、再拉起看管，无限递归（baseline 运行时也会拒绝，这里提前在 CI 拦下）。
+// testdata 里的反例包不进 go test ./...，跳过。
+func checkBaselineTestMain(root string) ([]Violation, error) {
+	type pkg struct {
+		uses               string // 第一个 import baseline 的文件
+		testMain, callsRun bool
+	}
+	pkgs := map[string]*pkg{}
+	err := walk(root, "tests", func(rel string, data []byte) error {
+		if !strings.HasSuffix(rel, ".go") || strings.Contains("/"+rel, "/testdata/") {
+			return nil
+		}
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		f, err := parser.ParseFile(token.NewFileSet(), rel, data, parser.SkipObjectResolution)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", rel, err)
+		}
+		p := pkgs[dir]
+		if p == nil {
+			p = &pkg{}
+			pkgs[dir] = p
+		}
+		name := "" // baseline 在本文件里的名字；baseline 包内部直接调 Run
+		if dir == baselineDir {
+			p.uses = cmp.Or(p.uses, rel)
+		}
+		for _, im := range f.Imports {
+			if path, _ := strconv.Unquote(im.Path.Value); path == modulePath+"/"+baselineDir {
+				p.uses, name = cmp.Or(p.uses, rel), "baseline"
+				if im.Name != nil {
+					name = im.Name.Name
+				}
+			}
+		}
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "TestMain" && fn.Recv == nil {
+				p.testMain = true
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool { // TestMain 可经本包的包装函数调 Run
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			switch x := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if id, ok := x.X.(*ast.Ident); ok && name != "" && id.Name == name && x.Sel.Name == "Run" {
+					p.callsRun = true
+				}
+			case *ast.Ident:
+				if dir == baselineDir && x.Name == "Run" {
+					p.callsRun = true
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	var vs []Violation
+	for _, p := range pkgs {
+		if p.uses != "" && !(p.testMain && p.callsRun) {
+			vs = append(vs, Violation{"e2e-testmain", p.uses, 1, "测试包用到 baseline 却没有 TestMain 调 baseline.Run：加 func TestMain(m *testing.M) { os.Exit(baseline.Run(m)) }"})
+		}
+	}
+	return vs, err
 }

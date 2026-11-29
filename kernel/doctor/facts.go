@@ -60,6 +60,7 @@ func ReadFacts(ctx context.Context, st *store.Store) (f Facts, err error) {
 				f.Inbox = &p
 			}
 		}
+		// 只查生效的声明：本人停用的不再拉起，诊断也不再对它报错（§14.12）。
 		if f.Declarations, err = executors.Records(tx, executors.StateActive); err != nil {
 			return err
 		}

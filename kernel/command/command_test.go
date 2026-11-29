@@ -915,4 +915,14 @@ func TestChainLimitFollowsTheSetting(t *testing.T) {
 	if _, err := e.x.Do(bg, Request{Identity: agent, Command: "note.write", Input: in(noteIn{ID: "c", Body: "b"}), Chain: Chain{Mode: ChainInherit, From: "b"}}); exit(err) != domain.ExitConflict {
 		t.Fatalf("depth 2 is over the setting: %v", err)
 	}
+	// 改了下一条命令就按新值判定，不需要重启。
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error { p.Limits.ChainDepth = 2; return nil })
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.x.Do(bg, Request{Identity: agent, Command: "note.write", Input: in(noteIn{ID: "c", Body: "b"}), Chain: Chain{Mode: ChainInherit, From: "b"}}); err != nil {
+		t.Fatalf("depth 2 is within the raised setting: %v", err)
+	}
 }

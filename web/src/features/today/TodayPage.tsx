@@ -1,22 +1,22 @@
-import { useFaultSay } from "../../app/notice";
+import { useFaultSay, type Fault } from "../../app/notice";
 import type { Row as StatusRow } from "../../app/status";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { Go, PageHead } from "../../app/page";
-import { refreshCounts, useAttention, type Reminder } from "../../app/attention";
+import { refreshCounts, useAttention, type Reminder, type ReminderEntry } from "../../app/attention";
 import type { Item } from "../items/ItemsPage";
 import { errorText as msg, locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
 import { useItemTitle, useNamed } from "../../app/names";
-import { loadDone, loadProgress } from "../done/DonePage";
+import { loadDone, loadProgress } from "../calendar/Done";
 import { monday } from "../calendar/layout";
 import { hostClock, hostParts, useHostClock } from "../items/schedule";
 import { type RowAct } from "../items/RowActions";
 import { ItemRow } from "../items/ItemRow";
 import { Val, useLabel } from "../../app/values";
 import { ItemDetail } from "../items/ItemsPage";
-import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, MarkdownInline, PeekPanel, SelectionBar, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, Markdown, PeekPanel, SelectionBar, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 import { strings } from "./strings";
 
 // 今天（界面设计 §3.2、§5.2）：自上而下四块，空的不显示——要你处理、今天的事、提醒、久未推进（默认折叠）。
@@ -75,8 +75,8 @@ export function TodayPage() {
     [api],
   );
   useEffect(() => { load(); }, [load]);
-  // 底部一行完成与进展计数：做完的事从上面消失后仍看得到进度；进展条数与「已完成」页同一口径（同事同日算一条）。
-  // 明细只在「已完成」页，这里不重复列。取不到就不显示。
+  // 底部一行完成与进展计数：做完的事从上面消失后仍看得到进度；进展条数与 loadProgress 同一口径（同事同日算一条）。
+  // 完成的明细在日历下方的已完成，这里不重复列。取不到就不显示。
   const countDone = useCallback(() => hostClock(api).then(async (c) => {
     const [ds, ps] = await Promise.all([loadDone(api, c.utc_offset), loadProgress(api, monday(c.today), c.today, c.utc_offset).catch(() => null)]);
     setDoneN({ today: ds.filter((d) => d.day === c.today).length, week: ds.filter((d) => d.day >= monday(c.today)).length, progress: ps && ps.reduce((n, p) => n + p.records.length, 0) });
@@ -223,12 +223,13 @@ export function TodayPage() {
               })}
             </section>
           )}
-          {reminders.length > 0 && <ErrorBoundary><Reminders list={reminders} /></ErrorBoundary>}
+          {/* 一直挂着：整卡处理完时服务端不再列出，要留在这里原地收起 */}
+          <ErrorBoundary><Reminders list={reminders} /></ErrorBoundary>
           {data.stale.length > 0 && <ErrorBoundary><Stale items={data.stale} act={act} /></ErrorBoundary>}
           {empty && <EmptyState title={t.allClear} note={t.allClearNote} action={<Link className="btn" to="/items">{t.seeItems}</Link>} />}
           {doneN && (
             <p className="sub">
-              {doneN.week ? t.doneLine(doneN.today, doneN.week) : t.doneNone} · {doneN.progress != null && <>{t.progressLine(doneN.progress)} · </>}<Link to="/done">{t.seeDone}</Link>
+              {doneN.week ? t.doneLine(doneN.today, doneN.week) : t.doneNone} · {doneN.progress != null && <>{t.progressLine(doneN.progress)} · </>}<Link to="/calendar?view=week#done">{t.seeDone}</Link>
             </p>
           )}
         </>
@@ -340,17 +341,24 @@ function TodayRow({ entry, onChange, onDone, cursor, peeked, entering, onPeek }:
   );
 }
 
-/** 提醒：每条一行（标题、类别、被压下的原因），可打开、可「知道了」。只有本人点击才发 read；失败后以服务端为准。 */
+/**
+ * 提醒：每条一行（标题、摘要、类别、被压下的原因），可打开、可「知道了」。只有本人点击才发 read；失败后以服务端为准。
+ * 来源处理结论另列条目（§9.3）：每条可点，口头提醒可「转成事项」；条目状态、整卡收起与同日合并都按服务端给的结果，页面不自己判。
+ */
 function Reminders({ list }: { list: Reminder[] }) {
   const { api } = useSession();
   const t = useT(strings);
   const [gone, setGone] = useState<Set<string>>(new Set());
+  const [leaving, setLeaving] = useState<{ d: Reminder; at: number }[]>([]);
+  const [converted, setConverted] = useState<Record<string, string>>({}); // 本页刚转成的：来源事件 → 新建议，等服务端重取前先显示
   const [error, setError] = useState<unknown>(null);
+  const hide = (id: string) => setGone((g) => new Set(g).add(id));
+  const el = (id: string) => document.querySelector<HTMLElement>(`#reminders li[data-delivery="${CSS.escape(id)}"]`);
   // 「知道了」当场收起这一行；失败就回来并就地报错（以服务端为准）。
   const read = async (id: string) => {
     setError(null);
-    await collapse(document.querySelector<HTMLElement>(`#reminders li[data-delivery="${CSS.escape(id)}"]`));
-    setGone((g) => new Set(g).add(id));
+    await collapse(el(id));
+    hide(id);
     try {
       await api.post("/deliveries/" + encodeURIComponent(id) + "/read");
     } catch (e) {
@@ -359,7 +367,40 @@ function Reminders({ list }: { list: Reminder[] }) {
     }
     refreshCounts();
   };
+  const convert = async (event: string) => {
+    setError(null);
+    try {
+      const r = await api.post<{ item?: string }>(`/source-events/${encodeURIComponent(event)}/propose`);
+      if (r.item) setConverted((c) => ({ ...c, [event]: r.item! }));
+    } catch (e) {
+      setError(e);
+    }
+    refreshCounts();
+  };
+
   const shown = list.filter((d) => !gone.has(d.id));
+  for (const { d, at } of leaving) if (!gone.has(d.id) && !shown.some((x) => x.id === d.id)) shown.splice(Math.min(at, shown.length), 0, d);
+  // 服务端不再列出的卡（整卡都处理完了，视同已读）：原地留一会儿让人看到最后一条的结果，再收起。
+  // 在绘制前比对上一次显示的，卡不会先闪掉一帧再回来。
+  const last = useRef<Reminder[]>([]);
+  useLayoutEffect(() => {
+    const ids = new Set(list.map((d) => d.id));
+    const out = last.current.flatMap((d, at) => (!ids.has(d.id) && !gone.has(d.id) && !leaving.some((x) => x.d.id === d.id) ? [{ d, at }] : []));
+    if (out.length) setLeaving((l) => [...l, ...out]);
+  }, [list]); // eslint-disable-line react-hooks/exhaustive-deps -- 只在服务端列表换了时比对
+  useLayoutEffect(() => { last.current = shown; });
+  useEffect(() => {
+    if (!leaving.length) return;
+    const timer = setTimeout(() => {
+      const ids = leaving.map((x) => x.d.id);
+      void Promise.all(ids.map((id) => collapse(el(id)))).then(() => {
+        setGone((g) => new Set([...g, ...ids]));
+        setLeaving((l) => l.filter((x) => !ids.includes(x.d.id)));
+      });
+    }, LEAVE_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+
   if (!shown.length && error == null) return null;
   return (
     <section aria-label={t.blocks.reminders} id="reminders">
@@ -371,8 +412,13 @@ function Reminders({ list }: { list: Reminder[] }) {
             <div>
               {/* 标题进详情：有事项的点进事项，只有网页地址的照旧走「打开」 */}
               <span>{d.item && !d.content.web_url ? <Link to={"/items/" + encodeURIComponent(d.item)}>{d.content.title}</Link> : d.content.title}</span>
-              {/* 提醒正文里的链接只留文字：这一行有自己的"打开" */}
-              {d.content.summary && <MarkdownInline className="sub" source={d.content.summary} links={false} />}
+              {/* 有条目时条目就是这张卡的内容，Agent 写的原文折起来，不重复列两遍 */}
+              {d.content.entries?.length ? (
+                <>
+                  <Entries entries={d.content.entries} converted={converted} onConvert={convert} />
+                  {d.content.summary && <Disclosure className="sub" summary={<span>{t.fullText}</span>}><Markdown className="sub" source={d.content.summary} from={4} /></Disclosure>}
+                </>
+              ) : d.content.summary && <Markdown className="sub" source={d.content.summary} from={4} />}
               <span className="sub">
                 <Val k="deliveryClass" id={d.class} />
                 {d.suppressed && <> · <Val k="suppressed" id={d.suppressed} /></>}
@@ -387,6 +433,47 @@ function Reminders({ list }: { list: Reminder[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** 整卡处理完、服务端不再列出之后，原地停留多久再收起。 */
+const LEAVE_MS = 1500;
+
+/** 结论卡的条目：分「要你定」「知道一下」两组；不是 pending 的划掉，转成了建议的链到那条建议。 */
+function Entries({ entries, converted, onConvert }: { entries: ReminderEntry[]; converted: Record<string, string>; onConvert: (event: string) => Promise<void> }) {
+  const t = useT(strings);
+  const [busy, setBusy] = useState<string | null>(null);
+  return (
+    <>
+      {(["decide", "notice"] as const).map((kind) => {
+        const es = entries.filter((e) => e.kind === kind);
+        if (!es.length) return null;
+        return (
+          <div key={kind} className="entries" role="group" aria-label={t.entryGroups[kind]}>
+            <span className="sub">{t.entryGroups[kind]}</span>
+            <ul>
+              {es.map((e) => {
+                const mine = e.event && e.state === "pending" ? converted[e.event] : undefined;
+                const state = mine ? "converted" : e.state;
+                const proposal = mine ?? (state === "converted" ? e.item : undefined);
+                const done = !!state && state !== "pending";
+                const to = kind === "decide" ? "/items/" + encodeURIComponent(e.item ?? "") : "/sources/events/" + encodeURIComponent(e.event ?? "");
+                return (
+                  <li key={(e.item ?? "") + "|" + (e.event ?? "")} className={done ? "entry done" : "entry"} data-state={state}>
+                    <Link to={to}>{done ? <del>{e.title}</del> : e.title}</Link>
+                    {done && state !== "converted" && <span className="sub">{t.entryState[state]}</span>}
+                    {proposal && <span className="sub">{t.entryState.converted} · <Link to={"/items/" + encodeURIComponent(proposal)}>{t.seeProposal}</Link></span>}
+                    {kind === "notice" && !done && e.event && (
+                      <button type="button" className="quiet" disabled={busy === e.event} onClick={() => { setBusy(e.event!); void onConvert(e.event!).finally(() => setBusy(null)); }}>{t.convert}</button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </>
   );
 }
 

@@ -140,7 +140,7 @@ $APA delegate --parent "$ITEM" --assignee other-host.cli > "$OUT/delegate.out" 2
 		eq(t, "超时的 Run 数", len(f.runsOf(id2)), 1)
 	})
 
-	// 2026-11-29 改写（决定 105）：重启时进程已不在的 Agent 运行记被中断（原为按失败、lost），事项阶段不变、不挂问题。
+	// 2026-11-29 改写（决定 106）：重启时进程已不在的 Agent 运行记被中断（原为按失败、lost），事项阶段不变、不挂问题。
 	f.step("ACT-BGG-05 重启时无存活进程记被中断", func(t *testing.T) {
 		f.mode("hang", preamble+`echo $PPID > "$OUT/stub.pid"
 `)

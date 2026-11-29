@@ -37,7 +37,7 @@ function server(opts: { denied?: boolean; auditFails?: boolean; cards?: Record<s
   const audits: URLSearchParams[] = [];
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
-    if (url === "/v1/settings/declarations") return json(200, { declarations: [] });
+    if (url === "/v1/settings/declarations" || url === "/v1/settings/declarations?state=disabled") return json(200, { declarations: [] });
     if (url === "/v1/settings/commands") return json(200, { declarations: [
       { harness: "hermes", rev: 1, state: "active", declaration: { harness: "hermes", name: { zh: "Hermes", en: "Hermes" } } },
       { harness: "agent_1", rev: 1, state: "active", declaration: { harness: "agent_1", base: "hermes", name: { zh: "日常", en: "Daily" } } },

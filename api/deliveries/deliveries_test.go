@@ -14,6 +14,7 @@ import (
 	apidecisions "github.com/xiaohei-info/awesome-personal-agent/api/decisions"
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	kdec "github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
@@ -36,6 +37,7 @@ type env struct {
 	st     *store.Store
 	auth   *auth.Auth
 	q      *delivery.Queue
+	x      *command.Executor
 	srv    *core.Server
 	cookie *http.Cookie
 	csrf   string
@@ -69,6 +71,7 @@ func setup(t *testing.T, o delivery.Options) *env {
 	o.Now = e.clock
 	e.q = delivery.New(o)
 	x := command.New(st, time.Now)
+	e.x = x
 	if err := kitems.Register(x, kitems.NewKinds()); err != nil {
 		t.Fatal(err)
 	}
@@ -499,5 +502,61 @@ func TestTodayCountsAreWebOnly(t *testing.T) {
 		if c[k] != v {
 			t.Fatalf("today = %v, want %v", c, want)
 		}
+	}
+}
+
+// 来源处理结论的条目（§9.3）：未读现算条目状态，整卡处理完视同已读不再列出；/source-results 按"查看"读，带 handled。
+func TestSourceResultEntries(t *testing.T) {
+	e := setup(t, delivery.Options{})
+	var it struct{ ID string }
+	in, _ := json.Marshal(map[string]any{"kind": "task", "title": "回复报价", "phase": "proposed"})
+	r, err := e.x.Do(bg, command.Request{Identity: command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true},
+		Command: "item.create", Input: in, Owner: "owner"})
+	if err != nil || json.Unmarshal(r.Value, &it) != nil {
+		t.Fatalf("create proposal: %v", err)
+	}
+	d := domain.Delivery{ID: "batch-result:run_1", Class: domain.DeliveryReminder, Route: delivery.RouteWeb, Version: 1,
+		Origin:  &domain.DeliveryOrigin{SourceEvent: "batch:run_1", Rule: "source_batch"},
+		Content: domain.DeliveryContent{Title: "来源处理结果", Entries: []domain.DeliveryEntry{{Kind: domain.EntryDecide, Item: it.ID, Title: "回复报价"}}}}
+	if err := e.st.Update(bg, func(tx *store.Tx) error { _, _, err := e.q.Create(tx, d); return err }); err != nil {
+		t.Fatal(err)
+	}
+	unread := func() []domain.Delivery {
+		var out struct{ Deliveries []domain.Delivery }
+		rec := e.do("GET", "/v1/deliveries/unread", "", e.web)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 {
+			t.Fatalf("unread: %d %s", rec.Code, rec.Body)
+		}
+		return out.Deliveries
+	}
+	if u := unread(); len(u) != 1 || u[0].Content.Entries[0].State != domain.EntryPending {
+		t.Fatalf("unread = %+v", u)
+	}
+	if rec := e.do("POST", "/v1/items/"+it.ID+"/accept", `{}`, e.web); rec.Code != 200 {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	if u := unread(); len(u) != 0 {
+		t.Fatalf("a fully handled card counts as read: %+v", u)
+	}
+	obs, _ := e.key(auth.Spec{Kind: auth.Observer})
+	day := e.clock().In(time.Local).Format(time.DateOnly) // 投递按队列时钟记创建时刻
+	rec := e.do("GET", "/v1/source-results?date="+day, "", obs)
+	var out struct {
+		Date    string
+		Results []struct {
+			ID      string
+			Handled bool
+			Content domain.DeliveryContent
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 || out.Date != day || len(out.Results) != 1 ||
+		!out.Results[0].Handled || out.Results[0].Content.Entries[0].State != domain.EntryAccepted {
+		t.Fatalf("source results: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/source-results?date=yesterday", "", obs); rec.Code != 400 {
+		t.Fatalf("bad date: %d", rec.Code)
+	}
+	if rec := e.do("GET", "/v1/source-results", "", e.chan_("c")); rec.Code != 403 {
+		t.Fatalf("channel key: %d", rec.Code)
 	}
 }

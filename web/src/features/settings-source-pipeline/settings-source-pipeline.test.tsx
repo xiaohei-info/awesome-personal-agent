@@ -134,21 +134,31 @@ describe("设置 › 来源处理", () => {
     expect(s.puts.at(-1)?.body.source_pipeline.judge_prompt).toBeUndefined();
   });
 
-  it("提示词框填着生效的全文；恢复默认只换框里内容，保存与默认相同的内容按没改过存", async () => {
+  it("提示词框填着生效的全文，写明跟随内置还是自定义；自定义时「恢复跟随内置」当场存空串，保存与内置相同的内容按没改过存", async () => {
     const s = server({ batch_prompt: "我的说明" });
     open(s.impl);
     expect(await screen.findByRole("textbox", { name: "判断标准（哪些值得处理）" })).toHaveValue("内置判断标准");
     const judge = within(screen.getByRole("region", { name: "判断标准（哪些值得处理）" }));
-    expect(judge.queryByRole("button", { name: "恢复默认" })).toBeNull();
+    expect(judge.getByText(/当前：跟随内置/)).toBeInTheDocument();
+    expect(judge.queryByRole("button", { name: /恢复/ })).toBeNull();
     const box = await screen.findByRole("textbox", { name: "给处理 Agent 的说明" });
     const batch = within(screen.getByRole("region", { name: "给处理 Agent 的说明" }));
     expect(box).toHaveValue("我的说明");
-    await userEvent.click(batch.getByRole("button", { name: "恢复默认" }));
+    expect(batch.getByText(/当前：自定义/)).toBeInTheDocument();
+    await userEvent.click(batch.getByRole("button", { name: "恢复跟随内置" }));
     expect(box).toHaveValue("内置批处理说明");
-    // 恢复默认当场存：与默认相同的内容按没改过存（发空串）
     await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.batch_prompt).toBe(""));
     expect(s.puts).toHaveLength(1);
+    expect(await batch.findByText(/当前：跟随内置/)).toBeInTheDocument();
     expect(box).toHaveValue("内置批处理说明");
+  });
+
+  it("存的说明与内置正文一字不差也算自定义，「恢复跟随内置」照样清空", async () => {
+    const s = server({ batch_prompt: "内置批处理说明" });
+    open(s.impl);
+    await screen.findByRole("textbox", { name: "给处理 Agent 的说明" });
+    await userEvent.click(within(screen.getByRole("region", { name: "给处理 Agent 的说明" })).getByRole("button", { name: "恢复跟随内置" }));
+    await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.batch_prompt).toBe(""));
   });
 
   it("高级项：重试次数、每日上限与拿不准的范围各自校验与保存", async () => {

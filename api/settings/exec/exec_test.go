@@ -258,6 +258,25 @@ func TestDeclarationsAndCommandRegistration(t *testing.T) {
 	if r := e.web("POST", "/v1/settings/declarations/acme/1/reject", ""); r.Code != 409 {
 		t.Fatalf("reject after confirm: %d %s", r.Code, r.Body)
 	}
+	// 停用与重新启用与确认同档：delegate 没开这一组是 23；本人停用后列在 ?state=disabled，重新启用回到待确认。
+	if r := e.do("POST", "/v1/settings/declarations/acme/disable", "", e.token(auth.Delegate)); r.Code != 403 || code(t, r) != domain.CodeTierClosed {
+		t.Fatalf("delegate disable: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("POST", "/v1/settings/declarations/acme/disable", ""); r.Code != 200 {
+		t.Fatalf("disable: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("GET", "/v1/settings/declarations?state=disabled", ""); !strings.Contains(r.Body.String(), `"state":"disabled"`) {
+		t.Fatalf("disabled list: %s", r.Body)
+	}
+	if r := e.web("POST", "/v1/settings/declarations/acme/enable", ""); r.Code != 200 {
+		t.Fatalf("enable: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("GET", "/v1/settings/declarations", ""); !strings.Contains(r.Body.String(), `"state":"pending"`) {
+		t.Fatalf("re-enabled declaration must wait for confirmation: %s", r.Body)
+	}
+	if r := e.web("POST", "/v1/settings/declarations/acme/1/confirm", ""); r.Code != 200 {
+		t.Fatalf("confirm again: %d %s", r.Code, r.Body)
+	}
 
 	// 直接登记命令：delegate 被拒（web_only），没有副作用；Web 登记立即生效。
 	other := strings.Replace(declJSON, "acme", "evil", -1)

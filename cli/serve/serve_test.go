@@ -1449,7 +1449,7 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 	addr, stop = start(t, home)
 	s = webLogin(t, addr)
 	it.ID = crashed.ID
-	// 2026-11-29 起重启时没有存活进程的 Agent 运行记被中断（interrupted，原为按 lost 落账），事项留在 open、不挂问题（§13.6，决定 105）。
+	// 2026-11-29 起重启时没有存活进程的 Agent 运行记被中断（interrupted，原为按 lost 落账），事项留在 open、不挂问题（§13.6，决定 106）。
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		_, rb := s.do("GET", "/runs?target="+crashed.ID, "")

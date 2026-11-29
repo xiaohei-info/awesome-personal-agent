@@ -3,8 +3,6 @@ package doctor
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -13,6 +11,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/connections"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -167,25 +166,7 @@ func (e Env) exists(cmd string) bool {
 // CommandExists 按来源执行的方式（命令按空白切分，第一段为程序）判断程序是否存在且可执行：含 / 的当路径，否则在 PATH 里找。
 func CommandExists(command string) bool {
 	argv := strings.Fields(command)
-	if len(argv) == 0 {
-		return false
-	}
-	ok := func(p string) bool {
-		st, err := os.Stat(p)
-		return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
-	}
-	if strings.ContainsRune(argv[0], '/') {
-		return ok(argv[0])
-	}
-	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if d == "" {
-			d = "."
-		}
-		if ok(filepath.Join(d, argv[0])) {
-			return true
-		}
-	}
-	return false
+	return len(argv) > 0 && executors.ProgramExists(argv[0])
 }
 
 // SourceDetail 给出一个来源的结论：命令是否存在、外发范围是否与端点位置相符、最近一次运行结果。

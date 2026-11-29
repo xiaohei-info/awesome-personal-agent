@@ -14,6 +14,7 @@ import (
 	"time"
 
 	apidel "github.com/xiaohei-info/awesome-personal-agent/api/delegation"
+	apiexec "github.com/xiaohei-info/awesome-personal-agent/api/settings/exec"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
@@ -86,7 +87,7 @@ func newWorld(t *testing.T) *world {
 	if err := st.Update(bg, func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apidel.Routes(x)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apidel.Routes(x), apiexec.Routes(st, x)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,5 +581,21 @@ func TestExecutorsSet(t *testing.T) {
 	}
 	if r := w.apa(tok, "", "executors", "set", "px.quick"); r.code != 2 {
 		t.Fatalf("nothing to set: %+v", r)
+	}
+	// 停用声明与确认同档：开了这一组的 Agent 能停用；停用后列表标 disabled，重新启用回到待确认。
+	if r := w.apa(w.token(auth.Delegate, ""), "", "executors", "declaration", "disable", "px"); r.code != 23 {
+		t.Fatalf("disable without the agents group: %+v", r)
+	}
+	if r := w.apa(tok, "", "executors", "declaration", "disable", "px"); r.code != 0 || !strings.Contains(w.apa(tok, "", "executors").out, `"disabled":true`) {
+		t.Fatalf("disable: %+v", r)
+	}
+	if r := w.apa(tok, "", "executors", "declaration", "enable", "px"); r.code != 0 || !strings.Contains(r.out, `"rev":1`) {
+		t.Fatalf("enable: %+v", r)
+	}
+	if r := w.apa(tok, "", "executors", "declaration", "enable", "px"); r.code != 5 {
+		t.Fatalf("enable again (already pending): %+v", r)
+	}
+	if r := w.apa(tok, "", "executors", "declaration", "stop", "px"); r.code != 2 {
+		t.Fatalf("unknown verb: %+v", r)
 	}
 }
