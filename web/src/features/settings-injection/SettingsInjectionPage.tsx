@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PreText } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { errorText as msg, useT } from "../../app/i18n";
 import { Card, PolicyPage, reject, useDraft } from "../../app/policy-cards";
@@ -24,6 +25,14 @@ export interface InjectionSettings {
 }
 
 const MAX_STANDING = 12000;
+
+// 清单按「给谁」分组（键是 kernel/inject 的登记键，不改内核）：主对话的 Agent、APA 派出的后台执行者、两边都用。
+// 内核新登记、这里还没归组的放进「其他」，不丢。
+const GROUPS = [
+  { key: "main", ids: ["standing", "turn", "push", "wake"] },
+  { key: "run", ids: ["run-task", "run-task-remote", "resume"] },
+  { key: "both", ids: ["envelope"] },
+] as const;
 const MAX_HOURS = 168;
 
 export function SettingsInjectionPage() {
@@ -68,9 +77,21 @@ export function SettingsInjectionPage() {
         <>
           <section aria-label={t.listTitle} className="panel stack">
             <h2>{t.listTitle}</h2>
-            <ul className="rows">
-              {rows.map((r) => <InjectionItem key={r.id} row={r} budget={budget} />)}
-            </ul>
+            {[...GROUPS, { key: "other", ids: [] as string[] }].map((g) => {
+              const known = GROUPS.flatMap((x) => x.ids as readonly string[]);
+              const list = rows.filter((r) => (g.key === "other" ? !known.includes(r.id) : (g.ids as readonly string[]).includes(r.id)));
+              if (!list.length) return null;
+              return (
+                <section key={g.key} aria-label={t.groups[g.key].title} data-testid={"injection-group-" + g.key}>
+                  <h3>{t.groups[g.key].title}</h3>
+                  <p className="sub">{t.groups[g.key].who}</p>
+                  {t.groups[g.key].note && <p className="sub">{t.groups[g.key].note}</p>}
+                  <ul className="rows">
+                    {list.map((r) => <InjectionItem key={r.id} row={r} budget={budget} />)}
+                  </ul>
+                </section>
+              );
+            })}
             <p className="sub">{t.listHint}</p>
           </section>
           {standing && (
@@ -92,14 +113,15 @@ function InjectionItem({ row, budget }: { row: InjectionRow; budget: number }) {
     <li data-testid={"injection-" + row.id}>
       <strong>{name}</strong>
       <p className="sub">
-        {t.when}{t.colon}{row.timings.map((x) => t.timing[x] ?? x).join(t.listSep)} · {t.trigger}{t.colon}{t.triggerText[row.trigger] ?? row.trigger}
+        {t.hooks}{t.colon}{row.timings.map((x) => t.hook[x] ?? x).join(t.listSep)} · {t.trigger}{t.colon}{t.triggerText[row.trigger] ?? row.trigger}
       </p>
+      {t.scope[row.id] && <p className="sub">{t.scope[row.id]}</p>}
       <p className="sub">
         {t.length(row.length)} · {t.version(row.version)} · {row.custom ? t.custom : t.builtin}
         {row.timings.includes("turn") && row.id === "envelope" && budget > 0 && <> · {t.turnBudget(budget)}</>}
       </p>
       <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t.hideText : t.showText}</button>
-      {open && <pre aria-label={name}>{row.text}</pre>}
+      {open && <PreText aria-label={name} data-testid={"injection-text-" + row.id}>{row.text}</PreText>}
     </li>
   );
 }

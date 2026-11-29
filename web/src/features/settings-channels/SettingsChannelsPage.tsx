@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PreText } from "../../app/ui";
 import type { ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
 import { errorText as msg, useT } from "../../app/i18n";
@@ -225,7 +226,7 @@ function NewChannel({ onSecret }: { onSecret: (s: string) => void }) {
       <p className="sub">{t.ownProgramVsOutward}</p>
       <details>
         <summary>{t.ownProgramHow}</summary>
-        <pre><code>{t.ownProgramSample}</code></pre>
+        <PreText><code>{t.ownProgramSample}</code></PreText>
       </details>
       <label>{t.channelName} <input value={name} onChange={(e) => setName(e.target.value)} /></label>{" "}
       <button type="submit" disabled={!name.trim()}>{t.create}</button>

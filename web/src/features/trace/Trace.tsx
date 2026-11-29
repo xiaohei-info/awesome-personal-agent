@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { MarkdownInline, Skeleton } from "../../app/ui";
+import { MarkdownInline, Skeleton, PreText } from "../../app/ui";
 import { Link, useParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { locale, useLang, useT } from "../../app/i18n";
@@ -222,7 +222,7 @@ export function materialOf(e: TraceEntry): Mat | null {
 function Raw({ steps }: { steps: TraceStep[] }) {
   const raw = useRaw();
   if (!raw || !steps.length) return null;
-  return <pre className="raw-steps">{steps.map((s) => JSON.stringify(s, null, 1)).join("\n")}</pre>;
+  return <PreText className="raw-steps">{steps.map((s) => JSON.stringify(s, null, 1)).join("\n")}</PreText>;
 }
 
 function Line({ e, prev, subjects, extra }: { e: TraceEntry; prev?: string; subjects?: boolean; extra?: ReactNode }) {

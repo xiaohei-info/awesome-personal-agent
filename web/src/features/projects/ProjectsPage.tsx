@@ -387,7 +387,7 @@ function ProjectItems({ id }: { id: string }) {
   const finish = useCircleDone(t.where, replace);
   const location = useLocation();
   const from = { from: location.pathname + location.search };
-  const [layout] = useLayout();
+  const [layout] = useLayout("project");
   const row = (i: Item, meta?: string) => (
     <ItemRow key={i.id} item={i} where={t.where} to={"/items/" + encodeURIComponent(i.id)} state={from} meta={meta && <span>{meta}</span>} onChange={replace} onDone={() => void finish(i)} />
   );
@@ -395,13 +395,13 @@ function ProjectItems({ id }: { id: string }) {
   if (layout === "board" && items)
     return (
       <section aria-label={t.items}>
-        <LayoutSwitch />
-        <Board items={items} where={t.where} onChange={(it) => setItems((l) => l && l.map((x) => (x.id === it.id ? it : x)))} showProject={false} linkState={from} />
+        <LayoutSwitch scope="project" />
+        <Board items={items} where={t.where} onChange={(it) => setItems((l) => l && l.map((x) => (x.id === it.id ? it : x)))} showProject={false} linkState={from} project={id} />
       </section>
     );
   return (
     <section aria-label={t.items}>
-      {items && items.length > 0 && <LayoutSwitch />}
+      {items && items.length > 0 && <LayoutSwitch scope="project" />}
       {error != null && <ErrorNote error={error} />}
       {!items && error == null && <Skeleton label={t.loading} n={3} />}
       {items && !items.length && <EmptyState title={t.noItems} />}
@@ -414,7 +414,7 @@ function ProjectItems({ id }: { id: string }) {
           </Disclosure>
         </section>
       ))}
-      {proposed > 0 && <p className="sub">{t.proposed(proposed)} · <Link to="/proposals">{t.toProposals}</Link></p>}
+      {proposed > 0 && <p className="sub">{t.proposed(proposed)} · <Link to={"/proposals?project=" + encodeURIComponent(id)}>{t.toProposals}</Link></p>}
       {done.length > 0 && (
         <Disclosure head summary={<h2>{t.doneGroup(done.length)}</h2>} persistKey="project.done">
           <ul className="rows">{done.map((d) => row(d.item, t.doneOn(d.day)))}</ul>

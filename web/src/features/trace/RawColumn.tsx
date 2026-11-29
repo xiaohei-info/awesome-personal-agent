@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Skeleton } from "../../app/ui";
+import { Skeleton, PreText } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
@@ -93,9 +93,9 @@ export function RawColumn({ id }: { id: string }) {
                 </p>
               )}
               {asRaw && data.original ? (
-                <pre className="raw-text">{data.original.text}</pre>
+                <PreText className="raw-text">{data.original.text}</PreText>
               ) : (
-                data.body !== undefined && <pre className="raw-text">{data.body}</pre>
+                data.body !== undefined && <PreText className="raw-text">{data.body}</PreText>
               )}
               {data.headers && Object.keys(data.headers).length > 0 && (
                 <table aria-label={t.rawHeaders}>
@@ -131,7 +131,7 @@ export function RawColumn({ id }: { id: string }) {
                   {data.messages.map((m, i) => (
                     <li key={i}>
                       <strong>{m.sender}</strong> · <time dateTime={m.at}>{new Date(m.at).toLocaleString(locale())}</time>
-                      {m.text.trim() !== "" && <pre className="raw-text">{m.text}</pre>}
+                      {m.text.trim() !== "" && <PreText className="raw-text">{m.text}</PreText>}
                       {m.attachments?.map((a, j) => (
                         <div key={j}>{[(t.rawMessageKinds[a.kind] ?? a.kind) + (a.name ? "：" + a.name : ""), a.media_type].filter(Boolean).join(" · ")}</div>
                       ))}

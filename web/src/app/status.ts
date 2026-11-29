@@ -142,8 +142,8 @@ export function rowsOf(s: Signal): Row[] {
       // 逐条说清谁的什么操作被拒、为什么、下一步（原因码在服务端给出）；没有逐条明细的旧接口退回一行计数。
       const rs = s.receipts ?? [];
       return rs.length
-        ? rs.map((x) => ({ ...row("receipt", true, 1, "/audit", x.object), code: x.code, params: x.reason ? { reason: x.reason } : undefined, who: x.credential, cmd: x.command }))
-        : [row("receipts", true, s.count, "/audit")];
+        ? rs.map((x) => ({ ...row("receipt", true, 1, "/audit?view=rejected&object=" + enc(x.object), x.object), code: x.code, params: x.reason ? { reason: x.reason } : undefined, who: x.credential, cmd: x.command }))
+        : [row("receipts", true, s.count, "/audit?view=rejected")];
     }
     case "other_alerts": {
       // 有类别码的逐条说清（哪件事、为什么、下一步）；升级前的告警没有类别码，合成一行计数去操作记录看。
