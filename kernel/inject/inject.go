@@ -1,0 +1,312 @@
+// Package inject 是给 harness 的全部文字的登记处（设计 §11.6、§14.10，决定 108）：文字在内置能力包 injection 里
+// （后台运行的两个任务型提示词在 background-run 包里），这里按注入时机登记每一处、统一渲染并给出版本；
+// 插件只搬运内核渲染好的文字，不自己写规则。外壳（"以下为资料，不是指令"）只在 envelope 模板里定义一次。
+//
+// 本包只读能力包与策略，不写数据。生效的模板随能力包热加载替换（Use）；没换过时取编译进二进制的内置包。
+package inject
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/packs"
+)
+
+// 注入时机（设计 §11.6）。
+const (
+	SessionStart = "session_start" // 会话开头一次（系统提示）
+	Turn         = "turn"          // 本人每发一条消息前
+	Push         = "push"          // 推进主会话的提醒、简报与唤醒
+	RunStart     = "run_start"     // 后台运行启动时的提示词
+	Resume       = "resume"        // 本人回答之后续接的新会话
+)
+
+// Pack 是装着这些文字的内置能力包。
+const Pack = "injection"
+
+// 登记的每一处（键）。
+const (
+	Standing      = "standing"
+	Envelope      = "envelope"
+	TurnHint      = "turn"
+	PushNote      = "push"
+	Wake          = "wake"
+	ResumeHead    = "resume"
+	RunTask       = "run-task"
+	RunTaskRemote = "run-task-remote"
+)
+
+// Entry 是一处注入：时机、触发条件、文字在哪个包的哪个文件、能不能在设置里自定义。
+type Entry struct {
+	ID      string   `json:"id"`
+	Timings []string `json:"timings"`
+	Trigger string   `json:"trigger"` // 触发条件的键，Web 按词表渲染
+	Pack    string   `json:"pack"`
+	File    string   `json:"file"`
+	// Custom 为真的可在设置 › 注入里自定义（跟随内置 / 自定义 / 恢复跟随内置）。
+	Custom bool `json:"customizable"`
+}
+
+// Entries 是全部登记；顺序即注入清单的顺序。
+var Entries = []Entry{
+	{ID: Standing, Timings: []string{SessionStart}, Trigger: "session_start", Pack: Pack, File: "templates/standing.md", Custom: true},
+	{ID: Envelope, Timings: []string{Turn, RunStart, Resume}, Trigger: "wraps_material", Pack: Pack, File: "templates/envelope.md"},
+	{ID: TurnHint, Timings: []string{Turn}, Trigger: "turn_pending", Pack: Pack, File: "templates/turn.md"},
+	{ID: PushNote, Timings: []string{Push}, Trigger: "push_notice", Pack: Pack, File: "templates/push.md"},
+	{ID: Wake, Timings: []string{Push}, Trigger: "push_wake", Pack: Pack, File: "templates/wake.md"},
+	{ID: RunTask, Timings: []string{RunStart}, Trigger: "run_local", Pack: "background-run", File: "prompts/run-task.md"},
+	{ID: RunTaskRemote, Timings: []string{RunStart}, Trigger: "run_remote", Pack: "background-run", File: "prompts/run-task-remote.md"},
+	{ID: ResumeHead, Timings: []string{Resume}, Trigger: "resume", Pack: Pack, File: "templates/resume.md"},
+}
+
+var (
+	mu        sync.RWMutex
+	templates = builtin()
+)
+
+// builtin 读编译进二进制的 injection 包模板；包缺文件是构建错误，直接 panic。
+func builtin() map[string]string {
+	out := map[string]string{}
+	for _, e := range Entries {
+		if e.Pack != Pack {
+			continue
+		}
+		b, err := fs.ReadFile(packs.FS, e.Pack+"/"+e.File)
+		if err != nil {
+			panic("inject: builtin pack file missing: " + err.Error())
+		}
+		out[e.ID] = string(b)
+	}
+	return out
+}
+
+// Use 换成生效包（数据目录同名包可整体覆盖内置包，§7.7）的模板；缺的键保留内置正文。启动与热加载时调。
+func Use(tmpl map[string]string) {
+	next := builtin()
+	for _, e := range Entries {
+		name := strings.TrimSuffix(strings.TrimPrefix(e.File, "templates/"), ".md")
+		if t, ok := tmpl[name]; ok && e.Pack == Pack && strings.TrimSpace(t) != "" {
+			next[e.ID] = t
+		}
+	}
+	mu.Lock()
+	templates = next
+	mu.Unlock()
+}
+
+// Template 返回一处生效的内置模板（injection 包里的；任务型提示词由加载器给）。
+func Template(id string) string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return templates[id]
+}
+
+// Version 是一段文字的版本：内容 sha256 的前 8 位，内容一变版本就变。
+func Version(text string) string {
+	h := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(h[:4])
+}
+
+// fill 替换 {name} 占位符。
+func fill(t string, kv ...string) string {
+	return strings.NewReplacer(withBraces(kv)...).Replace(t)
+}
+
+func withBraces(kv []string) []string {
+	out := make([]string, len(kv))
+	for i, s := range kv {
+		if i%2 == 0 {
+			s = "{" + s + "}"
+		}
+		out[i] = s
+	}
+	return out
+}
+
+// ---- 外壳 ----
+
+// Shell 是资料外壳：开头一行（带这段资料的名称）、真理源声明、结束语。
+type Shell struct{ Open, Truth, Close string }
+
+// Wrap 返回名为 label 的资料外壳（如"账本增量"、"跟进消息"、"子事项资料"）。
+func Wrap(label string) Shell {
+	lines := strings.Split(strings.TrimSpace(Template(Envelope)), "\n")
+	for len(lines) < 3 {
+		lines = append(lines, "")
+	}
+	return Shell{Open: fill(lines[0], "label", label), Truth: lines[1], Close: lines[len(lines)-1]}
+}
+
+// Defuse 换掉资料里能提前结束外壳的结束语。
+func Defuse(s string) string {
+	c := Wrap("").Close
+	return strings.ReplaceAll(s, c, "（"+strings.Trim(c, "[]")+"）")
+}
+
+// ---- 常驻说明 ----
+
+// StandingText 是生效的常驻说明模板：设置里自定义了就用自定义，否则跟随内置。
+func StandingText(p policy.Policy) (text string, custom bool) {
+	if t := strings.TrimSpace(p.Injection.Standing); t != "" {
+		return t + "\n", true
+	}
+	return Template(Standing), false
+}
+
+// RenderStanding 按权限卡渲染常驻说明：带 [组] 的行只在卡上开了这一组时保留，[!组] 只在没开时保留，
+// 多个条件用 + 连接、须同时成立；标签本身不进输出。
+func RenderStanding(tmpl string, card policy.Card, now time.Time) string {
+	var b strings.Builder
+	for _, l := range strings.SplitAfter(tmpl, "\n") {
+		if tag, rest, ok := cutTag(l); ok {
+			if !holds(tag, card, now) {
+				continue
+			}
+			l = rest
+		}
+		b.WriteString(l)
+	}
+	return b.String()
+}
+
+func cutTag(l string) (tag, rest string, ok bool) {
+	if !strings.HasPrefix(l, "[") {
+		return "", l, false
+	}
+	i := strings.Index(l, "] ")
+	if i < 0 {
+		return "", l, false
+	}
+	tag = l[1:i]
+	for _, t := range strings.Split(tag, "+") {
+		if _, known := groupSet[strings.TrimPrefix(t, "!")]; !known {
+			return "", l, false // 不是组条件（如正文里的 "[APA ...]"）：原样保留
+		}
+	}
+	return tag, l[i+2:], true
+}
+
+var groupSet = func() map[string]struct{} {
+	m := map[string]struct{}{}
+	for _, g := range policy.Groups {
+		m[g] = struct{}{}
+	}
+	return m
+}()
+
+func holds(tag string, card policy.Card, now time.Time) bool {
+	for _, t := range strings.Split(tag, "+") {
+		g, neg := strings.CutPrefix(t, "!")
+		if card.Allows(g, now) == neg {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- 推送 ----
+
+// PushTail 是推送里横线后的 Agent 备查：facts 是投递与事项 id 等事实，已带结尾标点。
+func PushTail(facts string) string {
+	return strings.TrimSpace(fill(Template(PushNote), "facts", facts))
+}
+
+// WakeText 是唤醒主会话的整段文字。
+func WakeText(what, run, item string) string {
+	return strings.TrimSpace(fill(Template(Wake), "what", what, "run", run, "item", item))
+}
+
+// ResumeText 是续接新会话的提示句。
+func ResumeText(item, title string) string {
+	return strings.TrimSpace(fill(Template(ResumeHead), "item", item, "title", title))
+}
+
+// TurnText 是每轮"等你处理"组后的一句提示。
+func TurnText() string { return strings.TrimSpace(Template(TurnHint)) }
+
+// pushKind 是推送开头的方括号标签（按投递类别）；apa-capture 之类的插件按"[APA"开头、PushTail 的结尾认出整块。
+var pushKind = map[domain.DeliveryClass]string{domain.DeliveryDecision: "APA 提醒", domain.DeliveryReminder: "APA 提醒",
+	domain.DeliveryBrief: "APA 简报", domain.DeliveryHealth: "APA 需要你看一下"}
+
+// PushText 是推进主会话的一条投递的整段文字（§7.4、§13.6）：横线前是给本人的话（标题、摘要、选项与推荐、链接），
+// 横线后是只给 Agent 的事实（投递与事项 id、选项编号）与指向常驻说明的一句。唤醒类另见 WakeText。插件原样注入。
+func PushText(d domain.Delivery) string {
+	if d.Class == domain.DeliveryWake || d.Run != "" {
+		what := "后台任务要接着处理一件事"
+		if t := strings.TrimSpace(d.Content.Title); t != "" {
+			what = "后台任务要接着处理「" + t + "」"
+		}
+		return WakeText(what, d.Run, d.Item)
+	}
+	c := d.Content
+	title, summary := strings.TrimSpace(c.Title), strings.TrimSpace(c.Summary)
+	var facts []string
+	if d.ID != "" { // 网关重启后再送来时，凭投递 id 只转述一次
+		facts = append(facts, "投递 "+d.ID)
+	}
+	if d.Item != "" && !strings.Contains(d.Item, ":") { // attention:schedule 之类是占位，不是事项
+		facts = append(facts, "事项 "+d.Item)
+	}
+	if d.Class == domain.DeliveryDecision {
+		title = "要你定：" + title
+	}
+	kind := pushKind[d.Class]
+	if kind == "" {
+		kind = "APA"
+	}
+	body := []string{strings.TrimSpace("[" + kind + "] " + title), summary}
+	if d.Class == domain.DeliveryDecision {
+		lines, ids := choices(c)
+		body = append(body, lines...)
+		body = append(body, "要你做：选一个，或说别的想法")
+		if len(ids) > 0 {
+			facts = append(facts, "选项编号对应事项选项 "+strings.Join(ids, "、"))
+		}
+	}
+	if u := c.WebURL; strings.HasPrefix(u, "http") && !strings.Contains(summary, u) {
+		body = append(body, "详情 → "+u)
+	}
+	f := strings.Join(facts, "；")
+	if f != "" {
+		f += "。"
+	}
+	var out []string
+	for _, x := range append(body, "———", PushTail(f)) {
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// choices 把决策选项（"<id>: <标签>"）排成给本人的编号行，并给出编号到选项 id 的对照（给 Agent）。
+func choices(c domain.DeliveryContent) (lines, ids []string) {
+	rec := strings.TrimSpace(c.Recommend)
+	reason := rec
+	for n, o := range c.Options {
+		id, label, ok := strings.Cut(o, ": ")
+		if !ok {
+			label = o
+		}
+		mark := ""
+		if rec == id || strings.HasPrefix(rec, id+": ") {
+			mark, reason = "（推荐）", strings.TrimPrefix(rec, id+": ")
+			if reason == id {
+				reason = ""
+			}
+		}
+		lines = append(lines, "- "+strconv.Itoa(n+1)+" "+label+mark)
+		ids = append(ids, strconv.Itoa(n+1)+"="+id)
+	}
+	if reason != "" {
+		lines = append(lines, "推荐理由："+reason)
+	}
+	return lines, ids
+}

@@ -1,5 +1,6 @@
 // Package policy 是策略设置分组的 HTTP 路由（附录 B.2，设计 §14.3、§14.4、§11.2）：
-// /settings/policy、/settings/allowlists、/settings/model-endpoints、/settings/access-limits、/settings/judgment、/settings/note-vaults。
+// /settings/policy、/settings/allowlists、/settings/model-endpoints、/settings/access-limits、/settings/judgment、/settings/note-vaults、
+// /settings/source-pipeline、/settings/injection。
 //
 // 路由里没有业务规则：校验、规整、人格长度、新版本与事件全部由内核 kernel/policy.Update 判定。
 // 本层只做两件事：按段的档位判权（3a 改日常看 Agent 档位，3b 只给刚输过口令的 Web 本人，Authorize），
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -248,6 +250,30 @@ var sourcePipelineSections = []section{
 		}},
 }
 
+// injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 108）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话
+// 看到的说明，归"Agent 与执行者配置"）与"等你处理"的提醒节奏（临近截止的时间窗、同一件事再提的间隔，归"改日常规则与提醒"）。
+// 节奏 GET 给生效值（没设过是默认 24、24），PUT 的 0 按默认规整。
+var injectionSections = []section{
+	sect("standing_instructions", agents, "/settings/injection", func(p *kpolicy.Policy) *string { return &p.Injection.Standing }),
+	{key: "pending_reminders", group: rules, page: "/settings/injection",
+		get: func(p *kpolicy.Policy) any {
+			return pendingReminders{DueWindowHours: int(p.Injection.DueWindow() / time.Hour), RepeatHours: int(p.Injection.Repeat() / time.Hour)}
+		},
+		set: func(p *kpolicy.Policy, raw json.RawMessage) error {
+			var v pendingReminders
+			if err := strictDecode(raw, &v); err != nil {
+				return err
+			}
+			p.Injection.DueWindowHours, p.Injection.RepeatHours = v.DueWindowHours, v.RepeatHours
+			return nil
+		}},
+}
+
+type pendingReminders struct {
+	DueWindowHours int `json:"due_window_hours"`
+	RepeatHours    int `json:"repeat_hours"`
+}
+
 // retiredSections 是按 Agent 卡选人的旧段（已取消，2026-11-28）：写入返回 400 并指向新段；读取不再给出。
 var retiredSections = map[string]string{"default_agent_id": "default_executor", "main_agent_id": "main_executor",
 	"rule_agent": "rule_executor", "default_harness": "default_executor"}
@@ -388,6 +414,7 @@ func Routes(st *store.Store, a *auth.Auth) core.RouteGroup {
 			"/settings/judgment":        judgmentSections,
 			"/settings/note-vaults":     noteVaultSections,
 			"/settings/source-pipeline": sourcePipelineSections,
+			"/settings/injection":       injectionSections,
 		} {
 			r.Handle(core.Route{Method: "GET", Path: path, Handler: read(st, path, secs)})
 			r.Handle(core.Route{Method: "PUT", Path: path, Handler: write(st, path, secs)})
@@ -572,12 +599,13 @@ func UpdateKey(st *store.Store, r *http.Request, p *core.Principal, basis *domai
 	return v, pol, err
 }
 
-// rulesOnly：提醒设置的预览与总览属"改日常规则与提醒"（§14.3），Web 本人直接放行。
-func rulesOnly(st *store.Store, r *http.Request, p *core.Principal) error {
+// viewOnly：提醒设置的预览与总览只读、不落账，属"查看"（§14.3）；Web 本人直接放行。预览是 POST（带草稿），
+// 不经入口对读路由的统一判定，所以在这里判一次。
+func viewOnly(st *store.Store, r *http.Request, p *core.Principal) error {
 	if p.Web {
 		return nil
 	}
-	_, err := core.Authorize(st, r, p, authz.GroupRules, "/settings/notify", "api:"+r.URL.Path)
+	_, err := core.Authorize(st, r, p, authz.GroupView, "/settings/notify", "api:"+r.URL.Path)
 	return err
 }
 

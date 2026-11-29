@@ -374,6 +374,8 @@ type Policy struct {
 	ModelsPaused bool `json:"models_paused"`
 	// SourcePipeline 是来源处理线的设置（§9.3）；旧文档没有此键读作全部默认，旧键 merge_judge/merge 读取时忽略。
 	SourcePipeline SourcePipeline `json:"source_pipeline"`
+	// Injection 是给 harness 的文字与"等你处理"的提醒节奏（§11.6，设置 › 注入）；旧文档没有此键读作全部默认。
+	Injection Injection `json:"injection"`
 	// NoteVaults 是笔记库登记（§6.13、§12.8）：名字在实例内唯一，OpenURL 是"在笔记应用打开"的 URL 模板。
 	// 已存的策略版本没有这个键，读作没有登记，不改写。只在 Web 改。
 	NoteVaults []NoteVault `json:"note_vaults"`
@@ -698,6 +700,9 @@ func normalize(p Policy) (Policy, error) {
 	if err := normalizeSourcePipeline(&p.SourcePipeline); err != nil {
 		return p, err
 	}
+	if err := normalizeInjection(&p.Injection); err != nil {
+		return p, err
+	}
 	return normalizeJudgment(p)
 }
 
@@ -727,6 +732,45 @@ func normalizeSourcePipeline(sp *SourcePipeline) error {
 	}
 	if len([]rune(sp.BatchPrompt)) > MaxPipelinePrompt {
 		return invalid("source_pipeline batch_prompt exceeds %d characters", MaxPipelinePrompt)
+	}
+	return nil
+}
+
+// Injection 是设置 › 注入（§11.6）。零值即默认：常驻说明跟随内置；截止前 24 小时内算"临近截止"，
+// 同一件事提过之后 24 小时再标"可再提一次"。
+type Injection struct {
+	// Standing 是自定义的常驻说明全文；空为跟随内置（随升级更新）。
+	Standing string `json:"standing,omitempty"`
+	// DueWindowHours 是"临近截止"的时间窗（小时），RepeatHours 是同一件事再次提醒的间隔（小时）；0 取默认。
+	DueWindowHours int `json:"due_window_hours,omitempty"`
+	RepeatHours    int `json:"repeat_hours,omitempty"`
+}
+
+// 注入设置的默认值与范围：截止多按天定，提前一天给本人留出处理的时间；一天提一次不算唠叨，新出现与状态变化不受间隔限制。
+const (
+	DefaultDueWindowHours = 24
+	DefaultRepeatHours    = 24
+	MaxInjectionHours     = 168
+	MaxStandingRunes      = 12000
+)
+
+func (i Injection) DueWindow() time.Duration {
+	return time.Duration(cmp.Or(i.DueWindowHours, DefaultDueWindowHours)) * time.Hour
+}
+func (i Injection) Repeat() time.Duration {
+	return time.Duration(cmp.Or(i.RepeatHours, DefaultRepeatHours)) * time.Hour
+}
+
+func normalizeInjection(i *Injection) error {
+	i.Standing = strings.TrimSpace(i.Standing)
+	if len([]rune(i.Standing)) > MaxStandingRunes {
+		return invalid("injection standing exceeds %d characters", MaxStandingRunes)
+	}
+	if i.DueWindowHours < 0 || i.DueWindowHours > MaxInjectionHours {
+		return invalid("injection due_window_hours %d: use 1 to %d", i.DueWindowHours, MaxInjectionHours)
+	}
+	if i.RepeatHours < 0 || i.RepeatHours > MaxInjectionHours {
+		return invalid("injection repeat_hours %d: use 1 to %d", i.RepeatHours, MaxInjectionHours)
 	}
 	return nil
 }

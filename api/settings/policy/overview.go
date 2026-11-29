@@ -23,7 +23,7 @@ import (
 // overviewWindow 是预览里"近几天"的口径：与设计 §3.3 一致取 7 天。
 const overviewWindow = 7 * 24 * time.Hour
 
-// Overview 是 GET /settings/notify/overview（只给 Web 本人，只读）：设置页只读总览与各页单选旁预览的数据。
+// Overview 是 GET /settings/notify/overview（只读，按"查看"）：设置页只读总览与各页单选旁预览的数据。
 // 行表就是投递矩阵的行表（policy.FixedRows 加每个实例的两行），不另写一份；每行给有没有产生方（没有的 Web 不显示）
 // 与近 7 天的计数。now 是按当前数据的现状，source_alert 是来源失败提醒线的依据（runner 的常量，Web 照它写说明）。
 type Overview struct {
@@ -72,7 +72,7 @@ type sourceLine struct {
 func OverviewRoutes(st *store.Store, ps krules.PackSource, staleAfter func() time.Duration) core.RouteGroup {
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/settings/notify/overview", Handler: func(w http.ResponseWriter, req *http.Request, p *core.Principal) error {
-			if err := rulesOnly(st, req, p); err != nil {
+			if err := viewOnly(st, req, p); err != nil {
 				return err
 			}
 			var o Overview

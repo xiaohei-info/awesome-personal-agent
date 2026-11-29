@@ -346,6 +346,49 @@ func (x *Executor) Groups() map[string]authz.Group {
 	return out
 }
 
+// Allowed 在已有事务里判一次 caller 能不能对 input 执行命令 name（与管线第 2 步同一份判定：对象、按状态归组、权限卡），
+// 不校验输入、不写账本、不留痕。注入里"这件能不能替办"用它，和真去做时的结论一致（§11.6）。
+func (x *Executor) Allowed(tx *store.Tx, c Caller, name string, input json.RawMessage) error {
+	x.mu.RLock()
+	spec, ok := x.specs[name]
+	x.mu.RUnlock()
+	if !ok {
+		return domain.NewError(domain.CodeNotFound, "command "+name+" is not registered", "report this as a kernel bug")
+	}
+	obj, err := spec.Object(tx, input)
+	if err != nil {
+		return err
+	}
+	if spec.Refine != nil {
+		if err := spec.Refine(tx, c, &obj, input); err != nil {
+			return err
+		}
+	}
+	_, pol, err := policy.Current(tx)
+	if err != nil {
+		return err
+	}
+	group := spec.Group
+	if spec.GroupFor != nil {
+		if group, err = spec.GroupFor(tx, c, obj, input); err != nil {
+			return err
+		}
+	}
+	actions := []authz.Action{spec.Action}
+	if spec.Actions != nil {
+		actions = spec.Actions(tx, c, obj, input)
+	}
+	agent := c.Agent()
+	for _, act := range actions {
+		ar := authz.Request{Actor: c.Actor, Level: c.Level, Action: act, Group: group, Object: obj, Fresh: c.Fresh,
+			Agent: agent, Card: pol.Card(agent), Now: x.now(), Page: spec.Page}
+		if d := authz.Decide(pol, ar); d.Err != nil {
+			return d.Err
+		}
+	}
+	return nil
+}
+
 // Store 返回执行器所用的账本，供只持有执行器的路由读取。
 func (x *Executor) Store() *store.Store { return x.st }
 

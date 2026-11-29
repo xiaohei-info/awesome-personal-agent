@@ -32,6 +32,7 @@ const EMPTY: Filter = { view: "", agent: "", actor: "", object: "", type: "", ru
 const VIEWS = ["", "agents", "rules", "rejected"];
 const PAGE = 50;
 const OWNER = "owner";
+const PROXY_KINDS = new Set(["accepted", "dismissed", "attach_to"]);
 
 type Group = keyof (typeof strings)["zh"]["typeGroups"];
 const groupOf = (type: string): Group => {
@@ -57,6 +58,9 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const unread = a.steps[0]?.type === "delivery.read"; // Agent 替本人标的已读：撤销即放回未读
+  // Agent 替本人处理了等本人处理的事（接受、忽略、挂靠建议，代答问题，标已读）：标出来并写明它给的依据（§11.6）。
+  const handled = a.who.kind === "agent" && (PROXY_KINDS.has(a.kind) || (a.kind === "decision" && a.args?.state === "resolved") || unread);
+  const basis = handled ? a.steps.find((s) => s.reason)?.reason : undefined;
   const undo = async () => {
     setBusy(true);
     setError(null);
@@ -88,6 +92,12 @@ export function ActivityRow({ a, onChanged }: { a: Activity; onChanged: () => vo
         </span>
         <time className="when" dateTime={a.at} title={new Date(a.at).toLocaleString(locale())}>{near(a.at)}</time>
       </div>
+      {handled && (
+        <p className="sub" data-testid={"proxy-" + a.seq}>
+          <span className="chip">{t.proxyTag}</span>
+          {basis && <> {t.basis(basis)}</>}
+        </p>
+      )}
       {c && (
         <dl className="pair">
           <div><dt>{t.before}</dt><dd><code>{show(c.before, t.none)}</code></dd></div>

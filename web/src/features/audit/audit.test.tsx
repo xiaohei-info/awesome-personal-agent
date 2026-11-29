@@ -113,11 +113,13 @@ describe("诊断 › 操作记录（Agent 改动、规矩改动并入）", () =>
   it("Agent 替本人标的已读按次撤销：说明回到今天页，确认后 POST /deliveries/{id}/unread 并带理由", async () => {
     const s = server();
     ROWS.push(row(5, { args: { type: "delivery.read" }, object: "batch-result:run_9", who: who("agent", "cred_y"), agent: "pi",
-      steps: [{ seq: 5, type: "delivery.read" }], revert: { ok: true } }));
+      steps: [{ seq: 5, type: "delivery.read", reason: "本人在对话里说已经处理过了" }], revert: { ok: true } }));
     try {
       mount(s.impl, "/audit?agent=pi");
       const r = await list();
       expect(await r.findByText("把一条提醒标为已读")).toBeInTheDocument();
+      // 替本人处理的行标明是 Agent 替你处理，并写出它给的依据（§11.6）。
+      expect(r.getByTestId("proxy-5")).toHaveTextContent("Agent 替你处理 依据：本人在对话里说已经处理过了");
       await userEvent.click(r.getByRole("button", { name: "撤销" }));
       expect(r.getByText("这条提醒回到今天页，等你自己看。")).toBeInTheDocument();
       await userEvent.click(r.getByRole("button", { name: "确认" }));
