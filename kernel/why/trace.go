@@ -138,7 +138,7 @@ const (
 	KDelegated = "delegated"
 	KDispatch  = "dispatched"       // args: executor, harness, state
 	KDispUpd   = "dispatch_updated" // args: state
-	KReported  = "reported"         // args: phase
+	KReported  = "reported"         // args: phase、assignee；事项自己的交回另带 outcome 与 text（回执全文）
 	KRejected  = "rejected"         // 命令被挡下；args: command
 	KRelated   = "related"          // 登记或移除关系、关联键
 	KEvent     = "event"            // 词表没有专门句子的事件；args: type
@@ -704,6 +704,11 @@ type itemPayload struct {
 		Harness  string `json:"harness"`
 		State    string `json:"state"`
 	} `json:"dispatch"`
+	// Report 是委派回执本身（delegation.reported 的载荷，kernel/delegation 的 withReport）。
+	Report *struct {
+		Outcome string `json:"outcome"`
+		Summary string `json:"summary"`
+	} `json:"report"`
 }
 
 type snapshot struct {
@@ -904,6 +909,11 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 		e.Kind = KRejected
 	case t == domain.EvDelegationCreated || t == domain.EvDelegationReported || t == evDispatched || t == evDispatchUpd:
 		e = delegationEntry(e, t, p) // 子事项自己的经过：与它在父事项经过里的几行同一写法
+		// 子事项自己的交回行带回执全文：全文另写成父事项的一条发言，父事项已结束时不写，子事项页只有这里能读到（§7.5）。
+		// 父事项经过里子事项的几行（child）不带，全文在父事项的发言里。
+		if t == domain.EvDelegationReported && p.Report != nil && p.Report.Summary != "" {
+			e.Args["outcome"], e.Args["text"] = p.Report.Outcome, p.Report.Summary
+		}
 	default:
 		e.Kind, e.Args = KEvent, map[string]any{"type": t}
 	}
