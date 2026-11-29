@@ -18,7 +18,7 @@ function server() {
     { id: "p3", text: "好，那就改配置", actor: "owner", at: at(9), reply_to: "p2" },
     { id: "p4", text: "另起一条：周五前上线", actor: "owner", at: at(12) },
     // 被 @ 的执行者交回的回复：作者是运行凭据，显示那次运行的执行者
-    { id: "p5", text: "已改好配置", actor: "run:run_1", at: at(15), reply_to: "p1" },
+    { id: "p5", text: "已改好配置：\n- 改了 `cache.ttl`\n- [PR](https://example.com/pr/1)", actor: "run:run_1", at: at(15), reply_to: "p1" },
   ];
   const posts: unknown[] = [];
   const impl = (async (url: string, init: RequestInit = {}) => {
@@ -75,6 +75,9 @@ describe("事项的讨论", () => {
     const runReply = first.querySelector('[data-comment="p5"]') as HTMLElement;
     await waitFor(() => expect(within(runReply).getByText("构建机 · Codex")).toBeInTheDocument());
     expect(runReply).not.toHaveTextContent("run_1");
+    // 发言按 Markdown 渲染：列表、行内代码、外链
+    expect(within(runReply).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["改了 cache.ttl", "PR"]);
+    expect(within(runReply).getByRole("link", { name: "PR" })).toHaveAttribute("target", "_blank");
   });
 
   it("@：输入 @ 弹出主会话与执行者（含别的机器上的），在跑的置灰写原因；键盘选中成小标签，发送带 mentions；发言下写 @ 了谁、各自怎样", async () => {

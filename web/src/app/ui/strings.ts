@@ -28,6 +28,7 @@ const zh = {
   failBlock: "这一块没能显示出来",
   failNote: "可能是一时的问题，点重试；还不行就刷新页面",
   retry: "重试",
+  loadImage: (what: string) => `加载图片：${what}`,
   keysTitle: "快捷键",
   keysNone: "这一页没有快捷键",
   keys: {
@@ -70,6 +71,7 @@ const en: typeof zh = {
   failBlock: "This part couldn't be shown",
   failNote: "It may be temporary. Retry, or reload the page",
   retry: "Retry",
+  loadImage: (what) => `Load image: ${what}`,
   keysTitle: "Keyboard shortcuts",
   keysNone: "No shortcuts on this page",
   keys: {

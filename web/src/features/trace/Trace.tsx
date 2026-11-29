@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Skeleton } from "../../app/ui";
+import { MarkdownInline, Skeleton } from "../../app/ui";
 import { Link, useParams } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { locale, useLang, useT } from "../../app/i18n";
@@ -167,13 +167,13 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "related": return <>{t.related}</>;
     case "absorbed": return <>{t.absorbed} {item}</>;
     case "attach_to": return <>{t.attachTo} {item}</>;
-    case "progress": return <>{t.progress(String(a.text ?? ""))}</>;
+    case "progress": return <>{t.progress}<MarkdownInline source={String(a.text ?? "")} /></>;
     case "deadline_passed": return <>{t.deadline}</>;
     case "decision": return <>{t.decision[String(a.state)] ?? t.internal}</>;
     case "follow": {
       const what = t.follow[String(a.state)] ?? t.internal;
       const quote = a.text ?? a.subject; // 评论的标题常是所属对象的标题，正文才区分得开
-      return <>{what}{quote ? `「${String(quote)}」` : ""}{a.count ? t.followCount(Number(a.count)) : ""}</>;
+      return <>{what}{quote ? <>「<MarkdownInline source={String(quote)} />」</> : ""}{a.count ? t.followCount(Number(a.count)) : ""}</>;
     }
     case "observed": return <>{t.observed}</>;
     case "run": {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { EmptyState, MarkdownInline, Skeleton } from "../../app/ui";
 import { ApiError } from "../../app/api";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -98,7 +98,7 @@ function Row({ c, report, kinds, stalled, onDone }: { c: Child; report?: Step; k
       </p>
       <p>
         {t.progress}
-        {c.status_label || t.noReport}
+        {c.status_label ? <MarkdownInline source={c.status_label} /> : t.noReport}
         {r && t.report(label("outcome", r.outcome), new Date(report!.at).toLocaleString(locale()))}
       </p>
       {ev.length > 0 && (

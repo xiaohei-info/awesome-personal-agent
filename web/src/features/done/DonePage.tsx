@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { EmptyState, MarkdownInline, Skeleton } from "../../app/ui";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ApiClient } from "../../app/api";
 import { ErrorNote } from "../../app/errors";
@@ -145,7 +145,7 @@ export function DonePage() {
                         </span>
                         {r.records.length > 0 && (
                           <ul className="sub" aria-label={t.progressOf(r.item.title)}>
-                            {r.records.map((x) => <li key={x.day} title={x.lines.join("\n")}>{day(x.day)} {x.lines.map(firstLine).join("；")}</li>)}
+                            {r.records.map((x) => <li key={x.day} title={x.lines.join("\n")}>{day(x.day)} <MarkdownInline source={x.lines.map(firstLine).join("；")} /></li>)}
                           </ul>
                         )}
                       </div>

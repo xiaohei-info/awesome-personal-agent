@@ -68,7 +68,8 @@ describe("ACT-HST-03 只读展示默认分支内容并标明 commit", () => {
     mount(server({ content: [{ state: "reading" }, READY] }).impl, "/materials");
     const d = await openHosted();
     expect(await d.findByText("读取中…")).toBeInTheDocument();
-    await waitFor(() => expect(d.getByTestId("hosted-content")).toHaveTextContent("# 默认分支正文"), { timeout: 5000 });
+    await waitFor(() => expect(d.getByTestId("hosted-content")).toHaveTextContent("默认分支正文"), { timeout: 5000 });
+    expect(within(d.getByTestId("hosted-content")).getByRole("heading", { name: "默认分支正文" })).toBeInTheDocument(); // .md 文件按 Markdown 显示
     expect(d.getByText(/最近 commit c0ffee/)).toBeInTheDocument();
     expect(d.queryByLabelText("Markdown 内容")).not.toBeInTheDocument();
     expect(d.queryByText("读取中…")).not.toBeInTheDocument();
@@ -163,7 +164,7 @@ describe("ACT-HST-08 项目页集中查看", () => {
     const rules = within(screen.getByRole("region", { name: "规范" }));
     expect(await rules.findByText(/先问再做/)).toBeInTheDocument();
     await userEvent.click(mats.getByRole("button", { name: "登录方案" }));
-    expect(await screen.findByTestId("hosted-content")).toHaveTextContent("# 默认分支正文");
+    expect(await screen.findByTestId("hosted-content")).toHaveTextContent("默认分支正文");
     expect(screen.getByRole("region", { name: "仓库" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "允许的执行者" })).toBeInTheDocument();
   });

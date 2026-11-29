@@ -5,7 +5,7 @@ import { useNamed, useNames } from "../../app/names";
 import type { ApiClient } from "../../app/api";
 import { useSession } from "../../app/session";
 import { ErrorNote } from "../../app/errors";
-import { Skeleton } from "../../app/ui";
+import { Markdown, Skeleton } from "../../app/ui";
 import { useLabel } from "../../app/values";
 import { near, What, type TraceData, type TraceEntry } from "../trace/Trace";
 import type { Item } from "./ItemsPage";
@@ -168,7 +168,7 @@ function CommentView({ c, itemId, states, replying, setReplying, post, depth = 0
         <time dateTime={p.at} title={p.precision === "day" ? undefined : new Date(p.at).toLocaleString(locale())}>{stamp(p)}</time>
         {p.on && <span className="sub">{t.pointsTo(p.on)}</span>}
       </div>
-      <p className="comment-text">{p.text}</p>
+      <Markdown className="comment-text" source={p.text} />
       {states.get(p.id)?.length ? <Mentions list={states.get(p.id)!} /> : null}
       <div className="comment-acts">
         <button type="button" className="quiet" aria-expanded={replying === p.id} onClick={() => setReplying(replying === p.id ? null : p.id)}>{t.reply}</button>
