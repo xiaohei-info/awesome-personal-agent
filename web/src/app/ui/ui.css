@@ -372,6 +372,7 @@ dl.props select { width: 100%; height: 30px; padding-block: 3px; font-size: 13px
 .stream-event > .dot { width: 6px; height: 6px; }
 .stream-event > .what { flex: 1 1 12em; min-width: 0; color: var(--ink-2); }
 .stream-event > time { margin-left: auto; }
+.stream-event > .report-text { flex: 1 1 100%; margin-left: 14px; font-size: 14px; color: var(--ink); }
 form.composer { max-width: none; gap: var(--sp-2); }
 form.composer textarea { min-height: 64px; }
 form.composer > .actions { justify-self: end; margin: 0; }
