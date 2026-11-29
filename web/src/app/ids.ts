@@ -3,7 +3,7 @@
 // 这里可以比内核多（例如先放进另一个改动即将新增的取值），不能比内核少。
 
 /** 事项阶段：kernel/domain/phase.go */
-export const PHASE = ["proposed", "open", "waiting", "needs_input", "done", "dropped"] as const;
+export const PHASE = ["proposed", "open", "waiting", "needs_input", "review", "done", "dropped"] as const;
 /** 优先级：kernel/domain/item.go Priority* */
 export const PRIORITY = ["low", "normal", "high", "urgent"] as const;
 /** 事项类型：kernel/domain/item.go Kind*；routine 来自 packs/routine */

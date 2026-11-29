@@ -55,7 +55,8 @@ def tools():
 def test_registers_the_apa_tools(tools):
     assert set(tools) == {"apa_read_file", "apa_list_dir", "apa_item_update", "apa_material_commit", "apa_propose", "apa_ask", "apa_decide", "apa_accept", "apa_dismiss", "apa_executors", "apa_delegate",
                           "apa_report", "apa_dispatch", "apa_item_history", "apa_attach", "apa_proposals_apply", "apa_item_comment",
-                          "apa_item_list", "apa_item_show", "apa_item_thread", "apa_project_list", "apa_project_show", "apa_material_list", "apa_material_show", "apa_source_event", "apa_search", "apa_source_propose", "apa_source_ignore", "apa_source_attach", "apa_source_remind"}
+                          "apa_item_list", "apa_item_show", "apa_item_thread", "apa_project_list", "apa_project_show", "apa_material_list", "apa_material_show", "apa_source_event", "apa_search", "apa_source_propose", "apa_source_ignore", "apa_source_attach", "apa_source_remind",
+                          "apa_item_transition", "apa_reminder_list", "apa_reminder_read"}
 
 
 def test_query_tools_map_to_read_commands(tools, apa):
@@ -98,6 +99,8 @@ def test_web_only_refusal_is_returned_untouched_and_not_retried(tools, apa, monk
      ["ask", "i", "--question", "Q?", "--option", "A=yes", "--option", "B=no", "--next", "A=open", "--free-text"]),
     ("apa_accept", {"id": "i", "evidence": "ok"}, ["accept", "i"]),
     ("apa_dismiss", {"id": "i", "reason": "dup"}, ["dismiss", "i", "--reason", "dup"]),
+    ("apa_item_transition", {"id": "i", "to": "done", "reason": "PR merged"}, ["item", "transition", "i", "--to", "done", "--reason", "PR merged"]),
+    ("apa_reminder_read", {"id": "d", "reason": "done"}, ["reminder", "read", "d", "--reason", "done"]),
     ("apa_executors", {"project": "p1"}, ["executors", "--project", "p1"]),
     ("apa_delegate", {"parent": "a", "assignee": "owner-friend", "idempotency_key": "k"},
      ["delegate", "--assignee", "owner-friend", "--parent", "a", "--idempotency-key", "k"]),

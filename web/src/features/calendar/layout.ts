@@ -31,8 +31,8 @@ export function step(view: View, date: string, dir: 1 | -1): string {
   return fromMs(t.getTime());
 }
 
-export type Status = "todo" | "waiting" | "needs_input" | "done";
-const SHOWN: Record<string, Status> = { open: "todo", waiting: "waiting", needs_input: "needs_input", done: "done" };
+export type Status = "todo" | "waiting" | "needs_input" | "review" | "done";
+const SHOWN: Record<string, Status> = { open: "todo", waiting: "waiting", needs_input: "needs_input", review: "review", done: "done" };
 
 /** 日历上的一条：计划那天的一条（plan），或截止那天的一个截止标记（due）。 */
 export interface Entry {
@@ -51,7 +51,7 @@ export interface Entry {
   lateVsDue: boolean;
 }
 
-const ACTIVE = new Set(["open", "waiting", "needs_input"]);
+const ACTIVE = new Set(["open", "waiting", "needs_input", "review"]);
 
 /**
  * 把事项排成每天的条目。只收进行中、在等、等你决定、已完成四类，不收简报；没有日期也没有截止的不上日历。

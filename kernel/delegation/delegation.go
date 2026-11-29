@@ -269,8 +269,9 @@ func (o Options) create() command.Spec {
 			if err != nil {
 				return err
 			}
-			if parent.Phase != domain.PhaseOpen && parent.Phase != domain.PhaseWaiting {
-				return conflict("only an open or waiting item can be delegated from", "re-read the item")
+			// 待验收的事项也能再派：验收时发现还差一点，接着派一单，父事项回到等执行者。
+			if parent.Phase != domain.PhaseOpen && parent.Phase != domain.PhaseWaiting && parent.Phase != domain.PhaseReview {
+				return conflict("only an open, waiting or review item can be delegated from", "re-read the item")
 			}
 			return nil
 		},
@@ -515,6 +516,8 @@ func report() command.Spec {
 				if err := registerVaultLinks(c, child, v.Evidence.Links); err != nil {
 					return nil, err
 				}
+			}
+			if v.Outcome != OutcomeProgress && child.Kind == domain.KindDelegation { // 做完或做不下去：最后一个结束的子事项把父事项交回本人
 				if parent, ok, err := reopenable(c.Tx, child.ID); err != nil {
 					return nil, err
 				} else if ok {
@@ -614,9 +617,14 @@ func withReport(snap json.RawMessage, r Report) (json.RawMessage, error) {
 	return json.Marshal(m)
 }
 
-// ---- 父事项回 open ----
+// ---- 父事项交回本人验收 ----
 
-// reopenable：child 的父事项正等执行者，且全部委派子事项都已终态。
+// ended 报告委派子事项已经结束：终态，或最近一次回执是做不下去（blocked，子事项留在原阶段等本人看）。
+func ended(k domain.Item) bool {
+	return k.Phase.Terminal() || strings.HasPrefix(k.StatusLabel, "blocked: ")
+}
+
+// reopenable：child 的父事项正等执行者，且全部委派子事项都已结束（ended）。
 func reopenable(tx *store.Tx, child string) (parent string, ok bool, err error) {
 	parent, has, err := items.ParentOf(tx, child)
 	if err != nil || !has {
@@ -634,24 +642,42 @@ func reopenable(tx *store.Tx, child string) (parent string, ok bool, err error) 
 		return "", false, err
 	}
 	for _, k := range kids {
-		if k.Kind == domain.KindDelegation && k.Phase != domain.PhaseDone && k.Phase != domain.PhaseDropped {
+		if k.Kind == domain.KindDelegation && !ended(k) {
 			return "", false, nil
 		}
 	}
 	return parent, true, nil
 }
 
+// reopen 把父事项交回本人：进入待验收（review，与等你决定同属"要你处理"）。子事项全部做完时等本人确认收尾；
+// 有子事项做不下去或被放弃时同样交回，原因（ReasonChildrenFailed）写进事件，"等你处理"按子事项现状写明为什么（§7.5、§11.6）。
 func reopen(c *command.Ctx, parent string) error {
+	kids, err := items.Children(c.Tx, parent)
+	if err != nil {
+		return err
+	}
+	reason := ReasonChildrenDone
+	for _, k := range kids {
+		if k.Kind == domain.KindDelegation && k.Phase != domain.PhaseDone {
+			reason = ReasonChildrenFailed
+		}
+	}
 	_, _, snap, err := items.Revise(c.Tx, parent, "delegate.settle", c.Now(), func(it *domain.Item) error {
-		it.Phase, it.WaitingOn = domain.PhaseOpen, nil
+		it.Phase, it.WaitingOn = domain.PhaseReview, nil
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	_, err = c.Emit(domain.Event{Type: domain.EvItemPhaseChanged, Object: parent, Reason: "all delegated items finished", Payload: snap})
+	_, err = c.Emit(domain.Event{Type: domain.EvItemPhaseChanged, Object: parent, Reason: reason, Payload: snap})
 	return err
 }
+
+// 父事项交回本人的理由（事件 reason，稳定的码）。
+const (
+	ReasonChildrenDone   = "all delegated items finished"
+	ReasonChildrenFailed = "delegated items ended without finishing"
+)
 
 // settleNoop 是无事可做时的占位对象：被拒绝的命令要留痕，留痕需要对象；它只占一行版本，不是事项。
 const settleNoop = "delegation:settle"

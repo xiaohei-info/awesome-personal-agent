@@ -51,6 +51,8 @@ description: 后台运行
 event_rules:
   - {id: main, mode: observe, when: {event: item.phase_changed, to_phase: open, tag_any: [agent-ok]},
      do: [{action: start_background_run, runner: main_session, prompt: handle, access: edit, cwd: run_dir}]}
+  - {id: loopback, mode: observe, when: {event: item.phase_changed, to_phase: review, tag_any: [agent-ok]},
+     do: [{action: start_background_run, runner: main_session, prompt: handle, access: edit, cwd: run_dir}]}
   - {id: named, mode: observe, when: {event: item.phase_changed, to_phase: open, tag_any: [named]},
      do: [{action: start_background_run, runner: main_session, prompt: handle, access: read, executor: hy}]}
   - {id: readonly, mode: observe, when: {event: item.phase_changed, to_phase: open, tag_any: [readonly]},
@@ -782,7 +784,7 @@ func TestTaskRunnerWorksOnChildItem(t *testing.T) {
 	if got := e.item(child.ID); got.Phase != domain.PhaseDone {
 		t.Fatalf("child phase = %s", got.Phase)
 	}
-	if got := e.item(parent); got.Phase != domain.PhaseOpen {
+	if got := e.item(parent); got.Phase != domain.PhaseReview {
 		t.Fatalf("parent phase = %s", got.Phase)
 	}
 	var sid string
@@ -1059,6 +1061,7 @@ func TestLoopThroughRunCredentialTripsAtThreshold(t *testing.T) {
 	e := setup(t, 4)
 	e.configure("receipt")
 	e.auto("main")
+	e.auto("loopback") // 子事项回执后父事项交回待验收（不再回 open），回环经这条规则接上
 	worker := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "work-host.cli", Via: domain.ViaCLI}, Level: authz.LevelWorker}
 	x := e.newItem("loop", []string{"agent-ok"}, nil)
 	e.open(x)
@@ -1097,10 +1100,10 @@ func TestLoopThroughRunCredentialTripsAtThreshold(t *testing.T) {
 			trip = &a
 		}
 	}
-	if trip == nil || trip.ChainDepth != 5 || trip.Basis == nil || trip.Basis.RuleID != "bgr/event_rules/main" {
+	if trip == nil || trip.ChainDepth != 5 || trip.Basis == nil || trip.Basis.RuleID != "bgr/event_rules/loopback" {
 		t.Fatalf("trip = %+v", trip)
 	}
-	if got := e.item(x).Phase; got != domain.PhaseOpen {
+	if got := e.item(x).Phase; got != domain.PhaseReview {
 		t.Fatalf("tripped item phase = %s", got)
 	}
 	prev := 0

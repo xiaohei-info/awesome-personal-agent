@@ -95,7 +95,7 @@ function HitRow({ h, q }: { h: SearchHit; q: string }) {
         <Link className="trow-title" to={to} state={{ list: location.search }}><Highlight text={h.title} q={q} /></Link>
         <span className="sub reasons">
           {h.project_name && <span>{h.project_name}</span>}
-          {h.phase && <span className={h.phase === "needs_input" ? "bad" : undefined}><Val k="phase" id={h.phase} /></span>}
+          {h.phase && <span className={h.phase === "needs_input" || h.phase === "review" ? "bad" : undefined}><Val k="phase" id={h.phase} /></span>}
           {h.updated && <span>{h.updated}</span>}
         </span>
         <button type="button" className="quiet" aria-expanded={open} onClick={() => void expand()}>{open ? t.collapse : t.expandHit}</button>

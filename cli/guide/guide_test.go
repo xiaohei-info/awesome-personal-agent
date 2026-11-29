@@ -125,7 +125,7 @@ func TestTemplateFollowsTheCallersCard(t *testing.T) {
 	for _, c := range []struct{ out, want string }{
 		{organize, "Not allowed: decide for me"}, {organize, "Tools: read"}, {organize, "trusted senders only"},
 		{decide, "decide for me, physical delete (until 2026-11-26T15:40:00Z)"}, {decide, "Tools: full"}, {decide, "background runs: all"},
-		{organize, "apa propose"}, {decide, "apa item add --phase open"}, {decide, "Proposals in the injection are yours"}, {organize, "apa delegate --parent"},
+		{organize, "apa propose"}, {decide, "apa item add --phase open"}, {organize, "apa delegate --parent"},
 	} {
 		if !strings.Contains(c.out, c.want) {
 			t.Errorf("lacks %q:\n%s", c.want, c.out)
@@ -141,20 +141,38 @@ func TestTemplateFollowsTheCallersCard(t *testing.T) {
 	}
 }
 
-// 替本人标已读的规则只在常驻说明里写一次，按权限卡给："处理来源事件"开着才写，且写明边界（拿不准就问、只限本人的不替做）。
-func TestTemplateStatesWhenRemindersMayBeClearedForTheUser(t *testing.T) {
-	open := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{},"source_events":{}},"tool":"read"}}`, "--template")
-	for _, want := range []string{"Settled reminders are yours to clear", "the user said so in chat, or the ledger shows the result",
-		"apa reminder read <id> --reason", "one line or not at all", "Not sure it is settled: ask", "Never for what only the user can do (exit 20)"} {
-		if !strings.Contains(open, want) {
-			t.Errorf("template lacks %q:\n%s", want, open)
+// 等你处理的规矩（替办边界、提醒节奏、交给你时怎么接、推送怎么转述）只在常驻说明里写一次；能不能替办每条由内核按卡给出，
+// 所以这几条不随卡增减。apa guide 列出对应命令。
+func TestTemplateStatesHowPendingIsHandled(t *testing.T) {
+	out := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{}},"tool":"read"}}`, "--template")
+	for _, want := range []string{"the user said so here or the ledger shows a result you can check", "--reason with that basis", "Not sure: ask",
+		`"Only you" entries`, "apa pending told <key>", `"Hand it to you"`, "Relay only what is above the rule", "running apa as that run"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("template lacks %q:\n%s", want, out)
 		}
 	}
-	closed := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{}},"tool":"read"}}`, "--template")
-	if strings.Contains(closed, "apa reminder read") {
-		t.Errorf("a card without handle source events must not get the rule:\n%s", closed)
+	if code, out, _ := runGuide(t); code != 0 || !strings.Contains(out, "reminder read <id> --reason R") || !strings.Contains(out, "pending told <key>") {
+		t.Errorf("apa guide lacks the pending and reminder commands: %s", out)
 	}
-	if code, out, _ := runGuide(t); code != 0 || !strings.Contains(out, "reminder read <id> --reason R") {
-		t.Errorf("apa guide lacks the reminder commands: %s", out)
+}
+
+// 有凭据时常驻说明取内核渲染的那一份（GET /instructions：设置里的自定义在那里生效），卡的说明照旧附在后面。
+func TestTemplateComesFromTheKernel(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/instructions":
+			_, _ = w.Write([]byte(`{"text":"CUSTOM-STANDING\n","custom":true}`))
+		case "/v1/agents/me/limits":
+			_, _ = w.Write([]byte(`{"card":{"groups":{"view":{}},"tool":"read"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	var out, errb bytes.Buffer
+	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": "t", "APA_HOME": t.TempDir()}
+	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(),
+		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handler{h}}}
+	if code := client.Main([]string{"guide", "--template"}, env); code != 0 || !strings.HasPrefix(out.String(), "CUSTOM-STANDING\n") || !strings.Contains(out.String(), "Your card") {
+		t.Fatalf("exit %d: %q %s", code, out.String(), errb.String())
 	}
 }

@@ -101,7 +101,7 @@ function ProjectList() {
                 <span className="sub reasons">
                   {p.tags?.length ? <span>{p.tags.map((t) => "#" + t).join(" ")}</span> : null}
                   {items && <span>{t.openN(count(p.id, "open"))}</span>}
-                  {items && <span className={count(p.id, "needs_input") ? "bad" : undefined}>{t.decideN(count(p.id, "needs_input"))}</span>}
+                  {items && <span className={count(p.id, "needs_input") + count(p.id, "review") ? "bad" : undefined}>{t.decideN(count(p.id, "needs_input") + count(p.id, "review"))}</span>}
                 </span>
               </li>
             ))}
@@ -363,9 +363,9 @@ function ExecutorName({ e }: { e: Executor }) {
   );
 }
 
-// 项目里的事按阶段分组（界面设计 §9.13）：等你决定、进行中、在等在前；已完成默认收起，最近完成的在前。
+// 项目里的事按阶段分组（界面设计 §9.13）：等你决定、待验收、进行中、在等在前；已完成默认收起，最近完成的在前。
 // 建议不在这里处理，只给条数并指向建议页；不做了的不列。
-const GROUPS = ["needs_input", "open", "waiting"] as const;
+const GROUPS = ["needs_input", "review", "open", "waiting"] as const;
 
 function ProjectItems({ id }: { id: string }) {
   const t = useT(strings);

@@ -110,6 +110,17 @@ func Check(root string) ([]Violation, error) {
 		return nil, err
 	}
 	vs = append(vs, got...)
+	// 插件只搬运内核渲染好的文字（§11.6，决定 113）：把文字放进会话的插件模块（常驻说明、每轮注入、推送）里不写给人或 Agent 看的句子。
+	err = walk(root, "plugins", func(rel string, data []byte) error {
+		if !strings.HasSuffix(rel, ".py") || strings.Contains(rel, "/tests/") || !injectingModule(rel) {
+			return nil
+		}
+		vs = append(vs, checkPluginText(rel, data)...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	sort.Slice(vs, func(i, j int) bool {
 		if vs[i].File != vs[j].File {
 			return vs[i].File < vs[j].File
@@ -368,4 +379,51 @@ func checkBaselineTestMain(root string) ([]Violation, error) {
 		}
 	}
 	return vs, err
+}
+
+// injectingModule 报告插件文件是否是把文字放进会话的模块入口：plugins/<harness>/{core,inject,wake}/ 下的 .py，
+// 准备度说明（readiness.py：Web 上"还缺什么"的提示，不进会话）除外。
+func injectingModule(rel string) bool {
+	parts := strings.Split(rel, "/")
+	return len(parts) >= 4 && parts[0] == "plugins" && (parts[2] == "core" || parts[2] == "inject" || parts[2] == "wake") &&
+		parts[len(parts)-1] != "readiness.py"
+}
+
+// checkPluginText 找出字符串字面量里的中文句子：规则与给人看的文字只在内核的 injection 包里。
+// 注释与文档字符串里的说明不算；判定按行，足够守住"不在插件里写一段转述规则"这条线。
+func checkPluginText(rel string, data []byte) []Violation {
+	var vs []Violation
+	inDoc := false
+	for i, line := range strings.Split(string(data), "\n") {
+		l := strings.TrimSpace(line)
+		if n := strings.Count(l, `"""`); n == 1 {
+			inDoc = !inDoc
+			continue
+		} else if n >= 2 || inDoc || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if j := strings.Index(l, " #"); j >= 0 {
+			l = l[:j]
+		}
+		if cjkLiteral(l) {
+			vs = append(vs, Violation{"plugin-rule-text", rel, i + 1, "插件里不写给人或 Agent 看的文字：放进 packs/injection，由内核渲染后下发"})
+		}
+	}
+	return vs
+}
+
+// cjkLiteral 报告这一行的某个引号字面量里有没有汉字。
+func cjkLiteral(l string) bool {
+	quote := rune(0)
+	for _, r := range l {
+		switch {
+		case quote == 0 && (r == '"' || r == '\''):
+			quote = r
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0 && unicode.Is(unicode.Han, r):
+			return true
+		}
+	}
+	return false
 }

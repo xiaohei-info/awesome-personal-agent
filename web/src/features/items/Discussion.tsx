@@ -235,7 +235,7 @@ function EventLine({ e, phase }: { e: TraceEntry; phase?: string }) {
       <span className="dot paused" aria-hidden="true" />
       {who}
       <span className="what"><What e={e} /></span>
-      {phase && <span className={"badge" + (phase === "done" ? " ok" : phase === "needs_input" ? " bad" : "")}>{label("phase", phase)}</span>}
+      {phase && <span className={"badge" + (phase === "done" ? " ok" : phase === "needs_input" || phase === "review" ? " bad" : "")}>{label("phase", phase)}</span>}
       <time dateTime={e.at} title={new Date(e.at).toLocaleString(locale())}>{near(e.at)}</time>
     </li>
   );

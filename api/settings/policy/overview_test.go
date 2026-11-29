@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -130,15 +131,33 @@ type attention2 struct {
 	produced       bool
 }
 
-// 总览属"改日常规则与提醒"：没开这一组的 Agent 为 23，只读。
-func TestOverviewFollowsTheRulesGroup(t *testing.T) {
+// 总览与预览只读，属"查看"（本人 2026-11-29 定）：默认卡的 Agent 能读；卡上关了"查看"为 23。
+func TestOverviewAndPreviewFollowTheViewGroup(t *testing.T) {
 	e := setup(t)
-	srv, err := core.New(core.Deps{Store: e.st, Auth: e.auth, Groups: []core.RouteGroup{OverviewRoutes(e.st, packList{}, func() time.Duration { return time.Hour })}})
+	srv, err := core.New(core.Deps{Store: e.st, Auth: e.auth, Groups: []core.RouteGroup{Routes(e.st, e.auth), OverviewRoutes(e.st, packList{}, func() time.Duration { return time.Hour })}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.srv = srv
-	if rec := e.do("GET", "/v1/settings/notify/overview", "", e.bearer(auth.Delegate)); rec.Code != 403 || errCode(t, rec) != domain.CodeTierClosed {
-		t.Fatalf("delegate: %d %s", rec.Code, rec.Body)
+	// 这里只判权限（计数要的投递表不在这个夹具里，数据见上一个测试）：默认卡的 Agent 不被拒。
+	if rec := e.do("GET", "/v1/settings/notify/overview", "", e.bearer(auth.Delegate)); rec.Code == 403 || rec.Code == 401 {
+		t.Fatalf("delegate with the default card: %d %s", rec.Code, rec.Body)
+	}
+	var secret string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, s, err := e.auth.Issue(tx, auth.Spec{Kind: auth.Delegate, AgentID: "agent_v", Harness: "h"})
+		secret = s
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+secret) }
+	if rec := e.do("PUT", "/v1/settings/agents/agent_v/card", `{"groups":{"organize":{}},"tool":"read"}`, e.web); rec.Code != 200 {
+		t.Fatalf("set card: %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range [][2]string{{"GET", "/v1/settings/notify/overview"}, {"POST", "/v1/settings/proactive/preview"}} {
+		if rec := e.do(c[0], c[1], proactiveOn, agent); rec.Code != 403 || errCode(t, rec) != domain.CodeTierClosed {
+			t.Fatalf("%s without view: %d %s", c[1], rec.Code, rec.Body)
+		}
 	}
 }

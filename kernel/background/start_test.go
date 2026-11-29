@@ -109,7 +109,7 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 	if c := e.item(out.ID); c.Phase != domain.PhaseDone {
 		t.Fatalf("the stdout report closes the child: %s", c.Phase)
 	}
-	if p := e.item(parent); p.Phase != domain.PhaseOpen || len(prog) != 1 || !strings.Contains(prog[0].Text, "did it") {
+	if p := e.item(parent); p.Phase != domain.PhaseReview || len(prog) != 1 || !strings.Contains(prog[0].Text, "did it") {
 		t.Fatalf("parent back to open with the report as progress: %s %+v", p.Phase, prog)
 	}
 

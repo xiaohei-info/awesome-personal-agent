@@ -476,8 +476,8 @@ func TestNoDeliveryMeansNothingToClaimOrRead(t *testing.T) {
 	}
 }
 
-// GET /deliveries/today：只有 Web 登录；pushed 与日上限同口径，cap 取当前策略，被静音压下的单独计数。
-func TestTodayCountsAreWebOnly(t *testing.T) {
+// GET /deliveries/today：按"查看"读（Agent 也能读），渠道钥匙与未登录不能；pushed 与日上限同口径，cap 取当前策略，被静音压下的单独计数。
+func TestTodayCountsAreReadable(t *testing.T) {
 	e := setup(t, delivery.Options{})
 	pol := policy.Default()
 	pol.Disturb.Mutes = []policy.Mute{{Scope: policy.MuteItem, ID: "item-m"}}
@@ -488,10 +488,13 @@ func TestTodayCountsAreWebOnly(t *testing.T) {
 		}
 	}
 	obs, _ := e.key(auth.Spec{Kind: auth.Observer})
-	for _, mod := range []func(*http.Request){e.chan_("c"), obs, func(*http.Request) {}} {
+	for _, mod := range []func(*http.Request){e.chan_("c"), func(*http.Request) {}} {
 		if rec := e.do("GET", "/v1/deliveries/today", "", mod); rec.Code != 401 && rec.Code != 403 {
-			t.Fatalf("non-web today: %d", rec.Code)
+			t.Fatalf("channel key or no login: %d", rec.Code)
 		}
+	}
+	if rec := e.do("GET", "/v1/deliveries/today", "", obs); rec.Code != 200 {
+		t.Fatalf("agent key today: %d %s", rec.Code, rec.Body)
 	}
 	rec := e.do("GET", "/v1/deliveries/today", "", e.web)
 	var c map[string]int

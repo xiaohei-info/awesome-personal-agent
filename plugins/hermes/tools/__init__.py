@@ -31,6 +31,17 @@ _CLI_TOOLS = {
     "apa_dismiss": ("Dismiss a proposed item on the owner's behalf (apa dismiss). " + _EXIT23,
                     {"id": _s("Item id"), "reason": _REASON}, ["id"],
                     lambda a: ["dismiss", a["id"], *_flags(a, "reason")]),
+    "apa_item_transition": ("Move an item to another phase with a reason (apa item transition), e.g. done when a message proves it "
+                            "finished, or done/open for an item under review. Leaving a proposal, a question or a review is decided "
+                            "for the owner. " + _EXIT23,
+                            {"id": _s("Item id"), "to": _s("Phase: open, waiting, review, done or dropped"),
+                             "reason": _s("Reason with its basis (quote the message or the result), recorded in the ledger event.")},
+                            ["id", "to", "reason"], lambda a: ["item", "transition", a["id"], *_flags(a, "to", "reason")]),
+    "apa_reminder_list": ("List the reminders the owner has not seen yet, with the state of each thing a card lists (apa reminder list). Read-only.",
+                          {}, [], lambda a: ["reminder", "list"]),
+    "apa_reminder_read": ("Mark a reminder read for the owner when what it asks is already done (apa reminder read). " + _EXIT23,
+                          {"id": _s("Reminder (delivery) id"), "reason": _s("Reason with its basis (quote the message or the result).")},
+                          ["id", "reason"], lambda a: ["reminder", "read", a["id"], *_flags(a, "reason")]),
     "apa_propose": ("Suggest a new item for the owner (apa propose); it lands as proposed.",
                     {"kind": _s("Item kind"), "title": _s("Title"), "summary": _s("Summary"), "body": _s("Body"),
                      "priority": _s("Priority"), "project": _s("Project id"), "tags": _s("Comma-separated tags"),

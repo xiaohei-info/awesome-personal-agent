@@ -35,6 +35,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/followmsg"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	kmaterials "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -72,7 +73,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		kitems.Module, executors.Module, kdel.Module, runner.Module, sregistry.Module, delivery.Module, kcontext.Module, proc.Module, background.Module, runidentity.Module, core.Module} {
+		kitems.Module, executors.Module, kmaterials.Module, kdel.Module, runner.Module, sregistry.Module, delivery.Module, kcontext.Module, proc.Module, background.Module, runidentity.Module, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +97,7 @@ func newWorld(t *testing.T) *world {
 		}
 	}
 	a := auth.New(nil)
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apidel.Routes(x), apifm.Routes(x), apiitems.Routes(x, st), apicontext.Routes(st)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apidel.Routes(x), apifm.Routes(x), apiitems.Routes(x, st), apicontext.Routes(st, x, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}

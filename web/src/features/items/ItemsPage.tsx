@@ -111,7 +111,7 @@ const valuesOf = (i: Item, d: Dim): string[] =>
 const keep = (i: Item, f: Partial<Record<Dim, string>>, skip?: Dim) => DIMS.every((d) => d === skip || !f[d] || valuesOf(i, d).includes(f[d]!));
 // 列表按项目分组（同工作台任务库「按业务」）：组按项目列表的顺序，没归项目的排最后。
 // 默认排序同任务库：先按阶段（进行中 → 等你决定 → 在等 → 建议 → 已完成 → 不做了），再按优先级；选了别的排序就照服务端的顺序。
-const PHASE_RANK = ["open", "needs_input", "waiting", "proposed", "done", "dropped"];
+const PHASE_RANK = ["open", "needs_input", "review", "waiting", "proposed", "done", "dropped"];
 const PRIORITY_RANK = ["urgent", "high", "normal", "low"];
 const rank = (list: string[], v: string) => (list.indexOf(v) + list.length + 1) % (list.length + 1);
 export function arrange(items: Item[], projects: string[], serverSort: boolean): Item[] {
@@ -207,7 +207,7 @@ function ItemList() {
       {[i.status_label, i.tags?.map((x) => "#" + x).join(" ")].filter(Boolean).map((x) => <span key={x}>{x}</span>)}
       {i.planned_for && <span className="slot">{t.planAt(i.planned_for, i.planned_slot)}</span>}
       {i.deadline && <span>{t.due(deadlineText(i.deadline, offset))}</span>}
-      {i.phase !== "open" && <span className={i.phase === "needs_input" ? "badge bad" : undefined}><Val k="phase" id={i.phase} /></span>}
+      {i.phase !== "open" && <span className={i.phase === "needs_input" || i.phase === "review" ? "badge bad" : undefined}><Val k="phase" id={i.phase} /></span>}
     </>
   );
 
@@ -503,7 +503,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           <h2>{t.props}</h2>
           <dl className="props">
             <dt>{t.dims.phase}</dt>
-            <dd><span className={item.phase === "needs_input" ? "badge bad" : "badge plain"}><Val k="phase" id={item.phase} /></span></dd>
+            <dd><span className={item.phase === "needs_input" || item.phase === "review" ? "badge bad" : "badge plain"}><Val k="phase" id={item.phase} /></span></dd>
             <dt>{t.projectField}</dt>
             <dd>
               {item.kind !== "delegation" && projects.length > 0 ? (
@@ -559,10 +559,13 @@ function PhaseActions({ item, onSubmit }: { item: Item; onSubmit: (b: Record<str
   const [wKind, setWKind] = useState("human");
   const [wRef, setWRef] = useState("");
   const ended = ["done", "dropped"].includes(item.phase);
-  const targets = ended ? ["open"] : ["done", "open", "waiting"].filter((p) => p !== item.phase);
-  const text = (p: string) => (p === "open" ? (ended ? t.reopen : t.backToOpen) : p === "waiting" ? t.toWaiting : t.done);
-  const reason = (p: string) => (p === "done" ? t.doneReason : t.phaseReason(label("phase", p)));
-  const needs = (p: string) => p === "waiting" || (p === "done" && item.kind === "delegation");
+  // 待验收：通过转完成，不通过退回进行中并写意见（意见就是这次转移的理由）。
+  const review = item.phase === "review";
+  const [note, setNote] = useState("");
+  const targets = ended ? ["open"] : review ? ["done", "open"] : ["done", "open", "waiting"].filter((p) => p !== item.phase);
+  const text = (p: string) => (review ? (p === "done" ? t.acceptReview : t.returnReview) : p === "open" ? (ended ? t.reopen : t.backToOpen) : p === "waiting" ? t.toWaiting : t.done);
+  const reason = (p: string) => (review ? (p === "done" ? t.acceptReviewReason : note.trim()) : p === "done" ? t.doneReason : t.phaseReason(label("phase", p)));
+  const needs = (p: string) => p === "waiting" || (p === "done" && item.kind === "delegation" && !review) || (review && p === "open");
   // 等待对象随类别换控件：时间用日期时间（发 RFC 3339），执行者用名单，其余写一句话。
   const pickKind = (k: string) => { setWKind(k); setWRef(""); };
   const ref = wKind === "time" && wRef ? new Date(wRef).toISOString() : wRef.trim();
@@ -577,6 +580,7 @@ function PhaseActions({ item, onSubmit }: { item: Item; onSubmit: (b: Record<str
       {to && (
         <form className="panel" onSubmit={(e) => { e.preventDefault(); submit(to); }}>
           {to === "done" && <label>{t.evidence} <input value={evidence} onChange={(e) => setEvidence(e.target.value)} required /></label>}
+          {review && to === "open" && <label>{t.reviewNote} <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} required /></label>}
           {to === "waiting" && (
             <>
               <label>{t.waitKind} <Pick k="waiting" value={wKind} onChange={pickKind} ids={WAITING} /></label>

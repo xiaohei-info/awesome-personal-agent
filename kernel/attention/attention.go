@@ -402,7 +402,7 @@ func (a *Attention) remindOverdue(tx *store.Tx, pol policy.Policy) error {
 		return nil
 	}
 	now := a.o.Now()
-	for _, ph := range []domain.Phase{domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput} {
+	for _, ph := range []domain.Phase{domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseNeedsInput, domain.PhaseReview} {
 		list, err := items.List(tx, items.Filter{Phase: ph})
 		if err != nil {
 			return err

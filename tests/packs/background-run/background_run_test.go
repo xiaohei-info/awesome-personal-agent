@@ -310,7 +310,7 @@ func TestTaskRunnerPromptWorksOnChild(t *testing.T) {
 	if got := e.item(child.ID).Phase; got != domain.PhaseDone {
 		t.Fatalf("child phase = %s", got)
 	}
-	if got := e.item(parent).Phase; got != domain.PhaseOpen {
+	if got := e.item(parent).Phase; got != domain.PhaseReview { // 子事项做完：父事项交回本人待验收
 		t.Fatalf("parent phase = %s", got)
 	}
 }

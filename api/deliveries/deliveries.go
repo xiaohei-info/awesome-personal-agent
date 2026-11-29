@@ -1,10 +1,10 @@
 // Package deliveries 是投递领取协议的 HTTP 路由（附录 B.2，设计 §10.3、§14.2）：
 //
-//	GET  /deliveries/next?wait=      长轮询领取（带租约）
+//	GET  /deliveries/next?wait=      长轮询领取（带租约）；唤醒路由的响应另带 text：推进主会话的整段文字（kernel/inject）
 //	POST /deliveries/{id}/ack        送达回报（带版本号与外部消息 ref）
 //	POST /deliveries/{id}/fail       失败回报（内核退避重试，超限退回 Web 未读）
 //	GET  /deliveries/unread?class=   Web 未读（查看）
-//	GET  /deliveries/today           今天的推送计数（与日上限同口径）
+//	GET  /deliveries/today           今天的推送计数（与日上限同口径，查看）
 //	POST /deliveries/{id}/read       标已读（acknowledged）：本人在 Web 点击，或 Agent 写明理由替本人标提醒类
 //	POST /deliveries/{id}/unread     撤销标已读：回到 Web 未读
 //	GET  /source-results?date=       某天的来源处理结论卡与条目处理状态（查看）
@@ -13,7 +13,7 @@
 //   - 渠道 ext 密钥（scope 为 channel.<名>）只碰路由 channel:<名>，渠道由密钥确定，请求里没有渠道参数；
 //   - 网关插件 token（worker、delegate）只碰唤醒类路由；
 //   - 其他凭据（observer、导出与转发 ext、webhook、运行凭据）一律拒绝；
-//   - 未读与来源处理结论按"查看"读；今天的计数只有 Web 登录；标已读与撤销走命令管线（kernel/attention 的 delivery.read/unread）。
+//   - 未读、来源处理结论与今天的计数按"查看"读；标已读与撤销走命令管线（kernel/attention 的 delivery.read/unread）。
 //
 // 凭据在每个请求里重新校验，吊销下一次请求即生效。回答回流（/answer）不在这里。
 package deliveries
@@ -36,6 +36,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -98,13 +99,6 @@ func route(p *core.Principal) (string, error) {
 	return "", denied("credential kind cannot use the delivery protocol", "use a channel ext key or a gateway plugin token")
 }
 
-func webOnly(p *core.Principal) error {
-	if !p.Web {
-		return denied("only the Web login can read today's push counts", "open the Web UI")
-	}
-	return nil
-}
-
 func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	rt, err := route(p)
 	if err != nil {
@@ -123,6 +117,12 @@ func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principa
 			return err
 		}
 		if d != nil {
+			if p.Caller.Kind == auth.Worker || p.Caller.Kind == auth.Delegate { // 唤醒路由：推进主会话的整段文字由内核渲染，插件原样注入（§11.6）
+				return core.WriteJSON(w, http.StatusOK, struct {
+					*domain.Delivery
+					Text string `json:"text"`
+				}{d, inject.PushText(*d)})
+			}
 			return core.WriteJSON(w, http.StatusOK, d)
 		}
 		left := deadline.Sub(clock.Now())
@@ -303,10 +303,10 @@ func (h *handlers) sourceResults(w http.ResponseWriter, r *http.Request, p *core
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"date": from.Format(time.DateOnly), "results": out})
 }
 
-// today 返回当前自然日的推送计数（delivery.TodayCounts）：只读，不写 Event。
+// today 返回当前自然日的推送计数（delivery.TodayCounts）：只读，不写 Event；按"查看"读，Agent 据它说清今天推了多少。
 func (h *handlers) today(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	if err := webOnly(p); err != nil {
-		return err
+	if p.Caller.Kind == auth.Ext || p.Caller.Kind == auth.Webhook {
+		return denied("credential kind cannot read push counts", "use an owner or agent credential")
 	}
 	var c delivery.TodayCounts
 	if err := h.st.View(r.Context(), func(tx *store.Tx) error {

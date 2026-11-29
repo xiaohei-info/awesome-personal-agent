@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	kmaterials "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,14 +21,17 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	kcontext "github.com/xiaohei-info/awesome-personal-agent/kernel/context"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	kdelivery "github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+	"github.com/xiaohei-info/awesome-personal-agent/packs"
 	_ "modernc.org/sqlite"
 )
 
@@ -48,7 +52,7 @@ type env struct {
 func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, kitems.Module, kdelivery.Module, kcontext.Module, proc.Module, background.Module, core.Module, executors.Module, delegation.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, kitems.Module, kdelivery.Module, kcontext.Module, proc.Module, background.Module, core.Module, executors.Module, kmaterials.Module, delegation.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -65,11 +69,18 @@ func setup(t *testing.T) *env {
 	if err := projects.Register(x); err != nil {
 		t.Fatal(err)
 	}
+	if err := decisions.Register(x); err != nil {
+		t.Fatal(err)
+	}
 	a := auth.New(nil)
 	if err := st.Update(bg, func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), Routes(st)}})
+	ld := kpacks.New(kpacks.Options{Builtin: packs.FS, Kinds: kitems.NewKinds()})
+	if _, err := ld.Load(); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), Routes(st, x, ld)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +166,13 @@ type ctxResp struct {
 			ID, Title, Action string
 		} `json:"items"`
 	} `json:"overview"`
+	// Pending 是"等你处理"：建议与问题在这一组里，不在概览里（§11.6）。
+	Pending *struct {
+		Rows []struct {
+			ID, Title string
+			Proxy     struct{ Command string } `json:"proxy"`
+		} `json:"rows"`
+	} `json:"pending"`
 }
 
 func (e *env) ctx(query string, mod func(*http.Request)) (ctxResp, *httptest.ResponseRecorder) {
@@ -164,6 +182,11 @@ func (e *env) ctx(query string, mod func(*http.Request)) (ctxResp, *httptest.Res
 	_ = json.Unmarshal(rec.Body.Bytes(), &r)
 	for _, g := range r.Overview { // 不属于任何项目的会话从头读给工作台概览（§7.6）：这里只关心带了哪些事项
 		r.Items = append(r.Items, g.Items...)
+	}
+	if r.Pending != nil {
+		for _, p := range r.Pending.Rows {
+			r.Items = append(r.Items, struct{ ID, Title, Action string }{p.ID, p.Title, p.Proxy.Command})
+		}
 	}
 	return r, rec
 }

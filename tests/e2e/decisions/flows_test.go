@@ -31,7 +31,7 @@ func TestFlowProposalTriage(t *testing.T) {
 		}
 		eq(t, "Web 未读数", f.unread(), before)
 		ctx := f.apa(f.DEL, 0, "context", "--session", "s1", "--scope", "project", "--project", f.Projects["acc-open"], "--format", "inject").Stdout
-		if !strings.Contains(ctx, a) || !strings.Contains(ctx, "阶段 proposed") {
+		if !strings.Contains(ctx, "- proposal:"+a+" | ") || !strings.Contains(ctx, "建议，要你接受、挂靠或忽略") { // 建议在"等你处理"一组里（§11.6）
 			t.Errorf("context 事项增量应带 prop-a: %s", ctx)
 		}
 		if pending, _, _ := strings.Cut(f.apa(f.OBS, 0, "inbox").Stdout, `"suggestions"`); strings.Contains(pending, a) {
