@@ -12,6 +12,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -242,7 +243,26 @@ func (b builder) row(en eventlog.Entry, rules bool) (Row, error) {
 			return Row{}, err
 		}
 	}
+	if ev.Type == delivery.EvRead && ev.Actor.Type == domain.ActorAgent && !en.Tombstone { // 替本人标的已读：撤销走 POST /deliveries/{id}/unread
+		if row.Revert, err = b.unreadState(ev); err != nil {
+			return Row{}, err
+		}
+	}
 	return row, nil
+}
+
+// unreadState：之后对同一条投递有过撤销（delivery.unread）就不再给撤销；能否撤成仍由命令判定。
+func (b builder) unreadState(ev domain.Event) (*RevertState, error) {
+	es, err := eventlog.ReadObject(b.tx, ev.Object)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range es {
+		if x.Event.Seq > ev.Seq && x.Event.Type == delivery.EvUnread {
+			return &RevertState{Why: RevertReverted}, nil
+		}
+	}
+	return &RevertState{OK: true}, nil
 }
 
 // revertState：之后有撤销这一条的 item.revert 就不再给撤销；回答之后续接了运行的另标 Resumed。

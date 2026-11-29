@@ -110,7 +110,7 @@ NOTICE_KIND = {"decision": "APA 提醒", "reminder": "APA 提醒", "brief": "APA
 # The one place that says how the main session relays a notice. It must end with "不必回复 APA。" (apa-capture).
 RELAY = ("只把横线前的内容转给本人：保留顺序和标题，不加 ID、命令名和系统内部词；一条推送一条回复，不夹带别的后台进展；"
          "同一投递 id 已经转述过的（如网关重启后又送来一次）不再转述；"
-         "提醒里的事已经完成的，只说一句或不提；同一问题问过且没有变化，只说“仍在等你定”并带上选项；待决定必须带选项和推荐；"
+         "提醒里的事已完成或本人已明确拍板的，替本人标已读并写理由（apa reminder read <投递 id> --reason <依据>），回复里只说一句或不提；同一问题问过且没有变化，只说“仍在等你定”并带上选项；待决定必须带选项和推荐；"
          "随上下文带来的处理结果，只提要本人定或要本人知道的，放在回答本人问题之后。要看详情、改期、标完成，照常用 apa 命令"
          "（如 apa item show <事项 id>）。不必回复 APA。")
 

@@ -22,6 +22,7 @@ import (
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/materials"  // 登记 material、blob 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/packs"      // 登记 pack、instance 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/projects"   // 登记 project 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/reminders"  // 登记 reminder 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/runs"       // 登记 run 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/search"     // 登记 search 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/serve"
