@@ -405,6 +405,9 @@ func (e *Engine) startNow(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 	if err != nil {
 		return err
 	}
+	if t.item != nil && t.item.Kind == domain.KindDelegation { // 委派子事项的"现在开工"由后台运行按委派即开工重新拉起（background.onDelegate），不经规则
+		return nil
+	}
 	t.ref = fmt.Sprintf("s%d", en.Event.Seq)
 	t.requested = true
 	ran := false

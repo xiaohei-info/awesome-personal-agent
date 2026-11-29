@@ -26,20 +26,27 @@ printf '{"agentId":"agt-9","outcome":"done","summary":"did it","pr":"https://git
 `
 
 // declareStartable 登记一份声明：两个执行者共用它（一个在本机、一个在别的机器），profile 是执行者参数，模型可按次覆盖。
-func (e *env) declareStartable() {
+// extra 并进 headless（如 await、exit_codes）。
+func (e *env) declareStartable(extra ...map[string]any) {
 	e.t.Helper()
 	path := filepath.Join(e.dir, "px.sh")
 	if err := os.WriteFile(path, []byte(startScript), 0o700); err != nil {
 		e.t.Fatal(err)
 	}
+	headless := map[string]any{"command": []string{"sh", path, "{prompt}", "{run_dir}", "--ctx={run_context}", "--label=apa_run={run_id}"},
+		"session": map[string]any{"extract": "$.agentId"}, "resume": []string{"--resume", "{session_id}"},
+		"access": map[string]any{"read": []string{}, "edit": []string{}}, "remote_args": []string{"--schema", "{report_schema}"},
+		"cancel": map[string]any{"command": []string{"true", "{run_id}"}}}
+	for _, x := range extra {
+		for k, v := range x {
+			headless[k] = v
+		}
+	}
 	e.must(owner, "executor.register", map[string]any{"harness": "px",
 		"executor_args": map[string]any{"profile": []string{"--profile", "{profile}"}},
 		"overrides": map[string]any{"model": map[string]any{"label": map[string]string{"zh": "模型", "en": "Model"},
 			"args": []string{"--model", "{model}"}, "choices": []string{"m1", "m2"}, "role": "model"}},
-		"headless": map[string]any{"command": []string{"sh", path, "{prompt}", "{run_dir}", "--ctx={run_context}", "--label=apa_run={run_id}"},
-			"session": map[string]any{"extract": "$.agentId"}, "resume": []string{"--resume", "{session_id}"},
-			"access": map[string]any{"read": []string{}, "edit": []string{}}, "remote_args": []string{"--schema", "{report_schema}"},
-			"cancel": map[string]any{"command": []string{"true", "{run_id}"}}},
+		"headless": headless,
 		"executors": []map[string]any{
 			{"id": "px.quick", "kind": "external-cli", "handle": map[string]string{"profile": "quick"}},
 			{"id": "px.far", "kind": "remote-agent", "host": "far", "handle": map[string]string{"profile": "deep"}}}})
@@ -291,5 +298,124 @@ func TestStopRunningDelegationKeepsItemAndCanRerun(t *testing.T) {
 	// 再停一次原样返回，不再记。
 	if r := e.must(owner, "run.stop", map[string]any{"run": run}); !strings.Contains(string(r.Value), `"already":true`) {
 		t.Fatalf("repeat stop: %s", r.Value)
+	}
+}
+
+// 被中断只通知一次（§13.6）：执行者那边连不上、续等确认会话已不在，运行记被中断——事项保持原样（不代记"卡住"回执、不问本人），
+// 所属事项的讨论里由内核记一条说明，发起方只收到一条通知；同一次中断再收尾一次也不重复；子事项放弃后还没读的通知撤回。
+func TestInterruptedDelegationNotesDiscussionAndNotifiesOnce(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	cancelled := filepath.Join(e.dir, "cancelled")
+	e.declareStartable(map[string]any{
+		"await":      map[string]any{"command": []string{"sh", "-c", "echo 'agent closed' >&2; exit 4", "await", "{run_id}"}},
+		"cancel":     map[string]any{"command": []string{"sh", "-c", "echo x > " + cancelled, "cancel", "{run_id}"}},
+		"exit_codes": map[string]any{"unreachable": []int{75}, "gone": []int{4}, "not_started": []int{3}}})
+	if err := os.WriteFile(filepath.Join(e.dir, "px.sh"), []byte("echo 'DAEMON_REQUEST_TIMEOUT' >&2; exit 75\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.newItem("ship it", nil, nil)
+	e.open(parent)
+	var child struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "README", "start": true}).Value, &child)
+	before := e.item(child.ID)
+	res := e.waitResult()
+	if res.Run.State != domain.RunInterrupted || res.Run.Fault == nil || res.Run.Fault.Code != domain.FaultInterrupted {
+		t.Fatalf("run: %+v %+v", res.Run, res.Run.Fault)
+	}
+	if _, err := os.Stat(cancelled); err == nil {
+		t.Fatal("an interrupted run is not cancelled")
+	}
+	if c := e.item(child.ID); c.Phase != before.Phase || c.Ask != nil || strings.HasPrefix(c.StatusLabel, "blocked") {
+		t.Fatalf("an interrupted run leaves the item as it was: %s→%s %+v %q", before.Phase, c.Phase, c.Ask, c.StatusLabel)
+	}
+	e.svc.Settle(bg, res) // 同一次中断再收尾一次（重复交回）：不再记第二条
+	notes := func() (n int) {
+		_ = e.st.View(bg, func(tx *store.Tx) error {
+			ps, err := items.Progress(tx, parent)
+			for _, p := range ps {
+				if strings.Contains(p.Text, res.Run.ID) && strings.Contains(p.Text, "被中断") {
+					n++
+				}
+			}
+			return err
+		})
+		return n
+	}
+	if n := notes(); n != 1 {
+		t.Fatalf("the parent's discussion gets one note, got %d", n)
+	}
+	a := attention.New(attention.Options{Queue: delivery.New(delivery.Options{Now: e.clock}), Now: e.clock})
+	if err := e.st.Update(bg, a.Sync); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		all, err := delivery.Since(tx, t0.Add(-time.Hour))
+		for _, s := range all {
+			if s.Item == child.ID {
+				ids = append(ids, s.ID)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || !strings.HasPrefix(ids[0], delivery.ResultPrefix) {
+		t.Fatalf("exactly one notice to whoever started it: %v", ids)
+	}
+	e.must(owner, "item.transition", map[string]any{"id": child.ID, "to": "dropped", "reason": "not needed"})
+	if err := e.st.Update(bg, a.Sync); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		d, err := delivery.New(delivery.Options{}).Get(tx, ids[0])
+		if err == nil && d.State != domain.DeliverySuperseded {
+			t.Errorf("the unread interrupted notice of a dropped child is withdrawn, state = %s", d.State)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 设置 rerun_interrupted 打开时，被中断的运行由内核重跑一次（与 Web 上的"重跑"同一条路：item.start，委派子事项按它的执行者
+// 再走一次委派即开工）；默认关；重跑的那次又被中断时不再自动重跑。
+func TestRerunInterruptedOnlyWhenSetAndOnce(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		e := setup(t, 0)
+		e.svc.Attach(e.x)
+		e.svc.o.RerunInterrupted = on
+		e.declareStartable(map[string]any{
+			"await":      map[string]any{"command": []string{"sh", "-c", "exit 4", "await", "{run_id}"}},
+			"exit_codes": map[string]any{"unreachable": []int{75}, "gone": []int{4}}})
+		if err := os.WriteFile(filepath.Join(e.dir, "px.sh"), []byte("exit 75\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		parent := e.newItem("ship it", nil, nil)
+		e.open(parent)
+		var child struct{ ID string }
+		_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "README", "start": true}).Value, &child)
+		e.waitResult()
+		if on { // 重跑的那次又被中断：同一事项不再自动重跑
+			if r := e.waitResult(); r.Run.State != domain.RunInterrupted || r.Run.Target != child.ID {
+				t.Fatalf("rerun: %+v", r.Run)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		n, runs := 0, 0
+		for _, ev := range e.ofType(items.EvStartRequested) {
+			if ev.Object == child.ID {
+				n++
+			}
+		}
+		for _, r := range e.runList() {
+			if r.Run.Target == child.ID {
+				runs++
+			}
+		}
+		if want := map[bool]int{false: 0, true: 1}[on]; n != want || runs != want+1 {
+			t.Fatalf("rerun_interrupted=%v: %d reruns and %d runs, want %d reruns", on, n, runs, want)
+		}
 	}
 }

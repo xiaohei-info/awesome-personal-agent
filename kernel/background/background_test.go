@@ -170,7 +170,7 @@ func setup(t *testing.T, maxDepth int) *env {
 		t.Fatalf("load: %v %+v", err, rej)
 	}
 	var svc *Service
-	e.disp = proc.New(st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{
+	e.disp = proc.New(st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1, RunRetryBackoff: []time.Duration{10 * time.Millisecond}}, proc.Options{
 		Env:      func(r domain.Run) map[string]string { return svc.Env(r) },
 		OnResult: func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 		Now:      e.clock,
@@ -806,7 +806,7 @@ func TestTaskRunnerExecutorNotAllowed(t *testing.T) {
 	}
 }
 
-// ACT-BGG-05（2026-11-20 改写）：重启时无存活进程的运行已被按失败落账（类别码 lost），事项阶段不变。
+// ACT-BGG-05（2026-11-29 改写）：重启时无存活进程的运行记被中断（类别码 interrupted，原为按失败、类别码 lost），事项阶段不变、不挂问题。
 func TestRecoveredRunGoesToNeedsInput(t *testing.T) {
 	e := setup(t, 0)
 	e.configure("hang")
@@ -825,14 +825,14 @@ func TestRecoveredRunGoesToNeedsInput(t *testing.T) {
 	restarted := proc.New(e.st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{})
 	defer restarted.Close()
 	failed, alive, err := restarted.Recover(bg)
-	if err != nil || len(alive) != 0 || len(failed) != 1 || failed[0].State != domain.RunFailed {
+	if err != nil || len(alive) != 0 || len(failed) != 1 || failed[0].State != domain.RunInterrupted {
 		t.Fatalf("recover: %+v %+v %v", failed, alive, err)
 	}
 	e.svc.Recovered(bg, failed)
-	if it := e.item(id); it.Phase != domain.PhaseOpen || it.Ask != nil || failed[0].Fault == nil || failed[0].Fault.Code != domain.FaultLost {
+	if it := e.item(id); it.Phase != domain.PhaseOpen || it.Ask != nil || failed[0].Fault == nil || failed[0].Fault.Code != domain.FaultInterrupted {
 		t.Fatalf("item = %+v fault = %+v", it, failed[0].Fault)
 	}
-	e.assertUnrecorded(t, id, "failed", "restart")
+	e.assertUnrecorded(t, id, "interrupted", "restart")
 	if n := len(e.runList()); n != 1 {
 		t.Fatalf("runs = %d", n)
 	}

@@ -197,6 +197,14 @@ type Label struct {
 
 func (l Label) valid() bool { return strings.TrimSpace(l.Zh) != "" && strings.TrimSpace(l.En) != "" }
 
+// exit_codes 里内核据以重试与判中断的语义键（附录 A.2）：unreachable 用于拉起与续等命令，gone、not_started 只用于续等命令。
+// 只按退出码判定，不看 exit_output。
+const (
+	ExitUnreachable = "unreachable" // 执行者那边暂时连不上（守护进程不可达、超时、空输出）
+	ExitGone        = "gone"        // 这次运行起的会话已不在（进程没了）
+	ExitNotStarted  = "not_started" // 找不到这次运行起的会话（没起来）
+)
+
 // Means 判断一次运行的退出是否符合声明里 key 的语义：退出码在 exit_codes[key] 里，
 // 且声明了 exit_output[key] 时 stdout 或 stderr 含其中任一片段（区分分享同一退出码的失败）。
 func (h Headless) Means(key string, code int, stdout, stderr []byte) bool {

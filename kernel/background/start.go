@@ -57,6 +57,18 @@ func (s *Service) Attach(x *command.Executor) {
 
 func (s *Service) onDelegate(c *command.Ctx) error {
 	for _, e := range c.Events() {
+		if e.Type == items.EvStartRequested { // 委派子事项的"现在开工"（重跑，如被中断之后）：按它的执行者再走一次委派即开工
+			it, err := items.Get(c.Tx, e.Object)
+			if err != nil {
+				return err
+			}
+			if it.Kind == domain.KindDelegation {
+				if err := s.startIn(c, it.ID, nil); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if e.Type != domain.EvDelegationCreated {
 			continue
 		}
@@ -161,7 +173,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	run := domain.Run{AgentSnapshot: &snap, ID: runID, Category: domain.RunBackground, Runner: executors.RunnerTask, Launch: "headless", Target: child.ID,
 		Harness: t.Program(), Access: access, Basis: &domain.Basis{PolicyVersion: pv, RuleID: ruleOf(c.Basis)}, ChainDepth: depth, SessionID: built.SessionID,
 		TimeoutSec: int(pol.BackgroundRunTimeout() / time.Second)}
-	spec := proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await}
+	spec := proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Exits: built.Exits}
 	if err := executors.CheckRun(tx, run); err != nil {
 		return err
 	}

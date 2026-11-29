@@ -37,7 +37,10 @@ const (
 	FaultExitNonzero  RunFaultCode = "exit_nonzero"   // 程序运行后以非 0 退出；params.exit
 	FaultKilled       RunFaultCode = "killed"         // 进程被信号终止（不是超时）
 	FaultTimeout      RunFaultCode = "timeout"        // 超时被终止；params.timeout
-	FaultLost         RunFaultCode = "lost"           // 内核关停或重启时进程不在了
+	FaultLost         RunFaultCode = "lost"           // 内核关停或重启时进程不在了（来源等短任务；Agent 运行记 interrupted）
+	// 下面两个只出现在 interrupted 终态上（§6.11）：不是执行者做失败了，事项不动，发起方收到一条"被中断"。
+	FaultInterrupted RunFaultCode = "interrupted" // 执行者的进程没了（主机或 APA 重启、执行者那边的会话已关闭）
+	FaultUnreachable RunFaultCode = "unreachable" // 执行者那边一直连不上，按设置的退避重试用完
 )
 
 // Fault 是运行失败的类别码与参数；参数只含机制值（退出码、时限），不含输出与环境。

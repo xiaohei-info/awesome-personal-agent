@@ -58,7 +58,7 @@
 | `headless.tools` | 可选。每个已声明档位实际给 Agent 的工具，只用于展示：`{档位: [{zh, en}, …]}`。须与 `headless.access` 里的标志一致，由插件作者保证；Web 不解析命令行参数。未声明时界面只显示档位名 |
 | `headless.tool_notes` | 可选。某一档的补充说明 `{档位: {zh, en}}`（如"不再逐项问你"），与工具一起展示。同样只能写在已声明的档位上 |
 | `headless.credential` | 运行凭据的传递方式：`env`（默认）或 `file`（§7.7） |
-| `headless.exit_codes` | 已文档化的退出码语义；未文档化时以回执为准 |
+| `headless.exit_codes` | 已文档化的退出码语义；未文档化时以回执为准。内核认三个语义键（只按退出码判，不看 `exit_output`）：`unreachable`——拉起或续等命令报告执行者那边暂时连不上（守护进程不可达、请求超时、拿到空输出），外呼调用器不判失败、不调取消命令，按运行配置 `run_retry_backoff` 退避重试；`gone`——续等命令确认这次运行起的会话已不在（进程没了），运行记 `interrupted`；`not_started`——续等命令找不到这次运行起的会话（没起来），外呼调用器改回拉起命令重试。三个都是可选的；包装脚本识别出暂时性错误时应返回声明的退出码，不吞掉、不按普通失败退出（主文档 §7.7、§13.6） |
 | `headless.exit_output` | 可选。按语义键收窄 `exit_codes`：声明后，退出码命中且 stdout 或 stderr 含所列任一片段，才算该语义。用于多种失败共用一个退出码的 harness，片段以实测原文为准；未声明时只看退出码 |
 | `main_session.wake` | 可选，布尔。为真表示 Agent 侧装了唤醒插件，以 Agent 本人身份做事时也能在真实主会话里接着做；只有带网关的 harness 可声明。只说能力：用哪种由本人在 Web 按声明或按规则选（主文档 §13.6），换选择不需要重新提交声明。无头运行总是支持 |
 | `main_session.wake_missing` | 可选，只在不能唤醒时允许。插件按实际启用情况判定的、唤醒还缺的各项：`[{zh, en, how: {zh, en}}]`，`zh`/`en` 是给本人看的一句话（不写配置键），`how` 是怎么打开（可写配置键与命令）。"设置 › Agent"里这份声明的"在和你的对话里接着做"置灰时显示第一项，"怎么打开"折叠列出全部 `how`；`apa doctor` 在该 Agent 的详情里带出英文原因。内核只存取，不解释 |
@@ -68,7 +68,7 @@
 | `executor_args` | 可选，需要 `headless`。执行者级参数：`{键: ["--标志", "{键}"]}`，键是执行者句柄顶层的字段名；拉起某个执行者时，句柄里有这个字段且取值是单个结构化取值（以字母或数字开头，其余为字母、数字与 `._:/@+-`，至多 200 字符）才按键名顺序追加 [标志, 值]。一份声明因此能承载多个执行者（同一个程序的不同 profile、不同机器） |
 | `overrides` | 可选，需要 `headless`。可覆盖参数：`{键: {label: {zh, en}, args: ["--标志", "{键}"], choices: [...], role?}}`。`choices` 必填，列出允许的取值；`role` 取 `model` 或 `thinking`（各至多一项），据此把生效值写进运行记录的 `configured_model`、`configured_thinking`。键不能与 `executor_args` 重名，不能是凭据形态的名字。生效值按 单次委派（`apa delegate --start --model/--thinking/--override`）> 本人给执行者定的默认（执行者页，`PUT /executors/{id}/overrides`）> 不传 取，取值必须在 `choices` 里；都没有时不追加标志，行为与不声明相同。拼法固定为 [标志, 值]，模型与调用方碰不到命令 |
 | `headless.cancel` | 可选。`{command: [...], executor_args?: [键]}`：停掉执行者那边这次运行所起会话的命令，占位符 `{run_id}`、`{session_id}`，`executor_args` 列出要追加的执行者参数（须是声明里的键）。运行以失败、超时或停服收尾，或内核重启时发现进程已不在，外呼调用器各调一次（30 秒，只带白名单环境、不带凭据），失败附在运行的失败说明里。内核停掉的只是本机进程，执行者自己的会话要靠它停 |
-| `headless.await` | 可选。写法同 `headless.cancel`：按运行 id 或会话句柄找到执行者那边这次运行所起的会话，等到它结束并像 `headless.command` 一样输出结果（会话 id、回报结构）；对方已不在时以非零退出。只在执行者的会话不随本机进程结束（由别的守护进程拉起）时声明。带它的委派即开工运行在内核关停时只杀本机进程、不判失败、不调取消命令，重启后在同一个 Run 上改跑它，时限仍从首次拉起算（主文档 §13.6） |
+| `headless.await` | 可选。写法同 `headless.cancel`：按运行 id 或会话句柄找到执行者那边这次运行所起的会话，等到它结束并像 `headless.command` 一样输出结果（会话 id、回报结构）；它也是"这次运行还活着吗"的查询：会话还在跑就等，已正常结束就直接输出结果，已不在时以 `exit_codes.gone` 退出，找不到时以 `exit_codes.not_started` 退出，连不上时以 `exit_codes.unreachable` 退出，其他非零退出按失败。只在执行者的会话不随本机进程结束（由别的守护进程拉起）时声明。带它的委派即开工运行在内核关停时只杀本机进程、不判失败、不调取消命令，重启后在同一个 Run 上改跑它，时限仍从首次拉起算（主文档 §13.6） |
 | `headless.remote_args` | 可选。执行者不在 APA 主机上（名录条目的 `host` 不是本机）时追加的标志，占位符只有 `{report_schema}`。这样的运行不发运行凭据，回报走结构化输出：内核从 stdout 取回报结构兜底回执（主文档 §13.6） |
 | `selfcheck.command` | 可选。自检命令，输出格式见 A.1。由 `apa doctor` 在 APA 主机上以运行它的账号执行，不经外呼调用器；与声明的其余部分一样，经本人在 Web 确认后才会被执行 |
 
@@ -92,6 +92,8 @@ headless:
   remote_args: ["--output-schema", "{report_schema}"]
   cancel: {command: ["<path>/cancel-by-label", "apa_run={run_id}"]}
   await: {command: ["<path>/await-by-label", "apa_run={run_id}"]}
+  # 包装脚本把管理器的"守护进程不可达、超时、空输出"报为 75，把"会话已关闭"报为 4、"找不到会话"报为 3
+  exit_codes: {unreachable: [75], gone: [4], not_started: [3]}
 executors:
   - {id: <agent-manager>.<profile-a>, kind: external-cli, label: "<profile-a>", handle: {profile: <profile-a>}}
   - {id: <agent-manager>.<profile-b>.<host>, kind: remote-agent, host: <host>, label: "<profile-b> @ <host>", handle: {profile: <profile-b>}}

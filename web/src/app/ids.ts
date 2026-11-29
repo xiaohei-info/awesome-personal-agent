@@ -25,7 +25,7 @@ export const SUPPRESSED = ["daily_cap", "muted"] as const;
 /** 运行类别：kernel/domain/entities.go RunCategory */
 export const RUN_CATEGORY = ["judge", "generate", "task", "background", "source_batch", "source", "transform", "reader"] as const;
 /** 运行状态：kernel/domain/entities.go RunState */
-export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout", "stopped"] as const;
+export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout", "stopped", "interrupted"] as const;
 /** 运行者（§13.6，内核按字面量比较，无常量） */
 export const RUNNER = ["task", "main_session"] as const;
 /** 拉起方式（§13.6；kernel/runidentity LaunchWake） */
@@ -137,7 +137,7 @@ export const ASK_CODE = [
 ] as const;
 export type AskCode = (typeof ASK_CODE)[number];
 /** 运行故障的类别码：kernel/domain/notice.go RunFaultCode（Run.fault，设计 §6.11）。运行故障是事件，不是问题。 */
-export const RUN_FAULT = ["start_failed", "exec_denied", "exec_not_found", "exit_nonzero", "killed", "timeout", "lost"] as const;
+export const RUN_FAULT = ["start_failed", "exec_denied", "exec_not_found", "exit_nonzero", "killed", "timeout", "lost", "interrupted", "unreachable"] as const;
 export type RunFault = (typeof RUN_FAULT)[number];
 /** 动作没能完成的类别码：kernel/domain/notice.go NoticeCode（other_alerts 的 notices，设计 §6.14 第 20 条、§15.2）。 */
 export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed"] as const;
