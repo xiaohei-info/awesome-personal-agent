@@ -11,7 +11,7 @@ import { feature } from "./index";
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const at = (m: number) => new Date(Date.UTC(2030, 0, 2, 1, m)).toISOString();
 
-function server() {
+function server(withRun = false) {
   const progress = [
     { id: "p1", text: "先查一下日志", actor: "owner", at: at(0) },
     { id: "p2", text: "日志里是缓存过期", actor: "cred_hermes", at: at(5), reply_to: "p1" },
@@ -30,6 +30,8 @@ function server() {
     if (url === "/v1/items/itm_a" && m === "GET") return json(200, { item: { id: "itm_a", phase: "open", version: 3, kind: "task", title: "修登录超时" }, relations: [], progress, correlation_keys: [] });
     if (url === "/v1/items/itm_c") return json(200, { item: { id: "itm_c", phase: "waiting", version: 1, kind: "delegation", title: "子任务：改配置" }, relations: [], progress: [], correlation_keys: [] });
     if (url === "/v1/items/itm_a/trace") return json(200, { entries: [
+      ...(!withRun ? [] : [{ at: at(5), who: { kind: "agent", name: "run:run_9" }, kind: "progress", args: { id: "p2", text: "日志里是缓存过期" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", model: "opus", model_from: "once", thinking_from: "own", state: "running" }, steps: [] },
+      { at: at(14), who: { kind: "owner" }, kind: "run", args: { state: "stopped" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", state: "stopped" }, steps: [] }]),
       { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "delegated", args: { assignee: "exe_1" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
       { at: at(12), who: { kind: "owner" }, kind: "progress", args: { id: "p4", text: "另起一条：周五前上线", mentions: [{ target: "exe_1", kind: "executor", state: "running", item: "itm_c" }, { target: "team-quick", kind: "executor", state: "replied" }, { target: "session:main", kind: "main", state: "delivered" }] }, steps: [] },
     ] });
@@ -144,5 +146,15 @@ describe("事项的讨论", () => {
 
     await user.type(screen.getAllByRole("combobox", { name: "发言" }).at(-1)!, "新的一条{Meta>}{Enter}{/Meta}");
     await waitFor(() => expect(s.posts).toEqual([{ text: "收到", reply_to: "p4" }, { text: "新的一条" }]));
+  });
+
+  it("运行写的发言：作者名点进执行者详情，旁边小字写这次回复的模型与思考档；停下运行的那一行进流，写明谁停的", async () => {
+    mount(server(true).impl);
+    const stream = within(await screen.findByRole("list", { name: "讨论" }));
+    await stream.findByText("日志里是缓存过期");
+    const reply = stream.getByText("日志里是缓存过期").closest("li")!;
+    expect(within(reply).getAllByRole("link", { name: "构建机 · Codex" })[0]).toHaveAttribute("href", "/executors/exe_1");
+    expect(within(reply).getByText("模型 opus（本次指定） · 思考：执行者自带")).toBeInTheDocument();
+    expect(stream.getByText(/停下了这次运行/)).toBeInTheDocument();
   });
 });

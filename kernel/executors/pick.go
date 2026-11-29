@@ -233,10 +233,11 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	if !pol.BackgroundPersona {
 		argv = append(argv, hl.NoPersona...)
 	}
-	if bg := pol.Thinking.Effective().Background; bg != policy.ThinkingOff && l.Thinking == "" {
+	if bg := pol.Thinking.Effective().Background; bg != policy.ThinkingOff && l.Thinking == "" && len(hl.Effort) > 0 {
 		for _, a := range hl.Effort {
 			argv = append(argv, strings.ReplaceAll(a, "{effort}", bg))
 		}
+		l.Thinking, l.ThinkingFrom = bg, FromSettings
 	}
 	argv = append(argv, hl.Output...)
 	if t.Runner == RunnerMainSession && d.MainSession != nil {
@@ -258,8 +259,15 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	b.Command = argv
 	b.Cancel = hl.CancelArgv(d, t.Entry, s.RunID, b.SessionID)
 	b.Await = hl.AwaitArgv(d, t.Entry, s.RunID, b.SessionID)
+	if l.ModelFrom == "" {
+		l.ModelFrom = FromOwn
+	}
+	if l.ThinkingFrom == "" {
+		l.ThinkingFrom = FromOwn
+	}
 	b.Snapshot = domain.AgentSnapshot{AgentID: t.Key, AgentName: t.Name(), Executor: t.Entry.ID, DeclarationRev: t.Record.Rev,
-		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking}
+		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking,
+		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom}
 	return b, nil
 }
 

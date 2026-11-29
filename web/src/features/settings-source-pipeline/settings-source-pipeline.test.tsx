@@ -120,7 +120,7 @@ describe("设置 › 来源处理", () => {
     expect(away).not.toHaveAttribute("open");
     expect(within(away).getByText("笔记本上的助手 · 在 mbp 上")).toHaveAttribute("title", "不在 APA 主机上");
     await userEvent.selectOptions(pick, "ops");
-    expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors#executor-ops");
+    expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors/ops");
     await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ source_pipeline: { batch_size: 10, executor: "ops" } }));
   });
 

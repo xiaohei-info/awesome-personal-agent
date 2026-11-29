@@ -20,7 +20,22 @@ import (
 // 它是本测试二进制的另一份（Run 识别 reaperEnv），在自己的进程组里、忽略终端信号，从 stdin 逐行读登记；
 // stdin 写端只在测试进程手里，测试进程无论怎样结束写端都会关闭。读到 EOF 后先按登记的进程组 SIGKILL、
 // 等它们消失，再删登记的目录。正常结束时各进程已由 Stop/Kill 收掉并注销，目录已由 Cleanup 删掉，EOF 后无事可做。
+//
+// 看管进程只认 Run：没有 TestMain 调 Run 的测试包里，拉起的「看管进程」会把测试再跑一遍、再拉起看管，无限递归
+// （11-29 事故）。所以 note 只在经过 Run 的进程里拉起看管；环境里已有看管标记（本进程是看管或看管的后代）时
+// 一律不再拉起而是立即退出；看管标记的值是父进程 pid，Run 只认直接父进程写的标记。看管因此最多一层。
 const reaperEnv = "APA_E2E_REAPER"
+
+// viaRun 由 Run 置位：本进程的测试经 baseline.Run 启动。
+var viaRun bool
+
+// requireRun 在任何拉起看管进程、起环境的入口之前调用。
+func requireRun() error {
+	if !viaRun {
+		return fmt.Errorf("e2e: 测试包缺 TestMain: 加 func TestMain(m *testing.M) { os.Exit(baseline.Run(m)) }；没有它不能起环境（看管进程会递归拉起）")
+	}
+	return nil
+}
 
 var reaper struct {
 	once sync.Once
@@ -31,6 +46,13 @@ var reaper struct {
 
 // note 向看管进程登记一行（pg <pid> | unpg <pid> | dir <quoted path>），首次调用时拉起看管进程。
 func note(op, arg string) error {
+	if v, ok := os.LookupEnv(reaperEnv); ok {
+		fmt.Fprintf(os.Stderr, "e2e: 带 %s=%s 的进程进入了测试流程，立即退出，不再拉起看管进程\n", reaperEnv, v)
+		os.Exit(3)
+	}
+	if err := requireRun(); err != nil {
+		return err
+	}
 	reaper.once.Do(func() {
 		exe, err := os.Executable()
 		if err != nil {
@@ -38,7 +60,7 @@ func note(op, arg string) error {
 			return
 		}
 		cmd := exec.Command(exe)
-		cmd.Env = append(os.Environ(), reaperEnv+"=1")
+		cmd.Env = append(os.Environ(), reaperEnv+"="+strconv.Itoa(os.Getpid()))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // 不随终端的 Ctrl-C 一起被杀
 		if reaper.w, reaper.err = cmd.StdinPipe(); reaper.err == nil {
 			reaper.err = cmd.Start()

@@ -7,14 +7,14 @@ import { useRaw } from "../../app/raw";
 import { ErrorNote } from "../../app/errors";
 import { useNames } from "../../app/names";
 import { entryOf, useLabel } from "../../app/values";
-import { HANDOFF_TAG } from "../../app/ids";
 import { strings } from "./strings";
 import { RawColumn } from "./RawColumn";
+import { ExecutorLink } from "../executors/RunBits";
 
 // 处理经过（设计 §15.1）：GET /v1/source-events/{id}/trace 与 GET /v1/items/{id}/trace 的展示。每行「谁 · 做了什么 · 结果」，
 // 句子由本目录的词表按行的种类与参数生成；相邻的同类机械记录折成一行；时间就近显示；原始记录只在「显示原始值」里。
 
-export interface TraceStep { seq: number; type: string; object: string; actor: { type: string; principal: string; via: string }; at: string; reason?: string; payload?: unknown; basis?: unknown }
+export interface TraceStep { seq: number; type: string; object: string; actor: { type: string; principal: string; via: string }; at: string; reason?: string; payload?: unknown; basis?: unknown; tombstone?: boolean }
 export interface TraceEntry {
   at: string;
   who: { kind: string; name?: string; role?: string };
@@ -22,8 +22,11 @@ export interface TraceEntry {
   args?: Record<string, unknown>;
   item?: { id: string; title?: string; gone?: boolean };
   mech?: boolean;
+  /** 写这一行的那次运行：执行者、这次生效的模型与思考档（运行快照，附录 B.2）。 */
+  run?: RunRef;
   steps: TraceStep[];
 }
+export interface RunRef { id: string; executor?: string; name?: string; model?: string; model_from?: string; thinking?: string; thinking_from?: string; state: string }
 export interface TraceHead { id: string; source: string; type: string; subject?: string; sender?: string; sender_verified: boolean; link?: string; disposition: string; occurred_at: string; arrived_at?: string }
 export interface TraceData { message?: TraceHead; origins?: TraceData[]; more_origins?: number; entries: TraceEntry[] }
 
@@ -158,13 +161,10 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "edited": {
       const add = strs(a.tags_added), del = strs(a.tags_removed);
       const parts: string[] = [];
-      if (add.includes(HANDOFF_TAG)) parts.push(t.handedToAgent);
-      if (del.includes(HANDOFF_TAG)) parts.push(t.takenBack);
       const rest = strs(a.fields).filter((f) => f !== "tags");
       if (rest.length) parts.push(t.edited(fields(rest)));
-      const plainAdd = add.filter((x) => x !== HANDOFF_TAG), plainDel = del.filter((x) => x !== HANDOFF_TAG);
-      if (plainAdd.length) parts.push(t.tagsAdded(plainAdd.join(t.listSep)));
-      if (plainDel.length) parts.push(t.tagsRemoved(plainDel.join(t.listSep)));
+      if (add.length) parts.push(t.tagsAdded(add.join(t.listSep)));
+      if (del.length) parts.push(t.tagsRemoved(del.join(t.listSep)));
       return <>{parts.length ? parts.join(" · ") : t.editedNothing}</>;
     }
     case "synced": return <>{strs(a.fields).length ? t.synced(fields(a.fields)) : t.editedNothing}</>;
@@ -182,6 +182,7 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "observed": return <>{t.observed}</>;
     case "run": {
       // 以 Agent 本人身份运行时写明这次在哪里做、按哪一级设置；选了对话里却还没打开唤醒时说原因（§13.6）。
+      if (a.state === "finished" && a.result) return <>{t.runResult[String(a.result)] ?? t.run.finished}</>;
       if (a.state !== "launched" || a.runner !== "main_session") return <>{t.run[String(a.state)] ?? t.internal}</>;
       const how = t.launched[String(a.launch)] ?? t.run.launched;
       const from = t.launchFrom[String(a.from)];
@@ -230,11 +231,13 @@ function Line({ e, prev, subjects, extra }: { e: TraceEntry; prev?: string; subj
   const t = useT(strings);
   const mat = materialOf(e);
   const fmt = (n: number) => n.toLocaleString(locale());
+  // 运行写的行：主语是那个执行者（点进执行者详情）；运行起止与派出带一个去运行轨迹的链接。
+  const runChip = e.run && (e.kind === "run" || e.kind === "dispatched") ? <> · <Link className="run-chip" to={"/runs/" + encodeURIComponent(e.run.id)}>{t.runLink}</Link></> : null;
   return (
     <li data-kind={e.kind}>
       <div className="trace-line">
-        <span className="who">{who(e.who)}</span>
-        <span className="what"><What e={e} subjects={subjects} />{mat ? ` · ${t.material(fmt(mat.sent_chars), fmt(mat.original_chars))}` : ""}{extra}</span>
+        <span className="who">{e.run?.executor ? <ExecutorLink id={e.run.executor} name={e.run.name} /> : who(e.who)}</span>
+        <span className="what"><What e={e} subjects={subjects} />{mat ? ` · ${t.material(fmt(mat.sent_chars), fmt(mat.original_chars))}` : ""}{runChip}{extra}</span>
         <time className="when" dateTime={e.at} title={day ? at : new Date(e.at).toLocaleString(locale())}>{at}</time>
       </div>
       <Raw steps={e.steps} />

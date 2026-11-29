@@ -25,7 +25,7 @@ export const SUPPRESSED = ["daily_cap", "muted"] as const;
 /** 运行类别：kernel/domain/entities.go RunCategory */
 export const RUN_CATEGORY = ["judge", "generate", "task", "background", "source_batch", "source", "transform", "reader"] as const;
 /** 运行状态：kernel/domain/entities.go RunState */
-export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout"] as const;
+export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout", "stopped"] as const;
 /** 运行者（§13.6，内核按字面量比较，无常量） */
 export const RUNNER = ["task", "main_session"] as const;
 /** 拉起方式（§13.6；kernel/runidentity LaunchWake） */
@@ -78,10 +78,6 @@ export const PROB_SOURCE = ["native", "logprobs", "self_reported"] as const;
 export const CRED_KIND = ["observer", "worker", "delegate", "ext", "webhook"] as const;
 /** 执行者种类：kernel/executors/executors.go Kind* */
 export const EXECUTOR_KIND = ["native-subagent", "external-cli", "remote-agent", "human"] as const;
-
-/** 「交给 Agent」在账本里就是这个标签：packs/background-run 的 handle-labelled 规则按它拉起后台运行；界面不露出标签名 */
-export const HANDOFF_TAG = "agent-ok";
-export const HANDOFF_RULE = "background-run/event_rules/handle-labelled";
 
 /** 规则模式：kernel/rules/rules.go Mode* */
 export const RULE_MODE = ["off", "observe", "auto"] as const;
@@ -164,7 +160,7 @@ export const EVENT = [
   "item.created", "item.updated", "item.phase_changed", "item.deadline_passed", "item.progress_added", "proposal.attached", "import.completed",
   "decision.requested", "decision.resolved", "delegation.created", "delegation.reported", "command.rejected",
   "material.revised", "material.revision_proposed", "guideline.activated", "project.updated", "project.allowed_executors_changed",
-  "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished",
+  "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished", "run.stopped",
   "source.failed", "health.alert", "inbound.capture_failed", "auth.login", "auth.login_locked", "auth.password_changed", "auth.session_revoked", "authz.switched", "proposal.batch_handled", "proposal.batch_undone",
 ] as const;
 /** 内部审计事件类型（各模块写入，不在对外清单里；查不到的显示原值） */
@@ -186,7 +182,7 @@ export const PACK = ["brief", "review", "routine", "follow-up", "decision-card",
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "guideline-draft/guideline-check", "background-run/handle-labelled", "delegation-verify/verify-report",
+  "routine/scheduled-routine", "guideline-draft/guideline-check", "delegation-verify/verify-report",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
 export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result"] as const;

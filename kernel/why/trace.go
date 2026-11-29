@@ -17,6 +17,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/record"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -83,7 +84,21 @@ type Entry struct {
 	Args  map[string]any `json:"args,omitempty"`
 	Item  *ItemRef       `json:"item,omitempty"`
 	Mech  bool           `json:"mech,omitempty"`
+	Run   *RunRef        `json:"run,omitempty"`
 	Steps []Step         `json:"steps"`
+}
+
+// RunRef 是一行所属的那次运行：哪个执行者、这次生效的模型与思考档及其出处（运行快照，§6.11），以及运行现在的状态。
+// 出处为空表示沿用执行者自带的默认；快照里没有执行者的旧运行只有 ID 与状态。
+type RunRef struct {
+	ID           string `json:"id"`
+	Executor     string `json:"executor,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Model        string `json:"model,omitempty"`
+	ModelFrom    string `json:"model_from,omitempty"`
+	Thinking     string `json:"thinking,omitempty"`
+	ThinkingFrom string `json:"thinking_from,omitempty"`
+	State        string `json:"state"`
 }
 
 // 行的种类（附录 B.2 的 trace 词表）。
@@ -117,7 +132,7 @@ const (
 	KDecision  = "decision"  // args: state（requested、resolved）
 	KFollow    = "follow"    // 后续消息；args: message, subject, state（attached、processed、handed_back、released）
 	KObserved  = "observed"  // 规则试运行；args: rule
-	KRun       = "run"       // Agent 后台运行；args: state（launched、started、finished）；launched 另有 runner、launch、from?、fallback?
+	KRun       = "run"       // Agent 后台运行；args: state（launched、started、finished、stopped）；launched 另有 runner、launch、from?、fallback?；finished 另有 result
 	KGenerated = "generated" // 写作模型的一次生成（如一句话摘要）；args: state（succeeded、failed）、template
 	KAlert     = "alert"     // 系统告警（详情在健康视图）
 	KDelegated = "delegated"
@@ -155,7 +170,7 @@ func MessageTrace(tx *store.Tx, p policy.Policy, r Request) (Trace, error) {
 	if err := readTrace(p, r); err != nil {
 		return Trace{}, err
 	}
-	b := builder{tx: tx, level: r.Level}
+	b := newBuilder(tx, r.Level)
 	ev, err := runner.Event(tx, r.ID)
 	if err != nil {
 		return Trace{}, err
@@ -182,7 +197,7 @@ func ItemTrace(tx *store.Tx, p policy.Policy, r Request) (Trace, error) {
 	if _, err := items.Get(tx, r.ID); err != nil {
 		return Trace{}, err
 	}
-	b := builder{tx: tx, level: r.Level}
+	b := newBuilder(tx, r.Level)
 	disposed, err := eventlog.ReadDisposedFor(tx, r.ID)
 	if err != nil {
 		return Trace{}, err
@@ -265,6 +280,64 @@ func ordered(es []Entry) []Entry {
 type builder struct {
 	tx    *store.Tx
 	level authz.Level
+	runs  map[string]*RunRef // 同一次请求里按运行 id 缓存
+}
+
+func newBuilder(tx *store.Tx, level authz.Level) builder {
+	return builder{tx: tx, level: level, runs: map[string]*RunRef{}}
+}
+
+// runOf 取一条事件所属的运行：运行凭据写的（actor.run）、拉起它的（载荷 run_id）或派出它的（载荷 dispatch.run）。
+func runOf(en eventlog.Entry) string {
+	if en.Event.Actor.Run != "" {
+		return en.Event.Actor.Run
+	}
+	var p struct {
+		RunID    string `json:"run_id"`
+		Dispatch *struct {
+			Run string `json:"run"`
+		} `json:"dispatch"`
+	}
+	if en.Tombstone || json.Unmarshal(en.Event.Payload, &p) != nil {
+		return ""
+	}
+	if p.RunID != "" {
+		return p.RunID
+	}
+	if p.Dispatch != nil {
+		return p.Dispatch.Run
+	}
+	return ""
+}
+
+// run 读运行快照写成 RunRef；id 为空或运行记录已不在返回 nil。
+func (b builder) run(id string) (*RunRef, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if r, ok := b.runs[id]; ok {
+		return r, nil
+	}
+	rec, err := proc.Get(b.tx, id)
+	if isNotFound(err) {
+		b.runs[id] = nil
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	r := RefOf(rec.Run)
+	b.runs[id] = r
+	return r, nil
+}
+
+// RefOf 把运行记录写成 RunRef。
+func RefOf(run domain.Run) *RunRef {
+	r := &RunRef{ID: run.ID, State: string(run.State)}
+	if a := run.AgentSnapshot; a != nil {
+		r.Executor, r.Name, r.Model, r.ModelFrom, r.Thinking, r.ThinkingFrom = a.Executor, a.AgentName, a.ConfiguredModel, a.ModelFrom, a.ConfiguredThinking, a.ThinkingFrom
+	}
+	return r
 }
 
 func (b builder) steps(ens ...eventlog.Entry) []Step {
@@ -652,29 +725,24 @@ func (b builder) item(id string, fromMessage bool) ([]Entry, error) {
 	var out []Entry
 	for i := 0; i < len(own); i++ {
 		en := own[i]
-		var p itemPayload
-		_ = json.Unmarshal(en.Event.Payload, &p)
-		e := Entry{At: en.Event.At, Who: b.who(en), Steps: b.steps(en)}
-		switch t := en.Event.Type; {
+		t, principal := en.Event.Type, en.Event.Actor.Principal
+		switch {
 		case en.Tombstone:
-			e.Kind, e.Args = KEvent, map[string]any{"type": t}
-		case t == domain.EvItemCreated:
-			if fromMessage {
-				continue
-			}
-			e.Kind = KCreated
-		case t == domain.EvItemUpdated && en.Event.Actor.Principal == kernelInbound:
+		case t == domain.EvItemCreated && fromMessage:
+			continue
+		case t == domain.EvItemUpdated && principal == kernelInbound:
 			// 入站并入来源事件时的同步记录：并进上一行（新建或提成建议），没有上一行就作为一条同步记录。
 			if n := len(out); n > 0 {
-				out[n-1].Steps = append(out[n-1].Steps, e.Steps...)
+				out[n-1].Steps = append(out[n-1].Steps, b.steps(en)...)
 				continue
 			}
 			if fromMessage {
 				continue
 			}
-			e.Kind, e.Mech, e.Args = KSynced, true, map[string]any{"fields": changed(en.Event.Payload)}
-		case t == domain.EvItemUpdated && en.Event.Actor.Principal == kernelFollow:
-			e.Who, e.Kind, e.Mech, e.Args = Who{Kind: WhoSystem}, KSynced, true, map[string]any{"fields": changed(en.Event.Payload)}
+			out = append(out, Entry{At: en.Event.At, Who: b.who(en), Steps: b.steps(en), Kind: KSynced, Mech: true, Args: map[string]any{"fields": changed(en.Event.Payload)}})
+			continue
+		case t == domain.EvItemUpdated && principal == kernelFollow:
+			e := Entry{At: en.Event.At, Who: Who{Kind: WhoSystem}, Steps: b.steps(en), Kind: KSynced, Mech: true, Args: map[string]any{"fields": changed(en.Event.Payload)}}
 			if i+1 < len(own) && own[i+1].Event.Type == evFollowAttach && own[i+1].Event.At.Equal(en.Event.At) { // 与紧随的挂靠是同一件事
 				next, err := b.follow(own[i+1], "attached")
 				if err != nil {
@@ -686,98 +754,12 @@ func (b builder) item(id string, fromMessage bool) ([]Entry, error) {
 				i++
 				continue
 			}
-		case t == domain.EvItemUpdated && p.Op == "relate":
-			e.Kind = KRelated
-		case t == domain.EvItemUpdated:
-			e.Kind, e.Args = KEdited, edits(p.Before, p.Item)
-			if w := snap(p.Item).WaitingOn; p.Op == "delegate.create" && w != nil {
-				e.Kind, e.Args = KPhase, map[string]any{"from": snap(p.Before).Phase, "to": snap(p.Item).Phase, "waiting_kind": w.Kind, "waiting_ref": w.Ref}
-			}
-		case t == domain.EvItemPhaseChanged:
-			from, to := snap(p.Before).Phase, snap(p.Item)
-			switch {
-			case p.Op == "proposal.attach":
-				ref, err := b.ref(p.To)
-				if err != nil {
-					return nil, err
-				}
-				e.Kind, e.Item = KAttachTo, ref
-			case from == string(domain.PhaseProposed) && to.Phase == string(domain.PhaseOpen):
-				e.Kind = KAccepted
-			case from == string(domain.PhaseProposed) && to.Phase == string(domain.PhaseDropped):
-				e.Kind = KDismissed
-			default:
-				e.Kind, e.Args = KPhase, map[string]any{"from": from, "to": to.Phase}
-				if to.WaitingOn != nil {
-					e.Args["waiting_kind"], e.Args["waiting_ref"] = to.WaitingOn.Kind, to.WaitingOn.Ref
-				}
-			}
-		case t == domain.EvItemProgressAdded:
-			e.Kind = KProgress
-			if p.Progress != nil {
-				e.Args = map[string]any{"id": p.Progress.ID, "text": p.Progress.Text}
-				if p.Progress.ReplyTo != "" {
-					e.Args["reply_to"] = p.Progress.ReplyTo
-				}
-				if len(p.Progress.Mentions) > 0 {
-					ms, err := mentions(b.tx, id, p.Progress.ID, p.Progress.Mentions)
-					if err != nil {
-						return nil, err
-					}
-					e.Args["mentions"] = ms
-				}
-			}
-		case t == domain.EvItemDeadlinePassed:
-			e.Kind = KDeadline
-		case t == domain.EvDecisionRequested || t == domain.EvDecisionResolved:
-			e.Kind, e.Args = KDecision, map[string]any{"state": strings.TrimPrefix(t, "decision.")}
-		case t == domain.EvProposalAttached:
-			ref, err := b.ref(p.Proposal)
-			if err != nil {
-				return nil, err
-			}
-			e.Kind, e.Item = KAbsorbed, ref
-		case strings.HasPrefix(t, "followmsg."):
-			f, err := b.follow(en, strings.TrimPrefix(t, "followmsg."))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, f)
+			out = append(out, e)
 			continue
-		case t == evObserved:
-			e.Kind, e.Mech = KObserved, true
-			if e.Who.Kind != WhoRule {
-				e.Who = Who{Kind: WhoRule, Name: ruleName(observedRule(en.Event.Payload))}
-			}
-		case t == evBgLaunched: // 这次怎么拉起、来自哪一级设置（§13.6），选了唤醒却改按无头运行时带 fallback
-			var lp struct {
-				Runner, Launch string
-				From           string `json:"launch_from"`
-				Fallback       bool   `json:"launch_fallback"`
-			}
-			_ = json.Unmarshal(en.Event.Payload, &lp)
-			e.Kind, e.Args = KRun, map[string]any{"state": "launched", "runner": lp.Runner, "launch": lp.Launch}
-			if lp.From != "" {
-				e.Args["from"] = lp.From
-			}
-			if lp.Fallback {
-				e.Args["fallback"] = true
-			}
-		case t == domain.EvRunStarted || t == domain.EvRunFinished:
-			var rp struct{ Category, State, Template string }
-			_ = json.Unmarshal(en.Event.Payload, &rp)
-			e.Kind, e.Mech, e.Args = KRun, true, map[string]any{"state": strings.TrimPrefix(t, "run.")}
-			if rp.Category != string(domain.RunBackground) && rp.Category != string(domain.RunTask) { // 写作模型的调用不是 Agent 运行
-				e.Who, e.Kind, e.Args = Who{Kind: WhoModel, Role: RoleGenerate}, KGenerated, map[string]any{"state": rp.State, "template": rp.Template}
-			}
-		case t == domain.EvHealthAlert:
-			e.Who, e.Kind, e.Mech = Who{Kind: WhoSystem}, KAlert, true
-		case t == domain.EvCommandRejected:
-			e.Kind = KRejected
-		case t == domain.EvDelegationCreated || t == domain.EvDelegationReported || t == evDispatched || t == evDispatchUpd:
-			e = delegationEntry(e, t, p) // 子事项自己的经过：与它在父事项经过里的几行同一写法
-		default:
-			e.Kind, e.Args = KEvent, map[string]any{"type": t}
+		}
+		e, err := b.plain(en, id)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, e)
 	}
@@ -795,6 +777,125 @@ func (b builder) item(id string, fromMessage bool) ([]Entry, error) {
 	return out, nil
 }
 
+// plain 把事项 id 上的一条事件写成一行，不看前后（经过、操作记录与运行轨迹共用，保证三处同一句话）。
+// 写这条的若是一次运行（运行凭据写入、拉起或派出它），行上带这次运行（Run）。
+func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
+	var p itemPayload
+	_ = json.Unmarshal(en.Event.Payload, &p)
+	e := Entry{At: en.Event.At, Who: b.who(en), Steps: b.steps(en)}
+	run, err := b.run(runOf(en))
+	if err != nil {
+		return Entry{}, err
+	}
+	e.Run = run
+	switch t := en.Event.Type; {
+	case en.Tombstone:
+		e.Kind, e.Args = KEvent, map[string]any{"type": t}
+	case t == domain.EvItemCreated:
+		e.Kind = KCreated
+	case t == domain.EvItemUpdated && (en.Event.Actor.Principal == kernelInbound || en.Event.Actor.Principal == kernelFollow):
+		e.Kind, e.Mech, e.Args = KSynced, true, map[string]any{"fields": changed(en.Event.Payload)}
+		if en.Event.Actor.Principal == kernelFollow {
+			e.Who = Who{Kind: WhoSystem}
+		}
+	case t == domain.EvItemUpdated && p.Op == "relate":
+		e.Kind = KRelated
+	case t == domain.EvItemUpdated:
+		e.Kind, e.Args = KEdited, edits(p.Before, p.Item)
+		if w := snap(p.Item).WaitingOn; p.Op == "delegate.create" && w != nil {
+			e.Kind, e.Args = KPhase, map[string]any{"from": snap(p.Before).Phase, "to": snap(p.Item).Phase, "waiting_kind": w.Kind, "waiting_ref": w.Ref}
+		}
+	case t == domain.EvItemPhaseChanged:
+		from, to := snap(p.Before).Phase, snap(p.Item)
+		switch {
+		case p.Op == "proposal.attach":
+			ref, err := b.ref(p.To)
+			if err != nil {
+				return Entry{}, err
+			}
+			e.Kind, e.Item = KAttachTo, ref
+		case from == string(domain.PhaseProposed) && to.Phase == string(domain.PhaseOpen):
+			e.Kind = KAccepted
+		case from == string(domain.PhaseProposed) && to.Phase == string(domain.PhaseDropped):
+			e.Kind = KDismissed
+		default:
+			e.Kind, e.Args = KPhase, map[string]any{"from": from, "to": to.Phase}
+			if to.WaitingOn != nil {
+				e.Args["waiting_kind"], e.Args["waiting_ref"] = to.WaitingOn.Kind, to.WaitingOn.Ref
+			}
+		}
+	case t == domain.EvItemProgressAdded:
+		e.Kind = KProgress
+		if p.Progress != nil {
+			e.Args = map[string]any{"id": p.Progress.ID, "text": p.Progress.Text}
+			if p.Progress.ReplyTo != "" {
+				e.Args["reply_to"] = p.Progress.ReplyTo
+			}
+			if len(p.Progress.Mentions) > 0 {
+				ms, err := mentions(b.tx, id, p.Progress.ID, p.Progress.Mentions)
+				if err != nil {
+					return Entry{}, err
+				}
+				e.Args["mentions"] = ms
+			}
+		}
+	case t == domain.EvItemDeadlinePassed:
+		e.Kind = KDeadline
+	case t == domain.EvDecisionRequested || t == domain.EvDecisionResolved:
+		e.Kind, e.Args = KDecision, map[string]any{"state": strings.TrimPrefix(t, "decision.")}
+	case t == domain.EvProposalAttached:
+		ref, err := b.ref(p.Proposal)
+		if err != nil {
+			return Entry{}, err
+		}
+		e.Kind, e.Item = KAbsorbed, ref
+	case strings.HasPrefix(t, "followmsg."):
+		f, err := b.follow(en, strings.TrimPrefix(t, "followmsg."))
+		f.Run = e.Run
+		return f, err
+	case t == evObserved:
+		e.Kind, e.Mech = KObserved, true
+		if e.Who.Kind != WhoRule {
+			e.Who = Who{Kind: WhoRule, Name: ruleName(observedRule(en.Event.Payload))}
+		}
+	case t == evBgLaunched: // 这次怎么拉起、来自哪一级设置（§13.6），选了唤醒却改按无头运行时带 fallback
+		var lp struct {
+			Runner, Launch string
+			From           string `json:"launch_from"`
+			Fallback       bool   `json:"launch_fallback"`
+		}
+		_ = json.Unmarshal(en.Event.Payload, &lp)
+		e.Kind, e.Args = KRun, map[string]any{"state": "launched", "runner": lp.Runner, "launch": lp.Launch}
+		if lp.From != "" {
+			e.Args["from"] = lp.From
+		}
+		if lp.Fallback {
+			e.Args["fallback"] = true
+		}
+	case t == domain.EvRunStarted || t == domain.EvRunFinished:
+		var rp struct{ Category, State, Template string }
+		_ = json.Unmarshal(en.Event.Payload, &rp)
+		e.Kind, e.Mech, e.Args = KRun, true, map[string]any{"state": strings.TrimPrefix(t, "run.")}
+		if t == domain.EvRunFinished && rp.State != "" {
+			e.Args["result"] = rp.State // succeeded、failed、timeout、stopped
+		}
+		if rp.Category != string(domain.RunBackground) && rp.Category != string(domain.RunTask) { // 写作模型的调用不是 Agent 运行
+			e.Who, e.Kind, e.Args = Who{Kind: WhoModel, Role: RoleGenerate}, KGenerated, map[string]any{"state": rp.State, "template": rp.Template}
+		}
+	case t == domain.EvRunStopped: // 谁停下了这次运行；事项保持原样，可重跑或改派（§13.6）
+		e.Kind, e.Args = KRun, map[string]any{"state": "stopped"}
+	case t == domain.EvHealthAlert:
+		e.Who, e.Kind, e.Mech = Who{Kind: WhoSystem}, KAlert, true
+	case t == domain.EvCommandRejected:
+		e.Kind = KRejected
+	case t == domain.EvDelegationCreated || t == domain.EvDelegationReported || t == evDispatched || t == evDispatchUpd:
+		e = delegationEntry(e, t, p) // 子事项自己的经过：与它在父事项经过里的几行同一写法
+	default:
+		e.Kind, e.Args = KEvent, map[string]any{"type": t}
+	}
+	return e, nil
+}
+
 // child 是派出去的子事项在父事项经过里的几行：派出、开工、进度、交回。
 func (b builder) child(k domain.Item) ([]Entry, error) {
 	own, err := eventlog.ReadObject(b.tx, k.ID)
@@ -809,7 +910,11 @@ func (b builder) child(k domain.Item) ([]Entry, error) {
 		}
 		var p itemPayload
 		_ = json.Unmarshal(en.Event.Payload, &p)
-		e := Entry{At: en.Event.At, Who: b.who(en), Item: ref, Steps: b.steps(en)}
+		run, err := b.run(runOf(en))
+		if err != nil {
+			return nil, err
+		}
+		e := Entry{At: en.Event.At, Who: b.who(en), Item: ref, Steps: b.steps(en), Run: run}
 		switch t := en.Event.Type; t {
 		case domain.EvDelegationCreated, evDispatched, evDispatchUpd, domain.EvDelegationReported:
 			e = delegationEntry(e, t, p)

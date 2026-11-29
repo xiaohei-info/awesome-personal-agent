@@ -16,6 +16,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -215,5 +216,80 @@ func TestStartedDelegationStuckNotifiesOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// 中途停止（§13.6）：停下委派即开工的在跑运行，事项保持原样（不代记卡住回执、不转 needs_input），委派记录随之结束，
+// 发起方只收到停止那一条；停下之后可以重跑。
+func TestStopRunningDelegationKeepsItemAndCanRerun(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.declareStartable()
+	if err := os.WriteFile(filepath.Join(e.dir, "px.sh"), []byte("sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.newItem("ship it", nil, nil)
+	e.open(parent)
+	var child struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "README", "start": true}).Value, &child)
+	var run string
+	deadline := time.Now().Add(10 * time.Second)
+	for run == "" && time.Now().Before(deadline) {
+		_ = e.st.View(bg, func(tx *store.Tx) error {
+			recs, err := proc.List(tx)
+			for _, r := range recs {
+				if r.Run.Target == child.ID && r.Run.State == domain.RunRunning && r.PGID > 0 {
+					run = r.Run.ID
+				}
+			}
+			return err
+		})
+		time.Sleep(20 * time.Millisecond)
+	}
+	if run == "" {
+		t.Fatal("the run never started")
+	}
+	before := e.item(child.ID)
+	e.must(owner, "run.stop", map[string]any{"run": run})
+	if got, err := e.disp.Stop(bg, run, "stopped by owner"); err != nil || got.State != domain.RunStopped {
+		t.Fatalf("stop: %v %+v", err, got)
+	}
+	e.waitResult()
+	if c := e.item(child.ID); c.Phase != before.Phase || c.Ask != nil || c.StatusLabel != before.StatusLabel {
+		t.Fatalf("a stopped run leaves the item as it was: %s→%s %+v %q", before.Phase, c.Phase, c.Ask, c.StatusLabel)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		ds, err := delegation.Running(tx)
+		for _, d := range ds {
+			if d.Run == run {
+				t.Errorf("the dispatch of a stopped run is still running: %+v", d)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := attention.New(attention.Options{Queue: delivery.New(delivery.Options{Now: e.clock}), Now: e.clock})
+	if err := e.st.Update(bg, a.Sync); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		all, err := delivery.Since(tx, t0.Add(-time.Hour))
+		for _, s := range all {
+			if s.Item == child.ID {
+				ids = append(ids, s.ID)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || !strings.HasPrefix(ids[0], delivery.ResultPrefix) {
+		t.Fatalf("exactly one notice to whoever started it: %v", ids)
+	}
+	// 再停一次原样返回，不再记。
+	if r := e.must(owner, "run.stop", map[string]any{"run": run}); !strings.Contains(string(r.Value), `"already":true`) {
+		t.Fatalf("repeat stop: %s", r.Value)
 	}
 }

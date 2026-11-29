@@ -61,10 +61,12 @@ function useSay(): (r: Row, st: Status) => Said {
       case "fallback": return { problem: r.obj ? t.fallbackOne(ruleName(lang, r.obj)) : t.fallbacks(r.n), impact: t.fallbackImpact, button: t.reopen, to: r.to };
       case "runFail": {
         const f = fault(r.code ? { code: r.code, params: r.params } : undefined);
+        // 主按钮看这次运行做到哪、为什么停；次按钮去事项里重跑或改派。
+        const item = r.obj ? { button: t.seeItem, to: "/items/" + encodeURIComponent(r.obj) + "#agent" } : undefined;
         if (r.code === "timeout") {
-          return { problem: f?.say ?? t.outcall(1), impact: t.outcallImpact, button: t.seeTimeoutRuns, to: "/runs?state=timeout" };
+          return { problem: f?.say ?? t.outcall(1), impact: t.outcallImpact, button: t.seeRun, to: r.to, second: item };
         }
-        return { problem: f?.say ?? t.runFailFallback, impact: t.runFailImpact(f?.next ?? ""), button: t.seeItem, to: r.to };
+        return { problem: f?.say ?? t.runFailFallback, impact: t.runFailImpact(f?.next ?? ""), button: t.seeRun, to: r.to, second: item };
       }
       case "receipt": {
         const reason = r.params?.reason;
