@@ -24,9 +24,9 @@ import (
 // 附录 B.1「权限卡的组」表逐条对照：文档里每条命令所在的组，就是它登记的 Spec.Group（按状态归组的命令登记的是基础组）。
 // 判定与文档同源（主文档 §14.3）：命令换组必须同时改文档，否则这里失败。
 var groupRows = map[string]authz.Group{
-	"查看": authz.GroupView, "整理事项": authz.GroupOrganize, "处理来源事件": authz.GroupSourceEvents, "替我拍板": authz.GroupDecide,
-	"改日常规则与提醒": authz.GroupRules, "接入来源": authz.GroupConnect, "数据去向": authz.GroupOutbound, "渠道": authz.GroupChannels,
-	"Agent 与执行者配置": authz.GroupAgents, "物理删除": authz.GroupPurge, "只有本人": authz.GroupOwner, "系统内部": authz.GroupInternal,
+	"View items, materials and source content": authz.GroupView, "Organize items": authz.GroupOrganize, "Handle source events": authz.GroupSourceEvents, "Decide for me": authz.GroupDecide,
+	"Change everyday rules and reminders": authz.GroupRules, "Connect sources": authz.GroupConnect, "Data outbound": authz.GroupOutbound, "Channels": authz.GroupChannels,
+	"Agents and executors": authz.GroupAgents, "Permanent deletion": authz.GroupPurge, "Owner-only": authz.GroupOwner, "System-internal": authz.GroupInternal,
 }
 
 func docTiers(t *testing.T) map[string]authz.Group {
@@ -35,7 +35,7 @@ func docTiers(t *testing.T) map[string]authz.Group {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, _ := strings.Cut(string(b), "**权限卡的组**")
+	_, rest, _ := strings.Cut(string(b), "**Permission card groups**")
 	sec, _, _ := strings.Cut(rest, "## B.2")
 	name := regexp.MustCompile("`([a-z_]+(?:\\.[a-z_]+)+)`")
 	out := map[string]authz.Group{}

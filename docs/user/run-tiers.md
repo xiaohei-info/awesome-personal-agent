@@ -1,26 +1,30 @@
-# 三档运行形态
+Chinese version: [简体中文](run-tiers.zh-CN.md)
 
-APA 按你手里有什么分三档工作。每一档都是完整可用的产品形态，分别验收；前两档保证没有 Agent、或 Agent 暂时不可用时产品仍然有用。
+# Three run tiers
 
-| 形态 | 需要 | 可用 | 不可用 |
+APA works in three tiers depending on what you have. Each tier is a complete, usable product form and is accepted separately; the first two keep the product useful when there is no Agent, or when the Agent is temporarily unavailable.
+
+| Tier | Requires | Available | Not available |
 |---|---|---|---|
-| 只有内核 | APA 本身 | 账本、Web 工作台、来源与规则（含条件监视、摘要出口）、截止与跟进提醒、久未推进询问、渠道 ext、对外接口（事件订阅与只读 API） | 语义筛选（规则判不了的事件留在积压里，由本人处理）、起草、简报、例行任务的执行 |
-| 加模型端点 | 生成端点，判断端点可选 | 以上，加入站初筛与起草、对话候选抽取、决策卡片文案、摘要；简报与例行任务可改用生成型（不能查外部资料） | 需要工具的任务 |
-| 加 Agent | 本版支持的 Agent 及其插件 | 全部，含会话注入、聊天代答、委派与回执捕获、任务型、Agent 后台运行 | — |
+| Kernel only | APA itself | Ledger, web workbench, sources and rules (including condition watches and the digest outlet), deadline and follow-up reminders, stale-item questions, channel ext, the outward interface (event subscriptions and read-only API) | Semantic screening (events rules cannot decide stay in the backlog for the owner to handle), drafting, briefs, executing routines |
+| Plus model endpoints | A generate endpoint; the judge endpoint is optional | All of the above, plus inbound pre-screening and drafting, chat candidate extraction, decision card wording, summaries; briefs and routines can switch to the generate type (cannot look up external information) | Tasks that need tools |
+| Plus an Agent | An Agent supported in this release and its plugin | Everything, including session injection, answering on behalf in chat, delegation and report capture, the task type, Agent background runs | — |
 
-本版面向已经在用 Agent 的人，支持一个 Agent，接口按多个 Agent 设计；支持第二个 Agent 是本版之后的第一优先。
+This release is for people who already use an Agent. It supports one Agent; the interfaces are designed for several.
 
-## 怎么知道自己在哪一档
+What an Agent may do in the third tier is not decided by the tier but by that Agent's permission card (see [security notes](security.md)). For example, answering questions on your behalf in chat needs the "Decide for me" group allowed on its card.
 
-运行 `apa doctor`，其中“运行形态”一项给出当前档位，并说明缺什么才到下一档。
+## How to tell which tier you are in
 
-## 暂停模型
+Run `apa doctor`. Its "Run tier" item gives the current tier and says what is missing to reach the next one.
 
-配好了端点但暂时不想让模型工作，在“设置 › 模型”顶部把开关拨到“已暂停”。端点配置和密钥都保留，暂停期间 APA 按“只有内核”一档运行，和没配端点完全一样：规则照常，规则判不了的事件进积压（原因 `models_paused`），卡片用规则内容，web_only 初筛按规则结果。“测试连接”和“获取模型”照常可用。拨回“运行中”后，新事件立即按原配置判断；暂停期间积下的事件和其他积压一样，按 `unjudged_rejudge_days` 自动重判（设为 `0` 时不自动重判），也可以按积压放开的四步处理。暂停期间影子打分和放开重判会被拒绝（`models_paused`，退出码 6）。`apa doctor` 与健康页显示“已暂停”，不算故障。
+## Pausing models
 
-## 常见问题
+If endpoints are configured but you do not want models to work for a while, switch the toggle at the top of "Settings › Models" to "Paused". Endpoint configuration and keys are kept. While paused, APA runs in the "Kernel only" tier, exactly as if no endpoint were configured: rules work as usual, events that rules cannot decide go into the backlog (reason `models_paused`), and cards use the rule content. "Test connection" and "Fetch models" still work. Switch back to "Running" and new events are judged with the original configuration right away; events that piled up while paused are re-judged automatically like any other backlog, within `unjudged_rejudge_days` (`0` turns automatic re-judging off), or you can hand them over with the four backlog-release steps. While paused, shadow scoring and release re-judging are rejected (`models_paused`, exit code 6). `apa doctor` and the health page show "Paused", which is not counted as a fault.
 
-- **暂停时已经发出的模型请求怎么办？** 已经开始的那一次调用照常完成并记账，之后的不再发出。
-- **没有模型端点，规则判不了的事件去哪了？** 留在来源页的积压里，由你处理，不会丢。配置端点后可以按积压放开的四步（只跑规则、影子打分、定不确定带、按每日上限放开重判）逐步交给模型。
-- **Agent 暂时不可用会怎样？** 任务型运行拉不起来时，事项转 `needs_input`，级联终止，其他能力不受影响。
-- **没有 Agent 能不能用外发渠道？** 能。渠道 ext 与 Agent 无关。
+## Common questions
+
+- **What happens to a model request already sent when I pause?** The call already started completes and is recorded as usual; later calls are not sent.
+- **Without model endpoints, where do events go that rules cannot decide?** They stay in the backlog on the Sources page for you to handle; nothing is lost. After configuring endpoints you can hand them to the model step by step with the four backlog-release steps (rules only, shadow scoring, setting the uncertainty band, releasing re-judging under the daily limit).
+- **What if the Agent is temporarily unavailable?** A run that cannot be started is recorded as a run failure with a category code in the health view; the item's phase does not change and it does not show up as a question for you. A copy created by a rule is dropped instead of being left open. Fix the cause and use "Run once now" on the schedule, or start the work again. Other features are not affected.
+- **Can I use outgoing channels without an Agent?** Yes. Channel ext does not depend on an Agent.

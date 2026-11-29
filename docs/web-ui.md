@@ -1,587 +1,587 @@
-# Web 界面设计
+# Web UI design
 
-本文是 Web 中台的界面设计：信息架构、页面职责、每个设置的权威位置、红点与待办的口径、保存方式、主流程、术语与文案，以及各页面的细则。主文档 §4.1 只留概览，界面上的规定以本文为准；内核的规则（账本唯一真理源、web_only、授权、观察模式）以主文档为准，本文不改变它们。
+This document is the interface design of the Web console: information architecture, page responsibilities, the authoritative location of every setting, how red dots and to-dos are counted, save behavior, main flows, terminology and copy, and the detailed rules of each page. Main document §4.1 keeps only an overview; for rules about the interface this document is authoritative. Kernel rules (the ledger as the single source of truth, web_only, authorization, observe mode) follow the main document, and this document does not change them.
 
-页面按使用者的一条线组织：**有事找我 → 我定 → Agent 去做 → 我看结果**。Web 只调用 HTTP API，不缓存事项状态做判断依据；凡是权限、档位与硬线的判定都在服务端，页面只搬运本人的选择并如实显示服务端的回答。
-
----
-
-## 1 原则
-
-1. **按使用者的一条线组织**：处理（要我做什么）→ 工作（事情本身与 Agent 的进展）→ 自动化（什么时候不用我）→ 设置（全局的规矩）→ 诊断（出了什么问题）。
-2. **状态必带动作**：任何"未……""……失败""等……"的句子，后面紧跟一个能做的按钮；确实没有可做的，就明说并且不计数。
-3. **一个设置一个可编辑位置**：别处只放只读摘要加"去改"链接。创建向导可以给初值，创建之后的修改只在权威位置（§4）。
-4. **跳转带落点和回程**：链接落到具体对象的具体区块，目标页顶部给"返回刚才的页面"（§3.3）。
-5. **地址不变**：页面地址全部保留，旧书签、提醒里的链接、导出文件里的链接照常可用。导航调整只改归类与名称。
+Pages are organized along one line of use: **something needs me → I decide → an Agent does it → I see the result**. The Web only calls the HTTP API and does not cache item state as a basis for decisions; every judgment about permissions, tiers and hard lines happens on the server, and the page only carries the owner's choices and shows the server's answer as it is.
 
 ---
 
-## 2 模块与边界
+## 1 Principles
 
-前端分七个模块，全部只经 HTTP API 读写，互不直接调用。
+1. **Organize along the user's line**: Handle (what needs me) → Work (the things themselves and the Agents' progress) → Automation (when I am not needed) → Settings (global rules) → Diagnostics (what went wrong).
+2. **Every status comes with an action**: any sentence of the form "not …", "… failed" or "waiting for …" is followed directly by a button that can act on it; if there truly is nothing to do, say so and do not count it.
+3. **One setting, one editable location**: other places show only a read-only summary plus a "Change" link. A creation wizard may give initial values; after creation, changes happen only in the authoritative location (§4).
+4. **Links carry a landing spot and a way back**: a link lands on a specific block of a specific object, and the target page shows "Back to the previous page" at the top (§3.3).
+5. **Addresses do not change**: all page addresses are kept, so old bookmarks, links in reminders and links in exported files keep working. Navigation changes only regroup and rename.
 
-| 模块 | 回答的问题 | 包含页面 | 可写什么（都是本人在 Web 的动作） | 不负责 |
+---
+
+## 2 Modules and boundaries
+
+The front end has seven modules. All read and write only through the HTTP API and do not call each other directly.
+
+| Module | Question it answers | Pages | What it can write (all are actions of the owner on the Web) | Not responsible for |
 |---|---|---|---|---|
-| M0 外壳与公共件 | — | 导航、状态灯、跳转面板、登录 | — | 不含业务判断 |
-| M1 处理 | 现在要我做什么 | 今天、等你决定、建议 | 回答问题；接受、补到、忽略建议；完成、改期、写进展；确认提醒 | 不改任何设置 |
-| M2 工作 | 事情和资料本身，以及此刻谁在做 | 事项、项目、材料、简报（阅读）、正在跑 | 事项与材料的编辑；讨论里 @ 执行者派活；停止在途的运行；项目属性与允许的执行者 | 不改全局策略 |
-| ~~M3 Agent 工作~~ | ~~我交出去的事怎样了~~ | ~~进行中、改动、规矩改动、执行者~~ | ~~改派、重新委派、撤销改动、撤回规矩改动、移除名录条目~~ | **已变更（2026-11-22）**：这个入口下线。四个页签都是历史记录：进行中的上半是运行记录的子集，改动、规矩改动是审计记录加撤销。改动、规矩改动并进 M6 诊断，带着撤销与撤回；~~"派给执行者的活"（改派、重新委派）与执行者名录不进导航~~ **已变更（2026-11-28）**：执行者名录与"委派"（派给执行者的活：改派、重新委派）回到导航，是 M4 自动化下的"执行者"入口，地址不变（§3.1、§9.6） |
-| M4 自动化 | 什么情况下不用我 | 消息来源（来源、筛选门槛、抽查）、定时安排、执行者（执行者、委派）、用量（只读） | 来源设置与积压处理；筛选的线；安排的增删改；安排上"用哪个 Agent"（规则模式是设置，在设置 › Agent › 替我动手） | 不处理具体事项 |
-| M5 设置 | 全局的规矩和接入 | 日常、Agent 与模型、连接、数据与安全 | 策略、Agent 与程序、钥匙、授权、渠道、模型。Agent 自身属性的唯一可编辑处 | 不展示工作数据，只给"被谁使用"的只读计数 |
-| M6 诊断 | 系统健康吗、谁在什么时候改了什么、某次运行做了什么 | 状态、操作记录（视图：全部、Agent 做的、规矩改动、被挡下的）、运行记录（含运行轨迹） | 只报不修（主文档 §15.2）；例外是 Agent 对事项改动的按次撤销、规矩改动的撤回与在途运行的停止（**已变更（2026-11-29）**：Agent 改动、规矩改动并入操作记录，主文档决定 104） | 不改设置 |
+| M0 Shell and shared parts | — | Navigation, status light, jump panel, sign-in | — | No business judgment |
+| M1 Handle | What needs me now | Today, For you to decide, Proposals | Answer questions; accept, add to, dismiss proposals; complete, reschedule, add progress; acknowledge reminders | Does not change any setting |
+| M2 Work | The things and materials themselves, and who is working right now | Items, Projects, Materials, Briefs (reading), Running | Edit items and materials; @ an executor in a discussion to dispatch work; stop runs in flight; project attributes and allowed executors | Does not change global policy |
+| ~~M3 Agent work~~ | ~~How is the work I handed out going~~ | ~~In progress, Changes, Rule changes, Executors~~ | ~~Reassign, re-delegate, undo changes, revert rule changes, remove directory entries~~ | **Changed (2026-11-22)**: this entry is retired. All four tabs were history: the upper half of In progress was a subset of the run log, and Changes and Rule changes were audit records plus undo. Changes and Rule changes move into M6 Diagnostics, with their undo and revert; ~~"Work given to executors" (reassign, re-delegate) and the executor directory are not in the navigation~~ **Changed (2026-11-28)**: the executor directory and "Delegation" (work given to executors: reassign, re-delegate) return to the navigation as the "Executors" entry under M4 Automation, with unchanged addresses (§3.1, §9.6) |
+| M4 Automation | In what cases I am not needed | Sources (sources, Thresholds, Spot checks), Schedules, Executors (executors, delegation), Usage (read-only) | Source settings and backlog handling; screening lines; adding, removing and changing schedules; "which Agent to use" on a schedule (the rule mode is a setting, in Settings › Agents › Act for me) | Does not handle specific items |
+| M5 Settings | Global rules and integrations | Everyday, Agents and models, Connections, Data and security | Policy, Agents and programs, keys, authorization, channels, models. The only editable place for an Agent's own attributes | Shows no work data, only read-only "used by" counts |
+| M6 Diagnostics | Is the system healthy, who changed what and when, what did a given run do | Status, Activity log (views: All, By Agents, Rule changes, Blocked), Run log (with run trails) | Reports only, does not fix (main document §15.2); the exceptions are per-change undo of an Agent's changes to items, reverting rule changes and stopping runs in flight (**Changed (2026-11-29)**: Agent changes and Rule changes merged into the Activity log, main document Decision 104) | Does not change settings |
 
-M0 提供四个公共件，各只有一份实现：
+M0 provides four shared parts, each with exactly one implementation:
 
-| 公共件 | 作用 | 谁用 |
+| Shared part | Purpose | Used by |
 |---|---|---|
-| 注意力汇总 | 一处算出"等你决定、建议、系统要你处理、提醒"，导航角标、状态灯、今天页顶部都取它，数字永远一致 | M0、M1、M6 |
-| 前提清单 | 把"这件事还差哪几步才能生效"列成清单，每条没满足的一行状态加一个按钮（就地能做的直接做，否则带落点跳转）；全部满足时不显示 | M1、M2、M5 |
-| "选执行者"控件 | 显示"现在会用谁、因为什么"（与拉起同一口径的预览）；列出这种运行能用的执行者；只能在本机运行的选择框里，不在本机的执行者不进下拉、不逐条置灰，收进下面的折叠分组"在其他机器上，只能用于委派"（委派与 @ 的候选里它们照常可选）；其余这次用不了的置灰，悬停显示接口返回的原因（所属声明已停用的注明"声明已停用"）；可改为指定某个执行者，或回到"跟随日常执行者（现在是某某）"；选中后有"去看"到执行者页；写的是所在对象自己的属性。~~"用哪个 Agent"选择器~~ **已变更（2026-11-28）**：选的是执行者（主文档决定 102） | M2 事项、M4 规则、安排与来源处理、执行者页的分工 |
-| 保存反馈 | §6 的三种保存方式与统一的反馈 | 所有带设置的页面 |
+| Attention summary | Computes in one place "for you to decide, proposals, system needs you, reminders"; the navigation badges, the status light and the top of Today all take it, so the numbers always agree | M0, M1, M6 |
+| Prerequisite list | Lists "which steps this still needs before it takes effect"; each unmet one is a status line plus a button (done in place when possible, otherwise a link with a landing spot); hidden when everything is met | M1, M2, M5 |
+| "Choose executor" control | Shows "who will be used now, and why" (a preview using the same logic as the launch); lists the executors this kind of run can use; in a choice that can only run on this machine, executors not on this machine are not in the dropdown and not greyed out one by one, but folded into the collapsed group "On other machines, delegation only" below (in the candidates for delegation and @ they remain selectable); the rest that cannot be used this time are greyed out, and hovering shows the reason the API returned (an executor whose declaration is disabled says "Declaration disabled"); you can switch to a specific executor, or back to "Follow the daily executor (currently X)"; once chosen, a "Go and see" link leads to the executor page; what it writes is an attribute of the object it sits on. ~~"Which Agent to use" selector~~ **Changed (2026-11-28)**: what is chosen is an executor (main document Decision 102) | M2 items, M4 rules, schedules and source handling, the roles on the Executors page |
+| Save feedback | The three save behaviors of §6 and uniform feedback | Every page with settings |
 
-模块之间只有两种依赖：**带落点的链接**和**只读摘要**；一个模块不嵌入另一个模块的可编辑控件。例外只有两个：问题卡可以出现在事项详情里（回答是动作，不是设置）；"用哪个 Agent"选择器（写的是当前对象的属性）。M1 与 M6 只向外指；M5 不依赖 M1 到 M3 的数据（只读计数除外）；M3 只读 M2 的事项，不改 Agent。
+Modules depend on each other in only two ways: **links with a landing spot** and **read-only summaries**; a module does not embed another module's editable controls. There are only two exceptions: the question card may appear in item details (answering is an action, not a setting); and the "which Agent to use" selector (what it writes is an attribute of the current object). M1 and M6 only point outward; M5 does not depend on data from M1 to M3 (except read-only counts); M3 only reads M2's items and does not change Agents.
 
 ---
 
-## 3 导航与页面
+## 3 Navigation and pages
 
-### 3.1 导航
+### 3.1 Navigation
 
-| 组 | 入口 | 页签（第一个是入口的默认页） |
+| Group | Entry | Tabs (the first is the entry's default page) |
 |---|---|---|
-| 处理 | 今天 | 今天、日历、简报 |
-| | 等你决定 | — |
-| | 建议 | — |
-| 工作 | 事项 | —（按类型筛选在列表上方） |
-| | 项目 | 项目、材料 |
-| | 正在跑 | —（**已变更（2026-11-29）**：新增，常驻；灰色数字是在跑与排队的总数，随事件刷新） |
-| | ~~Agent 工作~~ | ~~进行中、改动、执行者~~ **已变更（2026-11-22）**：下线，见 §9.6 |
-| 自动化 | 消息来源 | 来源、筛选门槛、抽查 |
-| | 定时安排 | 定时安排 |
-| | 执行者 | 执行者、委派（**已变更（2026-11-28）**：原来不进导航，只有设置 › Agent 里一行小字链接；`/executors`、`/delegation` 地址不变，打开时都高亮这个入口） |
-| | 用量 | 总览、APA 内部请求、日常 Agent 处理、任务型 Agent（**已变更（2026-11-29）**：原页内的"分类"切换改为页签，地址 `/usage`、`/usage/internal`、`/usage/daily`、`/usage/delegated`） |
-| （底部） | 状态灯 | 点开是诊断 › 状态 |
-| （底部） | 设置 | 日常：通用、提醒与推送（~~权限总览~~ **已取消（2026-11-27）**，并入 Agent 页与提醒与推送页；~~自动规则~~ **已取消（2026-11-27）**，并入提醒与推送页与 Agent 页）；Agent 与模型：Agent、模型、跨来源合并（2026-11-23，§9.3）、给 Agent 的说明（2026-11-29，§9.9）；连接：提醒渠道、笔记库、对外接口；数据与安全：登录与会话、存储、永久删除（原"导入"页已取消，2026-11-20，主文档决定 83） |
-| （底部） | 诊断 | 状态、操作记录、运行记录（**已变更（2026-11-29）**：原 Agent 改动、规矩改动是操作记录的视图，`/agent-changes`、`/rule-changes` 改写到 `/audit`，查询串保留） |
+| Handle | Today | Today, Calendar, Briefs |
+| | For you to decide | — |
+| | Proposals | — |
+| Work | Items | — (filtering by kind is above the list) |
+| | Projects | Projects, Materials |
+| | Running | — (**Changed (2026-11-29)**: new, always present; the grey number is the total of running and queued, refreshed on events) |
+| | ~~Agent work~~ | ~~In progress, Changes, Executors~~ **Changed (2026-11-22)**: retired, see §9.6 |
+| Automation | Sources | Sources, Thresholds, Spot checks |
+| | Schedules | Schedules |
+| | Executors | Executors, Delegation (**Changed (2026-11-28)**: previously not in the navigation, only a small link in Settings › Agents; the `/executors` and `/delegation` addresses are unchanged, and opening either highlights this entry) |
+| | Usage | Overview, APA internal requests, Daily Agent handling, Task-type Agents (**Changed (2026-11-29)**: the in-page "category" switch became tabs, at `/usage`, `/usage/internal`, `/usage/daily`, `/usage/delegated`) |
+| (bottom) | Status light | Opens Diagnostics › Status |
+| (bottom) | Settings | Everyday: General, Reminders and pushes (~~Permissions overview~~ **Cancelled (2026-11-27)**, merged into the Agent page and the Reminders and pushes page; ~~Automatic rules~~ **Cancelled (2026-11-27)**, merged into the Reminders and pushes page and the Agent page); Agents and models: Agents, Models, Cross-source merging (2026-11-23, §9.3), What Agents are told (2026-11-29, §9.9); Connections: Reminder channels, Note vaults, Outward API; Data and security: Sign-in & sessions, Storage, Permanent deletion (the former "Import" page was cancelled, 2026-11-20, main document Decision 83) |
+| (bottom) | Diagnostics | Status, Activity log, Run log (**Changed (2026-11-29)**: the former Agent changes and Rule changes are views of the Activity log; `/agent-changes` and `/rule-changes` are rewritten to `/audit`, keeping the query string) |
 
-每个页签就是该页面自己的地址，入口只是导航上的归类。每个页面在自己的注册项里声明所属入口；没有声明的页面自成一个入口，排在最后一组。地址改写：原"未读提醒"`/unread` 改写到今天页（提醒区）；定时安排仍是 `/briefs/schedule`，侧边栏入口名为"定时安排"；`/pack-views` 改写到事项列表并保留查询串；服务端拼出的 `/judgments/…` 改写到抽查并保留查询串（`?judgment=<id>` 指向的那一条会被标出）；`/settings/access`、`/settings-exec`、`/settings/grants` 改写到设置 › Agent，`/settings/grants#<id>` 落到对应的授权（签给某个 Agent 的落到它的页面，锚点 `#grant-<id>`）。
+Each tab is its page's own address; the entry is only a grouping in the navigation. Each page declares its entry in its own registry entry; a page that declares none forms an entry of its own, placed in the last group. Address rewrites: the former "Unread reminders" `/unread` is rewritten to Today (the reminders block); Schedules is still `/briefs/schedule`, with the sidebar entry named "Schedules"; `/pack-views` is rewritten to the item list keeping the query string; `/judgments/…` links built by the server are rewritten to Spot checks keeping the query string (the one `?judgment=<id>` points to is highlighted); `/settings/access`, `/settings-exec` and `/settings/grants` are rewritten to Settings › Agents, and `/settings/grants#<id>` lands on the corresponding grant (one issued to an Agent lands on that Agent's page, anchor `#grant-<id>`).
 
-设置在桌面上是设置页左侧的第二列；窄屏上设置入口落到"设置首页"（`/settings/home`），每页一行并带当前值摘要。⌘K（Ctrl+K）打开跳转面板，按名称跳到任意页面（含各页签）。**已变更（2026-11-28）**：面板分"页面""事项"两段：输入停手 250ms 后按统一检索（`GET /search?type=item`，至多 8 条）列出事项，命中的词标出来，写项目与阶段，回车打开那件事；最后一项"在事项里搜……的全部结果"落到事项页的检索。明暗主题默认跟随系统，可在导航底部切换。
+On the desktop, Settings is the second column on the left of the settings page; on narrow screens the Settings entry lands on the "Settings home" (`/settings/home`), one row per page with a summary of its current value. ⌘K (Ctrl+K) opens the jump panel, which jumps by name to any page (including each tab). **Changed (2026-11-28)**: the panel has two sections, "Pages" and "Items": 250 ms after typing stops it lists items from unified search (`GET /search?type=item`, at most 8), highlights the matched words, shows project and phase, and Enter opens the item; the last entry, "All results for … in Items", lands on the search in Items. Light and dark themes follow the system by default and can be switched at the bottom of the navigation.
 
-### 3.2 页面清单
+### 3.2 Page list
 
-只列职责与首屏；细则见 §9。
+Responsibilities and first screen only; details in §9.
 
-| 页面 | 一句话职责 | 首屏 | 主操作 |
+| Page | One-line responsibility | First screen | Main actions |
 |---|---|---|---|
-| 今天 | 现在有什么要我做，今天有什么事 | 自上而下四块，空的不显示：①要你处理（每类一行汇总，明细在各自页面，§6.6）②今天的事 ③提醒 ④久未推进（默认折叠）。**已变更（2026-11-29）**："Agent 交回的"取消，做完的运行在事项讨论、操作记录与运行记录里。全空时一句"现在没有等你的事" | 每行一个主按钮；今天的事按项目分组，每行标出为什么在这，行上排时间、完成、记进展；标题点进事项详情 |
-| 日历 | 排了哪天做什么，这段时间做成了什么 | 日、周、月三种视图之一；顶部截止栏与未定时栏，下面是时间格或月格；再下面是这段时间里已完成的事，按项目分组、可折叠（§9.13）。只读 | 点一件事进事项详情或速览；新建 |
-| 等你决定 | 只有我能定的事 | 问题（卡片）与待确认（Agent 的启动请求、文档修改）两节 | 回答；去确认 |
-| 建议 | 值得做的事，我来挑 | 建议卡；顶部来源与项目筛选；标题点进该建议的事项详情 | 接受、忽略、补到已有事项、改归属项目（窄屏收在"更多"里） |
-| 事项详情 | 这件事现在怎样，下一步是什么 | ①标题、状态一句与随阶段的主操作（等你决定时直接是问题卡）②排期 ③正文 ④讨论与经过 ⑤更多操作（折叠） | 随阶段变化 |
-| ~~Agent 工作 › 进行中~~ 执行者 › 委派（`/delegation`，页标题"派给执行者的活"） | 派出去的活现在怎样 | 派给执行者的活（**已变更（2026-11-22）**：上半"Agent 在后台做的"删去，看诊断 › 运行记录与事项详情的讨论） | 看事项；改派、重新委派 |
-| 定时安排 | 到点让 APA 或 Agent 做的事 | 定时简报与例行任务两节 | 新建、修改、启停、立即跑一次 |
-| 用量 | 自动处理花了多少 token | 总量与构成的图表；明细默认折叠。只读（§9.14） | 换时间段与分类 |
-| 设置 › Agent | 我接了哪些 Agent，它们能做什么 | Agent 列表（每份声明一行：名字、一句状态；待确认的声明也在列；与另一个程序同一程序、单独一张权限卡的写明"与某某同一程序"）；权限总览；所有 Agent 共用的后台运行时限、"带人格和记忆"开关（默认关）与后台思考强度；折叠的"很少用到"。~~分工~~ **已变更（2026-11-28）**：分工移到执行者页（主文档决定 102） | 接入新的程序；进入某个 Agent |
-| 设置 › Agent › 某个 Agent | 这个 Agent 的全部属性 | ~~左栏是它的钥匙（能碰哪些对象：列表、生成、作废），右栏是档位三选一（只整理、也替我拍板、连日常规矩也替我改；拍板可限定项目），下方一行灰字写明硬线（发钥匙、填凭据、改工具权限只能你做）；其下 ①接入清单（没完成时置顶）②基本信息 ③后台权限 ④在哪里做 ⑤被谁使用（只读）⑥高级。~~ **已变更（2026-11-22）**：档位搬到设置 › 我来拍板，这里只留 Agent 自己的设置：①接入清单（没完成时置顶）②基本信息 ③一行只读"能替你做到：某档 · 在「我来拍板」改" ④钥匙 ⑤后台权限 ⑥在哪里做 ⑦被谁使用（只读）⑧它做过什么（直达诊断里按它筛好的 Agent 改动、规矩改动与运行记录）⑨高级。~~可以替我决定~~ **已取消（2026-11-20）**。**已变更（2026-11-28）**：只管接入与权限（主文档决定 102）：①接入（发钥匙、确认声明；没完成时置顶）②钥匙 ③权限卡 ④在哪里做 ⑤它做过什么 ⑥高级（声明原文）；~~基本信息、被谁使用~~ 取消：没有卡片可编辑，选谁来干活在执行者页与各处的"选执行者" | 见 §4、§6.3 |
-| 设置 › 给 Agent 的说明 | APA 在什么时候对 Agent 说什么、说多长 | 说明清单（按给谁分三组：给主对话的 Agent、给 APA 派出的后台执行者、两边都用；每处：名称、挂在哪个钩子上、什么情况下、多长、版本、内置还是自定义，点开看全文）；常驻说明（框里是生效的全文，跟随内置 / 自定义 / 恢复跟随内置）；等你处理的提醒节奏（临近截止的小时数、同一件事再提的间隔）（主文档 §11.6） | 改常驻说明；改提醒节奏 |
-| 诊断 › 操作记录 | 谁在什么时候改了什么 | 一行一句话：谁（运行写的是执行者名，可点）、做了什么、在哪件事上、哪次运行、何时；Agent 替本人处理了等本人处理的事（接受、忽略、挂靠建议，代答问题，标已读）的行标"Agent 替你处理"并写出它给的依据；视图：全部、Agent 做的、规矩改动（前值后值，长值换行不撑宽页面；递话写成"递给谁：内容首行"，全文折叠，不铺原始 JSON）、被挡下的；按 Agent 筛 | Agent 对事项改动的撤销；规矩改动的撤回与按 Agent 全部撤回 |
-| 诊断 › 运行记录 › 一次运行（`/runs/<id>`） | 这次运行做了什么、成没成 | 主栏是这次运行写下的每一行；右栏是状态、谁发起、执行者、在哪、模型与思考档及出处、工具档、开始与用时 | 在途时停止 |
-| 正在跑（`/running`） | 现在谁在替我做哪件事 | 每行：执行者（可点）、在做哪件事（点进讨论）、谁发起、已跑多久、在哪、模型与思考档；执行者自己派出的只读 | 看这次运行；停止（行内确认） |
-| 执行者 › 某个执行者（`/executors/<id>`） | 这个执行者是谁、用什么、在做什么 | 默认的模型与思考档（可改）、在跑的活、最近的运行；右栏是属于哪个 Agent、在哪、类型、工具档、近 7 天用量 | 改默认值 |
-| 诊断 › 状态 | 哪里出了问题，我要做什么 | 要你处理、仅供知晓、正常（折叠）三节；自检详情折叠 | 每行的主按钮 |
+| Today | What needs me now, and what is on today | Four blocks top to bottom, empty ones hidden: ① Needs you (one summary line per kind, details on their own pages, §6.6) ② Today's items ③ Reminders ④ Stale (collapsed by default). **Changed (2026-11-29)**: "Handed back by Agents" is removed; finished runs are in the item discussion, the Activity log and the Run log. When everything is empty, one line: "Nothing is waiting for you right now" | One main button per row; today's items are grouped by project, each row says why it is here, and the row offers plan time, complete and add progress; the title opens item details |
+| Calendar | What is planned on which day, and what got done in this period | One of day, week and month views; a deadline bar and an unscheduled bar at the top, then the time grid or month grid; below that, what was completed in this period, grouped by project and collapsible (§9.13). Read-only | Click an item to open item details or the quick view; New |
+| For you to decide | Things only I can decide | Two sections: questions (cards) and pending confirmations (Agent launch requests, document changes) | Answer; Go confirm |
+| Proposals | Things worth doing, for me to pick | Proposal cards; source and project filters at the top; the title opens that proposal's item details | Accept, dismiss, add to an existing item, change the project (under "More" on narrow screens) |
+| Item details | How this item stands now and what comes next | ① Title, a one-line status and the phase-dependent main action (the question card itself when it needs a decision) ② Schedule ③ Body ④ Discussion and trail ⑤ More actions (collapsed) | Depend on the phase |
+| ~~Agent work › In progress~~ Executors › Delegation (`/delegation`, page title "Work given to executors") | How the work handed out is going | Work given to executors (**Changed (2026-11-22)**: the upper half "What Agents do in the background" is removed; see Diagnostics › Run log and the discussion in item details) | See the item; reassign, re-delegate |
+| Schedules | Things APA or an Agent should do at a set time | Two sections: scheduled briefs and routines | New, edit, enable/disable, Run once now |
+| Usage | How many tokens automatic handling used | Charts of totals and their breakdown; details collapsed by default. Read-only (§9.14) | Change the period and category |
+| Settings › Agents | Which Agents I have connected and what they can do | The Agent list (one row per declaration: name and a one-line status; pending declarations are listed too; one that is the same program as another but with its own permission card says "same program as X"); the permissions overview; the background run time limit shared by all Agents, the "With persona and memory" switch (off by default) and the background thinking level; a collapsed "Rarely used". ~~Roles~~ **Changed (2026-11-28)**: roles moved to the Executors page (main document Decision 102) | Connect a new program; open an Agent |
+| Settings › Agents › an Agent | All attributes of this Agent | ~~Left column: its keys (which objects it can touch: list, generate, revoke); right column: a choice of three tiers (Organize only, Also decide for me, Change everyday rules for me too; deciding can be limited to projects), with a grey line below stating the hard lines (issuing keys, filling in credentials and changing tool permissions are yours only); below that ① onboarding checklist (pinned to the top until done) ② basic information ③ background permissions ④ where it works ⑤ used by (read-only) ⑥ advanced.~~ **Changed (2026-11-22)**: the tier moved to Settings › I decide; only the Agent's own settings stay here: ① onboarding checklist (pinned until done) ② basic information ③ a read-only line "Can do for you: tier X · change it in "I decide"" ④ keys ⑤ background permissions ⑥ where it works ⑦ used by (read-only) ⑧ what it has done (goes straight to its Agent changes, Rule changes and Run log in Diagnostics, filtered to it) ⑨ advanced. ~~May decide for me~~ **Cancelled (2026-11-20)**. **Changed (2026-11-28)**: only integration and permissions (main document Decision 102): ① integration (issue keys, confirm the declaration; pinned until done) ② keys ③ permission card ④ where it works ⑤ what it has done ⑥ advanced (declaration source); ~~basic information, used by~~ removed: there is no card to edit, and choosing who does the work happens on the Executors page and in the "Choose executor" controls everywhere | See §4, §6.3 |
+| Settings › What Agents are told | When APA tells an Agent what, and how long it is | The list of instructions (in three groups by audience: for the Agent in the main chat, for background executors APA sends out, used by both; for each: name, which hook it hangs on, in what case, length, version, built-in or custom, click to see the full text); standing instructions (the box holds the effective full text; Follow the built-in / Custom / Follow the built-in again); the reminder rhythm for "Waiting for you" (hours before a deadline, interval before the same thing is raised again) (main document §11.6) | Change standing instructions; change the reminder rhythm |
+| Diagnostics › Activity log | Who changed what and when | One sentence per row: who (a run shows the executor name, clickable), what was done, on which item, in which run, when; rows where an Agent handled something for the owner that was waiting for the owner (accepting, dismissing or attaching a proposal, answering a question on behalf, marking read) are labelled "Handled for you by an Agent" and show the basis it gave; views: All, By Agents, Rule changes (old and new values; long values wrap instead of widening the page; a steer is written as "to whom: first line of the content", with the full text collapsed and no raw JSON), Blocked; filter by Agent | Undo an Agent's change to an item; revert a rule change, and revert all of one Agent's |
+| Diagnostics › Run log › one run (`/runs/<id>`) | What this run did and whether it worked | The main column is every line this run wrote; the right column shows status, who started it, executor, where, model and thinking level with their source, tool level, start time and duration | Stop while in flight |
+| Running (`/running`) | Who is doing which item for me right now | Each row: executor (clickable), which item it is working on (opens the discussion), who started it, how long it has run, where, model and thinking level; ones the executor dispatched itself are read-only | See this run; Stop (confirmed in the row) |
+| Executors › an executor (`/executors/<id>`) | Who this executor is, what it uses and what it is doing | Default model and thinking level (editable), work in progress, recent runs; the right column shows which Agent it belongs to, where, kind, tool level, usage over the last 7 days | Change the defaults |
+| Diagnostics › Status | What is wrong and what I need to do | Three sections: Needs you, For your information, Normal (collapsed); self-check details collapsed | The main button on each row |
 
-### 3.3 跳转与回程
+### 3.3 Links and the way back
 
-跨模块的链接记下来时的地址，目标页顶部显示"返回刚才的页面"；直接打开的页面不显示。
+A cross-module link records the address it came from, and the target page shows "Back to the previous page" at the top; pages opened directly do not show it.
 
-**带筛选跳转（2026-11-29）**：凡是"点过去看某一部分"的链接，都把筛选条件写进目标页的地址参数，目标页读地址直接显示那部分，不显示全部；目标页顶部一行"正在筛：项目：APA ✕ … 清除全部"（共用的 `FilterTags`，`web/src/app/ui`），逐项去掉或一键回到全部。筛选只写在地址里，刷新、后退、分享链接都保持。现有的带筛选入口：看板与项目页的"去看建议"→ `/proposals?project=`；执行者详情的"看全部运行"→ `/runs?executor=`；Agent 页的"它做过什么"→ `/audit?view=agents|rules&agent=`、`/runs?agent=`；状态页的被拒命令"看被拒的原因"→ `/audit?view=rejected[&object=]`，运行超时 → `/runs?state=timeout&ids=`，来源故障 → `/sources?open=`，派出去久无回音 → `/delegation#d-`；今天页"Agent 没做完"→ `/runs?ids=`、"看已完成"→ `/calendar?view=week#done`；⌘K 的"在事项里搜……的全部结果"→ `/items?q=`。今天页的"等你决定""新建议""系统"汇总的是全部，链到不带筛选的页面。链接可带锚点落到具体区块（如 `/settings/agents/<id>#connect`、`/settings/agents#rule-<规则键>`、`/delegation#d-<事项>`、`/items/<id>#agent`）：数据加载后滚到该区块、展开它所在的折叠区并短暂标出。
-
----
-
-## 4 设置的权威位置
-
-Agent 相关的东西分四层，各有唯一可编辑位置（2026-11-28，主文档决定 102：谁来干活只有执行者）：
-
-| 层 | 是什么 | 唯一可编辑位置 |
-|---|---|---|
-| Agent | 一份已确认的声明：某个程序、APA 在后台怎么启动它、它的钥匙与一张权限卡。只管接入与权限，不是"选谁来干活"的对象 | 设置 › Agent：每份声明一行；接入（发钥匙、确认声明）、权限卡、在哪里做在该 Agent 页 |
-| 执行者 | 真正被选来干活的对象：属于某个 Agent，带自己的默认值（模型、思考强度，只能取 Agent 声明里列出的值）；可在别的机器上 | 执行者页（`/executors`，侧栏"自动化 › 执行者"）；某项目允许谁，在项目页 |
-| 分工 | 两个默认：日常执行者（没指定时的后台运行与来源处理用）、主执行者（以你自己的 Agent 身份做事、唤醒主会话用） | 执行者页顶部"分工" |
-| 指定 | 某条规则、某个安排、某件事、来源处理指定用哪个执行者；不指定就按分工 | 那条规则、那个安排、那件事、来源处理自己的页面（同一个"选执行者"控件） |
-
-~~程序、Agent（基于某个程序的一份配置：名字、模型、工作目录、权限上限）、分工（日常 Agent、主 Agent，在设置 › Agent 列表顶部）、指定（用哪个 Agent）、执行者五层~~ **已取消（2026-11-28）**：Agent 卡取消（主文档决定 102），原因：Agent 卡与执行者是两套"谁来干活"，选的地方、改模型的地方各有两处，分不清。
-
-生效顺序由内核判定：事项指定 > 安排指定 > 规则指定 > 分工（主文档 §13.6）；以你自己的 Agent 身份做事取主执行者，其余取日常执行者，不会退到主执行者。选不出或选中的这次用不了（例如不在本机、权限卡的工具档不够）时不改选别人，选择控件与运行记录写明原因。
-
-| 设置项 | 唯一可编辑位置 | 其他页面显示什么 |
-|---|---|---|
-| 接入一个新程序（新的 Agent） | 设置 › Agent › 接入：给程序发钥匙，程序提交声明后在这里确认；确认后它就是一个 Agent，没列执行者的声明自动带一个同名执行者 | — |
-| 允许或拒绝在后台启动 | 该 Agent 页 › 接入清单 | 等你决定 › 待确认：一行加"去确认" |
-| 停用或重新启用在后台启动（停用声明） | 该 Agent 页 › 接入清单 | 执行者页与各处"选执行者"控件：注明"声明已停用"；重新启用后在等你决定 › 待确认出现 |
-| Agent 的钥匙（生成、作废） | 该 Agent 页 › 接入清单（生成）与高级（列表、作废） | 列表页的状态句 |
-| 执行者的默认值（模型、思考强度） | 执行者页 › 该执行者 | 选执行者的控件里只读显示 |
-| ~~名字、程序给的选项、工作目录、启用~~ | **已取消（2026-11-28）**：没有 Agent 卡可编辑，名字取声明，按执行者换的值是执行者的默认值（主文档决定 102） | — |
-| 权限上限（工具档位） | 该 Agent 页 › 权限卡；新 Agent 默认"只看" | 例行任务表单：只读"某某的上限：可改文件"，超出时提示并给"去改上限" |
-| 在哪里做 | 该 Agent 页 › 在哪里做 | 规则上可单独覆盖（属于规则的属性） |
-| ~~档位（只整理、也替我拍板、连日常规矩也替我改；拍板的项目范围）~~ | **已取消（2026-11-26）**：由权限卡取代（主文档 §14.5、决定 94），理由：档位是一把梯子，要高一级必须连低一级一起给 | — |
-| 权限卡（十组各自不允许 / 允许，后果较大的五组可选有效期、物理删除只能限时；拍板的项目范围；工具档位；Agent 后台运行看哪些消息） | 该 Agent 页 › 权限（改它只有本人能做，要 10 分钟内输过口令）；下面是"还有这些设置会影响它"的清单、改不了的规则与最近 7 天被拦下的次数 | 设置 › Agent 列表 › 权限总览：每个 Agent 一列、十组一行，只看，名字链到 Agent 页；被拒的提示带"去看它的权限卡"（落到这张表） |
-| ~~可以替我决定（类别、项目范围、有效期、后台是否可用）~~、~~以前按钥匙签的授权~~ | **已取消（2026-11-20）**：授权单由档位取代，切换时全部撤销 | 旧记录里的"按授权"只显示、不再链接 |
-| 日常执行者、主执行者 | 执行者页 › 分工 | 执行者卡上标"日常""主"；选执行者的控件里的"跟随日常执行者（现在是某某）"；~~设置 › Agent 列表 › 分工~~ **已取消（2026-11-28）** |
-| Agent 后台运行时限 | 设置 › Agent 列表 › 所有 Agent 共用（小时，0.25–24，默认 4） | 不按 Agent、事项或模板拆分；健康状态页超时行链到运行记录页（`/runs?state=timeout&ids=…`），不链向事项 |
-| 某条规则用哪个执行者、在哪里做 | 设置 › Agent 列表 › 替我动手 › 该规则（默认收成一行"由某某处理"） | 执行者页：只读 |
-| 某个安排用哪个执行者、要多大权限 | 定时安排 › 该安排 | 同上 |
-| 某件事派给哪个执行者 | 事项详情 › 讨论里的 @（主文档 §6.3） | 命令行 `apa delegate`；执行者页的委派列表只读 |
-| 替我动手规则的模式 | 设置 › Agent 列表 › 替我动手 | 前提清单、状态页：一行加带落点的链接 |
-| 跟进与 14 天没动静两条提醒类规则的模式 | 设置 › 提醒与推送 › 自动规则 › 对应的单选（选"不提醒"即关，2026-11-23 v2） | 状态页：被退回试运行时链接到该项 |
-| 项目允许的执行者 | 项目页 | 改派选择里标"项目不允许" |
-| 执行者名录 | ~~Agent 工作 › 执行者~~ 自动化 › 执行者 `/executors`（**已变更（2026-11-28）**，进导航） | 设置 › Agent 列表"很少用到"一行链接；项目页、改派选择与各处"选执行者"控件只读引用 |
-| 来源处理用哪个执行者 | 设置 › 来源处理 › 谁来处理（选执行者，没选跟随日常执行者） | — |
-| 给 Agent 的常驻说明与等你处理的提醒节奏 | 设置 › 给 Agent 的说明（常驻说明同样跟随内置 / 自定义 / 恢复跟随内置；其余各处只读，点开看全文） | — |
-| 判断标准与给处理 Agent 的说明 | 设置 › 来源处理 › 对应的卡片（框里是生效的全文，写明"跟随内置"还是"自定义"；自定义时"恢复跟随内置"当场清空这一项，主文档 §9.3） | — |
-| 给脚本和执行者的钥匙 | 设置 › Agent 列表 › 很少用到（是否并入"对外接口"本版不动） | — |
-| 界面语言、显示原始值 | 设置 › 通用（只存这台浏览器）；登录页另有语言切换 | — |
-| 每类提醒要不要提醒、提醒到哪（一个单选，合并了两层去处与产生开关，2026-11-23 v2，主文档决定 88） | 这类提醒自己的页面：问题卡与代答在提醒与推送 › 有事要你拍板时怎么告诉你；到点、截止已过、跟进、14 天没动静与规则自带的提醒在提醒与推送 › 自动规则（到点提醒的时间规则在它下面的"什么时候提醒"里）；每份安排的结果与没出来在定时安排卡上；来源读不到在来源页顶部；运行失败在设置 › Agent；系统告警在状态页；新建议攒多了（含攒够几条）在建议页 | 设置 › 提醒与推送的只读总览：每行一句话加"去改"，链到那一项；渠道卡：只读"推到这里的有：……"加"去改"（到总览） |
-| 默认渠道 | 设置 › 提醒与推送 | 添加渠道的最后一步可"设为默认渠道"（初值） |
-| 暂停所有提醒、每天上限、暂停名单、安静时段、合并窗口 | 设置 › 提醒与推送（分节保存；暂停名单与合并窗口收在"更多"） | 到点提醒的"什么时候提醒"：只读"安静时段沿用全局" |
-| ~~只能你亲自确认的类别与规则；哪些文档修改先给我看~~ | **已取消（2026-11-20）**：高风险类别与材料"直接写"取消；文档修改是否先给你看由 Agent 的档位决定（新建直接生效，改已有看档位，规范恒先给你看） | 设置 › 我来拍板只留其余设置 |
-| 渠道的连接、密钥、启停、删除；谁能在渠道里替我回答；渠道钥匙 | 设置 › 提醒渠道 | — |
-| 写作模型、打分模型、暂停开关、风险检查时限、模型端点能收哪些来源（改了先看一条真实消息在所选范围下会送出什么，确认后才保存） | 设置 › 模型 | 状态页："去测试连接""去恢复" |
-| 来源的启停、归项目、处理方式、信任的发件人、接收钥匙 | 消息来源 › 该来源 | 状态页：链接 |
-| 来源原文保留天数 | 设置 › 存储 | — |
-| 筛选的两条线、试运行开关 | 消息来源 › 筛选门槛 | 积压第三步：链接 |
-| 每份简报抽查几条 | 消息来源 › 抽查 | — |
-| 定时安排的时间、项目、内容要求、启停 | 定时安排 | 简报页：只读链接"改定时安排" |
-| 从聊天记事的开关 | 项目页 | — |
-| 模型端点能收哪些来源（各来源与记聊天的项目送模型端点的范围，2026-11-23 起不再在来源页、项目页逐个配） | 设置 › 模型 | 消息来源页首与积压："去选" |
-| 钥匙给谁用（APA 内部或外部程序）与外部钥匙逐来源的档位（不给、只有标题、摘要和开头、全部内容；同时决定读到的事项正文与材料） | 签发与修改钥匙的地方：设置 › Agent（该 Agent 的钥匙、很少用到）、设置 › 对外接口 | — |
-| 事项的计划日期、时段、截止 | 事项详情 › 排期 | 日历：只读；新建页可以给初值；今天页与事项列表行上的"排时间"改计划日期与时段（同一组时段控件、同一个写入接口，截止只在排期里改）；久未推进的"改期"只改计划日期 |
-
-升级时旧的 Agent 卡由内核换成执行者（主文档 §16.5）：一张带模型的卡成为一个单独的 Agent（与原程序同一程序、单独一张权限卡）和一个同名执行者，分工与各处的指定换成对应的执行者，界面上不需要本人再保存一次。~~升级前的兼容卡（每个已确认的程序一张）在界面上就是普通的 Agent。旧的"没指定时用它"不再出现；本人第一次保存分工之前，分工两行预选旧的默认并标"沿用旧设置，保存后生效"。~~ **已取消（2026-11-28）**：兼容卡取消（主文档决定 102）。
+**Links with filters (2026-11-29)**: every link of the kind "go and look at a part of it" writes the filter into the target page's address parameters; the target page reads the address and shows that part directly rather than everything; a line at the top of the target page reads "Filtering: Project: APA ✕ … Clear all" (the shared `FilterTags`, `web/src/app/ui`), so you can remove filters one by one or return to everything in one click. Filters live only in the address, so refreshing, going back and sharing the link keep them. The existing filtered links: "See proposals" on the board and the project page → `/proposals?project=`; "See all runs" on executor details → `/runs?executor=`; "What it has done" on the Agent page → `/audit?view=agents|rules&agent=`, `/runs?agent=`; "See why it was rejected" for a rejected command on the Status page → `/audit?view=rejected[&object=]`, run timeout → `/runs?state=timeout&ids=`, source failure → `/sources?open=`, dispatched with no word for a long time → `/delegation#d-`; on Today, "Agent did not finish" → `/runs?ids=` and "See completed" → `/calendar?view=week#done`; "All results for … in Items" in ⌘K → `/items?q=`. The "For you to decide", "New proposals" and "System" summaries on Today cover everything and link to unfiltered pages. Links can carry an anchor to land on a specific block (such as `/settings/agents/<id>#connect`, `/settings/agents#rule-<rule key>`, `/delegation#d-<item>`, `/items/<id>#agent`): after the data loads, the page scrolls to that block, expands the collapsed area it is in and briefly highlights it.
 
 ---
 
-## 5 红点与待办
+## 4 Authoritative location of each setting
 
-### 5.1 三种提示，一条总规则
+Agent-related things come in four layers, each with exactly one editable location (2026-11-28, main document Decision 102: who does the work is always an executor):
 
-总规则：**没有本人现在就能做的动作，就不提示；被计数的每一件，点进去都落在带主按钮的一行上。**
-
-| 样式 | 含义 | 用在哪 |
+| Layer | What it is | The only editable location |
 |---|---|---|
-| 红色实心数字 | 有 n 件事在等你本人，不做就卡住 | 只有"等你决定" |
-| 灰色数字 | 有 n 条可以处理，不处理不会卡住任何事 | 建议；抽查（只在自己的页签上，不上浮到"消息来源"入口） |
-| 状态灯（红或黄，"n 件要处理"） | 系统有 n 处要你动手才能恢复 | 导航底部；手机"更多"旁的小圆点 |
+| Agent | A confirmed declaration: a program, how APA starts it in the background, its keys and one permission card. It covers only integration and permissions; it is not the object for "choosing who does the work" | Settings › Agents: one row per declaration; integration (issue keys, confirm the declaration), the permission card and where it works are on that Agent's page |
+| Executor | The object actually chosen to do the work: belongs to an Agent and has its own defaults (model, thinking level, only from the values listed in the Agent's declaration); may be on another machine | The Executors page (`/executors`, sidebar "Automation › Executors"); which executors a project allows is on the project page |
+| Roles | Two defaults: the daily executor (used for background runs and source handling when nothing is specified) and the main executor (used to act as your own Agent and to wake the main session) | "Roles" at the top of the Executors page |
+| Assignment | Which executor a given rule, schedule, item or source handling uses; when none is specified, the roles apply | The own page of that rule, schedule, item or of source handling (the same "Choose executor" control) |
 
-不提示的情形：本人自己的选择（暂停模型、停用来源、停用渠道、规则设为关）；会自己恢复的（定时器偶尔迟到、等模型恢复的积压）；已经没有可做的事（过期的积压）；同一件事已在别处计数（决策类提醒随问题卡、系统类提醒随状态页）；数据取不到（不显示数字，也不显示"正常"）。
+~~Five layers: program, Agent (a configuration based on a program: name, model, working directory, permission ceiling), roles (daily Agent, main Agent, at the top of the Settings › Agents list), assignment (which Agent to use), executor~~ **Cancelled (2026-11-28)**: the Agent card is removed (main document Decision 102), because the Agent card and the executor were two separate "who does the work" systems, with two places to choose and two places to change the model, which could not be told apart.
 
-### 5.2 逐个说明
+The kernel decides the order of precedence: item assignment > schedule assignment > rule assignment > roles (main document §13.6); acting as your own Agent uses the main executor, everything else uses the daily executor, and it never falls back to the main executor. When nothing can be chosen, or the chosen one cannot be used this time (for example it is not on this machine, or the tool level on the permission card is not enough), it does not pick someone else; the choice control and the run log state the reason.
 
-| 提示 | 数字是什么 | 点开首屏 | 下一步按钮 | 何时不出现 |
+| Setting | The only editable location | What other pages show |
+|---|---|---|
+| Connect a new program (a new Agent) | Settings › Agents › Connect: issue a key to the program; once the program submits its declaration, confirm it here; after confirmation it is an Agent, and a declaration that lists no executors automatically gets one executor of the same name | — |
+| Allow or refuse starting in the background | That Agent's page › onboarding checklist | For you to decide › pending confirmations: one row plus "Go confirm" |
+| Disable or re-enable starting in the background (disable the declaration) | That Agent's page › onboarding checklist | The Executors page and every "Choose executor" control: noted "Declaration disabled"; after re-enabling it appears under For you to decide › pending confirmations |
+| The Agent's keys (generate, revoke) | That Agent's page › onboarding checklist (generate) and Advanced (list, revoke) | The status line on list pages |
+| An executor's defaults (model, thinking level) | Executors page › that executor | Shown read-only in the choose-executor control |
+| ~~Name, options the program offers, working directory, enabled~~ | **Cancelled (2026-11-28)**: there is no Agent card to edit; the name comes from the declaration, and the values that vary per executor are the executor's defaults (main document Decision 102) | — |
+| Permission ceiling (tool level) | That Agent's page › permission card; a new Agent defaults to "Read only" | Routine form: read-only "X's ceiling: Can edit files"; when exceeded, a hint and "Change the ceiling" |
+| Where it works | That Agent's page › Where it works | Can be overridden on a rule (an attribute of the rule) |
+| ~~Tier (Organize only, Also decide for me, Change everyday rules for me too; the project scope for deciding)~~ | **Cancelled (2026-11-26)**: replaced by the permission card (main document §14.5, Decision 94), because a tier is a ladder: to get one level higher you must also be given everything below it | — |
+| Permission card (each of the ten groups Not allowed / Allowed; the five groups with larger consequences can have an expiry, and Permanent deletion can only be time-limited; the project scope for deciding; tool level; which messages the Agent's background runs see) | That Agent's page › Permissions (only the owner can change it, with the password entered within the last 10 minutes); below it the list "Other settings that affect it", the rules that cannot be changed, and how many times it was blocked in the last 7 days | Settings › Agents list › permissions overview: one column per Agent, one row per group, view only, names link to the Agent page; a rejection hint carries "See its permission card" (landing on this table) |
+| ~~May decide for me (categories, project scope, expiry, whether usable in the background)~~, ~~grants previously issued per key~~ | **Cancelled (2026-11-20)**: grants are replaced by tiers, and all were revoked at the switch | "By grant" in old records is shown only, no longer linked |
+| Daily executor, main executor | Executors page › Roles | Executor cards are tagged "Daily" or "Main"; "Follow the daily executor (currently X)" in the choose-executor control; ~~Settings › Agents list › Roles~~ **Cancelled (2026-11-28)** |
+| Agent background run time limit | Settings › Agents list › Shared by all Agents (hours, 0.25–24, default 4) | Not split by Agent, item or template; the timeout row on the health Status page links to the Run log (`/runs?state=timeout&ids=…`), not to items |
+| Which executor a rule uses and where it works | Settings › Agents list › Act for me › that rule (collapsed by default into one line "Handled by X") | Executors page: read-only |
+| Which executor a schedule uses and how much permission it needs | Schedules › that schedule | Same as above |
+| Which executor an item is given to | Item details › @ in the discussion (main document §6.3) | The command line `apa delegate`; the delegation list on the Executors page is read-only |
+| The mode of Act-for-me rules | Settings › Agents list › Act for me | Prerequisite list, Status page: one line plus a link with a landing spot |
+| The mode of the two reminder rules, follow-up and 14 days without activity | Settings › Reminders and pushes › Automatic rules › the corresponding single choice (choosing "Don't remind me" turns it off, 2026-11-23 v2) | Status page: when sent back to trial, links to that entry |
+| Executors allowed in a project | The project page | Marked "Not allowed in the project" in the reassign choice |
+| Executor directory | ~~Agent work › Executors~~ Automation › Executors `/executors` (**Changed (2026-11-28)**, in the navigation) | A one-line link under "Rarely used" in the Settings › Agents list; read-only references on the project page, in the reassign choice and in every "Choose executor" control |
+| Which executor handles sources | Settings › Source handling › Who handles it (choose an executor; if none is chosen, follow the daily executor) | — |
+| Standing instructions for Agents and the reminder rhythm for "Waiting for you" | Settings › What Agents are told (standing instructions also have Follow the built-in / Custom / Follow the built-in again; everything else is read-only, click to see the full text) | — |
+| Judgment criteria and instructions for the handling Agent | Settings › Source handling › the corresponding card (the box holds the effective full text and says whether it is "Follow the built-in" or "Custom"; when custom, "Follow the built-in again" clears that entry on the spot, main document §9.3) | — |
+| Keys for scripts and executors | Settings › Agents list › Rarely used (whether to merge it into "Outward API" is unchanged in this version) | — |
+| Interface language, Show raw values | Settings › General (stored only in this browser); the sign-in page has its own language switch | — |
+| Whether to remind for each kind of reminder and where to (one single choice that merges the two layers of destination and the on/off switch, 2026-11-23 v2, main document Decision 88) | The own page of that kind of reminder: question cards and answers on behalf in Reminders and pushes › How you hear about decisions; on-time, past the deadline, follow-up, 14 days without activity and reminders built into rules in Reminders and pushes › Automatic rules (the time rules for on-time reminders are in its "When to remind"); each schedule's results and schedules that did not come out on the schedule card; sources that cannot be read at the top of the Sources page; run failures in Settings › Agents; system alerts on the Status page; new proposals piling up (including how many count as piling up) on the Proposals page | A read-only overview in Settings › Reminders and pushes: one sentence per row plus "Change", linking to that entry; channel card: read-only "Pushed here: …" plus "Change" (to the overview) |
+| Default channel | Settings › Reminders and pushes | The last step of adding a channel can "Set as default channel" (initial value) |
+| Pause all reminders, daily limit, mute list, quiet hours, merge window | Settings › Reminders and pushes (saved per section; the mute list and merge window are under "More") | "When to remind" of on-time reminders: read-only "Quiet hours follow the global setting" |
+| ~~Categories and rules only you can confirm in person; which document changes to show me first~~ | **Cancelled (2026-11-20)**: high-risk categories and "write directly" for materials are cancelled; whether document changes are shown to you first is decided by the Agent's tier (new documents take effect directly, changes to existing ones depend on the tier, guidelines are always shown to you first) | Settings › I decide keeps only the other settings |
+| A channel's connection, secret, enable/disable and deletion; who may answer for me in the channel; channel keys | Settings › Reminder channels | — |
+| Writing model, scoring model, pause switch, risk-check time limit, which sources a model endpoint may receive (after a change, first see what a real message would send under the chosen scope; it saves only after you confirm) | Settings › Models | Status page: "Go test the connection", "Go restore" |
+| A source's enable/disable, project, handling, trusted senders, receiving key | Sources › that source | Status page: link |
+| Days to keep source originals | Settings › Storage | — |
+| The two screening lines, the trial switch | Sources › Thresholds | Third step of the backlog: link |
+| How many to spot-check per brief | Sources › Spot checks | — |
+| A schedule's time, project, content requirements, enable/disable | Schedules | Briefs page: a read-only link "Change the schedule" |
+| The switch for noting from chat | The project page | — |
+| Which sources a model endpoint may receive (the scope each source and each project whose chats are noted sends to model endpoints; since 2026-11-23 no longer configured one by one on the source page and project page) | Settings › Models | Top of the Sources page and the backlog: "Go choose" |
+| Who a key is for (Inside APA or an outside program) and an outside key's level per source (Nothing, Title only, Summary and opening, Everything; this also decides what it can read of item bodies and materials) | Where keys are issued and changed: Settings › Agents (that Agent's keys, Rarely used), Settings › Outward API | — |
+| An item's planned date, time slot and deadline | Item details › Schedule | Calendar: read-only; the new-item page can give initial values; "Plan time" on rows in Today and the item list changes the planned date and time slot (the same time-slot control and the same write API; the deadline is changed only in Schedule); "Reschedule" on Stale changes only the planned date |
+
+On upgrade, the kernel replaces old Agent cards with executors (main document §16.5): a card with a model becomes a separate Agent (the same program as the original, with its own permission card) and an executor of the same name, and the roles and assignments everywhere are replaced with the corresponding executors, so the owner does not need to save anything again in the interface. ~~The pre-upgrade compatibility cards (one per confirmed program) are ordinary Agents in the interface. The old "use it when nothing is specified" no longer appears; until the owner saves the roles for the first time, the two role rows preselect the old defaults and are marked "Keeps the old setting, takes effect after saving".~~ **Cancelled (2026-11-28)**: compatibility cards are removed (main document Decision 102).
+
+---
+
+## 5 Red dots and to-dos
+
+### 5.1 Three kinds of indicator, one overall rule
+
+The overall rule: **if there is no action the owner can take right now, do not indicate anything; every counted thing, when clicked, lands on a row with a main button.**
+
+| Style | Meaning | Where it is used |
+|---|---|---|
+| Solid red number | n things are waiting for you personally and stay stuck until you act | Only "For you to decide" |
+| Grey number | n entries can be handled; leaving them does not block anything | Proposals; Spot checks (only on its own tab, not bubbled up to the "Sources" entry) |
+| Status light (red or yellow, "n to handle") | n places in the system need you to act before they recover | Bottom of the navigation; the small dot next to "More" on phones |
+
+Cases with no indicator: the owner's own choices (pausing models, disabling a source, disabling a channel, setting a rule to off); things that recover by themselves (an occasionally late timer, a backlog waiting for the model to recover); things with nothing left to do (an expired backlog); the same thing already counted elsewhere (decision reminders go with question cards, system reminders with the Status page); data that cannot be fetched (show no number, and do not show "Normal" either).
+
+### 5.2 One by one
+
+| Indicator | What the number is | First screen when opened | Next-step button | When it does not appear |
 |---|---|---|---|---|
-| 等你决定（红） | 还没回答的问题数，加待确认的条数（Agent 启动请求、等你确认的文档修改），加待验收的事项数（2026-11-29，主文档 §6.4） | 问题卡，最紧的在最上；其下是待验收与待确认的行 | 卡上的选项；"验收通过"、"退回"（写意见）；"去确认" | 为 0 |
-| 建议（灰） | 未处理的建议条数 | 建议卡 | 接受、忽略、补到已有事项 | 为 0 |
-| 抽查（灰，只在页签上） | 待抽查的被跳过消息条数 | 待抽查列表 | 该看、确实不用 | 为 0 |
-| 状态灯 | "要你处理"的行数，按对象计 | 状态页"要你处理"一节 | 每行的主按钮 | 该节为空时写"运行正常"；只有仅供知晓时不亮灯，写"运行正常 · n 条提示"；模型已暂停时是中性的"模型已暂停" |
-| 今天页"要你处理" | 注意力汇总的原样汇总（§6.6 同一份数据只在一个页面列明细） | 每类一行几件，各带按钮；等你决定另列最前面至多 3 件的标题 | 去回答、去处理、去看建议、看运行记录、去看提醒 | 全都为 0 |
-| 今天页"要你处理"里的运行 | Agent 没做完或没跑起来、仍是该事项最近一次运行的（与状态页的运行故障同一份）；做完的不在今天页 | 一行"n 件 Agent 没做完"，下面先列 3 件，"还有 n 条"就地展开；每件一行：事项、为什么（结果没落账，或到点停止、事项状态未变） | 看原因（运行轨迹）、重跑、改派、放弃（可撤销） | 没有这样的运行 |
-| 今天页"提醒" | 还没确认的提醒，扣除决策类与系统类；条目都已处理的来源处理结论不算 | 每条一行：标题、摘要、类别、被压下的原因；来源处理结论另列条目 | 打开；知道了；条目可点，口头提醒可"转成事项"。Agent 替本人标过已读的不再出现，操作记录里那一行可"撤销"放回来 | 为 0 |
+| For you to decide (red) | The number of unanswered questions, plus pending confirmations (Agent launch requests, document changes waiting for your confirmation), plus items to review (2026-11-29, main document §6.4) | Question cards, the most urgent at the top; below them the rows to review and to confirm | The options on the card; "Accept", "Send back" (with a comment); "Go confirm" | When it is 0 |
+| Proposals (grey) | The number of unhandled proposals | Proposal cards | Accept, dismiss, add to an existing item | When it is 0 |
+| Spot checks (grey, only on the tab) | The number of skipped messages waiting for a spot check | The spot-check list | Worth a look, Really not needed | When it is 0 |
+| Status light | The number of "Needs you" rows, counted per object | The "Needs you" section of the Status page | The main button on each row | When that section is empty it reads "Running normally"; with only For-your-information entries the light stays off and it reads "Running normally · n notices"; when models are paused it is the neutral "Models paused" |
+| "Needs you" on Today | The attention summary as is (§6.6: the details of one set of data are listed on only one page) | One line per kind with a count, each with a button; For you to decide additionally lists the titles of the first 3 at the very top | Go answer, Go handle, See proposals, See the run log, See reminders | When everything is 0 |
+| Runs under "Needs you" on Today | Runs where the Agent did not finish or did not start and which are still the latest run of that item (the same data as run failures on the Status page); finished ones are not on Today | One line "n items the Agent did not finish", with the first 3 listed below and "n more" expanding in place; one line per item: the item and why (the result was not recorded, or it stopped at the time limit and the item's phase did not change) | See why (run trail), Rerun, Reassign, Give up (can be undone) | When there are no such runs |
+| "Reminders" on Today | Unacknowledged reminders, excluding decision and system reminders; source-handling results whose entries have all been handled do not count | One row each: title, summary, category, the reason it was held back; source-handling results list their entries separately | Open; Got it; entries are clickable, and a spoken reminder can be "Convert to item". Ones an Agent has marked read for the owner no longer appear; the corresponding row in the Activity log can "Undo" to bring them back | When it is 0 |
 
-"上次打开今天页"记在这台浏览器本地，与改动页"自上次访问以来"同一口径，换一台设备会重新算。
+"Last time Today was opened" is stored locally in this browser, using the same logic as "since your last visit" on the changes page; on another device it is counted afresh.
 
-**问题卡**：问题原文与截止；是哪件事（标题可点，带项目名）；谁在问、为什么问（一行，默认可见）；选项（有推荐时文字标出，样式不偏向）；"别的想法"。~~"只能你亲自确认"的问题旁一句"这类事只能你在这里定"，"为什么"链到设置 › 我来拍板。~~ **已取消（2026-11-20）**：没有"只能你亲自确认"的问题类别；Agent 替你答过的问题在 Agent 改动里标"Agent 替你答了"。回答之后卡片收成一行回执"已回答：某选项 · 查看事项"，本次停留期间保留。问题卡同样出现在事项详情顶部，所以从今天页、提醒、事项列表任何一处点进去都能直接回答。在这里回答始终是本人在 Web 的动作，不改变任何档位。
+**Question card**: the question text and its deadline; which item it is about (the title is clickable, with the project name); who is asking and why (one line, visible by default); the options (a recommended one is marked in text, with no visual bias); "Another idea". ~~Next to a question "only you can confirm in person", the line "Only you can decide this here", with "why" linking to Settings › I decide.~~ **Cancelled (2026-11-20)**: there is no category of questions "only you can confirm in person"; questions an Agent answered for you are marked "An Agent answered for you" in Agent changes. After answering, the card collapses into a one-line receipt "Answered: option X · See item", kept for the rest of this visit. The question card also appears at the top of item details, so you can answer directly no matter where you click in from: Today, a reminder or the item list. Answering here is always an action of the owner on the Web and does not change any tier.
 
-**问题只给要你决定的事**（主文档 §6.14 第 20 条）：内核侧不构造只有一个选项又不能写别的想法的问题；运行没跑起来、被拒的 Agent 操作是事件，不进这里、不计红点，分别出现在状态页与事项详情（§5.3、§9.4）；规则动作没完成、运行在拉起前被拒（含续接复核不通过）、来源登录失效同样是事件，只出现在状态页。跑完了没结论的卡选项是"我来处理""放弃"。Web 不逐条过滤问题：进不进"等你决定"由内核的阶段决定。
+**Questions only for things you must decide** (main document §6.14 item 20): the kernel does not construct a question that has only one option and does not allow another idea; a run that did not start and a rejected Agent operation are events, so they do not come here and are not counted in the red dot, appearing on the Status page and in item details respectively (§5.3, §9.4); a rule action that did not complete, a run rejected before launch (including a failed resume re-check) and an expired source login are likewise events and appear only on the Status page. For a card where the run finished without a conclusion, the options are "I'll handle it" and "Drop". The Web does not filter questions one by one: whether something enters "For you to decide" is decided by the kernel's phase.
 
-**内核生成的问题按类别码说人话**：带 `ask.code` 的问题，标题由词表（`web/src/app/vocab.ts` 的 `askCode`）按类别码与参数生成，问题原文与 `params.detail` 收在"详情"里；"谁在问"一行只写谁在问。没有 `code`、由系统问的问题是升级前的旧格式：照原文显示，旁边标"旧格式"。只有一个选项又不能写别的想法的旧卡不显示那个选项，只给一句"这张卡只有一个选项，不需要你决定"和"我知道了"（回答那个选项，事项回到进行中）；这是按问题的形状统一处理，不按卡片内容判断。
+**Questions generated by the kernel are rendered in plain words by category code**: for a question with `ask.code`, the title is generated by the vocabulary (`askCode` in `web/src/app/vocab.ts`) from the category code and parameters, and the question text and `params.detail` are folded into "Details"; the "who is asking" line only says who is asking. A question with no `code` asked by the system is in the old pre-upgrade format: show its text as is and mark it "Old format". An old card with only one option and no room for another idea does not show that option, only the line "This card has only one option; you don't need to decide" and "Got it" (which answers that option, and the item returns to open); this is handled uniformly by the shape of the question, not by judging the card's content.
 
-**待确认的行**只是摘要加链接，确认仍在权威位置完成（Agent 页的接入清单、材料页）。
+**Pending-confirmation rows** are only a summary plus a link; the confirmation itself still happens in the authoritative location (the onboarding checklist on the Agent page, the materials page).
 
-### 5.3 状态页逐条
+### 5.3 Status page, signal by signal
 
-信号本身、判定与清除条件全部沿用服务端与主文档 §15.2；Web 只按对象拆行、归类与措辞，`apa health` 的输出不受影响。每条"要你处理"的行固定三段：**问题一句、影响一句、一个主按钮**，主按钮写要做的事；另有一行小字写明它为什么还算待处理、怎样会自己消失（如运行故障"事项完成、放弃，或重跑改派后成功（或在跑）就消失"），条件与服务端的清除条件一致（主文档 §15.2）。链路熔断只对事项给"看这件事"；被拦下的是没有对象的命令时主按钮是"看这次运行"，链到发出它的运行。
+The signals themselves, how they are judged and when they clear all follow the server and main document §15.2; the Web only splits them into rows per object, groups them and words them, and the output of `apa health` is not affected. Every "Needs you" row has three fixed parts: **one sentence for the problem, one for the impact, and one primary button**, and the primary button names what to do; a further line of small text says why it still counts as pending and how it will go away by itself (for a run fault, "goes away once the item is done or dropped, or a rerun or reassignment succeeds (or is running)"), and the conditions are the same as the server's clear conditions (main document §15.2). A tripped chain gives "See this item" only for items; when what was blocked is a command with no object, the primary button is "See this run", linking to the run that issued it.
 
-| 信号 | 问题 | 影响 | 主按钮与落点 | 归类 |
+| Signal | Problem | Impact | Primary button and destination | Group |
 |---|---|---|---|---|
-| 来源读取失败 | "某来源连续 n 次没读到"；登录失效（服务端 `kind` 为 `auth_or_config`，或升级前留下的 `needs_input_item`）时"某来源要重新登录" | 这个来源的新消息进不来 | 去修 → 该来源详情 | 要你处理，每个来源一行 |
-| 来源已停用 | "某来源已停用" | — | 去启用 → 该来源 | 仅供知晓 |
-| Agent 后台运行超时 | "这件事的 Agent 后台运行超时了" | 这件事没做完 | 看这次运行 → 运行轨迹；次按钮看这件事 → 事项详情（**已变更（2026-11-29）**） | 要你处理，每次运行一行；排队数在仅供知晓；同样逐件列在今天页"要你处理" |
-| Agent 运行没跑起来（运行故障，带类别码） | 按类别码一句，如退出码 126："执行程序无法启动（没有运行权限）" | "结果没有落账，事项没被修改。"接下一步，如"先在这台电脑上给它运行权限，再重新开始；不修好重跑还会失败" | 看这件事 → 事项详情（不给"重新运行"：环境修好前重跑必然失败） | 要你处理，每件事一行；它不是问题，不进"等你决定" |
-| 提醒发不出去 | "n 条提醒没送到" | 你可能没收到，暂时放在今天页的提醒里 | 去看渠道 → 提醒渠道 | 要你处理 |
-| 自动连锁被叫停 | "Agent 连续自动派活层数太多，被拦下了" | 那件事停在半路，要你再派一次 | 看这件事 → 事项详情 | 要你处理，每件一行 |
-| 仓库规范不一致 | "n 个仓库的规范文件和 APA 里的不一样" | Agent 在这些仓库里看到的规范可能是旧的 | 去看项目 | 要你处理 |
-| 能力包没加载上 | "n 个能力包没加载上，暂用上一个版本" | 修好包文件后会自动重新加载 | 无网页动作；原因在显示原始值里 | 要你处理 |
-| 模型没配置或连不上 | "写作模型还没配置，有消息在等它"；"打分模型连续调用失败" | 新消息暂时筛不了；建议和简报暂时写不出来 | 去配置、去测试连接 → 设置 › 模型 | 要你处理，每个模型一行 |
-| 模型已暂停 | "模型已暂停，积下 n 条" | — | 去恢复 | 仅供知晓 |
-| 积压：等你选外发范围 | "n 条消息在等你选发给模型多少内容" | 选之前这些消息不会被筛 | 去选 → 设置 › 模型 | 要你处理 |
-| 积压：已放回，等你放开 | "n 条找回的消息等你放进建议" | — | 去放开 → 来源 | 要你处理 |
-| 积压：等模型恢复、暂停期间积下、已过期 | 一句话，带会不会自动处理（随重判窗口） | — | 无（暂停期间积下的给"去看来源"） | 仅供知晓 |
-| 规则被退回试运行 | "「某规则」的内容变了，已退回试运行" | 它现在只记录，不动手 | 去重新打开 → 那条规则 | 要你处理，每条规则一行 |
-| Agent 交回被拒 | 每条一行，原因按服务端的三种口径说人话："它的档位没放开这一步"（`tier_closed`）、"这一步只有你能做"（`hard_line`）、"超出了它的钥匙范围"（`out_of_scope`）；旧记录的原因码照旧说人话；没有原因码时写"原因没有记下，去操作记录看" | 结果没有落账，事项没被修改 | 按原因：档位没放开的"去看档位" → 该 Agent 页；只有你能做的"去处理" → 错误里的页面；超出范围的"看这个 Agent 的钥匙"；其余"看被拒的原因"。次按钮"看被拒的原因" → 操作记录（按对象筛选） | 要你处理，每次被拒一行 |
-| 动作没能完成（`other_alerts` 的 `notices`，带类别码） | 按类别码一句，如"需要的模型还没接"、"没能开始：<原因>" | 规则建的那一份："这一份已作废；修好后点「立即跑一次」，旧的也能重开"；其余："事项没被修改；修好后在讨论里重新 @ 执行者" | 有专门修法时主按钮写修法（去接模型、去恢复 → 设置 › 模型；去选外发范围 → 来源），次按钮"看这件事"；其余主按钮"看这件事" → 事项详情（没有事项时去操作记录） | 要你处理，每条一行；它不是问题，不进"等你决定" |
-| 其他告警（升级前没有类别码的） | "n 条其他告警" | — | 去看 → 操作记录 | 要你处理 |
-| 派出去的活久无回音 | "某事项派出去超过 24 小时没回音" | 这件事可能停了 | 去催或改派 → 进行中的那一行 | 要你处理 |
-| 定时器迟到 | "n 个定时迟到了；常发生时检查主机是否休眠" | — | 无 | 仅供知晓 |
+| Source read failed | "A source failed to read n times in a row"; when its login has expired (server `kind` is `auth_or_config`, or a `needs_input_item` left from before the upgrade): "A source needs to sign in again" | New messages from this source can't come in | Fix it → that source's details | Needs you, one row per source |
+| Source disabled | "A source is disabled" | — | Enable it → that source | For your information |
+| Agent background run timed out | "The Agent background run for this item timed out" | This item isn't finished | See this run → run trail; secondary button See this item → item details (**Changed (2026-11-29)**) | Needs you, one row per run; the queue count is under For your information; also listed item by item under "Needs you" on the Today page |
+| Agent run didn't start (run fault, with category code) | One sentence per category code, e.g. for exit code 126: "The program can't start (no permission to run)" | "The result was not recorded and the item was not changed." Followed by the next step, e.g. "First give it permission to run on this computer, then start again; rerunning without fixing it will fail again" | See this item → item details (no "Run again": rerunning before the environment is fixed is bound to fail) | Needs you, one row per item; it is not a question and does not go into "For you to decide" |
+| Reminders can't be sent | "n reminders were not delivered" | You may not have received them; they stay in the reminders on the Today page for now | See channels → Reminder channels | Needs you |
+| Automatic chain stopped | "An Agent dispatched work automatically too many levels deep and was stopped" | That item stopped halfway; you need to dispatch it again | See this item → item details | Needs you, one row per item |
+| Repository guidelines differ | "The guideline files in n repositories differ from those in APA" | Agents working in those repositories may see outdated guidelines | See projects | Needs you |
+| Capability packs failed to load | "n capability packs failed to load; using the previous version for now" | They reload automatically once the pack files are fixed | No web action; the reason is under Show raw values | Needs you |
+| Model not configured or unreachable | "The writing model isn't configured yet and messages are waiting for it"; "The scoring model failed several calls in a row" | New messages can't be screened for now; proposals and briefs can't be written for now | Configure it, Test connection → Settings › Models | Needs you, one row per model |
+| Models paused | "Models are paused; n have piled up" | — | Resume | For your information |
+| Backlog: waiting for you to choose the outbound scope | "n messages are waiting for you to choose how much content is sent to the model" | Until you choose, these messages are not screened | Choose → Settings › Models | Needs you |
+| Backlog: put back, waiting for you to release it | "n recovered messages are waiting for you to put them into proposals" | — | Release → Sources | Needs you |
+| Backlog: waiting for models to recover, piled up during a pause, expired | One sentence, saying whether it will be handled automatically (depends on the rejudge window) | — | None (those piled up during a pause get "See sources") | For your information |
+| Rule sent back to trial | "The content of "a rule" changed; it has been sent back to trial" | It now only records and doesn't act | Turn it back on → that rule | Needs you, one row per rule |
+| Agent result rejected | One row per rejection; the reason is put in plain words following the server's three kinds: "Its tier doesn't open this step" (`tier_closed`), "Only you can do this step" (`hard_line`), "Beyond the scope of its key" (`out_of_scope`); reason codes on old records are still put in plain words; with no reason code it says "The reason wasn't recorded; see the Activity log" | The result was not recorded and the item was not changed | By reason: tier not opened → "See tier" → that Agent's page; only you can do it → "Handle it" → the page named in the error; beyond scope → "See this Agent's keys"; otherwise "See why it was rejected". Secondary button "See why it was rejected" → Activity log (filtered by object) | Needs you, one row per rejection |
+| Action couldn't be completed (`notices` of `other_alerts`, with category code) | One sentence per category code, e.g. "The model it needs isn't connected yet", "Couldn't start: <reason>" | For the copy a rule created: "This copy has been voided; after fixing, click "Run once now" and the old one can be reopened too"; otherwise: "The item was not changed; after fixing, @ the executor again in the discussion" | When there is a specific fix, the primary button names it (connect a model, resume → Settings › Models; choose the outbound scope → Sources) and the secondary button is "See this item"; otherwise the primary button is "See this item" → item details (the Activity log when there is no item) | Needs you, one row each; it is not a question and does not go into "For you to decide" |
+| Other alerts (those without a category code from before the upgrade) | "n other alerts" | — | See them → Activity log | Needs you |
+| Dispatched work silent for a long time | "An item was dispatched more than 24 hours ago with no reply" | This item may have stalled | Nudge or reassign → that row under in progress | Needs you |
+| Timers late | "n timers were late; if this happens often, check whether the host sleeps" | — | None | For your information |
 
 ---
 
-## 6 保存与反馈
+## 6 Saving and feedback
 
-### 6.1 三种保存方式，按风险选
+### 6.1 Three ways to save, chosen by risk
 
-| 类型 | 适用 | 交互 | 反馈 |
+| Type | Applies to | Interaction | Feedback |
 |---|---|---|---|
-| 即改即存 | 单个开关或单选，可随时改回，不扩大权限：规则模式、用哪个执行者、在哪里做、分工、界面语言 | 改了就存 | 控件旁短暂写"已保存"；失败时控件回到原值，旁边写原因 |
-| ~~整块保存~~ | ~~多个字段共同表达一件事：Agent 基本信息、提醒与推送的每一节全局项、模型的一个端点、匹配规则~~ | ~~每块一个保存按钮~~ | **已变更（2026-11-28，本人拍板）**：设置各页的卡片一律即改即存，见下一行；只有模型的一个端点仍整块保存（地址、密钥、模型名要一起对，填到一半存进去会让端点坏掉，半把密钥会盖掉存着的那把），反馈同样是保存状态 |
-| 即改即存的卡片 | 设置各页的卡片（提醒与推送的每一节、Agent 页的权限与共用项、来源处理、笔记库、提醒渠道、存储的保留期、建议攒几条一推）、消息来源的启用开关 | 没有保存按钮：勾选、单选、下拉、分段按钮、删一行当场存；文字输入停手 800ms 或离开输入框时存；一次只存一份，存的时候又改了，存完再存一次 | 标题旁一个保存状态：保存中（小转圈）→ 已保存（2 秒后淡出）→ 失败常驻写"没保存：原因"，草稿不动；本地校验不过（如不是整数）同样写在这里、不发请求；有改动没存上时离开页面先问一句 |
-| 先看后果再确认 | 扩大权限或影响范围、不可撤回：完全放开、放开档位、允许在后台启动、外发范围、作废钥匙、删除 | 先出一句话的后果预览，再确认 | 同上；确认按钮写具体动作 |
-| 再输一次口令 | 造新权力的操作（发钥匙、填连接与模型凭据、登记来源、改工具权限与启动方式、改档位、外发范围、渠道回答人、物理删除、作废会话），距上次输口令超过 10 分钟时 | 服务端回 `reauth_required`，页面弹出口令框，输对后自动重试原操作 | 输错就地写原因；连续输错与登录一样会被锁定 |
-| 登录状态同步 | 打开页面时；写操作时本页的 CSRF 令牌已过时（别的标签页重新登录过） | 页面向服务端取当前会话的令牌，原操作自动重发一次 | 会话已失效或取不到令牌时回登录页 |
-| 单条操作失败 | 建议卡片上的操作；事项详情、材料、等你决定、今天页的操作 | 错误提示出现时滚到眼前并获得焦点 | 建议页的提示在发起操作的卡片内，卡片已不在时在页面顶部；确认框与已填内容保留，可重试 |
+| Save on change | A single switch or single choice that can be changed back at any time and doesn't widen permissions: rule mode, which executor to use, where to work, roles, interface language | Saved as soon as it changes | "Saved" appears briefly next to the control; on failure the control returns to its old value with the reason beside it |
+| ~~Save per block~~ | ~~Several fields that together express one thing: Agent basic information, each section of global items in reminders and pushes, one model endpoint, matching rules~~ | ~~One save button per block~~ | **Changed (2026-11-28, decided by the owner)**: cards on the settings pages are all saved on change, see the next row; only one model endpoint is still saved as a block (address, key and model name must be right together; saving it half-filled would break the endpoint, and half a key would overwrite the stored one), and the feedback is likewise a save status |
+| Cards saved on change | Cards on the settings pages (each section of reminders and pushes, the permissions and shared items on the Agent page, source handling, note vaults, reminder channels, storage retention, how many proposals to collect per push), the enable switch of a source | No save button: checkboxes, single choices, drop-downs, segmented buttons and deleting a row save on the spot; text input saves 800ms after you stop typing or when you leave the field; only one save at a time, and if you change something while saving, it saves again afterwards | One save status beside the title: saving (small spinner) → saved (fades out after 2 seconds) → failure stays and says "Not saved: reason", with the draft kept; a failed local check (such as not an integer) is also shown here and sends no request; leaving the page with unsaved changes asks first |
+| See the consequence, then confirm | Widens permissions or scope, or can't be undone: fully open, opening a tier, allowing background start, outbound scope, voiding a key, deleting | A one-sentence preview of the consequence first, then confirm | As above; the confirm button names the specific action |
+| Enter the password again | Operations that create new power (issuing keys, filling in connection and model credentials, registering sources, changing tool permissions and how runs start, changing tiers, outbound scope, channel answerers, permanent deletion, voiding sessions), when the password was last entered more than 10 minutes ago | The server returns `reauth_required`, the page shows a password box, and after the right password the original operation is retried automatically | A wrong password shows the reason on the spot; repeated wrong entries lock you out the same way as signing in |
+| Sign-in state sync | When a page opens; when this page's CSRF token is stale on a write (another tab signed in again) | The page fetches the current session's token from the server and resends the original operation once | When the session has expired or no token can be fetched, back to the sign-in page |
+| A single operation failed | Operations on proposal cards; operations on item details, materials, For you to decide and the Today page | When an error message appears it scrolls into view and takes focus | On the Proposals page the message is inside the card that started the operation, or at the top of the page when the card is gone; the confirm box and anything already filled in stay, and you can retry |
 
-**各页的提醒单选（2026-11-23 v2，主文档 §7.4"在哪改"、决定 88）**：每类提醒在它自己的页面上一行——标题、一个单选（推到手机（默认渠道名）、在对话里马上告诉我、下次聊天时告诉我、不提醒（在某处能看到）；"手机和对话都发"只在当前就是它时出现，告警类没有"下次聊天时"）、一句开关后果、一句按当前数据的预览（取自 `GET /settings/notify/overview` 与到点提醒的预览接口），长解释（安静时段与合并怎么对它、对话收不到时怎样、按优先级的覆盖）收在"说明"里。即改即存，写的是同一组策略字段：有产生开关的类选"不提醒"只关开关；规则在试运行时写"试运行中：本周本来会提醒 n 次"并给"改成正式"。现在不会出现的类不显示。界面上不出现"产生""推给 Agent""Agent 收不到时""节流""主会话"这些词。**设置 › 提醒与推送**只留全局项：暂停所有提醒（可设自动恢复时间）、默认渠道（写明现在有哪几类推到这里）、安静时段（含临近截止的问题照样发）、每天最多推几条（写今天已推几条）；"更多"里是暂停名单与合并窗口；下面一张只读总览，每类一行：现在怎么送、按当前数据、在哪改（链到那一项），不提醒与不会出现的排在最后。
+**The reminder choice on each page (2026-11-23 v2, main document §7.4 "Where to change it", Decision 88)**: each kind of reminder is one row on its own page — a title, a single choice (push to my phone (default channel name), tell me in the chat right away, tell me next time we chat, don't remind me (visible somewhere); "Both phone and chat" appears only when it is the current value, and alert kinds have no "next time we chat"), one sentence on the consequence of the switch, and one sentence of preview from current data (from `GET /settings/notify/overview` and the on-time reminder preview endpoint); the long explanation (how quiet hours and merging treat it, what happens when the chat can't receive it, overrides by priority) is folded into "Details". Saved on change, writing the same set of policy fields: for kinds that have a produce switch, choosing "don't remind me" only turns that switch off; when the rule is in trial it says "In trial: would have reminded n times this week" and offers "Make it official". Kinds that can't appear right now are not shown. The words "produce", "push to Agent", "when the Agent can't receive it", "throttle" and "main session" do not appear in the interface. **Settings › Reminders and pushes** keeps only the global items: Pause all reminders (an automatic resume time can be set), the default channel (saying which kinds currently push there), quiet hours (questions near their deadline are still sent), how many pushes per day at most (saying how many were pushed today); "More" holds the mute list and the merge window; below them is a read-only overview, one row per kind: how it is sent now, what current data gives, where to change it (linking to that item), with don't-remind and can't-appear kinds last.
 
-到点提醒的时间规则（工作开始与结束时间、哪些天算工作日、非工作日顺延、开始提醒与截止提醒、截止提前几分钟、同一件事几分钟内不重复、每天最多几件与几条消息）收在提醒与推送 › 自动规则 › 到点提醒下的"什么时候提醒"里，改任何一项草稿，预览随之重算；开不开由上面的单选决定，这里没有第二个开关；安静时段沿用全局，这里只写明现值。~~矩阵上的两个"晚点送"判断开关~~ **已取消（2026-11-23）**：见主文档 §7.4。
+The time rules of on-time reminders (work start and end times, which days are working days, carrying over from non-working days, start reminders and due reminders, how many minutes before the deadline, not repeating the same item within some minutes, at most how many items and messages per day) are folded into "When to remind" under Reminders and pushes › Automatic rules › On-time reminders; changing any draft item recomputes the preview; whether it is on is decided by the single choice above, and there is no second switch here; quiet hours follow the global setting, and only the current value is shown here. ~~The two "send later" judgment switches on the matrix~~ **Cancelled (2026-11-23)**: see main document §7.4.
 
-接口仍按策略的段替换，这是实现细节；界面上的一块按使用者的一件事切。全局项拆成"暂停所有提醒、默认渠道、安静时段、每天最多推几条、暂停名单、合并窗口"几节，每节保存时发整段打扰策略：已保存的原样带回，只换这一节改过的字段，别的节没保存的草稿不带上；默认渠道一节带上矩阵（只换 `default_channel`），其余节不带矩阵；各页的提醒单选改的是哪一行就只换那一行，旧的路由键原样带回。Agent 页、提醒与推送的各块与对我说话的语言、语气在没有改动时保存不可点；其余页面的卡片仍可直接保存，载荷与改版前一致。
+The API still replaces the policy by section; that is an implementation detail. A block in the interface is cut along one thing the user is doing. The global items are split into the sections "Pause all reminders, default channel, quiet hours, how many pushes per day at most, mute list, merge window", and saving a section sends the whole interruption policy: what was saved is sent back as is, only the fields changed in this section are replaced, and unsaved drafts in other sections are not included; the default-channel section carries the matrix (replacing only `default_channel`), and the other sections don't carry the matrix; the reminder choice on each page replaces only the row it changes, and old route keys are sent back as is. On the Agent page, the blocks of Reminders and pushes, and the language and tone used with me, save is disabled when nothing changed; cards on other pages can still be saved directly, with the same payload as before the redesign.
 
-### 6.2 通用规则
+### 6.2 General rules
 
-1. 保存成功只说"已保存"，不带版本号；版本号只在显示原始值里出现。
-2. 每个状态句后面跟动作，例如"给它一把钥匙"旁是"生成钥匙"；"还没收到它的启动请求"下是在它所在机器上要运行的那条命令。
-3. 只显示一次的钥匙明文出现在触发它的按钮旁，不放到页面顶部。
-4. 对象超过两三个、每个对象的设置超过一屏时用列表加单页（Agent 适用；渠道现状保留卡片）。
-5. 新建之后直接进入该对象的页面，由清单带着做完剩下的步骤。
-6. 技术参数进"高级"，默认折叠：启动命令原文、会话参数、关联键、定时表达式、超时与批量上限。
-7. 原始数据（声明原文、ID、英文原因）只在显示原始值打开时出现，或收在"高级"里。
-8. 设置页上的设置都是保存即生效（同时运行数、连锁层数、后台运行时限等，主文档 §16.2），不加"重启后生效"之类的提示；确实要重启内核才生效的（监听地址、`public_url`、各项上限与保留期的初值等运行配置）只在 `config.yaml` 里，不放进设置页。后台运行时限这类按运行定的值，对改完之后拉起的运行生效，在跑的不变，卡片说明里写明。
+1. A successful save only says "Saved", with no version number; version numbers appear only under Show raw values.
+2. Every status sentence is followed by an action; for example "Give it a key" is next to "Generate key", and under "Haven't received its start request yet" is the command to run on the machine it is on.
+3. A key shown in plaintext only once appears next to the button that produced it, not at the top of the page.
+4. When there are more than two or three objects and each object's settings take more than one screen, use a list plus a page per object (applies to Agents; channel status keeps its cards).
+5. After creating something, go straight to that object's page, where a checklist leads you through the remaining steps.
+6. Technical parameters go into "Advanced", collapsed by default: the original start command, session parameters, correlation keys, schedule expressions, timeouts and batch limits.
+7. Raw data (the original declaration, IDs, English reasons) appears only when Show raw values is on, or folded into "Advanced".
+8. Settings on settings pages all take effect on save (number of simultaneous runs, chain depth, background run time limit and so on, main document §16.2), with no hint like "takes effect after restart"; what really needs a kernel restart (listen address, `public_url`, initial values of limits and retention, and other run configuration) is only in `config.yaml` and is not put on settings pages. Values decided per run, such as the background run time limit, apply to runs started after the change and leave running ones unchanged, and the card's description says so.
 
-### 6.3 Agent 页面
+### 6.3 Agent page
 
-| 步骤 | 页面与动作 |
+| Step | Page and action |
 |---|---|
-| 1 | 设置 › Agent › 接入新的程序：给它一把钥匙，在它所在机器上运行页面给出的命令，它提交启动声明后出现在列表里（待确认）。~~添加 Agent：选用哪个程序，填名字，点创建~~ **已取消（2026-11-28）**：Agent 卡取消，Agent 由声明确认产生（主文档决定 102） |
-| 2 | 页面顶部接入清单"还差 n 步就能用"：①给它一把钥匙，点"生成钥匙"，明文就在这一行，点"我已保存"；②允许 APA 在后台启动它，点"查看并允许"，先看到声明名与版本、要运行的命令、谁提交的、与生效中的版本相比改了什么，再允许或拒绝；命令在本机不存在、在临时目录里或像测试替身时，不点开也醒目警示（主文档 §14.12）。没收到启动请求时写"还没收到它的启动请求"并给出要在它所在机器上运行的命令。已允许的这一步旁有"停用"：停用后这一步写"已停用：APA 不会在后台启动它"，它的执行者在选人处置灰，已在跑的照常跑完；"重新启用"把它放回待确认，再"查看并允许"一次才生效（主文档 §14.12）。归属不明、最近由这个程序使用的钥匙在清单里一行"归给它" |
-| 3 | 清单全部完成后写"已接好，可以用了"。后台权限默认"只看"，要放大在后台权限一块改，选"完全放开"先列出这一档给它的全部工具再确认；档位默认"只整理"，改成更高的档先预览一句"将允许：……"，确认后生效 |
-| 4 | 确认后它下面有了执行者（声明没列时自动带一个同名执行者）；要它干日常的活，到执行者页的分工里选它的执行者。~~页面上一行说它现在是不是日常或主 Agent，链到列表顶部的分工~~ **已取消（2026-11-28）** |
+| 1 | Settings › Agents › Connect a new program: give it a key, run the command the page gives on the machine it is on, and once it submits its start declaration it appears in the list (pending confirmation). ~~Add Agent: choose which program to use, fill in a name, click Create~~ **Cancelled (2026-11-28)**: the Agent card was removed; Agents come from confirming declarations (main document Decision 102) |
+| 2 | The onboarding checklist at the top of the page, "n more steps before it can be used": ① give it a key: click "Generate key", the plaintext is right on this row, click "I've saved it"; ② allow APA to start it in the background: click "Review and allow", which first shows the declaration name and version, the command to run, who submitted it and what changed compared with the version in effect, then allow or reject; when the command doesn't exist on this machine, sits in a temporary directory or looks like a test double, a prominent warning shows without opening it (main document §14.12). When no start request has been received it says "Haven't received its start request yet" and gives the command to run on the machine it is on. Next to this step, once allowed, is "Disable": after disabling, the step says "Disabled: APA won't start it in the background", its executors are greyed out where executors are chosen, and runs already going finish as usual; "Enable again" puts it back to pending confirmation, and it takes effect only after "Review and allow" once more (main document §14.12). Keys whose owner is unclear and were recently used by this program get a row "Assign to it" in the checklist |
+| 3 | When the checklist is complete it says "Connected, ready to use". Background permission defaults to "View only"; to widen it, change it in the background permission block, and choosing "Fully open" first lists all the tools this level gives it before confirming; the tier defaults to "Organize only", and changing to a higher tier first previews one sentence "This will allow: …", taking effect after confirmation |
+| 4 | After confirmation it has executors under it (when the declaration lists none, an executor with the same name is added automatically); to have it do everyday work, choose its executor in the roles on the Executors page. ~~A line on the page says whether it is currently the daily or main Agent, linking to the roles at the top of the list~~ **Cancelled (2026-11-28)** |
 
-在哪里做：单选"单独在后台做（不打扰对话）"或"在和你的对话里接着做"，即改即存；程序不支持唤醒时第二项置灰，说明还缺哪一项，"怎么打开"折叠逐项列出。待确认的启动请求改了能不能在对话里接着做时，清单里多一行"这次变化：……"。~~被谁使用：多少条规则、多少个定时安排、多少件进行中的事单独指定了它~~ **已取消（2026-11-28）**：指定的是执行者，不是 Agent。高级：这个 Agent 的钥匙（"给谁"两张单选卡片：Agent 本人、执行者交回结果，各带一句能做什么、不能做什么；作废前先确认）与启动方式原文。
-
-
-### 6.4 渲染出错
-
-页面或页面里的一块渲染时出错，只换掉出错的那一块，不整页空白：外壳按路由给内容区包一道错误边界，出错时导航与工具条照常，内容区显示"这一页没能显示出来"、一句"可能是一时的问题，点重试；还不行就刷新页面"和"重试"；换页时自动复原。页面里独立的区块（今天页与事项列表的每个项目组、Agent 交回的、提醒、久未推进；侧边速览的内容；事项详情的右栏、挂靠消息与经过；等你决定的每张问题卡、建议页的每张建议卡、执行者页的每张卡、定时安排的每张卡）各自再包一道，出错只影响该块，提示写"这一块没能显示出来"。提示沿用空状态的版式，不露堆栈与内核词；错误连同组件堆栈写进浏览器控制台。错误边界只防白屏，具体缺陷照常修，不用它代替修。
+Where to work: a single choice between "Work separately in the background (doesn't disturb the chat)" and "Continue in the chat with you", saved on change; when the program doesn't support waking, the second option is greyed out with what is still missing, and "How to turn it on" folds out the items one by one. When a pending start request changes whether it can continue in the chat, the checklist gets an extra row "This change: …". ~~Used by: how many rules, schedules and in-progress items name it specifically~~ **Cancelled (2026-11-28)**: what is named is an executor, not an Agent. Advanced: this Agent's keys (two single-choice cards for "for whom": the Agent itself, and executors handing back results, each with one sentence on what it can and can't do; voiding asks for confirmation first) and the original start method.
 
 
-### 6.5 全站外观（2026-11-28，交互改版）
+### 6.4 Render errors
 
-全站同一套外观，不留新旧两种（页内所有折叠，含原生的，都有展开收起的高度过渡）：宽屏时外框与侧栏是纸色，内容放在一块圆角面板里并跟随窗口宽度（设置页的内容区限宽约 920px，事项详情两栏）；页头是一条工具条（入口名 › 页签，右侧跳转），页面标题是一行小标题，区块标题是一行灰色小字；列表一律是整宽扁平行（单行 36、两行约 52，行间一条淡线），分组是可折叠的吸顶细条；卡片只有一圈细线、不浮起；按下的筛选按钮与分段按钮是浅灰底，不反黑。第一次加载一律是照页面形状画的骨架，空一律是"一句话加一个动作"的空状态，渲染出错见 §6.4。页面上的提醒方式（建议页、消息来源、状态页）收成一行折叠，从设置页带锚点跳过来时展开。配色、字体沿用纸墨（暖纸底、墨色字、宋体标题、朱砂只给等你决定），不加新颜色。
+When a page or a block in it fails to render, only the failed block is replaced and the page never goes blank: the shell wraps the content area in an error boundary per route; on error the navigation and toolbar work as usual, and the content area shows "This page couldn't be displayed", one sentence "It may be a passing problem; click Retry. If that doesn't help, refresh the page" and "Retry"; it resets automatically when you change pages. Independent blocks within a page (each project group on the Today page and the item list, what Agents handed back, reminders, stale; the contents of the side preview; the right column of item details, attached messages and trail; each question card in For you to decide, each proposal card on the Proposals page, each card on the Executors page, each card in Schedules) each get their own boundary, so an error affects only that block, and the message says "This block couldn't be displayed". Messages follow the empty-state layout and show no stack trace or kernel terms; the error and the component stack are written to the browser console. Error boundaries only prevent blank screens; actual defects are fixed as usual, not replaced by boundaries.
 
-### 6.6 排版与长内容
 
-改页面或新增页面前先读这一节。规则对齐开源项目 Multica 的 Web 前端（`multica-ai/multica`，`packages/views` 与 `packages/ui`；下文"出处"均指该仓库），配色与字体仍按 §6.5。
+### 6.5 Site-wide look (2026-11-28, interaction redesign)
 
-**信息密度**。列表行单行高 36、两行约 52；元信息（谁、何时、状态、模型与思考档、在哪）放在标题下的一行灰色小字（12–13px），用" · "分隔，顺序固定为：谁 · 何时或已跑多久 · 状态 · 模型与思考档 · 在哪；放不下时截断，不换成多行。操作按钮放在行尾或这一行下面，不夹在正文中间。出处：`packages/ui/styles/tokens.css`（`--issue-row-height: 36px`）、`packages/views/issues/components/comment-card.tsx`（评论头一行：名字、相对时间、徽标，操作靠右）。
+One look across the whole site, with no old and new versions side by side (every fold on a page, native ones included, animates its height when opening and closing): on wide screens the frame and sidebar are paper-coloured and the content sits in a rounded panel that follows the window width (the content area of settings pages is limited to about 920px; item details has two columns); the page header is a toolbar (entry name › tab, jump on the right), the page title is one line of small heading, and section titles are one line of small grey text; lists are always full-width flat rows (36 for one line, about 52 for two, with a faint line between rows), and groups are collapsible sticky thin bars; cards have only a thin outline and don't float; pressed filter buttons and segmented buttons have a light grey background, not inverted black. The first load is always a skeleton drawn in the shape of the page, empty is always the empty state of "one sentence plus one action", and render errors are in §6.4. Reminder methods on pages (Proposals page, Sources, Status page) are collapsed into one folding row, which expands when you jump in from the settings page with an anchor. Colours and fonts keep the paper-and-ink look (warm paper background, ink-coloured text, serif headings, vermilion only for For you to decide), with no new colours.
 
-**长文本一律收起**。用户或 Agent 写的长内容（追加要求、回报、进展、提醒正文、讨论发言、建议摘要、来源摘要、问题说明、操作记录里的句子与改前改后的值）默认只露出摘要，超过才给"展开全文"，展开后可"收起"：
+### 6.6 Layout and long content
 
-| 出现的位置 | 默认露出 |
+Read this section before changing or adding a page. The rules follow the web front end of the open-source project Multica (`multica-ai/multica`, `packages/views` and `packages/ui`; "Source" below always means that repository); colours and fonts still follow §6.5.
+
+**Information density**. List rows are 36 high for one line and about 52 for two; metadata (who, when, status, model and thinking level, where) goes in one line of small grey text (12–13px) under the title, separated by " · ", in the fixed order: who · when or how long it has run · status · model and thinking level · where; when it doesn't fit it is truncated, not wrapped onto several lines. Action buttons go at the end of the row or below that line, never in the middle of the text. Source: `packages/ui/styles/tokens.css` (`--issue-row-height: 36px`), `packages/views/issues/components/comment-card.tsx` (comment header on one line: name, relative time, badges, actions on the right).
+
+**Long text is always collapsed**. Long content written by the user or an Agent (added instructions, reports, progress, reminder text, discussion comments, proposal summaries, source summaries, question explanations, sentences and before/after values in the Activity log) shows only a summary by default, offers "Show all" only when it is longer, and can be collapsed again with "Show less" after expanding:
+
+| Where it appears | Shown by default |
 |---|---|
-| 列表行、卡片里的一条（最近交回、追加要求、挂靠消息摘要） | 首行或 2–3 行 |
-| 操作记录、运行轨迹、讨论流里的事件句子，改前改后的值 | 2 行 |
-| 建议卡、提醒卡、来源事件的摘要 | 3 行 |
-| 讨论里的一条发言 | 6 行 |
-| 详情页的正文（事项正文、问题说明） | 12 行 |
-| 整篇文档的阅读页（材料正文、托管材料、简报正文） | 全文，不收起 |
+| One entry in a list row or card (recently handed back, added instructions, attached-message summary) | First line or 2–3 lines |
+| Event sentences in the Activity log, run trail and discussion thread, before/after values | 2 lines |
+| Summaries of proposal cards, reminder cards and source events | 3 lines |
+| One comment in a discussion | 6 lines |
+| Body text on a details page (item body, question explanation) | 12 lines |
+| Reading pages for whole documents (material body, hosted material, brief body) | Everything, not collapsed |
 
-是否出现开关按实际渲染的高度判定，宽度变了重新判定（窄屏换行变多时照样收起）；4 行以上的块只多出一行时不收。只露首行的摘要开关在同一行右侧，其余在内容下方。出处：`packages/views/agents/components/agent-instructions-section.tsx`（收起高度、实测 `scrollHeight` 加 `ResizeObserver`、开关在框下）。
+Whether the toggle appears is decided by the actually rendered height and decided again when the width changes (still collapsed when a narrow screen adds more line breaks); a block of 4 or more lines that is only one line over is not collapsed. For summaries that show only the first line, the toggle sits on the right of the same line; otherwise it sits below the content. Source: `packages/views/agents/components/agent-instructions-section.tsx` (collapsed height, measured `scrollHeight` plus `ResizeObserver`, toggle below the box).
 
-**条数多的列表先列几条**。卡片里的子列表（手上的事、最近交回）与"要你处理"里同一类的明细先列前几条（手上的事 5 条，交回与要你处理每类 3 条），其余点"还有 n 条"就地展开；只多一条时直接全列。出处：`packages/views/issues/components/execution-log-section.tsx`（`LIST_ROWS = 3`，其余"更多 n 条"）。
+**Long lists show the first few entries**. Sub-lists inside cards (items on hand, recently handed back) and the details of one kind under "Needs you" show the first few entries (5 items on hand; 3 per kind for handed back and Needs you), and the rest expand in place with "n more"; when there is only one more, all are listed. Source: `packages/views/issues/components/execution-log-section.tsx` (`LIST_ROWS = 3`, the rest "n more").
 
-**单行截断**。标题、元信息行、摘要行单行显示，超出用省略号截断；容器要允许收缩（弹性布局里的子项设最小宽度 0），不让一行把整栏撑宽。出处：`packages/views/issues/components/inline-comment-run.tsx`（`min-w-0 truncate`）。
+**Single-line truncation**. Titles, metadata lines and summary lines show on one line and are truncated with an ellipsis when too long; containers must be allowed to shrink (children in a flex layout get a minimum width of 0), so that no line stretches the whole column. Source: `packages/views/issues/components/inline-comment-run.tsx` (`min-w-0 truncate`).
 
-**右栏不随正文撑开**。详情页的右栏（属性、排期、执行者）宽度固定在约 260–420px 之间，正文一栏可收缩；正文里再长的内容也只在正文一栏里换行或滚动。窄屏（≤ 820px）右栏排到正文下面，不并排。出处：`packages/views/issues/components/issue-detail.tsx`（右栏 `defaultSize 320`、`minSize 260`、`maxSize 420`）。
+**The right column doesn't stretch with the body**. The right column of a details page (properties, schedule, executor) has a width fixed between about 260 and 420px, and the body column can shrink; however long the content in the body is, it wraps or scrolls only within the body column. On narrow screens (≤ 820px) the right column goes below the body, not side by side. Source: `packages/views/issues/components/issue-detail.tsx` (right column `defaultSize 320`, `minSize 260`, `maxSize 420`).
 
-**代码块、表格、长链接**。代码块在框内横向滚动；表格包在可横向滚动的框里；行内代码、长链接、长串 JSON 在任意位置折行。页面在 1440 与 390 宽度下都不得出现整页横向滚动。出处：`packages/ui/markdown/Markdown.tsx`、`CodeBlock.tsx`（`overflow-x-auto`、`break-words`）。
+**Code blocks, tables, long links**. Code blocks scroll horizontally inside their box; tables are wrapped in a horizontally scrollable box; inline code, long links and long JSON strings wrap at any position. At widths of 1440 and 390 a page must never scroll horizontally as a whole. Source: `packages/ui/markdown/Markdown.tsx`, `CodeBlock.tsx` (`overflow-x-auto`, `break-words`).
 
-**窄屏**。390 宽度下：元信息行照样单行截断；行尾按钮换到下一行；右栏到正文下方；收起的行数与宽屏相同。
+**Narrow screens**. At a width of 390: metadata lines are still truncated to one line; buttons at the end of a row move to the next line; the right column goes below the body; the number of collapsed lines is the same as on wide screens.
 
-**同一份数据只在一个页面列明细**。今天页"要你处理"只给汇总：每一类（等你决定（含待验收，与"等你决定"的红色数字同口径）、Agent 没做完、系统问题、新建议、未读提醒）一行"几件 + 去处理的按钮"，等你决定与 Agent 没做完另列最前面至多 3 件，一件一行；明细在各自的页面（等你决定、建议、状态与运行记录）。今天页不再列建议明细。出处：Multica 的收件箱只列每条通知的一行标题，正文在对应的 issue 里（`packages/views/inbox`）。
+**The same data is listed in detail on only one page**. "Needs you" on the Today page gives only totals: one row per kind (For you to decide (including To review, counted the same way as the red number on "For you to decide"), Agent didn't finish, system problems, new proposals, unread reminders) with "how many + a button to handle them", and For you to decide and Agent didn't finish additionally list up to 3 items at the top, one per row; the details are on their own pages (For you to decide, Proposals, Status and Run log). The Today page no longer lists proposal details. Source: Multica's inbox lists only a one-line title per notification, with the body in the corresponding issue (`packages/views/inbox`).
 
-**事项状态图标**。事项的状态在全站只用一套图标显示（列表行首、项目页按阶段分组的组头、详情属性栏、讨论流里子事项的状态、委派、搜索结果、执行者手上的事），形状分阶段，颜色分要不要人处理，悬停与读屏给中文状态名；事项列表与项目页顶部有可展开的"状态图例"。看板视图的列头用同一套图标。
+**Item status icons**. An item's status is shown with only one set of icons across the site (the start of list rows, group headers by phase on project pages, the properties column of details, child item status in the discussion thread, delegation, search results, items on an executor's hands): the shape tells the phase and the colour tells whether someone needs to act; hovering and screen readers give the status name in the interface language; the item list and project pages have an expandable "Status legend" at the top. The column headers of the board view use the same set of icons.
 
-| 状态 | 形状 | 颜色 |
+| Status | Shape | Colour |
 |---|---|---|
-| 建议 | 一圈点 | 浅灰 |
-| 进行中 | 空心圆 | 墨灰 |
-| 正在跑（有运行在跑） | 圆里半饼 | 琥珀（提示色） |
-| 等待中 | 圆里四分之三饼 | 浅灰 |
-| 等你决定 | 圆里实心点 | 朱砂 |
-| 待验收 | 圆里一个勾 | 朱砂 |
-| 卡住了（最近一次运行没做完） | 圆里一道斜杠 | 朱砂 |
-| 已完成 | 实心圆带勾 | 浅灰 |
-| 已放弃 | 圆里一个叉 | 浅灰 |
+| Proposed | A ring of dots | Light grey |
+| Open | Hollow circle | Ink grey |
+| Running (a run is going) | Half pie in a circle | Amber (hint colour) |
+| Waiting | Three-quarter pie in a circle | Light grey |
+| For you to decide | Solid dot in a circle | Vermilion |
+| To review | A tick in a circle | Vermilion |
+| Stuck (the latest run didn't finish) | A slash in a circle | Vermilion |
+| Done | Solid circle with a tick | Light grey |
+| Dropped | A cross in a circle | Light grey |
 
-朱砂只给要你处理或出了问题的，结束的一律浅灰。结束与建议看阶段；其余按"卡住了 > 等你决定 > 待验收 > 正在跑 > 等待中 > 进行中"取第一个成立的。正在跑与卡住了取外壳已有的正在跑与状态页运行故障，不另发请求。出处：`packages/views/issues/components/status-icon.tsx`（14 格、外圈加内饼、blocked 为斜杠、cancelled 为叉）。
+Vermilion is only for what needs you or has gone wrong; everything finished is light grey. Finished and proposed are decided by phase; for the rest, the first that holds in "Stuck > For you to decide > To review > Running > Waiting > Open" is taken. Running and Stuck come from the shell's existing running state and the run faults of the Status page, with no extra request. Source: `packages/views/issues/components/status-icon.tsx` (14 px, outer ring plus inner pie, blocked as a slash, cancelled as a cross).
 
-**共用组件，页面不另写**。以上规则只在 `web/src/app/ui` 里实现一次，页面直接用：
+**Shared components; pages don't write their own**. The rules above are implemented only once, in `web/src/app/ui`, and pages use them directly:
 
-| 用途 | 组件 |
+| Purpose | Component |
 |---|---|
-| 块级长正文（Markdown 加收起） | `LongText`（`web/src/app/ui/feedback.tsx`） |
-| 任意内容加收起（句子、代码、改前改后的值） | `Clamp`（同上） |
-| 条数上限加"还有 n 条" | `CappedList`（同上） |
-| 单行截断 | 样式类 `.line-1`（`web/src/app/ui/ui.css`） |
-| 原样显示的文字（模板全文、命令、JSON、差异、来源原文） | `PreText`（`web/src/app/ui/PreText.tsx`） |
-| "正在筛"一行与清除筛选 | `FilterTags`（`web/src/app/ui/FilterTags.tsx`） |
-| 事项状态 | `StatusIcon`、`StatusTag`、`StatusLegend`，状态合成用 `useStatusOf` 或 `statusOf`（`web/src/app/ui/StatusIcon.tsx`） |
+| Block-level long body (Markdown plus collapsing) | `LongText` (`web/src/app/ui/feedback.tsx`) |
+| Collapsing for any content (sentences, code, before/after values) | `Clamp` (same file) |
+| Entry limit plus "n more" | `CappedList` (same file) |
+| Single-line truncation | Style class `.line-1` (`web/src/app/ui/ui.css`) |
+| Text shown verbatim (full templates, commands, JSON, diffs, source originals) | `PreText` (`web/src/app/ui/PreText.tsx`) |
+| The "Filtering by" line and clearing filters | `FilterTags` (`web/src/app/ui/FilterTags.tsx`) |
+| Item status | `StatusIcon`, `StatusTag`, `StatusLegend`; status is composed with `useStatusOf` or `statusOf` (`web/src/app/ui/StatusIcon.tsx`) |
 
-**原样显示的文字**（2026-11-29）。给 Agent 的说明全文、命令行、声明与请求的 JSON、材料差异、来源原文这类要保留换行与缩进的文字一律用 `PreText`：保留换行与缩进，长行与长串（命令、路径、JSON、长链接）在任意位置折行，宽度不超出所在的卡片或行（在弹性布局的行里也独占一行、可收缩），超过约 32 行在框内滚动；亮色、暗色与 390 宽度下展开后都不出现整页横向滚动。
+**Text shown verbatim** (2026-11-29). Text whose line breaks and indentation must be kept, such as the full text of what Agents are told, command lines, the JSON of declarations and requests, material diffs and source originals, always uses `PreText`: line breaks and indentation are kept, long lines and long strings (commands, paths, JSON, long links) wrap at any position, the width never exceeds the card or row it sits in (in a flex row it also takes a line of its own and can shrink), and beyond about 32 lines it scrolls inside its box; when expanded in light mode, dark mode and at a width of 390, no page scrolls horizontally as a whole.
 
-页面不直接用块级 `Markdown`（整篇文档的阅读页除外），不直接写 `<pre>`，不在页面样式里自写 `line-clamp`、`text-overflow`，不用 `<Val k="phase">` 显示阶段；`web/src/app/long-text.check.test.ts` 在 CI 里检查这四条（并核对 `PreText` 的折行与限宽样式），违反即失败。
+Pages don't use block-level `Markdown` directly (except reading pages for whole documents), don't write `<pre>` directly, don't write their own `line-clamp` or `text-overflow` in page styles, and don't use `<Val k="phase">` to show a phase; `web/src/app/long-text.check.test.ts` checks these four rules in CI (and verifies the wrapping and width-limit styles of `PreText`), and a violation fails.
 ---
 
-## 7 主流程
+## 7 Main flows
 
-### 路径一：收到建议 → 接受 → 在讨论里 @ 执行者 → 看结果
+### Path one: a proposal arrives → accept → @ an executor in the discussion → see the result
 
-| 步 | 页面 | 点什么 | 看到什么 |
+| Step | Page | What to click | What you see |
 |---|---|---|---|
-| 1 | 今天 | "n 条新建议 · 去看建议" | 建议页 |
-| 2 | 建议 | 想先看全貌时点某条的标题；决定了点"接受" | 标题进入该建议的事项详情（宽屏是右侧速览），详情顶部同样有接受与忽略；接受后卡片收成回执"已接受 · 查看事项" |
-| 3 | 事项详情 | 讨论底部写一句要它做什么，@ 一个执行者，"发送并叫 1 个来做" | 发言下面一行写 @ 了谁、现在在跑；建出的子事项链过去（主文档 §6.3、§13.6） |
-| 3′ | 正在跑 | 侧栏"正在跑"的数字加一，点开看到某执行者在做这件事 | 点"看这次运行"进运行轨迹；做完后这一行离开 |
-| 4 | 事项详情 | 讨论、右栏"执行者" | 执行者的回执作为对那条发言的回复挂在下面，带 PR 等证据；右栏写谁做的、这次的模型与思考档、状态与用时，链到运行轨迹 |
-| 4′ | 等你决定 | 没做完、要你定时多一张卡 | 选一个选项；回执后回到事项 |
+| 1 | Today | "n new proposals · See proposals" | Proposals page |
+| 2 | Proposals | Click a proposal's title to see the whole picture first; once decided, click "Accept" | The title opens that proposal's item details (a preview on the right on wide screens), and the top of the details also has Accept and Ignore; after accepting, the card shrinks to a confirmation "Accepted · View item" |
+| 3 | Item details | At the bottom of the discussion write one sentence on what it should do, @ an executor, "Send and get 1 to do it" | A line under the comment says who was @-mentioned and that it is running now; the child item created is linked (main document §6.3, §13.6) |
+| 3′ | Running | The "Running" number in the sidebar goes up by one; opening it shows an executor working on this item | Click "See this run" to open the run trail; when done, the row leaves |
+| 4 | Item details | Discussion, right column "Executor" | The executor's report hangs below as a reply to that comment, with evidence such as a PR; the right column says who did it, this run's model and thinking level, status and time taken, linking to the run trail |
+| 4′ | For you to decide | An extra card when it didn't finish and you need to decide | Choose an option; after the confirmation, back to the item |
 
-派活只有讨论里的 @ 与命令行的 `apa delegate` 两个入口，都走同一条委派即开工的路径（主文档 §13.6）。要再派一次就在讨论里再 @ 一次。
+Dispatching has only two entry points, the @ in a discussion and `apa delegate` on the command line, and both take the same delegate-and-start path (main document §13.6). To dispatch again, @ again in the discussion.
 
-### 路径二：Agent 问我 → 我回答 → 它继续
+### Path two: an Agent asks me → I answer → it continues
 
-导航"等你决定"的红色数字或提醒里的链接 → 问题卡（是哪件事、谁在问、为什么问）→ 想看背景时点事项标题，事项详情顶部是同一张问题卡 → 选一个选项或写别的想法 → 回执，红色数字减一 → 事项回到进行中，讨论里显示它接着做的情况。
+The red number on "For you to decide" in the navigation, or the link in a reminder → the question card (which item, who is asking, why) → to see the background click the item title; the top of the item details is the same question card → choose an option or write another idea → confirmation, the red number goes down by one → the item goes back to open, and the discussion shows how it continues.
 
-### 路径三：状态灯亮了 → 看懂 → 修好 → 回来
+### Path three: the status light is on → understand it → fix it → come back
 
-导航底部"2 件要处理" → 状态页"要你处理"两行（问题、影响、按钮）→ 点"去修"，落到该来源详情的出问题处，页面顶部"返回刚才的页面" → 修好 → 返回，那一行已消失，状态灯变成"1 件要处理"。
+"2 to handle" at the bottom of the navigation → two "Needs you" rows on the Status page (problem, impact, button) → click "Fix it", landing on the faulty spot in that source's details, with "Back to the previous page" at the top → fix it → go back; that row is gone and the status light now says "1 to handle".
 
-### 路径四：第一次接入一个 Agent
+### Path four: connecting an Agent for the first time
 
-见 §6.3。本人还没选过分工时，执行者页顶部分工两行写"还没选，要 Agent 做的事会停下来问你"。
+See §6.3. When the owner hasn't chosen roles yet, the two role rows at the top of the Executors page say "Not chosen yet; work meant for an Agent will stop and ask you".
 
-### 路径五：让 Agent 每周定时做一件事
+### Path five: have an Agent do something on a weekly schedule
 
-定时安排 › 新的例行任务：标题、要它做的事、哪几天几点、归到哪个项目；"用哪个执行者"保持"跟随日常执行者（现在是某某）"，下面只读一行"某某的上限：只看"；选的权限档超出上限时写"超出某某的上限（只看），到点会停下来问你 · 去改上限"，落到该 Agent 的页面 → 安排 → 列表多一行，可"立即跑一次" → 到点后今天页"Agent 交回的"多一行；没做完则在等你决定出现一张卡。
+Schedules › New routine: title, what it should do, which days and at what time, which project it belongs to; "Which executor" stays at "Follow the daily executor (currently X)", with one read-only line below "X's ceiling: View only"; when the chosen permission level exceeds the ceiling it says "Exceeds X's ceiling (View only); it will stop and ask you when the time comes · Change the ceiling", leading to that Agent's page → schedule → the list gets a new row that can "Run once now" → when the time comes, "What Agents handed back" on the Today page gets a new row; if it didn't finish, a card appears in For you to decide.
 
 ---
 
-## 8 术语与文案
+## 8 Terms and wording
 
-### 8.1 词表
+### 8.1 Vocabulary
 
-界面的中英词表（`web/src/app/vocab.ts`）是叫法的唯一出处；新词先进词表，页面不自己造词。下表左列的旧说法在界面上不再出现（显示原始值除外）。
+The interface's Chinese–English vocabulary (`web/src/app/vocab.ts`) is the only source of names; new words go into the vocabulary first, and pages don't coin their own. The old terms in the left column of the table below no longer appear in the interface (except under Show raw values). The table lists the English interface term, with the Chinese term in parentheses.
 
-| 概念 | 不再使用 | 统一为 |
+| Concept | No longer used | Unified as |
 |---|---|---|
-| 替本人干活的智能体 | 助手、我的 Agent、Agent 本人（作称呼） | **Agent** |
-| Agent 程序 | 已接入的程序、宿主、其他 Agent | **程序** |
-| 被选来干活的对象 | Agent 卡、配置、实例、profile | **执行者**；它属于某个 Agent |
-| 两种分工 | 日常工作交给、需要主 Agent 时交给、主角色、普通任务、专属任务、没指定时用它、日常默认、主角色默认、日常 Agent、主 Agent | **日常执行者**、**主执行者**，合称**分工**（2026-11-28 起；原"日常 Agent""主 Agent"） |
-| 没有单独指定时 | 沿用默认、沿用主 Agent、沿用规则、跟随 Agent 设置 | **跟随日常执行者（现在是某某）**；以你自己的 Agent 身份做事时**跟随主执行者（现在是某某）** |
-| APA 自己启动 Agent 干活 | 后台任务、拉起、开工、独立会话、单独后台会话 | **后台运行**；动词"在后台启动"；两种方式"单独在后台做""在和你的对话里接着做" |
-| Agent 能替我做到哪一步 | 授权单、档位、临时授权、可以替我决定 | 名词**权限卡**；每组两个选项**不允许**、**允许**；组名用"查看""整理事项""处理来源事件""替我拍板""改日常规则与提醒""接入来源""数据去向""渠道""Agent 与执行者配置""物理删除" |
-| 改日常规矩的记录 | 设置变更、策略历史 | **规矩改动** |
-| APA 发给程序的凭据 | 凭据、token、密钥（指 APA 发出的） | **钥匙**；**密钥**专指别处发给你、你填进来的；**口令**是登录口令 |
-| 让钥匙失效 | 停用、吊销 | **作废**；停用、启用用于来源、渠道、规则、安排；撤销用于 Agent 的改动；撤回用于规矩改动 |
-| Agent 或执行者把结果交回来 | 回报、回执 | **交回** |
-| 只有本人能做 | 需要你亲自确认、只能我在网页上亲自确认 | 标记**只有你能做**（改权限卡、钥匙、口令与会话、渠道回答人）；一览表名"权限总览" |
-| 等本人回答的事 | 决策待办、待决、要你决定的事 | 入口与阶段都叫**等你决定**；单张叫**问题** |
-| 建议 | 建议流 | **建议** |
-| 系统自动不看某条消息 | 丢掉、不用看 | 系统做的叫**跳过**；本人对建议做的叫**忽略**；抽查页"被跳过的，抽几条看看" |
-| APA 自己用的模型 | 判断模型、判断端点、生成端点 | **打分模型**、**写作模型**；规则名里"交给模型筛" |
-| 只记录不生效 | 试用 | **试运行** |
-| 到点自动做的事 | 定时任务 | 总称**定时安排**；两类：定时简报、例行任务 |
-| 运行的记录 | 运行日志 | **运行记录** |
-| 还没筛的消息 | 还没判断 | 名词**积压**；"还没筛" |
-| 接入与连通 | 接上、连上 | 配置动作叫**接入**；运行状态叫"连接正常""连不上""还没连通过" |
-| 发到本人这里的东西 | 未读提醒、推送、找我、网页未读 | **提醒**；送达方式写"发到某渠道""只放在今天页的提醒里" |
-| 打算哪天、几点做 | slot、时间块、全天 | **计划日期**、**时段**；有日期没时段叫**未定时**；日历上的标记叫**在等**、**过期未办**、**晚于截止**、**时间重叠**；空的一天叫**没有安排** |
+| The intelligent agent that works for the owner | assistant, my Agent, the Agent itself (as a form of address) | **Agent** |
+| The Agent program | connected program, host, other Agent | **program** (程序) |
+| The thing chosen to do the work | Agent card, configuration, instance, profile | **executor** (执行者); it belongs to an Agent |
+| The two roles | "everyday work goes to", "when a main Agent is needed, give it to", main role, ordinary task, dedicated task, "use it when none is named", daily default, main-role default, daily Agent, main Agent | **Daily executor** (日常执行者) and **Main executor** (主执行者), together called **Roles** (分工) (from 2026-11-28; formerly "daily Agent" and "main Agent") |
+| When nothing is named specifically | keep the default, keep the main Agent, keep the rule, follow the Agent settings | **Follow the daily executor (currently X)**; when acting as your own Agent, **Follow the main executor (currently X)** |
+| APA starting an Agent itself to do work | background task, launch, start work, separate session, separate background session | **Agent background run** (后台运行); the verb is "start in the background"; the two ways are "Work separately in the background" and "Continue in the chat with you" |
+| How far an Agent may go on my behalf | grant, tier, temporary authorization, may decide for me | the noun is **permission card** (权限卡); each group has two options, **Not allowed** and **Allowed**; the group names are "View", "Organize items", "Handle source events", "Decide for me", "Change everyday rules and reminders", "Connect sources", "Data outbound", "Channels", "Agents and executors", "Permanent deletion" |
+| The record of everyday rule changes | settings changes, policy history | **Rule changes** (规矩改动) |
+| The credential APA gives a program | credential, token, secret (meaning one APA issued) | **key** (钥匙); **secret** (密钥) means only one issued elsewhere to you that you fill in; **password** (口令) is the sign-in password |
+| Making a key stop working | disable, revoke | **Void** (作废); disable and enable are for sources, channels, rules and schedules; undo (撤销) is for an Agent's changes; revert (撤回) is for rule changes |
+| An Agent or executor bringing a result back | report, receipt | **hand back** (交回) |
+| Only the owner can do it | needs your personal confirmation, only I can confirm in person on the web | the label **Only you can do this** (只有你能做) (changing permission cards, keys, password and sessions, channel answerers); the overview table is called "Permissions" (权限总览) |
+| Something waiting for the owner's answer | decision queue, pending decision, something for you to decide | both the entry and the phase are called **For you to decide** (等你决定); a single one is called a **question** (问题) |
+| Proposal | proposal stream | **proposal** (建议) |
+| The system deciding not to look at a message | throw away, no need to look | what the system does is **Skipped** (跳过); what the owner does to a proposal is **Ignore** (忽略); the spot-check page is "Skipped ones, check a few" |
+| Models APA uses itself | judgment model, judge endpoint, generate endpoint | **Scoring model** (打分模型), **Writing model** (写作模型); in rule names, "hand to the model to screen" |
+| Records only, doesn't take effect | try out | **Trial** (试运行) |
+| Things done automatically on time | scheduled task | the general term is **Schedules** (定时安排); two kinds: scheduled briefs and routines |
+| The record of runs | run journal | **Run log** (运行记录) |
+| Messages not screened yet | not judged yet | the noun is **backlog** (积压); "not screened yet" (还没筛) |
+| Connecting and connectivity | hook up, link up | the configuration action is **connect** (接入); run states are "Connected", "Can't connect", "Never connected" |
+| Things sent to the owner | unread reminder, push, find me, web unread | **reminder** (提醒); delivery is written "sent to a channel", "only in the reminders on the Today page" |
+| Which day and what time it is planned | slot, time block, all day | **planned date** (计划日期), **time slot** (时段); with a date but no time slot it is **No set time** (未定时); the marks on the calendar are **Waiting** (在等), **Overdue** (过期未办), **After the deadline** (晚于截止), **Overlaps** (时间重叠); an empty day is **Nothing planned** (没有安排) |
 
-### 8.2 文案原则
+### 8.2 Wording principles
 
-1. **状态加动作**：一句状态后面跟一个按钮；写不出按钮，就写"不用处理"。
-2. **站在使用者这边**：主语用"你"和 Agent 的名字。不用本人、宿主、声明、实例、端点、账本、注入、投递、拉起、回执、授权单这些词；它们只出现在显示原始值里和诊断区。
-3. **按钮写要做的事**：用"重新登录""去选""查看并允许""去改上限"，不用"去看某页"。
-4. **一句话为限**：标题和按钮本身就是说明；需要解释的收进"了解更多"，技术参数进"高级"。页面上的说明文字有预算：不出现成段解释（单条不超过 40 个字），主界面不出现账本、注入、级联等机制词，"后台运行"只作"Agent 后台运行"出现（`web/src/app/text-budget.test.ts`）。
-5. **数字带对象**：写"3 件事等你决定"，不写"3 项要处理"。
-6. **影响先于原因**：先说对你有什么影响，再说原因。
-7. **空状态给起点**：一句这里会出现什么，加一个开始的按钮；空的分组不显示。
-8. **保存反馈**：成功只说"已保存"；失败说哪里不对、怎么改。
-9. **内核生成的文字**：内核给的是类别码与参数（问题的 `ask.code`、运行的 `fault.code`、被拒的原因码），Web 按词表说人话，技术细节（退出码、英文原因、问题原文）收在"详情"或显示原始值里。没有类别码的旧文字照原文显示，不在前端按文字内容改写或过滤。
+1. **Status plus action**: a status sentence is followed by a button; when no button can be written, write "Nothing to do".
+2. **Stand on the user's side**: the subject is "you" and the Agent's name. Don't use words such as owner, host, declaration, instance, endpoint, ledger, injection, delivery, launch, receipt or grant; they appear only under Show raw values and in the diagnostics area.
+3. **Buttons say what to do**: use "Sign in again", "Choose", "Review and allow", "Change the ceiling", not "Go to some page".
+4. **One sentence at most**: titles and buttons are their own explanation; anything that needs explaining goes into "Learn more", and technical parameters into "Advanced". Explanatory text on pages has a budget: no explanations running to paragraphs (no more than 40 characters each), no mechanism words such as ledger, injection or cascade in the main interface, and "background run" appears only as "Agent background run" (`web/src/app/text-budget.test.ts`).
+5. **Numbers come with their object**: write "3 items for you to decide", not "3 to handle".
+6. **Impact before cause**: first say how it affects you, then why.
+7. **Empty states give a starting point**: one sentence on what will appear here, plus a button to start; empty groups are not shown.
+8. **Save feedback**: success says only "Saved"; failure says what is wrong and how to fix it.
+9. **Text generated by the kernel**: the kernel gives category codes and parameters (`ask.code` for questions, `fault.code` for runs, reason codes for rejections), and the Web puts them in plain words using the vocabulary, with technical details (exit codes, English reasons, the original question text) folded into "Details" or Show raw values. Old text without a category code is shown as written, and the front end doesn't rewrite or filter it by its content.
 
 ---
 
-## 9 页面细则
+## 9 Page details
 
-### 9.1 今天
+### 9.1 Today
 
-数据来自 `GET /today`（计划今天或更早、今天到期、已逾期、高优先级、待决、久未推进六组，主文档 §7.1）与注意力汇总。**已变更（2026-11-23，对齐原工作台今日焦点）**："今天的事"是计划今天或更早、今天到期、已逾期（截止在今天之前、还没结束）、高优先级（紧急或高、还没结束）四组的合并，同一件只列一次；按项目分组（组按项目列表的顺序，没归项目的排最后，组标题是项目名与件数），组内照服务端的先后（计划的在前，同一天有时段的按开始时间，再是今天到期、逾期、高优先级）。每行标题下一串标记写清它为什么在这，三类用不同的样式：逾期写"逾期 · 原截止 月-日"（醒目色）、今天截止写"今天截止"或"今天 时:分 截止"、紧急或高优先级写"紧急""高优先级"（提示色）、计划写"计划今天"或"计划 月-日，已过"（平色）；有时段的行另带时段标签。"进行中"不作为入选条件：本系统的进行中只表示接受了、还没结束，照搬会把全部在办的事拉进来。每行四个快捷按钮，对应原工作台今日焦点的行上操作并加上记进展——"排时间"（就地展开：计划日期，缺省今天；时段可选"不定时"，与排期区块同一组控件；确定后写计划日期与时段，截止仍在事项详情改）、"完成"（委派事项要带证据，不在行上完成）、"记进展"（就地一个输入框加"保存"），另有"更多"里的"删除…"。手机宽度（≤ 820px）下只直接露出主操作（"排时间"、"完成"）和"更多"菜单，其余次要动作（"记进展"、"删除…"）收进"更多"菜单，并排一行不换行、不横向溢出。写完先把这一件换成服务端的最新值，再静默重取一次今天的清单，按新的分组与先后就地重排：不显示加载、不重载页面、不丢滚动位置；~~离开了今天的那一件在这一块顶上留一行说明~~ **已变更（2026-11-28，交互改版）**：离开了今天的那一行（做完了、移到已放弃、改到以后了）先收起再移除，焦点落到下一行；完成、移到已放弃、改排期之后右下角弹一条可撤销的提示（"已完成：标题""已移到已放弃：标题""已改到 月-日 时段"），10 秒内点"撤销"或按 Z，用现有接口改回去：完成与放弃改回原来的阶段（等待中的带回原来在等的对象），改排期写回原来的计划日期与时段。写入是立即生效的，撤销是再写一次，处理经过里留下两步，结果提示如实写明；放弃一件委派时它在跑的委派记录已经收尾，提示里写明撤销后不会续上。**行的样子（2026-11-28，对齐 Multica 的列表）**：整宽扁平行，行高 36，行与行只隔一条淡线，不再每组一张浮起的卡片；项目组头是一条吸顶的细条（箭头、项目名、件数）；行首是状态图标（§6.6），点一下就是"完成"（委派的不可点，悬停写状态名并说明去详情完成），取代行尾的"完成"按钮；紧急、高优先级是标题前的小图标（读屏读作"紧急""高优先级"）；时段与为什么在这（逾期、今天截止、计划哪天）靠右成一列次要字，逾期用醒目色、今天截止用提示色。桌面上行的其余操作（排时间、记进展、更多）悬停或键盘聚焦到这一行才浮在行尾；手机宽度下全部收进"更多"，计划类的说明不显示，只留时段、逾期与截止。宽屏时内容跟随窗口宽度，放在一块圆角面板里，外框与侧栏留纸色；页头是一条紧凑工具条（入口名 › 页签，右侧跳转），页面标题缩成一行小标题；J/K 移动当前行、回车打开详情、空格或 Shift+点击标题在右侧速览（地址加 `?peek=`，视口窄于 1100px 时照旧整页打开）、E 完成，按 ? 看当前页能用的键；项目组头可折叠并在本标签页记住开合。"知道了"当场收起这条提醒，失败就回来并就地报错。归不归今天由服务端定，页面不复刻口径。失败时在这一行显示服务端原因并重读这一件。久未推进默认折叠，可多选后批量"继续""改期""放弃"，逐条走既有接口、各自成败。~~Agent 交回的取自 `GET /runs`（Agent 运行、已结束、上次打开今天页之后），链到事项详情。~~ **已变更（2026-11-29）**："Agent 交回的"取消；"要你处理"里另列 Agent 没做完或没跑起来的运行（注意力汇总里健康视图的运行故障，与状态页同一份），先一行"n 件 Agent 没做完"（看运行记录），下面先列 3 件、其余"还有 n 条"就地展开，每件一行：事项、为什么，按钮是看原因（运行轨迹）、重跑或改派（到事项讨论，再 @ 同一个或另一个执行者）、放弃（转已放弃，可撤销）；这些行不再计入"系统"那一行的数字。提醒取自 `GET /deliveries/unread`，扣除决策类与系统类，最新在前；被日上限或暂停压下的标出原因；在聊天里提过的照样可见，提过不算确认；本人点"知道了"确认；Agent 可写明理由替本人标已读（本人已在对话里拍板、或账本里已有结果的），操作记录里留一行、可撤销放回未读（主文档 §6.9）。**来源处理结论卡（2026-11-29）**：正文用共用的 Markdown 组件渲染；带条目的卡分"要你定""知道一下"逐条列出，Agent 写的原文折进条目下的"原文"，不与条目重复列两遍；每条可点——要你定跳到那条建议，知道一下打开那条来源事件；知道一下的条目旁有"转成事项"（`POST /source-events/{id}/propose`，只口头提醒来源的也只有本人在 Web 能转），成功后这一条写"已转"并链到新建议；建议被接受、忽略或并入别处后这一条划掉。状态、整卡收起与合并都取服务端给的 `entries[].state`，页面不自己判：整卡都处理完的服务端不再列出，页面在下一次重取时让它原地停留片刻（看得到最后一条的结果）再收起，等同点了"知道了"；同一天几张卡指向同一件的，服务端只在最新那张留一条。没有条目的旧卡照旧只显示正文。页底一行中性的"今天完成 n 件 · 本周完成 m 件 · 本周进展 k 条 · 看已完成"（本周一件没完成时前半写"本周还没有完成的事"；进展按 `GET /items?progress_from&progress_to`，同一件事同一天算一条，记完进展随即更新）："看已完成"指向日历的本周视图并落到下方的已完成（`/calendar?view=week#done`）：做完的事从上面消失后仍看得到进度，完成的明细只在日历下方，今天页不重复列。全空时的说明写"做完的事在日历下方的已完成里"。
+Data comes from `GET /today` (six groups: planned for today or earlier, due today, overdue, high priority, awaiting decision, stale; main document §7.1) and the attention summary. **Changed (2026-11-23, aligned with the old workbench's Today focus)**: "Today's items" is the union of four groups: planned for today or earlier, due today, overdue (deadline before today and not yet closed), and high priority (urgent or high and not yet closed); each item is listed once. Items are grouped by project (groups follow the order of the project list, items without a project come last, and the group title is the project name and the count); within a group the server's order is kept (planned items first, items on the same day with a time slot by start time, then due today, overdue, high priority). Under each row's title a string of tags says why it is here, with a different style for each of three classes: overdue shows "Overdue · was due MM-DD" (emphasis color); due today shows "Due today" or "Due today HH:MM"; urgent or high priority shows "Urgent" or "High priority" (hint color); planned shows "Planned for today" or "Planned MM-DD, past" (plain color). Rows with a time slot also carry a time-slot label. "In progress" is not a selection criterion: in this system "in progress" only means accepted and not yet closed, and copying it over would pull in everything being worked on. Each row has four quick buttons, matching the row actions of the old workbench's Today focus plus adding progress: "Schedule" (expands in place: planned date, today by default; the time slot can be "No set time", the same controls as the schedule block; on confirm it writes the planned date and time slot, and the deadline is still changed in item detail), "Done" (delegation items need evidence and cannot be completed on the row), "Add progress" (an input box with "Save" in place), and "Delete…" under "More". At phone width (≤ 820px) only the main actions ("Schedule", "Done") and the "More" menu are shown directly; the other secondary actions ("Add progress", "Delete…") go into the "More" menu, all on one line without wrapping or horizontal overflow. After a write the page first replaces this item with the server's latest value, then silently refetches today's list and reorders in place by the new groups and order: no loading indicator, no page reload, no lost scroll position; ~~an item that left today leaves a line of explanation at the top of this block~~ **Changed (2026-11-28, interaction redesign)**: a row that left today (done, moved to dropped, rescheduled to later) collapses first and is then removed, and focus moves to the next row; after done, moved to dropped, or rescheduled, an undoable toast appears at the bottom right ("Done: title", "Moved to dropped: title", "Moved to MM-DD time slot"); clicking "Undo" or pressing Z within 10 seconds reverts it through the existing APIs: done and dropped return to the original phase (a waiting item gets back what it was waiting on), and a reschedule writes back the original planned date and time slot. Writes take effect immediately and undo is another write, so the processing trail shows two steps, and the result toast says so plainly; when a delegation is dropped, its running dispatch record has already been closed, and the toast says that undo will not resume it. **Row appearance (2026-11-28, aligned with Multica's list)**: full-width flat rows, 36 high, separated only by a faint line, no longer a raised card per group; the project group header is a sticky thin bar (arrow, project name, count); the row starts with the status icon (§6.6), and clicking it is "Done" (not clickable for delegations; on hover it shows the status name and says to complete it in detail), replacing the "Done" button at the row end; urgent and high priority are small icons before the title (read by screen readers as "Urgent", "High priority"); the time slot and the reason it is here (overdue, due today, planned for which day) form a right-aligned column of secondary text, with overdue in the emphasis color and due today in the hint color. On desktop the row's other actions (Schedule, Add progress, More) float at the row end only on hover or keyboard focus; at phone width they all go into "More", planned-type reasons are hidden, and only the time slot, overdue and deadline remain. On wide screens the content follows the window width inside a rounded panel, with paper color around it and the sidebar; the page header is a compact toolbar (entry name › tab, jump on the right), and the page title shrinks to a one-line small heading; J/K move the current row, Enter opens detail, Space or Shift+click on a title opens a peek on the right (the address gets `?peek=`; with a viewport narrower than 1100px it opens the full page as before), E marks done, and ? shows the keys available on the current page; project group headers can be collapsed and their state is remembered in this tab. "Got it" dismisses the reminder on the spot; on failure it comes back with an error in place. Whether something belongs to today is decided by the server; the page does not reimplement the rule. On failure the row shows the server's reason and rereads this item. Stale items are collapsed by default and can be multi-selected for batch "Continue", "Reschedule" or "Drop", each going through the existing API and succeeding or failing on its own. ~~What Agents handed back comes from `GET /runs` (Agent runs, ended, since the Today page was last opened), linked to item detail.~~ **Changed (2026-11-29)**: "Handed back by Agents" is cancelled; "Needs you" also lists Agent runs that did not finish or did not start (the run faults of the health view in the attention summary, the same data as the Status page): first one line "n Agent tasks not finished" (see the run log), then the first 3, with the rest under "n more" expanding in place; each is one row: the item and why, with buttons to see the cause (run trace), rerun or reassign (to the item's discussion, @-mentioning the same or another executor), and drop (to dropped, undoable); these rows no longer count toward the "System" line. Reminders come from `GET /deliveries/unread`, minus the decision and system classes, newest first; those held back by the daily limit or a pause show the reason; one mentioned in chat stays visible, because mentioning is not acknowledging; the owner acknowledges with "Got it"; an Agent may mark it read for the owner with a stated reason (when the owner already decided in the chat, or the ledger already has a result), which leaves a line in the Activity log and can be undone back to unread (main document §6.9). **Source handling result cards (2026-11-29)**: the body is rendered with the shared Markdown component; cards with entries list them one by one under "For you to decide" and "For your information", and the original text the Agent wrote folds into "Original" under the entry instead of being listed twice; each entry is clickable: "For you to decide" goes to that proposal, "For your information" opens that source event; "For your information" entries have "Make an item" next to them (`POST /source-events/{id}/propose`; for a mention-only source only the owner on the Web can convert), after which the entry says "Converted" and links to the new proposal; once the proposal is accepted, dismissed or merged elsewhere, the entry is struck through. Status, collapsing the whole card, and merging all follow `entries[].state` from the server; the page does not decide them itself: the server stops listing a card whose entries are all handled, and on the next refetch the page keeps it in place briefly (so the last result is visible) and then collapses it, the same as clicking "Got it"; when several cards on the same day point to the same thing, the server keeps the entry only on the newest one. Old cards without entries still show only the body. At the bottom of the page a neutral line reads "n done today · m done this week · k progress notes this week · See what's done" (when nothing was done this week, the first half reads "Nothing done yet this week"; progress uses `GET /items?progress_from&progress_to`, the same item on the same day counts once, and it updates right after progress is added): "See what's done" points to the calendar's week view and lands on Done below it (`/calendar?view=week#done`): finished items stay visible as progress after they disappear from above, the details of what was done are only below the calendar, and the Today page does not repeat them. When everything is empty, the explanation reads "Finished items are under Done below the calendar".
 
-### 9.2 等你决定
+### 9.2 For you to decide
 
-问题取自 `GET /items?phase=needs_input` 中还没回答的，截止早的在前，同截止按优先级。待确认取自 `GET /settings/declarations`（Agent 的启动请求）与 `GET /revisions/pending`（等你确认的文档修改），各一行加"去确认"，落到该 Agent 的接入清单或该材料；启动请求的一行下面写明账本里的声明名与版本、提交者、要运行的命令与命令警示。可以只用键盘处理：数字键 1–9 回答当前卡片的对应选项，J、K 切换卡片；焦点在输入框里时不生效。web_only 初筛还没返回的问题带"风险检查中"标记。被拒绝的代答在卡上标出操作者、原因与授权。
+Questions come from `GET /items?phase=needs_input`, those not yet answered, earliest deadline first, then by priority for equal deadlines. Pending confirmations come from `GET /settings/declarations` (Agents' launch requests) and `GET /revisions/pending` (document revisions waiting for your confirmation), each a row with "Review" that lands on that Agent's integration list or that material; the row of a launch request shows the declaration name and version in the ledger, the submitter, the command to run, and command warnings. Everything can be handled by keyboard: number keys 1–9 answer the matching option of the current card, and J and K switch cards; they do not apply while focus is in an input. Questions whose web_only pre-screening has not returned carry a "Risk check in progress" mark. A rejected on-behalf answer shows the actor, the reason and the grant on the card.
 
-待验收（2026-11-29，主文档 §6.4、决定 114）：取自 `GET /items?phase=review`，在问题之后、待确认之前，每件一行：标题（点进事项），"验收通过"转完成，"退回"展开一个框写哪里不行、要怎么改，意见作这次退回的理由并记成讨论里的一条（执行者接着改时看得到）。派出的子任务全部结束的父事项也在这里。事项详情的阶段操作在待验收时只有这两个；列表、搜索、讨论里的阶段标记与"等你决定"同为醒目样式（状态图标另行统一）。
+To review (2026-11-29, main document §6.4, Decision 114): from `GET /items?phase=review`, after questions and before pending confirmations, one row per item: the title (opens the item), "Accept" moves it to done, and "Send back" opens a box for what is wrong and what to change; the comment becomes the reason for this send-back and is recorded as an entry in the discussion (the executor sees it when it continues). Parent items whose dispatched child tasks have all ended are here too. In item detail, the phase actions in review are only these two; in lists, search and discussion the phase mark uses the same emphasis style as "For you to decide" (status icons are unified separately).
 
-### 9.3 建议
+### 9.3 Proposals
 
-`proposed` 事项，每条带标题、摘要（整合过的只显示首行的总述）、来源与建立时间、以及推荐处置——推荐为接受且不是"把握低"的不再单独占一行，只有推荐补到已有事项、推荐忽略或"把握低"时提示一句。可按来源、项目筛选（**已变更（2026-11-29）**：筛选写在地址 `?source=`、`?project=`，从看板、项目页点"去看建议"进来时已按那个项目筛好；顶部"正在筛"一行可逐项去掉或清除全部；筛选下一条都没有时写"这个筛选下没有待处理的建议"加"清除筛选"）；"待处理 / 已忽略"两视图，已忽略的按批列出、可主动撤销。分组取内核给的 `groups`（主文档 §7.2）：需要你拍板的置顶；其余按主题（CI 失败通知、PR 评审请求、告警、财务通知、账号安全提醒、订阅通知）、同一件事、代码托管通知、历史清单各成一组，默认收起，组头是"主题名 · N 条 · 最早…· 最新…"，悬停看完整说明，展开后按时间逐条列出；各不相同的具体事逐条列在最后。每组有"接受这一组""忽略这一组"，每张卡可勾选、跨组多选后在"已选中的建议"里一起接受或忽略；确认前写明条数与会新建几个事项（同一件事的几条合成一个），忽略可选填原因。结果提示逐条写跳过的原因（悬停看原文），并给"撤销这一批"（有接受的写明几点前可撤销）。每条建议的标题可点，进入该建议事项的详情（与事项页同一详情，宽屏时在右侧速览打开），卡上的按钮操作不变；见 §7 路径一。处理完的建议收成回执并链到事项（补到时链到目标事项）。
+`proposed` items, each with its title, summary (a consolidated one shows only the overview in its first line), source and creation time, and the recommended handling: when the recommendation is accept and not "low confidence", it no longer takes a line of its own; a hint appears only when the recommendation is to add to an existing item, to dismiss, or "low confidence". Filter by source and project (**Changed (2026-11-29)**: filters are written in the address as `?source=` and `?project=`; coming from the board or a project page via "See proposals", it is already filtered to that project; a "Filtering" line at the top lets you remove each filter or clear all; when nothing matches it reads "No pending proposals match this filter" plus "Clear filters"); two views, "Pending / Dismissed", with dismissed ones listed by batch and undoable on demand. Grouping follows the `groups` from the kernel (main document §7.2): those needing your decision are pinned to the top; the rest form groups by theme (CI failure notifications, PR review requests, alerts, finance notifications, account security reminders, subscription notifications), same thing, code hosting notifications, and legacy list, collapsed by default, with a group header "theme name · N items · earliest… · latest…", the full description on hover, and items listed by time when expanded; distinct specific things are listed one by one at the end. Each group has "Accept this group" and "Dismiss this group"; every card can be checked, and after multi-selecting across groups they can be accepted or dismissed together under "Selected proposals"; before confirming, the count and how many new items will be created are stated (several from the same thing merge into one), and dismissing takes an optional reason. The result toast states the reason for each skipped one (hover for the original) and offers "Undo this batch" (stating until when it can be undone if any were accepted). Each proposal's title is clickable and opens the detail of that proposal item (the same detail as the Items page, opened as a peek on the right on wide screens); the buttons on the card work as before; see §7 path one. A handled proposal collapses into a receipt linked to the item (to the target item when it was added to one).
 
-**已变更（2026-11-26，主文档决定 93）**：页顶不再有"最近 7 天自动归类"明细面板（原成本统计页与 `apa merge` **已取消（2026-11-26）**：批量归类由后台 Agent 批处理取代；过程看事项上的留痕）；卡上合并信息只留一处"合并自 N 条 ▸"，原地展开逐条列被折叠的源建议（标题、来源、建立时间、原文链接、撤销合并，整合过的另附载体整合前的原样一行），只有多条来源消息而没有折叠建议时展开列出每条消息并给"拆出来"，同一张卡不再同时出现两个折叠块；归属项目只在操作区留一个可改的选择器，元信息行写项目名、来源与时间；操作按使用频次排：接受、忽略在前，补到已有事项、改归属项目在后；"按推荐处理"按钮下线（命令与 API 保留）。窄屏（≤ 820px）下卡上只并排接受、忽略与"更多"三个按钮（热区不低于 44px），补到已有事项、改归属项目收进"更多"弹出菜单（`aria-haspopup`、方向键与 Home/End、Esc 关闭并归还焦点、点外部关闭），360px 下整页不横向溢出。
+**Changed (2026-11-26, main document Decision 93)**: the top of the page no longer has the "Auto-classified in the last 7 days" detail panel (the old cost statistics page and `apa merge` are **Cancelled (2026-11-26)**: batch classification is replaced by background Agent batch processing; see the traces on the item for the process); merge information on the card is kept in one place, "Merged from N ▸", which expands in place to list the folded source proposals (title, source, creation time, link to the original, undo merge; a consolidated one also shows the carrier's pre-consolidation text as one line); when there are several source messages but no folded proposals, expanding lists each message with "Split out"; the same card never shows two folded blocks at once; the project is chosen with a single editable selector in the action area, and the meta line shows the project name, source and time; actions are ordered by frequency of use: accept and dismiss first, add to an existing item and change project after; the "Handle as recommended" button is removed (the command and API remain). On narrow screens (≤ 820px) the card shows only accept, dismiss and "More" side by side (hit areas at least 44px); add to an existing item and change project go into the "More" pop-up menu (`aria-haspopup`, arrow keys and Home/End, Esc closes and returns focus, clicking outside closes); at 360px the page has no horizontal overflow.
 
-### 9.4 事项
+### 9.4 Items
 
-列表可按阶段、项目、标签、执行者筛选，按更新时间、截止、计划日期、优先级排序，支持全文搜索；列表上方按类型筛选（全部，以及能力包声明了视图的类型），选中某类型时的列、筛选与卡片字段来自能力包的视图声明。**已变更（2026-11-22）**：筛选是项目、类型、阶段、优先级、有无计划日期、来源、标签七个维度加全文与计划日期；每个下拉的选项带条数，按其余筛选都生效时的条数从多到少排，只剩一种取值的维度不显示；生效的控件描边加深，列表上方一行"正在筛：…"逐项可去掉，另有"清除全部"；快捷类型按钮按下即反色，进入快捷类型时只显示它声明的筛选。每页 50 条，上一页、下一页带"第 x–y 条，共 N 条"，换筛选回到第一页；筛选与页码写在地址里，从详情返回时保留。全文、排序、计划日期仍由服务端做，其余在取回的列表上筛（个人规模）。**已变更（2026-11-23）**：事项列表是原工作台"任务库"的对等页。列表按项目分组（组按项目列表的顺序，没归项目的排最后，组标题带条数）；默认排序同任务库：先按阶段（进行中、等你决定、在等、建议、已完成、不做了），再按优先级（紧急、高、普通、低）；选了别的排序时仍按项目分组，组内照服务端的顺序。每行与今天页同样有"排时间、完成、记进展"三个按钮，行为一致（建议、已完成、不做了的行没有）；写完只重读这一件，分组、排序与筛选当场按新值重算（都在页面上算，口径就是上面的分组、默认排序与七维筛选）：完成的移到组尾，被当前筛选筛掉的不再显示，不重取整个列表、不丢滚动位置。**已变更（2026-11-23）**：列表默认不显示已放弃，列表下方一行写"已隐藏 n 件已放弃的事项"；在"阶段"筛选里选"已放弃"即可切出来看（选项始终带条数，不为空时一直可选），切出来的行用中性灰，不用红色——已闭合的事不是当前问题。每行"记进展"之后多一个"更多"，展开后是"删除…"（见下）。任务库本来没有批量操作，这里也不加。事项列表、今天页、等你决定与建议页里每条的标题都能点进事项详情（宽屏时空格或 Shift+点击在右侧速览），行上与卡上的按钮操作不变。今天页提醒里指向事项的那条、委派页的子事项卡同样标题可点；从建议页点进去的详情，左上角是"← 返回"，回到建议页原来的位置。事项列表打开时阶段默认是"进行中"（只含 `open`，等待中、等你决定各是一档，不并入）：地址里没有 `phase` 就是它；本人改了阶段写进地址（选"全部"记为 `phase=all`），刷新与从详情返回都保持所选；"清除全部"与去掉阶段筛选得到"全部"，不落回默认；从侧栏或别的页面点"事项"进入时回到"进行中"；搜索框有字时照旧在所选筛选内检索（默认即带 `phase=open`）。凡是带勾选框的列表（建议页的各主题组与"其余"、今天页的久未推进）用同一个批量操作条：选中至少一条才出现，渲染在列表之后、吸在视口底部，条上是已选条数、全选（所有可勾选的）与取消选择，再是这一列表能做的批量操作。建议页的条上是批量接受、批量忽略（走 `POST /proposals/batch` 的 `selected`，结果提示里可按批撤销）与批量并入已有事项（选一件进行中的事项，走 `explicit` 逐条 `attach`；并入不进批次，条上写明不能按批撤销）；"需要你拍板"组没有勾选框，条上写明须逐条处理。没有任何批量操作的列表不放勾选框。事项详情里建议的接受与忽略是讨论区上方的一行：左边一句说明（接受后进入进行中，忽略可在建议页"已忽略"里找回），右边两个按钮，边框、圆角与底色同讨论输入框。
+The list can be filtered by phase, project, tag and executor, sorted by update time, deadline, planned date and priority, and supports full-text search; above the list is a type filter (All, plus the types whose capability pack declares a view), and when a type is selected the columns, filters and card fields come from the pack's view declaration. **Changed (2026-11-22)**: the filters are seven dimensions (project, type, phase, priority, has a planned date, source, tag) plus full text and planned date; every dropdown option shows its count, sorted from most to fewest by the count with all other filters applied, and a dimension with only one value left is hidden; active controls get a darker outline, and a "Filtering: …" line above the list lets you remove each one, plus "Clear all"; a quick type button is shown inverted when pressed, and a quick type shows only the filters it declares. 50 per page, with previous and next pages and "items x–y of N"; changing filters returns to the first page; filters and page number are in the address and kept when returning from detail. Full text, sorting and planned date are still done by the server; the rest is filtered on the fetched list (personal scale). **Changed (2026-11-23)**: the item list is the counterpart of the old workbench's "task library". The list is grouped by project (groups follow the order of the project list, items without a project come last, group titles carry counts); the default sort is the same as the task library: first by phase (in progress, for you to decide, waiting, proposed, done, dropped), then by priority (urgent, high, normal, low); with another sort it is still grouped by project, with the server's order inside each group. Each row has the same three buttons as the Today page, "Schedule, Done, Add progress", with the same behavior (proposed, done and dropped rows have none); after a write only that item is reread, and grouping, sorting and filtering are recomputed on the spot with the new value (all computed on the page, using the grouping, default sort and seven-dimension filters above): a done item moves to the end of its group, one filtered out by the current filters is no longer shown, and the whole list is not refetched and scroll position is not lost. **Changed (2026-11-23)**: by default the list does not show dropped items, and a line below the list reads "n dropped items hidden"; choosing "Dropped" in the "Phase" filter switches to them (the option always shows its count and stays selectable when non-empty); those rows use neutral gray, not red, because a closed thing is not a current problem. Each row has a "More" after "Add progress", which expands to "Delete…" (see below). The task library had no batch operations, and none are added here. The title of every entry in the item list, the Today page, For you to decide and the Proposals page opens item detail (on wide screens Space or Shift+click opens a peek on the right), and the buttons on rows and cards work as before. The reminder entry on the Today page that points to an item, and the child item cards on the delegation page, likewise have clickable titles; a detail opened from the Proposals page has "← Back" at the top left, which returns to the same place on the Proposals page. When the item list opens, the phase defaults to "In progress" (only `open`; waiting and for you to decide are each their own value and not merged in): no `phase` in the address means this; when the owner changes the phase it is written into the address (choosing "All" is recorded as `phase=all`), and refreshing or returning from detail keeps the choice; "Clear all" and removing the phase filter give "All" rather than falling back to the default; entering "Items" from the sidebar or another page returns to "In progress"; with text in the search box, search still runs within the chosen filters (by default with `phase=open`). Every list with checkboxes (each theme group and "the rest" on the Proposals page, stale items on the Today page) uses the same batch action bar: it appears only when at least one entry is selected, is rendered after the list and sticks to the bottom of the viewport, and shows the selected count, select all (all checkable ones) and deselect, then the batch actions this list supports. On the Proposals page the bar has batch accept, batch dismiss (via `selected` of `POST /proposals/batch`, undoable by batch in the result toast) and batch merge into an existing item (choose an item in progress; it goes through `explicit` with `attach` one by one; merges are not part of a batch, and the bar says they cannot be undone by batch); the "Needs your decision" group has no checkboxes, and the bar says those must be handled one by one. Lists without any batch action have no checkboxes. In item detail, accepting and dismissing a proposal is a row above the discussion area: on the left a one-sentence explanation (accepting moves it to in progress; dismissed ones can be found again under "Dismissed" on the Proposals page), on the right two buttons, with the same border, corner radius and background as the discussion input.
 
-**已变更（2026-11-28，交互改版第二步）**：列表的行与今天页同一个行组件：行首状态图标（§6.6）点一下完成（右下角可撤销提示，撤销改回原来的阶段；委派的圆圈不可点），紧急、高优先级是标题前的小图标，状态标签、标签、计划、截止靠右成一列次要字（每段单行截断，不撑宽），阶段由行首状态图标表示，其余操作悬停才浮出；项目组头是可折叠的吸顶细条（记住开合）；空格或 Shift+点击标题在右侧速览，J/K、回车、E 同今天页；"新建"在筛选行的右端；筛选后为空写"没有符合条件的事项"加"清除筛选"，真的为空写"还没有事项"加"新建"；第一次加载是骨架。
+**Changed (2026-11-28, interaction redesign step two)**: list rows use the same row component as the Today page: the status icon at the row start marks done with one click (undoable toast at the bottom right; undo returns to the original phase; the circle of a delegation is not clickable), urgent and high priority are small icons before the title, the status label, tags, plan and deadline form a right-aligned column of secondary text (each segment truncated to one line, not widening the row), the phase is shown by the status icon at the row start, and the other actions float out only on hover; the project group header is a collapsible sticky thin bar (its state remembered); Space or Shift+click on a title opens a peek on the right, and J/K, Enter and E work as on the Today page; "New" is at the right end of the filter row; empty after filtering reads "No matching items" plus "Clear filters", and truly empty reads "No items yet" plus "New"; the first load shows a skeleton.
 
-**看板（2026-11-29，主文档决定 115）**：事项列表与项目详情的事项都可在"列表 / 看板"之间切换（筛选行右端）。选择写进地址参数 `layout=list|board`（链接可分享，地址优先，从详情返回保持所选），同时记在这台浏览器上：事项页一份、项目页一份（不按项目各记），下次不带参数进来（刷新、从侧栏或别处跳进来、重开浏览器）仍是上次选的。看板与列表共用其余筛选，阶段筛选不生效（列就是阶段），不分页。列依次是：等你决定（最左；卡片不能拖入拖出，卡上是"去回答"，拖进来时提示"需要先有问题"）、待验收（主文档决定 114；同样不能拖入拖出，卡上是"去验收"，在详情里验收通过或退回）、进行中、等待（松手时就地问等谁，同详情的等待表单；取消就留在原处）、已完成（折叠，只显示最近完成的 20 件；委派事项拖进来要填完成依据）、建议（只写条数，"去看建议"带上看板所属的项目：项目页里就是这个项目，事项页筛了项目时是所筛的项目；不能拖）、已放下（默认隐藏，"显示已放下"打开；拖进来先确认，措辞同"删除…"）。**拖拽（2026-11-29）**：卡片直接拖到别的列改阶段，用指针事件实现：桌面鼠标按住移动几像素即拿起；触屏长按约 0.4 秒拿起，长按前手指移动是滚动页面；拿起后靠近视口或看板边缘自动滚动，Esc 放弃。拖动时卡片跟着指针、原位变淡，指着的列描边：能放的是实线加浅底，不能放的是虚线、变淡并在列顶写原因（与松手后的提示同一句）；松手在不能放的列只弹原因，不发请求。键盘：卡片可聚焦，空格或回车拿起，←→（或 ↑↓）选列，回车或空格放下，Esc 取消，读屏播报拿起与所选的列；列表页的 J/K/E 等快捷键不变。卡上不再有"移到…"按钮与菜单。改阶段走现有的阶段转移（理由自动写"在某页的看板上移动"），先在本地移过去，失败时显示服务端原因、卡片回到服务端的阶段；成功后右下角可撤销，撤销是反向转移回原阶段并带回原来在等的对象。列内顺序不持久化，照列表的排序。列头带该阶段的状态图标（§6.6）。卡片写标题、紧急或高优先级图标、项目（项目页里不写）、非普通任务的类型、至多 2 个标签、计划、截止、负责的执行者、等谁与"正在跑"（状态图标加字）；不显示讨论数与子事项数。窄屏（≤ 820px）各列竖排，长按拖动。
+**Board (2026-11-29, main document Decision 115)**: the item list and the items of a project detail can switch between "List / Board" (at the right end of the filter row). The choice is written into the address parameter `layout=list|board` (links can be shared, the address takes precedence, and returning from detail keeps it), and is also remembered in this browser: one setting for the Items page and one for project pages (not per project), so entering again without the parameter (refresh, jumping in from the sidebar or elsewhere, reopening the browser) still shows the last choice. The board shares the other filters with the list; the phase filter does not apply (the columns are the phases), and there is no paging. The columns are, in order: For you to decide (leftmost; cards cannot be dragged in or out, the card shows "Answer", and dragging one in shows "An item needs a question before it can wait for your decision"), To review (main document Decision 114; likewise cannot be dragged in or out, the card shows "Review", and accepting or sending back happens in detail), In progress, Waiting (on drop it asks in place who it is waiting on, the same as the waiting form in detail; cancelling leaves it where it was), Done (collapsed, showing only the 20 most recently done; dragging a delegation item in requires completion evidence), Proposals (shows only the count; "See proposals" carries the board's project: on a project page that project, on the Items page the filtered project if one is filtered; cannot be dragged), Dropped (hidden by default, opened with "Show dropped"; dragging in asks for confirmation first, worded the same as "Delete…"). **Dragging (2026-11-29)**: drag a card directly to another column to change its phase, implemented with pointer events: on desktop, pressing the mouse and moving a few pixels picks it up; on touch, a long press of about 0.4 seconds picks it up, and moving the finger before that scrolls the page; once picked up, nearing the edge of the viewport or the board scrolls automatically, and Esc gives up. While dragging, the card follows the pointer and its original place fades, and the column under the pointer is outlined: one that accepts it gets a solid outline with a light background, one that does not gets a dashed outline, fades, and shows the reason at the top of the column (the same sentence as the toast after dropping); dropping on a column that does not accept it only shows the reason and sends no request. Keyboard: cards can take focus; Space or Enter picks one up, ←→ (or ↑↓) choose the column, Enter or Space drops, Esc cancels, and screen readers announce the pickup and the chosen column; the list page's J/K/E and other shortcuts are unchanged. Cards no longer have a "Move to…" button or menu. Changing the phase uses the existing phase transition (the reason is written automatically as "moved on the board of a given page"); the card moves locally first, and on failure the server's reason is shown and the card returns to the server's phase; on success an undo appears at the bottom right, where undo is a reverse transition back to the original phase, bringing back what it was originally waiting on. Order within a column is not persisted and follows the list's sort. Column headers carry that phase's status icon (§6.6). A card shows the title, an urgent or high-priority icon, the project (not on project pages), the type if it is not a normal task, at most 2 tags, plan, deadline, the responsible executor, who it is waiting on, and "Running" (status icon plus text); it does not show discussion or child item counts. On narrow screens (≤ 820px) the columns stack vertically, and dragging uses a long press.
 
-**检索（2026-11-28）**：搜索框有字时列表换成统一检索的命中（`GET /search?type=item`，主文档 §7.1），按相关度排，一页 20 条，按 `next_cursor` 翻页；筛选只留检索支持的项目、阶段、类型与"变更起 / 变更止"（最近变更时间），都交给服务端；阶段选已放弃时带 `include_dropped`，其余时候页首写"另有 n 件已放弃"。每条命中逐级展开：标题与一段片段（命中的词标出）→"展开"写命中在哪（标题、标签、摘要、正文、讨论），并读这件事，列出正文与讨论里含命中词的段落 →"打开这件事"。输入停手 250ms 才检索，过时的响应丢掉；清空搜索框回到原来的列表。
+**Search (2026-11-28)**: with text in the search box, the list is replaced by the hits of unified search (`GET /search?type=item`, main document §7.1), ranked by relevance, 20 per page, paged by `next_cursor`; the only filters kept are those search supports, namely project, phase, type and "Changed from / Changed to" (last change time), all passed to the server; choosing dropped in phase adds `include_dropped`, and otherwise the top of the page reads "n more dropped". Each hit expands level by level: the title and a snippet (with the matched words marked) → "Expand" says where it matched (title, tags, summary, body, discussion) and reads the item, listing the paragraphs of the body and discussion that contain the matched words → "Open this item". Search runs only after 250ms without typing, and stale responses are discarded; clearing the search box returns to the original list.
 
 详情自上而下：①标题；一句"现在：某阶段 · 项目 · 截止"；随阶段的主操作——等你决定时是问题卡，建议阶段是接受与忽略，进行中是完成（**已变更（2026-11-22）**：除建议外，主操作区列出能去的阶段一键改——进行中：完成、转为等待…；等待中：完成、回到进行中；已完成或不做了：重新打开；等待要填等什么、委派完成要填证据时就地展开再确认，理由自动写明在事项页改的）。事项上最近一次被拒、还没被后续变更取代的 Agent 操作在这里标一行：谁的什么操作被拒、原因（有细分原因 `reason` 时按它，否则按原因码）、"事项未被修改（未生效）"，加"去签发授权"；原因是"初筛待定、授权暂不可用"时写"这个事项的分类结果还在回来，先把卡片里那件事处理掉，或者等一会儿再试"，按钮改为"先处理这件事的卡"（授权本身没问题，卡处理后同一张授权自动恢复可用）；最近一次 Agent 运行没跑起来时也标一行：出了什么事、结果没落账、下一步（不分 kind，简报同样有）。②排期：计划日期、时段（开始与结束两个时间，可选"不定时"）、截止（日期，可选具体时刻），整块保存；这是这三项完整的编辑处（今天页与事项列表行上的"排时间"只改前两项，见 §4）。保存带事项版本号，版本对不上时写"这件事刚被别处改过"，载入最新值，本人刚填的留在表单里并标出与最新值不同的项，确认后重新保存。清掉计划日期时时段一起清掉。只到日的截止（本机时间恰好 23:59:59）只显示日期。**已变更（2026-11-23）**：排期另有"每天提醒"一个钟点，只在没有计划日期时可填（排上日期时内核一起清掉它），开了到点提醒才会推。③渲染后的 Markdown 正文与编辑；挂靠消息。④讨论与"经过"：一行一句"谁 · 做了什么 · 结果"，谁只写你、Agent、APA 规则、打分模型或写作模型、系统；来自来源消息的事项开头先接上那条消息的处理经过，派出去的子事项并进来；相邻的同类机械记录折成一行；事件名、id 与载荷只在显示原始值里（主文档 §15.1）。⑤更多操作（折叠）：状态标签、~~转阶段~~、关联、材料、关联键；**已变更（2026-11-22）**：转阶段搬到①，这里不再有"不做了…"（放弃只有主操作区与列表行的"删除…"一个入口，见下）、保留委派事项的"改派或重新委派"与上述低频项；删除仍在设置 › 永久删除。**已变更（2026-11-23）**：主操作区（建议除外，已放弃的事不显示）与列表行的"更多"里都有"删除…"，二次确认，确认文案写明"会移到已放弃，之后还能从已放弃里找回，不会真正抹掉记录"；确认后走现有的阶段转移（transition 到已放弃，理由自动写明在哪里删的），不另造状态；按钮不用朱砂，因为可逆。不做物理删除：账本是事实账，进展、合并、简报都引用事项的历史，抹掉记录会让历史对不上；真要抹掉仍只走设置 › 永久删除。
 
 **已变更（2026-11-28，交互改版第二步）**：详情改成两栏（Multica 的事项详情）：标题横跨两栏；左栏自上而下是主操作区、正文（超过约 12 行收起，"编辑"时编辑框替换正文）、挂靠消息、讨论（写入走 `POST /items/{id}/comments`）、经过、更多操作（折叠，记住开合）；右栏是"属性"（阶段、项目、优先级、计划、截止、状态标签、标签，项目可就地改）、排期与"删除…"，桌面上随滚动吸附。原来标题下那一句"现在：某阶段 · 项目 · 截止"并进右栏。速览侧栏和窄于 1100px 的窗口里叠成一栏，属性在标题下面。速览的内容就是这个详情。
 
-**子事项（2026-11-29，对齐 Multica 任务页的子任务区）**：有子事项（关系 `parent` 指向这件事的事项，委派与讨论里 @ 建出的都是）的详情，在正文之后、讨论之前有"子事项"一区，标题带完成进度"子事项 已完成数/件数"（已放弃的照样列出，但不计入件数，读屏读"已完成 m 件，共 n 件（不含已放弃）"）。按建立先后排，每行一条、整行可点进子事项详情：状态图标（§6.6）、标题、负责的执行者、最近更新时间（"3 小时前"）；先列 5 条，其余"还有 n 条"就地展开（共用 `CappedList`）；窄屏同样一行一条，标题单行截断。多层的只列直接子级，子级自己的详情再列它的子级。子事项的详情在标题上方一行"所属事项：父事项标题"，点回父事项。父子关系只在这两处显示，"更多操作 › 关系"里不再重复列；讨论流里的派活与交回行照旧。数据取详情已读的 `GET /items/{id}` 的 `relations` 与 `GET /items` 的列表，不另发请求、不改接口。
+**Sub-items (2026-11-29, aligned with the sub-task area of Multica's task page)**: the detail of an item that has child items (items whose `parent` relation points to it; those created by delegation and by @ in the discussion both count) has a "Sub-items" area after the body and before the discussion, with the completion progress in the heading, "Sub-items done/count" (dropped ones are still listed but not counted; screen readers read "m done of n (dropped not included)"). They are in creation order, one per row, and the whole row opens the child item's detail: status icon (§6.6), title, responsible executor, last update time ("3 hours ago"); the first 5 are listed and the rest under "n more" expand in place (the shared `CappedList`); on narrow screens still one per row, with the title truncated to one line. With several levels only direct children are listed; a child's own detail lists its children. A child item's detail has a line above the title, "Part of: parent item title", which links back to the parent. The parent-child relation is shown only in these two places and is no longer repeated under "More actions › Relations"; the dispatch and hand-back lines in the discussion thread stay as before. The data comes from the `relations` of `GET /items/{id}`, which detail already reads, and the list from `GET /items`; no extra request and no API change.
 
 **讨论（2026-11-28，主文档 §6.3）**：详情左栏原来的"进展"改成"讨论"，是一条按时间排的流：发言（`GET /items/{id}` 的 `progress[]`）是评论，作者写"你"或 Agent 的名字（钥匙归到所属 Agent；运行凭据写的取 `GET /runs/{id}` 里那次运行的执行者；不露 id），各带一个头像；回复按 `reply_to` 挂在被回复的那条下面（楼中楼，左侧一条细线，Agent 回复本人的那条就挂在它下面）；每条有"回复"，点开就地一个输入框，写入走 `POST /items/{id}/comments`（带 `reply_to`）。决定、派活、交回与后续消息（取自事项经过）作为流里的小字行，派出去的子事项旁边写它现在的阶段。底部一个输入框发新的一条，⌘Enter 发送，发送失败保留输入。只到日的导入条目只显示日期。其余机械记录收在"完整经过"折叠里。**@（2026-11-28，主文档 §6.3、决定 101）**：输入框里打 @ 弹出候选，取 `GET /items/{id}/mentionable`：第一项是主 Agent，其后是执行者名录里的每个执行者（含不在 APA 主机上的，写"在某机器"），显示名录里的名字（名字可以就是 id），名录里没有也没给名字的写"未命名执行者"，id 只在悬停里；弹层有最大高度（320px 与半屏取小），多出的在弹层内滚动，键盘移到的那项滚进可见区，输入 @ 后的字按名字与机器过滤；叫不动的（这件事上还在跑、不在项目允许的名单里、APA 不能直接拉起……）置灰并写原因，选不上。↑↓ 选、回车或 Tab 选中、Esc 收起；选中的成为输入框上方的小标签，可以去掉，一条至多 3 个；发送按钮写"发送并叫 n 个来做"，请求体带 `mentions`。叫不动（403、409）时整条不生效，原因写在输入框下，文字与小标签留着。发言下面一行写 @ 了谁、各自现在怎样（在跑、已回复、卡住了、已放弃；主 Agent 是已发出、已送达、没送达），建出了子事项的链过去。
 
-预填新建页：`/new` 与 `/items/new` 接受查询参数 `title`、`body`、`link`、`project`、`planned_for`、`planned_slot`、`deadline`，打开后是填好的新建表单（`planned_slot` 只在同时有合法的 `planned_for` 时生效）。新建页每次打开生成一个幂等键，连点两次或网络重试都只建出一件；新建完成后进入新事项，"返回刚才的页面"回到打开新建页之前的页面，页头标明"内容由链接预填"。只预填、不提交，地址不带凭据，未登录时先到登录页再回来。`project` 可以是项目 id 或名字，认不出时留空；`title` 超过 200 个字符、`body` 超过 4000 个字符的部分丢弃并提示。`link` 选了项目且位置合法时，新建成功后登记为链接型材料并以"依据"关联到新事项；否则作为一行链接写在正文末尾。预填内容来自外部，按不可信文本处理。
+Prefilled new-item page: `/new` and `/items/new` accept the query parameters `title`, `body`, `link`, `project`, `planned_for`, `planned_slot` and `deadline`, and open a filled-in new-item form (`planned_slot` takes effect only together with a valid `planned_for`). Each time the new-item page opens it generates an idempotency key, so double clicks or network retries create only one item; after creation it goes to the new item, and "Back to where you were" returns to the page before the new-item page was opened; the page header says "Prefilled from a link". It only prefills and never submits; the address carries no credentials, and when not logged in it goes to the login page first and then comes back. `project` can be a project id or name, and is left empty if not recognized; any part of `title` beyond 200 characters or of `body` beyond 4000 characters is discarded with a notice. When a project is chosen and `link` is a valid location, after creation it is registered as a link material and related to the new item as "basis"; otherwise it is written as a link line at the end of the body. Prefilled content comes from outside and is treated as untrusted text.
 
-### 9.5 项目与材料
+### 9.5 Projects and materials
 
-项目：事项、材料、规范三个视图（规范是页顶的规范卡片，见下），repos 属性、允许的执行者（从执行者名录里选，或按机器、按 Agent 匹配）、从聊天记事的开关（它送模型端点的范围在"设置 › 模型"里选，与来源同一组选项，不预选）。材料：自有型是 Markdown 编辑器、版本列表与差异、等你确认的修改（确认、拒绝）；托管型只读展示并标明提交，读不到时只显示登记信息和"暂不可读"。
+Project: three views, items, materials and guideline (the guideline is the guideline card at the top of the page, see below), the repos property, allowed executors (chosen from the executor directory, or matched by machine or by Agent), and the switch for noting things from chat (the scope it sends to model endpoints is chosen in "Settings › Models", with the same options as sources and no preselection). Materials: an owned material has a Markdown editor, version list and diff, and revisions waiting for your confirmation (confirm, reject); a hosted material is shown read-only with its commit marked, and when it cannot be read only the registration information and "Not readable for now" are shown.
 
-**已变更（2026-11-23）**：项目详情首屏是这个项目的事，按阶段分组——等你决定、待验收（2026-11-29）、进行中、在等别人（各带条数，计划日期写在行尾）；建议不在这里处理，只写"另有 n 条建议还没处理 · 去看建议"（链到按这个项目筛好的建议页 `/proposals?project=`）；已完成默认收起，最近完成的在前、写完成那天；不做了的不列。材料在事项之后；名称、简介、标签、状态、从聊天记事、仓库、允许的执行者收进页底折叠的"项目设置"，仍是它们唯一的编辑处。~~项目不作为事项列表的分组维度~~ **已变更（2026-11-23）**：事项列表按项目分组，对齐原工作台任务库的"按业务"（§9.4）；"这个项目怎么样了"仍由项目页回答。
+**Changed (2026-11-23)**: the first screen of project detail is this project's items, grouped by phase: For you to decide, To review (2026-11-29), In progress, Waiting on others (each with a count, the planned date at the row end); proposals are not handled here, only "n more proposals not yet handled · See proposals" (linking to the Proposals page filtered to this project, `/proposals?project=`); done items are collapsed by default, most recently done first, with the day they were done; dropped ones are not listed. Materials come after items; name, description, tags, status, noting from chat, repositories and allowed executors go into the collapsed "Project settings" at the bottom of the page, which is still their only place of editing. ~~Projects are not a grouping dimension of the item list~~ **Changed (2026-11-23)**: the item list is grouped by project, aligned with the old workbench task library's "by business" (§9.4); "How is this project going" is still answered by the project page.
 
-**项目规范卡片（2026-11-29，主文档 §12.5、决定 116）**：规范就是项目描述，项目详情在标题与简介下面、事项上面放一张规范卡片（简介仍是一行简介，不与规范合并）。卡片写一句"Agent 在这个项目里干活都会读到它"，正文按 Markdown 渲染，超过 12 行收起、可展开全文（共用的 LongText，§6.6 详情页正文的收起行数）；每个仓库一行 AGENTS.md 的状态，取自 `GET /agents-md?repo` 的最近一次检查：一致、过期（附"在检出里执行 apa agents sync 更新"）、被手改（链到等你决定）、从未检查；无仓库的项目没有这一行。有待确认的修改时写"n 条修改等你确认"，并展开"编辑与修订"——它就是材料页的规范详情（diff、确认、拒绝、编辑、版本），编辑提交后成为待确认的修改，生效仍须本人确认。没有规范时写"这个项目还没有规范"，给"新建规范"（按推荐小节起一份草稿，提交即待确认）；有仓库时另提示怎样导入仓库里手写的 AGENTS.md（检出里 `apa agents check`，再在等你决定里选"合回"并确认）。材料视图不再另列规范。
+**Project guideline card (2026-11-29, main document §12.5, Decision 116)**: the guideline is the project description; project detail places a guideline card below the title and description and above the items (the description is still a one-line description and is not merged with the guideline). The card says "Agents read this whenever they work in this project", and the body is rendered as Markdown, collapsed beyond 12 lines with the full text expandable (the shared LongText, the collapse line count of detail-page bodies in §6.6); each repository has a line for its AGENTS.md status, from the latest check of `GET /agents-md?repo`: matching, out of date (with "run apa agents sync in the checkout to update"), hand-edited (linking to For you to decide), never checked; projects without a repository have no such line. When there are revisions waiting for confirmation it reads "n revisions waiting for your confirmation" and expands "Edit and revisions", which is the guideline detail of the materials page (diff, confirm, reject, edit, versions); an edit, once submitted, becomes a revision waiting for confirmation, and it still takes effect only after the owner confirms. Without a guideline it reads "This project has no guideline yet" and offers "New guideline" (starting a draft with the recommended sections; submitting makes it a pending revision); when there is a repository it also explains how to import a hand-written AGENTS.md from the repository (`apa agents check` in the checkout, then choose "Merge back" in For you to decide and confirm). The materials view no longer lists the guideline separately.
 
-**已变更（2026-11-28，交互改版第二步）**：项目列表每行靠右写标签与"进行中 n · 等你决定 n"（等你决定大于 0 用醒目色），不是活跃的才标状态；项目详情里的事项行与事项列表同一个行组件（行首圆圈完成、悬停操作），各阶段组与"已完成"是可折叠的组头；页底的项目设置是折叠区，记住开合。新建项目是一个"＋ 新建项目"按钮，点开再填，"创建"后直接进新项目的页面。
+**Changed (2026-11-28, interaction redesign step two)**: each row of the project list shows tags and "In progress n · For you to decide n" on the right (for you to decide greater than 0 in the emphasis color), and the status is marked only when the project is not active; item rows in project detail use the same row component as the item list (circle at the row start marks done, actions on hover), and each phase group and "Done" are collapsible group headers; the project settings at the bottom of the page are a collapsible area that remembers its state. Creating a project is a "＋ New project" button that opens the form when clicked, and "Create" goes straight to the new project's page.
 
-### 9.6 Agent 工作
+### 9.6 Agent work
 
-**已变更（2026-11-22）**：这个入口下线（本人："进行中、执行者看起来也是在看执行历史，改动、规矩改动像是可以放到诊断或操作记录里"）。原来从这里能到的东西，现在的去处：
+**Changed (2026-11-22)**: this entry is removed (the owner: "In progress and executors also look like viewing execution history, and changes and rule changes seem like they could go into Diagnostics or the Activity log"). Where the things reachable from here went:
 
-| 原来 | 现在 |
+| Before | Now |
 |---|---|
-| 进行中 › Agent 在后台做的 | 诊断 › 运行记录（"Agent 的运行"）；事项详情 › 讨论里 @ 出去的那一行 |
-| 进行中 › 派给执行者的（改派、重新委派、久无回音） | 自动化 › 执行者 › 委派（`/delegation`，**已变更（2026-11-28）**进导航）；从状态页"派出去的活久无回音"直达那一行，委派事项详情 › 更多操作"改派或重新委派" |
-| 改动（按次撤销） | 诊断 › 操作记录的"Agent 做的"（`/audit?view=agents`，可按 Agent 筛，`?agent=<id>`；**已变更（2026-11-29）**） |
-| 规矩改动（撤回） | 诊断 › 操作记录的"规矩改动"（`/audit?view=rules`，`?agent=<id>` 预选 Agent；**已变更（2026-11-29）**） |
-| 执行者（分工、名录、默认值、移除空闲条目） | 自动化 › 执行者（`/executors`，**已变更（2026-11-28）**进导航）；页顶"分工"选日常执行者与主执行者（即改即存）；每张执行者卡写明属于哪个 Agent、是否在本机、是不是日常或主；设置 › Agent 列表"很少用到"仍有一行链接 |
+| In progress › What Agents do in the background | Diagnostics › Run log ("Agent runs"); item detail › the @ line in the discussion |
+| In progress › Dispatched to executors (reassign, redelegate, no word for a long time) | Automation › Executors › Delegation (`/delegation`, **Changed (2026-11-28)**: in the navigation); from the Status page, "Dispatched work with no word for a long time" goes straight to that row, and delegation item detail › More actions has "Reassign or redelegate" |
+| Changes (undo per change) | Diagnostics › Activity log, "By Agents" (`/audit?view=agents`, filterable by Agent, `?agent=<id>`; **Changed (2026-11-29)**) |
+| Rule changes (revert) | Diagnostics › Activity log, "Rule changes" (`/audit?view=rules`, `?agent=<id>` preselects the Agent; **Changed (2026-11-29)**) |
+| Executors (roles, directory, defaults, removing idle entries) | Automation › Executors (`/executors`, **Changed (2026-11-28)**: in the navigation); "Roles" at the top of the page chooses the daily executor and the main executor (saved on change); each executor card states which Agent it belongs to, whether it is on this host, and whether it is the daily or main one; the Settings › Agents list still has a link under "Rarely used" |
 
-每个 Agent 页的"它做过什么"直达操作记录里按它筛好的"Agent 做的"与"规矩改动"，以及只列它的运行记录。地址、接口与数据都不变。以下是原条款。
+Each Agent page's "What it has done" goes straight to the "By Agents" and "Rule changes" views of the Activity log filtered to it, and to the run log listing only its runs. Addresses, APIs and data are unchanged. The original clauses follow.
 
-进行中：上面是 Agent 在后台做的事（`GET /runs`，按事项取最近一次，在途的在前），每行事项、哪个 Agent、状态与时间，链到事项详情；下面是派给执行者的活：谁在做、做到哪、证据、长时间没交回的标"久无回音"（取自健康信号），可改派或重新委派（名单外的仍可选，由服务端判定）。改动：自上次访问以来 Agent 做的变更、经聊天或授权代答的决定、观察记录，可撤销或回退（确认里写明外部已发生的不会收回）。执行者：每个执行者一张卡，列手上的事、最近交回的结果与证据、可续接的会话；可移除空闲的名录条目。
+In progress: at the top, what Agents do in the background (`GET /runs`, the latest per item, in-flight ones first), each row the item, which Agent, status and time, linked to item detail; below, work dispatched to executors: who is doing it, how far along, evidence, and those not handed back for a long time marked "No word for a long time" (from health signals), with reassign or redelegate (those off the list can still be chosen, and the server decides). Changes: changes Agents made since the last visit, decisions answered on the owner's behalf through chat or grants, and observe records, which can be undone or reverted (the confirmation says that what already happened outside will not be taken back). Executors: one card per executor, listing the things in hand, recently handed-back results and evidence, and resumable sessions; idle directory entries can be removed.
 
-### 9.7 消息来源
+### 9.7 Sources
 
-来源：点"详情"在该行下面展开并滚到可见处，处理方式排在最前，设为只口头提醒的行上有标记；对话捕获按项目各列一行，只有处理方式与最近的消息。内容：来源登记、默认项目、处理方式（常规处理、只口头提醒；已口头提醒的消息可补建建议）、最近成功、连续失败、积压；"最近的消息"从新到旧列出这个来源进来的全部消息，点一行就地展开它的处理经过，也可单独打开（`/sources/events/<id>`）。操作：启停、设默认项目、看只进了简报的事件并逐条转为建议、管理接收钥匙、重放、把积压转为建议或忽略、积压放开四步（只跑规则 → 试打分 → 定自动处理的线 → 放进建议；带进度，每步一个按钮；模型暂停时需要模型的两步不可用）、把旧级联忽略的事件放回积压；排障与一次性操作收在"高级"里。信任的发件人：来源程序声明为可信的给一个输入框；声明为需确认的只有一行"核实不了发件人"。**已变更（2026-11-28）**：每行的"启用"是一个开关，一拨就写（`PATCH /sources/{id}` 的 `enabled`），旁边是保存状态，失败就拨回去并写原因；"全部忽略"完成后弹一条提示，不再在页面顶部留一行。
+Sources: clicking "Details" expands the row in place beneath it and scrolls it into view; handling comes first, and rows set to mention only carry a marker; chat capture lists one row per project, with only the handling and the recent messages. Content: source registration, default project, handling (As usual, Mention only; for messages that were already mentioned a proposal can be created afterwards), last success, consecutive failures, backlog; "Recent messages" lists every message that came in from this source, newest first; clicking a row expands its processing trail in place, and it can also be opened on its own (`/sources/events/<id>`). Actions: enable and disable, set the default project, view events that went only into the brief and turn them into proposals one by one, manage intake keys, replay, turn the backlog into proposals or ignore it, release the backlog in four steps (run rules only → trial scoring → set the line for automatic handling → put into proposals; with progress, one button per step; while models are paused the two steps that need a model are unavailable), and put events ignored by the old cascade back into the backlog; troubleshooting and one-off operations are collected under "Advanced". Trusted senders: sources whose source program declares senders as trusted get an input box; sources declared as needing checking get only one line, "Sender cannot be verified". **Changed (2026-11-28)**: "Enabled" on each row is a switch that writes as soon as it is flipped (`enabled` on `PATCH /sources/{id}`), with the save status next to it; on failure it flips back and states the reason; after "Ignore all" finishes a toast appears, instead of a line left at the top of the page.
 
-来源原文页（`/sources/events/:id`）："处理经过"之外加"原文"一栏：正文按纯文本显示并保留换行；头部字段成表；附件列出名字、类型与大小，来源程序支持时可"取回"；按会话聚合的事件逐条列出发送者、时刻与文字；有未经转换的原始正文时可切到"原始格式"，只作文本显示，不加载外部资源。页头标明原文大小与完整程度。"送给模型的内容"沿用外发预览（主文档 §14.14）。本页可物理删除这条来源事件。
+Source original page (`/sources/events/:id`): besides "Processing trail" there is an "Original" column: the body is shown as plain text with line breaks kept; header fields form a table; attachments list name, type and size, and can be fetched with "Fetch" when the source program supports it; events aggregated by conversation list sender, time and text one by one; when there is an unconverted raw body, the view can switch to "Raw format", shown as text only, without loading external resources. The page header states the size and completeness of the original. "Content sent to the model" reuses the outbound preview (main document §14.14). This source event can be permanently deleted from this page.
 
-筛选门槛：每个筛选问题一张卡，误丢率与接受率、分数分布、当前的两条线与试运行状态；在分数分布上拖动两条线并保存，恢复默认，开关试运行（都只在 Web）。抽查：被初筛跳过、待本人抽查的消息，逐条判"该看（转成建议）"或"确实不用"；改每份简报的抽查条数。
+Thresholds: one card per screening question, with the wrongful-drop rate and acceptance rate, the score distribution, the two current lines and the trial status; drag the two lines on the score distribution and save, restore the default, switch the trial on or off (all only on the Web). Spot check: messages skipped by pre-screening and waiting for the owner's spot check, judged one by one as "should see (turn into a proposal)" or "not needed"; change the number of spot checks per brief.
 
-### 9.8 替我动手与定时安排
+### 9.8 Act for me and schedules
 
-~~自动规则页（`/settings/rules`）~~ **已取消（2026-11-27）**：并入提醒与推送页与 Agent 页。
+~~The automatic rules page (`/settings/rules`)~~ **Cancelled (2026-11-27)**: merged into the Reminders and pushes page and the Agents page.
 
-提醒与推送页的"自动规则"一节是到点提醒、截止已过、等待到期跟进、14 天没动静四个单选；规则自带提醒（`create_timer`、`then: alert`、`notify_urgent`）时，那一行提醒也列在这一节。
+The "Automatic rules" section of the Reminders and pushes page has four single choices: on-time reminders, past the deadline, follow-up when a wait is due, and no movement for 14 days; when a rule brings its own reminder (`create_timer`, `then: alert`, `notify_urgent`), that reminder row is listed in this section too.
 
-Agent 列表页的"替我动手"一节只列动作类的能力包规则（没有类别的列在"其他"）：每条显示名字与当前模式（关、试运行、开）；试运行的显示本周"本来会做"的次数与记录；以 Agent 本人身份运行的规则另有"在哪里做"（跟随默认、单独在后台做、在对话里接着做）；带后台运行的规则默认收成一行"由某某处理"，点"改"展开选择器。模式、用哪个执行者、在哪里做都只在 Web 改、即改即存。由实例驱动的时钟规则不在这里出现，在定时安排里管理。
+The "Act for me" section of the Agents list page lists only action-type capability-pack rules (those without a category are listed under "Other"): each shows its name and current mode (Off, Trial, On); rules in trial show how many times this week they "would have acted" and the record; rules that run as the owner's Agent also have "Where to do it" (follow the default, do it separately in the background, continue in the chat); rules with a background run are collapsed by default into one line "Handled by X", and clicking "Change" expands the selector. Mode, which executor to use and where to do it are changed only on the Web and saved on change. Clock rules driven by an instance do not appear here; they are managed in Schedules.
 
-定时安排（`/briefs/schedule`）：定时简报与复盘每个安排一张卡，收起时一行摘要（如"工作日 08:30 · 开"），Agent 还不能后台运行时写明等它接入；展开后改什么时候、看哪些项目、让 Agent 写什么（没改时显示能力包的默认要求并标"默认"，改了标"已改"，可恢复默认）、用哪个 Agent，启停，立即跑一次（表单有没保存的改动时不可点）。例行任务：到点由 Agent 运行或只建一条事项；到点运行时选权限档，旁边只读该 Agent 的上限，超出时提示到点会停下来问你。读不回的定时显示"自定义时间"，原串只在显示原始值里。简报页只阅读，给一个"改定时安排"的链接。
+Schedules (`/briefs/schedule`): one card per schedule for scheduled briefs and weekly reviews; collapsed, it is a one-line summary (such as "Weekdays 08:30 · On"), and when the Agent cannot yet run in the background it says it is waiting for it to connect; expanded, it lets you change when, which projects to look at, what the Agent should write (when unchanged it shows the capability pack's default requirement marked "Default"; when changed it is marked "Changed" and can be restored to the default) and which Agent to use, enable or disable it, and run it once now (not clickable while the form has unsaved changes). Routines: when due, an Agent runs it or only an item is created; for a run when due, choose the permission level, with that Agent's ceiling shown read-only next to it; when it exceeds the ceiling, a hint says it will stop and ask you when due. A schedule that cannot be read back is shown as "Custom time", with the original string only under Show raw values. The briefs page is read-only and gives a "Change schedule" link.
 
-### 9.9 设置各页
+### 9.9 Settings pages
 
-通用：界面语言与显示原始值，只存这台浏览器。提醒与推送：见 §6.1；默认渠道只能选启用中的内置渠道（按名字显示）与自写程序的渠道，指向已停用或已删除渠道的照样列出并标明。我来拍板：~~只能你亲自确认的类别与匹配规则、Agent 写的文档哪些先给我过目；规范一行恒为先确认。~~ **已变更（2026-11-22）**：每个 Agent 一张档位卡（三档单选，拍板可限定项目），整块保存，这是档位唯一可编辑的地方；页底一节写明只有你本人能做的硬线。模型：写作模型与打分模型各占一块，各自保存；新配一个模型时位置（本机或外部）没有预选，必须本人选定才能保存；密钥只写不读；"获取模型""测试连接"测的是表单里未保存的草稿，不改策略。提醒渠道：每个内置渠道一张卡，只显示现状；添加四步（选类型 → 填表单 → 发一条测试 → 启用，最后一步可勾"设为默认渠道"，作为初值）；卡片只读显示"推到这里的有：……"（指向它的各类提醒）与"去改"（到提醒与推送的总览）；编辑只改连接本身；删除不改任何去处，指向它的推送改放在今天页的提醒里；自写程序的渠道收在页面底部"用自己的程序接入"，给出最小可跑的调用示例。对外接口：给外部程序来取数据、来接转发用的密钥，签发、查看、作废，明文只显示一次（**已变更（2026-11-22）**：签发不再选"用途"，只有可选的备注与一个默认不勾的"只允许订阅事件"，默认签可读事项、材料与事件的钥匙；每行写明这把钥匙能读什么；页面直接展开接口说明：基址、鉴权头、读事项、读单个事项、读材料、读单份材料、订阅事件各自的参数、curl 示例与返回示例，以及 400/401/403/404 的含义，只写已实现的路由）；页首一句话指明要接收提醒并回答的程序去提醒渠道（主文档决定 77、79）。笔记库：登记笔记库的名字与打开方式，每行用示例路径渲染一次。存储：账本、附件与各来源原文各占多少，每个来源可设原文保留天数。页顶另有三项保留期（运行目录、请求体、判断记录；0 为不清理）与最近一次清理的时间和数量，每项写明删什么、不删什么；范围由服务端校验，被拒时原因原样显示、输入保留（接口见附录 B `GET`/`PUT /settings/retention`）。~~导入：上传计划文件，先预检，确认后分批写入；下方列出历次批次。~~ **已取消（2026-11-20）**：导入通道已下线（主文档 §7.1、决定 83），这一页一并删除。登录与会话、永久删除：各自的操作，删除前写清影响。
+General: interface language and Show raw values, stored only in this browser. Reminders and pushes: see §6.1; the default channel can only be an enabled built-in channel (shown by name) or a channel of your own program; ones pointing at a disabled or deleted channel are still listed and marked. I decide: ~~categories that only you can confirm in person and their matching rules, which documents written by an Agent I review first; the guideline row is always confirm first.~~ **Changed (2026-11-22)**: one tier card per Agent (a single choice among three tiers; deciding can be limited to projects), saved as a whole; this is the only place where tiers can be edited; a section at the bottom of the page states the hard lines that only you can do. Models: the writing model and the scoring model each have their own block, each saved separately; when a new model is configured, its location (local or external) has no preselection and must be chosen by the owner before it can be saved; keys are write-only; "Fetch models" and "Test connection" test the unsaved draft in the form and do not change the policy. Reminder channels: one card per built-in channel, showing only the current state; adding takes four steps (choose a type → fill in the form → send a test → enable; the last step can tick "Set as default channel", as the initial value); the card shows read-only "Pushed here:" (the kinds of reminders pointing at it) and "Change" (to the Reminders and pushes overview); editing changes only the connection itself; deleting changes no destination, and pushes that pointed at it go to the reminders on the Today page instead; channels of your own program are collected at the bottom of the page under "Connect your own program", with a minimal runnable call example. Outward API: keys for outside programs to fetch data and receive forwards; issue, view, revoke; the plaintext is shown only once (**Changed (2026-11-22)**: issuing no longer asks for a "purpose", only an optional note and an "Only allow subscribing to events" box that is unticked by default; by default the key issued can read items, materials and events; each row states what this key can read; the page shows the interface notes expanded: base URL, auth header, reading items, reading one item, reading materials, reading one material and subscribing to events, each with its parameters, a curl example and a response example, and the meaning of 400/401/403/404; only implemented routes are written); one sentence at the top of the page points programs that should receive reminders and answer them to Reminder channels (main document Decisions 77, 79). Note vaults: register a note vault's name and how to open it; each row is rendered once with an example path. Storage: how much the ledger, attachments and each source's originals take; each source can set how many days its originals are kept. At the top of the page are three more retention periods (run directories, request bodies, judgment records; 0 means no cleanup) with the time and count of the last cleanup, each stating what it deletes and what it does not; the range is validated by the server, and when rejected, the reason is shown as returned and the input is kept (interface in Appendix B `GET`/`PUT /settings/retention`). ~~Import: upload a plan file, pre-check it first, write in batches after confirmation; past batches are listed below.~~ **Cancelled (2026-11-20)**: the import channel has been taken offline (main document §7.1, Decision 83), and this page is removed with it. Sign-in and sessions, permanent deletion: their own operations; the impact is stated before deleting.
 
-给 Agent 的说明（2026-11-29，主文档 §11.6、决定 113）：上面是说明清单，数据来自 `GET /injections`，与内核实际渲染用同一组函数。**已变更（2026-11-29）**：清单按给谁分三组，每组开头一句写明给谁——给主对话的 Agent（常驻说明、等你处理的提示、推送里给 Agent 的备注、叫醒对话的说明）、给 APA 派出的后台执行者（后台任务说明本机与不在本机两种、接着做的提示；只靠拉起命令接入、没装 APA 插件的执行者只拿到这一组与资料外壳）、两边都用（资料外壳）；内核新登记、还没归组的列在"其他"。每处一行，写名称、挂在哪个钩子上（通用钩子名，中文在前、英文在后，取自内核登记的注入时机：会话开始 beforeSession、每轮之前 beforeTurn、推送进对话 onPush、后台任务开始 beforeRun、回答后续接 onResume；一处挂多个钩子的逐个列出，如资料外壳挂在每轮之前、后台任务开始、回答后续接）、什么情况下、多长、版本、内置还是自定义，适用范围另有一句的写在下面（常驻说明：也进装了 APA 插件的程序在后台跑的执行者，每个新会话开头按这次运行的权限卡渲染；等你处理的提示：只给有你在场的对话），"看全文"展开模板原文（`PreText`，长行折行、不撑宽卡片，过高在框内滚动，§6.6）；每轮与推送的长度只算固定文字，实际还带上当时的事情。下面两张卡：常驻说明（同来源处理的说明：框里是生效的全文，写明跟随内置还是自定义，自定义时"恢复跟随内置"当场清空；以 [组] 开头的行只给卡上开了该组的 Agent）；等你处理的提醒节奏（临近截止的小时数与同一件事再提的间隔，默认都是 24，1–168）。
+What Agents are told (2026-11-29, main document §11.6, Decision 113): at the top is the instructions list, with data from `GET /injections`, rendered by the same set of functions the kernel actually uses. **Changed (2026-11-29)**: the list is in three groups by recipient, each group opening with one sentence saying who it is for: for the Agent in the main chat (standing instructions, the Waiting for you prompt, the note for the Agent in pushes, the instructions for waking the chat), for background executors started by APA (background task instructions, in two kinds, local and not local, and the continue prompt; executors connected only through a launch command, without the APA plugin, get only this group and the content wrapper), and used by both (the content wrapper); items newly registered in the kernel and not yet grouped are listed under "Other". One row per place, with its name, which hook it hangs on (the generic hook name, Chinese first and English after, taken from the injection timing registered in the kernel: session start beforeSession, before each turn beforeTurn, push into the chat onPush, background task start beforeRun, resume after an answer onResume; a place on several hooks lists each one, for example the content wrapper hangs on before each turn, background task start and resume after an answer), under what conditions, how long, version, built-in or custom; a separate sentence on scope is written below (standing instructions: also go to executors running in the background from programs with the APA plugin installed, rendered at the start of each new session with this run's permission card; the Waiting for you prompt: only for chats where you are present); "Show full text" expands the template source (`PreText`, long lines wrap and do not widen the card, scrolls inside its box when too tall, §6.6); the length of per-turn and push text counts only the fixed text, and the actual text also carries the things current at the time. Below are two cards: standing instructions (like the source handling instructions: the box holds the full effective text and states whether it follows the built-in or is custom; when custom, "Follow the built-in again" clears it on the spot; lines starting with [group] go only to Agents whose card has that group allowed); and the reminder pace for Waiting for you (hours before a deadline and the interval before the same thing is raised again, both 24 by default, 1–168).
 
-### 9.10 诊断
+### 9.10 Diagnostics
 
-**已变更（2026-11-29，主文档决定 104）**：按本人的三个问题组织，只有三个页签。
+**Changed (2026-11-29, main document Decision 104)**: organized around the owner's three questions, with only three tabs.
 
-状态：系统现在健康吗，见 §5.3；自检详情收在页面下方。运行故障每件一行，主按钮"看这次运行"进运行轨迹，次按钮"看这件事"去重跑或改派。
+Status: is the system healthy now, see §5.3; self-check details are collected at the bottom of the page. One row per run fault; the main button "See this run" goes to the run trail, and the secondary button "See this item" goes to rerun or reassign.
 
-操作记录：谁在什么时候改了什么（`GET /audit/activity`）。一行一句话，句子与事项的处理经过同一份：谁（运行写的行写执行者名，点进执行者详情）、做了什么、在哪件事上（点进事项的完整经过）、哪次运行（点进运行轨迹）、何时；最新在前，"更早的"按服务端给的游标往前翻。顶部分段：全部（不含运行起止，它们在运行记录）、Agent 做的（原 Agent 改动：事项改动可按次撤销，先说明只撤 APA 里的改动）、规矩改动（原规矩改动清单：前值后值，能撤回的直接撤回；选了某个 Agent 时可全部撤回）、被挡下的；可按 Agent 筛，更多筛选里按操作者、类型、对象。
+Activity log: who changed what and when (`GET /audit/activity`). One sentence per row, the same sentences as the item's processing trail: who (rows written by a run give the executor name, clickable to the executor details), what was done, on which item (clickable to the item's full trail), which run (clickable to the run trail), when; newest first, and "Earlier" pages back with the cursor the server gives. Segments at the top: All (without run starts and ends, which are in the Run log), By Agents (formerly Agent changes: item changes can be undone one at a time, with a note first that only changes inside APA are undone), Rule changes (formerly the rule-change list: before and after values; what can be reverted is reverted directly; when an Agent is selected, all can be reverted), Blocked; filterable by Agent, and under more filters by actor, type and object.
 
-运行记录：一行一次运行（时间、做了什么、结果、用时），同一来源连续成功的拉取折成一组；点一行进运行轨迹（`/runs/<id>`）：主栏是这次运行写下的每一行，右栏是状态、谁发起、执行者、在哪、实际的模型与思考档及出处（执行者回报、本次指定、执行者默认、设置里的后台思考档、执行者自带；旧运行写"未记下"）、工具档、开始与用时、退出码与时限；在途时可停止；会话、策略版本与 id 在显示原始值里。
+Run log: one row per run (time, what it did, result, duration); consecutive successful pulls of the same source fold into one group; clicking a row goes to the run trail (`/runs/<id>`): the main column is every line this run wrote, and the right column is status, who started it, executor, where, the actual model and thinking level with their source (reported by the executor, specified this time, executor default, the background thinking level in settings, executor's own; old runs say "Not recorded"), tool level, start and duration, exit code and time limit; while in flight it can be stopped; session, policy version and id are under Show raw values.
 
-记录历史的页面一律最新在前：操作记录、运行记录、来源的最近消息、简报知会、今天页的提醒。按事情发展顺序读的时间线（事项与消息的处理经过、事项的进展、运行轨迹）保持先后顺序。
+Pages that record history are always newest first: the Activity log, the Run log, a source's recent messages, brief digests, and the reminders on the Today page. Timelines read in the order things happened (the processing trail of items and messages, item progress, run trails) keep chronological order.
 
-### 9.11 其他
+### 9.11 Other
 
-动作链接：每个事项有稳定的 Web 地址，可带一个动作参数（完成、写进展、改计划日期），打开后是该动作的确认页，由 Web 登录态承担身份，链接本身不含凭据。正文渲染：凡显示用户或 Agent 写的正文（事项正文、讨论发言、经过里的进展、建议与来源摘要、问题与说明、材料、简报、交回结果、提醒、连接的填写说明）都经同一个共用组件按 Markdown 渲染，不显示 Markdown 原文；输出经过净化，不渲染原始 HTML、不执行脚本，http(s) 与 mailto 链接在新窗口打开（`rel=noopener`），以 `/` 开头的本站地址走站内路由，其余协议只显示文字，外部图片点开才加载；单行位置（问题标题、选项、列表行与表格单元格里的短摘要）按行内渲染，去掉标题、列表、代码块等块级标记，不画成大字；所在行本身是链接或按钮时链接只留文字。长内容就地折行（长链接、长路径、长 id 不撑破布局），代码块与表格在自己的框里横向滚动；"显示原始值"里的原文仍按原文显示。解析交给成熟库；不改写账本里的原文。
+Action links: each item has a stable Web address that can carry one action parameter (complete, add progress, change the planned date); opening it gives a confirmation page for that action; identity comes from the Web login, and the link itself carries no credential. Body rendering: wherever a body written by a user or an Agent is shown (item bodies, discussion comments, progress in trails, proposal and source summaries, questions and explanations, materials, briefs, returned results, reminders, a connection's filling instructions), it goes through the same shared component and is rendered as Markdown, without showing the Markdown source; the output is sanitized, raw HTML is not rendered and scripts are not run; http(s) and mailto links open in a new window (`rel=noopener`), site addresses starting with `/` go through in-app routing, other protocols are shown as text only, and external images load only when clicked; single-line positions (question titles, options, short summaries in list rows and table cells) render inline, with block-level markup such as headings, lists and code blocks removed instead of being drawn in large type; when the row itself is a link or button, links keep only their text. Long content wraps in place (long links, long paths and long ids do not break the layout); code blocks and tables scroll horizontally in their own boxes; originals under "Show raw values" are still shown as original. Parsing is left to a mature library; the originals in the ledger are not rewritten.
 
-### 9.12 日历
+### 9.12 Calendar
 
-挂在"今天"入口的页签里（`/calendar?view=day|week|month&date=YYYY-MM-DD&project=<id>`，可收藏）。数据取自 `GET /items?from=&to=`（主文档 §7.1），日界与时段按返回里的主机时区与今天；浏览器时区与主机不同时，页头加一行"按 APA 主机时间（UTC+8）显示"。只显示进行中、在等、等你决定、已完成四类，不显示建议、不做了与简报。日历页不写任何东西，切换视图、换日期、从事项详情返回、页面重新获得焦点时都重新读一次。
+It is a tab under the "Today" entry (`/calendar?view=day|week|month&date=YYYY-MM-DD&project=<id>`, bookmarkable). Data comes from `GET /items?from=&to=` (main document §7.1); day boundaries and time slots follow the host time zone and today given in the response; when the browser's time zone differs from the host's, the page header adds a line "Shown in APA host time (UTC+8)". Only four kinds are shown: open, waiting, needs you, and done; proposals, items no longer being done and briefs are not shown. The calendar page writes nothing; it reads again whenever the view is switched, the date is changed, you return from item details, or the page regains focus.
 
-- **格子里写什么**：时段的开始时间（日、周视图写起止）、一行标题、状态标记（在等、等你决定、已完成、过期未办、已过截止；"要做"不标）、项目名（只在日视图）。悬停或键盘聚焦出一张只读卡：完整标题、时段、项目、阶段、截止；不显示 id，"显示原始值"打开时附上。在等是虚线边框，已完成变淡并划线，已过截止的截止标记变红；日历上没有计数红点。
-- **截止**：不画进时间格，放在当天顶部的截止栏；只到日的写"截止"，有具体时刻的写"截止 18:00"。计划与截止同一天只出现一次并加"截止"标记；计划晚于截止的加"晚于截止"。
-- **过期未办**：留在原来那天并标出；今天的格子顶上加一行"n 件过期未办 · 去今天页"。
-- **日视图**：截止栏、未定时栏（全部列出）、时间格（0–24 点，每行半小时）。打开时滚到 07:00 或最早一条时段前一小时（取更早的）；今天有"现在"线。不到半小时的时段按半小时画。重叠的并排分栏，最多三栏，再多的在第三栏显示"+n"，点开按开始时间列出；重叠的块加"时间重叠"，不阻止也不帮你解决。没有空闲时长统计。
-- **周视图**：周一开始七列；截止栏与未定时栏每列最多 3 条，多出的写"还有 n 件"，点开进当天的日视图；时间格同日视图，块里只写起止与标题。
-- **月视图**：固定 6 行 × 7 列，周一开始；非本月变淡，今天高亮。每格最多 3 条，顺序是截止 → 有时段的（按开始时间）→ 未定时的（按优先级，同级按标题），已完成的在各组末尾；多出的写"还有 n 件"。
-- **窄屏**（与导航收起同一断点）：日视图不变；周视图改成七天的列表，没有安排的一天写"没有安排"；月视图每格只显示条数圆点（最多 3 个）与数字，点某天进当天的日视图。
-- **交互**：页头是日、周、月切换，上一段、今天、下一段，项目筛选与"新建"。视图选择记在这台浏览器，第一次打开时桌面是周视图、窄屏是日视图；地址里带了参数就以地址为准；日期不记。点一件事直接进事项详情（等你决定的顶部就是问题卡），顶部"返回刚才的页面"还原视图、日期与滚动位置。日历上没有改期控件、不做拖拽；点日、周视图的空白半小时格打开新建页，预填那天与"该格开始、往后一小时"（最晚 24:00）；月视图格子里的"+"预填那天。左右键翻段，T 回到今天，D、W、M 切换视图；焦点在输入框里时不生效。一件都没有时写"这段时间还没有排期的事"并给"新建"。
-- **已完成**：日历下方列出当前日、周、月里完成的事，细则见 §9.13；周视图的日期头与月格的日期旁写这一天完成的件数（"✓2"，读屏读"完成 2 件"），不另加颜色。
+- **What goes in a cell**: the start time of the time slot (start and end in the day and week views), a one-line title, a status marker (waiting, needs you, done, overdue and not done, past the deadline; "to do" is not marked), and the project name (day view only). Hovering or keyboard focus shows a read-only card: full title, time slot, project, phase, deadline; ids are not shown, and are added when "Show raw values" is on. Waiting has a dashed border, done fades and is struck through, and the deadline marker of an item past its deadline turns red; there are no count badges on the calendar.
+- **Deadlines**: not drawn in the time grid; they go in the deadline bar at the top of the day; a day-only deadline says "Due", one with a specific time says "Due 18:00". When the plan and the deadline fall on the same day, the item appears only once with a "Due" marker; when the plan is later than the deadline, it gets "Later than the deadline".
+- **Overdue and not done**: stays on its original day and is marked; today's cell gets a line at the top "n overdue and not done · go to Today".
+- **Day view**: deadline bar, unscheduled bar (all listed), time grid (0–24 h, one row per half hour). On opening it scrolls to 07:00 or one hour before the earliest time slot (whichever is earlier); today has a "now" line. Time slots shorter than half an hour are drawn as half an hour. Overlapping ones are laid out side by side in columns, at most three; any more show "+n" in the third column, which opens a list by start time; overlapping blocks get "Times overlap", which neither prevents nor resolves anything for you. There is no free-time statistic.
+- **Week view**: seven columns starting on Monday; the deadline bar and unscheduled bar show at most 3 entries per column, the rest as "n more", which opens that day's day view; the time grid is as in the day view, and blocks show only start, end and title.
+- **Month view**: a fixed 6 rows × 7 columns, starting on Monday; days outside the month fade and today is highlighted. At most 3 entries per cell, ordered deadlines → with a time slot (by start time) → unscheduled (by priority, same priority by title), with done items at the end of each group; the rest show "n more".
+- **Narrow screens** (the same breakpoint at which navigation collapses): the day view is unchanged; the week view becomes a seven-day list, and a day with nothing scheduled says "Nothing scheduled"; the month view shows only count dots (at most 3) and a number per cell, and tapping a day goes to that day's day view.
+- **Interaction**: the page header has a day, week and month switch; previous period, today, next period; a project filter and "New". The view choice is remembered in this browser; the first time, desktop opens in week view and narrow screens in day view; parameters in the address take precedence; the date is not remembered. Clicking an item goes straight to item details (one that needs you has the question card at the top), and "Back to the previous page" at the top restores the view, date and scroll position. The calendar has no reschedule controls and no dragging; clicking an empty half-hour cell in the day or week view opens the new-item page prefilled with that day and "from the start of that cell to one hour later" (24:00 at the latest); the "+" in a month cell prefills that day. Left and right keys move by period, T goes back to today, and D, W, M switch views; they have no effect while focus is in an input. When there is nothing at all it says "Nothing scheduled in this period yet" and offers "New".
+- **Done**: below the calendar are the things completed in the current day, week or month, with the details in §9.13; the date header in the week view and the date in a month cell show how many were completed that day ("✓2", read by screen readers as "2 completed"), with no extra color.
 
 ---
 
-### 9.13 已完成
+### 9.13 Done
 
-不再单独成页，放在日历下方（§9.12），跟随日历选中的范围：日视图是那一天，周视图是周一起七天，月视图是自然月（不含月格里前后月的那几天）；项目筛选同样生效。回答"这段时间我做成了什么"。完成取自 `GET /items?phase=done` 的 `done_at`（附录 B.2），按完成那天（主机时区）归日，在页面上按范围筛（个人规模，与今天页的完成计数、项目页的已完成组同一份数据）；只收已完成，不收不做了的；简报（APA 自己写的）不收；委派完成的算并标"委派"。不主动提醒，与工作台一致。旧地址 `/done?week=YYYY-MM-DD` 改写到 `/calendar?view=week&date=YYYY-MM-DD#done`（不带 `week` 时是本周），已收藏的链接仍落到原来那一周。
+No longer a page of its own; it sits below the calendar (§9.12) and follows the range selected in the calendar: in day view that day, in week view the seven days starting Monday, in month view the calendar month (excluding the days of the previous and next months shown in the month grid); the project filter applies too. It answers "what did I get done in this period". Completion comes from `done_at` in `GET /items?phase=done` (Appendix B.2), assigned to the day it was completed (host time zone), and filtered by range on the page (personal scale; the same data as the completion count on the Today page and the Done group on the project page); only done items are included, not items no longer being done; briefs (written by APA itself) are not included; delegations that were completed count and are marked "Delegation". No proactive reminders, consistent with the workbench. The old address `/done?week=YYYY-MM-DD` is rewritten to `/calendar?view=week&date=YYYY-MM-DD#done` (this week when there is no `week`), so bookmarked links still land on the original week.
 
-- **分组**：按项目，组按组内最近一次完成排，没归项目的排最后；组头是可折叠的吸顶条（项目名点进项目页、件数），默认展开，开合记在本标签页。组内最近完成的在前，每行标题点进事项详情，Shift+点击或空格在右侧速览（宽屏，同事项列表），J/K 移动当前行；行尾写"月-日 周几 时:分 完成"，迁移来、只有完成那天的不写时刻。标题旁一行写范围与件数（"01-07 – 01-13 · 4 件"）。不做图表。
-- **空态**：范围里一件都没完成时写"这段时间没有完成的事"。
-- **与今天、日历格子的分工**：今天只列还要做的事，底部一行完成计数指向这里；日历格子按计划日期排时间，已完成的在计划那天变淡划线；这里按完成那天列。都只读，改一件事都进事项详情。
-- **迁移来的历史**：工作台迁移写入的事项新建时就是已完成，完成那天取迁移带来的日期（`ext.workbench.completed`），没有具体时刻，同一天内排在有时刻的之后。没记完成日期的不拿写入时刻或最后改动日顶替：不算在任何一天、不计入完成数，列在已完成末尾一个默认收起的"完成日期不详"里。
+- **Grouping**: by project; groups are ordered by the most recent completion within the group, with items without a project last; the group header is a collapsible sticky bar (project name, clickable to the project page, and a count), expanded by default, with the open or closed state remembered in this tab. Within a group the most recently completed come first; each row's title goes to item details, Shift+click or Space gives a quick view on the right (wide screens, as in the item list), and J/K move the current row; the end of the row says "MM-DD weekday HH:MM done", and migrated items that have only the completion day do not show a time. A line next to the title states the range and the count ("01-07 – 01-13 · 4 items"). No charts.
+- **Empty state**: when nothing was completed in the range it says "Nothing was completed in this period".
+- **Division of work with Today and the calendar cells**: Today lists only what still needs doing, with a completion count line at the bottom pointing here; calendar cells place things by planned date, and done items fade and are struck through on their planned day; here they are listed by the day they were completed. All are read-only; changing an item always goes through item details.
+- **Migrated history**: items written by the workbench migration are done when created; the completion day is the date the migration brought (`ext.workbench.completed`), with no specific time, ordered after those with a time on the same day. Items with no recorded completion date are not given the write time or the last change date instead: they count on no day, are not included in the completion count, and are listed at the end of Done in a "Completion date unknown" group that is collapsed by default.
 
-### 9.14 用量
+### 9.14 Usage
 
-主导航一级入口（`/usage`），在"自动化"组排在执行者之后：用量都来自自动处理。只读，没有可改的设置（口径见主文档 §8.6）。**已变更（2026-11-29）**：四个页签——总览（`/usage`）与内核判定的三类：APA 内部请求（`/usage/internal`，判断与生成端点）、日常 Agent 处理（`/usage/daily`，来源批量处理、简报与定时任务、主执行者的规则运行）、任务型 Agent（`/usage/delegated`，委派与讨论里 @ 拉起的执行者运行）。类别取接口的 `class`，页面不自己猜；三类的合计加未归类等于总览。切页签不重取，时间段跟着走。每个页签自上而下：
+A top-level navigation entry (`/usage`), placed after Executors in the "Automation" group: all usage comes from automatic processing. Read-only, with no settings to change (definitions in main document §8.6). **Changed (2026-11-29)**: four tabs: Overview (`/usage`) and the three classes the kernel determines: APA internal requests (`/usage/internal`, judge and generate endpoints), daily Agent processing (`/usage/daily`, source batch processing, briefs and scheduled tasks, rule runs of the main executor), and task Agents (`/usage/delegated`, executor runs started by delegation and by @ in discussions). The class comes from the interface's `class`; the page does not guess it. The sum of the three classes plus Uncategorized equals the overview. Switching tabs does not refetch, and the time range carries over. Each tab, from top to bottom:
 
-| 区块 | 约定 |
+| Block | Convention |
 |---|---|
-| 控制条 | 时间段（今天、近 7 天、近 30 天，默认近 7 天，按主机日界），作用于下面所有区块；写明从哪天开始统计 |
-| 数字卡（4 张，手机 2×2） | 总 Token（输入加输出）、次数、缓存读取占比、主要去向（总览按类别，各类按下面的细分） |
-| 三类占比（只在总览） | 一行：一根按三类分段的条，下面每类的占比与 token，类名点进该页签；有未归类时多一段"未归类"（悬停说明原因），它没有自己的页签 |
-| 主趋势 | 堆叠柱，今天按小时、其他按天，没有记录的时间也占位。按构成堆叠（缓存读、新输入、缓存写、输出，互不重叠）；总览可切为按类别。选中柱子的数字固定显示在图下方 |
-| 细分、按模型 | 细分是横向条形，先列前 6 项，其余点"还有 n 条"就地展开（§6.6 的条数多的列表）：总览"按来源"，内部"按用途"（判断用途或提示词模板），日常"按运行类型"，任务型"按执行者"；按模型是环形图加图例，超过 5 个模型合并为"其他"，每个模型给缓存读取占比 |
-| 明细 | 默认折叠：按来源与模型（首列是类别）、按时间两张表 |
+| Control bar | Time range (today, last 7 days, last 30 days; last 7 days by default; by host day boundary), applied to all blocks below; states the day statistics start from |
+| Number cards (4, 2×2 on phones) | Total tokens (input plus output), count, cache read share, main destination (the overview by class, each class by its breakdown below) |
+| Three-class share (overview only) | One line: a bar segmented by the three classes, with each class's share and tokens below; the class name goes to its tab; when there is uncategorized usage there is an extra "Uncategorized" segment (hover explains why), which has no tab of its own |
+| Main trend | Stacked bars, by hour for today and by day otherwise; times with no records still take a slot. Stacked by composition (cache read, new input, cache write, output, not overlapping); the overview can switch to by class. The numbers of the selected bar are shown fixed below the chart |
+| Breakdown, by model | The breakdown is horizontal bars, listing the first 6 items, with the rest expanded in place by clicking "n more" (the long-list pattern in §6.6): the overview "By source", internal "By purpose" (judgment purpose or prompt template), daily "By run type", task "By executor"; by model is a donut chart with a legend; more than 5 models are merged into "Other", and each model gets its cache read share |
+| Details | Collapsed by default: two tables, by source and model (the first column is the class) and by time |
 
-缓存读取占比是缓存读 ÷（缓存读 + 非缓存输入），不含缓存写；没有任何缓存读写时显示"—"。有缓存写时另给复用倍率（缓存读 ÷ 缓存写）。没回报用量的写"未回报用量"（Agent 后台运行写"该 Agent 未回报用量"），不写 0；所选范围一次都没回报时，图改按次数画；部分回报时柱顶加黄色空心点并注明次数。用途按词表称呼，认不出的归"其他"。颜色只取主题变量，不用朱砂。图表库只在打开本页时加载。
+The cache read share is cache read ÷ (cache read + uncached input), excluding cache writes; when there are no cache reads or writes at all it shows "—". When there are cache writes, a reuse ratio is also given (cache read ÷ cache write). Runs that did not report usage say "Usage not reported" (Agent background runs say "This Agent did not report usage"), not 0; when nothing in the selected range reported, the chart is drawn by count instead; when some reported, a yellow hollow dot is added on top of the bar with the count noted. Purposes are named from the vocabulary, and unrecognized ones go under "Other". Colors come only from theme variables, never vermilion. The chart library loads only when this page is opened.
 
 ---
 
-### 9.15 正在跑与执行者（2026-11-29）
+### 9.15 Running and executors (2026-11-29)
 
-正在跑（`/running`，工作组的常驻入口）：此刻排队与在跑的全部 Agent 运行，在跑的在前（`GET /runs/active`）。外壳取一次、随事件订阅（`GET /events` 长轮询，附录 B.4）有新事件就重取，不按固定间隔轮询；侧栏数字、正在跑页与事项右栏读同一份。每行：执行者（可点）、在做哪件事（点进讨论）、谁发起（你、某 Agent 的会话、讨论里 @、另一次运行、定时安排、规则、来源处理、续接）、已跑多久、在哪台机器、这次的模型与思考档；"看这次运行"进运行轨迹；APA 拉起的可停止，点了先在行内问一句（事项保持原样，之后可重跑或改派）；声明有递话命令的（运行的 `steerable`）另有"追加要求"：就地展开一个输入框，写一句点"递过去"，结果说一次（已递到、排队中开始后递，或没递到、运行照常），递过的话折在这一行下面，只显示条数与最新一条的时间、送达状态和首行，展开才列全部，每条正文按 §6.6 收起。每行是一张紧凑卡：第一行执行者 · 事项，第二行元信息（已跑多久 · 谁发起 · 在哪 · 模型与思考档）单行截断。执行者自己派出、APA 只在跟的派活只读。
+Running (`/running`, the permanent entry in the Work group): all Agent runs queued and running at this moment, running ones first (`GET /runs/active`). The shell fetches once and refetches whenever the event subscription (`GET /events` long polling, Appendix B.4) has a new event, instead of polling at a fixed interval; the sidebar number, the Running page and the item's right column read the same data. Each row: the executor (clickable), which item it is working on (clickable to the discussion), who started it (you, an Agent's session, an @ in a discussion, another run, a schedule, a rule, source handling, a resume), how long it has run, on which machine, and this run's model and thinking level; "See this run" goes to the run trail; runs started by APA can be stopped, with a one-line confirmation in the row first (the item stays as it is, and can be rerun or reassigned later); when the declaration has a steer command (the run's `steerable`), there is also "Add instructions": an input box expands in place; write a sentence and click "Send it", and the result is stated once (delivered, queued to be delivered after it starts, or not delivered and the run carries on as usual); sent messages fold under this row, showing only the count and the latest one's time, delivery status and first line; expanding lists all of them, and each body is collapsed per §6.6. Each row is a compact card: the first line is executor · item, and the second line is metadata (running for · who started it · where · model and thinking level), truncated to one line. Dispatches the executor sent out itself, which APA only follows, are read-only.
 
-讨论里回复一条 @ 了执行者、那次运行还在跑且能递话的发言（含它下面的回复）时，输入框下有默认勾选的"同时递给正在跑的 <执行者>（不会停下它，也不会另开一次）"：勾着发送就把这条回复递给那次运行（`POST /runs/{id}/steer`，回复照样挂在这条讨论里），这条发言下写"已递给正在跑的 <执行者> · 正在递 / 排队中 / 已递到 / 没递到"；没递到时当场在发言下说一次。取消勾选或新 @ 了别人时照常发言。不能递话的运行不显示这个勾选（§13.6）。
+When replying in a discussion to a comment that @-mentioned an executor whose run is still going and can be steered (including the replies under it), there is a box under the input, ticked by default, "Also send to the running <executor> (it will not stop, and no new run is started)": sending with it ticked passes this reply to that run (`POST /runs/{id}/steer`; the reply is still attached to this discussion), and this comment shows "Sent to the running <executor> · sending / queued / delivered / not delivered"; when not delivered, it says so once, on the spot, under the comment. Unticking it, or @-mentioning someone new, posts the comment as usual. Runs that cannot be steered do not show this box (§13.6).
 
-执行者名在任何地方都可点，进同一个执行者详情（`/executors/<id>`）：讨论里 Agent 发言的作者、讨论与经过里运行写的行、操作记录、运行轨迹、正在跑、事项右栏、执行者卡片标题、选执行者控件旁的"去看这个执行者"。选人的地方（来源处理、安排、规则、事项）仍是下拉选择，旁边的链接进同一个详情。用量页按显示名汇总，不链接。
+Executor names are clickable everywhere and go to the same executor details (`/executors/<id>`): the author of an Agent's comment in a discussion, lines written by runs in discussions and trails, the Activity log, the run trail, Running, the item's right column, executor card titles, and "See this executor" next to executor pickers. Places that pick who does the work (source handling, schedules, rules, items) are still dropdowns, with the link next to them going to the same details. The usage page aggregates by display name and does not link.
 
-单次运行一律显示实际的模型与思考档，取运行快照记下的值与出处，不显示猜测值：讨论里运行写的发言旁边小字、运行轨迹、正在跑、事项右栏与执行者详情的最近运行。执行者回报的实际值（声明的回读，主文档 §13.6）优先，其次是拉起时的生效值，都没有才写"执行者自带"；模型写产品名、思考档写中文，如"Claude Opus 5.5 · 思考 高（执行者回报）"，原始值在悬停提示里。
+A single run always shows its actual model and thinking level, taken from the values recorded in the run snapshot with their source, never a guessed value: in small type next to comments written by runs in discussions, the run trail, Running, the item's right column, and the recent runs in executor details. The actual values reported by the executor (the declaration's readback, main document §13.6) come first, then the effective values at launch, and only if neither exists does it say "executor's own"; the model is written as the product name and the thinking level in the interface language, for example "Claude Opus 5.5 · Thinking High (reported by the executor)", with the raw values in the hover tip.
 
-事项详情右栏"执行者"（参考 Multica 的任务右栏）：负责的执行者（可点）、当前或最近一次运行的状态与已跑多久或用时、模型与思考档、"看这次运行"；在途时可停止，能递话的另有"追加要求"（同正在跑）。
+"Executor" in the right column of item details (modeled on Multica's task right column): the responsible executor (clickable), the status of the current or most recent run with how long it has run or took, model and thinking level, and "See this run"; while in flight it can be stopped, and runs that can be steered also have "Add instructions" (as on Running).
 
-## 10 界面语言、取值显示与手机
+## 10 Interface language, value display and phones
 
-**界面语言**：中文与英文，在设置 › 通用里选，登录页也有切换；选择存在这台浏览器本地，没选过时跟随浏览器的语言偏好。切换的只是界面文案与日期格式：服务端返回的 `why`、`next` 原样为英文，Web 按稳定的机器码显示本地化的一句话；通知、简报与卡片文案等内核生成的内容、能力包声明的文字、账本里的用户内容都不随它变。界面文案按页面登记在各自目录的 `strings.ts`，中文与英文各一份，英文少一条时构建失败；页面代码里出现中文字面量时检查失败（`web/src/app/i18n.check.test.ts`）。
+**Interface language**: Chinese and English, chosen under Settings › General, with a switch on the login page too; the choice is stored locally in this browser, and when never chosen it follows the browser's language preference. Switching changes only the interface copy and date formats: `why` and `next` returned by the server are in English as they are, and the Web shows a localized sentence from the stable machine code; content generated by the kernel such as notifications, briefs and card text, text declared by capability packs, and the user content in the ledger do not change with it. Interface copy is registered per page in a `strings.ts` in each directory, one Chinese and one English; the build fails when English lacks an entry; the check fails when a Chinese literal appears in page code (`web/src/app/i18n.check.test.ts`).
 
-**取值按用户的话显示**：阶段、优先级、提醒类别、送达方式、权限档、规则模式、事件类型等内核取值，界面上只显示名字，名字登记在中英词表 `web/src/app/vocab.ts`，按 ID 查；内核取值的前端镜像是 `web/src/app/ids.ts`。内核新增取值而镜像没有时检查失败，镜像有而词表缺名字时构建失败。能力包可以扩展的取值查不到名字时原样显示。"显示原始值"打开后各处名字旁同时显示 ID，只存这台浏览器，默认关。
+**Values are shown in the user's words**: kernel values such as phase, priority, reminder class, delivery method, permission level, rule mode and event type show only a name in the interface; names are registered in the Chinese-English vocabulary `web/src/app/vocab.ts` and looked up by ID; the front-end mirror of kernel values is `web/src/app/ids.ts`. The check fails when the kernel adds a value that the mirror lacks, and the build fails when the mirror has a value whose name is missing from the vocabulary. Values that capability packs can extend are shown as they are when no name is found. With "Show raw values" on, the ID is shown next to names everywhere; this is stored only in this browser and is off by default.
 
-**手机**：全部页面在 360 像素宽的屏幕上可读可操作，今天、等你决定、建议和事项详情是手机上的主路径；窄屏下按钮、下拉与输入框的最小高度为 44px。窄屏上导航收成一行顶栏，只放这四个入口和"更多"；其余入口、状态灯、设置、诊断、明暗切换与退出登录在"更多"抽屉里，"更多"旁带状态小圆点；页签条可横向滑动。键盘快捷键只是桌面上的加速方式。
+**Phones**: every page is readable and usable on a 360-pixel-wide screen; Today, For you to decide, Proposals and item details are the main paths on a phone; on narrow screens buttons, dropdowns and inputs are at least 44px tall. On narrow screens the navigation collapses into a single top bar holding only these four entries and "More"; the other entries, the status light, Settings, Diagnostics, the light/dark switch and sign-out are in the "More" drawer, and "More" carries a small status dot; tab strips can be swiped horizontally. Keyboard shortcuts are only an accelerator on the desktop.

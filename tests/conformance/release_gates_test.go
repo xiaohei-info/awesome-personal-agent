@@ -51,7 +51,7 @@ func TestRealMeasurementRowsHaveConclusionOrChecklistNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := string(b)
-	i := strings.Index(doc, "### 21.3 需实测的事项")
+	i := strings.Index(doc, "### 21.3 Items that need field verification")
 	if i < 0 {
 		t.Fatal("找不到 §21.3")
 	}
@@ -59,11 +59,11 @@ func TestRealMeasurementRowsHaveConclusionOrChecklistNumber(t *testing.T) {
 	if j := strings.Index(sec[5:], "\n#"); j >= 0 {
 		sec = sec[:j+5]
 	}
-	ok := regexp.MustCompile(`已关闭|已证实|L\d+|接入时`)
+	ok := regexp.MustCompile(`Closed|Confirmed|L\d+|[Aa]t integration`)
 	rows := 0
 	for _, line := range strings.Split(sec, "\n") {
 		cells := strings.Split(line, "|")
-		if len(cells) < 6 || !strings.HasPrefix(cells[1], " ") || strings.Contains(cells[1], "编号") || strings.Contains(cells[1], "---") {
+		if len(cells) < 6 || !strings.HasPrefix(cells[1], " ") || strings.TrimSpace(cells[1]) == "ID" || strings.Contains(cells[1], "---") {
 			continue
 		}
 		rows++

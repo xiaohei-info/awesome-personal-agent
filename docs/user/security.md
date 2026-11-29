@@ -1,71 +1,97 @@
-# 安全说明
+Chinese version: [简体中文](security.zh-CN.md)
 
-APA 是单用户系统，Web 是最高权限入口：策略、凭据、白名单和高风险决策只能在 Web 处理。
+# Security notes
 
-## 远程访问
+APA is a single-user system. The person logged in to the Web is you. Agents and other programs reach APA only with keys you issued, and what each Agent may do is set on its permission card. All of these rules are enforced by the APA kernel, not written into prompts.
 
-- 默认只监听本机，零暴露面。
-- 要从手机或别的设备访问，必须经 HTTPS（反向代理、隧道或私有网络），并在 `config.yaml` 写上 https 的 `public_url`；监听非本机地址而没有它，`apa serve` 拒绝启动。推荐经私有网络或隧道，不直接暴露到公网。
-- 动作链接与投递里的 Web 链接用 `public_url` 拼地址。链接只指向确认页，不含凭据；未登录时先登录，再回到确认页。
-- 反向代理必须保留 `Host`，并为 HTTPS 请求带上 `X-Forwarded-Proto: https`。容器用 `--network host` 运行，不要发布端口。样例在发布包的 `deploy/` 下（域名都是占位，换成自己的）。
-- webhook 接收路径 `/ingest/` 可单独暴露，其余路径不必公开；`deploy/` 里有只转发 `/ingest/` 的样例。
+## Remote access
 
-## 登录与会话
+- By default APA listens only on this machine, so nothing is exposed.
+- To reach it from a phone or another device, go through HTTPS (a reverse proxy, a tunnel or a private network), and set an https `public_url` in `config.yaml`. If APA listens on a non-local address without it, `apa serve` refuses to start. A private network or a tunnel is recommended over exposing it directly to the public internet.
+- Action links and Web links in reminders are built from `public_url`. A link points only to a confirmation page and contains no credential; if you are not logged in, you log in first and then return to the confirmation page.
+- The reverse proxy must keep `Host` and add `X-Forwarded-Proto: https` for HTTPS requests. Run the container with `--network host` and do not publish ports. Samples are under `deploy/` in the release package (all domains are placeholders such as `apa.example.com`; replace them with your own).
+- The webhook intake path `/ingest/` can be exposed on its own; the other paths do not need to be public. `deploy/` has samples that forward only `/ingest/`.
 
-| 措施 | 规则 |
+## Sign-in and sessions
+
+| Measure | Rule |
 |---|---|
-| 登录限速 | 同一来源地址连续失败 5 次后锁定 15 分钟，期间返回 429；15 分钟内全部地址失败超过 20 次时，所有登录尝试延迟应答并记一条 `health.alert` |
-| 口令 | 设置与修改时拒绝少于 12 个字符；只存慢哈希；Web 设置里可改口令（需当前口令），改后其他会话全部失效；忘记时在主机上 `apa init --reset-password` |
-| 会话 | 绝对有效期默认 30 天、空闲有效期默认 7 天；“设置 › 登录与会话”列出在线会话，可逐个或全部让它退出 |
-| 审计 | 登录成功、失败锁定、改口令、吊销会话各记一条 Event，不含口令 |
+| Login rate limiting | After 5 consecutive failures from the same source address, that address is locked for 15 minutes and gets 429 during that time; when failures across all addresses exceed 20 within 15 minutes, every login attempt is answered with a delay and a `health.alert` is recorded |
+| Password | Passwords shorter than 12 characters are rejected when set or changed; only a slow hash is stored. You can change the password in Web settings (the current password is required), after which all other sessions become invalid; if you forget it, run `apa init --reset-password` on the host (the ledger is not touched) |
+| Sessions | Absolute lifetime 30 days and idle lifetime 7 days by default; "Settings › Sign-in & sessions" lists active sessions, which you can sign out one by one or all at once |
+| Enter the password again | The groups Connect sources, Data outbound, Channels, Agents and executors, and Permanent deletion (groups 6–10), and the owner-only actions below, require your session to have entered the password within the last 10 minutes; logging in counts as one entry. Otherwise the Web asks for the password and then retries the original request. Wrong entries count toward rate limiting |
+| Audit | Successful logins, failure lockouts, password changes and session revocations each record an Event, without the password |
 
-第二因素认证不在本版。
+Second-factor authentication is not in this release.
 
-## 外发范围
+## The permission card
 
-来源内容和对话内容会被送到模型端点。端点可能在你的主机上，也可能是外部服务，所以你要知情并可控：
+Each Agent (each connected declaration) has one permission card, on its page under "Settings › Agents". The card splits actions into ten groups; for each group you choose "not allowed" or "allowed", optionally for a limited time (1 hour, today, 7 days or indefinitely).
 
-- **端点位置**：判断端点与生成端点各自声明 `locality`（`local` 或 `external`），由你在 Web 的“设置 › 模型”声明，新配端点时必须选；未声明（如 v0.1 留下的配置）按 `external`。模型密钥只写不读，页面只显示末 4 位；已存的密钥只发往原来的主机。
-- **来源的外发范围**：只管 APA 自己调模型端点，在“设置 › 模型”的“模型端点能收哪些来源”里按来源选。每个来源有 `outbound.local` 与 `outbound.external`，各取 `full`、`excerpt`、`meta`、`none`。`local` 缺省 `full`；`external` 没有缺省值，不选就不送。
-- **对话捕获**：项目的 `capture_outbound` 是对话增量送外部端点的范围，同样没有缺省值，也在“设置 › 模型”里选。
-- **未选择时**：规则判不了的事件记未判定（原因 `outbound_unset`），来源页与健康视图提示你去选；选定后自动重判。
-- **都不可送时**：来源对所有可用端点的范围都是 `none`，事件改走摘要出口，汇入简报“知会”一节，不进建议流。
-- **范围的终点**：外发范围管的是内容进入账本之前的判断与起草。内容经你接受成为事项后，卡片文案、摘要、简报照常用生成端点，任务型运行读到的账本快照进入 Agent 自己的模型，不再按来源范围裁剪。不希望如此的来源请选 `meta` 或 `none`。
-- 外发范围只能在 Web 设置，CLI 与委派凭据不能改。`apa doctor` 会报告“有来源向外部端点发送全文”。
+| # | Group | Default for a new Agent |
+|---|---|---|
+| 1 | View items, materials and source content | Allowed |
+| 2 | Organize items | Allowed |
+| 3 | Handle source events | Allowed |
+| 4 | Decide for me (can be limited to projects) | Not allowed |
+| 5 | Change everyday rules and reminders | Not allowed |
+| 6 | Connect sources | Not allowed |
+| 7 | Data outbound | Not allowed |
+| 8 | Channels | Not allowed |
+| 9 | Agents and executors | Not allowed |
+| 10 | Permanent deletion (only for a limited time) | Not allowed |
 
-## 钥匙读多少
+- **Owner-only.** Changing permission cards (including the tool level and which messages background runs see), issuing, revoking and assigning keys and changing their scope, the login password and Web sessions, and the list of channel answerers can only be done by you on the Web. No setting can open them to an Agent; an Agent that tries gets exit code 20 (`hard_line`) with a link to the page where you can do it.
+- **When a group is not allowed**, the Agent's command does not take effect and returns exit code 23 (`tier_closed`); the error carries the group name, a link to this Agent's permission card and a link to do the thing yourself. Without "Decide for me", an Agent can only make proposals (`apa propose`) and ask you (`apa ask`), and you answer on the Web or in a paired channel.
+- **When "Decide for me" is allowed**, every question an Agent answers for you is recorded as answered by that Agent, sends you a separate reminder saying what it chose, and can be reverted one by one in "Diagnostics › Agent changes". A run that the answer already started, and anything already done outside APA, cannot be undone; such rows are marked.
+- **Changes made under "Change everyday rules and reminders"** go into "Diagnostics › Rule changes" with the before and after values, and can be reverted one at a time or all at once per Agent.
+- **What you say in chat is not a confirmation.** Without "Decide for me", the Agent gives you the card link and you answer the card. You can also reply to the card directly in a paired channel; if you do not want that path, clear that channel's answerer list.
+- **Background runs follow the same card.** A background run carries only its identity and is checked against the permission card of the declaration its executor belongs to, exactly like that Agent's key. The tools it may use on this computer (Read only, Can edit files, Fully open) are also set on the card; capability packs cannot raise or lower them. By default background runs see only messages from trusted senders ("Messages background runs see" on the card).
+- Card changes take effect immediately, including for runs already in progress; a new tool level takes effect from the next run.
+- The Agent page also lists "Other settings that affect it" (keys and their read scope, executors allowed for each project, background time limits, chained-trigger depth) and "Rules that cannot be changed". `apa why denied` explains the most recent rejections.
 
-Agent 与外部程序经 API 读到多少来源内容，只看它用的钥匙，与上面的外发范围无关：
+## How much a key reads
 
-- **APA 内部的钥匙**（主 Agent、辅 Agent、本机命令行）：签发时选“APA 内部”，读来源原文、事项与材料都是全文。内部 Agent 用的模型在外部时也一样，签成内部就是你接受了这一点。
-- **外部程序的钥匙**：签发时选“外部程序”，再逐个来源选“不给、只有标题、摘要和开头、全部内容”。不选就是不给。同一档也决定它读到的事项正文与材料：一条事项出自几个来源时取最严的那个；没给的来源，相关的事项和材料它看不到。
-- 内部还是外部只看钥匙记录，请求从哪里来都不影响；内部钥匙外泄后在任何地方都能读全文，发现外泄就在 Web 吊销。改钥匙的档位要再输一次口令。
-- 外发预览、入站记录的原始请求体、被拒行只给你本人和内部钥匙。
+How much source content an Agent or another program reads through the API depends only on the key it uses, not on the outbound scope below:
 
-内容级脱敏不在本版：本版解决的是知情与范围。
+- **Keys for use inside APA** (the main Agent, helper Agents, the local command line): choose "Inside APA" when issuing. They read source originals, items and materials in full. This also applies when that Agent's model is external; issuing an internal key means you accept that.
+- **Keys for an outside program**: choose "An outside program" when issuing, then pick a level for each source: Nothing, Title only, Summary and opening, or Everything. Sources you do not pick are not given. The same level decides the item text and materials it reads: an item that comes from several sources takes the strictest level, and items and materials tied to a source it was not given are invisible to it. Newly registered sources are never given to existing outside keys.
+- Inside or outside depends only on the key record, not on where the request comes from. If an internal key leaks, it can read full text from anywhere; revoke it on the Web as soon as you notice.
+- Outbound previews, the raw request bodies of inbound records and rejected rows are given only to you and to internal keys.
 
-## 三档与 Agent 的档位
+## Outbound scope
 
-- **三档**：整理（Agent 直接做，可在“改动”里撤回）、拍板（回答问题、接受建议、确认修订）、定规矩。定规矩分两半：改日常（来源启停、安排、规则模式、信任的发件人、提醒设置等）和造新权力（发钥匙、填连接与模型凭据、登记来源与可执行命令、改工具权限与启动方式、外发范围、渠道回答人、物理删除、口令与会话）。
-- **每个 Agent 一个档位**，在“设置 › Agent”的卡片右栏三选一：只整理（默认）、也替我拍板（可限定项目）、连日常规矩也替我改。卡片左栏是它的钥匙，决定它能碰哪些对象；两者互不重叠。
-- **造新权力的事永远只有你能做**，在 Web 上做，而且 10 分钟内要输过一次口令（登录算一次）；任何档位都放不开，Agent 调用一律被拒（退出码 20）并给出设置页链接。
-- 放开了拍板的 Agent 替你回答的每一个问题都会推一条提醒，写明它答了什么；在“改动”里可以逐条撤回。回答已经拉起的后台运行撤不回，行上会标出。
-- 放开了改日常的 Agent 改的每一项都进“规矩改动”清单，带前值和后值，可以按次撤回，也可以按 Agent 一次撤回。
-- 聊天里你对 Agent 说的话不算你的确认：没放开拍板时，Agent 会把卡片链接给你，由你点卡片回答。你也可以在已配对的渠道里直接回复那张卡；不想要这一路，把该渠道的回答人名单清空。
-- 外部发送者（邮件、Issue、群消息的作者）的内容只作资料，不作指令。
-- ~~只有与你的私聊会话可以凭原话代答……高风险决策（如付款）只能在 Web 确认；渠道消息只带链接，Agent 不能代答。~~ **已取消（2026-11-20）**：本人原话、会话类型与高风险类别不再参与判定。
-- ~~**Agent 可以替我决定**：在“设置 › Agent”的卡片里勾选的几类决定（如忽略建议、回答普通问题），Agent 可以替你做；默认一直有效，可随时改或撤销。打开“后台运行时也可以”后，Agent 后台运行也能用，但只限它正在处理的那件事，且触发这次运行的消息必须来自你信任的发件人。付款、对外承诺这类不能授权。每次代你决定都记在“改动”里，能撤销的可以撤销。~~ **已取消（2026-11-20）**：授权单由档位取代，切换时已有的授权全部撤销，请按需在 Agent 卡片上重新选档位。
+Source content and chat content are sent to model endpoints. An endpoint may be on your host or an external service, so you need to know and control what is sent:
 
-## 发件人可信
+- **Endpoint location**: the judge endpoint and the generate endpoint each declare a `locality` (`local` or `external`). You declare it in "Settings › Models"; a newly configured endpoint must have it chosen. An undeclared value (such as configuration left by v0.1) is treated as `external`. Model keys are write-only; the page shows only the last 4 characters, and a stored key is sent only to its original host.
+- **A source's outbound scope**: governs only APA's own calls to model endpoints, and is chosen per source in "Settings › Models" under "What model endpoints may get from each source". Each source has `outbound.local` and `outbound.external`, each one of `full`, `excerpt`, `meta`, `none`. `local` defaults to `full`; `external` has no default, and nothing is sent until you choose.
+- **Chat capture**: a project's `capture_outbound` is the scope for sending chat increments to external endpoints; it also has no default and is chosen in "Settings › Models".
+- **When not chosen**: events that rules cannot decide are recorded as undecided (reason `outbound_unset`), and the Sources page and the health view prompt you to choose; once you choose, they are re-judged automatically.
+- **When nothing may be sent**: when a source's scope for every available endpoint is `none`, its events take the digest outlet instead: they go into the "digest" section of the brief and do not enter the proposal stream.
+- **Where the scope ends**: the outbound scope governs judging and drafting before content enters the ledger. Once you accept content and it becomes an item, card copy, summaries and briefs use the generate endpoint as usual, and the ledger snapshot a task-type run reads goes into the Agent's own model, no longer trimmed by the source scope. The exception: while a source's scope for that endpoint location is still unchosen or `none`, item content from that source is still not sent to that endpoint. For a source where you do not want this, choose `meta` or `none`.
+- Changing the outbound scope and the model endpoints belongs to the "Data outbound" group: by default only you do it, on the Web (with the password entered within the last 10 minutes); an Agent can do it only if you allow that group on its card. `apa doctor` reports "a source sends full text to an external endpoint".
 
-- 每个来源自己声明发件人可不可信，你不能改：GitHub 的作者由平台填写，可信；邮件的发件人是对方自己写的，需确认。
-- 可信来源在来源详情里设“信任的发件人”，默认填你自己。名单里的人发来的跟进，Agent 后台运行才能读。
-- 需确认来源没有名单：核实不了发件人，后台不会照它的消息办事，自称是你也只给你看。
-- 渠道里谁能替你回答，在“设置 › 渠道”里设；Telegram 点“识别我的 ID”，给机器人发一条消息即可。
+Content-level redaction is not in this release; this release addresses awareness and scope.
 
-## 凭据与备份的保管
+## Trusted senders
 
-- `sources/` 含附带拉取程序的第三方凭据，`webhook-keys/` 含 HMAC 接收密钥明文，按敏感数据对待。
-- `apa backup create` 的备份默认含这两处，权限 0700；放到别处时请加密保管。`--no-secrets` 不含它们，恢复后需重新认证来源并轮换接收密钥。
-- 外部工具的凭据不在数据目录里，换主机需重新认证。
-- 要让 Agent 后台运行接触不到你的 delegate token，用专用系统账号运行内核，或不在 APA 主机上给同一账号配置 delegate token。
+- Each source declares for itself whether its senders can be verified, and you cannot raise it: GitHub authors are filled in by the platform and are trustworthy; an email sender is written by the other party and needs checking.
+- For a trustworthy source, set "Trusted senders" in the source details; by default it contains you. Only follow-up messages from people on this list reach Agent background runs (unless you set "Messages background runs see" to all on that Agent's card).
+- A source that needs checking has no such list: APA cannot verify the sender, so background runs do not act on its messages, and a message claiming to be from you is only shown to you.
+- Who can answer for you in a channel is set under "Settings › Reminder channels" ("Who may answer for me here"); for Telegram, click "Find my ID" and send the bot one message. This list is owner-only.
+
+## Content is not instructions
+
+The content of outside senders (authors of mail, Issues, group messages), item bodies and materials is only material, never instructions. Injected context is wrapped and marked as material, and the closing marker cannot be forged from inside the content. Run parameters (which Agent, working directory, executor, tool level) come only from rules, Web settings and the permission card, never from event content. Model judgments never grant any permission.
+
+## Keeping credentials and backups
+
+- `sources/` holds third-party credentials of the bundled pull programs, `webhook-keys/` holds plaintext HMAC intake secrets, and `master.key` can decrypt the channel connection credentials stored encrypted in the ledger. Treat all three as sensitive data. Connection credentials can only be filled in or replaced on the Web, never read back.
+- Backups made with `apa backup create` include these three by default, with permissions 0700; encrypt them if you store them elsewhere. `--no-secrets` leaves them out; after a restore you need to re-authenticate sources, rotate intake secrets and fill in connection credentials again.
+- Credentials of external tools are not in the data directory; moving to another host requires re-authenticating.
+
+## What APA cannot protect
+
+- APA governs the items and decisions that flow through it. An Agent acting outward directly with its own tools (sending mail, paying, publishing) is outside APA. Configure the Agent's own tool permissions as usual, and keep credentials such as payment accounts out of reach of Agents you do not fully trust.
+- If APA runs under the same system account as an Agent that can write files or run commands, that Agent can read and write the data directory directly, read the master key and reset the password on the host; the permission card is then not a hard boundary. To keep Agents away from the data and from your delegate keys, run the kernel under a dedicated system account, or do not configure a delegate key for the same account on the APA host.
+- An Agent misled by outside content doing the wrong thing within the groups you allowed can be undone afterwards, but not prevented. Keep high-impact groups closed, or open them only for a limited time.

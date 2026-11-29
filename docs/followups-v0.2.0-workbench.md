@@ -1,179 +1,179 @@
-# v0.2.0 工作台迭代 follow-up 处置清单
+# v0.2.0 workbench iteration: follow-up disposition list
 
-收口节点（GT-437）对 `omac dag followups .omac/apa-v02-workbench.yaml` 列出的 173 条逐条处置。fix 指本次已改（给出位置），defer 指不阻塞发布、转发布后维护清单，drop 指无需处理（给出理由）。L14–L24 与 MEAS-RAW、SPIKE-OWNCHAT、MEAS-REM、SPIKE-BUDGET 不在此列，由本人升级后执行（设计 §20.4、§21.3）。
+The closeout node (GT-437) disposes of each of the 173 entries listed by `omac dag followups .omac/apa-v02-workbench.yaml`. fix means changed in this pass (location given); defer means it does not block the release and moves to the post-release maintenance list; drop means no action is needed (reason given). L14–L24 and MEAS-RAW, SPIKE-OWNCHAT, MEAS-REM, SPIKE-BUDGET are not on this list; the owner runs them after upgrading (design §20.4, §21.3).
 
-共 fix 22、defer 109、drop 42。
+In total: fix 22, defer 109, drop 42.
 
-- `schema-v8#1`: drop - 必要支撑文件，非越界，仅记录
-- `schema-v8#2`: drop - 验收文档措辞由 PM 维护，非迁移缺陷
-- `schema-v8#3`: drop - 评审环境说明，与交付无关
-- `source-htmltext#1`: fix - docs/solution-design.md §18 HTML 转文本行，改为真实理由
-- `source-htmltext#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-htmltext#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-htmltext#4`: drop - 设计 §18 已声明输出为 CommonMark，可接受
-- `source-htmltext#5`: drop - 符合设计（调用方标 partial）
-- `grant-import#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `grant-import#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `grant-import#3`: defer - Web 词汇补齐属 Web 代码，转发布后维护清单
-- `grant-import#4`: drop - 评审环境限制；本节点 web 556 测试与全量 e2e 已通过
-- `extract-align#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `extract-align#2`: fix - docs/appendix-c-capability-pack.md C.7 入站模板输入段，预筛只带未结清单
-- `extract-align#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `extract-align#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `extract-align#5`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `extract-align#6`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `extract-align#7`: fix - C.11 拆出的行已并回，规划标记清零（严格模式对照测试通过）
-- `extract-align#8`: drop - 评审环境限制；本节点全量 e2e 已通过
-- `cli-fields#1`: fix - docs/appendix-b-api-cli.md B.1 item add/update 行补分隔
-- `cli-fields#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `cli-fields#3`: drop - 已由 cli/serve 测试与全量 e2e 覆盖
-- `doubles-srcstub#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-srcstub#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-srcstub#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-modelstub#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-modelstub#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-modelstub#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-harness#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-harness#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `doubles-harness#3`: drop - 评审环境说明（GOFLAGS），与交付无关
-- `web-brief-sections#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-brief-sections#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-brief-sections#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-ingest#1`: fix - docs/solution-design.md §16.5 升级表改为三列（含 content_missing）
-- `raw-ingest#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-ingest#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-ingest#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-ingest#5`: fix - docs/user/changelog.md 新增迁移条目 M-20（max_source_output_mb 须大于 max_source_event_mb）
-- `eventlog-live-read#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `eventlog-live-read#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `eventlog-live-read#3`: fix - docs/appendix-b-api-cli.md GET /audit/events 路由签名补 imported
-- `eventlog-live-read#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `eventlog-live-read#5`: drop - 覆盖率说明，达标，无需处理
-- `link-material#1`: fix - docs/appendix-b-api-cli.md 只在 Web 的操作一行，标记已去掉
-- `link-material#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `link-material#3`: drop - 设计只要求协议与主机名转小写，不构成缺陷
-- `link-material#4`: drop - 评审环境限制；本节点环境已跑通 tests/fixtures 与全量 e2e
-- `urgent-notify#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `urgent-notify#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `urgent-notify#3`: drop - 评审环境说明（GOFLAGS），与交付无关
-- `hermes-chat-tools#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `hermes-chat-tools#2`: fix - docs/appendix-a-harness.md SPIKE-SESSION-KIND-OWNCHAT 行改为与五条判定顺序一致
-- `hermes-chat-tools#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-read-api#1`: fix - docs/user/changelog.md M-15 写明外发预览不受此限
-- `raw-read-api#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-read-api#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-read-api#4`: drop - 在规格内（ACT-RSC-03），无需改动
-- `raw-retention-purge#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `raw-retention-purge#2`: drop - 覆盖率说明，达标，无需处理
-- `raw-retention-purge#3`: fix - docs/solution-design.md 来源原文的保留一段，补尚未判定的事件不清
-- `raw-retention-purge#4`: fix - docs/solution-design.md 同段，补空轮不记审计事件
-- `raw-retention-purge#5`: drop - 评审环境限制；本节点环境全量 e2e 与 go test ./... 已通过，L14 由本人升级后执行
-- `material-budget#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `material-budget#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `material-budget#3`: defer - 设计 §8.4 写“每次模型调用”，而其他生成型调用尚未受预算约束，属设计范围取舍，需 architect 决定是扩展实现还是收窄文字；转发布后维护清单
-- `material-budget#4`: drop - 实现与设计一致，仅提醒验收执行者
-- `import-apply#1`: fix - docs/solution-design.md §7.1 完成通知行与 docs/changes-v0.2.0.md WB-10 改为每个请求一条、含 invalid
-- `import-apply#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `import-apply#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `import-apply#4`: drop - 评审环境说明，与交付无关
-- `brief-material#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `brief-material#2`: defer - 键名 end、location 与来源程序实际写入的 headers 键需对齐，涉及适配器代码与 D.8，转发布后维护清单，L14–L24 实测时一并核对
-- `brief-material#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-vaults-page#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-vaults-page#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-vaults-page#3`: fix - docs/solution-design.md §4.1 设置分组，连接组列出笔记库
-- `web-link-materials#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-link-materials#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-link-materials#3`: drop - 必要支撑改动，仅记录
-- `e2e-link-material#1`: drop - 协议被拒的入参，不是本机路径，redline 通过
-- `e2e-inbound-align#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-inbound-align#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-inbound-align#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-chat-dispose#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-applepim-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-applepim-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-applepim-raw#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-applepim-raw#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-himalaya-raw#1`: fix - docs/appendix-d-adapters.md 一次拉取 stdout 行，写明邮件适配器的 config.max_output_mb
-- `source-himalaya-raw#2`: drop - 验收文档数值由 PM 维护；测试已注明偏离理由
-- `source-himalaya-raw#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-himalaya-raw#4`: drop - 评审环境说明，与交付无关
-- `source-github-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-github-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-github-raw#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-github-raw#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-rss-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-rss-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-rss-raw#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-calendar-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-calendar-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-httpjson-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-httpjson-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-httpjson-raw#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-dirwatch-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `source-dirwatch-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-source-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-source-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-source-raw#3`: drop - 既有状态，非本迭代引入
-- `attachment-fetch#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `attachment-fetch#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `attachment-fetch#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `attachment-fetch#4`: fix - docs/appendix-b-api-cli.md B.3 补 fetch_failed
-- `attachment-fetch#5`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `attachment-fetch#6`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-raw-trace#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-raw-trace#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-raw-trace#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-raw-trace#4`: fix - docs/user/troubleshooting.md 处理经过一段补“原文”栏
-- `web-storage-page#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-storage-page#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-model-budget#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-model-budget#2`: fix - docs/appendix-b-api-cli.md generate_endpoint 示例补 max_material_chars
-- `web-model-budget#3`: drop - 覆盖率说明，达标，无需处理
-- `brief-raw#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `brief-raw#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `brief-raw#3`: drop - 测试侧 CI 抖动修复，已接受
-- `brief-raw#4`: drop - L14–L24 由本人执行，按非目标不在本节点
-- `web-import-page#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-import-page#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-import-page#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-audit-fold#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-audit-fold#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-audit-fold#3`: fix - docs/user/changelog.md 工作台能力迭代一节补操作记录折叠导入批次
-- `e2e-import#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-import#2`: drop - 评审环境说明，与交付无关
-- `e2e-schema8-upgrade#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-schema8-upgrade#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-schema8-upgrade#3`: drop - 提交说明已随合入的 squash 为准，本节点不改历史
-- `e2e-schema8-upgrade#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `reminder-open-rule#1`: drop - 验证映射说明，行为已独立证实
-- `reminder-open-rule#2`: drop - 覆盖率口径说明，本变更无新增 Go 生产代码
-- `reminder-open-rule#3`: drop - 合入顺序已完成，无冲突
-- `reminder-open-rule#4`: fix - docs/appendix-c-capability-pack.md C.14 开头说明句改为已实现表述
-- `web-raw-actions#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-raw-actions#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `web-raw-actions#3`: drop - manifest 声明缺口，不由本节点改
-- `web-raw-actions#4`: fix - docs/appendix-b-api-cli.md 同一行，标记已去掉
-- `web-raw-actions#5`: drop - 可接受，有先例
-- `items-web#1`: drop - manifest 声明缺口，不由本节点改
-- `items-web#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `items-web#3`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `items-web#4`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-brief#1`: drop - 以设计 C.13 与实现为准，验收文档措辞随 OMAC 验收材料由 PM 维护
-- `e2e-brief#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-material-budget#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-raw-ingest#1`: drop - 验收文档数值由 PM 维护；测试已注明偏离理由
-- `e2e-raw-ingest#2`: drop - 判据不受凭据影响，非阻塞
-- `e2e-raw-lifecycle#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-raw-lifecycle#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `e2e-raw-lifecycle#3`: drop - HTTP 等价路径，非阻塞
-- `e2e-raw-lifecycle#4`: drop - 仅 apa_testclock 构建，发布构建不含，已在文件头说明
-- `fix.raw-ingest.9159a6#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `fix.raw-ingest.9159a6#2`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `fix.link-material.1160ef#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `fix.link-material.1160ef#2`: fix - docs/changes-v0.2.0.md WB-27 补 PATCH /materials/{id}
-- `fix.link-material.1160ef#3`: defer - material.update 已在同一变更里修订设计与附录 B，是否接受由维护者在发布前确认
-- `fix.attachment-fetch.9d7d14#1`: defer - 代码或测试层的改进建议，本节点只改 docs/**；不阻塞发布门槛，转发布后维护清单
-- `fix.attachment-fetch.9d7d14#2`: drop - RawColumn 只在清单项带 ref 时显示取回按钮（web/src/features/trace/RawColumn.tsx）
-- `fix.raw-retention-purge.24d53a#1`: drop - 修复落点在 kernel/doctor，由缺陷自身的位置决定，已接受
-- `fix.raw-retention-purge.24d53a#2`: drop - 覆盖率说明，分支门槛已满足
+- `schema-v8#1`: drop - Necessary supporting file, not out of scope; recorded only
+- `schema-v8#2`: drop - Wording of the acceptance document is maintained by the PM; not a migration defect
+- `schema-v8#3`: drop - Note about the review environment; unrelated to the delivery
+- `source-htmltext#1`: fix - docs/solution-design.md §18, HTML-to-text row: changed to the real reason
+- `source-htmltext#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-htmltext#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-htmltext#4`: drop - Design §18 already states that the output is CommonMark; acceptable
+- `source-htmltext#5`: drop - Matches the design (the caller marks it partial)
+- `grant-import#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `grant-import#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `grant-import#3`: defer - Filling in the Web vocabulary belongs to Web code; moved to the post-release maintenance list
+- `grant-import#4`: drop - Limitation of the review environment; in this node the 556 web tests and the full e2e have passed
+- `extract-align#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `extract-align#2`: fix - docs/appendix-c-capability-pack.md C.7, inbound template input section: pre-screening carries only the list of open items
+- `extract-align#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `extract-align#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `extract-align#5`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `extract-align#6`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `extract-align#7`: fix - The rows split out of C.11 have been merged back; planned markers cleared (conformance tests pass in strict mode)
+- `extract-align#8`: drop - Limitation of the review environment; the full e2e has passed in this node
+- `cli-fields#1`: fix - docs/appendix-b-api-cli.md B.1, item add/update rows: separators added
+- `cli-fields#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `cli-fields#3`: drop - Already covered by the cli/serve tests and the full e2e
+- `doubles-srcstub#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-srcstub#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-srcstub#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-modelstub#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-modelstub#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-modelstub#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-harness#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-harness#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `doubles-harness#3`: drop - Note about the review environment (GOFLAGS); unrelated to the delivery
+- `web-brief-sections#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-brief-sections#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-brief-sections#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-ingest#1`: fix - docs/solution-design.md §16.5: the upgrade table changed to three columns (including content_missing)
+- `raw-ingest#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-ingest#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-ingest#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-ingest#5`: fix - docs/user/changelog.md: new migration entry M-20 (max_source_output_mb must be greater than max_source_event_mb)
+- `eventlog-live-read#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `eventlog-live-read#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `eventlog-live-read#3`: fix - docs/appendix-b-api-cli.md: imported added to the GET /audit/events route signature
+- `eventlog-live-read#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `eventlog-live-read#5`: drop - Coverage note; meets the bar; no action needed
+- `link-material#1`: fix - docs/appendix-b-api-cli.md, the Web-only operations row: marker removed
+- `link-material#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `link-material#3`: drop - The design only requires lowercasing the scheme and host name; not a defect
+- `link-material#4`: drop - Limitation of the review environment; tests/fixtures and the full e2e have run through in this node's environment
+- `urgent-notify#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `urgent-notify#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `urgent-notify#3`: drop - Note about the review environment (GOFLAGS); unrelated to the delivery
+- `hermes-chat-tools#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `hermes-chat-tools#2`: fix - docs/appendix-a-harness.md, SPIKE-SESSION-KIND-OWNCHAT row: changed to match the five-step decision order
+- `hermes-chat-tools#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-read-api#1`: fix - docs/user/changelog.md M-15: states that the outbound preview is not subject to this limit
+- `raw-read-api#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-read-api#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-read-api#4`: drop - Within the specification (ACT-RSC-03); no change needed
+- `raw-retention-purge#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `raw-retention-purge#2`: drop - Coverage note; meets the bar; no action needed
+- `raw-retention-purge#3`: fix - docs/solution-design.md, the paragraph on retention of source originals: added that events not yet judged are not purged
+- `raw-retention-purge#4`: fix - docs/solution-design.md, same paragraph: added that empty rounds record no audit event
+- `raw-retention-purge#5`: drop - Limitation of the review environment; the full e2e and go test ./... have passed in this node's environment; the owner runs L14 after upgrading
+- `material-budget#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `material-budget#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `material-budget#3`: defer - Design §8.4 says "every model call", but other generate-type calls are not yet bound by the budget; this is a design-scope trade-off, and the architect needs to decide whether to extend the implementation or narrow the text; moved to the post-release maintenance list
+- `material-budget#4`: drop - The implementation matches the design; only a reminder for whoever runs acceptance
+- `import-apply#1`: fix - docs/solution-design.md §7.1, the completion notification row, and docs/changes-v0.2.0.md WB-10: changed to one per request, including invalid
+- `import-apply#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `import-apply#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `import-apply#4`: drop - Note about the review environment; unrelated to the delivery
+- `brief-material#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `brief-material#2`: defer - The key names end and location must be aligned with the headers keys that source programs actually write; this involves adapter code and D.8; moved to the post-release maintenance list, to be checked together during the L14–L24 field verification
+- `brief-material#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-vaults-page#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-vaults-page#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-vaults-page#3`: fix - docs/solution-design.md §4.1, settings groups: the connections group lists note vaults
+- `web-link-materials#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-link-materials#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-link-materials#3`: drop - Necessary supporting change; recorded only
+- `e2e-link-material#1`: drop - An input rejected for its scheme, not a local path; redline passes
+- `e2e-inbound-align#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-inbound-align#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-inbound-align#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-chat-dispose#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-applepim-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-applepim-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-applepim-raw#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-applepim-raw#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-himalaya-raw#1`: fix - docs/appendix-d-adapters.md, the stdout-per-pull row: states the mail adapter's config.max_output_mb
+- `source-himalaya-raw#2`: drop - Values in the acceptance document are maintained by the PM; the test already states the reason for the deviation
+- `source-himalaya-raw#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-himalaya-raw#4`: drop - Note about the review environment; unrelated to the delivery
+- `source-github-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-github-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-github-raw#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-github-raw#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-rss-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-rss-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-rss-raw#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-calendar-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-calendar-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-httpjson-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-httpjson-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-httpjson-raw#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-dirwatch-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `source-dirwatch-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-source-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-source-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-source-raw#3`: drop - Pre-existing state, not introduced by this iteration
+- `attachment-fetch#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `attachment-fetch#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `attachment-fetch#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `attachment-fetch#4`: fix - docs/appendix-b-api-cli.md B.3: fetch_failed added
+- `attachment-fetch#5`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `attachment-fetch#6`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-raw-trace#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-raw-trace#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-raw-trace#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-raw-trace#4`: fix - docs/user/troubleshooting.md, the processing-trail paragraph: the "Original" column added
+- `web-storage-page#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-storage-page#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-model-budget#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-model-budget#2`: fix - docs/appendix-b-api-cli.md: max_material_chars added to the generate_endpoint example
+- `web-model-budget#3`: drop - Coverage note; meets the bar; no action needed
+- `brief-raw#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `brief-raw#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `brief-raw#3`: drop - Fix for CI flakiness on the test side; accepted
+- `brief-raw#4`: drop - The owner runs L14–L24; per the non-goals, not in this node
+- `web-import-page#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-import-page#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-import-page#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-audit-fold#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-audit-fold#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-audit-fold#3`: fix - docs/user/changelog.md, the workbench capability iteration section: added that the Activity log folds import batches
+- `e2e-import#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-import#2`: drop - Note about the review environment; unrelated to the delivery
+- `e2e-schema8-upgrade#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-schema8-upgrade#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-schema8-upgrade#3`: drop - The commit message as squashed on merge is authoritative; this node does not rewrite history
+- `e2e-schema8-upgrade#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `reminder-open-rule#1`: drop - Note on the verification mapping; the behavior has been confirmed independently
+- `reminder-open-rule#2`: drop - Note on how coverage is measured; this change adds no Go production code
+- `reminder-open-rule#3`: drop - Merge order completed; no conflicts
+- `reminder-open-rule#4`: fix - docs/appendix-c-capability-pack.md C.14: the opening sentence reworded as implemented
+- `web-raw-actions#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-raw-actions#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `web-raw-actions#3`: drop - Gap in the manifest declaration; not changed by this node
+- `web-raw-actions#4`: fix - docs/appendix-b-api-cli.md, the same row: marker removed
+- `web-raw-actions#5`: drop - Acceptable; there is precedent
+- `items-web#1`: drop - Gap in the manifest declaration; not changed by this node
+- `items-web#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `items-web#3`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `items-web#4`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-brief#1`: drop - Design C.13 and the implementation are authoritative; the acceptance document wording is maintained by the PM along with the OMAC acceptance materials
+- `e2e-brief#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-material-budget#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-raw-ingest#1`: drop - Values in the acceptance document are maintained by the PM; the test already states the reason for the deviation
+- `e2e-raw-ingest#2`: drop - The criterion is not affected by credentials; not blocking
+- `e2e-raw-lifecycle#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-raw-lifecycle#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `e2e-raw-lifecycle#3`: drop - Equivalent HTTP path; not blocking
+- `e2e-raw-lifecycle#4`: drop - apa_testclock builds only; release builds do not include it; stated in the file header
+- `fix.raw-ingest.9159a6#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `fix.raw-ingest.9159a6#2`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `fix.link-material.1160ef#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `fix.link-material.1160ef#2`: fix - docs/changes-v0.2.0.md WB-27: PATCH /materials/{id} added
+- `fix.link-material.1160ef#3`: defer - material.update revised the design and Appendix B in the same change; the maintainer confirms before release whether to accept it
+- `fix.attachment-fetch.9d7d14#1`: defer - Improvement suggestion at the code or test layer; this node changes only docs/**; does not block the release gates; moved to the post-release maintenance list
+- `fix.attachment-fetch.9d7d14#2`: drop - RawColumn shows the fetch button only when the list entry has a ref (web/src/features/trace/RawColumn.tsx)
+- `fix.raw-retention-purge.24d53a#1`: drop - The fix lands in kernel/doctor, determined by where the defect itself is; accepted
+- `fix.raw-retention-purge.24d53a#2`: drop - Coverage note; the branch threshold is met

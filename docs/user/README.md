@@ -1,16 +1,18 @@
-# APA 用户文档
+# APA user documentation
 
-适用版本：v0.2.0。这些文档随发布物交付，与 `docs/` 下的设计文档分开：设计文档说明系统为什么这样做，这里只说明怎么装、怎么用、坏了怎么办。
+Chinese version: [简体中文](README.zh-CN.md)
 
-| 文档 | 内容 | 什么时候读 |
+Applies to: v0.2.0. These documents ship with the release and are separate from the design documents under `docs/`: the design documents explain why the system works the way it does; these only explain how to install it, how to use it, and what to do when something breaks.
+
+| Document | Contents | When to read it |
 |---|---|---|
-| [quickstart.md](quickstart.md) | 安装、初始化、启动、第一次看到价值 | 第一次使用 |
-| [run-tiers.md](run-tiers.md) | 三档运行形态：只有内核、加模型端点、加 Agent，各自可用与不可用的能力 | 想知道手里有什么就能用什么 |
-| [troubleshooting.md](troubleshooting.md) | 用 `apa doctor` 定位问题，常见症状与处理 | 装不上、跑不起来、没有提醒 |
-| [memory.md](memory.md) | APA 与 Agent 记忆怎么分工：什么进 APA、什么留在记忆，Agent 何时先查 APA | 同时在用 Agent 自带或外接的记忆 |
-| [security.md](security.md) | 远程访问、登录与会话、外发范围、凭据与备份的保管 | 把 Web 暴露到本机之外之前 |
-| [upgrade.md](upgrade.md) | 备份、升级、回退，升级后本机验证清单 L1–L12 | 升级已有部署 |
-| [uninstall.md](uninstall.md) | 干净地卸载 | 不再使用时 |
-| [changelog.md](changelog.md) | 各版本变更，含界面语言说明与需要迁移的变更 | 升级之前 |
+| [quickstart.md](quickstart.md) | Install, initialize, start, and see the first value | First use |
+| [run-tiers.md](run-tiers.md) | The three run tiers: kernel only, plus model endpoints, plus an Agent, and what each can and cannot do | You want to know what you can use with what you have |
+| [troubleshooting.md](troubleshooting.md) | Locating problems with `apa doctor`; common symptoms and fixes | It won't install, won't run, or sends no reminders |
+| [memory.md](memory.md) | How APA and Agent memory divide the work: what goes into APA, what stays in memory, and when an Agent checks APA first | You also use an Agent's built-in or external memory |
+| [security.md](security.md) | Remote access, login and sessions, outbound scope, keeping credentials and backups safe | Before exposing the Web UI beyond this machine |
+| [upgrade.md](upgrade.md) | Backup, upgrade, rollback, and the local verification checklist after upgrade, L1–L12 | Upgrading an existing deployment |
+| [uninstall.md](uninstall.md) | Uninstalling cleanly | When you stop using APA |
+| [changelog.md](changelog.md) | Changes in each version, including notes on interface language and changes that need migration | Before upgrading |
 
-发布包里的二进制与配置样例见发布物清单（设计文档 §16.6）：主程序 `apa`、来源程序与工具适配器、渠道 ext、Agent 插件包、`deploy/` 下的部署样例和每个文件的哈希清单。用 `apa version` 查看版本号、构建提交、各数据结构版本与协议版本。
+For the binaries and configuration samples in the release package, see the release artifacts list (design document §16.6): the main program `apa`, source programs and tool adapters, channel ext, Agent plugin packages, the deployment samples under `deploy/`, and a hash list of every file. Use `apa version` to see the version number, build commit, each data structure version, and the protocol versions.

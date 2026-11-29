@@ -1,35 +1,37 @@
-# 故障排查
+# Troubleshooting
 
-第一步永远是 `apa doctor`：它只读、不改配置，覆盖数据目录与版本、运行配置、运行形态、模型端点、来源、能力包、Agent 插件、重复提醒、渠道与导出。`apa doctor --json` 给出结构化结果。Web 健康页能看到内核一侧的同一份检查。
+Chinese version: [简体中文](troubleshooting.zh-CN.md)
 
-## 症状与处理
+The first step is always `apa doctor`: it is read-only and changes no configuration. It covers the data directory and versions, run configuration, run tier, model endpoints, sources, capability packs, Agent plugins, duplicate reminders, channels and export. `apa doctor --json` gives structured results. The Web health page shows the same checks from the kernel side.
 
-| 症状 | 原因 | 处理 |
+## Symptoms and fixes
+
+| Symptom | Cause | Fix |
 |---|---|---|
-| `apa serve` 拒绝启动，提示 `public_url` | 监听地址不是本机，但没有配置 https 的 `public_url` | 在 `config.yaml` 写上 https 的 `public_url`，或改回只监听本机 |
-| `apa serve` 拒绝启动，提示数据结构版本 | 二进制比账本旧；旧版本拒绝打开版本更高的账本 | 换用匹配的新版本二进制；需要退回旧版本见[升级与回退](upgrade.md) |
-| 登录返回 429 | 同一来源地址连续失败 5 次后锁定 15 分钟 | 等待 15 分钟；忘记口令时在主机上运行 `apa init --reset-password`，账本不动 |
-| 升级后要重新登录 | 升级后已有登录会话全部失效 | 用原口令重新登录一次 |
-| 事件停在“未判定”，原因 `outbound_unset` | 来源还没有为外部端点选外发范围 | 在 Web 的“设置 › 模型”为该来源选一次外发范围，选定后自动重判 |
-| Agent 或脚本读到的事项正文为空、带 `content_scope`，或读来源返回 403 `out_of_scope` | 它用的是外部钥匙，没给这个来源或只给了“只有标题”；升级后旧钥匙一律是外部的 | APA 内部用的钥匙在 Web 改成“APA 内部”；外部程序的钥匙按需给来源 |
-| 事件停在“未判定”，原因 `model_unavailable` | 没有可用的模型端点，或端点暂时不可用 | 查 `apa doctor` 的“模型端点”；端点恢复后自动重判（受 `unjudged_rejudge_days` 控制） |
-| 起草建议逐条失败，“测试连接”或 `apa doctor` 报 `draft_schema`（“起草建议的输出不合格”） | 生成端点没有守结构化输出约束；常见于网关把一种接口转成另一种（如对话补全转成消息接口）时丢掉约束 | 在“设置 › 模型 › 写作模型”按端点实际讲的接口换协议（经网关接 Claude 模型选“Anthropic Messages”，接 Gemini 模型选“Google Gemini 原生”），再点“测试连接”；结果里的形态说明端点返回了什么（附录 D.7） |
-| 事件停在“未判定”，原因 `models_paused` | 你在“设置 › 模型”暂停了模型 | 拨回“运行中”；之后的新事件立即被判断，这些事件按 `unjudged_rejudge_days` 自动重判，或按积压放开处理 |
-| 影子打分或放开重判返回退出码 6，`models_paused` | 模型已暂停，这两步需要调用模型 | 先在“设置 › 模型”恢复，再执行；只跑规则不受影响 |
-| Agent 的操作被拒，退出码 23，`tier_closed` | 这个 Agent 的档位没放开这一档（默认只整理） | 点错误里的链接自己处理；想长期放开，在“设置 › Agent”的卡片上改档位 |
-| Agent 的操作被拒，退出码 20，`hard_line` | 这是造新权力的事（发钥匙、填凭据、改工具权限等），只有你能在 Web 做 | 点错误里的链接到设置页自己做 |
-| Web 上弹出“再输一次口令” | 造新权力的操作要求 10 分钟内输过口令 | 输入登录口令后操作自动重试 |
-| 提醒比以前少 | 日上限 `disturb.daily_cap`（默认 20）生效，超出的提醒只留 Web 未读；或设置了静音 | 在 Web 查看未读；不想要上限时把 `disturb.daily_cap` 设为 `0` |
-| 用户能力包没有生效 | 包里用了已移除字段（如 `confidence_threshold`、`escalate_to`）或判断型模板缺 `on_undecided`，整包被拒绝，同名内置包生效 | 按健康视图或 `apa doctor` 列出的字段改写 |
-| 来源认证失败（退出码 2） | 来源凭据过期 | `apa source auth <id>` 重新认证；外部工具的登录用工具自己的命令 |
-| 任务型运行拉不起来 | Agent 未安装、未登录或不可执行，或还没在“设置 › Agent”允许它在后台运行 | 事项会转 `needs_input`；查 `apa doctor` 的“Agent 插件” |
+| `apa serve` refuses to start and mentions `public_url` | The listen address is not this machine, but no https `public_url` is configured | Write an https `public_url` into `config.yaml`, or go back to listening on this machine only |
+| `apa serve` refuses to start and mentions the data structure version | The binary is older than the ledger; an older version refuses to open a ledger with a higher version | Use the matching newer binary; to go back to an older version, see [upgrade and rollback](upgrade.md) |
+| Login returns 429 | After 5 consecutive failures from the same source address, login is locked for 15 minutes | Wait 15 minutes; if you forgot the password, run `apa init --reset-password` on the host; the ledger is untouched |
+| You have to log in again after upgrading | All existing login sessions are invalidated by the upgrade | Log in once more with your existing password |
+| An event stays "Not judged" with reason `outbound_unset` | The source has not yet chosen an outbound scope for external endpoints | Choose an outbound scope for that source once under "Settings › Models" on the Web; it is rejudged automatically once chosen |
+| An Agent or script reads an empty item body or one carrying `content_scope`, or reading a source returns 403 `out_of_scope` | It uses an outside-program key that was not given this source or was given only "Title only"; after upgrading, every old key is an outside-program key | Change keys used inside APA to "Inside APA" on the Web; give outside-program keys the sources they need |
+| An event stays "Not judged" with reason `model_unavailable` | No model endpoint is available, or the endpoint is temporarily unavailable | Check "Model endpoints" in `apa doctor`; once the endpoint recovers it is rejudged automatically (controlled by `unjudged_rejudge_days`) |
+| Drafting proposals fails item by item, and "Test connection" or `apa doctor` reports `draft_schema` ("Drafted suggestions fail the output check") | The generate endpoint does not honor the structured-output constraint; common when a gateway converts one interface into another (for example chat completions into the messages interface) and drops the constraint | Under "Settings › Models › Writing model", switch the protocol to the interface the endpoint actually speaks (for Claude models through a gateway choose "Anthropic Messages", for Gemini models choose "Google Gemini native"), then click "Test connection"; the shape note in the result says what the endpoint returned (Appendix D.7) |
+| An event stays "Not judged" with reason `models_paused` | You paused the models under "Settings › Models" | Switch it back to "Running"; new events are judged immediately afterwards, and these events are rejudged automatically per `unjudged_rejudge_days`, or handled by releasing the backlog |
+| Shadow scoring or release rejudging returns exit code 6, `models_paused` | The models are paused, and these two steps need to call a model | Resume under "Settings › Models" first, then run it; running rules only is not affected |
+| An Agent's operation is rejected with exit code 23, `tier_closed` | This Agent's tier does not open this level (by default only organizing) | Click the link in the error to do it yourself; to open it for the long term, change the tier on the card under "Settings › Agents" |
+| An Agent's operation is rejected with exit code 20, `hard_line` | This creates new power (issuing keys, filling in credentials, changing tool permissions and so on), which only you can do on the Web | Click the link in the error to go to the settings page and do it yourself |
+| The Web UI pops up "Enter your password again" | Operations that create new power require the password to have been entered within the last 10 minutes | Enter your login password and the operation is retried automatically |
+| Fewer reminders than before | The daily cap `disturb.daily_cap` (default 20) is in effect, and reminders beyond it stay only as unread on the Web; or a mute is set | Check unread items on the Web; if you don't want a cap, set `disturb.daily_cap` to `0` |
+| A user capability pack does not take effect | The pack uses a removed field (such as `confidence_threshold` or `escalate_to`) or a judge-type template lacks `on_undecided`; the whole pack is rejected and the built-in pack of the same name is used | Rewrite the fields listed by the health view or `apa doctor` |
+| Source authentication fails (exit code 2) | The source credential has expired | Re-authenticate with `apa source auth <id>`; log in to external tools with the tools' own commands |
+| A task-type run cannot be started | The Agent is not installed, not logged in or not executable, or you have not yet allowed it to run in the background under "Settings › Agents" | The item moves to `needs_input`; check "Agent plugins" in `apa doctor` |
 
-## 看一件事为什么是这样
+## Seeing why something is the way it is
 
-在 Web 上：消息来源里展开一个来源，"最近的消息"点一行就是这条消息的处理经过——从哪进来、发件人是否已核实、命中哪条规则或判断模型给了多大把握、结果、起草成败、后来你和 Agent 做了什么；“原文”一栏显示这条消息入账的完整原文，并标出送给模型的字符数与是否被裁剪。事项详情的"经过"开头接着它来自的消息。打开"设置 › 通用 › 显示原始值"可以看到每行背后的原始记录。
+On the Web: expand a source under Sources; clicking a row in "Recent messages" shows that message's processing trail: where it came in, whether the sender was verified, which rule matched or how confident the judgment model was, the result, whether drafting succeeded, and what you and Agents did afterwards. The "Original" column shows the complete original text of the message as recorded in the ledger, and marks how many characters were sent to the model and whether it was trimmed. The "What happened" section of the item detail continues from the message it came from. Turn on "Settings › General › Show raw values" to see the raw record behind each row.
 
-命令行：`apa why <事项或运行 id>` 按 Event 回放来龙去脉：来源事件、命中规则、每一级判断的结果与定案者、接受人、最终决定。入站判断是否“把握低”也在这里看。
+On the command line: `apa why <item or run id>` replays the whole story by Event: the source event, the matched rules, the result of each judgment level and who settled it, who accepted it, and the final decision. Whether an inbound judgment was "low confidence" is also shown here.
 
-## 反馈问题时附上什么
+## What to include when reporting a problem
 
-`apa version` 的输出和 `apa doctor --json` 的结果。它们不含账本里的用户内容。不要附上 `config.yaml` 之外的数据目录文件：`sources/` 与 `webhook-keys/` 含凭据。
+The output of `apa version` and the result of `apa doctor --json`. They contain no user content from the ledger. Do not attach data-directory files other than `config.yaml`: `sources/` and `webhook-keys/` contain credentials.
