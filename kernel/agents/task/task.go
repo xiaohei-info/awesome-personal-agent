@@ -295,7 +295,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if err := executors.CheckRun(tx, run); err != nil {
 			return err
 		}
-		if _, err = proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await}}, s.o.Now()); err != nil {
+		if _, err = proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}}, s.o.Now()); err != nil {
 			return err
 		}
 		body, err := json.Marshal(run)
@@ -792,7 +792,7 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 	if failure != "" {
 		state = "failed"
 	}
-	if run.State == domain.RunTimeout || run.State == domain.RunStopped { // 超时与停止是独立终态，写进载荷；推送与健康视图按它说“到点停止”或“已停止”而不是“失败”（§15.2）
+	if run.State == domain.RunTimeout || run.State == domain.RunStopped || run.State == domain.RunInterrupted { // 超时、停止与中断是独立终态，写进载荷；推送与健康视图按它说“到点停止”“已停止”“被中断”而不是“失败”（§15.2）
 		state = string(run.State)
 	}
 	// recorded 说清"结果落账了没有"：失败时运行者的结果没有写进事项；fault 是运行故障的类别码（§6.11）。

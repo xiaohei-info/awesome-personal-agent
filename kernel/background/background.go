@@ -99,8 +99,13 @@ type Options struct {
 	// ContextDir 是外呼调用器写运行上下文文件的目录（proc.Options.ContextDir）：声明以 {run_context} 把路径交给
 	// 不继承环境变量的执行者（§7.7）。空表示 {run_context} 展开为空。
 	ContextDir string
+	// Steer 是外呼调用器的递话（§13.6）；为空时递话一律按没送达记。
+	Steer Steerer
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
+	// RerunInterrupted 为真时，委派子事项的运行被中断后由内核重跑一次：讨论里的那条说明 @ 同一个执行者，与本人在讨论里重跑同一条路；
+	// 自动重跑出来的那次再被中断不再重跑（运行配置 rerun_interrupted，默认关）。
+	RerunInterrupted bool
 }
 
 // Service 是后台运行入口，可并发使用。
@@ -441,7 +446,7 @@ func (s *Service) launch(ctx context.Context, c rules.Call, f facts, sp spec, ho
 		dir = workDir
 	}
 	run.SessionID = built.SessionID
-	return s.enqueue(ctx, c, f, how, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await}}, nil)
+	return s.enqueue(ctx, c, f, how, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}}, nil)
 }
 
 // enqueue 在一个事务里写 Run、运行关联与 launched 审计记录（与 also 一起提交），再交调度器。
@@ -646,6 +651,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}
 	switch {
 	case run.State == domain.RunStopped: // 有人停下的：事项不动、不代记回执；发起方只收到停止那一条通知（run.stopped，§13.6）
+	case run.State == domain.RunInterrupted: // 被中断：事项不动、不代记"卡住"回执；讨论里的说明在委派记录结束后记（下面），发起方经 run.finished 只收到一条（§13.6）
 	case started: // 委派即开工：结局只经委派结果通知告诉发起方（delegation.Started），不另问本人
 		if failure != "" && !resulted && (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting) {
 			if err := s.unreported(ctx, run, it.ID, failure); err != nil {
@@ -662,7 +668,68 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if sid == "" {
 		sid = executors.ExtractSession(hl.Session.Extract, res.Stdout)
 	}
-	return s.record(ctx, run, it.ID, sid, failure, started && len(hl.Resume) > 0)
+	if err := s.record(ctx, run, it.ID, sid, failure, started && len(hl.Resume) > 0); err != nil {
+		return err
+	}
+	if run.State == domain.RunInterrupted {
+		return s.interruptedNote(ctx, run, it)
+	}
+	return nil
+}
+
+// interruptedNote 在事项讨论里以内核身份记一条"运行被中断"：委派子事项记在所属事项的讨论里（由 @ 建出的回复发起那条发言），
+// 其余记在事项自己的讨论里；所属事项已结束时记在子事项上。同一次运行只记一次（幂等键带运行 id）。
+// 设置了 rerun_interrupted 时，委派子事项的这条说明同时 @ 原来的执行者（delegate.mention），即重跑一次；
+// 被中断的这次本身是自动重跑出来的（发起它的发言是内核记的）就不再重跑，留给本人。
+func (s *Service) interruptedNote(ctx context.Context, run domain.Run, it domain.Item) error {
+	where, reply, rerun := it.ID, "", false
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		parent, ok, err := items.ParentOf(tx, it.ID)
+		if err != nil || !ok || it.Kind != domain.KindDelegation {
+			return err
+		}
+		p, err := items.Get(tx, parent)
+		if err != nil || p.Phase.Terminal() {
+			return err
+		}
+		where, rerun = parent, s.o.RerunInterrupted && it.Assignee != "" && it.Assignee != s.o.Owner
+		if it.Origin == nil || it.Origin.Source != delegation.OriginMention {
+			return nil
+		}
+		reply = it.Origin.Ref
+		ps, err := items.Progress(tx, parent)
+		for _, pr := range ps {
+			if pr.ID == reply && pr.Actor == systemPrincipal { // 自动重跑出来的
+				rerun = false
+			}
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	why := "执行者的进程没了（主机或 APA 重启，或执行者那边的会话已关闭）"
+	if f := faultOf(run); f != nil && f.Code == domain.FaultUnreachable {
+		why = "执行者那边一直连不上，重试已用完"
+	}
+	text := "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。事项保持原样，可在讨论里再 @ 执行者重跑、改派，或放弃；已做的部分以执行者那边为准。"
+	in := map[string]any{"id": where, "text": text}
+	if reply != "" {
+		in["reply_to"] = reply
+	}
+	cmd := "item.progress"
+	if rerun {
+		cmd, in["mentions"] = "delegate.mention", []string{it.Assignee}
+		in["text"] = "「" + it.Title + "」的运行 " + run.ID + " 被中断：" + why + "。按设置自动重跑一次（@" + it.Assignee + "）；原来那件保持原样，已做的部分以执行者那边为准。"
+	}
+	b, _ := json.Marshal(in)
+	a := system
+	a.OnBehalfOf = s.o.Owner
+	if !rerun { // @ 时不带运行：带上会被认成这次运行的执行者自己 @ 自己
+		a.Run = run.ID
+	}
+	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: cmd,
+		Input: b, Owner: s.o.Owner, IdemKey: "background:interrupted:" + run.ID})
+	return err
 }
 
 // fallback 以内核身份把 stdout 里的回报结构写成回执：没有证据时摘要就是完成依据（§6.14 第 3 条），内核不替执行者补证据。
@@ -730,7 +797,7 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 	if failure != "" {
 		state = "failed"
 	}
-	if run.State == domain.RunTimeout || run.State == domain.RunStopped { // 超时与停止是独立终态，写进载荷；推送与健康视图按它说“到点停止”或“已停止”而不是“失败”（§15.2）
+	if run.State == domain.RunTimeout || run.State == domain.RunStopped || run.State == domain.RunInterrupted { // 超时、停止与中断是独立终态，写进载荷；推送与健康视图按它说“到点停止”“已停止”“被中断”而不是“失败”（§15.2）
 		state = string(run.State)
 	}
 	body, err := json.Marshal(map[string]any{"run_id": run.ID, "category": "background", "runner": run.Runner, "state": state,

@@ -327,7 +327,8 @@ func outcall(tx *store.Tx, now time.Time) (Outcall, error) {
 		case r.Run.State == domain.RunTimeout && (r.Run.Category == domain.RunTask || r.Run.Category == domain.RunBackground || r.Run.Category == domain.RunSourceBatch):
 			// 只算 Agent 后台运行（含任务型与来源批处理：同一个时限，同一个说法，§13.6）；来源抓取与判断、生成调用的超时不经这里。
 			out.Timeouts = append(out.Timeouts, r.Run)
-		case r.Run.State == domain.RunFailed && (r.Run.Category == domain.RunTask || r.Run.Category == domain.RunBackground || r.Run.Category == domain.RunSourceBatch):
+		case (r.Run.State == domain.RunFailed || r.Run.State == domain.RunInterrupted) && (r.Run.Category == domain.RunTask || r.Run.Category == domain.RunBackground || r.Run.Category == domain.RunSourceBatch):
+			// 被中断的也列在这里（类别码 interrupted、unreachable）：今天页逐件一行，带重跑、改派、放弃（§15.2）。
 			out.Failures = append(out.Failures, r.Run)
 		}
 	}

@@ -89,6 +89,10 @@ type Headless struct {
 	// 内核关停时只杀本机进程、不判失败、不调 Cancel；重启后在同一个 Run 上改跑它，等到对方结束并像原命令一样输出结果，
 	// 时限仍从首次拉起算；对方已不在时它以非零退出，按失败落账。写法同 Cancel。
 	Await *Cancel `json:"await,omitempty"`
+	// Steer 是给在跑的这次运行递一段话的命令（附录 A.2，可选）：本人或 Agent 在讨论里给正在跑的执行者追加要求时，外呼调用器调一次。
+	// Command 里除 {run_id}、{session_id} 外必须有 {text}（递的正文，作为一个参数原样交出）；只通知、不等对方答复，
+	// 以零退出为送达。没声明的执行者不能递话，界面不给入口。写法同 Cancel。
+	Steer *Cancel `json:"steer,omitempty"`
 	// RemoteArgs 只在执行者不在 APA 主机上时追加：那样的运行不发运行凭据，回报走结构化输出（§13.6）。
 	RemoteArgs []string         `json:"remote_args,omitempty"`
 	ExitCodes  map[string][]int `json:"exit_codes,omitempty"`
@@ -197,6 +201,14 @@ type Label struct {
 }
 
 func (l Label) valid() bool { return strings.TrimSpace(l.Zh) != "" && strings.TrimSpace(l.En) != "" }
+
+// exit_codes 里内核据以重试与判中断的语义键（附录 A.2）：unreachable 用于拉起与续等命令，gone、not_started 只用于续等命令。
+// 只按退出码判定，不看 exit_output。
+const (
+	ExitUnreachable = "unreachable" // 执行者那边暂时连不上（守护进程不可达、超时、空输出）
+	ExitGone        = "gone"        // 这次运行起的会话已不在（进程没了）
+	ExitNotStarted  = "not_started" // 找不到这次运行起的会话（没起来）
+)
 
 // Means 判断一次运行的退出是否符合声明里 key 的语义：退出码在 exit_codes[key] 里，
 // 且声明了 exit_output[key] 时 stdout 或 stderr 含其中任一片段（区分分享同一退出码的失败）。
@@ -588,6 +600,7 @@ var (
 	// 回报结构（JSON Schema）的路径，{run_id} 是这次运行的 id。
 	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_context}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
+	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	remotePlaceholders = map[string]bool{"{report_schema}": true}
 	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
 )
@@ -610,15 +623,22 @@ func (h *Headless) validate() error {
 	if n := slices.Index(h.Command, ExecutorArgsMarker); n == 0 || n >= 0 && slices.Contains(h.Command[n+1:], ExecutorArgsMarker) {
 		return invalid("headless.command: %s may appear once, after the program", ExecutorArgsMarker)
 	}
-	for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await} {
+	for name, c := range map[string]*Cancel{"cancel": h.Cancel, "await": h.Await, "steer": h.Steer} {
 		if c == nil {
 			continue
 		}
 		if len(c.Command) == 0 || slices.Contains(c.Command, "") {
 			return invalid("headless.%s.command must list non-empty argv elements", name)
 		}
+		known := cancelPlaceholders
+		if name == "steer" {
+			known = steerPlaceholders
+			if !slices.ContainsFunc(c.Command, func(a string) bool { return strings.Contains(a, SteerText) }) {
+				return invalid("headless.steer.command must pass the text with %s", SteerText)
+			}
+		}
 		for _, a := range c.Command {
-			if err := checkPlaceholders("headless."+name+".command", a, cancelPlaceholders); err != nil {
+			if err := checkPlaceholders("headless."+name+".command", a, known); err != nil {
 				return err
 			}
 		}

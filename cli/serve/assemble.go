@@ -217,6 +217,7 @@ type kernel struct {
 	draft     chan struct{} // 唤醒决策卡片起草
 	summarize chan struct{} // 唤醒摘要起草
 	failed    []domain.Run  // 上次进程遗留、已按失败落账的运行，由后台循环交给各模块
+	policyVer int           // 时钟循环上次看到的策略版本（policyChanged）
 }
 
 func logErr(what string) func(error) {
@@ -377,15 +378,13 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 			return tk.Env(r), nil
 		}
 	}
-	// 同时运行数取策略的 limits（§14.5），没设过取 config.yaml 的初值；调度器在启动时定额，改了在下次启动时生效。
-	if err := st.View(context.Background(), func(tx *store.Tx) error {
+	// 同时运行数取策略的 limits（§14.9），没设过取 config.yaml 的初值；调度器每次选取时读当前策略，改了即生效。
+	limits := func(tx *store.Tx) (int, int, error) {
 		_, pol, err := kpolicy.Current(tx)
-		cfg.MaxSubprocesses, cfg.MaxShortSubprocesses = pol.Limits.Long(cfg.MaxSubprocesses), pol.Limits.Short(cfg.MaxShortSubprocesses)
-		return err
-	}); err != nil {
-		return nil, err
+		return pol.Limits.Long(cfg.MaxSubprocesses), pol.Limits.Short(cfg.MaxShortSubprocesses), err
 	}
-	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, ContextDir: l.RunCredentials, OnResult: k.result})
+	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result,
+		OnStarted: func(r domain.Run) { bg.Started(r) }}) // bg 在调度器之后建好，运行在 Recover 或 Dispatch 之后才会拉起
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
 	host, herr := os.Hostname()
@@ -428,7 +427,8 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	wk := k.wk
 	wk.Attach(x, k.result, logErr("wake receipt"))
 	if bg, err = background.New(background.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, Owner: owner, Host: host,
-		ContextDir: l.RunCredentials, Wake: wk, MaxChainDepth: x.MaxChainDepth, OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
+		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, MaxChainDepth: x.MaxChainDepth, RerunInterrupted: cfg.RerunInterrupted,
+		OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
 		return nil, err
 	}
 	if k.rs, err = resume.New(resume.Options{Store: st, Packs: ld, Queue: k.disp, RunsDir: l.Runs, Owner: owner, Host: host, ContextDir: l.RunCredentials,
@@ -516,7 +516,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if k.srv, err = core.New(core.Deps{Store: st, Auth: a, Web: web.Handler(), Groups: []core.RouteGroup{
 		apiitems.Routes(x, st, k.stale.After), apidecisions.Routes(x, ""), apiprojects.Routes(st, x), apipolicy.Routes(st, a), apipolicy.ProbeRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld}), apipolicy.OverviewRoutes(st, ld, k.stale.After), creds,
 		apicapture.Routes(x), apicontext.Routes(st), apidelegation.Routes(x), apideliveries.Routes(st, q, x, 0), apichannel.Routes(x, st, nil), apichannel.IdentifyRoutes(kchannel.NewIdentifier(nil)), apiconnections.Routes(st, x, conns, caller, k.send),
-		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, wk, x, k.disp), apievents.Routes(st, 0),
+		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, wk, x, k.disp, bg), apievents.Routes(st, 0),
 		apiexec.Routes(st, x), apiexec.LimitsRoutes(st, apiexec.Fallback{Long: cfg.MaxSubprocesses, Short: cfg.MaxShortSubprocesses, Chain: x.MaxChainDepth}), apioutbound.Routes(st, x), apipurge.Routes(x), apiretention.Routes(x, st, retention.Defaults(cfg.RunRetention, cfg.IngestRetention, cfg.JudgmentRetention)), sources, apiwhy.Routes(st), apiwhy.RuleChangeRoutes(st, x), apijudgments.Routes(st, &spotcheck.Service{Store: st, Exec: x, Proposer: k.in, Clock: clock.Now}), apihealth.Routes(st, q, ld, cfg.DelegationStallAfter, cfg.UnjudgedRejudgeWindow), apihealth.DoctorRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld, Conns: conns, KeyFile: vault.Path()}), apimaterials.Routes(st, x, hs), apisearch.Routes(st), apiagentsmd.Routes(x, k.agm), apiusage.Routes(st), apiversion.Routes(ledger)}}); err != nil {
 		return nil, err
 	}
@@ -634,8 +634,7 @@ func (k *kernel) start(ctx context.Context) error {
 		return err
 	}
 	k.failed = failed
-	for _, r := range alive {
-		// shortcut: 存活的进程组没有接管逻辑，继续占额度直到下次重启判定；后台运行续接落地时接管。
+	for _, r := range alive { // 调度器接管：等进程组结束后记被中断（proc.Dispatcher.Recover）
 		slog.Warn("run still alive after restart", "run", r.ID)
 	}
 	return nil
@@ -685,6 +684,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 				nextReload = now.Add(packReloadInterval)
 				k.reloadPacks(ctx, report)
 			}
+			report("policy watch", k.policyChanged(ctx))
 			nudge(k.drainDue.Swap(false), k.drain)
 			nudge(k.att.DraftDue(), k.draft)
 			nudge(k.sumDue.Swap(false), k.summarize)
@@ -698,7 +698,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 	}()
 	go func() {
 		defer wg.Done()
-		for _, r := range k.failed {
+		for _, r := range k.failed { // 重启对账时已落账的（被中断、超时）：照常收尾，发起方各收到一条
 			k.result(proc.Result{Run: r, Reason: "no live process after restart"})
 		}
 		report("inbound batch recover", k.in.RecoverBatches(ctx))
@@ -771,6 +771,18 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 		k.disp.Close()
 		k.wh.Wait()
 	}
+}
+
+// policyChanged 是策略变更的唯一订阅处（§14.9）：各组件在判定时读当前策略，改了下一次判定就按新值，不在启动时存副本。
+// 这里只唤醒自己不会马上再判定的组件：版本号变了就让调度器选取一次，调高的额度立即从队列补位。
+// 按版本号轮询而不挂在某个写入口上：设置路由、规矩撤回与启动切换都经 kernel/policy.UpdateWith 写，漏不掉。
+func (k *kernel) policyChanged(ctx context.Context) error {
+	var v int
+	if err := k.st.View(ctx, func(tx *store.Tx) (err error) { v, err = kpolicy.Version(tx); return }); err != nil || v == k.policyVer {
+		return err
+	}
+	k.policyVer = v
+	return k.disp.Dispatch(ctx)
 }
 
 // reloadPacks 是能力包热加载（§7.7）：重新扫描内置与数据目录，加载器按内容 hash 只重装变化的包。

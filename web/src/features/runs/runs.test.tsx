@@ -26,6 +26,8 @@ function server(all: object[]) {
     if (url === "/v1/runs/r1/trace") return json(200, { run: { ...bg, executor: "team", agent_id: "hermes", agent_name: "团队", permission_cap: "edit", configured_model: "m1", model_from: "once", thinking_from: "own" },
       item: { id: "i1", title: "整理周报" }, origin: { kind: "mention" }, host: "mbp", entries: [
         { seq: 5, at: "2030-01-01T00:01:00Z", object: "i1", who: { kind: "agent", name: "run:r1" }, kind: "progress", args: { id: "p1", text: "开工了" }, run: { id: "r1", executor: "team", name: "团队", state: "running" }, steps: [] },
+        { seq: 6, at: "2030-01-01T00:02:00Z", object: "i1", who: { kind: "owner" }, kind: "run", args: { state: "steered", run: "r1", comment: "i0.p2", text: "顺便补测试", delivery: "sending", executor: "team", item: "i0" }, steps: [] },
+        { seq: 7, at: "2030-01-01T00:02:01Z", object: "i1", who: { kind: "system" }, kind: "run", mech: true, args: { state: "steer_failed", run: "r1", comment: "i0.p2", fault: "steer_failed" }, steps: [] },
       ] });
     if (url.startsWith("/v1/runs?")) {
       const p = new URLSearchParams(url.split("?")[1]);
@@ -88,6 +90,8 @@ describe("诊断 › 运行记录（flow-bg-main-session、flow-outcall-limits�
     expect(screen.getByText("mbp")).toBeInTheDocument();
     expect(screen.getByText(/模型 m1（本次指定） · 思考：执行者自带/)).toBeInTheDocument();
     expect(screen.getByText(/开工了/)).toBeInTheDocument();
+    expect(screen.getByText(/给正在跑的.*追加了要求/)).toHaveTextContent("顺便补测试"); // 递话与它的送达结果在轨迹里
+    expect(screen.getByText(/追加的话没递到/)).toHaveTextContent("执行者那边没接收");
     expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/policy v7|sess-abc/);
   });

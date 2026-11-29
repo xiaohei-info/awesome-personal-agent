@@ -882,6 +882,20 @@ func Current(tx *store.Tx) (int, Policy, error) {
 	return v, p, err
 }
 
+// Version 返回最新版本号（0 是隐含的默认），不解码文档；只给策略变更的订阅方判断「改过没有」。
+func Version(tx *store.Tx) (int, error) {
+	r, err := tx.Query("SELECT COALESCE(MAX(version), 0) FROM policy_version")
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	var v int64
+	if r.Next() {
+		err = r.Scan(&v)
+	}
+	return int(v), errors.Join(err, r.Err())
+}
+
 // Stored 返回最新版本号与存储的配置原文（暂停时端点与密钥照常在内）。只给设置页的读写与本人手动的端点探测用。
 func Stored(tx *store.Tx) (int, Policy, error) {
 	v, p, _, err := latest(tx)

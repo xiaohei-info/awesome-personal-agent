@@ -7,6 +7,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -31,6 +32,8 @@ type Mention struct {
 	State  string `json:"state"`
 	Item   string `json:"item,omitempty"`
 	Run    string `json:"run,omitempty"`
+	// Steerable 为真表示这次运行还没结束、能递话（§13.6）：回复这条发言时可以把话递给正在跑的执行者。
+	Steerable bool `json:"steerable,omitempty"`
 }
 
 // mentions 给事项 item 上发言 comment 的每个 @ 标出状态。
@@ -79,6 +82,13 @@ func mentions(tx *store.Tx, item, comment string, targets []string) ([]Mention, 
 					m.Run = d.Run
 				}
 				running = running || d.State == delegation.DispatchRunning
+			}
+			if running && m.Run != "" {
+				rec, err := proc.Get(tx, m.Run)
+				if err != nil && !isNotFound(err) {
+					return nil, err
+				}
+				m.Steerable = err == nil && rec.Run.Steerable
 			}
 			switch {
 			case k.Phase == domain.PhaseDone:

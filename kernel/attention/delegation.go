@@ -78,11 +78,24 @@ func (a *Attention) withdrawStuck(tx *store.Tx, child string) error {
 	if err != nil {
 		return err
 	}
+	var seqs []int64
 	for _, r := range reps {
-		if r.Outcome != delegation.OutcomeBlocked {
-			continue
+		if r.Outcome == delegation.OutcomeBlocked {
+			seqs = append(seqs, r.Seq)
 		}
-		for _, id := range []string{DelegationResultID(child, r.Seq), DelegationResultID(child, r.Seq) + AgentSuffix} {
+	}
+	// "被中断"也一样：结局已定，还没送出的不再送（§13.6）。
+	es, err := eventlog.Query(tx, eventlog.Filter{Object: child, Type: domain.EvRunFinished}, 0, 500)
+	if err != nil {
+		return err
+	}
+	for _, en := range es {
+		if interrupted(en.Event) {
+			seqs = append(seqs, en.Event.Seq)
+		}
+	}
+	for _, seq := range seqs {
+		for _, id := range []string{DelegationResultID(child, seq), DelegationResultID(child, seq) + AgentSuffix} {
 			if _, err := tx.Exec(`DELETE FROM attention_held WHERE id = ?`, id); err != nil {
 				return err
 			}
@@ -119,9 +132,59 @@ func delegationRow(tx *store.Tx, child string) (row, error) {
 	return row{keys: []string{policy.RowDelegationResult}, floor: true, from: from, fromAgent: agent}, err
 }
 
+// steerFailed 处理一条 run.steer_delivered（§13.6）：排队时存下、拉起后才递而没送达的，给发起递话的本人发一条通知，同一次递话只发一次。
+// 当场递的结果已经在发起人的请求里交回，Agent 发起的看自己的命令结果与运行轨迹，都不另推。
+func (a *Attention) steerFailed(tx *store.Tx, pol policy.Policy, e domain.Event) error {
+	var p struct {
+		Comment   string       `json:"comment"`
+		Delivered bool         `json:"delivered"`
+		Deferred  bool         `json:"deferred"`
+		By        domain.Actor `json:"by"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil || p.Delivered || !p.Deferred || p.By.Type != domain.ActorHuman {
+		return nil
+	}
+	it, err := items.Get(tx, e.Object)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return a.offer(tx, pol, held{id: "push:run:" + it.ID + ":steer:" + p.Comment, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: 1,
+		content: domain.DeliveryContent{Title: "没递到：" + it.Title, Summary: "你在讨论里追加的话没能递给正在跑的执行者，已记在讨论里；运行照常进行。", WebURL: a.o.WebURL(it.ID)}})
+}
+
+// interrupted 报告一条 run.finished 是不是"被中断"（Agent 后台运行与任务型运行的载荷 state）。
+func interrupted(e domain.Event) bool {
+	var p struct{ State string }
+	return e.Type == domain.EvRunFinished && json.Unmarshal(e.Payload, &p) == nil && p.State == string(domain.RunInterrupted)
+}
+
 // runStopped 处理一条 run.stopped（§13.6）：同一次停止只给发起方一条通知。由 APA 拉起的委派走委派结果那一行（发起方那一层，
 // 后台运行发起的不推）；其余运行走"Agent 运行"那一行。不另推失败、不问本人：事项保持原样，可重跑或改派。
 func (a *Attention) runStopped(tx *store.Tx, pol policy.Policy, e domain.Event) error {
+	who := "Agent"
+	if e.Actor.Type == domain.ActorHuman {
+		who = "你"
+	}
+	return a.runNotice(tx, pol, e, "stopped", "已停止：", who+"停下了这次运行，事项保持原样 —— 可重跑或改派。")
+}
+
+// runInterrupted 处理一条 state 为 interrupted 的 run.finished（§13.6）：执行者的进程没了或一直连不上。同一次中断只给发起方一条，
+// 行与 runStopped 相同；不推"卡住了"、不问本人，事项保持原样。同一运行的 run.finished 只认第一条。
+func (a *Attention) runInterrupted(tx *store.Tx, pol policy.Policy, e domain.Event) error {
+	if e.Actor.Run != "" { // 同一次运行的结束重复记了（收尾被重放）：只认第一条
+		first, err := eventlog.Query(tx, eventlog.Filter{Object: e.Object, Type: domain.EvRunFinished, Run: e.Actor.Run}, 0, 1)
+		if err != nil || len(first) > 0 && first[0].Event.Seq != e.Seq {
+			return err
+		}
+	}
+	return a.runNotice(tx, pol, e, "interrupted", "被中断：", "执行者的进程没了或一直连不上（如主机重启），事项保持原样 —— 可重跑、改派或放弃。")
+}
+
+// runNotice 是停止与中断共用的一条通知：由 APA 拉起的委派走委派结果那一行（发起方那一层，后台运行发起的不推），其余走"Agent 运行"那一行。
+func (a *Attention) runNotice(tx *store.Tx, pol policy.Policy, e domain.Event, kind, prefix, summary string) error {
 	it, err := items.Get(tx, e.Object)
 	if isNotFound(err) {
 		return nil
@@ -133,7 +196,7 @@ func (a *Attention) runStopped(tx *store.Tx, pol policy.Policy, e domain.Event) 
 	if err != nil {
 		return err
 	}
-	id := fmt.Sprintf("push:run:%s:stopped:%d", it.ID, e.Seq)
+	id := fmt.Sprintf("push:run:%s:%s:%d", it.ID, kind, e.Seq)
 	if started {
 		from, _, err := originOf(tx, it.ID)
 		if err != nil || from == "" {
@@ -141,10 +204,6 @@ func (a *Attention) runStopped(tx *store.Tx, pol policy.Policy, e domain.Event) 
 		}
 		id = DelegationResultID(it.ID, e.Seq)
 	}
-	who := "Agent"
-	if e.Actor.Type == domain.ActorHuman {
-		who = "你"
-	}
 	return a.offer(tx, pol, held{id: id, item: it.ID, class: domain.DeliveryReminder, priority: it.Priority, version: 1,
-		content: domain.DeliveryContent{Title: "已停止：" + it.Title, Summary: who + "停下了这次运行，事项保持原样 —— 可重跑或改派。", WebURL: a.o.WebURL(it.ID)}})
+		content: domain.DeliveryContent{Title: prefix + it.Title, Summary: summary, WebURL: a.o.WebURL(it.ID)}})
 }

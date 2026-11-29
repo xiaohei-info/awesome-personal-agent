@@ -1,6 +1,6 @@
 // Package runs 是运行记录分组的 HTTP 路由（附录 B.2，设计 §6.11）：
 // GET /runs（可按 state、category、target、agent、executor 筛选，before 翻页）、GET /runs/{id}、正在跑 GET /runs/active、
-// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop（§13.6），以及网关插件换取唤醒运行凭据的 POST /runs/{id}/credential（§13.6）。
+// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop、递话 POST /runs/{id}/steer（§13.6），以及网关插件换取唤醒运行凭据的 POST /runs/{id}/credential（§13.6）。
 //
 // 路由里没有业务规则：Run 的读取在 kernel/outcall/proc，授权判定在 kernel/authz；
 // 本层只做认证后的参数校验与搬运。响应只含 §6.11 的字段（状态、执行统计、授权依据），
@@ -39,16 +39,22 @@ type Stopper interface {
 	Stop(ctx context.Context, id, why string) (domain.Run, error)
 }
 
+// Steerer 是后台运行模块的递话（background.Service.SteerNow）：run.steer 提交之后递出，交回送达结果。
+type Steerer interface {
+	SteerNow(ctx context.Context, run, comment string, queued bool) (background.Delivery, error)
+}
+
 // Routes 返回运行记录路由分组，交给 core.Deps.Groups。wk 是唤醒模块：换取凭据时顺带为换取的 delegate 开租约；
-// x 执行 run.stop 的授权与留痕，stop 在命令提交后真正停下运行。
-func Routes(st *store.Store, wk *wake.Service, x *command.Executor, stop Stopper) core.RouteGroup {
-	h := &handlers{st: st, wk: wk, x: x, stop: stop}
+// x 执行 run.stop、run.steer 的授权与留痕，stop 在命令提交后真正停下运行，steer 在命令提交后递出那段话。
+func Routes(st *store.Store, wk *wake.Service, x *command.Executor, stop Stopper, steer Steerer) core.RouteGroup {
+	h := &handlers{st: st, wk: wk, x: x, stop: stop, steer: steer}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/runs", Handler: h.list})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/active", Handler: h.active})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}", Handler: h.get})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}/trace", Handler: h.trace})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/stop", MaxBody: 1 << 10, Handler: h.stopRun})
+		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/steer", MaxBody: 64 << 10, Handler: h.steerRun})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/credential", MaxBody: 1 << 10, Handler: h.credential})
 	}
 }
@@ -56,8 +62,9 @@ func Routes(st *store.Store, wk *wake.Service, x *command.Executor, stop Stopper
 type handlers struct {
 	st   *store.Store
 	wk   *wake.Service
-	x    *command.Executor
-	stop Stopper
+	x     *command.Executor
+	stop  Stopper
+	steer Steerer
 }
 
 // level：外部钥匙只给信封（§14.14），运行轨迹的行里有进展正文。
@@ -123,6 +130,34 @@ func (h *handlers) stopRun(w http.ResponseWriter, r *http.Request, p *core.Princ
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"run": run, "item": sr.Item, "already": sr.Already})
 }
 
+// steerRun 给在跑的运行递一段话（§13.6）：先经命令管线判权限，把这段话记成讨论里的一条发言并记 run.steered（与中途停止同组），
+// 再递给执行者。运行在跑时当场递、交回送达结果；还在排队时存着，拉起后递。没送达不是错误：响应照常 200，delivered 为假并带类别码。
+func (h *handlers) steerRun(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var body struct {
+		Text    string `json:"text"`
+		ReplyTo string `json:"reply_to,omitempty"`
+	}
+	if err := core.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	in, _ := json.Marshal(map[string]string{"run": r.PathValue("id"), "text": body.Text, "reply_to": body.ReplyTo})
+	ctx := context.WithoutCancel(r.Context())
+	res, err := h.x.Do(ctx, command.Request{Identity: p.Identity, Command: "run.steer", Input: in, WebURL: p.WebURL})
+	if err != nil {
+		return err
+	}
+	var sr background.SteerResult
+	if err := json.Unmarshal(res.Value, &sr); err != nil {
+		return err
+	}
+	d, err := h.steer.SteerNow(ctx, sr.Run, sr.Comment, sr.Queued)
+	if err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"run": sr.Run, "item": sr.Item, "target": sr.Target, "comment": sr.Comment,
+		"delivered": d.Delivered, "queued": d.Queued, "fault": d.Fault})
+}
+
 // authorize：observer 及以上可读；ext 与 webhook 凭据另有用途，不能读账本。判定交给 authz。
 func authorize(tx *store.Tx, p *core.Principal) error {
 	if p.Caller.Kind == auth.Ext || p.Caller.Kind == auth.Webhook {
@@ -178,7 +213,7 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 			continue
 		}
 		if !validState(domain.RunState(s)) {
-			return invalid("state is not a run state", "use queued, running, succeeded, failed, timeout or stopped, comma separated")
+			return invalid("state is not a run state", "use queued, running, succeeded, failed, timeout, stopped or interrupted, comma separated")
 		}
 		stateSet[domain.RunState(s)] = true
 	}
@@ -241,7 +276,7 @@ func invalid(why, next string) error {
 
 func validState(s domain.RunState) bool {
 	switch s {
-	case domain.RunQueued, domain.RunRunning, domain.RunSucceeded, domain.RunFailed, domain.RunTimeout, domain.RunStopped:
+	case domain.RunQueued, domain.RunRunning, domain.RunSucceeded, domain.RunFailed, domain.RunTimeout, domain.RunStopped, domain.RunInterrupted:
 		return true
 	}
 	return false

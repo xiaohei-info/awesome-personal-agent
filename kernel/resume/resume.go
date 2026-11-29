@@ -438,7 +438,7 @@ func (s *Service) launch(tx *store.Tx, f facts, sessionLost bool) (Outcome, erro
 	run := domain.Run{AgentSnapshot: &snapshot, ID: runID, Category: domain.RunBackground, Runner: base.Run.Runner, Launch: "headless", Target: f.it.ID,
 		Harness: harness, SessionID: sid, Access: t.Access, Basis: basis, ChainDepth: f.depth, TimeoutSec: timeout}
 	if _, err := proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, ContextName: contextName,
-		Cancel: built.Cancel, Await: built.Await}}, s.o.Now()); err != nil {
+		Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Exits: built.Exits}}, s.o.Now()); err != nil {
 		return Skipped, err
 	}
 	if _, err := tx.Exec(`INSERT INTO resume_run (run_id, item, base_run, answer_at, mode, session_id) VALUES (?,?,?,?,?,?)`,

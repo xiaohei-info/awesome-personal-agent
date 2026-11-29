@@ -571,9 +571,9 @@ func TestFlowOutcallRestart(t *testing.T) {
 	f.mode("receipt") // 重启后重新执行的排队运行正常回执
 	f.StartKernelAgain()
 
-	f.waitFor("running 的按失败处理", 30*time.Second, func() bool { return f.runByID(a.ID).State == "failed" })
-	// 2026-11-20 起重启时中断的运行是运行故障（lost）：事项阶段不变、不挂问题。
-	f.waitFor("running 的运行带故障类别码 lost", 15*time.Second, func() bool { rr := f.runByID(a.ID); return rr.Fault != nil && rr.Fault.Code == "lost" })
+	// 2026-11-29 起重启时进程已不在的 Agent 运行记被中断（类别码 interrupted，原为按失败、lost）：事项阶段不变、不挂问题（决定 106）。
+	f.waitFor("running 的记被中断", 30*time.Second, func() bool { return f.runByID(a.ID).State == "interrupted" })
+	f.waitFor("running 的运行带故障类别码 interrupted", 15*time.Second, func() bool { rr := f.runByID(a.ID); return rr.Fault != nil && rr.Fault.Code == "interrupted" })
 	eq(t, "中断后的事项阶段（不转 needs_input）", f.phase(a.Target), "open")
 	f.waitFor("queued 的重新执行", 30*time.Second, func() bool { return f.runByID(b.ID).State == "succeeded" })
 	f.waitFor("queued 的事项完成", 15*time.Second, func() bool { return f.phase(b.Target) == "done" })

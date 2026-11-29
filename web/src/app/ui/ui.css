@@ -393,6 +393,14 @@ label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .mention-states [data-state="replied"], .mention-states [data-state="delivered"] { color: var(--ok); background: var(--ok-soft); }
 .mention-states [data-state="running"], .mention-states [data-state="sent"] { color: var(--warn); background: var(--warn-soft); }
 .mention-states :is([data-state="blocked"], [data-state="missing"], [data-state="not_delivered"]) { color: var(--seal); background: var(--seal-soft); }
+/* 递话（§13.6）：回复框里的「同时递给」、发言下递没递到、正在跑行下的递话记录与行内输入框 */
+.hand-over { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 4px 0; }
+.steer-badge { margin: 4px 0 0 26px; }
+.steer-badge.bad, .steer-note.bad { color: var(--seal); }
+.steers { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.steers [data-state="failed"] .sub { color: var(--seal); }
+.steer-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.steer-form textarea { flex: 1 1 100%; min-width: 16em; }
 form.composer > .actions { display: flex; align-items: center; justify-self: stretch; }
 form.composer > .actions > .sub { margin-right: auto; }
 

@@ -409,6 +409,55 @@ type Active struct {
 	Origin   *Origin     `json:"origin,omitempty"`
 	State    string      `json:"state"` // queued、running
 	Since    *time.Time  `json:"since,omitempty"`
+	// Steers 是递给这次运行的话，按先后（§13.6）。
+	Steers []Steer `json:"steers,omitempty"`
+}
+
+// Steer 是递给一次运行的一段话：谁、何时、正文、讨论里的哪条发言，以及送达状态 queued（排队中，拉起后递）、sending（正在递）、
+// delivered（已送达）、failed（没送达，Fault 是类别码）。
+type Steer struct {
+	At      time.Time `json:"at"`
+	Who     Who       `json:"who"`
+	Text    string    `json:"text"`
+	Item    string    `json:"item"`
+	Comment string    `json:"comment"`
+	State   string    `json:"state"`
+	Fault   string    `json:"fault,omitempty"`
+}
+
+// steersOf 读递给运行 run（目标事项 target）的话与各自的送达结果。
+func (b builder) steersOf(run, target string) ([]Steer, error) {
+	es, err := eventlog.Query(b.tx, eventlog.Filter{Object: target, Run: run}, 0, 1000)
+	if err != nil {
+		return nil, err
+	}
+	var out []Steer
+	at := map[string]int{}
+	for _, en := range es {
+		switch t := en.Event.Type; t {
+		case domain.EvRunSteered, domain.EvRunSteerDelivered:
+			a := steerArgs(t, en.Event.Payload)
+			c, _ := a["comment"].(string)
+			if t == domain.EvRunSteered {
+				text, _ := a["text"].(string)
+				item, _ := a["item"].(string)
+				state, _ := a["delivery"].(string)
+				if b.envelope() { // 外部钥匙只给信封（§14.14）：不给正文
+					text = ""
+				}
+				at[c] = len(out)
+				out = append(out, Steer{At: en.Event.At, Who: b.who(en), Text: text, Item: item, Comment: c, State: state})
+				continue
+			}
+			if i, ok := at[c]; ok {
+				out[i].State, out[i].Fault = "delivered", ""
+				if a["state"] == "steer_failed" {
+					out[i].State, out[i].Fault = "failed", a["fault"].(string)
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // activeCategories 是正在跑列出的运行类别：Agent 后台运行与来源批处理。
@@ -443,6 +492,9 @@ func ActiveOf(tx *store.Tx, r Request) ([]Active, error) {
 			a.Executor = run.Executor
 		}
 		if a.Host, a.Label, err = hostOf(tx, run); err != nil {
+			return nil, err
+		}
+		if a.Steers, err = b.steersOf(run.ID, run.Target); err != nil {
 			return nil, err
 		}
 		if run.State == domain.RunRunning {
