@@ -507,8 +507,8 @@ func isNotFound(err error) bool {
 	return errors.As(err, &de) && de.Code == domain.CodeNotFound
 }
 
-// tripHandled 报告熔断（序号 seq）所拦的事项此后已被处理：已终结，或本人或 Agent（不是规则与系统）之后在它上面又做过事
-// （重派、放弃、写进展说明处理）。熔断之后被拦下的写入不会落账，所以落账的就是处理。
+// tripHandled 报告熔断（序号 seq）所拦的事项此后已被处理：已终结，或本人或在场的 Agent（不是规则、系统，也不是还在连锁里的
+// 后台运行）之后在它上面又做过事（重派、放弃、写进展说明处理）。
 func tripHandled(tx *store.Tx, obj string, seq int64) (bool, error) {
 	if ok, err := terminal(tx, obj); ok || err != nil {
 		return ok, err
@@ -522,7 +522,7 @@ func tripHandled(tx *store.Tx, obj string, seq int64) (bool, error) {
 		for _, en := range es {
 			after = en.Event.Seq
 			a, t := en.Event.Actor, en.Event.Type
-			if !en.Tombstone && (a.Type == domain.ActorHuman || a.Type == domain.ActorAgent && a.Via != domain.ViaRule) && t != domain.EvHealthAlert && t != domain.EvCommandRejected {
+			if !en.Tombstone && (a.Type == domain.ActorHuman || a.Type == domain.ActorAgent && a.Via != domain.ViaRule && a.Run == "") && t != domain.EvHealthAlert && t != domain.EvCommandRejected {
 				return true, nil
 			}
 		}

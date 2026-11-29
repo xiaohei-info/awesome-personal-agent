@@ -270,6 +270,15 @@ func TestPendingRowsClearWhenTheWorkIsResolved(t *testing.T) {
 	if v := e.collect(nil); len(v.ChainTrips) != 1 || v.ChainTrips[0].Object != tripped {
 		t.Fatalf("the objectless trip clears once its run ended: %+v", v.ChainTrips)
 	}
+	// 还在连锁里的后台运行接着写（如在途运行的进展）不算处理。
+	e.update(func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvItemProgressAdded, Object: tripped, Reason: "进展", Payload: []byte(`{}`), At: t0,
+			Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:run_y", Via: domain.ViaCLI, Run: "run_y"}})
+		return err
+	})
+	if v := e.collect(nil); len(v.ChainTrips) != 1 {
+		t.Fatalf("a run's own write does not handle the trip: %+v", v.ChainTrips)
+	}
 	main := domain.Actor{Type: domain.ActorAgent, Principal: "cred_main", Via: domain.ViaCLI}
 	e.update(func(tx *store.Tx) error {
 		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvItemProgressAdded, Object: tripped, Actor: main, Reason: "已改派", Payload: []byte(`{}`), At: t0})
