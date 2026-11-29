@@ -77,6 +77,7 @@
 | `apa source replay <入站记录>` | 重放 | delegate | |
 | `apa source propose <事件> [--into <建议>]` | 把处于处理中、积压、digest 或已口头提醒的来源事件转为建议（只口头提醒来源的事件只有本人能转，Agent 得 6）；带 `--into` 时并入该已有建议并保留来源留痕（主文档 §9.3） | delegate、运行凭据 | 2、4、5、6 |
 | `apa source remind <事件>` | 把处于处理中或积压的来源事件记为已口头提醒，不建事项；要在结论里向本人提到它（主文档 §9.3） | delegate、运行凭据 | 4、5、6 |
+| `apa source results [--date YYYY-MM-DD]` | 某个本地日（默认今天）的来源处理结论卡：每张带条目（要你定、知道一下）与各条的处理状态，`handled` 为真的卡在 Web 已视同已读（主文档 §9.3） | observer | 2 |
 | `apa source ignore <事件>` | 忽略处于处理中或积压的来源事件（主文档 §9.3） | delegate、运行凭据 | 4、5、6 |
 | `apa source attach <事件> --to <事项>` | 把处于处理中、积压或 digest 的来源事件挂到指定未关闭事项（主文档 §9.3、§9.4） | delegate、运行凭据 | 2、4、5、6 |
 | `apa source backlog list [--source] [--sort score]` | 列出积压（未判定与已到期），旧原因 `undecided`、空原样返回；`--sort score` 按影子分数从高到低排（各来源合并后统一排序，同分保持来源顺序），每条带 `score`，没有分数的排最后 | observer | |
@@ -254,6 +255,7 @@
 | | `POST /channels/identify` | 渠道 ext 上报谁发来了识别口令：`{code, sender, display}`。`sender` 是平台用户 ID；ext 密钥的渠道须与发起识别的渠道一致，口令不符、已用过或过期返回 404。不写名单 | ext（channel） |
 | | `GET /deliveries/unread`，`POST /deliveries/{id}/read` | Web 未读；`read` 即本人确认（投递转 `acknowledged`） | Web 登录 |
 | | `GET /deliveries/today` | 今天的推送计数，与打扰日上限同口径（主文档 §7.4）；只读 | Web 登录 |
+| | `GET /source-results?date=` | 某个本地日（`YYYY-MM-DD`，默认今天）的来源处理结论卡 `{"date", "results": [投递 + "handled"]}`：条目状态与 Web 未读同一处现算，两层都推时只列基础那份；日期写错 400（主文档 §9.3） | observer |
 | | `GET /forms/{令牌}` | 旧的一次性表单链接：302 到需要登录的 `/decisions`，不兑现令牌、不回答 | 不需要凭据 |
 | 运行 | `GET /runs?state&category&target&agent&executor&before&limit`，`GET /runs/{id}` | 运行记录 | observer |
 | | `GET /runs/active` | 正在跑（主文档 §15.3）：`{"runs": [{run?, dispatch?, item?: {id, title, gone?}, executor?, label?, host?, origin?: {kind, ref?, agent?}, state, since?}]}`，见下文 | observer |
@@ -407,6 +409,8 @@
 `GET /usage` 返回 `{"since"?, "rows": [...], "slots": [...], "series": [...]}`。`days` 参数缺省 1，只取 1、7、30，其他值返回 400；时间段是含今天在内的最近这么多个主机日。`since` 是最早一条记录的时刻（RFC 3339，还没有记录时省略）。`rows` 是时间段内按 `part`（`judge`、`model`、`agent`）、`purpose`（判断用途、提示词模板名或运行类别）、`agent?`（显示名）、`model?` 分组的合计。`slots` 是时间段内的全部时间槽，旧的在前、没有记录的也列出：`days` 为 1 时是主机当天的 24 个钟点（`"00"`–`"23"`），否则是 `days` 个日期（`YYYY-MM-DD`）；`series` 是按 `slot` 与 `part` 的合计，只列有记录的，旧的在前。计数字段：`requests`（请求数或运行次数）、`reported`（其中回报了用量的次数）、`undeclared`（其中执行者声明里没有 `headless.usage` 的运行次数，界面写"未提供"；`requests − reported − undeclared` 是声明了但没读到的"未回报"）、`input_tokens`（含缓存读写）、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`。ext、webhook 凭据返回 403；Agent 读它按权限卡的"查看"组。
 
 `POST /runs/{id}/credential` 不带请求体，成功返回 200：`{"run": "...", "token": "apa_run_…", "expires_at": "<RFC 3339>"}`。`token` 只出现这一次，不进幂等结果表。运行不存在返回 404，不是未结束的 `launch: wake` 后台运行返回 409，其他凭据返回 403。用 delegate token 换取时，同时为该 token 记一条唤醒租约（§13.6），只供观测，不改变这把 token 的判定（~~租约期间降为运行身份~~ **已取消（2026-11-24，决定 89）**）。
+
+来源处理结论（`id` 以 `batch-result:` 开头）的 `content.entries` 是内核按这一批的处置推出的条目（主文档 §9.3）：`[{"kind": "decide" | "notice", "item"?, "event"?, "title", "state"?}]`。`decide`（要你定）是这一批建出或并入、投递时仍待定的建议，`item` 是它；`notice`（知道一下）是口头提醒的来源事件，`event` 是它。投递时只记种类、对象与标题；`state` 只在 `GET /deliveries/unread` 与 `GET /source-results` 里出现，按对象现状现算：`pending`（还没处理）、`accepted`（建议已接受）、`dropped`（建议被忽略、并入别处，或对象已物理删除）、`converted`（口头提醒已转成建议，`item` 填那条建议）。同一本地日多张卡指向同一建议或同一来源事件的条目只留在最新那张里，旧卡上合并走了的条目不再列出（`entries` 为空数组）；整卡条目都不是 `pending` 的视同已读，`GET /deliveries/unread` 不再列出。没有 `entries` 的旧卡照旧只有标题与摘要。投递另带只读的 `created_at`（创建时刻）。
 
 `GET /deliveries/next` 返回的投递：`content.recommend` 是决策的推荐选项，未给推荐时省略；`content.form_url` 与 `content.web_only` 是旧模型的字段，协议里保留，内核恒不填（一次性表单与 web_only 类别已取消，主文档 §14.4）；只能发文字的渠道在决策投递里只发 `web_url`，本人点开后登录作答；Agent 替本人回答问题后，内核另投一条提醒类投递（`class` 为 `reminder`），标题与摘要写明替答的问题与所选选项，`web_url` 指向"Agent 改动"页，不带选项（主文档 §14.3）；`run` 只出现在唤醒类投递上。规则 `alert` 出口的提醒没有事项：`item` 为空，带 `origin`（`{source_event, rule, source}`，触发它的来源事件、规则 id 与来源 id），`content` 取来源事件的标题、摘要与链接，不带选项；`notify_urgent` 规则的紧急建议提醒同样没有事项，投递 id 等于建议事项 id，`origin` 另带 `item`（这条建议），`content` 是建议的标题、摘要、起草理由与指向它的 Web 链接；渠道 ext 须能处理空的 `item`（主文档 §6.9）。
 
@@ -570,6 +574,8 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 `commit` 是构建所在的提交（不是从提交构建时为 `unknown`）；`test_clock` 在 `apa_testclock` 测试构建里为 true，发布构建恒为 false。`schema` 是各存储模块的数据结构版本，随发行只增；旧版本的二进制拒绝打开版本更高的账本（主文档 §16.5）。账本结构版本 3 在第一次有真实账本升级到它之后冻结，此后的结构变更另起迁移、版本依次递增，所以发布物里的 `ledger` 是发布时主干上的最新版本：来源显示名一列在版本 3 冻结之后加入，此后每次结构变更各占一个版本，主干现为 15（版本 7 新增连接与凭据保管的三张表，版本 8 收齐工作台结构变更，版本 9 新增 Agent 实例表与钥匙的 `agent_id`，版本 10 新增 `projects.system_role` 与内置 Inbox 唯一索引，版本 11 至 14 见 B.6，均已按版号递增；版本 15 以统一检索索引取代材料索引）。`connector_contract` 是进程内连接插件接口的版本（主文档 §10.3），仓库内只增不改。概率判断协议以主文档 §8.8 为权威定义，本附录不重复字段。
 
 ## B.6 v0.2.0 对已有契约的改动
+
+来源处理结论的条目（2026-11-29，主文档 §9.3）只做加法，不改账本结构、不迁移：投递内容新增可选的 `entries`，投递新增只读的 `created_at`；新增只读路由 `GET /source-results` 与命令行 `apa source results`。**行为变化**：`GET /deliveries/unread` 里条目都已处理的来源处理结论卡不再列出（视同已读，账本上的投递状态不改），同日多卡里同一对象的条目只留在最新一张。升级前投出的卡没有条目，照旧显示；回滚到旧二进制后 `entries` 被忽略，卡回到只有正文、要手点"知道了"。
 
 派活只走讨论里的 @ 与委派（2026-11-29，主文档 §13.6、§16.5，决定 103）不改账本结构、不迁移数据：
 

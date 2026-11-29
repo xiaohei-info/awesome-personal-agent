@@ -406,7 +406,13 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.wh.Attach(k.disp)
 	k.in.AttachBatch(inbound.BatchOptions{RunsDir: l.Runs, APIURL: apiURL, Queue: k.disp, ContextDir: l.RunCredentials, Host: host,
 		Notify: func(ctx context.Context, run domain.Run, summary string) error {
-			return st.Update(ctx, func(tx *store.Tx) error { return att.SourceResult(tx, run.ID, summary) })
+			return st.Update(ctx, func(tx *store.Tx) error {
+				entries, err := inbound.BatchEntries(tx, run.ID)
+				if err != nil {
+					return err
+				}
+				return att.SourceResult(tx, run.ID, summary, entries)
+			})
 		}})
 	if tk, err = task.New(task.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, WebBase: base, ContextDir: l.RunCredentials, Host: host,
 		OnError: func(run string, err error) { slog.Error("task run", "run", run, "err", err) }}); err != nil {
