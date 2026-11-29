@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Skeleton } from "../../app/ui";
+import { MarkdownInline, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
@@ -61,8 +61,8 @@ export function AttachedMessages({ itemId }: { itemId: string }) {
         <ul aria-label={t.list} className="rows">
           {list.map((m) => (
             <li key={m.id} data-forward-allowed={m.forward_allowed}>
-              <strong>{m.subject || m.summary || m.id}</strong>
-              {m.subject && m.summary ? ` — ${m.summary}` : ""}
+              <strong>{m.subject || (m.summary ? <MarkdownInline source={m.summary} links={false} /> : m.id)}</strong>
+              {m.subject && m.summary ? <> — <MarkdownInline source={m.summary} /></> : ""}
               {" · "}
               <span aria-label={t.sender}>{m.sender || t.unknownSender}</span>
               {" · "}

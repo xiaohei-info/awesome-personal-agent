@@ -348,7 +348,7 @@ dl.props select { width: 100%; height: 30px; padding-block: 3px; font-size: 13px
 .avatar { display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 600; line-height: 1; }
 .avatar[data-kind="owner"] { color: var(--paper); background: var(--ink); }
 .avatar[data-kind="agent"] { color: var(--ink-2); background: color-mix(in oklch, var(--ink) 10%, var(--surface)); }
-.comment-text { margin: 2px 0 0 26px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-text { margin: 2px 0 0 26px; }
 .comment-acts { margin-left: 20px; }
 .comment-acts button.quiet { padding: 1px 6px; font-size: 12.5px; }
 .discussion .replies { margin: var(--sp-1) 0 0 9px; padding-left: 16px; border-left: 2px solid var(--line); }
