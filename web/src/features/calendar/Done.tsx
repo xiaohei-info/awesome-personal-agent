@@ -106,7 +106,7 @@ export function DoneSection({ list, unknown, from, to, offset, onLeave }: { list
         ))
       )}
       {unknown.length > 0 && (
-        <Disclosure aria-label={t.unknownTitle} persistKey="calendar.done.unknown" summary={<h3>{t.unknownTitle} <span className="count-n">{unknown.length}</span></h3>}>
+        <Disclosure head aria-label={t.unknownTitle} persistKey="calendar.done.unknown" summary={<h3>{t.unknownTitle} <span className="count-n">{unknown.length}</span></h3>}>
           <p className="sub">{t.unknownNote(unknown.length)}</p>
           <ul className="rows">{unknown.map((i) => <li key={i.id} className="act-row"><div><Link to={path(i.id)} onClick={onLeave}>{i.title}</Link></div></li>)}</ul>
         </Disclosure>
