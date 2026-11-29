@@ -1,5 +1,5 @@
 name: apa-receipt
-version: 0.1.0
+version: 0.2.0
 description: "APA: asynchronous dispatch records (apa dispatch) and receipts (apa report) after dispatching tool calls and sub-agent stops, only for items this session delegated."
 author: awesome-personal-agent
 provides_hooks:
