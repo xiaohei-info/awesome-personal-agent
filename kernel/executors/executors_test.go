@@ -495,52 +495,57 @@ func TestOwnerMaintainsList(t *testing.T) {
 	}
 }
 
-// flow-env-baseline: 本人写在主机上的配置文件直接登记，立即生效；重复登记同一份文件不产生新版本。
-func TestHostFileRegistration(t *testing.T) {
+// flow-env-baseline: 本人写在主机上的声明文件与 apa declare 同一条路径：新版本进待确认，本人确认后才生效，生效中的版本不变；
+// 重复提交同一份文件不产生新版本。
+func TestHostFileDeclaration(t *testing.T) {
 	e := setup(t)
 	path := filepath.Join(t.TempDir(), "acme.json")
 	doc, _ := json.Marshal(decl("acme", build))
 	if err := os.WriteFile(path, doc, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r1, err := RegisterHostFile(bg, e.x, owner, path)
-	if err != nil {
-		t.Fatal(err)
+	r1, err := DeclareHostFile(bg, e.x, owner, path)
+	if err != nil || string(r1.Value) != `{"harness":"acme","rev":1}` {
+		t.Fatalf("%s %v", r1.Value, err)
 	}
+	if _, ok := e.headless(t, "acme"); ok {
+		t.Fatal("a host file declaration waits for confirmation in Web")
+	}
+	r2, err := DeclareHostFile(bg, e.x, owner, path)
+	if err != nil || string(r1.Value) != string(r2.Value) {
+		t.Fatalf("re-reading the same file must be a no-op: %s vs %s (%v)", r1.Value, r2.Value, err)
+	}
+	e.must(t, owner, "executor.confirm", ref{"acme", 1})
 	if got := e.list(t); len(got) != 1 || got[0].ID != "acme.build" {
 		t.Fatalf("list %+v", got)
 	}
-	if _, ok := e.headless(t, "acme"); !ok {
-		t.Fatal("host-registered headless declaration must be active")
+	if _, err := DeclareHostFile(bg, e.x, owner, path); err != nil { // 每次启动重读：已生效的不再进待确认
+		t.Fatal(err)
 	}
-	r2, err := RegisterHostFile(bg, e.x, owner, path)
-	if err != nil || string(r1.Value) != string(r2.Value) {
-		t.Fatalf("re-register must be a no-op: %s vs %s (%v)", r1.Value, r2.Value, err)
-	}
-	if types := e.eventTypes(t); len(types) != 1 || types[0] != EvConfirmed {
+	if types := e.eventTypes(t); len(types) != 2 || types[0] != EvDeclared || types[1] != EvConfirmed {
 		t.Fatalf("events %v", types)
 	}
 
-	// 改了文件内容就是新版本，旧版本退位。
+	// 改了文件内容：新版本进待确认，生效的仍是旧版本。
 	doc, _ = json.Marshal(decl("acme", chat))
 	_ = os.WriteFile(path, doc, 0o600)
-	if r, err := RegisterHostFile(bg, e.x, owner, path); err != nil || string(r.Value) != `{"harness":"acme","rev":2}` {
+	if r, err := DeclareHostFile(bg, e.x, owner, path); err != nil || string(r.Value) != `{"harness":"acme","rev":2}` {
 		t.Fatalf("changed file: %s %v", r.Value, err)
 	}
+	if got := e.list(t); len(got) != 1 || got[0].ID != "acme.build" {
+		t.Fatalf("the active version stays until confirmed: %+v", got)
+	}
+	e.must(t, owner, "executor.confirm", ref{"acme", 2})
 	if got := e.list(t); len(got) != 2 || got[1].ID != "acme.chat" {
 		t.Fatalf("list %+v", got)
 	}
 
-	delegate := e.bearer(t, auth.Spec{Kind: auth.Delegate})
-	if _, err := RegisterHostFile(bg, e.x, delegate, path); exit(err) != domain.ExitTierClosed {
-		t.Fatalf("non-owner host registration: %v", err)
-	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
 	_ = os.WriteFile(bad, []byte(`{"harness":"zzz"}`), 0o600)
-	if _, err := RegisterHostFile(bg, e.x, owner, bad); exit(err) != domain.ExitUsage {
+	if _, err := DeclareHostFile(bg, e.x, owner, bad); exit(err) != domain.ExitUsage {
 		t.Fatalf("bad file: %v", err)
 	}
-	if _, err := RegisterHostFile(bg, e.x, owner, filepath.Join(t.TempDir(), "missing.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := DeclareHostFile(bg, e.x, owner, filepath.Join(t.TempDir(), "missing.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing file must surface the real error: %v", err)
 	}
 }
