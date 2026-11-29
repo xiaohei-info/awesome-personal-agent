@@ -728,3 +728,19 @@ main .usage-trend > header h2 { margin: 0; }
   .usage-controls fieldset.seg-radio label, .usage-details > summary, .usage-split summary { min-height: 44px; }
   .usage-split summary, .usage-details > summary { align-content: center; }
 }
+
+/* 看板（界面设计 §9.4、决定 108）：各列固定宽度、横向滚动；窄屏各列竖排，只用卡上的「移到…」。 */
+.layout-switch { margin-inline-start: auto; }
+.board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin: var(--sp-2) 0; }
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 280px); align-items: start; gap: var(--sp-3); overflow-x: auto; padding-bottom: var(--sp-2); }
+.board.narrow { grid-auto-flow: row; grid-auto-columns: auto; overflow-x: visible; }
+.board-col { min-height: 96px; padding: var(--sp-2); border-radius: var(--r-lg); background: var(--sunken); }
+.board-col[data-over] { outline: 2px dashed var(--line-2); outline-offset: -2px; }
+.board-col h2 { margin: 0 0 var(--sp-2); font-size: 13px; }
+.board-cards { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
+.board-card { display: grid; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.board-card[draggable] { cursor: grab; }
+.board-card-title { display: flex; align-items: baseline; gap: var(--sp-1); overflow-wrap: anywhere; }
+.board-card .reasons { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.board-pending { margin-bottom: var(--sp-3); }
+.guideline-card .guideline-repos { margin: var(--sp-2) 0; }
