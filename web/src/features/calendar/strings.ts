@@ -38,6 +38,14 @@ const zh = {
   monthTitle: (y: number, m: number) => `${y} 年 ${m} 月`,
   count: (n: number) => `${n} 件`,
   rawId: (id: string) => `id ${id}`,
+  doneTitle: "已完成",
+  doneRange: (from: string, to: string, n: number) => `${from === to ? from.slice(5) : `${from.slice(5)} – ${to.slice(5)}`} · ${n} 件`,
+  doneEmpty: "这段时间没有完成的事",
+  doneAt: (d: string, w: string, hm: string | null) => `${d.slice(5)} 周${w}${hm ? " " + hm : ""} 完成`,
+  doneMark: (n: number) => `完成 ${n} 件`,
+  noProject: "没归项目的",
+  unknownTitle: "完成日期不详",
+  unknownNote: (n: number) => `${n} 件从工作台迁移来的事已完成，但没有记下完成那天，不算在任何一天里。`,
 };
 
 const en: typeof zh = {
@@ -77,6 +85,14 @@ const en: typeof zh = {
   monthTitle: (y, m) => new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en", { year: "numeric", month: "long", timeZone: "UTC" }),
   count: (n) => `${n} ${n === 1 ? "item" : "items"}`,
   rawId: (id) => `id ${id}`,
+  doneTitle: "Done",
+  doneRange: (from, to, n) => `${from === to ? from.slice(5) : `${from.slice(5)} – ${to.slice(5)}`} · ${n} ${n === 1 ? "item" : "items"}`,
+  doneEmpty: "Nothing was finished in this period",
+  doneAt: (d, w, hm) => `done ${w} ${d.slice(5)}${hm ? " " + hm : ""}`,
+  doneMark: (n) => `${n} done`,
+  noProject: "No project",
+  unknownTitle: "Completion date unknown",
+  unknownNote: (n) => `${n} migrated item${n === 1 ? " is" : "s are"} done but never recorded the day, so they are not counted on any day.`,
 };
 
 export const strings: Dict<typeof zh> = { zh, en };
