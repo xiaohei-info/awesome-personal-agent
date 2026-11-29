@@ -69,8 +69,11 @@ type Selection struct {
 }
 
 // Pick 按 事项 > 安排 > 规则 > 分工 选出执行者 id（§13.6）；分工在主会话取主执行者，其余取日常执行者。没选为空。
+// 来源批处理只认来源处理线的选择（Pipeline），预览与拉起同一取值。
 func Pick(pol policy.Policy, sel Selection) (id, source string) {
 	switch {
+	case sel.Runner == RunnerSourceBatch:
+		return Pipeline(pol)
 	case sel.Item != "":
 		return sel.Item, SourceItem
 	case sel.Schedule != "":

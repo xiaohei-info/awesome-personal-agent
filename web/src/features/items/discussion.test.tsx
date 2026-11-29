@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
 import { withSession } from "../../app/test-session";
 import { feature } from "./index";
@@ -17,6 +17,8 @@ function server(withRun = false) {
     { id: "p2", text: "日志里是缓存过期", actor: "cred_hermes", at: at(5), reply_to: "p1" },
     { id: "p3", text: "好，那就改配置", actor: "owner", at: at(9), reply_to: "p2" },
     { id: "p4", text: "另起一条：周五前上线", actor: "owner", at: at(12) },
+    // 被 @ 的执行者交回的回复：作者是运行凭据，显示那次运行的执行者
+    { id: "p5", text: "已改好配置：\n- 改了 `cache.ttl`\n- [PR](https://example.com/pr/1)", actor: "run:run_1", at: at(15), reply_to: "p1" },
   ];
   const posts: unknown[] = [];
   const impl = (async (url: string, init: RequestInit = {}) => {
@@ -31,9 +33,10 @@ function server(withRun = false) {
       ...(!withRun ? [] : [{ at: at(5), who: { kind: "agent", name: "run:run_9" }, kind: "progress", args: { id: "p2", text: "日志里是缓存过期" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", model: "opus", model_from: "once", thinking_from: "own", state: "running" }, steps: [] },
       { at: at(14), who: { kind: "owner" }, kind: "run", args: { state: "stopped" }, run: { id: "run_9", executor: "exe_1", name: "构建机 · Codex", state: "stopped" }, steps: [] }]),
       { at: at(10), who: { kind: "agent", name: "cred_hermes" }, kind: "delegated", args: { assignee: "exe_1" }, item: { id: "itm_c", title: "子任务：改配置" }, steps: [] },
-      { at: at(12), who: { kind: "owner" }, kind: "progress", args: { id: "p4", text: "另起一条：周五前上线", mentions: [{ target: "exe_1", kind: "executor", state: "running", item: "itm_c" }, { target: "session:main", kind: "main", state: "delivered" }] }, steps: [] },
+      { at: at(12), who: { kind: "owner" }, kind: "progress", args: { id: "p4", text: "另起一条：周五前上线", mentions: [{ target: "exe_1", kind: "executor", state: "running", item: "itm_c" }, { target: "team-quick", kind: "executor", state: "replied" }, { target: "session:main", kind: "main", state: "delivered" }] }, steps: [] },
     ] });
-    if (url === "/v1/executors") return json(200, { executors: [{ id: "exe_1", kind: "external-cli", label: "构建机 · Codex" }] });
+    if (url === "/v1/executors") return json(200, { executors: [{ id: "exe_1", kind: "external-cli", label: "构建机 · Codex" }, { id: "team-quick", kind: "external-cli", label: "team-quick" }] });
+    if (url === "/v1/runs/run_1") return json(200, { id: "run_1", executor: "exe_1", agent_name: "旧名字" });
     if (url === "/v1/items/itm_a/mentionable") return json(200, { candidates: [
       { id: "session:main", kind: "main", ok: true },
       { id: "exe_1", kind: "executor", label: "构建机 · Codex", host: "build-1", ok: false, reason: "busy" },
@@ -71,6 +74,12 @@ describe("事项的讨论", () => {
     expect(agentReply).not.toHaveTextContent("cred_hermes");
     expect(within(agentReply).getByRole("list", { name: "对 小黑 的回复" })).toHaveTextContent("好，那就改配置");
     expect(await within(top[1]).findByText("等待中")).toBeInTheDocument();
+    const runReply = first.querySelector('[data-comment="p5"]') as HTMLElement;
+    await waitFor(() => expect(within(runReply).getByText("构建机 · Codex")).toBeInTheDocument());
+    expect(runReply).not.toHaveTextContent("run_1");
+    // 发言按 Markdown 渲染：列表、行内代码、外链
+    expect(within(runReply).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["改了 cache.ttl", "PR"]);
+    expect(within(runReply).getByRole("link", { name: "PR" })).toHaveAttribute("target", "_blank");
   });
 
   it("@：输入 @ 弹出主会话与执行者（含别的机器上的），在跑的置灰写原因；键盘选中成小标签，发送带 mentions；发言下写 @ 了谁、各自怎样", async () => {
@@ -82,6 +91,7 @@ describe("事项的讨论", () => {
     const states = within(stream.querySelector('[data-comment="p4"]') as HTMLElement).getByRole("list", { name: "@ 了谁" });
     await waitFor(() => expect(states).toHaveTextContent("@构建机 · Codex · 在跑"));
     expect(states).toHaveTextContent("@主 Agent · 已送达");
+    expect(states).toHaveTextContent("@team-quick · 已回复"); // 名字与 id 相同也是名字，不写「未命名执行者」
     expect(within(states).getByRole("link")).toHaveAttribute("href", "/items/itm_c");
     expect(states).not.toHaveTextContent("exe_1");
 
@@ -92,7 +102,11 @@ describe("事项的讨论", () => {
       "主主 Agent", "构构建机 · Codex这件事上还在跑", "笔笔记本 · Claude在 laptop", "未未命名执行者nas",
     ]));
     expect(within(pop).getAllByRole("option")[1]).toHaveAttribute("aria-disabled", "true");
-    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}"); // 第 2 项置灰、选不上；落到第 3 项
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(scrolled.mock.contexts.at(-1)).toBe(within(pop).getAllByRole("option")[2]); // 弹层内滚动：移到的那项滚进可见区
+    await user.keyboard("{Enter}"); // 第 2 项置灰、选不上；落到第 3 项
     expect(screen.queryByRole("listbox", { name: "@ 谁" })).toBeNull();
     expect(screen.getByRole("list", { name: "这条要 @ 的" })).toHaveTextContent("@笔记本 · Claude");
     expect(box).toHaveValue("请看一下 ");

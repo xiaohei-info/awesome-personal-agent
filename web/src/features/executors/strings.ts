@@ -27,7 +27,6 @@ const zh = {
   mainHint: "以你的身份做事：你交给它的事，由它像平时对话那样处理",
   roleNone: "还没选",
   roleNoneHint: "还没选，要它做的事会停下来告诉你",
-  unusable: " · 现在用不了",
 };
 
 const en: typeof zh = {
@@ -55,7 +54,6 @@ const en: typeof zh = {
   mainHint: "Works as you: things you hand over, handled like your usual chats",
   roleNone: "Not chosen",
   roleNoneHint: "Not chosen; work meant for it stops and tells you",
-  unusable: " · Can't be used now",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };
@@ -76,6 +74,7 @@ const pickZh = {
   onHost: (host: string) => ` · 在 ${host} 上`,
   unusable: " · 现在用不了",
   unusableNow: "它现在用不了，到执行者页看看",
+  elsewhere: "在其他机器上，只能用于委派",
 };
 const pickEn: typeof pickZh = {
   label: "Which executor",
@@ -92,6 +91,7 @@ const pickEn: typeof pickZh = {
   onHost: (host) => ` · on ${host}`,
   unusable: " · can't be used now",
   unusableNow: "It can't be used now; see the executors page",
+  elsewhere: "On other machines; only for delegation",
 };
 export const pick: Dict<typeof pickZh> = { zh: pickZh, en: pickEn };
 

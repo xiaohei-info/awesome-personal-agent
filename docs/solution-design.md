@@ -3512,7 +3512,7 @@ Source 程序的退出码是另一套（§9.2）。
 | 内核与 CLI 语言 | Go：一个静态二进制同时提供 `apa serve` 与 CLI | TypeScript（Node）、Rust、Python | CLI 每个回合都可能被钩子调用，Go 启动快、单文件分发、子进程和超时管理直接。TypeScript 能与 Web 共享类型，但要带运行时、冷启动更慢。Rust 开发成本更高。Python 分发麻烦 |
 | 账本存储 | SQLite（WAL、同步落盘）+ 文件系统 blob | PostgreSQL | 单用户单写者，一个文件便于备份；"落盘后才回 2xx"依赖同步写。PostgreSQL 增加部署依赖，个人规模不需要 |
 | 全文检索（项目、事项、材料、来源事件标题） | SQLite FTS5，分词器为内置的 porter 词形还原叠在 unicode61 之上；应用层先做中日韩二元切分（建索引另加单字）；任一词命中、bm25 字段加权（§7.1） | 外部搜索引擎；FTS5 三元分词器；中文分词扩展；向量检索 | 内置分词对中文支持差，需要预处理；不增加进程。三元分词器少于三个字符的查询不命中，两字中文词走不了索引。分词扩展是 C 写的可加载扩展，纯 Go 驱动加载不了，换驱动会破坏静态单二进制。porter 只改英文词尾，二元组与单字原样通过（已在本仓库的驱动上实测）。向量检索不在本版，看零命中统计再定（§20.5） |
-| Web 前端 | React + Vite，静态构建后嵌入二进制；样式是一份普通 CSS，不用 UI 组件库和图标库；Markdown 显示用 `react-markdown` + `remark-gfm` + `remark-breaks`（不装 raw HTML 插件，换掉它只改 `web/src/features/items/Markdown.tsx`） | Vue；服务端渲染 + htmx；CSS 框架或组件库 | 需要 Markdown 编辑器和 diff 组件，生态成熟；嵌入后仍是单文件。界面元素有限，一份 CSS 足够，不为样式增加运行时依赖 |
+| Web 前端 | React + Vite，静态构建后嵌入二进制；样式是一份普通 CSS，不用 UI 组件库和图标库；Markdown 显示用 `react-markdown` + `remark-gfm` + `remark-breaks`（不装 raw HTML 插件；全站正文共用 `web/src/app/ui/Markdown.tsx`，换掉它只改这一个文件） | Vue；服务端渲染 + htmx；CSS 框架或组件库 | 需要 Markdown 编辑器和 diff 组件，生态成熟；嵌入后仍是单文件。界面元素有限，一份 CSS 足够，不为样式增加运行时依赖 |
 | Web 图表 | `recharts`（SVG，颜色直接取主题变量；只有用量页用它，随该页路由懒加载。换掉它只改 `web/src/features/usage/`） | Canvas 图表库；原语级可视化库；自写 SVG | 堆叠柱、环形图、坐标刻度抽稀与悬停、点按、键盘取值需要现成实现；Canvas 不能直接跟随主题变量；原语级库要自写坐标轴与交互 |
 | Web 界面多语言 | 自写的带类型字典：每页一份 `strings.ts`，英文那份的类型取自中文那份，参数插值与英文复数写成函数 | i18n 库（含 ICU 消息格式） | 只有两种语言，函数足以表达插值与复数；类型约束让缺译在构建时失败。约 60 行，不增加依赖。语言增多或需要翻译平台时再换库，改动限于 `web/src/app/i18n.ts` 与各 `strings.ts` |
 | 接口风格 | HTTP + JSON，事件流与领取均支持长轮询 | gRPC、MCP | CLI 和 ext 任意语言都能接；MCP 需要时可在 API 上薄适配 |

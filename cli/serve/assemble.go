@@ -149,8 +149,31 @@ var builtinConnectors = func() []conn.Plugin { return []conn.Plugin{bark.Plugin(
 // senderInterval 是渠道发送器领取投递的间隔。
 const senderInterval = 2 * time.Second
 
-// hostedReader 是只读读取器的 argv；托管文档与 AGENTS.md 触发共用，按名字解析（PATH）。
-var hostedReader = []string{"hosted-reader"}
+// hostedReader 是只读读取器的 argv；托管文档与 AGENTS.md 触发共用。
+var hostedReader = readerArgv()
+
+// readerArgv 找随主程序发行的读取器（附录 D）：主程序同目录，再发布包里的 ../sources/（bin/apa 与 sources/hosted-reader 同包），
+// 都没有时按名字从 PATH 找。只按 PATH 找时，只装了主程序的部署读不到 AGENTS.md 与托管文档。
+func readerArgv() []string {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return []string{"hosted-reader"}
+	}
+	return readerNear(exe)
+}
+
+func readerNear(exe string) []string {
+	dir := filepath.Dir(exe)
+	for _, p := range []string{filepath.Join(dir, "hosted-reader"), filepath.Join(dir, "..", "sources", "hosted-reader")} {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return []string{filepath.Clean(p)}
+		}
+	}
+	return []string{"hosted-reader"}
+}
 
 // hostOwner 是启动流程读主机配置文件时的身份：本人在主机上写的配置，与 Web 上的本人同级（§14.12）。
 // 主机终端是恢复通道，按"刚验过口令"处理，3b 的登记照旧生效。
@@ -370,7 +393,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if herr != nil {
 		host = "localhost"
 	}
-	// 读取器随发行附带，与拉取程序一样按名字解析（PATH）；它是只读的子进程，凭据由 git 自身配置持有。
+	// 读取器随发行附带（readerArgv）；它是只读的子进程，凭据由 git 自身配置持有。
 	if hs, err = hosted.New(x, hosted.Options{Reader: hostedReader, Host: host, Owner: owner,
 		Kick: func() {
 			if err := k.disp.Dispatch(context.Background()); err != nil {

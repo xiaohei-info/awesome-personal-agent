@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Skeleton } from "../../app/ui";
+import { Markdown, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
@@ -239,7 +239,7 @@ export function SourceBacklog({ source, rejudgeDays, onChooseOutbound }: { sourc
                   <span>{v.subject || v.id}</span> · {when(v.occurred_at)} {raw && <code className="raw-id">{v.type}</code>}{" "}
                   {why === "outbound_unset" ? <button className="link" onClick={onChooseOutbound}>{badge}</button> : badge}{" "}
                   {v.score !== undefined && <span className="badge plain">{t.worth(`${Math.round(v.score * 100)}%`)}</span>}
-                  {v.summary && <p>{v.summary}</p>}
+                  {v.summary && <Markdown source={v.summary} />}
                   <div role="group" aria-label={t.handle(v.id)}>
                     <button onClick={() => act(v.id, "propose")}>{t.propose}</button> <button onClick={() => act(v.id, "ignore")}>{t.ignore}</button>
                   </div>

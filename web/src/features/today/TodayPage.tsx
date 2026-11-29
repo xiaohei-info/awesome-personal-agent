@@ -16,7 +16,7 @@ import { type RowAct } from "../items/RowActions";
 import { ItemRow } from "../items/ItemRow";
 import { Val, useLabel } from "../../app/values";
 import { ItemDetail } from "../items/ItemsPage";
-import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, PeekPanel, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Disclosure, EmptyState, ErrorBoundary, Icon, LIST_KEYS, MarkdownInline, PeekPanel, Skeleton, collapse, rowEl, toast, toastError, undoToast, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 import { strings } from "./strings";
 
 // 今天（界面设计 §3.2、§5.2）：自上而下四块，空的不显示——要你处理、今天的事、提醒、久未推进（默认折叠）。
@@ -242,9 +242,6 @@ export function TodayPage() {
   );
 }
 
-/** 提醒正文里的 Markdown 链接只留文字：这一行有自己的"打开"。 */
-const plainLinks = (s: string) => s.replace(/\[([^[\]]*)\]\((?:https?:\/\/|\/)[^()\s]*\)/g, "$1");
-
 /** Agent 没做完或没跑起来的一件事（健康视图的运行故障，§15.2）：为什么，以及看原因（运行轨迹）、重跑、改派、放弃。
  * 重跑就是事项详情的「现在开始」（item.start），改派落到事项的执行者选择，放弃转 dropped 并给撤销；判定都在服务端。 */
 function RunFaultRow({ r }: { r: StatusRow }) {
@@ -375,7 +372,8 @@ function Reminders({ list }: { list: Reminder[] }) {
           <li key={d.id} className="act-row" aria-label={d.content.title} data-delivery={d.id}>
             <div>
               <span>{d.content.title}</span>
-              {d.content.summary && <span className="sub">{plainLinks(d.content.summary)}</span>}
+              {/* 提醒正文里的链接只留文字：这一行有自己的"打开" */}
+              {d.content.summary && <MarkdownInline className="sub" source={d.content.summary} links={false} />}
               <span className="sub">
                 <Val k="deliveryClass" id={d.class} />
                 {d.suppressed && <> · <Val k="suppressed" id={d.suppressed} /></>}

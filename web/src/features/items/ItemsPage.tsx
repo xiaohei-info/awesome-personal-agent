@@ -6,7 +6,6 @@ import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { isMaterialId } from "../../app/relations";
 import { AttachedMessages } from "../attached-messages";
-import { Markdown } from "./Markdown";
 import { BriefBody } from "../briefs/BriefBody";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
@@ -29,7 +28,7 @@ import { DeleteItem } from "./DeleteItem";
 import { ScheduleBlock, SlotFields, slotForm, slotValue } from "./ScheduleBlock";
 import { deadlineText, deadlineValue, useHostClock } from "./schedule";
 import { ApiError } from "../../app/api";
-import { Clamp, Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, PeekPanel, Skeleton, useListKeys, usePageKeys, usePeek } from "../../app/ui";
+import { Clamp, Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, Markdown, PeekPanel, Skeleton, useListKeys, usePageKeys, usePeek } from "../../app/ui";
 
 // 形状对应 GET /v1/items、/v1/items/{id}、/v1/why/{id}（附录 B.2）。校验、授权、版本冲突、阶段进入约束都在服务端，
 // 本页只搬运输入并显示服务端的错误原因。

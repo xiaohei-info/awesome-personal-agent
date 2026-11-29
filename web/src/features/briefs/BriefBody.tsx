@@ -1,10 +1,10 @@
 import { locale, useT } from "../../app/i18n";
 import { useNames } from "../../app/names";
-import { Markdown } from "../items/Markdown";
+import { Markdown } from "../../app/ui";
 import { strings } from "./strings";
 
 // 所有显示简报的入口（简报页的最新与历史、/briefs/:id、事项详情）共用这一处：分节标题 + 按 Markdown 渲染的正文。
-// 正文来自 spec.sections[].body 原文，不改写；渲染走 Markdown 组件（不走 innerHTML，只放行 http(s)/mailto 链接）。
+// 正文来自 spec.sections[].body 原文，不改写；渲染走全站共用的 Markdown 组件（app/ui/Markdown.tsx）。
 export interface Section { project?: string; title?: string; body: string } // 附录 C.13：每节有 project 或 title 之一；旧简报只有 project
 export interface Brief { id: string; title: string; created_at?: string; origin?: { source?: string }; spec?: { period?: string; sections?: Section[] } }
 

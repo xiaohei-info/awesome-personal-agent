@@ -27,6 +27,7 @@ function server(sp: Record<string, unknown> = {}) {
         executors: [
           { id: "agent_main", kind: "external-cli", harness: "hermes", label: "小黑", agent: "Hermes" },
           { id: "ops", kind: "external-cli", harness: "hermes", label: "值班助手", agent: "Hermes" },
+          { id: "nohead", kind: "external-cli", harness: "hermes", label: "没声明的助手", agent: "Hermes", reason: "没有已确认的无头运行声明，APA 不知道怎么拉起它" },
           { id: "far", kind: "remote-agent", host: "mbp", harness: "paseo", label: "笔记本上的助手", remote: true, reason: "不在 APA 主机上" },
         ],
         selected: { executor: "agent_main", source: "default" },
@@ -105,14 +106,19 @@ describe("设置 › 来源处理", () => {
     );
   });
 
-  it("谁来处理：选执行者（不指定时跟随日常执行者），不在本机、现在用不了的列出但置灰；选了就存 source_pipeline.executor", async () => {
+  it("谁来处理：选执行者（不指定时跟随日常执行者），本机用不了的置灰并悬停写原因，不在本机的不进选择框、收在折叠分组里；选了就存 source_pipeline.executor", async () => {
     const s = server({ batch_size: 10 });
     open(s.impl);
     const card = await screen.findByRole("region", { name: "谁来处理" });
     const pick = await within(card).findByRole("combobox", { name: "处理的执行者" });
     const options = within(pick).getAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["跟随日常执行者（现在是 小黑）", "小黑", "值班助手", "笔记本上的助手 · 在 mbp 上 · 现在用不了"]);
+    expect(options.map((o) => o.textContent)).toEqual(["跟随日常执行者（现在是 小黑）", "小黑", "值班助手", "没声明的助手 · 现在用不了"]);
+    // 本机上现在用不了的置灰，悬停是接口给的原因；不在本机的不进选择框
     expect(options[3]).toBeDisabled();
+    expect(options[3]).toHaveAttribute("title", "没有已确认的无头运行声明，APA 不知道怎么拉起它");
+    const away = within(card).getByText("在其他机器上，只能用于委派").closest("details")!;
+    expect(away).not.toHaveAttribute("open");
+    expect(within(away).getByText("笔记本上的助手 · 在 mbp 上")).toHaveAttribute("title", "不在 APA 主机上");
     await userEvent.selectOptions(pick, "ops");
     expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors/ops");
     await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ source_pipeline: { batch_size: 10, executor: "ops" } }));
