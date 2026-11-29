@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState, ErrorBoundary, Markdown, MarkdownInline, Skeleton } from "../../app/ui";
+import { EmptyState, ErrorBoundary, LongText, MarkdownInline, Skeleton } from "../../app/ui";
 import { Link } from "react-router-dom";
 import { Go, PageHead } from "../../app/page";
 import { useSession } from "../../app/session";
@@ -147,7 +147,7 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
       {said && (
         <details className="sub">
           <summary>{t.details}</summary>
-          <Markdown source={ask.params?.detail ?? ask.question} />
+          <LongText source={ask.params?.detail ?? ask.question} lines={12} />
         </details>
       )}
       <p className="meta">

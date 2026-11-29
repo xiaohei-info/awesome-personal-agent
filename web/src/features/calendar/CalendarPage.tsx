@@ -253,7 +253,7 @@ function Line({ e, ctx, range: showRange, project }: { e: Entry; ctx: Ctx; range
     <EntryLink e={e} ctx={ctx}>
       {e.status === "done" && <span aria-hidden="true">✓ </span>}
       {time && <span className={e.type === "due" ? "cal-time cal-due" : "cal-time"}>{time}</span>}
-      <span className="cal-title">{e.item.title}</span>
+      <span className="cal-title line-1">{e.item.title}</span>
       {pname && <span className="sub">{pname}</span>}
       <Marks e={e} />
     </EntryLink>
@@ -352,7 +352,7 @@ function TimeGrid({ days, byDay, grid, ctx, detail }: { days: string[]; byDay: B
                 <EntryLink key={b.entry.item.id} e={b.entry} ctx={ctx} className={"cal-block" + (short ? " short" : "")}
                   style={{ top: (s / 30) * ROW, height: (Math.max(e - s, 30) / 30) * ROW - 2, left: `${(b.col / b.cols) * 100}%`, width: `calc(${100 / b.cols}% - 2px)` }}>
                   {b.entry.status === "done" && <span aria-hidden="true">✓ </span>}
-                  <span className="cal-time">{slotOf(s, e)}</span> <span className="cal-title">{b.entry.item.title}</span>
+                  <span className="cal-time">{slotOf(s, e)}</span> <span className="cal-title line-1">{b.entry.item.title}</span>
                   {detail && !short && <ProjectName id={b.entry.item.project} />}
                   <Marks e={b.entry} overlap={b.overlap} />
                 </EntryLink>

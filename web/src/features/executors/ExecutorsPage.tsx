@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { EmptyState, ErrorBoundary, MarkdownInline, Skeleton } from "../../app/ui";
+import { CappedList, EmptyState, ErrorBoundary, LongText, Skeleton, StatusIcon, statusOf } from "../../app/ui";
 import { Link, Route, Routes } from "react-router-dom";
 import { ExecutorDetail } from "./ExecutorDetail";
 import { useSession } from "../../app/session";
@@ -22,7 +22,7 @@ interface Dispatch { id: string; item: string; executor: string; session?: strin
 const PAGE = 500;
 const TERMINAL = new Set(["done", "dropped"]);
 
-interface Card { e: Executor; listed: boolean; open: Child[]; last?: Step; sessions: Dispatch[] }
+interface Card { e: Executor; listed: boolean; open: Child[]; reports: { step: Step; title: string }[]; sessions: Dispatch[] }
 
 export function ExecutorsPage() {
   return (
@@ -53,9 +53,9 @@ function ExecutorList() {
         if (events.length < PAGE) break;
         after = events[events.length - 1].seq;
       }
-      const byId = new Map<string, Card>(executors.map((e) => [e.id, { e, listed: true, open: [], sessions: [] }]));
+      const byId = new Map<string, Card>(executors.map((e) => [e.id, { e, listed: true, open: [], reports: [], sessions: [] }]));
       const card = (id: string) => {
-        if (!byId.has(id)) byId.set(id, { e: { id, kind: "" }, listed: false, open: [], sessions: [] });
+        if (!byId.has(id)) byId.set(id, { e: { id, kind: "" }, listed: false, open: [], reports: [], sessions: [] });
         return byId.get(id)!;
       };
       for (const c of items) {
@@ -63,8 +63,9 @@ function ExecutorList() {
         const k = card(c.assignee);
         if (!TERMINAL.has(c.phase)) k.open.push(c);
         const r = latest.get(c.id);
-        if (r && (!k.last || r.seq > k.last.seq)) k.last = r;
+        if (r?.payload?.report) k.reports.push({ step: r, title: c.title });
       }
+      for (const k of byId.values()) k.reports.sort((a, b) => b.step.seq - a.step.seq);
       for (const d of dispatches) if (d.state !== "lost") card(d.executor).sessions.push(d);
       setCards([...byId.values()].sort((a, b) => b.open.length - a.open.length || executorName(a.e).localeCompare(executorName(b.e))));
       setError(null);
@@ -108,7 +109,7 @@ function ExecutorList() {
       ) : cards.length === 0 ? (
         <EmptyState title={t.empty} />
       ) : (
-        cards.map(({ e, listed, open, last, sessions }) => (
+        cards.map(({ e, listed, open, reports, sessions }) => (
           <ErrorBoundary key={e.id}>
           <article className="card" aria-label={executorName(e)} id={"executor-" + e.id}>
             <h2>
@@ -138,19 +139,13 @@ function ExecutorList() {
             )}
             <h3>{t.inHand}</h3>
             {open.length ? (
-              <ul className="plain">{open.map((c) => <li key={c.id}><Link to={"/items/" + c.id}>{c.title}</Link></li>)}</ul>
+              <CappedList className="plain" label={t.inHand} items={open} render={(c) => <li key={c.id} className="icon-line"><StatusIcon status={statusOf(c.phase)} /><Link className="line-1" to={"/items/" + c.id}>{c.title}</Link></li>} />
             ) : (
               <p className="sub">{t.noneInHand}</p>
             )}
             <h3>{t.lastResult}</h3>
-            {last?.payload?.report ? (
-              <p>
-                <Link to={"/items/" + last.object}><MarkdownInline source={last.payload.report.summary} links={false} /></Link>{" "}
-                <span className="sub">{new Date(last.at).toLocaleString(locale())}</span>
-                {evidenceEntries(last.payload.report.evidence).map(([k, v], i) => (
-                  <span key={i} className="sub"> · {v.startsWith("http") ? <a href={v} target="_blank" rel="noreferrer">{k}</a> : v}</span>
-                ))}
-              </p>
+            {reports.length ? (
+              <CappedList className="plain reports" label={t.lastResult} items={reports} limit={3} render={({ step, title }) => <Report key={step.seq} step={step} title={title} />} />
             ) : (
               <p className="sub">{t.noResult}</p>
             )}
@@ -168,6 +163,23 @@ function ExecutorList() {
         ))
       )}
     </main>
+  );
+}
+
+/** 一条交回：第一行事项 · 结果 · 时间 · 证据，第二行回报的首行，展开看全文（docs/web-ui.md §6.6）。 */
+function Report({ step, title }: { step: Step; title: string }) {
+  const r = step.payload!.report!;
+  return (
+    <li>
+      <span className="line-1">
+        <Link to={"/items/" + step.object}>{title}</Link>
+        {" · "}<span className="sub"><Val k="outcome" id={r.outcome} /> · {new Date(step.at).toLocaleString(locale())}</span>
+        {evidenceEntries(r.evidence).map(([k, v], i) => (
+          <span key={i} className="sub"> · {v.startsWith("http") ? <a href={v} target="_blank" rel="noreferrer">{k}</a> : v}</span>
+        ))}
+      </span>
+      <LongText className="sub" source={r.summary} lines={1} />
+    </li>
   );
 }
 
