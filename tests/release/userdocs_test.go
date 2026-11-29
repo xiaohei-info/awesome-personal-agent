@@ -43,7 +43,7 @@ func tableRows(md, heading string) [][]string {
 		for k := range cells {
 			cells[k] = strings.TrimSpace(cells[k])
 		}
-		if strings.HasPrefix(cells[0], "---") || cells[0] == "形态" || cells[0] == "#" {
+		if strings.HasPrefix(cells[0], "---") || cells[0] == "Tier" || cells[0] == "#" {
 			continue
 		}
 		rows = append(rows, cells)
@@ -70,7 +70,7 @@ func TestUserDocsComplete(t *testing.T) {
 	}
 	// 安全说明含远程访问与外发范围；快速开始含安装步骤；故障排查指向 doctor。
 	sec := readDoc(t, root, "docs", "user", "security.md")
-	for _, k := range []string{"public_url", "HTTPS", "外发范围", "outbound_unset", "12 个字符"} {
+	for _, k := range []string{"public_url", "HTTPS", "outbound scope", "outbound_unset", "12 characters"} {
 		if !strings.Contains(sec, k) {
 			t.Errorf("security.md 缺少 %q", k)
 		}
@@ -90,7 +90,7 @@ func TestRunTiersMatchDesign(t *testing.T) {
 	root := repoRoot(t)
 	design := readDoc(t, root, "docs", "solution-design.md")
 	doc := readDoc(t, root, "docs", "user", "run-tiers.md")
-	rows := tableRows(design, "### 2.4 三档运行形态")
+	rows := tableRows(design, "### 2.4 Three run tiers")
 	if len(rows) != 3 {
 		t.Fatalf("设计 §2.4 应有三档，解析到 %d", len(rows))
 	}
@@ -113,13 +113,13 @@ func TestRunTiersMatchDesign(t *testing.T) {
 func TestUpgradeDocMatchesDesign(t *testing.T) {
 	root := repoRoot(t)
 	doc := readDoc(t, root, "docs", "user", "upgrade.md")
-	for _, k := range []string{"自动快照", "<APA_HOME>/backups/", "apa doctor --upgrade-check", "apa backup create", "apa backup verify", "apa backup restore", "只有“恢复快照”这一条路", "拒绝打开"} {
+	for _, k := range []string{"automatic snapshot", "<APA_HOME>/backups/", "apa doctor --upgrade-check", "apa backup create", "apa backup verify", "apa backup restore", "the only way back is \"restore a snapshot\"", "refuses to open"} {
 		if !strings.Contains(doc, k) {
 			t.Errorf("upgrade.md 缺少 %q", k)
 		}
 	}
 	design := readDoc(t, root, "docs", "solution-design.md")
-	rows := tableRows(design, "**升级后本机验证清单**")
+	rows := tableRows(design, "**Local verification checklist after upgrade**")
 	if len(rows) != 24 {
 		t.Fatalf("设计 §20.4 清单应有 24 项，解析到 %d", len(rows))
 	}
@@ -145,19 +145,19 @@ func TestChangelogLanguageAndMigrations(t *testing.T) {
 		t.Fatal("changelog.md 没有 0.2.0 一节")
 	}
 	sec := doc[i:]
-	for _, k := range []string{"Web 界面", "内置提示词", "中文", "CLI 的命令", "输出键名", "错误码", "英文"} {
+	for _, k := range []string{"Web UI", "built-in prompts", "Chinese", "CLI commands", "output key names", "error codes", "English"} {
 		if !strings.Contains(sec, k) {
 			t.Errorf("语言限制缺少 %q", k)
 		}
 	}
 	// 至少九项必须迁移的变更，各自要有可检索的特征词。
 	for name, kw := range map[string][]string{
-		"外发范围需在 Web 选择":      {"外发范围", "Web", "outbound_unset"},
-		"宿主插件须与内核同时升级":       {"宿主插件", "同时升级", "session_not_direct"},
-		"升级后登录会话失效":          {"登录会话", "失效", "重新登录"},
+		"外发范围需在 Web 选择":      {"outbound scope", "Web", "outbound_unset"},
+		"宿主插件须与内核同时升级":       {"host plugin", "upgraded at the same time", "session_not_direct"},
+		"升级后登录会话失效":          {"login session", "invalidated", "log in again"},
 		"日上限默认生效":            {"disturb.daily_cap", "20", "0"},
 		"来源事件列表不带全文":         {"WB-25", "detail", "/source-events/"},
-		"token 读原文受外发范围":     {"WB-26", "外发范围", "token"},
+		"token 读原文受外发范围":     {"WB-26", "outbound scope", "token"},
 		"退出码 23 的新原因":        {"WB-28", "grant_required", "event_too_large"},
 		"提示词模板不能叫 none":      {"WB-31", "none", "notify_urgent"},
 		"内置规则 reminder-open": {"WB-34", "reminder-open", "undated_lists"},

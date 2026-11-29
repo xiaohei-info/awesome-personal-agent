@@ -1,414 +1,414 @@
-# APA v0.2.0 设计修订：相对现行设计的变更清单
+# APA v0.2.0 design revision: change list relative to the current design
 
-对照基线：v0.1 时仓库主干上的设计（`docs/solution-design.md`、附录 A–C、`AGENTS.md`）。修订后的完整文件是 `docs/` 下的主文档与附录 A–D，以及仓库根目录的 `AGENTS.md`。
+Baseline: the design on the repository trunk at v0.1 (`docs/solution-design.md`, Appendices A–C, `AGENTS.md`). The complete revised files are the main document and Appendices A–D under `docs/`, plus `AGENTS.md` at the repository root.
 
-- 每条末尾方括号里是全局评审结论（下称"评审结论"）的能力编号（A2、B1 …）或拍板题号（Q1–Q14）。
-- 凡是改到已有账本数据、事件载荷、配置字段、API、CLI 的条目，单独有一行"**迁移**"。没有这一行的条目是纯加法，或只改文档。
-- 章节号指修订后的文档。
+- The square brackets at the end of each entry hold the capability number (A2, B1 …) or the ruling question number (Q1–Q14) from the overall review conclusions (hereafter "review conclusions").
+- Every entry that changes existing ledger data, event payloads, configuration fields, the API or the CLI has a separate "**Migration**" row. An entry without that row is purely additive or changes documentation only.
+- Section numbers refer to the revised documents.
 
-## 统计
+## Statistics
 
-| 分组 | 条数 | 其中带迁移说明 |
+| Group | Entries | Of which with migration notes |
 |---|---|---|
-| 一、契约与写入路径变更 | 20 | 16 |
-| 二、新增能力 | 33 | 8 |
-| 三、默认值变更 | 12 | 7 |
-| 四、删除或收窄 | 10 | 3 |
-| 合计 | 75 | 34 |
+| 1. Contract and write-path changes | 20 | 16 |
+| 2. New capabilities | 33 | 8 |
+| 3. Default value changes | 12 | 7 |
+| 4. Removals or narrowing | 10 | 3 |
+| Total | 75 | 34 |
 
-另有：文档结构与订正 9 条（第五节，不计入上表）；推翻评审结论细节 7 处、评审结论没有写而由本修订补定的 6 处（第六节）；已知未覆盖 1 项（第七节）；设计确认时的四项决定（第九节）。
+In addition: 9 documentation structure and correction entries (section 5, not counted in the table above); 7 places where details of the review conclusions are overturned and 6 places the review conclusions did not cover that this revision settles (section 6); 1 known gap (section 7); four decisions made at design confirmation (section 9).
 
-评审结论里分档为"首版必须"的 33 项能力（A2–A7、B1–B6、C2–C4、D1–D5、E2–E4、F2–F4、G1–G6、H1）全部有对应条目，对照表在第八节。
+All 33 capabilities that the review conclusions classify as "required for the first release" (A2–A7, B1–B6, C2–C4, D1–D5, E2–E4, F2–F4, G1–G6, H1) have corresponding entries; the cross-reference table is in section 8.
 
-工作台能力迭代（v0.2.0 发布前追加，工作组 W16–W24）的变更单列在第十节，不计入上表：41 条，逐条写明迁移方式。
+The changes from the workbench capability iteration (added before the v0.2.0 release, work groups W16–W24) are listed separately in section 10 and are not counted in the table above: 41 entries, each with its migration method.
 
 ---
 
-## 一、契约与写入路径变更
+## 1. Contract and write-path changes
 
-| # | 变更 | 现行 | 修订后 | 落点 |
+| # | Change | Current | Revised | Where |
 |---|---|---|---|---|
-| K-01 | 判断型模板的字段 [B1、B2] | `confidence_threshold`、`escalate_to`，选项里可带"需要解释" | 移除这三样。判断型模板改用 `answer_by`（`classifier`、`chat` 的有序列表；`classifier` 只用于是非题）、`band {low, high}`、`on_undecided`（必填）、`single_shot`、`criteria`；生成型模板新增 `relay_to`；新增占位 `instruction_path` | 附录 C.7、§8.3 |
-| K-02 | 往上交的语义 [B1] | 一种"升级"：把握低时换一个模板，判断结果取第一级；把握低的"忽略"被丢 | 拆成两种。同题升级：同一题换后端重答（分类端点 → 对话端点）；接力：题目变了，换生成型或任务型。任何一级未定都不静默丢弃，各级未定时取模板声明的保守默认并标"把握低" | §8.3、§8.9 |
-| K-03 | 模型端点配置 [B2] | 策略里一个 `model_endpoint` | `judge_endpoint {url, api_key, protocol, model?, locality, timeout_ms, max_batch, max_material_chars}` 与 `generate_endpoint {url, api_key, protocol, model, locality}`；生成端点的 `protocol` 取 `chat-completions`（默认，未写按它）、`messages`、`responses`，各用原生的结构化输出（决定 55）；`screening_timeout_ms` 移到顶层 | §6.13、§8.1、§8.7、附录 B.2、D.7 |
-| K-04 | 概率判断协议（版本 1）[B2] | 无 | 内核与分类端点之间的线上契约：批量题目、每题 `p_yes`、`probability_source`、整批与单题两级错误码；`self_reported` 的概率被拒绝。判断端点按协议分适配器：原生分类模型服务的判断接口 `system-one`（Web 新配时默认）与自建服务的 `probability-judgment/1` 共用批量、重试与健康处置；对话端点经对数概率换算（`chat-logprobs`）是另一种取数方式，是否开放由 `SPIKE-LOGPROB` 决定 | §8.8 |
-| K-05 | 判断留痕 [B2、B6、G6] | 每次判断记一条 `run.finished`（`category: judge`）Event | 每道题一条判断记录（新的运行队列类数据，逐级结果、定案者、影子与抽检标记），默认保留 180 天；用到判断的命令在自己的 Event 载荷里带 `judgment` id | §6.16、§8.6、附录 B.2 |
-| K-06 | 入站流水线 [A2、B3、B4] | 去重 → 归属 → 规则 → 判断型三选一（建议、忽略、挂靠）；只在把握低时起草 | 六步：去重 → 归属 → 规则 → 初筛（是非题）→ 起草 → 合并与进入 `proposed`。凡进建议流的都起草（标题、摘要、类别、项目、日期、推荐处置）；起草失败不挡路 | §9.3、附录 C.7 |
-| K-07 | 来源规则的出口与条件 [A2、A6、A7] | `then` 只有成为建议、忽略、交判断；条件只按类型、来源、发送者 | 出口六种：`proposed`、`ignore`、`screen`、`extract`、`digest`、`alert`。新增 `where[]`（`eq, ne, in, gt, gte, lt, lte, changed, crosses_above, crosses_below`，后三种只用于 `metrics.<名>`）、`project_by: repo_remote \| fixed:<项目> \| draft \| none`、`on_update: refresh \| attach`、`merge_key`、按规则覆盖的模板名 | 附录 C.5、§9.3 |
-| K-08 | 来源事件的处置与未判定原因 [B1、F4] | 处置：`pending`、`attached`、`proposed`、`ignored`、`unjudged`、`expired`；原因：`model_unavailable`、`undecided` | 处置新增 `digest`、`alerted`；原因新增 `outbound_unset` 与 `restored`（N-25），`undecided` 不再产生。来源事件新增 `metrics`、`merge_key`、`items[]`、`judgment` | §6.10、§9.3 |
-| K-09 | Source 执行契约的标准事件 [A6、B5] | 固定字段 | 新增三个可选字段：`metrics`（数值字典）、`items[]`（聚合消息，每条 `{sender, text, at}`，至多 200 条；2026-11-23 起 `text` 可以为空，另有可选的 `attachments` 附件元数据，见附录 B.6）、`merge_key`。契约版本号不变 | §9.2 |
-| K-10 | 邮件来源的关联键 [A3] | 邮件适配器不产出关联键 | 以线程根邮件的 Message-ID 为关联键，回信与原信共用；邮件规则默认 `on_update: attach` | §9.4、§9.7、附录 D.2 |
-| K-11 | 归属：回音让等待中的事项回到可推进 [A3] | 关联键只用于挂到已委派事项，以及刷新来源对象建出的事项 | 新增"挂到本人的事项"：命中未委派、未关闭的事项时记为挂靠消息；事项在 `waiting` 且等的是人或外部时，由内核（操作者 system）转回 `open` 并取消未到期的跟进定时，可撤销。本人可为事项登记关联键。评论与评审是关于对象的消息，由规则声明 `on_update: attach`，只记为挂靠消息，不改事项的标题、正文与摘要；webhook 映射没写 `detail` 时不再拿原始 payload 充当正文 | §9.4、§9.5、附录 B.6、附录 C.14 |
-| K-12 | Source 登记与项目的新字段 [B3、F4] | 无 | Source：`default_project`、`outbound {local, external}`；Project：`capture_outbound`。外发范围只能在 Web 设置 | §6.5、§6.10、§14.14 |
-| K-13 | 事项与投递的新字段 [C3、C4、B5、E3、A6] | 无 | 事项：`planned_for`（日期）、`proposal {recommend, attach_to?, reason, low_confidence, sources[]}`、进展（带可选日期）。投递：`item` 可为空（`alert` 出口），此时带 `origin` | §6.3、§6.9 |
-| K-14 | 新命令与新的稳定事件 [C4、B5、E3] | 无 | 命令：`item.progress`、`proposal.attach`、`proposal.batch`、`inbound.backlog_rules`、`inbound.backlog_score`、`inbound.backlog_rejudge`、`inbound.backlog_restore`。对外稳定事件：`item.progress_added`、`proposal.attached` | §7、§10.1、附录 B.4 |
-| K-15 | 会话类型 [F2、Q9] | 凭原话的第二档命令只检查原话与会话引用非空 | 接入方随每次调用上报会话类型（`APA_SESSION_KIND` / `X-APA-Session-Kind`：`direct`、`group`、`unknown`）；凭原话的代答只在 `direct` 下被接受，其余（含未上报）退出码 23，错误码 `session_not_direct`。授权单不受影响 | §14.5、附录 A.1、B.3 |
-| K-16 | 跟进到期的处理 [D2、Q3] | `follow_up` 时钟规则经 `do[]` 调判断型三选一 | 内核固定的规则梯度：前 `remind_rounds` 轮各提醒一次并给"已催、再等、放弃"三个动作，之后转 `needs_input` 问去留。~~判断型只可选地回答"这一轮可以晚点提吗"（`defer_with`）。~~ **已取消（2026-11-23）**：跟进不调模型。`follow_up` 规则不再写 `do[]`；新增 `stale` 规则类型 | §7.3、附录 C.4 |
-| K-17 | 对话候选捕获的接线 [A5] | 走邮件那套三选一判断，一段对话一条建议，抽取模板没有被调用 | 固定走 `extract` 出口：`capture-prescreen` 预筛，再由 `triage-extract` 抽取，一段对话可出零到多条候选 | §9.3、附录 C.14 |
-| K-18 | `disturb.threshold_judge` 的含义 [B1] | 开启后由判断型在"立即送、并入摘要、只留 Web"里三选一 | ~~开启后判断型只回答"这条决策可以晚点送吗"，只能降低打扰~~ **已取消（2026-11-23）**：投递推迟判定删除，键读入忽略 | §7.4、§8.9 |
-| K-19 | 健康信号 [D5] | 十一项 | 十三项：末尾追加 `stalled_delegations`、`clock_lag`，级别都是提醒 | §15.2、附录 B.2 |
-| K-19b | 对话捕获默认开启与失败可见（2026-11-23） | 每个项目要单独开启；没有项目或失败只在插件日志里 | 默认开启，已有项目启动时一次性补开；没有项目的会话与插件没送达的失败进诊断页 `capture_failures`（第十四项，提醒级） | §6.5、§15.2、§16.5 |
-| K-20 | Web 入口的启动与登录约束 [E2] | 监听地址不设限制；会话无有效期；口令无长度下限 | 监听非本机地址时必须配置 https 的 `public_url`，否则拒绝启动；登录限速与锁定；口令不少于 12 个字符；会话有绝对与空闲有效期并可吊销 | §14.13、§16.2 |
+| K-01 | Fields of judge-type templates [B1, B2] | `confidence_threshold`, `escalate_to`, and options could include "needs explanation" | These three are removed. Judge-type templates now use `answer_by` (an ordered list of `classifier`, `chat`; `classifier` is only for yes/no questions), `band {low, high}`, `on_undecided` (required), `single_shot`, `criteria`; generate-type templates gain `relay_to`; a new placeholder `instruction_path` is added | Appendix C.7, §8.3 |
+| K-02 | Semantics of passing upward [B1] | One kind of "escalation": on low confidence, switch to another template, and the judgment result takes the first level; a low-confidence "ignore" is dropped | Split into two. Same-question escalation: the same question is answered again by another backend (classification endpoint → chat endpoint); relay: the question changes, switching to a generate-type or task-type template. No level's undecided result is silently dropped; when every level is undecided, the safe default declared by the template is taken and marked "low confidence" | §8.3, §8.9 |
+| K-03 | Model endpoint configuration [B2] | One `model_endpoint` in the policy | `judge_endpoint {url, api_key, protocol, model?, locality, timeout_ms, max_batch, max_material_chars}` and `generate_endpoint {url, api_key, protocol, model, locality}`; the generate endpoint's `protocol` takes `chat-completions` (the default, used when not written), `messages`, `responses`, each using its native structured output (Decision 55); `screening_timeout_ms` moves to the top level | §6.13, §8.1, §8.7, Appendix B.2, D.7 |
+| K-04 | Probability judgment protocol (version 1) [B2] | None | The wire contract between the kernel and the classification endpoint: batched questions, `p_yes` per question, `probability_source`, error codes at two levels (whole batch and single question); `self_reported` probabilities are rejected. Judge endpoints get an adapter per protocol: the judgment interface of a native classification model service, `system-one` (the default for new configurations on the Web), and the self-hosted service's `probability-judgment/1` share batching, retries and health handling; converting log probabilities from a chat endpoint (`chat-logprobs`) is a different way of obtaining values, and whether it is offered is decided by `SPIKE-LOGPROB` | §8.8 |
+| K-05 | Judgment trail [B2, B6, G6] | Each judgment records one `run.finished` (`category: judge`) Event | One judgment record per question (new run-queue data with the per-level results, who settled it, and shadow and spot-check flags), retained for 180 days by default; commands that use a judgment carry the `judgment` id in their own Event payload | §6.16, §8.6, Appendix B.2 |
+| K-06 | Inbound pipeline [A2, B3, B4] | Dedup → attribution → rules → judge-type choice of three (proposal, ignore, attach); drafting only on low confidence | Six steps: dedup → attribution → rules → pre-screen (yes/no question) → drafting → merging and entering `proposed`. Everything that enters the proposal stream is drafted (title, summary, category, project, date, recommended disposition); a drafting failure does not block | §9.3, Appendix C.7 |
+| K-07 | Outlets and conditions of source rules [A2, A6, A7] | `then` only has become a proposal, ignore, pass to judgment; conditions only by type, source, sender | Six outlets: `proposed`, `ignore`, `screen`, `extract`, `digest`, `alert`. New `where[]` (`eq, ne, in, gt, gte, lt, lte, changed, crosses_above, crosses_below`, the last three only for `metrics.<name>`), `project_by: repo_remote \| fixed:<project> \| draft \| none`, `on_update: refresh \| attach`, `merge_key`, and template names overridable per rule | Appendix C.5, §9.3 |
+| K-08 | Dispositions and not-judged reasons of source events [B1, F4] | Dispositions: `pending`, `attached`, `proposed`, `ignored`, `unjudged`, `expired`; reasons: `model_unavailable`, `undecided` | New dispositions `digest`, `alerted`; new reasons `outbound_unset` and `restored` (N-25); `undecided` is no longer produced. Source events gain `metrics`, `merge_key`, `items[]`, `judgment` | §6.10, §9.3 |
+| K-09 | Standard event of the Source execution contract [A6, B5] | Fixed fields | Three new optional fields: `metrics` (a numeric dictionary), `items[]` (aggregated messages, each `{sender, text, at}`, at most 200; from 2026-11-23 `text` may be empty, and there is optional `attachments` metadata, see Appendix B.6), `merge_key`. The contract version number is unchanged | §9.2 |
+| K-10 | Correlation key of mail sources [A3] | The mail adapter produces no correlation key | The Message-ID of the thread's root message is the correlation key, shared by replies and the original; mail rules default to `on_update: attach` | §9.4, §9.7, Appendix D.2 |
+| K-11 | Attribution: a reply moves a waiting item back to actionable [A3] | Correlation keys are only used to attach to delegated items and to refresh items created from source objects | New "attach to the owner's items": a match on an undelegated, unclosed item is recorded as an attached message; when the item is in `waiting` and is waiting on a person or an outside party, the kernel (operator system) moves it back to `open` and cancels pending follow-up timers, which can be undone. The owner can register correlation keys for an item. Comments and reviews are messages about an object; the rule declares `on_update: attach`, they are only recorded as attached messages, and they do not change the item's title, body or summary; when a webhook mapping does not set `detail`, the raw payload is no longer used as the body | §9.4, §9.5, Appendix B.6, Appendix C.14 |
+| K-12 | New fields on Source registrations and projects [B3, F4] | None | Source: `default_project`, `outbound {local, external}`; Project: `capture_outbound`. The outbound scope can only be set on the Web | §6.5, §6.10, §14.14 |
+| K-13 | New fields on items and deliveries [C3, C4, B5, E3, A6] | None | Items: `planned_for` (date), `proposal {recommend, attach_to?, reason, low_confidence, sources[]}`, progress (with an optional date). Deliveries: `item` may be empty (`alert` outlet), in which case `origin` is present | §6.3, §6.9 |
+| K-14 | New commands and new stable events [C4, B5, E3] | None | Commands: `item.progress`, `proposal.attach`, `proposal.batch`, `inbound.backlog_rules`, `inbound.backlog_score`, `inbound.backlog_rejudge`, `inbound.backlog_restore`. Stable outward events: `item.progress_added`, `proposal.attached` | §7, §10.1, Appendix B.4 |
+| K-15 | Session kind [F2, Q9] | Tier 2 commands based on the owner's own words only check that the words and the session reference are non-empty | The integration reports the session kind with every call (`APA_SESSION_KIND` / `X-APA-Session-Kind`: `direct`, `group`, `unknown`); answering on behalf based on the owner's own words is accepted only under `direct`, and everything else (including not reported) gets exit code 23, error code `session_not_direct`. Grants are unaffected | §14.5, Appendix A.1, B.3 |
+| K-16 | Handling of follow-ups that come due [D2, Q3] | The `follow_up` clock rule calls the judge-type choice of three via `do[]` | A rule ladder fixed in the kernel: for the first `remind_rounds` rounds, remind once each and offer three actions, "Nudged", "Wait longer", "Give up"; after that, move to `needs_input` and ask whether to keep it. ~~The judge type only optionally answers "can this round be raised later" (`defer_with`).~~ **Cancelled (2026-11-23)**: follow-ups do not call models. `follow_up` rules no longer write `do[]`; a new rule type `stale` is added | §7.3, Appendix C.4 |
+| K-17 | Wiring of chat candidate capture [A5] | Went through the mail-style choice-of-three judgment, one proposal per conversation, and the extraction template was never called | Always goes through the `extract` outlet: `capture-prescreen` pre-screens, then `triage-extract` extracts, and one conversation can yield zero or more candidates | §9.3, Appendix C.14 |
+| K-18 | Meaning of `disturb.threshold_judge` [B1] | When enabled, the judge type chooses one of three: send now, merge into the digest, keep on the Web only | ~~When enabled, the judge type only answers "can this decision be sent later", and can only reduce interruption~~ **Cancelled (2026-11-23)**: delivery-deferral judgment is removed; the key is ignored when read | §7.4, §8.9 |
+| K-19 | Health signals [D5] | Eleven | Thirteen: `stalled_delegations` and `clock_lag` are appended at the end, both at reminder level | §15.2, Appendix B.2 |
+| K-19b | Chat capture on by default, failures visible (2026-11-23) | Had to be enabled per project; sessions without a project or failures only showed in the plugin log | On by default, and enabled once for existing projects at startup; sessions without a project and failures the plugin did not deliver go into the diagnostics page `capture_failures` (the fourteenth signal, reminder level) | §6.5, §15.2, §16.5 |
+| K-20 | Startup and login constraints of the Web entry point [E2] | No restriction on the listen address; sessions never expire; no minimum password length | When listening on a non-local address, an https `public_url` must be configured, otherwise startup is refused; login rate limiting and lockout; passwords of at least 12 characters; sessions have absolute and idle lifetimes and can be revoked | §14.13, §16.2 |
 
-**迁移**（逐条）：
+**Migration** (per entry):
 
-| # | 迁移对象 | 做法 |
+| # | Migration target | Method |
 |---|---|---|
-| K-01 | 能力包（配置） | 内置包随版本改写。数据目录里覆盖内置包的用户包，只要还带已移除字段或判断型模板缺 `on_undecided`，整包拒绝加载，同名内置包生效；健康视图与 `apa doctor` 逐字段列出要改的地方和 C.7 的对应写法。不设包格式版本号，不做自动转换（附录 C.11） |
-| K-03 | 策略（配置）、API | 已存的策略版本不改写：读到 `model_endpoint` 时等同 `generate_endpoint`，位置按 `external`。本人下一次在 Web 保存端点设置时写成新字段。`PUT /settings/model-endpoints` 在本版同时接受旧的请求形状 |
-| K-05 | Event 载荷、账本 | 新增判断记录表（账本数据结构版本 2 → 3，只增）。已有的 `run.finished`（`category: judge`）原样保留、可回放，不搬进判断记录，不计入校准统计。Event 载荷只新增可选的 `judgment` 字段 |
-| K-06 | 能力包、写入路径 | 内置 `inbound-triage` 的模板从一个判断模板换成 `triage-screen`、`triage-draft`、`triage-extract`。v0.1 已生成的建议不重新起草 |
-| K-07 | 能力包（配置） | `then: judge` 仍被接受，等同 `screen`；`project_by: none` 仍被接受，来源登记了默认项目时取默认项目。其余是新增字段 |
-| K-08 | 账本数据、API | 已有来源事件原样保留。`unjudged_reason` 为 `undecided` 或为空的旧值原样返回，内核按 `model_unavailable` 对待并参与重判。按处置枚举做穷举判断的调用方要接受两个新值 |
-| K-09 | 来源程序 | 三个字段都可选，已有来源程序与脚本不必修改 |
-| K-10 | 账本数据 | 已落盘的邮件事件没有线程关联键，不回填：升级前建的"等回音"事项，回信仍会成为新建议（起草时作为"补到已有事项"的候选）。本人可为这类事项手工登记关联键 |
-| K-12 | 账本数据、配置 | 新增列。已有来源：`default_project` 为空，`outbound.local` 为 `full`，`outbound.external` 为未选择。**已有部署若用的是外部端点，升级后每个来源要先在 Web 选一次外发范围**；选之前规则判不了的新事件记未判定（`outbound_unset`），健康视图与 `apa doctor` 提示，选定后自动重判 |
-| K-13 | 账本数据、渠道 ext | 新增列，旧事项的新字段为空。渠道 ext 会领到 `item` 为空的提醒投递，自行实现的渠道 ext 要能处理；随包附带的 ext 已适配。渠道 ext 协议版本不变 |
-| K-14 | 事件订阅方 | 订阅的类型只增不改；订阅方遇到不处理的类型应跳过并推进游标 |
-| K-15 | API、CLI、宿主插件 | **没有兼容期**：旧插件不上报会话类型，凭原话的代答一律被拒。宿主插件须与内核一同升级。读取类调用、委派回执、授权单不受影响。在 `SPIKE-SESSION-KIND` 有结论前，首批宿主插件对网关会话报 `unknown`、对终端会话报 `direct` |
-| K-16 | 能力包（配置） | 内置 `follow-up` 包改写。用户覆盖包里 `follow_up` 规则带 `do[]` 的被拒绝，提示删除；已排的跟进定时不变，到期时按新梯度处理 |
-| K-18 | 策略（配置） | 键名与类型不变。已开启的继续开启，但"只留 Web 未读"这一去向不再由模型选择 |
-| K-19 | API | 前十一项的 id 与顺序不变；按总数断言的调用方与测试要改 |
-| K-20 | 运行配置、登录会话 | 监听非本机地址的部署在升级前补上 `public_url`，升级预检会报告。已有口令继续有效，长度规则只在设置与修改时检查。已有登录会话在升级后全部失效，本人重新登录一次 |
+| K-01 | Capability packs (configuration) | Built-in packs are rewritten with the release. A user pack in the data directory that overrides a built-in pack is rejected as a whole if it still has removed fields or a judge-type template lacks `on_undecided`, and the built-in pack of the same name takes effect; the health view and `apa doctor` list, field by field, what to change and the corresponding C.7 syntax. There is no pack format version number and no automatic conversion (Appendix C.11) |
+| K-03 | Policy (configuration), API | Stored policy versions are not rewritten: a `model_endpoint` read is treated as `generate_endpoint`, with locality `external`. The next time the owner saves the endpoint settings on the Web, they are written as the new fields. `PUT /settings/model-endpoints` also accepts the old request shape in this release |
+| K-05 | Event payloads, ledger | A new judgment record table (ledger schema version 2 → 3, additive only). Existing `run.finished` (`category: judge`) events stay as they are and can be replayed; they are not moved into judgment records and are not counted in calibration statistics. Event payloads only gain the optional `judgment` field |
+| K-06 | Capability packs, write path | The templates of the built-in `inbound-triage` change from one judgment template to `triage-screen`, `triage-draft`, `triage-extract`. Proposals already generated in v0.1 are not redrafted |
+| K-07 | Capability packs (configuration) | `then: judge` is still accepted and equals `screen`; `project_by: none` is still accepted, and when the source has a default project registered, the default project is taken. The rest are new fields |
+| K-08 | Ledger data, API | Existing source events stay as they are. Old values where `unjudged_reason` is `undecided` or empty are returned as they are; the kernel treats them as `model_unavailable` and includes them in rejudging. Callers that switch exhaustively over the disposition enum must accept the two new values |
+| K-09 | Source programs | All three fields are optional; existing source programs and scripts need no changes |
+| K-10 | Ledger data | Mail events already on disk have no thread correlation key and are not backfilled: for "waiting for a reply" items created before the upgrade, a reply still becomes a new proposal (offered during drafting as a candidate for "add to an existing item"). The owner can register a correlation key for such items by hand |
+| K-12 | Ledger data, configuration | New columns. Existing sources: `default_project` is empty, `outbound.local` is `full`, `outbound.external` is not selected. **If an existing deployment uses an external endpoint, after the upgrade each source must first have its outbound scope selected once on the Web**; until then, new events the rules cannot settle are recorded as not judged (`outbound_unset`), the health view and `apa doctor` show a notice, and they are rejudged automatically once a scope is selected |
+| K-13 | Ledger data, channel ext | New columns; the new fields of old items are empty. Channel exts will receive reminder deliveries whose `item` is empty, and self-written channel exts must handle them; the exts shipped with the package are already adapted. The channel ext protocol version is unchanged |
+| K-14 | Event subscribers | Subscribed types are additive only; a subscriber that meets a type it does not handle should skip it and advance its cursor |
+| K-15 | API, CLI, host plugins | **No compatibility period**: old plugins do not report the session kind, so answering on behalf based on the owner's own words is always rejected. Host plugins must be upgraded together with the kernel. Read calls, delegation reports and grants are unaffected. Until `SPIKE-SESSION-KIND` has a conclusion, the first host plugin reports `unknown` for gateway sessions and `direct` for terminal sessions |
+| K-16 | Capability packs (configuration) | The built-in `follow-up` pack is rewritten. A `follow_up` rule with `do[]` in a user override pack is rejected, with a prompt to delete it; follow-up timers already scheduled are unchanged and are handled by the new ladder when they come due |
+| K-18 | Policy (configuration) | The key name and type are unchanged. Where enabled it stays enabled, but the destination "keep unread on the Web only" is no longer chosen by a model |
+| K-19 | API | The ids and order of the first eleven signals are unchanged; callers and tests that assert on the total count must change |
+| K-20 | Run configuration, login sessions | Deployments that listen on a non-local address add `public_url` before the upgrade; the upgrade pre-check reports it. Existing passwords remain valid; the length rule is only checked when setting or changing a password. All existing login sessions are invalidated after the upgrade, and the owner logs in again once |
 
-没有迁移说明的四条（K-02、K-04、K-11、K-17）：只影响升级之后新发生的判断与事件，不触碰已有数据。
+The four entries without migration notes (K-02, K-04, K-11, K-17) only affect judgments and events that occur after the upgrade and do not touch existing data.
 
 ---
 
-## 二、新增能力
+## 2. New capabilities
 
-| # | 能力 | 内容 | 落点 |
+| # | Capability | Content | Where |
 |---|---|---|---|
-| N-01 | 结构化事件由规则直接处置 [A2] | 内置规则覆盖日程新建与更新、到期的提醒事项、合并请求状态变化、已由规范检测消费的文件变化等；不调模型 | §9.3、附录 C.14 |
-| N-02 | 本人登记关联键 [A3] | `apa item relate --key`，Web 事项详情的"关联来源线程" | §9.4 |
-| N-03 | Web 工作台基本面 [C2、A4] | 新建与编辑事项、正文 Markdown 渲染、排序、筛选、全文搜索；手机宽度可用 | §4.1、§3.14 |
-| N-04 | 计划日期与"今天" [C3] | 事项的 `planned_for`；"今天"视图（Web 与 `apa today`、`GET /today`）；简报按它取材 | §6.3、§4.1 |
-| N-05 | 进展记录 [C4] | 任意事项追加带日期的进展，时间线可见；`apa item comment`（讨论区，可回复同一事项里的一条） | §6.3、§7.1 |
-| N-06 | 摘要出口 [A7、Q4] | `digest`：只需知会的内容汇入简报的"知会"一节，不建事项、不提醒 | §9.3 |
-| N-07 | 提醒出口与条件监视 [A6、Q4] | `alert` 加数值与变化条件；上一次取值由连接模块保存 | §9.3、§3.12 |
-| N-08 | 合并键 [B5] | 同一件事从两个来源来只成为一条建议；命中已确认事项时只推荐"补到该事项" | §9.3 |
-| N-09 | 补到已有事项 [B5] | 建议的第三种处置：`apa attach`、`POST /items/{id}/attach` | §7.2 |
-| N-10 | 推荐处置与批量处理 [E3] | 起草给出推荐与理由；建议流可按推荐批量处理，每条各有 Event；`apa proposals apply` | §7.2、§4.1 |
-| N-11 | 观测与校准 [B6、G6] | 升级率、未定率、误丢率、接受率；按用途、模板、来源、后端分组；Web 的"筛选门槛"与"被忽略的，抽几条看看"两页；`apa judgment stats\|show\|spot-check` | §8.10、§15 |
-| N-12 | 抽检 [B6] | 从被初筛忽略的事件里随机取样，本人点"该看"或"确实不用"；结论只在 Web 提交，CLI 只读 | §8.10 |
-| N-13 | 影子模式 [B2、B6] | 新端点或新的不确定带先只记分、不定案 | §8.10 |
-| N-14 | 积压的放开 [评审结论 5.7] | 四步：只跑规则、影子打分、本人定初始不确定带、按每日上限放开重判；适用于已到期的事件；`apa source backlog list\|rules\|score\|rejudge` | §9.3 |
-| N-15 | 久未推进询问 [D3] | `stale` 规则每周合并成一条提醒，本人批量选继续、改期或放弃 | §7.3 |
-| N-16 | 例行任务包 [D4、Q5] | `routine` 包：本人给日程和任务说明，任务型执行并写回事项；或只定时建事项，不调模型 | §13.5、§3.13 |
-| N-17 | 打扰日上限与静音 [E4] | 每日经渠道推送的提醒上限；按来源、项目、事项静音；健康类与 web_only 决策不受限 | §7.4 |
-| N-18 | 改口令与会话管理 [E2] | Web 里改口令、列出与吊销会话；`apa init --reset-password` | §14.13 |
-| N-19 | 外发控制 [F4、Q8] | 端点位置、来源外发范围、裁剪、未选择时的处置、可见性 | §14.14 |
-| N-20 | 导出的字段映射与动作链接 [Q12] | Markdown 目录导出：路径模板、front matter 字段映射、进展与计划日期、生成标记、手改检测、不含凭据的动作链接与 Web 确认页 | §10.3 |
-| N-21 | 自检 [G2] | `apa doctor`：配置、端点、来源、能力包、宿主插件、重复提醒；`--upgrade-check` | §15.5 |
-| N-22 | 备份、升级、回退、卸载 [G3] | `apa backup create\|verify\|restore`；升级前自动快照；迁移只增不改 | §16.5 |
-| N-23 | 完整发布物与用户文档 [G1、G4] | 预编译的主程序、来源程序、ext、插件包、部署样例、哈希清单；`apa version`；`docs/user/` | §16.6 |
-| N-24 | 三档运行形态与发布门槛 [H1、G5、Q6、Q7] | 只有内核、加模型端点、加首批宿主，三档各自成立、各自验收。发布门槛分两段：开发验收只用替身与合成夹具；真实依赖的验证（三档运行形态、两条真实场景、需要真实依赖的实测项）由本人在本机升级后按清单 L1–L12 执行，仍是发布前提（D-03） | §2.4、§20.4 |
-| N-25 | 补救旧级联误丢的事件 [D-01] | 本人把指定时间段（可再限定来源）内、由旧级联的判断处置为忽略且没有判断记录的事件放回积压：先预览条数再执行，幂等，每条记 Event；之后只经积压放开的四步走新的级联重判。CLI `apa source backlog restore`；API `GET /source-events/restorable`、`POST /source-events/restore`；命令 `inbound.backlog_restore` | §9.3、§14.3、附录 B.1、B.2 |
-| N-26 | Web 导航重排 | 一级入口分"处理、工作、自动化"三组，导航底部是状态灯、"设置"与"诊断"（状态、操作记录、后台运行）；同一入口下的页面以页签切换；窄屏顶栏只放四个主路径与"更多"；建议流显示待处理数量；原"判断与校准"拆为"消息来源 › 被忽略的，抽几条看看"与"自动规则 › 筛选门槛"，`/judgments/…` 改写到前者；原"能力包视图"并进事项列表的类型筛选，`/pack-views` 改写到事项。原有页面地址一律不变 | §4.1 |
-| N-27 | 设置 › 模型 | 判断端点与生成端点单独成页；新配端点时位置必选；获取模型（`POST /settings/model-endpoints/models`）与测试连接（`POST /settings/model-endpoints/test`，与 `apa doctor` 同一份探测），都不改策略；测试连接测通已保存的端点、且该端点有未恢复的失败时记一条探测通过的 `run.finished`，其余情况不写 Event（§15.2）；已存密钥只发往原来的源；`GET /settings/model-endpoints` 新增 `api_key_hint`，`GET /doctor` 的模型端点明细新增 `code` | §4.1、§14.14、§15.5、附录 B.2 |
-| N-28 | Web 界面语言 | 中文与英文可切换（设置 › 通用、登录页），选择存在浏览器本地，默认跟随浏览器；只切界面文案与日期格式，服务端 why/next、通知、简报与内置提示词不变；每页文案登记在 `strings.ts`，缺译与页面里的中文字面量由构建与检查拦下 | §4.1、§18 |
-| N-29 | 暂停模型 | "设置 › 模型"一个全局开关同时暂停判断端点与生成端点（策略的 `models_paused`，只在 Web 改）：端点配置与密钥保留，暂停期间内核按两个端点都未配置运行；未判定原因新增 `models_paused`，与 `model_unavailable` 一样在重判窗口内自动重判，恢复本身不额外触发；暂停时影子打分与放开重判拒绝（错误码 `models_paused`）；健康视图与自检显示"已暂停"，不算异常 | §6.13、§8.7、§9.3、§15.2、§15.5、附录 B.2、B.3 |
-| N-30 | 三个只读接口 | `GET /deliveries/today`（今天经渠道推送的条数与上限，与日上限同一口径）、`GET /source-events/{id}/outbound-preview`（一条来源事件在各外发范围下实际会送出的内容，与外发裁剪同源）、`GET /rules` 每项加 `class`（提醒类或动作类）、`GET /health` 的 `unjudged_backlog.detail` 加 `rejudge_days`（运行配置的自动重判窗口，0 为关闭）；都不写 Event | 附录 B.2、B.6 |
-| N-31 | Web 取值词表与设置分页 | 内核取值在界面上只显示词表里的名字，ID 只在"显示原始值"（设置 › 通用，存在浏览器本地）里可见；错误按错误码显示中文；词表中英两份，缺词构建失败，与内核取值的对照由检查守住。设置按本人要做的事分页（提醒与打扰、我来拍板、后台权限等），旧地址不变、请求体不变 | §4.1、§21.1 决定 49 |
-| N-32 | 来源显示名与接入声明 | 每个来源有本人认得的名字，界面处处按名字称呼，id 只在"显示原始值"里；仓库自带的来源程序带接入声明（`source.yaml`），登记不带名字时取声明的名字，同一程序的多个实例按 `config` 取名不同；都没有时拒绝登记；`source.rename` 改名，记 `source.renamed`；`GET /sources/declared-name` 供新登记表单预填 | §9.1、附录 B.1、B.2、附录 D.1 |
-| N-33 | 处理经过 | Web：来源详情的"最近的消息"点一行展开经过，`/sources/events/<id>` 单独打开；事项详情的"时间线"改为"经过"，开头接上来源消息。一条来源消息从哪进来、规则还是判断模型筛的（门槛哪一段）、结果、起草成败、后来本人与 Agent 做了什么，一行一句；事项的经过开头接上它来自的消息，并进派出去的子事项。`GET /source-events/{id}/trace`、`GET /items/{id}/trace`；入站处置载荷新增 `draft`；抽检结论另记 `inbound.spot_reviewed`；`GET /sources/{id}/events` 新增 `sort=recent` | §8.10、§9.3、§15.1、附录 B.2、B.6 |
+| N-01 | Structured events handled directly by rules [A2] | Built-in rules cover calendar event creation and updates, reminders that come due, merge request status changes, file changes already consumed by guideline detection, and so on; no model is called | §9.3, Appendix C.14 |
+| N-02 | Correlation keys registered by the owner [A3] | `apa item relate --key`, and "Source threads" on the Web item details | §9.4 |
+| N-03 | Web workbench basics [C2, A4] | Create and edit items, Markdown rendering of the body, sorting, filtering, full-text search; usable at phone width | §4.1, §3.14 |
+| N-04 | Planned date and "Today" [C3] | The item's `planned_for`; the "Today" view (Web and `apa today`, `GET /today`); briefs draw their material from it | §6.3, §4.1 |
+| N-05 | Progress entries [C4] | Any item can get dated progress entries, visible on the timeline; `apa item comment` (discussion, can reply to an entry in the same item) | §6.3, §7.1 |
+| N-06 | Digest outlet [A7, Q4] | `digest`: content that only needs to be known goes into the "digest" section of the brief, with no item and no reminder | §9.3 |
+| N-07 | Alert outlet and condition monitoring [A6, Q4] | `alert` plus numeric and change conditions; the previous value is stored by the Connections module | §9.3, §3.12 |
+| N-08 | Merge key [B5] | The same matter arriving from two sources becomes only one proposal; on a match with a confirmed item, only "add to that item" is recommended | §9.3 |
+| N-09 | Add to an existing item [B5] | A third disposition for proposals: `apa attach`, `POST /items/{id}/attach` | §7.2 |
+| N-10 | Recommended dispositions and batch handling [E3] | Drafting gives a recommendation and a reason; the proposal stream can be handled in batches by recommendation, each with its own Event; `apa proposals apply` | §7.2, §4.1 |
+| N-11 | Observation and calibration [B6, G6] | Escalation rate, undecided rate, wrongful-drop rate, acceptance rate; grouped by purpose, template, source and backend; two Web pages, "Thresholds" and "Ignored ones, check a few"; `apa judgment stats\|show\|spot-check` | §8.10, §15 |
+| N-12 | Spot checks [B6] | Random samples from events ignored by the pre-screen; the owner clicks "should see" or "not needed"; conclusions are submitted only on the Web, and the CLI is read-only | §8.10 |
+| N-13 | Shadow mode [B2, B6] | A new endpoint or a new uncertainty band first only records scores and does not settle anything | §8.10 |
+| N-14 | Backlog release [review conclusions 5.7] | Four steps: run rules only, shadow scoring, the owner sets the initial uncertainty band, release rejudging up to a daily limit; applies to events that have come due; `apa source backlog list\|rules\|score\|rejudge` | §9.3 |
+| N-15 | Asking about stale items [D3] | The `stale` rule merges into one reminder per week, and the owner chooses continue, reschedule or drop in batches | §7.3 |
+| N-16 | Routine pack [D4, Q5] | The `routine` pack: the owner gives a schedule and a task description, and the task type runs it and writes back to the item; or it only creates items on a schedule without calling a model | §13.5, §3.13 |
+| N-17 | Daily interruption limit and mute [E4] | A daily limit on reminders pushed through channels; mute by source, project or item; health alerts and web_only decisions are not limited | §7.4 |
+| N-18 | Password change and session management [E2] | Change the password, list and revoke sessions on the Web; `apa init --reset-password` | §14.13 |
+| N-19 | Outbound control [F4, Q8] | Endpoint locality, per-source outbound scope, trimming, handling when nothing is selected, visibility | §14.14 |
+| N-20 | Field mapping and action links for export [Q12] | Markdown directory export: path templates, front matter field mapping, progress and planned dates, generation markers, detection of hand edits, credential-free action links and a Web confirmation page | §10.3 |
+| N-21 | Self-check [G2] | `apa doctor`: configuration, endpoints, sources, capability packs, host plugins, duplicate reminders; `--upgrade-check` | §15.5 |
+| N-22 | Backup, upgrade, rollback, uninstall [G3] | `apa backup create\|verify\|restore`; automatic snapshot before upgrade; migrations are additive only | §16.5 |
+| N-23 | Complete release artifacts and user documentation [G1, G4] | Prebuilt main binary, source programs, exts, plugin packages, deployment samples, a hash manifest; `apa version`; `docs/user/` | §16.6 |
+| N-24 | Three run tiers and release gates [H1, G5, Q6, Q7] | Kernel only, plus model endpoints, plus the first host: each of the three tiers stands on its own and is accepted on its own. The release gates come in two stages: development acceptance uses only test doubles and synthetic fixtures; verification against real dependencies (the three run tiers, two real scenarios, field verification items that need real dependencies) is carried out by the owner after upgrading locally, following checklist L1–L12, and is still a release prerequisite (D-03) | §2.4, §20.4 |
+| N-25 | Recovering events the old cascade wrongly dropped [D-01] | The owner puts back into the backlog the events within a given time range (optionally limited to sources) that the old cascade's judgment disposed of as ignored and that have no judgment record: preview the count first, then execute; idempotent, with an Event per event; afterwards they are rejudged by the new cascade only through the four backlog-release steps. CLI `apa source backlog restore`; API `GET /source-events/restorable`, `POST /source-events/restore`; command `inbound.backlog_restore` | §9.3, §14.3, Appendix B.1, B.2 |
+| N-26 | Web navigation rearranged | Top-level entries in three groups, "Handle, Work, Automation"; at the bottom of the navigation are the status light, "Settings" and "Diagnostics" (Status, Activity log, Background runs); pages under the same entry switch by tabs; on narrow screens the top bar holds only the four main paths and "More"; the proposal stream shows the pending count; the former "Judgment and calibration" is split into "Sources › Ignored ones, check a few" and "Automatic rules › Thresholds", and `/judgments/…` is rewritten to the former; the former "Capability pack views" merges into the type filter of the item list, and `/pack-views` is rewritten to items. All existing page addresses are unchanged | §4.1 |
+| N-27 | Settings › Models | The judge endpoint and the generate endpoint get their own page; locality is required when configuring a new endpoint; fetching models (`POST /settings/model-endpoints/models`) and testing the connection (`POST /settings/model-endpoints/test`, the same probe as `apa doctor`) neither change the policy; when a connection test succeeds against a saved endpoint that has an unrecovered failure, a probe-passed `run.finished` is recorded, and otherwise no Event is written (§15.2); stored keys are only sent to their original origin; `GET /settings/model-endpoints` gains `api_key_hint`, and the model endpoint details of `GET /doctor` gain `code` | §4.1, §14.14, §15.5, Appendix B.2 |
+| N-28 | Web interface language | Switchable between Chinese and English (Settings › General, the login page); the choice is stored locally in the browser and follows the browser by default; only interface copy and date formats switch, while server-side why/next, notifications, briefs and built-in prompts are unchanged; each page's copy is registered in `strings.ts`, and missing translations and Chinese literals in pages are caught by the build and checks | §4.1, §18 |
+| N-29 | Pause models | One global switch in "Settings › Models" pauses both the judge endpoint and the generate endpoint (the policy's `models_paused`, changed only on the Web): endpoint configuration and keys are kept, and while paused the kernel runs as if neither endpoint is configured; a new not-judged reason `models_paused`, which, like `model_unavailable`, is rejudged automatically within the rejudge window, and resuming does not trigger anything extra by itself; while paused, shadow scoring and release rejudging are refused (error code `models_paused`); the health view and the self-check show "Paused", which is not counted as an anomaly | §6.13, §8.7, §9.3, §15.2, §15.5, Appendix B.2, B.3 |
+| N-30 | Three read-only interfaces | `GET /deliveries/today` (the number of pushes through channels today and the limit, on the same basis as the daily limit), `GET /source-events/{id}/outbound-preview` (what a source event would actually send under each outbound scope, from the same code as outbound trimming), each item of `GET /rules` gains `class` (reminder rule or action rule), and `unjudged_backlog.detail` of `GET /health` gains `rejudge_days` (the automatic rejudge window from the run configuration, 0 means off); none write an Event | Appendix B.2, B.6 |
+| N-31 | Web value vocabulary and settings pages | Kernel values are shown in the interface only by their vocabulary names; IDs are visible only under "Show raw values" (Settings › General, stored locally in the browser); errors are shown in Chinese by error code; the vocabulary exists in Chinese and English, a missing word fails the build, and checks keep it aligned with the kernel values. Settings are split into pages by what the owner wants to do (Reminders and interruptions, I decide, Background permissions, and so on); old addresses and request bodies are unchanged | §4.1, §21.1 Decision 49 |
+| N-32 | Source display names and integration declarations | Every source has a name the owner recognizes, the interface refers to it by name everywhere, and the id appears only under "Show raw values"; the source programs shipped in the repository carry an integration declaration (`source.yaml`); when a registration has no name, the declaration's name is taken, and multiple instances of the same program get different names by `config`; when neither is available, registration is refused; `source.rename` renames, recording `source.renamed`; `GET /sources/declared-name` prefills the new registration form | §9.1, Appendix B.1, B.2, Appendix D.1 |
+| N-33 | Processing trail | Web: in a source's details, clicking a row in "Recent messages" expands its trail, and `/sources/events/<id>` opens it on its own; the "Timeline" of item details becomes the "Trail", starting with the source message. Where a source message came in, whether a rule or the judgment model screened it (which part of the thresholds), the result, whether drafting succeeded, and what the owner and Agents did afterwards, one sentence per line; an item's trail starts with the message it came from, and continues into the child items dispatched from it. `GET /source-events/{id}/trace`, `GET /items/{id}/trace`; the inbound disposition payload gains `draft`; spot-check conclusions are recorded separately as `inbound.spot_reviewed`; `GET /sources/{id}/events` gains `sort=recent` | §8.10, §9.3, §15.1, Appendix B.2, B.6 |
 
-**迁移**（只有八条涉及已有契约）：
+**Migration** (only eight entries touch existing contracts):
 
-| # | 迁移对象 | 做法 |
+| # | Migration target | Method |
 |---|---|---|
-| N-04 | CLI、API | `apa item list` 新增 `--q`、`--sort`、`--planned-for`，原有参数与输出不变；新路由只加不改 |
-| N-14 | 账本数据 | 已有积压原样保留。升级本身不触发重判；`unjudged_rejudge_days: 0` 的部署继续关闭自动重判。四步都由本人显式触发，不受这个开关与重判窗口限制 |
-| N-17 | 策略（配置） | 新键 `disturb.daily_cap`（默认 20）与 `disturb.mutes[]`。**已有部署升级后日上限即生效**，超出的提醒只留 Web 未读；不想要上限时设为 `0` |
-| N-22 | 数据目录 | 备份、恢复、升级预检都是新命令，不改已有目录结构；新增 `<APA_HOME>/backups/` |
-| N-25 | 账本数据、API | 新增未判定原因 `restored`，`GET /health` 的 `unjudged_backlog.detail` 新增 `restored` 计数；按枚举穷举判断的调用方要接受新值。升级不改动被旧级联忽略的事件，只有本人执行放回时才改变它们的处置 |
-| N-29 | 策略（配置）、账本数据、API | 新键 `models_paused`，已存策略没有它时读作不暂停，不改写旧版本；未判定原因新增 `models_paused`，`GET /health` 的 `model_unavailable.detail` 新增 `paused` 键与取值，按枚举穷举判断的调用方要接受新值（附录 B.6） |
-| N-32 | 账本数据、API、CLI | 来源登记加 `name` 一列，**账本结构版本 3 → 4**：版本 3 已在真实账本上冻结（决定 D-02），这一列另起版本 4，发布物结构版本为 4。已有来源在 `apa serve` 启动时补名（先按接入声明，没有声明的按类型起名并留一条健康说明）。登记仓库之外的来源程序以前可以不带名字，现在必须带，否则 400。迁移后旧二进制拒绝打开账本，回退只有恢复升级前快照，升级之后写入的内容会丢 |
-| N-33 | Event 载荷、事件类型 | 只增：处置载荷的 `draft` 与 `inbound.spot_reviewed` 只对升级之后的起草与抽检产生，已落盘的不改写、不迁移；旧的起草结果按理由前缀推断，推断不出显示"不清楚"；旧的"确实不用"只在判断记录上，过了保留期就看不到 |
+| N-04 | CLI, API | `apa item list` gains `--q`, `--sort`, `--planned-for`; existing parameters and output are unchanged; new routes are added only, nothing is changed |
+| N-14 | Ledger data | The existing backlog stays as it is. The upgrade itself does not trigger rejudging; deployments with `unjudged_rejudge_days: 0` keep automatic rejudging off. All four steps are triggered explicitly by the owner and are not limited by this switch or the rejudge window |
+| N-17 | Policy (configuration) | New keys `disturb.daily_cap` (default 20) and `disturb.mutes[]`. **On existing deployments the daily limit takes effect right after the upgrade**; reminders over the limit stay unread on the Web only; set it to `0` if you do not want a limit |
+| N-22 | Data directory | Backup, restore and the upgrade pre-check are all new commands and do not change the existing directory structure; `<APA_HOME>/backups/` is added |
+| N-25 | Ledger data, API | A new not-judged reason `restored`, and `unjudged_backlog.detail` of `GET /health` gains a `restored` count; callers that switch exhaustively over the enum must accept the new value. The upgrade does not change the events ignored by the old cascade; their disposition changes only when the owner puts them back |
+| N-29 | Policy (configuration), ledger data, API | New key `models_paused`; a stored policy without it reads as not paused, and old versions are not rewritten; a new not-judged reason `models_paused`, and `model_unavailable.detail` of `GET /health` gains a `paused` key and value; callers that switch exhaustively over the enum must accept the new value (Appendix B.6) |
+| N-32 | Ledger data, API, CLI | Source registrations get a `name` column, **ledger schema version 3 → 4**: version 3 is frozen on real ledgers (Decision D-02), so this column starts version 4, and the release artifact's schema version is 4. Existing sources get names when `apa serve` starts (first from the integration declaration; those without one are named by type, and a health note is left). Source programs outside the repository could previously be registered without a name; now a name is required, otherwise 400. After the migration, old binaries refuse to open the ledger; rollback is only by restoring the pre-upgrade snapshot, and content written after the upgrade is lost |
+| N-33 | Event payloads, event types | Additive only: the disposition payload's `draft` and `inbound.spot_reviewed` are only produced for drafting and spot checks after the upgrade; what is already on disk is not rewritten or migrated; old drafting results are inferred from the reason prefix, and when that is not possible, "Unknown" is shown; old "not needed" conclusions live only on judgment records and disappear once the retention period passes |
 
 ---
 
-## 三、默认值变更
+## 3. Default value changes
 
-| # | 变更 | 现行 | 修订后 | 落点 |
+| # | Change | Current | Revised | Where |
 |---|---|---|---|---|
-| V-01 | 提醒类规则的初始模式 [D1、Q2] | 一切规则初始 `observe` | 提醒类（`follow_up`、`stale`、截止提醒）初始 `auto`；动作类（含 `alert` 出口）仍是 `observe` | §14.8 |
-| V-02 | 入站把握低时的去向 [B1] | 把握低的"忽略"被丢 | 各级未定时留为建议并标"把握低" | §8.9 |
-| V-03 | web_only 初筛拿不准时 [F3] | 不升级 | 升级为只在 Web 回答 | §8.9、§14.4 |
-| V-04 | 送给外部端点的内容范围 [F4、Q8] | 正文原样发出 | 没有默认值，本人不选就不送；本机端点缺省全文 | §14.14 |
-| V-05 | 端点位置 [F4] | 无此概念 | 未声明按 `external` | §14.14 |
-| V-06 | 跟进到期 [D2、Q3] | 模型三选一 | 规则梯度；~~`follow-up-defer` 默认关闭~~ **已取消（2026-11-23）**：模板删除 | §7.3 |
-| V-07 | 邮件、日历事件的项目归属 [B3] | 邮件的内置规则写的是不归项目；要归到某个项目只能覆盖内置包 | 取来源的默认项目；规则声明 `project_by: draft` 时由起草从项目清单里选 | §9.3、附录 C.14 |
-| V-08 | 不确定带的起始值 [B2] | 单边阈值 | 入站初筛 0.15 / 0.60；对话预筛下限 0.10；web_only 初筛下限 0.20；~~投递推迟与跟进推迟上限 0.85~~（**已取消（2026-11-23）**）；回执核实门控下限 0.20。只写一端时两端同值，即没有不确定带 | §8.9 |
-| V-09 | 新增配置键的默认值 | — | `judge_endpoint.timeout_ms` 10000、`max_batch` 32、`max_material_chars` 8000；`judgment.spot_check.per_brief` 5；`backlog_release_per_day` 40；`judgment_retention_days` 180；`delegation_stall_after` 24h；`remind_rounds` 2；`stale_after` 14d；会话绝对有效期 30 天、空闲 7 天 | §16.2、附录 C |
-| V-10 | 界面语言的口径 [G7、Q13] | 未声明 | Web 界面中英可切换（N-28）；通知、简报、注入与内置提示词按部署语言（运行配置 `language`，默认英文，可设中文），CLI 为英文，写进发布说明 | §4.1、§16.2 |
-| V-11 | ~~助手的语气（人格）~~ | — | **已取消（2026-11-27）**：语气设置整条下掉（附录 B.6） | — |
-| V-12 | 简报与复盘开箱即有 [本人要求] | 实例要本人自己建，装好后没有简报；没有 Agent 时到点建一条"需要你处理"的事项 | 启动时为从没有过实例的 `brief`、`review` 各建一个默认安排（工作日 08:30、每周五 17:30，主机时区，开启），只建一次；Agent 还不能后台运行时周期简报到点跳过（记 `rule.skipped`，不建事项、不补跑）；简报页每个安排一张卡片，可改时间、项目与内容要求（实例参数 `instruction`，没写时用模板的 `default_instruction`），可立即跑一次（`instance.run`） | §3.6、§4.1、§7.3、§13.5、附录 B.2、C.7 |
+| V-01 | Initial mode of reminder rules [D1, Q2] | Every rule starts in `observe` | Reminder rules (`follow_up`, `stale`, due reminders) start in `auto`; action rules (including the `alert` outlet) still start in `observe` | §14.8 |
+| V-02 | Where inbound goes on low confidence [B1] | A low-confidence "ignore" is dropped | When every level is undecided, it stays as a proposal marked "low confidence" | §8.9 |
+| V-03 | When the web_only pre-screen is unsure [F3] | No escalation | Escalated to answerable on the Web only | §8.9, §14.4 |
+| V-04 | Scope of content sent to external endpoints [F4, Q8] | The body is sent as is | No default value; nothing is sent until the owner selects; local endpoints default to the full text | §14.14 |
+| V-05 | Endpoint locality [F4] | No such concept | `external` when not declared | §14.14 |
+| V-06 | Follow-ups coming due [D2, Q3] | The model's choice of three | A rule ladder; ~~`follow-up-defer` off by default~~ **Cancelled (2026-11-23)**: the template is removed | §7.3 |
+| V-07 | Project attribution of mail and calendar events [B3] | The built-in mail rule says no project; assigning a project required overriding the built-in pack | The source's default project is taken; when a rule declares `project_by: draft`, drafting picks from the project list | §9.3, Appendix C.14 |
+| V-08 | Starting values of the uncertainty band [B2] | One-sided threshold | Inbound pre-screen 0.15 / 0.60; chat pre-screen lower bound 0.10; web_only pre-screen lower bound 0.20; ~~delivery deferral and follow-up deferral upper bound 0.85~~ (**Cancelled (2026-11-23)**); report verification gate lower bound 0.20. When only one end is written, both ends take the same value, i.e. there is no uncertainty band | §8.9 |
+| V-09 | Defaults of new configuration keys | — | `judge_endpoint.timeout_ms` 10000, `max_batch` 32, `max_material_chars` 8000; `judgment.spot_check.per_brief` 5; `backlog_release_per_day` 40; `judgment_retention_days` 180; `delegation_stall_after` 24h; `remind_rounds` 2; `stale_after` 14d; absolute session lifetime 30 days, idle 7 days | §16.2, Appendix C |
+| V-10 | Interface language policy [G7, Q13] | Not declared | The Web interface switches between Chinese and English (N-28); notifications, briefs, injected text and built-in prompts follow the deployment language (run configuration `language`, English by default, Chinese optional), the CLI is in English; this goes into the release notes | §4.1, §16.2 |
+| V-11 | ~~The assistant's tone (persona)~~ | — | **Cancelled (2026-11-27)**: the tone setting is removed entirely (Appendix B.6) | — |
+| V-12 | Briefs and weekly reviews available out of the box [requested by the owner] | Instances had to be created by the owner, so there was no brief after installation; without an Agent, an item "needs your handling" was created when due | At startup, one default schedule is created for each of `brief` and `review` that has never had an instance (weekdays 08:30, Fridays 17:30, host time zone, enabled), only once; while an Agent cannot yet run in the background, the periodic brief is skipped when due (recorded as `rule.skipped`, no item, no catch-up run); the briefs page has one card per schedule, where the time, project and content requirements (instance parameter `instruction`; when not written, the template's `default_instruction` is used) can be changed, and it can be run once now (`instance.run`) | §3.6, §4.1, §7.3, §13.5, Appendix B.2, C.7 |
 
-**迁移**：
+**Migration**:
 
-| # | 迁移对象 | 做法 |
+| # | Migration target | Method |
 |---|---|---|
-| V-01 | 账本里的规则模式 | 内置包的提醒类规则若仍是 v0.1 的初始 `observe` 且本人从未切换过，升级时切到 `auto`，逐条记 `rule.mode_changed`（操作者 system），并合并成一条健康类说明。本人切换过的保持原样；用户覆盖包里显式写 `observe` 或 `off` 的按包里的写法。动作类规则不变 |
-| V-04 | 来源登记 | 同 K-12 |
-| V-06 | 能力包、定时 | 同 K-16 |
-| V-07 | 能力包（配置） | 只为改邮件、日历的项目归属而覆盖 `inbound-triage` 的用户包不再需要：给来源设默认项目即可。已建事项的项目不变 |
-| V-08 | 策略（配置） | 新键 `judgment.bands[]` 覆盖模板声明的值，只在 Web 的"自动规则 › 筛选门槛"页改，记 Event。旧的单边阈值随 K-01 移除，不换算成新值 |
-| V-11 | ~~策略（配置）、CLI、API~~ | **已取消（2026-11-27）**，见附录 B.6 |
-| V-12 | 账本数据、能力包、API | 不迁移、不改结构：是否建过按 `instance.created` 事件判定，补建经 `instance.create` 落账、操作者 system；本人建过实例的包不补建。内置简报与复盘模板改为经 `instruction_path` 读内容要求，默认要求与原提示词同义；覆盖内置包、用到 `instruction_path` 的用户包须声明字符串参数 `instruction`。`GET /instances` 只增 `agent_ready`，`GET /packs` 只增 `default_instruction`，新路由 `POST /instances/{id}/run` |
+| V-01 | Rule modes in the ledger | If a reminder rule of a built-in pack is still in v0.1's initial `observe` and the owner never switched it, it is switched to `auto` at the upgrade, recording `rule.mode_changed` per rule (operator system), merged into one health note. Rules the owner switched keep their mode; rules in user override packs that explicitly say `observe` or `off` follow the pack. Action rules are unchanged |
+| V-04 | Source registrations | Same as K-12 |
+| V-06 | Capability packs, timers | Same as K-16 |
+| V-07 | Capability packs (configuration) | User packs that override `inbound-triage` only to change the project attribution of mail and calendar are no longer needed: set a default project on the source instead. The projects of existing items are unchanged |
+| V-08 | Policy (configuration) | The new key `judgment.bands[]` overrides the values declared by templates; it is changed only on the Web page "Automatic rules › Thresholds" and records an Event. The old one-sided thresholds are removed with K-01 and are not converted into new values |
+| V-11 | ~~Policy (configuration), CLI, API~~ | **Cancelled (2026-11-27)**, see Appendix B.6 |
+| V-12 | Ledger data, capability packs, API | No migration, no structural change: whether an instance has been created is decided by `instance.created` events; the backfill is recorded through `instance.create`, operator system; packs for which the owner has created an instance get no backfill. The built-in brief and weekly review templates now read the content requirements through `instruction_path`, and the default requirements mean the same as the original prompts; user packs that override a built-in pack and use `instruction_path` must declare the string parameter `instruction`. `GET /instances` only adds `agent_ready`, `GET /packs` only adds `default_instruction`, and there is a new route `POST /instances/{id}/run` |
 
 ---
 
-## 四、删除或收窄
+## 4. Removals or narrowing
 
-| # | 变更 | 说明 | 落点 |
+| # | Change | Explanation | Where |
 |---|---|---|---|
-| R-01 | 对话端点不再自报置信度 [B1、B2] | 判断型在对话端点上只回答案与"资料是否足够"；自报的概率不作为定案依据，协议里 `self_reported` 被拒绝 | §8.4、§8.8 |
-| R-02 | 投递阈值判定收窄为一道是非题 [B1] | 见 K-18 | §7.4 |
-| R-03 | 回执核实里判断型只做门控 [D6] | 判断型只回答"这份回执需要本人核实吗"；真假不由读自述的模型判断，需要查证时交本人。拉起任务型查证推到后续 | §8.9、§20.5 |
-| R-04 | 非私聊会话不接受凭原话的代答 [F2、Q9] | 见 K-15；不设可放开的开关 | §14.5 |
-| R-05 | "不做成本管理"的措辞 [G6、Q10] | 改为不计费、不限额、不按费用调度，但按级计数 | §2.2 |
-| R-06 | 对外定位 [H2、Q6] | 从"跨 harness"收窄为"面向已在用 harness 的人，本版支持一个宿主，接口按多 harness 设计"；第二个宿主是本版之后的第一优先 | §2.4、§20.5 |
-| R-07 | 主文档里的厂商与产品名 [Q14] | 全部改为类别；名字、版本与实测结论只在附录 A、附录 D。对比章节按类别改写 | 全文、§19 |
-| R-08 | 一个不对外的 harness 条目 | 原主文档与附录 A 里有一个不公开发行的 harness 的适配内容，整体删除；附录 A.4 的钩子全表由八个 harness 变为七个 | §11、附录 A |
-| R-09 | 其余 harness 的落地表降级 | 原 §11.3–§11.5 里未实现 harness 的表移到附录 A.6，标为调研结论，逐项挂 `MEAS-H2-*` 编号；主文档只保留通用映射与首批宿主 | §11、附录 A.6 |
-| R-10 | 明确写进非目标的项 [C8、C9、D7、E8、H3、Q11] | 产品边界：自动排程与工时（含工时系统对接；日历视图与时段规划界面已于 2026-11-20 移出非目标，决定 82）、多级项目层级、日记与人物档案、自动更换执行者、原生移动应用、与笔记软件双向同步。架构约束：由内核调用执行者、借宿主的模型做判断、调度包租约。专门的阅读功能包与哨兵功能包不做，写在决定 31 | §2.2、§21.1 |
+| R-01 | Chat endpoints no longer self-report confidence [B1, B2] | On chat endpoints the judge type only returns the answer and "whether the material is sufficient"; self-reported probabilities are not a basis for settling, and `self_reported` is rejected by the protocol | §8.4, §8.8 |
+| R-02 | Delivery threshold judgment narrowed to a yes/no question [B1] | See K-18 | §7.4 |
+| R-03 | The judge type only gates in report verification [D6] | The judge type only answers "does this report need the owner to verify it"; truth is not judged by a model reading the self-report, and when checking is needed, it goes to the owner. Starting a task type to check is deferred to later | §8.9, §20.5 |
+| R-04 | Non-direct sessions do not accept answering on behalf based on the owner's own words [F2, Q9] | See K-15; there is no switch to open it | §14.5 |
+| R-05 | Wording of "no cost management" [G6, Q10] | Changed to: no billing, no quotas, no scheduling by cost, but counts per level | §2.2 |
+| R-06 | External positioning [H2, Q6] | Narrowed from "cross-harness" to "for people who already use a harness; this release supports one host, and the interfaces are designed for multiple harnesses"; the second host is the first priority after this release | §2.4, §20.5 |
+| R-07 | Vendor and product names in the main document [Q14] | All changed to categories; names, versions and field verification conclusions only appear in Appendix A and Appendix D. The comparison chapter is rewritten by category | Whole document, §19 |
+| R-08 | A harness entry that is not public | Adaptation content for a harness that is not publicly distributed, in the former main document and Appendix A, is removed entirely; the full hook table in Appendix A.4 goes from eight harnesses to seven | §11, Appendix A |
+| R-09 | Rollout tables of the other harnesses demoted | The tables for unimplemented harnesses in the former §11.3–§11.5 move to Appendix A.6, marked as research conclusions, each with a `MEAS-H2-*` number; the main document keeps only the generic mapping and the first host | §11, Appendix A.6 |
+| R-10 | Items explicitly written into the non-goals [C8, C9, D7, E8, H3, Q11] | Product boundary: automatic scheduling and working hours (including integration with time-tracking systems; the calendar view and the time-slot planning interface were moved out of the non-goals on 2026-11-20, Decision 82), multi-level project hierarchies, journals and people profiles, automatic replacement of executors, native mobile apps, two-way sync with note apps. Architectural constraints: the kernel calling executors, borrowing the host's model for judgments, lease-based scheduling of packs. Dedicated reading packs and sentinel packs are not built, as written in Decision 31 | §2.2, §21.1 |
 
-**迁移**：
+**Migration**:
 
-| # | 迁移对象 | 做法 |
+| # | Migration target | Method |
 |---|---|---|
-| R-01 | 能力包、Event | 同 K-01。v0.1 判断 Event 里的自报置信度原样保留，不再被读取 |
-| R-03 | 能力包 | 内置 `delegation` 包的核实模板改写为门控题；v0.1 已有的回执核验结论不变 |
-| R-08 | 文档 | 只删文档。实现里若有对应的声明文件或适配代码，由维护者另行决定去留，不在本修订范围 |
+| R-01 | Capability packs, Event | Same as K-01. Self-reported confidence in v0.1 judgment Events stays as it is and is no longer read |
+| R-03 | Capability packs | The verification template of the built-in `delegation` pack is rewritten as a gate question; existing v0.1 report verification conclusions are unchanged |
+| R-08 | Documentation | Documentation only. If the implementation has a corresponding declaration file or adaptation code, the maintainers decide separately whether to keep it; that is outside this revision |
 
 ---
 
-## 五、文档结构与订正（不计入统计）
+## 5. Documentation structure and corrections (not counted in the statistics)
 
-| # | 内容 |
+| # | Content |
 |---|---|
-| S-01 | 文档顶部新增"本修订采用的决定"表（14 项）与命名约定 |
-| S-02 | 状态行去掉"尚无代码"；`AGENTS.md` 同步，并补入 v0.2.0 的红线与非目标 |
-| S-03 | 订正判断型的描述与技术选型的矛盾：判断型有两种后端，分类端点只回概率，对话端点回答案加结构化输出（§8.1、§18） |
-| S-04 | 订正被误替换的占位符与残留的旧术语 |
-| S-05 | 新增 §2.3 七条承诺、§2.4 三档运行形态、§3.12–§3.14 三个场景、§6.16、§8.8–§8.10、§14.14、§15.5、§16.5、§16.6 |
-| S-06 | §20 重写：v0.1 的里程碑表收成基线索引；v0.2.0 的范围、工作组、发布门槛、后续 |
-| S-07 | §21.1 新增决定 28–44（28–41 即 14 项拍板，42–44 是本修订新增），更新决定 3、6、9、10、14、15、20、24、26、27；§21.2 新增风险 25–32，更新 6、9、13、15、17、18，风险 19、20 改写为类别表述；§21.3 的实测项逐条有编号、证实方、兜底与写回位置 |
-| S-08 | 新增附录 D（适配对象与实测结论）；附录 B 新增 B.5、B.6；附录 C 新增 C.11 的兼容表 |
-| S-09 | 图：新增判断分层图（§8）与入站流水线图（§9.3，替换原来的级联示意）；架构图里的名字改为类别并重新出图。领域模型图重画，加入判断记录实体及其关系（D-04） |
+| S-01 | A table of "decisions adopted by this revision" (14 entries) and naming conventions added at the top of the document |
+| S-02 | "No code yet" removed from the status line; `AGENTS.md` synchronized, with the v0.2.0 red lines and non-goals added |
+| S-03 | Corrected the contradiction between the description of the judge type and the technology choices: the judge type has two backends; the classification endpoint only returns probabilities, and the chat endpoint returns an answer plus structured output (§8.1, §18) |
+| S-04 | Corrected wrongly substituted placeholders and leftover old terms |
+| S-05 | Added §2.3 seven commitments, §2.4 three run tiers, §3.12–§3.14 three scenarios, §6.16, §8.8–§8.10, §14.14, §15.5, §16.5, §16.6 |
+| S-06 | §20 rewritten: the v0.1 milestone table condensed into a baseline index; scope, work groups, release gates and later work for v0.2.0 |
+| S-07 | §21.1 adds Decisions 28–44 (28–41 are the 14 rulings, 42–44 are new in this revision) and updates Decisions 3, 6, 9, 10, 14, 15, 20, 24, 26, 27; §21.2 adds Risks 25–32 and updates 6, 9, 13, 15, 17, 18, and Risks 19 and 20 are rewritten in category terms; each field verification item in §21.3 has a number, who confirms it, a fallback and where it is written back |
+| S-08 | Added Appendix D (adaptation targets and field verification conclusions); Appendix B adds B.5 and B.6; Appendix C adds the compatibility table in C.11 |
+| S-09 | Diagrams: added the judgment layers diagram (§8) and the inbound pipeline diagram (§9.3, replacing the former cascade sketch); names in the architecture diagram changed to categories and the diagram re-exported. The domain model diagram is redrawn to include the judgment record entity and its relationships (D-04) |
 
 ---
 
-## 六、与评审结论不一致的地方
+## 6. Where this revision differs from the review conclusions
 
-### 6.1 推翻的细节
+### 6.1 Overturned details
 
-| # | 评审结论里的写法 | 本修订的做法 | 理由 |
+| # | What the review conclusions said | What this revision does | Rationale |
 |---|---|---|---|
-| 1 | 每级判断留痕写进事件载荷（B2、5.8） | 单独的判断记录，不进 Event 日志；Event 只引用 id（K-05） | 判断量远大于状态变更量，写进追加日志会让审计流被噪声淹没，也没法按保留期清理；校准统计要按题汇总，不适合从事件流里反推 |
-| 2 | 条件命中的提醒属于"只提醒本人"，随 D1 默认生效（A6、4.4 第 6 条） | `alert` 出口归动作类，初始只观察，且必须带字段条件（V-01） | 它由外部内容触发，外部发送者可以借它把任意内容推到本人面前；跟进与久未推进的触发源在账本内，不存在这个问题 |
-| 3 | 核验门控：带内与高于上限进入核验，端点不可用时交本人（5.4） | 门控题改成"这份回执需要本人核实吗"：是与未定都交本人核实；端点都不可用时不运行，回执标"未核验"（R-03） | 评审结论把任务型查证排在后续（D6），本版门控之后没有"核验"这一步可进，只能交本人。端点不可用时把每份回执都交本人，会在端点故障期间制造一批打扰，标"未核验"与 v0.1 的行为一致 |
-| 4 | 投递阈值：高于上限时"降低打扰"，手段未限定（5.4） | ~~只留一种手段：推迟到合并窗口之后单独投递（K-18）~~ **已取消（2026-11-23）**：模型不再参与投递，见 K-18 | 三选一里的"只留 Web 未读"等于模型替本人压下一条决策，不符合"模型判断只能收紧"的单调方向 |
-| 5 | 外发控制排在第 4 组，与日上限、静音并列（第 9 节） | 提前到关键路径上的 W2，与两端点同做 | 裁剪发生在组织每一次模型调用的地方，与两端点是同一段代码；分两次做等于改两遍调用路径，而且端点接通之后不该有"未受控地外发"的窗口 |
-| 6 | "判断未定"的事件在判断配置变化后重新进入重判（5.7 第 2 条） | 新的级联不再产生"未定"这种未判定原因（各级未定时留为建议）；旧数据里的一次性视同 `model_unavailable` 参与重判，不记判断时的配置版本（K-08） | 评审结论的做法要给每条未定事件记住当时的端点配置才能判断"变没变"；把握低不再丢之后这类事件不会再产生，为存量数据加一个字段不值得 |
-| 7 | 适配对象的名字只留在各自的适配目录与说明里（Q14） | 另设附录 D，集中收纳来源工具、渠道、端点的名字与实测结论 | 主文档去掉名字以后，实测结论需要一个文档内的落脚处，否则 §21.3 的"写回"没有位置 |
+| 1 | Each level of judgment leaves its trail in the event payload (B2, 5.8) | A separate judgment record, not in the Event log; the Event only references the id (K-05) | The volume of judgments far exceeds the volume of state changes; writing them into the append-only log would drown the audit stream in noise and make retention-based cleanup impossible; calibration statistics are aggregated per question and are not suited to being reconstructed from the event stream |
+| 2 | Reminders on matched conditions belong to "only remind the owner" and take effect by default with D1 (A6, 4.4 item 6) | The `alert` outlet is an action rule, starts in observe only, and must have field conditions (V-01) | It is triggered by outside content, so an outside sender could use it to push arbitrary content in front of the owner; follow-ups and stale items are triggered from within the ledger, so this problem does not exist for them |
+| 3 | Verification gate: inside the band and above the upper bound go to verification, and when the endpoint is unavailable, to the owner (5.4) | The gate question becomes "does this report need the owner to verify it": both yes and undecided go to the owner for verification; when no endpoint is available it does not run, and the report is marked "Not verified" (R-03) | The review conclusions deferred task-type checking (D6), so in this release there is no "verification" step after the gate, and it can only go to the owner. Sending every report to the owner when endpoints are unavailable would create a burst of interruptions during an endpoint outage; marking "Not verified" matches v0.1 behavior |
+| 4 | Delivery threshold: above the upper bound, "reduce interruption", with no limit on the means (5.4) | ~~Only one means is kept: defer to a separate delivery after the merge window (K-18)~~ **Cancelled (2026-11-23)**: models no longer take part in delivery, see K-18 | In the choice of three, "keep unread on the Web only" amounts to a model suppressing a decision for the owner, which goes against the monotonic direction that "model judgments can only tighten" |
+| 5 | Outbound control in group 4, alongside the daily limit and mute (section 9) | Moved forward onto the critical path in W2, done together with the two endpoints | Trimming happens where each model call is assembled, which is the same code as the two endpoints; doing it in two passes means changing the call path twice, and once the endpoints are connected there should be no window of "uncontrolled outbound" |
+| 6 | Events with "judgment undecided" re-enter rejudging after the judgment configuration changes (5.7 item 2) | The new cascade no longer produces the not-judged reason "undecided" (when every level is undecided, it stays as a proposal); in old data it is treated once as `model_unavailable` and rejudged, without recording the configuration version at judgment time (K-08) | The approach in the review conclusions would require remembering the endpoint configuration for each undecided event to tell "whether it changed"; since low confidence is no longer dropped, such events will no longer be produced, and adding a field for existing data is not worth it |
+| 7 | Names of adaptation targets stay only in their own adaptation directories and descriptions (Q14) | A separate Appendix D collects the names of source tools, channels and endpoints and their field verification conclusions | With names removed from the main document, field verification conclusions need a place within the documents; otherwise "written back" in §21.3 would have nowhere to go |
 
-### 6.2 评审结论没有写、本修订补定的
+### 6.2 What the review conclusions did not cover and this revision settles
 
-| # | 问题 | 本修订的做法 | 理由 |
+| # | Question | What this revision does | Rationale |
 |---|---|---|---|
-| 8 | 能力包字段变了，要不要格式版本号 | 不设，加载器按字段识别，带已移除字段的包整包拒绝（K-01） | 用户包数量极少，拒绝加提示比双格式解析简单，也不会出现"半新半旧"的包 |
-| 9 | 会话类型未知或宿主没有上报时怎么办 | 一律拒绝凭原话的代答，没有兼容期（K-15） | 这是安全防线，兼容期等于默认放开。代价是插件必须与内核同时升级，已写进迁移说明 |
-| 10 | 抽检结论由谁提交 | 只在 Web 提交，CLI 与持委派凭据的 agent 只读 | 抽检结论会改变校准数据并把事件转成建议，是本人的判断 |
-| 11 | 只需要一个方向门槛的判断怎么写不确定带 | 模板只写一端时两端同值，即单一门槛、没有中间带（V-08） | 预筛、初筛从严、推迟都只需要一个方向，强制成对会让人随手填一个没有依据的数 |
-| 12 | 提醒类规则能不能在包里声明为不生效 | 开箱生效是缺省；包作者仍可写 `off` 或 `observe`（V-01） | 给第三方包和谨慎的用户留一个不改内核的关法 |
-| 13 | 对比章节去掉产品名后，与具体产品有关的两条风险怎么办 | 风险 19、20 改写为类别表述后保留 | 风险本身（服务商一侧的鉴权摩擦、商业产品覆盖同一场景）仍然成立 |
+| 8 | Capability pack fields changed; is a format version number needed | None; the loader recognizes packs by their fields, and packs with removed fields are rejected as a whole (K-01) | There are very few user packs; rejecting with a hint is simpler than parsing two formats, and there will be no "half new, half old" packs |
+| 9 | What if the session kind is unknown or the host does not report it | Answering on behalf based on the owner's own words is always rejected, with no compatibility period (K-15) | This is a safety barrier, and a compatibility period would mean it is open by default. The cost is that plugins must be upgraded together with the kernel, which is written into the migration notes |
+| 10 | Who submits spot-check conclusions | Submitted only on the Web; the CLI and agents holding delegation credentials are read-only | Spot-check conclusions change calibration data and turn events into proposals; they are the owner's judgment |
+| 11 | How to write the uncertainty band for a judgment that needs a threshold in only one direction | When a template writes only one end, both ends take the same value, i.e. a single threshold with no middle band (V-08) | Pre-screening, strict pre-screening and deferral all need only one direction; forcing a pair would make people fill in a number with no basis |
+| 12 | Can a pack declare reminder rules as not in effect | Effective out of the box is the default; pack authors can still write `off` or `observe` (V-01) | Leaves third-party packs and cautious users a way to turn it off without changing the kernel |
+| 13 | After product names are removed from the comparison chapter, what happens to the two risks tied to specific products | Risks 19 and 20 are kept, rewritten in category terms | The risks themselves (authentication friction on the provider side, commercial products covering the same scenarios) still hold |
 
 ---
 
-## 七、已知未覆盖
+## 7. Known gaps
 
-1. **判断质量相关的数值都是起点。** 不确定带起始值、日上限、每日放开数量由 §21.3 的实测项在本版内校正，结论写回文档。
+1. **All values related to judgment quality are starting points.** The starting values of the uncertainty band, the daily limit and the daily release count are corrected within this release by the field verification items in §21.3, and the conclusions are written back to the documents.
 
-原列的另两项（v0.1 期间被旧级联忽略的事件不在重判范围、领域模型图没有重画）已在设计确认时处理，见第九节 D-01、D-04。
+The other two items originally listed (events ignored by the old cascade during v0.1 being outside the rejudge scope, and the domain model diagram not having been redrawn) were handled at design confirmation; see D-01 and D-04 in section 9.
 
 ---
 
-## 八、"首版必须"能力的落点对照
+## 8. Where the "required for the first release" capabilities land
 
-| 能力 | 条目 | 能力 | 条目 | 能力 | 条目 |
+| Capability | Entries | Capability | Entries | Capability | Entries |
 |---|---|---|---|---|---|
-| A2 | K-07、N-01 | C2 | N-03 | F2 | K-15、R-04 |
-| A3 | K-10、K-11、N-02 | C3 | K-13、N-04 | F3 | V-03 |
-| A4 | N-03 | C4 | K-13、K-14、N-05 | F4 | K-12、N-19、V-04、V-05 |
+| A2 | K-07, N-01 | C2 | N-03 | F2 | K-15, R-04 |
+| A3 | K-10, K-11, N-02 | C3 | K-13, N-04 | F3 | V-03 |
+| A4 | N-03 | C4 | K-13, K-14, N-05 | F4 | K-12, N-19, V-04, V-05 |
 | A5 | K-17 | D1 | V-01 | G1 | N-23 |
-| A6 | K-07、K-09、N-07 | D2 | K-16、V-06 | G2 | N-21 |
-| A7 | K-07、N-06 | D3 | N-15 | G3 | N-22 |
-| B1 | K-01、K-02、V-02、R-01 | D4 | N-16 | G4 | N-23 |
-| B2 | K-01、K-03、K-04、K-05、N-13、V-08 | D5 | K-19 | G5 | N-24 |
-| B3 | K-06、K-12、V-07 | E2 | K-20、N-18 | G6 | K-05、N-11、R-05 |
-| B4 | K-06 | E3 | K-13、N-10 | H1 | N-24 |
-| B5 | K-13、N-08、N-09 | E4 | N-17 | | |
-| B6 | K-05、N-11、N-12 | | | | |
+| A6 | K-07, K-09, N-07 | D2 | K-16, V-06 | G2 | N-21 |
+| A7 | K-07, N-06 | D3 | N-15 | G3 | N-22 |
+| B1 | K-01, K-02, V-02, R-01 | D4 | N-16 | G4 | N-23 |
+| B2 | K-01, K-03, K-04, K-05, N-13, V-08 | D5 | K-19 | G5 | N-24 |
+| B3 | K-06, K-12, V-07 | E2 | K-20, N-18 | G6 | K-05, N-11, R-05 |
+| B4 | K-06 | E3 | K-13, N-10 | H1 | N-24 |
+| B5 | K-13, N-08, N-09 | E4 | N-17 | | |
+| B6 | K-05, N-11, N-12 | | | | |
 
-评审结论里分档为"后续版本"的项（A8、A9、B7、B8、C5–C7、D6、E5–E7、F5、F6、H2）在 §20.5；"不做"的项（C8、C9、D7、E8、H3）在 §2.2。
+The items the review conclusions classify as "later releases" (A8, A9, B7, B8, C5–C7, D6, E5–E7, F5, F6, H2) are in §20.5; the "not doing" items (C8, C9, D7, E8, H3) are in §2.2.
 
 ---
 
-## 九、设计确认时的决定
+## 9. Decisions at design confirmation
 
-设计确认时，本人对修订中留待决定的四个问题作了答复。下表是每项的结论与落点；章节号指修订后的文档。
+At design confirmation, the owner answered the four questions the revision had left open. The table below gives each conclusion and where it lands; section numbers refer to the revised documents.
 
-| # | 问题 | 结论 | 落点 |
+| # | Question | Conclusion | Where |
 |---|---|---|---|
-| D-01 | v0.1 期间被旧级联以低把握忽略的事件要不要补救 | **要。** 新增本人操作"把旧级联忽略的事件放回积压"（N-25），归 W4。范围：指定时间段（按落盘时间，必填）与可选来源内，处置为 `ignored`、最近一次处置由内核依旧级联的判断写入、没有判断记录的事件；v0.1 的自报置信度不作筛选条件，范围内全部放回，数量由预览与每日上限控制。先预览（只读）再执行；执行时每条转 `unjudged`、原因 `restored`，各记一条 `inbound.disposed`；幂等。放回的事件只经积压放开的四步走新的级联重判，不参与自动重判、不转 `expired`，不绕过初筛。授权：只能本人发起，按现有规则定为第二档：Web，或 delegate 附本人原话，不接受授权单，运行凭据与无人值守路径不可用。不定为只在 Web 的理由：它与积压放开同类，只让事件重新进入判断，产生的建议仍要本人接受，放回的事件可再忽略，不属于 web_only 类，也不改策略、不确定带或外发范围 | 主文档 §4.1、§6.10、§9.3、§14.3、§16.5、§17.1、§17.2、§20.3（W4）、§20.4（门槛 2、清单 L6）、§21.1 决定 43、45；附录 B.1、B.2、B.6 |
-| D-02 | 已有部署是否在发布前就跟主干升级 | **跟。** 账本结构版本 3 在第一次有真实账本升级到它之后冻结；此后（含发布前）的结构变更另起迁移、版本依次递增，已被真实账本应用过的迁移不修改、不合并。发布物的 `schema.ledger` 取发布时主干上的最新版本；升级演练覆盖从版本 2 起的整条迁移链与每个已冻结的版本 | 主文档 §16.5、§20.4（门槛 2）、§21.1 决定 46；附录 B.5 |
-| D-03 | 两条实景验收的前提是否具备 | **实景验收不进开发编排。** 开发编排只用替身验收（分类端点替身、会同题重答的对话端点替身、带积压的合成账本夹具等）；依赖真实模型端点、真实宿主、真实渠道账号、测试邮箱日历仓库或需要本人到场的验收项和实测项，都移出开发编排，改为开发完成后由本人把自己的部署升级到主干版本、按"升级后本机验证清单"（L1–L12）在真实环境里验证。真实端点与真实宿主的端到端验证仍是发布前提。发布门槛重排为五项：1 各组验收、2 升级与回退演练（合成夹具）、3 实测项有结论（开发验收部分）、4 缺陷清零，均为开发验收；5 本机升级验证。原门槛 3、4、5 并入清单 L7–L11；原门槛 2 里需要真实账本的部分并入 L1–L5；原门槛 6 拆入新门槛 3 与 5；原门槛 7 为新门槛 4。决定表第 7 项改为"真实端点与真实宿主的端到端验证仍是发布前提，但由本人在本机升级后执行，不在开发编排里自动化" | 主文档开头决定表第 7 项、§1.4、§3.11、§18、§20.3、§20.4、§21.1 决定 34、§21.2 风险 29、30、§21.3；附录 A.5、附录 D |
-| D-04 | 领域模型图是否需要重画 | **重画。** 图上加入判断记录实体（归运行队列，与 Run 同组），以及它的关系：事项 1 : N、来源事件 1 : N（初筛、影子打分、抽检），Event 载荷引用它的 id（虚线，判断记录本身不进 Event）；框内注明由外呼调用器写入、默认保留 180 天。说明卡片同步：运行队列加入判断记录，只在 Web 设置的项加入端点、不确定带、抽检结论与外发范围 | `docs/diagrams/domain-model.html` 与 `.png`（§6.1） |
+| D-01 | Should events that the old cascade ignored with low confidence during v0.1 be recovered | **Yes.** A new owner operation, "put events ignored by the old cascade back into the backlog" (N-25), belongs to W4. Scope: within a given time range (by time written to disk, required) and optional sources, events whose disposition is `ignored`, whose latest disposition was written by the kernel from the old cascade's judgment, and that have no judgment record; v0.1's self-reported confidence is not a filter condition, everything in scope is put back, and the volume is controlled by the preview and the daily limit. Preview (read-only) first, then execute; on execution each event moves to `unjudged` with reason `restored`, each recording one `inbound.disposed`; idempotent. Events put back are rejudged by the new cascade only through the four backlog-release steps; they do not take part in automatic rejudging, do not move to `expired`, and do not bypass the pre-screen. Authorization: only the owner can start it; under the existing rules it is tier 2: the Web, or a delegate with the owner's own words attached; grants are not accepted, and run credentials and unattended paths cannot use it. The reason it is not Web-only: it is of the same kind as backlog release, it only lets events re-enter judgment, the proposals it produces still have to be accepted by the owner, events put back can be ignored again, it does not belong to the web_only categories, and it does not change the policy, the uncertainty band or the outbound scope | Main document §4.1, §6.10, §9.3, §14.3, §16.5, §17.1, §17.2, §20.3 (W4), §20.4 (gate 2, checklist L6), §21.1 Decisions 43, 45; Appendix B.1, B.2, B.6 |
+| D-02 | Should existing deployments follow trunk upgrades before the release | **Yes.** Ledger schema version 3 is frozen once the first real ledger has been upgraded to it; after that (including before the release), structural changes start new migrations with increasing version numbers, and migrations already applied by real ledgers are not modified or merged. The release artifact's `schema.ledger` takes the latest version on trunk at release time; the upgrade rehearsal covers the whole migration chain from version 2 and every frozen version | Main document §16.5, §20.4 (gate 2), §21.1 Decision 46; Appendix B.5 |
+| D-03 | Are the prerequisites for the two real-scenario acceptances in place | **Real-scenario acceptance is not part of development orchestration.** Development orchestration uses only test-double acceptance (a classification endpoint test double, a chat endpoint test double that re-answers the same question, a synthetic ledger fixture with a backlog, and so on); acceptance items and field verification items that depend on real model endpoints, a real host, real channel accounts, test mailboxes, calendars and repositories, or that need the owner present, are all moved out of development orchestration; instead, after development is complete, the owner upgrades their own deployment to the trunk version and verifies in the real environment following the "local verification checklist after upgrade" (L1–L12). End-to-end verification with real endpoints and a real host remains a release prerequisite. The release gates are rearranged into five: 1 acceptance per group, 2 upgrade and rollback rehearsal (synthetic fixtures), 3 field verification items have conclusions (development acceptance part), 4 defects cleared, all development acceptance; 5 local upgrade verification. Former gates 3, 4 and 5 merge into checklist L7–L11; the part of former gate 2 that needs a real ledger merges into L1–L5; former gate 6 is split into new gates 3 and 5; former gate 7 becomes new gate 4. Item 7 of the decision table changes to "end-to-end verification with real endpoints and a real host remains a release prerequisite, but it is carried out by the owner after a local upgrade and is not automated in development orchestration" | Item 7 of the decision table at the top of the main document, §1.4, §3.11, §18, §20.3, §20.4, §21.1 Decision 34, §21.2 Risks 29, 30, §21.3; Appendix A.5, Appendix D |
+| D-04 | Does the domain model diagram need to be redrawn | **Yes, redraw it.** The diagram adds the judgment record entity (in the run queue, grouped with Run) and its relationships: item 1 : N, source event 1 : N (pre-screen, shadow scoring, spot check), and Event payloads reference its id (dashed line; the judgment record itself does not enter the Event log); the box notes that it is written by the outcall invoker and retained for 180 days by default. The description cards are synchronized: the run queue includes judgment records, and the items set only on the Web include endpoints, uncertainty bands, spot-check conclusions and outbound scopes | `docs/diagrams/domain-model.html` and `.png` (§6.1) |
 
 ---
 
-## 十、工作台能力迭代
+## 10. Workbench capability iteration
 
-v0.2.0 发布前追加的一个迭代，补齐"把 APA 当作唯一的工作台"时缺的通用能力。采用的 19 项决定在主文档开头的第二张决定表（第 15–33 项）与 §21.1 决定 58–76；工作组是 §20.3 的 W16–W24；实景验收是 §20.4 的 L14–L24。本节逐条列出改动，凡涉及账本、事件载荷、配置、API、CLI 的都写明迁移。
+An iteration added before the v0.2.0 release, filling in the general capabilities that were missing when "using APA as the only workbench". The 19 decisions adopted are in the second decision table at the top of the main document (items 15–33) and in §21.1 Decisions 58–76; the work groups are W16–W24 in §20.3; real-scenario acceptance is L14–L24 in §20.4. This section lists the changes one by one, and every change that touches the ledger, event payloads, configuration, the API or the CLI states its migration.
 
-| 能力 | 内容 | 工作组 |
+| Capability | Content | Work group |
 |---|---|---|
-| 来源原文完整保留 | 账本存完整原文；派生内容与原文分开；裁剪只在调用模型时；Web 查看；存储统计、保留期与物理删除 | W17 |
-| 带原始时间的导入 | ~~`import.apply`、幂等、专用授权单、Web 上传~~（已取消，2026-11-20，主文档决定 83）；导入标记（旧数据只读）、按 `origin` 查询 | W18 |
-| 链接型材料与笔记库 | 链接型材料、笔记库登记与打开方式、回执链接自动登记、预填新建页 | W19 |
-| 简报资料扩展 | 日程、新增建议、待决策、到期与等待、当天活动；按实例的窗口；带来源原文 | W20 |
-| 抽取与起草对齐、紧急建议即时提醒 | 同一组字段、同一份清单、同一条合并路径；`prescreen: none`；`notify_urgent` | W21 |
-| CLI 字段补齐、聊天里处置 | `--deadline`、`--origin`、`--ext`；三个代答工具；一对一聊天界面的识别 | W22 |
-| 没有到期日的提醒事项 | 按列表配置；`reminder.open` | W23 |
+| Source originals kept in full | The ledger stores the complete original; derived content is kept apart from the original; trimming happens only when calling a model; viewable on the Web; storage statistics, retention periods and permanent deletion | W17 |
+| Import with original timestamps | ~~`import.apply`, idempotency, a dedicated grant, Web upload~~ (Cancelled, 2026-11-20, main document Decision 83); import markers (old data read-only), queries by `origin` | W18 |
+| Link materials and note vaults | Link materials, note vault registration and how they open, automatic registration of report links, a prefilled new-item page | W19 |
+| Extended brief material | Calendar events, new proposals, pending decisions, due and waiting items, the day's activity; a window per instance; with source originals | W20 |
+| Aligned extraction and drafting, immediate reminders for urgent proposals | The same set of fields, the same list, the same merge path; `prescreen: none`; `notify_urgent` | W21 |
+| CLI fields completed, handling in chat | `--deadline`, `--origin`, `--ext`; three answer-on-behalf tools; recognizing one-to-one chat interfaces | W22 |
+| Reminders without a due date | Configured per list; `reminder.open` | W23 |
 
-### 10.1 账本结构（全部收在结构版本 7 → 8 一次迁移里）
+### 10.1 Ledger structure (all in a single migration, schema version 7 → 8)
 
-- **WB-01 原文表。** 新增一张来源原文表，每行是一条事件的一个部分（`body`、`original`、`headers`、`attachments`、`messages`），带媒体类型、字节数、内容哈希与内容。§6.10。
-  **迁移**：只增表。已有来源事件不搬：它们的正文仍在事件表原来的列里，读取时先看原文表、没有再读原列。
-- **WB-02 来源事件表加两列。** 原文总字节数、完整程度（`full`、`partial`、`legacy`、`purged`）。§6.10。
-  **迁移**：只增列；完整程度的列默认值是 `legacy`，所以已有的行不必改写就都是"升级前落盘"，新落盘的行显式写值。已有事件的原文字节数留空，存储页对它们按原列的长度现算。
-- **WB-03 Event 表加两列。** 导入批次、实际写入时刻。§6.7。
-  **迁移**：只增列，已有事件为空，即普通事件；已有 Event 的载荷不改。
-- **WB-04 事项表加导入信息与 `origin` 索引。** 一列记导入批次与写入时刻；按 `origin.source`、`origin.ref` 的表达式索引。§6.3、§7.1。
-  **迁移**：只增列与索引，已有事项的导入信息为空。索引建在已有数据上，不要求唯一。
-- **WB-05 导入批次与导入对照两张表。** 批次：来源名、操作者、授权单、条数、时间。对照：（来源名，记录类型，外部 id）到账本对象 id，唯一。§7.1。
-  **迁移**：只增表。
-- **WB-06 材料表加形态与位置两列。** 形态 `hosted`、`owned`、`link`；位置只对链接型有值，（项目，位置）在链接型上唯一。§6.6、§12.8。
-  **迁移**：只增列；已有材料的形态列为空，读取时按原规则推定（有仓库位置的是托管型，其余是自有型），不改写已有行。
-- **WB-07 来源登记加原文保留天数一列。** §6.15。
-  **迁移**：只增列，已有来源为空，即不清理。
-- **WB-08 结构版本号。** 附录 B.5 的 `schema.ledger` 由 7 变 8。
-  **迁移**：升级时自动留快照；迁移后旧二进制拒绝打开账本，回退只能用升级前快照，升级后落盘的来源事件、导入的内容与链接型材料不在快照里（§16.5）。结构版本 8 在第一次被真实账本应用后冻结，之后的结构变更另起 9。升级演练的夹具见 §20.4 门槛 2。
+- **WB-01 Original table.** A new source original table; each row is one part of an event (`body`, `original`, `headers`, `attachments`, `messages`), with media type, byte count, content hash and content. §6.10.
+  **Migration**: additive table only. Existing source events are not moved: their body stays in the original column of the event table, and reads look at the original table first and fall back to the original column.
+- **WB-02 Two columns added to the source event table.** Total byte count of the original, and completeness (`full`, `partial`, `legacy`, `purged`). §6.10.
+  **Migration**: additive columns only; the completeness column defaults to `legacy`, so existing rows are all "written to disk before the upgrade" without being rewritten, and newly written rows set the value explicitly. The original byte count of existing events is left empty, and the storage page computes it on the fly from the length of the original column.
+- **WB-03 Two columns added to the Event table.** Import batch, actual write time. §6.7.
+  **Migration**: additive columns only; empty for existing events, which means ordinary events; payloads of existing Events are not changed.
+- **WB-04 Import information and an `origin` index added to the item table.** One column records the import batch and write time; an expression index on `origin.source`, `origin.ref`. §6.3, §7.1.
+  **Migration**: additive column and index only; import information of existing items is empty. The index is built on existing data and is not required to be unique.
+- **WB-05 Two tables: import batches and import mappings.** Batch: source name, operator, grant, count, time. Mapping: (source name, record type, external id) to ledger object id, unique. §7.1.
+  **Migration**: additive tables only.
+- **WB-06 Two columns added to the material table: form and location.** Form `hosted`, `owned`, `link`; location only has a value for link materials, and (project, location) is unique among link materials. §6.6, §12.8.
+  **Migration**: additive columns only; the form column of existing materials is empty and is inferred on read by the original rule (those with a repository location are hosted, the rest are owned); existing rows are not rewritten.
+- **WB-07 A column for original retention days added to source registrations.** §6.15.
+  **Migration**: additive column only; empty for existing sources, which means no cleanup.
+- **WB-08 Schema version number.** `schema.ledger` in Appendix B.5 goes from 7 to 8.
+  **Migration**: a snapshot is taken automatically at the upgrade; after the migration, old binaries refuse to open the ledger, rollback is only possible with the pre-upgrade snapshot, and source events, imported content and link materials written after the upgrade are not in the snapshot (§16.5). Schema version 8 is frozen once it has been applied to a real ledger for the first time; later structural changes start 9. The upgrade rehearsal fixtures are in §20.4 gate 2.
 
-不需要结构迁移的：笔记库登记与生成端点的资料预算在策略里；导入用授权单的 `import` 段在授权单内容里；紧急判断在事项的建议信息里；简报的取材窗口在简报事项的 `spec` 里；回执的多个链接在证据里；判断记录的裁剪量在逐级结果里。这些都是已有 JSON 字段里的新键，旧数据没有这些键，按"没有"读。
+Not needing a structural migration: note vault registration and the generate endpoint's material budget are in the policy; the `import` section of import grants is in the grant content; the urgency judgment is in the item's proposal information; the brief's material window is in the brief item's `spec`; multiple report links are in the evidence; the trimmed amount of judgment records is in the per-level results. These are all new keys in existing JSON fields; old data lacks these keys and reads as "absent".
 
-### 10.2 事件载荷与事件类型
+### 10.2 Event payloads and event types
 
-- **WB-09 信封新增 `imported`、`recorded_at`。** 只出现在导入事件上。§6.7、附录 B.4。
-  **迁移**：只增字段。订阅流不含导入事件，订阅方不需要改；读 `GET /audit/events` 的调用方会看到两个新的可选字段。
-- **WB-10 新增对外事件类型 `import.completed`。** 每个导入请求记一条，载荷含 `source`、`created`、`existing`、`invalid`；同一批次分几次请求提交时每次各记一条。附录 B.4。
-  **迁移**：事件类型只增不改；遇到不处理的类型应跳过并推进游标，与此前的约定相同。
-- **WB-11 入站处置载荷新增 `material`。** 这次调用送出的资料字符数、裁剪前的字符数与裁剪方式。§8.4。
-  **迁移**：只增字段；已落盘的处置没有它，处理经过对旧数据不显示裁剪量。
-- **WB-12 回执证据新增 `links[]`。** `link` 仍是第一个。§7.5。
-  **迁移**：只增字段。
-- **WB-13 进展与阶段变更的载荷新增可选的 `precision`。** 只在导入写入时出现。§7.1。
-  **迁移**：只增字段。
-- **WB-14 新增内部审计事件。** 原文按保留期清除（按来源、按轮）、附件取回、链接型材料登记、紧急提醒的观察记录沿用 `rule.observed`。都不进对外事件类型表。
-  **迁移**：无。
+- **WB-09 The envelope gains `imported`, `recorded_at`.** They appear only on imported events. §6.7, Appendix B.4.
+  **Migration**: additive fields only. The subscription stream excludes imported events, so subscribers need no change; callers reading `GET /audit/events` will see two new optional fields.
+- **WB-10 New outward event type `import.completed`.** One per import request, with a payload containing `source`, `created`, `existing`, `invalid`; when one batch is submitted in several requests, each request records one. Appendix B.4.
+  **Migration**: event types are additive only; a type that is not handled should be skipped and the cursor advanced, the same convention as before.
+- **WB-11 The inbound disposition payload gains `material`.** The number of material characters sent in this call, the character count before trimming, and the trimming method. §8.4.
+  **Migration**: additive field only; dispositions already on disk lack it, and the processing trail does not show the trimmed amount for old data.
+- **WB-12 Report evidence gains `links[]`.** `link` is still the first one. §7.5.
+  **Migration**: additive field only.
+- **WB-13 Payloads of progress and phase changes gain an optional `precision`.** It appears only on writes from imports. §7.1.
+  **Migration**: additive field only.
+- **WB-14 New internal audit events.** Clearing originals by retention period (by source, by round), fetching attachments, registering link materials; observation records of urgent reminders reuse `rule.observed`. None of them enter the outward event type table.
+  **Migration**: none.
 
-### 10.3 配置、策略与授权
+### 10.3 Configuration, policy and authorization
 
-- **WB-15 运行配置新增 `max_source_event_mb`（默认 16）。** 单条来源事件原文的上限，超过整条拒收。§16.2。
-  **迁移**：旧配置文件不必改。升级前能入账、升级后会被拒收的只有单条超过 16 MiB 的事件，此前各内置来源都把正文截在 16 KiB 以内，不会碰到。
-- **WB-16 运行配置新增 `max_webhook_body_mb`（默认 1）。** 此前是写死的 1 MiB。§9.5。
-  **迁移**：默认值与此前相同，行为不变。
-- **WB-17 策略新增 `note_vaults`。** 笔记库登记。§6.13、§12.8。
-  **迁移**：已存的策略版本没有这个键，读作没有登记，不改写。
-- **WB-18 生成端点新增 `max_material_chars`（默认 24000）。** §8.4。
-  **迁移**：已存的策略版本没有这个键，读作默认值。**行为变化**：此前生成端点的资料没有预算；升级后超过 24000 个字符的资料会被裁剪并留痕。此前各来源把正文截在 16 KiB 以内，所以对已有来源的实际输入量影响不大，变化主要来自原文变长。
-- **WB-19 授权单：`item.progress` 可授权；~~新增导入专用单~~（已取消，2026-11-20，主文档决定 83）。** §6.13、§14.5。
-  **迁移**：已签发的单内容不可改，不会多出权限；要让 Agent 凭授权单记进展或导入，由本人在 Web 新签。文档此前已把 `item.progress` 列为可用授权单，实现没有放行，这次对齐。
-- ~~**WB-20 第二档新增"只接受授权单"的判定。** 只有 `import.apply`。~~（已取消，2026-11-20，主文档决定 83）。§14.5。
-  **迁移**：新命令，无存量调用。
-- **WB-21 来源登记新增 `content_retention_days`。** 只在 Web 设。§6.15。
-  **迁移**：见 WB-07。
-- **WB-22 来源程序的接入声明新增可选的 `content` 段。** 目前只有 `attachments: fetch`。附录 D.8。
-  **迁移**：可选；不写即不支持取回。
-- **WB-23 首批 harness 插件的环境变量 `APA_DIRECT_PLATFORMS`。** 本人声明哪些入口是只有自己的。附录 A.5。
-  **迁移**：可选；不设时判定与此前相同，只多出内置名单里的入口。插件与内核一同升级。
+- **WB-15 The run configuration gains `max_source_event_mb` (default 16).** The upper limit on the original of a single source event; an event over it is rejected as a whole. §16.2.
+  **Migration**: old configuration files need no change. The only events accepted before the upgrade but rejected after it are single events over 16 MiB; until now every built-in source truncated the body to under 16 KiB, so they will not hit it.
+- **WB-16 The run configuration gains `max_webhook_body_mb` (default 1).** It was previously hard-coded at 1 MiB. §9.5.
+  **Migration**: the default equals the previous value; behavior is unchanged.
+- **WB-17 The policy gains `note_vaults`.** Note vault registration. §6.13, §12.8.
+  **Migration**: stored policy versions lack this key, read as nothing registered, and are not rewritten.
+- **WB-18 The generate endpoint gains `max_material_chars` (default 24000).** §8.4.
+  **Migration**: stored policy versions lack this key and read it as the default. **Behavior change**: previously the generate endpoint's material had no budget; after the upgrade, material over 24000 characters is trimmed and the trimming is recorded. Until now sources truncated the body to under 16 KiB, so the actual input volume for existing sources is barely affected; the change comes mainly from longer originals.
+- **WB-19 Grants: `item.progress` can be granted; ~~a new dedicated import grant~~ (Cancelled, 2026-11-20, main document Decision 83).** §6.13, §14.5.
+  **Migration**: the content of issued grants cannot change, so no permissions are added; for an Agent to record progress or import on a grant, the owner signs a new one on the Web. The documentation already listed `item.progress` as grantable, but the implementation did not allow it; this aligns them.
+- ~~**WB-20 Tier 2 gains a "grant only" check.** Only `import.apply`.~~ (Cancelled, 2026-11-20, main document Decision 83). §14.5.
+  **Migration**: a new command, with no existing calls.
+- **WB-21 Source registrations gain `content_retention_days`.** Set only on the Web. §6.15.
+  **Migration**: see WB-07.
+- **WB-22 The integration declaration of source programs gains an optional `content` section.** Currently only `attachments: fetch`. Appendix D.8.
+  **Migration**: optional; when not written, fetching is not supported.
+- **WB-23 The environment variable `APA_DIRECT_PLATFORMS` of the first harness plugin.** The owner declares which entry points are theirs alone. Appendix A.5.
+  **Migration**: optional; when not set, the check is the same as before, only adding the entry points in the built-in list. The plugin is upgraded together with the kernel.
 
 ### 10.4 HTTP API
 
-- **WB-24 新路由。** ~~`POST /import`、`GET /imports`~~（已取消，2026-11-20，主文档决定 83）、`GET /source-events/{id}`、`POST /source-events/{id}/attachments/{n}/fetch`、`GET /storage`、`GET /note-vaults`、`GET/PUT /settings/note-vaults`、`PUT /settings/sources/{id}/content-retention`。附录 B.2。
-  **迁移**：只增。
-- **WB-25 来源事件列表不再带正文全文。** `GET /sources/{id}/events` 与 `GET /items/{id}/messages` 的 `detail` 改为至多 2000 个字符的预览，另带 `content` 清单。附录 B.6。
-  **迁移**：**调用方要改**：从列表里读全文的脚本与插件改用 `GET /source-events/{id}`。升级前落盘的事件在单条读取里照常返回原来的内容。
-- **WB-26 token 读来源原文受外发范围约束。** 附录 B.6、§14.14。
-  **迁移**：收紧，没有兼容期。需要 Agent 读到全文的来源，由本人把该来源对外部端点的范围选为全文。挂靠消息与已接受事项的内容不受影响。
-- **WB-27 已有路由的新增参数与字段。** `GET /items` 的 `origin_source`、`origin_ref`；`POST /materials` 带 `link`；`PATCH /materials/{id}` 改链接型材料的标题、kind 与标签；材料的 `form`、`link`、`open_url`；事项的 `imported`、`proposal.urgent`；`POST /items/{id}/report` 的 `link` 可为数组；`POST /settings/purge` 可删来源事件；`POST /settings/grants` 的 `import` 段；`/settings/model-endpoints` 的 `generate_endpoint.max_material_chars`；`GET /audit/events` 的 `imported` 筛选。附录 B.2。
-  **迁移**：只增；不带新参数时行为同前。
-- **WB-28 新的错误原因。** 退出码 23 的 `grant_required`、`import_source_mismatch`、`import_limit_exceeded`（导入取消后只读的历史值，不再产出）；被拒收事件的 `event_too_large`。附录 B.3。
-  **迁移**：没有新增退出码；按 `code` 穷举判断的调用方要接受新值。
+- **WB-24 New routes.** ~~`POST /import`, `GET /imports`~~ (Cancelled, 2026-11-20, main document Decision 83), `GET /source-events/{id}`, `POST /source-events/{id}/attachments/{n}/fetch`, `GET /storage`, `GET /note-vaults`, `GET/PUT /settings/note-vaults`, `PUT /settings/sources/{id}/content-retention`. Appendix B.2.
+  **Migration**: additive only.
+- **WB-25 Source event lists no longer carry the full body.** The `detail` of `GET /sources/{id}/events` and `GET /items/{id}/messages` becomes a preview of at most 2000 characters, with a separate `content` list. Appendix B.6.
+  **Migration**: **callers must change**: scripts and plugins that read the full text from the list switch to `GET /source-events/{id}`. Events written to disk before the upgrade return their original content as usual in single reads.
+- **WB-26 Token reads of source originals are bound by the outbound scope.** Appendix B.6, §14.14.
+  **Migration**: tightened, with no compatibility period. For sources whose full text an Agent needs to read, the owner sets that source's scope for external endpoints to the full text. Attached messages and the content of accepted items are unaffected.
+- **WB-27 New parameters and fields on existing routes.** `origin_source`, `origin_ref` on `GET /items`; `link` on `POST /materials`; `PATCH /materials/{id}` changes the title, kind and tags of link materials; the material's `form`, `link`, `open_url`; the item's `imported`, `proposal.urgent`; `link` of `POST /items/{id}/report` can be an array; `POST /settings/purge` can delete source events; the `import` section of `POST /settings/grants`; `generate_endpoint.max_material_chars` of `/settings/model-endpoints`; the `imported` filter of `GET /audit/events`. Appendix B.2.
+  **Migration**: additive only; without the new parameters, behavior is as before.
+- **WB-28 New error reasons.** For exit code 23: `grant_required`, `import_source_mismatch`, `import_limit_exceeded` (read-only historical values after imports were cancelled, no longer produced); `event_too_large` for rejected events. Appendix B.3.
+  **Migration**: no new exit codes; callers that switch exhaustively over `code` must accept the new values.
 
 ### 10.5 CLI
 
-- **WB-29 新命令。** ~~`apa import`~~（已取消，2026-11-20，主文档决定 83）、`apa source event`。附录 B.1。
-  **迁移**：只增。
-- **WB-30 已有命令的新增标志。** `apa item add`、`apa item update`、`apa propose` 的 `--deadline`、`--origin`、`--ext`；`apa item list` 的 `--origin-source`、`--origin-ref`；`apa material add --link --title`；`apa report` 的 `--link` 可重复；`apa proposals apply --file -`。附录 B.1。
-  **迁移**：只增；不带新标志时行为同前。
+- **WB-29 New commands.** ~~`apa import`~~ (Cancelled, 2026-11-20, main document Decision 83), `apa source event`. Appendix B.1.
+  **Migration**: additive only.
+- **WB-30 New flags on existing commands.** `--deadline`, `--origin`, `--ext` on `apa item add`, `apa item update`, `apa propose`; `--origin-source`, `--origin-ref` on `apa item list`; `apa material add --link --title`; `--link` of `apa report` can be repeated; `apa proposals apply --file -`. Appendix B.1.
+  **Migration**: additive only; without the new flags, behavior is as before.
 
-### 10.6 能力包与来源程序
+### 10.6 Capability packs and source programs
 
-- **WB-31 来源规则新增 `notify_urgent`；`prescreen` 新增保留字 `none`。** 附录 C.5、C.11。
-  **迁移**：用户包里名为 `none` 的提示词模板在加载时被拒绝，改名即可。声明 `notify_urgent` 的规则是动作类，初始 `observe`。
-- **WB-32 起草与抽取的输出字段。** 抽取的每条候选与起草同一组字段并加 `refs`；两者都加 `urgent`。附录 C.7。
-  **迁移**：只给标题、类别、摘要的旧输出仍被接受。覆盖了 `inbound-triage` 的用户包不改也能用，只是没有新字段带来的推荐与紧急提醒。
-- **WB-33 简报包。** 实例参数 `schedule_days`；`result_fields` 不再要求每节有 `project`；默认内容要求更新；资料文件新增五段与来源原文文件。附录 C.13、§7.3。
-  **迁移**：已有实例的参数不变。没写 `instruction` 的实例跟随新的默认内容要求；写过的不变。已有简报原样可读；按 `project` 分组的自定义视图要能处理没有 `project` 的节。
-- **WB-34 内置规则 `reminder-open`。** 附录 C.14、D.2。
-  **迁移**：只在来源配了 `undated_lists` 时才有 `reminder.open` 事件；覆盖了 `inbound-triage` 的用户包要自己加这条规则，否则这类事件按没有规则命中交初筛。
-- **WB-35 执行契约的原文字段与 `fetch` 模式。** `original`、`headers`、`attachments`、`content`；`detail` 的语义收紧为正文全文。§9.2。
-  **迁移**：全部可选，已有的来源程序不必修改。
-- **WB-36 内置来源程序去掉截断。** 逐个的取法与仍取不到的部分见附录 D.8。
-  **迁移**：已落盘的事件不改写、不回填。事件 id 的算法不变，所以升级后重新拉到的旧邮件仍被去重，不会因为正文变长而重复入账；也因此不会借重新拉取把旧事件补全。提醒事项的事件 id 含备注的摘要，不受影响。
-- **WB-37 提醒事项来源的 `undated_lists`。** 附录 D.2。
-  **迁移**：缺省为空，行为不变。
+- **WB-31 Source rules gain `notify_urgent`; `prescreen` gains the reserved word `none`.** Appendix C.5, C.11.
+  **Migration**: prompt templates named `none` in user packs are rejected at load time; renaming them is enough. Rules that declare `notify_urgent` are action rules and start in `observe`.
+- **WB-32 Output fields of drafting and extraction.** Each extracted candidate uses the same set of fields as drafting, plus `refs`; both gain `urgent`. Appendix C.7.
+  **Migration**: old output with only title, category and summary is still accepted. User packs that override `inbound-triage` keep working unchanged, only without the recommendations and urgent reminders the new fields bring.
+- **WB-33 The brief pack.** Instance parameter `schedule_days`; `result_fields` no longer requires `project` in every section; the default content requirements are updated; the material file gains five sections and a source original file. Appendix C.13, §7.3.
+  **Migration**: parameters of existing instances are unchanged. Instances without `instruction` follow the new default content requirements; those that have it are unchanged. Existing briefs remain readable as they are; custom views that group by `project` must handle sections without `project`.
+- **WB-34 Built-in rule `reminder-open`.** Appendix C.14, D.2.
+  **Migration**: `reminder.open` events only exist when the source has `undated_lists` configured; user packs that override `inbound-triage` must add this rule themselves, otherwise such events go to the pre-screen as matching no rule.
+- **WB-35 Original fields and `fetch` mode in the execution contract.** `original`, `headers`, `attachments`, `content`; the semantics of `detail` are tightened to the full body. §9.2.
+  **Migration**: all optional; existing source programs need no changes.
+- **WB-36 Truncation removed from the built-in source programs.** How each one fetches, and the parts that still cannot be fetched, are in Appendix D.8.
+  **Migration**: events already on disk are not rewritten or backfilled. The event id algorithm is unchanged, so old mail fetched again after the upgrade is still deduplicated and is not recorded twice because its body is longer; for the same reason, refetching does not complete old events. The event ids of reminders include a digest of the notes and are unaffected.
+- **WB-37 `undated_lists` for the reminders source.** Appendix D.2.
+  **Migration**: empty by default; behavior is unchanged.
 
-### 10.7 行为变化
+### 10.7 Behavior changes
 
-- **WB-38 建议事项的正文不再整份复制来源原文。** 超过 4000 个字符的只写前 4000 个字符并指回来源事件。§9.3。
-  **迁移**：已有事项不改。
-- **WB-39 抽取的候选走合并路径。** 可能并入 7 天内已有的建议。§9.3。
-  **迁移**：无数据迁移；同一件事在两段消息里各被抽出一次时，升级后是一条建议而不是两条。
-- **WB-40 久未推进与跟进的起算。** 导入的事项从导入时刻起算。§7.1、§7.3。
-  **迁移**：只影响导入的事项。
-- **WB-41 webhook 映射产出的事件自带请求体原文。** §9.5。
-  **迁移**：只对升级后收到的请求生效，已落盘的事件不补。
+- **WB-38 The body of a proposed item no longer copies the whole source original.** For more than 4000 characters, only the first 4000 characters are written, with a pointer back to the source event. §9.3.
+  **Migration**: existing items are unchanged.
+- **WB-39 Extracted candidates go through the merge path.** They may be merged into an existing proposal from the last 7 days. §9.3.
+  **Migration**: no data migration; when the same matter is extracted once from each of two message segments, after the upgrade it is one proposal instead of two.
+- **WB-40 Start point for stale items and follow-ups.** Imported items count from the time of import. §7.1, §7.3.
+  **Migration**: affects imported items only.
+- **WB-41 Events produced by webhook mappings carry the original request body.** §9.5.
+  **Migration**: takes effect only for requests received after the upgrade; events already on disk are not backfilled.
 
-### 10.8 订正（不计入上面的条数）
+### 10.8 Corrections (not counted in the entries above)
 
-- 附录 B.1 把 `item.progress`、`delegate.dispatch`、`delegate.dispatch_update` 列在"可用授权单"一列，实现的可授权动作集合里没有它们。以文档为准，W22 对齐实现。
-- 一个内置来源程序的注释说内核只保留 64 KiB 的输出，实际的上限是 `max_source_output_mb`；W17 改来源程序时一并订正。
-- 用户文档 `docs/user/upgrade.md` 的清单标题写的是 L1–L12，正文已到 L13；本次改为 L1–L24。
+- Appendix B.1 listed `item.progress`, `delegate.dispatch`, `delegate.dispatch_update` in the "grantable" column, but the implementation's set of grantable actions did not include them. The documentation is authoritative; W22 aligns the implementation.
+- A comment in one built-in source program said the kernel keeps only 64 KiB of output; the actual limit is `max_source_output_mb`. W17 corrects it while changing the source program.
+- The checklist title in the user document `docs/user/upgrade.md` said L1–L12 while the body already reached L13; it is now L1–L24.
 
-### 10.9 与需求分析不一致的地方
+### 10.9 Where this differs from the requirements analysis
 
-本迭代的需求来自一份把已有工作台迁入 APA 的分析。下面几处没有照搬，理由一并写明：
+The requirements for this iteration come from an analysis of moving an existing workbench into APA. The following points were not adopted as written; the reasons are given:
 
-| # | 需求里的写法 | 本设计的做法 | 理由 |
+| # | What the requirements said | What this design does | Rationale |
 |---|---|---|---|
-| 1 | 带导入标记的事件"在一处被拦下，不分发给任何订阅方" | 事件日志提供全量与"现场"两种读法，各订阅方改用后者 | 内核没有统一的分发点，订阅方各自持游标读日志；能做到的"一处"是读取函数，而不是分发器 |
-| 2 | 授权单的范围写明来源名和条数上限 | 给授权单加专用的 `import` 段，并规定导入单只能含这一个动作、必须带有效期 | 现有的范围只有项目、类别、事项与"全部"，表达不了条数；与其他动作同单会让一张长期单带上批量写入 |
-| 3 | 项目按名字幂等 | 先按（来源名，外部 id）的对照，没有对照才按名字绑定已有项目 | 只按名字，项目在导入后改了名，重放就会多建一个 |
-| 4 | 笔记库根登记 APA 主机上的目录，文件不在时 Web 显示"找不到文件" | 只登记库名与打开方式，不登记目录，不检查文件是否存在 | 检查存在与只读预览都要内核读本机目录；预览不进本版（决定 68），只为"找不到文件"的提示开这个口子不值得 |
-| 5 | 导入时把事项正文里的文档链接登记成链接型材料 | 导入不带材料，导入后用普通命令登记 | 让导入与链接型材料两组可以并行，也让导入的记录类型保持两种 |
-| 6 | 抽取与起草的输出加一个紧急判断，规则声明后命中的建议产出提醒 | 表述为"规则开启后都在提醒之列，模型只剔除可以等的"，没有给出判断的不提醒 | 与不变量 12 一致：模型的判断只能让打扰变少。效果相同，但保守默认因此是"不提醒" |
-| 7 | 预筛与抽取带"未关闭事项候选清单" | 一份至多 100 条、按相关度排序的清单，三步共用 | 清单要有界；起草原有的"至多 8 条"对按会话聚合的消息太少 |
-| 8 | 来源原文保留期一项作废 | 默认不清理，但保留"按来源可选保留天数"与物理删除 | 完整保存之后，本人要有办法把某一类或某一条彻底删掉；默认值仍是不清理 |
+| 1 | Events with an import marker "are stopped in one place and not distributed to any subscriber" | The event log offers two ways of reading, full and "live", and each subscriber switches to the latter | The kernel has no single distribution point; subscribers each hold a cursor and read the log; the "one place" that can be achieved is the read function, not a dispatcher |
+| 2 | The grant's scope states the source name and a count limit | Grants get a dedicated `import` section, and an import grant may contain only this one action and must have an expiry | The existing scopes are only project, category, item and "all", which cannot express a count; sharing a grant with other actions would give a long-term grant bulk write power |
+| 3 | Projects are idempotent by name | First by the (source name, external id) mapping; only without a mapping bind to an existing project by name | By name alone, if a project is renamed after import, a replay creates another one |
+| 4 | Note vault roots register a directory on the APA host, and when a file is missing the Web shows "File not found" | Only the vault name and how it opens are registered, not a directory, and whether a file exists is not checked | Checking existence and read-only previews both require the kernel to read local directories; previews are not in this release (Decision 68), and opening that path just for a "File not found" hint is not worth it |
+| 5 | On import, document links in item bodies are registered as link materials | Imports carry no materials; register them with ordinary commands after import | Lets the import and link material groups proceed in parallel, and keeps the imported record types at two |
+| 6 | The output of extraction and drafting adds an urgency judgment, and once a rule declares it, matching proposals produce reminders | Stated as "once the rule is enabled, all of them are reminded, and the model only removes those that can wait"; those without a judgment are not reminded | Consistent with invariant 12: model judgments can only reduce interruption. The effect is the same, but the safe default is therefore "no reminder" |
+| 7 | Pre-screening and extraction carry an "open item candidate list" | One list of at most 100 entries, sorted by relevance, shared by the three steps | The list must be bounded; drafting's original "at most 8" is too few for messages aggregated per session |
+| 8 | The retention period for source originals is dropped | No cleanup by default, but "optional retention days per source" and permanent deletion are kept | Once everything is kept, the owner needs a way to delete a category or a single entry completely; the default is still no cleanup |
 
-### 10.10 留给计划确认的一点
+### 10.10 One point left for plan confirmation
 
-**紧急建议即时提醒与不变量 12 的关系。** 不变量 12 规定打扰类的判断只能让打扰变少。本设计把紧急提醒表述为"本人开启的规则决定提醒，模型只剔除可以等的"（决定 73），因此不改不变量的文字。如果认为这仍是"模型输出促成了一次打扰"，另一种做法是改不变量 12，为"本人逐条规则开启、受日上限与静音约束的紧急提醒"写一条明示的例外；两种做法下的实现相同，差别只在不变量怎么写。本设计采用前者。
+**How immediate reminders for urgent proposals relate to invariant 12.** Invariant 12 says interruption-type judgments can only reduce interruption. This design states urgent reminders as "the rule the owner enabled decides the reminder, and the model only removes those that can wait" (Decision 73), so the wording of the invariant is unchanged. If this is still seen as "model output causing an interruption", the alternative is to change invariant 12 and write an explicit exception for "urgent reminders enabled rule by rule by the owner, bound by the daily limit and mute"; the implementation is the same under both approaches, and the only difference is how the invariant is worded. This design adopts the former.

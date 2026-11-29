@@ -19,12 +19,12 @@ func TestBacklogReleaseConclusionWrittenBackToSection89(t *testing.T) {
 		t.Fatal("section 8.9 not found")
 	}
 	sec := s[i:j]
-	for _, want := range []string{"合成夹具上用分类端点与对话端点的替身验收", "backlog_release_per_day", "0.15", "0.60", "L5", "没有"} {
+	for _, want := range []string{"accepted on a synthetic fixture using stand-ins for the classification endpoint and the chat endpoint", "backlog_release_per_day", "0.15", "0.60", "L5", "**not** concluded"} {
 		if !strings.Contains(sec, want) {
 			t.Fatalf("§8.9 lacks %q", want)
 		}
 	}
-	if strings.Contains(sec, "已校准") && !strings.Contains(sec, "没有") {
+	if strings.Contains(sec, "calibrated") && !strings.Contains(sec, "**not** concluded") {
 		t.Fatal("§8.9 must not claim the band is calibrated")
 	}
 }

@@ -17,13 +17,13 @@ func TestSpikeSubstituteConclusionsWrittenBack(t *testing.T) {
 		return string(b)
 	}
 	design := read("../../../docs/solution-design.md")
-	i := strings.Index(design, "**开发验收的替身结论**")
+	i := strings.Index(design, "**Stand-in conclusions from development acceptance**")
 	if i < 0 {
 		t.Fatal("§8.8 lacks substitute conclusions")
 	}
 	sec := design[i:]
-	sec = sec[:strings.Index(sec, "**不算分类端点的**")]
-	for _, w := range []string{"ACT-JDP-06", "ACT-JDP-07", "ACT-JDP-08", "TestChatLogprobsConversion", "尚未在真实端点上确认", "L8"} {
+	sec = sec[:strings.Index(sec, "**Not a classification endpoint**")]
+	for _, w := range []string{"ACT-JDP-06", "ACT-JDP-07", "ACT-JDP-08", "TestChatLogprobsConversion", "have not yet been confirmed on real endpoints", "L8"} {
 		if !strings.Contains(sec, w) {
 			t.Errorf("§8.8 conclusions miss %q", w)
 		}
@@ -35,12 +35,12 @@ func TestSpikeSubstituteConclusionsWrittenBack(t *testing.T) {
 				row = l
 			}
 		}
-		if !strings.Contains(row, "替身部分已验证，见 §8.8") {
+		if !strings.Contains(row, "test-double part verified, see §8.8") {
 			t.Errorf("§21.3 row %s not updated", id)
 		}
 	}
 	appx := read("../../../docs/appendix-d-adapters.md")
-	if strings.Count(appx, "替身上验证（主文档 §8.8）") != 2 {
+	if strings.Count(appx, "test double (main document §8.8)") != 2 {
 		t.Error("appendix D.7 not updated")
 	}
 	web := read("../../../web/src/features/settings-models/SettingsModelsPage.tsx")

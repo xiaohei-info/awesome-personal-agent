@@ -1,223 +1,410 @@
-# awesome-personal-agent（APA）
-
-Developed with [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica)
-
-**让 agent harness 具备主观能动性，成为你真正的个人助手。**
-
-APA 是架在 Agent 之上的开源、自部署的一层。Agent 指运行 agent 的工具，如 Hermes、Claude Code、Codex CLI，业内也叫 agent harness。
-
-Agent 很能干，但只在被调用时才动：任务跑完没人看，对方不回没人催，三个 session 同时等你拍板。它是一件冷冰冰的工具，要你替它记事、替它盯着。APA 给它补上主观能动性：了解你手上的事，有条不紊地安排和推进，重复的事按你批准的规则自己处理，只在需要你决定时才来问一个具体问题。
-
-所以 APA 不是对话工具，也不是开发工具。它是你的个人助手，工作和生活里的事都归它跟，工具链和模型都不用换。
-
-Agent 管怎么把活干完，APA 管事情有没有人盯、什么时候该找你。
-
-*APA is an open-source, self-hosted layer on top of an Agent. An Agent is capable but passive: it only moves when called. APA gives it initiative, so it knows what you have on your plate, keeps things moving after the session ends, handles repeat work under rules you approved, and only interrupts you when a decision is really yours. You and your agents share one workbench: delegate from an item, discuss it and @ an executor, and search everything on it. It is a personal assistant, not another chat tool or developer tool.*
-
-## 为什么需要 APA
-
-Agent 已经很会干活：能写代码、查资料、操作工具、调用子 agent，模型和权限也由你自己配。困难出现在两次调用之间。它不知道你在等什么，不会自己醒来，也不会因为一件事到期了就来找你。
-
-它有能力，但没有主动性。主动性只好由人来补，人就成了 agent 之间的调度员和传话筒。这样做的代价是：
-
-- **每个 session 都在等你。** 三个终端开着三个 agent：一个问要不要改接口，一个等确认清理脚本，一个卡在权限提示上。你逐个切过去重读上下文；漏看一个，它就一直等下去。这些请求随进程消失，事后查不到谁同意了什么。
-- **每次开工都要从头交代。** 新会话再说一遍项目是什么、按什么规范做、上次定了什么。换 Agent 或换机器，再来一遍。
-- **事情过去了，没人替你记着。** 任务跑完，结果停在某个终端里；发出去的问题三天没回音；约好下周复查的事，只有你可能还记得。漏掉的常常是对别人的承诺。
-- **外面的事，要么进不来，要么全涌进来。** 续保通知躺在邮箱里，Issue 和报价回复各在各处。全接进来又要你自己筛，里面还可能夹着诱导 agent 的内容。
-- **没有一处能回答"我手上现在有哪些事"。** 周一在会话里让 agent 调研，周二在群里答应周五给结论，周三来了续保通知。窗口一关，只能翻历史。
-
-根因是：Agent 的生命周期是一次会话，事情的生命周期不是。
-
-多开 session 只会让等待翻倍。定时脚本能把 agent 叫醒，但记不住事项，也问不到人。Agent 自带的定时、网关和记忆能力差异很大，状态留在各自内部，无法跨 Agent 查询和审计。
-
-## 核心价值：主观能动性
-
-APA 只提供这一样东西：不等你开口，它自己发现事情、记着事情、推进事情，轮到你拿主意时才来找你。其他能力都围绕它构建。
-
-| 它会 | 具体是 |
-|---|---|
-| **了解你** | 工作和生活里的项目、事项、讨论、材料、决定和偏好规则都记在账上，新会话不用重新交代，需要时按词检索、逐级展开。这些是你可查、可改、可撤销的记录，不是从对话里推断的画像。个人记忆仍由 Agent 负责，APA 不重复保存，也不建关于你的档案 |
-| **有条不紊地安排和推进** | 事情不因会话关闭而停。到期的事、等别人的回复、派出去的工作都有系统盯着，到点给出该催、再等或建议放弃 |
-| **重复的事自己处理** | 你开启过的规则直接照做。会改状态、建事项或起运行的规则先只观察，看过它"本来会做什么"再打开；只提醒你的规则开箱生效 |
-| **只在需要你决策时才打扰** | 要决定的事进一个队列，一次一个具体问题，回一句话或选一个选项，事情就继续。新建议不触发提醒；其余提醒按静默、合并、阈值控制 |
-
-接入之后，你主要只做三件事：说清要什么、决定放开给 Agent 多少、回答只能由你拿主意的问题。
-
-## 主动的边界
-
-主动不等于替你做主。下面这些边界是敢把事情交出去的前提：
-
-- **每个 Agent 一张权限卡。** 动作分十组：查看、整理事项、处理来源事件、替我拍板、改日常规则与提醒、接入来源、数据去向、渠道、Agent 与执行者配置、物理删除。每组由你选"不允许"或"允许"，后果较大的可以限时开放，物理删除只能限时。新 Agent 默认只有前三组。
-- **有几件事只有你能做。** 改权限卡、签发和吊销钥匙、口令与会话、指定渠道里谁能回答，任何设置都开放不给 Agent。在 Web 上做这些和更改接入与配置类设置时，要在 10 分钟内输过口令。
-- **替你做决定要先放开。** 没开"替我拍板"时，Agent 只能提建议、提问题，等你在 Web 或已配对的渠道里回答；开了之后（可限定项目），它替你回答的每一条都可见、会另推提醒、可以撤回（已经触发的运行和外部动作撤不回）。聊天里的一句话不算授权，问题也不会超时自动按默认值处理。
-- **后台运行不另开后门。** 它和主会话按同一张权限卡判定，能用的工具（只读、可编辑、完全）由卡决定；默认只看你信任的发件人发来的消息。
-- **动手的规则默认只观察。** 由你或你放开了"改日常规则与提醒"的 Agent 切到自动；动作类规则内容一变，自动退回观察。
-- **外部内容只是资料。** 邮件、Issue 正文不会被当成指令。
-- **每一步都能回放。** `apa why <id>` 显示来源、命中的规则、判断结果、回执和谁作的决定；被拦下时说明是哪一组没开、去哪开。
-
-这些规则由 APA 的内核判定，不写在提示词里靠 agent 自律。
-
-它们也有范围：APA 管的是经过它流转的事项和决定。工具级权限和主机隔离仍归 Agent，agent 绕开 APA 直接调用工具时，APA 拦不住；能用终端的 Agent 如果和 APA 用同一个系统账号，也能直接碰到数据文件。所以 Agent 自己的权限要照常配好。
-
-## 接入之后的一天
-
-- **08:30** 工作日简报已经写好：昨晚哪些委派有了回执，今天什么到期，还有两件事等你决定。新会话开头，agent 看到一份工作台概览。
-- **11:00** 邮箱来了一封保险续保通知，GitHub 上来了一条新 Issue。两者筛过后进了建议流，没有提醒你。你空下来时看一眼，接受前者，丢弃后者。
-- **14:00** 手机上收到一条消息：一个 PR 要决定合并到哪个分支，有两个选项和一个推荐。回复选项，事情继续，不用打开电脑。
-- **15:00** 你在一个事项下写"这个方案有没有并发问题"，并 @ 一个执行者。它开工，回复出现在你那条发言下面。
-- **16:00** 上周问装修公司的报价还没有回音。系统判断该催了，提醒随下一次对话带到，你让 agent 发出催问。
-- **17:30** 续保方案要付款。你没把"替我拍板"放开给 Agent，卡片等你本人回复；APA 只记下你的决定，不替你付款。
-- **22:00** 静默时段开始，提醒留到明早。Agent 后台运行继续处理手头的事，需要你决定时就停下来等。
-
-这一天里，你没有逐个切换 session 查状态，也没有重复交代背景，只回答了几个具体问题。
-
-## 和其他做法的区别
-
-| | 只用 Agent | 商业个人 agent（Grok、Meta 的 Muse） | Agent + APA |
-|---|---|---|---|
-| 谁盯着事情 | 你。部分 Agent 带定时、网关或记忆，能力差异很大 | agent。Grok Automations 按计划或收到符合条件的邮件时运行；Grok Bot 在合上电脑后继续工作；Muse 在关闭应用后继续，情况变化或需要批准时回来找你 | APA 的时钟和来源事件，再叫起你的 Agent |
-| 在哪运行 | 你的机器 | 厂商托管的云端 | 你自己的主机 |
-| 模型和工具 | 你选 | 厂商定。Grok Bot 不提供模型选择；Muse 用 Muse Spark | 你选，沿用 Agent 的配置 |
-| 了解你什么 | 各 Agent 的记忆和指令文件 | 你的偏好和对你重要的事 | 工作现场，都是可查、可改、可撤销的记录；个人记忆仍归 Agent |
-| 敏感操作 | 取决于 Agent 的工具权限 | 执行前请你批准，如 Muse 在发邮件或购买前询问，Grok Bot 显示批准卡片 | 经 APA 的动作按你设的权限卡判定，由内核强制；授权类设置只有你能改 |
-| 上手成本 | 已经在用 | 低，厂商托管，不用自己部署 | 高，要自己部署和配置 |
-
-差别主要在谁拥有运行环境和事项状态。商业产品开箱即用，也能操作电脑和网页；APA 不提供执行环境，能做的动作取决于你接入的 Agent 和执行者。
-
-产品信息依据 2026-11 查阅的官方资料，可能变化：[Grok Automations](https://x.ai/news/grok-automations)、[Grok Bot FAQ](https://docs.x.ai/grok-bot/faq)、[Grok Bot 批准与安全](https://docs.x.ai/grok-bot/approvals-security-and-privacy)、[Muse 发布说明](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/)、[Muse 批准说明](https://www.meta.com/help/superintelligence/1385290430137537/)。
-
-APA 是独立的开源项目，与上述产品及其厂商没有关联。
-
-## 适合谁
-
-**适合：** 已经在用 Agent，想要一个能替你盯事、推进事情的个人助手，同时要保留工具链、模型选择和数据归属，也愿意自己部署的人。插件按 Agent 提供，当前提供 Hermes 插件。
-
-**不适合：**
-
-- 想要一个更好的聊天窗口或编码工具。这些是 Agent 的事，APA 不增强。
-- 没有在用 Agent，希望开箱即用。直接用商业产品更合适。
-- 团队协作。APA 是单用户系统。
-- 想让 agent 替你拿主意。APA 不做这件事。
-
-## 怎么做到
-
-**一条规则：执行归 Agent，状态归账本。** 账本是 APA 保存事项、项目和材料的数据库，也是唯一的真理源。
-
-主观能动性靠下面五项能力支撑：
-
-| 能力 | 做法 |
-|---|---|
-| 主动感知 | 来源程序定时拉取邮件、日历、提醒事项、GitHub、RSS/Atom 和通用 HTTP JSON，监视本地目录，外部系统也可经 webhook 推送，对话里冒出的事也能捕获。先按规则筛，规则判不了的交给模型。每个来源可选常规处理（先成建议）、只口头提醒或直接立项 |
-| 主动跟进 | 时钟跑在 APA 服务里，不依赖任何会话在线。到期后判断该催、再等还是建议放弃；委派的回执回到原事项；默认安排好工作日简报和每周复盘 |
-| 了解工作现场 | 账本记着事项、进展和决定，项目带材料和规范。会话开头给分组概览，之后只带变化，更多内容由 agent 检索 |
-| 一个工作台 | 工作、生活和日常事务进一本账。你和各个 Agent 在 Web、CLI 和渠道看到同一份状态，在事项上讨论、派活 |
-| 决策队列与打扰控制 | 要决定的事可挂起、可跨端回答、可追溯；建议和提醒分开，静默、合并、日上限由系统控制 |
-
-分工：
-
-| 归 Agent | 归 APA |
-|---|---|
-| agent loop、回合控制、聊天界面 | 事项、项目和材料的账本 |
-| 工具、沙箱、工具级权限 | 到期、跟进和周期任务的时钟 |
-| 模型选择、技能、子 agent | 外部事件的入站与筛选 |
-| 代码、文档和外部系统上的实际操作 | 决策队列、打扰控制和提醒的产出 |
-| 个人长期记忆 | 工作现场：项目、任务、材料、决定和偏好规则 |
-
-一件事的路径：
-
-1. 来源带来一个外部事件，比如一封邮件。
-2. 规则和模型判断它值不值得看，值得的变成一条建议。
-3. 你接受后，它成为事项，带上截止日。
-4. 工作从事项上委派给执行者（子 agent、外部 CLI 或人），执行者回执并附上结果，回执同时记成原事项的进展。
-5. 需要决定时，事项挂起，一个具体问题送到你那里。
-6. 你回答，事情继续；全过程都能回放。
-
-### 协作工作台
-
-任何 Agent 接入后，从 `apa guide` 和会话开头的概览就知道怎么用这个工作台。
-
-- **开场与增量：** 不属于某个项目的对话开头看到分组概览（等你决定、在途派活、今天、这段对话在跟的事、各项目未结事项），每组有条数上限，多出的给查询命令；之后只带有变化的事项。
-- **记事：** 工作台约定按权限卡生成：何时建事项、写进展、派活、关单。每次写入带会话身份，用于归属，不参与授权。对话里漏记的事由捕获补上，同一回合已经记下的只补充、不重复新建；把来源处理方式设为"直接立项"后（处理它的 Agent 要开着"替我拍板"），建议直接成为事项。
-- **登记执行者：** 一份接入声明可以登记多个执行者，声明里列出可选的模型和思考强度。声明经你在 Web 确认后生效；你可以给每个执行者定默认，单次委派也能在可选值里覆盖。
-- **托管委派：** `apa delegate --parent <事项> --assignee <执行者> --start` 建子事项并由 APA 拉起、计时、收结果；`--model`、`--thinking` 换模型和思考强度。别的机器上的执行者不拿运行凭据，按约定格式交回结果。APA 或接收通知的 Agent 重启后，完成通知不丢、不重复。
-- **自己派的活走同一条账：** Agent 用自己的工具派活，也记成同样的子事项、委派记录和回执（附带的插件自动记录，认不出的用 `apa dispatch add` 补记）。没挂到事项上的派活会持续提醒，直到 `apa dispatch attach` 或 `apa dispatch untrack`。这类活何时完成，取决于派出方回报。
-
-### 事项讨论区与 @Agent
-
-每个事项有一条讨论流：发言、回复、决定、派活与回报、外面来的消息按时间排在一起。
-
-- **@ 执行者就是开工。** 在进行中或等待中的事项里 @ 一个已登记的执行者，APA 建一个委派子事项并拉起它；它的回复就是结果，出现在你那条发言下面，评估类回复不必附 PR。
-- **接力有上限。** 执行者可以在回复里再 @ 别人；一条发言最多 @ 3 个，不能 @ 自己，同一事项上还在跑的执行者不能重复叫，连锁层数到顶即拒绝。有一个叫不动，整条不发送并说明原因。
-- **触发永远是显式的。** 不带 @ 的发言和回复不拉起任何运行。@ 常驻的主会话 Agent 时只通知它来回复。发送前能看到会叫起谁，发出后能看状态、停止运行。
-- **命令行等价：** `apa item thread <事项>` 读讨论；`apa item comment <事项> --text … [--reply-to <评论>] [--mention <执行者>]` 发言、回复和 @。
-
-### 上下文库与分层检索
-
-账本同时是你的工作上下文库，一个空白 Agent 接入后也能查清一件事的来龙去脉。
-
-- **一个入口：** `apa search <词>` 跨项目检索项目、事项（含进展）和材料，按相关度（BM25，标题权重更高）排名，中英文和混排都支持，给出命中位置和片段。已放弃的事项默认不列、只报条数；来源事件的标题与摘要要显式指定才搜。
-- **逐级展开：** 工作台概览 → 项目 → 事项清单或检索结果 → 事项详情（正文分段、最近进展）→ 来源原文。每一级都有上限，写明总量和下一步命令，不会一次灌满上下文。
-- **权限一致：** 搜得到的就是这把钥匙读得到的。检索不调模型，目前不做语义向量检索。
-- **和 Agent 记忆共存：** 项目、进展、决定和项目约定以账本为准；个人偏好、沟通习惯和人格仍放在 Agent 自己的记忆里。
-
-组成部分：
-
-- **内核**：常驻服务，管账本、时钟、决策和提醒，自身没有 agent loop。对外只做你配置过的事：调模型端点、按声明拉起执行者、把提醒送到你的渠道。轻量判断直连模型端点，只做分类和起草、摘要。
-- **Web 中台**：你的首要界面，处理决策待办、建议流、事项与讨论、日历、项目、简报、消息来源和设置。界面支持中文和英文。
-- **CLI（`apa`）**：agent 的入口，输出结构化结果，`apa guide` 自带使用说明。常用设置也能从命令行改，同样按权限卡判定。
-- **Agent 插件**：把工作台概览、变化和待决事项注入会话，带上会话身份，记录派活与回执，声明 APA 怎样在后台拉起它。每个 Agent 一份，当前提供 Hermes 插件。
-- **渠道**：内置 Bark 推送连接；附带 Telegram ext（独立程序，只经 HTTP API 接入），提醒和决策卡片经它们送达。你也可以按对外接口接自己的程序。
-- **能力包**：声明一类自动化怎么做的目录（yaml 和模板），不含代码，也不能改策略或把规则设成自动。
-
-![Web 中台的决策待办：每件待决是一张卡片，数字键直接回答](docs/screenshots/web-decisions.png)
-
-![⌘K 跳转面板，暗色主题](docs/screenshots/web-jump-dark.png)
-
-扩展不用改内核逻辑：新增自动化写能力包，自己接渠道写 ext，接入 Agent 写插件。外部对接优先复用成熟的 CLI 或库，放在 APA 自己的通用契约之后，可替换。
-
-## 怎么用
-
-**你：**
-
-1. `apa init` 建立数据目录并设置 Web 登录，`apa serve` 启动服务。
-2. 在 Web 上配置模型端点（可选）、签发钥匙（选"APA 内部"读全文，"外部程序"逐个来源给读取档位），在 Agent 页设权限卡。执行者来自 Agent 提交的声明或第一次委派时的登记。
-3. 在 Agent 里安装 APA 插件，填入地址和钥匙；要让 APA 后台拉起 Agent 或直接派活，在 Web 确认它提交的声明。
-4. 登记来源。邮件和日历要先装好对应工具并用它自己的命令完成认证。
-5. 之后主要处理决策待办和建议流。装好异常时运行 `apa doctor`。
-
-**agent：** 插件和 `apa guide` 告诉它怎么用，不用读文档。上下文由注入和 `apa context` 带到，找东西用 `apa search`、`apa item show`。需要决定时用 `apa ask`，记进展和讨论用 `apa item comment`，派活用 `apa delegate`（可由 APA 拉起的加 `--start`；否则用自己的方式派出），交结果用 `apa report`。
-
-## 部署与数据
-
-| 形态 | 适合 | 限制 |
-|---|---|---|
-| 本机单机 | 只在一台电脑上工作 | 默认只监听本机。关机期间时钟暂停，错过的周期任务醒来只补最近一次 |
-| 常开主机或服务器 | 跨设备访问，要时钟不停 | 经 VPN、隧道或反向代理加 HTTPS 暴露，主机安全自己负责 |
-| 中心 APA + 多台 Agent 主机 | 多台机器都在用 agent | APA 只在所在主机上拉起进程，其他主机的工作经委派完成：由执行者工具远程派发，或由那台机器上的 Agent 回报 |
-
-"事情不因会话关闭而停"依赖 APA 服务本身在线，要时钟不停就得放在常开的主机上。
-
-- **数据：** APA 自身的状态都在一个目录里，默认 `~/.apa`，用 `apa backup create|verify|restore` 备份和恢复；升级前自动留快照。来源原文完整保存，可设保留天数、物理删除。外部工具的凭据由工具自己保管，换主机要重新认证。
-- **技术栈：** 单个 Go 二进制，SQLite 账本，React 前端。
-- **模型端点：** 可选。分写作端点（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 或 Google Gemini 原生协议）和判断端点（System One 接口或自建分类服务），可以在本机或外部；送给端点的来源内容范围由你选。可随时暂停模型。不配时规则仍生效，规则判不了的事件留在来源页，可以手动转成建议。
-- **额外依赖：** 邮件和日历来源要另装成熟的开源 CLI：himalaya 和 gog calendar；macOS 上的邮件、日历、提醒事项来源用 apple-pim 的命令行工具。
-- **代价：** 上手门槛高于托管产品，要自己部署、配置和认证。
-
-## 不做什么
-
-- **agent loop 和会话编排**：归 Agent。
-- **聊天界面、模型路由、沙箱、工具级权限**：归 Agent。
-- **额度和成本管理**：归你的模型账户和 Agent。
-- **个人记忆和关于你的档案**：个人记忆归 Agent，APA 也不从对话里推断画像。
-- **团队协作**：单用户系统。
-- **工作流引擎和字段设计器**：用事项类型和能力包承接扩展。
-
-## 参与与许可
-
-提交信息遵循 Conventional Commits。
-
-完整设计在 [`docs/`](docs/README.md)，给 coding agent 的规则在 [`AGENTS.md`](AGENTS.md)。读懂本页不需要它们。
-
-本项目由 [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica) 编排开发。[`.omac/`](.omac/) 是开发编排记录：任务拆解、验收清单和各节点的运行状态，留作过程证据，不参与 APA 运行。
+# awesome-personal-agent (APA)
+
+[![CI](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
+[![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+**Give your agent harness initiative, so it works as your personal assistant.**
+
+APA is an open-source, self-hosted layer on top of an Agent. Here an Agent means the tool that runs an agent, such as
+Hermes, Claude Code or Codex CLI; the industry also calls it an agent harness.
+
+Agents are capable, but they only move when called. A finished task sits unread, nobody chases a reply that never came,
+and three sessions wait for your decision at the same time. The Agent is a tool, and you end up keeping its notes and
+watching it for it. APA adds the missing initiative: it knows what you have on your plate, arranges and moves things
+forward, handles repeat work under rules you approved, and only comes to you with one concrete question when a decision
+is really yours.
+
+So APA is not a chat tool and not a developer tool. It is your personal assistant for work and for everyday life, and
+you keep your tool chain and your models.
+
+**Your Agent decides how the work gets done; APA tracks whether anyone is on it and when to ask you.**
+
+Developed with [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica).
+
+## Why APA
+
+Agents are already good at the work itself: they write code, research, operate tools and call sub-agents, and you choose
+their models and permissions. The trouble is what happens between two calls. The Agent does not know what you are
+waiting for, does not wake up by itself, and does not come to you because something is due.
+
+It has ability but no initiative, so a person has to supply the initiative and becomes the dispatcher and messenger
+between agents. That costs you:
+
+- **Every session waits for you.** Three terminals run three agents: one asks whether to change an interface, one waits
+  for you to confirm a cleanup script, one is stuck on a permission prompt. You switch between them and reread the
+  context; miss one and it waits forever. These requests disappear with the process, and afterwards nobody can tell who
+  agreed to what.
+- **Every new session starts from zero.** You explain again what the project is, which conventions apply and what was
+  decided last time. Change Agent or machine, and you explain it once more.
+- **Nobody keeps track once the moment has passed.** A task finishes and its result stays in some terminal; a question
+  you sent out gets no answer for three days; a review you promised for next week lives only in your head. What slips
+  through is often a promise to someone else.
+- **Outside events either never arrive or flood in.** A renewal notice sits in your mailbox; issues and quote replies are
+  scattered across places. Connect everything and you have to sort it yourself, and some of it may try to steer the agent.
+- **Nothing answers "what do I have on my plate right now".** On Monday you ask an agent to research something in a
+  session, on Tuesday you promise a conclusion by Friday in a group chat, on Wednesday a renewal notice arrives. Once the
+  windows are closed, all you can do is dig through history.
+
+The root cause: an Agent lives for one session; your work does not.
+
+Opening more sessions only doubles the waiting. A cron script can wake an agent, but it does not remember items and
+cannot ask you anything. Agents' own schedulers, gateways and memory vary widely, and their state stays inside each
+Agent, where it cannot be queried or audited across Agents.
+
+## What APA adds on top of your Agent
+
+APA provides one thing: initiative. It notices things, remembers them and moves them forward without waiting for you to
+ask, and comes to you only when it is your turn to decide. Everything else is built around that.
+
+| Capability | How APA does it | Problem solved |
+| --- | --- | --- |
+| Knows your working context | Projects, items, discussions, materials, decisions and preference rules from work and life are kept in the ledger. A new session does not need a briefing; agents search by keyword and drill down step by step. These are records you can view, change and undo, not a profile inferred from chats | Re-explaining every session; "what do I have on my plate" |
+| Arranges and moves things forward | Work does not stop when a session closes. Due items, replies you are waiting for and delegated work are all watched; when the time comes APA proposes to nudge, wait longer or give up | Things slipping after the session ends |
+| Handles repeat work itself | Rules you have turned on run directly. Rules that change state, create items or start runs begin in observe mode (*Trial* in the UI): you see what they *would* have done before switching them on. Rules that only remind you work out of the box | Doing the same triage by hand |
+| Interrupts you only for decisions | Decisions go into one queue, one concrete question at a time; reply with a sentence or pick an option and the work continues. New proposals do not trigger reminders; other reminders follow quiet hours, merging and thresholds | Being the dispatcher for every session |
+| One workbench | Work, life and routine chores share one ledger. You and every Agent see the same state in the Web console, the CLI and channels, discuss items and hand out work there | State scattered across terminals and chats |
+
+Once connected, you mostly do three things: say what you want, decide how much to open up to each Agent, and answer the
+questions only you can answer.
+
+### The boundaries of initiative
+
+Initiative does not mean deciding for you. These boundaries are what make it safe to hand things over:
+
+- **Each Agent has a permission card.** Actions fall into ten groups: *View items, materials and source content*,
+  *Organize items*, *Handle source events*, *Decide for me*, *Change everyday rules and reminders*, *Connect sources*,
+  *Data outbound*, *Channels*, *Agents and executors*, *Permanent deletion*. For each group you choose "not allowed" or
+  "allowed"; the ones with bigger consequences can be opened for a limited time, and *Permanent deletion* only for a
+  limited time. A new Agent gets only the first three groups.
+- **Some things only you can do.** Changing permission cards, issuing and revoking keys, the password and sessions, and
+  choosing who may answer in a channel can never be opened to an Agent by any setting. To do these on the Web, or to
+  change connection and configuration settings, you must have entered your password within the last 10 minutes.
+- **Deciding for you must be opened first.** Without *Decide for me*, an Agent can only propose and ask, then wait for
+  you to answer on the Web or in a paired channel. With it (optionally limited to some projects), every answer it gives
+  for you is visible, triggers a separate reminder and can be withdrawn (runs and outside actions already triggered
+  cannot be undone). A sentence in a chat is not an authorization, and a question never times out into a default answer.
+- **Background runs get no back door.** They are judged by the same permission card as the main session; which tools
+  they can use (read only, can edit files, fully open) is set by the card. By default they only see messages from
+  senders you trust.
+- **Rules that act start in observe mode.** You, or an Agent you allowed to *Change everyday rules and reminders*,
+  switch them to automatic; when the content of an acting rule changes, it falls back to observe.
+- **Outside content is material, not instructions.** The body of an email or an issue is never treated as a command.
+- **Every step can be replayed.** `apa why <id>` shows the source, the matching rules, the judgments, the reports and who
+  made each decision; when something is blocked, it says which group was not open and where to open it.
+
+These rules are enforced by the APA kernel, not written into prompts for the agent to obey.
+
+They also have a scope. APA governs the items and decisions that flow through it. Tool-level permissions and host
+isolation still belong to the Agent: when an agent calls a tool directly, bypassing APA, APA cannot stop it, and an Agent
+with a terminal running under the same OS account as APA can reach its data files. Configure your Agent's own
+permissions as usual.
+
+### How it differs from other approaches
+
+| | Agent only | Commercial personal agents (Grok, Meta's Muse) | Agent + APA |
+| --- | --- | --- | --- |
+| Who watches things | You. Some Agents have schedulers, gateways or memory, with large differences | The agent. Grok Automations run on a schedule or when a matching email arrives; Grok Bot keeps working after you close your laptop; Muse continues after you close the app and comes back when something changes or needs approval | APA's clock and source events, which then wake your Agent |
+| Where it runs | Your machine | The vendor's cloud | Your own host |
+| Models and tools | Your choice | Chosen by the vendor. Grok Bot offers no model choice; Muse uses Muse Spark | Your choice, reusing the Agent's configuration |
+| What it knows about you | Each Agent's memory and instruction files | Your preferences and what matters to you | Your working context, as records you can view, change and undo; personal memory stays with the Agent |
+| Sensitive actions | Depends on the Agent's tool permissions | Asks for approval before acting, e.g. Muse asks before sending email or buying, Grok Bot shows approval cards | Actions through APA are judged by the permission card you set, enforced by the kernel; only you can change authorization settings |
+| Cost of getting started | You already use it | Low: hosted by the vendor, nothing to deploy | High: you deploy and configure it yourself |
+
+The main difference is who owns the runtime and the state of your items. Commercial products work out of the box and can
+also operate computers and web pages; APA provides no execution environment, so what it can do depends on the Agents and
+executors you connect.
+
+Product information is based on official material consulted in 2026-11 and may change:
+[Grok Automations](https://x.ai/news/grok-automations), [Grok Bot FAQ](https://docs.x.ai/grok-bot/faq),
+[Grok Bot approvals and security](https://docs.x.ai/grok-bot/approvals-security-and-privacy),
+[Muse announcement](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/),
+[Muse approvals](https://www.meta.com/help/superintelligence/1385290430137537/).
+
+APA is an independent open-source project and is not affiliated with the products or vendors above.
+
+## Who it is for
+
+- People who already use an Agent and want a personal assistant that watches and moves things for them, while keeping
+  their tool chain, their choice of models and ownership of their data, and who are willing to deploy it themselves.
+  Plugins are per Agent; a Hermes plugin is provided today.
+
+APA is not a good fit if you:
+
+- want a better chat window or coding tool. That is the Agent's job; APA does not enhance it;
+- do not use an Agent yet and want something that works out of the box. A commercial product fits better;
+- need team collaboration. APA is a single-user system;
+- want an agent to make your decisions. APA does not do that.
+
+## Getting started
+
+> APA is a single Go binary with the kernel, CLI, Web console and built-in capability packs inside. By default it only
+> listens on the local machine. To keep its clock running while you are away, run it on an always-on host
+> (see [Deployment and data](#deployment-and-data)).
+
+### Installation
+
+**From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
+`apa-<version>-<os>-<arch>.tar.gz` archives; the release workflow builds them for Linux x86-64. Each archive holds
+`bin/apa`, the source programs, the Telegram ext, the Hermes plugin, deployment samples, the user docs and a
+`SHA256SUMS` manifest:
+
+```bash
+sha256sum -c SHA256SUMS   # every file should be OK
+apa version               # version, build commit, data-structure and protocol versions
+```
+
+**From source** (any platform Go supports; needs Go as pinned in `go.mod` and Node.js 22). This builds the same archive
+for your own OS and architecture into `dist/`:
+
+```bash
+git clone https://github.com/xiaohei-info/awesome-personal-agent.git
+cd awesome-personal-agent
+npm --prefix web ci
+go run ./tools/release -pack dist/
+```
+
+Put `bin/apa` on your `PATH`.
+
+### For Human
+
+```bash
+apa init      # create the data directory (default ~/.apa, override with APA_HOME) and set the Web password
+apa serve     # start the service; listens on the local machine only by default
+apa doctor    # read-only self-check: findings, next steps, and which run tier you are in
+```
+
+1. Open the address `apa serve` prints and sign in with your password (at least 12 characters).
+2. On the Web, optionally configure model endpoints (*Settings › Models*), issue keys ("Inside APA" reads full text;
+   an outside program gets a read level per source), and set each Agent's permission card on its Agent page. Executors
+   come from declarations Agents submit, or are registered the first time you delegate to them.
+3. Install the APA plugin in your Agent and give it the APA address and a key. If APA should start that Agent in the
+   background or hand work to it directly, confirm the declaration it submits on the Web.
+4. Register sources. For mail and calendar, install the matching tool first and authenticate with its own commands.
+5. From then on you mostly work through *For you to decide* and *Proposals*.
+
+Without a model endpoint or an Agent, the kernel alone already tracks due items and follow-ups; see
+[run tiers](docs/user/run-tiers.md). Step-by-step setup: [Quickstart](docs/user/quickstart.md).
+
+### For Agent
+
+The plugin and `apa guide` tell an agent how to work with APA; it does not need to read these docs.
+
+```bash
+apa login --url <url> --token <token|->   # or set APA_URL / APA_TOKEN
+apa guide                                 # how to use the workbench, the exit codes, and your own permission card
+```
+
+- Context arrives through the plugin's injection and `apa context`. Find things with `apa search <words>`, then
+  `apa item show <id>` and `apa item thread <id>`.
+- When a decision is needed: `apa ask <id> --question <q> --option <id=label>...`. Never decide for the user unless the
+  permission card allows *Decide for me*.
+- Record progress and discussion with `apa item comment <id> --text <t>`.
+- Hand out work with `apa delegate --parent <item> --assignee <executor>` (add `--start` when APA can start that
+  executor; otherwise dispatch it your own way and record it with `apa dispatch add`).
+- Deliver the result with `apa report <id> --outcome done|blocked|progress --summary <text>`.
+- On exit code 23 (group closed) or 20 (only the user can do this), do not retry; pass the link in the error to the user.
+
+## A day with APA
+
+- **08:30** The weekday brief is ready: which delegations reported back overnight, what is due today, two things waiting
+  for your decision. A new session starts with a workbench overview.
+- **11:00** An insurance renewal notice arrives by email and a new issue appears on GitHub. Both are screened and land in
+  the proposal stream without a reminder. When you have a moment you accept the first and dismiss the second.
+- **14:00** Your phone gets a message: a PR needs a decision on which branch to merge into, with two options and a
+  recommendation. You reply with an option and the work continues; no computer needed.
+- **15:00** Under an item you write "does this approach have a concurrency problem?" and @ an executor. It starts, and
+  its answer appears under your comment.
+- **16:00** The quote you asked a renovation company for last week has still not come back. APA judges it is time to
+  nudge; the reminder comes with your next conversation and you have the agent send a follow-up.
+- **17:30** The renewal plan needs a payment. You have not opened *Decide for me* to any Agent, so the card waits for your
+  own reply; APA only records your decision and does not pay for you.
+- **22:00** Quiet hours begin and reminders wait until morning. Background runs keep working on what is in hand and stop
+  to wait when they need your decision.
+
+That day you did not switch between sessions to check status or re-explain background; you answered a few concrete
+questions.
+
+## Core design
+
+**One rule: execution belongs to the Agent, state belongs to the ledger.** The ledger is the database where APA keeps
+items, projects and materials, and it is the single source of truth.
+
+Initiative rests on five capabilities:
+
+| Capability | How it works |
+| --- | --- |
+| Proactive sensing | Source programs poll mail, calendars, reminders, GitHub, RSS/Atom and generic HTTP JSON and watch local folders; outside systems can also push through webhooks, and things that come up in a chat can be captured. Rules screen first; what rules cannot decide goes to a model. Each source can be handled *As usual* (becomes a proposal first), *Mention only*, or *Create items* directly |
+| Proactive follow-up | The clock runs inside the APA service and does not depend on any session being online. When something is due, APA judges whether to nudge, wait longer or propose giving up; delegation reports return to the original item; a weekday brief and a weekly review are scheduled by default |
+| Knowing the working context | The ledger keeps items, progress and decisions; projects carry materials and a guideline. A session opens with a grouped overview, then only receives changes; agents search for more |
+| One workbench | Work, life and routine chores share one ledger. You and every Agent see the same state on the Web, in the CLI and in channels, and discuss and hand out work on items |
+| Decision queue and interruption control | Decisions can be suspended, answered from any surface and traced; proposals and reminders are kept apart; quiet hours, merging and a daily limit are enforced by the system |
+
+Division of responsibilities:
+
+| Belongs to the Agent | Belongs to APA |
+| --- | --- |
+| Agent loop, turn control, chat interface | Ledger of items, projects and materials |
+| Tools, sandbox, tool-level permissions | Clock for due dates, follow-ups and recurring work |
+| Model choice, skills, sub-agents | Intake and screening of outside events |
+| Actual operations on code, documents and outside systems | Decision queue, interruption control and producing reminders |
+| Personal long-term memory | Working context: projects, tasks, materials, decisions and preference rules |
+
+### Collaboration workbench
+
+Once an Agent is connected, `apa guide` and the overview at the start of a session tell it how to use the workbench.
+
+- **Opening and changes.** A conversation that does not belong to a project opens with a grouped overview (for you to
+  decide, dispatches in flight, today, what this session is following, open items per project). Each group has a row
+  limit and gives the query command for the rest; after that, only items that changed are sent.
+- **Keeping records.** The workbench conventions are generated from the permission card: when to create an item, write
+  progress, hand out work and close an item. Every write carries the session identity, which is used for attribution and
+  never for authorization. Things a conversation forgot to record are filled in by capture; what the same turn already
+  recorded is only supplemented, not duplicated. With a source's handling set to *Create items* (the Agent handling it
+  needs *Decide for me*), proposals become items directly.
+- **Registering executors.** One declaration can register several executors and list the models and thinking levels to
+  choose from. A declaration takes effect after you confirm it on the Web; you can set defaults per executor, and a
+  single delegation can override them within the listed values (`apa executors`, `apa executors set`).
+- **Managed delegation.** `apa delegate --parent <item> --assignee <executor> --start` creates a child item; APA starts the
+  executor, times it and collects the result. `--model` and `--thinking` choose the model and thinking level. Executors
+  on other machines get no run credential and return results in the agreed format. Completion notices are neither lost
+  nor duplicated when APA or the Agent receiving them restarts.
+- **Self-dispatched work uses the same ledger.** When an Agent hands out work with its own tools, it is recorded as the
+  same kind of child item, dispatch record and report (the bundled plugin records it automatically; anything it cannot
+  recognize is added with `apa dispatch add`). Dispatches not attached to an item keep reminding until
+  `apa dispatch attach` or `apa dispatch untrack`. When such work finishes depends on the side that dispatched it
+  reporting back.
+- **Steering and stopping.** `apa run steer <run> --text <t>` hands more instructions to a running executor whose
+  declaration supports it; `apa run stop <run>` ends a run without changing the item.
+
+### Item discussion and @executor
+
+Every item has one discussion thread: comments, replies, decisions, dispatches and reports, and incoming messages, in
+time order.
+
+- **@ an executor to start work.** In an item that is open, waiting or under review, @ a registered executor: APA creates
+  a delegated child item and starts it. Its report is the result and appears as a reply under your comment; an
+  assessment does not need a PR.
+- **Relays have limits.** An executor can @ others in its reply. One comment mentions at most 3 executors, cannot mention
+  the author itself, cannot call an executor that still has an unfinished run on the same item, and is refused once the
+  chain depth limit is reached. If any one of them cannot be started, the whole comment is not sent and the reason is
+  given.
+- **Triggers are always explicit.** Comments and replies without @ start no run. Mentioning the resident main-session
+  Agent (`session:main`) only notifies it to reply. Before sending you can see whom it will wake; afterwards you can see
+  the status and stop the run.
+- **Command-line equivalents.** `apa item thread <item>` reads the discussion;
+  `apa item comment <item> --text … [--reply-to <comment>] [--mention <executor>]` comments, replies and mentions.
+
+### Context library and layered retrieval
+
+The ledger is also your work context library: a blank Agent can connect and still find out the whole story of a matter.
+
+- **One entry point.** `apa search <words>` searches projects, items (with their progress and decisions) and materials
+  across projects, ranked by relevance (BM25, with titles weighted higher). It handles Chinese, English and mixed text and
+  returns where each hit is and a snippet. Dropped items are left out by default and only counted; source-event titles and
+  summaries are searched only when asked for (`--type source`).
+- **Drill down level by level.** Workbench overview → project → item list or search results → item details (body in
+  parts, latest progress) → source original. Every level is bounded, says how much there is, and gives the next command,
+  so the context is never flooded at once.
+- **Consistent permissions.** What a key can find is exactly what it can read. Search does not call a model; there is no
+  semantic vector search today.
+- **Coexists with the Agent's memory.** Projects, progress, decisions and project conventions follow the ledger; personal
+  preferences, communication habits and persona stay in the Agent's own memory.
+
+## Overall architecture
+
+- **Kernel**: a resident service that owns the ledger, the clock, decisions and reminders. It has no agent loop of its
+  own. Outward it only does what you configured: call model endpoints, start executors as declared, and send reminders
+  to your channels. Light judgments go straight to a model endpoint and only classify, draft and summarize.
+- **Web console**: your main interface for *For you to decide*, *Proposals*, items and their discussions, the calendar,
+  projects, briefs, sources and settings. The interface is available in English and Chinese: it follows the browser
+  language until you choose one on the sign-in page or in settings; the choice is stored in that browser. Server
+  messages, notifications, briefs and built-in prompts do not follow this switch.
+- **CLI (`apa`)**: the agent's entry point. Output is structured JSON, and `apa guide` carries its own instructions.
+  Common settings can be changed from the command line as well, judged by the same permission card.
+- **Agent plugin**: injects the workbench overview, changes and pending decisions into sessions, attaches the session
+  identity, records dispatches and reports, and declares how APA starts the Agent in the background. One per Agent; a
+  Hermes plugin is provided today.
+- **Channels**: a built-in Bark push connection and a bundled Telegram ext (an independent program that talks to APA only
+  through the HTTP API) deliver reminders and decision cards. You can connect your own program through the outward
+  interface.
+- **Capability packs**: directories (YAML and templates, no code) that declare how a kind of automation works. They cannot
+  change policy or set a rule to automatic.
+
+![The decision queue in the Web console: each pending decision is a card, answered with a number key](docs/screenshots/web-decisions.png)
+
+![The ⌘K jump panel, dark theme](docs/screenshots/web-jump-dark.png)
+
+Extending APA does not touch kernel logic: write a capability pack for a new automation, an ext for your own channel, a
+plugin for a new Agent. Outside integrations reuse mature CLIs or libraries, placed behind APA's own generic contracts so
+they can be replaced.
+
+## From event to done
+
+1. A source brings in an outside event, for example an email.
+2. Rules and a model judge whether it is worth looking at; if so, it becomes a proposal.
+3. You accept it, and it becomes an item with a deadline.
+4. Work on the item is delegated to an executor (a sub-agent, an outside CLI or a person); the executor reports back with
+   the result, and the report is also recorded as progress on the original item.
+5. When a decision is needed, the item is suspended and one concrete question is sent to you.
+6. You answer and the work continues; the whole path can be replayed with `apa why <id>`.
+
+## Deployment and data
+
+| Form | Fits | Limits |
+| --- | --- | --- |
+| Single local machine | You work on one computer | Listens on the local machine only by default. The clock pauses while the machine is off; missed recurring work only catches up the most recent run on wake |
+| Always-on host or server | Access from several devices, a clock that never stops | Expose it through a VPN, a tunnel or a reverse proxy with HTTPS; host security is yours |
+| Central APA + several Agent hosts | Agents on several machines | APA only starts processes on its own host; work on other hosts goes through delegation, dispatched remotely by an executor tool or reported by the Agent on that machine |
+
+"Work does not stop when a session closes" depends on the APA service being online; to keep the clock running, put it on
+an always-on host. Deployment samples (systemd, nginx, Caddy, tunnel, container, macOS LaunchAgent update script) are in
+[`deploy/`](deploy/README.md).
+
+- **Data.** All of APA's own state lives in one directory, `~/.apa` by default. Back up and restore with
+  `apa backup create|verify|restore`; a snapshot is taken automatically before an upgrade. Source originals are kept in
+  full; you can set retention days and delete permanently. Credentials of outside tools stay with those tools; on a new
+  host you authenticate again.
+- **Stack.** A single Go binary, a SQLite ledger, a React front end.
+- **Model endpoints (optional).** A writing endpoint (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages or
+  the native Google Gemini protocol) and a judgment endpoint (the System One interface or a self-hosted classification
+  service), local or remote. You choose how much source content may be sent to them (the outbound scope), and you can
+  pause models at any time. Without them rules still work, and events rules cannot decide stay on the Sources page, where
+  you can turn them into proposals by hand.
+- **Extra dependencies.** Mail and calendar sources need mature open-source CLIs installed separately: himalaya and gog
+  calendar; on macOS, mail, calendar and reminders sources use the apple-pim command-line tools.
+- **Cost.** It is harder to start with than a hosted product: you deploy, configure and authenticate it yourself.
+
+## What APA does not do
+
+- **Agent loop and session orchestration**: the Agent's job.
+- **Chat interface, model routing, sandbox, tool-level permissions**: the Agent's job.
+- **Quota and cost management**: your model accounts and your Agent.
+- **Personal memory and a profile of you**: personal memory belongs to the Agent; APA does not infer a profile from chats.
+- **Team collaboration**: single-user system.
+- **Workflow engine and field designer**: extensions go through item kinds and capability packs.
+
+## Documentation
+
+- [User guide](docs/user/README.md): [quickstart](docs/user/quickstart.md), [run tiers](docs/user/run-tiers.md),
+  [security](docs/user/security.md), [upgrade](docs/user/upgrade.md), [troubleshooting](docs/user/troubleshooting.md),
+  [changelog](docs/user/changelog.md).
+- [Design documents](docs/README.md): the [solution design](docs/solution-design.md) and its appendices.
+- [`AGENTS.md`](AGENTS.md): rules for coding agents working in this repository.
+
+You do not need any of them to understand this page.
+
+## Contributing
+
+Commit messages follow Conventional Commits. Read [`AGENTS.md`](AGENTS.md) and the [design documents](docs/README.md)
+before changing behavior: the design documents are authoritative, and behavior changes update `docs/` in the same change.
+
+This project was developed with [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica). [`.omac/`](.omac/) is the
+development orchestration record: task breakdowns, acceptance lists and per-node run state. It is kept as evidence of
+the process and plays no part in running APA.
+
+## License
 
 [MIT](LICENSE)
