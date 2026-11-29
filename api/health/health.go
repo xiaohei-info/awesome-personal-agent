@@ -45,9 +45,19 @@ type Signal struct {
 	// Notices 只有 other_alerts 给：逐条列出动作没能完成的类别码与机制参数、受影响的事项，展示层据类别码说人话、给下一步。
 	// detail 仍是对象 id 列表；升级前的告警没有类别码。
 	Notices []Notice `json:"notices,omitempty"`
+	// Trips 只有 chain_trips 给：逐条列出被拦下的对象、命令与出自哪次运行；对象不是事项（没有对象的命令记命令名）时
+	// 展示层链到那次运行，不当成事项。detail 仍是对象 id 列表。
+	Trips []TripRow `json:"trips,omitempty"`
 	// Captures 只有 capture_failures 给：按原因类别汇总最近 24 小时没能捕获的对话增量。只含类别、次数、最近时间与项目 id，
 	// 不带对话内容与凭据；展示层据类别说人话。detail 仍是类别列表。
 	Captures []CaptureRow `json:"captures,omitempty"`
+}
+
+// TripRow 是 chain_trips 的一条熔断：object 是被拦下的事项，没有对象的命令为命令名；run 是发出它的运行（有时）。
+type TripRow struct {
+	Object  string `json:"object"`
+	Command string `json:"command,omitempty"`
+	Run     string `json:"run,omitempty"`
 }
 
 // CaptureRow 是 capture_failures 的一类原因：class 取 capture_disabled、kernel_unreachable、no_credentials、
@@ -285,6 +295,11 @@ func build(v khealth.View, rejudgeDays int) Report {
 		if rep.Signals[i].ID == "capture_failures" {
 			for _, f := range v.CaptureFailures {
 				rep.Signals[i].Captures = append(rep.Signals[i].Captures, CaptureRow{f.Class, f.Count, f.LastAt, f.Project})
+			}
+		}
+		if rep.Signals[i].ID == "chain_trips" {
+			for _, t := range v.ChainTrips {
+				rep.Signals[i].Trips = append(rep.Signals[i].Trips, TripRow{t.Object, t.Command, t.Run})
 			}
 		}
 		if rep.Signals[i].ID == "receipt_failures" {

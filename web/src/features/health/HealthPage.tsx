@@ -48,7 +48,7 @@ function useSay(): (r: Row, st: Status) => Said {
         return { problem: t.outcall(r.n), impact: t.outcallImpact, button: t.seeTimeoutRuns, to: r.to };
       case "queue": return { problem: t.queue(r.n) };
       case "delivery": return { problem: t.delivery(r.n), impact: t.deliveryImpact, button: t.seeChannels, to: r.to };
-      case "chain": return { problem: t.chain, impact: t.halfway, button: r.obj ? t.seeItem : t.seeItems, to: r.to };
+      case "chain": return { problem: t.chain, impact: t.halfway, button: r.obj ? t.seeItem : r.run ? t.seeRun : r.to ? t.seeItems : undefined, to: r.to };
       case "drift": return { problem: t.drift(r.n), impact: t.driftImpact, button: t.seeProjects, to: r.to };
       case "packs": return { problem: t.packs(r.n), impact: t.packsImpact, button: undefined, to: undefined };
       case "modelUnset": return { problem: t.modelUnset(model), impact: t.modelImpact[sub] ?? "", button: t.setupModel, to: r.to };
