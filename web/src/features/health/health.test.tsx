@@ -161,6 +161,8 @@ describe("诊断 › 状态（flow-health / ACT-HLT-01；界面设计 §5.3）",
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["/runs/run_9", "/items/itm_3"]);
     expect(act().getByRole("link", { name: "看这次运行" })).toHaveAttribute("href", "/runs/run_9");
     expect(document.querySelector('a[href="/items/executor.list"]')).toBeNull();
+    // 每条写明为什么还算待处理、怎样会消失。
+    expect(act().getAllByText("被拦下后没人处理；重派、放弃或写明处理后消失")).toHaveLength(2);
   });
 
   it("模型已暂停：放在仅供知晓、不计数，页头是中性的「模型已暂停」；暂停期间积下的条数一并说明", async () => {
