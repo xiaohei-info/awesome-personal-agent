@@ -10,7 +10,6 @@ import { BriefBody } from "../briefs/BriefBody";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
 import { strings } from "./strings";
-import { WAITING } from "../../app/ids";
 import { Pick, Val, useLabel } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { EntityPick, ItemPick, useItemTitle, useNamed, useNames } from "../../app/names";
@@ -23,6 +22,7 @@ import { linkTitle, readPrefill, registrable, withLink, type Vault } from "./pre
 import { ItemRow, useCircleDone } from "./ItemRow";
 import { Discussion, type Said } from "./Discussion";
 import { SearchResults } from "./SearchResults";
+import { Board, LayoutSwitch, WaitingFields, useLayout, waitingOf } from "./Board";
 import { DeleteItem } from "./DeleteItem";
 import { ScheduleBlock, SlotFields, slotForm, slotValue } from "./ScheduleBlock";
 import { deadlineText, deadlineValue, useHostClock } from "./schedule";
@@ -137,8 +137,11 @@ function ItemList() {
   // 搜索框有字时进入检索：列表换成统一检索的命中（SearchResults），筛选只留检索支持的项目、阶段、类型与变更时间。
   const searching = !!q.trim();
   const view = views.find((x) => x.key === get("view"));
+  // 看板（layout=board）：列就是阶段，阶段筛选不生效、不分页，其余筛选与列表共用。
+  const [layout] = useLayout();
+  const board = layout === "board" && !view && !searching;
   const rawPhase = params.get("phase");
-  const f = { ...Object.fromEntries(DIMS.map((d) => [d, get(d)])), phase: rawPhase === null ? PHASE_DEFAULT : rawPhase === PHASE_ALL ? "" : rawPhase } as Record<Dim, string>;
+  const f = { ...Object.fromEntries(DIMS.map((d) => [d, get(d)])), phase: board ? "" : rawPhase === null ? PHASE_DEFAULT : rawPhase === PHASE_ALL ? "" : rawPhase } as Record<Dim, string>;
   // 改任何筛选都回到第一页；值为空即去掉这一项（阶段去掉就是「全部」，记成 phase=all，免得落回默认）。
   const set = (next: Record<string, string>) => {
     const p = new URLSearchParams(params);
@@ -181,7 +184,7 @@ function ItemList() {
     const n = new Map<string, number>();
     for (const i of all) if (keep(i, f, d) && (d === "phase" || !hide(i))) for (const v of valuesOf(i, d)) n.set(v, (n.get(v) ?? 0) + 1);
     return { d, opts: [...n.entries()].sort((a, b) => b[1] - a[1] || name(d, a[0]).localeCompare(name(d, b[0]))) };
-  }).filter((x) => x.opts.length > 1 || f[x.d] || (x.d === "phase" && hidden > 0));
+  }).filter((x) => (x.opts.length > 1 || f[x.d] || (x.d === "phase" && hidden > 0)) && !(board && x.d === "phase"));
   const active = DIMS.filter((d) => f[d]);
   // 清除全部：所有筛选去掉，阶段也是「全部」（不是落回默认的进行中）；排序保留。
   const clearAll = () => setParams({ ...(sort ? { sort } : {}), phase: PHASE_ALL }, { replace: true });
@@ -258,6 +261,7 @@ function ItemList() {
             </label>
           </>
         )}
+        {!view && !searching && <LayoutSwitch />}
         <Link className="btn primary filters-end" to="new">{t.create}</Link>
       </div>
       {filtered && (
@@ -278,12 +282,13 @@ function ItemList() {
       {view && items && <ViewTable view={view} items={all} />}
       {!view && searching && <SearchResults query={{ q, project: f.project === NONE ? "" : f.project, phase: f.phase, kind: f.kind, tag: f.tag, after, before }} />}
       {!items && error == null && !searching && <Skeleton label={t.loading} />}
-      {!view && !searching && items && !shown.length && error == null && (filtered
+      {board && items && <Board items={arrange(all.filter((i) => keep(i, f)), projectOrder, !!sort)} where={t.listWhere} onChange={replace} linkState={{ list: location.search }} />}
+      {!board && !view && !searching && items && !shown.length && error == null && (filtered
         ? <EmptyState title={t.noMatch} action={<button type="button" onClick={clearAll}>{t.clearFilters}</button>} />
         : <EmptyState title={t.noItems} note={t.noItemsNote} action={<Link className="btn" to="new">{t.create}</Link>} />)}
-      {!view && !searching && hidden > 0 && <p className="sub">{t.hiddenDropped(hidden)}</p>}
-      {!view && !searching && items && shown.length > 0 && <StatusLegend />}
-      {!view && !searching && items && (
+      {!board && !view && !searching && hidden > 0 && <p className="sub">{t.hiddenDropped(hidden)}</p>}
+      {!board && !view && !searching && items && shown.length > 0 && <StatusLegend />}
+      {!board && !view && !searching && items && (
         <div aria-label={t.list} role="group">
           {pageGroups(rows).map(([pid, list]) => {
             const name = pid ? project(pid) : t.none.project;
@@ -307,7 +312,7 @@ function ItemList() {
           })}
         </div>
       )}
-      {!view && !searching && shown.length > PAGE_SIZE && (
+      {!board && !view && !searching && shown.length > PAGE_SIZE && (
         <nav className="pager" aria-label={t.pager}>
           <button type="button" disabled={page <= 1} onClick={() => set({ page: String(page - 1) })}>{t.prev}</button>
           <span className="sub">{t.range((page - 1) * PAGE_SIZE + 1, (page - 1) * PAGE_SIZE + rows.length, shown.length)}</span>
@@ -567,10 +572,7 @@ function PhaseActions({ item, onSubmit }: { item: Item; onSubmit: (b: Record<str
   const text = (p: string) => (review ? (p === "done" ? t.acceptReview : t.returnReview) : p === "open" ? (ended ? t.reopen : t.backToOpen) : p === "waiting" ? t.toWaiting : t.done);
   const reason = (p: string) => (review ? (p === "done" ? t.acceptReviewReason : note.trim()) : p === "done" ? t.doneReason : t.phaseReason(label("phase", p)));
   const needs = (p: string) => p === "waiting" || (p === "done" && item.kind === "delegation" && !review) || (review && p === "open");
-  // 等待对象随类别换控件：时间用日期时间（发 RFC 3339），执行者用名单，其余写一句话。
-  const pickKind = (k: string) => { setWKind(k); setWRef(""); };
-  const ref = wKind === "time" && wRef ? new Date(wRef).toISOString() : wRef.trim();
-  const submit = (p: string) => onSubmit({ to: p, reason: reason(p), ...(p === "done" && evidence.trim() ? { evidence: evidence.trim() } : {}), ...(p === "waiting" ? { waiting_on: { kind: wKind, ref } } : {}) });
+  const submit = (p: string) => onSubmit({ to: p, reason: reason(p), ...(p === "done" && evidence.trim() ? { evidence: evidence.trim() } : {}), ...(p === "waiting" ? { waiting_on: waitingOf(wKind, wRef) } : {}) });
   return (
     <div className="stack" aria-label={t.phaseActions} role="group">
       <div className="actions">
@@ -582,18 +584,7 @@ function PhaseActions({ item, onSubmit }: { item: Item; onSubmit: (b: Record<str
         <form className="panel" onSubmit={(e) => { e.preventDefault(); submit(to); }}>
           {to === "done" && <label>{t.evidence} <input value={evidence} onChange={(e) => setEvidence(e.target.value)} required /></label>}
           {review && to === "open" && <label>{t.reviewNote} <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} required /></label>}
-          {to === "waiting" && (
-            <>
-              <label>{t.waitKind} <Pick k="waiting" value={wKind} onChange={pickKind} ids={WAITING} /></label>
-              {wKind === "time" ? (
-                <label>{t.waitUntil} <input type="datetime-local" value={wRef} onChange={(e) => setWRef(e.target.value)} required /></label>
-              ) : wKind === "executor" ? (
-                <label>{t.waitRef} <EntityPick kind="executor" value={wRef} onChange={setWRef} empty={t.choose} /></label>
-              ) : (
-                <label>{t.waitRef} <input value={wRef} onChange={(e) => setWRef(e.target.value)} required /></label>
-              )}
-            </>
-          )}
+          {to === "waiting" && <WaitingFields kind={wKind} value={wRef} onKind={setWKind} onValue={setWRef} />}
           <div className="actions">
             <button type="submit" className="primary">{t.confirmPhase(text(to))}</button>
             <button type="button" onClick={() => setTo(null)}>{t.cancel}</button>

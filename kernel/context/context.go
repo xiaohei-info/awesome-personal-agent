@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/allowlist"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
@@ -66,6 +67,14 @@ type Request struct {
 	Reader   Reader
 	// Pending 是"等你处理"借用的判定（能否替办、提醒卡条目状态），由入口注入。
 	Pending Sources
+	// AgentsMD 是 CLI 对工作目录 AGENTS.md 的上报；Guides 判定项目规范怎么给（入口注入，nil 时不带规范）。
+	AgentsMD agentsmd.Report
+	Guides   Guides
+}
+
+// Guides 判定项目规范怎么给这次读取（kernel/agentsmd.Service）。
+type Guides interface {
+	Guide(tx *store.Tx, project string, rep agentsmd.Report) (*agentsmd.Guide, error)
 }
 
 // Reader 是读取者的身份，决定挂靠消息的白名单过滤和是否推进状态。
@@ -138,6 +147,8 @@ type ProjectContext struct {
 	Status           domain.ProjectStatus `json:"status"`
 	Repos            []domain.Repo        `json:"repos,omitempty"`
 	AllowedExecutors []string             `json:"allowed_executors"` // nil 不限制；空切片只能指派给本人
+	// Guideline 是项目规范：工作目录的 AGENTS.md 已是当前渲染时只给指向，否则带正文（§12.5）。没有生效的规范时为空。
+	Guideline *agentsmd.Guide `json:"guideline,omitempty"`
 }
 
 // MaterialEntry 是作用域内自上次以来有变更的材料：只带标题与变更摘要（托管型另带路径），不带正文（§11.6、§12.4）。
@@ -299,12 +310,17 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 		res.Items = append(res.Items, e)
 	}
 
-	if project != "" && !req.All && (after == 0 || projectChanged) {
+	if project != "" && !req.All && (after == 0 || projectChanged || guidelineChanged(tx, mats, project)) {
 		p, err := projects.Get(tx, project)
 		if err != nil {
 			return res, err
 		}
 		res.Project = &ProjectContext{ID: p.ID, Name: p.Name, Intro: p.Intro, Tags: p.Tags, Status: p.Status, Repos: p.Repos, AllowedExecutors: p.AllowedExecutors}
+		if req.Guides != nil {
+			if res.Project.Guideline, err = req.Guides.Guide(tx, project, req.AgentsMD); err != nil {
+				return res, err
+			}
+		}
 	}
 	for _, mc := range mats {
 		m, err := materials.Get(tx, mc.id)
@@ -346,6 +362,16 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// guidelineChanged：作用域的项目规范或全局规范在增量里有生效变更，项目块（连同规范）要重给。
+func guidelineChanged(tx *store.Tx, mats []matChange, project string) bool {
+	for _, mc := range mats {
+		if m, err := materials.Get(tx, mc.id); err == nil && m.Kind == materials.KindGuideline && (m.Project == project || m.Project == "") {
+			return true
+		}
+	}
+	return false
 }
 
 func closed(it domain.Item) bool {
@@ -697,7 +723,12 @@ func (r Result) Inject() string {
 			line(&head, "  允许的执行者：", oneLine(strings.Join(p.AllowedExecutors, ", ")))
 		}
 	}
-	head.WriteString(r.Pending.render())
+	// 项目规范紧跟项目块；它另有自己的上限（agentsmd.GuideCap），与"等你处理"都不占事项行的字数。
+	guide := ""
+	if r.Project != nil {
+		guide = GuideText(r.Project.Guideline)
+	}
+	pending := r.Pending.render()
 	if len(r.Overview) > 0 {
 		line(&head, "工作台概览（各组至多 ", strconv.Itoa(OverviewGroupRows), " 条；找过去的事用 apa search <词>，看一个项目用 apa project show <id>）：")
 	}
@@ -770,14 +801,14 @@ func (r Result) Inject() string {
 	for _, g := range r.Overview {
 		total += len(g.Items)
 	}
-	fixed := runes(head.String()) + runes(tail.String())
+	fixed := runes(head.String()) + runes(pending) + runes(tail.String())
 	var body string
 	for keep := total; keep >= 0; keep-- {
 		if body = r.body(keep); fixed+runes(body) <= InjectBudget {
 			break
 		}
 	}
-	return head.String() + body + tail.String()
+	return head.String() + guide + pending + body + tail.String()
 }
 
 // body 是概览分组与增量事项行，至多放 keep 条事项，其余写明另有几条与查询命令。
@@ -822,4 +853,32 @@ func lastDispatchLine(d LastDispatch, item string) string {
 func isNotFound(err error) bool {
 	var de *domain.Error
 	return errors.As(err, &de) && de.Code == domain.CodeNotFound
+}
+
+// guideWhy 是带正文时的原因：工作目录的 AGENTS.md 为什么不能替代它。
+var guideWhy = map[string]string{
+	agentsmd.GuideStale:     "工作目录的 AGENTS.md 是旧版，以这里为准；可在检出里执行 `apa agents sync` 更新",
+	agentsmd.GuideMissing:   "检出里没有 AGENTS.md，以这里为准；可在检出里执行 `apa agents sync` 写出",
+	agentsmd.GuideDrift:     "工作目录的 AGENTS.md 与规范不一致（被手改或还没导入），以这里为准；`apa agents check` 会登记漂移，由本人决定合回或覆盖",
+	agentsmd.GuideElsewhere: "当前目录不是本项目仓库的检出",
+	agentsmd.GuideNoRepo:    "本项目没有登记仓库",
+	agentsmd.GuideRemote:    "执行者不在 APA 主机上",
+}
+
+// GuideText 渲染项目规范一节：指向、正文或查看入口。正文里能提前结束信封的结束语被换掉。g 为 nil 时为空串。
+func GuideText(g *agentsmd.Guide) string {
+	if g == nil {
+		return ""
+	}
+	ids := strings.Trim(g.Global+" "+g.Material, " ")
+	rev := "rev=" + oneLine(g.Rev)
+	switch g.Mode {
+	case agentsmd.ModePointer:
+		return "  项目规范：已在工作目录的 AGENTS.md（" + rev + "），宿主已加载，不再重复。\n"
+	case agentsmd.ModeLink:
+		return "  项目规范（" + rev + "）：" + guideWhy[g.State] + "。正文 " + strconv.Itoa(g.Bytes/1024) + "KB，超过 " +
+			strconv.Itoa(agentsmd.GuideCap/1024) + "KB 不随附，用 `apa material show " + strings.ReplaceAll(ids, " ", "` 与 `apa material show ") + "` 读取。\n"
+	}
+	body := inject.Defuse(strings.TrimRight(g.Content, "\n"))
+	return "  项目规范（" + rev + "）：" + guideWhy[g.State] + "。正文如下：\n----- 项目规范 -----\n" + body + "\n----- 项目规范结束 -----\n"
 }

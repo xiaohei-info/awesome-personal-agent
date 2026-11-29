@@ -1,6 +1,6 @@
 // Package context 是上下文的 HTTP 路由（附录 B.2，设计 §7.6）：
 //
-//	GET /context[?session&project&path&host&scope&item&instruction&in_flight=1&format=inject]
+//	GET /context[?session&project&path&host&scope&item&instruction&in_flight=1&agents_md_repo&agents_md_hash|agents_md_missing=1&format=inject]
 //
 // 路由里没有业务规则：增量投影、游标、注入渲染在 kernel/context；
 // 本层只做认证后的参数搬运。会话取自 X-APA-Session 头（与审计同源），不带会话时不读不写游标。
@@ -27,8 +27,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Routes 返回上下文路由分组，交给 core.Deps.Groups。
-// Routes 返回上下文与注入路由（附录 B.2）：
+// Routes 返回上下文与注入路由（附录 B.2），交给 core.Deps.Groups：
 //
 //	GET  /context        增量投影（--format inject 为注入文本），本人在场的会话另带"等你处理"的变化
 //	GET  /pending        现在等本人处理的全部条目：能否替办、提醒节奏（按调用者的会话）
@@ -36,9 +35,10 @@ import (
 //	GET  /instructions   按调用者的权限卡渲染的常驻说明（apa guide --template）
 //	GET  /injections     注入清单：每处注入的时机、触发条件、长度、版本、内置还是自定义与全文
 //
-// x 判"等你处理"的能否替办（与真去执行时同一份判定）；packs 给后台运行提示词的生效正文（注入清单）。
-func Routes(st *store.Store, x *command.Executor, packs PackSource) core.RouteGroup {
-	h := &handlers{st: st, x: x, packs: packs}
+// x 判"等你处理"的能否替办（与真去执行时同一份判定）；packs 给后台运行提示词的生效正文（注入清单）；
+// guides 判定项目规范怎么给（kernel/agentsmd.Service），nil 时不带规范。
+func Routes(st *store.Store, x *command.Executor, packs PackSource, guides kcontext.Guides) core.RouteGroup {
+	h := &handlers{st: st, x: x, packs: packs, guides: guides}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/context", Handler: readable(h.context)})
 		r.Handle(core.Route{Method: "GET", Path: "/pending", Handler: readable(h.pending)})
@@ -54,9 +54,10 @@ type PackSource interface {
 }
 
 type handlers struct {
-	st    *store.Store
-	x     *command.Executor
-	packs PackSource
+	st     *store.Store
+	x      *command.Executor
+	packs  PackSource
+	guides kcontext.Guides
 }
 
 // sources 是"等你处理"借用的判定：能否替办绑到调用者上（没有执行器的单测不判），提醒卡条目按来源处理模块现算。
@@ -119,6 +120,19 @@ func (h *handlers) context(w http.ResponseWriter, r *http.Request, p *core.Princ
 	default:
 		return invalid("in_flight must be 1 or omitted", "send in_flight=1 on the first read after the plugin process restarted")
 	}
+	// 工作目录 AGENTS.md 的上报（CLI 读文件、算 hash）：有 repo 时 hash 与 missing 恰好给一个。
+	req.AgentsMD.Repo, req.AgentsMD.Hash = q.Get("agents_md_repo"), q.Get("agents_md_hash")
+	switch q.Get("agents_md_missing") {
+	case "":
+	case "1", "true":
+		req.AgentsMD.Missing = true
+	default:
+		return invalid("agents_md_missing must be 1 or omitted", "send agents_md_missing=1 when the checkout has no AGENTS.md")
+	}
+	if a := req.AgentsMD; (a.Repo == "") != (a.Hash == "" && !a.Missing) || (a.Hash != "" && a.Missing) {
+		return invalid("agents_md_repo needs exactly one of agents_md_hash or agents_md_missing", "report the checkout's origin with the AGENTS.md hash, or with agents_md_missing=1")
+	}
+	req.Guides = h.guides
 	if f := q.Get("format"); f != "" && f != "inject" && f != "json" {
 		return invalid("format must be json or inject", "use --format inject or omit it")
 	}

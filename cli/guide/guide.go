@@ -91,6 +91,10 @@ Finding things: the ledger is the user's work context. Read it in steps; every r
   A lasting convention the user confirms for a project (how it is built, a rule to keep) belongs in that project's guideline,
   not in memory: apa material commit <guideline id> --from - --reason <why> (no guideline yet: --kind guideline --title <t>
   --project <id>). The user confirms it in the Web UI before it applies.
+  The guideline is the project description: apa context gives it in the project block, only a pointer when the checkout's
+  AGENTS.md is already the current rendering, the text otherwise (over 32KB: apa material show <id>). AGENTS.md is rendered
+  from it, so never edit that file by hand: commit a guideline revision naming the PR in --reason, and once the user confirms
+  it run apa agents sync on the PR branch and commit the rendered file.
 
 Phases: proposed, open, waiting, needs_input (a question for the user), review (done, waiting for the user's acceptance:
   accepted -> done, sent back -> open with the user's notes), done, dropped. When the last delegated child ends, its parent

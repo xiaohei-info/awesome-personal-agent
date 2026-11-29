@@ -24,7 +24,7 @@
 | `apa backup create/verify/restore` | `create [--out <目录>] [--no-secrets]` 备份（默认带连接凭据的主密钥 `master.key`，`--no-secrets` 不带）；`verify <备份>` 校验；`restore <备份> --home <目录>` 恢复到空目录（主文档 §16.5） | 主机本地 | 1、6 |
 | `apa secrets rekey` | 换连接凭据的主密钥：全部可解的密文用新密钥重新加密，再原子替换 `master.key`；只在服务停止时运行，服务仍在监听时拒绝；账本还没迁移到本二进制时拒绝（主文档 §14.2、§16.5） | 主机本地 | 2、6 |
 | **上下文** | | | |
-| `apa context [--session] [--scope project/cwd/item/all] [--item <id>] [--in-flight] [--format inject]` | 账本增量投影，含路由为注入的投递（运行凭据读取时不含）和挂靠消息；从头读时事项只含未结束的与待接手的回收结果；不属于任何项目的会话看工作台（从头读给分组概览 `overview`，之后增量覆盖全部项目），每轮带本会话未挂事项的派活；带 `--in-flight` 时另给本会话派出、还没回执的外部派活（插件进程重启后的第一轮用）；增量里渲染没变的事项不带；`--format inject` 整份不超过 4000 字；`--scope item` 见主文档 §7.6。后台运行按权限卡只看信任发件人的消息时，每个事项的消息另带 `filtered_messages`：没给它看的、还没确认的条数（主文档 §14.6） | observer | 3、5、7 |
+| `apa context [--session] [--scope project/cwd/item/all] [--item <id>] [--in-flight] [--format inject]` | 账本增量投影，含路由为注入的投递（运行凭据读取时不含）和挂靠消息；从头读时事项只含未结束的与待接手的回收结果；不属于任何项目的会话看工作台（从头读给分组概览 `overview`，之后增量覆盖全部项目），每轮带本会话未挂事项的派活；带 `--in-flight` 时另给本会话派出、还没回执的外部派活（插件进程重启后的第一轮用）；增量里渲染没变的事项不带；`--format inject` 整份不超过 4000 字（项目规范正文另计）；`--scope item` 见主文档 §7.6。项目作用域下读当前目录所在检出根目录的 AGENTS.md，把 origin 与文件 hash（没有文件时报缺失）随请求上报，项目块据此带项目规范的指向或正文（主文档 §12.5「注入与去重」）。后台运行按权限卡只看信任发件人的消息时，每个事项的消息另带 `filtered_messages`：没给它看的、还没确认的条数（主文档 §14.6） | observer | 3、5、7 |
 | `apa inbox [--full]` | 列出待决和建议；事项默认精简（同 `apa item list`） | observer | |
 | `apa today [--full]` | 今天的清单：计划今天或更早且未完成的、今天到期的、待决的、久未推进的（主文档 §4.1）；事项默认精简（同 `apa item list`） | observer | |
 | **事项** | | | |
@@ -226,7 +226,7 @@
 | | `POST /context/told` | 记下调用者的会话已向本人提过的条目 `{"keys": [...]}`（1–50 个），返回 `{"told": [...]}`；只写本模块的会话记录，按"查看" | observer |
 | | `GET /instructions` | 常驻说明 `{"text", "version", "custom", "instruction_version"}`：按调用者的权限卡渲染（Web 登录按默认卡），设置里自定义了就是自定义的（主文档 §11.2、§11.6） | observer |
 | | `GET /injections` | 注入清单 `{"injections": [...], "turn_budget"}`，见下文 | observer |
-| | `GET /context` | 账本增量投影；本人在场的会话（带会话、不是后台运行）另带 `pending`（"等你处理"这一轮的变化，见下文）；不属于任何项目的会话从头读时带 `overview`（`[{key, project?, name?, items, more?, query?}]`），记下它的会话有未挂事项的派活时带 `unattached_dispatches`（`[{id, executor, session?, about?}]`）；带 `in_flight=1` 时另带 `in_flight_dispatches`（`[{id, item, executor, session?, age_min}]`），见主文档 §6.17、§7.6 | observer |
+| | `GET /context` | 账本增量投影；本人在场的会话（带会话、不是后台运行）另带 `pending`（"等你处理"这一轮的变化，见下文）；不属于任何项目的会话从头读时带 `overview`（`[{key, project?, name?, items, more?, query?}]`），记下它的会话有未挂事项的派活时带 `unattached_dispatches`（`[{id, executor, session?, about?}]`）；带 `in_flight=1` 时另带 `in_flight_dispatches`（`[{id, item, executor, session?, age_min}]`），见主文档 §6.17、§7.6；可带 `agents_md_repo` 与 `agents_md_hash` 或 `agents_md_missing=1`，项目块的 `guideline` 见下文 | observer |
 | | `POST /capture` | 提交对话增量 `{text, project?, path?, host?, failures?, capture_schema?, speaker_role?, origin_type?, status_hint?}`；默认所有项目都收；运行身份下、项目捕获被直接调 API 关掉（`capture_disabled`）、不是外部人发起的轮次（`non_external_origin`）或本轮只确认已完成（`already_resolved`）时不收，返回 200 `{"captured": false, "reason"}`，其中项目捕获被关掉另记一条 `inbound.capture_failed`（只有类别与时间），通用准入过滤属预期、不记失败；`failures` 是插件补报的没送达的失败 `[{at, class}]`，类别取 `kernel_unreachable`、`no_credentials`、`kernel_refused`、`plugin_error`（其余按 `plugin_error`），一次至多 20 条，晚于现在的时间按现在算；来源标注见下；候选在提交后异步抽取 | worker |
 
 `POST /capture` 的来源标注（主文档 §9.3）：`capture_schema` 缺省 0（旧调用方没有标注），1 表示带标注；`speaker_role` 取 `human`、`assistant`、`system`，`origin_type` 取 `external_chat`、`assistant_output`、`system_notice`、`cron_echo`、`background_internal`，`status_hint` 取 `open`、`resolved`（可缺）。`capture_schema` 为 1 或带了任一标注字段时，`speaker_role` 与 `origin_type` 必填且须在枚举内，`status_hint` 非空时须在枚举内，`capture_schema` 大于 1 一律 400 `invalid_request`。只有 `speaker_role: human` 且 `origin_type: external_chat` 且 `status_hint` 不是 `resolved` 的增量入账；`resolved` 返回 `already_resolved`，其余返回 `non_external_origin`，都是 200 且 `captured: false`，不写来源事件、不记 `inbound.capture_failed`（`failures` 仍照常补报）。放行时 `inbound.captured` 的载荷记 `capture_schema`、`speaker_role`、`origin_type`，旧调用方另记 `legacy: true`。
@@ -496,6 +496,8 @@ v0.1 的请求形状 `{"model_endpoint": {"url", "model", "api_key", "screening_
 
 `POST /materials/{id}/changes` 只用于托管型，自有型返回 409。请求体 `{"assignee": "<执行者 id>", "request": "<修改要求>", "parent": "<事项 id，可选>"}`，可带 `Idempotency-Key`。成功返回 201：`{"item": "<子事项 id>", "parent": "<父事项 id>"}`。子事项带材料的 project、仓库和路径，委派成功后父事项以 `output` 关联该材料；`assignee` 不在项目允许范围内返回 403（退出码 21）；`parent` 不属于材料所在项目返回 400。父事项来源见主文档 §12.3。
 
+`GET /context` 的项目块（`project`）带项目规范 `guideline`：`{"material": "<项目规范 id，只有全局规范时省略>", "global": "<全局规范 id，可省>", "rev": "<来源修订，逗号分隔>", "state": "current|same|stale|drift|missing|elsewhere|no_repo", "mode": "pointer|body|link", "version": "<正文 hash 前 8 位>", "bytes": 1234, "content": "<只在 mode=body>"}`，没有生效的规范时省略。判定用请求里的 `agents_md_repo`（检出的 origin，任一写法）与 `agents_md_hash`（hash 规则同 `POST /agents-md/check`）或 `agents_md_missing=1`：带 `agents_md_repo` 时这两个恰好给一个，否则 400；都不带按"不在检出里"给正文。`pointer` 只给指向，`body` 带正文，正文超过 32KB 为 `link`，只给 `apa material show` 的入口（主文档 §12.5）。
+
 `GET /agents-md?repo` 返回 `{"content": "…", "hash": "…", "rendered_at": "…", "last_check": {"state": "current|stale|drift", "file_hash": "…", "host": "…", "checked_at": "…"}}`。`last_check` 来自同一仓库最近一次 `POST /agents-md/check`，从未检查过时为 `null`。这两条路由的 `repo` 接受同一仓库的任一写法（主文档 §6.5）。
 
 `GET /packs` 的每个包带 `source_rules`：按声明顺序的 `{id, match, where?, then, accept?, on_update?}`（`then` 省略时给 `proposed`；字段见附录 C.5），包列表按包名排列即匹配顺序，"设置 › 来源处理"的只读清单读它。
@@ -603,6 +605,8 @@ v0.2.0 新增两个类型（下一行），排在初始集合之后：前者表�
 `commit` 是构建所在的提交（不是从提交构建时为 `unknown`）；`test_clock` 在 `apa_testclock` 测试构建里为 true，发布构建恒为 false。`schema` 是各存储模块的数据结构版本，随发行只增；旧版本的二进制拒绝打开版本更高的账本（主文档 §16.5）。账本结构版本 3 在第一次有真实账本升级到它之后冻结，此后的结构变更另起迁移、版本依次递增，所以发布物里的 `ledger` 是发布时主干上的最新版本：来源显示名一列在版本 3 冻结之后加入，此后每次结构变更各占一个版本，主干现为 15（版本 7 新增连接与凭据保管的三张表，版本 8 收齐工作台结构变更，版本 9 新增 Agent 实例表与钥匙的 `agent_id`，版本 10 新增 `projects.system_role` 与内置 Inbox 唯一索引，版本 11 至 14 见 B.6，均已按版号递增；版本 15 以统一检索索引取代材料索引）。`connector_contract` 是进程内连接插件接口的版本（主文档 §10.3），仓库内只增不改。概率判断协议以主文档 §8.8 为权威定义，本附录不重复字段。
 
 ## B.6 v0.2.0 对已有契约的改动
+
+项目规范即项目描述（2026-11-29，主文档 §12.5，决定 116）只做加法，不改账本结构、不迁移：`GET /context` 加可选参数 `agents_md_repo`、`agents_md_hash`、`agents_md_missing`，项目块加字段 `guideline`；`apa context` 自动上报当前检出的 AGENTS.md。**行为变化**：项目块在项目规范或全局规范生效后重给（之前只在项目本身变化时重给）；注入文本的项目块多出"项目规范"一节；远程运行（`run-task-remote`）的启动提示词附项目规范正文（超过 32KB 只附说明）；`apa agents check`/`sync` 对"正文就是已生效项目规范"的手写文件判为过期（退出码 10，sync 直接写出渲染），之前判为漂移。看板视图（决定 115）只改 Web，不改接口。
 
 待验收、父事项交回与来源批处理替办（2026-11-29，主文档 §6.4、§7.5、§9.3，决定 114）不改账本结构（阶段是文本、没有约束）：**行为变化**：
 - 事项阶段新增 `review`（待验收）：`apa item transition --to review`、`GET /items?phase=review` 照常可用；离开 `review` 与离开 `proposed`、`needs_input` 一样属"替我拍板"。待验收的事项可以提问题（`decision.request`，转 `needs_input`）、再派（`delegate.create`）和在讨论里 @ 执行者；截止照常计时。旧客户端按未知阶段显示它。

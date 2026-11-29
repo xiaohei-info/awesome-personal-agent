@@ -80,7 +80,7 @@ func setup(t *testing.T) *env {
 	if _, err := ld.Load(); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), Routes(st, x, ld)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), Routes(st, x, ld, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,4 +334,19 @@ func agentAudience(k auth.Kind) string {
 		return auth.AudienceInternal
 	}
 	return ""
+}
+
+// 工作目录 AGENTS.md 的上报：有 repo 时 hash 与 missing 恰好一个；只给一半是 400。
+func TestAgentsMDReportValidation(t *testing.T) {
+	e := setup(t)
+	for _, q := range []string{"agents_md_repo=r", "agents_md_hash=h", "agents_md_missing=1", "agents_md_repo=r&agents_md_hash=h&agents_md_missing=1", "agents_md_repo=r&agents_md_missing=yes"} {
+		if rec := e.do("GET", "/v1/context?"+q, "", e.token(auth.Observer, "")); rec.Code != 400 || codeOf(t, rec) != domain.CodeInvalidRequest {
+			t.Errorf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+	}
+	for _, q := range []string{"agents_md_repo=r&agents_md_hash=h", "agents_md_repo=r&agents_md_missing=1"} {
+		if rec := e.do("GET", "/v1/context?"+q, "", e.token(auth.Observer, "")); rec.Code != 200 {
+			t.Errorf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+	}
 }

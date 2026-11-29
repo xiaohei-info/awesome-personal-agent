@@ -296,7 +296,7 @@ function CreateForm({ projects, onCancel, onDone, onError }: { projects: { id: s
 
 const written = (t: { current: string; proposed: string }, r: Write) => (r.state === "current" ? t.current : t.proposed);
 
-function MaterialDetail(props: { id: string; onNotice: (s: string) => void; onError: (e: unknown) => void; onChanged: () => void }) {
+export function MaterialDetail(props: { id: string; onNotice: (s: string) => void; onError: (e: unknown) => void; onChanged: () => void }) {
   const t = useT(strings);
   const projectName = useNames("project");
   const { api } = useSession();

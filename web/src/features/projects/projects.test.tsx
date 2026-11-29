@@ -20,6 +20,8 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean } = {}) {
     ...(opts.withInbox ? [{ id: "prj_inbox", name: "Inbox", status: "active", system_role: "inbox", allowed_executors: null }] : []),
   ];
   const calls: { method: string; path: string; body?: any; csrf: string | null }[] = [];
+  // 规范（api/materials、api/agentsmd）：p_work 有一份生效的规范和一条待确认的修改；仓库检查过且过期。
+  const mats: { id: string; project: string; kind: string; title: string; current_rev?: string }[] = [{ id: "mat_g", project: "p_work", kind: "guideline", title: "acc-work 规范", current_rev: "r1" }];
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body as string) : undefined;
@@ -32,6 +34,20 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean } = {}) {
       projects.push(p);
       return json(201, p);
     }
+    const u = new URL(url, "http://x");
+    if (u.pathname === "/v1/materials" && method === "GET") return json(200, { materials: mats.filter((m) => m.project === u.searchParams.get("project")) });
+    if (u.pathname === "/v1/materials" && method === "POST") {
+      mats.push({ id: "mat_new", project: body.project, kind: body.kind, title: body.title });
+      return json(201, { material: "mat_new", revision: "r_new", state: "proposed" });
+    }
+    if (u.pathname === "/v1/materials/mat_g") return json(200, { material: mats[0], revision: { id: "r1", content: "# AGENTS.md\n\n## 权威顺序\n\n- 设计文档优先" } });
+    if (u.pathname === "/v1/materials/mat_new") return json(200, { material: mats.find((m) => m.id === "mat_new"), revision: null });
+    if (u.pathname === "/v1/materials/mat_g/revisions") return json(200, { revisions: [
+      { id: "r1", material: "mat_g", seq: 1, content: "# AGENTS.md", actor: { type: "human", principal: "owner" }, reason: "导入", based_on: "", state: "current", at: "t" },
+      { id: "r2", material: "mat_g", seq: 2, content: "# AGENTS.md\n- 新规矩", actor: { type: "agent", principal: "wrk" }, reason: "补规矩", based_on: "r1", state: "proposed", at: "t" },
+    ] });
+    if (u.pathname === "/v1/materials/mat_new/revisions") return json(200, { revisions: [] });
+    if (u.pathname === "/v1/agents-md") return json(200, { content: "x", hash: "h", rendered_at: "t", last_check: { state: "stale", file_hash: "f", host: "m1", checked_at: "t" } });
     if (url === "/v1/executors") return json(200, { executors: [{ id: "work-host.cli", kind: "external-cli", host: "work-host" }, { id: "other-host.cli", kind: "external-cli" }] });
     if (url.startsWith("/v1/items?project=")) {
       const id = new URL(url, "http://x").searchParams.get("project");
@@ -149,18 +165,20 @@ describe("项目页", () => {
     const s = server();
     const u = userEvent.setup();
     mount(s.impl, "/projects/p_work");
-    expect(await screen.findByText("git@h:a/b.git")).toBeInTheDocument();
-    expect(screen.getByText("m1:/src/b")).toBeInTheDocument();
+    const repos = () => within(screen.getByRole("region", { name: "仓库" })); // 规范卡片也列仓库
+    expect(await screen.findByRole("region", { name: "仓库" })).toBeInTheDocument();
+    expect(await repos().findByText("git@h:a/b.git")).toBeInTheDocument();
+    expect(repos().getByText("m1:/src/b")).toBeInTheDocument();
     await u.type(screen.getByLabelText("远程地址"), "git@h:c/d.git");
     await u.click(screen.getByRole("button", { name: "添加仓库" }));
-    expect(await screen.findByText("git@h:c/d.git")).toBeInTheDocument();
-    const repo = screen.getByText("git@h:c/d.git").closest("li")!;
+    expect(await repos().findByText("git@h:c/d.git")).toBeInTheDocument();
+    const repo = repos().getByText("git@h:c/d.git").closest("li")!;
     await u.type(within(repo).getByLabelText("主机名"), "m2");
     await u.type(within(repo).getByLabelText("路径"), "/src/d");
     await u.click(within(repo).getByRole("button", { name: "设置检出" }));
-    expect(await screen.findByText("m2:/src/d")).toBeInTheDocument();
-    await u.click(within(screen.getByText("git@h:a/b.git").closest("li")!).getByRole("button", { name: "删除仓库" }));
-    await waitFor(() => expect(screen.queryByText("git@h:a/b.git")).not.toBeInTheDocument());
+    expect(await repos().findByText("m2:/src/d")).toBeInTheDocument();
+    await u.click(within(repos().getByText("git@h:a/b.git").closest("li")!).getByRole("button", { name: "删除仓库" }));
+    await waitFor(() => expect(repos().queryByText("git@h:a/b.git")).not.toBeInTheDocument());
   });
 
   it("允许的执行者：经 settings 路由 PUT；不限制发 null，限制不选发 []", async () => {
@@ -213,12 +231,40 @@ describe("项目页", () => {
     mount(s.impl, "/projects/p_work");
     expect(await screen.findByRole("link", { name: "项目内事项" })).toHaveAttribute("href", "/items/item_1");
     const heads = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(heads.slice(0, 2)).toEqual(["等你决定 1", "进行中 1"]);
+    expect(heads.slice(0, 3)).toEqual(["项目规范", "等你决定 1", "进行中 1"]);
     expect(screen.queryByRole("link", { name: "一条建议" })).toBeNull();
     expect(screen.getByText(/另有 1 条建议还没处理/)).toBeInTheDocument();
     expect(await screen.findByText("已完成（1）")).toBeInTheDocument();
     expect(screen.getByText(/2030-01-08 完成/)).toBeInTheDocument();
     expect(s.calls.some((c) => c.path === "/v1/items?project=p_work")).toBe(true);
+  });
+
+  it("规范卡片：规范就是项目描述，正文、各仓库的检查状态与待确认条数；编辑与确认复用材料详情", async () => {
+    mount(server().impl, "/projects/p_work");
+    const card = within(await screen.findByRole("region", { name: "项目规范" }));
+    expect(await card.findByText("设计文档优先")).toBeInTheDocument();
+    expect(card.getByText(/Agent 在这个项目里干活都会读到它/)).toBeInTheDocument();
+    const repos = within(card.getByRole("list", { name: "各仓库的 AGENTS.md" }));
+    expect(await repos.findByText("过期")).toBeInTheDocument();
+    expect(repos.getByText(/apa agents sync/)).toBeInTheDocument();
+    expect(await card.findByText("1 条修改等你确认")).toBeInTheDocument();
+    // 有待确认的修改时"编辑与修订"展开，就是材料页的详情：diff 与确认按钮，生效仍由服务端判定。
+    expect(await card.findByTestId("diff-r2")).toHaveTextContent("新规矩");
+    expect(card.getByRole("button", { name: "确认生效" })).toBeInTheDocument();
+  });
+
+  it("规范卡片：没有规范时可新建（提交即待确认），有仓库时提示怎样导入手写的 AGENTS.md", async () => {
+    const s = server();
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_open");
+    const card = within(await screen.findByRole("region", { name: "项目规范" }));
+    expect(await card.findByText("这个项目还没有规范。")).toBeInTheDocument();
+    expect(card.queryByText(/apa agents check/)).toBeNull(); // 没有仓库不提导入
+    await u.click(card.getByRole("button", { name: "新建规范" }));
+    const post = s.calls.find((c) => c.method === "POST" && c.path === "/v1/materials");
+    expect(post?.body).toMatchObject({ kind: "guideline", project: "p_open", title: "acc-open 规范" });
+    expect(post?.body.content).toContain("## 处理规则");
+    expect(await card.findByText("已提交，等你确认后生效")).toBeInTheDocument();
   });
 
   it("空项目：事项视图显示空状态；不存在的项目显示错误", async () => {

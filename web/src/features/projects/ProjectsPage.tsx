@@ -8,12 +8,14 @@ import { hostClock } from "../items/schedule";
 import { ProjectMaterials } from "../materials-hosted/ProjectMaterials";
 import type { Item } from "../items/ItemsPage";
 import { ItemRow, useCircleDone } from "../items/ItemRow";
+import { Board, LayoutSwitch, useLayout } from "../items/Board";
 import { useT } from "../../app/i18n";
 import { strings } from "./strings";
 import { PROJECT_STATUS } from "../../app/ids";
 import { Pick, Val } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { ScopeRadios } from "../sources/Outbound";
+import { GuidelineCard } from "./GuidelineCard";
 
 // 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、
 // GET /v1/executors、PUT /v1/settings/projects/{id}/allowed-executors（附录 B.2；body 带 executors 与 match）。
@@ -149,6 +151,7 @@ function ProjectDetail() {
       <p className="backbar"><Link to="/projects">{t.back}</Link></p>
       <h1>{p.name} {inbox && <span className="badge">{t.builtin}</span>}</h1>
       {p.intro ? <p className="lede">{p.intro}</p> : inbox && <p className="lede">{t.inboxHint}</p>}
+      <GuidelineCard key={p.id} p={p} />
       <ProjectItems id={p.id} />
       <ProjectMaterials project={p.id} />
       {/* 进项目是来看事的：名称、仓库、执行者这些设置低频，收在页底，仍是它们唯一的编辑处。 */}
@@ -382,12 +385,23 @@ function ProjectItems({ id }: { id: string }) {
   // 行上操作之后只换这一件；离开了这个阶段的照新阶段重新归组（都在前端，不重读整页）。
   const replace = (it: Item) => setItems((l) => l && l.map((x) => (x.id === it.id ? it : x)));
   const finish = useCircleDone(t.where, replace);
-  const from = { from: useLocation().pathname };
+  const location = useLocation();
+  const from = { from: location.pathname + location.search };
+  const [layout] = useLayout();
   const row = (i: Item, meta?: string) => (
     <ItemRow key={i.id} item={i} where={t.where} to={"/items/" + encodeURIComponent(i.id)} state={from} meta={meta && <span>{meta}</span>} onChange={replace} onDone={() => void finish(i)} />
   );
+  // 看板（layout=board）把这几组横过来，项目页的卡片不再写项目名。
+  if (layout === "board" && items)
+    return (
+      <section aria-label={t.items}>
+        <LayoutSwitch />
+        <Board items={items} where={t.where} onChange={(it) => setItems((l) => l && l.map((x) => (x.id === it.id ? it : x)))} showProject={false} linkState={from} />
+      </section>
+    );
   return (
     <section aria-label={t.items}>
+      {items && items.length > 0 && <LayoutSwitch />}
       {error != null && <ErrorNote error={error} />}
       {!items && error == null && <Skeleton label={t.loading} n={3} />}
       {items && !items.length && <EmptyState title={t.noItems} />}

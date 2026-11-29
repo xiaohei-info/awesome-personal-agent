@@ -97,7 +97,7 @@ func newWorld(t *testing.T) *world {
 		}
 	}
 	a := auth.New(nil)
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apidel.Routes(x), apifm.Routes(x), apiitems.Routes(x, st), apicontext.Routes(st, x, nil)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apidel.Routes(x), apifm.Routes(x), apiitems.Routes(x, st), apicontext.Routes(st, x, nil, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
