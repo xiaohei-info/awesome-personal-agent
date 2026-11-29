@@ -101,9 +101,11 @@ func setup(t *testing.T) *env {
 		}
 	}
 	ld := packs.New(packs.Options{Builtin: fstest.MapFS{
-		"bgr/pack.yaml":         {Data: []byte(packYAML)},
-		"bgr/prompts/handle.md": {Data: []byte(handleMD)},
-		"bgr/prompts/work.md":   {Data: []byte(workMD)},
+		"bgr/pack.yaml":                      {Data: []byte(packYAML)},
+		"bgr/prompts/handle.md":              {Data: []byte(handleMD)},
+		"bgr/prompts/work.md":                {Data: []byte(workMD)},
+		"background-run/pack.yaml":           {Data: []byte("name: background-run\nversion: 1.0.0\ndescription: 委派即开工的任务模板\n")},
+		"background-run/prompts/run-task.md": {Data: []byte("---\nagent: task\ncwd: run_dir\n---\n在 {item_id} 上干活。\n")},
 	}, Kinds: kinds})
 	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
 		t.Fatalf("load: %v %+v", err, rej)
@@ -653,6 +655,38 @@ func TestRefusedAnswerTurnsNeedsInputInTheSameTransaction(t *testing.T) {
 	}
 	// 本人随即能照常改这件事（版本没有被回调打乱）。
 	e.must(owner, "item.update", map[string]any{"id": id, "summary": "接着改", "reason": "owner edit"})
+}
+
+// 委派即开工的运行不经规则：执行者提问、本人回答后照常续接，不因"规则不是 auto"被拒；
+// 续接记录记在内核名下（原先以空规则 id 记成规则动作，事件校验失败，整个回答报 internal 回滚）。
+func TestDelegatedStartRunResumesAfterAnswer(t *testing.T) {
+	e := setup(t)
+	e.harness(true, false)
+	e.svc.Attach(e.x)
+	e.bgs.Attach(e.x)
+	parent := e.newItem(nil, nil)
+	e.must(owner, "item.transition", map[string]any{"id": parent, "to": "open", "reason": "go"})
+	e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "work-host.cli", "start": true, "reason": "go"})
+	r := e.runList()[0].Run
+	if r.Basis == nil || r.Basis.RuleID != "" {
+		t.Fatalf("delegated run basis = %+v", r.Basis)
+	}
+	run := runidentity.Identity{Secret: waitFile(t, filepath.Join(e.runs, r.ID, "token"))}
+	e.must(run, "decision.request", map[string]any{"id": r.Target, "ask": map[string]any{"question": "走哪个方案？",
+		"options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}, "resume_note": "按所选方案继续"}})
+	e.release(r.ID)
+	e.waitResult()
+	e.must(owner, "decision.answer", map[string]any{"id": r.Target, "choice": "B"})
+	rs := e.runList()
+	ev := e.ofType(EvResumed)
+	if len(rs) != 2 || lastRun(rs).Run.Target != r.Target || len(ev) != 1 || ev[0].Actor.Via == domain.ViaRule || len(e.ofType(EvRefused)) != 0 {
+		t.Fatalf("runs = %d, resumed = %+v, refused = %d", len(rs), ev, len(e.ofType(EvRefused)))
+	}
+	if args := waitFile(t, filepath.Join(e.runs, lastRun(rs).Run.ID, "args")); !strings.Contains(args, "--resume sess-1") {
+		t.Fatalf("args = %q", args)
+	}
+	e.release(lastRun(rs).Run.ID)
+	e.waitResult()
 }
 
 func TestNewRequiresDependencies(t *testing.T) {
