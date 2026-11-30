@@ -32,10 +32,23 @@ func TestPackageContentsAndHashManifest(t *testing.T) {
 	for _, p := range []string{"bin/apa", "sources/rss-source", "sources/mail-himalaya",
 		"ext/telegram/ext.yaml", "ext/telegram/telegram-ext", "plugins/hermes/core/plugin.yaml",
 		"deploy/systemd/apa.service", "deploy/nginx/apa.conf.example", "deploy/caddy/Caddyfile.example", "deploy/tunnel/cloudflared.yml.example",
-		"docs/user/quickstart.md", "docs/user/changelog.md", "SHA256SUMS"} {
+		"docs/user/quickstart.md", "docs/user/changelog.md", "LICENSE", "THIRD_PARTY_NOTICES", "SHA256SUMS"} {
 		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
 			t.Errorf("package misses %s", p)
 		}
+	}
+	notices, err := os.ReadFile(filepath.Join(dir, "THIRD_PARTY_NOTICES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 三类来源各抽一个：标准库、链接进二进制的 Go 模块、Web 生产依赖；仅开发依赖不列。
+	for _, want := range []string{"Go standard library", "Go module modernc.org/sqlite ", "Go module github.com/go-telegram/bot ", "npm package react "} {
+		if !strings.Contains(string(notices), want) {
+			t.Errorf("notices miss %q", want)
+		}
+	}
+	if strings.Contains(string(notices), "npm package vitest ") {
+		t.Error("notices must not list dev-only dependencies")
 	}
 	if err := CheckSums(dir); err != nil {
 		t.Fatalf("untouched package fails its own manifest: %v", err)
