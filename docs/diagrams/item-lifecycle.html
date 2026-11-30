@@ -196,7 +196,7 @@
           <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
         </div>
       </div>
-      <p class="subtitle">Main paths, return paths and entry constraints of the 6 fixed phases</p>
+      <p class="subtitle">Main paths, return paths and entry constraints of the 7 fixed phases</p>
     </div>
 
     <!-- Main Diagram -->
@@ -260,25 +260,33 @@
 <text class="lab" x="362" y="314" fill="#cbd5e1" font-size="13" text-anchor="middle">or a rule does</text>
 <text class="lab" x="700" y="589" fill="#cbd5e1" font-size="13" text-anchor="middle">Owner dismisses</text>
 <text class="lab" x="680" y="120" fill="#cbd5e1" font-size="13" text-anchor="middle">Delegate · wait on</text>
-<text class="lab" x="702" y="176" fill="#cbd5e1" font-size="13" text-anchor="middle">Report · due</text>
-<text class="lab" x="860" y="68" fill="#cbd5e1" font-size="13" text-anchor="middle">Complete · delegated child items need evidence</text>
+<text class="lab" x="702" y="176" fill="#cbd5e1" font-size="13" text-anchor="middle">Reply · time due</text>
+<text class="lab" x="860" y="68" fill="#cbd5e1" font-size="13" text-anchor="middle">Complete · delegations need a result summary</text>
 <text class="lab" x="900" y="36" fill="#cbd5e1" font-size="13" text-anchor="middle">Reopen</text>
 <text class="lab" x="702" y="414" fill="#cbd5e1" font-size="13" text-anchor="middle">Ask the owner</text>
 <text class="lab" x="674" y="472" fill="#cbd5e1" font-size="13" text-anchor="middle">Web · Agent · channel</text>
-<text class="lab" x="850" y="286" fill="#cbd5e1" font-size="13" text-anchor="end">Decision · run failed</text>
+<text class="lab" x="850" y="286" fill="#cbd5e1" font-size="13" text-anchor="end">Needs a decision</text>
 <text class="lab" x="960" y="286" fill="#cbd5e1" font-size="13" text-anchor="start">Decided, keep waiting</text>
 <text class="lab" x="1092" y="240" fill="#cbd5e1" font-size="13" text-anchor="start">Decided and closed</text>
 <text class="lab" x="850" y="526" fill="#cbd5e1" font-size="13" text-anchor="middle">Drop it</text>
-<text class="lab" x="850" y="559" fill="#cbd5e1" font-size="13" text-anchor="middle">Reopen</text>
+<text class="lab" x="850" y="559" fill="#cbd5e1" font-size="13" text-anchor="middle">Reopen</text><path class="conn" d="M 670 312 L 1130 312" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
+<path class="conn" d="M 1235 260 L 1235 180" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
+<rect x="1130" y="260" width="210" height="70" rx="6" fill="#0f172a"/>
+<rect class="box" x="1130" y="260" width="210" height="70" rx="6" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="1235.0" y="290.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">review</text>
+<text x="1235.0" y="309.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Work done · owner reviews</text>
+<text class="lab" x="765" y="327" fill="#cbd5e1" font-size="13" text-anchor="middle">For review</text>
+<text class="lab" x="1246" y="224" fill="#cbd5e1" font-size="13" text-anchor="start">Approved</text>
+
 </svg>
     </div>
 
     <!-- Info Cards -->
     <div class="cards">
       <div class="card"><div class="card-header"><div class="card-dot cyan"></div><h3>Phase semantics</h3></div>
-        <ul><li>• The kernel knows only 6 phases; behaviour follows</li><li>• status_label is free text, no kernel effect</li><li>• Accepting may go straight to needs_input</li><li>• Finer progress goes in status_label</li></ul></div>
+        <ul><li>• The kernel knows only 7 phases; behaviour follows</li><li>• status_label is free text, no kernel effect</li><li>• Accepting may go straight to needs_input</li><li>• All child tasks ended: parent goes to review</li></ul></div>
       <div class="card"><div class="card-header"><div class="card-dot rose"></div><h3>Entry constraints</h3></div>
-        <ul><li>• waiting must say who or what it is waiting on</li><li>• needs_input: question, options, advice, due</li><li>• Delegated child items need evidence for done</li><li>• web_only decisions: no timeout default</li></ul></div>
+        <ul><li>• waiting must say who or what it is waiting on</li><li>• needs_input: real options or free text</li><li>• Delegation done: result summary required</li><li>• review: reason needed; rejected goes to open</li></ul></div>
       <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>Transition rules</h3></div>
         <ul><li>• Any move is allowed; main paths are drawn</li><li>• Each move: command with reason, one Event</li><li>• Limits per kind or project, not hard-coded</li><li>• Every move can be replayed with apa why</li></ul></div>
     </div>
