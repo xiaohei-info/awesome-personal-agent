@@ -440,7 +440,8 @@ func (b builder) message(ev domain.SourceEvent) (Head, []Entry, []string, error)
 				made = append(made, d.Item)
 				continue
 			}
-			group, item, err := b.disposed(en, d, byID)
+			// 同一条判断会被几次处置引用（先进待处理队列、后被整理并入建议）：判断行只在第一次处置下出一次。
+			group, item, err := b.disposed(en, d, byID, used[d.Judgment])
 			if err != nil {
 				return Head{}, nil, nil, err
 			}
@@ -487,7 +488,8 @@ func (b builder) message(ev domain.SourceEvent) (Head, []Entry, []string, error)
 }
 
 // disposed 把一次入站处置拆成：命中的规则、判断、结论、起草。返回它建出的事项（并入已有建议时为空）。
-func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]record.Record) ([]Entry, string, error) {
+// shown 为真时这条判断已在之前的处置下出过行，这次只用它定结论，不再出判断行。
+func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]record.Record, shown bool) ([]Entry, string, error) {
 	at := en.Event.At
 	var out []Entry
 	var j *Entry
@@ -517,7 +519,7 @@ func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]
 		}
 		out = append(out, Entry{At: ruleAt, Who: Who{Kind: WhoRule, Name: ruleName(d.Rule)}, Kind: KRule, Args: map[string]any{"then": then}})
 	}
-	if j != nil {
+	if j != nil && !shown {
 		out = append(out, *j)
 	}
 	var made string
@@ -569,10 +571,9 @@ func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]
 			who = b.who(en)
 		}
 		out = append(out, Entry{At: at, Who: who, Kind: KReminded})
-	default:
-		if len(out) == 0 {
-			out = append(out, Entry{At: at, Who: b.who(en), Kind: KEvent, Args: map[string]any{"type": en.Event.Type}})
-		}
+	}
+	if len(out) == 0 { // 没有可说的结论（或判断行已在前一次处置下出过）：原样记一行
+		out = append(out, Entry{At: at, Who: b.who(en), Kind: KEvent, Args: map[string]any{"type": en.Event.Type}})
 	}
 	// 这次处置的原始记录挂在结论那一行（起草之前的最后一行）；其余行与它同出一条。
 	at0 := len(out) - 1

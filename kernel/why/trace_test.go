@@ -210,6 +210,36 @@ func TestTraceModelIgnoredThenSpotChecked(t *testing.T) {
 	})
 }
 
+// 线上形状：一条消息两道题（值不值得看、急不急），先进待处理队列，后被整理并进已有建议。
+// 第一题的判断被两次处置引用，只出一次；第二题不属任何处置，按判断时刻排在结论之前。
+func TestTraceJudgmentOncePerRecordInTimeOrder(t *testing.T) {
+	e := traceEnv(t)
+	e.msg("sev_q", "chat.message", "安全提醒", "helper", true)
+	it := e.item("安全提醒汇总", domain.PhaseProposed, "", 0, inbound, "new")
+	e.judgment("jdg_s", "sev_q", 0.71, "yes", nil)
+	p := 0.29
+	e.do(func(tx *store.Tx) error {
+		return record.Put(tx, record.Record{ID: "jdg_u", Use: kinbound.UseUrgent, Template: "inbound-triage/triage-urgent@x", Subject: "sev_q", Fingerprint: "g",
+			Band: record.Band{Low: 0.15, High: 0.6}, DecidedBy: record.DecidedChat, Answer: "no", CreatedAt: t0.Add(30 * time.Second),
+			Levels: []record.Level{{Backend: record.BackendClassifier, Model: "jev-1", PYes: &p, Outcome: record.OutcomeUncertain},
+				{Backend: record.BackendChat, Model: "chat-1", Answer: "no", Outcome: record.OutcomeDecided}}})
+	})
+	e.ev(31*time.Second, evDisposed, "sev_q", inbound, "judged: queue normal",
+		map[string]any{"disposition": "pending", "rule": "chat-patrol/source_rules/chat-window", "judgment": "jdg_s", "answer": "yes", "decided_by": "classifier", "queue": "queued", "queue_level": "normal"})
+	e.ev(7*time.Minute, evDisposed, "sev_q", domain.Actor{Type: domain.ActorAgent, Principal: "run:run_1", Via: domain.ViaCLI}, "merged into proposal "+it,
+		map[string]any{"disposition": "proposed", "item": it, "judgment": "jdg_s", "answer": "yes", "decided_by": "classifier", "merged": true})
+	tr := e.trace("sev_q", authz.LevelWeb)
+	if got := kinds(tr.Entries); got != "arrived,rule,judged,judged,merged" {
+		t.Fatalf("kinds %s", got)
+	}
+	if tr.Entries[2].Args["use"] != "inbound_screen" || tr.Entries[3].Args["use"] != kinbound.UseUrgent {
+		t.Fatalf("judgments %+v", tr.Entries)
+	}
+	if m := tr.Entries[4]; len(m.Steps) != 1 || m.Item == nil || m.Item.ID != it {
+		t.Fatalf("merged %+v", m)
+	}
+}
+
 // C：判断模型提成建议，起草失败（旧数据只在理由里），同一 PR 的后续消息挂上，本人驳回。
 // 新建事项的几条机械记录并进"提成建议"一行；后续消息的同步与挂靠合成一行；起草成败如实写。
 func TestTraceProposedThenDismissed(t *testing.T) {
