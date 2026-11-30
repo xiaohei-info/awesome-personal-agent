@@ -127,12 +127,12 @@ const (
 	KSynced    = "synced"    // 系统同步来源对象的更新；args: fields[]
 	KAbsorbed  = "absorbed"  // 另一条建议补到这里；item 是那条建议
 	KAttachTo  = "attach_to" // 这条建议补到了 item
-	KProgress  = "progress"  // 讨论区的一条发言；args: id, text, reply_to?, mentions?（[]Mention：@ 了谁、各自到哪一步）
+	KProgress  = "progress"  // 讨论区的一条发言；args: id, text, reply_to?, mentions?（[]Mention：@ 了谁、各自到哪一步）；事项结束后到达的回报另带 late、outcome
 	KDeadline  = "deadline_passed"
 	KDecision  = "decision"  // args: state（requested、resolved）
 	KFollow    = "follow"    // 后续消息；args: message, subject, state（attached、processed、handed_back、released）
 	KObserved  = "observed"  // 规则试运行；args: rule
-	KRun       = "run"       // Agent 后台运行；args: state（launched、started、finished、stopped）；launched 另有 runner、launch、from?、fallback?；finished 另有 result
+	KRun       = "run"       // Agent 后台运行；args: state（launched、started、finished、stopped）；launched 另有 runner、launch、from?、fallback?；finished 另有 result；stopped 由事项结束停下时另有 cause、item、phase
 	KGenerated = "generated" // 写作模型的一次生成（如一句话摘要）；args: state（succeeded、failed）、template
 	KAlert     = "alert"     // 系统告警（详情在健康视图）
 	KDelegated = "delegated"
@@ -710,6 +710,10 @@ type itemPayload struct {
 		Outcome string `json:"outcome"`
 		Summary string `json:"summary"`
 	} `json:"report"`
+	// Late 是事项已结束后到达的回报（item.progress_added 的载荷，kernel/delegation 的 lateReport）。
+	Late *struct {
+		Outcome string `json:"outcome"`
+	} `json:"late_report"`
 }
 
 type snapshot struct {
@@ -843,6 +847,9 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 		e.Kind = KProgress
 		if p.Progress != nil {
 			e.Args = map[string]any{"id": p.Progress.ID, "text": p.Progress.Text}
+			if p.Late != nil { // 事项已结束后到达的回报：原文留档，阶段不变（§7.5）
+				e.Args["late"], e.Args["outcome"] = true, p.Late.Outcome
+			}
 			if p.Progress.ReplyTo != "" {
 				e.Args["reply_to"] = p.Progress.ReplyTo
 			}
@@ -898,7 +905,7 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 			e.Who, e.Kind, e.Args = Who{Kind: WhoModel, Role: RoleGenerate}, KGenerated, map[string]any{"state": rp.State, "template": rp.Template}
 		}
 	case t == domain.EvRunStopped: // 谁停下了这次运行；事项保持原样，可重跑或改派（§13.6）
-		e.Kind, e.Args = KRun, map[string]any{"state": "stopped"}
+		e.Kind, e.Args = KRun, stopArgs(en.Event.Payload)
 	case t == domain.EvRunSteered || t == domain.EvRunSteerDelivered: // 递话与它的送达结果（§13.6）
 		e.Kind, e.Args = KRun, steerArgs(t, en.Event.Payload)
 		if t == domain.EvRunSteerDelivered {
@@ -945,6 +952,13 @@ func (b builder) child(k domain.Item) ([]Entry, error) {
 			e = delegationEntry(e, t, p)
 		case domain.EvCommandRejected:
 			e.Kind = KRejected
+		case domain.EvRunStopped:
+			e.Kind, e.Args = KRun, stopArgs(en.Event.Payload)
+		case domain.EvItemProgressAdded: // 子事项上只有事项结束后到达的回报进父事项的经过：它不写父事项的讨论
+			if p.Late == nil || p.Progress == nil {
+				continue
+			}
+			e.Kind, e.Args = KProgress, map[string]any{"id": p.Progress.ID, "text": p.Progress.Text, "late": true, "outcome": p.Late.Outcome}
 		case domain.EvRunSteered, domain.EvRunSteerDelivered: // 递话写在父事项的讨论里，送没送达跟着显示在那条发言上
 			e.Kind, e.Args = KRun, steerArgs(t, en.Event.Payload)
 			e.Mech = t == domain.EvRunSteerDelivered
@@ -954,6 +968,17 @@ func (b builder) child(k domain.Item) ([]Entry, error) {
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+// stopArgs 是停下一次运行那一行的参数：事项结束时由内核停下的另带 cause、结束的事项与它的阶段（§13.6）。
+func stopArgs(payload json.RawMessage) map[string]any {
+	var p struct{ Cause, Item, Phase string }
+	_ = json.Unmarshal(payload, &p)
+	a := map[string]any{"state": "stopped"}
+	if p.Cause != "" {
+		a["cause"], a["item"], a["phase"] = p.Cause, p.Item, p.Phase
+	}
+	return a
 }
 
 // delegationEntry 写委派的一行：派出、开工、进度、交回。
