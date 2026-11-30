@@ -694,8 +694,8 @@ func attachEvent() command.Spec {
 				return err
 			}
 			d := ev.Disposition
-			if d != domain.DispositionUnjudged && d != domain.DispositionExpired && d != domain.DispositionDigest && !runner.Running(ev) {
-				return conflict("source event "+v.Event+" is "+string(d)+", not running in queue, unjudged or digest", "re-read the source event")
+			if d != domain.DispositionUnjudged && d != domain.DispositionExpired && d != domain.DispositionDigest && d != domain.DispositionReminded && !runner.Running(ev) {
+				return conflict("source event "+v.Event+" is "+string(d)+", not running in queue, unjudged, digest or reminded", "re-read the source event")
 			}
 			it, err := items.Get(tx, v.Item)
 			if err != nil {

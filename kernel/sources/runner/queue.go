@@ -83,6 +83,25 @@ func Claim(tx *store.Tx, run string, limit int) ([]domain.SourceEvent, error) {
 	return evs, nil
 }
 
+// Thread 按落盘顺序返回与 ev 同属一段会话、发生在 since 之后、还没落成事项的其他事件：排队中的（pending）与只口头提醒过的（reminded）（§9.3）。
+// 同一段会话 = 同一来源、都没有关联键、subject 与 sender 都相同：按会话聚合的来源把会话名写在 subject，且不带关联键（§9.1）；
+// 带关联键的事件已由 §9.4 按来源对象接回，这里不再成组。ev 自己有关联键或没有 subject 时没有会话。
+func Thread(tx *store.Tx, ev domain.SourceEvent, since time.Time) ([]domain.SourceEvent, error) {
+	if len(ev.CorrelationKeys) > 0 || ev.Subject == "" {
+		return nil, nil
+	}
+	return queryEvents(tx, `WHERE source_id = ? AND id <> ? AND subject = ? AND sender = ? AND correlation_keys IN ('', '[]')
+		AND occurred_at >= ? AND item = '' AND (disposition = ? OR (disposition = ? AND queue_state IN (?, ?)))`,
+		ev.SourceID, ev.ID, ev.Subject, ev.Sender, since.UnixNano(),
+		string(domain.DispositionReminded), string(domain.DispositionPending), QueueQueued, QueueRunning)
+}
+
+// ClaimQueued 把一条待处理事件并进运行 run（同一会话合并处置，§9.3）；已不在待处理时返回 false。
+func ClaimQueued(tx *store.Tx, run, id string) (bool, error) {
+	n, err := tx.Exec(`UPDATE sources_runner_event SET queue_state = ?, queue_run = ? WHERE id = ? AND queue_state = ?`, QueueRunning, run, id, QueueQueued)
+	return n > 0, err
+}
+
 // RunningRuns 返回当前有"处理中"事件的去重运行 id 列表（内核启动恢复时用于检查无存活进程的孤儿批）。
 func RunningRuns(tx *store.Tx) ([]string, error) {
 	r, err := tx.Query(`SELECT DISTINCT queue_run FROM sources_runner_event WHERE queue_state = ? AND queue_run <> '' ORDER BY queue_run`, QueueRunning)

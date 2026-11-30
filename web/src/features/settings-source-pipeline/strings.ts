@@ -26,6 +26,10 @@ const zh = {
   batchBad: "攒批条数要是 1 到 100 的整数",
   waitBad: "等待分钟数要是 1 到 1440 的整数",
   maxBatchBad: "每批最多条数要是 1 到 100 的整数",
+  threadLabel: "同一会话的前几批，往前带上几小时内的",
+  threadUnit: "小时",
+  threadNote: "同一聊天分批进来时，这段时间内排队或只提醒过的几批会一起处理。",
+  threadBad: "往前带上的时长要是 1 到 168 的整数小时",
 
   judgeTitle: "判断标准（哪些值得处理）",
   judgeHint: "修改后只影响之后新进来的消息。",
@@ -129,6 +133,10 @@ const en: typeof zh = {
   batchBad: "Batch size must be an integer from 1 to 100",
   waitBad: "Wait minutes must be an integer from 1 to 1440",
   maxBatchBad: "Max per batch must be an integer from 1 to 100",
+  threadLabel: "For the same conversation, bring along earlier batches from the last",
+  threadUnit: "hours",
+  threadNote: "Batches of one chat within this time are handled together.",
+  threadBad: "The look-back must be a whole number of hours from 1 to 168",
 
   judgeTitle: "Screening criteria (worth handling)",
   judgeHint: "Applies to new messages going forward.",

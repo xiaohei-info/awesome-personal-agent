@@ -9,7 +9,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// CmdAttachEvent 把处于处理中、未判定或 digest 的来源事件挂到指定未关闭事项（§9.3、§9.4）。
+// CmdAttachEvent 把处于处理中、未判定、digest 或只口头提醒过的来源事件挂到指定未关闭事项（§9.3、§9.4）。
 // 命令实现登记在 kernel/followmsg（与 followmsg.attach 共用 AttachInTx 落账逻辑，不引入循环依赖）。
 const CmdAttachEvent = "inbound.attach_event"
 
