@@ -1,9 +1,9 @@
-<!-- apa:managed rev=rev_181067ed08b491d2 hash=312866b53aa5d3a73fd2ee9f4d9ea8b99c2150d7b1c0815a87476b06c18af6a4 -->
+<!-- apa:managed rev=rev_f0940d2f60b26805 hash=fbf1377831219c278e581e9870c53f0d0850f5b717f383f42a01cc967db694a4 -->
 <!-- apa:notice 本文件由 APA 渲染，不要手改；请修改项目规范 -->
 
 # AGENTS.md
 
-给在本仓库工作的 coding agent 的规则。本文件手工维护，不是 APA 渲染产物。
+给在本仓库工作的 coding agent 的规则。
 
 **项目状态**：v0.1 已实现并在主干运行；v0.2.0 的设计已定稿，是实现与验收的依据；发布前追加的工作台能力迭代（§20.3 的 W16–W24）、连接统一化的剩余范围（W25）、日历和时段（W26）与谁来干活统一为执行者（W27）并入 v0.2.0。版本路线的唯一定义是 [设计文档 §20](docs/solution-design.md#20-development-phases)。本版支持一个宿主（附录 A），其他 harness 在本版之后接入；已有部署带真实数据，升级不得丢数据（§16.5）。
 
