@@ -254,7 +254,7 @@ The `output_schema` of drafting and the schema of each candidate in extraction a
 | `deadline`, `planned_for` | Given only when clearly identifiable | Discarded when the format is wrong |
 | `planned_slot` | Time slot `HH:MM - HH:MM`, given only when a clock time is clearly identifiable; not given for calendar entries spanning days or all day | Discarded when the format is wrong, it crosses midnight, or there is no `planned_for`; the planned date is used as usual |
 | `recommend`, `attach_to`, `reason` | Recommended handling (`accept`, `attach`, `dismiss`), the target to add to (an id from `open_items`) and a one-sentence reason | When `attach_to` is not in the list, the recommendation is void and the candidate is kept |
-| `urgent` | Boolean: "are there consequences if it is not handled today" | Used only by rules that declare `notify_urgent`; when missing it is treated as "can wait" |
+| `urgent` | Boolean: "are there consequences if it is not handled today" | ~~Used only by rules that declare `notify_urgent`~~ **Removed (2026-11-26)**: urgent reminders no longer exist; the value triggers nothing |
 | `refs` | Only in extraction: which entries of the event's `items` this candidate comes from (array of indexes) | Out-of-range indexes are discarded; used to assemble the candidate item's body |
 
 The output of extraction is `{"candidates": [ … ], "insufficient_info"?: true}`, taking at most the first 20. Old output that only gives `title`, `kind`, `summary` is still accepted.

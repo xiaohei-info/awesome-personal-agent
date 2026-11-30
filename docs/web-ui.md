@@ -497,7 +497,7 @@ Thresholds: one card per screening question, with the wrongful-drop rate and acc
 
 ~~The automatic rules page (`/settings/rules`)~~ **Cancelled (2026-11-27)**: merged into the Reminders and pushes page and the Agents page.
 
-The "Automatic rules" section of the Reminders and pushes page has four single choices: on-time reminders, past the deadline, follow-up when a wait is due, and no movement for 14 days; when a rule brings its own reminder (`create_timer`, `then: alert`, `notify_urgent`), that reminder row is listed in this section too.
+The "Automatic rules" section of the Reminders and pushes page has four single choices: on-time reminders, past the deadline, follow-up when a wait is due, and no movement for 14 days; when a rule brings its own reminder (`create_timer`, `then: alert`), that reminder row is listed in this section too.
 
 The "Act for me" section of the Agents list page lists only action-type capability-pack rules (those without a category are listed under "Other"): each shows its name and current mode (Off, Trial, On); rules in trial show how many times this week they "would have acted" and the record; rules that run as the owner's Agent also have "Where to do it" (follow the default, do it separately in the background, continue in the chat); rules with a background run are collapsed by default into one line "Handled by X", and clicking "Change" expands the selector. Mode, which executor to use and where to do it are changed only on the Web and saved on change. Clock rules driven by an instance do not appear here; they are managed in Schedules.
 
