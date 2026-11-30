@@ -501,3 +501,36 @@ func TestTraceJudgedKeepsEveryLevel(t *testing.T) {
 		})
 	}
 }
+
+// 谁忽略、谁只口头提醒以 actor 为准：Agent 的一行写 Agent 并带它自己的理由；旧记录里 Agent 名下的本人默认句子标"没写理由"；本人在 Web 忽略仍写本人。
+func TestTraceSettledByAgentOrOwner(t *testing.T) {
+	e := traceEnv(t)
+	agent := domain.Actor{Type: domain.ActorAgent, Principal: "run:run_9", Via: domain.ViaCLI}
+	human := domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}
+	for _, c := range []struct {
+		id     string
+		actor  domain.Actor
+		disp   string
+		reason string
+		who    string
+		args   map[string]any
+	}{
+		{"sev_ai", agent, "ignored", "a sticker, nothing to do", WhoAgent, map[string]any{"reason": "a sticker, nothing to do"}},
+		{"sev_old", agent, "ignored", "ignored by the owner from the source page", WhoAgent, map[string]any{"no_reason": true}},
+		{"sev_ar", agent, "reminded", "asked for the download link", WhoAgent, map[string]any{"reason": "asked for the download link"}},
+		{"sev_oi", human, "ignored", "ignored by the owner from the source page", WhoOwner, nil},
+	} {
+		e.msg(c.id, "chat.window", "Alice", "Alice", false)
+		e.ev(time.Minute, evDisposed, c.id, c.actor, c.reason, map[string]any{"disposition": c.disp})
+		tr := e.trace(c.id, authz.LevelWeb)
+		last := tr.Entries[len(tr.Entries)-1]
+		if last.Who.Kind != c.who || last.Who.Name != "" || (c.args == nil) != (last.Args == nil) { // 运行记录不在时只写 Agent，不露运行 id
+			t.Fatalf("%s: %+v", c.id, last)
+		}
+		for k, v := range c.args {
+			if last.Args[k] != v {
+				t.Fatalf("%s: args %+v", c.id, last.Args)
+			}
+		}
+	}
+}

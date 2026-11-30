@@ -439,7 +439,7 @@ printf '%%s\n' "$BODY" >> %q
 case "$BODY" in
 *接缝并入*) "$APA" source propose "$EV" --into %s >/dev/null ;;
 *接缝挂靠*) "$APA" source attach "$EV" --to %s >/dev/null; "$APA" item comment %s --text "接缝进展" >/dev/null ;;
-*) "$APA" source ignore "$EV" >/dev/null ;;
+*) "$APA" source ignore "$EV" --reason "接缝噪声" >/dev/null ;;
 esac`, seen, target, open.ID, open.ID))
 		defer e.BatchAgent("")
 		// 进行中事项会请求一句话摘要；给个合法回答，免得留下一条要等同模板成功才清除的起草失败。

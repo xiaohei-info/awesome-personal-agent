@@ -834,7 +834,10 @@ func TestRemindCommandOnRemindOnlySource(t *testing.T) {
 		t.Fatalf("propose: %+v", r)
 	}
 	var ev domain.SourceEvent
-	decode(t, k.apa(agent, "source", "remind", "e1"), &ev)
+	if r := k.apa(agent, "source", "remind", "e1"); r.code != domain.ExitUsage || !strings.Contains(r.errOut, "reason") {
+		t.Fatalf("remind without a reason must be refused for an agent: %+v", r)
+	}
+	decode(t, k.apa(agent, "source", "remind", "e1", "--reason", "just a notice"), &ev)
 	if ev.Disposition != domain.DispositionReminded {
 		t.Fatalf("remind: %+v", ev)
 	}

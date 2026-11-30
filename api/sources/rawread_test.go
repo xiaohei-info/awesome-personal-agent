@@ -454,7 +454,7 @@ func TestEventListsCarryPreviewAndManifestOnly(t *testing.T) {
 		}
 	}
 	// 忽略的响应是同一口径，不再回正文全文。
-	r := e.do(e.token(auth.Delegate), "POST", "/v1/source-events/"+id+"/ignore", ``)
+	r := e.do(e.token(auth.Delegate), "POST", "/v1/source-events/"+id+"/ignore", `{"reason":"noise"}`)
 	var ig struct {
 		Detail  string          `json:"detail"`
 		Content runner.Manifest `json:"content"`

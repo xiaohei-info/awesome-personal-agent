@@ -91,7 +91,7 @@ func (s *Service) batchPromptTemplate() (packs.Prompt, bool) {
 
 // buildBatchPrompt 组装批处理提示词：正文取本人在设置页自定义的说明或内置模板正文，后面只附本批事件的元信息
 // （事件 id、来源、类型、时间、等级），绝不打包事件正文或原文（§9.3、§13.6）。
-func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, turn map[string][]string) string {
+func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, turn, thread map[string][]string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
 	b.WriteString(domain.T("\n\n## 本批待处理来源事件（仅元信息，请用 `apa source event <id>` 读原文）\n", "\n\n## Source events in this batch (metadata only; read the original with `apa source event <id>`)\n"))
@@ -105,9 +105,9 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 	}
 	// 以下由内核附加：本人改过批处理说明也一样看得到。
 	if has(domain.HandlingRemindOnly) {
-		b.WriteString(domain.T("标 mode=remind_only 的事件来自本人设为\"只口头提醒\"的来源：不得建建议（内核会拒绝）。在最后结论里口头带上它的要点，并用 `apa source remind <id>` 落账；"+
+		b.WriteString(domain.T("标 mode=remind_only 的事件来自本人设为\"只口头提醒\"的来源：不得建建议（内核会拒绝）。在最后结论里口头带上它的要点，并用 `apa source remind <id> --reason <理由>` 落账；"+
 			"确属已有事项的后续用 `apa source attach <id> --to <事项 id>`；纯噪声可以忽略。\n",
-			"Events marked mode=remind_only come from sources the user set to \"remind only\": do not create proposals (the kernel refuses). Mention their gist in your final result and record it with `apa source remind <id>`; "+
+			"Events marked mode=remind_only come from sources the user set to \"remind only\": do not create proposals (the kernel refuses). Mention their gist in your final result and record it with `apa source remind <id> --reason <why>`; "+
 				"a follow-up of an existing item goes in with `apa source attach <id> --to <item id>`; pure noise can be ignored.\n"))
 	}
 	if has(domain.HandlingCreateItem) {
@@ -121,6 +121,14 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 			"同一件事只挂到这些事项上（`apa source attach`），不另建；与它们无关的才按上面的规矩处理。\n",
 			"Conversation deltas marked \"written this turn\" list the items the main session already created or wrote in that turn. The main session was there with full context, so go by it: "+
 				"attach the same matter only to those items (`apa source attach`), do not create another; handle the unrelated ones by the rules above.\n"))
+	}
+	if len(thread) > 0 {
+		b.WriteString(domain.T("带\"同一会话\"的事件与列出的其他批次是同一段对话：对方前面提的请求在后一批里仍然有效，先用 `apa source event <id>` 读前几批，再把整段对话当一件事处理，"+
+			"不要只凭最后一批的字面内容忽略。值得跟进时用 `apa source propose <其中一批 id>` 建建议，再用 `apa source propose <其他批 id> --into <建议 id>` 并进去；"+
+			"属于已有事项时用 `apa source attach <id> --to <事项 id>` 逐批挂上（只口头提醒过的也能挂）。\n",
+			"Events marked \"same conversation\" belong to one conversation with the other batches listed: a request the other side made earlier still stands in a later batch. Read the earlier batches with `apa source event <id>` first and handle the whole conversation as one matter; "+
+				"do not ignore it on the wording of the last batch alone. When it is worth following up, create a proposal with `apa source propose <one batch id>`, then merge the others with `apa source propose <other batch id> --into <proposal id>`; "+
+				"when it belongs to an existing item, attach each batch with `apa source attach <id> --to <item id>` (batches that were only mentioned can be attached too).\n"))
 	}
 	for i, ev := range evs {
 		at := ev.OccurredAt.UTC().Format(time.RFC3339)
@@ -137,8 +145,111 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 		for _, l := range turn[ev.ID] {
 			b.WriteString(domain.T("   本回合已写：", "   written this turn: ") + l + "\n")
 		}
+		for _, l := range thread[ev.ID] {
+			b.WriteString(domain.T("   同一会话：", "   same conversation: ") + l + "\n")
+		}
 	}
 	return b.String()
+}
+
+// threadLimit 是一段会话最多附带几批只口头提醒过的前序批次（取最近的）。
+const threadLimit = 10
+
+// threadKey 是同一段会话的标识（与 runner.Thread 同一口径）；不成会话的事件为空。
+// 对话捕获不算：它的标题是固定占位、不分会话，同一回合写过什么另由"本回合已写"给出。
+func threadKey(ev domain.SourceEvent) string {
+	if len(ev.CorrelationKeys) > 0 || ev.Subject == "" || IsCaptureSource(ev.SourceID) {
+		return ""
+	}
+	return ev.SourceID + "\x00" + ev.Subject + "\x00" + ev.Sender
+}
+
+// claimThreads 把同一会话的批次合在一起交给这次运行（§9.3）：本批事件的会话里、since 之后还在排队的一并取进本批；
+// 只口头提醒过、没落成事项的作为前文附在同会话的第一条下面（id、时间、处置与当时的理由，不带正文）；本批里同会话的各条互相标明。
+// 返回合并后的本批与每条事件下要附的行。
+func claimThreads(tx *store.Tx, run string, evs []domain.SourceEvent, since time.Time) ([]domain.SourceEvent, map[string][]string, error) {
+	in := map[string]bool{}
+	for _, e := range evs {
+		in[e.ID] = true
+	}
+	lines := map[string][]string{}
+	shown := map[string]bool{}
+	for i := 0; i < len(evs); i++ { // 并进来的批次追加在末尾，也照样找它的同会话批次
+		e := evs[i]
+		if threadKey(e) == "" {
+			continue
+		}
+		peers, err := runner.Thread(tx, e, since)
+		if err != nil {
+			return nil, nil, err
+		}
+		var prior []domain.SourceEvent
+		for _, p := range peers {
+			if in[p.ID] || shown[p.ID] {
+				continue
+			}
+			if p.Disposition == domain.DispositionReminded {
+				prior = append(prior, p)
+				continue
+			}
+			if p.Queue != runner.QueueQueued {
+				continue
+			}
+			ok, err := runner.ClaimQueued(tx, run, p.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ok {
+				p.Queue = runner.QueueRunning
+				evs = append(evs, p)
+				in[p.ID] = true
+			}
+		}
+		if len(prior) > threadLimit {
+			prior = prior[len(prior)-threadLimit:]
+		}
+		for _, p := range prior {
+			shown[p.ID] = true
+			reason, err := lastDisposedReason(tx, p.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			lines[e.ID] = append(lines[e.ID], fmt.Sprintf(domain.T("更早一批 id=%s | time=%s | 已只口头提醒 | 当时的理由：%s", "earlier batch id=%s | time=%s | mentioned only | reason then: %s"),
+				p.ID, p.OccurredAt.UTC().Format(time.RFC3339), orElse(strings.Join(strings.Fields(reason), " "), "-")))
+		}
+	}
+	groups := map[string][]string{}
+	for _, e := range evs {
+		if k := threadKey(e); k != "" {
+			groups[k] = append(groups[k], e.ID)
+		}
+	}
+	for _, e := range evs {
+		var others []string
+		for _, id := range groups[threadKey(e)] {
+			if id != e.ID {
+				others = append(others, id)
+			}
+		}
+		if len(others) > 0 {
+			lines[e.ID] = append(lines[e.ID], domain.T("本批里的 ", "also in this batch: ")+strings.Join(others, ", "))
+		}
+	}
+	return evs, lines, nil
+}
+
+// lastDisposedReason 取一条来源事件最近一次处置写下的理由。
+func lastDisposedReason(tx *store.Tx, id string) (string, error) {
+	es, err := eventlog.ReadObject(tx, id)
+	if err != nil {
+		return "", err
+	}
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].Event.Type == EvDisposed {
+			return es[i].Event.Reason, nil
+		}
+	}
+	return "", nil
 }
 
 // turnLimit 是一段对话增量最多附带几条"本回合已写"。
@@ -289,6 +400,10 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 		if err != nil || len(evs) == 0 {
 			return err
 		}
+		evs, thread, err := claimThreads(tx, runID, evs, now.Add(-sp.ThreadWindow()))
+		if err != nil {
+			return err
+		}
 		modes, turn := map[string]string{}, map[string][]string{}
 		for _, e := range evs {
 			mode, err := registry.HandlingMode(tx, e.SourceID)
@@ -304,7 +419,7 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 				turn[e.ID] = lines
 			}
 		}
-		prompt := buildBatchPrompt(basePrompt, evs, modes, turn)
+		prompt := buildBatchPrompt(basePrompt, evs, modes, turn, thread)
 		if err := os.WriteFile(filepath.Join(runDir, "prompt.txt"), []byte(prompt), 0o600); err != nil {
 			return err
 		}

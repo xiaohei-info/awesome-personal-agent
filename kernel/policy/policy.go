@@ -127,6 +127,9 @@ type SourcePipeline struct {
 	JudgePrompt     string `json:"judge_prompt,omitempty"`
 	OwnerIdentity   string `json:"owner_identity,omitempty"`
 	BatchPrompt     string `json:"batch_prompt,omitempty"`
+	// ThreadWindowMinutes 是同一会话合并处置的回看时长（§9.3）：处理一批时，同一会话里这段时间内排队或只口头提醒过、
+	// 还没落成事项的批次一并交给处理 Agent。0 取默认。
+	ThreadWindowMinutes int `json:"thread_window_minutes,omitempty"`
 }
 
 // 来源处理线参数的默认值与范围。
@@ -140,6 +143,8 @@ const (
 	MaxPipelineRetries        = 10
 	MaxPipelineDailyBatches   = 1000
 	MaxPipelinePrompt         = 12000
+	DefaultThreadWindow       = 1440
+	MaxThreadWindow           = 10080
 )
 
 func (s SourcePipeline) Batch() int { return cmp.Or(s.BatchSize, DefaultPipelineBatch) }
@@ -147,6 +152,9 @@ func (s SourcePipeline) Wait() time.Duration {
 	return time.Duration(cmp.Or(s.WaitMinutes, DefaultPipelineWait)) * time.Minute
 }
 func (s SourcePipeline) MaxBatchSize() int { return cmp.Or(s.MaxBatch, DefaultPipelineMaxBatch) }
+func (s SourcePipeline) ThreadWindow() time.Duration {
+	return time.Duration(cmp.Or(s.ThreadWindowMinutes, DefaultThreadWindow)) * time.Minute
+}
 func (s SourcePipeline) Retries() int {
 	if s.MaxRetries == nil {
 		return DefaultPipelineMaxRetries
@@ -714,6 +722,9 @@ func normalizeSourcePipeline(sp *SourcePipeline) error {
 	}
 	if sp.WaitMinutes < 0 || sp.WaitMinutes > MaxPipelineWait {
 		return invalid("source_pipeline wait_minutes %d: use 1 to %d", sp.WaitMinutes, MaxPipelineWait)
+	}
+	if sp.ThreadWindowMinutes < 0 || sp.ThreadWindowMinutes > MaxThreadWindow {
+		return invalid("source_pipeline thread_window_minutes %d: use 1 to %d", sp.ThreadWindowMinutes, MaxThreadWindow)
 	}
 	if sp.MaxBatch < 0 || sp.MaxBatch > MaxPipelineBatch {
 		return invalid("source_pipeline max_batch %d: use 1 to %d", sp.MaxBatch, MaxPipelineBatch)

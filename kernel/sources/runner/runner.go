@@ -1184,10 +1184,10 @@ func SetAttachState(tx *store.Tx, id, to, item string) error {
 		)
 		switch {
 		case f == "": // 首次挂靠
-			// 积压事件（unjudged、expired）、digest 与队列处理中的 pending 事件均可挂靠；原因随之清空，在队列里的标为 done。
+			// 积压事件（unjudged、expired）、digest、只口头提醒过的（reminded）与队列处理中的 pending 事件均可挂靠；原因随之清空，在队列里的标为 done。
 			n, err = tx.Exec(`UPDATE sources_runner_event SET attach_state = ?, disposition = ?, item = ?, unjudged_reason = '',
 				queue_state = CASE WHEN queue_state <> '' THEN 'done' ELSE queue_state END
-				WHERE id = ? AND attach_state = ? AND disposition IN (?, 'unjudged', 'expired', 'digest')`,
+				WHERE id = ? AND attach_state = ? AND disposition IN (?, 'unjudged', 'expired', 'digest', 'reminded')`,
 				to, string(domain.DispositionAttached), item, id, f, string(domain.DispositionPending))
 		case to == AttachHandedBack || to == AttachReleased:
 			n, err = tx.Exec(`UPDATE sources_runner_event SET attach_state = ?, disposition = ?, queue_state = '', queue_level = '', queue_run = '', queue_tries = 0

@@ -13,7 +13,7 @@ Commands below are written for the `apa` command line. Without a terminal, use t
 **Parameter cheat sheet** (copy as is, no need for `--help`; parameters not listed are not accepted):
 - `apa source event <event id> [--part body|messages]`
 - `apa source propose <event id> [--into <proposal id>]`: no `--reason`
-- `apa source remind <event id>`, `apa source ignore <event id>`: id only, no `--reason`
+- `apa source remind <event id> --reason "<reason>"`, `apa source ignore <event id> --reason "<reason>"`: the reason is required; say why you handle it this way (the kernel refuses without it)
 - `apa source attach <event id> --to <item id> --reason "<reason>"`
 - `apa item comment <item id> --text "<one sentence>"`: no `--reason`
 - `apa item update <item or proposal id> --reason "<reason>" [--title --summary --project --priority --deadline --planned-for --planned-slot]`
@@ -46,18 +46,18 @@ When a source event says a declaration (an agent launch request) or a document r
 Judge each event by these priorities, top down: first rule out, attach and mention; create a new proposal only when none applies. Events in the same batch about the same matter are handled together.
 
 1. **Events not worth keeping that the user need not know** (duplicate notifications, pure noise, ads and marketing, CI failures on intermediate commits of development branches, group messages clearly @-ing someone else and unrelated to the user, conversations already handled, and settled echoes unrelated to followed items, such as merged or closed PRs or recovered alerts):
-   - Ignore with `apa source ignore <event id>`.
+   - Ignore with `apa source ignore <event id> --reason "<why it needs nothing>"`.
 2. **Follow-up progress of an existing open, waiting, needs-decision or review item**:
    - Attach the event to that item with `apa source attach <event id> --to <item id> --reason "<short reason>"`;
    - If it brings real new progress or information, also record it with `apa item comment <item id> --text "<one-sentence progress>"`;
    - When the message **confirms** the matter is finished (PR merged, approval granted, the other side replied and it is settled), after attaching mark it done for the user: `apa item transition <item id> --to done --reason "<basis: quote the message>"`;
    - Do not create a duplicate proposal.
 3. **The same matter as an existing pending proposal (`proposed`)**:
-   - When the follow-up **confirms** the matter is settled or void (someone else replied, the PR was merged or closed, and so on): ignore this echo with `apa source ignore <event id>`, then dismiss the proposal for the user: `apa dismiss <proposal id> --reason "<basis: quote the message>"`, and add a line under "Handled for you" in the result;
+   - When the follow-up **confirms** the matter is settled or void (someone else replied, the PR was merged or closed, and so on): ignore this echo with `apa source ignore <event id> --reason "<basis: quote the message>"`, then dismiss the proposal for the user: `apa dismiss <proposal id> --reason "<basis: quote the message>"`, and add a line under "Handled for you" in the result;
    - Otherwise merge it into that proposal with `apa source propose <event id> --into <proposal id>`, keeping the source trail and "merged from N";
    - If it adds a time, a key fact or a summary, fill it in with `apa item update` as needed (without overwriting accurate information).
 4. **Events the user should know about but need not keep following**:
-   - Record them as "mentioned" with `apa source remind <event id>` and state the gist in the final result (what it is, the key time); once recorded, it must appear in the result.
+   - Record them as "mentioned" with `apa source remind <event id> --reason "<what it is and why it needs no follow-up>"` and state the gist in the final result (what it is, the key time); once recorded, it must appear in the result.
    - These kinds **always get a mention, never a proposal**: one-off notices or announcements (such as `@everyone` event announcements in a group, notices that ask for no reply or payment); same-day ad-hoc meeting notices (especially when the meeting already started or ended by the time you handle it); routine sign-in and authorization security notices (when the user is working on that platform at the time, a one-line check is enough); things already decided in this conversation, or already handed to an executor to do or research (attach to the existing item by rule 2 if there is one).
 5. **New matters the user really must keep following, decide or fulfil** (a clear deadline; waiting for the user to approve, sign, reply or send material; leaked credentials to rotate; production security tickets blocking a release; to-dos the user explicitly asked to follow across days):
    - First turn it into a new proposal with `apa source propose <event id>` (when several events in the batch are the same new matter, run `apa source propose <event 1>` on the first to get the new proposal id, then `apa source propose <event k> --into <new proposal id>` for all the others);

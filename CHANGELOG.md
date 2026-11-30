@@ -29,6 +29,7 @@ The first public release. Compared with 0.1.1:
 
 - "Who does the work" is always an executor: delegations, rules, source processing, schedules and @-mentions all pick an executor, and every background run is launched the same way. Runs can be stopped, steered while running, and survive kernel restarts.
 - Ending an item (done or dropped) stops the queued and running Agent runs on it and its child items; reports that arrive after the item ended are kept in its trail instead of being refused, and ended items do not wake executors.
+- Source handling takes one chat conversation that arrived in several batches as one: queued batches of the same conversation join the batch being handled, and earlier ones that were only mentioned are listed with it (look-back in Settings › Source handling, 24 hours by default). An Agent must give its own reason to ignore or mention a source event, and the trail shows the Agent and its reason instead of "ignored by the owner".
 - Permission cards decide what each agent may do on the user's behalf; actions taken for the user are visible and can be undone.
 - Usage accounting per run, model and executor.
 - Work a harness dispatched itself no longer stays "running" forever: the kernel reconciles every tracked dispatch at startup and periodically, asking the harness by handle when its declaration has `headless.check`, and closing what it cannot confirm within the run time limit.

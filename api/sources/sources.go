@@ -14,8 +14,8 @@
 //	GET /sources/{id}/rejects           没有入账的输出行及原因，after + limit 分页；sort=recent 从新到旧
 //	GET /source-events/{id}/outbound-preview  一条事件在 full、excerpt、meta 下送给模型的内容（只读）
 //	POST /source-events/{id}/propose    把未判定事件或 digest 事件转为建议
-//	POST /source-events/{id}/ignore     忽略一条未判定事件
-//	POST /source-events/{id}/remind     记为已口头提醒
+//	POST /source-events/{id}/ignore     忽略一条未判定事件（可带 {"reason"}；Agent 必须带）
+//	POST /source-events/{id}/remind     记为已口头提醒（可带 {"reason"}；Agent 必须带）
 //	POST /source-events/ignore          批量忽略未判定积压：按来源或全部
 //
 // 路由只做传输：解码、选命令、渲染。授权与校验都在内核命令管线：可执行命令（script 来源）走只 Web 的命令，
@@ -204,8 +204,8 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 		r.Handle(core.Route{Method: "GET", Path: "/sources/{id}/rejects", Handler: readable(a.rejects)})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/propose", MaxBody: 1 << 10, Handler: a.propose})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/attach", MaxBody: 1 << 10, Handler: a.attachEvent})
-		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/ignore", MaxBody: 1 << 10, Handler: a.ignoreOne})
-		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/remind", MaxBody: 1 << 10, Handler: a.remindEvent})
+		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/ignore", MaxBody: 1 << 14, Handler: a.ignoreOne})
+		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/remind", MaxBody: 1 << 14, Handler: a.remindEvent})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/{id}/split", MaxBody: 1 << 10, Handler: a.split})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/unmerge", MaxBody: 1 << 10, Handler: a.unmerge})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/rules", MaxBody: 1 << 10, Handler: a.backlogRules})
@@ -214,7 +214,7 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/restorable", Handler: readable(a.restorable)})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/{id}/outbound-preview", Handler: readable(a.outboundPreview)})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/restore", MaxBody: 1 << 10, Handler: a.restore})
-		r.Handle(core.Route{Method: "POST", Path: "/source-events/ignore", MaxBody: 1 << 10, Handler: a.ignoreBatch})
+		r.Handle(core.Route{Method: "POST", Path: "/source-events/ignore", MaxBody: 1 << 14, Handler: a.ignoreBatch})
 	}, nil
 }
 
@@ -950,11 +950,31 @@ func (a *api) unmerge(w http.ResponseWriter, r *http.Request, p *core.Principal)
 	return core.WriteJSON(w, http.StatusOK, map[string]string{"item": id})
 }
 
+// reasonBody 读可选的请求体 {"reason": "..."}：本人以外的调用者忽略或只口头提醒时必须写理由，由内核判定。
+func reasonBody(r *http.Request, id string) (map[string]json.RawMessage, error) {
+	var body struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			return nil, domain.NewError(domain.CodeInvalidRequest, "invalid JSON body: "+err.Error(), "pass {} or {\"reason\": \"<why>\"}")
+		}
+	}
+	in := map[string]json.RawMessage{}
+	in["event"], _ = json.Marshal(id)
+	if reason := strings.TrimSpace(body.Reason); reason != "" {
+		in["reason"], _ = json.Marshal(reason)
+	}
+	return in, nil
+}
+
 // ignoreOne 忽略一条积压事件，返回更新后的来源事件；不在积压里是 409。
 func (a *api) ignoreOne(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	id := r.PathValue("id")
-	in := map[string]json.RawMessage{}
-	in["event"], _ = json.Marshal(id)
+	in, err := reasonBody(r, id)
+	if err != nil {
+		return err
+	}
 	if _, err := a.run(r, p, inbound.CmdIgnoreUnjudged, in, true); err != nil {
 		return err
 	}
@@ -968,8 +988,10 @@ func (a *api) ignoreOne(w http.ResponseWriter, r *http.Request, p *core.Principa
 // remindEvent 把处理中或积压里的一条事件记为已口头提醒，返回更新后的来源事件。
 func (a *api) remindEvent(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	id := r.PathValue("id")
-	in := map[string]json.RawMessage{}
-	in["event"], _ = json.Marshal(id)
+	in, err := reasonBody(r, id)
+	if err != nil {
+		return err
+	}
 	if _, err := a.run(r, p, inbound.CmdRemind, in, true); err != nil {
 		return err
 	}
@@ -1002,6 +1024,7 @@ func (a *api) ignoreBatch(w http.ResponseWriter, r *http.Request, p *core.Princi
 	var in struct {
 		Source string `json:"source,omitempty"`
 		All    bool   `json:"all,omitempty"`
+		Reason string `json:"reason,omitempty"`
 	}
 	if err := core.DecodeJSON(r, &in); err != nil {
 		return err
@@ -1009,6 +1032,9 @@ func (a *api) ignoreBatch(w http.ResponseWriter, r *http.Request, p *core.Princi
 	m := map[string]json.RawMessage{}
 	if in.Source != "" {
 		m["source"], _ = json.Marshal(in.Source)
+	}
+	if reason := strings.TrimSpace(in.Reason); reason != "" {
+		m["reason"], _ = json.Marshal(reason)
 	}
 	if in.All {
 		m["all"] = json.RawMessage("true")

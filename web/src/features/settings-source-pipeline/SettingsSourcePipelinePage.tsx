@@ -22,12 +22,14 @@ export interface SourcePipeline {
   judge_prompt?: string;
   owner_identity?: string;
   batch_prompt?: string;
+  thread_window_minutes?: number;
 }
 
 export const DEFAULT_BATCH = 10;
 export const DEFAULT_WAIT = 30;
 export const DEFAULT_MAX_BATCH = 20;
 export const DEFAULT_RETRIES = 2;
+export const DEFAULT_THREAD_MINUTES = 1440;
 const MAX_PROMPT = 12000;
 const JUDGE_PACK = "/packs/inbound-triage/prompts/triage-screen";
 const BATCH_PACK = "/packs/inbound-triage/prompts/source-batch";
@@ -119,8 +121,9 @@ function ScheduleCard({ sp, save }: { sp: SourcePipeline; save: SavePipeline }) 
     wait: String(sp.wait_minutes || DEFAULT_WAIT),
     urgent: !!sp.urgent_immediate,
     maxBatch: String(sp.max_batch || DEFAULT_MAX_BATCH),
+    thread: String(Math.max(1, Math.round((sp.thread_window_minutes || DEFAULT_THREAD_MINUTES) / 60))),
   });
-  const [d, setD, dirty] = useDraft([sp.batch_size, sp.wait_minutes, sp.urgent_immediate, sp.max_batch], init);
+  const [d, setD, dirty] = useDraft([sp.batch_size, sp.wait_minutes, sp.urgent_immediate, sp.max_batch, sp.thread_window_minutes], init);
   const onSave = () => {
     const batch = Number(d.batch);
     const wait = Number(d.wait);
@@ -128,7 +131,9 @@ function ScheduleCard({ sp, save }: { sp: SourcePipeline; save: SavePipeline }) 
     if (!Number.isInteger(batch) || batch < 1 || batch > 100) return reject(t.batchBad);
     if (!Number.isInteger(wait) || wait < 1 || wait > 1440) return reject(t.waitBad);
     if (!Number.isInteger(maxBatch) || maxBatch < 1 || maxBatch > 100) return reject(t.maxBatchBad);
-    return save({ batch_size: batch, wait_minutes: wait, urgent_immediate: d.urgent, max_batch: maxBatch });
+    const thread = Number(d.thread);
+    if (!Number.isInteger(thread) || thread < 1 || thread > 168) return reject(t.threadBad);
+    return save({ batch_size: batch, wait_minutes: wait, urgent_immediate: d.urgent, max_batch: maxBatch, thread_window_minutes: thread * 60 });
   };
   return (
     <Card title={t.scheduleTitle} hint={t.scheduleHint} dirty={dirty} onSave={onSave}>
@@ -162,6 +167,14 @@ function ScheduleCard({ sp, save }: { sp: SourcePipeline; save: SavePipeline }) 
           {t.batchUnit}
         </label>
       </p>
+      <p>
+        <label>
+          {t.threadLabel}{" "}
+          <input type="number" min={1} max={168} value={d.thread} onChange={(e) => setD({ ...d, thread: e.target.value })} />{" "}
+          {t.threadUnit}
+        </label>
+      </p>
+      <p className="sub">{t.threadNote}</p>
     </Card>
   );
 }

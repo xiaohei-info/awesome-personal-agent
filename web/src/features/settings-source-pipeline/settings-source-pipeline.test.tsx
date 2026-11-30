@@ -89,11 +89,15 @@ describe("设置 › 来源处理", () => {
     await userEvent.clear(batchInput);
     await userEvent.type(batchInput, "5");
     await userEvent.click(within(sched).getByLabelText("开"));
+    const threadInput = within(sched).getByLabelText(/同一会话的前几批/);
+    expect(threadInput).toHaveValue(24);
+    await userEvent.clear(threadInput);
+    await userEvent.type(threadInput, "6");
     await blur();
     await waitFor(() =>
       expect(s.puts.at(-1)).toEqual({
         url: "/v1/settings/source-pipeline",
-        body: { source_pipeline: { batch_size: 5, wait_minutes: 30, urgent_immediate: true, max_batch: 20 } },
+        body: { source_pipeline: { batch_size: 5, wait_minutes: 30, urgent_immediate: true, max_batch: 20, thread_window_minutes: 360 } },
       }),
     );
 

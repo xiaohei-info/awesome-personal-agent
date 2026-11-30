@@ -133,7 +133,7 @@ func (s *Service) ProposeInto(ctx context.Context, id command.Identity, event, i
 			return ev, err
 		}
 	}
-	reason := "manually proposed from the source page"
+	reason := "proposed from the source event"
 	if strings.TrimSpace(into) != "" {
 		reason = "merged into proposal " + into
 	}
@@ -234,7 +234,7 @@ func (s *Service) proposeItem(ctx context.Context, id command.Identity, sn snaps
 			autoMode = rules.ModeObserve
 		}
 	}
-	p := proposal{kind: kind, title: orElse(ev.Subject, ev.Type), summary: ev.Summary, reason: "manually proposed from the source page"}
+	p := proposal{kind: kind, title: orElse(ev.Subject, ev.Type), summary: ev.Summary, reason: "proposed from the source event"}
 	if !merge {
 		item, err := s.createItem(ctx, id, "", src, ev, p, project)
 		return item, mergeFields{}, autoRule, autoMode, err
