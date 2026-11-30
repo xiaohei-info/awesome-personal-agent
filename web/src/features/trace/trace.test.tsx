@@ -80,6 +80,8 @@ const LAUNCH: TraceData = {
     launched({ runner: "main_session", launch: "wake", from: "agent" }),
     launched({ runner: "main_session", launch: "headless", from: "rule", fallback: true }),
     launched({ runner: "task", launch: "headless" }),
+    { at: "2030-01-01T09:40:00Z", who: { kind: "owner" }, kind: "run", args: { state: "stopped", cause: "item_ended", item: "itm_1", phase: "dropped" }, steps: [] },
+    { at: "2030-01-01T09:45:00Z", who: { kind: "agent" }, kind: "progress", args: { id: "itm_1.p000002", text: "两张表都改好了", late: true, outcome: "done" }, steps: [] },
   ],
 };
 // H：线上形状。同一条消息两道题：值不值得看（打分定案）、要不要马上推给你（打分拿不准、对话答不急），之后并进已有建议。
@@ -200,6 +202,9 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     expect(l[0]).toMatch(/Agent 在和你的对话里接着做 · 按 Agent 设置/);
     expect(l[1]).toMatch(/Agent 单独在后台做 · 按这条规则的设置 · Agent 还没打开唤醒，改为单独在后台做/);
     expect(l[2]).toMatch(/在后台启动 Agent/);
+    expect(l[3]).toMatch(/事项「已放弃」，停下了这次运行/);
+    expect(l[3]).not.toMatch(/可重跑或改派/);
+    expect(l[4]).toMatch(/事项已结束后到达的回报：两张表都改好了/);
     expect(l.join()).not.toMatch(/wake|headless|main_session/);
   });
 

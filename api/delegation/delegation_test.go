@@ -251,8 +251,10 @@ func TestDelegateAndReportRecoverParent(t *testing.T) {
 		return nil
 	})
 
-	// 子事项已终态：再回执是 conflict，不重复写入。
-	errBody(t, e.do("POST", "/v1/items/"+child+"/report", body, wrk), 409)
+	// 子事项已终态：再回执照收，只留档，不改阶段（§7.5）。
+	if r := e.do("POST", "/v1/items/"+child+"/report", body, wrk); r.Code != 200 || e.item(child).Phase != domain.PhaseDone {
+		t.Fatalf("a late report is kept: %d %s", r.Code, r.Body)
+	}
 }
 
 // flow-allowed-executors：名单外 403/executor_not_allowed 带允许的 id 且不建子事项；清单带 project 标明是否允许；observer 可读清单。

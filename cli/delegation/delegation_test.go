@@ -219,7 +219,7 @@ func idOf(t *testing.T, r result) string {
 }
 
 // flow-delegate-recover / ACT-DLG-03、04、07、08、09：delegate 建子事项使父事项 waiting；
-// 绑定的 worker 回执 progress 再 done，父事项回 open；非归属 worker 退出码 4，终态再回执退出码 6，不存在退出码 5。
+// 绑定的 worker 回执 progress 再 done，父事项回 open；非归属 worker 退出码 4，终态再回执照收只留档，不存在退出码 5。
 func TestDelegateReportRecoverParent(t *testing.T) {
 	w := newWorld(t)
 	proj := w.project([]string{workHost})
@@ -262,8 +262,8 @@ func TestDelegateReportRecoverParent(t *testing.T) {
 		}
 		return nil
 	})
-	if r := w.apa(wrk, "", "report", child, "--outcome", "done", "--summary", "again", "--pr", "https://x/pr/88"); r.code != 6 {
-		t.Fatalf("report on a settled child: %+v", r)
+	if r := w.apa(wrk, "", "report", child, "--outcome", "done", "--summary", "again", "--pr", "https://x/pr/88"); r.code != 0 || w.get(child).Phase != domain.PhaseDone {
+		t.Fatalf("a report on a settled child is kept without changing it: %+v", r)
 	}
 	if r := w.apa(dlg, "", "report", "nope", "--outcome", "done", "--summary", "s", "--pr", "https://x/pr/9"); r.code != 5 {
 		t.Fatalf("unknown item: %+v", r)

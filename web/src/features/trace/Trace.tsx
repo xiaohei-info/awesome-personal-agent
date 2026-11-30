@@ -181,7 +181,7 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "related": return <>{t.related}</>;
     case "absorbed": return <>{t.absorbed} {item}</>;
     case "attach_to": return <>{t.attachTo} {item}</>;
-    case "progress": return <>{t.progress}<MarkdownInline source={String(a.text ?? "")} /></>;
+    case "progress": return <>{a.late ? t.lateReport : t.progress}<MarkdownInline source={String(a.text ?? "")} /></>;
     case "deadline_passed": return <>{t.deadline}</>;
     case "decision": return <>{t.decision[String(a.state)] ?? t.internal}</>;
     case "follow": {
@@ -193,6 +193,7 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "run": {
       // 以 Agent 本人身份运行时写明这次在哪里做、按哪一级设置；选了对话里却还没打开唤醒时说原因（§13.6）。
       if (a.state === "finished" && a.result) return <>{t.runResult[String(a.result)] ?? t.run.finished}</>;
+      if (a.state === "stopped" && a.cause === "item_ended") return <>{t.stoppedEnded(label("phase", String(a.phase)))}</>;
       if (a.state === "steered") return <>{t.steered(a.executor ? executor(String(a.executor)) : "", a.delivery === "queued")}「<MarkdownInline source={String(a.text ?? "")} />」</>;
       if (a.state === "steer_failed") return <>{t.run.steer_failed}{a.fault && t.steerFault[String(a.fault)] ? `（${t.steerFault[String(a.fault)]}）` : ""}</>;
       if (a.state !== "launched" || a.runner !== "main_session") return <>{t.run[String(a.state)] ?? t.internal}</>;

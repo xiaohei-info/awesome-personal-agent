@@ -336,6 +336,12 @@ func InFlight(tx *store.Tx, target string) (bool, error) {
 	return len(recs) > 0, err
 }
 
+// Active 返回目标是 target 的排队或运行中的 Agent 运行（后台与任务型），按入队顺序。事项结束时据此停下它们（§13.6）。
+func Active(tx *store.Tx, target string) ([]Record, error) {
+	return query(tx, "WHERE target = ? AND state IN ('queued','running') AND category IN (?, ?) ORDER BY seq",
+		target, string(domain.RunBackground), string(domain.RunTask))
+}
+
 // External 返回运行中的外部 Run（QueueExternal），供调用模块按回执收尾。
 func External(tx *store.Tx) ([]Record, error) {
 	return query(tx, "WHERE queue = ? AND state = 'running' ORDER BY seq", string(QueueExternal))

@@ -2,7 +2,7 @@
 //
 // 这里只把参数搬成 GET /v1/executors、POST /v1/delegations、POST /v1/items/{id}/report、
 // POST /v1/declarations 的请求；项目允许的执行者（21）、归属与运行身份（4）、不存在（5）、
-// 终态再回执（6）、声明须本人在 Web 确认都由内核判定，错误体与退出码原样透出。不直接访问存储。
+// 声明须本人在 Web 确认都由内核判定（终态再回执照收只留档），错误体与退出码原样透出。不直接访问存储。
 package delegation
 
 import (
