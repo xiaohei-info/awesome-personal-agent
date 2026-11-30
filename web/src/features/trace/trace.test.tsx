@@ -82,7 +82,19 @@ const LAUNCH: TraceData = {
     launched({ runner: "task", launch: "headless" }),
   ],
 };
-const TRACES: Record<string, TraceData> = { sev_a: RULE, sev_b: MODEL, sev_c: PROPOSED, sev_d: GAPS, sev_e: UNSURE_THEN_CHAT, sev_f: CHAT_FAILS, sev_g: LAUNCH };
+// H：线上形状。同一条消息两道题：值不值得看（打分定案）、要不要马上推给你（打分拿不准、对话答不急），之后并进已有建议。
+const TWO_QUESTIONS: TraceData = {
+  message: { id: "sev_h", source: "src_mail", type: "chat.message", subject: "安全提醒", sender: "helper", sender_verified: true, disposition: "proposed", occurred_at: "2030-01-01T09:00:00Z" },
+  entries: [
+    { at: "2030-01-01T09:20:00Z", who: { kind: "source", name: "src_mail" }, kind: "arrived", args: { sender: "helper", verified: true }, steps: [] },
+    { at: "2030-01-01T09:20:00Z", who: { kind: "model", name: "jev-1", role: "judge" }, kind: "judged", args: { use: "inbound_screen", levels: [{ backend: "classifier", model: "jev-1", p: 0.71, seg: "above", outcome: "decided" }], low: 0.15, high: 0.6, decided_by: "classifier", answer: "yes" }, steps: [] },
+    { at: "2030-01-01T09:20:30Z", who: { kind: "model", name: "flash-1", role: "judge" }, kind: "judged", args: { use: "inbound_urgent", levels: [
+      { backend: "classifier", model: "jev-1", p: 0.29, seg: "between", outcome: "uncertain" }, { backend: "chat", model: "flash-1", answer: "no", outcome: "decided" },
+    ], low: 0.15, high: 0.6, decided_by: "chat", answer: "no" }, steps: [] },
+    { at: "2030-01-01T09:27:00Z", who: { kind: "agent" }, kind: "merged", item: { id: "itm_1", title: "安全提醒汇总" }, args: {}, steps: [step(5, "inbound.disposed", "sev_h")] },
+  ],
+};
+const TRACES: Record<string, TraceData> = { sev_a: RULE, sev_b: MODEL, sev_c: PROPOSED, sev_d: GAPS, sev_e: UNSURE_THEN_CHAT, sev_f: CHAT_FAILS, sev_g: LAUNCH, sev_h: TWO_QUESTIONS };
 
 function backend() {
   return (async (url: string) => {
@@ -123,7 +135,7 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     mount("/sources/events/sev_b");
     const l = await lines();
     expect(l[1]).toMatch(/^APA 规则「邮件交给模型筛」交给模型筛/);
-    expect(l[2]).toMatch(/^打分模型 jev-1值得看的可能 11%，低于 15%：把握高，直接忽略/);
+    expect(l[2]).toMatch(/^打分模型 jev-1值得看的可能 11%，低于 15%，把握高：不用看，直接忽略/);
     expect(l[3]).toMatch(/^你抽查时点了「确实不用」/);
   });
 
@@ -131,7 +143,7 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     mount("/sources/events/sev_e");
     const l = await lines();
     expect(l[0]).toMatch(/^打分模型 jev-1值得看的可能 31%，在 15%–60% 之间：拿不准，交给下一级/);
-    expect(l[1]).toMatch(/^打分模型 haiku-5答「跳过」，直接跳过/);
+    expect(l[1]).toMatch(/^打分模型 haiku-5答：不用看，直接忽略/);
     expect(l).toHaveLength(2);
   });
 
@@ -140,7 +152,7 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     const l = await lines();
     expect(l[0]).toMatch(/拿不准，交给下一级/);
     expect(l[1]).toMatch(/^打分模型 haiku-5回答格式不对，没答上/);
-    expect(l[2]).toMatch(/^系统各级都拿不准，按保守做法提成建议（把握低）/);
+    expect(l[2]).toMatch(/^系统各级都拿不准，按保守做法：值得看，提成建议/);
     expect(l.join()).not.toMatch(/schema/);
   });
 
@@ -148,7 +160,7 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     mount("/sources/events/sev_c");
     const l = await lines();
     expect(l).toHaveLength(6); // 三条后续消息折成一行
-    expect(l[1]).toMatch(/高于 60%：把握高，提成建议/);
+    expect(l[1]).toMatch(/高于 60%，把握高：值得看，提成建议/);
     expect(screen.getByRole("link", { name: "修登录超时" })).toHaveAttribute("href", "/items/itm_1");
     expect(l[3]).toMatch(/^写作模型起草失败（输出格式不对），用了原标题/);
     expect(l[4]).toMatch(/^GitHub后续消息挂到这里「评论 1」 等 2 条/);
@@ -166,6 +178,20 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     expect(l[2]).toMatch(/判断记录已过保留期，结论是提成建议/);
     expect(l[3]).toMatch(/不清楚是否起草/);
     expect(l[4]).toMatch(/^写作模型一句话摘要没写出来，留空/); // 写作模型的一次生成，不是规则，也不是 Agent 运行
+  });
+
+  it("每条判断先写问的是哪道题、只出一次；急不急的结论按这道题说，不说笼统的跳过", async () => {
+    mount("/sources/events/sev_h");
+    const l = await lines();
+    expect(l).toHaveLength(7);
+    expect(l[1]).toMatch(/^系统问：这条消息值不值得看？/);
+    expect(l[2]).toMatch(/^打分模型 jev-1值得看的可能 71%，高于 60%，把握高：值得看，提成建议/);
+    expect(l[3]).toMatch(/^系统问：要不要马上推给你？/);
+    expect(l[4]).toMatch(/^打分模型 jev-1紧急的可能 29%，在 15%–60% 之间：拿不准，交给下一级/);
+    expect(l[5]).toMatch(/^打分模型 flash-1答：不算紧急，不单独推送/);
+    expect(l[6]).toMatch(/并进已有建议 安全提醒汇总/);
+    expect(l.filter((x) => /71%/.test(x!))).toHaveLength(1);
+    expect(l.join()).not.toMatch(/跳过|inbound_/);
   });
 
   it("Agent 开工时写明在哪里做、按哪一级设置；还没打开唤醒、改为单独在后台做时说原因", async () => {

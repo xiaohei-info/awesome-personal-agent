@@ -87,35 +87,40 @@ function ItemLink({ item }: { item?: TraceEntry["item"] }) {
 
 interface Level { material?: Mat; backend: string; model?: string; p?: number; seg?: string; answer?: string; outcome: string; error?: string }
 
-/** 一条判断记录按级展开成多行：每行主语是那一级的模型，按答题顺序；各级都没定时末尾补一行系统的保守做法。
- * 试用打分与过保留期的记录不展开。原始记录随最后一行。 */
+/** 一条判断记录按级展开成多行：先一行写明问的是哪道题（按用途），再每级一行、主语是那一级的模型，按答题顺序；
+ * 各级都没定时末尾补一行系统的保守做法。试用打分与过保留期的记录不展开。原始记录随最后一行。 */
 export function expand(es: TraceEntry[]): TraceEntry[] {
   return es.flatMap((e) => {
     const a = e.args ?? {};
     if (e.kind !== "judged" || a.expired || a.shadow) return [e];
     const ls = (a.levels ?? []) as Level[];
-    const rows: TraceEntry[] = ls.map((l, i) => ({ ...e, who: { kind: "model", role: "judge", name: l.model || undefined }, args: { level: l, more: i < ls.length - 1, low: a.low, high: a.high }, steps: [] }));
-    if (a.decided_by === "default" || !rows.length) rows.push({ ...e, who: { kind: "system" }, args: { undecided: true }, steps: [] });
+    const use = a.use;
+    const rows: TraceEntry[] = ls.map((l, i) => ({ ...e, who: { kind: "model", role: "judge", name: l.model || undefined }, args: { level: l, more: i < ls.length - 1, low: a.low, high: a.high, use }, steps: [] }));
+    if (a.decided_by === "default" || !rows.length) rows.push({ ...e, who: { kind: "system" }, args: { undecided: true, use, answer: a.answer, low_confidence: a.low_confidence }, steps: [] });
     rows[rows.length - 1].steps = e.steps;
-    return rows;
+    return use ? [{ ...e, who: { kind: "system" }, kind: "asked", args: { use }, steps: [] }, ...rows] : rows;
   });
 }
+
+/** 这道题的说法；没有用途的旧数据按「值不值得看」说，认不得的用途按是非题说。 */
+const useOf = (t: T, use: unknown) => (use == null ? t.uses.inbound_screen : t.uses[String(use)] ?? t.someUse);
 
 function judged(t: T, a: Record<string, unknown>): string {
   if (a.expired) return a.answer === "no" ? t.expiredNo : t.expiredYes;
   if (a.shadow) return t.shadow(pct(((a.levels ?? []) as Level[]).find((l) => l.p !== undefined)?.p ?? 0));
+  const u = useOf(t, a.use);
   const lv = a.level as Level | undefined;
-  if (!lv) return t.undecided;
+  if (!lv) return t.undecided(a.answer === "no" ? u.no : u.yes) + (a.low_confidence ? t.lowConfidenceNote : "");
   const next = a.more ? t.passOn : "";
   if (lv.outcome === "error" || lv.outcome === "skipped") return t.levelFailed(t.levelWhy[lv.error ?? ""] ?? t.levelWhy.error) + next;
   const lo = pct(a.low), hi = pct(a.high);
   if (lv.p === undefined) {
     if (lv.outcome === "uncertain") return t.chatUnsure + next;
-    return lv.answer === "no" ? t.chatNo : t.chatYes;
+    return t.chatSaid(lv.answer === "no" ? u.no : u.yes);
   }
-  if (lv.seg === "below") return t.below(pct(lv.p), lo);
-  if (lv.seg === "above") return t.above(pct(lv.p), hi);
-  return t.between(pct(lv.p), lo, hi) + next;
+  if (lv.seg === "below") return t.below(pct(lv.p), lo, u.p, u.no);
+  if (lv.seg === "above") return t.above(pct(lv.p), hi, u.p, u.yes);
+  return t.between(pct(lv.p), lo, hi, u.p) + next;
 }
 
 /** 一行的「做了什么 · 结果」。 */
@@ -137,6 +142,7 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "captured": return <>{t.captured}</>;
     case "rule": return <>{t.then[String(a.then)] ?? t.then.judge}</>;
     case "judged": return <>{judged(t, a)}</>;
+    case "asked": return <>{t.asked(useOf(t, a.use).q)}</>;
     case "backlog": return <>{t.backlog(t.backlogWhy[String(a.reason)] ?? t.backlogWhy.model_unavailable)}</>;
     case "expired": return <>{t.expired}</>;
     case "requeued": return <>{t.requeued}</>;
