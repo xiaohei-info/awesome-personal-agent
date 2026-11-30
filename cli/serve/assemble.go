@@ -189,7 +189,8 @@ type kernel struct {
 	srv    *core.Server
 	clk    *clock.Clock
 	disp   *proc.Dispatcher
-	result func(proc.Result) // 运行终态的分派，与调度器的 OnResult 同一条路
+	dsr    *delegation.Reconciler // 在跟派活的对账（§6.17）
+	result func(proc.Result)      // 运行终态的分派，与调度器的 OnResult 同一条路
 	rn     *runner.Runner
 	wh     *webhook.Service
 	ret    *retention.Service
@@ -387,6 +388,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted, EnvErr: envErr, Limits: limits, ContextDir: l.RunCredentials, OnResult: k.result,
 		OnStarted: func(r domain.Run) { bg.Started(r) }}) // bg 在调度器之后建好，运行在 Recover 或 Dispatch 之后才会拉起
+	k.dsr = &delegation.Reconciler{Store: st, Probe: k.disp.Probe, Every: cfg.DispatchCheckInterval, Now: clock.Now}
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
 	host, herr := os.Hostname()
@@ -727,6 +729,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			report("webhook", k.wh.Process(ctx))
 			report("wake receipts", k.wk.Settle(ctx, k.st, k.result)) // 补上重启前漏掉的回执，先于调度器的超时判定
 			report("dispatch", k.disp.Dispatch(ctx))
+			report("dispatch reconcile", k.dsr.Reconcile(ctx)) // 启动时一次、之后每个维护间隔：在跟派活不靠结束事件收尾（§6.17）
 			report("rules", k.eng.Drain(ctx))
 			report("follow-up", k.fu.Drain(ctx))
 			k.syncHealth(ctx, report)

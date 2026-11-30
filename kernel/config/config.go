@@ -51,6 +51,8 @@ type Config struct {
 	RunRetryBackoff []time.Duration
 	// RerunInterrupted 为真时，委派即开工的运行被中断后由内核自动重跑一次（同一事项、同一执行者）；默认关（§13.6）。
 	RerunInterrupted bool
+	// DispatchCheckInterval 是宿主自己派出的在跟派活多久按声明的 headless.check 核对一次还在不在跑（§6.17）。
+	DispatchCheckInterval time.Duration
 	// Language 是部署语言 en 或 zh（默认 en）：通知、简报、注入与内置提示词用哪种语言（§16.2）。Web 界面语言另选。
 	Language string
 }
@@ -77,6 +79,7 @@ func Default() Config {
 		BacklogReleasePerDay:   40,
 		JudgmentRetention:      180 * day,
 		DelegationStallAfter:   day,
+		DispatchCheckInterval:  5 * time.Minute,
 		RunRetryBackoff: []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute,
 			5 * time.Minute, 5 * time.Minute, 5 * time.Minute},
 	}
@@ -256,6 +259,8 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 		return err
 	case "delegation_stall_after":
 		return duration(k, v, &c.DelegationStallAfter)
+	case "dispatch_check_interval":
+		return duration(k, v, &c.DispatchCheckInterval)
 	case "chain_depth_threshold":
 		return positive(k, v, &c.ChainDepthThreshold)
 	case "guideline_draft_executor":
