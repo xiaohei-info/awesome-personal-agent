@@ -13,6 +13,8 @@ import { runBits, strings as pageStrings } from "./strings";
 // 执行者详情（/executors/<id>，界面设计 §9.6）：任何地方点执行者名都到这里。声明与主机、默认的模型与思考档（可覆盖项即改即存）、
 // 工具档、在跑的活、最近的运行与用量。数据来自 GET /v1/executors、/v1/runs?executor=、/v1/runs/active 与 /v1/usage，只按服务端字段显示。
 interface UsageRow { part: string; agent?: string; requests: number; input_tokens: number; output_tokens: number }
+// 宿主自己派出（没有 run）的委派记录：收尾后在这里看到结局（已结束 / 失去联系，§6.17 对账）。
+interface OwnDispatch { id: string; item?: string; run?: string; state: string; started_at: string; ended_at?: string }
 
 export function ExecutorDetail() {
   const { id = "" } = useParams();
@@ -24,6 +26,7 @@ export function ExecutorDetail() {
   const [e, setE] = useState<Executor | null | undefined>(undefined);
   const [runs, setRuns] = useState<RunSnapshot[] | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
+  const [own, setOwn] = useState<OwnDispatch[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -39,6 +42,8 @@ export function ExecutorDetail() {
   useEffect(() => {
     api.get<{ runs: RunSnapshot[] }>("/runs?executor=" + encodeURIComponent(id) + "&limit=10").then((r) => setRuns([...r.runs].reverse()), () => setRuns([]));
     api.get<{ rows: UsageRow[] }>("/usage?days=7").then((r) => setUsage(r.rows ?? []), () => setUsage([]));
+    api.get<{ dispatches: OwnDispatch[] }>("/dispatches?executor=" + encodeURIComponent(id) + "&limit=20")
+      .then((r) => setOwn((r.dispatches ?? []).filter((d) => !d.run && d.state !== "running").slice(0, 10)), () => setOwn([]));
   }, [api, id]);
 
   const setDefault = async (key: string, value: string) => {
@@ -114,6 +119,20 @@ export function ExecutorDetail() {
               ) : <p className="sub">{t.noRuns}</p>}
               <Link to={"/runs?executor=" + encodeURIComponent(id)}>{t.seeAllRuns}</Link>
             </section>
+            {own.length > 0 && (
+              <section aria-label={t.ownDispatches} className="panel stack">
+                <h2>{t.ownDispatches}</h2>
+                <ul className="rows">
+                  {own.map((d) => (
+                    <li key={d.id} className="line-1">
+                      {d.item ? <Link to={"/items/" + encodeURIComponent(d.item)}>{d.item}</Link> : t.noItem}
+                      {" · "}{when(d.started_at)}{d.ended_at ? " – " + when(d.ended_at) : ""}{" "}
+                      <span className="badge plain">{t.dispatchState[d.state] ?? d.state}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
           <aside className="detail-side" aria-label={name}>
             <dl className="props">
