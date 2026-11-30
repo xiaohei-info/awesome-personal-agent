@@ -340,9 +340,8 @@ func TestReportValidation(t *testing.T) {
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "progress", Evidence{PR: "https://x/pr/1"}))
 	e.wantExit(t, domain.ExitConflict, e.as("WRK"), "delegate.report", rep(other, "progress", Evidence{PR: "https://x/pr/1"}))
 
-	// 终态的子事项不再接受回执。
+	// 终态的子事项照收回执，只留档（TestLateReportIsKeptWithoutChangingPhase）。
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "done", Evidence{PR: "https://x/pr/1"}))
-	e.wantExit(t, domain.ExitConflict, e.as("WRK"), "delegate.report", rep(child, "progress", Evidence{}))
 
 	// observer 不能回执。
 	e.issue(t, "OBS", auth.Spec{Kind: auth.Observer})
@@ -747,6 +746,48 @@ func TestDelegateEnrollsExecutor(t *testing.T) {
 	}
 	if len(de.Allowed) != 1 || de.Allowed[0] != "h.codex.mbp" {
 		t.Fatalf("21 body: allowed %v", de.Allowed)
+	}
+	e.consistent(t)
+}
+
+// 事项已结束后到达的回报（§7.5）：不拒收，原文记成子事项上的一条进展并带回执本身，阶段不变、不是 delegation.reported、
+// 不写所属事项的讨论、不交回所属事项。
+func TestLateReportIsKeptWithoutChangingPhase(t *testing.T) {
+	e := setup(t)
+	parent := e.parent(t, "")
+	child := e.delegate(t, e.as("DEL"), parent, workHost)
+	e.must(t, owner, "item.transition", map[string]any{"id": child, "to": "dropped", "reason": "redone elsewhere"})
+	before, pBefore := e.item(t, child), e.item(t, parent)
+	reported := countType(e.events(t), domain.EvDelegationReported)
+
+	e.must(t, e.as("WRK"), "delegate.report", rep(child, "done", Evidence{PR: "https://x/pr/7"}))
+
+	if got := e.item(t, child); got.Phase != domain.PhaseDropped || got.StatusLabel != before.StatusLabel {
+		t.Fatalf("a late report leaves the item as it was: %s %q", got.Phase, got.StatusLabel)
+	}
+	if got := e.item(t, parent); got.Phase != pBefore.Phase {
+		t.Fatalf("a late report does not hand the parent back: %s -> %s", pBefore.Phase, got.Phase)
+	}
+	es := e.events(t)
+	if n := countType(es, domain.EvDelegationReported); n != reported {
+		t.Fatalf("a late report is not a delegation.reported: %d -> %d", reported, n)
+	}
+	last := es[len(es)-1]
+	var p struct {
+		Progress domain.Progress `json:"progress"`
+		Late     *Report         `json:"late_report"`
+	}
+	if err := json.Unmarshal(last.Payload, &p); err != nil || last.Type != domain.EvItemProgressAdded || last.Object != child ||
+		p.Late == nil || p.Late.Outcome != OutcomeDone || p.Late.Evidence.PR != "https://x/pr/7" || p.Progress.Text != "s" {
+		t.Fatalf("the late report is kept on the child with its content: %s %s %s", last.Type, last.Object, last.Payload)
+	}
+	if err := e.st.View(context.Background(), func(tx *store.Tx) error {
+		if _, ok, err := Lookup(tx, "https://x/pr/7"); err != nil || ok {
+			t.Errorf("a late report registers no PR: %v %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	e.consistent(t)
 }

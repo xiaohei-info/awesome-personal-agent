@@ -474,6 +474,11 @@ func report() command.Spec {
 			if v.Outcome == OutcomeBlocked {
 				text = "blocked: " + v.Summary
 			}
+			if cur, err := items.Get(c.Tx, v.ID); err != nil {
+				return nil, err
+			} else if cur.Phase.Terminal() {
+				return lateReport(c, cur, v, text)
+			}
 			// 状态标签只取首行：评估类的回执可能上千字，全文写进父事项的进展（讨论里的回复）。
 			label, _, _ := strings.Cut(text, "\n")
 			_, child, snap, err := items.Revise(c.Tx, v.ID, "delegate.report", c.Now(), func(it *domain.Item) error {
@@ -533,6 +538,35 @@ func report() command.Spec {
 		}}
 }
 
+// LateKey 是事项结束后到达的回报在 item.progress_added 载荷里的键：值是回执本身（Report），经过据它标明"事项已结束后到达"。
+const LateKey = "late_report"
+
+// lateReport 收下事项已结束（done、dropped）后到达的回报（§7.5）：原文记成事项上的一条进展，载荷带回执本身（LateKey），
+// 不改阶段、不登记 PR、不写所属事项的讨论、不交回所属事项，也不是 delegation.reported（不触发核验规则与委派结果通知）。
+func lateReport(c *command.Ctx, it domain.Item, v reportIn, text string) (any, error) {
+	w, err := items.AppendComment(c.Tx, it.ID, domain.Progress{Text: text, Actor: c.Caller.Actor.Principal}, c.Now())
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(w.Payload, &m); err != nil {
+		return nil, err
+	}
+	if m[LateKey], err = json.Marshal(v.Report); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	ev, _ := json.Marshal(v.Evidence)
+	if _, err := c.Emit(domain.Event{Type: w.Type, Object: w.Object, Reason: reasonOr(v.Reason, "reported "+v.Outcome+" after the item "+string(it.Phase)),
+		Evidence: string(ev), Payload: payload}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": it.ID, "late": true}, nil
+}
+
 // parentProgress 把委派子事项的回执同时写成父事项的一条进展（§7.5）：本人看事项看的是父事项，回报不能只留在子事项里。
 // 由 @ 建出的子事项，这条进展就是对发起那条发言的回复（reply_to），正文是回执全文；其余在前面带上子事项标题。
 // 父事项已结束时不写。
@@ -585,8 +619,10 @@ func checkReport(tx *store.Tx, child domain.Item, v reportIn) error {
 		if v.Outcome == OutcomeDone {
 			return conflict("the item is waiting for the owner's decision and cannot be completed", "wait for the answer")
 		}
+	case domain.PhaseDone, domain.PhaseDropped: // 事项已结束后到达的回报照收，只留档（lateReport）
+		return nil
 	default:
-		return conflict("the item is already "+string(child.Phase)+"; reports are only accepted on live items", "re-read the item")
+		return conflict("the item is "+string(child.Phase)+"; reports are not accepted in this phase", "re-read the item")
 	}
 	// 完成依据（§6.14 第 3 条）：委派子事项有 PR、commit、分支、链接或报告文件就作证据，没有时回执摘要本身就是结果（摘要必填）；
 	// 其他事项（任务型运行写回的目标）报 done 仍要结果证据，结果写在账本里的由内核代转（§8.4）。
