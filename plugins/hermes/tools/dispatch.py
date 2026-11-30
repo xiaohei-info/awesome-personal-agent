@@ -130,15 +130,20 @@ def _parsed(result):
 
 
 def _agent_id(output):
-    """The agent id `paseo run` printed: JSON {agentId} or the first column under the AGENT ID header."""
+    """The agent id `paseo run` printed: JSON {agentId} or the first column under the AGENT ID header. The JSON is
+    often wrapped in other output of the same terminal call ("Created workspace …" before, the caller's own echo after),
+    so each JSON value is decoded where it starts and whatever follows it is ignored."""
     out = output or ""
-    try:
-        v = json.loads(out[out.index("{"):] if "{" in out else out)
+    dec, i = json.JSONDecoder(), 0
+    while (i := min((j for j in (out.find("{", i), out.find("[", i)) if j >= 0), default=-1)) >= 0:
+        try:
+            v, i = dec.raw_decode(out, i)  # skip past a whole value, so nested braces are not decoded again
+        except ValueError:
+            i += 1
+            continue
         v = v[0] if isinstance(v, list) and v else v
         if isinstance(v, dict) and _AGENT.match(str(v.get("agentId", ""))):
             return v["agentId"]
-    except ValueError:
-        pass
     lines = [l for l in out.splitlines() if l.strip()]
     for i, l in enumerate(lines):
         if l.strip().upper().startswith("AGENT ID") and i + 1 < len(lines):
@@ -310,3 +315,43 @@ def resume_hint(entry):
     if mech == "delegate_task":
         return {"use": "delegate_task", "new": f"delegate_task with the item's context (name {item} in the goal)", "why": "sub-agents are not resumable"}
     return {"use": "reference only", "why": "no handle"}
+
+
+# ---- is a dispatch Hermes made still running? (headless.check, design §6.17) ----
+
+CHECK_RUNNING, CHECK_GONE, CHECK_UNKNOWN, CHECK_UNREACHABLE = 0, 4, 3, 75  # declaration.json exit_codes: gone [4], unreachable [75]
+_LIVE = ("running", "initializing")  # paseo statuses of an agent still doing its turn; idle, closed and error are done
+
+
+def check(handle_json, paseo="paseo", run=None, timeout=25):
+    """Exit code for the kernel's check of one dispatch record Hermes wrote: CHECK_RUNNING while paseo says the agent is
+    running; CHECK_GONE when it finished its turn (idle), closed, errored or does not exist; CHECK_UNREACHABLE when the
+    daemon cannot be reached; CHECK_UNKNOWN when the handle is not one Hermes can check (delegate_task sub-agents live
+    inside Hermes, a handle without agent_id) or paseo answers something else. The handle is checked against Hermes'
+    shapes first and only rebuilt into a fixed `paseo inspect` call, never run as given."""
+    import subprocess
+    run = run or subprocess.run
+    try:
+        h = json.loads(handle_json)
+        check_handle(h)
+    except (ValueError, Invalid):
+        return CHECK_UNKNOWN
+    if h.get("mech") != "paseo" or not h.get("agent_id"):
+        return CHECK_UNKNOWN
+    argv = [paseo, *(["--host", h["target"]] if h.get("target") else []), "inspect", h["agent_id"], "--json"]
+    try:
+        p = run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return CHECK_UNREACHABLE
+    except OSError:
+        return CHECK_UNKNOWN
+    v = _parsed(p.stdout.strip() or p.stderr.strip())
+    code = v["error"].get("code") if isinstance(v.get("error"), dict) else None
+    if code == "AGENT_NOT_FOUND":
+        return CHECK_GONE
+    if code == "DAEMON_UNREACHABLE":
+        return CHECK_UNREACHABLE
+    status = str(v.get("Status") or v.get("status") or "").lower()
+    if p.returncode != 0 or not status:
+        return CHECK_UNKNOWN
+    return CHECK_RUNNING if status in _LIVE else CHECK_GONE

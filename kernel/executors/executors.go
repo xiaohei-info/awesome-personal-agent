@@ -93,6 +93,10 @@ type Headless struct {
 	// Command 里除 {run_id}、{session_id} 外必须有 {text}（递的正文，作为一个参数原样交出）；只通知、不等对方答复，
 	// 以零退出为送达。没声明的执行者不能递话，界面不给入口。写法同 Cancel。
 	Steer *Cancel `json:"steer,omitempty"`
+	// Check 是按句柄核对这个宿主自己派出（没有 APA 运行）、仍在跟的派活还在不在跑的命令（附录 A.2，可选，§6.17）：
+	// Command 里有 {handle}（这条委派记录的句柄 JSON，作为一个参数原样交出）或 {session_id}；不带执行者参数。
+	// 零退出表示还在跑，exit_codes.gone 表示对方那边已结束或已不在，其余退出（含 unreachable）表示这次核对不出。
+	Check *Cancel `json:"check,omitempty"`
 	// Inspect 是回读这次运行实际模型与思考档的命令（附录 A.2，可选）：拉起后外呼调用器调它，stdout 是一个 JSON 对象，
 	// Model、Thinking 是其中的 $.字段 路径；回读到的值记到运行快照上（出处"执行者回报"）。写法同 Cancel。
 	Inspect *Inspect `json:"inspect,omitempty"`
@@ -611,6 +615,7 @@ var (
 	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_context}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
 	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
+	probePlaceholders  = map[string]bool{CheckHandle: true, "{session_id}": true}
 	remotePlaceholders = map[string]bool{"{report_schema}": true}
 	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
 )
@@ -649,6 +654,19 @@ func (h *Headless) validate() error {
 		}
 		for _, a := range c.Command {
 			if err := checkPlaceholders("headless."+name+".command", a, known); err != nil {
+				return err
+			}
+		}
+	}
+	if c := h.Check; c != nil {
+		if len(c.Command) == 0 || slices.Contains(c.Command, "") || len(c.ExecutorArgs) > 0 {
+			return invalid("headless.check.command must list non-empty argv elements and takes no executor_args")
+		}
+		if !slices.ContainsFunc(c.Command, func(a string) bool { return strings.Contains(a, CheckHandle) || strings.Contains(a, "{session_id}") }) {
+			return invalid("headless.check.command must pass %s or {session_id}", CheckHandle)
+		}
+		for _, a := range c.Command {
+			if err := checkPlaceholders("headless.check.command", a, probePlaceholders); err != nil {
 				return err
 			}
 		}

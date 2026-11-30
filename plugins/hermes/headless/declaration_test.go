@@ -1,7 +1,9 @@
 package headless_test
 
 import (
+	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -51,5 +53,27 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	// The file states no wake: the plugin fills main_session from apa-wake's readiness, never a launch choice.
 	if d.MainSession == nil || d.MainSession.CanWake() || d.MainSession.Launch != "" {
 		t.Fatalf("main_session must declare no wake and no launch choice: %+v", d.MainSession)
+	}
+}
+
+// The plugin adds headless.check when it submits (its own path, apa-headless/__init__.py check_command); the kernel must
+// accept that shape, and 4 is the declared "gone" the check exits with (tools/dispatch.py check).
+func TestSubmittedCheckIsAcceptedByKernel(t *testing.T) {
+	data, err := os.ReadFile("declaration.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(data, &body); err != nil {
+		t.Fatal(err)
+	}
+	body["headless"].(map[string]any)["check"] = map[string]any{"command": []string{"/usr/bin/python3", "/p/tools/check.py", "--paseo", "/bin/paseo", "{handle}"}}
+	data, _ = json.Marshal(body)
+	d, err := executors.ParseDeclaration(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv := d.Headless.CheckArgv(`{"mech":"paseo"}`, ""); argv[len(argv)-1] != `{"mech":"paseo"}` || !slices.Contains(d.Headless.ExitCodes[executors.ExitGone], 4) {
+		t.Fatalf("check argv %q, exit codes %v", argv, d.Headless.ExitCodes)
 	}
 }

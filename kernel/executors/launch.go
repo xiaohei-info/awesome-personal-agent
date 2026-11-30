@@ -214,6 +214,23 @@ func (h Headless) SteerArgv(d Declaration, e Entry, runID, sessionID string) []s
 	return h.Steer.argv(d, e, runID, sessionID)
 }
 
+// CheckHandle 是核对命令里委派记录句柄（JSON）的占位符。
+const CheckHandle = "{handle}"
+
+// CheckArgv 是核对一条宿主自己派出的派活的命令（§6.17）：句柄与会话句柄作为参数原样交出，核对程序按自己的句柄形状校验。
+// 声明没有 check 时为空。
+func (h Headless) CheckArgv(handle, sessionID string) []string {
+	if h.Check == nil {
+		return nil
+	}
+	r := strings.NewReplacer(CheckHandle, handle, "{session_id}", sessionID)
+	out := make([]string, 0, len(h.Check.Command))
+	for _, a := range h.Check.Command {
+		out = append(out, r.Replace(a))
+	}
+	return out
+}
+
 // InspectSpec 是这次运行的回读命令与字段路径；声明没有 inspect 时为 nil。
 func (h Headless) InspectSpec(d Declaration, e Entry, runID, sessionID string) *domain.RunInspect {
 	if h.Inspect == nil {

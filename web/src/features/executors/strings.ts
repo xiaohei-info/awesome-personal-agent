@@ -136,6 +136,9 @@ const bitsZh = {
   usage: "用量",
   seeUsage: "看它的用量",
   seeAllRuns: "看全部运行",
+  ownDispatches: "Agent 自己派出的",
+  noItem: "未挂事项",
+  dispatchState: { ended: "已结束", lost: "失去联系" } as Record<string, string>,
   notFound: "名录里没有这个执行者",
 };
 const bitsEn: typeof bitsZh = {
@@ -173,6 +176,9 @@ const bitsEn: typeof bitsZh = {
   usage: "Usage",
   seeUsage: "See its usage",
   seeAllRuns: "See all runs",
+  ownDispatches: "Dispatched by an Agent itself",
+  noItem: "not attached to an item",
+  dispatchState: { ended: "ended", lost: "lost contact" },
   notFound: "This executor is not in the directory",
 };
 export const runBits: Dict<typeof bitsZh> = { zh: bitsZh, en: bitsEn };

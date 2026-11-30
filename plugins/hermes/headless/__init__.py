@@ -11,7 +11,9 @@ import json
 import logging
 import os
 import pathlib
+import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -41,9 +43,17 @@ def declaration():
     choice in Web. With anything missing, wake is false and wake_missing says what (shown on the Agent card)."""
     run_context.require_passthrough()
     body = json.loads((HERE / "declaration.json").read_text())
+    body["headless"]["check"] = {"command": check_command()}
     gaps = readiness.current()
     body["main_session"] = {"wake": True} if not gaps else {"wake_missing": readiness.missing(gaps)}
     return body
+
+
+def check_command():
+    """headless.check (design §6.17): this Python running tools/check.py on the handle of a dispatch Hermes recorded,
+    with the paseo Hermes itself finds, so the kernel's PATH does not matter. Exit codes as in dispatch.check."""
+    paseo = shutil.which("paseo")
+    return [sys.executable, str(HERE.parent / "tools" / "check.py"), *(["--paseo", paseo] if paseo else []), "{handle}"]
 
 
 def _declare(args, session_id=None, **_):

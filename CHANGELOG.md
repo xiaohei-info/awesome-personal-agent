@@ -30,6 +30,7 @@ The first public release. Compared with 0.1.1:
 - "Who does the work" is always an executor: delegations, rules, source processing, schedules and @-mentions all pick an executor, and every background run is launched the same way. Runs can be stopped, steered while running, and survive kernel restarts.
 - Permission cards decide what each agent may do on the user's behalf; actions taken for the user are visible and can be undone.
 - Usage accounting per run, model and executor.
+- Work a harness dispatched itself no longer stays "running" forever: the kernel reconciles every tracked dispatch at startup and periodically, asking the harness by handle when its declaration has `headless.check`, and closing what it cannot confirm within the run time limit.
 
 ### Channels and operations
 

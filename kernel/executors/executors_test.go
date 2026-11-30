@@ -452,6 +452,10 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"inspect unknown arg key": mod(func(d *Declaration) {
 			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls"}, ExecutorArgs: []string{"nope"}}, Model: "$.Model"}
 		}),
+		"check without handle": mod(func(d *Declaration) { d.Headless.Check = &Cancel{Command: []string{"check", "{run_id}"}} }),
+		"check with args": mod(func(d *Declaration) {
+			d.Headless.Check = &Cancel{Command: []string{"check", "{handle}"}, ExecutorArgs: []string{"host"}}
+		}),
 		"empty selfcheck":     mod(func(d *Declaration) { d.Selfcheck = &Selfcheck{} }),
 		"half name":           mod(func(d *Declaration) { d.Name = &Label{Zh: "甲"} }),
 		"tools on undeclared": mod(func(d *Declaration) { d.Headless.Tools = map[string][]Label{"full": {{Zh: "终端", En: "Terminal"}}} }),
