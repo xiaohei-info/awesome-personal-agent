@@ -137,6 +137,7 @@ The kernel decides the order of precedence: item assignment > schedule assignmen
 | Executors allowed in a project | The project page | Marked "Not allowed in the project" in the reassign choice |
 | Executor directory | ~~Agent work › Executors~~ Automation › Executors `/executors` (**Changed (2026-11-28)**, in the navigation) | A one-line link under "Rarely used" in the Settings › Agents list; read-only references on the project page, in the reassign choice and in every "Choose executor" control |
 | Which executor handles sources | Settings › Source handling › Who handles it (choose an executor; if none is chosen, follow the daily executor) | — |
+| How far back a batch brings along the same conversation | Settings › Source handling › How often (in hours, default 24; main document §9.3) | — |
 | Standing instructions for Agents and the reminder rhythm for "Waiting for you" | Settings › What Agents are told (standing instructions also have Follow the built-in / Custom / Follow the built-in again; everything else is read-only, click to see the full text) | — |
 | Judgment criteria and instructions for the handling Agent | Settings › Source handling › the corresponding card (the box holds the effective full text and says whether it is "Follow the built-in" or "Custom"; when custom, "Follow the built-in again" clears that entry on the spot, main document §9.3) | — |
 | Keys for scripts and executors | Settings › Agents list › Rarely used (whether to merge it into "Outward API" is unchanged in this version) | — |
