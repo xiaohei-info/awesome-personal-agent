@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -486,6 +487,57 @@ func TestAllowedExecutorsChecked(t *testing.T) {
 	e.must(t, owner, "item.update", map[string]any{"id": inside, "assignee": nil}) // 清空执行者不违规
 	if it := e.get(t, inside); it.Assignee != "" || it.Project != locked {
 		t.Fatalf("%+v", it)
+	}
+	e.verify(t)
+}
+
+// 委派子事项跟随所属事项换项目（§7.5）：后代同事务跟着搬、撤销时一起回去；单独移被拒；后代的执行者不在目标名单内整次拒绝。
+func TestChildrenFollowParentProject(t *testing.T) {
+	e := setup(t)
+	from, to, ownerOnly := e.project(t, nil), e.project(t, nil), e.project(t, []string{})
+	parent := e.create(t, owner, map[string]any{"phase": "open", "project": from})
+	child := e.create(t, owner, map[string]any{"phase": "open", "project": from, "kind": "delegation", "assignee": "bob"})
+	grand := e.create(t, owner, map[string]any{"phase": "open", "project": from, "kind": "delegation", "assignee": "bob"})
+	e.must(t, owner, "item.relate", map[string]any{"from": child, "to": parent, "type": domain.RelParent})
+	e.must(t, owner, "item.relate", map[string]any{"from": grand, "to": child, "type": domain.RelParent})
+	projects := func() []string {
+		return []string{e.get(t, parent).Project, e.get(t, child).Project, e.get(t, grand).Project}
+	}
+
+	if _, err := e.do(owner, "item.update", map[string]any{"id": child, "project": to, "reason": "r"}); exit(err) != domain.ExitUsage {
+		t.Fatalf("a delegated child cannot move on its own: %v", err)
+	}
+	if _, err := e.do(owner, "item.update", map[string]any{"id": parent, "project": ownerOnly, "reason": "r"}); exit(err) != domain.ExitExecutorNotAllowed {
+		t.Fatalf("a follower's executor must be allowed in the target: %v", err)
+	}
+	if got := projects(); !slices.Equal(got, []string{from, from, from}) {
+		t.Fatalf("rejected moves change nothing: %v", got)
+	}
+
+	e.must(t, delegate, "item.update", map[string]any{"id": parent, "project": to, "reason": "tidy"})
+	if got := projects(); !slices.Equal(got, []string{to, to, to}) {
+		t.Fatalf("descendants follow the parent: %v", got)
+	}
+	e.verify(t)
+
+	var move int64
+	for _, ev := range e.events(t) {
+		if ev.Object == parent && ev.Type == domain.EvItemUpdated {
+			move = ev.Seq
+		}
+	}
+	e.must(t, owner, "item.revert", map[string]any{"id": parent, "event": move})
+	if got := projects(); !slices.Equal(got, []string{from, from, from}) {
+		t.Fatalf("reverting the parent's move takes the descendants back: %v", got)
+	}
+	e.verify(t)
+
+	// 早先没跟过去的后代：所属事项同值重存一次项目即补齐。
+	stray := e.create(t, owner, map[string]any{"phase": "open", "project": to, "kind": "delegation", "assignee": "bob"})
+	e.must(t, owner, "item.relate", map[string]any{"from": stray, "to": parent, "type": domain.RelParent})
+	e.must(t, owner, "item.update", map[string]any{"id": parent, "project": from, "reason": "resave"})
+	if got := e.get(t, stray).Project; got != from {
+		t.Fatalf("re-saving the parent's project pulls a stray child in: %v", got)
 	}
 	e.verify(t)
 }

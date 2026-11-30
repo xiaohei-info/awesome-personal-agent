@@ -335,6 +335,28 @@ func object(tx *store.Tx, cur, next domain.Item) (authz.Object, error) {
 	return o, nil
 }
 
+// withFollowers 给移到 project 的事项补上要跟着搬的后代的执行者：它们一样要在目标项目的名单内（§7.5、§14.7）。
+func withFollowers(tx *store.Tx, o *authz.Object, id, project string) error {
+	ds, err := descendants(tx, id)
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if d.Project != project && d.Assignee != "" && !slices.Contains(o.Followers, d.Assignee) {
+			o.Followers = append(o.Followers, d.Assignee)
+		}
+	}
+	if len(o.Followers) == 0 || project == "" || o.ProjectInfo != nil {
+		return nil
+	}
+	p, err := projectOf(tx, project)
+	if err != nil {
+		return err
+	}
+	o.ProjectInfo = &p
+	return annotateExecutor(tx, o, p)
+}
+
 // annotateExecutor 给名单校验补上名单内的候选（§14.7）；项目不限制时不必读。
 func annotateExecutor(tx *store.Tx, o *authz.Object, p domain.Project) error {
 	if !p.Restricted() {
@@ -662,11 +684,15 @@ func (s *svc) update() command.Spec {
 			return authz.GroupOrganize, err
 		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
-			cur, next, _, _, err := plan(tx, in)
+			cur, next, _, patch, err := plan(tx, in)
 			if err != nil {
 				return authz.Object{}, err
 			}
-			return object(tx, cur, next)
+			o, err := object(tx, cur, next)
+			if _, p := patch["project"]; p && err == nil {
+				err = withFollowers(tx, &o, cur.ID, next.Project)
+			}
+			return o, err
 		},
 		Actions: func(tx *store.Tx, c command.Caller, o authz.Object, in json.RawMessage) []authz.Action {
 			_, _, _, patch, _ := plan(tx, in)
@@ -679,12 +705,9 @@ func (s *svc) update() command.Spec {
 			if err != nil {
 				return err
 			}
-			if next.Project != cur.Project && cur.Kind == domain.KindDelegation {
-				// 委派子事项的 project 继承父事项，移走即可绕过允许的执行者名单（§7.5）。
-				if _, has, err := ParentOf(tx, cur.ID); err != nil {
+			if next.Project != cur.Project {
+				if err := checkFollows(tx, cur); err != nil {
 					return err
-				} else if has {
-					return invalid("a delegated item inherits its parent's project and cannot be moved")
 				}
 			}
 			if err := checkAskWrite(cur.Ask, next.Ask); err != nil {
@@ -693,7 +716,7 @@ func (s *svc) update() command.Spec {
 			return s.check(tx, next)
 		},
 		Apply: func(c *command.Ctx) (any, error) {
-			cur, next, reason, _, err := plan(c.Tx, c.Input)
+			cur, next, reason, patch, err := plan(c.Tx, c.Input)
 			if err != nil {
 				return nil, err
 			}
@@ -709,8 +732,75 @@ func (s *svc) update() command.Spec {
 			if err := syncTimer(c.Tx, cur, next); err != nil {
 				return nil, err
 			}
-			return ref{next.ID}, emit(c, domain.EvItemUpdated, reason, "", payload{Op: "update", Before: &cur, Item: next})
+			if err := emit(c, domain.EvItemUpdated, reason, "", payload{Op: "update", Before: &cur, Item: next}); err != nil {
+				return nil, err
+			}
+			if _, p := patch["project"]; !p {
+				return ref{next.ID}, nil
+			}
+			return ref{next.ID}, follow(c, next) // 写了 project 就让后代对齐，同值重存也补齐早先没跟过去的
 		}}
+}
+
+// checkFollows：有父事项的委派子事项跟随所属事项的项目，不能单独移走，否则即可绕过允许的执行者名单（§7.5）。
+// 移动所属事项时它跟着搬（follow）。
+func checkFollows(tx *store.Tx, it domain.Item) error {
+	if it.Kind != domain.KindDelegation {
+		return nil
+	}
+	parent, has, err := ParentOf(tx, it.ID)
+	if err != nil || !has {
+		return err
+	}
+	return domain.NewError(domain.CodeInvalidRequest, "a delegated item follows its parent item's project and cannot be moved on its own",
+		"move the parent item "+parent+"; its child items follow it")
+}
+
+// descendants 是经 parent 关系可达的全部后代事项（广度优先）。
+func descendants(tx *store.Tx, id string) ([]domain.Item, error) {
+	var out []domain.Item
+	seen := map[string]bool{id: true}
+	for queue := []string{id}; len(queue) > 0; queue = queue[1:] {
+		cs, err := Children(tx, queue[0])
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cs {
+			if !seen[c.ID] {
+				seen[c.ID] = true
+				out = append(out, c)
+				queue = append(queue, c.ID)
+			}
+		}
+	}
+	return out, nil
+}
+
+// follow 在同一事务里把后代事项改到 next 的项目：每条各记一条 item.updated 并各自加版本（§7.5）。
+// 撤销所属事项的移动也走这里，后代随之回到原项目。
+func follow(c *command.Ctx, next domain.Item) error {
+	ds, err := descendants(c.Tx, next.ID)
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if d.Project == next.Project {
+			continue
+		}
+		moved := d
+		moved.Project = next.Project
+		moved = stamped(moved, c.Now())
+		if err := save(c.Tx, moved); err != nil {
+			return err
+		}
+		if _, err := command.Bump(c.Tx, d.ID); err != nil { // 后代不是本命令的授权对象，版本自己加
+			return err
+		}
+		if err := emit(c, domain.EvItemUpdated, "follows parent item "+next.ID, "", payload{Op: "update", Before: &d, Item: moved}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *svc) transition() command.Spec {
@@ -986,7 +1076,11 @@ func (s *svc) revert() command.Spec {
 			if err != nil {
 				return authz.Object{}, err
 			}
-			return object(tx, rp.cur, rp.next)
+			o, err := object(tx, rp.cur, rp.next)
+			if rp.next.Project != rp.cur.Project && err == nil {
+				err = withFollowers(tx, &o, rp.cur.ID, rp.next.Project)
+			}
+			return o, err
 		},
 		Actions: func(tx *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) []authz.Action {
 			as := []authz.Action{authz.ActionChangeSettings}
@@ -1006,6 +1100,11 @@ func (s *svc) revert() command.Spec {
 			rp, err := planRevert(tx, v)
 			if err != nil {
 				return err
+			}
+			if rp.next.Project != rp.cur.Project {
+				if err := checkFollows(tx, rp.cur); err != nil {
+					return err
+				}
 			}
 			return s.check(tx, rp.next)
 		},
@@ -1034,6 +1133,12 @@ func (s *svc) revert() command.Spec {
 			if reason == "" {
 				reason = "revert of event " + strconv.FormatInt(v.Seq, 10)
 			}
-			return ref{rp.next.ID}, emit(c, typ, reason, "", payload{Op: "revert", Before: &rp.cur, Item: rp.next, Relation: rp.rel, Remove: rp.remove, Reverts: v.Seq})
+			if err := emit(c, typ, reason, "", payload{Op: "revert", Before: &rp.cur, Item: rp.next, Relation: rp.rel, Remove: rp.remove, Reverts: v.Seq}); err != nil {
+				return nil, err
+			}
+			if rp.next.Project == rp.cur.Project {
+				return ref{rp.next.ID}, nil
+			}
+			return ref{rp.next.ID}, follow(c, rp.next)
 		}}
 }
