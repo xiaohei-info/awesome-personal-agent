@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>APA 领域模型</title>
+  <title>APA domain model</title>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
@@ -186,7 +186,7 @@
     <div class="header">
       <div class="header-row">
         <div class="pulse-dot"></div>
-        <h1>APA 领域模型</h1>
+        <h1>APA domain model</h1>
         <div class="toolbar">
           <div class="toolbar-actions">
             <button onclick="copyAsImage(this)">📋 Copy</button>
@@ -196,27 +196,27 @@
           <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
         </div>
       </div>
-      <p class="subtitle">账本实体、运行记录、判断记录、入站记录与配置之间的关系</p>
+      <p class="subtitle">Relations among ledger entities, run, judgment and inbound records, and configuration</p>
     </div>
 
     <!-- Main Diagram -->
     <div class="diagram-container">
-      <svg viewBox="0 0 1480 990" role="img" aria-label="APA 领域模型">
+      <svg viewBox="0 0 1480 990" role="img" aria-label="APA domain model">
 <defs>
 <marker id="arrow-sync" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#cbd5e1"/></marker><marker id="arrow-event" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#38bdf8"/></marker><marker id="arrow-opt" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#cbd5e1"/></marker><marker id="arrow-bg" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#fde047"/></marker><marker id="arrow-deny" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#fb7185"/></marker>
 <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
 </defs>
 <rect width="100%" height="100%" fill="url(#grid)"/>
 <rect class="frame" x="20" y="124" width="390" height="410" rx="10" fill="rgba(15,23,42,0.55)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="32" y="144" fill="#22d3ee" font-size="14" font-weight="700">项目与材料</text>
+<text x="32" y="144" fill="#22d3ee" font-size="14" font-weight="700">Projects and materials</text>
 <rect class="frame" x="490" y="124" width="350" height="296" rx="10" fill="rgba(15,23,42,0.55)" stroke="#34d399" stroke-width="1.5"/>
-<text x="502" y="144" fill="#34d399" font-size="14" font-weight="700">事项与时间</text>
+<text x="502" y="144" fill="#34d399" font-size="14" font-weight="700">Items and time</text>
 <rect class="frame" x="960" y="124" width="460" height="336" rx="10" fill="rgba(15,23,42,0.55)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="972" y="144" fill="#a78bfa" font-size="14" font-weight="700">运行与投递</text>
+<text x="972" y="144" fill="#a78bfa" font-size="14" font-weight="700">Runs and delivery</text>
 <rect class="frame" x="590" y="494" width="830" height="142" rx="10" fill="rgba(15,23,42,0.55)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="602" y="514" fill="#fbbf24" font-size="14" font-weight="700">配置 · 以 Web 设置为主</text>
+<text x="602" y="514" fill="#fbbf24" font-size="14" font-weight="700">Config · set on Web</text>
 <rect class="frame" x="20" y="662" width="730" height="166" rx="10" fill="rgba(15,23,42,0.55)" stroke="#f97316" stroke-width="1.5"/>
-<text x="32" y="682" fill="#f97316" font-size="14" font-weight="700">入站</text>
+<text x="32" y="682" fill="#f97316" font-size="14" font-weight="700">Inbound</text>
 <path class="conn" d="M 660 124 L 660 88" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
 <path class="conn" d="M 900 58 L 1060 58" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
 <path class="conn" d="M 394 190 L 506 190" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
@@ -238,130 +238,130 @@
 <path class="conn" d="M 885 88 L 885 104 L 1452 104 L 1452 380 L 1400 380" fill="none" stroke="#cbd5e1" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrow-opt)"/>
 <rect x="380" y="28" width="520" height="60" rx="6" fill="#0f172a"/>
 <rect class="box" x="380" y="28" width="520" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="640.0" y="53.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Event · 账本事件</text>
-<text x="640.0" y="72.0" fill="#e2e8f0" font-size="13" text-anchor="middle">追加不改 · 操作者 · 原因 · 链路深度 · 授权依据 · 序号即订阅游标</text>
+<text x="640.0" y="53.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Event · ledger event</text>
+<text x="640.0" y="72.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Append-only · actor · reason · depth · seq = cursor</text>
 <rect x="1060" y="28" width="360" height="60" rx="6" fill="#0f172a"/>
 <rect class="box" x="1060" y="28" width="360" height="60" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="1240.0" y="53.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Actor · 操作者</text>
-<text x="1240.0" y="72.0" fill="#e2e8f0" font-size="13" text-anchor="middle">human / agent / system · 入口 · 会话 · 代答证据</text>
+<text x="1240.0" y="53.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Actor</text>
+<text x="1240.0" y="72.0" fill="#e2e8f0" font-size="13" text-anchor="middle">human/agent/system · via · session · evidence</text>
 <rect x="36" y="158" width="358" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="158" width="358" height="64" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="215.0" y="185.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Project · 项目</text>
-<text x="215.0" y="204.0" fill="#e2e8f0" font-size="13" text-anchor="middle">状态 · repos · 允许的执行者</text>
+<text x="215.0" y="185.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Project</text>
+<text x="215.0" y="204.0" fill="#e2e8f0" font-size="13" text-anchor="middle">State · repos · executors</text>
 <rect x="36" y="300" width="358" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="300" width="358" height="64" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="215.0" y="327.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Material · 材料</text>
-<text x="215.0" y="346.0" fill="#e2e8f0" font-size="13" text-anchor="middle">托管型 / 自有型 / 链接型 · kind 写入策略</text>
+<text x="215.0" y="327.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Material</text>
+<text x="215.0" y="346.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Hosted / owned / link · kind policy</text>
 <rect x="36" y="450" width="176" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="450" width="176" height="64" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="124.0" y="477.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Revision · 修订</text>
-<text x="124.0" y="496.0" fill="#e2e8f0" font-size="13" text-anchor="middle">完整快照 · 追加不改</text>
+<text x="124.0" y="477.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Revision</text>
+<text x="124.0" y="496.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Append-only snapshot</text>
 <rect x="228" y="450" width="166" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="228" y="450" width="166" height="64" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="311.0" y="477.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Guideline · 规范</text>
-<text x="311.0" y="496.0" fill="#e2e8f0" font-size="13" text-anchor="middle">特殊 kind · 固定小节</text>
+<text x="311.0" y="477.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Guideline</text>
+<text x="311.0" y="496.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Fixed sections</text>
 <rect x="506" y="158" width="314" height="122" rx="6" fill="#0f172a"/>
 <rect class="box" x="506" y="158" width="314" height="122" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="663.0" y="204.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Item · 事项</text>
+<text x="663.0" y="204.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Item</text>
 <text x="663.0" y="224.0" fill="#e2e8f0" font-size="13" text-anchor="middle">kind · phase · status_label</text>
-<text x="663.0" y="243.0" fill="#e2e8f0" font-size="13" text-anchor="middle">spec · ext · tag · relation · 决策请求</text>
+<text x="663.0" y="243.0" fill="#e2e8f0" font-size="13" text-anchor="middle">spec · ext · tag · relation · decision</text>
 <rect x="600" y="332" width="220" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="600" y="332" width="220" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="710.0" y="359.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Timer · 定时</text>
-<text x="710.0" y="378.0" fill="#e2e8f0" font-size="13" text-anchor="middle">到期 · 提醒 · 跟进 · 周期</text>
+<text x="710.0" y="359.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Timer</text>
+<text x="710.0" y="378.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Due · remind · follow up</text>
 <rect x="980" y="158" width="420" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="980" y="158" width="420" height="64" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1190.0" y="185.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Delivery · 投递</text>
-<text x="1190.0" y="204.0" fill="#e2e8f0" font-size="13" text-anchor="middle">何时 · 对谁 · 说什么 · 版本号 · 外部 ref</text>
+<text x="1190.0" y="185.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Delivery</text>
+<text x="1190.0" y="204.0" fill="#e2e8f0" font-size="13" text-anchor="middle">When · to whom · what · version · ref</text>
 <rect x="980" y="262" width="420" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="980" y="262" width="420" height="64" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1190.0" y="289.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Run · 运行记录</text>
-<text x="1190.0" y="308.0" fill="#e2e8f0" font-size="13" text-anchor="middle">类别 · runner · 运行凭据 · 会话 id · 超时 · 退出码</text>
+<text x="1190.0" y="289.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Run</text>
+<text x="1190.0" y="308.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Kind · runner · credential · session · exit</text>
 <rect x="980" y="360" width="420" height="80" rx="6" fill="#0f172a"/>
 <rect class="box" x="980" y="360" width="420" height="80" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1190.0" y="386.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">判断记录</text>
-<text x="1190.0" y="406.0" fill="#e2e8f0" font-size="13" text-anchor="middle">用途 · 模板 · 不确定带 · 逐级结果 · 定案者</text>
-<text x="1190.0" y="425.0" fill="#e2e8f0" font-size="13" text-anchor="middle">外呼调用器写入 · 影子 · 抽检 · 默认保留 180 天</text>
+<text x="1190.0" y="386.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Judgment record</text>
+<text x="1190.0" y="406.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Use · template · band · levels · decider</text>
+<text x="1190.0" y="425.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Shadow · spot check · kept 180 days</text>
 <rect x="610" y="532" width="220" height="76" rx="6" fill="#0f172a"/>
 <rect class="box" x="610" y="532" width="220" height="76" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="720.0" y="565.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">能力包实例</text>
-<text x="720.0" y="584.0" fill="#e2e8f0" font-size="13" text-anchor="middle">所属包 · 参数 · 启停</text>
+<text x="720.0" y="565.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Pack instance</text>
+<text x="720.0" y="584.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Pack · params · on/off</text>
 <rect x="850" y="532" width="220" height="76" rx="6" fill="#0f172a"/>
 <rect class="box" x="850" y="532" width="220" height="76" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="960.0" y="565.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">执行者清单</text>
-<text x="960.0" y="584.0" fill="#e2e8f0" font-size="13" text-anchor="middle">id · 类别 · 场景 · 主机</text>
+<text x="960.0" y="565.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Executor list</text>
+<text x="960.0" y="584.0" fill="#e2e8f0" font-size="13" text-anchor="middle">id · kind · scene · host</text>
 <rect x="1090" y="532" width="310" height="76" rx="6" fill="#0f172a"/>
 <rect class="box" x="1090" y="532" width="310" height="76" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="1245.0" y="565.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Policy · 凭据 · 白名单</text>
-<text x="1245.0" y="584.0" fill="#e2e8f0" font-size="13" text-anchor="middle">策略版本 · token · ext 密钥 · 转发白名单</text>
+<text x="1245.0" y="565.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Policy · keys · allowlists</text>
+<text x="1245.0" y="584.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Version · token · ext key · allowlist</text>
 <rect x="36" y="694" width="200" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="694" width="200" height="64" rx="6" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.5"/>
-<text x="136.0" y="721.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Source · 来源登记</text>
-<text x="136.0" y="740.0" fill="#e2e8f0" font-size="13" text-anchor="middle">三种类型 · 去重域</text>
+<text x="136.0" y="721.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Source registration</text>
+<text x="136.0" y="740.0" fill="#e2e8f0" font-size="13" text-anchor="middle">3 types · dedup</text>
 <rect x="280" y="694" width="200" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="280" y="694" width="200" height="64" rx="6" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.5"/>
-<text x="380.0" y="721.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Ingest · 原始载荷</text>
-<text x="380.0" y="740.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Webhook · 限期保留</text>
+<text x="380.0" y="721.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Ingest · raw payload</text>
+<text x="380.0" y="740.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Webhook · time-limited</text>
 <rect x="524" y="694" width="210" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="524" y="694" width="210" height="64" rx="6" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.5"/>
-<text x="629.0" y="721.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">来源事件</text>
-<text x="629.0" y="740.0" fill="#e2e8f0" font-size="13" text-anchor="middle">去重键 · 关联键 · 发送者</text>
-<text class="lab" x="668" y="112" fill="#cbd5e1" font-size="13" text-anchor="start">每次状态变更在同一事务追加一条</text>
-<text class="lab" x="980" y="48" fill="#cbd5e1" font-size="13" text-anchor="middle">记录</text>
+<text x="629.0" y="721.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Source event</text>
+<text x="629.0" y="740.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Dedup · keys · sender</text>
+<text class="lab" x="668" y="112" fill="#cbd5e1" font-size="13" text-anchor="start">One per change, same txn</text>
+<text class="lab" x="980" y="48" fill="#cbd5e1" font-size="13" text-anchor="middle">Records</text>
 <text class="lab" x="444" y="182" fill="#cbd5e1" font-size="13" text-anchor="middle">1 : N</text>
 <text class="lab" x="225" y="268" fill="#cbd5e1" font-size="13" text-anchor="start">1 : N</text>
 <text class="lab" x="134" y="412" fill="#cbd5e1" font-size="13" text-anchor="start">1 : N</text>
-<text class="lab" x="320" y="412" fill="#cbd5e1" font-size="13" text-anchor="start">是一种</text>
+<text class="lab" x="320" y="412" fill="#cbd5e1" font-size="13" text-anchor="start">is a</text>
 <text class="lab" x="446" y="302" fill="#cbd5e1" font-size="13" text-anchor="start">N : N</text>
 <text class="lab" x="720" y="312" fill="#cbd5e1" font-size="13" text-anchor="start">1 : N</text>
-<text class="lab" x="780" y="470" fill="#cbd5e1" font-size="13" text-anchor="end">到期落为</text>
+<text class="lab" x="780" y="470" fill="#cbd5e1" font-size="13" text-anchor="end">Due, becomes</text>
 <text class="lab" x="900" y="174" fill="#cbd5e1" font-size="13" text-anchor="middle">1 : N</text>
-<text class="lab" x="990" y="244" fill="#cbd5e1" font-size="13" text-anchor="start">1 : N 外呼运行</text>
-<text class="lab" x="888" y="482" fill="#cbd5e1" font-size="13" text-anchor="start">assignee 受项目允许名单校验</text>
-<text class="lab" x="550" y="470" fill="#38bdf8" font-size="13" text-anchor="end">挂靠或生成</text>
-<text class="lab" x="258" y="718" fill="#38bdf8" font-size="13" text-anchor="middle">推送</text>
-<text class="lab" x="502" y="718" fill="#38bdf8" font-size="13" text-anchor="middle">转换</text>
-<text class="lab" x="378" y="810" fill="#38bdf8" font-size="13" text-anchor="middle">拉取直接产出</text>
+<text class="lab" x="990" y="244" fill="#cbd5e1" font-size="13" text-anchor="start">1 : N outcall runs</text>
+<text class="lab" x="888" y="482" fill="#cbd5e1" font-size="13" text-anchor="start">assignee checked by project</text>
+<text class="lab" x="550" y="470" fill="#38bdf8" font-size="13" text-anchor="end">Attach or create</text>
+<text class="lab" x="258" y="718" fill="#38bdf8" font-size="13" text-anchor="middle">Push</text>
+<text class="lab" x="502" y="718" fill="#38bdf8" font-size="13" text-anchor="middle">Map</text>
+<text class="lab" x="378" y="810" fill="#38bdf8" font-size="13" text-anchor="middle">Pull yields directly</text>
 <text class="lab" x="916" y="330" fill="#cbd5e1" font-size="13" text-anchor="start">1 : N</text>
-<text class="lab" x="980" y="99" fill="#cbd5e1" font-size="13" text-anchor="middle">载荷引用 id</text>
-<text class="lab" x="1100" y="718" fill="#38bdf8" font-size="13" text-anchor="middle">1 : N 初筛 · 影子打分 · 抽检</text>
+<text class="lab" x="980" y="99" fill="#cbd5e1" font-size="13" text-anchor="middle">cites id</text>
+<text class="lab" x="1100" y="718" fill="#38bdf8" font-size="13" text-anchor="middle">1 : N screen · shadow · check</text>
 <rect class="frame" x="20" y="850" width="1400" height="120" rx="10" fill="rgba(15,23,42,0.55)" stroke="#e879f9" stroke-width="1.5"/>
-<text x="32" y="870" fill="#e879f9" font-size="14" font-weight="700">工作台能力 · v0.2.0 新增</text>
+<text x="32" y="870" fill="#e879f9" font-size="14" font-weight="700">Workbench · new in v0.2.0</text>
 <path class="conn" d="M 690 758 L 690 890" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-event)"/>
-<text class="lab" x="700" y="843" fill="#38bdf8" font-size="13" text-anchor="start">原文分部存放</text>
+<text class="lab" x="700" y="843" fill="#38bdf8" font-size="13" text-anchor="start">Originals in parts</text>
 <rect x="36" y="884" width="330" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="884" width="330" height="64" rx="6" fill="rgba(112, 26, 117, 0.4)" stroke="#e879f9" stroke-width="1.5"/>
-<text x="201.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">笔记库登记 · 链接型材料</text>
-<text x="201.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">库名 · 打开方式（URL 模板）· 只存位置</text>
+<text x="201.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Vaults · link materials</text>
+<text x="201.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Name · URL template · location only</text>
 <rect x="386" y="884" width="330" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="386" y="884" width="330" height="64" rx="6" fill="rgba(112, 26, 117, 0.4)" stroke="#e879f9" stroke-width="1.5"/>
-<text x="551.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">来源原文 · 内容表</text>
-<text x="551.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">按部分完整落盘 · 完整程度 · 超限整条拒收</text>
+<text x="551.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Source originals · content</text>
+<text x="551.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Full parts · reject oversize</text>
 <rect x="736" y="884" width="330" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="736" y="884" width="330" height="64" rx="6" fill="rgba(112, 26, 117, 0.4)" stroke="#e879f9" stroke-width="1.5"/>
-<text x="901.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">导入批次</text>
-<text x="901.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">批次号 · 对照 · 带导入标记，不触发自动化</text>
+<text x="901.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Import batch</text>
+<text x="901.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Batch id · map · marked, no automation</text>
 <rect x="1086" y="884" width="330" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1086" y="884" width="330" height="64" rx="6" fill="rgba(112, 26, 117, 0.4)" stroke="#e879f9" stroke-width="1.5"/>
-<text x="1251.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">紧急提醒</text>
-<text x="1251.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">notify_urgent · 只提醒一次 · 不带事项</text>
+<text x="1251.0" y="911.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Urgent reminder</text>
+<text x="1251.0" y="930.0" fill="#e2e8f0" font-size="13" text-anchor="middle">notify_urgent · once · no item</text>
 </svg>
     </div>
 
     <!-- Info Cards -->
     <div class="cards">
-      <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>建模原则</h3></div>
-        <ul><li>• 任务、承诺、决策、委派、简报都是 Item，用 kind 区分</li><li>• 扩展走 kind + spec + ext + tag + relation，不加字段设计器</li><li>• 事项与材料的关联是类型化 relation：依据、产出、纪要</li><li>• 每类数据只有一个写入模块，其他模块经命令模型调用</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>两类记录</h3></div>
-        <ul><li>• 账本事实：Item、Project、Material、Revision、Guideline、Timer、实例，变更都写 Event</li><li>• 运行队列：Delivery、Run、来源事件、判断记录、Ingest，有自己的状态字段，只把关键结果写 Event</li><li>• 判断记录不进 Event 日志：用到这次判断的命令在自己的 Event 载荷里引用它的 id（虚线）</li><li>• 账本事件与来源事件是两个概念，不能混用</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>只在 Web 设置</h3></div>
-        <ul><li>• 策略、信任级、token、ext 密钥、转发白名单</li><li>• 项目允许的执行者、规则 observe 与 auto 切换</li><li>• 判断端点与生成端点、不确定带与影子模式、抽检结论、外发范围</li><li>• 能力包不能修改以上任何一项</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot rose"></div><h3>工作台能力</h3></div>
-        <ul><li>• 来源原文按部分完整落盘，事件行只留预览；保留期到后原文清除、事件行与去重键保留</li><li>• 导入批次的事件带导入标记，只进账本与折叠，不触发任何自动化</li><li>• 链接型材料只存位置，正文留在笔记库；回执里的库内链接自动登记为产出</li><li>• 紧急提醒不带事项，建议仍是 proposed</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>Modelling principles</h3></div>
+        <ul><li>• Tasks, commitments, decisions, delegations and briefs are Items, split by kind</li><li>• Extend with kind, spec, ext, tag, relation; no field designer</li><li>• Typed links: basis, output, minutes</li><li>• One writer per data kind, via commands</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>Two kinds of records</h3></div>
+        <ul><li>• Ledger facts (Item, Material, Timer etc.) write an Event on change</li><li>• Run queues (Delivery, Run, Ingest etc.) keep their own state</li><li>• Judgment ids cited in payloads (dashed)</li><li>• Ledger events ≠ source events</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>Set only on the Web</h3></div>
+        <ul><li>• Policy, trust levels, tokens, ext keys, forwarding allowlist</li><li>• Allowed executors; observe/auto</li><li>• Endpoints, bands, shadow mode, spot checks, outbound scope</li><li>• Packs cannot change any of these</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot rose"></div><h3>Workbench capabilities</h3></div>
+        <ul><li>• Originals kept by part; purged after retention, dedup key stays</li><li>• Imports enter only the ledger and folding; no automation</li><li>• Link materials store only the location</li><li>• Urgent reminders carry no item</li></ul></div>
     </div>
 
     <!-- Footer -->
-    <p class="footer">APA · 领域模型</p>
+    <p class="footer">APA · Domain model</p>
   </div>
 
   <script>

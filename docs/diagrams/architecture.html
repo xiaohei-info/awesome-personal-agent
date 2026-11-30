@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>APA 系统架构</title>
+  <title>APA system architecture</title>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
@@ -186,7 +186,7 @@
     <div class="header">
       <div class="header-row">
         <div class="pulse-dot"></div>
-        <h1>APA 系统架构</h1>
+        <h1>APA system architecture</h1>
         <div class="toolbar">
           <div class="toolbar-actions">
             <button onclick="copyAsImage(this)">📋 Copy</button>
@@ -196,39 +196,39 @@
           <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
         </div>
       </div>
-      <p class="subtitle">账本、命令模型、时钟、Web 中台与 Agent 原生 CLI 的分层结构及外部集成</p>
+      <p class="subtitle">Layers of the ledger, command model, clock, web console and Agent-native CLI, with external integrations</p>
     </div>
 
     <!-- Main Diagram -->
     <div class="diagram-container">
-      <svg viewBox="0 0 1780 932" role="img" aria-label="APA 系统架构图">
+      <svg viewBox="0 0 1780 932" role="img" aria-label="APA system architecture diagram">
 <defs>
 <marker id="arrow-sync" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#cbd5e1"/></marker><marker id="arrow-event" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#38bdf8"/></marker><marker id="arrow-opt" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#cbd5e1"/></marker><marker id="arrow-bg" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#fde047"/></marker>
 <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
 </defs>
 <rect width="100%" height="100%" fill="url(#grid)"/>
 <rect class="frame" x="20" y="16" width="1740" height="80" rx="10" fill="rgba(15,23,42,0.55)" stroke="#fb7185" stroke-width="1.5"/>
-<text x="32" y="61" fill="#fb7185" font-size="14" font-weight="700">用户层</text>
+<text x="32" y="61" fill="#fb7185" font-size="14" font-weight="700">User layer</text>
 <rect class="frame" x="450" y="112" width="730" height="700" rx="10" fill="none" stroke="#34d399" stroke-width="1.5" stroke-dasharray="8,4"/>
-<text x="466" y="135" fill="#34d399" font-size="15" font-weight="700">APA 系统边界</text>
-<text x="730" y="135" fill="#e2e8f0" font-size="13">账本为事实来源 · 内核仅提供接口</text>
+<text x="466" y="135" fill="#34d399" font-size="15" font-weight="700">APA system boundary</text>
+<text x="730" y="135" fill="#e2e8f0" font-size="13">Ledger is the source of truth · kernel only exposes APIs</text>
 <rect class="frame" x="20" y="496" width="344" height="246" rx="10" fill="none" stroke="#a3e635" stroke-width="1.5" stroke-dasharray="8,4"/>
-<text x="36" y="519" fill="#a3e635" font-size="15" font-weight="700">外部扩展 ext</text>
-<text x="36" y="538" fill="#e2e8f0" font-size="13">独立进程 · 独立密钥 · 经 HTTP API 接入</text>
+<text x="36" y="519" fill="#a3e635" font-size="15" font-weight="700">External ext</text>
+<text x="36" y="538" fill="#e2e8f0" font-size="13">Own process · own key · via HTTP API</text>
 <rect class="frame" x="1290" y="112" width="470" height="700" rx="10" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="8,4"/>
 <text x="1306" y="135" fill="#fbbf24" font-size="15" font-weight="700">Agent Harness</text>
-<text x="1440" y="135" fill="#e2e8f0" font-size="13">经通用接口接入</text>
+<text x="1440" y="135" fill="#e2e8f0" font-size="13">Via generic APIs</text>
 <rect class="frame" x="466" y="144" width="698" height="198" rx="10" fill="rgba(15,23,42,0.55)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="478" y="161" fill="#22d3ee" font-size="14" font-weight="700">接入层</text>
+<text x="478" y="161" fill="#22d3ee" font-size="14" font-weight="700">Access layer</text>
 <rect class="frame" x="466" y="368" width="698" height="156" rx="10" fill="rgba(15,23,42,0.55)" stroke="#34d399" stroke-width="1.5"/>
-<text x="478" y="387" fill="#34d399" font-size="14" font-weight="700">内核业务层</text>
+<text x="478" y="387" fill="#34d399" font-size="14" font-weight="700">Kernel business layer</text>
 <path class="frame" data-segs="466,550,1164,550;1164,550,1164,804;958,804,1164,804;958,646,958,804;466,646,958,646;466,550,466,646" d="M 476 550 L 1154 550 Q 1164 550 1164 560 L 1164 794 Q 1164 804 1154 804 L 968 804 Q 958 804 958 794 L 958 656 Q 958 646 948 646 L 476 646 Q 466 646 466 636 L 466 560 Q 466 550 476 550 Z" fill="rgba(15,23,42,0.55)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="478" y="569" fill="#a78bfa" font-size="14" font-weight="700">内核基础设施层</text>
+<text x="478" y="569" fill="#a78bfa" font-size="14" font-weight="700">Kernel infrastructure layer</text>
 <rect class="frame" x="466" y="656" width="480" height="148" rx="10" fill="rgba(15,23,42,0.55)" stroke="#f97316" stroke-width="1.5"/>
-<text x="478" y="675" fill="#f97316" font-size="14" font-weight="700">扩展层</text>
-<text x="640" y="675" fill="#e2e8f0" font-size="13">声明式配置 · 由内核调用</text>
+<text x="478" y="675" fill="#f97316" font-size="14" font-weight="700">Extensions</text>
+<text x="640" y="675" fill="#e2e8f0" font-size="13">Declarative · kernel-invoked</text>
 <rect class="frame" x="20" y="832" width="1740" height="86" rx="10" fill="rgba(15,23,42,0.55)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="32" y="851" fill="#94a3b8" font-size="14" font-weight="700">外部系统层</text>
+<text x="32" y="851" fill="#94a3b8" font-size="14" font-weight="700">External systems layer</text>
 <path class="conn" d="M 640 84 L 640 170" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
 <path class="conn" d="M 640 226 L 640 250" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
 <path class="conn" d="M 990 226 L 990 250" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
@@ -258,234 +258,234 @@
 <path class="conn" d="M 273 724 L 273 860" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-event)"/>
 <rect x="120" y="28" width="230" height="56" rx="6" fill="#0f172a"/>
 <rect class="box" x="120" y="28" width="230" height="56" rx="6" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.5"/>
-<text x="235.0" y="51.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">用户 · 消息渠道</text>
-<text x="235.0" y="70.0" fill="#e2e8f0" font-size="13" text-anchor="middle">即时通讯 · 邮件等渠道</text>
+<text x="235.0" y="51.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">User · channels</text>
+<text x="235.0" y="70.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Messaging, mail, etc.</text>
 <rect x="530" y="28" width="220" height="56" rx="6" fill="#0f172a"/>
 <rect class="box" x="530" y="28" width="220" height="56" rx="6" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.5"/>
-<text x="640.0" y="51.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">用户 · 浏览器</text>
-<text x="640.0" y="70.0" fill="#e2e8f0" font-size="13" text-anchor="middle">账本访问与决策确认</text>
+<text x="640.0" y="51.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">User · browser</text>
+<text x="640.0" y="70.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Ledger and decisions</text>
 <rect x="1510" y="28" width="234" height="56" rx="6" fill="#0f172a"/>
 <rect class="box" x="1510" y="28" width="234" height="56" rx="6" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.5"/>
-<text x="1627.0" y="51.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">用户 · 聊天与终端</text>
-<text x="1627.0" y="70.0" fill="#e2e8f0" font-size="13" text-anchor="middle">主会话与对话式答复</text>
+<text x="1627.0" y="51.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">User · chat and terminal</text>
+<text x="1627.0" y="70.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Main session and replies</text>
 <rect x="478" y="170" width="322" height="56" rx="6" fill="#0f172a"/>
 <rect class="box" x="478" y="170" width="322" height="56" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="639.0" y="193.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Web 中台</text>
-<text x="639.0" y="212.0" fill="#e2e8f0" font-size="13" text-anchor="middle">账本视图、人工决策与健康视图</text>
+<text x="639.0" y="193.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Web console</text>
+<text x="639.0" y="212.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Ledger, decisions and health</text>
 <rect x="830" y="170" width="322" height="56" rx="6" fill="#0f172a"/>
 <rect class="box" x="830" y="170" width="322" height="56" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
 <text x="991.0" y="193.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">CLI</text>
-<text x="991.0" y="212.0" fill="#e2e8f0" font-size="13" text-anchor="middle">面向 Agent 的命令行与健康查询</text>
+<text x="991.0" y="212.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Agent command line and health</text>
 <rect x="478" y="250" width="674" height="80" rx="6" fill="#0f172a"/>
 <rect class="box" x="478" y="250" width="674" height="80" rx="6" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.5"/>
-<text x="815" y="274" text-anchor="middle" fill="white" font-size="14" font-weight="600">HTTP API · 业务逻辑与账本写入的唯一入口</text>
+<text x="815" y="274" text-anchor="middle" fill="white" font-size="14" font-weight="600">HTTP API · the only entry for business logic and ledger writes</text>
 <rect class="chip" x="490" y="286" width="122" height="34" rx="4" fill="rgba(15,23,42,0.75)" stroke="#22d3ee" stroke-opacity="0.8" stroke-width="1"/>
-<text x="551.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Webhook 接收</text>
+<text x="551.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Webhook intake</text>
 <rect class="chip" x="622" y="286" width="122" height="34" rx="4" fill="rgba(15,23,42,0.75)" stroke="#22d3ee" stroke-opacity="0.8" stroke-width="1"/>
-<text x="683.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">命令接口</text>
+<text x="683.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Command API</text>
 <rect class="chip" x="754" y="286" width="122" height="34" rx="4" fill="rgba(15,23,42,0.75)" stroke="#22d3ee" stroke-opacity="0.8" stroke-width="1"/>
-<text x="815.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">事件订阅</text>
+<text x="815.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Events</text>
 <rect class="chip" x="886" y="286" width="122" height="34" rx="4" fill="rgba(15,23,42,0.75)" stroke="#22d3ee" stroke-opacity="0.8" stroke-width="1"/>
-<text x="947.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">投递队列</text>
+<text x="947.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Delivery queue</text>
 <rect class="chip" x="1018" y="286" width="122" height="34" rx="4" fill="rgba(15,23,42,0.75)" stroke="#22d3ee" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1079.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">健康视图</text>
+<text x="1079.0" y="307.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Health view</text>
 <rect x="478" y="396" width="218" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="478" y="396" width="218" height="54" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="587.0" y="418.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">事项中心</text>
-<text x="587.0" y="437.0" fill="#e2e8f0" font-size="13" text-anchor="middle">账本、命令模型、审计与材料</text>
+<text x="587.0" y="418.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Items</text>
+<text x="587.0" y="437.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Ledger and materials</text>
 <rect x="706" y="396" width="218" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="706" y="396" width="218" height="54" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="815.0" y="418.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">决策</text>
-<text x="815.0" y="437.0" fill="#e2e8f0" font-size="13" text-anchor="middle">决策待办流与高风险确认</text>
+<text x="815.0" y="418.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Decisions</text>
+<text x="815.0" y="437.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Queue, risk checks</text>
 <rect x="934" y="396" width="218" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="934" y="396" width="218" height="54" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="1043.0" y="418.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">主动服务</text>
-<text x="1043.0" y="437.0" fill="#e2e8f0" font-size="13" text-anchor="middle">跟进、简报、事件规则与后台执行</text>
+<text x="1043.0" y="418.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Proactive</text>
+<text x="1043.0" y="437.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Briefs, rules, runs</text>
 <rect x="478" y="460" width="218" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="478" y="460" width="218" height="54" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="587.0" y="482.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">触达</text>
-<text x="587.0" y="501.0" fill="#e2e8f0" font-size="13" text-anchor="middle">打扰控制与投递生成</text>
+<text x="587.0" y="482.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Delivery</text>
+<text x="587.0" y="501.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Interruption control</text>
 <rect x="706" y="460" width="218" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="706" y="460" width="218" height="54" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="815.0" y="482.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">任务委派</text>
-<text x="815.0" y="501.0" fill="#e2e8f0" font-size="13" text-anchor="middle">委派记录、跟踪与核验</text>
+<text x="815.0" y="482.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Delegation</text>
+<text x="815.0" y="501.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Record, track and verify</text>
 <rect x="934" y="460" width="218" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="934" y="460" width="218" height="54" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="1043.0" y="482.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">连接</text>
-<text x="1043.0" y="501.0" fill="#e2e8f0" font-size="13" text-anchor="middle">来源调度、规范渲染与接入契约</text>
+<text x="1043.0" y="482.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Connections</text>
+<text x="1043.0" y="501.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Sources, contracts</text>
 <rect x="478" y="580" width="121" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="478" y="580" width="121" height="54" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="538.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">能力包加载器</text>
-<text x="538.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">注册声明式配置</text>
+<text x="538.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Pack loader</text>
+<text x="538.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Loads packs</text>
 <rect x="609" y="580" width="121" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="609" y="580" width="121" height="54" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="669.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">账本存储</text>
-<text x="669.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">统一事实来源</text>
+<text x="669.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Ledger store</text>
+<text x="669.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Source of truth</text>
 <rect x="740" y="580" width="121" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="740" y="580" width="121" height="54" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="800.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">时钟</text>
-<text x="800.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">到期与周期调度</text>
+<text x="800.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Clock</text>
+<text x="800.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Schedules</text>
 <rect x="871" y="580" width="121" height="54" rx="6" fill="#0f172a"/>
 <rect class="box" x="871" y="580" width="121" height="54" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="931.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">策略与授权</text>
-<text x="931.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">信任级与权限判定</text>
+<text x="931.5" y="602.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Policy</text>
+<text x="931.5" y="621.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Permissions</text>
 <rect x="1006" y="580" width="146" height="214" rx="6" fill="#0f172a"/>
 <rect class="box" x="1006" y="580" width="146" height="214" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1079" y="612" text-anchor="middle" fill="white" font-size="14" font-weight="600">外呼调用器</text>
-<text x="1079" y="632" text-anchor="middle" fill="#e2e8f0" font-size="13">统一外呼出口</text>
+<text x="1079" y="612" text-anchor="middle" fill="white" font-size="14" font-weight="600">Outcall invoker</text>
+<text x="1079" y="632" text-anchor="middle" fill="#e2e8f0" font-size="13">Only way out</text>
 <rect class="chip" x="1018" y="650" width="122" height="32" rx="4" fill="rgba(15,23,42,0.75)" stroke="#a78bfa" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1079.0" y="670.5" fill="#e2e8f0" font-size="13" text-anchor="middle">HTTP 模型调用</text>
+<text x="1079.0" y="670.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Model HTTP</text>
 <rect class="chip" x="1018" y="690" width="122" height="32" rx="4" fill="rgba(15,23,42,0.75)" stroke="#a78bfa" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1079.0" y="710.5" fill="#e2e8f0" font-size="13" text-anchor="middle">子进程运行</text>
+<text x="1079.0" y="710.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Subprocesses</text>
 <rect x="478" y="684" width="212" height="110" rx="6" fill="#0f172a"/>
 <rect class="box" x="478" y="684" width="212" height="110" rx="6" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.5"/>
-<text x="584.0" y="734.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">能力包</text>
-<text x="584.0" y="753.0" fill="#e2e8f0" font-size="13" text-anchor="middle">声明式自动化定义</text>
+<text x="584.0" y="734.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Capability packs</text>
+<text x="584.0" y="753.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Declarative automation</text>
 <rect x="702" y="684" width="234" height="50" rx="6" fill="#0f172a"/>
 <rect class="box" x="702" y="684" width="234" height="50" rx="6" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.5"/>
-<text x="819.0" y="704.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">专属 Agent</text>
-<text x="819.0" y="723.0" fill="#e2e8f0" font-size="13" text-anchor="middle">判断型 · 生成型 · 任务型</text>
+<text x="819.0" y="704.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Dedicated agents</text>
+<text x="819.0" y="723.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Judge · generate · task</text>
 <rect x="702" y="744" width="234" height="50" rx="6" fill="#0f172a"/>
 <rect class="box" x="702" y="744" width="234" height="50" rx="6" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.5"/>
-<text x="819.0" y="764.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Source 执行器</text>
-<text x="819.0" y="783.0" fill="#e2e8f0" font-size="13" text-anchor="middle">定时拉取 · 自定义脚本 · 转换脚本</text>
+<text x="819.0" y="764.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Source runners</text>
+<text x="819.0" y="783.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Pull · custom · transform</text>
 <rect x="36" y="556" width="312" height="72" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="556" width="312" height="72" rx="6" fill="rgba(54, 83, 20, 0.4)" stroke="#a3e635" stroke-width="1.5"/>
-<text x="192.0" y="587.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">渠道扩展</text>
-<text x="192.0" y="606.0" fill="#e2e8f0" font-size="13" text-anchor="middle">投递领取、消息送达与回答回传</text>
+<text x="192.0" y="587.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Channel ext</text>
+<text x="192.0" y="606.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Claim, send, return answers</text>
 <rect x="36" y="652" width="150" height="72" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="652" width="150" height="72" rx="6" fill="rgba(54, 83, 20, 0.4)" stroke="#a3e635" stroke-width="1.5"/>
-<text x="111.0" y="683.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">导出扩展</text>
-<text x="111.0" y="702.0" fill="#e2e8f0" font-size="13" text-anchor="middle">单向写入外部工具</text>
+<text x="111.0" y="683.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Export ext</text>
+<text x="111.0" y="702.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Write to tools</text>
 <rect x="198" y="652" width="150" height="72" rx="6" fill="#0f172a"/>
 <rect class="box" x="198" y="652" width="150" height="72" rx="6" fill="rgba(54, 83, 20, 0.4)" stroke="#a3e635" stroke-width="1.5"/>
-<text x="273.0" y="683.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Webhook 转发扩展</text>
-<text x="273.0" y="702.0" fill="#e2e8f0" font-size="13" text-anchor="middle">签名投递外部系统</text>
+<text x="273.0" y="683.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Webhook forwarder</text>
+<text x="273.0" y="702.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Signed push</text>
 <rect x="1306" y="176" width="294" height="44" rx="6" fill="#0f172a"/>
 <rect class="box" x="1306" y="176" width="294" height="44" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="1453.0" y="203.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">CLI 调用通道</text>
+<text x="1453.0" y="203.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">CLI channel</text>
 <rect x="1332" y="350" width="138" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1332" y="350" width="138" height="64" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="1401.0" y="377.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">执行者</text>
-<text x="1401.0" y="396.0" fill="#e2e8f0" font-size="13" text-anchor="middle">承接委派任务并回执</text>
+<text x="1401.0" y="377.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Executors</text>
+<text x="1401.0" y="396.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Do work, report</text>
 <rect x="1510" y="350" width="170" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1510" y="350" width="170" height="64" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="1595.0" y="377.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">主会话 Agent</text>
-<text x="1595.0" y="396.0" fill="#e2e8f0" font-size="13" text-anchor="middle">对话与 CLI 调用</text>
+<text x="1595.0" y="377.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Main session Agent</text>
+<text x="1595.0" y="396.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Chat and CLI calls</text>
 <rect x="1306" y="560" width="438" height="236" rx="6" fill="#0f172a"/>
 <rect class="box" x="1306" y="560" width="438" height="236" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="1525" y="588" text-anchor="middle" fill="white" font-size="14" font-weight="600">APA 插件</text>
-<text x="1525" y="610" text-anchor="middle" fill="#e2e8f0" font-size="13">面向各 Harness 的适配能力</text>
+<text x="1525" y="588" text-anchor="middle" fill="white" font-size="14" font-weight="600">APA plugin</text>
+<text x="1525" y="610" text-anchor="middle" fill="#e2e8f0" font-size="13">Adapters for each harness</text>
 <rect class="chip" x="1320" y="628" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1385.0" y="652.5" fill="#e2e8f0" font-size="13" text-anchor="middle">指令文件</text>
+<text x="1385.0" y="652.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Instructions</text>
 <rect class="chip" x="1460" y="628" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1525.0" y="652.5" fill="#e2e8f0" font-size="13" text-anchor="middle">会话上下文注入</text>
+<text x="1525.0" y="652.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Injection</text>
 <rect class="chip" x="1600" y="628" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1665.0" y="652.5" fill="#e2e8f0" font-size="13" text-anchor="middle">工具调用后捕获</text>
+<text x="1665.0" y="652.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Tool capture</text>
 <rect class="chip" x="1320" y="680" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1385.0" y="704.5" fill="#e2e8f0" font-size="13" text-anchor="middle">无头运行 · 续接</text>
+<text x="1385.0" y="704.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Headless/resume</text>
 <rect class="chip" x="1460" y="680" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1525.0" y="704.5" fill="#e2e8f0" font-size="13" text-anchor="middle">回执与候选捕获</text>
+<text x="1525.0" y="704.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Report capture</text>
 <rect class="chip" x="1600" y="680" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1665.0" y="704.5" fill="#e2e8f0" font-size="13" text-anchor="middle">执行者清单</text>
+<text x="1665.0" y="704.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Executor list</text>
 <rect class="chip" x="1320" y="732" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1"/>
-<text x="1385.0" y="756.5" fill="#e2e8f0" font-size="13" text-anchor="middle">会话身份透传</text>
+<text x="1385.0" y="756.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Session id</text>
 <rect class="chip" x="1460" y="732" width="130" height="40" rx="4" fill="rgba(15,23,42,0.75)" stroke="#fbbf24" stroke-opacity="0.8" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="1525.0" y="756.5" fill="#e2e8f0" font-size="13" text-anchor="middle">会话唤醒</text>
+<text x="1525.0" y="756.5" fill="#e2e8f0" font-size="13" text-anchor="middle">Session wake</text>
 <rect x="36" y="860" width="150" height="48" rx="6" fill="#0f172a"/>
 <rect class="box" x="36" y="860" width="150" height="48" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="111.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">笔记与知识工具</text>
-<text x="111.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">导出目标</text>
+<text x="111.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Note tools</text>
+<text x="111.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Export targets</text>
 <rect x="198" y="860" width="150" height="48" rx="6" fill="#0f172a"/>
 <rect class="box" x="198" y="860" width="150" height="48" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="273.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">事件接收系统</text>
-<text x="273.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">事件转发目标</text>
+<text x="273.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Event receivers</text>
+<text x="273.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Forwarding targets</text>
 <rect x="372" y="860" width="256" height="48" rx="6" fill="#0f172a"/>
 <rect class="box" x="372" y="860" width="256" height="48" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="500.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Webhook 来源系统</text>
-<text x="500.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">代码托管 · 协作平台</text>
+<text x="500.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Webhook sources</text>
+<text x="500.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Code hosting, collaboration</text>
 <rect x="648" y="860" width="424" height="48" rx="6" fill="#0f172a"/>
 <rect class="box" x="648" y="860" width="424" height="48" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="860.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">模型 API 端点</text>
-<text x="860.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">判断端点与生成端点</text>
+<text x="860.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Model API endpoints</text>
+<text x="860.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Judge and generate</text>
 <rect x="1092" y="860" width="652" height="48" rx="6" fill="#0f172a"/>
 <rect class="box" x="1092" y="860" width="652" height="48" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="1418.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">拉取来源系统</text>
-<text x="1418.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">邮件 · 日历（经现成 CLI）· 代码托管 · RSS · 内部系统</text>
-<text class="lab" x="326" y="112" fill="#38bdf8" font-size="13" text-anchor="end">消息送达 · 回答回传</text>
-<text class="lab" x="414" y="246" fill="#38bdf8" font-size="13" text-anchor="middle">投递领取</text>
-<text class="lab" x="414" y="264" fill="#38bdf8" font-size="13" text-anchor="middle">事件订阅</text>
+<text x="1418.0" y="879.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Pull sources</text>
+<text x="1418.0" y="898.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Mail · calendar (via CLIs) · code · RSS · internal</text>
+<text class="lab" x="326" y="112" fill="#38bdf8" font-size="13" text-anchor="end">Send · answers back</text>
+<text class="lab" x="414" y="246" fill="#38bdf8" font-size="13" text-anchor="middle">Claim</text>
+<text class="lab" x="414" y="264" fill="#38bdf8" font-size="13" text-anchor="middle">Events</text>
 <text class="lab" x="426" y="660" fill="#38bdf8" font-size="13" text-anchor="end">Webhook</text>
-<text class="lab" x="426" y="678" fill="#38bdf8" font-size="13" text-anchor="end">推送</text>
-<text class="lab" x="138" y="790" fill="#38bdf8" font-size="13" text-anchor="start">单向导出</text>
-<text class="lab" x="281" y="790" fill="#38bdf8" font-size="13" text-anchor="start">事件转发</text>
-<text class="lab" x="823" y="360" fill="#cbd5e1" font-size="13" text-anchor="start">命令模型</text>
-<text class="lab" x="823" y="542" fill="#cbd5e1" font-size="13" text-anchor="start">账本读写 · 调度 · 策略校验 · 外呼请求</text>
-<text class="lab" x="568" y="672" fill="#cbd5e1" font-size="13" text-anchor="start">加载</text>
-<text class="lab" x="984" y="703" fill="#cbd5e1" font-size="13" text-anchor="middle">调用</text>
-<text class="lab" x="984" y="763" fill="#cbd5e1" font-size="13" text-anchor="middle">拉起</text>
-<text class="lab" x="1032" y="851" fill="#cbd5e1" font-size="13" text-anchor="end">模型调用</text>
-<text class="lab" x="1128" y="851" fill="#cbd5e1" font-size="13" text-anchor="start">拉取型 Source</text>
-<text class="lab" x="1235" y="188" fill="#cbd5e1" font-size="13" text-anchor="middle">命令 · 回执</text>
-<text class="lab" x="1186" y="560" fill="#fde047" font-size="13" text-anchor="start">后台执行</text>
-<text class="lab" x="1262" y="330" fill="#fde047" font-size="13" text-anchor="end">回执经 CLI</text>
-<text class="lab" x="1235" y="720" fill="#fde047" font-size="13" text-anchor="middle">后台执行</text>
-<text class="lab" x="1235" y="738" fill="#fde047" font-size="13" text-anchor="middle">默认无头运行</text>
-<text class="lab" x="1235" y="760" fill="#fde047" font-size="13" text-anchor="middle">运行者两种：</text>
-<text class="lab" x="1235" y="778" fill="#fde047" font-size="13" text-anchor="middle">主会话角色</text>
-<text class="lab" x="1235" y="796" fill="#fde047" font-size="13" text-anchor="middle">任务型</text>
-<text class="lab" x="1326" y="490" fill="#cbd5e1" font-size="13" text-anchor="start">读取上下文</text>
-<text class="lab" x="1408" y="290" fill="#cbd5e1" font-size="13" text-anchor="start">回执上报</text>
-<text class="lab" x="1568" y="290" fill="#cbd5e1" font-size="13" text-anchor="start">命令调用</text>
-<text class="lab" x="1490" y="374" fill="#cbd5e1" font-size="13" text-anchor="middle">调用</text>
-<text class="lab" x="1638" y="290" fill="#cbd5e1" font-size="13" text-anchor="start">对话</text>
-<text class="lab" x="1458" y="490" fill="#38bdf8" font-size="13" text-anchor="start">上下文注入</text>
-<text class="lab" x="1608" y="490" fill="#38bdf8" font-size="13" text-anchor="start">上下文注入</text>
-<text class="lab" x="1700" y="540" fill="#cbd5e1" font-size="13" text-anchor="end">会话唤醒</text>
+<text class="lab" x="426" y="678" fill="#38bdf8" font-size="13" text-anchor="end">Push</text>
+<text class="lab" x="138" y="790" fill="#38bdf8" font-size="13" text-anchor="start">One-way export</text>
+<text class="lab" x="281" y="790" fill="#38bdf8" font-size="13" text-anchor="start">Forward events</text>
+<text class="lab" x="823" y="360" fill="#cbd5e1" font-size="13" text-anchor="start">Command model</text>
+<text class="lab" x="823" y="542" fill="#cbd5e1" font-size="13" text-anchor="start">Ledger · timers · policy · outcalls</text>
+<text class="lab" x="568" y="672" fill="#cbd5e1" font-size="13" text-anchor="start">Load</text>
+<text class="lab" x="984" y="703" fill="#cbd5e1" font-size="13" text-anchor="middle">Call</text>
+<text class="lab" x="984" y="763" fill="#cbd5e1" font-size="13" text-anchor="middle">Run</text>
+<text class="lab" x="1032" y="851" fill="#cbd5e1" font-size="13" text-anchor="end">Model calls</text>
+<text class="lab" x="1128" y="851" fill="#cbd5e1" font-size="13" text-anchor="start">Pull Source</text>
+<text class="lab" x="1235" y="188" fill="#cbd5e1" font-size="13" text-anchor="middle">Reports</text>
+<text class="lab" x="1186" y="560" fill="#fde047" font-size="13" text-anchor="start">Bg run</text>
+<text class="lab" x="1262" y="330" fill="#fde047" font-size="13" text-anchor="end">Report</text>
+<text class="lab" x="1235" y="720" fill="#fde047" font-size="13" text-anchor="middle">Bg run</text>
+<text class="lab" x="1235" y="738" fill="#fde047" font-size="13" text-anchor="middle">Headless</text>
+<text class="lab" x="1235" y="760" fill="#fde047" font-size="13" text-anchor="middle">Runners:</text>
+<text class="lab" x="1235" y="778" fill="#fde047" font-size="13" text-anchor="middle">Main role</text>
+<text class="lab" x="1235" y="796" fill="#fde047" font-size="13" text-anchor="middle">Task</text>
+<text class="lab" x="1326" y="490" fill="#cbd5e1" font-size="13" text-anchor="start">Read context</text>
+<text class="lab" x="1408" y="290" fill="#cbd5e1" font-size="13" text-anchor="start">Report</text>
+<text class="lab" x="1568" y="290" fill="#cbd5e1" font-size="13" text-anchor="start">Commands</text>
+<text class="lab" x="1490" y="374" fill="#cbd5e1" font-size="13" text-anchor="middle">Call</text>
+<text class="lab" x="1638" y="290" fill="#cbd5e1" font-size="13" text-anchor="start">Chat</text>
+<text class="lab" x="1458" y="490" fill="#38bdf8" font-size="13" text-anchor="start">Inject context</text>
+<text class="lab" x="1608" y="490" fill="#38bdf8" font-size="13" text-anchor="start">Inject context</text>
+<text class="lab" x="1700" y="540" fill="#cbd5e1" font-size="13" text-anchor="end">Session wake</text>
 <rect class="legend" x="20" y="122" width="300" height="358" rx="10" fill="rgba(15,23,42,0.55)" stroke="#334155" stroke-width="1"/>
-<text x="36" y="145" fill="white" font-size="14" font-weight="600">图例 · 层次</text>
+<text x="36" y="145" fill="white" font-size="14" font-weight="600">Legend · layers</text>
 <rect x="36" y="158" width="24" height="15" rx="3" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.2"/>
-<text x="72" y="170" fill="#e2e8f0" font-size="13">用户层</text>
+<text x="72" y="170" fill="#e2e8f0" font-size="13">User layer</text>
 <rect x="36" y="182" width="24" height="15" rx="3" fill="rgba(8, 51, 68, 0.4)" stroke="#22d3ee" stroke-width="1.2"/>
-<text x="72" y="194" fill="#e2e8f0" font-size="13">接入层</text>
+<text x="72" y="194" fill="#e2e8f0" font-size="13">Access layer</text>
 <rect x="36" y="206" width="24" height="15" rx="3" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.2"/>
-<text x="72" y="218" fill="#e2e8f0" font-size="13">内核业务层</text>
+<text x="72" y="218" fill="#e2e8f0" font-size="13">Kernel business layer</text>
 <rect x="36" y="230" width="24" height="15" rx="3" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.2"/>
-<text x="72" y="242" fill="#e2e8f0" font-size="13">内核基础设施层</text>
+<text x="72" y="242" fill="#e2e8f0" font-size="13">Kernel infrastructure layer</text>
 <rect x="36" y="254" width="24" height="15" rx="3" fill="rgba(154, 52, 18, 0.45)" stroke="#f97316" stroke-width="1.2"/>
-<text x="72" y="266" fill="#e2e8f0" font-size="13">扩展层</text>
+<text x="72" y="266" fill="#e2e8f0" font-size="13">Extensions</text>
 <rect x="36" y="278" width="24" height="15" rx="3" fill="rgba(54, 83, 20, 0.4)" stroke="#a3e635" stroke-width="1.2"/>
-<text x="72" y="290" fill="#e2e8f0" font-size="13">外部扩展 ext</text>
+<text x="72" y="290" fill="#e2e8f0" font-size="13">External ext</text>
 <rect x="36" y="302" width="24" height="15" rx="3" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.2"/>
 <text x="72" y="314" fill="#e2e8f0" font-size="13">Agent Harness</text>
 <rect x="36" y="326" width="24" height="15" rx="3" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.2"/>
-<text x="72" y="338" fill="#e2e8f0" font-size="13">外部系统层</text>
-<text x="36" y="372" fill="white" font-size="14" font-weight="600">图例 · 连线</text>
+<text x="72" y="338" fill="#e2e8f0" font-size="13">External systems layer</text>
+<text x="36" y="372" fill="white" font-size="14" font-weight="600">Legend · lines</text>
 <path d="M 36 390 L 96 390" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
-<text x="108" y="395" fill="#e2e8f0" font-size="13">同步调用</text>
+<text x="108" y="395" fill="#e2e8f0" font-size="13">Sync call</text>
 <path d="M 36 412 L 96 412" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-event)"/>
-<text x="108" y="417" fill="#e2e8f0" font-size="13">事件 / 数据流</text>
+<text x="108" y="417" fill="#e2e8f0" font-size="13">Event / data flow</text>
 <path d="M 36 434 L 96 434" fill="none" stroke="#cbd5e1" stroke-width="1.8" stroke-dasharray="7,5" marker-end="url(#arrow-opt)"/>
-<text x="108" y="439" fill="#e2e8f0" font-size="13">可选路径</text>
+<text x="108" y="439" fill="#e2e8f0" font-size="13">Optional path</text>
 <path d="M 36 456 L 96 456" fill="none" stroke="#fde047" stroke-width="1.8" marker-end="url(#arrow-bg)"/>
-<text x="108" y="461" fill="#e2e8f0" font-size="13">后台执行路径</text>
+<text x="108" y="461" fill="#e2e8f0" font-size="13">Background path</text>
 </svg>
     </div>
 
     <!-- Info Cards -->
     <div class="cards">
-      <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>系统边界</h3></div>
-        <ul><li>• APA 边界内：接入层、内核与扩展层</li><li>• 边界外：外部扩展与 Agent Harness，独立运行</li><li>• 账本写入统一经由 HTTP API</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot cyan"></div><h3>内核对外接口</h3></div>
-        <ul><li>• 事件订阅：面向系统的稳定事件流</li><li>• 投递队列：面向渠道的提醒领取与送达回执</li><li>• 外部通知由消费方领取，内核不主动推送</li><li>• 健康视图：Web 与 CLI 统一呈现运行异常，只报不修</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>外呼与安全控制</h3></div>
-        <ul><li>• 外呼调用器：内核唯一外呼出口</li><li>• 外呼范围：模型调用与子进程运行</li><li>• 后台执行：主动服务触发，运行者分主会话角色与任务型</li><li>• 高风险决策与策略变更：仅限 Web 中台确认</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>扩展机制</h3></div>
-        <ul><li>• 能力包：声明式自动化定义，不含代码</li><li>• 外部扩展：独立密钥，按类型限权，可随时吊销</li><li>• Agent Harness：经通用接口接入，内核不依赖具体实现</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>System boundary</h3></div>
+        <ul><li>• Inside: access, kernel, extension layers</li><li>• Outside: ext and agent harnesses, separate</li><li>• All ledger writes go through the HTTP API</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot cyan"></div><h3>Kernel outward APIs</h3></div>
+        <ul><li>• Event feed: stable stream for systems</li><li>• Delivery queue: channels claim and confirm</li><li>• Consumers claim; the kernel does not push</li><li>• Health view: reports faults, never repairs</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>Outcalls and safety</h3></div>
+        <ul><li>• Outcall invoker: the kernel's only exit</li><li>• Outcalls: model calls and subprocess runs</li><li>• Bg runs: from Proactive; main role or task</li><li>• High-risk and policy changes: Web only</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>Extension mechanisms</h3></div>
+        <ul><li>• Packs: declarative automation, no code</li><li>• Ext: own key, limited by type, revocable</li><li>• Harness: generic APIs, no kernel coupling</li></ul></div>
     </div>
 
     <!-- Footer -->
-    <p class="footer">APA · 系统架构总览</p>
+    <p class="footer">APA · System architecture overview</p>
   </div>
 
   <script>

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>APA 后台执行</title>
+  <title>APA background execution</title>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" integrity="sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/" crossorigin="anonymous"></script>
@@ -186,7 +186,7 @@
     <div class="header">
       <div class="header-row">
         <div class="pulse-dot"></div>
-        <h1>APA 后台执行</h1>
+        <h1>APA background execution</h1>
         <div class="toolbar">
           <div class="toolbar-actions">
             <button onclick="copyAsImage(this)">📋 Copy</button>
@@ -196,22 +196,22 @@
           <button class="toolbar-toggle" onclick="this.parentElement.classList.toggle('expanded')" title="Export options" aria-label="Export options">⋯</button>
         </div>
       </div>
-      <p class="subtitle">无人值守运行的触发、两种运行者、委派回收与续接</p>
+      <p class="subtitle">Triggers of unattended runs, two runners, delegation results and resume</p>
     </div>
 
     <!-- Main Diagram -->
     <div class="diagram-container">
-      <svg viewBox="0 0 1570 654" role="img" aria-label="APA 后台执行">
+      <svg viewBox="0 0 1570 654" role="img" aria-label="APA background execution">
 <defs>
 <marker id="arrow-sync" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#cbd5e1"/></marker><marker id="arrow-event" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#38bdf8"/></marker><marker id="arrow-opt" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#cbd5e1"/></marker><marker id="arrow-bg" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#fde047"/></marker><marker id="arrow-deny" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="8" refX="10" refY="4" orient="auto-start-reverse"><polygon points="0 0, 11 4, 0 8" fill="#fb7185"/></marker>
 <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
 </defs>
 <rect width="100%" height="100%" fill="url(#grid)"/>
 <rect class="frame" x="20" y="14" width="1530" height="232" rx="10" fill="rgba(15,23,42,0.55)" stroke="#34d399" stroke-width="1.5"/>
-<text x="32" y="34" fill="#34d399" font-size="14" font-weight="700">内核</text>
+<text x="32" y="34" fill="#34d399" font-size="14" font-weight="700">Kernel</text>
 <rect class="frame" x="600" y="276" width="950" height="132" rx="10" fill="rgba(15,23,42,0.55)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="612" y="296" fill="#fbbf24" font-size="14" font-weight="700">运行者</text>
-<text x="684" y="296" fill="#e2e8f0" font-size="13">无头运行时进程在 APA 所在主机，由外呼调用器拉起</text>
+<text x="612" y="296" fill="#fbbf24" font-size="14" font-weight="700">Runner</text>
+<text x="684" y="296" fill="#e2e8f0" font-size="13">Headless: process on the APA host, started by the outcall invoker</text>
 <path class="conn" d="M 230 102 L 280 102" fill="none" stroke="#fde047" stroke-width="1.8" marker-end="url(#arrow-bg)"/>
 <path class="conn" d="M 500 102 L 540 102" fill="none" stroke="#fde047" stroke-width="1.8" marker-end="url(#arrow-bg)"/>
 <path class="conn" d="M 780 102 L 830 102" fill="none" stroke="#fde047" stroke-width="1.8" marker-end="url(#arrow-bg)"/>
@@ -232,103 +232,103 @@
 <path class="conn" d="M 620 598 L 60 598 L 60 134" fill="none" stroke="#fde047" stroke-width="1.8" marker-end="url(#arrow-bg)"/>
 <rect x="40" y="70" width="190" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="40" y="70" width="190" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="135.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">时钟 · 事件规则</text>
-<text x="135.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">能力包规则触发</text>
+<text x="135.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Clock · event rules</text>
+<text x="135.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Pack rules fire</text>
 <rect x="280" y="70" width="220" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="280" y="70" width="220" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="390.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">观察模式判定</text>
+<text x="390.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Observe check</text>
 <text x="390.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">off · observe · auto</text>
 <rect x="280" y="170" width="220" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="280" y="170" width="220" height="64" rx="6" fill="rgba(30, 41, 59, 0.5)" stroke="#94a3b8" stroke-width="1.5"/>
-<text x="390.0" y="197.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">只记 Event</text>
-<text x="390.0" y="216.0" fill="#e2e8f0" font-size="13" text-anchor="middle">本来会做什么</text>
+<text x="390.0" y="197.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Event only</text>
+<text x="390.0" y="216.0" fill="#e2e8f0" font-size="13" text-anchor="middle">What it would do</text>
 <rect x="540" y="70" width="240" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="540" y="70" width="240" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="660.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">前置校验</text>
-<text x="660.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">策略复核 · 单运行 · 链路深度</text>
+<text x="660.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Pre-checks</text>
+<text x="660.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Policy · single run · depth</text>
 <rect x="540" y="170" width="240" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="540" y="170" width="240" height="64" rx="6" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.5"/>
-<text x="660.0" y="197.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">本人回答</text>
-<text x="660.0" y="216.0" fill="#e2e8f0" font-size="13" text-anchor="middle">按当前策略复核后续接</text>
+<text x="660.0" y="197.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Owner answers</text>
+<text x="660.0" y="216.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Recheck policy, resume</text>
 <rect x="830" y="70" width="240" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="830" y="70" width="240" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="950.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">运行记录</text>
-<text x="950.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">运行凭据 · 授权依据</text>
+<text x="950.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Run record</text>
+<text x="950.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Run credential · authority</text>
 <rect x="830" y="170" width="240" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="830" y="170" width="240" height="64" rx="6" fill="rgba(136, 19, 55, 0.35)" stroke="#fb7185" stroke-width="1.5"/>
 <text x="950.0" y="197.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">needs_input</text>
-<text x="950.0" y="216.0" fill="#e2e8f0" font-size="13" text-anchor="middle">决策请求 · 触达送达</text>
+<text x="950.0" y="216.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Decision request · delivery</text>
 <rect x="1110" y="70" width="220" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1110" y="70" width="220" height="64" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1220.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">外呼调用器</text>
-<text x="1220.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">无头运行 · 续接</text>
+<text x="1220.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Outcall invoker</text>
+<text x="1220.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Headless · resume</text>
 <rect x="1370" y="70" width="160" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1370" y="70" width="160" height="64" rx="6" fill="rgba(76, 29, 149, 0.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1450.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">唤醒类投递</text>
-<text x="1450.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">网关插件领取</text>
+<text x="1450.0" y="97.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Wake delivery</text>
+<text x="1450.0" y="116.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Plugin claims it</text>
 <rect x="620" y="312" width="420" height="80" rx="6" fill="#0f172a"/>
 <rect class="box" x="620" y="312" width="420" height="80" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
 <text x="830.0" y="337.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">runner = task</text>
-<text x="830.0" y="357.0" fill="#e2e8f0" font-size="13" text-anchor="middle">任务型专属 agent · 能力包提示词 · 自己完成工作</text>
-<text x="830.0" y="376.0" fill="#e2e8f0" font-size="13" text-anchor="middle">读上下文按白名单过滤 · 不能代本人决策</text>
+<text x="830.0" y="357.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Dedicated task agent · pack prompt · works itself</text>
+<text x="830.0" y="376.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Context allowlisted · cannot decide for owner</text>
 <rect x="1080" y="312" width="450" height="80" rx="6" fill="#0f172a"/>
 <rect class="box" x="1080" y="312" width="450" height="80" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
 <text x="1305.0" y="337.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">runner = main_session</text>
-<text x="1305.0" y="357.0" fill="#e2e8f0" font-size="13" text-anchor="middle">主会话角色 · 同一份指令、技能与执行者调用方式</text>
-<text x="1305.0" y="376.0" fill="#e2e8f0" font-size="13" text-anchor="middle">读上下文按白名单过滤 · 可委派与回执 · 不能代本人决策</text>
+<text x="1305.0" y="357.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Main session role · same instructions, skills, executors</text>
+<text x="1305.0" y="376.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Context allowlisted · delegate, report · cannot decide</text>
 <rect x="620" y="442" width="420" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="620" y="442" width="420" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="830.0" y="469.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">回执</text>
-<text x="830.0" y="488.0" fill="#e2e8f0" font-size="13" text-anchor="middle">经 CLI 或 stdout 末段写回 · 目标事项带证据</text>
+<text x="830.0" y="469.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Report</text>
+<text x="830.0" y="488.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Via CLI or end of stdout · with evidence</text>
 <rect x="1080" y="442" width="244" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1080" y="442" width="244" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
 <text x="1202.0" y="469.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">apa delegate</text>
-<text x="1202.0" y="488.0" fill="#e2e8f0" font-size="13" text-anchor="middle">内核校验项目允许执行者</text>
+<text x="1202.0" y="488.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Kernel checks allowed executors</text>
 <rect x="1370" y="442" width="160" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1370" y="442" width="160" height="64" rx="6" fill="rgba(113, 80, 15, 0.28)" stroke="#fbbf24" stroke-width="1.5"/>
-<text x="1450.0" y="469.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">执行者</text>
-<text x="1450.0" y="488.0" fill="#e2e8f0" font-size="13" text-anchor="middle">可在任何主机</text>
+<text x="1450.0" y="469.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Executor</text>
+<text x="1450.0" y="488.0" fill="#e2e8f0" font-size="13" text-anchor="middle">On any host</text>
 <rect x="1080" y="566" width="450" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="1080" y="566" width="450" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="1305.0" y="593.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">子事项回执</text>
-<text x="1305.0" y="612.0" fill="#e2e8f0" font-size="13" text-anchor="middle">执行者经 CLI 写回 · 子事项 done · 父事项回 open</text>
+<text x="1305.0" y="593.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Child item report</text>
+<text x="1305.0" y="612.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Reports via CLI · child done · parent back to open</text>
 <rect x="620" y="566" width="420" height="64" rx="6" fill="#0f172a"/>
 <rect class="box" x="620" y="566" width="420" height="64" rx="6" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="830.0" y="593.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">接续</text>
-<text x="830.0" y="612.0" fill="#e2e8f0" font-size="13" text-anchor="middle">原会话已结束时由下一次后台运行或主会话注入接续</text>
+<text x="830.0" y="593.0" fill="white" font-size="14" font-weight="600" text-anchor="middle">Continue</text>
+<text x="830.0" y="612.0" fill="#e2e8f0" font-size="13" text-anchor="middle">Session ended: next run or main session resumes</text>
 <text class="lab" x="398" y="156" fill="#cbd5e1" font-size="13" text-anchor="start">observe</text>
-<text class="lab" x="608" y="156" fill="#cbd5e1" font-size="13" text-anchor="start">复核</text>
-<text class="lab" x="852" y="146" fill="#fb7185" font-size="13" text-anchor="middle">复核不通过</text>
-<text class="lab" x="1225" y="38" fill="#cbd5e1" font-size="13" text-anchor="middle">插件声明为唤醒时</text>
-<text class="lab" x="1230" y="200" fill="#fde047" font-size="13" text-anchor="start">无头运行</text>
-<text class="lab" x="1460" y="200" fill="#cbd5e1" font-size="13" text-anchor="start">唤醒</text>
-<text class="lab" x="940" y="262" fill="#fb7185" font-size="13" text-anchor="end">需要决策 · 失败 · 超时</text>
-<text class="lab" x="70" y="360" fill="#fde047" font-size="13" text-anchor="start">规则再次触发 · 链路深度 +1</text>
+<text class="lab" x="608" y="156" fill="#cbd5e1" font-size="13" text-anchor="start">Recheck</text>
+<text class="lab" x="852" y="146" fill="#fb7185" font-size="13" text-anchor="middle">Check fails</text>
+<text class="lab" x="1225" y="38" fill="#cbd5e1" font-size="13" text-anchor="middle">If plugin says wake</text>
+<text class="lab" x="1230" y="200" fill="#fde047" font-size="13" text-anchor="start">Headless</text>
+<text class="lab" x="1460" y="200" fill="#cbd5e1" font-size="13" text-anchor="start">Wake</text>
+<text class="lab" x="940" y="262" fill="#fb7185" font-size="13" text-anchor="end">Decision · failure · timeout</text>
+<text class="lab" x="70" y="360" fill="#fde047" font-size="13" text-anchor="start">Rules fire again · depth +1</text>
 <rect class="legend" x="90" y="390" width="300" height="128" rx="10" fill="rgba(15,23,42,0.55)" stroke="#334155" stroke-width="1"/>
-<text x="106" y="414" fill="white" font-size="14" font-weight="600">图例 · 连线</text>
+<text x="106" y="414" fill="white" font-size="14" font-weight="600">Legend · lines</text>
 <path d="M 106 434 L 166 434" fill="none" stroke="#fde047" stroke-width="1.8" marker-end="url(#arrow-bg)"/>
-<text x="178" y="439" fill="#e2e8f0" font-size="13">后台执行主路径</text>
+<text x="178" y="439" fill="#e2e8f0" font-size="13">Main run path</text>
 <path d="M 106 456 L 166 456" fill="none" stroke="#cbd5e1" stroke-width="1.8" marker-end="url(#arrow-sync)"/>
-<text x="178" y="461" fill="#e2e8f0" font-size="13">回执、委派与回答</text>
+<text x="178" y="461" fill="#e2e8f0" font-size="13">Report, delegate, answer</text>
 <path d="M 106 478 L 166 478" fill="none" stroke="#cbd5e1" stroke-width="1.8" stroke-dasharray="7,5" marker-end="url(#arrow-opt)"/>
-<text x="178" y="483" fill="#e2e8f0" font-size="13">可选路径</text>
+<text x="178" y="483" fill="#e2e8f0" font-size="13">Optional path</text>
 <path d="M 106 500 L 166 500" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="7,5" marker-end="url(#arrow-deny)"/>
-<text x="178" y="505" fill="#e2e8f0" font-size="13">转交本人</text>
+<text x="178" y="505" fill="#e2e8f0" font-size="13">Hand to owner</text>
 </svg>
     </div>
 
     <!-- Info Cards -->
     <div class="cards">
-      <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>两种运行者</h3></div>
-        <ul><li>• task：任务型专属 agent，在子事项上承担执行者角色</li><li>• main_session：主会话角色，读上下文后像本人回复时一样处理事项，把工作委派给执行者</li><li>• 带网关的 harness 可由插件声明改为唤醒真实主会话，与无头运行二者择一</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot rose"></div><h3>内核强制的边界</h3></div>
-        <ul><li>• 运行凭据没有代答能力：不能决策，不能接受建议，需要决策时转 needs_input</li><li>• 只有转发白名单内发送者的跟进消息能进入无人值守链路</li><li>• 规则默认 observe，切换 auto 只在 Web</li><li>• 子事项 assignee 必须在项目允许的执行者范围内</li></ul></div>
-      <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>位置与续接</h3></div>
-        <ul><li>• 只约束运行者进程本身在 APA 所在主机，实际工作经委派可在任何主机</li><li>• 同一事项同时只有一个运行；账本是真理源，harness 会话可丢失</li><li>• 不支持续接或会话失效时，用新会话加事项上下文</li><li>• 全程可经 apa why 回放</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>Two runners</h3></div>
+        <ul><li>• task: dedicated agent, executes a child item</li><li>• main_session: handles the item, delegates</li><li>• Or a gateway plugin wakes the real session</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot rose"></div><h3>Limits enforced by the kernel</h3></div>
+        <ul><li>• No deciding or accepting: go to needs_input</li><li>• Unattended: only allowlisted follow-ups</li><li>• Rules default to observe; auto is Web-only</li><li>• Assignee must be allowed by the project</li></ul></div>
+      <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>Location and resume</h3></div>
+        <ul><li>• Runner on APA host; delegated work anywhere</li><li>• One run per item; ledger is the truth</li><li>• No resume: new session plus item context</li><li>• Replay everything with apa why</li></ul></div>
     </div>
 
     <!-- Footer -->
-    <p class="footer">APA · 后台执行</p>
+    <p class="footer">APA · Background execution</p>
   </div>
 
   <script>
