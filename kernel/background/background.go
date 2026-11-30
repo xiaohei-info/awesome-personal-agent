@@ -99,6 +99,8 @@ type Options struct {
 	// ContextDir 是外呼调用器写运行上下文文件的目录（proc.Options.ContextDir）：声明以 {run_context} 把路径交给
 	// 不继承环境变量的执行者（§7.7）。空表示 {run_context} 展开为空。
 	ContextDir string
+	// Stop 是外呼调用器的中途停止：事项结束时停下其上在途的运行（ended.go）；为空时只记 run.stopped 不停。
+	Stop Stopper
 	// Steer 是外呼调用器的递话（§13.6）；为空时递话一律按没送达记。
 	Steer Steerer
 	// Inspect 是外呼调用器的回读（§13.6）：拉起后问执行者这次实际用的模型与思考档；为空时不回读。

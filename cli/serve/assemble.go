@@ -431,7 +431,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	wk := k.wk
 	wk.Attach(x, k.result, logErr("wake receipt"))
 	if bg, err = background.New(background.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, APIURL: apiURL, Owner: owner, Host: host,
-		ContextDir: l.RunCredentials, Wake: wk, Steer: k.disp, Inspect: k.disp, MaxChainDepth: x.MaxChainDepth, RerunInterrupted: cfg.RerunInterrupted,
+		ContextDir: l.RunCredentials, Wake: wk, Stop: k.disp, Steer: k.disp, Inspect: k.disp, MaxChainDepth: x.MaxChainDepth, RerunInterrupted: cfg.RerunInterrupted,
 		OnError: func(run string, err error) { slog.Error("background run", "run", run, "err", err) }}); err != nil {
 		return nil, err
 	}

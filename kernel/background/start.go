@@ -44,10 +44,13 @@ var reportSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"t
 	`"summary":{"type":"string"},"pr":{"type":"string"},"commit":{"type":"string"},"branch":{"type":"string"},"link":{"type":"string"},"file":{"type":"string"}},` +
 	`"required":["outcome","summary"]}`)
 
-// Attach 把委派即开工接到命令模型上：delegate.create 带 start 时同事务复核并入队，提交后拉起进程。
+// Attach 把委派即开工接到命令模型上：delegate.create 带 start 时同事务复核并入队，提交后拉起进程；
+// 并接上事项结束即停运行（ended.go）。
 func (s *Service) Attach(x *command.Executor) {
 	x.InTx(s.onDelegate)
-	x.OnCommit(func(command.Commit) {
+	x.InTx(s.stopOnEnd)
+	x.OnCommit(func(cm command.Commit) {
+		s.stopCommitted(cm)
 		if s.queued.Swap(false) {
 			if err := s.o.Queue.Dispatch(context.Background()); err != nil {
 				s.fail("", err)

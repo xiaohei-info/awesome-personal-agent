@@ -187,7 +187,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake, Steer: e.disp, Inspect: e.disp,
+	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake, Stop: e.disp, Steer: e.disp, Inspect: e.disp,
 		Now: e.svcNow(), MaxChainDepth: maxDepth, OnError: func(_ string, err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)
