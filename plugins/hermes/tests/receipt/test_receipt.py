@@ -333,6 +333,16 @@ def test_paseo_run_naming_no_item_is_recorded_unattached(apa, hooks):
     assert d["argv"][2] == "--idempotency-key" and flag(d["argv"], "--assignee").startswith("hermes.paseo.") and flag(d["argv"], "--session") == "agt_7"
 
 
+def test_paseo_run_json_wrapped_in_other_output_still_gives_the_session(apa, hooks):
+    # measured 2026-11-30: `OUT=$(paseo run --json ...); echo "$OUT"; echo id=...` prints the JSON between other lines;
+    # the session was missed, so the record had nothing the kernel could check and stayed "running"
+    cmd = "OUT=$($HOME/.local/bin/paseo run --json --provider pi/newapi/claude-sonnet-5-5 --cwd $HOME 'smoke'); echo \"$OUT\""
+    out = 'nvm_cli=0.18.1\nCreated workspace wks_1 - me\n{\n  "agentId": "9ee471ae-90cf-4a2b-a653-1203b687fbbb",\n  "status": "completed"\n}\nid=9ee471ae\n  "Model": "x",\n'
+    hooks["post_tool_call"](tool_name="terminal", session_id="s", args={"command": cmd}, result=json.dumps({"output": out, "exit_code": 0}))
+    (d,) = dispatches(apa, 1)
+    assert flag(d["argv"], "--session") == "9ee471ae-90cf-4a2b-a653-1203b687fbbb" and "--resumable" in d["argv"]
+
+
 def test_paseo_send_continues_by_session_and_lost_marks_it(apa, hooks):
     hooks["post_tool_call"](tool_name="terminal", session_id="s", args={"command": f"paseo send --host mbp agt_42 'review comment for {ITEM}'"},
                             result=json.dumps({"output": "sent", "exit_code": 0}))

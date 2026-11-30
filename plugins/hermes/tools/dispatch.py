@@ -130,15 +130,20 @@ def _parsed(result):
 
 
 def _agent_id(output):
-    """The agent id `paseo run` printed: JSON {agentId} or the first column under the AGENT ID header."""
+    """The agent id `paseo run` printed: JSON {agentId} or the first column under the AGENT ID header. The JSON is
+    often wrapped in other output of the same terminal call ("Created workspace …" before, the caller's own echo after),
+    so each JSON value is decoded where it starts and whatever follows it is ignored."""
     out = output or ""
-    try:
-        v = json.loads(out[out.index("{"):] if "{" in out else out)
+    dec, i = json.JSONDecoder(), 0
+    while (i := min((j for j in (out.find("{", i), out.find("[", i)) if j >= 0), default=-1)) >= 0:
+        try:
+            v, i = dec.raw_decode(out, i)  # skip past a whole value, so nested braces are not decoded again
+        except ValueError:
+            i += 1
+            continue
         v = v[0] if isinstance(v, list) and v else v
         if isinstance(v, dict) and _AGENT.match(str(v.get("agentId", ""))):
             return v["agentId"]
-    except ValueError:
-        pass
     lines = [l for l in out.splitlines() if l.strip()]
     for i, l in enumerate(lines):
         if l.strip().upper().startswith("AGENT ID") and i + 1 < len(lines):
