@@ -34,7 +34,7 @@ The first public release. Compared with 0.1.1:
 ### Channels and operations
 
 - Connections and channels (built-in push and a Telegram ext), quiet hours and daily limits.
-- `apa doctor`, `apa backup`, upgrade snapshots, release packages with a version (`apa version`), and the macOS launchd update script.
+- `apa doctor`, `apa backup`, upgrade snapshots, release packages with a version (`apa version`) that include `LICENSE` and `THIRD_PARTY_NOTICES`, and the macOS launchd update script.
 
 ### Contract changes
 

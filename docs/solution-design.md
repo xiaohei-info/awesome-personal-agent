@@ -3452,8 +3452,11 @@ Each version is a set of versioned release packages; a new user can install ever
 | ext | Precompiled channel exts; `apa ext run <name>` runs them directly. Once the corresponding built-in channel is ready, the channel ext is no longer shipped with releases. Export and forwarding clients are not shipped (implement them yourself, Decision 79); the ext protocol and `apa ext check` remain for programs you write yourself |
 | First harness plugin | Plugin package and installation instructions |
 | Deployment samples | Configuration samples for system service units, reverse proxies and tunnels |
+| Licenses | `LICENSE`, and `THIRD_PARTY_NOTICES` with the license texts of the Go standard library, the Go modules linked into the shipped binaries and the Web production dependencies, generated while packing; packing fails if a dependency has no license file |
 | Checksums | A hash manifest of every file |
 | User documentation | Quick start, three run tiers, troubleshooting, security notes (including remote access and outbound scope), upgrade notes, and changelog. User documentation lives in `docs/user/`, separate from the design documents; release limitations such as UI language are written in the changelog |
+
+Release notes are the section of `CHANGELOG.md` that matches the tag's version number; the release fails if there is none.
 
 Version numbers follow semantic versioning. During v0.x, minor versions may include changes that need migration, and the upgrade notes spell them out one by one.
 

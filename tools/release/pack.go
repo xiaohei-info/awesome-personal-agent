@@ -28,7 +28,8 @@ import (
 const manifestName = "SHA256SUMS"
 
 // Package 按设计 §16.6 在 c.Out 下组出带版本号的发布包 apa-<版本>-<os>-<arch>/ 及同名 .tar.gz，返回包目录：
-// 主程序、预编译的来源程序与 ext、宿主插件、部署样例、用户文档、哈希清单。全部来自本仓库，不联网发布。
+// 主程序、预编译的来源程序与 ext、宿主插件、部署样例、用户文档、
+// LICENSE 与第三方许可证说明、哈希清单。全部来自本仓库，不联网发布。
 func Package(c Config) (string, error) {
 	goos, goarch := c.GOOS, c.GOARCH
 	if goos == "" || goarch == "" {
@@ -67,6 +68,20 @@ func Package(c Config) (string, error) {
 		if err := copyTree(filepath.Join(c.Root, d), filepath.Join(dir, d)); err != nil {
 			return "", err
 		}
+	}
+	bins, err := packageBinaries(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := c.writeNotices(dir, bins); err != nil {
+		return "", err
+	}
+	license, err := os.ReadFile(filepath.Join(c.Root, "LICENSE"))
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), license, 0o644); err != nil {
+		return "", err
 	}
 	if err := writeSums(dir); err != nil {
 		return "", err
@@ -289,11 +304,28 @@ func writeTarball(dir, out string) error {
 	return gz.Close()
 }
 
+// packageBinaries 是包内的全部可执行二进制。
+func packageBinaries(dir string) ([]string, error) {
+	var bins []string
+	for _, pat := range []string{"bin/*", "sources/*", "ext/*/*"} {
+		m, err := filepath.Glob(filepath.Join(dir, pat))
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range m {
+			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+				bins = append(bins, p)
+			}
+		}
+	}
+	return bins, nil
+}
+
 // required 是 §16.6 表里每一类内容在包内必须存在的代表文件。
 var required = []string{"bin/apa", "sources/rss-source", "ext/telegram/ext.yaml",
 	"plugins/hermes/core/plugin.yaml", "plugins/hermes/core/README.md", "deploy/systemd/apa.service", "deploy/nginx/apa.conf.example",
 	"deploy/caddy/Caddyfile.example", "deploy/tunnel/cloudflared.yml.example", "docs/user/quickstart.md", "docs/user/run-tiers.md", "docs/user/troubleshooting.md",
-	"docs/user/security.md", "docs/user/upgrade.md", "docs/user/uninstall.md", "docs/user/changelog.md", manifestName}
+	"docs/user/security.md", "docs/user/upgrade.md", "docs/user/uninstall.md", "docs/user/changelog.md", "LICENSE", noticesName, manifestName}
 
 const atomFeed = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><id>urn:feed</id><updated>2030-01-01T00:00:00Z</updated>` +
 	`<entry><id>a</id><title>release-verify</title><link href="http://x/a"/><updated>2030-01-01T00:00:00Z</updated></entry></feed>`
@@ -325,14 +357,9 @@ func VerifyPackage(dir string) error {
 	if err := CheckSums(dir); err != nil {
 		return err
 	}
-	var bins []string
-	for _, pat := range []string{"bin/*", "sources/*", "ext/*/*"} {
-		m, _ := filepath.Glob(filepath.Join(dir, pat))
-		for _, p := range m {
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
-				bins = append(bins, p)
-			}
-		}
+	bins, err := packageBinaries(dir)
+	if err != nil {
+		return err
 	}
 	for _, b := range bins {
 		if err := checkNoTestBuild(b); err != nil {
