@@ -5,6 +5,7 @@ package why
 // 按凭据级别裁剪（与 Replay 同一份 StepOf）。只读，不写 Event。账本里没记的环节如实给出（例如判断记录已过保留期），不猜。
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -524,13 +525,16 @@ func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]
 	}
 	var made string
 	who := Who{Kind: WhoSystem}
-	if en.Event.Actor.Type == domain.ActorHuman {
+	switch en.Event.Actor.Type {
+	case domain.ActorHuman:
 		who = Who{Kind: WhoOwner}
+	case domain.ActorAgent: // 谁做的以 actor 为准：Agent 的处置写 Agent，不写系统或本人
+		who = b.who(en)
 	}
 	switch domain.Disposition(d.Disposition) {
 	case domain.DispositionIgnored:
 		if d.Rule == "" && d.Judgment == "" {
-			out = append(out, Entry{At: at, Who: who, Kind: KIgnored})
+			out = append(out, Entry{At: at, Who: who, Kind: KIgnored, Args: agentReason(en)})
 		}
 	case domain.DispositionProposed:
 		ref, err := b.ref(d.Item)
@@ -567,10 +571,7 @@ func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]
 	case domain.DispositionAlerted:
 		out = append(out, Entry{At: at, Who: who, Kind: KAlerted})
 	case domain.DispositionReminded:
-		if en.Event.Actor.Type == domain.ActorAgent {
-			who = b.who(en)
-		}
-		out = append(out, Entry{At: at, Who: who, Kind: KReminded})
+		out = append(out, Entry{At: at, Who: who, Kind: KReminded, Args: agentReason(en)})
 	}
 	if len(out) == 0 { // 没有可说的结论（或判断行已在前一次处置下出过）：原样记一行
 		out = append(out, Entry{At: at, Who: b.who(en), Kind: KEvent, Args: map[string]any{"type": en.Event.Type}})
@@ -585,6 +586,25 @@ func (b builder) disposed(en eventlog.Entry, d disposedPayload, recs map[string]
 	}
 	out[at0].Steps = b.steps(en)
 	return out, made, nil
+}
+
+// ownerDefaultReasons 是忽略、只口头提醒不带理由时内核代填的句子。之前 Agent 不写理由也会落下它们，
+// 经过里不把它们当成 Agent 的理由（历史记录不改写，只在读时认出来）。
+var ownerDefaultReasons = map[string]bool{
+	"ignored by the owner from the source page":    true,
+	"mentioned in the summary only; no suggestion": true,
+}
+
+// agentReason 给 Agent 忽略或只口头提醒的那一行带上它自己写的理由；没写（或只有内核代填的句子）时标 no_reason。本人与系统的不带。
+func agentReason(en eventlog.Entry) map[string]any {
+	if en.Event.Actor.Type != domain.ActorAgent {
+		return nil
+	}
+	r := strings.TrimSpace(en.Event.Reason)
+	if r == "" || ownerDefaultReasons[r] {
+		return map[string]any{"no_reason": true}
+	}
+	return map[string]any{"reason": r}
 }
 
 // drafted 取起草结果：新数据读载荷的 draft，旧数据退回内核自己写的理由前缀，都没有时如实写"不清楚"。
@@ -1041,6 +1061,12 @@ func (b builder) who(en eventlog.Entry) Who {
 		return Who{Kind: WhoOwner}
 	case strings.HasPrefix(a.Principal, "rule:"):
 		return Who{Kind: WhoRule, Name: ruleName(strings.TrimPrefix(a.Principal, "rule:"))}
+	case a.Type == domain.ActorAgent && strings.HasPrefix(a.Principal, "run:"):
+		// 运行凭据的主语写这次运行的执行者显示名，不露运行 id；运行记录已清理时只写"Agent"。
+		if rec, err := proc.Get(b.tx, strings.TrimPrefix(a.Principal, "run:")); err == nil && rec.Run.AgentSnapshot != nil {
+			return Who{Kind: WhoAgent, Name: cmp.Or(rec.Run.AgentSnapshot.AgentName, rec.Run.AgentSnapshot.Executor)}
+		}
+		return Who{Kind: WhoAgent}
 	case a.Type == domain.ActorAgent:
 		return Who{Kind: WhoAgent, Name: a.Principal}
 	case a.Via == domain.ViaRule && en.Event.Basis != nil && en.Event.Basis.RuleID != "": // 只认规则写入；其他记录的 basis 可能只是模板

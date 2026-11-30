@@ -62,6 +62,8 @@ const zh = {
   expired: "积压太久，不再自动判断",
   requeued: "放回积压，等重新判断",
   ignored: "忽略了",
+  reasonPrefix: "理由：",
+  noReason: "Agent 未写理由",
   // 结果
   proposed: "提成建议",
   proposedMany: (n: number) => `提成 ${n} 条建议`,
@@ -212,6 +214,8 @@ const en: typeof zh = {
   expired: "In the backlog too long; no longer screened automatically",
   requeued: "Put back in the backlog to be screened again",
   ignored: "ignored it",
+  reasonPrefix: "reason: ",
+  noReason: "the agent gave no reason",
   proposed: "made it a proposal",
   proposedMany: (n) => `made ${n} proposals`,
   lowConfidence: "low confidence",

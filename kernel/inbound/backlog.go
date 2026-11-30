@@ -113,6 +113,9 @@ func (s *Service) registerBacklog(x *command.Executor) error {
 			},
 			Apply: func(c *command.Ctx) (any, error) {
 				v, _ := parseBacklog(c.Input)
+				if err := needReason(c, v.Reason); err != nil {
+					return nil, err
+				}
 				return nil, settle(c, v.Event, domain.DispositionReminded, orElse(v.Reason, "mentioned in the summary only; no suggestion"))
 			}}),
 		x.Register(command.Spec{Name: CmdIgnoreUnjudged, Action: authz.ActionManageSource, Group: authz.GroupSourceEvents,
@@ -139,6 +142,9 @@ func (s *Service) registerBacklog(x *command.Executor) error {
 			},
 			Apply: func(c *command.Ctx) (any, error) {
 				v, _ := parseBacklog(c.Input)
+				if err := needReason(c, v.Reason); err != nil {
+					return nil, err
+				}
 				ids := []string{v.Event}
 				if v.Event == "" {
 					var err error
@@ -154,6 +160,16 @@ func (s *Service) registerBacklog(x *command.Executor) error {
 				return map[string]any{"ignored": len(ids)}, nil
 			}}),
 	)
+}
+
+// needReason 要求本人以外的调用者（Agent、钥匙）忽略或只口头提醒来源事件时写明自己的理由：
+// 这两种处置不留下事项，理由是唯一的说明，不能用替本人写的默认句子代填（§9.3）。
+func needReason(c *command.Ctx, reason string) error {
+	if c.Caller.Actor.Type == domain.ActorHuman || strings.TrimSpace(reason) != "" {
+		return nil
+	}
+	return domain.NewError(domain.CodeInvalidRequest, "reason is required when an agent ignores or mentions a source event",
+		"pass --reason with why this event needs no proposal")
 }
 
 // settle 结清一条积压事件并记处置的审计事件；操作者是命令的调用方。

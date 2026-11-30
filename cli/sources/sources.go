@@ -20,7 +20,7 @@ import (
 )
 
 const usageText = "usage: apa source list | show <id> | add --id ID [--name N] [--type pull|webhook|script] [--command C] [--schedule D] [--timeout S] [--source-type T] [--credentials-path P] [--dedupe-domain D] [--default-project P] [--config JSON] [--enabled=false] | " +
-	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM] | ignore <event-id> | remind <event-id> | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
+	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM] | ignore <event-id> [--reason R] | remind <event-id> [--reason R] | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
 
 func init() { client.Register("source", usageText, source) }
 
@@ -87,18 +87,8 @@ func source(c *client.Ctx, args []string) error {
 		return readEvent(c, path)
 	case "propose":
 		return proposeEvent(c, rest)
-	case "ignore":
-		id, err := oneID(rest, "ignore")
-		if err != nil {
-			return err
-		}
-		return call(c, "POST", "/source-events/"+url.PathEscape(id)+"/ignore", nil)
-	case "remind":
-		id, err := oneID(rest, "remind")
-		if err != nil {
-			return err
-		}
-		return call(c, "POST", "/source-events/"+url.PathEscape(id)+"/remind", nil)
+	case "ignore", "remind":
+		return settleEvent(c, sub, rest)
 	case "attach":
 		return attachEvent(c, rest)
 	case "results":
@@ -185,6 +175,24 @@ func eventPath(args []string) (string, error) {
 		path += "?part=" + url.QueryEscape(*part)
 	}
 	return path, nil
+}
+
+// settleEvent 解析 `ignore|remind <事件 id> [--reason <理由>]`。Agent 不带理由时由内核拒绝。
+func settleEvent(c *client.Ctx, sub string, args []string) error {
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return usage(sub+" takes an event id first", usageText)
+	}
+	fs := flag.NewFlagSet("source "+sub, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	reason := fs.String("reason", "", "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return usage("invalid arguments for source "+sub, usageText)
+	}
+	var body any
+	if r := strings.TrimSpace(*reason); r != "" {
+		body = map[string]string{"reason": r}
+	}
+	return call(c, "POST", "/source-events/"+url.PathEscape(args[0])+"/"+sub, body)
 }
 
 // proposeEvent 解析 `propose <事件 id> [--into <建议 id>]`。

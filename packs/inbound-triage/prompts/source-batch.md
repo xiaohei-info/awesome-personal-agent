@@ -13,7 +13,7 @@ agent: task
 **参数速查**（照抄即可，不用再查 `--help`；没列出的参数不接受）：
 - `apa source event <事件 id> [--part body|messages]`
 - `apa source propose <事件 id> [--into <建议 id>]`：没有 `--reason`
-- `apa source remind <事件 id>`、`apa source ignore <事件 id>`：只有 id，没有 `--reason`
+- `apa source remind <事件 id> --reason "<理由>"`、`apa source ignore <事件 id> --reason "<理由>"`：理由必填，写你为什么这样处理（不写内核拒绝）
 - `apa source attach <事件 id> --to <事项 id> --reason "<理由>"`
 - `apa item comment <事项 id> --text "<一句话>"`：没有 `--reason`
 - `apa item update <事项或建议 id> --reason "<理由>" [--title --summary --project --priority --deadline --planned-for --planned-slot]`
@@ -46,18 +46,18 @@ agent: task
 按以下优先级逐条研判：从上到下，先排除、挂靠和口头提醒，都不是才建新建议；同一批里属于同一件事的多条事件合并处理。
 
 1. **不值得保留、本人也无须知道的事件**（重复通知、纯噪声、广告营销、开发分支中间提交的 CI 失败、群里明确 @ 别人且与本人无关的消息、已处理完的对话，以及与在跟的事项无关的已办结回音，如已合并或关闭的 PR、已恢复的告警）：
-   - 用 `apa source ignore <事件 id>` 忽略。
+   - 用 `apa source ignore <事件 id> --reason "<为什么不用管>"` 忽略。
 2. **属于已有进行中/等待中/待决定/待验收事项的后续进展或跟进**：
    - 用 `apa source attach <事件 id> --to <事项 id> --reason "<简短理由>"` 把事件挂到原事项；
    - 如果带来新的实质进展或信息，再用 `apa item comment <事项 id> --text "<一句话进展>"` 记录；
    - 消息能**核实**这件事已经办完（PR 已合并、审批已通过、对方已回复且事情了结），挂上之后替本人标完成：`apa item transition <事项 id> --to done --reason "<依据：引用消息原话>"`；
    - 不要新建重复建议。
 3. **属于已有待确认建议（`proposed`）的同一件事**：
-   - 后续消息能**核实**这件事已经办结或已失效（已由别人回复、PR 已合并或关闭等）：用 `apa source ignore <事件 id>` 忽略这条回音，再替本人忽略这条建议：`apa dismiss <建议 id> --reason "<依据：引用消息原话>"`，并在结论的「替你处理了」里写一行；
+   - 后续消息能**核实**这件事已经办结或已失效（已由别人回复、PR 已合并或关闭等）：用 `apa source ignore <事件 id> --reason "<依据：引用消息原话>"` 忽略这条回音，再替本人忽略这条建议：`apa dismiss <建议 id> --reason "<依据：引用消息原话>"`，并在结论的「替你处理了」里写一行；
    - 否则用 `apa source propose <事件 id> --into <建议 id>` 并入该建议，保留来源留痕与「合并自 N 条」；
    - 如有新补充的时间、关键事实或摘要，视情况用 `apa item update` 补齐（不覆盖已有准确信息）。
 4. **本人需要知道、但不需要持续跟进的事件**：
-   - 用 `apa source remind <事件 id>` 记为"已口头提醒"，并在最后结论里把要点说清楚（什么事、关键时间）；记了就必须在结论里提到。
+   - 用 `apa source remind <事件 id> --reason "<什么事、为什么不用跟进>"` 记为"已口头提醒"，并在最后结论里把要点说清楚（什么事、关键时间）；记了就必须在结论里提到。
    - 以下几类**一律走口头提醒，不建建议**：一次性知会或预告（如群里 `@所有人` 的活动预告、不要求回复或缴费的通知）；当天的临时会议通知（尤其处理时会议已经开始或结束的）；常规的登录、授权安全提示（同期本人正在操作那个平台时，口头核对一句即可）；对话捕获里本轮已经拍板、或已派执行者去办或调研的事（已有事项的按第 2 条挂上）。
 5. **确实需要本人持续跟进、决定或履约的新事项**（有明确截止日；等本人审批、签字、回复或发材料；凭据泄露要轮换；阻塞发版的线上安全工单；本人明确交代要跨天跟进的待办）：
    - 先用 `apa source propose <事件 id>` 转为新建议（如果本批有多条属于同一件新事，先对第一条 `apa source propose <事件1>` 得到新建议 id，其余事件全部 `apa source propose <事件k> --into <新建议 id>`）；

@@ -803,7 +803,7 @@ func CheckProposal(tx *store.Tx, level authz.Level, source string) error {
 		return err
 	}
 	return domain.NewError(domain.CodeConflict, "the owner set this source to remind only: no proposal can be made from its events",
-		"mention it in your summary and run apa source remind <event>, or apa source attach <event> --to <item> if it belongs to an existing item")
+		"mention it in your summary and run apa source remind <event> --reason <why>, or apa source attach <event> --to <item> if it belongs to an existing item")
 }
 
 func derefIntOr(p *int, d int) int {

@@ -123,6 +123,13 @@ function judged(t: T, a: Record<string, unknown>): string {
   return t.between(pct(lv.p), lo, hi, u.p) + next;
 }
 
+/** Agent 忽略或只口头提醒时它自己写的理由；没写时如实标出。本人与系统的这两行不带。 */
+function whyNote(t: T, a: Record<string, unknown>): ReactNode {
+  if (a.no_reason) return ` · ${t.noReason}`;
+  if (!a.reason) return null;
+  return <> · {t.reasonPrefix}<MarkdownInline source={String(a.reason)} /></>;
+}
+
 /** 一行的「做了什么 · 结果」。 */
 export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
   const t = useT(strings);
@@ -146,12 +153,12 @@ export function What({ e, subjects }: { e: TraceEntry; subjects?: boolean }) {
     case "backlog": return <>{t.backlog(t.backlogWhy[String(a.reason)] ?? t.backlogWhy.model_unavailable)}</>;
     case "expired": return <>{t.expired}</>;
     case "requeued": return <>{t.requeued}</>;
-    case "ignored": return <>{t.ignored}</>;
+    case "ignored": return <>{t.ignored}{whyNote(t, a)}</>;
     case "proposed": return <>{a.count ? t.proposedMany(Number(a.count)) : t.proposed} {item}{a.low_confidence ? ` · ${t.lowConfidence}` : ""}</>;
     case "merged": return <>{t.merged} {item}</>;
     case "digest": return <>{t.digest}</>;
     case "alerted": return <>{t.alerted}</>;
-    case "reminded": return <>{t.reminded}</>;
+    case "reminded": return <>{t.reminded}{whyNote(t, a)}</>;
     case "attached": return <>{a.via === "proposal" ? t.attachedProposal : t.attachedFollow} {item}{strs(a.fields).length ? ` · ${t.rewrote(fields(a.fields))}` : ""}</>;
     case "drafted": {
       const o = String(a.outcome);

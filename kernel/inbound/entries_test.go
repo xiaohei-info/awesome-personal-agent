@@ -40,10 +40,10 @@ func TestBatchEntriesResolveAndCollapse(t *testing.T) {
 	if _, err := e.svc.ProposeInto(bg, agent, "ev_m", p.Item); err != nil { // 并入同一条建议：只记一条
 		t.Fatal(err)
 	}
-	if _, err := e.do(agent, CmdRemind, "", map[string]any{"event": "ev_r"}); err != nil {
+	if _, err := e.do(agent, CmdRemind, "", map[string]any{"event": "ev_r", "reason": "fyi only"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.do(agent, CmdIgnoreUnjudged, "", map[string]any{"event": "ev_i"}); err != nil {
+	if _, err := e.do(agent, CmdIgnoreUnjudged, "", map[string]any{"event": "ev_i", "reason": "noise"}); err != nil {
 		t.Fatal(err)
 	}
 

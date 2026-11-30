@@ -96,7 +96,16 @@ const TWO_QUESTIONS: TraceData = {
     { at: "2030-01-01T09:27:00Z", who: { kind: "agent" }, kind: "merged", item: { id: "itm_1", title: "安全提醒汇总" }, args: {}, steps: [step(5, "inbound.disposed", "sev_h")] },
   ],
 };
-const TRACES: Record<string, TraceData> = { sev_a: RULE, sev_b: MODEL, sev_c: PROPOSED, sev_d: GAPS, sev_e: UNSURE_THEN_CHAT, sev_f: CHAT_FAILS, sev_g: LAUNCH, sev_h: TWO_QUESTIONS };
+// 谁忽略、谁只口头提醒按 actor：Agent 带自己的理由，没写理由如实标；本人在网页上忽略写本人。
+const SETTLED: TraceData = {
+  message: { id: "sev_s", source: "src_mail", type: "chat.window", subject: "小王", disposition: "ignored", sender_verified: false, occurred_at: "2030-01-01T09:00:00Z" },
+  entries: [
+    { at: "2030-01-01T09:10:00Z", who: { kind: "agent", name: "日常执行者" }, kind: "reminded", args: { reason: "对方问安装包下载地址" }, steps: [] },
+    { at: "2030-01-01T09:20:00Z", who: { kind: "agent", name: "日常执行者" }, kind: "ignored", args: { no_reason: true }, steps: [] },
+    { at: "2030-01-01T09:30:00Z", who: { kind: "owner" }, kind: "ignored", steps: [] },
+  ],
+};
+const TRACES: Record<string, TraceData> = { sev_a: RULE, sev_b: MODEL, sev_c: PROPOSED, sev_d: GAPS, sev_e: UNSURE_THEN_CHAT, sev_f: CHAT_FAILS, sev_g: LAUNCH, sev_h: TWO_QUESTIONS, sev_s: SETTLED };
 
 function backend() {
   return (async (url: string) => {
@@ -206,6 +215,15 @@ describe("一条消息的处理经过（/sources/events/:id）", () => {
     expect(l[3]).not.toMatch(/可重跑或改派/);
     expect(l[4]).toMatch(/事项已结束后到达的回报：两张表都改好了/);
     expect(l.join()).not.toMatch(/wake|headless|main_session/);
+  });
+
+  it("Agent 忽略或只口头提醒时写 Agent 和它的理由，没写理由如实标；本人忽略仍写本人", async () => {
+    mount("/sources/events/sev_s");
+    const l = await lines();
+    expect(l[0]).toMatch(/^Agent（日常执行者）只口头提醒，没建建议 · 理由：对方问安装包下载地址/);
+    expect(l[1]).toMatch(/^Agent.*忽略了 · Agent 未写理由/);
+    expect(l[2]).toMatch(/^你忽略了\d/);
+    expect(l.join()).not.toMatch(/run_|from the source page/);
   });
 
   it("内核事件名、id、载荷只在「显示原始值」里", async () => {

@@ -78,7 +78,7 @@ func TestRemindOnlySource(t *testing.T) {
 	if ev := state("ev_a"); ev.Queue != runner.QueueRunning {
 		t.Fatalf("refused propose must leave the event running: %+v", ev)
 	}
-	if _, err := e.do(runAgent, CmdRemind, "", map[string]any{"event": "ev_a"}); err != nil {
+	if _, err := e.do(runAgent, CmdRemind, "", map[string]any{"event": "ev_a", "reason": "fyi only"}); err != nil {
 		t.Fatal(err)
 	}
 	if ev := state("ev_a"); ev.Disposition != domain.DispositionReminded || ev.Queue != runner.QueueDone {
@@ -129,7 +129,7 @@ func TestAgentMayRemindAndLaterProposeOnNormalSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelRun}
-	if _, err := e.do(agent, CmdRemind, "", map[string]any{"event": "ev_fyi"}); err != nil {
+	if _, err := e.do(agent, CmdRemind, "", map[string]any{"event": "ev_fyi", "reason": "fyi only"}); err != nil {
 		t.Fatal(err)
 	}
 	if ev, err := e.svc.ProposeInto(bg, agent, "ev_fyi", ""); err != nil || ev.Disposition != domain.DispositionProposed {
