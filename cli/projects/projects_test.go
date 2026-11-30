@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -171,6 +172,52 @@ func TestCreateUpdateListShow(t *testing.T) {
 	// observer 不能写。
 	if r := k.apa(obs, "project", "create", "--name", "X"); r.code != 4 {
 		t.Fatalf("observer create must exit 4: %+v", r)
+	}
+}
+
+// 项目清单放不下时给 total 与 next_cursor，按续页命令读完全部，不重不漏（与 item list 同一口径）。
+func TestListPagesWithinBudget(t *testing.T) {
+	k := newKernel(t)
+	dlg, obs := k.token(auth.Delegate), k.token(auth.Observer)
+	const n = 40
+	for i := range n {
+		k.mustCreate(dlg, "--name", "P"+strconv.Itoa(i), "--intro", strings.Repeat("长", 200))
+	}
+	seen := map[string]bool{}
+	var args []string
+	for pages := 0; ; pages++ {
+		r := k.apa(obs, append([]string{"project", "list"}, args...)...)
+		var out struct {
+			Projects   []domain.Project
+			Total      int
+			NextCursor string `json:"next_cursor"`
+			Next       []string
+		}
+		if r.code != 0 || json.Unmarshal([]byte(r.out), &out) != nil || out.Total != n || len(out.Projects) == 0 {
+			t.Fatalf("page %d: %+v", pages, r)
+		}
+		for _, p := range out.Projects {
+			if seen[p.ID] {
+				t.Fatalf("page %d repeats %s", pages, p.ID)
+			}
+			seen[p.ID] = true
+		}
+		if out.NextCursor == "" {
+			if pages == 0 {
+				t.Fatal("40 long intros must not fit in one read")
+			}
+			break
+		}
+		if out.Next[0] != "apa project list --cursor "+out.NextCursor {
+			t.Fatalf("next must lead with the page command: %v", out.Next)
+		}
+		args = []string{"--cursor", out.NextCursor}
+	}
+	if len(seen) != n {
+		t.Fatalf("paging must reach every project: %d of %d", len(seen), n)
+	}
+	if r := k.apa(obs, "project", "list", "--cursor", "-1"); r.code != 2 {
+		t.Fatalf("bad cursor must exit 2: %+v", r)
 	}
 }
 

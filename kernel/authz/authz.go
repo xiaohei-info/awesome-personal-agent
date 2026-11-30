@@ -8,6 +8,7 @@ package authz
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -90,6 +91,8 @@ type Object struct {
 	// 执行者校验点（§14.7）。ProjectInfo 为 nil 表示无项目，不校验。
 	ProjectInfo *domain.Project
 	Executor    string
+	// Followers 是随事项一起换项目的后代事项的执行者（§7.5），与 Executor 一样逐个校验。
+	Followers []string
 	// Candidates 是名录里当前在名单内的执行者 id，只随拒绝返回。
 	Candidates []string
 
@@ -307,7 +310,14 @@ func checkExecutor(r Request) Decision {
 		return allow
 	}
 	pr := r.Object.ProjectInfo
-	if pr == nil || pr.ExecutorAllowed(domain.ExecutorRef{ID: r.Object.Executor}, r.Owner) {
+	if pr == nil {
+		return allow
+	}
+	ids := r.Object.Followers
+	if r.Object.Executor != "" || len(ids) == 0 { // 只为后代补的项目信息不校验未指派的事项本身
+		ids = append([]string{r.Object.Executor}, ids...)
+	}
+	if !slices.ContainsFunc(ids, func(id string) bool { return !pr.ExecutorAllowed(domain.ExecutorRef{ID: id}, r.Owner) }) {
 		return allow
 	}
 	e := domain.NewError(domain.CodeExecutorNotAllowed, "executor is not allowed in this project", "pick one of the candidates or an allowed executor, or turn the item to needs_input")
