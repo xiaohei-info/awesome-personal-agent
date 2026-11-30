@@ -3,6 +3,7 @@ package resume
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -743,5 +744,27 @@ func TestSessionOf(t *testing.T) {
 		if got := sessionOf([]byte(in)); got != want {
 			t.Fatalf("sessionOf(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// 事项已结束（§13.6）：本人在回答前放弃了它，之后的回答被拒绝（等你决定只认 needs_input），不续接、不入队任何运行。
+func TestAnswerOnAnEndedItemWakesNoOne(t *testing.T) {
+	e := setup(t)
+	e.harness(true, false)
+	e.auto("main")
+	id := e.pending("agent-ok", nil)
+	e.svc.Attach(e.x)
+	e.must(owner, "item.transition", map[string]any{"id": id, "to": "dropped", "reason": "not needed"})
+	b, _ := json.Marshal(map[string]any{"id": id, "choice": "B"})
+	_, err := e.x.Do(bg, command.Request{Identity: owner, Command: "decision.answer", Input: b, Owner: "owner"})
+	var de *domain.Error
+	if !errors.As(err, &de) || de.Code != domain.CodeConflict {
+		t.Fatalf("answering an ended item is refused: %v", err)
+	}
+	if n := len(e.runList()); n != 1 || len(e.ofType(EvResumed)) != 0 {
+		t.Fatalf("no resume after the item ended: runs %d, resumed %d", n, len(e.ofType(EvResumed)))
+	}
+	if out, err := e.svc.Resume(bg, id); err != nil || out != Skipped {
+		t.Fatalf("an ended item is not resumed: %s %v", out, err)
 	}
 }
