@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
@@ -18,7 +19,7 @@ import (
 
 func init() { client.Register("project", usageText, run) }
 
-const usageText = "usage: apa project list [--full] | show <id> | create --name N [--intro T] [--tag T]... [--status S] | " +
+const usageText = "usage: apa project list [--cursor <c>] [--full] | show <id> | create --name N [--intro T] [--tag T]... [--status S] | " +
 	"update <id> [--name N] [--intro T] [--tag T]... [--status S] [--capture=bool] | " +
 	"repos add|remove <id> --remote URL | repos add|remove <id> --path DIR [--host H]"
 
@@ -32,11 +33,20 @@ func run(c *client.Ctx, args []string) error {
 	ctx := context.Background()
 	switch sub {
 	case "list":
-		full := len(rest) == 1 && rest[0] == "--full"
-		if len(rest) != 0 && !full {
-			return usage("list takes only --full")
+		fs := newFlags()
+		full := fs.Bool("full", false, "")
+		cursor := fs.String("cursor", "", "")
+		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+			return usage("list takes only --cursor and --full")
 		}
-		return list(ctx, c, full)
+		offset, err := strconv.Atoi(*cursor)
+		if *cursor == "" {
+			offset, err = 0, nil
+		}
+		if err != nil || offset < 0 {
+			return usage("--cursor takes the next_cursor of the previous page")
+		}
+		return list(ctx, c, *full, offset)
 	case "show":
 		id, rest, err := splitID(rest)
 		if err != nil || len(rest) != 0 {
@@ -80,19 +90,21 @@ func run(c *client.Ctx, args []string) error {
 // listKeys 是项目清单默认每行留下的字段；仓库、执行者与采集设置用 project show 或 --full。
 var listKeys = []string{"id", "name", "intro", "tags", "status", "system_role"}
 
-// list 是项目清单：默认每行只留 listKeys、简介截到 60 字，并且不超过一次读取的上限（放不下的从末尾删掉，卡片随之删），
-// 写明总数，另加"下一步"。--full 原样给完整的行。
-func list(ctx context.Context, c *client.Ctx, full bool) error {
+// list 是项目清单：默认每行只留 listKeys、简介截到 60 字，从第 offset 个起放到一次读取的上限为止，写明总数；
+// 放不下的给 next_cursor 与续页命令，口径与 item list 一致。--full 原样给完整的行。
+func list(ctx context.Context, c *client.Ctx, full bool, offset int) error {
 	var out map[string]any
 	if err := c.Do(ctx, "GET", "/projects", nil, &out); err != nil {
 		return err
 	}
-	next := []string{"apa project show <id>", "apa search <words>"}
+	next := []string{"apa project show <id>", "apa search <words> --type project"}
 	if full {
 		out["next"] = next
 		return c.Print(out)
 	}
 	rows, _ := out["projects"].([]any)
+	out["total"] = len(rows)
+	rows = rows[min(offset, len(rows)):]
 	for i, r := range rows {
 		if p, ok := r.(map[string]any); ok {
 			slim := map[string]any{}
@@ -107,8 +119,8 @@ func list(ctx context.Context, c *client.Ctx, full bool) error {
 			rows[i] = slim
 		}
 	}
+	out["projects"] = rows
 	cards, _ := out["cards"].(map[string]any)
-	out["total"] = len(rows)
 	client.Fit(out, "projects", kcontext.InjectBudget, func(kept int) {
 		kc := map[string]any{}
 		for _, r := range rows[:kept] {
@@ -118,8 +130,12 @@ func list(ctx context.Context, c *client.Ctx, full bool) error {
 			}
 		}
 		out["cards"] = kc
-		if out["next"] = next; kept < len(rows) { // 放不下的项目按名字找
-			out["next"] = []string{"apa project show <id>", "apa search <words> --type project"}
+		out["next"] = next
+		delete(out, "next_cursor")
+		if kept < len(rows) {
+			cur := strconv.Itoa(offset + kept)
+			out["next_cursor"] = cur
+			out["next"] = append([]string{"apa project list --cursor " + cur}, next...)
 		}
 	})
 	return c.Print(out)
