@@ -203,6 +203,8 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .clamp[data-lines="1"][data-clamped="true"] > .clamp-body::after { display: none; }
 .more-link { margin-top: 4px; font-size: 12.5px; font-weight: 500; }
 .line-1 { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 至多两行、末尾省略号，不给展开（卡片标题这类定高位置；全文放悬停提示或点开看） */
+.line-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 0; overflow: hidden; }
 .clamp > button.link { margin-top: 4px; font-size: 12.5px; font-weight: 500; }
 
 /* ---- 速览侧栏：浮在右侧、没有遮罩、背后的列表照常可用 ---- */

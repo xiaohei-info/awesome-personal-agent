@@ -750,7 +750,7 @@ main .usage-trend > header h2 { margin: 0; }
 .board-col[data-over="ok"] { outline: 2px solid var(--ink-3); outline-offset: -2px; background: color-mix(in oklch, var(--ink) 6%, var(--sunken)); }
 .board-col[data-over="no"] { outline: 2px dashed var(--line-2); outline-offset: -2px; opacity: .7; cursor: not-allowed; }
 .board-no { margin: 0 0 var(--sp-2); font-size: 12.5px; }
-.board-col h2 { margin: 0 0 var(--sp-2); font-size: 13px; }
+.board-col h2 { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--sp-2); font-size: 13px; }
 .board-cards { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
 .board-card { display: grid; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
 .board-card[data-draggable] { cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -768,7 +768,15 @@ main .usage-trend > header h2 { margin: 0; }
 .sub-item > .line-1:first-of-type { flex: 1 1 auto; min-width: 0; }
 .sub-item > .sub { flex: 0 1 auto; max-width: 45%; }
 .parent-link { margin: var(--sp-2) 0 0; }
-.board-card-title { display: flex; align-items: baseline; gap: var(--sp-1); overflow-wrap: anywhere; }
-.board-card .reasons { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+/* 看板卡片（照 Multica 看板卡片，界面设计 §9.4）：顶行标记、标题至多 2 行、底行元信息，三行各占定高，同列卡片一样高 */
+.board-card { grid-template-rows: auto auto auto; gap: 2px; padding: 10px var(--sp-2); }
+.board-card-top, .board-card-meta { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; height: 1.5em; line-height: 1.5em; font-size: 12px; overflow: hidden; }
+.board-card-top > .line-1 { flex: 0 1 auto; }
+.board-card-title { min-height: 2.8em; line-height: 1.4em; font-weight: 500; overflow-wrap: anywhere; }
+.board-card-title > a { color: inherit; text-decoration: none; }
+.board-card-title > a:hover { text-decoration: underline; }
+.board-card-meta > .who { flex: 1 1 0; min-width: 3em; }
+.board-card-meta > .when { flex: 0 1 auto; max-width: 70%; margin-inline-start: auto; }
+.board-card-meta > :is(.status-icon, .status-tag, a) { flex: none; }
 .board-pending { margin-bottom: var(--sp-3); }
 .guideline-card .guideline-repos { margin: var(--sp-2) 0; }

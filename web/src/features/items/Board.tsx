@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { errorText, useT } from "../../app/i18n";
 import { useSession } from "../../app/session";
 import { useNarrow } from "../../app/Shell";
-import { Pick, Val, useLabel } from "../../app/values";
+import { Pick, useLabel } from "../../app/values";
 import { EntityPick, useNames } from "../../app/names";
 import { WAITING } from "../../app/ids";
 import { inFlight, useRunning } from "../../app/running";
@@ -354,30 +354,33 @@ function Card({ item: i, offset, draggable, showProject, running, linkState, dra
   const t = useT(strings);
   const project = useNames("project");
   const executor = useNames("executor");
+  const label = useLabel();
   const prio = i.priority === "urgent" || i.priority === "high" ? i.priority : null;
   const to = "/items/" + encodeURIComponent(i.id);
   const hint = useId();
+  const chips = [showProject && i.project ? project(i.project) : "", i.kind !== "task" ? label("itemKind", i.kind) : "", ...(i.tags?.slice(0, 2).map((x) => "#" + x) ?? [])].filter(Boolean);
+  const who = [i.assignee ? executor(i.assignee) : "", i.phase === "waiting" && i.waiting_on ? t.boardWaitingOn(i.waiting_on.ref) : ""].filter(Boolean).join(" · ");
+  const when = [i.planned_for ? t.planAt(i.planned_for, i.planned_slot) : "", i.deadline ? t.due(deadlineText(i.deadline, offset)) : ""].filter(Boolean).join(" · ");
+  // 版式固定（照 Multica 看板卡片）：顶行标记、标题至多 2 行、底行元信息，三行各占定高，同列卡片一样高；截断的全文在悬停提示里。
   return (
     <li className="board-card" data-item={i.id} data-draggable={draggable || undefined} data-dragging={dragging || undefined} data-lifted={lifted || undefined}
       {...(draggable ? { tabIndex: 0, "aria-describedby": hint, onPointerDown, onKeyDown, onBlur, onDragStart: (e: React.DragEvent) => e.preventDefault() } : {})}>
       {draggable && <span id={hint} className="sr-only">{t.boardCardHint}</span>}
-      <div className="board-card-title">
+      <div className="board-card-top sub">
         {prio && <span className="prio" data-prio={prio}>{prio === "urgent" ? <Icon.PrioUrgent /> : <Icon.PrioHigh />}<span className="sr-only">{t.prio[prio]}</span></span>}
-        <Link to={to} state={linkState} draggable={false}>{i.title}</Link>
+        {chips.length > 0 && <span className="line-1" title={chips.join(" · ")}>{chips.join(" · ")}</span>}
       </div>
-      <div className="sub reasons">
-        {running && <StatusTag status="running" />}
-        {showProject && i.project && <span>{project(i.project)}</span>}
-        {i.kind !== "task" && <span><Val k="itemKind" id={i.kind} /></span>}
-        {i.tags?.slice(0, 2).map((x) => <span key={x}>#{x}</span>)}
-        {i.planned_for && <span className="slot">{t.planAt(i.planned_for, i.planned_slot)}</span>}
-        {i.deadline && <span>{t.due(deadlineText(i.deadline, offset))}</span>}
-        {i.assignee && <span>{executor(i.assignee)}</span>}
-        {i.phase === "waiting" && i.waiting_on && <span>{t.boardWaitingOn(i.waiting_on.ref)}</span>}
+      <div className="board-card-title">
+        <Link className="line-2" to={to} state={linkState} draggable={false} title={i.title}>{i.title}</Link>
       </div>
-      {(i.phase === "needs_input" || i.phase === "review") && (
-        <Link className="link" to={to} state={linkState}>{i.phase === "review" ? t.boardReview : t.boardAnswer}</Link>
-      )}
+      <div className="board-card-meta sub">
+        {running ? <StatusTag status="running" /> : <StatusIcon status={statusOf(i.phase)} />}
+        {who && <span className="line-1 who" title={who}>{who}</span>}
+        {when && <span className="line-1 when" title={when}>{when}</span>}
+        {(i.phase === "needs_input" || i.phase === "review") && (
+          <Link className="link" to={to} state={linkState}>{i.phase === "review" ? t.boardReview : t.boardAnswer}</Link>
+        )}
+      </div>
     </li>
   );
 }

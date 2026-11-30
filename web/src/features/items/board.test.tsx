@@ -97,6 +97,31 @@ describe("事项看板", () => {
     expect(screen.queryByRole("group", { name: "看板" })).toBeNull();
   });
 
+  it("卡片版式固定：顶行标记、标题至多两行、底行元信息，长标题截断后悬停可看全文；三行定高，同列一样高", async () => {
+    const long = "很长的标题".repeat(30);
+    mount(server([mk("a", { title: long, priority: "urgent", tags: ["甲", "乙", "丙"], assignee: "ex-1", deadline: "2030-01-03T23:59:59Z" }), mk("b", { title: "短", project: undefined })]).impl);
+    await screen.findByRole("link", { name: "短" });
+    const a = card(long), b = card("短");
+    for (const c of [a, b]) expect([...c.children].filter((x) => !x.classList.contains("sr-only")).map((x) => x.className)).toEqual(["board-card-top sub", "board-card-title", "board-card-meta sub"]);
+    const title = within(a).getByRole("link", { name: long });
+    expect(title).toHaveClass("line-2");
+    expect(title).toHaveAttribute("title", long);
+    const top = a.querySelector(".board-card-top")!;
+    expect(top).toHaveTextContent("紧急");
+    expect(top.querySelector(".line-1")).toHaveTextContent("工作 · #甲 · #乙");
+    expect(top).not.toHaveTextContent("丙");
+    const meta = a.querySelector(".board-card-meta")!;
+    expect(meta.querySelector(".status-icon")).not.toBeNull();
+    expect(meta.querySelector(".who")).toHaveClass("line-1");
+    expect(meta.querySelector(".when")).toHaveTextContent("01-0");
+    // jsdom 不排版：等高靠样式规则（顶行、底行定高，标题留两行），读样式原文守住。
+    const css = (await import("../../app/styles.css?raw")).default as string;
+    expect(css).toMatch(/\.board-card-top, \.board-card-meta \{[^}]*height: 1\.5em;[^}]*overflow: hidden/);
+    expect(css).toMatch(/\.board-card-title \{[^}]*min-height: 2\.8em;[^}]*line-height: 1\.4em/);
+    const ui = (await import("../../app/ui/ui.css?raw")).default as string;
+    expect(ui).toMatch(/\.line-2 \{[^}]*-webkit-line-clamp: 2/);
+  });
+
   it("筛了项目时「去看建议」带上项目", async () => {
     mount(server([mk("p", { phase: "proposed", title: "新建议" })]).impl, "/items?layout=board&project=p-work");
     expect(await within(await screen.findByRole("region", { name: "建议" })).findByRole("link", { name: "去看建议" })).toHaveAttribute("href", "/proposals?project=p-work");
