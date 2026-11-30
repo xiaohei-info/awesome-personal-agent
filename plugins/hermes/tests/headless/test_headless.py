@@ -43,6 +43,34 @@ def test_declare_submits_headless_part_via_apa_declare_stdin(fake_apa):
     assert body["headless"]["session"] == {"extract": "$.session_id"}
 
 
+def test_declared_check_reports_paseo_agents_by_handle(fake_apa, monkeypatch):
+    # the kernel runs headless.check with the dispatch handle as one argument (design §6.17); exit 0 still running,
+    # 4 (exit_codes.gone) ended or gone, anything else not confirmed. paseo answers as measured on 0.18.1.
+    paseo = fake_apa / "paseo"
+    paseo.write_text('#!/bin/sh\necho "$@" > "$0.argv"\ncat "$0.out"\nexit $(cat "$0.rc")\n')
+    paseo.chmod(paseo.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{fake_apa}:/usr/bin:/bin")
+    load_headless()._declare({})
+    body = json.loads((fake_apa / "stdin.json").read_text())
+    check, gone = body["headless"]["check"]["command"], body["headless"]["exit_codes"]["gone"]
+    assert check[-1] == "{handle}" and check[check.index("--paseo") + 1] == str(paseo)
+    handle = json.dumps({"mech": "paseo", "host": "mini", "target": "mini:6767", "agent_id": "agt_1"})
+
+    def run(out, rc):
+        (fake_apa / "paseo.out").write_text(json.dumps(out))
+        (fake_apa / "paseo.rc").write_text(str(rc))
+        return subprocess.run([a.replace("{handle}", handle) for a in check], capture_output=True).returncode
+
+    assert run({"Id": "agt_1", "Status": "running"}, 0) == 0
+    assert (fake_apa / "paseo.argv").read_text().split() == ["--host", "mini:6767", "inspect", "agt_1", "--json"]
+    assert run({"error": {"code": "DAEMON_UNREACHABLE", "message": "connect ECONNREFUSED"}}, 1) not in (0, *gone)  # daemon restarting
+    assert run({"Id": "agt_1", "Status": "closed"}, 0) in gone  # after the restart the session is closed
+    assert run({"Id": "agt_1", "Status": "idle"}, 0) in gone  # finished its turn
+    assert run({"error": {"code": "AGENT_NOT_FOUND"}}, 1) in gone
+    bad = subprocess.run([a.replace("{handle}", '{"mech": "paseo", "agent_id": "x; rm -rf /"}') for a in check]).returncode
+    assert bad not in (0, *gone)  # a handle outside Hermes' shapes is never turned into a call
+
+
 def test_declaration_follows_apa_wake_readiness(fake_apa, monkeypatch):
     h = load_headless()
     monkeypatch.setattr(h.readiness, "current", lambda: ["injection_denied"])

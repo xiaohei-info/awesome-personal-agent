@@ -50,7 +50,7 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
   | Tool call | Dispatch record |
   |---|---|
   | `delegate_task` | no session, not resumable, handle `{mech: delegate_task, host}` |
-  | `terminal`: `paseo run ...` or `paseo-profile-run [--host H] <profile> <prompt>` | session = the agent id printed under `AGENT ID` (or `agentId` in JSON), resumable when found, handle `{mech: paseo, host, target?, agent_id}`, `cwd` from `--cwd` |
+  | `terminal`: `paseo run ...` or `paseo-profile-run [--host H] <profile> <prompt>` | session = the agent id printed under `AGENT ID` (or `agentId` in JSON, also when other output of the same call surrounds it), resumable when found, handle `{mech: paseo, host, target?, agent_id}`, `cwd` from `--cwd` |
   | `terminal`: `paseo send [--host H] <agent> ...` | `--session <agent>` with no item: the kernel puts it on the item that agent's earlier dispatch is attached to, as a continuation; when paseo says the agent is not found, `apa dispatch update --session <agent> --state lost` instead |
 
   The record is written before any report, with an idempotency key; the kernel keeps one running record per item (or
@@ -58,6 +58,11 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
   remembered in the Hermes process, so a restart loses nothing. Unattached dispatches come back in every injection with
   the commands to attach or untrack them; `apa_dispatch` with `action: attach` (`parent`, optional `title`) or
   `action: untrack` does that, and `action: add` covers dispatches Hermes does not recognise.
+- **Tracked dispatches are checked by handle** (design §6.17). apa-headless declares `headless.check` as this
+  Python running `tools/check.py` (`dispatch.check`) on the stored handle: `paseo [--host target] inspect <agent_id> --json`,
+  exit 0 while the agent is `running`, 4 (`exit_codes.gone`) when it is `idle`, `closed`, `error` or not found, 75 when the
+  daemon cannot be reached, 3 for handles it cannot check (`delegate_task`, no `agent_id`, not Hermes' shape). The kernel
+  ends the record on 4 and marks it lost when nothing confirms it running within the run time limit.
 - **Handles are data.** `apa_dispatch` refuses handles outside the shapes above before calling `apa`. `apa_item_history`
   returns `apa context --scope item` with a `hermes` hint per dispatch: for records Hermes wrote whose handles match these
   shapes, how to resume with `terminal` (`paseo send ...`) or start anew the same way; everything else is

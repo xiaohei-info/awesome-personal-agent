@@ -22,7 +22,7 @@
     },
     "tool_notes": {"full": {"zh": "不再逐项问你", "en": "Stops asking you each time"}},
     "credential": "env",
-    "exit_codes": {"ok": [0], "session_missing": [1, 2]},
+    "exit_codes": {"ok": [0], "session_missing": [1, 2], "gone": [4]},
     "exit_output": {"session_missing": ["No session found matching", "Resume retains gateway session policy"]}
   },
   "main_session": {}
