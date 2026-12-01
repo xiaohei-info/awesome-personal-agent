@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APA · Hand the work to your Agent, keep the decisions</title>
+<meta name="description" content="APA is an open-source, self-hosted personal assistant layer for your Agent. It keeps track of what is on your plate, keeps work moving after a session ends, and asks you only when a decision is yours.">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b8432a'/%3E%3Ctext x='16' y='22.5' font-size='17' text-anchor='middle' fill='%23fbf8f2' font-family='serif' font-weight='700'%3E%E5%86%B3%3C/text%3E%3C/svg%3E">
+<style>
+/* Paper-and-ink palette, shared with the APA Web console (web/src/app/styles.css). */
+:root {
+  --paper: oklch(96.8% 0.008 85);
+  --surface: oklch(99.2% 0.004 85);
+  --sunken: oklch(94.2% 0.01 85);
+  --ink: oklch(22% 0.015 60);
+  --ink-2: oklch(42% 0.015 60);
+  --ink-3: oklch(58% 0.014 60);
+  --line: oklch(89% 0.012 85);
+  --seal: oklch(54% 0.19 32);
+  --night: oklch(17% 0.008 60);
+  --night-2: oklch(21% 0.009 60);
+  --night-ink: oklch(93% 0.01 85);
+  --night-ink-2: oklch(74% 0.012 85);
+  --night-line: oklch(30% 0.01 60);
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  --serif: "Iowan Old Style", "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "STSong", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.23, 1, .32, 1);
+  --wrap: 1080px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 64px; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+code, pre { font-family: var(--mono); }
+.wrap { width: min(var(--wrap), 100% - 40px); margin-inline: auto; }
+.skip { position: absolute; left: -999px; top: 8px; background: var(--ink); color: var(--paper); padding: 8px 12px; border-radius: 8px; z-index: 100; }
+.skip:focus { left: 8px; }
+:focus-visible { outline: 2px solid var(--seal); outline-offset: 3px; border-radius: 4px; }
+
+/* Local nav: translucent, sticky, one line. */
+.nav { position: sticky; top: 0; z-index: 50; background: color-mix(in oklch, var(--night) 78%, transparent); backdrop-filter: saturate(180%) blur(18px); -webkit-backdrop-filter: saturate(180%) blur(18px); color: var(--night-ink); border-bottom: 1px solid color-mix(in oklch, white 8%, transparent); }
+.nav .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
+.brand { display: flex; align-items: center; gap: 9px; text-decoration: none; font: 600 17px/1 var(--serif); letter-spacing: .04em; margin-right: auto; }
+.mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: var(--seal); color: oklch(98% 0.01 60); font: 700 14px/1 var(--serif); box-shadow: 0 0 0 1px color-mix(in oklch, var(--seal) 70%, black) inset; }
+.nav ul { display: flex; gap: 18px; list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.nav ul a { text-decoration: none; color: var(--night-ink-2); transition: color .2s; }
+.nav ul a:hover { color: var(--night-ink); }
+.lang { font: 500 13px/1 var(--sans); color: var(--night-ink-2); background: none; border: 1px solid var(--night-line); border-radius: 999px; padding: 6px 10px; cursor: pointer; }
+.lang:hover { color: var(--night-ink); }
+.nav .cta { font-size: 13px; padding: 7px 14px; }
+@media (max-width: 900px) { .nav ul { display: none; } }
+
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 999px; font: 600 15px/1 var(--sans); text-decoration: none; transition: transform .14s var(--ease), background .2s; }
+.btn:active { transform: scale(.97); }
+.btn-light { background: var(--night-ink); color: var(--night); }
+.btn-ghost { border: 1px solid color-mix(in oklch, var(--night-ink) 30%, transparent); color: var(--night-ink); }
+.btn-ghost:hover { background: color-mix(in oklch, var(--night-ink) 8%, transparent); }
+.btn-ink { background: var(--ink); color: var(--paper); }
+.btn-line { border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
+
+/* Sections alternate paper, sunken paper and night, the way the reference alternates white, grey and black. */
+.sec { padding: 120px 0; }
+.sec-sunken { background: var(--sunken); }
+.sec-night { background: var(--night); color: var(--night-ink); }
+.kicker { display: block; font: 600 14px/1.2 var(--sans); color: var(--seal); letter-spacing: .02em; margin-bottom: 14px; text-align: center; }
+.sec-night .kicker { color: oklch(70% 0.15 35); }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+h2 { font: 700 clamp(36px, 6vw, 64px)/1.08 var(--serif); letter-spacing: -.01em; text-align: center; }
+.lead { max-width: 720px; margin: 22px auto 0; text-align: center; font-size: clamp(17px, 1.8vw, 21px); line-height: 1.55; color: var(--ink-2); text-wrap: pretty; }
+.sec-night .lead { color: var(--night-ink-2); }
+
+/* Hero */
+.hero { background: radial-gradient(120% 80% at 50% 0%, oklch(26% 0.03 40) 0%, var(--night) 60%); color: var(--night-ink); padding: 96px 0 0; overflow: hidden; text-align: center; }
+.pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--night-ink-2); border: 1px solid var(--night-line); border-radius: 999px; padding: 6px 14px; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: oklch(70% 0.15 35); }
+.hero h1 { font: 700 clamp(96px, 17vw, 184px)/.95 var(--serif); letter-spacing: -.02em; margin-top: 26px; background: linear-gradient(180deg, var(--night-ink) 30%, oklch(70% 0.03 60)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero .tagline { font: 600 clamp(26px, 3.6vw, 42px)/1.2 var(--serif); margin: 18px auto 0; max-width: 18em; }
+.hero .tagline em { display: block; font-style: normal; color: oklch(72% 0.15 35); }
+.hero .lead { color: var(--night-ink-2); }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 34px; }
+.fine { margin-top: 16px; font-size: 13px; color: var(--ink-3); }
+.hero .fine { color: oklch(62% 0.012 85); }
+.hero-shot { margin: 64px auto 0; width: min(1120px, 100% - 40px); }
+
+/* Window frame around real screenshots. */
+.frame { border-radius: 14px; overflow: hidden; background: var(--surface); box-shadow: 0 0 0 1px color-mix(in oklch, var(--ink) 10%, transparent), 0 30px 60px -30px oklch(20% 0.02 60 / .45); }
+.frame::before { content: ""; display: block; height: 26px; background: var(--sunken) radial-gradient(circle at 16px 13px, oklch(80% 0.01 60) 4px, transparent 5px) , radial-gradient(circle at 32px 13px, oklch(80% 0.01 60) 4px, transparent 5px), radial-gradient(circle at 48px 13px, oklch(80% 0.01 60) 4px, transparent 5px); background-color: var(--sunken); border-bottom: 1px solid var(--line); }
+.hero .frame { border-radius: 14px 14px 0 0; box-shadow: 0 0 0 1px oklch(100% 0 0 / .08), 0 -10px 80px -20px oklch(60% 0.12 40 / .35); }
+.shot { margin-top: 56px; }
+figcaption { margin-top: 14px; text-align: center; font-size: 13px; color: var(--ink-3); }
+.sec-night figcaption { color: var(--night-ink-2); }
+
+/* Cards */
+.grid { display: grid; gap: 18px; margin-top: 56px; }
+.g3 { grid-template-columns: repeat(3, 1fr); }
+.g4 { grid-template-columns: repeat(4, 1fr); }
+.g2 { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 960px) { .g4 { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 760px) { .g3, .g4, .g2 { grid-template-columns: 1fr; } .sec { padding: 84px 0; } }
+.card { background: var(--surface); border-radius: 22px; padding: 28px; box-shadow: 0 0 0 1px var(--line); }
+.sec-sunken .card { box-shadow: none; }
+.sec-night .card { background: var(--night-2); box-shadow: 0 0 0 1px var(--night-line); }
+.card h3 { font: 700 20px/1.3 var(--sans); }
+.card p { margin: 10px 0 0; font-size: 15px; line-height: 1.6; color: var(--ink-2); }
+.sec-night .card p { color: var(--night-ink-2); }
+
+/* Why: the struck-through list against the dark promise card. */
+.why { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-top: 56px; }
+@media (max-width: 860px) { .why { grid-template-columns: 1fr; } }
+.why .card { padding: 36px; }
+.label { font: 600 13px/1 var(--sans); color: var(--ink-3); letter-spacing: .02em; }
+.strike { list-style: none; margin: 18px 0 0; padding: 0; }
+.strike li { padding: 15px 0; border-bottom: 1px solid var(--line); font-size: 17px; color: var(--ink-3); text-decoration: line-through; text-decoration-color: oklch(60% 0.17 32 / .85); text-decoration-thickness: 2px; }
+.strike li:last-child { border-bottom: 0; }
+.promise { background: var(--night) !important; color: var(--night-ink); display: flex; flex-direction: column; justify-content: space-between; gap: 28px; }
+.promise .label { color: var(--night-ink-2); }
+.promise b { display: block; font: 700 clamp(28px, 3.4vw, 40px)/1.15 var(--serif); margin-top: 18px; }
+.promise p { color: var(--night-ink-2) !important; }
+
+/* Flow strip for sources */
+.flow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 52px; }
+.step { padding: 12px 18px; border-radius: 14px; background: var(--night-2); box-shadow: 0 0 0 1px var(--night-line); font-size: 15px; }
+.step.you { background: var(--seal); box-shadow: none; color: oklch(98% 0.01 60); font-weight: 600; }
+.arrow { color: var(--night-ink-2); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 28px auto 0; max-width: 820px; padding: 0; list-style: none; }
+.chips li { font-size: 14px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--night-line); color: var(--night-ink-2); }
+.chips.light li { border-color: var(--line); color: var(--ink-2); background: var(--surface); }
+.chips.light li.open { border-color: var(--ink); color: var(--ink); }
+
+/* Continuity checklist */
+.checks { list-style: none; padding: 0; margin: 18px 0 0; }
+.checks li { position: relative; padding: 10px 0 10px 30px; font-size: 16px; color: var(--ink-2); border-bottom: 1px solid var(--line); }
+.checks li:last-child { border-bottom: 0; }
+.checks li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 16px; height: 16px; border-radius: 50%; background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.2 2.2 4.8-4.8' fill='none' stroke='%23f7f3ec' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px no-repeat; }
+
+/* A day */
+.day { max-width: 760px; margin: 56px auto 0; list-style: none; padding: 0; }
+.day li { display: grid; grid-template-columns: 84px 1fr; gap: 18px; padding: 20px 0; border-bottom: 1px solid var(--night-line); }
+.day li:last-child { border-bottom: 0; }
+.day time { font: 600 15px/1.6 var(--mono); color: oklch(72% 0.15 35); }
+.day p { margin: 0; color: var(--night-ink-2); }
+.day p b { color: var(--night-ink); font-weight: 600; }
+@media (max-width: 640px) { .day li { grid-template-columns: 56px 1fr; gap: 12px; } }
+
+/* Self-hosted facts */
+.facts { display: grid; grid-template-columns: 1.3fr .7fr; gap: 18px; margin-top: 56px; align-items: stretch; }
+@media (max-width: 860px) { .facts { grid-template-columns: 1fr; } }
+.facts .grid { margin-top: 0; }
+.fact b { display: block; font: 700 34px/1.1 var(--serif); }
+.fact p { margin-top: 8px; }
+.phone { display: flex; flex-direction: column; align-items: center; gap: 24px; background: var(--surface); border-radius: 22px; padding: 28px 20px 0; overflow: hidden; }
+.phone img { width: min(260px, 100%); border-radius: 26px 26px 0 0; box-shadow: 0 0 0 7px var(--ink), 0 0 0 8px oklch(40% 0.01 60); margin-top: 8px; }
+.phone .label { align-self: flex-start; }
+
+/* Not */
+.nots { max-width: 760px; margin: 48px auto 0; padding: 0; list-style: none; }
+.nots li { display: grid; grid-template-columns: 1fr 1.4fr; gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.nots li:last-child { border-bottom: 0; }
+.nots b { font: 700 18px/1.4 var(--serif); }
+.nots span { color: var(--ink-2); font-size: 16px; }
+@media (max-width: 640px) { .nots li { grid-template-columns: 1fr; gap: 4px; } }
+
+/* Start */
+.steps { counter-reset: s; }
+.steps .card { position: relative; padding-top: 64px; }
+.steps .card::before { counter-increment: s; content: counter(s); position: absolute; top: 24px; left: 28px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 14px/1 var(--sans); background: var(--ink); color: var(--paper); }
+pre { margin: 16px 0 0; padding: 14px 16px; border-radius: 12px; background: var(--night); color: var(--night-ink); font-size: 13.5px; line-height: 1.7; overflow-x: auto; white-space: pre; }
+pre .c { color: var(--night-ink-2); }
+
+footer { background: var(--sunken); color: var(--ink-3); font-size: 13px; padding: 32px 0 56px; border-top: 1px solid var(--line); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+footer ul { display: flex; flex-wrap: wrap; gap: 18px; list-style: none; padding: 0; margin: 0; }
+footer a { text-decoration: none; color: var(--ink-2); }
+footer a:hover { color: var(--ink); }
+
+/* Motion: content fades and rises once as it enters the viewport; children are staggered. Without JS everything is visible. */
+.js .rise { opacity: 0; transform: translateY(24px); transition: opacity .7s var(--ease), transform .8s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
+.js .rise.in { opacity: 1; transform: none; }
+.js .hero-shot { opacity: 0; transform: translateY(48px) scale(.97); transition: opacity .9s var(--ease) .15s, transform 1.1s var(--ease) .15s; }
+.js.loaded .hero-shot { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .js .rise, .js .hero-shot { opacity: 1; transform: none; transition: none; }
+}
+
+/* Chinese reads better a little larger and without negative tracking. */
+:lang(zh) h2 { letter-spacing: 0; line-height: 1.18; }
+.nb { display: inline-block; }
+/* Narrow screens: in-section screenshots keep a readable size and scroll sideways inside their frame. */
+@media (max-width: 760px) { .shot .frame { overflow-x: auto; -webkit-overflow-scrolling: touch; } .shot .frame img { width: 820px; max-width: none; } }
+:lang(zh) .hero .tagline { letter-spacing: .02em; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<nav class="nav" aria-label="Sections">
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="mark" aria-hidden="true">决</span>APA</a>
+    <ul>
+      <li><a href="#why" data-i18n="nav.why">Why</a></li>
+      <li><a href="#decide" data-i18n="nav.decide">Decide</a></li>
+      <li><a href="#handoff" data-i18n="nav.handoff">Hand-offs</a></li>
+      <li><a href="#sources" data-i18n="nav.sources">Sources</a></li>
+      <li><a href="#permissions" data-i18n="nav.permissions">Permissions</a></li>
+      <li><a href="#context" data-i18n="nav.context">Context</a></li>
+      <li><a href="#yours" data-i18n="nav.yours">Self-hosted</a></li>
+    </ul>
+    <button class="lang" type="button" id="lang" aria-label="切换到中文">中文</button>
+    <a class="btn btn-light cta" href="#start" data-i18n="nav.start">Get started</a>
+  </div>
+</nav>
+
+<main id="main">
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="pill" data-i18n="hero.pill">Version 0.2.0 · Open source · Self-hosted</span>
+    <h1>APA</h1>
+    <p class="tagline" data-i18n="hero.tagline">Hand the work to your Agent. <em>Keep the decisions.</em></p>
+    <p class="lead" data-i18n="hero.lead">Your Agent is good at the work, but it only moves when you call it. APA keeps track of what is on your plate, keeps things moving after the session closes, and comes to you only when a decision is yours.</p>
+    <div class="actions">
+      <a class="btn btn-light" href="#start" data-i18n="hero.start">Get started</a>
+      <a class="btn btn-ghost" href="#why" data-i18n="hero.how">See how it works</a>
+    </div>
+    <p class="fine" data-i18n="hero.fine">One program on your own machine. MIT licensed.</p>
+  </div>
+  <div class="hero-shot">
+    <div class="frame"><img src="assets/today.webp" width="1598" height="752" alt="The Today page: four things for you to decide, three new proposals and today's plan grouped by project." data-i18n-alt="alt.today"></div>
+  </div>
+</header>
+
+<section class="sec" id="why">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="why.kicker">Why APA</span>
+    <h2 class="rise" data-i18n="why.h">Your Agent forgets the moment the window closes.</h2>
+    <p class="lead rise" data-i18n="why.lead">An Agent lives for one session. Your work doesn't. So you become the dispatcher: checking every terminal, repeating the background, remembering who still owes you an answer.</p>
+    <div class="why">
+      <div class="card rise">
+        <span class="label" data-i18n="why.without">What you stop doing</span>
+        <ul class="strike">
+          <li data-i18n="why.s1">Switching between three sessions to find the one waiting on you</li>
+          <li data-i18n="why.s2">Explaining the project again in every new session</li>
+          <li data-i18n="why.s3">Finding a finished result days later in some terminal</li>
+          <li data-i18n="why.s4">Remembering to chase a quote that never came back</li>
+          <li data-i18n="why.s5">Scrolling through chats to work out what is on your plate</li>
+        </ul>
+      </div>
+      <div class="card promise rise" style="--i:1">
+        <div>
+          <span class="label" data-i18n="why.with">With APA</span>
+          <b data-i18n="why.promise">One place keeps track. You answer the questions.</b>
+        </div>
+        <p data-i18n="why.promiseP">Items, decisions and hand-backs live in one record that you and every Agent read from, on the Web, on the command line and on your phone.</p>
+      </div>
+    </div>
+    <div class="grid g3">
+      <div class="card rise"><h3 data-i18n="why.c1h">It keeps going</h3><p data-i18n="why.c1p">The clock runs inside APA, not inside a chat. Due dates, follow-ups and work you handed out are still watched after every session ends.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="why.c2h">It asks instead of guessing</h3><p data-i18n="why.c2p">When something is yours to decide, you get one concrete question with options. Nothing else interrupts you.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="why.c3h">Your tools stay yours</h3><p data-i18n="why.c3p">Keep your Agent, your models and your data. APA runs next to them on your own machine.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-sunken" id="decide">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="decide.kicker">For you to decide</span>
+    <h2 class="rise" data-i18n="decide.h">One queue. One question at a time.</h2>
+    <p class="lead rise" data-i18n="decide.lead">Every session that needs you lands in the same place, as a real question with real options. Press a number key or write what you would rather do, and the work continues.</p>
+    <figure class="shot rise">
+      <div class="frame"><img src="assets/decide.webp" width="1598" height="752" loading="lazy" alt="For you to decide: each question is a card with numbered options and a recommendation." data-i18n-alt="alt.decide"></div>
+    </figure>
+    <div class="grid g4">
+      <div class="card rise"><h3 data-i18n="decide.c1h">Answer anywhere</h3><p data-i18n="decide.c1p">On the Web, or from your phone through a paired channel. One question, answered once.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="decide.c2h">No silent defaults</h3><p data-i18n="decide.c2p">A question never times out into an answer. If you don't reply, the work waits.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="decide.c3h">Decide for me, if you allow it</h3><p data-i18n="decide.c3p">Let an Agent answer for you in some projects or all. Every answer it gives is shown to you and can be withdrawn.</p></div>
+      <div class="card rise" style="--i:3"><h3 data-i18n="decide.c4h">See how it got here</h3><p data-i18n="decide.c4p">Replay any item: where it came from, which rules matched, who decided what.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="handoff">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="hand.kicker">Hand-offs</span>
+    <h2 class="rise" data-i18n="hand.h">Hand it off. See it come back.</h2>
+    <p class="lead rise" data-i18n="hand.lead">Give work to an executor: an Agent working in the background, a command-line tool, or a person. APA starts it, keeps time and puts the result back on the item you started from.</p>
+    <figure class="shot rise">
+      <div class="frame"><img src="assets/handback.webp" width="1598" height="752" loading="lazy" alt="An item waiting for review: the delegated sub-item is done and the reviewer's answer appears in the discussion." data-i18n-alt="alt.handback"></div>
+    </figure>
+    <div class="grid g4">
+      <div class="card rise"><h3 data-i18n="hand.c1h">@ an executor</h3><p data-i18n="hand.c1p">Mention an executor under an item and it starts. Its answer shows up as a reply to your comment.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="hand.c2h">Steer or stop</h3><p data-i18n="hand.c2p">Add instructions to a running job, where the executor supports it, or stop it. The item stays as it is.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="hand.c3h">Nothing stays "running" forever</h3><p data-i18n="hand.c3p">Work your Agent hands out with its own tools is recorded the same way, and checked until it reports back or runs out of time.</p></div>
+      <div class="card rise" style="--i:3"><h3 data-i18n="hand.c4h">Pick the model per job</h3><p data-i18n="hand.c4p">Each executor lists the models and thinking levels it offers. Set a default, or choose for a single hand-off.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-night" id="sources">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="src.kicker">Sources</span>
+    <h2 class="rise" data-i18n="src.h">The outside world, screened.</h2>
+    <p class="lead rise" data-i18n="src.lead">Mail, calendars and new issues come in on their own. Rules sort them first, and a model you choose looks at what rules can't decide. Anything worth a look becomes a proposal, without a notification.</p>
+    <div class="flow rise" role="list" aria-label="From event to item" data-i18n-aria="src.flowLabel">
+      <span class="step" role="listitem" data-i18n="src.f1">Something arrives</span><span class="arrow" aria-hidden="true">→</span>
+      <span class="step" role="listitem" data-i18n="src.f2">Rules screen it</span><span class="arrow" aria-hidden="true">→</span>
+      <span class="step" role="listitem" data-i18n="src.f3">A model helps, if you set one</span><span class="arrow" aria-hidden="true">→</span>
+      <span class="step" role="listitem" data-i18n="src.f4">Proposal</span><span class="arrow" aria-hidden="true">→</span>
+      <span class="step you" role="listitem" data-i18n="src.f5">You accept</span>
+    </div>
+    <ul class="chips rise">
+      <li data-i18n="src.k1">Mail</li><li data-i18n="src.k2">Calendar</li><li data-i18n="src.k3">Reminders</li><li data-i18n="src.k4">Code hosting</li><li data-i18n="src.k5">RSS and Atom</li><li data-i18n="src.k6">Any JSON over HTTP</li><li data-i18n="src.k7">Local folders</li><li data-i18n="src.k8">Webhooks</li><li data-i18n="src.k9">Things said in a chat</li>
+    </ul>
+    <div class="grid g3">
+      <div class="card rise"><h3 data-i18n="src.c1h">Choose per source</h3><p data-i18n="src.c1p">Turn events into proposals first, only mention them, or create items directly.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="src.c2h">Content, not commands</h3><p data-i18n="src.c2p">The body of an email or an issue is read as material. It is never treated as an instruction to your Agent.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="src.c3h">You decide what leaves</h3><p data-i18n="src.c3p">Choose how much of each source a model may see. With no model at all, the rules still work.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="permissions">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="perm.kicker">Permission cards</span>
+    <h2 class="rise" data-i18n="perm.h">You decide how far each Agent goes.</h2>
+    <p class="lead rise" data-i18n="perm.lead">Every Agent has a permission card. Its actions fall into ten groups, each allowed or not, and a new Agent starts with the first three. APA enforces the card itself; it is not a line in a prompt.</p>
+    <figure class="shot rise">
+      <div class="frame"><img src="assets/permissions.webp" width="1093" height="480" loading="lazy" alt="A permission card: viewing, organizing items and handling source events are allowed; deciding for you and changing everyday rules are not." data-i18n-alt="alt.perm"></div>
+    </figure>
+    <ul class="chips light rise" aria-label="The ten groups" data-i18n-aria="perm.groupsLabel">
+      <li class="open" data-i18n="perm.g1">View</li><li class="open" data-i18n="perm.g2">Organize items</li><li class="open" data-i18n="perm.g3">Handle source events</li><li data-i18n="perm.g4">Decide for me</li><li data-i18n="perm.g5">Change everyday rules and reminders</li><li data-i18n="perm.g6">Connect sources</li><li data-i18n="perm.g7">Data outbound</li><li data-i18n="perm.g8">Channels</li><li data-i18n="perm.g9">Agents and executors</li><li data-i18n="perm.g10">Permanent deletion</li>
+    </ul>
+    <div class="grid g4">
+      <div class="card rise"><h3 data-i18n="perm.c1h">Only you can do this</h3><p data-i18n="perm.c1p">Changing permission cards, issuing keys, your password, and who may answer in a channel. No setting opens these to an Agent.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="perm.c2h">Open it for a while</h3><p data-i18n="perm.c2p">Groups with bigger consequences can be opened for a limited time. Permanent deletion is only ever opened for a limited time.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="perm.c3h">No back door</h3><p data-i18n="perm.c3p">Background jobs follow the same card, including which tools they may use. By default they only see messages from people you trust.</p></div>
+      <div class="card rise" style="--i:3"><h3 data-i18n="perm.c4h">New rules start on trial</h3><p data-i18n="perm.c4p">A rule that acts on its own first shows what it would have done. You switch it on.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-sunken" id="context">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="ctx.kicker">Context</span>
+    <h2 class="rise" data-i18n="ctx.h">New session. No briefing.</h2>
+    <p class="lead rise" data-i18n="ctx.lead">Projects keep their materials and a guideline. When an Agent starts, it gets a short overview of what is open, then only what changed. It searches for the rest.</p>
+    <div class="grid g4">
+      <div class="card rise"><h3 data-i18n="ctx.c1h">One search for everything</h3><p data-i18n="ctx.c1p">Projects, items, progress, decisions and materials, in English, Chinese or both.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="ctx.c2h">Read one level at a time</h3><p data-i18n="ctx.c2p">Overview, project, item, original. Each step says how much there is, so an Agent's context never floods.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="ctx.c3h">Guidelines that stay in sync</h3><p data-i18n="ctx.c3p">A project's guideline is written out as a file your Agent reads, and edits made to that file come back.</p></div>
+      <div class="card rise" style="--i:3"><h3 data-i18n="ctx.c4h">Records, not a profile</h3><p data-i18n="ctx.c4p">What APA knows is items and decisions you can view, change and undo. Personal memory stays with your Agent.</p></div>
+    </div>
+    <figure class="shot rise">
+      <div class="frame"><img src="assets/calendar.webp" width="1598" height="752" loading="lazy" alt="The week view of the calendar: planned items with time slots, items with no set time, and due dates marked for you to decide." data-i18n-alt="alt.calendar"></div>
+      <figcaption data-i18n="ctx.cal">Give items a planned date and a time slot. The calendar shows what is due, what is waiting and what overlaps.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="sec" id="reminders">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="rem.kicker">Reminders</span>
+    <h2 class="rise" data-i18n="rem.h">Reminded when it matters. Quiet when it doesn't.</h2>
+    <p class="lead rise" data-i18n="rem.lead">APA watches replies you are waiting for and work that is due, and tells you at a sensible time, on a channel you chose.</p>
+    <div class="grid g2">
+      <div class="card rise">
+        <span class="label" data-i18n="rem.l1">Reminders</span>
+        <ul class="checks">
+          <li data-i18n="rem.r1">When a reply is late, APA proposes to nudge, wait longer or let it go.</li>
+          <li data-i18n="rem.r2">A weekday brief and a weekly review, out of the box.</li>
+          <li data-i18n="rem.r3">Quiet hours, merging and a daily limit are enforced, not suggested.</li>
+          <li data-i18n="rem.r4">New proposals never send a notification.</li>
+          <li data-i18n="rem.r5">Built-in phone push, a chat-app channel, or a program you write.</li>
+        </ul>
+      </div>
+      <div class="card rise" style="--i:1">
+        <span class="label" data-i18n="rem.l2">Picks up where it left off</span>
+        <ul class="checks">
+          <li data-i18n="rem.p1">Background jobs survive a restart of APA.</li>
+          <li data-i18n="rem.p2">Completion notices are never lost and never sent twice.</li>
+          <li data-i18n="rem.p3">Ending an item stops the jobs still working on it.</li>
+          <li data-i18n="rem.p4">After the machine sleeps, missed recurring work catches up once.</li>
+          <li data-i18n="rem.p5">Backups on demand, and a snapshot before every upgrade.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-night" id="day">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="day.kicker">A day with APA</span>
+    <h2 class="rise" data-i18n="day.h">You answer a few questions. That's the job.</h2>
+    <ol class="day">
+      <li class="rise"><time>08:30</time><p data-i18n="day.1"><b>The weekday brief is ready.</b> What came back overnight, what is due today, two things waiting for you.</p></li>
+      <li class="rise"><time>11:00</time><p data-i18n="day.2"><b>A renewal notice and a new issue arrive.</b> Both become proposals without a ping. You accept one later and dismiss the other.</p></li>
+      <li class="rise"><time>14:00</time><p data-i18n="day.3"><b>Your phone asks which branch to merge into.</b> Two options and a recommendation. You tap one; no laptop needed.</p></li>
+      <li class="rise"><time>15:00</time><p data-i18n="day.4"><b>You @ an executor under an item.</b> "Does this approach have a concurrency problem?" Its answer arrives as a reply.</p></li>
+      <li class="rise"><time>16:00</time><p data-i18n="day.5"><b>A quote is a week late.</b> APA says it is time to nudge, and your Agent sends the follow-up.</p></li>
+      <li class="rise"><time>22:00</time><p data-i18n="day.6"><b>Quiet hours.</b> Reminders wait for the morning. Background work carries on and stops when it needs you.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="sec sec-sunken" id="yours">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="own.kicker">Self-hosted and open source</span>
+    <h2 class="rise" data-i18n="own.h">Runs on your machine. Speaks your language.</h2>
+    <div class="facts">
+      <div class="grid g2">
+        <div class="card fact rise"><b data-i18n="own.f1b">One program</b><p data-i18n="own.f1p">The service, the Web console, the command line and the built-in automations ship as one binary.</p></div>
+        <div class="card fact rise" style="--i:1"><b data-i18n="own.f2b">One folder</b><p data-i18n="own.f2p">Everything APA keeps lives in one directory. Back it up, restore it, or delete it.</p></div>
+        <div class="card fact rise" style="--i:2"><b data-i18n="own.f3b">Works without a model</b><p data-i18n="own.f3p">Due dates, follow-ups and rules work on their own. Add a model, then an Agent, when you want more.</p></div>
+        <div class="card fact rise" style="--i:3"><b>English · 中文</b><p data-i18n="own.f4p">The Web console speaks English and Chinese, chosen per browser. Notifications and briefs follow your setting.</p></div>
+        <div class="card fact rise" style="--i:4"><b data-i18n="own.f5b">Your endpoints</b><p data-i18n="own.f5p">APA only calls the model endpoints and channels you configure. No account, nothing hosted by us.</p></div>
+        <div class="card fact rise" style="--i:5"><b data-i18n="own.f6b">MIT licensed</b><p data-i18n="own.f6p">Read it, change it, run it where you like. Extend it with automation packs, channels and Agent plugins.</p></div>
+      </div>
+      <div class="phone rise" style="--i:2">
+        <span class="label" data-i18n="own.phone">On a phone</span>
+        <img src="assets/phone-decide.webp" width="390" height="844" loading="lazy" alt="For you to decide on a phone-width screen." data-i18n-alt="alt.phone">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="not">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="not.kicker">Honest limits</span>
+    <h2 class="rise" data-i18n="not.h">What APA is not.</h2>
+    <ul class="nots">
+      <li class="rise"><b data-i18n="not.1b">Not a chat window or a coding tool</b><span data-i18n="not.1">That is your Agent's job. APA tracks whether anyone is on it and when to ask you.</span></li>
+      <li class="rise"><b data-i18n="not.2b">Not for teams</b><span data-i18n="not.2">One person, one APA.</span></li>
+      <li class="rise"><b data-i18n="not.3b">Not a decision maker</b><span data-i18n="not.3">It asks. You decide, or you choose exactly what an Agent may decide for you.</span></li>
+      <li class="rise"><b data-i18n="not.4b">Not hosted</b><span data-i18n="not.4">You install, configure and run it yourself. That takes more setup than a hosted product.</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec sec-sunken" id="start">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="start.kicker">Get started</span>
+    <h2 class="rise" data-i18n="start.h">Three steps to start.</h2>
+    <div class="grid g3 steps">
+      <div class="card rise"><h3 data-i18n="start.1h">Install</h3><p data-i18n="start.1p">Download a release archive, check it, and put <code>apa</code> on your PATH. Or build it from source.</p>
+<pre>sha256sum -c SHA256SUMS
+apa version</pre></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="start.2h">Start it</h3><p data-i18n="start.2p">Create the data folder, set a password, and open the address it prints.</p>
+<pre>apa init
+apa serve
+apa doctor  <span class="c"># self-check</span></pre></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="start.3h">Connect your Agent</h3><p data-i18n="start.3p">Install the plugin in your Agent (plugins are per Agent; one ships with this release), give it the address and a key, then set its permission card on the Web.</p>
+<pre>apa login --url &lt;url&gt; --token -
+apa guide</pre></div>
+    </div>
+    <div class="actions rise">
+      <a class="btn btn-ink" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.md" data-i18n="start.qs" data-i18n-href="href.qs">Read the quickstart</a>
+      <a class="btn btn-line" href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="start.src">Source code</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span data-i18n="foot.note">APA (awesome-personal-agent) · MIT License · An independent open-source project.</span>
+    <ul>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.md" data-i18n="foot.docs" data-i18n-href="href.docs">User guide</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.md" data-i18n="foot.sec" data-i18n-href="href.sec">Security</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/CHANGELOG.md" data-i18n="foot.log">Changelog</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/releases" data-i18n="foot.rel">Releases</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const zh = {
+    "skip": "跳到正文",
+    "nav.why": "为什么", "nav.decide": "等你决定", "nav.handoff": "派活", "nav.sources": "来源", "nav.permissions": "权限", "nav.context": "上下文", "nav.yours": "自托管", "nav.start": "开始使用",
+    "hero.pill": "0.2.0 版 · 开源 · 自托管",
+    "hero.tagline": "事情交给 Agent，<em>决定留给你。</em>",
+    "hero.lead": "Agent 干活很在行，可你不叫它就不动。APA 记着你手上有哪些事，会话关了也接着推进，只有真该你拍板时才来找你。",
+    "hero.start": "开始使用", "hero.how": "看看怎么用",
+    "hero.fine": "装在你自己机器上的一个程序，MIT 协议。",
+    "alt.today": "「今天」页：4 件等你决定、3 条新建议，以及按项目分组的今日安排。",
+    "why.kicker": "为什么需要 APA",
+    "why.h": "<span class=\"nb\">窗口一关，</span><span class=\"nb\">Agent 就忘了。</span>",
+    "why.lead": "Agent 只活在一次会话里，你的事却不是。于是你成了调度员：挨个翻终端，一遍遍交代背景，自己记着谁还欠你一个答复。",
+    "why.without": "这些事你不用再做",
+    "why.s1": "在三个会话之间来回切，找哪个在等你",
+    "why.s2": "每开一个新会话，把项目从头讲一遍",
+    "why.s3": "过了几天才在某个终端里看到早就做完的结果",
+    "why.s4": "自己记着去催一份迟迟没回的报价",
+    "why.s5": "翻聊天记录，拼凑自己手上到底有哪些事",
+    "why.with": "有了 APA",
+    "why.promise": "有一个地方替你记着。你只管回答问题。",
+    "why.promiseP": "事项、决定和交回的结果都在同一份记录里，你和每个 Agent 看到的都一样：网页、命令行、手机上都是。",
+    "why.c1h": "会话结束，事情不停", "why.c1p": "时钟在 APA 里，不在某个对话里。到期、跟进和派出去的活，每次会话结束后照样有人盯着。",
+    "why.c2h": "该问就问，不替你猜", "why.c2p": "真该你定的事，给你一个带选项的具体问题。别的事不打扰你。",
+    "why.c3h": "工具还是你的", "why.c3p": "Agent、模型和数据都留在你手里。APA 跑在你自己的机器上，挨着它们。",
+    "decide.kicker": "等你决定",
+    "decide.h": "<span class=\"nb\">一个队列，</span><span class=\"nb\">一次一个问题。</span>",
+    "decide.lead": "所有等你的会话都汇到同一个地方，每件都是有真实选项的具体问题。按数字键选一个，或者写下你的想法，事情就接着往下走。",
+    "alt.decide": "「等你决定」：每个问题一张卡，带编号选项和推荐项。",
+    "decide.c1h": "在哪都能答", "decide.c1p": "网页上答，或在手机上通过配对的渠道答。同一个问题，答一次就行。",
+    "decide.c2h": "不会默认替你选", "decide.c2p": "问题不会超时后自动选一个答案。你不回，事情就等着。",
+    "decide.c3h": "你点头，它才能替你定", "decide.c3p": "可以让 Agent 在部分或全部项目里替你回答。它的每个回答你都看得到，也都能撤回。",
+    "decide.c4h": "来龙去脉都能查", "decide.c4p": "任何事项都能回放：从哪来、命中了哪些规则、谁做了什么决定。",
+    "hand.kicker": "派活",
+    "hand.h": "<span class=\"nb\">交出去，</span><span class=\"nb\">也收得回来。</span>",
+    "hand.lead": "把活交给一个执行者：后台运行的 Agent、命令行工具，或者一个人。APA 负责拉起、计时，并把结果交回你最初那件事项上。",
+    "alt.handback": "一件待验收的事项：委派的子事项已完成，执行者的答复出现在讨论里。",
+    "hand.c1h": "在讨论里 @ 执行者", "hand.c1p": "在事项下 @ 一个执行者，它就开工。它的答复作为对你那条评论的回复出现。",
+    "hand.c2h": "中途补话或叫停", "hand.c2p": "执行者支持时，可以给正在跑的活补一句交代；也可以让它停下。事项本身不受影响。",
+    "hand.c3h": "不会一直「运行中」", "hand.c3p": "Agent 用自己的工具派出去的活也照样登记，一直核对到它交回或超时为止。",
+    "hand.c4h": "每次可选模型", "hand.c4p": "每个执行者列出可选的模型和思考档位。可以设默认值，也可以单次派活时另选。",
+    "src.kicker": "来源",
+    "src.h": "<span class=\"nb\">外面的消息，</span><span class=\"nb\">先筛一遍再说。</span>",
+    "src.lead": "邮件、日历、新 issue 自己进来。先过规则，规则定不了的再交给你选的模型。值得看的变成一条建议，不推送、不打扰。",
+    "src.flowLabel": "从消息到事项",
+    "src.f1": "消息进来", "src.f2": "规则先筛", "src.f3": "配了模型就让模型帮忙", "src.f4": "变成建议", "src.f5": "你点接受",
+    "src.k1": "邮件", "src.k2": "日历", "src.k3": "提醒事项", "src.k4": "代码托管", "src.k5": "RSS 与 Atom", "src.k6": "任意 HTTP JSON", "src.k7": "本地文件夹", "src.k8": "Webhook", "src.k9": "聊天里说到的事",
+    "src.c1h": "每个来源单独定", "src.c1p": "先变成建议、只提一句，或者直接建成事项。",
+    "src.c2h": "是材料，不是指令", "src.c2p": "邮件或 issue 的正文只当材料读，永远不会被当成给 Agent 的指令。",
+    "src.c3h": "外发多少你说了算", "src.c3p": "每个来源能给模型看多少，由你选。一个模型都不配，规则照样能用。",
+    "perm.kicker": "权限卡",
+    "perm.h": "<span class=\"nb\">每个 Agent 能做到哪一步，</span><span class=\"nb\">你来定。</span>",
+    "perm.lead": "每个 Agent 有一张权限卡。它能做的事分成十组，每组只有允许和不允许；新接入的 Agent 只开前三组。权限卡由 APA 自己执行，不是写在提示词里的一句话。",
+    "alt.perm": "一张权限卡：查看、整理事项、处理来源事件已允许；替我拍板、改日常规则与提醒未允许。",
+    "perm.groupsLabel": "十个权限组",
+    "perm.g1": "查看", "perm.g2": "整理事项", "perm.g3": "处理来源事件", "perm.g4": "替我拍板", "perm.g5": "改日常规则与提醒", "perm.g6": "接入来源", "perm.g7": "数据去向", "perm.g8": "渠道", "perm.g9": "Agent 与执行者", "perm.g10": "物理删除",
+    "perm.c1h": "只有你能做", "perm.c1p": "改权限卡、发钥匙、改口令、指定谁能在渠道里替你回答。任何设置都不能把这些开给 Agent。",
+    "perm.c2h": "可以只开一段时间", "perm.c2p": "后果大的组可以限时开放；物理删除只能限时开放。",
+    "perm.c3h": "后台运行没有后门", "perm.c3p": "后台运行看同一张权限卡，连能用哪些工具也由它定。默认只看你信任的人发来的消息。",
+    "perm.c4h": "新规则先试运行", "perm.c4p": "会自己动手的规则，先给你看它本来会做什么，由你切成自动。",
+    "ctx.kicker": "上下文",
+    "ctx.h": "<span class=\"nb\">开新会话，</span><span class=\"nb\">不用再交代。</span>",
+    "ctx.lead": "项目带着材料和规范。Agent 一开工就拿到一份简短的概览，之后只收变化，其余的自己去搜。",
+    "ctx.c1h": "一处搜全部", "ctx.c1p": "项目、事项、进展、决定和材料，中文、英文、中英混排都能搜。",
+    "ctx.c2h": "一层一层往下读", "ctx.c2p": "概览、项目、事项、原文。每一层都说明还有多少，Agent 的上下文不会一下被塞满。",
+    "ctx.c3h": "规范两边同步", "ctx.c3p": "项目规范会写成文件给 Agent 读，在文件里改了也会同步回来。",
+    "ctx.c4h": "是记录，不是画像", "ctx.c4p": "APA 记的是事项和决定，你能查、能改、能撤。个人记忆留在 Agent 那边。",
+    "alt.calendar": "日历周视图：带时段的计划事项、未定时的事项，以及标着「等你决定」的截止日。",
+    "ctx.cal": "给事项定计划日期和时段。日历上能看出哪些到期、哪些在等、哪些时间重叠。",
+    "rem.kicker": "提醒",
+    "rem.h": "<span class=\"nb\">该提醒时提醒，</span><span class=\"nb\">不该时安静。</span>",
+    "rem.lead": "APA 盯着你在等的回复和到期的事，在合适的时候，从你选的渠道告诉你。",
+    "rem.l1": "提醒",
+    "rem.r1": "回复迟了，APA 会提议催一下、再等等，或者算了。",
+    "rem.r2": "工作日简报和每周回顾，开箱即用。",
+    "rem.r3": "免打扰时段、合并和每日上限由系统执行，不是建议。",
+    "rem.r4": "新建议从不推送。",
+    "rem.r5": "内置手机推送、聊天应用渠道，也可以接你自己写的程序。",
+    "rem.l2": "中断了也能接上",
+    "rem.p1": "APA 重启，后台运行不丢。",
+    "rem.p2": "完成通知不丢失，也不重复。",
+    "rem.p3": "事项结束，还在干这件事的运行一并停下。",
+    "rem.p4": "机器睡眠醒来后，错过的定时安排补跑一次。",
+    "rem.p5": "随时可备份，每次升级前自动留快照。",
+    "day.kicker": "APA 的一天",
+    "day.h": "<span class=\"nb\">你回答几个问题，</span><span class=\"nb\">就够了。</span>",
+    "day.1": "<b>工作日简报到了。</b>夜里交回了什么、今天什么到期、两件事等你决定。",
+    "day.2": "<b>一封续保通知、一个新 issue 进来。</b>都变成建议，不推送。你有空时接受一条、忽略一条。",
+    "day.3": "<b>手机上问你合到哪个分支。</b>两个选项加一个推荐，点一下就行，不用开电脑。",
+    "day.4": "<b>你在一件事项下 @ 了一个执行者。</b>「这个方案有没有并发问题？」它的答复作为回复出现。",
+    "day.5": "<b>一份报价晚了一周。</b>APA 判断该催了，你让 Agent 发了跟进。",
+    "day.6": "<b>免打扰开始。</b>提醒留到明早。后台的活接着做，需要你决定时就停下等。",
+    "own.kicker": "自托管，开源",
+    "own.h": "<span class=\"nb\">跑在你的机器上，</span><span class=\"nb\">说你的语言。</span>",
+    "own.f1b": "一个程序", "own.f1p": "服务、网页工作台、命令行和内置的自动化，都在一个二进制文件里。",
+    "own.f2b": "一个文件夹", "own.f2p": "APA 保存的东西都在一个目录里。备份、恢复、删除都简单。",
+    "own.f3b": "没有模型也能用", "own.f3p": "到期、跟进和规则自己就能跑。想要更多，再加模型，再接 Agent。",
+    "own.f4p": "网页工作台支持中文和英文，按浏览器分别选择。通知和简报跟随部署设置。",
+    "own.f5b": "端点由你配", "own.f5p": "APA 只调用你配置的模型端点和渠道。不用注册账号，我们不托管任何东西。",
+    "own.f6b": "MIT 协议", "own.f6p": "随便读、随便改、想在哪跑就在哪跑。可以用自动化包、渠道和 Agent 插件来扩展。",
+    "own.phone": "手机上",
+    "alt.phone": "手机宽度下的「等你决定」。",
+    "not.kicker": "说清楚边界",
+    "not.h": "<span class=\"nb\">APA 不是什么。</span>",
+    "not.1b": "不是聊天窗口，也不是编程工具", "not.1": "那是 Agent 的事。APA 管的是有没有人在做、什么时候该问你。",
+    "not.2b": "不做团队协作", "not.2": "一个人，一个 APA。",
+    "not.3b": "不替你做决定", "not.3": "它只问，你来定；或者由你明确划定 Agent 能替你定哪些事。",
+    "not.4b": "不是托管服务", "not.4": "要你自己安装、配置、运行，比托管产品多花些功夫。",
+    "start.kicker": "开始使用",
+    "start.h": "<span class=\"nb\">三步开始。</span>",
+    "start.1h": "安装", "start.1p": "下载发布包，校验后把 <code>apa</code> 放进 PATH。也可以从源码构建。",
+    "start.2h": "启动", "start.2p": "建数据目录、设口令，打开它打印出来的地址。",
+    "start.3h": "接入你的 Agent", "start.3p": "在 Agent 里装上插件（插件按 Agent 提供，本版附带一个），给它地址和钥匙，再到网页上设好它的权限卡。",
+    "start.qs": "阅读快速上手", "start.src": "查看源码",
+    "href.qs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.zh-CN.md",
+    "href.docs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.zh-CN.md",
+    "href.sec": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.zh-CN.md",
+    "foot.note": "APA（awesome-personal-agent）· MIT 协议 · 独立的开源项目。",
+    "foot.docs": "用户文档", "foot.sec": "安全说明", "foot.log": "更新记录", "foot.rel": "下载发布包"
+  };
+  const titles = { en: document.title, zh: "APA · 事情交给 Agent，决定留给你" };
+  const root = document.documentElement;
+  root.classList.add("js");
+
+  // Remember the English originals so switching back needs no second dictionary.
+  const en = new Map();
+  const nodes = (sel) => document.querySelectorAll(sel);
+  nodes("[data-i18n]").forEach((el) => en.set(el, { html: el.innerHTML, href: el.getAttribute("href") }));
+  nodes("[data-i18n-alt]").forEach((el) => en.set(el, { alt: el.alt }));
+  nodes("[data-i18n-aria]").forEach((el) => en.set(el, Object.assign(en.get(el) || {}, { aria: el.getAttribute("aria-label") })));
+
+  const btn = document.getElementById("lang");
+  function apply(lang) {
+    const z = lang === "zh";
+    root.lang = z ? "zh-CN" : "en";
+    document.title = titles[z ? "zh" : "en"];
+    nodes("[data-i18n]").forEach((el) => {
+      const k = el.dataset.i18n, o = en.get(el);
+      el.innerHTML = z && zh[k] ? zh[k] : o.html;
+      const hk = el.dataset.i18nHref;
+      if (hk) el.setAttribute("href", z ? zh[hk] : o.href);
+    });
+    nodes("[data-i18n-alt]").forEach((el) => { el.alt = z ? zh[el.dataset.i18nAlt] : en.get(el).alt; });
+    nodes("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", z ? zh[el.dataset.i18nAria] : en.get(el).aria); });
+    btn.textContent = z ? "EN" : "中文";
+    btn.setAttribute("aria-label", z ? "Switch to English" : "切换到中文");
+  }
+
+  // Choice order: ?lang=, then the saved choice, then the browser language (same rule as the Web console).
+  const q = new URLSearchParams(location.search).get("lang");
+  let saved = null;
+  try { saved = localStorage.getItem("apa-site-lang"); } catch (e) {}
+  let lang = q === "zh" || q === "en" ? q : saved || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  apply(lang);
+  btn.addEventListener("click", () => {
+    lang = lang === "zh" ? "en" : "zh";
+    apply(lang);
+    try { localStorage.setItem("apa-site-lang", lang); } catch (e) {}
+  });
+
+  // Reveal on scroll, once per element.
+  const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
+    es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+  }, { rootMargin: "0px 0px -8% 0px" }) : null;
+  nodes(".rise").forEach((el) => io ? io.observe(el) : el.classList.add("in"));
+  requestAnimationFrame(() => root.classList.add("loaded"));
+})();
+</script>
+</body>
+</html>
