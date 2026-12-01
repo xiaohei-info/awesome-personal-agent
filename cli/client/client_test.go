@@ -365,7 +365,7 @@ func TestRunContextFileDecidesTheRunIdentity(t *testing.T) {
 	if r := apa(t, map[string]string{}, home, "", "login", "--url", f.URL, "--token", "saved"); r.code != 0 {
 		t.Fatalf("%+v", r)
 	}
-	stale := map[string]string{"APA_RUN": "run_stale", "APA_TOKEN": "stale-token", "APA_URL": "http://127.0.0.1:1"}
+	stale := map[string]string{"APA_RUN": "run_stale", "APA_TOKEN": "stale-token", "APA_URL": f.URL + "/"}
 	with := func(path string) map[string]string {
 		env := map[string]string{"APA_RUN_CONTEXT": path}
 		for k, v := range stale {
@@ -397,6 +397,36 @@ func TestRunContextFileDecidesTheRunIdentity(t *testing.T) {
 		if r.code != 3 || len(f.tokens()) != n || !strings.Contains(r.errOut, "run context") {
 			t.Fatalf("%s: %+v seen=%v", path, r, f.tokens())
 		}
+	}
+}
+
+// 显式 APA_URL 指向另一个实例时拒绝执行（退出 2，不发请求，不打印凭据），不再被运行上下文静默盖过；一致或未设置时照常（§7.7）。
+func TestExplicitURLConflictingWithRunContextIsRefused(t *testing.T) {
+	f := newFake(t, "ctx-token")
+	other := newFake(t, "tmp-token")
+	file := filepath.Join(t.TempDir(), "run_1")
+	if err := os.WriteFile(file, []byte(`{"run":"run_1","url":"`+f.URL+`","token":"ctx-token"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+
+	r := apa(t, map[string]string{"APA_RUN_CONTEXT": file, "APA_URL": other.URL, "APA_TOKEN": "tmp-token"}, home, "", "items")
+	if r.code != 2 || len(f.tokens()) != 0 || len(other.tokens()) != 0 ||
+		!strings.Contains(r.errOut, other.URL) || !strings.Contains(r.errOut, f.URL) || !strings.Contains(r.errOut, "env -u APA_RUN_CONTEXT") ||
+		strings.Contains(r.errOut, "ctx-token") || strings.Contains(r.errOut, "tmp-token") {
+		t.Fatalf("conflict: %+v ctx=%v other=%v", r, f.tokens(), other.tokens())
+	}
+
+	for name, env := range map[string]map[string]string{
+		"same url":  {"APA_RUN_CONTEXT": file, "APA_URL": f.URL, "APA_TOKEN": "tmp-token"},
+		"url unset": {"APA_RUN_CONTEXT": file},
+	} {
+		if r := apa(t, env, home, "", "items"); r.code != 0 {
+			t.Fatalf("%s: %+v", name, r)
+		}
+	}
+	if got := f.tokens(); len(got) != 2 || got[0] != "Bearer ctx-token" || got[1] != "Bearer ctx-token" {
+		t.Fatalf("tokens = %v", got)
 	}
 }
 

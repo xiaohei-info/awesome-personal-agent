@@ -123,7 +123,8 @@ func (e ExitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)
 
 // Main 运行 CLI 并返回退出码。成功输出到 stdout，错误体（code/why/next）输出到 stderr。
 func Main(args []string, env Env) int {
-	c := &Ctx{Env: withRunContext(env)}
+	runEnv, err := withRunContext(env)
+	c := &Ctx{Env: runEnv}
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
@@ -142,7 +143,9 @@ func Main(args []string, env Env) int {
 			rest = append(rest, a)
 		}
 	}
-	err := c.dispatch(rest)
+	if err == nil { // 显式 APA_URL 与运行上下文冲突时不执行任何命令
+		err = c.dispatch(rest)
+	}
 	if err == nil {
 		return domain.ExitOK
 	}
