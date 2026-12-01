@@ -7,7 +7,7 @@ No wrapper installer is required: symlink the plugins, enable them in Hermes, co
 ## Prerequisites
 
 - `apa` CLI installed on `PATH` (or set `APA_BIN=/path/to/apa`), and APA kernel running (`apa serve`).
-- An APA Agent token created in APA Web (`Settings › Tokens` or `apa token create`).
+- An APA key for this Agent, issued by you in APA Web under **Settings › Agents** (keys are only issued in the web console; there is no CLI command for it).
 - Hermes Agent v0.23.0 or later (required for `register_system_prompt_section`, `register_session_env`, and `terminal.client_env_passthrough` per-session run context isolation).
 
 ## Included Plugins
@@ -54,8 +54,8 @@ hermes plugins enable apa-wake
 Expose these variables to your Hermes gateway and CLI sessions (for example in your Hermes profile `.env`, systemd unit, or shell profile):
 
 ```sh
-export APA_URL="http://127.0.0.1:8787"          # Your APA kernel base URL
-export APA_TOKEN="apa_your_agent_token_here"    # Agent/worker token from APA Web
+export APA_URL="http://127.0.0.1:7777"          # Your APA kernel base URL
+export APA_TOKEN="apa_your_agent_key_here"      # The key issued in APA Web
 # Optional: set if `apa` is not on the gateway's PATH
 # export APA_BIN="/usr/local/bin/apa"
 # Optional (only for apa-wake main-session wake/notices):

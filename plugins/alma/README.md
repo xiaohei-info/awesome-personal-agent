@@ -7,7 +7,7 @@ No wrapper installer is required: symlink this directory into `~/.config/alma/pl
 ## Prerequisites
 
 - `apa` CLI installed on `PATH` (or set `APA_BIN=/path/to/apa`), and APA kernel running (`apa serve`).
-- An APA Agent token created in APA Web (`Settings › Tokens` or `apa token create`).
+- An APA key for this Agent, issued by you in APA Web under **Settings › Agents** (keys are only issued in the web console; there is no CLI command for it).
 - Alma desktop app / local server running (default `http://127.0.0.1:23001`) and Node.js 20+ on `PATH`.
 
 ## What Is Included
@@ -15,13 +15,13 @@ No wrapper installer is required: symlink this directory into `~/.config/alma/pl
 | File / Directory | Role |
 |---|---|
 | `manifest.json` + `main.mjs` | Native Alma plugin (`id: "apa-alma"`). Registers APA tools and hooks on activation. |
-| `lib/inject.mjs` | Standing instructions (`chat.system.transform`, with automatic first-turn fallback) and per-turn incremental ledger injection (`chat.message.willSend` -> `apa context --session <threadId> --scope cwd --format inject`). |
-| `lib/prefer_delegate.mjs` | Opt-in switch (`APA_ALMA_PREFER_DELEGATE=1`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` via system-prompt override (`chat.system.transform`) and hard interception (`tool.willExecute`). |
-| `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, dropping APA runs/notices locally) and per-run `<run_dir>/usage.json` accumulation. |
-| `lib/receipt.mjs` | Dispatch & completion receipt capture (`tool.didExecute`, `chat.subagent.didComplete`, bound to `context.threadId` / `$ALMA_THREAD_ID`). |
-| `lib/tools.mjs` | Native `apa_*` tools (`apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`, `apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_item_thread`, `apa_dispatch`, `apa_item_history`, `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`, `apa_declare_headless`) and `tool.willExecute` `read`/`edit`/`full` access gating. |
+| `lib/inject.mjs` | Standing instructions (`apa guide --template`, prepended to the first turn of each thread; Alma does not emit `chat.system.transform` to plugins) and per-turn incremental ledger injection (`chat.message.willSend` -> `apa context --session <threadId> --scope cwd --format inject`). |
+| `lib/prefer_delegate.mjs` | Opt-in switch (`APA_ALMA_PREFER_DELEGATE=1`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` via first-turn guidance and hard interception (`tool.willExecute`). |
+| `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, session and harness in the `X-APA-Session` / `X-APA-Harness` headers, dropping APA runs/notices locally) and per-run `<run_dir>/usage.json` accumulation. |
+| `lib/receipt.mjs` | Dispatch & completion receipt capture (`tool.didExecute`, `chat.subagent.didComplete`): `apa dispatch add` on the `itm_` item named in the task (or `--assignee` + `--executor` when none), and `apa report --session <taskId> --outcome done|blocked` with evidence taken from the result. Runs only under the calling thread's identity. |
+| `lib/tools.mjs` | Native `apa_*` tools (`apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`, `apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_item_thread`, `apa_dispatch`, `apa_item_history`, `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`, `apa_declare_headless`, `apa_wake_cli`) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread; a call whose thread is unknown is refused, never run with the host key. Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins, `apa_wake_cli` and `apa_declare_headless` are refused in every tier. |
 | `lib/run_context.mjs` | Per-thread `threadId -> APA_RUN_CONTEXT` binding store (under `${APA_ALMA_STATE_DIR:-~/.config/alma/apa-state}/bindings/`) for cross-thread credential isolation and fail-closed background runs. |
-| `lib/wake.mjs` | Opt-in poller (`GET /v1/deliveries/next`) that exchanges run credentials (`POST /v1/runs/{id}/credential`), routes wake/notice turns into Alma (`POST /api/personal/inbound` with `source: "apa"`, equivalent to `alma personal inbound --source apa`, or `POST /api/threads/<APA_WAKE_THREAD_ID>/send`), and exposes `apa_wake_cli`. |
+| `lib/wake.mjs` | Opt-in poller (`GET /v1/deliveries/next`) that exchanges run credentials (`POST /v1/runs/{id}/credential`), routes wake/notice turns into Alma (`POST /api/personal/inbound` with `source: "apa"`, equivalent to `alma personal inbound --source apa`, or `POST /api/threads/<APA_WAKE_THREAD_ID>/send`), and exposes `apa_wake_cli`, usable only for a run this poller claimed, from the thread it woke, and never from a background run. |
 | `headless/alma-headless-run` | Thin Node.js headless runner talking directly to Alma's local REST/WebSocket API (`localhost:23001`): thread create/resume, `threadId -> APA_RUN_CONTEXT` binding, structured JSON terminal output, fallback `usage.json`, and timeout/WebSocket `stop_generation` cancellation. |
 | `headless/declaration.json` | Native APA harness declaration for Alma (`harness: "alma"`). |
 
@@ -48,8 +48,8 @@ ln -sfn "$PWD/headless/alma-headless-run" "$HOME/.local/bin/alma-headless-run"
 Expose these variables to Alma's server environment (e.g. shell profile / launchctl / Alma startup environment):
 
 ```sh
-export APA_URL="http://127.0.0.1:8787"          # Your APA kernel base URL
-export APA_TOKEN="apa_your_agent_token_here"    # Agent/worker token from APA Web
+export APA_URL="http://127.0.0.1:7777"          # Your APA kernel base URL
+export APA_TOKEN="apa_your_agent_key_here"      # The key issued in APA Web
 # Optional: set if `apa` is not on Alma's PATH
 # export APA_BIN="/usr/local/bin/apa"
 # Optional: override Alma local API URL (default http://127.0.0.1:23001)
@@ -79,7 +79,7 @@ export APA_ALMA_PREFER_DELEGATE=1
 ```
 
 When enabled:
-- **Soft guidance (`chat.system.transform`)**: replaces/overrides Alma's built-in "Coding work always goes to herdr" rule so coding tasks pick or create an APA `--parent` item and a startable `--assignee` executor, then launch via `apa delegate --start`.
+- **Soft guidance (first turn of each thread)**: guidance that overrides Alma's built-in "Coding work always goes to herdr" rule so coding tasks pick or create an APA `--parent` item and a startable `--assignee` executor, then launch via `apa delegate --start`. Alma does not let plugins rewrite its system prompt, so the built-in rule text itself stays.
 - **Hard interception (`tool.willExecute`)**: cancels `Bash` calls invoking `alma herdr new` / `alma herdr send` and `Skill` calls loading `herdr`, returning a clear guidance message pointing to `apa delegate --start` (without rewriting command arguments).
 
 ## 3. Enable the Plugin in Alma
@@ -109,7 +109,7 @@ apa executors       # Lists confirmed executors (Alma should appear as startable
 
 ## Running Tests (Developers)
 
-All tests use temporary directories and mock HTTP/WebSocket servers and never touch `~/.apa/`, `~/.hermes/`, or `~/.config/alma/`:
+All tests use temporary directories and never touch `~/.apa/`, `~/.hermes/`, or `~/.config/alma/`. `real_kernel.test.mjs` builds `apa` from this repo (needs `web/dist`, or set `APA_TEST_BIN`) and runs a throwaway `apa serve` on a free loopback port to check capture and receipt calls against the real kernel and CLI:
 
 ```sh
 go test ./plugins/alma/headless/...
