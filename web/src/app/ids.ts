@@ -118,7 +118,7 @@ export const DOCTOR_CODE = [
   "source_tool_version", "source_tool_missing", "source_tool_config", "source_tool_failed", "source_creds_missing", "source_webhook_key_missing",
   "packs_no_loader", "packs_ok", "packs_rejected", "pack_rejected",
   "host_none", "host_ok", "host_attention", "host_ready", "host_ready_no_selfcheck", "host_headless_missing", "host_selfcheck_failed",
-  "host_hook_missing",
+  "host_hook_missing", "host_plugins_current", "host_plugins_stale",
   "overlaps_skipped", "overlaps_none", "overlaps_found", "overlap",
   "channels_none", "channels_ok", "channels_backlog", "channel_ok", "channel_backlog", "channel_orphan", "export_ok",
   "secrets_none", "secrets_ok", "secrets_key_missing", "secrets_key_mode", "secrets_unreadable",

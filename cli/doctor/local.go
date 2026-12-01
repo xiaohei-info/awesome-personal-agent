@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -307,6 +308,38 @@ func hostChecks(ctx context.Context, in Input, f kdoctor.Facts) (host, overlaps 
 	}
 	sort.Slice(overlaps.Details, func(i, j int) bool { return overlaps.Details[i].Subject < overlaps.Details[j].Subject })
 	return host, overlaps
+}
+
+// pluginLinks 核对 deploy/launchd/update.sh 切过的宿主插件链接（记在 <插件根>/links）是否都指向本二进制那一版的安装目录：
+// 指向源码检出或旧版本时，宿主进程加载的插件与内核不同版本。没有 links 文件（没按版本装过插件）就不查。
+func pluginLinks(dir string, host *kdoctor.Check) {
+	if dir == "" {
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "links"))
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return
+	}
+	var stale, fix []string
+	for _, link := range strings.Fields(string(data)) {
+		target, err := os.Readlink(link)
+		if err == nil && strings.HasPrefix(filepath.Clean(target), dir+string(filepath.Separator)) {
+			continue
+		}
+		stale = append(stale, link)
+		if fx := "sh " + filepath.Join(dir, filepath.Base(filepath.Dir(target)), "install.sh") + " --if-linked"; err == nil && !slices.Contains(fix, fx) {
+			fix = append(fix, fx)
+		}
+	}
+	d := kdoctor.Detail{Subject: "plugin links", Status: kdoctor.OK, Code: kdoctor.CodeHostPluginsCurrent, Data: map[string]any{"installed": dir},
+		Why: "the Agent plugin links point to the plugins installed with this version"}
+	if len(stale) > 0 {
+		d.Status, d.Code, d.Data["stale"] = kdoctor.Warning, kdoctor.CodeHostPluginsStale, stale
+		d.Why = "these Agent plugin links do not point to the plugins of this version (a source checkout or an older version): " + strings.Join(stale, ", ")
+		d.Next = strings.Join(append(fix, "restart the Agent processes that load them"), "; ")
+		host.Code, host.Why, host.Next = kdoctor.CodeHostAttention, "an Agent plugin needs attention; see details", "fix what the details name"
+	}
+	host.Add(d)
 }
 
 // ---- 工具适配来源（§9.7） ----
