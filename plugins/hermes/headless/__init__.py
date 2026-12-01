@@ -53,7 +53,15 @@ def check_command():
     """headless.check (design §6.17): this Python running tools/check.py on the handle of a dispatch Hermes recorded,
     with the paseo Hermes itself finds, so the kernel's PATH does not matter. Exit codes as in dispatch.check."""
     paseo = shutil.which("paseo")
-    return [sys.executable, str(HERE.parent / "tools" / "check.py"), *(["--paseo", paseo] if paseo else []), "{handle}"]
+    return [sys.executable, str(_tools_dir() / "check.py"), *(["--paseo", paseo] if paseo else []), "{handle}"]
+
+
+def _tools_dir():
+    """apa-tools by the link Hermes loads it from (<plugins>/apa-tools beside this plugin's own link), not resolved:
+    update.sh re-points the links at each version's directory, so the declaration stays the same across upgrades and
+    the owner is not asked again. Without that link (run from a checkout or a release directory) the sibling tools/."""
+    linked = pathlib.Path(os.path.abspath(__file__)).parent.parent / "apa-tools"
+    return linked if linked.resolve() == HERE.parent / "tools" else HERE.parent / "tools"
 
 
 def _declare(args, session_id=None, **_):

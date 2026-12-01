@@ -105,6 +105,30 @@ def test_start_up_sync_retries_only_while_the_kernel_is_unreachable(fake_apa, mo
     assert h._sync(sleep=waits.append)["exit_code"] == 4 and waits == [0]
 
 
+def test_declaration_is_the_same_across_installed_versions(tmp_path, monkeypatch):
+    # update.sh installs each version to its own directory and re-points Hermes' apa-* links (install.sh). Hermes loads
+    # the plugin through the link, so the declaration must name the link, not the version directory: an unchanged
+    # declaration is dropped by the kernel and the owner is not asked to confirm it again after an upgrade.
+    plugins = tmp_path / "hermes-home" / "plugins"
+    plugins.mkdir(parents=True)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    bodies = []
+    for version in ("0.2.0-aaaaaaa", "0.2.1-bbbbbbb"):
+        installed = tmp_path / "share" / version / "hermes"
+        shutil.copytree(HEADLESS.parent, installed, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        subprocess.run(["sh", str(installed / "install.sh"), str(installed)], check=True, capture_output=True,
+                       env={"HERMES_HOME": str(tmp_path / "hermes-home"), "PATH": "/usr/bin:/bin"})
+        h = load_headless(plugins / "apa-headless")
+        monkeypatch.setattr(h.readiness, "current", lambda: [])
+        bodies.append(json.dumps(h.declaration()))
+    assert bodies[0] == bodies[1]
+    assert json.loads(bodies[0])["headless"]["check"]["command"][1] == str(plugins / "apa-tools" / "check.py")
+
+
+def test_declared_check_without_links_is_the_sibling_tools():
+    assert load_headless().check_command()[1] == str(HEADLESS.parent / "tools" / "check.py")
+
+
 def test_declare_passes_the_kernel_verdict_through(fake_apa, monkeypatch):
     monkeypatch.setenv("FAKE_EXIT", "2")
     monkeypatch.setenv("FAKE_STDERR", "bad declaration")
