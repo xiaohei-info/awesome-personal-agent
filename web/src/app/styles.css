@@ -400,7 +400,7 @@ pre code { padding: 0; background: none; }
 
 @media (max-width: 820px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .shell > nav { position: sticky; top: 0; z-index: 10; height: auto; flex-direction: row; align-items: center; gap: 4px; padding: 8px 10px; overflow-x: auto; border-right: 0; }
+  .shell > nav { position: static; height: auto; flex-direction: row; align-items: center; gap: 4px; padding: 8px 10px; overflow-x: auto; border-right: 0; }
   .shell > nav .brand, .shell > nav h2 { display: none; }
   .shell > nav ul { display: flex; gap: 2px; } .shell > nav a { white-space: nowrap; gap: 6px; padding: 8px 10px; }
   .shell > nav { padding: 8px 6px; gap: 2px; } .shell > nav a { min-height: 44px; padding: 8px 6px; }
