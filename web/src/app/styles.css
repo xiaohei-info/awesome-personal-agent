@@ -391,7 +391,7 @@ pre code { padding: 0; background: none; }
 /* The pitch is the homepage hero: night with a warm glow at the top, a large serif line, the second half in light vermilion. */
 .login .pitch { display: flex; flex-direction: column; justify-content: center; padding: 8vh 7vw; background: radial-gradient(120% 80% at 50% 0%, var(--night-glow) 0%, var(--night) 60%); }
 .login .pitch p.big { margin: 28px 0 18px; font: 700 clamp(32px, 3.8vw, 52px)/1.2 var(--serif); letter-spacing: -.01em; }
-.login .pitch p.big em { font-style: normal; color: color-mix(in oklch, var(--seal) 65%, var(--night-ink)); }
+.login .pitch p.big em { font-style: normal; color: var(--logo-seal-night); }
 .login .pitch p.sub { max-width: 30em; color: var(--ink-2); font-size: 17px; line-height: 1.55; }
 .login .gate { display: flex; flex-direction: column; justify-content: center; padding: 8vh 6vw; }
 .login .gate h1 { font-size: 30px; margin-bottom: 18px; }
