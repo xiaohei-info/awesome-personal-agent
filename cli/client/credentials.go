@@ -23,10 +23,12 @@ type Credentials struct {
 // APA_PROJECT：工具若在 harness 的常驻进程里执行，这些变量是拉起那个进程的运行留下的，不是这次运行的。
 // 文件读不到（运行已结束）时身份留空但仍是运行模式：请求一律未认证，绝不回退到本机凭据。
 // PATH 带运行标记却没有 APA_RUN_CONTEXT，说明 harness 没放行它，同样按运行模式拒绝，不用环境里的其他凭据。
-func withRunContext(env Env) Env {
+// 环境里的 APA_URL 与上下文文件指向不同实例时不静默盖过，返回错误拒绝执行：那是调用者显式要连另一个实例。
+// 只比地址：常驻进程留下的 APA_TOKEN 是先前运行的，与本次不同是常态，不能据此判定。
+func withRunContext(env Env) (Env, error) {
 	path := env.Getenv(EnvRunContext)
 	if path == "" && !runMarked(env.Getenv("PATH")) {
-		return env
+		return env, nil
 	}
 	var rc struct {
 		Run     string `json:"run"`
@@ -40,6 +42,10 @@ func withRunContext(env Env) Env {
 	}
 	if err != nil || rc.Run == "" {
 		rc.Run, rc.Token = "unknown", ""
+	}
+	if explicit := env.Getenv(EnvURL); explicit != "" && rc.URL != "" && strings.TrimRight(explicit, "/") != strings.TrimRight(rc.URL, "/") {
+		return env, usage("APA_URL ("+explicit+") points to a different APA instance than this run's context ("+rc.URL+")",
+			"to operate on another instance, run the command in an environment without the run context (for example env -u APA_RUN_CONTEXT); otherwise unset APA_URL")
 	}
 	base := env.Getenv
 	env.Getenv = func(k string) string {
@@ -57,7 +63,7 @@ func withRunContext(env Env) Env {
 		}
 		return base(k)
 	}
-	return env
+	return env, nil
 }
 
 func runMarked(path string) bool {
