@@ -13,13 +13,15 @@ import { createWakeService } from "./lib/wake.mjs";
 
 export async function activate(context) {
   const logger = context?.logger || console;
+  const pluginConfig = context?.config || null;
   const disposables = [];
 
-  const injector = createInjector({ logger });
+  const injector = createInjector({ logger, config: pluginConfig });
   const capturer = createCapturer({ logger });
   const receipts = createReceiptCapturer({ logger });
   const wake = createWakeService({ logger });
   const toolbox = createToolbox({
+    config: pluginConfig,
     getWakeStatus: () => wake.readiness(),
   });
 

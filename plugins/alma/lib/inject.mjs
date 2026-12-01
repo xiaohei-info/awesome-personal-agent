@@ -14,8 +14,9 @@
  *   instructions once so the model still receives them.
  */
 import { INJECT_TIMEOUT_MS, runApa } from "./apa.mjs";
+import { DELEGATE_GUIDANCE, isPreferDelegateEnabled, rewriteSystemPromptForDelegate } from "./prefer_delegate.mjs";
 
-export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, logger = console } = {}) {
+export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, config = null, logger = console } = {}) {
   const seenThreads = new Set();
   const systemInjectedThreads = new Set();
   let cachedGuide = null;
@@ -40,20 +41,36 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
 
   /**
    * Hook: `chat.system.transform`
-   * Appends APA standing instructions to `output.systemPrompt`.
+   * 1. When `APA_ALMA_PREFER_DELEGATE` (or config `preferDelegate`) is enabled,
+   *    replaces/overrides Alma's built-in herdr coding rule with `apa delegate --start` guidance.
+   * 2. Appends APA standing instructions to `output.systemPrompt`.
    */
   async function onSystemTransform(input, output) {
     try {
       const threadId = input?.threadId || "";
-      const guide = await fetchGuide(threadId);
-      if (!guide) return;
-      const base = output?.systemPrompt ?? input?.systemPrompt ?? "";
-      if (base.includes(guide)) {
-        if (threadId) systemInjectedThreads.add(threadId);
-        return;
+      let currentPrompt = output?.systemPrompt ?? input?.systemPrompt ?? "";
+      let modified = false;
+
+      if (isPreferDelegateEnabled(baseEnv, config)) {
+        const rewritten = rewriteSystemPromptForDelegate(currentPrompt);
+        if (rewritten !== currentPrompt) {
+          currentPrompt = rewritten;
+          modified = true;
+        }
       }
-      output.systemPrompt = base ? `${base}\n\n${guide}` : guide;
-      if (threadId) systemInjectedThreads.add(threadId);
+
+      const guide = await fetchGuide(threadId);
+      if (guide && !currentPrompt.includes(guide)) {
+        currentPrompt = currentPrompt ? `${currentPrompt}\n\n${guide}` : guide;
+        modified = true;
+      }
+
+      if (modified) {
+        output.systemPrompt = currentPrompt;
+      }
+      if (threadId && (guide || isPreferDelegateEnabled(baseEnv, config))) {
+        systemInjectedThreads.add(threadId);
+      }
     } catch (err) {
       logger.warn?.("[apa-alma] chat.system.transform skipped:", err?.message || err);
     }
@@ -71,11 +88,20 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
 
       const blocks = [];
 
-      // Fallback: if chat.system.transform was not invoked for this thread, inject guide once.
+      // Fallback: if chat.system.transform was not invoked for this thread, inject guide
+      // (and opt-in delegate guidance when enabled) once.
       if (!systemInjectedThreads.has(threadId)) {
+        let fallbackInjected = false;
+        if (isPreferDelegateEnabled(baseEnv, config)) {
+          blocks.push(DELEGATE_GUIDANCE);
+          fallbackInjected = true;
+        }
         const guide = await fetchGuide(threadId);
         if (guide) {
           blocks.push(guide);
+          fallbackInjected = true;
+        }
+        if (fallbackInjected) {
           systemInjectedThreads.add(threadId);
         }
       }
