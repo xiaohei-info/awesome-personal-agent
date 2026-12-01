@@ -103,13 +103,27 @@ level its permission card allows.
 
 ## Upgrade
 
-The plugins must match the `apa` version. After installing a new package, point the links at it, then restart:
+The plugins must match the `apa` version. Link them from a release package or a per-version install, never from a
+source checkout: Hermes loads whatever the links point to, so links into a checkout change the plugins whenever the
+checkout switches branches, without the binary changing.
+
+After installing a new package, point the existing links at it (`install.sh --if-linked` re-points only the `apa-*`
+links that exist and prints each one), then restart:
 
 ```sh
 APA_PKG=~/.local/share/apa/apa-<new version>-<os>-<arch>
-for p in core tools inject capture receipt wake headless; do ln -sfn "$APA_PKG/plugins/hermes/$p" ~/.hermes/plugins/apa-$p; done
+sh "$APA_PKG/plugins/hermes/install.sh" --if-linked
 hermes gateway restart
 ```
+
+On macOS, `deploy/launchd/update.sh` does this on every binary upgrade: it copies the build's `plugins/` to
+`~/.local/share/apa/plugins/<version>-<short commit>/` (beside the install directory of `apa`), runs
+`install.sh --if-linked` from there, records the switched links in `links` in the same parent directory, and keeps the
+newest 3 installs for rollback. A host without the Hermes plugin links is left untouched.
+
+Hermes reads plugins only when it starts: restart the gateway **and the Dashboard** after the links change, or they
+keep running the old plugins. `apa doctor` warns (`host_plugins_stale` under `host_plugin`) when a recorded link does
+not point to the plugins of the running `apa`, and prints the `install.sh --if-linked` command that fixes it.
 
 If the declaration changed, allow it again on the Web.
 
