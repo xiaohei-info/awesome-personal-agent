@@ -4,23 +4,25 @@
 [![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Website](https://xiaohei-info.github.io/awesome-personal-agent/)
 
 **Give your agent harness initiative, so it works as your personal assistant.**
 
-APA (Awesome Personal Agent) is an open-source, self-hosted layer on top of an Agent. Here an Agent means the tool
+APA (Awesome Personal Agent) is an open-source, self-hosted workbench on top of an Agent. Here an Agent means the tool
 that runs an agent, such as Hermes, Claude Code or Codex CLI; the industry also calls it an agent harness.
 
 Agents are capable, but they only move when called. A finished task sits unread, nobody chases a reply that never came,
 and three sessions wait for your decision at the same time. The Agent is a tool, and you end up keeping its notes and
-watching it for it. APA adds the missing initiative: it knows what you have on your plate, arranges and moves things
-forward, handles repeat work under rules you approved, and only comes to you with one concrete question when a decision
-is really yours.
+watching it for it. APA adds the missing initiative: it watches your incoming messages and due dates, keeps projects and
+work in one ledger, arranges and moves things forward, handles repeat work under rules you approved, and only comes to
+you with one concrete question when a decision is really yours.
 
-So APA is not a chat tool and not a developer tool. It is your personal assistant for work and for everyday life, and
-you keep your tool chain and your models.
+APA is not another chat window or coding tool. It is the personal workbench behind your Agent, for work and for everyday
+life, and you keep your tool chain and your models.
 
 **Your Agent decides how the work gets done; APA tracks whether anyone is on it and when to ask you.**
+
+![The Today page: three things for you to decide, three new proposals, and today's plan grouped by project](docs/screenshots/web-today.png)
 
 ## Why APA
 
@@ -83,7 +85,8 @@ Initiative does not mean deciding for you. These boundaries are what make it saf
 - **Deciding for you must be opened first.** Without *Decide for me*, an Agent can only propose and ask, then wait for
   you to answer on the Web or in a paired channel. With it (optionally limited to some projects), every answer it gives
   for you is visible, triggers a separate reminder and can be withdrawn (runs and outside actions already triggered
-  cannot be undone). A sentence in a chat is not an authorization, and a question never times out into a default answer.
+  cannot be undone). Chat messages and prompts cannot override the permission card, and a question never times out into
+  a default answer.
 - **Background runs get no back door.** They are judged by the same permission card as the main session; which tools
   they can use (read only, can edit files, fully open) is set by the card. By default they only see messages from
   senders you trust.
@@ -109,7 +112,7 @@ permissions as usual.
 | Models and tools | Your choice | Chosen by the vendor. Grok Bot offers no model choice; Muse uses Muse Spark | Your choice, reusing the Agent's configuration |
 | What it knows about you | Each Agent's memory and instruction files | Your preferences and what matters to you | Your working context, as records you can view, change and undo; personal memory stays with the Agent |
 | Sensitive actions | Depends on the Agent's tool permissions | Asks for approval before acting, e.g. Muse asks before sending email or buying, Grok Bot shows approval cards | Actions through APA are judged by the permission card you set, enforced by the kernel; only you can change authorization settings |
-| Cost of getting started | You already use it | Low: hosted by the vendor, nothing to deploy | High: you deploy and configure it yourself |
+| Setup | Already running | Hosted by the vendor; nothing to deploy | A self-hosted single binary that starts in minutes, plus connecting your Agent and sources |
 
 The main difference is who owns the runtime and the state of your items. Commercial products work out of the box and can
 also operate computers and web pages; APA provides no execution environment, so what it can do depends on the Agents and
@@ -124,16 +127,22 @@ APA is an independent open-source project and is not affiliated with the product
 
 ## Who it is for
 
-- People who already use an Agent and want a personal assistant that watches and moves things for them, while keeping
-  their tool chain, their choice of models and ownership of their data, and who are willing to deploy it themselves.
-  Plugins are per Agent; a Hermes plugin is provided today.
+- People who already use an Agent (Hermes, Claude Code, Codex CLI, Pi or another command-line Agent) and want a personal
+  assistant that watches and moves things for them, while keeping their tool chain, their choice of models and
+  ownership of their data on their own host.
+- Any command-line Agent can use APA today: it works through the `apa` CLI (`apa guide` tells it how) and can run as an
+  executor that APA starts for delegated work. Plugins that also inject the workbench into every session are per
+  harness: Hermes ships today; [Claude Code (#568)](https://github.com/xiaohei-info/awesome-personal-agent/issues/568),
+  [Codex CLI (#569)](https://github.com/xiaohei-info/awesome-personal-agent/issues/569) and
+  [Pi (#570)](https://github.com/xiaohei-info/awesome-personal-agent/issues/570) are open for contributors.
 
 APA is not a good fit if you:
 
 - want a better chat window or coding tool. That is the Agent's job; APA does not enhance it;
-- do not use an Agent yet and want something that works out of the box. A commercial product fits better;
+- do not use an Agent yet and want something hosted that works out of the box. A commercial product fits better;
 - need team collaboration. APA is a single-user system;
-- want an agent to make your decisions. APA does not do that.
+- want an agent that makes important decisions without asking you. By default APA always asks; when you open
+  *Decide for me* for some projects, every answer an Agent gives for you is marked, reported and can be withdrawn.
 
 ## Getting started
 
@@ -141,20 +150,74 @@ APA is not a good fit if you:
 > listens on the local machine. To keep its clock running while you are away, run it on an always-on host
 > (see [Deployment and data](#deployment-and-data)).
 
-### Installation
+### Let your Agent install it
 
-**From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
-`apa-<version>-<os>-<arch>.tar.gz` archives for Linux and macOS on x86-64 and arm64, plus a `SHA256SUMS` that covers
-every archive. Each archive holds `bin/apa`, the source programs, the Telegram ext, the Hermes plugin, deployment
-samples, the user docs and its own `SHA256SUMS` manifest:
+Most people hand the setup to their Agent. Paste this into Claude Code, Codex CLI, Hermes, Pi or any other command-line
+Agent on the machine where APA should run:
 
-```bash
-sha256sum -c SHA256SUMS   # every file should be OK
-apa version               # version, build commit, data-structure and protocol versions
+```text
+Install APA for me by following
+https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.md
 ```
 
-**From source** (any platform Go supports; needs Go as pinned in `go.mod` and Node.js 22). This builds the same archive
-for your own OS and architecture into `dist/`:
+The [install guide for Agents](docs/user/install-for-agents.md) walks it through detecting the platform, downloading and
+verifying the release, putting `apa` on the `PATH`, running APA in the background, checking it with `apa doctor`,
+connecting itself and reporting back. It stops wherever only you can act. Your part:
+
+1. When the Agent asks, run `apa init` in your terminal and set the Web console password (at least 12 characters). The
+   Agent never sees it.
+2. Open the Web console (`http://127.0.0.1:7777` by default), sign in, connect the Agent on *Settings › Agents* and
+   create its key. Paste the key into `apa login` when the Agent asks; it is shown once and should not go into the chat.
+3. Read the Agent's report and finish what it lists as left for you: its permission card, allowing background runs,
+   and optionally model endpoints and sources.
+
+From then on you mostly work through *Today*, *For you to decide* and *Proposals*.
+
+### Manual installation
+
+**From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
+`apa-<version>-<os>-<arch>.tar.gz` archives for Linux and macOS on x86-64 (`amd64`) and arm64. Each archive holds
+`bin/apa`, the source programs, the Telegram ext, the Hermes plugins, deployment samples, the user docs and its own
+`SHA256SUMS` manifest. The release also has a `SHA256SUMS` covering every archive; check only the line for the one you
+downloaded.
+
+```bash
+grep " apa-0.2.0-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # the archive you downloaded
+tar -xzf apa-0.2.0-darwin-arm64.tar.gz
+cd apa-0.2.0-darwin-arm64
+shasum -a 256 -c SHA256SUMS     # every file in the archive; on Linux use sha256sum -c
+export PATH="$PWD/bin:$PATH"    # or copy bin/apa into a directory already on your PATH
+apa version                     # version, build commit, data-structure and protocol versions
+```
+
+Then initialize and start it:
+
+```bash
+apa init      # create the data directory (default ~/.apa, override with APA_HOME) and set the Web password
+apa serve     # start the service; it runs in the foreground and listens on the local machine only by default
+```
+
+In a second terminal, run `apa doctor`: a read-only self-check with findings, next steps and your
+[run tier](docs/user/run-tiers.md).
+
+1. Open the address `apa serve` prints and sign in with your password.
+2. On the Web, optionally configure model endpoints (*Settings › Models*). Connect each Agent on *Settings › Agents*
+   (*+ Connect a new program*), create its key ("Inside APA" reads full text; an outside program gets a read level per
+   source) and set its permission card.
+3. Connect your Agent. For Hermes, follow [`plugins/hermes/README.md`](plugins/hermes/README.md). For another
+   command-line Agent, run `apa login --url <url> --token -` with its key and let it read `apa guide`. If APA should
+   start that Agent in the background, allow the declaration it submits on the Web.
+4. Register sources. For mail and calendar, install the matching tool first and authenticate with its own commands.
+
+Without a model endpoint or an Agent, the kernel alone already tracks due items and follow-ups; see
+[run tiers](docs/user/run-tiers.md). Step-by-step setup: [Quickstart](docs/user/quickstart.md). To run it as a
+service, see [`deploy/`](deploy/README.md).
+
+<details>
+<summary><b>From source</b></summary>
+
+Any platform Go supports; needs Go as pinned in `go.mod` and Node.js 22. This builds the same archive for your own OS
+and architecture into `dist/`:
 
 ```bash
 git clone https://github.com/xiaohei-info/awesome-personal-agent.git
@@ -163,31 +226,11 @@ npm --prefix web ci
 go run ./tools/release -pack dist/
 ```
 
-Put `bin/apa` on your `PATH`.
-
-### For Human
-
-```bash
-apa init      # create the data directory (default ~/.apa, override with APA_HOME) and set the Web password
-apa serve     # start the service; listens on the local machine only by default
-apa doctor    # read-only self-check: findings, next steps, and which run tier you are in
-```
-
-1. Open the address `apa serve` prints and sign in with your password (at least 12 characters).
-2. On the Web, optionally configure model endpoints (*Settings › Models*), issue keys ("Inside APA" reads full text;
-   an outside program gets a read level per source), and set each Agent's permission card on its Agent page. Executors
-   come from declarations Agents submit, or are registered the first time you delegate to them.
-3. Install the APA plugin in your Agent and give it the APA address and a key. If APA should start that Agent in the
-   background or hand work to it directly, confirm the declaration it submits on the Web.
-4. Register sources. For mail and calendar, install the matching tool first and authenticate with its own commands.
-5. From then on you mostly work through *For you to decide* and *Proposals*.
-
-Without a model endpoint or an Agent, the kernel alone already tracks due items and follow-ups; see
-[run tiers](docs/user/run-tiers.md). Step-by-step setup: [Quickstart](docs/user/quickstart.md).
+</details>
 
 ### For Agent
 
-The plugin and `apa guide` tell an agent how to work with APA; it does not need to read these docs.
+Once connected, the plugin and `apa guide` tell an agent how to work with APA; it does not need to read these docs.
 
 ```bash
 apa login --url <url> --token <token|->   # or set APA_URL / APA_TOKEN
@@ -209,15 +252,19 @@ apa guide                                 # how to use the workbench, the exit c
 **One rule: execution belongs to the Agent, state belongs to the ledger.** The ledger is the database where APA keeps
 items, projects and materials, and it is the single source of truth.
 
-Initiative rests on five capabilities:
+Beyond what the table above lists, three parts shape how APA is used day to day:
 
-| Capability | How it works |
-| --- | --- |
-| Proactive sensing | Source programs poll mail, calendars, reminders, GitHub, RSS/Atom and generic HTTP JSON and watch local folders; outside systems can also push through webhooks, and things that come up in a chat can be captured. Rules screen first; what rules cannot decide goes to a model. Each source can be handled *As usual* (becomes a proposal first), *Mention only*, or *Create items* directly |
-| Proactive follow-up | The clock runs inside the APA service and does not depend on any session being online. When something is due, APA judges whether to nudge, wait longer or propose giving up; delegation reports return to the original item; a weekday brief and a weekly review are scheduled by default |
-| Knowing the working context | The ledger keeps items, progress and decisions; projects carry materials and a guideline. A session opens with a grouped overview, then only receives changes; agents search for more |
-| One workbench | Work, life and routine chores share one ledger. You and every Agent see the same state on the Web, in the CLI and in channels, and discuss and hand out work on items |
-| Decision queue and interruption control | Decisions can be suspended, answered from any surface and traced; proposals and reminders are kept apart; quiet hours, merging and a daily limit are enforced by the system |
+- **Sources and layered screening.** Source programs poll mail, calendars, reminders, GitHub, RSS/Atom and generic HTTP
+  JSON and watch local folders; outside systems can also push through webhooks, and things that come up in a chat can
+  be captured. Cheap rules screen first; what rules cannot decide goes to a judgment model, then to the background
+  Agent in batches. Each source can be handled *As usual* (becomes a proposal first), *Mention only*, or *Create items*
+  directly.
+- **Calendar and time slots.** Items carry a deadline, a planned date and an optional time slot. Calendar entries from
+  sources arrive as timed items. *Today* and the *Calendar* (day, week and month) show plans, slots, deadlines and
+  pending decisions together, so clashes are easy to spot.
+- **Project guidelines and `AGENTS.md`.** Each project carries materials and a guideline that every Agent reads when it
+  works there. APA renders the guideline into the repository's `AGENTS.md`; a hand edit to that file is detected as
+  drift and can be merged back. Guideline changes always wait for your confirmation.
 
 Division of responsibilities:
 
@@ -301,6 +348,8 @@ The ledger is also your work context library: a blank Agent can connect and stil
 
 ## Overall architecture
 
+![APA architecture: sources, kernel, ledger, Web console, CLI, Agent plugins and channels](docs/diagrams/architecture.png)
+
 - **Kernel**: a resident service that owns the ledger, the clock, decisions and reminders. It has no agent loop of its
   own. Outward it only does what you configured: call model endpoints, start executors as declared, and send reminders
   to your channels. Light judgments go straight to a model endpoint and only classify, draft and summarize.
@@ -320,8 +369,8 @@ The ledger is also your work context library: a blank Agent can connect and stil
 - **Capability packs**: directories (YAML and templates, no code) that declare how a kind of automation works. They cannot
   change policy or set a rule to automatic.
 
-Extending APA does not touch kernel logic: write a capability pack for a new automation, an ext for your own channel, a
-plugin for a new Agent. Outside integrations reuse mature CLIs or libraries, placed behind APA's own generic contracts so
+Extending APA does not touch kernel logic: write a source program for a new kind of message, a capability pack (YAML
+and prompt templates, no code) for a new automation, an ext for your own channel, a plugin for a new Agent. Outside integrations reuse mature CLIs or libraries, placed behind APA's own generic contracts so
 they can be replaced.
 
 ### Deployment and data
@@ -348,46 +397,52 @@ an always-on host. Deployment samples (systemd, nginx, Caddy, tunnel, container,
   you can turn them into proposals by hand.
 - **Extra dependencies.** Mail and calendar sources need mature open-source CLIs installed separately: himalaya and gog
   calendar; on macOS, mail, calendar and reminders sources use the apple-pim command-line tools.
-- **Cost.** It is harder to start with than a hosted product: you deploy, configure and authenticate it yourself.
 
 ## From message to done: a day with APA
 
-Maya is an independent developer. She runs a side project (a trail-map app with Android beta testers), is having her
+Claire is an independent developer. She runs a side project (a trail-map app with Android beta testers), is having her
 kitchen renovated, and handles the household paperwork. Her personal Agent is Hermes with the APA plugin, a coding agent
-is registered as an executor, and APA runs on a small always-on machine at home.
+is registered as an executor, and APA runs on a small always-on machine at home. It is an ordinary Wednesday.
 
-- **Overnight: messages come in and sort themselves.** Twelve messages arrive: a contractor's quote, a water shut-off
-  notice, a bill, an ad, a crash report from a beta tester, a pull request, the family group chat and three calendar
-  events. Sources pull mail, the calendar and the code repository; the family chat comes in through a short script.
-  Rules screen first and a model or the background Agent takes the rest. The quote and the crash report attach to the
-  items they belong to, the ad and a minor dependency bump are set aside with a reason each, and the bill, a car to book
-  for a family trip and the pull request become proposals. Nothing pings her.
-- **08:30 The brief.** The weekday brief lists three questions, one job that came back overnight and what is due today.
-  When she opens a session, Hermes starts from the same overview through the plugin, so she explains nothing.
-- **08:40 For you to decide.** Three cards wait: which kitchen quote to book, which insurer to renew the car with, and
-  whether to ship beta 1.3 today or wait for the crash fix. She presses `2` on the kitchen card; the answer goes back to
-  Hermes and the item moves on. The insurance question she answers later from her phone through the Telegram channel.
+- **Overnight: work comes back, messages sort themselves.** The evening before, she handed the Android 15 crash in her
+  app to the coding executor. It reproduces the crash, fixes it, adds a test and reports back at 02:40 with pull
+  request #147; the crash item now waits for her review. Meanwhile twelve messages arrive: a contractor's quote, a
+  water shut-off notice, an electricity bill, a newsletter, a tester's crash follow-up and the crash issue, a pull
+  request from a new contributor, a dependency bump, the family group chat and three calendar entries. Sources pull
+  mail, the calendar and the code repository; the family chat comes in through a short script. Rules screen first and
+  the background Agent takes the rest. The quote and the two crash messages attach to the items they belong to, the
+  newsletter and the dependency bump are set aside with a reason each, the shut-off notice goes into the brief, the
+  calendar entries become timed items, and the bill, a car to book for a family trip and the pull request become
+  proposals. Nothing pings her.
+- **08:00 The brief.** The weekday brief lists three things for her to decide, the crash fix that came back overnight,
+  three new proposals and today's plan. When she opens a session, Hermes starts from the same overview through the
+  plugin, so she explains nothing.
+- **08:05 For you to decide.** Three things wait: which kitchen quote to book, which insurer to renew the car with, and
+  the crash fix to review before beta 1.3 ships on Thursday. She presses `2` on the kitchen card; the answer goes back
+  to Hermes and the item moves on. She reads pull request #147 and accepts the fix. The insurance question she answers
+  later from her phone through the Telegram channel.
 
-  ![For you to decide: each pending decision is a card, answered with a number key](docs/screenshots/web-decisions.png)
+  ![For you to decide: two questions with numbered options, and the crash fix to review](docs/screenshots/web-decisions.png)
 
-- **11:00 Proposals.** She accepts the bill, which becomes an item due on Friday, and leaves the rest for later. New
-  proposals never trigger a reminder.
-- **14:00 Hand the work out.** In the discussion of the crash item she writes "Can you fix the offline map crash on
-  Android 15?" and mentions the coding executor. APA creates a child item, starts the executor, times it and collects its
-  report. The fix comes back as a reply under her comment, with the pull request link, waiting for her review.
-- **16:00 Follow-up.** The second contractor promised a quote last week and has not sent it. APA judges it is time to
-  nudge; the reminder arrives with her next conversation and she has Hermes send a follow-up.
-- **17:30 Acting for her, and taking it back.** Maya has opened *Decide for me* to Hermes for the Household project only.
-  Hermes answers a routine question for her, moving the dry-cleaning pickup to Saturday. The answer is marked as given
-  by an Agent, she gets a separate reminder, and she withdraws it when she changes her mind. The insurance payment still
-  waits for her: APA records the decision and does not pay for her.
+- **11:00 Proposals.** She accepts the bill, which becomes an item due on 12 December, and leaves the car and the pull
+  request for the evening. New proposals never trigger a reminder.
+- **14:00 Hand the work out.** In the discussion of "Write release notes for 1.3" she writes "Draft the notes from PR
+  #147 and the beta checklist" and mentions the coding executor. APA creates a child item, starts the executor, times it
+  and collects its report, which comes back as a reply under her comment.
+- **16:00 Follow-up.** The tile supplier promised a delivery date by Monday and has not sent it. APA judges it is time
+  to nudge; the reminder arrives with her next conversation and she has Hermes send a follow-up.
+- **17:30 Acting for her, and taking it back.** Claire has opened *Decide for me* to Hermes for the Household project
+  only. Hermes answers a routine question for her, moving the dry-cleaning pickup to Saturday. The answer is marked as
+  given by an Agent, she gets a separate reminder, and she withdraws it when she changes her mind. The insurance payment
+  still waits for her: APA records the decision and does not pay for her.
 - **22:00 Quiet hours.** Reminders wait until morning. Background runs keep working and stop to wait when they need her.
-- **Any time: one workbench.** ⌘K jumps to any item, and `apa why <id>` replays where something came from, which rules
-  and judgments touched it and who decided.
+- **Any time: one workbench.** ⌘K jumps to any item; each item keeps its discussion, the messages that followed it and
+  the work handed off from it; `apa why <id>` replays where something came from, which rules and judgments touched it
+  and who decided.
 
-  ![The ⌘K jump panel, dark theme](docs/screenshots/web-jump-dark.png)
+  ![An item to review: the fix that came back as a sub-item, follow-up messages from the tester and the repository, and the two reports in the discussion](docs/screenshots/web-item.png)
 
-That day Maya switched between no sessions and re-explained nothing; she answered a few concrete questions.
+That day Claire switched between no sessions and re-explained nothing; she answered a few concrete questions.
 
 ### The path of one item
 
@@ -421,17 +476,39 @@ sequenceDiagram
 
 ## Documentation
 
-- [User guide](docs/user/README.md): [quickstart](docs/user/quickstart.md), [run tiers](docs/user/run-tiers.md),
+- [User guide](docs/user/README.md): [quickstart](docs/user/quickstart.md),
+  [install guide for Agents](docs/user/install-for-agents.md), [run tiers](docs/user/run-tiers.md),
   [security](docs/user/security.md), [upgrade](docs/user/upgrade.md), [troubleshooting](docs/user/troubleshooting.md),
   [changelog](docs/user/changelog.md).
+- [Hermes plugins](plugins/hermes/README.md): what each plugin does and how to install it.
 - [Design documents](docs/README.md): the [solution design](docs/solution-design.md) and its appendices.
 - [`AGENTS.md`](AGENTS.md): rules for coding agents working in this repository.
 
 ## Contributing
 
-Start with [`CONTRIBUTING.md`](CONTRIBUTING.md): build and test commands, the pull request flow, and where to start on
-a data source, an Agent harness adapter or a notification channel. Issues ready to pick up are labelled
-[`good first issue`](https://github.com/xiaohei-info/awesome-personal-agent/labels/good%20first%20issue).
+The quickest way in is a plugin; none of these touch the kernel:
+
+- **Agent harness adapters**
+  ([`plugin:harness`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Aharness)): bring the full
+  session plugin to [Claude Code (#568)](https://github.com/xiaohei-info/awesome-personal-agent/issues/568),
+  [Codex CLI (#569)](https://github.com/xiaohei-info/awesome-personal-agent/issues/569) or
+  [Pi (#570)](https://github.com/xiaohei-info/awesome-personal-agent/issues/570). The interface and research notes are
+  in [Appendix A](docs/appendix-a-harness.md); the Hermes plugins are the reference.
+- **Data sources** ([`plugin:source`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Asource)): a
+  program in any language that prints JSON lines, for example
+  [Todoist (#564)](https://github.com/xiaohei-info/awesome-personal-agent/issues/564) or
+  [Linear (#565)](https://github.com/xiaohei-info/awesome-personal-agent/issues/565).
+- **Notification channels**
+  ([`plugin:channel`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Achannel)): a built-in
+  connection or an ext that talks to APA over HTTP, for example
+  [ntfy (#566)](https://github.com/xiaohei-info/awesome-personal-agent/issues/566) or
+  [Slack webhooks (#567)](https://github.com/xiaohei-info/awesome-personal-agent/issues/567).
+- **Capability packs**: declarative YAML and prompt templates under [`packs/`](packs/), no code.
+
+Start with [`CONTRIBUTING.md`](CONTRIBUTING.md) for build and test commands, the pull request flow and a minimal source
+script, or browse [`good first issue`](https://github.com/xiaohei-info/awesome-personal-agent/labels/good%20first%20issue)
+and [`help wanted`](https://github.com/xiaohei-info/awesome-personal-agent/labels/help%20wanted). Questions and ideas are
+welcome in [Discussions](https://github.com/xiaohei-info/awesome-personal-agent/discussions).
 
 Commit messages follow Conventional Commits. Read [`AGENTS.md`](AGENTS.md) and the [design documents](docs/README.md)
 before changing behavior: the design documents are authoritative, and behavior changes update `docs/` in the same change.

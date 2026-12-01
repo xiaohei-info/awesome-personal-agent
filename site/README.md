@@ -31,10 +31,13 @@ checks the keys match.
 
 The screenshots come from a throwaway local instance holding only invented demo data: a persona with a side project
 ("Trail-map app"), a kitchen renovation and a household, four demo sources (mail, calendar, a code repository and a
-family group chat fed by a short script), proposals, three questions and one handed-off job that came back. They show
-no real items, names, groups or links. To retake them, start a separate instance with its own `APA_HOME` and port, in
-an environment without `APA_RUN_CONTEXT`, add demo data there, and capture at a 1440 × 900 viewport (390 × 844 for the
-phone shot). In-page screenshots are cropped to the main panel. Keep each WebP under about 65 KB.
+family group chat fed by a short script), three proposals, and exactly three things to decide: two questions and one
+handed-off fix waiting for review. The same data backs the screenshots in `docs/screenshots/` used by the README, and the
+story on the page and in the README follows it, so change them together. They show no real items, names, groups or
+links. To retake them, start a separate instance with its own `APA_HOME` and port, in an environment without
+`APA_RUN_CONTEXT`, add demo data there, and capture at a 1440 × 900 viewport (390 × 844 for the phone shot). A
+test-clock build (`go build -tags apa_testclock`) lets the times on screen match the story. In-page screenshots are
+cropped to the main panel. Keep each WebP under about 65 KB.
 
 ## Hosting
 

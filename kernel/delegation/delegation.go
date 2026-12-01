@@ -580,7 +580,7 @@ func parentProgress(c *command.Ctx, child domain.Item, text string) error {
 		return err
 	}
 	// 证据留在子事项的回执上（事项页逐条可点），进展只写这一句：进展会进摘要等模型请求，不把外部链接带过去。
-	pr := domain.Progress{Text: child.Title + "：" + text, Actor: c.Caller.Actor.Principal}
+	pr := domain.Progress{Text: child.Title + domain.T("：", ": ") + text, Actor: c.Caller.Actor.Principal}
 	if child.Origin != nil && child.Origin.Source == OriginMention {
 		pr.Text, pr.ReplyTo = text, child.Origin.Ref
 	}

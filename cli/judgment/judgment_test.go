@@ -68,7 +68,8 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	now := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+	// Relative to the wall clock: `judgment stats` reads a window (default 30 days) ending at the real time.
+	now := time.Now().UTC().Truncate(time.Second)
 	x := command.New(st, func() time.Time { return now })
 	if err := items.Register(x, items.NewKinds()); err != nil {
 		t.Fatal(err)

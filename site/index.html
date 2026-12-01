@@ -51,6 +51,8 @@ code, pre { font-family: var(--mono); }
 .nav ul a:hover { color: var(--night-ink); }
 .lang { font: 500 13px/1 var(--sans); color: var(--night-ink-2); background: none; border: 1px solid var(--night-line); border-radius: 999px; padding: 6px 10px; cursor: pointer; }
 .lang:hover { color: var(--night-ink); }
+.nav .gh { font-size: 13px; color: var(--night-ink-2); text-decoration: none; }
+.nav .gh:hover { color: var(--night-ink); }
 .nav .cta { font-size: 13px; padding: 7px 14px; }
 @media (max-width: 900px) { .nav ul { display: none; } }
 
@@ -209,6 +211,7 @@ pre .k { color: oklch(78% 0.12 75); }
 @media (max-width: 900px) { .cta2 { grid-template-columns: 1fr; } }
 .cta2 .card { padding: 34px; display: flex; flex-direction: column; }
 .cta2 h3 { font: 700 28px/1.2 var(--serif); }
+.cta2 pre.ask { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cta2 pre { margin: 20px 0 0; padding: 16px 18px; border-radius: 12px; background: var(--night); color: var(--night-ink); font-size: 13px; line-height: 1.8; overflow-x: auto; white-space: pre; }
 .cta2 .actions { justify-content: flex-start; margin-top: auto; padding-top: 26px; }
 .plugs { list-style: none; padding: 0; margin: 18px 0 0; }
@@ -270,6 +273,7 @@ footer a:hover { color: var(--ink); }
       <li><a href="#knowledge" data-i18n="nav.knowledge">Knowledge</a></li>
       <li><a href="#build" data-i18n="nav.build">Build</a></li>
     </ul>
+    <a class="gh" href="https://github.com/xiaohei-info/awesome-personal-agent">GitHub</a>
     <button class="lang" type="button" id="lang" aria-label="切换到中文">中文</button>
     <a class="btn btn-light cta" href="#start" data-i18n="nav.start">Get started</a>
   </div>
@@ -287,29 +291,29 @@ footer a:hover { color: var(--ink); }
       <a class="btn btn-light" href="#start" data-i18n="hero.start">Get started</a>
       <a class="btn btn-ghost" href="#build" data-i18n="hero.build">Build a plugin</a>
     </div>
-    <p class="fine" data-i18n="hero.fine">One program on your own machine. MIT licensed. Works with Hermes today.</p>
+    <p class="fine" data-i18n="hero.fine">One program on your own machine. MIT licensed. A Hermes plugin today; any command-line Agent through the CLI.</p>
   </div>
   <div class="hero-shot">
-    <div class="frame"><img src="assets/today.webp" width="1600" height="1000" alt="The Today page: things waiting for a decision, new proposals, and today's plan grouped by project." data-i18n-alt="alt.today"></div>
+    <div class="frame"><img src="assets/today.webp" width="1600" height="1000" alt="The Today page: three things waiting for your decision, three new proposals, and today's plan grouped by project." data-i18n-alt="alt.today"></div>
   </div>
 </header>
 
 <section class="sec" id="day">
   <div class="wrap">
     <span class="kicker rise" data-i18n="day.kicker">A day with APA</span>
-    <h2 class="rise" data-i18n="day.h">Three answers, and the day is handled.</h2>
-    <p class="lead rise" data-i18n="day.lead">It's an ordinary Tuesday. You're building an app on the side, redoing the kitchen and keeping up with the family chat, with a personal Agent at your side. Here's how APA helps you through the day.</p>
+    <h2 class="rise" data-i18n="day.h">Three decisions, and the day is handled.</h2>
+    <p class="lead rise" data-i18n="day.lead">It's an ordinary Wednesday. You're building an app on the side, redoing the kitchen and keeping up with the family chat, with a personal Agent at your side. Here's how APA helps you through the day.</p>
     <div class="dayg">
       <ol class="day">
-        <li class="rise"><time data-i18n="day.t1">Overnight</time><div><b data-i18n="day.b1">Twelve messages arrive.</b><p data-i18n="day.p1">A contractor's quote, a water shut-off notice, a bill, a newsletter, a tester's bug report, a pull request, the family group chat, three calendar entries.</p></div></li>
-        <li class="rise" style="--i:1"><time>07:10</time><div><b data-i18n="day.b2">Most of it sorts itself.</b><p data-i18n="day.p2">The quote and the bug report join the items they belong to. The newsletter and a patch bump are set aside, each with a reason. The bill, a car for the family trip and the pull request become proposals.</p></div></li>
-        <li class="rise" style="--i:2"><time>08:00</time><div><b data-i18n="day.b3">The brief has three questions.</b><p data-i18n="day.p3">Which kitchen quote. Which car insurance. Ship the beta today or Thursday. The rest is for your information.</p></div></li>
-        <li class="rise" style="--i:3"><time>08:05</time><div><b data-i18n="day.b4">You press a number.</b><p data-i18n="day.p4">Option B for the kitchen. The answer goes back to your Agent and the work carries on.</p></div></li>
-        <li class="rise" style="--i:4"><time>11:20</time><div><b data-i18n="day.b5">Handed-off work comes back.</b><p data-i18n="day.p5">The crash fix you handed to a coding agent lands on the crash item as a reply, with the pull request link, ready for review.</p></div></li>
+        <li class="rise"><time data-i18n="day.t1">Overnight</time><div><b data-i18n="day.b1">Work comes back. Twelve messages arrive.</b><p data-i18n="day.p1">At 02:40 the coding agent you handed the Android 15 crash to reports back with a fix and a pull request. Meanwhile: a contractor's quote, a water shut-off notice, a bill, a newsletter, a tester's follow-up, a pull request, the family group chat, three calendar entries.</p></div></li>
+        <li class="rise" style="--i:1"><time>07:20</time><div><b data-i18n="day.b2">Most of it sorts itself.</b><p data-i18n="day.p2">The quote and the tester's follow-up join the items they belong to. The newsletter and a patch bump are set aside, each with a reason. The calendar entries go on your plan. The bill, a car for the family trip and the pull request become proposals.</p></div></li>
+        <li class="rise" style="--i:2"><time>08:00</time><div><b data-i18n="day.b3">The brief has three decisions.</b><p data-i18n="day.p3">Which kitchen quote. Which car insurance. Whether the crash fix that came back overnight is good to ship. The rest is for your information.</p></div></li>
+        <li class="rise" style="--i:3"><time>08:05</time><div><b data-i18n="day.b4">You press a number.</b><p data-i18n="day.p4">Option B for the kitchen. The answer goes back to your Agent and the work carries on. You read the pull request and accept the fix.</p></div></li>
+        <li class="rise" style="--i:4"><time>14:00</time><div><b data-i18n="day.b5">Hand off the next job.</b><p data-i18n="day.p5">In the release-notes item you @ the coding agent: draft the notes from the fix and the beta checklist. Its report comes back as a reply under your comment.</p></div></li>
         <li class="rise" style="--i:5"><time>21:00</time><div><b data-i18n="day.b6">New session, no briefing.</b><p data-i18n="day.p6">Your Agent starts with an overview of what changed. The kitchen budget and the release checklist are one search away.</p></div></li>
       </ol>
       <figure class="rise" style="margin:0">
-        <div class="frame"><img src="assets/brief.webp" width="1400" height="849" loading="lazy" alt="The morning brief: three questions for you, one job that came back overnight, two notices, two messages set aside, and today's plan." data-i18n-alt="alt.brief"></div>
+        <div class="frame"><img src="assets/brief.webp" width="1400" height="849" loading="lazy" alt="The morning brief: three things for you to decide, the crash fix that came back overnight, three new proposals, a notice, what was handled for you, and today's plan." data-i18n-alt="alt.brief"></div>
         <figcaption data-i18n="day.cap">That morning's brief, in the Web console.</figcaption>
       </figure>
     </div>
@@ -368,7 +372,7 @@ footer a:hover { color: var(--ink); }
       <li class="rise" style="--i:1"><div class="node" data-i18n="flow.n2">Your rules</div><p data-i18n="flow.p2">Plain rules decide the obvious cases, with no model involved.</p><ul class="outs"><li data-i18n="flow.o2a">Ignore</li><li data-i18n="flow.o2b">Mention in the brief</li><li data-i18n="flow.o2c">Alert now</li><li data-i18n="flow.o2d">Straight to a proposal</li></ul></li>
       <li class="rise" style="--i:2"><div class="node" data-i18n="flow.n3">A model you choose</div><p data-i18n="flow.p3">Two yes-or-no questions: is it worth a look, and is it urgent. Unsure answers go one level up.</p></li>
       <li class="rise" style="--i:3"><div class="node" data-i18n="flow.n4">Your Agent, in batches</div><p data-i18n="flow.p4">It reads what is left together, the way you would, and gives every choice a reason.</p><ul class="outs"><li data-i18n="flow.o4a">Proposal</li><li data-i18n="flow.o4b">Add to an item</li><li data-i18n="flow.o4c">Just mention it</li><li data-i18n="flow.o4d">Set aside</li></ul></li>
-      <li class="rise you" style="--i:4"><div class="node" data-i18n="flow.n5">You</div><p data-i18n="flow.p5">Accept a proposal, or answer a question. That's the part only you can do.</p></li>
+      <li class="rise you" style="--i:4"><div class="node" data-i18n="flow.n5">You</div><p data-i18n="flow.p5">Accept a proposal, or answer a question. Only you do this, unless you open <em>Decide for me</em> to an Agent for a project; then every answer it gives for you is marked and can be taken back.</p></li>
     </ol>
     <p class="note rise" data-i18n="flow.note">No model set up? Rules still work, and anything undecided waits in a backlog. Nothing is dropped.</p>
     <div class="grid g4">
@@ -378,8 +382,8 @@ footer a:hover { color: var(--ink); }
       <div class="card rise" style="--i:3"><h3 data-i18n="flow.c4h">You choose what leaves</h3><p data-i18n="flow.c4p">For each source, you choose how much an outside model may read. Until you choose, nothing is sent.</p></div>
     </div>
     <figure class="shot rise">
-      <div class="frame"><img src="assets/trail.webp" width="1300" height="650" loading="lazy" alt="The full history of a bill: the mail arrives, a rule passes it on, no model is set up so it waits in the backlog, the Agent makes it a proposal and it is accepted." data-i18n-alt="alt.trail"></div>
-      <figcaption data-i18n="flow.cap">The trail of one bill, from the mail to an item. No model was set up here, so it waited for the Agent.</figcaption>
+      <div class="frame"><img src="assets/trail.webp" width="1300" height="650" loading="lazy" alt="The full history of a bill: the mail arrives, a rule passes it on, no model is set up so it waits in the backlog, the Agent makes it a proposal, and you accept it." data-i18n-alt="alt.trail"></div>
+      <figcaption data-i18n="flow.cap">The trail of one bill, from the mail to an item. No model was set up here, so it waited for the Agent; you accepted it at 11:00.</figcaption>
     </figure>
   </div>
 </section>
@@ -404,10 +408,10 @@ footer a:hover { color: var(--ink); }
       <div class="card rise" style="--i:1">
         <h3 data-i18n="ag.next">Next</h3>
         <ul class="soonl">
-          <li>Claude Code <span class="tag soon" data-i18n="ag.s1">Coming soon</span></li>
-          <li>Codex <span class="tag soon" data-i18n="ag.s2">Coming soon</span></li>
-          <li>Pi <span class="tag soon" data-i18n="ag.s3">Coming soon</span></li>
-          <li>DeepSeek Harness <span class="tag soon" data-i18n="ag.s4">Coming soon</span></li>
+          <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/issues/568">Claude Code</a> <span class="tag soon" data-i18n="ag.s1">Help wanted</span></li>
+          <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/issues/569">Codex CLI</a> <span class="tag soon" data-i18n="ag.s2">Help wanted</span></li>
+          <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/issues/570">Pi</a> <span class="tag soon" data-i18n="ag.s3">Help wanted</span></li>
+          <li>Gemini CLI, OpenCode <span class="tag soon" data-i18n="ag.s4">Planned</span></li>
         </ul>
         <p data-i18n="ag.any">Already today, any command-line agent can take background jobs: APA starts it, keeps time, and takes its report back to the item.</p>
         <a class="more" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md" data-i18n="ag.link">How a harness plugs in</a>
@@ -428,15 +432,15 @@ footer a:hover { color: var(--ink); }
       </div>
       <div class="row flip">
         <div class="txt rise"><span class="label" data-i18n="wb.l2">Calendar and time slots</span><h3 data-i18n="wb.h2">Your week, with what's due on it.</h3><p data-i18n="wb.p2">Appointments from your calendar become timed items. Deadlines and questions waiting for you show on their day, and clashes are easy to spot.</p></div>
-        <div class="frame rise" style="--i:1"><img src="assets/calendar.webp" width="1400" height="930" loading="lazy" alt="Week view: timed items, a done task, a dentist appointment, and days marked with decisions due." data-i18n-alt="alt.calendar"></div>
+        <div class="frame rise" style="--i:1"><img src="assets/calendar.webp" width="1400" height="930" loading="lazy" alt="Week view: timed items, a dentist appointment, a kitchen site visit, and days marked with decisions due." data-i18n-alt="alt.calendar"></div>
       </div>
       <div class="row">
         <div class="txt rise"><span class="label" data-i18n="wb.l3">Proposals</span><h3 data-i18n="wb.h3">New things wait. They don't buzz.</h3><p data-i18n="wb.p3">What came in from mail, chats and repositories waits as proposals, already sorted into projects. Accept, ignore, or add it to an item. Proposals never send a notification.</p></div>
-        <div class="frame rise" style="--i:1"><img src="assets/proposals.webp" width="1400" height="930" loading="lazy" alt="Proposals: a site visit from the calendar and a car booking from the family group chat, each with Accept, Ignore and Attach." data-i18n-alt="alt.proposals"></div>
+        <div class="frame rise" style="--i:1"><img src="assets/proposals.webp" width="1400" height="930" loading="lazy" alt="Proposals: a pull request review grouped under code hosting notifications, and a car booking from the family group chat, each with Accept, Ignore and Attach." data-i18n-alt="alt.proposals"></div>
       </div>
       <div class="row flip">
         <div class="txt rise"><span class="label" data-i18n="wb.l4">Reminders and briefs</span><h3 data-i18n="wb.h4">Told when it matters. Quiet when it doesn't.</h3><p data-i18n="wb.p4">A weekday brief and a weekly review. If a reply you're waiting for is late, APA suggests a nudge. Quiet hours, merging and a daily limit are enforced, on your phone or in a chat app.</p></div>
-        <div class="frame rise" style="--i:1"><img src="assets/brief.webp" width="1400" height="849" loading="lazy" alt="The morning brief in four parts." data-i18n-alt="alt.brief2"></div>
+        <div class="frame rise" style="--i:1"><img src="assets/reminders.webp" width="1400" height="677" loading="lazy" alt="Reminder settings: quiet hours from 22:00 to 08:00, and at most 20 pushes a day." data-i18n-alt="alt.reminders"></div>
       </div>
       <div class="row">
         <div class="txt rise"><span class="label" data-i18n="wb.l5">Projects</span><h3 data-i18n="wb.h5">The background, written down once.</h3><p data-i18n="wb.p5">Each project keeps its materials and a guideline that every Agent reads when it works there. A change to the guideline waits until you confirm it.</p></div>
@@ -444,11 +448,11 @@ footer a:hover { color: var(--ink); }
       </div>
       <div class="row flip">
         <div class="txt rise"><span class="label" data-i18n="wb.l6">Items</span><h3 data-i18n="wb.h6">Hand it off. It comes back here.</h3><p data-i18n="wb.p6">One item holds the discussion, the follow-up messages, the work handed off and what came back. @ an executor in the discussion and it starts; its report arrives as a reply.</p></div>
-        <div class="frame rise" style="--i:1"><img src="assets/item.webp" width="1400" height="930" loading="lazy" alt="An item to review: a finished sub-item, two follow-up messages from the tester and the repository, and the Agent's two reports in the discussion." data-i18n-alt="alt.item"></div>
+        <div class="frame rise" style="--i:1"><img src="assets/item.webp" width="1400" height="930" loading="lazy" alt="An item to review: the fix that came back as a finished sub-item, follow-up messages from the tester and the repository, and two reports in the discussion." data-i18n-alt="alt.item"></div>
       </div>
       <div class="row">
         <div class="txt rise"><span class="label" data-i18n="wb.l7">For you to decide</span><h3 data-i18n="wb.h7">One queue. Real options. Press a number.</h3><p data-i18n="wb.p7">Every Agent's questions in one place, each with concrete options and room for your own answer. Nothing times out and picks for you.</p></div>
-        <div class="frame rise" style="--i:1"><img src="assets/decide.webp" width="1400" height="930" loading="lazy" alt="For you to decide: the kitchen quote with two options and a recommendation, then the car insurance question." data-i18n-alt="alt.decide"></div>
+        <div class="frame rise" style="--i:1"><img src="assets/decide.webp" width="1400" height="930" loading="lazy" alt="For you to decide: three waiting. The kitchen quote with two options and a recommendation, the car insurance question, and the crash fix to review." data-i18n-alt="alt.decide"></div>
       </div>
     </div>
   </div>
@@ -520,17 +524,15 @@ item      Site visit: kitchen measurements <span class="c">proposed</span></pre>
     <h2 class="rise" data-i18n="bd.h">Use it. Then build what's missing.</h2>
     <div class="cta2">
       <div class="card rise" id="start">
-        <span class="label" data-i18n="bd.l1">Start in three steps</span>
+        <span class="label" data-i18n="bd.l1">Let your Agent install it</span>
         <h3 data-i18n="bd.h1">Runs on your own machine.</h3>
-<pre><span class="c"># 1. Install: download a release and check it</span>
-sha256sum -c SHA256SUMS &amp;&amp; apa version
-<span class="c"># 2. Start: data folder, password, Web console</span>
-apa init &amp;&amp; apa serve
-<span class="c"># 3. Connect your Agent: install the Hermes plugin</span>
-apa login --url &lt;url&gt; --token -</pre>
-        <p data-i18n="bd.p1">Steps 1 and 2 already give you Today, the calendar and reminders, with no model and no Agent.</p>
+        <p data-i18n="bd.p0">Paste this into Claude Code, Codex CLI, Hermes, Pi or any other command-line Agent:</p>
+<pre class="ask" data-i18n="bd.cmd">Install APA for me by following
+https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.md</pre>
+        <p data-i18n="bd.p1">It downloads and verifies the release, starts APA in the background, connects itself and reports back. You only set the Web password, sign in, and give your Agent its key. Prefer to do it by hand? The quickstart has every command.</p>
         <div class="actions">
-          <a class="btn btn-ink" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.md" data-i18n="bd.qs" data-i18n-href="href.qs">Read the quickstart</a>
+          <a class="btn btn-ink" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/install-for-agents.md" data-i18n="bd.ag" data-i18n-href="href.ag">Install guide for Agents</a>
+          <a class="btn btn-line" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.md" data-i18n="bd.qs" data-i18n-href="href.qs">Read the quickstart</a>
           <a class="btn btn-line" href="https://github.com/xiaohei-info/awesome-personal-agent/releases" data-i18n="bd.rel">Releases</a>
         </div>
       </div>
@@ -539,7 +541,7 @@ apa login --url &lt;url&gt; --token -</pre>
         <h3 data-i18n="bd.h2">Every plugin makes APA useful to more people.</h3>
         <ul class="plugs">
           <li><b data-i18n="bd.k1">Data sources</b><span data-i18n="bd.d1">A script that prints JSON lines. Your bank, your school portal, your team chat.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md#92-execution-contract" data-i18n="bd.a1">Source contract →</a></li>
-          <li><b data-i18n="bd.k2">Agent harness adapters</b><span data-i18n="bd.d2">Claude Code, Codex, Pi and DeepSeek Harness are next. The plugin interface is written down.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md" data-i18n="bd.a2">Harness guide →</a></li>
+          <li><b data-i18n="bd.k2">Agent harness adapters</b><span data-i18n="bd.d2">Claude Code, Codex CLI and Pi are open for contributors, with the plugin interface and research notes in Appendix A.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Aharness" data-i18n="bd.a2">Harness issues →</a></li>
           <li><b data-i18n="bd.k3">Notification channels</b><span data-i18n="bd.d3">A small program that talks to APA over HTTP. The Telegram channel is the example to copy.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md#103-channel-interface-and-ext-contract" data-i18n="bd.a3">Channel protocol →</a></li>
         </ul>
         <div class="actions">
@@ -575,26 +577,26 @@ apa login --url &lt;url&gt; --token -</pre>
     "hero.tagline": "个人 Agent 背后的工作台。<em>消息进来，活交出去，<span class=\"nb\">决定留给你。</span></em>",
     "hero.lead": "邮件、群聊、日历和代码仓库都在找你。APA（Awesome Personal Agent）把它们接住、分拣好，把活交给你的 Agent 去做，只把那几件必须你定的事带回来。",
     "hero.start": "开始使用", "hero.build": "参与插件开发",
-    "hero.fine": "装在你自己机器上的一个程序，MIT 协议。现已支持 Hermes。",
-    "alt.today": "「今天」页：等你决定的事、新建议，以及按项目分组的今日安排。",
+    "hero.fine": "装在你自己机器上的一个程序，MIT 协议。现已提供 Hermes 插件，任何命令行 Agent 都能经 CLI 使用。",
+    "alt.today": "「今天」页：三件等你决定的事、三条新建议，以及按项目分组的今日安排。",
     "day.kicker": "和 APA 过一天",
-    "day.h": "<span class=\"nb\">回答三个问题，</span><span class=\"nb\">一天就安排好了。</span>",
-    "day.lead": "普通的周二，你手上有个业余项目，家里在装修厨房，家庭群里不时冒出新消息，身边还有一个个人 Agent。这一天，APA 是这么帮你的。",
+    "day.h": "<span class=\"nb\">定下三件事，</span><span class=\"nb\">一天就安排好了。</span>",
+    "day.lead": "普通的周三，你手上有个业余项目，家里在装修厨房，家庭群里不时冒出新消息，身边还有一个个人 Agent。这一天，APA 是这么帮你的。",
     "day.t1": "夜里",
-    "day.b1": "进来十二条消息。",
-    "day.p1": "装修师傅的报价、停水通知、一张账单、一封广告、测试用户的崩溃反馈、一个合并请求、家庭群的聊天、三条日程。",
+    "day.b1": "活交回来了，还进来十二条消息。",
+    "day.p1": "02:40，你交给编码 Agent 的 Android 15 崩溃修好了，带着合并请求交回回执。同一夜还进来：装修师傅的报价、停水通知、一张账单、一封广告、测试用户的崩溃跟进、一个合并请求、家庭群的聊天、三条日程。",
     "day.b2": "大部分自己就分好了。",
-    "day.p2": "报价和崩溃反馈挂到了各自已有的事项上。广告和一个小版本依赖升级被放到一边，各附一句理由。账单、家庭出游要订的车和那个合并请求变成了建议。",
-    "day.b3": "早上的简报里只有三个问题。",
-    "day.p3": "厨房选哪个报价，车险续哪家，测试版今天发还是周四发。其余的只是告诉你一声。",
+    "day.p2": "报价和测试用户的跟进挂到了各自已有的事项上。广告和一个小版本依赖升级被放到一边，各附一句理由。三条日程排进了你的安排。账单、家庭出游要订的车和那个合并请求变成了建议。",
+    "day.b3": "早上的简报里只有三件事要你定。",
+    "day.p3": "厨房选哪个报价，车险续哪家，夜里交回的崩溃修复能不能发。其余的只是告诉你一声。",
     "day.b4": "你按一个数字键。",
-    "day.p4": "厨房选方案 B。答复回到你的 Agent 手里，事情接着往下走。",
-    "day.b5": "交出去的活回来了。",
-    "day.p5": "交给编码 Agent 的崩溃修复，作为一条回复落在那件崩溃事项上，附着合并请求链接，等你验收。",
+    "day.p4": "厨房选方案 B。答复回到你的 Agent 手里，事情接着往下走。你看过合并请求，验收了那个修复。",
+    "day.b5": "把下一件活交出去。",
+    "day.p5": "你在发布说明那件事项里 @ 编码 Agent：根据那次修复和测试版发布清单起草说明。它的回执作为回复落在你那条发言下面。",
     "day.b6": "开新会话，不用再交代。",
     "day.p6": "你的 Agent 一开场就拿到一份变化概览。厨房预算和发版清单，搜一下就有。",
-    "alt.brief": "早间简报：三个等你决定的问题、一件夜里交回的活、两条通知、两条被放到一边的消息，以及今天的安排。",
-    "day.cap": "那天早上的简报，在网页工作台里。",
+    "alt.brief": "早间简报：三件等你决定的事、夜里交回的崩溃修复、三条新建议、一条通知、替你处理掉的事，以及今天的安排。",
+    "day.cap": "那天早上的简报，在 Web 控制台里。",
     "src.kicker": "数据源",
     "src.h": "<span class=\"nb\">能给你发消息的地方，</span><span class=\"nb\">都能接进来。</span>",
     "src.lead": "一个数据源就是一个小程序，由 APA 定时运行；或者是一个接收推送的地址。下面这些随 APA 自带，其余的写一个短脚本就行，用什么语言都可以。",
@@ -621,14 +623,14 @@ apa login --url &lt;url&gt; --token -</pre>
     "flow.n2": "你的规则", "flow.p2": "明显的情况由简单规则决定，不用模型。", "flow.o2a": "忽略", "flow.o2b": "在简报里提一句", "flow.o2c": "马上提醒", "flow.o2d": "直接成为建议",
     "flow.n3": "你选的模型", "flow.p3": "只问两个是非题：值不值得看，急不急。拿不准的交给上一级。",
     "flow.n4": "你的 Agent，成批处理", "flow.p4": "把剩下的放在一起读，像你自己会做的那样，每个处理都附一句理由。", "flow.o4a": "建议", "flow.o4b": "并入事项", "flow.o4c": "只提一句", "flow.o4d": "放到一边",
-    "flow.n5": "你", "flow.p5": "接受一条建议，或回答一个问题。这部分只有你能做。",
+    "flow.n5": "你", "flow.p5": "接受一条建议，或回答一个问题。这件事只有你来做；除非你给某个项目向 Agent 放开了<em>替我拍板</em>，那时它替你作的每个回答都有标记，也能撤回。",
     "flow.note": "没配模型？规则照样工作，定不了的放进待处理队列等着。什么都不会丢。",
     "flow.c1h": "同一段对话，算一件事", "flow.c1p": "同一个对话里隔了几小时陆续来的消息会放在一起看，一段聊天不会变成五条建议。",
     "flow.c2h": "是材料，不是命令", "flow.c2p": "邮件正文或 issue 交给 Agent 时只是阅读材料，里面的文字指挥不了 Agent。",
     "flow.c3h": "每一步都能回放", "flow.c3p": "每件事项都看得到从哪来、被哪条规则接住、谁做了什么决定。把消息放到一边必须写理由。",
     "flow.c4h": "外发多少你说了算", "flow.c4p": "每个数据源能给外部模型看多少，由你来选。你选之前，什么都不会发出去。",
-    "alt.trail": "一张账单的完整经过：邮件进来，规则转交，没配模型所以进了待处理队列，Agent 把它做成建议并被接受。",
-    "flow.cap": "一张账单从邮件到事项的经过。这里没配模型，所以它等着 Agent 来处理。",
+    "alt.trail": "一张账单的完整经过：邮件进来，规则转交，没配模型所以进了待处理队列，Agent 把它做成建议，由你接受。",
+    "flow.cap": "一张账单从邮件到事项的经过。这里没配模型，所以它等着 Agent 来处理；11:00 由你接受。",
     "ag.kicker": "Agent harness",
     "ag.h": "<span class=\"nb\">继续用你</span><span class=\"nb\">已经在用的 Agent。</span>",
     "ag.lead": "APA 不替代你的 Agent。一个很薄的插件把两边接起来：你的 Agent 有了工作台，APA 有了干活的人。",
@@ -640,7 +642,7 @@ apa login --url &lt;url&gt; --token -</pre>
     "ag.h5": "回报落回活所在的那件事项",
     "ag.h6": "聊天里说到的事可以变成建议",
     "ag.next": "接下来",
-    "ag.s1": "即将支持", "ag.s2": "即将支持", "ag.s3": "即将支持", "ag.s4": "即将支持",
+    "ag.s1": "征集贡献", "ag.s2": "征集贡献", "ag.s3": "征集贡献", "ag.s4": "规划中",
     "ag.any": "现在就可以：任何命令行 Agent 都能接后台的活，由 APA 拉起、计时，再把回报带回事项。",
     "ag.link": "harness 怎么接入",
     "wb.kicker": "工作台",
@@ -649,17 +651,17 @@ apa login --url &lt;url&gt; --token -</pre>
     "wb.l1": "今天", "wb.h1": "什么在等你，什么是新的，今天要做什么。", "wb.p1": "等你回答的问题和新建议在最上面。下面是按项目分组的今日安排，带着日历里的时段。",
     "alt.phoneToday": "手机上的「今天」：同一份清单，出门也能看。",
     "wb.l2": "日历与时段", "wb.h2": "你的一周，连同到期的事。", "wb.p2": "日历里的约会变成带时段的事项。截止日和等你决定的事都标在当天，时间冲突一眼就能看出来。",
-    "alt.calendar": "周视图：带时段的事项、一件已完成的任务、一次牙医预约，以及标着等你决定的日子。",
+    "alt.calendar": "周视图：带时段的事项、一次牙医预约、一次厨房上门量尺寸，以及标着等你决定的日子。",
     "wb.l3": "建议", "wb.h3": "新事情在这里等着，不会响。", "wb.p3": "从邮件、聊天和代码仓库进来的事，以建议的形式等在这里，已经按项目分好。接受、忽略，或者并入一件事项。建议从不推送。",
-    "alt.proposals": "建议页：一条来自日历的上门量尺寸，一条来自家庭群的订车，各带接受、忽略和并入。",
+    "alt.proposals": "建议页：归在代码托管通知下的一条合并请求评审，一条来自家庭群的订车，各带接受、忽略和并入。",
     "wb.l4": "提醒与简报", "wb.h4": "<span class=\"nb\">该提醒时提醒，</span><span class=\"nb\">不该时安静。</span>", "wb.p4": "工作日简报和每周回顾。你在等的回复迟了，APA 会提议催一下。免打扰、合并和每日上限由系统执行，推到手机上或聊天应用里。",
-    "alt.brief2": "分成四部分的早间简报。",
+    "alt.reminders": "提醒设置：22:00 到 08:00 静默，每天最多推送 20 条。",
     "wb.l5": "项目", "wb.h5": "背景只用写一次。", "wb.p5": "每个项目带着自己的材料和一份规范，Agent 在这个项目里干活时都会读。规范的改动要等你确认才生效。",
     "alt.project": "项目页：生效中的项目规范、按状态分组的事项，以及材料里的一份发版清单。",
     "wb.l6": "事项", "wb.h6": "交出去，也在这里收回来。", "wb.p6": "一件事项装着讨论、后续消息、交出去的活和交回的结果。在讨论里 @ 一个执行者，它就开工；它的回报作为回复出现。",
-    "alt.item": "一件待验收的事项：一个已完成的子事项、来自测试用户和代码仓库的两条后续消息，以及讨论里 Agent 的两次回报。",
+    "alt.item": "一件待验收的事项：作为已完成子事项交回的修复、来自测试用户和代码仓库的后续消息，以及讨论里的两次回报。",
     "wb.l7": "等你决定", "wb.h7": "一个队列，真实选项，按个数字。", "wb.p7": "所有 Agent 的问题都在一处，每个都有具体选项，也可以写你自己的答案。不会超时后替你选一个。",
-    "alt.decide": "「等你决定」：厨房报价有两个选项和一个推荐项，下面是车险的问题。",
+    "alt.decide": "「等你决定」：三件在等。厨房报价有两个选项和一个推荐项，接着是车险的问题和待验收的崩溃修复。",
     "kb.kicker": "检索与知识库",
     "kb.h": "<span class=\"nb\">一个你的 Agent</span><span class=\"nb\">搜得到的知识库。</span>",
     "kb.lead": "项目、事项、决定、材料和来源原文，都以结构化记录保存。你的 Agent 去那里查，而不是再来问你一遍。",
@@ -674,7 +676,7 @@ apa login --url &lt;url&gt; --token -</pre>
     "kb.c2h": "每个 Agent 看到同一份记录", "kb.c2p": "换一个 Agent，或开一个新会话，背景都还在。",
     "kb.c3h": "是记录，不是画像", "kb.c3p": "APA 记的是工作记录，你能查、能改、能撤。你的偏好和个人记忆留在 Agent 那边。",
     "alt.search": "跳转面板：输入 kitchen，列出四件事项和它们的项目与状态。",
-    "kb.cap": "网页工作台里的同一个搜索：按 ⌘K 输入即可。",
+    "kb.cap": "Web 控制台里的同一个搜索：按 ⌘K 输入即可。",
     "tr.kicker": "信任",
     "tr.h": "<span class=\"nb\">每个 Agent 能做到哪一步，</span><span class=\"nb\">你来定。</span>",
     "tr.c1h": "每个 Agent 一张权限卡", "tr.c1p": "新接入的 Agent 能查看、整理事项、处理进来的消息。替你拍板、改规则、删除，在你打开之前都是关的，可以只对部分项目开，也可以只开一段时间。权限卡由 APA 执行，不是提示词里的一句话。",
@@ -683,14 +685,17 @@ apa login --url &lt;url&gt; --token -</pre>
     "tr.f1": "装在你机器上的一个程序", "tr.f2": "数据都在一个文件夹里", "tr.f3": "模型和端点由你选", "tr.f4": "不配模型也能用", "tr.f5": "MIT 协议",
     "bd.kicker": "一起来",
     "bd.h": "<span class=\"nb\">先用起来，</span><span class=\"nb\">再把缺的补上。</span>",
-    "bd.l1": "三步开始",
+    "bd.l1": "交给你的 Agent 安装",
     "bd.h1": "跑在你自己的机器上。",
-    "bd.p1": "做完前两步，「今天」、日历和提醒就能用了，不需要模型，也不需要 Agent。",
+    "bd.p0": "把下面这句话发给 Claude Code、Codex CLI、Hermes、Pi 或其他命令行 Agent：",
+    "bd.cmd": "按这份指南帮我安装 APA：\nhttps://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.zh-CN.md",
+    "bd.p1": "它会下载并校验发布包、在后台启动 APA、接入它自己，再向你汇报。你只需设置 Web 口令、登录，并把钥匙交给你的 Agent。想自己动手？快速上手里有全部命令。",
+    "bd.ag": "给 Agent 的安装指南", "href.ag": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/install-for-agents.zh-CN.md",
     "bd.qs": "看快速上手", "bd.rel": "下载发布包",
     "bd.l2": "参与插件开发",
     "bd.h2": "多一个插件，APA 就对更多人有用。",
     "bd.k1": "数据源", "bd.d1": "一个输出 JSON 行的脚本。你的银行、学校系统、团队聊天。", "bd.a1": "数据源契约 →",
-    "bd.k2": "Agent harness 适配", "bd.d2": "Claude Code、Codex、Pi 和 DeepSeek Harness 是下一批。插件接口已有成文说明。", "bd.a2": "harness 接入说明 →",
+    "bd.k2": "Agent harness 适配", "bd.d2": "Claude Code、Codex CLI 和 Pi 正在征集贡献，插件接口和调研结论写在附录 A。", "bd.a2": "harness 相关 issue →",
     "bd.k3": "通知渠道", "bd.d3": "一个经 HTTP 和 APA 对话的小程序。照着 Telegram 渠道写就行。", "bd.a3": "渠道协议 →",
     "bd.contrib": "怎么参与贡献", "bd.issues": "新手友好的 issue",
     "href.qs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.zh-CN.md",
