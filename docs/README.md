@@ -23,7 +23,7 @@ Use a read-only key to [pull events](appendix-b-api-cli.md#pulling-events); the 
 
 ## User documentation
 
-[`user/`](user/README.md) holds the user documentation shipped with the release artifacts: quick start, the three run tiers, the division of work with Agent memory, troubleshooting, security notes, upgrade notes, uninstall notes and the changelog. It is separate from the design documents and is written for the people who install and use APA.
+[`user/`](user/README.md) holds the user documentation shipped with the release artifacts: quick start, an install guide written for the Agent that installs APA for its user, the three run tiers, the division of work with Agent memory, troubleshooting, security notes, upgrade notes, uninstall notes and the changelog. It is separate from the design documents and is written for the people who install and use APA.
 
 ## Diagrams
 
