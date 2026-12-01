@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""herdr-apa-usage <run_dir> <run_id> [--on <machine>] — write <run_dir>/usage.json for APA (appendix A.2, headless.usage).
+
+Reads what the agent itself recorded on the machine it ran on; only pi, claude and hermes are adapted. Any other agent,
+or a run with no record, writes nothing: APA then records "not reported" (a partial sum would look like the real one).
+  pi      ~/.pi/agent/sessions/*/*_<run_id>.jsonl (the session herdr-apa starts with --session-id <run_id>)
+  claude  ~/.claude/projects/*/<uuid5(run_id)>.jsonl and its subagents; each message.id counted once
+  hermes  Hermes' own state.db, session_model_usage (main loop and auxiliary calls). Two things are computed here:
+          the session set (the session herdr-acp recorded plus its descendants by parent_session_id) and this run's
+          share (reading at the end minus the reading herdr-acp took when it loaded the session; 0 for a new one).
+With --on, this same script runs on that machine through `hc exec --on <m> -i`; only four numbers and a model name return.
+usage.json: input/output/cache_read/cache_write/model; input excludes both cache numbers.
+Prints nothing on stdout (APA parses the run's stdout).
+
+  herdr-apa-usage --collect <run_id>           print this machine's usage of the run as JSON (null when none)
+  herdr-apa-usage --hermes-reading <db> <sid>  print the session set's current totals (herdr-acp takes its start reading)
+  herdr-apa-usage --selftest
+"""
+import glob, json, os, re, sqlite3, subprocess, sys, time, uuid
+
+KEYS = ('input', 'output', 'cache_read', 'cache_write')
+HOME = os.path.expanduser('~')
+STATE = os.environ.get('HERDR_ACP_STATE') or os.path.join(HOME, '.local/state/herdr-acp')
+RUN_ID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+EXIT_WAIT = 60  # seconds to wait for herdr-acp to record that hermes exited (its writes are flushed then)
+
+
+def claude_session(run_id):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, 'apa:' + run_id))
+
+
+def jsonl(path):
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue  # half-written last line of an interrupted run
+
+
+# ---- pi ----
+
+def pi_usage(path):
+    """Same sum as pi's getSessionStats (and paseo-apa-usage): usage/compaction entries, tool results and replies."""
+    total, model = [0, 0, 0, 0], ''
+    for e in jsonl(path):
+        kind, u = e.get('type'), None
+        if kind == 'model_change':
+            model = '/'.join(x for x in (e.get('provider'), e.get('modelId')) if x)
+        elif kind in ('usage', 'compaction', 'branch_summary'):
+            u = e.get('usage')
+        elif kind == 'message' and (e.get('message') or {}).get('role') in ('assistant', 'toolResult'):
+            u = e['message'].get('usage')
+        if u:
+            for i, k in enumerate(('input', 'output', 'cacheRead', 'cacheWrite')):
+                total[i] += u.get(k) or 0
+    return total, model
+
+
+# ---- claude ----
+
+def claude_usage(paths):
+    seen, total, model = set(), [0, 0, 0, 0], ''
+    for path in paths:
+        for e in jsonl(path):
+            m = e.get('message') or {}
+            if e.get('type') != 'assistant' or not m.get('usage'):
+                continue
+            key = m.get('id') or e.get('uuid')
+            if key in seen:
+                continue  # one API response is written once per content block, all with the same usage
+            seen.add(key)
+            u = m['usage']
+            for i, k in enumerate(('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')):
+                total[i] += u.get(k) or 0
+            model = m.get('model') or model
+    return total, model
+
+
+# ---- hermes ----
+
+SESSION_SET = 'WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT s.id FROM sessions s JOIN t ON s.parent_session_id = t.id) '
+
+
+def hermes_reading(db, session):
+    """Current totals of the session set from session_model_usage, and the main loop's model; None if unknown."""
+    con = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=5)
+    try:
+        if not con.execute('SELECT 1 FROM sessions WHERE id = ?', (session,)).fetchone():
+            return None
+        row = con.execute(SESSION_SET + 'SELECT sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), '
+                          'sum(cache_write_tokens) FROM session_model_usage WHERE session_id IN (SELECT id FROM t)',
+                          (session,)).fetchone()
+        model = con.execute('SELECT model FROM sessions WHERE id = ?', (session,)).fetchone()[0] or ''
+    finally:
+        con.close()
+    return [n or 0 for n in row], model
+
+
+def settled_reading(db, session, tries=8, pause=1.0):
+    """Hermes writes from a background thread: two equal readings in a row count."""
+    last = None
+    for _ in range(tries):
+        now = hermes_reading(db, session)
+        if now is not None and now == last:
+            return now
+        last = now
+        time.sleep(pause)
+    return last
+
+
+def hermes_usage(state_file, wait=EXIT_WAIT):
+    start, exited = None, False
+    for e in jsonl(state_file):
+        if e.get('type') == 'start':
+            # the first start of a session holds its reading before this run; a later start (the same run relaunched
+            # into the same session) must not move it
+            if start is None or start.get('session') != e.get('session'):
+                start = e
+        elif e.get('type') == 'exit':
+            exited = True
+    if not start or not start.get('db') or not start.get('session'):
+        return None
+    deadline = time.time() + wait
+    while not exited and time.time() < deadline:
+        time.sleep(1)
+        exited = any(e.get('type') == 'exit' for e in jsonl(state_file))
+    if not exited:
+        print('herdr-apa-usage: hermes has not exited yet; reading what is written so far', file=sys.stderr)
+    now = settled_reading(start['db'], start['session'])
+    if now is None:
+        return None
+    base = start.get('base') or [0, 0, 0, 0]
+    return [max(a - b, 0) for a, b in zip(now[0], base)], now[1]
+
+
+# ---- collect ----
+
+def collect(run_id, home=HOME, state=STATE, wait=EXIT_WAIT):
+    if not RUN_ID.match(run_id):
+        return None
+    found = None
+    pi = sorted(glob.glob(f'{home}/.pi/agent/sessions/*/*_{run_id}.jsonl'))
+    if pi:
+        found = [0, 0, 0, 0], ''
+        for path in pi:
+            u, m = pi_usage(path)
+            found = [a + b for a, b in zip(found[0], u)], m or found[1]
+    sid = claude_session(run_id)
+    cl = sorted(glob.glob(f'{home}/.claude/projects/*/{sid}.jsonl') + glob.glob(f'{home}/.claude/projects/*/{sid}/subagents/*.jsonl'))
+    if found is None and cl:
+        found = claude_usage(cl)
+    st = os.path.join(state, run_id + '.jsonl')
+    if found is None and os.path.exists(st):
+        found = hermes_usage(st, wait)
+    if not found or not any(found[0]):
+        return None
+    usage = dict(zip(KEYS, found[0]))
+    if found[1]:
+        usage['model'] = found[1]
+    return usage
+
+
+def remote(run_id, machine, run=subprocess.run):
+    """Run this script on the machine through hc; only token counts and the model name come back."""
+    if not RUN_ID.match(run_id):
+        return None
+    with open(os.path.realpath(__file__), 'rb') as f:
+        source = f.read()
+    argv = ['hc', 'exec', '--on', machine, '-i', '--timeout', '180', '--', 'python3', '-I', '-', '--collect', run_id]
+    try:
+        p = run(argv, input=source, capture_output=True, timeout=200)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f'herdr-apa-usage: {machine}: {type(e).__name__}', file=sys.stderr)
+        return None
+    if p.returncode:
+        print(f'herdr-apa-usage: {machine}: exit {p.returncode}', file=sys.stderr)
+        return None
+    try:
+        out = json.loads(p.stdout)
+        if isinstance(out, dict) and isinstance(out.get('stdout'), str):  # hc exec wrapped what it printed
+            out = json.loads(out['stdout'])
+        return out
+    except ValueError:
+        return None
+
+
+def write(run_dir, usage):
+    tmp = os.path.join(run_dir, '.usage.json.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(usage, f)
+    os.replace(tmp, os.path.join(run_dir, 'usage.json'))
+
+
+def main(argv):
+    if argv == ['--selftest']:
+        return selftest()
+    if argv[:1] == ['--collect']:
+        print(json.dumps(collect(argv[1])))
+        return 0
+    if argv[:1] == ['--hermes-reading']:
+        print(json.dumps(settled_reading(argv[1], argv[2])))
+        return 0
+    machine = None
+    if '--on' in argv:
+        i = argv.index('--on')
+        machine = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    run_dir, run_id = argv[:2]
+    try:
+        usage = remote(run_id, machine) if machine else collect(run_id)
+        if usage:
+            write(run_dir, usage)
+    except Exception as e:  # accounting must never fail the run
+        print(f'herdr-apa-usage: {type(e).__name__}: {e}', file=sys.stderr)
+    return 0
+
+
+def selftest():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        home, state = f'{d}/home', f'{d}/state'
+        os.makedirs(f'{home}/.pi/agent/sessions/--w--')
+        os.makedirs(state)
+        # pi: assistant, tool result and compaction count; the user line and a half-written tail do not
+        u = {'input': 1, 'output': 2, 'cacheRead': 3, 'cacheWrite': 4}
+        with open(f'{home}/.pi/agent/sessions/--w--/2026-12-01T00-00-00-000Z_run_pi.jsonl', 'w') as f:
+            for e in ({'type': 'model_change', 'provider': 'newapi', 'modelId': 'deepseek-v4-flash'},
+                      {'type': 'message', 'message': {'role': 'user'}},
+                      {'type': 'message', 'message': {'role': 'assistant', 'usage': u}},
+                      {'type': 'message', 'message': {'role': 'toolResult', 'usage': u}},
+                      {'type': 'compaction', 'usage': u}):
+                f.write(json.dumps(e) + '\n')
+            f.write('{"type":')
+        assert collect('run_pi', home, state) == {'input': 3, 'output': 6, 'cache_read': 9, 'cache_write': 12,
+                                                  'model': 'newapi/deepseek-v4-flash'}
+        # claude: the same message.id written per content block counts once; subagent files count
+        sid = claude_session('run_cl')
+        os.makedirs(f'{home}/.claude/projects/-w/{sid}/subagents')
+        cu = {'input_tokens': 5, 'output_tokens': 6, 'cache_read_input_tokens': 7, 'cache_creation_input_tokens': 8}
+        line = lambda mid: json.dumps({'type': 'assistant', 'message': {'id': mid, 'model': 'claude-fable-5-2', 'usage': cu}}) + '\n'
+        with open(f'{home}/.claude/projects/-w/{sid}.jsonl', 'w') as f:
+            f.write(json.dumps({'type': 'user', 'message': {'role': 'user'}}) + '\n' + line('m1') + line('m1') + line('m2'))
+        with open(f'{home}/.claude/projects/-w/{sid}/subagents/agent-a.jsonl', 'w') as f:
+            f.write(line('m3'))
+        assert collect('run_cl', home, state) == {'input': 15, 'output': 18, 'cache_read': 21, 'cache_write': 24,
+                                                  'model': 'claude-fable-5-2'}
+        # hermes: the session set reaches descendants (compression split, its sub-agent), counts auxiliary tasks,
+        # leaves out unrelated sessions, and subtracts the start reading of a resumed session
+        db = f'{d}/state.db'
+        con = sqlite3.connect(db)
+        con.execute('CREATE TABLE sessions(id TEXT PRIMARY KEY, model TEXT, parent_session_id TEXT)')
+        con.execute('CREATE TABLE session_model_usage(session_id, model, task, input_tokens, output_tokens, '
+                    'cache_read_tokens, cache_write_tokens)')
+        con.executemany('INSERT INTO sessions VALUES (?,?,?)', [('s', 'claude-sonnet-5-5', None), ('c', 'x', 's'),
+                                                                ('g', 'x', 'c'), ('o', 'x', None)])
+        con.executemany('INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?)', [
+            ('s', 'claude-sonnet-5-5', '', 10, 25, 42459, 21263), ('s', 'gpt-6-luna', 'title_generation', 11081, 82, 0, 0),
+            ('c', 'claude-sonnet-5-5', '', 1, 1, 1, 1), ('g', 'claude-sonnet-5-5', 'compression', 2, 2, 2, 2),
+            ('o', 'claude-sonnet-5-5', '', 99, 99, 99, 99)])
+        con.commit()
+        con.close()
+        assert hermes_reading(db, 's') == ([11094, 110, 42462, 21266], 'claude-sonnet-5-5')
+        assert hermes_reading(db, 'missing') is None
+        start = {'type': 'start', 'run_id': 'run_h', 'session': 's', 'db': db, 'base': [0, 0, 0, 0]}
+        with open(f'{state}/run_h.jsonl', 'w') as f:
+            f.write(json.dumps(start) + '\n' + json.dumps({'type': 'turn', 'usage': {}}) + '\n' + '{"type":"exit"}\n')
+        assert collect('run_h', home, state) == {'input': 11094, 'output': 110, 'cache_read': 42462, 'cache_write': 21266,
+                                                 'model': 'claude-sonnet-5-5'}
+        resumed = dict(start, run_id='run_r', base=[11000, 100, 40000, 20000])
+        with open(f'{state}/run_r.jsonl', 'w') as f:
+            f.write(json.dumps(resumed) + '\n' + json.dumps(dict(resumed, base=[0, 0, 0, 0])) + '\n{"type":"exit"}\n')
+        assert collect('run_r', home, state) == {'input': 94, 'output': 10, 'cache_read': 2462, 'cache_write': 1266,
+                                                 'model': 'claude-sonnet-5-5'}
+        # nothing recorded, or a value that would go into a remote command line
+        assert collect('run_none', home, state) is None and collect('x; id', home, state) is None
+        # remote: hc exec on that machine with this script on stdin
+        seen = []
+        def fake(argv, **kw):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, b'{"input": 1}')
+        assert remote('run_1', 'm1', fake) == {'input': 1}
+        assert seen[0][:4] == ['hc', 'exec', '--on', 'm1'] and seen[0][-2:] == ['--collect', 'run_1'] and len(seen) == 1
+        assert remote('x; id', 'm1', fake) is None and len(seen) == 1
+        wrapped = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, json.dumps({'stdout': '{"input": 2}'}).encode())
+        assert remote('run_1', 'm1', wrapped) == {'input': 2}
+        rd = f'{d}/run'
+        os.makedirs(rd)
+        write(rd, {'input': 1})
+        assert json.load(open(f'{rd}/usage.json')) == {'input': 1}
+    print('selftest ok')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

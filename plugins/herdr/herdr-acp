@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""herdr-acp — drive an ACP agent (the Hermes team roles) as a terminal program under hc.
+
+  herdr-acp --agent <name> --model <m> --effort <e> [--permissions allow|ask] [--role <file>]
+            [--session-id <hermes session>] [--run-id <run>] [<first prompt>]
+
+Spawns the same command Paseo runs for that agent (~/.config/herdr-core/acp-agents.json, or $HERDR_ACP_AGENTS; the
+"agents" section copied from ~/.paseo/config.json), then: initialize → session/new (or session/load with --session-id,
+which picks the old session up again) → session/set_model → session/set_config_option(team_reasoning_effort).
+  - No MCP servers are passed (mcpServers=[]): Paseo's own toolbox is left out on purpose; hermes keeps its own tools.
+  - Status goes to hc as OSC 7501: working when a prompt starts, done on end_turn, error on failure.
+  - A line typed (hc send) while a turn runs interrupts it like Paseo's steer: session/cancel, wait for the turn to
+    return cancelled, then prompt with the text; Hermes joins it to the interrupted task. Idle, it is the next turn.
+  - The role file is put before the first turn of a new session (hermes ACP has no system prompt parameter).
+  - Records in $HERDR_ACP_STATE (default ~/.local/state/herdr-acp)/<run id, else session>.jsonl:
+      start  run_id, hermes session, state.db and the session set's reading before this process prompts (resume base)
+      turn   stop reason, the reply text and the usage ACP reported (cumulative per session; kept for reading back,
+             herdr-apa-usage counts from state.db)
+      exit   once hermes has exited, so its writes are flushed
+  - Ctrl+C cancels the running turn; hangup/terminate (hc kill) or end of input ends the session and waits for hermes.
+"""
+import json, os, queue, re, select, signal, subprocess, sys, threading, time
+
+STATE = os.environ.get('HERDR_ACP_STATE') or os.path.expanduser('~/.local/state/herdr-acp')
+AGENTS = os.environ.get('HERDR_ACP_AGENTS') or os.path.expanduser('~/.config/herdr-core/acp-agents.json')
+USAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'herdr-apa-usage')
+PASTE_GAP = 0.15  # lines arriving closer than this are one message (a pasted multi-line text)
+
+
+def osc(state):
+    sys.stdout.write(f'\033]7501;state={state}\007')
+    sys.stdout.flush()
+
+
+def say(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def parse(argv):
+    o = {'permissions': 'allow', 'prompt': []}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a.startswith('--') and a[2:].replace('-', '_') in ('agent', 'model', 'effort', 'permissions', 'role',
+                                                              'session_id', 'run_id', 'agents'):
+            o[a[2:].replace('-', '_')] = argv[i + 1]
+            i += 2
+            continue
+        o['prompt'].append(a)
+        i += 1
+    o['prompt'] = ' '.join(o['prompt'])
+    return o
+
+
+def state_db(agent):
+    """Where this agent's Hermes keeps its sessions: "state_db" in the agent entry, else HERMES_HOME in its command."""
+    if agent.get('state_db'):
+        return os.path.expanduser(agent['state_db'])
+    m = re.search(r"HERMES_HOME'\]\s*=\s*'([^']+)'", ' '.join(agent['command']))
+    return os.path.join(m.group(1), 'state.db') if m else None
+
+
+class Peer:
+    """Newline-delimited JSON-RPC 2.0 with the agent on its stdin/stdout."""
+
+    def __init__(self, proc, on_notify, on_request):
+        self.proc, self.on_notify, self.on_request = proc, on_notify, on_request
+        self.next, self.waiting, self.lock = 0, {}, threading.Lock()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def send(self, msg):
+        data = (json.dumps(msg) + '\n').encode()
+        with self.lock:
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+
+    def call(self, method, params):
+        """Start a request; returns a queue that gets (result, error)."""
+        with self.lock:
+            self.next += 1
+            rid = self.next
+        q = self.waiting[rid] = queue.Queue(1)
+        self.send({'jsonrpc': '2.0', 'id': rid, 'method': method, 'params': params})
+        return q
+
+    def request(self, method, params):
+        result, error = self.call(method, params).get()
+        if error:
+            raise RuntimeError(f"{method}: {error.get('message', error)}")
+        return result
+
+    def notify(self, method, params):
+        self.send({'jsonrpc': '2.0', 'method': method, 'params': params})
+
+    def read(self):
+        for line in self.proc.stdout:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if 'method' in m and 'id' in m:
+                try:
+                    self.send({'jsonrpc': '2.0', 'id': m['id'], 'result': self.on_request(m['method'], m.get('params') or {})})
+                except Exception as e:
+                    self.send({'jsonrpc': '2.0', 'id': m['id'], 'error': {'code': -32601, 'message': str(e)}})
+            elif 'method' in m:
+                self.on_notify(m['method'], m.get('params') or {})
+            elif m.get('id') in self.waiting:
+                self.waiting.pop(m['id']).put((m.get('result'), m.get('error')))
+        for q in list(self.waiting.values()):  # the agent is gone: release every waiter
+            q.put((None, {'message': 'agent exited'}))
+        self.waiting.clear()
+
+
+class Bridge:
+    def __init__(self, opts, agents, spawn=subprocess.Popen, record_dir=STATE):
+        self.o, self.reply, self.quiet = opts, [], False
+        agent = agents[opts['agent']]
+        self.db = state_db(agent)
+        os.makedirs(record_dir, exist_ok=True)
+        self.record_dir = record_dir
+        self.log_path = os.path.join(record_dir, f"{opts.get('run_id') or 'pid-%d' % os.getpid()}.log")
+        self.proc = spawn(agent['command'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=open(self.log_path, 'ab'), start_new_session=True)  # Ctrl+C reaches only us
+        self.peer = Peer(self.proc, self.update, self.answer)
+        self.inputs = queue.Queue()
+        self.record_path = None
+
+    # -- from the agent --
+    def update(self, method, p):
+        u = p.get('update') or {}
+        kind = u.get('sessionUpdate')
+        if method != 'session/update' or self.quiet:
+            return
+        if kind == 'agent_message_chunk' and (u.get('content') or {}).get('type') == 'text':
+            self.reply.append(u['content']['text'])
+            say(u['content']['text'])
+        elif kind == 'tool_call':
+            say(f"\n· {u.get('title') or u.get('kind') or 'tool'}\n")
+
+    def answer(self, method, p):
+        if method != 'session/request_permission':
+            raise RuntimeError(f'{method} is not offered')
+        options = p.get('options') or []
+        want = ('allow_always', 'allow_once') if self.o['permissions'] == 'allow' else ('reject_once', 'reject_always')
+        for kind in want:
+            for opt in options:
+                if opt.get('kind') == kind:
+                    return {'outcome': {'outcome': 'selected', 'optionId': opt['optionId']}}
+        return {'outcome': {'outcome': 'cancelled'}}
+
+    # -- records --
+    def record(self, entry):
+        with open(self.record_path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + '\n')
+
+    def reading(self):
+        if not self.db or not os.path.exists(self.db) or not os.path.exists(USAGE):
+            return None
+        p = subprocess.run([sys.executable, USAGE, '--hermes-reading', self.db, self.sid], capture_output=True, text=True)
+        try:
+            return json.loads(p.stdout)[0]
+        except (ValueError, TypeError, IndexError):
+            return None
+
+    # -- session --
+    def open(self):
+        self.peer.request('initialize', {'protocolVersion': 1, 'clientCapabilities': {
+            'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False}})
+        cwd, base = os.getcwd(), [0, 0, 0, 0]
+        if self.o.get('session_id'):
+            self.sid = self.o['session_id']
+            self.quiet = True  # load replays the history as updates
+            try:
+                self.peer.request('session/load', {'sessionId': self.sid, 'cwd': cwd, 'mcpServers': []})
+            finally:
+                self.quiet = False
+            base = self.reading() or base  # the earlier process has exited: what it used is on disk
+            say(f'[herdr-acp] resumed hermes session {self.sid}\n')
+        else:
+            self.sid = self.peer.request('session/new', {'cwd': cwd, 'mcpServers': []})['sessionId']
+        if self.o.get('model'):
+            self.peer.request('session/set_model', {'sessionId': self.sid, 'modelId': self.o['model']})
+        if self.o.get('effort'):
+            self.peer.request('session/set_config_option', {'sessionId': self.sid, 'configId': 'team_reasoning_effort',
+                                                            'value': self.o['effort']})
+        self.record_path = os.path.join(self.record_dir, f"{self.o.get('run_id') or self.sid}.jsonl")
+        self.record({'type': 'start', 'run_id': self.o.get('run_id'), 'session': self.sid, 'agent': self.o['agent'],
+                     'db': self.db, 'base': base, 'pid': os.getpid(), 'at': time.time()})
+
+    def turn(self, text):
+        """One prompt; a line typed meanwhile cancels it and becomes the next prompt (Paseo's steer)."""
+        while text is not None:
+            self.reply = []
+            osc('working')
+            pending = self.peer.call('session/prompt', {'sessionId': self.sid, 'prompt': [{'type': 'text', 'text': text}]})
+            text, steered = None, False
+            while True:
+                try:
+                    result, error = pending.get(timeout=0.2)
+                    break
+                except queue.Empty:
+                    pass
+                if not steered:
+                    try:
+                        text = self.inputs.get_nowait()
+                    except queue.Empty:
+                        continue
+                    if text is None:  # shutting down
+                        self.inputs.put(None)
+                    self.peer.notify('session/cancel', {'sessionId': self.sid})
+                    steered = True
+            reason = (result or {}).get('stopReason')
+            self.record({'type': 'turn', 'stop': reason, 'error': (error or {}).get('message'), 'text': ''.join(self.reply),
+                         'usage': (result or {}).get('usage'), 'at': time.time()})
+            if error:
+                say(f"\n[herdr-acp] {error.get('message', error)}\n")
+                osc('error')
+                return
+            if steered and text is not None:
+                say('\n[herdr-acp] interrupted; continuing with your note\n')
+                continue  # cancelled: no done, straight back to working
+            say('\n')
+            osc('done' if reason != 'cancelled' else 'idle')
+            return
+
+    def close(self):
+        try:
+            self.proc.stdin.close()  # end of input: hermes ends its sessions and drains its writer
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.proc.terminate()
+            self.proc.wait(timeout=10)
+        if self.record_path:
+            self.record({'type': 'exit', 'code': self.proc.returncode, 'at': time.time()})
+
+
+def read_lines(inputs, stream=sys.stdin):
+    """Typed or pasted lines → messages; lines that arrive together are one message. End of input → None."""
+    fd, buf, parts = stream.fileno(), b'', []
+    while True:
+        r, _, _ = select.select([fd], [], [], PASTE_GAP if parts else None)
+        if not r:
+            inputs.put('\n'.join(parts))
+            parts = []
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            if parts or buf.strip():
+                inputs.put('\n'.join(parts + [buf.decode(errors='replace')]).strip())
+            inputs.put(None)
+            return
+        buf += chunk.replace(b'\r', b'\n')
+        *lines, buf = buf.split(b'\n')
+        parts += [l.decode(errors='replace') for l in lines if l.strip()]
+
+
+def main(argv):
+    if argv == ['--selftest']:
+        return selftest()
+    o = parse(argv)
+    with open(o.get('agents') or AGENTS, encoding='utf-8') as f:
+        agents = json.load(f)
+    agents = agents.get('agents', agents)
+    if o.get('agent') not in agents:
+        sys.exit(f"herdr-acp: unknown agent {o.get('agent')!r}; known: {', '.join(agents)}")
+    b = Bridge(o, agents)
+    stop = threading.Event()
+
+    def on_int(*_):
+        if b.__dict__.get('sid'):
+            b.peer.notify('session/cancel', {'sessionId': b.sid})
+
+    def on_end(*_):
+        stop.set()
+        b.inputs.put(None)
+    signal.signal(signal.SIGINT, on_int)
+    signal.signal(signal.SIGHUP, on_end)
+    signal.signal(signal.SIGTERM, on_end)
+    try:
+        b.open()
+        threading.Thread(target=read_lines, args=(b.inputs,), daemon=True).start()
+        first = o['prompt']
+        if first and not o.get('session_id') and o.get('role') and os.path.exists(o['role']):
+            with open(o['role'], encoding='utf-8') as f:
+                first = f.read().strip() + '\n\n---\n\n' + first
+        if first:
+            say(f"> {o['prompt']}\n")
+            b.turn(first)
+        else:
+            osc('idle')
+        while not stop.is_set():
+            text = b.inputs.get()
+            if text is None:
+                break
+            if text.strip():
+                b.turn(text)
+    except Exception as e:
+        say(f'\n[herdr-acp] {e} (agent log: {b.log_path})\n')
+        osc('error')
+        b.close()
+        return 1
+    b.close()
+    return 0
+
+
+def selftest():
+    """A scripted ACP agent stands in for hermes: setup calls, a turn, a steer that cancels, permission, records."""
+    import tempfile
+    fake = r'''
+import json, sys, threading, time
+calls, cancel = [], threading.Event()
+def out(m): sys.stdout.write(json.dumps(m) + "\n"); sys.stdout.flush()
+def chunk(t): out({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":t}}}})
+def run_prompt(m):
+    text = m["params"]["prompt"][0]["text"]
+    if "slow" in text:
+        out({"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"S","options":[{"optionId":"no","kind":"reject_once"},{"optionId":"yes","kind":"allow_once"}]}})
+        for _ in range(100):
+            if cancel.is_set(): break
+            time.sleep(0.05)
+        cancel.clear()
+        out({"jsonrpc":"2.0","id":m["id"],"result":{"stopReason":"cancelled"}}); return
+    chunk("echo:" + text[-12:])
+    out({"jsonrpc":"2.0","id":m["id"],"result":{"stopReason":"end_turn","usage":{"inputTokens":1}}})
+for line in sys.stdin:
+    m = json.loads(line); calls.append(m.get("method") or ("answer:" + json.dumps(m.get("result"))))
+    meth = m.get("method")
+    if meth == "initialize": out({"jsonrpc":"2.0","id":m["id"],"result":{"protocolVersion":1}})
+    elif meth == "session/new": out({"jsonrpc":"2.0","id":m["id"],"result":{"sessionId":"S"}})
+    elif meth == "session/load": chunk("OLD HISTORY"); out({"jsonrpc":"2.0","id":m["id"],"result":{}})
+    elif meth in ("session/set_model","session/set_config_option"): out({"jsonrpc":"2.0","id":m["id"],"result":{}})
+    elif meth == "session/prompt": threading.Thread(target=run_prompt, args=(m,)).start()
+    elif meth == "session/cancel": cancel.set()
+with open(sys.argv[1], "w") as f: json.dump(calls, f)
+'''
+    with tempfile.TemporaryDirectory() as d:
+        script, calls = f'{d}/agent.py', f'{d}/calls.json'
+        with open(script, 'w') as f:
+            f.write(fake)
+        agents = {'hermes-reviewer': {'command': [sys.executable, script, calls]}}
+        out = []
+        global say, osc
+        real = say, osc
+        say = lambda t: out.append(t)
+        osc = lambda s: out.append(f'<{s}>')
+        try:
+            b = Bridge(parse(['--agent', 'hermes-reviewer', '--model', 'llm:m', '--effort', 'high', '--run-id', 'run_t']),
+                       agents, record_dir=d)
+            b.open()
+            b.turn('hello there')
+            b.inputs.put('use the other file')  # typed while the next turn works: cancels it, becomes the prompt
+            b.turn('slow task')
+            b.close()
+            r = [json.loads(l) for l in open(f'{d}/run_t.jsonl')]
+            sent = json.load(open(calls))
+            assert sent[:4] == ['initialize', 'session/new', 'session/set_model', 'session/set_config_option'], sent
+            assert 'session/cancel' in sent and sent.count('session/prompt') == 3, sent
+            assert 'answer:{"outcome": {"outcome": "selected", "optionId": "yes"}}' in sent, sent
+            assert r[0]['type'] == 'start' and r[0]['session'] == 'S' and r[0]['base'] == [0, 0, 0, 0], r[0]
+            assert [x.get('stop') for x in r[1:4]] == ['end_turn', 'cancelled', 'end_turn'] and r[-1]['type'] == 'exit', r
+            assert r[1]['text'] == 'echo:hello there' and r[3]['text'] == 'echo:e other file', r
+            assert out.count('<working>') == 3 and out.count('<done>') == 2, out  # no done for the interrupted turn
+            # resume: session/load, no history printed, record named by run
+            b = Bridge(parse(['--agent', 'hermes-reviewer', '--session-id', 'S', '--run-id', 'run_u']), agents, record_dir=d)
+            out.clear()
+            b.open()
+            b.close()
+            assert json.load(open(calls))[:2] == ['initialize', 'session/load']
+            assert not any('OLD HISTORY' in x for x in out), out
+            assert json.loads(open(f'{d}/run_u.jsonl').readline())['session'] == 'S'
+        finally:
+            say, osc = real
+    assert state_db({'command': ["x", "-c", "os.environ['HERMES_HOME']='/h/profiles/reviewer'; y"]}) == '/h/profiles/reviewer/state.db'
+    assert parse(['--agent', 'a', '--run-id', 'r', 'do', 'it'])['prompt'] == 'do it'
+    print('selftest ok')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
