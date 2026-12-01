@@ -1,0 +1,43 @@
+name: Bug report
+description: Something does not work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Leave credentials, tokens, personal names, e-mail addresses and private content out of everything below,
+        including logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. apa ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `apa version` (version and build commit).
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS and architecture; harness and its version if an Agent is involved.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or `apa doctor` output
+      description: Relevant lines only, with secrets removed.
+      render: text

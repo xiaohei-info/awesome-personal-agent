@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a change to how APA behaves.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [design documents](https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/README.md) are
+        authoritative, and some things are out of scope on purpose (main document §2.2: agent loops, workflow engines,
+        team collaboration, personal memory and more). For a new data source, harness or channel, use the plugin
+        templates instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like APA to do. Point to the design section it touches if you know it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

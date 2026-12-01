@@ -1,0 +1,41 @@
+name: New harness adapter
+description: Propose or volunteer to connect another Agent harness.
+title: "Harness: "
+labels: [enhancement, "plugin:harness"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An adapter lives in `plugins/<harness>/` and must work without kernel changes. Read
+        [Appendix A](https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md)
+        first; A.6 already has research notes for several harnesses. Search existing issues before opening a new one.
+  - type: input
+    id: harness
+    attributes:
+      label: Harness and version
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: What it offers
+      description: |
+        Plugin or hook mechanism, headless command and structured output, session id and resume, how environment
+        variables reach tools. Link its docs.
+    validations:
+      required: true
+  - type: textarea
+    id: gaps
+    attributes:
+      label: Known gaps
+      description: Capabilities from §11.2 it cannot provide, and what falls back.
+  - type: dropdown
+    id: build
+    attributes:
+      label: Will you build it?
+      options:
+        - "Yes, I'd like to build it"
+        - "Maybe, with some guidance"
+        - "No, just suggesting"
+    validations:
+      required: true

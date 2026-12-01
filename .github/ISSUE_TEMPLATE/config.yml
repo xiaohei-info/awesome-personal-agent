@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.md
+    about: Install, quickstart, troubleshooting and upgrades.
+  - name: Contributing guide
+    url: https://github.com/xiaohei-info/awesome-personal-agent/blob/main/CONTRIBUTING.md
+    about: Build and test commands, and where to start on a data source, harness adapter or channel.
+  - name: Design documents
+    url: https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/README.md
+    about: The authoritative design. Check it before proposing a behavior change.
