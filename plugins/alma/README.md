@@ -2,7 +2,7 @@
 
 Step-by-step setup guide for connecting [Alma](https://alma.now) to APA using the native Alma plugin and headless runner in this directory.
 
-No wrapper installer is required: symlink this directory into `~/.config/alma/plugins/apa-alma`, put `alma-headless-run` on `PATH` (or let `apa_declare_headless` submit its absolute path), set the APA environment variables, and confirm the declaration in APA Web.
+`install.sh` links the plugin and `alma-headless-run`; then set the APA environment variables and confirm the declaration in APA Web.
 
 ## Prerequisites
 
@@ -25,23 +25,19 @@ No wrapper installer is required: symlink this directory into `~/.config/alma/pl
 | `headless/alma-headless-run` | Thin Node.js headless runner talking directly to Alma's local REST/WebSocket API (`localhost:23001`): thread create/resume, `threadId -> APA_RUN_CONTEXT` binding, structured JSON terminal output, fallback `usage.json`, and timeout/WebSocket `stop_generation` cancellation. |
 | `headless/declaration.json` | Native APA harness declaration for Alma (`harness: "alma"`). |
 
-## 1. Install (Symlink) the Plugin
+## 1. Install the Plugin
 
-From the directory containing this README (either your APA repo `plugins/alma/` or the extracted release package `plugins/alma/`):
-
-```sh
-ALMA_PLUGINS_DIR="${ALMA_CONFIG_DIR:-$HOME/.config/alma}/plugins"
-mkdir -p "$ALMA_PLUGINS_DIR"
-ln -sfn "$PWD" "$ALMA_PLUGINS_DIR/apa-alma"
-```
-
-Optionally symlink `headless/alma-headless-run` onto your `PATH` (for example `/usr/local/bin` or `~/.local/bin`):
+From the directory containing this README (your APA repo `plugins/alma/`, the extracted release package `plugins/alma/`, or a version installed by `deploy/launchd/update.sh` under `~/.local/share/apa/plugins/<version>/alma/`):
 
 ```sh
-ln -sfn "$PWD/headless/alma-headless-run" "$HOME/.local/bin/alma-headless-run"
+sh install.sh
 ```
 
-> When you submit the declaration via the plugin (`apa_declare_headless` or `app.ready`), the plugin automatically resolves `headless/alma-headless-run` to its absolute path so APA can launch it even if `~/.local/bin` is not on the kernel's `PATH`.
+It creates `${ALMA_CONFIG_DIR:-$HOME/.config/alma}/plugins/apa-alma` as a **real directory** whose entries `manifest.json`, `main.mjs`, `lib` and `headless` are links into this directory (Alma skips a plugin directory that is itself a symlink; an older top-level `apa-alma` link is replaced), and links `${APA_ALMA_BIN_DIR:-$HOME/.local/bin}/alma-headless-run` to `headless/alma-headless-run`. Each link it sets is printed; restart Alma afterwards.
+
+`install.sh --if-linked [<dir>]` only re-points links that already exist and does nothing on a host without them. On macOS, `deploy/launchd/update.sh` runs it for every upgrade, so the Alma plugin follows the kernel version; `apa doctor` warns when the links point elsewhere.
+
+> The declaration the plugin submits (`apa_declare_headless` or `app.ready`) launches `alma-headless-run` through `~/.config/alma/plugins/apa-alma/headless/alma-headless-run` when that link leads to the running plugin, so the command is the same across upgrades and an upgrade does not ask you to confirm a new declaration. Otherwise it uses the plugin's own absolute path.
 
 ## 2. Configure Environment Variables
 
@@ -95,6 +91,7 @@ When enabled:
      apa declare plugins/alma/headless/declaration.json
      ```
 2. Open APA Web → **Settings › Agents**, review the pending **Alma** declaration, and confirm it.
+   - **Model choice (`overrides.model`).** The submitted declaration lists the models you can pick per executor: `ALMA_MODEL_CHOICES` (comma-separated, e.g. `magpie:claude-haiku-5-5,magpie:claude-opus-5-5`) or the plugin setting `modelChoices` when set; otherwise the enabled models of the enabled providers from Alma's `GET ${ALMA_API_URL:-http://127.0.0.1:23001}/api/providers`, as `<provider>:<model>`. Values outside `[A-Za-z0-9][A-Za-z0-9._:/@+-]*` are dropped. When Alma does not answer within 2 seconds the declaration has no model override. A changed model list is a new declaration to confirm; after confirming, choose the model on the executor in **Executors** (passed to `alma-headless-run --model`).
 3. Open **Executors** in APA Web and select **Alma** as your daily / main executor.
 
 ## 5. Verify Setup

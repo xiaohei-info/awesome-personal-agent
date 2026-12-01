@@ -45,3 +45,44 @@ func TestDoctorPluginLinksMatchThisVersion(t *testing.T) {
 		t.Fatalf("stale: %+v", hp)
 	}
 }
+
+// Alma 的链接是插件目录里的四个子链接加 bin 下指向嵌套文件的 alma-headless-run：都指向本版为 OK；
+// 退回源码检出时切换命令按有 install.sh 的那一级取宿主名（alma），不取嵌套的上一级（headless）。
+func TestDoctorPluginLinksNestedAlmaTargets(t *testing.T) {
+	dir := t.TempDir()
+	root, checkout := filepath.Join(dir, "share", "apa", "plugins"), filepath.Join(dir, "checkout", "plugins", "alma")
+	cur := filepath.Join(root, "0.2.0-abc1234")
+	for _, base := range []string{filepath.Join(cur, "alma"), checkout} {
+		must(t, os.MkdirAll(filepath.Join(base, "lib"), 0o755))
+		must(t, os.MkdirAll(filepath.Join(base, "headless"), 0o755))
+		for _, f := range []string{"install.sh", "manifest.json", "main.mjs", "headless/alma-headless-run"} {
+			must(t, os.WriteFile(filepath.Join(base, f), nil, 0o755))
+		}
+	}
+	plugin, bin := filepath.Join(dir, "alma", "plugins", "apa-alma"), filepath.Join(dir, "bin", "alma-headless-run")
+	must(t, os.MkdirAll(plugin, 0o755))
+	must(t, os.MkdirAll(filepath.Dir(bin), 0o755))
+	targets := map[string]string{bin: "headless/alma-headless-run"}
+	for _, name := range []string{"manifest.json", "main.mjs", "lib", "headless"} {
+		targets[filepath.Join(plugin, name)] = name
+	}
+	var links []string
+	for link, rel := range targets {
+		must(t, os.Symlink(filepath.Join(cur, "alma", rel), link))
+		links = append(links, link)
+	}
+	must(t, os.WriteFile(filepath.Join(root, "links"), []byte(strings.Join(links, "\n")+"\n"), 0o644))
+	e := newEnv(t)
+	in := e.sealed()
+	in.Plugins = cur
+	if hp := find(t, Run(bg, in), kdoctor.HostPlugin); hp.Status != kdoctor.OK || hp.Details[0].Code != kdoctor.CodeHostPluginsCurrent {
+		t.Fatalf("current: %+v", hp)
+	}
+	must(t, os.Remove(bin))
+	must(t, os.Symlink(filepath.Join(checkout, "headless", "alma-headless-run"), bin))
+	d := find(t, Run(bg, in), kdoctor.HostPlugin).Details[0]
+	want := "sh " + filepath.Join(cur, "alma", "install.sh") + " --if-linked"
+	if d.Code != kdoctor.CodeHostPluginsStale || !strings.Contains(d.Why, bin) || !strings.HasPrefix(d.Next, want+";") {
+		t.Fatalf("stale: %+v", d)
+	}
+}

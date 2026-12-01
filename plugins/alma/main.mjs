@@ -8,7 +8,7 @@ import { runApa } from "./lib/apa.mjs";
 import { createCapturer } from "./lib/capture.mjs";
 import { createInjector } from "./lib/inject.mjs";
 import { createReceiptCapturer } from "./lib/receipt.mjs";
-import { buildDeclaration, createToolbox } from "./lib/tools.mjs";
+import { buildDeclaration, createToolbox, discoverModels } from "./lib/tools.mjs";
 import { createWakeService } from "./lib/wake.mjs";
 
 export async function activate(context) {
@@ -93,7 +93,8 @@ export async function activate(context) {
         if (!process.env.APA_URL || !process.env.APA_TOKEN) return;
         try {
           const status = wake.readiness();
-          const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing });
+          const modelChoices = await discoverModels({ config: pluginConfig });
+          const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing, modelChoices });
           const res = await runApa(["declare", "-"], { host: true, stdin: JSON.stringify(body) });
           if (res.ok) {
             logger.info?.("[apa-alma] startup declaration synced");

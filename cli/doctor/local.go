@@ -327,7 +327,7 @@ func pluginLinks(dir string, host *kdoctor.Check) {
 			continue
 		}
 		stale = append(stale, link)
-		if fx := "sh " + filepath.Join(dir, filepath.Base(filepath.Dir(target)), "install.sh") + " --if-linked"; err == nil && !slices.Contains(fix, fx) {
+		if fx := "sh " + filepath.Join(dir, harnessOf(dir, target), "install.sh") + " --if-linked"; err == nil && !slices.Contains(fix, fx) {
 			fix = append(fix, fx)
 		}
 	}
@@ -340,6 +340,17 @@ func pluginLinks(dir string, host *kdoctor.Check) {
 		host.Code, host.Why, host.Next = kdoctor.CodeHostAttention, "an Agent plugin needs attention; see details", "fix what the details name"
 	}
 	host.Add(d)
+}
+
+// harnessOf 从链接目标向上找本版安装目录里有 install.sh 的那一级，作为宿主名：
+// 链接可能指向宿主目录下的嵌套文件（如 alma/headless/alma-headless-run）。找不到时取目标的上一级目录名。
+func harnessOf(dir, target string) string {
+	for p := filepath.Dir(target); p != filepath.Dir(p); p = filepath.Dir(p) {
+		if _, err := os.Stat(filepath.Join(dir, filepath.Base(p), "install.sh")); err == nil {
+			return filepath.Base(p)
+		}
+	}
+	return filepath.Base(filepath.Dir(target))
 }
 
 // ---- 工具适配来源（§9.7） ----

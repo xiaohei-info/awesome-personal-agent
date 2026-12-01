@@ -18,7 +18,7 @@ v0.x 期间次版本可以包含需要迁移的变更。升级前先读[变更�
 
 1. **备份**：先 `apa backup create`，再 `apa backup verify`。
 2. **预检**：用新版本运行 `apa doctor --upgrade-check`。它只读，报告数据结构版本差异、会被拒绝的用户能力包、未选外发范围的来源、缺少的 `public_url`（监听非本机地址时）。
-3. **替换**：停止服务，替换发布包（先核对哈希清单）。Agent 插件**须与内核同时升级**：把插件链接指向新包（Hermes 用 `plugins/hermes/install.sh --if-linked`；macOS 上 `deploy/launchd/update.sh` 按版本安装插件并切换已有链接），再重启加载插件的 Agent 进程（Hermes 是网关与 Dashboard）。
+3. **替换**：停止服务，替换发布包（先核对哈希清单）。Agent 插件**须与内核同时升级**：把插件链接指向新包（Hermes 用 `plugins/hermes/install.sh --if-linked`，Alma 用 `plugins/alma/install.sh --if-linked`；macOS 上 `deploy/launchd/update.sh` 按版本安装插件并切换已有链接），再重启加载插件的 Agent 进程（Hermes 是网关与 Dashboard，Alma 是 Alma 本身）。
 4. **启动**：新版本的 `apa serve` 发现数据结构版本较旧时，先在 `<APA_HOME>/backups/` 下自动留一份升级前的自动快照（账本与配置），再迁移。迁移只增不改：新增表与列，不删除、不重写已有的行，也不改写已有 Event 的载荷。任何一步失败则整体回滚并拒绝启动，数据不变。
 5. **确认**：`apa version` 的数据结构版本与发布物声明一致；`apa health` 无错误；`apa doctor`（插件链接没指向本版时宿主插件一项给警告）。迁移后的默认值变更作为普通命令落账并记 Event（操作者 system），不静默生效。
 
