@@ -709,7 +709,7 @@ func (r Result) Inject() string {
 			line(&head, domain.T("  简介：", "  Intro: "), oneLine(p.Intro))
 		}
 		for _, repo := range p.Repos {
-			line(&head, "  repo：", oneLine(repo.Remote))
+			line(&head, domain.T("  repo：", "  repo: "), oneLine(repo.Remote))
 			for _, c := range repo.Checkouts {
 				line(&head, domain.T("    检出：", "    checkout: "), oneLine(c.Host), ":", oneLine(c.Path))
 			}
