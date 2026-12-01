@@ -9,6 +9,8 @@ import {
   HERDR_BLOCK_REASON,
   checkHerdrInterception,
   isPreferDelegateEnabled,
+  runsHerdrDispatch,
+  simpleCommands,
 } from "../lib/prefer_delegate.mjs";
 import { createToolbox } from "../lib/tools.mjs";
 
@@ -117,4 +119,117 @@ test("preferDelegate ON: tool.willExecute intercepts alma herdr new/send and her
 
   assert.equal(checkHerdrInterception("Bash", { command: "alma herdr workspaces" }, env).blocked, false);
   assert.equal(checkHerdrInterception("Bash", { command: "git status" }, env).blocked, false);
+});
+
+const ON = { APA_ALMA_PREFER_DELEGATE: "1" };
+const blocked = (command) => checkHerdrInterception("Bash", { command }, ON).blocked;
+
+test("preferDelegate ON: text that only mentions alma herdr new/send is never blocked", () => {
+  const mentions = [
+    // quoted arguments to other commands
+    'echo "next: alma herdr new --workspace w1"',
+    "echo 'alma herdr send w1:p1 go'",
+    'alma personal dispatch "please run alma herdr new for the fix"',
+    'apa item add --title t --body "hand off via alma herdr send w1:p1 later"',
+    'apa item comment itm_x --text "do not use alma herdr new; use apa delegate"',
+    'git commit -m "docs: explain alma herdr new and alma herdr send"',
+    "git commit -m 'feat: wrap alma herdr send'",
+    'grep -rn "alma herdr new" plugins/',
+    'printf "%s\\n" "alma herdr new" "alma herdr send"',
+    // unquoted words that are arguments, not the program
+    "echo alma herdr new",
+    "man alma herdr new",
+    // comments
+    "git status # then alma herdr new",
+    "# alma herdr send w1:p1 hi\ngit status",
+    // heredoc bodies (quoted and unquoted delimiters, <<-)
+    "cat > task.md <<'EOF'\nalma herdr new --workspace w1 \"x\"\nalma herdr send w1:p1 go\nEOF\ngit add task.md",
+    "apa item add --body - <<EOF\n  step 1: alma herdr new\nEOF",
+    "cat <<-END\n\talma herdr send w1 x\n\tEND\necho done",
+    "python3 - <<'PY'\nimport os\nos.system('alma herdr new')\nPY",
+    // lookups and other herdr subcommands
+    "command -v alma && alma herdr workspaces",
+    "alma herdr list",
+    "alma herdr read w1:p1",
+    // documented gaps: only run indirectly
+    "bash <<EOF\nalma herdr new --workspace w1 x\nEOF",
+    "bash run.sh",
+  ];
+  for (const command of mentions) {
+    assert.equal(blocked(command), false, command);
+  }
+});
+
+test("preferDelegate ON: real alma herdr new/send invocations are blocked, including nested forms", () => {
+  const real = [
+    'alma herdr new --workspace w1 "fix bug"',
+    "alma herdr send w1:p1 continue",
+    "cd ~/repo && alma herdr new --workspace w1 x",
+    "git pull || alma herdr send w1:p1 retry",
+    "git status; alma herdr new --workspace w1 x",
+    "git status\nalma herdr send w1:p1 x",
+    "echo hi | alma herdr send w1:p1 -",
+    "sleep 1 & alma herdr new --workspace w1 x",
+    "(cd repo && alma herdr new --workspace w1 x)",
+    "{ alma herdr send w1:p1 x; }",
+    "if true; then alma herdr new --workspace w1 x; fi",
+    "echo $(alma herdr new --workspace w1 x)",
+    'echo "id=$(alma herdr new --workspace w1 x)"',
+    "echo `alma herdr send w1:p1 x`",
+    "FOO=1 BAR='a b' alma herdr new --workspace w1 x",
+    "env FOO=1 alma herdr new --workspace w1 x",
+    "env -u HOME alma herdr send w1:p1 x",
+    "command alma herdr send w1:p1 x",
+    "sudo -u me alma herdr new --workspace w1 x",
+    "nohup alma herdr new --workspace w1 x &",
+    "exec alma herdr send w1:p1 x",
+    "time alma herdr new --workspace w1 x",
+    "! alma herdr send w1:p1 x",
+    "/usr/local/bin/alma herdr new --workspace w1 x",
+    "alma herdr new --workspace w1 x 2>&1 >/tmp/log",
+    "cat <<EOF | alma herdr send w1:p1 -\nbody mentions nothing\nEOF",
+    "cat <<'EOF'\ntext\nEOF\nalma herdr new --workspace w1 x",
+    'bash -c "alma herdr new --workspace w1 x"',
+    "sh -c 'cd repo && alma herdr send w1:p1 x'",
+    "zsh -lc 'alma herdr new --workspace w1 x'",
+    "bash -o pipefail -c 'git status; alma herdr send w1:p1 x'",
+    "sudo bash -c 'alma herdr new --workspace w1 x'",
+    'bash -c "sh -c \'alma herdr send w1:p1 x\'"',
+    "eval alma herdr new --workspace w1 x",
+    'eval "alma herdr send w1:p1 x"',
+  ];
+  for (const command of real) {
+    assert.equal(blocked(command), true, command);
+  }
+});
+
+test("preferDelegate ON: -c / eval strings that only mention herdr are not blocked", () => {
+  assert.equal(blocked("bash -c 'echo \"alma herdr new\"'"), false);
+  assert.equal(blocked(`eval "echo 'alma herdr send w1:p1 x'"`), false);
+  assert.equal(blocked("bash script.sh -c 'alma herdr new'"), false); // -c after the script is the script's own arg
+});
+
+test("preferDelegate ON: unparseable commands are let through, never blocked", () => {
+  const broken = [
+    'alma herdr new --workspace w1 "unterminated',
+    "alma herdr send w1:p1 'unterminated",
+    "echo $(alma herdr new --workspace w1 x",
+    "echo `alma herdr send w1:p1 x",
+    "(alma herdr new --workspace w1 x",
+  ];
+  for (const command of broken) {
+    assert.equal(simpleCommands(command), null, command);
+    assert.equal(blocked(command), false, command);
+  }
+  assert.equal(runsHerdrDispatch("bash -c 'alma herdr new \"x'"), false);
+});
+
+test("simpleCommands splits like the shell and drops quoting, redirections and heredoc bodies", () => {
+  assert.deepEqual(simpleCommands('a "b c" d && e f>g 2>&1 | h <<X\nbody\nX\ni # c'), [
+    ["a", "b c", "d"],
+    ["e", "f"],
+    ["h"],
+    ["i"],
+  ]);
+  assert.deepEqual(simpleCommands("x $(y z) `w`"), [["y", "z"], ["w"], ["x", "", ""]]);
 });
