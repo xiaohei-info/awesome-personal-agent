@@ -23,24 +23,18 @@ export async function activate(context) {
   const toolbox = createToolbox({
     config: pluginConfig,
     getWakeStatus: () => wake.readiness(),
+    wake,
   });
 
-  // 1. Register APA native tools + wake CLI tool
+  // 1. Register APA native tools (including apa_wake_cli)
   if (context?.tools?.register) {
     disposables.push(...toolbox.registerAll(context));
-    disposables.push(context.tools.register("apa_wake_cli", wake.wakeCliToolDef));
   }
 
   // 2. Register Alma lifecycle & chat hooks
   if (context?.events?.on) {
-    // Standing instructions injection
-    disposables.push(
-      context.events.on("chat.system.transform", (input, output) => injector.onSystemTransform(input, output), {
-        priority: 10,
-      }),
-    );
-
-    // Record raw human prompt BEFORE incremental injection modifies output.content
+    // Record raw human prompt BEFORE incremental injection modifies output.content.
+    // Alma does not emit chat.system.transform to plugins, so standing instructions ride on the first turn here.
     disposables.push(
       context.events.on(
         "chat.message.willSend",
@@ -57,7 +51,7 @@ export async function activate(context) {
       context.events.on("chat.message.didReceive", (input) => capturer.onMessageDidReceive(input)),
     );
 
-    // Tool access gating (read/edit/full) + threadId propagation for apa_* tools
+    // Tool access gating (read/edit/full) + per-call thread keys for apa_* tools
     disposables.push(
       context.events.on("tool.willExecute", (input, output) => toolbox.onToolWillExecute(input, output), {
         priority: 20,
@@ -67,14 +61,14 @@ export async function activate(context) {
     // Tool dispatch receipt capture + cleanup
     disposables.push(
       context.events.on("tool.didExecute", async (input) => {
-        toolbox.cleanupThreadId(input?.tool);
+        toolbox.forgetCall(input?.args);
         await receipts.onToolDidExecute(input);
       }),
     );
 
     disposables.push(
       context.events.on("tool.onError", (input) => {
-        toolbox.cleanupThreadId(input?.tool);
+        toolbox.forgetCall(input?.args);
       }),
     );
 
@@ -100,7 +94,7 @@ export async function activate(context) {
         try {
           const status = wake.readiness();
           const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing });
-          const res = await runApa(["declare", "-"], { stdin: JSON.stringify(body) });
+          const res = await runApa(["declare", "-"], { host: true, stdin: JSON.stringify(body) });
           if (res.ok) {
             logger.info?.("[apa-alma] startup declaration synced");
           } else {

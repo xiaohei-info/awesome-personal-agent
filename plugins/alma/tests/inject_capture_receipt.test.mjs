@@ -8,10 +8,10 @@ import { createInjector } from "../lib/inject.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
 import { bindThread } from "../lib/run_context.mjs";
 
-test("injector handles chat.system.transform and chat.message.willSend with --in-flight on first turn", async () => {
+test("injector prepends the standing instructions once per thread and adds --in-flight on the first turn", async () => {
   const calls = [];
-  const fakeRunApa = async (args) => {
-    calls.push(args);
+  const fakeRunApa = async (args, opts) => {
+    calls.push({ args, threadId: opts.threadId });
     if (args[0] === "guide") return { ok: true, stdout: "[APA GUIDE v8]" };
     if (args[0] === "context") return { ok: true, stdout: "[APA DELTA]" };
     return { ok: true, stdout: "" };
@@ -19,27 +19,18 @@ test("injector handles chat.system.transform and chat.message.willSend with --in
 
   const injector = createInjector({ runApaFn: fakeRunApa });
 
-  // 1. System prompt transform injects guide
-  const sysOut = {};
-  await injector.onSystemTransform({ threadId: "th_1", systemPrompt: "Base prompt" }, sysOut);
-  assert.equal(sysOut.systemPrompt, "Base prompt\n\n[APA GUIDE v8]");
-
-  // 2. First willSend for th_1 adds --in-flight, does NOT duplicate guide
+  // 1. First willSend for th_1: guide once + delta with --in-flight, under the thread's identity
   const msgOut1 = {};
   await injector.onMessageWillSend({ threadId: "th_1", content: "hello" }, msgOut1);
-  assert.equal(msgOut1.content, "[APA DELTA]\n\nhello");
-  assert.ok(calls[1].includes("--in-flight"));
+  assert.equal(msgOut1.content, "[APA GUIDE v8]\n\n[APA DELTA]\n\nhello");
+  assert.ok(calls[1].args.includes("--in-flight"));
+  assert.ok(calls.every((c) => c.threadId === "th_1"));
 
-  // 3. Second willSend for th_1 omits --in-flight
+  // 2. Second willSend for th_1: no guide, no --in-flight
   const msgOut2 = {};
   await injector.onMessageWillSend({ threadId: "th_1", content: "second" }, msgOut2);
   assert.equal(msgOut2.content, "[APA DELTA]\n\nsecond");
-  assert.ok(!calls[2].includes("--in-flight"));
-
-  // 4. Thread where chat.system.transform did NOT run falls back to injecting guide once in willSend
-  const msgOut3 = {};
-  await injector.onMessageWillSend({ threadId: "th_2", content: "hi" }, msgOut3);
-  assert.equal(msgOut3.content, "[APA GUIDE v8]\n\n[APA DELTA]\n\nhi");
+  assert.ok(!calls[2].args.includes("--in-flight"));
 });
 
 test("capturer records usage.json for bound runs and captures only verified human turns", async () => {
@@ -60,7 +51,7 @@ test("capturer records usage.json for bound runs and captures only verified huma
     const capturer = createCapturer({
       baseEnv: env,
       apaHttpFn: async (method, apiPath, opts) => {
-        captured.push({ method, apiPath, body: opts.body });
+        captured.push({ method, apiPath, body: opts.body, headers: opts.headers });
         return { status: 200, ok: true, body: { captured: true } };
       },
     });
@@ -94,7 +85,7 @@ test("capturer records usage.json for bound runs and captures only verified huma
     });
 
     // APA notice turn in ordinary chat: dropped locally
-    capturer.noteUserMessage({ threadId: "th_main", content: "[APA 提醒] Follow up on item it_123" });
+    capturer.noteUserMessage({ threadId: "th_main", content: "[APA 提醒] Follow up on item itm_0123abcd" });
     await capturer.onMessageDidReceive({ threadId: "th_main", response: { content: "Noted" } });
     assert.equal(captured.length, 0);
 
@@ -106,15 +97,15 @@ test("capturer records usage.json for bound runs and captures only verified huma
     assert.equal(captured[0].body.capture_schema, 1);
     assert.equal(captured[0].body.speaker_role, "human");
     assert.equal(captured[0].body.origin_type, "external_chat");
-    assert.equal(captured[0].body.harness, "alma");
-    assert.equal(captured[0].body.session_id, "th_main");
+    assert.equal(captured[0].headers["X-APA-Harness"], "alma");
+    assert.equal(captured[0].headers["X-APA-Session"], "th_main");
     assert.match(captured[0].body.text, /renew domain/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("receipt capturer records tool dispatches and subagent completion reports", async () => {
+test("receipt capturer records dispatches with real CLI argument shapes and reports background Task completion", async () => {
   const calls = [];
   const receipts = createReceiptCapturer({
     runApaFn: async (args, opts) => {
@@ -123,27 +114,44 @@ test("receipt capturer records tool dispatches and subagent completion reports",
     },
   });
 
+  // herdr dispatch naming an item: item id is positional, never --item
   await receipts.onToolDidExecute({
     tool: "Bash",
-    args: { command: "alma herdr new --cwd ~/repo 'Fix bug for it_abc123'" },
+    args: { command: "alma herdr new --cwd ~/repo 'Fix bug for itm_0abc123def'" },
     result: { stdout: "✅ Herdr chat started: w1:p2 [claude] in \"repo\"" },
     context: { threadId: "th_parent" },
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].threadId, "th_parent");
-  assert.equal(calls[0].args[0], "dispatch");
-  assert.equal(calls[0].args[1], "add");
-  assert.ok(calls[0].args.includes("it_abc123"));
+  assert.deepEqual(calls[0].args.slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
+  assert.ok(!calls[0].args.includes("--item"));
   assert.ok(calls[0].args.includes("w1:p2"));
 
-  await receipts.onSubagentDidComplete({
-    taskId: "sub_9",
-    threadId: "th_parent",
-    success: true,
-    response: { content: "Completed analysis for it_abc123" },
+  // background Task naming an item: dispatch now, report at chat.subagent.didComplete
+  await receipts.onToolDidExecute({
+    tool: "Task",
+    args: { description: "Investigate", prompt: "Look into it for itm_0abc123def", subagent_type: "general" },
+    result: { taskId: "task_9", status: "running" },
+    context: { threadId: "th_parent" },
   });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].args[0], "report");
-  assert.ok(calls[1].args.includes("done"));
-  assert.ok(calls[1].args.includes("it_abc123"));
+  assert.deepEqual(calls[1].args.slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
+  assert.ok(calls[1].args.includes("task_9"));
+
+  await receipts.onSubagentDidComplete({
+    taskId: "task_9",
+    threadId: "th_parent",
+    success: false,
+    response: { content: "Could not finish" },
+  });
+  assert.equal(calls.length, 3);
+  const report = calls[2].args;
+  assert.equal(report[0], "report");
+  assert.deepEqual(report.slice(1, 3), ["--session", "task_9"]);
+  assert.equal(report[report.indexOf("--outcome") + 1], "blocked");
+  assert.ok(report.includes("--idempotency-key"));
+  assert.ok(!report.includes("--item"));
+
+  // no calling thread: nothing is sent
+  await receipts.onToolDidExecute({ tool: "Bash", args: { command: "alma herdr new x" }, result: "", context: {} });
+  assert.equal(calls.length, 3);
 });

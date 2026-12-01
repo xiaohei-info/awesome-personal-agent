@@ -13,17 +13,19 @@
  *
  * Thread identity propagation:
  * Alma's plugin tool wrapper passes `threadId: ""` to `tool.execute(args, ctx)`,
- * whereas `tool.willExecute` receives the real `context.threadId`. We track active
- * calls in a per-tool FIFO queue populated in `tool.willExecute` (and drained in
- * `execute` / cleaned in `tool.didExecute` & `tool.onError`) so every `apa_*` tool
- * resolves the exact calling `threadId` for per-thread `APA_RUN_CONTEXT` isolation.
+ * whereas `tool.willExecute` receives the real `context.threadId` and may replace the
+ * call's arguments (`output.args`, used by Alma for the execute call). Each `apa_*`
+ * call gets a one-time random key in its own arguments that maps to the calling
+ * thread; `execute` takes that key back. A call without a known key has no caller
+ * and is refused (never run with the host's standing credentials).
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { checkHerdrInterception } from "./prefer_delegate.mjs";
-import { checkToolAccess, loadRunContext } from "./run_context.mjs";
+import { PLUGIN_TOOL_PREFIX, checkToolAccess, loadRunContext } from "./run_context.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
@@ -33,6 +35,11 @@ const HEADLESS_BIN_PATH = path.join(PLUGIN_ROOT, "headless", "alma-headless-run"
 const DEFAULT_PAGE_BYTES = 30000;
 const MAX_PAGE_BYTES = 60000;
 const LEGACY_MAX_BYTES = 200000;
+
+// Argument key carrying the per-call key from `tool.willExecute` to `execute`.
+export const CALL_KEY = "__apa_call";
+// Keys of calls Alma cancelled after our hook (no execute, no didExecute) are dropped after this long.
+const CALL_TTL_MS = 10 * 60 * 1000;
 
 function isInside(candidate, root) {
   const rel = path.relative(root, candidate);
@@ -145,38 +152,33 @@ export function buildDeclaration({ wakeReady = false, wakeMissing = [] } = {}) {
   return body;
 }
 
-export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config = null, getWakeStatus = null } = {}) {
-  // Queue of active threadIds per tool name populated by `tool.willExecute`.
-  const pendingThreadIds = new Map();
+export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config = null, getWakeStatus = null, wake = null } = {}) {
+  // One-time call key -> { threadId, at }, written by `tool.willExecute`, taken by `execute`.
+  const calls = new Map();
 
-  function pushThreadId(toolName, threadId) {
-    if (!toolName || !threadId) return;
-    const key = String(toolName);
-    const q = pendingThreadIds.get(key) || [];
-    q.push(String(threadId));
-    pendingThreadIds.set(key, q);
+  function issueCall(threadId) {
+    const now = Date.now();
+    for (const [key, entry] of calls) {
+      if (now - entry.at > CALL_TTL_MS) calls.delete(key);
+    }
+    const key = crypto.randomUUID();
+    calls.set(key, { threadId, at: now });
+    return key;
   }
 
-  function popThreadId(toolName, ctx) {
-    if (ctx?.threadId) return String(ctx.threadId);
-    for (const candidate of [toolName, `plugin--apa-alma--${toolName}`, `apa-alma.${toolName}`]) {
-      const q = pendingThreadIds.get(candidate);
-      if (q && q.length > 0) {
-        const tid = q.shift();
-        if (q.length === 0) pendingThreadIds.delete(candidate);
-        return tid;
-      }
-    }
-    return String(baseEnv.ALMA_THREAD_ID || "");
+  /** The thread that made this call, from the call's own key; "" when unknown (callers then refuse). */
+  function callerThread(args, ctx) {
+    const key = args?.[CALL_KEY];
+    const entry = typeof key === "string" ? calls.get(key) : undefined;
+    if (entry) calls.delete(key);
+    if (entry) return entry.threadId;
+    return ctx?.threadId ? String(ctx.threadId) : "";
   }
 
-  function cleanupThreadId(toolName) {
-    if (!toolName) return;
-    const q = pendingThreadIds.get(String(toolName));
-    if (q && q.length > 0) {
-      q.shift();
-      if (q.length === 0) pendingThreadIds.delete(String(toolName));
-    }
+  /** Hook: `tool.didExecute` / `tool.onError` — drop a key that execute never took. */
+  function forgetCall(args) {
+    const key = args?.[CALL_KEY];
+    if (typeof key === "string") calls.delete(key);
   }
 
   /**
@@ -185,7 +187,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
    * 2. When `APA_ALMA_PREFER_DELEGATE` is enabled, intercepts `alma herdr new` /
    *    `alma herdr send` and loading the `herdr` skill with guidance to use
    *    `apa delegate --start` instead (without rewriting arguments).
-   * 3. Records `context.threadId` for `apa_*` plugin tools.
+   * 3. Gives each `apa_*` call a one-time key naming its calling thread.
    */
   async function onToolWillExecute(input, output) {
     const toolName = String(input?.tool || "");
@@ -205,16 +207,15 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
       return;
     }
 
-    if (
-      threadId &&
-      (toolName.startsWith("plugin--apa-alma--") || toolName.startsWith("apa-alma.") || toolName.startsWith("apa_"))
-    ) {
-      pushThreadId(toolName, threadId);
+    if (toolName.startsWith(PLUGIN_TOOL_PREFIX)) {
+      // Drop any key the model wrote itself; only a key issued here names a caller.
+      const { [CALL_KEY]: _ignored, ...args } = input?.args && typeof input.args === "object" ? input.args : {};
+      output.args = threadId ? { ...args, [CALL_KEY]: issueCall(threadId) } : args;
     }
   }
 
   async function execCli(toolName, args, ctx, { stdin = null } = {}) {
-    const threadId = popThreadId(toolName, ctx);
+    const threadId = ctx?.threadId ? String(ctx.threadId) : "";
     const res = await runApaFn(args, {
       threadId,
       stdin,
@@ -225,7 +226,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
   }
 
   function toolDefs() {
-    return {
+    const defs = {
       apa_propose: {
         description: "Submit a proposal to APA (`apa propose`).",
         parameters: {
@@ -379,8 +380,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
           required: ["path"],
         },
         execute: async (args, ctx) => {
-          const threadId = popThreadId("apa_read_file", ctx);
-          return JSON.stringify(readConfinedFile(threadId, args, baseEnv));
+          return JSON.stringify(readConfinedFile(ctx?.threadId, args, baseEnv));
         },
       },
       apa_list_dir: {
@@ -392,8 +392,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
           },
         },
         execute: async (args, ctx) => {
-          const threadId = popThreadId("apa_list_dir", ctx);
-          return JSON.stringify(listConfinedDir(threadId, args, baseEnv));
+          return JSON.stringify(listConfinedDir(ctx?.threadId, args, baseEnv));
         },
       },
       apa_item_update: {
@@ -447,6 +446,22 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
         },
       },
     };
+    if (wake) {
+      defs.apa_wake_cli = {
+        ...wake.wakeCliToolDef,
+        execute: (args, ctx) => wake.runWakeCli({ ...args, threadId: ctx?.threadId }),
+      };
+    }
+    // Every execute sees the calling thread in ctx.threadId, resolved from its own call key.
+    for (const def of Object.values(defs)) {
+      const run = def.execute;
+      def.execute = (args, ctx) => {
+        const threadId = callerThread(args, ctx);
+        const { [CALL_KEY]: _key, ...rest } = args && typeof args === "object" ? args : {};
+        return run(rest, { ...ctx, threadId });
+      };
+    }
+    return defs;
   }
 
   function registerAll(context) {
@@ -459,7 +474,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
 
   return {
     onToolWillExecute,
-    cleanupThreadId,
+    forgetCall,
     toolDefs,
     registerAll,
   };

@@ -1,6 +1,6 @@
 /**
- * Standing instructions (`chat.system.transform`) and per-turn incremental
- * ledger injection (`chat.message.willSend`) for Alma.
+ * Standing instructions and per-turn incremental ledger injection
+ * (`chat.message.willSend`) for Alma.
  *
  * Conventions (Appendix A.1):
  * - Standing instructions come verbatim from `apa guide --template` (<= 2s timeout).
@@ -9,77 +9,30 @@
  *   On the first turn of an existing thread after plugin startup, `--in-flight`
  *   is included so uncompleted external dispatches are surfaced once.
  * - Any failure or timeout passes through silently and never blocks the user turn.
- * - Note: If Alma's runtime does not emit `chat.system.transform` for a thread,
- *   the first `chat.message.willSend` for that thread prepends the standing
- *   instructions once so the model still receives them.
+ * - Alma does not emit `chat.system.transform` to plugins (only shell hooks see it),
+ *   so the first `chat.message.willSend` for a thread in this process prepends the
+ *   standing instructions once.
  */
 import { INJECT_TIMEOUT_MS, runApa } from "./apa.mjs";
-import { DELEGATE_GUIDANCE, isPreferDelegateEnabled, rewriteSystemPromptForDelegate } from "./prefer_delegate.mjs";
+import { DELEGATE_GUIDANCE, isPreferDelegateEnabled } from "./prefer_delegate.mjs";
 
 export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, config = null, logger = console } = {}) {
   const seenThreads = new Set();
   const systemInjectedThreads = new Set();
-  let cachedGuide = null;
 
-  async function fetchGuide(threadId = "") {
-    if (cachedGuide && !threadId) {
-      return cachedGuide;
-    }
+  async function fetchGuide(threadId) {
     const res = await runApaFn(["guide", "--template"], {
       threadId,
       timeoutMs,
       baseEnv,
     });
-    if (!res.ok || !res.stdout) {
-      return "";
-    }
-    if (!threadId) {
-      cachedGuide = res.stdout;
-    }
-    return res.stdout;
-  }
-
-  /**
-   * Hook: `chat.system.transform`
-   * 1. When `APA_ALMA_PREFER_DELEGATE` (or config `preferDelegate`) is enabled,
-   *    replaces/overrides Alma's built-in herdr coding rule with `apa delegate --start` guidance.
-   * 2. Appends APA standing instructions to `output.systemPrompt`.
-   */
-  async function onSystemTransform(input, output) {
-    try {
-      const threadId = input?.threadId || "";
-      let currentPrompt = output?.systemPrompt ?? input?.systemPrompt ?? "";
-      let modified = false;
-
-      if (isPreferDelegateEnabled(baseEnv, config)) {
-        const rewritten = rewriteSystemPromptForDelegate(currentPrompt);
-        if (rewritten !== currentPrompt) {
-          currentPrompt = rewritten;
-          modified = true;
-        }
-      }
-
-      const guide = await fetchGuide(threadId);
-      if (guide && !currentPrompt.includes(guide)) {
-        currentPrompt = currentPrompt ? `${currentPrompt}\n\n${guide}` : guide;
-        modified = true;
-      }
-
-      if (modified) {
-        output.systemPrompt = currentPrompt;
-      }
-      if (threadId && (guide || isPreferDelegateEnabled(baseEnv, config))) {
-        systemInjectedThreads.add(threadId);
-      }
-    } catch (err) {
-      logger.warn?.("[apa-alma] chat.system.transform skipped:", err?.message || err);
-    }
+    return res.ok && res.stdout ? res.stdout : "";
   }
 
   /**
    * Hook: `chat.message.willSend`
-   * Prepends incremental ledger context (and standing instructions once if
-   * `chat.system.transform` did not run for this thread) to the outgoing user message.
+   * Prepends incremental ledger context (and the standing instructions once per thread)
+   * to the outgoing user message.
    */
   async function onMessageWillSend(input, output) {
     try {
@@ -88,8 +41,7 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
 
       const blocks = [];
 
-      // Fallback: if chat.system.transform was not invoked for this thread, inject guide
-      // (and opt-in delegate guidance when enabled) once.
+      // Standing instructions (and opt-in delegate guidance when enabled) once per thread.
       if (!systemInjectedThreads.has(threadId)) {
         let fallbackInjected = false;
         if (isPreferDelegateEnabled(baseEnv, config)) {
@@ -141,7 +93,6 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
   }
 
   return {
-    onSystemTransform,
     onMessageWillSend,
     clearThread,
     fetchGuide,

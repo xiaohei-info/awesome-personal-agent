@@ -29,20 +29,43 @@ export const VAR_RUN = "APA_RUN";
 export const RUN_MARK = ".apa-run";
 export const VALID_TIERS = new Set(["read", "edit", "full"]);
 
-// Built-in Alma tools that mutate files, run shells, or spawn uncontrolled subagents.
-// Blocked on `read` tier runs; allowed on `edit` and `full`.
-export const READ_TIER_BLOCKED_TOOLS = new Set([
-  "Bash",
-  "BashOutput",
-  "KillShell",
-  "Write",
-  "Edit",
-  "NotebookEdit",
-  "Task",
-  "TaskOutput",
-  "ComputerUse",
-  "Terminal",
+// Tool names as Alma sees them: plugin tools are registered as `plugin--<pluginId>--<name>`.
+export const PLUGIN_TOOL_PREFIX = "plugin--apa-alma--";
+
+// APA tools a bound background run may call in every tier (mirrors the Hermes `apa` toolset). Host-level tools
+// (`apa_wake_cli`, `apa_declare_headless`) are never available to a bound run.
+export const RUN_APA_TOOLS = new Set([
+  "apa_propose",
+  "apa_ask",
+  "apa_decide",
+  "apa_accept",
+  "apa_dismiss",
+  "apa_executors",
+  "apa_delegate",
+  "apa_report",
+  "apa_attach",
+  "apa_proposals_apply",
+  "apa_item_comment",
+  "apa_item_thread",
+  "apa_dispatch",
+  "apa_item_history",
+  "apa_read_file",
+  "apa_list_dir",
+  "apa_item_update",
+  "apa_material_commit",
 ]);
+
+// Alma built-ins every tier keeps: AttemptCompletion only returns the final answer text.
+const ANY_TIER_TOOLS = new Set(["AttemptCompletion"]);
+// `edit` and `full` add files and terminal (Hermes `-t apa,file,terminal,no_mcp`). Everything else (MCP, browser,
+// send_file, Skill, Task, other plugins, ...) stays refused in every tier.
+const FILE_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "EditHashline", "NotebookEdit", "Glob", "Grep"];
+const TERMINAL_TOOLS = ["Bash", "BashOutput", "KillShell", "run_script"];
+export const TIER_BUILTIN_TOOLS = {
+  read: ANY_TIER_TOOLS,
+  edit: new Set([...ANY_TIER_TOOLS, ...FILE_TOOLS, ...TERMINAL_TOOLS]),
+  full: new Set([...ANY_TIER_TOOLS, ...FILE_TOOLS, ...TERMINAL_TOOLS]),
+};
 
 export class RunContextError extends Error {
   constructor(message) {
@@ -172,8 +195,13 @@ export function hostEnv(extra = {}, baseEnv = process.env) {
  * Build the subprocess environment for running `apa` on behalf of `threadId`.
  * - If `threadId` is bound to an APA run: passes `APA_RUN_CONTEXT` (fails closed if missing).
  * - If `threadId` is an ordinary user chat (not bound): uses host standing `APA_URL` / `APA_TOKEN`.
+ * - Without a `threadId` the caller is unknown and the call is refused, unless `host` marks a deliberate
+ *   host-level call (startup declaration, wake run with an explicit run credential).
  */
-export function apaEnv(threadId, extra = {}, baseEnv = process.env) {
+export function apaEnv(threadId, extra = {}, baseEnv = process.env, { host = false } = {}) {
+  if (!threadId && !host) {
+    throw new RunContextError("cannot tell which Alma thread made this call; refusing to run apa with host credentials");
+  }
   const env = hostEnv(
     {
       APA_HARNESS: HARNESS,
@@ -203,34 +231,38 @@ export function apaEnv(threadId, extra = {}, baseEnv = process.env) {
   return env;
 }
 
+function hasBindings(env) {
+  try {
+    return fs.readdirSync(bindingsDir(env)).some((name) => name.endsWith(".json"));
+  } catch (err) {
+    if (err?.code === "ENOENT") return false;
+    throw err;
+  }
+}
+
 /**
  * Check whether a tool call is allowed under the thread's access tier.
- * Returns { allowed: true } or { allowed: false, reason: string }.
+ * Bound runs get an allowlist per tier; anything not listed is refused. Returns { allowed: true } or
+ * { allowed: false, reason: string } (Alma does not show the reason to the model, only that a hook cancelled it).
  */
 export function checkToolAccess(threadId, toolName, env = process.env) {
-  if (!threadId) return { allowed: true };
+  const name = String(toolName || "");
+  if (!threadId) {
+    // An unknown caller may be a bound run: refuse while any run is bound.
+    return hasBindings(env)
+      ? { allowed: false, reason: `Tool "${name}" refused: the calling Alma thread is unknown while APA runs are active.` }
+      : { allowed: true };
+  }
   const binding = getBinding(threadId, env);
   if (!binding) return { allowed: true }; // Ordinary user chat
 
-  const tier = binding.accessTier || "read";
-  if (tier === "full" || tier === "edit") {
+  const tier = VALID_TIERS.has(binding.accessTier) ? binding.accessTier : "read";
+  const apaTool = name.startsWith(PLUGIN_TOOL_PREFIX) ? name.slice(PLUGIN_TOOL_PREFIX.length) : "";
+  if (apaTool ? RUN_APA_TOOLS.has(apaTool) : TIER_BUILTIN_TOOLS[tier].has(name)) {
     return { allowed: true };
   }
-
-  // Read tier: allow all apa_* tools (plugin--apa-alma--apa_* or apa_*) and read-only built-ins
-  const normalized = String(toolName || "");
-  if (
-    normalized.startsWith("plugin--apa-alma--") ||
-    normalized.startsWith("apa-alma.") ||
-    normalized.startsWith("apa_")
-  ) {
-    return { allowed: true };
-  }
-  if (READ_TIER_BLOCKED_TOOLS.has(normalized)) {
-    return {
-      allowed: false,
-      reason: `Tool "${normalized}" is blocked in APA read-tier run (use apa_read_file, apa_list_dir, apa_item_update, or apa_material_commit instead).`,
-    };
-  }
-  return { allowed: true };
+  return {
+    allowed: false,
+    reason: `Tool "${name}" is not available in an APA ${tier}-tier run.`,
+  };
 }

@@ -19,12 +19,13 @@ export function apaBin(env = process.env) {
 
 /**
  * Execute `apa <args...>` asynchronously with per-thread credential isolation.
+ * Without `threadId` the call is refused unless `host: true` marks a deliberate host-level call.
  * Returns { exit_code, ok, stdout, stderr, timed_out }.
  */
-export function runApa(args, { threadId = "", stdin = null, timeoutMs = CLI_TIMEOUT_MS, env: extraEnv = {}, baseEnv = process.env, cwd = undefined } = {}) {
+export function runApa(args, { threadId = "", host = false, stdin = null, timeoutMs = CLI_TIMEOUT_MS, env: extraEnv = {}, baseEnv = process.env, cwd = undefined } = {}) {
   let procEnv;
   try {
-    procEnv = apaEnv(threadId, extraEnv, baseEnv);
+    procEnv = apaEnv(threadId, extraEnv, baseEnv, { host });
   } catch (err) {
     return Promise.resolve({
       exit_code: -1,

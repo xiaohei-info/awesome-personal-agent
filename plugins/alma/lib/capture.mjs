@@ -17,6 +17,7 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { apaHttp } from "./apa.mjs";
 import { getBinding, HARNESS, loadRunContext } from "./run_context.mjs";
@@ -184,21 +185,29 @@ export function createCapturer({ apaHttpFn = apaHttp, baseEnv = process.env, log
     if (!combined) return;
 
     const digest = crypto.createHash("sha256").update(`${threadId}\n${combined}`).digest("hex").slice(0, 24);
+    // Body fields are exactly the kernel's capture input (kernel/inbound/capture.go rejects unknown fields);
+    // session and harness travel in headers like every other APA client.
     const payload = {
       capture_schema: CAPTURE_SCHEMA,
       speaker_role: verdict.speaker_role,
       origin_type: verdict.origin_type,
-      harness: HARNESS,
-      session_id: threadId,
+      host: os.hostname(),
       text: combined,
     };
 
     try {
-      await apaHttpFn("POST", "/capture", {
+      const res = await apaHttpFn("POST", "/capture", {
         body: payload,
-        headers: { "Idempotency-Key": `alma-cap-${digest}` },
+        headers: {
+          "Idempotency-Key": `alma-cap-${digest}`,
+          "X-APA-Session": threadId,
+          "X-APA-Harness": HARNESS,
+        },
         env: baseEnv,
       });
+      if (!res?.ok) {
+        logger.warn?.("[apa-alma] capture refused by APA:", res?.status, res?.raw || "");
+      }
     } catch (err) {
       logger.warn?.("[apa-alma] capture POST failed:", err?.message || err);
     }

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { createInjector } from "../lib/inject.mjs";
 import {
@@ -6,37 +9,31 @@ import {
   HERDR_BLOCK_REASON,
   checkHerdrInterception,
   isPreferDelegateEnabled,
-  rewriteSystemPromptForDelegate,
 } from "../lib/prefer_delegate.mjs";
 import { createToolbox } from "../lib/tools.mjs";
 
-const SAMPLE_BUILTIN_HERDR_PROMPT = [
-  "You are Alma.",
-  "- Coding work always goes to herdr. You never do it yourself, not here and not in a dispatched run.",
-  "- To hand it off: Alma is a herdr client, and the user's coding agents run in herdr workspaces. Load the `herdr` skill.",
-  "- Drive herdr only with `alma herdr` (opening a workspace, listing chats, sending work), from any conversation.",
-  "- Every task you hand off is yours until it is over. A chat you put work in some other way (raw `herdr`) is still yours.",
-  "Be concise.",
-].join("\n");
+// Keep binding lookups away from the real ~/.config/alma state.
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-pd-"));
+const STATE = { APA_ALMA_STATE_DIR: path.join(ROOT, "state") };
+test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 test("preferDelegate defaults to OFF: preserves built-in herdr rules and never intercepts alma herdr or herdr skill", async () => {
   assert.equal(isPreferDelegateEnabled({}), false);
   assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "0" }), false);
   assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "false" }), false);
 
-  // 1. chat.system.transform leaves built-in herdr rules untouched
+  // 1. The first turn carries the guide but no delegate guidance
   const injector = createInjector({
-    baseEnv: {},
+    baseEnv: STATE,
     runApaFn: async () => ({ ok: true, stdout: "[APA GUIDE]" }),
   });
-  const sysOut = {};
-  await injector.onSystemTransform({ threadId: "th_default", systemPrompt: SAMPLE_BUILTIN_HERDR_PROMPT }, sysOut);
-  assert.ok(sysOut.systemPrompt.includes("Coding work always goes to herdr."));
-  assert.ok(!sysOut.systemPrompt.includes("APA_ALMA_PREFER_DELEGATE"));
-  assert.ok(sysOut.systemPrompt.includes("[APA GUIDE]"));
+  const msgOut = {};
+  await injector.onMessageWillSend({ threadId: "th_default", content: "Fix the bug" }, msgOut);
+  assert.ok(msgOut.content.includes("[APA GUIDE]"));
+  assert.ok(!msgOut.content.includes(DELEGATE_GUIDANCE));
 
   // 2. tool.willExecute does not intercept alma herdr new / send or Skill(herdr)
-  const toolbox = createToolbox({ baseEnv: {} });
+  const toolbox = createToolbox({ baseEnv: STATE });
 
   const outNew = {};
   await toolbox.onToolWillExecute(
@@ -60,42 +57,30 @@ test("preferDelegate defaults to OFF: preserves built-in herdr rules and never i
   assert.notEqual(outSkill.cancel, true);
 });
 
-test("preferDelegate ON (env or config): replaces built-in herdr rules in chat.system.transform", async () => {
+test("preferDelegate ON (env or config): the first turn of a thread carries the delegate guidance once", async () => {
   assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "1" }), true);
   assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "true" }), true);
   assert.equal(isPreferDelegateEnabled({}, { preferDelegate: true }), true);
   assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "1" }, { preferDelegate: false }), false);
 
   const injector = createInjector({
-    baseEnv: { APA_ALMA_PREFER_DELEGATE: "1" },
+    baseEnv: { ...STATE, APA_ALMA_PREFER_DELEGATE: "1" },
     runApaFn: async () => ({ ok: true, stdout: "[APA GUIDE]" }),
   });
 
-  const sysOut = {};
-  await injector.onSystemTransform({ threadId: "th_on", systemPrompt: SAMPLE_BUILTIN_HERDR_PROMPT }, sysOut);
-  assert.ok(!sysOut.systemPrompt.includes("Coding work always goes to herdr."));
-  assert.ok(!sysOut.systemPrompt.includes("Alma is a herdr client"));
-  assert.ok(sysOut.systemPrompt.includes("apa delegate --start"));
-  assert.ok(sysOut.systemPrompt.includes("--parent"));
-  assert.ok(sysOut.systemPrompt.includes("--assignee"));
-  assert.ok(sysOut.systemPrompt.includes("You are Alma."));
-  assert.ok(sysOut.systemPrompt.includes("Be concise."));
-  assert.ok(sysOut.systemPrompt.includes("[APA GUIDE]"));
-
-  // Also appends guidance cleanly when built-in herdr lines are absent
-  const customRewritten = rewriteSystemPromptForDelegate("Custom prompt without herdr");
-  assert.ok(customRewritten.startsWith("Custom prompt without herdr"));
-  assert.ok(customRewritten.includes(DELEGATE_GUIDANCE));
-
-  // Fallback in chat.message.willSend injects DELEGATE_GUIDANCE once if chat.system.transform didn't run
   const msgOut = {};
-  await injector.onMessageWillSend({ threadId: "th_no_sys", content: "Fix the bug" }, msgOut);
-  assert.ok(msgOut.content.includes("apa delegate --start"));
-  assert.ok(msgOut.content.includes("Fix the bug"));
+  await injector.onMessageWillSend({ threadId: "th_on", content: "Fix the bug" }, msgOut);
+  assert.ok(msgOut.content.includes(DELEGATE_GUIDANCE));
+  assert.ok(msgOut.content.includes("[APA GUIDE]"));
+  assert.ok(msgOut.content.endsWith("Fix the bug"));
+
+  const msgOut2 = {};
+  await injector.onMessageWillSend({ threadId: "th_on", content: "Again" }, msgOut2);
+  assert.ok(!msgOut2.content.includes(DELEGATE_GUIDANCE));
 });
 
 test("preferDelegate ON: tool.willExecute intercepts alma herdr new/send and herdr skill without mutating args", async () => {
-  const env = { APA_ALMA_PREFER_DELEGATE: "1" };
+  const env = { ...STATE, APA_ALMA_PREFER_DELEGATE: "1" };
   const toolbox = createToolbox({ baseEnv: env });
 
   // 1. Intercepts `alma herdr new`

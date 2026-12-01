@@ -18,9 +18,13 @@
  *    - Routes `delivery.text` without credential exchange and deduplicates by delivery id
  *      within the process so a lost ack never double-injects.
  * 5. Exposes `apa_wake_cli` tool so the woken turn can run `apa` under the in-memory
- *    run credential (`APA_RUN` + `APA_TOKEN`), refreshing before expiry.
+ *    run credential (`APA_RUN` + `APA_TOKEN`), refreshing before expiry. Like the Hermes
+ *    wake plugin it only serves runs this poller claimed; because every Alma thread shares
+ *    this process it also refuses bound background runs and threads other than the one
+ *    the wake was sent to (when Alma names it).
  */
 import { CLI_TIMEOUT_MS, HTTP_TIMEOUT_MS, apaHttp, runApa } from "./apa.mjs";
+import { getBinding } from "./run_context.mjs";
 
 export const LONG_POLL_SECS = 30;
 export const BACKOFF_MS = 5000;
@@ -84,16 +88,17 @@ export async function deliverToAlma(text, { env = process.env, fetchFn = fetch }
     const detail = await resp.text().catch(() => "");
     throw new Error(`POST /api/personal/inbound failed (${resp.status}): ${detail.slice(0, 200)}`);
   }
-  return { target: "personal-inbound" };
+  const body = await resp.json().catch(() => null);
+  return { target: "personal-inbound", threadId: typeof body?.threadId === "string" ? body.threadId : "" };
 }
 
 export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAlma, runApaFn = runApa, baseEnv = process.env, logger = console } = {}) {
-  const runs = new Map(); // runId -> { token, expiresMs }
+  const runs = new Map(); // runId -> { token, expiresMs, threadId } (threadId: the woken thread, "" when Alma did not name it)
   const injectedNotices = new Set();
   let stopped = false;
   let loopPromise = null;
 
-  async function exchangeCredential(runId) {
+  async function exchangeCredential(runId, threadId = "") {
     const res = await apaHttpFn("POST", `/runs/${encodeURIComponent(runId)}/credential`, {
       body: {},
       timeoutMs: HTTP_TIMEOUT_MS,
@@ -103,7 +108,7 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       throw new Error(`credential exchange for ${runId} failed (${res.status})`);
     }
     const expiresMs = res.body.expires_at ? Date.parse(res.body.expires_at) : Date.now() + 300_000;
-    runs.set(runId, { token: res.body.token, expiresMs });
+    runs.set(runId, { token: res.body.token, expiresMs, threadId });
     return runs.get(runId);
   }
 
@@ -139,8 +144,9 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       throw new Error(`wake delivery ${delivery.id} carries no run id`);
     }
     try {
-      await exchangeCredential(delivery.run);
-      await deliverFn(text, { env: baseEnv });
+      await exchangeCredential(delivery.run, String(baseEnv.APA_WAKE_THREAD_ID || ""));
+      const delivered = await deliverFn(text, { env: baseEnv });
+      if (delivered?.threadId) runs.get(delivery.run).threadId = String(delivered.threadId);
     } catch (err) {
       runs.delete(delivery.run);
       await apaHttpFn("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
@@ -195,19 +201,28 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
     stopped = true;
   }
 
-  async function runWakeCli({ run_id: runId, args = [], stdin = null } = {}) {
-    if (!runId) {
-      return JSON.stringify({ ok: false, error: "run_id is required" });
+  async function runWakeCli({ run_id: runId, args = [], stdin = null, threadId = "" } = {}) {
+    const refuse = (error) => JSON.stringify({ ok: false, error });
+    if (!runId) return refuse("run_id is required");
+    if (!Array.isArray(args) || !args.every((a) => typeof a === "string")) return refuse("args must be a list of strings");
+    if (!threadId) return refuse("cannot tell which Alma thread made this call");
+    try {
+      if (getBinding(threadId, baseEnv)) return refuse("apa_wake_cli is not available in an APA background run");
+    } catch (err) {
+      return refuse(err.message);
     }
     let entry = runs.get(runId);
-    if (!entry || Date.now() + REFRESH_MARGIN_MS >= entry.expiresMs) {
+    if (!entry) return refuse(`no wake credential for run ${runId}: only runs this Alma wake poller claimed can be used`);
+    if (entry.threadId && entry.threadId !== threadId) return refuse(`run ${runId} woke another Alma thread`);
+    if (Date.now() + REFRESH_MARGIN_MS >= entry.expiresMs) {
       try {
-        entry = await exchangeCredential(runId);
+        entry = await exchangeCredential(runId, entry.threadId);
       } catch (err) {
-        return JSON.stringify({ ok: false, error: err.message });
+        return refuse(err.message);
       }
     }
     const res = await runApaFn(args, {
+      host: true, // the identity is the explicit run credential below, never the host token
       stdin,
       timeoutMs: CLI_TIMEOUT_MS,
       env: { APA_RUN: String(runId), APA_TOKEN: entry.token },

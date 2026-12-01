@@ -11,10 +11,11 @@
  * - `alma herdr new`, `alma herdr send`, and the `herdr` skill are not intercepted.
  *
  * When enabled:
- * - Soft guidance (`chat.system.transform`): replaces/overrides Alma's built-in
- *   "Coding work always goes to herdr" rule, instructing the model to prefer
- *   `apa delegate --start` (picking or creating the right `--parent` item and
- *   startable `--assignee` executor first).
+ * - Soft guidance: the first turn of each thread carries guidance that overrides
+ *   Alma's built-in "Coding work always goes to herdr" rule, instructing the model to
+ *   prefer `apa delegate --start` (picking or creating the right `--parent` item and
+ *   startable `--assignee` executor first). Alma does not let plugins rewrite the
+ *   system prompt (`chat.system.transform` is not emitted to plugins).
  * - Hard interception (`tool.willExecute`): cancels `Bash` calls invoking
  *   `alma herdr new` / `alma herdr send` and `Skill` calls loading `herdr`,
  *   returning a clear guidance reason without rewriting command arguments.
@@ -34,14 +35,6 @@ export const HERDR_BLOCK_REASON =
 
 const TRUTHY = new Set(["1", "true", "yes", "on"]);
 
-// Built-in Alma system prompt lines that force coding work to herdr.
-const BUILTIN_HERDR_LINE_PATTERNS = [
-  /^-\s*Coding work always goes to herdr\.[^\n]*$/gim,
-  /^-\s*To hand it off:\s*Alma is a herdr client,[^\n]*$/gim,
-  /^-\s*Drive herdr only with `alma herdr`[^\n]*$/gim,
-  /^-\s*Every task you hand off is yours until it is over\.[^\n]*herdr[^\n]*$/gim,
-];
-
 const HERDR_CMD_RE = /(?:^|[;&|()\n`]\s*|\s)alma\s+herdr\s+(?:new|send)(?:\s|$|[;&|)`])/i;
 
 export function isPreferDelegateEnabled(env = process.env, config = null) {
@@ -59,35 +52,6 @@ export function isPreferDelegateEnabled(env = process.env, config = null) {
     return TRUTHY.has(raw.trim().toLowerCase());
   }
   return false;
-}
-
-/**
- * Rewrite/override Alma's built-in herdr routing rules in `systemPrompt`.
- * Only call when `isPreferDelegateEnabled(...)` is true.
- */
-export function rewriteSystemPromptForDelegate(systemPrompt) {
-  const base = typeof systemPrompt === "string" ? systemPrompt : "";
-  if (base.includes(DELEGATE_GUIDANCE)) {
-    return base;
-  }
-
-  let matched = false;
-  let replaced = base;
-  for (const pattern of BUILTIN_HERDR_LINE_PATTERNS) {
-    replaced = replaced.replace(pattern, () => {
-      if (!matched) {
-        matched = true;
-        return DELEGATE_GUIDANCE;
-      }
-      return "";
-    });
-  }
-
-  if (matched) {
-    return replaced.replace(/\n{3,}/g, "\n\n").trim();
-  }
-
-  return base ? `${base}\n\n${DELEGATE_GUIDANCE}` : DELEGATE_GUIDANCE;
 }
 
 /**

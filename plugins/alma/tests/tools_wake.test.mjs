@@ -74,13 +74,13 @@ test("toolbox propagates context.threadId via tool.willExecute and cancels block
     await toolbox.onToolWillExecute({ tool: "Bash", args: { command: "rm -rf /" }, context: { threadId: "th_r" } }, blockOut);
     assert.equal(blockOut.cancel, true);
 
-    // Allowed apa_* tool propagates threadId even when execute ctx.threadId is ""
+    // Allowed apa_* tool carries its thread in its own args even when execute ctx.threadId is ""
     const allowOut = {};
     await toolbox.onToolWillExecute({ tool: "plugin--apa-alma--apa_executors", args: {}, context: { threadId: "th_r" } }, allowOut);
     assert.notEqual(allowOut.cancel, true);
 
     const defs = toolbox.toolDefs();
-    const res = JSON.parse(await defs.apa_executors.execute({}, { threadId: "" }));
+    const res = JSON.parse(await defs.apa_executors.execute(allowOut.args, { threadId: "" }));
     assert.equal(res.ok, true);
     assert.equal(seen[0].threadId, "th_r");
   } finally {
@@ -88,9 +88,12 @@ test("toolbox propagates context.threadId via tool.willExecute and cancels block
   }
 });
 
-test("wake service exchanges credentials, routes to Alma, acks, deduplicates notices, and runs apa_wake_cli", async () => {
+test("wake service exchanges credentials, routes to Alma, acks, deduplicates notices, and runs apa_wake_cli", async (t) => {
   assert.equal(wakeReadiness({}).ready, false);
-  assert.equal(wakeReadiness({ APA_URL: "http://127.0.0.1:8787", APA_TOKEN: "t", APA_ALMA_WAKE: "1" }).ready, true);
+  assert.equal(wakeReadiness({ APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "t", APA_ALMA_WAKE: "1" }).ready, true);
+  const wkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-wk-"));
+  t.after(() => fs.rmSync(wkRoot, { recursive: true, force: true }));
+  const stateDir = path.join(wkRoot, "state");
 
   const delivered = [];
   const acked = [];
@@ -102,7 +105,7 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
   ];
 
   const wake = createWakeService({
-    baseEnv: { APA_URL: "http://127.0.0.1:8787", APA_TOKEN: "tok_host", APA_ALMA_WAKE: "1" },
+    baseEnv: { APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "tok_host", APA_ALMA_WAKE: "1", APA_ALMA_STATE_DIR: stateDir },
     apaHttpFn: async (method, apiPath, opts) => {
       if (method === "GET" && apiPath.startsWith("/deliveries/next")) {
         const next = queue.shift();
@@ -123,7 +126,7 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
     },
     deliverFn: async (text) => {
       delivered.push(text);
-      return { target: "personal-inbound" };
+      return { target: "personal-inbound", threadId: "th_main" };
     },
     runApaFn: async (args, opts) => {
       cliCalls.push({ args, env: opts.env });
@@ -138,7 +141,7 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
   assert.equal(acked[0].body.external_ref, "run_wake_1");
 
   // 2. Run apa_wake_cli under the exchanged ephemeral credential
-  const cliOut = JSON.parse(await wake.runWakeCli({ run_id: "run_wake_1", args: ["report", "--outcome", "done"] }));
+  const cliOut = JSON.parse(await wake.runWakeCli({ run_id: "run_wake_1", args: ["report", "--outcome", "done"], threadId: "th_main" }));
   assert.equal(cliOut.ok, true);
   assert.equal(cliCalls[0].env.APA_RUN, "run_wake_1");
   assert.equal(cliCalls[0].env.APA_TOKEN, "tok_ephemeral_run");
