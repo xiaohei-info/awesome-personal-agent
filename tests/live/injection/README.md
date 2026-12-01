@@ -6,7 +6,7 @@
 go test -tags=live -count=1 -timeout=120m ./tests/live/injection/...
 ```
 
-前置（taiyi 隔离环境，见该机 `/opt/apa-live/README.md`）：
+前置（live-host 隔离环境，见该机 `/opt/apa-live/README.md`）：
 
 - `web/dist` 已构建（`npm --prefix web ci && npm --prefix web run build`）。
 - `APA_LIVE_HERMES_BIN`：真实 hermes 可执行文件（缺省 `/opt/apa-live/venv/bin/hermes`）。

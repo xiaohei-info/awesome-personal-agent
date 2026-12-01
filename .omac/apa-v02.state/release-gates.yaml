@@ -3,5 +3,5 @@ work_item_id: 01a1d5d1-fcc3-7056-8973-f8426da2578a
 status: done
 merged: true
 merged_at: '2026-11-14T05:01:56Z'
-retry_note: 上游修复 fix.e2e-session-authz.f65ac5 合入后，基于最新 main 重跑全部门槛含全量 e2e；仍由 Oracle
+retry_note: 上游修复 fix.e2e-session-authz.f65ac5 合入后，基于最新 main 重跑全部门槛含全量 e2e；仍由 other-host
   worker 执行，需 npm --prefix web ci/build

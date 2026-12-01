@@ -1,9 +1,9 @@
 //go:build live
 
 // Package brief 按验收文档 flow-brief（ACT-BRF-01..06）用真实 apa 二进制、真实 Hermes（headless 与 inject 插件）
-// 和真实模型端点走完整简报流程。只能在 taiyi 的隔离环境运行：Hermes 家目录由测试在临时目录里新建，
+// 和真实模型端点走完整简报流程。只能在 live-host 的隔离环境运行：Hermes 家目录由测试在临时目录里新建，
 // 只复制种子里的 config.yaml 与 .env，不读写 ~/.hermes。Web 步骤走 Web 页面调用的同一套 HTTP API
-// （已登录会话 + CSRF），与 tests/live/background、tests/live/mail 一致；taiyi 上没有 ego-browser。
+// （已登录会话 + CSRF），与 tests/live/background、tests/live/mail 一致；live-host 上没有 ego-browser。
 package brief
 
 import (

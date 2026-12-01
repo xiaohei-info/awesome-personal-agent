@@ -100,7 +100,7 @@ APA 是独立的开源项目，与上述产品及其厂商没有关联。
 
 ### 安装
 
-**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，发布工作流构建的是 Linux x86-64 包。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 插件、部署样例、用户文档和 `SHA256SUMS` 哈希清单：
+**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，覆盖 Linux 与 macOS 的 x86-64 和 arm64，另有覆盖全部包的 `SHA256SUMS`。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 插件、部署样例、用户文档和 `SHA256SUMS` 哈希清单：
 
 ```bash
 sha256sum -c SHA256SUMS   # 清单里的每个文件都应为 OK

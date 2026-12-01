@@ -7,9 +7,9 @@ roles:
   orchestrator: omac-orchestrator
   workers:
   - omac-worker-backend
-  - omac-worker-backend-oracle
+  - omac-worker-backend-2
   - omac-worker-frontend
-  - omac-worker-frontend-taiyi
+  - omac-worker-frontend-2
   reviewers:
   - omac-reviewer
   acceptor: omac-acceptor

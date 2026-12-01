@@ -211,7 +211,7 @@ nodes:
     - REQ-WB-ENV-FX7
     coverage_gate: 80
 - id: source-htmltext
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: 来源程序共用内容包：HTML 转文本、信头规范化、按字节分批
   description: 产出 source-htmltext-delivery。包放在 sources/ 一侧（sources/internal/ 下），内核不得
@@ -287,7 +287,7 @@ nodes:
     consumes: []
     coverage_gate: 80
 - id: grant-import
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: 授权单：导入专用单、只接受授权单的判定、item.progress 可授权
   description: 产出 grant-import-delivery。订正 WB-19：附录 B.1 已把 item.progress 列为可用授权单，实现放行它；已签发的单内容不变、不多出权限。条数扣减接口供
@@ -370,7 +370,7 @@ nodes:
     consumes: []
     coverage_gate: 80
 - id: extract-align
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: 抽取与起草对齐：共用清单、同组字段与 refs、候选走合并路径、prescreen none
   description: '产出 extract-align-delivery。入站流水线主文件按 extract-align → urgent-notify
@@ -548,7 +548,7 @@ nodes:
     consumes: []
     coverage_gate: 80
 - id: doubles-srcstub
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: 桩来源脚本 SRC_STUB（含 fetch 模式）
   description: 产出 doubles-srcstub-delivery。OMAC-NOTES 把桩来源脚本放在 R10；为让 e2e-inbound-align
@@ -692,7 +692,7 @@ nodes:
     - REQ-WB-ENV-MODEL
     coverage_gate: 80
 - id: doubles-harness
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: STUB_HARNESS 增强：多链接回执、简报资料读写、四种会话入口
   description: 产出 doubles-harness-delivery。供 e2e-link-material、e2e-brief、e2e-chat-dispose、e2e-import
@@ -937,7 +937,7 @@ nodes:
       - migration-chain-v8
     coverage_gate: 80
 - id: eventlog-live-read
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - schema-v8
   title: 事件日志的“现场”读法与导入标记
@@ -1158,7 +1158,7 @@ nodes:
       - migration-chain-v8
     coverage_gate: 80
 - id: urgent-notify
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - extract-align
   title: 紧急建议即时提醒：notify_urgent 规则与提醒投递
@@ -1472,7 +1472,7 @@ nodes:
       - raw-read-compat
     coverage_gate: 80
 - id: raw-retention-purge
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - raw-ingest
   title: 原文保留期清除与来源事件物理删除
@@ -1574,7 +1574,7 @@ nodes:
       - raw-read-compat
     coverage_gate: 80
 - id: material-budget
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - raw-ingest
   - urgent-notify
@@ -1841,7 +1841,7 @@ nodes:
       - import-origin-reserved
     coverage_gate: 80
 - id: brief-material
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - eventlog-live-read
   title: 简报资料五个新段、按实例的取材窗口与简报包更新
@@ -2009,7 +2009,7 @@ nodes:
       - material-form-read
     coverage_gate: 70
 - id: web-link-materials
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - link-material
   - fix.link-material.1160ef
@@ -2167,7 +2167,7 @@ nodes:
       - harness-session-entries
     coverage_gate: 0
 - id: e2e-inbound-align
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - urgent-notify
   - doubles-srcstub
@@ -2480,7 +2480,7 @@ nodes:
     - REQ-WB-ENV-TOOLS
     coverage_gate: 80
 - id: source-himalaya-raw
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - source-htmltext
   - raw-ingest
@@ -2651,7 +2651,7 @@ nodes:
       - raw-read-compat
     coverage_gate: 80
 - id: source-rss-raw
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - source-htmltext
   - raw-ingest
@@ -2810,7 +2810,7 @@ nodes:
       - raw-read-compat
     coverage_gate: 80
 - id: source-httpjson-raw
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - raw-ingest
   title: http-json 来源：被映射的那一条 JSON 原样进 original
@@ -2967,7 +2967,7 @@ nodes:
     - REQ-REL-COMMENTFIX
     coverage_gate: 80
 - id: e2e-source-raw
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - source-applepim-raw
   - source-himalaya-raw
@@ -3309,7 +3309,7 @@ nodes:
       - brief-sections-view
     coverage_gate: 70
 - id: web-storage-page
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - raw-read-api
   - raw-retention-purge
@@ -3565,7 +3565,7 @@ nodes:
       - generate-budget-setting
     coverage_gate: 80
 - id: web-import-page
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - import-apply
   - grant-import
@@ -3720,7 +3720,7 @@ nodes:
       - imported-envelope
     coverage_gate: 70
 - id: e2e-import
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - import-apply
   - brief-material
@@ -4022,7 +4022,7 @@ nodes:
       - urgent-delivery
     coverage_gate: 80
 - id: web-raw-actions
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - web-raw-trace
   - attachment-fetch
@@ -4369,7 +4369,7 @@ nodes:
       - brief-pack-v2
     coverage_gate: 0
 - id: e2e-material-budget
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - material-budget
   - web-model-budget
@@ -4584,7 +4584,7 @@ nodes:
       - ledger-fixture-v7
     coverage_gate: 0
 - id: e2e-raw-lifecycle
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - raw-retention-purge
   - attachment-fetch
@@ -4688,7 +4688,7 @@ nodes:
       - src-stub-fetch
     coverage_gate: 0
 - id: closeout
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - schema-v8
   - source-htmltext
@@ -5506,7 +5506,7 @@ nodes:
     - dfx-7f170357a7d4
     coverage_gate: 80
 - id: fix.raw-retention-purge.24d53a
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - raw-ingest
   title: 'Fix raw-retention-purge: dfx-24d53a81486f'

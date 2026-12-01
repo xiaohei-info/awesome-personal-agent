@@ -6,7 +6,7 @@
 // 真实主会话：Hermes 网关（webhook 平台，只监听回环）+ apa-wake 插件（allow_gateway_injection），插件与主会话持同一个
 // delegate token（DEL）。唤醒回合是真实模型驱动的 agent 回合，它的 apa 调用结果取自 Hermes 自己的会话库，内核侧的事实取自账本审计。
 //
-// 环境（taiyi 的隔离安装见 /opt/apa-live/README.md；缺省即用这些路径，可用环境变量覆盖）：
+// 环境（live-host 的隔离安装见 /opt/apa-live/README.md；缺省即用这些路径，可用环境变量覆盖）：
 //
 //	APA_LIVE_HERMES_BIN   真实 hermes 可执行文件，缺省 /opt/apa-live/venv/bin/hermes。
 //	                      不用 /opt/apa-live/bin/hermes：它的包装脚本把 HERMES_HOME 固定为共享目录，无法隔离每次运行。
@@ -322,7 +322,7 @@ platforms:
 	if exec.Command(py, "-c", "import aiohttp").Run() != nil {
 		idx := os.Getenv("PIP_INDEX_URL")
 		if idx == "" {
-			idx = "https://pypi.tuna.tsinghua.edu.cn/simple" // taiyi 的全局 pip 源不通（/opt/apa-live/README.md）
+			idx = "https://pypi.tuna.tsinghua.edu.cn/simple" // live-host 的全局 pip 源不通（/opt/apa-live/README.md）
 		}
 		c := exec.Command(py, "-m", "pip", "install", "-q", "--target", pydeps, "aiohttp")
 		c.Env = append(os.Environ(), "PIP_INDEX_URL="+idx)
