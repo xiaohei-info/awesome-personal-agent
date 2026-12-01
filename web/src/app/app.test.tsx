@@ -68,6 +68,8 @@ describe("登录与导航框架", () => {
 
   it("登录成功进入外壳：导航来自注册的页面，默认落到第一个页面", async () => {
     mount(fakeServer().impl);
+    await screen.findByLabelText("口令");
+    expect(document.title).toBe("登录 · APA");
     await signIn("correct-horse");
     const nav = await screen.findByRole("navigation", { name: "主导航" });
     expect(nav).toHaveTextContent("决策待办");
@@ -75,6 +77,7 @@ describe("登录与导航框架", () => {
     expect(await screen.findByRole("heading", { name: "决策待办 页面" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("link", { name: "事项" }));
     expect(await screen.findByRole("heading", { name: "事项 页面" })).toBeInTheDocument();
+    expect(document.title).toBe("事项 · APA");
     expect(sessionStorage.getItem("apa.csrf")).toBe("tok-1");
   });
 
