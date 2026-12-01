@@ -3,7 +3,7 @@ and the real `apa` binary built from this repo. Only the kernel HTTP endpoint is
 per-session cursor over a ledger list and renders the §11.6 envelope like GET /v1/context?format=inject.
 (`apa serve` does not mount /context yet; the kernel's own increment logic is covered by kernel/context tests.)
 
-Skips when Hermes or Go is missing (e.g. CI); APA_REQUIRE_LIVE=1 fails instead (gate hosts: the Mac mini).
+Skips when Hermes or Go is missing (e.g. CI); APA_REQUIRE_LIVE=1 fails instead (on the live gate host).
 """
 import json
 import os

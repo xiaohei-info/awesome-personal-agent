@@ -1,4 +1,4 @@
-# darwin/arm64（Mac mini），go test ./...：唯一失败来自 Linux-only 的 /proc 断言，CI 为 ubuntu
+# darwin/arm64，go test ./...：唯一失败来自 Linux-only 的 /proc 断言，CI 为 ubuntu
 --- FAIL: TestPromptHangChildStaysAliveAndNeverReceipts
     stubharness_test.go:225: child exited or is zombie: open /proc/<pid>/stat: no such file or directory
 FAIL	github.com/xiaohei-info/awesome-personal-agent/tests/doubles/stubharness

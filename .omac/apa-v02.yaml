@@ -352,7 +352,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: test-clock
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: 测试时钟 TEST_CLOCK：apa_testclock 构建的只增偏移时间源
   description: 产出 test-clock-delivery。要点：代码里已有的 Now 注入点（至少 api/core、kernel/background、kernel/webhook、kernel/runidentity、kernel/attention）统一接到
@@ -426,7 +426,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: doubles-model
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by: []
   title: 两个模型端点替身：CLS_STUB 与升级版 MODEL_STUB
   description: 产出 doubles-model-delivery。要点：CLS_STUB 讲 probability-judgment/1，按题目内容（模板名+输入关键字或来源事件
@@ -489,7 +489,7 @@ nodes:
     - REQ-ENV-MODEL
     coverage_gate: 70
 - id: doubles-tools
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by: []
   title: 来源工具录制样本替身与渠道机器人替身
   description: 产出 doubles-tools-delivery。要点：与邮件 CLI、日历 CLI、代码托管 CLI 同名的可执行替身，按 $TOOL_STUB_BIN/case
@@ -629,7 +629,7 @@ nodes:
     - REQ-ENV-FIXTURE
     coverage_gate: 70
 - id: source-contract-v2
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   title: 标准事件契约 v2 与来源事件新处置
@@ -806,7 +806,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: builtin-struct-rules
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - rule-exits-where
   title: 内置结构化规则：日程、提醒事项、PR 状态、规范文件变化
@@ -1028,7 +1028,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: mail-thread-key
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - source-contract-v2
   title: 邮件适配器线程关联键与录制样本
@@ -1201,7 +1201,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: endpoint-config-split
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   title: 判断端点与生成端点分开配置，旧 model_endpoint 兼容
@@ -1475,7 +1475,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: judgment-record
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   title: 判断记录：写入、读取授权、保留与 apa why 回放
@@ -1769,7 +1769,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: cascade-engine
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - judge-protocol-client
   - pack-loader-v2
@@ -2043,7 +2043,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: inbound-pipeline-v2
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cascade-engine
   - rule-exits-where
@@ -2204,7 +2204,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: capture-v2
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - inbound-pipeline-v2
   title: 对话捕获：预筛加抽取，一段多条
@@ -2370,7 +2370,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: proposal-attach-batch
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   - attribution-v2
@@ -2625,7 +2625,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: calibration-bands
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - judgment-record
   - cascade-engine
@@ -2778,7 +2778,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: web-calibration
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - judgment-stats
   - calibration-bands
@@ -2935,7 +2935,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: backlog-shadow
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - backlog-rules-only
   - calibration-bands
@@ -3115,7 +3115,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: backlog-restore
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - backlog-release
   title: 把旧级联忽略的事件放回积压：预览、执行、幂等
@@ -3214,7 +3214,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: web-sources-v2
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - outbound-scope
   - backlog-shadow
@@ -3389,7 +3389,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: item-list-search
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - item-planned-progress
   title: 事项列表排序、计划日期筛选与全文搜索
@@ -3543,7 +3543,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 70
 - id: web-today
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - web-item-edit
   - item-list-search
@@ -3750,7 +3750,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: followup-ladder
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - rule-modes-v2
   - item-planned-progress
@@ -3850,7 +3850,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: stale-check
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - rule-modes-v2
   - item-planned-progress
@@ -4109,7 +4109,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: digest-exit
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - rule-exits-where
   - item-planned-progress
@@ -4201,7 +4201,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: routine-pack
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - pack-loader-v2
   title: routine 能力包：create_item 与 run 模式
@@ -4399,7 +4399,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: delivery-defer-judge
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cascade-engine
   title: 投递推迟判定
@@ -4473,7 +4473,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: session-kind
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   title: 会话类型：内核判定与首批宿主插件上报（同批合入）
@@ -4657,7 +4657,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: wake-lease-recheck
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - session-kind
   title: 唤醒租约复验（遗留缺陷 dfx-5410a4c832ad）
@@ -4965,7 +4965,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 70
 - id: apa-version
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - test-clock
   - ledger-schema-v3
@@ -5137,7 +5137,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: doctor
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - outbound-scope
   - pack-loader-v2
@@ -5373,7 +5373,7 @@ nodes:
     - REQ-G1-5
     coverage_gate: 80
 - id: user-docs
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by: []
   title: 用户文档与发布说明
   description: 产出 user-docs-delivery。负责 2 个 business-action（flow-release）。要点：docs/user/
@@ -5431,7 +5431,7 @@ nodes:
     consumes: []
     coverage_gate: 0
 - id: e2e-env-baseline
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - test-clock
   - doubles-model
@@ -5525,7 +5525,7 @@ nodes:
       - version-info
     coverage_gate: 0
 - id: e2e-judge
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - judge-protocol-client
@@ -5801,7 +5801,7 @@ nodes:
       - endpoint-config
     coverage_gate: 0
 - id: e2e-judgment
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - e2e-env-baseline
   - judgment-record
@@ -5894,7 +5894,7 @@ nodes:
       - spot-check
     coverage_gate: 0
 - id: e2e-inbound-rules
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - rule-exits-where
@@ -6089,7 +6089,7 @@ nodes:
       - source-rule-exits
     coverage_gate: 0
 - id: e2e-followmsg
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - attribution-v2
@@ -6351,7 +6351,7 @@ nodes:
       - proposal-attach-batch
     coverage_gate: 0
 - id: e2e-upgrade
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - rule-modes-v2
@@ -6692,7 +6692,7 @@ nodes:
       - stale-check
     coverage_gate: 0
 - id: e2e-followup
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - e2e-env-baseline
   - rule-modes-v2
@@ -6784,7 +6784,7 @@ nodes:
       - health-13-signals
     coverage_gate: 0
 - id: e2e-digest-routine
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - rule-exits-where
@@ -6952,7 +6952,7 @@ nodes:
       - disturb-cap-mutes
     coverage_gate: 0
 - id: e2e-session-authz
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - doctor
@@ -7315,7 +7315,7 @@ nodes:
       - doctor
     coverage_gate: 0
 - id: e2e-v01-ledger
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - session-kind
@@ -7565,7 +7565,7 @@ nodes:
       - web-only-screening-v2
     coverage_gate: 0
 - id: e2e-v01-mapping
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - session-kind
@@ -7790,7 +7790,7 @@ nodes:
       - inbound-six-steps
     coverage_gate: 0
 - id: e2e-v01-webhook
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - source-contract-v2
@@ -8033,7 +8033,7 @@ nodes:
       - rule-modes-v2
     coverage_gate: 0
 - id: e2e-v01-background
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - session-kind
@@ -8406,7 +8406,7 @@ nodes:
       - alert-exit
     coverage_gate: 0
 - id: release-gates
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   - test-clock
@@ -9204,7 +9204,7 @@ nodes:
     - dfx-8a3ec29f05ec
     coverage_gate: 80
 - id: fix.web-today.ec9640
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - web-item-edit
   - item-list-search
@@ -9374,7 +9374,7 @@ nodes:
     - dfx-ed02ce5c6af4
     coverage_gate: 80
 - id: fix.calibration-bands.bfb7d7
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - judgment-record
   - cascade-engine
@@ -9446,7 +9446,7 @@ nodes:
     - dfx-bfb7d70961f5
     coverage_gate: 80
 - id: fix.cascade-engine.600f13
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - judge-protocol-client
   - pack-loader-v2
@@ -9542,7 +9542,7 @@ nodes:
     - dfx-600f134c6ba0
     coverage_gate: 80
 - id: fix.endpoint-config-split.1a33fa
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   title: 'Fix endpoint-config-split: dfx-1a33faf37354'
@@ -9622,7 +9622,7 @@ nodes:
     - dfx-1a33faf37354
     coverage_gate: 80
 - id: fix.inbound-pipeline-v2.1189ac
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cascade-engine
   - rule-exits-where
@@ -9845,7 +9845,7 @@ nodes:
     - dfx-cd766f1a49ef
     coverage_gate: 80
 - id: fix.judgment-record.4fdb4d
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - ledger-schema-v3
   title: 'Fix judgment-record: dfx-4fdb4d4ca954, dfx-81887fbc6daf'
@@ -10177,7 +10177,7 @@ nodes:
     - dfx-9c33de15a3a7
     coverage_gate: 80
 - id: fix.wake-lease-recheck.5239bc
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - session-kind
   title: 'Fix wake-lease-recheck: dfx-5239bc3e86a2'
@@ -10393,7 +10393,7 @@ nodes:
     - dfx-bfeb8db8483b
     coverage_gate: 80
 - id: brief-delivery-enqueue
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - digest-exit
   - delivery-cap-mute
@@ -10644,7 +10644,7 @@ nodes:
     - dfx-0b1aae331f8f
     coverage_gate: 80
 - id: fix.web-calibration.c8ef9b
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - judgment-stats
   - calibration-bands
@@ -10789,7 +10789,7 @@ nodes:
     - dfx-184e245a8c8f
     coverage_gate: 80
 - id: fix.cascade-engine.70067b
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - judge-protocol-client
   - pack-loader-v2
@@ -11035,7 +11035,7 @@ nodes:
     - dfx-a35faf7b041d
     coverage_gate: 80
 - id: fix.e2e-followup.83b4c7
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - e2e-env-baseline
   - rule-modes-v2
@@ -11129,7 +11129,7 @@ nodes:
     - dfx-83b4c71a6f53
     coverage_gate: 0
 - id: fix.inbound-pipeline-v2.6052b8
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cascade-engine
   - rule-exits-where
@@ -11354,7 +11354,7 @@ nodes:
     - dfx-9dda042e748a
     coverage_gate: 80
 - id: fix.e2e-env-baseline.3e7f9b
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - test-clock
   - doubles-model
@@ -11485,8 +11485,8 @@ nodes:
     himalaya 的 PATH（替身目录 + 只含系统必需工具的最小目录，而不是继承宿主 PATH），或使用设计规定的覆盖方式；\n只改 tests/e2e/sourcesv2，不改产品行为。\n\n
     \ observed: tests/e2e/sourcesv2/mail_test.go（ACT-MAIL-04）把 ToolBin/himalaya 改名后期望拉取失败，但内核
     PATH 为 ToolBin + 宿主 PATH\n（tests/e2e/baseline/env.go:296，sourcesv2/helpers_test.go:80），宿主
-    PATH 上有真实 himalaya（Oracle：~/.local/bin/himalaya）就会找到它，用例失败；\nrelease-gates worker
-    在 Oracle 上记录为失败。\n\n  where: tests/e2e/sourcesv2/mail_test.go:ACT-MAIL-04; tests/e2e/sourcesv2/helpers_test.go\n
+    PATH 上有真实 himalaya（other-host：~/.local/bin/himalaya）就会找到它，用例失败；\nrelease-gates worker
+    在 other-host 上记录为失败。\n\n  where: tests/e2e/sourcesv2/mail_test.go:ACT-MAIL-04; tests/e2e/sourcesv2/helpers_test.go\n
     \ repro (the reporter re-runs it after your fix merges; it is not your gate):
     `PATH=\"$HOME/.local/bin:$PATH\" go test -tags e2e -count=1 -run TestFlowSourceMail
     ./tests/e2e/sourcesv2/` (exit 1)"
@@ -11576,7 +11576,7 @@ nodes:
     - dfx-50dd0435adcb
     coverage_gate: 0
 - id: fix.e2e-v01-background.1222a3
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - session-kind
@@ -11589,7 +11589,7 @@ nodes:
     \ expected: 测试按完成信号等待：Run 状态置为 failed/timeout 与事项转 needs_input 是两步（kernel/background/background.go:settle
     先 Settle 再 needsInput，\n最后才追加 run.finished Event），f.settled 只等 Run 不再 queued/running
     就去读 phase，会读到 open。要求 bgguards 的 settled（或 ACT-BGG-04 的断言）\n等到该事项的 run.finished（background）Event
-    出现，再断言事项阶段；不改产品行为。\n\n  observed: Oracle main 9b0eed201，go test -tags e2e -count=1
+    出现，再断言事项阶段；不改产品行为。\n\n  observed: other-host main 9b0eed201，go test -tags e2e -count=1
     ./tests/e2e/bgguards/ 连跑 3 次 1 次失败：ACT-BGG-04，guards_test.go:117「退出码 1 时事项 = open，期望
     needs_input」\n（全包 252s）；release-gates worker 首跑同样失败、重跑通过。\n\n  where: tests/e2e/bgguards/helpers_test.go:settled;
     tests/e2e/bgguards/guards_test.go:ACT-BGG-04; kernel/background/background.go:settle\n
@@ -11694,7 +11694,7 @@ nodes:
     ACT-BKL-18\n积压只跑规则时由来源事件刷新写入的（原夹具标题 Fixture proposal 11 → Calendar event #11），触发者不是
     followmsg 身份，GT-366（PR #368）\n只跳过了 followmsg.Principal，其它写入路径的 item.updated 仍触发起草；起草异步（kernel/summaries
     Drain 游标），故是否落在 clear() 之后取决于时序。\nkernel/summaries 与 kernel/agents/direct.Do 都没有外发范围检查（Do
-    只有 RequireLocality，调用方不填就不查）。\n复现（Oracle main 9b0eed201，真实 sqlite3，已构建 web/dist）：go
+    只有 RequireLocality，调用方不填就不查）。\n复现（other-host main 9b0eed201，真实 sqlite3，已构建 web/dist）：go
     test -tags e2e -count=1 -run TestBacklogReleaseWithoutJudgeEndpoint ./tests/e2e/backlog/
     ，\n本轮 1/6 失败；release-gates worker 记录 2/3（隔离）与全量 2/2 失败；GitHub main CI run 43498393956
     同。\n\n  where: kernel/summaries/summaries.go:call; kernel/summaries/summaries.go:candidates;
@@ -11792,7 +11792,7 @@ nodes:
     - dfx-a2cf4dcf005a
     coverage_gate: 80
 - id: fix.e2e-session-authz.9dccef
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - doctor
@@ -11803,7 +11803,7 @@ nodes:
     \ expected: ACT-SKD-10 只断言 agent 自己的写入不带 on_behalf_of：遍历事项事件时排除内核代本人落的 system
     身份事件（如 system:decision-card 的摘要起草\nrun.finished / health.alert，按 §6.3 以 system
     身份代表本人，带 on_behalf_of 是设计），或在该用例里不让后台摘要起草介入；只改 tests/e2e/authz。\n\n  observed:
-    Oracle main 9b0eed201，go test -tags e2e -count=1 ./tests/e2e/authz/ 连跑 3 次 1 次失败：session_kind_test.go:166，事项
+    other-host main 9b0eed201，go test -tags e2e -count=1 ./tests/e2e/authz/ 连跑 3 次 1 次失败：session_kind_test.go:166，事项
     i2 上出现\nactor=system:decision-card（on_behalf_of=owner）的 run.finished / health.alert（one-line-summary
     起草，替身输出不合 schema）。起草异步，故时序相关。\n\n  where: tests/e2e/authz/session_kind_test.go:ACT-SKD-10;
     kernel/summaries/summaries.go:write\n  repro (the reporter re-runs it after your
@@ -11880,7 +11880,7 @@ nodes:
     - dfx-9dccef293d4e
     coverage_gate: 0
 - id: fix.e2e-session-authz.f65ac5
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - e2e-env-baseline
   - doctor
@@ -11891,7 +11891,7 @@ nodes:
     \ expected: 设计（§9 异常、§14.4）规定决策请求的 web_only 初筛是提交后异步进行，未返回时 delegate 代答返回退出码 22，调用方可稍后重试。
     全流程 e2e 因此必须在 apa ask 之后先等初筛结束（事项 ask.screening_pending 变为 false），再做 apa decide，
     不能依赖初筛恰好先于 decide 完成；验收在 2 核慢机或有并发负载时也要稳定。\n  observed: tests/e2e/decisions 的
-    ask 之后立即 decide，未等初筛返回。Oracle（2 核 arm64）上 4 个空转进程并发时， TestFlowDecisionAnswer 3
+    ask 之后立即 decide，未等初筛返回。other-host（2 核 arm64）上 4 个空转进程并发时， TestFlowDecisionAnswer 3
     次全败（ACT-DEC-01 或 ACT-DEC-04：decide 退出码 22，期望 0/23）；无负载整包跑一次 TestFlowGrantBasis
     退出码 22（grant_test.go:56），再跑 2 次通过。产品行为符合设计，9a73f55a 与 main 代码相同 （其后只有 manifest
     sync），与 #373 出站拦截无关。GitHub CI 机器快所以侥幸通过。\n  where: tests/e2e/decisions/helpers_test.go:fx.ask;

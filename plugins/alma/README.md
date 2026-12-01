@@ -102,9 +102,9 @@ When enabled:
 Run these read-only checks from a terminal with `APA_URL` and `APA_TOKEN` set:
 
 ```sh
-apa doctor          # Verifies kernel health, Agent declaration, and harness readiness
-apa agents check    # Verifies Agent connectivity and standing instructions
-apa executors       # Lists confirmed executors (Alma should appear as startable)
+apa doctor                       # Verifies kernel health, Agent declaration, and harness readiness
+apa guide --template | tail -n 1 # Confirms connectivity and permission card (`Your card: ...`)
+apa executors                    # Lists confirmed executors (Alma should appear as startable)
 ```
 
 ## Running Tests (Developers)

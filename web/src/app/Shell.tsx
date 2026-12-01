@@ -94,6 +94,10 @@ function ShellBody({ features: all }: { features: Feature[] }) {
   const current = atHome ? undefined : featureAt(features, pathname);
   const here = atHome ? nav.settings : current && entryOf.get(current.id);
   const inSettings = !!here && here.id === SETTINGS;
+  const pageTitle = here?.title;
+  useEffect(() => {
+    document.title = pageTitle ? `${pageTitle} · APA` : "APA";
+  }, [pageTitle]);
   // 入口上的数字只取注意力汇总：等你决定是红色，建议是灰色；页签上的灰色数量（抽查）不上浮到入口（界面设计 §5.1）。
   const badgeOf = (fs: Feature[]): { n: number; quiet: boolean } => {
     const b = fs.find((f) => f.badge)?.badge;

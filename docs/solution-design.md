@@ -26,7 +26,7 @@
 | 13 | Interface language | The web interface can switch between Chinese and English (stored locally in the browser, following the browser by default); notifications, briefs, injected text and built-in prompts follow the deployment language (run configuration `language`, English by default, Chinese optional); the CLI is in English | Interface copy only affects display and can be completed first; the public release is English-first and a Chinese deployment switches in the run configuration; the language of a prompt changes judgment quality, so the English prompts are verified by the owner against real endpoints per Decision 7 | §4.1, §16.2 |
 | 14 | Vendor and product names in public documents | The main document names only categories; names stay in Appendix A, Appendix D and the adapter directories | Consistent with the repository constraint that "the kernel does not know vendors", and the comparisons do not go stale as products change | Whole document, §19 |
 
-**Decisions adopted for the workbench capability iteration (merged into v0.2.0)**: an iteration was added before the v0.2.0 release to fill in the general capabilities missing when APA is used as the only workbench (W16–W24 in §20.2 and §20.3). The 19 decisions below were set to the recommended options and confirmed one by one at plan confirmation; if any of them changes, rework the sections listed in the "Where" column. The full reasoning and trade-offs are in §21.1, Decisions 58–76; the item-by-item data and configuration migrations are in section 10 of the [change list](changes-v0.2.0.md).
+**Decisions adopted for the workbench capability iteration (merged into v0.2.0)**: an iteration was added before the v0.2.0 release to fill in the general capabilities missing when APA is used as the only workbench (W16–W24 in §20.2 and §20.3). The 19 decisions below were set to the recommended options and confirmed one by one at plan confirmation; if any of them changes, rework the sections listed in the "Where" column. The full reasoning and trade-offs are in §21.1, Decisions 58–76; the item-by-item data and configuration migrations are in [Appendix B.6](appendix-b-api-cli.md#b6-changes-in-v020-to-existing-contracts).
 
 | # | Topic | Option adopted | Reason in one sentence | Where |
 |---|---|---|---|---|
@@ -3473,6 +3473,8 @@ Each version is a set of versioned release packages; a new user can install ever
 | Licenses | `LICENSE`, and `THIRD_PARTY_NOTICES` with the license texts of the Go standard library, the Go modules linked into the shipped binaries and the Web production dependencies, generated while packing; packing fails if a dependency has no license file |
 | Checksums | A hash manifest of every file |
 | User documentation | Quick start, three run tiers, troubleshooting, security notes (including remote access and outbound scope), upgrade notes, and changelog. User documentation lives in `docs/user/`, separate from the design documents; release limitations such as UI language are written in the changelog |
+
+Each version ships one package per platform (Linux and macOS, x86-64 and arm64), all built from the tag commit by the release workflow, plus a release-level `SHA256SUMS` covering every package. A package missing from a published release can be added later from the same tag commit: existing assets are never replaced, only the release-level `SHA256SUMS` is regenerated.
 
 Release notes are the section of `CHANGELOG.md` that matches the tag's version number; the release fails if there is none.
 

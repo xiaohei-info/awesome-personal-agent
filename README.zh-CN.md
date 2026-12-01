@@ -1,24 +1,22 @@
-# awesome-personal-agent（APA）
+# APA
 
 [![CI](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [官网](https://xiaohei-info.github.io/awesome-personal-agent/?lang=zh)
 
 **让 agent harness 具备主观能动性，成为你真正的个人助手。**
 
-APA 是架在 Agent 之上的开源、自部署的一层。Agent 指运行 agent 的工具，如 Hermes、Claude Code、Codex CLI，业内也叫 agent harness。
+APA（Awesome Personal Agent）是架在 Agent 之上的开源、自部署的工作台。Agent 指运行 agent 的工具，如 Hermes、Claude Code、Codex CLI，业内也叫 agent harness。
 
-Agent 很能干，但只在被调用时才动：任务跑完没人看，对方不回没人催，三个 session 同时等你拍板。它是一件冷冰冰的工具，要你替它记事、替它盯着。APA 给它补上主观能动性：了解你手上的事，有条不紊地安排和推进，重复的事按你批准的规则自己处理，只在需要你决定时才来问一个具体问题。
+Agent 很能干，但只在被调用时才动：任务跑完没人看，对方不回没人催，三个 session 同时等你拍板。它是一件冷冰冰的工具，要你替它记事、替它盯着。APA 给它补上主观能动性：盯着进来的消息和到期的事，把项目和工作记在一本账上，有条不紊地安排和推进，重复的事按你批准的规则自己处理，只在需要你决定时才来问一个具体问题。
 
-所以 APA 不是对话工具，也不是开发工具。它是你的个人助手，工作和生活里的事都归它跟，工具链和模型都不用换。
+APA 不是又一个聊天窗口或编码工具，而是你的 Agent 背后的个人工作台，工作和生活里的事都归它跟，工具链和模型都不用换。
 
 **Agent 管怎么把活干完，APA 管事情有没有人盯、什么时候该找你。**
 
-本项目用 [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica) 开发。
-
-> 设计文档（[`docs/`](docs/README.md)）只有英文版；用户文档有中文版，见[文档](#文档)。
+![「今天」页：三件等你决定的事、三条新建议，以及按项目分组的今日安排](docs/screenshots/web-today.png)
 
 ## 为什么需要 APA
 
@@ -56,7 +54,7 @@ APA 只提供这一样东西：不等你开口，它自己发现事情、记着�
 
 - **每个 Agent 一张权限卡。** 动作分十组：查看、整理事项、处理来源事件、替我拍板、改日常规则与提醒、接入来源、数据去向、渠道、Agent 与执行者配置、物理删除。每组由你选"不允许"或"允许"，后果较大的可以限时开放，物理删除只能限时。新 Agent 默认只有前三组。
 - **有几件事只有你能做。** 改权限卡、签发和吊销钥匙、口令与会话、指定渠道里谁能回答，任何设置都开放不给 Agent。在 Web 上做这些和更改接入与配置类设置时，要在 10 分钟内输过口令。
-- **替你做决定要先放开。** 没开"替我拍板"时，Agent 只能提建议、提问题，等你在 Web 或已配对的渠道里回答；开了之后（可限定项目），它替你回答的每一条都可见、会另推提醒、可以撤回（已经触发的运行和外部动作撤不回）。聊天里的一句话不算授权，问题也不会超时自动按默认值处理。
+- **替你做决定要先放开。** 没开"替我拍板"时，Agent 只能提建议、提问题，等你在 Web 或已配对的渠道里回答；开了之后（可限定项目），它替你回答的每一条都可见、会另推提醒、可以撤回（已经触发的运行和外部动作撤不回）。对话内容和提示词越不过权限卡，问题也不会超时自动按默认值处理。
 - **后台运行不另开后门。** 它和主会话按同一张权限卡判定，能用的工具（只读、可编辑、完全）由卡决定；默认只看你信任的发件人发来的消息。
 - **动手的规则默认只观察。** 由你或你放开了"改日常规则与提醒"的 Agent 切到自动；动作类规则内容一变，自动退回观察。
 - **外部内容只是资料。** 邮件、Issue 正文不会被当成指令。
@@ -75,39 +73,80 @@ APA 只提供这一样东西：不等你开口，它自己发现事情、记着�
 | 模型和工具 | 你选 | 厂商定。Grok Bot 不提供模型选择；Muse 用 Muse Spark | 你选，沿用 Agent 的配置 |
 | 了解你什么 | 各 Agent 的记忆和指令文件 | 你的偏好和对你重要的事 | 工作现场，都是可查、可改、可撤销的记录；个人记忆仍归 Agent |
 | 敏感操作 | 取决于 Agent 的工具权限 | 执行前请你批准，如 Muse 在发邮件或购买前询问，Grok Bot 显示批准卡片 | 经 APA 的动作按你设的权限卡判定，由内核强制；授权类设置只有你能改 |
-| 上手成本 | 已经在用 | 低，厂商托管，不用自己部署 | 高，要自己部署和配置 |
+| 部署 | 已经在用 | 厂商托管，不用部署 | 自部署单个二进制，几分钟跑起来；另需接入你的 Agent 和来源 |
 
 差别主要在谁拥有运行环境和事项状态。商业产品开箱即用，也能操作电脑和网页；APA 不提供执行环境，能做的动作取决于你接入的 Agent 和执行者。
 
-产品信息依据 2026-11 查阅的官方资料，可能变化：[Grok Automations](https://x.ai/news/grok-automations)、[Grok Bot FAQ](https://docs.x.ai/grok-bot/faq)、[Grok Bot 批准与安全](https://docs.x.ai/grok-bot/approvals-security-and-privacy)、[Muse 发布说明](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/)、[Muse 批准说明](https://www.meta.com/help/superintelligence/1385290430137537/)。
+资料来源：[Grok Automations](https://x.ai/news/grok-automations)、[Grok Bot FAQ](https://docs.x.ai/grok-bot/faq)、[Grok Bot 批准与安全](https://docs.x.ai/grok-bot/approvals-security-and-privacy)、[Muse 发布说明](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/)、[Muse 批准说明](https://www.meta.com/help/superintelligence/1385290430137537/)。
 
 APA 是独立的开源项目，与上述产品及其厂商没有关联。
 
 ## 适合谁
 
-- 已经在用 Agent，想要一个能替你盯事、推进事情的个人助手，同时要保留工具链、模型选择和数据归属，也愿意自己部署的人。插件按 Agent 提供，当前提供 [Hermes](plugins/hermes/README.md) 与 [Alma](plugins/alma/README.md) 插件。
+- 已经在用 Agent（Hermes、Alma、Claude Code、Codex CLI、Pi 或其他命令行 Agent），想要一个能替你盯事、推进事情的个人助手，同时要把工具链、模型选择和数据都留在自己主机上的人。
+- 任何命令行 Agent 今天就能用 APA：经 `apa` CLI 使用工作台（`apa guide` 会告诉它怎么用），也能作为执行者，由 APA 拉起来承接委派的活。往每个会话里注入工作台的插件按 harness 提供：[Hermes](plugins/hermes/README.md) 与 [Alma](plugins/alma/README.md) 现已提供；[Claude Code（#568）](https://github.com/xiaohei-info/awesome-personal-agent/issues/568)、[Codex CLI（#569）](https://github.com/xiaohei-info/awesome-personal-agent/issues/569)、[Pi（#570）](https://github.com/xiaohei-info/awesome-personal-agent/issues/570)正在征集贡献。
 
 以下情况不适合：
 
 - 想要一个更好的聊天窗口或编码工具。这些是 Agent 的事，APA 不增强。
-- 没有在用 Agent，希望开箱即用。直接用商业产品更合适。
+- 没有在用 Agent，希望托管、开箱即用。直接用商业产品更合适。
 - 团队协作。APA 是单用户系统。
-- 想让 agent 替你拿主意。APA 不做这件事。
+- 想要不问你就替你拿重要主意的 agent。APA 默认总是先问你；你给部分项目放开"替我拍板"后，Agent 替你作的每个回答都有标记、会告诉你，也能撤回。
 
 ## 上手
 
-> APA 是单个 Go 二进制，内含内核、CLI、Web 中台与内置能力包，默认只监听本机。要时钟在你离开时也不停，就放在常开的主机上（见[部署与数据](#部署与数据)）。
+> APA 是单个 Go 二进制，内含内核、CLI、Web 控制台与内置能力包，默认只监听本机。要时钟在你离开时也不停，就放在常开的主机上（见[部署与数据](#部署与数据)）。
 
-### 安装
+### 交给你的 Agent 安装
 
-**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，发布工作流构建的是 Linux x86-64 包。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例、用户文档和 `SHA256SUMS` 哈希清单：
+多数人把安装交给自己的 Agent。在要运行 APA 的那台机器上，把下面这句话发给 Claude Code、Codex CLI、Hermes、Pi 或其他命令行 Agent：
 
-```bash
-sha256sum -c SHA256SUMS   # 清单里的每个文件都应为 OK
-apa version               # 版本号、构建提交、各数据结构版本与协议版本
+```text
+按这份指南帮我安装 APA：
+https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.zh-CN.md
 ```
 
-**从源码构建**（Go 支持的平台都可以；需要 `go.mod` 指定版本的 Go 和 Node.js 22）。下面的命令在 `dist/` 里为你自己的系统和架构组出同样的发布包：
+[给 Agent 的安装指南](docs/user/install-for-agents.zh-CN.md)带它判断平台、下载并校验发布包、把 `apa` 放进 `PATH`、在后台运行 APA、用 `apa doctor` 自检、接入它自己并向你汇报；凡是只有你能做的步骤，它都会停下来交给你。你要做的：
+
+1. Agent 请你时，在自己的终端里运行 `apa init`，设置 Web 控制台口令（至少 12 个字符）。Agent 看不到这个口令。
+2. 打开 Web 控制台（默认 `http://127.0.0.1:7777`）登录，在"设置 › Agent"里接入这个 Agent 并生成它的钥匙。Agent 请你时，把钥匙粘贴进 `apa login`；钥匙只显示一次，不要贴进对话。
+3. 看 Agent 的汇报，把它列出的待办做完：它的权限卡、是否允许后台运行，以及可选的模型端点和来源。
+
+之后主要用"今天""等你决定"和"建议"。
+
+### 手动安装
+
+**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，覆盖 Linux 与 macOS 的 x86-64（`amd64`）和 arm64。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例、用户文档和自己的 `SHA256SUMS` 哈希清单。发布页另有覆盖全部包的 `SHA256SUMS`，只校验你下载的那一行：
+
+```bash
+grep " apa-0.2.0-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # 校验下载的这一个包
+tar -xzf apa-0.2.0-darwin-arm64.tar.gz
+cd apa-0.2.0-darwin-arm64
+shasum -a 256 -c SHA256SUMS     # 校验包里的每个文件；Linux 上用 sha256sum -c
+export PATH="$PWD/bin:$PATH"    # 或把 bin/apa 拷到已在 PATH 里的目录
+apa version                     # 版本号、构建提交、各数据结构版本与协议版本
+```
+
+然后初始化并启动：
+
+```bash
+apa init      # 建立数据目录（默认 ~/.apa，可用 APA_HOME 改写）并设置 Web 登录口令
+apa serve     # 启动服务；在前台运行，默认只监听本机
+```
+
+另开一个终端运行 `apa doctor`：只读自检，给出逐项结论、下一步，以及你处在[三档运行形态](docs/user/run-tiers.zh-CN.md)的哪一档。
+
+1. 打开 `apa serve` 打印的地址，用口令登录。
+2. 在 Web 上配置模型端点（可选，"设置 › 模型"）。在"设置 › Agent"里逐个接入 Agent（"＋ 接入新的程序"），生成它的钥匙（选"APA 内部"读全文，"外部程序"逐个来源给读取档位），设好它的权限卡。
+3. 接入 Agent。Hermes 按 [`plugins/hermes/README.md`](plugins/hermes/README.md) 安装插件，Alma 按 [`plugins/alma/README.md`](plugins/alma/README.md) 安装插件；其他命令行 Agent 用它的钥匙运行 `apa login --url <url> --token -`，再让它读 `apa guide`。要让 APA 在后台拉起这个 Agent，在 Web 上允许它提交的声明。
+4. 登记来源。邮件和日历要先装好对应工具并用它自己的命令完成认证。
+
+不配模型端点、不接 Agent 时，只靠内核也能盯住到期和跟进，见[三档运行形态](docs/user/run-tiers.zh-CN.md)。分步说明见[快速开始](docs/user/quickstart.zh-CN.md)；作为服务长期运行见 [`deploy/`](deploy/README.md)。
+
+<details>
+<summary><b>从源码构建</b></summary>
+
+Go 支持的平台都可以；需要 `go.mod` 指定版本的 Go 和 Node.js 22。下面的命令在 `dist/` 里为你自己的系统和架构组出同样的发布包：
 
 ```bash
 git clone https://github.com/xiaohei-info/awesome-personal-agent.git
@@ -116,27 +155,11 @@ npm --prefix web ci
 go run ./tools/release -pack dist/
 ```
 
-把 `bin/apa` 放进 `PATH`。
-
-### 你要做的
-
-```bash
-apa init      # 建立数据目录（默认 ~/.apa，可用 APA_HOME 改写）并设置 Web 登录口令
-apa serve     # 启动服务；默认只监听本机
-apa doctor    # 只读自检：逐项结论、下一步，以及你处在三档运行形态的哪一档
-```
-
-1. 打开 `apa serve` 打印的地址，用口令登录（至少 12 个字符）。
-2. 在 Web 上配置模型端点（可选，"设置 › 模型"），签发钥匙（选"APA 内部"读全文，"外部程序"逐个来源给读取档位），在 Agent 页设权限卡。执行者来自 Agent 提交的声明或第一次委派时的登记。
-3. 在 Agent 里安装 APA 插件，填入地址和钥匙；要让 APA 后台拉起 Agent 或直接派活，在 Web 确认它提交的声明。
-4. 登记来源。邮件和日历要先装好对应工具并用它自己的命令完成认证。
-5. 之后主要处理"等你决定"和"建议"。
-
-不配模型端点、不接 Agent 时，只靠内核也能盯住到期和跟进，见[三档运行形态](docs/user/run-tiers.zh-CN.md)。分步说明见[快速开始](docs/user/quickstart.zh-CN.md)。
+</details>
 
 ### Agent 要做的
 
-插件和 `apa guide` 告诉 agent 怎么用 APA，不用读文档。
+接入之后，插件和 `apa guide` 告诉 agent 怎么用 APA，不用读文档。
 
 ```bash
 apa login --url <url> --token <token|->   # 或设置 APA_URL / APA_TOKEN
@@ -150,31 +173,15 @@ apa guide                                 # 工作台用法、退出码和自己
 - 交结果用 `apa report <id> --outcome done|blocked|progress --summary <结果>`。
 - 遇到退出码 23（组没开）或 20（只有本人能做）不要重试，把错误里的链接交给本人。
 
-## 接入之后的一天
-
-- **08:30** 工作日简报已经写好：昨晚哪些委派有了回执，今天什么到期，还有两件事等你决定。新会话开头，agent 看到一份工作台概览。
-- **11:00** 邮箱来了一封保险续保通知，GitHub 上来了一条新 Issue。两者筛过后进了建议流，没有提醒你。你空下来时看一眼，接受前者，丢弃后者。
-- **14:00** 手机上收到一条消息：一个 PR 要决定合并到哪个分支，有两个选项和一个推荐。回复选项，事情继续，不用打开电脑。
-- **15:00** 你在一个事项下写"这个方案有没有并发问题"，并 @ 一个执行者。它开工，回复出现在你那条发言下面。
-- **16:00** 上周问装修公司的报价还没有回音。系统判断该催了，提醒随下一次对话带到，你让 agent 发出催问。
-- **17:30** 续保方案要付款。你没把"替我拍板"放开给 Agent，卡片等你本人回复；APA 只记下你的决定，不替你付款。
-- **22:00** 静默时段开始，提醒留到明早。Agent 后台运行继续处理手头的事，需要你决定时就停下来等。
-
-这一天里，你没有逐个切换 session 查状态，也没有重复交代背景，只回答了几个具体问题。
-
 ## 核心设计
 
 **一条规则：执行归 Agent，状态归账本。** 账本是 APA 保存事项、项目和材料的数据库，也是唯一的真理源。
 
-主观能动性靠下面五项能力支撑：
+除了上面那张表，日常用起来还有三块：
 
-| 能力 | 做法 |
-| --- | --- |
-| 主动感知 | 来源程序定时拉取邮件、日历、提醒事项、GitHub、RSS/Atom 和通用 HTTP JSON，监视本地目录，外部系统也可经 webhook 推送，对话里冒出的事也能捕获。先按规则筛，规则判不了的交给模型。每个来源可选常规处理（先成建议）、只口头提醒或直接立项 |
-| 主动跟进 | 时钟跑在 APA 服务里，不依赖任何会话在线。到期后判断该催、再等还是建议放弃；委派的回执回到原事项；默认安排好工作日简报和每周复盘 |
-| 了解工作现场 | 账本记着事项、进展和决定，项目带材料和规范。会话开头给分组概览，之后只带变化，更多内容由 agent 检索 |
-| 一个工作台 | 工作、生活和日常事务进一本账。你和各个 Agent 在 Web、CLI 和渠道看到同一份状态，在事项上讨论、派活 |
-| 决策队列与打扰控制 | 要决定的事可挂起、可跨端回答、可追溯；建议和提醒分开，静默、合并、日上限由系统控制 |
+- **来源与分级筛选。** 来源程序定时拉取邮件、日历、提醒事项、GitHub、RSS/Atom 和通用 HTTP JSON，监视本地目录，外部系统也可经 webhook 推送，对话里冒出的事也能捕获。先按便宜的规则筛，规则判不了的交给判断模型，再成批交给后台 Agent。每个来源可选常规处理（先成建议）、只口头提醒或直接立项。
+- **日历与时段。** 事项带截止日、计划日期和可选的时段，来源里的日程进来就是带时段的事项。"今天"和"日历"（日、周、月）把安排、时段、截止日和待你决定的事放在一起，冲突一眼可见。
+- **项目规范与 `AGENTS.md`。** 每个项目带材料和一份规范，Agent 在这个项目里干活时都会读。APA 把规范渲染成仓库里的 `AGENTS.md`；有人手改了这个文件会被识别为漂移，可以并回规范。规范的改动一律等你确认。
 
 分工：
 
@@ -215,31 +222,29 @@ apa guide                                 # 工作台用法、退出码和自己
 - **权限一致：** 搜得到的就是这把钥匙读得到的。检索不调模型，目前不做语义向量检索。
 - **和 Agent 记忆共存：** 项目、进展、决定和项目约定以账本为准；个人偏好、沟通习惯和人格仍放在 Agent 自己的记忆里。
 
+### 不做什么
+
+- **agent loop 和会话编排**：归 Agent。
+- **聊天界面、模型路由、沙箱、工具级权限**：归 Agent。
+- **额度和成本管理**：归你的模型账户和 Agent。
+- **个人记忆和关于你的档案**：个人记忆归 Agent，APA 也不从对话里推断画像。
+- **团队协作**：单用户系统。
+- **工作流引擎和字段设计器**：用事项类型和能力包承接扩展。
+
 ## 整体架构
 
+![APA 系统架构：来源、内核、账本、Web 控制台、CLI、Agent 插件与渠道](docs/diagrams/architecture.png)
+
 - **内核**：常驻服务，管账本、时钟、决策和提醒，自身没有 agent loop。对外只做你配置过的事：调模型端点、按声明拉起执行者、把提醒送到你的渠道。轻量判断直连模型端点，只做分类和起草、摘要。
-- **Web 中台**：你的首要界面，处理等你决定、建议、事项与讨论、日历、项目、简报、消息来源和设置。界面有中文和英文：没选过时跟随浏览器语言，可在登录页或设置里切换，选择存在这台浏览器里。服务端提示、通知、简报和内置提示词不随它切换，按部署语言（`config.yaml` 的 `language`：缺省 `en`，可设 `zh`）。
+- **Web 控制台**：你的首要界面，处理等你决定、建议、事项与讨论、日历、项目、简报、消息来源和设置。界面有中文和英文：没选过时跟随浏览器语言，可在登录页或设置里切换，选择存在这台浏览器里。服务端提示、通知、简报和内置提示词不随它切换，按部署语言（`config.yaml` 的 `language`：缺省 `en`，可设 `zh`）。
 - **CLI（`apa`）**：agent 的入口，输出结构化 JSON，`apa guide` 自带使用说明。常用设置也能从命令行改，同样按权限卡判定。
 - **Agent 插件**：把工作台概览、变化和待决事项注入会话，带上会话身份，记录派活与回执，声明 APA 怎样在后台拉起它。每个 Agent 一份，当前提供 [Hermes](plugins/hermes/README.md) 与 [Alma](plugins/alma/README.md) 插件。
 - **渠道**：内置 Bark 推送连接；附带 Telegram ext（独立程序，只经 HTTP API 接入），提醒和决策卡片经它们送达。你也可以按对外接口接自己的程序。
 - **能力包**：声明一类自动化怎么做的目录（yaml 和模板），不含代码，也不能改策略或把规则设成自动。
 
-![Web 中台的决策待办：每件待决是一张卡片，数字键直接回答](docs/screenshots/web-decisions.png)
+扩展不用改内核逻辑：新的消息来源写来源程序，新增自动化写能力包（yaml 和提示词模板，不含代码），自己接渠道写 ext，接入 Agent 写插件。外部对接优先复用成熟的 CLI 或库，放在 APA 自己的通用契约之后，可替换。
 
-![⌘K 跳转面板，暗色主题](docs/screenshots/web-jump-dark.png)
-
-扩展不用改内核逻辑：新增自动化写能力包，自己接渠道写 ext，接入 Agent 写插件。外部对接优先复用成熟的 CLI 或库，放在 APA 自己的通用契约之后，可替换。
-
-## 一件事的路径
-
-1. 来源带来一个外部事件，比如一封邮件。
-2. 规则和模型判断它值不值得看，值得的变成一条建议。
-3. 你接受后，它成为事项，带上截止日。
-4. 工作从事项上委派给执行者（子 agent、外部 CLI 或人），执行者回执并附上结果，回执同时记成原事项的进展。
-5. 需要决定时，事项挂起，一个具体问题送到你那里。
-6. 你回答，事情继续；全过程都能用 `apa why <id>` 回放。
-
-## 部署与数据
+### 部署与数据
 
 | 形态 | 适合 | 限制 |
 | --- | --- | --- |
@@ -253,32 +258,76 @@ apa guide                                 # 工作台用法、退出码和自己
 - **技术栈：** 单个 Go 二进制，SQLite 账本，React 前端。
 - **模型端点：** 可选。分写作端点（OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 或 Google Gemini 原生协议）和判断端点（System One 接口或自建分类服务），可以在本机或外部；送给端点的来源内容范围（外发范围）由你选。可随时暂停模型。不配时规则仍生效，规则判不了的事件留在来源页，可以手动转成建议。
 - **额外依赖：** 邮件和日历来源要另装成熟的开源 CLI：himalaya 和 gog calendar；macOS 上的邮件、日历、提醒事项来源用 apple-pim 的命令行工具。
-- **代价：** 上手门槛高于托管产品，要自己部署、配置和认证。
 
-## 不做什么
+## 从消息到办完：和 APA 过一天
 
-- **agent loop 和会话编排**：归 Agent。
-- **聊天界面、模型路由、沙箱、工具级权限**：归 Agent。
-- **额度和成本管理**：归你的模型账户和 Agent。
-- **个人记忆和关于你的档案**：个人记忆归 Agent，APA 也不从对话里推断画像。
-- **团队协作**：单用户系统。
-- **工作流引擎和字段设计器**：用事项类型和能力包承接扩展。
+Claire 是一名独立开发者：手上有个业余项目（一个徒步路线 App，有一批 Android 测试用户），家里在装修厨房，家务行政也归她管。她的个人 Agent 是装了 APA 插件的 Hermes，另有一个编码 agent 登记为执行者，APA 跑在家里一台常开的小主机上。这是一个普通的周三。
+
+- **夜里：活交回来，消息自己分好。** 前一天晚上，她把 App 在 Android 15 上的崩溃交给了编码执行者。它复现、修好、补上测试，02:40 带着合并请求 #147 交回回执；崩溃那件事项转为等她验收。同一夜进来十二条消息：装修师傅的报价、停水通知、一张电费账单、一封广告、测试用户的崩溃跟进和对应的 issue、一个新贡献者的合并请求、一次依赖升级、家庭群的聊天和三条日程。来源程序拉取邮件、日历和代码仓库，家庭群经一个短脚本接入。规则先筛，剩下的交给后台 Agent：报价和两条崩溃消息挂到各自已有的事项上，广告和依赖升级被放到一边，各附一句理由，停水通知写进简报，三条日程成为带时段的事项，账单、家庭出游要订的车和那个合并请求成为建议。没有一条提醒打扰她。
+- **08:00 简报。** 工作日简报列出三件等她决定的事、夜里交回的崩溃修复、三条新建议和今天的安排。她打开会话时，Hermes 经插件拿到同一份概览，不用她再交代。
+- **08:05 等你决定。** 三件事在等：厨房选哪家报价，车险续哪家，以及测试版 1.3 周四发布前要验收的崩溃修复。她在厨房那张卡上按 `2`，答复回到 Hermes 手里，事情接着往下走。她看了合并请求 #147，验收通过。车险那个问题，她晚些在手机上经 Telegram 渠道回答。
+
+  ![等你决定：两个带编号选项的问题，以及待验收的崩溃修复](docs/screenshots/web-decisions.png)
+
+- **11:00 建议。** 她接受了账单，它成为 12 月 12 日到期的事项；订车和合并请求留到晚上再看。新建议从不触发提醒。
+- **14:00 把活交出去。** 她在"Write release notes for 1.3"的讨论里写"根据 PR #147 和测试版发布清单起草发布说明"，并 @ 编码执行者。APA 建一个子事项，拉起执行者、计时、收回执，结果作为一条回复落在她那条发言下面。
+- **16:00 跟进。** 瓷砖供应商答应周一前给送货日期，到现在还没消息。APA 判断该催了，提醒随她下一次对话带到，她让 Hermes 发出催问。
+- **17:30 替她拍板，也能撤回。** Claire 只在"家务"项目上把"替我拍板"放开给了 Hermes。Hermes 替她回答了一个日常问题，把取干洗衣服改到周六。这次回答标明是 Agent 代答，另给她推了一条提醒；她改了主意，就把它撤回。车险付款仍然等她本人：APA 只记下决定，不替她付款。
+- **22:00 静默时段。** 提醒留到明早。后台运行继续处理手头的事，需要她决定时就停下来等。
+- **随时：一个工作台。** ⌘K 跳到任何事项；每件事项都留着讨论、后续消息和从它交出去的活；`apa why <id>` 回放一件事从哪来、经过了哪些规则和判断、谁作的决定。
+
+  ![一件待验收的事项：作为子事项交回的修复、来自测试用户和代码仓库的后续消息，以及讨论里的两次回执](docs/screenshots/web-item.png)
+
+这一天，Claire 没有逐个切换 session，也没有重复交代背景，只回答了几个具体问题。
+
+### 一件事的路径
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as 来源
+    participant K as APA
+    actor U as 你
+    participant A as Agent 或执行者
+    S->>K: 外部事件（邮件、日历、代码仓库、脚本）
+    K->>K: 先规则，再模型判断
+    K-->>U: 建议，不提醒
+    U->>K: 接受：成为带截止日的事项
+    K->>A: 委派给执行者
+    A->>K: 需要决定
+    K-->>U: 一个具体问题
+    U->>K: 回答
+    K->>A: 继续
+    A->>K: 回执和结果
+    K-->>U: 办完，可用 apa why 回放
+```
+
+1. 来源带来一个外部事件，比如一封邮件。
+2. 规则和模型判断它值不值得看，值得的变成一条建议。
+3. 你接受后，它成为事项，带上截止日。
+4. 工作从事项上委派给执行者（子 agent、外部 CLI 或人），执行者回执并附上结果，回执同时记成原事项的进展。
+5. 需要决定时，事项挂起，一个具体问题送到你那里。
+6. 你回答，事情继续；全过程都能用 `apa why <id>` 回放。
 
 ## 文档
 
-- 用户文档（中文版）：[索引](docs/user/README.zh-CN.md)、[快速开始](docs/user/quickstart.zh-CN.md)、[三档运行形态](docs/user/run-tiers.zh-CN.md)、[安全说明](docs/user/security.zh-CN.md)、[升级](docs/user/upgrade.zh-CN.md)、[故障排查](docs/user/troubleshooting.zh-CN.md)、[变更记录](docs/user/changelog.zh-CN.md)。英文版在 [docs/user/](docs/user/README.md)。
-- [设计文档](docs/README.md)（只有英文）：[方案设计](docs/solution-design.md)及其附录。
+- 用户文档：[索引](docs/user/README.zh-CN.md)、[快速开始](docs/user/quickstart.zh-CN.md)、[给 Agent 的安装指南](docs/user/install-for-agents.zh-CN.md)、[三档运行形态](docs/user/run-tiers.zh-CN.md)、[安全说明](docs/user/security.zh-CN.md)、[升级](docs/user/upgrade.zh-CN.md)、[故障排查](docs/user/troubleshooting.zh-CN.md)、[变更记录](docs/user/changelog.zh-CN.md)。
+- [Hermes 插件](plugins/hermes/README.md)：每个插件做什么、怎么安装（英文）。
+- [设计文档](docs/README.md)：[方案设计](docs/solution-design.md)及其附录。
 - [`AGENTS.md`](AGENTS.md)：给在本仓库工作的 coding agent 的规则。
-
-读懂本页不需要它们。
 
 ## 参与
 
-先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)（英文）：构建与测试命令、PR 流程，以及写数据源、Agent harness 适配、通知渠道从哪下手。适合上手的 issue 打了 [`good first issue`](https://github.com/xiaohei-info/awesome-personal-agent/labels/good%20first%20issue) 标签。
+最快的参与方式是写插件，都不用改内核：
+
+- **Agent harness 适配**（[`plugin:harness`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Aharness)）：把完整的会话插件带到 [Claude Code（#568）](https://github.com/xiaohei-info/awesome-personal-agent/issues/568)、[Codex CLI（#569）](https://github.com/xiaohei-info/awesome-personal-agent/issues/569) 或 [Pi（#570）](https://github.com/xiaohei-info/awesome-personal-agent/issues/570)。接口和调研结论在[附录 A](docs/appendix-a-harness.md)，Hermes 插件是参考实现。
+- **数据源**（[`plugin:source`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Asource)）：任何语言写的、输出 JSON 行的程序，例如 [Todoist（#564）](https://github.com/xiaohei-info/awesome-personal-agent/issues/564)、[Linear（#565）](https://github.com/xiaohei-info/awesome-personal-agent/issues/565)。
+- **通知渠道**（[`plugin:channel`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Achannel)）：内置连接，或经 HTTP 接入 APA 的 ext，例如 [ntfy（#566）](https://github.com/xiaohei-info/awesome-personal-agent/issues/566)、[Slack webhook（#567）](https://github.com/xiaohei-info/awesome-personal-agent/issues/567)。
+- **能力包**：[`packs/`](packs/) 下的声明式 yaml 和提示词模板，不含代码。
+
+先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)：构建与测试命令、PR 流程和一个最小的数据源脚本；也可以直接看 [`good first issue`](https://github.com/xiaohei-info/awesome-personal-agent/labels/good%20first%20issue) 和 [`help wanted`](https://github.com/xiaohei-info/awesome-personal-agent/labels/help%20wanted)。问题和想法欢迎发到 [Discussions](https://github.com/xiaohei-info/awesome-personal-agent/discussions)。
 
 提交信息遵循 Conventional Commits。改行为前先读 [`AGENTS.md`](AGENTS.md) 和[设计文档](docs/README.md)：设计文档是权威，改行为要在同一次改动里同步 `docs/`。
-
-本项目由 [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica) 编排开发。[`.omac/`](.omac/) 是开发编排记录：任务拆解、验收清单和各节点的运行状态，留作过程证据，不参与 APA 运行。
 
 ## 许可
 

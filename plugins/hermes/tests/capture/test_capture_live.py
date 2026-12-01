@@ -1,7 +1,7 @@
 """Live gate: real Hermes (plugin loader + its invoke_hook dispatch for post_llm_call / on_session_end). Only the
 kernel HTTP endpoint is a stand-in: it records each request (path, X-APA-Session, Authorization, body).
 
-Skips when Hermes is missing (e.g. CI); APA_REQUIRE_LIVE=1 fails instead (gate hosts: the Mac mini).
+Skips when Hermes is missing (e.g. CI); APA_REQUIRE_LIVE=1 fails instead (on the live gate host).
 """
 import json
 import os

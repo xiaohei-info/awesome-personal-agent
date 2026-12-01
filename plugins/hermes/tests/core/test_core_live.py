@@ -1,7 +1,7 @@
 """Live gate: real Hermes plugin loader + real `apa` binary built from this repo.
 
 `apa guide --template` needs no kernel. Skips when Hermes or
-Go is not installed (e.g. CI), runs on the Mac mini.
+Go is not installed (e.g. CI), runs on the live gate host.
 """
 import json
 import os

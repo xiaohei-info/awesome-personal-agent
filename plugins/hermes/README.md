@@ -1,85 +1,108 @@
-# APA Hermes Plugins
+# APA plugins for Hermes
 
-Step-by-step setup guide for connecting [Hermes Agent](https://github.com/NousResearch/hermes-agent) to APA using the 7 plugins in this directory.
+Seven Hermes plugins connect a Hermes Agent to APA. Install all seven; each directory's `README.md` has the details.
 
-No wrapper installer is required: symlink the plugins, enable them in Hermes, configure the environment and profile settings below, and confirm the declaration in APA Web.
+| Directory | Hermes plugin | What it does |
+|---|---|---|
+| `core` | `apa-core` | Adds APA's standing instructions to the system prompt and gives every terminal command the session identity |
+| `tools` | `apa-tools` | The `apa` CLI as native Hermes tools, plus delegation records |
+| `inject` | `apa-inject` | Injects the workbench overview at session start, then only what changed, before each message |
+| `capture` | `apa-capture` | Sends finished conversation turns to APA as candidate items (the kernel decides what to keep) |
+| `receipt` | `apa-receipt` | Records dispatches and forwards results of work Hermes hands to sub-agents or other agents |
+| `wake` | `apa-wake` | Gateway only, optional: lets APA continue work in your main Hermes chat |
+| `headless` | `apa-headless` | Submits how APA may start Hermes in the background; you allow it on the Web |
 
 ## Prerequisites
 
-- `apa` CLI installed on `PATH` (or set `APA_BIN=/path/to/apa`), and APA kernel running (`apa serve`).
-- An APA key for this Agent, issued by you in APA Web under **Settings › Agents** (keys are only issued in the web console; there is no CLI command for it).
-- Hermes Agent v0.23.0 or later (required for `register_system_prompt_section`, `register_session_env`, and `terminal.client_env_passthrough` per-session run context isolation).
+- APA is installed and running, and `apa doctor` reports no error-level findings
+  ([install guide](../../docs/user/install-for-agents.md), steps 1–5).
+- Hermes Agent v0.23.0 or later, run by the same account that runs `apa`.
+- `apa` is on the `PATH` that the Hermes gateway sees (or set `APA_BIN` to its full path).
+- The release package stays unpacked in a fixed place, for example `~/.local/share/apa/apa-<version>-<os>-<arch>`:
+  the plugins are linked from it, not copied.
 
-## Included Plugins
+If you use a Hermes profile or a non-default `HERMES_HOME`, replace `~/.hermes` below with that directory.
 
-| Directory | Plugin name | Role |
-|---|---|---|
-| `core/` | `apa-core` | Injects standing instructions (`apa guide --template`) into the system prompt and passes `APA_SESSION` / `APA_HARNESS=hermes` to terminal subprocesses. |
-| `inject/` | `apa-inject` | Per-turn incremental ledger injection (`apa context --session <id> --scope cwd --format inject`) via `pre_llm_call`. |
-| `capture/` | `apa-capture` | Captures verified human turns (`POST /capture` with `capture_schema: 1`, `speaker_role: "human"`, `origin_type: "external_chat"`) on `on_session_end`, dropping cron/system/APA echoes locally. |
-| `receipt/` | `apa-receipt` | Automatically captures dispatch records (`apa dispatch add`) and completion reports (`apa report`) from tool and sub-agent calls. |
-| `tools/` | `apa-tools` | Registers the `apa` toolset (`apa_propose`, `apa_ask`, `apa_decide`, `apa_delegate`, `apa_dispatch`, `apa_report`, read-tier file tools, etc.) with per-session `APA_RUN_CONTEXT` isolation. |
-| `headless/` | `apa-headless` | Submits `declaration.json` (plus live wake readiness and `headless.check`) via `apa declare -` on gateway start and records per-run token usage into `<run_dir>/usage.json`. |
-| `wake/` | `apa-wake` | Optional gateway loop that polls `GET /deliveries/next`, exchanges run credentials (`POST /runs/{id}/credential`), and injects wake/notice turns into the main session. |
+## 1. Give Hermes a key
 
-## 1. Install (Symlink) Plugins
+On the Web console, **Settings › Agents**:
 
-From the directory containing this README (either your APA repo `plugins/hermes/` or the extracted release package `plugins/hermes/`):
+1. If Hermes is not listed, choose **+ Connect a new program**, then **Edit directly**, paste the content of
+   `plugins/hermes/headless/declaration.json`, and choose **Connect**.
+2. Open **Hermes**. Under **Keys**, pick **The Agent itself** and **Inside APA**, then **Create key**. It is shown
+   once.
+3. In a terminal of the account that runs Hermes, paste the key when the command waits (then Enter and Ctrl-D):
+
+   ```sh
+   apa login --url http://127.0.0.1:7777 --token -
+   ```
+
+Check: `apa guide --template | tail -n 1` starts with `Your card:`.
+
+If the Hermes gateway or a profile reads credentials from environment variables (for example in the file printed by
+`hermes config env-path`, a systemd unit, or a shell profile) instead of `~/.apa/credentials.json`, expose:
 
 ```sh
-HERMES_PLUGINS_DIR="${HERMES_HOME:-$HOME/.hermes}/plugins"
-mkdir -p "$HERMES_PLUGINS_DIR"
+APA_URL=http://127.0.0.1:7777
+APA_TOKEN=<the key from step 1>
+# Optional: set if `apa` is not on the gateway's PATH
+# APA_BIN=/usr/local/bin/apa
+```
 
-for name in core inject capture receipt tools headless wake; do
-  ln -sfn "$PWD/$name" "$HERMES_PLUGINS_DIR/apa-$name"
+## 2. Link and enable the plugins
+
+```sh
+APA_PKG=~/.local/share/apa/apa-<version>-<os>-<arch>    # the unpacked release package
+mkdir -p ~/.hermes/plugins
+for p in core tools inject capture receipt wake headless; do
+  ln -sfn "$APA_PKG/plugins/hermes/$p" ~/.hermes/plugins/apa-$p
+  hermes plugins enable apa-$p
 done
 ```
 
-## 2. Enable Plugins in Hermes
+Each `enable` prints `✓ Plugin apa-<name> enabled.`
+
+If you only want headless background runs and do not need main-session wake/notices, you may leave `apa-wake` disabled;
+`apa-headless` will report the missing wake items cleanly in `main_session.wake_missing`.
+
+## 3. Pass the run identity through
+
+Background runs that APA starts carry their own identity in `APA_RUN_CONTEXT` and `APA_RUN`. Hermes must pass both
+to its tools:
 
 ```sh
-hermes plugins enable apa-core
-hermes plugins enable apa-inject
-hermes plugins enable apa-capture
-hermes plugins enable apa-receipt
-hermes plugins enable apa-tools
-hermes plugins enable apa-headless
-hermes plugins enable apa-wake
+hermes config get terminal.client_env_passthrough
+hermes config set terminal.client_env_passthrough '[APA_RUN_CONTEXT, APA_RUN]'
 ```
 
-> If you only want headless background runs and do not need main-session wake/notices, you may leave `apa-wake` disabled; `apa-headless` will report the missing wake items cleanly in `main_session.wake_missing`.
-
-## 3. Configure Environment Variables
-
-Expose these variables to your Hermes gateway and CLI sessions (for example in your Hermes profile `.env`, systemd unit, or shell profile):
-
-```sh
-export APA_URL="http://127.0.0.1:7777"          # Your APA kernel base URL
-export APA_TOKEN="apa_your_agent_key_here"      # The key issued in APA Web
-# Optional: set if `apa` is not on the gateway's PATH
-# export APA_BIN="/usr/local/bin/apa"
-# Optional (only for apa-wake main-session wake/notices):
-# export APA_WAKE_SESSION_KEY="your-hermes-main-session-key"
-```
-
-## 4. Configure Hermes Profile (`config.yaml`)
-
-Edit `${HERMES_HOME:-$HOME/.hermes}/config.yaml` (or your active profile's `config.yaml`):
-
-### Required: Per-Session Run Context Passthrough
-
-From Hermes v0.23.0, `hermes chat --oneshot` runs through the shared gateway process. Add both `APA_RUN_CONTEXT` and `APA_RUN` so every APA background run carries its own isolated run credential instead of falling back to the gateway's standing token:
+`set` replaces the list. If `get` showed other names, include them in the list you set. Equivalently, in
+`${HERMES_HOME:-$HOME/.hermes}/config.yaml` (or your active profile's `config.yaml`):
 
 ```yaml
 terminal:
   client_env_passthrough: [APA_RUN_CONTEXT, APA_RUN]
 ```
 
-> Without both entries, `apa_declare_headless` refuses to declare and background runs fail closed rather than using the gateway's own credentials.
+Without both names, `apa-headless` refuses to submit, and runs fail closed instead of acting under the gateway's own key.
 
-### Optional: Allow Gateway Message Injection (for `apa-wake`)
+## 4. Optional: continue in your main chat
 
-If you enabled `apa-wake` and set `APA_WAKE_SESSION_KEY`, also allow the plugin to inject turns into the live gateway session:
+`apa-wake` lets APA continue work in your main Hermes chat instead of a separate background session. It needs, in
+the file printed by `hermes config env-path` (or your Hermes profile `.env` / service environment):
+
+```sh
+APA_URL=http://127.0.0.1:7777
+APA_TOKEN=<the key from step 1>
+APA_WAKE_SESSION_KEY=<the Hermes session to continue in>
+```
+
+and:
+
+```sh
+hermes config set plugins.entries.apa-wake.allow_gateway_injection true
+```
+
+Or in `config.yaml`:
 
 ```yaml
 plugins:
@@ -88,22 +111,52 @@ plugins:
       allow_gateway_injection: true
 ```
 
-## 5. Declare & Confirm in APA Web
+Without these, the plugin stays idle and the Web console lists what is missing.
 
-1. Start or restart the Hermes gateway. On startup, `apa-headless` automatically submits `declaration.json` (plus `headless.check` and live `main_session` wake readiness) via `apa declare -`.
-   - You can also trigger submission manually inside a Hermes session with the `apa_declare_headless` tool, or inspect `headless/declaration.json`.
-2. Open APA Web → **Settings › Agents**, review the pending **Hermes** declaration, and confirm it.
-   - If `apa-wake` is fully configured, you can also enable "Continue in your chat" on the Agent card or per rule.
-3. Open **Executors** in APA Web and select Hermes as your daily / main executor.
-
-## 6. Verify Setup
-
-Run these read-only checks from a terminal with `APA_URL` and `APA_TOKEN` set:
+## 5. Restart the gateway and allow background runs
 
 ```sh
-apa doctor          # Verifies kernel health, Agent declaration, and harness readiness
-apa agents check    # Verifies Agent connectivity and standing instructions
-apa executors       # Lists confirmed executors (Hermes should appear as startable)
+hermes gateway restart
 ```
 
-For per-plugin technical details, see the individual READMEs under `core/`, `inject/`, `capture/`, `receipt/`, `tools/`, `headless/`, and `wake/`.
+At start, `apa-headless` submits Hermes' launch declaration (`declaration.json`, `headless.check`, and live wake
+readiness) via `apa declare -` (you can also trigger it inside a Hermes session with the `apa_declare_headless` tool).
+On **Settings › Agents › Hermes**, choose **Review and allow**; if `apa-wake` is configured, you can also enable
+**Continue in your chat**. Then open **Executors** and choose Hermes as your daily / main executor. From then on, APA
+can start Hermes for delegated work, briefs and source handling, at the tool level its permission card allows.
+
+## Check
+
+- `hermes plugins list` shows the seven `apa-*` plugins as `enabled`.
+- A new `hermes chat` session opens with the APA overview (the injection), and Hermes can call the `apa_*` tools.
+- On **Settings › Agents**, Hermes reads **Ready**.
+- From a terminal logged into APA (or with `APA_URL` and `APA_TOKEN` set):
+
+  ```sh
+  apa doctor          # Verifies kernel health, Agent declaration, and harness readiness
+  apa executors       # Lists confirmed executors (Hermes should appear as startable)
+  ```
+
+## Upgrade
+
+The plugins must match the `apa` version. After installing a new package, point the links at it, then restart:
+
+```sh
+APA_PKG=~/.local/share/apa/apa-<new version>-<os>-<arch>
+for p in core tools inject capture receipt wake headless; do ln -sfn "$APA_PKG/plugins/hermes/$p" ~/.hermes/plugins/apa-$p; done
+hermes gateway restart
+```
+
+If the declaration changed, allow it again on the Web.
+
+## Uninstall
+
+```sh
+for p in core tools inject capture receipt wake headless; do
+  hermes plugins disable apa-$p
+  rm ~/.hermes/plugins/apa-$p
+done
+hermes gateway restart
+```
+
+Then remove `APA_RUN_CONTEXT` and `APA_RUN` from `terminal.client_env_passthrough`, and void Hermes' key on the Web.

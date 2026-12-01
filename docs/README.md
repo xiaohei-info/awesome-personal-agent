@@ -1,8 +1,8 @@
 # Documentation index
 
-APA is an open-source, self-hosted personal agent layer that sits on top of an agent harness (called an Agent in the UI and the user docs). It gives an Agent, which otherwise only moves when it is called, initiative of its own, so that it becomes a real personal assistant rather than a chat tool or a development tool.
+APA (Awesome Personal Agent) is an open-source, self-hosted personal agent layer that sits on top of an agent harness (called an Agent in the UI and the user docs). It gives an Agent, which otherwise only moves when it is called, initiative of its own, so that it becomes a real personal assistant rather than a chat tool or a development tool.
 
-v0.1 is implemented and runs on the main branch; this is the design for v0.2.0, and it is also the basis for implementing and accepting v0.2.0. This release supports one host, and the same host can have several executors (who does the work is chosen only as an executor, main document §6.17, §13.6). The plan for connecting other hosts is in §20. The main document does not name vendors or products; the adapted targets are listed in Appendix A and Appendix D. Order of authority: the `docs/` design documents > [`AGENTS.md`](../AGENTS.md) > CI and code > [`README.md`](../README.md).
+These documents describe APA 0.2.0 and are the basis for implementing and accepting it. This release supports one host, and the same host can have several executors (who does the work is chosen only as an executor, main document §6.17, §13.6). The plan for connecting other hosts is in §20. The main document does not name vendors or products; the adapted targets are listed in Appendix A and Appendix D. Order of authority: the `docs/` design documents > [`AGENTS.md`](../AGENTS.md) > CI and code > [`README.md`](../README.md).
 
 ## Documents
 
@@ -14,7 +14,6 @@ v0.1 is implemented and runs on the main branch; this is the design for v0.2.0, 
 | [appendix-b-api-cli.md](appendix-b-api-cli.md) | Command-by-command CLI list, HTTP routes, error responses, standard event types, protocol versions, v0.2.0 changes to existing contracts | When developing the kernel, CLI, web or an ext |
 | [appendix-c-capability-pack.md](appendix-c-capability-pack.md) | `pack.yaml` fields, source rule outputs and field conditions, enumerated actions, prompt template fields, validation rules and compatibility with v0.1 packs, examples | When writing or loading a capability pack |
 | [appendix-d-adapters.md](appendix-d-adapters.md) | The targets adapted in this release (harness, channels, source tools, verification schemes), each tool's specific conventions and field-verification conclusions, where model endpoint field results are written back | When connecting or replacing a source tool or channel |
-| [changes-v0.2.0.md](changes-v0.2.0.md) | The list of v0.2.0 changes relative to the v0.1 design: contract and write-path changes, new capabilities, default value changes, removals or narrowings, the migration method for each, points that differ from review conclusions, decisions made when the design was confirmed; section 10 covers the changes and migrations of the workbench capability iteration added before release (source originals, import, link materials and more) | When reviewing what v0.2.0 changed, or when upgrading an existing deployment |
 | [known-failures.md](known-failures.md) | The list of characterized known e2e failures: test case and reproduction command, failure symptom, characterization (real bug / stale assertion / environment issue) and basis, whether it blocks going live, handling status and commit | Before going live, when judging whether a red e2e is a known item on the list |
 | [glossary.md](glossary.md) | The Chinese → English terminology used across the documents and aligned with the web UI's English copy, injection hook names, and the runtime literals kept in Chinese | When translating, writing documents, or reading the Chinese UI against the English documents |
 
@@ -24,7 +23,7 @@ Use a read-only key to [pull events](appendix-b-api-cli.md#pulling-events); the 
 
 ## User documentation
 
-[`user/`](user/README.md) holds the user documentation shipped with the release artifacts: quick start, the three run tiers, the division of work with Agent memory, troubleshooting, security notes, upgrade notes, uninstall notes and the changelog. It is separate from the design documents and is written for the people who install and use APA.
+[`user/`](user/README.md) holds the user documentation shipped with the release artifacts: quick start, an install guide written for the Agent that installs APA for its user, the three run tiers, the division of work with Agent memory, troubleshooting, security notes, upgrade notes, uninstall notes and the changelog. It is separate from the design documents and is written for the people who install and use APA.
 
 ## Diagrams
 
@@ -41,7 +40,7 @@ Every diagram has an interactive HTML version and a rendered PNG.
 
 ## UI screenshots
 
-[`screenshots/`](screenshots/) holds the web console screenshots referenced by the README, taken from demo data on a temporary instance.
+[`screenshots/`](screenshots/) holds the Web console screenshots used by the README.
 
 ## Reading order
 

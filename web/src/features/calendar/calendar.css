@@ -19,8 +19,10 @@ main.cal { max-width: 1180px; }
 .cal-entry .cal-title { flex: 1 1 auto; }
 .cal-time { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .cal-time, .cal-mark { flex-shrink: 0; }
-/* 周、月的格子里每条一行：放不下时先省标题（省略号），时间与标记保留 */
+/* 周、月的格子里每条一行：放不下时先省标题（省略号），时间保留；标题至少留几个字，再放不下就省标记 */
 .cal-week .cal-entry, .cal-month .cal-entry { flex-wrap: nowrap; }
+.cal-week .cal-title, .cal-month .cal-title { min-width: 3.5em; }
+.cal-week .cal-mark, .cal-month .cal-mark { flex-shrink: 1; }
 .cal-week .cal-list .m-done, .cal-month .m-done { display: none; } /* 已有 ✓ 与划线，格子窄时先省这一层 */
 .cal-entry.s-waiting { background: transparent; border: 1px dashed var(--line-2); }
 .cal-entry.s-done { opacity: .55; }
