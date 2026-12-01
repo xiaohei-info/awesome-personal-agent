@@ -161,7 +161,9 @@ Hermes reads plugins only when it starts: restart the gateway **and the Dashboar
 keep running the old plugins. `apa doctor` warns (`host_plugins_stale` under `host_plugin`) when a recorded link does
 not point to the plugins of the running `apa`, and prints the `install.sh --if-linked` command that fixes it.
 
-If the declaration changed, allow it again on the Web.
+The headless declaration names the plugin files by these links (`<Hermes home>/plugins/apa-tools/check.py`), not by
+the version directory they point to, so re-pointing the links leaves it unchanged and the owner is not asked to allow
+it again. If the declaration did change (a new plugin version declares something new), allow it again on the Web.
 
 ## Uninstall
 

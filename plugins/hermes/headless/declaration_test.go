@@ -56,7 +56,7 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	}
 }
 
-// The plugin adds headless.check when it submits (its own path, apa-headless/__init__.py check_command); the kernel must
+// The plugin adds headless.check when it submits (by the apa-tools link, apa-headless/__init__.py check_command); the kernel must
 // accept that shape, and 4 is the declared "gone" the check exits with (tools/dispatch.py check).
 func TestSubmittedCheckIsAcceptedByKernel(t *testing.T) {
 	data, err := os.ReadFile("declaration.json")
@@ -67,7 +67,7 @@ func TestSubmittedCheckIsAcceptedByKernel(t *testing.T) {
 	if err := json.Unmarshal(data, &body); err != nil {
 		t.Fatal(err)
 	}
-	body["headless"].(map[string]any)["check"] = map[string]any{"command": []string{"/usr/bin/python3", "/p/tools/check.py", "--paseo", "/bin/paseo", "{handle}"}}
+	body["headless"].(map[string]any)["check"] = map[string]any{"command": []string{"/usr/bin/python3", "/h/.hermes/plugins/apa-tools/check.py", "--paseo", "/bin/paseo", "{handle}"}}
 	data, _ = json.Marshal(body)
 	d, err := executors.ParseDeclaration(data)
 	if err != nil {
