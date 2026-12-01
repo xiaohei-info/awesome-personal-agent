@@ -687,7 +687,7 @@ func TestServeOverRealSocketAndShutdown(t *testing.T) {
 	}
 }
 
-// ---- 嵌入的 Web 中台 ----
+// ---- 嵌入的 Web 控制台 ----
 
 func TestWebHandlerServesUIButNeverShadowsAPI(t *testing.T) {
 	e := setup(t)

@@ -145,7 +145,7 @@ type Deps struct {
 	Logger     *slog.Logger // nil 用 slog.Default()
 	// Groups 是除 Register 登记外额外挂载的分组（测试与嵌入用）。
 	Groups []RouteGroup
-	// Web 非空时，未命中 API 路由的 GET/HEAD（/v1 之外）交给它——嵌入的 Web 中台。
+	// Web 非空时，未命中 API 路由的 GET/HEAD（/v1 之外）交给它——嵌入的 Web 控制台。
 	Web http.Handler
 }
 

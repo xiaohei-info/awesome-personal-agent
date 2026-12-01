@@ -1,4 +1,4 @@
-# awesome-personal-agent (APA)
+# APA
 
 [![CI](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
@@ -8,8 +8,8 @@
 
 **Give your agent harness initiative, so it works as your personal assistant.**
 
-APA is an open-source, self-hosted layer on top of an Agent. Here an Agent means the tool that runs an agent, such as
-Hermes, Claude Code or Codex CLI; the industry also calls it an agent harness.
+APA (Awesome Personal Agent) is an open-source, self-hosted layer on top of an Agent. Here an Agent means the tool
+that runs an agent, such as Hermes, Claude Code or Codex CLI; the industry also calls it an agent harness.
 
 Agents are capable, but they only move when called. A finished task sits unread, nobody chases a reply that never came,
 and three sessions wait for your decision at the same time. The Agent is a tool, and you end up keeping its notes and
@@ -21,8 +21,6 @@ So APA is not a chat tool and not a developer tool. It is your personal assistan
 you keep your tool chain and your models.
 
 **Your Agent decides how the work gets done; APA tracks whether anyone is on it and when to ask you.**
-
-Developed with [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica).
 
 ## Why APA
 
@@ -117,8 +115,7 @@ The main difference is who owns the runtime and the state of your items. Commerc
 also operate computers and web pages; APA provides no execution environment, so what it can do depends on the Agents and
 executors you connect.
 
-Product information is based on official material consulted in 2026-11 and may change:
-[Grok Automations](https://x.ai/news/grok-automations), [Grok Bot FAQ](https://docs.x.ai/grok-bot/faq),
+Sources: [Grok Automations](https://x.ai/news/grok-automations), [Grok Bot FAQ](https://docs.x.ai/grok-bot/faq),
 [Grok Bot approvals and security](https://docs.x.ai/grok-bot/approvals-security-and-privacy),
 [Muse announcement](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/),
 [Muse approvals](https://www.meta.com/help/superintelligence/1385290430137537/).
@@ -207,26 +204,6 @@ apa guide                                 # how to use the workbench, the exit c
 - Deliver the result with `apa report <id> --outcome done|blocked|progress --summary <text>`.
 - On exit code 23 (group closed) or 20 (only the user can do this), do not retry; pass the link in the error to the user.
 
-## A day with APA
-
-- **08:30** The weekday brief is ready: which delegations reported back overnight, what is due today, two things waiting
-  for your decision. A new session starts with a workbench overview.
-- **11:00** An insurance renewal notice arrives by email and a new issue appears on GitHub. Both are screened and land in
-  the proposal stream without a reminder. When you have a moment you accept the first and dismiss the second.
-- **14:00** Your phone gets a message: a PR needs a decision on which branch to merge into, with two options and a
-  recommendation. You reply with an option and the work continues; no computer needed.
-- **15:00** Under an item you write "does this approach have a concurrency problem?" and @ an executor. It starts, and
-  its answer appears under your comment.
-- **16:00** The quote you asked a renovation company for last week has still not come back. APA judges it is time to
-  nudge; the reminder comes with your next conversation and you have the agent send a follow-up.
-- **17:30** The renewal plan needs a payment. You have not opened *Decide for me* to any Agent, so the card waits for your
-  own reply; APA only records your decision and does not pay for you.
-- **22:00** Quiet hours begin and reminders wait until morning. Background runs keep working on what is in hand and stop
-  to wait when they need your decision.
-
-That day you did not switch between sessions to check status or re-explain background; you answered a few concrete
-questions.
-
 ## Core design
 
 **One rule: execution belongs to the Agent, state belongs to the ledger.** The ledger is the database where APA keeps
@@ -313,6 +290,15 @@ The ledger is also your work context library: a blank Agent can connect and stil
 - **Coexists with the Agent's memory.** Projects, progress, decisions and project conventions follow the ledger; personal
   preferences, communication habits and persona stay in the Agent's own memory.
 
+### What APA does not do
+
+- **Agent loop and session orchestration**: the Agent's job.
+- **Chat interface, model routing, sandbox, tool-level permissions**: the Agent's job.
+- **Quota and cost management**: your model accounts and your Agent.
+- **Personal memory and a profile of you**: personal memory belongs to the Agent; APA does not infer a profile from chats.
+- **Team collaboration**: single-user system.
+- **Workflow engine and field designer**: extensions go through item kinds and capability packs.
+
 ## Overall architecture
 
 - **Kernel**: a resident service that owns the ledger, the clock, decisions and reminders. It has no agent loop of its
@@ -334,25 +320,11 @@ The ledger is also your work context library: a blank Agent can connect and stil
 - **Capability packs**: directories (YAML and templates, no code) that declare how a kind of automation works. They cannot
   change policy or set a rule to automatic.
 
-![The decision queue in the Web console: each pending decision is a card, answered with a number key](docs/screenshots/web-decisions.png)
-
-![The ⌘K jump panel, dark theme](docs/screenshots/web-jump-dark.png)
-
 Extending APA does not touch kernel logic: write a capability pack for a new automation, an ext for your own channel, a
 plugin for a new Agent. Outside integrations reuse mature CLIs or libraries, placed behind APA's own generic contracts so
 they can be replaced.
 
-## From event to done
-
-1. A source brings in an outside event, for example an email.
-2. Rules and a model judge whether it is worth looking at; if so, it becomes a proposal.
-3. You accept it, and it becomes an item with a deadline.
-4. Work on the item is delegated to an executor (a sub-agent, an outside CLI or a person); the executor reports back with
-   the result, and the report is also recorded as progress on the original item.
-5. When a decision is needed, the item is suspended and one concrete question is sent to you.
-6. You answer and the work continues; the whole path can be replayed with `apa why <id>`.
-
-## Deployment and data
+### Deployment and data
 
 | Form | Fits | Limits |
 | --- | --- | --- |
@@ -378,14 +350,74 @@ an always-on host. Deployment samples (systemd, nginx, Caddy, tunnel, container,
   calendar; on macOS, mail, calendar and reminders sources use the apple-pim command-line tools.
 - **Cost.** It is harder to start with than a hosted product: you deploy, configure and authenticate it yourself.
 
-## What APA does not do
+## From message to done: a day with APA
 
-- **Agent loop and session orchestration**: the Agent's job.
-- **Chat interface, model routing, sandbox, tool-level permissions**: the Agent's job.
-- **Quota and cost management**: your model accounts and your Agent.
-- **Personal memory and a profile of you**: personal memory belongs to the Agent; APA does not infer a profile from chats.
-- **Team collaboration**: single-user system.
-- **Workflow engine and field designer**: extensions go through item kinds and capability packs.
+Maya is an independent developer. She runs a side project (a trail-map app with Android beta testers), is having her
+kitchen renovated, and handles the household paperwork. Her personal Agent is Hermes with the APA plugin, a coding agent
+is registered as an executor, and APA runs on a small always-on machine at home.
+
+- **Overnight: messages come in and sort themselves.** Twelve messages arrive: a contractor's quote, a water shut-off
+  notice, a bill, an ad, a crash report from a beta tester, a pull request, the family group chat and three calendar
+  events. Sources pull mail, the calendar and the code repository; the family chat comes in through a short script.
+  Rules screen first and a model or the background Agent takes the rest. The quote and the crash report attach to the
+  items they belong to, the ad and a minor dependency bump are set aside with a reason each, and the bill, a car to book
+  for a family trip and the pull request become proposals. Nothing pings her.
+- **08:30 The brief.** The weekday brief lists three questions, one job that came back overnight and what is due today.
+  When she opens a session, Hermes starts from the same overview through the plugin, so she explains nothing.
+- **08:40 For you to decide.** Three cards wait: which kitchen quote to book, which insurer to renew the car with, and
+  whether to ship beta 1.3 today or wait for the crash fix. She presses `2` on the kitchen card; the answer goes back to
+  Hermes and the item moves on. The insurance question she answers later from her phone through the Telegram channel.
+
+  ![For you to decide: each pending decision is a card, answered with a number key](docs/screenshots/web-decisions.png)
+
+- **11:00 Proposals.** She accepts the bill, which becomes an item due on Friday, and leaves the rest for later. New
+  proposals never trigger a reminder.
+- **14:00 Hand the work out.** In the discussion of the crash item she writes "Can you fix the offline map crash on
+  Android 15?" and mentions the coding executor. APA creates a child item, starts the executor, times it and collects its
+  report. The fix comes back as a reply under her comment, with the pull request link, waiting for her review.
+- **16:00 Follow-up.** The second contractor promised a quote last week and has not sent it. APA judges it is time to
+  nudge; the reminder arrives with her next conversation and she has Hermes send a follow-up.
+- **17:30 Acting for her, and taking it back.** Maya has opened *Decide for me* to Hermes for the Household project only.
+  Hermes answers a routine question for her, moving the dry-cleaning pickup to Saturday. The answer is marked as given
+  by an Agent, she gets a separate reminder, and she withdraws it when she changes her mind. The insurance payment still
+  waits for her: APA records the decision and does not pay for her.
+- **22:00 Quiet hours.** Reminders wait until morning. Background runs keep working and stop to wait when they need her.
+- **Any time: one workbench.** ⌘K jumps to any item, and `apa why <id>` replays where something came from, which rules
+  and judgments touched it and who decided.
+
+  ![The ⌘K jump panel, dark theme](docs/screenshots/web-jump-dark.png)
+
+That day Maya switched between no sessions and re-explained nothing; she answered a few concrete questions.
+
+### The path of one item
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Source
+    participant K as APA
+    actor U as You
+    participant A as Agent or executor
+    S->>K: Outside event (mail, calendar, repository, script)
+    K->>K: Rules, then model judgment
+    K-->>U: Proposal, without a reminder
+    U->>K: Accept: an item with a deadline
+    K->>A: Delegate to an executor
+    A->>K: A decision is needed
+    K-->>U: One concrete question
+    U->>K: Answer
+    K->>A: Work continues
+    A->>K: Report with the result
+    K-->>U: Done, replayable with apa why
+```
+
+1. A source brings in an outside event, for example an email.
+2. Rules and a model judge whether it is worth looking at; if so, it becomes a proposal.
+3. You accept it, and it becomes an item with a deadline.
+4. Work on the item is delegated to an executor (a sub-agent, an outside CLI or a person); the executor reports back with
+   the result, and the report is also recorded as progress on the original item.
+5. When a decision is needed, the item is suspended and one concrete question is sent to you.
+6. You answer and the work continues; the whole path can be replayed with `apa why <id>`.
 
 ## Documentation
 
@@ -395,8 +427,6 @@ an always-on host. Deployment samples (systemd, nginx, Caddy, tunnel, container,
 - [Design documents](docs/README.md): the [solution design](docs/solution-design.md) and its appendices.
 - [`AGENTS.md`](AGENTS.md): rules for coding agents working in this repository.
 
-You do not need any of them to understand this page.
-
 ## Contributing
 
 Start with [`CONTRIBUTING.md`](CONTRIBUTING.md): build and test commands, the pull request flow, and where to start on
@@ -405,10 +435,6 @@ a data source, an Agent harness adapter or a notification channel. Issues ready 
 
 Commit messages follow Conventional Commits. Read [`AGENTS.md`](AGENTS.md) and the [design documents](docs/README.md)
 before changing behavior: the design documents are authoritative, and behavior changes update `docs/` in the same change.
-
-This project was developed with [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica). [`.omac/`](.omac/) is the
-development orchestration record: task breakdowns, acceptance lists and per-node run state. It is kept as evidence of
-the process and plays no part in running APA.
 
 ## License
 

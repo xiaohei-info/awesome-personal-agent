@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { errorText, setChoice, useLang, useT } from "./i18n";
 import { useSession } from "./session";
@@ -13,6 +13,9 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const other = lang === "zh" ? "en" : "zh";
+  useEffect(() => {
+    document.title = `${t.login} · APA`;
+  }, [t.login]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -33,7 +36,7 @@ export function Login() {
           <BrandMark />
           <div>
             <b>APA</b>
-            <small>awesome personal agent</small>
+            <small>Awesome Personal Agent</small>
           </div>
         </div>
         <p className="big">
