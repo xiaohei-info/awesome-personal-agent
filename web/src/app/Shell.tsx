@@ -6,12 +6,12 @@ import { RunningProvider, useRunning } from "./running";
 import { DIAG, MOBILE, SETTINGS, SETTINGS_HOME, buildNav, featureAt, settingsGroups, type Entry, type Feature, type NavModel } from "./registry";
 import { SettingsHome } from "./SettingsHome";
 import { useLang, useT } from "./i18n";
-import { BRAND_MARK, common } from "./strings";
+import { common } from "./strings";
 import { useSession } from "./session";
 import { toggleTheme } from "./theme";
 import type { Status } from "./status";
 import { useLeaveGuard } from "./leave";
-import { EmptyState, ErrorBoundary, Highlight, ShortcutSheet, Toaster, typing } from "./ui";
+import { BrandMark, EmptyState, ErrorBoundary, Highlight, ShortcutSheet, Toaster, typing } from "./ui";
 import { useLabel } from "./values";
 
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -119,7 +119,7 @@ function ShellBody({ features: all }: { features: Feature[] }) {
     <div className="shell">
       <nav aria-label={t.navLabel}>
         <div className="brand">
-          <span className="mark" aria-hidden="true">{BRAND_MARK}</span>
+          <BrandMark />
           <div>
             <b>APA</b>
             <small>{t.brand}</small>

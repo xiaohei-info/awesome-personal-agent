@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { errorText, setChoice, useLang, useT } from "./i18n";
 import { useSession } from "./session";
-import { BRAND_MARK, LANG_NAMES, common } from "./strings";
+import { LANG_NAMES, common } from "./strings";
+import { BrandMark } from "./ui";
 
 export function Login() {
   const { login } = useSession();
@@ -29,7 +30,7 @@ export function Login() {
     <main className="login">
       <div className="pitch">
         <div className="brand">
-          <span className="mark" aria-hidden="true">{BRAND_MARK}</span>
+          <BrandMark />
           <div>
             <b>APA</b>
             <small>awesome personal agent</small>

@@ -152,8 +152,7 @@ export function rejudgeHint(lang: Lang, reason: string, days: number | undefined
   return undefined;
 }
 
-// 不随界面语言变的固定写法：品牌字形与各语言的自称（语言选项总用该语言自己的名字）。
-export const BRAND_MARK = "决";
+// 不随界面语言变的固定写法：各语言的自称（语言选项总用该语言自己的名字）。
 export const LANG_NAMES = { zh: "中文", en: "English" } as const;
 
 // 设置里几张策略卡片共用的文案（policy-cards.tsx）。

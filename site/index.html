@@ -6,7 +6,7 @@
 <title>APA · The workbench behind your personal Agent</title>
 <meta name="description" content="APA is an open-source, self-hosted workbench for your personal Agent. Mail, chats, calendars and repositories flow in; APA sorts them, hands the work to your Agent, and brings you only the decisions.">
 <meta name="color-scheme" content="light">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b8432a'/%3E%3Ctext x='16' y='22.5' font-size='17' text-anchor='middle' fill='%23fbf8f2' font-family='serif' font-weight='700'%3E%E5%86%B3%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <style>
 /* Paper-and-ink palette, shared with the APA Web console (web/src/app/styles.css). */
 :root {
@@ -44,7 +44,8 @@ code, pre { font-family: var(--mono); }
 .nav { position: sticky; top: 0; z-index: 50; background: color-mix(in oklch, var(--night) 78%, transparent); backdrop-filter: saturate(180%) blur(18px); -webkit-backdrop-filter: saturate(180%) blur(18px); color: var(--night-ink); border-bottom: 1px solid color-mix(in oklch, white 8%, transparent); }
 .nav .wrap { display: flex; align-items: center; gap: 20px; height: 52px; }
 .brand { display: flex; align-items: center; gap: 9px; text-decoration: none; font: 600 17px/1 var(--serif); letter-spacing: .04em; margin-right: auto; }
-.mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: var(--seal); color: oklch(98% 0.01 60); font: 700 14px/1 var(--serif); box-shadow: 0 0 0 1px color-mix(in oklch, var(--seal) 70%, black) inset; }
+/* The Keystone mark, dark version (the navigation is night); the same mark as the Web console (web/src/app/ui/BrandMark.tsx). */
+.mark { display: block; flex: none; width: 28px; height: 28px; }
 .nav ul { display: flex; gap: 18px; list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .nav ul a { text-decoration: none; color: var(--night-ink-2); transition: color .2s; }
 .nav ul a:hover { color: var(--night-ink); }
@@ -259,7 +260,7 @@ footer a:hover { color: var(--ink); }
 
 <nav class="nav" aria-label="Sections">
   <div class="wrap">
-    <a class="brand" href="#top"><span class="mark" aria-hidden="true">决</span>APA</a>
+    <a class="brand" href="#top"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M 23.2 8 L 40.8 8 Q 43.6 8 44.5 10.7 L 57.6 52.8 Q 58.3 56 55.1 56 L 48.0 56 Q 45.8 56 45.2 53.9 L 36.1 26.0 C 33.9 19.0 30.1 19.0 27.9 26.0 L 18.8 53.9 Q 18.2 56 16.0 56 L 8.9 56 Q 5.7 56 6.4 52.8 L 19.5 10.7 Q 20.4 8 23.2 8 Z" fill="#ebe7e0"/><circle cx="32" cy="44.5" r="7.5" fill="#ee6a4a"/></svg>APA</a>
     <ul>
       <li><a href="#day" data-i18n="nav.day">A day</a></li>
       <li><a href="#sources" data-i18n="nav.sources">Sources</a></li>
