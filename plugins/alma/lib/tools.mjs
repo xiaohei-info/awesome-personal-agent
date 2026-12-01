@@ -140,13 +140,71 @@ export function listConfinedDir(threadId, { path: dirPath = "." } = {}, baseEnv 
   return { ok: true, path: resolved, entries };
 }
 
-export function buildDeclaration({ wakeReady = false, wakeMissing = [] } = {}) {
+// Values the kernel accepts for an override (appendix A.2).
+const OPTION_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,199}$/;
+const MODELS_TIMEOUT_MS = 2000;
+
+function sortedChoices(values) {
+  return [...new Set(values.map((v) => String(v).trim()).filter((v) => OPTION_VALUE.test(v)))].sort();
+}
+
+/**
+ * Model choices for `overrides.model`: `ALMA_MODEL_CHOICES` (comma-separated) or `config.modelChoices`
+ * (array or comma-separated) when set, else the enabled models of the enabled providers from Alma's
+ * `/api/providers` as `<provider>:<model>`. Alma unreachable yields no choices (no override declared).
+ */
+export async function discoverModels({ baseEnv = process.env, config = null, fetchFn = globalThis.fetch } = {}) {
+  const set = baseEnv.ALMA_MODEL_CHOICES || config?.modelChoices;
+  if (set) {
+    return sortedChoices(Array.isArray(set) ? set : String(set).split(","));
+  }
+  const apiBase = String(baseEnv.ALMA_API_URL || "http://127.0.0.1:23001").replace(/\/+$/, "");
+  try {
+    const res = await fetchFn(`${apiBase}/api/providers`, { signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) });
+    if (!res.ok) return [];
+    const providers = await res.json();
+    const out = [];
+    for (const p of Array.isArray(providers) ? providers : []) {
+      if (!p?.id || p.enabled === false || !Array.isArray(p.models)) continue;
+      for (const m of p.models) {
+        const id = typeof m === "string" ? m : m?.enabled === false ? "" : m?.id;
+        if (id) out.push(`${p.id}:${id}`);
+      }
+    }
+    return sortedChoices(out);
+  } catch {
+    return [];
+  }
+}
+
+// The headless runner through Alma's plugin link (apa-alma/headless is a link to the installed version), so the
+// declared command stays the same across upgrades; falls back to this copy's own path when that link points elsewhere.
+function headlessBin(almaConfigDir) {
+  const stable = path.join(almaConfigDir, "plugins", "apa-alma", "headless", "alma-headless-run");
+  try {
+    if (fs.realpathSync(stable) === fs.realpathSync(HEADLESS_BIN_PATH)) return stable;
+  } catch {}
+  return HEADLESS_BIN_PATH;
+}
+
+export function buildDeclaration({
+  wakeReady = false,
+  wakeMissing = [],
+  modelChoices = [],
+  almaConfigDir = process.env.ALMA_CONFIG_DIR || path.join(process.env.HOME || "", ".config", "alma"),
+} = {}) {
   const body = JSON.parse(fs.readFileSync(DECLARATION_PATH, "utf8"));
+  const bin = headlessBin(almaConfigDir);
   if (Array.isArray(body?.headless?.command) && body.headless.command[0] === "alma-headless-run") {
-    body.headless.command = [HEADLESS_BIN_PATH, ...body.headless.command.slice(1)];
+    body.headless.command = [bin, ...body.headless.command.slice(1)];
   }
   if (Array.isArray(body?.headless?.cancel?.command) && body.headless.cancel.command[0] === "alma-headless-run") {
-    body.headless.cancel.command = [HEADLESS_BIN_PATH, ...body.headless.cancel.command.slice(1)];
+    body.headless.cancel.command = [bin, ...body.headless.cancel.command.slice(1)];
+  }
+  if (modelChoices.length > 0) {
+    body.overrides = {
+      model: { label: { zh: "模型", en: "Model" }, args: ["--model", "{model}"], choices: modelChoices, role: "model" },
+    };
   }
   body.main_session = wakeReady ? { wake: true } : wakeMissing.length > 0 ? { wake_missing: wakeMissing } : {};
   return body;
@@ -441,7 +499,8 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
         },
         execute: async (_args, ctx) => {
           const status = getWakeStatus ? getWakeStatus() : { ready: false, missing: [] };
-          const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing });
+          const modelChoices = await discoverModels({ baseEnv, config });
+          const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing, modelChoices });
           return execCli("apa_declare_headless", ["declare", "-"], ctx, { stdin: JSON.stringify(body) });
         },
       },

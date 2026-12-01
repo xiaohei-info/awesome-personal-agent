@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { bindThread } from "../lib/run_context.mjs";
-import { createToolbox, listConfinedDir, readConfinedFile } from "../lib/tools.mjs";
+import { buildDeclaration, createToolbox, discoverModels, listConfinedDir, readConfinedFile } from "../lib/tools.mjs";
 import { createWakeService, wakeReadiness } from "../lib/wake.mjs";
 
 test("apa_read_file and apa_list_dir confine reads to run_dir/work_dir with UTF-8 safe paging", () => {
@@ -153,4 +155,109 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
 
   // 4. Empty queue returns null
   assert.equal(await wake.pollOnce(1), null);
+});
+
+const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("declarations built from two installed versions through the same Alma link are byte-identical", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-decl-"));
+  const almaConfigDir = path.join(root, "alma");
+  const pluginDir = path.join(almaConfigDir, "plugins", "apa-alma");
+  fs.mkdirSync(pluginDir, { recursive: true });
+  try {
+    const bodies = [];
+    for (const v of ["0.2.0-aaaaaaa", "0.2.0-bbbbbbb"]) {
+      const dir = path.join(root, "share", v, "alma");
+      fs.cpSync(PLUGIN_DIR, dir, { recursive: true, filter: (p) => !p.includes(`${path.sep}tests`) });
+      fs.rmSync(path.join(pluginDir, "headless"), { force: true });
+      fs.symlinkSync(path.join(dir, "headless"), path.join(pluginDir, "headless"));
+      const mod = await import(pathToFileURL(path.join(dir, "lib", "tools.mjs")).href);
+      bodies.push(JSON.stringify(mod.buildDeclaration({ almaConfigDir, modelChoices: ["magpie:claude-haiku-5-5"] })));
+    }
+    assert.equal(bodies[0], bodies[1]);
+    const decl = JSON.parse(bodies[0]);
+    const stable = path.join(pluginDir, "headless", "alma-headless-run");
+    assert.equal(decl.headless.command[0], stable);
+    assert.equal(decl.headless.cancel.command[0], stable);
+    // A link pointing to another copy is not this plugin's runner: fall back to its own path.
+    const own = buildDeclaration({ almaConfigDir });
+    assert.equal(own.headless.command[0], path.join(PLUGIN_DIR, "headless", "alma-headless-run"));
+    assert.equal(own.overrides, undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("discoverModels lists enabled provider models as overrides.model choices", async () => {
+  const providers = [
+    { id: "magpie", enabled: true, models: ["claude-haiku-5-5", "claude-opus-5-5", "bad model", "claude-haiku-5-5"] },
+    { id: "local", models: [{ id: "llama-3", enabled: true }, { id: "off", enabled: false }] },
+    { id: "disabled", enabled: false, models: ["x"] },
+  ];
+  let url;
+  const fetchFn = async (u) => {
+    url = u;
+    return { ok: true, json: async () => providers };
+  };
+  const choices = await discoverModels({ baseEnv: { ALMA_API_URL: "http://alma.test/" }, fetchFn });
+  assert.equal(url, "http://alma.test/api/providers");
+  assert.deepEqual(choices, ["local:llama-3", "magpie:claude-haiku-5-5", "magpie:claude-opus-5-5"]);
+  assert.deepEqual(await discoverModels({ baseEnv: {}, fetchFn: async () => ({ ok: true, json: async () => [...providers].reverse() }) }), choices);
+
+  // Configured choices win over the API; invalid values are dropped.
+  const never = async () => assert.fail("must not call the API");
+  assert.deepEqual(await discoverModels({ baseEnv: { ALMA_MODEL_CHOICES: "b:m, magpie:claude-haiku-5-5,-bad" }, fetchFn: never }), ["b:m", "magpie:claude-haiku-5-5"]);
+  assert.deepEqual(await discoverModels({ baseEnv: {}, config: { modelChoices: ["z:1", "a:2"] }, fetchFn: never }), ["a:2", "z:1"]);
+
+  // Alma unreachable or erroring: no choices, so no override is declared.
+  assert.deepEqual(await discoverModels({ baseEnv: {}, fetchFn: async () => { throw new Error("ECONNREFUSED"); } }), []);
+  assert.deepEqual(await discoverModels({ baseEnv: {}, fetchFn: async () => ({ ok: false }) }), []);
+
+  const decl = buildDeclaration({ modelChoices: choices });
+  assert.deepEqual(decl.overrides, {
+    model: { label: { zh: "模型", en: "Model" }, args: ["--model", "{model}"], choices, role: "model" },
+  });
+});
+
+test("install.sh links the plugin entries and the runner, re-points only existing links with --if-linked", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-install-"));
+  const env = { ...process.env, ALMA_CONFIG_DIR: path.join(root, "alma"), APA_ALMA_BIN_DIR: path.join(root, "bin") };
+  const plugin = path.join(root, "alma", "plugins", "apa-alma");
+  const bin = path.join(root, "bin", "alma-headless-run");
+  const names = ["manifest.json", "main.mjs", "lib", "headless"];
+  const run = (...args) => execFileSync("sh", [path.join(PLUGIN_DIR, "install.sh"), ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const v1 = path.join(root, "v1");
+  const v2 = path.join(root, "v2");
+  for (const v of [v1, v2]) {
+    fs.mkdirSync(path.join(v, "lib"), { recursive: true });
+    fs.mkdirSync(path.join(v, "headless"));
+  }
+  try {
+    // --if-linked on a host without the plugin changes nothing.
+    assert.equal(run("--if-linked", v1), "");
+    assert.equal(fs.existsSync(path.join(root, "alma")) || fs.existsSync(path.join(root, "bin")), false);
+
+    // Fresh install: a real directory with four entry links, plus the runner link.
+    assert.equal(run(v1), [...names.map((n) => path.join(plugin, n)), bin].join("\n") + "\n");
+    assert.ok(fs.lstatSync(plugin).isDirectory());
+    for (const n of names) assert.equal(fs.readlinkSync(path.join(plugin, n)), path.join(fs.realpathSync(v1), n));
+    assert.equal(fs.readlinkSync(bin), path.join(fs.realpathSync(v1), "headless", "alma-headless-run"));
+
+    // --if-linked re-points the existing links.
+    assert.equal(run("--if-linked", v2).split("\n").filter(Boolean).length, 5);
+    for (const n of names) assert.equal(fs.readlinkSync(path.join(plugin, n)), path.join(fs.realpathSync(v2), n));
+    assert.equal(fs.readlinkSync(bin), path.join(fs.realpathSync(v2), "headless", "alma-headless-run"));
+
+    // An older top-level link is replaced by a real directory; a missing runner link stays missing.
+    fs.rmSync(plugin, { recursive: true });
+    fs.rmSync(bin);
+    fs.symlinkSync(v1, plugin);
+    assert.equal(run("--if-linked", v2), names.map((n) => path.join(plugin, n)).join("\n") + "\n");
+    assert.ok(!fs.lstatSync(plugin).isSymbolicLink() && fs.lstatSync(plugin).isDirectory());
+    assert.equal(fs.readlinkSync(path.join(plugin, "lib")), path.join(fs.realpathSync(v2), "lib"));
+    assert.equal(fs.existsSync(bin), false);
+    assert.ok(fs.existsSync(path.join(v1, "lib")), "the old version is left in place");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

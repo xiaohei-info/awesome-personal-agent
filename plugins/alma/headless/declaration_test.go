@@ -1,6 +1,7 @@
 package headless_test
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"testing"
@@ -60,5 +61,33 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	// File itself declares no wake; the plugin fills main_session dynamically at submission time.
 	if d.MainSession == nil || d.MainSession.CanWake() || d.MainSession.Launch != "" {
 		t.Fatalf("main_session must declare no wake and no launch choice: %+v", d.MainSession)
+	}
+}
+
+// The plugin adds overrides.model with the models discovered from Alma; the kernel must accept it.
+func TestDeclarationWithModelOverrideIsAccepted(t *testing.T) {
+	data, err := os.ReadFile("declaration.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(data, &body); err != nil {
+		t.Fatal(err)
+	}
+	choices := []string{"local:llama-3", "magpie:claude-haiku-5-5"}
+	body["overrides"] = map[string]any{"model": map[string]any{
+		"label": map[string]string{"zh": "模型", "en": "Model"}, "args": []string{"--model", "{model}"}, "choices": choices, "role": "model",
+	}}
+	data, _ = json.Marshal(body)
+	d, err := executors.ParseDeclaration(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := d.Overrides["model"]
+	if o.Role != executors.RoleModel || !slices.Equal(o.Choices, choices) || !slices.Equal(o.Args, []string{"--model", "{model}"}) {
+		t.Fatalf("unexpected override: %+v", o)
+	}
+	if err := d.CheckOverrides(map[string]string{"model": "magpie:claude-haiku-5-5"}); err != nil {
+		t.Fatal(err)
 	}
 }
