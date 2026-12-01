@@ -76,7 +76,7 @@ export function period(s?: string): { n: string; unit: "s" | "m" | "h" } | null 
 
 /**
  * 积压里一条消息为什么还没判（kernel/domain/entities.go 的未判定原因）。旧数据的空原因与 undecided 由内核按
- * model_unavailable 对待并参与自动重判（docs/changes-v0.2.0.md 迁移 K-08），所以显示成同一种。
+ * model_unavailable 对待并参与自动重判（附录 B.6 的 unjudged_reason 一行），所以显示成同一种。
  */
 export function backlogReason(v: Pick<SourceEvent, "disposition" | "unjudged_reason">): string {
   if (v.disposition === "expired") return "expired";
