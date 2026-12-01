@@ -38,5 +38,6 @@ phone shot). In-page screenshots are cropped to the main panel. Keep each WebP u
 
 ## Hosting
 
-The directory can be served as is by any static host. Choosing where to host it, and turning hosting on, is up to the
-project owner; nothing in this repository publishes it.
+GitHub Pages serves this directory as is at <https://xiaohei-info.github.io/awesome-personal-agent/>. The `pages`
+workflow (`.github/workflows/pages.yml`) publishes it when `site/` changes on `main`, or when started by hand; it has
+no build step. Any other static host can serve the directory the same way.
