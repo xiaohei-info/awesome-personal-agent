@@ -399,6 +399,10 @@ You do not need any of them to understand this page.
 
 ## Contributing
 
+Start with [`CONTRIBUTING.md`](CONTRIBUTING.md): build and test commands, the pull request flow, and where to start on
+a data source, an Agent harness adapter or a notification channel. Issues ready to pick up are labelled
+[`good first issue`](https://github.com/xiaohei-info/awesome-personal-agent/labels/good%20first%20issue).
+
 Commit messages follow Conventional Commits. Read [`AGENTS.md`](AGENTS.md) and the [design documents](docs/README.md)
 before changing behavior: the design documents are authoritative, and behavior changes update `docs/` in the same change.
 

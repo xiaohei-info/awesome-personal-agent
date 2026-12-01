@@ -1,0 +1,43 @@
+name: New data source
+description: Propose or volunteer to build a data source plugin.
+title: "Source: "
+labels: [enhancement, "plugin:source"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A source prints events as JSON lines (contract: [§9.2](https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md#92-execution-contract)).
+        Anyone can already connect a service with their own script; a built-in source is worth it when many people
+        use the service. Instant-messaging services have no built-in source by design (§9.1); use a script for those.
+        See [CONTRIBUTING](https://github.com/xiaohei-info/awesome-personal-agent/blob/main/CONTRIBUTING.md#data-source).
+  - type: input
+    id: service
+    attributes:
+      label: Service
+      placeholder: e.g. a task manager, an issue tracker
+    validations:
+      required: true
+  - type: textarea
+    id: events
+    attributes:
+      label: Events worth turning into items
+      description: Which changes should reach you, and which fields carry a due date or appointment time.
+    validations:
+      required: true
+  - type: textarea
+    id: access
+    attributes:
+      label: How to read it
+      description: Official API or CLI, how it authenticates, read-only access, rate limits.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Will you build it?
+      options:
+        - "Yes, I'd like to build it"
+        - "Maybe, with some guidance"
+        - "No, just suggesting"
+    validations:
+      required: true
