@@ -16,7 +16,7 @@ Step-by-step setup guide for connecting [Alma](https://alma.now) to APA using th
 |---|---|
 | `manifest.json` + `main.mjs` | Native Alma plugin (`id: "apa-alma"`). Registers APA tools and hooks on activation. |
 | `lib/inject.mjs` | Standing instructions (`apa guide --template`, prepended to the first turn of each thread; Alma does not emit `chat.system.transform` to plugins) and per-turn incremental ledger injection (`chat.message.willSend` -> `apa context --session <threadId> --scope cwd --format inject`). |
-| `lib/prefer_delegate.mjs` | Opt-in switch (`APA_ALMA_PREFER_DELEGATE=1`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` via first-turn guidance and hard interception (`tool.willExecute`). |
+| `lib/prefer_delegate.mjs` | Opt-in switch (`APA_ALMA_PREFER_DELEGATE=1`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` via first-turn guidance and hard interception (`tool.willExecute`) of commands that actually run `alma herdr new` / `send` (shell-parsed, not text matching). |
 | `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, session and harness in the `X-APA-Session` / `X-APA-Harness` headers, dropping APA runs/notices locally) and per-run `<run_dir>/usage.json` accumulation. |
 | `lib/receipt.mjs` | Dispatch & completion receipt capture (`tool.didExecute`, `chat.subagent.didComplete`): `apa dispatch add` on the `itm_` item named in the task (or `--assignee` + `--executor` when none), and `apa report --session <taskId> --outcome done|blocked` with evidence taken from the result. Runs only under the calling thread's identity. |
 | `lib/tools.mjs` | Native `apa_*` tools (`apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`, `apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_item_thread`, `apa_dispatch`, `apa_item_history`, `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`, `apa_declare_headless`, `apa_wake_cli`) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread; a call whose thread is unknown is refused, never run with the host key. Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins, `apa_wake_cli` and `apa_declare_headless` are refused in every tier. |
@@ -76,7 +76,18 @@ export APA_ALMA_PREFER_DELEGATE=1
 
 When enabled:
 - **Soft guidance (first turn of each thread)**: guidance that overrides Alma's built-in "Coding work always goes to herdr" rule so coding tasks pick or create an APA `--parent` item and a startable `--assignee` executor, then launch via `apa delegate --start`. Alma does not let plugins rewrite its system prompt, so the built-in rule text itself stays.
-- **Hard interception (`tool.willExecute`)**: cancels `Bash` calls invoking `alma herdr new` / `alma herdr send` and `Skill` calls loading `herdr`, returning a clear guidance message pointing to `apa delegate --start` (without rewriting command arguments).
+- **Hard interception (`tool.willExecute`)**: cancels `Bash` calls that actually run `alma herdr new` / `alma herdr send` and `Skill` calls loading `herdr`, returning a clear guidance message pointing to `apa delegate --start` (without rewriting command arguments).
+
+How a `Bash` command is judged:
+
+- The command is shell-tokenized and split into simple commands at `;` `&&` `||` `|` `&` and newlines, and inside `( )` subshells, `{ }` groups, `$( )` (also inside double quotes), backticks and `<( )`.
+- A simple command matches only when its program words are `alma herdr new` or `alma herdr send` (`alma` may be a path), after any leading `NAME=value` assignments, `env` (with options and assignments), `command`, `sudo`, `exec` and `nohup` (with options) prefixes, and shell keywords such as `if` / `then` / `do`.
+- Strings handed to `bash` / `sh` / `zsh` (and `dash` / `ksh`) `-c`, and the arguments of `eval`, are parsed again the same way, so a real call nested there is still blocked.
+- Text that is only an argument never matches: quoted strings, `alma personal dispatch "..."`, `apa item add --body "..."`, `echo ...`, `git commit -m "..."`, `grep "alma herdr new"`, heredoc bodies and `#` comments.
+- A command that cannot be parsed (unbalanced quotes, unclosed `$(`, backtick or `(`) is let through, never blocked.
+- Other `alma herdr` subcommands (`workspaces`, `list`, `read`, ...) and `command -v alma` are not blocked.
+
+Known gaps (not blocked): calls made from a script file or another program (`bash run.sh`, `python -c`, `xargs`, `timeout`, `find -exec`, Makefiles), commands assembled at run time (`$cmd`, `alma herdr "$sub"`, aliases, functions), heredocs fed to a shell (`bash <<EOF`), and `alma` global options placed before `herdr`.
 
 ## 3. Enable the Plugin in Alma
 
