@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -458,7 +459,9 @@ func (c Credential) Actor(o Origin) domain.Actor {
 	if p == "" {
 		p = c.ID
 	}
-	return domain.Actor{Type: domain.ActorAgent, Principal: p, Via: domain.ViaCLI, Harness: o.Harness, Session: o.Session}
+	// harness 以钥匙上绑定的为准；自报的只在钥匙没绑定时采用。不一致不报错：接入插件给每条命令都注入自报值，
+	// 一个继承来的环境变量不该让整把钥匙用不了，而钥匙是认证过的那一个。
+	return domain.Actor{Type: domain.ActorAgent, Principal: p, Via: domain.ViaCLI, Harness: cmp.Or(c.Harness, o.Harness), Session: o.Session}
 }
 
 // CanReceiptFor 判断凭据能否为 executor 的事项回执（§14.3 回执）：delegate 可以；

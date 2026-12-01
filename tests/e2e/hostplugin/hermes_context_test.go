@@ -109,8 +109,8 @@ func TestFlowHermesContext(t *testing.T) {
 		f.apaEnv(f.DEL, 0, plugin, "decide", dec, "--option", "A")
 
 		for _, a := range []actor{f.stepActor(proposed, "item.created"), f.stepActor(dec, "decision.resolved")} {
-			if a.Harness != "acc-stub" || a.Session != "hctx-s9" {
-				t.Errorf("Event 的 actor 应含 harness=acc-stub 与 session=hctx-s9: %+v", a)
+			if a.Harness != "acc-agent" || a.Session != "hctx-s9" { // harness 以钥匙绑定为准，自报的 acc-stub 不采用
+				t.Errorf("Event 的 actor 应含钥匙绑定的 harness=acc-agent 与 session=hctx-s9: %+v", a)
 			}
 		}
 		if a := f.stepActor(dec, "decision.resolved"); a.SessionKind != "" || a.OnBehalfOf != "" {
@@ -147,8 +147,8 @@ func TestFlowHermesContext(t *testing.T) {
 		if calls.ExitCode != 0 {
 			t.Fatalf("经包装工具的代答应退出码 0: %+v", calls)
 		}
-		if a := f.stepActor(dec, "decision.resolved"); a.Session != "hctx-s14" || a.Harness != "hermes" || a.SessionKind != "" {
-			t.Errorf("Event 应记 harness=hermes、session=hctx-s14，不记会话类型: %+v", a)
+		if a := f.stepActor(dec, "decision.resolved"); a.Session != "hctx-s14" || a.Harness != "acc-agent" || a.SessionKind != "" {
+			t.Errorf("Event 应记钥匙绑定的 harness=acc-agent、session=hctx-s14，不记会话类型: %+v", a)
 		}
 		if env := f.wrapperEnvLog(); strings.Contains(env, "APA_SESSION_KIND=") || !strings.Contains(env, "APA_HARNESS=hermes") || !strings.Contains(env, "APA_SESSION=hctx-s14") {
 			t.Errorf("宿主上下文替身记录到的 apa 调用环境不对: %s", env)

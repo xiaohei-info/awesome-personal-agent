@@ -26,6 +26,8 @@ const zh = {
   dailyHint: "写简报、跑例行任务、处理来源这类固定的活",
   mainRole: "主执行者",
   mainHint: "以你的身份做事：你交给它的事，由它像平时对话那样处理",
+  mainSessionLabel: "主会话 ID",
+  mainSessionHint: "主执行者的 Agent 在终端没指明会话时，记在这个会话上",
   roleNone: "还没选",
   roleNoneHint: "还没选，要它做的事会停下来告诉你",
 };
@@ -54,6 +56,8 @@ const en: typeof zh = {
   dailyHint: "Routine work such as briefs, scheduled tasks and handling sources",
   mainRole: "Main executor",
   mainHint: "Works as you: things you hand over, handled like your usual chats",
+  mainSessionLabel: "Main session ID",
+  mainSessionHint: "Used when the main executor's Agent runs a terminal command without naming a conversation",
   roleNone: "Not chosen",
   roleNoneHint: "Not chosen; work meant for it stops and tells you",
 };

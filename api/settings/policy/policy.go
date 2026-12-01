@@ -187,6 +187,7 @@ var (
 		// 分工与规则固定的执行者（§13.6）：取值是执行者 id，空串表示不选；不在名录里的到拉起时按拉不起报原因。
 		sect("default_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.DefaultExecutor }),
 		sect("main_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainExecutor }),
+		sect("main_session_id", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainSessionID }),
 		sect("rule_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]string { return &p.RuleExecutor }),
 		{key: "main_session_launch", group: agents, page: "/settings/agents",
 			get: func(p *kpolicy.Policy) any { return p.MainSessionLaunch },

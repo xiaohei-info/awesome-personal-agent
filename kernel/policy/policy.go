@@ -366,9 +366,11 @@ type Policy struct {
 	Channels         map[string]Channel  `json:"channels"`
 	// DefaultExecutor 与 MainExecutor 是分工（§13.6）：没指定执行者的后台运行用日常执行者，以本人身份做事（main_session）用主执行者；
 	// RuleExecutor 是某条规则固定用的执行者（规则键 → 执行者 id）。都是执行者 id，空表示没选。
-	DefaultExecutor string            `json:"default_executor,omitempty"`
-	MainExecutor    string            `json:"main_executor,omitempty"`
-	RuleExecutor    map[string]string `json:"rule_executor,omitempty"`
+	DefaultExecutor string `json:"default_executor,omitempty"`
+	MainExecutor    string `json:"main_executor,omitempty"`
+	// MainSessionID 是主 Agent 平时对话的会话：主 Agent 的钥匙发来的请求没带会话时按它归属（§13.6）；空表示没填。
+	MainSessionID string            `json:"main_session_id,omitempty"`
+	RuleExecutor  map[string]string `json:"rule_executor,omitempty"`
 	// DefaultHarness、DefaultAgentID、MainAgentID、RuleAgent 是按 Agent 卡选人的旧字段：已取消（2026-11-28），只读，
 	// 只在执行者统一切换时换算成上面三项后清空（§16.5）；v0.2.0 之后第一个版本去掉读兼容。
 	DefaultHarness    string            `json:"default_harness,omitempty"`
@@ -683,6 +685,11 @@ func normalize(p Policy) (Policy, error) {
 	}
 
 	p.DefaultExecutor, p.MainExecutor = strings.TrimSpace(p.DefaultExecutor), strings.TrimSpace(p.MainExecutor)
+	// 会话 ID 走请求头、随委派记录存（上限与 dispatch 的 session 相同）。
+	p.MainSessionID = strings.TrimSpace(p.MainSessionID)
+	if len(p.MainSessionID) > 128 || strings.IndexFunc(p.MainSessionID, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
+		return p, invalid("main_session_id: use at most 128 visible ASCII characters without spaces")
+	}
 	for k, v := range p.RuleExecutor {
 		if k == "" || strings.TrimSpace(v) == "" {
 			return p, invalid("rule_executor %q needs a rule key and an executor id", k)

@@ -1,5 +1,5 @@
 import { withSession } from "../../app/test-session";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -19,7 +19,7 @@ function server(evidence: object = { pr: "https://x/pull/42" }) {
     { id: "acc-agent", kind: "external-cli", harness: "acc-agent", agent: "Acc", disabled: true },
   ];
   const puts: unknown[] = [];
-  let policy = { version: 3, default_executor: "auto-runner", main_executor: "" };
+  let policy = { version: 3, default_executor: "auto-runner", main_executor: "", main_session_id: "" };
   const policyPuts: unknown[] = [];
   const items = [
     { id: "c1", phase: "open", title: "修登录超时", assignee: "hermes.paseo.mbp.quick" },
@@ -112,6 +112,9 @@ describe("谁在替你干活（§6.17）", () => {
     expect(await roles.findByText("已保存")).toBeInTheDocument();
     expect(s.policyPuts).toEqual([{ main_executor: "hermes.delegate_task.apa", version: 3 }]);
     expect(within(screen.getByRole("article", { name: "Hermes 子 agent @ apa" })).getByText("主")).toBeInTheDocument();
+    // 主会话 ID：离开输入框就存，去掉首尾空白。
+    await userEvent.type(roles.getByRole("textbox", { name: "主会话 ID" }), " th_1 {Enter}");
+    await waitFor(() => expect(s.policyPuts[1]).toEqual({ main_session_id: "th_1", version: 4 }));
   });
 
   it("APA 能直接派活的执行者标出来，本人可给它定默认模型 → PUT /executors/{id}/overrides，只能选声明列出的值", async () => {

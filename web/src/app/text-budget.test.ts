@@ -12,6 +12,7 @@ const BARE_BACKGROUND_RUN = /(?<!Agent )后台运行/;
 const EXEMPT: Record<string, string> = {
   loginSub: "登录页的产品介绍，不是功能说明（界面设计 §8.2）",
   ownProgramSample: "调用示例是代码块，不是说明文字（界面设计 §9.9 要求给出最小可跑示例）",
+  mainSessionLabel: "本人指定的设置名（执行者页的「主会话 ID」）",
 };
 const ALLOWED_PATH = /\.(advanced|raw|diag)\w*(\.|$)/i;
 
