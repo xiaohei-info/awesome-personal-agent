@@ -13,3 +13,7 @@ The herdr declaration (`harness: herdr`) calls `~/.local/bin/herdr-apa`; `instal
 Session ids: pi `--session-id <run>`, claude `--session-id uuid5(run)`, hermes through `herdr-acp --run-id <run>`.
 
 Each script has `--selftest` (stdlib only, Python 3.9+); `go test ./plugins/herdr` runs all three.
+
+Host settings stay out of the repo, in `~/.config/herdr-core/herdr-apa.json`:
+`{"space": "<this machine's herdr.space label>", "remote_cwd": {"<machine>": "<working directory there>"}}`.
+Without it the label is the short host name and remote runs start in that machine's home.

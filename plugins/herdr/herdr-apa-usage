@@ -279,11 +279,11 @@ def selftest():
         def fake(argv, **kw):
             seen.append(argv)
             return subprocess.CompletedProcess(argv, 0, b'{"input": 1}')
-        assert remote('run_1', 'oracle', fake) == {'input': 1}
-        assert seen[0][:4] == ['hc', 'exec', '--on', 'oracle'] and seen[0][-2:] == ['--collect', 'run_1'] and len(seen) == 1
-        assert remote('x; id', 'oracle', fake) is None and len(seen) == 1
+        assert remote('run_1', 'm1', fake) == {'input': 1}
+        assert seen[0][:4] == ['hc', 'exec', '--on', 'm1'] and seen[0][-2:] == ['--collect', 'run_1'] and len(seen) == 1
+        assert remote('x; id', 'm1', fake) is None and len(seen) == 1
         wrapped = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, json.dumps({'stdout': '{"input": 2}'}).encode())
-        assert remote('run_1', 'oracle', wrapped) == {'input': 2}
+        assert remote('run_1', 'm1', wrapped) == {'input': 2}
         rd = f'{d}/run'
         os.makedirs(rd)
         write(rd, {'input': 1})

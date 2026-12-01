@@ -24,12 +24,29 @@ USAGE = os.path.join(HERE, 'herdr-apa-usage')
 RUNS = os.path.expanduser('~/.apa/runs')
 TEMPLATES = os.environ.get('HERDR_APA_TEMPLATES') or '~/.config/herdr-core/templates'  # on the machine that runs it
 ACP_STATE = '~/.local/state/herdr-acp'
-LOCAL = os.environ.get('HERDR_APA_SPACE') or 'macmini'  # herdr.space label of this machine (the Alma Herdr panel)
 UNREACHABLE, GONE, NOT_STARTED = 75, 4, 3
 QUERY_TIMEOUT = 120
 WAIT_SLICE = 600
-# working directory on each remote machine (Paseo's REMOTE_CWD); others start in that machine's home
-REMOTE_CWD = {'mbp': '/Users/chiangguantik/workspace', 'oracle': '/home/ubuntu', 'taiyi': '/root'}
+# This host's settings, kept out of the repo: ~/.config/herdr-core/herdr-apa.json (or $HERDR_APA_CONFIG)
+#   {"space": "<herdr.space label of this machine, for the Alma Herdr panel>",
+#    "remote_cwd": {"<machine>": "<working directory there>"}}  machines left out start in their home
+CONFIG = os.path.expanduser(os.environ.get('HERDR_APA_CONFIG') or '~/.config/herdr-core/herdr-apa.json')
+
+
+def config():
+    try:
+        with open(CONFIG, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def local_space():
+    return os.environ.get('HERDR_APA_SPACE') or config().get('space') or os.uname().nodename.split('.')[0]
+
+
+def remote_cwd(machine):
+    return (config().get('remote_cwd') or {}).get(machine)
 NAME = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 # words in an hc error that mean "not answering right now", not "you asked for something wrong"
 TRANSIENT = ('unreachable', 'disconnect', 'connection', 'timed out', 'timeout', 'starting', 'restarting', 'offline',
@@ -135,7 +152,7 @@ def template_command(profile, machine):
         raise LookupError(f'bad profile {profile!r}')
     m = re.search(r'^command:\s*(.+)$', files_text(machine, f'{TEMPLATES}/{profile}.md'), re.M)
     if not m:
-        raise LookupError(f'no template {profile} on {machine or LOCAL}')
+        raise LookupError(f'no template {profile} on {machine or local_space()}')
     return shlex.split(m.group(1))
 
 
@@ -224,10 +241,10 @@ def launch(run_dir, run_id, args):
         return 1
     argv, kind = build(base, run_id, model, thinking, env, schema, ' '.join(args))
     if not find(run_id, machine, live_only=True):  # launched again while the first still runs: wait for that one
-        cwd = REMOTE_CWD.get(machine) if machine else os.getcwd()
+        cwd = remote_cwd(machine) if machine else os.getcwd()
         cmd = on(machine, ['run', '--bg', '--json', '--name', f'apa-{run_id}', '--no-parent', '--outlive-parent'])
         cmd += ['--cwd', cwd] if cwd else []
-        for l in [f'apa_run={run_id}', f'profile={profile}', f'herdr.space={machine or LOCAL}',
+        for l in [f'apa_run={run_id}', f'profile={profile}', f'herdr.space={machine or local_space()}',
                   f'title={title_of(profile, argv, kind, run_id)}'] + [l for l in labels if not l.startswith('apa_run=')]:
             cmd += ['--label', l]
         rc, data, out, err = hc(cmd + ['--'] + argv)
@@ -413,7 +430,7 @@ def selftest():
     assert report_of('done: {"outcome":"done","summary":"s"}') == '{"outcome": "done", "summary": "s"}'
     assert report_of('just text') == 'just text'
     # hc not answering → Unreachable; a wrong request is passed back
-    for rc, out, err in ((1, '', ''), (1, '{"error":{"kind":"unreachable","message":"oracle"}}', ''),
+    for rc, out, err in ((1, '', ''), (1, '{"error":{"kind":"unreachable","message":"m1"}}', ''),
                          (1, '', 'the core is starting or restarting; retry')):
         try:
             check(['ls'], rc, out, err)
@@ -495,7 +512,7 @@ def selftest():
     # a machine whose terminals the local core does not list: that machine's hc answers, the address gets its name
     calls = []
     hc = fake({'ls': none, 'exec': (0, {'stdout': json.dumps({'terminals': [{'address': 't2', 'state': 'live'}]})}, '', '')}, calls)
-    assert find('run_r', 'oracle')[0]['address'] == 'oracle/t2' and calls[0][:3] == ['ls', '--on', 'oracle'], calls
+    assert find('run_r', 'm1')[0]['address'] == 'm1/t2' and calls[0][:3] == ['ls', '--on', 'm1'], calls
     calls = []
     hc = fake({'ls': term(), 'send': (0, {}, '', ''), 'kill': (0, {}, '', '')}, calls)
     assert steer('run_s', 'use x', None) == 0 and calls[-1][:3] == ['send', 't5', 'use x']
@@ -516,18 +533,25 @@ def selftest():
         seen.append((m, g))
         return f'---\nname: team-quick\ncommand: {shlex.join(pi)}\n---\n' if g.endswith('.md') else report
     files_text = files
+    global CONFIG
+    import tempfile
+    cfg = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False)
+    json.dump({'space': 'here', 'remote_cwd': {'m1': '/srv/w'}}, cfg)
+    cfg.close()
+    CONFIG = cfg.name
+    assert remote_cwd('m1') == '/srv/w' and remote_cwd('m2') is None
     ls = iter([none, term()])
     hc = fake({'ls': lambda a: next(ls), 'exec': (0, None, '{"terminals": []}', ''), 'run': (0, {'address': 't5'}, '', ''),
                'get': get('done', 1)}, calls)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = launch('/nonexistent', 'run_ok', ['run', '--json', '--task', 'APA run_ok', '--label', 'apa_run=run_ok',
-                                               '--env', 'APA_RUN_CONTEXT=ctx', '--profile', 'team-quick', '--on', 'oracle',
+                                               '--env', 'APA_RUN_CONTEXT=ctx', '--profile', 'team-quick', '--on', 'm1',
                                                '--thinking', 'max', 'the prompt'])
-    assert rc == 0 and seen[0] == ('oracle', '~/.config/herdr-core/templates/team-quick.md'), (rc, seen)
+    assert rc == 0 and seen[0] == ('m1', '~/.config/herdr-core/templates/team-quick.md'), (rc, seen)
     run = next(c for c in calls if c[0] == 'run')
-    assert run[:3] == ['run', '--on', 'oracle'] and run[run.index('--name') + 1] == 'apa-run_ok', run
-    assert run[run.index('--cwd') + 1] == '/home/ubuntu' and 'herdr.space=oracle' in run and 'profile=team-quick' in run
+    assert run[:3] == ['run', '--on', 'm1'] and run[run.index('--name') + 1] == 'apa-run_ok', run
+    assert run[run.index('--cwd') + 1] == '/srv/w' and 'herdr.space=m1' in run and 'profile=team-quick' in run
     assert run.count('apa_run=run_ok') == 1 and 'title=team-quick | deepseek-v4-flash-max | APA run_ok' in run, run
     cmd = run[run.index('--') + 1:]
     assert cmd[1] == 'APA_RUN_CONTEXT=ctx' and flag(cmd, '--thinking') == 'max' and cmd[-1] == 'the prompt', cmd
@@ -539,6 +563,7 @@ def selftest():
     with contextlib.redirect_stdout(quiet):
         assert launch('/nonexistent', 'run_ok', ['run', '--profile', 'team-quick', 'p']) == 0
     assert not any(c[0] == 'run' for c in calls)
+    os.unlink(cfg.name)
     hc, files_text = real
     print('selftest ok')
     return 0
