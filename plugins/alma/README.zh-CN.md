@@ -35,7 +35,7 @@ export APA_TOKEN="apa_your_agent_key_here"      # 发给 Alma 的钥匙
 | `manifest.json` + `main.mjs` | 原生 Alma 插件（`id: "apa-alma"`），激活时注册工具和钩子，声明插件设置项。 |
 | `lib/inject.mjs` | 逐条消息注入账本（`chat.message.willSend` -> `apa context --session <threadId>~<ms> --scope cwd --format inject`）：Alma 启动后和压缩后该对话的第一条消息带完整工作台，其余只带变化；常驻说明过期提醒、`apa agents check`，以及常驻说明的首条消息兜底。 |
 | `lib/standing.mjs` | 在 `~/.config/alma/USER.md` 的受管区块里维护 `apa guide --template`；兼作清理命令（`--remove`）。 |
-| `lib/prefer_delegate.mjs` | 可选开关（默认关）：引导并拦截 `alma herdr`，改走 `apa delegate --start`。 |
+| `lib/prefer_delegate.mjs` | 可选开关（默认关）：只在提示词里引导编码工作改走 `apa delegate --start`，不拦截任何工具调用。 |
 | `lib/capture.mjs` | 本人对话回合捕获（`POST /v1/capture`），累计每次运行的 `usage.json`。 |
 | `lib/receipt.mjs` | 派活与完成回执（`tool.didExecute`、`chat.subagent.didComplete`）：任务里写了 `itm_` 事项就记到该事项上，用调用对话的身份执行。 |
 | `lib/tools.mjs`、`lib/tool_defs.mjs` | 35 个原生 `apa_*` 工具（[对照表](#工具对照表)）与 `tool.willExecute` 权限拦截。每次调用带一次性钥匙指明调用对话；认不出对话的调用直接拒绝，绝不用宿主钥匙执行。后台运行按工具档位放行：`read` 只有 APA 工具；`edit`/`full` 另加文件与终端工具；MCP、浏览器、`send_file`、`Skill`、`Task`、其他插件、`apa_wake_cli`、`apa_declare_headless` 任何档位都拒绝。 |
@@ -109,18 +109,15 @@ export APA_ALMA_WAKE=1
 
 ### 可选：优先用 `apa delegate --start` 而不是 `herdr`（默认关）
 
-默认不动 Alma 自带的 `herdr` 编码规则，也不拦截。要改走 APA，设置环境变量（或插件设置 `preferDelegate`，它优先于变量）：
+默认不动 Alma 自带的 `herdr` 编码规则。要改走 APA，设置环境变量（或插件设置 `preferDelegate`，它优先于变量）：
 
 ```sh
 export APA_ALMA_PREFER_DELEGATE=1
 ```
 
-开启后：
+开启后，插件加一段引导（写在 USER.md 区块里，否则随对话首条消息）：让编码任务先选或建 `--parent` 事项和可启动的 `--assignee` 执行者，再用 `apa delegate --start`。Alma 自带规则的原文仍在。
 
-- **软引导**（写在 USER.md 区块里，否则随对话首条消息）：让编码任务先选或建 `--parent` 事项和可启动的 `--assignee` 执行者，再用 `apa delegate --start`。Alma 自带规则的原文仍在。
-- **硬拦截**（`tool.willExecute`）：取消真正执行 `alma herdr new` / `alma herdr send` 的 `Bash` 调用和加载 `herdr` 的 `Skill` 调用，返回改用 `apa delegate --start` 的说明，不改写参数。
-
-`Bash` 命令的判定：按 shell 分词，在 `;` `&&` `||` `|` `&`、换行、`( )`、`{ }`、`$( )`、反引号和 `<( )` 处拆成简单命令；只有程序词是 `alma herdr new|send`（`alma` 可带路径，前面可有赋值、`env`、`command`、`sudo`、`exec`、`nohup`、`if`/`then`/`do`）才匹配；`bash|sh|zsh|dash|ksh -c` 和 `eval` 的字符串递归解析；引号参数、heredoc 正文、注释里的文字不匹配；解析不了的命令放行；其他 `alma herdr` 子命令不拦。已知漏网：脚本文件或其他程序里发起的调用、运行时拼出的命令、喂给 shell 的 heredoc、放在 `herdr` 前的 `alma` 全局选项。
+开关只做提示词引导，不拦截也不改写任何工具调用：`alma herdr new` / `send` 和 `herdr` skill 照常可用。
 
 ## 4. 在 Alma 里启用
 

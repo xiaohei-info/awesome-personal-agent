@@ -33,7 +33,7 @@
         "preferDelegate": {
           "type": "boolean",
           "default": false,
-          "description": "Route coding work through apa delegate --start and block alma herdr new/send."
+          "description": "Add guidance to prefer apa delegate --start over alma herdr for coding work (no tool call is blocked)."
         }
       }
     }
