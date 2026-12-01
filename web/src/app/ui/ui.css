@@ -1,4 +1,4 @@
-/* 共用交互件的样式（交互样式规格 §5）。只用 styles.css 里已有的颜色变量与 color-mix()；新令牌只有尺寸、时长、阴影。
+/* Shared interaction pieces (docs/web-ui.md §6.5). Only the tokens of styles.css and color-mix(); no colour literals.
    动效全部是 CSS 过渡与关键帧，styles.css 的减少动态效果规则统一关掉。 */
 
 /* ---- 图标 ---- */
@@ -14,7 +14,7 @@
 /* ---- 行的状态：悬停在 styles.css；光标、选中、速览、离开与回来 ---- */
 .rows > li[data-cursor="true"] { outline: 1px solid var(--cursor-ring); outline-offset: -1px; }
 .rows > li[data-selected="true"] { background: var(--selected); }
-.rows > li[data-peeked="true"] { background: color-mix(in oklch, var(--ink) 4%, var(--surface)); box-shadow: inset 2px 0 0 var(--ink); }
+.rows > li[data-peeked="true"] { background: color-mix(in oklch, var(--ink) 4%, var(--canvas)); box-shadow: inset 2px 0 0 var(--ink); }
 .rows > li:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 0; }
 .rows > li.row-enter { animation: row-in var(--dur-fast) var(--ease-out); }
 @keyframes row-in { from { opacity: 0; transform: translateY(4px); } }
@@ -40,10 +40,10 @@
 .group-head {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-2);
   min-height: 36px; margin: 0; padding: 0 var(--sp-3); border-radius: var(--r-lg);
-  font-size: 13px; font-weight: 600; background: color-mix(in oklch, var(--ink) 4%, var(--surface)); cursor: pointer; list-style: none;
+  font-size: 13.5px; font-weight: 600; background: var(--sunken); cursor: pointer; list-style: none;
   transition: background-color var(--dur-micro) var(--ease-out);
 }
-.group-head:hover { background: color-mix(in oklch, var(--ink) 7%, var(--surface)); }
+.group-head:hover { background: color-mix(in oklch, var(--ink) 4%, var(--sunken)); }
 .group-head::-webkit-details-marker { display: none; }
 .group-head .count-n { font-weight: 400; font-size: 12px; color: var(--ink-3); }
 .group-head a { text-decoration: none; }
@@ -85,7 +85,7 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
   margin: 0;
   display: flex; align-items: center; gap: var(--sp-2); padding: 12px 14px; pointer-events: auto;
   font-size: 13.5px; line-height: 20px; color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-lift);
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-xl); box-shadow: var(--shadow-lift);
   animation: toast-in var(--dur-fast) var(--ease-out);
 }
 .toaster > .toast[data-leaving="true"] { animation: toast-out var(--dur-micro) var(--ease-in) forwards; }
@@ -93,7 +93,7 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .toast > .dot { align-self: center; }
 /* 撤销按钮是实心小按钮（Multica 的提示条），成功类提示左侧一个绿色勾 */
 .toast > .icon-check { color: var(--ok); }
-.toast button.toast-act { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; font-weight: 600; color: var(--paper); background: var(--ink); border: 0; border-radius: var(--r-md); cursor: pointer; }
+.toast button.toast-act { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; font-weight: 600; color: var(--paper); background: var(--ink); border: 0; border-radius: var(--r-pill); cursor: pointer; }
 .toast button.toast-act:hover { background: color-mix(in oklch, var(--ink) 86%, var(--paper)); }
 .toast button.toast-act kbd { height: 16px; min-width: 16px; color: inherit; background: transparent; border-color: color-mix(in oklch, var(--paper) 45%, transparent); }
 .toast button.toast-close { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--ink-3); background: none; border: 0; border-radius: var(--r-md); cursor: pointer; }
@@ -139,21 +139,21 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 /* ---- 行内确认与对话框 ---- */
 .confirm-inline {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); flex-basis: 100%;
-  padding: 10px 12px; background: var(--sunken); border-radius: var(--r-lg); animation: row-in var(--dur-fast) var(--ease-out);
+  padding: 10px 14px; background: var(--sunken); border-radius: var(--r-lg); animation: row-in var(--dur-fast) var(--ease-out);
 }
 .confirm-inline > p { flex: 1 1 220px; margin: 0; font-size: 13px; color: var(--ink-2); }
 .confirm-inline > .actions { margin: 0; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; backdrop-filter: blur(4px); animation: fade var(--dur-micro) var(--ease-out); }
 .dialog {
-  width: min(400px, calc(100vw - 32px)); padding: var(--sp-4) var(--sp-5); color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-xl); box-shadow: var(--shadow-lift);
+  width: min(420px, calc(100vw - 32px)); padding: var(--sp-5) var(--sp-6); color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-2xl); box-shadow: var(--shadow-lift);
   animation: pop-in var(--dur-micro) var(--ease-out);
 }
-.dialog h2 { margin: 0 0 var(--sp-2); font: 600 16px/1.45 var(--serif); }
+.dialog h2 { margin: 0 0 var(--sp-2); font: 700 20px/1.35 var(--serif); }
 .dialog > p { margin: 0; color: var(--ink-2); }
 .dialog > footer {
-  display: flex; justify-content: flex-end; gap: var(--sp-2); margin: var(--sp-4) calc(-1 * var(--sp-5)) calc(-1 * var(--sp-4));
-  padding: var(--sp-3) var(--sp-5); border-top: 1px solid var(--line); border-radius: 0 0 var(--r-xl) var(--r-xl);
+  display: flex; justify-content: flex-end; gap: var(--sp-2); margin: var(--sp-5) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-5));
+  padding: var(--sp-3) var(--sp-6); border-top: 1px solid var(--line); border-radius: 0 0 var(--r-2xl) var(--r-2xl);
   background: color-mix(in oklch, var(--sunken) 70%, transparent);
 }
 .dialog dl { margin: 0; gap: 8px 16px; }
@@ -189,14 +189,14 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .empty-state { display: grid; justify-items: center; gap: var(--sp-3); max-width: 360px; margin: 0 auto; padding: 40px 24px; text-align: center; }
 .empty-state.boxed { max-width: none; border: 1px dashed var(--line-2); border-radius: var(--r-xl); }
 .empty-state > .icon { color: var(--ink-3); }
-.empty-state > h2, main .empty-state > h2 { margin: 0; font: 500 17px/1.6 var(--serif); color: var(--ink-2); }
-.empty-state > p { margin: 0; font-size: 13px; color: var(--ink-3); }
+.empty-state > h2, main .empty-state > h2 { margin: 0; font: 700 20px/1.4 var(--serif); color: var(--ink); }
+.empty-state > p { margin: 0; font-size: 14px; color: var(--ink-2); }
 
 /* ---- 长内容收起（docs/web-ui.md §6.6）：Clamp、LongText、CappedList 与单行截断 .line-1 ---- */
 .clamp { position: relative; min-width: 0; }
 .clamp-body { position: relative; min-width: 0; }
 .clamp[data-clamped="true"] > .clamp-body { max-height: var(--clamp-h); overflow: hidden; }
-.clamp[data-clamped="true"] > .clamp-body::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: min(28px, 45%); pointer-events: none; background: linear-gradient(transparent, var(--surface)); }
+.clamp[data-clamped="true"] > .clamp-body::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: min(28px, 45%); pointer-events: none; background: linear-gradient(transparent, var(--canvas)); }
 .clamp[data-lines="1"] { display: flex; align-items: baseline; gap: var(--sp-2); }
 .clamp[data-lines="1"] > .clamp-body { flex: 1 1 0; }
 .clamp[data-lines="1"] > button.link { flex: none; margin-top: 0; }
@@ -211,7 +211,7 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .peek {
   position: fixed; top: 8px; right: 8px; bottom: 8px; z-index: 25; display: flex; flex-direction: column;
   width: min(520px, calc(100vw - var(--nav-w) - 48px)); color: var(--ink);
-  background: var(--paper); border: 1px solid var(--line-2); border-radius: var(--r-xl); box-shadow: var(--shadow-lift);
+  background: var(--paper); border: 1px solid var(--line-2); border-radius: var(--r-2xl); box-shadow: var(--shadow-lift);
   animation: peek-in var(--dur-std) var(--ease-out);
 }
 .peek[data-leaving="true"] { animation: peek-out var(--dur-fast) var(--ease-out) forwards; }
@@ -221,7 +221,7 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .peek > header button, .peek > header a { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0 !important; color: var(--ink-2); background: none !important; border: 0 !important; border-radius: var(--r-md) !important; cursor: pointer; }
 .peek > header :is(button, a):hover:not(:disabled) { color: var(--ink); background: var(--hover) !important; }
 .peek > .peek-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-4) var(--sp-5); }
-.peek > .peek-body h1 { font-size: 22px; }
+.peek > .peek-body h1 { font-size: 24px; }
 @keyframes peek-in { from { opacity: 0; transform: translateX(16px); } }
 @keyframes peek-out { to { opacity: 0; transform: translateX(8px); } }
 @media (max-width: 1099px) { .peek { display: none; } }
@@ -230,7 +230,7 @@ details[open]:has([aria-expanded="true"])::details-content { overflow: visible; 
 .sticky-bar {
   position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: var(--sp-2); width: fit-content; max-width: 100%;
   min-height: 44px; margin: var(--sp-3) auto 0; padding: 0 8px 0 16px;
-  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-xl); box-shadow: var(--shadow-menu);
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-pill); box-shadow: var(--shadow-menu);
   animation: toast-in var(--dur-fast) var(--ease-out);
 }
 
@@ -250,7 +250,7 @@ details.disc > summary > :is(h2, h3) { margin: 0; }
 /* 行里的按钮压到 28 高、13px，不撑高 36 的行 */
 .rows > li .actions { margin-top: 0; }
 .rows > li.act-row > :is(a.btn, .actions) { margin-left: auto; }
-.rows :is(.btn, button):not(.bare):not(.link):not(.status-circle) { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+.rows :is(.btn, button):not(.bare):not(.link):not(.status-circle) { min-height: 28px; padding: 3px 12px; font-size: 13px; }
 
 /* 今天的一行：圆圈 · 优先级 · 标题（单行截断）……靠右的次要信息；行内展开的表单换到下一行 */
 .trow { position: relative; }
@@ -269,7 +269,7 @@ details.disc > summary > :is(h2, h3) { margin: 0; }
 .rows .reasons .slot { font-variant-numeric: tabular-nums; }
 .trow-line > :is(.row-panel, [role="alert"]) { flex-basis: 100%; margin: 0 0 var(--sp-2) 26px; }
 /* 行内展开（排时间、记进展、删除确认）：一块浅灰底的紧凑条，不再是浮起的卡片；排时间的字段排成一行 */
-.trow-line > .row-panel { padding: 10px 12px; background: color-mix(in oklch, var(--ink) 3%, var(--surface)); border: 0; border-radius: var(--r-lg); box-shadow: none; animation: row-in var(--dur-fast) var(--ease-out); }
+.trow-line > .row-panel { padding: 10px 14px; background: var(--sunken); border: 0; border-radius: var(--r-lg); box-shadow: none; animation: row-in var(--dur-fast) var(--ease-out); }
 .trow-line > form.row-panel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); max-width: none; }
 .trow-line > form.row-panel :is(fieldset, fieldset > .actions) { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); max-width: none; margin: 0; padding: 0; border: 0; }
 .trow-line > form.row-panel legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -306,7 +306,7 @@ button.status-circle:hover:not(:disabled), button.status-circle:focus-visible { 
 @media (hover: hover) and (pointer: fine) and (min-width: 821px) {
   .trow-line > [data-row-actions] {
     position: absolute; right: var(--sp-2); top: 4px; z-index: 1; height: 28px; margin: 0; padding-left: var(--sp-6);
-    background: linear-gradient(to right, transparent, color-mix(in oklch, var(--ink) 4%, var(--surface)) var(--sp-6));
+    background: linear-gradient(to right, transparent, color-mix(in oklch, var(--ink) 4%, var(--canvas)) var(--sp-6));
   }
   .trow:not(:hover):not(:focus-within):not([data-cursor="true"]) .trow-line > [data-row-actions]:not(:has([aria-expanded="true"])) { visibility: hidden; }
 }
@@ -390,7 +390,7 @@ mark { padding: 0 1px; color: inherit; background: var(--warn-soft); border-radi
 .search-hits > li.hit { display: block; padding: 6px var(--sp-3); }
 .hit-line { display: flex; align-items: center; gap: var(--sp-2); min-height: 24px; }
 .hit-snippet { margin: 2px 0 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
-.hit-more { display: grid; gap: 6px; margin: 6px 0 4px; padding: 8px 12px; font-size: 13px; background: color-mix(in oklch, var(--ink) 3%, var(--surface)); border-radius: var(--r-lg); }
+.hit-more { display: grid; gap: 6px; margin: 6px 0 4px; padding: 8px 12px; font-size: 13px; background: var(--sunken); border-radius: var(--r-lg); }
 .hit-more p, .hit-more ul { margin: 0; }
 .hit-more li { padding: 2px 0; overflow-wrap: anywhere; }
 .search-summary { margin: 0 0 var(--sp-2); padding: 0 var(--sp-1); }
@@ -431,7 +431,7 @@ form.composer > .actions { display: flex; align-items: center; justify-self: str
 form.composer > .actions > .sub { margin-right: auto; }
 
 /* 多选后的批量操作条（SelectionBar）：一行放不下就折行；条里的确认步骤沿用 .actions，不再套卡片 */
-.selection-bar { flex-wrap: wrap; row-gap: 6px; padding: 6px 8px 6px 16px; }
+.selection-bar { flex-wrap: wrap; row-gap: 6px; padding: 6px 8px 6px 16px; border-radius: var(--r-xl); }
 .selection-bar p { margin: 0; }
 .selection-bar .sel-count { font-weight: 600; }
 .selection-bar .sel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
@@ -441,8 +441,8 @@ form.composer > .actions > .sub { margin-right: auto; }
 /* 事项详情里建议的接受与忽略：与讨论输入框同一套边框、圆角与底色，一行说明在左、按钮在右；窄了就折行 */
 .proposal-strip {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);
-  margin: 0 0 var(--sp-4); padding: 10px 10px 10px 14px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+  margin: 0 0 var(--sp-4); padding: 10px 10px 10px 16px;
+  background: var(--surface); border: 0; border-radius: var(--r-xl); box-shadow: var(--shadow-ring);
 }
 .proposal-strip > .sub { flex: 1 1 260px; }
 .proposal-strip > .actions { margin: 0; }

@@ -24,6 +24,7 @@ The first public release. Compared with 0.1.1:
 - A Web workbench: Today, items with a list and a board view, projects, proposals, decisions, calendar and time slots, item discussions with replies and @-mentions of executors, global search, and a ⌘K jump palette.
 - Briefs and reviews out of the box, routines, follow-up steps and stale checks.
 - Materials and project guidelines, rendered into `AGENTS.md` and imported back on drift.
+- The Web console shares the product homepage's design language (paper-and-ink colours and fonts, serif headings, pill buttons, ringed cards, a night sidebar), defined once as tokens in `web/src/app/styles.css`.
 
 ### Agents and executors
 
