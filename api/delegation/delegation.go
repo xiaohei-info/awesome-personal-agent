@@ -1,5 +1,5 @@
 // Package delegation 是委派与声明分组的 HTTP 路由（附录 B.2，设计 §7.5、§14.3）：
-// GET /executors、DELETE /executors/{id}、PUT /executors/{id}/overrides、POST /delegations、POST /items/{id}/report、
+// GET /executors、GET /executors/migration（声明接管预览）、DELETE /executors/{id}、PUT /executors/{id}/overrides、POST /delegations、POST /items/{id}/report、
 // POST /reports（按会话句柄回执）、POST /items/{id}/dispatches、POST /dispatches（未挂事项的派活）、
 // POST /dispatches/{id}/attach、PATCH /dispatches/{id}、PATCH /dispatches（按会话句柄）、GET /dispatches、POST /declarations、
 // GET /items/{id}/mentionable（讨论里的 @ 候选）。
@@ -38,6 +38,7 @@ func Routes(x *command.Executor) core.RouteGroup {
 	h := &handlers{x: x}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/executors", Handler: h.executors})
+		r.Handle(core.Route{Method: "GET", Path: "/executors/migration", Handler: h.migration})
 		r.Handle(core.Route{Method: "DELETE", Path: "/executors/{id}", MaxBody: 1, Handler: h.removeExecutor})
 		r.Handle(core.Route{Method: "POST", Path: "/delegations", Handler: h.write("delegate.create", false, http.StatusCreated)})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/report", Handler: h.write("delegate.report", true, http.StatusOK)})
@@ -69,6 +70,17 @@ func (h *handlers) executors(w http.ResponseWriter, r *http.Request, p *core.Pri
 	}
 	in, _ := json.Marshal(args)
 	res, err := h.x.Do(context.WithoutCancel(r.Context()), command.Request{Identity: p.Identity, Command: "executor.list", Input: in})
+	if err != nil {
+		return err
+	}
+	return writeRaw(w, http.StatusOK, res.Value)
+}
+
+// migration 预览声明接管（executor.migrate_preview，只读）：?from=&to=&executor=（可重复，不带表示 from 名下全部）。
+func (h *handlers) migration(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	q := r.URL.Query()
+	in, _ := json.Marshal(map[string]any{"from": q.Get("from"), "to": q.Get("to"), "executors": q["executor"]})
+	res, err := h.x.Do(context.WithoutCancel(r.Context()), command.Request{Identity: p.Identity, Command: "executor.migrate_preview", Input: in})
 	if err != nil {
 		return err
 	}

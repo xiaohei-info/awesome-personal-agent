@@ -3,6 +3,7 @@
 //	POST /settings/executors                                              本人维护名录条目（无界面；读名录用 GET /executors，移除用 DELETE /executors/{id}）
 //	GET /settings/declarations、POST /settings/declarations/{harness}/{rev}/confirm|reject   待确认声明
 //	POST /settings/declarations/{harness}/disable|enable                   停用生效的声明；重新启用回到待确认
+//	POST /settings/declarations/{harness}/migrate                          声明接管：把执行者条目原样转到另一份声明
 //	GET/POST /settings/commands                                           可执行命令（无头运行声明）的直接登记
 //	GET/PUT /settings/projects/{id}/allowed-executors                     项目允许的执行者
 //
@@ -48,6 +49,7 @@ func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
 			{Method: "POST", Path: "/settings/declarations/{harness}/{rev}/reject", MaxBody: 1, Handler: a.decide("executor.reject")},
 			{Method: "POST", Path: "/settings/declarations/{harness}/disable", MaxBody: 1, Handler: a.toggle("executor.disable")},
 			{Method: "POST", Path: "/settings/declarations/{harness}/enable", MaxBody: 1, Handler: a.toggle("executor.enable")},
+			{Method: "POST", Path: "/settings/declarations/{harness}/migrate", MaxBody: 64 << 10, Handler: a.migrate},
 			{Method: "GET", Path: "/settings/commands", Handler: gate(st, a.declarations(kexec.StateActive))},
 			{Method: "POST", Path: "/settings/commands", Handler: a.registerCommand},
 			{Method: "GET", Path: "/settings/projects/{id}/allowed-executors", Handler: gate(st, a.getAllowed)},
@@ -161,4 +163,16 @@ func allowedView(p domain.Project) map[string]any {
 		match = []domain.ExecutorMatch{}
 	}
 	return map[string]any{"id": p.ID, "allowed_executors": p.AllowedExecutors, "match": match}
+}
+
+// migrate：请求体 {to, executors?}，from 取路径（executor.migrate，由内核校验与判定）。
+func (a *api) migrate(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var in struct {
+		To        string   `json:"to"`
+		Executors []string `json:"executors,omitempty"`
+	}
+	if err := core.DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	return a.run(w, r, p, http.StatusOK, "executor.migrate", map[string]any{"from": r.PathValue("harness"), "to": in.To, "executors": in.Executors})
 }
