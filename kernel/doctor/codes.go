@@ -97,6 +97,9 @@ const (
 	CodeHostHeadlessMissing  = "host_headless_missing"
 	CodeHostSelfcheckFailed  = "host_selfcheck_failed"
 	CodeHostHookMissing      = "host_hook_missing"
+	// 宿主插件链接（对象一级，Subject "plugin links"）；Data["installed"] 为本版插件的安装目录，Data["stale"] 为没指向它的链接
+	CodeHostPluginsCurrent = "host_plugins_current"
+	CodeHostPluginsStale   = "host_plugins_stale"
 
 	// 重复提醒
 	CodeOverlapsSkipped = "overlaps_skipped"

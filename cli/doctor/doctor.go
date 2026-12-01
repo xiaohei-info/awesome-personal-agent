@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/api/version"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
@@ -69,7 +70,7 @@ func doctorCmd(c *client.Ctx, args []string) error {
 	if err != nil {
 		return domain.NewError(domain.CodeInvalidRequest, "cannot locate the APA home directory", "set APA_HOME to an absolute path")
 	}
-	in := Input{Home: home, Reg: reg, Model: &model.Client{}, Now: clock.Now()}
+	in := Input{Home: home, Reg: reg, Model: &model.Client{}, Now: clock.Now(), Plugins: pluginsDir()}
 	// 升级预检不执行任何来源适配器、插件自检命令，也不探测模型端点：它只读文件与账本副本。
 	var rep kdoctor.Report
 	if upgrade {
@@ -91,6 +92,23 @@ func doctorCmd(c *client.Ctx, args []string) error {
 	return nil
 }
 
+// pluginsDir 是 update.sh 为本二进制装插件的目录：<二进制目录>/../share/apa/plugins/<版本>-<短 commit>（与 update.sh 同一算法）。
+func pluginsDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return ""
+	}
+	root, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(exe), "..", "share", "apa", "plugins"))
+	if err != nil {
+		return ""
+	}
+	v := version.Current(0)
+	return filepath.Join(root, v.Version+"-"+v.Commit[:min(7, len(v.Commit))])
+}
+
 // Input 是一次自检的外部事实。
 type Input struct {
 	Home  string
@@ -99,6 +117,8 @@ type Input struct {
 	Now   time.Time
 	// Env 非空时替换子进程环境（测试用）；为空继承当前进程。
 	Env []string
+	// Plugins 是本版宿主插件的安装目录 <插件根>/<版本>-<短 commit>（deploy/launchd/update.sh 装的）；为空不核对插件链接。
+	Plugins string
 }
 
 // ledger 是账本副本上的读取结果。
@@ -174,6 +194,7 @@ func Run(ctx context.Context, in Input) kdoctor.Report {
 		}
 	}
 	host, overlaps := hostChecks(ctx, in, facts)
+	pluginLinks(in.Plugins, &host)
 	return kdoctor.Assemble(append(append(checks, kernel...), host, overlaps)...)
 }
 
