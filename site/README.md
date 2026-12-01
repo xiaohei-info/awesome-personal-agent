@@ -2,6 +2,10 @@
 
 A single static page that introduces APA to people who have never seen it. English by default, with a Chinese switch.
 
+The page tells one story: a day with a personal Agent, then how it works (data sources, processing, Agent harnesses),
+what you see (the workbench pages), search and knowledge, trust, and two calls to action (start using it, build a
+plugin).
+
 - `index.html`: the whole page, with inline CSS and JS. No build step, no third-party scripts, fonts or analytics.
 - `assets/`: screenshots of the Web console as WebP files.
 - `site_test.go`: runs in `go test ./...` and fails if the Chinese text falls out of step with the page, if the page
@@ -25,10 +29,12 @@ checks the keys match.
 
 ## Screenshots
 
-The screenshots come from a throwaway local instance holding only invented demo data (projects such as "Home
-renovation" and "Trail-map app"). They show no real items, names, groups or links. To retake them, start a separate
-instance with its own `APA_HOME` and port, add demo data there, and capture at a 1440 × 900 viewport (390 × 844 for the
-phone shot). Keep each WebP under about 50 KB.
+The screenshots come from a throwaway local instance holding only invented demo data: a persona with a side project
+("Trail-map app"), a kitchen renovation and a household, four demo sources (mail, calendar, a code repository and a
+family group chat fed by a short script), proposals, three questions and one handed-off job that came back. They show
+no real items, names, groups or links. To retake them, start a separate instance with its own `APA_HOME` and port, in
+an environment without `APA_RUN_CONTEXT`, add demo data there, and capture at a 1440 × 900 viewport (390 × 844 for the
+phone shot). In-page screenshots are cropped to the main panel. Keep each WebP under about 65 KB.
 
 ## Hosting
 

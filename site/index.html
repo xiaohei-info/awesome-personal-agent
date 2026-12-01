@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>APA · Hand the work to your Agent, keep the decisions</title>
-<meta name="description" content="APA is an open-source, self-hosted personal assistant layer for your Agent. It keeps track of what is on your plate, keeps work moving after a session ends, and asks you only when a decision is yours.">
+<title>APA · The workbench behind your personal Agent</title>
+<meta name="description" content="APA is an open-source, self-hosted workbench for your personal Agent. Mail, chats, calendars and repositories flow in; APA sorts them, hands the work to your Agent, and brings you only the decisions.">
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b8432a'/%3E%3Ctext x='16' y='22.5' font-size='17' text-anchor='middle' fill='%23fbf8f2' font-family='serif' font-weight='700'%3E%E5%86%B3%3C/text%3E%3C/svg%3E">
 <style>
@@ -77,7 +77,7 @@ h2 { font: 700 clamp(36px, 6vw, 64px)/1.08 var(--serif); letter-spacing: -.01em;
 .pill { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--night-ink-2); border: 1px solid var(--night-line); border-radius: 999px; padding: 6px 14px; }
 .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: oklch(70% 0.15 35); }
 .hero h1 { font: 700 clamp(96px, 17vw, 184px)/.95 var(--serif); letter-spacing: -.02em; margin-top: 26px; background: linear-gradient(180deg, var(--night-ink) 30%, oklch(70% 0.03 60)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.hero .tagline { font: 600 clamp(26px, 3.6vw, 42px)/1.2 var(--serif); margin: 18px auto 0; max-width: 18em; }
+.hero .tagline { font: 600 clamp(26px, 3.6vw, 42px)/1.2 var(--serif); margin: 18px auto 0; max-width: 24em; }
 .hero .tagline em { display: block; font-style: normal; color: oklch(72% 0.15 35); }
 .hero .lead { color: var(--night-ink-2); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 34px; }
@@ -107,61 +107,121 @@ figcaption { margin-top: 14px; text-align: center; font-size: 13px; color: var(-
 .card p { margin: 10px 0 0; font-size: 15px; line-height: 1.6; color: var(--ink-2); }
 .sec-night .card p { color: var(--night-ink-2); }
 
-/* Why: the struck-through list against the dark promise card. */
-.why { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; margin-top: 56px; }
-@media (max-width: 860px) { .why { grid-template-columns: 1fr; } }
-.why .card { padding: 36px; }
-.label { font: 600 13px/1 var(--sans); color: var(--ink-3); letter-spacing: .02em; }
-.strike { list-style: none; margin: 18px 0 0; padding: 0; }
-.strike li { padding: 15px 0; border-bottom: 1px solid var(--line); font-size: 17px; color: var(--ink-3); text-decoration: line-through; text-decoration-color: oklch(60% 0.17 32 / .85); text-decoration-thickness: 2px; }
-.strike li:last-child { border-bottom: 0; }
-.promise { background: var(--night) !important; color: var(--night-ink); display: flex; flex-direction: column; justify-content: space-between; gap: 28px; }
-.promise .label { color: var(--night-ink-2); }
-.promise b { display: block; font: 700 clamp(28px, 3.4vw, 40px)/1.15 var(--serif); margin-top: 18px; }
-.promise p { color: var(--night-ink-2) !important; }
-
-/* Flow strip for sources */
-.flow { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 52px; }
-.step { padding: 12px 18px; border-radius: 14px; background: var(--night-2); box-shadow: 0 0 0 1px var(--night-line); font-size: 15px; }
-.step.you { background: var(--seal); box-shadow: none; color: oklch(98% 0.01 60); font-weight: 600; }
-.arrow { color: var(--night-ink-2); }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 28px auto 0; max-width: 820px; padding: 0; list-style: none; }
-.chips li { font-size: 14px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--night-line); color: var(--night-ink-2); }
-.chips.light li { border-color: var(--line); color: var(--ink-2); background: var(--surface); }
-.chips.light li.open { border-color: var(--ink); color: var(--ink); }
-
 /* Continuity checklist */
 .checks { list-style: none; padding: 0; margin: 18px 0 0; }
 .checks li { position: relative; padding: 10px 0 10px 30px; font-size: 16px; color: var(--ink-2); border-bottom: 1px solid var(--line); }
 .checks li:last-child { border-bottom: 0; }
 .checks li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 16px; height: 16px; border-radius: 50%; background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.2 2.2 4.8-4.8' fill='none' stroke='%23f7f3ec' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px no-repeat; }
 
-/* A day */
-.day { max-width: 760px; margin: 56px auto 0; list-style: none; padding: 0; }
-.day li { display: grid; grid-template-columns: 84px 1fr; gap: 18px; padding: 20px 0; border-bottom: 1px solid var(--night-line); }
+
+/* A day: a timeline on paper, with the brief beside it. */
+.dayg { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; align-items: start; }
+@media (max-width: 960px) { .dayg { grid-template-columns: 1fr; } }
+.day { list-style: none; padding: 0; margin: 0; }
+.day li { display: grid; grid-template-columns: 96px 1fr; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .day li:last-child { border-bottom: 0; }
-.day time { font: 600 15px/1.6 var(--mono); color: oklch(72% 0.15 35); }
-.day p { margin: 0; color: var(--night-ink-2); }
-.day p b { color: var(--night-ink); font-weight: 600; }
-@media (max-width: 640px) { .day li { grid-template-columns: 56px 1fr; gap: 12px; } }
+.day time { font: 600 14px/1.7 var(--mono); color: var(--seal); }
+.day b { display: block; font: 700 18px/1.4 var(--serif); }
+.day p { margin: 4px 0 0; color: var(--ink-2); font-size: 15px; }
+@media (max-width: 640px) { .day li { grid-template-columns: 1fr; gap: 2px; } }
+.dayg .frame { position: sticky; top: 76px; }
 
-/* Self-hosted facts */
-.facts { display: grid; grid-template-columns: 1.3fr .7fr; gap: 18px; margin-top: 56px; align-items: stretch; }
-@media (max-width: 860px) { .facts { grid-template-columns: 1fr; } }
-.facts .grid { margin-top: 0; }
-.fact b { display: block; font: 700 34px/1.1 var(--serif); }
-.fact p { margin-top: 8px; }
-.phone { display: flex; flex-direction: column; align-items: center; gap: 24px; background: var(--surface); border-radius: 22px; padding: 28px 20px 0; overflow: hidden; }
-.phone img { width: min(260px, 100%); border-radius: 26px 26px 0 0; box-shadow: 0 0 0 7px var(--ink), 0 0 0 8px oklch(40% 0.01 60); margin-top: 8px; }
-.phone .label { align-self: flex-start; }
+/* Sources */
+.srcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; margin-top: 56px; }
+.src { background: var(--surface); border-radius: 16px; padding: 18px 20px; }
+.src b { display: block; font: 700 16px/1.35 var(--sans); }
+.src span { display: block; margin-top: 6px; font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+.src.own { background: var(--ink); color: var(--paper); }
+.src.own span { color: oklch(80% 0.01 85); }
+.split { display: grid; grid-template-columns: 1fr 1.1fr; gap: 28px; margin-top: 48px; align-items: center; }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+.split h3 { font: 700 26px/1.25 var(--serif); }
+.split p { color: var(--ink-2); margin: 12px 0 0; }
+.sec-night .split p { color: var(--night-ink-2); }
+.more { display: inline-block; margin-top: 16px; font-weight: 600; color: var(--seal); text-decoration: none; }
+.more::after { content: " →"; }
+.sec-night .more { color: oklch(72% 0.15 35); }
+pre.code { margin: 0; padding: 18px 20px; border-radius: 16px; font-size: 13px; line-height: 1.75; white-space: pre; overflow-x: auto; }
+pre .c { color: var(--night-ink-2); }
+pre .k { color: oklch(78% 0.12 75); }
 
-/* Not */
-.nots { max-width: 760px; margin: 48px auto 0; padding: 0; list-style: none; }
-.nots li { display: grid; grid-template-columns: 1fr 1.4fr; gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--line); }
-.nots li:last-child { border-bottom: 0; }
-.nots b { font: 700 18px/1.4 var(--serif); }
-.nots span { color: var(--ink-2); font-size: 16px; }
-@media (max-width: 640px) { .nots li { grid-template-columns: 1fr; gap: 4px; } }
+/* Processing flow: stages left to right on wide screens, top to bottom on narrow ones. */
+.pipe { list-style: none; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; counter-reset: st; }
+.pipe > li { position: relative; padding: 0 14px; }
+.pipe > li + li::before { content: ""; position: absolute; left: -7px; top: 22px; width: 14px; height: 14px; border-top: 2px solid var(--night-line); border-right: 2px solid var(--night-line); transform: rotate(45deg); }
+.pipe .node { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 10px 14px; border-radius: 14px; background: var(--night-2); box-shadow: 0 0 0 1px var(--night-line); font: 600 15px/1.3 var(--sans); }
+.pipe .node::before { counter-increment: st; content: counter(st); flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--night-ink); color: var(--night); font: 700 12px/1 var(--sans); }
+.pipe > li.you .node { background: var(--seal); box-shadow: none; color: oklch(98% 0.01 60); }
+.pipe > li.you .node::before { background: oklch(98% 0.01 60); color: var(--seal); }
+.pipe p { margin: 12px 4px 0; font-size: 14px; color: var(--night-ink-2); line-height: 1.55; }
+.pipe .outs { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pipe .outs li { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--night-line); color: var(--night-ink); }
+@media (max-width: 960px) {
+  .pipe { grid-template-columns: 1fr; gap: 26px; }
+  .pipe > li { padding: 0; }
+  .pipe > li + li::before { left: 22px; top: -20px; transform: rotate(135deg); }
+}
+.note { max-width: 760px; margin: 36px auto 0; padding: 14px 18px; border-radius: 14px; border: 1px dashed var(--night-line); color: var(--night-ink-2); font-size: 14.5px; text-align: center; }
+
+/* Harnesses */
+.hz { display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; margin-top: 56px; }
+@media (max-width: 900px) { .hz { grid-template-columns: 1fr; } }
+.tag { display: inline-block; font: 600 12px/1 var(--sans); padding: 6px 10px; border-radius: 999px; background: oklch(92% 0.06 150); color: oklch(35% 0.08 150); vertical-align: middle; margin-left: 8px; }
+.tag.soon { background: var(--sunken); color: var(--ink-3); }
+.hz h3 { font: 700 24px/1.3 var(--serif); }
+.soonl { list-style: none; padding: 0; margin: 14px 0 0; }
+.soonl li { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); font-weight: 600; }
+.soonl li:last-child { border-bottom: 0; }
+
+/* Feature rows: picture on one side, the effect on the other. */
+.rows { margin-top: 64px; display: grid; gap: 72px; }
+.row { display: grid; grid-template-columns: 1fr 1.5fr; gap: 44px; align-items: center; }
+.row.flip { grid-template-columns: 1.5fr 1fr; }
+.row.flip .txt { order: 2; }
+@media (max-width: 900px) { .row, .row.flip { grid-template-columns: 1fr; gap: 22px; } .row.flip .txt { order: 0; } }
+.row .label { color: var(--seal); }
+.row h3 { font: 700 clamp(24px, 2.6vw, 32px)/1.2 var(--serif); margin-top: 10px; }
+.row p { color: var(--ink-2); margin: 12px 0 0; }
+.row .phoneshot { justify-self: center; width: min(300px, 100%); }
+.row .phoneshot img { border-radius: 28px; box-shadow: 0 0 0 7px var(--ink), 0 0 0 8px oklch(40% 0.01 60), 0 30px 60px -30px oklch(20% 0.02 60 / .45); }
+
+/* Knowledge */
+.kb { display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; margin-top: 56px; align-items: stretch; }
+@media (max-width: 900px) { .kb { grid-template-columns: 1fr; } }
+.term { background: var(--night-2); box-shadow: 0 0 0 1px var(--night-line); border-radius: 18px; overflow: hidden; }
+.term pre { border-radius: 0; background: none; }
+.ladder { list-style: none; padding: 0; margin: 18px 0 0; counter-reset: l; }
+.ladder li { position: relative; padding: 10px 0 10px 40px; border-bottom: 1px solid var(--night-line); color: var(--night-ink); }
+.ladder li:last-child { border-bottom: 0; }
+.ladder li::before { counter-increment: l; content: counter(l); position: absolute; left: 0; top: 10px; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font: 700 12px/1 var(--sans); background: var(--night); box-shadow: 0 0 0 1px var(--night-line); color: var(--night-ink-2); }
+.ladder small { display: block; color: var(--night-ink-2); font-size: 13px; }
+
+/* Self-hosted facts strip */
+.facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 40px auto 0; padding: 0; list-style: none; max-width: 860px; }
+.facts li { font-size: 14px; padding: 8px 16px; border-radius: 999px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink-2); }
+
+/* Grid children may shrink below their content (code blocks scroll inside instead of widening the page). */
+.dayg > *, .split > *, .hz > *, .row > *, .kb > *, .cta2 > *, .grid > * { min-width: 0; }
+
+/* Two calls to action */
+.cta2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 56px; }
+@media (max-width: 900px) { .cta2 { grid-template-columns: 1fr; } }
+.cta2 .card { padding: 34px; display: flex; flex-direction: column; }
+.cta2 h3 { font: 700 28px/1.2 var(--serif); }
+.cta2 pre { margin: 20px 0 0; padding: 16px 18px; border-radius: 12px; background: var(--night); color: var(--night-ink); font-size: 13px; line-height: 1.8; overflow-x: auto; white-space: pre; }
+.cta2 .actions { justify-content: flex-start; margin-top: auto; padding-top: 26px; }
+.plugs { list-style: none; padding: 0; margin: 18px 0 0; }
+.plugs li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.plugs li:last-child { border-bottom: 0; }
+.plugs b { display: block; font-size: 16px; }
+.plugs span { display: block; color: var(--ink-2); font-size: 14.5px; margin-top: 3px; }
+.plugs a { font-size: 14px; font-weight: 600; color: var(--seal); text-decoration: none; }
+.build { background: var(--ink) !important; color: var(--paper); }
+.build h3, .build b { color: var(--paper); }
+.build .label { color: oklch(72% 0.15 35); }
+.build p, .build .plugs span { color: oklch(80% 0.01 85) !important; }
+.build .plugs li { border-color: oklch(35% 0.01 60); }
+.build .plugs a { color: oklch(76% 0.14 40); }
 
 /* Start */
 .steps { counter-reset: s; }
@@ -201,13 +261,13 @@ footer a:hover { color: var(--ink); }
   <div class="wrap">
     <a class="brand" href="#top"><span class="mark" aria-hidden="true">决</span>APA</a>
     <ul>
-      <li><a href="#why" data-i18n="nav.why">Why</a></li>
-      <li><a href="#decide" data-i18n="nav.decide">Decide</a></li>
-      <li><a href="#handoff" data-i18n="nav.handoff">Hand-offs</a></li>
+      <li><a href="#day" data-i18n="nav.day">A day</a></li>
       <li><a href="#sources" data-i18n="nav.sources">Sources</a></li>
-      <li><a href="#permissions" data-i18n="nav.permissions">Permissions</a></li>
-      <li><a href="#context" data-i18n="nav.context">Context</a></li>
-      <li><a href="#yours" data-i18n="nav.yours">Self-hosted</a></li>
+      <li><a href="#flow" data-i18n="nav.flow">Processing</a></li>
+      <li><a href="#agents" data-i18n="nav.agents">Agents</a></li>
+      <li><a href="#workbench" data-i18n="nav.workbench">Workbench</a></li>
+      <li><a href="#knowledge" data-i18n="nav.knowledge">Knowledge</a></li>
+      <li><a href="#build" data-i18n="nav.build">Build</a></li>
     </ul>
     <button class="lang" type="button" id="lang" aria-label="切换到中文">中文</button>
     <a class="btn btn-light cta" href="#start" data-i18n="nav.start">Get started</a>
@@ -220,244 +280,272 @@ footer a:hover { color: var(--ink); }
   <div class="wrap">
     <span class="pill" data-i18n="hero.pill">Version 0.2.0 · Open source · Self-hosted</span>
     <h1>APA</h1>
-    <p class="tagline" data-i18n="hero.tagline">Hand the work to your Agent. <em>Keep the decisions.</em></p>
-    <p class="lead" data-i18n="hero.lead">Your Agent is good at the work, but it only moves when you call it. APA keeps track of what is on your plate, keeps things moving after the session closes, and comes to you only when a decision is yours.</p>
+    <p class="tagline" data-i18n="hero.tagline">The workbench behind your personal Agent. <em>Messages in. Work out. Decisions to you.</em></p>
+    <p class="lead" data-i18n="hero.lead">Mail, group chats, your calendar and your code all want something from you. APA catches it, sorts it, hands the work to your Agent, and brings back only the few things you have to decide.</p>
     <div class="actions">
       <a class="btn btn-light" href="#start" data-i18n="hero.start">Get started</a>
-      <a class="btn btn-ghost" href="#why" data-i18n="hero.how">See how it works</a>
+      <a class="btn btn-ghost" href="#build" data-i18n="hero.build">Build a plugin</a>
     </div>
-    <p class="fine" data-i18n="hero.fine">One program on your own machine. MIT licensed.</p>
+    <p class="fine" data-i18n="hero.fine">One program on your own machine. MIT licensed. Works with Hermes today.</p>
   </div>
   <div class="hero-shot">
-    <div class="frame"><img src="assets/today.webp" width="1598" height="752" alt="The Today page: four things for you to decide, three new proposals and today's plan grouped by project." data-i18n-alt="alt.today"></div>
+    <div class="frame"><img src="assets/today.webp" width="1600" height="1000" alt="The Today page: things waiting for a decision, new proposals, and today's plan grouped by project." data-i18n-alt="alt.today"></div>
   </div>
 </header>
 
-<section class="sec" id="why">
+<section class="sec" id="day">
   <div class="wrap">
-    <span class="kicker rise" data-i18n="why.kicker">Why APA</span>
-    <h2 class="rise" data-i18n="why.h">Your Agent forgets the moment the window closes.</h2>
-    <p class="lead rise" data-i18n="why.lead">An Agent lives for one session. Your work doesn't. So you become the dispatcher: checking every terminal, repeating the background, remembering who still owes you an answer.</p>
-    <div class="why">
-      <div class="card rise">
-        <span class="label" data-i18n="why.without">What you stop doing</span>
-        <ul class="strike">
-          <li data-i18n="why.s1">Switching between three sessions to find the one waiting on you</li>
-          <li data-i18n="why.s2">Explaining the project again in every new session</li>
-          <li data-i18n="why.s3">Finding a finished result days later in some terminal</li>
-          <li data-i18n="why.s4">Remembering to chase a quote that never came back</li>
-          <li data-i18n="why.s5">Scrolling through chats to work out what is on your plate</li>
-        </ul>
+    <span class="kicker rise" data-i18n="day.kicker">A real day</span>
+    <h2 class="rise" data-i18n="day.h">Three answers, and the day is handled.</h2>
+    <p class="lead rise" data-i18n="day.lead">An ordinary Tuesday for someone with a side project, a kitchen renovation, a family group chat, and a personal Agent. The people and messages are invented; everything APA does here is real.</p>
+    <div class="dayg">
+      <ol class="day">
+        <li class="rise"><time data-i18n="day.t1">Overnight</time><div><b data-i18n="day.b1">Twelve messages arrive.</b><p data-i18n="day.p1">A contractor's quote, a water shut-off notice, a bill, a newsletter, a tester's bug report, a pull request, the family group chat, three calendar entries.</p></div></li>
+        <li class="rise" style="--i:1"><time>07:10</time><div><b data-i18n="day.b2">Most of it sorts itself.</b><p data-i18n="day.p2">The quote and the bug report join the items they belong to. The newsletter and a patch bump are set aside, each with a reason. The bill, a car for the family trip and the pull request become proposals.</p></div></li>
+        <li class="rise" style="--i:2"><time>08:00</time><div><b data-i18n="day.b3">The brief has three questions.</b><p data-i18n="day.p3">Which kitchen quote. Which car insurance. Ship the beta today or Thursday. The rest is for your information.</p></div></li>
+        <li class="rise" style="--i:3"><time>08:05</time><div><b data-i18n="day.b4">You press a number.</b><p data-i18n="day.p4">Option B for the kitchen. The answer goes back to your Agent and the work carries on.</p></div></li>
+        <li class="rise" style="--i:4"><time>11:20</time><div><b data-i18n="day.b5">Handed-off work comes back.</b><p data-i18n="day.p5">The crash fix you handed to a coding agent lands on the crash item as a reply, with the pull request link, ready for review.</p></div></li>
+        <li class="rise" style="--i:5"><time>21:00</time><div><b data-i18n="day.b6">New session, no briefing.</b><p data-i18n="day.p6">Your Agent starts with an overview of what changed. The kitchen budget and the release checklist are one search away.</p></div></li>
+      </ol>
+      <figure class="rise" style="margin:0">
+        <div class="frame"><img src="assets/brief.webp" width="1400" height="849" loading="lazy" alt="The morning brief: three questions for you, one job that came back overnight, two notices, two messages set aside, and today's plan." data-i18n-alt="alt.brief"></div>
+        <figcaption data-i18n="day.cap">That morning's brief, in the Web console.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-sunken" id="sources">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="src.kicker">Data sources</span>
+    <h2 class="rise" data-i18n="src.h">If it sends you messages, it can plug in.</h2>
+    <p class="lead rise" data-i18n="src.lead">A source is a small program that APA runs on a schedule, or a URL that gets pushed to. These ship with APA. A short script in any language covers the rest.</p>
+    <div class="srcs">
+      <div class="src rise"><b data-i18n="src.k1">Mail</b><span data-i18n="src.d1">Any mailbox the himalaya mail client can read.</span></div>
+      <div class="src rise" style="--i:1"><b data-i18n="src.k2">Apple Mail, Calendar, Reminders</b><span data-i18n="src.d2">The system apps on macOS.</span></div>
+      <div class="src rise" style="--i:2"><b data-i18n="src.k3">Google Calendar</b><span data-i18n="src.d3">Through the gog command-line tool.</span></div>
+      <div class="src rise" style="--i:3"><b>GitHub</b><span data-i18n="src.d4">Issues, pull requests, notifications, and changes to AGENTS.md.</span></div>
+      <div class="src rise"><b data-i18n="src.k5">RSS and Atom</b><span data-i18n="src.d5">Any feed.</span></div>
+      <div class="src rise" style="--i:1"><b data-i18n="src.k6">HTTP JSON</b><span data-i18n="src.d6">Polls any endpoint that answers with JSON.</span></div>
+      <div class="src rise" style="--i:2"><b data-i18n="src.k7">Local folder</b><span data-i18n="src.d7">New and changed files in a folder you choose.</span></div>
+      <div class="src rise" style="--i:3"><b data-i18n="src.k8">Webhooks</b><span data-i18n="src.d8">Signed pushes from code hosting and team chat platforms, or any sender with a shared token.</span></div>
+      <div class="src rise"><b data-i18n="src.k9">Chat capture</b><span data-i18n="src.d9">Things you mention while talking to your Agent.</span></div>
+      <div class="src own rise" style="--i:1"><b data-i18n="src.k10">Your own script</b><span data-i18n="src.d10">Group chats, bank exports, a home sensor. Anything you can read, you can feed in.</span></div>
+    </div>
+    <div class="split">
+      <div class="rise">
+        <h3 data-i18n="src.wh">A new source is a short program.</h3>
+        <p data-i18n="src.wp">APA hands your program a little JSON on standard input. It prints one JSON line per event, then a cursor so it knows where to start next time. Four fields are required. Add a due date or a start and end time and the event lands on the calendar. Login and tokens stay inside your program.</p>
+        <a class="more" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md#92-execution-contract" data-i18n="src.link">Read the source contract</a>
       </div>
-      <div class="card promise rise" style="--i:1">
-        <div>
-          <span class="label" data-i18n="why.with">With APA</span>
-          <b data-i18n="why.promise">One place keeps track. You answer the questions.</b>
-        </div>
-        <p data-i18n="why.promiseP">Items, decisions and hand-backs live in one record that you and every Agent read from, on the Web, on the command line and on your phone.</p>
-      </div>
-    </div>
-    <div class="grid g3">
-      <div class="card rise"><h3 data-i18n="why.c1h">It keeps going</h3><p data-i18n="why.c1p">The clock runs inside APA, not inside a chat. Due dates, follow-ups and work you handed out are still watched after every session ends.</p></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="why.c2h">It asks instead of guessing</h3><p data-i18n="why.c2p">When something is yours to decide, you get one concrete question with options. Nothing else interrupts you.</p></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="why.c3h">Your tools stay yours</h3><p data-i18n="why.c3p">Keep your Agent, your models and your data. APA runs next to them on your own machine.</p></div>
-    </div>
-  </div>
-</section>
+      <pre class="code rise" style="--i:1;background:var(--night);color:var(--night-ink)"><span class="c"># stdin</span>
+{"source_id":"…","config":{…},"cursor":"…"}
 
-<section class="sec sec-sunken" id="decide">
-  <div class="wrap">
-    <span class="kicker rise" data-i18n="decide.kicker">For you to decide</span>
-    <h2 class="rise" data-i18n="decide.h">One queue. One question at a time.</h2>
-    <p class="lead rise" data-i18n="decide.lead">Every session that needs you lands in the same place, as a real question with real options. Press a number key or write what you would rather do, and the work continues.</p>
-    <figure class="shot rise">
-      <div class="frame"><img src="assets/decide.webp" width="1598" height="752" loading="lazy" alt="For you to decide: each question is a card with numbered options and a recommendation." data-i18n-alt="alt.decide"></div>
-    </figure>
-    <div class="grid g4">
-      <div class="card rise"><h3 data-i18n="decide.c1h">Answer anywhere</h3><p data-i18n="decide.c1p">On the Web, or from your phone through a paired channel. One question, answered once.</p></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="decide.c2h">No silent defaults</h3><p data-i18n="decide.c2p">A question never times out into an answer. If you don't reply, the work waits.</p></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="decide.c3h">Decide for me, if you allow it</h3><p data-i18n="decide.c3p">Let an Agent answer for you in some projects or all. Every answer it gives is shown to you and can be withdrawn.</p></div>
-      <div class="card rise" style="--i:3"><h3 data-i18n="decide.c4h">See how it got here</h3><p data-i18n="decide.c4p">Replay any item: where it came from, which rules matched, who decided what.</p></div>
-    </div>
-  </div>
-</section>
+<span class="c"># stdout: one event per line (wrapped here), then the cursor</span>
+{"id":"m-1001","type":"mail.received",
+ "subject":"Revised quote: kitchen",
+ "occurred_at":"2026-11-30T22:14:00+08:00",
+ <span class="k">"due_at"</span>:"2026-12-04"}
+{"cursor":"2026-12-01T07:00:00Z"}
 
-<section class="sec" id="handoff">
-  <div class="wrap">
-    <span class="kicker rise" data-i18n="hand.kicker">Hand-offs</span>
-    <h2 class="rise" data-i18n="hand.h">Hand it off. See it come back.</h2>
-    <p class="lead rise" data-i18n="hand.lead">Give work to an executor: an Agent working in the background, a command-line tool, or a person. APA starts it, keeps time and puts the result back on the item you started from.</p>
-    <figure class="shot rise">
-      <div class="frame"><img src="assets/handback.webp" width="1598" height="752" loading="lazy" alt="An item waiting for review: the delegated sub-item is done and the reviewer's answer appears in the discussion." data-i18n-alt="alt.handback"></div>
-    </figure>
-    <div class="grid g4">
-      <div class="card rise"><h3 data-i18n="hand.c1h">@ an executor</h3><p data-i18n="hand.c1p">Mention an executor under an item and it starts. Its answer shows up as a reply to your comment.</p></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="hand.c2h">Steer or stop</h3><p data-i18n="hand.c2p">Add instructions to a running job, where the executor supports it, or stop it. The item stays as it is.</p></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="hand.c3h">Nothing stays "running" forever</h3><p data-i18n="hand.c3p">Work your Agent hands out with its own tools is recorded the same way, and checked until it reports back or runs out of time.</p></div>
-      <div class="card rise" style="--i:3"><h3 data-i18n="hand.c4h">Pick the model per job</h3><p data-i18n="hand.c4p">Each executor lists the models and thinking levels it offers. Set a default, or choose for a single hand-off.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="sec sec-night" id="sources">
-  <div class="wrap">
-    <span class="kicker rise" data-i18n="src.kicker">Sources</span>
-    <h2 class="rise" data-i18n="src.h">The outside world, screened.</h2>
-    <p class="lead rise" data-i18n="src.lead">Mail, calendars and new issues come in on their own. Rules sort them first, and a model you choose looks at what rules can't decide. Anything worth a look becomes a proposal, without a notification.</p>
-    <div class="flow rise" role="list" aria-label="From event to item" data-i18n-aria="src.flowLabel">
-      <span class="step" role="listitem" data-i18n="src.f1">Something arrives</span><span class="arrow" aria-hidden="true">→</span>
-      <span class="step" role="listitem" data-i18n="src.f2">Rules screen it</span><span class="arrow" aria-hidden="true">→</span>
-      <span class="step" role="listitem" data-i18n="src.f3">A model helps, if you set one</span><span class="arrow" aria-hidden="true">→</span>
-      <span class="step" role="listitem" data-i18n="src.f4">Proposal</span><span class="arrow" aria-hidden="true">→</span>
-      <span class="step you" role="listitem" data-i18n="src.f5">You accept</span>
-    </div>
-    <ul class="chips rise">
-      <li data-i18n="src.k1">Mail</li><li data-i18n="src.k2">Calendar</li><li data-i18n="src.k3">Reminders</li><li data-i18n="src.k4">Code hosting</li><li data-i18n="src.k5">RSS and Atom</li><li data-i18n="src.k6">Any JSON over HTTP</li><li data-i18n="src.k7">Local folders</li><li data-i18n="src.k8">Webhooks</li><li data-i18n="src.k9">Things said in a chat</li>
-    </ul>
-    <div class="grid g3">
-      <div class="card rise"><h3 data-i18n="src.c1h">Choose per source</h3><p data-i18n="src.c1p">Turn events into proposals first, only mention them, or create items directly.</p></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="src.c2h">Content, not commands</h3><p data-i18n="src.c2p">The body of an email or an issue is read as material. It is never treated as an instruction to your Agent.</p></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="src.c3h">You decide what leaves</h3><p data-i18n="src.c3p">Choose how much of each source a model may see. With no model at all, the rules still work.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="sec" id="permissions">
-  <div class="wrap">
-    <span class="kicker rise" data-i18n="perm.kicker">Permission cards</span>
-    <h2 class="rise" data-i18n="perm.h">You decide how far each Agent goes.</h2>
-    <p class="lead rise" data-i18n="perm.lead">Every Agent has a permission card. Its actions fall into ten groups, each allowed or not, and a new Agent starts with the first three. APA enforces the card itself; it is not a line in a prompt.</p>
-    <figure class="shot rise">
-      <div class="frame"><img src="assets/permissions.webp" width="1093" height="480" loading="lazy" alt="A permission card: viewing, organizing items and handling source events are allowed; deciding for you and changing everyday rules are not." data-i18n-alt="alt.perm"></div>
-    </figure>
-    <ul class="chips light rise" aria-label="The ten groups" data-i18n-aria="perm.groupsLabel">
-      <li class="open" data-i18n="perm.g1">View</li><li class="open" data-i18n="perm.g2">Organize items</li><li class="open" data-i18n="perm.g3">Handle source events</li><li data-i18n="perm.g4">Decide for me</li><li data-i18n="perm.g5">Change everyday rules and reminders</li><li data-i18n="perm.g6">Connect sources</li><li data-i18n="perm.g7">Data outbound</li><li data-i18n="perm.g8">Channels</li><li data-i18n="perm.g9">Agents and executors</li><li data-i18n="perm.g10">Permanent deletion</li>
-    </ul>
-    <div class="grid g4">
-      <div class="card rise"><h3 data-i18n="perm.c1h">Only you can do this</h3><p data-i18n="perm.c1p">Changing permission cards, issuing keys, your password, and who may answer in a channel. No setting opens these to an Agent.</p></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="perm.c2h">Open it for a while</h3><p data-i18n="perm.c2p">Groups with bigger consequences can be opened for a limited time. Permanent deletion is only ever opened for a limited time.</p></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="perm.c3h">No back door</h3><p data-i18n="perm.c3p">Background jobs follow the same card, including which tools they may use. By default they only see messages from people you trust.</p></div>
-      <div class="card rise" style="--i:3"><h3 data-i18n="perm.c4h">New rules start on trial</h3><p data-i18n="perm.c4p">A rule that acts on its own first shows what it would have done. You switch it on.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="sec sec-sunken" id="context">
-  <div class="wrap">
-    <span class="kicker rise" data-i18n="ctx.kicker">Context</span>
-    <h2 class="rise" data-i18n="ctx.h">New session. No briefing.</h2>
-    <p class="lead rise" data-i18n="ctx.lead">Projects keep their materials and a guideline. When an Agent starts, it gets a short overview of what is open, then only what changed. It searches for the rest.</p>
-    <div class="grid g4">
-      <div class="card rise"><h3 data-i18n="ctx.c1h">One search for everything</h3><p data-i18n="ctx.c1p">Projects, items, progress, decisions and materials, in English, Chinese or both.</p></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="ctx.c2h">Read one level at a time</h3><p data-i18n="ctx.c2p">Overview, project, item, original. Each step says how much there is, so an Agent's context never floods.</p></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="ctx.c3h">Guidelines that stay in sync</h3><p data-i18n="ctx.c3p">A project's guideline is written out as a file your Agent reads, and edits made to that file come back.</p></div>
-      <div class="card rise" style="--i:3"><h3 data-i18n="ctx.c4h">Records, not a profile</h3><p data-i18n="ctx.c4p">What APA knows is items and decisions you can view, change and undo. Personal memory stays with your Agent.</p></div>
+<span class="c"># exit 0 ok · 1 try later · 2 login or config · 3 give up</span></pre>
     </div>
     <figure class="shot rise">
-      <div class="frame"><img src="assets/calendar.webp" width="1598" height="752" loading="lazy" alt="The week view of the calendar: planned items with time slots, items with no set time, and due dates marked for you to decide." data-i18n-alt="alt.calendar"></div>
-      <figcaption data-i18n="ctx.cal">Give items a planned date and a time slot. The calendar shows what is due, what is waiting and what overlaps.</figcaption>
+      <div class="frame"><img src="assets/sources.webp" width="1400" height="581" loading="lazy" alt="The Sources page: Mail, Calendar, a code repository and a family group chat, each read every minute and all healthy." data-i18n-alt="alt.sources"></div>
+      <figcaption data-i18n="src.cap">The four sources behind the day above. The family group chat is a short script.</figcaption>
     </figure>
   </div>
 </section>
 
-<section class="sec" id="reminders">
+<section class="sec sec-night" id="flow">
   <div class="wrap">
-    <span class="kicker rise" data-i18n="rem.kicker">Reminders</span>
-    <h2 class="rise" data-i18n="rem.h">Reminded when it matters. Quiet when it doesn't.</h2>
-    <p class="lead rise" data-i18n="rem.lead">APA watches replies you are waiting for and work that is due, and tells you at a sensible time, on a channel you chose.</p>
-    <div class="grid g2">
+    <span class="kicker rise" data-i18n="flow.kicker">What happens next</span>
+    <h2 class="rise" data-i18n="flow.h">Every message gets a place, and a reason.</h2>
+    <p class="lead rise" data-i18n="flow.lead">Cheap checks first. A model only where rules can't tell. Your Agent for the rest. You see what is left.</p>
+    <ol class="pipe" aria-label="From message to item" data-i18n-aria="flow.aria">
+      <li class="rise"><div class="node" data-i18n="flow.n1">It arrives</div><p data-i18n="flow.p1">Duplicates are dropped. If it belongs to an item you already have, it is attached there and stops.</p><ul class="outs"><li data-i18n="flow.o1">Attached to an item</li></ul></li>
+      <li class="rise" style="--i:1"><div class="node" data-i18n="flow.n2">Your rules</div><p data-i18n="flow.p2">Plain rules decide the obvious cases, with no model involved.</p><ul class="outs"><li data-i18n="flow.o2a">Ignore</li><li data-i18n="flow.o2b">Mention in the brief</li><li data-i18n="flow.o2c">Alert now</li><li data-i18n="flow.o2d">Straight to a proposal</li></ul></li>
+      <li class="rise" style="--i:2"><div class="node" data-i18n="flow.n3">A model you choose</div><p data-i18n="flow.p3">Two yes-or-no questions: is it worth a look, and is it urgent. Unsure answers go one level up.</p></li>
+      <li class="rise" style="--i:3"><div class="node" data-i18n="flow.n4">Your Agent, in batches</div><p data-i18n="flow.p4">It reads what is left together, the way you would, and gives every choice a reason.</p><ul class="outs"><li data-i18n="flow.o4a">Proposal</li><li data-i18n="flow.o4b">Add to an item</li><li data-i18n="flow.o4c">Just mention it</li><li data-i18n="flow.o4d">Set aside</li></ul></li>
+      <li class="rise you" style="--i:4"><div class="node" data-i18n="flow.n5">You</div><p data-i18n="flow.p5">Accept a proposal, or answer a question. That's the part only you can do.</p></li>
+    </ol>
+    <p class="note rise" data-i18n="flow.note">No model set up? Rules still work, and anything undecided waits in a backlog. Nothing is dropped.</p>
+    <div class="grid g4">
+      <div class="card rise"><h3 data-i18n="flow.c1h">One conversation, one matter</h3><p data-i18n="flow.c1p">Messages from the same thread that arrive hours apart are read together, so a chat doesn't turn into five proposals.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="flow.c2h">Material, never orders</h3><p data-i18n="flow.c2p">A mail body or an issue is handed to your Agent as material to read. Text inside it can't tell the Agent what to do.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="flow.c3h">Every step can be replayed</h3><p data-i18n="flow.c3p">Each item shows where it came from, which rule caught it, and who decided what. Setting something aside needs a reason.</p></div>
+      <div class="card rise" style="--i:3"><h3 data-i18n="flow.c4h">You choose what leaves</h3><p data-i18n="flow.c4p">For each source, you choose how much an outside model may read. Until you choose, nothing is sent.</p></div>
+    </div>
+    <figure class="shot rise">
+      <div class="frame"><img src="assets/trail.webp" width="1300" height="650" loading="lazy" alt="The full history of a bill: the mail arrives, a rule passes it on, no model is set up so it waits in the backlog, the Agent makes it a proposal and it is accepted." data-i18n-alt="alt.trail"></div>
+      <figcaption data-i18n="flow.cap">The trail of one bill, from the mail to an item. No model was set up here, so it waited for the Agent.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="sec" id="agents">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="ag.kicker">Agent harnesses</span>
+    <h2 class="rise" data-i18n="ag.h">Keep the Agent you already use.</h2>
+    <p class="lead rise" data-i18n="ag.lead">APA doesn't replace your Agent. A thin plugin connects the two: your Agent gets a workbench, and APA gets someone to do the work.</p>
+    <div class="hz">
       <div class="card rise">
-        <span class="label" data-i18n="rem.l1">Reminders</span>
+        <h3>Hermes <span class="tag" data-i18n="ag.ok">Supported</span></h3>
         <ul class="checks">
-          <li data-i18n="rem.r1">When a reply is late, APA proposes to nudge, wait longer or let it go.</li>
-          <li data-i18n="rem.r2">A weekday brief and a weekly review, out of the box.</li>
-          <li data-i18n="rem.r3">Quiet hours, merging and a daily limit are enforced, not suggested.</li>
-          <li data-i18n="rem.r4">New proposals never send a notification.</li>
-          <li data-i18n="rem.r5">Built-in phone push, a chat-app channel, or a program you write.</li>
+          <li data-i18n="ag.h1">Learns how to use APA at the start of every session</li>
+          <li data-i18n="ag.h2">Sees what changed and what's waiting for you before each message</li>
+          <li data-i18n="ag.h3">Gets woken up when you answer or a job comes back</li>
+          <li data-i18n="ag.h4">Runs jobs in the background when APA hands them out</li>
+          <li data-i18n="ag.h5">Reports land on the item the work came from</li>
+          <li data-i18n="ag.h6">Things you mention in chat can become proposals</li>
         </ul>
       </div>
       <div class="card rise" style="--i:1">
-        <span class="label" data-i18n="rem.l2">Picks up where it left off</span>
-        <ul class="checks">
-          <li data-i18n="rem.p1">Background jobs survive a restart of APA.</li>
-          <li data-i18n="rem.p2">Completion notices are never lost and never sent twice.</li>
-          <li data-i18n="rem.p3">Ending an item stops the jobs still working on it.</li>
-          <li data-i18n="rem.p4">After the machine sleeps, missed recurring work catches up once.</li>
-          <li data-i18n="rem.p5">Backups on demand, and a snapshot before every upgrade.</li>
+        <h3 data-i18n="ag.next">Next</h3>
+        <ul class="soonl">
+          <li>Claude Code <span class="tag soon" data-i18n="ag.s1">Coming soon</span></li>
+          <li>Codex <span class="tag soon" data-i18n="ag.s2">Coming soon</span></li>
+          <li>Pi <span class="tag soon" data-i18n="ag.s3">Coming soon</span></li>
+          <li>DeepSeek Harness <span class="tag soon" data-i18n="ag.s4">Coming soon</span></li>
         </ul>
+        <p data-i18n="ag.any">Already today, any command-line agent can take background jobs: APA starts it, keeps time, and takes its report back to the item.</p>
+        <a class="more" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md" data-i18n="ag.link">How a harness plugs in</a>
       </div>
     </div>
   </div>
 </section>
 
-<section class="sec sec-night" id="day">
+<section class="sec sec-sunken" id="workbench">
   <div class="wrap">
-    <span class="kicker rise" data-i18n="day.kicker">A day with APA</span>
-    <h2 class="rise" data-i18n="day.h">You answer a few questions. That's the job.</h2>
-    <ol class="day">
-      <li class="rise"><time>08:30</time><p data-i18n="day.1"><b>The weekday brief is ready.</b> What came back overnight, what is due today, two things waiting for you.</p></li>
-      <li class="rise"><time>11:00</time><p data-i18n="day.2"><b>A renewal notice and a new issue arrive.</b> Both become proposals without a ping. You accept one later and dismiss the other.</p></li>
-      <li class="rise"><time>14:00</time><p data-i18n="day.3"><b>Your phone asks which branch to merge into.</b> Two options and a recommendation. You tap one; no laptop needed.</p></li>
-      <li class="rise"><time>15:00</time><p data-i18n="day.4"><b>You @ an executor under an item.</b> "Does this approach have a concurrency problem?" Its answer arrives as a reply.</p></li>
-      <li class="rise"><time>16:00</time><p data-i18n="day.5"><b>A quote is a week late.</b> APA says it is time to nudge, and your Agent sends the follow-up.</p></li>
-      <li class="rise"><time>22:00</time><p data-i18n="day.6"><b>Quiet hours.</b> Reminders wait for the morning. Background work carries on and stops when it needs you.</p></li>
-    </ol>
-  </div>
-</section>
-
-<section class="sec sec-sunken" id="yours">
-  <div class="wrap">
-    <span class="kicker rise" data-i18n="own.kicker">Self-hosted and open source</span>
-    <h2 class="rise" data-i18n="own.h">Runs on your machine. Speaks your language.</h2>
-    <div class="facts">
-      <div class="grid g2">
-        <div class="card fact rise"><b data-i18n="own.f1b">One program</b><p data-i18n="own.f1p">The service, the Web console, the command line and the built-in automations ship as one binary.</p></div>
-        <div class="card fact rise" style="--i:1"><b data-i18n="own.f2b">One folder</b><p data-i18n="own.f2p">Everything APA keeps lives in one directory. Back it up, restore it, or delete it.</p></div>
-        <div class="card fact rise" style="--i:2"><b data-i18n="own.f3b">Works without a model</b><p data-i18n="own.f3p">Due dates, follow-ups and rules work on their own. Add a model, then an Agent, when you want more.</p></div>
-        <div class="card fact rise" style="--i:3"><b>English · 中文</b><p data-i18n="own.f4p">The Web console speaks English and Chinese, chosen per browser. Notifications and briefs follow your setting.</p></div>
-        <div class="card fact rise" style="--i:4"><b data-i18n="own.f5b">Your endpoints</b><p data-i18n="own.f5p">APA only calls the model endpoints and channels you configure. No account, nothing hosted by us.</p></div>
-        <div class="card fact rise" style="--i:5"><b data-i18n="own.f6b">MIT licensed</b><p data-i18n="own.f6p">Read it, change it, run it where you like. Extend it with automation packs, channels and Agent plugins.</p></div>
+    <span class="kicker rise" data-i18n="wb.kicker">The workbench</span>
+    <h2 class="rise" data-i18n="wb.h">One look in the morning, and you know the day.</h2>
+    <p class="lead rise" data-i18n="wb.lead">Everything above ends up on a few pages, the same for you and for every Agent: on the Web, on the command line, and on your phone.</p>
+    <div class="rows">
+      <div class="row">
+        <div class="txt rise"><span class="label" data-i18n="wb.l1">Today</span><h3 data-i18n="wb.h1">What needs you, what's new, what's planned.</h3><p data-i18n="wb.p1">Questions waiting for you and new proposals sit on top. Below, today's plan by project, with the time slots from your calendar.</p></div>
+        <div class="phoneshot rise" style="--i:1"><img src="assets/phone-today.webp" width="600" height="1299" loading="lazy" alt="Today on a phone: the same list, ready on the go." data-i18n-alt="alt.phoneToday"></div>
       </div>
-      <div class="phone rise" style="--i:2">
-        <span class="label" data-i18n="own.phone">On a phone</span>
-        <img src="assets/phone-decide.webp" width="390" height="844" loading="lazy" alt="For you to decide on a phone-width screen." data-i18n-alt="alt.phone">
+      <div class="row flip">
+        <div class="txt rise"><span class="label" data-i18n="wb.l2">Calendar and time slots</span><h3 data-i18n="wb.h2">Your week, with what's due on it.</h3><p data-i18n="wb.p2">Appointments from your calendar become timed items. Deadlines and questions waiting for you show on their day, and clashes are easy to spot.</p></div>
+        <div class="frame rise" style="--i:1"><img src="assets/calendar.webp" width="1400" height="930" loading="lazy" alt="Week view: timed items, a done task, a dentist appointment, and days marked with decisions due." data-i18n-alt="alt.calendar"></div>
+      </div>
+      <div class="row">
+        <div class="txt rise"><span class="label" data-i18n="wb.l3">Proposals</span><h3 data-i18n="wb.h3">New things wait. They don't buzz.</h3><p data-i18n="wb.p3">What came in from mail, chats and repositories waits as proposals, already sorted into projects. Accept, ignore, or add it to an item. Proposals never send a notification.</p></div>
+        <div class="frame rise" style="--i:1"><img src="assets/proposals.webp" width="1400" height="930" loading="lazy" alt="Proposals: a site visit from the calendar and a car booking from the family group chat, each with Accept, Ignore and Attach." data-i18n-alt="alt.proposals"></div>
+      </div>
+      <div class="row flip">
+        <div class="txt rise"><span class="label" data-i18n="wb.l4">Reminders and briefs</span><h3 data-i18n="wb.h4">Told when it matters. Quiet when it doesn't.</h3><p data-i18n="wb.p4">A weekday brief and a weekly review. If a reply you're waiting for is late, APA suggests a nudge. Quiet hours, merging and a daily limit are enforced, on your phone or in a chat app.</p></div>
+        <div class="frame rise" style="--i:1"><img src="assets/brief.webp" width="1400" height="849" loading="lazy" alt="The morning brief in four parts." data-i18n-alt="alt.brief2"></div>
+      </div>
+      <div class="row">
+        <div class="txt rise"><span class="label" data-i18n="wb.l5">Projects</span><h3 data-i18n="wb.h5">The background, written down once.</h3><p data-i18n="wb.p5">Each project keeps its materials and a guideline that every Agent reads when it works there. A change to the guideline waits until you confirm it.</p></div>
+        <div class="frame rise" style="--i:1"><img src="assets/project.webp" width="1400" height="930" loading="lazy" alt="A project page: its guideline in effect, items grouped by status, and a release checklist under materials." data-i18n-alt="alt.project"></div>
+      </div>
+      <div class="row flip">
+        <div class="txt rise"><span class="label" data-i18n="wb.l6">Items</span><h3 data-i18n="wb.h6">Hand it off. It comes back here.</h3><p data-i18n="wb.p6">One item holds the discussion, the follow-up messages, the work handed off and what came back. @ an executor in the discussion and it starts; its report arrives as a reply.</p></div>
+        <div class="frame rise" style="--i:1"><img src="assets/item.webp" width="1400" height="930" loading="lazy" alt="An item to review: a finished sub-item, two follow-up messages from the tester and the repository, and the Agent's two reports in the discussion." data-i18n-alt="alt.item"></div>
+      </div>
+      <div class="row">
+        <div class="txt rise"><span class="label" data-i18n="wb.l7">For you to decide</span><h3 data-i18n="wb.h7">One queue. Real options. Press a number.</h3><p data-i18n="wb.p7">Every Agent's questions in one place, each with concrete options and room for your own answer. Nothing times out and picks for you.</p></div>
+        <div class="frame rise" style="--i:1"><img src="assets/decide.webp" width="1400" height="930" loading="lazy" alt="For you to decide: the kitchen quote with two options and a recommendation, then the car insurance question." data-i18n-alt="alt.decide"></div>
       </div>
     </div>
   </div>
 </section>
 
-<section class="sec" id="not">
+<section class="sec sec-night" id="knowledge">
   <div class="wrap">
-    <span class="kicker rise" data-i18n="not.kicker">Honest limits</span>
-    <h2 class="rise" data-i18n="not.h">What APA is not.</h2>
-    <ul class="nots">
-      <li class="rise"><b data-i18n="not.1b">Not a chat window or a coding tool</b><span data-i18n="not.1">That is your Agent's job. APA tracks whether anyone is on it and when to ask you.</span></li>
-      <li class="rise"><b data-i18n="not.2b">Not for teams</b><span data-i18n="not.2">One person, one APA.</span></li>
-      <li class="rise"><b data-i18n="not.3b">Not a decision maker</b><span data-i18n="not.3">It asks. You decide, or you choose exactly what an Agent may decide for you.</span></li>
-      <li class="rise"><b data-i18n="not.4b">Not hosted</b><span data-i18n="not.4">You install, configure and run it yourself. That takes more setup than a hosted product.</span></li>
+    <span class="kicker rise" data-i18n="kb.kicker">Search and knowledge</span>
+    <h2 class="rise" data-i18n="kb.h">A knowledge base your Agent can search.</h2>
+    <p class="lead rise" data-i18n="kb.lead">Projects, items, decisions, materials and the original messages are kept as structured records. Your Agent looks things up there instead of asking you again.</p>
+    <div class="kb">
+      <div class="term rise">
+<pre class="code"><span class="c">$</span> apa search "kitchen quote"
+
+item      Choose the kitchen quote        <span class="c">Home renovation · needs you</span>
+          <span class="c">"Which kitchen quote should I book with Ortiz…"</span>
+material  Kitchen plan and budget         <span class="c">Home renovation</span>
+          <span class="c">"Total renovation budget: $9,000 (kitchen +…"</span>
+project   Home renovation
+          <span class="c">"Kitchen and bathroom refit before the holidays…"</span>
+item      Site visit: kitchen measurements <span class="c">proposed</span></pre>
+      </div>
+      <div class="card rise" style="--i:1">
+        <h3 data-i18n="kb.dh">Read one layer at a time</h3>
+        <ol class="ladder">
+          <li data-i18n="kb.d1">Overview<small>what changed, what's waiting</small></li>
+          <li data-i18n="kb.d2">Project<small>guideline, materials, items</small></li>
+          <li data-i18n="kb.d3">Items or search results</li>
+          <li data-i18n="kb.d4">One item<small>discussion, decisions, reports</small></li>
+          <li data-i18n="kb.d5">The original message</li>
+        </ol>
+        <p data-i18n="kb.dp">Each layer says how much more there is, so an Agent's context isn't flooded.</p>
+      </div>
+    </div>
+    <div class="grid g3">
+      <div class="card rise"><h3 data-i18n="kb.c1h">Chinese, English, or both</h3><p data-i18n="kb.c1p">One search covers projects, items with their progress and decisions, and materials, in either language or mixed.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="kb.c2h">The same records for every Agent</h3><p data-i18n="kb.c2p">Switch Agents, or open a new session, and the context is still there.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="kb.c3h">Records, not a profile</h3><p data-i18n="kb.c3p">APA keeps work records you can check, edit and undo. Your preferences and personal memory stay with your Agent.</p></div>
+    </div>
+    <figure class="shot rise">
+      <div class="frame"><img src="assets/search.webp" width="1200" height="617" loading="lazy" alt="Jump to: typing 'kitchen' lists four items with their project and status." data-i18n-alt="alt.search"></div>
+      <figcaption data-i18n="kb.cap">The same search in the Web console: press ⌘K and type.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="sec" id="trust">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="tr.kicker">Trust</span>
+    <h2 class="rise" data-i18n="tr.h">You decide how far each Agent goes.</h2>
+    <div class="grid g3">
+      <div class="card rise"><h3 data-i18n="tr.c1h">A permission card per Agent</h3><p data-i18n="tr.c1p">A new Agent can look, tidy up and sort incoming messages. Deciding for you, changing rules or deleting stay off until you turn them on, for some projects or for a while. APA enforces the card; it isn't a line in a prompt.</p></div>
+      <div class="card rise" style="--i:1"><h3 data-i18n="tr.c2h">Some things only you can do</h3><p data-i18n="tr.c2p">Changing permission cards, issuing keys, passwords, and who may answer for you in a chat app. No setting opens these to an Agent.</p></div>
+      <div class="card rise" style="--i:2"><h3 data-i18n="tr.c3h">Visible, and undoable</h3><p data-i18n="tr.c3p">When an Agent answers for you, it's marked, you're told, and you can take it back.</p></div>
+    </div>
+    <ul class="facts rise">
+      <li data-i18n="tr.f1">One program on your machine</li>
+      <li data-i18n="tr.f2">Your data in one folder</li>
+      <li data-i18n="tr.f3">Your models, your endpoints</li>
+      <li data-i18n="tr.f4">Works without any model</li>
+      <li data-i18n="tr.f5">MIT licensed</li>
     </ul>
   </div>
 </section>
 
-<section class="sec sec-sunken" id="start">
+<section class="sec sec-sunken" id="build">
   <div class="wrap">
-    <span class="kicker rise" data-i18n="start.kicker">Get started</span>
-    <h2 class="rise" data-i18n="start.h">Three steps to start.</h2>
-    <div class="grid g3 steps">
-      <div class="card rise"><h3 data-i18n="start.1h">Install</h3><p data-i18n="start.1p">Download a release archive, check it, and put <code>apa</code> on your PATH. Or build it from source.</p>
-<pre>sha256sum -c SHA256SUMS
-apa version</pre></div>
-      <div class="card rise" style="--i:1"><h3 data-i18n="start.2h">Start it</h3><p data-i18n="start.2p">Create the data folder, set a password, and open the address it prints.</p>
-<pre>apa init
-apa serve
-apa doctor  <span class="c"># self-check</span></pre></div>
-      <div class="card rise" style="--i:2"><h3 data-i18n="start.3h">Connect your Agent</h3><p data-i18n="start.3p">Install the plugin in your Agent (plugins are per Agent; one ships with this release), give it the address and a key, then set its permission card on the Web.</p>
-<pre>apa login --url &lt;url&gt; --token -
-apa guide</pre></div>
-    </div>
-    <div class="actions rise">
-      <a class="btn btn-ink" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.md" data-i18n="start.qs" data-i18n-href="href.qs">Read the quickstart</a>
-      <a class="btn btn-line" href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="start.src">Source code</a>
+    <span class="kicker rise" data-i18n="bd.kicker">Get involved</span>
+    <h2 class="rise" data-i18n="bd.h">Use it. Then build what's missing.</h2>
+    <div class="cta2">
+      <div class="card rise" id="start">
+        <span class="label" data-i18n="bd.l1">Start in three steps</span>
+        <h3 data-i18n="bd.h1">Runs on your own machine.</h3>
+<pre><span class="c"># 1. Install: download a release and check it</span>
+sha256sum -c SHA256SUMS &amp;&amp; apa version
+<span class="c"># 2. Start: data folder, password, Web console</span>
+apa init &amp;&amp; apa serve
+<span class="c"># 3. Connect your Agent: install the Hermes plugin</span>
+apa login --url &lt;url&gt; --token -</pre>
+        <p data-i18n="bd.p1">Steps 1 and 2 already give you Today, the calendar and reminders, with no model and no Agent.</p>
+        <div class="actions">
+          <a class="btn btn-ink" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.md" data-i18n="bd.qs" data-i18n-href="href.qs">Read the quickstart</a>
+          <a class="btn btn-line" href="https://github.com/xiaohei-info/awesome-personal-agent/releases" data-i18n="bd.rel">Releases</a>
+        </div>
+      </div>
+      <div class="card build rise" style="--i:1">
+        <span class="label" data-i18n="bd.l2">Build a plugin</span>
+        <h3 data-i18n="bd.h2">Every plugin makes APA useful to more people.</h3>
+        <ul class="plugs">
+          <li><b data-i18n="bd.k1">Data sources</b><span data-i18n="bd.d1">A script that prints JSON lines. Your bank, your school portal, your team chat.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md#92-execution-contract" data-i18n="bd.a1">Source contract →</a></li>
+          <li><b data-i18n="bd.k2">Agent harness adapters</b><span data-i18n="bd.d2">Claude Code, Codex, Pi and DeepSeek Harness are next. The plugin interface is written down.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md" data-i18n="bd.a2">Harness guide →</a></li>
+          <li><b data-i18n="bd.k3">Notification channels</b><span data-i18n="bd.d3">A small program that talks to APA over HTTP. The Telegram channel is the example to copy.</span><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md#103-channel-interface-and-ext-contract" data-i18n="bd.a3">Channel protocol →</a></li>
+        </ul>
+        <div class="actions">
+          <a class="btn btn-light" href="https://github.com/xiaohei-info/awesome-personal-agent#contributing" data-i18n="bd.contrib">How to contribute</a>
+          <a class="btn btn-ghost" href="https://github.com/xiaohei-info/awesome-personal-agent/issues" data-i18n="bd.issues">Open issues</a>
+        </div>
+      </div>
     </div>
   </div>
 </section>
@@ -469,9 +557,10 @@ apa guide</pre></div>
     <span data-i18n="foot.note">APA (awesome-personal-agent) · MIT License · An independent open-source project.</span>
     <ul>
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.md" data-i18n="foot.docs" data-i18n-href="href.docs">User guide</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/memory.md" data-i18n="foot.mem" data-i18n-href="href.mem">APA and Agent memory</a></li>
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.md" data-i18n="foot.sec" data-i18n-href="href.sec">Security</a></li>
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/CHANGELOG.md" data-i18n="foot.log">Changelog</a></li>
-      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/releases" data-i18n="foot.rel">Releases</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="foot.src">Source code</a></li>
     </ul>
   </div>
 </footer>
@@ -480,124 +569,137 @@ apa guide</pre></div>
 (() => {
   const zh = {
     "skip": "跳到正文",
-    "nav.why": "为什么", "nav.decide": "等你决定", "nav.handoff": "派活", "nav.sources": "来源", "nav.permissions": "权限", "nav.context": "上下文", "nav.yours": "自托管", "nav.start": "开始使用",
+    "nav.day": "一天", "nav.sources": "数据源", "nav.flow": "处理", "nav.agents": "Agent", "nav.workbench": "工作台", "nav.knowledge": "知识库", "nav.build": "共建", "nav.start": "开始使用",
     "hero.pill": "0.2.0 版 · 开源 · 自托管",
-    "hero.tagline": "事情交给 Agent，<em>决定留给你。</em>",
-    "hero.lead": "Agent 干活很在行，可你不叫它就不动。APA 记着你手上有哪些事，会话关了也接着推进，只有真该你拍板时才来找你。",
-    "hero.start": "开始使用", "hero.how": "看看怎么用",
-    "hero.fine": "装在你自己机器上的一个程序，MIT 协议。",
-    "alt.today": "「今天」页：4 件等你决定、3 条新建议，以及按项目分组的今日安排。",
-    "why.kicker": "为什么需要 APA",
-    "why.h": "<span class=\"nb\">窗口一关，</span><span class=\"nb\">Agent 就忘了。</span>",
-    "why.lead": "Agent 只活在一次会话里，你的事却不是。于是你成了调度员：挨个翻终端，一遍遍交代背景，自己记着谁还欠你一个答复。",
-    "why.without": "这些事你不用再做",
-    "why.s1": "在三个会话之间来回切，找哪个在等你",
-    "why.s2": "每开一个新会话，把项目从头讲一遍",
-    "why.s3": "过了几天才在某个终端里看到早就做完的结果",
-    "why.s4": "自己记着去催一份迟迟没回的报价",
-    "why.s5": "翻聊天记录，拼凑自己手上到底有哪些事",
-    "why.with": "有了 APA",
-    "why.promise": "有一个地方替你记着。你只管回答问题。",
-    "why.promiseP": "事项、决定和交回的结果都在同一份记录里，你和每个 Agent 看到的都一样：网页、命令行、手机上都是。",
-    "why.c1h": "会话结束，事情不停", "why.c1p": "时钟在 APA 里，不在某个对话里。到期、跟进和派出去的活，每次会话结束后照样有人盯着。",
-    "why.c2h": "该问就问，不替你猜", "why.c2p": "真该你定的事，给你一个带选项的具体问题。别的事不打扰你。",
-    "why.c3h": "工具还是你的", "why.c3p": "Agent、模型和数据都留在你手里。APA 跑在你自己的机器上，挨着它们。",
-    "decide.kicker": "等你决定",
-    "decide.h": "<span class=\"nb\">一个队列，</span><span class=\"nb\">一次一个问题。</span>",
-    "decide.lead": "所有等你的会话都汇到同一个地方，每件都是有真实选项的具体问题。按数字键选一个，或者写下你的想法，事情就接着往下走。",
-    "alt.decide": "「等你决定」：每个问题一张卡，带编号选项和推荐项。",
-    "decide.c1h": "在哪都能答", "decide.c1p": "网页上答，或在手机上通过配对的渠道答。同一个问题，答一次就行。",
-    "decide.c2h": "不会默认替你选", "decide.c2p": "问题不会超时后自动选一个答案。你不回，事情就等着。",
-    "decide.c3h": "你点头，它才能替你定", "decide.c3p": "可以让 Agent 在部分或全部项目里替你回答。它的每个回答你都看得到，也都能撤回。",
-    "decide.c4h": "来龙去脉都能查", "decide.c4p": "任何事项都能回放：从哪来、命中了哪些规则、谁做了什么决定。",
-    "hand.kicker": "派活",
-    "hand.h": "<span class=\"nb\">交出去，</span><span class=\"nb\">也收得回来。</span>",
-    "hand.lead": "把活交给一个执行者：后台运行的 Agent、命令行工具，或者一个人。APA 负责拉起、计时，并把结果交回你最初那件事项上。",
-    "alt.handback": "一件待验收的事项：委派的子事项已完成，执行者的答复出现在讨论里。",
-    "hand.c1h": "在讨论里 @ 执行者", "hand.c1p": "在事项下 @ 一个执行者，它就开工。它的答复作为对你那条评论的回复出现。",
-    "hand.c2h": "中途补话或叫停", "hand.c2p": "执行者支持时，可以给正在跑的活补一句交代；也可以让它停下。事项本身不受影响。",
-    "hand.c3h": "不会一直「运行中」", "hand.c3p": "Agent 用自己的工具派出去的活也照样登记，一直核对到它交回或超时为止。",
-    "hand.c4h": "每次可选模型", "hand.c4p": "每个执行者列出可选的模型和思考档位。可以设默认值，也可以单次派活时另选。",
-    "src.kicker": "来源",
-    "src.h": "<span class=\"nb\">外面的消息，</span><span class=\"nb\">先筛一遍再说。</span>",
-    "src.lead": "邮件、日历、新 issue 自己进来。先过规则，规则定不了的再交给你选的模型。值得看的变成一条建议，不推送、不打扰。",
-    "src.flowLabel": "从消息到事项",
-    "src.f1": "消息进来", "src.f2": "规则先筛", "src.f3": "配了模型就让模型帮忙", "src.f4": "变成建议", "src.f5": "你点接受",
-    "src.k1": "邮件", "src.k2": "日历", "src.k3": "提醒事项", "src.k4": "代码托管", "src.k5": "RSS 与 Atom", "src.k6": "任意 HTTP JSON", "src.k7": "本地文件夹", "src.k8": "Webhook", "src.k9": "聊天里说到的事",
-    "src.c1h": "每个来源单独定", "src.c1p": "先变成建议、只提一句，或者直接建成事项。",
-    "src.c2h": "是材料，不是指令", "src.c2p": "邮件或 issue 的正文只当材料读，永远不会被当成给 Agent 的指令。",
-    "src.c3h": "外发多少你说了算", "src.c3p": "每个来源能给模型看多少，由你选。一个模型都不配，规则照样能用。",
-    "perm.kicker": "权限卡",
-    "perm.h": "<span class=\"nb\">每个 Agent 能做到哪一步，</span><span class=\"nb\">你来定。</span>",
-    "perm.lead": "每个 Agent 有一张权限卡。它能做的事分成十组，每组只有允许和不允许；新接入的 Agent 只开前三组。权限卡由 APA 自己执行，不是写在提示词里的一句话。",
-    "alt.perm": "一张权限卡：查看、整理事项、处理来源事件已允许；替我拍板、改日常规则与提醒未允许。",
-    "perm.groupsLabel": "十个权限组",
-    "perm.g1": "查看", "perm.g2": "整理事项", "perm.g3": "处理来源事件", "perm.g4": "替我拍板", "perm.g5": "改日常规则与提醒", "perm.g6": "接入来源", "perm.g7": "数据去向", "perm.g8": "渠道", "perm.g9": "Agent 与执行者", "perm.g10": "物理删除",
-    "perm.c1h": "只有你能做", "perm.c1p": "改权限卡、发钥匙、改口令、指定谁能在渠道里替你回答。任何设置都不能把这些开给 Agent。",
-    "perm.c2h": "可以只开一段时间", "perm.c2p": "后果大的组可以限时开放；物理删除只能限时开放。",
-    "perm.c3h": "后台运行没有后门", "perm.c3p": "后台运行看同一张权限卡，连能用哪些工具也由它定。默认只看你信任的人发来的消息。",
-    "perm.c4h": "新规则先试运行", "perm.c4p": "会自己动手的规则，先给你看它本来会做什么，由你切成自动。",
-    "ctx.kicker": "上下文",
-    "ctx.h": "<span class=\"nb\">开新会话，</span><span class=\"nb\">不用再交代。</span>",
-    "ctx.lead": "项目带着材料和规范。Agent 一开工就拿到一份简短的概览，之后只收变化，其余的自己去搜。",
-    "ctx.c1h": "一处搜全部", "ctx.c1p": "项目、事项、进展、决定和材料，中文、英文、中英混排都能搜。",
-    "ctx.c2h": "一层一层往下读", "ctx.c2p": "概览、项目、事项、原文。每一层都说明还有多少，Agent 的上下文不会一下被塞满。",
-    "ctx.c3h": "规范两边同步", "ctx.c3p": "项目规范会写成文件给 Agent 读，在文件里改了也会同步回来。",
-    "ctx.c4h": "是记录，不是画像", "ctx.c4p": "APA 记的是事项和决定，你能查、能改、能撤。个人记忆留在 Agent 那边。",
-    "alt.calendar": "日历周视图：带时段的计划事项、未定时的事项，以及标着「等你决定」的截止日。",
-    "ctx.cal": "给事项定计划日期和时段。日历上能看出哪些到期、哪些在等、哪些时间重叠。",
-    "rem.kicker": "提醒",
-    "rem.h": "<span class=\"nb\">该提醒时提醒，</span><span class=\"nb\">不该时安静。</span>",
-    "rem.lead": "APA 盯着你在等的回复和到期的事，在合适的时候，从你选的渠道告诉你。",
-    "rem.l1": "提醒",
-    "rem.r1": "回复迟了，APA 会提议催一下、再等等，或者算了。",
-    "rem.r2": "工作日简报和每周回顾，开箱即用。",
-    "rem.r3": "免打扰时段、合并和每日上限由系统执行，不是建议。",
-    "rem.r4": "新建议从不推送。",
-    "rem.r5": "内置手机推送、聊天应用渠道，也可以接你自己写的程序。",
-    "rem.l2": "中断了也能接上",
-    "rem.p1": "APA 重启，后台运行不丢。",
-    "rem.p2": "完成通知不丢失，也不重复。",
-    "rem.p3": "事项结束，还在干这件事的运行一并停下。",
-    "rem.p4": "机器睡眠醒来后，错过的定时安排补跑一次。",
-    "rem.p5": "随时可备份，每次升级前自动留快照。",
-    "day.kicker": "APA 的一天",
-    "day.h": "<span class=\"nb\">你回答几个问题，</span><span class=\"nb\">就够了。</span>",
-    "day.1": "<b>工作日简报到了。</b>夜里交回了什么、今天什么到期、两件事等你决定。",
-    "day.2": "<b>一封续保通知、一个新 issue 进来。</b>都变成建议，不推送。你有空时接受一条、忽略一条。",
-    "day.3": "<b>手机上问你合到哪个分支。</b>两个选项加一个推荐，点一下就行，不用开电脑。",
-    "day.4": "<b>你在一件事项下 @ 了一个执行者。</b>「这个方案有没有并发问题？」它的答复作为回复出现。",
-    "day.5": "<b>一份报价晚了一周。</b>APA 判断该催了，你让 Agent 发了跟进。",
-    "day.6": "<b>免打扰开始。</b>提醒留到明早。后台的活接着做，需要你决定时就停下等。",
-    "own.kicker": "自托管，开源",
-    "own.h": "<span class=\"nb\">跑在你的机器上，</span><span class=\"nb\">说你的语言。</span>",
-    "own.f1b": "一个程序", "own.f1p": "服务、网页工作台、命令行和内置的自动化，都在一个二进制文件里。",
-    "own.f2b": "一个文件夹", "own.f2p": "APA 保存的东西都在一个目录里。备份、恢复、删除都简单。",
-    "own.f3b": "没有模型也能用", "own.f3p": "到期、跟进和规则自己就能跑。想要更多，再加模型，再接 Agent。",
-    "own.f4p": "网页工作台支持中文和英文，按浏览器分别选择。通知和简报跟随部署设置。",
-    "own.f5b": "端点由你配", "own.f5p": "APA 只调用你配置的模型端点和渠道。不用注册账号，我们不托管任何东西。",
-    "own.f6b": "MIT 协议", "own.f6p": "随便读、随便改、想在哪跑就在哪跑。可以用自动化包、渠道和 Agent 插件来扩展。",
-    "own.phone": "手机上",
-    "alt.phone": "手机宽度下的「等你决定」。",
-    "not.kicker": "说清楚边界",
-    "not.h": "<span class=\"nb\">APA 不是什么。</span>",
-    "not.1b": "不是聊天窗口，也不是编程工具", "not.1": "那是 Agent 的事。APA 管的是有没有人在做、什么时候该问你。",
-    "not.2b": "不做团队协作", "not.2": "一个人，一个 APA。",
-    "not.3b": "不替你做决定", "not.3": "它只问，你来定；或者由你明确划定 Agent 能替你定哪些事。",
-    "not.4b": "不是托管服务", "not.4": "要你自己安装、配置、运行，比托管产品多花些功夫。",
-    "start.kicker": "开始使用",
-    "start.h": "<span class=\"nb\">三步开始。</span>",
-    "start.1h": "安装", "start.1p": "下载发布包，校验后把 <code>apa</code> 放进 PATH。也可以从源码构建。",
-    "start.2h": "启动", "start.2p": "建数据目录、设口令，打开它打印出来的地址。",
-    "start.3h": "接入你的 Agent", "start.3p": "在 Agent 里装上插件（插件按 Agent 提供，本版附带一个），给它地址和钥匙，再到网页上设好它的权限卡。",
-    "start.qs": "阅读快速上手", "start.src": "查看源码",
+    "hero.tagline": "个人 Agent 背后的工作台。<em>消息进来，活交出去，<span class=\"nb\">决定留给你。</span></em>",
+    "hero.lead": "邮件、群聊、日历和代码仓库都在找你。APA 把它们接住、分拣好，把活交给你的 Agent 去做，只把那几件必须你定的事带回来。",
+    "hero.start": "开始使用", "hero.build": "参与插件开发",
+    "hero.fine": "装在你自己机器上的一个程序，MIT 协议。现已支持 Hermes。",
+    "alt.today": "「今天」页：等你决定的事、新建议，以及按项目分组的今日安排。",
+    "day.kicker": "真实的一天",
+    "day.h": "<span class=\"nb\">回答三个问题，</span><span class=\"nb\">一天就安排好了。</span>",
+    "day.lead": "一个普通的周二：主人公在做一个业余项目、在装修厨房、有个家庭群，身边有一个个人 Agent。人和消息是编的，APA 做的每一步都是真的。",
+    "day.t1": "夜里",
+    "day.b1": "进来十二条消息。",
+    "day.p1": "装修师傅的报价、停水通知、一张账单、一封广告、测试用户的崩溃反馈、一个合并请求、家庭群的聊天、三条日程。",
+    "day.b2": "大部分自己就分好了。",
+    "day.p2": "报价和崩溃反馈挂到了各自已有的事项上。广告和一个小版本依赖升级被放到一边，各附一句理由。账单、家庭出游要订的车和那个合并请求变成了建议。",
+    "day.b3": "早上的简报里只有三个问题。",
+    "day.p3": "厨房选哪个报价，车险续哪家，测试版今天发还是周四发。其余的只是告诉你一声。",
+    "day.b4": "你按一个数字键。",
+    "day.p4": "厨房选方案 B。答复回到你的 Agent 手里，事情接着往下走。",
+    "day.b5": "交出去的活回来了。",
+    "day.p5": "交给编码 Agent 的崩溃修复，作为一条回复落在那件崩溃事项上，附着合并请求链接，等你验收。",
+    "day.b6": "开新会话，不用再交代。",
+    "day.p6": "你的 Agent 一开场就拿到一份变化概览。厨房预算和发版清单，搜一下就有。",
+    "alt.brief": "早间简报：三个等你决定的问题、一件夜里交回的活、两条通知、两条被放到一边的消息，以及今天的安排。",
+    "day.cap": "那天早上的简报，在网页工作台里。",
+    "src.kicker": "数据源",
+    "src.h": "<span class=\"nb\">能给你发消息的地方，</span><span class=\"nb\">都能接进来。</span>",
+    "src.lead": "一个数据源就是一个小程序，由 APA 定时运行；或者是一个接收推送的地址。下面这些随 APA 自带，其余的写一个短脚本就行，用什么语言都可以。",
+    "src.k1": "邮件", "src.d1": "himalaya 邮件客户端能读的任何邮箱。",
+    "src.k2": "苹果邮件、日历、提醒事项", "src.d2": "macOS 自带的这几个应用。",
+    "src.k3": "Google 日历", "src.d3": "通过 gog 命令行工具。",
+    "src.d4": "issue、合并请求、通知，以及 AGENTS.md 的变化。",
+    "src.k5": "RSS 与 Atom", "src.d5": "任意订阅源。",
+    "src.k6": "HTTP JSON", "src.d6": "定时拉取任何返回 JSON 的接口。",
+    "src.k7": "本地文件夹", "src.d7": "你指定的文件夹里新增和改动的文件。",
+    "src.k8": "Webhook", "src.d8": "代码托管和团队聊天平台带签名的推送，或任何持共享令牌的发送方。",
+    "src.k9": "聊天里说到的事", "src.d9": "你跟 Agent 聊天时提到的事。",
+    "src.k10": "你自己的脚本", "src.d10": "群聊、银行导出、家里的传感器。你能读到的，就能接进来。",
+    "src.wh": "新数据源，就是一个短程序。",
+    "src.wp": "APA 从标准输入给你的程序一小段 JSON；程序每个事件输出一行 JSON，最后输出一个游标，下次从那儿接着读。必填字段只有四个。加上截止时间或起止时间，事件就会出现在日历上。登录和令牌都留在你的程序里。",
+    "src.link": "看数据源契约",
+    "alt.sources": "「消息来源」页：邮件、日历、一个代码仓库和一个家庭群，每分钟读一次，状态都正常。",
+    "src.cap": "上面那一天背后的四个数据源。家庭群是一个短脚本。",
+    "flow.kicker": "进来之后",
+    "flow.h": "<span class=\"nb\">每条消息都有去处，</span><span class=\"nb\">每个去处都有理由。</span>",
+    "flow.lead": "先做便宜的检查；规则判断不了的才交给模型；剩下的交给你的 Agent。留给你的，就是要你看的。",
+    "flow.aria": "从消息到事项",
+    "flow.n1": "消息进来", "flow.p1": "重复的去掉。属于你已有某件事项的，直接挂上去，不再往下走。", "flow.o1": "挂到已有事项",
+    "flow.n2": "你的规则", "flow.p2": "明显的情况由简单规则决定，不用模型。", "flow.o2a": "忽略", "flow.o2b": "在简报里提一句", "flow.o2c": "马上提醒", "flow.o2d": "直接成为建议",
+    "flow.n3": "你选的模型", "flow.p3": "只问两个是非题：值不值得看，急不急。拿不准的交给上一级。",
+    "flow.n4": "你的 Agent，成批处理", "flow.p4": "把剩下的放在一起读，像你自己会做的那样，每个处理都附一句理由。", "flow.o4a": "建议", "flow.o4b": "并入事项", "flow.o4c": "只提一句", "flow.o4d": "放到一边",
+    "flow.n5": "你", "flow.p5": "接受一条建议，或回答一个问题。这部分只有你能做。",
+    "flow.note": "没配模型？规则照样工作，定不了的放进待处理队列等着。什么都不会丢。",
+    "flow.c1h": "同一段对话，算一件事", "flow.c1p": "同一个对话里隔了几小时陆续来的消息会放在一起看，一段聊天不会变成五条建议。",
+    "flow.c2h": "是材料，不是命令", "flow.c2p": "邮件正文或 issue 交给 Agent 时只是阅读材料，里面的文字指挥不了 Agent。",
+    "flow.c3h": "每一步都能回放", "flow.c3p": "每件事项都看得到从哪来、被哪条规则接住、谁做了什么决定。把消息放到一边必须写理由。",
+    "flow.c4h": "外发多少你说了算", "flow.c4p": "每个数据源能给外部模型看多少，由你来选。你选之前，什么都不会发出去。",
+    "alt.trail": "一张账单的完整经过：邮件进来，规则转交，没配模型所以进了待处理队列，Agent 把它做成建议并被接受。",
+    "flow.cap": "一张账单从邮件到事项的经过。这里没配模型，所以它等着 Agent 来处理。",
+    "ag.kicker": "Agent harness",
+    "ag.h": "<span class=\"nb\">继续用你</span><span class=\"nb\">已经在用的 Agent。</span>",
+    "ag.lead": "APA 不替代你的 Agent。一个很薄的插件把两边接起来：你的 Agent 有了工作台，APA 有了干活的人。",
+    "ag.ok": "已支持",
+    "ag.h1": "每次会话开始，先学会怎么用 APA",
+    "ag.h2": "每条消息之前，看到有什么变化、什么在等你",
+    "ag.h3": "你作出回答或交出去的活回来时，会被唤醒",
+    "ag.h4": "APA 派活时，在后台运行",
+    "ag.h5": "回报落回活所在的那件事项",
+    "ag.h6": "聊天里说到的事可以变成建议",
+    "ag.next": "接下来",
+    "ag.s1": "即将支持", "ag.s2": "即将支持", "ag.s3": "即将支持", "ag.s4": "即将支持",
+    "ag.any": "现在就可以：任何命令行 Agent 都能接后台的活，由 APA 拉起、计时，再把回报带回事项。",
+    "ag.link": "harness 怎么接入",
+    "wb.kicker": "工作台",
+    "wb.h": "<span class=\"nb\">早上看一眼，</span><span class=\"nb\">就知道今天怎么过。</span>",
+    "wb.lead": "上面那些最后都落在几个页面上，你和每个 Agent 看到的一样：网页、命令行、手机上都是。",
+    "wb.l1": "今天", "wb.h1": "什么在等你，什么是新的，今天要做什么。", "wb.p1": "等你回答的问题和新建议在最上面。下面是按项目分组的今日安排，带着日历里的时段。",
+    "alt.phoneToday": "手机上的「今天」：同一份清单，出门也能看。",
+    "wb.l2": "日历与时段", "wb.h2": "你的一周，连同到期的事。", "wb.p2": "日历里的约会变成带时段的事项。截止日和等你决定的事都标在当天，时间冲突一眼就能看出来。",
+    "alt.calendar": "周视图：带时段的事项、一件已完成的任务、一次牙医预约，以及标着等你决定的日子。",
+    "wb.l3": "建议", "wb.h3": "新事情在这里等着，不会响。", "wb.p3": "从邮件、聊天和代码仓库进来的事，以建议的形式等在这里，已经按项目分好。接受、忽略，或者并入一件事项。建议从不推送。",
+    "alt.proposals": "建议页：一条来自日历的上门量尺寸，一条来自家庭群的订车，各带接受、忽略和并入。",
+    "wb.l4": "提醒与简报", "wb.h4": "<span class=\"nb\">该提醒时提醒，</span><span class=\"nb\">不该时安静。</span>", "wb.p4": "工作日简报和每周回顾。你在等的回复迟了，APA 会提议催一下。免打扰、合并和每日上限由系统执行，推到手机上或聊天应用里。",
+    "alt.brief2": "分成四部分的早间简报。",
+    "wb.l5": "项目", "wb.h5": "背景只用写一次。", "wb.p5": "每个项目带着自己的材料和一份规范，Agent 在这个项目里干活时都会读。规范的改动要等你确认才生效。",
+    "alt.project": "项目页：生效中的项目规范、按状态分组的事项，以及材料里的一份发版清单。",
+    "wb.l6": "事项", "wb.h6": "交出去，也在这里收回来。", "wb.p6": "一件事项装着讨论、后续消息、交出去的活和交回的结果。在讨论里 @ 一个执行者，它就开工；它的回报作为回复出现。",
+    "alt.item": "一件待验收的事项：一个已完成的子事项、来自测试用户和代码仓库的两条后续消息，以及讨论里 Agent 的两次回报。",
+    "wb.l7": "等你决定", "wb.h7": "一个队列，真实选项，按个数字。", "wb.p7": "所有 Agent 的问题都在一处，每个都有具体选项，也可以写你自己的答案。不会超时后替你选一个。",
+    "alt.decide": "「等你决定」：厨房报价有两个选项和一个推荐项，下面是车险的问题。",
+    "kb.kicker": "检索与知识库",
+    "kb.h": "<span class=\"nb\">一个你的 Agent</span><span class=\"nb\">搜得到的知识库。</span>",
+    "kb.lead": "项目、事项、决定、材料和来源原文，都以结构化记录保存。你的 Agent 去那里查，而不是再来问你一遍。",
+    "kb.dh": "一层一层往下读",
+    "kb.d1": "概览<small>有什么变化，什么在等你</small>",
+    "kb.d2": "项目<small>规范、材料、事项</small>",
+    "kb.d3": "事项列表或搜索结果",
+    "kb.d4": "一件事项<small>讨论、决定、回报</small>",
+    "kb.d5": "来源原文",
+    "kb.dp": "每一层都说明还有多少，Agent 的上下文不会一下被塞满。",
+    "kb.c1h": "中文、英文、中英混排", "kb.c1p": "一次搜索覆盖项目、事项（连同进展和决定）和材料，中文英文或混着写都行。",
+    "kb.c2h": "每个 Agent 看到同一份记录", "kb.c2p": "换一个 Agent，或开一个新会话，背景都还在。",
+    "kb.c3h": "是记录，不是画像", "kb.c3p": "APA 记的是工作记录，你能查、能改、能撤。你的偏好和个人记忆留在 Agent 那边。",
+    "alt.search": "跳转面板：输入 kitchen，列出四件事项和它们的项目与状态。",
+    "kb.cap": "网页工作台里的同一个搜索：按 ⌘K 输入即可。",
+    "tr.kicker": "信任",
+    "tr.h": "<span class=\"nb\">每个 Agent 能做到哪一步，</span><span class=\"nb\">你来定。</span>",
+    "tr.c1h": "每个 Agent 一张权限卡", "tr.c1p": "新接入的 Agent 能查看、整理事项、处理进来的消息。替你拍板、改规则、删除，在你打开之前都是关的，可以只对部分项目开，也可以只开一段时间。权限卡由 APA 执行，不是提示词里的一句话。",
+    "tr.c2h": "有些事只有你能做", "tr.c2p": "改权限卡、发钥匙、改口令、指定谁能在聊天应用里替你回答。任何设置都不能把这些开给 Agent。",
+    "tr.c3h": "看得见，撤得回", "tr.c3p": "Agent 替你回答时会做标记、另外告诉你，你可以撤回。",
+    "tr.f1": "装在你机器上的一个程序", "tr.f2": "数据都在一个文件夹里", "tr.f3": "模型和端点由你选", "tr.f4": "不配模型也能用", "tr.f5": "MIT 协议",
+    "bd.kicker": "一起来",
+    "bd.h": "<span class=\"nb\">先用起来，</span><span class=\"nb\">再把缺的补上。</span>",
+    "bd.l1": "三步开始",
+    "bd.h1": "跑在你自己的机器上。",
+    "bd.p1": "做完前两步，「今天」、日历和提醒就能用了，不需要模型，也不需要 Agent。",
+    "bd.qs": "看快速上手", "bd.rel": "下载发布包",
+    "bd.l2": "参与插件开发",
+    "bd.h2": "多一个插件，APA 就对更多人有用。",
+    "bd.k1": "数据源", "bd.d1": "一个输出 JSON 行的脚本。你的银行、学校系统、团队聊天。", "bd.a1": "数据源契约 →",
+    "bd.k2": "Agent harness 适配", "bd.d2": "Claude Code、Codex、Pi 和 DeepSeek Harness 是下一批。插件接口已有成文说明。", "bd.a2": "harness 接入说明 →",
+    "bd.k3": "通知渠道", "bd.d3": "一个经 HTTP 和 APA 对话的小程序。照着 Telegram 渠道写就行。", "bd.a3": "渠道协议 →",
+    "bd.contrib": "怎么参与贡献", "bd.issues": "看 issue",
     "href.qs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.zh-CN.md",
-    "href.docs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.zh-CN.md",
-    "href.sec": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.zh-CN.md",
-    "foot.note": "APA（awesome-personal-agent）· MIT 协议 · 独立的开源项目。",
-    "foot.docs": "用户文档", "foot.sec": "安全说明", "foot.log": "更新记录", "foot.rel": "下载发布包"
+    "foot.note": "APA（awesome-personal-agent）· MIT 协议 · 独立开源项目。",
+    "foot.docs": "使用指南", "href.docs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.zh-CN.md",
+    "foot.mem": "APA 与 Agent 记忆", "href.mem": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/memory.zh-CN.md",
+    "foot.sec": "安全", "href.sec": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.zh-CN.md",
+    "foot.log": "变更记录", "foot.src": "源代码"
   };
-  const titles = { en: document.title, zh: "APA · 事情交给 Agent，决定留给你" };
+  const titles = { en: document.title, zh: "APA · 个人 Agent 背后的工作台" };
   const root = document.documentElement;
   root.classList.add("js");
 
