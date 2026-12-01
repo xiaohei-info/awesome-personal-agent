@@ -64,7 +64,7 @@ func Package(c Config) (string, error) {
 	if err := c.buildExts(dir); err != nil {
 		return "", err
 	}
-	for _, d := range []string{"plugins/hermes", "deploy", "docs/user"} {
+	for _, d := range []string{"plugins/hermes", "plugins/alma", "deploy", "docs/user"} {
 		if err := copyTree(filepath.Join(c.Root, d), filepath.Join(dir, d)); err != nil {
 			return "", err
 		}
@@ -323,7 +323,10 @@ func packageBinaries(dir string) ([]string, error) {
 
 // required 是 §16.6 表里每一类内容在包内必须存在的代表文件。
 var required = []string{"bin/apa", "sources/rss-source", "ext/telegram/ext.yaml",
-	"plugins/hermes/core/plugin.yaml", "plugins/hermes/core/README.md", "deploy/systemd/apa.service", "deploy/nginx/apa.conf.example",
+	"plugins/hermes/README.md", "plugins/hermes/core/plugin.yaml", "plugins/hermes/core/README.md",
+	"plugins/alma/README.md", "plugins/alma/manifest.json", "plugins/alma/main.mjs",
+	"plugins/alma/headless/declaration.json", "plugins/alma/headless/alma-headless-run",
+	"deploy/systemd/apa.service", "deploy/nginx/apa.conf.example",
 	"deploy/caddy/Caddyfile.example", "deploy/tunnel/cloudflared.yml.example", "docs/user/quickstart.md", "docs/user/run-tiers.md", "docs/user/troubleshooting.md",
 	"docs/user/security.md", "docs/user/upgrade.md", "docs/user/uninstall.md", "docs/user/changelog.md", "LICENSE", noticesName, manifestName}
 

@@ -35,7 +35,7 @@ echo "$PKG"
 
 ## 2. 下载并校验
 
-解开的包要留着：之后要从里面使用 Hermes 插件、来源程序和部署样例。
+解开的包要留着：之后要从里面使用 Hermes 与 Alma 插件、来源程序和部署样例。
 
 ```sh
 mkdir -p ~/.local/share/apa && cd ~/.local/share/apa
@@ -160,6 +160,7 @@ apa doctor
 
 1. 如果列表里还没有你，选 **＋ 接入新的程序**。
    - Hermes：选 **改为直接编辑**，粘贴 `~/.local/share/apa/apa-<版本>-<系统>-<架构>/plugins/hermes/headless/declaration.json` 的内容（这个文件不含机密，可以打印给本人）。Hermes 插件之后会提交一份更完整的版本，由本人查看后允许。
+   - Alma：选 **改为直接编辑**，粘贴 `~/.local/share/apa/apa-<版本>-<系统>-<架构>/plugins/alma/headless/declaration.json` 的内容。Alma 插件启动后会提交带完整运行器路径的版本。
    - 其他命令行 Agent：填名字、标识（如 `claude-code`、`codex`、`pi`）和无头运行你的命令，任务放在 `{prompt}` 处（如 `claude -p {prompt}`），勾选允许的档位。这一步也会建一个同名的执行者。
    - 选 **接入**。
 2. 打开新接入的 Agent。在 **钥匙** 下，"给谁"选 **Agent 本人**，读取范围选 **APA 内部**，再点 **生成钥匙**。钥匙只显示一次。
@@ -183,6 +184,8 @@ apa today
 ## 7. 接入宿主
 
 **Hermes：** 按 [plugins/hermes/README.md](../../plugins/hermes/README.md) 做。它从你解开的包里链接七个插件，设置运行身份的透传，再重启网关。
+
+**Alma：** 按 [plugins/alma/README.md](../../plugins/alma/README.md) 做。它从你解开的包里链接插件与无头运行器，配置 `APA_URL` 与 `APA_TOKEN`，并在 Alma 中启用插件。
 
 **Claude Code、Codex CLI、Pi 或其他命令行 Agent：** 现在就能经命令行使用 APA。这些宿主的完整会话插件（上下文注入、回执捕获）还没有打包，进展见 [#568 Claude Code](https://github.com/xiaohei-info/awesome-personal-agent/issues/568)、[#569 Codex CLI](https://github.com/xiaohei-info/awesome-personal-agent/issues/569) 和 [#570 Pi](https://github.com/xiaohei-info/awesome-personal-agent/issues/570)。在那之前：
 

@@ -47,7 +47,7 @@ source, see the [README](../../README.md#manual-installation)).
 
 ## 2. Download and verify
 
-Keep the unpacked package: the Hermes plugins, source programs and deployment samples are used from it later.
+Keep the unpacked package: the Hermes and Alma plugins, source programs and deployment samples are used from it later.
 
 ```sh
 mkdir -p ~/.local/share/apa && cd ~/.local/share/apa
@@ -186,6 +186,9 @@ Ask the user to open `http://127.0.0.1:7777` in a browser and sign in with their
    - Hermes: choose **Edit directly** and paste the content of
      `~/.local/share/apa/apa-<version>-<os>-<arch>/plugins/hermes/headless/declaration.json` (you may print that file for the user; it
      holds no secret). The Hermes plugin later submits a fuller version for the user to review.
+   - Alma: choose **Edit directly** and paste the content of
+     `~/.local/share/apa/apa-<version>-<os>-<arch>/plugins/alma/headless/declaration.json`. The Alma plugin later submits
+     a fuller version with the resolved runner path on startup.
    - Any other command-line Agent: fill in the names, an ID (for example `claude-code`, `codex`, `pi`) and the command
      that runs you headless with `{prompt}` where the task goes (for example `claude -p {prompt}`), and tick the
      levels it may run at. This also creates an executor with the same ID.
@@ -215,6 +218,9 @@ user to repeat it.
 
 **Hermes:** follow [plugins/hermes/README.md](../../plugins/hermes/README.md). It links the seven plugins from the
 package you unpacked, sets the run-identity pass-through, and restarts the gateway.
+
+**Alma:** follow [plugins/alma/README.md](../../plugins/alma/README.md). It links the plugin and headless runner from
+the package you unpacked, configures `APA_URL` and `APA_TOKEN`, and enables the plugin in Alma.
 
 **Claude Code, Codex CLI, Pi or another command-line Agent:** you can already use APA through the CLI. A full session
 plugin (context injection, report capture) is not packaged yet for these; the work is tracked in
