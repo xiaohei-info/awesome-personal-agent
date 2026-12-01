@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -388,6 +389,27 @@ func MainAgent(tx *store.Tx, pol policy.Policy) (string, error) {
 	}
 	e, _, err := Get(tx, pol.MainExecutor)
 	return e.Harness, err
+}
+
+// MainSessionFallback 包住长期钥匙的认证：请求没带会话、且钥匙所属的 Agent 就是主 Agent 时，会话取设置里的
+// 主会话 ID（§13.6）；带了会话的、别的 Agent 的、没填设置的都原样。运行凭据不经这里。
+type MainSessionFallback struct{ command.Identity }
+
+// Authenticate 实现 command.Identity。
+func (f MainSessionFallback) Authenticate(tx *store.Tx) (command.Caller, error) {
+	c, err := f.Identity.Authenticate(tx)
+	if err != nil || c.Actor.Session != "" || c.Agent() == "" {
+		return c, err
+	}
+	_, pol, err := policy.Current(tx)
+	if err != nil || pol.MainSessionID == "" {
+		return c, err
+	}
+	main, err := MainAgent(tx, pol)
+	if err == nil && main != "" && policy.AgentKey(c.Agent()) == main {
+		c.Actor.Session = pol.MainSessionID
+	}
+	return c, err
 }
 
 // Pipeline 是跑来源批处理的执行者：来源处理线设置里选定的，没选时取日常执行者，不取主执行者（§9.3）。

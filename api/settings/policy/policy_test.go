@@ -193,10 +193,12 @@ func TestExecutorRolesAndRetiredAgentSections(t *testing.T) {
 		`{"main_session_launch":{"by_agent":{"a":"wake"},"by_harness":{},"by_rule":{}}}`} {
 		put(old, 400)
 	}
-	put(`{"version":0,"default_executor":"host","main_executor":"host.main","rule_executor":{"p/event_rules/r":"host"}}`, 200)
+	put(`{"main_session_id":"two words"}`, 400)
+	put(`{"main_session_id":"`+strings.Repeat("x", 129)+`"}`, 400)
+	put(`{"version":0,"default_executor":"host","main_executor":"host.main","rule_executor":{"p/event_rules/r":"host"},"main_session_id":" th_1 "}`, 200)
 	put(`{"version":0,"default_executor":"other"}`, 409)
 	version, pol := e.current()
-	if version != 1 || pol.DefaultExecutor != "host" || pol.MainExecutor != "host.main" || pol.RuleExecutor["p/event_rules/r"] != "host" {
+	if version != 1 || pol.DefaultExecutor != "host" || pol.MainExecutor != "host.main" || pol.MainSessionID != "th_1" || pol.RuleExecutor["p/event_rules/r"] != "host" {
 		t.Fatalf("v%d %+v", version, pol)
 	}
 	put(`{"default_executor":"","rule_executor":{}}`, 200) // 清空也是改动（带 omitempty 的段清空后不在新文档里）

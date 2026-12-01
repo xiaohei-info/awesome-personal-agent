@@ -27,6 +27,7 @@ import (
 	kdoctor "github.com/xiaohei-info/awesome-personal-agent/kernel/doctor"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -302,7 +303,7 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	if h := r.Header.Get("Authorization"); h != "" {
 		secret := auth.ParseBearer(h)
 		origin := auth.Origin{Harness: r.Header.Get("X-APA-Harness"), Session: r.Header.Get("X-APA-Session")}
-		var id command.Identity = command.Bearer{Auth: s.d.Auth, Secret: secret, Origin: origin}
+		var id command.Identity = executors.MainSessionFallback{Identity: command.Bearer{Auth: s.d.Auth, Secret: secret, Origin: origin}}
 		if runidentity.IsSecret(secret) { // 运行凭据：worker 级、绑定一次运行、没有代答能力
 			id = runidentity.Identity{Secret: secret, Origin: origin}
 		}

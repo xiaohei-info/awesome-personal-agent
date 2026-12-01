@@ -14,7 +14,7 @@ import { strings } from "./strings";
 // 形状对应 GET /v1/executors、GET /v1/items?kind=delegation、GET /v1/audit/events?type=delegation.reported、
 // GET /v1/dispatches?resumable=true、DELETE /v1/executors/{id}、PUT /v1/executors/{id}/overrides（只 Web）。
 // 分组与判定都只按服务端给的字段，不在前端推断：能不能由 APA 直接派活（startable）、能换哪些参数与取值（overridable）都来自声明。
-// 顶部的分工写 /v1/settings/policy 的 default_executor、main_executor（§13.6），即改即存（界面设计 §6.1）。
+// 顶部的分工写 /v1/settings/policy 的 default_executor、main_executor、main_session_id（§13.6），即改即存（界面设计 §6.1）。
 interface Child { id: string; phase: string; title: string; assignee?: string }
 interface Step { seq: number; object: string; at: string; payload?: { report?: { outcome: string; summary: string; evidence: Evidence } } }
 interface Dispatch { id: string; item: string; executor: string; session?: string; state: string; resumable: boolean }
@@ -187,7 +187,7 @@ function Report({ step, title }: { step: Step; title: string }) {
 function Roles({ pol, save, list }: { pol: Doc; save: Save; list: Executor[] }) {
   const t = useT(strings);
   const [note, setNote] = useState<{ role: string; ok: boolean; text: string } | null>(null);
-  const pick = async (role: "default_executor" | "main_executor", id: string) => {
+  const pick = async (role: "default_executor" | "main_executor" | "main_session_id", id: string) => {
     setNote(null);
     try {
       await save("policy", { [role]: id, version: pol.version });
@@ -218,6 +218,17 @@ function Roles({ pol, save, list }: { pol: Doc; save: Save; list: Executor[] }) 
           </div>
         );
       })}
+      <div className="act-row">
+        <div>
+          <label>{t.mainSessionLabel}
+            <input key={String(pol.main_session_id ?? "")} defaultValue={String(pol.main_session_id ?? "")} maxLength={128} autoComplete="off" spellCheck={false}
+              onBlur={(e) => { const v = e.target.value.trim(); if (v !== (pol.main_session_id ?? "")) void pick("main_session_id", v); }}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+          </label>
+          <span className="sub">{t.mainSessionHint}</span>
+        </div>
+        {note?.role === "main_session_id" && <span role={note.ok ? "status" : "alert"} className={"saved-note" + (note.ok ? "" : " bad")}>{note.text}</span>}
+      </div>
       <Elsewhere list={list.filter((e) => e.remote)} />
     </section>
   );
