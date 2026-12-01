@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""herdr-apa — the APA side of the herdr declaration (herdr.json, appendix A.2); takes over from paseo-apa.
+
+  herdr-apa launch <run_dir> <run_id> run [--json] [--task T] [--label K=V].. [--env K=V].. --profile P [--on M]
+                   [--model X] [--thinking Y] [--output-schema S] <prompt>
+        Reads the profile's template (~/.config/herdr-core/templates/<P>.md on that machine), puts the overrides,
+        the environment and the session id into its command, starts it in a terminal named apa-<run_id>
+        (hc run --bg), then waits for the result like await does and writes usage.json.
+  herdr-apa await   <run_id> [--on M]         wait for the run's terminal; print {"agentId": ..} and its last message
+  herdr-apa cancel  <run_id> [--on M]         end the run's terminals (they stay readable)
+  herdr-apa steer   <run_id> <text> [--on M]  type the text into the run's terminal
+  herdr-apa inspect <run_id> [--on M]         print {"Model": .., "Thinking": ..} of the run
+  herdr-apa --selftest
+
+Session ids: pi --session-id <run_id>; claude --session-id uuid5(run_id); hermes (herdr-acp) --run-id <run_id>.
+Exit codes (headless.exit_codes): 75 unreachable (hc or the machine is not answering; APA retries),
+4 gone (the terminal ended and left no result), 3 not_started (no terminal carries the run's label).
+"""
+import glob, json, os, re, shlex, subprocess, sys, uuid
+
+HC = os.environ.get('HERDR_APA_HC') or 'hc'
+HERE = os.path.dirname(os.path.realpath(__file__))
+USAGE = os.path.join(HERE, 'herdr-apa-usage')
+RUNS = os.path.expanduser('~/.apa/runs')
+TEMPLATES = os.environ.get('HERDR_APA_TEMPLATES') or '~/.config/herdr-core/templates'  # on the machine that runs it
+ACP_STATE = '~/.local/state/herdr-acp'
+LOCAL = os.environ.get('HERDR_APA_SPACE') or 'macmini'  # herdr.space label of this machine (the Alma Herdr panel)
+UNREACHABLE, GONE, NOT_STARTED = 75, 4, 3
+QUERY_TIMEOUT = 120
+WAIT_SLICE = 600
+# working directory on each remote machine (Paseo's REMOTE_CWD); others start in that machine's home
+REMOTE_CWD = {'mbp': '/Users/chiangguantik/workspace', 'oracle': '/home/ubuntu', 'taiyi': '/root'}
+NAME = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+# words in an hc error that mean "not answering right now", not "you asked for something wrong"
+TRANSIENT = ('unreachable', 'disconnect', 'connection', 'timed out', 'timeout', 'starting', 'restarting', 'offline',
+             'needs_login', 'not running', 'unavailable')
+
+
+class Unreachable(Exception):
+    pass
+
+
+def claude_session(run_id):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, 'apa:' + run_id))  # the same id herdr-apa-usage looks for
+
+
+def hc(args, timeout=QUERY_TIMEOUT):
+    """Run hc; return (rc, parsed JSON or None, stdout, stderr). Raises Unreachable when hc is not answering."""
+    try:
+        p = subprocess.run([HC] + args, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Unreachable(f'hc {args[0]} timed out after {timeout}s')
+    except OSError as e:
+        raise Unreachable(f'hc: {e}')
+    return check(args, p.returncode, p.stdout, p.stderr)
+
+
+def check(args, rc, out, err):
+    try:
+        data = json.loads(out) if out.strip().startswith(('{', '[')) else None
+    except ValueError:
+        data = None
+    e = data.get('error') if isinstance(data, dict) else None
+    blob = (json.dumps(e) if e else '') + err
+    if (rc or e) and (not out.strip() and not err.strip() or any(w in blob.lower() for w in TRANSIENT)):
+        raise Unreachable(last_line(blob) or f'hc {args[0]}: no output')
+    return rc, data, out, err
+
+
+def last_line(s):
+    lines = [l for l in s.strip().splitlines() if l.strip()]
+    return lines[-1].strip() if lines else ''
+
+
+def report_of(text):
+    """The agent's last message as APA expects it: a report object when it contains one, else the raw text."""
+    try:
+        v = json.loads(text[text.index('{'):text.rindex('}') + 1])
+        if isinstance(v, dict) and 'outcome' in v:
+            return json.dumps(v, ensure_ascii=False)
+    except ValueError:
+        pass
+    return text
+
+
+def take(args, name, many=False):
+    """Remove --name value (all of them with many) from args; return the value(s)."""
+    got, i = [], 0
+    while i < len(args):
+        if args[i] == name and i + 1 < len(args):
+            got.append(args[i + 1])
+            del args[i:i + 2]
+        elif args[i].startswith(name + '='):
+            got.append(args[i].split('=', 1)[1])
+            del args[i]
+        else:
+            i += 1
+    return got if many else (got[-1] if got else None)
+
+
+def on(machine, argv):
+    return argv[:1] + (['--on', machine] if machine else []) + argv[1:]
+
+
+def files_text(machine, path_glob):
+    """Contents of the files matching a ~-relative glob on the machine, concatenated; '' when none."""
+    if machine:
+        _, data, out, _ = hc(['exec', '--on', machine, '--', 'sh', '-c', f'cat {path_glob} 2>/dev/null; true'])
+        return exec_out(data, out)
+    text = ''
+    for p in sorted(glob.glob(os.path.expanduser(path_glob))):
+        with open(p, encoding='utf-8', errors='replace') as f:
+            text += f.read()
+    return text
+
+
+def exec_out(data, out):
+    """What the program printed, whether hc exec passed it through or wrapped it as {"stdout": ..}."""
+    return data['stdout'] if isinstance(data, dict) and isinstance(data.get('stdout'), str) else out
+
+
+def lines(text):
+    for l in text.splitlines():
+        try:
+            yield json.loads(l)
+        except ValueError:
+            continue
+
+
+# ---- the command ----
+
+def template_command(profile, machine):
+    """The command line in the profile's template frontmatter, split into argv."""
+    if not NAME.match(profile):
+        raise LookupError(f'bad profile {profile!r}')
+    m = re.search(r'^command:\s*(.+)$', files_text(machine, f'{TEMPLATES}/{profile}.md'), re.M)
+    if not m:
+        raise LookupError(f'no template {profile} on {machine or LOCAL}')
+    return shlex.split(m.group(1))
+
+
+def kind_of(argv):
+    """pi, claude or hermes (herdr-acp): the program past /usr/bin/env and its K=V words."""
+    i = 0
+    if argv and os.path.basename(argv[0]) == 'env':
+        i = 1
+        while i < len(argv) and '=' in argv[i] and not argv[i].startswith('-'):
+            i += 1
+    name = os.path.basename(argv[i]) if i < len(argv) else ''
+    return {'herdr-acp': 'hermes'}.get(name, name)
+
+
+def flag(argv, name):
+    for i, a in enumerate(argv):
+        if a == name and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(name + '='):
+            return a.split('=', 1)[1]
+    return None
+
+
+def set_flag(argv, name, value):
+    for i, a in enumerate(argv):
+        if a == name and i + 1 < len(argv):
+            argv[i + 1] = value
+            return
+        if a.startswith(name + '='):
+            argv[i] = f'{name}={value}'
+            return
+    argv += [name, value]
+
+
+def effort_flag(kind):
+    return '--thinking' if kind == 'pi' else '--effort'
+
+
+def build(base, run_id, model=None, thinking=None, env=(), schema=None, prompt=''):
+    """Template argv + overrides (they win) + environment + session id + prompt; returns (argv, kind)."""
+    argv, kind = list(base), kind_of(base)
+    if model:
+        set_flag(argv, '--model', model)
+    if thinking:
+        set_flag(argv, effort_flag(kind), thinking)
+    if kind == 'pi':
+        set_flag(argv, '--session-id', run_id)
+    elif kind == 'claude':
+        set_flag(argv, '--session-id', claude_session(run_id))
+    elif kind == 'hermes':
+        set_flag(argv, '--run-id', run_id)
+    if env:  # hc run has no --env: /usr/bin/env K=V in front of the agent
+        if os.path.basename(argv[0]) == 'env':
+            argv[1:1] = list(env)
+        else:
+            argv[0:0] = ['/usr/bin/env'] + list(env)
+    if schema:  # no structured-output flag in pi: the schema goes into the prompt, report_of() picks the JSON out
+        prompt += ('\n\nYour last message must be only a JSON object that conforms to this JSON Schema, '
+                   'with nothing before or after it:\n' + schema)
+    return argv + [prompt], kind
+
+
+def title_of(profile, argv, kind, run_id):
+    """Paseo's title: <name> | <model-effort> | APA <run>."""
+    model = (flag(argv, '--model') or '').split('/')[-1].split(':')[-1]
+    model = model[len('claude-'):] if model.startswith('claude-') else model
+    effort = flag(argv, effort_flag(kind))
+    return f"{profile} | {model}{'-' + effort if effort else ''} | APA {run_id}"
+
+
+def launch(run_dir, run_id, args):
+    args = [a for a in args if a != '--json']
+    if args[:1] == ['run']:
+        args = args[1:]
+    take(args, '--task')
+    labels, env = take(args, '--label', True), take(args, '--env', True)
+    profile, machine = take(args, '--profile'), take(args, '--on')
+    model, thinking, schema = take(args, '--model'), take(args, '--thinking'), take(args, '--output-schema')
+    if not profile or not NAME.match(run_id):
+        print('herdr-apa launch needs --profile and a plain run id', file=sys.stderr)
+        return 2
+    try:
+        base = template_command(profile, machine)
+    except LookupError as e:
+        print(f'herdr-apa: {e}', file=sys.stderr)
+        return 1
+    argv, kind = build(base, run_id, model, thinking, env, schema, ' '.join(args))
+    if not find(run_id, machine, live_only=True):  # launched again while the first still runs: wait for that one
+        cwd = REMOTE_CWD.get(machine) if machine else os.getcwd()
+        cmd = on(machine, ['run', '--bg', '--json', '--name', f'apa-{run_id}', '--no-parent', '--outlive-parent'])
+        cmd += ['--cwd', cwd] if cwd else []
+        for l in [f'apa_run={run_id}', f'profile={profile}', f'herdr.space={machine or LOCAL}',
+                  f'title={title_of(profile, argv, kind, run_id)}'] + [l for l in labels if not l.startswith('apa_run=')]:
+            cmd += ['--label', l]
+        rc, data, out, err = hc(cmd + ['--'] + argv)
+        if rc or not isinstance(data, dict) or data.get('error'):
+            sys.stderr.write(err or out)
+            return rc or 1
+    rc = await_(run_id, machine)
+    usage(run_dir, run_id, machine)
+    return rc
+
+
+def usage(run_dir, run_id, machine):
+    if os.path.isdir(run_dir):  # never fails the run; prints only on stderr
+        subprocess.run([sys.executable, USAGE, run_dir, run_id] + (['--on', machine] if machine else []))
+
+
+# ---- finding and waiting ----
+
+def find(run_id, machine, live_only=False):
+    """The run's terminals, live ones first, then oldest first."""
+    args = ['ls', '--json', '--label', f'apa_run={run_id}'] + ([] if live_only else ['--all'])
+    _, data, _, _ = hc(on(machine, args))
+    terms = (data or {}).get('terminals') or []
+    if machine and not terms:  # in case the local core does not list a machine's terminals: ask that machine's hc
+        _, data, out, _ = hc(['exec', '--on', machine, '--', 'hc'] + args)
+        try:
+            inner = json.loads(exec_out(data, out)).get('terminals') or []
+        except (ValueError, AttributeError):
+            inner = []
+        terms = [dict(t, address=t['address'] if '/' in t['address'] else f"{machine}/{t['address']}") for t in inner]
+    num = lambda t: int(re.sub(r'\D', '', t.get('address', '').split('/')[-1]) or 0)
+    return sorted(terms, key=lambda t: (t.get('state') != 'live', num(t)))
+
+
+def state_of(status):
+    return status.get('state') if isinstance(status, dict) else status
+
+
+def last_text(entries, pick):
+    last = ''
+    for e in entries:
+        last = pick(e) or last
+    return last
+
+
+def text_parts(m):
+    return ''.join(c.get('text', '') for c in m.get('content') or [] if isinstance(c, dict) and c.get('type') == 'text')
+
+
+def pi_text(e):
+    m = e.get('message') or {}
+    return text_parts(m) if e.get('type') == 'message' and m.get('role') == 'assistant' else ''
+
+
+def claude_text(e):
+    return text_parts(e.get('message') or {}) if e.get('type') == 'assistant' and not e.get('isSidechain') else ''
+
+
+def acp_text(e):
+    return e.get('text', '') if e.get('type') == 'turn' and e.get('stop') != 'cancelled' else ''
+
+
+def result_text(run_id, kind, machine, address):
+    """The agent's last message, from its own record; else the terminal's screen and history."""
+    src = {'pi': (f'~/.pi/agent/sessions/*/*_{run_id}.jsonl', pi_text),
+           'claude': (f'~/.claude/projects/*/{claude_session(run_id)}.jsonl', claude_text),
+           'hermes': (f'{ACP_STATE}/{run_id}.jsonl', acp_text)}.get(kind)
+    text = last_text(lines(files_text(machine, src[0])), src[1]) if src else ''
+    if not text:
+        _, data, out, _ = hc(['read', address, '--json', '--lines', '200'])
+        text = data.get('text', '') if isinstance(data, dict) else out
+    return text.strip()
+
+
+def await_(run_id, machine):
+    terms = find(run_id, machine)
+    if not terms:
+        print(f'herdr-apa: no terminal labelled apa_run={run_id}', file=sys.stderr)
+        return NOT_STARTED
+    addr = terms[0]['address']
+    _, info, _, _ = hc(['get', addr, '--json'])
+    info = info or {}
+    kind = kind_of(info.get('argv') or [''])
+    ended = info.get('state', terms[0].get('state')) == 'finished'
+    status, turn = state_of(info.get('status')), info.get('turn') or 0
+    # an agent started with its task on the command line goes idle at turn 0 before it starts: only a finished
+    # turn (turn >= 1) or the program's exit ends the wait
+    while not ended and not (turn >= 1 and status in ('done', 'idle', 'error')):
+        if status == 'blocked':
+            _, data, out, _ = hc(['read', addr, '--json'])
+            print(f'herdr-apa: {addr} is blocked and needs a person:\n' + (data or {}).get('text', out), file=sys.stderr)
+            return 1
+        _, w, out, _ = hc(['wait', addr, '--json', '--timeout', str(WAIT_SLICE)], timeout=WAIT_SLICE + 60)
+        if not isinstance(w, dict) or w.get('error'):
+            print(f"herdr-apa: wait failed: {(w or {}).get('error') or last_line(out)}", file=sys.stderr)
+            return 1
+        status, turn, ended = state_of(w.get('status')), w.get('turn') or 0, w.get('reason') == 'exit'
+    text = result_text(run_id, kind, machine, addr)
+    if not text:
+        print(f'herdr-apa: {addr} ended and left no result', file=sys.stderr)
+        return GONE
+    result = report_of(text)
+    print(json.dumps({'agentId': addr}))
+    print(result)
+    if kind == 'hermes' and not ended:
+        # end herdr-acp's input: hermes ends the session and flushes its usage; a later run loads it again by id
+        hc(['keys', addr, 'ctrl+d'])
+    if status == 'error' and result == text:
+        print(f'herdr-apa: {addr} ended in error', file=sys.stderr)
+        return 1
+    return 0
+
+
+def cancel(run_id, machine):
+    rc = 0
+    for t in find(run_id, machine, live_only=True):
+        rc = rc or hc(['kill', t['address'], '--json'])[0]  # the terminal stays, readable afterwards
+    return rc
+
+
+def steer(run_id, text, machine):
+    terms = find(run_id, machine, live_only=True)
+    if not terms:
+        print(f'herdr-apa: no live terminal labelled apa_run={run_id}', file=sys.stderr)
+        return NOT_STARTED
+    # pi takes a line sent while it works as steering; herdr-acp cancels the turn and goes on with it (Paseo's steer)
+    rc, _, out, err = hc(['send', terms[0]['address'], text, '--json'])
+    if rc:
+        sys.stderr.write(err or out)
+    return rc
+
+
+def inspect(run_id, machine):
+    terms = find(run_id, machine)
+    if not terms:
+        print(f'herdr-apa: no terminal labelled apa_run={run_id}', file=sys.stderr)
+        return NOT_STARTED
+    _, info, _, _ = hc(['get', terms[0]['address'], '--json'])
+    argv = (info or {}).get('argv') or ['']
+    kind = kind_of(argv)
+    model, thinking = flag(argv, '--model'), flag(argv, effort_flag(kind))
+    if kind == 'pi':  # what pi actually ran with
+        for e in lines(files_text(machine, f'~/.pi/agent/sessions/*/*_{run_id}.jsonl')):
+            if e.get('type') == 'model_change':
+                model = '/'.join(x for x in (e.get('provider'), e.get('modelId')) if x) or model
+            elif e.get('type') == 'thinking_level_change':
+                thinking = e.get('thinkingLevel') or thinking
+    print(json.dumps({'Model': model, 'Thinking': thinking}))
+    return 0
+
+
+def main(argv):
+    if argv == ['--selftest']:
+        return selftest()
+    if not argv or argv[0] not in ('launch', 'await', 'cancel', 'steer', 'inspect'):
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, rest = argv[0], list(argv[1:])
+    try:
+        if cmd == 'launch':
+            return launch(rest[0], rest[1], rest[2:])
+        machine = take(rest, '--on')
+        if not rest or not NAME.match(rest[0]):
+            print(f'herdr-apa {cmd}: bad run id', file=sys.stderr)
+            return 2
+        run_id = rest[0]
+        if cmd == 'steer':
+            return steer(run_id, ' '.join(rest[1:]), machine)
+        if cmd == 'inspect':
+            return inspect(run_id, machine)
+        rc = {'await': await_, 'cancel': cancel}[cmd](run_id, machine)
+        usage(os.path.join(RUNS, run_id), run_id, machine)  # what the agent used so far, also when it was cancelled
+        return rc
+    except Unreachable as e:
+        print(f'herdr-apa: hc unreachable: {e}', file=sys.stderr)
+        return UNREACHABLE
+
+
+def selftest():
+    import contextlib, io
+    global hc, files_text
+    real = hc, files_text
+    assert report_of('done: {"outcome":"done","summary":"s"}') == '{"outcome": "done", "summary": "s"}'
+    assert report_of('just text') == 'just text'
+    # hc not answering → Unreachable; a wrong request is passed back
+    for rc, out, err in ((1, '', ''), (1, '{"error":{"kind":"unreachable","message":"oracle"}}', ''),
+                         (1, '', 'the core is starting or restarting; retry')):
+        try:
+            check(['ls'], rc, out, err)
+            raise AssertionError((rc, out, err))
+        except Unreachable:
+            pass
+    assert check(['get'], 1, '{"error":{"kind":"not_found","message":"no t9"}}', '')[0] == 1
+    # build: overrides replace the template's values, env goes after /usr/bin/env, session id per agent
+    pi = shlex.split('/usr/bin/env PATH=/b /b/pi --model newapi/deepseek-v4-flash --thinking high --append-system-prompt /r.md')
+    argv, kind = build(pi, 'run_1', 'newapi/claude-opus-5-5', 'max', ['APA_RUN_CONTEXT=c'], '{"type":"object"}', 'do it')
+    assert kind == 'pi' and argv[:4] == ['/usr/bin/env', 'APA_RUN_CONTEXT=c', 'PATH=/b', '/b/pi'], argv
+    assert flag(argv, '--model') == 'newapi/claude-opus-5-5' and flag(argv, '--thinking') == 'max', argv
+    assert flag(argv, '--session-id') == 'run_1' and argv[-1].startswith('do it\n') and argv[-1].endswith('{"type":"object"}')
+    assert title_of('team-quick', argv, kind, 'run_1') == 'team-quick | opus-5-5-max | APA run_1'
+    cl = shlex.split('/usr/bin/env PATH=/b /b/claude --model claude-fable-5-2 --effort high --dangerously-skip-permissions')
+    argv, kind = build(cl, 'run_1', thinking='max')
+    assert kind == 'claude' and flag(argv, '--effort') == 'max' and flag(argv, '--session-id') == claude_session('run_1')
+    he = shlex.split('/usr/bin/env PATH=/b /b/herdr-acp --agent hermes-reviewer --model llm:claude-sonnet-5-5 --effort high')
+    argv, kind = build(he, 'run_1', env=['A=1'])
+    assert kind == 'hermes' and flag(argv, '--run-id') == 'run_1' and argv[1] == 'A=1' and flag(argv, '--effort') == 'high'
+    assert build(['/b/pi'], 'r', env=['A=1'])[0][:3] == ['/usr/bin/env', 'A=1', '/b/pi']
+    # the last message from each agent's own record
+    rec = lambda *es: '\n'.join(json.dumps(e) for e in es)
+    say = lambda role, *parts: {'type': 'message', 'message': {'role': role, 'content': list(parts)}}
+    assert last_text(lines(rec(say('assistant', {'type': 'text', 'text': 'first'}), say('assistant', {'type': 'toolCall'}),
+                               say('assistant', {'type': 'thinking'}, {'type': 'text', 'text': 'final'}),
+                               say('toolResult', {'type': 'text', 'text': 'no'})) + '\n{"half'), pi_text) == 'final'
+    assert last_text(lines(rec({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'main'}]}},
+                               {'type': 'assistant', 'isSidechain': True, 'message': {'content': [{'type': 'text', 'text': 'sub'}]}})),
+                     claude_text) == 'main'
+    assert last_text(lines(rec({'type': 'turn', 'stop': 'end_turn', 'text': 'a'}, {'type': 'turn', 'stop': 'cancelled', 'text': 'b'})),
+                     acp_text) == 'a'
+
+    # await / steer / cancel / inspect / launch against a scripted hc
+    def fake(table, calls=None):
+        def run(args, timeout=QUERY_TIMEOUT):
+            if calls is not None:
+                calls.append(args)
+            v = table[args[0]]
+            v = v(args) if callable(v) else v
+            if isinstance(v, Exception):
+                raise v
+            return v
+        return run
+    term = lambda state='live': (0, {'terminals': [{'address': 't5', 'state': state}]}, '', '')
+    none = (0, {'terminals': []}, '', '')
+    get = lambda status, turn, state='live', argv=pi: (0, {'argv': argv, 'state': state, 'turn': turn,
+                                                          'status': {'state': status} if status else None}, '', '')
+    report = rec(say('assistant', {'type': 'text', 'text': '{"outcome":"done","summary":"s"}'}))
+    files_text = lambda m, g: report if '_run_ok' in g or '_run_wait' in g else ''
+    quiet = io.StringIO()
+    cases = [
+        ('run_x', {'ls': none}, NOT_STARTED),
+        ('run_ok', {'ls': term(), 'get': get('done', 1)}, 0),
+        ('run_wait', {'ls': term(), 'get': get('idle', 0),  # startup idle at turn 0 is not the end
+                      'wait': (0, {'ended': True, 'reason': 'status', 'status': 'done', 'turn': 1}, '', '')}, 0),
+        ('run_gone', {'ls': term('finished'), 'get': get(None, 0, 'finished'), 'read': (0, {'text': ''}, '', '')}, GONE),
+        ('run_screen', {'ls': term('finished'), 'get': get(None, 0, 'finished'), 'read': (0, {'text': 'plain answer'}, '', '')}, 0),
+        ('run_err', {'ls': term(), 'get': get('error', 1), 'read': (0, {'text': 'boom'}, '', '')}, 1),
+        ('run_blk', {'ls': term(), 'get': get('blocked', 0), 'read': (0, {'text': 'Allow?'}, '', '')}, 1),
+        ('run_lost', {'ls': term(), 'get': get('working', 0), 'wait': Unreachable('lost')}, UNREACHABLE),
+        ('run_down', {'ls': Unreachable('timeout')}, UNREACHABLE),
+    ]
+    for run_id, table, want in cases:
+        hc = fake(table)
+        try:
+            with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+                got = await_(run_id, None)
+        except Unreachable:
+            got = UNREACHABLE
+        assert got == want, (run_id, got, want)
+    # hermes: once the result is in, its input is ended so hermes flushes its usage
+    calls = []
+    files_text = lambda m, g: '{"type":"turn","stop":"end_turn","text":"ok"}' if g.endswith('run_h.jsonl') else ''
+    hc = fake({'ls': term(), 'get': get('done', 1, argv=he), 'keys': (0, {}, '', '')}, calls)
+    with contextlib.redirect_stdout(quiet):
+        assert await_('run_h', None) == 0
+    assert calls[-1] == ['keys', 't5', 'ctrl+d'], calls
+    # a machine whose terminals the local core does not list: that machine's hc answers, the address gets its name
+    calls = []
+    hc = fake({'ls': none, 'exec': (0, {'stdout': json.dumps({'terminals': [{'address': 't2', 'state': 'live'}]})}, '', '')}, calls)
+    assert find('run_r', 'oracle')[0]['address'] == 'oracle/t2' and calls[0][:3] == ['ls', '--on', 'oracle'], calls
+    calls = []
+    hc = fake({'ls': term(), 'send': (0, {}, '', ''), 'kill': (0, {}, '', '')}, calls)
+    assert steer('run_s', 'use x', None) == 0 and calls[-1][:3] == ['send', 't5', 'use x']
+    assert cancel('run_c', None) == 0 and calls[-1][:2] == ['kill', 't5']
+    hc = fake({'ls': none})
+    with contextlib.redirect_stderr(quiet):
+        assert steer('run_s', 'x', None) == NOT_STARTED and cancel('run_s', None) == 0 and inspect('run_s', None) == NOT_STARTED
+    hc = fake({'ls': term(), 'get': get('done', 1)})
+    files_text = lambda m, g: rec({'type': 'model_change', 'provider': 'newapi', 'modelId': 'm2'},
+                                  {'type': 'thinking_level_change', 'thinkingLevel': 'low'})
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert inspect('run_i', None) == 0
+    assert json.loads(buf.getvalue()) == {'Model': 'newapi/m2', 'Thinking': 'low'}, buf.getvalue()
+    # launch: reads the template on that machine, runs it named and labelled with the built argv, then waits
+    calls, seen = [], []
+    def files(m, g):
+        seen.append((m, g))
+        return f'---\nname: team-quick\ncommand: {shlex.join(pi)}\n---\n' if g.endswith('.md') else report
+    files_text = files
+    ls = iter([none, term()])
+    hc = fake({'ls': lambda a: next(ls), 'exec': (0, None, '{"terminals": []}', ''), 'run': (0, {'address': 't5'}, '', ''),
+               'get': get('done', 1)}, calls)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = launch('/nonexistent', 'run_ok', ['run', '--json', '--task', 'APA run_ok', '--label', 'apa_run=run_ok',
+                                               '--env', 'APA_RUN_CONTEXT=ctx', '--profile', 'team-quick', '--on', 'oracle',
+                                               '--thinking', 'max', 'the prompt'])
+    assert rc == 0 and seen[0] == ('oracle', '~/.config/herdr-core/templates/team-quick.md'), (rc, seen)
+    run = next(c for c in calls if c[0] == 'run')
+    assert run[:3] == ['run', '--on', 'oracle'] and run[run.index('--name') + 1] == 'apa-run_ok', run
+    assert run[run.index('--cwd') + 1] == '/home/ubuntu' and 'herdr.space=oracle' in run and 'profile=team-quick' in run
+    assert run.count('apa_run=run_ok') == 1 and 'title=team-quick | deepseek-v4-flash-max | APA run_ok' in run, run
+    cmd = run[run.index('--') + 1:]
+    assert cmd[1] == 'APA_RUN_CONTEXT=ctx' and flag(cmd, '--thinking') == 'max' and cmd[-1] == 'the prompt', cmd
+    out = buf.getvalue().splitlines()
+    assert json.loads(out[0]) == {'agentId': 't5'} and json.loads(out[1])['outcome'] == 'done', out
+    # launched again while it still runs: no second terminal
+    calls = []
+    hc = fake({'ls': term(), 'get': get('done', 1)}, calls)
+    with contextlib.redirect_stdout(quiet):
+        assert launch('/nonexistent', 'run_ok', ['run', '--profile', 'team-quick', 'p']) == 0
+    assert not any(c[0] == 'run' for c in calls)
+    hc, files_text = real
+    print('selftest ok')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
