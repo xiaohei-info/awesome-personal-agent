@@ -274,6 +274,8 @@ apa guide                                 # 工作台用法、退出码和自己
 
 ## 参与
 
+先读 [`CONTRIBUTING.md`](CONTRIBUTING.md)（英文）：构建与测试命令、PR 流程，以及写数据源、Agent harness 适配、通知渠道从哪下手。适合上手的 issue 打了 [`good first issue`](https://github.com/xiaohei-info/awesome-personal-agent/labels/good%20first%20issue) 标签。
+
 提交信息遵循 Conventional Commits。改行为前先读 [`AGENTS.md`](AGENTS.md) 和[设计文档](docs/README.md)：设计文档是权威，改行为要在同一次改动里同步 `docs/`。
 
 本项目由 [oh-my-multica](https://github.com/xiaohei-info/oh-my-multica) 编排开发。[`.omac/`](.omac/) 是开发编排记录：任务拆解、验收清单和各节点的运行状态，留作过程证据，不参与 APA 运行。
