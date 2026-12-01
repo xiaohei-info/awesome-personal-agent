@@ -32,6 +32,7 @@ The first public release. Compared with 0.1.1:
 - Source handling takes one chat conversation that arrived in several batches as one: queued batches of the same conversation join the batch being handled, and earlier ones that were only mentioned are listed with it (look-back in Settings › Source handling, 24 hours by default). An Agent must give its own reason to ignore or mention a source event, and the trail shows the Agent and its reason instead of "ignored by the owner".
 - Permission cards decide what each agent may do on the user's behalf; actions taken for the user are visible and can be undone.
 - Usage accounting per run, model and executor.
+- Inside an Agent run, an explicit `APA_URL` that points to a different APA instance than the run's context is refused (exit code 2) instead of being silently overridden; run such commands with `env -u APA_RUN_CONTEXT`.
 - Work a harness dispatched itself no longer stays "running" forever: the kernel reconciles every tracked dispatch at startup and periodically, asking the harness by handle when its declaration has `headless.check`, and closing what it cannot confirm within the run time limit.
 
 ### Channels and operations
