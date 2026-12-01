@@ -20,7 +20,6 @@ import { fileURLToPath } from "node:url";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { MECHS, checkHandle, executor, resumeHint } from "./dispatch.mjs";
 import { readMaterials } from "./materials.mjs";
-import { checkHerdrInterception } from "./prefer_delegate.mjs";
 import { PLUGIN_TOOL_PREFIX, checkToolAccess, loadRunContext } from "./run_context.mjs";
 import { CLI_TOOLS, EXIT23, REASON, flags, schema } from "./tool_defs.mjs";
 
@@ -250,10 +249,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
   /**
    * Hook: `tool.willExecute`
    * 1. Enforces per-thread read/edit/full access tier for bound APA runs.
-   * 2. When `APA_ALMA_PREFER_DELEGATE` is enabled, intercepts `alma herdr new` /
-   *    `alma herdr send` and loading the `herdr` skill with guidance to use
-   *    `apa delegate --start` instead (without rewriting arguments).
-   * 3. Gives each `apa_*` call a one-time key naming its calling thread.
+   * 2. Gives each `apa_*` call a one-time key naming its calling thread.
    */
   async function onToolWillExecute(input, output) {
     const toolName = String(input?.tool || "");
@@ -263,13 +259,6 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
     if (!verdict.allowed) {
       output.cancel = true;
       output.reason = verdict.reason;
-      return;
-    }
-
-    const herdrBlock = checkHerdrInterception(toolName, input?.args, baseEnv, config);
-    if (herdrBlock.blocked) {
-      output.cancel = true;
-      output.reason = herdrBlock.reason;
       return;
     }
 
