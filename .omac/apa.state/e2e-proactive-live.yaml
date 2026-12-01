@@ -8,7 +8,7 @@ retry_note: 'OWNER ANSWER to blocker handoff-b2c05ae76d45c76b: The owner chose y
   to the test HERMES_HOME config. This is not a product defect: plugins/hermes/tools/README.md
   lines 4-9 make that line an install requirement, so no product commit or fix.* node
   will come. Do not block again because main has no new commit. The seed /opt/apa-live/hermes-home/config.yaml
-  on taiyi already has the line (lines 10-12, changed 2026-11-09 22:20); your last
+  on live-host already has the line (lines 10-12, changed 2026-11-09 22:20); your last
   live run is older than that. In newHermesHome, after copying the seed, ensure the
   entry is present (add it only if missing, only in test code; do not change plugins/
   or kernel/). Then rerun ACT-BRF-01..06 live, keep each run''s output.txt, and assert

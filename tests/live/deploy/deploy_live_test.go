@@ -1,14 +1,14 @@
 //go:build live
 
 // Package deploy 按验收文档 flow-deploy-exposure（ACT-DPL-01..06）用真实 apa 二进制、真实 HTTPS 反向代理、
-// 真实的"另一台机器"（经 ssh oracle 的 curl）和真实 Telegram 走部署暴露流程。
+// 真实的"另一台机器"（经 ssh other-host 的 curl）和真实 Telegram 走部署暴露流程。
 //
 // 环境约定：
 //   - 反向代理是本文件里的最小 Go 代理（net/http/httputil + crypto/tls，测试证书现场生成，IP SAN 为本机 tailnet 地址），
 //     监听本机 tailnet 地址；apa 自己只监听回环。代理保留 Host，并为 HTTPS 请求带 X-Forwarded-Proto: https，
 //     与 deploy/ 下 nginx、caddy 样例的契约一致。
-//   - "另一台机器"是 oracle：只用 `ssh oracle 'curl ...'` 只读访问，不在 oracle 上安装、改配置或留文件。
-//     证书不进 oracle：curl 用 --pinnedpubkey 钉住测试证书的公钥。
+//   - "另一台机器"是 other-host：只用 `ssh other-host 'curl ...'` 只读访问，不在 other-host 上安装、改配置或留文件。
+//     证书不进 other-host：curl 用 --pinnedpubkey 钉住测试证书的公钥。
 //   - ACT-DPL-04（中心 APA 加多台 harness 主机）首批不验：没有第二台可跑 Hermes 的主机。该步骤如实记为 skip，不是通过。
 //   - ACT-DPL-05 的在线备份用 SQLite 的 VACUUM INTO（运行中导出一致快照）：内核没有对外的备份命令。
 //   - ACT-DPL-06 的"上一发行版本"：仓库没有正式发行版，取 main 上第一个完整装配 apa serve 的提交（APA_LIVE_PREV_REV 可覆盖），
@@ -51,7 +51,7 @@ import (
 )
 
 const (
-	otherMachine = "oracle"
+	otherMachine = "other-host" // ssh 别名，在 ~/.ssh/config 里指向另一台主机
 	channel      = "acc-chan"
 	waitHuman    = 30 * time.Minute
 	waitKern     = 3 * time.Minute
@@ -183,7 +183,7 @@ func (r resp) header(name string) []string {
 	return out
 }
 
-// remote 在另一台机器（oracle）上跑 curl，访问 tailnet 上的代理。-k 配 --pinnedpubkey：只接受本测试现场生成的证书。
+// remote 在另一台机器（other-host）上跑 curl，访问 tailnet 上的代理。-k 配 --pinnedpubkey：只接受本测试现场生成的证书。
 func remote(pin string, args ...string) (resp, error) {
 	parts := []string{"curl", "-sk", "-i", "--max-time", "20", "--pinnedpubkey", q(pin)}
 	for _, a := range args {

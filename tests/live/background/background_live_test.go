@@ -2,7 +2,7 @@
 
 // Package background 按验收文档 flow-bg-main-session（ACT-BGM-01..09）与 flow-bg-resume（ACT-RES-01..05）
 // 用真实 apa 二进制、真实 Hermes（headless 插件声明的 `hermes chat --oneshot`）和真实模型端点走完整流程。
-// 只能在 taiyi 的隔离环境运行（见 run-on-taiyi.sh）：Hermes 家目录必须由 APA_LIVE_HERMES_HOME 显式给出，
+// 只能在 live-host 的隔离环境运行（见 run-on-live-host.sh）：Hermes 家目录必须由 APA_LIVE_HERMES_HOME 显式给出，
 // 不读写 ~/.hermes。Web 步骤走 Web 页面调用的同一套 HTTP API（已登录会话 + CSRF），与 tests/live/mail 一致。
 // 运行凭据只落在测试临时目录，不进入仓库或日志。
 package background
@@ -67,7 +67,7 @@ func need(t *testing.T, k string) string {
 	t.Helper()
 	v := os.Getenv(k)
 	if v == "" {
-		t.Fatalf("缺少环境变量 %s（见 tests/live/background/run-on-taiyi.sh）", k)
+		t.Fatalf("缺少环境变量 %s（见 tests/live/background/run-on-live-host.sh）", k)
 	}
 	return v
 }

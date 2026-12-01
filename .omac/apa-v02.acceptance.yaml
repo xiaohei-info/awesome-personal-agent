@@ -1153,7 +1153,7 @@ flows:
   - id: ACT-PACK-08
     kind: business-action
     step: 判断型新字段的组合按规则校验
-    how: '用 `apa pack validate` 分别校验：缺 `on_undecided` 的 yes_no 模板；`on_undecided: maybe` 的 yes_no 模板；`question_type: choice` 且 `answer_by: [classifier]`；`answer_by: [oracle]`；`band: {low: 0.7, high: 0.3}`；`band: {low: 1.2}`；`answer_by: [chat]` 却带 `band` 或 `single_shot`；以及一个合规模板（`question_type: yes_no`、`answer_by: [classifier, chat]`、`band: {low: 0.15, high: 0.60}`、`on_undecided: yes`、`criteria` 一段文字）。'
+    how: '用 `apa pack validate` 分别校验：缺 `on_undecided` 的 yes_no 模板；`on_undecided: maybe` 的 yes_no 模板；`question_type: choice` 且 `answer_by: [classifier]`；`answer_by: [mystery]`；`band: {low: 0.7, high: 0.3}`；`band: {low: 1.2}`；`answer_by: [chat]` 却带 `band` 或 `single_shot`；以及一个合规模板（`question_type: yes_no`、`answer_by: [classifier, chat]`、`band: {low: 0.15, high: 0.60}`、`on_undecided: yes`、`criteria` 一段文字）。'
     expected: 通过：前八个各自被拒绝并指出字段；合规模板通过。失败：任一非法组合通过，或合规模板被拒。
     requirement_ids:
     - REQ-K01-1

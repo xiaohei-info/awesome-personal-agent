@@ -3346,7 +3346,7 @@ nodes:
   title: Hermes 插件：安装、常驻指令与人格
   description: 产出 hermes-plugin-core-plugin。负责 2 个 business-action（flow-hermes-context、flow-data-not-instructions）。要点：register(ctx)
     按子模块注册，后续插件节点只新增子模块；人格读取超过 2 秒或失败时放行，该会话不带人格；验收文档尚无人格 flow，本节点必须用自己的测试证明改人格后下一个新会话生效、已开始会话不变。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: Hermes 插件可安装，register_system_prompt_section 注入 `apa guide --template`
@@ -3417,7 +3417,7 @@ nodes:
   - cli-decisions
   title: Hermes 插件：会话开始与消息前注入
   description: 产出 hermes-plugin-inject-plugin。负责 8 个 business-action（flow-hermes-context、flow-chat-answer、flow-delegate-recover）。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: pre_llm_call 承担会话开始注入和消息前注入，不超过 2 秒、失败放行、增量为空不输出，恢复和压缩后重新注入，指令过期时提示更新
@@ -3507,7 +3507,7 @@ nodes:
   - cli-decisions
   title: Hermes 插件：会话身份与执行者调用
   description: 产出 hermes-plugin-tools-plugin。负责 6 个 business-action（flow-hermes-context、flow-chat-answer、flow-delegate-recover、flow-life-renewal、flow-first-day）。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: register_tool 把 CLI 包成带 session_id 的原生工具，插件内实现执行者 id 到调用方式的映射，代答和委派经
@@ -3600,7 +3600,7 @@ nodes:
   - hermes-plugin-tools
   title: Hermes 插件：回执捕获
   description: 产出 hermes-plugin-receipt-plugin。负责 1 个 business-action（flow-delegate-recover）。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: post_tool_call、subagent_stop 只对参数含事项 id 的执行者类工具异步回执，对模型不可见
@@ -3648,7 +3648,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-outcall-proc
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-store
@@ -3723,7 +3723,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-outcall-model
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-outcall-proc
   - kernel-policy
@@ -3788,7 +3788,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-pack-loader
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-config
@@ -3868,7 +3868,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-instances
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-pack-loader
   - kernel-clock
@@ -3934,7 +3934,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-judge-generate
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-outcall-model
   - kernel-pack-loader
@@ -4018,7 +4018,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-run-credentials
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-credentials
   - kernel-outcall-proc
@@ -4110,7 +4110,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-task-agent
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-judge-generate
   - kernel-run-credentials
@@ -4219,7 +4219,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-rules
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-pack-loader
   - kernel-items
@@ -4320,7 +4320,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-followup
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-rules
   - kernel-judge-generate
@@ -4388,7 +4388,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-verify
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-rules
   - kernel-delegation
@@ -4448,7 +4448,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-delivery
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-store
@@ -4513,7 +4513,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-attention
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-delivery
   - kernel-decisions
@@ -4614,7 +4614,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: pack-decision-card
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-pack-loader
   - cli-packs
@@ -4670,7 +4670,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: kernel-screening
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-decisions
   - kernel-judge-generate
@@ -4755,7 +4755,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-screening-gates
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-decisions
   - api-context
@@ -4907,7 +4907,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: api-deliveries
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-attention
@@ -5066,7 +5066,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: api-packs
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-instances
@@ -5128,7 +5128,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-runs
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-outcall-proc
@@ -5184,7 +5184,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-packs
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-init-serve
@@ -5255,7 +5255,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-runs
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-init-serve
@@ -5487,7 +5487,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: pack-brief
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-instances
   - kernel-rules
@@ -5592,7 +5592,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: pack-review
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - pack-brief
   - cli-packs
@@ -5704,7 +5704,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: pack-follow-up
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-followup
   - cli-items
@@ -5789,7 +5789,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: pack-delegation-verify
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-verify
   - cli-delegation
@@ -5854,7 +5854,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: kernel-sources
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-command
@@ -5919,7 +5919,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-source-runner
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-sources
   - kernel-outcall-proc
@@ -6018,7 +6018,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-inbound
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-source-runner
   - kernel-rules
@@ -6100,7 +6100,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-followmsg
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-inbound
   - kernel-delegation
@@ -6176,7 +6176,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-webhook
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-inbound
   - kernel-outcall-proc
@@ -6248,7 +6248,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-capture
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-inbound
   - kernel-run-credentials
@@ -6320,7 +6320,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-sources
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-sources
@@ -6387,7 +6387,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-ingest
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-webhook
@@ -6470,7 +6470,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-sources
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-init-serve
@@ -6563,7 +6563,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-followmsg
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-delegation
@@ -6781,7 +6781,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: pack-inbound-triage
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-inbound
   - kernel-pack-loader
@@ -7295,7 +7295,7 @@ nodes:
   - cli-projects
   title: Hermes 插件：候选捕获
   description: 产出 hermes-plugin-capture-plugin。负责 3 个 business-action（flow-capture）。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: on_session_end 在开启捕获的项目异步提交对话增量，默认不捕获，不强制续跑
@@ -7355,7 +7355,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-materials
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-command
@@ -7430,7 +7430,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-blobs
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-config
@@ -7491,7 +7491,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-search
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-materials
   title: 材料检索
@@ -7599,7 +7599,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 75
 - id: kernel-hosted
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-materials
   - kernel-outcall-proc
@@ -7671,7 +7671,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-agentsmd
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-materials
   - kernel-hosted
@@ -7752,7 +7752,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: pack-agents-md
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-pack-loader
   - cli-packs
@@ -7805,7 +7805,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: api-materials
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-materials
@@ -7877,7 +7877,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-agents-md
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-agentsmd
@@ -7938,7 +7938,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-materials
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-init-serve
@@ -8037,7 +8037,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-agents
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-init-serve
@@ -8267,7 +8267,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-guideline-check
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-rules
   - kernel-materials
@@ -8333,7 +8333,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: pack-guideline-draft
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-guideline-check
   - cli-materials
@@ -8418,7 +8418,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: kernel-eventfeed
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-eventlog
   - kernel-domain
@@ -8472,7 +8472,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-events
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-eventfeed
@@ -8538,7 +8538,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: cli-events
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - cli-init-serve
@@ -8603,7 +8603,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-channel
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-delivery
   - kernel-decisions
@@ -8669,7 +8669,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-channel
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-deliveries
   - kernel-channel
@@ -8792,7 +8792,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: cli-ext
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-client
   - api-deliveries
@@ -8952,7 +8952,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-forward-allowlist
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-followmsg
   - kernel-run-credentials
@@ -9040,7 +9040,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-background
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-rules
   - kernel-task-agent
@@ -9163,7 +9163,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-bg-resume
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-background
   - kernel-decisions
@@ -9243,7 +9243,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-chain-breaker
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-background
   - kernel-attention
@@ -9311,7 +9311,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-wake-lease
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-background
   - kernel-delivery
@@ -9383,7 +9383,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: pack-background-run
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-background
   - kernel-pack-loader
@@ -9450,7 +9450,7 @@ nodes:
   - cli-why
   title: Hermes 插件：无头运行声明
   description: 产出 hermes-plugin-headless-plugin。负责 5 个 business-action（flow-bg-main-session、flow-bg-resume）。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: 插件声明 `hermes chat -q --oneshot` 的无头运行、权限档位、session 取法和 --resume，主会话角色运行能读上下文、委派、回执并续接
@@ -9535,7 +9535,7 @@ nodes:
   - api-deliveries
   title: Hermes 插件：会话唤醒
   description: 产出 hermes-plugin-wake-plugin。负责 3 个 business-action（flow-wake-lease）。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，可用真实 Hermes 验证。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，可用真实 Hermes 验证。
   reviewer: omac-reviewer
   contract:
     objective: 网关插件领取唤醒投递后经 ctx.inject_message 开一个回合，把运行 id 透传到该回合 CLI 调用，回合内按运行身份处理
@@ -9597,7 +9597,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-health
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-outcall-proc
   - kernel-delivery
@@ -9677,7 +9677,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-health
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-health
@@ -9797,7 +9797,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-purge
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-eventlog
   - kernel-items
@@ -9877,7 +9877,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: api-purge
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-core
   - kernel-purge
@@ -9995,7 +9995,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: kernel-retention
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-webhook
   - kernel-outcall-proc
@@ -10577,7 +10577,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-env-baseline
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - test-doubles
   - cli-init-serve
@@ -10590,7 +10590,7 @@ nodes:
   title: 验收环境基线
   description: 产出 e2e-env-baseline-flow-evidence。是 flow-env-baseline 的唯一全流程 owner。要点：产出后续
     e2e 共用的环境脚本和 helper（隔离 APA_HOME、五个凭据、四个项目、两个替身声明）；ACT-ENV-06 由本人确认真实依赖，只记录结果。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-env-baseline
@@ -10666,7 +10666,7 @@ nodes:
   - e2e-env-baseline
   title: 安装与登录
   description: 产出 e2e-bootstrap-flow-evidence。是 flow-bootstrap 的唯一全流程 owner。 派给 omac-worker-frontend
-    是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-bootstrap
@@ -10726,7 +10726,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-ledger
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - web-items
   - cli-items
@@ -10740,7 +10740,7 @@ nodes:
   - cli-init-serve
   title: 事项、回放、撤销与时钟
   description: 产出 e2e-ledger-flow-evidence。是 flow-item-lifecycle、flow-clock-due、flow-why-audit、flow-agent-revert
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-item-lifecycle、flow-clock-due、flow-why-audit、flow-agent-revert
@@ -10841,7 +10841,7 @@ nodes:
   - cli-init-serve
   title: 建议与决策
   description: 产出 e2e-decisions-flow-evidence。是 flow-proposal-triage、flow-decision-answer、flow-web-only、flow-decision-timeout
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-proposal-triage、flow-decision-answer、flow-web-only、flow-decision-timeout
@@ -10924,7 +10924,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-authz
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - authz-matrix-suite
   - web-settings-output-keys
@@ -10941,7 +10941,7 @@ nodes:
   - cli-init-serve
   title: 授权矩阵、执行者名单与命令登记
   description: 产出 e2e-authz-flow-evidence。是 flow-authz-matrix、flow-allowed-executors、flow-command-registration
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-authz-matrix、flow-allowed-executors、flow-command-registration
@@ -11099,7 +11099,7 @@ nodes:
   - cli-init-serve
   title: 能力包与规则模式
   description: 产出 e2e-automation-flow-evidence。是 flow-pack-loader、flow-rule-modes
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-pack-loader、flow-rule-modes
@@ -11242,7 +11242,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-screening
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - api-screening-gates
   - web-decision-screening
@@ -11251,7 +11251,7 @@ nodes:
   - cli-init-serve
   title: web_only 初筛
   description: 产出 e2e-screening-flow-evidence。是 flow-screening 的唯一全流程 owner。 派给 omac-worker-frontend
-    是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-screening
@@ -11314,7 +11314,7 @@ nodes:
   - cli-init-serve
   title: 打扰控制
   description: 产出 e2e-delivery-flow-evidence。是 flow-delivery-control 的唯一全流程 owner。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-delivery-control
@@ -11366,14 +11366,14 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-follow-up
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - pack-follow-up
   - e2e-env-baseline
   - cli-init-serve
   title: 跟进判断
   description: 产出 e2e-follow-up-flow-evidence。是 flow-follow-up 的唯一全流程 owner。 派给 omac-worker-frontend
-    是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-follow-up
@@ -11434,7 +11434,7 @@ nodes:
   - cli-init-serve
   title: 来源契约与附带拉取程序
   description: 产出 e2e-source-pull-flow-evidence。是 flow-source-contract、flow-source-rss、flow-source-http-json、flow-source-dir-watch
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-source-contract、flow-source-rss、flow-source-http-json、flow-source-dir-watch
@@ -11512,7 +11512,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-webhook
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - web-sources
   - cli-sources
@@ -11522,7 +11522,7 @@ nodes:
   - cli-init-serve
   title: webhook 入站
   description: 产出 e2e-webhook-flow-evidence。是 flow-webhook 的唯一全流程 owner。 派给 omac-worker-frontend
-    是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-webhook
@@ -11590,7 +11590,7 @@ nodes:
   - cli-init-serve
   title: 跟进消息与判断失败
   description: 产出 e2e-followmsg-triage-flow-evidence。是 flow-follow-messages、flow-triage-failure
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-follow-messages、flow-triage-failure
@@ -11654,7 +11654,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-materials
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - cli-materials
   - web-materials
@@ -11664,7 +11664,7 @@ nodes:
   - cli-init-serve
   title: 材料
   description: 产出 e2e-materials-flow-evidence。是 flow-material-owned、flow-material-hosted
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-material-owned、flow-material-hosted
@@ -11803,7 +11803,7 @@ nodes:
   - cli-init-serve
   title: 投递领取协议
   description: 产出 e2e-channel-protocol-flow-evidence。是 flow-channel-protocol 的唯一全流程
-    owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-channel-protocol
@@ -11861,7 +11861,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-ops
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - web-sources
   - web-health
@@ -11874,7 +11874,7 @@ nodes:
   - cli-init-serve
   title: 健康、物理删除与保留
   description: 产出 e2e-ops-flow-evidence。是 flow-health、flow-purge、flow-retention 的唯一全流程
-    owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-health、flow-purge、flow-retention
@@ -11965,7 +11965,7 @@ nodes:
   - cli-init-serve
   title: 后台运行约束与白名单
   description: 产出 e2e-bg-guards-flow-evidence。是 flow-bg-guards、flow-bg-task-runner、flow-forward-allowlist、flow-chain-depth
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用替身和真实二进制独立执行并证明完整流程：flow-bg-guards、flow-bg-task-runner、flow-forward-allowlist、flow-chain-depth
@@ -12053,7 +12053,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-hermes-session
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - hermes-plugin-core
   - hermes-plugin-inject
@@ -12087,8 +12087,8 @@ nodes:
   - fix.kernel-delivery.a428ef
   title: 真实 Hermes：会话、代答与委派
   description: 产出 e2e-hermes-session-live-evidence。是 flow-hermes-context、flow-chat-answer、flow-delegate-recover、flow-capture
-    的唯一全流程 owner。要点：需 Mac mini 上的真实 Hermes；不可用时用 `omac work block` 上报，不得用替身冒充。 派给
-    omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。要点：需 main-host 上的真实 Hermes；不可用时用 `omac work block` 上报，不得用替身冒充。 派给
+    omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-hermes-context、flow-chat-answer、flow-delegate-recover、flow-capture
@@ -12213,7 +12213,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-proactive-live
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - hermes-plugin-headless
   - hermes-plugin-inject
@@ -12228,7 +12228,7 @@ nodes:
   - fix.pack-brief.9ddec2
   title: 真实 Hermes：简报
   description: 产出 e2e-proactive-live-live-evidence。是 flow-brief 的唯一全流程 owner。要点：默认
-    harness 用真实 Hermes。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和
+    harness 用真实 Hermes。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和
     ego-browser。
   reviewer: omac-reviewer
   contract:
@@ -12303,7 +12303,7 @@ nodes:
   - cli-init-serve
   title: 真实 Hermes：资料不是指令
   description: 产出 e2e-data-not-instructions-live-evidence。是 flow-data-not-instructions
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-data-not-instructions
@@ -12368,7 +12368,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-guideline-live
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - hermes-plugin-headless
   - sources-github
@@ -12389,7 +12389,7 @@ nodes:
   - fix.cli-init-serve.1e737a
   title: 真实 Hermes 与仓库：规范与 AGENTS.md
   description: 产出 e2e-guideline-live-live-evidence。是 flow-agents-md、flow-no-repo-guideline、flow-guideline-draft
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-agents-md、flow-no-repo-guideline、flow-guideline-draft
@@ -12483,7 +12483,7 @@ nodes:
   - cli-init-serve
   title: 真实 GitHub 来源
   description: 产出 e2e-source-github-live-live-evidence。是 flow-source-github 的唯一全流程
-    owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-source-github
@@ -12550,7 +12550,7 @@ nodes:
   - cli-init-serve
   title: 真实邮箱来源
   description: 产出 e2e-source-mail-live-live-evidence。是 flow-source-mail 的唯一全流程 owner。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-source-mail
@@ -12612,7 +12612,7 @@ nodes:
   - cli-init-serve
   title: 真实 Google 日历来源
   description: 产出 e2e-source-calendar-live-live-evidence。是 flow-source-calendar 的唯一全流程
-    owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-source-calendar
@@ -12676,7 +12676,7 @@ nodes:
   - cli-init-serve
   title: 真实 Telegram 渠道
   description: 产出 e2e-telegram-live-live-evidence。是 flow-channel-telegram 的唯一全流程 owner。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-channel-telegram
@@ -12743,7 +12743,7 @@ nodes:
   - fix.hermes-plugin-headless.27e69d
   title: 真实 Hermes：后台主会话与续接
   description: 产出 e2e-bg-main-live-live-evidence。是 flow-bg-main-session、flow-bg-resume
-    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    的唯一全流程 owner。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-bg-main-session、flow-bg-resume
@@ -12811,7 +12811,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: e2e-wake-live
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - hermes-plugin-wake
   - kernel-wake-lease
@@ -12819,7 +12819,7 @@ nodes:
   - cli-init-serve
   title: 真实 Hermes 网关：唤醒租约
   description: 产出 e2e-wake-live-live-evidence。是 flow-wake-lease 的唯一全流程 owner。 派给 omac-worker-frontend
-    是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-wake-lease
@@ -12882,7 +12882,7 @@ nodes:
   - cli-init-serve
   title: 部署暴露与多主机
   description: 产出 e2e-deploy-live-live-evidence。是 flow-deploy-exposure 的唯一全流程 owner。要点：ACT-DPL-04
-    需要第二台主机，部署 CLI 和 Hermes 插件指向同一 APA。 派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实
+    需要第二台主机，部署 CLI 和 Hermes 插件指向同一 APA。 派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实
     Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
@@ -12961,7 +12961,7 @@ nodes:
   - cli-init-serve
   title: 场景九：保险续保
   description: 产出 e2e-life-renewal-live-live-evidence。是 flow-life-renewal 的唯一全流程 owner。要点：沿用
-    ACT-MAIL-01、ACT-CAL-01、ACT-TG-01 的环境。 派给 omac-worker-frontend 是因为它运行在 Mac mini
+    ACT-MAIL-01、ACT-CAL-01、ACT-TG-01 的环境。 派给 omac-worker-frontend 是因为它运行在 main-host
     上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
@@ -13064,7 +13064,7 @@ nodes:
   title: 接入后的一个工作日
   description: 产出 e2e-first-day-live-live-evidence。是 flow-first-day 的唯一全流程 owner。要点：ACT-DAY-01
     用发布包和真实模型端点，不用 MODEL_STUB；只在 M1 到 M7 的流程通过后执行。 派给 omac-worker-frontend 是因为它运行在
-    Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 用真实外部依赖独立执行并证明完整流程：flow-first-day
@@ -13177,7 +13177,7 @@ nodes:
     CLI）、HERMES-PREHOOK（注入消息是否触发消息前钩子）、HERMES-WAKETOOL（唤醒回合工具包装）、HERMES-COMPACT（无通用压缩前入口）、HERMES-TOKEN（terminal
     是否保留 APA_TOKEN），并按实测修正 A.2 示例的工具集占位。主文档 §9.7（配套文件，同次改动）：MAIL-SEEN（读正文是否改已读）、MAIL-MSGID（JSON
     是否带 Message-ID）、MAIL-AUTH（认证失败可否识别）、CAL-INCR（增量查询方式）、CAL-IDS（JSON 是否带 UID、RECURRENCE-ID、更新时间）、CAL-RECUR（重复事件展开）、CAL-AUTH（认证失败可否识别）。三条命令在基线都失败。
-    派给 omac-worker-frontend 是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    派给 omac-worker-frontend 是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: §21.3 的"全部"和 Hermes 两行、§9.7 首版工具的实测项都有结论，并写回附录 A 与 §9.7
@@ -13325,7 +13325,7 @@ nodes:
   title: 首批发布收口
   description: 产出 release-closeout-closeout-evidence。负责 2 个 business-action（flow-release）。是
     flow-release 的唯一全流程 owner。要点：依赖全部 Wave 2 节点；任一 live 流程未执行时如实记录，不记为通过。 派给 omac-worker-frontend
-    是因为它运行在 Mac mini 上，该主机有真实 Hermes 和 ego-browser。
+    是因为它运行在 main-host 上，该主机有真实 Hermes 和 ego-browser。
   reviewer: omac-reviewer
   contract:
     objective: 在发布提交上红线检查和 `go test ./...` 全过，未装 harness 时通用能力可用，仓库无凭据和个人信息，所有验收流程的证据汇总可追溯
@@ -13490,7 +13490,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 0
 - id: fix.hermes-plugin-headless.27e69d
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - hermes-plugin-tools
   - kernel-bg-resume
@@ -13505,7 +13505,7 @@ nodes:
     Real Hermes: resume of a deleted session exits 1 and the item is sent to needs_input;
     resume.session_lost never fires because the Hermes declaration has no session_missing
     exit code and the kernel cannot recognise the error otherwise.\n  where: plugins/hermes/headless/declaration.json:exit_codes;
-    kernel/resume/resume.go:session_missing detection\n  repro: `tests/live/background/run-on-taiyi.sh
+    kernel/resume/resume.go:session_missing detection\n  repro: `tests/live/background/run-on-live-host.sh
     -run SessionLost -v` (exit 1)"
   reviewer: omac-reviewer
   contract:
@@ -13519,7 +13519,7 @@ nodes:
     - 钩子失败必须放行，不影响 Hermes
     verification_commands:
     - python3 -m pytest -q plugins/hermes/tests/headless
-    - tests/live/background/run-on-taiyi.sh -run SessionLost -v
+    - tests/live/background/run-on-live-host.sh -run SessionLost -v
     integration_gates:
     - name: hermes-plugin-headless-gate
       layer: L3
@@ -13576,7 +13576,7 @@ nodes:
     - dfx-27e69d9e5716
     coverage_gate: 70
 - id: fix.hermes-plugin-tools.ea87a6
-  worker: omac-worker-frontend-taiyi
+  worker: omac-worker-frontend-2
   blocked_by:
   - hermes-plugin-core
   - cli-delegation
@@ -13593,7 +13593,7 @@ nodes:
     plugins/hermes/tools/README.md、附录 A.5 与相关模板说明。\n  observed: declaration.json 的
     read 档是 -t apa,web，headless/README.md 实测 Hermes 没有只读文件工具集，read 档读不到本地文件；tools/__init__.py:_CLI_TOOLS
     只有 propose/ask/decide/accept/dismiss/executors/delegate/report，没有写 spec 和 material
-    commit 的工具。真实 Hermes 在 taiyi 上跑 brief：Run succeeded 但 spec 为 null（无 period/sections），4
+    commit 的工具。真实 Hermes 在 live-host 上跑 brief：Run succeeded 但 spec 为 null（无 period/sections），4
     次复现。\n  where: plugins/hermes/tools/__init__.py:_CLI_TOOLS; plugins/hermes/headless/declaration.json:access.read;
     packs/brief/prompts/write-brief.md; packs/review/prompts; packs/guideline-draft/prompts/draft-guideline.md"
   reviewer: omac-reviewer
@@ -13668,7 +13668,7 @@ nodes:
     - dfx-ea87a6fe5df8
     coverage_gate: 70
 - id: fix.kernel-agentsmd.f93c43
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-materials
   - kernel-hosted
@@ -13766,7 +13766,7 @@ nodes:
     \ expected: 设计 §3.6 第 3 步、§8.4（任务型回执优先经 CLI、运行凭据写回）、附录 B.1（apa report 授权含\"该运行的运行凭据\"）
     与附录 C.13 的 write-brief 模板（\"写回事项 {item_id} … 用 apa report 写回结果\"）要求：任务型运行持运行凭据，
     对本次运行的目标事项（brief 事项本身，不是委派子事项）执行 apa report 能生效（progress/done/blocked 与摘要落到该事项，
-    done 让事项离开 open，Settle 按\"已有 CLI 回执\"处理）。\n  observed: 真实 Hermes 在 taiyi 上跑 brief
+    done 让事项离开 open，Settle 按\"已有 CLI 回执\"处理）。\n  observed: 真实 Hermes 在 live-host 上跑 brief
     实例：运行者对 brief 事项 apa report 返回 exit 2 \"item <id> is not a delegated child item\"；delegate.report
     只接受 kind=delegation 且有父事项的子事项， 运行的目标事项无法经 CLI 回执，Settle 只能落到 stdout 兜底或 needs_input。\n
     \ where: kernel/delegation/delegation.go:delegated; kernel/delegation/delegation.go:report;
@@ -13838,7 +13838,7 @@ nodes:
     - dfx-0bdd78ac2371
     coverage_gate: 80
 - id: fix.kernel-guideline-check.61130e
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-rules
   - kernel-materials
@@ -14135,7 +14135,7 @@ nodes:
     \ expected: §3.3 第 4 步、§14.5、§4.1 与 §15.3：经聊天代答的普通决策（resolved_via=chat，actor=agent，带
     on_behalf_of 与原话）出现在 Web“agent 变更”视图并可一键撤销；§6.4 回退：写一条反向命令恢复账本状态（恢复 ask 未回答、阶段回
     needs_input，外部副作用不撤销并在界面提示）。item.revert 仍只在 Web、不要求证据，“有更晚变更须先撤销更晚的”等既有规则照旧。Web
-    agent-changes 页对 decision.resolved 同样给出撤销按钮。\n  observed: taiyi 真实 Hermes：apa
+    agent-changes 页对 decision.resolved 同样给出撤销按钮。\n  observed: live-host 真实 Hermes：apa
     decide --option B --evidence 就选方案 B 成功，只产生 decision.resolved；POST /v1/items/{id}/revert
     回 400 only item updates and phase changes can be reverted。planRevert 只接受 item.updated/item.phase_changed；Web
     REVERTIBLE 也只含这两类。\n  where: kernel/items/commands.go:planRevert; kernel/decisions/decisions.go:Answer;
@@ -14708,7 +14708,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 80
 - id: kernel-health-proxy-signal
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-proxy-rejection
   - kernel-health
@@ -15320,7 +15320,7 @@ nodes:
       evidence_mode: artifact
     coverage_gate: 70
 - id: fix.kernel-task-agent.ee5850
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-judge-generate
   - kernel-run-credentials
@@ -15333,7 +15333,7 @@ nodes:
     \ expected: §3.6 第 2 步与 §10 任务型的输入：内核建好目标事项后，把账本快照（已按运行身份过滤）作为资料文件放进运行目录，与 instance_params
     并列。快照至少含运行身份可见的项目及其事项（id、标题、阶段、更新时间等摘要字段），简报包据此按项目分节。这是所有任务型运行的通用输入（简报、复盘、跟进判断、委派核验、规范起草共用），在
     callTask 组装 Materials 的同一处实现，不为简报单开分支；过滤沿用运行身份的既有读权限，不新增信任级。生成型改用模板时同一份快照作资料附带（§10
-    同段）。\n  observed: taiyi 真实 Hermes 跑简报：run 成功、spec.period 已写，但 spec.sections 为空，ACT-BRF-01
+    同段）。\n  observed: live-host 真实 Hermes 跑简报：run 成功、spec.period 已写，但 spec.sections 为空，ACT-BRF-01
     失败，ACT-BRF-02..06 依赖它。运行目录 materials.json 只有 instance_params，没有项目与事项；agent 输出也说明快照缺项目和事项，无从分节。\n
     \ where: kernel/agents/task/callagent.go:instanceMaterials; kernel/agents/task/callagent.go:callTask"
   reviewer: omac-reviewer
@@ -15420,7 +15420,7 @@ nodes:
     - dfx-ee585068bf8d
     coverage_gate: 80
 - id: fix.pack-brief.9ddec2
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-instances
   - kernel-rules
@@ -15435,7 +15435,7 @@ nodes:
     [design-gap] anchors flow-brief/ACT-BRF-01 (docs/solution-design.md#36-场景五简报)\n
     \ expected: 简报包 spec_schema 规定 spec.sections 是 [{project, body}]，Web 简报页读 body。write-brief.md
     必须明确要求逐项目写入 spec.sections[].{project, body}（body 内含进展、到期事项、待本人决定的事），不得让运行者自行发明分节字段。\n
-    \ observed: dfx-ee585068bf8d 修复合并后，taiyi 真实 Hermes 跑简报（run 01a1bbaa-e7a7-7507-ac67-adffa565c49e）已写
+    \ observed: dfx-ee585068bf8d 修复合并后，live-host 真实 Hermes 跑简报（run 01a1bbaa-e7a7-7507-ac67-adffa565c49e）已写
     spec.period 和 4 个项目分节，但每节用 progress/due/decisions 键，没有 body；Web 简报页会显示空分节，brief
     以 needs_input 结束，ACT-BRF-01 失败。原因是提示词只说“每节写清楚：进展、到期事项、待本人决定的事”，没有给出 sections 的键名。\n
     \ where: packs/brief/prompts/write-brief.md; packs/brief/pack.yaml:kinds.brief.spec_schema"
@@ -15595,7 +15595,7 @@ nodes:
     - dfx-1e737aebe6e3
     coverage_gate: 80
 - id: fix.kernel-delivery.a428ef
-  worker: omac-worker-backend-oracle
+  worker: omac-worker-backend-2
   blocked_by:
   - kernel-domain
   - kernel-store
@@ -15608,7 +15608,7 @@ nodes:
     Web 展示\"， 不应挡住本人确认：本人在 Web 点击后同样转 acknowledged（可保留 read_at 作为已读时间）。回答决策导致的版本作废只作用于旧版本，
     被本人直接回答的那条投递记为 acknowledged 而不是 superseded。 修法要求：在状态机层统一：确认入口收敛到 Confirm，允许 fallback_web→acknowledged；Web
     点击与 Web 回答都走 Confirm； 作废只针对低于被回答版本的投递。同步更新 §7.2 / 投递状态表描述与单元测试，不改 .omac 下的 acceptance。\n
-    \ observed: live（taiyi /opt/apa-live，真实 Hermes）：注入路由的投递被注入后，本人在 Web 点击/read，投递仍为
+    \ observed: live（live-host /opt/apa-live，真实 Hermes）：注入路由的投递被注入后，本人在 Web 点击/read，投递仍为
     fallback_web， 只写了 read_at；Confirm 只在渠道回答时被调用。在 Web 回答该决策后投递变为 superseded，始终没有到
     acknowledged。 代码：kernel/delivery/delivery.go 注释把 fallback_web 定为终态、其已读走 MarkRead；Web
     点击路径调用的是 MarkRead 而非 Confirm。\n  where: kernel/delivery/delivery.go:Confirm; kernel/delivery/delivery.go:MarkRead;

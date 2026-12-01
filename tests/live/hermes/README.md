@@ -6,7 +6,7 @@
 go test -tags=live -count=1 -timeout=120m ./tests/live/hermes/...
 ```
 
-前置（taiyi 隔离环境，见该机 `/opt/apa-live/README.md`；不要在 Mac mini 上跑）：
+前置（live-host 隔离环境，见该机 `/opt/apa-live/README.md`；不要在 main-host 上跑）：
 
 - `web/dist` 已构建（`npm --prefix web ci && npm --prefix web run build`）。
 - `APA_LIVE_HERMES_BIN`（缺省 `/opt/apa-live/venv/bin/hermes`）、`APA_LIVE_HERMES_SRC`（缺省 `/opt/apa-live/src/hermes-agent`）、
