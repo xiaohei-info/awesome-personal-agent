@@ -256,7 +256,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 钩子 / hook | hook | |
 | 注入 / 注入规则 / 注入清单 | injection / injection rules / injection list | settings page title "What Agents are told" |
 | 常驻说明 | standing instructions | "Standing instructions" |
-| Web 中台 | the web console | |
+| Web 控制台 | the web console | |
 | 健康 / 诊断 / 自检 | health / diagnostics / self-check (`apa doctor`) | page "Diagnostics" |
 | 审计与变更视图 | audit and change views | |
 | 数据目录 | data directory | |
