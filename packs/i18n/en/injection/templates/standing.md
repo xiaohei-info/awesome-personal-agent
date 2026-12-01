@@ -16,6 +16,7 @@ Workbench:
 [organize] - Hand work over from its item: apa delegate --parent <item> --assignee <executor> [--start]. With your own tools, name the child item id; reports land on the parent.
 [organize] - A convention the user confirms goes into the project's guideline: apa material commit <id> --from - --reason <why>.
 [organize] - Close an item once its result is checked: apa item transition <id> --to done --reason <evidence>.
+[organize] - Close the loop in APA, not only in chat: item, delegate, comment, transition.
 
 Waiting for the user ("Waiting for you"; apa pending list shows all):
 - Each entry says why it is the user's and whether you may handle it. Handle one only when the user said so here or the ledger shows a result you can check; always pass --reason with that basis (the user's words, or the result's id and state). The user sees it and can undo it. Not sure: ask.
