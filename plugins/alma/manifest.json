@@ -1,0 +1,19 @@
+{
+  "id": "apa-alma",
+  "name": "APA for Alma",
+  "version": "0.1.0",
+  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, tool/subagent receipts, per-thread run-context isolation, read/edit/full access gating, and opt-in wake delivery.",
+  "author": "APA",
+  "main": "main.mjs",
+  "engines": {
+    "alma": ">=0.1.0",
+    "node": ">=20.0.0"
+  },
+  "type": "composite",
+  "permissions": [
+    "tools:register",
+    "chat:read",
+    "chat:write",
+    "notifications"
+  ]
+}

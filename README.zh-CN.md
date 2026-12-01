@@ -85,7 +85,7 @@ APA 是独立的开源项目，与上述产品及其厂商没有关联。
 
 ## 适合谁
 
-- 已经在用 Agent，想要一个能替你盯事、推进事情的个人助手，同时要保留工具链、模型选择和数据归属，也愿意自己部署的人。插件按 Agent 提供，当前提供 Hermes 插件。
+- 已经在用 Agent，想要一个能替你盯事、推进事情的个人助手，同时要保留工具链、模型选择和数据归属，也愿意自己部署的人。插件按 Agent 提供，当前提供 [Hermes](plugins/hermes/README.md) 与 [Alma](plugins/alma/README.md) 插件。
 
 以下情况不适合：
 
@@ -100,7 +100,7 @@ APA 是独立的开源项目，与上述产品及其厂商没有关联。
 
 ### 安装
 
-**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，发布工作流构建的是 Linux x86-64 包。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 插件、部署样例、用户文档和 `SHA256SUMS` 哈希清单：
+**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，发布工作流构建的是 Linux x86-64 包。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例、用户文档和 `SHA256SUMS` 哈希清单：
 
 ```bash
 sha256sum -c SHA256SUMS   # 清单里的每个文件都应为 OK
@@ -220,7 +220,7 @@ apa guide                                 # 工作台用法、退出码和自己
 - **内核**：常驻服务，管账本、时钟、决策和提醒，自身没有 agent loop。对外只做你配置过的事：调模型端点、按声明拉起执行者、把提醒送到你的渠道。轻量判断直连模型端点，只做分类和起草、摘要。
 - **Web 中台**：你的首要界面，处理等你决定、建议、事项与讨论、日历、项目、简报、消息来源和设置。界面有中文和英文：没选过时跟随浏览器语言，可在登录页或设置里切换，选择存在这台浏览器里。服务端提示、通知、简报和内置提示词不随它切换，按部署语言（`config.yaml` 的 `language`：缺省 `en`，可设 `zh`）。
 - **CLI（`apa`）**：agent 的入口，输出结构化 JSON，`apa guide` 自带使用说明。常用设置也能从命令行改，同样按权限卡判定。
-- **Agent 插件**：把工作台概览、变化和待决事项注入会话，带上会话身份，记录派活与回执，声明 APA 怎样在后台拉起它。每个 Agent 一份，当前提供 Hermes 插件。
+- **Agent 插件**：把工作台概览、变化和待决事项注入会话，带上会话身份，记录派活与回执，声明 APA 怎样在后台拉起它。每个 Agent 一份，当前提供 [Hermes](plugins/hermes/README.md) 与 [Alma](plugins/alma/README.md) 插件。
 - **渠道**：内置 Bark 推送连接；附带 Telegram ext（独立程序，只经 HTTP API 接入），提醒和决策卡片经它们送达。你也可以按对外接口接自己的程序。
 - **能力包**：声明一类自动化怎么做的目录（yaml 和模板），不含代码，也不能改策略或把规则设成自动。
 

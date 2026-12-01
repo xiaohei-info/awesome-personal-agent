@@ -129,7 +129,7 @@ APA is an independent open-source project and is not affiliated with the product
 
 - People who already use an Agent and want a personal assistant that watches and moves things for them, while keeping
   their tool chain, their choice of models and ownership of their data, and who are willing to deploy it themselves.
-  Plugins are per Agent; a Hermes plugin is provided today.
+  Plugins are per Agent; [Hermes](plugins/hermes/README.md) and [Alma](plugins/alma/README.md) plugins are provided today.
 
 APA is not a good fit if you:
 
@@ -148,7 +148,7 @@ APA is not a good fit if you:
 
 **From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
 `apa-<version>-<os>-<arch>.tar.gz` archives; the release workflow builds them for Linux x86-64. Each archive holds
-`bin/apa`, the source programs, the Telegram ext, the Hermes plugin, deployment samples, the user docs and a
+`bin/apa`, the source programs, the Telegram ext, the Hermes and Alma plugins, deployment samples, the user docs and a
 `SHA256SUMS` manifest:
 
 ```bash
@@ -326,8 +326,8 @@ The ledger is also your work context library: a blank Agent can connect and stil
 - **CLI (`apa`)**: the agent's entry point. Output is structured JSON, and `apa guide` carries its own instructions.
   Common settings can be changed from the command line as well, judged by the same permission card.
 - **Agent plugin**: injects the workbench overview, changes and pending decisions into sessions, attaches the session
-  identity, records dispatches and reports, and declares how APA starts the Agent in the background. One per Agent; a
-  Hermes plugin is provided today.
+  identity, records dispatches and reports, and declares how APA starts the Agent in the background. One per Agent;
+  [Hermes](plugins/hermes/README.md) and [Alma](plugins/alma/README.md) plugins are provided today.
 - **Channels**: a built-in Bark push connection and a bundled Telegram ext (an independent program that talks to APA only
   through the HTTP API) deliver reminders and decision cards. You can connect your own program through the outward
   interface.

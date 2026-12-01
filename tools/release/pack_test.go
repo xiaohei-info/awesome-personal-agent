@@ -30,7 +30,10 @@ func TestPackageContentsAndHashManifest(t *testing.T) {
 		t.Errorf("package dir %q carries no version", dir)
 	}
 	for _, p := range []string{"bin/apa", "sources/rss-source", "sources/mail-himalaya",
-		"ext/telegram/ext.yaml", "ext/telegram/telegram-ext", "plugins/hermes/core/plugin.yaml",
+		"ext/telegram/ext.yaml", "ext/telegram/telegram-ext",
+		"plugins/hermes/README.md", "plugins/hermes/core/plugin.yaml",
+		"plugins/alma/README.md", "plugins/alma/manifest.json", "plugins/alma/main.mjs",
+		"plugins/alma/headless/declaration.json", "plugins/alma/headless/alma-headless-run",
 		"deploy/systemd/apa.service", "deploy/nginx/apa.conf.example", "deploy/caddy/Caddyfile.example", "deploy/tunnel/cloudflared.yml.example",
 		"docs/user/quickstart.md", "docs/user/changelog.md", "LICENSE", "THIRD_PARTY_NOTICES", "SHA256SUMS"} {
 		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
@@ -223,7 +226,7 @@ func TestHelpersReportFailures(t *testing.T) {
 // 包内的插件、部署样例与用户文档文件集 == 源码树去掉 tests、__pycache__、_test.go 后的文件集。
 func TestPackageCopiesEveryShippedFile(t *testing.T) {
 	root, dir := moduleRoot(t), buildPackage(t)
-	for _, d := range []string{"plugins/hermes", "deploy", "docs/user"} {
+	for _, d := range []string{"plugins/hermes", "plugins/alma", "deploy", "docs/user"} {
 		want := map[string]bool{}
 		_ = filepath.WalkDir(filepath.Join(root, d), func(p string, e os.DirEntry, err error) error {
 			if e.IsDir() && (e.Name() == "tests" || e.Name() == "__pycache__") {
