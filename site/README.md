@@ -7,7 +7,7 @@ what you see (the workbench pages), search and knowledge, trust, and two calls t
 plugin).
 
 - `index.html`: the whole page, with inline CSS and JS. No build step, no third-party scripts, fonts or analytics.
-- `assets/`: screenshots of the Web console as WebP files.
+- `assets/`: screenshots of the Web console as WebP files, and the favicon (`favicon.svg`, the Keystone mark; it follows the browser's light or dark scheme).
 - `site_test.go`: runs in `go test ./...` and fails if the Chinese text falls out of step with the page, if the page
   loads anything from another origin, or if a referenced image is missing.
 

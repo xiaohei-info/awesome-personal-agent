@@ -26,6 +26,9 @@
   --night-ink-3: oklch(60% 0.012 85);
   --night-line: oklch(30% 0.01 60);
   --night-glow: oklch(26% 0.03 40);
+  /* Logo colours (the Keystone mark, BrandMark): the light version, and the dark one used on night surfaces. */
+  --logo-ink: #201914; --logo-seal: #c52f15;
+  --logo-ink-night: #ebe7e0; --logo-seal-night: #ee6a4a;
   /* 三层：内容卡轻（surface）、菜单与弹出卡中（menu）、对话框与速览与提示条重（lift）。阴影色沿用原有的两种。 */
   --shadow-surface: 0 1px 0 oklch(100% 0 0 / .7) inset, 0 1px 2px oklch(30% 0.02 60 / .05), 0 1px 1px oklch(30% 0.02 60 / .04);
   --shadow-menu: 0 8px 24px oklch(30% 0.02 60 / .10), 0 2px 6px oklch(30% 0.02 60 / .06);
@@ -75,6 +78,8 @@
   --night-ink-3: oklch(57% 0.012 85);
   --night-line: oklch(26% 0.01 60);
   --night-glow: oklch(24% 0.03 40);
+  --logo-ink: #ebe7e0; --logo-seal: #ee6a4a;
+  --logo-ink-night: #ebe7e0; --logo-seal-night: #ee6a4a;
   --shadow-surface: 0 1px 0 oklch(100% 0 0 / .04) inset, 0 1px 2px oklch(0% 0 0 / .3);
   --shadow-menu: 0 8px 24px oklch(0% 0 0 / .5), 0 2px 6px oklch(0% 0 0 / .35);
   --shadow: var(--shadow-surface);
@@ -105,6 +110,7 @@ kbd {
   --paper: var(--night); --surface: var(--night-2); --sunken: var(--night-2);
   --ink: var(--night-ink); --ink-2: var(--night-ink-2); --ink-3: var(--night-ink-3); --line: var(--night-line); --line-2: var(--night-line);
   --hover: color-mix(in oklch, var(--night-ink) 7%, transparent); --selected: color-mix(in oklch, var(--night-ink) 12%, transparent);
+  --logo-ink: var(--logo-ink-night); --logo-seal: var(--logo-seal-night);
   color: var(--ink); background: var(--night);
 }
 .shell > nav {
@@ -112,11 +118,7 @@ kbd {
   padding: 18px 10px 12px;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 18px; }
-.brand .mark {
-  display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm);
-  font: 700 15px/1 var(--serif); color: oklch(98% 0.01 60); background: var(--seal);
-  box-shadow: 0 0 0 1px color-mix(in oklch, var(--seal) 70%, black) inset;
-}
+.brand .mark { display: block; flex: none; width: 30px; height: 30px; }
 .brand b { display: block; font: 600 17px/1.2 var(--serif); letter-spacing: .04em; }
 .brand small { display: block; font-size: 11.5px; color: var(--ink-3); }
 /* 侧栏按 Multica：分组小标题 12px 中等字重、不加字距；行高 32、左右 12、圆角 8、14px 墨色字；当前页平底浅灰。 */

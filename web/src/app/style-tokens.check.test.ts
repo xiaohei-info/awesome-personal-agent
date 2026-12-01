@@ -21,6 +21,7 @@ const THEME = {
     ok: "oklch(48% 0.09 160)", "ok-soft": "oklch(94% 0.03 160)", warn: "oklch(52% 0.11 75)", "warn-soft": "oklch(94.5% 0.045 85)",
     night: "oklch(17% 0.008 60)", "night-2": "oklch(21% 0.009 60)", "night-ink": "oklch(93% 0.01 85)", "night-ink-2": "oklch(74% 0.012 85)",
     "night-ink-3": "oklch(60% 0.012 85)", "night-line": "oklch(30% 0.01 60)", "night-glow": "oklch(26% 0.03 40)",
+    "logo-ink": "#201914", "logo-seal": "#c52f15", "logo-ink-night": "#ebe7e0", "logo-seal-night": "#ee6a4a",
   },
   dark: {
     paper: "oklch(17% 0.008 60)", surface: "oklch(21% 0.009 60)", sunken: "oklch(14.5% 0.008 60)",
@@ -29,6 +30,7 @@ const THEME = {
     ok: "oklch(74% 0.1 160)", "ok-soft": "oklch(27% 0.04 160)", warn: "oklch(80% 0.11 82)", "warn-soft": "oklch(28% 0.045 80)",
     night: "oklch(14.5% 0.008 60)", "night-2": "oklch(19% 0.009 60)", "night-ink": "oklch(93% 0.01 85)", "night-ink-2": "oklch(74% 0.012 85)",
     "night-ink-3": "oklch(57% 0.012 85)", "night-line": "oklch(26% 0.01 60)", "night-glow": "oklch(24% 0.03 40)",
+    "logo-ink": "#ebe7e0", "logo-seal": "#ee6a4a", "logo-ink-night": "#ebe7e0", "logo-seal-night": "#ee6a4a",
   },
 };
 
