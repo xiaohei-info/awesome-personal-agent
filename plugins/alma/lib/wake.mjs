@@ -203,13 +203,16 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
 
   async function runWakeCli({ run_id: runId, args = [], stdin = null, threadId = "" } = {}) {
     const refuse = (error) => JSON.stringify({ ok: false, error });
-    if (!runId) return refuse("run_id is required");
     if (!Array.isArray(args) || !args.every((a) => typeof a === "string")) return refuse("args must be a list of strings");
     if (!threadId) return refuse("cannot tell which Alma thread made this call");
     try {
       if (getBinding(threadId, baseEnv)) return refuse("apa_wake_cli is not available in an APA background run");
     } catch (err) {
       return refuse(err.message);
+    }
+    if (!runId) {
+      if (runs.size !== 1) return refuse(`pass run_id: ${runs.size ? `${runs.size} wake runs are active` : "no wake run is active"}`);
+      runId = runs.keys().next().value;
     }
     let entry = runs.get(runId);
     if (!entry) return refuse(`no wake credential for run ${runId}: only runs this Alma wake poller claimed can be used`);
@@ -232,15 +235,15 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
   }
 
   const wakeCliToolDef = {
-    description: "Run an `apa` CLI command under the in-memory run credential of a woken APA run.",
+    description: "Run an apa CLI command under the identity of the APA wake run that woke this session.",
     parameters: {
       type: "object",
       properties: {
-        run_id: { type: "string", description: "APA run id from the wake delivery" },
-        args: { type: "array", items: { type: "string" }, description: "CLI arguments for `apa`" },
+        args: { type: "array", items: { type: "string" }, description: 'apa arguments, e.g. ["context"]' },
+        run_id: { type: "string", description: "the wake run id from the wake message" },
         stdin: { type: "string", description: "Optional stdin payload" },
       },
-      required: ["run_id", "args"],
+      required: ["args"],
     },
     execute: (args) => runWakeCli(args),
   };

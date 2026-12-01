@@ -1,15 +1,9 @@
 /**
  * APA native tools and `tool.willExecute` access-tier gating for Alma.
  *
- * Registers the `apa_*` toolset via Alma's `context.tools.register(name, def)`:
- * - Core ledger tools: `apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`,
- *   `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`, `apa_attach`,
- *   `apa_proposals_apply`, `apa_item_comment`, `apa_item_thread`, `apa_dispatch`,
- *   `apa_item_history`.
- * - Read-tier confined tools (usable even when `Bash`/`Write`/`Edit` are blocked
- *   in `read` tier): `apa_read_file`, `apa_list_dir`, `apa_item_update`,
- *   `apa_material_commit`.
- * - Harness management tool: `apa_declare_headless`.
+ * Registers the `apa_*` toolset via Alma's `context.tools.register(name, def)`: the CLI-backed tools in
+ * `tool_defs.mjs`, the ones here that need their own handling (files, material commit, bulk proposals,
+ * delegation and dispatch records), `apa_declare_headless` and `apa_wake_cli`. Same set as the Hermes plugins.
  *
  * Thread identity propagation:
  * Alma's plugin tool wrapper passes `threadId: ""` to `tool.execute(args, ctx)`,
@@ -24,8 +18,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
+import { MECHS, checkHandle, executor, resumeHint } from "./dispatch.mjs";
+import { readMaterials } from "./materials.mjs";
 import { checkHerdrInterception } from "./prefer_delegate.mjs";
 import { PLUGIN_TOOL_PREFIX, checkToolAccess, loadRunContext } from "./run_context.mjs";
+import { CLI_TOOLS, EXIT23, REASON, flags, schema } from "./tool_defs.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
@@ -35,6 +32,8 @@ const HEADLESS_BIN_PATH = path.join(PLUGIN_ROOT, "headless", "alma-headless-run"
 const DEFAULT_PAGE_BYTES = 30000;
 const MAX_PAGE_BYTES = 60000;
 const LEGACY_MAX_BYTES = 200000;
+const BATCH_MAX = 200;
+const BATCH_DO = ["accept", "attach", "dismiss"];
 
 // Argument key carrying the per-call key from `tool.willExecute` to `execute`.
 export const CALL_KEY = "__apa_call";
@@ -78,7 +77,7 @@ function sliceUtf8Safe(buf, offset, limit) {
   };
 }
 
-export function readConfinedFile(threadId, { path: filePath, offset, limit } = {}, baseEnv = process.env) {
+export function readConfinedFile(threadId, { path: filePath, offset, limit, catalog, material, since, until, from, to } = {}, baseEnv = process.env) {
   if (!filePath) {
     return { ok: false, error: "path is required" };
   }
@@ -99,14 +98,24 @@ export function readConfinedFile(threadId, { path: filePath, offset, limit } = {
     return { ok: false, error: `not a regular file: ${filePath}` };
   }
   const buf = fs.readFileSync(resolved);
+  const clamp = (n) => Math.max(1, Math.min(MAX_PAGE_BYTES, Number(n) || DEFAULT_PAGE_BYTES));
+  const note = Number(limit) > MAX_PAGE_BYTES ? { limit_note: `limit ${limit} is over the maximum; ${MAX_PAGE_BYTES} used` } : {};
+  if (catalog || material) {
+    try {
+      const sel = { catalog, material, since, until, from, to, limit: clamp(limit), offset: Math.max(0, Number(offset) || 0) };
+      return { ...readMaterials(buf, sel, pageBytes), ...note };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
   const paged = offset !== undefined || limit !== undefined;
-  const startOffset = Math.max(0, Number(offset) || 0);
-  const maxBytes = paged
-    ? Math.max(1, Math.min(MAX_PAGE_BYTES, Number(limit) || DEFAULT_PAGE_BYTES))
-    : LEGACY_MAX_BYTES;
+  const result = pageBytes(buf, Math.max(0, Number(offset) || 0), paged ? clamp(limit) : LEGACY_MAX_BYTES);
+  return { ...result, ...note };
+}
 
+function pageBytes(buf, startOffset, maxBytes) {
   const { slice, returned, hasMore, nextOffset } = sliceUtf8Safe(buf, startOffset, maxBytes);
-  const result = {
+  return {
     ok: true,
     total_bytes: buf.length,
     returned_bytes: returned,
@@ -117,7 +126,6 @@ export function readConfinedFile(threadId, { path: filePath, offset, limit } = {
     ...(hasMore ? { notice: `${buf.length - nextOffset} bytes remaining; pass offset=${nextOffset} to continue` } : {}),
     content: slice.toString("utf8"),
   };
-  return result;
 }
 
 export function listConfinedDir(threadId, { path: dirPath = "." } = {}, baseEnv = process.env) {
@@ -272,239 +280,246 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
     }
   }
 
-  async function execCli(toolName, args, ctx, { stdin = null } = {}) {
+  async function runCli(args, ctx, { stdin = null } = {}) {
     const threadId = ctx?.threadId ? String(ctx.threadId) : "";
-    const res = await runApaFn(args, {
-      threadId,
-      stdin,
-      timeoutMs: CLI_TIMEOUT_MS,
-      baseEnv,
-    });
-    return JSON.stringify(res);
+    return runApaFn(args, { threadId, stdin, timeoutMs: CLI_TIMEOUT_MS, baseEnv });
+  }
+
+  const execCli = async (args, ctx, opts) => JSON.stringify(await runCli(args, ctx, opts));
+  const refuse = (error) => JSON.stringify({ ok: false, error });
+
+  function materialCommit(a, ctx) {
+    if (!a.content) return refuse("content is required");
+    if (!a.reason) return refuse("reason is required");
+    if (!a.id && !(a.kind && a.title)) return refuse("a new material needs kind and title");
+    const argv = ["material", "commit", ...(a.id ? [String(a.id)] : []), "--from", "-", ...flags(a, "reason", "kind", "title", "project", "based_on", "tag")];
+    return execCli(argv, ctx, { stdin: String(a.content) });
+  }
+
+  /** `apa proposals apply`: --recommended, or a disposal list on stdin (--file -), never a temp file. */
+  function proposalsApply(a, ctx) {
+    const { actions } = a;
+    if (Boolean(a.recommended) === Boolean(actions?.length)) return refuse("give exactly one of recommended=true and actions");
+    if (a.recommended) return execCli(["proposals", "apply", "--recommended", ...flags(a, "source", "project")], ctx);
+    if (a.source || a.project) return refuse("source and project only narrow recommended");
+    if (!Array.isArray(actions) || actions.length > BATCH_MAX) return refuse(`actions must be a list of at most ${BATCH_MAX}`);
+    if (actions.some((x) => !x?.id || !BATCH_DO.includes(x.do) || (x.do === "attach") !== Boolean(x.to))) {
+      return refuse("each action needs id and do (accept|attach|dismiss); to goes with attach only");
+    }
+    return execCli(["proposals", "apply", "--file", "-"], ctx, { stdin: JSON.stringify({ actions }) });
+  }
+
+  /** `apa delegate`: with mech the executor id is derived here; without it, assignee is given. */
+  function delegate(a, ctx) {
+    if (!a.parent) return refuse("parent is required");
+    let argv;
+    let stdin = null;
+    if (a.mech) {
+      let derived;
+      try {
+        derived = executor(a.mech, a);
+      } catch (err) {
+        return refuse(err.message);
+      }
+      argv = ["delegate", "--assignee", derived.id, "--executor", "-"];
+      stdin = JSON.stringify(derived.enrollment);
+    } else if (a.assignee) {
+      argv = ["delegate", "--assignee", String(a.assignee)];
+    } else {
+      return refuse("give mech (and its parameters) for an agent, or assignee for a person");
+    }
+    if (a.start) {
+      argv.push("--start");
+      // start_model, start_thinking: "model" alone is the paseo model of a mech
+      for (const k of ["model", "thinking"]) if (a[`start_${k}`]) argv.push(`--${k}`, String(a[`start_${k}`]));
+    }
+    const rest = flags(a, "parent", "title", "summary", "body", "priority", "project", "reason", "idempotency_key");
+    return execCli([...argv, ...rest], ctx, { stdin });
+  }
+
+  /** `apa dispatch add|update|attach|untrack` for ways of delegating the plugin does not capture by itself. */
+  function dispatch(a, ctx) {
+    const action = a.action || "add";
+    if (["update", "attach", "untrack"].includes(action) && !a.dispatch) return refuse(`dispatch is required to ${action}`);
+    if (action === "update") {
+      const resumable = typeof a.resumable === "boolean" ? ["--resumable", String(a.resumable)] : [];
+      return execCli(["dispatch", "update", a.dispatch, ...flags(a, "state"), ...resumable], ctx);
+    }
+    if (action === "attach") {
+      if (!a.parent) return refuse("parent is required to attach");
+      return execCli(["dispatch", "attach", a.dispatch, ...flags(a, "parent", "title", "reason")], ctx);
+    }
+    if (action === "untrack") return execCli(["dispatch", "untrack", a.dispatch], ctx);
+    if (!a.item) return refuse("item is required");
+    const argv = ["dispatch", "add", a.item, ...flags(a, "session", "resumable", "cwd", "repo", "continues")];
+    if (a.handle === undefined || a.handle === null) return execCli(argv, ctx);
+    try {
+      checkHandle(a.handle);
+    } catch (err) {
+      return refuse(err.message);
+    }
+    return execCli([...argv, "--handle", "-"], ctx, { stdin: JSON.stringify(a.handle) });
+  }
+
+  /** `apa context --scope item`, with an `alma` resume hint per dispatch. */
+  async function itemHistory(a, ctx) {
+    if (!a.item) return refuse("item is required");
+    const res = await runCli(["context", "--scope", "item", "--item", String(a.item)], ctx);
+    try {
+      const out = JSON.parse(res.stdout);
+      for (const h of out.history || []) for (const d of h.dispatches || []) d.alma = resumeHint(d);
+      return JSON.stringify({ ...res, stdout: out });
+    } catch {
+      return JSON.stringify(res);
+    }
   }
 
   function toolDefs() {
+    const str = (description) => ({ type: "string", description });
+    const bool = (description) => ({ type: "boolean", description });
+    const int = (description) => ({ type: "integer", description });
+    const tool = (description, properties, required, execute) => ({ description, parameters: schema(properties, required), execute });
     const defs = {
-      apa_propose: {
-        description: "Submit a proposal to APA (`apa propose`).",
-        parameters: {
-          type: "object",
-          properties: {
-            args: { type: "array", items: { type: "string" }, description: "CLI arguments for `apa propose`" },
-            stdin: { type: "string", description: "Optional JSON/text stdin payload" },
+      apa_read_file: tool(
+        "Read a text file under the run directory (e.g. the {materials_path} file) or the working directory. Read-only. " +
+          "Every result says total_bytes, returned_bytes, offset, has_more and next_offset; when has_more is true you have NOT " +
+          "read the whole file: continue with offset=next_offset. Page with offset/limit (bytes, limit up to 60000, default 30000). " +
+          "For a materials file, catalog=true lists each material (entries, time range, bytes, fields, a sample); then " +
+          "material=<name> returns that material only, optionally since/until (time window on its time_fields, since inclusive, " +
+          "until exclusive) or from/to (entry numbers, to exclusive); continue with from=next_from while has_more. " +
+          "Read one page per call, not many in parallel.",
+        {
+          path: str("File path"),
+          offset: int("Byte offset to start at (default 0)"),
+          limit: int("Bytes to return (default 30000, at most 60000)"),
+          catalog: bool("Materials file: list the materials instead of reading"),
+          material: str("Materials file: return this material only"),
+          since: str("With material: entries at or after this date or RFC3339 time"),
+          until: str("With material: entries before this date or RFC3339 time"),
+          from: int("With material: first entry number (0-based)"),
+          to: int("With material: stop before this entry number"),
+        },
+        ["path"],
+        async (args, ctx) => JSON.stringify(readConfinedFile(ctx?.threadId, args, baseEnv)),
+      ),
+      apa_list_dir: tool(
+        "List a directory under the run directory or the working directory. Read-only.",
+        { path: str("Directory, default '.'") },
+        [],
+        async (args, ctx) => JSON.stringify(listConfinedDir(ctx?.threadId, args, baseEnv)),
+      ),
+      apa_material_commit: tool(
+        "Commit a draft as a pending revision the owner must confirm (apa material commit --from -). The text goes in content, " +
+          "never in a shell. New material: kind and title (e.g. kind=guideline); revision: id.",
+        {
+          content: str("Full text of the draft"),
+          reason: REASON,
+          id: str("Existing material id (revision)"),
+          kind: str("Material kind, e.g. guideline"),
+          title: str("Title of a new material"),
+          project: str("Project id"),
+          based_on: str("Revision this is based on"),
+          tag: { type: "array", items: { type: "string" }, description: "Tags" },
+        },
+        ["content", "reason"],
+        materialCommit,
+      ),
+      apa_proposals_apply: tool(
+        "Handle proposals in bulk on the owner's behalf (apa proposals apply): recommended=true takes each proposal's recommendation " +
+          "(narrow with source or project), or actions lists one disposal per proposal ('item 3 dismiss, the rest as recommended' = list the rest explicitly). " +
+          "The result is per proposal; tell the owner each outcome. " + EXIT23,
+        {
+          recommended: bool("Apply every recommendation in scope"),
+          actions: {
+            type: "array",
+            description: "Explicit disposals, up to 200",
+            items: schema(
+              { id: str("Proposal id"), do: { type: "string", enum: BATCH_DO }, to: str("attach: the existing item id"), reason: str("Reason") },
+              ["id", "do"],
+            ),
           },
-          required: ["args"],
+          source: str("recommended only: narrow to a source"),
+          project: str("recommended only: narrow to a project id"),
         },
-        execute: (args, ctx) => execCli("apa_propose", ["propose", ...(args.args || [])], ctx, { stdin: args.stdin }),
-      },
-      apa_ask: {
-        description: "Ask the owner a question or request a decision (`apa ask`).",
-        parameters: {
-          type: "object",
-          properties: {
-            args: { type: "array", items: { type: "string" }, description: "CLI arguments for `apa ask`" },
+        [],
+        proposalsApply,
+      ),
+      apa_delegate: tool(
+        "Create a child item and put the parent in waiting (apa delegate). For an executor APA can start itself (apa executors " +
+          "marks it startable) give assignee and start=true: APA runs it and the report lands on the item; model and thinking " +
+          "(start_model, start_thinking) override the executor's default with a value apa executors lists. Otherwise run it BEFORE handing work over, then " +
+          "delegate with your own tools and put the child item id in the task: give mech (alma_task, herdr, or paseo with host and " +
+          "profile, or provider and model) and the plugin names the executor. For a person give assignee. Exit 21 = not allowed in this project.",
+        {
+          parent: str("Parent item id"),
+          mech: { type: "string", enum: MECHS, description: "How you will delegate" },
+          agent: str("alma_task: sub-agent type"),
+          host: str("paseo: the --host you will pass (machine or daemon); empty for this machine"),
+          profile: str("paseo: agent profile"),
+          provider: str("paseo: provider, when not using a profile"),
+          model: str("paseo: model"),
+          assignee: str("An executor apa executors lists (with start), or a person's id"),
+          start: bool("APA starts the executor (only executors apa executors marks startable)"),
+          start_model: str("start: model override, one of the values apa executors lists"),
+          start_thinking: str("start: thinking override, one of the values apa executors lists"),
+          title: str("Child title"),
+          summary: str("Summary"),
+          body: str("Body"),
+          priority: str("Priority"),
+          project: str("Project id"),
+          reason: REASON,
+          idempotency_key: str("Idempotency key"),
+        },
+        ["parent"],
+        delegate,
+      ),
+      apa_dispatch: tool(
+        "Record a dispatch the plugin could not capture by itself (apa dispatch add), mark one ended or lost (update), attach " +
+          "one recorded without an item to its parent item (attach), or mark it not worth tracking (untrack). Dispatches through " +
+          "Task, paseo and alma herdr commands are recorded automatically: on the child item they name, otherwise unattached.",
+        {
+          action: { type: "string", enum: ["add", "update", "attach", "untrack"], description: "add (default), update, attach or untrack" },
+          parent: str("attach: the parent item"),
+          title: str("attach: child title"),
+          reason: REASON,
+          item: str("Child item id (add)"),
+          session: str("Session or agent id (add)"),
+          resumable: bool("Whether that session can be resumed later"),
+          cwd: str("Working directory (add)"),
+          repo: str("Repository (add)"),
+          continues: str("Dispatch id this continues (add)"),
+          handle: {
+            type: "object",
+            description: "Alma's handle: {mech: alma_task|herdr|paseo, host?, agent?, pane?, target?, agent_id?, profile?, provider?, model?}. No commands, prompts or secrets.",
           },
-          required: ["args"],
+          dispatch: str("Dispatch id (update)"),
+          state: { type: "string", enum: ["ended", "lost"], description: "update: ended or lost" },
         },
-        execute: (args, ctx) => execCli("apa_ask", ["ask", ...(args.args || [])], ctx),
-      },
-      apa_decide: {
-        description: "Record a decision on a pending APA item (`apa decide`).",
-        parameters: {
-          type: "object",
-          properties: {
-            args: { type: "array", items: { type: "string" } },
-          },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_decide", ["decide", ...(args.args || [])], ctx),
-      },
-      apa_accept: {
-        description: "Accept a proposal in APA (`apa accept`).",
-        parameters: {
-          type: "object",
-          properties: { args: { type: "array", items: { type: "string" } } },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_accept", ["accept", ...(args.args || [])], ctx),
-      },
-      apa_dismiss: {
-        description: "Dismiss a proposal in APA (`apa dismiss`).",
-        parameters: {
-          type: "object",
-          properties: { args: { type: "array", items: { type: "string" } } },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_dismiss", ["dismiss", ...(args.args || [])], ctx),
-      },
-      apa_executors: {
-        description: "List available APA executors (`apa executors`).",
-        parameters: {
-          type: "object",
-          properties: { args: { type: "array", items: { type: "string" } } },
-        },
-        execute: (args, ctx) => execCli("apa_executors", ["executors", ...(args?.args || [])], ctx),
-      },
-      apa_delegate: {
-        description: "Delegate an APA item to an executor (`apa delegate`).",
-        parameters: {
-          type: "object",
-          properties: {
-            args: { type: "array", items: { type: "string" } },
-            stdin: { type: "string" },
-          },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_delegate", ["delegate", ...(args.args || [])], ctx, { stdin: args.stdin }),
-      },
-      apa_report: {
-        description: "Submit a run or delegation report (`apa report`).",
-        parameters: {
-          type: "object",
-          properties: {
-            args: { type: "array", items: { type: "string" } },
-            stdin: { type: "string" },
-          },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_report", ["report", ...(args.args || [])], ctx, { stdin: args.stdin }),
-      },
-      apa_attach: {
-        description: "Attach a proposal to an existing item (`apa attach`).",
-        parameters: {
-          type: "object",
-          properties: { args: { type: "array", items: { type: "string" } } },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_attach", ["attach", ...(args.args || [])], ctx),
-      },
-      apa_proposals_apply: {
-        description: "Apply proposals in batch (`apa proposals apply`).",
-        parameters: {
-          type: "object",
-          properties: {
-            args: { type: "array", items: { type: "string" } },
-            stdin: { type: "string" },
-          },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_proposals_apply", ["proposals", "apply", ...(args.args || [])], ctx, { stdin: args.stdin }),
-      },
-      apa_item_comment: {
-        description: "Comment on an APA item (`apa item comment`).",
-        parameters: {
-          type: "object",
-          properties: { args: { type: "array", items: { type: "string" } } },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_item_comment", ["item", "comment", ...(args.args || [])], ctx),
-      },
-      apa_item_thread: {
-        description: "Read the discussion thread on an APA item (`apa item thread`).",
-        parameters: {
-          type: "object",
-          properties: { id: { type: "string", description: "APA item id" } },
-          required: ["id"],
-        },
-        execute: (args, ctx) => execCli("apa_item_thread", ["item", "thread", String(args.id)], ctx),
-      },
-      apa_dispatch: {
-        description: "Manage APA dispatch records (`apa dispatch add|update|attach|untrack`).",
-        parameters: {
-          type: "object",
-          properties: { args: { type: "array", items: { type: "string" } } },
-          required: ["args"],
-        },
-        execute: (args, ctx) => execCli("apa_dispatch", ["dispatch", ...(args.args || [])], ctx),
-      },
-      apa_item_history: {
-        description: "Inspect an item's context and dispatch history (`apa context --scope item`).",
-        parameters: {
-          type: "object",
-          properties: { id: { type: "string", description: "APA item id" } },
-          required: ["id"],
-        },
-        execute: (args, ctx) => execCli("apa_item_history", ["context", "--scope", "item", "--item", String(args.id)], ctx),
-      },
-      apa_read_file: {
-        description: "Read a file confined to the current APA run's work_dir and run_dir (safe in read tier).",
-        parameters: {
-          type: "object",
-          properties: {
-            path: { type: "string", description: "Relative (from work_dir) or absolute path inside run_dir/work_dir" },
-            offset: { type: "integer", description: "Byte offset to start reading from" },
-            limit: { type: "integer", description: "Max bytes to return (default 30000, max 60000)" },
-          },
-          required: ["path"],
-        },
-        execute: async (args, ctx) => {
-          return JSON.stringify(readConfinedFile(ctx?.threadId, args, baseEnv));
-        },
-      },
-      apa_list_dir: {
-        description: "List a directory confined to the current APA run's work_dir and run_dir (safe in read tier).",
-        parameters: {
-          type: "object",
-          properties: {
-            path: { type: "string", description: "Relative (from work_dir) or absolute directory path inside run_dir/work_dir" },
-          },
-        },
-        execute: async (args, ctx) => {
-          return JSON.stringify(listConfinedDir(ctx?.threadId, args, baseEnv));
-        },
-      },
-      apa_item_update: {
-        description: "Update the current run's APA item (`apa item update`).",
-        parameters: {
-          type: "object",
-          properties: {
-            id: { type: "string" },
-            spec: { type: "string", description: "JSON string passed to --spec" },
-            reason: { type: "string" },
-          },
-          required: ["id", "spec", "reason"],
-        },
-        execute: (args, ctx) =>
-          execCli("apa_item_update", ["item", "update", String(args.id), "--spec", String(args.spec), "--reason", String(args.reason)], ctx),
-      },
-      apa_material_commit: {
-        description: "Commit a material revision via stdin (`apa material commit --from -`).",
-        parameters: {
-          type: "object",
-          properties: {
-            id: { type: "string", description: "Optional material id" },
-            body: { type: "string", description: "Material body passed via stdin" },
-            reason: { type: "string" },
-            kind: { type: "string" },
-            title: { type: "string" },
-            project: { type: "string" },
-          },
-          required: ["body", "reason"],
-        },
-        execute: (args, ctx) => {
-          const cliArgs = ["material", "commit"];
-          if (args.id) cliArgs.push(String(args.id));
-          cliArgs.push("--from", "-", "--reason", String(args.reason));
-          if (args.kind) cliArgs.push("--kind", String(args.kind));
-          if (args.title) cliArgs.push("--title", String(args.title));
-          if (args.project) cliArgs.push("--project", String(args.project));
-          return execCli("apa_material_commit", cliArgs, ctx, { stdin: String(args.body) });
-        },
-      },
-      apa_declare_headless: {
-        description: "Submit Alma's native harness declaration (`declaration.json` + wake readiness) to APA via `apa declare -`.",
-        parameters: {
-          type: "object",
-          properties: {},
-        },
-        execute: async (_args, ctx) => {
+        [],
+        dispatch,
+      ),
+      apa_item_history: tool(
+        "Read an item with its earlier dispatches (apa context --scope item). Each dispatch carries an 'alma' hint: resume that " +
+          "session, start a new one the same way, or reference only (written by another host or not in Alma's shapes). You decide.",
+        { item: str("Item id") },
+        ["item"],
+        itemHistory,
+      ),
+      apa_declare_headless: tool(
+        "Submit this host's headless-run declaration to the ledger (apa declare); it takes effect after the owner confirms in Web.",
+        {},
+        [],
+        async (_args, ctx) => {
           const status = getWakeStatus ? getWakeStatus() : { ready: false, missing: [] };
           const modelChoices = await discoverModels({ baseEnv, config });
           const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing, modelChoices });
-          return execCli("apa_declare_headless", ["declare", "-"], ctx, { stdin: JSON.stringify(body) });
+          return execCli(["declare", "-"], ctx, { stdin: JSON.stringify(body) });
         },
-      },
+      ),
     };
+    for (const [name, [description, properties, required, argv]] of Object.entries(CLI_TOOLS)) {
+      defs[name] = tool(description, properties, required, (args, ctx) => execCli(argv(args), ctx));
+    }
     if (wake) {
       defs.apa_wake_cli = {
         ...wake.wakeCliToolDef,

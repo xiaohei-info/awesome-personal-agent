@@ -6,17 +6,34 @@
  */
 import { runApa } from "./lib/apa.mjs";
 import { createCapturer } from "./lib/capture.mjs";
-import { createInjector } from "./lib/inject.mjs";
+import { SETUP_HINT, createInjector, setupProblem } from "./lib/inject.mjs";
 import { createReceiptCapturer } from "./lib/receipt.mjs";
+import { createStanding } from "./lib/standing.mjs";
 import { buildDeclaration, createToolbox, discoverModels } from "./lib/tools.mjs";
 import { createWakeService } from "./lib/wake.mjs";
 
 export async function activate(context) {
   const logger = context?.logger || console;
-  const pluginConfig = context?.config || null;
+  // Live view of the plugin settings (manifest `contributes.configuration`): a change applies without a restart.
+  const setting = (key) => context?.settings?.get?.(key);
+  const pluginConfig = {
+    get preferDelegate() {
+      return setting("preferDelegate");
+    },
+    get modelChoices() {
+      return setting("modelChoices");
+    },
+    get standingInUserMd() {
+      return setting("standingInUserMd");
+    },
+    get reinjectAfterCompaction() {
+      return setting("reinjectAfterCompaction");
+    },
+  };
   const disposables = [];
 
-  const injector = createInjector({ logger, config: pluginConfig });
+  const standing = createStanding({ logger, config: pluginConfig });
+  const injector = createInjector({ logger, config: pluginConfig, standing });
   const capturer = createCapturer({ logger });
   const receipts = createReceiptCapturer({ logger });
   const wake = createWakeService({ logger });
@@ -34,7 +51,6 @@ export async function activate(context) {
   // 2. Register Alma lifecycle & chat hooks
   if (context?.events?.on) {
     // Record raw human prompt BEFORE incremental injection modifies output.content.
-    // Alma does not emit chat.system.transform to plugins, so standing instructions ride on the first turn here.
     disposables.push(
       context.events.on(
         "chat.message.willSend",
@@ -90,7 +106,7 @@ export async function activate(context) {
     // Auto-submit native Alma declaration once Alma is ready (if APA_URL & APA_TOKEN are configured)
     disposables.push(
       context.events.on("app.ready", async () => {
-        if (!process.env.APA_URL || !process.env.APA_TOKEN) return;
+        if (!process.env.APA_URL || !process.env.APA_TOKEN) return; // checkSetup has said so
         try {
           const status = wake.readiness();
           const modelChoices = await discoverModels({ config: pluginConfig });
@@ -108,12 +124,23 @@ export async function activate(context) {
     );
   }
 
-  // 3. Start opt-in wake poller if configured
+  // 3. Say clearly when the key is missing, and put the standing instructions into USER.md. Neither delays activation.
+  const checkSetup = async () => {
+    let problem = !process.env.APA_URL || !process.env.APA_TOKEN ? `APA_URL or APA_TOKEN is not set. ${SETUP_HINT}` : "";
+    if (!problem) problem = setupProblem(await runApa(["executors"], { host: true }));
+    if (!problem) return;
+    logger.warn?.(`[apa-alma] ${problem}`);
+    context?.ui?.showWarning?.(`APA plugin: ${problem}`);
+  };
+  const ready = Promise.all([checkSetup(), standing.sync()]).catch((err) => logger.warn?.("[apa-alma] startup check:", err?.message || err));
+
+  // 4. Start opt-in wake poller if configured
   wake.start();
 
   logger.info?.("[apa-alma] plugin activated");
 
   return {
+    ready,
     dispose() {
       wake.stop();
       for (const d of disposables) {

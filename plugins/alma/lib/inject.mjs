@@ -1,80 +1,147 @@
 /**
- * Standing instructions and per-turn incremental ledger injection
- * (`chat.message.willSend`) for Alma.
+ * Per-turn ledger injection and the standing instructions (`chat.message.willSend`) for Alma.
  *
- * Conventions (Appendix A.1):
- * - Standing instructions come verbatim from `apa guide --template` (<= 2s timeout).
- * - Per-turn incremental context comes verbatim from
- *   `apa context --session <threadId> --scope cwd --format inject` (<= 2s timeout).
- *   On the first turn of an existing thread after plugin startup, `--in-flight`
- *   is included so uncompleted external dispatches are surfaced once.
- * - Any failure or timeout passes through silently and never blocks the user turn.
- * - Alma does not emit `chat.system.transform` to plugins (only shell hooks see it),
- *   so the first `chat.message.willSend` for a thread in this process prepends the
- *   standing instructions once.
+ * Conventions (Appendix A.1), aligned with the Hermes `core` and `inject` plugins:
+ * - Context comes verbatim from `apa context --session <key> --scope cwd --format inject` (<= 2s timeout).
+ * - The first turn of a thread in this process (new thread or Alma restart) and the first turn after a
+ *   compaction use a new kernel cursor (`<threadId>~<ms>`), so the full workbench is injected again, with
+ *   `--instruction <version>` (the kernel adds a notice when stale) and `apa agents check` (output unused).
+ *   The first turn in this process also passes `--in-flight`.
+ * - Standing instructions live in USER.md (`standing.mjs`). Without that, they ride on a thread's first
+ *   message once; which threads had them is recorded on disk, so a restart does not repeat them.
+ * - Compaction is detected by Alma's archive files, an internal directory: anything unexpected there means
+ *   "no compaction".
+ * - Any failure or timeout passes through silently and never blocks the user turn; only a missing key or a
+ *   missing `apa` is said out loud.
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { INJECT_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { DELEGATE_GUIDANCE, isPreferDelegateEnabled } from "./prefer_delegate.mjs";
+import { stateDir } from "./run_context.mjs";
 
-export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, config = null, logger = console } = {}) {
-  const seenThreads = new Set();
-  const systemInjectedThreads = new Set();
+// Version of the standing instructions this plugin ships; the kernel compares (headless/declaration_test.go).
+export const INSTRUCTION_VERSION = 8;
+export const SETUP_HINT =
+  "Issue a key for Alma in APA Web (Settings › Agents), set APA_URL and APA_TOKEN in Alma's environment and restart Alma (plugin README, step 1).";
+
+/** The sentence to show when an `apa` result means the plugin is not set up, else "". */
+export function setupProblem(res) {
+  if (res?.exit_code === 3) return `APA refused the call: the key is missing, revoked or expired. ${SETUP_HINT}`;
+  if (res?.exit_code === -1 && String(res.stderr).startsWith("cannot run apa:")) {
+    return `The apa CLI cannot be run (${res.stderr}). Put apa on Alma's PATH or set APA_BIN, then restart Alma.`;
+  }
+  return "";
+}
+
+const safeThread = (id) => String(id).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "unknown";
+
+/** Highest sequence number among Alma's compaction archives of a thread; 0 when there is none or the layout changed. */
+export function latestCompaction(threadId, env = process.env) {
+  const root = env.ALMA_CONFIG_DIR || path.join(env.HOME || os.homedir(), ".config", "alma");
+  try {
+    let max = 0;
+    for (const name of fs.readdirSync(path.join(root, "compaction-archive", safeThread(threadId)))) {
+      const m = /^(\d+)-.*\.md$/.exec(name);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return max;
+  } catch {
+    return 0;
+  }
+}
+
+export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, config = null, standing = null, logger = console } = {}) {
+  const keys = new Map(); // threadId -> kernel cursor key this process continues
+  const warned = new Set();
+  let lastStamp = 0;
+
+  const statePath = (threadId) => path.join(stateDir(baseEnv), "threads", `${safeThread(threadId)}.json`);
+
+  function loadState(threadId) {
+    try {
+      return JSON.parse(fs.readFileSync(statePath(threadId), "utf8")) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveState(threadId, state) {
+    try {
+      const target = statePath(threadId);
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(`${target}.${process.pid}.tmp`, JSON.stringify(state), { mode: 0o600 });
+      fs.renameSync(`${target}.${process.pid}.tmp`, target);
+    } catch (err) {
+      logger.warn?.("[apa-alma] cannot record the thread state:", err?.message || err);
+    }
+  }
 
   async function fetchGuide(threadId) {
-    const res = await runApaFn(["guide", "--template"], {
-      threadId,
-      timeoutMs,
-      baseEnv,
-    });
+    const res = await runApaFn(["guide", "--template"], { threadId, timeoutMs, baseEnv });
     return res.ok && res.stdout ? res.stdout : "";
   }
 
-  /**
-   * Hook: `chat.message.willSend`
-   * Prepends incremental ledger context (and the standing instructions once per thread)
-   * to the outgoing user message.
-   */
+  function instructionVersion() {
+    return Number.parseInt(baseEnv.APA_INSTRUCTION_VERSION, 10) || INSTRUCTION_VERSION;
+  }
+
+  /** Hook: `chat.message.willSend`. Prepends APA blocks to the outgoing user message. */
   async function onMessageWillSend(input, output) {
     try {
-      const threadId = input?.threadId || "";
+      const threadId = input?.threadId ? String(input.threadId) : "";
       if (!threadId) return;
 
+      const state = loadState(threadId);
+      const before = JSON.stringify(state);
+      const watch = config?.reinjectAfterCompaction !== false;
+      const archive = watch ? latestCompaction(threadId, baseEnv) : 0;
+      const compacted = watch && archive > (state.archive ?? archive);
+      const firstHere = !keys.has(threadId);
+      const fresh = firstHere || compacted;
+      let key = keys.get(threadId);
+      if (fresh) {
+        lastStamp = Math.max(Date.now(), lastStamp + 1);
+        key = `${threadId}~${lastStamp}`;
+      }
+
+      const args = ["context", "--session", key, "--scope", "cwd", "--format", "inject"];
+      if (firstHere) args.push("--in-flight");
+      if (fresh) args.push("--instruction", String(instructionVersion()));
+      const call = (a) => runApaFn(a, { threadId, timeoutMs, baseEnv });
+
+      const [inSystemPrompt, ctxRes] = await Promise.all([
+        standing ? standing.sync() : false,
+        call(args),
+        fresh ? call(["agents", "check"]) : null,
+      ]);
+
       const blocks = [];
-
-      // Standing instructions (and opt-in delegate guidance when enabled) once per thread.
-      if (!systemInjectedThreads.has(threadId)) {
-        let fallbackInjected = false;
-        if (isPreferDelegateEnabled(baseEnv, config)) {
-          blocks.push(DELEGATE_GUIDANCE);
-          fallbackInjected = true;
-        }
-        const guide = await fetchGuide(threadId);
-        if (guide) {
-          blocks.push(guide);
-          fallbackInjected = true;
-        }
-        if (fallbackInjected) {
-          systemInjectedThreads.add(threadId);
-        }
+      const problem = setupProblem(ctxRes);
+      if (problem && !warned.has(threadId)) {
+        warned.add(threadId);
+        blocks.push(`[APA plugin] APA is not connected. Tell the user: ${problem}`);
       }
 
-      const args = ["context", "--session", String(threadId), "--scope", "cwd", "--format", "inject"];
-      if (!seenThreads.has(threadId)) {
-        args.push("--in-flight");
-        seenThreads.add(threadId);
+      if (!inSystemPrompt && (!state.standing || compacted)) {
+        const inline = [];
+        if (isPreferDelegateEnabled(baseEnv, config)) inline.push(DELEGATE_GUIDANCE);
+        const guide = problem ? "" : await fetchGuide(threadId);
+        if (guide) inline.push(guide);
+        if (inline.length) state.standing = true;
+        blocks.push(...inline);
       }
 
-      const ctxRes = await runApaFn(args, {
-        threadId,
-        timeoutMs,
-        baseEnv,
-      });
-      if (ctxRes.ok && ctxRes.stdout) {
-        blocks.push(ctxRes.stdout);
+      // A failed fresh pull is retried as fresh next turn: neither the cursor nor the archive is recorded.
+      if (ctxRes.ok) {
+        keys.set(threadId, key);
+        if (watch) state.archive = archive;
+        if (ctxRes.stdout) blocks.push(ctxRes.stdout);
       }
+      if (JSON.stringify(state) !== before) saveState(threadId, state);
 
       if (blocks.length === 0) return;
-
       const prefix = blocks.join("\n\n");
       const currentContent = output?.content ?? input?.content ?? "";
       if (currentContent) {
@@ -88,13 +155,12 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
   }
 
   function clearThread(threadId) {
-    seenThreads.delete(threadId);
-    systemInjectedThreads.delete(threadId);
+    keys.delete(threadId);
+    warned.delete(threadId);
+    try {
+      fs.rmSync(statePath(threadId), { force: true });
+    } catch {}
   }
 
-  return {
-    onMessageWillSend,
-    clearThread,
-    fetchGuide,
-  };
+  return { onMessageWillSend, clearThread, fetchGuide };
 }

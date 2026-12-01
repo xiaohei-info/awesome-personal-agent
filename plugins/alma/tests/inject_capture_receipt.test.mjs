@@ -17,20 +17,23 @@ test("injector prepends the standing instructions once per thread and adds --in-
     return { ok: true, stdout: "" };
   };
 
-  const injector = createInjector({ runApaFn: fakeRunApa });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-inj-"));
+  const injector = createInjector({ runApaFn: fakeRunApa, baseEnv: { HOME: root } });
 
-  // 1. First willSend for th_1: guide once + delta with --in-flight, under the thread's identity
+  // 1. First willSend for th_1: guide once + context with --in-flight, under the thread's identity
+  const context = () => calls.filter((c) => c.args[0] === "context");
   const msgOut1 = {};
   await injector.onMessageWillSend({ threadId: "th_1", content: "hello" }, msgOut1);
   assert.equal(msgOut1.content, "[APA GUIDE v8]\n\n[APA DELTA]\n\nhello");
-  assert.ok(calls[1].args.includes("--in-flight"));
+  assert.ok(context()[0].args.includes("--in-flight"));
   assert.ok(calls.every((c) => c.threadId === "th_1"));
 
   // 2. Second willSend for th_1: no guide, no --in-flight
   const msgOut2 = {};
   await injector.onMessageWillSend({ threadId: "th_1", content: "second" }, msgOut2);
   assert.equal(msgOut2.content, "[APA DELTA]\n\nsecond");
-  assert.ok(!calls[2].args.includes("--in-flight"));
+  assert.ok(!context()[1].args.includes("--in-flight"));
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("capturer records usage.json for bound runs and captures only verified human turns", async () => {
