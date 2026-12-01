@@ -240,7 +240,7 @@ function Marks({ e, overlap }: { e: Entry; overlap?: boolean }) {
   else if (e.pastDue) m.push(["pastdue", t.pastDue]);
   if (e.lateVsDue) m.push(["late", t.lateVsDue]);
   if (overlap) m.push(["overlap", t.overlap]);
-  return <>{m.map(([k, v]) => <span key={k} className={"cal-mark m-" + k}>{v}</span>)}</>;
+  return <>{m.map(([k, v]) => <span key={k} className={"cal-mark line-1 m-" + k}>{v}</span>)}</>;
 }
 
 /** 一行：时间（有时段的写开始或起止）、标题、标记；项目名只在日视图写。 */
