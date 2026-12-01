@@ -6,7 +6,8 @@
 
 | Name in the main document | Adapted in this release | Location | Generic contract it sits behind |
 |---|---|---|---|
-| First harness (called Agent in the UI) | Hermes | `plugins/hermes` | Harness plugin interface (main document §11.2, Appendix A) |
+| First harness (called Agent in the UI) | Hermes | `plugins/hermes` (`plugins/hermes/README.md`) | Harness plugin interface (main document §11.2, Appendix A) |
+| Native desktop harness (called Agent in the UI) | Alma | `plugins/alma` (`plugins/alma/README.md`) | Harness plugin interface (main document §11.2, Appendix A) |
 | Instant-messaging channel ext | Telegram, using a mature Bot SDK | `ext/telegram` | Channel ext protocol (main document §10.3) |
 | Push channel (built-in connector plugin) | Bark (the official service or a self-hosted server) | `connectors/bark` | Channel interface (main document §10.3); field mapping and items to verify in D.5 |
 | Preset for how a note vault is opened | Obsidian: `obsidian://open?vault={vault}&file={path}` (selected by default) | `web/src/features/settings-vaults` | The note vault's `open_url` template (main document §12.8). It is only a preset string in the front end; the kernel does not know it. Switching apps changes only this entry, or a custom template can be written under Advanced. Encoding parameter values as URI components is what that app's help documentation requires; it was not checked directly against an official page. Actually opening it in the app is covered by local upgrade verification L22 |

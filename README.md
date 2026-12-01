@@ -127,12 +127,12 @@ APA is an independent open-source project and is not affiliated with the product
 
 ## Who it is for
 
-- People who already use an Agent (Hermes, Claude Code, Codex CLI, Pi or another command-line Agent) and want a personal
+- People who already use an Agent (Hermes, Alma, Claude Code, Codex CLI, Pi or another command-line Agent) and want a personal
   assistant that watches and moves things for them, while keeping their tool chain, their choice of models and
   ownership of their data on their own host.
 - Any command-line Agent can use APA today: it works through the `apa` CLI (`apa guide` tells it how) and can run as an
   executor that APA starts for delegated work. Plugins that also inject the workbench into every session are per
-  harness: Hermes ships today; [Claude Code (#568)](https://github.com/xiaohei-info/awesome-personal-agent/issues/568),
+  harness: [Hermes](plugins/hermes/README.md) and [Alma](plugins/alma/README.md) ship today; [Claude Code (#568)](https://github.com/xiaohei-info/awesome-personal-agent/issues/568),
   [Codex CLI (#569)](https://github.com/xiaohei-info/awesome-personal-agent/issues/569) and
   [Pi (#570)](https://github.com/xiaohei-info/awesome-personal-agent/issues/570) are open for contributors.
 
@@ -177,7 +177,7 @@ From then on you mostly work through *Today*, *For you to decide* and *Proposals
 
 **From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
 `apa-<version>-<os>-<arch>.tar.gz` archives for Linux and macOS on x86-64 (`amd64`) and arm64. Each archive holds
-`bin/apa`, the source programs, the Telegram ext, the Hermes plugins, deployment samples, the user docs and its own
+`bin/apa`, the source programs, the Telegram ext, the Hermes and Alma plugins, deployment samples, the user docs and its own
 `SHA256SUMS` manifest. The release also has a `SHA256SUMS` covering every archive; check only the line for the one you
 downloaded.
 
@@ -204,7 +204,8 @@ In a second terminal, run `apa doctor`: a read-only self-check with findings, ne
 2. On the Web, optionally configure model endpoints (*Settings › Models*). Connect each Agent on *Settings › Agents*
    (*+ Connect a new program*), create its key ("Inside APA" reads full text; an outside program gets a read level per
    source) and set its permission card.
-3. Connect your Agent. For Hermes, follow [`plugins/hermes/README.md`](plugins/hermes/README.md). For another
+3. Connect your Agent. For Hermes, follow [`plugins/hermes/README.md`](plugins/hermes/README.md); for Alma, follow
+   [`plugins/alma/README.md`](plugins/alma/README.md). For another
    command-line Agent, run `apa login --url <url> --token -` with its key and let it read `apa guide`. If APA should
    start that Agent in the background, allow the declaration it submits on the Web.
 4. Register sources. For mail and calendar, install the matching tool first and authenticate with its own commands.
@@ -361,8 +362,8 @@ The ledger is also your work context library: a blank Agent can connect and stil
 - **CLI (`apa`)**: the agent's entry point. Output is structured JSON, and `apa guide` carries its own instructions.
   Common settings can be changed from the command line as well, judged by the same permission card.
 - **Agent plugin**: injects the workbench overview, changes and pending decisions into sessions, attaches the session
-  identity, records dispatches and reports, and declares how APA starts the Agent in the background. One per Agent; a
-  Hermes plugin is provided today.
+  identity, records dispatches and reports, and declares how APA starts the Agent in the background. One per Agent;
+  [Hermes](plugins/hermes/README.md) and [Alma](plugins/alma/README.md) plugins are provided today.
 - **Channels**: a built-in Bark push connection and a bundled Telegram ext (an independent program that talks to APA only
   through the HTTP API) deliver reminders and decision cards. You can connect your own program through the outward
   interface.

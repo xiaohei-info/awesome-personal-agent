@@ -39,6 +39,16 @@ On the Web console, **Settings › Agents**:
 
 Check: `apa guide --template | tail -n 1` starts with `Your card:`.
 
+If the Hermes gateway or a profile reads credentials from environment variables (for example in the file printed by
+`hermes config env-path`, a systemd unit, or a shell profile) instead of `~/.apa/credentials.json`, expose:
+
+```sh
+APA_URL=http://127.0.0.1:7777
+APA_TOKEN=<the key from step 1>
+# Optional: set if `apa` is not on the gateway's PATH
+# APA_BIN=/usr/local/bin/apa
+```
+
 ## 2. Link and enable the plugins
 
 ```sh
@@ -52,6 +62,9 @@ done
 
 Each `enable` prints `✓ Plugin apa-<name> enabled.`
 
+If you only want headless background runs and do not need main-session wake/notices, you may leave `apa-wake` disabled;
+`apa-headless` will report the missing wake items cleanly in `main_session.wake_missing`.
+
 ## 3. Pass the run identity through
 
 Background runs that APA starts carry their own identity in `APA_RUN_CONTEXT` and `APA_RUN`. Hermes must pass both
@@ -62,13 +75,20 @@ hermes config get terminal.client_env_passthrough
 hermes config set terminal.client_env_passthrough '[APA_RUN_CONTEXT, APA_RUN]'
 ```
 
-`set` replaces the list. If `get` showed other names, include them in the list you set. Without both names,
-`apa-headless` refuses to submit, and runs fail instead of acting under the gateway's own key.
+`set` replaces the list. If `get` showed other names, include them in the list you set. Equivalently, in
+`${HERMES_HOME:-$HOME/.hermes}/config.yaml` (or your active profile's `config.yaml`):
+
+```yaml
+terminal:
+  client_env_passthrough: [APA_RUN_CONTEXT, APA_RUN]
+```
+
+Without both names, `apa-headless` refuses to submit, and runs fail closed instead of acting under the gateway's own key.
 
 ## 4. Optional: continue in your main chat
 
 `apa-wake` lets APA continue work in your main Hermes chat instead of a separate background session. It needs, in
-the file printed by `hermes config env-path`:
+the file printed by `hermes config env-path` (or your Hermes profile `.env` / service environment):
 
 ```sh
 APA_URL=http://127.0.0.1:7777
@@ -82,6 +102,15 @@ and:
 hermes config set plugins.entries.apa-wake.allow_gateway_injection true
 ```
 
+Or in `config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    apa-wake:
+      allow_gateway_injection: true
+```
+
 Without these, the plugin stays idle and the Web console lists what is missing.
 
 ## 5. Restart the gateway and allow background runs
@@ -90,16 +119,23 @@ Without these, the plugin stays idle and the Web console lists what is missing.
 hermes gateway restart
 ```
 
-At start the gateway submits Hermes' launch declaration. On **Settings › Agents › Hermes**, choose
-**Review and allow**. From then on, APA can start Hermes for delegated work, briefs and source handling, at the tool
-level its permission card allows.
+At start, `apa-headless` submits Hermes' launch declaration (`declaration.json`, `headless.check`, and live wake
+readiness) via `apa declare -` (you can also trigger it inside a Hermes session with the `apa_declare_headless` tool).
+On **Settings › Agents › Hermes**, choose **Review and allow**; if `apa-wake` is configured, you can also enable
+**Continue in your chat**. Then open **Executors** and choose Hermes as your daily / main executor. From then on, APA
+can start Hermes for delegated work, briefs and source handling, at the tool level its permission card allows.
 
 ## Check
 
 - `hermes plugins list` shows the seven `apa-*` plugins as `enabled`.
 - A new `hermes chat` session opens with the APA overview (the injection), and Hermes can call the `apa_*` tools.
-- On **Settings › Agents**, Hermes reads **Ready**; `apa doctor` no longer says that no Agent has a confirmed
-  declaration.
+- On **Settings › Agents**, Hermes reads **Ready**.
+- From a terminal logged into APA (or with `APA_URL` and `APA_TOKEN` set):
+
+  ```sh
+  apa doctor          # Verifies kernel health, Agent declaration, and harness readiness
+  apa executors       # Lists confirmed executors (Hermes should appear as startable)
+  ```
 
 ## Upgrade
 
