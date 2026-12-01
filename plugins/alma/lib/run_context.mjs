@@ -53,6 +53,21 @@ export const RUN_APA_TOOLS = new Set([
   "apa_list_dir",
   "apa_item_update",
   "apa_material_commit",
+  "apa_item_transition",
+  "apa_reminder_list",
+  "apa_reminder_read",
+  "apa_item_list",
+  "apa_item_show",
+  "apa_project_list",
+  "apa_project_show",
+  "apa_material_list",
+  "apa_material_show",
+  "apa_source_event",
+  "apa_search",
+  "apa_source_propose",
+  "apa_source_ignore",
+  "apa_source_remind",
+  "apa_source_attach",
 ]);
 
 // Alma built-ins every tier keeps: AttemptCompletion only returns the final answer text.

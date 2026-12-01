@@ -15,5 +15,27 @@
     "chat:read",
     "chat:write",
     "notifications"
-  ]
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "APA for Alma",
+      "properties": {
+        "standingInUserMd": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep APA's standing instructions in a managed block of USER.md, which Alma puts into the system prompt. Off: remove the block and prepend them to each thread's first message."
+        },
+        "reinjectAfterCompaction": {
+          "type": "boolean",
+          "default": true,
+          "description": "Inject the full APA workbench again after Alma compacts a thread (detected through Alma's compaction-archive directory)."
+        },
+        "preferDelegate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Route coding work through apa delegate --start and block alma herdr new/send."
+        }
+      }
+    }
+  }
 }

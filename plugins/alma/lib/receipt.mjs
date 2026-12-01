@@ -17,9 +17,9 @@
  * the item id or `--session`, never both; outcome is `done` or `blocked`.
  */
 import crypto from "node:crypto";
-import os from "node:os";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { recordRunUsage } from "./capture.mjs";
+import { executor, localHost } from "./dispatch.mjs";
 
 const ITEM_ID_RE = /\b(itm_[0-9a-f]+)\b/;
 const SUMMARY_MAX = 1000;
@@ -31,17 +31,6 @@ const BRANCH = /\bbranch\s*(?::\s*|named\s+|\s)(?:[`'"]([\w./-]+)[`'"]|(?:(?<=:\
 const LINK = /https?:\/\/[^\s)>\]]+/g;
 const PASEO_AGENT_RE = /(?:AGENT ID\s*:\s*|"agentId"\s*:\s*")([a-zA-Z0-9._:-]+)/i;
 const HERDR_PANE_RE = /Herdr chat(?:\s+started)?:\s*([a-zA-Z0-9._:-]+)/i;
-
-function slug(s) {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "local";
-}
-
-function hostName() {
-  return slug(os.hostname().split(".")[0] || "local");
-}
 
 function resultText(result) {
   if (typeof result === "string") return result;
@@ -61,21 +50,22 @@ function resultText(result) {
 export function extractDispatchFromTool(toolName, args, result) {
   const tool = String(toolName || "");
   const out = resultText(result);
-  const host = hostName();
+  const host = localHost();
 
   if (tool === "Task") {
     const prompt = String(args?.prompt || args?.description || "");
     const itemMatch = prompt.match(ITEM_ID_RE);
-    const agentId = slug(args?.agent_id || args?.subagent_type || "subagent");
+    const { id, enrollment } = executor("alma_task", { agent: args?.agent_id || args?.subagent_type });
+    const { handle, ...registration } = enrollment;
     const status = String(result?.status || "");
     return {
       kind: "dispatch",
-      executorId: `alma.task.${agentId}.${host}`,
-      executor: { kind: "native-subagent", host, label: `Alma subagent ${agentId} @ ${host}` },
+      executorId: id,
+      executor: registration,
       itemId: itemMatch ? itemMatch[1] : "",
       session: String(result?.taskId || ""),
       resumable: false,
-      handle: { mech: "alma_task", host, agent: agentId },
+      handle,
       summary: String(args?.description || prompt.slice(0, 120)),
       // A Task that ran to the end in this call (not run_in_background) carries its outcome here.
       finished: status === "completed" || status === "failed" ? { ok: status === "completed", text: String(result?.result || result?.error || "") } : null,
@@ -89,7 +79,7 @@ export function extractDispatchFromTool(toolName, args, result) {
       const agentMatch = out.match(PASEO_AGENT_RE);
       return {
         kind: "dispatch",
-        executorId: `alma.paseo.${host}`,
+        executorId: executor("paseo").id,
         executor: { kind: "remote-agent", host, label: `Paseo @ ${host}` },
         itemId: itemMatch ? itemMatch[1] : "",
         session: agentMatch ? agentMatch[1] : "",
@@ -103,7 +93,7 @@ export function extractDispatchFromTool(toolName, args, result) {
       const paneMatch = out.match(HERDR_PANE_RE);
       return {
         kind: "dispatch",
-        executorId: `alma.herdr.${host}`,
+        executorId: executor("herdr").id,
         executor: { kind: "remote-agent", host, label: `Herdr @ ${host}` },
         itemId: itemMatch ? itemMatch[1] : "",
         session: paneMatch ? paneMatch[1] : "",

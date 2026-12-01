@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
+	kcontext "github.com/xiaohei-info/awesome-personal-agent/kernel/context"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 )
 
@@ -89,5 +92,17 @@ func TestDeclarationWithModelOverrideIsAccepted(t *testing.T) {
 	}
 	if err := d.CheckOverrides(map[string]string{"model": "magpie:claude-haiku-5-5"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The injector reports the standing-instruction version it ships with; it must follow the kernel's.
+func TestInstructionVersionMatchesKernel(t *testing.T) {
+	src, err := os.ReadFile("../lib/inject.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "export const INSTRUCTION_VERSION = " + strconv.Itoa(kcontext.InstructionVersion) + ";"
+	if !strings.Contains(string(src), want) {
+		t.Fatalf("lib/inject.mjs must declare %q", want)
 	}
 }

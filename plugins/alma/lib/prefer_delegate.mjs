@@ -11,11 +11,10 @@
  * - `alma herdr new`, `alma herdr send`, and the `herdr` skill are not intercepted.
  *
  * When enabled:
- * - Soft guidance: the first turn of each thread carries guidance that overrides
+ * - Soft guidance (in the USER.md managed block, or else on a thread's first message) that overrides
  *   Alma's built-in "Coding work always goes to herdr" rule, instructing the model to
  *   prefer `apa delegate --start` (picking or creating the right `--parent` item and
- *   startable `--assignee` executor first). Alma does not let plugins rewrite the
- *   system prompt (`chat.system.transform` is not emitted to plugins).
+ *   startable `--assignee` executor first). Alma's built-in rule text itself stays.
  * - Hard interception (`tool.willExecute`): cancels `Bash` calls that actually
  *   execute `alma herdr new` / `alma herdr send` and `Skill` calls loading `herdr`,
  *   returning a clear guidance reason without rewriting command arguments.

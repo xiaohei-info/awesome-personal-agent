@@ -7,6 +7,10 @@ import path from "node:path";
 import test from "node:test";
 import { apaHttp, runApa } from "../lib/apa.mjs";
 import { createCapturer } from "../lib/capture.mjs";
+import { createInjector, setupProblem } from "../lib/inject.mjs";
+import { createStanding, userMdPath } from "../lib/standing.mjs";
+import { CLI_TOOLS } from "../lib/tool_defs.mjs";
+import { createToolbox } from "../lib/tools.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
 import { cleanEnv, startKernel } from "./kernel.mjs";
 
@@ -115,4 +119,58 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
   assert.equal(calls.length, 5);
   assert.equal(JSON.parse(calls[4].stdout).harness, "alma");
   ok();
+});
+
+test("every CLI-backed tool builds a command the real CLI parses", { timeout: 120_000 }, async () => {
+  const defs = createToolbox({ baseEnv }).toolDefs();
+  const run = async (name, args) => JSON.parse(await defs[name].execute(args, { threadId: "th_tools" }));
+  for (const [name, args] of [
+    ["apa_item_list", { phase: "open", limit: "5" }],
+    ["apa_project_list", {}],
+    ["apa_material_list", {}],
+    ["apa_reminder_list", {}],
+    ["apa_search", { query: "passport", include_dropped: true }],
+    ["apa_executors", {}],
+  ]) {
+    const res = await run(name, args);
+    assert.equal(res.ok, true, `${name}: ${res.exit_code} ${res.stderr}`);
+  }
+  // Unknown ids or a closed group are the kernel's verdict; exit 2 would mean a malformed command line.
+  for (const [name, [, props, required]] of Object.entries(CLI_TOOLS)) {
+    const values = { to: name === "apa_item_transition" ? "done" : "itm_0000", outcome: "progress" };
+    const args = Object.fromEntries(required.map((k) => [k, values[k] ?? (props[k].type === "string" ? "itm_0000" : true)]));
+    const res = await run(name, args);
+    if (!["apa_propose", "apa_ask", "apa_item_update"].includes(name)) assert.notEqual(res.exit_code, 2, `${name}: ${res.stderr}`);
+  }
+});
+
+test("standing instructions reach USER.md and injection cursors are accepted by the real kernel", { timeout: 120_000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-real-md-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { ...baseEnv, ALMA_CONFIG_DIR: root, APA_ALMA_STATE_DIR: path.join(root, "state") };
+  const standing = createStanding({ baseEnv: env, logger: quiet, timeoutMs: 20_000 });
+  assert.equal(await standing.sync(), true);
+  const written = fs.readFileSync(userMdPath(env), "utf8");
+  assert.match(written, /^Your card:/m);
+
+  const refused = { ...env, APA_TOKEN: "apa_not_a_key" };
+  assert.equal(await createStanding({ baseEnv: refused, logger: quiet, timeoutMs: 20_000 }).sync(), true);
+  assert.equal(fs.readFileSync(userMdPath(env), "utf8"), written);
+  assert.match(setupProblem(await runApa(["executors"], { host: true, baseEnv: refused })), /key is missing/);
+
+  const calls = [];
+  const injector = createInjector({
+    baseEnv: env,
+    standing,
+    logger: quiet,
+    timeoutMs: 20_000,
+    runApaFn: async (args, opts) => {
+      const res = await runApa(args, opts);
+      calls.push({ args, ...res });
+      return res;
+    },
+  });
+  await injector.onMessageWillSend({ threadId: "th_real", content: "hi" }, {});
+  const context = calls.find((c) => c.args[0] === "context");
+  assert.equal(context.ok, true, context.stderr);
 });

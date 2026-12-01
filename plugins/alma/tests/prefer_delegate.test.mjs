@@ -16,7 +16,7 @@ import { createToolbox } from "../lib/tools.mjs";
 
 // Keep binding lookups away from the real ~/.config/alma state.
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-pd-"));
-const STATE = { APA_ALMA_STATE_DIR: path.join(ROOT, "state") };
+const STATE = { APA_ALMA_STATE_DIR: path.join(ROOT, "state"), ALMA_CONFIG_DIR: path.join(ROOT, "alma") };
 test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 test("preferDelegate defaults to OFF: preserves built-in herdr rules and never intercepts alma herdr or herdr skill", async () => {
