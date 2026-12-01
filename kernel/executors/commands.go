@@ -24,6 +24,7 @@ const (
 	EvEnrolled  = "executor.enrolled"  // 宿主随委派登记或更新名录条目（§6.17）
 	EvDisabled  = "executor.disabled"  // 本人停用生效的声明
 	EvEnabled   = "executor.enabled"   // 本人重新启用停用的声明：回到待确认，再确认一次才生效
+	// EvMigrated（声明接管）见 migrate.go。
 )
 
 // Options 注入本模块读取但不拥有的东西。
@@ -46,6 +47,7 @@ type Options struct {
 //	executor.register  本人在 Web 直接登记声明，立即生效
 //	executor.put / executor.remove       本人维护清单项
 //	executor.override  本人给执行者定可覆盖参数的默认值（只能取声明列出的值）
+//	executor.migrate   声明接管：把执行者条目从一份声明原样转到另一份（migrate.go）；executor.migrate_preview 只读预览
 //
 // 登记、确认、维护都是 3b（造新权力，§14.3）：只有 Web 上的本人、再输一次口令后可做；
 // delegate 得到退出码 20（硬线），其余钥匙得到退出码 4（范围外）。
@@ -62,6 +64,8 @@ func Register(x *command.Executor, o Options) error {
 		{Name: "executor.put", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/executors", Object: putObject, Apply: put},
 		{Name: "executor.remove", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/executors", Object: idObject, Apply: remove},
 		{Name: "executor.override", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/executors", Object: overrideObject, Apply: override},
+		{Name: "executor.migrate", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/settings/agents", Object: migrateObject, Apply: migrate},
+		{Name: "executor.migrate_preview", Action: authz.ActionRead, Group: authz.GroupView, Object: noObject, Apply: migratePreview},
 	} {
 		if err := x.Register(s); err != nil {
 			return err
@@ -125,6 +129,17 @@ func harnessObject(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
 		return authz.Object{}, invalid("harness is required")
 	}
 	return authz.Object{ID: "executors:declaration:" + r.Harness}, nil
+}
+
+func migrateObject(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
+	var r migrateIn
+	if err := decode(in, &r); err != nil {
+		return authz.Object{}, err
+	}
+	if r.From == "" {
+		return authz.Object{}, invalid("from is required")
+	}
+	return authz.Object{ID: "executors:declaration:" + r.From}, nil
 }
 
 type idIn struct {
@@ -247,11 +262,18 @@ func register(c *command.Ctx, d Declaration) (any, error) {
 	if err := retire(c.Tx, d.Harness, rev); err != nil {
 		return nil, err
 	}
-	if err := activate(c.Tx, d); err != nil {
+	held, err := activate(c.Tx, d)
+	if err != nil {
 		return nil, err
 	}
 	_, err = c.Emit(domain.Event{Type: EvConfirmed, Object: c.Object.ID, Payload: payload(Record{d.Harness, rev, StateActive, d})})
-	return ref{d.Harness, rev}, err
+	return confirmed{ref{d.Harness, rev}, held}, err
+}
+
+// confirmed 是确认或登记的结果：Held 是声明列出、但仍属于别的声明而这次没有并入名录的执行者 id（等声明接管）。
+type confirmed struct {
+	ref
+	Held []string `json:"held,omitempty"`
 }
 
 func sameDoc(a, b Declaration) bool { return bytes.Equal(payload(a), payload(b)) }
@@ -336,12 +358,13 @@ func confirm(c *command.Ctx, r ref) (any, error) {
 	if _, err := c.Tx.Exec("UPDATE executors_declaration SET state = ? WHERE harness = ? AND rev = ?", StateActive, r.Harness, r.Rev); err != nil {
 		return nil, err
 	}
-	if err := activate(c.Tx, d); err != nil {
+	held, err := activate(c.Tx, d)
+	if err != nil {
 		return nil, err
 	}
 	rec.State = StateActive
 	_, err = c.Emit(domain.Event{Type: EvConfirmed, Object: c.Object.ID, Payload: payload(rec)})
-	return r, err
+	return confirmed{r, held}, err
 }
 
 func reject(c *command.Ctx, r ref) (any, error) {

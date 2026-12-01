@@ -336,6 +336,11 @@ func InFlight(tx *store.Tx, target string) (bool, error) {
 	return len(recs) > 0, err
 }
 
+// Unfinished 返回全部排队或运行中的 Run，按入队顺序（声明接管据它判断执行者有没有在途运行）。
+func Unfinished(tx *store.Tx) ([]Record, error) {
+	return query(tx, "WHERE state IN ('queued','running') ORDER BY seq")
+}
+
 // Active 返回目标是 target 的排队或运行中的 Agent 运行（后台与任务型），按入队顺序。事项结束时据此停下它们（§13.6）。
 func Active(tx *store.Tx, target string) ([]Record, error) {
 	return query(tx, "WHERE target = ? AND state IN ('queued','running') AND category IN (?, ?) ORDER BY seq",

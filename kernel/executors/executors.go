@@ -954,14 +954,15 @@ func insertDeclaration(tx *store.Tx, d Declaration, state string) (int64, error)
 	return rev, err
 }
 
-// checkCollisions：声明里的执行者 id 不能撞上别人（本人维护的或其他 harness 的）已生效的项。
+// checkCollisions：声明里的执行者 id 不能撞上本人维护的项。仍属于别的声明的 id 不算冲突：确认时不并入、原条目不变
+// （activate 报为 held），要转过来由本人用声明接管（executor.migrate，§6.17）。
 func checkCollisions(tx *store.Tx, harness string, execs []Executor) error {
 	for _, e := range execs {
 		_, owner, found, err := entryOwner(tx, e.ID)
 		if err != nil {
 			return err
 		}
-		if found && owner != harness {
+		if found && owner == "" {
 			return conflict("executor id %q is already in the list", e.ID)
 		}
 	}
@@ -988,23 +989,30 @@ func putEntry(tx *store.Tx, e Executor, harness string) error {
 // activate 让 d 生效：声明里的执行者并入名录（新增或更新），不删除该 harness 已登记的其他条目（§6.17）。
 // 能拉起的声明至少要有一个执行者才选得到（选人只选执行者，§13.6）：声明没列执行者、名录里也还没有它的执行者时，
 // 建一个与声明同名的执行者（这份声明本身那一种启动方式）。调用方先做冲突检查。
-func activate(tx *store.Tx, d Declaration) error {
+// 仍属于别的声明的执行者不动，返回它们的 id（held）。
+func activate(tx *store.Tx, d Declaration) (held []string, err error) {
 	for _, e := range d.Executors {
+		if _, owner, found, err := entryOwner(tx, e.ID); err != nil {
+			return nil, err
+		} else if found && owner != d.Harness {
+			held = append(held, e.ID)
+			continue
+		}
 		if err := putEntry(tx, e, d.Harness); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if d.Headless == nil || len(d.Executors) > 0 {
-		return nil
+		return held, nil
 	}
 	es, err := List(tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, e := range es {
 		if e.Harness == d.Harness || e.ID == d.Harness {
-			return nil
+			return nil, nil
 		}
 	}
-	return putEntry(tx, Executor{ID: d.Harness, Kind: KindExternalCLI, Label: d.DisplayName()}, d.Harness)
+	return nil, putEntry(tx, Executor{ID: d.Harness, Kind: KindExternalCLI, Label: d.DisplayName()}, d.Harness)
 }
