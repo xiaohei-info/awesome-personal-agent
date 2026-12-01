@@ -194,7 +194,7 @@ def test_flow_hermes_context_slow_kernel_is_abandoned_within_two_seconds(run_her
 
 
 def test_flow_hermes_context_stale_instructions_prompt_once(run_hermes):
-    a, b = run_hermes([turn("s1", True), turn("s1")], APA_INSTRUCTION_VERSION="9")
+    a, b = run_hermes([turn("s1", True), turn("s1")], APA_INSTRUCTION_VERSION="8")
     assert "常驻指令已过期" in a["context"] and b["context"] == ""  # ACT-HCTX-10
 
 

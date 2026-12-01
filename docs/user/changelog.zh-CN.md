@@ -8,6 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **Agent 被告知把跟进事项留在 APA 里。** 常驻说明加了一条：你要跟进、交办、推进、收尾的事走 APA（事项、评论、派活、关闭），账本才看得出进展。说明版本加一，升到 9；Alma 插件会自动刷新 `USER.md` 里的区块，已装的其他插件在你装新插件并重启 Agent 之前会提示说明过期。
 - **主会话 ID 可以在设置里固定。** 在“执行者”页的“分工”里填「主会话 ID」：主执行者所属的 Agent 在终端里运行 `apa` 又没指明会话时，就算在这个会话上，`apa pending told` 这类命令不设 `APA_SESSION` 也能用。显式给的 `APA_SESSION` 照旧优先，别的 Agent 不受影响。不带会话的 `apa context` 同样按这个会话处理，只给它还没看过的内容（要全部加 `--all`）。命令来自哪个程序现在以钥匙为准，不再需要 `APA_HARNESS`。
 - **执行者可以换一种拉起方式，设置不丢。** 同一批执行者要改由另一个 Agent 拉起（比如换一个终端工具）时，以前只能在网页上删掉条目，挂在上面的项目名单、默认模型一并丢失。现在：先确认新的声明（列出同样的执行者 id；旧声明还占着这些 id 不再导致确认失败），停用旧声明，用 `apa executors declaration migrate <旧> --to <新> --dry-run` 看一遍，再去掉 `--dry-run` 执行。id、句柄、默认值、项目名单以及规则和安排里对它们的引用都原样保留，每次迁移记在执行者的历史里；同一命令反过来跑就能迁回。需要“Agent 与执行者配置”这一组权限。
 - **Agent 插件随版本安装。** macOS 上 `deploy/launchd/update.sh` 把本次构建的插件拷到 `~/.local/share/apa/plugins/<版本>-<短 commit>/`，把已有的 Hermes 插件链接切过去（保留最近 3 份），并提示重启 Hermes 网关与 Dashboard 或 Alma。以前链接指向源码检出，检出一切分支插件就跟着变，网关没重启时还跑着旧工具。`apa doctor` 现在在插件链接没指向当前版本时给警告。新增 `plugins/hermes/install.sh` 与 `plugins/alma/install.sh`，一步切换插件链接；Alma 插件的声明经稳定的插件链接拉起运行器，升级不再产生待确认的新声明，并把 Alma 里已启用的模型列为执行者可选的模型。
