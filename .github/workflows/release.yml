@@ -1,17 +1,25 @@
 name: release
 
-# 全量 e2e 只在发版时跑：推 v* tag 自动触发；发版前想提前验证时手动触发（workflow_dispatch）。
-# 打包与发布只在 tag 上执行，且以全量 e2e 全部通过为前提。
+# 全量 e2e 只在发版时跑：推 v* tag 自动触发；发版前想提前验证时手动触发（workflow_dispatch，不填 tag）：
+# 跑全量 e2e 并演练打包，不发布。打包与发布只在 tag 上执行，且以全量 e2e 全部通过为前提。
+# 补包：手动触发并填已发布的 tag，按该 tag 的提交构建，只上传 Release 里缺的包并更新 SHA256SUMS；
+# 不建 tag、不改正文与 Latest，不跑全量 e2e（该提交发版时已全量通过）。
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 补包的已发布 tag（如 v0.2.0）；留空则只跑全量 e2e 并演练打包
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   e2e-full:
+    if: inputs.tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
@@ -39,14 +47,20 @@ jobs:
       - run: go test -tags e2e -count=1 -timeout 40m $(.github/e2e/pkgs.sh ${{ matrix.group }})
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # 推 tag：e2e 通过才打包发布；手动不填 tag：e2e 通过后只演练打包；手动填 tag：跳过 e2e 补包。
     needs: e2e-full
+    if: ${{ !cancelled() && (needs.e2e-full.result == 'success' || (needs.e2e-full.result == 'skipped' && inputs.tag != '')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag }}  # 空即触发提交；补包时取该 tag 的提交
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
@@ -56,13 +70,32 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm --prefix web ci
-      - run: go run ./tools/release -pack dist/
-      - name: Release notes from CHANGELOG.md  # 取与 tag 同版本号的一节；相对链接改成指向该 tag；没有这一节就失败
+      - run: npm --prefix web ci && npm --prefix web run build
+      - name: Package four platforms  # CGO_ENABLED=0 + 纯 Go sqlite，交叉编译；本机平台（linux/amd64）的包另做干净环境验证
         run: |
-          awk -v h="## ${GITHUB_REF_NAME#v}" '$0 == h {f=1; next} /^## / {f=0} f' CHANGELOG.md |
-            sed "s#](docs/#](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/#g" > release-notes.md
+          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            go run ./tools/release -skip-web -goos "${p%/*}" -goarch "${p#*/}" -pack dist/
+          done
+          ls -l dist/*.tar.gz
+          test "$(ls dist/*.tar.gz | wc -l)" -eq 4
+      - name: Release notes from CHANGELOG.md  # 取与 tag 同版本号的一节；相对链接改成指向该 tag；没有这一节就失败
+        if: github.event_name == 'push'
+        run: |
+          awk -v h="## ${TAG#v}" '$0 == h {f=1; next} /^## / {f=0} f' CHANGELOG.md |
+            sed "s#](docs/#](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${TAG}/docs/#g" > release-notes.md
           grep -q '[^[:space:]]' release-notes.md
-      - run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz --title "$GITHUB_REF_NAME" --notes-file release-notes.md
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Create release
+        if: github.event_name == 'push'
+        run: |
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS --title "$TAG" --notes-file release-notes.md
+      - name: Backfill missing packages  # 已有同名资产跳过（不删不覆盖）；SHA256SUMS 按 Release 上实际的包重算
+        if: inputs.tag != ''
+        run: |
+          have=$(gh release view "$TAG" --json assets -q '.assets[].name')
+          for f in dist/*.tar.gz; do
+            if grep -qxF "$(basename "$f")" <<<"$have"; then echo "skip existing $(basename "$f")"; else gh release upload "$TAG" "$f"; fi
+          done
+          rm -rf sums && gh release download "$TAG" -p 'apa-*.tar.gz' -D sums
+          (cd sums && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$TAG" sums/SHA256SUMS --clobber

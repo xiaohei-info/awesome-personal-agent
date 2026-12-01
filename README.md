@@ -147,9 +147,9 @@ APA is not a good fit if you:
 ### Installation
 
 **From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
-`apa-<version>-<os>-<arch>.tar.gz` archives; the release workflow builds them for Linux x86-64. Each archive holds
-`bin/apa`, the source programs, the Telegram ext, the Hermes plugin, deployment samples, the user docs and a
-`SHA256SUMS` manifest:
+`apa-<version>-<os>-<arch>.tar.gz` archives for Linux and macOS on x86-64 and arm64, plus a `SHA256SUMS` that covers
+every archive. Each archive holds `bin/apa`, the source programs, the Telegram ext, the Hermes plugin, deployment
+samples, the user docs and its own `SHA256SUMS` manifest:
 
 ```bash
 sha256sum -c SHA256SUMS   # every file should be OK

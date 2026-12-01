@@ -3474,6 +3474,8 @@ Each version is a set of versioned release packages; a new user can install ever
 | Checksums | A hash manifest of every file |
 | User documentation | Quick start, three run tiers, troubleshooting, security notes (including remote access and outbound scope), upgrade notes, and changelog. User documentation lives in `docs/user/`, separate from the design documents; release limitations such as UI language are written in the changelog |
 
+Each version ships one package per platform (Linux and macOS, x86-64 and arm64), all built from the tag commit by the release workflow, plus a release-level `SHA256SUMS` covering every package. A package missing from a published release can be added later from the same tag commit: existing assets are never replaced, only the release-level `SHA256SUMS` is regenerated.
+
 Release notes are the section of `CHANGELOG.md` that matches the tag's version number; the release fails if there is none.
 
 Version numbers follow semantic versioning. During v0.x, minor versions may include changes that need migration, and the upgrade notes spell them out one by one.
