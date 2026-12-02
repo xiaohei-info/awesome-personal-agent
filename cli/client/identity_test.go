@@ -160,11 +160,11 @@ func TestSessionHeaderOnlyFromFlag(t *testing.T) {
 func TestLoginAsWritesNamedKey(t *testing.T) {
 	f := newFake(t, "good")
 	home := t.TempDir()
-	r := apa(t, map[string]string{}, home, "", "login", "--as", "reviewer@box", "--url", f.URL, "--token", "good")
-	if r.code != 0 || !strings.Contains(r.out, `"as":"reviewer@box"`) {
+	r := apa(t, map[string]string{}, home, "", "login", "--as", "reviewer.box", "--url", f.URL, "--token", "good")
+	if r.code != 0 || !strings.Contains(r.out, `"as":"reviewer.box"`) {
 		t.Fatalf("%+v", r)
 	}
-	st, err := os.Stat(filepath.Join(home, "keys", "reviewer@box.json"))
+	st, err := os.Stat(filepath.Join(home, "keys", "reviewer.box.json"))
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("named key file: %v %v", st, err)
 	}
@@ -184,7 +184,7 @@ func TestLoginAsWritesNamedKey(t *testing.T) {
 	if r := apa(t, map[string]string{}, home, "", "login", "--as", "../x", "--url", f.URL, "--token", "good"); r.code != 2 || len(f.tokens()) != n {
 		t.Fatalf("invalid name must be refused before any request: %+v", r)
 	}
-	if r := apa(t, map[string]string{"APA_AGENT": "reviewer@box"}, home, "", "items"); r.code != 0 {
+	if r := apa(t, map[string]string{"APA_AGENT": "reviewer.box"}, home, "", "items"); r.code != 0 {
 		t.Fatalf("saved named key unusable: %+v", r)
 	}
 }

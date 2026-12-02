@@ -22,7 +22,7 @@ type Credentials struct {
 	Token string `json:"token"`
 }
 
-// keyName is the shape of a key name (an Agent or declaration name such as hermes or reviewer@box).
+// keyName is the shape of a key name (an Agent or declaration name such as hermes or team-review).
 var keyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`)
 
 // KeySource tells which key file one invocation uses and why (§17.4). Exactly one source applies, in this order:
