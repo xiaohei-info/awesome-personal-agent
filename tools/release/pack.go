@@ -323,7 +323,7 @@ func packageBinaries(dir string) ([]string, error) {
 
 // required 是 §16.6 表里每一类内容在包内必须存在的代表文件。
 var required = []string{"bin/apa", "sources/rss-source", "ext/telegram/ext.yaml",
-	"plugins/hermes/README.md", "plugins/hermes/core/plugin.yaml", "plugins/hermes/core/README.md",
+	"plugins/hermes/README.md", "plugins/hermes/plugin.yaml", "plugins/hermes/__init__.py", "plugins/hermes/install.sh",
 	"plugins/alma/README.md", "plugins/alma/manifest.json", "plugins/alma/main.mjs",
 	"plugins/alma/headless/declaration.json", "plugins/alma/headless/alma-headless-run",
 	"deploy/systemd/apa.service", "deploy/nginx/apa.conf.example",
@@ -344,18 +344,6 @@ func VerifyPackage(dir string) error {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(r))); err != nil {
 			return fmt.Errorf("package misses %s", r)
 		}
-	}
-	plugins, _ := filepath.Glob(filepath.Join(dir, "plugins", "hermes", "*", "plugin.yaml"))
-	srcPlugins, _ := filepath.Glob(filepath.Join(dir, "plugins", "hermes", "*"))
-	for _, p := range srcPlugins {
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-			if _, err := os.Stat(filepath.Join(p, "plugin.yaml")); err != nil {
-				return fmt.Errorf("plugin %s misses plugin.yaml", filepath.Base(p))
-			}
-		}
-	}
-	if len(plugins) == 0 {
-		return errors.New("package has no host plugin")
 	}
 	if err := CheckSums(dir); err != nil {
 		return err

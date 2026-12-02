@@ -19,7 +19,7 @@ import pytest
 import live_setup
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-RECEIPT = ROOT / "plugins" / "hermes" / "receipt"
+RECEIPT = ROOT / "plugins" / "hermes"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
 HERMES_PY = HERMES_SRC / "venv" / "bin" / "python"
 REQUIRE_LIVE = os.environ.get("APA_REQUIRE_LIVE") == "1"
@@ -91,8 +91,8 @@ def kernel():
 def hermes(tmp_path, apa_bin, kernel):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "apa-receipt").symlink_to(RECEIPT)
-    (home / "config.yaml").write_text(live_setup.config("apa-receipt", apa_bin=apa_bin))
+    (home / "plugins" / "apa").symlink_to(RECEIPT)
+    (home / "config.yaml").write_text(live_setup.config("apa", apa_bin=apa_bin))
     delegated = {"main-1": [ITEM], "main-2": [ITEM, "itm_ffee00112233"]}
     live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")
     env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome", APA_TEST_DELEGATED=json.dumps(delegated))

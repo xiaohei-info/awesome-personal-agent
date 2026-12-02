@@ -16,7 +16,7 @@ import live_setup
 from conftest import posts
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-CAPTURE = ROOT / "plugins" / "hermes" / "capture"
+CAPTURE = ROOT / "plugins" / "hermes"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
 HERMES_PY = HERMES_SRC / "venv" / "bin" / "python"
 REQUIRE_LIVE = os.environ.get("APA_REQUIRE_LIVE") == "1"
@@ -51,8 +51,8 @@ CHILD = textwrap.dedent("""
 def hermes(tmp_path, kernel):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "apa-capture").symlink_to(CAPTURE)
-    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - apa-capture\n")
+    (home / "plugins" / "apa").symlink_to(CAPTURE)
+    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - apa\n")
     live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")  # the Agent's own key (`apa login --as hermes`)
     env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome")
 

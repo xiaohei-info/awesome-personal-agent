@@ -16,7 +16,6 @@ unreachable) keeps the request and its idempotency key and re-sends it at later 
 (success, or a refusal which is only logged); it is given up after MAX_RESENDS tries. Once sent successfully it is never sent again.
 """
 import hashlib
-import importlib.util
 import json
 import os
 import pathlib
@@ -26,15 +25,7 @@ import subprocess
 import threading
 import time
 
-def _load(name, file):
-    spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).resolve().parents[1] / "tools" / file)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-session = _load("apa_session", "session.py")
-dispatch = _load("apa_dispatch", "dispatch.py")
+from ..tools import dispatch, session
 
 ITEM_ID = re.compile(r"\bitm_[0-9a-f]+\b")
 SUMMARY_MAX = 2000

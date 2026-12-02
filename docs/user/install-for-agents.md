@@ -216,7 +216,7 @@ user to repeat it.
 
 ## 7. Connect the harness
 
-**Hermes:** follow [plugins/hermes/README.md](../../plugins/hermes/README.md). It links the seven plugins from the
+**Hermes:** follow [plugins/hermes/README.md](../../plugins/hermes/README.md). It links the single `apa` plugin from the
 package you unpacked, saves the Agent's key with `apa login --as hermes`, adds `APA_AGENT=hermes` to Hermes's `.env`,
 and restarts the gateway.
 

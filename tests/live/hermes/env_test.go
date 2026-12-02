@@ -156,8 +156,8 @@ func (f *fx) step(t *testing.T, name string, fn func(t *testing.T)) {
 	}
 }
 
-// hermesHome 建全新隔离 HERMES_HOME：只复制种子的 config.yaml 与 .env，挂上并启用 plugins/hermes 下被选中的插件。
-func (f *fx) hermesHome(name string, plugins ...string) string {
+// hermesHome 建全新隔离 HERMES_HOME：只复制种子的 config.yaml 与 .env，挂上并启用 plugins/hermes 这一个插件。
+func (f *fx) hermesHome(name string) string {
 	t := f.t
 	home := filepath.Join(f.Root, "hermes-home-"+name)
 	must(t, os.MkdirAll(filepath.Join(home, "plugins"), 0o700))
@@ -168,17 +168,11 @@ func (f *fx) hermesHome(name string, plugins ...string) string {
 			if strings.Contains("\n"+string(b), "\nplugins:") {
 				t.Fatal("种子 config.yaml 已有 plugins 段，请改为无插件的全新种子")
 			}
-			b = append(b, []byte("\nplugins:\n  enabled:\n")...)
-			for _, p := range plugins {
-				b = append(b, []byte("    - apa-"+p+"\n")...)
-			}
-			b = append(b, []byte(livehermes.Settings(filepath.Join(f.shimDir, "apa")))...)
+			b = append(b, []byte(livehermes.Enabled+livehermes.Settings(filepath.Join(f.shimDir, "apa")))...)
 		}
 		must(t, os.WriteFile(filepath.Join(home, n), b, 0o600))
 	}
-	for _, p := range plugins {
-		must(t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes", p), filepath.Join(home, "plugins", "apa-"+p)))
-	}
+	must(t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes"), filepath.Join(home, "plugins", livehermes.Plugin)))
 	return home
 }
 

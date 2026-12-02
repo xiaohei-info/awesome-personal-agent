@@ -1,5 +1,4 @@
 """Unit tests: the capture hooks against a stand-in kernel HTTP endpoint (test boundary only)."""
-import importlib.util
 import json
 import os
 import pathlib
@@ -7,20 +6,16 @@ import sys
 
 import pytest
 
+import pkg
+
 from conftest import posts
 
 CAPTURE = pathlib.Path(__file__).resolve().parents[2] / "capture"
 
 
 def load():
-    """Import plugins/hermes/capture as package 'apa_capture' (fresh state each time)."""
-    for k in [k for k in sys.modules if k == "apa_capture" or k.startswith("apa_capture.")]:
-        del sys.modules[k]
-    spec = importlib.util.spec_from_file_location("apa_capture", CAPTURE / "__init__.py", submodule_search_locations=[str(CAPTURE)])
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["apa_capture"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    """The plugin's capture part, from a fresh import of the whole plugin."""
+    return pkg.load().capture
 
 
 class Ctx:
@@ -231,7 +226,7 @@ def test_only_the_agents_key_file_is_used(hooks, kernel, env, tmp_path):
 def test_the_configured_agent_names_the_key_file(hooks, kernel, env, tmp_path, monkeypatch):
     import types
     cfg = types.ModuleType("hermes_cli.config")
-    cfg.load_config_readonly = lambda: {"plugins": {"entries": {"apa-core": {"settings": {"agent": "hermes-work"}}}}}
+    cfg.load_config_readonly = lambda: {"plugins": {"entries": {"apa": {"settings": {"agent": "hermes-work"}}}}}
     monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
     monkeypatch.setitem(sys.modules, "hermes_cli.config", cfg)
     write_key(tmp_path / "apahome", kernel["url"], "work-token", name="hermes-work")
@@ -301,10 +296,10 @@ def test_helper_main_reads_stdin_and_swallows_errors(kernel, env, monkeypatch):
     import io
     import runpy
     monkeypatch.setattr(sys, "stdin", io.StringIO('{"text": "t", "session": "m"}'))
-    runpy.run_path(str(CAPTURE / "__init__.py"), run_name="__main__")
+    runpy.run_path(str(CAPTURE / "helper.py"), run_name="__main__")
     assert posts(kernel, 1)[0]["session"] == "m"
     monkeypatch.setattr(sys, "stdin", io.StringIO("not json"))
-    runpy.run_path(str(CAPTURE / "__init__.py"), run_name="__main__")  # must not raise, but is logged
+    runpy.run_path(str(CAPTURE / "helper.py"), run_name="__main__")  # must not raise, but is logged
     assert "helper failed" in (pathlib.Path(os.environ["APA_HERMES_CAPTURE_DIR"]) / "capture.log").read_text()
 
 

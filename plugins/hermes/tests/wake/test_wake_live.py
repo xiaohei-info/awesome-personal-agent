@@ -18,7 +18,7 @@ import live_setup
 from kernel_stub import PLUGIN_TOKEN, Kernel
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-WAKE = ROOT / "plugins" / "hermes" / "wake"
+WAKE = ROOT / "plugins" / "hermes"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
 HERMES_PY = HERMES_SRC / "venv" / "bin" / "python"
 REQUIRE_LIVE = os.environ.get("APA_REQUIRE_LIVE") == "1"
@@ -50,6 +50,8 @@ CHILD = textwrap.dedent("""
     deadline = time.time() + float(os.environ['APA_TEST_WAIT'])
     while time.time() < deadline and not seen:
         time.sleep(0.1)
+    if seen:
+        time.sleep(1)  # the plugin acks right after the injection; let that reach the kernel before this process ends
     from tools.registry import registry
     print(json.dumps(default=str, obj={"seen": seen, "tools": sorted(n for n in registry.get_all_tool_names() if n.startswith("apa_"))}))
 """)
@@ -64,11 +66,11 @@ def run_hermes(tmp_path):
     def run(allow, session_key="agent:main:telegram:dm:42", wait="20", gateway=True):
         home = tmp_path / f"home_{allow}"
         (home / "plugins").mkdir(parents=True)
-        (home / "plugins" / "apa-wake").symlink_to(WAKE)
+        (home / "plugins" / "apa").symlink_to(WAKE)
         entry = {"settings": {"session_key": session_key}} if session_key else {}
         if allow:
             entry["allow_gateway_injection"] = True
-        (home / "config.yaml").write_text(live_setup.config("apa-wake", apa_bin="apa", entries={"apa-wake": entry}))
+        (home / "config.yaml").write_text(live_setup.config("apa", apa_bin="apa", entries={"apa": entry}))
         env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome", APA_TEST_WAIT=wait,
                              APA_TEST_GATEWAY="1" if gateway else "0")
         p = subprocess.run([str(HERMES_PY), "-c", CHILD], cwd=HERMES_SRC, env=env, capture_output=True, text=True,
@@ -86,7 +88,7 @@ def test_wake_opens_hermes_turn_with_the_agents_own_key(run_hermes):
     (call,) = out["seen"]
     assert call["session_key"] == "agent:main:telegram:dm:42" and "r1" in call["content"]
     assert [r[0] for r in k.reports] == ["ack"] and k.claims >= 1  # claimed and acked with the key file's token
-    assert k.run_posts == 0 and out["tools"] == []  # nothing exchanged, no tool of its own: the turn uses the apa tools
+    assert k.run_posts == 0 and len(out["tools"]) == 34 and not [t for t in out["tools"] if "wake" in t]  # nothing exchanged; wake adds no tool beyond the plugin's 34 apa tools
 
 
 def test_without_owner_permission_nothing_is_claimed(run_hermes):

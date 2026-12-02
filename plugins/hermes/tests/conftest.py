@@ -24,10 +24,10 @@ class Settings:
         self.config["plugins"]["entries"].setdefault(plugin, {}).setdefault("settings", {})[key] = value
 
     def apa_bin(self, path):
-        self.set("apa-core", "apa_bin", str(path))
+        self.set("apa", "apa_bin", str(path))
 
     def agent(self, name):
-        self.set("apa-core", "agent", name)
+        self.set("apa", "agent", name)
 
 
 @pytest.fixture

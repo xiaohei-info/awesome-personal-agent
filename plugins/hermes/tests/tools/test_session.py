@@ -26,10 +26,10 @@ def test_argv_puts_the_global_flags_before_the_command(session, settings):
 def test_settings_come_from_hermes_config_and_nothing_else(session, settings, monkeypatch):
     monkeypatch.setenv("APA_AGENT", "from-env")  # the terminal entry's name; plugin calls never read it
     assert session.agent() == "hermes"
-    settings.set("apa-core", "agent", "")  # empty means unset
+    settings.set("apa", "agent", "")  # empty means unset
     assert session.agent() == "hermes"
-    settings.set("apa-wake", "session_key", "agent:main")
-    assert session.setting("apa-wake", "session_key") == "agent:main" and session.setting("apa-wake", "missing", "d") == "d"
+    settings.set("apa", "session_key", "agent:main")
+    assert session.setting("apa", "session_key") == "agent:main" and session.setting("apa", "missing", "d") == "d"
 
 
 def test_without_hermes_config_the_defaults_apply(session, monkeypatch):

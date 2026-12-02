@@ -10,6 +10,8 @@ import types
 
 import pytest
 
+import pkg
+
 from kernel_stub import NOTICE_LINE, NOTICE_TITLE, WAKE_TEXT, notice_text, write_key
 
 SESSION = "agent:main:telegram:dm:42"
@@ -239,7 +241,4 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
 
 
 def _capture_blocks():
-    spec = importlib.util.spec_from_file_location("apa_capture_blocks", pathlib.Path(__file__).resolve().parents[2] / "capture" / "__init__.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.APA_BLOCKS
+    return pkg.load().capture.APA_BLOCKS

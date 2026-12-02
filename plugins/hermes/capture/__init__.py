@@ -12,7 +12,7 @@ the kernel. Only the category goes to the plugin-local log (never text, user nam
 
 `on_session_end` carries no transcript, so `post_llm_call` buffers each finished turn per session and the
 end hook flushes that buffer (the per-session cursor: a turn is sent once). The POST runs in a detached
-helper process (`python capture/__init__.py`, JSON on stdin), prints nothing and never uses forced
+helper process (`python capture/helper.py`, JSON on stdin), prints nothing and never uses forced
 continuation; any failure is swallowed and never reaches Hermes.
 
 Failures are not silent: every one is appended to the plugin-local log (command, status/reason; never credentials
@@ -22,7 +22,6 @@ A kernel that answers but refuses is not re-sent. An unreachable kernel keeps th
 in the state dir; the next hook re-sends it once the kernel is back (A.1).
 """
 import hashlib
-import importlib.util
 import json
 import os
 import pathlib
@@ -34,9 +33,8 @@ import time
 import urllib.error
 import urllib.request
 
-_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
-session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(session)
+from ..tools import session
+
 
 TEXT_MAX = 20000
 TIMEOUT_SECS = 10
@@ -160,7 +158,7 @@ def _noted(env):
 
 def _spawn(payload):
     """Hand the payload (or None: only re-send what is kept) to a detached helper; returns at once."""
-    p = subprocess.Popen([sys.executable, "-I", str(pathlib.Path(__file__).resolve())], stdin=subprocess.PIPE,
+    p = subprocess.Popen([sys.executable, "-I", str(pathlib.Path(__file__).resolve().with_name("helper.py"))], stdin=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     p.stdin.write(json.dumps(payload).encode())
     p.stdin.close()
@@ -271,7 +269,8 @@ def register(ctx):
     ctx.register_hook("on_session_end", on_session_end)
 
 
-if __name__ == "__main__":
+def helper_main():
+    """The detached helper's entry (helper.py): JSON payload on stdin, nothing printed, every failure logged."""
     try:
         _send(json.load(sys.stdin), dict(os.environ))
     except Exception as e:

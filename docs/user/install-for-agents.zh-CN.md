@@ -183,7 +183,7 @@ apa today
 
 ## 7. 接入宿主
 
-**Hermes：** 按 [plugins/hermes/README.md](../../plugins/hermes/README.md) 做。它从你解开的包里链接七个插件，用 `apa login --as hermes` 保存该 Agent 的钥匙，在 Hermes 的 `.env` 里加一行 `APA_AGENT=hermes`，再重启网关。
+**Hermes：** 按 [plugins/hermes/README.md](../../plugins/hermes/README.md) 做。它从你解开的包里链接 `apa` 这一个插件，用 `apa login --as hermes` 保存该 Agent 的钥匙，在 Hermes 的 `.env` 里加一行 `APA_AGENT=hermes`，再重启网关。
 
 **Alma：** 按 [plugins/alma/README.md](../../plugins/alma/README.md) 做。它从你解开的包里链接插件与无头运行器，用 `apa login --as alma` 保存该 Agent 的钥匙，在 Alma 的环境里设 `APA_AGENT=alma`，并在 Alma 中启用插件。每个入口都可以用 `apa whoami` 核对。
 

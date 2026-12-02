@@ -7,15 +7,13 @@ import types
 
 import pytest
 
-READINESS = pathlib.Path(__file__).resolve().parents[2] / "wake" / "readiness.py"
+import pkg
+
 
 
 @pytest.fixture
 def r():
-    spec = importlib.util.spec_from_file_location("apa_wake_readiness_test", READINESS)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return pkg.load().wake.readiness
 
 
 @pytest.fixture
@@ -38,8 +36,8 @@ def key_file(name="hermes"):
 
 
 def ready(hermes, monkeypatch):
-    hermes["plugins"] = [{"name": "apa-wake", "key": "apa-wake", "enabled": True, "error": None}]
-    hermes["config"] = {"plugins": {"entries": {"apa-wake": {"allow_gateway_injection": True, "settings": {"session_key": "agent:main"}}}}}
+    hermes["plugins"] = [{"name": "apa", "key": "apa", "enabled": True, "error": None}]
+    hermes["config"] = {"plugins": {"entries": {"apa": {"allow_gateway_injection": True, "settings": {"session_key": "agent:main"}}}}}
     key_file().parent.mkdir(parents=True, exist_ok=True)
     key_file().write_text('{"url": "http://127.0.0.1:1", "token": "t"}')  # what `apa login --as hermes` writes
 
@@ -51,11 +49,11 @@ def test_everything_in_place_means_nothing_missing(r, hermes, monkeypatch):
 
 @pytest.mark.parametrize("break_it, gap", [
     (lambda h, m: h.update(plugins=[]), "plugin_off"),
-    (lambda h, m: h.update(plugins=[{"name": "apa-wake", "key": "apa-wake", "enabled": True, "error": "boom"}]), "plugin_off"),
-    (lambda h, m: h["config"]["plugins"]["entries"]["apa-wake"].pop("settings"), "no_session"),
-    (lambda h, m: h["config"]["plugins"]["entries"]["apa-wake"].update(allow_gateway_injection="yes"), "injection_denied"),
+    (lambda h, m: h.update(plugins=[{"name": "apa", "key": "apa", "enabled": True, "error": "boom"}]), "plugin_off"),
+    (lambda h, m: h["config"]["plugins"]["entries"]["apa"].pop("settings"), "no_session"),
+    (lambda h, m: h["config"]["plugins"]["entries"]["apa"].update(allow_gateway_injection="yes"), "injection_denied"),
     (lambda h, m: key_file().unlink(), "no_key"),
-    (lambda h, m: h["config"]["plugins"]["entries"].update({"apa-core": {"settings": {"agent": "other"}}}), "no_key"),
+    (lambda h, m: h["config"]["plugins"]["entries"]["apa"]["settings"].update(agent="other"), "no_key"),
 ])
 def test_each_missing_item_is_named(r, hermes, monkeypatch, break_it, gap):
     ready(hermes, monkeypatch)
@@ -72,8 +70,8 @@ def test_without_hermes_everything_is_missing_in_order(r, monkeypatch):
 def test_apa_wake_itself_passes_enabled_and_its_key(r, hermes, monkeypatch):
     ready(hermes, monkeypatch)
     hermes["plugins"] = []
-    hermes["config"] = {"plugins": {"entries": {"user/apa-wake": {"allow_gateway_injection": True, "settings": {"session_key": "s"}}}}}
-    assert r.current(enabled=True, key="user/apa-wake") == []
+    hermes["config"] = {"plugins": {"entries": {"user/apa": {"allow_gateway_injection": True, "settings": {"session_key": "s"}}}}}
+    assert r.current(enabled=True, key="user/apa") == []
 
 
 def test_texts_are_product_language_and_config_keys_only_in_how(r):

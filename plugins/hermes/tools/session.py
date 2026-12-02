@@ -5,10 +5,10 @@ No identity travels through the environment (design §11.5). The Agent has one r
 and names the Hermes session with `--session <id>`. Whether a call belongs to a background run is the kernel's
 business (it knows which runs of this Agent are in flight), not something a plugin passes on.
 
-Settings live in Hermes' own config.yaml, under plugins.entries.<plugin>.settings:
-  apa-core.settings.agent     the key name for `apa --as` (default "hermes")
-  apa-core.settings.apa_bin   the apa executable (default "apa" on PATH)
-  apa-wake.settings.session_key   the Hermes session apa-wake opens turns in (wake/readiness.py)
+Settings live in Hermes' own config.yaml, under plugins.entries.apa.settings (this is one plugin, named apa):
+  agent         the key name for `apa --as` (default "hermes")
+  apa_bin       the apa executable (default "apa" on PATH)
+  session_key   the Hermes session the wake loop opens turns in (wake/readiness.py)
 
 On Hermes' one-gateway runtime (v0.23.0+) `hermes chat` is a thin client: tools and hooks run in the shared gateway
 process, whose cwd is not the session's. Hermes freezes the client's working directory with the session and binds it
@@ -18,7 +18,7 @@ import json
 import os
 import pathlib
 
-CORE = "apa-core"
+PLUGIN = "apa"  # this plugin's name: the key under plugins.entries in Hermes' config.yaml
 DEFAULT_AGENT = "hermes"
 STATE = "apa-state"  # under Hermes' home: per-session usage ledger and headless-session markers (headless/run.py)
 
@@ -43,11 +43,11 @@ def setting(plugin, key, default=None):
 
 def agent():
     """The key name every plugin call uses (`apa --as <agent>`)."""
-    return str(setting(CORE, "agent", DEFAULT_AGENT))
+    return str(setting(PLUGIN, "agent", DEFAULT_AGENT))
 
 
 def apa_bin():
-    return str(setting(CORE, "apa_bin", "apa"))
+    return str(setting(PLUGIN, "apa_bin", "apa"))
 
 
 def argv(args, session_id=None):

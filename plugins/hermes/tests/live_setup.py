@@ -1,19 +1,21 @@
 """Shared set-up for the live tests (a real Hermes, the real apa CLI): no identity rides in the environment, so a live
 Hermes home gets the plugin settings in its config.yaml and the Agent's key in <APA_HOME>/keys, as an owner sets them up
-(`apa login --as hermes`, plugins.entries.apa-core.settings)."""
+(`apa login --as hermes`, plugins.entries.apa.settings)."""
 import json
 import os
 import pathlib
 
 
 def config(*enabled, apa_bin, agent="hermes", entries=None, base=None):
-    """config.yaml text (JSON is YAML) enabling the plugins and naming the apa executable and key for all of them."""
+    """config.yaml text (JSON is YAML) enabling the plugins (the one plugin: "apa") and naming the apa executable and key."""
     cfg = dict(base or {})
     plugins = cfg.setdefault("plugins", {})
     plugins.setdefault("enabled", []).extend(enabled)
-    plugins.setdefault("entries", {}).setdefault("apa-core", {}).setdefault("settings", {}).update(apa_bin=str(apa_bin), agent=agent)
+    plugins.setdefault("entries", {}).setdefault("apa", {}).setdefault("settings", {}).update(apa_bin=str(apa_bin), agent=agent)
     for name, entry in (entries or {}).items():
-        plugins["entries"].setdefault(name, {}).update(entry)
+        have = plugins["entries"].setdefault(name, {})
+        have.setdefault("settings", {}).update(entry.get("settings", {}))
+        have.update({k: v for k, v in entry.items() if k != "settings"})
     return json.dumps(cfg)
 
 

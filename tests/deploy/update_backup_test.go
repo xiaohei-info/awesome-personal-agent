@@ -90,7 +90,7 @@ func TestUpdateScriptBacksUpAndRollsBackDeclarationsAndReader(t *testing.T) {
 	}
 }
 
-// 宿主插件随二进制按版本安装：拷到 <安装目录>/../share/apa/plugins/<版本>-<短 commit>/，只切换已有的 apa-* 链接（没装的不新建），
+// 宿主插件随二进制按版本安装：拷到 <安装目录>/../share/apa/plugins/<版本>-<短 commit>/，只切换已有的链接（没装的不新建；旧的七个 apa-* 链接并成一个 apa），
 // 记下切过的链接，只留最近 3 份，并提示重启宿主进程。
 func TestUpdateScriptInstallsPluginsPerVersionAndSwitchesExistingLinks(t *testing.T) {
 	dir := t.TempDir()
@@ -116,17 +116,19 @@ func TestUpdateScriptInstallsPluginsPerVersionAndSwitchesExistingLinks(t *testin
 		t.Fatalf("update.sh: %v\n%s", err, out)
 	}
 	real, _ := filepath.EvalSymlinks(share)
-	want := filepath.Join(real, "0.2.0-abcdef1", "hermes", "tools")
-	if got, _ := os.Readlink(filepath.Join(hermes, "apa-tools")); got != want {
-		t.Errorf("apa-tools -> %q, want %q\n%s", got, want, out)
+	want := filepath.Join(real, "0.2.0-abcdef1", "hermes")
+	if got, _ := os.Readlink(filepath.Join(hermes, "apa")); got != want {
+		t.Errorf("apa -> %q, want %q\n%s", got, want, out)
 	}
-	if _, err := os.Lstat(filepath.Join(hermes, "apa-core")); err == nil {
-		t.Error("a plugin that was not linked got linked")
+	for _, old := range []string{"apa-tools", "apa-core"} {
+		if _, err := os.Lstat(filepath.Join(hermes, old)); err == nil {
+			t.Errorf("%s: the old link stays, or was created", old)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(want, "plugin.yaml")); err != nil {
 		t.Errorf("plugins not copied: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(share, "links")); strings.TrimSpace(string(b)) != filepath.Join(hermes, "apa-tools") {
+	if b, _ := os.ReadFile(filepath.Join(share, "links")); strings.TrimSpace(string(b)) != filepath.Join(hermes, "apa") {
 		t.Errorf("links file: %q", b)
 	}
 	ents, _ := os.ReadDir(share)

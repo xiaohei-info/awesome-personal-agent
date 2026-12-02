@@ -1,7 +1,7 @@
-# apa-core (Hermes plugin)
+# core (part of the `apa` Hermes plugin)
 
-Install: `ln -s "$PWD" ~/.hermes/plugins/apa-core`, then `hermes plugins enable apa-core`.
-Needs `apa` on PATH (or `plugins.entries.apa-core.settings.apa_bin`) and Hermes' own key (`apa login --as hermes`, see `../README.md`).
+Part of the single `apa` plugin: it is linked and enabled with the rest (`../README.md`), not on its own.
+Needs `apa` on PATH (or `plugins.entries.apa.settings.apa_bin`) and Hermes' own key (`apa login --as hermes`, see `../README.md`).
 
 `register(ctx)` calls `register(ctx)` of every submodule; later plugin nodes only add a submodule.
 Sections are callables rendered once per new session (Hermes freezes the result); any apa failure
@@ -12,7 +12,7 @@ Submodules:
 - `instructions`: the standing instructions (`apa guide --template`) as a system prompt section.
 - `key`: when Hermes' key file (`<APA_HOME>/keys/<agent>.json`) is not saved, a one-line section asking the model to tell the owner to issue a key in Web (Settings › Agents) and run `apa login --as <agent>`, plus a warning in the log; empty once the file exists.
 
-Settings (`plugins.entries.apa-core.settings` in Hermes' `config.yaml`), read by every APA plugin (`tools/session.py`):
+Settings (`plugins.entries.apa.settings` in Hermes' `config.yaml`), read by every part of the plugin (`tools/session.py`):
 `agent`, the key name for `apa --as` (default `hermes`), and `apa_bin`, the `apa` executable (default `apa` on PATH).
 Identity never travels through the environment: a plugin call names the key and the session on the command line
 (`apa --as hermes --session <id> …`); a terminal `apa` the model runs uses the static `APA_AGENT=hermes` from Hermes'

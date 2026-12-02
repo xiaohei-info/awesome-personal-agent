@@ -121,20 +121,20 @@ func setup(t *testing.T) *live {
 	return l
 }
 
-// installPlugin 对应 ACT-HCTX-01：在隔离 Hermes 家目录安装并启用 apa-tools 插件，新开会话不报错。
+// installPlugin 对应 ACT-HCTX-01：在隔离 Hermes 家目录安装并启用 apa 插件，新开会话不报错。
 func (l *live) installPlugin() {
 	pdir := filepath.Join(l.hhome, "plugins")
 	must(l.t, os.MkdirAll(pdir, 0o755))
-	link := filepath.Join(pdir, "apa-tools")
+	link := filepath.Join(pdir, "apa")
 	_ = os.Remove(link)
-	must(l.t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes", "tools"), link))
+	must(l.t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes"), link))
 	// `hermes plugins enable` 在无终端环境会卡在能力授权确认上，所以直接写 plugins.enabled（它做的就是这一步）。
 	cfg := filepath.Join(l.hhome, "config.yaml")
-	if cur, err := os.ReadFile(cfg); err != nil || !strings.Contains(string(cur), "- apa-tools") { // 同一家目录里多个测试各装一次，不能重复写 plugins 键
+	if cur, err := os.ReadFile(cfg); err != nil || !strings.Contains(string(cur), "- apa") { // 同一家目录里多个测试各装一次，不能重复写 plugins 键
 		must(l.t, err)
 		f, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0o600)
 		must(l.t, err)
-		_, err = f.WriteString("\nplugins:\n  enabled:\n    - apa-tools\n" + livehermes.Settings(l.Bin["apa"]))
+		_, err = f.WriteString(livehermes.Enabled + livehermes.Settings(l.Bin["apa"]))
 		must(l.t, err)
 		must(l.t, f.Close())
 	}
@@ -143,8 +143,8 @@ func (l *live) installPlugin() {
 	cmd := exec.CommandContext(ctx, l.hbin, "plugins", "list")
 	cmd.Env = append(os.Environ(), "HERMES_HOME="+l.hhome)
 	out, err := cmd.CombinedOutput()
-	if err != nil || !regexp.MustCompile(`apa-tools\s+│\s+enabled`).Match(out) {
-		l.t.Fatalf("apa-tools 插件未加载: %v\n%s", err, out)
+	if err != nil || !regexp.MustCompile(`apa\s+│\s+enabled`).Match(out) {
+		l.t.Fatalf("apa 插件未加载: %v\n%s", err, out)
 	}
 }
 

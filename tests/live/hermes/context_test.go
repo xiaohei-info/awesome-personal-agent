@@ -25,7 +25,7 @@ func TestFlowHermesContext(t *testing.T) {
 	f := setup(t, "delivery_unclaimed_after: 25s\n")
 	defer f.flushEvidence("flow-hermes-context-evidence.json")
 	open := f.checkout("acc-open")
-	home := f.hermesHome("ctx", "core", "inject", "tools")
+	home := f.hermesHome("ctx")
 	var s *sess
 
 	f.step(t, "ACT-HCTX-01 安装 Hermes 插件", func(t *testing.T) {
@@ -36,7 +36,7 @@ func TestFlowHermesContext(t *testing.T) {
 			t.Fatalf("hermes plugins list: %v\n%s", err, out)
 		}
 		f.evidence["ACT-HCTX-01-plugins-list"] = string(out)
-		for _, p := range []string{"apa-core", "apa-inject", "apa-tools"} {
+		for _, p := range []string{"apa"} {
 			if !strings.Contains(string(out), p) {
 				t.Errorf("插件 %s 未出现在 hermes plugins list: %s", p, out)
 			}

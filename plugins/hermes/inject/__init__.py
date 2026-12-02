@@ -3,15 +3,12 @@ user message. No decisions here: the kernel owns increments, cursors and the env
 
 Fails open: any apa failure, missing binary or >2 s yields no injection and never blocks the message.
 """
-import importlib.util
-import pathlib
 import subprocess
 import threading
 import time
 
-_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
-session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(session)
+from ..tools import session
+
 
 TIMEOUT_SECS = 2
 INSTRUCTION_VERSION = 9  # version of the standing instructions this plugin ships (kernel compares); tests set it

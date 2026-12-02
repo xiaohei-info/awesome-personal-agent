@@ -1,5 +1,4 @@
 """Unit tests: the plugin hooks against a stand-in `apa` executable (test boundary only)."""
-import importlib.util
 import json
 import pathlib
 import stat
@@ -8,19 +7,13 @@ import time
 
 import pytest
 
-INJECT = pathlib.Path(__file__).resolve().parents[2] / "inject"
+import pkg
+
 
 
 def load_inject():
-    """Import plugins/hermes/inject as package 'apa_inject' (fresh state each time)."""
-    for k in [k for k in sys.modules if k == "apa_inject" or k.startswith("apa_inject.")]:
-        del sys.modules[k]
-    spec = importlib.util.spec_from_file_location(
-        "apa_inject", INJECT / "__init__.py", submodule_search_locations=[str(INJECT)])
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["apa_inject"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    """The plugin's inject part, from a fresh import of the whole plugin."""
+    return pkg.load().inject
 
 
 class Ctx:

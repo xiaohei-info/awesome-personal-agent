@@ -1,12 +1,12 @@
-# apa-wake (Hermes plugin)
+# wake (part of the `apa` Hermes plugin)
 
-Install: `ln -s "$PWD" ~/.hermes/plugins/apa-wake`, then `hermes plugins enable apa-wake`. Gateway only.
+Part of the single `apa` plugin: it is linked and enabled with the rest (`../README.md`), not on its own. Gateway only.
 Needs Hermes' own key (`apa login --as hermes`, see `../README.md`): the plugin claims with `<APA_HOME>/keys/<agent>.json`.
 
-Opt-in (default stays headless): set `plugins.entries.apa-wake.settings.session_key` to the main session to wake and
-allow injection with `plugins.entries.apa-wake.allow_gateway_injection: true`. `readiness.py` is the one judgment of
+Opt-in (default stays headless): set `plugins.entries.apa.settings.session_key` to the main session to wake and
+allow injection with `plugins.entries.apa.allow_gateway_injection: true`. `readiness.py` is the one judgment of
 whether waking works here: the plugin is enabled, the session key is set, injection is allowed, and the key file exists.
-The loop starts only when nothing is missing (otherwise the log names what is missing), and `apa-headless` declares `main_session.wake: true` or the same missing items as `wake_missing` when the
+The loop starts only when nothing is missing (otherwise the log names what is missing), and the headless part declares `main_session.wake: true` or the same missing items as `wake_missing` when the
 gateway starts. After the owner confirms that declaration, they pick "continue in our chat" on the Agent card in Web
 (or per rule); the card shows what is missing otherwise. Switching back and forth needs no new declaration.
 
