@@ -612,6 +612,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		started  bool // 委派即开工的运行（有委派记录）
 		reported bool // 运行者自己用运行凭据回执过
 		resulted bool // 这次运行期间有过"完成"或"卡住"的回执
+		progress bool // 这次运行期间交过"进展"回执：事项保持 open 是它自己的选择，不是没交回
 		hl       executors.Headless
 	)
 	read := func(tx *store.Tx) (err error) {
@@ -625,6 +626,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		for _, r := range reps {
 			mine := r.Actor.Run == run.ID || run.StartedAt != nil && !r.At.Before(*run.StartedAt) // 运行期间经句柄或插件的回执也算
 			reported = reported || r.Actor.Run == run.ID
+			progress = progress || mine && r.Outcome == delegation.OutcomeProgress
 			resulted = resulted || mine && (r.Outcome == delegation.OutcomeDone || r.Outcome == delegation.OutcomeBlocked)
 		}
 		if err == nil {
@@ -650,7 +652,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	switch {
 	case faulted:
 		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
-	case it.Phase == domain.PhaseOpen:
+	case it.Phase == domain.PhaseOpen && !progress:
 		failure = domain.T("运行结束，事项仍是 open，没有回执", "the run ended, the item is still open, and there is no report")
 	}
 	switch {
