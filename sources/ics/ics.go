@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -134,6 +135,9 @@ func pull(ctx context.Context, stdin io.Reader, stderr io.Writer) ([]byte, error
 	}
 	u, err := normalizeURL(in.Config.URL)
 	if err != nil {
+		return nil, fail(ExitBadConfig, "%v", err)
+	}
+	if allowCIDRs, err = parseAllowCIDRs(os.Getenv(EnvAllowCIDRs)); err != nil {
 		return nil, fail(ExitBadConfig, "%v", err)
 	}
 	past, horizon := in.Config.PastDays, in.Config.HorizonDays

@@ -309,6 +309,33 @@ func TestPullRefusesInternalAddresses(t *testing.T) {
 	}
 }
 
+// The host configuration ics_allow_cidrs (APA_ICS_ALLOW_CIDRS) lets a subscription reach ranges that are otherwise
+// refused, such as fake-ip DNS answers; addresses outside the listed ranges stay refused, and a malformed list is a
+// configuration error. Unset, the check is public-only.
+func TestPullAllowsHostConfiguredRanges(t *testing.T) {
+	t.Cleanup(func() { allowCIDRs = nil })
+	srv := httptest.NewServer(&feed{body: fixture(t)})
+	defer srv.Close()
+	t.Setenv(EnvAllowCIDRs, "127.0.0.0/8, fd00:696e::/32")
+	if r := run(t, map[string]any{"url": srv.URL}, ""); r.code != ExitOK || len(r.events) == 0 {
+		t.Fatalf("allowed loopback range: exit %d %q", r.code, r.stderr)
+	}
+	for addr, ok := range map[string]bool{"127.0.0.1": true, "::ffff:127.0.0.1": true, "fd00:696e::5": true,
+		"fd00:696f::5": false, "0.0.10.5": false, "169.254.169.254": false, "8.8.8.8": true} {
+		if publicAddr(netip.MustParseAddr(addr)) != ok {
+			t.Fatalf("with allowed ranges publicAddr(%s) != %v", addr, ok)
+		}
+	}
+	t.Setenv(EnvAllowCIDRs, "0.0.0.0/8,intranet")
+	if r := run(t, map[string]any{"url": srv.URL}, ""); r.code != ExitBadConfig || !strings.Contains(r.stderr, EnvAllowCIDRs) {
+		t.Fatalf("malformed ranges: exit %d %q", r.code, r.stderr)
+	}
+	t.Setenv(EnvAllowCIDRs, "")
+	if r := run(t, map[string]any{"url": srv.URL}, ""); r.code != ExitBadConfig || !strings.Contains(r.stderr, "refused") {
+		t.Fatalf("unset must stay public-only: exit %d %q", r.code, r.stderr)
+	}
+}
+
 // A redirect to a non-http scheme is refused; webcal is fetched over https.
 func TestURLRules(t *testing.T) {
 	u, err := normalizeURL("webcal://cal.example.com/feed.ics?k=1")

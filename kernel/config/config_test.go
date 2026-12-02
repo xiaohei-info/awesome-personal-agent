@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -134,6 +135,7 @@ guideline_draft_executor: wk.cli
 unjudged_rejudge_days: 0
 run_retry_backoff: 1s,5s
 rerun_interrupted: true
+ics_allow_cidrs: 198.18.0.0/15, fd00:696e::1/32
 `), 0o600)
 	c, err := Load(p)
 	if err != nil {
@@ -143,7 +145,8 @@ rerun_interrupted: true
 		c.IngestRetention != 7*24*time.Hour || c.RunRetention != 3*24*time.Hour ||
 		c.DeliveryUnclaimedAfter != 20*time.Second || !reflect.DeepEqual(c.DeliveryBackoff, []time.Duration{time.Second, 2 * time.Second, 3 * time.Second}) ||
 		c.ChainDepthThreshold != 2 || c.GuidelineDraftExecutor != "wk.cli" || c.UnjudgedRejudgeWindow != 0 ||
-		!reflect.DeepEqual(c.RunRetryBackoff, []time.Duration{time.Second, 5 * time.Second}) || !c.RerunInterrupted {
+		!reflect.DeepEqual(c.RunRetryBackoff, []time.Duration{time.Second, 5 * time.Second}) || !c.RerunInterrupted ||
+		!reflect.DeepEqual(c.ICSAllowCIDRs, []netip.Prefix{netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("fd00:696e::/32")}) {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -195,6 +198,9 @@ func TestLoadRejectsBadConfig(t *testing.T) {
 		"default ge small": "max_source_output_mb: 16\n", // 事件上限默认 16，必须小于输出上限
 		"webhook zero":     "max_webhook_body_mb: 0\n",
 		"webhook over 32":  "max_webhook_body_mb: 33\n",
+		"cidr no mask":     "ics_allow_cidrs: 198.18.0.1\n",
+		"cidr bad":         "ics_allow_cidrs: 198.18.0.0/15,intranet\n",
+		"cidr empty":       "ics_allow_cidrs:\n",
 	}
 	for name, body := range cases {
 		p := filepath.Join(t.TempDir(), "config.yaml")

@@ -55,6 +55,9 @@ type Config struct {
 	DispatchCheckInterval time.Duration
 	// Language 是部署语言 en 或 zh（默认 en）：通知、简报、注入与内置提示词用哪种语言（§16.2）。Web 界面语言另选。
 	Language string
+	// ICSAllowCIDRs 是订阅日历拉取程序额外放行的网段（ics_allow_cidrs，逗号分隔）：本机 DNS 把域名解析到这些段（如 fake-ip）
+	// 或日历在内网时用。默认空，只连公网（附录 D.9）。
+	ICSAllowCIDRs []netip.Prefix
 }
 
 // Default 返回设计规定的默认值：额度 4/2，来源输出上限 32MB，Ingest 30 天，运行目录 14 天，
@@ -272,6 +275,16 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 			return fmt.Errorf("language must be en or zh: %q", v)
 		}
 		c.Language = v
+	case "ics_allow_cidrs":
+		var ps []netip.Prefix
+		for _, part := range strings.Split(v, ",") {
+			p, err := netip.ParsePrefix(strings.TrimSpace(part))
+			if err != nil {
+				return fmt.Errorf("%s must be comma-separated CIDR ranges such as 198.18.0.0/15: %q", k, part)
+			}
+			ps = append(ps, p.Masked())
+		}
+		c.ICSAllowCIDRs = ps
 	case "public_url":
 		if err := checkPublicURL(v); err != nil {
 			return err

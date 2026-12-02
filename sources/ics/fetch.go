@@ -40,9 +40,38 @@ var blockedPrefixes = func() []netip.Prefix {
 	return out
 }()
 
-// publicAddr reports whether a subscription may connect to a. Tests replace it to reach a local test server.
+// EnvAllowCIDRs carries the host configuration ics_allow_cidrs: comma-separated ranges a subscription may reach even
+// though they are not public (a fake-ip DNS resolver, a calendar on the local network). Unset means public only.
+const EnvAllowCIDRs = "APA_ICS_ALLOW_CIDRS"
+
+// allowCIDRs are the ranges from EnvAllowCIDRs, read once per run by pull.
+var allowCIDRs []netip.Prefix
+
+// parseAllowCIDRs reads the value of EnvAllowCIDRs; an empty value allows nothing extra.
+func parseAllowCIDRs(v string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(v) == "" {
+		return nil, nil
+	}
+	var out []netip.Prefix
+	for _, part := range strings.Split(v, ",") {
+		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil {
+			return nil, fmt.Errorf("%s is not a list of CIDR ranges: %q", EnvAllowCIDRs, part)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+// publicAddr reports whether a subscription may connect to a: a public address, or one inside a range the host
+// allows. Tests replace it to reach a local test server.
 var publicAddr = func(a netip.Addr) bool {
 	a = a.Unmap()
+	for _, p := range allowCIDRs {
+		if p.Contains(a) {
+			return true
+		}
+	}
 	if !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsInterfaceLocalMulticast() || a.IsMulticast() || a.IsUnspecified() {
 		return false
