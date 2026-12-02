@@ -70,8 +70,9 @@ bin/apa serve                              # prints the local address; open it a
 ```
 
 `apa init` writes `config.yaml` into `APA_HOME` with `listen: 127.0.0.1:7777`; if you already run APA on this machine,
-change the port there before `apa serve`. If your shell runs inside an APA background run (`APA_RUN_CONTEXT` is set),
-unset it first, or the CLI refuses to talk to a different instance.
+change the port there before `apa serve`. The CLI takes its address and key only from key files under `APA_HOME`
+(`apa login`, or `apa login --as <name>` plus `--as <name>`) and refuses to run while `APA_URL` or `APA_TOKEN` is set, so
+point `APA_HOME` at your development instance and unset those two if your shell still exports them.
 
 ## Branches, commits and pull requests
 

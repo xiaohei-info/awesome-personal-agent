@@ -234,7 +234,7 @@ go run ./tools/release -pack dist/
 Once connected, the plugin and `apa guide` tell an agent how to work with APA; it does not need to read these docs.
 
 ```bash
-apa login --url <url> --token <token|->   # or set APA_URL / APA_TOKEN
+apa login --url <url> --token <token|->   # an Agent's own key: apa login --as <name> …; check with apa whoami
 apa guide                                 # how to use the workbench, the exit codes, and your own permission card
 ```
 
@@ -294,7 +294,7 @@ Once an Agent is connected, `apa guide` and the overview at the start of a sessi
   single delegation can override them within the listed values (`apa executors`, `apa executors set`).
 - **Managed delegation.** `apa delegate --parent <item> --assignee <executor> --start` creates a child item; APA starts the
   executor, times it and collects the result. `--model` and `--thinking` choose the model and thinking level. Executors
-  on other machines get no run credential and return results in the agreed format. Completion notices are neither lost
+  on other machines get no key from APA and return results in the agreed format. Completion notices are neither lost
   nor duplicated when APA or the Agent receiving them restarts.
 - **Self-dispatched work uses the same ledger.** When an Agent hands out work with its own tools, it is recorded as the
   same kind of child item, dispatch record and report (the bundled plugin records it automatically; anything it cannot
