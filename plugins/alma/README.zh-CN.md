@@ -38,7 +38,7 @@ export APA_TOKEN="apa_your_agent_key_here"      # 发给 Alma 的钥匙
 | `lib/prefer_delegate.mjs` | 可选开关（默认关）：只在提示词里引导编码工作改走 `apa delegate --start`，不拦截任何工具调用。 |
 | `lib/capture.mjs` | 本人对话回合捕获（`POST /v1/capture`），累计每次运行的 `usage.json`。 |
 | `lib/receipt.mjs` | 派活与完成回执（`tool.didExecute`、`chat.subagent.didComplete`）：任务里写了 `itm_` 事项就记到该事项上，用调用对话的身份执行。 |
-| `lib/tools.mjs`、`lib/tool_defs.mjs` | 35 个原生 `apa_*` 工具（[对照表](#工具对照表)）与 `tool.willExecute` 权限拦截。每次调用带一次性钥匙指明调用对话；认不出对话的调用直接拒绝，绝不用宿主钥匙执行。后台运行按工具档位放行：`read` 只有 APA 工具；`edit`/`full` 另加文件与终端工具；MCP、浏览器、`send_file`、`Skill`、`Task`、其他插件、`apa_wake_cli`、`apa_declare_headless` 任何档位都拒绝。 |
+| `lib/tools.mjs`、`lib/tool_defs.mjs` | 35 个原生 `apa_*` 工具（[对照表](#工具对照表)）与 `tool.willExecute` 权限拦截。每次调用带一次性钥匙指明调用对话；认不出对话的调用直接拒绝，绝不用宿主钥匙执行。后台运行对话里的 `Bash` 命令会带上该运行的 `APA_RUN_CONTEXT`（见[后台运行与终端](#后台运行与终端)）。后台运行按工具档位放行：`read` 只有 APA 工具；`edit`/`full` 另加文件与终端工具；MCP、浏览器、`send_file`、`Skill`、`Task`、其他插件、`apa_wake_cli`、`apa_declare_headless` 任何档位都拒绝。 |
 | `lib/dispatch.mjs`、`lib/materials.mjs` | Alma 各派活方式的执行者 id、句柄形状与续接提示；运行资料文件的定向读取。 |
 | `lib/run_context.mjs` | 每个对话的 `threadId -> APA_RUN_CONTEXT` 绑定（`${APA_ALMA_STATE_DIR:-~/.config/alma/apa-state}/bindings/`），隔离运行凭据，缺失即拒绝。 |
 | `lib/wake.mjs` | 可选的唤醒轮询与 `apa_wake_cli`。 |
@@ -190,6 +190,19 @@ apa executors                    # 已确认的执行者（Alma 应显示可启�
 - 后台运行里拒绝 `apa_declare_headless` 和 `apa_wake_cli`。
 - `apa_list_dir` 返回 `{name, type}` 条目，工具结果里 `apa` 的输出是文本。
 - 两个插件都没有 `apa_env` 工具：`apa_env` 是组装每次 `apa` 调用环境的内部函数（`run_context`）。
+
+## 后台运行与终端
+
+Alma 的 `Bash` 工具在 Alma 服务进程的环境里启动，环境里带着宿主常驻的 `APA_TOKEN` 和 `APA_SESSION`。为了让 APA 后台运行在终端里敲的 `apa` 命令记在运行凭据名下、而不是宿主钥匙，插件（`tool.willExecute`）给绑定了运行的对话里的每条 `Bash` 命令加前缀：
+
+```sh
+unset APA_TOKEN APA_URL APA_PROJECT APA_RUN_CREDENTIAL_FILE; export APA_RUN_CONTEXT=<运行上下文文件> APA_HARNESS=alma APA_SESSION=<threadId> APA_RUN=<运行 id>;
+```
+
+- 只改这个对话的这条 `Bash` 调用，不改 Alma 服务进程的环境；普通对话不受影响。
+- 运行上下文文件已不存在时，命令被取消，不会退回宿主钥匙执行。
+- 因此 `apa_*` 工具和终端在运行里记在同一个运行凭据下，用哪个都行。
+- `run_script` 不改写（它的参数不是 shell 命令行）；运行里要在脚本中调用 `apa` 时请用 `apa_*` 工具。
 
 ## 禁用或卸载
 
