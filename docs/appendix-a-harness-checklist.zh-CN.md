@@ -1,0 +1,56 @@
+# 附录 A.7：Harness 接入清单（最佳实践，中文版）
+
+英文正文见 [appendix-a-harness.md §A.7](appendix-a-harness.md#a7-harness-integration-checklist-best-practices)，两份保持一致。对接新 harness 时逐条对照。每条写现象、根因、插件侧做法、Hermes/Alma 的现成做法。内核已解决的问题（运行级凭据与身份跨进程传递、主会话 ID 设置项、交差判定）不在此列。
+
+## A.7.1 只捕获人的轮次：剥离注入段，跳过后台会话与系统轮
+- **现象**：账本里出现定时任务回显、后台整理器、异步委派完成通知、APA 自己的唤醒与提醒；捕获文本带宿主与插件的样板。
+- **根因**：宿主把系统轮也放在用户通道，并在用户消息前后拼自己的段落；捕获它们不对，捕获 APA 自己的话还会成环（§9.3）。
+- **插件**：宁缺毋滥，只上报能确认是人发起的轮次（`speaker_role: human`、`origin_type: external_chat`）。首轮是定时或后台头的整会话跳过，系统轮按前缀跳过；剥掉宿主与插件注入的段（宿主每轮塞的角色、记忆段，APA 的资料信封与唤醒提醒，reminder、记忆、Message sent-at、催办 `[System: …]`）；剥完为空的轮次不上报。
+- **现成**：Hermes `plugins/hermes/capture/__init__.py`（`SESSION_HEADS`、`TURN_HEADS`、`APA_BLOCKS`、`_classify`）。Alma `plugins/alma/lib/capture.mjs`（`TURN_DROP_PREFIXES`、`APA_ENVELOPE_RE`、`classifyUserTurn`、`formatTurnText`）；宿主每轮段落与空系统轮的剥离正在补。
+
+## A.7.2 系统提示进不去时常驻说明的落点
+- **现象**：常驻说明到不了模型，或只在部分轮次到。
+- **根因**：有的宿主不开放系统提示钩子（Alma 的 `chat.system.transform` 不触发）；全局规则文件和 shell hook 也改不了系统提示。
+- **插件**：改写宿主载入系统提示的用户档案文件里的受管区块，只写标记之间，其余逐字节保留；标记不成对就不动；原子写，保留软链；每次启动与每条消息按需重渲染。兜底：写在线程首条消息，已写记录落盘。
+- **现成**：Alma `plugins/alma/lib/standing.mjs`（`USER.md` 的 `<!-- apa-alma:begin -->` 区块）、`inject.mjs` 兜底。Hermes 用系统提示钩子（`plugins/hermes/inject`）。
+
+## A.7.3 推送（wake）投递方式必须由用户显式选择
+- **现象**：推送只剩一句摘要，超时时只有空标题，或主会话收不到。
+- **根因**：宿主自己的外来消息分拣会先过小模型，判成通知时主会话收不到正文，wake 的后续动作丢失。
+- **插件**：三选一：直推主会话（推荐）、走宿主分拣、关闭。默认留占位；未选择时声明与健康检查提示、启动告警、首次推送失败并说明原因，不静默选一个。
+- **现成**：Alma `plugins/alma/lib/wake.mjs`（`wakeMode`、`WAKE_MODES`、`WAKE_THREAD_PLACEHOLDER`）。Hermes `plugins/hermes/wake`。
+
+## A.7.4 别跟宿主自己的硬规则打架
+- **现象**：写代码的活没走 APA 委派，或命令被拦。
+- **根因**：宿主系统提示写死规则（Alma：写代码一律交 herdr），且有按命令文本匹配的闸门；插件做工具硬拦截或往命令里加放行标记会撞上。
+- **插件**：只在提示词里软引导；不拦工具调用，不往命令里加放行标记。`prefer-delegate` 硬拦截已在 PR #585 删除。
+- **现成**：Alma `plugins/alma/lib/prefer_delegate.mjs`（`DELEGATE_GUIDANCE`，仅提示词）。
+
+## A.7.5 提示词缓存
+- **现象**：装插件后缓存命中率降、费用升。
+- **根因**：系统提示或更早轮次一变，从变处起缓存失效。
+- **插件**：注入只放最新一轮消息末尾，不改系统提示中段；不加每轮会变的文字（时间、计数、随机 id）。插件升级会改工具定义，整段缓存失效一次属预期。宿主自发轮次工具集变少、提示里的时间线索与引用对象会变，属宿主问题，插件别再叠加会变的段落。
+- **现成**：两个插件都只注入内核 `apa context --format inject` 的输出，工具定义保持静态（`plugins/alma/lib/inject.mjs`、`tool_defs.mjs`，`plugins/hermes/inject`）。
+
+## A.7.6 宿主对后台结果的长度限制
+- **现象**：后台运行的结论回到主会话时被截断。
+- **根因**：Alma 对后台 run 回主会话的文本超 1500 字截断。
+- **插件**：回传内容保持简短，长结论落文件、回传链接。
+- **现成**：代码里没有强制，写进该宿主的运行说明。
+
+## A.7.7 插件加载与上线
+- **现象**：宿主不加载插件，或升级后插件掉线。
+- **根因**：Alma 不认插件顶层目录是软链；链到代码仓的插件会随检出变动；热加载失败会让插件掉线。
+- **做法**：装成真实目录，目录里的条目链到随 APA 二进制版本安装的插件目录（`~/.local/share/apa/plugins/<版本>/<宿主>/`），不要链到代码仓。升级用 `install.sh --if-linked` 重指，`apa doctor` 在链接指向别处时告警。上线后要求重启宿主并提示用户，不要自己尝试不重启热载。
+- **现成**：`plugins/alma/install.sh`、`plugins/hermes/install.sh`、`deploy/launchd/update.sh`、doctor 的插件链接检查。
+
+## A.7.8 派活记录的生命周期
+- **现象**：派活一直显示「正在跑」。
+- **根因**：没有事项、没有会话号的派活，结果与结束事件无处对应（Alma 上见事项 `itm_caf47f3169b4692b`）。
+- **插件**：保证每条运行都记事项与会话号，结果、失败、超时都有收尾写入；写入前校验句柄。
+- **现成**：Alma `plugins/alma/lib/dispatch.mjs`、`receipt.mjs`。Hermes `plugins/hermes/tools/dispatch.py`、`receipt`。
+
+## A.7.9 Hermes 接入方运维注意（非插件代码要求）
+- ACP 只是客户端，回合跑在网关。
+- 网关只在无消息平台、无待跑定时任务、无客户端连接时才闲置自退；不要指望关掉一个客户端它就退出。
+- 外置卷以 `noowners` 挂载时，launchd 拒读其上的临时 plist，冷启动失败；launchd 文件与网关工作文件放系统卷。

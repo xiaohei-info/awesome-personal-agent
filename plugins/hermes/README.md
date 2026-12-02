@@ -176,3 +176,7 @@ hermes gateway restart
 ```
 
 Then remove `APA_RUN_CONTEXT` and `APA_RUN` from `terminal.client_env_passthrough`, and void Hermes' key on the Web.
+
+## Integration checklist
+
+Lessons for building or reviewing a harness plugin: [Appendix A §A.7](../../docs/appendix-a-harness.md#a7-harness-integration-checklist-best-practices) ([中文](../../docs/appendix-a-harness-checklist.zh-CN.md)).
