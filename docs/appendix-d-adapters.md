@@ -17,7 +17,7 @@
 | Mail, calendar and reminders apps that come with the desktop system | The three apple-pim CLIs (macOS) | `sources/applepim` | Same as above |
 | webhook verification schemes | GitHub-style, GitLab-style, Slack-style, and a generic shared token | `packs/inbound-triage` | Declarative verification schemes in capability packs (main document §9.5, Appendix C.5) |
 
-The three pull programs for RSS/Atom, generic HTTP JSON polling and local directory watching do not correspond to a specific product and are not in this table.
+The four pull programs for RSS/Atom, subscribed calendars (iCalendar feeds, D.9), generic HTTP JSON polling and local directory watching do not correspond to a specific product and are not in this table.
 
 **Source declarations and display names** (main document §9.1): every connected source must have a name. Each source program shipped in the repository carries a `source.yaml` in its own directory stating what the sources it registers are called. When a registration (Web, `apa source add`, `sources.json`) carries no name, the declared name is used; when it carries one, that name wins; when there is neither, the registration is refused. The declarations are embedded in the `apa` main program (`sources/declarations.go`), and release artifacts carry no separate file. The name is used only for display and is not passed to the source program over stdin, so adapters do not need to handle it.
 
@@ -28,6 +28,7 @@ The three pull programs for RSS/Atom, generic HTTP JSON polling and local direct
 | `calendar` | "Google 日历 / Google Calendar" | Named at registration |
 | `github-source` | "GitHub"; webhook sources whose `source_type` is `github` get the same name | Named at registration |
 | `rss-source` | "RSS 订阅 / RSS feed" | Named at registration |
+| `ics-source` | "订阅的日历 / Subscribed calendar" | Named at registration (the Web calendar's subscribe dialog defaults to the feed's host name) |
 | `http-json` | "JSON 接口 / JSON endpoint" | Named at registration |
 | `dir-watch` | "文件夹 / Folder" | Named at registration |
 
@@ -39,7 +40,7 @@ The three pull programs for RSS/Atom, generic HTTP JSON polling and local direct
 | `mail-himalaya` | Needs checking | — | No trustworthy authentication-results header can be obtained (D.3 `MEAS-MAIL-AR`) |
 | `apple-pim-source` | Needs checking | Reminders carry no sender | Whether the mail authentication-results header can be obtained needs field verification (main document §21.3 `MEAS-MAIL-DMARC`); the calendar organizer is written by the other party |
 | `calendar` | Needs checking | — | The organizer is written by the other party's invitation |
-| `rss-source`, `http-json` | Needs checking | — | Author and fields are written by the other party |
+| `rss-source`, `http-json`, `ics-source` | Needs checking | — | Author, organizer and fields are written by the other party |
 | `dir-watch` | Needs checking | None of them carry a sender | There is no sender |
 
 How to write it:
@@ -240,6 +241,7 @@ The ledger keeps the complete original text of source events, and source program
 | `mail-himalaya` | Same as above, 16 KiB; only the three thread headers were requested | The body from `message read --preview` is not truncated; `-H` requests a fixed set of headers one by one (sender, recipients, CC, reply-to address, date, subject, Message-ID, `In-Reply-To`, `References`, list headers, content type) | All headers, the raw HTML and the attachment list require `message export --full`, which sets the mail to read (D.3 `MEAS-MAIL-AR`), so it is not used: `original` and `attachments` self-report as `partial`, and `has_attachment` in the envelope is used only to state "has attachments, list not fetched" |
 | `github-source` | Summary truncated to 200 characters, body to 4000 characters; no `detail` when the body was 200 characters or fewer | The full body goes into `detail` (the Markdown itself is the original, so no separate `original` is given), always present; `summary` is still the first 200 characters; author, labels, state, repository and number go into `headers` | — |
 | `rss-source` | Title and author truncated to 300, summary to 400, body to 4000 characters, with an ellipsis at the end | The entry body (the full-text field, otherwise the description) is converted to text into `detail`, and the HTML goes into `original` as is; title and author are not truncated; `summary` may still be shortened; files attached to the entry go into `attachments` (address, type and size only; fetching back is not supported) | When the feed itself gives only a summary, the full text cannot be obtained; this is the other side's limitation and does not count as `partial` |
+| `ics-source` | New in this release | The event description goes into `detail` untruncated; start, end, location, organizer and status go into `headers`; only `summary` (time and location) is cut at 400 characters | — |
 | `calendar`, `apple-pim-source` (calendar) | Description not truncated | Unchanged; start and end times, location, organizer, attendees and status go into `headers` | — |
 | `apple-pim-source` (reminders) | Notes not truncated | Unchanged; list, due date and priority go into `headers` | — |
 | `http-json` | Fields taken as is per the mapping, not truncated | Unchanged; the mapped JSON record goes into `original` as is | — |
@@ -270,3 +272,20 @@ content:
 ```
 
 **Field-verification conclusions** (written here once `MEAS-RAW-MAIL` and `MEAS-RAW-ATTACH` are confirmed): none yet.
+
+## D.9 Subscribed calendars: `ics-source`
+
+The pull program for subscribed calendars (main document §9.1, §9.3 "Calendar only", Decision 121). It is bundled like `rss-source` (a delegate may register it); the Web calendar registers it with `source_type: calendar` and the handling mode `calendar_only`. It talks to the kernel only through the execution contract (§9.2).
+
+| Convention | Content |
+|---|---|
+| Configuration | `config.url` (required): `http`, `https`, `webcal` or `webcals`; `webcal(s)` is fetched over `https`. Optional `past_days` (default 30, at most 365) and `horizon_days` (default 365, at most 730) set the window that recurrences are expanded in, counted from the time of the pull. A private token in the address is stored with the registration like any other `config` value |
+| Where it may connect | Public internet addresses only. Every address the host name resolves to is checked when the connection is made — so redirects and DNS that changes between lookup and connection are covered too — and loopback, private, link-local, multicast, unspecified, carrier-grade NAT, documentation, benchmarking, reserved, discard and NAT64 ranges are refused (exit code 2, "refused to connect"). No proxy is used, so the check always sees the real destination |
+| Limits | 30 seconds per fetch including redirects; at most 5 redirects, to `http` or `https` only; at most 10 MiB after decompression (more is exit code 1). Diagnostics name only scheme, host and path, never the query or credentials of the address |
+| Caching | The `ETag` and `Last-Modified` of the last full fetch are kept in the cursor and sent back; a `304` writes no events. A conditional request stands in for a full expansion for at most a day, because the window moves; after that the feed is fetched and expanded in full |
+| Parsing | `github.com/arran4/golang-ical` with a tolerant property parser (a malformed content line is skipped, not the feed), Windows time zone names, and time zone ids with a vendor prefix; an unknown `TZID` falls back to host local time. An event without `UID` or a readable `DTSTART` is skipped and counted on stderr. A body that is not a `VCALENDAR` is exit code 1 |
+| Recurrence | `github.com/teambition/rrule-go` expands `RRULE`, `RDATE` and `EXDATE` (DTSTART always counts as the first instance); an override with `RECURRENCE-ID` replaces that instance; at most 2000 instances per series, 200000 steps per rule, and 5000 instances per run (earliest first). A rule that cannot be read keeps only its first occurrence |
+| Events | One event per instance overlapping the window. Correlation key: `UID` and `RECURRENCE-ID` joined by a vertical bar (`RECURRENCE-ID` empty for a single event; the instance's original start as RFC 3339 UTC, or the date for all-day ones); event id = correlation key + `#` + a digest of title, times, location, description, link, status and organizer. `starts_at`, `ends_at` and `all_day` carry the time (all-day: dates, end exclusive); `occurred_at` is the start. The cursor keeps each instance's digest: an unchanged instance is not written again, a changed one is `event.updated`, a new one `event.created`, `STATUS:CANCELLED` or an instance that disappeared from the feed while still in the window is `event.cancelled`; instances that age out of the window are forgotten quietly |
+| Exit codes | 2 for bad configuration, a refused address, or HTTP 401/403; 3 for HTTP 404/410; 1 for everything else that fails (unreachable, timeout, 5xx, 429, too large, not iCalendar). On failure nothing is written to stdout, so the cursor stays |
+| Replacing it | The parser and recurrence code are in `sources/ics/parse.go`; the fetch rules in `sources/ics/fetch.go`. Replacing either library changes only that file; the event contract above stays |
+

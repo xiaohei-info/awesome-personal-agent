@@ -293,7 +293,7 @@ func TestPluginInjectingModulesCarryNoText(t *testing.T) {
 	}
 }
 
-// 决定 121 取消的身份变量不得回到代码里；地址与钥匙变量只允许在 CLI；测试与文档不扫。
+// 决定 122 取消的身份变量不得回到代码里；地址与钥匙变量只允许在 CLI；测试与文档不扫。
 func TestRetiredIdentityVariables(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "kernel/a/a.go", "package a\nconst x = \"APA_RUN_CONTEXT\"\n")

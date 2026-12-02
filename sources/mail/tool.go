@@ -162,7 +162,7 @@ func (e envelope) toEvent(needID bool) (event, time.Time, error) {
 // 线程根（设计 §9.7：References 首项，没有取 In-Reply-To，都没有就是自己）、按出现顺序的信头与不截断的正文。
 // Message-ID 缺失视为输出无法解析；其余头缺失不是错误。
 func parseRead(s string) (id, root string, hs []content.Header, body string, err error) {
-	head, body, _ := strings.Cut(s, "\n\n")
+	head, body := splitHead(s)
 	h := map[string]string{}
 	for _, ln := range strings.Split(head, "\n") {
 		if ln != "" && (ln[0] == ' ' || ln[0] == '\t') && len(hs) > 0 { // 折行续上一个头
@@ -186,6 +186,42 @@ func parseRead(s string) (id, root string, hs []content.Header, body string, err
 		root = id
 	}
 	return id, root, hs, body, nil
+}
+
+// splitHead 按第一个空行切开信头与正文。某个头的值里带换行（如 Subject 末尾）会在信头中间产生空行：
+// 空行之后紧跟一个尚未出现过的 fixedHeaders 信头时，空行不算信头结束。
+func splitHead(s string) (head, body string) {
+	seen := map[string]bool{}
+	pos := 0
+	for pos <= len(s) {
+		end := strings.IndexByte(s[pos:], '\n')
+		if end < 0 {
+			return s, ""
+		}
+		ln := s[pos : pos+end]
+		if ln == "" {
+			rest := s[pos+1:]
+			next, _, _ := strings.Cut(rest, "\n")
+			k, _, ok := strings.Cut(next, ":")
+			if !ok || seen[strings.ToLower(k)] || !isFixedHeader(k) {
+				return strings.TrimSuffix(s[:pos], "\n"), rest
+			}
+		} else if ln[0] != ' ' && ln[0] != '\t' {
+			k, _, _ := strings.Cut(ln, ":")
+			seen[strings.ToLower(k)] = true
+		}
+		pos += end + 1
+	}
+	return s, ""
+}
+
+func isFixedHeader(k string) bool {
+	for _, h := range fixedHeaders {
+		if strings.EqualFold(h, k) {
+			return true
+		}
+	}
+	return false
 }
 
 var msgIDRe = regexp.MustCompile(`<[^<>\s]+>`)

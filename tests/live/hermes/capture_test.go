@@ -90,7 +90,7 @@ func TestFlowCapture(t *testing.T) {
 		}
 	})
 
-	// 2026-12-02 改写（决定 121）：内核不再按调用者区分捕获；APA 拉起的无头会话不捕获由插件负责（无头包装程序标记的会话、
+	// 2026-12-02 改写（决定 122）：内核不再按调用者区分捕获；APA 拉起的无头会话不捕获由插件负责（无头包装程序标记的会话、
 	// Hermes 标为 oneshot 的会话都跳过），由插件的契约测试验证。
 	f.step(t, "ACT-CAP-03 无头运行的会话不捕获", func(t *testing.T) {
 		cmd := exec.Command(f.hermesPy, "-m", "pytest", "-q", "plugins/hermes/tests/capture/test_capture.py", "-k", "test_headless_run_sessions_are_not_captured")

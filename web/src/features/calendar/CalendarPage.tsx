@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { EmptyState, Skeleton } from "../../app/ui";
+import { Disclosure, EmptyState, Skeleton } from "../../app/ui";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ErrorNote } from "../../app/errors";
 import { useT } from "../../app/i18n";
@@ -12,13 +12,16 @@ import { useLabel } from "../../app/values";
 import type { Item } from "../items/ItemsPage";
 import { browserClock, hhmm, hostClock, hostParts, slotOf, type HostClock } from "../items/schedule";
 import { DoneSection, loadDoneAll, type Done } from "./Done";
-import { addDays, entries, lanes, ordered, range, scrollStart, split, step, VIEWS, type Entry, type View } from "./layout";
+import { addDays, entries, extEntries, lanes, range, scrollStart, split, step, VIEWS, type CalendarEvent, type Entry, type Ext, type View } from "./layout";
+import { Sidebar, toneOf, usePrefs, useSubscriptions, type Tone } from "./Subscriptions";
 import { strings } from "./strings";
 import "./calendar.css";
 
 // 日历（界面设计 §9.12）：事项的只读读法。数据取自 GET /items?from=&to=，日界按主机时区；页面不写任何东西，
 // 改期在事项详情的排期区块，新建去新建页（只预填）。地址带 view、date、project，可收藏、可回程还原。
 // 日历下方列出选中的日、周（周一起）、月（自然月）里完成的事（界面设计 §9.13），有完成的那天在日期旁标完成件数。
+// 左侧是迷你月历与日历列表：订阅的日历（处理方式"只上日历"的来源）取自 GET /calendar/events，只读、按订阅着色，
+// 点开只出详情卡，不进事项；颜色与显示开关记在这台浏览器（Subscriptions.tsx）。
 
 const VIEW_KEY = "apa.calendar.view"; // 视图选择只记在这台浏览器，与"上次打开今天页"同一类本地记忆
 const SCROLL_KEY = "apa.calendar.scroll";
@@ -34,6 +37,9 @@ export function CalendarPage() {
   const { pathname, search } = useLocation();
   const [clock, setClock] = useState<HostClock | null>(null);
   const [items, setItems] = useState<Item[] | null>(null);
+  const [ext, setExt] = useState<CalendarEvent[]>([]);
+  const { subs, reload: reloadSubs } = useSubscriptions(api);
+  const [prefs, setPref] = usePrefs();
   const [overdue, setOverdue] = useState(0);
   const [done, setDone] = useState<{ done: Done[]; unknown: Item[] } | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -64,19 +70,25 @@ export function CalendarPage() {
       () => setOverdue(0),
     );
     loadDoneAll(api, clock.utc_offset).then(setDone, setError);
+    // 订阅的日历读不到不挡事项：照常显示事项，订阅那一栏为空。
+    api.get<{ events?: CalendarEvent[] }>("/calendar/events?" + new URLSearchParams({ from: r.from, to: r.to })).then((res) => setExt(res.events ?? []), () => setExt([]));
   }, [api, r?.from, r?.to, project, clock]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(load, [load]);
   // 页面重新获得焦点时重读：日历不缓存状态，别处改过就跟着变。
   useEffect(() => {
-    const on = () => document.visibilityState !== "hidden" && load();
+    const on = () => {
+      if (document.visibilityState === "hidden") return;
+      load();
+      reloadSubs();
+    };
     window.addEventListener("focus", on);
     document.addEventListener("visibilitychange", on);
     return () => {
       window.removeEventListener("focus", on);
       document.removeEventListener("visibilitychange", on);
     };
-  }, [load]);
+  }, [load, reloadSubs]);
 
   const go = useCallback((next: { view?: View; date?: string; project?: string }) => {
     const v = next.view ?? view;
@@ -105,7 +117,10 @@ export function CalendarPage() {
   }, [go, view, date, clock]);
 
   const byDay = clock && items ? entries(items, clock.today, clock.utc_offset, Date.now()) : null;
-  const total = byDay && r ? r.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0), 0) : 0;
+  // 订阅：关掉显示的不画；项目筛选只管事项，订阅不属于任何项目，照常显示。
+  const shown = ext.filter((x) => !prefs[x.source]?.hidden);
+  const byExt = extEntries(shown, clock?.utc_offset ?? browserClock().utc_offset);
+  const total = byDay && r ? r.days.reduce((n, d) => n + (byDay.get(d)?.length ?? 0) + (byExt.get(d)?.length ?? 0), 0) : 0;
   // 已完成按选中的范围：日是那天，周是周一起七天，月是自然月（不含月格里前后月的那几天）。
   const doneFrom = !r ? "" : view === "month" ? date.slice(0, 8) + "01" : r.from;
   const doneTo = !r ? "" : view === "month" ? addDays(step("month", date, 1), -1) : r.to;
@@ -122,48 +137,64 @@ export function CalendarPage() {
       if (grid.current) grid.current.scrollTop = saved.grid;
       window.scrollTo?.(0, saved.win);
     } else if (grid.current) {
-      grid.current.scrollTop = (scrollStart(r.days.flatMap((d) => split(byDay.get(d)).timed)) / 30) * (narrow ? 44 : 24);
+      const timed = [...r.days.flatMap((d) => split(byDay.get(d)).timed), ...r.days.flatMap((d) => (byExt.get(d) ?? []).filter((x) => x.slot))];
+      grid.current.scrollTop = (scrollStart(timed) / 30) * (narrow ? 44 : 24);
     }
-  }, [items, view, r?.from]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [items, view, r?.from, ext.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remember = () => sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ url: pathname + search, grid: grid.current?.scrollTop ?? 0, win: window.scrollY }));
   const browserOff = browserClock().utc_offset;
-  const ctx: Ctx = { today: clock?.today ?? "", offset: clock?.utc_offset ?? browserOff, overdue, remember, go, narrow, row: narrow ? 44 : 24, doneN };
+  const subName = (id: string) => subs.find((x) => x.id === id)?.name ?? t.defaultName;
+  const ctx: Ctx = { today: clock?.today ?? "", offset: clock?.utc_offset ?? browserOff, overdue, remember, go, narrow, row: narrow ? 44 : 24, doneN,
+    ext: byExt, tone: (id) => toneOf(prefs, subs, id), subName };
+  const side = r && clock && (
+    <Sidebar api={api} date={date} days={r.days} today={clock.today} subs={subs} prefs={prefs} setPref={setPref} reload={() => { reloadSubs(); load(); }}
+      onPick={(d) => go({ date: d })} />
+  );
 
   return (
     <main className="cal">
       <PageHead>{t.title}</PageHead>
-      <div className="cal-bar">
-        <div className="seg" role="group" aria-label={t.viewLabel}>
-          {VIEWS.map((v) => (
-            <button key={v} type="button" aria-pressed={v === view} className={v === view ? "on" : undefined} onClick={() => go({ view: v })}>{t.views[v]}</button>
-          ))}
-        </div>
-        <div className="seg">
-          <button type="button" aria-label={t.prev} onClick={() => date && go({ date: step(view, date, -1) })}>‹</button>
-          <button type="button" onClick={() => clock && go({ date: clock.today })}>{t.today}</button>
-          <button type="button" aria-label={t.next} onClick={() => date && go({ date: step(view, date, 1) })}>›</button>
-        </div>
-        {r && <strong className="cal-period">{period(t, view, r.days)}</strong>}
-        <ProjectPick value={project} onChange={(p) => go({ project: p })} />
-        {date && <Go className="btn" to={"/new?" + new URLSearchParams({ planned_for: date, ...(project ? { project } : {}) })}>{t.newItem}</Go>}
-      </div>
-      {clock && clock.utc_offset !== browserOff && <p className="sub">{t.hostTime(clock.utc_offset)}</p>}
-      {error != null && <ErrorNote error={error} />}
-      {!byDay || !r ? (
-        error == null && <Skeleton label={t.loading} />
-      ) : (
-        <>
-          {total === 0 && <EmptyState title={t.empty} />}
-          {view === "day" && <DayView day={r.days[0]} byDay={byDay} grid={grid} ctx={ctx} />}
-          {view === "week" && (narrow ? <WeekList days={r.days} byDay={byDay} ctx={ctx} /> : <WeekView days={r.days} byDay={byDay} grid={grid} ctx={ctx} />)}
-          {view === "month" && <MonthView days={r.days} month={date.slice(0, 7)} byDay={byDay} ctx={ctx} />}
-          {done && (
-            <DoneSection list={doneAll.filter((d) => d.day >= doneFrom && d.day <= doneTo)} unknown={done.unknown.filter((i) => !project || i.project === project)}
-              from={doneFrom} to={doneTo} offset={ctx.offset} onLeave={remember} />
+      <div className="cal-layout">
+        {!narrow && side}
+        <div className="cal-main">
+          <header className="cal-top">
+            {r && <h2 className="cal-period">{period(t, view, r.days)}</h2>}
+            <div className="cal-bar">
+              <div className="seg" role="group" aria-label={t.viewLabel}>
+                {VIEWS.map((v) => (
+                  <button key={v} type="button" aria-pressed={v === view} onClick={() => go({ view: v })}>{t.views[v]}</button>
+                ))}
+              </div>
+              <div className="seg cal-nav">
+                <button type="button" aria-label={t.prev} onClick={() => date && go({ date: step(view, date, -1) })}>‹</button>
+                <button type="button" onClick={() => clock && go({ date: clock.today })}>{t.today}</button>
+                <button type="button" aria-label={t.next} onClick={() => date && go({ date: step(view, date, 1) })}>›</button>
+              </div>
+              <span className="cal-bar-gap" />
+              <ProjectPick value={project} onChange={(p) => go({ project: p })} />
+              {date && <Go className="btn primary" to={"/new?" + new URLSearchParams({ planned_for: date, ...(project ? { project } : {}) })}>{t.newItem}</Go>}
+            </div>
+            {clock && clock.utc_offset !== browserOff && <p className="sub">{t.hostTime(clock.utc_offset)}</p>}
+          </header>
+          {narrow && side && <Disclosure className="cal-side-disc" summary={t.calendars} persistKey="calendar.side">{side}</Disclosure>}
+          {error != null && <ErrorNote error={error} />}
+          {!byDay || !r ? (
+            error == null && <Skeleton label={t.loading} />
+          ) : (
+            <>
+              {total === 0 && <EmptyState title={t.empty} />}
+              {view === "day" && <DayView day={r.days[0]} byDay={byDay} grid={grid} ctx={ctx} />}
+              {view === "week" && (narrow ? <WeekList days={r.days} byDay={byDay} ctx={ctx} /> : <WeekView days={r.days} byDay={byDay} grid={grid} ctx={ctx} />)}
+              {view === "month" && <MonthView days={r.days} month={date.slice(0, 7)} byDay={byDay} ctx={ctx} />}
+              {done && (
+                <DoneSection list={doneAll.filter((d) => d.day >= doneFrom && d.day <= doneTo)} unknown={done.unknown.filter((i) => !project || i.project === project)}
+                  from={doneFrom} to={doneTo} offset={ctx.offset} onLeave={remember} />
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </div>
     </main>
   );
 }
@@ -179,6 +210,10 @@ interface Ctx {
   row: number;
   /** 每天完成的件数（按完成那天），日期旁的轻量标记。 */
   doneN: Map<string, number>;
+  /** 订阅日历按天排好的条目、各订阅的颜色与名字。 */
+  ext: Map<string, Ext[]>;
+  tone: (source: string) => Tone;
+  subName: (source: string) => string;
 }
 type T = (typeof strings)["zh"];
 type ByDay = Map<string, Entry[]>;
@@ -188,7 +223,7 @@ function period(t: T, view: View, days: string[]): string {
     const mid = days[15];
     return t.monthTitle(Number(mid.slice(0, 4)), Number(mid.slice(5, 7)));
   }
-  return view === "day" ? t.dayTitle(days[0], t.weekdays[(new Date(days[0] + "T00:00:00Z").getUTCDay() + 6) % 7]) : `${days[0]} – ${days[6]}`;
+  return view === "day" ? t.periodDay(days[0], t.weekdays[(new Date(days[0] + "T00:00:00Z").getUTCDay() + 6) % 7]) : t.periodWeek(days[0], days[6]);
 }
 
 function ProjectPick({ value, onChange }: { value: string; onChange: (p: string) => void }) {
@@ -285,12 +320,78 @@ function Bar({ list, ctx, day, limit, project }: { list: Entry[]; ctx: Ctx; day:
   );
 }
 
+/** 订阅日历的一条：只读。点开出一张详情卡（时间、地点、来自哪个订阅、原日程链接），不进事项；Esc 或点外面关闭。 */
+function ExtEntry({ x, ctx, className, style, range: showRange }: { x: Ext; ctx: Ctx; className?: string; style?: CSSProperties; range?: boolean }) {
+  const t = useT(strings);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  const ev = x.ev;
+  const time = extWhen(ev, ctx.offset);
+  const short = x.slot ? (showRange && x.slot[1] > x.slot[0] ? slotOf(x.slot[0], x.slot[1]) : hhmm(x.slot[0])) : "";
+  const cal = ctx.subName(ev.source);
+  return (
+    <span ref={box} className={["cal-ext-wrap", className].filter(Boolean).join(" ")} style={style}
+      onKeyDown={(e) => { if (e.key === "Escape" && open) { e.preventDefault(); setOpen(false); } }}>
+      <button type="button" className={"bare cal-entry cal-ext tone-" + ctx.tone(ev.source) + (x.slot ? "" : " is-allday") + (x.cont ? " is-cont" : "") + (x.more ? " is-more" : "")}
+        aria-expanded={open} aria-label={t.extLabel(ev.title, time, cal)} onClick={() => setOpen(!open)}>
+        {short && <span className="cal-time">{short}</span>}
+        <span className="cal-title line-1">{ev.title}</span>
+      </button>
+      {open && (
+        <span className="popover cal-pop" role="dialog" aria-label={ev.title}>
+          <strong>{ev.title}</strong>
+          <span>{time}</span>
+          {ev.location && <span className="sub">{ev.location}</span>}
+          <span className={"cal-pop-cal tone-" + ctx.tone(ev.source)}><span className="cal-swatch" aria-hidden="true" />{cal}</span>
+          <span className="sub">{t.readOnly}</span>
+          {ev.link && /^https?:\/\//i.test(ev.link) && <a href={ev.link} target="_blank" rel="noopener noreferrer">{t.openOriginal} ↗</a>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** 订阅条目的完整时间：全天写日期，跨天写起止，同一天写日期与钟点。按主机时区。 */
+function extWhen(ev: CalendarEvent, offset: string): string {
+  if (ev.all_day || /^\d{4}-\d{2}-\d{2}$/.test(ev.starts_at)) {
+    const from = ev.starts_at.slice(0, 10);
+    const last = ev.ends_at && ev.ends_at.slice(0, 10) > from ? addDays(ev.ends_at.slice(0, 10), -1) : from;
+    return last === from ? from : `${from} – ${last}`;
+  }
+  const s = hostParts(ev.starts_at, offset);
+  if (!ev.ends_at) return `${s.date} ${s.time.slice(0, 5)}`;
+  const e = hostParts(ev.ends_at, offset);
+  return e.date === s.date ? `${s.date} ${s.time.slice(0, 5)} – ${e.time.slice(0, 5)}` : `${s.date} ${s.time.slice(0, 5)} – ${e.date} ${e.time.slice(0, 5)}`;
+}
+
+/** 全天栏：订阅日历里的全天日程与跨天日程中间的整天。limit 之外写"还有 n 件"。 */
+function AllDayBar({ list, ctx, day, limit }: { list: Ext[]; ctx: Ctx; day: string; limit?: number }) {
+  const t = useT(strings);
+  const shown = limit ? list.slice(0, limit) : list;
+  return (
+    <ul className="cal-list">
+      {shown.map((x) => <li key={x.ev.event}><ExtEntry x={x} ctx={ctx} /></li>)}
+      {list.length > shown.length && <li><button type="button" className="link" onClick={() => ctx.go({ view: "day", date: day })}>{t.more(list.length - shown.length)}</button></li>}
+    </ul>
+  );
+}
+
+const allDay = (ctx: Ctx, d: string) => (ctx.ext.get(d) ?? []).filter((x) => !x.slot);
+const timedExt = (ctx: Ctx, d: string) => (ctx.ext.get(d) ?? []).filter((x) => x.slot);
+
 function DayView({ day, byDay, grid, ctx }: { day: string; byDay: ByDay; grid: RefObject<HTMLDivElement>; ctx: Ctx }) {
   const t = useT(strings);
   const s = split(byDay.get(day));
   return (
     <section aria-label={day}>
       {day === ctx.today && <OverdueLine ctx={ctx} />}
+      {allDay(ctx, day).length > 0 && <div className="cal-row"><span className="cal-head">{t.allDay}</span><AllDayBar list={allDay(ctx, day)} ctx={ctx} day={day} /></div>}
       {s.due.length > 0 && <div className="cal-row"><span className="cal-head">{t.dueBar}</span><Bar list={s.due} ctx={ctx} day={day} project /></div>}
       {s.untimed.length > 0 && <div className="cal-row"><span className="cal-head">{t.untimedBar}</span><Bar list={s.untimed} ctx={ctx} day={day} project /></div>}
       <TimeGrid days={[day]} byDay={byDay} grid={grid} ctx={ctx} detail />
@@ -306,13 +407,16 @@ function WeekView({ days, byDay, grid, ctx }: { days: string[]; byDay: ByDay; gr
       <div className="cal-week cal-week-head">
         <span />
         {days.map((d, i) => (
-          <button key={d} type="button" className={"link cal-dayhead" + (d === ctx.today ? " is-today" : "")} onClick={() => ctx.go({ view: "day", date: d })}>
-            {t.weekdays[i]} {Number(d.slice(8))} <DoneMark day={d} ctx={ctx} />
+          <button key={d} type="button" className={"link cal-dayhead" + (d === ctx.today ? " is-today" : "") + (i >= 5 ? " is-weekend" : "")} onClick={() => ctx.go({ view: "day", date: d })}>
+            <span className="cal-wd">{t.weekdays[i]}</span> <span className="cal-dnum">{Number(d.slice(8))}</span> <DoneMark day={d} ctx={ctx} />
           </button>
         ))}
       </div>
       {days.includes(ctx.today) && ctx.overdue > 0 && (
         <div className="cal-week"><span />{days.map((d) => <div key={d}>{d === ctx.today && <OverdueLine ctx={ctx} />}</div>)}</div>
+      )}
+      {days.some((d) => allDay(ctx, d).length) && (
+        <div className="cal-week"><span className="cal-head">{t.allDay}</span>{days.map((d) => <div key={d}><AllDayBar list={allDay(ctx, d)} ctx={ctx} day={d} limit={3} /></div>)}</div>
       )}
       {s.some((x) => x.due.length) && (
         <div className="cal-week"><span className="cal-head">{t.dueBar}</span>{days.map((d, i) => <div key={d}><Bar list={s[i].due} ctx={ctx} day={d} limit={3} /></div>)}</div>
@@ -337,10 +441,10 @@ function TimeGrid({ days, byDay, grid, ctx, detail }: { days: string[]; byDay: B
   return (
     <div className="cal-grid" ref={grid} style={{ ["--cols" as string]: days.length }}>
       <div className="cal-hours" aria-hidden="true">{rows.map((m) => <span key={m} style={{ height: ROW }}>{m % 60 === 0 ? hhmm(m) : ""}</span>)}</div>
-      {days.map((d) => {
-        const { blocks, overflow } = lanes(split(byDay.get(d)).timed);
+      {days.map((d, di) => {
+        const { blocks, overflow } = lanes<Entry | Ext>([...split(byDay.get(d)).timed, ...timedExt(ctx, d)]);
         return (
-          <div key={d} className="cal-col" style={{ height: 48 * ROW }}>
+          <div key={d} className={"cal-col" + (d === ctx.today ? " is-today" : "") + (days.length === 7 && di >= 5 ? " is-weekend" : "")} style={{ height: 48 * ROW }}>
             {rows.map((m) => (
               <Go key={m} className="cal-slot" style={{ top: (m / 30) * ROW, height: ROW }} aria-label={t.newAt(d, hhmm(m))}
                 to={"/new?" + new URLSearchParams({ planned_for: d, planned_slot: slotOf(m, Math.min(m + 60, 1440)) })} onClick={ctx.remember} />
@@ -348,20 +452,24 @@ function TimeGrid({ days, byDay, grid, ctx, detail }: { days: string[]; byDay: B
             {blocks.map((b) => {
               const [s, e] = b.entry.slot!;
               const short = e - s <= 30;
+              const place = { top: (s / 30) * ROW, height: (Math.max(e - s, 30) / 30) * ROW - 2, left: `${(b.col / b.cols) * 100}%`, width: `calc(${100 / b.cols}% - 2px)` };
+              if ("ev" in b.entry) return <ExtEntry key={"x" + b.entry.ev.event} x={b.entry} ctx={ctx} className={"cal-block" + (short ? " short" : "")} style={place} range />;
+              const it = b.entry;
               return (
-                <EntryLink key={b.entry.item.id} e={b.entry} ctx={ctx} className={"cal-block" + (short ? " short" : "")}
-                  style={{ top: (s / 30) * ROW, height: (Math.max(e - s, 30) / 30) * ROW - 2, left: `${(b.col / b.cols) * 100}%`, width: `calc(${100 / b.cols}% - 2px)` }}>
-                  {b.entry.status === "done" && <span aria-hidden="true">✓ </span>}
-                  <span className="cal-time">{slotOf(s, e)}</span> <span className="cal-title line-1">{b.entry.item.title}</span>
-                  {detail && !short && <ProjectName id={b.entry.item.project} />}
-                  <Marks e={b.entry} overlap={b.overlap} />
+                <EntryLink key={it.item.id} e={it} ctx={ctx} className={"cal-block" + (short ? " short" : "")} style={place}>
+                  {it.status === "done" && <span aria-hidden="true">✓ </span>}
+                  <span className="cal-time">{slotOf(s, e)}</span> <span className="cal-title line-1">{it.item.title}</span>
+                  {detail && !short && <ProjectName id={it.item.project} />}
+                  <Marks e={it} overlap={b.overlap} />
                 </EntryLink>
               );
             })}
             {overflow.map((o) => (
               <details key={o.start} className="cal-overflow" style={{ top: (o.start / 30) * ROW, left: "66.6%", width: "33.3%" }}>
                 <summary>{t.plus(o.entries.length)}</summary>
-                <ul className="cal-list">{[...o.entries].sort((a, b) => a.slot![0] - b.slot![0]).map((e) => <li key={e.item.id}><Line e={e} ctx={ctx} range /></li>)}</ul>
+                <ul className="cal-list">{[...o.entries].sort((a, b) => a.slot![0] - b.slot![0]).map((e) => "ev" in e
+                  ? <li key={"x" + e.ev.event}><ExtEntry x={e} ctx={ctx} range /></li>
+                  : <li key={e.item.id}><Line e={e} ctx={ctx} range /></li>)}</ul>
               </details>
             ))}
             {d === ctx.today && <div className="cal-now" style={{ top: (nowMin / 30) * ROW }} aria-label={t.now} />}
@@ -384,12 +492,12 @@ function WeekList({ days, byDay, ctx }: { days: string[]; byDay: ByDay; ctx: Ctx
   return (
     <section aria-label={`${days[0]} – ${days[6]}`}>
       {days.map((d, i) => {
-        const list = ordered(byDay.get(d));
+        const list = cells(byDay.get(d), ctx.ext.get(d));
         return (
           <div key={d} className={"cal-day" + (d === ctx.today ? " is-today" : "")}>
             <h2><button type="button" className="link" onClick={() => ctx.go({ view: "day", date: d })}>{t.dayTitle(d, t.weekdays[i])}</button> <DoneMark day={d} ctx={ctx} /></h2>
             {d === ctx.today && <OverdueLine ctx={ctx} />}
-            {list.length ? <ul className="cal-list">{list.map((e) => <li key={e.type + e.item.id}><Line e={e} ctx={ctx} /></li>)}</ul> : <p className="sub">{t.nothing}</p>}
+            {list.length ? <CellList list={list} ctx={ctx} day={d} /> : <p className="sub">{t.nothing}</p>}
           </div>
         );
       })}
@@ -404,9 +512,9 @@ function MonthView({ days, month, byDay, ctx }: { days: string[]; month: string;
     <section aria-label={month}>
       <div className="cal-month cal-month-head" aria-hidden="true">{t.weekdays.map((w) => <span key={w}>{w}</span>)}</div>
       <div className="cal-month">
-        {days.map((d) => {
-          const list = ordered(byDay.get(d));
-          const cls = ["cal-cell", d.slice(0, 7) !== month && "is-other", d === ctx.today && "is-today"].filter(Boolean).join(" ");
+        {days.map((d, i) => {
+          const list = cells(byDay.get(d), ctx.ext.get(d));
+          const cls = ["cal-cell", d.slice(0, 7) !== month && "is-other", d === ctx.today && "is-today", i % 7 >= 5 && "is-weekend"].filter(Boolean).join(" ");
           if (ctx.narrow) {
             return (
               <button key={d} type="button" className={cls} aria-label={`${d} ${t.count(list.length)}`} onClick={() => ctx.go({ view: "day", date: d })}>
@@ -423,11 +531,35 @@ function MonthView({ days, month, byDay, ctx }: { days: string[]; month: string;
                 <Go className="cal-add" to={"/new?planned_for=" + d} aria-label={t.newOn(d)} onClick={ctx.remember}>+</Go>
               </div>
               {d === ctx.today && <OverdueLine ctx={ctx} />}
-              <Bar list={list} ctx={ctx} day={d} limit={3} />
+              <CellList list={list} ctx={ctx} day={d} limit={3} />
             </div>
           );
         })}
       </div>
     </section>
+  );
+}
+
+/** 月格与窄屏周列表里一天的条目：事项的截止 → 订阅的全天 → 有时段的（事项与订阅按开始时间混排）→ 事项的未定时。 */
+type Cell = { k: "item"; e: Entry } | { k: "ext"; x: Ext };
+function cells(list: Entry[] | undefined, xs: Ext[] | undefined): Cell[] {
+  const s = split(list);
+  const ext = xs ?? [];
+  const timed: Cell[] = [...s.timed.map((e): Cell => ({ k: "item", e })), ...ext.filter((x) => x.slot).map((x): Cell => ({ k: "ext", x }))];
+  const start = (c: Cell) => (c.k === "item" ? c.e.slot![0] : c.x.slot![0]);
+  timed.sort((a, b) => start(a) - start(b));
+  return [...s.due.map((e): Cell => ({ k: "item", e })), ...ext.filter((x) => !x.slot).map((x): Cell => ({ k: "ext", x })), ...timed, ...s.untimed.map((e): Cell => ({ k: "item", e }))];
+}
+
+function CellList({ list, ctx, day, limit }: { list: Cell[]; ctx: Ctx; day: string; limit?: number }) {
+  const t = useT(strings);
+  const shown = limit ? list.slice(0, limit) : list;
+  return (
+    <ul className="cal-list">
+      {shown.map((c) => c.k === "item"
+        ? <li key={c.e.type + c.e.item.id}><Line e={c.e} ctx={ctx} /></li>
+        : <li key={"x" + c.x.ev.event}><ExtEntry x={c.x} ctx={ctx} /></li>)}
+      {list.length > shown.length && <li><button type="button" className="link" onClick={() => ctx.go({ view: "day", date: day })}>{t.more(list.length - shown.length)}</button></li>}
+    </ul>
   );
 }

@@ -37,7 +37,7 @@ export function ConfirmInline({ consequence, action, onConfirm, onCancel, danger
 }
 
 /** 页内对话框：模态，Esc 或点遮罩取消，焦点留在框内，关闭后回到打开前的位置。 */
-export function ConfirmDialog({ title, children, action, onConfirm, onCancel, cancel, danger }: {
+export function ConfirmDialog({ title, children, action, onConfirm, onCancel, cancel, danger, role = "alertdialog" }: {
   title: string;
   children?: ReactNode;
   action: string;
@@ -45,6 +45,8 @@ export function ConfirmDialog({ title, children, action, onConfirm, onCancel, ca
   onCancel: () => void;
   cancel?: string;
   danger?: boolean;
+  /** 只是填一张表（不是确认一个后果）时用 dialog：外观是普通对话框，不带提醒色。 */
+  role?: "alertdialog" | "dialog";
 }) {
   const t = useT(strings);
   const box = useRef<HTMLDivElement>(null);
@@ -69,7 +71,7 @@ export function ConfirmDialog({ title, children, action, onConfirm, onCancel, ca
   };
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div ref={box} className="dialog" role="alertdialog" aria-modal="true" aria-label={title} onKeyDown={onKey}>
+      <div ref={box} className="dialog" role={role} aria-modal="true" aria-label={title} onKeyDown={onKey}>
         <h2>{title}</h2>
         {children}
         <footer>

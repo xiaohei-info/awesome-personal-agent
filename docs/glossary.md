@@ -106,6 +106,8 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 处理方式 | handling | "Handling" (`sources/strings.ts`) |
 | 常规处理 | As usual | `normal` |
 | 只口头提醒 | Mention only | `remind_only` |
+| 只上日历 | Calendar only | `calendar_only` |
+| 订阅的日历 | Subscribed calendar | A source of the pull program `ics-source` set to `calendar_only` |
 | 直接立项 | Create items | |
 | 筛 / 初筛 | screen / pre-screen | |
 | 积压 | backlog | |

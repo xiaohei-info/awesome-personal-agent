@@ -148,7 +148,9 @@ func ignoredByOldCascade(tx *store.Tx, id string) (bool, error) {
 			return false, nil
 		}
 		a := e.Event.Actor
-		return p.Disposition == domain.DispositionIgnored && p.Rule == "" && a.Type == domain.ActorSystem && a.Principal == systemPrinc, nil
+		// 只上日历的来源事件不是判断忽略的，不能放回积压（§9.3）。
+		return p.Disposition == domain.DispositionIgnored && p.Rule == "" && e.Event.Reason != CalendarOnlyReason &&
+			a.Type == domain.ActorSystem && a.Principal == systemPrinc, nil
 	}
 	return false, nil
 }

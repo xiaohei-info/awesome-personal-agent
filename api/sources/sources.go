@@ -6,6 +6,8 @@
 //	PUT /settings/sources/{id}/trusted-senders  只替换这个来源的转发白名单（只 Web；需确认的来源只能清空）
 //	POST /sources/{id}/webhook          创建或轮换 webhook 接收密钥
 //	DELETE /sources/{id}/webhook        吊销该来源的全部接收密钥，并删除 HMAC 密钥文件
+//	POST /sources/{id}/pull             立即拉取一次（pull、script 来源，日历页的"刷新"）
+//	GET /calendar/events?from&to        "只上日历"来源在日期范围内的条目（日历页，界面设计 §9.12）
 //	GET /sources/{id}/ingests           入站记录
 //	POST /ingests/{id}/replay           重放
 //	GET /sources/{id}/events            来源事件，可按 disposition 过滤（逗号分隔多个），after + limit 分页；detail 是预览，另带 content 清单
@@ -195,6 +197,8 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 		r.Handle(core.Route{Method: "PATCH", Path: "/sources/{id}", Handler: a.patch})
 		r.Handle(core.Route{Method: "POST", Path: "/sources/{id}/webhook", MaxBody: 1 << 10, Handler: a.webhookKey})
 		r.Handle(core.Route{Method: "DELETE", Path: "/sources/{id}/webhook", MaxBody: 1, Handler: a.webhookRevoke})
+		r.Handle(core.Route{Method: "POST", Path: "/sources/{id}/pull", MaxBody: 1 << 10, Handler: a.pull})
+		r.Handle(core.Route{Method: "GET", Path: "/calendar/events", Handler: readable(a.calendarEvents)})
 		r.Handle(core.Route{Method: "GET", Path: "/sources/{id}/ingests", Handler: readable(a.ingests)})
 		r.Handle(core.Route{Method: "POST", Path: "/ingests/{id}/replay", MaxBody: 1 << 10, Handler: a.replay})
 		r.Handle(core.Route{Method: "GET", Path: "/sources/{id}/events", Handler: readable(a.events)})

@@ -393,7 +393,7 @@ type Source struct {
 	Outbound        Outbound   `json:"outbound"`
 	// ContentRetentionDays 是来源原文保留天数；nil 不清理（默认），只在 Web 设（§6.15）。
 	ContentRetentionDays *int `json:"content_retention_days,omitempty"`
-	// HandlingMode 是本人给来源设的处理方式（§9.3）：HandlingNormal、HandlingRemindOnly 或 HandlingCreateItem。
+	// HandlingMode 是本人给来源设的处理方式（§9.3）：HandlingNormal、HandlingRemindOnly、HandlingCreateItem 或 HandlingCalendarOnly。
 	HandlingMode string          `json:"handling_mode,omitempty"`
 	Config       json.RawMessage `json:"config,omitempty"`
 	Cursor       string          `json:"cursor,omitempty"`
@@ -424,6 +424,9 @@ const (
 	// HandlingCreateItem 是直接立项：处理它的 Agent 提出的建议直接成为进行中的事项，挂到已有事项时同时写一条进展。
 	// 只有处理来源的 Agent 的权限卡开了"替我拍板"才能选（§9.3、§14.5）。
 	HandlingCreateItem = "create_item"
+	// HandlingCalendarOnly 是只上日历：事件只入账并显示在日历页，不经规则、判断与队列，不建建议、不提醒（§9.3）。
+	// 只用于语义类型为 calendar 的来源，如订阅的日历。
+	HandlingCalendarOnly = "calendar_only"
 )
 
 type Disposition string

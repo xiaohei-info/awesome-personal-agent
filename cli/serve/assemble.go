@@ -113,10 +113,10 @@ const (
 	sweepHour, sweepMinute = 4, 10
 )
 
-// bundledPull 是随发行附带的拉取程序（设计 §9.1 定时拉取：GitHub、RSS/Atom、本地目录监视、通用 HTTP JSON），delegate 可以登记。
+// bundledPull 是随发行附带的拉取程序（设计 §9.1 定时拉取：GitHub、RSS/Atom、订阅的日历（ICS）、本地目录监视、通用 HTTP JSON），delegate 可以登记。
 // 邮件、日历适配器按 §9.7 与自定义脚本同级，只在 Web 或主机配置文件登记（§14.12）；托管型读取器不是来源，都不在其中。
 // 新增 sources/*/cmd/* 程序必须在这里登记，或在 serve_test.go:notBundled 里写明不登记的理由，否则测试失败。
-var bundledPull = []string{"http-json", "dir-watch", "github-source", "rss-source"}
+var bundledPull = []string{"http-json", "dir-watch", "github-source", "rss-source", "ics-source"}
 
 // sourceDecls 是仓库自带来源程序的接入声明（sources/*/source.yaml，嵌入主程序，§9.1）；不合法是构建缺陷，由 sources 的测试守住。
 var sourceDecls = func() []srcdecl.Declaration {
