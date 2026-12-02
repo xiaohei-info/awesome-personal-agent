@@ -723,8 +723,14 @@ func planHandling(tx *store.Tx, in json.RawMessage) (domain.Source, string, erro
 	if err != nil {
 		return s, "", err
 	}
-	if h.Mode != domain.HandlingNormal && h.Mode != domain.HandlingRemindOnly && h.Mode != domain.HandlingCreateItem {
-		return s, "", invalid("handling_mode must be normal, remind_only or create_item", "fix handling_mode")
+	switch h.Mode {
+	case domain.HandlingNormal, domain.HandlingRemindOnly, domain.HandlingCreateItem:
+	case domain.HandlingCalendarOnly:
+		if s.SourceKind != CalendarKind { // 只上日历的事件只在日历页出现：别的语义类型选它就再也看不到了
+			return s, "", invalid("calendar_only is only for sources whose source_type is calendar", "keep this source on normal or remind_only")
+		}
+	default:
+		return s, "", invalid("handling_mode must be normal, remind_only, create_item or calendar_only", "fix handling_mode")
 	}
 	if h.Mode == domain.HandlingCreateItem && s.HandlingMode != h.Mode {
 		agent, ok, err := CreateItemAllowed(tx, clock.Now())
@@ -740,6 +746,9 @@ func planHandling(tx *store.Tx, in json.RawMessage) (domain.Source, string, erro
 	}
 	return s, h.Mode, nil
 }
+
+// CalendarKind 是日历来源的语义类型（§9.7）：只有它能选"只上日历"。
+const CalendarKind = "calendar"
 
 // ReasonCreateItemNeedsDecide 是选"直接立项"被拒的类别码：处理来源的 Agent 的权限卡没开"替我拍板"。
 const ReasonCreateItemNeedsDecide = "create_item_needs_decide"

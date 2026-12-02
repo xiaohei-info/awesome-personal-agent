@@ -269,7 +269,7 @@ func (s *Service) prefetchScreen(ctx context.Context, window []domain.SourceEven
 	var calls []direct.JudgeCall
 	for _, ev := range window {
 		src, err := sn.source(ev.SourceID)
-		if err != nil {
+		if err != nil || src.HandlingMode == domain.HandlingCalendarOnly { // 只上日历的事件不送模型（§9.3）
 			continue
 		}
 		m, err := s.match(src, ev)
