@@ -244,3 +244,7 @@ All tests use temporary directories and never touch `~/.apa/`, `~/.hermes/`, or 
 go test ./plugins/alma/headless/...
 node --test plugins/alma/tests/*.test.mjs
 ```
+
+## Integration checklist
+
+Lessons for building or reviewing a harness plugin: [Appendix A §A.7](../../docs/appendix-a-harness.md#a7-harness-integration-checklist-best-practices) ([中文](../../docs/appendix-a-harness-checklist.zh-CN.md)).

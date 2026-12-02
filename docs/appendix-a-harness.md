@@ -336,3 +336,69 @@ Some harnesses skip hooks in a lean mode (such as Claude Code's `--bare`), so ru
 | `MEAS-H2-OPENCLAW` | OpenClaw | Whether `openclaw agent --json` returns a session id; hooks and environment injection inside wake turns; how permission levels are configured; how to obtain the session kind | Preset with `--session-id`; prefer headless runs |
 
 Harnesses that clear credential-shaped environment variables by name pattern declare `headless.credential: file` (A.2, main document §7.7); whether the credential file is readable inside their sandbox is likewise grouped under that harness's `MEAS-H2-*`.
+
+## A.7 Harness integration checklist (best practices)
+
+Check each item against the new harness before shipping a plugin. Each entry gives the symptom, the root cause, what the plugin should do, and where the Hermes (`plugins/hermes`) and Alma (`plugins/alma`) plugins already do it. Problems the kernel solves itself (run credentials and identity across processes, the main-session setting, receipt attribution) are not repeated here. A Chinese copy is in [appendix-a-harness-checklist.zh-CN.md](appendix-a-harness-checklist.zh-CN.md).
+
+### A.7.1 Capture only human turns: strip injected blocks, skip background sessions and system turns
+
+- **Symptom.** The ledger fills with cron output, curator runs, delegation-complete notices and APA's own wake and reminder text; captured turns carry host and plugin boilerplate.
+- **Cause.** Hosts reuse the user channel for system turns and prepend or append their own blocks to the user message. Capturing them is wrong, and capturing APA's own messages creates a loop (§9.3).
+- **Plugin.** Fail closed: report only turns positively attributed to a human (`speaker_role: human`, `origin_type: external_chat`). Skip a whole session when its first turn is a scheduled or background header; skip single system turns by prefix. Strip blocks the host or plugin injects (host role or memory preambles, APA's material envelopes and wake/reminder text, reminder, memory, sent-at and nudge `[System: …]` lines). A turn that is empty after stripping is not reported.
+- **Done.** Hermes: `plugins/hermes/capture/__init__.py` (`SESSION_HEADS`, `TURN_HEADS`, `APA_BLOCKS`, `_classify`). Alma: `plugins/alma/lib/capture.mjs` (`TURN_DROP_PREFIXES`, `APA_ENVELOPE_RE`, `classifyUserTurn`, `formatTurnText`); stripping of the host's per-turn blocks and of empty system turns is being added there.
+
+### A.7.2 Where standing instructions go when the system prompt is closed
+
+- **Symptom.** Standing instructions never reach the model, or reach it on only some turns.
+- **Cause.** Some hosts expose no system-prompt hook (Alma's `chat.system.transform` is never called). Global rules files and shell hooks do not change the system prompt either.
+- **Plugin.** Use the host's own user-profile file that is loaded into the system prompt, and write only a managed block between markers; leave the rest byte for byte, touch nothing when the markers do not pair up, write atomically and keep a symlinked file's link. Re-render on every start and message so a new template arrives by itself. Fall back to the first message of a thread, recorded on disk.
+- **Done.** Alma: `plugins/alma/lib/standing.mjs` (`<!-- apa-alma:begin -->` block in `USER.md`), fallback in `plugins/alma/lib/inject.mjs`. Hermes: system-prompt hook in `plugins/hermes/inject`.
+
+### A.7.3 Wake delivery must be an explicit user choice
+
+- **Symptom.** Pushes arrive as a one-line summary, with an empty title after a timeout, or never reach the main session.
+- **Cause.** A host's own inbound triage may run a small model first. If it judges the message a notification, the main session never sees the body and a wake's follow-up is lost.
+- **Plugin.** Offer: push straight to the main session (recommended), go through the host's inbound triage, or off. Ship a placeholder default. While nothing is chosen, the declaration and health check report it, startup warns, and the first push fails with the reason instead of picking silently.
+- **Done.** Alma: `plugins/alma/lib/wake.mjs` (`wakeMode`, `WAKE_MODES`, `WAKE_THREAD_PLACEHOLDER`). Hermes: `plugins/hermes/wake`.
+
+### A.7.4 Do not fight the host's hard rules
+
+- **Symptom.** Coding tasks go to the host's own executor instead of APA delegation, or commands are blocked.
+- **Cause.** The host's system prompt hard-codes a rule (Alma: coding work always goes to its terminal multiplexer) and a command gate matches command text. A plugin that blocks tools or adds bypass markers to commands collides with it.
+- **Plugin.** Guide softly in the prompt only. Never intercept tool calls and never add allow markers to commands. The hard interception (`prefer-delegate`) was removed in PR #585.
+- **Done.** Alma: `plugins/alma/lib/prefer_delegate.mjs` (`DELEGATE_GUIDANCE`, prompt text only).
+
+### A.7.5 Prompt cache
+
+- **Symptom.** Cache hit rate drops or cost rises after the plugin is installed.
+- **Cause.** Any change to the system prompt or an earlier turn invalidates the cache from that point.
+- **Plugin.** Inject only at the end of the latest message; do not edit the middle of the system prompt. Add no text that changes between turns (times, counters, random ids). Expect one whole-cache miss when a plugin upgrade changes tool definitions. A host that varies its own turns (fewer tools on self-initiated turns; time hints or referenced objects in its prompt) is the host's problem; do not add more varying text on top.
+- **Done.** Both plugins inject the kernel's `apa context --format inject` output per message and keep tool definitions static (`plugins/alma/lib/inject.mjs`, `plugins/alma/lib/tool_defs.mjs`, `plugins/hermes/inject`).
+
+### A.7.6 The host truncates long background results
+
+- **Symptom.** A background run's conclusion arrives cut off in the main session.
+- **Cause.** Alma truncates a background run's text returned to the main session beyond about 1500 characters.
+- **Plugin.** Keep what returns short; put a long conclusion in a file and return a link.
+- **Done.** Not enforced in code; write it into the run's instructions for that host.
+
+### A.7.7 Plugin loading and going live
+
+- **Symptom.** The host does not load the plugin, or the plugin goes offline after an upgrade.
+- **Cause.** Alma ignores a plugin directory that is itself a symlink. A plugin linked into a code checkout moves with the checkout. A failed hot reload takes the plugin offline.
+- **Plugin / install.** Install as a real directory whose entries link into the plugin directory shipped with the APA binary version (`~/.local/share/apa/plugins/<version>/<host>/`); never link to a code checkout. `install.sh --if-linked` re-points existing links on upgrade, and `apa doctor` warns when they point elsewhere. After going live, ask the user to restart the host and say so; do not try a hot reload without restart.
+- **Done.** `plugins/alma/install.sh`, `plugins/hermes/install.sh`, `deploy/launchd/update.sh`, the doctor plugin-link check.
+
+### A.7.8 Every dispatch record must be able to close
+
+- **Symptom.** A dispatch shows "running" forever.
+- **Cause.** A dispatch recorded with no item and no session id has nothing to match its result or end event to (seen on Alma, item `itm_caf47f3169b4692b`).
+- **Plugin.** Make sure every run records an item and a session id, and that a result, failure or timeout always ends in a closing write. Validate handles before writing.
+- **Done.** Alma: `plugins/alma/lib/dispatch.mjs`, `plugins/alma/lib/receipt.mjs`. Hermes: `plugins/hermes/tools/dispatch.py`, `plugins/hermes/receipt`.
+
+### A.7.9 Operator notes for Hermes (deployment, not plugin code)
+
+- ACP is only a client; turns run in the gateway.
+- The gateway exits on its own only when it has no messaging platform, no due scheduled job and no connected client. Do not expect it to go away because one client closed.
+- On an external volume mounted `noowners`, launchd refuses to read a temporary plist from it and a cold start fails. Keep launchd files and the gateway's working files on the system volume.
