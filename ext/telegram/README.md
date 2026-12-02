@@ -5,16 +5,16 @@ APA 自己的独立进程（设计 §10.3）：长轮询领取投递，以投递
 ## 运行
 
 ```bash
-APA_URL=http://127.0.0.1:<端口> APA_EXT_KEY=<Web 签发的渠道 ext 密钥> \
+APA_EXT_URL=http://127.0.0.1:<端口> APA_EXT_KEY=<Web 签发的渠道 ext 密钥> \
 TG_BOT=<Bot token> TG_CHAT=<本人会话 id> apa ext run telegram
 ```
 
 | 环境变量 | 含义 |
 |---|---|
-| `APA_URL`、`APA_EXT_KEY` | 内核地址、本渠道的 ext 密钥（必填） |
+| `APA_EXT_URL`、`APA_EXT_KEY` | 内核地址、本渠道的 ext 密钥（必填） |
 | `TG_BOT`、`TG_CHAT` | Bot token、本人的会话 id（必填）。ext 只向这个会话发送，只接受它里面的回复 |
 | `TG_API` | Bot API 地址，缺省官方 |
-| `APA_WEB_URL` | 内核给相对 Web 链接时的前缀，缺省 `APA_URL` |
+| `APA_WEB_URL` | 内核给相对 Web 链接时的前缀，缺省 `APA_EXT_URL` |
 | `APA_LANG` | ext 自己写的文字（选项、链接说明、回话）用的语言：`zh` 为中文，其余为英文（缺省）；与内核 `config.yaml` 的 `language` 设成一致 |
 | `APA_EXT_STATE` | 发送记录文件，缺省 `$XDG_STATE_HOME/apa/ext-telegram.json` |
 

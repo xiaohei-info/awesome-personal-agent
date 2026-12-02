@@ -18,6 +18,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/context"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/delegation"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/followmsg"
@@ -39,7 +40,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -73,7 +73,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		kitems.Module, executors.Module, kmaterials.Module, kdel.Module, runner.Module, sregistry.Module, delivery.Module, kcontext.Module, proc.Module, background.Module, runidentity.Module, core.Module} {
+		kitems.Module, executors.Module, kmaterials.Module, kdel.Module, runner.Module, sregistry.Module, delivery.Module, kcontext.Module, proc.Module, background.Module, proc.RetiredCredentialModule, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ type result struct {
 func (w *world) apa(token string, args ...string) result {
 	w.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": w.ts.URL, "APA_TOKEN": token, "APA_HOME": w.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(w.t, w.ts.URL, token)}
 	code := client.Main(append([]string{"--evidence", "owner: go ahead"}, args...), client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: w.t.TempDir(),
 		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
 	return result{code, out.String(), errb.String()}
@@ -329,15 +329,18 @@ func (w *world) markUnattended(item string) {
 	}
 }
 
-func (w *world) runCredential(target string) string {
+// backgroundKey is an Agent's own key while that Agent has an APA-launched run in flight on target: the kernel then reads
+// with background rules (decision 108, W). The run is external so it is running at once.
+func (w *world) backgroundKey(target string) string {
 	w.t.Helper()
 	var secret string
 	if err := w.st.Update(bg, func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
-		if err != nil {
+		if _, err := proc.Enqueue(tx, proc.Request{External: true, Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 60,
+			AgentSnapshot: &domain.AgentSnapshot{AgentID: "bgagent"}}, Spec: proc.Spec{Command: []string{"true"}}}, time.Now()); err != nil {
 			return err
 		}
-		secret, err = runidentity.Issue(tx, r.ID, time.Now())
+		_, s, err := w.au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "bgagent", Audience: auth.AudienceInternal})
+		secret = s
 		return err
 	}); err != nil {
 		w.t.Fatal(err)
@@ -387,7 +390,7 @@ func TestItemMessagesRouteFiltersUnattendedReaders(t *testing.T) {
 	}
 
 	w.markUnattended(item)
-	for _, tok := range []string{wrk, obs, w.runCredential(item)} {
+	for _, tok := range []string{wrk, obs, w.backgroundKey(item)} {
 		if code, ms := w.messages(tok, item); code != 200 || subjects(ms) != "m1" {
 			t.Fatalf("filtered reader: %d %v", code, subjects(ms))
 		}
@@ -395,8 +398,9 @@ func TestItemMessagesRouteFiltersUnattendedReaders(t *testing.T) {
 	if _, ms := w.messages(dlg, item); subjects(ms) != "m1,m2,m3,m4" {
 		t.Fatalf("delegate: %v", subjects(ms))
 	}
-	if !allowlist.Filtered(policy.Default(), authz.LevelRun, "", domain.Item{}) || allowlist.Filtered(policy.Default(), authz.LevelWeb, "", domain.Item{ItemKernelState: domain.ItemKernelState{Unattended: true}}) {
-		t.Fatal("Filtered: run must filter, Web must not")
+	if !allowlist.Filtered(policy.Default(), allowlist.Reader{Level: authz.LevelWorker, Unattended: true}, domain.Item{}) ||
+		allowlist.Filtered(policy.Default(), allowlist.Reader{Level: authz.LevelWeb}, domain.Item{ItemKernelState: domain.ItemKernelState{Unattended: true}}) {
+		t.Fatal("Filtered: a background reader must filter, Web must not")
 	}
 	if w.state(alice) != runner.AttachPending {
 		t.Fatalf("read advanced state to %s", w.state(alice))
@@ -458,8 +462,8 @@ func TestContextScopeItemAndItemShowFilter(t *testing.T) {
 	if got(o) != "m1,m2,m3,m4" || o.Messages[0].Cursor != "" || w.state(alice) != runner.AttachPending {
 		t.Fatalf("delegate: %+v state=%s", o, w.state(alice))
 	}
-	// 运行身份不用指定事项：取目标事项，只有白名单内的，并推进。
-	o = read(w.runCredential(item))
+	// 按后台口径读（所属 Agent 有在途运行）不用指定事项：取在途运行的目标事项，只有白名单内的，并推进。
+	o = read(w.backgroundKey(item))
 	if got(o) != "m1" || len(o.Items) != 1 || o.Items[0].ID != item || o.Messages[0].Cursor == "" || w.state(alice) != runner.AttachForwarded {
 		t.Fatalf("run: %+v state=%s", o, w.state(alice))
 	}

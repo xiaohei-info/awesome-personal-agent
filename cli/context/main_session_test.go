@@ -14,7 +14,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// 主 Agent 的钥匙不带 APA_SESSION 时按设置里的主会话 ID 归属，别的 Agent 照旧报错；显式会话优先；harness 以钥匙为准。
+// 主 Agent 的钥匙不带 --session 时按设置里的主会话 ID 归属，别的 Agent 照旧报错；显式会话优先；harness 以钥匙为准。
 func TestMainSessionFallbackAndKeyHarness(t *testing.T) {
 	k := newKernel(t)
 	if err := executors.Register(k.x, executors.Options{Owner: "me"}); err != nil {
@@ -68,8 +68,8 @@ func TestMainSessionFallbackAndKeyHarness(t *testing.T) {
 		t.Fatalf("another agent must not borrow the main session: %+v", r)
 	}
 
-	actor := func(vars map[string]string) (a domain.Actor) {
-		r := k.apaTok(mine, vars, "item", "add", "--kind", "task", "--title", "t", "--reason", "r")
+	actor := func(pre ...string) (a domain.Actor) {
+		r := k.apaTok(mine, nil, append(pre, "item", "add", "--kind", "task", "--title", "t", "--reason", "r")...)
 		var out struct{ ID string }
 		if r.code != 0 || json.Unmarshal([]byte(r.out), &out) != nil {
 			t.Fatalf("add: %+v", r)
@@ -87,10 +87,10 @@ func TestMainSessionFallbackAndKeyHarness(t *testing.T) {
 		}
 		return a
 	}
-	if a := actor(nil); a.Session != "main-thread" || a.Harness != "mine" {
+	if a := actor(); a.Session != "main-thread" || a.Harness != "mine" {
 		t.Fatalf("fallback actor: %+v", a)
 	}
-	if a := actor(map[string]string{"APA_SESSION": "chat", "APA_HARNESS": "lie"}); a.Session != "chat" || a.Harness != "mine" {
+	if a := actor("--session", "chat"); a.Session != "chat" || a.Harness != "mine" {
 		t.Fatalf("explicit session wins, key harness wins: %+v", a)
 	}
 }

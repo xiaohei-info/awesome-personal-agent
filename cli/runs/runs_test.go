@@ -13,14 +13,13 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apiruns "github.com/xiaohei-info/awesome-personal-agent/api/runs"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 	_ "modernc.org/sqlite"
 )
 
@@ -57,11 +56,7 @@ func newRig(t *testing.T) *rig {
 	}
 	t.Cleanup(func() { st.Close() })
 	a := auth.New(nil)
-	wk, err := wake.New(wake.Options{Delivery: delivery.New(delivery.Options{})})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiruns.Routes(st, wk, nil, nil, nil)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiruns.Routes(st, nil, nil, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +108,7 @@ type result struct {
 func (r *rig) apa(token string, args ...string) result {
 	r.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": token, "APA_HOME": r.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(r.t, "http://apa.test", token)}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: r.t.TempDir(), Stdin: strings.NewReader(""),
 		Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handlerTransport{r.srv.Handler()}}}
 	return result{client.Main(args, env), out.String(), errb.String()}

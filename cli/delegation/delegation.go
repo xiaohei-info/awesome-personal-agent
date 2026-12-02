@@ -269,7 +269,7 @@ func delegate(c *client.Ctx, args []string) error {
 	if len(overrides) > 0 {
 		body["overrides"] = map[string]string(overrides)
 	}
-	if *exec != "" { // 随委派登记执行者（§6.17）：{kind, host?, label?, handle?}，harness 取 APA_HARNESS
+	if *exec != "" { // 随委派登记执行者（§6.17）：{kind, host?, label?, handle?}，harness 取钥匙绑定的
 		data, err := readFile(c, *exec)
 		if err != nil || !json.Valid(data) {
 			return usage("--executor must be a JSON file or - with valid JSON", delegateUsage)
@@ -353,7 +353,7 @@ const dispatchUsage = "usage: apa dispatch add (<item> | --assignee <executor> [
 	"attach <dispatch> --parent <item> [--title --summary --body --priority --reason] | untrack <dispatch> | " +
 	"update (<dispatch> | --session <handle>) [--state ended|lost] [--resumable true|false]   (--executor and --handle take a file, - for stdin, or inline JSON)"
 
-// dispatch 写或推进委派记录（§6.17）：harness 取 APA_HARNESS；同会话去重、句柄校验与授权都在内核。
+// dispatch 写或推进委派记录（§6.17）：harness 取钥匙绑定的；同会话去重、句柄校验与授权都在内核。
 // add 不带事项 id 是还没挂到事项上的派活：之后每轮注入都提示，attach 挂上或 untrack 标为不跟踪。
 func dispatch(c *client.Ctx, args []string) error {
 	if len(args) < 1 || (args[0] != "add" && args[0] != "update" && (len(args) < 2 || strings.HasPrefix(args[1], "-"))) {

@@ -67,9 +67,9 @@ func run(c *client.Ctx, args []string) error {
 	if *inFlight {
 		q.Set("in_flight", "1")
 	}
-	// 项目：--project 优先，其次 APA_PROJECT；二者都没有才用当前目录交给内核映射。事项作用域不需要项目。
-	if p := firstNonEmpty(*project, c.Project()); p != "" {
-		q.Set("project", p)
+	// 项目：--project 优先；没有才用当前目录交给内核映射。事项作用域不需要项目。
+	if *project != "" {
+		q.Set("project", *project)
 	} else if *scope != "item" {
 		cwd := *path
 		if cwd == "" {
@@ -97,14 +97,9 @@ func run(c *client.Ctx, args []string) error {
 	}
 
 	cc := c
-	if *session != "" { // 显式会话覆盖 APA_SESSION；内核用同一个头记游标
+	if *session != "" { // 子命令的 --session 与全局 --session 同义，在这里覆盖；内核用同一个头记游标
 		cp := *c
-		cp.Env.Getenv = func(k string) string {
-			if k == client.EnvSession {
-				return *session
-			}
-			return c.Env.Getenv(k)
-		}
+		cp.Session = *session
 		cc = &cp
 	}
 
@@ -121,13 +116,6 @@ func run(c *client.Ctx, args []string) error {
 		return err
 	}
 	return c.Print(out)
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // reportAgentsMD 读 dir 所在 git 检出根目录的 AGENTS.md：带上 origin 与 FileHash，文件不存在报 missing。

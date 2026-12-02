@@ -18,21 +18,15 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
-// 环境变量（§17.4）。
-const (
-	EnvURL            = "APA_URL"
-	EnvToken          = "APA_TOKEN"
-	EnvProject        = "APA_PROJECT"
-	EnvSession        = "APA_SESSION"
-	EnvHarness        = "APA_HARNESS"
-	EnvRun            = "APA_RUN"
-	EnvRunCredentials = "APA_RUN_CREDENTIAL_FILE"
-	EnvRunContext     = "APA_RUN_CONTEXT"
+// EnvAgent is the only identity-related variable the CLI reads (§17.4): a static key name, not a credential.
+// It selects <APA_HOME>/keys/<name>.json when the command line has no --as.
+const EnvAgent = "APA_AGENT"
 
-	runMark = ".apa-run" // 与 kernel/outcall/proc.RunMark 同一约定（§7.7）
+// refusedEnv are variables that once carried the address and token. They are not read any more; seeing one means a host
+// still exports them, so the CLI stops before sending anything instead of quietly connecting with something else (§17.4).
+var refusedEnv = []string{"APA_URL", "APA_TOKEN"}
 
-	apiPrefix = "/v1"
-)
+const apiPrefix = "/v1"
 
 // Env 注入进程环境，测试可替换。
 type Env struct {
@@ -72,12 +66,12 @@ type Ctx struct {
 	Env    Env
 	Pretty bool
 	// Note 是全局 --evidence 的值：只作为说明或结果证据随 item add/transition 进请求体（委派完成须带证据），不参与任何权限判定（§14.3）。
-	Note  string
-	creds *Credentials // 懒解析
+	Note string
+	// Session is the global --session value, sent as X-APA-Session. It is the only source of the session header.
+	Session string
+	as      string       // global --as: key name under <APA_HOME>/keys
+	creds   *Credentials // 懒解析
 }
-
-// Project 返回 APA_PROJECT。
-func (c *Ctx) Project() string { return c.Env.Getenv(EnvProject) }
 
 // Print 把值输出为 JSON（默认紧凑，--pretty 缩进）。
 func (c *Ctx) Print(v any) error { return c.emit(c.Env.Stdout, v) }
@@ -122,12 +116,32 @@ type ExitStatus int
 func (e ExitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
 // Main 运行 CLI 并返回退出码。成功输出到 stdout，错误体（code/why/next）输出到 stderr。
+// Global --as and --session are taken only before the command name, so subcommand flags of the same name keep their meaning;
+// --pretty and --evidence are accepted anywhere.
 func Main(args []string, env Env) int {
-	runEnv, err := withRunContext(env)
-	c := &Ctx{Env: runEnv}
+	c := &Ctx{Env: env}
+	err := refuseEnv(env)
+	if err == nil {
+		err = buildLock(env)
+	}
 	rest := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
+	lead := true
+	for i := 0; i < len(args) && err == nil; i++ {
+		a := args[i]
+		if lead {
+			if name, val, ok := globalFlag(args, &i); ok {
+				switch {
+				case val == nil:
+					err = usage("--"+name+" needs a value", "usage: apa [--as <name>] [--session <id>] <command> ...")
+				case name == "as":
+					c.as = *val
+				default:
+					c.Session = *val
+				}
+				continue
+			}
+		}
+		switch {
 		case a == "--pretty":
 			c.Pretty = true
 		// 本人原话与授权单已取消（§14.3）：--grant 拿掉不发；--evidence 只留作说明/结果证据（Note），不发任何头。
@@ -140,10 +154,11 @@ func Main(args []string, env Env) int {
 			i++
 		case strings.HasPrefix(a, "--grant="):
 		default:
+			lead = false
 			rest = append(rest, a)
 		}
 	}
-	if err == nil { // 显式 APA_URL 与运行上下文冲突时不执行任何命令
+	if err == nil {
 		err = c.dispatch(rest)
 	}
 	if err == nil {
@@ -160,6 +175,36 @@ func Main(args []string, env Env) int {
 	}
 	_ = c.emit(env.Stderr, de)
 	return exitOf(de)
+}
+
+// globalFlag reads --as / --session (also --as=x) at args[*i]. ok is false for anything else; val is nil when the value is missing.
+func globalFlag(args []string, i *int) (name string, val *string, ok bool) {
+	for _, n := range []string{"as", "session"} {
+		switch a := args[*i]; {
+		case a == "--"+n:
+			if *i+1 >= len(args) {
+				return n, nil, true
+			}
+			*i++
+			v := args[*i]
+			return n, &v, true
+		case strings.HasPrefix(a, "--"+n+"="):
+			v := strings.TrimPrefix(a, "--"+n+"=")
+			return n, &v, true
+		}
+	}
+	return "", nil, false
+}
+
+// refuseEnv stops on APA_URL / APA_TOKEN before any command runs (exit 2, nothing sent).
+func refuseEnv(env Env) error {
+	for _, k := range refusedEnv {
+		if env.Getenv(k) != "" {
+			return usage(k+" is set in the environment; the CLI no longer reads the address or token from environment variables",
+				"unset APA_URL and APA_TOKEN; save the key with `apa login --url <url> --token -` (or `apa login --as <name> ...`) and pick it with --as <name> or APA_AGENT")
+		}
+	}
+	return nil
 }
 
 func (c *Ctx) dispatch(args []string) error {
@@ -231,7 +276,10 @@ func (c *Ctx) doWith(ctx context.Context, cr Credentials, hdr map[string]string,
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(cr.URL, "/")+apiPrefix+path, rdr)
 	if err != nil {
-		return usage("APA_URL is not a valid URL", "set APA_URL (or run `apa login --url`) to the kernel address, e.g. http://127.0.0.1:7777")
+		return usage("the saved kernel address is not a valid URL", "run `apa login --url <url> --token -` again with the kernel address, e.g. http://127.0.0.1:7777")
+	}
+	if err := urlLock(cr.URL); err != nil {
+		return err
 	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -245,15 +293,15 @@ func (c *Ctx) doWith(ctx context.Context, cr Credentials, hdr map[string]string,
 	} else if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if s := c.Env.Getenv(EnvSession); s != "" {
-		req.Header.Set("X-APA-Session", s)
+	if c.Session != "" {
+		req.Header.Set("X-APA-Session", c.Session)
 	}
-	if h := c.Env.Getenv(EnvHarness); h != "" {
-		req.Header.Set("X-APA-Harness", h)
+	if testBuild {
+		req.Header.Set(headerBuild, "test")
 	}
 	resp, err := c.Env.HTTP.Do(req)
 	if err != nil {
-		return domain.NewError(codeUnreachable, "the APA kernel is not reachable", "check that `apa serve` is running and APA_URL is correct, then retry later")
+		return domain.NewError(codeUnreachable, "the APA kernel is not reachable", "check that `apa serve` is running and the saved address is correct (`apa whoami`), then retry later")
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -271,7 +319,7 @@ func (c *Ctx) doWith(ctx context.Context, cr Credentials, hdr map[string]string,
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return domain.NewError(domain.CodeInternal, "the kernel returned a response that is not valid JSON", "check that APA_URL points at an APA kernel")
+		return domain.NewError(domain.CodeInternal, "the kernel returned a response that is not valid JSON", "check that the saved address points at an APA kernel (`apa whoami`)")
 	}
 	return nil
 }
@@ -289,7 +337,7 @@ func decodeError(status int, data []byte) error {
 	}
 	code := domain.CodeFromHTTP(status)
 	return domain.NewError(code, fmt.Sprintf("the kernel answered HTTP %d without a standard error body", status),
-		"check that APA_URL points at an APA kernel")
+		"check that the saved address points at an APA kernel (`apa whoami`)")
 }
 
 var knownCodes = map[domain.Code]struct{}{

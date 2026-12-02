@@ -19,6 +19,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -30,6 +31,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	km "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -62,7 +64,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		kitems.Module, km.Module, executors.Module, kdel.Module, core.Module} {
+		kitems.Module, km.Module, executors.Module, kdel.Module, proc.Module, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +179,12 @@ func (w *world) token(kind auth.Kind, executor string) string {
 	w.t.Helper()
 	var secret string
 	if err := w.st.Update(bg, func(tx *store.Tx) error {
-		_, s, err := w.auth.Issue(tx, auth.Spec{Kind: kind, Executor: executor})
+		// worker 与 delegate 钥匙绑定 harness：登记执行者与派活的 harness 取钥匙上的（不再有自报头）。
+		spec := auth.Spec{Kind: kind, Executor: executor}
+		if kind == auth.Worker || kind == auth.Delegate {
+			spec.Harness = "cli-test"
+		}
+		_, s, err := w.auth.Issue(tx, spec)
 		secret = s
 		return err
 	}); err != nil {
@@ -194,7 +201,7 @@ type result struct {
 func (w *world) apa(token, stdin string, args ...string) result {
 	w.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": w.ts.URL, "APA_TOKEN": token, "APA_HOME": w.t.TempDir(), "APA_HARNESS": "cli-test"}
+	vars := map[string]string{"APA_HOME": clienttest.Home(w.t, w.ts.URL, token)}
 	code := client.Main(append([]string{"--evidence", "owner: go ahead"}, args...), client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: w.t.TempDir(),
 		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
 	return result{code, out.String(), errb.String()}
@@ -313,7 +320,7 @@ func TestAllowedExecutors(t *testing.T) {
 	if r := w.apa(dlg, "", "delegate", "--parent", parent, "--assignee", "ghost.cli"); r.code != 21 {
 		t.Fatalf("unknown executor outside the list: %+v", r)
 	}
-	// --executor 随委派登记（harness 取 APA_HARNESS）；不是合法 JSON 是用法错误。
+	// --executor 随委派登记（harness 取钥匙绑定的）；不是合法 JSON 是用法错误。
 	open := w.project(nil)
 	if r := w.apa(dlg, `{"kind":"remote-agent","host":"mbp","label":"x"}`, "delegate", "--parent", w.parent(open), "--assignee", "cli-test.x.mbp", "--executor", "-"); r.code != 0 {
 		t.Fatalf("delegate --executor: %+v", r)

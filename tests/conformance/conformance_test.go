@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"io"
 	"io/fs"
 	"net"
@@ -557,13 +558,23 @@ func TestBinaryExitsWithDocumentedCodes(t *testing.T) {
 	if r := apa(t, home, "", "health"); r.code != 3 {
 		t.Errorf("no credential must exit 3, got %d: %s", r.code, r.stderr)
 	}
-	cmd := exec.Command(buildAPA(t), "health")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "APA_HOME=" + filepath.Join(home, "apa"),
-		"APA_URL=http://127.0.0.1:" + strconv.Itoa(freePort(t)), "APA_TOKEN=x"}
-	err := cmd.Run()
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 7 {
-		t.Errorf("unreachable kernel must exit 7, got %v", err)
+	apaHome := filepath.Join(home, "apa")
+	clienttest.Key(t, apaHome, "", "http://127.0.0.1:"+strconv.Itoa(freePort(t)), "x")
+	run := func(extra ...string) int {
+		cmd := exec.Command(buildAPA(t), "health")
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "APA_HOME=" + apaHome}, extra...)
+		var ee *exec.ExitError
+		if err := cmd.Run(); errors.As(err, &ee) {
+			return ee.ExitCode()
+		}
+		return 0
+	}
+	if code := run(); code != 7 {
+		t.Errorf("unreachable kernel must exit 7, got %d", code)
+	}
+	// 环境里的 APA_URL / APA_TOKEN 不再读：见到即退出码 2，不发请求（§17.4）。
+	if code := run("APA_URL=http://127.0.0.1:1"); code != 2 {
+		t.Errorf("APA_URL in the environment must exit 2, got %d", code)
 	}
 }
 

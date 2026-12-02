@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 )
 
 type handlerTransport struct{ h http.Handler }
@@ -28,7 +29,7 @@ func TestConnectionListPassesThrough(t *testing.T) {
 	})
 	apa := func(args ...string) (int, string) {
 		var out, errb bytes.Buffer
-		vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": "apa_obs_x", "APA_HOME": t.TempDir()}
+		vars := map[string]string{"APA_HOME": clienttest.Home(t, "http://apa.test", "apa_obs_x")}
 		env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(), Stdin: strings.NewReader(""),
 			Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handlerTransport{h}}}
 		return client.Main(args, env), out.String() + errb.String()

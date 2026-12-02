@@ -304,7 +304,7 @@ func TestKeyringFromCredentialsFileReachesOnlyTool(t *testing.T) {
 }
 
 func TestWhitelistEnv(t *testing.T) {
-	got := whitelistEnv([]string{"PATH=/bin", "HOME=/h", "XDG_CONFIG_HOME=/c", "SECRET=1", "APA_TOKEN=2"})
+	got := whitelistEnv([]string{"PATH=/bin", "HOME=/h", "XDG_CONFIG_HOME=/c", "SECRET=1", "APA_EXT_KEY=2"})
 	if strings.Join(got, ",") != "PATH=/bin,HOME=/h,XDG_CONFIG_HOME=/c" {
 		t.Fatal(got)
 	}

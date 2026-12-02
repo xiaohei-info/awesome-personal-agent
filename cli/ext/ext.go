@@ -7,7 +7,7 @@
 //
 //	kind: channel          # channel | export | webhook
 //	description: 一句话说明
-//	command: [./run.sh]    # 在该目录下执行；run 原样传递当前进程环境（含 APA_URL 与 ext 自己的密钥）
+//	command: [./run.sh]    # 在该目录下执行；run 原样传递当前进程环境（含 APA_EXT_URL 与 ext 自己的密钥 APA_EXT_KEY）
 package ext
 
 import (

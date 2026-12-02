@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/guide"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
@@ -98,7 +99,7 @@ func runGuideAs(t *testing.T, body string, args ...string) string {
 		_, _ = w.Write([]byte(body))
 	})
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": "t", "APA_HOME": t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(t, "http://apa.test", "t")}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(),
 		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handler{h}}}
 	if code := client.Main(append([]string{"guide"}, args...), env); code != 0 {
@@ -169,7 +170,7 @@ func TestTemplateComesFromTheKernel(t *testing.T) {
 		}
 	})
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": "t", "APA_HOME": t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(t, "http://apa.test", "t")}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(),
 		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handler{h}}}
 	if code := client.Main([]string{"guide", "--template"}, env); code != 0 || !strings.HasPrefix(out.String(), "CUSTOM-STANDING\n") || !strings.Contains(out.String(), "Your card") {

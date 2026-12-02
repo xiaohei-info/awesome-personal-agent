@@ -22,7 +22,7 @@ func TestHelpOnEveryCommand(t *testing.T) {
 	run := func(args ...string) (int, string, string) {
 		var out, errw bytes.Buffer
 		code := client.Main(args, client.Env{Getenv: func(k string) string {
-			return map[string]string{"APA_URL": "http://127.0.0.1:1", "APA_TOKEN": "t", "APA_HOME": "/nonexistent"}[k]
+			return map[string]string{"APA_HOME": "/nonexistent"}[k]
 		}, Stdout: &out, Stderr: &errw, HTTP: &http.Client{Transport: noNetwork{t}}})
 		return code, out.String(), errw.String()
 	}

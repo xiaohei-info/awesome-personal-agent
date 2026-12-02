@@ -94,7 +94,7 @@ func dataDirCheck(l config.Layout, in Input, led *ledger, openErr error) kdoctor
 	if st.Mode().Perm()&0o022 != 0 {
 		bad = append(bad, fmt.Sprintf("the data directory is writable by other users (mode %04o)", st.Mode().Perm()))
 	}
-	for _, d := range []string{l.Sources, l.WebhookKeys, l.RunCredentials} { // 含凭据的目录
+	for _, d := range []string{l.Sources, l.WebhookKeys} { // 含凭据的目录
 		if s, err := os.Stat(d); err == nil && s.Mode().Perm()&0o077 != 0 {
 			bad = append(bad, fmt.Sprintf("%s holds credentials but is accessible to other users (mode %04o)", filepath.Base(d), s.Mode().Perm()))
 		}

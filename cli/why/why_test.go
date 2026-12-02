@@ -14,6 +14,7 @@ import (
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
 	apiwhy "github.com/xiaohei-info/awesome-personal-agent/api/why"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
@@ -21,6 +22,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/record"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -52,7 +54,7 @@ func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, kitems.Module, core.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, kitems.Module, proc.Module, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +132,7 @@ type result struct {
 func (r *rig) apa(token string, args ...string) result {
 	r.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": token, "APA_HOME": r.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(r.t, "http://apa.test", token)}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: r.t.TempDir(), Stdin: strings.NewReader(""),
 		Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handlerTransport{r.srv.Handler()}}}
 	code := client.Main(args, env)
@@ -299,7 +301,7 @@ func TestWhyDeniedPrintsFourLines(t *testing.T) {
 			`{"at":"2026-11-26T09:00:00Z","object":"settings:credentials","action":"change_settings","group":"owner","exit":20,"owner_only":true,"web_url":"/settings/agents"}]}`))
 	})
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": "t", "APA_HOME": t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(t, "http://apa.test", "t")}
 	code := client.Main([]string{"why", "denied", "--pretty"}, client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(),
 		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handlerTransport{h}}})
 	if code != 0 {

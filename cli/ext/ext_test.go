@@ -26,7 +26,7 @@ func TestHelperExt(t *testing.T) {
 }
 
 func helperExt(mode string) int {
-	base, key := os.Getenv("APA_URL")+"/v1", os.Getenv("APA_EXT_KEY")
+	base, key := os.Getenv("APA_EXT_URL")+"/v1", os.Getenv("APA_EXT_KEY")
 	call := func(method, path string, body any) (int, []byte) {
 		var rdr io.Reader
 		if body != nil {
@@ -159,8 +159,8 @@ func TestListRejectsBrokenManifest(t *testing.T) {
 }
 
 func TestRunStartsExtInItsDirWithEnvAndPropagatesFailure(t *testing.T) {
-	root := writeExt(t, "echo", "kind: webhook\ncommand: [sh, -c, 'echo \"$APA_URL $(basename $PWD)\"']\n")
-	t.Setenv("APA_URL", "http://kernel.test")
+	root := writeExt(t, "echo", "kind: webhook\ncommand: [sh, -c, 'echo \"$APA_EXT_URL $(basename $PWD)\"']\n")
+	t.Setenv("APA_EXT_URL", "http://kernel.test")
 	code, out, _ := apa(t, "ext", "run", "echo")
 	if code != 0 || strings.TrimSpace(out) != "http://kernel.test echo" {
 		t.Fatalf("code=%d out=%q", code, out)

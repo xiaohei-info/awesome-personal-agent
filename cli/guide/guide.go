@@ -23,7 +23,10 @@ func init() { client.Register("guide", "usage: apa guide [--template]", run) }
 // 含义与退出码表以设计 §17.3 为准。
 const guideText = `APA: personal agent ledger. The ledger is the only source of truth; this CLI is a thin client of the kernel.
 
-Setup: apa login --url <url> --token <token|->   (env: APA_URL APA_TOKEN APA_PROJECT APA_SESSION APA_SESSION_KIND APA_RUN APA_HOME)
+Setup: apa login --url <url> --token <token|-> [--as <name>]   (default login, or one key per Agent under APA_HOME/keys)
+Identity: apa [--as <name>] [--session <id>] <command> ... ; without --as the key named by APA_AGENT, else the default login.
+          One source only, never merged; a missing key is exit 3. APA_URL / APA_TOKEN in the environment are refused (exit 2).
+          apa whoami shows which key file, address, Agent and session this call uses.
 Output: JSON on stdout (--pretty to indent). Errors: JSON {code, why, next} on stderr; follow "next".
 
 Commands:

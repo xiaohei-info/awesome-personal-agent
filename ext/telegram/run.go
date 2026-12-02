@@ -17,12 +17,12 @@ import (
 
 // 环境变量：
 //
-//	APA_URL        内核地址（必填）
+//	APA_EXT_URL    内核地址（必填）
 //	APA_EXT_KEY    本渠道的 ext 密钥，Web 签发（必填）
 //	TG_BOT         Bot token（必填；与本人 harness 用的 Bot 分开，同一 Bot 不能有两个长轮询消费者）
 //	TG_CHAT        本人的会话 id（必填，整数）
 //	TG_API         Bot API 地址，缺省官方
-//	APA_WEB_URL    相对 Web 链接的前缀，缺省 APA_URL
+//	APA_WEB_URL    相对 Web 链接的前缀，缺省 APA_EXT_URL
 //	APA_EXT_STATE  发送记录文件，缺省 $XDG_STATE_HOME/apa/ext-telegram.json（再缺省 ~/.local/state）
 //	APA_EXT_CHECK  1 时进入 `apa ext check` 自测模式：用本地 Bot API 替身和临时状态，不碰真实 Telegram 与真实状态
 
@@ -36,7 +36,7 @@ const (
 // Main 读取环境并运行到 ctx 结束。st 为 nil 时用状态文件；测试可注入。
 func Main(ctx context.Context, env func(string) string, stderr io.Writer, st Store) error {
 	lg := log.New(stderr, "telegram-ext: ", log.LstdFlags)
-	cfg := Config{APAURL: env("APA_URL"), APAKey: env("APA_EXT_KEY"), BotToken: env("TG_BOT"), BotAPI: env("TG_API"), WebBase: env("APA_WEB_URL"), Zh: env("APA_LANG") == "zh"}
+	cfg := Config{APAURL: env("APA_EXT_URL"), APAKey: env("APA_EXT_KEY"), BotToken: env("TG_BOT"), BotAPI: env("TG_API"), WebBase: env("APA_WEB_URL"), Zh: env("APA_LANG") == "zh"}
 
 	if env("APA_EXT_CHECK") == "1" {
 		fb, err := fakebot.New()
