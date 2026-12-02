@@ -429,6 +429,12 @@ func (s *Service) rulesOne(ctx context.Context, id command.Identity, sn snapshot
 	if err != nil {
 		return false, false, err
 	}
+	if src.HandlingMode == domain.HandlingCalendarOnly { // 切到只上日历前入队的积压：不归属、不跑规则，就地处置为 ignored（§9.3）
+		if _, err := call(rulesIn{Event: ev.ID, Disposition: domain.DispositionIgnored, Reason: CalendarOnlyReason}); err != nil {
+			return false, false, err
+		}
+		return false, true, nil
+	}
 	m, merr := s.match(src, ev)
 	if s.o.Intercept != nil {
 		onUpdate := ""

@@ -56,6 +56,8 @@ const (
 
 	// ChoiceIgnore 是 verdict 里表示"不值得建议"的取值（选择题的枚举 ignore 同义）。
 	ChoiceIgnore = "ignore"
+	// CalendarOnlyReason 是"只上日历"来源的事件落账时的处置理由（§9.3）。
+	CalendarOnlyReason = "source is calendar only"
 	// UseUrgent 是统一 judge 第二题（急不急）在判断记录里的用途。
 	UseUrgent = "inbound_urgent"
 
@@ -531,6 +533,10 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 	src, err := sn.source(ev.SourceID)
 	if err != nil {
 		return err
+	}
+	if src.HandlingMode == domain.HandlingCalendarOnly {
+		// 只上日历（§9.3）：不做跟进归属、不跑规则、不调模型、不进队列；事件留在账本里供日历页读取。
+		return s.dispose(ctx, nil, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionIgnored, Reason: CalendarOnlyReason})
 	}
 	var hint string
 	m, merr := s.match(src, ev)
