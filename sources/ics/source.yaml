@@ -1,0 +1,5 @@
+# Integration declaration (main document §9.1). Each subscribed calendar is its own registration, named at registration.
+program: ics-source
+default: {zh: 订阅的日历, en: Subscribed calendar}
+# Sender (Appendix D.1): the organizer is written by whoever publishes the feed and cannot be verified.
+sender: {trust: unverified}

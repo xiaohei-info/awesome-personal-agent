@@ -4,7 +4,9 @@ go 1.26.0
 
 require (
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
+	github.com/arran4/golang-ical v0.3.8
 	github.com/go-telegram/bot v1.27.0
+	github.com/teambition/rrule-go v1.8.2
 	golang.org/x/net v0.62.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.61.1
