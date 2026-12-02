@@ -219,3 +219,51 @@ func TestWhoamiReportsKeyFileAndKernelIdentity(t *testing.T) {
 		t.Fatalf("missing key: %+v", r)
 	}
 }
+
+// Falling to the default login says whose key it is on stderr (the incident: an Agent's terminal silently wrote as another
+// Agent); stdout stays the command's JSON. --as / APA_AGENT never warn. A login under a name that is not the key's Agent warns.
+func TestDefaultLoginWarnsWhoseKeyItIs(t *testing.T) {
+	f := newFake(t, "good", "hermes-key", "alma-key")
+	home := t.TempDir()
+	if r := apa(t, map[string]string{}, home, "", "login", "--url", f.URL, "--token", "hermes-key"); r.code != 0 || !strings.Contains(r.out, `"agent":"hermes"`) || r.errOut != "" {
+		t.Fatalf("login: %+v", r)
+	}
+	r := apa(t, map[string]string{}, home, "", "items")
+	if r.code != 0 || !strings.HasPrefix(r.out, `{"items"`) || !strings.Contains(r.errOut, "apa: warning:") || !strings.Contains(r.errOut, `Agent "hermes"`) {
+		t.Fatalf("default login must name its Agent on stderr: %+v", r)
+	}
+	if r := apa(t, map[string]string{}, home, "", "login", "--as", "alma", "--url", f.URL, "--token", "alma-key"); r.code != 0 || r.errOut != "" {
+		t.Fatalf("login --as alma: %+v", r)
+	}
+	if r := apa(t, map[string]string{"APA_AGENT": "alma"}, home, "", "items"); r.code != 0 || r.errOut != "" {
+		t.Fatalf("APA_AGENT must not warn: %+v", r)
+	}
+	if r := apa(t, map[string]string{}, home, "", "--as", "alma", "items"); r.code != 0 || r.errOut != "" {
+		t.Fatalf("--as must not warn: %+v", r)
+	}
+	if r := apa(t, map[string]string{}, home, "", "items"); !strings.Contains(r.errOut, "keys saved on this host: alma") {
+		t.Fatalf("warning should list the named keys: %+v", r)
+	}
+
+	// The wrong Agent's key saved under a name: saved (the name is the owner's), but said.
+	r = apa(t, map[string]string{}, home, "", "login", "--as", "codex", "--url", f.URL, "--token", "hermes-key")
+	if r.code != 0 || !strings.Contains(r.errOut, `the key saved as "codex" belongs to Agent "hermes"`) {
+		t.Fatalf("mismatched login: %+v", r)
+	}
+
+	// A default login not bound to any Agent does not warn; an old file without the record warns only when named keys exist.
+	if r := apa(t, map[string]string{}, home, "", "login", "--url", f.URL, "--token", "good"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r := apa(t, map[string]string{}, home, "", "items"); r.code != 0 || r.errOut != "" {
+		t.Fatalf("unbound default login must not warn: %+v", r)
+	}
+	legacy := keyed(t, f.URL, "good")
+	if r := apa(t, map[string]string{}, legacy, "", "items"); r.code != 0 || r.errOut != "" {
+		t.Fatalf("single key, nothing to confuse: %+v", r)
+	}
+	writeKey(t, legacy, "alma", f.URL, "alma-key")
+	if r := apa(t, map[string]string{}, legacy, "", "items"); r.code != 0 || !strings.Contains(r.errOut, "not recorded") || !strings.Contains(r.errOut, "alma") {
+		t.Fatalf("unrecorded default login beside named keys: %+v", r)
+	}
+}

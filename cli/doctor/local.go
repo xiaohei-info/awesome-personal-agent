@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/backup"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
 	kdoctor "github.com/xiaohei-info/awesome-personal-agent/kernel/doctor"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -248,6 +250,11 @@ func hostChecks(ctx context.Context, in Input, f kdoctor.Facts) (host, overlaps 
 			why = append(why, "the confirmed Agent background-run declaration is not executable: its command does not exist on this host")
 			next = append(next, "fix the start command in the Agent's declaration and confirm it again in Web")
 		}
+		if code, w, n := agentKey(in.Home, rec.Harness, f.AgentKeys, d.Data); code != "" {
+			d.Status = kdoctor.Worst(d.Status, kdoctor.Warning)
+			problems = append(problems, code)
+			why, next = append(why, w), append(next, n)
+		}
 		if sc := rec.Declaration.Selfcheck; sc != nil {
 			out, err := runSelfcheck(ctx, sc.Command, env)
 			if err != nil {
@@ -308,6 +315,31 @@ func hostChecks(ctx context.Context, in Input, f kdoctor.Facts) (host, overlaps 
 	}
 	sort.Slice(overlaps.Details, func(i, j int) bool { return overlaps.Details[i].Subject < overlaps.Details[j].Subject })
 	return host, overlaps
+}
+
+// agentKey 核对 Agent 有没有能用的钥匙（§11.5、§17.4）：账本里给它签过没吊销的钥匙，本机有按它的名字保存的钥匙文件，
+// 文件里存的是它自己的钥匙（`apa login` 记下的所属 Agent；旧文件没记就不比）。缺了它，插件的调用被拒、终端里的 apa
+// 退出码 3 或落到默认登录、记到别的 Agent 名下。都好时返回空。
+func agentKey(home, agent string, issued map[string]int, data map[string]any) (code, why, next string) {
+	login := "run `apa login --as " + agent + " --url <url> --token -` as the account that runs the Agent"
+	if issued[policy.AgentKey(agent)] == 0 {
+		return kdoctor.CodeHostKeyMissing, "no key is issued to this Agent, so its plugin and terminal cannot write to the ledger as itself",
+			"issue a key for this Agent in Web (Settings › Agents), then " + login
+	}
+	file := client.KeyPath(home, agent)
+	data["key_file"] = file
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return kdoctor.CodeHostKeyFileMissing, "this host has no key file for the Agent, so its plugin calls are refused and a terminal apa uses another key or fails",
+			login
+	}
+	var saved client.Credentials
+	if json.Unmarshal(b, &saved) == nil && saved.Agent != nil && *saved.Agent != "" && policy.AgentKey(*saved.Agent) != policy.AgentKey(agent) {
+		data["key_agent"] = *saved.Agent
+		return kdoctor.CodeHostKeyWrongAgent, "the key file holds another Agent's key, so writes through it are recorded as that Agent",
+			"issue a key for this Agent in Web (Settings › Agents), then " + login
+	}
+	return "", "", ""
 }
 
 // pluginLinks 核对 deploy/launchd/update.sh 切过的宿主插件链接（记在 <插件根>/links）是否都指向本二进制那一版的安装目录：

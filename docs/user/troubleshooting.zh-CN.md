@@ -10,6 +10,7 @@ English version: [English](troubleshooting.md)
 |---|---|---|
 | 每条 `apa` 命令都以退出码 2 结束并提到 `APA_URL` 或 `APA_TOKEN` | 环境里还留着旧的地址或 token；CLI 不再读取它们，所以拒绝而不是猜 | 从终端或 harness 的配置里删掉（常驻网关要重启才会忘掉），再用 `apa login` 或 `apa login --as <名字>` 保存钥匙 |
 | `apa` 提示没有凭据，或 `apa whoami` 显示的 Agent 不对 | 选中的钥匙文件不存在：`--as <名字>` 或 `APA_AGENT=<名字>` 指向一把从没保存过的钥匙；CLI 不会退回别的钥匙 | 在那台主机上执行 `apa login --as <名字> --url <地址> --token -`，或改正名字 |
+| `apa` 在 stderr 打出 `apa: warning: ... uses the default login` | 没给 `--as` 也没设 `APA_AGENT`，这次用的是 `<APA_HOME>/credentials.json`，而它是别的 Agent 的钥匙；账本会记在那个 Agent 名下 | 在 harness 里于其配置写 `APA_AGENT=<名字>`，并用 `apa login --as <名字>` 保存它自己的钥匙；自己用时换一把不属于任何 Agent 的钥匙登录。`apa doctor` 会列出缺钥匙或钥匙存错名字的 Agent |
 | `apa serve` 拒绝启动，提示 `public_url` | 监听地址不是本机，但没有配置 https 的 `public_url` | 在 `config.yaml` 写上 https 的 `public_url`，或改回只监听本机 |
 | `apa serve` 拒绝启动，提示数据结构版本 | 二进制比账本旧；旧版本拒绝打开版本更高的账本 | 换用匹配的新版本二进制；需要退回旧版本见[升级与回退](upgrade.zh-CN.md) |
 | 登录返回 429 | 同一来源地址连续失败 5 次后锁定 15 分钟 | 等待 15 分钟；忘记口令时在主机上运行 `apa init --reset-password`，账本不动 |

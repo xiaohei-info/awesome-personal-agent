@@ -51,6 +51,12 @@ func newFake(t *testing.T, goodTokens ...string) *fake {
 		switch r.URL.Path {
 		case "/v1/items":
 			_, _ = w.Write([]byte(`{"items":[{"id":"i1","title":"T"}]}`))
+		case "/v1/whoami": // 令牌形如 <agent>-key 的属于该 Agent，其余不属于任何 Agent
+			agent, _ := strings.CutSuffix(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "-key")
+			if !strings.HasSuffix(r.Header.Get("Authorization"), "-key") {
+				agent = ""
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"agent": agent})
 		case "/v1/html":
 			w.WriteHeader(502)
 			_, _ = w.Write([]byte(`<html>secret ledger text</html>`))

@@ -97,6 +97,11 @@ const (
 	CodeHostHeadlessMissing  = "host_headless_missing"
 	CodeHostSelfcheckFailed  = "host_selfcheck_failed"
 	CodeHostHookMissing      = "host_hook_missing"
+	// Agent 的钥匙（对象一级，与上面几项同一个 Detail）：账本里没给它签过可用的钥匙；本机没有它的钥匙文件
+	// （<APA_HOME>/keys/<Agent>.json）；钥匙文件里存的是别的 Agent 的钥匙。Data["key_file"] 为该文件，Data["key_agent"] 为文件里记的 Agent。
+	CodeHostKeyMissing     = "host_key_missing"
+	CodeHostKeyFileMissing = "host_key_file_missing"
+	CodeHostKeyWrongAgent  = "host_key_wrong_agent"
 	// 宿主插件链接（对象一级，Subject "plugin links"）；Data["installed"] 为本版插件的安装目录，Data["stale"] 为没指向它的链接
 	CodeHostPluginsCurrent = "host_plugins_current"
 	CodeHostPluginsStale   = "host_plugins_stale"
