@@ -802,11 +802,11 @@ https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/
     btn.setAttribute("aria-label", z ? "Switch to English" : "切换到中文");
   }
 
-  // Choice order: ?lang=, then the saved choice, then the browser language (same rule as the Web console).
+  // Choice order: ?lang=, then the saved choice, then English. The browser language is not consulted.
   const q = new URLSearchParams(location.search).get("lang");
   let saved = null;
   try { saved = localStorage.getItem("apa-site-lang"); } catch (e) {}
-  let lang = q === "zh" || q === "en" ? q : saved || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  let lang = q === "zh" || q === "en" ? q : saved || "en";
   apply(lang);
   btn.addEventListener("click", () => {
     lang = lang === "zh" ? "en" : "zh";

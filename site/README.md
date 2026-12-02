@@ -19,7 +19,8 @@ python3 -m http.server 8000 --directory site   # then open http://127.0.0.1:8000
 ```
 
 Opening `site/index.html` directly from disk also works. Append `?lang=zh` or `?lang=en` to force a language; otherwise
-the page uses the visitor's last choice, then the browser language.
+the page uses the visitor's last choice, then English. The browser language is not consulted, so crawlers and
+first-time visitors always get the English page.
 
 ## Language
 
