@@ -29,7 +29,7 @@ export APA_AGENT=alma    # a name, not a credential: it only picks <APA_HOME>/ke
 
 The plugin's own calls always name the key (`apa --as <agentName>`, setting `agentName`, default `alma`) and pass the calling thread as `--session`. The `apa` CLI refuses to run (exit 2) while `APA_URL` or `APA_TOKEN` is set, so remove them from Alma's environment if an older setup put them there.
 
-If the key file is missing, the key is refused, or `apa` cannot be run, the plugin says so in Alma: a warning notification at startup, and, when an `apa` call fails for that reason, one `[APA plugin]` note per conversation asking the Agent to tell you. Without the key file, conversation capture, the wake poller and the startup declaration are off. `apa whoami` shows which key file, address and Agent a call uses.
+If the key file is missing, the key is refused, the key saved as `alma` belongs to another Agent (checked at startup with `apa whoami`; Alma's writes would be recorded as that Agent), or `apa` cannot be run, the plugin says so in Alma: a warning notification at startup, and, when an `apa` call fails for that reason, one `[APA plugin]` note per conversation asking the Agent to tell you. Without the key file, conversation capture, the wake poller and the startup declaration are off. `apa whoami` shows which key file, address and Agent a call uses.
 
 ## What Is Included
 

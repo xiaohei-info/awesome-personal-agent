@@ -26,6 +26,23 @@ export const INSTRUCTION_VERSION = 9;
 export const SETUP_HINT =
   "Issue a key for Alma in APA Web (Settings › Agents) and save it with `apa login --as alma --url <url> --token -` (plugin README, step 1).";
 
+/**
+ * The sentence to show when `apa --as <name> whoami` says the key saved under the plugin's name belongs to another Agent,
+ * else "". Alma's writes would then be recorded as that Agent, which is easy to miss without being told.
+ */
+export function keyOwnerProblem(res, name) {
+  if (!res?.ok) return "";
+  let who;
+  try {
+    who = JSON.parse(res.stdout);
+  } catch {
+    return "";
+  }
+  // A key of another declaration of Alma (harness "alma") is fine; so is one whose Agent is the name it was saved under.
+  if (!who?.agent || who.agent === name || who.harness === "alma") return "";
+  return `The APA key saved as "${name}" belongs to Agent "${who.agent}", so Alma's writes are recorded as "${who.agent}". Issue a key for Alma in APA Web (Settings › Agents) and save it with \`apa login --as ${name} --url <url> --token -\`.`;
+}
+
 /** The sentence to show when an `apa` result means the plugin is not set up, else "". */
 export function setupProblem(res) {
   if (res?.exit_code === 3) return `APA refused the call: the key is missing, revoked or expired. ${SETUP_HINT}`;

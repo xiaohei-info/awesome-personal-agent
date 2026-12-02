@@ -4,9 +4,9 @@
  * Loaded by Alma from `~/.config/alma/plugins/apa-alma/manifest.json` (`main: "main.mjs"`).
  * Exports `activate(context)` returning `{ dispose() }`.
  */
-import { keyProblem, runApa } from "./lib/apa.mjs";
+import { agentName, keyProblem, runApa } from "./lib/apa.mjs";
 import { createCapturer } from "./lib/capture.mjs";
-import { SETUP_HINT, createInjector, setupProblem } from "./lib/inject.mjs";
+import { SETUP_HINT, createInjector, keyOwnerProblem, setupProblem } from "./lib/inject.mjs";
 import { createReceiptCapturer } from "./lib/receipt.mjs";
 import { createStanding } from "./lib/standing.mjs";
 import { buildDeclaration, createToolbox, discoverModels } from "./lib/tools.mjs";
@@ -139,7 +139,10 @@ export async function activate(context) {
   const checkSetup = async () => {
     const missing = keyProblem(pluginConfig);
     let problem = missing ? `${missing}. ${SETUP_HINT}` : "";
-    if (!problem) problem = setupProblem(await runApa(["executors"], { config: pluginConfig }));
+    if (!problem) {
+      const who = await runApa(["whoami"], { config: pluginConfig });
+      problem = setupProblem(who) || keyOwnerProblem(who, agentName(pluginConfig));
+    }
     if (!problem) {
       const unchosen = wake.readiness().missing.find((m) => m.how && /wakeMode/.test(m.how.en));
       if (unchosen) context?.ui?.showWarning?.(`APA plugin: ${unchosen.zh}。${unchosen.how.zh}`);
