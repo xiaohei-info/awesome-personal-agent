@@ -18,12 +18,13 @@ function sandbox(t) {
 }
 
 /** One plugin process: returns a `send` that reports the injected text and the apa calls of that turn. */
-function processOf(env, { config = null, standing = null, context = () => ({ ok: true, exit_code: 0, stdout: "[APA CTX]" }) } = {}) {
+function processOf(env, { config = null, standing = null, instructionVersion, context = () => ({ ok: true, exit_code: 0, stdout: "[APA CTX]" }) } = {}) {
   const calls = [];
   const injector = createInjector({
     baseEnv: env,
     config,
     standing,
+    instructionVersion,
     logger: { warn() {} },
     runApaFn: async (args) => {
       calls.push(args);
@@ -75,7 +76,7 @@ test("a restart pulls the full workbench on a new cursor and does not repeat the
 test("the instruction version can be overridden, and a failed fresh pull is retried as fresh", async (t) => {
   const { env } = sandbox(t);
   let up = false;
-  const p = processOf({ ...env, APA_INSTRUCTION_VERSION: "3" }, { context: () => (up ? { ok: true, exit_code: 0, stdout: "" } : { ok: false, exit_code: 7, stdout: "" }) });
+  const p = processOf(env, { instructionVersion: 3, context: () => (up ? { ok: true, exit_code: 0, stdout: "" } : { ok: false, exit_code: 7, stdout: "" }) });
   assert.equal((await p.send()).instruction, "3");
   up = true;
   const retried = await p.send();
@@ -134,7 +135,7 @@ test("a missing key or CLI is said once per thread", async (t) => {
   const { env } = sandbox(t);
   const p = processOf(env, { context: () => ({ ok: false, exit_code: 3, stdout: "", stderr: "unauthenticated" }) });
   const first = await p.send();
-  assert.match(first.text, /^\[APA plugin\] APA is not connected.*key is missing.*APA_URL and APA_TOKEN/);
+  assert.match(first.text, /^\[APA plugin\] APA is not connected.*key is missing.*apa login --as alma/);
   assert.equal(first.guide, false);
   assert.equal((await p.send()).text, "hi");
   const noCli = processOf(env, { context: () => ({ ok: false, exit_code: -1, stdout: "", stderr: "cannot run apa: spawn apa ENOENT" }) });

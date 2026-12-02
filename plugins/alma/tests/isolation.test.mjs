@@ -1,14 +1,14 @@
-// Credential isolation between Alma threads that share one plugin process (Blocker 1) and
-// apa_wake_cli misuse (Blocker 2). `apa` is a stand-in that prints the identity it was started with,
-// so these tests see exactly what the real runApa would hand the CLI.
+// What the plugin hands the apa CLI: always `--as <agentName>`, the calling thread as `--session`, and the
+// environment as it is (no APA variable added or swapped). `apa` is a stand-in that prints its argv and the
+// APA_* variables it was started with.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { bindThread } from "../lib/run_context.mjs";
+import { apaHttp, keyProblem, runApa } from "../lib/apa.mjs";
+import { bindThread } from "../lib/headless.mjs";
 import { createToolbox } from "../lib/tools.mjs";
-import { createWakeService } from "../lib/wake.mjs";
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-iso-"));
@@ -16,27 +16,20 @@ function fixture() {
   fs.writeFileSync(
     bin,
     `#!${process.execPath}
-const e = process.env;
-process.stdout.write(JSON.stringify({ ctx: e.APA_RUN_CONTEXT || "", run: e.APA_RUN || "", token: e.APA_TOKEN || "", session: e.APA_SESSION || "" }));
+const apa = Object.keys(process.env).filter((k) => k.startsWith("APA_")).sort();
+process.stdout.write(JSON.stringify({ argv: process.argv.slice(2), apa }));
 `,
     { mode: 0o755 },
   );
-  const env = {
-    APA_ALMA_STATE_DIR: path.join(root, "state"),
-    APA_BIN: bin,
-    APA_URL: "http://127.0.0.1:7777",
-    APA_TOKEN: "tok_host_standing",
-    PATH: process.env.PATH,
-  };
-  const ctx = {};
+  const env = { ALMA_CONFIG_DIR: path.join(root, "alma"), APA_HOME: path.join(root, "apa-home"), PATH: process.env.PATH };
   for (const name of ["a", "b"]) {
     const runDir = path.join(root, `run-${name}`);
     fs.mkdirSync(runDir);
-    ctx[name] = path.join(runDir, "run-context.json");
-    fs.writeFileSync(ctx[name], JSON.stringify({ run: `run_${name}`, run_dir: runDir, work_dir: runDir }));
-    bindThread(`th_${name}`, { runContextPath: ctx[name], runId: `run_${name}`, accessTier: "read" }, env);
+    fs.writeFileSync(path.join(runDir, "note.txt"), `run ${name}`);
+    bindThread(`th_${name}`, { runId: `run_${name}`, runDir, workDir: runDir, accessTier: "read" }, env);
   }
-  return { root, env, ctx, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  const config = { apaBin: bin };
+  return { root, env, config, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
 async function willExecute(toolbox, tool, threadId, args = {}) {
@@ -45,109 +38,87 @@ async function willExecute(toolbox, tool, threadId, args = {}) {
   return out;
 }
 
-// What Alma hands execute: the args a hook replaced, else the model's own.
 const execArgs = (out, args = {}) => out.args ?? args;
+const stdoutOf = (res) => JSON.parse(JSON.parse(res).stdout);
 
-test("overlapping apa_* calls from two bound threads each run under their own run context", async () => {
+test("overlapping apa_* calls from two threads each carry their own session and Alma's key name", async () => {
   const fx = fixture();
   try {
-    const toolbox = createToolbox({ baseEnv: fx.env });
+    const toolbox = createToolbox({ baseEnv: fx.env, config: fx.config });
     const { apa_executors: tool } = toolbox.toolDefs();
     const name = "plugin--apa-alma--apa_executors";
 
     // Both calls pass tool.willExecute before either executes; they then run in reverse order,
-    // and the first call's tool.didExecute lands before the second one executes.
+    // and the second call's tool.didExecute lands before the first one executes.
     const outA = await willExecute(toolbox, name, "th_a");
     const outB = await willExecute(toolbox, name, "th_b");
-    const resB = JSON.parse(JSON.parse(await tool.execute(execArgs(outB), { threadId: "" })).stdout);
+    const resB = stdoutOf(await tool.execute(execArgs(outB), { threadId: "" }));
     toolbox.forgetCall(execArgs(outB));
-    const resA = JSON.parse(JSON.parse(await tool.execute(execArgs(outA), { threadId: "" })).stdout);
+    const resA = stdoutOf(await tool.execute(execArgs(outA), { threadId: "" }));
 
-    assert.deepEqual(resB, { ctx: fx.ctx.b, run: "run_b", token: "", session: "th_b" });
-    assert.deepEqual(resA, { ctx: fx.ctx.a, run: "run_a", token: "", session: "th_a" });
-
-    // Same again with a didExecute between the two executes (the old queue dropped the second thread here)
-    const outA2 = await willExecute(toolbox, name, "th_a");
-    const outB2 = await willExecute(toolbox, name, "th_b");
-    JSON.parse(await tool.execute(execArgs(outA2), { threadId: "" }));
-    toolbox.forgetCall(execArgs(outA2));
-    const resB2 = JSON.parse(JSON.parse(await tool.execute(execArgs(outB2), { threadId: "" })).stdout);
-    assert.deepEqual(resB2, { ctx: fx.ctx.b, run: "run_b", token: "", session: "th_b" });
+    assert.deepEqual(resB, { argv: ["--as", "alma", "--session", "th_b", "executors"], apa: ["APA_HOME"] });
+    assert.deepEqual(resA, { argv: ["--as", "alma", "--session", "th_a", "executors"], apa: ["APA_HOME"] });
   } finally {
     fx.cleanup();
   }
 });
 
-test("an apa_* call whose thread is unknown is refused and never gets the host token", async () => {
+test("a call whose thread is unknown runs without a session; forged and reused call keys name no thread", async () => {
   const fx = fixture();
   try {
-    const toolbox = createToolbox({ baseEnv: fx.env });
+    const toolbox = createToolbox({ baseEnv: fx.env, config: { ...fx.config, agentName: "alma-work" } });
     const { apa_executors: tool, apa_read_file: readFile } = toolbox.toolDefs();
 
     for (const args of [{}, { __apa_call: "forged-key" }]) {
-      const res = JSON.parse(await tool.execute(args, { threadId: "" }));
-      assert.equal(res.ok, false);
-      assert.doesNotMatch(res.stdout, /tok_host_standing/);
-      assert.match(res.stderr, /refusing/);
-      assert.equal(JSON.parse(await readFile.execute({ ...args, path: "run-context.json" }, { threadId: "" })).ok, false);
+      assert.deepEqual(stdoutOf(await tool.execute(args, { threadId: "" })).argv, ["--as", "alma-work", "executors"]);
+      // The read-only file tools serve headless runs only
+      assert.equal(JSON.parse(await readFile.execute({ ...args, path: "note.txt" }, { threadId: "" })).ok, false);
     }
 
-    // A key the model wrote itself is dropped by tool.willExecute; a key is used once
     const out = await willExecute(toolbox, "plugin--apa-alma--apa_executors", "th_a", { __apa_call: "forged-key" });
     assert.notEqual(out.args.__apa_call, "forged-key");
-    JSON.parse(await tool.execute(out.args, { threadId: "" }));
-    assert.equal(JSON.parse(await tool.execute(out.args, { threadId: "" })).ok, false);
+    assert.deepEqual(stdoutOf(await tool.execute(out.args, { threadId: "" })).argv.slice(0, 4), ["--as", "alma-work", "--session", "th_a"]);
+    assert.deepEqual(stdoutOf(await tool.execute(out.args, { threadId: "" })).argv, ["--as", "alma-work", "executors"]);
+
+    // A headless run reads inside its own directories
+    const readOut = await willExecute(toolbox, "plugin--apa-alma--apa_read_file", "th_b", { path: "note.txt" });
+    assert.equal(JSON.parse(await readFile.execute(readOut.args, { threadId: "" })).content, "run b");
   } finally {
     fx.cleanup();
   }
 });
 
-test("apa_wake_cli serves only a claimed run, from the thread it woke, never from a bound run", async () => {
+test("the environment reaches the CLI unchanged: no APA variable is added, dropped or swapped", async () => {
   const fx = fixture();
   try {
-    const exchanged = [];
-    const wake = createWakeService({
-      baseEnv: fx.env,
-      config: { wakeMode: "inbound" },
-      logger: { info() {}, warn() {} },
-      apaHttpFn: async (method, apiPath) => {
-        if (apiPath.startsWith("/deliveries/next")) {
-          return { status: 200, ok: true, body: { id: "del_1", version: 1, class: "wake", run: "run_w", text: "[APA wake] go" } };
-        }
-        if (apiPath.endsWith("/credential")) {
-          exchanged.push(apiPath);
-          return { status: 200, ok: true, body: { token: "tok_run_w", expires_at: new Date(Date.now() + 300_000).toISOString() } };
-        }
-        return { status: 200, ok: true, body: {} };
-      },
-      deliverFn: async () => ({ target: "personal-inbound", threadId: "th_main" }),
-    });
-    const toolbox = createToolbox({ baseEnv: fx.env, wake });
-    const { apa_wake_cli: tool } = toolbox.toolDefs();
-    const call = async (threadId, runId) => {
-      const out = await willExecute(toolbox, "plugin--apa-alma--apa_wake_cli", threadId, { run_id: runId, args: ["context"] });
-      if (out.cancel) return { cancelled: true };
-      return JSON.parse(await tool.execute(execArgs(out, { run_id: runId, args: ["context"] }), { threadId: "" }));
+    const res = await runApa(["executors"], { threadId: "th_x", config: fx.config, baseEnv: { ...fx.env, APA_AGENT: "alma", APA_OTHER: "x" } });
+    assert.deepEqual(JSON.parse(res.stdout), { argv: ["--as", "alma", "--session", "th_x", "executors"], apa: ["APA_AGENT", "APA_HOME", "APA_OTHER"] });
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("HTTP calls use <APA_HOME>/keys/<agentName>.json and say how to fix a missing key", async () => {
+  const fx = fixture();
+  try {
+    assert.match(keyProblem(fx.config, fx.env), /apa login --as alma/);
+    await assert.rejects(apaHttp("GET", "/deliveries/next", { config: fx.config, env: fx.env }), /apa login --as alma/);
+
+    const seen = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      seen.push({ url, auth: init.headers.Authorization });
+      return new Response("{}", { status: 200 });
     };
-
-    // A run nobody claimed: refused, and no credential is exchanged for it
-    assert.equal((await call("th_main", "run_other")).ok, false);
-    assert.deepEqual(exchanged, []);
-
-    await wake.pollOnce(1);
-    assert.deepEqual(exchanged, ["/runs/run_w/credential"]);
-
-    // Bound background runs cannot reach it at all (cancelled by the tier check, refused by the service)
-    assert.equal((await call("th_a", "run_w")).cancelled, true);
-    assert.equal(JSON.parse(await wake.runWakeCli({ run_id: "run_w", args: ["context"], threadId: "th_a" })).ok, false);
-    // Another ordinary thread, or no thread: refused
-    assert.equal((await call("th_other", "run_w")).ok, false);
-    assert.equal(JSON.parse(await wake.runWakeCli({ run_id: "run_w", args: ["context"] })).ok, false);
-
-    // The woken thread runs as the wake run, not with the host token
-    const res = await call("th_main", "run_w");
-    assert.equal(res.ok, true);
-    assert.deepEqual(JSON.parse(res.stdout), { ctx: "", run: "run_w", token: "tok_run_w", session: "" });
+    try {
+      fs.mkdirSync(path.join(fx.env.APA_HOME, "keys"), { recursive: true });
+      fs.writeFileSync(path.join(fx.env.APA_HOME, "keys", "alma.json"), JSON.stringify({ url: "http://127.0.0.1:9/", token: "tok_alma" }));
+      assert.equal(keyProblem(fx.config, fx.env), "");
+      assert.equal((await apaHttp("GET", "/deliveries/next", { config: fx.config, env: fx.env })).ok, true);
+      assert.deepEqual(seen, [{ url: "http://127.0.0.1:9/v1/deliveries/next", auth: "Bearer tok_alma" }]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   } finally {
     fx.cleanup();
   }

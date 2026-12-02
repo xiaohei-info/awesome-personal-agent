@@ -6,9 +6,11 @@
  * Capabilities:
  * - Creates a fresh headless Alma thread (`POST /api/threads` with `headless: true`)
  *   or resumes an existing thread (`--resume <threadId>`).
- * - Binds `threadId -> APA_RUN_CONTEXT` + `access` tier (`read|edit|full`) before
- *   sending the prompt so Alma's `apa-alma` plugin enforces cross-thread credential
- *   isolation and read/edit/full tool gating, and cleans up the binding on exit.
+ * - Marks the thread as a headless APA run (run id, run dir, working directory = this
+ *   process's cwd, `access` tier `read|edit|full`) before sending the prompt so Alma's
+ *   `apa-alma` plugin applies read/edit/full tool gating, confines its read-only file
+ *   tools and does not capture the thread; removes the mark on exit. No credential:
+ *   the run writes with Alma's own APA key.
  * - Sends the prompt (`POST /api/threads/:id/send`) and polls
  *   `GET /api/threads/:id/run-status?reply=1&ignoreShells=1` until completion.
  * - Writes `<run_dir>/usage.json` if not already written by `chat.message.didReceive`
@@ -27,7 +29,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { bindThread, unbindThread } from "../lib/run_context.mjs";
+import { bindThread, unbindThread } from "../lib/headless.mjs";
 
 const EXIT_OK = 0;
 const EXIT_ERROR = 1;
@@ -42,8 +44,7 @@ function parseArgs(argv) {
     effort: "",
     model: "",
     runDir: "",
-    runContext: process.env.APA_RUN_CONTEXT || "",
-    runId: process.env.APA_RUN || "",
+    runId: "",
     noPersona: false,
     cancel: false,
     session: "",
@@ -78,9 +79,6 @@ function parseArgs(argv) {
         break;
       case "--run-dir":
         opts.runDir = next();
-        break;
-      case "--run-context":
-        opts.runContext = next();
         break;
       case "--run-id":
         opts.runId = next();
@@ -241,14 +239,7 @@ async function main() {
     process.exit(EXIT_ERROR);
   }
 
-  // Resolve run_dir from run context file if not passed via --run-dir
-  let runDir = opts.runDir;
-  if (!runDir && opts.runContext && fs.existsSync(opts.runContext)) {
-    try {
-      const ctx = JSON.parse(fs.readFileSync(opts.runContext, "utf8"));
-      if (ctx?.run_dir) runDir = ctx.run_dir;
-    } catch {}
-  }
+  const runDir = opts.runDir;
 
   let threadId = opts.resume;
   let bound = false;
@@ -301,10 +292,11 @@ async function main() {
       threadId = String(created.json.id);
     }
 
-    // Bind threadId -> APA_RUN_CONTEXT + access tier BEFORE sending prompt
+    // Mark the thread (run id, directories, access tier) BEFORE sending the prompt
     bindThread(threadId, {
-      runContextPath: opts.runContext,
       runId: opts.runId,
+      runDir,
+      workDir: process.cwd(),
       accessTier: opts.access,
     });
     bound = true;

@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { getBinding } from "../lib/run_context.mjs";
+import { getBinding } from "../lib/headless.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,7 +52,7 @@ function startMockAlmaServer({ stateDir }) {
         res.end(JSON.stringify({ error: "Thread not found" }));
         return;
       }
-      observedBindingDuringSend = getBinding(t.id, { APA_ALMA_STATE_DIR: stateDir });
+      observedBindingDuringSend = getBinding(t.id, { ALMA_CONFIG_DIR: stateDir });
       t.reply = `Echo: ${body.text}`;
       t.busyPolls = 1;
       res.writeHead(202, { "Content-Type": "application/json" });
@@ -110,20 +110,18 @@ function startMockAlmaServer({ stateDir }) {
   });
 }
 
-test("alma-headless-run creates thread, binds context, writes usage.json, resumes, and reports session_missing", async () => {
+test("alma-headless-run creates thread, marks it as a run, writes usage.json, resumes, and reports session_missing", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-headless-"));
   const stateDir = path.join(root, "state");
   const runDir = path.join(root, "run-1");
   const workDir = path.join(root, "work-1");
   fs.mkdirSync(runDir, { recursive: true });
   fs.mkdirSync(workDir, { recursive: true });
-  const ctxPath = path.join(runDir, "run-context.json");
-  fs.writeFileSync(ctxPath, JSON.stringify({ run: "run_h1", run_dir: runDir, work_dir: workDir }));
 
   const mock = await startMockAlmaServer({ stateDir });
   const env = {
     ...process.env,
-    APA_ALMA_STATE_DIR: stateDir,
+    ALMA_CONFIG_DIR: stateDir,
     ALMA_API_URL: mock.url,
     ALMA_HEADLESS_POLL_MS: "50",
   };
@@ -132,8 +130,8 @@ test("alma-headless-run creates thread, binds context, writes usage.json, resume
     // 1. Fresh run
     const r1 = await execFileAsync(
       process.execPath,
-      [HEADLESS_BIN, "--run-dir", runDir, "--run-context", ctxPath, "--run-id", "run_h1", "--access", "read", "--prompt", "hello alma"],
-      { env },
+      [HEADLESS_BIN, "--run-dir", runDir, "--run-id", "run_h1", "--access", "read", "--prompt", "hello alma"],
+      { env, cwd: workDir },
     );
     const out1 = JSON.parse(r1.stdout.trim().split("\n").pop());
     assert.equal(out1.type, "result");
@@ -141,10 +139,10 @@ test("alma-headless-run creates thread, binds context, writes usage.json, resume
     assert.equal(out1.text, "Echo: hello alma");
     assert.equal(out1.exit_code, 0);
 
-    // Binding existed during the run and was cleaned up after exit
-    assert.equal(mock.getObservedBinding()?.runContextPath, ctxPath);
-    assert.equal(mock.getObservedBinding()?.accessTier, "read");
-    assert.equal(getBinding("th_1", { APA_ALMA_STATE_DIR: stateDir }), null);
+    // The mark existed during the run (directories, tier, no credential) and was removed after exit
+    const seen = mock.getObservedBinding();
+    assert.deepEqual([seen?.runId, seen?.runDir, fs.realpathSync(seen?.workDir), seen?.accessTier], ["run_h1", runDir, fs.realpathSync(workDir), "read"]);
+    assert.equal(getBinding("th_1", { ALMA_CONFIG_DIR: stateDir }), null);
 
     // Fallback usage.json was written to run_dir
     const usage = JSON.parse(fs.readFileSync(path.join(runDir, "usage.json"), "utf8"));
@@ -155,7 +153,7 @@ test("alma-headless-run creates thread, binds context, writes usage.json, resume
     // 2. Resume existing thread
     const r2 = await execFileAsync(
       process.execPath,
-      [HEADLESS_BIN, "--resume", "th_1", "--run-context", ctxPath, "--access", "edit", "--prompt", "continue"],
+      [HEADLESS_BIN, "--resume", "th_1", "--run-dir", runDir, "--access", "edit", "--prompt", "continue"],
       { env },
     );
     const out2 = JSON.parse(r2.stdout.trim().split("\n").pop());

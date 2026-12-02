@@ -109,10 +109,10 @@ export function createStanding({ runApaFn = runApa, baseEnv = process.env, confi
         applyBlock(file, null);
         return false;
       }
-      const res = await runApaFn(["guide", "--template"], { host: true, timeoutMs, baseEnv });
+      const res = await runApaFn(["guide", "--template"], { timeoutMs, config, baseEnv });
       // Kernel unreachable or key refused: keep the block we have instead of writing the fallback over it.
       if (res.ok && CARD_RE.test(res.stdout || "") && enabled()) {
-        const extra = isPreferDelegateEnabled(baseEnv, config) ? `\n\n${DELEGATE_GUIDANCE}` : "";
+        const extra = isPreferDelegateEnabled(config) ? `\n\n${DELEGATE_GUIDANCE}` : "";
         if (applyBlock(file, res.stdout + extra) === "refused") {
           logger.warn?.(`[apa-alma] ${file}: unpaired apa-alma markers, left untouched`);
           return false;

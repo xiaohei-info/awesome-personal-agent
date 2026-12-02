@@ -7,43 +7,71 @@
  * - Bounded timeouts so hooks never stall Alma conversations.
  */
 import { spawn } from "node:child_process";
-import { apaEnv, hostEnv } from "./run_context.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 export const INJECT_TIMEOUT_MS = 2000;
 export const CLI_TIMEOUT_MS = 30000;
 export const HTTP_TIMEOUT_MS = 10000;
 
-export function apaBin(env = process.env) {
-  return env.APA_BIN || "apa";
+const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
+
+/** The APA key this plugin uses (`apa --as <name>`): the `agentName` plugin setting, default "alma". */
+export function agentName(config = null) {
+  return String(config?.agentName ?? "").trim() || "alma";
+}
+
+/** The apa executable: the `apaBin` plugin setting, default `apa` on PATH. */
+export function apaBin(config = null) {
+  return String(config?.apaBin ?? "").trim() || "apa";
+}
+
+/** `<APA_HOME>/keys/<agentName>.json`, the file `apa login --as <agentName>` writes. */
+export function keyFile(config = null, env = process.env) {
+  const home = env.APA_HOME && path.isAbsolute(env.APA_HOME) ? env.APA_HOME : path.join(env.HOME || os.homedir(), ".apa");
+  return path.join(home, "keys", `${agentName(config)}.json`);
+}
+
+/** The key the plugin's HTTP calls use, read the same way the CLI reads `--as`; throws when missing or unusable. */
+export function loadKey(config = null, env = process.env) {
+  const name = agentName(config);
+  if (!KEY_NAME.test(name)) throw new Error(`agentName "${name}" is not a valid key name`);
+  const file = keyFile(config, env);
+  let key;
+  try {
+    key = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new Error(`cannot read the APA key ${file} (${err.code || err.name}); run \`apa login --as ${name} --url <url> --token -\``);
+  }
+  if (!key?.url || !key?.token) throw new Error(`the APA key ${file} has no url or token; run \`apa login --as ${name}\` again`);
+  return { url: String(key.url), token: String(key.token), file };
+}
+
+/** "" when the plugin's key is usable, else what is wrong and how to fix it. */
+export function keyProblem(config = null, env = process.env) {
+  try {
+    loadKey(config, env);
+    return "";
+  } catch (err) {
+    return err.message;
+  }
 }
 
 /**
- * Execute `apa <args...>` asynchronously with per-thread credential isolation.
- * Without `threadId` the call is refused unless `host: true` marks a deliberate host-level call.
- * Returns { exit_code, ok, stdout, stderr, timed_out }.
+ * Execute `apa --as <agentName> [--session <threadId>] <args...>`: the key is always named explicitly and the
+ * session is the calling Alma thread when known. Returns { exit_code, ok, stdout, stderr, timed_out }.
  */
-export function runApa(args, { threadId = "", host = false, stdin = null, timeoutMs = CLI_TIMEOUT_MS, env: extraEnv = {}, baseEnv = process.env, cwd = undefined } = {}) {
-  let procEnv;
-  try {
-    procEnv = apaEnv(threadId, extraEnv, baseEnv, { host });
-  } catch (err) {
-    return Promise.resolve({
-      exit_code: -1,
-      ok: false,
-      stdout: "",
-      stderr: err.message,
-      timed_out: false,
-    });
-  }
-
+export function runApa(args, { threadId = "", stdin = null, timeoutMs = CLI_TIMEOUT_MS, config = null, baseEnv = process.env, cwd = undefined } = {}) {
+  const argv = ["--as", agentName(config), ...(threadId ? ["--session", String(threadId)] : []), ...args];
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
     let settled = false;
     let timedOut = false;
 
-    const child = spawn(apaBin(procEnv), args, {
-      env: procEnv,
+    const child = spawn(apaBin(config), argv, {
+      env: baseEnv,
       cwd,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -102,16 +130,13 @@ export function runApa(args, { threadId = "", host = false, stdin = null, timeou
 }
 
 /**
- * Direct HTTP JSON call to APA kernel `/v1<path>` using host standing credentials
- * (or explicit url/token override).
+ * Direct HTTP JSON call to APA kernel `/v1<path>` with the plugin's own key (`loadKey`), for the routes the CLI
+ * has no command for (wake deliveries, capture).
  */
-export async function apaHttp(method, apiPath, { body = undefined, timeoutMs = HTTP_TIMEOUT_MS, headers = {}, env = process.env, url: urlOverride, token: tokenOverride } = {}) {
-  const cleanEnv = hostEnv({}, env);
-  const baseUrl = String(urlOverride ?? cleanEnv.APA_URL ?? "").replace(/\/+$/, "");
-  const token = String(tokenOverride ?? cleanEnv.APA_TOKEN ?? "");
-  if (!baseUrl || !token) {
-    throw new Error("APA_URL and APA_TOKEN are required");
-  }
+export async function apaHttp(method, apiPath, { body = undefined, timeoutMs = HTTP_TIMEOUT_MS, headers = {}, config = null, env = process.env } = {}) {
+  const key = loadKey(config, env);
+  const baseUrl = key.url.replace(/\/+$/, "");
+  const token = key.token;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

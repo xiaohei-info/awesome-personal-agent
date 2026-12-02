@@ -6,7 +6,7 @@
  */
 import crypto from "node:crypto";
 import os from "node:os";
-import { HARNESS } from "./run_context.mjs";
+import { HARNESS } from "./headless.mjs";
 
 export const MECHS = ["alma_task", "herdr", "paseo"];
 

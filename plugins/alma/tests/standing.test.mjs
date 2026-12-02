@@ -107,16 +107,17 @@ test("activate warns in Alma when the key is missing and declares the settings i
     process.env = saved;
   });
   for (const k of Object.keys(process.env)) if (k.startsWith("APA_")) delete process.env[k];
-  Object.assign(process.env, env, { HOME: root, APA_BIN: path.join(root, "no-such-apa") });
+  Object.assign(process.env, env, { HOME: root });
   const warnings = [];
-  const plugin = await activate({ logger: quiet, ui: { showWarning: (m) => warnings.push(m) } });
+  const settings = { get: (k) => ({ apaBin: path.join(root, "no-such-apa") })[k] };
+  const plugin = await activate({ logger: quiet, settings, ui: { showWarning: (m) => warnings.push(m) } });
   await plugin.ready;
   plugin.dispose();
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /APA_URL or APA_TOKEN is not set.*Settings › Agents/);
+  assert.match(warnings[0], /keys\/alma\.json.*apa login --as alma.*Settings › Agents/);
   assert.equal(fs.existsSync(userMdPath(env)), false);
 
   const manifest = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   const properties = manifest.contributes.configuration.properties;
-  assert.deepEqual(Object.keys(properties).sort(), ["preferDelegate", "reinjectAfterCompaction", "standingInUserMd", "wakeMode", "wakeThreadId"]);
+  assert.deepEqual(Object.keys(properties).sort(), ["agentName", "apaBin", "modelChoices", "preferDelegate", "reinjectAfterCompaction", "standingInUserMd", "wakeMode", "wakeThreadId"]);
 });

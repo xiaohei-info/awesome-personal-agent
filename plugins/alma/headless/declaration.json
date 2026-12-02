@@ -2,7 +2,7 @@
   "harness": "alma",
   "name": {"zh": "Alma", "en": "Alma"},
   "headless": {
-    "command": ["alma-headless-run", "--run-dir", "{run_dir}", "--run-context", "{run_context}", "--run-id", "{run_id}", "--prompt", "{prompt}"],
+    "command": ["alma-headless-run", "--run-dir", "{run_dir}", "--run-id", "{run_id}", "--prompt", "{prompt}"],
     "final_text": "$.text",
     "usage": {
       "file": "usage.json",
@@ -30,7 +30,6 @@
       "full": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}]
     },
     "tool_notes": {"full": {"zh": "不再逐项问你", "en": "Stops asking you each time"}},
-    "credential": "env",
     "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75]},
     "exit_output": {"session_missing": ["Thread not found", "session_missing"]}
   },

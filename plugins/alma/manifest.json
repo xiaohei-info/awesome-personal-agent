@@ -2,7 +2,7 @@
   "id": "apa-alma",
   "name": "APA for Alma",
   "version": "0.1.0",
-  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, tool/subagent receipts, per-thread run-context isolation, read/edit/full access gating, and opt-in wake delivery.",
+  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, tool/subagent receipts, headless-run marking, read/edit/full access gating, and opt-in wake delivery.",
   "author": "APA",
   "main": "main.mjs",
   "engines": {
@@ -20,6 +20,16 @@
     "configuration": {
       "title": "APA for Alma",
       "properties": {
+        "agentName": {
+          "type": "string",
+          "default": "alma",
+          "description": "Name of Alma's APA key: every plugin call runs `apa --as <agentName>`, using the key saved by `apa login --as <agentName>`."
+        },
+        "apaBin": {
+          "type": "string",
+          "default": "apa",
+          "description": "The apa executable; leave as apa to take it from Alma's PATH."
+        },
         "standingInUserMd": {
           "type": "boolean",
           "default": true,
@@ -32,7 +42,12 @@
         },
         "wakeMode": {
           "type": "string",
-          "enum": ["choose", "thread", "inbound", "off"],
+          "enum": [
+            "choose",
+            "thread",
+            "inbound",
+            "off"
+          ],
           "default": "choose",
           "description": "How APA wakes and proactive notices reach Alma. You must pick one: thread (recommended) sends the full text straight to the main thread in wakeThreadId; inbound goes through Alma's personal inbound, where its triage model may keep only a one-line summary and the main session never sees the text; off turns pushes off. Left at choose, nothing is delivered and the plugin says so."
         },
@@ -45,6 +60,11 @@
           "type": "boolean",
           "default": false,
           "description": "Add guidance to prefer apa delegate --start over alma herdr for coding work (no tool call is blocked)."
+        },
+        "modelChoices": {
+          "type": "string",
+          "default": "",
+          "description": "Comma-separated model choices to declare for runs (provider:model). Empty: the enabled models of Alma's enabled providers."
         }
       }
     }

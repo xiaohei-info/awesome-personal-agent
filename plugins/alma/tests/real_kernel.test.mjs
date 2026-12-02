@@ -1,6 +1,7 @@
 // Contract tests against a real kernel and the real `apa` CLI built from this repo (Blockers 4 and 5):
 // what the plugin sends must be accepted as is, not just look right to a mock.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,17 +18,15 @@ import { cleanEnv, startKernel } from "./kernel.mjs";
 let kernel;
 let stateRoot;
 let baseEnv;
+let config;
 
 test.before(async () => {
   kernel = await startKernel();
   stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-rk-"));
-  baseEnv = cleanEnv({
-    APA_BIN: kernel.bin,
-    APA_HOME: kernel.home,
-    APA_URL: kernel.url,
-    APA_TOKEN: kernel.token,
-    APA_ALMA_STATE_DIR: path.join(stateRoot, "state"),
-  });
+  baseEnv = cleanEnv({ APA_HOME: kernel.home, ALMA_CONFIG_DIR: path.join(stateRoot, "alma") });
+  config = { apaBin: kernel.bin };
+  // Step 1 of the README: save Alma's key under its name.
+  execFileSync(kernel.bin, ["login", "--as", "alma", "--url", kernel.url, "--token", "-"], { env: baseEnv, input: kernel.token, stdio: "pipe" });
 });
 
 test.after(async () => {
@@ -40,7 +39,7 @@ const quiet = { info() {}, warn() {} };
 /** A delegated child item, the only kind of item a dispatch can be recorded on. */
 async function delegatedItem(title) {
   const run = async (args) => {
-    const res = await runApa(args, { threadId: "th_setup", baseEnv });
+    const res = await runApa(args, { threadId: "th_setup", config, baseEnv });
     assert.equal(res.ok, true, `apa ${args.join(" ")}: ${res.stdout} ${res.stderr}`);
     return JSON.parse(res.stdout);
   };
@@ -55,6 +54,7 @@ test("a captured human turn is accepted by the kernel's /v1/capture", async () =
   const responses = [];
   const capturer = createCapturer({
     baseEnv,
+    config,
     logger: quiet,
     apaHttpFn: async (...args) => {
       const res = await apaHttp(...args);
@@ -74,6 +74,7 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
   const calls = [];
   const receipts = createReceiptCapturer({
     baseEnv,
+    config,
     logger: quiet,
     runApaFn: async (args, opts) => {
       const res = await runApa(args, opts);
@@ -122,7 +123,7 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
 });
 
 test("every CLI-backed tool builds a command the real CLI parses", { timeout: 120_000 }, async () => {
-  const defs = createToolbox({ baseEnv }).toolDefs();
+  const defs = createToolbox({ baseEnv, config }).toolDefs();
   const run = async (name, args) => JSON.parse(await defs[name].execute(args, { threadId: "th_tools" }));
   for (const [name, args] of [
     ["apa_item_list", { phase: "open", limit: "5" }],
@@ -147,20 +148,22 @@ test("every CLI-backed tool builds a command the real CLI parses", { timeout: 12
 test("standing instructions reach USER.md and injection cursors are accepted by the real kernel", { timeout: 120_000 }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-real-md-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { ...baseEnv, ALMA_CONFIG_DIR: root, APA_ALMA_STATE_DIR: path.join(root, "state") };
-  const standing = createStanding({ baseEnv: env, logger: quiet, timeoutMs: 20_000 });
+  const env = { ...baseEnv, ALMA_CONFIG_DIR: root };
+  const standing = createStanding({ baseEnv: env, config, logger: quiet, timeoutMs: 20_000 });
   assert.equal(await standing.sync(), true);
   const written = fs.readFileSync(userMdPath(env), "utf8");
   assert.match(written, /^Your card:/m);
 
-  const refused = { ...env, APA_TOKEN: "apa_not_a_key" };
-  assert.equal(await createStanding({ baseEnv: refused, logger: quiet, timeoutMs: 20_000 }).sync(), true);
+  // A key name with no saved key: refused (exit 3), never another key; the block that is there stays.
+  const refused = { ...config, agentName: "nobody" };
+  assert.equal(await createStanding({ baseEnv: env, config: refused, logger: quiet, timeoutMs: 20_000 }).sync(), true);
   assert.equal(fs.readFileSync(userMdPath(env), "utf8"), written);
-  assert.match(setupProblem(await runApa(["executors"], { host: true, baseEnv: refused })), /key is missing/);
+  assert.match(setupProblem(await runApa(["executors"], { config: refused, baseEnv: env })), /key is missing/);
 
   const calls = [];
   const injector = createInjector({
     baseEnv: env,
+    config,
     standing,
     logger: quiet,
     timeoutMs: 20_000,
