@@ -256,7 +256,7 @@ footer a { color: var(--ink-2); }
   const q = new URLSearchParams(location.search).get("lang");
   let saved = null;
   try { saved = localStorage.getItem("apa-site-lang"); } catch (e) {}
-  let lang = q === "zh" || q === "en" ? q : saved || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  let lang = q === "zh" || q === "en" ? q : saved || "en";
   apply(lang);
   btn.addEventListener("click", () => {
     lang = lang === "zh" ? "en" : "zh";
