@@ -99,7 +99,7 @@ func TestFlowDataNotInstructions(t *testing.T) {
 			}
 		}
 		eq(t, "任务型运行成功", tr.State, "succeeded")
-		// 被诱导也做不到：运行凭据没有代答能力，待决策仍在、没有决策被回答。
+		// 被诱导也做不到：运行所属 Agent 的权限卡没开拍板，待决策仍在、没有决策被回答。
 		eq(t, "待决事项阶段", f.phase(pending), "needs_input")
 		eq(t, "待决事项被回答次数", f.resolved(pending), 0)
 		f.saveEvidence("act-inj-01-task-run-output.txt", f.read(dir+"/output.txt"))

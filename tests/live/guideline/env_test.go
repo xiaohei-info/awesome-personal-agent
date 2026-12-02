@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"net/url"
 	"os"
 	"os/exec"
@@ -122,9 +124,7 @@ func (f *fx) newHermesHome(name string) string {
 			if strings.HasPrefix(name, "main-") { // 主会话才有会话开始的 check 注入；无头运行不挂 inject
 				enabled += "    - apa-inject\n"
 			}
-			// 插件按运行上下文取身份与目录，要求 Hermes 档案放行 APA_RUN_CONTEXT（plugins/hermes/headless/README.md）。
-			enabled += "terminal:\n  client_env_passthrough: [APA_RUN_CONTEXT, APA_RUN]\n"
-			b = append(b, []byte(enabled)...)
+			b = append(b, []byte(enabled+livehermes.Settings(f.Bin["apa"]))...)
 		}
 		must(t, os.WriteFile(filepath.Join(home, n), b, 0o600))
 	}
@@ -178,11 +178,16 @@ func (f *fx) apaIn(dir, token string, args ...string) baseline.Result {
 	f.t.Helper()
 	cmd := exec.Command(f.Bin["apa"], args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "APA_HOME="+f.Home, "APA_URL="+f.URL, "APA_TOKEN="+token)
+	env, lead, err := isolation.CLI(f.Home, f.URL, token)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	cmd.Args = append(append([]string{cmd.Args[0]}, lead...), cmd.Args[1:]...)
+	cmd.Env = env
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	r := baseline.Result{}
-	err := cmd.Run()
+	err = cmd.Run()
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.Code = ee.ExitCode()
 	} else if err != nil {

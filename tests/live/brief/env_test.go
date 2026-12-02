@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"net/url"
 	"os"
 	"os/exec"
@@ -111,14 +112,7 @@ func (f *fx) newHermesHome(name string) string {
 			if strings.Contains("\n"+string(b), "\nplugins:") {
 				f.t.Fatal("种子 config.yaml 已有 plugins 段，请改为无插件的全新种子")
 			}
-			// plugins/hermes/tools/README.md 要求的安装项；种子已有则不重复写（只在测试代码里补，缺失才加）。
-			if !strings.Contains(string(b), "client_env_passthrough") {
-				if strings.Contains("\n"+string(b), "\nterminal:") {
-					f.t.Fatal("种子 config.yaml 已有 terminal 段但缺 client_env_passthrough，请修正种子")
-				}
-				b = append(b, []byte("\nterminal:\n  client_env_passthrough:\n    - APA_RUN_CONTEXT\n    - APA_RUN\n")...)
-			}
-			b = append(b, []byte("\nplugins:\n  enabled:\n    - apa-core\n    - apa-tools\n    - apa-headless\n    - apa-inject\n")...)
+			b = append(b, []byte("\nplugins:\n  enabled:\n    - apa-core\n    - apa-tools\n    - apa-headless\n    - apa-inject\n"+livehermes.Settings(f.Bin["apa"]))...)
 		}
 		must(f.t, os.WriteFile(filepath.Join(home, n), b, 0o600))
 	}
@@ -307,9 +301,10 @@ func (f *fx) hermesChat(prompt string) string {
 	must(f.t, os.MkdirAll(work, 0o755))
 	cmd := exec.Command(f.hermesBN, "chat", "--oneshot", "-Q", "-q", prompt)
 	cmd.Dir = work
-	cmd.Env = []string{"HOME=" + f.Root, "PATH=" + filepath.Dir(f.Bin["apa"]) + ":" + os.Getenv("PATH"),
-		"HERMES_HOME=" + f.newHermesHome(fmt.Sprintf("main-%d", time.Now().UnixNano())), "APA_BIN=" + f.Bin["apa"],
-		"APA_URL=" + f.URL, "APA_TOKEN=" + f.DEL, "APA_HOME=" + f.Home}
+	env, err := livehermes.Env(f.Home, f.URL, f.DEL, "HOME="+f.Root, "PATH="+filepath.Dir(f.Bin["apa"])+":"+os.Getenv("PATH"),
+		"HERMES_HOME="+f.newHermesHome(fmt.Sprintf("main-%d", time.Now().UnixNano())))
+	must(f.t, err)
+	cmd.Env = env
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	must(f.t, cmd.Start())

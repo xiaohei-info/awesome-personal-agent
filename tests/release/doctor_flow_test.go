@@ -740,7 +740,7 @@ func (f *docFx) writeBadTriagePack(dir string) {
 func (f *docFx) runChannelExt(bot *fakebot.Bot) (stop func()) {
 	f.t.Helper()
 	cmd := exec.Command(f.Bin["telegram-ext"])
-	cmd.Env = append(os.Environ(), "APA_URL="+f.URL, "APA_EXT_KEY="+f.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
+	cmd.Env = append(os.Environ(), "APA_EXT_URL="+f.URL, "APA_EXT_KEY="+f.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
 		"APA_EXT_STATE="+filepath.Join(f.Root, "ext-telegram-doc.json"))
 	if err := cmd.Start(); err != nil {
 		f.t.Fatal(err)

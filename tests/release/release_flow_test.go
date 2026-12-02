@@ -14,6 +14,7 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -257,7 +258,7 @@ func TestFlowRelease(t *testing.T) {
 
 		t.Run("ACT-REL-08 apa version 与 GET /version 返回同一份版本信息", func(t *testing.T) {
 			cmd := exec.Command(apa(), "version")
-			cmd.Env = append(os.Environ(), "APA_HOME="+e.Home, "APA_URL="+e.URL)
+			cmd.Env = cliEnv(t, e.Home)
 			var err error
 			if cliVersion, err = cmd.Output(); err != nil {
 				t.Fatal(err)
@@ -303,7 +304,7 @@ func TestFlowRelease(t *testing.T) {
 			})
 			schema, _ := apiVersion["schema"].(map[string]any)
 			cmd := exec.Command(apa(), "doctor", "--json")
-			cmd.Env = append(os.Environ(), "APA_HOME="+e.Home, "APA_URL="+e.URL)
+			cmd.Env = cliEnv(t, e.Home)
 			out, _ := cmd.Output()
 			var rep docReport
 			if err := json.Unmarshal(out, &rep); err != nil {
@@ -428,3 +429,13 @@ func hasTunnelSample(pkg string) bool {
 }
 
 var _ = fmt.Sprintf
+
+// cliEnv 是发布物 CLI 的环境：去掉继承的 APA_ 变量（CLI 见到旧的 APA_URL、APA_TOKEN 即退出码 2），APA_HOME 指向本环境。
+func cliEnv(t *testing.T, home string) []string {
+	t.Helper()
+	env, err := isolation.Env("APA_HOME=" + home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}

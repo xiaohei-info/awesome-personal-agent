@@ -107,9 +107,6 @@ func TestFlowBgResume(t *testing.T) {
 			}
 		}
 		eq(t, "续接 Run 的 session_id", next.Session, sess)
-		if tok := l.runFile(next.ID, "token"); tok == "" || tok == l.runFile(first.ID, "token") {
-			t.Errorf("续接应使用新的运行凭据")
-		}
 		args := l.runFile(next.ID, "args.txt")
 		for _, want := range []string{resumeNote, "A（方案甲）"} {
 			if !strings.Contains(args, want) {

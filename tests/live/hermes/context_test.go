@@ -30,7 +30,7 @@ func TestFlowHermesContext(t *testing.T) {
 
 	f.step(t, "ACT-HCTX-01 安装 Hermes 插件", func(t *testing.T) {
 		cmd := exec.Command(f.hermesBN, "plugins", "list")
-		cmd.Env = f.env(home, f.DEL)
+		cmd.Env = f.env(home, f.URL, f.DEL)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("hermes plugins list: %v\n%s", err, out)
@@ -209,7 +209,7 @@ func TestFlowHermesContext(t *testing.T) {
 	f.step(t, "ACT-HCTX-08 内核超慢时钩子放行", func(t *testing.T) {
 		slow := httptest.NewServer(slowContextProxy(f.URL, 10*time.Second))
 		defer slow.Close()
-		w := f.session(home, open, f.DEL, "APA_URL="+slow.URL)
+		w := f.sessionAt(home, open, slow.URL, f.DEL)
 		r := w.say("收到请只回复 OK")
 		if r.Final == "" {
 			t.Errorf("消息应正常进入模型并得到回答")
@@ -269,7 +269,7 @@ func TestFlowHermesContext(t *testing.T) {
 		first.close()
 		// 真实 CLI 恢复：hermes chat --resume <session_id>，在检出目录里发一条消息。
 		cmd := exec.Command(f.hermesBN, "chat", "--in", open, "--resume", sid, "-Q", "-q", "先别用任何命令：我现在有哪些待决事项？写出标题关键词。")
-		cmd.Dir, cmd.Env = open, f.env(home, f.DEL)
+		cmd.Dir, cmd.Env = open, f.env(home, f.URL, f.DEL)
 		out, err := cmd.CombinedOutput()
 		f.saveEvidence("act-hctx-11-resume-cli.txt", string(out))
 		if err != nil {

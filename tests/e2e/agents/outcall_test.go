@@ -473,8 +473,8 @@ func TestFlowOutcallProc(t *testing.T) {
 		// 内核只把自己的 APA_HOME（部署位置，不是身份）交给子进程：运行里的 CLI 据它找所属 Agent 的钥匙文件；
 		// 不给任何地址、钥匙、运行或会话变量（§7.7、§14.2）。
 		eq(t, "APA_HOME", env["APA_HOME"], f.Home)
-		for k := range env {
-			if strings.HasPrefix(k, "APA_") && k != "APA_HOME" {
+		for k, v := range env { // APA_AGENT 是声明命令自己用 env 设的静态名字（同 herdr 声明的 --env），不是内核给的
+			if strings.HasPrefix(k, "APA_") && k != "APA_HOME" && !(k == "APA_AGENT" && v == harness) {
 				t.Errorf("内核给了子进程身份变量 %s", k)
 			}
 		}

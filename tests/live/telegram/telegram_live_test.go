@@ -260,8 +260,8 @@ func (f *fx) startExt() {
 	f.t.Helper()
 	f.extOut = &syncBuf{}
 	cmd := exec.Command(f.Bin["apa"], "ext", "run", "telegram")
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "APA_HOME=" + f.Home, "APA_EXT_DIR=" + f.extDir,
-		"APA_URL=" + f.apaURL, "APA_EXT_KEY=" + f.CHAN, "APA_WEB_URL=" + f.URL, "TG_BOT=" + f.token, "TG_CHAT=" + f.chat,
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir(), "APA_HOME=" + f.Home, "APA_EXT_DIR=" + f.extDir,
+		"APA_EXT_URL=" + f.apaURL, "APA_EXT_KEY=" + f.CHAN, "APA_WEB_URL=" + f.URL, "TG_BOT=" + f.token, "TG_CHAT=" + f.chat,
 		"TG_API=" + f.tgAPI, "APA_EXT_STATE=" + f.state}
 	cmd.Stdout, cmd.Stderr = f.extOut, f.extOut
 	if err := cmd.Start(); err != nil {

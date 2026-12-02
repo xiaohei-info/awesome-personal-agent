@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"io"
 	"net/url"
 	"os"
@@ -103,9 +104,12 @@ func (f *fx) makeShim() {
 	f.top.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f.shimDir = dir
 	f.shimLog = filepath.Join(dir, "apa-calls.log")
+	// 会话取自命令行上的 --session（插件的写法：apa --as hermes --session <会话> …，§17.4）。
 	script := fmt.Sprintf(`#!/bin/sh
+sess=""; prev=""
+for a in "$@"; do [ "$prev" = "--session" ] && sess="$a"; prev="$a"; done
 out=$(%q "$@"); rc=$?
-printf '\n@@CALL session=<%%s> rc=%%s cwd=<%%s> args=%%s\n%%s\n' "$APA_SESSION" "$rc" "$(pwd -P)" "$*" "$out" >> %q
+printf '\n@@CALL session=<%%s> rc=%%s cwd=<%%s> args=%%s\n%%s\n' "$sess" "$rc" "$(pwd -P)" "$*" "$out" >> %q
 printf '%%s' "$out"
 exit $rc
 `, f.Bin["apa"], f.shimLog)
@@ -168,6 +172,7 @@ func (f *fx) hermesHome(name string, plugins ...string) string {
 			for _, p := range plugins {
 				b = append(b, []byte("    - apa-"+p+"\n")...)
 			}
+			b = append(b, []byte(livehermes.Settings(filepath.Join(f.shimDir, "apa")))...)
 		}
 		must(t, os.WriteFile(filepath.Join(home, n), b, 0o600))
 	}
@@ -177,11 +182,11 @@ func (f *fx) hermesHome(name string, plugins ...string) string {
 	return home
 }
 
-// env 是 Hermes 进程的环境：隔离的 HERMES_HOME，插件用的 token，apa 在 PATH 上。
-func (f *fx) env(home, token string, extra ...string) []string {
-	e := []string{"HOME=" + f.Root, "PATH=" + f.shimDir + ":" + os.Getenv("PATH"), "HERMES_HOME=" + home,
-		"PYTHONPATH=" + f.hermesSrc, "APA_BIN=" + filepath.Join(f.shimDir, "apa"), "APA_URL=" + f.URL, "APA_TOKEN=" + token,
-		"HERMES_YOLO_MODE=1", "HERMES_ACCEPT_HOOKS=1"}
+// env 是 Hermes 进程的环境：隔离的 HERMES_HOME，token 存成 hermes 的钥匙（地址是 url），apa 垫片在 PATH 上（livehermes）。
+func (f *fx) env(home, url, token string, extra ...string) []string {
+	e, err := livehermes.Env(f.Home, url, token, "HOME="+f.Root, "PATH="+f.shimDir+":"+os.Getenv("PATH"), "HERMES_HOME="+home,
+		"PYTHONPATH="+f.hermesSrc, "HERMES_YOLO_MODE=1", "HERMES_ACCEPT_HOOKS=1")
+	must(f.t, err)
 	return append(e, extra...)
 }
 
@@ -246,9 +251,15 @@ type sess struct {
 // session 启动一个常驻的真实 Hermes 主会话（多轮同一进程），cwd 是会话所在目录。
 func (f *fx) session(home, cwd, token string, extra ...string) *sess {
 	f.t.Helper()
+	return f.sessionAt(home, cwd, f.URL, token, extra...)
+}
+
+// sessionAt 同 session，但钥匙文件里的内核地址是 url（如一个故意变慢的转发层）。
+func (f *fx) sessionAt(home, cwd, url, token string, extra ...string) *sess {
+	f.t.Helper()
 	cmd := exec.Command(f.hermesPy, filepath.Join(repoRoot(), "tests", "live", "hermes", "driver.py"))
 	cmd.Dir = cwd
-	cmd.Env = f.env(home, token, extra...)
+	cmd.Env = f.env(home, url, token, extra...)
 	s := &sess{f: f, cmd: cmd, logb: &bytes.Buffer{}}
 	cmd.Stderr = s.logb
 	var err error

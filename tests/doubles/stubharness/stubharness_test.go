@@ -63,12 +63,12 @@ func readEnv(t *testing.T, dir string) map[string]string {
 
 // flow-env-baseline: 环境变量写入运行目录。
 func TestRecordsEnvironmentInRunDir(t *testing.T) {
-	r := run(t, []string{"ACC_SECRET=leak", "APA_RUN=r1", "STUB_HARNESS_MODE=exit1"}, "prompt")
+	r := run(t, []string{"ACC_SECRET=leak", "APA_HOME=/h", "STUB_HARNESS_MODE=exit1"}, "prompt")
 	env := readEnv(t, r.dir)
-	if env["ACC_SECRET"] != "leak" || env["APA_RUN"] != "r1" {
+	if env["ACC_SECRET"] != "leak" || env["APA_HOME"] != "/h" {
 		t.Fatalf("env not recorded: %v", env)
 	}
-	if _, ok := env["APA_TOKEN"]; ok {
+	if _, ok := env["APA_AGENT"]; ok {
 		t.Fatal("recorded a variable that was not passed")
 	}
 }
@@ -242,7 +242,7 @@ func TestReceiptAppendsEveryLink(t *testing.T) {
 	}
 }
 
-// flow-chat-dispose / flow-wb-env: 四种入口的会话类型随回执命令的环境发出；未选入口时不注入。
+// flow-chat-dispose / flow-wb-env: 四种入口的会话类型随回执命令的环境发出、会话以 --session 放在命令行上；未选入口时都不加。
 func TestEntriesReportSessionKind(t *testing.T) {
 	cases := []struct {
 		name string
@@ -263,10 +263,10 @@ func TestEntriesReportSessionKind(t *testing.T) {
 			dir := t.TempDir()
 			marker := filepath.Join(dir, "kind.txt")
 			cli := filepath.Join(dir, "cli.sh")
-			os.WriteFile(cli, []byte("#!/bin/sh\necho \"$APA_SESSION_KIND|$APA_SESSION\" > "+marker+"\n"), 0o755)
+			os.WriteFile(cli, []byte("#!/bin/sh\necho \"$APA_SESSION_KIND|$*\" > "+marker+"\n"), 0o755)
 			r := run(t, append([]string{"STUB_HARNESS_RECEIPT_CMD=" + cli}, c.env...), "x")
 			got, _ := os.ReadFile(marker)
-			want := c.want + "|stub-session-1"
+			want := c.want + "|--session stub-session-1"
 			if c.want == "" {
 				want = "|"
 			}

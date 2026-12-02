@@ -370,7 +370,7 @@ func (k *kit) declareHarness(name, mode string) *accHarness {
 	k.must(os.MkdirAll(h.Rec, 0o755))
 	h.Mode(mode)
 	decl, _ := json.Marshal(map[string]any{"harness": name, "headless": map[string]any{
-		"command": []string{harnessBin, h.modeFile, k.Bin["apa"], h.Rec, "{run_dir}", "{prompt}"},
+		"command": []string{"env", "APA_AGENT=" + name, harnessBin, h.modeFile, k.Bin["apa"], h.Rec, "{run_dir}", "{prompt}"}, // 写回用这个 Agent 自己的钥匙（§17.4）
 		"session": map[string]any{"extract": "$.session_id"},
 		"access":  map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}},
 	}})
@@ -378,6 +378,7 @@ func (k *kit) declareHarness(name, mode string) *accHarness {
 		k.t.Fatalf("apa declare %s: %d %s%s", name, r.Code, r.Stdout, r.Stderr)
 	}
 	k.webOK("POST", "/v1/settings/declarations/"+name+"/1/confirm", "", 200)
+	k.AgentKey(name)
 	return h
 }
 

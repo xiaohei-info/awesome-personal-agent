@@ -90,7 +90,7 @@ export async function startKernel() {
     return text ? JSON.parse(text) : null;
   }
 
-  const { secret: token } = await owner("POST", "/settings/tokens", { kind: "delegate", audience: "internal", label: "alma-contract" });
+  const { secret: token } = await owner("POST", "/settings/tokens", { kind: "delegate", audience: "internal", label: "alma-contract", harness: "alma" }); // 钥匙绑定 harness：执行者登记等按钥匙认 harness（§14.2）
 
   async function stop() {
     proc.kill("SIGTERM");

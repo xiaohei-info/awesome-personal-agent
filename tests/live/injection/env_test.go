@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"io"
 	"net/http"
 	"net/url"
@@ -167,7 +168,7 @@ func (f *fx) newHermesHome(name string) string {
 			if strings.Contains("\n"+string(b), "\nplugins:") {
 				t.Fatal("种子 config.yaml 已有 plugins 段，请改为无插件的全新种子")
 			}
-			b = append(b, []byte("\nplugins:\n  enabled:\n    - apa-core\n    - apa-tools\n    - apa-headless\n")...)
+			b = append(b, []byte("\nplugins:\n  enabled:\n    - apa-core\n    - apa-tools\n    - apa-headless\n"+livehermes.Settings(f.Bin["apa"]))...)
 		}
 		must(t, os.WriteFile(filepath.Join(home, n), b, 0o600))
 	}
@@ -366,10 +367,12 @@ func eq(t *testing.T, what string, got, want any) {
 // resolved 返回事项上的决策已回答 Event 数。
 func (f *fx) resolved(id string) int { return len(f.events(id, "decision.resolved")) }
 
-// hermesEnv 是真实 Hermes 主会话的环境：隔离的 HERMES_HOME，本人侧的 delegate 凭据，apa 在 PATH 上。
+// hermesEnv 是真实 Hermes 主会话的环境：隔离的 HERMES_HOME，token 存成 hermes 的钥匙，apa 在 PATH 上（livehermes）。
 func (f *fx) hermesEnv(home, token string) []string {
-	env := []string{"HOME=" + f.Root, "PATH=" + filepath.Dir(f.Bin["apa"]) + ":" + os.Getenv("PATH"),
-		"HERMES_HOME=" + home, "APA_BIN=" + f.Bin["apa"], "APA_URL=" + f.URL, "APA_TOKEN=" + token, "APA_HOME=" + f.Home}
+	env, err := livehermes.Env(f.Home, f.URL, token, "HOME="+f.Root, "PATH="+filepath.Dir(f.Bin["apa"])+":"+os.Getenv("PATH"), "HERMES_HOME="+home)
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	return env
 }
 
