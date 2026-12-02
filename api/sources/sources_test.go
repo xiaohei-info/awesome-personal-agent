@@ -119,6 +119,13 @@ func setup(t *testing.T) *env {
 	if err := in.Register(x); err != nil {
 		t.Fatal(err)
 	}
+	rn, err := runner.New(runner.Options{Store: st, Exec: x, Now: e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rn.Register(x); err != nil {
+		t.Fatal(err)
+	}
 	grp, err := Mount(st, x, e.au, e.wh, in, Declared{
 		Name: func(s domain.Source) (string, string, bool) {
 			// 只验路由把查询参数原样交给装配方并按形状返回；取名规则本身在 sources 包与 registry 的测试里。
