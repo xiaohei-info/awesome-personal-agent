@@ -38,16 +38,18 @@ def fake_apa(tmp_path, body):
     return str(p)
 
 
-# Logs every call to $LOG; `context` prints $CTX_OUT (unset -> nothing); `agents check` prints nothing.
-LOGGING = 'echo "$APA_SESSION|$*" >> "$LOG"; echo "$APA_HARNESS" >> "$LOG.harness"; if [ "$1" = context ]; then printf "%s" "$CTX_OUT"; fi'
+# Logs every call to $LOG as "<--session>|<command>" and the --as key name to $LOG.as; `context` prints $CTX_OUT
+# (unset -> nothing); `agents check` prints nothing.
+LOGGING = ('k=; s=; if [ "$1" = --as ]; then k=$2; shift 2; fi; if [ "$1" = --session ]; then s=$2; shift 2; fi; '
+           'echo "$s|$*" >> "$LOG"; echo "$k" >> "$LOG.as"; if [ "$1" = context ]; then printf "%s" "$CTX_OUT"; fi')
 
 
 @pytest.fixture
-def inj(tmp_path, monkeypatch):
+def inj(tmp_path, monkeypatch, settings):
     mod = load_inject()
     log = tmp_path / "calls.log"
     monkeypatch.setenv("LOG", str(log))
-    monkeypatch.setenv("APA_BIN", fake_apa(tmp_path, LOGGING))
+    settings.apa_bin(fake_apa(tmp_path, LOGGING))
     ctx = Ctx()
     mod.register(ctx)
     mod.calls = lambda: log.read_text().splitlines() if log.exists() else []
@@ -72,10 +74,10 @@ def test_first_turn_injects_summary_into_user_message_and_runs_agents_check(inj,
     assert "s1|agents check" in calls
 
 
-def test_every_apa_call_carries_harness_hermes(inj, monkeypatch):
+def test_every_apa_call_names_the_hermes_key(inj, monkeypatch):
     inj.hook(session_id="s1", is_first_turn=True)
     import os
-    got = open(os.environ["LOG"] + ".harness").read().split()
+    got = open(os.environ["LOG"] + ".as").read().split()
     assert len(got) >= 2 and set(got) == {"hermes"}
 
 
@@ -126,20 +128,20 @@ def test_compaction_that_changes_session_id_reinjects_on_the_new_id(inj, monkeyp
 
 
 def test_stale_instruction_version_is_reported_to_kernel(inj, monkeypatch):
-    monkeypatch.setenv("APA_INSTRUCTION_VERSION", "0008")
+    monkeypatch.setattr(inj, "INSTRUCTION_VERSION", 8)
     inj.hook(session_id="s1", is_first_turn=True)
     assert any("--instruction 8" in c for c in inj.calls())
 
 
-def test_failures_let_the_message_through(inj, tmp_path, monkeypatch):
-    monkeypatch.setenv("APA_BIN", fake_apa(tmp_path, "echo partial; exit 7"))
+def test_failures_let_the_message_through(inj, tmp_path, settings):
+    settings.apa_bin(fake_apa(tmp_path, "echo partial; exit 7"))
     assert inj.hook(session_id="s1", is_first_turn=True) is None
-    monkeypatch.setenv("APA_BIN", str(tmp_path / "missing"))
+    settings.apa_bin(tmp_path / "missing")
     assert inj.hook(session_id="s2", is_first_turn=True) is None
 
 
-def test_slow_kernel_is_abandoned_within_two_seconds(inj, tmp_path, monkeypatch):
-    monkeypatch.setenv("APA_BIN", fake_apa(tmp_path, "sleep 10; echo late"))
+def test_slow_kernel_is_abandoned_within_two_seconds(inj, tmp_path, settings):
+    settings.apa_bin(fake_apa(tmp_path, "sleep 10; echo late"))
     t = time.monotonic()
     assert inj.hook(session_id="s1", is_first_turn=True) is None
     assert time.monotonic() - t < 3

@@ -1,10 +1,8 @@
-"""Business tests: a claimed wake delivery opens a turn in the named session, carries the run identity into that
-turn's apa calls, and every failure goes back to the kernel without touching Hermes. Stand-ins: the kernel HTTP
-endpoint (kernel_stub), `apa` (a shell script that records its identity env) and Hermes' ctx."""
+"""Business tests: a claimed wake delivery opens a turn in the named session with the Agent's own key (no credential
+exchange, no tool of its own), and every failure goes back to the kernel without touching Hermes. Stand-ins: the kernel
+HTTP endpoint (kernel_stub) and Hermes' ctx."""
 import importlib.util
-import json
 import pathlib
-import stat
 import sys
 import threading
 import time
@@ -12,7 +10,7 @@ import types
 
 import pytest
 
-from kernel_stub import NOTICE_LINE, NOTICE_TITLE, WAKE_TEXT, notice_text
+from kernel_stub import NOTICE_LINE, NOTICE_TITLE, WAKE_TEXT, notice_text, write_key
 
 SESSION = "agent:main:telegram:dm:42"
 
@@ -42,7 +40,7 @@ def hermes_host(monkeypatch, gateway):
 
 def ready_loop(wake, monkeypatch):
     """Everything readiness asks for is in place; only the process kind differs between tests."""
-    monkeypatch.setenv("APA_WAKE_SESSION_KEY", SESSION)
+    monkeypatch.setattr(wake.readiness, "session_key", lambda key=None: SESSION)
     monkeypatch.setattr(wake.readiness, "_injection_allowed", lambda key: True)
     monkeypatch.setattr(wake, "LONG_POLL_SECS", 0)
     monkeypatch.setattr(wake, "BACKOFF_SECS", 0.05)
@@ -57,23 +55,18 @@ def wait_for(cond, secs=5):
     return cond()
 
 
-def fake_apa(tmp_path, monkeypatch, body='echo "$APA_RUN|$APA_TOKEN|$*"'):
-    p = tmp_path / "apa"
-    p.write_text("#!/bin/sh\n" + body + "\n")
-    p.chmod(p.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("APA_BIN", str(p))
-
-
 def test_wake_delivery_opens_turn_with_run_id_and_no_credential(wake, kernel):
+    """The turn carries the run id and item id as the kernel wrote them; the model writes back with this Agent's own key
+    (the kernel treats the Agent's calls as the wake run's while it is in flight). Nothing is exchanged."""
     kernel.wake()
     ctx = Ctx()
     d = wake.poll_once(ctx, SESSION, wait=0)
     assert d["run"] == "r1"
     (text, key), = ctx.injected
     assert key == SESSION and text == WAKE_TEXT  # the kernel's wording, unchanged
-    assert "apa_run_" not in text  # the credential never enters the session history
+    assert "run_id=r1" in text and "it1" in text
     assert _capture_blocks().sub("", text) == ""  # apa-capture drops the whole block
-    assert kernel.reports == [("ack", "wake_r1", {"version": 1, "external_ref": "r1"})]
+    assert kernel.reports == [("ack", "wake_r1", {"version": 1, "external_ref": "r1"})] and kernel.run_posts == 0
 
 
 def test_empty_queue_injects_nothing(wake, kernel):
@@ -82,68 +75,19 @@ def test_empty_queue_injects_nothing(wake, kernel):
     assert ctx.injected == [] and kernel.reports == []
 
 
-def test_turn_cli_calls_carry_run_identity(wake, kernel, tmp_path, monkeypatch):
-    fake_apa(tmp_path, monkeypatch)
-    kernel.wake()
+def test_no_tool_of_its_own_is_registered(wake):
     ctx = Ctx()
     wake.register(ctx)
-    wake.poll_once(ctx, SESSION, wait=0)
-    out = json.loads(ctx.tools["apa_wake_cli"]({"args": ["context"], "run_id": "r1"}))
-    assert out["ok"] and out["stdout"] == "r1|apa_run_r1_1|context"
-    # run_id may be omitted while exactly one wake run is active
-    assert json.loads(ctx.tools["apa_wake_cli"]({"args": ["report"]}))["stdout"].startswith("r1|apa_run_r1_1|report")
+    assert ctx.tools == {}  # the woken turn uses the apa tools and a terminal `apa` like any turn
 
 
-def test_kernel_verdict_passes_through(wake, kernel, tmp_path, monkeypatch):
-    fake_apa(tmp_path, monkeypatch, 'echo "web_only" >&2; exit 4')
-    kernel.wake()
-    ctx = Ctx()
-    wake.register(ctx)
-    wake.poll_once(ctx, SESSION, wait=0)
-    out = json.loads(ctx.tools["apa_wake_cli"]({"args": ["decide", "x"], "run_id": "r1"}))
-    assert (out["ok"], out["exit_code"], out["stderr"]) == (False, 4, "web_only")
-
-
-def test_cli_without_wake_credential_is_refused(wake, tmp_path, monkeypatch):
-    fake_apa(tmp_path, monkeypatch)
-    ctx = Ctx()
-    wake.register(ctx)
-    out = json.loads(ctx.tools["apa_wake_cli"]({"args": ["context"], "run_id": "nope"}))
-    assert out["ok"] is False and "no wake credential" in out["error"]
-    assert "no wake run is active" in json.loads(ctx.tools["apa_wake_cli"]({"args": ["context"]}))["error"]
-
-
-def test_expiring_credential_is_exchanged_again(wake, kernel, tmp_path, monkeypatch):
-    fake_apa(tmp_path, monkeypatch)
-    kernel.ttl = "2000-01-01T00:00:00Z"  # already expired when issued
-    kernel.wake()
-    ctx = Ctx()
-    wake.register(ctx)
-    wake.poll_once(ctx, SESSION, wait=0)
-    kernel.ttl = "2099-01-01T00:00:00Z"
-    out = json.loads(ctx.tools["apa_wake_cli"]({"args": ["context"], "run_id": "r1"}))
-    assert out["stdout"] == "r1|apa_run_r1_2|context" and kernel.exchanges == 2
-
-
-def test_refused_injection_fails_delivery_and_drops_credential(wake, kernel, tmp_path, monkeypatch):
-    fake_apa(tmp_path, monkeypatch)
+def test_refused_injection_fails_delivery(wake, kernel):
     kernel.wake()
     ctx = Ctx(accept=False)
-    wake.register(ctx)
     with pytest.raises(wake.WakeError):
         wake.poll_once(ctx, SESSION, wait=0)
     (kind, did, body), = kernel.reports
     assert (kind, did, body["version"]) == ("fail", "wake_r1", 1) and "refused" in body["reason"]
-    assert "no wake credential" in json.loads(ctx.tools["apa_wake_cli"]({"args": ["context"], "run_id": "r1"}))["error"]
-
-
-def test_failed_exchange_fails_delivery_without_injecting(wake, kernel):
-    kernel.fail_exchange = True
-    kernel.wake()
-    ctx = Ctx()
-    with pytest.raises(wake.WakeError):
-        wake.poll_once(ctx, SESSION, wait=0)
-    assert ctx.injected == [] and kernel.reports[0][0] == "fail"
 
 
 def test_delivery_without_run_id_is_failed(wake, kernel):
@@ -153,16 +97,17 @@ def test_delivery_without_run_id_is_failed(wake, kernel):
     assert kernel.reports[0][0] == "fail"
 
 
-def test_bad_plugin_token_surfaces_kernel_error(wake, monkeypatch):
-    monkeypatch.setenv("APA_TOKEN", "wrong")
+def test_bad_key_surfaces_kernel_error(wake, kernel):
+    write_key(kernel.url, "wrong")
     with pytest.raises(wake.WakeError, match="401"):
         wake.poll_once(Ctx(), SESSION, wait=0)
 
 
-def test_missing_kernel_settings_is_an_error(wake, monkeypatch):
-    monkeypatch.delenv("APA_URL")
-    with pytest.raises(wake.WakeError, match="APA_URL"):
+def test_missing_key_file_is_an_error(wake, kernel, settings):
+    settings.agent("someone-else")  # no key file under that name; nothing else is tried
+    with pytest.raises(wake.WakeError, match="apa login --as someone-else"):
         wake.poll_once(Ctx(), SESSION, wait=0)
+    assert kernel.claims == 0
 
 
 def test_unreachable_kernel_is_wake_error(wake, kernel, monkeypatch):
@@ -174,18 +119,18 @@ def test_unreachable_kernel_is_wake_error(wake, kernel, monkeypatch):
 def test_wake_is_opt_in(wake, kernel, monkeypatch):
     kernel.wake()
     ctx = Ctx()
-    wake.register(ctx)  # no APA_WAKE_SESSION_KEY: only the tool exists, nothing is claimed
+    wake.register(ctx)  # no session_key setting: nothing is claimed
     time.sleep(0.3)
-    assert ctx.injected == [] and len(kernel.deliveries) == 1 and "apa_wake_cli" in ctx.tools
+    assert ctx.injected == [] and len(kernel.deliveries) == 1
 
 
 def test_loop_does_not_start_while_anything_is_missing(wake, kernel, monkeypatch):
     kernel.wake()
-    monkeypatch.setenv("APA_WAKE_SESSION_KEY", SESSION)  # Hermes has not allowed injection (no config here)
+    monkeypatch.setattr(wake.readiness, "session_key", lambda key=None: SESSION)  # Hermes has not allowed injection
     ctx = Ctx()
     wake.register(ctx)
     time.sleep(0.3)
-    assert ctx.injected == [] and len(kernel.deliveries) == 1 and "apa_wake_cli" in ctx.tools
+    assert ctx.injected == [] and len(kernel.deliveries) == 1
 
 
 def test_registered_loop_claims_in_background_and_survives_errors(wake, kernel, monkeypatch):
@@ -217,7 +162,7 @@ def test_non_gateway_process_never_claims(wake, kernel, monkeypatch, host):
     time.sleep(0.5)
     wake.stop.set()
     assert kernel.claims == 0 and kernel.reports == [] and len(kernel.deliveries) == 2
-    assert ctx.injected == [] and "apa_wake_cli" in ctx.tools
+    assert ctx.injected == []
 
 
 def test_loop_claims_only_while_the_gateway_is_live(wake, kernel, monkeypatch):
@@ -242,12 +187,6 @@ def test_loop_claims_only_while_the_gateway_is_live(wake, kernel, monkeypatch):
     assert kernel.claims == seen and len(kernel.deliveries) == 1 and len(ctx.injected) == 1
 
 
-def test_cli_rejects_malformed_args(wake):
-    ctx = Ctx()
-    wake.register(ctx)
-    assert "list of strings" in json.loads(ctx.tools["apa_wake_cli"]({"args": "context"}))["error"]
-
-
 def test_notice_is_injected_as_facts_without_credential(wake, kernel):
     """A proactive reminder (no run) reaches the main session as the kernel wrote it; no run credential is exchanged."""
     kernel.notice()
@@ -256,7 +195,7 @@ def test_notice_is_injected_as_facts_without_credential(wake, kernel):
     (text, key), = ctx.injected
     assert key == SESSION and text == notice_text("schedbatch:1", "reminder", NOTICE_TITLE, NOTICE_LINE)
     assert _capture_blocks().sub("", text) == ""
-    assert kernel.exchanges == 0 and "apa_run_" not in text
+    assert kernel.run_posts == 0 and "apa_run_" not in text
     assert kernel.reports == [("ack", "schedbatch:1", {"version": 1, "external_ref": "main-session"})]
 
 
@@ -282,7 +221,7 @@ def test_refused_notice_is_failed_back_for_retry(wake, kernel):
     ctx = Ctx(accept=False)
     with pytest.raises(wake.WakeError, match="refused"):
         wake.poll_once(ctx, SESSION, wait=0)
-    assert [r[0] for r in kernel.reports] == ["fail"] and kernel.exchanges == 0
+    assert [r[0] for r in kernel.reports] == ["fail"] and kernel.run_posts == 0
 
 
 def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):

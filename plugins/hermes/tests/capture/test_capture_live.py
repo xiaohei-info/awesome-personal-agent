@@ -11,6 +11,8 @@ import textwrap
 
 import pytest
 
+import live_setup
+
 from conftest import posts
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -51,8 +53,8 @@ def hermes(tmp_path, kernel):
     (home / "plugins").mkdir(parents=True)
     (home / "plugins" / "apa-capture").symlink_to(CAPTURE)
     (home / "config.yaml").write_text("plugins:\n  enabled:\n    - apa-capture\n")
-    env = {**os.environ, "HERMES_HOME": str(home), "APA_URL": kernel["url"], "APA_TOKEN": "t", "APA_HOME": str(tmp_path / "apahome")}
-    env.pop("APA_RUN", None)
+    live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")  # the Agent's own key (`apa login --as hermes`)
+    env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome")
 
     def run(*hooks):
         p = subprocess.run([str(HERMES_PY), "-c", CHILD], cwd=HERMES_SRC, env=env, input=json.dumps(hooks),
@@ -61,6 +63,7 @@ def hermes(tmp_path, kernel):
         return json.loads(line[len("RESULT"):])
 
     run.env = env
+    run.apa_home = tmp_path / "apahome"
     return run
 
 
@@ -96,6 +99,6 @@ def test_flow_capture_project_without_capture_is_a_quiet_no_op(hermes, kernel):
 
 def test_flow_capture_kernel_down_never_breaks_hermes(hermes, kernel):
     # ACT-CAP-04
-    hermes.env["APA_URL"] = "http://127.0.0.1:9"
+    live_setup.write_key(hermes.apa_home, "http://127.0.0.1:9", "t")
     assert hermes(llm("main-4", "x", "y"), end("main-4")) == [[], []]
     assert posts(kernel, 1, wait=1.5) == []

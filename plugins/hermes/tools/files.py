@@ -1,4 +1,4 @@
-"""Read-only file access for read-tier runs: only this run's working and run directories, never writes.
+"""Read-only file access for read-tier runs: only the session's working directory and the APA run directories, never writes.
 
 Reads never truncate silently. A plain read (path only) is unchanged: up to MAX_BYTES, flagged. Every read also says how
 big the file is, which bytes came back and where to go on (total_bytes, returned_bytes, offset, has_more, next_offset).
@@ -11,7 +11,7 @@ import json
 import os
 import re
 
-from . import run_context
+from . import session
 
 MAX_BYTES = 200_000  # plain read without paging arguments, as before
 PAGE = 30_000  # default page when offset/limit/material is given
@@ -19,14 +19,18 @@ PAGE_MAX = 60_000
 
 
 def _resolve(path):
-    """Real path (symlinks followed) inside this run's directories, else ValueError. Relative paths start at its working directory."""
+    """Real path (symlinks followed) inside the session's working directory or under <APA_HOME>/runs, else ValueError.
+    Relative paths start at the working directory. The runs root is the whole of it, not this run's own directory: no
+    identity or run directory reaches the gateway any more (design §11.5), so a read-tier run may read sibling runs."""
     if not path:
         raise ValueError("path is required")
-    ctx = run_context.load()
-    work, run = os.path.realpath(ctx["work_dir"]), os.path.realpath(ctx["run_dir"])
+    cwd = session.session_cwd()
+    if not cwd:
+        raise ValueError("this session has no working directory")
+    work, runs = os.path.realpath(cwd), os.path.realpath(session.runs_root())
     real = os.path.realpath(os.path.join(work, os.path.expanduser(path)))
-    if not any(real == r or real.startswith(r + os.sep) for r in (work, run)):
-        raise ValueError(f"{path} is outside the run directory and the working directory")
+    if not any(real == r or real.startswith(r + os.sep) for r in (work, runs)):
+        raise ValueError(f"{path} is outside the working directory and the APA run directories")
     return real
 
 

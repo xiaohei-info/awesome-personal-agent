@@ -34,8 +34,11 @@ class Ctx:
 FAKE = """#!/bin/sh
 python3 - "$@" <<'PY' >> "$APA_LOG"
 import json, os, sys
-print(json.dumps({"argv": sys.argv[1:], "session": os.environ.get("APA_SESSION")}))
-open(os.environ["APA_LOG"] + ".harness", "a").write(os.environ.get("APA_HARNESS", "") + "\\n")
+argv, glob = sys.argv[1:], {}
+while argv[:1] and argv[0] in ("--as", "--session"):  # the global flags, before the command
+    glob[argv[0]], argv = argv[1], argv[2:]
+print(json.dumps({"argv": argv, "session": glob.get("--session")}))
+open(os.environ["APA_LOG"] + ".as", "a").write(glob.get("--as", "") + "\\n")
 PY
 echo "model must never see this"
 # exit codes queued in $APA_LOG.codes are consumed one per call
@@ -45,11 +48,12 @@ exit 0
 
 
 @pytest.fixture
-def apa(tmp_path, monkeypatch):
+def apa(tmp_path, monkeypatch, settings):
     p = tmp_path / "apa"
     p.write_text(FAKE)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
-    for k, v in {"APA_BIN": str(p), "APA_LOG": str(tmp_path / "log"), "APA_RECEIPT_LOG": str(tmp_path / "receipt.log")}.items():
+    settings.apa_bin(p)
+    for k, v in {"APA_LOG": str(tmp_path / "log"), "APA_RECEIPT_LOG": str(tmp_path / "receipt.log")}.items():
         monkeypatch.setenv(k, v)
     return tmp_path
 
@@ -109,12 +113,12 @@ def test_delegate_task_with_item_id_reports_each_task_to_its_own_item(apa, hooks
     assert by[ITEM]["session"] == "main-1" and flag(by[ITEM]["argv"], "--idempotency-key").startswith("hermes-receipt-")
 
 
-def test_receipt_report_carries_harness_hermes(apa, hooks):
+def test_receipt_report_names_the_hermes_key(apa, hooks):
     hooks["post_tool_call"](tool_name="delegate_task", session_id="main-1",
                             result=json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "ok"}]}),
                             args={"tasks": [{"goal": f"x\n\nLedger item: {ITEM}"}]})
     assert len(calls(apa, 1)) == 1
-    assert set((apa / "log.harness").read_text().split()) == {"hermes"}  # the dispatch record and the report
+    assert set((apa / "log.as").read_text().split()) == {"hermes"}  # the dispatch record and the report
 
 
 def test_no_item_id_means_no_report(apa, hooks):
@@ -166,8 +170,8 @@ def test_same_result_seen_by_both_hooks_is_reported_once(apa, hooks):
     assert len(calls(apa, 2, wait=1)) == 1
 
 
-def test_hook_failures_are_swallowed(apa, hooks, monkeypatch):
-    monkeypatch.setenv("APA_BIN", "/nonexistent/apa")
+def test_hook_failures_are_swallowed(apa, hooks, settings):
+    settings.apa_bin("/nonexistent/apa")
     args = {"goal": f"go {ITEM}"}
     ok = json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "x"}]})
     assert hooks["post_tool_call"](tool_name="delegate_task", session_id="s", args=args, result=ok) is None  # missing binary
@@ -177,11 +181,11 @@ def test_hook_failures_are_swallowed(apa, hooks, monkeypatch):
     assert hooks["subagent_stop"](parent_session_id=None, child_summary=None, child_status=None) is None
 
 
-def test_hook_returns_without_waiting_for_apa(apa, hooks, monkeypatch):
+def test_hook_returns_without_waiting_for_apa(apa, hooks, settings):
     slow = apa / "slow"
     slow.write_text("#!/bin/sh\nsleep 5\n")
     slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("APA_BIN", str(slow))
+    settings.apa_bin(slow)
     t = time.monotonic()
     hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} done", child_status="completed")
     assert time.monotonic() - t < 1
@@ -303,8 +307,8 @@ def test_recognisable_branch_forms_are_extracted(apa, prose, value):
     assert flag(report_of(apa, prose), "--branch") == value
 
 
-def test_missing_binary_is_logged(apa, hooks, monkeypatch):
-    monkeypatch.setenv("APA_BIN", "/nonexistent/apa")
+def test_missing_binary_is_logged(apa, hooks, settings):
+    settings.apa_bin("/nonexistent/apa")
     hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} PR #1", child_status="completed")
     (line,) = log_lines(apa, 1)
     assert f"item={ITEM}" in line and "cannot run apa" in line
@@ -321,7 +325,7 @@ def test_paseo_run_records_a_dispatch_on_the_item_it_names(apa, hooks):
     assert a[2] == ITEM and flag(a, "--session") == "agt_42" and "--resumable" in a and flag(a, "--idempotency-key").startswith("hermes-dispatch-")
     # the kernel decides: a delegated item takes the record, any other item is only a hint on an unattached one
     assert flag(a, "--assignee") == "hermes.paseo.mbp.team-quick" and json.loads(flag(a, "--executor"))["handle"]["profile"] == "team-quick"
-    assert (apa / "log.harness").read_text().split() == ["hermes"]
+    assert (apa / "log.as").read_text().split() == ["hermes"]
     assert calls(apa, 1, wait=0.5) == []  # a dispatch is not a result
 
 

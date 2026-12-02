@@ -1,24 +1,21 @@
 # apa-tools (Hermes plugin)
 
 Install: `ln -s "$PWD" ~/.hermes/plugins/apa-tools`, then `hermes plugins enable apa-tools`.
-Needs `apa` on PATH (or `APA_BIN`) plus `APA_URL` / `APA_TOKEN`, Hermes v0.23.0 or later, and in the profile's `config.yaml`:
+Needs `apa` on PATH (or `plugins.entries.apa-core.settings.apa_bin`), Hermes' own key (`apa login --as hermes`, see
+`../README.md`) and Hermes v0.23.0 or later.
 
-```yaml
-terminal:
-  client_env_passthrough: [APA_RUN_CONTEXT, APA_RUN]
-```
+## Identity and directories
 
-Without both names `apa_declare_headless` refuses to declare. If runs start anyway (the line removed later, a session created before it, `apa declare` run by hand), the session's `APA_RUN` (set by the kernel on every run) or the run's PATH marker gives them away: file tools, CLI tools, hooks and a bare `apa` in `terminal` all error instead of using the gateway's credential. A new run is needed after adding the line, because Hermes freezes the client environment with the session.
-
-A session without the marker cannot be told from an ordinary one and keeps the gateway's credential, by design: that is the owner's chat. The check reads the profile the tool call runs in, and `apa declare` run by hand bypasses it.
-
-## Run identity
-
-Tools and hooks run in Hermes' shared gateway process, so its cwd and environment say nothing about the run (a gateway started by a run's client even keeps that run's `APA_RUN` / `APA_TOKEN`). `run_context.py` is the single source: the session's bound `APA_RUN_CONTEXT` (Hermes freezes it from the client's environment and binds it for that session's turns) names the file the kernel wrote at launch with the run's id, credential, `run_dir` and `work_dir` (design §7.7). Every `apa` call in these plugins gets that path and never the inherited run variables; a session with no run uses the gateway's own credential. A session whose client env has `APA_RUN`, or whose client PATH has the kernel's marker (`.apa-run`), but no context is a run that lost it, and gets an error. The marker alone is not enough: a launcher script that sets PATH instead of extending it drops it.
+Tools and hooks run in Hermes' shared gateway process, so its cwd and environment say nothing about a session. Nothing
+about identity is taken from there (design §11.5): every `apa` call names Hermes' key and the session on the command
+line, `apa --as <agent> --session <Hermes session_id> …` (`session.py`; `<agent>` is the `apa-core` setting, default
+`hermes`). Whether a call belongs to a background run is the kernel's to know (it knows which runs of this Agent are in
+flight); the plugin passes nothing about it. The working directory is the session's own, as Hermes froze it at session
+creation (for a run, the run's working directory).
 
 Registers toolset `apa`: `apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`,
-`apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_dispatch`, `apa_item_history`, and the read-tier set `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`. Every CLI tool runs `apa` with `APA_SESSION=<Hermes session_id>`,
-so the ledger audits to the session. The result is `{exit_code, ok, stdout, stderr}` with the kernel's verdict untouched
+`apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_dispatch`, `apa_item_history`, and the read-tier set `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`. Every CLI tool runs `apa --as <agent> --session <Hermes session_id>`,
+so the ledger audits to the Agent's key and the session. The result is `{exit_code, ok, stdout, stderr}` with the kernel's verdict untouched
 (exit 20 hard line, 21 executor not allowed, 23 tier closed, ... are the model's cue to stop; nothing is retried or faked).
 
 ## Delegation (design §6.17)
@@ -28,7 +25,7 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
 
 - **Executor ids are derived, not named by the model.** `apa_delegate` takes `mech` and its parameters and sends
   `apa delegate --assignee <id> --executor -` with the id, label, kind, host and executor handle below. Same way of delegating,
-  same id; `harness` travels as `APA_HARNESS=hermes` and `host` is this machine unless paseo names another. A person is given
+  same id; `harness` is the key's own (Hermes) and `host` is this machine unless paseo names another. A person is given
   with `assignee` and no `mech`.
 
   | mech | id | kind | label | executor handle |
@@ -79,9 +76,12 @@ No tool takes the owner's words, a grant or a session kind: the kernel decides f
 Hermes has no read-only file toolset, and task runs with `access: read` (brief, review, guideline-draft) must still read
 `{materials_path}` and write their result back. The `apa` toolset covers that without `file` or `terminal`:
 
-- `apa_read_file` / `apa_list_dir`: read-only, confined (symlinks resolved) to this run's `work_dir` (the run directory, or
-  the project checkout for `cwd: project_checkout`) and `run_dir`; relative paths start at `work_dir`. Sibling runs and anything else are refused. With no run context (not a run, the config line above missing, the run ended) they refuse and say why, and never fall back to the process cwd. Nothing is truncated silently: every `apa_read_file` result carries `total_bytes`, `returned_bytes`, `offset`, `has_more` and `next_offset` (before `content`, so a host preview still shows them) and a `notice` when bytes are left. A path-only read is unchanged (up to 200 KB, `truncated` flag). `offset`/`limit` page any file (default 30000 bytes, at most 60000, never splitting a UTF-8 character); pages stay under Hermes' per-result spill threshold (100K chars), because a spilled result lands in `cache/spillover`, outside the run's directories, where the run cannot read it. For the kernel's materials file, `catalog=true` returns the kernel-written catalog (entries, time range, bytes, fields, a sample per material) and `material=<name>` returns one material: entries selected by `since`/`until` on its `time_fields` (since inclusive, until exclusive) and/or `from`/`to` entry numbers, paged by `limit` with `next_from`; a material without entries comes whole, paged by `offset`. Results are JSON with `ensure_ascii=False` (escaped CJK is six times longer). There is no write tool.
-- `apa_item_update`: `apa item update <id> --spec <json> --reason ...`; the kernel's run identity still limits it to the run's own item.
+- `apa_read_file` / `apa_list_dir`: read-only, confined (symlinks resolved) to the session's working directory (for a run,
+  the run directory, or the project checkout for `cwd: project_checkout`) and the APA run-directory root `<APA_HOME>/runs`;
+  relative paths start at the working directory. No run directory reaches the gateway, so the whole runs root is readable,
+  sibling runs included (the owner's choice: no environment variable for it); anything else is refused. A session with no
+  working directory is refused, never falling back to the process cwd. Nothing is truncated silently: every `apa_read_file` result carries `total_bytes`, `returned_bytes`, `offset`, `has_more` and `next_offset` (before `content`, so a host preview still shows them) and a `notice` when bytes are left. A path-only read is unchanged (up to 200 KB, `truncated` flag). `offset`/`limit` page any file (default 30000 bytes, at most 60000, never splitting a UTF-8 character); pages stay under Hermes' per-result spill threshold (100K chars), because a spilled result lands in `cache/spillover`, outside the run's directories, where the run cannot read it. For the kernel's materials file, `catalog=true` returns the kernel-written catalog (entries, time range, bytes, fields, a sample per material) and `material=<name>` returns one material: entries selected by `since`/`until` on its `time_fields` (since inclusive, until exclusive) and/or `from`/`to` entry numbers, paged by `limit` with `next_from`; a material without entries comes whole, paged by `offset`. Results are JSON with `ensure_ascii=False` (escaped CJK is six times longer). There is no write tool.
+- `apa_item_update`: `apa item update <id> --spec <json> --reason ...`; the kernel judges it by Hermes' key and permission card.
 - `apa_material_commit`: `apa material commit [<id>] --from - --reason ... [--kind --title --project]`; the text travels on stdin, never in a shell. It only creates a pending revision the owner confirms.
 
 ## Chat disposal tools

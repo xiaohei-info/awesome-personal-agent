@@ -31,15 +31,30 @@ class Ctx:
         self.hooks[name] = cb
 
 
+def write_key(home, url, token="tok-1", name="hermes"):
+    """<APA_HOME>/keys/<name>.json, as `apa login --as <name>` writes it."""
+    keys = pathlib.Path(home) / "keys"
+    keys.mkdir(parents=True, exist_ok=True)
+    (keys / f"{name}.json").write_text(json.dumps({"url": url, "token": token}))
+
+
+class Env:
+    """monkeypatch plus setkey(url): point the Agent's key file at another kernel address."""
+
+    def __init__(self, mp, home):
+        self.mp, self.home = mp, home
+
+    def setkey(self, url, token="tok-1"):
+        write_key(self.home, url, token)
+
+
 @pytest.fixture
 def env(kernel, tmp_path, monkeypatch):
-    for k in ("APA_RUN", "APA_RUN_CREDENTIAL_FILE"):
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("APA_URL", kernel["url"])
-    monkeypatch.setenv("APA_TOKEN", "tok-1")
-    monkeypatch.setenv("APA_HOME", str(tmp_path / "apahome"))
+    home = tmp_path / "apahome"
+    monkeypatch.setenv("APA_HOME", str(home))
     monkeypatch.setenv("APA_HERMES_CAPTURE_DIR", str(tmp_path / "state"))
-    return monkeypatch
+    write_key(home, kernel["url"])
+    return Env(monkeypatch, home)
 
 
 @pytest.fixture
@@ -68,12 +83,13 @@ def test_turn_end_posts_the_delta_with_session_credential_and_location(hooks, ke
     assert "session" not in r["body"]
 
 
-# ACT-CAP-01: audit identity. Session + harness + idempotency key, never an evidence (本人原话) header.
-def test_request_carries_harness_session_and_idempotency_key_but_no_evidence(hooks, kernel):
+# ACT-CAP-01: audit identity. Session + idempotency key; the harness is the key's own (no self-reported header), never an
+# evidence (本人原话) header.
+def test_request_carries_session_and_idempotency_key_but_no_harness_or_evidence(hooks, kernel):
     turn(hooks, "s1", "hello", "hi")
     hooks["on_session_end"](session_id="s1")
     (r,) = posts(kernel, 1)
-    assert r["harness"] == "hermes" and r["session"] == "s1" and r["key"].startswith("hermes-capture-")
+    assert r["harness"] is None and r["session"] == "s1" and r["key"].startswith("hermes-capture-")
     assert r["evidence"] is None
 
 
@@ -120,7 +136,7 @@ def test_rejection_is_logged_not_resent_and_the_log_has_no_secrets(hooks, kernel
 
 # ACT-CAP-04: unreachable kernel: request kept, logged; the next hook after recovery re-sends it once, same key.
 def test_unreachable_kernel_keeps_request_and_resends_once_with_the_original_key(hooks, kernel, env, tmp_path):
-    env.setenv("APA_URL", "http://127.0.0.1:9")
+    env.setkey("http://127.0.0.1:9")
     turn(hooks, "s", "keep me", "ok")
     hooks["on_session_end"](session_id="s")
     assert wait_for(lambda: settled_unreachable(tmp_path))
@@ -128,7 +144,7 @@ def test_unreachable_kernel_keeps_request_and_resends_once_with_the_original_key
     assert len(kept) == 1
     key = kept[0].stem
     assert posts(kernel, 1, wait=0.5) == []
-    env.setenv("APA_URL", kernel["url"])  # kernel recovered; next hook (a plain turn end) triggers the re-send
+    env.setkey(kernel["url"])  # kernel recovered; next hook (a plain turn end) triggers the re-send
     turn(hooks, "s", "later", "turn")
     hooks["on_session_end"](session_id="s")
     got = posts(kernel, 2)
@@ -141,11 +157,11 @@ def test_unreachable_kernel_keeps_request_and_resends_once_with_the_original_key
 
 # ACT-CAP-04: a re-send the kernel refuses is handled like any refusal: logged, dropped, not retried.
 def test_refused_resend_is_logged_and_dropped(hooks, kernel, env, tmp_path):
-    env.setenv("APA_URL", "http://127.0.0.1:9")
+    env.setkey("http://127.0.0.1:9")
     turn(hooks, "s", "kept", "x")
     hooks["on_session_end"](session_id="s")
     assert wait_for(lambda: settled_unreachable(tmp_path))
-    env.setenv("APA_URL", kernel["url"])
+    env.setkey(kernel["url"])
     kernel["status"] = 400
     hooks["post_llm_call"](session_id="s", user_message="", assistant_response="")  # a hook with nothing new still re-sends
     assert len(posts(kernel, 1)) == 1
@@ -157,7 +173,7 @@ def test_refused_resend_is_logged_and_dropped(hooks, kernel, env, tmp_path):
 # Hook budget: handing off to the detached helper stays far below the 2s limit even with a dead kernel.
 def test_hook_returns_fast(hooks, env):
     import time
-    env.setenv("APA_URL", "http://10.255.255.1:9")
+    env.setkey("http://10.255.255.1:9")
     turn(hooks, "s", "x", "y")
     t = time.time()
     hooks["on_session_end"](session_id="s")
@@ -196,44 +212,61 @@ def test_nothing_to_capture_posts_nothing(hooks, kernel):
     assert posts(kernel, 1, wait=1) == []
 
 
-# ACT-CAP-02: under a run identity only the run credential is used, never the saved credentials file.
-def test_run_identity_never_falls_back_to_the_saved_credentials(hooks, kernel, env, tmp_path):
+# ACT-CAP-02: only the Agent's own key file is used: never the saved default login, never anything in the environment.
+def test_only_the_agents_key_file_is_used(hooks, kernel, env, tmp_path):
     home = tmp_path / "apahome"
-    home.mkdir()
     (home / "credentials.json").write_text('{"url": "%s", "token": "owner-token"}' % kernel["url"])
-    env.delenv("APA_TOKEN")
-    env.setenv("APA_RUN", "run_1")
+    (home / "keys" / "hermes.json").unlink()
     turn(hooks, "s", "x", "y")
     hooks["on_session_end"](session_id="s")
-    assert posts(kernel, 1, wait=1) == []  # no run credential: nothing is sent, the owner token is not used
-    cred = tmp_path / "run-cred"
-    cred.write_text("run-token\n")
-    env.setenv("APA_RUN_CREDENTIAL_FILE", str(cred))
-    turn(hooks, "s", "x", "y")
-    hooks["on_session_end"](session_id="s")
-    (r,) = posts(kernel, 1)
-    assert r["auth"] == "Bearer run-token"
-
-
-def test_saved_credentials_are_used_without_env(hooks, kernel, env, tmp_path):
-    home = tmp_path / "apahome"
-    home.mkdir()
-    (home / "credentials.json").write_text('{"url": "%s", "token": "saved-token"}' % kernel["url"])
-    env.delenv("APA_URL")
-    env.delenv("APA_TOKEN")
+    assert posts(kernel, 1, wait=1) == []  # no key file: nothing is sent, the saved default login is not used
+    assert wait_for(lambda: "no APA key for hermes" in log_text(tmp_path))
+    env.setkey(kernel["url"], "agent-token")
     turn(hooks, "s", "x", "y")
     hooks["on_session_end"](session_id="s")
     (r,) = posts(kernel, 1)
-    assert r["auth"] == "Bearer saved-token"
+    assert r["auth"] == "Bearer agent-token"
+
+
+def test_the_configured_agent_names_the_key_file(hooks, kernel, env, tmp_path, monkeypatch):
+    import types
+    cfg = types.ModuleType("hermes_cli.config")
+    cfg.load_config_readonly = lambda: {"plugins": {"entries": {"apa-core": {"settings": {"agent": "hermes-work"}}}}}
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", cfg)
+    write_key(tmp_path / "apahome", kernel["url"], "work-token", name="hermes-work")
+    turn(hooks, "s", "x", "y")
+    hooks["on_session_end"](session_id="s")
+    (r,) = posts(kernel, 1)
+    assert r["auth"] == "Bearer work-token"
+
+
+# A session APA's own background run started is a run, not the owner: its turns are never sent.
+def test_headless_run_sessions_are_not_captured(hooks, kernel, tmp_path, monkeypatch):
+    import types
+    marked = tmp_path / "hermes" / "apa-state" / "headless"
+    marked.mkdir(parents=True)
+    (marked / "run-s").touch()  # headless/run.py marks the sessions it starts
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    turn(hooks, "run-s", HUMAN_TURN, "ok")
+    hooks["on_session_end"](session_id="run-s")
+    ctx = types.ModuleType("gateway.session_context")  # Hermes labels `hermes chat --oneshot` sessions "oneshot"
+    ctx.get_session_env = lambda name, default="": "oneshot" if name == "HERMES_SESSION_SOURCE" else default
+    monkeypatch.setitem(sys.modules, "gateway", types.ModuleType("gateway"))
+    monkeypatch.setitem(sys.modules, "gateway.session_context", ctx)
+    turn(hooks, "oneshot-s", HUMAN_TURN, "ok")
+    hooks["on_session_end"](session_id="oneshot-s")
+    assert posts(kernel, 1, wait=1) == []
+    assert "skipped turn: headless_run" in log_text(tmp_path) and HUMAN_TURN not in log_text(tmp_path)
 
 
 # ACT-CAP-04: fail open. Dead kernel, 5xx, no credentials: hooks return None, raise nothing.
 def test_kernel_down_or_failing_never_raises(hooks, kernel, env, tmp_path):
-    env.setenv("APA_URL", "http://127.0.0.1:9")
+    env.setkey("http://127.0.0.1:9")
     turn(hooks, "s", "x", "y")
     assert hooks["on_session_end"](session_id="s") is None
     assert wait_for(lambda: list((tmp_path / "state" / "pending").glob("*.json")))
-    env.setenv("APA_URL", kernel["url"])
+    env.setkey(kernel["url"])
     kernel["status"] = 500
     turn(hooks, "t", "x", "y")
     assert hooks["on_session_end"](session_id="t") is None
@@ -255,10 +288,11 @@ def test_oversized_delta_keeps_the_most_recent_text(hooks, kernel):
 # The detached helper runs in another process; these exercise its code in-process so coverage sees it.
 def test_helper_sends_and_skips_without_credentials(kernel, env, tmp_path):
     mod = load()
-    e = {"APA_HERMES_CAPTURE_DIR": str(tmp_path / "state")}
-    mod._send({"text": "t", "session": "s9", "path": "/p", "host": "h"}, dict(e, APA_URL=kernel["url"], APA_TOKEN="k"))
-    mod._send({"text": "t2", "session": "s9"}, dict(e, APA_RUN="1", APA_URL=kernel["url"]))  # run without a credential: no send, logged
-    assert "no usable credentials" in log_text(tmp_path)
+    e = {"APA_HERMES_CAPTURE_DIR": str(tmp_path / "state"), "APA_HOME": str(tmp_path / "apahome")}
+    write_key(tmp_path / "apahome", kernel["url"], "k", name="h2")
+    mod._send({"text": "t", "session": "s9", "path": "/p", "host": "h", "agent": "h2"}, e)
+    mod._send({"text": "t2", "session": "s9", "agent": "nobody"}, e)  # no key file for that Agent: no send, logged
+    assert "no APA key for nobody" in log_text(tmp_path)
     (r,) = posts(kernel, 1)
     assert r["session"] == "s9" and r["auth"] == "Bearer k" and r["body"] == {"text": "t", "path": "/p", "host": "h"}
 
@@ -277,12 +311,12 @@ def test_helper_main_reads_stdin_and_swallows_errors(kernel, env, monkeypatch):
 # Failures are visible beyond the log: each is noted as {at, class} (no text, no credentials) and rides in the next accepted
 # request's `failures`; once delivered they are cleared and not sent again.
 def test_failures_are_noted_by_class_and_reported_with_the_next_accepted_request(hooks, kernel, env, tmp_path):
-    env.setenv("APA_URL", "http://127.0.0.1:9")
+    env.setkey("http://127.0.0.1:9")
     turn(hooks, "s", "secret words", "ok")
     hooks["on_session_end"](session_id="s")
     assert wait_for(lambda: settled_unreachable(tmp_path))
     kernel["status"] = 403
-    env.setenv("APA_URL", kernel["url"])
+    env.setkey(kernel["url"])
     hooks["post_llm_call"](session_id="s", user_message="", assistant_response="")  # re-send of the kept one: refused
     assert len(posts(kernel, 1)) == 1
     assert wait_for(lambda: "status=403" in log_text(tmp_path))

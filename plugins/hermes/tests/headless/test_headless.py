@@ -1,7 +1,9 @@
 import json
+import os
 import shutil
 import stat
 import subprocess
+import sys
 
 import pytest
 
@@ -25,19 +27,19 @@ def test_kernel_argv_per_tier_and_resume():
 
 
 @pytest.fixture
-def fake_apa(tmp_path, monkeypatch):
+def fake_apa(tmp_path, settings):
     out = tmp_path / "stdin.json"
     exe = tmp_path / "apa"
-    exe.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/argv\necho \"$APA_HARNESS\" > {tmp_path}/harness\ncat > {out}\necho \"$FAKE_STDERR\" >&2\nexit ${{FAKE_EXIT:-0}}\n")
+    exe.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/argv\ncat > {out}\necho \"$FAKE_STDERR\" >&2\nexit ${{FAKE_EXIT:-0}}\n")
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("APA_BIN", str(exe))
+    settings.apa_bin(exe)
     return tmp_path
 
 
 def test_declare_submits_headless_part_via_apa_declare_stdin(fake_apa):
     out = json.loads(load_headless()._declare({}, session_id="s1"))
-    assert out["ok"] and (fake_apa / "argv").read_text().strip() == "declare -"
-    assert (fake_apa / "harness").read_text().strip() == "hermes"  # X-APA-Harness source for the kernel audit
+    # the Agent's own key names the harness for the kernel; nothing is self-reported
+    assert out["ok"] and (fake_apa / "argv").read_text().strip() == "--as hermes --session s1 declare -"
     body = json.loads((fake_apa / "stdin.json").read_text())
     assert body["harness"] == "hermes" and "executors" not in body
     assert body["headless"]["session"] == {"extract": "$.session_id"}
@@ -90,7 +92,7 @@ def test_start_up_sync_submits_only_inside_a_live_gateway(fake_apa, monkeypatch)
     assert h._sync(sleep=lambda s: None) is None and not (fake_apa / "stdin.json").exists()
     seen = iter([False, True])
     monkeypatch.setattr(h, "_in_gateway", lambda: next(seen))
-    assert h._sync(sleep=lambda s: None)["ok"] and (fake_apa / "argv").read_text().strip() == "declare -"
+    assert h._sync(sleep=lambda s: None)["ok"] and (fake_apa / "argv").read_text().strip() == "--as hermes declare -"
 
 
 def test_start_up_sync_retries_only_while_the_kernel_is_unreachable(fake_apa, monkeypatch):
@@ -123,10 +125,21 @@ def test_declaration_is_the_same_across_installed_versions(tmp_path, monkeypatch
         bodies.append(json.dumps(h.declaration()))
     assert bodies[0] == bodies[1]
     assert json.loads(bodies[0])["headless"]["check"]["command"][1] == str(plugins / "apa-tools" / "check.py")
+    assert json.loads(bodies[0])["headless"]["command"][1] == str(plugins / "apa-headless" / "run.py")
 
 
 def test_declared_check_without_links_is_the_sibling_tools():
     assert load_headless().check_command()[1] == str(HEADLESS.parent / "tools" / "check.py")
+
+
+def test_declared_command_runs_hermes_through_the_run_wrapper(monkeypatch, tmp_path):
+    h = load_headless()
+    monkeypatch.setattr(h.readiness, "current", lambda: [])
+    cmd = h.declaration()["headless"]["command"]
+    hermes = json.loads((HEADLESS / "declaration.json").read_text())["headless"]["command"]
+    assert cmd[:2] == [sys.executable, str(HEADLESS / "run.py")]
+    assert cmd[2:8] == ["--state", str(tmp_path / "hermes-home" / "apa-state"), "--run-dir", "{run_dir}", "--", *hermes[:1]]
+    assert cmd[7:] == hermes and "credential" not in h.declaration()["headless"]
 
 
 def test_declare_passes_the_kernel_verdict_through(fake_apa, monkeypatch):
@@ -136,8 +149,8 @@ def test_declare_passes_the_kernel_verdict_through(fake_apa, monkeypatch):
     assert out["ok"] is False and out["exit_code"] == 2 and out["stderr"] == "bad declaration"
 
 
-def test_declare_reports_a_missing_apa_binary(monkeypatch, tmp_path):
-    monkeypatch.setenv("APA_BIN", str(tmp_path / "nope"))
+def test_declare_reports_a_missing_apa_binary(settings, tmp_path):
+    settings.apa_bin(tmp_path / "nope")
     out = json.loads(load_headless()._declare({}))
     assert out["ok"] is False and "cannot run apa" in out["error"]
 
@@ -169,28 +182,71 @@ def test_selfcheck_reports_json():
     assert {"name": "tools", "installed": True} in r["hooks"]
 
 
-def test_run_usage_is_this_runs_own_calls(tmp_path, monkeypatch):
+def test_session_usage_sums_every_call_of_the_session(tmp_path):
     h = load_headless()
-    context, bound = tmp_path / "context", {}
-    monkeypatch.setattr(h.run_context, "_client_env",
-                        lambda: type("Env", (), {"bound_client_env": staticmethod(lambda: bound)}))
     hooks = {}
-    monkeypatch.setattr(h, "_sync", lambda: None)
+    h._sync = lambda: None
     h.register(type("Ctx", (), {"register_tool": lambda *a, **k: None,
                                 "register_hook": lambda self, name, cb: hooks.setdefault(name, cb)})())
-    call = lambda: hooks["post_api_request"](usage={"prompt_tokens": 100, "output_tokens": 7, "cache_read_tokens": 60,
-                                                    "cache_write_tokens": 10, "input_tokens": 30}, model="m", session_id="s")
-    call()  # not an APA run: nothing written
-    assert not list(tmp_path.rglob("usage.json"))
-    bound[h.run_context.VAR] = str(context)
-    # A resume keeps the session and the context path; the kernel rewrites the file with the new run.
-    for run, calls in (("run_a", 2), ("run_b", 1)):
-        (tmp_path / run).mkdir()
-        context.write_text(json.dumps({"run": run, "run_dir": str(tmp_path / run), "work_dir": str(tmp_path)}))
-        for _ in range(calls):
-            call()
-        hooks["post_api_request"](usage=None)
-        declared = json.loads((HEADLESS / "declaration.json").read_text())["headless"]["usage"]
-        total = json.loads((tmp_path / run / declared["file"]).read_text())
-        assert {k: total[declared[k][2:]] for k in ("input", "output", "cache_read", "cache_write", "model")} == {
-            "input": 100 * calls, "output": 7 * calls, "cache_read": 60 * calls, "cache_write": 10 * calls, "model": "m"}
+    usage = {"prompt_tokens": 100, "output_tokens": 7, "cache_read_tokens": 60, "cache_write_tokens": 10, "input_tokens": 30}
+    for sid in ("s", "s", "other"):
+        hooks["post_api_request"](usage=usage, model="m", session_id=sid)
+    hooks["post_api_request"](usage=None, session_id="s")
+    hooks["post_api_request"](usage=usage)  # no session: nothing to add it to
+    ledger = tmp_path / "hermes-home" / "apa-state" / "usage"
+    assert json.loads((ledger / "s.json").read_text()) == {"input_tokens": 200, "output_tokens": 14, "cache_read_tokens": 120,
+                                                           "cache_write_tokens": 20, "model": "m"}
+    assert sorted(p.name for p in ledger.iterdir()) == ["other.json", "s.json"]
+
+
+FAKE_HERMES = r"""#!/usr/bin/env python3
+import json, os, pathlib, sys
+state, sid = pathlib.Path(os.environ["STATE"]), os.environ["SID"]
+print(json.dumps({"type": "system", "subtype": "init", "session_id": os.environ.get("INIT_SID", "")}), flush=True)
+# what apa-headless' post_api_request hook does in the gateway while the turn runs
+f = state / "usage" / f"{sid}.json"
+f.parent.mkdir(parents=True, exist_ok=True)
+t = json.loads(f.read_text()) if f.exists() else {}
+for k, n in (("input_tokens", 100), ("output_tokens", 7), ("cache_read_tokens", 60), ("cache_write_tokens", 10)):
+    t[k] = t.get(k, 0) + n
+t["model"] = "m"
+f.write_text(json.dumps(t))
+pathlib.Path(os.environ["ARGV"]).write_text(json.dumps(sys.argv[1:]))
+print(json.dumps({"type": "result", "session_id": sid, "text": "done"}), flush=True)
+sys.exit(int(os.environ.get("CODE", "0")))
+"""
+
+
+def run_wrapped(tmp_path, *extra, code=0, init_sid=""):
+    hermes = tmp_path / "hermes"
+    hermes.write_text(FAKE_HERMES)
+    hermes.chmod(0o755)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(exist_ok=True)
+    env = dict(os.environ, STATE=str(tmp_path / "state"), SID="sess-1", ARGV=str(tmp_path / "argv"), CODE=str(code), INIT_SID=init_sid)
+    p = subprocess.run([sys.executable, str(HEADLESS / "run.py"), "--state", str(tmp_path / "state"), "--run-dir", str(run_dir),
+                        "--", str(hermes), "chat", "-q", "hi", *extra], capture_output=True, text=True, env=env, timeout=30)
+    return p, run_dir
+
+
+def test_run_wrapper_passes_hermes_through_and_writes_this_runs_usage(tmp_path):
+    p, run_dir = run_wrapped(tmp_path, "--format", "stream-json")
+    lines = [json.loads(l) for l in p.stdout.splitlines()]
+    assert p.returncode == 0 and lines[-1] == {"type": "result", "session_id": "sess-1", "text": "done"}
+    assert json.loads((tmp_path / "argv").read_text()) == ["chat", "-q", "hi", "--format", "stream-json"]
+    assert json.loads((run_dir / "usage.json").read_text()) == {"input_tokens": 100, "output_tokens": 7, "cache_read_tokens": 60,
+                                                                "cache_write_tokens": 10, "model": "m"}
+    assert (tmp_path / "state" / "headless" / "sess-1").exists()  # capture leaves this session out
+    # a resume of the same session: the session total carries the first run over, the run's own usage does not
+    (run_dir / "usage.json").unlink()
+    p, run_dir = run_wrapped(tmp_path, "--resume", "sess-1", code=3)
+    assert p.returncode == 3  # Hermes' own exit code, for the kernel's exit_codes
+    declared = json.loads((HEADLESS / "declaration.json").read_text())["headless"]["usage"]
+    total = json.loads((run_dir / declared["file"]).read_text())
+    assert {k: total[declared[k][2:]] for k in ("input", "output", "cache_read", "cache_write", "model")} == {
+        "input": 100, "output": 7, "cache_read": 60, "cache_write": 10, "model": "m"}
+
+
+def test_run_wrapper_refuses_a_malformed_command_line(tmp_path):
+    p = subprocess.run([sys.executable, str(HEADLESS / "run.py"), "--run-dir", "/x", "hermes"], capture_output=True, text=True)
+    assert p.returncode == 2 and "usage" in p.stderr

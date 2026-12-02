@@ -3,8 +3,12 @@
 The declaration is data (declaration.json) plus whether apa-wake can wake the main session here, as apa-wake's own
 readiness.py judges it. The kernel executes it; this plugin only hands it over via `apa declare`: when the model calls
 `apa_declare_headless`, and once each time the gateway starts. The kernel drops a submission equal to the latest one,
-so an unchanged declaration never asks the owner again. It also writes each APA run's token usage into the run
-directory (_record_usage).
+so an unchanged declaration never asks the owner again.
+
+The declared command runs `hermes chat` through run.py, a thin wrapper: it marks the session as APA's own background run
+(capture leaves it out) and, after the client exits, writes this run's token usage into the run directory. The usage
+comes from _record_usage, which sums every model call per Hermes session under Hermes' home; run.py takes the
+increment of one run. No identity, run context or directory reaches the gateway through the environment (design §11.5).
 """
 import importlib.util
 import json
@@ -33,7 +37,7 @@ def _load(name, path):
     return mod
 
 
-run_context = _load("apa_run_context", HERE.parent / "tools" / "run_context.py")
+session = _load("apa_session", HERE.parent / "tools" / "session.py")
 readiness = _load("apa_wake_readiness", HERE.parent / "wake" / "readiness.py")
 
 
@@ -41,8 +45,8 @@ def declaration():
     """declaration.json plus main_session from apa-wake's readiness. Executors are not declared: Hermes registers them
     when it first delegates (design §6.17). It only says what this Agent can do; which one to use is the owner's
     choice in Web. With anything missing, wake is false and wake_missing says what (shown on the Agent card)."""
-    run_context.require_passthrough()
     body = json.loads((HERE / "declaration.json").read_text())
+    body["headless"]["command"] = run_command(body["headless"]["command"])
     body["headless"]["check"] = {"command": check_command()}
     gaps = readiness.current()
     body["main_session"] = {"wake": True} if not gaps else {"wake_missing": readiness.missing(gaps)}
@@ -56,25 +60,34 @@ def check_command():
     return [sys.executable, str(_tools_dir() / "check.py"), *(["--paseo", paseo] if paseo else []), "{handle}"]
 
 
+def run_command(hermes):
+    """headless.command: this Python running run.py (by the apa-headless link, like check_command) with Hermes' state
+    directory, the run directory and then the `hermes chat` command; the kernel appends output, access and resume flags,
+    which run.py passes on to Hermes unchanged."""
+    return [sys.executable, str(_plugin_dir("apa-headless", HERE) / "run.py"), "--state", str(session.state_dir()),
+            "--run-dir", "{run_dir}", "--", *hermes]
+
+
 def _tools_dir():
-    """apa-tools by the link Hermes loads it from (<plugins>/apa-tools beside this plugin's own link), not resolved:
+    return _plugin_dir("apa-tools", HERE.parent / "tools")
+
+
+def _plugin_dir(link, real):
+    """A plugin directory by the link Hermes loads it from (<plugins>/<link> beside this plugin's own link), not resolved:
     update.sh re-points the links at each version's directory, so the declaration stays the same across upgrades and
-    the owner is not asked again. Without that link (run from a checkout or a release directory) the sibling tools/."""
-    linked = pathlib.Path(os.path.abspath(__file__)).parent.parent / "apa-tools"
-    return linked if linked.resolve() == HERE.parent / "tools" else HERE.parent / "tools"
+    the owner is not asked again. Without that link (run from a checkout or a release directory) the real directory."""
+    linked = pathlib.Path(os.path.abspath(__file__)).parent.parent / link
+    return linked if linked.resolve() == real else real
 
 
 def _declare(args, session_id=None, **_):
     try:
         body = declaration()
-        env = run_context.apa_env()
     except (OSError, ValueError) as e:
         return json.dumps({"ok": False, "error": str(e)})
-    if session_id:
-        env["APA_SESSION"] = str(session_id)
     try:
-        p = subprocess.run([os.environ.get("APA_BIN", "apa"), "declare", "-"], input=json.dumps(body),
-                           capture_output=True, text=True, timeout=TIMEOUT_SECS, env=env)
+        p = subprocess.run(session.argv(["declare", "-"], session_id), input=json.dumps(body),
+                           capture_output=True, text=True, timeout=TIMEOUT_SECS)
     except (OSError, subprocess.SubprocessError) as e:
         return json.dumps({"ok": False, "error": f"cannot run apa: {type(e).__name__}: {e}"})
     return json.dumps({"exit_code": p.returncode, "ok": p.returncode == 0, "stdout": p.stdout.strip(), "stderr": p.stderr.strip()})
@@ -106,37 +119,40 @@ def _sync(sleep=time.sleep):
     return out
 
 
-USAGE_FILE = "usage.json"  # declaration.json headless.usage.file
-_usage_lock = threading.Lock()  # a run's subagents report from their own threads
+USAGE_KEYS = (("input_tokens", "prompt_tokens"), ("output_tokens", "output_tokens"),  # prompt_tokens includes cache reads and writes
+              ("cache_read_tokens", "cache_read_tokens"), ("cache_write_tokens", "cache_write_tokens"))
+_usage_lock = threading.Lock()  # a session's calls can report from several threads
 
 
-def _record_usage(usage=None, model=None, **_):
-    """post_api_request: add this model call to the run's own total in <run_dir>/usage.json, which the kernel reads as
-    declared in headless.usage (appendix A.2). Summed per call because Hermes' session counters, and so the tokens on
-    its result line, carry earlier runs over on a resume. A session that is not an APA run records nothing; a failure
-    never reaches the conversation."""
-    if not usage:
+def usage_file(state, session_id):
+    """<state>/usage/<session id>.json: every model call of that Hermes session, summed (run.py reads it)."""
+    return pathlib.Path(state) / "usage" / f"{session_id}.json"
+
+
+def _record_usage(usage=None, model=None, session_id="", **_):
+    """post_api_request: add this model call to its session's total. Summed per call because Hermes' session counters,
+    and so the tokens on its result line, carry earlier runs over on a resume; run.py takes the increment of one run.
+    Every session is counted (which one is a run is not known here, and need not be); a failure never reaches the
+    conversation."""
+    if not usage or not session_id:
         return
     try:
-        if not run_context.context_file():
-            return
-        path = pathlib.Path(run_context.load()["run_dir"]) / USAGE_FILE
+        path = usage_file(session.state_dir(), session_id)
         with _usage_lock:
             try:
                 total = json.loads(path.read_text())
             except (OSError, ValueError):
                 total = {}
-            # prompt_tokens includes cache reads and writes
-            for key, source in (("input_tokens", "prompt_tokens"), ("output_tokens", "output_tokens"),
-                                ("cache_read_tokens", "cache_read_tokens"), ("cache_write_tokens", "cache_write_tokens")):
+            for key, source in USAGE_KEYS:
                 total[key] = total.get(key, 0) + int(usage.get(source) or 0)
             if model:
                 total["model"] = str(model)
-            tmp = path.with_name(USAGE_FILE + ".tmp")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
             tmp.write_text(json.dumps(total))
             os.replace(tmp, path)
     except Exception as e:
-        log.warning("apa-headless: cannot record run usage: %s", type(e).__name__)
+        log.warning("apa-headless: cannot record session usage: %s", type(e).__name__)
 
 
 def register(ctx):

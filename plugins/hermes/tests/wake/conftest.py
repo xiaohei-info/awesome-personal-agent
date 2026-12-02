@@ -8,7 +8,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 WAKE = HERE.parents[1] / "wake"
 
-from kernel_stub import PLUGIN_TOKEN, Kernel  # noqa: E402
+from kernel_stub import Kernel, write_key  # noqa: E402
 
 
 def load_wake():
@@ -30,8 +30,6 @@ def kernel():
 
 
 @pytest.fixture
-def wake(kernel, monkeypatch):
-    monkeypatch.setenv("APA_URL", kernel.url)
-    monkeypatch.setenv("APA_TOKEN", PLUGIN_TOKEN)
-    monkeypatch.delenv("APA_WAKE_SESSION_KEY", raising=False)
+def wake(kernel):
+    write_key(kernel.url)
     return load_wake()

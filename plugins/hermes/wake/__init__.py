@@ -2,22 +2,25 @@
 
 No judgment here (design §13.6, appendix A.1): the kernel decides which run wakes whom and what the run may do.
 The plugin only
-  1. claims a wake delivery (GET /deliveries/next) with its own worker/delegate token (APA_TOKEN),
-  2. swaps the run id for a short-lived run credential (POST /runs/{id}/credential),
-  3. injects the kernel-rendered text (`text` on the claimed delivery) with ctx.inject_message, then acks (or fails) it,
-  4. keeps the credential in memory and hands it only to `apa_wake_cli`, which runs `apa` with APA_RUN/APA_TOKEN.
-The credential is never put in the message, the environment of the gateway, or other tools.
+  1. claims a wake delivery (GET /deliveries/next) with the Agent's own key (<APA_HOME>/keys/<agent>.json, the file
+     `apa --as <agent>` uses),
+  2. injects the kernel-rendered text (`text` on the claimed delivery, carrying the run id and item id) with
+     ctx.inject_message, then acks (or fails) it.
+There is no credential exchange: in the woken turn the model writes back with the same key, through the apa tools or a
+terminal `apa`. The kernel knows the wake run is in flight and treats this Agent's calls as the run's until it settles,
+which it does when the target item leaves `open`.
 
 Deliveries on the same route that carry no run (class decision, reminder, brief or health: the kernel's proactive reminders and
 scheduled-task outputs routed to the main session, design §7.4) are notices, not runs: the plugin injects their facts
-(title, summary, options and link as the kernel wrote them) and acks; no credential is exchanged. The main session then acts with its
-own tools as in chat. A notice whose ack was lost is not injected twice by this process (it only re-acks); across a
-gateway restart the notice carries its delivery id for the Agent, and the standing instructions say to relay one id once.
+(title, summary, options and link as the kernel wrote them) and acks. The main session then acts with its own tools as in
+chat. A notice whose ack was lost is not injected twice by this process (it only re-acks); across a gateway restart the
+notice carries its delivery id for the Agent, and the standing instructions say to relay one id once.
 All wording comes from the kernel (kernel/inject): this plugin carries it unchanged and holds no rule text.
 
-Explicit opt-in: the loop starts only when readiness.py finds nothing missing (APA_WAKE_SESSION_KEY names the main
-session to wake, plugins.entries.apa-wake.allow_gateway_injection: true, APA_URL and APA_TOKEN). The same judgment is
-what apa-headless declares, so the ledger never offers waking that would fail. Otherwise the harness stays headless-only.
+Explicit opt-in: the loop starts only when readiness.py finds nothing missing (plugins.entries.apa-wake.settings.session_key
+names the main session to wake, plugins.entries.apa-wake.allow_gateway_injection: true, and the Agent's key file). The
+same judgment is what apa-headless declares, so the ledger never offers waking that would fail. Otherwise the harness
+stays headless-only.
 
 Gateway only: Hermes loads this plugin in every process (gateway, dashboard, `hermes chat`, `--oneshot` runs), but only
 the gateway can take the injection. The loop claims only while readiness.in_gateway() (Hermes' live gateway injector)
@@ -27,18 +30,14 @@ Any failure leaves Hermes untouched: the loop logs, backs off, and the kernel re
 import importlib.util
 import json
 import logging
-import os
 import pathlib
-import subprocess
 import threading
-import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
 
-_spec = importlib.util.spec_from_file_location("apa_run_context", pathlib.Path(__file__).resolve().parents[1] / "tools" / "run_context.py")
-run_context = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(run_context)
+_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
+session = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(session)
 _spec = importlib.util.spec_from_file_location("apa_wake_readiness", pathlib.Path(__file__).resolve().parent / "readiness.py")
 readiness = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(readiness)
@@ -47,14 +46,10 @@ log = logging.getLogger("apa.wake")
 
 HTTP_TIMEOUT_SECS = 10
 LONG_POLL_SECS = 30  # kernel caps wait at 60
-CLI_TIMEOUT_SECS = 30
 BACKOFF_SECS = 5
 GATEWAY_POLL_SECS = 1  # local check for the live gateway injector; no kernel call
-REFRESH_MARGIN_SECS = 30
 
-_runs = {}  # run id -> {"token", "expires": epoch secs}; in memory only
 _injected = set()  # notice delivery ids already injected by this process; a lost ack must not inject twice
-_lock = threading.Lock()
 stop = threading.Event()  # set by tests; Hermes ends the daemon thread with the process
 
 
@@ -63,11 +58,11 @@ class WakeError(Exception):
 
 
 def _http(method, path, body=None, timeout=HTTP_TIMEOUT_SECS):
-    """JSON call to the kernel with the plugin's own token. Returns (status, parsed body or None)."""
-    url = os.environ.get("APA_URL", "").rstrip("/")
-    token = os.environ.get("APA_TOKEN", "")
-    if not url or not token:
-        raise WakeError("APA_URL and APA_TOKEN are required")
+    """JSON call to the kernel with the Agent's own key. Returns (status, parsed body or None)."""
+    try:
+        url, token = session.key()
+    except ValueError as e:
+        raise WakeError(str(e)) from None
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(f"{url}/v1{path}", data=data, method=method,
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
@@ -82,19 +77,6 @@ def _http(method, path, body=None, timeout=HTTP_TIMEOUT_SECS):
         raise WakeError(f"{method} {path}: {type(e).__name__}: {e}") from e
 
 
-def _epoch(ts):
-    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
-
-
-def exchange(run_id):
-    """Swap the run id for a run credential (replaces any earlier one for that run: the kernel voids the old one)."""
-    _, out = _http("POST", f"/runs/{run_id}/credential", {})
-    if not out or not out.get("token"):
-        raise WakeError(f"credential exchange for {run_id} returned no token")
-    with _lock:
-        _runs[run_id] = {"token": out["token"], "expires": _epoch(out["expires_at"])}
-
-
 def text(d):
     """The turn to inject, rendered by the kernel (GET /deliveries/next carries it on the wake route): what it is for the
     person above the rule, Agent-only facts below it. The plugin adds nothing: rules live in the standing instructions."""
@@ -105,7 +87,7 @@ def text(d):
 
 
 def handle_notice(ctx, d, session_key):
-    """Inject a run-less delivery and ack it; no credential is involved. Failures go back to the kernel."""
+    """Inject a run-less delivery and ack it. Failures go back to the kernel."""
     ver = d["version"]
     if d["id"] not in _injected:
         try:
@@ -122,19 +104,16 @@ def handle_notice(ctx, d, session_key):
 
 
 def handle(ctx, d, session_key):
-    """One claimed delivery: exchange, inject, ack. Failures are reported back so the kernel can retry."""
+    """One claimed delivery: inject, ack. Failures are reported back so the kernel can retry."""
     if not d.get("run") and d.get("class") != "wake":
         return handle_notice(ctx, d, session_key)
     ver = d["version"]
     try:
         if not d.get("run"):
             raise WakeError("wake delivery carries no run id")
-        exchange(d["run"])
         if not ctx.inject_message(text(d), session_key=session_key):
             raise WakeError("Hermes refused the injection (allow_gateway_injection, live gateway, session key)")
-    except Exception as e:  # noqa: BLE001 - any failure goes back to the kernel; the credential must not linger
-        with _lock:
-            _runs.pop(d.get("run"), None)
+    except Exception as e:  # noqa: BLE001 - any failure goes back to the kernel, which retries with backoff
         try:
             _http("POST", f"/deliveries/{d['id']}/fail", {"version": ver, "reason": str(e)[:200]})
         except WakeError as e2:
@@ -166,54 +145,11 @@ def _loop(ctx, session_key, stop):
             stop.wait(BACKOFF_SECS)
 
 
-def _credential(run_id):
-    """The run's token, re-exchanged when it is about to expire (the old one is voided by the kernel)."""
-    with _lock:
-        cur = _runs.get(run_id)
-    if cur is None:
-        raise WakeError(f"no wake credential for run {run_id}")
-    if cur["expires"] - time.time() < REFRESH_MARGIN_SECS:
-        exchange(run_id)
-        with _lock:
-            cur = _runs[run_id]
-    return cur["token"]
-
-
-def _cli(params, **_):
-    """Run `apa` as the wake run. The kernel's verdict (exit 4 for decide/accept/dismiss, ...) passes through untouched."""
-    args, run_id = params.get("args"), params.get("run_id")
-    try:
-        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-            raise WakeError("args must be a list of strings")
-        if not run_id:
-            with _lock:
-                ids = list(_runs)
-            if len(ids) != 1:
-                raise WakeError("pass run_id: " + (f"{len(ids)} wake runs are active" if ids else "no wake run is active"))
-            run_id = ids[0]
-        env = run_context.gateway_env(APA_RUN=run_id, APA_TOKEN=_credential(run_id))
-        env.pop(run_context.VAR, None)  # the identity is explicit; the CLI would prefer an inherited context
-        p = subprocess.run([os.environ.get("APA_BIN", "apa"), *args], capture_output=True, text=True,
-                           timeout=CLI_TIMEOUT_SECS, env=env)
-    except (WakeError, OSError, subprocess.SubprocessError) as e:
-        return json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"})
-    return json.dumps({"exit_code": p.returncode, "ok": p.returncode == 0,
-                       "stdout": p.stdout.strip(), "stderr": p.stderr.strip()})
-
-
-SCHEMA = {"name": "apa_wake_cli",
-          "description": "Run an apa CLI command under the identity of the APA wake run that woke this session.",
-          "parameters": {"type": "object", "properties": {
-              "args": {"type": "array", "items": {"type": "string"}, "description": "apa arguments, e.g. [\"context\"]"},
-              "run_id": {"type": "string", "description": "the wake run id from the wake message"}},
-              "required": ["args"]}}
-
-
 def register(ctx):
-    ctx.register_tool(name="apa_wake_cli", toolset="apa", description=SCHEMA["description"], handler=_cli, schema=SCHEMA)
-    gaps = readiness.current(enabled=True, key=getattr(ctx, "plugin_id", None))
+    plugin = getattr(ctx, "plugin_id", None) or readiness.NAME
+    gaps = readiness.current(enabled=True, key=plugin)
     if gaps:  # default stays headless; apa-headless declares the same gaps
         log.info("apa-wake: not waking sessions, missing: %s", ", ".join(gaps))
         return
-    key = os.environ["APA_WAKE_SESSION_KEY"]
+    key = readiness.session_key(plugin)
     threading.Thread(target=_loop, args=(ctx, key, stop), daemon=True, name="apa-wake").start()

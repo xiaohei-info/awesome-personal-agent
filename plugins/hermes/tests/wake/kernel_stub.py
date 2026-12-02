@@ -1,9 +1,11 @@
-"""Stand-in kernel HTTP endpoint speaking the delivery-claim and run-credential contract (api/deliveries, api/runs).
+"""Stand-in kernel HTTP endpoint speaking the delivery-claim contract (api/deliveries).
 
-Test boundary only: the real kernel routes are covered in api/deliveries and api/runs tests. Mirrors their rules:
-the plugin token claims wake deliveries, exchanges run ids, and a run credential is only valid for its own run.
+Test boundary only: the real kernel routes are covered in the api/deliveries tests. The Agent's key claims wake
+deliveries and acks or fails them; there is no run route to call (run_posts counts any attempt).
 """
 import json
+import os
+import pathlib
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -24,17 +26,20 @@ def notice_text(did, cls, title, summary):
     return f"[{kind}] {title}\n{summary}\n———\nAgent 备查（不转给本人）：投递 {did}。转述做法见常驻说明。不必回复 APA。"
 
 
+def write_key(url, token=PLUGIN_TOKEN, name="hermes"):
+    """<APA_HOME>/keys/<name>.json, as `apa login --as <name>` writes it."""
+    keys = pathlib.Path(os.environ["APA_HOME"]) / "keys"
+    keys.mkdir(parents=True, exist_ok=True)
+    (keys / f"{name}.json").write_text(json.dumps({"url": url, "token": token}))
+
+
 class Kernel:
     def __init__(self):
         self.deliveries = []   # queued deliveries (dicts as domain.Delivery JSON)
         self.reports = []      # (kind, id, body)
-        self.cli_posts = []    # (path, bearer, body) of POSTs made under a run credential
-        self.cli_calls = []    # (run header, bearer) seen on run-identity requests
-        self.exchanges = 0
+        self.run_posts = 0     # POSTs to /v1/runs/...: the plugin has no business there
         self.claims = 0        # GET /deliveries/next calls
-        self.fail_exchange = False
         self.fail_ack = False
-        self.ttl = "2099-01-01T00:00:00Z"
         k = self
 
         class H(BaseHTTPRequestHandler):
@@ -50,9 +55,6 @@ class Kernel:
                 return self.headers.get("Authorization") == "Bearer " + PLUGIN_TOKEN
 
             def do_GET(self):
-                if not self.path.startswith("/v1/deliveries/") and self.headers.get("Authorization", "").startswith("Bearer apa_run_"):
-                    k.cli_calls.append((self.path, self.headers["Authorization"]))  # a run-identity CLI call
-                    return self._send(200, {"ok": True})
                 if not self._auth():
                     return self._send(401, {"error": "bad token"})
                 if self.path.startswith("/v1/deliveries/next"):
@@ -64,17 +66,12 @@ class Kernel:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
-                if self.headers.get("Authorization", "").startswith("Bearer apa_run_"):
-                    k.cli_posts.append((self.path, self.headers["Authorization"], body))
-                    return self._send(200, {"id": "it1", "phase": "needs_input"})
                 if not self._auth():
                     return self._send(401, {"error": "bad token"})
-                parts = self.path.split("/")  # "", v1, runs|deliveries, id, credential|ack|fail
+                parts = self.path.split("/")  # "", v1, deliveries, id, ack|fail
                 if parts[2] == "runs":
-                    if k.fail_exchange:
-                        return self._send(409, {"error": "run is not a wake run"})
-                    k.exchanges += 1
-                    return self._send(200, {"run": parts[3], "token": f"apa_run_{parts[3]}_{k.exchanges}", "expires_at": k.ttl})
+                    k.run_posts += 1
+                    return self._send(404, {"error": "no such route"})
                 k.reports.append((parts[4], parts[3], body))
                 if parts[4] == "ack" and k.fail_ack:
                     return self._send(500, {"error": "ack lost"})

@@ -33,7 +33,7 @@ def _load(name, file):
     return mod
 
 
-run_context = _load("apa_run_context", "run_context.py")
+session = _load("apa_session", "session.py")
 dispatch = _load("apa_dispatch", "dispatch.py")
 
 ITEM_ID = re.compile(r"\bitm_[0-9a-f]+\b")
@@ -81,7 +81,10 @@ def _log(item, args, code, reason, env=None):
     """One line: command (no summary text), item id, exit code, reason. The path comes from the environment the call was
     made with (env), not from whatever the process has when a detached thread gets here."""
     env = env if env is not None else os.environ
-    cmd = " ".join(a for a in args[:5])
+    rest = list(args[1:])
+    while rest[:1] and rest[0] in ("--as", "--session"):  # the global flags say who, the log says what
+        rest = rest[2:]
+    cmd = " ".join([*args[:1], *rest[:4]])
     path = env.get("APA_RECEIPT_LOG") or str(pathlib.Path(env.get("APA_HOME") or pathlib.Path.home() / ".apa") / "hermes-receipt.log")
     try:
         pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -141,31 +144,22 @@ def _resend():
         _spawn(item, args, env, attempts, stdin, after)  # same args, so the same idempotency key
 
 
-def _env(item, args, session_id):
-    try:
-        env = run_context.apa_env()
-    except ValueError as e:
-        _log(item, args, "-", str(e).splitlines()[0])
-        return None
-    if session_id:
-        env["APA_SESSION"] = str(session_id)
-    return env
+def _env():
+    """The environment the call is made with (and its log path is read from): this process's, unchanged."""
+    return dict(os.environ)
 
 
 def _dispatch_calls(tool_name, args, result, session_id):
     """`apa dispatch add` / `update --state lost` calls for a dispatching tool call (tools/dispatch.py decides what it is)."""
     out = []
-    apa = os.environ.get("APA_BIN", "apa")
     for rec in dispatch.capture(tool_name, args, result, session_id):
         if "lost" in rec:
-            argv = [apa, "dispatch", "update", "--session", rec["lost"], "--state", "lost"]
-            env = _env(rec["lost"], argv, session_id)
-            if env is not None:
-                out.append((rec["lost"], argv, env, 0, None, None))
+            argv = session.argv(["dispatch", "update", "--session", rec["lost"], "--state", "lost"], session_id)
+            out.append((rec["lost"], argv, _env(), 0, None, None))
             continue
         item = rec.get("item")
         key = "hermes-dispatch-" + hashlib.sha1(json.dumps({**rec, "by": session_id}, sort_keys=True).encode()).hexdigest()[:16]
-        argv = [apa, "dispatch", "add", *([item] if item else []), "--idempotency-key", key]
+        argv = session.argv(["dispatch", "add", *([item] if item else []), "--idempotency-key", key], session_id)
         for flag in ("session", "cwd", "assignee"):
             if rec.get(flag):
                 argv += ["--" + flag, rec[flag]]
@@ -174,9 +168,7 @@ def _dispatch_calls(tool_name, args, result, session_id):
         if rec.get("resumable"):
             argv.append("--resumable")
         argv += ["--handle", "-"]
-        env = _env(item, argv, session_id)
-        if env is not None:
-            out.append((item or rec.get("session"), argv, env, 0, json.dumps(rec["handle"]), None))
+        out.append((item or rec.get("session"), argv, _env(), 0, json.dumps(rec["handle"]), None))
     return out
 
 
@@ -192,10 +184,8 @@ def _report(target, outcome, summary, session_id, before=(), by_session=False):
     ev = _evidence(summary) if outcome == "done" else {}
     key = "hermes-receipt-" + hashlib.sha1(f"{target}|{outcome}|{summary}".encode()).hexdigest()[:16]
     where = ["--session", target] if by_session else [target]
-    args = [os.environ.get("APA_BIN", "apa"), "report", *where, "--outcome", outcome, "--idempotency-key", key]
-    env = _env(target, args, session_id)
-    if env is None:
-        return
+    args = session.argv(["report", *where, "--outcome", outcome, "--idempotency-key", key], session_id)
+    env = _env()
     if summary:
         args += ["--summary", summary]
     for k, v in ev.items():
