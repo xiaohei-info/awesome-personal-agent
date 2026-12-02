@@ -2,8 +2,10 @@ package runner
 
 import (
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
@@ -102,4 +104,23 @@ func TestSetAttachmentBlob(t *testing.T) {
 func (e *env) attachments(id string) (l []AttachmentRef, err error) {
 	err = e.st.View(bg, func(tx *store.Tx) (err error) { l, err = EventAttachments(tx, id); return })
 	return
+}
+
+// 主机配置 ics_allow_cidrs 只经 APA_ICS_ALLOW_CIDRS 交给随包的订阅日历程序；其他来源程序收不到，未配置时谁都收不到。
+func TestPlanPassesICSAllowCIDRsOnlyToICSSource(t *testing.T) {
+	cidrs := []netip.Prefix{netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("fd00:696e::/32")}
+	for _, c := range []struct {
+		command string
+		cidrs   []netip.Prefix
+		want    string
+	}{{"/opt/apa/bin/ics-source", cidrs, "198.18.0.0/15,fd00:696e::/32"}, {"rss-source", cidrs, ""}, {"ics-source", nil, ""}} {
+		r := &Runner{o: Options{ICSAllowCIDRs: c.cidrs}}
+		_, spec, err := r.plan(domain.Source{ID: "src_c", Command: c.command}, Stats{}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.OptionEnv["APA_ICS_ALLOW_CIDRS"] != c.want || (c.want == "" && spec.OptionEnv != nil) {
+			t.Fatalf("%s: option env %v", c.command, spec.OptionEnv)
+		}
+	}
 }

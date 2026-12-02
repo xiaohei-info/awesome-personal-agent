@@ -15,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -209,6 +211,8 @@ type Options struct {
 	MaxEvent int
 	// Owner 是本人的 principal：来源恢复时以本人登记该来源为依据，代本人结束 runner 自己建的 needs_input 事项。
 	Owner string
+	// ICSAllowCIDRs 是主机配置 ics_allow_cidrs：非空时随包的订阅日历拉取程序经 APA_ICS_ALLOW_CIDRS 收到这些放行网段（附录 D.9）。
+	ICSAllowCIDRs []netip.Prefix
 }
 
 // SenderCeiling 是发件人上限：verified 时保留事件自报的 sender_verified，unverified 时一律未核实，none 时清空发件人。
@@ -450,6 +454,13 @@ func (r *Runner) plan(s domain.Source, st Stats, now time.Time) (domain.Run, pro
 		return domain.Run{}, proc.Spec{}, err
 	}
 	spec := proc.Spec{Command: argv, Stdin: in}
+	if len(r.o.ICSAllowCIDRs) > 0 && filepath.Base(argv[0]) == "ics-source" {
+		cidrs := make([]string, len(r.o.ICSAllowCIDRs))
+		for i, p := range r.o.ICSAllowCIDRs {
+			cidrs[i] = p.String()
+		}
+		spec.OptionEnv = map[string]string{"APA_ICS_ALLOW_CIDRS": strings.Join(cidrs, ",")}
+	}
 	if r.o.Layout.Sources != "" {
 		spec.Dir = r.o.Layout.SourceDir(s.ID)
 		if err := os.MkdirAll(spec.Dir, 0o700); err != nil {
