@@ -41,7 +41,7 @@ If either variable is missing, the key is refused, or `apa` cannot be run, the p
 | `lib/tools.mjs`, `lib/tool_defs.mjs` | The 35 native `apa_*` tools ([table](#tools)) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread; a call whose thread is unknown is refused, never run with the host key. A `Bash` command in a background-run thread is started with that run's `APA_RUN_CONTEXT` (see [Background runs and the terminal](#background-runs-and-the-terminal)). Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins, `apa_wake_cli` and `apa_declare_headless` are refused in every tier. |
 | `lib/dispatch.mjs`, `lib/materials.mjs` | Executor ids, handle shapes and resume hints for Alma's ways of delegating; targeted reads of a run's materials file. |
 | `lib/run_context.mjs` | Per-thread `threadId -> APA_RUN_CONTEXT` binding store (under `${APA_ALMA_STATE_DIR:-~/.config/alma/apa-state}/bindings/`) for cross-thread credential isolation and fail-closed background runs. |
-| `lib/wake.mjs` | Opt-in poller (`GET /v1/deliveries/next`) that exchanges run credentials (`POST /v1/runs/{id}/credential`), routes wake/notice turns into Alma (`POST /api/personal/inbound` with `source: "apa"`, equivalent to `alma personal inbound --source apa`, or `POST /api/threads/<APA_WAKE_THREAD_ID>/send`), and exposes `apa_wake_cli`, usable only for a run this poller claimed, from the thread it woke, and never from a background run. |
+| `lib/wake.mjs` | Poller (delivery route chosen in the plugin settings, see [Wake delivery](#wake-delivery-choose-one)) (`GET /v1/deliveries/next`) that exchanges run credentials (`POST /v1/runs/{id}/credential`), routes wake/notice turns into Alma (`POST /api/personal/inbound` with `source: "apa"`, equivalent to `alma personal inbound --source apa`, or `POST /api/threads/<wakeThreadId>/send`), and exposes `apa_wake_cli`, usable only for a run this poller claimed, from the thread it woke, and never from a background run. |
 | `headless/alma-headless-run` | Thin Node.js headless runner talking directly to Alma's local REST/WebSocket API (`localhost:23001`): thread create/resume, `threadId -> APA_RUN_CONTEXT` binding, structured JSON terminal output, fallback `usage.json`, and timeout/WebSocket `stop_generation` cancellation. |
 | `headless/declaration.json` | Native APA harness declaration for Alma (`harness: "alma"`). |
 
@@ -98,17 +98,23 @@ Alma does not let plugins change the system prompt, but it puts `~/.config/alma/
 
 **This is a workaround that depends on an Alma internal.** When Alma compacts a thread it writes an archive under `~/.config/alma/compaction-archive/<threadId>/` (`0001-<time>.md`, ...). Before sending a message the plugin looks for a newer one and, if there is one, pulls the full workbench again (and repeats the first-message instructions when USER.md is not used). If a future Alma moves or renames these files, the plugin silently stops detecting compactions; nothing else breaks.
 
-### Optional: Enable Proactive Wake / Notices
+### Wake delivery: choose one
 
-To allow APA to wake Alma's main conversation or push proactive notices:
+APA pushes (wakes, reminders, briefs) reach Alma only after you choose a route in the plugin settings. There is no default and no environment variable: while nothing is chosen the plugin reports it in the startup declaration and a warning, and the first push is failed with the reason, so it is never lost silently.
 
-```sh
-# Route through Alma Personal Agent inbound (`source: "apa"`, same as `alma personal inbound --source apa`):
-export APA_ALMA_WAKE=1
+| `wakeMode` | What happens | Cost |
+|---|---|---|
+| `thread` (recommended) | The full text is sent straight to the main thread whose ID is in `wakeThreadId` (`POST /api/threads/<id>/send`). | None: the main session always receives the whole message. |
+| `inbound` | Sent to Alma personal inbound (`source: "apa"`). Alma's triage model decides first. | If it judges *notify*, you get a one-line summary and the main session never sees the text, so a wake's follow-up is lost. |
+| `off` | APA pushes are not received. | No proactive push. |
+| `choose` (initial) | Nothing is delivered. | Pick one of the above. |
 
-# Or target a specific Alma thread directly:
-# export APA_WAKE_THREAD_ID="your-alma-thread-id"
 ```
+wakeMode: thread
+wakeThreadId: <main thread ID>     # placeholder "<主会话线程ID>" until you replace it
+```
+
+`APA_ALMA_WAKE` and `APA_WAKE_THREAD_ID` are no longer read. `APA_URL` and `APA_TOKEN` are still required. The settings apply without restarting Alma, but the poller starts only if `APA_URL` and `APA_TOKEN` were set when the plugin loaded.
 
 ### Optional: Prefer `apa delegate --start` Over `herdr` (Default Off)
 

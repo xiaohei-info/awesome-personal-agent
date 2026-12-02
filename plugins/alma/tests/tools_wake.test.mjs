@@ -92,7 +92,7 @@ test("toolbox propagates context.threadId via tool.willExecute and cancels block
 
 test("wake service exchanges credentials, routes to Alma, acks, deduplicates notices, and runs apa_wake_cli", async (t) => {
   assert.equal(wakeReadiness({}).ready, false);
-  assert.equal(wakeReadiness({ APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "t", APA_ALMA_WAKE: "1" }).ready, true);
+  assert.equal(wakeReadiness({ APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "t" }, { wakeMode: "inbound" }).ready, true);
   const wkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-wk-"));
   t.after(() => fs.rmSync(wkRoot, { recursive: true, force: true }));
   const stateDir = path.join(wkRoot, "state");
@@ -107,7 +107,8 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
   ];
 
   const wake = createWakeService({
-    baseEnv: { APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "tok_host", APA_ALMA_WAKE: "1", APA_ALMA_STATE_DIR: stateDir },
+    baseEnv: { APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "tok_host", APA_ALMA_STATE_DIR: stateDir },
+    config: { wakeMode: "inbound" },
     apaHttpFn: async (method, apiPath, opts) => {
       if (method === "GET" && apiPath.startsWith("/deliveries/next")) {
         const next = queue.shift();

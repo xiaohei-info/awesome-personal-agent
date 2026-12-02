@@ -30,6 +30,17 @@
           "default": true,
           "description": "Inject the full APA workbench again after Alma compacts a thread (detected through Alma's compaction-archive directory)."
         },
+        "wakeMode": {
+          "type": "string",
+          "enum": ["choose", "thread", "inbound", "off"],
+          "default": "choose",
+          "description": "How APA wakes and proactive notices reach Alma. You must pick one: thread (recommended) sends the full text straight to the main thread in wakeThreadId; inbound goes through Alma's personal inbound, where its triage model may keep only a one-line summary and the main session never sees the text; off turns pushes off. Left at choose, nothing is delivered and the plugin says so."
+        },
+        "wakeThreadId": {
+          "type": "string",
+          "default": "<主会话线程ID>",
+          "description": "Thread ID of Alma's main conversation, used when wakeMode is thread. Replace the placeholder."
+        },
         "preferDelegate": {
           "type": "boolean",
           "default": false,

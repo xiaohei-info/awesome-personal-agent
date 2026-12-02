@@ -107,7 +107,8 @@ test("apa_wake_cli serves only a claimed run, from the thread it woke, never fro
   try {
     const exchanged = [];
     const wake = createWakeService({
-      baseEnv: { ...fx.env, APA_ALMA_WAKE: "1" },
+      baseEnv: fx.env,
+      config: { wakeMode: "inbound" },
       logger: { info() {}, warn() {} },
       apaHttpFn: async (method, apiPath) => {
         if (apiPath.startsWith("/deliveries/next")) {
