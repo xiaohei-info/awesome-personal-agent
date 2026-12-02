@@ -10,7 +10,6 @@ The declared command runs `hermes chat` through run.py, a thin wrapper: it marks
 comes from _record_usage, which sums every model call per Hermes session under Hermes' home; run.py takes the
 increment of one run. No identity, run context or directory reaches the gateway through the environment (design §11.5).
 """
-import importlib.util
 import json
 import logging
 import os
@@ -21,6 +20,9 @@ import sys
 import threading
 import time
 
+from ..tools import session
+from ..wake import readiness
+
 HERE = pathlib.Path(__file__).resolve().parent
 TIMEOUT_SECS = 30
 GATEWAY_WAIT_SECS = 120  # how long the start-up sync waits for the gateway to publish its injector
@@ -28,17 +30,6 @@ GATEWAY_POLL_SECS = 2
 RETRY_SECS = (10, 60, 300)  # start-up sync retries while the kernel is unreachable
 
 log = logging.getLogger("apa.headless")
-
-
-def _load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-session = _load("apa_session", HERE.parent / "tools" / "session.py")
-readiness = _load("apa_wake_readiness", HERE.parent / "wake" / "readiness.py")
 
 
 def declaration():
@@ -57,27 +48,23 @@ def check_command():
     """headless.check (design §6.17): this Python running tools/check.py on the handle of a dispatch Hermes recorded,
     with the paseo Hermes itself finds, so the kernel's PATH does not matter. Exit codes as in dispatch.check."""
     paseo = shutil.which("paseo")
-    return [sys.executable, str(_tools_dir() / "check.py"), *(["--paseo", paseo] if paseo else []), "{handle}"]
+    return [sys.executable, str(_root() / "tools" / "check.py"), *(["--paseo", paseo] if paseo else []), "{handle}"]
 
 
 def run_command(hermes):
-    """headless.command: this Python running run.py (by the apa-headless link, like check_command) with Hermes' state
+    """headless.command: this Python running run.py (by the install link, like check_command) with Hermes' state
     directory, the run directory and then the `hermes chat` command; the kernel appends output, access and resume flags,
     which run.py passes on to Hermes unchanged."""
-    return [sys.executable, str(_plugin_dir("apa-headless", HERE) / "run.py"), "--state", str(session.state_dir()),
+    return [sys.executable, str(_root() / "headless" / "run.py"), "--state", str(session.state_dir()),
             "--run-dir", "{run_dir}", "--", *hermes]
 
 
-def _tools_dir():
-    return _plugin_dir("apa-tools", HERE.parent / "tools")
-
-
-def _plugin_dir(link, real):
-    """A plugin directory by the link Hermes loads it from (<plugins>/<link> beside this plugin's own link), not resolved:
-    update.sh re-points the links at each version's directory, so the declaration stays the same across upgrades and
-    the owner is not asked again. Without that link (run from a checkout or a release directory) the real directory."""
-    linked = pathlib.Path(os.path.abspath(__file__)).parent.parent / link
-    return linked if linked.resolve() == real else real
+def _root():
+    """The plugin directory as Hermes loaded it: through the install link (<plugins>/apa) when there is one, not resolved.
+    update.sh installs each version to its own directory and re-points that link (install.sh), so a declaration that names
+    the link stays the same across upgrades and the owner is not asked again. Without a link (run from a checkout or a
+    release directory) it is the real directory."""
+    return pathlib.Path(os.path.abspath(__file__)).parent.parent
 
 
 def _declare(args, session_id=None, **_):

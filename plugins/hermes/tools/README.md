@@ -1,14 +1,14 @@
-# apa-tools (Hermes plugin)
+# tools (part of the `apa` Hermes plugin)
 
-Install: `ln -s "$PWD" ~/.hermes/plugins/apa-tools`, then `hermes plugins enable apa-tools`.
-Needs `apa` on PATH (or `plugins.entries.apa-core.settings.apa_bin`), Hermes' own key (`apa login --as hermes`, see
+Part of the single `apa` plugin: it is linked and enabled with the rest (`../README.md`), not on its own.
+Needs `apa` on PATH (or `plugins.entries.apa.settings.apa_bin`), Hermes' own key (`apa login --as hermes`, see
 `../README.md`) and Hermes v0.23.0 or later.
 
 ## Identity and directories
 
 Tools and hooks run in Hermes' shared gateway process, so its cwd and environment say nothing about a session. Nothing
 about identity is taken from there (design §11.5): every `apa` call names Hermes' key and the session on the command
-line, `apa --as <agent> --session <Hermes session_id> …` (`session.py`; `<agent>` is the `apa-core` setting, default
+line, `apa --as <agent> --session <Hermes session_id> …` (`session.py`; `<agent>` is the `agent` setting, default
 `hermes`). Whether a call belongs to a background run is the kernel's to know (it knows which runs of this Agent are in
 flight); the plugin passes nothing about it. The working directory is the session's own, as Hermes froze it at session
 creation (for a run, the run's working directory).
@@ -40,7 +40,7 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
 - **`apa_delegate` with `start`** asks APA to start the executor itself (`apa delegate --start`, design §13.6), for
   executors `apa_executors` lists as `startable`; `start_model` and `start_thinking` (passed as `--model`, `--thinking`)
   must be values that list shows, else the kernel refuses with exit 2. (`model` alone stays the paseo model of a `mech`.) Without `start` Hermes dispatches with its own tools as below.
-- **Dispatches are captured after the call** (apa-receipt's `post_tool_call`), every time: on the delegated item the
+- **Dispatches are captured after the call** (the receipt part's `post_tool_call`), every time: on the delegated item the
   arguments name, otherwise unattached under the executor id (an item the call names that is not that executor's
   delegated item becomes `about`):
 
@@ -55,7 +55,7 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
   remembered in the Hermes process, so a restart loses nothing. Unattached dispatches come back in every injection with
   the commands to attach or untrack them; `apa_dispatch` with `action: attach` (`parent`, optional `title`) or
   `action: untrack` does that, and `action: add` covers dispatches Hermes does not recognise.
-- **Tracked dispatches are checked by handle** (design §6.17). apa-headless declares `headless.check` as this
+- **Tracked dispatches are checked by handle** (design §6.17). the headless part declares `headless.check` as this
   Python running `tools/check.py` (`dispatch.check`) on the stored handle: `paseo [--host target] inspect <agent_id> --json`,
   exit 0 while the agent is `running`, 4 (`exit_codes.gone`) when it is `idle`, `closed`, `error` or not found, 75 when the
   daemon cannot be reached, 3 for handles it cannot check (`delegate_task`, no `agent_id`, not Hermes' shape). The kernel

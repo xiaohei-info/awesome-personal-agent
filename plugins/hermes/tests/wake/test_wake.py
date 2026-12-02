@@ -10,6 +10,8 @@ import types
 
 import pytest
 
+import pkg
+
 from kernel_stub import NOTICE_LINE, NOTICE_TITLE, WAKE_TEXT, notice_text, write_key
 
 SESSION = "agent:main:telegram:dm:42"
@@ -140,7 +142,7 @@ def test_registered_loop_claims_in_background_and_survives_errors(wake, kernel, 
     kernel.wake(did="wake_r2", run="r2")
     ctx = Ctx()
     wake.register(ctx)
-    wait_for(lambda: ctx.injected)
+    wait_for(lambda: ctx.injected and len(kernel.reports) >= 2)  # the ack follows the injection
     wake.stop.set()
     assert ctx.injected and ctx.injected[0][1] == SESSION and "r2" in ctx.injected[0][0]
     assert [r[0] for r in kernel.reports][:2] == ["fail", "ack"]
@@ -176,7 +178,7 @@ def test_loop_claims_only_while_the_gateway_is_live(wake, kernel, monkeypatch):
     time.sleep(0.3)
     assert kernel.claims == 0 and len(kernel.deliveries) == 1
     mgr.has_gateway_message_injector = True  # gateway is running
-    assert wait_for(lambda: ctx.injected)
+    assert wait_for(lambda: ctx.injected and kernel.reports)  # the ack follows the injection
     assert kernel.reports == [("ack", "brief:it9", {"version": 1, "external_ref": "main-session"})]
     mgr.has_gateway_message_injector = False  # gateway stopping
     time.sleep(0.3)  # let an in-flight poll return
@@ -239,7 +241,4 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
 
 
 def _capture_blocks():
-    spec = importlib.util.spec_from_file_location("apa_capture_blocks", pathlib.Path(__file__).resolve().parents[2] / "capture" / "__init__.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.APA_BLOCKS
+    return pkg.load().capture.APA_BLOCKS

@@ -164,8 +164,8 @@ func TestFlowRelease(t *testing.T) {
 
 		t.Run("ACT-REL-06 发布包内容齐全，哈希清单可校验", func(t *testing.T) {
 			must := []string{"bin/apa", "sources/rss-source", "sources/mail-himalaya", "sources/calendar", "sources/github-source", // 来源程序与工具适配器
-				"ext/telegram/ext.yaml",                                            // 渠道 ext
-				"plugins/hermes/core/plugin.yaml", "plugins/hermes/core/README.md", // 首批宿主插件包与安装说明
+				"ext/telegram/ext.yaml",                                  // 渠道 ext
+				"plugins/hermes/plugin.yaml", "plugins/hermes/README.md", // 首批宿主插件包与安装说明
 				"deploy/systemd/apa.service", "deploy/nginx/apa.conf.example", "deploy/caddy/Caddyfile.example", // 系统服务单元与反向代理样例
 				"SHA256SUMS", "docs/user/quickstart.md", "docs/user/run-tiers.md", "docs/user/troubleshooting.md", "docs/user/security.md",
 				"docs/user/upgrade.md", "docs/user/uninstall.md", "docs/user/changelog.md"}

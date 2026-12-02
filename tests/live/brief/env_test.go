@@ -112,13 +112,11 @@ func (f *fx) newHermesHome(name string) string {
 			if strings.Contains("\n"+string(b), "\nplugins:") {
 				f.t.Fatal("种子 config.yaml 已有 plugins 段，请改为无插件的全新种子")
 			}
-			b = append(b, []byte("\nplugins:\n  enabled:\n    - apa-core\n    - apa-tools\n    - apa-headless\n    - apa-inject\n"+livehermes.Settings(f.Bin["apa"]))...)
+			b = append(b, []byte(livehermes.Enabled+livehermes.Settings(f.Bin["apa"]))...)
 		}
 		must(f.t, os.WriteFile(filepath.Join(home, n), b, 0o600))
 	}
-	for link, dir := range map[string]string{"apa-core": "core", "apa-tools": "tools", "apa-headless": "headless", "apa-inject": "inject"} {
-		must(f.t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes", dir), filepath.Join(home, "plugins", link)))
-	}
+	must(f.t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes"), filepath.Join(home, "plugins", livehermes.Plugin)))
 	return home
 }
 

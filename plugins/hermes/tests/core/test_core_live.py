@@ -61,8 +61,8 @@ def apa_bin(tmp_path_factory):
 def new_session(tmp_path, apa_bin):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "apa-core").symlink_to(CORE)
-    (home / "config.yaml").write_text(live_setup.config("apa-core", apa_bin=apa_bin))
+    (home / "plugins" / "apa").symlink_to(CORE)
+    (home / "config.yaml").write_text(live_setup.config("apa", apa_bin=apa_bin))
     live_setup.write_key(tmp_path / "apahome", "http://127.0.0.1:1", "t")
     env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome")
 

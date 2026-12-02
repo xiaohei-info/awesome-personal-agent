@@ -21,7 +21,7 @@ import pytest
 import live_setup
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
-INJECT = ROOT / "plugins" / "hermes" / "inject"
+INJECT = ROOT / "plugins" / "hermes"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
 HERMES_PY = HERMES_SRC / "venv" / "bin" / "python"
 REQUIRE_LIVE = os.environ.get("APA_REQUIRE_LIVE") == "1"
@@ -135,8 +135,8 @@ def kernel():
 def run_hermes(tmp_path, apa_bin, kernel):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "apa-inject").symlink_to(INJECT)
-    (home / "config.yaml").write_text(live_setup.config("apa-inject", apa_bin=apa_bin))
+    (home / "plugins" / "apa").symlink_to(INJECT)
+    (home / "config.yaml").write_text(live_setup.config("apa", apa_bin=apa_bin))
     work = tmp_path / "checkout"
     work.mkdir()
     live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")

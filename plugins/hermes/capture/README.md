@@ -1,6 +1,6 @@
-# apa-capture (Hermes plugin)
+# capture (part of the `apa` Hermes plugin)
 
-Install (next to `apa-core`): `ln -s "$PWD" ~/.hermes/plugins/apa-capture`, then `hermes plugins enable apa-capture`.
+Part of the single `apa` plugin: it is linked and enabled with the rest (`../README.md`), not on its own.
 Needs Hermes' own key (`apa login --as hermes`, see `../README.md`); it posts with that key file and nothing else.
 
 Candidate capture (design §11.2, appendix A.5): at `on_session_end` (turn level) the conversation delta is posted to
@@ -8,10 +8,10 @@ Candidate capture (design §11.2, appendix A.5): at `on_session_end` (turn level
 `post_llm_call` buffers each finished turn (`user:` / `assistant:`) per session; each turn is sent once.
 
 - On by default for every project (no per-project switch). A session whose directory matches no registered project repo falls back to the kernel's built-in Inbox project (`capture:<inbox_id>`), where extraction may still classify concrete items into a matching business project or leave them in Inbox.
-- APA's own background runs are not captured (logged as `headless_run`): a session apa-headless' run wrapper started
+- APA's own background runs are not captured (logged as `headless_run`): a session the headless run wrapper started
   (`run.py` marks it under `<Hermes home>/apa-state/headless/`) or one Hermes labels a one-shot run (session source
   `oneshot`). The kernel no longer tells runs apart by credential, so this filter is the plugin's.
-- A turn that starts with an APA notice or wake message (`[APA ...]`, injected by `apa-wake`) is not captured (logged as `apa_notice`): it is APA talking, and capturing it would loop the result back into the source pipeline. The owner's next turn is captured as usual.
+- A turn that starts with an APA notice or wake message (`[APA ...]`, injected by the wake part) is not captured (logged as `apa_notice`): it is APA talking, and capturing it would loop the result back into the source pipeline. The owner's next turn is captured as usual.
 - APA blocks that sit inside an otherwise human turn (a notice or wake message merged after the owner's words, a quoted ledger increment or follow-up envelope) are cut out of both the user and the assistant text before sending. Only complete blocks are recognised (fixed head and tail); a free-form restatement by the assistant carries no marker and is left to the source pipeline to ignore.
 - Asynchronous and invisible: the POST runs in a detached helper process with all output discarded.
 - No forced continuation (`inject_message`, `continue`, ...); no judgment logic; any failure is swallowed.

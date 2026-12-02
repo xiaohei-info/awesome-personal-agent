@@ -93,15 +93,14 @@ def run_hermes(apa_bin, kernel):
     home = pathlib.Path(tempfile.mkdtemp())
     (home / "plugins").mkdir()
     for p in (REAL_HOME / "plugins").iterdir():
-        if not p.name.startswith("apa-"):
+        if p.name != "apa" and not p.name.startswith("apa-"):
             (home / "plugins" / p.name).symlink_to(p)
-    (home / "plugins" / "apa-tools").symlink_to(ROOT / "plugins" / "hermes" / "tools")
-    (home / "plugins" / "apa-headless").symlink_to(HEADLESS)
+    (home / "plugins" / "apa").symlink_to(HEADLESS.parent)
     for name in (".env", "auth.json"):
         if (REAL_HOME / name).exists():
             (home / name).symlink_to(REAL_HOME / name)
     cfg = yaml.safe_load((REAL_HOME / "config.yaml").read_text())
-    (home / "config.yaml").write_text(live_setup.config("apa-tools", "apa-headless", apa_bin=apa_bin, base=cfg))
+    (home / "config.yaml").write_text(live_setup.config("apa", apa_bin=apa_bin, base=cfg))
     work = home / "run_dir"
     work.mkdir()
     live_setup.write_key(home / "apahome", kernel["url"], "agent-token-xyz")

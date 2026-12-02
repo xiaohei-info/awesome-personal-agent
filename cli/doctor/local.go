@@ -377,7 +377,7 @@ func pluginLinks(dir string, host *kdoctor.Check) {
 // harnessOf 从链接目标向上找本版安装目录里有 install.sh 的那一级，作为宿主名：
 // 链接可能指向宿主目录下的嵌套文件（如 alma/headless/alma-headless-run）。找不到时取目标的上一级目录名。
 func harnessOf(dir, target string) string {
-	for p := filepath.Dir(target); p != filepath.Dir(p); p = filepath.Dir(p) {
+	for p := target; p != filepath.Dir(p); p = filepath.Dir(p) {
 		if _, err := os.Stat(filepath.Join(dir, filepath.Base(p), "install.sh")); err == nil {
 			return filepath.Base(p)
 		}

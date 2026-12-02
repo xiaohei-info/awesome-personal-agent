@@ -4,30 +4,25 @@ The only place that decides it: apa-wake's register() starts its loop on it, and
 main_session.wake / wake_missing from it (appendix A.2). Read-only: it reads Hermes' plugin list and config and
 whether the Agent's APA key file exists, and changes nothing. Texts are what the owner sees in Web; config keys appear only in `how`.
 """
-import importlib.util
-import pathlib
+from ..tools import session
 
-_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
-session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(session)
-
-NAME = "apa-wake"
-SESSION_KEY = "session_key"  # plugins.entries.apa-wake.settings.session_key
+NAME = "apa"
+SESSION_KEY = "session_key"  # plugins.entries.apa.settings.session_key
 
 # Order is the order the owner fixes them in.
 GAPS = {
     "plugin_off": {
         "zh": "Hermes 里还没启用唤醒插件", "en": "The wake-up plugin is not enabled in Hermes",
-        "how": {"zh": "运行 hermes plugins enable apa-wake，再重启 Hermes 的 gateway",
-                "en": "Run hermes plugins enable apa-wake, then restart the Hermes gateway"}},
+        "how": {"zh": "运行 hermes plugins enable apa，再重启 Hermes 的 gateway",
+                "en": "Run hermes plugins enable apa, then restart the Hermes gateway"}},
     "no_session": {
         "zh": "还没指定要唤醒哪个对话", "en": "No chat is chosen to wake",
-        "how": {"zh": "在 Hermes 的 config.yaml 里加 plugins.entries.apa-wake.settings.session_key: <要唤醒的会话>，再重启 gateway",
-                "en": "Add plugins.entries.apa-wake.settings.session_key: <session to wake> to Hermes' config.yaml, then restart the gateway"}},
+        "how": {"zh": "在 Hermes 的 config.yaml 里加 plugins.entries.apa.settings.session_key: <要唤醒的会话>，再重启 gateway",
+                "en": "Add plugins.entries.apa.settings.session_key: <session to wake> to Hermes' config.yaml, then restart the gateway"}},
     "injection_denied": {
         "zh": "Hermes 还没允许插件在对话里开始一轮", "en": "Hermes does not let the plugin start a turn in the chat yet",
-        "how": {"zh": "在 Hermes 的 config.yaml 里加 plugins.entries.apa-wake.allow_gateway_injection: true，再重启 gateway",
-                "en": "Add plugins.entries.apa-wake.allow_gateway_injection: true to Hermes' config.yaml, then restart the gateway"}},
+        "how": {"zh": "在 Hermes 的 config.yaml 里加 plugins.entries.apa.allow_gateway_injection: true，再重启 gateway",
+                "en": "Add plugins.entries.apa.allow_gateway_injection: true to Hermes' config.yaml, then restart the gateway"}},
     "no_key": {
         "zh": "唤醒插件还没有连 APA 的钥匙", "en": "The wake-up plugin has no key for APA",
         "how": {"zh": "在 Hermes 所在的机器上运行 apa login --as hermes --url <APA 地址> --token -（钥匙在 APA 网页：设置 › Agent › 高级 › 钥匙），再重启 gateway",

@@ -1,7 +1,7 @@
-# apa-inject (Hermes plugin)
+# inject (part of the `apa` Hermes plugin)
 
-Install (next to `apa-core`): `ln -s "$PWD" ~/.hermes/plugins/apa-inject`, then `hermes plugins enable apa-inject`.
-Needs `apa` on PATH (or `plugins.entries.apa-core.settings.apa_bin`) and Hermes' own key (`apa login --as hermes`, see `../README.md`).
+Part of the single `apa` plugin: it is linked and enabled with the rest (`../README.md`), not on its own.
+Needs `apa` on PATH (or `plugins.entries.apa.settings.apa_bin`) and Hermes' own key (`apa login --as hermes`, see `../README.md`).
 
 `pre_llm_call` runs `apa --as hermes --session <id> context --session <id> --scope cwd --format inject` and returns the text as
 `{"context": ...}` (Hermes puts it in the user message). The kernel owns increments, cursors and the envelope;

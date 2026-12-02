@@ -17,8 +17,8 @@ chat. A notice whose ack was lost is not injected twice by this process (it only
 notice carries its delivery id for the Agent, and the standing instructions say to relay one id once.
 All wording comes from the kernel (kernel/inject): this plugin carries it unchanged and holds no rule text.
 
-Explicit opt-in: the loop starts only when readiness.py finds nothing missing (plugins.entries.apa-wake.settings.session_key
-names the main session to wake, plugins.entries.apa-wake.allow_gateway_injection: true, and the Agent's key file). The
+Explicit opt-in: the loop starts only when readiness.py finds nothing missing (plugins.entries.apa.settings.session_key
+names the main session to wake, plugins.entries.apa.allow_gateway_injection: true, and the Agent's key file). The
 same judgment is what apa-headless declares, so the ledger never offers waking that would fail. Otherwise the harness
 stays headless-only.
 
@@ -27,7 +27,6 @@ the gateway can take the injection. The loop claims only while readiness.in_gate
 holds; elsewhere it never calls the kernel, so the gateway is the one claimer and kernel retries reach it.
 Any failure leaves Hermes untouched: the loop logs, backs off, and the kernel retries a failed delivery.
 """
-import importlib.util
 import json
 import logging
 import pathlib
@@ -35,12 +34,8 @@ import threading
 import urllib.error
 import urllib.request
 
-_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
-session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(session)
-_spec = importlib.util.spec_from_file_location("apa_wake_readiness", pathlib.Path(__file__).resolve().parent / "readiness.py")
-readiness = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(readiness)
+from ..tools import session
+from . import readiness
 
 log = logging.getLogger("apa.wake")
 

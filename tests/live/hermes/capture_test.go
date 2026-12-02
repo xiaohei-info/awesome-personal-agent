@@ -23,7 +23,7 @@ func TestFlowCapture(t *testing.T) {
 	f := setup(t, "")
 	defer f.flushEvidence("flow-capture-evidence.json")
 	open := f.checkout("acc-open")
-	home := f.hermesHome("cap", "core", "inject", "capture")
+	home := f.hermesHome("cap")
 	proposals := func() map[string]string {
 		var out struct {
 			Items []struct{ ID, Title string } `json:"items"`

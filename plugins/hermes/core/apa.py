@@ -1,11 +1,7 @@
 """Run the apa CLI for a hook: stdout on success, '' on any failure or >2 s (fail open)."""
-import importlib.util
-import pathlib
 import subprocess
 
-_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
-session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(session)
+from ..tools import session
 
 TIMEOUT_SECS = 2
 

@@ -16,7 +16,7 @@ func TestFlowChatAnswer(t *testing.T) {
 	f := setup(t, "")
 	defer f.flushEvidence("flow-chat-answer-evidence.json")
 	open := f.checkout("acc-open")
-	home := f.hermesHome("chat", "core", "inject", "tools")
+	home := f.hermesHome("chat")
 	f.webOK("PUT", "/settings/policy", `{"web_only":{"categories":["external_commitment","funds","irreversible","permission_change","spec_activation"],"rules":[{"tag":"acc-finance","category":"funds"}]}}`, 200)
 	// 决策走注入路由：选项经 apa context 的投递条目带进会话（资料信封）。
 	f.webOK("PUT", "/settings/policy", `{"disturb":{"routes":{"decision":"inject","reminder":"web","brief":"web","health":"web","wake":"web"}}}`, 200)

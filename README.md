@@ -455,7 +455,7 @@ sequenceDiagram
   [why cron & chat logs cannot replace a workbench](https://xiaohei-info.github.io/awesome-personal-agent/guides/why-cron-and-chat-logs-fail.html),
   [connecting Claude Code, Hermes, and Alma](https://xiaohei-info.github.io/awesome-personal-agent/guides/agent-harness-integration.html),
   and [llms.txt](https://xiaohei-info.github.io/awesome-personal-agent/llms.txt).
-- [Hermes plugins](plugins/hermes/README.md) & [Alma plugin](plugins/alma/README.md): native harness integrations.
+- [Hermes plugin](plugins/hermes/README.md) & [Alma plugin](plugins/alma/README.md): native harness integrations.
 - [Design documents](docs/README.md): the [solution design](docs/solution-design.md), its appendices, and the
   [hero demo storyboard](docs/demo-storyboard.md).
 - [`AGENTS.md`](AGENTS.md): rules for coding agents working in this repository.
@@ -469,7 +469,7 @@ The quickest way in is a plugin; none of these touch the kernel:
   session plugin to [Claude Code (#568)](https://github.com/xiaohei-info/awesome-personal-agent/issues/568),
   [Codex CLI (#569)](https://github.com/xiaohei-info/awesome-personal-agent/issues/569) or
   [Pi (#570)](https://github.com/xiaohei-info/awesome-personal-agent/issues/570). The interface and research notes are
-  in [Appendix A](docs/appendix-a-harness.md); the Hermes plugins are the reference.
+  in [Appendix A](docs/appendix-a-harness.md); the Hermes plugin is the reference.
 - **Data sources** ([`plugin:source`](https://github.com/xiaohei-info/awesome-personal-agent/labels/plugin%3Asource)): a
   program in any language that prints JSON lines, for example
   [Todoist (#564)](https://github.com/xiaohei-info/awesome-personal-agent/issues/564) or

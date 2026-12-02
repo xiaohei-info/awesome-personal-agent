@@ -1,9 +1,9 @@
 //go:build live
 
-// Package wake 按验收文档 flow-wake-lease（ACT-WAK-01..05）用真实 apa 内核、真实 Hermes 网关与真实 apa-wake 插件走唤醒流程
+// Package wake 按验收文档 flow-wake-lease（ACT-WAK-01..05）用真实 apa 内核、真实 Hermes 网关与真实 apa 插件（wake 部分）走唤醒流程
 // （2026-11-24 起租约只记录、不降级 delegate）。
 //
-// 真实主会话：Hermes 网关（webhook 平台，只监听回环）+ apa-wake 插件（allow_gateway_injection），插件与主会话持同一个
+// 真实主会话：Hermes 网关（webhook 平台，只监听回环）+ apa 插件（wake 部分，allow_gateway_injection），插件与主会话持同一个
 // delegate token（DEL）。唤醒回合是真实模型驱动的 agent 回合，它的 apa 调用结果取自 Hermes 自己的会话库，内核侧的事实取自账本审计。
 //
 // 环境（live-host 的隔离安装见 /opt/apa-live/README.md；缺省即用这些路径，可用环境变量覆盖）：
@@ -283,7 +283,7 @@ var sessionID = func() string {
 	return "agent:main:webhook:webhook:webhook:v2:" + base64.RawURLEncoding.EncodeToString(b) + ":webhook:" + route
 }()
 
-// startGateway 启动带网关的真实 Hermes 主会话：webhook 平台 + apa-wake、apa-core、apa-tools 插件（allow_gateway_injection），
+// startGateway 启动带网关的真实 Hermes 主会话：webhook 平台 + apa 插件（allow_gateway_injection），
 // 插件与主会话同进程、用同一把钥匙：唤醒运行所属 Agent（harness）自己的常驻钥匙，存成 APA_HOME 下的 keys/hermes.json，
 // 插件按 apa --as hermes 选用（§17.4）。Hermes 自己的 HERMES_HOME 与无头运行分开，都在临时目录里。
 // 网关平台需要 aiohttp；隔离安装里没有时，装到临时目录并经 PYTHONPATH 提供，不改动 /opt/apa-live。
@@ -293,23 +293,11 @@ func (f *fx) startGateway() {
 	home := filepath.Join(f.Root, "hermes-gateway-home")
 	copyHermesHome(t, f.hermesTmpl, home)
 	must(t, os.MkdirAll(filepath.Join(home, "plugins"), 0o700))
-	for _, p := range []string{"wake", "core", "tools"} {
-		must(t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes", p), filepath.Join(home, "plugins", "apa-"+p)))
-	}
+	must(t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes"), filepath.Join(home, "plugins", livehermes.Plugin)))
 	port := freePort(t)
 	cfg, err := os.OpenFile(filepath.Join(home, "config.yaml"), os.O_APPEND|os.O_WRONLY, 0o600)
 	must(t, err)
-	_, err = fmt.Fprintf(cfg, `
-plugins:
-  enabled:
-    - apa-wake
-    - apa-core
-    - apa-tools
-%s    apa-wake:
-      allow_gateway_injection: true
-      settings:
-        session_key: %q
-platforms:
+	_, err = fmt.Fprintf(cfg, `%s%splatforms:
   webhook:
     enabled: true
     extra:
@@ -320,7 +308,7 @@ platforms:
           secret: INSECURE_NO_AUTH
           prompt: "{message}"
           deliver: log
-`, livehermes.Settings(f.Bin["apa"]), sessionID, port, route)
+`, livehermes.Enabled, livehermes.WakeSettings(f.Bin["apa"], sessionID), port, route)
 	must(t, err)
 	must(t, cfg.Close())
 

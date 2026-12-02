@@ -99,8 +99,8 @@ def kernel():
 def hermes(tmp_path, apa_bin, kernel):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "apa-tools").symlink_to(TOOLS)
-    (home / "config.yaml").write_text(live_setup.config("apa-tools", apa_bin=apa_bin))
+    (home / "plugins" / "apa").symlink_to(TOOLS)
+    (home / "config.yaml").write_text(live_setup.config("apa", apa_bin=apa_bin))
     live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")  # the Agent's own key (`apa login --as hermes`)
     env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome")
 

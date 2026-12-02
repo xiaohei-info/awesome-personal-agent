@@ -31,7 +31,7 @@ func TestPackageContentsAndHashManifest(t *testing.T) {
 	}
 	for _, p := range []string{"bin/apa", "sources/rss-source", "sources/mail-himalaya",
 		"ext/telegram/ext.yaml", "ext/telegram/telegram-ext",
-		"plugins/hermes/README.md", "plugins/hermes/core/plugin.yaml",
+		"plugins/hermes/README.md", "plugins/hermes/plugin.yaml", "plugins/hermes/__init__.py",
 		"plugins/alma/README.md", "plugins/alma/manifest.json", "plugins/alma/main.mjs",
 		"plugins/alma/headless/declaration.json", "plugins/alma/headless/alma-headless-run",
 		"deploy/systemd/apa.service", "deploy/nginx/apa.conf.example", "deploy/caddy/Caddyfile.example", "deploy/tunnel/cloudflared.yml.example",
@@ -259,13 +259,13 @@ func TestPackageCopiesEveryShippedFile(t *testing.T) {
 	}
 }
 
-// 任一插件缺 plugin.yaml，VerifyPackage 必须失败。
-func TestVerifyPackageFailsWhenAnyPluginLacksManifest(t *testing.T) {
+// Hermes 插件缺 plugin.yaml，VerifyPackage 必须失败。
+func TestVerifyPackageFailsWhenThePluginLacksManifest(t *testing.T) {
 	dir := buildPackage(t)
-	if err := os.Remove(filepath.Join(dir, "plugins", "hermes", "headless", "plugin.yaml")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "plugins", "hermes", "plugin.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyPackage(dir); err == nil || !strings.Contains(err.Error(), "headless") {
+	if err := VerifyPackage(dir); err == nil || !strings.Contains(err.Error(), "plugin.yaml") {
 		t.Fatalf("got %v", err)
 	}
 }

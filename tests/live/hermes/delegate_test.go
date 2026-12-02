@@ -35,7 +35,7 @@ func TestFlowDelegateRecover(t *testing.T) {
 	f := setup(t, "")
 	defer f.flushEvidence("flow-delegate-recover-evidence.json")
 	work := f.checkout("acc-work")
-	home := f.hermesHome("dlg", "core", "inject", "tools", "receipt")
+	home := f.hermesHome("dlg")
 	var s *sess
 	var parent, child string
 
