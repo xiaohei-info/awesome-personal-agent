@@ -29,6 +29,12 @@ export async function activate(context) {
     get reinjectAfterCompaction() {
       return setting("reinjectAfterCompaction");
     },
+    get wakeMode() {
+      return setting("wakeMode");
+    },
+    get wakeThreadId() {
+      return setting("wakeThreadId");
+    },
   };
   const disposables = [];
 
@@ -36,7 +42,7 @@ export async function activate(context) {
   const injector = createInjector({ logger, config: pluginConfig, standing });
   const capturer = createCapturer({ logger });
   const receipts = createReceiptCapturer({ logger });
-  const wake = createWakeService({ logger });
+  const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m) });
   const toolbox = createToolbox({
     config: pluginConfig,
     getWakeStatus: () => wake.readiness(),
@@ -128,13 +134,17 @@ export async function activate(context) {
   const checkSetup = async () => {
     let problem = !process.env.APA_URL || !process.env.APA_TOKEN ? `APA_URL or APA_TOKEN is not set. ${SETUP_HINT}` : "";
     if (!problem) problem = setupProblem(await runApa(["executors"], { host: true }));
-    if (!problem) return;
+    if (!problem) {
+      const unchosen = wake.readiness().missing.find((m) => m.how && /wakeMode/.test(m.how.en));
+      if (unchosen) context?.ui?.showWarning?.(`APA plugin: ${unchosen.zh}。${unchosen.how.zh}`);
+      return;
+    }
     logger.warn?.(`[apa-alma] ${problem}`);
     context?.ui?.showWarning?.(`APA plugin: ${problem}`);
   };
   const ready = Promise.all([checkSetup(), standing.sync()]).catch((err) => logger.warn?.("[apa-alma] startup check:", err?.message || err));
 
-  // 4. Start opt-in wake poller if configured
+  // 4. Start the wake poller (delivery mode comes from the plugin settings)
   wake.start();
 
   logger.info?.("[apa-alma] plugin activated");

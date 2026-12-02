@@ -118,5 +118,5 @@ test("activate warns in Alma when the key is missing and declares the settings i
 
   const manifest = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   const properties = manifest.contributes.configuration.properties;
-  assert.deepEqual(Object.keys(properties).sort(), ["preferDelegate", "reinjectAfterCompaction", "standingInUserMd"]);
+  assert.deepEqual(Object.keys(properties).sort(), ["preferDelegate", "reinjectAfterCompaction", "standingInUserMd", "wakeMode", "wakeThreadId"]);
 });

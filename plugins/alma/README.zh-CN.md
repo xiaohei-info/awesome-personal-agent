@@ -41,7 +41,7 @@ export APA_TOKEN="apa_your_agent_key_here"      # 发给 Alma 的钥匙
 | `lib/tools.mjs`、`lib/tool_defs.mjs` | 35 个原生 `apa_*` 工具（[对照表](#工具对照表)）与 `tool.willExecute` 权限拦截。每次调用带一次性钥匙指明调用对话；认不出对话的调用直接拒绝，绝不用宿主钥匙执行。后台运行对话里的 `Bash` 命令会带上该运行的 `APA_RUN_CONTEXT`（见[后台运行与终端](#后台运行与终端)）。后台运行按工具档位放行：`read` 只有 APA 工具；`edit`/`full` 另加文件与终端工具；MCP、浏览器、`send_file`、`Skill`、`Task`、其他插件、`apa_wake_cli`、`apa_declare_headless` 任何档位都拒绝。 |
 | `lib/dispatch.mjs`、`lib/materials.mjs` | Alma 各派活方式的执行者 id、句柄形状与续接提示；运行资料文件的定向读取。 |
 | `lib/run_context.mjs` | 每个对话的 `threadId -> APA_RUN_CONTEXT` 绑定（`${APA_ALMA_STATE_DIR:-~/.config/alma/apa-state}/bindings/`），隔离运行凭据，缺失即拒绝。 |
-| `lib/wake.mjs` | 可选的唤醒轮询与 `apa_wake_cli`。 |
+| `lib/wake.mjs` | 唤醒轮询（投递方式在插件设置里选，见[唤醒投递](#唤醒投递二选一)）与 `apa_wake_cli`。 |
 | `headless/` | 无头运行器 `alma-headless-run` 与 `declaration.json`。 |
 
 ## 2. 安装插件
@@ -97,15 +97,23 @@ Alma 不让插件改系统提示词，但会把 `~/.config/alma/USER.md` 放进�
 
 **这是依赖 Alma 内部目录的权宜做法。** Alma 压缩对话时会在 `~/.config/alma/compaction-archive/<threadId>/` 写存档（`0001-<时间>.md`……）。插件在发消息前检查有没有更新的存档，有就重新拉一次完整工作台（不用 USER.md 时也重新夹带首条说明）。以后的 Alma 如果挪动或改名这些文件，插件只是静默地检测不到压缩，其他功能不受影响。
 
-### 可选：主动唤醒与通知
+### 唤醒投递：二选一
 
-```sh
-# 经 Alma Personal Agent 入口（`source: "apa"`，等同 `alma personal inbound --source apa`）：
-export APA_ALMA_WAKE=1
+APA 的主动推送（唤醒、提醒、简报）要在插件设置里选定投递方式才会送到 Alma。没有默认值，也不再读环境变量：没选时，插件在启动声明和警告里说明，第一条推送会带着原因被标为失败，不会悄悄丢掉。
 
-# 或指定一个 Alma 对话：
-# export APA_WAKE_THREAD_ID="your-alma-thread-id"
+| `wakeMode` | 行为 | 代价 |
+|---|---|---|
+| `thread`（推荐） | 全文直推 `wakeThreadId` 指定的主会话（`POST /api/threads/<id>/send`）。 | 无：主会话一定收到全文。 |
+| `inbound` | 送入 Alma personal inbound（`source: "apa"`），先经 Alma 的分拣小模型。 | 判成 *notify* 时只给你发一句摘要，主会话收不到正文，wake 的后续动作会丢。 |
+| `off` | 不接收 APA 推送。 | 没有主动推送。 |
+| `choose`（初始值） | 什么都不投递。 | 请在上面三项里选一个。 |
+
 ```
+wakeMode: thread
+wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程ID>"
+```
+
+`APA_ALMA_WAKE` 与 `APA_WAKE_THREAD_ID` 不再读取；`APA_URL` 和 `APA_TOKEN` 仍必须有。设置改动无需重启 Alma，但轮询只在插件加载时 `APA_URL`、`APA_TOKEN` 已设置的情况下才会启动。
 
 ### 可选：优先用 `apa delegate --start` 而不是 `herdr`（默认关）
 
