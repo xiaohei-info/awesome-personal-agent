@@ -115,6 +115,10 @@ wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程
 
 `APA_ALMA_WAKE` 与 `APA_WAKE_THREAD_ID` 不再读取；`APA_URL` 和 `APA_TOKEN` 仍必须有。设置改动无需重启 Alma，但轮询只在插件加载时 `APA_URL`、`APA_TOKEN` 已设置的情况下才会启动。
 
+### 对话捕获
+
+Alma 和本插件会在你输入的文字前后夹带一些段落。上报一轮对话前，`lib/capture.mjs:stripInjected` 按固定标记把它们剥掉：`[How to talk here]` / `[Main conversation]`（标题行及其后的 `- ` 行）、`[APA …]` 到 `[资料结束]` / `[End of material]` 的块（账本增量、跟进消息）、`[Context: …]`、`[Message sent-at: …]`、`[System: Your last message told …]`、`EMOTION SYSTEM …`、`## Relevant Memories …`。剥完为空的轮（纯系统轮）不上报。Alma 以后新增的段落在加进清单之前会被当作正文捕获。
+
 ### 可选：优先用 `apa delegate --start` 而不是 `herdr`（默认关）
 
 默认不动 Alma 自带的 `herdr` 编码规则。要改走 APA，设置环境变量（或插件设置 `preferDelegate`，它优先于变量）：

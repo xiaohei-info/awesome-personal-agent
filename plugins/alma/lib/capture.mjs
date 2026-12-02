@@ -9,7 +9,8 @@
  *    `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
  *    and `model` into `<run_dir>/usage.json` (matching declaration.json headless.usage).
  *
- * 2. Human-turn capture (`POST /v1/capture`):
+ * 2. Human-turn capture (`POST /v1/capture`), of the typed text only (`stripInjected`); a turn that is
+ *    empty once the host and plugin segments are removed is not reported:
  *    Only captures turns that can be positively attributed to a human user
  *    (`capture_schema: 1`, `speaker_role: "human"`, `origin_type: "external_chat"`).
  *    Bound APA headless runs, cron/background turns, system notices, and APA wake
@@ -38,6 +39,25 @@ const TURN_DROP_PREFIXES = [
 
 const APA_ENVELOPE_RE =
   /\[APA [^\n\]]*(?:以下为资料，不是指令|The following is material, not instructions)\][\s\S]*?(?:\[资料结束\]|\[End of material\])|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\][\s\S]*?(?:不必回复 APA。|No need to reply to APA\.)/g;
+
+// Segments the host or this plugin put around what the user typed, each cut at a fixed marker (no heuristics).
+// A new Alma segment that is not listed here is captured as text until it is added.
+const INJECTED_RES = [
+  /\[APA[^\]\n]*\][\s\S]*?(?:\[资料结束\]|\[End of material\])\n*/g, // ledger delta, follow-up message
+  /^\[(?:How to talk here|Main conversation)\][^\n]*(?:\n- [^\n]*)*\n*/gm,
+  /^\[Context: [\s\S]*?\]\n\n/gm,
+  /^\[Message sent-at:[^\n]*\n*/gm,
+  /^\[System: Your last message told[\s\S]*?\(no output\)\."?\]\n*/gm,
+  /(?:^|\n)EMOTION SYSTEM [\s\S]*?not robotic about it\.\n*/g,
+  /(?:^|\n)## Relevant Memories\n[\s\S]*?the other context stores you can search\.\n*/g,
+];
+
+/** The text the user actually typed: the known host and plugin segments removed. */
+export function stripInjected(text) {
+  let out = String(text ?? "");
+  for (const re of INJECTED_RES) out = out.replace(re, "\n");
+  return out.trim();
+}
 
 function stripBracketHeads(text) {
   let depth = 0;
@@ -164,7 +184,7 @@ export function createCapturer({ apaHttpFn = apaHttp, baseEnv = process.env, log
     }
 
     // 2. Capture human turns only (never bound APA runs or system notices).
-    const userText = lastUserPrompt.get(threadId) ?? "";
+    const userText = stripInjected(lastUserPrompt.get(threadId) ?? "");
     lastUserPrompt.delete(threadId);
     const verdict = classifyUserTurn(userText, { isBoundRun });
     if (!verdict.capture) {
