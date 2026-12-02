@@ -246,6 +246,27 @@ export function apaEnv(threadId, extra = {}, baseEnv = process.env, { host = fal
   return env;
 }
 
+const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+
+/**
+ * Shell prefix that gives a command run by Alma's `Bash` tool in a bound APA run thread the run's identity.
+ * Alma starts `Bash` in the server's environment (the host's standing `APA_TOKEN`, `APA_SESSION`), so without it
+ * a terminal `apa` call in a run would be written under the host key. The CLI lets `APA_RUN_CONTEXT` override
+ * `APA_RUN`, `APA_URL` and `APA_TOKEN`, which are unset here to leave no other credential in reach.
+ * Returns "" for an ordinary (unbound) thread; throws RunContextError (fail closed) for a bound one whose
+ * context is gone.
+ */
+export function bashRunPrefix(threadId, env = process.env) {
+  const binding = threadId ? getBinding(threadId, env) : null;
+  if (!binding) return "";
+  if (!binding.runContextPath || !fs.existsSync(binding.runContextPath)) {
+    throw new RunContextError(`APA run context for thread ${threadId} is missing or ended; refusing to run a command that could use host credentials`);
+  }
+  const vars = { APA_RUN_CONTEXT: binding.runContextPath, APA_HARNESS: HARNESS, APA_SESSION: String(threadId), ...(binding.runId ? { APA_RUN: binding.runId } : {}) };
+  const exported = Object.entries(vars).map(([k, v]) => `${k}=${shq(v)}`).join(" ");
+  return `unset APA_TOKEN APA_URL APA_PROJECT APA_RUN_CREDENTIAL_FILE; export ${exported}; `;
+}
+
 function hasBindings(env) {
   try {
     return fs.readdirSync(bindingsDir(env)).some((name) => name.endsWith(".json"));

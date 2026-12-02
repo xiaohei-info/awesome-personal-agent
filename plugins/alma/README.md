@@ -38,7 +38,7 @@ If either variable is missing, the key is refused, or `apa` cannot be run, the p
 | `lib/prefer_delegate.mjs` | Opt-in switch (`APA_ALMA_PREFER_DELEGATE=1`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` by prompt guidance only; no tool call is intercepted. |
 | `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, session and harness in the `X-APA-Session` / `X-APA-Harness` headers, dropping APA runs/notices locally) and per-run `<run_dir>/usage.json` accumulation. |
 | `lib/receipt.mjs` | Dispatch & completion receipt capture (`tool.didExecute`, `chat.subagent.didComplete`): `apa dispatch add` on the `itm_` item named in the task (or `--assignee` + `--executor` when none), and `apa report --session <taskId> --outcome done|blocked` with evidence taken from the result. Runs only under the calling thread's identity. |
-| `lib/tools.mjs`, `lib/tool_defs.mjs` | The 35 native `apa_*` tools ([table](#tools)) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread; a call whose thread is unknown is refused, never run with the host key. Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins, `apa_wake_cli` and `apa_declare_headless` are refused in every tier. |
+| `lib/tools.mjs`, `lib/tool_defs.mjs` | The 35 native `apa_*` tools ([table](#tools)) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread; a call whose thread is unknown is refused, never run with the host key. A `Bash` command in a background-run thread is started with that run's `APA_RUN_CONTEXT` (see [Background runs and the terminal](#background-runs-and-the-terminal)). Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins, `apa_wake_cli` and `apa_declare_headless` are refused in every tier. |
 | `lib/dispatch.mjs`, `lib/materials.mjs` | Executor ids, handle shapes and resume hints for Alma's ways of delegating; targeted reads of a run's materials file. |
 | `lib/run_context.mjs` | Per-thread `threadId -> APA_RUN_CONTEXT` binding store (under `${APA_ALMA_STATE_DIR:-~/.config/alma/apa-state}/bindings/`) for cross-thread credential isolation and fail-closed background runs. |
 | `lib/wake.mjs` | Opt-in poller (`GET /v1/deliveries/next`) that exchanges run credentials (`POST /v1/runs/{id}/credential`), routes wake/notice turns into Alma (`POST /api/personal/inbound` with `source: "apa"`, equivalent to `alma personal inbound --source apa`, or `POST /api/threads/<APA_WAKE_THREAD_ID>/send`), and exposes `apa_wake_cli`, usable only for a run this poller claimed, from the thread it woke, and never from a background run. |
@@ -199,6 +199,19 @@ Where Alma differs from Hermes:
 - `apa_declare_headless` and `apa_wake_cli` are refused in background runs.
 - `apa_list_dir` returns `{name, type}` entries, and tool results carry `apa`'s output as text.
 - There is no `apa_env` tool in either plugin: `apa_env` is the internal function that builds the environment of each `apa` call (`run_context`).
+
+## Background runs and the terminal
+
+Alma starts its `Bash` tool in the Alma server's environment, which carries the host's standing `APA_TOKEN` and `APA_SESSION`. So that an `apa` command typed in the terminal by an APA background run is written under the run's credential and not the host key, the plugin prefixes every `Bash` command of a thread bound to a run (`tool.willExecute`) with:
+
+```sh
+unset APA_TOKEN APA_URL APA_PROJECT APA_RUN_CREDENTIAL_FILE; export APA_RUN_CONTEXT=<run context file> APA_HARNESS=alma APA_SESSION=<threadId> APA_RUN=<run id>;
+```
+
+- Only the `Bash` call of that thread is changed, the Alma server's own environment is not. Ordinary chats are left as they are.
+- If the run's context file is gone, the command is cancelled instead of running with the host key.
+- The `apa_*` tools and the terminal therefore write under the same run credential; either works in a run.
+- `run_script` is not rewritten (its arguments are not a shell line); a run that calls `apa` from a script should use the `apa_*` tools.
 
 ## Disable or Uninstall
 

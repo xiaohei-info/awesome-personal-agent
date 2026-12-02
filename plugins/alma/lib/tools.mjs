@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { MECHS, checkHandle, executor, resumeHint } from "./dispatch.mjs";
 import { readMaterials } from "./materials.mjs";
-import { PLUGIN_TOOL_PREFIX, checkToolAccess, loadRunContext } from "./run_context.mjs";
+import { PLUGIN_TOOL_PREFIX, bashRunPrefix, checkToolAccess, loadRunContext } from "./run_context.mjs";
 import { CLI_TOOLS, EXIT23, REASON, flags, schema } from "./tool_defs.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -249,7 +249,8 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
   /**
    * Hook: `tool.willExecute`
    * 1. Enforces per-thread read/edit/full access tier for bound APA runs.
-   * 2. Gives each `apa_*` call a one-time key naming its calling thread.
+   * 2. Gives a `Bash` command in a bound run thread the run identity (the host key never reaches it).
+   * 3. Gives each `apa_*` call a one-time key naming its calling thread.
    */
   async function onToolWillExecute(input, output) {
     const toolName = String(input?.tool || "");
@@ -260,6 +261,18 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
       output.cancel = true;
       output.reason = verdict.reason;
       return;
+    }
+
+    if (toolName === "Bash" && typeof input?.args?.command === "string") {
+      // A terminal `apa` in an APA run must write under the run's credential, not the host's (see bashRunPrefix).
+      try {
+        const prefix = bashRunPrefix(threadId, baseEnv);
+        if (prefix) output.args = { ...input.args, command: prefix + input.args.command };
+      } catch (err) {
+        output.cancel = true;
+        output.reason = err.message;
+        return;
+      }
     }
 
     if (toolName.startsWith(PLUGIN_TOOL_PREFIX)) {
