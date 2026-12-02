@@ -17,14 +17,13 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 func proxyKernel(t *testing.T) (*store.Store, *command.Executor, time.Time) {
 	t.Helper()
 	st := open(t, eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module,
-		executors.Module, delegation.Module, proc.Module, runidentity.Module)
+		executors.Module, delegation.Module, proc.Module, proc.RetiredCredentialModule)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	x := command.New(st, func() time.Time { return now })
 	for _, f := range []func(*command.Executor) error{
@@ -131,9 +130,9 @@ func TestInv11ProxyDecisionsNeedWordsAndSession(t *testing.T) {
 			t.Errorf("%s: want one command.rejected and an unchanged item", c.cmd)
 		}
 	}
-	run := runCredential(t, st, now, asked)
+	run := backgroundKey(t, st, now, asked)
 	if err := call(run, "decision.answer", cases[0].in); exit(err) != domain.ExitTierClosed || !cases[0].held() {
-		t.Errorf("run credential without an Agent tier: want exit 23, got %v", err)
+		t.Errorf("a background key without an Agent tier: want exit 23, got %v", err)
 	}
 	if err := st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error {
@@ -171,19 +170,25 @@ func jsonOf(t *testing.T, v any) []byte {
 	return b
 }
 
-// runCredential 为 target 建一次后台运行并签发它的运行凭据。
-func runCredential(t *testing.T, st *store.Store, now time.Time, target string) command.Identity {
+// backgroundKey 为 target 建一次属于 agent_run 的运行中的后台运行，返回 agent_run 自己的钥匙：它在运行在途期间按后台口径判
+// （决定 108），权限照常随 agent_run 的权限卡（没设过即默认卡）。
+func backgroundKey(t *testing.T, st *store.Store, now time.Time, target string) command.Identity {
 	t.Helper()
+	au := auth.New(nil)
 	var secret string
 	if err := st.Update(bg, func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, now)
+		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 60,
+			AgentSnapshot: &domain.AgentSnapshot{AgentID: "agent_run"}}, Spec: proc.Spec{Command: []string{"true"}}}, now)
 		if err != nil {
 			return err
 		}
-		secret, err = runidentity.Issue(tx, r.ID, now)
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID); err != nil {
+			return err
+		}
+		_, secret, err = au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "agent_run"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return runidentity.Identity{Secret: secret}
+	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }

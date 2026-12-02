@@ -29,10 +29,9 @@ func TestLayout(t *testing.T) {
 	want := map[string]string{
 		l.Config: "/h/config.yaml", l.Ledger: "/h/ledger.db", l.Blobs: "/h/blobs",
 		l.Packs: "/h/packs", l.Sources: "/h/sources", l.Runs: "/h/runs",
-		l.RunCredentials: "/h/run-credentials", l.Logs: "/h/logs",
+		l.Logs: "/h/logs",
 		l.HostSources: "/h/sources.json", l.HostDeclarations: "/h/declarations",
 		l.RunDir("r1"): "/h/runs/r1", l.SourceDir("s1"): "/h/sources/s1", l.PackDir("p"): "/h/packs/p",
-		l.RunCredentialFile("r1"): "/h/run-credentials/r1",
 	}
 	for got, w := range want {
 		if got != w {
@@ -54,8 +53,11 @@ func TestEnsureLayoutPermissions(t *testing.T) {
 			t.Fatalf("missing dir %s: %v", d, err)
 		}
 	}
-	if st, _ := os.Stat(l.RunCredentials); st.Mode().Perm() != 0o700 {
-		t.Fatalf("run-credentials perm %v", st.Mode().Perm())
+	if st, _ := os.Stat(l.Sources); st.Mode().Perm() != 0o700 {
+		t.Fatalf("sources perm %v", st.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(l.Home, "run-credentials")); !os.IsNotExist(err) {
+		t.Fatalf("no run credential directory is created any more: %v", err)
 	}
 }
 

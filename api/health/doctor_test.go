@@ -9,6 +9,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	kdoctor "github.com/xiaohei-info/awesome-personal-agent/kernel/doctor"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 func (e *env) doctor(kind auth.Kind, mutate func(*http.Request)) (int, kdoctor.Report) {
@@ -58,12 +59,20 @@ func TestDoctorRouteNeedsCredentialAndReturnsKernelSideChecks(t *testing.T) {
 	}
 }
 
-// 经认证的 ext 密钥与带 X-APA-Harness 的请求被记下"最近一次见到"，自检据此报告领取时间与插件最近调用。
+// 经认证的 ext 密钥与绑定了 harness 的钥匙的请求被记下"最近一次见到"，自检据此报告领取时间与插件最近调用；自报的 harness 头不算。
 func TestAuthenticatedRequestsAreNotedForTheDoctor(t *testing.T) {
 	e := setup(t, nil)
 	var f kdoctor.Facts
-	e.doctor(auth.Ext, nil)                                                                      // 被拒也算见到：密钥有效
-	e.doctor(auth.Observer, func(r *http.Request) { r.Header.Set("X-APA-Harness", "acc-stub") }) // 宿主插件
+	e.doctor(auth.Ext, nil) // 被拒也算见到：密钥有效
+	var plugin string       // 宿主插件：钥匙上绑定了 harness；请求自报的 X-APA-Harness 不算
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
+		_, plugin, err = e.auth.Issue(tx, auth.Spec{Kind: auth.Worker, Harness: "acc-stub"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.doctor(auth.Observer, func(r *http.Request) { r.Header.Set("X-APA-Harness", "forged") })
+	e.doctor(auth.Observer, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+plugin) })
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		var err error
@@ -79,5 +88,8 @@ func TestAuthenticatedRequestsAreNotedForTheDoctor(t *testing.T) {
 	}
 	if _, ok := f.Seen["harness:acc-stub"]; !ok {
 		t.Fatalf("harness not noted: %v", f.Seen)
+	}
+	if _, ok := f.Seen["harness:forged"]; ok {
+		t.Fatalf("a self-reported harness header must not be noted: %v", f.Seen)
 	}
 }

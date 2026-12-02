@@ -347,17 +347,15 @@ func TestEnqueueValidation(t *testing.T) {
 	}
 }
 
-// ACT-OUT-05：子进程不继承内核环境，只拿白名单变量加注入变量。
+// ACT-OUT-05：子进程不继承内核环境，只拿白名单变量与内核的 APA_HOME；内核不放任何身份、地址、运行或会话变量（§14.2）。
 func TestSubprocessEnvironmentIsWhitelisted(t *testing.T) {
 	h := newHarness(t, 1, 1, Options{
 		Environ: func() []string {
-			return []string{"ACC_SECRET=leak", "MODEL_API_KEY=k", "PATH=" + os.Getenv("PATH"), "HOME=/home/x", "XDG_CONFIG_HOME=/xdg/c", "XDG_DATA_HOME=/xdg/d"}
-		},
-		Env: func(r domain.Run) map[string]string {
-			return map[string]string{"APA_URL": "http://127.0.0.1:1", "APA_TOKEN": "tok-" + r.ID, "APA_PROJECT": "proj-" + r.Target}
+			return []string{"ACC_SECRET=leak", "MODEL_API_KEY=k", "PATH=" + os.Getenv("PATH"), "HOME=/home/x", "XDG_CONFIG_HOME=/xdg/c", "XDG_DATA_HOME=/xdg/d",
+				"APA_HOME=/srv/apa", "APA_URL=http://127.0.0.1:1", "APA_TOKEN=leak", "APA_AGENT=leak"}
 		},
 	})
-	run := h.enqueue(domain.RunTask, "proj", false, `env`)
+	h.enqueue(domain.RunTask, "proj", false, `env`)
 	h.dispatch()
 	res := h.next()
 	got := map[string]string{}
@@ -366,33 +364,19 @@ func TestSubprocessEnvironmentIsWhitelisted(t *testing.T) {
 			got[k] = v
 		}
 	}
-	for _, banned := range []string{"ACC_SECRET", "MODEL_API_KEY"} {
-		if _, leaked := got[banned]; leaked {
-			t.Fatalf("%s leaked into the subprocess", banned)
+	for k := range got {
+		if k == "ACC_SECRET" || k == "MODEL_API_KEY" || (strings.HasPrefix(k, "APA_") && k != "APA_HOME") {
+			t.Fatalf("%s leaked into the subprocess", k)
 		}
 	}
-	for k, want := range map[string]string{"HOME": "/home/x", "XDG_CONFIG_HOME": "/xdg/c", "XDG_DATA_HOME": "/xdg/d",
-		"APA_URL": "http://127.0.0.1:1", "APA_TOKEN": "tok-" + run.ID, "APA_RUN": run.ID, "APA_PROJECT": "proj-proj"} {
+	for k, want := range map[string]string{"HOME": "/home/x", "XDG_CONFIG_HOME": "/xdg/c", "XDG_DATA_HOME": "/xdg/d", "APA_HOME": "/srv/apa"} {
 		if got[k] != want {
 			t.Errorf("%s = %q, want %q", k, got[k], want)
 		}
 	}
-	if got["PATH"] == "" {
-		t.Error("PATH missing")
+	if got["PATH"] != os.Getenv("PATH") {
+		t.Errorf("PATH = %q, want the kernel's PATH unchanged", got["PATH"])
 	}
-	// 运行凭据不落账本。
-	h.st.View(ctx, func(tx *store.Tx) error {
-		rows, _ := tx.Query("SELECT spec FROM outcall_run")
-		defer rows.Close()
-		for rows.Next() {
-			var s string
-			rows.Scan(&s)
-			if strings.Contains(s, "tok-") {
-				t.Error("credential persisted in ledger")
-			}
-		}
-		return nil
-	})
 }
 
 // ACT-OUT-06：超时杀整个进程组（含孙进程），Run 记为 timeout。
@@ -683,123 +667,6 @@ func (h *harness) enqueueSpec(spec Spec) domain.Run {
 		h.t.Fatal(err)
 	}
 	return r
-}
-
-func agentEnv(domain.Run) map[string]string {
-	return map[string]string{"APA_URL": "http://k", "APA_TOKEN": "secret", "APA_PROJECT": "p1"}
-}
-
-// 运行上下文文件（§7.7）：只有本次运行能看到路径，0600，内容来自入队时定下的目录，运行结束即删；
-// 指定文件名时用它（续接同一会话沿用原路径）。
-func TestRunContextFileLivesAsLongAsTheRun(t *testing.T) {
-	dir, out := t.TempDir(), t.TempDir()
-	h := newHarness(t, 1, 1, Options{ContextDir: dir, Env: agentEnv, Environ: func() []string { return []string{"PATH=/usr/bin:/bin"} }})
-	script := `stat -f %Lp "$APA_RUN_CONTEXT" > "$1/mode" 2>/dev/null || stat -c %a "$APA_RUN_CONTEXT" > "$1/mode"; printf '%s' "$APA_RUN_CONTEXT" > "$1/path"; printf '%s' "$PATH" > "$1/searchpath"; cat "$APA_RUN_CONTEXT" > "$1/body"`
-	run := func(name string) (domain.Run, string) {
-		r := h.enqueueSpec(Spec{Command: []string{"/bin/sh", "-c", script, "sh", out}, Dir: out, RunDir: "/runs/x", ContextName: name})
-		h.dispatch()
-		if res := h.next(); res.Run.State != domain.RunSucceeded {
-			t.Fatalf("%+v", res)
-		}
-		b, _ := os.ReadFile(filepath.Join(out, "path"))
-		return r, string(b)
-	}
-
-	r, path := run("")
-	if want := filepath.Join(dir, r.ID); path != want {
-		t.Fatalf("path = %q, want %q", path, want)
-	}
-	if mode, _ := os.ReadFile(filepath.Join(out, "mode")); strings.TrimSpace(string(mode)) != "600" {
-		t.Fatalf("mode = %q", mode)
-	}
-	// 运行标记在 PATH 末尾，不抢命令查找；目录不存在。
-	if got, _ := os.ReadFile(filepath.Join(out, "searchpath")); string(got) != "/usr/bin:/bin:"+filepath.Join(dir, RunMark) {
-		t.Fatalf("PATH = %q", got)
-	}
-	var got runContext
-	body, _ := os.ReadFile(filepath.Join(out, "body"))
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatal(err)
-	}
-	want := runContext{Run: r.ID, URL: "http://k", Token: "secret", Project: "p1", RunDir: "/runs/x", WorkDir: out}
-	if got != want {
-		t.Fatalf("context = %+v, want %+v", got, want)
-	}
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
-		t.Fatalf("left behind: %v", left)
-	}
-
-	if r, path = run("run_first"); path != filepath.Join(dir, "run_first") {
-		t.Fatalf("named context path = %q", path)
-	}
-	body, _ = os.ReadFile(filepath.Join(out, "body"))
-	if err := json.Unmarshal(body, &got); err != nil || got.Run != r.ID {
-		t.Fatalf("named context holds the current run: %+v %v", got, err)
-	}
-}
-
-// 不是 agent 运行、没签出凭据、没配置目录：都不写文件，也不给路径。
-func TestRunContextOnlyForAgentRunsWithACredential(t *testing.T) {
-	check := func(name string, opt Options, runDir string) {
-		t.Helper()
-		out := t.TempDir()
-		h := newHarness(t, 1, 1, opt)
-		h.enqueueSpec(Spec{Command: []string{"/bin/sh", "-c", `printf '%s' "$APA_RUN_CONTEXT$PATH" > "$1/path"`, "sh", out}, Dir: out, RunDir: runDir})
-		h.dispatch()
-		if res := h.next(); res.Run.State != domain.RunSucceeded {
-			t.Fatalf("%s: %+v", name, res)
-		}
-		if b, _ := os.ReadFile(filepath.Join(out, "path")); string(b) != "/usr/bin" {
-			t.Fatalf("%s: context path or run marker leaked: %q", name, b)
-		}
-		if opt.ContextDir != "" {
-			if left, _ := os.ReadDir(opt.ContextDir); len(left) != 0 {
-				t.Fatalf("%s: wrote %v", name, left)
-			}
-		}
-	}
-	environ := func() []string { return []string{"PATH=/usr/bin"} }
-	check("not an agent run", Options{ContextDir: t.TempDir(), Env: agentEnv, Environ: environ}, "")
-	check("no credential issued", Options{ContextDir: t.TempDir(), Environ: environ}, "/runs/x")
-	check("no directory configured", Options{Env: agentEnv, Environ: environ}, "/runs/x")
-}
-
-// 写不出上下文文件时不拉起：工具侧取不到身份，起了也做不成事，原因要落在 Run 上。
-func TestRunContextWriteFailureFailsTheRun(t *testing.T) {
-	out := t.TempDir()
-	h := newHarness(t, 1, 1, Options{ContextDir: filepath.Join(out, "missing"), Env: agentEnv})
-	h.enqueueSpec(Spec{Command: []string{"/bin/sh", "-c", `touch "$1/ran"`, "sh", out}, Dir: out, RunDir: "/runs/x"})
-	h.dispatch()
-	res := h.next()
-	if res.Run.State != domain.RunFailed || !strings.Contains(res.Reason, "run context") {
-		t.Fatalf("%+v", res)
-	}
-	if _, err := os.Stat(filepath.Join(out, "ran")); !os.IsNotExist(err) {
-		t.Fatal("the process started anyway")
-	}
-}
-
-// 重启时进程已不在的运行：按失败落账时一并清掉它留下的文件（里面的凭据已随之失效）。
-func TestRecoverRemovesTheContextFileOfADeadRun(t *testing.T) {
-	dir, out := t.TempDir(), t.TempDir()
-	h := newHarness(t, 1, 1, Options{ContextDir: dir, Env: agentEnv})
-	r := h.enqueueSpec(Spec{Command: []string{"/bin/sh", "-c", "exit 0"}, Dir: out, RunDir: "/runs/x"})
-	if err := h.st.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec("UPDATE outcall_run SET state = 'running', started_at = 1 WHERE id = ?", r.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	left := filepath.Join(dir, r.ID)
-	if err := os.WriteFile(left, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if failed, _, err := h.d.Recover(ctx); err != nil || len(failed) != 1 {
-		t.Fatalf("failed=%v err=%v", failed, err)
-	}
-	if _, err := os.Stat(left); !os.IsNotExist(err) {
-		t.Fatalf("context file survived recovery: %v", err)
-	}
 }
 
 // StdoutLimit 模式（来源程序 fetch 取回附件）：stdout 是不透明字节，原样整段交回（含 NUL、无换行结尾）；

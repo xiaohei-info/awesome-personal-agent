@@ -12,7 +12,7 @@
 // 路由里没有业务规则：租约、幂等、版本冲突、退避都在 kernel/delivery。本层只决定"这把凭据能碰哪条路由"：
 //   - 渠道 ext 密钥（scope 为 channel.<名>）只碰路由 channel:<名>，渠道由密钥确定，请求里没有渠道参数；
 //   - 网关插件 token（worker、delegate）只碰唤醒类路由；
-//   - 其他凭据（observer、导出与转发 ext、webhook、运行凭据）一律拒绝；
+//   - 其他凭据（observer、导出与转发 ext、webhook）一律拒绝；
 //   - 未读、来源处理结论与今天的计数按"查看"读；标已读与撤销走命令管线（kernel/attention 的 delivery.read/unread）。
 //
 // 凭据在每个请求里重新校验，吊销下一次请求即生效。回答回流（/answer）不在这里。
@@ -40,6 +40,7 @@ import (
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 )
 
 const (
@@ -113,7 +114,12 @@ func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principa
 	deadline := clock.Now().Add(time.Duration(min(wait, MaxWait)) * time.Second)
 	for {
 		var d *domain.Delivery
-		if err := h.st.Update(r.Context(), func(tx *store.Tx) (err error) { d, err = h.q.Claim(tx, rt); return }); err != nil {
+		if err := h.st.Update(r.Context(), func(tx *store.Tx) (err error) {
+			if d, err = h.q.Claim(tx, rt); err != nil || d == nil {
+				return err
+			}
+			return wake.Lease(tx, p.Caller, *d, clock.Now()) // 租约只供观测（§13.6）
+		}); err != nil {
 			return err
 		}
 		if d != nil {

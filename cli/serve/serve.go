@@ -45,7 +45,6 @@ import (
 	kprojects "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/resume"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/search"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/secrets"
 	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -60,7 +59,7 @@ import (
 // registry 登记内核当前装配的全部存储模块；init 与 serve 共用，保证建库与启动看到同一份迁移。
 func registry() (*store.Registry, error) {
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, runidentity.Module,
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, proc.RetiredCredentialModule,
 		kprojects.Module, clock.Module, kitems.Module, core.Module, kcontext.Module, delegation.Module, executors.Module,
 		delivery.Module, attention.Module, proc.Module, direct.Module, task.Module, followup.Module, rules.Module,
 		instances.Module, sregistry.Module, runner.Module, webhook.Module, channel.Module,

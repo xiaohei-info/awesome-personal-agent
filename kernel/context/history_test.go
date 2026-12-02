@@ -11,7 +11,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -107,12 +106,8 @@ func TestDispatchHistory(t *testing.T) {
 		if foreign, err = (Reader{Principal: "someone-else"}).responsible(tx, it); err != nil {
 			return err
 		}
-		rec, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Runner: "main_session", Launch: "headless",
-			Target: parent, Harness: "h", Access: "read", TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
-		if err != nil {
-			return err
-		}
-		run, err = (Reader{Level: authz.LevelRun, Run: rec.ID}).responsible(tx, it)
+		// 按后台口径读（所属 Agent 有在途运行）：对在途运行的目标事项与它的委派子事项负责。
+		run, err = (Reader{Level: authz.LevelDelegate, Unattended: true, Targets: []string{parent}}).responsible(tx, it)
 		return err
 	}); err != nil {
 		t.Fatal(err)

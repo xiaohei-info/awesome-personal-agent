@@ -441,7 +441,7 @@ func TestRunIdentityDoesNotConsumeInjections(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, req := range []Request{{Session: "bg", Reader: Reader{Run: "run_x"}}, {Reader: Reader{Run: "run_x"}}} {
+	for _, req := range []Request{{Session: "bg", Reader: Reader{Unattended: true}}, {Reader: Reader{Unattended: true}}} {
 		if r := e.build(t, req); len(r.Deliveries) != 0 {
 			t.Fatalf("a run session got deliveries: %+v", r.Deliveries)
 		}

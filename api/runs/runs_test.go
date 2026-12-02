@@ -18,7 +18,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -26,7 +25,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 	_ "modernc.org/sqlite"
@@ -59,7 +57,7 @@ func (s steerStub) SteerNow(_ context.Context, run, comment string, queued bool)
 func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, proc.Module, projects.Module, clock.Module, kitems.Module, command.Module, runidentity.Module, wake.Module, core.Module, delegation.Module, executors.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, proc.Module, projects.Module, clock.Module, kitems.Module, command.Module, wake.Module, core.Module, delegation.Module, executors.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -73,16 +71,6 @@ func setup(t *testing.T) *env {
 	if err := st.Update(bg, func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }); err != nil {
 		t.Fatal(err)
 	}
-	wk, err := wake.New(wake.Options{Delivery: delivery.New(delivery.Options{})})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// whoami 回显认证出的级别：运行身份只由是否携带运行凭据决定。
-	whoami := func(r *core.Router) {
-		r.Handle(core.Route{Method: "GET", Path: "/whoami", Handler: func(w http.ResponseWriter, _ *http.Request, p *core.Principal) error {
-			return core.WriteJSON(w, 200, map[string]string{"level": string(p.Caller.Level)})
-		}})
-	}
 	x := command.New(st, time.Now)
 	if err := kitems.Register(x, kitems.NewKinds()); err != nil {
 		t.Fatal(err)
@@ -93,7 +81,7 @@ func setup(t *testing.T) *env {
 	disp := proc.New(st, config.Default(), proc.Options{})
 	t.Cleanup(disp.Close)
 	var e *env
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{Routes(st, wk, x, disp, steerStub{&e}), whoami}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{Routes(st, x, disp, steerStub{&e})}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,74 +303,57 @@ func TestErrors(t *testing.T) {
 	}
 }
 
-// POST /runs/{id}/credential（§13.6）：插件 token 换出运行凭据，换出的凭据认证为该运行；其他凭据 403。
-func TestExchangeWakeRunCredentialRoute(t *testing.T) {
+// 运行不再换取凭据：POST /runs/{id}/credential 不存在（§13.6）。GET /whoami 报出钥匙所属的 Agent 与是否按后台口径判：
+// 该 Agent 有 APA 拉起的在途运行（含唤醒运行）时按后台判、深度取那次运行的深度；别的 Agent 的钥匙不受影响（决定 108）。
+func TestWhoamiReportsTheBackgroundRuleAndThereIsNoCredentialExchange(t *testing.T) {
 	e := setup(t)
-	x := e.x
 	owner := command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true}
-	res, err := x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"t"}`)})
+	res, err := e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"t"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var item struct{ ID string }
 	_ = json.Unmarshal(res.Value, &item)
+	key := func(harness string) func(*http.Request) {
+		var secret string
+		if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
+			_, secret, err = e.auth.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: harness})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+secret) }
+	}
+	gw, other := key("gw"), key("other")
+	who := func(set func(*http.Request)) core.Whoami {
+		var out core.Whoami
+		if rec := e.do("GET", "/v1/whoami", "", set); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("whoami: %d %s", rec.Code, rec.Body)
+		}
+		return out
+	}
+	if w := who(gw); w.Unattended || w.Agent != "gw" || w.Kind != "delegate" || w.Harness != "gw" || w.ChainDepth != nil {
+		t.Fatalf("before the run: %+v", w)
+	}
 	var run string
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Launch: runidentity.LaunchWake, Target: item.ID, TimeoutSec: 60},
-			Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
+		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Launch: wake.LaunchWake, Target: item.ID, TimeoutSec: 60,
+			ChainDepth: 2, AgentSnapshot: &domain.AgentSnapshot{AgentID: "gw"}}, External: true}, time.Now())
 		run = r.ID
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	path := "/v1/runs/" + run + "/credential"
-	for _, deny := range []func(*http.Request){e.token(auth.Observer), e.token(auth.Ext), e.token(auth.Webhook)} {
-		if rec := e.do("POST", path, "", deny); rec.Code != 403 {
-			t.Fatalf("denied credential: %d %s", rec.Code, rec.Body)
+	if w := who(gw); !w.Unattended || w.ChainDepth == nil || *w.ChainDepth != 2 {
+		t.Fatalf("during the wake run: %+v", w)
+	}
+	if w := who(other); w.Unattended {
+		t.Fatalf("another Agent's key: %+v", w)
+	}
+	for _, set := range []func(*http.Request){gw, e.token(auth.Worker)} {
+		if rec := e.do("POST", "/v1/runs/"+run+"/credential", "", set); rec.Code != 404 {
+			t.Fatalf("credential exchange must be gone: %d %s", rec.Code, rec.Body)
 		}
-	}
-	rec := e.do("POST", path, "", e.token(auth.Worker))
-	var out struct {
-		Run, Token string
-		ExpiresAt  time.Time `json:"expires_at"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 || out.Run != run || !runidentity.IsSecret(out.Token) || out.ExpiresAt.IsZero() {
-		t.Fatalf("exchange: %d %s", rec.Code, rec.Body)
-	}
-	bearer := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+out.Token) }
-	if rec := e.do("GET", "/v1/runs/"+run, "", bearer); rec.Code != 200 {
-		t.Fatalf("exchanged credential cannot read: %d %s", rec.Code, rec.Body)
-	}
-	if rec := e.do("POST", path, "", bearer); rec.Code != 403 {
-		t.Fatalf("run credential exchanged itself: %d", rec.Code)
-	}
-	if rec := e.do("POST", "/v1/runs/run_none/credential", "", e.token(auth.Delegate)); rec.Code != 404 {
-		t.Fatalf("unknown run: %d", rec.Code)
-	}
-
-	// 2026-11-24 起 delegate 换取后仍按 delegate 认证（只记租约，不降级）；换出的运行凭据才是运行级。
-	level := func(set func(*http.Request)) string {
-		var out struct{ Level string }
-		rec := e.do("GET", "/v1/whoami", "", set)
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		return out.Level
-	}
-	_, dlg := e.credential(auth.Delegate)
-	if got := level(dlg); got != string(authz.LevelDelegate) {
-		t.Fatalf("delegate before exchange: %q", got)
-	}
-	rec = e.do("POST", path, "", dlg)
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != 200 {
-		t.Fatalf("delegate exchange: %d %s", rec.Code, rec.Body)
-	}
-	if got := level(dlg); got != string(authz.LevelDelegate) {
-		t.Fatalf("delegate after exchange must keep its own level: %q", got)
-	}
-	if got := level(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+out.Token) }); got != string(authz.LevelRun) {
-		t.Fatalf("run credential: %q", got)
-	}
-	if rec := e.do("POST", path, "", dlg); rec.Code != 200 { // 运行中仍能再换（插件续期）
-		t.Fatalf("delegate re-exchange: %d %s", rec.Code, rec.Body)
 	}
 }
 

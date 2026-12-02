@@ -149,19 +149,6 @@ func TestCaptureDisabledProjectDoesNothing(t *testing.T) {
 	}
 }
 
-// ACT-CAP-10：运行身份下不生效，即使项目已开启捕获（防回环）。
-func TestCaptureNoEffectUnderRunIdentity(t *testing.T) {
-	e := newEnv(t, true)
-	e.setCapture(e.web, true)
-	out, err := e.capture(caller(authz.LevelRun, "s1"), map[string]any{"project": e.web, "text": "运行者的输出"})
-	if err != nil || out.Captured || out.Reason != ReasonRunIdentity {
-		t.Fatalf("out %+v err %v", out, err)
-	}
-	if len(e.events("capture:"+e.web)) != 0 || len(e.stub.Requests()) != 0 {
-		t.Fatal("run identity must not capture")
-	}
-}
-
 // observer 只读，不能提交增量；空白正文被拒。
 func TestCaptureRejectsObserverAndBlankText(t *testing.T) {
 	e := newEnv(t, true)

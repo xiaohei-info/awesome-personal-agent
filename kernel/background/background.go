@@ -39,7 +39,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 )
@@ -85,8 +84,6 @@ type Options struct {
 	Queue Queue
 	// RunsDir 是运行目录的父目录（$APA_HOME/runs），每次运行一个子目录。
 	RunsDir string
-	// APIURL 经 APA_URL 交给运行者的 CLI。
-	APIURL string
 	// Owner 是本人的标识，作为内核代为转 needs_input 时的 on_behalf_of。
 	Owner string
 	// Host 是 APA 主机名，用来判断项目在本机有没有检出；空时取 os.Hostname()，取不到按没有本机检出拒绝。
@@ -96,9 +93,6 @@ type Options struct {
 	MaxChainDepth int
 	// Wake 产出唤醒投递；为空时选了唤醒的 main_session 运行不拉起，转 needs_input。
 	Wake *wake.Service
-	// ContextDir 是外呼调用器写运行上下文文件的目录（proc.Options.ContextDir）：声明以 {run_context} 把路径交给
-	// 不继承环境变量的执行者（§7.7）。空表示 {run_context} 展开为空。
-	ContextDir string
 	// Stop 是外呼调用器的中途停止：事项结束时停下其上在途的运行（ended.go）；为空时只记 run.stopped 不停。
 	Stop Stopper
 	// Steer 是外呼调用器的递话（§13.6）；为空时递话一律按没送达记。
@@ -245,7 +239,7 @@ func (s *Service) read(ctx context.Context, c rules.Call, sp spec) (f facts, err
 		if f.executor, err = executors.Ref(tx, id); err != nil {
 			return err
 		}
-		// 规则的运行用规则自己的提示词模板、会发运行凭据，所以执行者要在 APA 主机上（跨机只经委派即开工，§13.6）。
+		// 规则的运行用规则自己的提示词模板、要用 APA 主机上的 apa 回执，所以执行者要在 APA 主机上（跨机只经委派即开工，§13.6）。
 		f.target, err = executors.Resolve(tx, f.pol, executors.Want{Executor: id, Source: source, Runner: sp.runner, Host: s.o.Host})
 		return err
 	})
@@ -427,13 +421,13 @@ func (s *Service) launch(ctx context.Context, c rules.Call, f facts, sp spec, ho
 		Harness: t.Program(), Access: t.Access, Basis: basis, ChainDepth: f.depth, TimeoutSec: int(f.pol.BackgroundRunTimeout() / time.Second)}
 	runDir := filepath.Join(s.o.RunsDir, runID)
 	prompt := renderPrompt(sp.prompt.Body, target, runID, f.item.Project)
-	built, err := t.Build(f.pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ContextDir: s.o.ContextDir})
+	built, err := t.Build(f.pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt})
 	if err != nil {
 		return err
 	}
 	run.AgentSnapshot = &built.Snapshot
-	if how.launch == policy.LaunchWake { // 进程在真实主会话所在处：不写运行目录与命令，凭据由网关插件换取（§13.6）
-		run.Launch = runidentity.LaunchWake
+	if how.launch == policy.LaunchWake { // 进程在真实主会话所在处：不写运行目录与命令，网关插件领取唤醒投递后开回合（§13.6）
+		run.Launch = wake.LaunchWake
 		return s.enqueue(ctx, c, f, how, proc.Request{Run: run, External: true}, func(tx *store.Tx) error {
 			_, err := s.o.Wake.Open(tx, runID)
 			return err
@@ -532,41 +526,6 @@ func askFor(code domain.AskCode, reason string) map[string]any {
 	return map[string]any{"question": domain.T("后台运行未完成：", "Background run did not finish: ") + reason, "code": code, "params": map[string]string{"detail": reason}, "options": domain.HandleOrDrop()}
 }
 
-// Env 供 proc.Options.Env 使用：运行启动时为后台运行签发运行凭据并注入环境变量，凭据明文不入账本（落盘只在运行上下文文件，§7.7）。
-// 重新签发会替换旧凭据，所以重启后重新执行的排队运行也能拿到有效凭据。签发失败返回 nil：运行者没有凭据，
-// 回执缺失，按失败处理，而不是带着空凭据假装成功。
-func (s *Service) Env(r domain.Run) map[string]string {
-	if r.Category != domain.RunBackground {
-		return nil
-	}
-	var env map[string]string
-	err := s.o.Store.Update(context.Background(), func(tx *store.Tx) error {
-		// 执行者不在 APA 主机上：不发运行凭据，回报走结构化输出（§13.6）。
-		if d, ok, err := delegation.ByRun(tx, r.ID); err != nil {
-			return err
-		} else if ok {
-			if e, found, err := executors.Get(tx, d.Executor); err != nil || (found && executors.Remote(e, s.o.Host)) {
-				return err
-			}
-		}
-		secret, err := runidentity.Issue(tx, r.ID, s.o.Now())
-		if err != nil {
-			return err
-		}
-		it, err := items.Get(tx, r.Target)
-		if err != nil {
-			return err
-		}
-		env = runidentity.Env(s.o.APIURL, secret, r, it.Project)
-		return nil
-	})
-	if err != nil {
-		s.fail(r.ID, fmt.Errorf("issue run credential: %w", err))
-		return nil
-	}
-	return env
-}
-
 func (s *Service) fail(runID string, err error) {
 	if s.o.OnError != nil {
 		s.o.OnError(runID, err)
@@ -610,7 +569,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	var (
 		it       domain.Item
 		started  bool // 委派即开工的运行（有委派记录）
-		reported bool // 运行者自己用运行凭据回执过
+		reported bool // 运行窗口里有过回执（不看是谁写的）
 		resulted bool // 这次运行期间有过"完成"或"卡住"的回执
 		progress bool // 这次运行期间交过"进展"回执：事项保持 open 是它自己的选择，不是没交回
 		hl       executors.Headless
@@ -624,8 +583,8 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		}
 		reps, err := delegation.Reports(tx, it.ID)
 		for _, r := range reps {
-			mine := r.Actor.Run == run.ID || run.StartedAt != nil && !r.At.Before(*run.StartedAt) // 运行期间经句柄或插件的回执也算
-			reported = reported || r.Actor.Run == run.ID
+			mine := r.Actor.Run == run.ID || run.StartedAt != nil && !r.At.Before(*run.StartedAt) // 运行窗口里的回执，不看是谁写的
+			reported = reported || mine
 			progress = progress || mine && r.Outcome == delegation.OutcomeProgress
 			resulted = resulted || mine && (r.Outcome == delegation.OutcomeDone || r.Outcome == delegation.OutcomeBlocked)
 		}
@@ -637,7 +596,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if err := s.o.Store.View(ctx, read); err != nil {
 		return err
 	}
-	// 回报的兜底：运行者没用运行凭据回执（执行者不在本机、没有凭据）时，按回报结构从 stdout 取一次（§13.6）。
+	// 回报的兜底：运行窗口里没有回执（执行者不在本机、没有钥匙）时，按回报结构从 stdout 取一次（§13.6）。
 	if started && run.State == domain.RunSucceeded && !reported && (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting) {
 		if r, ok := fallbackReport(res.Stdout); ok {
 			if err := s.fallback(ctx, run, it.ID, r); err != nil {

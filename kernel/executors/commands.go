@@ -470,9 +470,9 @@ func (in *Enrollment) Check(id string) error {
 // Enroll 在调用方的命令事务里登记或更新名录条目，并记 executor.enrolled。已在名录里时身份字段（harness、kind、host）
 // 必须一致，否则冲突；label 与 handle 只有同一 harness 能改。调用方先 Check。
 func Enroll(c *command.Ctx, id string, in Enrollment) error {
-	harness := c.Caller.Actor.Harness
+	harness := c.Caller.Actor.Harness // 钥匙上绑定的 harness（§14.2），不取调用方自报
 	if harness == "" {
-		return invalid("registering an executor needs the caller's harness (APA_HARNESS / X-APA-Harness)")
+		return invalid("registering an executor needs a key bound to a harness")
 	}
 	cur, found, err := Get(c.Tx, id)
 	if err != nil {

@@ -33,7 +33,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/search"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -86,7 +85,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, core.Module, registry.Module, webhook.Module,
-		projects.Module, clock.Module, items.Module, runner.Module, rules.Module, proc.Module, runidentity.Module, materials.Module, search.Module} {
+		projects.Module, clock.Module, items.Module, runner.Module, rules.Module, proc.Module, materials.Module, search.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -875,11 +874,15 @@ func (e *env) runCredential() string {
 	}
 	var run string
 	if err := e.st.Update(context.Background(), func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: it.ID, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, e.now)
+		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{AgentSnapshot: &domain.AgentSnapshot{AgentID: "agent_run"}, Category: domain.RunBackground, Target: it.ID, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, e.now)
 		if err != nil {
 			return err
 		}
-		run, err = runidentity.Issue(tx, r.ID, e.now)
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID); err != nil {
+			return err
+		}
+		// 运行所属 Agent 自己的内部 delegate 钥匙：运行在途期间按后台口径判（决定 108）。
+		_, run, err = auth.New(nil).Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "agent_run", Audience: auth.AudienceInternal})
 		return err
 	}); err != nil {
 		e.t.Fatal(err)

@@ -480,7 +480,7 @@ func TestCreateAuthorizationAndParentPhase(t *testing.T) {
 func TestUnattendedInheritance(t *testing.T) {
 	e := setup(t)
 	parent := e.parent(t, "")
-	run := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelRun}
+	run := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelDelegate, Unattended: true}
 	if !e.item(t, e.delegate(t, run, parent, workHost)).Unattended {
 		t.Fatal("a child created by a run must be unattended")
 	}
@@ -547,7 +547,7 @@ func TestRunCredentialReportsOnRunTarget(t *testing.T) {
 	e := setup(t)
 	target := e.parent(t, "")
 	other := e.parent(t, "")
-	run := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r1", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelRun}
+	run := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r1", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelDelegate, Unattended: true}
 
 	e.must(t, run, "delegate.report", rep(target, "progress", Evidence{}))
 	if got := e.item(t, target); got.Phase != domain.PhaseOpen || got.StatusLabel != "s" {

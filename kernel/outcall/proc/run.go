@@ -103,11 +103,8 @@ type Spec struct {
 	Command   []string              `json:"command"` // argv，Command[0] 是可执行文件
 	Stdin     json.RawMessage       `json:"stdin"`   // 必须是合法 JSON；空则传 {}
 	Dir       string                `json:"dir"`     // 工作目录：运行目录，或模板声明的项目检出（projects.WorkDir）
-	// RunDir 是 agent 运行的运行目录，非空才写运行上下文文件（§7.7）。
+	// RunDir 是 agent 运行的运行目录。
 	RunDir string `json:"run_dir,omitempty"`
-	// ContextName 是运行上下文文件名，默认运行 id。续接同一会话时沿用上一次运行的（Record.ContextName）：
-	// harness 在建会话时冻结客户端环境，续接后工具侧拿到的还是原来那条路径。
-	ContextName string `json:"context_name,omitempty"`
 	// StdoutLimit 大于 0 表示 stdout 是不透明的字节（来源程序 fetch 模式取回的附件，§9.2）：整段保留到该字节数，
 	// 不按行切、不裁末尾；超过即 Result.Overflow，超出部分丢弃。
 	StdoutLimit int `json:"stdout_limit,omitempty"`
@@ -142,14 +139,6 @@ type Record struct {
 	Explicit bool
 	Reason   string // 失败、超时、恢复的原因；成功为空
 	PGID     int    // 运行中子进程的进程组，0 表示尚未拉起
-}
-
-// ContextName 返回这条 Run 的运行上下文文件名。
-func (r Record) ContextName() string {
-	if r.Spec.ContextName != "" {
-		return r.Spec.ContextName
-	}
-	return r.Run.ID
 }
 
 func invalid(why string) error {

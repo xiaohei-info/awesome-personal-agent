@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/summaries"
@@ -74,7 +74,7 @@ func TestReviewNeitherQueriesNorConsumesDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	runDir := e.runs + "/" + e.runList()[0].Run.ID
-	agent := runidentity.Identity{Secret: waitFile(t, runDir+"/token")}
+	agent := e.keyFor(runDir)
 	e.must(agent, "item.update", map[string]any{"id": id, "spec": json.RawMessage(`{"period":"p","sections":[{"title":"本期完成","body":"x"}]}`), "reason": "write"})
 	if err := os.WriteFile(runDir+"/go", nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestOnlyAValidBriefConsumesDigestAndSeedsNext(t *testing.T) {
 	e := setup(t)
 	e.harness("hx", "noOutcome")
 	e.harness("hf", "exit1")
-	run := func(at time.Time, act func(agent runidentity.Identity, id string)) (string, map[string]string) {
+	run := func(at time.Time, act func(agent command.Identity, id string)) (string, map[string]string) {
 		e.setDailyExecutor("hx")
 		if act == nil {
 			e.setDailyExecutor("hf")
@@ -278,14 +278,14 @@ func TestOnlyAValidBriefConsumesDigestAndSeedsNext(t *testing.T) {
 		if act != nil {
 			rs := e.runList()
 			runDir := e.runs + "/" + rs[len(rs)-1].Run.ID
-			act(runidentity.Identity{Secret: waitFile(t, runDir+"/token")}, id)
+			act(e.keyFor(runDir), id)
 			if err := os.WriteFile(runDir+"/go", nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return id, materialsOf(e, e.waitResult().Run.ID)
 	}
-	write := func(agent runidentity.Identity, id string) {
+	write := func(agent command.Identity, id string) {
 		e.must(agent, "item.update", map[string]any{"id": id, "spec": json.RawMessage(`{"period":"VALID","sections":[{"title":"t","body":"b"}]}`), "reason": "write"})
 	}
 	e.digest(e.rawSource("src_news", "full", domain.SourceEvent{ID: "n1", Type: "news", Subject: "资讯一", OccurredAt: t0})...)
@@ -294,13 +294,13 @@ func TestOnlyAValidBriefConsumesDigestAndSeedsNext(t *testing.T) {
 		t.Fatalf("valid brief: %s pending=%d", e.item(a).Phase, e.pendingDigest())
 	}
 	e.digest(e.rawSource("src_news2", "full", domain.SourceEvent{ID: "n2", Type: "news", Subject: "资讯二", OccurredAt: t0})...)
-	cliOnly, _ := run(t0.Add(30*time.Minute), func(agent runidentity.Identity, id string) {
+	cliOnly, _ := run(t0.Add(30*time.Minute), func(agent command.Identity, id string) {
 		e.must(agent, "delegate.report", map[string]any{"id": id, "outcome": "done", "summary": "s", "evidence": map[string]any{"link": "https://example.invalid/x"}})
 	})
 	if e.item(cliOnly).Phase != domain.PhaseDone || e.pendingDigest() != 1 {
 		t.Fatalf("CLI-only done without the declared fields must not consume digest: %s pending=%d", e.item(cliOnly).Phase, e.pendingDigest())
 	}
-	blocked, _ := run(t0.Add(45*time.Minute), func(agent runidentity.Identity, id string) {
+	blocked, _ := run(t0.Add(45*time.Minute), func(agent command.Identity, id string) {
 		write(agent, id)
 		e.must(agent, "delegate.report", reportIn(id, "blocked"))
 	})

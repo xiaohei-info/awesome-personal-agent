@@ -45,7 +45,7 @@ var (
 	worker   = agent("wrk", authz.LevelWorker)
 	delegate = agent("dlg", authz.LevelDelegate)
 	observer = agent("obs", authz.LevelObserver)
-	runner   = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run", Via: domain.ViaCLI, Run: "run_1"}, Level: authz.LevelRun}
+	runner   = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run", Via: domain.ViaCLI, Run: "run_1"}, Level: authz.LevelDelegate, Unattended: true}
 )
 
 type env struct {

@@ -27,7 +27,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -81,9 +80,12 @@ type Guides interface {
 type Reader struct {
 	Level     authz.Level
 	Principal string
-	Run       string
-	Harness   string // 调用方报告的 harness：委派历史据它标 own（只是方便字段，不是边界）
+	Harness   string // 钥匙所属的 harness：委派历史据它标 own（只是方便字段，不是边界）
 	Agent     string // 所属 Agent：后台运行看哪些消息按它的权限卡（§14.6）
+	// Unattended 为真表示按后台口径读（所属 Agent 有 APA 拉起的在途运行，command.Caller.Unattended）；
+	// Targets 是这些在途运行的目标事项。
+	Unattended bool
+	Targets    []string
 }
 
 // ItemMessages 是一个事项转给读取者的挂靠消息。
@@ -238,8 +240,8 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 			}
 		}
 	}
-	// 等你处理只进本人在场的会话：带运行身份的读取（后台运行）不给、不记（§11.6 第 1 条）。
-	if req.Session != "" && req.Reader.Run == "" {
+	// 等你处理只进本人在场的会话：按后台口径的读取不给、不记（§11.6 第 1 条）。
+	if req.Session != "" && !req.Reader.Unattended {
 		if res.Pending, err = pendingDelta(tx, key, req.Session, pol, req.Pending, inScope); err != nil {
 			return res, err
 		}
@@ -437,15 +439,19 @@ func entry(tx *store.Tx, it domain.Item, pol policy.Policy, r Reader) (Entry, []
 	return e, hist, nil
 }
 
-// itemTargets：显式 Item；否则运行身份取目标事项，其他读取者取分配给自己的未关闭事项。
+// itemTargets：显式 Item；否则按后台口径的读取者取在途运行的目标事项，其他读取者取分配给自己的未关闭事项。
 func itemTargets(tx *store.Tx, req Request) ([]domain.Item, error) {
 	id := req.Item
-	if id == "" && req.Reader.Run != "" {
-		rec, err := proc.Get(tx, req.Reader.Run)
-		if err != nil {
-			return nil, err
+	if id == "" && req.Reader.Unattended {
+		var out []domain.Item
+		for _, t := range req.Reader.Targets {
+			it, err := items.Get(tx, t)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, it)
 		}
-		id = rec.Run.Target
+		return out, nil
 	}
 	if id != "" {
 		it, err := items.Get(tx, id)
@@ -474,7 +480,7 @@ func appendMessages(tx *store.Tx, to []ItemMessages, r Reader, it domain.Item, p
 	if owns {
 		read = followmsg.Forward
 	}
-	keep := allowlist.Keep(pol, r.Level, r.Agent, it)
+	keep := allowlist.Keep(pol, allowlist.Reader{Level: r.Level, Unattended: r.Unattended, Agent: r.Agent}, it)
 	f, err := read(tx, it.ID, keep)
 	if err != nil {
 		return to, err
@@ -486,25 +492,24 @@ func appendMessages(tx *store.Tx, to []ItemMessages, r Reader, it domain.Item, p
 	return append(to, ItemMessages{Item: it.ID, Forwarded: f, Withheld: withheld}), nil
 }
 
-// responsible：运行身份对目标事项与它的委派子事项负责；其他读取者对分配给自己的事项负责，
+// responsible：按后台口径的读取者对在途运行的目标事项与它们的委派子事项负责；其他读取者对分配给自己的事项负责，
 // 也对自己发起的委派子事项负责（子 agent 多数没有 APA 凭据，由发起委派的主会话转交并回执，§7.6）。
 // 白名单过滤照旧按读取者级别与事项的 unattended 生效，与这里无关。
 func (r Reader) responsible(tx *store.Tx, it domain.Item) (bool, error) {
-	if r.Run == "" {
+	if !r.Unattended {
 		if r.Principal == "" {
 			return false, nil
 		}
 		return items.BoundTo(tx, r.Principal, authz.Object{ID: it.ID, Assignee: it.Assignee})
 	}
-	rec, err := proc.Get(tx, r.Run)
-	if err != nil || rec.Run.Target == it.ID {
-		return err == nil, err
+	if slices.Contains(r.Targets, it.ID) {
+		return true, nil
 	}
 	if it.Kind != domain.KindDelegation {
 		return false, nil
 	}
 	parent, ok, err := items.ParentOf(tx, it.ID)
-	return ok && parent == rec.Run.Target, err
+	return ok && slices.Contains(r.Targets, parent), err
 }
 
 func instruction(req Request) Instruction {
@@ -524,9 +529,9 @@ func conversation(session string) string {
 
 // injected 返回作用域内待注入的投递。带 Session 时每条只给该会话一次，并记 injected_to_session；
 // 不带 Session 给全部且不记录。投递的事项不在账本里（如合并摘要）时只在无项目作用域出现。
-// 带运行身份的读取（后台运行会话）既拿不到也不记录：投递是说给本人的，只进本人在场的会话（§11.6）。
+// 按后台口径的读取（所属 Agent 有在途运行）既拿不到也不记录：投递是说给本人的，只进本人在场的会话（§11.6）。
 func injected(tx *store.Tx, req Request, project, inboxID string, workbench bool) ([]DeliveryEntry, error) {
-	if req.Reader.Run != "" {
+	if req.Reader.Unattended {
 		return nil, nil
 	}
 	q := delivery.New(delivery.Options{})

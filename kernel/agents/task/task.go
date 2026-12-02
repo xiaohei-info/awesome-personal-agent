@@ -1,6 +1,7 @@
 // Package task 是专属 agent 的任务型（设计 §8.1、§8.3、§8.4、§8.7）：
 // 内核先建目标事项，再把固定提示词模板和资料文件放进运行目录，按已确认的无头运行声明经外呼调用器拉起一次性会话。
-// 回执优先经 CLI（运行凭据）：运行者把事项转出 open，或用运行凭据写全模板声明的结果（spec 字段或材料修订，附录 C.7）；
+// 回执优先经 CLI（所属 Agent 自己的钥匙）：运行窗口里目标事项被转出 open，或模板声明的结果被写全（spec 字段或材料修订，
+// 附录 C.7），不看是谁写的；
 // CLI 回执缺失时兜底解析一次 stdout 末段的结构化摘要；两者都缺视为失败，原因写明这次运行实际做了什么。
 // 失败、超时、声明不可用、含未进转发白名单的挂靠消息，都让事项进 needs_input 交本人，不重试（§8.3、§8.7）。
 //
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/allowlist"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
@@ -35,7 +37,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/summaries"
 )
@@ -79,16 +80,11 @@ type Options struct {
 	Queue Queue
 	// RunsDir 是运行目录的父目录（$APA_HOME/runs），每次运行一个子目录。
 	RunsDir string
-	// APIURL 经 APA_URL 交给运行者的 CLI。
-	APIURL string
 	// WebBase 是本人打开 Web 的地址（与渠道链接同源）；简报资料据此给条目 web_url，空时不给链接。
 	WebBase string
 	// Host 是 APA 主机名，用来判断项目在本机有没有检出、执行者在不在本机；空时取 os.Hostname()，取不到按没有本机检出拒绝。
 	Host string
-	// ContextDir 是外呼调用器写运行上下文文件的目录（proc.Options.ContextDir）：声明以 {run_context} 把路径交给
-	// 不继承环境变量的执行者（§7.7）。空表示 {run_context} 展开为空。
-	ContextDir string
-	Now        func() time.Time
+	Now func() time.Time
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
 }
@@ -278,7 +274,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	if workDir != "" {
 		dir = workDir
 	}
-	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ContextDir: s.o.ContextDir})
+	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt})
 	if err != nil {
 		return out, err
 	}
@@ -436,33 +432,6 @@ func (s *Service) stage(runDir, matPath, prompt, itemID string, t Task) error {
 	return os.WriteFile(filepath.Join(runDir, "prompt.md"), []byte(prompt), 0o600)
 }
 
-// Env 供 proc.Options.Env 使用：运行启动时为任务型运行签发运行凭据并注入环境变量，凭据明文不入账本（落盘只在运行上下文文件，§7.7）。
-// 重新签发会替换旧凭据，所以重启后重新执行的排队运行也能拿到有效凭据。签发失败返回 nil：运行者没有凭据，
-// 回执缺失，按失败处理，而不是带着空凭据假装成功。
-func (s *Service) Env(r domain.Run) map[string]string {
-	if r.Category != domain.RunTask {
-		return nil
-	}
-	var env map[string]string
-	err := s.o.Store.Update(context.Background(), func(tx *store.Tx) error {
-		secret, err := runidentity.Issue(tx, r.ID, s.o.Now())
-		if err != nil {
-			return err
-		}
-		it, err := items.Get(tx, r.Target)
-		if err != nil {
-			return err
-		}
-		env = runidentity.Env(s.o.APIURL, secret, r, it.Project)
-		return nil
-	})
-	if err != nil {
-		s.fail(r.ID, fmt.Errorf("issue run credential: %w", err))
-		return nil
-	}
-	return env
-}
-
 func (s *Service) fail(runID string, err error) {
 	if s.o.OnError != nil {
 		s.o.OnError(runID, err)
@@ -486,63 +455,102 @@ func parseSummary(stdout []byte) (summary, bool) {
 	return sm, sm.Outcome != ""
 }
 
-// runTrace 是一次运行用运行凭据在账本里留下的痕迹：有没有写回结果，以及没写回时缺在哪（§8.4）。
+// runTrace 是运行窗口里（运行开始到收尾）目标事项上留下的结果，不看是谁写的（§8.4，决定 26 作废后的口径）：
+// 有没有写回结果，以及没写回时缺在哪。
 type runTrace struct {
-	wroteSpec bool   // 这次运行把目标事项的 spec 改成了非空内容
-	material  string // 这次运行提交的材料修订所属的材料 id
-	writes    int    // 生效的账本写入次数
-	outcome   string // 最后一次生效回执的 outcome
-	rejected  string // 最后一次回执被内核拒绝的原因
+	wroteSpec bool   // 窗口内目标事项的 spec 被改成了非空内容
+	material  string // 窗口内运行所属 Agent 的钥匙提交的材料修订所属的材料 id
+	writes    int    // 窗口内生效的写回次数（目标事项上的更新与回执、运行所属 Agent 的材料修订）
+	outcome   string // 窗口内最后一次生效回执的 outcome
+	rejected  string // 窗口内目标事项上最后一次被内核拒绝的回执的原因
 }
 
-// traceRun 从 Event 日志读这次运行的写入：运行凭据的操作者固定是 run:<id>（runidentity），被拒绝的回执记在 health.alert。
-// shortcut: 按 actor 全表扫描，事件量大到拖慢运行收尾时再给 actor 建索引。
-func (s *Service) traceRun(ctx context.Context, runID, itemID string) (runTrace, error) {
+// traceRun 从 Event 日志读运行窗口里目标事项上的写入：同一事项同时只有一个排队或运行中的任务型或后台运行（不变量 7，
+// proc.inFlightGuarded），窗口不会重叠。材料不挂在目标事项上，只能按运行所属的 Agent 收窄：这是唯一看"谁"的地方，
+// 看的是 Agent 不是哪一次运行。本人或主会话在窗口内写的目标事项也算结果。
+func (s *Service) traceRun(ctx context.Context, run domain.Run, itemID string) (runTrace, error) {
 	var tr runTrace
+	if run.StartedAt == nil {
+		return tr, nil
+	}
+	from := *run.StartedAt
+	agent := executors.AgentOf(run)
 	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
-		es, err := eventlog.Query(tx, eventlog.Filter{Actor: "run:" + runID}, 0, 1<<20)
+		es, err := eventlog.Query(tx, eventlog.Filter{Object: itemID, Types: []string{domain.EvHealthAlert, domain.EvItemUpdated, domain.EvDelegationReported}}, 0, 1<<20)
 		if err != nil {
 			return err
 		}
 		for _, e := range es {
 			ev := e.Event
-			switch ev.Type {
-			case domain.EvHealthAlert:
-				tr.rejected = ev.Reason
-			case domain.EvMaterialRevised, domain.EvMaterialRevisionProposed:
+			if ev.At.Before(from) {
+				continue
+			}
+			if ev.Type == domain.EvHealthAlert {
+				var p struct {
+					Kind string `json:"kind"`
+				}
+				if json.Unmarshal(ev.Payload, &p) == nil && p.Kind == command.ReceiptKind {
+					tr.rejected = ev.Reason
+				}
+				continue
+			}
+			tr.writes++
+			var p struct {
+				Before *struct {
+					Spec json.RawMessage `json:"spec"`
+				} `json:"before"`
+				Item struct {
+					Spec json.RawMessage `json:"spec"`
+				} `json:"item"`
+				Report *struct {
+					Outcome string `json:"outcome"`
+				} `json:"report"`
+			}
+			if err := json.Unmarshal(ev.Payload, &p); err != nil {
+				return err
+			}
+			if p.Report != nil {
+				tr.outcome = p.Report.Outcome
+			}
+			if p.Before != nil && !bytes.Equal(p.Before.Spec, p.Item.Spec) {
+				t := string(p.Item.Spec)
+				tr.wroteSpec = t != "" && t != "null" && t != "{}"
+			}
+		}
+		if agent == "" {
+			return nil
+		}
+		ms, err := eventlog.Query(tx, eventlog.Filter{Types: []string{domain.EvMaterialRevised, domain.EvMaterialRevisionProposed}}, 0, 1<<20)
+		if err != nil || len(ms) == 0 {
+			return err
+		}
+		owners, err := keyAgents(tx)
+		if err != nil {
+			return err
+		}
+		for _, e := range ms {
+			if ev := e.Event; !ev.At.Before(from) && owners[ev.Actor.Principal] == agent {
 				tr.writes++
 				tr.material = ev.Object
-			case domain.EvItemUpdated, domain.EvDelegationReported:
-				tr.writes++
-				if ev.Object != itemID {
-					continue
-				}
-				var p struct {
-					Before *struct {
-						Spec json.RawMessage `json:"spec"`
-					} `json:"before"`
-					Item struct {
-						Spec json.RawMessage `json:"spec"`
-					} `json:"item"`
-					Report *struct {
-						Outcome string `json:"outcome"`
-					} `json:"report"`
-				}
-				if err := json.Unmarshal(ev.Payload, &p); err != nil {
-					return err
-				}
-				if p.Report != nil {
-					tr.outcome = p.Report.Outcome
-				}
-				if p.Before != nil && !bytes.Equal(p.Before.Spec, p.Item.Spec) {
-					t := string(p.Item.Spec)
-					tr.wroteSpec = t != "" && t != "null" && t != "{}"
-				}
 			}
 		}
 		return nil
 	})
 	return tr, err
+}
+
+// keyAgents 是钥匙主语（执行者 id 或凭据 id，与认证层同一套 command.CallerOf）到所属 Agent 的映射。
+func keyAgents(tx *store.Tx) (map[string]string, error) {
+	creds, err := auth.New(nil).List(tx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, k := range creds {
+		c := command.CallerOf(k, auth.Origin{})
+		out[c.Actor.Principal] = policy.AgentKey(c.Agent())
+	}
+	return out, nil
 }
 
 // resultDecl 是模板声明的结果（附录 C.7），入队时存下：运行结束时按拉起那一刻的声明判定，中途覆盖能力包不影响这次运行。
@@ -662,7 +670,7 @@ func (tr runTrace) missing(runID string, absent []string) string {
 	}
 	switch {
 	case tr.writes == 0 && tr.rejected == "":
-		why = append(why, domain.T("运行期间没有用运行凭据写过账本（模型没有调用工具，或工具没有拿到运行上下文）", "nothing was written to the ledger with the run credential (the model called no tool, or the tool did not get the run context)"))
+		why = append(why, domain.T("运行期间目标事项没有被写回（模型没有调用工具，或工具没有连上 APA）", "the target item was not written back during the run (the model called no tool, or the tool could not reach APA)"))
 	case len(why) == 0:
 		why = append(why, domain.T("运行写了账本，但没有写回模板声明的结果", "the run wrote to the ledger but not the result declared by the template"))
 	}
@@ -705,7 +713,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}
 	sm, hasSum := parseSummary(res.Stdout)
 	_ = os.WriteFile(filepath.Join(s.o.RunsDir, run.ID, "output.txt"), outputFile(res), 0o600)
-	tr, err := s.traceRun(ctx, run.ID, it.ID)
+	tr, err := s.traceRun(ctx, run, it.ID)
 	if err != nil {
 		return err
 	}

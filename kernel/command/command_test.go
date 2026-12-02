@@ -522,7 +522,7 @@ func TestChainDepthResolvedByCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r1", Via: domain.ViaCLI, Run: "r1"},
-		Level: authz.LevelRun, RunDepth: 2}
+		Level: authz.LevelDelegate, Unattended: true, RunDepth: 2}
 	agent := Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent", Via: domain.ViaCLI}, Level: authz.LevelDelegate}
 	depthOf := func(who Trusted, cmd, id string) (int, Result) {
 		t.Helper()
@@ -615,7 +615,7 @@ func TestChainDepthOnlyAutomaticChainsAccumulate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 运行里再派：运行深度加一；运行已在阈值上时再派被拦，只读与回报照常生效。
-	run := Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r1", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelRun, RunDepth: 1}
+	run := Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r1", Via: domain.ViaCLI, Run: "r1"}, Level: authz.LevelDelegate, Unattended: true, RunDepth: 1}
 	if err := do(run, "note.delegate", "q", Chain{}); err != nil || last() != 2 {
 		t.Fatalf("delegation in a run adds one: %v depth %d", err, last())
 	}
@@ -774,7 +774,7 @@ func TestTiersAreDecidedInThePipeline(t *testing.T) {
 	}
 	// 运行钥匙随运行所属 Agent 的档位；没有归属的运行只整理。
 	run := func(agent string) Trusted {
-		return Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r", Via: domain.ViaCLI, Run: "r"}, Level: authz.LevelRun, RunAgentID: agent}
+		return Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r", Via: domain.ViaCLI, Run: "r"}, Level: authz.LevelDelegate, Unattended: true, CredentialHarness: agent}
 	}
 	if err := do(run("agent_a"), "decision.answer", noteIn{ID: "q"}); err != nil {
 		t.Fatalf("run follows its agent: %v", err)

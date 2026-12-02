@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apijudgments "github.com/xiaohei-info/awesome-personal-agent/api/judgments"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/judgment" // 登记 judgment 子命令
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -21,7 +22,6 @@ import (
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/record"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -96,11 +96,16 @@ func TestRunCredentialReadsJudgmentRecords(t *testing.T) {
 				return err
 			}
 		}
-		run, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunTask, Target: target, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, now)
+		run, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{AgentSnapshot: &domain.AgentSnapshot{AgentID: "agent_run"}, Category: domain.RunTask, Target: target, TimeoutSec: 60},
+			Spec: proc.Spec{Command: []string{"true"}}}, now)
 		if err != nil {
 			return err
 		}
-		runSecret, err = runidentity.Issue(tx, run.ID, now)
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", run.ID); err != nil {
+			return err
+		}
+		// 运行所属 Agent 自己的内部 delegate 钥匙：运行在途期间按后台口径判（决定 108）。
+		_, runSecret, err = auth.New(nil).Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "agent_run", Audience: auth.AudienceInternal})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -135,15 +140,15 @@ func TestRunCredentialReadsJudgmentRecords(t *testing.T) {
 	}
 
 	if r := get(runSecret, "/v1/judgments/jd_high"); r.Code != 200 {
-		t.Fatalf("run credential, target item's record: %d %s", r.Code, r.Body)
+		t.Fatalf("background key, target item's record: %d %s", r.Code, r.Body)
 	}
 	if r := get(runSecret, "/v1/judgments/jd_mid"); r.Code != 200 {
-		t.Fatalf("run credential, other item's record: %d %s", r.Code, r.Body)
+		t.Fatalf("background key, other item's record: %d %s", r.Code, r.Body)
 	}
 
 	apa := func(token string, args ...string) (int, string) {
 		var out, errb bytes.Buffer
-		vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": token, "APA_HOME": t.TempDir()}
+		vars := map[string]string{"APA_HOME": clienttest.Home(t, "http://apa.test", token)}
 		code := client.Main(args, client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(), Stdin: strings.NewReader(""),
 			Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: roundTrip{srv.Handler()}}})
 		return code, out.String()

@@ -30,7 +30,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -54,11 +53,10 @@ event_rules:
 const handleMD = "---\nrun_as: main_session\ntimeout: 30s\n---\n处理事项 {item_id}。\n"
 const workMD = "---\nagent: task\naccess: read\ntimeout: 30s\n---\n在事项 {item_id} 上完成工作。\n"
 
-// 无头运行替身：记下提示词、参数与运行凭据；带 --resume 且 gone 文件存在时把其内容写到 stderr 并以退出码 7 失败；
+// 无头运行替身：记下提示词与参数；带 --resume 且 gone 文件存在时把其内容写到 stderr 并以退出码 7 失败；
 // 否则等测试放行后在 stdout 末段写会话摘要。
 const script = `printf '%s' "$1" > "$2/prompt.seen"
 printf '%s ' "$@" > "$2/args"
-printf '%s' "$APA_TOKEN" > "$2/token"
 case " $* " in *" --resume "*) if [ -f @DIR@/gone ]; then cat @DIR@/gone >&2; exit 7; fi;; esac
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"session_id":"sess-1"}'
@@ -82,7 +80,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, instances.Module,
-		items.Module, executors.Module, proc.Module, runidentity.Module, rules.Module, runner.Module, background.Module, delegation.Module, Module} {
+		items.Module, executors.Module, proc.Module, rules.Module, runner.Module, background.Module, delegation.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +112,6 @@ func setup(t *testing.T) *env {
 	onErr := func(_ string, err error) { e.errs <- err }
 	var bgs *background.Service
 	e.disp = proc.New(st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{
-		Env: func(r domain.Run) map[string]string { return bgs.Env(r) },
 		OnResult: func(r proc.Result) {
 			if !e.svc.Settle(bg, r) { // 会话失效已改用新会话时，不再按失败收尾
 				bgs.Settle(bg, r)
@@ -123,7 +120,7 @@ func setup(t *testing.T) *env {
 		},
 	})
 	t.Cleanup(e.disp.Close)
-	bgs, err = background.New(background.Options{Store: st, Exec: e.x, Packs: ld, Queue: e.disp, RunsDir: e.runs, APIURL: "http://apa.local",
+	bgs, err = background.New(background.Options{Store: st, Exec: e.x, Packs: ld, Queue: e.disp, RunsDir: e.runs,
 		Owner: "owner", Now: func() time.Time { return t0 }, OnError: onErr})
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +293,7 @@ func (e *env) pending(tag string, extra map[string]any) (target string) {
 	e.must(owner, "item.transition", map[string]any{"id": root, "to": "open", "reason": "go"})
 	r := e.runList()[0].Run
 	target = r.Target
-	run := runidentity.Identity{Secret: waitFile(e.t, filepath.Join(e.runs, r.ID, "token"))}
+	run := e.agentKey(r)
 	e.must(run, "decision.request", map[string]any{"id": target, "ask": map[string]any{"question": "付款走哪个账户？",
 		"options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}, "resume_note": "已核对完发票，下一步按所选账户付款"}})
 	e.release(r.ID)
@@ -309,14 +306,13 @@ func (e *env) pending(tag string, extra map[string]any) (target string) {
 
 func lastRun(rs []proc.Record) proc.Record { return rs[len(rs)-1] }
 
-// ACT-RES-02 的内核侧：支持续接且会话可用：同一会话 id 续接，提示词带回 resume_note 和回答，运行凭据是新的；同一回答只续接一次。
+// ACT-RES-02 的内核侧：支持续接且会话可用：同一会话 id 续接，提示词带回 resume_note 和回答；同一回答只续接一次。
 func TestResumesWithTheSameSession(t *testing.T) {
 	e := setup(t)
 	e.harness(true, false)
 	e.auto("main")
 	id := e.asked("agent-ok", nil)
 	first := e.runList()[0].Run
-	firstToken := waitFile(t, filepath.Join(e.runs, first.ID, "token"))
 
 	out, err := e.svc.Resume(bg, id)
 	if err != nil || out != Resumed {
@@ -331,9 +327,9 @@ func TestResumesWithTheSameSession(t *testing.T) {
 		t.Fatalf("resume run = %+v", r)
 	}
 	dir := filepath.Join(e.runs, r.ID)
-	// 会话的客户端环境在建会话时冻结：续接同一会话要沿用原来的运行上下文路径，目录是自己的。
-	if sp := lastRun(rs).Spec; sp.RunDir != dir || sp.ContextName != first.ID {
-		t.Fatalf("resume spec = %+v, want run dir %s, context %s", sp, dir, first.ID)
+	// 续接的运行有自己的运行目录。
+	if sp := lastRun(rs).Spec; sp.RunDir != dir || first.ID == r.ID {
+		t.Fatalf("resume spec = %+v, want run dir %s", sp, dir)
 	}
 	if args := waitFile(t, filepath.Join(dir, "args")); !strings.Contains(args, "--resume sess-1") {
 		t.Fatalf("args = %q", args)
@@ -343,9 +339,6 @@ func TestResumesWithTheSameSession(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q: %q", want, prompt)
 		}
-	}
-	if tok := waitFile(t, filepath.Join(dir, "token")); tok == firstToken {
-		t.Fatal("the resume run reused the old credential")
 	}
 	// 在途时与已处理后再次调用都跳过，不重复拉起。
 	if out, err := e.svc.Resume(bg, id); err != nil || out != Skipped {
@@ -440,8 +433,8 @@ func TestSessionGoneFallsBackToNewSession(t *testing.T) {
 		t.Fatalf("runs = %d, want original + failed resume + fresh", len(rs))
 	}
 	fresh := lastRun(rs).Run
-	if sp := lastRun(rs).Spec; sp.ContextName != "" || sp.RunDir != filepath.Join(e.runs, fresh.ID) {
-		t.Fatalf("a new session has its own run context: %+v", sp)
+	if sp := lastRun(rs).Spec; sp.RunDir != filepath.Join(e.runs, fresh.ID) {
+		t.Fatalf("a new session has its own run directory: %+v", sp)
 	}
 	if args := waitFile(t, filepath.Join(e.runs, fresh.ID, "args")); strings.Contains(args, "--resume") {
 		t.Fatalf("fallback still resumed: %q", args)
@@ -578,7 +571,7 @@ func TestNotResumableIsSkipped(t *testing.T) {
 	root := e.newItem([]string{"agent-ok"}, nil)
 	e.must(owner, "item.transition", map[string]any{"id": root, "to": "open", "reason": "go"})
 	r := e.runList()[0].Run
-	run := runidentity.Identity{Secret: waitFile(t, filepath.Join(e.runs, r.ID, "token"))}
+	run := e.agentKey(r)
 	e.must(run, "decision.request", map[string]any{"id": root, "ask": map[string]any{"question": "q", "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "A2", "label": "other"}}}})
 	e.release(r.ID)
 	e.waitResult()
@@ -672,7 +665,7 @@ func TestDelegatedStartRunResumesAfterAnswer(t *testing.T) {
 	if r.Basis == nil || r.Basis.RuleID != "" {
 		t.Fatalf("delegated run basis = %+v", r.Basis)
 	}
-	run := runidentity.Identity{Secret: waitFile(t, filepath.Join(e.runs, r.ID, "token"))}
+	run := e.agentKey(r)
 	e.must(run, "decision.request", map[string]any{"id": r.Target, "ask": map[string]any{"question": "走哪个方案？",
 		"options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}, "resume_note": "按所选方案继续"}})
 	e.release(r.ID)
@@ -704,7 +697,7 @@ func TestFreeTextAnswerAndMissingDeclaration(t *testing.T) {
 	root := e.newItem([]string{"agent-ok"}, nil)
 	e.must(owner, "item.transition", map[string]any{"id": root, "to": "open", "reason": "go"})
 	r := e.runList()[0].Run
-	run := runidentity.Identity{Secret: waitFile(t, filepath.Join(e.runs, r.ID, "token"))}
+	run := e.agentKey(r)
 	e.must(run, "decision.request", map[string]any{"id": root, "ask": map[string]any{"question": "走哪个账户？", "free_text": true, "resume_note": "接着付款"}})
 	e.release(r.ID)
 	e.waitResult()
@@ -767,4 +760,19 @@ func TestAnswerOnAnEndedItemWakesNoOne(t *testing.T) {
 	if out, err := e.svc.Resume(bg, id); err != nil || out != Skipped {
 		t.Fatalf("an ended item is not resumed: %s %v", out, err)
 	}
+}
+
+// agentKey 等运行进程起来后，返回运行所属 Agent 自己的钥匙（经与 HTTP 入口相同的认证包装）：运行在途期间它按后台口径判。
+func (e *env) agentKey(r domain.Run) command.Identity {
+	e.t.Helper()
+	waitFile(e.t, filepath.Join(e.runs, r.ID, "args"))
+	au := auth.New(nil)
+	var secret string
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
+		_, secret, err = au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: executors.AgentOf(r)})
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }

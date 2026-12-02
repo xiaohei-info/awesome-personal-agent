@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +39,7 @@ func setup(t *testing.T, groups ...RouteGroup) *env {
 	t.Helper()
 	testIterations = 1000
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, Module, proc.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -817,5 +818,31 @@ func TestReadsFollowTheViewGroup(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// GET /whoami 回显认证结果：钥匙、所属 Agent 与 harness 取自钥匙本身，请求自报的 X-APA-Harness 不参与；会话取 X-APA-Session。
+func TestWhoamiEchoesTheKey(t *testing.T) {
+	e := setup(t)
+	var secret, id string
+	if err := e.st.Update(context.Background(), func(tx *store.Tx) error {
+		c, s, err := e.auth.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "acme"})
+		secret, id = s, c.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := e.do("GET", "/v1/whoami", "", func(r *http.Request) {
+		bearer(secret)(r)
+		r.Header.Set("X-APA-Harness", "forged")
+		r.Header.Set("X-APA-Session", "s-1")
+	})
+	var w Whoami
+	r.json(&w)
+	if r.Code != 200 || w.Credential != id || w.Kind != "delegate" || w.Agent != "acme" || w.Harness != "acme" || w.Session != "s-1" || w.Unattended || w.ChainDepth != nil {
+		t.Fatalf("whoami: %d %+v", r.Code, w)
+	}
+	if r := e.do("GET", "/v1/whoami", "", nil); r.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous whoami: %d", r.Code)
 	}
 }

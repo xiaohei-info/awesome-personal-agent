@@ -103,8 +103,8 @@ type Options struct {
 	MaxChainDepth int
 	// OnError 接收 Settle 里无法交给调用方的错误；可为空。
 	OnError func(runID string, err error)
-	// Host 是 APA 主机名（判执行者在不在本机），ContextDir 是运行上下文文件的目录（{run_context}，§7.7）。
-	Host, ContextDir string
+	// Host 是 APA 主机名（判执行者在不在本机）。
+	Host string
 }
 
 // Service 是续接入口，可并发使用。
@@ -237,7 +237,7 @@ func (s *Service) read(tx *store.Tx, itemID string, retry bool) (f facts, err er
 	}
 	// 挂靠消息按运行身份过滤：只有白名单内的发送者进入新会话的上下文。
 	for _, id := range slices.Compact([]string{itemID, f.link.Item}) {
-		ms, err := allowlist.Messages(tx, id, authz.LevelRun, f.target.Key)
+		ms, err := allowlist.Messages(tx, id, allowlist.Reader{Level: authz.LevelDelegate, Unattended: true, Agent: f.target.Key})
 		if err != nil {
 			return f, err
 		}
@@ -423,24 +423,24 @@ func (s *Service) launch(tx *store.Tx, f facts, sessionLost bool) (Outcome, erro
 	if base.Spec.Dir != "" && base.Spec.Dir != filepath.Join(s.o.RunsDir, base.Run.ID) { // 原运行在项目检出目录：续接回到同一目录
 		dir = base.Spec.Dir
 	}
-	spec := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ContextDir: s.o.ContextDir}
+	spec := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt}
 	if !sessionLost && f.session != "" && base.Run.Harness == harness {
-		spec.Resume, spec.ContextName = f.session, base.ContextName()
+		spec.Resume = f.session
 	}
 	built, err := t.Build(f.pol, spec)
 	if err != nil {
 		return Skipped, err
 	}
-	mode, sid, contextName := string(Fresh), built.SessionID, ""
+	mode, sid := string(Fresh), built.SessionID
 	if built.Resumed {
-		mode, contextName = string(Resumed), spec.ContextName
+		mode = string(Resumed)
 	}
 	timeout := int(f.pol.BackgroundRunTimeout() / time.Second)
 	basis := &domain.Basis{PolicyVersion: f.pv, RuleID: base.Run.Basis.RuleID}
 	snapshot := built.Snapshot
 	run := domain.Run{AgentSnapshot: &snapshot, ID: runID, Category: domain.RunBackground, Runner: base.Run.Runner, Launch: "headless", Target: f.it.ID,
 		Harness: harness, SessionID: sid, Access: t.Access, Basis: basis, ChainDepth: f.depth, TimeoutSec: timeout}
-	if _, err := proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir, ContextName: contextName,
+	if _, err := proc.Enqueue(tx, proc.Request{Run: run, Spec: proc.Spec{Command: built.Command, Dir: dir, RunDir: runDir,
 		Cancel: built.Cancel, Await: built.Await, Steer: built.Steer, Inspect: built.Inspect, Exits: built.Exits}}, s.o.Now()); err != nil {
 		return Skipped, err
 	}

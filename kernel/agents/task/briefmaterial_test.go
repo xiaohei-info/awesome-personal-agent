@@ -14,7 +14,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -209,7 +208,7 @@ func TestBriefWindowSurvivesAgentWriteBackAndSeedsNextBrief(t *testing.T) {
 			ents, _ := os.ReadDir(e.runs)
 			return ents[len(ents)-1].Name()
 		}()
-		agent := runidentity.Identity{Secret: waitFile(t, runDir+"/token")}
+		agent := e.keyFor(runDir)
 		e.must(agent, "item.update", map[string]any{"id": id, "spec": json.RawMessage(fullSpec), "reason": "write"}) // 只写 period 与 sections
 		e.must(agent, "delegate.report", reportIn(id, "progress"))
 		if err := os.WriteFile(runDir+"/go", nil, 0o600); err != nil {

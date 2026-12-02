@@ -32,7 +32,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 )
@@ -79,10 +78,9 @@ const workMD = "---\nagent: task\naccess: read\ntimeout: 30s\n---\n在事项 {it
 
 // 无头运行替身脚本：参数 1 是提示词，参数 2 是运行目录。
 var scripts = map[string]string{
-	// 记下提示词、运行凭据与运行 id，等测试以运行者身份回执后再退出，并在 stdout 末段写摘要。
+	// 记下提示词与拿到的 APA 环境变量（内核只给 APA_HOME），等测试以运行所属 Agent 的钥匙回执后再退出，并在 stdout 末段写摘要。
 	"receipt": `printf '%s' "$1" > "$2/prompt.seen"
-printf '%s' "$APA_TOKEN" > "$2/token"
-printf '%s' "$APA_RUN" > "$2/runenv"
+{ echo checked; env | grep '^APA_'; } > "$2/apaenv.tmp"; mv "$2/apaenv.tmp" "$2/apaenv"
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"session_id":"sess-1","outcome":"done"}'
 `,
@@ -139,7 +137,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, instances.Module,
-		items.Module, executors.Module, proc.Module, runidentity.Module, rules.Module, delegation.Module, delivery.Module, wake.Module, attention.Module, Module} {
+		items.Module, executors.Module, proc.Module, rules.Module, delegation.Module, delivery.Module, wake.Module, attention.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +173,6 @@ func setup(t *testing.T, maxDepth int) *env {
 	var svc *Service
 	e.opts = proc.Options{
 		CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted,
-		Env:       func(r domain.Run) map[string]string { return svc.Env(r) },
 		OnResult:  func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 		OnStarted: func(r domain.Run) { svc.Started(r) },
 		Now:       e.clock,
@@ -187,7 +184,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, APIURL: "http://apa.local", Owner: "owner", Host: "h", Wake: e.wake, Stop: e.disp, Steer: e.disp, Inspect: e.disp,
+	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.gate, RunsDir: e.runs, Owner: "owner", Host: "h", Wake: e.wake, Stop: e.disp, Steer: e.disp, Inspect: e.disp,
 		Now: e.svcNow(), MaxChainDepth: maxDepth, OnError: func(_ string, err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)
@@ -416,16 +413,17 @@ func TestAutoLaunchesMainSessionOnTheItemItself(t *testing.T) {
 	}
 
 	runDir := filepath.Join(e.runs, r.ID)
-	secret := waitFile(t, filepath.Join(runDir, "token"))
-	if got := waitFile(t, filepath.Join(runDir, "runenv")); got != r.ID {
-		t.Fatalf("APA_RUN = %q", got)
+	for _, kv := range strings.Fields(waitFile(t, filepath.Join(runDir, "apaenv"))) {
+		if kv != "checked" && !strings.HasPrefix(kv, "APA_HOME=") {
+			t.Fatalf("the kernel handed the run an identity variable: %s", kv)
+		}
 	}
 	prompt := waitFile(t, filepath.Join(runDir, "prompt.seen"))
 	if !strings.Contains(prompt, id) || strings.Contains(prompt, "付款") || strings.Contains(prompt, "evil") {
 		t.Fatalf("prompt = %q", prompt)
 	}
-	// 运行者以运行凭据回执：把事项转 waiting（已委派）。
-	run := runidentity.Identity{Secret: secret}
+	// 运行者用所属 Agent 自己的钥匙回执：把事项转 waiting（已委派）。
+	run := e.agentKey(t, r.ID)
 	e.must(run, "item.transition", map[string]any{"id": id, "to": "waiting", "reason": "delegated",
 		"waiting_on": map[string]any{"kind": "external", "ref": "child"}})
 	if err := os.WriteFile(filepath.Join(runDir, "go"), nil, 0o600); err != nil {
@@ -443,10 +441,10 @@ func TestAutoLaunchesMainSessionOnTheItemItself(t *testing.T) {
 	if sid != "sess-1" {
 		t.Fatalf("session = %q", sid)
 	}
-	err := e.st.View(bg, func(tx *store.Tx) error { _, err := run.Authenticate(tx); return err })
-	var de *domain.Error
-	if err == nil || !asErr(err, &de) || de.ExitCode() != domain.ExitUnauthenticated {
-		t.Fatalf("credential still valid after the run: %v", err)
+	// 运行结束后，这把钥匙不再按后台口径判（决定 108）。
+	var c command.Caller
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { c, err = run.Authenticate(tx); return }); err != nil || c.Unattended {
+		t.Fatalf("after the run the key is attended again: %+v %v", c, err)
 	}
 }
 
@@ -689,9 +687,6 @@ func TestMisconfiguredActionsFail(t *testing.T) {
 	if len(e.runList()) != 0 {
 		t.Fatalf("runs = %d", len(e.runList()))
 	}
-	if e.svc.Env(domain.Run{Category: domain.RunTask}) != nil {
-		t.Fatal("Env issued a credential for a non-background run")
-	}
 }
 
 // 链路深度超限：只记录不派发，产出健康类事件；不拉起、不转 needs_input。
@@ -772,8 +767,7 @@ func TestTaskRunnerWorksOnChildItem(t *testing.T) {
 		t.Fatalf("runs=%d skipped=%d", n, len(e.ofType(EvSkipped)))
 	}
 	runDir := filepath.Join(e.runs, rs[0].Run.ID)
-	secret := waitFile(t, filepath.Join(runDir, "token"))
-	e.must(runidentity.Identity{Secret: secret}, "delegate.report", map[string]any{"id": child.ID, "outcome": "done", "summary": "fixed",
+	e.must(e.agentKey(t, rs[0].Run.ID), "delegate.report", map[string]any{"id": child.ID, "outcome": "done", "summary": "fixed",
 		"evidence": map[string]any{"pr": "https://example.invalid/pr/1"}})
 	if err := os.WriteFile(filepath.Join(runDir, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -856,7 +850,7 @@ func TestRunnerQuestionIsKept(t *testing.T) {
 	id := e.newItem("a", []string{"agent-ok"}, nil)
 	e.open(id)
 	runDir := filepath.Join(e.runs, e.runList()[0].Run.ID)
-	run := runidentity.Identity{Secret: waitFile(t, filepath.Join(runDir, "token"))}
+	run := e.agentKey(t, e.runList()[0].Run.ID)
 	ask := map[string]any{"question": "付款走哪个账户？", "options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}}
 	e.must(run, "item.update", map[string]any{"id": id, "ask": ask, "reason": "need owner"})
 	e.must(run, "item.transition", map[string]any{"id": id, "to": "needs_input", "reason": "need owner"})
@@ -925,7 +919,7 @@ func TestWakeDeclarationLaunchesWakeRun(t *testing.T) {
 		t.Fatalf("runs = %d", len(rs))
 	}
 	r := rs[0]
-	if r.Run.Launch != runidentity.LaunchWake || r.Run.State != domain.RunRunning || r.Queue != proc.QueueExternal || r.Run.Target != id || len(r.Spec.Command) != 0 {
+	if r.Run.Launch != wake.LaunchWake || r.Run.State != domain.RunRunning || r.Queue != proc.QueueExternal || r.Run.Target != id || len(r.Spec.Command) != 0 {
 		t.Fatalf("wake run: %+v", r)
 	}
 	if _, err := os.Stat(filepath.Join(e.runs, r.Run.ID)); !os.IsNotExist(err) {
@@ -1080,7 +1074,7 @@ func TestLoopThroughRunCredentialTripsAtThreshold(t *testing.T) {
 		seen[r.ID] = true
 		depths = append(depths, r.ChainDepth)
 		dir := filepath.Join(e.runs, r.ID)
-		run := runidentity.Identity{Secret: waitFile(t, filepath.Join(dir, "token"))}
+		run := e.agentKey(t, r.ID)
 		var c struct{ ID string }
 		_ = json.Unmarshal(e.must(run, "delegate.create", map[string]any{"parent": x, "assignee": "work-host.cli"}).Value, &c)
 		childDepths = append(childDepths, e.item(c.ID).ChainDepth)
@@ -1165,7 +1159,7 @@ func TestUnifiedDefaultTimeout4HoursIgnoresTemplateTimeout(t *testing.T) {
 			seenHeadless = true
 		case rec.Run.Runner == "task":
 			seenTask = true
-		case rec.Run.Runner == "main_session" && rec.Run.Launch == runidentity.LaunchWake:
+		case rec.Run.Runner == "main_session" && rec.Run.Launch == wake.LaunchWake:
 			seenWake = true
 		}
 	}
@@ -1255,7 +1249,7 @@ func TestTimeoutSettlePreservesWrittenProgressAndReports(t *testing.T) {
 		runID := e.runList()[0].Run.ID
 
 		// 运行期间写一条进展（事项仍在 open）
-		e.must(e.runIdentity(t, runID), "item.progress", map[string]any{"id": id, "text": "已排查根因，待进一步验证"})
+		e.must(e.agentKey(t, runID), "item.progress", map[string]any{"id": id, "text": "已排查根因，待进一步验证"})
 
 		// 运行超时并结算（含 wake.Settle 释放租约）
 		e.advance(31 * time.Minute)
@@ -1285,7 +1279,7 @@ func TestTimeoutSettlePreservesWrittenProgressAndReports(t *testing.T) {
 
 	t.Run("headless task run keeps delegate progress report and correlation written before timeout", func(t *testing.T) {
 		e := setup(t, 0)
-		e.configure("receipt") // 等待 $2/go（永远不写，模拟卡住直到超时），并把真实签发的 APA_TOKEN 写入 token 文件
+		e.configure("receipt") // 等待 $2/go（永远不写，模拟卡住直到超时）
 		e.setPolicy(func(pol *policy.Policy) {
 			pol.BackgroundRunTimeoutSec = 1800
 		})
@@ -1295,14 +1289,14 @@ func TestTimeoutSettlePreservesWrittenProgressAndReports(t *testing.T) {
 		parent := e.newItem("parent", []string{"taskr"}, map[string]any{"project": p})
 		e.open(parent)
 
-		// 等待子事项无头运行签发凭据并进入 running
+		// 等待子事项无头运行进入 running
 		rs := e.runList()
 		if len(rs) != 1 {
 			t.Fatalf("runs = %d, want 1", len(rs))
 		}
 		rec := rs[0]
 		childID := rec.Run.Target
-		rid := runidentity.Identity{Secret: waitFile(t, filepath.Join(e.runs, rec.Run.ID, "token"))}
+		rid := e.agentKey(t, rec.Run.ID)
 
 		// 运行期间写一条进展 + 一条委派进展报告（带 PR 证据）
 		const prURL = "https://example.invalid/org/repo/pull/42"
@@ -1373,14 +1367,33 @@ func (e *env) wakeHarness(name string) {
 	})
 }
 
-func (e *env) runIdentity(t *testing.T, runID string) command.Identity {
+// agentKey 返回运行所属 Agent 自己的钥匙（经与 HTTP 入口相同的认证包装）：运行在途期间它按后台口径判（决定 108）。
+// 排队中的运行先等它被拉起。
+func (e *env) agentKey(t *testing.T, runID string) command.Identity {
 	t.Helper()
+	var rec proc.Record
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, runID); return }); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Run.State == domain.RunQueued && e.gate.paused.Load() {
+		// 调度暂停、运行还在排队：认证层只把运行中的运行算作在途（决定 108，见 executors 的测试），这里直接给出同样的后台口径，
+		// 只为验证下游（@、链路深度）怎么用它。
+		return command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "key:" + executors.AgentOf(rec.Run), Via: domain.ViaCLI},
+			Level: authz.LevelDelegate, Unattended: true, RunDepth: rec.Run.ChainDepth, Runs: []domain.Run{rec.Run}, CredentialHarness: executors.AgentOf(rec.Run)}
+	}
+	for deadline := time.Now().Add(10 * time.Second); rec.Run.State == domain.RunQueued && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, runID); return }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	au := auth.New(nil)
 	var secret string
 	if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
-		secret, err = runidentity.Issue(tx, runID, e.clock())
+		_, secret, err = au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: executors.AgentOf(rec.Run)})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return runidentity.Identity{Secret: secret}
+	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }

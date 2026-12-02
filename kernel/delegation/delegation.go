@@ -304,7 +304,7 @@ func (o Options) createChild(c *command.Ctx, v createIn) (created, error) {
 		Priority: prio, Project: parent.Project, Assignee: v.Assignee, Origin: v.origin,
 		// 后台运行建立的子事项带 unattended 并沿链路继承；本人显式重新委派开始新链路（§7.5）。
 		ItemKernelState: domain.ItemKernelState{ChainDepth: c.ChainDepth,
-			Unattended: c.Caller.Level == authz.LevelRun || (parent.Unattended && c.Caller.Level != authz.LevelWeb)}}
+			Unattended: c.Caller.Unattended || (parent.Unattended && c.Caller.Level != authz.LevelWeb)}}
 	child, snap, err := items.Create(c.Tx, child, parent.ID, c.Now())
 	if err != nil {
 		return created{}, err

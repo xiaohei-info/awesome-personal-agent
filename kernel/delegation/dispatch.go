@@ -397,7 +397,7 @@ func (o Options) dispatch() command.Spec {
 			}
 			d := Dispatch{Item: it.ID, Executor: it.Assignee, Harness: harness, Session: v.Session, Resumable: v.Resumable,
 				Cwd: v.Cwd, Repo: v.Repo, Handle: v.Handle, Continues: v.Continues, State: DispatchRunning,
-				Unattended: c.Caller.Level == authz.LevelRun || it.Unattended, Origin: c.Caller.Actor.Session}
+				Unattended: c.Caller.Unattended || it.Unattended, Origin: c.Caller.Actor.Session}
 			return d, Record(c, &d)
 		}}
 }
@@ -471,7 +471,7 @@ func (o Options) unattached(c *command.Ctx, v dispatchIn, harness string) (any, 
 		}
 	}
 	d := Dispatch{Executor: v.Assignee, Harness: harness, Session: v.Session, Resumable: v.Resumable, Cwd: v.Cwd, Repo: v.Repo,
-		Handle: v.Handle, State: DispatchRunning, Unattended: c.Caller.Level == authz.LevelRun, Origin: c.Caller.Actor.Session, About: v.About}
+		Handle: v.Handle, State: DispatchRunning, Unattended: c.Caller.Unattended, Origin: c.Caller.Actor.Session, About: v.About}
 	return d, Record(c, &d)
 }
 

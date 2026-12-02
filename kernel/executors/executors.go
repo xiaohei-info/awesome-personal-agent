@@ -80,8 +80,7 @@ type Headless struct {
 	// NoPersona 是本人没开"后台运行带人格和记忆"时追加的标志（附录 A.2）；未声明表示这个宿主不区分。
 	NoPersona []string `json:"no_persona,omitempty"`
 	// Effort 是带思考强度的标志，其中的 {effort} 换成设置里的"后台 Agent 运行"一项；未声明表示这个宿主不区分。
-	Effort     []string `json:"effort,omitempty"`
-	Credential string   `json:"credential,omitempty"`
+	Effort []string `json:"effort,omitempty"`
 	// Cancel 是停掉这次运行在执行者那边所起会话的命令（附录 A.2）：运行超时、失败或内核重启时没了进程，
 	// 外呼调用器各调一次；内核杀掉的只是本机的进程，执行者在别处起的会话要靠它停。
 	Cancel *Cancel `json:"cancel,omitempty"`
@@ -519,6 +518,12 @@ func decode(data []byte, v any) error {
 // ParseDeclaration 解析并校验一份声明（A.2、§6.13）。
 func ParseDeclaration(data []byte) (Declaration, error) {
 	var d Declaration
+	var probe struct {
+		Headless map[string]json.RawMessage `json:"headless"`
+	}
+	if json.Unmarshal(data, &probe) == nil && probe.Headless["credential"] != nil {
+		return Declaration{}, invalid("headless.credential is no longer supported: APA does not hand a credential to runs; the run uses the Agent's own key")
+	}
 	if err := decode(data, &d); err != nil {
 		return Declaration{}, err
 	}
@@ -610,9 +615,9 @@ func (e Executor) validate() error {
 }
 
 var (
-	// 命令模板的占位符：{run_context} 是运行上下文文件的路径（路径不是凭据，§7.7），{report_schema} 是内核写进运行目录的
-	// 回报结构（JSON Schema）的路径，{run_id} 是这次运行的 id。
-	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_context}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
+	// 命令模板的占位符：{report_schema} 是内核写进运行目录的回报结构（JSON Schema）的路径，{run_id} 是这次运行的 id。
+	// 内核不经命令模板交任何身份或凭据（§14.2）。
+	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
 	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	probePlaceholders  = map[string]bool{CheckHandle: true, "{session_id}": true}
@@ -731,9 +736,6 @@ func (h *Headless) validate() error {
 	}
 	if slices.Contains(h.NoPersona, "") {
 		return invalid("headless.no_persona has an empty element")
-	}
-	if h.Credential != "" && h.Credential != "env" && h.Credential != "file" {
-		return invalid("headless.credential must be env or file")
 	}
 	for key, marks := range h.ExitOutput {
 		if len(h.ExitCodes[key]) == 0 {

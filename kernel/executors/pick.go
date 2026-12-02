@@ -13,6 +13,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -191,13 +192,12 @@ func (t Target) AccessReason(request string) string {
 	return ""
 }
 
-// Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话，
-// ContextName 是续接沿用的运行上下文文件名（空为运行 id）。ContextDir 为空或执行者不在本机时 {run_context} 展开为空。
+// Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话。
 // ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工），{report_schema} 才展开为它的路径，否则为空。
 type Spec struct {
-	RunID, RunDir, Prompt, ContextDir, ContextName, Resume string
-	Once                                                   map[string]string
-	ReportSchema                                           bool
+	RunID, RunDir, Prompt, Resume string
+	Once                          map[string]string
+	ReportSchema                  bool
 }
 
 // Built 是拼好的命令与运行记录要写的字段。
@@ -221,24 +221,23 @@ const ReportSchemaFile = "report-schema.json"
 func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	d := t.Record.Declaration
 	hl := *d.Headless
+	// 账本里登记较早的声明可能还带着本内核已不认识的占位符：不拼出带字面占位符的命令，拒绝拉起，提示重新提交声明。
+	for _, a := range hl.Command {
+		if err := checkPlaceholders("headless.command", a, placeholders); err != nil {
+			return Built{}, domain.NewError(domain.CodeInvalidRequest, "the declaration of "+t.Record.Harness+" uses a placeholder this APA no longer supports",
+				"let the Agent plugin submit its declaration again and confirm it in Web")
+		}
+	}
 	l, err := d.LaunchFor(t.Entry, s.Once)
 	if err != nil {
 		return Built{}, err
 	}
 	resumed := s.Resume != "" && len(hl.Resume) > 0
-	runContext := ""
-	if !t.Remote && s.ContextDir != "" {
-		name := s.RunID
-		if resumed && s.ContextName != "" { // 续接同一会话沿用原来的运行上下文文件（proc.Spec.ContextName）
-			name = s.ContextName
-		}
-		runContext = filepath.Join(s.ContextDir, name)
-	}
 	schema := ""
 	if s.ReportSchema && s.RunDir != "" {
 		schema = filepath.Join(s.RunDir, ReportSchemaFile)
 	}
-	vals := map[string]string{"{prompt}": s.Prompt, "{run_dir}": s.RunDir, "{run_context}": runContext, "{run_id}": s.RunID, "{report_schema}": schema}
+	vals := map[string]string{"{prompt}": s.Prompt, "{run_dir}": s.RunDir, "{run_id}": s.RunID, "{report_schema}": schema}
 	argv := Expand(hl.Command, vals, l.Args)
 	if !pol.BackgroundPersona {
 		argv = append(argv, hl.NoPersona...)
@@ -391,15 +390,67 @@ func MainAgent(tx *store.Tx, pol policy.Policy) (string, error) {
 	return e.Harness, err
 }
 
-// MainSessionFallback 包住长期钥匙的认证：请求没带会话、且钥匙所属的 Agent 就是主 Agent 时，会话取设置里的
-// 主会话 ID（§13.6）；带了会话的、别的 Agent 的、没填设置的都原样。运行凭据不经这里。
+// AgentOf 是运行所属的 Agent：运行记录快照上执行者所属的声明（权限卡的键），与拉起时的工具档位、挂靠消息判定取的是
+// 同一个快照（§14.3）。执行者统一切换前的兼容卡 legacy:<程序> 按 <程序> 认，没有快照的旧运行为空。
+func AgentOf(r domain.Run) string {
+	if r.AgentSnapshot == nil {
+		return ""
+	}
+	return policy.AgentKey(r.AgentID)
+}
+
+// LiveRuns 返回 agent 此刻正在跑的、由 APA 拉起的 Agent 运行（任务型、后台含唤醒、来源批处理），按入队顺序。
+// 它是"后台口径"的唯一判据（§14.6、§14.9，决定 108）：这个 Agent 的钥匙在这段时间里发出的请求按后台运行判。
+func LiveRuns(tx *store.Tx, agent string) ([]domain.Run, error) {
+	if agent == "" {
+		return nil, nil
+	}
+	recs, err := proc.Unfinished(tx)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Run
+	for _, rec := range recs {
+		r := rec.Run
+		switch r.Category {
+		case domain.RunTask, domain.RunBackground, domain.RunSourceBatch:
+		default:
+			continue
+		}
+		if r.State == domain.RunRunning && AgentOf(r) == agent {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// MainSessionFallback 包住长期钥匙的认证，补上两件只有内核知道的事：
+//   - 钥匙所属的 Agent 此刻有 APA 拉起的在途运行（LiveRuns）时，按后台口径判：Unattended 为真，RunDepth 取这些运行里
+//     最大的链路深度；这时不补主会话（§14.6、决定 108）；
+//   - 否则请求没带会话、且钥匙所属的 Agent 就是主 Agent 时，会话取设置里的主会话 ID（§13.6）；带了会话的、别的 Agent 的、
+//     没填设置的都原样。
 type MainSessionFallback struct{ command.Identity }
 
 // Authenticate 实现 command.Identity。
 func (f MainSessionFallback) Authenticate(tx *store.Tx) (command.Caller, error) {
 	c, err := f.Identity.Authenticate(tx)
-	if err != nil || c.Actor.Session != "" || c.Agent() == "" {
+	if err != nil || c.Agent() == "" {
 		return c, err
+	}
+	live, err := LiveRuns(tx, policy.AgentKey(c.Agent()))
+	if err != nil {
+		return c, err
+	}
+	if len(live) > 0 {
+		c.Unattended = true
+		c.Runs = live
+		for _, r := range live {
+			c.RunDepth = max(c.RunDepth, r.ChainDepth)
+		}
+		return c, nil
+	}
+	if c.Actor.Session != "" {
+		return c, nil
 	}
 	_, pol, err := policy.Current(tx)
 	if err != nil || pol.MainSessionID == "" {

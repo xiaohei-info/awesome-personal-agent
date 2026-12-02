@@ -22,7 +22,6 @@ const (
 	LevelObserver Level = "observer"
 	LevelWorker   Level = "worker"
 	LevelDelegate Level = "delegate"
-	LevelRun      Level = "run" // 运行凭据：只标明哪次运行、属于哪个 Agent；范围与 delegate 钥匙相同，权限随所属 Agent
 	LevelWeb      Level = "web"
 )
 
@@ -257,7 +256,7 @@ func CanRead(r Request) Decision {
 
 func validLevel(r Request) bool {
 	switch r.Level {
-	case LevelObserver, LevelWorker, LevelDelegate, LevelRun:
+	case LevelObserver, LevelWorker, LevelDelegate:
 		return true
 	case LevelWeb:
 		return r.Actor.Type == domain.ActorHuman && r.Actor.Via == domain.ViaWeb
@@ -267,7 +266,7 @@ func validLevel(r Request) bool {
 
 func own(r Request) bool { return r.Object.Assignee != "" && r.Object.Assignee == r.Actor.Principal }
 
-// inScope 是钥匙范围（§14.2）：observer 只读与提建议；worker 自己的事项；delegate 与运行凭据全部；Web 本人全部。
+// inScope 是钥匙范围（§14.2）：observer 只读与提建议；worker 自己的事项；delegate 全部；Web 本人全部。
 func inScope(r Request) bool {
 	if r.Level == LevelWeb {
 		return true
@@ -288,7 +287,7 @@ func inScope(r Request) bool {
 		case ActionReviseMaterial, ActionSubmitPlugin, ActionEditCheckout:
 			return true
 		}
-	case LevelDelegate, LevelRun:
+	case LevelDelegate:
 		return true
 	}
 	return false
