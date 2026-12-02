@@ -49,7 +49,7 @@
 - **根因**：插件靠猜（例如按命令文本里的字样）认派活，又没有句柄；没有事项也没有句柄，结果回报、续接和对账判失联都无处挂。
 - **插件**：harness 若有自己的派活机制（原生子 agent、delegate 工具、调外部 agent 的命令等），插件必须自己定义怎么识别：只认插件明确定义了形状（工具名/命令形状）的调用，逐参数校验，不按命令文本里出现某些字样去模糊匹配。识别出的每条派活都要能拿到可回查的句柄（会话号、agent 名等，由插件按自身机制定义），结果回报、续接和对账判失联都靠它。识别不了或拿不到句柄的不自动记，交给模型显式用 `apa dispatch add` 记录。
 - **正例**：Hermes `apa-receipt` 只认 `delegate_task` 与 paseo 命令形状，带 paseo agent 名作句柄：`plugins/hermes/receipt/__init__.py`，形状定义在 `plugins/hermes/tools/dispatch.py`。
-- **反例**：Alma 今天的幽灵记录（按字样匹配、无句柄挂在正在跑）；相关形状在 `plugins/alma/lib/receipt.mjs`、`plugins/alma/lib/dispatch.mjs`，待收紧。
+- **现成（Alma）**：`extractDispatchFromTool` 把命令拆成简单命令，只认真正执行的 `alma herdr new|send` 与 `paseo run|send`；句柄取输出里的 pane/agent id（`send` 取目标参数），拿不到就不记：`plugins/alma/lib/receipt.mjs`。
 
 ## A.7.9 Hermes 接入方运维注意（非插件代码要求）
 - ACP 只是客户端，回合跑在网关。
