@@ -122,6 +122,9 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 		argv[slices.Index(argv, "--schema")+1] != filepath.Join(e.runs, res.Run.ID, executors.ReportSchemaFile) || !strings.Contains(strings.Join(argv, "\n"), "SPEC-TEXT") {
 		t.Fatalf("remote executor argv: %q", argv)
 	}
+	if !strings.Contains(strings.Join(argv, "\n"), "先读它") {
+		t.Fatalf("parent read-first hint missing: %v", argv)
+	}
 	if !strings.Contains(strings.Join(argv, "\n"), "所属事项正文：\nPARENT-SPEC") {
 		t.Fatalf("a remote executor gets the parent item's body: %q", argv)
 	}
