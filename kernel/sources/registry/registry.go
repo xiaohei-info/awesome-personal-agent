@@ -802,14 +802,21 @@ func HandlingMode(tx *store.Tx, id string) (string, error) {
 	return s.HandlingMode, err
 }
 
-// CheckProposal 拒绝 Web 本人以外的调用者为"只口头提醒"来源的事件建建议（§9.3）。
+// CheckProposal 拒绝 Web 本人以外的调用者为"只口头提醒"与"只上日历"来源的事件建建议（§9.3）。
 func CheckProposal(tx *store.Tx, level authz.Level, source string) error {
 	if level == authz.LevelWeb {
 		return nil
 	}
 	mode, err := HandlingMode(tx, source)
-	if err != nil || mode != domain.HandlingRemindOnly {
+	if err != nil {
 		return err
+	}
+	if mode == domain.HandlingCalendarOnly {
+		return domain.NewError(domain.CodeConflict, "the owner set this source to calendar only: no proposal can be made from its events",
+			"its events are for the calendar page only; ask the owner to change the source handling on the web if they should become items")
+	}
+	if mode != domain.HandlingRemindOnly {
+		return nil
 	}
 	return domain.NewError(domain.CodeConflict, "the owner set this source to remind only: no proposal can be made from its events",
 		"mention it in your summary and run apa source remind <event> --reason <why>, or apa source attach <event> --to <item> if it belongs to an existing item")

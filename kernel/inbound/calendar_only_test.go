@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
@@ -69,5 +71,45 @@ func TestCalendarOnlySourceSkipsThePipeline(t *testing.T) {
 	}
 	if restorable.Matched != 0 {
 		t.Fatalf("calendar-only events are not judgment ignores and must not be restorable: %+v", restorable)
+	}
+}
+
+// Events queued before the owner switched a source to "calendar only" are not put through rules, attribution or a
+// proposal by "backlog rules only": they are settled as ignored with the calendar reason, and agents cannot propose
+// from them.
+func TestCalendarOnlySwitchSettlesBacklogWithoutRules(t *testing.T) {
+	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e.must(registry.CmdRegisterExec, map[string]any{"id": "src_cal", "type": "script", "source_type": "calendar", "command": "/bin/true",
+		"schedule": "1h", "timeout": 30})
+	ingestOne(t, e, "src_cal", "calendar", "ev_old", "event.created", "Planning")
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE sources_runner_event SET disposition = 'unjudged' WHERE id = 'ev_old'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.must(registry.CmdSetHandling, map[string]any{"id": "src_cal", "mode": domain.HandlingCalendarOnly})
+
+	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelDelegate}
+	if _, err := e.svc.ProposeInto(bg, agent, "ev_old", ""); err == nil {
+		t.Fatal("an agent must not propose from a calendar-only event")
+	}
+	res, err := e.svc.BacklogRules(bg, command.Request{Identity: owner}, "src_cal")
+	if err != nil || res.Disposed != 1 || res.Attached != 0 || res.Remaining != 0 {
+		t.Fatalf("backlog rules: %+v %v", res, err)
+	}
+	var ev domain.SourceEvent
+	var its []domain.Item
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		if ev, err = runner.Event(tx, "ev_old"); err != nil {
+			return err
+		}
+		its, err = items.List(tx, items.Filter{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Disposition != domain.DispositionIgnored || ev.Item != "" || len(its) != 0 {
+		t.Fatalf("event %+v items %+v", ev, its)
 	}
 }

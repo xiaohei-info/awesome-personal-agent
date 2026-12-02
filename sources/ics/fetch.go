@@ -80,25 +80,41 @@ func normalizeURL(raw string) (*url.URL, error) {
 // calendar links often carry their secret in either).
 func display(u *url.URL) string { return u.Scheme + "://" + u.Host + u.EscapedPath() }
 
+// checkAddr refuses to connect to a non-public address; it runs on the resolved address of every connection.
+func checkAddr(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil || !publicAddr(a) {
+		return fmt.Errorf("%w: %s", errBlocked, host)
+	}
+	return nil
+}
+
+// dialOverride lets tests connect a public-looking address to a local server while the address check still runs on
+// the original address. It is nil in production.
+var dialOverride func(ctx context.Context, network, addr string) (net.Conn, error)
+
 // client builds the HTTP client for one fetch. It never uses a proxy (a proxy would hide the real destination from the
 // address check), checks every resolved address at connect time (so DNS rebinding and redirects to internal hosts are
 // refused too), and follows at most maxRedirects redirects to http or https only.
 func client() *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return err
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: checkAddr}
+	dial := dialer.DialContext
+	if dialOverride != nil {
+		dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if err := checkAddr(network, addr, nil); err != nil {
+				return nil, err
+			}
+			return dialOverride(ctx, network, addr)
 		}
-		a, err := netip.ParseAddr(host)
-		if err != nil || !publicAddr(a) {
-			return fmt.Errorf("%w: %s", errBlocked, host)
-		}
-		return nil
-	}}
-	tr := &http.Transport{Proxy: nil, DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second,
+	}
+	tr := &http.Transport{Proxy: nil, DialContext: dial, TLSHandshakeTimeout: 10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second, MaxResponseHeaderBytes: 64 << 10, ForceAttemptHTTP2: true}
 	return &http.Client{Transport: tr, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= maxRedirects {
+		if len(via) > maxRedirects { // via holds the requests made so far, so redirect n is refused when n > maxRedirects
 			return fmt.Errorf("more than %d redirects", maxRedirects)
 		}
 		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
@@ -171,7 +187,17 @@ func fetch(ctx context.Context, u *url.URL, cond *validators) (fetched, error) {
 	return fetched{Body: b, Validators: validators{ETag: resp.Header.Get("ETag"), LastModified: resp.Header.Get("Last-Modified")}}, nil
 }
 
-// scrub removes the full URL (which may carry a secret) from a transport error.
+// scrub removes every URL (which may carry a secret) from a transport error: the subscription URL, and the URL a
+// *url.Error names, which after a redirect is the redirect target (not u). Only scheme, host and path are kept.
 func scrub(err error, u *url.URL) string {
-	return strings.ReplaceAll(err.Error(), u.String(), display(u))
+	msg := err.Error()
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.URL != "" {
+		shown := "<url>"
+		if t, perr := url.Parse(ue.URL); perr == nil && t.Host != "" {
+			shown = display(t)
+		}
+		msg = strings.ReplaceAll(msg, ue.URL, shown)
+	}
+	return strings.ReplaceAll(msg, u.String(), display(u))
 }

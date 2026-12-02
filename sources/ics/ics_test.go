@@ -2,8 +2,11 @@ package ics
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -336,4 +339,76 @@ func keys(m map[string]map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// reachLocal makes the public-looking address 8.8.8.8 connect to srv while the real address check (publicAddr is not
+// replaced) still runs on the address the client asked for.
+func reachLocal(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	target := strings.TrimPrefix(srv.URL, "http://")
+	dialOverride = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, target)
+	}
+	t.Cleanup(func() { dialOverride = nil })
+}
+
+// A public server may redirect to an internal or metadata address: the redirect target is refused at connect time, and
+// neither the error nor the diagnostics carry the redirect URL's secret.
+func TestPullRefusesRedirectToInternalAddress(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/?token=SECRET", http.StatusFound)
+	}))
+	defer srv.Close()
+	reachLocal(t, srv)
+	r := run(t, map[string]any{"url": "http://8.8.8.8/cal.ics?key=SECRET"}, "")
+	if r.code != ExitBadConfig || !strings.Contains(r.stderr, "refused") || hits != 1 {
+		t.Fatalf("redirect to metadata address: exit %d hits %d %q", r.code, hits, r.stderr)
+	}
+	if strings.Contains(r.stderr, "SECRET") {
+		t.Fatalf("secret leaked: %q", r.stderr)
+	}
+}
+
+// Five redirects are followed; the sixth is refused, and the URL it points to stays out of the error.
+func TestPullStopsAfterFiveRedirects(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.Redirect(w, r, fmt.Sprintf("http://8.8.8.8/hop%d?token=SECRET", hits), http.StatusFound)
+	}))
+	defer srv.Close()
+	reachLocal(t, srv)
+	r := run(t, map[string]any{"url": "http://8.8.8.8/cal.ics"}, "")
+	if r.code != ExitTransient || !strings.Contains(r.stderr, "redirects") || hits != maxRedirects+1 {
+		t.Fatalf("redirect chain: exit %d hits %d %q", r.code, hits, r.stderr)
+	}
+	if strings.Contains(r.stderr, "SECRET") {
+		t.Fatalf("secret leaked: %q", r.stderr)
+	}
+}
+
+// A small compressed body that expands beyond the limit is refused (decompression bomb).
+func TestPullRefusesDecompressionBomb(t *testing.T) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(bytes.Repeat([]byte("X"), maxBody+1024)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() > maxBody/10 {
+		t.Fatalf("test body is not a bomb: %d bytes", buf.Len())
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+	reachLocal(t, srv)
+	if r := run(t, map[string]any{"url": "http://8.8.8.8/cal.ics"}, ""); r.code != ExitTransient || !strings.Contains(r.stderr, "larger than") {
+		t.Fatalf("decompression bomb: exit %d %q", r.code, r.stderr)
+	}
 }
