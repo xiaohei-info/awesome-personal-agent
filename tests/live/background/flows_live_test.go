@@ -210,11 +210,10 @@ func TestFlowBgMainSession(t *testing.T) {
 		if l.sessionOf(parent, first.ID) == "" {
 			t.Errorf("事项应记录会话 id")
 		}
-		tok := l.runFile(first.ID, "token")
-		if tok == "" {
-			t.Fatal("包装脚本没有留下运行凭据")
+		// 运行结束后 hermes 的钥匙照常可用，不再按后台口径判（决定 108）。
+		if r := l.Apa(l.AgentKey("hermes"), "", "whoami"); r.Code != 0 || !strings.Contains(r.Stdout, `"unattended":false`) {
+			t.Errorf("运行结束后 whoami: %d %s%s", r.Code, r.Stdout, r.Stderr)
 		}
-		eq(t, "用已失效的运行凭据调 apa inbox 的退出码", l.Apa(tok, "", "inbox").Code, 3)
 	})
 
 	l.step("ACT-BGM-06 回执后下一次运行接续", func(t *testing.T) {

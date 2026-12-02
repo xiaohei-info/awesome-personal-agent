@@ -61,10 +61,13 @@ type Caller struct {
 	CredentialAgentID string
 	// CredentialHarness 是凭据所属程序；没有绑定另一份声明的凭据按它取权限卡（不改投递路由）。
 	CredentialHarness string
-	// RunDepth 只有运行凭据有值：运行记录的链路深度，本运行发出的命令据它继承（§14.9）。
+	// Unattended 为真表示按后台口径判（§14.6、§14.9，决定 108）：钥匙所属的 Agent 此刻有 APA 拉起的在途运行。
+	// 由认证层按账本里的运行记录判定（executors.MainSessionFallback），调用方不能自报。
+	Unattended bool
+	// RunDepth 只在 Unattended 时有意义：该 Agent 在途运行里最大的链路深度，这段时间发出的命令据它继承（§14.9）。
 	RunDepth int
-	// RunAgentID 只有运行凭据有值：运行所属的 Agent（运行记录上的快照），后台运行随它的权限卡。
-	RunAgentID string
+	// Runs 只在 Unattended 时有值：该 Agent 此刻在途的运行（读取不指明事项时默认读它们的目标事项，§11.6）。
+	Runs []domain.Run
 	// Fresh 只有 Web 本人有值：会话刚再输过一次口令，后果较大的组与只有本人的事要求它（§14.3）。
 	Fresh bool
 	// Internal 与 SourceScopes 只有凭据入口有值（§14.2、§14.14）：内部钥匙读来源内容不受档位限制；
@@ -74,15 +77,11 @@ type Caller struct {
 }
 
 // External 报告调用者是否按外部钥匙读来源内容：只有凭据入口（token、ext、webhook）而且钥匙不是内部的才是。
-// Web 本人、运行凭据与内核自己的入口没有 Kind，一律按内部。
+// Web 本人与内核自己的入口没有 Kind，一律按内部。
 func (c Caller) External() bool { return c.Kind != "" && !c.Internal }
 
-// Agent 是调用者所属的 Agent（声明，权限卡的键）：运行凭据取运行记录，其余取凭据绑定的声明，没有绑定取凭据所属程序；
-// 都没有为空（默认卡）。执行者统一切换前的兼容卡 legacy:<程序> 按 <程序> 认（§16.5）。
+// Agent 是调用者所属的 Agent（声明，权限卡的键）：凭据绑定的声明，没有绑定取凭据所属程序；都没有为空（默认卡）。
 func (c Caller) Agent() string {
-	if c.Level == authz.LevelRun {
-		return policy.AgentKey(c.RunAgentID)
-	}
 	if c.CredentialAgentID == "" {
 		return c.CredentialHarness
 	}
@@ -123,7 +122,7 @@ func CallerOf(c auth.Credential, o auth.Origin) Caller {
 		Internal: c.Audience == auth.AudienceInternal, SourceScopes: c.SourceScopes}
 }
 
-// Trusted 是内核内部与已由其他模块核实的入口：Web 本人会话、运行凭据、时钟、规则。
+// Trusted 是内核内部与已由其他模块核实的入口：Web 本人会话、时钟、规则。
 // 构造者负责先完成它自己的校验；本包只拒绝没有操作者的情况。
 type Trusted Caller
 
@@ -915,16 +914,16 @@ func loadVersion(tx *store.Tx, object string) (int64, error) {
 }
 
 // resolveDepth 得出本命令的链路深度（§14.9）。继承规则只在这里：
-//   - 运行凭据发出的命令一律继承自本次运行并加一。基数取运行记录的深度（拉起时已按规则加过一），
-//     不取目标事项最近一条事件，否则同一运行连写几次就把深度推高；
+//   - 按后台口径判的调用（Caller.Unattended：钥匙所属的 Agent 有 APA 拉起的在途运行）一律继承自在途运行并加一。
+//     基数取运行记录的深度（拉起时已按规则加过一），不取目标事项最近一条事件，否则同一运行连写几次就把深度推高；
 //   - 进程内调用方指明了来源（规则、时钟、挂靠消息）：按来源对象最近一条事件；
 //   - 未指明（对外入口都如此）：本人发起的派活开始新链路——Web 上的本人，或持 delegate 钥匙的会话（本人直接对话的主会话）；
 //     其余命令沿用对象当前深度，回执、提问与回答都不清零。新建的对象还没有事件，从 0 开始。
 //
-// 判据只看凭据，不看调用方自报的会话或提示词：APA 拉起的运行只拿运行凭据（CLI 在运行里不退回别的凭据），规则带 ViaRule
-// 且必须指明来源；delegate 钥匙只由本人在 Web 签给在场的 Agent。
+// 判据只看钥匙与账本里的运行记录，不看调用方自报的会话或提示词：规则带 ViaRule 且必须指明来源；delegate 钥匙只由本人
+// 在 Web 签给在场的 Agent。
 func resolveDepth(tx *store.Tx, spec Spec, caller Caller, obj authz.Object, c Chain) (int, error) {
-	if caller.Level == authz.LevelRun {
+	if caller.Unattended {
 		return caller.RunDepth + 1, nil
 	}
 	if c.Mode == ChainAuto {

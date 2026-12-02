@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkHandle, executor, resumeHint } from "../lib/dispatch.mjs";
-import { RUN_APA_TOOLS, bindThread } from "../lib/run_context.mjs";
+import { RUN_APA_TOOLS, bindThread } from "../lib/headless.mjs";
 import { CLI_TOOLS } from "../lib/tool_defs.mjs";
 import { createToolbox, readConfinedFile } from "../lib/tools.mjs";
 
@@ -31,13 +31,12 @@ print(json.dumps({"tools": tools, "argv": argv}))
 
 const sample = (n, p) => ({ boolean: true, array: ["a=1", "b=2"], object: { k: "v" } })[p.type] ?? `v-${n},w`;
 const normal = (argv) => argv.map((a) => (a.startsWith("{") ? JSON.stringify(JSON.parse(a)) : a));
-const stubWake = { wakeCliToolDef: { description: "Run an apa CLI command under the identity of the APA wake run that woke this session.", parameters: {} } };
 
 test("the toolset is Hermes' toolset: names, parameters, descriptions and argv", { skip: !python && "python3 not found" }, () => {
   const hermes = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", DUMP, HERMES], { encoding: "utf8" }));
-  const defs = createToolbox({ baseEnv: {}, wake: stubWake }).toolDefs();
-  assert.deepEqual(Object.keys(defs).sort(), [...Object.keys(hermes.tools), "apa_declare_headless", "apa_wake_cli"].sort());
-  assert.equal(Object.keys(defs).length, 35);
+  const defs = createToolbox({ baseEnv: {} }).toolDefs();
+  assert.deepEqual(Object.keys(defs).sort(), [...Object.keys(hermes.tools), "apa_declare_headless"].sort());
+  assert.equal(Object.keys(defs).length, 34);
 
   // Where Alma's own ways of delegating differ from Hermes'.
   const own = new Set(["apa_delegate", "apa_dispatch", "apa_item_history"]);
@@ -59,9 +58,9 @@ test("the toolset is Hermes' toolset: names, parameters, descriptions and argv",
   }
 });
 
-test("every tool except the host-level two is available to a bound run in read tier", () => {
-  const names = Object.keys(createToolbox({ baseEnv: {}, wake: stubWake }).toolDefs());
-  assert.deepEqual([...RUN_APA_TOOLS].sort(), names.filter((n) => !["apa_declare_headless", "apa_wake_cli"].includes(n)).sort());
+test("every tool except the host-level apa_declare_headless is available to a bound run in read tier", () => {
+  const names = Object.keys(createToolbox({ baseEnv: {} }).toolDefs());
+  assert.deepEqual([...RUN_APA_TOOLS].sort(), names.filter((n) => n !== "apa_declare_headless").sort());
 });
 
 function recorder(stdout = "") {
@@ -129,15 +128,13 @@ test("apa_item_history adds a resume hint only for handles Alma wrote", async ()
 test("apa_read_file reads a materials file by catalog, material and window", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-mat-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { APA_ALMA_STATE_DIR: path.join(root, "state") };
+  const env = { ALMA_CONFIG_DIR: path.join(root, "alma") };
   const entries = [{ at: "2026-01-01T10:00:00.123456789Z", t: "a" }, { at: "2026-01-02T10:00:00Z", t: "b" }, { at: "2026-01-03T10:00:00Z", t: "c" }];
   fs.writeFileSync(path.join(root, "m.json"), JSON.stringify({
     materials: [{ Name: "activity", Body: JSON.stringify({ activity: entries, note: "n" }) }, { Name: "plain", Body: "words" }],
     catalog: [{ name: "activity", list: "activity[]", time_fields: ["at"] }, { name: "plain" }],
   }));
-  const ctxPath = path.join(root, "ctx.json");
-  fs.writeFileSync(ctxPath, JSON.stringify({ run: "r", run_dir: root, work_dir: root }));
-  bindThread("th_m", { runContextPath: ctxPath, accessTier: "read" }, env);
+  bindThread("th_m", { runId: "r", runDir: root, workDir: root, accessTier: "read" }, env);
   const read = (args) => readConfinedFile("th_m", { path: "m.json", ...args }, env);
 
   assert.equal(read({ catalog: true }).materials_count, 2);

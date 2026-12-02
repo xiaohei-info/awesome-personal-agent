@@ -62,7 +62,7 @@ type Ext struct {
 // New 创建 ext；getMe 失败（token 无效、Bot API 不可达）直接返回错误。
 func New(cfg Config, st Store, lg *log.Logger) (*Ext, error) {
 	if cfg.APAURL == "" || cfg.APAKey == "" || cfg.BotToken == "" || cfg.Chat == 0 {
-		return nil, fmt.Errorf("APA_URL, APA_EXT_KEY, TG_BOT and TG_CHAT are all required")
+		return nil, fmt.Errorf("APA_EXT_URL, APA_EXT_KEY, TG_BOT and TG_CHAT are all required")
 	}
 	if cfg.Wait <= 0 {
 		cfg.Wait = 50

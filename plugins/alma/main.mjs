@@ -4,9 +4,9 @@
  * Loaded by Alma from `~/.config/alma/plugins/apa-alma/manifest.json` (`main: "main.mjs"`).
  * Exports `activate(context)` returning `{ dispose() }`.
  */
-import { runApa } from "./lib/apa.mjs";
+import { agentName, keyProblem, runApa } from "./lib/apa.mjs";
 import { createCapturer } from "./lib/capture.mjs";
-import { SETUP_HINT, createInjector, setupProblem } from "./lib/inject.mjs";
+import { SETUP_HINT, createInjector, keyOwnerProblem, setupProblem } from "./lib/inject.mjs";
 import { createReceiptCapturer } from "./lib/receipt.mjs";
 import { createStanding } from "./lib/standing.mjs";
 import { buildDeclaration, createToolbox, discoverModels } from "./lib/tools.mjs";
@@ -17,6 +17,12 @@ export async function activate(context) {
   // Live view of the plugin settings (manifest `contributes.configuration`): a change applies without a restart.
   const setting = (key) => context?.settings?.get?.(key);
   const pluginConfig = {
+    get agentName() {
+      return setting("agentName");
+    },
+    get apaBin() {
+      return setting("apaBin");
+    },
     get preferDelegate() {
       return setting("preferDelegate");
     },
@@ -40,16 +46,15 @@ export async function activate(context) {
 
   const standing = createStanding({ logger, config: pluginConfig });
   const injector = createInjector({ logger, config: pluginConfig, standing });
-  const capturer = createCapturer({ logger });
-  const receipts = createReceiptCapturer({ logger });
+  const capturer = createCapturer({ logger, config: pluginConfig });
+  const receipts = createReceiptCapturer({ logger, config: pluginConfig });
   const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m) });
   const toolbox = createToolbox({
     config: pluginConfig,
     getWakeStatus: () => wake.readiness(),
-    wake,
   });
 
-  // 1. Register APA native tools (including apa_wake_cli)
+  // 1. Register APA native tools
   if (context?.tools?.register) {
     disposables.push(...toolbox.registerAll(context));
   }
@@ -109,15 +114,15 @@ export async function activate(context) {
       }),
     );
 
-    // Auto-submit native Alma declaration once Alma is ready (if APA_URL & APA_TOKEN are configured)
+    // Auto-submit native Alma declaration once Alma is ready (if Alma's APA key is saved)
     disposables.push(
       context.events.on("app.ready", async () => {
-        if (!process.env.APA_URL || !process.env.APA_TOKEN) return; // checkSetup has said so
+        if (keyProblem(pluginConfig)) return; // checkSetup has said so
         try {
           const status = wake.readiness();
           const modelChoices = await discoverModels({ config: pluginConfig });
           const body = buildDeclaration({ wakeReady: status.ready, wakeMissing: status.missing, modelChoices });
-          const res = await runApa(["declare", "-"], { host: true, stdin: JSON.stringify(body) });
+          const res = await runApa(["declare", "-"], { config: pluginConfig, stdin: JSON.stringify(body) });
           if (res.ok) {
             logger.info?.("[apa-alma] startup declaration synced");
           } else {
@@ -132,8 +137,12 @@ export async function activate(context) {
 
   // 3. Say clearly when the key is missing, and put the standing instructions into USER.md. Neither delays activation.
   const checkSetup = async () => {
-    let problem = !process.env.APA_URL || !process.env.APA_TOKEN ? `APA_URL or APA_TOKEN is not set. ${SETUP_HINT}` : "";
-    if (!problem) problem = setupProblem(await runApa(["executors"], { host: true }));
+    const missing = keyProblem(pluginConfig);
+    let problem = missing ? `${missing}. ${SETUP_HINT}` : "";
+    if (!problem) {
+      const who = await runApa(["whoami"], { config: pluginConfig });
+      problem = setupProblem(who) || keyOwnerProblem(who, agentName(pluginConfig));
+    }
     if (!problem) {
       const unchosen = wake.readiness().missing.find((m) => m.how && /wakeMode/.test(m.how.en));
       if (unchosen) context?.ui?.showWarning?.(`APA plugin: ${unchosen.zh}。${unchosen.how.zh}`);

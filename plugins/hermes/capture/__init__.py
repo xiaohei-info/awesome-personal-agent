@@ -1,10 +1,11 @@
 """APA capture plugin for Hermes: `on_session_end` (turn level) posts the conversation delta to `POST /capture`.
-No decisions here: whether capture is on for the project, run-identity suppression and candidate extraction
-all belong to the kernel (it answers 200 `captured: false` otherwise).
+No decisions here: whether capture is on for the project and candidate extraction belong to the kernel (it answers
+200 `captured: false` otherwise).
 
 What this plugin does decide is which turns are an external person's own words: a turn is sent only when it can be
 positively attributed to the person at the keyboard (`capture_schema: 1` with `speaker_role: human`,
-`origin_type: external_chat`). Scheduled-job sessions, background skill curators, cron echoes, background-process
+`origin_type: external_chat`). APA's own background runs (sessions apa-headless' run wrapper started, or that Hermes
+labels one-shot runs: session.is_headless), scheduled-job sessions, background skill curators, cron echoes, background-process
 notices, async delegation reports and pure assistant output are dropped here and never reach the kernel; a turn that
 cannot be attributed is dropped too (fail-closed). Recognising them is harness-specific, so it lives here, never in
 the kernel. Only the category goes to the plugin-local log (never text, user names or credentials).
@@ -33,14 +34,12 @@ import time
 import urllib.error
 import urllib.request
 
-_spec = importlib.util.spec_from_file_location("apa_run_context", pathlib.Path(__file__).resolve().parents[1] / "tools" / "run_context.py")
-run_context = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(run_context)
+_spec = importlib.util.spec_from_file_location("apa_session", pathlib.Path(__file__).resolve().parents[1] / "tools" / "session.py")
+session = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(session)
 
 TEXT_MAX = 20000
 TIMEOUT_SECS = 10
-
-HARNESS = "hermes"
 
 # 契约版本与标注（内核 §9.3、附录 B.2）：只有能确认是外部人发起的轮次才带上这一组字段。
 SCHEMA = 1
@@ -91,6 +90,9 @@ def _classify(session_id, user_message):
     sid, text = str(session_id), user_message.strip()
     if sid in _internal:
         return None, _internal[sid]
+    if session.is_headless(sid):  # an APA run talking to itself; capturing it would loop back (§9.3)
+        _internal[sid] = "headless_run"
+        return None, "headless_run"
     if sid not in _seen:
         for head, cat in SESSION_HEADS:
             if head in text:
@@ -159,7 +161,7 @@ def _noted(env):
 def _spawn(payload):
     """Hand the payload (or None: only re-send what is kept) to a detached helper; returns at once."""
     p = subprocess.Popen([sys.executable, "-I", str(pathlib.Path(__file__).resolve())], stdin=subprocess.PIPE,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=run_context.apa_env())
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     p.stdin.write(json.dumps(payload).encode())
     p.stdin.close()
 
@@ -201,47 +203,23 @@ def on_session_end(session_id="", **_):
             return
         text = "\n\n".join(turns)[-TEXT_MAX:]
         _spawn({"text": text, "session": sid, "capture_schema": SCHEMA, "speaker_role": HUMAN, "origin_type": EXTERNAL_CHAT,
-                "path": run_context.session_cwd() or "", "host": socket.gethostname(), "context": run_context.context_file()})
-    except ValueError as e:  # a run without its context: nothing goes out under the gateway's credential
-        _fail(os.environ, "no_credentials", str(e).splitlines()[0])
+                "path": session.session_cwd() or "", "host": socket.gethostname(), "agent": session.agent()})
     except Exception:
         pass  # fail open: capture problems must never reach the conversation
 
 
-def _credentials(env, context=None):
-    """Same rule as the apa CLI: a run uses only its run credential and never the saved file. A session bound to a run
-    context uses that run's; once the run has ended the file is gone and the request is refused here, as the kernel would."""
-    if context:
-        ctx = json.loads(pathlib.Path(context).read_text())
-        return ctx["url"], ctx["token"]
-    url, token = env.get("APA_URL", ""), env.get("APA_TOKEN", "")
-    if env.get("APA_RUN"):
-        f = env.get("APA_RUN_CREDENTIAL_FILE")
-        if not token and f:
-            token = pathlib.Path(f).read_text().strip()
-        return url, token
-    if not (url and token):
-        home = env.get("APA_HOME") or str(pathlib.Path.home() / ".apa")
-        saved = json.loads((pathlib.Path(home) / "credentials.json").read_text())
-        url, token = url or saved.get("url", ""), token or saved.get("token", "")
-    return url, token
-
-
 def _post(item, env):
     """One POST. Returns None when delivered or refused (refusal is logged), "unreachable" when it should be kept."""
-    try:
-        url, token = _credentials(env, item.get("context"))
-    except (OSError, ValueError) as e:
-        _fail(env, "no_credentials", "no usable credentials: " + type(e).__name__)
-        return None
-    if not (url and token):
-        _fail(env, "no_credentials", "no usable credentials")
+    try:  # the Agent's own key, the file `apa --as <agent>` uses; the helper runs isolated, so the name rides with the item
+        url, token = session.key(item.get("agent"), env)
+    except ValueError as e:
+        _fail(env, "no_credentials", str(e).splitlines()[0])
         return None
     noted = _noted(env)
     body = dict(item["body"], failures=noted) if noted else item["body"]
     req = urllib.request.Request(url.rstrip("/") + "/v1/capture", data=json.dumps(body).encode(), method="POST",
                                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
-                                          "X-APA-Session": item["session"], "X-APA-Harness": HARNESS,
+                                          "X-APA-Session": item["session"],
                                           "Idempotency-Key": item["key"]})
     try:
         urllib.request.urlopen(req, timeout=TIMEOUT_SECS).read()
@@ -265,10 +243,10 @@ def _send(payload, env):
     pend = _state_dir(env) / "pending"
     pend.mkdir(parents=True, exist_ok=True)
     if payload:
-        session, context = payload.pop("session"), payload.pop("context", None)
-        key = "hermes-capture-" + hashlib.sha1(f"{session}|{payload.get('text')}".encode()).hexdigest()[:16]
+        sid, agent = payload.pop("session"), payload.pop("agent", None)
+        key = "hermes-capture-" + hashlib.sha1(f"{sid}|{payload.get('text')}".encode()).hexdigest()[:16]
         f = pend / (key + ".json")
-        f.write_text(json.dumps({"session": session, "key": key, "body": payload, "context": context}))
+        f.write_text(json.dumps({"session": sid, "key": key, "body": payload, "agent": agent}))
         f.chmod(0o600)
     for f in sorted(pend.glob("*.json"), key=lambda p: p.stat().st_mtime):
         claimed = f.with_suffix(".sending")

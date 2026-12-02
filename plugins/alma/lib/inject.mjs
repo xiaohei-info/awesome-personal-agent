@@ -19,18 +19,37 @@ import os from "node:os";
 import path from "node:path";
 import { INJECT_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { DELEGATE_GUIDANCE, isPreferDelegateEnabled } from "./prefer_delegate.mjs";
-import { stateDir } from "./run_context.mjs";
+import { stateDir } from "./headless.mjs";
 
 // Version of the standing instructions this plugin ships; the kernel compares (headless/declaration_test.go).
 export const INSTRUCTION_VERSION = 9;
 export const SETUP_HINT =
-  "Issue a key for Alma in APA Web (Settings › Agents), set APA_URL and APA_TOKEN in Alma's environment and restart Alma (plugin README, step 1).";
+  "Issue a key for Alma in APA Web (Settings › Agents) and save it with `apa login --as alma --url <url> --token -` (plugin README, step 1).";
+
+/**
+ * The sentence to show when `apa --as <name> whoami` says the key saved under the plugin's name belongs to another Agent,
+ * else "". Alma's writes would then be recorded as that Agent, which is easy to miss without being told.
+ */
+export function keyOwnerProblem(res, name) {
+  if (!res?.ok) return "";
+  let who;
+  try {
+    who = JSON.parse(res.stdout);
+  } catch {
+    return "";
+  }
+  // A key of another declaration of Alma (harness "alma") is fine; so is one whose Agent is the name it was saved under.
+  if (!who?.agent || who.agent === name || who.harness === "alma") return "";
+  return `The APA key saved as "${name}" belongs to Agent "${who.agent}", so Alma's writes are recorded as "${who.agent}". Issue a key for Alma in APA Web (Settings › Agents) and save it with \`apa login --as ${name} --url <url> --token -\`.`;
+}
 
 /** The sentence to show when an `apa` result means the plugin is not set up, else "". */
 export function setupProblem(res) {
   if (res?.exit_code === 3) return `APA refused the call: the key is missing, revoked or expired. ${SETUP_HINT}`;
+  // The CLI refuses to run in an environment that still carries the old address/key variables; its error names them.
+  if (res?.exit_code === 2 && res.stderr) return `The apa CLI refused to run: ${String(res.stderr).slice(0, 300)}`;
   if (res?.exit_code === -1 && String(res.stderr).startsWith("cannot run apa:")) {
-    return `The apa CLI cannot be run (${res.stderr}). Put apa on Alma's PATH or set APA_BIN, then restart Alma.`;
+    return `The apa CLI cannot be run (${res.stderr}). Put apa on Alma's PATH or set the apaBin plugin setting.`;
   }
   return "";
 }
@@ -52,7 +71,7 @@ export function latestCompaction(threadId, env = process.env) {
   }
 }
 
-export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, config = null, standing = null, logger = console } = {}) {
+export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_MS, baseEnv = process.env, config = null, standing = null, logger = console, instructionVersion = INSTRUCTION_VERSION } = {}) {
   const keys = new Map(); // threadId -> kernel cursor key this process continues
   const warned = new Set();
   let lastStamp = 0;
@@ -79,12 +98,8 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
   }
 
   async function fetchGuide(threadId) {
-    const res = await runApaFn(["guide", "--template"], { threadId, timeoutMs, baseEnv });
+    const res = await runApaFn(["guide", "--template"], { threadId, timeoutMs, config, baseEnv });
     return res.ok && res.stdout ? res.stdout : "";
-  }
-
-  function instructionVersion() {
-    return Number.parseInt(baseEnv.APA_INSTRUCTION_VERSION, 10) || INSTRUCTION_VERSION;
   }
 
   /** Hook: `chat.message.willSend`. Prepends APA blocks to the outgoing user message. */
@@ -108,8 +123,8 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
 
       const args = ["context", "--session", key, "--scope", "cwd", "--format", "inject"];
       if (firstHere) args.push("--in-flight");
-      if (fresh) args.push("--instruction", String(instructionVersion()));
-      const call = (a) => runApaFn(a, { threadId, timeoutMs, baseEnv });
+      if (fresh) args.push("--instruction", String(instructionVersion));
+      const call = (a) => runApaFn(a, { threadId, timeoutMs, config, baseEnv });
 
       const [inSystemPrompt, ctxRes] = await Promise.all([
         standing ? standing.sync() : false,
@@ -126,7 +141,7 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
 
       if (!inSystemPrompt && (!state.standing || compacted)) {
         const inline = [];
-        if (isPreferDelegateEnabled(baseEnv, config)) inline.push(DELEGATE_GUIDANCE);
+        if (isPreferDelegateEnabled(config)) inline.push(DELEGATE_GUIDANCE);
         const guide = problem ? "" : await fetchGuide(threadId);
         if (guide) inline.push(guide);
         if (inline.length) state.standing = true;

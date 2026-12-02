@@ -303,7 +303,7 @@ func (k *kit) startExt() (stop func(), bot *fakebot.Bot, logs func() string) {
 	bot, err := fakebot.New()
 	k.must(err)
 	cmd := exec.Command(k.Bin["telegram-ext"])
-	cmd.Env = append(os.Environ(), "APA_URL="+k.URL, "APA_EXT_KEY="+k.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
+	cmd.Env = append(os.Environ(), "APA_EXT_URL="+k.URL, "APA_EXT_KEY="+k.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
 		"APA_EXT_STATE="+filepath.Join(k.Root, "ext-telegram.json"))
 	buf := &lockedBuf{}
 	cmd.Stdout, cmd.Stderr = buf, buf
@@ -370,7 +370,7 @@ func (k *kit) declareHarness(name, mode string) *accHarness {
 	k.must(os.MkdirAll(h.Rec, 0o755))
 	h.Mode(mode)
 	decl, _ := json.Marshal(map[string]any{"harness": name, "headless": map[string]any{
-		"command": []string{harnessBin, h.modeFile, k.Bin["apa"], h.Rec, "{run_dir}", "{prompt}"},
+		"command": []string{"env", "APA_AGENT=" + name, harnessBin, h.modeFile, k.Bin["apa"], h.Rec, "{run_dir}", "{prompt}"}, // 写回用这个 Agent 自己的钥匙（§17.4）
 		"session": map[string]any{"extract": "$.session_id"},
 		"access":  map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}},
 	}})
@@ -378,6 +378,7 @@ func (k *kit) declareHarness(name, mode string) *accHarness {
 		k.t.Fatalf("apa declare %s: %d %s%s", name, r.Code, r.Stdout, r.Stderr)
 	}
 	k.webOK("POST", "/v1/settings/declarations/"+name+"/1/confirm", "", 200)
+	k.AgentKey(name)
 	return h
 }
 

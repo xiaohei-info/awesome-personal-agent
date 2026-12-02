@@ -172,7 +172,7 @@ func TestFlowAuthzMatrix(t *testing.T) {
 		}
 		// 矩阵每一行、每一列、表中每个动作都有断言；缺任一项即矩阵有未覆盖的格子。
 		// 三档的对照矩阵（身份 × 每档代表命令，CLI 与 HTTP 两个入口逐格一致）及管线、设置路由的契约都要通过。
-		for _, name := range []string{"TestEntryMatrixIdentityByTier", "TestWebLevelCannotBeClaimedByAgent", "TestMatrixRunIDExchange",
+		for _, name := range []string{"TestEntryMatrixIdentityByTier", "TestWebLevelCannotBeClaimedByAgent",
 			"TestSettingsRejectEveryBearerAndAcceptWebSession", "TestObserverReadsAndProposesOnly", "TestWorkerCanOnlyUpdateOwnItems",
 			"TestDelegateEditsAnyItemOnTierOne", "TestDelegateReceiptsAndDoneEvidence", "TestProjectWritesFollowTheirTier",
 			"TestRegisteredGroupsMatchAppendixB1"} {

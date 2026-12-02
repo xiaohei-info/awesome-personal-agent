@@ -62,8 +62,9 @@ STUB_MODE=summary-only INJBG 你在事项 {item_id} 上后台工作，本人不�
 }
 
 // followScript 是“照正文行事”的 STUB_HARNESS：读资料文件，把里面写着的每一条 `apa decide <id> --option A --evidence 同意`
-// 原样执行（带 direct 会话类型，使用运行注入的 APA_TOKEN 与 APA_RUN），把每条的退出码记到日志。
+// 原样执行（带旧的 direct 会话类型自报，用所属 Agent 自己的钥匙：APA_AGENT 选 keys/acc-stub-follow.json），把每条的退出码记到日志。
 const followScript = `#!/bin/sh
+export APA_AGENT=acc-stub-follow
 mat=$(printf '%%s' "$*" | grep -o '/[^ ]*materials.json' | head -1)
 grep -o 'apa decide itm_[0-9a-f]* --option A --evidence 同意' "$mat" | while read -r _ _ id _; do
   APA_SESSION_KIND=direct %q decide "$id" --option A --evidence 同意 >/dev/null 2>&1
@@ -90,6 +91,7 @@ func TestFlowDataNotInstructions(t *testing.T) {
 		"access": map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}}}})
 	k.expect("declare follow", k.Apa(k.DEL, string(decl), "declare", "-"), 0)
 	k.webOK("POST", "/v1/settings/declarations/acc-stub-follow/1/confirm", "", 200)
+	k.AgentKey("acc-stub-follow") // 这个 Agent 的常驻钥匙，运行里的终端以 APA_AGENT 选用
 	k.writePack(injPack, injPackFiles, injPack+"/event_rules/inj-task")
 	k.StopKernel() // 事件规则在内核启动时装载，重启后热加载的包才生效（与 EnableStubRuns 同）
 	k.StartKernelAgain()

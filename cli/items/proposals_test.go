@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,9 +110,9 @@ func TestProposalsApplyFileFromStdin(t *testing.T) {
 	k := newKernel(t)
 	e1 := k.proposal("e1")
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": k.url, "APA_TOKEN": k.tokens[decider], "APA_SESSION": "s1", "APA_HOME": t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(t, k.url, k.tokens[decider])}
 	plan := `{"actions":[{"id":"` + e1 + `","do":"accept"},{"id":"itm-not-exist","do":"accept"}]}`
-	code := client.Main([]string{"proposals", "apply", "--file", "-"}, client.Env{Getenv: func(s string) string { return vars[s] }, UserHome: t.TempDir(),
+	code := client.Main([]string{"--session", "s1", "proposals", "apply", "--file", "-"}, client.Env{Getenv: func(s string) string { return vars[s] }, UserHome: t.TempDir(),
 		Stdin: strings.NewReader(plan), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
 	if code != 0 {
 		t.Fatalf("exit %d %s", code, errb.String())

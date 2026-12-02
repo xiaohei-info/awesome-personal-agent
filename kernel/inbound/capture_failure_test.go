@@ -101,17 +101,6 @@ func TestCaptureDisabledIsRecordedNotSilent(t *testing.T) {
 	}
 }
 
-// 运行身份下不生效且不记失败（那是设计，不是失败）。
-func TestCaptureRunIdentityLeavesNoFailure(t *testing.T) {
-	e := newEnv(t, true)
-	if out, err := e.capture(caller(authz.LevelRun, "s1"), map[string]any{"project": e.web, "text": "x", "failures": []map[string]any{{"class": "kernel_unreachable"}}}); err != nil || out.Reason != ReasonRunIdentity {
-		t.Fatalf("out %+v err %v", out, err)
-	}
-	if got := e.failures(); len(got) != 0 {
-		t.Fatalf("%+v", got)
-	}
-}
-
 // 插件补报自己没送达的失败：类别限定在固定集合（其余归 plugin_error），发生时间保留，晚于现在的按现在算；一次至多 20 条。
 func TestCapturePluginReportedFailures(t *testing.T) {
 	e := newEnv(t, true)

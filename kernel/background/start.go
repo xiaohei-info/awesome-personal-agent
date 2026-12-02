@@ -29,8 +29,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// 委派即开工用的任务模板（能力包 background-run）：执行者在 APA 主机上时运行者带运行凭据、自己用 apa 回执；
-// 不在时不发凭据，回报走结构化输出（§13.6）。
+// 委派即开工用的任务模板（能力包 background-run）：执行者在 APA 主机上时运行者用所属 Agent 的钥匙、自己用 apa 回执；
+// 不在时回报走结构化输出（§13.6）。
 const (
 	startPack           = "background-run"
 	startPrompt         = "run-task"
@@ -157,7 +157,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 			return err
 		}
 	}
-	built, err := t.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ContextDir: s.o.ContextDir, Once: once, ReportSchema: true})
+	built, err := t.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, Once: once, ReportSchema: true})
 	if err != nil {
 		return err
 	}

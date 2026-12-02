@@ -21,7 +21,7 @@ import (
 
 // 自测约定（写给第三方 ext 作者）。apa ext check 在本机起一个模拟内核，以环境变量启动 ext：
 //
-//	APA_URL=<模拟内核>  APA_EXT_KEY=<模拟密钥>  APA_EXT_CHECK=1
+//	APA_EXT_URL=<模拟内核>  APA_EXT_KEY=<模拟密钥>  APA_EXT_CHECK=1
 //
 // 模拟内核按顺序投递四条消息并逐项检查（对应设计 §10.3 的投递协议与回答回流）：
 //
@@ -320,7 +320,7 @@ func Check(ctx context.Context, x Info, timeout time.Duration, stderr io.Writer)
 
 	p := exec.CommandContext(ctx, x.Command[0], x.Command[1:]...)
 	p.Dir = x.dir
-	p.Env = append(os.Environ(), "APA_URL="+srv.URL, "APA_EXT_KEY="+s.key, "APA_EXT_CHECK=1")
+	p.Env = append(os.Environ(), "APA_EXT_URL="+srv.URL, "APA_EXT_KEY="+s.key, "APA_EXT_CHECK=1")
 	p.Stderr = stderr
 	p.Cancel = func() error { return p.Process.Signal(syscall.SIGTERM) }
 	p.WaitDelay = 3 * time.Second

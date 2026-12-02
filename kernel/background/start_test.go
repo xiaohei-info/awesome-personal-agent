@@ -33,7 +33,7 @@ func (e *env) declareStartable(extra ...map[string]any) {
 	if err := os.WriteFile(path, []byte(startScript), 0o700); err != nil {
 		e.t.Fatal(err)
 	}
-	headless := map[string]any{"command": []string{"sh", path, "{prompt}", "{run_dir}", "--ctx={run_context}", "--label=apa_run={run_id}"},
+	headless := map[string]any{"command": []string{"sh", path, "{prompt}", "{run_dir}", "--label=apa_run={run_id}"},
 		"session": map[string]any{"extract": "$.agentId"}, "resume": []string{"--resume", "{session_id}"},
 		"access": map[string]any{"read": []string{}, "edit": []string{}}, "remote_args": []string{"--schema", "{report_schema}"},
 		"cancel": map[string]any{"command": []string{"true", "{run_id}"}}}
@@ -113,12 +113,12 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 		t.Fatalf("parent back to open with the report as progress: %s %+v", p.Phase, prog)
 	}
 
-	// 单次覆盖先于执行者默认；执行者不在 APA 主机上：不发运行上下文，追加 remote_args，正文随提示词带过去。
+	// 单次覆盖先于执行者默认；执行者不在 APA 主机上：追加 remote_args，正文随提示词带过去。
 	e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.far", "body": "SPEC-TEXT", "start": true,
 		"overrides": map[string]string{"model": "m2"}})
 	res = e.waitResult()
 	argv = e.argvOf(res.Run.ID)
-	if argv[slices.Index(argv, "--model")+1] != "m2" || argv[slices.Index(argv, "--profile")+1] != "deep" || !slices.Contains(argv, "--ctx=") ||
+	if argv[slices.Index(argv, "--model")+1] != "m2" || argv[slices.Index(argv, "--profile")+1] != "deep" ||
 		argv[slices.Index(argv, "--schema")+1] != filepath.Join(e.runs, res.Run.ID, executors.ReportSchemaFile) || !strings.Contains(strings.Join(argv, "\n"), "SPEC-TEXT") {
 		t.Fatalf("remote executor argv: %q", argv)
 	}

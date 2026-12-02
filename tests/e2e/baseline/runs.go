@@ -35,11 +35,13 @@ func (e *Env) EnableStubRuns() {
 	}
 	e.writeHomeFile(filepath.Join("packs", runPack, "pack.yaml"), rules)
 
-	// acc-stub-receipt：包装脚本从提示词里取事项 id，回执命令把它转 done（走运行凭据）。
+	// acc-stub-receipt：包装脚本从提示词里取事项 id，回执命令把它转 done；回执用这个 Agent 自己的钥匙（APA_AGENT 选
+	// <APA_HOME>/keys/acc-stub-receipt.json，同宿主配置里写一次 APA_AGENT 再 apa login --as，§17.4）。
+	e.AgentKey(receiptHN)
 	receipt := filepath.Join(e.Root, "acc-env-receipt.sh")
 	wrapper := filepath.Join(e.Root, "acc-env-harness.sh")
 	e.writeFile(receipt, fmt.Sprintf("#!/bin/sh\nexec %q report \"$1\" --outcome done --summary env-baseline-receipt --link https://example.invalid/acc/pr/1 \n", e.Bin["apa"]))
-	e.writeFile(wrapper, fmt.Sprintf("#!/bin/sh\nitem=$(printf '%%s' \"$*\" | grep -o 'itm_[0-9a-f]*' | head -1)\nexport STUB_HARNESS_RECEIPT_CMD=\"%s $item\"\nexec %q \"$@\"\n", receipt, e.Bin["stub-harness"]))
+	e.writeFile(wrapper, fmt.Sprintf("#!/bin/sh\nexport APA_AGENT=%s\nitem=$(printf '%%s' \"$*\" | grep -o 'itm_[0-9a-f]*' | head -1)\nexport STUB_HARNESS_RECEIPT_CMD=\"%s $item\"\nexec %q \"$@\"\n", receiptHN, receipt, e.Bin["stub-harness"]))
 	decl, _ := json.Marshal(map[string]any{"harness": receiptHN, "headless": map[string]any{
 		"command": []string{wrapper, "{prompt}"},
 		"session": map[string]any{"extract": "$.session_id"},

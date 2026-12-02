@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apihealth "github.com/xiaohei-info/awesome-personal-agent/api/health"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/direct"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -86,7 +87,7 @@ func newRig(t *testing.T, ph khealth.PackHealth) *rig {
 
 func (r *rig) apa(args ...string) (code int, out, errOut string) {
 	var o, e bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": r.token, "APA_HOME": r.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(r.t, "http://apa.test", r.token)}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: r.t.TempDir(), Stdin: strings.NewReader(""),
 		Stdout: &o, Stderr: &e, HTTP: &http.Client{Transport: handlerTransport{r.srv.Handler()}}}
 	code = client.Main(args, env)

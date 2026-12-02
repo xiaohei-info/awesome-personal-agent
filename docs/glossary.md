@@ -224,7 +224,8 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 钥匙种类 只读程序/执行者/Agent/扩展程序/来源的接收钥匙 | observer read-only program / worker executor / delegate Agent / ext extension / webhook source intake key | `vocab.ts` credKind |
 | 钥匙范围 / 读取档位 | key scope / read level | |
 | APA 内部 / 外部程序 | Inside APA / an outside program | `key-scopes/strings.ts` |
-| 运行凭据 | run credential | |
+| 后台调用方 | background caller | main doc §14.9: a call with an Agent's key while that Agent has a running APA-launched run |
+| 钥匙文件 | key file | `<APA_HOME>/keys/<name>.json`, written by `apa login --as <name>`; main doc §14.2 |
 | 凭据 / 凭据密文 / 明文 | credential / encrypted credential / plaintext | |
 | 口令 | password | UI uses "password" |
 | 重新输入口令 / 10 分钟内输过口令 | re-enter your password / entered the password within 10 minutes | `reauth_required` |

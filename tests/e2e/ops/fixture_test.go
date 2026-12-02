@@ -124,7 +124,7 @@ exec %q "$@"
 		f.t.Fatal(err)
 	}
 	decl, _ := json.Marshal(map[string]any{"harness": harness, "headless": map[string]any{
-		"command": []string{wrapper, "{prompt}"},
+		"command": []string{"env", "APA_AGENT=" + harness, wrapper, "{prompt}"}, // 运行里的回执用这个 Agent 自己的钥匙（§17.4）
 		"session": map[string]any{"extract": "$.session_id"},
 		"access":  map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}},
 	}})
@@ -132,6 +132,7 @@ exec %q "$@"
 		f.t.Fatalf("apa declare: %d %s%s", r.Code, r.Stdout, r.Stderr)
 	}
 	f.webOK("POST", "/settings/declarations/"+harness+"/1/confirm", "", 200)
+	f.AgentKey(harness)
 }
 
 // auto 在 Web 把验收包的规则切到 auto。

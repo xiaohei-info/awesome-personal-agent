@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { WAKE_THREAD_PLACEHOLDER, createWakeService, deliverToAlma, wakeReadiness } from "../lib/wake.mjs";
 
-const env = { APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "t", ALMA_API_URL: "http://alma.test" };
+// Alma's key saved by `apa login --as alma`, in a throwaway APA_HOME.
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-wm-"));
+test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
+const env = { APA_HOME: path.join(ROOT, "apa-home"), ALMA_API_URL: "http://alma.test" };
+fs.mkdirSync(path.join(env.APA_HOME, "keys"), { recursive: true });
+fs.writeFileSync(path.join(env.APA_HOME, "keys", "alma.json"), JSON.stringify({ url: "http://127.0.0.1:9", token: "t" }));
 
 test("wake delivery has no silent default: unchosen and placeholder are reported with both routes explained", () => {
   for (const cfg of [null, { wakeMode: "choose" }, { wakeMode: "bogus" }]) {
@@ -20,10 +28,11 @@ test("wake delivery has no silent default: unchosen and placeholder are reported
   assert.deepEqual([off.ready, off.missing], [false, []]); // chosen on purpose: no complaint
 });
 
-test("environment variables no longer pick the route", async () => {
-  const r = wakeReadiness({ ...env, APA_ALMA_WAKE: "1", APA_WAKE_THREAD_ID: "th_x" }, null);
-  assert.equal(r.ready, false);
-  await assert.rejects(deliverToAlma("x", { env: { ...env, APA_WAKE_THREAD_ID: "th_x" }, config: null, fetchFn: async () => assert.fail("no request") }), /choose thread or inbound/);
+test("an unchosen route sends nothing, and a missing key is reported first", async () => {
+  await assert.rejects(deliverToAlma("x", { env, config: null, fetchFn: async () => assert.fail("no request") }), /choose thread or inbound/);
+  const noKey = wakeReadiness({ APA_HOME: path.join(ROOT, "empty") }, { wakeMode: "inbound" });
+  assert.equal(noKey.ready, false);
+  assert.match(noKey.missing[0].how.en, /apa login --as alma/);
 });
 
 test("thread mode posts the full text to the named thread; inbound posts to personal inbound", async () => {

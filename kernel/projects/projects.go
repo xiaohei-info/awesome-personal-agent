@@ -273,19 +273,16 @@ func WorkDir(cwd string, p *domain.Project, host string) (dir, refuse string) {
 // Scope 是映射的输入。Host 是本机主机名，由调用方提供。
 type Scope struct {
 	Flag string // --project
-	Env  string // APA_PROJECT
 	Cwd  string
 	Host string
 }
 
-// Resolve 返回作用域项目 id，空串表示无项目作用域。顺序：显式指定（Flag，再 Env）→
+// Resolve 返回作用域项目 id，空串表示无项目作用域。顺序：显式指定（Flag）→
 // 本机检出的最长前缀 → 不猜。显式指定的项目不存在是错误，不回退；同一最长前缀命中多个项目也是错误。
 func Resolve(tx *store.Tx, s Scope) (string, error) {
-	for _, id := range []string{s.Flag, s.Env} {
-		if id != "" {
-			p, err := Get(tx, id)
-			return p.ID, err
-		}
+	if s.Flag != "" {
+		p, err := Get(tx, s.Flag)
+		return p.ID, err
 	}
 	if s.Cwd == "" {
 		return "", nil

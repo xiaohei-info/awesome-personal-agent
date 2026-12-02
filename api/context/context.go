@@ -89,7 +89,7 @@ func (h *handlers) context(w http.ResponseWriter, r *http.Request, p *core.Princ
 	req := kcontext.Request{Session: p.Caller.Actor.Session,
 		Scope:   projects.Scope{Flag: q.Get("project"), Cwd: q.Get("path"), Host: q.Get("host")},
 		Item:    q.Get("item"),
-		Reader:  kcontext.Reader{Level: p.Caller.Level, Principal: p.Caller.Actor.Principal, Run: p.Caller.Actor.Run, Harness: p.Caller.Actor.Harness, Agent: p.Caller.Agent()},
+		Reader:  kcontext.Reader{Level: p.Caller.Level, Principal: p.Caller.Actor.Principal, Harness: p.Caller.Actor.Harness, Agent: p.Caller.Agent(), Unattended: p.Caller.Unattended, Targets: runTargets(p.Caller.Runs)},
 		Pending: h.sources(p)}
 	if req.Scope.Cwd != "" && req.Scope.Host == "" {
 		return invalid("host is required with path", "send the machine's host name")
@@ -268,4 +268,15 @@ func scopedPending(rs *readscope.Reader, tier func(string) (string, error), ps [
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// runTargets 是在途运行的目标事项（没有目标的运行不算）。
+func runTargets(runs []domain.Run) []string {
+	var out []string
+	for _, r := range runs {
+		if r.Target != "" {
+			out = append(out, r.Target)
+		}
+	}
+	return out
 }

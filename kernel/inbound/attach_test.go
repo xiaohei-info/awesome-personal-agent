@@ -23,7 +23,7 @@ import (
 
 var (
 	delegate = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "dlg", Via: domain.ViaCLI, Session: "s1"}, Level: authz.LevelDelegate, CredentialAgentID: "agent_dlg"}
-	runIdent = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run", Via: domain.ViaCLI, Run: "run_1"}, Level: authz.LevelRun}
+	runIdent = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run", Via: domain.ViaCLI, Run: "run_1"}, Level: authz.LevelDelegate, Unattended: true}
 )
 
 // attachEnv 在入站环境上接入建议处置命令与跟进消息归属（后续同线程消息据它回到目标事项）。

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 )
 
 type fx struct {
@@ -47,10 +47,10 @@ func (f *fx) apa(token string, want int, args ...string) baseline.Result {
 	return f.apaEnv(token, want, nil, args...)
 }
 
-// apaEnv 以 token 运行 apa，并追加环境变量（如 APA_SESSION、APA_RUN）。
-func (f *fx) apaEnv(token string, want int, env map[string]string, args ...string) baseline.Result {
+// apaEnv 以 token 运行 apa，global 是追加在 --as 之后的全局参数（如插件给的 --session）；期望退出码 want。
+func (f *fx) apaEnv(token string, want int, global []string, args ...string) baseline.Result {
 	f.t.Helper()
-	r := f.runApa(token, env, args...)
+	r := f.runApa(token, global, args...)
 	if r.Code != want {
 		f.t.Fatalf("apa %s 退出码 %d，期望 %d\nstdout: %s\nstderr: %s", strings.Join(args, " "), r.Code, want, r.Stdout, r.Stderr)
 	}
@@ -64,6 +64,35 @@ func (f *fx) webOK(method, path, body string, want int) string {
 		f.t.Fatalf("Web %s %s: HTTP %d（期望 %d）%s", method, path, r.Code, want, r.Body)
 	}
 	return r.Body
+}
+
+func qpath(s string) string { return url.PathEscape(s) }
+
+// runApa 以完全受控的环境运行 apa：环境不带继承的 APA_ 变量，只有 APA_HOME；token 存成其下的钥匙文件经 --as 选用，
+// global 追加在 --as 之后（如插件给的 --session）。带本人原话的命令按插件的写法带会话（与 baseline.Apa 一致）。
+func (f *fx) runApa(token string, global []string, args ...string) baseline.Result {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	env, lead, err := isolation.CLI(f.Home, f.URL, token)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if slices.Contains(args, "--evidence") && !slices.Contains(global, "--session") {
+		global = append(slices.Clone(global), "--session", "e2e-session")
+	}
+	cmd := exec.CommandContext(ctx, f.Bin["apa"], append(append(lead, global...), args...)...)
+	cmd.Env = env
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Run()
+	r := baseline.Result{Stdout: out.String(), Stderr: errb.String()}
+	if ee, ok := err.(*exec.ExitError); ok {
+		r.Code = ee.ExitCode()
+	} else if err != nil {
+		f.t.Fatalf("运行 apa %v: %v", args, err)
+	}
+	return r
 }
 
 func idOf(t *testing.T, stdout string) string {
@@ -133,48 +162,6 @@ func pytest(t *testing.T, file string, want ...string) string {
 	return out
 }
 
-func qpath(s string) string { return url.PathEscape(s) }
-
-// runApa 以完全由调用方给定的环境运行 apa：只带 APA_HOME、APA_URL 和 env（不像 baseline.Apa 那样替身会话变量），
-// 这样测试精确控制宿主插件会设置的 APA_HARNESS、APA_SESSION、APA_SESSION_KIND、APA_RUN。
-func (f *fx) runApa(token string, env map[string]string, args ...string) baseline.Result {
-	f.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, f.Bin["apa"], args...)
-	cmd.Env = append(os.Environ(), "APA_HOME="+f.Home, "APA_URL="+f.URL)
-	for _, kv := range []string{"APA_TOKEN", "APA_SESSION", "APA_SESSION_KIND", "APA_HARNESS", "APA_RUN"} {
-		cmd.Env = append(cmd.Env, kv+"=") // 清掉外层环境里可能存在的同名变量
-	}
-	if token != "" {
-		cmd.Env = append(cmd.Env, "APA_TOKEN="+token)
-	}
-	if slices.Contains(args, "--evidence") { // 带本人原话的命令按私聊上报，与 baseline.Apa 一致；测试要验证别的会话时在 env 里显式给出
-		env = maps.Clone(env)
-		if env == nil {
-			env = map[string]string{}
-		}
-		for k, v := range map[string]string{"APA_SESSION": "e2e-session", "APA_SESSION_KIND": "direct"} {
-			if _, ok := env[k]; !ok {
-				env[k] = v
-			}
-		}
-	}
-	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
-	r := baseline.Result{Stdout: out.String(), Stderr: errb.String()}
-	if ee, ok := err.(*exec.ExitError); ok {
-		r.Code = ee.ExitCode()
-	} else if err != nil {
-		f.t.Fatalf("运行 apa %v: %v", args, err)
-	}
-	return r
-}
-
 // declareSelfcheck 重新提交 harness 的无头运行声明并带上自检命令，在 Web 确认（新修订号）。
 func (f *fx) declareSelfcheck(harness string, selfcheck []string) {
 	f.t.Helper()
@@ -239,17 +226,30 @@ type wrapperResult struct {
 }
 
 // pluginWrapper 在"终端会话"宿主上下文替身里，经插件包（pluginRoot 下的 tools）的 CLI 包装运行一次 apa。
-// APA_BIN 是一个记录调用环境（只记 APA_HARNESS、APA_SESSION、APA_SESSION_KIND，不记凭据）后转给真 apa 的脚本。
+// 插件按默认设置调 PATH 上的 apa、用 Agent 名 hermes 的钥匙（apa --as hermes --session <会话>）：PATH 最前放一个记录
+// 调用参数与 APA_* 环境后转给真 apa 的同名脚本，token 存成 APA_HOME 下的 keys/hermes.json。旧版插件（v0.1，不在本仓库的
+// plugins 下）照旧从环境读地址与钥匙（APA_URL、APA_TOKEN、APA_BIN），只给它这些，它们会被当前 CLI 拒绝（退出码 2）。
 func (f *fx) pluginWrapper(pluginRoot, session, token string, args ...string) wrapperResult {
 	f.t.Helper()
 	logf := f.wrapperLogPath()
-	shim := filepath.Join(f.Root, "apa-recorder.sh")
-	body := fmt.Sprintf("#!/bin/sh\nenv | grep -E '^APA_(HARNESS|SESSION|SESSION_KIND)=' | sort > %q\nexec %q \"$@\"\n", logf, f.Bin["apa"])
+	shimDir := filepath.Join(f.Root, "apa-recorder")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	shim := filepath.Join(shimDir, "apa")
+	body := fmt.Sprintf("#!/bin/sh\n{ printf 'args:'; printf ' %%s' \"$@\"; echo; env | grep -E '^APA_' | grep -v '^APA_HOME=' | sort; } > %q\nexec %q \"$@\"\n", logf, f.Bin["apa"])
 	if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
+	if err := isolation.Agent(f.Home, "hermes", f.URL, token); err != nil {
+		f.t.Fatal(err)
+	}
 	cmd := exec.Command("python3", append([]string{"-I", filepath.Join(repoRoot(), "tests", "e2e", "hostplugin", "testdata", "wrapper_driver.py"), pluginRoot, session}, args...)...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + f.Root, "APA_HOME=" + f.Home, "APA_URL=" + f.URL, "APA_TOKEN=" + token, "APA_BIN=" + shim}
+	// TMPDIR 要带上：测试构建的 CLI 只认系统临时目录下的 APA_HOME（§20.4），macOS 的临时目录由它给出。
+	cmd.Env = []string{"PATH=" + shimDir + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + f.Root, "APA_HOME=" + f.Home, "TMPDIR=" + os.TempDir()}
+	if legacy := !strings.HasPrefix(pluginRoot, repoRoot()); legacy { // 旧版插件的写法：地址、钥匙与 apa 路径都从环境给
+		cmd.Env = append(cmd.Env, "APA_URL="+f.URL, "APA_TOKEN="+token, "APA_BIN="+shim)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		f.t.Fatalf("wrapper_driver: %v\n%s", err, out)
@@ -264,9 +264,9 @@ func (f *fx) pluginWrapper(pluginRoot, session, token string, args ...string) wr
 	return r
 }
 
-func (f *fx) wrapperLogPath() string { return filepath.Join(f.Root, "apa-recorder.env") }
+func (f *fx) wrapperLogPath() string { return filepath.Join(f.Root, "apa-recorder.log") }
 
-// wrapperEnvLog 是最近一次经包装工具调用 apa 时的 APA_* 环境记录。
+// wrapperEnvLog 是最近一次经包装工具调用 apa 时的参数（args: 行）与 APA_* 环境记录（APA_HOME 除外）。
 func (f *fx) wrapperEnvLog() string {
 	f.t.Helper()
 	b, err := os.ReadFile(f.wrapperLogPath())

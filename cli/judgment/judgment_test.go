@@ -15,6 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apijudgments "github.com/xiaohei-info/awesome-personal-agent/api/judgments"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -26,7 +27,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -43,11 +43,10 @@ func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 type rig struct {
-	t         *testing.T
-	st        *store.Store
-	au        *auth.Auth
-	srv       *core.Server
-	runSecret string // 目标事项 A 的运行凭据
+	t   *testing.T
+	st  *store.Store
+	au  *auth.Auth
+	srv *core.Server
 }
 
 func f64(v float64) *float64 { return &v }
@@ -58,7 +57,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, core.Module, projects.Module, clock.Module,
-		items.Module, runner.Module, proc.Module, runidentity.Module} {
+		items.Module, runner.Module, proc.Module, proc.RetiredCredentialModule} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -117,12 +116,7 @@ func newRig(t *testing.T) *rig {
 		if err := record.Put(tx, low); err != nil {
 			return err
 		}
-		run, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunTask, Target: a, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, now)
-		if err != nil {
-			return err
-		}
-		r.runSecret, err = runidentity.Issue(tx, run.ID, now)
-		return err
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +146,7 @@ type result struct {
 func (r *rig) apa(token string, args ...string) result {
 	r.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": token, "APA_HOME": r.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(r.t, "http://apa.test", token)}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: r.t.TempDir(), Stdin: strings.NewReader(""),
 		Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: handlerTransport{r.srv.Handler()}}}
 	return result{client.Main(args, env), out.String(), errb.String()}
@@ -176,17 +170,6 @@ func TestShowListsEveryLevelAndWhoDecided(t *testing.T) {
 	}
 	if low := r.apa(obs, "judgment", "show", "jd_low", "--pretty"); !strings.Contains(low.out, "p=0.05 ≤ low 0.15 → no") {
 		t.Fatalf("low: %s", low.out)
-	}
-}
-
-// ACT-JRC-05：运行凭据只带身份，目标事项与别的事项的记录都能读（§14.2）。
-func TestRunCredentialShowsAnyRecord(t *testing.T) {
-	r := newRig(t)
-	if res := r.apa(r.runSecret, "judgment", "show", "jd_mid"); res.code != 0 || !strings.Contains(res.out, `"jd_mid"`) {
-		t.Fatalf("target item's record: %+v", res)
-	}
-	if res := r.apa(r.runSecret, "judgment", "show", "jd_low"); res.code != 0 {
-		t.Fatalf("other record: %+v", res)
 	}
 }
 

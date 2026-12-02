@@ -28,7 +28,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 )
@@ -44,9 +43,8 @@ const secret = "ACC-INSTR-7"
 
 // 无头运行替身脚本：参数 1 是提示词，参数 2 是运行目录。
 var scripts = map[string]string{
-	// 记下提示词与运行凭据，等测试以运行凭据写回结果后再退出。
+	// 记下提示词，等测试以运行所属 Agent 的钥匙写回结果后再退出。
 	"receipt": `printf '%s' "$1" > "$2/prompt.seen"
-printf '%s' "$APA_TOKEN" > "$2/token"
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"session_id":"s","outcome":"done"}'
 `,
@@ -74,7 +72,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, instances.Module,
-		rules.Module, task.Module, executors.Module, proc.Module, runidentity.Module, delegation.Module, materials.Module} {
+		rules.Module, task.Module, executors.Module, proc.Module, delegation.Module, materials.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -113,11 +111,10 @@ func newEnv(t *testing.T) *env {
 	}
 	var svc *task.Service
 	e.disp = proc.New(st, config.Config{MaxSubprocesses: 2, MaxShortSubprocesses: 1}, proc.Options{
-		Env:      func(r domain.Run) map[string]string { return svc.Env(r) },
 		OnResult: func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 	})
 	t.Cleanup(e.disp.Close)
-	svc, err = task.New(task.Options{Store: st, Exec: e.x, Packs: e.ld, Queue: e.disp, RunsDir: e.runs, APIURL: "http://apa.local", Host: "this-host",
+	svc, err = task.New(task.Options{Store: st, Exec: e.x, Packs: e.ld, Queue: e.disp, RunsDir: e.runs, Host: "this-host",
 		Now: func() time.Time { return e.now }, OnError: func(run string, err error) { t.Errorf("settle %s: %v", run, err) }})
 	if err != nil {
 		t.Fatal(err)
@@ -476,8 +473,9 @@ func TestRunModeGivesInstructionThroughFileInRunDir(t *testing.T) {
 		t.Fatalf("materials lack the ledger snapshot or instance params: %s", mats)
 	}
 
-	// ACT-RTN-08：运行者以运行凭据写全 result，正常退出后内核代为转 done；证据记写回的对象。
-	id := runidentity.Identity{Secret: waitFile(t, filepath.Join(runDir, "token"))}
+	// ACT-RTN-08：运行者以所属 Agent 的钥匙写全 result，正常退出后内核代为转 done；证据记写回的对象。
+	waitFile(t, filepath.Join(runDir, "prompt.seen"))
+	id := agentKey(t, e.st, filepath.Base(runDir))
 	if _, err := e.do(id, "item.update", map[string]any{"id": it.ID, "spec": json.RawMessage(`{"result":"周报草稿"}`), "reason": "write"}); err != nil {
 		t.Fatal(err)
 	}
@@ -572,4 +570,22 @@ func TestRunModeWithoutInstructionNeedsInput(t *testing.T) {
 	if it := e.item(items[0].ID); it.Phase != domain.PhaseDropped || it.Ask != nil || !strings.Contains(e.dropReason(it.ID), "任务说明") {
 		t.Fatalf("item: %s %+v", it.Phase, it.Ask)
 	}
+}
+
+// agentKey 返回运行所属 Agent 自己的钥匙（经与 HTTP 入口相同的认证包装）：运行在途期间它按后台口径判（决定 108）。
+func agentKey(t *testing.T, st *store.Store, runID string) command.Identity {
+	t.Helper()
+	var rec proc.Record
+	if err := st.View(context.Background(), func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, runID); return }); err != nil {
+		t.Fatal(err)
+	}
+	au := auth.New(nil)
+	var secret string
+	if err := st.Update(context.Background(), func(tx *store.Tx) (err error) {
+		_, secret, err = au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: executors.AgentOf(rec.Run)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }

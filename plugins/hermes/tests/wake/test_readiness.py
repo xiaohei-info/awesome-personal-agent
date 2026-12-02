@@ -29,17 +29,19 @@ def hermes(monkeypatch):
     config.load_config_readonly = lambda: state["config"]
     for name, mod in {"hermes_cli": pkg, "hermes_cli.plugins": plugins, "hermes_cli.config": config}.items():
         monkeypatch.setitem(sys.modules, name, mod)
-    for k in ("APA_WAKE_SESSION_KEY", "APA_URL", "APA_TOKEN"):
-        monkeypatch.delenv(k, raising=False)
     return state
+
+
+def key_file(name="hermes"):
+    import os
+    return pathlib.Path(os.environ["APA_HOME"]) / "keys" / f"{name}.json"
 
 
 def ready(hermes, monkeypatch):
     hermes["plugins"] = [{"name": "apa-wake", "key": "apa-wake", "enabled": True, "error": None}]
-    hermes["config"] = {"plugins": {"entries": {"apa-wake": {"allow_gateway_injection": True}}}}
-    monkeypatch.setenv("APA_WAKE_SESSION_KEY", "agent:main")
-    monkeypatch.setenv("APA_URL", "http://127.0.0.1:1")
-    monkeypatch.setenv("APA_TOKEN", "t")
+    hermes["config"] = {"plugins": {"entries": {"apa-wake": {"allow_gateway_injection": True, "settings": {"session_key": "agent:main"}}}}}
+    key_file().parent.mkdir(parents=True, exist_ok=True)
+    key_file().write_text('{"url": "http://127.0.0.1:1", "token": "t"}')  # what `apa login --as hermes` writes
 
 
 def test_everything_in_place_means_nothing_missing(r, hermes, monkeypatch):
@@ -50,9 +52,10 @@ def test_everything_in_place_means_nothing_missing(r, hermes, monkeypatch):
 @pytest.mark.parametrize("break_it, gap", [
     (lambda h, m: h.update(plugins=[]), "plugin_off"),
     (lambda h, m: h.update(plugins=[{"name": "apa-wake", "key": "apa-wake", "enabled": True, "error": "boom"}]), "plugin_off"),
-    (lambda h, m: m.delenv("APA_WAKE_SESSION_KEY"), "no_session"),
-    (lambda h, m: h.update(config={"plugins": {"entries": {"apa-wake": {"allow_gateway_injection": "yes"}}}}), "injection_denied"),
-    (lambda h, m: m.delenv("APA_TOKEN"), "no_key"),
+    (lambda h, m: h["config"]["plugins"]["entries"]["apa-wake"].pop("settings"), "no_session"),
+    (lambda h, m: h["config"]["plugins"]["entries"]["apa-wake"].update(allow_gateway_injection="yes"), "injection_denied"),
+    (lambda h, m: key_file().unlink(), "no_key"),
+    (lambda h, m: h["config"]["plugins"]["entries"].update({"apa-core": {"settings": {"agent": "other"}}}), "no_key"),
 ])
 def test_each_missing_item_is_named(r, hermes, monkeypatch, break_it, gap):
     ready(hermes, monkeypatch)
@@ -63,22 +66,20 @@ def test_each_missing_item_is_named(r, hermes, monkeypatch, break_it, gap):
 def test_without_hermes_everything_is_missing_in_order(r, monkeypatch):
     for name in ("hermes_cli", "hermes_cli.plugins", "hermes_cli.config"):
         monkeypatch.setitem(sys.modules, name, None)  # import fails
-    for k in ("APA_WAKE_SESSION_KEY", "APA_URL", "APA_TOKEN"):
-        monkeypatch.delenv(k, raising=False)
     assert r.current() == ["plugin_off", "no_session", "injection_denied", "no_key"]
 
 
 def test_apa_wake_itself_passes_enabled_and_its_key(r, hermes, monkeypatch):
     ready(hermes, monkeypatch)
     hermes["plugins"] = []
-    hermes["config"] = {"plugins": {"entries": {"user/apa-wake": {"allow_gateway_injection": True}}}}
+    hermes["config"] = {"plugins": {"entries": {"user/apa-wake": {"allow_gateway_injection": True, "settings": {"session_key": "s"}}}}}
     assert r.current(enabled=True, key="user/apa-wake") == []
 
 
 def test_texts_are_product_language_and_config_keys_only_in_how(r):
     for g in r.missing(list(r.GAPS)):
         assert g["zh"] and g["en"] and g["how"]["zh"] and g["how"]["en"]
-        assert "APA_" not in g["zh"] + g["en"] and "allow_gateway_injection" not in g["zh"] + g["en"]
+        assert "APA_" not in str(g) and "allow_gateway_injection" not in g["zh"] + g["en"]  # no environment variable anywhere
 
 
 def test_in_gateway_is_hermes_live_gateway_injector(r, hermes, monkeypatch):

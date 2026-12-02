@@ -32,7 +32,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -117,9 +116,9 @@ on_undecided: "no"
 
 // 无头运行替身脚本：参数 1 是提示词，参数 2 是运行目录。
 var scripts = map[string]string{
-	// 记下提示词与运行凭据，等测试经 CLI 路径回执后再退出，并在 stdout 末段写摘要。
+	// 记下提示词，等测试经 CLI 路径（运行所属 Agent 的钥匙）回执后再退出，并在 stdout 末段写摘要。
 	"receipt": `printf '%s' "$1" > "$2/prompt.seen"
-printf '%s' "$APA_TOKEN" > "$2/token"
+printf started > "$2/started"
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"session_id":"sess-cli","outcome":"done"}'
 `,
@@ -131,8 +130,8 @@ echo '{"session_id":"sess-cli","outcome":"done"}'
 	"exit1":    "exit 1\n",
 	"hang":     "sleep 30\n",
 	"declined": `echo '{"session_id":"s","outcome":"needs_review"}'` + "\n",
-	// 等测试以运行凭据写完账本再退出；末行只带会话 id，不带 outcome（有的 harness 的结果事件就是这样）。
-	"noOutcome": `printf '%s' "$APA_TOKEN" > "$2/token"
+	// 等测试以运行所属 Agent 的钥匙写完账本再退出；末行只带会话 id，不带 outcome（有的 harness 的结果事件就是这样）。
+	"noOutcome": `printf started > "$2/started"
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"type":"result","session_id":"sess-x","exit_code":0}'
 `,
@@ -170,7 +169,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, executors.Module, runner.Module, registry.Module, proc.Module, runidentity.Module, delegation.Module, materials.Module, summaries.Module, Module} {
+		items.Module, executors.Module, runner.Module, registry.Module, proc.Module, delegation.Module, materials.Module, summaries.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -214,12 +213,11 @@ func setup(t *testing.T) *env {
 	}
 	var svc *Service
 	e.disp = proc.New(st, config.Config{MaxSubprocesses: 2, MaxShortSubprocesses: 1}, proc.Options{
-		Env:      func(r domain.Run) map[string]string { return svc.Env(r) },
 		Now:      e.clock,
 		OnResult: func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 	})
 	t.Cleanup(e.disp.Close)
-	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.disp, RunsDir: e.runs, APIURL: "http://apa.local", WebBase: "http://web.example", Host: "this-host", Now: func() time.Time { return t0 },
+	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.disp, RunsDir: e.runs, WebBase: "http://web.example", Host: "this-host", Now: func() time.Time { return t0 },
 		OnError: func(_ string, err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +359,7 @@ func askOptionIDs(it domain.Item) []string {
 }
 
 // ACT-CAS-03、ACT-OUT-08、ACT-INJ-01：先建目标事项；提示词只含固定模板和事项 id，外部正文只在资料文件；
-// 运行者持运行凭据经 CLI 回执；已有 CLI 回执时 stdout 只用来取会话 id，回执不重复生效。
+// 运行者用所属 Agent 的钥匙经 CLI 回执；已有 CLI 回执时 stdout 只用来取会话 id，回执不重复生效。
 func TestCLIReceiptKeepsExternalBodyOutOfPrompt(t *testing.T) {
 	e := setup(t)
 	e.harness("hx", "receipt")
@@ -373,8 +371,7 @@ func TestCLIReceiptKeepsExternalBodyOutOfPrompt(t *testing.T) {
 		t.Fatalf("target item not created first: %+v", it)
 	}
 	runDir := filepath.Join(e.runs, out.Run)
-	secret := waitFile(t, filepath.Join(runDir, "token"))
-	id := runidentity.Identity{Secret: secret}
+	id := e.keyFor(runDir)
 	e.must(id, "item.transition", map[string]any{"id": out.Item, "to": "done", "reason": "brief written", "evidence": "x"})
 	if err := os.WriteFile(filepath.Join(runDir, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -421,9 +418,10 @@ func TestCLIReceiptKeepsExternalBodyOutOfPrompt(t *testing.T) {
 	if evs := e.agentEvents(out.Item); len(evs) != 1 {
 		t.Fatalf("agent events: %d", len(evs))
 	}
-	// 运行结束后运行凭据失效。
-	if _, err := e.do(id, "item.transition", map[string]any{"id": out.Item, "to": "open", "reason": "r"}); err == nil {
-		t.Fatal("run credential still valid after the run ended")
+	// 运行结束后这把钥匙不再按后台口径判（决定 108）。
+	var c command.Caller
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { c, err = id.Authenticate(tx); return }); err != nil || c.Unattended {
+		t.Fatalf("after the run the key is attended again: %+v %v", c, err)
 	}
 }
 
@@ -496,15 +494,15 @@ func TestNoReceiptIsFailure(t *testing.T) {
 	}
 }
 
-// runWithCredential 拉起 noOutcome 替身，让 act 持这次运行的凭据写账本，再让运行正常退出。
-func (e *env) runWithCredential(t Task, act func(id runidentity.Identity, item string)) string {
+// runWith 拉起 noOutcome 替身，让 act 在运行窗口里写账本（通常用运行所属 Agent 的钥匙），再让运行正常退出。
+func (e *env) runWith(t Task, act func(id command.Identity, item string)) string {
 	e.t.Helper()
 	out, err := e.svc.Launch(bg, t)
 	if err != nil || out.Run == "" {
 		e.t.Fatalf("launch: %+v %v", out, err)
 	}
 	runDir := filepath.Join(e.runs, out.Run)
-	act(runidentity.Identity{Secret: waitFile(e.t, filepath.Join(runDir, "token"))}, out.Item)
+	act(e.keyFor(runDir), out.Item)
 	if err := os.WriteFile(filepath.Join(runDir, "go"), nil, 0o600); err != nil {
 		e.t.Fatal(err)
 	}
@@ -527,11 +525,11 @@ var (
 )
 
 // §8.4：结果在账本里的任务没有 PR 可附，报 done 会被拒绝，运行者只好报 progress；stdout 又没有 outcome。
-// 结果已经用运行凭据写回，内核代为转 done，证据指向这次运行，会话 id 仍从末行取。
+// 结果已经用运行所属 Agent 的常驻钥匙写回（12-02 简报的情形），内核代为转 done，证据指向这次运行，会话 id 仍从末行取。
 func TestRunWriteBackIsTheReceipt(t *testing.T) {
 	e := setup(t)
 	e.harness("hx", "noOutcome")
-	item := e.runWithCredential(e.task("hx", "write-brief"), func(id runidentity.Identity, item string) {
+	item := e.runWith(e.task("hx", "write-brief"), func(id command.Identity, item string) {
 		e.must(id, "item.update", specIn(item))
 		if _, err := e.do(id, "delegate.report", doneNoEvidence(item)); err == nil {
 			t.Fatal("done without evidence must stay refused (§6.14)")
@@ -570,7 +568,7 @@ func TestRunMaterialCommitIsTheReceipt(t *testing.T) {
 	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "p"}).Value, &ref)
 	tk := e.task("hx", "material")
 	tk.Project = ref.ID
-	item := e.runWithCredential(tk, func(id runidentity.Identity, _ string) {
+	item := e.runWith(tk, func(id command.Identity, _ string) {
 		e.must(id, "material.commit", map[string]any{"kind": "guideline", "title": "g", "project": ref.ID, "content": "c", "reason": "draft"})
 	})
 	if it := e.item(item); it.Phase != domain.PhaseDone {
@@ -581,21 +579,21 @@ func TestRunMaterialCommitIsTheReceipt(t *testing.T) {
 // §8.4：拿不到回执时，needs_input 的问题要写明运行实际留下了什么；报过 blocked 的不代转。
 func TestMissingReceiptSaysWhatTheRunDid(t *testing.T) {
 	for name, tc := range map[string]struct {
-		act  func(e *env, id runidentity.Identity, item string)
+		act  func(e *env, id command.Identity, item string)
 		want string
 	}{
-		"nothing": {func(*env, runidentity.Identity, string) {}, "没有用运行凭据写过账本"},
-		"progress": {func(e *env, id runidentity.Identity, item string) {
+		"nothing": {func(*env, command.Identity, string) {}, "目标事项没有被写回"},
+		"progress": {func(e *env, id command.Identity, item string) {
 			e.must(id, "delegate.report", reportIn(item, "progress"))
 		}, "只报了进展"},
-		"rejected": {func(e *env, id runidentity.Identity, item string) {
+		"rejected": {func(e *env, id command.Identity, item string) {
 			_, _ = e.do(id, "delegate.report", doneNoEvidence(item))
 		}, "reporting done needs result evidence"},
-		"blocked after writing": {func(e *env, id runidentity.Identity, item string) {
+		"blocked after writing": {func(e *env, id command.Identity, item string) {
 			e.must(id, "item.update", specIn(item))
 			e.must(id, "delegate.report", reportIn(item, "blocked"))
 		}, "报告受阻"},
-		"spec cleared": {func(e *env, id runidentity.Identity, item string) {
+		"spec cleared": {func(e *env, id command.Identity, item string) {
 			e.must(id, "item.update", specIn(item))
 			e.must(id, "item.update", map[string]any{"id": item, "spec": map[string]any{}, "reason": "clear"})
 		}, "缺 spec.period"},
@@ -603,7 +601,7 @@ func TestMissingReceiptSaysWhatTheRunDid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
 			e.harness("hx", "noOutcome")
-			item := e.runWithCredential(e.task("hx", "write-brief"), func(id runidentity.Identity, item string) { tc.act(e, id, item) })
+			item := e.runWith(e.task("hx", "write-brief"), func(id command.Identity, item string) { tc.act(e, id, item) })
 			it := e.item(item)
 			if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || !strings.Contains(it.Ask.Question, tc.want) {
 				t.Fatalf("want %q in: %+v %+v", tc.want, it.Phase, it.Ask)
@@ -633,7 +631,7 @@ func TestDeclaredResultFieldsDecideDone(t *testing.T) {
 			t.Run(tmpl+"/"+name, func(t *testing.T) {
 				e := setup(t)
 				e.harness("hx", "noOutcome")
-				item := e.runWithCredential(e.task("hx", tmpl), func(id runidentity.Identity, item string) {
+				item := e.runWith(e.task("hx", tmpl), func(id command.Identity, item string) {
 					e.must(id, "item.update", map[string]any{"id": item, "spec": json.RawMessage(tc.spec), "reason": "write"})
 				})
 				it := e.item(item)
@@ -666,7 +664,7 @@ func TestOnlyTheDeclaredResultCounts(t *testing.T) {
 		_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "p"}).Value, &ref)
 		tk := e.task("hx", "write-brief")
 		tk.Project = ref.ID
-		item := e.runWithCredential(tk, func(id runidentity.Identity, _ string) {
+		item := e.runWith(tk, func(id command.Identity, _ string) {
 			e.must(id, "material.commit", map[string]any{"kind": "guideline", "title": "g", "project": ref.ID, "content": "c", "reason": "draft"})
 		})
 		if it := e.item(item); it.Phase != domain.PhaseNeedsInput || !strings.Contains(it.Ask.Question, "缺 spec.period") {
@@ -676,7 +674,7 @@ func TestOnlyTheDeclaredResultCounts(t *testing.T) {
 	t.Run("spec on a template declaring material", func(t *testing.T) {
 		e := setup(t)
 		e.harness("hx", "noOutcome")
-		item := e.runWithCredential(e.task("hx", "material"), func(id runidentity.Identity, item string) { e.must(id, "item.update", specIn(item)) })
+		item := e.runWith(e.task("hx", "material"), func(id command.Identity, item string) { e.must(id, "item.update", specIn(item)) })
 		if it := e.item(item); it.Phase != domain.PhaseNeedsInput || !strings.Contains(it.Ask.Question, "缺 材料修订") {
 			t.Fatalf("item: %s %+v", it.Phase, it.Ask)
 		}
@@ -684,7 +682,7 @@ func TestOnlyTheDeclaredResultCounts(t *testing.T) {
 	t.Run("spec on a template declaring nothing", func(t *testing.T) {
 		e := setup(t)
 		e.harness("hx", "noOutcome")
-		item := e.runWithCredential(e.task("hx", "brief"), func(id runidentity.Identity, item string) { e.must(id, "item.update", specIn(item)) })
+		item := e.runWith(e.task("hx", "brief"), func(id command.Identity, item string) { e.must(id, "item.update", specIn(item)) })
 		if it := e.item(item); it.Phase != domain.PhaseNeedsInput || !strings.Contains(it.Ask.Question, "没有写回模板声明的结果") {
 			t.Fatalf("item: %s %+v", it.Phase, it.Ask)
 		}
@@ -711,7 +709,7 @@ func TestDelegationChildIsNotClosedByWriteBack(t *testing.T) {
 	_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "delegation", "title": "c", "phase": "open", "assignee": systemPrincipal, "reason": "r"}).Value, &ref)
 	tk := e.task("hx", "write-brief")
 	tk.Target = ref.ID
-	item := e.runWithCredential(tk, func(id runidentity.Identity, item string) { e.must(id, "item.update", specIn(item)) })
+	item := e.runWith(tk, func(id command.Identity, item string) { e.must(id, "item.update", specIn(item)) })
 	if it := e.item(item); it.Phase != domain.PhaseNeedsInput {
 		t.Fatalf("phase %s", it.Phase)
 	}
@@ -1222,21 +1220,10 @@ func TestChainTripOnRuleItemAsksOwner(t *testing.T) {
 	}
 }
 
-// 运行凭据签发失败时不注入空凭据（Env 返回 nil 并报告）；非任务型运行不签发。
-func TestEnvOnlyForLiveTaskRuns(t *testing.T) {
+// 非任务型运行的收尾忽略，不触碰账本。
+func TestSettleIgnoresOtherRuns(t *testing.T) {
 	e := setup(t)
-	if env := e.svc.Env(domain.Run{ID: "run_x", Category: domain.RunSource}); env != nil {
-		t.Fatalf("env for non-task run: %v", env)
-	}
-	if env := e.svc.Env(domain.Run{ID: "run_missing", Category: domain.RunTask, Target: "nope"}); env != nil {
-		t.Fatalf("env for unknown run: %v", env)
-	}
-	select {
-	case <-e.errs:
-	default:
-		t.Fatal("credential failure not reported")
-	}
-	e.svc.Settle(bg, proc.Result{Run: domain.Run{Category: domain.RunSource}}) // 忽略，不触碰账本
+	e.svc.Settle(bg, proc.Result{Run: domain.Run{Category: domain.RunSource}})
 	var ok bool
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) { _, ok, err = SessionOf(tx, "nope"); return })
 	if ok {
@@ -1244,7 +1231,17 @@ func TestEnvOnlyForLiveTaskRuns(t *testing.T) {
 	}
 }
 
-// 规则→任务型运行→运行者写回→规则的回环：规则拉起加一、运行凭据的写回加一、结束记录沿用，逐轮上升，
+// §8.4：交差只看运行窗口里目标事项被写成了什么，不看是谁写的：本人在运行期间写全了结果也算。
+func TestResultWrittenByAnyoneDuringTheRunCounts(t *testing.T) {
+	e := setup(t)
+	e.harness("hx", "noOutcome")
+	item := e.runWith(e.task("hx", "write-brief"), func(_ command.Identity, item string) { e.must(owner, "item.update", specIn(item)) })
+	if it := e.item(item); it.Phase != domain.PhaseDone {
+		t.Fatalf("item: %+v %+v", it.Phase, it.Ask)
+	}
+}
+
+// 规则→任务型运行→运行者写回→规则的回环：规则拉起加一、运行在途时所属 Agent 钥匙的写回加一、结束记录沿用，逐轮上升，
 // 到阈值后只记录不派发并留下熔断告警；直接调用（生成型）取同一深度。
 func TestRuleTaskLoopTripsAtThreshold(t *testing.T) {
 	e := setup(t)
@@ -1276,7 +1273,7 @@ func TestRuleTaskLoopTripsAtThreshold(t *testing.T) {
 		seen[r.ID] = true
 		depths = append(depths, r.ChainDepth)
 		dir := filepath.Join(e.runs, r.ID)
-		e.must(runidentity.Identity{Secret: waitFile(t, filepath.Join(dir, "token"))}, "item.update", map[string]any{"id": r.Target, "summary": "brief", "reason": "write back"})
+		e.must(e.keyFor(dir), "item.update", map[string]any{"id": r.Target, "summary": "brief", "reason": "write back"})
 		if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1667,4 +1664,24 @@ func (e *env) listItems() (out []domain.Item) {
 		e.t.Fatal(err)
 	}
 	return out
+}
+
+// keyFor 等运行目录里的替身起来后，返回运行所属 Agent 自己的钥匙（经与 HTTP 入口相同的认证包装）：
+// 运行在途期间它按后台口径判（决定 108）。
+func (e *env) keyFor(runDir string) command.Identity {
+	e.t.Helper()
+	waitFile(e.t, filepath.Join(runDir, "started"))
+	var rec proc.Record
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, filepath.Base(runDir)); return }); err != nil {
+		e.t.Fatal(err)
+	}
+	au := auth.New(nil)
+	var secret string
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
+		_, secret, err = au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: executors.AgentOf(rec.Run)})
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }

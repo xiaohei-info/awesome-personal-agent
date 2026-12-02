@@ -363,7 +363,7 @@ type sourceView struct {
 	Outbound       outboundView `json:"outbound"`
 }
 
-// sourceShow 是 `APA_TOKEN=$OBS apa source show <id>`。
+// sourceShow 是以 OBS 运行 `apa source show <id>`。
 func (k *kit) sourceShow(id string) sourceView {
 	k.t.Helper()
 	var s sourceView
@@ -380,7 +380,7 @@ type judgmentView struct {
 	} `json:"levels"`
 }
 
-// judgment 是 `APA_TOKEN=$OBS apa judgment show <id>`。
+// judgment 是以 OBS 运行 `apa judgment show <id>`。
 func (k *kit) judgment(id string) judgmentView {
 	k.t.Helper()
 	if id == "" {

@@ -33,13 +33,12 @@ func code(d Decision) domain.Code {
 	return d.Err.Code
 }
 
-// 只有本人的事不看权限卡：全部开放的 Agent、运行凭据、内核自己做都是 20（hard_line），链接落在设置页；
+// 只有本人的事不看权限卡：全部开放的 Agent、内核自己做都是 20（hard_line），链接落在设置页；
 // 内核自己也做不了后果较大的组；Web 本人没再输口令是 reauth_required，输过才放行。
 func TestOwnerOnlyIgnoresTheCard(t *testing.T) {
 	p := policy.Default()
 	for _, r := range []Request{
 		req(LevelDelegate, agent, ActionChangeSettings, GroupOwner, open),
-		req(LevelRun, agent, ActionChangeSettings, GroupOwner, open),
 		req(LevelDelegate, system, ActionChangeSettings, GroupOwner, open),
 		req(LevelDelegate, system, ActionChangeSettings, GroupPurge, open),
 		req(LevelDelegate, agent, ActionChangeSettings, GroupInternal, open),
@@ -74,8 +73,6 @@ func TestScopeIsTheKey(t *testing.T) {
 		{req(LevelObserver, agent, ActionUpdateOwn, GroupOrganize, open), domain.CodePermissionDenied},
 		{req(LevelObserver, agent, ActionCreateProposed, GroupOrganize, open), ""},
 		{req(LevelWorker, agent, ActionUpdateOwn, GroupOrganize, open), domain.CodePermissionDenied}, // 不是自己的事项
-		{req(LevelRun, agent, ActionEditAnyItem, GroupOrganize, open), ""},                           // 运行凭据与 delegate 钥匙范围相同
-		{req(LevelRun, agent, ActionChangeSettings, GroupRules, open), ""},
 		{req(LevelDelegate, agent, ActionWebRead, GroupView, open), domain.CodePermissionDenied},
 		{req(LevelDelegate, agent, ActionEditAnyItem, GroupOrganize, policy.DefaultCard()), ""},
 		// 无效级别一律范围外：未知级别、空级别、非本人在 Web 之外自称 web。
@@ -109,9 +106,6 @@ func TestCardOpensEachGroup(t *testing.T) {
 		}
 		if d := Decide(p, req(LevelDelegate, agent, ActionChangeSettings, Group(g), open)); d.Err != nil {
 			t.Fatalf("%s open: %+v", g, d.Err)
-		}
-		if d := Decide(p, req(LevelRun, agent, ActionChangeSettings, Group(g), open)); d.Err != nil {
-			t.Fatalf("%s open for a run of the same Agent: %+v", g, d.Err)
 		}
 	}
 	late := req(LevelDelegate, agent, ActionChangeSettings, GroupPurge, open)

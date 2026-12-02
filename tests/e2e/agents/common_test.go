@@ -4,6 +4,7 @@ package agents
 
 import (
 	"encoding/json"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,13 +12,14 @@ import (
 	"testing"
 )
 
-// apaBaseEnv 是 apa 子命令的基础环境（与 baseline.Env 的做法一致，但可由调用方追加会话变量）。
-func (f *fx) apaBaseEnv(token string, _ []string) []string {
-	env := append(os.Environ(), "APA_HOME="+f.Home, "APA_URL="+f.URL)
-	if token != "" {
-		env = append(env, "APA_TOKEN="+token)
+// apaBaseEnv 是 apa 子命令的环境与前置全局参数（与 baseline.Env 的做法一致：钥匙存成 APA_HOME 下的文件经 --as 选用）；
+// global 是追加在 --as 之后的全局参数（如插件给的 --session <会话>）。
+func (f *fx) apaBaseEnv(token string, global []string) ([]string, []string) {
+	env, lead, err := isolation.CLI(f.Home, f.URL, token)
+	if err != nil {
+		f.t.Fatal(err)
 	}
-	return env
+	return env, append(lead, global...)
 }
 
 func (f *fx) tmpFile(name, content string) string {

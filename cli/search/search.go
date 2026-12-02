@@ -84,11 +84,8 @@ func run(c *client.Ctx, args []string) error {
 	return c.Print(out)
 }
 
-// here 是当前所在的项目（APA_PROJECT，其次当前目录的映射），只用于加权；查不到就不加。
+// here 是当前所在的项目（当前目录的映射），只用于加权；查不到就不加。
 func here(c *client.Ctx) string {
-	if p := c.Project(); p != "" {
-		return p
-	}
 	cwd, _ := os.Getwd()
 	host, _ := os.Hostname()
 	if cwd == "" || host == "" {

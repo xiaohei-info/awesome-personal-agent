@@ -93,7 +93,7 @@ func TestBatchCarriesSameConversation(t *testing.T) {
 		t.Fatalf("another conversation must stay queued: %+v", ev)
 	}
 
-	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:" + run.Run.ID, Via: domain.ViaCLI}, Level: authz.LevelRun}
+	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:" + run.Run.ID, Via: domain.ViaCLI}, Level: authz.LevelDelegate, Unattended: true}
 	p, err := e.svc.ProposeInto(bg, agent, "ev_3", "")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestAgentSettleNeedsOwnReason(t *testing.T) {
 	if err := e.svc.TickQueue(bg); err != nil {
 		t.Fatal(err)
 	}
-	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r", Via: domain.ViaCLI}, Level: authz.LevelRun}
+	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:r", Via: domain.ViaCLI}, Level: authz.LevelDelegate, Unattended: true}
 	for _, cmd := range []string{CmdIgnoreUnjudged, CmdRemind} {
 		if _, err := e.do(agent, cmd, "", map[string]any{"event": "ev_a"}); err == nil || !strings.Contains(err.Error(), "reason is required") {
 			t.Fatalf("%s without a reason must be refused for an agent: %v", cmd, err)

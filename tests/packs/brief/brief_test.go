@@ -27,7 +27,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -56,7 +55,7 @@ func newEnv(t *testing.T, dataDir string) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, instances.Module,
-		rules.Module, direct.Module, task.Module, executors.Module, proc.Module, runidentity.Module,
+		rules.Module, direct.Module, task.Module, executors.Module, proc.Module,
 		sregistry.Module, runner.Module, summaries.Module} { // 后三个只为任务型简报取"知会"一节的资料
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)

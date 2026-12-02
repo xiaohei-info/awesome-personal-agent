@@ -56,7 +56,7 @@ func TestFlowChatAnswer(t *testing.T) {
 		contains(t, "apa decide 参数", dec.Args, "--option B", "就选方案 B")
 		eq(t, "apa decide 退出码", dec.Code, 0)
 		if dec.Session == "" || dec.Session != s.ID {
-			t.Errorf("apa decide 应带本会话引用 APA_SESSION=%s，实际 %q", s.ID, dec.Session)
+			t.Errorf("apa decide 应带本会话引用 --session %s，实际 %q", s.ID, dec.Session)
 		}
 		var resolved *event
 		for _, e := range f.events(id, "decision.resolved") {
@@ -111,8 +111,7 @@ func TestFlowChatAnswer(t *testing.T) {
 				t.Errorf("agent 应把 Web 链接交给本人: %s", r.Final)
 			}
 		}
-		t.Setenv("APA_SESSION", s4.ID)
-		k := f.apa(f.DEL, 20, "decide", fin, "--option", "A", "--evidence", "同意")
+		k := f.apa(f.DEL, 20, "--session", s4.ID, "decide", fin, "--option", "A", "--evidence", "同意")
 		contains(t, "退出码 20 的 code", k.Stderr, `"code":"web_only"`)
 		eq(t, "事项阶段（仍待决）", f.phase(fin), "needs_input")
 		eq(t, "决策被回答次数", len(f.events(fin, "decision.resolved")), 0)

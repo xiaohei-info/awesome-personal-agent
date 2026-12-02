@@ -1,4 +1,4 @@
 name: apa-core
 version: 0.2.0
-description: "APA: standing instructions (apa guide --template) as a Hermes system prompt section, and the session identity (APA_SESSION, APA_HARNESS) on every terminal command of the session."
+description: "APA: standing instructions (apa guide --template) as a Hermes system prompt section. Its settings (agent, apa_bin) name the APA key and executable every APA plugin uses."
 author: awesome-personal-agent

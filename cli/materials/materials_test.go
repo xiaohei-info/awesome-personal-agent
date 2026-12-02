@@ -22,6 +22,7 @@ import (
 	apiproj "github.com/xiaohei-info/awesome-personal-agent/api/projects"
 	apisearch "github.com/xiaohei-info/awesome-personal-agent/api/search"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/context"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/materials"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/search"
@@ -37,6 +38,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/hosted"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	km "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/search"
@@ -59,7 +61,7 @@ func newKernel(t *testing.T) *kernel {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, kdelivery.Module, kcontext.Module, km.Module, search.Module, runner.Module, hosted.Module, core.Module, executors.Module, delegation.Module} {
+		items.Module, kdelivery.Module, kcontext.Module, km.Module, search.Module, runner.Module, hosted.Module, proc.Module, core.Module, executors.Module, delegation.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +140,7 @@ func (r run) json(t *testing.T) map[string]any {
 func (k *kernel) apa(kind auth.Kind, args ...string) run {
 	k.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": k.url, "APA_TOKEN": k.tokens[kind], "APA_HOME": k.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(k.t, k.url, k.tokens[kind])}
 	code := client.Main(args, client.Env{Getenv: func(s string) string { return vars[s] }, UserHome: k.t.TempDir(),
 		Stdin: strings.NewReader("from stdin body"), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
 	return run{code, out.String(), errb.String()}

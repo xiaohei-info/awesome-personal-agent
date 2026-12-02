@@ -28,11 +28,13 @@ type ExtKey struct {
 type Facts struct {
 	Policy       policy.Policy
 	Sources      []domain.Source
-	Inbox        *domain.Project // 内置 Inbox 项目（用于外部端点下检查对话捕获外发范围，§14.14）
+	Inbox        *domain.Project    // 内置 Inbox 项目（用于外部端点下检查对话捕获外发范围，§14.14）
 	Declarations []executors.Record // 生效的声明
 	ExtKeys      []ExtKey
-	Seen         map[string]time.Time // 见 Seen：subject → 最近一次见到
-	Backlog      map[string]int       // 投递路由 → 还没送出的投递数
+	// AgentKeys 是每个 Agent（声明键，policy.AgentKey）名下没吊销、不在轮换到期中的 worker / delegate / observer 钥匙数。
+	AgentKeys map[string]int
+	Seen      map[string]time.Time // 见 Seen：subject → 最近一次见到
+	Backlog   map[string]int       // 投递路由 → 还没送出的投递数
 	// 连接与凭据（ReadConnections 填写；没读过时不出这两项检查）。
 	ConnectionsRead bool
 	Connections     []connections.Connection
@@ -68,9 +70,19 @@ func ReadFacts(ctx context.Context, st *store.Store) (f Facts, err error) {
 		if err != nil {
 			return err
 		}
+		f.AgentKeys = map[string]int{}
 		for _, c := range creds {
 			if c.Kind == auth.Ext && c.RevokedAt.IsZero() {
 				f.ExtKeys = append(f.ExtKeys, ExtKey{ID: c.ID, Scope: c.Scope, Label: c.Label})
+			}
+			if (c.Kind == auth.Worker || c.Kind == auth.Delegate || c.Kind == auth.Observer) && c.RevokedAt.IsZero() && c.ExpiresAt.IsZero() {
+				agent := c.AgentID // 与 command.Caller.Agent 同口径：绑定的另一份声明，否则所属程序
+				if agent == "" {
+					agent = c.Harness
+				}
+				if agent != "" {
+					f.AgentKeys[policy.AgentKey(agent)]++
+				}
 			}
 		}
 		if f.AuthzSwitched, err = policy.Switched(tx); err != nil {

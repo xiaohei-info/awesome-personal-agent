@@ -14,10 +14,12 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apievents "github.com/xiaohei-info/awesome-personal-agent/api/events"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventfeed"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	_ "modernc.org/sqlite"
@@ -45,7 +47,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, core.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, proc.Module, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +99,7 @@ type result struct {
 func (r *rig) apaWith(rt http.RoundTripper, token string, args ...string) result {
 	r.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": "http://apa.test", "APA_TOKEN": token, "APA_HOME": r.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(r.t, "http://apa.test", token)}
 	env := client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: r.t.TempDir(), Stdin: strings.NewReader(""),
 		Stdout: &out, Stderr: &errb, HTTP: &http.Client{Transport: rt}}
 	return result{client.Main(args, env), out.String(), errb.String()}

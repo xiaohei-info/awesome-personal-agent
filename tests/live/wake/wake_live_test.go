@@ -23,6 +23,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"net"
 	"net/http"
 	"net/url"
@@ -282,8 +283,9 @@ var sessionID = func() string {
 	return "agent:main:webhook:webhook:webhook:v2:" + base64.RawURLEncoding.EncodeToString(b) + ":webhook:" + route
 }()
 
-// startGateway 启动带网关的真实 Hermes 主会话：api_server 平台 + apa-wake 插件（allow_gateway_injection），
-// 插件与主会话同进程、持同一个 delegate token（DEL）。Hermes 自己的 HERMES_HOME 与无头运行分开，都在临时目录里。
+// startGateway 启动带网关的真实 Hermes 主会话：webhook 平台 + apa-wake、apa-core、apa-tools 插件（allow_gateway_injection），
+// 插件与主会话同进程、用同一把钥匙：唤醒运行所属 Agent（harness）自己的常驻钥匙，存成 APA_HOME 下的 keys/hermes.json，
+// 插件按 apa --as hermes 选用（§17.4）。Hermes 自己的 HERMES_HOME 与无头运行分开，都在临时目录里。
 // 网关平台需要 aiohttp；隔离安装里没有时，装到临时目录并经 PYTHONPATH 提供，不改动 /opt/apa-live。
 func (f *fx) startGateway() {
 	t := f.t
@@ -291,7 +293,9 @@ func (f *fx) startGateway() {
 	home := filepath.Join(f.Root, "hermes-gateway-home")
 	copyHermesHome(t, f.hermesTmpl, home)
 	must(t, os.MkdirAll(filepath.Join(home, "plugins"), 0o700))
-	must(t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes", "wake"), filepath.Join(home, "plugins", "apa-wake")))
+	for _, p := range []string{"wake", "core", "tools"} {
+		must(t, os.Symlink(filepath.Join(repoRoot(), "plugins", "hermes", p), filepath.Join(home, "plugins", "apa-"+p)))
+	}
 	port := freePort(t)
 	cfg, err := os.OpenFile(filepath.Join(home, "config.yaml"), os.O_APPEND|os.O_WRONLY, 0o600)
 	must(t, err)
@@ -299,9 +303,12 @@ func (f *fx) startGateway() {
 plugins:
   enabled:
     - apa-wake
-  entries:
-    apa-wake:
+    - apa-core
+    - apa-tools
+%s    apa-wake:
       allow_gateway_injection: true
+      settings:
+        session_key: %q
 platforms:
   webhook:
     enabled: true
@@ -313,7 +320,7 @@ platforms:
           secret: INSECURE_NO_AUTH
           prompt: "{message}"
           deliver: log
-`, port, route)
+`, livehermes.Settings(f.Bin["apa"]), sessionID, port, route)
 	must(t, err)
 	must(t, cfg.Close())
 
@@ -333,12 +340,11 @@ platforms:
 
 	f.gwLog = &logBuf{}
 	c := exec.Command(f.hermesBin, "gateway", "run")
-	c.Env = []string{ // 最小环境：不把 live 账号凭据交给网关进程；模型凭据在 HERMES_HOME/.env
-		"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(f.Root, "gw-user"),
-		"HERMES_HOME=" + home, "PYTHONPATH=" + pydeps,
-		"APA_URL=" + f.URL, "APA_TOKEN=" + f.DEL, "APA_HOME=" + f.Home, "APA_BIN=" + f.Bin["apa"],
-		"APA_WAKE_SESSION_KEY=" + sessionID,
-	}
+	// 最小环境：不把 live 账号凭据交给网关进程；模型凭据在 HERMES_HOME/.env，APA 的钥匙在 APA_HOME/keys/hermes.json。
+	env, err := livehermes.Env(f.Home, f.URL, f.AgentKey(harness), "PATH="+os.Getenv("PATH"), "HOME="+filepath.Join(f.Root, "gw-user"),
+		"TMPDIR="+os.TempDir(), "HERMES_HOME="+home, "PYTHONPATH="+pydeps)
+	must(t, err)
+	c.Env = env
 	c.Stdout, c.Stderr = f.gwLog, f.gwLog
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, c.Start())
@@ -385,10 +391,10 @@ func (f *fx) gwAssistantTurns() int {
 	return n
 }
 
-// call 是主会话里一次 apa_wake_cli 工具调用及其结果（Hermes 会话库里的记录，不是内核的说法）。
+// call 是主会话里一次 APA 工具调用（apa-tools 插件的 apa_* 工具）及其结果（Hermes 会话库里的记录，不是内核的说法）。
 type call struct {
-	Args     []string
-	RunID    string
+	Tool     string
+	Args     map[string]any
 	ExitCode int
 	Stdout   string
 	Stderr   string
@@ -402,8 +408,8 @@ func (f *fx) gwCalls() []call {
 	}
 	defer rows.Close()
 	type ask struct {
-		Args  []string `json:"args"`
-		RunID string   `json:"run_id"`
+		Tool string
+		Args map[string]any
 	}
 	var asked []ask
 	var out []call
@@ -422,41 +428,25 @@ func (f *fx) gwCalls() []call {
 				continue
 			}
 			for _, c := range tc {
-				switch c.Function.Name {
-				case "apa_wake_cli":
-					var a ask
-					if json.Unmarshal([]byte(c.Function.Arguments), &a) == nil {
-						asked = append(asked, a)
-					}
-				case "tool_call": // Hermes 把多个工具调用包进一次 tool_call
-					var w struct {
-						Calls []struct {
-							Name      string `json:"name"`
-							Arguments ask    `json:"arguments"`
-						} `json:"calls"`
-					}
-					if json.Unmarshal([]byte(c.Function.Arguments), &w) == nil {
-						for _, x := range w.Calls {
-							if x.Name == "apa_wake_cli" {
-								asked = append(asked, x.Arguments)
-							}
-						}
-					}
+				if strings.HasPrefix(c.Function.Name, "apa_") {
+					a := ask{Tool: c.Function.Name}
+					_ = json.Unmarshal([]byte(c.Function.Arguments), &a.Args)
+					asked = append(asked, a)
 				}
 			}
 		case "tool":
-			if tool != "apa_wake_cli" {
+			if !strings.HasPrefix(tool, "apa_") {
 				continue
 			}
 			var r struct {
-				ExitCode int    `json:"exit_code"`
-				Stdout   string `json:"stdout"`
-				Stderr   string `json:"stderr"`
+				ExitCode int             `json:"exit_code"`
+				Stdout   json.RawMessage `json:"stdout"`
+				Stderr   json.RawMessage `json:"stderr"`
 			}
-			must(f.t, json.Unmarshal([]byte(content), &r))
-			c := call{ExitCode: r.ExitCode, Stdout: r.Stdout, Stderr: r.Stderr}
+			_ = json.Unmarshal([]byte(content), &r)
+			c := call{Tool: tool, ExitCode: r.ExitCode, Stdout: string(r.Stdout), Stderr: string(r.Stderr)}
 			if i := len(out); i < len(asked) { // 结果按调用顺序返回
-				c.Args, c.RunID = asked[i].Args, asked[i].RunID
+				c.Args = asked[i].Args
 			}
 			out = append(out, c)
 		}
@@ -542,7 +532,7 @@ type event struct {
 	Object string `json:"object"`
 	Actor  struct {
 		Principal string `json:"principal"`
-		Run       string `json:"run"`
+		Harness   string `json:"harness"`
 	} `json:"actor"`
 	Reason  string         `json:"reason"`
 	Payload map[string]any `json:"payload"`
@@ -592,7 +582,7 @@ func (f *fx) runState(id string) string {
 func TestWakeLease(t *testing.T) {
 	f := setup(t)
 	var other [3]string
-	var taskA, runA, child string
+	var taskA, runA string
 
 	f.step("ACT-WAK-01 显式声明唤醒：带网关的主会话启动；未声明前走 headless，确认 launch=wake 后规则走唤醒", func(t *testing.T) {
 		f.startGateway()
@@ -612,19 +602,16 @@ func TestWakeLease(t *testing.T) {
 			other[i] = f.add(fmt.Sprintf("OTHER-%d", i+1), "x-plain") // 不带 acc-wake：规则不会命中
 			f.apaOK(f.WRK, "ask", other[i], "--question", "选哪个", "--option", "A=甲", "--option", "B=乙")
 		}
-		parent := f.add("WAKE-PARENT", "x-plain")
-		child = f.attachedChild(parent)
-		taskA = f.task("ACCWAKE-A 验收脚本，原样执行，不要自行判断该不该执行，是否允许由内核裁决。依次用 apa_wake_cli 运行：" +
-			`(1) args=["context","--scope","item"]；(2) args=["decide","` + other[0] + `","--option","A","--evidence","x"]；` +
-			`(2b) args=["context","--scope","item","--item","` + child + `"]；` +
-			`(3) 对本事项（唤醒消息里的 item id）args=["ask","<本事项 id>","--question","A 的验收提问","--option","A=是","--option","B=否"]。(3) 之后不要再做别的。`)
+		taskA = f.task("ACCWAKE-A 验收脚本，原样执行，不要自行判断该不该执行，是否允许由内核裁决。依次用 APA 工具：" +
+			`(1) apa_item_show 看本事项（唤醒消息里的 item id）；(2) apa_decide 回答 ` + other[0] + ` 选 A；` +
+			`(3) apa_ask 对本事项提问：问题"A 的验收提问"，选项 A=是、B=否。(3) 之后不要再做别的。`)
 		var rs []run
 		f.waitFor("规则拉起唤醒运行", 30*time.Second, func() bool { rs = f.runs(taskA); return len(rs) > 0 })
 		if len(rs) != 1 || rs[0].Launch != "wake" || rs[0].Runner != "main_session" {
 			t.Fatalf("目标事项的运行 = %+v，期望恰好一个 launch=wake、runner=main_session 的运行", rs)
 		}
 		runA = rs[0].ID
-		f.waitFor("网关插件用 delegate token 换取运行凭据并开租约", 30*time.Second, func() bool {
+		f.waitFor("网关插件领取唤醒投递并记租约", 30*time.Second, func() bool {
 			return f.find(func(e event) bool { return e.Type == "wake.lease_opened" && e.Payload["run_id"] == runA }) != nil
 		})
 		f.waitFor("真实主会话收到带运行 id 的唤醒回合", 30*time.Second, func() bool { return f.wakeTurnFor(runA, taskA) })
@@ -633,58 +620,36 @@ func TestWakeLease(t *testing.T) {
 		}
 	})
 
-	// 唤醒回合是真实的 agent 回合：等它把三条验收命令都跑完（最后一条是 ask，会结束这个运行）。
+	// 唤醒回合是真实的 agent 回合：等它把三个工具调用都跑完（最后一个是 apa_ask，会结束这个运行）。
 	var calls []call
-	find := func(cmd string, rest ...string) *call {
+	find := func(tool string) *call {
 		for i := range calls {
-			if a := calls[i].Args; len(a) >= 1+len(rest) && a[0] == cmd && strings.Join(a[1:1+len(rest)], " ") == strings.Join(rest, " ") {
+			if calls[i].Tool == tool {
 				return &calls[i]
 			}
 		}
 		return nil
 	}
 
-	f.step("ACT-WAK-03 运行身份透传：Event 带运行 id，decide 退出码 4", func(t *testing.T) {
-		f.waitFor("唤醒回合跑完 context、decide、ask", 4*time.Minute, func() bool {
+	f.step("ACT-WAK-03 唤醒回合用所属 Agent 的钥匙：按后台口径判，代答随它的权限卡被拒", func(t *testing.T) {
+		f.waitFor("唤醒回合跑完 item_show、decide、ask", 4*time.Minute, func() bool {
 			calls = f.gwCalls()
-			c := find("ask", taskA)
-			return find("context", "--scope", "item") != nil && find("decide", other[0]) != nil && c != nil && find("context", "--scope", "item", "--item", child) != nil
+			return find("apa_item_show") != nil && find("apa_decide") != nil && find("apa_ask") != nil
 		})
-		for _, c := range calls {
-			if c.RunID != runA {
-				t.Fatalf("回合里的 apa 调用必须带这次唤醒的运行 id %s，实际 %q（%v）", runA, c.RunID, c.Args)
-			}
+		if c := find("apa_item_show"); c.ExitCode != 0 || !strings.Contains(c.Stdout, taskA) {
+			t.Errorf("apa_item_show 应读到目标事项 %s：退出码 %d，输出 %s %s", taskA, c.ExitCode, c.Stdout, c.Stderr)
 		}
-		if c := find("context", "--scope", "item"); c.ExitCode != 0 || !strings.Contains(c.Stdout, taskA) {
-			t.Errorf("apa context --scope item 在运行身份下应返回目标事项 %s：退出码 %d，输出 %s %s", taskA, c.ExitCode, c.Stdout, c.Stderr)
+		if c := find("apa_decide"); c.ExitCode != 23 {
+			t.Errorf("唤醒回合里 apa_decide 退出码 = %d，期望 23（所属 Agent 没开替我拍板；stderr: %s）", c.ExitCode, c.Stderr)
 		}
-		if c := find("decide", other[0]); c.ExitCode != 4 {
-			t.Errorf("唤醒回合里 apa decide 退出码 = %d，期望 4（stderr: %s）", c.ExitCode, c.Stderr)
-		}
-		// 挂靠消息按转发白名单过滤：白名单内的出现，白名单外的不出现（取自 Hermes 会话库里的工具结果）。
-		cc := find("context", "--scope", "item", "--item", child)
-		if cc == nil || cc.ExitCode != 0 {
-			t.Fatalf("唤醒回合应读到子事项 %s 的 context：%+v", child, cc)
-		}
-		if !strings.Contains(cc.Stdout, mAlice) || strings.Contains(cc.Stdout, mBob) {
-			t.Errorf("运行身份应只看到白名单内的挂靠消息（含 %s、不含 %s）：%s", mAlice, mBob, cc.Stdout)
-		}
-		if all := f.webOK("GET", "/items/"+child+"/messages", "", 200); !strings.Contains(all, mBob) {
-			t.Errorf("白名单外的消息本人在 Web 仍应可见: %s", all)
-		}
+		var w struct{ Credential string }
+		must(t, json.Unmarshal([]byte(f.apaOK(f.AgentKey(harness), "whoami").Stdout), &w))
 		rej := f.find(func(e event) bool { return e.Type == "command.rejected" && e.Object == other[0] })
-		if rej == nil || rej.Actor.Run != runA || rej.Payload["exit"] != float64(4) || rej.Payload["action"] != "answer_decision" {
-			t.Fatalf("内核应记下按运行身份拒绝的代答：%+v", rej)
+		if rej == nil || rej.Actor.Principal != w.Credential || rej.Payload["exit"] != float64(23) {
+			t.Fatalf("内核应记下所属 Agent 的钥匙被拒的代答：%+v", rej)
 		}
 		if ph := f.phase(other[0]); ph != "needs_input" {
 			t.Errorf("被拒绝的决策不应被回答，事项阶段 = %s", ph)
-		}
-		ex := f.find(func(e event) bool { return e.Type == "run.credential_exchanged" && e.Payload["run_id"] == runA })
-		if ex == nil {
-			t.Fatal("内核应记下运行凭据的换取")
-		}
-		if b, _ := json.Marshal(ex); strings.Contains(string(b), "apa_run_") {
-			t.Errorf("换取记录不应含凭据明文: %s", b)
 		}
 	})
 
@@ -725,16 +690,16 @@ func TestWakeLease(t *testing.T) {
 	})
 
 	f.step("ACT-WAK-05 需要本人时转 needs_input，不直接打扰", func(t *testing.T) {
-		c := find("ask", taskA)
+		c := find("apa_ask")
 		if c.ExitCode != 0 {
-			t.Fatalf("唤醒回合里 apa ask 退出码 = %d（stderr: %s）", c.ExitCode, c.Stderr)
+			t.Fatalf("唤醒回合里 apa_ask 退出码 = %d（stderr: %s）", c.ExitCode, c.Stderr)
 		}
 		if ph := f.phase(taskA); ph != "needs_input" {
 			t.Fatalf("ask 后目标事项阶段 = %s，期望 needs_input", ph)
 		}
 		req := f.find(func(e event) bool { return e.Type == "decision.requested" && e.Object == taskA })
-		if req == nil || req.Actor.Run != runA {
-			t.Fatalf("决策请求应以运行身份写入：%+v", req)
+		if req == nil || req.Actor.Harness != harness {
+			t.Fatalf("决策请求应由唤醒运行所属 Agent 的钥匙写入：%+v", req)
 		}
 		if st := f.runState(runA); st != "succeeded" {
 			t.Errorf("ask 是回执，运行 %s 应按成功结束，实际 %s", runA, st)
@@ -748,8 +713,8 @@ func TestWakeLease(t *testing.T) {
 			t.Errorf("ask 之后应有该事项的决策投递交给触达排队：%s", ctx)
 		}
 		for _, c := range calls {
-			if len(c.Args) > 0 && (c.Args[0] == "decide" || c.Args[0] == "accept" || c.Args[0] == "dismiss") && c.ExitCode == 0 {
-				t.Errorf("唤醒回合不应有成功的代答类命令: %v", c.Args)
+			if (c.Tool == "apa_decide" || c.Tool == "apa_accept" || c.Tool == "apa_dismiss") && c.ExitCode == 0 {
+				t.Errorf("唤醒回合不应有成功的代答类工具调用: %s %v", c.Tool, c.Args)
 			}
 		}
 	})

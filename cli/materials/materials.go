@@ -198,7 +198,7 @@ func add(c *client.Ctx, args []string) error {
 	return call(c, "POST", "/materials", body)
 }
 
-// addLink 登记链接型材料（material.link，§12.8）：project 缺省取 APA_PROJECT，其次当前目录到项目的映射；kind 缺省由内核补 reference。
+// addLink 登记链接型材料（material.link，§12.8）：project 缺省取当前目录到项目的映射；kind 缺省由内核补 reference。
 func addLink(c *client.Ctx, link, project, kind, title, reason string, tags multi, mixed bool) error {
 	if mixed || title == "" {
 		return usage("material add --link takes --title and no --repo, --path or --commit", materialUsage)
@@ -221,11 +221,8 @@ func addLink(c *client.Ctx, link, project, kind, title, reason string, tags mult
 	return call(c, "POST", "/materials", body)
 }
 
-// defaultProject 是缺省项目：APA_PROJECT，其次当前目录到项目的映射（主文档 §12.8）；都没有时要求显式 --project，不猜。
+// defaultProject 是缺省项目：当前目录到项目的映射（主文档 §12.8）；映射不到时要求显式 --project，不猜。
 func defaultProject(c *client.Ctx) (string, error) {
-	if p := c.Project(); p != "" {
-		return p, nil
-	}
 	cwd, _ := os.Getwd()
 	host, _ := os.Hostname()
 	if cwd != "" && host != "" {
@@ -241,7 +238,7 @@ func defaultProject(c *client.Ctx) (string, error) {
 			return out.Project.ID, nil
 		}
 	}
-	return "", usage("no project: the current directory belongs to none", "pass --project <id> or set APA_PROJECT")
+	return "", usage("no project: the current directory belongs to none", "pass --project <id>")
 }
 
 // commit 提交自有型修订：有 <id> 时是对已有材料的新修订，没有时（带 --kind/--title）新建材料的首条修订。

@@ -3,6 +3,7 @@
 package guideline
 
 import (
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -345,9 +346,12 @@ func (f *fx) hermesChatIn(dir, prompt string) string {
 	f.t.Helper()
 	cmd := exec.Command(f.hermesBN, "chat", "--oneshot", "-Q", "-q", prompt)
 	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + f.Root, "PATH=" + filepath.Dir(f.Bin["apa"]) + ":" + os.Getenv("PATH"),
-		"HERMES_HOME=" + f.newHermesHome("main-"+time.Now().Format("150405.000")), "APA_BIN=" + f.Bin["apa"], "APA_URL=" + f.URL,
-		"APA_TOKEN=" + f.DEL, "APA_HOME=" + f.Home}
+	env, err := livehermes.Env(f.Home, f.URL, f.DEL, "HOME="+f.Root, "PATH="+filepath.Dir(f.Bin["apa"])+":"+os.Getenv("PATH"),
+		"HERMES_HOME="+f.newHermesHome("main-"+time.Now().Format("150405.000")))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	cmd.Env = env
 	var out strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &out
 	must(f.t, cmd.Start())

@@ -4,7 +4,7 @@ Seven Hermes plugins connect a Hermes Agent to APA. Install all seven; each dire
 
 | Directory | Hermes plugin | What it does |
 |---|---|---|
-| `core` | `apa-core` | Adds APA's standing instructions to the system prompt and gives every terminal command the session identity |
+| `core` | `apa-core` | Adds APA's standing instructions to the system prompt; its settings name the key and `apa` executable all seven use |
 | `tools` | `apa-tools` | The `apa` CLI as native Hermes tools, plus delegation records |
 | `inject` | `apa-inject` | Injects the workbench overview at session start, then only what changed, before each message |
 | `capture` | `apa-capture` | Sends finished conversation turns to APA as candidate items (the kernel decides what to keep) |
@@ -17,7 +17,7 @@ Seven Hermes plugins connect a Hermes Agent to APA. Install all seven; each dire
 - APA is installed and running, and `apa doctor` reports no error-level findings
   ([install guide](../../docs/user/install-for-agents.md), steps 1–5).
 - Hermes Agent v0.23.0 or later, run by the same account that runs `apa`.
-- `apa` is on the `PATH` that the Hermes gateway sees (or set `APA_BIN` to its full path).
+- `apa` is on the `PATH` that the Hermes gateway sees (or set `plugins.entries.apa-core.settings.apa_bin`, below).
 - The release package stays unpacked in a fixed place, for example `~/.local/share/apa/apa-<version>-<os>-<arch>`:
   the plugins are linked from it, not copied.
 
@@ -31,22 +31,40 @@ On the Web console, **Settings › Agents**:
    `plugins/hermes/headless/declaration.json`, and choose **Connect**.
 2. Open **Hermes**. Under **Keys**, pick **The Agent itself** and **Inside APA**, then **Create key**. It is shown
    once.
-3. In a terminal of the account that runs Hermes, paste the key when the command waits (then Enter and Ctrl-D):
+3. In a terminal of the account that runs Hermes, save it as Hermes' own key; paste it when the command waits (then
+   Enter and Ctrl-D):
 
    ```sh
-   apa login --url http://127.0.0.1:7777 --token -
+   apa login --as hermes --url http://127.0.0.1:7777 --token -
    ```
 
-Check: `apa guide --template | tail -n 1` starts with `Your card:`.
+   It goes to `<APA_HOME>/keys/hermes.json` (mode 0600). Every call the plugins make names it (`apa --as hermes …`);
+   nothing else is tried.
+4. So that an `apa` the model runs in Hermes' terminal also uses this key, add one line to Hermes' `.env` (the file
+   `hermes config env-path` prints):
 
-If the Hermes gateway or a profile reads credentials from environment variables (for example in the file printed by
-`hermes config env-path`, a systemd unit, or a shell profile) instead of `~/.apa/credentials.json`, expose:
+   ```sh
+   APA_AGENT=hermes
+   ```
 
-```sh
-APA_URL=http://127.0.0.1:7777
-APA_TOKEN=<the key from step 1>
-# Optional: set if `apa` is not on the gateway's PATH
-# APA_BIN=/usr/local/bin/apa
+   It is a name, not a key or an address. Without it, a terminal `apa` uses the account's default login
+   (`apa login` without `--as`).
+
+Check: `apa --as hermes whoami` names `keys/hermes.json` and the Hermes Agent. `apa doctor` warns when an Agent with a confirmed declaration has no key issued, no key file on this host, or a key file holding another Agent's key. Until the key file is saved, every Hermes session gets a one-line `[APA plugin]` note in its system prompt asking the model to tell you, and the gateway log has a warning.
+
+Hermes needs no other APA variable. The `apa` CLI refuses to run while `APA_URL` or `APA_TOKEN` is set (exit 2), so
+remove them from Hermes' `.env`, service unit or shell profile if an older setup put them there.
+
+The key name and the executable are plugin settings, in `${HERMES_HOME:-$HOME/.hermes}/config.yaml`; set them only if
+the defaults (`hermes`, `apa` on `PATH`) do not fit:
+
+```yaml
+plugins:
+  entries:
+    apa-core:
+      settings:
+        agent: hermes            # the name given to `apa login --as`
+        apa_bin: /usr/local/bin/apa
 ```
 
 ## 2. Link and enable the plugins
@@ -65,40 +83,13 @@ Each `enable` prints `✓ Plugin apa-<name> enabled.`
 If you only want headless background runs and do not need main-session wake/notices, you may leave `apa-wake` disabled;
 `apa-headless` will report the missing wake items cleanly in `main_session.wake_missing`.
 
-## 3. Pass the run identity through
+## 3. Optional: continue in your main chat
 
-Background runs that APA starts carry their own identity in `APA_RUN_CONTEXT` and `APA_RUN`. Hermes must pass both
-to its tools:
-
-```sh
-hermes config get terminal.client_env_passthrough
-hermes config set terminal.client_env_passthrough '[APA_RUN_CONTEXT, APA_RUN]'
-```
-
-`set` replaces the list. If `get` showed other names, include them in the list you set. Equivalently, in
-`${HERMES_HOME:-$HOME/.hermes}/config.yaml` (or your active profile's `config.yaml`):
-
-```yaml
-terminal:
-  client_env_passthrough: [APA_RUN_CONTEXT, APA_RUN]
-```
-
-Without both names, `apa-headless` refuses to submit, and runs fail closed instead of acting under the gateway's own key.
-
-## 4. Optional: continue in your main chat
-
-`apa-wake` lets APA continue work in your main Hermes chat instead of a separate background session. It needs, in
-the file printed by `hermes config env-path` (or your Hermes profile `.env` / service environment):
+`apa-wake` lets APA continue work in your main Hermes chat instead of a separate background session. It uses Hermes'
+key from step 1 and needs two settings:
 
 ```sh
-APA_URL=http://127.0.0.1:7777
-APA_TOKEN=<the key from step 1>
-APA_WAKE_SESSION_KEY=<the Hermes session to continue in>
-```
-
-and:
-
-```sh
+hermes config set plugins.entries.apa-wake.settings.session_key '<the Hermes session to continue in>'
 hermes config set plugins.entries.apa-wake.allow_gateway_injection true
 ```
 
@@ -109,18 +100,20 @@ plugins:
   entries:
     apa-wake:
       allow_gateway_injection: true
+      settings:
+        session_key: <the Hermes session to continue in>
 ```
 
 Without these, the plugin stays idle and the Web console lists what is missing.
 
-## 5. Restart the gateway and allow background runs
+## 4. Restart the gateway and allow background runs
 
 ```sh
 hermes gateway restart
 ```
 
-At start, `apa-headless` submits Hermes' launch declaration (`declaration.json`, `headless.check`, and live wake
-readiness) via `apa declare -` (you can also trigger it inside a Hermes session with the `apa_declare_headless` tool).
+At start, `apa-headless` submits Hermes' launch declaration (`declaration.json` with its command run through the
+plugin's `run.py` wrapper, `headless.check`, and live wake readiness) via `apa declare -` (you can also trigger it inside a Hermes session with the `apa_declare_headless` tool).
 On **Settings › Agents › Hermes**, choose **Review and allow**; if `apa-wake` is configured, you can also enable
 **Continue in your chat**. Then open **Executors** and choose Hermes as your daily / main executor. From then on, APA
 can start Hermes for delegated work, briefs and source handling, at the tool level its permission card allows.
@@ -130,7 +123,7 @@ can start Hermes for delegated work, briefs and source handling, at the tool lev
 - `hermes plugins list` shows the seven `apa-*` plugins as `enabled`.
 - A new `hermes chat` session opens with the APA overview (the injection), and Hermes can call the `apa_*` tools.
 - On **Settings › Agents**, Hermes reads **Ready**.
-- From a terminal logged into APA (or with `APA_URL` and `APA_TOKEN` set):
+- From a terminal logged into APA:
 
   ```sh
   apa doctor          # Verifies kernel health, Agent declaration, and harness readiness
@@ -161,7 +154,8 @@ Hermes reads plugins only when it starts: restart the gateway **and the Dashboar
 keep running the old plugins. `apa doctor` warns (`host_plugins_stale` under `host_plugin`) when a recorded link does
 not point to the plugins of the running `apa`, and prints the `install.sh --if-linked` command that fixes it.
 
-The headless declaration names the plugin files by these links (`<Hermes home>/plugins/apa-tools/check.py`), not by
+The headless declaration names the plugin files by these links (`<Hermes home>/plugins/apa-tools/check.py`,
+`<Hermes home>/plugins/apa-headless/run.py`), not by
 the version directory they point to, so re-pointing the links leaves it unchanged and the owner is not asked to allow
 it again. If the declaration did change (a new plugin version declares something new), allow it again on the Web.
 
@@ -175,7 +169,7 @@ done
 hermes gateway restart
 ```
 
-Then remove `APA_RUN_CONTEXT` and `APA_RUN` from `terminal.client_env_passthrough`, and void Hermes' key on the Web.
+Then remove `APA_AGENT=hermes` from Hermes' `.env`, delete `<APA_HOME>/keys/hermes.json`, and void Hermes' key on the Web.
 
 ## Integration checklist
 

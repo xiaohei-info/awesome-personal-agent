@@ -146,20 +146,17 @@ func TestFlowRawReadScope(t *testing.T) {
 		}
 	})
 
-	// 2026-11-26 改写（权限卡）：运行凭据与所属 Agent 的钥匙同读，能读来源原文；ext 密钥仍不能。
-	k.step("ACT-RSC-05 运行凭据能读来源原文，ext 密钥不能", func(t *testing.T) {
-		_, _, env := k.StubRun("hang") // 运行期间凭据有效：在超时（4 秒）之前用完
-		tok := env["APA_TOKEN"]
-		if tok == "" {
-			t.Fatalf("取不到运行凭据: %v", env)
-		}
+	// 后台运行用所属 Agent 自己的（内部）钥匙，能读来源原文；ext 密钥仍不能。
+	k.step("ACT-RSC-05 后台运行里所属 Agent 的钥匙能读来源原文，ext 密钥不能", func(t *testing.T) {
+		tok := k.AgentKey("acc-stub")
+		k.StubRun("hang") // 在运行超时（4 秒）之前用完：这段时间这把钥匙按后台口径判
 		if r := k.APIRaw("GET", "/v1/today", "", tok); r.Code != 200 {
-			t.Fatalf("运行凭据应能调 today: %d", r.Code)
+			t.Fatalf("运行所属 Agent 的钥匙应能调 today: %d", r.Code)
 		}
 		id := ids["src_acc_raw"]
-		eq(t, "运行凭据读来源事件的 HTTP 状态", k.APIRaw("GET", "/v1/source-events/"+id, "", tok).Code, 200)
+		eq(t, "运行所属 Agent 的钥匙读来源事件的 HTTP 状态", k.APIRaw("GET", "/v1/source-events/"+id, "", tok).Code, 200)
 		eq(t, "ext 密钥读来源事件的 HTTP 状态", k.APIRaw("GET", "/v1/source-events/"+id, "", k.CHAN).Code, 403)
-		eq(t, "apa source event 的退出码（运行凭据）", k.Apa(tok, "", "source", "event", id).Code, 0)
+		eq(t, "apa source event 的退出码（运行所属 Agent 的钥匙）", k.Apa(tok, "", "source", "event", id).Code, 0)
 	})
 
 	k.step("ACT-RSC-06 已接受事项上的挂靠消息：内部钥匙全文，外部钥匙按档位（挂上事项不再放行）", func(t *testing.T) {

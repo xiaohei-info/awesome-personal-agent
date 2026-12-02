@@ -77,3 +77,30 @@ func TestSubmittedCheckIsAcceptedByKernel(t *testing.T) {
 		t.Fatalf("check argv %q, exit codes %v", argv, d.Headless.ExitCodes)
 	}
 }
+
+// The plugin submits headless.command wrapped in run.py (apa-headless/__init__.py run_command): the kernel must accept that
+// shape and expand {run_dir} in it; the declaration names no credential and no run context.
+func TestSubmittedRunWrapperIsAcceptedByKernel(t *testing.T) {
+	data, err := os.ReadFile("declaration.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(data, &body); err != nil {
+		t.Fatal(err)
+	}
+	h := body["headless"].(map[string]any)
+	if _, ok := h["credential"]; ok {
+		t.Fatal("the declaration must not ask for a credential")
+	}
+	hermes := h["command"].([]any)
+	h["command"] = append([]any{"/usr/bin/python3", "/h/.hermes/plugins/apa-headless/run.py", "--state", "/h/.hermes/apa-state", "--run-dir", "{run_dir}", "--"}, hermes...)
+	data, _ = json.Marshal(body)
+	d, err := executors.ParseDeclaration(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Headless.Command; len(got) != 7+len(hermes) || got[5] != "{run_dir}" || got[7] != "hermes" {
+		t.Fatalf("command %q", got)
+	}
+}

@@ -100,16 +100,16 @@ func TestFlowHermesContext(t *testing.T) {
 		lacks(t, "注入信封（不得带正文、不得混入其他项目）", out, marker, other)
 	})
 
-	// 2026-11-20 改写（权限模型第二版，§14.3 原则一）：会话身份（宿主名、会话引用）只进审计作展示，不参与判定；
+	// 会话引用由插件经 --session 显式给出，只进审计作展示，不参与判定；harness 只取钥匙上绑定的（§14.2）；
 	// 会话类型、本人原话与授权单不再上报，也不入账。
 	f.step("ACT-HCTX-09 会话身份透传到审计，会话类型不再上报", func(t *testing.T) {
-		plugin := map[string]string{"APA_HARNESS": "acc-stub", "APA_SESSION": "hctx-s9", "APA_SESSION_KIND": "direct"}
+		plugin := []string{"--session", "hctx-s9"}
 		proposed := idOf(t, f.apaEnv(f.DEL, 0, plugin, "propose", "--kind", "task", "--title", "hctx9", "--project", f.Projects["acc-open"]).Stdout)
 		dec := f.decision("acc-open", "hctx9-decision")
 		f.apaEnv(f.DEL, 0, plugin, "decide", dec, "--option", "A")
 
 		for _, a := range []actor{f.stepActor(proposed, "item.created"), f.stepActor(dec, "decision.resolved")} {
-			if a.Harness != "acc-agent" || a.Session != "hctx-s9" { // harness 以钥匙绑定为准，自报的 acc-stub 不采用
+			if a.Harness != "acc-agent" || a.Session != "hctx-s9" { // harness 以钥匙绑定为准
 				t.Errorf("Event 的 actor 应含钥匙绑定的 harness=acc-agent 与 session=hctx-s9: %+v", a)
 			}
 		}
@@ -118,8 +118,8 @@ func TestFlowHermesContext(t *testing.T) {
 		}
 		pytest(t, "plugins/hermes/tests/tools/test_tools.py",
 			"test_no_tool_offers_evidence_grant_session_kind_or_timeout_default", "test_decide_carries_hermes_session_and_never_evidence",
-			"test_cli_calls_carry_harness_hermes", "test_plugin_does_not_report_a_session_kind")
-		pytest(t, "plugins/hermes/tests/core/test_core.py", "test_hook_calls_carry_session_identity")
+			"test_cli_calls_name_the_hermes_key", "test_identity_rides_on_the_command_line_only")
+		pytest(t, "plugins/hermes/tests/core/test_core.py", "test_hook_calls_name_the_key_and_the_session")
 		// 原生工具的参数 schema 里没有模型可填的会话类型参数。
 		for _, name := range []string{"cli.py", "__init__.py"} {
 			src, err := os.ReadFile(filepath.Join(repoRoot(), "plugins", "hermes", "tools", name))
@@ -138,6 +138,7 @@ func TestFlowHermesContext(t *testing.T) {
 			t.Fatalf("自检应输出 JSON（退出码 %d）: %s", code, out)
 		}
 		f.declareSelfcheck("acc-stub", []string{"python3", selfcheck})
+		f.AgentKey("acc-stub") // 装好的 Agent 有自己的钥匙（§15.5：没有时 doctor 报 host_key_*）
 		if st := f.hostPluginStatus("acc-stub"); st != "ok" {
 			t.Errorf("doctor 的宿主插件项应正常，实际 %s", st)
 		}
@@ -150,29 +151,26 @@ func TestFlowHermesContext(t *testing.T) {
 		if a := f.stepActor(dec, "decision.resolved"); a.Session != "hctx-s14" || a.Harness != "acc-agent" || a.SessionKind != "" {
 			t.Errorf("Event 应记钥匙绑定的 harness=acc-agent、session=hctx-s14，不记会话类型: %+v", a)
 		}
-		if env := f.wrapperEnvLog(); strings.Contains(env, "APA_SESSION_KIND=") || !strings.Contains(env, "APA_HARNESS=hermes") || !strings.Contains(env, "APA_SESSION=hctx-s14") {
-			t.Errorf("宿主上下文替身记录到的 apa 调用环境不对: %s", env)
+		// 身份只在命令行上：apa --as hermes --session <会话>；插件不往环境里放任何 APA_ 变量（替身给的旧变量当前插件不转给 apa 之外的东西，
+		// 记录里只有它们本身）。
+		if log := f.wrapperEnvLog(); !strings.Contains(log, "args: --as hermes --session hctx-s14 decide "+dec) {
+			t.Errorf("经插件包装的 apa 调用应在命令行上带钥匙名与会话: %s", log)
 		}
 	})
 
-	// 旧插件仍会带会话类型等自报内容：内核一律忽略，结果与新插件相同（§17.4）。
-	f.step("ACT-HCTX-15 只升内核不升插件：自报内容被忽略，代答、读取与回执照常", func(t *testing.T) {
+	// 一次切净（§16.5 迁移）：旧插件从环境给地址与钥匙（APA_URL、APA_TOKEN），当前 CLI 见到即退出码 2、什么都不发，
+	// 不会被悄悄连到别处；升级时插件与内核同批换。
+	f.step("ACT-HCTX-15 只升内核不升插件：旧插件的调用被明确拒绝，账本不变", func(t *testing.T) {
 		old := f.extractV01Plugin()
 		dec := f.decision("acc-open", "hctx15-decision")
-		parent := f.add("acc-work", "hctx15-parent", "open")
-		child := idOf(t, f.apa(f.DEL, 0, "delegate", "--parent", parent, "--assignee", "work-host.cli").Stdout)
-
-		if r := f.pluginWrapper(old, "hctx-s15", f.DEL, "decide", dec, "--option", "A"); r.ExitCode != 0 {
-			t.Errorf("旧插件经档位放开的 Agent 代答应成功: %+v", r)
+		for _, args := range [][]string{{"decide", dec, "--option", "A"}, {"context", "--format", "inject"}} {
+			r := f.pluginWrapper(old, "hctx-s15", f.DEL, args...)
+			if r.ExitCode != 2 || !strings.Contains(string(r.Stderr), "APA_") {
+				t.Errorf("旧插件 apa %s 应以退出码 2 被拒并说明环境变量: %+v", strings.Join(args, " "), r)
+			}
 		}
-		if r := f.pluginWrapper(old, "hctx-s15", f.DEL, "context", "--format", "inject"); r.ExitCode != 0 {
-			t.Errorf("旧插件的读取应不受影响: %+v", r)
-		}
-		if r := f.pluginWrapper(old, "hctx-s15", f.WRK, "report", child, "--outcome", "progress", "--summary", "x"); r.ExitCode != 0 {
-			t.Errorf("旧插件对绑定子事项的回执应不受影响: %+v", r)
-		}
-		if a := f.stepActor(dec, "decision.resolved"); a.SessionKind != "" || a.OnBehalfOf != "" {
-			t.Errorf("旧插件自报的会话类型不应入账: %+v", a)
+		if ph := f.phase(dec); ph != "needs_input" {
+			t.Errorf("被拒的旧插件调用不应改变事项: %s", ph)
 		}
 	})
 

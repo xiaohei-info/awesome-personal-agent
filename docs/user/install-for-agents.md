@@ -217,10 +217,12 @@ user to repeat it.
 ## 7. Connect the harness
 
 **Hermes:** follow [plugins/hermes/README.md](../../plugins/hermes/README.md). It links the seven plugins from the
-package you unpacked, sets the run-identity pass-through, and restarts the gateway.
+package you unpacked, saves the Agent's key with `apa login --as hermes`, adds `APA_AGENT=hermes` to Hermes's `.env`,
+and restarts the gateway.
 
 **Alma:** follow [plugins/alma/README.md](../../plugins/alma/README.md). It links the plugin and headless runner from
-the package you unpacked, configures `APA_URL` and `APA_TOKEN`, and enables the plugin in Alma.
+the package you unpacked, saves the Agent's key with `apa login --as alma`, sets `APA_AGENT=alma` in Alma's environment,
+and enables the plugin in Alma. Check each entry with `apa whoami`.
 
 **Claude Code, Codex CLI, Pi or another command-line Agent:** you can already use APA through the CLI. A full session
 plugin (context injection, report capture) is not packaged yet for these; the work is tracked in

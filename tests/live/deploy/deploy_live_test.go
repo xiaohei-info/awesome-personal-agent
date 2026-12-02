@@ -32,6 +32,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"math/big"
 	"net"
 	"net/http"
@@ -489,8 +490,8 @@ func TestFlowDeployExposure(t *testing.T) {
 		// apa 只监听回环；ext 与 apa 同机，只经回环 HTTP 连内核，向外长轮询 Telegram。
 		var out bytes.Buffer
 		cmd := exec.Command(e.Bin["apa"], "ext", "run", "telegram")
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "APA_HOME=" + e.Home, "APA_EXT_DIR=" + extDir,
-			"APA_URL=" + e.URL, "APA_EXT_KEY=" + e.CHAN, "APA_WEB_URL=" + e.URL, "TG_BOT=" + token, "TG_CHAT=" + chat,
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir(), "APA_HOME=" + e.Home, "APA_EXT_DIR=" + extDir,
+			"APA_EXT_URL=" + e.URL, "APA_EXT_KEY=" + e.CHAN, "APA_WEB_URL=" + e.URL, "TG_BOT=" + token, "TG_CHAT=" + chat,
 			"APA_EXT_STATE=" + filepath.Join(root, "ext-telegram.json")}
 		var mu sync.Mutex
 		cmd.Stdout, cmd.Stderr = lockedWriter{&mu, &out}, lockedWriter{&mu, &out}
@@ -766,8 +767,12 @@ printf '%s\n' '{"id":"t1","type":"acc.event","subject":"tool event","occurred_at
 	url := "http://127.0.0.1:" + port
 	cli := func(token string, want int, args ...string) baseline.Result {
 		t.Helper()
-		cmd := exec.Command(e.Bin["apa"], args...)
-		cmd.Env = append(os.Environ(), "APA_HOME="+newHome, "APA_URL="+url, "APA_TOKEN="+token)
+		env, lead, err := isolation.CLI(newHome, url, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(e.Bin["apa"], append(lead, args...)...)
+		cmd.Env = env
 		var o, er bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &o, &er
 		code := 0

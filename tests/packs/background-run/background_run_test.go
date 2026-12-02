@@ -27,7 +27,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 )
@@ -40,9 +39,8 @@ var (
 
 const (
 	taskRule = "background-run/event_rules/run-labelled"
-	// 无头运行替身：记下提示词与运行凭据，等测试以运行者身份回执后退出。
+	// 无头运行替身：记下提示词，等测试以运行所属 Agent 的钥匙回执后退出。
 	script = `printf '%s' "$1" > "$2/prompt.seen"
-printf '%s' "$APA_TOKEN" > "$2/token"
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"session_id":"s1"}'
 `
@@ -71,7 +69,7 @@ func newEnv(t *testing.T, taskExecutor string) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, instances.Module,
-		items.Module, executors.Module, proc.Module, runidentity.Module, rules.Module, background.Module, delegation.Module} {
+		items.Module, executors.Module, proc.Module, rules.Module, background.Module, delegation.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -97,11 +95,10 @@ func newEnv(t *testing.T, taskExecutor string) *env {
 	}
 	var svc *background.Service
 	disp := proc.New(st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{
-		Env:      func(r domain.Run) map[string]string { return svc.Env(r) },
 		OnResult: func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 	})
 	t.Cleanup(disp.Close)
-	svc, err = background.New(background.Options{Store: st, Exec: e.x, Packs: ld, Queue: disp, RunsDir: e.runs, APIURL: "http://apa.local",
+	svc, err = background.New(background.Options{Store: st, Exec: e.x, Packs: ld, Queue: disp, RunsDir: e.runs,
 		Owner: "owner", Now: func() time.Time { return t0 }, OnError: func(_ string, err error) { t.Errorf("settle: %v", err) }})
 	if err != nil {
 		t.Fatal(err)
@@ -303,8 +300,7 @@ func TestTaskRunnerPromptWorksOnChild(t *testing.T) {
 	if !strings.Contains(prompt, "子事项 "+child.ID) || !strings.Contains(prompt, "apa report "+child.ID+" --outcome done") {
 		t.Fatalf("prompt = %q", prompt)
 	}
-	secret := waitFile(t, filepath.Join(e.runs, rs[0].Run.ID, "token"))
-	e.must(runidentity.Identity{Secret: secret}, "delegate.report", map[string]any{"id": child.ID, "outcome": "done", "summary": "fixed",
+	e.must(agentKey(t, e.st, rs[0].Run.ID), "delegate.report", map[string]any{"id": child.ID, "outcome": "done", "summary": "fixed",
 		"evidence": map[string]any{"pr": "https://example.invalid/pr/1"}})
 	e.finish(rs[0].Run.ID)
 	if got := e.item(child.ID).Phase; got != domain.PhaseDone {
@@ -385,4 +381,22 @@ func TestBuiltinBackgroundRunPromptsHaveNoTimeoutAndUse4HourDefault(t *testing.T
 		t.Fatal(err)
 	}
 	<-e.done
+}
+
+// agentKey 返回运行所属 Agent 自己的钥匙（经与 HTTP 入口相同的认证包装）：运行在途期间它按后台口径判（决定 108）。
+func agentKey(t *testing.T, st *store.Store, runID string) command.Identity {
+	t.Helper()
+	var rec proc.Record
+	if err := st.View(context.Background(), func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, runID); return }); err != nil {
+		t.Fatal(err)
+	}
+	au := auth.New(nil)
+	var secret string
+	if err := st.Update(context.Background(), func(tx *store.Tx) (err error) {
+		_, secret, err = au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: executors.AgentOf(rec.Run)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }

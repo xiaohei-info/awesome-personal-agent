@@ -28,7 +28,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -60,7 +59,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module,
-		proc.Module, delivery.Module, registry.Module, runner.Module, rules.Module, direct.Module, runidentity.Module, core.Module} {
+		proc.Module, delivery.Module, registry.Module, runner.Module, rules.Module, direct.Module, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -151,31 +150,6 @@ func (e *env) token(kind auth.Kind, scope string) string {
 	return secret
 }
 
-// runSecret 为一个事项入队后台运行并签发运行凭据（与内核拉起运行同一条路径）。
-func (e *env) runSecret() string {
-	e.t.Helper()
-	r0, err := e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Owner: "owner",
-		Input: []byte(`{"kind":"task","title":"target","project":"` + e.proj + `"}`)})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	var it struct{ ID string }
-	_ = json.Unmarshal(r0.Value, &it)
-	var secret string
-	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: it.ID, TimeoutSec: 60},
-			Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
-		if err != nil {
-			return err
-		}
-		secret, err = runidentity.Issue(tx, r.ID, time.Now())
-		return err
-	}); err != nil {
-		e.t.Fatal(err)
-	}
-	return secret
-}
-
 func (e *env) post(secret, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "/v1/capture", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+secret)
@@ -221,13 +195,11 @@ func TestCaptureEndpointProposesCandidate(t *testing.T) {
 	}
 }
 
-// 默认关闭与运行身份下不生效：都是 200 + captured:false，账本里没有任何来源事件，也不外呼模型。
-func TestCaptureEndpointNoEffectWhenDisabledOrRunIdentity(t *testing.T) {
+// 默认关闭不生效：200 + captured:false，账本里没有任何来源事件，也不外呼模型。
+// 后台运行自己的会话不捕获由宿主插件负责（插件不对自己包装程序建的无头会话做捕获），内核不按调用者区分。
+func TestCaptureEndpointNoEffectWhenDisabled(t *testing.T) {
 	e := setup(t)
 	body := `{"project":"` + e.proj + `","text":"随便聊聊"}`
-	if m := e.body(e.post(e.runSecret(), body), 200); m["captured"] != false || m["reason"] != inbound.ReasonRunIdentity {
-		t.Fatalf("run identity: %v", m)
-	}
 	e.setCapture(false)
 	if m := e.body(e.post(e.token(auth.Worker, ""), body), 200); m["captured"] != false || m["reason"] != inbound.ReasonCaptureDisabled {
 		t.Fatalf("disabled: %v", m)

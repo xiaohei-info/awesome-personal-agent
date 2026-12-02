@@ -162,7 +162,7 @@ go run ./tools/release -pack dist/
 接入之后，插件和 `apa guide` 告诉 agent 怎么用 APA，不用读文档。
 
 ```bash
-apa login --url <url> --token <token|->   # 或设置 APA_URL / APA_TOKEN
+apa login --url <url> --token <token|->   # Agent 自己的钥匙：apa login --as <名字> …；用 apa whoami 核对
 apa guide                                 # 工作台用法、退出码和自己的权限卡
 ```
 
@@ -200,7 +200,7 @@ apa guide                                 # 工作台用法、退出码和自己
 - **开场与增量：** 不属于某个项目的对话开头看到分组概览（等你决定、在途派活、今天、这段对话在跟的事、各项目未结事项），每组有条数上限，多出的给查询命令；之后只带有变化的事项。
 - **记事：** 工作台约定按权限卡生成：何时建事项、写进展、派活、关单。每次写入带会话身份，用于归属，不参与授权。对话里漏记的事由捕获补上，同一回合已经记下的只补充、不重复新建；把来源处理方式设为"直接立项"后（处理它的 Agent 要开着"替我拍板"），建议直接成为事项。
 - **登记执行者：** 一份接入声明可以登记多个执行者，声明里列出可选的模型和思考强度。声明经你在 Web 确认后生效；你可以给每个执行者定默认，单次委派也能在可选值里覆盖（`apa executors`、`apa executors set`）。
-- **托管委派：** `apa delegate --parent <事项> --assignee <执行者> --start` 建子事项并由 APA 拉起、计时、收结果；`--model`、`--thinking` 换模型和思考强度。别的机器上的执行者不拿运行凭据，按约定格式交回结果。APA 或接收通知的 Agent 重启后，完成通知不丢、不重复。
+- **托管委派：** `apa delegate --parent <事项> --assignee <执行者> --start` 建子事项并由 APA 拉起、计时、收结果；`--model`、`--thinking` 换模型和思考强度。别的机器上的执行者不从 APA 拿钥匙，按约定格式交回结果。APA 或接收通知的 Agent 重启后，完成通知不丢、不重复。
 - **自己派的活走同一条账：** Agent 用自己的工具派活，也记成同样的子事项、委派记录和回执（附带的插件自动记录，认不出的用 `apa dispatch add` 补记）。没挂到事项上的派活会持续提醒，直到 `apa dispatch attach` 或 `apa dispatch untrack`。这类活何时完成，取决于派出方回报。
 - **递话与停止：** `apa run steer <运行> --text <内容>` 给声明支持递话的在跑执行者追加要求；`apa run stop <运行>` 停掉运行，事项保持原样。
 

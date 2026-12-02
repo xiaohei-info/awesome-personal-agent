@@ -22,7 +22,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -52,7 +51,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, core.Module, projects.Module, clock.Module,
-		items.Module, runner.Module, proc.Module, runidentity.Module} {
+		items.Module, runner.Module, proc.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -100,11 +99,15 @@ func setup(t *testing.T) *env {
 				return err
 			}
 		}
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunTask, Target: e.itemA, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, e.now)
+		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{AgentSnapshot: &domain.AgentSnapshot{AgentID: "agent_run"}, Category: domain.RunTask, Target: e.itemA, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, e.now)
 		if err != nil {
 			return err
 		}
-		e.run, err = runidentity.Issue(tx, r.ID, e.now)
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID); err != nil {
+			return err
+		}
+		// 运行所属 Agent 自己的内部 delegate 钥匙：运行在途期间按后台口径判（决定 108）。
+		_, e.run, err = auth.New(nil).Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "agent_run", Audience: auth.AudienceInternal})
 		return err
 	}); err != nil {
 		t.Fatal(err)

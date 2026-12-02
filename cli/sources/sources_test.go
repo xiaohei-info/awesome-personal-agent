@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/sources"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
@@ -27,7 +28,8 @@ func apa(t *testing.T, home string, sources map[string]string, args ...string) (
 		_, _ = w.Write([]byte(body))
 	}))
 	defer ts.Close()
-	vars := map[string]string{"APA_URL": ts.URL, "APA_TOKEN": "t", "APA_HOME": home}
+	clienttest.Key(t, home, "", ts.URL, "t")
+	vars := map[string]string{"APA_HOME": home}
 	var out, errb bytes.Buffer
 	code := client.Main(append([]string{"source"}, args...), client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: home,
 		Stdin: strings.NewReader("code-1\n"), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})

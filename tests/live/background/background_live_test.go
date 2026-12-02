@@ -4,13 +4,14 @@
 // 用真实 apa 二进制、真实 Hermes（headless 插件声明的 `hermes chat --oneshot`）和真实模型端点走完整流程。
 // 只能在 live-host 的隔离环境运行（见 run-on-live-host.sh）：Hermes 家目录必须由 APA_LIVE_HERMES_HOME 显式给出，
 // 不读写 ~/.hermes。Web 步骤走 Web 页面调用的同一套 HTTP API（已登录会话 + CSRF），与 tests/live/mail 一致。
-// 运行凭据只落在测试临时目录，不进入仓库或日志。
+// 钥匙只落在测试临时目录，不进入仓库或日志。
 package background
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/live/livehermes"
 	"net/url"
 	"os"
 	"os/exec"
@@ -87,7 +88,7 @@ func repoRoot() string {
 type live struct {
 	*baseline.Env
 	t      *testing.T
-	out    string // 包装脚本为每次运行留下的 $out/<run id>/{args.txt,token}
+	out    string // 包装脚本为每次运行留下的 $out/<run id>/args.txt
 	apaDir string
 	hbin   string
 	hhome  string
@@ -133,7 +134,7 @@ func (l *live) installPlugin() {
 		must(l.t, err)
 		f, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0o600)
 		must(l.t, err)
-		_, err = f.WriteString("\nplugins:\n  enabled:\n    - apa-tools\n")
+		_, err = f.WriteString("\nplugins:\n  enabled:\n    - apa-tools\n" + livehermes.Settings(l.Bin["apa"]))
 		must(l.t, err)
 		must(l.t, f.Close())
 	}
@@ -148,19 +149,21 @@ func (l *live) installPlugin() {
 }
 
 // declareHermes 提交仓库里 plugins/hermes/headless/declaration.json（只把可执行文件换成设置 HERMES_HOME 的包装脚本，
-// 内核按白名单不传 HERMES_HOME），并在 Web 确认；再声明一个去掉 resume 的同构 harness。
+// 内核按白名单不传 HERMES_HOME），并在 Web 确认；再声明一个去掉 resume 的同构 harness。运行用 hermes 这个 Agent 自己的钥匙
+// （APA_HOME 下的 keys/hermes.json，插件按 apa --as hermes 选用，终端按 APA_AGENT=hermes 选用，§17.4）。
 func (l *live) declareHermes() {
+	l.AgentKey(livehermes.Agent)
 	wrapper := filepath.Join(l.Root, "hermes-wrapper.sh")
 	script := fmt.Sprintf(`#!/bin/sh
 export HERMES_HOME=%q
 export PATH=%q:"$PATH"
+export APA_AGENT=%s
 if [ -f %q ]; then . %q; fi
-d=%q/"$APA_RUN"
+d=%q/"$(basename "$PWD")"
 mkdir -p "$d"
 printf '%%s\n' "$@" > "$d/args.txt"
-printf '%%s' "$APA_TOKEN" > "$d/token"
 exec %q "$@"
-`, l.hhome, l.apaDir, l.extraEnv(), l.extraEnv(), l.out, l.hbin)
+`, l.hhome, l.apaDir, livehermes.Agent, l.extraEnv(), l.extraEnv(), l.out, l.hbin)
 	must(l.t, os.WriteFile(wrapper, []byte(script), 0o755))
 	raw, err := os.ReadFile(filepath.Join(repoRoot(), "plugins", "hermes", "headless", "declaration.json"))
 	must(l.t, err)

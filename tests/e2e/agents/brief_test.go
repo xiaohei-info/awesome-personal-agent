@@ -182,7 +182,7 @@ func TestFlowBrief(t *testing.T) {
 
 		// 1. 默认路由是会话注入：新会话开始时注入带上简报摘要（投递条目 class=brief，事项增量带简报标题）。
 		first := f.briefs("简报 ")[0]
-		code, out, errs := f.apaEnv(f.DEL, "", []string{"APA_SESSION=acc-session-9", "APA_SESSION_KIND=direct"}, "context", "--format", "inject")
+		code, out, errs := f.apaEnv(f.DEL, "", []string{"--session", "acc-session-9"}, "context", "--format", "inject")
 		if code != 0 {
 			t.Fatalf("apa context 退出码 %d: %s%s", code, out, errs)
 		}

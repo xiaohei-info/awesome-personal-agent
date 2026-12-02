@@ -16,13 +16,18 @@ class Ctx:
         self.tools[name] = (schema, handler)
 
 
-# Records argv / APA_SESSION / stdin as one JSON line, then answers with the scripted stdout/stderr/exit code.
+# Records the command, the global --session and stdin as one JSON line, the --as key name and any APA_* variable the
+# call carried beyond the test's own, then answers with the scripted stdout/stderr/exit code.
 FAKE = """#!/bin/sh
 python3 - "$@" <<'PY' >> "$APA_LOG"
 import json, os, sys
-print(json.dumps({"argv": sys.argv[1:], "session": os.environ.get("APA_SESSION")}))
-open(os.environ["APA_LOG"] + ".harness", "a").write(os.environ.get("APA_HARNESS", "") + "\\n")
-open(os.environ["APA_LOG"] + ".kind", "a").write(os.environ.get("APA_SESSION_KIND", "-") + "\\n")
+argv, glob = sys.argv[1:], {}
+while argv[:1] and argv[0] in ("--as", "--session"):  # the global flags, before the command
+    glob[argv[0]], argv = argv[1], argv[2:]
+print(json.dumps({"argv": argv, "session": glob.get("--session")}))
+open(os.environ["APA_LOG"] + ".as", "a").write(glob.get("--as", "") + "\\n")
+extra = sorted(k for k in os.environ if k.startswith("APA_") and k not in ("APA_LOG", "APA_STDIN", "APA_HOME"))
+open(os.environ["APA_LOG"] + ".env", "a").write(" ".join(extra) + "\\n")
 PY
 cat > "$APA_STDIN" 2>/dev/null || true
 echo "$FAKE_OUT"
@@ -32,11 +37,12 @@ exit ${FAKE_EXIT:-0}
 
 
 @pytest.fixture
-def apa(tmp_path, monkeypatch):
+def apa(tmp_path, monkeypatch, settings):
     p = tmp_path / "apa"
     p.write_text(FAKE)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
-    for k, v in {"APA_BIN": str(p), "APA_LOG": str(tmp_path / "log"), "APA_STDIN": str(tmp_path / "stdin")}.items():
+    settings.apa_bin(p)
+    for k, v in {"APA_LOG": str(tmp_path / "log"), "APA_STDIN": str(tmp_path / "stdin")}.items():
         monkeypatch.setenv(k, v)
     return tmp_path
 
@@ -71,9 +77,11 @@ def test_query_tools_map_to_read_commands(tools, apa):
     assert argv[3] == ["material", "show", "mat_1", "--offset", "2000"]
 
 
-def test_cli_calls_carry_harness_hermes(tools, apa):
+def test_cli_calls_name_the_hermes_key(tools, apa, settings):
     tools["apa_decide"]({"id": "i1", "option": "B"}, session_id="s")
-    assert (apa / "log.harness").read_text().split() == ["hermes"]
+    settings.agent("hermes-work")
+    tools["apa_decide"]({"id": "i1", "option": "B"}, session_id="s")
+    assert (apa / "log.as").read_text().split() == ["hermes", "hermes-work"]
 
 
 # 本人原话不再是依据（§14.3）：模型塞进来的 evidence、grant 不会出现在命令行上。
@@ -118,8 +126,8 @@ def test_delegate_not_allowed_exit_21_is_exposed(tools, apa, monkeypatch):
     assert r["exit_code"] == 21 and r["ok"] is False
 
 
-def test_missing_apa_is_a_real_error_not_fake_success(tools, monkeypatch):
-    monkeypatch.setenv("APA_BIN", "/nonexistent/apa")
+def test_missing_apa_is_a_real_error_not_fake_success(tools, settings):
+    settings.apa_bin("/nonexistent/apa")
     r = json.loads(tools["apa_decide"]({"id": "i"}, session_id="s"))
     assert r["ok"] is False and "cannot run apa" in r["error"]
 
@@ -200,18 +208,14 @@ def test_tier_closed_exit_23_is_exposed_not_retried(tools, apa, monkeypatch):
     assert r["exit_code"] == 23 and r["ok"] is False and r["stderr"]["code"] == "tier_closed" and len(calls(apa)) == 1
 
 
-def kinds(tmp):
-    return (tmp / "log.kind").read_text().split()
-
-
-# 会话类型不参与判定（§14.3）：插件不再从 Hermes 的会话绑定推算它，也不设 APA_SESSION_KIND。
+# 会话类型不参与判定（§14.3）：插件不从 Hermes 的会话绑定推算它；身份只在命令行上（--as 钥匙名、--session 会话），
+# 不经任何环境变量（§11.5）。
 @pytest.mark.parametrize("bound", [{}, {"platform": "telegram", "chat_type": "dm", "user_id": "42"}, {"platform": "telegram", "chat_type": "group"}])
-def test_plugin_does_not_report_a_session_kind(tools, apa, monkeypatch, bound):
-    monkeypatch.delenv("APA_SESSION_KIND", raising=False)
+def test_identity_rides_on_the_command_line_only(tools, apa, monkeypatch, bound):
     fake_session_context(monkeypatch, **bound)
     tools["apa_accept"]({"id": "i1"}, session_id="s1")
-    assert kinds(apa) == ["-"]
-    assert calls(apa)[0]["session"] == "s1" and (apa / "log.harness").read_text().split() == ["hermes"]
+    assert calls(apa)[0]["session"] == "s1" and (apa / "log.as").read_text().split() == ["hermes"]
+    assert (apa / "log.env").read_text().split() == []
 
 
 # ---- 执行者与委派记录（§6.17）：执行者 id 由插件按派法生成；句柄只认 Hermes 自己的形状 ----
@@ -227,7 +231,7 @@ def test_delegate_with_mech_names_the_executor_from_the_way_of_delegating(tools,
     assert c["argv"][:5] == ["delegate", "--assignee", "hermes.paseo.mbp.team-quick", "--executor", "-"] and c["argv"][5:] == ["--parent", "a"]
     assert stdin_json(apa) == {"kind": "remote-agent", "host": "mbp", "label": "Paseo · team-quick @ mbp",
                                "handle": {"mech": "paseo", "host": "mbp", "target": "mbp", "profile": "team-quick"}}
-    assert (apa / "log.harness").read_text().split() == ["hermes"]
+    assert (apa / "log.as").read_text().split() == ["hermes"]
 
 
 def test_delegate_start_lets_apa_run_a_registered_executor(tools, apa):

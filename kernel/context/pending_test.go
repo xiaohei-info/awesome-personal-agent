@@ -128,7 +128,7 @@ func TestPendingKindsAndOnlyChanges(t *testing.T) {
 	if r := e.build(t, Request{Session: "other", Pending: src}); len(rowKeys(r)) != 3 {
 		t.Fatalf("a new session gets all: %v", rowKeys(r))
 	}
-	if r := e.build(t, Request{Session: "run-session", Reader: Reader{Run: "run_1"}, Pending: src}); r.Pending != nil {
+	if r := e.build(t, Request{Session: "run-session", Reader: Reader{Unattended: true}, Pending: src}); r.Pending != nil {
 		t.Fatalf("a background run gets no pending: %+v", r.Pending)
 	}
 }

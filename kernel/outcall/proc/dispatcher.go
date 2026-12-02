@@ -3,7 +3,6 @@ package proc
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -42,15 +41,6 @@ var envWhitelist = map[string]bool{
 	"XDG_RUNTIME_DIR": true, "XDG_CONFIG_DIRS": true, "XDG_DATA_DIRS": true,
 }
 
-// EnvRunContext 是运行上下文文件路径的环境变量（§7.7）。路径不是凭据；名字里不含凭据字样，
-// 否则按名称过滤环境的 harness 不会把它带到工具侧（附录 A.5）。
-const EnvRunContext = "APA_RUN_CONTEXT"
-
-// RunMark 是追加在运行 PATH 末尾的标记条目的文件名，只用来判定"这是 APA 拉起的运行"（§7.7）：harness 不放行
-// APA_RUN_CONTEXT 时路径到不了工具侧，PATH 却总会带到，CLI 和插件据此拒绝，不退回常驻进程自己的凭据。
-// 目录不存在，放在末尾，也不会影响命令查找。
-const RunMark = ".apa-run"
-
 // Result 是一次运行结束后交回调用模块的结果；本包不据此发任何通知或事件。
 type Result struct {
 	Run    domain.Run // 已落账的终态
@@ -73,13 +63,6 @@ type Options struct {
 	CheckAgent, CheckStarted func(*store.Tx, domain.Run) error
 	// Environ 返回内核环境，默认 os.Environ；只有白名单变量会传给子进程。
 	Environ func() []string
-	// Env 返回某次运行额外注入的变量（APA_URL、APA_TOKEN、APA_PROJECT 等）。
-	// 在启动时调用而不入账本；运行凭据只落在运行上下文文件里（ContextDir），随运行删除。
-	Env func(domain.Run) map[string]string
-	// EnvErr 与 Env 相同，但允许返回凭据签发等错误；若设置则优先调用，返回错误时直接按失败收尾、禁止无令牌启动。
-	EnvErr func(domain.Run) (map[string]string, error)
-	// ContextDir 是运行上下文文件的目录（权限 0700，§7.7）；空表示不写。
-	ContextDir string
 	// Limits 在每次选取时、同一事务里给出两个队列当前的额度（如取策略的 limits，§14.9），改了下一次选取即按新值；
 	// nil 时用 config 的两个额度。调低不打断在跑的运行，只是在跑数降到额度以下之前不再拉起新的。
 	Limits func(*store.Tx) (long, short int, err error)
@@ -207,7 +190,6 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 		return nil, nil, err
 	}
 	for _, rec := range gone {
-		d.removeContext(rec)
 		d.cancelRemote(rec) // 进程没了，执行者在别处起的会话可能还在
 	}
 	for i, rec := range resume {
@@ -251,7 +233,6 @@ func (d *Dispatcher) adopt(rec Record) {
 	}); err != nil {
 		return
 	}
-	d.removeContext(rec)
 	if d.opt.OnResult != nil {
 		d.opt.OnResult(res)
 	}
@@ -395,90 +376,19 @@ func (d *Dispatcher) Close() {
 	d.wg.Wait()
 }
 
-func (d *Dispatcher) environ(rec Record) ([]string, error) {
+// environ 是子进程的环境：内核环境里白名单内的变量、内核自己的 APA_HOME（部署位置，不是身份）与声明选项的变量。
+// 内核不向子进程放任何身份、地址、运行或会话变量（§7.7、§14.2）：运行里的 CLI 用所属 Agent 自己的钥匙。
+func (d *Dispatcher) environ(rec Record) []string {
 	var env []string
 	for _, kv := range d.opt.Environ() {
-		if k, _, ok := strings.Cut(kv, "="); ok && envWhitelist[k] {
+		if k, _, ok := strings.Cut(kv, "="); ok && (envWhitelist[k] || k == "APA_HOME") {
 			env = append(env, kv)
 		}
 	}
-	env = append(env, "APA_RUN="+rec.Run.ID)
 	for key, value := range rec.Spec.OptionEnv {
 		env = append(env, key+"="+value)
 	}
-	var extra map[string]string
-	if d.opt.EnvErr != nil {
-		var err error
-		extra, err = d.opt.EnvErr(rec.Run)
-		if err != nil {
-			return nil, err
-		}
-	} else if d.opt.Env != nil {
-		extra = d.opt.Env(rec.Run)
-	}
-	for k, v := range extra {
-		env = append(env, k+"="+v)
-	}
-	if rec.Spec.RunDir != "" && d.opt.ContextDir != "" && extra["APA_TOKEN"] != "" { // 没签出凭据就没有运行身份，工具侧按取不到拒绝
-		path, err := d.writeContext(rec, extra)
-		if err != nil {
-			return nil, err
-		}
-		env = append(env, EnvRunContext+"="+path)
-		env = markRun(env, filepath.Join(d.opt.ContextDir, RunMark))
-	}
-	return env, nil
-}
-
-func markRun(env []string, mark string) []string {
-	for i, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
-			env[i] = kv + string(os.PathListSeparator) + mark
-			return env
-		}
-	}
-	return append(env, "PATH="+mark)
-}
-
-// runContext 是运行上下文文件的内容（§7.7）：harness 的工具若不在内核拉起的进程里执行，拿不到这个进程的环境和
-// 工作目录，靠它知道本次运行的身份与目录。这两个目录只有这一个来源。
-type runContext struct {
-	Run     string `json:"run"`
-	URL     string `json:"url"`
-	Token   string `json:"token"`
-	Project string `json:"project,omitempty"`
-	RunDir  string `json:"run_dir"`
-	WorkDir string `json:"work_dir"`
-}
-
-// writeContext 原子写入（续接覆盖时读方看不到半个文件），CreateTemp 已是 0600；返回路径。
-func (d *Dispatcher) writeContext(rec Record, env map[string]string) (string, error) {
-	b, err := json.Marshal(runContext{Run: rec.Run.ID, URL: env["APA_URL"], Token: env["APA_TOKEN"], Project: env["APA_PROJECT"],
-		RunDir: rec.Spec.RunDir, WorkDir: rec.Spec.Dir})
-	if err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(d.opt.ContextDir, ".context-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	path := filepath.Join(d.opt.ContextDir, rec.ContextName())
-	return path, os.Rename(tmp.Name(), path)
-}
-
-// removeContext 在运行结束时删文件；文件里的凭据此时已随运行失效，删不掉也只是留下一份废凭据。
-func (d *Dispatcher) removeContext(rec Record) {
-	if rec.Spec.RunDir != "" && d.opt.ContextDir != "" {
-		os.Remove(filepath.Join(d.opt.ContextDir, rec.ContextName()))
-	}
+	return env
 }
 
 // run 执行一条已置为 running 的 Run 并落账终态。resumed 为真时是重启后的续等：先跑 Spec.Await（delay 后开始）。
@@ -539,7 +449,6 @@ func (d *Dispatcher) run(rec Record, resumed bool, w *watch, delay time.Duration
 		}
 		return
 	}
-	d.removeContext(rec)
 	if state != domain.RunSucceeded && state != domain.RunInterrupted { // 中断：会话已不在，或根本连不上，取消命令无从送达
 		if why := d.cancelRemote(rec); why != "" {
 			reason += "; " + why
@@ -647,10 +556,7 @@ func (d *Dispatcher) exec(rec Record, argv []string, await bool, deadline time.T
 			return domain.RunFailed, nil, "start: work dir: " + err.Error()
 		}
 	}
-	env, err := d.environ(rec)
-	if err != nil {
-		return domain.RunFailed, nil, "start: run context: " + err.Error()
-	}
+	env := d.environ(rec)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = spec.Dir
 	cmd.Env = env
@@ -828,7 +734,6 @@ func (d *Dispatcher) Stop(ctx context.Context, id, why string) (domain.Run, erro
 		return rec.Run, nil
 	}
 	if orig == domain.RunRunning {
-		d.removeContext(rec)
 		if msg := d.cancelRemote(rec); msg != "" {
 			res.Reason += "; " + msg
 		}

@@ -9,13 +9,12 @@ import { createToolbox } from "../lib/tools.mjs";
 
 // Keep binding lookups away from the real ~/.config/alma state.
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-pd-"));
-const STATE = { APA_ALMA_STATE_DIR: path.join(ROOT, "state"), ALMA_CONFIG_DIR: path.join(ROOT, "alma") };
+const STATE = { ALMA_CONFIG_DIR: path.join(ROOT, "alma") };
 test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 test("preferDelegate defaults to OFF: no guidance is added", async () => {
-  assert.equal(isPreferDelegateEnabled({}), false);
-  assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "0" }), false);
-  assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "false" }), false);
+  assert.equal(isPreferDelegateEnabled(null), false);
+  assert.equal(isPreferDelegateEnabled({ preferDelegate: false }), false);
 
   // 1. The first turn carries the guide but no delegate guidance
   const injector = createInjector({
@@ -28,14 +27,13 @@ test("preferDelegate defaults to OFF: no guidance is added", async () => {
   assert.ok(!msgOut.content.includes(DELEGATE_GUIDANCE));
 });
 
-test("preferDelegate ON (env or config): the first turn of a thread carries the delegate guidance once", async () => {
-  assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "1" }), true);
-  assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "true" }), true);
-  assert.equal(isPreferDelegateEnabled({}, { preferDelegate: true }), true);
-  assert.equal(isPreferDelegateEnabled({ APA_ALMA_PREFER_DELEGATE: "1" }, { preferDelegate: false }), false);
+test("preferDelegate ON (plugin setting): the first turn of a thread carries the delegate guidance once", async () => {
+  assert.equal(isPreferDelegateEnabled({ preferDelegate: true }), true);
+  assert.equal(isPreferDelegateEnabled({ prefer_delegate: true }), true);
 
   const injector = createInjector({
-    baseEnv: { ...STATE, APA_ALMA_PREFER_DELEGATE: "1" },
+    baseEnv: STATE,
+    config: { preferDelegate: true },
     runApaFn: async () => ({ ok: true, stdout: "[APA GUIDE]" }),
   });
 
@@ -52,7 +50,7 @@ test("preferDelegate ON (env or config): the first turn of a thread carries the 
 
 test("the switch never intercepts a tool call, and the guidance has no prohibition", async () => {
   assert.doesNotMatch(DELEGATE_GUIDANCE, /do not|never|must not/i);
-  const toolbox = createToolbox({ baseEnv: { ...STATE, APA_ALMA_PREFER_DELEGATE: "1" }, config: { preferDelegate: true } });
+  const toolbox = createToolbox({ baseEnv: STATE, config: { preferDelegate: true } });
   for (const [tool, args] of [
     ["Bash", { command: 'alma herdr new --workspace w1 "fix bug"' }],
     ["Bash", { command: 'alma herdr send w1:p1 "continue"' }],

@@ -16,7 +16,8 @@
 // receipt 模式的附加开关（都不设时行为与旧版一致）：
 //
 //	STUB_HARNESS_RECEIPT_LINKS  逗号分隔的链接，逐个以 --link <值> 追加到回执命令
-//	STUB_HARNESS_ENTRY          会话入口：terminal、dm、group、listed（名单里的平台）；回执命令带上 APA_SESSION_KIND 与 APA_SESSION
+//	STUB_HARNESS_ENTRY          会话入口：terminal、dm、group、listed（名单里的平台）；回执命令的环境带上 APA_SESSION_KIND（旧插件的自报，内核不读），
+//	                            命令行在可执行文件之后加 --session <STUB_HARNESS_SESSION_ID，默认 stub-session-1>（同插件的写法，§17.4）
 //	STUB_HARNESS_PLATFORM / STUB_HARNESS_CHAT_TYPE / STUB_HARNESS_SENDER / STUB_HARNESS_DIRECT_PLATFORMS
 //	                            覆盖入口预设；会话类型按附录 A.5 的五条顺序判定
 //
@@ -86,9 +87,11 @@ func Run(args, env []string, dir string, stdout io.Writer) int {
 		cmdEnv := env
 		if kind, ok := entryKind(e); ok {
 			cmdEnv = append(env[:len(env):len(env)], "APA_SESSION_KIND="+kind)
-			if e["APA_SESSION"] == "" {
-				cmdEnv = append(cmdEnv, "APA_SESSION=stub-session-1")
+			sid := e["STUB_HARNESS_SESSION_ID"]
+			if sid == "" {
+				sid = "stub-session-1"
 			}
+			argv = append([]string{argv[0], "--session", sid}, argv[1:]...)
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, cmdEnv, io.Discard, os.Stderr

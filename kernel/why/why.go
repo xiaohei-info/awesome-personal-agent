@@ -93,7 +93,7 @@ type content struct{ reason, payload, evidence bool }
 
 func visible(l authz.Level) content {
 	switch l {
-	case authz.LevelWeb, authz.LevelDelegate, authz.LevelRun: // 运行凭据与 delegate 钥匙同读（§14.2）
+	case authz.LevelWeb, authz.LevelDelegate:
 		return content{true, true, true}
 	case authz.LevelWorker:
 		return content{true, true, false}

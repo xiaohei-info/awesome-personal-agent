@@ -21,7 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { apaHttp } from "./apa.mjs";
-import { getBinding, HARNESS, loadRunContext } from "./run_context.mjs";
+import { getBinding, runDirs } from "./headless.mjs";
 
 export const USAGE_FILE = "usage.json";
 export const CAPTURE_SCHEMA = 1;
@@ -111,7 +111,7 @@ export function recordRunUsage(threadId, { usage, model } = {}, env = process.en
   if (!threadId || !usage || typeof usage !== "object") return false;
   let ctx;
   try {
-    ctx = loadRunContext(threadId, env);
+    ctx = runDirs(threadId, env);
   } catch {
     return false;
   }
@@ -142,7 +142,7 @@ export function recordRunUsage(threadId, { usage, model } = {}, env = process.en
   return true;
 }
 
-export function createCapturer({ apaHttpFn = apaHttp, baseEnv = process.env, logger = console } = {}) {
+export function createCapturer({ apaHttpFn = apaHttp, baseEnv = process.env, config = null, logger = console } = {}) {
   // Remember the original (pre-injection) user prompt per thread so didReceive captures the real human turn.
   const lastUserPrompt = new Map();
 
@@ -206,7 +206,7 @@ export function createCapturer({ apaHttpFn = apaHttp, baseEnv = process.env, log
 
     const digest = crypto.createHash("sha256").update(`${threadId}\n${combined}`).digest("hex").slice(0, 24);
     // Body fields are exactly the kernel's capture input (kernel/inbound/capture.go rejects unknown fields);
-    // session and harness travel in headers like every other APA client.
+    // the session travels in a header like every other APA client; the harness is the one Alma's key is bound to.
     const payload = {
       capture_schema: CAPTURE_SCHEMA,
       speaker_role: verdict.speaker_role,
@@ -221,8 +221,8 @@ export function createCapturer({ apaHttpFn = apaHttp, baseEnv = process.env, log
         headers: {
           "Idempotency-Key": `alma-cap-${digest}`,
           "X-APA-Session": threadId,
-          "X-APA-Harness": HARNESS,
         },
+        config,
         env: baseEnv,
       });
       if (!res?.ok) {

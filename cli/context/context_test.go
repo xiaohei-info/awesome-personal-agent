@@ -18,6 +18,7 @@ import (
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
 	apiprojects "github.com/xiaohei-info/awesome-personal-agent/api/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/context"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/items"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/projects"
@@ -102,7 +103,7 @@ type result struct {
 
 func (k *kernel) apaTok(token string, vars map[string]string, args ...string) result {
 	k.t.Helper()
-	v := map[string]string{"APA_URL": k.url, "APA_TOKEN": token}
+	v := map[string]string{"APA_HOME": clienttest.Home(k.t, k.url, token)}
 	for a, b := range vars {
 		v[a] = b
 	}
@@ -206,7 +207,7 @@ func ids(o ctxOut) map[string]bool {
 	return m
 }
 
-// ACT-HCTX-05：同一会话第二次读取只返回增量；--session 覆盖 APA_SESSION；不带会话每次都是完整投影。
+// ACT-HCTX-05：同一会话第二次读取只返回增量；子命令的 --session 与全局 --session 同义；不带会话每次都是完整投影。
 func TestContextSessionIncrementalIsKernelOwned(t *testing.T) {
 	k := newKernel(t)
 	a := k.item("first", "")
@@ -221,10 +222,12 @@ func TestContextSessionIncrementalIsKernelOwned(t *testing.T) {
 	if o, _ = k.ctx(nil, "--session", "s1"); len(ids(o)) != 1 || !ids(o)[b] {
 		t.Fatalf("only the new item expected: %+v", o)
 	}
-	// APA_SESSION 与 --session 是同一会话。
+	// 全局 --session 与子命令的 --session 是同一会话。
 	k.item("third", "")
-	if o, _ = k.ctx(map[string]string{"APA_SESSION": "s1"}); len(ids(o)) != 1 {
-		t.Fatalf("env session must continue s1: %+v", o)
+	r = k.apaTok(k.tok, nil, "--session", "s1", "context")
+	o = ctxOut{}
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &o) != nil || len(ids(o)) != 1 {
+		t.Fatalf("global --session must continue s1: %+v %+v", r, o)
 	}
 	// 另一个会话从头读；无会话总是完整投影。
 	if o, _ = k.ctx(nil, "--session", "s2"); len(ids(o)) != 3 {
@@ -250,19 +253,14 @@ func TestContextFormatInjectIsPlainText(t *testing.T) {
 	}
 }
 
-// ACT-MAP-01：显式 --project 优先于 APA_PROJECT 与当前目录；不存在的项目报 5，不回退。
+// ACT-MAP-01：显式 --project 优先于当前目录；不存在的项目报 5，不回退。
 func TestContextExplicitProjectWinsAndUnknownFails(t *testing.T) {
 	k := newKernel(t)
 	pa, pb := k.project("alpha", "box", "/w/alpha"), k.project("beta", "box", "")
 	ia, ib := k.item("in alpha", pa), k.item("in beta", pb)
-	o, r := k.ctx(map[string]string{"APA_PROJECT": pb}, "--project", pa, "--path", "/w/beta", "--host", "box")
+	o, r := k.ctx(nil, "--project", pa, "--path", "/w/beta", "--host", "box")
 	if r.code != 0 || o.Project == nil || o.Project.ID != pa || !ids(o)[ia] || ids(o)[ib] {
 		t.Fatalf("--project must win: %+v", r)
-	}
-	// ACT-MAP-02：APA_PROJECT 次于 --project，优于目录。
-	o, r = k.ctx(map[string]string{"APA_PROJECT": pb}, "--path", "/w/alpha", "--host", "box")
-	if r.code != 0 || o.Project == nil || o.Project.ID != pb || !ids(o)[ib] || ids(o)[ia] {
-		t.Fatalf("APA_PROJECT must win over cwd: %+v", r)
 	}
 	if _, r = k.ctx(nil, "--project", "nope"); r.code != 5 {
 		t.Fatalf("unknown project must exit 5: %+v", r)
@@ -327,7 +325,7 @@ func TestContextDefaultsToProcessCwd(t *testing.T) {
 
 func TestContextUnreachableKernelExits7(t *testing.T) {
 	k := newKernel(t)
-	r := k.apaTok(k.tok, map[string]string{"APA_URL": "http://127.0.0.1:1"}, "context")
+	r := k.apaTok(k.tok, map[string]string{"APA_HOME": clienttest.Home(t, "http://127.0.0.1:1", k.tok)}, "context")
 	if r.code != 7 {
 		t.Fatalf("unreachable must exit 7: %+v", r)
 	}

@@ -97,10 +97,20 @@ func allow(t *testing.T, st *store.Store, who ...string) {
 	}
 }
 
+// background 是按后台口径读的 delegate 钥匙（所属 Agent 有 APA 拉起的在途运行，决定 108）。
+var background = authz.Level("background")
+
+func reader(lv authz.Level) Reader {
+	if lv == background {
+		return Reader{Level: authz.LevelDelegate, Unattended: true, Agent: "agent_a"}
+	}
+	return Reader{Level: lv, Agent: "agent_a"}
+}
+
 func read(t *testing.T, st *store.Store, id string, lv authz.Level) []Attached {
 	t.Helper()
 	var out []Attached
-	if err := st.View(bg, func(tx *store.Tx) (err error) { out, err = Messages(tx, id, lv, "agent_a"); return }); err != nil {
+	if err := st.View(bg, func(tx *store.Tx) (err error) { out, err = Messages(tx, id, reader(lv)); return }); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -118,11 +128,11 @@ func subjects(ms []Attached) string {
 func TestRunSeesOnlyVerifiedAllowlisted(t *testing.T) {
 	st := open(t)
 	id := seed(t, st, false)
-	if got := subjects(read(t, st, id, authz.LevelRun)); got != "" {
+	if got := subjects(read(t, st, id, background)); got != "" {
 		t.Fatalf("empty allowlist leaked: %q", got)
 	}
 	allow(t, st, "alice")
-	if got := subjects(read(t, st, id, authz.LevelRun)); got != "s-m1" {
+	if got := subjects(read(t, st, id, background)); got != "s-m1" {
 		t.Fatalf("got %q, want only verified alice", got)
 	}
 }
@@ -141,7 +151,7 @@ func TestRunsAllMessagesTurnsTheFilterOff(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		withheld, err = Withheld(tx, id, Keep(pol, authz.LevelRun, "agent_a", it))
+		withheld, err = Withheld(tx, id, Keep(pol, reader(background), it))
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -160,7 +170,7 @@ func TestRunsAllMessagesTurnsTheFilterOff(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got, all := subjects(read(t, st, id, authz.LevelRun)), subjects(read(t, st, id, authz.LevelWeb)); got != all {
+	if got, all := subjects(read(t, st, id, background)), subjects(read(t, st, id, authz.LevelWeb)); got != all {
 		t.Fatalf("filter off: run sees %q, all is %q", got, all)
 	}
 }
@@ -201,11 +211,11 @@ func TestAllowlistChangeTakesEffectImmediately(t *testing.T) {
 	st := open(t)
 	id := seed(t, st, true)
 	allow(t, st, "alice", "bob")
-	if got := subjects(read(t, st, id, authz.LevelRun)); got != "s-m1,s-m3" {
+	if got := subjects(read(t, st, id, background)); got != "s-m1,s-m3" {
 		t.Fatalf("after add: %q", got)
 	}
 	allow(t, st, "alice")
-	if got := subjects(read(t, st, id, authz.LevelRun)); got != "s-m1" {
+	if got := subjects(read(t, st, id, background)); got != "s-m1" {
 		t.Fatalf("after remove: %q", got)
 	}
 	var n int
@@ -232,17 +242,20 @@ func TestFilteredAndKeep(t *testing.T) {
 		it   domain.Item
 		want bool
 	}{
-		{authz.LevelRun, domain.Item{}, true},
+		{background, domain.Item{}, true}, // 所属 Agent 有在途运行的 delegate 钥匙按后台口径过滤
+		{authz.LevelDelegate, domain.Item{}, false},
 		{authz.LevelWorker, un, true},
 		{authz.LevelWeb, un, false},
 		{authz.LevelDelegate, un, false},
 		{authz.LevelWorker, domain.Item{}, false},
 	}
 	for _, c := range cases {
-		if Filtered(policy.Default(), c.lv, "", c.it) != c.want {
+		r := reader(c.lv)
+		r.Agent = ""
+		if Filtered(policy.Default(), r, c.it) != c.want {
 			t.Errorf("Filtered(%v, unattended=%v) != %v", c.lv, c.it.Unattended, c.want)
 		}
-		if (Keep(policy.Default(), c.lv, "", c.it) == nil) == c.want {
+		if (Keep(policy.Default(), r, c.it) == nil) == c.want {
 			t.Errorf("Keep nil-ness wrong for %v", c.lv)
 		}
 	}

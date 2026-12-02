@@ -38,7 +38,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
@@ -1308,8 +1307,8 @@ func TestResumeChainDepthAlertIsDelivered(t *testing.T) {
 	k.healthAlertDelivered(t, id)
 }
 
-// ACT-SCR-05 / §13.6 端到端：真实 serve 上，auto 规则命中 → 后台运行拉起并带运行凭据（能读目标事项、不能代答，退出码 4 即 403）
-// → 运行者提决策请求后结束 → 本人回答 → 续接运行用新凭据拉起 → 结束仍 open 转 needs_input；
+// ACT-SCR-05 / §13.6 端到端：真实 serve 上，auto 规则命中 → 后台运行拉起，内核不给它任何身份变量；运行者用所属 Agent 自己的钥匙
+// （能读目标事项、权限卡没开拍板所以不能代答，403）→ 运行者提决策请求后结束 → 本人回答 → 续接运行拉起 → 结束仍 open 转 needs_input；
 // 重启时无存活进程的后台运行按失败收尾，事项转 needs_input。
 func TestServeRunsBackgroundRunsAndResumesAfterAnswer(t *testing.T) {
 	var logs bytes.Buffer
@@ -1319,23 +1318,24 @@ func TestServeRunsBackgroundRunsAndResumesAfterAnswer(t *testing.T) {
 
 	home := withBgPack(t, initOnFreePort(t))
 	out := t.TempDir()
-	// 运行者替身：记下凭据与两次 API 调用的状态码；第一次提决策请求（带 resume_note）后结束，续接那次停一会儿再不回执结束。
+	// 运行者替身：用运行所属 Agent（acme）自己的钥匙（测试写在 $d/key），记下拿到的 APA 环境变量与两次 API 调用的状态码；
+	// 运行 id 取自工作目录（内核拉起时工作目录就是运行目录）。第一次提决策请求（带 resume_note）后结束，续接那次停一会儿再不回执结束。
 	script := filepath.Join(t.TempDir(), "runner.sh")
 	body := `#!/bin/sh
 d='` + out + `'
 item=$(cat "$d/item")
-printf '%s' "$APA_TOKEN" > "$d/$APA_RUN.token"
-printf '%s' "$APA_RUN_CONTEXT" > "$d/$APA_RUN.context-path"
-cat "$APA_RUN_CONTEXT" > "$d/$APA_RUN.context"
-printf '%s' "$PATH" > "$d/$APA_RUN.path"
-curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $APA_TOKEN" "$APA_URL/v1/items/$item" > "$d/$APA_RUN.read"
-curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"choice":"go"}' "$APA_URL/v1/items/$item/decide" > "$d/$APA_RUN.decide"
+key=$(cat "$d/key")
+url=$(cat "$d/url")
+run=$(basename "$PWD")
+{ echo checked; env | grep '^APA_'; } > "$d/$run.env"
+curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "$url/v1/items/$item" > "$d/$run.read"
+curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+  -d '{"choice":"go"}' "$url/v1/items/$item/decide" > "$d/$run.decide"
 if [ -f "$d/asked" ]; then sleep 1; exit 0; fi
 touch "$d/asked"
-curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TOKEN" -H 'Content-Type: application/json' \
+curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
   -d '{"reason":"need owner","ask":{"question":"继续吗","options":[{"id":"go","label":"继续"},{"id":"stop","label":"先不做"}],"resume_note":"从第二步继续"}}' \
-  "$APA_URL/v1/items/$item/ask" > "$d/$APA_RUN.ask"
+  "$url/v1/items/$item/ask" > "$d/$run.ask"
 `
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -1361,7 +1361,18 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 			t.Fatalf("%s %s: %d %s", c.method, c.path, code, b)
 		}
 	}
-	code, b := s.do("POST", "/items", `{"title":"labelled","kind":"task","phase":"proposed","tags":["bg"]}`)
+	// acme 这个 Agent 的常驻钥匙：本人在 Web 签发（delegate 种类、内部钥匙），权限仍按 acme 的权限卡。
+	code, b := s.do("POST", "/settings/tokens", `{"kind":"delegate","label":"acme","harness":"acme","audience":"internal"}`)
+	var issued struct{ Secret string }
+	if json.Unmarshal([]byte(b), &issued); code != 201 || issued.Secret == "" {
+		t.Fatalf("issue acme key: %d %s", code, b)
+	}
+	for name, v := range map[string]string{"key": issued.Secret, "url": "http://" + addr.String()} {
+		if err := os.WriteFile(filepath.Join(out, name), []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, b = s.do("POST", "/items", `{"title":"labelled","kind":"task","phase":"proposed","tags":["bg"]}`)
 	var it struct{ ID string }
 	if json.Unmarshal([]byte(b), &it); code != 201 || it.ID == "" {
 		t.Fatalf("create item: %d %s", code, b)
@@ -1389,7 +1400,7 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 		}
 	}
 	runs := func() []string {
-		ms, _ := filepath.Glob(filepath.Join(out, "*.token"))
+		ms, _ := filepath.Glob(filepath.Join(out, "*.env"))
 		return ms
 	}
 	asked := waitItem("runner's decision request never landed", func(i domain.Item) bool {
@@ -1403,37 +1414,20 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $APA_TO
 	if len(first) != 1 {
 		t.Fatalf("runs after trigger: %v", first)
 	}
-	tok, _ := os.ReadFile(first[0])
-	if !runidentity.IsSecret(string(tok)) {
-		t.Fatalf("APA_TOKEN is not a run credential: %q", tok)
-	}
-	for suffix, want := range map[string]string{".read": "200", ".decide": "403", ".ask": "200"} {
-		got, _ := os.ReadFile(strings.TrimSuffix(first[0], ".token") + suffix)
-		if string(got) != want {
-			t.Fatalf("run credential %s: got %q, want %s", suffix, got, want)
+	envs, _ := os.ReadFile(first[0])
+	for _, kv := range strings.Fields(string(envs)) {
+		if kv != "checked" && !strings.HasPrefix(kv, "APA_HOME=") {
+			t.Fatalf("the kernel handed the run an identity variable: %s", kv)
 		}
 	}
-
-	// 运行上下文文件（§7.7）：放在 0700 的目录里，身份和目录与这次运行一致，运行结束即删。
-	firstID := strings.TrimSuffix(filepath.Base(first[0]), ".token")
-	ctxPath, _ := os.ReadFile(filepath.Join(out, firstID+".context-path"))
-	if want := filepath.Join(home, "run-credentials", firstID); string(ctxPath) != want {
-		t.Fatalf("APA_RUN_CONTEXT = %q, want %q", ctxPath, want)
+	for suffix, want := range map[string]string{".read": "200", ".decide": "403", ".ask": "200"} {
+		got, _ := os.ReadFile(strings.TrimSuffix(first[0], ".env") + suffix)
+		if string(got) != want {
+			t.Fatalf("Agent key during the run %s: got %q, want %s", suffix, got, want)
+		}
 	}
-	if _, err := os.Stat(string(ctxPath)); !os.IsNotExist(err) {
-		t.Fatalf("run context survived the run: %v", err)
-	}
-	ctxBody, _ := os.ReadFile(filepath.Join(out, firstID+".context"))
-	var runCtx struct{ Run, Token, URL, Run_Dir, Work_Dir string }
-	if err := json.Unmarshal(ctxBody, &runCtx); err != nil {
-		t.Fatalf("run context %s: %v", firstID, err)
-	}
-	if p, _ := os.ReadFile(filepath.Join(out, firstID+".path")); !strings.HasSuffix(string(p), ":"+filepath.Join(home, "run-credentials", proc.RunMark)) {
-		t.Fatalf("run PATH has no marker: %q", p)
-	}
-	wantDir := filepath.Join(home, "runs", firstID)
-	if runCtx.Run != firstID || runCtx.Token != string(tok) || runCtx.URL == "" || runCtx.Run_Dir != wantDir || runCtx.Work_Dir != wantDir {
-		t.Fatalf("run context = %+v, want run %s in %s", runCtx, firstID, wantDir)
+	if _, err := os.Stat(filepath.Join(home, "run-credentials")); !os.IsNotExist(err) {
+		t.Fatalf("no run credential directory: %v", err)
 	}
 
 	if code, b := s.do("POST", "/items/"+it.ID+"/decide", `{"choice":"go"}`); code >= 300 {

@@ -38,7 +38,6 @@ const (
 
 // 未收下的原因（响应里的 reason）。
 const (
-	ReasonRunIdentity     = "run_identity"
 	ReasonCaptureDisabled = "capture_disabled"
 	// ReasonNonExternalOrigin 与 ReasonAlreadyResolved 是通用准入闸门的预期过滤（§9.3）：不是外部人发起的轮次，
 	// 或本轮只是确认已完成、已答复。两者都不算失败，不记 EvCaptureFailed。
@@ -194,10 +193,6 @@ func (s *Service) registerCapture(x *command.Executor) error {
 			}
 			if c.Caller.Level == authz.LevelObserver || c.Caller.Kind == auth.Observer {
 				return nil, domain.NewError(domain.CodePermissionDenied, "credential level does not allow this action", "use a worker or higher credential")
-			}
-			// 运行身份下不生效（§7.7）：钩子照常触发，但不入账，防止"运行产出对话 → 捕获 → 再起运行"的回环。
-			if c.Caller.Level == authz.LevelRun {
-				return CaptureOut{Reason: ReasonRunIdentity}, nil
 			}
 			for i, f := range in.Failures {
 				if i == maxReportedFailures {

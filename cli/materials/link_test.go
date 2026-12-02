@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
@@ -20,7 +21,7 @@ import (
 func (k *kernel) apaEnv(kind auth.Kind, env map[string]string, args ...string) run {
 	k.t.Helper()
 	var out, errb bytes.Buffer
-	vars := map[string]string{"APA_URL": k.url, "APA_TOKEN": k.tokens[kind], "APA_HOME": k.t.TempDir()}
+	vars := map[string]string{"APA_HOME": clienttest.Home(k.t, k.url, k.tokens[kind])}
 	for n, v := range env {
 		vars[n] = v
 	}
@@ -76,8 +77,8 @@ func TestMaterialAddLink(t *testing.T) {
 	if l := k.ok(auth.Observer, "material", "list", "--project", k.prj).json(t)["materials"].([]any); len(l) != 1 || l[0].(map[string]any)["form"] != "link" {
 		t.Fatalf("list: %v", l)
 	}
-	// 项目缺省取 APA_PROJECT。
-	d := k.okEnv(auth.Worker, map[string]string{"APA_PROJECT": k.prj}, "material", "add", "--link", "https://Example.com/Doc", "--title", "网页").json(t)
+	// 显式 --project。
+	d := k.okEnv(auth.Worker, nil, "material", "add", "--project", k.prj, "--link", "https://Example.com/Doc", "--title", "网页").json(t)
 	if d["created"] != true {
 		t.Fatalf("default project: %v", d)
 	}

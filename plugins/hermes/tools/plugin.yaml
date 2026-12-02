@@ -1,4 +1,4 @@
 name: apa-tools
 version: 0.2.0
-description: "APA: the apa CLI wrapped as native Hermes tools that carry the Hermes session id (APA_SESSION), plus delegation records (executors registered by mech, dispatch records, history with resume hints)."
+description: "APA: the apa CLI wrapped as native Hermes tools that name Hermes' key and the session (apa --as hermes --session <id>), plus delegation records (executors registered by mech, dispatch records, history with resume hints)."
 author: awesome-personal-agent

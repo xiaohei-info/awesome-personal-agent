@@ -111,21 +111,22 @@ func (o Options) mention() command.Spec {
 			}
 			return obj, nil
 		},
-		// 不能 @ 自己：运行凭据按它这次运行的委派记录认执行者，绑定执行者的凭据按主语认，主 Agent 的凭据不能 @ 主会话。
+		// 不能 @ 自己：按后台口径的调用者按它所属 Agent 在途运行的委派记录认执行者，绑定执行者的凭据按主语认，
+		// 主 Agent 在场的钥匙不能 @ 主会话。
 		Refine: func(tx *store.Tx, c command.Caller, _ *authz.Object, in json.RawMessage) error {
 			v, _, err := parseMention(in)
 			if err != nil {
 				return err
 			}
 			self := []string{c.Actor.Principal}
-			if c.Actor.Run != "" {
-				if d, ok, err := ByRun(tx, c.Actor.Run); err != nil {
+			for _, r := range c.Runs {
+				if d, ok, err := ByRun(tx, r.ID); err != nil {
 					return err
 				} else if ok {
 					self = append(self, d.Executor)
 				}
 			}
-			if slices.Contains(v.Mentions, domain.MentionMain) && c.Level != authz.LevelRun && c.Agent() != "" {
+			if slices.Contains(v.Mentions, domain.MentionMain) && !c.Unattended && c.Agent() != "" {
 				_, pol, err := policy.Current(tx)
 				if err != nil {
 					return err

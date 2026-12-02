@@ -123,7 +123,7 @@ func TestTheRunThatEndsItsItemIsNotStopped(t *testing.T) {
 
 	a := system
 	a.OnBehalfOf, a.Run = "owner", run
-	runner := command.Trusted{Actor: a, Level: authz.LevelDelegate}
+	runner := command.Trusted{Actor: a, Level: authz.LevelDelegate, Unattended: true, Runs: []domain.Run{{ID: run}}} // 运行所属 Agent 的钥匙
 	e.must(runner, "delegate.report", map[string]any{"id": child, "outcome": "done", "summary": "did it"})
 	if c := e.item(child); c.Phase != domain.PhaseDone {
 		t.Fatalf("child should be done: %s", c.Phase)

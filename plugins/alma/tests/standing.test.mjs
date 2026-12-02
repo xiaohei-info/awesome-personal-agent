@@ -107,16 +107,40 @@ test("activate warns in Alma when the key is missing and declares the settings i
     process.env = saved;
   });
   for (const k of Object.keys(process.env)) if (k.startsWith("APA_")) delete process.env[k];
-  Object.assign(process.env, env, { HOME: root, APA_BIN: path.join(root, "no-such-apa") });
+  Object.assign(process.env, env, { HOME: root });
   const warnings = [];
-  const plugin = await activate({ logger: quiet, ui: { showWarning: (m) => warnings.push(m) } });
+  const settings = { get: (k) => ({ apaBin: path.join(root, "no-such-apa") })[k] };
+  const plugin = await activate({ logger: quiet, settings, ui: { showWarning: (m) => warnings.push(m) } });
   await plugin.ready;
   plugin.dispose();
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /APA_URL or APA_TOKEN is not set.*Settings › Agents/);
+  assert.match(warnings[0], /keys\/alma\.json.*apa login --as alma.*Settings › Agents/);
   assert.equal(fs.existsSync(userMdPath(env)), false);
 
   const manifest = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   const properties = manifest.contributes.configuration.properties;
-  assert.deepEqual(Object.keys(properties).sort(), ["preferDelegate", "reinjectAfterCompaction", "standingInUserMd", "wakeMode", "wakeThreadId"]);
+  assert.deepEqual(Object.keys(properties).sort(), ["agentName", "apaBin", "modelChoices", "preferDelegate", "reinjectAfterCompaction", "standingInUserMd", "wakeMode", "wakeThreadId"]);
+});
+
+test("activate warns in Alma when the saved key belongs to another Agent", async (t) => {
+  const { root, env } = sandbox(t);
+  const saved = { ...process.env };
+  t.after(() => {
+    process.env = saved;
+  });
+  for (const k of Object.keys(process.env)) if (k.startsWith("APA_")) delete process.env[k];
+  Object.assign(process.env, env, { HOME: root });
+  const home = path.join(root, "apa-home");
+  process.env.APA_HOME = home;
+  fs.mkdirSync(path.join(home, "keys"), { recursive: true });
+  fs.writeFileSync(path.join(home, "keys", "alma.json"), JSON.stringify({ url: "http://127.0.0.1:1", token: "t" }));
+  // A stand-in apa: whoami says the key is Hermes'; every other call fails quietly.
+  const bin = path.join(root, "apa");
+  fs.writeFileSync(bin, `#!/bin/sh\ncase "$*" in *whoami*) echo '{"agent":"hermes","harness":"hermes","kind":"delegate"}';; *) exit 1;; esac\n`, { mode: 0o755 });
+  const warnings = [];
+  const settings = { get: (k) => ({ apaBin: bin, standingInUserMd: false, wakeMode: "off" })[k] };
+  const plugin = await activate({ logger: quiet, settings, ui: { showWarning: (m) => warnings.push(m) } });
+  await plugin.ready;
+  plugin.dispose();
+  assert.ok(warnings.some((m) => /saved as "alma" belongs to Agent "hermes".*Settings › Agents/.test(m)), warnings.join("\n"));
 });

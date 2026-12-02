@@ -20,7 +20,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -42,7 +42,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, proc.Module, delivery.Module, runidentity.Module, Module} {
+		items.Module, proc.Module, delivery.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +140,7 @@ func (e *env) wakeRunFor(t *testing.T, agent, launch string, timeout int) (runID
 	_ = json.Unmarshal(e.must(t, owner, "item.create", map[string]any{"kind": "task", "title": "wake target", "phase": "open"}), &out)
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		req := proc.Request{Run: domain.Run{Category: domain.RunBackground, Runner: "main_session", Launch: launch,
-			Harness: "gw", Target: out.ID, TimeoutSec: timeout}, External: launch == runidentity.LaunchWake}
+			Harness: "gw", Target: out.ID, TimeoutSec: timeout}, External: launch == LaunchWake}
 		if agent != "" {
 			req.Run.AgentSnapshot = &domain.AgentSnapshot{AgentID: agent, ConfigRev: 1}
 		}
@@ -164,20 +164,18 @@ func (e *env) open(t *testing.T, runID string) (d domain.Delivery, err error) {
 	return d, err
 }
 
-// exchange 以 id 认证出的调用者换取凭据（与 POST /runs/{id}/credential 同一路径）。
-func (e *env) exchange(t *testing.T, id command.Identity, runID string) (secret string, err error) {
+// claim 以 id 认证出的调用者领取唤醒投递时记租约（与 GET /deliveries/next 同一路径：领取与记租约同一事务）。
+func (e *env) claim(t *testing.T, id command.Identity, d domain.Delivery) {
 	t.Helper()
-	if uerr := e.st.Update(bg, func(tx *store.Tx) error {
-		c, aerr := id.Authenticate(tx)
-		if aerr != nil {
-			t.Fatal(aerr)
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		c, err := id.Authenticate(tx)
+		if err != nil {
+			return err
 		}
-		secret, _, err = e.svc.Exchange(tx, c, runID)
-		return err
-	}); uerr != nil && err == nil {
-		t.Fatal(uerr)
+		return Lease(tx, c, d, e.now)
+	}); err != nil {
+		t.Fatal(err)
 	}
-	return secret, err
 }
 
 func (e *env) fail(t *testing.T, runID string) {
@@ -254,8 +252,8 @@ func registerFake(t *testing.T, x *command.Executor, name string, group authz.Gr
 	}
 }
 
-// 2026-11-24 本人决定取消租约降级：唤醒运行进行中、租约未释放时，持 delegate 钥匙的调用按钥匙本身的级别与 Agent 档位判定，
-// 与没有租约的钥匙结果相同；运行身份只属于携带运行凭据的调用，它仍只在本次目标内。硬线与档位照旧。
+// 唤醒运行进行中、租约未释放时，持 delegate 钥匙的调用按钥匙本身的级别与 Agent 档位判定，与没有租约的钥匙结果相同；
+// 租约只供观测。唤醒运行在途期间，该 Agent 的钥匙按后台口径判（决定 108），别的钥匙不受影响。硬线与档位照旧。
 func TestDelegateKeepsItsOwnLevelDuringWakeRun(t *testing.T) {
 	e := setup(t)
 	registerFake(t, e.x, "test.power", authz.GroupOwner)
@@ -272,15 +270,11 @@ func TestDelegateKeepsItsOwnLevelDuringWakeRun(t *testing.T) {
 	cred, dlg := e.token(t, auth.Delegate, "agent_main") // 档位放开二档
 	_, plain := e.token(t, auth.Delegate, "")            // 未归属 Agent：只整理
 	runID, target := e.wakeRunFor(t, "agent_main", "wake", 600)
-	e.open(t, runID)
-	secret, err := e.exchange(t, dlg, runID)
+	d, err := e.open(t, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.exchange(t, plain, runID); err == nil || exitOf(err) != domain.ExitPermissionDenied {
-		// 未归属 Agent 的钥匙换不了（不是这个 Agent 的网关），也就不会有它的租约
-		t.Fatalf("unbound exchange: %v", err)
-	}
+	e.claim(t, dlg, d)
 	if ls := e.leases(t, runID); len(ls) != 1 || ls[0].credential != cred || ls[0].released != 0 {
 		t.Fatalf("lease must be recorded and still open: %+v", ls)
 	}
@@ -313,24 +307,20 @@ func TestDelegateKeepsItsOwnLevelDuringWakeRun(t *testing.T) {
 		}
 	}
 
-	// 运行凭据只带身份：写目标外的事项、代答都随所属 Agent，与它的钥匙相同（§14.2）。
-	run := runidentity.Identity{Secret: secret, Now: func() time.Time { return e.now }}
-	if _, err := e.do(run, "item.update", map[string]any{"id": target, "title": "by run"}); err != nil {
-		t.Fatalf("run credential on its target: %v", err)
-	}
-	if _, err := e.do(run, "item.update", map[string]any{"id": other.ID, "title": "by run"}); err != nil {
-		t.Fatalf("run credential outside its target: %v", err)
-	}
-	if _, err := e.do(run, "decision.answer", map[string]any{"id": e.asked(t), "choice": "A"}); err != nil {
-		t.Fatalf("run credential deciding follows its Agent: %v", err)
-	}
-	if _, err := e.do(run, "test.power", map[string]any{}); exitOf(err) != domain.ExitWebOnly {
-		t.Fatalf("run credential 3b: %v", err)
+	// 后台口径只跟着 Agent 的在途运行走：agent_main 的钥匙按后台判，未归属的钥匙照常。
+	for id, want := range map[command.Identity]bool{dlg: true, plain: false} {
+		var c command.Caller
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+			c, err = executors.MainSessionFallback{Identity: id.(onBehalf).Identity}.Authenticate(tx)
+			return
+		}); err != nil || c.Unattended != want {
+			t.Fatalf("unattended = %v, want %v (%v)", c.Unattended, want, err)
+		}
 	}
 }
 
 // 租约随运行结束标记释放：回执、失败、超时任一终态都释放；截止时刻是运行的截止时刻（开始加运行超时），不是固定值；
-// worker 换取不记租约。
+// worker 领取不记租约。
 func TestLeaseReleasedWhenRunEnds(t *testing.T) {
 	e := setup(t)
 	var ended []proc.Result
@@ -339,14 +329,15 @@ func TestLeaseReleasedWhenRunEnds(t *testing.T) {
 	_, worker := e.token(t, auth.Worker, "")
 	start := func(timeout int) (string, string) {
 		runID, target := e.wakeRun(t, "wake", timeout)
-		e.open(t, runID)
-		e.now = e.now.Add(10 * time.Second)
-		if _, err := e.exchange(t, dlg, runID); err != nil {
+		d, err := e.open(t, runID)
+		if err != nil {
 			t.Fatal(err)
 		}
+		e.now = e.now.Add(10 * time.Second)
+		e.claim(t, dlg, d)
 		ls := e.leases(t, runID)
 		if len(ls) != 1 || ls[0].credential != cred || ls[0].released != 0 || ls[0].expires != e.now.Add(-10*time.Second).Add(time.Duration(timeout)*time.Second).UnixNano() {
-			t.Fatalf("lease at exchange: %+v", ls)
+			t.Fatalf("lease at claim: %+v", ls)
 		}
 		return runID, target
 	}
@@ -389,9 +380,12 @@ func TestLeaseReleasedWhenRunEnds(t *testing.T) {
 	}
 
 	byWorker, _ := e.wakeRun(t, "wake", 600)
-	e.open(t, byWorker)
-	if _, err := e.exchange(t, worker, byWorker); err != nil || len(e.leases(t, byWorker)) != 0 {
-		t.Fatalf("worker exchange must not record a lease: %v %+v", err, e.leases(t, byWorker))
+	d, err := e.open(t, byWorker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.claim(t, worker, d); len(e.leases(t, byWorker)) != 0 {
+		t.Fatalf("a worker claim must not record a lease: %+v", e.leases(t, byWorker))
 	}
 }
 

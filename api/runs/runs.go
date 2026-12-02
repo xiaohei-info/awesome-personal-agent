@@ -1,6 +1,6 @@
 // Package runs 是运行记录分组的 HTTP 路由（附录 B.2，设计 §6.11）：
 // GET /runs（可按 state、category、target、agent、executor 筛选，before 翻页）、GET /runs/{id}、正在跑 GET /runs/active、
-// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop、递话 POST /runs/{id}/steer（§13.6），以及网关插件换取唤醒运行凭据的 POST /runs/{id}/credential（§13.6）。
+// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop、递话 POST /runs/{id}/steer（§13.6）。
 //
 // 路由里没有业务规则：Run 的读取在 kernel/outcall/proc，授权判定在 kernel/authz；
 // 本层只做认证后的参数校验与搬运。响应只含 §6.11 的字段（状态、执行统计、授权依据），
@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -25,7 +24,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 	kwhy "github.com/xiaohei-info/awesome-personal-agent/kernel/why"
 )
 
@@ -44,10 +42,9 @@ type Steerer interface {
 	SteerNow(ctx context.Context, run, comment string, queued bool) (background.Delivery, error)
 }
 
-// Routes 返回运行记录路由分组，交给 core.Deps.Groups。wk 是唤醒模块：换取凭据时顺带为换取的 delegate 开租约；
-// x 执行 run.stop、run.steer 的授权与留痕，stop 在命令提交后真正停下运行，steer 在命令提交后递出那段话。
-func Routes(st *store.Store, wk *wake.Service, x *command.Executor, stop Stopper, steer Steerer) core.RouteGroup {
-	h := &handlers{st: st, wk: wk, x: x, stop: stop, steer: steer}
+// Routes 返回运行记录路由分组，交给 core.Deps.Groups。x 执行 run.stop、run.steer 的授权与留痕，stop 在命令提交后真正停下运行，steer 在命令提交后递出那段话。
+func Routes(st *store.Store, x *command.Executor, stop Stopper, steer Steerer) core.RouteGroup {
+	h := &handlers{st: st, x: x, stop: stop, steer: steer}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/runs", Handler: h.list})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/active", Handler: h.active})
@@ -55,13 +52,11 @@ func Routes(st *store.Store, wk *wake.Service, x *command.Executor, stop Stopper
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}/trace", Handler: h.trace})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/stop", MaxBody: 1 << 10, Handler: h.stopRun})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/steer", MaxBody: 64 << 10, Handler: h.steerRun})
-		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/credential", MaxBody: 1 << 10, Handler: h.credential})
 	}
 }
 
 type handlers struct {
-	st   *store.Store
-	wk   *wake.Service
+	st    *store.Store
 	x     *command.Executor
 	stop  Stopper
 	steer Steerer
@@ -168,22 +163,6 @@ func authorize(tx *store.Tx, p *core.Principal) error {
 		return d.Err
 	}
 	return nil
-}
-
-// credential 只搬运：谁能换、换什么都由 runidentity.Exchange 判定，租约由 wake.Exchange 开。明文只在这个响应里出现一次。
-func (h *handlers) credential(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	id := r.PathValue("id")
-	var (
-		token   string
-		expires time.Time
-	)
-	if err := h.st.Update(r.Context(), func(tx *store.Tx) (err error) {
-		token, expires, err = h.wk.Exchange(tx, p.Caller, id)
-		return err
-	}); err != nil {
-		return err
-	}
-	return core.WriteJSON(w, http.StatusOK, map[string]any{"run": id, "token": token, "expires_at": expires.UTC()})
 }
 
 func (h *handlers) get(w http.ResponseWriter, r *http.Request, p *core.Principal) error {

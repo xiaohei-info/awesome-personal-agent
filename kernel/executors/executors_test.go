@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -32,7 +34,7 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 	d.Overrides = map[string]Override{"model": {Label: Label{"模型", "Model"}, Args: []string{"--model", "{model}"}, Choices: []string{"m1", "m2"}, Role: RoleModel},
 		"think": {Label: Label{"思考", "Thinking"}, Args: []string{"--t", "{think}"}, Choices: []string{"hi"}, Role: RoleThinking}}
 	d.Headless.NoPersona, d.Headless.Effort = []string{"--bare"}, []string{"--effort", "{effort}"}
-	d.Headless.Command = append(d.Headless.Command, "--ctx", "{run_context}")
+	d.Headless.Command = append(d.Headless.Command, "--rid", "{run_id}")
 	e.must(t, owner, "executor.register", d)
 	e.must(t, owner, "executor.override", map[string]any{"id": "host.a", "values": map[string]string{"model": "m1"}})
 
@@ -91,8 +93,8 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 			}
 			return b
 		}
-		b := build(pol, Spec{RunID: "run_1", RunDir: "/runs/run_1", Prompt: "P", ContextDir: "/ctx"})
-		want := []string{"acme", "run", "P", "--dir", "/runs/run_1", "--ctx", "/ctx/run_1", "--profile", "p1", "--model", "m1", "--bare", "--effort", "medium", "--main", "--rw"}
+		b := build(pol, Spec{RunID: "run_1", RunDir: "/runs/run_1", Prompt: "P"})
+		want := []string{"acme", "run", "P", "--dir", "/runs/run_1", "--rid", "run_1", "--profile", "p1", "--model", "m1", "--bare", "--effort", "medium", "--main", "--rw"}
 		if !slices.Equal(b.Command, want) || b.Snapshot.ConfiguredModel != "m1" || b.Snapshot.Executor != "host.a" || b.Snapshot.AgentID != "host" ||
 			b.Snapshot.ModelFrom != FromExecutor || b.Snapshot.ConfiguredThinking != "medium" || b.Snapshot.ThinkingFrom != FromSettings {
 			t.Fatalf("command %v snapshot %+v", b.Command, b.Snapshot)
@@ -107,9 +109,9 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 		if _, err := tg.Build(pol, Spec{Once: map[string]string{"model": "m9"}}); err == nil {
 			t.Fatal("a value outside choices must be refused")
 		}
-		// 续接接着原会话，并沿用原来的运行上下文文件。
-		b = build(pol, Spec{RunID: "run_3", ContextDir: "/ctx", ContextName: "run_1", Resume: "s1"})
-		if !b.Resumed || b.SessionID != "s1" || !slices.Contains(b.Command, "/ctx/run_1") || !slices.Contains(b.Command, "s1") {
+		// 续接接着原会话。
+		b = build(pol, Spec{RunID: "run_3", Resume: "s1"})
+		if !b.Resumed || b.SessionID != "s1" || !slices.Contains(b.Command, "s1") {
 			t.Fatalf("resume: %+v", b)
 		}
 		pol.AgentCards = nil // 默认卡只读，声明有这一档
@@ -421,7 +423,6 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"no session mode":     mod(func(d *Declaration) { d.Headless.Session = Session{} }),
 		"no access tier":      mod(func(d *Declaration) { d.Headless.Access = nil }),
 		"bad access tier":     mod(func(d *Declaration) { d.Headless.Access["root"] = nil }),
-		"bad credential":      mod(func(d *Declaration) { d.Headless.Credential = "argv" }),
 		"output without code": mod(func(d *Declaration) { d.Headless.ExitOutput = map[string][]string{"session_missing": {"gone"}} }),
 		"empty output mark": mod(func(d *Declaration) {
 			d.Headless.ExitCodes = map[string][]int{"session_missing": {1}}
@@ -838,4 +839,89 @@ func TestDisabledDeclarationStopsNewRunsUntilReconfirmed(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// APA 不经声明把凭据交给运行（§14.2）：带 headless.credential 或旧的运行上下文占位符的声明登记时拒绝；
+// 账本里登记较早、还带着旧占位符的声明拉起时拒绝，不拼出带字面占位符的命令。
+func TestDeclarationsCannotAskForACredentialHandOff(t *testing.T) {
+	base := `{"harness":"acme","headless":{"command":["acme","run","{prompt}"%s],"session":{"extract":"$.s"},"access":{"read":[]}%s}}`
+	if _, err := ParseDeclaration([]byte(fmt.Sprintf(base, "", ""))); err != nil {
+		t.Fatalf("baseline declaration: %v", err)
+	}
+	for name, doc := range map[string]string{
+		"credential":          fmt.Sprintf(base, "", `,"credential":"env"`),
+		"context placeholder": fmt.Sprintf(base, `,"--run-context","{run_context}"`, ""),
+	} {
+		var de *domain.Error
+		if _, err := ParseDeclaration([]byte(doc)); !errors.As(err, &de) || de.Code != domain.CodeInvalidRequest {
+			t.Fatalf("%s: want invalid_request, got %v", name, err)
+		}
+	}
+	d := decl("acme")
+	d.Headless.Command = append(d.Headless.Command, "--run-context", "{run_context}")
+	_, err := Target{Record: Record{Harness: "acme", Declaration: d}}.Build(policy.Default(), Spec{RunID: "run_1", Prompt: "P"})
+	var de *domain.Error
+	if !errors.As(err, &de) || de.Code != domain.CodeInvalidRequest {
+		t.Fatalf("a stored declaration with a retired placeholder must not launch: %v", err)
+	}
+}
+
+// 后台口径的判据（决定 108）：钥匙所属的 Agent 此刻有 APA 拉起的在途运行时按后台判，深度取在途运行里最大的；
+// 排队中的运行、别的 Agent 的运行不算；运行结束后照常（在场）判。主会话的补法见 cli/context 的测试。
+func TestKeyActsUnattendedWhileItsAgentHasALiveRun(t *testing.T) {
+	e := setup(t)
+	key := e.bearer(t, auth.Spec{Kind: auth.Delegate, Harness: "acme"})
+	key.Origin = auth.Origin{}
+	other := e.bearer(t, auth.Spec{Kind: auth.Delegate, Harness: "other"})
+	enqueue := func(agent string, depth int, running bool) string {
+		var id string
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Runner: "task", Launch: "headless", Target: fmt.Sprintf("item_%s_%d", agent, depth),
+				Harness: agent, Access: "read", TimeoutSec: 60, ChainDepth: depth, AgentSnapshot: &domain.AgentSnapshot{AgentID: agent}},
+				Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
+			if err != nil || !running {
+				id = r.ID
+				return err
+			}
+			id = r.ID
+			_, err = tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	caller := func(id command.Identity) command.Caller {
+		var c command.Caller
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { c, err = MainSessionFallback{Identity: id}.Authenticate(tx); return }); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c := caller(key); c.Unattended || c.RunDepth != 0 {
+		t.Fatalf("no live run: %+v", c)
+	}
+	enqueue("acme", 5, false) // 排队中的运行还没有进程在替它干活，不算
+	r1, r2 := enqueue("acme", 2, true), enqueue("acme", 3, true)
+	enqueue("other-agent", 7, true)
+	c := caller(key)
+	if !c.Unattended || c.RunDepth != 3 || len(c.Runs) != 2 || c.Runs[0].ID != r1 || c.Runs[1].ID != r2 || c.Actor.Session != "" {
+		t.Fatalf("live runs of the key's Agent: %+v", c)
+	}
+	if c := caller(other); c.Unattended {
+		t.Fatalf("another Agent's runs must not make this key unattended: %+v", c)
+	}
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		for _, id := range []string{r1, r2} {
+			if err := proc.Settle(tx, id, domain.RunSucceeded, nil, "", time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c := caller(key); c.Unattended || len(c.Runs) != 0 {
+		t.Fatalf("after the runs ended the key is attended again: %+v", c)
+	}
 }

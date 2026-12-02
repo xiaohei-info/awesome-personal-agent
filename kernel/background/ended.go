@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -70,8 +71,8 @@ func (s *Service) stopUnder(c *command.Ctx, ended domain.Item) error {
 			return err
 		}
 		for _, rec := range runs {
-			if rec.Run.ID == c.Caller.Actor.Run {
-				continue
+			if slices.ContainsFunc(c.Caller.Runs, func(r domain.Run) bool { return r.ID == rec.Run.ID }) {
+				continue // 不停掉发起结束的那一方自己在途的运行：它正在收尾
 			}
 			if done, err := Stopped(c.Tx, id, rec.Run.ID); err != nil || done {
 				if err != nil {

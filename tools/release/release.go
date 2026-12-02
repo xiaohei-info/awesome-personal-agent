@@ -283,7 +283,7 @@ func (in *instance) checkVersion() error {
 		return fmt.Errorf("GET /v1/version without credentials: status %d: %v", code, err)
 	}
 	cmd := exec.Command(in.bin, "version")
-	cmd.Env = append(in.env, "APA_URL="+in.base)
+	cmd.Env = in.env
 	cli, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("apa version: %w", err)

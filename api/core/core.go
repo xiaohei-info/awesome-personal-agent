@@ -29,7 +29,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -43,7 +42,11 @@ const (
 	// ReasonCSRFInvalid 是 CSRF 校验失败的稳定原因（permission_denied 之下）：会话仍有效、令牌过时，
 	// Web 据此经 GET /auth/session 重新同步（§14.13）。它不是权限拒绝口径，所以不放在 domain 的 Reason* 里。
 	ReasonCSRFInvalid = "csrf_invalid"
-	// 旧客户端可能还带 X-APA-Evidence、X-APA-Grant、X-APA-Session-Kind：这些自报内容不参与任何判定，骨干不读（§14.3）。
+	// 旧客户端可能还带 X-APA-Evidence、X-APA-Grant、X-APA-Session-Kind 与自报的 harness 头：这些自报内容不参与任何判定，骨干不读（§14.3）。
+
+	// BuildHeader 与 BuildTest：测试构建的 CLI 在每个请求上自报的构建类型；发布构建的内核见到即拒绝（§20.4）。
+	BuildHeader = "X-APA-Build"
+	BuildTest   = "test"
 )
 
 // AuthMode 说明路由由骨干认证，还是自己认证。
@@ -252,6 +255,12 @@ func (s *Server) base(next http.Handler) http.Handler {
 				s.writeError(w, errors.New("panic"))
 			}
 		}()
+		// 测试构建的客户端自报 X-APA-Build: test；发布构建的内核一律拒绝，测试进程连不到线上（§20.4）。
+		if !clock.TestClockBuild && r.Header.Get(BuildHeader) == BuildTest {
+			s.writeError(w, domain.NewError(domain.CodeInvalidRequest, "a test-build client cannot talk to a release kernel",
+				"point the test at its own temporary APA instance"))
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -302,11 +311,9 @@ func webLink(r *http.Request) string {
 func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	if h := r.Header.Get("Authorization"); h != "" {
 		secret := auth.ParseBearer(h)
-		origin := auth.Origin{Harness: r.Header.Get("X-APA-Harness"), Session: r.Header.Get("X-APA-Session")}
+		// harness 只取钥匙上绑定的，不读请求自报（§14.2）；会话由插件显式给（CLI 的 --session）。
+		origin := auth.Origin{Session: r.Header.Get("X-APA-Session")}
 		var id command.Identity = executors.MainSessionFallback{Identity: command.Bearer{Auth: s.d.Auth, Secret: secret, Origin: origin}}
-		if runidentity.IsSecret(secret) { // 运行凭据：worker 级、绑定一次运行、没有代答能力
-			id = runidentity.Identity{Secret: secret, Origin: origin}
-		}
 		var (
 			caller command.Caller
 			closed *authz.Request
@@ -337,7 +344,7 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 			}
 			return nil, d.Err
 		}
-		s.noteSeen(r.Context(), caller, origin)
+		s.noteSeen(r.Context(), caller)
 		return &Principal{Identity: id, Caller: caller}, nil
 	}
 	c, err := r.Cookie(SessionCookie)
@@ -480,7 +487,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 }
 
 // noteSeen 记下 ext 密钥与宿主插件最近一次调用内核的时间，供 `apa doctor` 报告（§15.5）。只服务自检，失败不影响请求。
-func (s *Server) noteSeen(ctx context.Context, c command.Caller, o auth.Origin) {
+func (s *Server) noteSeen(ctx context.Context, c command.Caller) {
 	now := s.d.Now()
 	note := func(subject string) {
 		if err := s.seen.Note(ctx, s.d.Store, subject, now); err != nil {
@@ -490,7 +497,7 @@ func (s *Server) noteSeen(ctx context.Context, c command.Caller, o auth.Origin) 
 	if c.Kind == auth.Ext {
 		note(kdoctor.SubjectExt + strings.TrimPrefix(c.Actor.Principal, "ext:"))
 	}
-	if h := o.Harness; h != "" && len(h) <= 64 { // 长度设限：任意请求头值不能无限撑大记录
+	if h := c.CredentialHarness; h != "" && len(h) <= 64 {
 		note(kdoctor.SubjectHarness + h)
 	}
 }

@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+import live_setup
+
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 INJECT = ROOT / "plugins" / "hermes" / "inject"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
@@ -53,8 +55,14 @@ CHILD = textwrap.dedent("""
     out = []
     for st in json.loads(sys.argv[1]):
         t = time.monotonic()
-        if st["op"] == "env":
-            os.environ[st["key"]] = st["value"]
+        if st["op"] == "key":  # the owner points the Agent's key at another kernel address (apa login --as hermes)
+            with open(st["path"], "w") as f:
+                json.dump({"url": st["url"], "token": "t"}, f)
+            continue
+        if st["op"] == "instruction":  # the standing-instructions version this plugin ships
+            for m in list(sys.modules.values()):
+                if hasattr(m, "INSTRUCTION_VERSION") and hasattr(m, "pre_llm_call"):
+                    m.INSTRUCTION_VERSION = st["version"]
             continue
         if st["op"] == "ledger":  # the kernel learns something between two messages (Web, report, ...)
             import urllib.request
@@ -128,18 +136,21 @@ def run_hermes(tmp_path, apa_bin, kernel):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
     (home / "plugins" / "apa-inject").symlink_to(INJECT)
-    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - apa-inject\n")
+    (home / "config.yaml").write_text(live_setup.config("apa-inject", apa_bin=apa_bin))
     work = tmp_path / "checkout"
     work.mkdir()
-    env = {**os.environ, "HERMES_HOME": str(home), "APA_BIN": apa_bin, "APA_URL": kernel["url"],
-           "APA_TOKEN": "t", "APA_HOME": str(tmp_path / "apahome")}
+    live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")
+    env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome")
 
-    def run(steps, **extra_env):
+    def run(steps, instruction=None):
+        if instruction is not None:
+            steps = [{"op": "instruction", "version": instruction}, *steps]
         p = subprocess.run([str(HERMES_PY), "-c", CHILD, json.dumps(steps)], cwd=HERMES_SRC,
-                           env={**env, **extra_env}, capture_output=True, text=True, timeout=120, check=True)
+                           env=env, capture_output=True, text=True, timeout=120, check=True)
         return json.loads(p.stdout.strip().splitlines()[-1])
 
     run.checkout = work
+    run.key_file = str(tmp_path / "apahome" / "keys" / "hermes.json")
     return run
 
 
@@ -180,8 +191,9 @@ def test_flow_chat_answer_decision_request_reaches_the_message(run_hermes, kerne
 def test_flow_hermes_context_kernel_down_lets_message_through_then_recovers(run_hermes, kernel):
     kernel["ledger"] = ["itm_1"]
     dead = "http://127.0.0.1:9"
-    res = run_hermes([{"op": "env", "key": "APA_URL", "value": dead}, turn("s1", True),
-                      {"op": "env", "key": "APA_URL", "value": kernel["url"]}, turn("s1")])
+    key = run_hermes.key_file
+    res = run_hermes([{"op": "key", "path": key, "url": dead}, turn("s1", True),
+                      {"op": "key", "path": key, "url": kernel["url"]}, turn("s1")])
     assert res[0]["context"] == "" and res[0]["secs"] < 2.5  # ACT-HCTX-07
     assert "itm_1" in res[1]["context"]  # kernel back: injection resumes
 
@@ -194,7 +206,7 @@ def test_flow_hermes_context_slow_kernel_is_abandoned_within_two_seconds(run_her
 
 
 def test_flow_hermes_context_stale_instructions_prompt_once(run_hermes):
-    a, b = run_hermes([turn("s1", True), turn("s1")], APA_INSTRUCTION_VERSION="8")
+    a, b = run_hermes([turn("s1", True), turn("s1")], instruction=8)
     assert "常驻指令已过期" in a["context"] and b["context"] == ""  # ACT-HCTX-10
 
 

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { bindThread } from "../lib/run_context.mjs";
+import { bindThread } from "../lib/headless.mjs";
 import { buildDeclaration, createToolbox, discoverModels, listConfinedDir, readConfinedFile } from "../lib/tools.mjs";
 import { createWakeService, wakeReadiness } from "../lib/wake.mjs";
 
@@ -19,12 +19,10 @@ test("apa_read_file and apa_list_dir confine reads to run_dir/work_dir with UTF-
   fs.mkdirSync(workDir, { recursive: true });
   fs.writeFileSync(outsideFile, "top-secret");
   fs.writeFileSync(path.join(workDir, "notes.txt"), "你好世界Hello");
-  const ctxPath = path.join(runDir, "ctx.json");
-  fs.writeFileSync(ctxPath, JSON.stringify({ run: "r1", run_dir: runDir, work_dir: workDir }));
-  const env = { APA_ALMA_STATE_DIR: stateDir };
+  const env = { ALMA_CONFIG_DIR: stateDir };
 
   try {
-    bindThread("th_r", { runContextPath: ctxPath, runId: "r1", accessTier: "read" }, env);
+    bindThread("th_r", { runId: "r1", runDir, workDir, accessTier: "read" }, env);
 
     // Confined read with small limit doesn't split UTF-8 characters ("你" is 3 bytes)
     const p1 = readConfinedFile("th_r", { path: "notes.txt", offset: 0, limit: 4 }, env);
@@ -55,12 +53,10 @@ test("toolbox propagates context.threadId via tool.willExecute and cancels block
   const workDir = path.join(root, "work");
   fs.mkdirSync(runDir, { recursive: true });
   fs.mkdirSync(workDir, { recursive: true });
-  const ctxPath = path.join(runDir, "ctx.json");
-  fs.writeFileSync(ctxPath, JSON.stringify({ run: "r1", run_dir: runDir, work_dir: workDir }));
-  const env = { APA_ALMA_STATE_DIR: stateDir };
+  const env = { ALMA_CONFIG_DIR: stateDir };
 
   try {
-    bindThread("th_r", { runContextPath: ctxPath, runId: "r1", accessTier: "read" }, env);
+    bindThread("th_r", { runId: "r1", runDir, workDir, accessTier: "read" }, env);
 
     const seen = [];
     const toolbox = createToolbox({
@@ -90,16 +86,18 @@ test("toolbox propagates context.threadId via tool.willExecute and cancels block
   }
 });
 
-test("wake service exchanges credentials, routes to Alma, acks, deduplicates notices, and runs apa_wake_cli", async (t) => {
-  assert.equal(wakeReadiness({}).ready, false);
-  assert.equal(wakeReadiness({ APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "t" }, { wakeMode: "inbound" }).ready, true);
+test("wake service routes to Alma with Alma's key, acks with the run id and deduplicates notices; nothing is exchanged", async (t) => {
   const wkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-wk-"));
   t.after(() => fs.rmSync(wkRoot, { recursive: true, force: true }));
-  const stateDir = path.join(wkRoot, "state");
+  const baseEnv = { APA_HOME: path.join(wkRoot, "apa-home"), ALMA_CONFIG_DIR: path.join(wkRoot, "alma") };
+  assert.equal(wakeReadiness(baseEnv, { wakeMode: "inbound" }).ready, false); // no key file yet
+  fs.mkdirSync(path.join(baseEnv.APA_HOME, "keys"), { recursive: true });
+  fs.writeFileSync(path.join(baseEnv.APA_HOME, "keys", "alma.json"), JSON.stringify({ url: "http://127.0.0.1:9", token: "t" }));
+  assert.equal(wakeReadiness(baseEnv, { wakeMode: "inbound" }).ready, true);
 
   const delivered = [];
   const acked = [];
-  const cliCalls = [];
+  const requests = [];
 
   const queue = [
     { id: "del_1", version: 1, class: "wake", run: "run_wake_1", text: "[APA wake] Please check PR" },
@@ -107,19 +105,13 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
   ];
 
   const wake = createWakeService({
-    baseEnv: { APA_URL: "http://127.0.0.1:7777", APA_TOKEN: "tok_host", APA_ALMA_STATE_DIR: stateDir },
-    config: { wakeMode: "inbound" },
+    baseEnv,
+    config: { wakeMode: "inbound", agentName: "alma" },
     apaHttpFn: async (method, apiPath, opts) => {
+      requests.push({ method, apiPath, agentName: opts.config?.agentName, env: opts.env });
       if (method === "GET" && apiPath.startsWith("/deliveries/next")) {
         const next = queue.shift();
         return next ? { status: 200, ok: true, body: next } : { status: 204, ok: true, body: null };
-      }
-      if (method === "POST" && apiPath === "/runs/run_wake_1/credential") {
-        return {
-          status: 200,
-          ok: true,
-          body: { token: "tok_ephemeral_run", expires_at: new Date(Date.now() + 300_000).toISOString() },
-        };
       }
       if (method === "POST" && apiPath.endsWith("/ack")) {
         acked.push({ apiPath, body: opts.body });
@@ -131,10 +123,6 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
       delivered.push(text);
       return { target: "personal-inbound", threadId: "th_main" };
     },
-    runApaFn: async (args, opts) => {
-      cliCalls.push({ args, env: opts.env });
-      return { exit_code: 0, ok: true, stdout: "reported", stderr: "" };
-    },
   });
 
   // 1. Poll wake delivery
@@ -143,11 +131,9 @@ test("wake service exchanges credentials, routes to Alma, acks, deduplicates not
   assert.equal(delivered[0], "[APA wake] Please check PR");
   assert.equal(acked[0].body.external_ref, "run_wake_1");
 
-  // 2. Run apa_wake_cli under the exchanged ephemeral credential
-  const cliOut = JSON.parse(await wake.runWakeCli({ run_id: "run_wake_1", args: ["report", "--outcome", "done"], threadId: "th_main" }));
-  assert.equal(cliOut.ok, true);
-  assert.equal(cliCalls[0].env.APA_RUN, "run_wake_1");
-  assert.equal(cliCalls[0].env.APA_TOKEN, "tok_ephemeral_run");
+  // 2. Every request goes with Alma's key; there is no per-run exchange
+  assert.deepEqual(requests.map((r) => `${r.method} ${r.apiPath.split("?")[0]}`), ["GET /deliveries/next", "POST /deliveries/del_1/ack"]);
+  assert.ok(requests.every((r) => r.agentName === "alma" && r.env === baseEnv));
 
   // 3. Poll notice delivery
   const d2 = await wake.pollOnce(1);
@@ -207,7 +193,7 @@ test("discoverModels lists enabled provider models as overrides.model choices", 
 
   // Configured choices win over the API; invalid values are dropped.
   const never = async () => assert.fail("must not call the API");
-  assert.deepEqual(await discoverModels({ baseEnv: { ALMA_MODEL_CHOICES: "b:m, magpie:claude-haiku-5-5,-bad" }, fetchFn: never }), ["b:m", "magpie:claude-haiku-5-5"]);
+  assert.deepEqual(await discoverModels({ baseEnv: {}, config: { modelChoices: "b:m, magpie:claude-haiku-5-5,-bad" }, fetchFn: never }), ["b:m", "magpie:claude-haiku-5-5"]);
   assert.deepEqual(await discoverModels({ baseEnv: {}, config: { modelChoices: ["z:1", "a:2"] }, fetchFn: never }), ["a:2", "z:1"]);
 
   // Alma unreachable or erroring: no choices, so no override is declared.

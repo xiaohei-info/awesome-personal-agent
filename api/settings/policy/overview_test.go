@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"net/http"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func (l packList) List() []*packs.Pack { return l }
 // 只留今天页的与被暂停压下的不算推送，合并摘要不计；没有产生方的行标出来；来源提醒线取 runner 的常量。
 func TestOverviewRowsCountsAndProducers(t *testing.T) {
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, command.Module, kpolicy.Module, items.Module, instances.Module, delivery.Module, registry.Module, krules.Module} {
+	for _, m := range []store.Module{eventlog.Module, command.Module, kpolicy.Module, items.Module, instances.Module, delivery.Module, registry.Module, krules.Module, proc.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

@@ -216,12 +216,17 @@ func TestFlowEnvBaseline(t *testing.T) {
 		if p := e.Web("GET", "/v1/settings/declarations", ""); strings.Contains(p.Body, "acc-stub") {
 			t.Errorf("声明仍在待确认: %s", p.Body)
 		}
-		// 声明真的生效：经内核触发 acc-stub 运行，运行目录里有运行进程收到的环境变量记录，且含 APA_RUN_CONTEXT。
+		// 声明真的生效：经内核触发 acc-stub 运行，运行目录里有运行进程收到的环境变量记录；内核只给 APA_HOME，不给任何身份变量。
 		e.EnableStubRuns()
 		for _, mode := range StubModes {
 			item, dir, env := e.StubRun(mode)
-			if env["APA_RUN_CONTEXT"] == "" || env["APA_TOKEN"] == "" || env["APA_RUN"] == "" {
-				t.Errorf("%s: 运行环境记录应含 APA_RUN_CONTEXT、APA_TOKEN、APA_RUN: %v", mode, env)
+			for k := range env {
+				if strings.HasPrefix(k, "APA_") && k != "APA_HOME" && k != "APA_AGENT" { // APA_AGENT 是 receipt 包装脚本自己设的
+					t.Errorf("%s: 内核给了运行身份变量 %s: %v", mode, k, env)
+				}
+			}
+			if env["APA_HOME"] != e.Home {
+				t.Errorf("%s: 运行的 APA_HOME = %q，想要 %q", mode, env["APA_HOME"], e.Home)
 			}
 			if _, err := os.Stat(dir); err != nil || !strings.HasPrefix(dir, filepath.Join(e.Home, "runs")) {
 				t.Errorf("%s: 运行目录应在 APA_HOME/runs 下: %s", mode, dir)

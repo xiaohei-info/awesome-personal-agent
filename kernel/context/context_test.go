@@ -245,7 +245,7 @@ func (e *env) project(t *testing.T, name, remote, host, path string) string {
 	return pid
 }
 
-// flow-project-mapping：--project > APA_PROJECT > 本机检出最长前缀 > 无作用域；作用域只带该项目的事项。
+// flow-project-mapping：--project > 本机检出最长前缀 > 无作用域；作用域只带该项目的事项。
 func TestProjectMappingAndScoping(t *testing.T) {
 	e := setup(t)
 	outer := e.project(t, "Outer", "https://git.example/o.git", "box", "/w")
@@ -261,8 +261,7 @@ func TestProjectMappingAndScoping(t *testing.T) {
 		want  []string
 		proj  string
 	}{
-		{"flag wins over env and cwd", projects.Scope{Flag: outer, Env: inner, Cwd: "/w/app", Host: "box"}, []string{oo}, "Outer"},
-		{"env wins over cwd", projects.Scope{Env: outer, Cwd: "/w/app", Host: "box"}, []string{oo}, "Outer"},
+		{"flag wins over cwd", projects.Scope{Flag: outer, Cwd: "/w/app", Host: "box"}, []string{oo}, "Outer"},
 		{"longest local checkout prefix", projects.Scope{Cwd: "/w/app/src", Host: "box"}, []string{io}, "Inner"},
 		{"other host's checkout is ignored", projects.Scope{Cwd: "/w/app/x/y", Host: "box"}, []string{io}, "Inner"},
 		{"no match means no scope: only project-less items, never another project's", projects.Scope{Cwd: "/home", Host: "box"}, []string{free}, ""},
@@ -441,7 +440,7 @@ func TestRunIdentityDoesNotConsumeInjections(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, req := range []Request{{Session: "bg", Reader: Reader{Run: "run_x"}}, {Reader: Reader{Run: "run_x"}}} {
+	for _, req := range []Request{{Session: "bg", Reader: Reader{Unattended: true}}, {Reader: Reader{Unattended: true}}} {
 		if r := e.build(t, req); len(r.Deliveries) != 0 {
 			t.Fatalf("a run session got deliveries: %+v", r.Deliveries)
 		}

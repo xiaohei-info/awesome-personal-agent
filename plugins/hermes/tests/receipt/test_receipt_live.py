@@ -16,6 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import live_setup
+
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 RECEIPT = ROOT / "plugins" / "hermes" / "receipt"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
@@ -90,10 +92,10 @@ def hermes(tmp_path, apa_bin, kernel):
     home = tmp_path / "hermes_home"
     (home / "plugins").mkdir(parents=True)
     (home / "plugins" / "apa-receipt").symlink_to(RECEIPT)
-    (home / "config.yaml").write_text("plugins:\n  enabled:\n    - apa-receipt\n")
+    (home / "config.yaml").write_text(live_setup.config("apa-receipt", apa_bin=apa_bin))
     delegated = {"main-1": [ITEM], "main-2": [ITEM, "itm_ffee00112233"]}
-    env = {**os.environ, "HERMES_HOME": str(home), "APA_BIN": apa_bin, "APA_URL": kernel["url"], "APA_TOKEN": "t",
-           "APA_HOME": str(tmp_path / "apahome"), "APA_TEST_DELEGATED": json.dumps(delegated)}
+    live_setup.write_key(tmp_path / "apahome", kernel["url"], "t")
+    env = live_setup.env(HERMES_HOME=home, APA_HOME=tmp_path / "apahome", APA_TEST_DELEGATED=json.dumps(delegated))
 
     def run(*hooks):
         p = subprocess.run([str(HERMES_PY), "-c", CHILD], cwd=HERMES_SRC, env=env, input=json.dumps(hooks),
@@ -102,6 +104,7 @@ def hermes(tmp_path, apa_bin, kernel):
         return json.loads(line[len("RESULT"):])
 
     run.env = env
+    run.apa_home = tmp_path / "apahome"
     return run
 
 
@@ -148,6 +151,6 @@ def test_flow_delegate_recover_no_item_id_no_report_and_hermes_unaffected(hermes
 
 
 def test_flow_delegate_recover_kernel_down_never_breaks_hermes(hermes, kernel):
-    hermes.env["APA_URL"] = "http://127.0.0.1:9"
+    live_setup.write_key(hermes.apa_home, "http://127.0.0.1:9", "t")
     assert hermes(delegate(f"go {ITEM}", "x")) == [[]]
     assert reports(kernel, 1, wait=1.5) == []

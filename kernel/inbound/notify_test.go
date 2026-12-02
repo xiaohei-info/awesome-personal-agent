@@ -297,7 +297,7 @@ func TestBatchResultNotificationPersistsAndRetriesAfterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.AttachBatch(BatchOptions{RunsDir: runsDir, APIURL: "http://127.0.0.1:19999", Queue: q, Notify: notify})
+	restarted.AttachBatch(BatchOptions{RunsDir: runsDir, Queue: q, Notify: notify})
 	if err := restarted.RecoverBatches(bg); err != nil {
 		t.Fatalf("RecoverBatches retry failed: %v", err)
 	}

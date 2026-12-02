@@ -3,15 +3,15 @@
  *
  * Registers the `apa_*` toolset via Alma's `context.tools.register(name, def)`: the CLI-backed tools in
  * `tool_defs.mjs`, the ones here that need their own handling (files, material commit, bulk proposals,
- * delegation and dispatch records), `apa_declare_headless` and `apa_wake_cli`. Same set as the Hermes plugins.
+ * delegation and dispatch records) and `apa_declare_headless`. Same set as the Hermes plugins.
  *
  * Thread identity propagation:
  * Alma's plugin tool wrapper passes `threadId: ""` to `tool.execute(args, ctx)`,
  * whereas `tool.willExecute` receives the real `context.threadId` and may replace the
  * call's arguments (`output.args`, used by Alma for the execute call). Each `apa_*`
  * call gets a one-time random key in its own arguments that maps to the calling
- * thread; `execute` takes that key back. A call without a known key has no caller
- * and is refused (never run with the host's standing credentials).
+ * thread; `execute` takes that key back and passes the thread as `apa --session`. Every call uses Alma's own key
+ * (`apa --as <agentName>`); a call without a known key just carries no session.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { MECHS, checkHandle, executor, resumeHint } from "./dispatch.mjs";
 import { readMaterials } from "./materials.mjs";
-import { PLUGIN_TOOL_PREFIX, bashRunPrefix, checkToolAccess, loadRunContext } from "./run_context.mjs";
+import { PLUGIN_TOOL_PREFIX, checkToolAccess, runDirs } from "./headless.mjs";
 import { CLI_TOOLS, EXIT23, REASON, flags, schema } from "./tool_defs.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -82,7 +82,7 @@ export function readConfinedFile(threadId, { path: filePath, offset, limit, cata
   }
   let ctx;
   try {
-    ctx = loadRunContext(threadId, baseEnv);
+    ctx = runDirs(threadId, baseEnv);
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -130,7 +130,7 @@ function pageBytes(buf, startOffset, maxBytes) {
 export function listConfinedDir(threadId, { path: dirPath = "." } = {}, baseEnv = process.env) {
   let ctx;
   try {
-    ctx = loadRunContext(threadId, baseEnv);
+    ctx = runDirs(threadId, baseEnv);
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -156,12 +156,11 @@ function sortedChoices(values) {
 }
 
 /**
- * Model choices for `overrides.model`: `ALMA_MODEL_CHOICES` (comma-separated) or `config.modelChoices`
- * (array or comma-separated) when set, else the enabled models of the enabled providers from Alma's
+ * Model choices for `overrides.model`: the `modelChoices` plugin setting (array or comma-separated) when set, else the enabled models of the enabled providers from Alma's
  * `/api/providers` as `<provider>:<model>`. Alma unreachable yields no choices (no override declared).
  */
 export async function discoverModels({ baseEnv = process.env, config = null, fetchFn = globalThis.fetch } = {}) {
-  const set = baseEnv.ALMA_MODEL_CHOICES || config?.modelChoices;
+  const set = config?.modelChoices;
   if (set) {
     return sortedChoices(Array.isArray(set) ? set : String(set).split(","));
   }
@@ -217,7 +216,7 @@ export function buildDeclaration({
   return body;
 }
 
-export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config = null, getWakeStatus = null, wake = null } = {}) {
+export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config = null, getWakeStatus = null } = {}) {
   // One-time call key -> { threadId, at }, written by `tool.willExecute`, taken by `execute`.
   const calls = new Map();
 
@@ -249,8 +248,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
   /**
    * Hook: `tool.willExecute`
    * 1. Enforces per-thread read/edit/full access tier for bound APA runs.
-   * 2. Gives a `Bash` command in a bound run thread the run identity (the host key never reaches it).
-   * 3. Gives each `apa_*` call a one-time key naming its calling thread.
+   * 2. Gives each `apa_*` call a one-time key naming its calling thread.
    */
   async function onToolWillExecute(input, output) {
     const toolName = String(input?.tool || "");
@@ -263,18 +261,6 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
       return;
     }
 
-    if (toolName === "Bash" && typeof input?.args?.command === "string") {
-      // A terminal `apa` in an APA run must write under the run's credential, not the host's (see bashRunPrefix).
-      try {
-        const prefix = bashRunPrefix(threadId, baseEnv);
-        if (prefix) output.args = { ...input.args, command: prefix + input.args.command };
-      } catch (err) {
-        output.cancel = true;
-        output.reason = err.message;
-        return;
-      }
-    }
-
     if (toolName.startsWith(PLUGIN_TOOL_PREFIX)) {
       // Drop any key the model wrote itself; only a key issued here names a caller.
       const { [CALL_KEY]: _ignored, ...args } = input?.args && typeof input.args === "object" ? input.args : {};
@@ -284,7 +270,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
 
   async function runCli(args, ctx, { stdin = null } = {}) {
     const threadId = ctx?.threadId ? String(ctx.threadId) : "";
-    return runApaFn(args, { threadId, stdin, timeoutMs: CLI_TIMEOUT_MS, baseEnv });
+    return runApaFn(args, { threadId, stdin, timeoutMs: CLI_TIMEOUT_MS, config, baseEnv });
   }
 
   const execCli = async (args, ctx, opts) => JSON.stringify(await runCli(args, ctx, opts));
@@ -521,12 +507,6 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
     };
     for (const [name, [description, properties, required, argv]] of Object.entries(CLI_TOOLS)) {
       defs[name] = tool(description, properties, required, (args, ctx) => execCli(argv(args), ctx));
-    }
-    if (wake) {
-      defs.apa_wake_cli = {
-        ...wake.wakeCliToolDef,
-        execute: (args, ctx) => wake.runWakeCli({ ...args, threadId: ctx?.threadId }),
-      };
     }
     // Every execute sees the calling thread in ctx.threadId, resolved from its own call key.
     for (const def of Object.values(defs)) {

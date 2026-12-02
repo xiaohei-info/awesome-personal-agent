@@ -1,14 +1,12 @@
 // Package wake 是唤醒投递与租约记录（设计 §13.6 "唤醒真实主会话"、§7.4）。
 //
 // 唤醒真实主会话时，内核只做两件事，且都不外呼、不向本人发消息：
-//  1. 产出 class=wake 的投递（路由 wake，带运行 id、不带凭据明文）。它不是提醒本人，所以不经打扰控制，
-//     直接写投递队列；网关插件领取后自行开回合。
-//  2. 网关插件换取运行凭据时，为换取所用的 delegate token 记一条租约：哪次运行、哪把钥匙、运行截止时刻、
+//  1. 产出 class=wake 的投递（路由 wake，带运行 id、不带任何凭据）。它不是提醒本人，所以不经打扰控制，
+//     直接写投递队列；网关插件领取后自行开回合，回合里的写入用该 Agent 自己的钥匙。
+//  2. 网关插件领取唤醒投递时，为领取所用的 delegate 钥匙记一条租约：哪次运行、哪把钥匙、运行截止时刻、
 //     何时结束。租约只供观测与统计，不参与授权判定。
 //
-// 2026-11-24 取消"租约期间钥匙降级"（本人决定）：此前认证层见到租约内的 delegate 就把整把钥匙降成范围为空的
-// 运行级身份，本机 CLI 与主会话在唤醒期间对任何事项的写入都是退出码 4。现在运行身份只由调用方是否携带运行凭据
-// （apa_run_…，runidentity.Identity）决定；持 delegate 钥匙的调用一律按钥匙本身的级别与 Agent 档位判定。
+// 唤醒运行在途期间，该 Agent 的钥匙按后台口径判（executors.MainSessionFallback，决定 108）。
 //
 // 唤醒运行的进程不在本机（proc.QueueExternal）：目标事项离开 open 即为回执，由 Settle 按成功落账；
 // 到期由调度器按超时落账。无论哪种终态（回执、失败、超时），Settle 都把该运行的租约标记释放。
@@ -30,7 +28,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -39,6 +36,9 @@ const (
 	EvOpened   = "wake.lease_opened"
 	EvReleased = "wake.lease_released"
 )
+
+// LaunchWake 是 domain.Run.Launch 的唤醒取值（§13.6）。
+const LaunchWake = "wake"
 
 // DeliveryID 是运行 id 对应的唤醒投递 id（幂等键）。
 func DeliveryID(runID string) string { return "wake_" + runID }
@@ -86,7 +86,7 @@ func wakeRun(tx *store.Tx, runID string) (domain.Run, error) {
 	}
 	r := rec.Run
 	switch {
-	case r.Category != domain.RunBackground || r.Launch != runidentity.LaunchWake:
+	case r.Category != domain.RunBackground || r.Launch != LaunchWake:
 		return r, domain.NewError(domain.CodeConflict, "run "+runID+" is not a wake run", "only launch=wake background runs get a wake delivery")
 	case r.State.Terminal():
 		return r, domain.NewError(domain.CodeConflict, "run "+runID+" has already finished", "start a new run")
@@ -98,7 +98,7 @@ func wakeRun(tx *store.Tx, runID string) (domain.Run, error) {
 
 // Open 在调用方事务内为一次 launch=wake 的后台运行产出唤醒投递（与写 Run 同一事务，§13.6 拉起流程第 3、4 步）。
 // 运行必须是未结束的 launch=wake 后台运行，否则拒绝，不写任何东西。重复调用幂等：同一投递不重复产出。
-// 投递的版本不随事项变化而作废。租约不在这里开：要等网关插件换取凭据时才知道是哪个 token（Exchange）。
+// 投递的版本不随事项变化而作废。租约不在这里开：要等网关插件领取投递时才知道是哪把钥匙（Lease）。
 func (s *Service) Open(tx *store.Tx, runID string) (domain.Delivery, error) {
 	r, err := wakeRun(tx, runID)
 	if err != nil {
@@ -115,29 +115,38 @@ func (s *Service) Open(tx *store.Tx, runID string) (domain.Delivery, error) {
 	return d, err
 }
 
-// Exchange 是 POST /runs/{id}/credential 的内核入口：经 runidentity.Exchange 换出运行凭据（谁能换、换什么由它判定），
-// 并在同一事务为换取所用的 delegate token 记租约（只供观测，不影响授权）；worker 换取不记。
-// 租约截止时刻就是运行的截止时刻（与运行凭据同一个值：运行开始加运行超时）；同一 token 再次换取不重复记。
-func (s *Service) Exchange(tx *store.Tx, c command.Caller, runID string) (string, time.Time, error) {
-	now := s.o.Now()
-	secret, expires, err := runidentity.Exchange(tx, c, runID, now)
-	if err != nil || c.Kind != auth.Delegate {
-		return secret, expires, err
+// DefaultLeaseTTL 是运行未设超时时租约的截止（运行开始起算）。
+const DefaultLeaseTTL = time.Hour
+
+// Lease 在网关插件领取一条唤醒投递的同一事务里，为领取所用的 delegate 钥匙记租约：哪次运行、哪把钥匙、运行截止时刻
+// （运行开始加运行超时）、何时结束。租约只供观测与统计，不参与授权判定；不是 delegate 钥匙、不是唤醒投递、运行已结束
+// 或同一钥匙已记过都不记。
+func Lease(tx *store.Tx, c command.Caller, d domain.Delivery, now time.Time) error {
+	if c.Kind != auth.Delegate || d.Class != domain.DeliveryWake || d.Run == "" {
+		return nil
 	}
-	r, err := wakeRun(tx, runID)
+	r, err := wakeRun(tx, d.Run)
 	if err != nil {
-		return "", time.Time{}, err
+		return nil // 运行已结束或不是唤醒运行：投递照常交出，不记租约
+	}
+	ttl := DefaultLeaseTTL
+	if r.TimeoutSec > 0 {
+		ttl = time.Duration(r.TimeoutSec) * time.Second
+	}
+	start := now
+	if r.StartedAt != nil {
+		start = *r.StartedAt
 	}
 	// delegate 没有执行者绑定，auth.Credential.Actor 的 Principal 就是凭据 id。
 	n, err := tx.Exec(`INSERT INTO wake_lease (run_id, credential, expires_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
-		runID, c.Actor.Principal, expires.UnixNano())
+		r.ID, c.Actor.Principal, start.Add(ttl).UnixNano())
 	if err != nil || n == 0 {
-		return secret, expires, err
+		return err
 	}
 	_, err = eventlog.Append(tx, domain.Event{Type: EvOpened, Object: r.Target, Actor: systemActor,
-		Reason: "wake run " + runID, ChainDepth: r.ChainDepth, At: now,
-		Payload: []byte(fmt.Sprintf(`{"run_id":%q,"credential":%q}`, runID, c.Actor.Principal))})
-	return secret, expires, err
+		Reason: "wake run " + r.ID, ChainDepth: r.ChainDepth, At: now,
+		Payload: []byte(fmt.Sprintf(`{"run_id":%q,"credential":%q}`, r.ID, c.Actor.Principal))})
+	return err
 }
 
 // Attach 在每次命令提交后为已有回执的唤醒运行收尾（Settle），结果交给 onEnd（与调度器的 OnResult 同一条路）。
@@ -175,7 +184,7 @@ func (s *Service) Settle(ctx context.Context, st *store.Store, onEnd func(proc.R
 			return err
 		}
 		for _, rec := range recs {
-			if rec.Run.Launch != runidentity.LaunchWake {
+			if rec.Run.Launch != LaunchWake {
 				continue
 			}
 			it, err := items.Get(tx, rec.Run.Target)

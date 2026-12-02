@@ -19,7 +19,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -50,10 +49,9 @@ type BatchQueue interface {
 // BatchOptions 配置来源处理线的队列调度与批处理运行（§9.3、§13.6）。
 type BatchOptions struct {
 	RunsDir string
-	APIURL  string
 	Queue   BatchQueue
-	// ContextDir 是外呼调用器写运行上下文文件的目录（{run_context}，§7.7）；Host 是 APA 主机名（判执行者在不在本机）。
-	ContextDir, Host string
+	// Host 是 APA 主机名（判执行者在不在本机）。
+	Host string
 	// Notify 在批处理成功结束后把最终输出交给触达（投递矩阵 source_result 行，B4）。可为空。
 	Notify func(ctx context.Context, run domain.Run, summary string) error
 }
@@ -423,7 +421,7 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 		if err := os.WriteFile(filepath.Join(runDir, "prompt.txt"), []byte(prompt), 0o600); err != nil {
 			return err
 		}
-		built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ContextDir: s.o.Batch.ContextDir})
+		built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt})
 		if err != nil {
 			return err
 		}
@@ -484,31 +482,6 @@ func (s *Service) alertBatchBlocked(ctx context.Context, why string, now time.Ti
 	}
 	s.batchBlocked = why
 	return nil
-}
-
-// BatchEnv 在外呼调用器拉起 source_batch 子进程前签发运行凭据并组装环境变量（§7.7、§13.6）。
-// 签发失败时向外返回错误，禁止在没有运行令牌的情况下启动子进程。
-func (s *Service) BatchEnv(r domain.Run) (map[string]string, error) {
-	if r.Category != domain.RunSourceBatch {
-		return nil, nil
-	}
-	var token string
-	if err := s.o.Store.Update(context.Background(), func(tx *store.Tx) error {
-		var err error
-		token, err = runidentity.Issue(tx, r.ID, s.o.Now())
-		return err
-	}); err != nil {
-		return nil, fmt.Errorf("issue run credential: %w", err)
-	}
-	if token == "" {
-		return nil, fmt.Errorf("issue run credential: empty token")
-	}
-	return map[string]string{
-		"APA_URL":     s.o.Batch.APIURL,
-		"APA_RUN":     r.ID,
-		"APA_HARNESS": r.Harness,
-		"APA_TOKEN":   token,
-	}, nil
 }
 
 // SettleBatch 在 source_batch 运行结束后收尾队列状态：成功转 done 并把输出作为知会发给主会话；

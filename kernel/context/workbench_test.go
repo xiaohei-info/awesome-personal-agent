@@ -15,7 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// agent 是主会话里的 Agent：带会话身份（APA_SESSION）的调用。
+// agent 是主会话里的 Agent：带会话身份（--session）的调用。
 var agent = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "dlg", Via: domain.ViaCLI, Harness: "h", Session: "main"}, Level: authz.LevelDelegate}
 
 // 工作台概览（§7.6）：不属于任何项目的会话从头读，按组列出全部项目里的事，每组至多 5 行，多出的给条数与查询命令；

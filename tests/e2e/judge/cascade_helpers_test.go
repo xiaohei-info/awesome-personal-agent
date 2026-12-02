@@ -112,7 +112,7 @@ exec %q "$@"
 `, f.conf, receipt, f.Bin["stub-harness"])), 0o755))
 	f.mode("receipt")
 	decl, _ := json.Marshal(map[string]any{"harness": harnessName, "headless": map[string]any{
-		"command": []string{wrapper, "{prompt}"},
+		"command": []string{"env", "APA_AGENT=" + harnessName, wrapper, "{prompt}"}, // 运行里的回执用这个 Agent 自己的钥匙（§17.4）
 		"session": map[string]any{"extract": "$.session_id"},
 		"access":  map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}},
 	}})
@@ -120,6 +120,7 @@ exec %q "$@"
 		f.t.Fatalf("apa declare: %d %s%s", r.Code, r.Stdout, r.Stderr)
 	}
 	f.webOK("POST", "/settings/declarations/"+harnessName+"/1/confirm", "", 200)
+	f.AgentKey(harnessName)
 	f.webOK("PUT", "/settings/policy", `{"default_executor":"`+harnessName+`","main_executor":"`+harnessName+`"}`, 200)
 	for _, r := range []string{"relay", "relay-open", "sum", "ss", "auto-accept-note"} {
 		f.webOK("PATCH", "/rules/"+url.PathEscape(relayRule+r)+"/mode", `{"mode":"auto"}`, 200)

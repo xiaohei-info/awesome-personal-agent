@@ -15,6 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apipacks "github.com/xiaohei-info/awesome-personal-agent/api/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -23,6 +24,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	kp "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -61,7 +63,7 @@ func newKernel(t *testing.T) *kernel {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, instances.Module, rules.Module, core.Module} {
+		items.Module, instances.Module, rules.Module, proc.Module, core.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -132,15 +134,22 @@ type result struct {
 	out, errOut string
 }
 
-func run(url, token string, args ...string) result {
-	vars := map[string]string{"APA_URL": url, "APA_TOKEN": token, "APA_SESSION": "s1"}
+// run 用 url+token 作默认登录（url 为空则没有钥匙，用于离线命令），会话 s1。
+func run(t testing.TB, url, token string, args ...string) result {
+	t.Helper()
+	home := t.TempDir()
+	if url != "" {
+		clienttest.Key(t, home, "", url, token)
+	}
+	vars := map[string]string{"APA_HOME": home}
+	args = append([]string{"--session", "s1"}, args...)
 	var out, errb bytes.Buffer
 	env := client.Env{Getenv: func(s string) string { return vars[s] }, UserHome: "/nonexistent",
 		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient}
 	return result{client.Main(args, env), out.String(), errb.String()}
 }
 
-func (k *kernel) apa(token string, args ...string) result { return run(k.url, token, args...) }
+func (k *kernel) apa(token string, args ...string) result { return run(k.t, k.url, token, args...) }
 
 func (r result) instance(t *testing.T) instances.Instance {
 	t.Helper()
@@ -263,10 +272,10 @@ func writePack(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// ACT-PACK-02：validate 离线运行（无 APA_URL、无凭据、内核不可达也不影响），通过时给出摘要。
+// ACT-PACK-02：validate 离线运行（无钥匙、内核不可达也不影响），通过时给出摘要。
 func TestValidateAcceptsGoodPackOffline(t *testing.T) {
 	dir := writePack(t, map[string]string{"pack.yaml": briefPack})
-	r := run("", "", "pack", "validate", dir)
+	r := run(t, "", "", "pack", "validate", dir)
 	var out struct {
 		OK            bool
 		Name, Version string
@@ -296,13 +305,13 @@ func TestValidateRejectsBadPacks(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := run("", "", "pack", "validate", writePack(t, c.files))
+			r := run(t, "", "", "pack", "validate", writePack(t, c.files))
 			if r.code != 2 || !strings.Contains(r.errOut, `"invalid_request"`) || !strings.Contains(r.errOut, c.want) || r.out != "" {
 				t.Fatalf("want exit 2 mentioning %q: %+v", c.want, r)
 			}
 		})
 	}
-	if r := run("", "", "pack", "validate", filepath.Join(t.TempDir(), "missing")); r.code != 2 {
+	if r := run(t, "", "", "pack", "validate", filepath.Join(t.TempDir(), "missing")); r.code != 2 {
 		t.Fatalf("missing directory must exit 2: %+v", r)
 	}
 }

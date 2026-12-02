@@ -26,7 +26,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 )
@@ -58,7 +57,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, executors.Module, delegation.Module, materials.Module, rules.Module, proc.Module, runidentity.Module, task.Module, guideline.Module} {
+		items.Module, executors.Module, delegation.Module, materials.Module, rules.Module, proc.Module, task.Module, guideline.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

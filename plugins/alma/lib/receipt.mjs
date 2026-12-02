@@ -176,12 +176,12 @@ function key(prefix, parts) {
   return `${prefix}-${crypto.createHash("sha1").update(parts.join("|")).digest("hex").slice(0, 16)}`;
 }
 
-export function createReceiptCapturer({ runApaFn = runApa, baseEnv = process.env, logger = console } = {}) {
+export function createReceiptCapturer({ runApaFn = runApa, baseEnv = process.env, config = null, logger = console } = {}) {
   // Task sessions whose dispatch reached the kernel on an item: only these can be reported by session.
   const reportable = new Set();
 
   async function apa(args, threadId, what) {
-    const res = await runApaFn(args, { threadId, timeoutMs: CLI_TIMEOUT_MS, baseEnv });
+    const res = await runApaFn(args, { threadId, timeoutMs: CLI_TIMEOUT_MS, config, baseEnv });
     if (!res.ok) {
       logger.warn?.(`[apa-alma] receipt ${what} failed:`, res.stderr || res.stdout);
     }

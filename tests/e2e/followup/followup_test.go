@@ -331,7 +331,7 @@ func TestFlowFollowUpUpgrade(t *testing.T) {
 			t.Fatalf("夹具的 follow-up 用户包应是 v0.1 写法: %v", err)
 		}
 		writeFile(t, p, strings.Replace(string(b), "schedule: 72h", "schedule: 4m", 1))
-		v := startInst(t, e.V01Bin(), fx.Home, "")
+		v := startInst(t, e.V01Bin(), fx.Home, "", false)
 		v.login(fx.M.WebSecret)
 		if code, body := v.web("PATCH", "/v1"+modePath(ruleKey), `{"mode":"auto"}`); code != 200 {
 			t.Fatalf("v0.1 切 auto: %d %s", code, body)
@@ -350,7 +350,7 @@ func TestFlowFollowUpUpgrade(t *testing.T) {
 		cls, model := modelstub.NewClsAt("127.0.0.1:0"), modelstub.NewAt("127.0.0.1:0")
 		defer cls.Close()
 		defer model.Close()
-		n := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n") // 已有中文部署升级时按附录 B.6 加这一行
+		n := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n", true) // 已有中文部署升级时按附录 B.6 加这一行
 		n.login(fx.M.WebSecret)
 		endpoints, _ := json.Marshal(map[string]any{
 			"judge_endpoint":    map[string]any{"url": cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},

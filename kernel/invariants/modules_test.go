@@ -24,7 +24,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -226,9 +225,10 @@ func TestInv7OneRunPerItem(t *testing.T) {
 	}
 }
 
-// 不变量 8：运行凭据随所属 Agent 的权限。所属 Agent 没放开拍板时，运行凭据不能回答决策、接受或丢弃建议；各留一条拒绝 Event，事项不变。
-func TestInv8RunIdentityFollowsAgent(t *testing.T) {
-	st := open(t, eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, proc.Module, runidentity.Module)
+// 不变量 8：后台运行里的写入随所属 Agent 的权限。所属 Agent 没放开拍板时，它在运行在途期间的钥匙不能回答决策、接受或丢弃建议；
+// 各留一条拒绝 Event，事项不变。
+func TestInv8BackgroundKeyFollowsAgent(t *testing.T) {
+	st := open(t, eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, proc.Module)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	x := command.New(st, func() time.Time { return now })
 	for _, f := range []func(*command.Executor) error{projects.Register, decisions.Register, func(x *command.Executor) error { return items.Register(x, items.NewKinds()) }} {
@@ -242,20 +242,9 @@ func TestInv8RunIdentityFollowsAgent(t *testing.T) {
 	target, asked, proposed := newItem("open"), newItem("open"), newItem("proposed")
 	mustDo(t, x, owner, "decision.request", map[string]any{"id": asked, "ask": ask(nil)})
 
-	var secret string
-	if err := st.Update(bg, func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, now)
-		if err != nil {
-			return err
-		}
-		secret, err = runidentity.Issue(tx, r.ID, now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	run := runidentity.Identity{Secret: secret}
+	run := backgroundKey(t, st, now, target)
 	if _, err := do(t, x, run, "item.update", map[string]any{"id": target, "summary": "progress"}); err != nil {
-		t.Fatalf("control: the run credential can write its own target: %v", err)
+		t.Fatalf("control: the background key can write its run's target: %v", err)
 	}
 
 	rejections := func() (n int) {
@@ -277,7 +266,7 @@ func TestInv8RunIdentityFollowsAgent(t *testing.T) {
 		"proposal.dismiss": {"id": proposed, "reason": "x"},
 	} {
 		if _, err := do(t, x, run, cmd, in); exit(err) != domain.ExitTierClosed {
-			t.Errorf("%s by a run credential: want exit 23 (its Agent only organizes), got %v", cmd, err)
+			t.Errorf("%s by a background key: want exit 23 (its Agent only organizes), got %v", cmd, err)
 		}
 	}
 	if got := rejections() - before; got != 3 {

@@ -1,7 +1,7 @@
 # apa-receipt (Hermes plugin)
 
 Install (next to `apa-core`): `ln -s "$PWD" ~/.hermes/plugins/apa-receipt`, then `hermes plugins enable apa-receipt`.
-Needs `apa` on PATH (or `APA_BIN`) plus `APA_URL` / `APA_TOKEN`.
+Needs `apa` on PATH (or `plugins.entries.apa-core.settings.apa_bin`) and Hermes' own key (`apa login --as hermes`, see `../README.md`).
 
 Records dispatches and forwards results for executors that do not run `apa report` themselves (design §6.17). It keeps no
 per-process memory of what the session delegated: which item a dispatch belongs to is the kernel's to know.

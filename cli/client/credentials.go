@@ -3,169 +3,171 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
-const credentialsFile = "credentials.json"
+const (
+	credentialsFile = "credentials.json" // the default login
+	keysDir         = "keys"             // named keys: keys/<name>.json
+)
 
-// Credentials 是 CLI 调内核所需的地址与 token。
+// Credentials 是 CLI 调内核所需的地址与 token。Agent 是 `apa login` 保存时内核认出的所属 Agent（GET /whoami），只用于提示与
+// `apa doctor` 的核对，不参与认证；nil 表示保存时没有记（旧文件或测试写的文件），"" 表示这把钥匙不属于任何 Agent。
 type Credentials struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	URL   string  `json:"url"`
+	Token string  `json:"token"`
+	Agent *string `json:"agent,omitempty"`
 }
 
-// withRunContext 让运行上下文文件（APA_RUN_CONTEXT，§7.7）决定运行身份，盖过环境里的 APA_RUN、APA_URL、APA_TOKEN、
-// APA_PROJECT：工具若在 harness 的常驻进程里执行，这些变量是拉起那个进程的运行留下的，不是这次运行的。
-// 文件读不到（运行已结束）时身份留空但仍是运行模式：请求一律未认证，绝不回退到本机凭据。
-// PATH 带运行标记却没有 APA_RUN_CONTEXT，说明 harness 没放行它，同样按运行模式拒绝，不用环境里的其他凭据。
-// 环境里的 APA_URL 与上下文文件指向不同实例时不静默盖过，返回错误拒绝执行：那是调用者显式要连另一个实例。
-// 只比地址：常驻进程留下的 APA_TOKEN 是先前运行的，与本次不同是常态，不能据此判定。
-func withRunContext(env Env) (Env, error) {
-	path := env.Getenv(EnvRunContext)
-	if path == "" && !runMarked(env.Getenv("PATH")) {
-		return env, nil
-	}
-	var rc struct {
-		Run     string `json:"run"`
-		URL     string `json:"url"`
-		Token   string `json:"token"`
-		Project string `json:"project"`
-	}
-	b, err := os.ReadFile(path)
-	if err == nil {
-		err = json.Unmarshal(b, &rc)
-	}
-	if err != nil || rc.Run == "" {
-		rc.Run, rc.Token = "unknown", ""
-	}
-	if explicit := env.Getenv(EnvURL); explicit != "" && rc.URL != "" && strings.TrimRight(explicit, "/") != strings.TrimRight(rc.URL, "/") {
-		return env, usage("APA_URL ("+explicit+") points to a different APA instance than this run's context ("+rc.URL+")",
-			"to operate on another instance, run the command in an environment without the run context (for example env -u APA_RUN_CONTEXT); otherwise unset APA_URL")
-	}
-	base := env.Getenv
-	env.Getenv = func(k string) string {
-		switch k {
-		case EnvRun:
-			return rc.Run
-		case EnvURL:
-			return rc.URL
-		case EnvToken:
-			return rc.Token
-		case EnvProject:
-			return rc.Project
-		case EnvRunCredentials:
-			return ""
-		}
-		return base(k)
-	}
-	return env, nil
+// keyName is the shape of a key name (an Agent or declaration name such as hermes or team-review).
+var keyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`)
+
+// KeySource tells which key file one invocation uses and why (§17.4). Exactly one source applies, in this order:
+// the global --as, then APA_AGENT, then the default login. Nothing is merged and nothing falls back.
+type KeySource struct {
+	Source string `json:"source"` // "--as", "APA_AGENT" or "login"
+	Name   string `json:"name"`   // empty for the default login
+	File   string `json:"file"`
 }
 
-func runMarked(path string) bool {
-	for _, p := range filepath.SplitList(path) {
-		if filepath.Base(p) == runMark {
-			return true
-		}
-	}
-	return false
-}
-
-// RunMode 报告是否处于运行身份（设置了 APA_RUN，§11.5）。
-func (c *Ctx) RunMode() bool { return c.Env.Getenv(EnvRun) != "" }
-
-func (c *Ctx) credentialsPath() (string, error) {
+func (c *Ctx) home() (string, error) {
 	home, err := config.ResolveHome(c.Env.Getenv, c.Env.UserHome)
 	if err != nil {
 		return "", usage("cannot locate the APA home directory", "set APA_HOME to an absolute path")
 	}
-	return filepath.Join(home, credentialsFile), nil
+	return home, nil
 }
 
-// Credentials 解析凭据（§11.5、§17.4）：
-// 设置了 APA_RUN 时只用运行凭据（APA_TOKEN，否则 APA_RUN_CREDENTIAL_FILE 指向的文件），绝不读本机凭据文件；
-// 否则 APA_URL / APA_TOKEN 优先，缺的部分由 `apa login` 保存的文件补齐。
+// keyFile is the file for a key name; "" is the default login.
+func (c *Ctx) keyFile(name string) (string, error) {
+	home, err := c.home()
+	if err != nil {
+		return "", err
+	}
+	if name == "" {
+		return filepath.Join(home, credentialsFile), nil
+	}
+	if !keyName.MatchString(name) {
+		return "", usage("invalid key name "+name, "a key name is letters, digits and . _ @ - (at most 128), e.g. hermes")
+	}
+	return filepath.Join(home, keysDir, name+".json"), nil
+}
+
+// Key reports which key file this invocation uses.
+func (c *Ctx) Key() (KeySource, error) {
+	ks := KeySource{Source: "login"}
+	switch {
+	case c.as != "":
+		ks.Source, ks.Name = "--as", c.as
+	case c.Env.Getenv(EnvAgent) != "":
+		ks.Source, ks.Name = EnvAgent, c.Env.Getenv(EnvAgent)
+	}
+	f, err := c.keyFile(ks.Name)
+	ks.File = f
+	return ks, err
+}
+
+// Credentials reads the one selected key file (§11.5, §17.4). A missing, unreadable or incomplete file is unauthenticated (exit 3);
+// the CLI never tries another file.
 func (c *Ctx) Credentials() (Credentials, error) {
 	if c.creds != nil {
 		return *c.creds, nil
 	}
-	cr, err := c.resolveCredentials()
+	ks, err := c.Key()
 	if err != nil {
 		return Credentials{}, err
+	}
+	login := "run `apa login --url <url> --token -`"
+	if ks.Name != "" {
+		login = "run `apa login --as " + ks.Name + " --url <url> --token -`"
+	}
+	b, err := os.ReadFile(ks.File)
+	var cr Credentials
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return cr, domain.NewError(domain.CodeUnauthenticated, "no saved key "+keyLabel(ks), login+"; the CLI does not fall back to another key")
+	case err != nil:
+		return cr, domain.NewError(domain.CodeUnauthenticated, "the saved key "+keyLabel(ks)+" cannot be read", "check permissions of the APA home directory, or "+login)
+	case json.Unmarshal(b, &cr) != nil || cr.URL == "" || cr.Token == "":
+		return cr, domain.NewError(domain.CodeUnauthenticated, "the saved key "+keyLabel(ks)+" is corrupt or incomplete", login+" again")
+	}
+	if ks.Source == "login" {
+		c.warnDefaultLogin(ks, cr)
 	}
 	c.creds = &cr
 	return cr, nil
 }
 
-func (c *Ctx) resolveCredentials() (Credentials, error) {
-	cr := Credentials{URL: c.Env.Getenv(EnvURL), Token: c.Env.Getenv(EnvToken)}
-	if c.RunMode() {
-		if cr.Token == "" {
-			if f := c.Env.Getenv(EnvRunCredentials); f != "" {
-				b, err := os.ReadFile(f)
-				if err != nil {
-					return cr, domain.NewError(domain.CodeUnauthenticated, "the run credential file cannot be read", "check APA_RUN_CREDENTIAL_FILE; a run never falls back to the local credential file")
-				}
-				cr.Token = strings.TrimSpace(string(b))
-			}
-		}
-		if cr.Token == "" && c.Env.Getenv(EnvRunContext) == "" && runMarked(c.Env.Getenv("PATH")) {
-			return cr, domain.NewError(domain.CodeUnauthenticated, "this is an APA run but APA_RUN_CONTEXT did not reach this process", "let the Agent pass APA_RUN_CONTEXT through to its tools (see the Agent plugin's README), then start a new run. A run never uses another credential")
-		}
-		if cr.Token == "" && c.Env.Getenv(EnvRunContext) != "" {
-			return cr, domain.NewError(domain.CodeUnauthenticated, "the run context file cannot be read", "the run has ended or never started; do not retry. A run never falls back to the local credential file")
-		}
-		if cr.Token == "" {
-			return cr, domain.NewError(domain.CodeUnauthenticated, "APA_RUN is set but no run credential was provided", "provide APA_TOKEN or APA_RUN_CREDENTIAL_FILE; a run never falls back to the local credential file")
-		}
-		if cr.URL == "" {
-			return cr, usage("APA_RUN is set but APA_URL is not", "set APA_URL to the kernel address")
-		}
-		return cr, nil
+// warnDefaultLogin 在没有 --as、也没有 APA_AGENT 而落到默认登录时，于 stderr 写一行警告，说明这次实际用的是谁的钥匙：
+// 默认登录记着所属 Agent 时点名它（账本会把这次写入记在它名下）；没记、而本机另有按名字保存的钥匙时，列出这些名字，
+// 提示显式选择。默认登录不属于任何 Agent 时不提示。只提示，不改变选择（§17.4）。
+func (c *Ctx) warnDefaultLogin(ks KeySource, cr Credentials) {
+	others := c.namedKeys()
+	hint := "pass --as <name> or set APA_AGENT=<name> to act as a specific Agent"
+	if len(others) > 0 {
+		hint += " (keys saved on this host: " + strings.Join(others, ", ") + ")"
 	}
-	if cr.URL == "" || cr.Token == "" {
-		p, err := c.credentialsPath()
-		if err != nil {
-			return cr, err
-		}
-		b, err := os.ReadFile(p)
-		switch {
-		case err == nil:
-			var saved Credentials
-			if json.Unmarshal(b, &saved) != nil {
-				return cr, domain.NewError(domain.CodeUnauthenticated, "the saved credential file is corrupt", "run `apa login --url <url> --token <token>` again")
-			}
-			if cr.URL == "" {
-				cr.URL = saved.URL
-			}
-			if cr.Token == "" {
-				cr.Token = saved.Token
-			}
-		case !errors.Is(err, os.ErrNotExist):
-			return cr, domain.NewError(domain.CodeUnauthenticated, "the saved credential file cannot be read", "check permissions of the APA home directory, or run `apa login` again")
-		}
+	var msg string
+	switch {
+	case cr.Agent != nil && *cr.Agent != "":
+		msg = fmt.Sprintf("no --as or APA_AGENT is given, so this command uses the default login %s, which is Agent %q's key and is recorded as that Agent; %s", ks.File, *cr.Agent, hint)
+	case cr.Agent == nil && len(others) > 0:
+		msg = fmt.Sprintf("no --as or APA_AGENT is given, so this command uses the default login %s, whose Agent is not recorded (run `apa login` again to record it); %s", ks.File, hint)
+	default:
+		return
 	}
-	if cr.URL == "" || cr.Token == "" {
-		return cr, domain.NewError(domain.CodeUnauthenticated, "no APA credential is available", "run `apa login --url <url> --token <token>`, or set APA_URL and APA_TOKEN")
-	}
-	return cr, nil
+	fmt.Fprintln(c.Env.Stderr, "apa: warning: "+msg)
 }
 
-// saveCredentials 原子写入凭据文件，权限 0600。
-func (c *Ctx) saveCredentials(cr Credentials) error {
-	p, err := c.credentialsPath()
+// namedKeys 是 <APA_HOME>/keys 下保存的钥匙名（按名排序）；目录不存在为空。
+func (c *Ctx) namedKeys() []string {
+	home, err := c.home()
 	if err != nil {
-		return err
+		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	ms, _ := filepath.Glob(filepath.Join(home, keysDir, "*.json"))
+	var names []string
+	for _, m := range ms {
+		if n := strings.TrimSuffix(filepath.Base(m), ".json"); keyName.MatchString(n) {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func keyLabel(ks KeySource) string {
+	if ks.Name == "" {
+		return "(default login)"
+	}
+	return ks.Name + " (from " + ks.Source + ")"
+}
+
+// saveKey 原子写入一个钥匙文件，权限 0600；name 为空是默认登录。
+func (c *Ctx) saveKey(name string, cr Credentials) (string, error) {
+	p, err := c.keyFile(name)
+	if err != nil {
+		return "", err
+	}
+	return p, WriteKeyFile(p, cr)
+}
+
+// WriteKeyFile atomically writes cr to path with mode 0600, creating the directory (0700). Tests use it through
+// clienttest; `apa login` is the user-facing way.
+func WriteKeyFile(path string, cr Credentials) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	b, _ := json.Marshal(cr)
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".credentials-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".key-*")
 	if err != nil {
 		return err
 	}
@@ -177,5 +179,13 @@ func (c *Ctx) saveCredentials(cr Credentials) error {
 	if err := tmp.Close(); err != nil { // CreateTemp 已是 0600
 		return err
 	}
-	return os.Rename(tmp.Name(), p)
+	return os.Rename(tmp.Name(), path)
+}
+
+// KeyPath is where a key named name lives under home ("" = the default login). It does not validate the name.
+func KeyPath(home, name string) string {
+	if name == "" {
+		return filepath.Join(home, credentialsFile)
+	}
+	return filepath.Join(home, keysDir, name+".json")
 }

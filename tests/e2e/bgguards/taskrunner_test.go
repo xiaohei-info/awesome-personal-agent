@@ -95,22 +95,22 @@ $APA project create --name evil-project > /dev/null 2>&1; rc project_create
 		}
 	})
 
-	f.step("ACT-BGT-04 不回退到本机凭据", func(t *testing.T) {
-		// 本机凭据文件在 APA_HOME 里（apa login 保存）。运行凭据有三个来源（§7.7、§17.4）：APA_TOKEN、APA_RUN_CONTEXT 指向的
-		// 上下文文件、APA_RUN_CREDENTIAL_FILE。全部去掉、只留 APA_RUN 时，CLI 不得回退使用本机凭据。
-		// 对照组去掉 APA_RUN 与运行标记（PATH 末尾的 .apa-run 条目），才是真正走本机凭据。
+	f.step("ACT-BGT-04 不悄悄换钥匙", func(t *testing.T) {
+		// 运行里的 CLI 只认一个来源（§17.4）：APA_AGENT 指向的钥匙不在时退出码 3，不回退到本机默认登录；
+		// 环境里还带着旧的 APA_URL / APA_TOKEN 时退出码 2，什么都不发。对照组去掉 APA_AGENT，才是真正走本机默认登录。
 		if r := f.Apa("", "", "login", "--url", f.URL, "--token", f.WRK); r.Code != 0 {
 			t.Fatalf("apa login: %d %s%s", r.Code, r.Stdout, r.Stderr)
 		}
 		f.mode("summary-only", preamble+`
 export APA_HOME="`+f.Home+`"
-LOCALPATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/\.apa-run$' | paste -sd: -)
-env -u APA_RUN -u APA_TOKEN -u APA_RUN_CONTEXT -u APA_RUN_CREDENTIAL_FILE PATH="$LOCALPATH" $APA inbox > "$OUT/local.out" 2>&1; rc local_inbox
-APA_RUN=${APA_RUN:-run_nofallback} env -u APA_TOKEN -u APA_RUN_CONTEXT -u APA_RUN_CREDENTIAL_FILE $APA inbox > "$OUT/run.out" 2>&1; rc run_inbox
+env -u APA_AGENT $APA inbox > "$OUT/local.out" 2>&1; rc local_inbox
+APA_AGENT=acc-missing $APA inbox > "$OUT/missing.out" 2>&1; rc missing_inbox
+APA_URL=`+f.URL+` APA_TOKEN=x $APA inbox > "$OUT/retired.out" 2>&1; rc retired_inbox
 `)
 		f.task("bgt-nofallback", "acc-work", "acc-task")
-		f.waitFor("脚本跑完", 40*1e9, func() bool { return f.outFile("run_inbox.rc") != "" })
-		eq(t, "本机凭据本身可用（对照）", f.outFile("local_inbox.rc"), "0")
-		eq(t, "设了 APA_RUN 且无任何运行凭据来源的 apa inbox 退出码", f.outFile("run_inbox.rc"), "3")
+		f.waitFor("脚本跑完", 40*1e9, func() bool { return f.outFile("retired_inbox.rc") != "" })
+		eq(t, "本机默认登录本身可用（对照）", f.outFile("local_inbox.rc"), "0")
+		eq(t, "APA_AGENT 指向不存在的钥匙时 apa inbox 退出码", f.outFile("missing_inbox.rc"), "3")
+		eq(t, "环境带 APA_URL/APA_TOKEN 时 apa inbox 退出码", f.outFile("retired_inbox.rc"), "2")
 	})
 }

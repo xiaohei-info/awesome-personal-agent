@@ -147,7 +147,7 @@ exec %q "$@"
 	}
 	f.mode("receipt")
 	decl, _ := json.Marshal(map[string]any{"harness": harness, "headless": map[string]any{
-		"command": []string{f.wrapper, "{prompt}"},
+		"command": []string{"env", "APA_AGENT=" + harness, f.wrapper, "{prompt}"}, // 运行里的回执用这个 Agent 自己的钥匙（§17.4）
 		"session": map[string]any{"extract": "$.session_id"},
 		"access":  map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}},
 	}})
@@ -155,6 +155,7 @@ exec %q "$@"
 		f.t.Fatalf("apa declare: %d %s%s", r.Code, r.Stdout, r.Stderr)
 	}
 	f.webOK("POST", "/settings/declarations/"+harness+"/1/confirm", "", 200)
+	f.AgentKey(harness)
 }
 
 // mode 切换 STUB_HARNESS 的行为：receipt、no-receipt、exit1、hang、summary-only；extra 是附加的 shell 赋值（HANG_FOR、SPAWN）。

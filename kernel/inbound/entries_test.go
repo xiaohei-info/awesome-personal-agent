@@ -32,7 +32,7 @@ func TestBatchEntriesResolveAndCollapse(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelRun}
+	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelDelegate, Unattended: true}
 	p, err := e.svc.ProposeInto(bg, agent, "ev_p", "")
 	if err != nil {
 		t.Fatal(err)

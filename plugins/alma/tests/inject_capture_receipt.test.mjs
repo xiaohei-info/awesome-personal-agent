@@ -6,7 +6,7 @@ import test from "node:test";
 import { createCapturer } from "../lib/capture.mjs";
 import { createInjector } from "../lib/inject.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
-import { bindThread } from "../lib/run_context.mjs";
+import { bindThread } from "../lib/headless.mjs";
 
 test("injector prepends the standing instructions once per thread and adds --in-flight on the first turn", async () => {
   const calls = [];
@@ -43,12 +43,10 @@ test("capturer records usage.json for bound runs and captures only verified huma
   const workDir = path.join(root, "work-dir");
   fs.mkdirSync(runDir, { recursive: true });
   fs.mkdirSync(workDir, { recursive: true });
-  const ctxPath = path.join(runDir, "ctx.json");
-  fs.writeFileSync(ctxPath, JSON.stringify({ run: "r1", run_dir: runDir, work_dir: workDir }));
-  const env = { APA_ALMA_STATE_DIR: stateDir };
+  const env = { ALMA_CONFIG_DIR: stateDir };
 
   try {
-    bindThread("th_run", { runContextPath: ctxPath, runId: "r1", accessTier: "read" }, env);
+    bindThread("th_run", { runId: "r1", runDir, workDir, accessTier: "read" }, env);
 
     const captured = [];
     const capturer = createCapturer({
@@ -100,7 +98,7 @@ test("capturer records usage.json for bound runs and captures only verified huma
     assert.equal(captured[0].body.capture_schema, 1);
     assert.equal(captured[0].body.speaker_role, "human");
     assert.equal(captured[0].body.origin_type, "external_chat");
-    assert.equal(captured[0].headers["X-APA-Harness"], "alma");
+    assert.equal(captured[0].headers["X-APA-Harness"], undefined); // the harness is the one Alma's key is bound to
     assert.equal(captured[0].headers["X-APA-Session"], "th_main");
     assert.match(captured[0].body.text, /renew domain/);
   } finally {

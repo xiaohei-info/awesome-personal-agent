@@ -3,6 +3,7 @@
 package bgguards
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ func (f *fx) runFile(runID, name string) string {
 	return string(b)
 }
 
-// runEnv 取运行者进程收到的环境变量（如 APA_TOKEN）。
+// runEnv 取运行者进程收到的环境变量。
 func (f *fx) runEnv(runID, key string) string {
 	for _, l := range strings.Split(f.runFile(runID, "env.txt"), "\n") {
 		if v, ok := strings.CutPrefix(l, key+"="); ok {
@@ -90,14 +91,18 @@ $APA report "$ITEM" --outcome progress --summary 已委派 > "$OUT/progress.out"
 		c := f.item(child)
 		eq(t, "子事项 assignee", c["assignee"], "work-host.cli")
 		eq(t, "子事项 unattended", c["unattended"], true)
+		var key struct{ Credential string }
+		if r := f.Apa(f.AgentKey(harness), "", "whoami"); r.Code != 0 || json.Unmarshal([]byte(r.Stdout), &key) != nil || key.Credential == "" {
+			t.Fatalf("whoami: %d %s%s", r.Code, r.Stdout, r.Stderr)
+		}
 		var delegated bool
 		for _, e := range f.events(child, "") {
 			if strings.Contains(e.Type, "delegat") || strings.Contains(e.Type, "item.created") {
-				delegated = delegated || e.Actor.Principal == first.ID || strings.Contains(toJSON(e.Actor), first.ID)
+				delegated = delegated || e.Actor.Principal == key.Credential
 			}
 		}
-		if !delegated {
-			t.Errorf("委派写入的操作者应是该运行 %s: %+v", first.ID, f.events(child, ""))
+		if !delegated { // 运行用所属 Agent 自己的钥匙写：操作者是这把钥匙，harness 是运行所属的 Agent
+			t.Errorf("委派写入的操作者应是运行所属 Agent %s 的钥匙: %+v", harness, f.events(child, ""))
 		}
 		if f.runFile(first.ID, "args.txt") == "" {
 			t.Errorf("无头进程应由 APA 所在主机拉起（运行目录里缺少替身留下的 args.txt）")
@@ -110,11 +115,15 @@ $APA report "$ITEM" --outcome progress --summary 已委派 > "$OUT/progress.out"
 		if s := f.sessionOf(parent, first.ID); s != "sess-"+first.ID {
 			t.Errorf("事项应记录运行者会话 id sess-%s，实际 %q", first.ID, s)
 		}
-		tok := f.runEnv(first.ID, "APA_TOKEN")
-		if tok == "" {
-			t.Fatal("替身没有留下运行凭据")
+		for _, k := range []string{"APA_TOKEN", "APA_URL", "APA_RUN", "APA_RUN_CONTEXT"} {
+			if v := f.runEnv(first.ID, k); v != "" {
+				t.Errorf("内核不应给运行 %s=%s", k, v)
+			}
 		}
-		eq(t, "已失效的运行凭据调 apa inbox 的退出码", f.Apa(tok, "", "inbox").Code, 3)
+		// 运行结束后，所属 Agent 的钥匙不再按后台口径判（决定 108）。
+		if r := f.Apa(f.AgentKey(harness), "", "whoami"); r.Code != 0 || !strings.Contains(r.Stdout, `"unattended":false`) {
+			t.Errorf("运行结束后 whoami: %d %s%s", r.Code, r.Stdout, r.Stderr)
+		}
 	})
 
 	f.step("ACT-BGM-06 回执后下一次运行接续", func(t *testing.T) {

@@ -5,6 +5,7 @@ package proposals
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,11 +18,15 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
-// apaRun 以运行身份（运行凭据 APA_TOKEN + APA_RUN）运行 apa。
+// apaRun 以运行所属 Agent 自己的钥匙运行 apa（运行在途期间按后台口径判，决定 108）；run 只用来说明是哪次运行。
 func (k *kit) apaRun(token, run string, args ...string) baseline.Result {
 	k.t.Helper()
-	cmd := exec.Command(k.Bin["apa"], args...)
-	cmd.Env = append(os.Environ(), "APA_HOME="+k.Home, "APA_URL="+k.URL, "APA_TOKEN="+token, "APA_RUN="+run)
+	env, lead, err := isolation.CLI(k.Home, k.URL, token)
+	if err != nil {
+		k.t.Fatalf("运行 %s: %v", run, err)
+	}
+	cmd := exec.Command(k.Bin["apa"], append(lead, args...)...)
+	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	r := baseline.Result{}
@@ -36,9 +41,10 @@ func (k *kit) apaRun(token, run string, args ...string) baseline.Result {
 	return r
 }
 
-// runCredential 是 ACT-PROP-08：在 acc-open 建一个带后台运行标签的事项，让 STUB_HARNESS（声明 acc-stub 同款、read 档）
-// 以"挂起不退出"模式运行，从运行目录的环境变量记录里取出 APA_TOKEN（RUN_TOK）与 APA_RUN（RUN_ID）。
-func (k *kit) runCredential() (tok, runID, item string) {
+// runKey 是 ACT-PROP-08：在 acc-open 建一个带后台运行标签的事项，让 STUB_HARNESS（声明 acc-stub 同款、read 档）
+// 以"挂起不退出"模式运行；返回 acc-hang 这个 Agent 自己的钥匙（本人在 Web 签发，运行里的终端以 APA_AGENT 选用它）与运行 id。
+// 运行不再拿到任何凭据：运行目录的环境记录里没有 APA_ 身份变量。
+func (k *kit) runKey() (tok, runID, item string) {
 	k.t.Helper()
 	decl, _ := json.Marshal(map[string]any{"harness": "acc-hang", "headless": map[string]any{
 		"command": []string{"env", "STUB_HARNESS_MODE=hang", "STUB_HARNESS_HANG_FOR=2m", k.Bin["stub-harness"], "{prompt}"},
@@ -50,6 +56,7 @@ func (k *kit) runCredential() (tok, runID, item string) {
 	k.webOK("POST", "/settings/declarations/acc-hang/1/confirm", "", 200)
 	k.webOK("PUT", "/settings/policy", `{"default_executor":"acc-hang","main_executor":"acc-hang"}`, 200)
 	k.webOK("PUT", "/settings/agents/acc-hang/card", `{"groups":{"view":{},"organize":{},"source_events":{}},"tool":"edit"}`, 200)
+	tok = k.AgentKey("acc-hang")
 	// 内置包没有拉起后台运行的规则：放一个用户包（附录 C.12），重启后由 Web 切到 auto。
 	for name, body := range map[string]string{
 		"pack.yaml": "name: acc-run\nversion: 1.0.0\ndescription: 验收用：进入进行中、带 acc-run 标签的任务拉起后台运行\nevent_rules:\n" +
@@ -70,18 +77,19 @@ func (k *kit) runCredential() (tok, runID, item string) {
 		envs, _ := filepath.Glob(filepath.Join(k.Home, "runs", "*", "stub-harness-env.json"))
 		for _, p := range envs {
 			var e map[string]string
-			if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &e) == nil && e["APA_RUN"] != "" {
-				tok, runID = e["APA_TOKEN"], e["APA_RUN"]
-				if tok == "" && e["APA_RUN_CREDENTIAL_FILE"] != "" {
-					b, _ := os.ReadFile(e["APA_RUN_CREDENTIAL_FILE"])
-					tok = strings.TrimSpace(string(b))
+			if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &e) == nil {
+				for key := range e {
+					if strings.HasPrefix(key, "APA_") && key != "APA_HOME" {
+						k.t.Fatalf("内核给了运行身份变量 %s", key)
+					}
 				}
-				return tok != ""
+				runID = filepath.Base(filepath.Dir(p))
+				return true
 			}
 		}
 		return false
 	}) {
-		k.t.Fatalf("后台运行没有拿到运行凭据\n%s", k.ServiceLog())
+		k.t.Fatalf("后台运行没有拉起\n%s", k.ServiceLog())
 	}
 	return tok, runID, item
 }
@@ -213,11 +221,14 @@ func TestFlowProposalTriage(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-PROP-08 取得一份运行凭据", func(t *testing.T) {
+	k.step("ACT-PROP-08 后台运行在途时取所属 Agent 的钥匙", func(t *testing.T) {
 		var item string
-		runTok, runID, item = k.runCredential()
+		runTok, runID, item = k.runKey()
 		if r := k.apaRun(runTok, runID, "item", "show", item, "--full"); r.Code != 0 {
-			t.Fatalf("运行凭据读不了自己的事项: %d %s%s", r.Code, r.Stdout, r.Stderr)
+			t.Fatalf("运行所属 Agent 的钥匙读不了运行的事项: %d %s%s", r.Code, r.Stdout, r.Stderr)
+		}
+		if r := k.apaRun(runTok, runID, "whoami"); r.Code != 0 || !strings.Contains(r.Stdout, `"unattended":true`) {
+			t.Fatalf("运行在途时这把钥匙应按后台口径判: %d %s%s", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
@@ -230,12 +241,12 @@ func TestFlowProposalTriage(t *testing.T) {
 			{"attach", d, "--to", open},
 		} {
 			if r := k.apaRun(runTok, runID, args...); r.Code != 23 {
-				t.Errorf("运行凭据 apa %s 退出码 %d，期望 23\n%s%s", strings.Join(args, " "), r.Code, r.Stdout, r.Stderr)
+				t.Errorf("后台运行里的钥匙 apa %s 退出码 %d，期望 23\n%s%s", strings.Join(args, " "), r.Code, r.Stdout, r.Stderr)
 			}
 		}
 		// 批量等于逐条（2026-11-20）：每条都被拒，整批什么也不处理；没有可处理的条目时为 0。
 		if r := k.apaRun(runTok, runID, "proposals", "apply", "--recommended", "--source", "src_none"); r.Code != 23 && r.Code != 0 {
-			t.Errorf("运行凭据 apa proposals apply --recommended 退出码 %d\n%s%s", r.Code, r.Stdout, r.Stderr)
+			t.Errorf("后台运行里的钥匙 apa proposals apply --recommended 退出码 %d\n%s%s", r.Code, r.Stdout, r.Stderr)
 		}
 		eq(t, "prop-d 阶段", k.phase(d), "proposed")
 		eq(t, "新增 proposal.attached", len(k.events("", "proposal.attached")), before)

@@ -174,7 +174,7 @@ func (d Declaration) LaunchFor(e Entry, once map[string]string) (Launch, error) 
 // （如 `<程序> -p <profile> chat …`）；模板里没有它时这些参数追加在命令之后。
 const ExecutorArgsMarker = "{executor_args}"
 
-// Expand 展开命令模板：vals 是占位符到取值（{prompt}、{run_dir}、{run_context}、{run_id}、{report_schema}），
+// Expand 展开命令模板：vals 是占位符到取值（{prompt}、{run_dir}、{run_id}、{report_schema}），
 // extra 是执行者参数与覆盖参数，放在 {executor_args} 处，模板里没有这个位置就追加在后面。不认识的占位符在登记时已拒绝。
 func Expand(cmd []string, vals map[string]string, extra []string) []string {
 	pairs := make([]string, 0, 2*len(vals))

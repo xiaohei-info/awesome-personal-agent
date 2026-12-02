@@ -36,7 +36,6 @@ import (
 	kprojects "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/resume"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/search"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/secrets"
 	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -49,7 +48,7 @@ import (
 )
 
 // Modules 与 cli/serve 的 registry() 装配同一份存储模块（registry_test.go 对照源码防漂移）。
-var Modules = []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, runidentity.Module,
+var Modules = []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, proc.RetiredCredentialModule,
 	kprojects.Module, clock.Module, kitems.Module, core.Module, kcontext.Module, delegation.Module, executors.Module,
 	delivery.Module, attention.Module, proc.Module, direct.Module, task.Module, followup.Module, rules.Module,
 	instances.Module, sregistry.Module, runner.Module, webhook.Module, channel.Module,

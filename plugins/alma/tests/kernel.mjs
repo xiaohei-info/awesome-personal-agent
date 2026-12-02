@@ -1,6 +1,6 @@
 // A throwaway APA kernel for contract tests: `apa` built from this repo (or APA_TEST_BIN), `apa serve` on a free
 // loopback port with APA_HOME in a temp dir, and the owner's Web session to issue a key. Nothing reads the
-// caller's APA_* environment, so a live ~/.apa or run context is never touched.
+// caller's APA_* environment, so a live ~/.apa is never touched.
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -90,7 +90,7 @@ export async function startKernel() {
     return text ? JSON.parse(text) : null;
   }
 
-  const { secret: token } = await owner("POST", "/settings/tokens", { kind: "delegate", audience: "internal", label: "alma-contract" });
+  const { secret: token } = await owner("POST", "/settings/tokens", { kind: "delegate", audience: "internal", label: "alma-contract", harness: "alma" }); // 钥匙绑定 harness：执行者登记等按钥匙认 harness（§14.2）
 
   async function stop() {
     proc.kill("SIGTERM");

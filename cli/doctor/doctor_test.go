@@ -236,8 +236,23 @@ esac
 		_, err := tx.Exec(`INSERT INTO doctor_seen (subject, at) VALUES ('harness:acc-stub', ?)`, now.Add(-time.Minute).UnixNano())
 		return err
 	})
+	e.agentKey("acc-stub", "acc-stub")
 	e.writeFile("backups/b1/manifest.json", `{"format":1,"created_at":"2026-11-11T10:00:00Z"}`)
 	return e, cls, gen
+}
+
+// agentKey 给 Agent 签一把 delegate 钥匙，并在本机按 name 保存钥匙文件，文件里记的所属 Agent 为 recorded（空则不记）。
+func (e *env) agentKey(name, recorded string) {
+	e.t.Helper()
+	e.update(func(tx *store.Tx) error {
+		_, _, err := auth.New(nil).Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: name})
+		return err
+	})
+	cr := client.Credentials{URL: "http://127.0.0.1:1", Token: "t"}
+	if recorded != "" {
+		cr.Agent = &recorded
+	}
+	must(e.t, client.WriteKeyFile(client.KeyPath(e.home, name), cr))
 }
 
 // ACT-DOC-01 与 ACT-DOC-02：健康实例每类检查都有结论、没有错误、退出码 0，JSON 字段齐全；只读且不含账本里的用户内容。
@@ -644,7 +659,7 @@ func TestDoctorHostPluginAndOverlaps(t *testing.T) {
 	e2.declare(executors.Declaration{Harness: "slow", Selfcheck: &executors.Selfcheck{Command: []string{e2.script("junk", "echo not-json")}}, Executors: nil})
 	e2.seal()
 	hp = find(t, Run(bg, e2.input()), kdoctor.HostPlugin)
-	if hp.Status != kdoctor.Error || fmt.Sprint(hp.Details[0].Data["problems"]) != "[host_headless_missing host_selfcheck_failed]" || !strings.Contains(hp.Details[0].Why, "not executable") || !strings.Contains(hp.Details[0].Why, "selfcheck failed") {
+	if hp.Status != kdoctor.Error || fmt.Sprint(hp.Details[0].Data["problems"]) != "[host_headless_missing host_key_missing host_selfcheck_failed]" || !strings.Contains(hp.Details[0].Why, "not executable") || !strings.Contains(hp.Details[0].Why, "selfcheck failed") {
 		t.Fatalf("gone: %+v", hp)
 	}
 	if !strings.Contains(hp.Details[1].Why, "not the JSON") {
@@ -665,6 +680,43 @@ func TestDoctorHostPluginAndOverlaps(t *testing.T) {
 }
 
 func (e *env) sealed() Input { e.seal(); return e.input() }
+
+// 每个生效声明的 Agent 都要有钥匙：账本里没签、本机没有钥匙文件、钥匙文件里是别的 Agent 的钥匙，各自报出（警告，不是错误）。
+func TestDoctorAgentKeys(t *testing.T) {
+	e := newEnv(t)
+	for _, h := range []string{"unissued", "nofile", "wrong", "fine", "legacy"} {
+		e.declare(executors.Declaration{Harness: h})
+	}
+	e.update(func(tx *store.Tx) error {
+		_, _, err := auth.New(nil).Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "nofile"})
+		return err
+	})
+	e.agentKey("wrong", "hermes")
+	e.agentKey("fine", "fine")
+	e.agentKey("legacy", "")
+	e.seal()
+	r := Run(bg, e.input())
+	hp := find(t, r, kdoctor.HostPlugin)
+	want := map[string]string{"unissued": kdoctor.CodeHostKeyMissing, "nofile": kdoctor.CodeHostKeyFileMissing, "wrong": kdoctor.CodeHostKeyWrongAgent}
+	for _, d := range hp.Details {
+		if d.Subject == "plugin links" {
+			continue
+		}
+		code, bad := want[d.Subject]
+		switch {
+		case bad && (d.Status != kdoctor.Warning || fmt.Sprint(d.Data["problems"]) != "["+code+"]" || !strings.Contains(d.Next, "apa login --as "+d.Subject)):
+			t.Errorf("%s: %+v", d.Subject, d)
+		case !bad && d.Status != kdoctor.OK:
+			t.Errorf("%s should be fine: %+v", d.Subject, d)
+		}
+	}
+	if d, _ := hp.Find("wrong"); d.Data["key_agent"] != "hermes" || d.Data["key_file"] != client.KeyPath(e.home, "wrong") {
+		t.Errorf("wrong: %+v", d.Data)
+	}
+	if hp.Status != kdoctor.Warning || !r.OK {
+		t.Fatalf("missing keys are warnings, not errors: %+v", hp)
+	}
+}
 
 // 自检命令超过 5 秒、输出过大的情形：报"自检失败"，不阻塞。
 func TestSelfcheckTimeoutAndOutputLimit(t *testing.T) {

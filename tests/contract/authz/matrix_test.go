@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/decisions"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/items"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/projects"
@@ -18,10 +19,8 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/runidentity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -42,38 +41,6 @@ func TestWebLevelCannotBeClaimedByAgent(t *testing.T) {
 		d := authz.Decide(pol, authz.Request{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "x", Via: domain.ViaCLI}, Level: authz.LevelWeb, Action: a})
 		if d.ExitCode() != domain.ExitPermissionDenied {
 			t.Errorf("%s: agent claiming web level got exit %d", a, d.ExitCode())
-		}
-	}
-}
-
-// "把唤醒运行的 id 换成运行凭据"：observer 否，worker、delegate 可（过了授权，才轮到运行本身是否存在），运行凭据与 Web 否。
-func TestMatrixRunIDExchange(t *testing.T) {
-	e := setup(t)
-	call := func(c command.Caller) error {
-		return e.st.Update(bg, func(tx *store.Tx) error {
-			_, _, err := runidentity.Exchange(tx, c, "no-such-run", e.now())
-			return err
-		})
-	}
-	cases := []struct {
-		col    string
-		caller command.Caller
-		denied bool
-	}{
-		{"observer", command.Caller{Level: authz.LevelObserver, Kind: auth.Observer}, true},
-		{"worker", command.Caller{Level: authz.LevelWorker, Kind: auth.Worker}, false},
-		{"delegate", command.Caller{Level: authz.LevelDelegate, Kind: auth.Delegate}, false},
-		{"run", command.Caller{Level: authz.LevelRun}, true},
-		{"web", command.Caller{Level: authz.LevelWeb, Actor: owner.Actor}, true},
-	}
-	for _, c := range cases {
-		err := call(c.caller)
-		var de *domain.Error
-		if !asErr(err, &de) {
-			t.Fatalf("%s: expected an error for an unknown run, got %v", c.col, err)
-		}
-		if got := de.ExitCode() == domain.ExitPermissionDenied; got != c.denied {
-			t.Errorf("%s: permission-denied=%v, want %v (%v)", c.col, got, c.denied, err)
 		}
 	}
 }
@@ -129,16 +96,21 @@ func httpCall(col, id string, n int) (method, path, body string) {
 	return "POST", "/v1/projects/" + id + "/repos", fmt.Sprintf(`{"op":"add_remote","remote":"https://example.com/r%d.git"}`, n)
 }
 
-// runFor 为目标对象拉一次后台运行（不归属任何 Agent，档位是只整理），返回它的运行凭据。
+// runFor 为目标对象拉一次运行中的后台运行（属于 agent_run，没设档位，只整理），返回 agent_run 自己的内部 delegate 钥匙：
+// 运行在途期间它按后台口径判（决定 108），权限随 agent_run 的权限卡。
 func (e *env) runFor(target string) string {
 	e.t.Helper()
 	var secret string
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: target, TimeoutSec: 60}, Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
+		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{AgentSnapshot: &domain.AgentSnapshot{AgentID: "agent_run"}, Category: domain.RunBackground, Target: target, TimeoutSec: 60},
+			Spec: proc.Spec{Command: []string{"true"}}}, time.Now())
 		if err != nil {
 			return err
 		}
-		secret, err = runidentity.Issue(tx, r.ID, time.Now())
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID); err != nil {
+			return err
+		}
+		_, secret, err = auth.New(nil).Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "agent_run", Audience: auth.AudienceInternal})
 		return err
 	}); err != nil {
 		e.t.Fatal(err)
@@ -177,7 +149,7 @@ func TestEntryMatrixIdentityByTier(t *testing.T) {
 		{"DEL", [5]int{0, 0, 23, 23, 23}},
 		{"DEL_DECIDE", [5]int{0, 0, 0, 23, 23}},
 		{"DEL_RULES", [5]int{0, 0, 0, 0, 23}},
-		{run, [5]int{0, 0, 23, 23, 23}}, // 运行凭据只带身份：与所属 Agent（未设档位，只整理）的钥匙相同
+		{run, [5]int{0, 0, 23, 23, 23}}, // 后台运行里的 Agent 钥匙：随所属 Agent（未设档位，只整理）的权限卡
 		{"web", [5]int{0, 0, 0, 0, 0}},
 	}
 	wantReason := map[int]string{domain.ExitPermissionDenied: domain.ReasonOutOfScope, domain.ExitTierClosed: domain.ReasonTierClosed, domain.ExitWebOnly: domain.ReasonHardLine}
@@ -202,8 +174,8 @@ func TestEntryMatrixIdentityByTier(t *testing.T) {
 				switch {
 				case entry == "cli":
 					var out, errb bytes.Buffer
-					vars := map[string]string{"APA_URL": ts.URL, "APA_TOKEN": secret, "APA_SESSION": "s1", "APA_SESSION_KIND": "direct", "APA_HOME": t.TempDir()}
-					code := client.Main(append([]string{"--evidence", "owner: yes, do it", "--grant", "grt_forged"}, cliArgs(col, id, n)...),
+					vars := map[string]string{"APA_SESSION_KIND": "direct", "APA_HOME": clienttest.Home(t, ts.URL, secret)}
+					code := client.Main(append([]string{"--session", "s1", "--evidence", "owner: yes, do it", "--grant", "grt_forged"}, cliArgs(col, id, n)...),
 						client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: t.TempDir(), Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
 					o := entryOutcome{exit: code}
 					if code != 0 {

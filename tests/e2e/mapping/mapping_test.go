@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,16 +35,14 @@ func apaIn(t *testing.T, e *baseline.Env, dir, token string, extra []string, arg
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e.Bin["apa"], args...)
-	cmd.Dir = dir
-	// 先剔除外部环境里可能存在的 APA_*，免得验收结果受执行者 shell 影响。
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "APA_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
+	// 剔除外部环境里可能存在的 APA_*（isolation.CLI），免得验收结果受执行者 shell 影响；钥匙经文件与 --as 给出。
+	env, lead, err := isolation.CLI(e.Home, e.URL, token, extra...)
+	if err != nil {
+		t.Fatal(err)
 	}
-	cmd.Env = append(cmd.Env, "APA_HOME="+e.Home, "APA_URL="+e.URL, "APA_TOKEN="+token)
-	cmd.Env = append(cmd.Env, extra...)
+	cmd := exec.CommandContext(ctx, e.Bin["apa"], append(lead, args...)...)
+	cmd.Dir = dir
+	cmd.Env = env
 	var o, er bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &er
 	if err := cmd.Run(); err != nil {
@@ -155,8 +154,7 @@ func TestFlowProjectMapping(t *testing.T) {
 	step("ACT-MAP-01 显式指定优先", func(t *testing.T) {
 		addCheckout(work, repo, "") // acc-work 的检出目录
 		for name, s := range map[string]scope{
-			"--project":   ctxIn(t, e, repo, nil, "--project", open),
-			"APA_PROJECT": ctxIn(t, e, repo, []string{"APA_PROJECT=" + open}, "--scope", "cwd"),
+			"--project": ctxIn(t, e, repo, nil, "--project", open), // 只有命令行能显式指定项目；环境变量不再参与（§17.4）
 		} {
 			if s.Project == nil || s.Project.ID != open || s.Project.Name != "acc-open" {
 				t.Errorf("%s：作用域应是 acc-open，实际 %+v", name, s.Project)

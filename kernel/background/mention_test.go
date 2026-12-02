@@ -128,7 +128,7 @@ func TestMentionStartsExecutorsAndTheirReportsReplyToTheComment(t *testing.T) {
 	}); err != nil || run1 == "" {
 		t.Fatalf("dispatch of the mention: %v", err)
 	}
-	agent := e.runIdentity(t, run1)
+	agent := e.agentKey(t, run1)
 	if _, err := e.mention(agent, map[string]any{"id": parent, "text": "我自己", "mentions": []string{"px.quick"}}); err == nil || !strings.Contains(err.Error(), delegation.BlockSelf) {
 		t.Fatalf("an executor cannot mention itself: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestMentionRelayStopsAtTheChainLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(e.progress(parent))
-	_, err = e.mention(e.runIdentity(t, run), map[string]any{"id": parent, "text": "交给你", "mentions": []string{"px.far"}})
+	_, err = e.mention(e.agentKey(t, run), map[string]any{"id": parent, "text": "交给你", "mentions": []string{"px.far"}})
 	var de *domain.Error
 	if err == nil || !errors.As(err, &de) || de.Reason != domain.ReasonChainDepthExceeded {
 		t.Fatalf("a relay over the chain limit is refused: %v", err)

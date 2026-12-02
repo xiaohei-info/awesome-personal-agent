@@ -65,7 +65,7 @@ func TestRemindOnlySource(t *testing.T) {
 		})
 		return
 	}
-	runAgent := command.Trusted{Actor: agent.Actor, Level: authz.LevelRun}
+	runAgent := command.Trusted{Actor: agent.Actor, Level: authz.LevelDelegate, Unattended: true}
 	for _, who := range []command.Trusted{runAgent, agent} {
 		if _, err := e.svc.ProposeInto(bg, who, "ev_a", ""); err == nil || !strings.Contains(err.Error(), "remind only") {
 			t.Fatalf("%s propose must be refused: %v", who.Level, err)
@@ -128,7 +128,7 @@ func TestAgentMayRemindAndLaterProposeOnNormalSource(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelRun}
+	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelDelegate, Unattended: true}
 	if _, err := e.do(agent, CmdRemind, "", map[string]any{"event": "ev_fyi", "reason": "fyi only"}); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestRemindOnlyCaptureSource(t *testing.T) {
 	if strings.Count(string(prompt), "| mode=remind_only") != 2 {
 		t.Fatalf("capture events must be marked remind-only:\n%s", prompt)
 	}
-	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelRun}
+	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "agent_1", Via: domain.ViaCLI}, Level: authz.LevelDelegate, Unattended: true}
 	if _, err := e.svc.ProposeInto(bg, agent, evs[0].ID, ""); err == nil || !strings.Contains(err.Error(), "remind only") {
 		t.Fatalf("agent propose must be refused: %v", err)
 	}

@@ -21,22 +21,26 @@ func (e *Env) BatchAgent(script string) {
 		script = `"$APA" source propose "$EV" >/dev/null`
 	}
 	wrapper := filepath.Join(e.Root, "batch-agent.sh")
+	// 批处理用这个 Agent 自己的钥匙（APA_AGENT 选 APA_HOME 下的 keys/<harness>.json，同宿主配置里写一次 APA_AGENT，§17.4）；
+	// 运行 id 取自工作目录（内核拉起时就是运行目录）。
 	body := fmt.Sprintf(`#!/bin/sh
 set -e
+export APA_AGENT=%s
 APA=%q
 printf '%%s\n' "$1" >> %q
 for EV in $(printf '%%s\n' "$1" | sed -n 's/^[0-9]*\. id=\([^ ]*\) .*/\1/p'); do
 %s
 done
-echo '{"session_id":"batch-'"$APA_RUN"'","text":"本批已处理"}'
-`, e.Bin["apa"], filepath.Join(e.Root, "batch-prompts.txt"), script)
+echo '{"session_id":"batch-'"$(basename "$PWD")"'","text":"本批已处理"}'
+`, BatchHarness, e.Bin["apa"], filepath.Join(e.Root, "batch-prompts.txt"), script)
 	_, statErr := os.Stat(wrapper)
 	if err := os.WriteFile(wrapper, []byte(body), 0o755); err != nil {
 		e.fatal("%v", err)
 	}
 	if statErr == nil {
-		return // 声明与设置已经在
+		return // 声明、钥匙与设置已经在
 	}
+	e.AgentKey(BatchHarness)
 	h, _ := json.Marshal(map[string]any{"harness": BatchHarness, "headless": map[string]any{
 		"command":    []string{wrapper, "{prompt}"},
 		"session":    map[string]any{"extract": "$.session_id"},

@@ -156,7 +156,8 @@ func (f *fx) declareBriefHarness() {
 	f.mode = filepath.Join(f.Root, "brief-mode")
 	f.setMode("brief")
 	wrapper := filepath.Join(f.Root, "acc-brief-harness.sh")
-	script := fmt.Sprintf("#!/bin/sh\nexport STUB_HARNESS_MODE=$(cat %q)\nexport STUB_HARNESS_APA=%q\nexec %q \"$@\"\n", f.mode, f.Bin["apa"], f.Bin["stub-harness"])
+	// 替身写回用这个 Agent 自己的钥匙（APA_AGENT 选 APA_HOME 下的 keys/<harness>.json，§17.4）。
+	script := fmt.Sprintf("#!/bin/sh\nexport APA_AGENT=%s\nexport STUB_HARNESS_MODE=$(cat %q)\nexport STUB_HARNESS_APA=%q\nexec %q \"$@\"\n", briefHarness, f.mode, f.Bin["apa"], f.Bin["stub-harness"])
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		f.t.Fatal(err)
 	}
@@ -169,6 +170,7 @@ func (f *fx) declareBriefHarness() {
 		f.t.Fatalf("apa declare: %d %s%s", r.Code, r.Stdout, r.Stderr)
 	}
 	f.web("POST", "/v1/settings/declarations/"+briefHarness+"/1/confirm", "", 200)
+	f.AgentKey(briefHarness)
 	f.web("PUT", "/v1/settings/policy", `{"default_executor":"`+briefHarness+`","main_executor":"`+briefHarness+`"}`, 200)
 }
 
