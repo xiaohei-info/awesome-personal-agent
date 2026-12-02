@@ -155,6 +155,30 @@ test("receipt capturer records dispatches with real CLI argument shapes and repo
   assert.ok(!report.includes("--item"));
 
   // no calling thread: nothing is sent
-  await receipts.onToolDidExecute({ tool: "Bash", args: { command: "alma herdr new x" }, result: "", context: {} });
+  await receipts.onToolDidExecute({ tool: "Bash", args: { command: "alma herdr new x" }, result: "Herdr chat started: w1:p9", context: {} });
   assert.equal(calls.length, 3);
+});
+
+test("receipt capturer records a Bash dispatch only for a real command shape with a handle", async () => {
+  const calls = [];
+  const receipts = createReceiptCapturer({
+    runApaFn: async (args) => (calls.push(args), { ok: true, stdout: "" }),
+  });
+  const run = (command, stdout = "") => receipts.onToolDidExecute({ tool: "Bash", args: { command }, result: { stdout }, context: { threadId: "th" } });
+  // no handle: not recorded
+  await run("alma herdr new 'tidy'", "something failed");
+  await run("paseo run 'x'", "");
+  // words only: not recorded
+  await run("grep -rn 'alma herdr new' plugins", "Herdr chat started: w1:p1");
+  await run("echo paseo run foo", "AGENT ID: a1");
+  await run("alma herdr chats", "Herdr chat: w1:p1");
+  await run("git log --grep='paseo send'", "");
+  assert.equal(calls.length, 0);
+  // real shapes: recorded, also behind env prefix or in a chain
+  await run("cd ~/repo && FOO=1 alma herdr new 'job'", "Herdr chat started: hc:t1x");
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes("hc:t1x"));
+  await run("paseo send agent-7 'go on'", "");
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].includes("agent-7"));
 });
