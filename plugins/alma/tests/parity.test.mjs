@@ -63,6 +63,50 @@ test("every tool except the host-level apa_declare_headless is available to a bo
   assert.deepEqual([...RUN_APA_TOOLS].sort(), names.filter((n) => n !== "apa_declare_headless").sort());
 });
 
+test("manifest.json, package.json, LICENSE and CHANGELOG.md match the registered tools and version", () => {
+  const pluginDir = fileURLToPath(new URL("..", import.meta.url));
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8"));
+  const pkg = JSON.parse(fs.readFileSync(path.join(pluginDir, "package.json"), "utf8"));
+  const changelog = fs.readFileSync(path.join(pluginDir, "CHANGELOG.md"), "utf8");
+  const license = fs.readFileSync(path.join(pluginDir, "LICENSE"), "utf8");
+  const rootLicense = fs.readFileSync(path.join(pluginDir, "..", "..", "LICENSE"), "utf8");
+
+  assert.equal(typeof manifest.author, "object");
+  assert.equal(manifest.author.name, "xiaohei-info");
+  assert.ok(manifest.author.url);
+  assert.deepEqual(manifest.activationEvents, ["onStartup"]);
+  for (const perm of [
+    "tools:register",
+    "chat:read",
+    "chat:write",
+    "notifications",
+    "settings:read",
+    "shell:execute",
+    "filesystem:read",
+    "filesystem:write",
+    "network:fetch",
+    "network:localhost",
+  ]) {
+    assert.ok(manifest.permissions.includes(perm), `missing permission ${perm}`);
+  }
+
+  const registered = Object.keys(createToolbox({ baseEnv: {} }).toolDefs()).sort();
+  const declared = manifest.contributes.tools.map((t) => t.id).sort();
+  assert.deepEqual(declared, registered);
+  for (const t of manifest.contributes.tools) {
+    assert.ok(t.id && t.name && t.description, `incomplete tool entry: ${JSON.stringify(t)}`);
+  }
+
+  assert.equal(pkg.name, manifest.id);
+  assert.equal(pkg.version, manifest.version);
+  assert.equal(pkg.type, "module");
+  assert.equal(pkg.main, manifest.main);
+  assert.equal(pkg.license, "MIT");
+  assert.equal(license, rootLicense);
+  const verRe = new RegExp(`^#{1,3}\\s*\\[?v?${manifest.version.replaceAll(".", "\\.")}\\]?`, "m");
+  assert.match(changelog, verRe);
+});
+
 function recorder(stdout = "") {
   const calls = [];
   const toolbox = createToolbox({
