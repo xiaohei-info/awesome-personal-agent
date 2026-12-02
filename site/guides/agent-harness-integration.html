@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connecting Claude Code, Hermes, and Alma to APA: Integration Guide &amp; Comparison · APA</title>
+<meta name="description" content="Honest v0.2.0 comparison and setup guide for connecting Hermes, Alma, Claude Code, Codex CLI, and Pi to APA — native plugins vs CLI integration, key setup, and boundaries.">
+<link rel="canonical" href="https://xiaohei-info.github.io/awesome-personal-agent/guides/agent-harness-integration.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="APA (Awesome Personal Agent)">
+<meta property="og:title" content="Connecting Claude Code, Hermes, and Alma to APA: Integration Guide &amp; Comparison">
+<meta property="og:description" content="What works out of the box in APA v0.2.0 (Hermes &amp; Alma native plugins, any CLI Agent via apa), what is open for contribution, and how keys work.">
+<meta property="og:url" content="https://xiaohei-info.github.io/awesome-personal-agent/guides/agent-harness-integration.html">
+<meta property="og:image" content="https://xiaohei-info.github.io/awesome-personal-agent/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Connecting Claude Code, Hermes, and Alma to APA: Integration Guide &amp; Comparison">
+<meta name="twitter:description" content="What works out of the box in APA v0.2.0 (Hermes &amp; Alma native plugins, any CLI Agent via apa), what is open for contribution, and how keys work.">
+<meta name="twitter:image" content="https://xiaohei-info.github.io/awesome-personal-agent/assets/og-card.png">
+<meta name="color-scheme" content="light">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Connecting Claude Code, Hermes, and Alma to APA: Integration Guide and Comparison",
+  "description": "Integration levels, setup steps, and boundaries for Hermes, Alma, Claude Code, Codex CLI, and Pi with APA v0.2.0.",
+  "url": "https://xiaohei-info.github.io/awesome-personal-agent/guides/agent-harness-integration.html",
+  "publisher": {
+    "@type": "Organization",
+    "name": "APA (Awesome Personal Agent)",
+    "url": "https://xiaohei-info.github.io/awesome-personal-agent/"
+  }
+}
+</script>
+<style>
+:root {
+  --paper: oklch(96.8% 0.008 85);
+  --surface: oklch(99.2% 0.004 85);
+  --sunken: oklch(94.2% 0.01 85);
+  --ink: oklch(22% 0.015 60);
+  --ink-2: oklch(42% 0.015 60);
+  --ink-3: oklch(58% 0.014 60);
+  --line: oklch(89% 0.012 85);
+  --seal: oklch(54% 0.19 32);
+  --night: oklch(17% 0.008 60);
+  --night-ink: oklch(93% 0.01 85);
+  --night-ink-2: oklch(74% 0.012 85);
+  --night-line: oklch(30% 0.01 60);
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  --serif: "Iowan Old Style", "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "STSong", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.7 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--seal); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: var(--mono); }
+.wrap { width: min(820px, 100% - 40px); margin-inline: auto; }
+.nav { position: sticky; top: 0; z-index: 50; background: color-mix(in oklch, var(--night) 86%, transparent); backdrop-filter: blur(16px); color: var(--night-ink); border-bottom: 1px solid var(--night-line); }
+.nav .wrap { width: min(1080px, 100% - 40px); display: flex; align-items: center; gap: 18px; height: 52px; }
+.brand { display: flex; align-items: center; gap: 9px; color: var(--night-ink); font: 600 17px/1 var(--serif); letter-spacing: .04em; margin-right: auto; }
+.brand:hover { text-decoration: none; }
+.nav-links { display: flex; gap: 16px; font-size: 13px; }
+.nav-links a { color: var(--night-ink-2); }
+.nav-links a:hover { color: var(--night-ink); text-decoration: none; }
+.lang { font: 500 13px/1 var(--sans); color: var(--night-ink-2); background: none; border: 1px solid var(--night-line); border-radius: 999px; padding: 6px 10px; cursor: pointer; }
+.lang:hover { color: var(--night-ink); }
+@media (max-width: 720px) { .nav-links { display: none; } }
+main { padding: 64px 0 88px; }
+.crumb { font-size: 13px; color: var(--ink-3); margin-bottom: 18px; }
+.crumb a { color: var(--ink-2); }
+.kicker { display: block; font: 600 13px/1.2 var(--sans); color: var(--seal); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 12px; }
+h1 { margin: 0 0 18px; font: 700 clamp(30px, 4.4vw, 44px)/1.18 var(--serif); letter-spacing: -.015em; }
+.lead { font-size: 19px; color: var(--ink-2); margin: 0 0 36px; }
+h2 { margin: 44px 0 14px; font: 700 24px/1.28 var(--serif); }
+p { margin: 0 0 16px; }
+ul, ol { margin: 0 0 20px; padding-left: 22px; }
+li { margin-bottom: 8px; }
+pre { margin: 16px 0 24px; padding: 16px 18px; border-radius: 12px; background: var(--night); color: var(--night-ink); font-size: 13.5px; line-height: 1.7; overflow-x: auto; }
+code { background: var(--sunken); padding: 2px 6px; border-radius: 5px; font-size: .88em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+.callout { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--seal); border-radius: 12px; padding: 18px 20px; margin: 24px 0; }
+.callout strong { display: block; margin-bottom: 6px; }
+table { width: 100%; border-collapse: collapse; margin: 20px 0 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 15px; }
+th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: var(--sunken); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+.related { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--line); }
+.related-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 16px; }
+.rcard { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; color: var(--ink); }
+.rcard:hover { border-color: var(--ink-3); text-decoration: none; }
+.rcard b { display: block; font-size: 15px; margin-bottom: 6px; }
+.rcard span { display: block; font-size: 14px; color: var(--ink-2); }
+footer { background: var(--sunken); border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; padding: 28px 0 44px; }
+footer .wrap { width: min(1080px, 100% - 40px); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+footer ul { display: flex; flex-wrap: wrap; gap: 18px; list-style: none; padding: 0; margin: 0; }
+footer a { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Primary">
+  <div class="wrap">
+    <a class="brand" href="../index.html">
+      <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <path d="M 23.2 8 L 40.8 8 Q 43.6 8 44.5 10.7 L 57.6 52.8 Q 58.3 56 55.1 56 L 48.0 56 Q 45.8 56 45.2 53.9 L 36.1 26.0 C 33.9 19.0 30.1 19.0 27.9 26.0 L 18.8 53.9 Q 18.2 56 16.0 56 L 8.9 56 Q 5.7 56 6.4 52.8 L 19.5 10.7 Q 20.4 8 23.2 8 Z" fill="#ebe7e0"/>
+        <circle cx="32" cy="44.5" r="7.5" fill="#ee6a4a"/>
+      </svg>
+      <span>APA</span>
+    </a>
+    <div class="nav-links">
+      <a href="../index.html" data-i18n="nav.home">Home</a>
+      <a href="multi-agent-decision-queue.html" data-i18n="nav.g1">Multi-Agent Queue</a>
+      <a href="why-cron-and-chat-logs-fail.html" data-i18n="nav.g2">Cron &amp; Chat Logs</a>
+      <a href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="nav.gh">GitHub</a>
+    </div>
+    <button class="lang" id="lang" type="button" aria-label="切换到中文">中文</button>
+  </div>
+</nav>
+
+<main class="wrap">
+  <div class="crumb"><a href="../index.html" data-i18n="crumb.home">APA</a> / <span data-i18n="crumb.sec">Guides</span></div>
+  <span class="kicker" data-i18n="kicker">Integration</span>
+  <h1 data-i18n="h1">Connecting Claude Code, Hermes, and Alma to APA: Integration Guide &amp; Comparison</h1>
+  <p class="lead" data-i18n="lead">APA's kernel does not hardcode any vendor or agent harness. Every Agent talks to the same HTTP/CLI contract, while deeper session hooks live in harness-specific plugins. Here is the exact status in v0.2.0.</p>
+
+  <h2 data-i18n="s1.h">Capability matrix (v0.2.0)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th data-i18n="t.c1">Agent harness</th>
+        <th data-i18n="t.c2">Integration today</th>
+        <th data-i18n="t.c3">Session hooks &amp; wake</th>
+        <th data-i18n="t.c4">Background execution</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Hermes</strong></td>
+        <td data-i18n="t.r1c2">Native 7-plugin suite (<code>plugins/hermes/</code>)</td>
+        <td data-i18n="t.r1c3">Prompt injection, incremental context, turn capture, dispatch receipts, optional gateway wake (<code>apa-wake</code>)</td>
+        <td data-i18n="t.r1c4">Supported via <code>apa-headless</code> declaration</td>
+      </tr>
+      <tr>
+        <td><strong>Alma</strong></td>
+        <td data-i18n="t.r2c2">Native plugin (<code>plugins/alma/</code>, 34 <code>apa_*</code> tools)</td>
+        <td data-i18n="t.r2c3"><code>USER.md</code> standing block, per-message delta injection, compaction re-inject, explicit <code>wakeMode</code> (<code>thread</code> / <code>inbound</code> / <code>off</code>)</td>
+        <td data-i18n="t.r2c4">Supported via <code>alma-headless-run</code> declaration</td>
+      </tr>
+      <tr>
+        <td><strong>Claude Code / Codex CLI / Pi / any CLI Agent</strong></td>
+        <td data-i18n="t.r3c2">Works today via <code>apa</code> CLI + <code>apa guide</code></td>
+        <td data-i18n="t.r3c3">Manual or prompt-invoked <code>apa context</code>; native session plugins open for contribution (#568, #569, #570)</td>
+        <td data-i18n="t.r3c4">Supported as an executor once a headless declaration is registered and confirmed on Web</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 data-i18n="s2.h">Common setup: key issuance and login</h2>
+  <p data-i18n="s2.p1">Keys are always issued by you in the Web console (<em>Settings › Agents</em>), never by an Agent. Each Agent stores its own key file under <code>&lt;APA_HOME&gt;/keys/&lt;name&gt;.json</code> (mode <code>0600</code>):</p>
+<pre><code># 1. Save the key issued in Settings &gt; Agents (paste on stdin, then Ctrl-D)
+apa login --as claude --url http://127.0.0.1:7777 --token -
+
+# 2. Optional: tell terminal commands in that Agent's environment which key to pick
+export APA_AGENT=claude
+
+# 3. Verify identity and read workbench instructions
+apa whoami
+apa guide</code></pre>
+  <p data-i18n="s2.p2">Note: <code>APA_AGENT</code> is only a key name, not a credential. In v0.2.0, <code>apa</code> refuses to run (exit code <code>2</code>) if legacy <code>APA_URL</code> or <code>APA_TOKEN</code> environment variables are set.</p>
+
+  <h2 data-i18n="s3.h">Choosing between native plugins and CLI-only</h2>
+  <ul>
+    <li data-i18n="s3.l1"><strong>Use Hermes or Alma native plugins</strong> if you want automatic workbench injection at session start, automatic capture of finished turns, and wake delivery back into your main chat. Follow <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/hermes/README.md">plugins/hermes/README.md</a> or <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/alma/README.md">plugins/alma/README.md</a>.</li>
+    <li data-i18n="s3.l2"><strong>Use CLI-only (Claude Code, Codex CLI, Pi)</strong> if you want your coding Agent to read items, post progress, ask decisions, and submit reports immediately without waiting for a native plugin. You can also register it as a delegated coding executor alongside Hermes or Alma.</li>
+    <li data-i18n="s3.l3"><strong>Want native hooks for Claude Code, Codex CLI, or Pi?</strong> The hook contract and research notes are documented in <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md">Appendix A</a>; none of these adapters require touching the APA kernel.</li>
+  </ul>
+
+  <h2 data-i18n="s4.h">Objective boundaries</h2>
+  <div class="callout">
+    <strong data-i18n="s4.b">APA governs ledger actions, not your Agent's local sandbox.</strong>
+    <span data-i18n="s4.p">Connecting an Agent to APA gives it a permission card for APA items, decisions, and rules—not a replacement for the Agent's own filesystem, shell, or network permissions. If an Agent runs under the same OS account with terminal access, configure its own sandbox and approval settings as usual.</span>
+  </div>
+
+  <section class="related">
+    <h2 data-i18n="rel.h">Related guides and docs</h2>
+    <div class="related-grid">
+      <a class="rcard" href="multi-agent-decision-queue.html">
+        <b data-i18n="rel.g1t">Managing multiple Agent sessions</b>
+        <span data-i18n="rel.g1d">Unify progress, delegation, and pending decisions in one queue.</span>
+      </a>
+      <a class="rcard" href="why-cron-and-chat-logs-fail.html">
+        <b data-i18n="rel.g2t">Why cron jobs and chat logs cannot replace a workbench</b>
+        <span data-i18n="rel.g2d">Item lifecycles, kernel permission cards, and interruption budgets.</span>
+      </a>
+      <a class="rcard" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/install-for-agents.md" data-i18n-href="href.ag">
+        <b data-i18n="rel.agt">Install guide for Agents</b>
+        <span data-i18n="rel.agd">Hand one URL to your CLI Agent to install and verify APA.</span>
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span data-i18n="foot.note">APA · MIT License · Self-hosted personal Agent workbench.</span>
+    <ul>
+      <li><a href="../index.html" data-i18n="foot.home">Homepage</a></li>
+      <li><a href="../llms.txt" data-i18n="foot.llms">llms.txt</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md" data-i18n="foot.appa">Appendix A</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="foot.src">GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const zh = {
+    "nav.home": "首页", "nav.g1": "多 Agent 决策队列", "nav.g2": "Cron 与聊天记录", "nav.gh": "GitHub",
+    "crumb.home": "APA", "crumb.sec": "场景与对比",
+    "kicker": "接入指南",
+    "h1": "主流 Agent（Claude Code / Hermes / Alma）接入指南与对比",
+    "lead": "APA 内核不写死任何厂商或 agent harness。所有 Agent 共用同一套 HTTP/CLI 契约，更深的会话钩子放在各自的插件目录里。以下是 v0.2.0 的真实支持现状。",
+    "s1.h": "v0.2.0 接入能力对比",
+    "t.c1": "Agent harness", "t.c2": "当前接入方式", "t.c3": "会话钩子与唤醒", "t.c4": "后台执行",
+    "t.r1c2": "原生 7 插件套件（<code>plugins/hermes/</code>）",
+    "t.r1c3": "系统提示注入、增量上下文、对话捕获、派活回执、可选网关唤醒（<code>apa-wake</code>）",
+    "t.r1c4": "通过 <code>apa-headless</code> 声明支持",
+    "t.r2c2": "原生插件（<code>plugins/alma/</code>，34 个 <code>apa_*</code> 工具）",
+    "t.r2c3": "<code>USER.md</code> 常驻指令块、逐条增量注入、压缩后重注、显式 <code>wakeMode</code>（<code>thread</code> / <code>inbound</code> / <code>off</code>）",
+    "t.r2c4": "通过 <code>alma-headless-run</code> 声明支持",
+    "t.r3c2": "今天即可通过 <code>apa</code> CLI + <code>apa guide</code> 使用",
+    "t.r3c3": "按需调用 <code>apa context</code>；原生会话插件正在征集贡献（#568、#569、#570）",
+    "t.r3c4": "提交无头声明并在 Web 确认后，即可作为执行者被拉起",
+    "s2.h": "通用步骤：签发钥匙与登录",
+    "s2.p1": "钥匙一律由你本人在 Web 控制台（<em>设置 › Agent</em>）签发，Agent 不能自己签发。每个 Agent 的钥匙保存在 <code>&lt;APA_HOME&gt;/keys/&lt;name&gt;.json</code>（权限 <code>0600</code>）：",
+    "s2.p2": "注意：<code>APA_AGENT</code> 只是钥匙名字，不是凭据。在 v0.2.0 中，如果环境里残留旧的 <code>APA_URL</code> 或 <code>APA_TOKEN</code> 变量，<code>apa</code> 会直接拒绝运行（退出码 <code>2</code>）。",
+    "s3.h": "原生插件与纯 CLI 怎么选",
+    "s3.l1": "<strong>选 Hermes 或 Alma 原生插件：</strong>希望开场自动注入工作台、自动捕获对话里提到的事、并把唤醒推回主会话。按 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/hermes/README.md\">plugins/hermes/README.md</a> 或 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/alma/README.zh-CN.md\">plugins/alma/README.zh-CN.md</a> 配置即可。",
+    "s3.l2": "<strong>选纯 CLI（Claude Code、Codex CLI、Pi）：</strong>立刻就能查事项、写进展、提问题和交回执，不必等原生插件；也可以把它登记为编码执行者，和 Hermes 或 Alma 配合分工。",
+    "s3.l3": "<strong>想为 Claude Code / Codex CLI / Pi 写原生插件？</strong>钩子契约与实测结论都在 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md\">附录 A</a>，适配完全不需要改内核。",
+    "s4.h": "客观边界",
+    "s4.b": "APA 管的是账本动作，不替代 Agent 自己的本机沙箱。",
+    "s4.p": "接入 APA 后，权限卡约束的是经 APA 流转的事项、决定与规则，而不是替代 Agent 自身的文件系统、终端或网络权限。如果 Agent 与 APA 共用同一系统账号并拥有终端能力，仍须照常配好 Agent 自己的沙箱与确认策略。",
+    "rel.h": "延伸阅读",
+    "rel.g1t": "多 Agent 会话怎么统一管进度与决策队列", "rel.g1d": "一本账和一个决策队列替代在终端间切换。",
+    "rel.g2t": "为什么 Cron 脚本与聊天记录替代不了工作台", "rel.g2d": "事项生命周期、内核权限卡与打扰预算。",
+    "rel.agt": "给 Agent 的安装指南", "rel.agd": "发一条链接，让命令行 Agent 替你下载校验并接入 APA。",
+    "href.ag": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/install-for-agents.zh-CN.md",
+    "foot.note": "APA · MIT 协议 · 自托管个人 Agent 工作台。",
+    "foot.home": "官网首页", "foot.llms": "llms.txt", "foot.appa": "附录 A", "foot.src": "GitHub"
+  };
+  const titles = { en: document.title, zh: "主流 Agent（Claude Code / Hermes / Alma）接入指南与对比 · APA" };
+  const root = document.documentElement;
+  const en = new Map();
+  const nodes = (s) => document.querySelectorAll(s);
+  nodes("[data-i18n]").forEach((el) => en.set(el, { html: el.innerHTML, href: el.getAttribute("href") }));
+  nodes("[data-i18n-href]").forEach((el) => en.set(el, Object.assign(en.get(el) || {}, { href: el.getAttribute("href") })));
+  const btn = document.getElementById("lang");
+  function apply(lang) {
+    const z = lang === "zh";
+    root.lang = z ? "zh-CN" : "en";
+    document.title = titles[z ? "zh" : "en"];
+    nodes("[data-i18n]").forEach((el) => {
+      const k = el.dataset.i18n, o = en.get(el);
+      el.innerHTML = z && zh[k] ? zh[k] : o.html;
+    });
+    nodes("[data-i18n-href]").forEach((el) => {
+      const hk = el.dataset.i18nHref, o = en.get(el);
+      if (hk) el.setAttribute("href", z && zh[hk] ? zh[hk] : o.href);
+    });
+    btn.textContent = z ? "EN" : "中文";
+    btn.setAttribute("aria-label", z ? "Switch to English" : "切换到中文");
+  }
+  const q = new URLSearchParams(location.search).get("lang");
+  let saved = null;
+  try { saved = localStorage.getItem("apa-site-lang"); } catch (e) {}
+  let lang = q === "zh" || q === "en" ? q : saved || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  apply(lang);
+  btn.addEventListener("click", () => {
+    lang = lang === "zh" ? "en" : "zh";
+    apply(lang);
+    try { localStorage.setItem("apa-site-lang", lang); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://xiaohei-info.github.io/awesome-personal-agent/sitemap.xml

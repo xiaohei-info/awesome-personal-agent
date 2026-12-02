@@ -5,8 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>APA (Awesome Personal Agent) · The workbench behind your personal Agent</title>
 <meta name="description" content="APA is an open-source, self-hosted workbench for your personal Agent. Mail, chats, calendars and repositories flow in; APA sorts them, hands the work to your Agent, and brings you only the decisions.">
+<link rel="canonical" href="https://xiaohei-info.github.io/awesome-personal-agent/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="APA (Awesome Personal Agent)">
+<meta property="og:title" content="APA · The workbench behind your personal Agent">
+<meta property="og:description" content="Open-source, self-hosted workbench behind your personal Agent. One ledger for projects, items and decisions, with kernel-enforced permission cards.">
+<meta property="og:url" content="https://xiaohei-info.github.io/awesome-personal-agent/">
+<meta property="og:image" content="https://xiaohei-info.github.io/awesome-personal-agent/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="APA — The workbench behind your personal Agent">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="APA · The workbench behind your personal Agent">
+<meta name="twitter:description" content="Open-source, self-hosted workbench behind your personal Agent. One ledger for projects, items and decisions, with kernel-enforced permission cards.">
+<meta name="twitter:image" content="https://xiaohei-info.github.io/awesome-personal-agent/assets/og-card.png">
 <meta name="color-scheme" content="light">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "APA (Awesome Personal Agent)",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux",
+  "softwareVersion": "0.2.0",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://xiaohei-info.github.io/awesome-personal-agent/",
+  "codeRepository": "https://github.com/xiaohei-info/awesome-personal-agent",
+  "description": "Open-source, self-hosted personal agent workbench: one ledger for projects, items and decisions, a clock for follow-ups, and kernel-enforced permission cards."
+}
+</script>
 <style>
 /* Paper-and-ink palette, shared with the APA Web console (web/src/app/styles.css). */
 :root {
@@ -553,6 +581,33 @@ https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/
   </div>
 </section>
 
+<section class="sec" id="guides">
+  <div class="wrap">
+    <span class="kicker rise" data-i18n="gd.kicker">Guides</span>
+    <h2 class="rise" data-i18n="gd.h">When a workbench helps — and when it does not.</h2>
+    <div class="grid g3">
+      <div class="card rise">
+        <span class="label" data-i18n="gd.l1">Multi-Agent Workflow</span>
+        <h3 data-i18n="gd.c1h">Unify progress and decisions across Agent sessions</h3>
+        <p data-i18n="gd.c1p">How one ledger and one decision queue replace switching between stalled terminals, with clear boundaries on when a single session is enough.</p>
+        <p><a href="guides/multi-agent-decision-queue.html" data-i18n="gd.read">Read guide →</a></p>
+      </div>
+      <div class="card rise" style="--i:1">
+        <span class="label" data-i18n="gd.l2">Architecture</span>
+        <h3 data-i18n="gd.c2h">Why cron jobs and chat logs cannot replace a workbench</h3>
+        <p data-i18n="gd.c2p">Item lifecycles, layered retrieval, kernel-enforced permission cards and interruption budgets — plus the cases where plain cron is still better.</p>
+        <p><a href="guides/why-cron-and-chat-logs-fail.html" data-i18n="gd.read">Read guide →</a></p>
+      </div>
+      <div class="card rise" style="--i:2">
+        <span class="label" data-i18n="gd.l3">Integration</span>
+        <h3 data-i18n="gd.c3h">Connecting Claude Code, Hermes, and Alma to APA</h3>
+        <p data-i18n="gd.c3p">What works out of the box today (Hermes &amp; Alma native plugins, any CLI Agent via apa), what is open for contribution, and how keys work.</p>
+        <p><a href="guides/agent-harness-integration.html" data-i18n="gd.read">Read guide →</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer>
@@ -563,6 +618,7 @@ https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/memory.md" data-i18n="foot.mem" data-i18n-href="href.mem">APA and Agent memory</a></li>
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.md" data-i18n="foot.sec" data-i18n-href="href.sec">Security</a></li>
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/CHANGELOG.md" data-i18n="foot.log">Changelog</a></li>
+      <li><a href="llms.txt" data-i18n="foot.llms">llms.txt</a></li>
       <li><a href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="foot.src">Source code</a></li>
     </ul>
   </div>
@@ -700,11 +756,23 @@ https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/
     "bd.k3": "通知渠道", "bd.d3": "一个经 HTTP 和 APA 对话的小程序。照着 Telegram 渠道写就行。", "bd.a3": "渠道协议 →",
     "bd.contrib": "怎么参与贡献", "bd.issues": "新手友好的 issue",
     "href.qs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.zh-CN.md",
+    "gd.kicker": "场景与对比",
+    "gd.h": "什么时候需要工作台，什么时候不需要。",
+    "gd.l1": "多 Agent 协作",
+    "gd.c1h": "多 Agent 会话怎么统一管进度与决策队列",
+    "gd.c1p": "一本账和一个决策队列如何替代在多个终端间来回切换，也说明单会话够用时不必引入 APA。",
+    "gd.l2": "架构对比",
+    "gd.c2h": "为什么 Cron 脚本与聊天记录替代不了工作台",
+    "gd.c2p": "事项生命周期、分层检索、内核强制权限卡与打扰预算——以及普通定时脚本更合适的边界。",
+    "gd.l3": "接入指南",
+    "gd.c3h": "主流 Agent（Claude Code / Hermes / Alma）接入指南与对比",
+    "gd.c3p": "今天就能用什么（Hermes 与 Alma 原生插件、任意 CLI Agent 经 apa 接入）、哪些在征集贡献，以及钥匙机制。",
+    "gd.read": "阅读全文 →",
     "foot.note": "APA · MIT 协议 · 独立开源项目。",
     "foot.docs": "使用指南", "href.docs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/README.zh-CN.md",
     "foot.mem": "APA 与 Agent 记忆", "href.mem": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/memory.zh-CN.md",
     "foot.sec": "安全", "href.sec": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/security.zh-CN.md",
-    "foot.log": "变更记录", "foot.src": "源代码"
+    "foot.log": "变更记录", "foot.llms": "llms.txt", "foot.src": "源代码"
   };
   const titles = { en: document.title, zh: "APA（Awesome Personal Agent）· 个人 Agent 背后的工作台" };
   const root = document.documentElement;
