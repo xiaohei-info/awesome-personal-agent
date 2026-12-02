@@ -54,9 +54,11 @@ export function HandlingMode({ source, createItem, onSaved }: { source: Source; 
       <div className="row">
         <span>{t.handling}</span>
         <Seg label={t.handling} value={source.handling_mode ?? "normal"} onChange={(m) => void save(m)}
-          options={[["normal", t.handlingNormal], ["remind_only", t.handlingRemind], ["create_item", t.handlingCreate, !createItem && source.handling_mode !== "create_item"]]} />
+          options={[["normal", t.handlingNormal], ["remind_only", t.handlingRemind], ["create_item", t.handlingCreate, !createItem && source.handling_mode !== "create_item"],
+            // 只上日历只给日历来源（§9.3）：别的语义类型选了，事件就再也看不到了
+            ...(source.source_type === "calendar" ? [["calendar_only", t.handlingCalendar] as [string, string]] : [])]} />
       </div>
-      <p className="sub">{t.handlingHint} {t.handlingCreateHint}</p>
+      <p className="sub">{t.handlingHint} {t.handlingCreateHint}{source.source_type === "calendar" ? " " + t.handlingCalendarHint : ""}</p>
       {!createItem && <p className="sub">{t.handlingCreateClosed} <Link to="/settings/agents">{t.handlingCreateWhere}</Link></p>}
       {error !== null && <ErrorNote error={error} />}
     </>
