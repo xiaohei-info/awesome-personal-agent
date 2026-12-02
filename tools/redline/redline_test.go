@@ -292,3 +292,26 @@ func TestPluginInjectingModulesCarryNoText(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// 决定 121 取消的身份变量不得回到代码里；地址与钥匙变量只允许在 CLI；测试与文档不扫。
+func TestRetiredIdentityVariables(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "kernel/a/a.go", "package a\nconst x = \"APA_RUN_CONTEXT\"\n")
+	write(t, root, "plugins/p/lib/b.mjs", "const s = process.env.APA_SESSION\n")
+	write(t, root, "api/c/c.go", "package c\n// read APA_TOKEN\n")
+	write(t, root, "cli/client/refuse.go", "package client\nvar refused = []string{\"APA_URL\", \"APA_TOKEN\"}\n")
+	write(t, root, "kernel/a/a_test.go", "package a\nconst y = \"APA_RUN\"\n")
+	write(t, root, "plugins/p/README.md", "unset APA_URL and APA_SESSION\n")
+	write(t, root, "plugins/p/tests/x.py", "env['APA_HARNESS'] = 'h'\n")
+	got := rules(t, root)
+	for _, f := range []string{"kernel/a/a.go", "plugins/p/lib/b.mjs", "api/c/c.go"} {
+		if !has(got, "retired-identity "+f) {
+			t.Errorf("%s not caught: %v", f, got)
+		}
+	}
+	for _, f := range []string{"cli/client/refuse.go", "kernel/a/a_test.go", "plugins/p/README.md", "plugins/p/tests/x.py"} {
+		if has(got, "retired-identity "+f) {
+			t.Errorf("%s must not be flagged: %v", f, got)
+		}
+	}
+}

@@ -309,7 +309,7 @@ func pushedTold(tx *store.Tx, id string) (time.Time, bool, error) {
 // Told 记下本会话已向本人提过这些条目（按对话，插件加的 ~ 后缀不计）；不认识的键返回 not_found，什么都不记。
 func Told(tx *store.Tx, session string, keys []string, src Sources) ([]string, error) {
 	if session == "" {
-		return nil, domain.NewError(domain.CodeInvalidRequest, "a session is required", "call apa pending told from the conversation that told the user (APA_SESSION)")
+		return nil, domain.NewError(domain.CodeInvalidRequest, "a session is required", "call apa --session <id> pending told from the conversation that told the user")
 	}
 	now, err := PendingNow(tx, src)
 	if err != nil {

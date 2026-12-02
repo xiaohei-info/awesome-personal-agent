@@ -85,7 +85,7 @@ type Touch struct {
 	Types  []string
 }
 
-// SessionTouches 返回 session（调用方的 APA_SESSION）在 (after, upto] 里写过的事项（upto 为 0 不设上限），
+// SessionTouches 返回 session（调用方经 --session 给出的会话）在 (after, upto] 里写过的事项（upto 为 0 不设上限），
 // 最近碰过的在前，至多 limit 个。墓碑化的事件不算。会话身份只用于这类归属查询，不参与授权（§14.3）。
 func SessionTouches(tx *store.Tx, session string, after, upto int64, limit int) ([]Touch, error) {
 	if session == "" {

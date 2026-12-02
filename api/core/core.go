@@ -42,7 +42,7 @@ const (
 	// ReasonCSRFInvalid 是 CSRF 校验失败的稳定原因（permission_denied 之下）：会话仍有效、令牌过时，
 	// Web 据此经 GET /auth/session 重新同步（§14.13）。它不是权限拒绝口径，所以不放在 domain 的 Reason* 里。
 	ReasonCSRFInvalid = "csrf_invalid"
-	// 旧客户端可能还带 X-APA-Evidence、X-APA-Grant、X-APA-Session-Kind、X-APA-Harness：这些自报内容不参与任何判定，骨干不读（§14.3）。
+	// 旧客户端可能还带 X-APA-Evidence、X-APA-Grant、X-APA-Session-Kind 与自报的 harness 头：这些自报内容不参与任何判定，骨干不读（§14.3）。
 
 	// BuildHeader 与 BuildTest：测试构建的 CLI 在每个请求上自报的构建类型；发布构建的内核见到即拒绝（§20.4）。
 	BuildHeader = "X-APA-Build"

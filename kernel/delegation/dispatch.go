@@ -59,7 +59,7 @@ type Dispatch struct {
 	EndedAt    *time.Time      `json:"ended_at,omitempty"`
 	// Run 是 APA 自己拉起这次派出时的运行 id（路径 A）；harness 自己派出（路径 B）为空。
 	Run string `json:"run,omitempty"`
-	// Origin 是记下这次派出的会话（调用方的 APA_SESSION）；未挂事项的派活只在这个会话的注入里提示。
+	// Origin 是记下这次派出的会话（调用方经 --session 给出）；未挂事项的派活只在这个会话的注入里提示。
 	Origin string `json:"origin,omitempty"`
 	// About 是派活说明里提到、但不是委派子事项的事项 id：未挂事项时作为"挂到哪里"的提示，内核不据它挂靠。
 	About string `json:"about,omitempty"`
@@ -361,7 +361,7 @@ func (o Options) dispatch() command.Spec {
 			v, _ := parse(c.Input)
 			harness := c.Caller.Actor.Harness
 			if harness == "" {
-				return nil, invalid("recording a dispatch needs the caller's harness (APA_HARNESS / X-APA-Harness)")
+				return nil, invalid("recording a dispatch needs a key bound to a harness")
 			}
 			v, err := o.target(c.Tx, v)
 			if err != nil {

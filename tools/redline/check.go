@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +49,17 @@ var (
 var protocolLiterals = map[string]bool{"anthropic-version": true}
 
 const modelDir = outcallDir + "/model"
+
+// retiredIdentity 与 retiredAddress 是决定 121 取消的环境变量与标记；protectedTest 判断不扫的测试与文档。
+var (
+	retiredIdentity = regexp.MustCompile(`\bAPA_(RUN|RUN_CONTEXT|RUN_CREDENTIAL_FILE|SESSION|HARNESS|PROJECT)\b|X-APA-Harness|\.apa-run\b`)
+	retiredAddress  = regexp.MustCompile(`\bAPA_(URL|TOKEN)\b`)
+)
+
+func testOrDoc(rel string) bool {
+	return strings.HasSuffix(rel, "_test.go") || strings.HasSuffix(rel, ".md") || strings.Contains(rel, "/tests/") ||
+		strings.Contains(rel, "/testdata/") || strings.HasSuffix(rel, ".test.mjs")
+}
 
 // Violation 是一条红线违规。
 type Violation struct {
@@ -110,6 +122,26 @@ func Check(root string) ([]Violation, error) {
 		return nil, err
 	}
 	vs = append(vs, got...)
+	// 身份不经环境变量（决定 121）：已取消的运行身份、会话与项目变量、PATH 运行标记和自报 harness 头不得回到代码里；
+	// 旧的地址与钥匙变量只允许出现在 CLI（见到即拒绝的那一处与它的说明）。测试、文档不扫。
+	for _, dir := range []string{"kernel", "api", "cli", "ext", "sources", "plugins"} {
+		err := walk(root, dir, func(rel string, data []byte) error {
+			if testOrDoc(rel) || bytes.IndexByte(data, 0) >= 0 {
+				return nil
+			}
+			for i, line := range strings.Split(string(data), "\n") {
+				if m := retiredIdentity.FindString(line); m != "" {
+					vs = append(vs, Violation{"retired-identity", rel, i + 1, m + " 已取消（决定 121）：身份只经钥匙文件与 --as/--session"})
+				} else if m := retiredAddress.FindString(line); m != "" && !strings.HasPrefix(rel, "cli/") {
+					vs = append(vs, Violation{"retired-identity", rel, i + 1, m + " 只允许出现在 CLI 的拒绝处（决定 121）"})
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	// 插件只搬运内核渲染好的文字（§11.6，决定 113）：把文字放进会话的插件模块（常驻说明、每轮注入、推送）里不写给人或 Agent 看的句子。
 	err = walk(root, "plugins", func(rel string, data []byte) error {
 		if !strings.HasSuffix(rel, ".py") || strings.Contains(rel, "/tests/") || !injectingModule(rel) {

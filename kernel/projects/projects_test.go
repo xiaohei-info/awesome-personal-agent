@@ -374,8 +374,7 @@ func TestResolveProject(t *testing.T) {
 		want string
 		exit int
 	}{
-		{"flag wins over env and cwd", Scope{Flag: a, Env: b, Cwd: "/w/mono/svc"}, a, 0},
-		{"env wins over cwd", Scope{Env: b, Cwd: "/w/mono"}, b, 0},
+		{"flag wins over cwd", Scope{Flag: a, Cwd: "/w/mono/svc"}, a, 0},
 		{"cwd inside checkout", Scope{Cwd: "/w/mono/docs/x"}, a, 0},
 		{"longest prefix wins, other host's checkout ignored", Scope{Cwd: "/w/mono/svc/pkg"}, b, 0},
 		{"exact path", Scope{Cwd: "/w/mono"}, a, 0},
@@ -383,7 +382,6 @@ func TestResolveProject(t *testing.T) {
 		{"no match means no scope", Scope{Cwd: "/elsewhere"}, "", 0},
 		{"no cwd, no scope", Scope{}, "", 0},
 		{"explicit unknown project fails instead of falling back", Scope{Flag: "nope", Cwd: "/w/mono"}, "", domain.ExitNotFound},
-		{"env unknown project fails", Scope{Env: "nope"}, "", domain.ExitNotFound},
 		{"same path in two projects is ambiguous, no guess", Scope{Cwd: "/w/dup/x"}, "", domain.ExitConflict},
 		{"relative cwd rejected", Scope{Cwd: "w/mono"}, "", domain.ExitUsage},
 	}
