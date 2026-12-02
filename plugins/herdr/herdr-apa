@@ -440,8 +440,8 @@ def selftest():
     assert check(['get'], 1, '{"error":{"kind":"not_found","message":"no t9"}}', '')[0] == 1
     # build: overrides replace the template's values, env goes after /usr/bin/env, session id per agent
     pi = shlex.split('/usr/bin/env PATH=/b /b/pi --model newapi/deepseek-v4-flash --thinking high --append-system-prompt /r.md')
-    argv, kind = build(pi, 'run_1', 'newapi/claude-opus-5-5', 'max', ['APA_RUN_CONTEXT=c'], '{"type":"object"}', 'do it')
-    assert kind == 'pi' and argv[:4] == ['/usr/bin/env', 'APA_RUN_CONTEXT=c', 'PATH=/b', '/b/pi'], argv
+    argv, kind = build(pi, 'run_1', 'newapi/claude-opus-5-5', 'max', ['APA_AGENT=herdr'], '{"type":"object"}', 'do it')
+    assert kind == 'pi' and argv[:4] == ['/usr/bin/env', 'APA_AGENT=herdr', 'PATH=/b', '/b/pi'], argv
     assert flag(argv, '--model') == 'newapi/claude-opus-5-5' and flag(argv, '--thinking') == 'max', argv
     assert flag(argv, '--session-id') == 'run_1' and argv[-1].startswith('do it\n') and argv[-1].endswith('{"type":"object"}')
     assert title_of('team-quick', argv, kind, 'run_1') == 'team-quick | opus-5-5-max | APA run_1'
@@ -546,7 +546,7 @@ def selftest():
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = launch('/nonexistent', 'run_ok', ['run', '--json', '--task', 'APA run_ok', '--label', 'apa_run=run_ok',
-                                               '--env', 'APA_RUN_CONTEXT=ctx', '--profile', 'team-quick', '--on', 'm1',
+                                               '--env', 'APA_AGENT=herdr', '--profile', 'team-quick', '--on', 'm1',
                                                '--thinking', 'max', 'the prompt'])
     assert rc == 0 and seen[0] == ('m1', '~/.config/herdr-core/templates/team-quick.md'), (rc, seen)
     run = next(c for c in calls if c[0] == 'run')
@@ -554,7 +554,7 @@ def selftest():
     assert run[run.index('--cwd') + 1] == '/srv/w' and 'herdr.space=m1' in run and 'profile=team-quick' in run
     assert run.count('apa_run=run_ok') == 1 and 'title=team-quick | deepseek-v4-flash-max | APA run_ok' in run, run
     cmd = run[run.index('--') + 1:]
-    assert cmd[1] == 'APA_RUN_CONTEXT=ctx' and flag(cmd, '--thinking') == 'max' and cmd[-1] == 'the prompt', cmd
+    assert cmd[1] == 'APA_AGENT=herdr' and flag(cmd, '--thinking') == 'max' and cmd[-1] == 'the prompt', cmd
     out = buf.getvalue().splitlines()
     assert json.loads(out[0]) == {'agentId': 't5'} and json.loads(out[1])['outcome'] == 'done', out
     # launched again while it still runs: no second terminal
