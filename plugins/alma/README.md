@@ -36,7 +36,7 @@ If either variable is missing, the key is refused, or `apa` cannot be run, the p
 | `lib/inject.mjs` | Per-message ledger injection (`chat.message.willSend` -> `apa context --session <threadId>~<ms> --scope cwd --format inject`): the full workbench on a thread's first message after startup and after a compaction, only changes otherwise; stale-instruction notice, `apa agents check`, and the first-message fallback for the standing instructions. |
 | `lib/standing.mjs` | Keeps `apa guide --template` in a managed block of `~/.config/alma/USER.md`; also the cleanup command (`--remove`). |
 | `lib/prefer_delegate.mjs` | Opt-in switch (`APA_ALMA_PREFER_DELEGATE=1`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` by prompt guidance only; no tool call is intercepted. |
-| `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, session and harness in the `X-APA-Session` / `X-APA-Harness` headers, dropping APA runs/notices locally) and per-run `<run_dir>/usage.json` accumulation. |
+| `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, session and harness in the `X-APA-Session` / `X-APA-Harness` headers, dropping APA runs/notices locally; only the typed text is kept: the known host and plugin segments are cut out first, see [Conversation capture](#conversation-capture)) and per-run `<run_dir>/usage.json` accumulation. |
 | `lib/receipt.mjs` | Dispatch & completion receipt capture (`tool.didExecute`, `chat.subagent.didComplete`): `apa dispatch add` on the `itm_` item named in the task (or `--assignee` + `--executor` when none), and `apa report --session <taskId> --outcome done|blocked` with evidence taken from the result. Runs only under the calling thread's identity. |
 | `lib/tools.mjs`, `lib/tool_defs.mjs` | The 35 native `apa_*` tools ([table](#tools)) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread; a call whose thread is unknown is refused, never run with the host key. A `Bash` command in a background-run thread is started with that run's `APA_RUN_CONTEXT` (see [Background runs and the terminal](#background-runs-and-the-terminal)). Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins, `apa_wake_cli` and `apa_declare_headless` are refused in every tier. |
 | `lib/dispatch.mjs`, `lib/materials.mjs` | Executor ids, handle shapes and resume hints for Alma's ways of delegating; targeted reads of a run's materials file. |
@@ -115,6 +115,10 @@ wakeThreadId: <main thread ID>     # placeholder "<主会话线程ID>" until you
 ```
 
 `APA_ALMA_WAKE` and `APA_WAKE_THREAD_ID` are no longer read. `APA_URL` and `APA_TOKEN` are still required. The settings apply without restarting Alma, but the poller starts only if `APA_URL` and `APA_TOKEN` were set when the plugin loaded.
+
+### Conversation capture
+
+Alma and this plugin put segments around what you typed. Before a turn is reported, `lib/capture.mjs:stripInjected` cuts these out by fixed marker: `[How to talk here]` / `[Main conversation]` (the header and its `- ` lines), `[APA …]` blocks up to `[资料结束]` / `[End of material]` (ledger delta, follow-up message), `[Context: …]`, `[Message sent-at: …]`, `[System: Your last message told …]`, `EMOTION SYSTEM …` and `## Relevant Memories …`. A turn that is empty afterwards (a system-only turn) is not reported. A new Alma segment is captured as text until its marker is added to the list.
 
 ### Optional: Prefer `apa delegate --start` Over `herdr` (Default Off)
 
