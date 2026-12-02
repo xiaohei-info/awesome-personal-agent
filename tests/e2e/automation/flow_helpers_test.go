@@ -303,7 +303,7 @@ func (k *kit) startExt() (stop func(), bot *fakebot.Bot, logs func() string) {
 	bot, err := fakebot.New()
 	k.must(err)
 	cmd := exec.Command(k.Bin["telegram-ext"])
-	cmd.Env = append(os.Environ(), "APA_URL="+k.URL, "APA_EXT_KEY="+k.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
+	cmd.Env = append(os.Environ(), "APA_EXT_URL="+k.URL, "APA_EXT_KEY="+k.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
 		"APA_EXT_STATE="+filepath.Join(k.Root, "ext-telegram.json"))
 	buf := &lockedBuf{}
 	cmd.Stdout, cmd.Stderr = buf, buf

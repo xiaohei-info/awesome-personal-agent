@@ -18,17 +18,17 @@ import (
 
 const exitBasis = 23 // 档位未放开（tier_closed，§14.3）
 
-// run 以完全受控的环境运行 apa：继承进程环境里除 APA_* 以外的部分，只带 APA_HOME（钥匙存成其下的文件经 --as 选用）和 extra。
-// 用来证明调用方自报的东西（会话类型、宿主名、会话引用）不参与判定。
-func (k *kit) run(token string, extra []string, args ...string) baseline.Result {
+// run 以完全受控的环境运行 apa：继承进程环境里除 APA_* 以外的部分，只带 APA_HOME（钥匙存成其下的文件经 --as 选用）；
+// global 是追加在 --as 之后的全局参数。用来证明调用方自报的东西（会话引用等）不参与判定。
+func (k *kit) run(token string, global []string, args ...string) baseline.Result {
 	k.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	env, lead, err := isolation.CLI(k.Home, k.URL, token, extra...)
+	env, lead, err := isolation.CLI(k.Home, k.URL, token, "APA_SESSION_KIND=direct")
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, k.Bin["apa"], append(lead, args...)...)
+	cmd := exec.CommandContext(ctx, k.Bin["apa"], append(append(lead, global...), args...)...)
 	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -138,7 +138,7 @@ func eq(t *testing.T, what string, got, want any) {
 
 func asString(v any) string { s, _ := v.(string); return s }
 
-// selfReported 是调用方自报的会话身份：宿主名、会话引用、会话类型、本人原话与授权单的旧参数都不参与判定（§14.3 原则一）。
-var selfReported = []string{"APA_HARNESS=acc-stub", "APA_SESSION=self-reported", "APA_SESSION_KIND=direct"}
+// selfReported 是调用方自报的东西：会话引用（--session）、旧的会话类型环境变量、本人原话与授权单的旧参数都不参与判定（§14.3 原则一）。
+var selfReported = []string{"--session", "self-reported"}
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

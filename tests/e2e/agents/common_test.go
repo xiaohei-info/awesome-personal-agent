@@ -13,13 +13,13 @@ import (
 )
 
 // apaBaseEnv 是 apa 子命令的环境与前置全局参数（与 baseline.Env 的做法一致：钥匙存成 APA_HOME 下的文件经 --as 选用）；
-// extra 里旧插件写法的 APA_SESSION 换成 --session（isolation.CLI）。
-func (f *fx) apaBaseEnv(token string, extra []string) ([]string, []string) {
-	env, lead, err := isolation.CLI(f.Home, f.URL, token, extra...)
+// global 是追加在 --as 之后的全局参数（如插件给的 --session <会话>）。
+func (f *fx) apaBaseEnv(token string, global []string) ([]string, []string) {
+	env, lead, err := isolation.CLI(f.Home, f.URL, token)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return env, lead
+	return env, append(lead, global...)
 }
 
 func (f *fx) tmpFile(name, content string) string {

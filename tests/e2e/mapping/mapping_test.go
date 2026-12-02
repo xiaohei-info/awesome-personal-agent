@@ -154,8 +154,7 @@ func TestFlowProjectMapping(t *testing.T) {
 	step("ACT-MAP-01 显式指定优先", func(t *testing.T) {
 		addCheckout(work, repo, "") // acc-work 的检出目录
 		for name, s := range map[string]scope{
-			"--project":   ctxIn(t, e, repo, nil, "--project", open),
-			"APA_PROJECT": ctxIn(t, e, repo, []string{"APA_PROJECT=" + open}, "--scope", "cwd"),
+			"--project": ctxIn(t, e, repo, nil, "--project", open), // 只有命令行能显式指定项目；环境变量不再参与（§17.4）
 		} {
 			if s.Project == nil || s.Project.ID != open || s.Project.Name != "acc-open" {
 				t.Errorf("%s：作用域应是 acc-open，实际 %+v", name, s.Project)

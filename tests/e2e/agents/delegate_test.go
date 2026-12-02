@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// apaEnv 与 f.apa 相同，但可追加环境变量（如 APA_SESSION）并在 dir 里运行；返回退出码与输出。
+// apaEnv 与 f.apa 相同，但可追加全局参数（如插件给的 --session）并在 dir 里运行；返回退出码与输出。
 func (f *fx) apaEnv(token, dir string, extra []string, args ...string) (int, string, string) {
 	f.t.Helper()
 	env, lead := f.apaBaseEnv(token, extra)
@@ -66,7 +66,7 @@ func TestFlowDelegateRecover(t *testing.T) {
 	f := setup(t, "")
 	f.registerCheckout()
 	work, dir := f.Projects["acc-work"], f.repoDir()
-	session := []string{"APA_SESSION=acc-session-1", "APA_SESSION_KIND=direct"}
+	session := []string{"--session", "acc-session-1"}
 	var parent, child string
 
 	t.Run("ACT-DLG-02 建立委派子事项", func(t *testing.T) {

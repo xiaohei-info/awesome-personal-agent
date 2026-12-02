@@ -465,15 +465,18 @@ func TestFlowOutcallProc(t *testing.T) {
 		if strings.Contains(string(raw), "stub-key") {
 			t.Error("模型 api_key 泄漏给了子进程")
 		}
-		for _, k := range []string{"PATH", "HOME", "XDG_CONFIG_HOME", "APA_URL", "APA_TOKEN", "APA_RUN", "APA_PROJECT"} {
+		for _, k := range []string{"PATH", "HOME", "XDG_CONFIG_HOME"} {
 			if env[k] == "" {
 				t.Errorf("子进程缺少 %s", k)
 			}
 		}
-		eq(t, "APA_RUN", env["APA_RUN"], r.ID)
-		eq(t, "APA_PROJECT", env["APA_PROJECT"], f.Projects["acc-open"])
-		if _, has := env["APA_HOME"]; has {
-			t.Error("APA_HOME 不在白名单内，不应继承")
+		// 内核只把自己的 APA_HOME（部署位置，不是身份）交给子进程：运行里的 CLI 据它找所属 Agent 的钥匙文件；
+		// 不给任何地址、钥匙、运行或会话变量（§7.7、§14.2）。
+		eq(t, "APA_HOME", env["APA_HOME"], f.Home)
+		for k := range env {
+			if strings.HasPrefix(k, "APA_") && k != "APA_HOME" {
+				t.Errorf("内核给了子进程身份变量 %s", k)
+			}
 		}
 	})
 

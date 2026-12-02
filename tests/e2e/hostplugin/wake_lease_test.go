@@ -226,40 +226,29 @@ func (f *fx) waitRunState(id, want string) {
 	}
 }
 
-// exchange 扮演网关插件：用 token 换取运行 id 的运行凭据。成功时返回凭据明文。
-func (f *fx) exchange(token, runID string, want int) (cred, expires string) {
+// asAgent 以 key（唤醒回合所在 Agent 自己的钥匙）运行 apa，期望退出码 want：唤醒运行在途期间它按后台口径判（决定 108）。
+func (f *fx) asAgent(key string, want int, args ...string) (stdout, stderr string) {
 	f.t.Helper()
-	r := f.APIRaw("POST", "/v1/runs/"+runID+"/credential", "", token)
-	if r.Code != want {
-		f.t.Fatalf("换取运行凭据: HTTP %d（期望 %d）%s", r.Code, want, r.Body)
-	}
-	var out struct {
-		Token     string `json:"token"`
-		ExpiresAt string `json:"expires_at"`
-	}
-	if want == http.StatusOK {
-		if err := json.Unmarshal([]byte(r.Body), &out); err != nil {
-			f.t.Fatal(err)
-		}
-	}
-	return out.Token, out.ExpiresAt
-}
-
-// runApaAs 以运行身份（APA_RUN + 运行凭据）运行 apa，期望退出码 want。
-func (f *fx) asRun(runID, cred string, want int, env map[string]string, args ...string) (stdout, stderr string) {
-	f.t.Helper()
-	e := map[string]string{"APA_RUN": runID}
-	for k, v := range env {
-		e[k] = v
-	}
-	r := f.apaEnv(cred, want, e, args...)
+	r := f.apaEnv(key, want, nil, args...)
 	return r.Stdout, r.Stderr
 }
 
-// delAnswer 以网关钥匙 DELO 代答一条决策（带的自报会话不参与判定），期望退出码 want。
+// credentialOf 是 key 的凭据 id（apa whoami）。
+func (f *fx) credentialOf(key string) string {
+	f.t.Helper()
+	var w struct {
+		Credential string `json:"credential"`
+	}
+	if err := json.Unmarshal([]byte(f.apa(key, 0, "whoami").Stdout), &w); err != nil || w.Credential == "" {
+		f.t.Fatalf("whoami: %v", err)
+	}
+	return w.Credential
+}
+
+// delAnswer 以网关钥匙 DELO 代答一条决策（带的会话不参与判定），期望退出码 want。
 func (f *fx) delAnswer(decision string, want int) {
 	f.t.Helper()
-	f.apaEnv(f.DELO, want, map[string]string{"APA_SESSION": "wak-other", "APA_SESSION_KIND": "direct"}, "decide", decision, "--option", "A")
+	f.apaEnv(f.DELO, want, []string{"--session", "wak-other"}, "decide", decision, "--option", "A")
 }
 
 const (

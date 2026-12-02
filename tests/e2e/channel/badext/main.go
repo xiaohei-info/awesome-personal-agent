@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	base, key := os.Getenv("APA_URL"), os.Getenv("APA_EXT_KEY")
+	base, key := os.Getenv("APA_EXT_URL"), os.Getenv("APA_EXT_KEY")
 	c := &http.Client{Timeout: 10 * time.Second}
 	do := func(method, path string, body any) (*http.Response, error) {
 		var r *bytes.Reader

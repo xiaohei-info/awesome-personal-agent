@@ -232,7 +232,7 @@ func TestFlowAgentsMD(t *testing.T) {
 		eq(t, "首次提示", vd.Prompt, true)
 		// 两个新会话各开一次：会话开始时插件注入上下文并跑 check（plugins/hermes/inject）；同一渲染 hash 不再提示。
 		for _, s := range []string{"acc-session-2", "acc-session-3"} {
-			env := []string{"APA_SESSION=" + s}
+			env := []string{"--session", s}
 			if code, out, errs := f.apaEnv(f.DEL, co, env, "context", "--format", "inject"); code != 0 {
 				t.Fatalf("会话 %s 的 context 退出码 %d: %s%s", s, code, out, errs)
 			}

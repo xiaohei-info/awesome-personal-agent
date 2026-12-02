@@ -15,7 +15,7 @@ import (
 // 这三条 v0.1 继承流程的全流程测试各自留在所属包里（共用 helper 与同包其他流程在一起），
 // 本节点是它们的唯一全流程 owner：此处用 `go test -json` 真实重跑，并逐条断言验收文档里的
 // 每个 business-action 都有一个通过的子测试，任何一条缺失、失败或被跳过都让本节点失败（不改断言迁就实现）。
-// 每个流程都在替身环境里用测试构建的真实 apa 二进制执行，凭原话的命令带 APA_SESSION_KIND=direct。
+// 每个流程都在替身环境里用测试构建的真实 apa 二进制执行；旧的会话类型自报不再参与判定。
 type inheritedFlow struct {
 	name    string
 	pkg     string

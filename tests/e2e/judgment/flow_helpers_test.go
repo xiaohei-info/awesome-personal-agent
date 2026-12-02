@@ -76,15 +76,19 @@ func (f *fx) openItem(title, project string) string {
 const runPack = "acc-jrc"
 
 // enableJudgmentRun 装上验收包 acc-jrc（来源 JRC_SRC 的事项进入 open 时在该事项上起一次后台运行）并声明包装脚本为 harness：
-// 脚本以运行者身份（内核注入的 APA_TOKEN）读目标事项与无关事项的判断记录，结果写到 outDir。
+// 脚本以运行所属 Agent（acc-jrc-run）自己的钥匙读目标事项与无关事项的判断记录，结果写到 outDir：HTTP 用钥匙文件里的地址与明文，
+// CLI 由 APA_AGENT 选同一把（§17.4）。
 func (f *fx) enableJudgmentRun(targetRec, otherRec string) {
 	f.t.Helper()
 	f.runOut = filepath.Join(f.Root, "jrc-out")
 	must(f.t, os.MkdirAll(f.runOut, 0o755))
 	wrapper := filepath.Join(f.Root, "acc-jrc-harness.sh")
 	script := fmt.Sprintf(`#!/bin/sh
-curl -s -o /dev/null -w '%%{http_code}' -H "Authorization: Bearer $APA_TOKEN" "$APA_URL/v1/judgments/%[1]s" > %[3]s/jrc-high.code
-curl -s -o /dev/null -w '%%{http_code}' -H "Authorization: Bearer $APA_TOKEN" "$APA_URL/v1/judgments/%[2]s" > %[3]s/jrc-low.code
+export APA_AGENT=acc-jrc-run
+key=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' "$APA_HOME/keys/acc-jrc-run.json")
+url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$APA_HOME/keys/acc-jrc-run.json")
+curl -s -o /dev/null -w '%%{http_code}' -H "Authorization: Bearer $key" "$url/v1/judgments/%[1]s" > %[3]s/jrc-high.code
+curl -s -o /dev/null -w '%%{http_code}' -H "Authorization: Bearer $key" "$url/v1/judgments/%[2]s" > %[3]s/jrc-low.code
 %[4]s judgment show %[2]s > %[3]s/jrc-cli.out 2>&1
 echo $? > %[3]s/jrc-cli.code
 STUB_HARNESS_MODE=summary-only exec %[5]s "$@"
@@ -99,6 +103,7 @@ STUB_HARNESS_MODE=summary-only exec %[5]s "$@"
 		f.t.Fatalf("apa declare: %d %s%s", r.Code, r.Stdout, r.Stderr)
 	}
 	f.webOK("POST", "/settings/declarations/acc-jrc-run/1/confirm", "", 200)
+	f.AgentKey("acc-jrc-run")
 	f.webOK("PUT", "/settings/policy", `{"default_executor":"acc-jrc-run","main_executor":"acc-jrc-run"}`, 200)
 	pack := "name: " + runPack + "\nversion: 1.0.0\ndescription: 验收：来源事项进入 open 时在该事项上起后台运行\nevent_rules:\n" +
 		"  - id: run-on-item\n    mode: observe\n    when: {event: item.phase_changed, to_phase: open, source: " + f.srcID + "}\n" +

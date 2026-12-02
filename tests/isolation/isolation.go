@@ -133,31 +133,16 @@ func Agent(home, name, url, token string) error {
 }
 
 // CLI returns the environment and the leading global flags for running a current apa binary against url with token:
-// the environment comes from Env with APA_HOME=home; the token is saved as a key under home and selected with --as.
-// extra entries written the way host plugins used to ("APA_SESSION=<id>") become the global --session flag; the retired
-// self-reported variables (APA_SESSION_KIND, APA_HARNESS) are dropped because nothing reads them; anything else is
-// appended to the environment. token "" means no key (the CLI then uses the default login under home, if any).
+// the environment comes from Env with APA_HOME=home plus extra ("K=V"); the token is saved as a key under home and selected
+// with --as. token "" means no key (the CLI then uses the default login under home, if any).
 func CLI(home, url, token string, extra ...string) (env, lead []string, err error) {
-	var more []string
-	for _, kv := range extra {
-		k, v, _ := strings.Cut(kv, "=")
-		switch k {
-		case "APA_SESSION":
-			lead = append(lead, "--session", v)
-		case "APA_SESSION_KIND", "APA_HARNESS":
-		default:
-			more = append(more, kv)
-		}
-	}
-	if env, err = Env(append([]string{"APA_HOME=" + home}, more...)...); err != nil {
+	if env, err = Env(append([]string{"APA_HOME=" + home}, extra...)...); err != nil {
 		return nil, nil, err
 	}
 	if token != "" {
-		as, err := As(home, url, token)
-		if err != nil {
+		if lead, err = As(home, url, token); err != nil {
 			return nil, nil, err
 		}
-		lead = append(as, lead...)
 	}
 	return env, lead, nil
 }

@@ -211,7 +211,7 @@ func TestFlowBootstrap(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(e.Home, "credentials.json")); err != nil {
 			t.Errorf("login 没有保存凭据: %v", err)
 		}
-		// 无 token、无 APA_URL（只靠 APA_HOME）也能输出；guide 不访问内核。
+		// 不选钥匙（只靠 APA_HOME）也能输出；guide 不访问内核。
 		guide := e.Apa("", "", "guide")
 		tmpl := e.Apa("", "", "guide", "--template")
 		if guide.Code != 0 || tmpl.Code != 0 {
@@ -236,7 +236,7 @@ func TestFlowBootstrap(t *testing.T) {
 				t.Errorf("%s 带出了用户内容", name)
 			}
 		}
-		// 登录保存的凭据确实可用：不设 APA_TOKEN 也能读到事项。
+		// 登录保存的凭据确实可用：不带 --as 也能读到事项（默认登录）。
 		show := e.Apa("", "", "item", "show", itemID, "--full")
 		if show.Code != 0 || !strings.Contains(show.Stdout, marker) {
 			t.Errorf("login 保存的凭据读不到事项: %d %s %s", show.Code, show.Stdout, show.Stderr)

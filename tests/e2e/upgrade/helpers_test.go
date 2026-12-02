@@ -54,13 +54,16 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 func currentCLI(t testing.TB, home string, extra, args []string) ([]string, []string) {
 	t.Helper()
 	var url, tok string
-	var rest []string
+	var rest, global []string
 	for _, kv := range extra {
 		switch k, v, _ := strings.Cut(kv, "="); k {
 		case "APA_URL":
 			url = v
 		case "APA_TOKEN":
 			tok = v
+		case "APA_SESSION":
+			global = append(global, "--session", v)
+		case "APA_SESSION_KIND": // 旧版自报的会话类型，当前 CLI 不读
 		default:
 			rest = append(rest, kv)
 		}
@@ -69,7 +72,7 @@ func currentCLI(t testing.TB, home string, extra, args []string) ([]string, []st
 	if err != nil {
 		t.Fatalf("当前 CLI 的环境: %v", err)
 	}
-	return env, append(lead, args...)
+	return env, append(append(lead, global...), args...)
 }
 
 func cleanEnv(home string, extra ...string) []string {

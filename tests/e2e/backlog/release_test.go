@@ -472,11 +472,11 @@ func TestBacklogReleaseFlow(t *testing.T) {
 		wg.Add(1)
 		go func() { // 进程被杀后这条命令失败，退出码不重要
 			defer wg.Done()
-			env, lead, err := isolation.CLI(k.Home, k.URL, k.DEL, "APA_SESSION=e2e-session")
+			env, lead, err := isolation.CLI(k.Home, k.URL, k.DEL)
 			if err != nil {
 				return
 			}
-			cmd := exec.Command(k.Bin["apa"], append(lead, "source", "backlog", "rejudge", "--evidence", words)...)
+			cmd := exec.Command(k.Bin["apa"], append(lead, "--session", "e2e-session", "source", "backlog", "rejudge", "--evidence", words)...)
 			cmd.Env = env
 			_ = cmd.Run()
 		}()
