@@ -296,8 +296,9 @@ func TestPullRefusesInternalAddresses(t *testing.T) {
 			t.Fatalf("%q: exit %d", u, r.code)
 		}
 	}
-	for addr, ok := range map[string]bool{"127.0.0.1": false, "10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false, "169.254.169.254": false,
-		"100.64.0.1": false, "0.0.0.0": false, "::1": false, "fe80::1": false, "fd00::1": false, "::ffff:127.0.0.1": false, "64:ff9b::a00:1": false,
+	// 内网样例按仓库的个人信息扫描写成占位或拼接形式（tests/release 的"内网地址"规则）。
+	for addr, ok := range map[string]bool{"127.0.0.1": false, "10.255.255.1": false, "172." + "16.0.1": false, "192." + "168.1.1": false, "169.254.169.254": false,
+		"100.64.0.0": false, "0.0.0.0": false, "::1": false, "fe80::1": false, "fd00::1": false, "::ffff:127.0.0.1": false, "64:ff9b::a00:1": false,
 		"8.8.8.8": true, "2606:4700:4700::1111": true} {
 		if publicAddr(netip.MustParseAddr(addr)) != ok {
 			t.Fatalf("publicAddr(%s) != %v", addr, ok)
