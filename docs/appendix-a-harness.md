@@ -390,12 +390,13 @@ Check each item against the new harness before shipping a plugin. Each entry giv
 - **Plugin / install.** Install as a real directory whose entries link into the plugin directory shipped with the APA binary version (`~/.local/share/apa/plugins/<version>/<host>/`); never link to a code checkout. `install.sh --if-linked` re-points existing links on upgrade, and `apa doctor` warns when they point elsewhere. After going live, ask the user to restart the host and say so; do not try a hot reload without restart.
 - **Done.** `plugins/alma/install.sh`, `plugins/hermes/install.sh`, `deploy/launchd/update.sh`, the doctor plugin-link check.
 
-### A.7.8 Every dispatch record must be able to close
+### A.7.8 Define which dispatches you record, and give each a handle
 
-- **Symptom.** A dispatch shows "running" forever.
-- **Cause.** A dispatch recorded with no item and no session id has nothing to match its result or end event to (seen on Alma, item `itm_caf47f3169b4692b`).
-- **Plugin.** Make sure every run records an item and a session id, and that a result, failure or timeout always ends in a closing write. Validate handles before writing.
-- **Done.** Alma: `plugins/alma/lib/dispatch.mjs`, `plugins/alma/lib/receipt.mjs`. Hermes: `plugins/hermes/tools/dispatch.py`, `plugins/hermes/receipt`.
+- **Symptom.** A dispatch shows "running" forever, or ordinary commands (a code search that merely mentions a tool name) leave dispatch records behind. Seen on Alma: ghost records that were matched by wording and had no handle (item `itm_caf47f3169b4692b`).
+- **Cause.** The plugin guessed what a dispatch is, for instance by matching words in the command text, and recorded it without any handle. With no item and no handle, a result, a resume and the lost-run reconciliation have nothing to attach to.
+- **Plugin.** If the harness has its own dispatch mechanism (native sub-agents, a delegate tool, a command that calls an external agent), the plugin must define how to recognize it. Record only calls whose shape the plugin defines explicitly (tool name or command shape), validating each argument; never fuzzy-match on words in the command text. Every recognized dispatch must yield a handle that can be looked up later (session id, agent name or similar, defined by the plugin from its own mechanism); the handle is what result reports, resume and the lost-run check use. A call that cannot be recognized, or yields no handle, is not recorded automatically; leave it to the model to record explicitly with `apa dispatch add`.
+- **Done (positive).** Hermes `apa-receipt` recognizes only `delegate_task` and the paseo command shapes, and uses the paseo agent name as the handle: `plugins/hermes/receipt/__init__.py`, shapes in `plugins/hermes/tools/dispatch.py`.
+- **Counter-example.** Alma today: wording-matched records with no handle that stay "running" (`plugins/alma/lib/receipt.mjs`, `plugins/alma/lib/dispatch.mjs` hold the shapes to tighten).
 
 ### A.7.9 Operator notes for Hermes (deployment, not plugin code)
 
