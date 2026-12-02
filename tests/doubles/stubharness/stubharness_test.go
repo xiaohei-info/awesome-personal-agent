@@ -78,8 +78,8 @@ func TestReceiptModeInvokesCLIAndExitsZero(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "receipt.txt")
 	cli := filepath.Join(dir, "fakecli.sh")
-	os.WriteFile(cli, []byte("#!/bin/sh\necho \"$APA_RUN $*\" > "+marker+"\n"), 0o755)
-	r := run(t, []string{"APA_RUN=r7", "STUB_HARNESS_RECEIPT_CMD=" + cli + " report item-1 --outcome done"}, "do it")
+	os.WriteFile(cli, []byte("#!/bin/sh\necho \"$APA_AGENT $*\" > "+marker+"\n"), 0o755)
+	r := run(t, []string{"APA_AGENT=r7", "STUB_HARNESS_RECEIPT_CMD=" + cli + " report item-1 --outcome done"}, "do it")
 	if r.code != 0 {
 		t.Fatalf("exit %d", r.code)
 	}
