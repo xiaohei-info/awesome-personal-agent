@@ -28,7 +28,7 @@ export const RUN_CATEGORY = ["judge", "generate", "task", "background", "source_
 export const RUN_STATE = ["queued", "running", "succeeded", "failed", "timeout", "stopped", "interrupted"] as const;
 /** 运行者（§13.6，内核按字面量比较，无常量） */
 export const RUNNER = ["task", "main_session"] as const;
-/** 拉起方式（§13.6；kernel/runidentity LaunchWake） */
+/** 拉起方式（§13.6；kernel/wake LaunchWake） */
 export const LAUNCH = ["headless", "wake"] as const;
 /** 回执结果：kernel/delegation/delegation.go Outcome* */
 export const OUTCOME = ["progress", "done", "blocked"] as const;

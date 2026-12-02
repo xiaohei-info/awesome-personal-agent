@@ -152,7 +152,7 @@ func Run(m *testing.M) int {
 		reap()
 		return 0
 	}
-	// 先清掉继承的 APA_ 变量：在委派运行里跑测试时，APA_RUN_CONTEXT 会让 CLI 连到线上内核。
+	// 先清掉继承的 APA_ 变量，并把 APA_HOME 换成临时目录：测试常在 Agent 的会话里跑，不能用到宿主的钥匙与数据目录。
 	home, err := isolation.Scrub()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

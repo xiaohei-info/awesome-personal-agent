@@ -35,7 +35,7 @@ var (
 	jwtShape     = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.`)
 	urlUserinfo  = regexp.MustCompile(`://[^/\s@]*:[^/\s@]*@`)
 	urlSecretArg = regexp.MustCompile(`(?i)[?&](token|access_token|key|sig|signature)=`)
-	// APA 自己的凭据前缀（auth、runidentity）。
+	// APA 自己的凭据前缀（auth；apa_run_ 是已取消的每次运行凭据的前缀，形如它的值照旧当凭据拒收）。
 	apaCredential = regexp.MustCompile(`apa_(obs|wrk|dlg|ext|whk|run)_`)
 )
 

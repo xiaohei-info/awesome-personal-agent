@@ -245,7 +245,7 @@ func (e *env) project(t *testing.T, name, remote, host, path string) string {
 	return pid
 }
 
-// flow-project-mapping：--project > APA_PROJECT > 本机检出最长前缀 > 无作用域；作用域只带该项目的事项。
+// flow-project-mapping：--project > 本机检出最长前缀 > 无作用域；作用域只带该项目的事项。
 func TestProjectMappingAndScoping(t *testing.T) {
 	e := setup(t)
 	outer := e.project(t, "Outer", "https://git.example/o.git", "box", "/w")

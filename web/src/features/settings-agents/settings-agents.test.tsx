@@ -181,7 +181,7 @@ describe("设置 › Agent", () => {
     const live = hermes(1, "active");
     (live.declaration as any).main_session = { wake_missing: [
       { ...L("Hermes 还没允许插件在对话里开始一轮", "not allowed"), how: L("在 config.yaml 里加 allow_gateway_injection: true", "add it") },
-      { ...L("还没指定要唤醒哪个对话", "no chat"), how: L("设 APA_WAKE_SESSION_KEY", "set it") },
+      { ...L("还没指定要唤醒哪个对话", "no chat"), how: L("在 apa-wake 的插件设置里填 session_key", "set it") },
     ] };
     mount(server({ live: [live] }).impl, PAGE);
     const c = within((await card()).getByRole("region", { name: "在哪里做" }));
@@ -191,7 +191,7 @@ describe("设置 › Agent", () => {
     const how = c.getByText("怎么打开").closest("details")!;
     expect(how).not.toHaveAttribute("open");
     expect(how).toHaveTextContent("allow_gateway_injection: true");
-    expect(how).toHaveTextContent("APA_WAKE_SESSION_KEY");
+    expect(how).toHaveTextContent("session_key");
   });
 
   it("待确认的声明改了能不能在对话里接着做时，卡片上说明这次变化", async () => {
