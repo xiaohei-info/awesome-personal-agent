@@ -249,6 +249,25 @@ func TestStartedDelegationStuckNotifiesOnce(t *testing.T) {
 	}
 }
 
+// 已交 progress 回执的运行正常结束：事项保持 open，不被内核覆盖一条"没有回执"的 blocked；真没交回的仍记 blocked（见上一个测试）。
+func TestStartedDelegationProgressReceiptIsNotOverwrittenAsBlocked(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.declareStartable()
+	if err := os.WriteFile(filepath.Join(e.dir, "px.sh"), []byte(`printf '{"outcome":"progress","summary":"half done"}\n'`+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.newItem("ship it", nil, nil)
+	e.open(parent)
+	var child struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "README", "start": true}).Value, &child)
+	e.waitResult()
+	c := e.item(child.ID)
+	if c.Phase != domain.PhaseOpen || strings.HasPrefix(c.StatusLabel, "blocked: ") || strings.Contains(c.StatusLabel, "没有回执") {
+		t.Fatalf("a progress receipt stays the latest status: %s %q", c.Phase, c.StatusLabel)
+	}
+}
+
 // 中途停止（§13.6）：停下委派即开工的在跑运行，事项保持原样（不代记卡住回执、不转 needs_input），委派记录随之结束，
 // 发起方只收到停止那一条；停下之后可以重跑。
 func TestStopRunningDelegationKeepsItemAndCanRerun(t *testing.T) {
