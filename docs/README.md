@@ -39,9 +39,9 @@ Every diagram has an interactive HTML version and a rendered PNG.
 | Inbound pipeline | [HTML](diagrams/inbound-pipeline.html) · [PNG](diagrams/inbound-pipeline.png) | §9 |
 | Background execution | [HTML](diagrams/background-execution.html) · [PNG](diagrams/background-execution.png) | §13.6 |
 
-## UI screenshots
+## UI screenshots and demo storyboard
 
-[`screenshots/`](screenshots/) holds the Web console screenshots used by the README.
+[`screenshots/`](screenshots/) holds the Web console screenshots used by the README. [`demo-storyboard.md`](demo-storyboard.md) holds the 30–60s hero demo recording script to replace the static hero image.
 
 ## Reading order
 
