@@ -6,10 +6,11 @@ The page tells one story: a day with a personal Agent, then how it works (data s
 what you see (the workbench pages), search and knowledge, trust, and two calls to action (start using it, build a
 plugin).
 
-- `index.html`: the whole page, with inline CSS and JS. No build step, no third-party scripts, fonts or analytics.
-- `assets/`: screenshots of the Web console as WebP files, and the favicon (`favicon.svg`, the Keystone mark; it follows the browser's light or dark scheme).
-- `site_test.go`: runs in `go test ./...` and fails if the Chinese text falls out of step with the page, if the page
-  loads anything from another origin, or if a referenced image is missing.
+- `index.html`: the whole homepage, with inline CSS and JS. No build step, no third-party scripts, fonts or analytics.
+- `guides/`: bilingual long-form scenario and comparison pages sharing the same paper-and-ink design tokens and language switch.
+- `robots.txt`, `sitemap.xml`, `llms.txt`: crawler, sitemap, and LLM-readable project overview served at the site root.
+- `assets/`: screenshots of the Web console as WebP files, the social preview card (`og-card.png`, 1200×630), and the favicon (`favicon.svg`, the Keystone mark; it follows the browser's light or dark scheme).
+- `site_test.go`: runs in `go test ./...` and fails if Chinese text falls out of step on any page, if a page loads third-party subresources, if a referenced asset or internal link is missing, or if `robots.txt`, `sitemap.xml`, `llms.txt`, canonical links, or Open Graph / Twitter metadata drift.
 
 ## Preview
 

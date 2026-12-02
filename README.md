@@ -4,25 +4,98 @@
 [![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [Website](https://xiaohei-info.github.io/awesome-personal-agent/)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Website](https://xiaohei-info.github.io/awesome-personal-agent/) | [Quickstart](#quickstart) | [Guides](https://xiaohei-info.github.io/awesome-personal-agent/#guides)
 
 **Give your agent harness initiative, so it works as your personal assistant.**
 
-APA (Awesome Personal Agent) is an open-source, self-hosted workbench on top of an Agent. Here an Agent means the tool
-that runs an agent, such as Hermes, Claude Code or Codex CLI; the industry also calls it an agent harness.
-
-Agents are capable, but they only move when called. A finished task sits unread, nobody chases a reply that never came,
-and three sessions wait for your decision at the same time. The Agent is a tool, and you end up keeping its notes and
-watching it for it. APA adds the missing initiative: it watches your incoming messages and due dates, keeps projects and
-work in one ledger, arranges and moves things forward, handles repeat work under rules you approved, and only comes to
-you with one concrete question when a decision is really yours.
-
-APA is not another chat window or coding tool. It is the personal workbench behind your Agent, for work and for everyday
-life, and you keep your tool chain and your models.
+APA (Awesome Personal Agent) is an open-source, self-hosted workbench behind your Agent (Hermes, Alma, Claude Code,
+Codex CLI, Pi, or any CLI harness). It watches incoming messages and due dates, keeps projects and work in one SQLite
+ledger, enforces per-Agent permission cards in the kernel, and brings you only one concrete question when a decision is
+truly yours. Not another chat window — you keep your Agents, toolchain, and models.
 
 **Your Agent decides how the work gets done; APA tracks whether anyone is on it and when to ask you.**
 
+<!-- Hero media: replace with the 30–60s demo GIF/video once recorded (see docs/demo-storyboard.md). -->
 ![The Today page: three things for you to decide, three new proposals, and today's plan grouped by project](docs/screenshots/web-today.png)
+
+## Quickstart
+
+> Single Go binary (kernel, CLI, Web console, built-in capability packs), listening on `127.0.0.1:7777` by default.
+> Runs on macOS and Linux (`amd64` / `arm64`). Put it on an always-on host to keep the clock running while you are away
+> (see [Deployment and data](#deployment-and-data)).
+
+### Let your Agent install it
+
+Paste this into Claude Code, Codex CLI, Hermes, Pi, or any command-line Agent on the target machine:
+
+```text
+Install APA for me by following
+https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.md
+```
+
+The [install guide for Agents](docs/user/install-for-agents.md) downloads and verifies the release, puts `apa` on
+`PATH`, starts APA in the background, runs `apa doctor`, and stops wherever only you can act:
+
+1. Run `apa init` in your terminal to set the Web console password (at least 12 characters; the Agent never sees it).
+2. Sign in at `http://127.0.0.1:7777`, connect the Agent on *Settings › Agents*, and create its key (shown once; paste
+   it into `apa login`, never into chat).
+3. Review the Agent's report and confirm its permission card, background runs, and optional model endpoints / sources.
+
+### Manual installation
+
+Download `apa-0.2.0-<os>-<arch>.tar.gz` and `SHA256SUMS` from
+[Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) (Linux/macOS, `amd64`/`arm64`). Each archive
+contains `bin/apa`, source programs, the Telegram ext, Hermes and Alma plugins, deployment samples, and user docs:
+
+```bash
+grep " apa-0.2.0-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # verify archive (Linux: sha256sum -c)
+tar -xzf apa-0.2.0-darwin-arm64.tar.gz && cd apa-0.2.0-darwin-arm64
+shasum -a 256 -c SHA256SUMS                                               # verify unpacked files
+export PATH="$PWD/bin:$PATH"                                              # or copy bin/apa onto your PATH
+apa version
+apa init      # creates ~/.apa (override with APA_HOME) and sets the Web password (>=12 chars)
+apa serve     # starts the kernel + Web console on http://127.0.0.1:7777
+```
+
+In a second terminal, run `apa doctor` for a read-only self-check and your current [run tier](docs/user/run-tiers.md).
+Without a model endpoint or an Agent, the kernel alone already tracks due items and follow-ups. Next steps:
+
+1. Open `http://127.0.0.1:7777`, sign in, and optionally add model endpoints (*Settings › Models*).
+2. Connect your Agent on *Settings › Agents* and set its permission card: native plugins ship for
+   [Hermes](plugins/hermes/README.md) and [Alma](plugins/alma/README.md); any other CLI Agent works via `apa login` and
+   `apa guide`.
+3. Register sources (*Sources*) or see the step-by-step [Quickstart](docs/user/quickstart.md) and
+   [`deploy/`](deploy/README.md) for running as a service.
+
+<details>
+<summary><b>From source</b></summary>
+
+Needs Go (version pinned in `go.mod`) and Node.js 22. Builds the release archive into `dist/`:
+
+```bash
+git clone https://github.com/xiaohei-info/awesome-personal-agent.git
+cd awesome-personal-agent
+npm --prefix web ci
+go run ./tools/release -pack dist/
+```
+
+</details>
+
+### For Agent
+
+Once connected, the plugin and `apa guide` tell an agent how to work with APA; it does not need to read these docs.
+
+```bash
+apa login --as <name> --url http://127.0.0.1:7777 --token -   # saves ~/.apa/keys/<name>.json (0600)
+export APA_AGENT=<name>                                       # key selector only; APA_URL/APA_TOKEN are rejected (exit 2)
+apa whoami
+apa guide                                                     # workbench rules, exit codes, and your permission card
+```
+
+- Context: plugin injection + `apa context`; drill down with `apa search <words>`, `apa item show <id>`, `apa item thread <id>`.
+- Decisions: `apa ask <id> --question <q> --option <id=label>...` (never decide for the user unless *Decide for me* is open).
+- Progress & delegation: `apa item comment <id> --text <t>`, `apa delegate --parent <item> --assignee <executor> [--start]` (or `apa dispatch add`), `apa report <id> --outcome done|blocked|progress --summary <text>`.
+- Exit codes `23` (group closed) or `20` (user-only): do not retry; pass the Web link in the error to the user.
 
 ## Why APA
 
@@ -143,110 +216,6 @@ APA is not a good fit if you:
 - need team collaboration. APA is a single-user system;
 - want an agent that makes important decisions without asking you. By default APA always asks; when you open
   *Decide for me* for some projects, every answer an Agent gives for you is marked, reported and can be withdrawn.
-
-## Getting started
-
-> APA is a single Go binary with the kernel, CLI, Web console and built-in capability packs inside. By default it only
-> listens on the local machine. To keep its clock running while you are away, run it on an always-on host
-> (see [Deployment and data](#deployment-and-data)).
-
-### Let your Agent install it
-
-Most people hand the setup to their Agent. Paste this into Claude Code, Codex CLI, Hermes, Pi or any other command-line
-Agent on the machine where APA should run:
-
-```text
-Install APA for me by following
-https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.md
-```
-
-The [install guide for Agents](docs/user/install-for-agents.md) walks it through detecting the platform, downloading and
-verifying the release, putting `apa` on the `PATH`, running APA in the background, checking it with `apa doctor`,
-connecting itself and reporting back. It stops wherever only you can act. Your part:
-
-1. When the Agent asks, run `apa init` in your terminal and set the Web console password (at least 12 characters). The
-   Agent never sees it.
-2. Open the Web console (`http://127.0.0.1:7777` by default), sign in, connect the Agent on *Settings › Agents* and
-   create its key. Paste the key into `apa login` when the Agent asks; it is shown once and should not go into the chat.
-3. Read the Agent's report and finish what it lists as left for you: its permission card, allowing background runs,
-   and optionally model endpoints and sources.
-
-From then on you mostly work through *Today*, *For you to decide* and *Proposals*.
-
-### Manual installation
-
-**From a release archive.** The [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) page has
-`apa-<version>-<os>-<arch>.tar.gz` archives for Linux and macOS on x86-64 (`amd64`) and arm64. Each archive holds
-`bin/apa`, the source programs, the Telegram ext, the Hermes and Alma plugins, deployment samples, the user docs and its own
-`SHA256SUMS` manifest. The release also has a `SHA256SUMS` covering every archive; check only the line for the one you
-downloaded.
-
-```bash
-grep " apa-0.2.0-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # the archive you downloaded
-tar -xzf apa-0.2.0-darwin-arm64.tar.gz
-cd apa-0.2.0-darwin-arm64
-shasum -a 256 -c SHA256SUMS     # every file in the archive; on Linux use sha256sum -c
-export PATH="$PWD/bin:$PATH"    # or copy bin/apa into a directory already on your PATH
-apa version                     # version, build commit, data-structure and protocol versions
-```
-
-Then initialize and start it:
-
-```bash
-apa init      # create the data directory (default ~/.apa, override with APA_HOME) and set the Web password
-apa serve     # start the service; it runs in the foreground and listens on the local machine only by default
-```
-
-In a second terminal, run `apa doctor`: a read-only self-check with findings, next steps and your
-[run tier](docs/user/run-tiers.md).
-
-1. Open the address `apa serve` prints and sign in with your password.
-2. On the Web, optionally configure model endpoints (*Settings › Models*). Connect each Agent on *Settings › Agents*
-   (*+ Connect a new program*), create its key ("Inside APA" reads full text; an outside program gets a read level per
-   source) and set its permission card.
-3. Connect your Agent. For Hermes, follow [`plugins/hermes/README.md`](plugins/hermes/README.md); for Alma, follow
-   [`plugins/alma/README.md`](plugins/alma/README.md). For another
-   command-line Agent, run `apa login --url <url> --token -` with its key and let it read `apa guide`. If APA should
-   start that Agent in the background, allow the declaration it submits on the Web.
-4. Register sources. For mail and calendar, install the matching tool first and authenticate with its own commands.
-
-Without a model endpoint or an Agent, the kernel alone already tracks due items and follow-ups; see
-[run tiers](docs/user/run-tiers.md). Step-by-step setup: [Quickstart](docs/user/quickstart.md). To run it as a
-service, see [`deploy/`](deploy/README.md).
-
-<details>
-<summary><b>From source</b></summary>
-
-Any platform Go supports; needs Go as pinned in `go.mod` and Node.js 22. This builds the same archive for your own OS
-and architecture into `dist/`:
-
-```bash
-git clone https://github.com/xiaohei-info/awesome-personal-agent.git
-cd awesome-personal-agent
-npm --prefix web ci
-go run ./tools/release -pack dist/
-```
-
-</details>
-
-### For Agent
-
-Once connected, the plugin and `apa guide` tell an agent how to work with APA; it does not need to read these docs.
-
-```bash
-apa login --url <url> --token <token|->   # an Agent's own key: apa login --as <name> …; check with apa whoami
-apa guide                                 # how to use the workbench, the exit codes, and your own permission card
-```
-
-- Context arrives through the plugin's injection and `apa context`. Find things with `apa search <words>`, then
-  `apa item show <id>` and `apa item thread <id>`.
-- When a decision is needed: `apa ask <id> --question <q> --option <id=label>...`. Never decide for the user unless the
-  permission card allows *Decide for me*.
-- Record progress and discussion with `apa item comment <id> --text <t>`.
-- Hand out work with `apa delegate --parent <item> --assignee <executor>` (add `--start` when APA can start that
-  executor; otherwise dispatch it your own way and record it with `apa dispatch add`).
-- Deliver the result with `apa report <id> --outcome done|blocked|progress --summary <text>`.
-- On exit code 23 (group closed) or 20 (only the user can do this), do not retry; pass the link in the error to the user.
 
 ## Core design
 
@@ -481,8 +450,14 @@ sequenceDiagram
   [install guide for Agents](docs/user/install-for-agents.md), [run tiers](docs/user/run-tiers.md),
   [security](docs/user/security.md), [upgrade](docs/user/upgrade.md), [troubleshooting](docs/user/troubleshooting.md),
   [changelog](docs/user/changelog.md).
-- [Hermes plugins](plugins/hermes/README.md): what each plugin does and how to install it.
-- [Design documents](docs/README.md): the [solution design](docs/solution-design.md) and its appendices.
+- Scenario & comparison guides:
+  [managing multiple Agent sessions](https://xiaohei-info.github.io/awesome-personal-agent/guides/multi-agent-decision-queue.html),
+  [why cron & chat logs cannot replace a workbench](https://xiaohei-info.github.io/awesome-personal-agent/guides/why-cron-and-chat-logs-fail.html),
+  [connecting Claude Code, Hermes, and Alma](https://xiaohei-info.github.io/awesome-personal-agent/guides/agent-harness-integration.html),
+  and [llms.txt](https://xiaohei-info.github.io/awesome-personal-agent/llms.txt).
+- [Hermes plugins](plugins/hermes/README.md) & [Alma plugin](plugins/alma/README.md): native harness integrations.
+- [Design documents](docs/README.md): the [solution design](docs/solution-design.md), its appendices, and the
+  [hero demo storyboard](docs/demo-storyboard.md).
 - [`AGENTS.md`](AGENTS.md): rules for coding agents working in this repository.
 
 ## Contributing

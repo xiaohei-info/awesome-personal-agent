@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Managing Multiple Agent Sessions: One Ledger and Decision Queue · APA</title>
+<meta name="description" content="How to track progress, delegated runs, and pending approvals across multiple AI coding and personal Agent sessions using one self-hosted ledger and decision queue.">
+<link rel="canonical" href="https://xiaohei-info.github.io/awesome-personal-agent/guides/multi-agent-decision-queue.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="APA (Awesome Personal Agent)">
+<meta property="og:title" content="Managing Multiple Agent Sessions: One Ledger and Decision Queue">
+<meta property="og:description" content="How one self-hosted ledger and decision queue replace switching between stalled terminals — and when a single interactive session is enough.">
+<meta property="og:url" content="https://xiaohei-info.github.io/awesome-personal-agent/guides/multi-agent-decision-queue.html">
+<meta property="og:image" content="https://xiaohei-info.github.io/awesome-personal-agent/assets/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Managing Multiple Agent Sessions: One Ledger and Decision Queue">
+<meta name="twitter:description" content="How one self-hosted ledger and decision queue replace switching between stalled terminals — and when a single interactive session is enough.">
+<meta name="twitter:image" content="https://xiaohei-info.github.io/awesome-personal-agent/assets/og-card.png">
+<meta name="color-scheme" content="light">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Managing Multiple Agent Sessions: One Ledger and Decision Queue",
+  "description": "How to track progress, delegated runs, and pending approvals across multiple AI Agent sessions using APA.",
+  "url": "https://xiaohei-info.github.io/awesome-personal-agent/guides/multi-agent-decision-queue.html",
+  "publisher": {
+    "@type": "Organization",
+    "name": "APA (Awesome Personal Agent)",
+    "url": "https://xiaohei-info.github.io/awesome-personal-agent/"
+  }
+}
+</script>
+<style>
+:root {
+  --paper: oklch(96.8% 0.008 85);
+  --surface: oklch(99.2% 0.004 85);
+  --sunken: oklch(94.2% 0.01 85);
+  --ink: oklch(22% 0.015 60);
+  --ink-2: oklch(42% 0.015 60);
+  --ink-3: oklch(58% 0.014 60);
+  --line: oklch(89% 0.012 85);
+  --seal: oklch(54% 0.19 32);
+  --night: oklch(17% 0.008 60);
+  --night-ink: oklch(93% 0.01 85);
+  --night-ink-2: oklch(74% 0.012 85);
+  --night-line: oklch(30% 0.01 60);
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+  --serif: "Iowan Old Style", "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "STSong", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.7 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--seal); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: var(--mono); }
+.wrap { width: min(820px, 100% - 40px); margin-inline: auto; }
+.nav { position: sticky; top: 0; z-index: 50; background: color-mix(in oklch, var(--night) 86%, transparent); backdrop-filter: blur(16px); color: var(--night-ink); border-bottom: 1px solid var(--night-line); }
+.nav .wrap { width: min(1080px, 100% - 40px); display: flex; align-items: center; gap: 18px; height: 52px; }
+.brand { display: flex; align-items: center; gap: 9px; color: var(--night-ink); font: 600 17px/1 var(--serif); letter-spacing: .04em; margin-right: auto; }
+.brand:hover { text-decoration: none; }
+.nav-links { display: flex; gap: 16px; font-size: 13px; }
+.nav-links a { color: var(--night-ink-2); }
+.nav-links a:hover { color: var(--night-ink); text-decoration: none; }
+.lang { font: 500 13px/1 var(--sans); color: var(--night-ink-2); background: none; border: 1px solid var(--night-line); border-radius: 999px; padding: 6px 10px; cursor: pointer; }
+.lang:hover { color: var(--night-ink); }
+@media (max-width: 720px) { .nav-links { display: none; } }
+main { padding: 64px 0 88px; }
+.crumb { font-size: 13px; color: var(--ink-3); margin-bottom: 18px; }
+.crumb a { color: var(--ink-2); }
+.kicker { display: block; font: 600 13px/1.2 var(--sans); color: var(--seal); letter-spacing: .04em; text-transform: uppercase; margin-bottom: 12px; }
+h1 { margin: 0 0 18px; font: 700 clamp(30px, 4.4vw, 44px)/1.18 var(--serif); letter-spacing: -.015em; }
+.lead { font-size: 19px; color: var(--ink-2); margin: 0 0 36px; }
+h2 { margin: 44px 0 14px; font: 700 24px/1.28 var(--serif); }
+p { margin: 0 0 16px; }
+ul, ol { margin: 0 0 20px; padding-left: 22px; }
+li { margin-bottom: 8px; }
+pre { margin: 16px 0 24px; padding: 16px 18px; border-radius: 12px; background: var(--night); color: var(--night-ink); font-size: 13.5px; line-height: 1.7; overflow-x: auto; }
+code { background: var(--sunken); padding: 2px 6px; border-radius: 5px; font-size: .88em; }
+pre code { background: none; padding: 0; font-size: inherit; }
+.callout { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--seal); border-radius: 12px; padding: 18px 20px; margin: 24px 0; }
+.callout strong { display: block; margin-bottom: 6px; }
+table { width: 100%; border-collapse: collapse; margin: 20px 0 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 15px; }
+th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: var(--sunken); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+.related { margin-top: 56px; padding-top: 32px; border-top: 1px solid var(--line); }
+.related-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 16px; }
+.rcard { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; color: var(--ink); }
+.rcard:hover { border-color: var(--ink-3); text-decoration: none; }
+.rcard b { display: block; font-size: 15px; margin-bottom: 6px; }
+.rcard span { display: block; font-size: 14px; color: var(--ink-2); }
+footer { background: var(--sunken); border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; padding: 28px 0 44px; }
+footer .wrap { width: min(1080px, 100% - 40px); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; }
+footer ul { display: flex; flex-wrap: wrap; gap: 18px; list-style: none; padding: 0; margin: 0; }
+footer a { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Primary">
+  <div class="wrap">
+    <a class="brand" href="../index.html">
+      <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <path d="M 23.2 8 L 40.8 8 Q 43.6 8 44.5 10.7 L 57.6 52.8 Q 58.3 56 55.1 56 L 48.0 56 Q 45.8 56 45.2 53.9 L 36.1 26.0 C 33.9 19.0 30.1 19.0 27.9 26.0 L 18.8 53.9 Q 18.2 56 16.0 56 L 8.9 56 Q 5.7 56 6.4 52.8 L 19.5 10.7 Q 20.4 8 23.2 8 Z" fill="#ebe7e0"/>
+        <circle cx="32" cy="44.5" r="7.5" fill="#ee6a4a"/>
+      </svg>
+      <span>APA</span>
+    </a>
+    <div class="nav-links">
+      <a href="../index.html" data-i18n="nav.home">Home</a>
+      <a href="why-cron-and-chat-logs-fail.html" data-i18n="nav.g2">Cron &amp; Chat Logs</a>
+      <a href="agent-harness-integration.html" data-i18n="nav.g3">Agent Integration</a>
+      <a href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="nav.gh">GitHub</a>
+    </div>
+    <button class="lang" id="lang" type="button" aria-label="切换到中文">中文</button>
+  </div>
+</nav>
+
+<main class="wrap">
+  <div class="crumb"><a href="../index.html" data-i18n="crumb.home">APA</a> / <span data-i18n="crumb.sec">Guides</span></div>
+  <span class="kicker" data-i18n="kicker">Multi-Agent Workflow</span>
+  <h1 data-i18n="h1">Managing Multiple Agent Sessions: One Progress Ledger and Decision Queue</h1>
+  <p class="lead" data-i18n="lead">Running three AI coding or personal Agents in parallel is easy to start and hard to supervise. When every session holds its own prompts, progress, and blocked questions, you become the human dispatcher between terminals.</p>
+
+  <h2 data-i18n="s1.h">Why parallel Agent sessions stall in practice</h2>
+  <p data-i18n="s1.p1">An individual agent harness is built around a single session. Once you run several tasks in parallel—a bug fix in one terminal, a research task in another, a personal follow-up in a third—four concrete failure modes appear:</p>
+  <ul>
+    <li data-i18n="s1.l1"><strong>Ephemeral approval prompts.</strong> One session asks whether to break an API signature, another asks to confirm a cleanup script. Miss one window and it blocks indefinitely; close the process and there is no record of what was decided.</li>
+    <li data-i18n="s1.l2"><strong>Repeated context briefings.</strong> Every new session starts from zero. Switching from one Agent to another means re-explaining project rules, prior decisions, and current status.</li>
+    <li data-i18n="s1.l3"><strong>Unobserved completions.</strong> A background sub-agent finishes with a PR or a report, but its output stays buried in a scrollback buffer until you remember to check.</li>
+    <li data-i18n="s1.l4"><strong>No single view of in-flight work.</strong> Neither your terminal multiplexer nor your chat history can answer "what is running, what is waiting on me, and what is overdue?" across different Agents.</li>
+  </ul>
+
+  <h2 data-i18n="s2.h">Separating execution from state</h2>
+  <p data-i18n="s2.p1">APA (Awesome Personal Agent) does not replace your agent harness or wrap its loop. It draws a clean line: <strong>your Agent owns execution; APA owns the ledger, the clock, and the decision queue.</strong></p>
+
+  <table>
+    <thead>
+      <tr>
+        <th data-i18n="t.c1">Problem across sessions</th>
+        <th data-i18n="t.c2">Without a workbench</th>
+        <th data-i18n="t.c3">With APA</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-i18n="t.r1c1">Session needs your decision</td>
+        <td data-i18n="t.r1c2">Blocks silently in a terminal or chat tab</td>
+        <td data-i18n="t.r1c3">Calls <code>apa ask</code>; appears in <em>For you to decide</em> with numbered options and no timeout default</td>
+      </tr>
+      <tr>
+        <td data-i18n="t.r2c1">Handing work to another Agent</td>
+        <td data-i18n="t.r2c2">Ad-hoc sub-agent spawn; easy to lose track</td>
+        <td data-i18n="t.r2c3"><code>apa delegate --start</code> or <code>apa dispatch add</code> creates a tracked child item and collects <code>apa report</code></td>
+      </tr>
+      <tr>
+        <td data-i18n="t.r3c1">Starting a fresh session</td>
+        <td data-i18n="t.r3c2">Paste background notes manually</td>
+        <td data-i18n="t.r3c3"><code>apa context</code> gives a bounded overview; <code>apa search</code> and <code>apa item thread</code> drill down on demand</td>
+      </tr>
+      <tr>
+        <td data-i18n="t.r4c1">Auditing what happened</td>
+        <td data-i18n="t.r4c2">Grep terminal logs and chat scrollback</td>
+        <td data-i18n="t.r4c3"><code>apa why &lt;id&gt;</code> replays source, rules, judgments, reports, and who answered each decision</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2 data-i18n="s3.h">The concrete CLI loop every Agent follows</h2>
+  <p data-i18n="s3.p1">Whether an Agent connects through a native plugin (Hermes, Alma) or runs the <code>apa</code> binary directly (Claude Code, Codex CLI, Pi), every session speaks the same ledger commands:</p>
+<pre><code># 1. Start with current state (overview on first call, only changes after)
+apa context
+
+# 2. Drill down into a specific item without flooding the context window
+apa search "android crash"
+apa item show itm_01...
+apa item thread itm_01...
+
+# 3. Queue a real decision instead of stalling in a hidden prompt
+apa ask itm_01... --question "Ship fix in 1.3 beta or hold for 1.4?" \
+  --option beta="Include in 1.3 beta" --option hold="Hold for 1.4"
+
+# 4. Delegate to another registered executor and collect its report
+apa delegate --parent itm_01... --assignee coder --start
+apa report itm_02... --outcome done --summary "Fixed crash and opened PR #147"</code></pre>
+
+  <p data-i18n="s3.p2">Questions created with <code>apa ask</code> require at least two real options (or free-text input) and never time out into a default answer. Replies from the Web console or a paired channel (such as Telegram) resume the item and are recorded permanently in the discussion thread.</p>
+
+  <h2 data-i18n="s4.h">Objective boundaries: when you do not need APA</h2>
+  <div class="callout">
+    <strong data-i18n="s4.b">Keep things simple when a single session already works.</strong>
+    <span data-i18n="s4.p">APA adds a self-hosted daemon, a SQLite ledger, and a Web console. Skip it if you only run one interactive coding session at a time, if you want a terminal multiplexer or agent-loop orchestrator, or if you need multi-user team project management. APA is a single-user personal workbench for work that outlives a single session.</span>
+  </div>
+
+  <section class="related">
+    <h2 data-i18n="rel.h">Related guides and docs</h2>
+    <div class="related-grid">
+      <a class="rcard" href="why-cron-and-chat-logs-fail.html">
+        <b data-i18n="rel.g2t">Why cron jobs and chat logs cannot replace a workbench</b>
+        <span data-i18n="rel.g2d">Item lifecycles, kernel permission cards, and interruption budgets.</span>
+      </a>
+      <a class="rcard" href="agent-harness-integration.html">
+        <b data-i18n="rel.g3t">Connecting Claude Code, Hermes, and Alma</b>
+        <span data-i18n="rel.g3d">What works today, native plugins vs CLI integration, and key setup.</span>
+      </a>
+      <a class="rcard" href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.md" data-i18n-href="href.qs">
+        <b data-i18n="rel.qst">Quickstart (v0.2.0)</b>
+        <span data-i18n="rel.qsd">Install the single binary and run your first local ledger in minutes.</span>
+      </a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span data-i18n="foot.note">APA · MIT License · Self-hosted personal Agent workbench.</span>
+    <ul>
+      <li><a href="../index.html" data-i18n="foot.home">Homepage</a></li>
+      <li><a href="../llms.txt" data-i18n="foot.llms">llms.txt</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/solution-design.md" data-i18n="foot.design">Design doc</a></li>
+      <li><a href="https://github.com/xiaohei-info/awesome-personal-agent" data-i18n="foot.src">GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const zh = {
+    "nav.home": "首页", "nav.g2": "Cron 与聊天记录", "nav.g3": "Agent 接入对比", "nav.gh": "GitHub",
+    "crumb.home": "APA", "crumb.sec": "场景与对比",
+    "kicker": "多 Agent 协作",
+    "h1": "多 Agent 会话怎么统一管进度与决策队列",
+    "lead": "同时跑三个编码或个人 Agent 很容易开起来，却很难盯得住。当每个会话各自攥着提问、进展和阻塞状态时，人就成了终端之间的调度员。",
+    "s1.h": "多 Agent 并行时真正会卡在哪",
+    "s1.p1": "单个 agent harness 围绕一次会话设计。当你同时推进几件事——一个终端在修 bug，一个在做调研，另一个在跟进外部回复——通常会遇到四个具体问题：",
+    "s1.l1": "<strong>临时确认随进程消失。</strong>一个会话问要不要改接口签名，另一个等你确认清理脚本。漏看一个窗口它就一直停着；进程一关，事后也查不到当时同意了什么。",
+    "s1.l2": "<strong>每次新会话从零交代。</strong>换一个 Agent 或新开窗口，就要重新解释项目背景、规范和上次定下来的结论。",
+    "s1.l3": "<strong>后台跑完没人看。</strong>子 agent 提了 PR 或写完报告，结果却留在某个终端回滚缓冲里，直到你想起来去翻。",
+    "s1.l4": "<strong>没有跨 Agent 的全局视图。</strong>终端复用器和聊天记录都回答不了「现在有哪些活在跑、哪些在等我拍板、哪些已经到期」。",
+    "s2.h": "把「干活」和「记账」拆开",
+    "s2.p1": "APA 不替代你的 agent harness，也不接管它的循环。边界很清楚：<strong>Agent 负责怎么把活干完，APA 负责账本、时钟和决策队列。</strong>",
+    "t.c1": "多会话常见问题", "t.c2": "没有工作台时", "t.c3": "接入 APA 后",
+    "t.r1c1": "会话需要你做决定", "t.r1c2": "在某个终端或标签页里静默卡住", "t.r1c3": "调用 <code>apa ask</code>，进入「等你决定」队列，带编号选项且无超时默认",
+    "t.r2c1": "把活派给另一个 Agent", "t.r2c2": "临时拉起子 agent，容易跟丢", "t.r2c3": "<code>apa delegate --start</code> 或 <code>apa dispatch add</code> 建子事项并回收 <code>apa report</code>",
+    "t.r3c1": "新开一个会话", "t.r3c2": "手工粘贴项目说明和前情", "t.r3c3": "<code>apa context</code> 给有上限的概览，需要时用 <code>apa search</code> 和 <code>apa item thread</code> 逐级展开",
+    "t.r4c1": "事后复盘来龙去脉", "t.r4c2": "翻聊天记录和终端日志", "t.r4c3": "<code>apa why &lt;id&gt;</code> 回放来源、规则、判断、回执和每次决定的做出人",
+    "s3.h": "每个 Agent 共通的命令行闭环",
+    "s3.p1": "无论 Agent 通过原生插件（Hermes、Alma）接入，还是直接调 <code>apa</code> 二进制（Claude Code、Codex CLI、Pi），都走同一套账本命令：",
+    "s3.p2": "<code>apa ask</code> 创建的问题要求至少两个真实选项（或允许写别的想法），且永不超时自动选默认项。你在 Web 控制台或配对渠道（如 Telegram）回复后，事项继续推进，决定永久留在讨论流里。",
+    "s4.h": "客观边界：什么时候不需要 APA",
+    "s4.b": "单会话已经够用时，不必多引入一层组件。",
+    "s4.p": "APA 需要跑一个自托管常驻服务、维护 SQLite 账本和 Web 控制台。如果你平时一次只开一个交互式编码会话，或者你在找终端复用器、agent loop 编排框架、多人团队协作看板，APA 并不适合。它是单用户的个人工作台，用来承接生命周期长于单次会话的事情。",
+    "rel.h": "延伸阅读",
+    "rel.g2t": "为什么 Cron 脚本与聊天记录替代不了工作台", "rel.g2d": "事项生命周期、内核权限卡与打扰预算。",
+    "rel.g3t": "主流 Agent（Claude Code / Hermes / Alma）接入指南与对比", "rel.g3d": "今天能用什么、原生插件与 CLI 差异、钥匙配置。",
+    "rel.qst": "快速开始（v0.2.0）", "rel.qsd": "几分钟跑起单个 Go 二进制和本机账本。",
+    "href.qs": "https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/user/quickstart.zh-CN.md",
+    "foot.note": "APA · MIT 协议 · 自托管个人 Agent 工作台。",
+    "foot.home": "官网首页", "foot.llms": "llms.txt", "foot.design": "设计文档", "foot.src": "GitHub"
+  };
+  const titles = { en: document.title, zh: "多 Agent 会话怎么统一管进度与决策队列 · APA" };
+  const root = document.documentElement;
+  const en = new Map();
+  const nodes = (s) => document.querySelectorAll(s);
+  nodes("[data-i18n]").forEach((el) => en.set(el, { html: el.innerHTML, href: el.getAttribute("href") }));
+  nodes("[data-i18n-href]").forEach((el) => en.set(el, Object.assign(en.get(el) || {}, { href: el.getAttribute("href") })));
+  const btn = document.getElementById("lang");
+  function apply(lang) {
+    const z = lang === "zh";
+    root.lang = z ? "zh-CN" : "en";
+    document.title = titles[z ? "zh" : "en"];
+    nodes("[data-i18n]").forEach((el) => {
+      const k = el.dataset.i18n, o = en.get(el);
+      el.innerHTML = z && zh[k] ? zh[k] : o.html;
+    });
+    nodes("[data-i18n-href]").forEach((el) => {
+      const hk = el.dataset.i18nHref, o = en.get(el);
+      if (hk) el.setAttribute("href", z && zh[hk] ? zh[hk] : o.href);
+    });
+    btn.textContent = z ? "EN" : "中文";
+    btn.setAttribute("aria-label", z ? "Switch to English" : "切换到中文");
+  }
+  const q = new URLSearchParams(location.search).get("lang");
+  let saved = null;
+  try { saved = localStorage.getItem("apa-site-lang"); } catch (e) {}
+  let lang = q === "zh" || q === "en" ? q : saved || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+  apply(lang);
+  btn.addEventListener("click", () => {
+    lang = lang === "zh" ? "en" : "zh";
+    apply(lang);
+    try { localStorage.setItem("apa-site-lang", lang); } catch (e) {}
+  });
+})();
+</script>
+</body>
+</html>

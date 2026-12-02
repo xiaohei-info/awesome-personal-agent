@@ -4,19 +4,85 @@
 [![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [官网](https://xiaohei-info.github.io/awesome-personal-agent/?lang=zh)
+[English](README.md) | [简体中文](README.zh-CN.md) | [官网](https://xiaohei-info.github.io/awesome-personal-agent/?lang=zh) | [快速上手](#快速上手) | [场景与对比](https://xiaohei-info.github.io/awesome-personal-agent/?lang=zh#guides)
 
 **让 agent harness 具备主观能动性，成为你真正的个人助手。**
 
-APA（Awesome Personal Agent）是架在 Agent 之上的开源、自部署的工作台。Agent 指运行 agent 的工具，如 Hermes、Claude Code、Codex CLI，业内也叫 agent harness。
-
-Agent 很能干，但只在被调用时才动：任务跑完没人看，对方不回没人催，三个 session 同时等你拍板。它是一件冷冰冰的工具，要你替它记事、替它盯着。APA 给它补上主观能动性：盯着进来的消息和到期的事，把项目和工作记在一本账上，有条不紊地安排和推进，重复的事按你批准的规则自己处理，只在需要你决定时才来问一个具体问题。
-
-APA 不是又一个聊天窗口或编码工具，而是你的 Agent 背后的个人工作台，工作和生活里的事都归它跟，工具链和模型都不用换。
+APA（Awesome Personal Agent）是架在 Agent（Hermes、Alma、Claude Code、Codex CLI、Pi 或其他命令行 harness）之上的开源、自部署工作台。它盯着进来的消息和到期的事，把项目、工作与决定记在一本 SQLite 账上，在内核强制执行每个 Agent 的权限卡，只在真正需要你拍板时才来问一个具体问题。不是又一个聊天窗口——工具链、Agent 和模型都不用换。
 
 **Agent 管怎么把活干完，APA 管事情有没有人盯、什么时候该找你。**
 
+<!-- 首屏动图占位：录屏完成后可按 docs/demo-storyboard.md 直接替换下方静图。 -->
 ![「今天」页：三件等你决定的事、三条新建议，以及按项目分组的今日安排](docs/screenshots/web-today.png)
+
+## 快速上手
+
+> 单个 Go 二进制（内含内核、CLI、Web 控制台与内置能力包），默认只监听 `127.0.0.1:7777`，提供 macOS / Linux（`amd64` / `arm64`）发布包。要时钟在你离开时也不停，可放在常开的主机上（见[部署与数据](#部署与数据)）。
+
+### 交给你的 Agent 安装
+
+在目标机器上，把下面这句话发给 Claude Code、Codex CLI、Hermes、Pi 或其他命令行 Agent：
+
+```text
+按这份指南帮我安装 APA：
+https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.zh-CN.md
+```
+
+[给 Agent 的安装指南](docs/user/install-for-agents.zh-CN.md)会带它下载并校验发布包、把 `apa` 放进 `PATH`、后台启动 APA、运行 `apa doctor` 自检并接入自己；凡是只有你能做的步骤，它都会停下来交给你：
+
+1. 在你自己的终端里运行 `apa init` 设置 Web 控制台口令（至少 12 个字符；Agent 看不到口令）。
+2. 打开 `http://127.0.0.1:7777` 登录，在「设置 › Agent」里接入该 Agent 并生成钥匙（只显示一次，粘贴到 `apa login`，不要贴进对话）。
+3. 看 Agent 的汇报，在 Web 上确认它的权限卡、是否允许后台运行，以及可选的模型端点和来源。
+
+### 手动安装
+
+从 [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 下载 `apa-0.2.0-<os>-<arch>.tar.gz` 与 `SHA256SUMS`（覆盖 Linux 与 macOS 的 `amd64` / `arm64`）。包内自带 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例和用户文档：
+
+```bash
+grep " apa-0.2.0-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # 校验发布包（Linux 用 sha256sum -c）
+tar -xzf apa-0.2.0-darwin-arm64.tar.gz && cd apa-0.2.0-darwin-arm64
+shasum -a 256 -c SHA256SUMS                                               # 校验包内文件
+export PATH="$PWD/bin:$PATH"                                              # 或把 bin/apa 拷到 PATH 目录
+apa version
+apa init      # 建立数据目录（默认 ~/.apa，可用 APA_HOME 改写）并设置 Web 口令（>=12 字符）
+apa serve     # 启动内核与 Web 控制台（默认 http://127.0.0.1:7777）
+```
+
+另开终端运行 `apa doctor` 做只读自检并查看当前[运行形态](docs/user/run-tiers.zh-CN.md)。不配模型端点、不接 Agent 时，只靠内核也能盯住到期和跟进。下一步：
+
+1. 打开 `http://127.0.0.1:7777` 登录，按需配置模型端点（「设置 › 模型」）。
+2. 在「设置 › Agent」里接入 Agent 并配置权限卡：原生插件已提供 [Hermes](plugins/hermes/README.md) 与 [Alma](plugins/alma/README.zh-CN.md)；其他命令行 Agent 经 `apa login` 与 `apa guide` 即可使用。
+3. 登记消息来源（「消息来源」）；分步说明见[快速开始](docs/user/quickstart.zh-CN.md)，作为常驻服务运行见 [`deploy/`](deploy/README.md)。
+
+<details>
+<summary><b>从源码构建</b></summary>
+
+需要 `go.mod` 指定版本的 Go 和 Node.js 22，在 `dist/` 下构建同款发布包：
+
+```bash
+git clone https://github.com/xiaohei-info/awesome-personal-agent.git
+cd awesome-personal-agent
+npm --prefix web ci
+go run ./tools/release -pack dist/
+```
+
+</details>
+
+### Agent 要做的
+
+接入之后，插件和 `apa guide` 会告诉 agent 怎么用 APA，不用读文档：
+
+```bash
+apa login --as <名字> --url http://127.0.0.1:7777 --token -   # 保存到 ~/.apa/keys/<名字>.json（0600）
+export APA_AGENT=<名字>                                       # 仅指定钥匙名；残留 APA_URL/APA_TOKEN 会被拒绝（退出码 2）
+apa whoami
+apa guide                                                     # 工作台用法、退出码和自己的权限卡
+```
+
+- 上下文：插件注入 + `apa context`；按需用 `apa search <词>`、`apa item show <id>`、`apa item thread <id>` 逐级展开。
+- 决策：`apa ask <id> --question <问题> --option <id=选项>...`（权限卡没开「替我拍板」时不替本人决定）。
+- 进展与委派：`apa item comment <id> --text <内容>`、`apa delegate --parent <事项> --assignee <执行者> [--start]`（或 `apa dispatch add`）、`apa report <id> --outcome done|blocked|progress --summary <结果>`。
+- 退出码 `23`（组未开）或 `20`（仅本人可做）：不要重试，把错误里的 Web 链接交给本人。
 
 ## 为什么需要 APA
 
@@ -92,86 +158,6 @@ APA 是独立的开源项目，与上述产品及其厂商没有关联。
 - 没有在用 Agent，希望托管、开箱即用。直接用商业产品更合适。
 - 团队协作。APA 是单用户系统。
 - 想要不问你就替你拿重要主意的 agent。APA 默认总是先问你；你给部分项目放开"替我拍板"后，Agent 替你作的每个回答都有标记、会告诉你，也能撤回。
-
-## 上手
-
-> APA 是单个 Go 二进制，内含内核、CLI、Web 控制台与内置能力包，默认只监听本机。要时钟在你离开时也不停，就放在常开的主机上（见[部署与数据](#部署与数据)）。
-
-### 交给你的 Agent 安装
-
-多数人把安装交给自己的 Agent。在要运行 APA 的那台机器上，把下面这句话发给 Claude Code、Codex CLI、Hermes、Pi 或其他命令行 Agent：
-
-```text
-按这份指南帮我安装 APA：
-https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.zh-CN.md
-```
-
-[给 Agent 的安装指南](docs/user/install-for-agents.zh-CN.md)带它判断平台、下载并校验发布包、把 `apa` 放进 `PATH`、在后台运行 APA、用 `apa doctor` 自检、接入它自己并向你汇报；凡是只有你能做的步骤，它都会停下来交给你。你要做的：
-
-1. Agent 请你时，在自己的终端里运行 `apa init`，设置 Web 控制台口令（至少 12 个字符）。Agent 看不到这个口令。
-2. 打开 Web 控制台（默认 `http://127.0.0.1:7777`）登录，在"设置 › Agent"里接入这个 Agent 并生成它的钥匙。Agent 请你时，把钥匙粘贴进 `apa login`；钥匙只显示一次，不要贴进对话。
-3. 看 Agent 的汇报，把它列出的待办做完：它的权限卡、是否允许后台运行，以及可选的模型端点和来源。
-
-之后主要用"今天""等你决定"和"建议"。
-
-### 手动安装
-
-**用发布包。** [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 页面提供 `apa-<版本>-<os>-<arch>.tar.gz`，覆盖 Linux 与 macOS 的 x86-64（`amd64`）和 arm64。包里有 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例、用户文档和自己的 `SHA256SUMS` 哈希清单。发布页另有覆盖全部包的 `SHA256SUMS`，只校验你下载的那一行：
-
-```bash
-grep " apa-0.2.0-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # 校验下载的这一个包
-tar -xzf apa-0.2.0-darwin-arm64.tar.gz
-cd apa-0.2.0-darwin-arm64
-shasum -a 256 -c SHA256SUMS     # 校验包里的每个文件；Linux 上用 sha256sum -c
-export PATH="$PWD/bin:$PATH"    # 或把 bin/apa 拷到已在 PATH 里的目录
-apa version                     # 版本号、构建提交、各数据结构版本与协议版本
-```
-
-然后初始化并启动：
-
-```bash
-apa init      # 建立数据目录（默认 ~/.apa，可用 APA_HOME 改写）并设置 Web 登录口令
-apa serve     # 启动服务；在前台运行，默认只监听本机
-```
-
-另开一个终端运行 `apa doctor`：只读自检，给出逐项结论、下一步，以及你处在[三档运行形态](docs/user/run-tiers.zh-CN.md)的哪一档。
-
-1. 打开 `apa serve` 打印的地址，用口令登录。
-2. 在 Web 上配置模型端点（可选，"设置 › 模型"）。在"设置 › Agent"里逐个接入 Agent（"＋ 接入新的程序"），生成它的钥匙（选"APA 内部"读全文，"外部程序"逐个来源给读取档位），设好它的权限卡。
-3. 接入 Agent。Hermes 按 [`plugins/hermes/README.md`](plugins/hermes/README.md) 安装插件，Alma 按 [`plugins/alma/README.md`](plugins/alma/README.md) 安装插件；其他命令行 Agent 用它的钥匙运行 `apa login --url <url> --token -`，再让它读 `apa guide`。要让 APA 在后台拉起这个 Agent，在 Web 上允许它提交的声明。
-4. 登记来源。邮件和日历要先装好对应工具并用它自己的命令完成认证。
-
-不配模型端点、不接 Agent 时，只靠内核也能盯住到期和跟进，见[三档运行形态](docs/user/run-tiers.zh-CN.md)。分步说明见[快速开始](docs/user/quickstart.zh-CN.md)；作为服务长期运行见 [`deploy/`](deploy/README.md)。
-
-<details>
-<summary><b>从源码构建</b></summary>
-
-Go 支持的平台都可以；需要 `go.mod` 指定版本的 Go 和 Node.js 22。下面的命令在 `dist/` 里为你自己的系统和架构组出同样的发布包：
-
-```bash
-git clone https://github.com/xiaohei-info/awesome-personal-agent.git
-cd awesome-personal-agent
-npm --prefix web ci
-go run ./tools/release -pack dist/
-```
-
-</details>
-
-### Agent 要做的
-
-接入之后，插件和 `apa guide` 告诉 agent 怎么用 APA，不用读文档。
-
-```bash
-apa login --url <url> --token <token|->   # Agent 自己的钥匙：apa login --as <名字> …；用 apa whoami 核对
-apa guide                                 # 工作台用法、退出码和自己的权限卡
-```
-
-- 上下文由插件注入和 `apa context` 带到。找东西用 `apa search <词>`，再用 `apa item show <id>`、`apa item thread <id>`。
-- 需要决定时用 `apa ask <id> --question <问题> --option <id=选项>...`。权限卡没开"替我拍板"时，不替本人决定。
-- 记进展和讨论用 `apa item comment <id> --text <内容>`。
-- 派活用 `apa delegate --parent <事项> --assignee <执行者>`（APA 能拉起该执行者时加 `--start`；否则用自己的方式派出，再用 `apa dispatch add` 补记）。
-- 交结果用 `apa report <id> --outcome done|blocked|progress --summary <结果>`。
-- 遇到退出码 23（组没开）或 20（只有本人能做）不要重试，把错误里的链接交给本人。
 
 ## 核心设计
 
@@ -312,8 +298,9 @@ sequenceDiagram
 ## 文档
 
 - 用户文档：[索引](docs/user/README.zh-CN.md)、[快速开始](docs/user/quickstart.zh-CN.md)、[给 Agent 的安装指南](docs/user/install-for-agents.zh-CN.md)、[三档运行形态](docs/user/run-tiers.zh-CN.md)、[安全说明](docs/user/security.zh-CN.md)、[升级](docs/user/upgrade.zh-CN.md)、[故障排查](docs/user/troubleshooting.zh-CN.md)、[变更记录](docs/user/changelog.zh-CN.md)。
-- [Hermes 插件](plugins/hermes/README.md)：每个插件做什么、怎么安装（英文）。
-- [设计文档](docs/README.md)：[方案设计](docs/solution-design.md)及其附录。
+- 场景与对比指南：[多 Agent 会话怎么统一管进度与决策队列](https://xiaohei-info.github.io/awesome-personal-agent/guides/multi-agent-decision-queue.html?lang=zh)、[为什么 Cron 脚本与聊天记录替代不了工作台](https://xiaohei-info.github.io/awesome-personal-agent/guides/why-cron-and-chat-logs-fail.html?lang=zh)、[主流 Agent（Claude Code / Hermes / Alma）接入指南与对比](https://xiaohei-info.github.io/awesome-personal-agent/guides/agent-harness-integration.html?lang=zh)，以及 [llms.txt](https://xiaohei-info.github.io/awesome-personal-agent/llms.txt)。
+- [Hermes 插件](plugins/hermes/README.md) 与 [Alma 插件](plugins/alma/README.zh-CN.md)：原生 harness 适配。
+- [设计文档](docs/README.md)：[方案设计](docs/solution-design.md)、附录与[首屏演示分镜脚本](docs/demo-storyboard.md)。
 - [`AGENTS.md`](AGENTS.md)：给在本仓库工作的 coding agent 的规则。
 
 ## 参与
