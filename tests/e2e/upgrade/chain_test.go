@@ -218,7 +218,10 @@ func (r *run) upg01(t *testing.T) {
 type check struct {
 	Name, Status, Why, Next string
 	Data                    map[string]any
-	Details                 []struct{ Subject, Status, Why, Next string }
+	Details                 []struct {
+		Subject, Status, Why, Next string
+		Data                       map[string]any
+	}
 }
 
 func (r *run) doctorReport(home string, args ...string) map[string]check {
@@ -828,9 +831,19 @@ echo '{"plugin_version":"0.1.0","hooks":[],"reports_session_kind":false,"overlap
 		t.Errorf("旧回执写法的 apa report 应不受影响: %d %s%s", res.Code, res.Stdout, res.Stderr)
 	}
 	rep := r.doctorReport(r.home, "--json")
-	// 会话类型不再参与判定（2026-11-20），doctor 不再因旧插件不上报会话类型而告警。
+	// 会话类型不再参与判定（2026-11-20），doctor 不再因旧插件不上报会话类型而告警。夹具没给 acc-oldplug 签钥匙，
+	// doctor 照实报"缺钥匙"（host_key_*，§15.5）；除此之外不该有别的问题。
 	for _, d := range rep["host_plugin"].Details {
-		if d.Subject == "acc-oldplug" && (d.Status != "ok" || d.Next != "") {
+		if d.Subject != "acc-oldplug" || d.Status == "ok" {
+			continue
+		}
+		problems, _ := d.Data["problems"].([]any)
+		for _, p := range problems {
+			if c, _ := p.(string); !strings.HasPrefix(c, "host_key_") {
+				t.Errorf("doctor 不应再因会话类型要求升级旧插件: %+v", d)
+			}
+		}
+		if len(problems) == 0 {
 			t.Errorf("doctor 不应再因会话类型要求升级旧插件: %+v", d)
 		}
 	}

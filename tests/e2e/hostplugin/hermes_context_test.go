@@ -138,6 +138,7 @@ func TestFlowHermesContext(t *testing.T) {
 			t.Fatalf("自检应输出 JSON（退出码 %d）: %s", code, out)
 		}
 		f.declareSelfcheck("acc-stub", []string{"python3", selfcheck})
+		f.AgentKey("acc-stub") // 装好的 Agent 有自己的钥匙（§15.5：没有时 doctor 报 host_key_*）
 		if st := f.hostPluginStatus("acc-stub"); st != "ok" {
 			t.Errorf("doctor 的宿主插件项应正常，实际 %s", st)
 		}
