@@ -219,7 +219,7 @@ func TestFlowAgentCascade(t *testing.T) {
 		second := f.runs("--category", "task")[before+2]
 		it := f.item(second.Target)
 		eq(t, "都缺时事项阶段", it["phase"], "needs_input")
-		if !strings.Contains(mustJSON(it["ask"]), "没有用运行凭据写过账本") || !strings.Contains(mustJSON(it["ask"]), "stdout") {
+		if !strings.Contains(mustJSON(it["ask"]), "运行期间目标事项没有被写回") || !strings.Contains(mustJSON(it["ask"]), "stdout") {
 			t.Errorf("needs_input 应写明这次运行实际留下了什么: %s", mustJSON(it["ask"]))
 		}
 	})
