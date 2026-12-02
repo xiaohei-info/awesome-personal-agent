@@ -425,7 +425,7 @@ func upgrade(t *testing.T) {
 		b, _ := os.ReadFile(p)
 		writeFile(t, p, strings.Replace(string(b), "    schedule: 72h\n", "    schedule: 72h\n    mode: observe\n", 1))
 		for k, fx := range []*baseline.Fixture{fxA, fxB, fxC} {
-			v := startInst(t, v01, fx.Home, "")
+			v := startInst(t, v01, fx.Home, "", false)
 			v.login(fx.M.WebSecret)
 			if k == 1 { // FX_B：在 v0.1 Web 设置页把内置 follow-up-interval 切到 off
 				if code, body := v.web("PATCH", "/v1"+modePath(followKey), `{"mode":"off"}`); code != 200 {
@@ -458,7 +458,7 @@ func upgrade(t *testing.T) {
 
 	// 升级后的 serve 在 fx 上运行；tok 是夹具的 observer token。
 	up := func(fx *baseline.Fixture) (*inst, string) {
-		v := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n") // 已有中文部署升级时按附录 B.6 加这一行
+		v := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n", true) // 已有中文部署升级时按附录 B.6 加这一行
 		v.login(fx.M.WebSecret)
 		return v, fx.M.Tokens["observer"]
 	}

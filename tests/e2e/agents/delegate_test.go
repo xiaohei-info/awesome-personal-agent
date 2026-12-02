@@ -13,9 +13,10 @@ import (
 // apaEnv 与 f.apa 相同，但可追加环境变量（如 APA_SESSION）并在 dir 里运行；返回退出码与输出。
 func (f *fx) apaEnv(token, dir string, extra []string, args ...string) (int, string, string) {
 	f.t.Helper()
-	cmd := exec.Command(f.Bin["apa"], args...)
+	env, lead := f.apaBaseEnv(token, extra)
+	cmd := exec.Command(f.Bin["apa"], append(lead, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(append([]string{}, f.apaBaseEnv(token, args)...), extra...)
+	cmd.Env = env
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	code := 0

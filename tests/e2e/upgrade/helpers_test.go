@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"io"
 	"io/fs"
 	"net"
@@ -49,6 +50,28 @@ type syncBuf struct {
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
+// currentCLI 把旧版写法的 extra（APA_URL、APA_TOKEN、APA_SESSION 等）换成当前 CLI 的钥匙文件与全局参数（isolation.CLI）。
+func currentCLI(t testing.TB, home string, extra, args []string) ([]string, []string) {
+	t.Helper()
+	var url, tok string
+	var rest []string
+	for _, kv := range extra {
+		switch k, v, _ := strings.Cut(kv, "="); k {
+		case "APA_URL":
+			url = v
+		case "APA_TOKEN":
+			tok = v
+		default:
+			rest = append(rest, kv)
+		}
+	}
+	env, lead, err := isolation.CLI(home, url, tok, rest...)
+	if err != nil {
+		t.Fatalf("当前 CLI 的环境: %v", err)
+	}
+	return env, append(lead, args...)
+}
+
 func cleanEnv(home string, extra ...string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
@@ -60,11 +83,16 @@ func cleanEnv(home string, extra ...string) []string {
 	return append(env, extra...)
 }
 
-// run 以 bin 在数据目录 home 上运行 apa 子命令；extra 为附加环境（APA_URL、APA_TOKEN 等）。
+// run 以 bin 在数据目录 home 上运行 apa 子命令；extra 按旧版 CLI 的写法给出地址与钥匙（APA_URL、APA_TOKEN、APA_SESSION）。
+// 旧版二进制照旧从环境读它们；待测的当前二进制只从钥匙文件读（§17.4），这里换成 home 下的钥匙文件与 --as、--session。
 func (l *lab) run(bin, home string, extra []string, args ...string) baseline.Result {
 	l.t.Helper()
+	env := cleanEnv(home, extra...)
+	if bin == l.apaBin() {
+		env, args = currentCLI(l.t, home, extra, args)
+	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = cleanEnv(home, extra...)
+	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	done := make(chan error, 1)

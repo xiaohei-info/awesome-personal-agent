@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"io"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 type inst struct {
 	t       *testing.T
 	bin     string
+	current bool // 待测的当前二进制：钥匙只从文件读（§17.4）；旧版二进制照旧读 APA_URL、APA_TOKEN
 	home    string
 	URL     string
 	p       *baseline.Proc
@@ -33,7 +35,7 @@ type inst struct {
 }
 
 // startInst 把夹具副本的监听改为本机空闲端口（保留其余配置，extra 追加到末尾）并启动 bin serve。
-func startInst(t *testing.T, bin, home, extra string) *inst {
+func startInst(t *testing.T, bin, home, extra string, current bool) *inst {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -55,7 +57,7 @@ func startInst(t *testing.T, bin, home, extra string) *inst {
 	}
 	lines = append([]string{"listen: " + addr}, lines...)
 	writeFile(t, cfg, strings.Join(lines, "\n")+"\n"+extra)
-	i := &inst{t: t, bin: bin, home: home, URL: "http://" + addr}
+	i := &inst{t: t, bin: bin, home: home, URL: "http://" + addr, current: current}
 	cmd := exec.Command(bin, "serve")
 	cmd.Env = append(os.Environ(), "APA_HOME="+home)
 	out, _ := cmd.StdoutPipe()
@@ -135,11 +137,20 @@ func (i *inst) api(method, path, body, token string) (int, string) {
 	return i.req(method, path, body, token, false)
 }
 
-// apa 以 token 运行 CLI（同一份 APA_HOME 与 APA_URL）。
+// apa 以 token 运行 CLI（同一份 APA_HOME、同一个实例）：当前二进制用 home 下的钥匙文件与 --as，旧版二进制照旧用环境变量。
 func (i *inst) apa(token string, args ...string) (int, string) {
 	i.t.Helper()
+	env := append(os.Environ(), "APA_HOME="+i.home, "APA_URL="+i.URL, "APA_TOKEN="+token)
+	if i.current {
+		var lead []string
+		var err error
+		if env, lead, err = isolation.CLI(i.home, i.URL, token); err != nil {
+			i.t.Fatal(err)
+		}
+		args = append(lead, args...)
+	}
 	cmd := exec.Command(i.bin, args...)
-	cmd.Env = append(os.Environ(), "APA_HOME="+i.home, "APA_URL="+i.URL, "APA_TOKEN="+token)
+	cmd.Env = env
 	out, err := cmd.Output()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {

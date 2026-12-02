@@ -44,7 +44,7 @@ type Env struct {
 	T    testing.TB
 	Root string // 测试专用根目录，APA_HOME 在其内
 	Home string // APA_HOME
-	URL  string // APA_URL
+	URL  string // 内核地址（钥匙文件里的 url）
 	// WebSecret 是 Web 登录口令；缺省为 Password，在账本夹具上启动时是夹具自己的口令（ServeFixture）。
 	WebSecret string
 	Bin       map[string]string // apa（-tags apa_testclock 测试构建）、stub-harness、tool-stub、telegram-ext 的可执行文件
@@ -69,6 +69,8 @@ type Env struct {
 	csrf     string
 	ownerURL string // OwnerApa 的本机转发层
 	fixtures int
+	// agentKeys 是 AgentKey 签过的各 Agent 的钥匙（harness → 明文），同一个 Agent 只签一次。
+	agentKeys map[string]string
 }
 
 type syncBuf struct {
@@ -236,6 +238,29 @@ func Setup(t testing.TB) *Env {
 	return e
 }
 
+// AgentKey 在 Web 签一把归属 harness 的内部 delegate 钥匙（同本人给一个 Agent 签常驻钥匙），存成本环境下的
+// keys/<harness>.json：以 APA_AGENT=<harness> 运行的进程（如运行里的包装脚本）用它。返回明文。
+func (e *Env) AgentKey(harness string) string {
+	e.T.Helper()
+	if k := e.agentKeys[harness]; k != "" {
+		return k
+	}
+	var out struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal([]byte(e.webOK("POST", "/v1/settings/tokens", `{"kind":"delegate","audience":"internal","label":"agent-`+harness+`","harness":"`+harness+`"}`, 201)), &out); err != nil || out.Secret == "" {
+		e.fatal("签发 %s 的钥匙: %v", harness, err)
+	}
+	if err := isolation.Agent(e.Home, harness, e.URL, out.Secret); err != nil {
+		e.fatal("写 %s 的钥匙文件: %v", harness, err)
+	}
+	if e.agentKeys == nil {
+		e.agentKeys = map[string]string{}
+	}
+	e.agentKeys[harness] = out.Secret
+	return out.Secret
+}
+
 // AgentHarness 是 DEL 所属的 Agent（声明）：只为它的权限卡声明，只读一档，不是任何流程的默认宿主。
 const AgentHarness = "acc-agent"
 
@@ -273,20 +298,24 @@ func (e *Env) fatal(format string, a ...any) {
 	e.T.Fatalf(format, a...)
 }
 
-// env 是拉起 apa 的环境：不带继承的 APA_ 变量，只指向本环境；会连到线上时直接失败（isolation.Check）。
-func (e *Env) env(url, token string) []string {
-	extra := []string{"APA_HOME=" + e.Home, "APA_URL=" + url}
-	if token != "" {
-		extra = append(extra, "APA_TOKEN="+token)
-	}
-	env, err := isolation.Env(extra...)
+// env 是拉起 apa 的环境与选钥匙的全局参数：不带继承的 APA_ 变量，APA_HOME 指向本环境；token 非空时把 url 与 token 存成
+// 本环境下的一把钥匙（同 apa login --as），返回 --as <名字>（§17.4）。会连到线上时直接失败（isolation.Check）。
+func (e *Env) env(url, token string) ([]string, []string) {
+	env, err := isolation.Env("APA_HOME=" + e.Home)
 	if err != nil {
 		e.fatal("拒绝拉起 apa: %v", err)
 	}
-	return env
+	if token == "" {
+		return env, nil
+	}
+	as, err := isolation.As(e.Home, url, token)
+	if err != nil {
+		e.fatal("写钥匙文件: %v", err)
+	}
+	return env, as
 }
 
-// Apa 以 token 运行 apa 子命令（APA_HOME 与 APA_URL 指向本环境），stdin 可为空。
+// Apa 以 token 运行 apa 子命令（APA_HOME 指向本环境，token 存成本环境下的一把钥匙经 --as 选用），stdin 可为空。
 func (e *Env) Apa(token, stdin string, args ...string) Result {
 	e.T.Helper()
 	return e.apaAt(e.URL, token, stdin, args...)
@@ -342,8 +371,9 @@ func (e *Env) apaAt(url, token, stdin string, args ...string) Result {
 	e.T.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e.Bin["apa"], args...)
-	cmd.Env = e.env(url, token)
+	env, as := e.env(url, token)
+	cmd := exec.CommandContext(ctx, e.Bin["apa"], append(as, args...)...)
+	cmd.Env = env
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -415,7 +445,7 @@ func (e *Env) startServe(port string) {
 	e.T.Helper()
 	e.logs = &syncBuf{}
 	e.srv = exec.Command(e.Bin["apa"], "serve")
-	e.srv.Env = e.env(e.URL, "")
+	e.srv.Env, _ = e.env(e.URL, "")
 	if e.ToolBin != "" { // 来源程序继承内核的 PATH：把工具替身目录放在最前
 		e.srv.Env = append(e.srv.Env, "PATH="+e.ToolBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"net/url"
 	"os"
 	"os/exec"
@@ -221,8 +222,12 @@ func (f *fx) legacyJudgeEvents(t *testing.T) {
 		t.Fatalf("夹具里应有被旧级联忽略的来源事件（带 v0.1 run.finished category: judge）")
 	}
 	runApa := func(token string, args ...string) (string, int) {
-		cmd := exec.Command(f.Bin["apa"], args...)
-		cmd.Env = append(os.Environ(), "APA_HOME="+fx.Home, "APA_URL="+srv.Base, "APA_TOKEN="+token)
+		env, lead, err := isolation.CLI(fx.Home, srv.Base, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(f.Bin["apa"], append(lead, args...)...)
+		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		code := 0
 		if ee, ok := err.(*exec.ExitError); ok {

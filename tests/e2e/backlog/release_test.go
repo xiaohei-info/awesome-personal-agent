@@ -5,7 +5,7 @@ package backlog
 import (
 	"cmp"
 	"encoding/json"
-	"os"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -472,8 +472,12 @@ func TestBacklogReleaseFlow(t *testing.T) {
 		wg.Add(1)
 		go func() { // 进程被杀后这条命令失败，退出码不重要
 			defer wg.Done()
-			cmd := exec.Command(k.Bin["apa"], "source", "backlog", "rejudge", "--evidence", words)
-			cmd.Env = append(os.Environ(), "APA_HOME="+k.Home, "APA_URL="+k.URL, "APA_TOKEN="+k.DEL, "APA_SESSION=e2e-session", "APA_SESSION_KIND=direct")
+			env, lead, err := isolation.CLI(k.Home, k.URL, k.DEL, "APA_SESSION=e2e-session")
+			if err != nil {
+				return
+			}
+			cmd := exec.Command(k.Bin["apa"], append(lead, "source", "backlog", "rejudge", "--evidence", words)...)
+			cmd.Env = env
 			_ = cmd.Run()
 		}()
 		if !k.WaitFor(60*time.Second, func() bool { return len(k.all("pending")) > 0 }) {

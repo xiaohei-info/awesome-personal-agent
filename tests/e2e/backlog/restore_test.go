@@ -47,7 +47,7 @@ func (k *kit) setConfig(key, value string) {
 	k.must(os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
 }
 
-// runCredential 经内核真实拉起一次无头运行替身，返回运行进程拿到的运行凭据（APA_TOKEN）。
+// runCredential 经内核真实拉起一次无头运行替身（挂起），返回运行所属 Agent（acc-stub）自己的钥匙：运行在途期间它按后台口径判。
 func (k *kit) runCredential() string {
 	k.t.Helper()
 	k.webOK("POST", "/v1/settings/executors", `{"id":"work-host.cli","kind":"external-cli"}`, 200)
@@ -56,11 +56,9 @@ func (k *kit) runCredential() string {
 	k.Projects["acc-open"] = out.ID
 	k.DeclareStubHarness()
 	k.EnableStubRuns()
-	_, _, env := k.StubRun("hang")
-	if env["APA_TOKEN"] == "" {
-		k.t.Fatalf("运行环境里没有 APA_TOKEN: %v", env)
-	}
-	return env["APA_TOKEN"]
+	key := k.AgentKey("acc-stub")
+	k.StubRun("hang")
+	return key
 }
 
 // TestBacklogRestoreFlow 是 flow-backlog-restore：本人把 v0.1 旧级联误丢的事件先预览再放回积压，只经四步交新的级联重判，重复执行不再放回。

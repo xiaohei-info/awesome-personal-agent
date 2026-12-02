@@ -6,7 +6,7 @@ package linkmaterial
 
 import (
 	"encoding/json"
-	"os"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"os/exec"
 	"strings"
 	"testing"
@@ -126,14 +126,17 @@ func (f *fx) delegated(title, project string) (parent, child string) {
 	return
 }
 
-// harnessReport 让 STUB_HARNESS 替身以 WRK 的运行身份发一次回执：它执行 `apa report <child> --outcome … --link …`（真实 CLI）。
+// harnessReport 让 STUB_HARNESS 替身以 WRK 发一次回执：它执行 `apa --as <WRK 的钥匙> report <child> --outcome … --link …`（真实 CLI）。
 func (f *fx) harnessReport(child, outcome string, links ...string) {
 	f.t.Helper()
 	cmd := exec.Command(f.Bin["stub-harness"])
 	cmd.Dir = f.t.TempDir()
-	cmd.Env = append(os.Environ(), "APA_HOME="+f.Home, "APA_URL="+f.URL, "APA_TOKEN="+f.WRK,
-		"STUB_HARNESS_MODE=receipt", "STUB_HARNESS_RUN_DIR="+cmd.Dir,
-		"STUB_HARNESS_RECEIPT_CMD="+f.Bin["apa"]+" report "+child+" --outcome "+outcome+" --summary acc-receipt --reason acc-reason",
+	env, as, err := isolation.CLI(f.Home, f.URL, f.WRK)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	cmd.Env = append(env, "STUB_HARNESS_MODE=receipt", "STUB_HARNESS_RUN_DIR="+cmd.Dir,
+		"STUB_HARNESS_RECEIPT_CMD="+f.Bin["apa"]+" "+strings.Join(as, " ")+" report "+child+" --outcome "+outcome+" --summary acc-receipt --reason acc-reason",
 		"STUB_HARNESS_RECEIPT_LINKS="+strings.Join(links, ","))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		f.t.Fatalf("替身 harness 回执 %s %v 失败: %v\n%s", outcome, links, err, out)

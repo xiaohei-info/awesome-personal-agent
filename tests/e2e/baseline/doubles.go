@@ -207,7 +207,7 @@ func (e *Env) StartChannelExt() *fakebot.Bot {
 		e.fatal("fakebot: %v", err)
 	}
 	cmd := exec.Command(e.Bin["telegram-ext"])
-	cmd.Env = append(os.Environ(), "APA_URL="+e.URL, "APA_EXT_KEY="+e.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
+	cmd.Env = append(os.Environ(), "APA_EXT_URL="+e.URL, "APA_EXT_KEY="+e.CHAN, "TG_BOT=1:acc", "TG_CHAT=1", "TG_API="+bot.URL,
 		"APA_EXT_STATE="+filepath.Join(e.Root, "ext-telegram.json"))
 	logs := &syncBuf{}
 	cmd.Stdout, cmd.Stderr = logs, logs

@@ -144,25 +144,24 @@ func TestFlowCommandRegistration(t *testing.T) {
 		k.waitFor("确认后命令被拉起", 20*time.Second, func() bool { return exists(marker) })
 	})
 
-	k.step("ACT-CMD-03 运行凭据提交的声明只进待确认", func(t *testing.T) {
+	k.step("ACT-CMD-03 后台运行里提交的声明只进待确认", func(t *testing.T) {
 		k.webOK("PUT", "/v1/settings/policy", `{"default_executor":"acc-stub","main_executor":"acc-stub"}`, 200) // 无头运行替身，已确认
+		token := k.AgentKey("acc-stub") // 运行所属 Agent 自己的钥匙：运行不再拿到任何凭据
 		k.triggerRun()
-		var token string
 		k.waitFor("后台运行写出它收到的环境变量", 20*time.Second, func() bool {
 			files, _ := filepath.Glob(filepath.Join(k.Home, "runs", "*", "stub-harness-env.json"))
 			for _, f := range files {
 				var env map[string]string
-				if raw, err := os.ReadFile(f); err == nil && json.Unmarshal(raw, &env) == nil && env["APA_TOKEN"] != "" && env["APA_RUN"] != "" {
-					token = env["APA_TOKEN"]
-					return true
+				if raw, err := os.ReadFile(f); err == nil && json.Unmarshal(raw, &env) == nil {
+					return env["APA_TOKEN"] == "" && env["APA_URL"] == ""
 				}
 			}
 			return false
 		})
-		// 运行凭据只带身份：与所属 Agent 的钥匙一样能提交声明，但声明要本人确认才生效。
-		k.expect("运行凭据读账本", k.Apa(token, "", "inbox"), 0)
+		// 运行里用所属 Agent 的钥匙：能提交声明，但声明要本人确认才生效。
+		k.expect("运行所属 Agent 的钥匙读账本", k.Apa(token, "", "inbox"), 0)
 		r := k.Apa(token, declaration("acc-from-run", filepath.Join(work, "from-run.ran")), "declare", "-")
-		k.expect("运行凭据 apa declare", r, 0)
+		k.expect("运行所属 Agent 的钥匙 apa declare", r, 0)
 		if cmds := k.webOK("GET", "/v1/settings/commands", "", 200); strings.Contains(cmds, "acc-from-run") {
 			t.Errorf("未确认的声明不应生效: %s", cmds)
 		}

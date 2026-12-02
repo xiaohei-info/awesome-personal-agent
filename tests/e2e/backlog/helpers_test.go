@@ -7,8 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -233,12 +233,15 @@ func (k *kit) run(token string, env []string, args ...string) baseline.Result {
 	k.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, k.Bin["apa"], args...)
-	cmd.Env = append(os.Environ(), "APA_HOME="+k.Home, "APA_URL="+k.URL, "APA_TOKEN="+token)
-	cmd.Env = append(cmd.Env, env...)
+	env, lead, err := isolation.CLI(k.Home, k.URL, token, env...)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, k.Bin["apa"], append(lead, args...)...)
+	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
+	err = cmd.Run()
 	r := baseline.Result{Stdout: out.String(), Stderr: errb.String()}
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.Code = ee.ExitCode()

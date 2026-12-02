@@ -150,8 +150,9 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// declareHarness 声明一个包装脚本作为 harness：按开关文件决定行为——先执行 SCRIPT（以运行者身份调 CLI，
-// 环境来自内核注入的 APA_RUN、APA_TOKEN），再交给 stub-harness 按 MODE 收尾（summary-only、hang、exit1）。
+// declareHarness 声明一个包装脚本作为 harness：按开关文件决定行为——先执行 SCRIPT（以运行所属 Agent 的钥匙调 CLI：
+// 声明命令以 env APA_AGENT=<声明名> 拉起包装脚本，同 herdr 声明的 --env，§17.4；内核不注入任何身份变量），
+// 再交给 stub-harness 按 MODE 收尾（summary-only、hang、exit1）。
 func (f *fx) declareHarness() {
 	f.conf = filepath.Join(f.Root, "stub.conf")
 	f.out = filepath.Join(f.Root, "out")
@@ -163,7 +164,7 @@ printf '%%s\n' "$@" > args.txt
 env > env.txt
 export APA="%s" OUT=%q
 # 会话 id：每次运行各自一个；带 --resume 时沿用被续接的会话 id（与真实 harness 同行为）。
-SID="sess-$APA_RUN"; prev=""
+SID="sess-$(basename "$PWD")"; prev=""
 for a in "$@"; do [ "$prev" = "--resume" ] && SID="$a"; prev="$a"; done
 export STUB_HARNESS_SESSION_ID="$SID"
 if [ -n "$LOSE_SESSION" ] && printf '%%s' "$*" | grep -q -- '--resume'; then
@@ -180,11 +181,13 @@ exec %q "$@"
 	f.mode("summary-only", "")
 	f.declare(harness, wrapper, "{prompt}", true)
 	f.declare(harnessNoResume, wrapper, "{prompt}", false)
+	f.AgentKey(harness)
+	f.AgentKey(harnessNoResume)
 }
 
 func (f *fx) declare(name, wrapper, arg string, resume bool) {
 	h := map[string]any{
-		"command":     []string{wrapper, arg},
+		"command":     []string{"env", "APA_AGENT=" + name, wrapper, arg},
 		"session":     map[string]any{"extract": "$.session_id"},
 		"access":      map[string]any{"read": []string{"--access=read"}, "edit": []string{"--access=edit"}, "full": []string{"--access=full"}},
 		"exit_codes":  map[string]any{"ok": []int{0}, "session_missing": []int{1}},

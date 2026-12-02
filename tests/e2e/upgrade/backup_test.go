@@ -174,8 +174,9 @@ func TestBackupRestore(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 1; i <= 50; i++ {
-				cmd := exec.Command(e.Bin["apa"], "item", "add", "--kind", "task", "--title", fmt.Sprintf("bak-%d", i), "--project", e.Projects["acc-open"])
-				cmd.Env = cleanEnv(e.Home, "APA_URL="+e.URL, "APA_TOKEN="+e.WRK)
+				env, args := currentCLI(t, e.Home, []string{"APA_URL=" + e.URL, "APA_TOKEN=" + e.WRK}, []string{"item", "add", "--kind", "task", "--title", fmt.Sprintf("bak-%d", i), "--project", e.Projects["acc-open"]})
+				cmd := exec.Command(e.Bin["apa"], args...)
+				cmd.Env = env
 				var out bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &out, &out
 				if err := cmd.Run(); err != nil {

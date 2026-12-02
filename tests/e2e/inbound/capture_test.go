@@ -172,28 +172,8 @@ func TestFlowCapture(t *testing.T) {
 		eq(t, "第二次 cap-two 判断请求数", len(k.clsAbout("cap-two")), 0)
 	})
 
-	k.step("ACT-CAP-10 运行身份下不生效", func(t *testing.T) {
-		k.EnableStubRuns()
-		_, _, env := k.StubRun("hang")
-		tok, run := env["APA_TOKEN"], env["APA_RUN"]
-		if tok == "" || run == "" {
-			t.Fatalf("取不到运行凭据: %v", env)
-		}
-		before, seen := len(k.proposed()), k.captureIDs(open)
-		k.clear()
-		body, _ := json.Marshal(map[string]any{"text": "cap-run 记一下要买票", "project": open})
-		r := k.APIRaw("POST", "/v1/capture", string(body), tok)
-		var out captureResp
-		_ = json.Unmarshal([]byte(r.Body), &out)
-		if r.Code != 200 || out.Captured || out.Reason == "" {
-			t.Fatalf("运行身份应返回 200 {captured:false, reason}: %d %s", r.Code, r.Body)
-		}
-		quiet()
-		eq(t, "内部来源事件数", len(k.captureEvents(open)), len(seen))
-		eq(t, "建议流条数", len(k.proposed()), before)
-		eq(t, "CLS_LOG 含 cap-run 的批次", len(k.clsAbout("cap-run")), 0)
-		eq(t, "MODEL_LOG 含 cap-run 的请求", k.modelAny("cap-run"), 0)
-	})
+	// ACT-CAP-10（2026-12-02 改写）：内核不再按调用者区分捕获；APA 拉起的无头会话不捕获由宿主插件负责（插件不对自己包装程序建的
+	// 会话做捕获，见 plugins/alma 的 isBoundRun 与 plugins/hermes 的 headless_run 分类及其测试）。
 
 	// 2026-11-26 改写（权限卡，§14.6）：对话捕获与其他来源一样，Web 登录与内部受众的钥匙可读，外部受众的钥匙读不到。
 	k.step("ACT-CAP-11 捕获的原文对内部受众可见，外部钥匙读不到", func(t *testing.T) {

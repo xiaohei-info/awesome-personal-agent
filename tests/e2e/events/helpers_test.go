@@ -10,7 +10,7 @@ package events
 import (
 	"bytes"
 	"encoding/json"
-	"os"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -155,8 +155,21 @@ type proc struct {
 func (f *fx) start(env []string, args ...string) *proc {
 	f.t.Helper()
 	p := &proc{out: &syncBuf{}, done: make(chan struct{}), t: f.t}
-	p.cmd = exec.Command(f.Bin["apa"], args...)
-	p.cmd.Env = append(os.Environ(), append([]string{"APA_HOME=" + f.Home, "APA_URL=" + f.URL}, env...)...)
+	token := ""
+	var rest []string
+	for _, kv := range env { // 调用方按旧写法给 APA_TOKEN；当前 CLI 只从钥匙文件读（isolation.CLI）
+		if v, ok := strings.CutPrefix(kv, "APA_TOKEN="); ok {
+			token = v
+		} else {
+			rest = append(rest, kv)
+		}
+	}
+	cliEnv, lead, err := isolation.CLI(f.Home, f.URL, token, rest...)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	p.cmd = exec.Command(f.Bin["apa"], append(lead, args...)...)
+	p.cmd.Env = cliEnv
 	p.cmd.Dir = repoRoot()
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

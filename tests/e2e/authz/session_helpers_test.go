@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -18,27 +18,22 @@ import (
 
 const exitBasis = 23 // 档位未放开（tier_closed，§14.3）
 
-// run 以完全受控的环境运行 apa：继承进程环境里除 APA_* 以外的部分，只带 APA_HOME、APA_URL、APA_TOKEN 和 extra。
-// 用来证明调用方自报的环境（会话类型、宿主名、会话引用）不参与判定。
+// run 以完全受控的环境运行 apa：继承进程环境里除 APA_* 以外的部分，只带 APA_HOME（钥匙存成其下的文件经 --as 选用）和 extra。
+// 用来证明调用方自报的东西（会话类型、宿主名、会话引用）不参与判定。
 func (k *kit) run(token string, extra []string, args ...string) baseline.Result {
 	k.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, k.Bin["apa"], args...)
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "APA_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
+	env, lead, err := isolation.CLI(k.Home, k.URL, token, extra...)
+	if err != nil {
+		k.t.Fatal(err)
 	}
-	cmd.Env = append(cmd.Env, "APA_HOME="+k.Home, "APA_URL="+k.URL)
-	if token != "" {
-		cmd.Env = append(cmd.Env, "APA_TOKEN="+token)
-	}
-	cmd.Env = append(cmd.Env, extra...)
+	cmd := exec.CommandContext(ctx, k.Bin["apa"], append(lead, args...)...)
+	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	r := baseline.Result{}
-	err := cmd.Run()
+	err = cmd.Run()
 	r.Stdout, r.Stderr = out.String(), errb.String()
 	if ee, ok := err.(*exec.ExitError); ok {
 		r.Code = ee.ExitCode()

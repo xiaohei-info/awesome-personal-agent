@@ -81,8 +81,8 @@ func TestFlowBgResume(t *testing.T) {
 				t.Errorf("续接参数缺少 %q:\n%s", want, args)
 			}
 		}
-		if tok := f.runEnv(next.ID, "APA_TOKEN"); tok == "" || tok == f.runEnv(first.ID, "APA_TOKEN") {
-			t.Errorf("续接应使用新的运行凭据")
+		if v := f.runEnv(next.ID, "APA_TOKEN"); v != "" {
+			t.Errorf("续接的运行也不应拿到任何凭据: %s", v)
 		}
 		time.Sleep(3 * time.Second) // 事件规则随后命中时应跳过
 		eq(t, "没有重复拉起，Run 数", len(f.runsOf(item)), 2)
