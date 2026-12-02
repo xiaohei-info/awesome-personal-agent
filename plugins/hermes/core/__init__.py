@@ -1,7 +1,7 @@
 """APA core plugin for Hermes: one submodule per capability, each exposing register(ctx)."""
-from . import instructions
+from . import instructions, key
 
-_SUBMODULES = (instructions,)
+_SUBMODULES = (instructions, key)
 
 
 def register(ctx):

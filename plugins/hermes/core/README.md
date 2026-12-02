@@ -10,6 +10,7 @@ or a read over 2 s yields no section and never blocks the session.
 Submodules:
 
 - `instructions`: the standing instructions (`apa guide --template`) as a system prompt section.
+- `key`: when Hermes' key file (`<APA_HOME>/keys/<agent>.json`) is not saved, a one-line section asking the model to tell the owner to issue a key in Web (Settings › Agents) and run `apa login --as <agent>`, plus a warning in the log; empty once the file exists.
 
 Settings (`plugins.entries.apa-core.settings` in Hermes' `config.yaml`), read by every APA plugin (`tools/session.py`):
 `agent`, the key name for `apa --as` (default `hermes`), and `apa_bin`, the `apa` executable (default `apa` on PATH).

@@ -37,7 +37,7 @@ def sections(core):
 
 def test_register_adds_the_instruction_section(core):
     s = sections(core)
-    assert set(s) == {"apa.instructions"}
+    assert set(s) == {"apa.instructions", "apa.key"}
     assert callable(s["apa.instructions"][0])
 
 
@@ -85,3 +85,15 @@ def test_hook_calls_name_the_key_and_the_session(core, tmp_path, monkeypatch, se
     monkeypatch.setitem(sys.modules, "gateway.session_context", mod)
     render = sections(core)["apa.instructions"][0]
     assert render({"session_id": "s1"}) == "--as hermes-work --session s1 guide --template"
+
+
+# 缺钥匙要说出来：本机没存 Hermes 的钥匙文件时，系统提示里带一句让模型转告本人去 Web 发钥匙并 apa login --as；存了就什么都不加。
+def test_missing_key_is_told_in_the_system_prompt(core, tmp_path, settings):
+    settings.agent("hermes-work")
+    render = sections(core)["apa.key"][0]
+    note = render({"session_id": "s1"})
+    assert "Settings › Agents" in note and "apa login --as hermes-work" in note
+    key = tmp_path / "apa-home" / "keys" / "hermes-work.json"
+    key.parent.mkdir(parents=True)
+    key.write_text('{"url":"http://127.0.0.1:1","token":"t"}')
+    assert render({"session_id": "s1"}) == ""

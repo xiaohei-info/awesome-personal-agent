@@ -50,7 +50,7 @@ On the Web console, **Settings › Agents**:
    It is a name, not a key or an address. Without it, a terminal `apa` uses the account's default login
    (`apa login` without `--as`).
 
-Check: `apa --as hermes whoami` names `keys/hermes.json` and the Hermes Agent.
+Check: `apa --as hermes whoami` names `keys/hermes.json` and the Hermes Agent. `apa doctor` warns when an Agent with a confirmed declaration has no key issued, no key file on this host, or a key file holding another Agent's key. Until the key file is saved, every Hermes session gets a one-line `[APA plugin]` note in its system prompt asking the model to tell you, and the gateway log has a warning.
 
 Hermes needs no other APA variable. The `apa` CLI refuses to run while `APA_URL` or `APA_TOKEN` is set (exit 2), so
 remove them from Hermes' `.env`, service unit or shell profile if an older setup put them there.
