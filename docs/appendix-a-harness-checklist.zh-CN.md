@@ -44,11 +44,12 @@
 - **做法**：装成真实目录，目录里的条目链到随 APA 二进制版本安装的插件目录（`~/.local/share/apa/plugins/<版本>/<宿主>/`），不要链到代码仓。升级用 `install.sh --if-linked` 重指，`apa doctor` 在链接指向别处时告警。上线后要求重启宿主并提示用户，不要自己尝试不重启热载。
 - **现成**：`plugins/alma/install.sh`、`plugins/hermes/install.sh`、`deploy/launchd/update.sh`、doctor 的插件链接检查。
 
-## A.7.8 派活记录的生命周期
-- **现象**：派活一直显示「正在跑」。
-- **根因**：没有事项、没有会话号的派活，结果与结束事件无处对应（Alma 上见事项 `itm_caf47f3169b4692b`）。
-- **插件**：保证每条运行都记事项与会话号，结果、失败、超时都有收尾写入；写入前校验句柄。
-- **现成**：Alma `plugins/alma/lib/dispatch.mjs`、`receipt.mjs`。Hermes `plugins/hermes/tools/dispatch.py`、`receipt`。
+## A.7.8 先定义认哪些派活，并给每条拿到句柄
+- **现象**：派活一直显示「正在跑」；或普通命令（比如搜代码时提到某个工具名）也留下派活记录。Alma 上见过：按字样匹配、没有句柄的幽灵记录（事项 `itm_caf47f3169b4692b`）。
+- **根因**：插件靠猜（例如按命令文本里的字样）认派活，又没有句柄；没有事项也没有句柄，结果回报、续接和对账判失联都无处挂。
+- **插件**：harness 若有自己的派活机制（原生子 agent、delegate 工具、调外部 agent 的命令等），插件必须自己定义怎么识别：只认插件明确定义了形状（工具名/命令形状）的调用，逐参数校验，不按命令文本里出现某些字样去模糊匹配。识别出的每条派活都要能拿到可回查的句柄（会话号、agent 名等，由插件按自身机制定义），结果回报、续接和对账判失联都靠它。识别不了或拿不到句柄的不自动记，交给模型显式用 `apa dispatch add` 记录。
+- **正例**：Hermes `apa-receipt` 只认 `delegate_task` 与 paseo 命令形状，带 paseo agent 名作句柄：`plugins/hermes/receipt/__init__.py`，形状定义在 `plugins/hermes/tools/dispatch.py`。
+- **反例**：Alma 今天的幽灵记录（按字样匹配、无句柄挂在正在跑）；相关形状在 `plugins/alma/lib/receipt.mjs`、`plugins/alma/lib/dispatch.mjs`，待收紧。
 
 ## A.7.9 Hermes 接入方运维注意（非插件代码要求）
 - ACP 只是客户端，回合跑在网关。
