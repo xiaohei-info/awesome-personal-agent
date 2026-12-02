@@ -201,7 +201,12 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID string, remote boo
 	b.WriteString("\n\n" + shell.Open + "\n" + shell.Truth + domain.T("\n子事项：", "\nChild item: ") + oneLine(child.Title) + "\n")
 	p, perr := items.Get(tx, parentID)
 	if perr == nil {
-		b.WriteString(domain.T("所属事项：", "Parent item: ") + parentID + " " + oneLine(p.Title) + "\n")
+		b.WriteString(domain.T("所属事项（父事项，网页 /items/"+parentID+"）：", "Parent item (web /items/"+parentID+"): ") + parentID + " " + oneLine(p.Title) + "\n")
+		if remote {
+			b.WriteString(domain.T("以上是所属事项的信息，先读它（正文在下）。\n", "This is the parent item; read it first (body below).\n"))
+		} else {
+			b.WriteString(domain.T("这是所属事项的信息，先读它：apa item show "+parentID+"。\n", "This is the parent item; read it first: apa item show "+parentID+".\n"))
+		}
 	}
 	mention := child.Origin != nil && child.Origin.Source == delegation.OriginMention
 	if mention {
