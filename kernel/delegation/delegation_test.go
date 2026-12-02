@@ -336,9 +336,24 @@ func TestReportValidation(t *testing.T) {
 		t.Fatalf("child = %+v", got)
 	}
 
-	// 同一个 PR 不能登记到两个事项（挂靠消息会被劫持）。
+	// 同一个 PR 已由别的事项登记：回执照常落库、证据里留着 PR，关联键仍归最先登记的事项（挂靠消息不被劫持）。
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "progress", Evidence{PR: "https://x/pr/1"}))
-	e.wantExit(t, domain.ExitConflict, e.as("WRK"), "delegate.report", rep(other, "progress", Evidence{PR: "https://x/pr/1"}))
+	e.must(t, e.as("WRK"), "delegate.report", rep(other, "done", Evidence{PR: " https://x/pr/1 "}))
+	if got := e.item(t, other); got.Phase != domain.PhaseDone {
+		t.Fatalf("a report on a PR another item registered still lands: %+v", got)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		if it, ok, err := Lookup(tx, "https://x/pr/1"); err != nil || !ok || it != child {
+			t.Errorf("the PR stays with the item that registered it: %q %v %v", it, ok, err)
+		}
+		rs, err := Reports(tx, other)
+		if err != nil || len(rs) != 1 || strings.TrimSpace(rs[0].Evidence.PR) != "https://x/pr/1" {
+			t.Errorf("the report keeps the PR as evidence: %+v %v", rs, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 终态的子事项照收回执，只留档（TestLateReportIsKeptWithoutChangingPhase）。
 	e.must(t, e.as("WRK"), "delegate.report", rep(child, "done", Evidence{PR: "https://x/pr/1"}))
@@ -781,7 +796,7 @@ func TestLateReportIsKeptWithoutChangingPhase(t *testing.T) {
 		p.Late == nil || p.Late.Outcome != OutcomeDone || p.Late.Evidence.PR != "https://x/pr/7" || p.Progress.Text != "s" {
 		t.Fatalf("the late report is kept on the child with its content: %s %s %s", last.Type, last.Object, last.Payload)
 	}
-	if err := e.st.View(context.Background(), func(tx *store.Tx) error {
+	if err := e.st.View(bg, func(tx *store.Tx) error {
 		if _, ok, err := Lookup(tx, "https://x/pr/7"); err != nil || ok {
 			t.Errorf("a late report registers no PR: %v %v", ok, err)
 		}

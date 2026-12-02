@@ -105,11 +105,11 @@ func TestFlowFollowMessages(t *testing.T) {
 		if got := k.showItem(child).Title; got == "" {
 			t.Fatal("子事项读不出来")
 		}
-		// 同一个 PR 不能登记在第二个事项上，说明它已作为关联键登记在 child 上。
+		// 另一事项的回执带同一个 PR（如合并它的后续任务）照常落库，关联键仍归 child：ACT-MSG-02 的评论挂靠到 child。
 		other := k.idOf("item add", k.Apa(k.DEL, "", "item", "add", "--kind", "task", "--title", "另一个", "--phase", "open",
 			"--project", k.Projects["acc-work"]))
 		dup := k.idOf("delegate", k.Apa(k.DEL, "", "delegate", "--parent", other, "--assignee", workHost))
-		k.expect("同一 PR 登记到另一事项", k.Apa(k.WRK, "", "report", dup, "--outcome", "progress", "--summary", "x", "--pr", pr1), exitConflict)
+		k.expect("另一事项回执同一 PR", k.Apa(k.WRK, "", "report", dup, "--outcome", "progress", "--summary", "x", "--pr", pr1), 0)
 	})
 
 	k.step("ACT-MSG-02 新评论挂靠原事项", func(t *testing.T) {
