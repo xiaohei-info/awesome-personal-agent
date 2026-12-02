@@ -133,6 +133,44 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 	}
 }
 
+// 后续任务（合并、部署、复审）在 stdout 回报一个已由别的事项登记的 PR：兜底回执照常落库、子事项 done，
+// 不被记成"卡住"；PR 关联键仍归最先登记它的事项。
+func TestFallbackReportOnAPRAnotherItemRegistered(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.declareStartable()
+	const pr = "https://git.example/o/r/pull/7"
+	script := `printf '{"outcome":"done","summary":"did it","pr":"` + pr + `"}\n'` + "\n"
+	if err := os.WriteFile(filepath.Join(e.dir, "px.sh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := func(title string) string {
+		parent := e.newItem(title, nil, nil)
+		e.open(parent)
+		var out struct{ ID string }
+		_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "start": true}).Value, &out)
+		e.waitResult()
+		return out.ID
+	}
+	first, merge := start("open the PR"), start("merge the PR")
+
+	if c := e.item(merge); c.Phase != domain.PhaseDone || strings.HasPrefix(c.StatusLabel, "blocked: ") {
+		t.Fatalf("the stdout report lands on the follow-up item: %s %q", c.Phase, c.StatusLabel)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		if owner, ok, err := delegation.Lookup(tx, pr); err != nil || !ok || owner != first {
+			t.Errorf("the PR stays with the item that registered it first: %q %v %v", owner, ok, err)
+		}
+		rs, err := delegation.Reports(tx, merge)
+		if err != nil || len(rs) != 1 || rs[0].Outcome != delegation.OutcomeDone || rs[0].Evidence.PR != pr {
+			t.Errorf("one done report with the PR as evidence, no stuck report: %+v %v", rs, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // 远端资料的字数上限：所属事项正文与讨论共用，先丢最早的发言，仍超再截正文，并标明截断。
 func TestRemoteMaterialsFitTheBudget(t *testing.T) {
 	line := strings.Repeat("话", 1000)

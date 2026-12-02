@@ -13,7 +13,8 @@
 // 回执把子事项推到 done 时在同一事务里完成；子事项经 item.transition 等命令被丢弃或完成时，由提交后的
 // 订阅者经 delegate.settle 命令补上，失败交给 Options.OnError，不吞错。
 //
-// 回执里的 PR 登记为关联键（delegation_link），供跟进消息挂靠（kernel-followmsg）按 Lookup 查事项。
+// 回执里的 PR 登记为关联键（delegation_link），供跟进消息挂靠（kernel-followmsg）按 Lookup 查事项；
+// 已由别的事项登记的 PR 不改归属，回执照常落库。
 // 本包不写别人的表：事项投影经 items.Create / items.Revise，事件经命令管线。
 package delegation
 
@@ -466,7 +467,7 @@ func report() command.Spec {
 			if err != nil {
 				return err
 			}
-			return checkReport(tx, child, v)
+			return checkReport(child, v)
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Tx, c.Input)
@@ -494,6 +495,8 @@ func report() command.Spec {
 			if snap, err = withReport(snap, v.Report); err != nil {
 				return nil, err
 			}
+			// The first item to register a PR keeps it: a later report on the same PR from another item (merge, deploy,
+			// review) is recorded with the PR in its evidence, and follow-up messages on the PR stay with the first item.
 			if pr := strings.TrimSpace(v.Evidence.PR); pr != "" {
 				if _, err := c.Tx.Exec("INSERT OR IGNORE INTO delegation_link (ref, item) VALUES (?, ?)", pr, child.ID); err != nil {
 					return nil, err
@@ -604,7 +607,7 @@ func reportable(tx *store.Tx, id string) (domain.Item, error) {
 	return items.Get(tx, id)
 }
 
-func checkReport(tx *store.Tx, child domain.Item, v reportIn) error {
+func checkReport(child domain.Item, v reportIn) error {
 	switch v.Outcome {
 	case OutcomeProgress, OutcomeDone, OutcomeBlocked:
 	default:
@@ -628,13 +631,6 @@ func checkReport(tx *store.Tx, child domain.Item, v reportIn) error {
 	// 其他事项（任务型运行写回的目标）报 done 仍要结果证据，结果写在账本里的由内核代转（§8.4）。
 	if v.Outcome == OutcomeDone && child.Kind != domain.KindDelegation && v.Evidence.empty() {
 		return domain.NewError(domain.CodeInvalidRequest, "reporting done needs result evidence (pr, commit, branch, link or file)", "report progress or blocked instead, or attach the result")
-	}
-	if pr := strings.TrimSpace(v.Evidence.PR); pr != "" {
-		if owner, ok, err := Lookup(tx, pr); err != nil {
-			return err
-		} else if ok && owner != child.ID {
-			return conflict("this PR is already registered for another item", "report the PR on the item that owns it")
-		}
 	}
 	return nil
 }
