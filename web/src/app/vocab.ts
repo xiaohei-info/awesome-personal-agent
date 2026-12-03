@@ -228,6 +228,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     tier_closed: { label: "它的权限卡上这一组没开" },
     out_of_scope: { label: "超出它的钥匙能碰的范围" },
     chain_depth_exceeded: { label: "连锁触发超过了设置的层数" },
+    distinct_object: { label: "这是另一件事，挂到旧事项下会没人处理，要另建建议" },
   },
   permissionGroup: {
     view: { label: "查看事项、材料和来源原文", hint: "读事项、项目、材料、来源原文（含对话）、运行与判断记录" },
@@ -653,6 +654,7 @@ const en: typeof zh = {
     tier_closed: { label: "This group is not allowed on its permission card" },
     out_of_scope: { label: "Outside what its key can reach" },
     chain_depth_exceeded: { label: "Chained triggers went past the set depth" },
+    distinct_object: { label: "This is another object; attached to the old item nobody would act on it, so it needs its own proposal" },
   },
   permissionGroup: {
     view: { label: "View items, materials and source content", hint: "Read items, projects, materials, source content (incl. chats), runs and judgments" },

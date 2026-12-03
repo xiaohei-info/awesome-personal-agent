@@ -28,7 +28,7 @@ func registerPropose(x *command.Executor) error {
 			v, err := parseDispose(in)
 			return authz.Object{ID: v.Event}, err
 		},
-		Validate: func(tx *store.Tx, o authz.Object, _ json.RawMessage) error {
+		Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
 			ev, err := runner.Event(tx, o.ID)
 			if err != nil {
 				return err
@@ -37,7 +37,8 @@ func registerPropose(x *command.Executor) error {
 			if d != domain.DispositionUnjudged && d != domain.DispositionExpired && d != domain.DispositionDigest && d != domain.DispositionReminded && !runner.Running(ev) {
 				return domain.NewError(domain.CodeConflict, "source event "+o.ID+" is "+string(d)+", not unjudged, digest, reminded or running in queue", "re-read the source event")
 			}
-			return nil
+			v, _ := parseDispose(in)
+			return checkRelated(tx, v.Related)
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parseDispose(c.Input)
@@ -62,6 +63,11 @@ func registerPropose(x *command.Executor) error {
 			if err := applyMerge(c, v.Event, v.Item, v.mergeFields); err != nil {
 				return nil, err
 			}
+			if v.Related != "" {
+				if err := relate(c, v.Item, v.Related, v.Event); err != nil {
+					return nil, err
+				}
+			}
 			if v.WouldAccept {
 				p, _ := json.Marshal(map[string]any{"rule": v.Rule, "item": v.Item, "would_do": "accept"})
 				if _, err := c.Emit(domain.Event{Type: rules.EvObserved, Object: v.Item, Reason: "observe: would auto-accept by " + v.Rule, Payload: p}); err != nil {
@@ -69,6 +75,9 @@ func registerPropose(x *command.Executor) error {
 				}
 			}
 			payload := map[string]any{"event": v.Event, "disposition": domain.DispositionProposed, "item": v.Item, "merged": v.Merge}
+			if v.Related != "" {
+				payload["related"] = v.Related
+			}
 			if runner.Running(ev) && ev.Judgment != "" { // 批处理建出的建议：判断一行跟着事项走（§15.1）
 				if err := addJudgmentRef(c.Tx, payload, ev.Judgment); err != nil {
 					return nil, err
@@ -80,6 +89,38 @@ func registerPropose(x *command.Executor) error {
 		}})
 }
 
+// checkRelated validates the item a new proposal is to be related to: it exists and is not closed.
+func checkRelated(tx *store.Tx, related string) error {
+	if related == "" {
+		return nil
+	}
+	it, err := items.Get(tx, related)
+	switch {
+	case err != nil:
+		return err
+	case it.Phase.Terminal():
+		return domain.NewError(domain.CodeConflict, "item "+related+" is closed", "relate the proposal to an open item, or leave --related out")
+	}
+	return nil
+}
+
+// relate records that the new proposal item continues the existing item related (`relates`, same write as item.relate),
+// so the event keeps its own action as a proposal and its link to the earlier matter (§9.4).
+func relate(c *command.Ctx, item, related, event string) error {
+	if item == related { // 合并键把事件并进了它要关联的那条建议本身
+		return nil
+	}
+	snap, added, err := items.Relate(c.Tx, item, related, domain.RelRelates, c.Now())
+	if err != nil || !added {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, item); err != nil { // 建议不是本命令的授权对象
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: item, Reason: "related to " + related + " by source event " + event, Payload: snap})
+	return err
+}
+
 // ProposeUnjudged 以 id 的身份把未判定事件转为 proposed 事项，返回更新后的来源事件。kind 与项目沿用命中的规则，
 // 缺省 task、不归项目。事项与处置是两条命令：中途失败时事件仍在积压里，重试接回已建事项。
 func (s *Service) ProposeUnjudged(ctx context.Context, id command.Identity, event string) (domain.SourceEvent, error) {
@@ -88,10 +129,23 @@ func (s *Service) ProposeUnjudged(ctx context.Context, id command.Identity, even
 
 // ProposeInto 把处于处理中、未判定或 digest 的来源事件转为建议；into 非空时并入该已有建议并保留来源留痕（§9.3）。
 func (s *Service) ProposeInto(ctx context.Context, id command.Identity, event, into string) (domain.SourceEvent, error) {
+	return s.propose(ctx, id, event, into, "")
+}
+
+// ProposeRelated turns the source event into a new proposal related to the open item related (`relates`): for an event
+// that continues an existing item but needs its own action, such as a new object to review or answer (§9.4).
+func (s *Service) ProposeRelated(ctx context.Context, id command.Identity, event, related string) (domain.SourceEvent, error) {
+	if strings.TrimSpace(related) == "" {
+		return domain.SourceEvent{}, invalid("related item is required")
+	}
+	return s.propose(ctx, id, event, "", strings.TrimSpace(related))
+}
+
+func (s *Service) propose(ctx context.Context, id command.Identity, event, into, related string) (domain.SourceEvent, error) {
 	s.proposing.Lock()
 	defer s.proposing.Unlock()
-	// 先过授权：item.create 对任何凭据开放，放到后面会让被拒绝的调用者留下事项。
-	if _, err := s.do(ctx, id, "", "", CmdProposeUnjudged, disposeIn{Event: event}, command.Chain{}); err != nil {
+	// 先过授权：item.create 对任何凭据开放，放到后面会让被拒绝的调用者留下事项。关联事项也在这里先验，不留下孤立的建议。
+	if _, err := s.do(ctx, id, "", "", CmdProposeUnjudged, disposeIn{Event: event, Related: related}, command.Chain{}); err != nil {
 		return domain.SourceEvent{}, err
 	}
 	var (
@@ -137,7 +191,7 @@ func (s *Service) ProposeInto(ctx context.Context, id command.Identity, event, i
 	if strings.TrimSpace(into) != "" {
 		reason = "merged into proposal " + into
 	}
-	d := disposeIn{Event: event, Item: item, Rule: autoRule, WouldAccept: autoRule != "" && autoMode == rules.ModeObserve && !mf.Merge, Reason: reason, mergeFields: mf}
+	d := disposeIn{Event: event, Item: item, Rule: autoRule, WouldAccept: autoRule != "" && autoMode == rules.ModeObserve && !mf.Merge, Reason: reason, Related: related, mergeFields: mf}
 	if _, err := s.do(ctx, id, autoRule, "", CmdProposeUnjudged, d, command.Chain{}); err != nil {
 		return ev, err
 	}

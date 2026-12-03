@@ -103,6 +103,10 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 		return false
 	}
 	// 以下由内核附加：本人改过批处理说明也一样看得到。
+	b.WriteString(domain.T("挂靠只收已有事项本身的进展：新到的对象自己要人或 Agent 动作时（别人新开的 PR、新的评审或审批请求等），即使在延续已有事项，"+
+		"也用 `apa source propose <id> --related <事项 id>` 建新建议并保留关联，写进「要你定」，不挂靠。\n",
+		"Attach only progress of an existing item: when a new object itself asks someone to act (a PR someone else opened, a new review or approval request, and so on), "+
+			"even if it continues an existing item, create a new proposal with `apa source propose <id> --related <item id>` to keep the link and list it under \"For you to decide\"; do not attach it.\n"))
 	if has(domain.HandlingRemindOnly) {
 		b.WriteString(domain.T("标 mode=remind_only 的事件来自本人设为\"只口头提醒\"的来源：不得建建议（内核会拒绝）。在最后结论里口头带上它的要点，并用 `apa source remind <id> --reason <理由>` 落账；"+
 			"确属已有事项的后续用 `apa source attach <id> --to <事项 id>`；纯噪声可以忽略。\n",

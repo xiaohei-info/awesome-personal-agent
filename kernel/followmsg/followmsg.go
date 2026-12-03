@@ -705,7 +705,16 @@ func attachEvent() command.Spec {
 			if closed(it) {
 				return conflict("item "+v.Item+" is closed", "re-read the item")
 			}
-			return nil
+			other, err := otherObject(tx, ev, it)
+			if err != nil || !other {
+				return err
+			}
+			e := domain.NewError(domain.CodeConflict, "source event "+v.Event+" is about another object ("+strings.Join(ev.CorrelationKeys, ", ")+") than the one item "+v.Item+
+				" tracks, and nobody would act on it there: attaching would drop its own action",
+				"make it its own proposal related to the item: apa source propose "+v.Event+" --related "+v.Item+
+					" (from a remind-only source: apa source remind instead)")
+			e.Reason = domain.ReasonDistinctObject
+			return e
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
@@ -737,6 +746,34 @@ func attachEvent() command.Spec {
 			_, err := c.Emit(domain.Event{Type: evDisposed, Object: v.Event, Reason: reason, Payload: p})
 			return nil, err
 		}}
+}
+
+// otherObject reports whether an Agent's attach of ev to it would absorb an event about another upstream object (§9.4,
+// "attaching does not consume an action"). Attaching only relates an event to an item; it is an outcome for the event only
+// when someone acts on it there. A delegated item has its executor, who receives attached messages and can hand them
+// back. On the owner's own item nobody processes an attached message, so it may only be news about the object the item
+// itself tracks (runner.ObjectKeys, plus keys the owner registered on the item). An event that names no object (no
+// correlation key), or an item that tracks none, cannot be told apart here and is left to the Agent's judgment.
+func otherObject(tx *store.Tx, ev domain.SourceEvent, it domain.Item) (bool, error) {
+	if it.Kind == domain.KindDelegation || len(ev.CorrelationKeys) == 0 {
+		return false, nil
+	}
+	own, err := runner.ObjectKeys(tx, it.ID)
+	if err != nil {
+		return false, err
+	}
+	regs, err := items.Correlations(tx, it.ID)
+	if err != nil || len(own)+len(regs) == 0 {
+		return false, err
+	}
+	for _, k := range ev.CorrelationKeys {
+		if slices.Contains(own, k) || slices.ContainsFunc(regs, func(r items.Correlation) bool {
+			return r.Key == k && (r.Domain == "" || r.Domain == ev.DedupeKey.Domain)
+		}) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func attach() command.Spec {

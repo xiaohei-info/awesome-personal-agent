@@ -183,7 +183,7 @@
       {
         "id": "apa_source_propose",
         "name": "Propose from Source",
-        "description": "Turn a source event into a proposal or merge it into an existing proposal."
+        "description": "Turn a source event into a proposal (optionally related to an open item it continues) or merge it into an existing proposal."
       },
       {
         "id": "apa_source_ignore",

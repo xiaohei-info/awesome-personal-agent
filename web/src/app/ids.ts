@@ -139,7 +139,7 @@ export type RunFault = (typeof RUN_FAULT)[number];
 export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed"] as const;
 export type NoticeCode = (typeof NOTICE_CODE)[number];
 /** 拒绝的三种口径：kernel/domain/errors.go Reason*（错误体与拒绝记录的 reason，设计 §14.3）；reauth_required 是硬线下网页还没再输口令 */
-export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded"] as const;
+export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object"] as const;
 export const REAUTH = "reauth_required";
 /** api/core ReasonCSRFInvalid：手里的 CSRF 令牌过时 */
 export const CSRF_INVALID = "csrf_invalid";
