@@ -46,6 +46,8 @@ func TestNameForPicksByConfigAndFallsBackToDefault(t *testing.T) {
 		{"script", "calendar", "calendar", `{"account":"me@example.com"}`, "zh", "Google 日历"},
 		{"pull", "github-source", "github", `{"repos":["a/b"]}`, "zh", "GitHub"},
 		{"webhook", "", "github", `{}`, "en", "GitHub"},
+		{"pull", "feishu-source", "chat", `{}`, "zh", "飞书群聊"},
+		{"pull", "feishu-source", "chat", `{}`, "en", "Feishu chats"},
 	}
 	for _, c := range cases {
 		d, ok := Find(ds, c.typ, c.command, c.kind)

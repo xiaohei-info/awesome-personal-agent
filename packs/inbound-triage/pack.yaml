@@ -55,6 +55,12 @@ source_rules:
     match: {source_type: github, event_type: [issue.commented]}
     then: process
     on_update: attach
+# 群聊消息逐条入账；引用回复与话题回复经关联键挂靠到原消息建出的事项（唤醒等人回复的事项），不覆盖原事项的摘要与正文。
+  - id: chat-message
+    match: {source_type: chat, event_type: [chat.message]}
+    project_by: none
+    then: process
+    on_update: attach
 webhook_schemes:
   - id: hmac-sha256-header
     signature_header: X-Hub-Signature-256
