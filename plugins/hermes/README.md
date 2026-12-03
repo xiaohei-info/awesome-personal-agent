@@ -12,7 +12,7 @@ v0.23.0 or later.
 | `tools` | The `apa` CLI as 33 native Hermes tools (34 with `apa_declare_headless`), plus delegation records |
 | `inject` | Injects the workbench overview at session start, then only what changed, before each message |
 | `capture` | Sends finished conversation turns to APA as candidate items (the kernel decides what to keep) |
-| `receipt` | Records dispatches and forwards results of work Hermes hands to sub-agents or other agents |
+| `receipt` | Records dispatches and forwards results of work Hermes hands to other agents through paseo (its own `delegate_task` sub-agents record their work themselves) |
 | `wake` | Gateway only, optional: lets APA continue work in your main Hermes chat |
 | `headless` | Submits how APA may start Hermes in the background; you allow it on the Web |
 

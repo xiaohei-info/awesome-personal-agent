@@ -13,6 +13,7 @@ import { createStanding, userMdPath } from "../lib/standing.mjs";
 import { CLI_TOOLS } from "../lib/tool_defs.mjs";
 import { createToolbox } from "../lib/tools.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
+import { executor } from "../lib/dispatch.mjs";
 import { cleanEnv, startKernel } from "./kernel.mjs";
 
 let kernel;
@@ -36,8 +37,8 @@ test.after(async () => {
 
 const quiet = { info() {}, warn() {} };
 
-/** A delegated child item, the only kind of item a dispatch can be recorded on. */
-async function delegatedItem(title) {
+/** A delegated child item, the only kind of item a dispatch can be recorded on; assigned to one of Alma's ways of delegating. */
+async function delegatedItem(title, mech = "alma_task") {
   const run = async (args) => {
     const res = await runApa(args, { threadId: "th_setup", config, baseEnv });
     assert.equal(res.ok, true, `apa ${args.join(" ")}: ${res.stdout} ${res.stderr}`);
@@ -45,8 +46,8 @@ async function delegatedItem(title) {
   };
   const { id: parent } = await run(["propose", "--kind", "task", "--title", `${title} parent`]);
   await kernel.owner("POST", `/items/${parent}/accept`, {});
-  const executor = JSON.stringify({ kind: "native-subagent", host: "contract", label: "contract subagent" });
-  const { id } = await run(["delegate", "--parent", parent, "--assignee", "alma.task.general.contract", "--executor", executor, "--title", title]);
+  const { id: assignee, enrollment } = executor(mech, { agent: "general" });
+  const { id } = await run(["delegate", "--parent", parent, "--assignee", assignee, "--executor", JSON.stringify(enrollment), "--title", title]);
   return id;
 }
 
@@ -70,7 +71,7 @@ test("a captured human turn is accepted by the kernel's /v1/capture", async () =
   assert.equal(responses[0].body.captured, true, responses[0].raw);
 });
 
-test("receipt dispatch records and reports pass the real CLI and kernel", { timeout: 120_000 }, async () => {
+test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-agent records its own work", { timeout: 120_000 }, async () => {
   const calls = [];
   const receipts = createReceiptCapturer({
     baseEnv,
@@ -86,29 +87,36 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
     for (const c of calls) assert.equal(c.ok, true, `apa ${c.args.join(" ")} -> ${c.exit_code}: ${c.stdout} ${c.stderr}`);
   };
 
-  // A Task that ran to the end in the call: dispatch on the item named in the prompt, then its report by session
-  const syncItem = await delegatedItem("sync task");
+  // A herdr dispatch naming its delegated item is recorded on it
+  const herdrItem = await delegatedItem("herdr task", "herdr");
+  await receipts.onToolDidExecute({
+    tool: "Bash",
+    args: { command: `alma herdr new --cwd ~/repo 'fix it for ${herdrItem}'` },
+    result: { stdout: "Herdr chat started: w1:p2" },
+    context: { threadId: "th_main" },
+  });
+  assert.deepEqual(calls.map((c) => c.args.slice(0, 3)), [["dispatch", "add", herdrItem]]);
+  ok();
+
+  // A Task naming an item, synchronous or in the background, reaches neither the CLI nor the kernel
+  const taskItem = await delegatedItem("task sub-agent");
   await receipts.onToolDidExecute({
     tool: "Task",
-    args: { description: "Fix it", prompt: `Work on ${syncItem}`, subagent_type: "general" },
+    args: { description: "Fix it", prompt: `Work on ${taskItem}`, subagent_type: "general" },
     result: { taskId: "task_sync", status: "completed", result: "Fixed and pushed, commit abc1234f" },
     context: { threadId: "th_main" },
   });
-  assert.deepEqual(calls.map((c) => c.args[0] + (c.args[0] === "dispatch" ? ` ${c.args[2]}` : "")), [`dispatch ${syncItem}`, "report"]);
-  ok();
-
-  // A background Task: dispatch at launch, report (failure -> blocked) when the subagent completes
-  const bgItem = await delegatedItem("background task");
-  await receipts.onToolDidExecute({
-    tool: "Task",
-    args: { description: "Look", prompt: `Investigate ${bgItem}`, subagent_type: "general", run_in_background: true },
-    result: { taskId: "task_bg", status: "running" },
-    context: { threadId: "th_main" },
-  });
   await receipts.onSubagentDidComplete({ taskId: "task_bg", threadId: "th_main", success: false, response: { content: "Blocked on access" } });
-  assert.equal(calls.length, 4);
-  assert.equal(calls[3].args[calls[3].args.indexOf("--outcome") + 1], "blocked");
-  ok();
+  assert.equal(calls.length, 1);
+
+  // The sub-agent keeps APA itself with the plugin's tools: dispatch record, then its report on the item
+  const defs = createToolbox({ baseEnv, config }).toolDefs();
+  const tool = async (name, args) => JSON.parse(await defs[name].execute(args, { threadId: "th_main" }));
+  const handle = executor("alma_task", { agent: "general" }).enrollment.handle;
+  const disp = await tool("apa_dispatch", { item: taskItem, session: "task_sync", handle });
+  assert.equal(disp.ok, true, `${disp.exit_code} ${disp.stdout} ${disp.stderr}`);
+  const rep = await tool("apa_report", { id: taskItem, outcome: "done", summary: "Fixed and pushed", commit: "abc1234f" });
+  assert.equal(rep.ok, true, `${rep.exit_code} ${rep.stdout} ${rep.stderr}`);
 
   // A dispatch not yet on any item: --assignee with an --executor enrollment
   await receipts.onToolDidExecute({
@@ -117,8 +125,8 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
     result: { stdout: "Herdr chat started: w1:p3" },
     context: { threadId: "th_main" },
   });
-  assert.equal(calls.length, 5);
-  assert.equal(JSON.parse(calls[4].stdout).harness, "alma");
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[1].stdout).harness, "alma");
   ok();
 });
 

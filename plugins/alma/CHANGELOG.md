@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- `Task` sub-agents are no longer captured: `tool.didExecute` records only `alma herdr` and `paseo` dispatches, and `chat.subagent.didComplete` only adds sub-agent token usage to a background run's `usage.json`. The standing instructions (version 10) tell the parent and the sub-agent to record tracked work themselves.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

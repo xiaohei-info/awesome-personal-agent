@@ -46,7 +46,6 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
 
   | Tool call | Dispatch record |
   |---|---|
-  | `delegate_task` | no session, not resumable, handle `{mech: delegate_task, host}` |
   | `terminal`: `paseo run ...` or `paseo-profile-run [--host H] <profile> <prompt>` | session = the agent id printed under `AGENT ID` (or `agentId` in JSON, also when other output of the same call surrounds it), resumable when found, handle `{mech: paseo, host, target?, agent_id}`, `cwd` from `--cwd` |
   | `terminal`: `paseo send [--host H] <agent> ...` | `--session <agent>` with no item: the kernel puts it on the item that agent's earlier dispatch is attached to, as a continuation; when paseo says the agent is not found, `apa dispatch update --session <agent> --state lost` instead |
 
@@ -54,7 +53,9 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
   unattached executor), harness and session, so a manual `apa_dispatch` for the same dispatch adds nothing. Nothing is
   remembered in the Hermes process, so a restart loses nothing. Unattached dispatches come back in every injection with
   the commands to attach or untrack them; `apa_dispatch` with `action: attach` (`parent`, optional `title`) or
-  `action: untrack` does that, and `action: add` covers dispatches Hermes does not recognise.
+  `action: untrack` does that, and `action: add` covers dispatches Hermes does not recognise, `delegate_task` included:
+  Hermes' own sub-agents are never captured, so for tracked work the parent or the sub-agent records the dispatch (handle
+  `{mech: delegate_task, host}`, no session, not resumable) and the sub-agent reports with `apa report`.
 - **Tracked dispatches are checked by handle** (design §6.17). the headless part declares `headless.check` as this
   Python running `tools/check.py` (`dispatch.check`) on the stored handle: `paseo [--host target] inspect <agent_id> --json`,
   exit 0 while the agent is `running`, 4 (`exit_codes.gone`) when it is `idle`, `closed`, `error` or not found, 75 when the

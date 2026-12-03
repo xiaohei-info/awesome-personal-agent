@@ -1,4 +1,4 @@
-"""Live gate: real Hermes (plugin loader + its invoke_hook dispatch for post_tool_call / subagent_stop) and the real
+"""Live gate: real Hermes (plugin loader + its invoke_hook dispatch for post_tool_call) and the real
 `apa` binary built from this repo. Only the kernel HTTP endpoint is a stand-in: it records each request
 (path, X-APA-Session, body).
 
@@ -23,7 +23,7 @@ RECEIPT = ROOT / "plugins" / "hermes"
 HERMES_SRC = pathlib.Path(os.environ.get("HERMES_SRC", pathlib.Path.home() / ".hermes" / "hermes-agent"))
 HERMES_PY = HERMES_SRC / "venv" / "bin" / "python"
 REQUIRE_LIVE = os.environ.get("APA_REQUIRE_LIVE") == "1"
-PROBE = "from hermes_cli import plugins as p; assert hasattr(p, 'discover_plugins') and 'subagent_stop' in p.VALID_HOOKS and 'post_tool_call' in p.VALID_HOOKS"
+PROBE = "from hermes_cli import plugins as p; assert hasattr(p, 'discover_plugins') and 'post_tool_call' in p.VALID_HOOKS"
 ITEM = "itm_0a1b2c3d4e5f"
 
 
@@ -31,7 +31,7 @@ def _live_problem():
     if not HERMES_PY.exists() or not shutil.which("go"):
         return f"needs a Hermes install (HERMES_SRC={HERMES_SRC}) and Go"
     r = subprocess.run([str(HERMES_PY), "-c", PROBE], cwd=HERMES_SRC, capture_output=True, timeout=120)
-    return None if r.returncode == 0 else "this Hermes lacks the post_tool_call / subagent_stop hooks"
+    return None if r.returncode == 0 else "this Hermes lacks the post_tool_call hook"
 
 
 _PROBLEM = _live_problem()
@@ -50,7 +50,10 @@ CHILD = textwrap.dedent("""
     out = []
     for hook, kw in json.load(sys.stdin):
         out.append(plugins.invoke_hook(hook, **kw))
-    print("RESULT" + json.dumps(out))
+    print("RESULT" + json.dumps(out), flush=True)
+    for t in threading.enumerate():  # a gateway outlives its hooks: let the receipt's detached apa calls finish first
+        if t.name.endswith(("(_run)", "(go)")):
+            t.join(10)
 """)
 
 
@@ -108,14 +111,13 @@ def hermes(tmp_path, apa_bin, kernel):
     return run
 
 
-def reports(kernel, n, wait=15):
-    """Reports only; dispatch records (POST /items/{id}/dispatches) are written before them and checked elsewhere."""
-    got = lambda: [r for r in kernel["log"] if r["path"].endswith("/report")]
+def requests(kernel, n, wait=15):
+    """Every request the plugin's `apa` calls made: dispatch records and reports."""
     end = time.time() + wait
-    while time.time() < end and len(got()) < n:
+    while time.time() < end and len(kernel["log"]) < n:
         time.sleep(0.1)
-    time.sleep(0.5)  # a surplus report would arrive now
-    return got()
+    time.sleep(0.5)  # a surplus request would arrive now
+    return list(kernel["log"])
 
 
 def delegate(goal, summary, status="completed"):
@@ -123,34 +125,36 @@ def delegate(goal, summary, status="completed"):
                                "result": json.dumps({"results": [{"task_index": 0, "status": status, "summary": summary}]})})
 
 
-def test_flow_delegate_recover_receipt_reaches_the_child_item_and_is_invisible_to_the_model(hermes, kernel):
-    # ACT-DLG-06
+def terminal(command, output, session="main-1"):
+    return ("post_tool_call", {"tool_name": "terminal", "session_id": session, "args": {"command": command},
+                               "result": json.dumps({"output": output, "exit_code": 0, "error": None})})
+
+
+def test_flow_delegate_recover_delegate_task_is_not_captured_and_invisible_to_the_model(hermes, kernel):
+    # ACT-DLG-06: Hermes' own sub-agents record their work themselves; the plugin sends nothing for them
     out = hermes(delegate(f"fix the bug. Ledger item: {ITEM}", "PR #12 opened"))
     assert out == [[]]  # no hook returned anything the model could see (invoke_hook collects non-None values)
-    (r,) = reports(kernel, 1)
-    assert r["path"] == f"/v1/items/{ITEM}/report" and r["session"] == "main-1"
-    assert r["body"]["outcome"] == "done" and r["body"]["summary"] == "PR #12 opened"
+    assert requests(kernel, 1, wait=1.5) == []
 
 
-def test_flow_delegate_recover_subagent_stop_and_terminal_executor_are_captured(hermes, kernel):
-    other = "itm_ffee00112233"
-    hermes(("subagent_stop", {"parent_session_id": "main-2", "child_summary": f"{ITEM} finished", "child_status": "completed",
-                              "child_role": None, "tool_call_history": [], "duration_ms": 1}),
-           ("post_tool_call", {"tool_name": "terminal", "session_id": "main-2", "args": {"command": f"codex exec 'x {other}'"},
-                               "result": json.dumps({"output": "", "exit_code": 1, "error": "crashed"})}))
-    got = {r["path"]: r for r in reports(kernel, 2)}
-    assert got[f"/v1/items/{ITEM}/report"]["body"]["outcome"] == "done"
-    assert got[f"/v1/items/{other}/report"]["body"]["outcome"] == "blocked" and got[f"/v1/items/{other}/report"]["session"] == "main-2"
+def test_flow_delegate_recover_paseo_dispatch_and_wait_reach_the_kernel(hermes, kernel):
+    out = hermes(terminal(f"paseo run --no-wait --provider codex 'fix login. Ledger item: {ITEM}'", json.dumps({"agentId": "agt_42"})),
+                 terminal("paseo wait agt_42", "all green, PR #7"))
+    assert out == [[], []]
+    got = {r["path"]: r for r in requests(kernel, 2)}
+    assert got[f"/v1/items/{ITEM}/dispatches"]["session"] == "main-1"
+    rep = got["/v1/reports"]
+    assert rep["session"] == "main-1" and rep["body"]["session"] == "agt_42" and rep["body"]["outcome"] == "done"
 
 
 def test_flow_delegate_recover_no_item_id_no_report_and_hermes_unaffected(hermes, kernel):
     out = hermes(delegate("research the market", "done"),
                  ("post_tool_call", {"tool_name": "read_file", "session_id": "s", "args": {"path": ITEM}, "result": "{}"}))
     assert out == [[], []]
-    assert reports(kernel, 1, wait=1.5) == []
+    assert requests(kernel, 1, wait=1.5) == []
 
 
 def test_flow_delegate_recover_kernel_down_never_breaks_hermes(hermes, kernel):
     live_setup.write_key(hermes.apa_home, "http://127.0.0.1:9", "t")
-    assert hermes(delegate(f"go {ITEM}", "x")) == [[]]
-    assert reports(kernel, 1, wait=1.5) == []
+    assert hermes(terminal("paseo wait agt_42", "x")) == [[]]
+    assert requests(kernel, 1, wait=1.5) == []

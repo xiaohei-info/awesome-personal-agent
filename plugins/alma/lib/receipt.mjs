@@ -1,20 +1,18 @@
 /**
- * Tool and sub-agent dispatch / completion receipt capture for Alma.
+ * Dispatch capture for external executors started from Alma, and sub-agent usage rollup.
  *
  * Hooks:
- * - `tool.didExecute`: captures dispatches made through Alma's `Task` tool or
- *   shell commands (`Bash` running `paseo run|send`, `alma herdr new|send`, etc.)
- *   and runs `apa dispatch add` under the calling thread's identity (`context.threadId`;
- *   no thread, no call). A synchronous `Task` has already finished here (Alma fires
- *   `chat.subagent.didComplete` before `tool.didExecute`), so its report follows its
- *   dispatch record in the same hook.
- * - `chat.subagent.didComplete`: reports (`apa report --session <taskId>`) a background
- *   `Task` whose dispatch was recorded at launch, and rolls sub-agent token usage into
- *   `<run_dir>/usage.json` when the parent thread belongs to an APA background run.
+ * - `tool.didExecute`: captures dispatches made through shell commands (`Bash` running
+ *   `paseo run|send`, `alma herdr new|send`) and runs `apa dispatch add` under the calling
+ *   thread's identity (`context.threadId`; no thread, no call).
+ * - `chat.subagent.didComplete`: rolls sub-agent token usage into `<run_dir>/usage.json`
+ *   when the parent thread belongs to an APA background run.
+ *
+ * Alma's own `Task` sub-agents are not captured: the standing instructions tell the parent and the
+ * sub-agent to record tracked work themselves (`apa_delegate`, `apa_dispatch`, `apa report`).
  *
  * Argument shapes follow `cli/delegation`: the item id is positional (or `--assignee`
- * with an `--executor` enrollment JSON for a dispatch not yet on an item); `report` takes
- * the item id or `--session`, never both; outcome is `done` or `blocked`.
+ * with an `--executor` enrollment JSON for a dispatch not yet on an item).
  */
 import crypto from "node:crypto";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
@@ -22,13 +20,6 @@ import { recordRunUsage } from "./capture.mjs";
 import { executor, localHost } from "./dispatch.mjs";
 
 const ITEM_ID_RE = /\b(itm_[0-9a-f]+)\b/;
-const SUMMARY_MAX = 1000;
-// Result evidence in a report summary (same patterns as the Hermes receipt plugin).
-const PR_URL = /https?:\/\/[^\s)>\]]+\/pull\/\d+/;
-const PR_REF = /\bPR\s*(#\d+)/i;
-const COMMIT = /\bcommit\s+`?((?=[0-9a-f]*\d)[0-9a-f]{7,40})\b/i;
-const BRANCH = /\bbranch\s*(?::\s*|named\s+|\s)(?:[`'"]([\w./-]+)[`'"]|(?:(?<=:\s)|(?<=named\s))([\w][\w./-]*)|([\w.-]+\/[\w./-]*))/i;
-const LINK = /https?:\/\/[^\s)>\]]+/g;
 const PASEO_AGENT_RE = /(?:AGENT ID\s*:\s*|"agentId"\s*:\s*")([a-zA-Z0-9._:-]+)/i;
 const HERDR_PANE_RE = /Herdr chat(?:\s+started)?:\s*([a-zA-Z0-9._:-]+)/i;
 
@@ -106,31 +97,11 @@ function resultText(result) {
   return "";
 }
 
-/** Task, or a Bash command whose shape is a known dispatch and that yields a handle; otherwise null (not recorded). */
+/** A Bash command whose shape is a known dispatch and that yields a handle; otherwise null (not recorded). */
 export function extractDispatchFromTool(toolName, args, result) {
   const tool = String(toolName || "");
   const out = resultText(result);
   const host = localHost();
-
-  if (tool === "Task") {
-    const prompt = String(args?.prompt || args?.description || "");
-    const itemMatch = prompt.match(ITEM_ID_RE);
-    const { id, enrollment } = executor("alma_task", { agent: args?.agent_id || args?.subagent_type });
-    const { handle, ...registration } = enrollment;
-    const status = String(result?.status || "");
-    return {
-      kind: "dispatch",
-      executorId: id,
-      executor: registration,
-      itemId: itemMatch ? itemMatch[1] : "",
-      session: String(result?.taskId || ""),
-      resumable: false,
-      handle,
-      summary: String(args?.description || prompt.slice(0, 120)),
-      // A Task that ran to the end in this call (not run_in_background) carries its outcome here.
-      finished: status === "completed" || status === "failed" ? { ok: status === "completed", text: String(result?.result || result?.error || "") } : null,
-    };
-  }
 
   if (tool === "Bash") {
     const cmd = String(args?.command || "");
@@ -144,7 +115,6 @@ export function extractDispatchFromTool(toolName, args, result) {
       const itemMatch = cmd.match(ITEM_ID_RE);
       const label = shape.mech === "paseo" ? "Paseo" : "Herdr";
       return {
-        kind: "dispatch",
         executorId: executor(shape.mech).id,
         executor: { kind: "remote-agent", host, label: `${label} @ ${host}` },
         itemId: itemMatch ? itemMatch[1] : "",
@@ -159,49 +129,17 @@ export function extractDispatchFromTool(toolName, args, result) {
   return null;
 }
 
-export function extractEvidence(text) {
-  const ev = [];
-  const pr = text.match(PR_URL) || text.match(PR_REF);
-  if (pr) ev.push("--pr", pr[1] || pr[0]);
-  const commit = text.match(COMMIT);
-  if (commit) ev.push("--commit", commit[1]);
-  const branch = text.match(BRANCH);
-  if (branch) ev.push("--branch", (branch[1] || branch[2] || branch[3]).replace(/\.+$/, ""));
-  const link = (text.match(LINK) || []).find((u) => !new RegExp(`^${PR_URL.source}$`).test(u));
-  if (link) ev.push("--link", link);
-  return ev;
-}
-
 function key(prefix, parts) {
   return `${prefix}-${crypto.createHash("sha1").update(parts.join("|")).digest("hex").slice(0, 16)}`;
 }
 
 export function createReceiptCapturer({ runApaFn = runApa, baseEnv = process.env, config = null, logger = console } = {}) {
-  // Task sessions whose dispatch reached the kernel on an item: only these can be reported by session.
-  const reportable = new Set();
-
   async function apa(args, threadId, what) {
     const res = await runApaFn(args, { threadId, timeoutMs: CLI_TIMEOUT_MS, config, baseEnv });
     if (!res.ok) {
       logger.warn?.(`[apa-alma] receipt ${what} failed:`, res.stderr || res.stdout);
     }
     return res;
-  }
-
-  function reportArgs(target, ok, text) {
-    const outcome = ok ? "done" : "blocked";
-    const summary = String(text || "").trim().slice(-SUMMARY_MAX) || (ok ? "Subagent finished" : "Subagent failed");
-    return [
-      "report",
-      ...target,
-      "--outcome",
-      outcome,
-      "--summary",
-      summary,
-      "--idempotency-key",
-      key("alma-receipt", [...target, outcome, summary]),
-      ...(ok ? extractEvidence(summary) : []),
-    ];
   }
 
   async function onToolDidExecute(input) {
@@ -227,39 +165,20 @@ export function createReceiptCapturer({ runApaFn = runApa, baseEnv = process.env
         args.push("--resumable");
       }
 
-      const res = await apa(args, threadId, "dispatch add");
-      if (!res.ok || !info.itemId || !info.session) return;
-      if (info.finished) {
-        await apa(reportArgs(["--session", info.session], info.finished.ok, info.finished.text), threadId, "report");
-      } else if (input?.tool === "Task") {
-        reportable.add(info.session);
-      }
+      await apa(args, threadId, "dispatch add");
     } catch (err) {
       logger.warn?.("[apa-alma] tool.didExecute receipt skipped:", err?.message || err);
     }
   }
 
-  async function onSubagentDidComplete(input) {
+  /** Sub-agent token usage goes into the parent run's usage.json when the parent thread is bound; nothing is reported. */
+  function onSubagentDidComplete(input) {
+    const threadId = String(input?.threadId || input?.parent?.threadId || "");
+    if (!threadId || !input?.response?.usage) return;
     try {
-      const threadId = String(input?.threadId || input?.parent?.threadId || "");
-
-      // Accumulate sub-agent token usage into parent run's usage.json if bound.
-      if (threadId && input?.response?.usage) {
-        try {
-          recordRunUsage(threadId, { usage: input.response.usage, model: input.model }, baseEnv);
-        } catch (err) {
-          logger.warn?.("[apa-alma] subagent usage record failed:", err?.message || err);
-        }
-      }
-
-      // Only a background Task recorded at launch; a synchronous one is reported from tool.didExecute.
-      const session = String(input?.taskId || "");
-      if (!threadId || !reportable.has(session)) return;
-      reportable.delete(session);
-      const content = String(input?.response?.content || "");
-      await apa(reportArgs(["--session", session], input?.success !== false, content), threadId, "report");
+      recordRunUsage(threadId, { usage: input.response.usage, model: input.model }, baseEnv);
     } catch (err) {
-      logger.warn?.("[apa-alma] chat.subagent.didComplete receipt skipped:", err?.message || err);
+      logger.warn?.("[apa-alma] subagent usage record failed:", err?.message || err);
     }
   }
 

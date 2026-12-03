@@ -106,55 +106,65 @@ test("capturer records usage.json for bound runs and captures only verified huma
   }
 });
 
-test("receipt capturer records dispatches with real CLI argument shapes and reports background Task completion", async () => {
+test("receipt capturer records external CLI dispatches with real argument shapes and never captures Task sub-agents", async () => {
   const calls = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-rcpt-"));
+  const runDir = path.join(root, "run");
+  fs.mkdirSync(runDir);
+  const env = { ALMA_CONFIG_DIR: path.join(root, "alma") };
   const receipts = createReceiptCapturer({
+    baseEnv: env,
     runApaFn: async (args, opts) => {
       calls.push({ args, threadId: opts.threadId });
       return { ok: true, stdout: "" };
     },
   });
 
-  // herdr dispatch naming an item: item id is positional, never --item
-  await receipts.onToolDidExecute({
-    tool: "Bash",
-    args: { command: "alma herdr new --cwd ~/repo 'Fix bug for itm_0abc123def'" },
-    result: { stdout: "✅ Herdr chat started: w1:p2 [claude] in \"repo\"" },
-    context: { threadId: "th_parent" },
-  });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].threadId, "th_parent");
-  assert.deepEqual(calls[0].args.slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
-  assert.ok(!calls[0].args.includes("--item"));
-  assert.ok(calls[0].args.includes("w1:p2"));
+  try {
+    // herdr dispatch naming an item: item id is positional, never --item
+    await receipts.onToolDidExecute({
+      tool: "Bash",
+      args: { command: "alma herdr new --cwd ~/repo 'Fix bug for itm_0abc123def'" },
+      result: { stdout: "✅ Herdr chat started: w1:p2 [claude] in \"repo\"" },
+      context: { threadId: "th_parent" },
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].threadId, "th_parent");
+    assert.deepEqual(calls[0].args.slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
+    assert.ok(!calls[0].args.includes("--item"));
+    assert.ok(calls[0].args.includes("w1:p2"));
 
-  // background Task naming an item: dispatch now, report at chat.subagent.didComplete
-  await receipts.onToolDidExecute({
-    tool: "Task",
-    args: { description: "Investigate", prompt: "Look into it for itm_0abc123def", subagent_type: "general" },
-    result: { taskId: "task_9", status: "running" },
-    context: { threadId: "th_parent" },
-  });
-  assert.deepEqual(calls[1].args.slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
-  assert.ok(calls[1].args.includes("task_9"));
+    // Task sub-agents, synchronous or in the background, are neither recorded nor reported
+    await receipts.onToolDidExecute({
+      tool: "Task",
+      args: { description: "Investigate", prompt: "Look into it for itm_0abc123def", subagent_type: "general" },
+      result: { taskId: "task_9", status: "running" },
+      context: { threadId: "th_parent" },
+    });
+    await receipts.onToolDidExecute({
+      tool: "Task",
+      args: { description: "Fix", prompt: "Fix itm_0abc123def", subagent_type: "general" },
+      result: { taskId: "task_10", status: "completed", result: "Done, commit abc1234f" },
+      context: { threadId: "th_parent" },
+    });
+    await receipts.onSubagentDidComplete({ taskId: "task_9", threadId: "th_parent", success: false, response: { content: "Could not finish" } });
+    assert.equal(calls.length, 1);
 
-  await receipts.onSubagentDidComplete({
-    taskId: "task_9",
-    threadId: "th_parent",
-    success: false,
-    response: { content: "Could not finish" },
-  });
-  assert.equal(calls.length, 3);
-  const report = calls[2].args;
-  assert.equal(report[0], "report");
-  assert.deepEqual(report.slice(1, 3), ["--session", "task_9"]);
-  assert.equal(report[report.indexOf("--outcome") + 1], "blocked");
-  assert.ok(report.includes("--idempotency-key"));
-  assert.ok(!report.includes("--item"));
+    // a sub-agent of a bound background run still adds its tokens to the run's usage.json, and reports nothing
+    bindThread("th_run", { runId: "r1", runDir, workDir: root, accessTier: "read" }, env);
+    const usage = { inputTokens: 10, outputTokens: 4 };
+    await receipts.onSubagentDidComplete({ taskId: "task_11", threadId: "th_run", model: "m1", response: { content: "ok", usage } });
+    await receipts.onSubagentDidComplete({ taskId: "task_12", threadId: "th_run", response: { content: "ok", usage } });
+    const total = JSON.parse(fs.readFileSync(path.join(runDir, "usage.json"), "utf8"));
+    assert.deepEqual([total.input_tokens, total.output_tokens, total.model], [20, 8, "m1"]);
+    assert.equal(calls.length, 1);
 
-  // no calling thread: nothing is sent
-  await receipts.onToolDidExecute({ tool: "Bash", args: { command: "alma herdr new x" }, result: "Herdr chat started: w1:p9", context: {} });
-  assert.equal(calls.length, 3);
+    // no calling thread: nothing is sent
+    await receipts.onToolDidExecute({ tool: "Bash", args: { command: "alma herdr new x" }, result: "Herdr chat started: w1:p9", context: {} });
+    assert.equal(calls.length, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("receipt capturer records a Bash dispatch only for a real command shape with a handle", async () => {
