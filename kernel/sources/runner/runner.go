@@ -1242,9 +1242,10 @@ func Origins(tx *store.Tx, dedupeDomain, key string) ([]string, error) {
 
 // ObjectKeys returns, sorted and without duplicates, the correlation keys of the upstream objects an item itself tracks:
 // those of the source events that built it or were merged into it (disposition proposed), and those of the messages the
-// kernel attached to it by correlation key as updates or echoes of the same object (attach_state processed). Messages an
-// Agent attached by judgment (still pending) do not count: attaching relates an event to an item, it does not make the
-// event's object the item's own (§9.4).
+// kernel attached to it by correlation key as updates or echoes of the same object (attach_state processed). Messages
+// attached by judgment (inbound.attach_event by any caller, still pending) do not count: attaching relates an event to an
+// item, it does not make the event's object the item's own (§9.4). Keys from every dedupe domain count: the same object
+// may reach the ledger through more than one source.
 func ObjectKeys(tx *store.Tx, item string) ([]string, error) {
 	rows, err := tx.Query(`SELECT DISTINCT k.value FROM sources_runner_event e, json_each(e.correlation_keys) k
 		WHERE e.item = ? AND (e.disposition = ? OR (e.disposition = ? AND e.attach_state = ?)) ORDER BY k.value`,

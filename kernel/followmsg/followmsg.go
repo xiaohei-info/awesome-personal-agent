@@ -748,12 +748,18 @@ func attachEvent() command.Spec {
 		}}
 }
 
-// otherObject reports whether an Agent's attach of ev to it would absorb an event about another upstream object (§9.4,
-// "attaching does not consume an action"). Attaching only relates an event to an item; it is an outcome for the event only
+// otherObject reports whether attaching ev to it would absorb an event about another upstream object (§9.4, "attaching
+// does not consume an action"). It holds for every caller, the owner included: the owner who wants the link uses
+// propose --related as well. Attaching only relates an event to an item; it is an outcome for the event only
 // when someone acts on it there. A delegated item has its executor, who receives attached messages and can hand them
 // back. On the owner's own item nobody processes an attached message, so it may only be news about the object the item
 // itself tracks (runner.ObjectKeys, plus keys the owner registered on the item). An event that names no object (no
-// correlation key), or an item that tracks none, cannot be told apart here and is left to the Agent's judgment.
+// correlation key), or an item that tracks none, cannot be told apart here and is left to the caller's judgment.
+//
+// Keys are compared without the dedupe domain, so one object reported by two sources (a notification mail and the code
+// host) counts as one; a key the owner registered with a domain matches only that domain, as in follow-up matching.
+// Items with an assignee but no delegation are not exempt: their assignee's interactive session may read the attached
+// messages, but nothing there puts the new object under "For you to decide", the same line followmsg.live draws.
 func otherObject(tx *store.Tx, ev domain.SourceEvent, it domain.Item) (bool, error) {
 	if it.Kind == domain.KindDelegation || len(ev.CorrelationKeys) == 0 {
 		return false, nil

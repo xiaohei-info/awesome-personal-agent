@@ -138,7 +138,7 @@ export type RunFault = (typeof RUN_FAULT)[number];
 /** 动作没能完成的类别码：kernel/domain/notice.go NoticeCode（other_alerts 的 notices，设计 §6.14 第 20 条、§15.2）。 */
 export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed"] as const;
 export type NoticeCode = (typeof NOTICE_CODE)[number];
-/** 拒绝的三种口径：kernel/domain/errors.go Reason*（错误体与拒绝记录的 reason，设计 §14.3）；reauth_required 是硬线下网页还没再输口令 */
+/** Rejection reasons: kernel/domain/errors.go Reason* (the reason of error bodies and rejection records): authorization (design §14.3; reauth_required means a Web session has not re-entered the password for a hard-line command), chain depth (§14.9) and another object on the owner's item (§9.4). */
 export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object"] as const;
 export const REAUTH = "reauth_required";
 /** api/core ReasonCSRFInvalid：手里的 CSRF 令牌过时 */
