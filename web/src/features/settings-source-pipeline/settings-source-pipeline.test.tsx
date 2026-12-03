@@ -34,6 +34,7 @@ function server(sp: Record<string, unknown> = {}) {
       });
     }
     if (url === "/v1/packs/inbound-triage/prompts/triage-screen") return json(200, { body: "题面", criteria: "内置判断标准\n" });
+    if (url === "/v1/packs/inbound-triage/prompts/triage-urgent") return json(200, { body: "急件题面", criteria: "内置急件标准\n" });
     if (url === "/v1/packs/inbound-triage/prompts/source-batch") return json(200, { body: "内置批处理说明" });
     if (url === "/v1/settings/source-pipeline" && method === "GET") return json(200, doc);
     if (url === "/v1/settings/source-pipeline" && method === "PUT") {
@@ -82,7 +83,7 @@ describe("设置 › 来源处理", () => {
     open(s.impl);
     const main = await screen.findByRole("main");
     await screen.findByText("谁来处理");
-    expect(main).not.toHaveTextContent(/source_pipeline|source_batch|triage-screen|agent_main/);
+    expect(main).not.toHaveTextContent(/source_pipeline|source_batch|triage-screen|triage-urgent|urgent_prompt|agent_main/);
 
     const sched = screen.getByRole("region", { name: "多久处理一次" });
     const batchInput = within(sched).getByLabelText(/攒够几条就处理/);
@@ -102,8 +103,8 @@ describe("设置 › 来源处理", () => {
     );
 
     await screen.findByDisplayValue("内置判断标准");
-    const judgeCard = screen.getByRole("region", { name: "判断标准（哪些值得处理）" });
-    await userEvent.type(await screen.findByRole("textbox", { name: "判断标准（哪些值得处理）" }), "  报销和合同都算紧急  ");
+    const judgeCard = screen.getByRole("region", { name: "要不要处理：判断标准" });
+    await userEvent.type(await screen.findByRole("textbox", { name: "要不要处理：判断标准" }), "  报销和合同都算紧急  ");
     await blur();
     await waitFor(() =>
       expect(s.puts.at(-1)?.body.source_pipeline.judge_prompt).toBe("内置判断标准  报销和合同都算紧急"),
@@ -141,8 +142,8 @@ describe("设置 › 来源处理", () => {
   it("提示词框填着生效的全文，写明跟随内置还是自定义；自定义时「恢复跟随内置」当场存空串，保存与内置相同的内容按没改过存", async () => {
     const s = server({ batch_prompt: "我的说明" });
     open(s.impl);
-    expect(await screen.findByRole("textbox", { name: "判断标准（哪些值得处理）" })).toHaveValue("内置判断标准");
-    const judge = within(screen.getByRole("region", { name: "判断标准（哪些值得处理）" }));
+    expect(await screen.findByRole("textbox", { name: "要不要处理：判断标准" })).toHaveValue("内置判断标准");
+    const judge = within(screen.getByRole("region", { name: "要不要处理：判断标准" }));
     expect(judge.getByText(/当前：跟随内置/)).toBeInTheDocument();
     expect(judge.queryByRole("button", { name: /恢复/ })).toBeNull();
     const box = await screen.findByRole("textbox", { name: "给处理 Agent 的说明" });
@@ -155,6 +156,41 @@ describe("设置 › 来源处理", () => {
     expect(s.puts).toHaveLength(1);
     expect(await batch.findByText(/当前：跟随内置/)).toBeInTheDocument();
     expect(box).toHaveValue("内置批处理说明");
+  });
+
+  it("急不急的判断标准单独一张卡：读内置全文，编辑只存 urgent_prompt，与内置一致存空串，自定义时可恢复跟随内置", async () => {
+    const s = server();
+    open(s.impl);
+    const box = await screen.findByRole("textbox", { name: "急不急：判断标准" });
+    expect(box).toHaveValue("内置急件标准");
+    const card = within(screen.getByRole("region", { name: "急不急：判断标准" }));
+    expect(card.getByText(/当前：跟随内置/)).toBeInTheDocument();
+
+    await userEvent.type(box, "\n- 客户直接点名的");
+    await blur();
+    await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.urgent_prompt).toBe("内置急件标准\n- 客户直接点名的"));
+    expect(s.puts.at(-1)?.body.source_pipeline.judge_prompt).toBeUndefined();
+    expect(await card.findByText(/当前：自定义/)).toBeInTheDocument();
+
+    // 改回与内置一字不差：按没改过存空串。
+    await userEvent.clear(box);
+    await userEvent.type(box, "内置急件标准");
+    await blur();
+    await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.urgent_prompt).toBe(""));
+    expect(await card.findByText(/当前：跟随内置/)).toBeInTheDocument();
+  });
+
+  it("急不急的判断标准已自定义时，「恢复跟随内置」当场存空串，不动第一题的判断标准", async () => {
+    const s = server({ urgent_prompt: "我的急件标准", judge_prompt: "我的判断标准" });
+    open(s.impl);
+    const box = await screen.findByRole("textbox", { name: "急不急：判断标准" });
+    expect(box).toHaveValue("我的急件标准");
+    const card = within(screen.getByRole("region", { name: "急不急：判断标准" }));
+    expect(card.getByText(/当前：自定义/)).toBeInTheDocument();
+    await userEvent.click(card.getByRole("button", { name: "恢复跟随内置" }));
+    expect(box).toHaveValue("内置急件标准");
+    await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline).toMatchObject({ urgent_prompt: "", judge_prompt: "我的判断标准" }));
+    expect(s.puts).toHaveLength(1);
   });
 
   it("存的说明与内置正文一字不差也算自定义，「恢复跟随内置」照样清空", async () => {

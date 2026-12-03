@@ -112,7 +112,7 @@ func (d Disturb) PushRuleFor(cat string) PushRule {
 const DefaultDailyCap = 20
 
 // SourcePipeline 是来源处理线的设置（§9.3，设置 › 来源处理）。零值即默认：
-// 攒够 10 条或最早一条等了 30 分钟触发一批、一批最多 20 条、紧急立即处理默认关、失败最多重试 2 次、每日不限批数、两份提示词留空用内置默认。
+// 攒够 10 条或最早一条等了 30 分钟触发一批、一批最多 20 条、紧急立即处理默认关、失败最多重试 2 次、每日不限批数、三份提示词留空用内置默认。
 type SourcePipeline struct {
 	// Executor 是跑批处理的执行者（执行者 id）；为空时取分工里的日常执行者（default_executor）。
 	Executor string `json:"executor,omitempty"`
@@ -125,8 +125,11 @@ type SourcePipeline struct {
 	MaxRetries      *int   `json:"max_retries,omitempty"`
 	DailyBatchLimit int    `json:"daily_batch_limit,omitempty"`
 	JudgePrompt     string `json:"judge_prompt,omitempty"`
-	OwnerIdentity   string `json:"owner_identity,omitempty"`
-	BatchPrompt     string `json:"batch_prompt,omitempty"`
+	// UrgentPrompt replaces the criteria of the built-in triage-urgent template (question 2, "urgent or not") as a whole;
+	// empty follows the built-in template (§9.3).
+	UrgentPrompt  string `json:"urgent_prompt,omitempty"`
+	OwnerIdentity string `json:"owner_identity,omitempty"`
+	BatchPrompt   string `json:"batch_prompt,omitempty"`
 	// ThreadWindowMinutes 是同一会话合并处置的回看时长（§9.3）：处理一批时，同一会话里这段时间内排队或只口头提醒过、
 	// 还没落成事项的批次一并交给处理 Agent。0 取默认。
 	ThreadWindowMinutes int `json:"thread_window_minutes,omitempty"`
@@ -744,6 +747,9 @@ func normalizeSourcePipeline(sp *SourcePipeline) error {
 	}
 	if len([]rune(sp.JudgePrompt)) > MaxPipelinePrompt {
 		return invalid("source_pipeline judge_prompt exceeds %d characters", MaxPipelinePrompt)
+	}
+	if len([]rune(sp.UrgentPrompt)) > MaxPipelinePrompt {
+		return invalid("source_pipeline urgent_prompt exceeds %d characters", MaxPipelinePrompt)
 	}
 	if len([]rune(sp.OwnerIdentity)) > MaxPipelinePrompt {
 		return invalid("source_pipeline owner_identity exceeds %d characters", MaxPipelinePrompt)

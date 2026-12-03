@@ -92,7 +92,7 @@ func TestScreeningCarriesSessionItems(t *testing.T) {
 	var groupIn, otherIn string
 	for _, q := range cls.batches[0] {
 		in := string(q.Input)
-		screen := !strings.HasPrefix(q.Question, "这条来源事件需要今天之内")
+		screen := !isUrgentQuestion(q)
 		group := strings.Contains(in, `"subject":"Group"`)
 		// Only the screening question of the conversation with in-flight items gets the note; the template question stays as shipped.
 		if note := strings.Contains(q.Criteria, "session_items"); note != (screen && group) || strings.Contains(q.Question, "session_items") {

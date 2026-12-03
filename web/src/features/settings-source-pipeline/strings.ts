@@ -1,7 +1,7 @@
 import type { Dict } from "../../app/i18n";
 import { shared } from "../../app/strings";
 
-// 设置 › 来源处理（§9.3）：执行 Agent、队列参数、结果提醒、两份提示词、高级（重试/每日上限/不确定带）。
+// 设置 › 来源处理（§9.3）：执行者、队列参数、结果提醒、两道题的判断标准、本人身份、处理说明、高级（重试/每日上限/不确定带）。
 const zh = {
   ...shared.zh,
   title: "来源处理",
@@ -31,10 +31,12 @@ const zh = {
   threadNote: "同一聊天分批进来时，这段时间内排队或只提醒过的几批会一起处理。",
   threadBad: "往前带上的时长要是 1 到 168 的整数小时",
 
-  judgeTitle: "判断标准（哪些值得处理）",
+  judgeTitle: "要不要处理：判断标准",
   judgeHint: "修改后只影响之后新进来的消息。",
+  urgentTitle: "急不急：判断标准",
+  urgentHint: "打开「紧急的马上处理」时，急的消息不等攒批。修改后只影响之后新进来的消息。",
   identityTitle: "本人身份",
-  identityHint: "名字、昵称、常用邮箱，两道题都参考。",
+  identityHint: "名字、昵称、常用邮箱，以及你的 Agent 在聊天里的名字，两道题都参考。",
   batchPromptTitle: "给处理 Agent 的说明",
   batchPromptHint: "修改后从下一批开始生效。",
   promptTooLong: (max: number) => `最多 ${max} 个字`,
@@ -138,10 +140,12 @@ const en: typeof zh = {
   threadNote: "Batches of one chat within this time are handled together.",
   threadBad: "The look-back must be a whole number of hours from 1 to 168",
 
-  judgeTitle: "Screening criteria (worth handling)",
+  judgeTitle: "Worth handling: criteria",
   judgeHint: "Applies to new messages going forward.",
+  urgentTitle: "Urgency: criteria",
+  urgentHint: "With \"Handle urgent messages right away\" on, urgent messages skip the wait. Applies to new messages going forward.",
   identityTitle: "Who you are",
-  identityHint: "Name, nicknames, usual emails; both questions use it.",
+  identityHint: "Name, nicknames, usual emails, and your Agent's names in chats; both questions use it.",
   batchPromptTitle: "Instructions for the handling Agent",
   batchPromptHint: "Applies from the next batch.",
   promptTooLong: (max) => `At most ${max} characters`,
