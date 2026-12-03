@@ -7,7 +7,7 @@ export const PHASE = ["proposed", "open", "waiting", "needs_input", "review", "d
 /** 优先级：kernel/domain/item.go Priority* */
 export const PRIORITY = ["low", "normal", "high", "urgent"] as const;
 /** 事项类型：kernel/domain/item.go Kind*；routine 来自 packs/routine */
-export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine"] as const;
+export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round"] as const;
 /** 等待对象：kernel/domain/item.go Waiting* */
 export const WAITING = ["human", "executor", "external", "time"] as const;
 /** 事项关系：kernel/domain/item.go Rel* */
@@ -130,6 +130,7 @@ export type DoctorCode = (typeof DOCTOR_CODE)[number];
 export const ASK_CODE = [
   "task_incomplete", "task_refused", "background_incomplete", "background_refused", "resume_refused", "rule_action_failed",
   "source_auth_failed", "guideline_no_executor", "agentsmd_drift", "hosted_missing", "verify_delegation", "followup_rounds_used",
+  "goal_wrap_up",
 ] as const;
 export type AskCode = (typeof ASK_CODE)[number];
 /** 运行故障的类别码：kernel/domain/notice.go RunFaultCode（Run.fault，设计 §6.11）。运行故障是事件，不是问题。 */
@@ -179,14 +180,15 @@ export const EVENT_INTERNAL = [
 /** 材料 kind（内置写入策略见 kernel/policy/policy.go Default） */
 export const MATERIAL_KIND = ["minutes", "reference", "worknote", "requirement", "design", "guideline"] as const;
 /** 内置能力包：packs/ 下各目录 */
-export const PACK = ["brief", "review", "routine", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "delegation-verify"] as const;
+export const PACK = ["brief", "review", "routine", "goal", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "delegation-verify"] as const;
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "guideline-draft/guideline-check", "delegation-verify/verify-report",
+  "routine/scheduled-routine", "goal/goal-round", "guideline-draft/guideline-check", "delegation-verify/verify-report",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
-export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result"] as const;
+export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result",
+  "spec.watch", "spec.state.status", "spec.state.strategy", "spec.state.next_focus"] as const;
 /** 内置判断模板在能力包里声明的不确定带起始值（packs/<包>/prompts/<模板>.md 的 band，§8.9）；缺的一端按 0 或 1。
  * 筛选门槛页拖线的起点；本人在 Web 覆盖过的以策略为准。ids.check 对照包文件防漂移。 */
 export const PACK_BAND: Record<string, { low?: number; high?: number }> = {

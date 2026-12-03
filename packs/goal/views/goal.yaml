@@ -1,0 +1,6 @@
+kind: goal
+list:
+  columns: [title, project, phase, summary, updated_at]
+  filters: [project, phase]
+card:
+  fields: [summary, spec.watch, spec.state.status, spec.state.strategy, spec.state.next_focus]

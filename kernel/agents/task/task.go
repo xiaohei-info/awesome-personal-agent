@@ -36,6 +36,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/summaries"
@@ -762,15 +763,55 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}
 	if failure != "" {
 		via = "failed"
+		// A round of a goal whose run failed transiently is replaced by a fresh round a limited number of times,
+		// so one flaky run neither stalls the goal nor asks the owner (§7.3). Faults of the environment and
+		// exhausted retries fall through to the usual handling below.
+		var fault *domain.Fault
+		if faulted {
+			fault = faultOf(run)
+		}
+		// A run that reported blocked, or whose report the kernel refused, did not fail transiently: it is not rerun.
+		retried := false
+		if tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" {
+			var err error
+			if retried, err = s.retryRound(ctx, it, fault, failure); err != nil {
+				return err
+			}
+		}
 		// 运行故障（没跑起来、非 0 退出、超时）是事件不是问题：记 run.finished（带类别码）并进健康视图，事项阶段不变（§6.4、§6.14 第 20 条）。
 		// 跑完了但结果没写回才问本人；运行者自己提了问题就保留它的问题。
-		if !faulted && it.Phase != domain.PhaseNeedsInput {
+		if !retried && !faulted && it.Phase != domain.PhaseNeedsInput {
 			if err := s.needsInput(ctx, it.ID, domain.AskTaskIncomplete, failure); err != nil {
 				return err
 			}
 		}
 	}
 	return s.record(ctx, run, it.ID, sm.SessionID, via, failure)
+}
+
+// retryRound retries it when it is a round of a goal that is still open and the failure qualifies (goal.Retryable).
+func (s *Service) retryRound(ctx context.Context, it domain.Item, fault *domain.Fault, failure string) (bool, error) {
+	if it.Phase != domain.PhaseOpen {
+		return false, nil // the runner already handed it on (asked a question, reported); leave that as it is
+	}
+	var r goal.Round
+	retry := false
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		var ok bool
+		var err error
+		if r, ok, err = goal.RoundOf(tx, it); err != nil || !ok {
+			return err
+		}
+		retry, err = goal.Retryable(tx, r, fault)
+		return err
+	}); err != nil || !retry {
+		return false, err
+	}
+	cause := failure
+	if fault != nil {
+		cause = string(fault.Code)
+	}
+	return true, goal.Retry(ctx, s.o.Exec, r, cause)
 }
 
 // needsInput 把事项转 needs_input：附类别码与原因，选项为我来处理、放弃（§8.3）。
