@@ -520,7 +520,7 @@ type held struct {
 	origin    *domain.DeliveryOrigin // 没有事项的提醒（规则 alert 出口）的出处；有事项时为空
 }
 
-// offer 决定一条提醒现在投还是先拦住：按它所在行的节流属性，受静默的在静默中拦到静默结束；
+// offer 决定一条提醒现在投还是先拦住：按它所在行的节流属性，静默只拦送往外部渠道的层；
 // 低优先级提醒进合并窗口；到点提醒一律先暂存，由 flush 按批放行。
 // 已经有同 id 的投递或暂存（包括已作废的）就什么都不做，所以重复调用不会重复提醒。
 func (a *Attention) offer(tx *store.Tx, pol policy.Policy, h held) error {
@@ -531,7 +531,18 @@ func (a *Attention) offer(tx *store.Tx, pol policy.Policy, h held) error {
 	now := a.o.Now()
 	h.release = now
 	if end, ok := quietEnd(pol, now); ok && th.quiet && !h.exempt {
-		h.release = end
+		channel, nonChannel, err := quietRoutes(tx, pol, h)
+		if err != nil {
+			return err
+		}
+		if channel {
+			if nonChannel {
+				if err := a.deliverNonChannel(tx, pol, []held{h}); err != nil {
+					return err
+				}
+			}
+			h.release = end
+		}
 	}
 	if th.merge == mergeLow && h.class == domain.DeliveryReminder && h.priority == domain.PriorityLow && pol.Disturb.MergeWindowSec > 0 {
 		h.mergeable = true
@@ -582,7 +593,7 @@ func (a *Attention) known(tx *store.Tx, id string) (bool, error) {
 	return n > 0, err
 }
 
-// flush 放行到期的暂存提醒。放行时按当时的策略重新判静默（策略可能在等待期间变了）；
+// flush 放行到期的暂存提醒。放行时按当时的策略重新判静默（策略可能在等待期间变了），只重判外部渠道层；
 // 按各行的合并方式：到点提醒成批放行；同批到期的低优先级提醒、静默结束时一起放行的推送，去处相同的两条以上合成一条摘要，一条则原样投。
 func (a *Attention) flush(tx *store.Tx, pol policy.Policy) error {
 	now := a.o.Now()
@@ -643,10 +654,21 @@ func (a *Attention) flush(tx *store.Tx, pol policy.Policy) error {
 			}
 		}
 		if end, ok := quietEnd(pol, now); ok && th.quiet && !h.exempt {
-			if _, err := tx.Exec(`UPDATE attention_held SET release_at = ? WHERE id = ?`, end.UnixNano(), h.id); err != nil {
+			channel, nonChannel, err := quietRoutes(tx, pol, h)
+			if err != nil {
 				return err
 			}
-			continue
+			if channel {
+				if nonChannel {
+					if err := a.deliverNonChannel(tx, pol, []held{h}); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(`UPDATE attention_held SET release_at = ? WHERE id = ?`, end.UnixNano(), h.id); err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		switch {
 		case th.merge == mergeBatch:
@@ -713,6 +735,18 @@ func (a *Attention) byTargets(tx *store.Tx, pol policy.Policy, hs []held) ([][]h
 
 // deliver 把一条或一批（合并，去处相同）提醒写成投递。一批多条时合成摘要；摘要不属于任何单个事项。
 func (a *Attention) deliver(tx *store.Tx, pol policy.Policy, hs []held) error {
+	allow, err := a.channelLayerAfterQuiet(tx, pol, hs)
+	if err != nil {
+		return err
+	}
+	return a.deliverWith(tx, pol, hs, allow)
+}
+
+func (a *Attention) deliverNonChannel(tx *store.Tx, pol policy.Policy, hs []held) error {
+	return a.deliverWith(tx, pol, hs, func(route string) bool { return !strings.HasPrefix(route, "channel:") })
+}
+
+func (a *Attention) deliverWith(tx *store.Tx, pol policy.Policy, hs []held, allow func(string) bool) error {
 	if len(hs) > 1 { // 被静音的成员不并入摘要：各自走 Web 未读
 		var rest []held
 		for _, h := range hs {
@@ -776,7 +810,7 @@ func (a *Attention) deliver(tx *store.Tx, pol policy.Policy, hs []held) error {
 		t = delivery.Target{} // 摘要不属于任何事项，成员已逐个对照过静音
 		r.task, r.floor = nil, true
 	}
-	if _, err := a.emit(tx, pol, r, hs[0].priority, d, t); err != nil {
+	if _, err := a.emitWith(tx, pol, r, hs[0].priority, d, t, allow); err != nil {
 		return err
 	}
 	for _, h := range hs { // 合并成员也算已提醒：不再被重新暂存，摘要 id 与成员集绑定而非与某一条绑定
@@ -785,6 +819,37 @@ func (a *Attention) deliver(tx *store.Tx, pol policy.Policy, hs []held) error {
 		}
 	}
 	return nil
+}
+
+func (a *Attention) channelLayerAfterQuiet(tx *store.Tx, pol policy.Policy, hs []held) (func(string) bool, error) {
+	allow := func(string) bool { return true }
+	if len(hs) == 0 {
+		return allow, nil
+	}
+	channel, nonChannel, err := quietRoutes(tx, pol, hs[0])
+	if err != nil || !channel || !nonChannel {
+		return allow, err
+	}
+	sent := false
+	for _, h := range hs {
+		var n int64
+		if err := scan(tx, func(r *store.Rows) error { return r.Scan(&n) },
+			`SELECT COUNT(*) FROM delivery_delivery WHERE id IN (?, ?) AND route NOT LIKE 'channel:%'`, h.id, h.id+AgentSuffix); err != nil {
+			return allow, err
+		}
+		if n > 0 {
+			sent = true
+			continue
+		}
+		if err := a.deliverNonChannel(tx, pol, []held{h}); err != nil {
+			return allow, err
+		}
+		sent = true
+	}
+	if sent {
+		allow = func(route string) bool { return strings.HasPrefix(route, "channel:") }
+	}
+	return allow, nil
 }
 
 // target 取一条提醒对应事项的项目与来源，供日上限与静音对照；事项已不存在时只剩事项 id。

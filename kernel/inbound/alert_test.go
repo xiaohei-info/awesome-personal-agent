@@ -161,6 +161,9 @@ func TestWhyReplaysAlertHeldByQuietHours(t *testing.T) {
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "quiet", func(p *policy.Policy) error {
 			p.Disturb.Quiet = &policy.Quiet{Start: e.now.Add(-time.Hour).Format("15:04"), End: e.now.Add(30 * time.Minute).Format("15:04")}
+			m := p.Disturb.Matrix(nil)
+			m.Rows[policy.RowSourceAlert] = policy.Target{Agent: policy.AgentOff, User: "channel:chan"}
+			p.Disturb.Delivery = &m
 			return nil
 		})
 		return err

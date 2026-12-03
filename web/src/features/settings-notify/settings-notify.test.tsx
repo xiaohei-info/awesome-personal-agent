@@ -42,7 +42,7 @@ describe("设置 › 提醒与推送：全局项与总览", () => {
     const main = screen.getByRole("main");
     expect(main).not.toHaveTextContent(/产生|让模型判断|推给 Agent|Agent 收不到时|跟随类型|节流|主会话|inject|channel:/);
     expect(screen.getByRole("checkbox", { name: "临近截止的问题照样发" })).toBeChecked();
-    expect((await section("安静时段")).getByText("23:00–08:00 不推，结束后合成一条补发；系统告警照发。")).toBeInTheDocument();
+    expect((await section("安静时段")).getByText("23:00–08:00 只缓冲渠道推送，其他去处照常；系统告警照发。")).toBeInTheDocument();
   });
 
   it("暂停所有提醒复用暂停名单：开启写一条 scope all（可带到期），按来源等的暂停原样保留，名单里不列 all", async () => {

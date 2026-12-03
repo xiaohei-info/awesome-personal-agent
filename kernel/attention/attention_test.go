@@ -271,6 +271,63 @@ func TestNearDeadlineDecisionIgnoresQuietOnlyWhenExempted(t *testing.T) {
 	}
 }
 
+func TestQuietHoursHoldOnlyTheChannelLayer(t *testing.T) {
+	e := setup(t)
+	e.matrix(map[string]policy.Target{policy.RowDecision: {Agent: policy.AgentNextChat, User: policy.UserDefault}})
+	e.policy(quiet(e.now.Add(-time.Hour), e.now.Add(time.Hour)))
+	id := e.asked(nil)
+	base := fmt.Sprintf("decision:%s:%d", id, e.version(id))
+	if got := e.drain("channel:chan"); len(got) != 0 {
+		t.Fatalf("channel during quiet hours = %+v", got)
+	}
+	if got := e.injectable(); len(got) != 1 || got[0].ID != base+AgentSuffix {
+		t.Fatalf("agent layer during quiet hours = %+v", got)
+	}
+	e.advance(61 * time.Minute)
+	if got := e.drain("channel:chan"); len(got) != 1 || got[0].ID != base {
+		t.Fatalf("channel after quiet hours = %+v", got)
+	}
+	if got := e.injectable(); len(got) != 1 || got[0].ID != base+AgentSuffix {
+		t.Fatalf("agent layer repeated or lost = %+v", got)
+	}
+}
+
+func TestQuietHoursDoNotRepeatAgentLayersInMergedReminder(t *testing.T) {
+	e := setup(t)
+	e.matrix(map[string]policy.Target{policy.RowOverdue: {Agent: policy.AgentNextChat, User: policy.UserDefault}})
+	e.policy(func(p *policy.Policy) {
+		p.Disturb.Quiet = &policy.Quiet{Start: e.now.Add(-time.Hour).Format("15:04"), End: e.now.Add(time.Minute).Format("15:04")}
+		p.Disturb.MergeWindowSec = 60
+	})
+	for i := 0; i < 2; i++ {
+		id := e.item(map[string]any{"priority": "low"})
+		it := e.getItem(id)
+		e.update(func(tx *store.Tx) error {
+			return e.a.Remind(tx, it, "due", e.now.Add(-time.Minute), "截止已过：事项", "还没完成")
+		})
+	}
+	if got := e.injectable(); len(got) != 2 {
+		t.Fatalf("agent layers during quiet hours = %+v", got)
+	}
+	e.advance(2 * time.Minute)
+	if got := e.drain("channel:chan"); len(got) != 1 || !strings.HasPrefix(got[0].ID, "digest:") {
+		t.Fatalf("channel digest after quiet hours = %+v", got)
+	}
+	if got := e.injectable(); len(got) != 2 {
+		t.Fatalf("agent layers repeated or lost = %+v", got)
+	}
+}
+
+func TestQuietHoursLeaveWebUnreadImmediate(t *testing.T) {
+	e := setup(t)
+	e.matrix(map[string]policy.Target{policy.RowDecision: {Agent: policy.AgentOff, User: policy.UserOff}})
+	e.policy(quiet(e.now.Add(-time.Hour), e.now.Add(time.Hour)))
+	id := e.asked(nil)
+	if got := e.unread(); len(got) != 1 || got[0].Item != id {
+		t.Fatalf("Web unread during quiet hours = %+v", got)
+	}
+}
+
 // ---- ACT-DLV-04 ----
 
 func TestLowPriorityRemindersMergeButDecisionsDoNot(t *testing.T) {
