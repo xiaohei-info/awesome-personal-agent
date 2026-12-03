@@ -11,23 +11,24 @@
  * Alma's own `Task` sub-agents are not captured: the standing instructions tell the parent and the
  * sub-agent to record tracked work themselves (`apa_delegate`, `apa_dispatch`, `apa report`).
  *
- * Argument shapes follow `cli/delegation`: the item id is positional (or `--assignee`
- * with an `--executor` enrollment JSON for a dispatch not yet on an item). A new session whose
- * command names an item that is not a delegated item (the kernel refuses it) is recorded
- * unattached and then attached to that item as parent, which creates the delegated child item.
+ * Argument shapes follow `cli/delegation`: one `apa dispatch add` with the item id positional and
+ * always `--assignee` plus its `--executor` enrollment (the id derived from the command the way
+ * `apa_delegate` derives it). The kernel decides where it lands: on the item when it is that
+ * executor's open delegated child item, otherwise unattached with the item as `about`. A new session
+ * that came back unattached with an `about` is then attached under that item, which creates the
+ * delegated child item. A send to an existing session names no item: the kernel continues the
+ * session where its earlier dispatch is (`--session`), and an item the message mentions is only `--about`.
  */
 import crypto from "node:crypto";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { recordRunUsage } from "./capture.mjs";
-import { executor, localHost } from "./dispatch.mjs";
+import { executor } from "./dispatch.mjs";
 
 const ITEM_ID_RE = /\b(itm_[0-9a-f]+)\b/;
 const PASEO_AGENT_RE = /(?:AGENT ID\s*:\s*|"agentId"\s*:\s*")([a-zA-Z0-9._:-]+)/i;
 const HERDR_PANE_RE = /Herdr chat(?:\s+started)?:\s*([a-zA-Z0-9._:-]+)/i;
 
 const HANDLE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/;
-// The kernel's refusal of a dispatch on an item that is not a delegated child item (kernel/delegation dispatchable).
-const NOT_DELEGATED_RE = /dispatches are recorded on delegated items/;
 
 // Split a shell command line into simple commands (quote-aware; splits on ; & | newline) and words.
 function shellCommands(cmd) {
@@ -76,12 +77,21 @@ function dispatchShape(argv) {
   while (i < argv.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i]) || argv[i] === "command" || argv[i] === "env")) i++;
   const w = argv.slice(i);
   const positional = (from) => w.slice(from).find((x) => !x.startsWith("-")) || "";
+  // the paseo parameters that make up the executor id (`--name value` or `--name=value`), as `apa_delegate` takes them
+  const params = (from) => {
+    const p = {};
+    for (let j = from; j < w.length; j++) {
+      const m = w[j].match(/^--(host|profile|provider|model)(?:=(.*))?$/);
+      if (m) p[m[1]] = m[2] ?? w[++j] ?? "";
+    }
+    return p;
+  };
   if (w[0] === "alma" && w[1] === "herdr" && (w[2] === "new" || w[2] === "send")) {
-    return { mech: "herdr", target: w[2] === "send" ? positional(3) : "" };
+    return { mech: "herdr", target: w[2] === "send" ? positional(3) : "", params: {} };
   }
-  if (w[0] === "paseo-profile-run") return { mech: "paseo", target: "" };
+  if (w[0] === "paseo-profile-run") return { mech: "paseo", target: "", params: { ...params(1), profile: positional(1) } };
   if (w[0] === "paseo" && (w[1] === "run" || w[1] === "send")) {
-    return { mech: "paseo", target: w[1] === "send" ? positional(2) : "" };
+    return { mech: "paseo", target: w[1] === "send" ? positional(2) : "", params: params(2) };
   }
   return null;
 }
@@ -105,7 +115,6 @@ function resultText(result) {
 export function extractDispatchFromTool(toolName, args, result) {
   const tool = String(toolName || "");
   const out = resultText(result);
-  const host = localHost();
 
   if (tool === "Bash") {
     const cmd = String(args?.command || "");
@@ -117,16 +126,22 @@ export function extractDispatchFromTool(toolName, args, result) {
       const handleId = (found && found[1]) || shape.target;
       if (!handleId || !HANDLE_RE.test(handleId)) continue;
       const itemMatch = cmd.match(ITEM_ID_RE);
-      const label = shape.mech === "paseo" ? "Paseo" : "Herdr";
+      let ex;
+      try {
+        ex = executor(shape.mech, shape.params);
+      } catch {
+        ex = executor(shape.mech); // parameters Alma's shapes do not allow: the plain executor of that mech
+      }
+      const { host, target } = ex.enrollment.handle;
       return {
-        executorId: executor(shape.mech).id,
-        executor: { kind: "remote-agent", host, label: `${label} @ ${host}` },
+        executorId: ex.id,
+        executor: ex.enrollment,
         itemId: itemMatch ? itemMatch[1] : "",
         session: handleId,
         resumable: true,
         // a send continues a session already recorded somewhere; only a new session gets a child item of its own
         fresh: !shape.target,
-        handle: { mech: shape.mech, host, ...(shape.mech === "paseo" ? { agent_id: handleId } : { pane: handleId }) },
+        handle: { mech: shape.mech, host, ...(target ? { target } : {}), ...(shape.mech === "paseo" ? { agent_id: handleId } : { pane: handleId }) },
         summary: cmd.slice(0, 160),
       };
     }
@@ -155,26 +170,32 @@ export function createReceiptCapturer({ runApaFn = runApa, baseEnv = process.env
       const info = extractDispatchFromTool(input?.tool, input?.args, input?.result);
       if (!info) return;
 
-      const add = (itemId, extra = []) => [
-        "dispatch",
-        "add",
-        ...(itemId ? [itemId] : ["--assignee", info.executorId, "--executor", JSON.stringify(info.executor), ...extra]),
-        "--handle",
-        JSON.stringify(info.handle),
-        "--idempotency-key",
-        key("alma-disp", [threadId, info.executorId, itemId, info.session, info.summary]),
-        ...(info.session ? ["--session", info.session] : []),
-        ...(info.resumable ? ["--resumable"] : []),
-      ];
-
-      const res = await apa(add(info.itemId), threadId, "dispatch add");
-      if (res.ok || !info.itemId || !info.fresh || !NOT_DELEGATED_RE.test(`${res.stderr || ""} ${res.stdout || ""}`)) return;
-      // The named item is not a delegated child item: record the dispatch unattached, then attach it with that item as
-      // parent, so the kernel creates the delegated child item and the session shows on it.
-      const loose = await apa(add("", ["--about", info.itemId]), threadId, "dispatch add (unattached)");
-      const dispatchId = loose.ok ? JSON.parse(loose.stdout || "{}").id : "";
-      if (dispatchId) {
-        await apa(["dispatch", "attach", dispatchId, "--parent", info.itemId], threadId, "dispatch attach");
+      const res = await apa(
+        [
+          "dispatch",
+          "add",
+          ...(info.itemId && info.fresh ? [info.itemId] : []),
+          "--assignee",
+          info.executorId,
+          "--executor",
+          JSON.stringify(info.executor),
+          ...(info.itemId && !info.fresh ? ["--about", info.itemId] : []),
+          "--handle",
+          JSON.stringify(info.handle),
+          "--idempotency-key",
+          key("alma-disp", [threadId, info.executorId, info.itemId, info.session, info.summary]),
+          ...(info.session ? ["--session", info.session] : []),
+          ...(info.resumable ? ["--resumable"] : []),
+        ],
+        threadId,
+        "dispatch add",
+      );
+      if (!res.ok || !info.fresh) return;
+      // A new session the kernel recorded unattached because the item it names is not this executor's delegated child
+      // item: attach it with that item as parent, so the kernel creates the delegated child item and the session shows on it.
+      const d = JSON.parse(res.stdout || "{}");
+      if (d.id && !d.item && d.about) {
+        await apa(["dispatch", "attach", d.id, "--parent", d.about], threadId, "dispatch attach");
       }
     } catch (err) {
       logger.warn?.("[apa-alma] tool.didExecute receipt skipped:", err?.message || err);

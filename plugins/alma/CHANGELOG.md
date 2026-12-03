@@ -6,7 +6,9 @@
 - `Task` sub-agents are no longer captured: `tool.didExecute` records only `alma herdr` and `paseo` dispatches, and `chat.subagent.didComplete` only adds sub-agent token usage to a background run's `usage.json`. The standing instructions (version 10) tell the parent and the sub-agent to record tracked work themselves.
 
 ### Fixed
-- An `alma herdr new` / `paseo run` session naming an item that is not a delegated item was dropped after the kernel refused the record; it is now recorded unattached and attached under that item (`apa dispatch attach --parent`), which creates the delegated child item.
+- An `alma herdr new` / `paseo run` session naming an item that is not a delegated item was dropped after the kernel refused the record; the capture now sends one `apa dispatch add` with the item and `--assignee`/`--executor`, the kernel records it unattached with that item as `about`, and the plugin attaches it under that item (`apa dispatch attach --parent`), which creates the delegated child item. It no longer depends on the wording of a kernel error.
+- An `alma herdr send` / `paseo send` mentioning the parent item was refused and dropped; a send now names no item and the kernel continues the session on its child item by `--session`.
+- The captured executor id of a `paseo run` follows its `--profile` / `--provider` / `--model` / `--host` (and the profile of `paseo-profile-run`), the same id `apa_delegate` gives, so a run on its own delegated child item is recorded there.
 
 ## [0.1.0] - 2026-12-02
 

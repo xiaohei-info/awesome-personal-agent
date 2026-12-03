@@ -7,6 +7,7 @@ import { createCapturer } from "../lib/capture.mjs";
 import { createInjector } from "../lib/inject.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
 import { bindThread } from "../lib/headless.mjs";
+import { executor } from "../lib/dispatch.mjs";
 
 test("injector prepends the standing instructions once per thread and adds --in-flight on the first turn", async () => {
   const calls = [];
@@ -147,14 +148,14 @@ test("receipt capturer records external CLI dispatches with real argument shapes
       result: { taskId: "task_10", status: "completed", result: "Done, commit abc1234f" },
       context: { threadId: "th_parent" },
     });
-    await receipts.onSubagentDidComplete({ taskId: "task_9", threadId: "th_parent", success: false, response: { content: "Could not finish" } });
+    receipts.onSubagentDidComplete({ taskId: "task_9", threadId: "th_parent", success: false, response: { content: "Could not finish" } });
     assert.equal(calls.length, 1);
 
     // a sub-agent of a bound background run still adds its tokens to the run's usage.json, and reports nothing
     bindThread("th_run", { runId: "r1", runDir, workDir: root, accessTier: "read" }, env);
     const usage = { inputTokens: 10, outputTokens: 4 };
-    await receipts.onSubagentDidComplete({ taskId: "task_11", threadId: "th_run", model: "m1", response: { content: "ok", usage } });
-    await receipts.onSubagentDidComplete({ taskId: "task_12", threadId: "th_run", response: { content: "ok", usage } });
+    receipts.onSubagentDidComplete({ taskId: "task_11", threadId: "th_run", model: "m1", response: { content: "ok", usage } });
+    receipts.onSubagentDidComplete({ taskId: "task_12", threadId: "th_run", response: { content: "ok", usage } });
     const total = JSON.parse(fs.readFileSync(path.join(runDir, "usage.json"), "utf8"));
     assert.deepEqual([total.input_tokens, total.output_tokens, total.model], [20, 8, "m1"]);
     assert.equal(calls.length, 1);
@@ -191,34 +192,47 @@ test("receipt capturer records a Bash dispatch only for a real command shape wit
   assert.ok(calls[1].includes("agent-7"));
 });
 
-test("a new session naming an item that is not a delegated item is recorded unattached and attached under it", async () => {
+test("a dispatch is one add the kernel places; a new session it leaves unattached is attached under the item it names", async () => {
   const calls = [];
-  const refusal = { ok: false, exit_code: 2, stdout: "", stderr: '{"code":"invalid_request","why":"dispatches are recorded on delegated items; run apa delegate first"}' };
   const receipts = createReceiptCapturer({
     logger: { warn() {} },
     runApaFn: async (args) => {
       calls.push(args);
-      if (args[0] === "dispatch" && args[1] === "add" && args[2] === "itm_0abc123def") return refusal;
-      if (args[0] === "dispatch" && args[1] === "add") return { ok: true, stdout: '{"id":"dsp_1","item":""}' };
+      const named = args[2]?.startsWith("itm_") ? args[2] : "";
+      if (args[1] === "add" && named === "itm_ffee00112233") return { ok: false, exit_code: 4, stdout: "", stderr: '{"code":"out_of_scope"}' };
+      if (args[1] === "add" && named === "itm_0abc123def") return { ok: true, stdout: '{"id":"dsp_1","item":"","about":"itm_0abc123def"}' };
+      if (args[1] === "add") return { ok: true, stdout: `{"id":"dsp_2","item":"${named || "itm_child"}"}` };
       return { ok: true, stdout: "{}" };
     },
   });
   const run = (command, stdout) => receipts.onToolDidExecute({ tool: "Bash", args: { command }, result: { stdout }, context: { threadId: "th" } });
+  const flag = (args, name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
+  // the named item goes along with the executor: the kernel records it unattached with that item as about, the plugin attaches it
   await run("alma herdr new --cwd ~/repo 'fix login for itm_0abc123def'", "Herdr chat started: hc:t24");
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls[0].slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
-  const loose = calls[1];
-  assert.deepEqual(loose.slice(0, 4), ["dispatch", "add", "--assignee", loose[3]]);
-  assert.equal(loose[loose.indexOf("--about") + 1], "itm_0abc123def");
-  assert.equal(loose[loose.indexOf("--session") + 1], "hc:t24");
-  assert.ok(loose.includes("--handle") && loose.includes("--resumable"));
-  assert.deepEqual(calls[2], ["dispatch", "attach", "dsp_1", "--parent", "itm_0abc123def"]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].slice(0, 4), ["dispatch", "add", "itm_0abc123def", "--assignee"]);
+  assert.equal(flag(calls[0], "--assignee"), executor("herdr").id);
+  assert.equal(flag(calls[0], "--session"), "hc:t24");
+  assert.ok(calls[0].includes("--executor") && calls[0].includes("--handle") && calls[0].includes("--resumable"));
+  assert.deepEqual(calls[1], ["dispatch", "attach", "dsp_1", "--parent", "itm_0abc123def"]);
 
-  // a send continues a recorded session: no second child item; other refusals are not retried either
+  // a send names no item: the kernel continues it by --session; the item it mentions is only --about, and nothing is attached
   calls.length = 0;
   await run("alma herdr send hc:t24 'also for itm_0abc123def'", "");
   assert.equal(calls.length, 1);
+  assert.equal(calls[0][2], "--assignee");
+  assert.equal(flag(calls[0], "--about"), "itm_0abc123def");
+  assert.equal(flag(calls[0], "--session"), "hc:t24");
+
+  // recorded on the item it names: nothing to attach; a profile run carries the executor id apa_delegate derives for it
+  calls.length = 0;
+  await run("paseo run --profile reviewer 'review itm_00aa11bb22'", "AGENT ID: agt_5");
+  assert.equal(calls.length, 1);
+  assert.equal(flag(calls[0], "--assignee"), executor("paseo", { profile: "reviewer" }).id);
+
+  // any refusal is logged and not retried
+  calls.length = 0;
   await run("paseo run 'x for itm_ffee00112233'", "AGENT ID: agt_9");
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 1);
 });

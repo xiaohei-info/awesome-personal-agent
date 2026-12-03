@@ -106,7 +106,8 @@ test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-a
     result: { taskId: "task_sync", status: "completed", result: "Fixed and pushed, commit abc1234f" },
     context: { threadId: "th_main" },
   });
-  await receipts.onSubagentDidComplete({ taskId: "task_bg", threadId: "th_main", success: false, response: { content: "Blocked on access" } });
+  // a background Task finishing later (its own task id) only rolls up usage: nothing reaches the kernel either
+  receipts.onSubagentDidComplete({ taskId: "task_bg", threadId: "th_main", success: false, response: { content: "Blocked on access" } });
   assert.equal(calls.length, 1);
 
   // The sub-agent keeps APA itself with the plugin's tools: dispatch record, then its report on the item
@@ -118,7 +119,8 @@ test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-a
   const rep = await tool("apa_report", { id: taskItem, outcome: "done", summary: "Fixed and pushed", commit: "abc1234f" });
   assert.equal(rep.ok, true, `${rep.exit_code} ${rep.stdout} ${rep.stderr}`);
 
-  // A herdr session naming an item that is not delegated: recorded unattached, then attached as a new child of that item
+  // A herdr session naming an item that is not delegated: one add, which the kernel records unattached with that item as
+  // about (not refused), then attached as a new child of that item
   const run = async (args) => JSON.parse((await runApa(args, { threadId: "th_setup", config, baseEnv })).stdout);
   const { id: plain } = await run(["propose", "--kind", "task", "--title", "plain parent"]);
   await kernel.owner("POST", `/items/${plain}/accept`, {});
@@ -130,11 +132,25 @@ test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-a
     context: { threadId: "th_main" },
   });
   const tail = calls.slice(before);
-  assert.deepEqual(tail.map((c) => [c.args[1], c.ok]), [["add", false], ["add", true], ["attach", true]], JSON.stringify(tail.map((c) => c.stderr)));
-  const child = JSON.parse(tail[2].stdout);
-  assert.ok(child.id?.startsWith("itm_") && child.id !== plain && child.parent === plain, tail[2].stdout);
-  const onChild = await kernel.owner("GET", `/dispatches?item=${child.id}`);
-  assert.deepEqual(onChild.dispatches.map((d) => [d.session, d.harness]), [["hc:t24", "alma"]], JSON.stringify(onChild));
+  assert.deepEqual(tail.map((c) => [c.args[1], c.ok]), [["add", true], ["attach", true]], JSON.stringify(tail.map((c) => c.stderr)));
+  assert.equal(JSON.parse(tail[0].stdout).about, plain, tail[0].stdout);
+  const child = JSON.parse(tail[1].stdout);
+  assert.ok(child.id?.startsWith("itm_") && child.id !== plain && child.parent === plain, tail[1].stdout);
+  const sessionsOn = async (item) => (await kernel.owner("GET", `/dispatches?item=${item}`)).dispatches.map((d) => [d.session, d.harness]);
+  assert.deepEqual(await sessionsOn(child.id), [["hc:t24", "alma"]]);
+
+  // A follow-up sent to that session mentioning the parent: continued on the child item by its session, not refused,
+  // and no second child item
+  await receipts.onToolDidExecute({
+    tool: "Bash",
+    args: { command: `alma herdr send hc:t24 'follow up on ${plain}'` },
+    result: { stdout: "" },
+    context: { threadId: "th_main" },
+  });
+  const sent = calls.slice(before + 2);
+  assert.deepEqual(sent.map((c) => [c.args[1], c.ok]), [["add", true]], JSON.stringify(sent.map((c) => c.stderr)));
+  assert.equal(JSON.parse(sent[0].stdout).item, child.id, sent[0].stdout);
+  assert.deepEqual(await sessionsOn(child.id), [["hc:t24", "alma"]]);
   calls.splice(before);
 
   // A dispatch not yet on any item: --assignee with an --executor enrollment
