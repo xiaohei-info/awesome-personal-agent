@@ -54,10 +54,12 @@ func (f *fake) Messages(_ context.Context, chat string, start time.Time, token s
 
 var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
-// msg builds a lark-cli message; create_time uses epoch seconds (one of the accepted forms).
+// msg builds a message as the platform's listing returns it: create_time is epoch milliseconds in a string,
+// the text is JSON inside body.content, and the sender carries no name.
 func msg(id string, at time.Time, text string, extra string) string {
-	return fmt.Sprintf(`{"message_id":%q,"msg_type":"text","content":%q,"create_time":%d,"chat_id":"oc_1",`+
-		`"sender":{"id":"ou_a","id_type":"open_id","sender_type":"user","name":"Alice"}%s}`, id, text, at.Unix(), extra)
+	content, _ := json.Marshal(map[string]string{"text": text})
+	return fmt.Sprintf(`{"message_id":%q,"msg_type":"text","body":{"content":%q},"create_time":"%d","chat_id":"oc_1",`+
+		`"sender":{"id":"ou_a","id_type":"open_id","sender_type":"user","tenant_key":"t"}%s}`, id, content, at.UnixMilli(), extra)
 }
 
 func input(cfg string, cursor string, from, to time.Time) string {
@@ -211,8 +213,8 @@ func TestLocatorFieldsAndCorrelationKeys(t *testing.T) {
 	f := twoChats()
 	f.msgs["oc_1"] = []string{
 		msg("om_top", t0.Add(time.Minute), "plain", ""),
-		msg("om_reply", t0.Add(2*time.Minute), "a reply", `,"reply_to":"om_top"`),
-		msg("om_topic", t0.Add(3*time.Minute), "in a topic", `,"thread_id":"omt_9","parent_id":"om_top","root_id":"om_top","message_app_link":"https://applink.example/x"`),
+		msg("om_reply", t0.Add(2*time.Minute), "a reply", `,"parent_id":"om_top","root_id":"om_top"`),
+		msg("om_topic", t0.Add(3*time.Minute), "in a topic", `,"thread_id":"omt_9","parent_id":"om_top","root_id":"om_top"`),
 	}
 	r := run(t, f, input(`{"chats":["oc_1"]}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
 	if len(r.events) != 3 {
@@ -236,12 +238,12 @@ func TestLocatorFieldsAndCorrelationKeys(t *testing.T) {
 		}
 	}
 	want := map[string]any{"Chat-Id": "oc_1", "Chat-Name": "Ops", "Message-Id": "om_topic", "Message-Type": "text", "Thread-Id": "omt_9",
-		"Parent-Id": "om_top", "Root-Id": "om_top", "Sender-Id": "ou_a", "Sender-Id-Type": "open_id", "Sender-Type": "user", "Sender-Name": "Alice"}
+		"Parent-Id": "om_top", "Root-Id": "om_top", "Sender-Id": "ou_a", "Sender-Id-Type": "open_id", "Sender-Type": "user"}
 	if !reflect.DeepEqual(topic.Headers, want) {
 		t.Errorf("headers %v", topic.Headers)
 	}
 	if topic.Type != "chat.message" || topic.Subject != "Ops" || topic.Sender != "ou_a" || !topic.SenderVerified ||
-		topic.Link != "https://applink.example/x" || topic.Detail != "in a topic" || topic.Summary != "Alice: in a topic" {
+		topic.Detail != "in a topic" || topic.Summary != "ou_a: in a topic" {
 		t.Errorf("event %+v", topic)
 	}
 	if topic.Original == nil || topic.Original.MediaType != "application/json" || !strings.Contains(topic.Original.Text, `"thread_id":"omt_9"`) {
@@ -257,7 +259,7 @@ func TestFilters(t *testing.T) {
 	f := twoChats()
 	f.msgs["oc_1"] = []string{
 		msg("om_1", t0.Add(time.Minute), "ok", ""),
-		`{"message_id":"om_bot","msg_type":"text","content":"I am the bot","create_time":` + fmt.Sprint(t0.Add(2*time.Minute).Unix()) + `,"sender":{"id":"cli_app","sender_type":"app"}}`,
+		`{"message_id":"om_bot","msg_type":"text","body":{"content":"{\"text\":\"I am the bot\"}"},"create_time":"` + fmt.Sprint(t0.Add(2*time.Minute).UnixMilli()) + `","sender":{"id":"cli_app","sender_type":"app"}}`,
 		msg("om_del", t0.Add(3*time.Minute), "gone", `,"deleted":true`),
 		strings.Replace(msg("om_sys", t0.Add(4*time.Minute), "joined", ""), `"msg_type":"text"`, `"msg_type":"system"`, 1),
 	}
@@ -283,24 +285,112 @@ func TestFilters(t *testing.T) {
 // Non-text messages are kept as placeholders and said to be partial.
 func TestMediaMessageIsPartial(t *testing.T) {
 	f := twoChats()
-	f.msgs["oc_1"] = []string{strings.Replace(msg("om_img", t0.Add(time.Minute), "![Image](img_x)", ""), `"msg_type":"text"`, `"msg_type":"image"`, 1)}
+	f.msgs["oc_1"] = []string{strings.Replace(msg("om_img", t0.Add(time.Minute), "", ""), `"msg_type":"text"`, `"msg_type":"image"`, 1)}
 	r := run(t, f, input(`{"chats":["oc_1"]}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
 	c := r.events[0].Content
+	if r.events[0].Detail != "[image message]" {
+		t.Errorf("detail %q", r.events[0].Detail)
+	}
 	if c == nil || c.State != "partial" || c.Missing[0].Part != "attachments" {
 		t.Fatalf("content %+v", c)
 	}
 }
 
-func TestParseTimeAcceptsLarkCLIForms(t *testing.T) {
+func TestParseTimeReadsPlatformForms(t *testing.T) {
 	want := time.Date(2026, 12, 1, 10, 0, 5, 0, time.UTC)
-	local := want.In(time.Local).Format("2006-01-02 15:04:05")
-	for _, v := range []any{want.Format(time.RFC3339), local, fmt.Sprint(want.Unix()), fmt.Sprint(want.UnixMilli()), float64(want.Unix())} {
+	for _, v := range []any{fmt.Sprint(want.UnixMilli()), fmt.Sprint(want.Unix()), float64(want.Unix())} {
 		if got, ok := parseTime(v); !ok || !got.Equal(want) {
 			t.Errorf("%v → %v %v", v, got, ok)
 		}
 	}
-	if _, ok := parseTime("yesterday"); ok {
-		t.Error("garbage must not parse")
+	if got, _ := parseTime("1764583205123"); got.Nanosecond() != 123e6 {
+		t.Errorf("milliseconds were truncated: %v", got)
+	}
+	// The minute-precision text of the `+chat-messages-list` shortcut is not accepted: it would silently lose messages.
+	for _, bad := range []any{"2026-12-01 10:00", "yesterday", "0", nil} {
+		if _, ok := parseTime(bad); ok {
+			t.Errorf("%v must not parse", bad)
+		}
+	}
+}
+
+// A window that starts at a non-zero second inside a minute: messages after it in that same second and in the rest of
+// the minute are emitted, earlier ones are not.
+func TestStartInsideMinuteLosesNothing(t *testing.T) {
+	f := twoChats()
+	from := time.Date(2026, 12, 3, 10, 0, 35, 0, time.UTC) // the kernel's window carries whole seconds
+	f.msgs["oc_1"] = []string{
+		msg("om_before", from.Add(-time.Millisecond), "just before", ""),
+		msg("om_same", from.Add(100*time.Millisecond), "same second", ""),
+		msg("om_rest", from.Add(20*time.Second), "rest of the minute", ""),
+	}
+	r := run(t, f, input(`{"chats":["oc_1"]}`, "", from, from.Add(time.Hour)), from.Add(time.Hour))
+	if got, want := ids(r.events), []string{"feishu-om_same", "feishu-om_rest"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+	if r.events[0].OccurredAt != "2026-12-03T10:00:35.1Z" {
+		t.Errorf("occurred_at %s", r.events[0].OccurredAt)
+	}
+}
+
+// Output bytes: a run stops before the event that would exceed the budget and the cursor stays before it;
+// the first event is always sent, however large, so the cursor cannot stall.
+func TestByteBudgetStopsRunAndFirstEventAlwaysGoes(t *testing.T) {
+	defer func(old int) { maxBytes = old }(maxBytes)
+	f := twoChats()
+	big := strings.Repeat("x", 3000)
+	f.msgs["oc_1"] = []string{msg("om_1", t0.Add(time.Minute), big, ""), msg("om_2", t0.Add(2*time.Minute), big, ""), msg("om_3", t0.Add(3*time.Minute), big, "")}
+	in := func(cur string) string { return input(`{"chats":["oc_1"]}`, cur, t0, t0.Add(time.Hour)) }
+
+	maxBytes = 1 // smaller than any event
+	var seen []string
+	cur := ""
+	for i := 0; i < 5 && len(seen) < 3; i++ {
+		r := run(t, f, in(cur), t0.Add(time.Hour))
+		if len(r.events) != 1 {
+			t.Fatalf("run %d: %d events, want exactly the first one", i, len(r.events))
+		}
+		seen, cur = append(seen, ids(r.events)...), r.cursor
+	}
+	if want := []string{"feishu-om_1", "feishu-om_2", "feishu-om_3"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("runs emitted %v, want %v", seen, want)
+	}
+
+	maxBytes = 1 << 30
+	each := len(run(t, f, in(""), t0.Add(time.Hour)).raw) / 3
+	maxBytes = 2*each + each/2 // two events fit, the third waits
+	r := run(t, f, in(""), t0.Add(time.Hour))
+	if got := ids(r.events); !reflect.DeepEqual(got, []string{"feishu-om_1", "feishu-om_2"}) {
+		t.Fatalf("budget run = %v", got)
+	}
+	if got := ids(run(t, f, in(r.cursor), t0.Add(time.Hour)).events); !reflect.DeepEqual(got, []string{"feishu-om_3"}) {
+		t.Fatalf("next run = %v", got)
+	}
+}
+
+// Mentions: an unnamed mention falls back to its id, one with neither is left out, and the text shows names.
+func TestMentionsNeverEmpty(t *testing.T) {
+	f := twoChats()
+	f.msgs["oc_1"] = []string{
+		msg("om_1", t0.Add(time.Minute), "@_user_1 @_user_2 @_user_3 hi", `,"mentions":[{"key":"@_user_1","id":"ou_b","name":"Bob"},{"key":"@_user_2","id":"ou_c","name":" "},{"key":"@_user_3","id":"","name":""}]`)}
+	r := run(t, f, input(`{"chats":["oc_1"]}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
+	if got, want := r.events[0].Headers["Mentions"], []any{"Bob", "ou_c"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("mentions %v, want %v", got, want)
+	}
+	if got := r.events[0].Detail; !strings.HasPrefix(got, "@Bob ") {
+		t.Errorf("detail %q", got)
+	}
+}
+
+// Rich text is flattened to its text.
+func TestPostMessageIsFlattened(t *testing.T) {
+	f := twoChats()
+	post := `{"message_id":"om_p","msg_type":"post","create_time":"` + fmt.Sprint(t0.Add(time.Minute).UnixMilli()) + `","sender":{"id":"ou_a","sender_type":"user"},` +
+		`"body":{"content":"{\"title\":\"Plan\",\"content\":[[{\"tag\":\"text\",\"text\":\"line one \"},{\"tag\":\"at\",\"user_name\":\"Bob\"}],[{\"tag\":\"a\",\"text\":\"link\"}]]}"}}`
+	f.msgs["oc_1"] = []string{post}
+	r := run(t, f, input(`{"chats":["oc_1"]}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
+	if got := r.events[0].Detail; got != "Plan\nline one @Bob\nlink" {
+		t.Errorf("detail %q", got)
 	}
 }
 
@@ -342,20 +432,20 @@ func TestFailuresMapToExitCodes(t *testing.T) {
 	}
 }
 
-func TestRunStdinNeedsCredentialsAndValidProfile(t *testing.T) {
-	newAPI := func(string, string) API { t.Fatal("must not build an API"); return nil }
-	for _, in := range []string{`{"config":{}}`, `{"config":{"profile":"a b"},"credentials_path":"/c"}`, `x`} {
+func TestRunStdinNeedsCredentials(t *testing.T) {
+	newAPI := func(string) API { t.Fatal("must not build an API"); return nil }
+	for _, in := range []string{`{"config":{}}`, `x`} {
 		var out, errb bytes.Buffer
 		if code := RunStdin(context.Background(), strings.NewReader(in), &out, &errb, newAPI, time.Now); code != ExitAuth {
 			t.Errorf("%q: exit %d", in, code)
 		}
 	}
-	var got [2]string
+	var got string
 	f := twoChats()
 	var out, errb bytes.Buffer
-	code := RunStdin(context.Background(), strings.NewReader(`{"config":{"profile":"apa"},"credentials_path":"/c"}`), &out, &errb,
-		func(dir, profile string) API { got = [2]string{dir, profile}; return f }, func() time.Time { return t0 })
-	if code != ExitOK || got != [2]string{"/c", "apa"} {
+	code := RunStdin(context.Background(), strings.NewReader(`{"config":{},"credentials_path":"/c"}`), &out, &errb,
+		func(dir string) API { got = dir; return f }, func() time.Time { return t0 })
+	if code != ExitOK || got != "/c" {
 		t.Fatalf("exit %d, got %v, stderr %s", code, got, errb.String())
 	}
 }
@@ -372,7 +462,7 @@ func fakeCLI(t *testing.T, body string) (bin, dir string) {
 	return bin, dir
 }
 
-// The real Lark type: bot identity, own config directory and profile, no leaking of the caller's app or token variables, parsed envelopes.
+// The real Lark type: bot identity, own config directory, no leaking of the caller's app or token variables, parsed envelopes.
 func TestLarkBuildsCommandsAndParsesEnvelope(t *testing.T) {
 	t.Setenv("LARKSUITE_CLI_APP_SECRET", "must-not-leak")
 	t.Setenv("LARKSUITE_CLI_PROFILE", "alma")
@@ -380,9 +470,9 @@ func TestLarkBuildsCommandsAndParsesEnvelope(t *testing.T) {
 	t.Setenv("SOME_OTHER_TOOL_VAR", "x")
 	bin, dir := fakeCLI(t, `case "$*" in
 *+chat-list*) echo '{"ok":true,"data":{"chats":[{"chat_id":"oc_1","name":"Ops","chat_status":"normal"}],"has_more":false}}';;
-*) echo '{"ok":true,"data":{"messages":[{"message_id":"om_1","create_time":"1","msg_type":"text"}],"has_more":true,"page_token":"tok2"}}';;
+*) echo '{"ok":true,"data":{"items":[{"message_id":"om_1","create_time":"1764583205123","msg_type":"text"}],"has_more":true,"page_token":"tok2"}}';;
 esac`)
-	l := Lark{Bin: bin, ConfigDir: "/creds/feishu", Profile: "apa"}
+	l := Lark{Bin: bin, ConfigDir: "/creds/feishu"}
 	chats, err := l.Chats(context.Background())
 	if err != nil || len(chats) != 1 || chats[0].Name != "Ops" {
 		t.Fatalf("chats %v %v", chats, err)
@@ -392,7 +482,8 @@ esac`)
 		t.Fatalf("page %+v %v", p, err)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, want := range []string{"--profile apa im +chat-list --as bot", "--profile apa im +chat-messages-list --as bot --chat-id oc_1 --order asc", "--start 2026-12-01T10:00:00Z", "--page-token tok1", "--format json"} {
+	for _, want := range []string{"im +chat-list --as bot", "api GET /open-apis/im/v1/messages --as bot --params", `"container_id":"oc_1"`, `"container_id_type":"chat"`,
+		`"sort_type":"ByCreateTimeAsc"`, fmt.Sprintf(`"start_time":"%d"`, t0.Unix()), `"page_token":"tok1"`, "--format json"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("args lack %q:\n%s", want, args)
 		}
@@ -408,6 +499,29 @@ esac`)
 	}
 }
 
+// The raw listing exactly as the platform returns it, through the real Lark type: millisecond time, parent/root/thread ids,
+// sender without a name, JSON text in body.content. Nothing of it may be lost or turned into a minute-precision time.
+func TestRealListingFormatEndToEnd(t *testing.T) {
+	at := time.Date(2026, 12, 3, 10, 0, 50, 321e6, time.UTC)
+	item := fmt.Sprintf(`{"message_id":"om_2","root_id":"om_1","parent_id":"om_1","thread_id":"omt_1","msg_type":"text","create_time":"%d","update_time":"%d",`+
+		`"deleted":false,"updated":false,"chat_id":"oc_1","sender":{"id":"ou_a","id_type":"open_id","sender_type":"user","tenant_key":"t"},`+
+		`"body":{"content":"{\"text\":\"@_user_1 ok\"}"},"mentions":[{"key":"@_user_1","id":"ou_b","id_type":"open_id","name":"Bob","tenant_key":"t"}]}`, at.UnixMilli(), at.UnixMilli())
+	bin, _ := fakeCLI(t, `case "$*" in
+*+chat-list*) echo '{"ok":true,"data":{"chats":[{"chat_id":"oc_1","name":"Ops","chat_status":"normal"}],"has_more":false}}';;
+*) echo '{"ok":true,"data":{"items":[`+item+`],"has_more":false}}';;
+esac`)
+	from := time.Date(2026, 12, 3, 10, 0, 35, 0, time.UTC)
+	r := run(t, Lark{Bin: bin, ConfigDir: t.TempDir()}, input(`{}`, "", from, from.Add(time.Hour)), from.Add(time.Hour))
+	if r.code != ExitOK || len(r.events) != 1 {
+		t.Fatalf("exit %d %s events %v", r.code, r.stderr, ids(r.events))
+	}
+	e := r.events[0]
+	if e.OccurredAt != "2026-12-03T10:00:50.321Z" || e.Detail != "@Bob ok" || e.Headers["Thread-Id"] != "omt_1" || e.Headers["Parent-Id"] != "om_1" || e.Headers["Root-Id"] != "om_1" ||
+		!reflect.DeepEqual(e.CorrelationKeys, []string{"feishu:msg:om_2", "feishu:msg:om_1", "feishu:thread:omt_1"}) {
+		t.Errorf("event %+v", e)
+	}
+}
+
 func TestLarkErrorClassification(t *testing.T) {
 	cases := []struct {
 		name, script string
@@ -418,6 +532,8 @@ func TestLarkErrorClassification(t *testing.T) {
 		{"not configured", `echo 'not configured, run lark-cli config init' >&2; exit 1`, ExitAuth, "config init"},
 		{"rate limit", `echo '{"ok":false,"error":{"type":"api_error","code":99991400,"message":"request trigger frequency limit"}}' >&2; exit 1`, ExitTemporary, "frequency"},
 		{"unknown", `echo 'dial tcp: i/o timeout' >&2; exit 1`, ExitTemporary, "timeout"},
+		{"warning before envelope", `echo 'warning: update available' >&2; echo '{"ok":false,"error":{"type":"authorization","message":"no scope"}}' >&2; exit 3`, ExitAuth, "no scope"},
+		{"warning before pretty envelope", `printf 'warning: x\n{\n"ok": false,\n"error": {"type": "rate_limit", "message": "slow down"}\n}\n' >&2; exit 3`, ExitTemporary, "slow down"},
 		{"not ok", `echo '{"ok":false}'`, ExitTemporary, "ok is not true"},
 		{"garbage", `echo 'hello'`, ExitTemporary, "unexpected lark-cli output"},
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,7 +23,6 @@ import (
 type Lark struct {
 	Bin       string // default "lark-cli"
 	ConfigDir string
-	Profile   string        // optional lark-cli profile inside ConfigDir
 	Timeout   time.Duration // per call; default 60s
 }
 
@@ -52,13 +52,6 @@ func (l Lark) env() []string {
 	return append(env, "LARKSUITE_CLI_CONFIG_DIR="+l.ConfigDir, "LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1", "LARKSUITE_CLI_NO_SKILLS_NOTIFIER=1")
 }
 
-func (l Lark) args(rest ...string) []string {
-	if l.Profile != "" {
-		return append([]string{"--profile", l.Profile}, rest...)
-	}
-	return rest
-}
-
 func (l Lark) run(ctx context.Context, rest ...string) ([]byte, error) {
 	d := l.Timeout
 	if d <= 0 {
@@ -66,7 +59,7 @@ func (l Lark) run(ctx context.Context, rest ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, l.bin(), l.args(rest...)...)
+	cmd := exec.CommandContext(ctx, l.bin(), rest...)
 	cmd.Env = l.env()
 	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
@@ -107,12 +100,33 @@ var (
 // authTypes are lark-cli error types that mean "fix the setup", not "retry later".
 var authTypes = map[string]bool{"authorization": true, "permission": true, "auth": true, "config": true, "configuration": true, "validation": true}
 
+// findEnvelope reads the JSON envelope out of a stream that may carry warning lines before it: the whole text first,
+// then the text from each line that starts an object.
+func findEnvelope(raw string) (envelope, bool) {
+	raw = strings.TrimSpace(raw)
+	var env envelope
+	if json.Unmarshal([]byte(raw), &env) == nil {
+		return env, true
+	}
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "{") {
+			continue
+		}
+		env = envelope{}
+		if json.Unmarshal([]byte(strings.Join(lines[i:], "\n")), &env) == nil {
+			return env, true
+		}
+	}
+	return envelope{}, false
+}
+
 // classify maps a failed lark-cli run to the §9.2 exit codes: setup, authorization, scope and bot-capability
 // problems → 2 (the owner has to act); rate limits, network and everything unknown → 1 (retry with backoff).
 func classify(stderr, stdout string) *Error {
 	for _, raw := range []string{stderr, stdout} {
-		var env envelope
-		if json.Unmarshal([]byte(strings.TrimSpace(raw)), &env) != nil || env.Error == nil {
+		env, ok := findEnvelope(raw)
+		if !ok || env.Error == nil {
 			continue
 		}
 		e := env.Error
@@ -187,14 +201,19 @@ func (l Lark) Chats(ctx context.Context) ([]Chat, error) {
 	return nil, fmt.Errorf("the bot is in more than %d chats", maxChatPages*100)
 }
 
-// Messages reads one page of a chat, oldest first, from start (second precision).
+// Messages reads one page of a chat, oldest first, from start (whole seconds) with the raw platform call; the
+// result is the platform's own listing: millisecond create_time, parent_id, root_id and thread_id as the platform sets them.
 func (l Lark) Messages(ctx context.Context, chatID string, start time.Time, pageToken string) (Page, error) {
-	args := []string{"im", "+chat-messages-list", "--as", "bot", "--chat-id", chatID, "--order", "asc", "--page-size", "50",
-		"--start", start.Format(time.RFC3339), "--no-reactions", "--format", "json"}
+	params := map[string]any{"container_id_type": "chat", "container_id": chatID, "sort_type": "ByCreateTimeAsc",
+		"page_size": 50, "start_time": strconv.FormatInt(start.Unix(), 10)}
 	if pageToken != "" {
-		args = append(args, "--page-token", pageToken)
+		params["page_token"] = pageToken
 	}
-	out, err := l.run(ctx, args...)
+	b, err := json.Marshal(params)
+	if err != nil {
+		return Page{}, err
+	}
+	out, err := l.run(ctx, "api", "GET", "/open-apis/im/v1/messages", "--as", "bot", "--params", string(b), "--format", "json")
 	if err != nil {
 		return Page{}, err
 	}
@@ -203,14 +222,14 @@ func (l Lark) Messages(ctx context.Context, chatID string, start time.Time, page
 		return Page{}, err
 	}
 	var p struct {
-		Messages  []json.RawMessage `json:"messages"`
+		Items     []json.RawMessage `json:"items"`
 		HasMore   bool              `json:"has_more"`
 		PageToken string            `json:"page_token"`
 	}
 	if err := json.Unmarshal(d, &p); err != nil {
 		return Page{}, fmt.Errorf("unexpected message list: %w", err)
 	}
-	page := Page{Messages: p.Messages}
+	page := Page{Messages: p.Items}
 	if p.HasMore {
 		page.Next = p.PageToken
 	}
@@ -224,7 +243,7 @@ func Auth(ctx context.Context, l Lark, stdin io.Reader, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "feishu source:", err)
 		return ExitAuth
 	}
-	cmd := exec.CommandContext(ctx, l.bin(), l.args("config", "init", "--new")...)
+	cmd := exec.CommandContext(ctx, l.bin(), "config", "init", "--new")
 	cmd.Env = l.env()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {

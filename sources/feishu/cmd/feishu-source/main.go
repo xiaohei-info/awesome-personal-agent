@@ -21,8 +21,8 @@ func main() {
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0:
-		return feishu.RunStdin(ctx, stdin, stdout, stderr, func(dir, profile string) feishu.API {
-			return feishu.Lark{ConfigDir: dir, Profile: profile}
+		return feishu.RunStdin(ctx, stdin, stdout, stderr, func(dir string) feishu.API {
+			return feishu.Lark{ConfigDir: dir}
 		}, time.Now)
 	case len(args) == 2 && args[0] == "auth" && filepath.IsAbs(args[1]):
 		return feishu.Auth(ctx, feishu.Lark{ConfigDir: args[1]}, stdin, stdout, stderr)

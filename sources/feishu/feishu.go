@@ -6,18 +6,27 @@
 // Replacing lark-cli (with the platform's SDK or another tool) means writing another type that implements API and
 // swapping it in cmd/feishu-source; events, cursor and exit codes do not change.
 //
+// Messages are read with the raw platform call `lark-cli api GET /open-apis/im/v1/messages` (container: chat), not
+// with the `im +chat-messages-list` shortcut: the shortcut prints times at minute precision, forces
+// only_thread_root_messages=true and omits parent_id / root_id, while the raw call returns millisecond create_time and
+// the platform's own message fields (message_id, root_id, parent_id, thread_id, sender, body.content, mentions).
+// Only what that listing returns is read: ordinary group messages and quoted replies (parent_id) are covered; whether a
+// reply inside a topic thread appears in a chat listing is the platform's behavior and is not guaranteed here, and
+// no per-thread listing is made (Appendix D.10 states this limit).
+//
 // One event per message, `chat.message`, id `feishu-<message_id>`. Each event keeps what is needed to answer
 // the message later (the owner confirms first; the reply is a lark-cli call by the main session, not an APA
-// write-back): chat id and name, message id, thread id, parent message id, sender id and name, in `headers`,
-// and the message as lark-cli returned it in `original`.
+// write-back): chat id and name, message id, thread id, parent and root message id, sender id, in `headers`,
+// and the message as the platform returned it in `original`.
 //
 // Correlation keys are per message and per thread, never per chat: one group carries many unrelated topics, and a
 // chat-wide key would attach them all to one item (§9.4). A message carries `feishu:msg:<its id>` and, when it
 // replies to another message, `feishu:msg:<parent id>`; a message in a topic thread also carries
 // `feishu:thread:<thread id>`.
 //
-// The cursor is per chat (see stream). Message times have second precision, so a stream keeps the ids already emitted
-// for its newest second, the same way the code-hosting source does.
+// The cursor is per chat (see stream) and has millisecond precision; the read starts a whole second before it
+// (the platform's start_time is in seconds) and drops what was already emitted. One run is bounded by event count
+// and by output bytes (maxBytes), the first event always being sent, so one huge message cannot stall the cursor.
 package feishu
 
 import (
@@ -50,6 +59,10 @@ const (
 	// maxPages bounds the message pages read for one chat in one run.
 	maxPages = 40
 )
+
+// maxBytes bounds the event bytes of one run, below the kernel's default max_source_output_mb (32 MiB, Appendix D).
+// The first event is always sent, so a single huge message still moves the cursor. A variable so tests can shrink it.
+var maxBytes = 24 << 20
 
 // API is the read side of the platform. Failures should be *Error so they map to exit codes; other errors count as temporary.
 type API interface {
@@ -95,12 +108,10 @@ type Input struct {
 type Config struct {
 	Chats        []string `json:"chats"`         // allow list of chat ids (oc_…); empty: every group the bot is in
 	ExcludeChats []string `json:"exclude_chats"` // chat ids never read, applied after Chats
-	Profile      string   `json:"profile"`       // optional lark-cli profile inside the credentials directory
 	IncludeBots  bool     `json:"include_bots"`  // also emit messages sent by apps and bots (default: skipped, so the bot's own replies do not loop back)
 }
 
 var chatIDRe = regexp.MustCompile(`^oc_[A-Za-z0-9]+$`)
-var profileRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 type event struct {
 	ID              string         `json:"id"`
@@ -154,9 +165,9 @@ func Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, api API
 	return ExitOK
 }
 
-// RunStdin takes credentials_path and the profile from stdin to build the API, then runs like Run.
+// RunStdin takes credentials_path from stdin to build the API, then runs like Run.
 // A registration without credentials_path is a configuration failure.
-func RunStdin(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, newAPI func(credentialsPath, profile string) API, now func() time.Time) int {
+func RunStdin(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, newAPI func(credentialsPath string) API, now func() time.Time) int {
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		fmt.Fprintln(stderr, "feishu source:", err)
@@ -171,33 +182,41 @@ func RunStdin(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, ne
 		fmt.Fprintln(stderr, "feishu source: the source has no credentials_path, register one and run `apa source auth`")
 		return ExitAuth
 	}
-	if in.Config.Profile != "" && !profileRe.MatchString(in.Config.Profile) {
-		fmt.Fprintf(stderr, "feishu source: bad profile %q\n", in.Config.Profile)
-		return ExitAuth
-	}
-	return Run(ctx, bytes.NewReader(raw), stdout, stderr, newAPI(in.CredentialsPath, in.Config.Profile), now)
+	return Run(ctx, bytes.NewReader(raw), stdout, stderr, newAPI(in.CredentialsPath), now)
 }
 
-// stream is one chat's resume position. At is the create time of the newest message handled; Seen holds the ids
-// already emitted whose create time equals At (the platform's time has second precision, so more messages can arrive
-// in that second after a run).
+// stream is one chat's resume position. At is the create time (millisecond precision) of the newest message handled;
+// Seen holds the ids handled whose create time equals At (several messages can share a millisecond).
 type stream struct {
 	At   time.Time `json:"at"`
 	Seen []string  `json:"seen,omitempty"`
 }
 
-// admit records a message and reports whether it is new.
-func (s *stream) admit(at time.Time, id string) bool {
-	if at.Before(s.At) {
-		return false
-	}
+// isNew reports whether a message is past the position: not older than At and not already handled at At.
+func (s *stream) isNew(at time.Time, id string) bool {
+	return !at.Before(s.At) && !(at.Equal(s.At) && slices.Contains(s.Seen, id))
+}
+
+// record moves the position to the message.
+func (s *stream) record(at time.Time, id string) {
 	if at.After(s.At) {
 		s.At, s.Seen = at, nil
 	}
-	if slices.Contains(s.Seen, id) {
+	s.Seen = append(s.Seen, id)
+}
+
+// budget is the event count and byte allowance of one run, shared by all chats.
+type budget struct{ events, bytes int }
+
+func (b *budget) full() bool { return b.events >= maxEvents || b.bytes >= maxBytes }
+
+// take accounts for an event of n bytes; it refuses once the allowance would be exceeded, except for the first event.
+func (b *budget) take(n int) bool {
+	if b.events > 0 && (b.events >= maxEvents || b.bytes+n > maxBytes) {
 		return false
 	}
-	s.Seen = append(s.Seen, id)
+	b.events++
+	b.bytes += n
 	return true
 }
 
@@ -235,13 +254,13 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 	if to.IsZero() {
 		to = now
 	}
-	to = to.UTC().Truncate(time.Second)
+	to = to.UTC().Truncate(time.Millisecond)
 	from, err := parseWindow("from", in.Window.From)
 	if err != nil {
 		return nil, "", err
 	}
 	// A chat seen for the first time starts at the window start, or now: the history is not poured into the pipeline.
-	start := from.UTC().Truncate(time.Second)
+	start := from.UTC().Truncate(time.Millisecond)
 	if from.IsZero() {
 		start = to
 	}
@@ -275,22 +294,21 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 
 	next := saved // chats not listed this time keep their position
 	var out []event
-	budget := maxEvents
+	var bud budget
 	for _, id := range ids {
 		s := saved[id]
 		if s == nil {
 			s = &stream{At: start}
 		}
 		next[id] = s
-		if budget <= 0 {
+		if bud.full() {
 			continue
 		}
-		evs, err := sweep(ctx, api, byID[id], in.Config.IncludeBots, s, to, budget)
+		evs, err := sweep(ctx, api, byID[id], in.Config.IncludeBots, s, to, &bud)
 		if err != nil {
 			return nil, "", fmt.Errorf("chat %s: %w", id, err)
 		}
 		out = append(out, evs...)
-		budget -= len(evs)
 	}
 	cursor, err := json.Marshal(next)
 	if err != nil {
@@ -299,13 +317,13 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 	return out, string(cursor), nil
 }
 
-// sweep reads a chat from s.At forward, oldest first, up to budget events, and advances s.
+// sweep reads a chat from s.At forward, oldest first, while the run's budget allows, and advances s.
 // Messages after `to` are left for the next run. Skipped messages (system, recalled, bots) still move the cursor.
-func sweep(ctx context.Context, api API, chat Chat, includeBots bool, s *stream, to time.Time, budget int) ([]event, error) {
+func sweep(ctx context.Context, api API, chat Chat, includeBots bool, s *stream, to time.Time, bud *budget) ([]event, error) {
 	var out []event
-	// Start one second early: if the platform treats the start as exclusive or rounds it, nothing is lost; the
-	// older messages are dropped below.
-	since := s.At.Add(-time.Second)
+	// The platform's start is in whole seconds: start one second before the cursor's second, so a rounded or
+	// exclusive start cannot lose a message; what was handled already is dropped below.
+	since := s.At.Truncate(time.Second).Add(-time.Second)
 	token := ""
 	for page := 0; page < maxPages; page++ {
 		p, err := api.Messages(ctx, chat.ChatID, since, token)
@@ -319,18 +337,26 @@ func sweep(ctx context.Context, api API, chat Chat, includeBots bool, s *stream,
 			}
 			at, ok := parseTime(m.CreateTime)
 			if !ok {
-				return nil, fmt.Errorf("message %s: unreadable create_time %q", m.MessageID, m.CreateTime)
+				return nil, fmt.Errorf("message %s: unreadable create_time %v", m.MessageID, m.CreateTime)
 			}
 			if at.After(to) {
 				return out, nil
 			}
-			if !s.admit(at, m.MessageID) {
+			if !s.isNew(at, m.MessageID) {
 				continue
 			}
 			if ev, ok := toEvent(chat, m, raw, at, includeBots); ok {
+				b, err := json.Marshal(ev)
+				if err != nil {
+					return nil, err
+				}
+				if !bud.take(len(b) + 1) {
+					return out, nil // left for the next run: the cursor stays before it
+				}
 				out = append(out, ev)
 			}
-			if len(out) >= budget {
+			s.record(at, m.MessageID)
+			if bud.events >= maxEvents {
 				return out, nil
 			}
 		}
@@ -342,58 +368,110 @@ func sweep(ctx context.Context, api API, chat Chat, includeBots bool, s *stream,
 	return out, nil
 }
 
+// message is one item of the platform's message listing (GET /open-apis/im/v1/messages).
 type message struct {
 	MessageID  string `json:"message_id"`
 	MsgType    string `json:"msg_type"`
-	Content    string `json:"content"`
-	CreateTime any    `json:"create_time"`
+	CreateTime any    `json:"create_time"` // epoch milliseconds, as a string
 	Deleted    bool   `json:"deleted"`
 	ChatID     string `json:"chat_id"`
 	ThreadID   string `json:"thread_id"`
-	ReplyTo    string `json:"reply_to"`
 	ParentID   string `json:"parent_id"`
 	RootID     string `json:"root_id"`
-	AppLink    string `json:"message_app_link"`
 	Sender     struct {
 		ID         string `json:"id"`
 		IDType     string `json:"id_type"`
 		SenderType string `json:"sender_type"`
-		Name       string `json:"name"`
 	} `json:"sender"`
+	Body struct {
+		Content string `json:"content"` // JSON text whose shape depends on msg_type
+	} `json:"body"`
 	Mentions []struct {
+		Key  string `json:"key"` // the placeholder in the text, e.g. @_user_1
 		ID   any    `json:"id"`
 		Name string `json:"name"`
 	} `json:"mentions"`
 }
 
-// parseTime reads lark-cli's create_time: "2006-01-02 15:04:05" in the local zone of the machine it runs on
-// (which is where this program runs too), RFC3339, or epoch seconds / milliseconds.
+// parseTime reads create_time: epoch milliseconds (what the platform returns), or epoch seconds, as a string or number.
 func parseTime(v any) (time.Time, bool) {
+	var n int64
 	switch x := v.(type) {
 	case float64:
-		return epoch(int64(x)), true
+		n = int64(x)
 	case string:
-		x = strings.TrimSpace(x)
-		if n, err := strconv.ParseInt(x, 10, 64); err == nil {
-			return epoch(n), true
+		var err error
+		if n, err = strconv.ParseInt(strings.TrimSpace(x), 10, 64); err != nil {
+			return time.Time{}, false
 		}
-		if t, err := time.Parse(time.RFC3339, x); err == nil {
-			return t.UTC(), true
+	default:
+		return time.Time{}, false
+	}
+	if n <= 0 {
+		return time.Time{}, false
+	}
+	if n > 1e11 { // milliseconds
+		return time.UnixMilli(n).UTC(), true
+	}
+	return time.Unix(n, 0).UTC(), true
+}
+
+// render turns body.content into the text shown in detail: text and post messages as text, anything else as a placeholder.
+func render(m message) string {
+	var c map[string]any
+	if json.Unmarshal([]byte(m.Body.Content), &c) != nil {
+		return m.Body.Content
+	}
+	switch m.MsgType {
+	case "text":
+		t, _ := c["text"].(string)
+		for _, mt := range m.Mentions {
+			if mt.Key != "" && strings.TrimSpace(mt.Name) != "" {
+				t = strings.ReplaceAll(t, mt.Key, "@"+strings.TrimSpace(mt.Name))
+			}
 		}
-		for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04"} {
-			if t, err := time.ParseInLocation(layout, x, time.Local); err == nil {
-				return t.UTC(), true
+		return t
+	case "post":
+		return postText(c)
+	}
+	return "[" + m.MsgType + " message]"
+}
+
+// postText flattens a rich-text message: the title, then one line per paragraph. The content is either
+// {title, content} or the same under a locale key.
+func postText(c map[string]any) string {
+	if _, ok := c["content"]; !ok {
+		for _, v := range c {
+			if inner, ok := v.(map[string]any); ok {
+				c = inner
+				break
 			}
 		}
 	}
-	return time.Time{}, false
-}
-
-func epoch(n int64) time.Time {
-	if n > 1e11 { // milliseconds
-		return time.UnixMilli(n).UTC().Truncate(time.Second)
+	var lines []string
+	if t, _ := c["title"].(string); t != "" {
+		lines = append(lines, t)
 	}
-	return time.Unix(n, 0).UTC()
+	paras, _ := c["content"].([]any)
+	for _, p := range paras {
+		var line strings.Builder
+		els, _ := p.([]any)
+		for _, e := range els {
+			el, _ := e.(map[string]any)
+			switch el["tag"] {
+			case "text", "a":
+				t, _ := el["text"].(string)
+				line.WriteString(t)
+			case "at":
+				name, _ := el["user_name"].(string)
+				line.WriteString("@" + name)
+			case "img":
+				line.WriteString("[image]")
+			}
+		}
+		lines = append(lines, line.String())
+	}
+	return strings.Join(lines, "\n")
 }
 
 // toEvent maps a message to an event; ok is false for messages that carry nothing to act on.
@@ -413,13 +491,9 @@ func toEvent(chat Chat, m message, raw json.RawMessage, at time.Time, includeBot
 	if name == "" {
 		name = chatID
 	}
-	parent := m.ParentID
-	if parent == "" {
-		parent = m.ReplyTo
-	}
 	keys := []string{"feishu:msg:" + m.MessageID}
-	if parent != "" {
-		keys = append(keys, "feishu:msg:"+parent)
+	if m.ParentID != "" {
+		keys = append(keys, "feishu:msg:"+m.ParentID)
 	}
 	if m.ThreadID != "" {
 		keys = append(keys, "feishu:thread:"+m.ThreadID)
@@ -431,33 +505,34 @@ func toEvent(chat Chat, m message, raw json.RawMessage, at time.Time, includeBot
 		}
 	}
 	set("Thread-Id", m.ThreadID)
-	set("Parent-Id", parent)
+	set("Parent-Id", m.ParentID)
 	set("Root-Id", m.RootID)
 	set("Sender-Id", m.Sender.ID)
 	set("Sender-Id-Type", m.Sender.IDType)
 	set("Sender-Type", m.Sender.SenderType)
-	set("Sender-Name", m.Sender.Name)
 	var mentions []string
 	for _, mt := range m.Mentions {
-		mentions = append(mentions, strings.TrimSpace(mt.Name))
+		who := strings.TrimSpace(mt.Name)
+		if id, _ := mt.ID.(string); who == "" {
+			who = id // an unnamed mention keeps its id rather than an empty entry
+		}
+		if who != "" {
+			mentions = append(mentions, who)
+		}
 	}
 	if len(mentions) > 0 {
 		h["Mentions"] = mentions
 	}
-	who := m.Sender.Name
-	if who == "" {
-		who = m.Sender.ID
-	}
+	text := render(m)
 	ev := event{
 		ID:              "feishu-" + m.MessageID,
 		Type:            "chat.message",
 		Subject:         name,
-		Summary:         clip(strings.TrimSpace(who+": "+m.Content), sumLimit),
-		Detail:          m.Content,
+		Summary:         clip(strings.TrimSpace(m.Sender.ID+": "+text), sumLimit),
+		Detail:          text,
 		Headers:         h,
 		Original:        &original{MediaType: "application/json", Text: string(raw)},
-		Link:            m.AppLink,
-		OccurredAt:      at.UTC().Format(time.RFC3339),
+		OccurredAt:      at.UTC().Format(time.RFC3339Nano),
 		CorrelationKeys: keys,
 		Sender:          m.Sender.ID,
 		SenderVerified:  m.Sender.ID != "",
@@ -465,7 +540,7 @@ func toEvent(chat Chat, m message, raw json.RawMessage, at time.Time, includeBot
 	switch m.MsgType {
 	case "text", "post", "":
 	default:
-		// Images, files, audio, video and cards arrive as placeholders in the text; the binaries are not fetched.
+		// Images, files, audio, video and cards are shown as a placeholder; the binaries are not fetched.
 		ev.Content = &declared{State: "partial", Missing: []missing{{Part: "attachments", Reason: "message type " + m.MsgType + " is shown as a placeholder; media is not fetched"}}}
 	}
 	return ev, true
