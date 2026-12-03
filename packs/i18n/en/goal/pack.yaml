@@ -1,0 +1,53 @@
+name: goal
+version: 1.0.0
+description: "Goal: promote an item to a goal, follow it up with one round under it per period, fold each round's result back into the goal, and ask the user only when a decision is needed"
+kinds:
+  - name: goal
+    title: Goal
+    spec_schema:
+      type: object
+      required: [watch]
+      properties:
+        watch: {type: string}        # what to keep an eye on: the target, metrics and points of attention
+        until: {type: string}        # end condition (optional): when it counts as wrapped up
+        standing: {type: boolean}    # standing: never asked to wrap up for a deadline or idle rounds
+        idle_limit: {type: integer, minimum: 0}  # ask every this many rounds without progress; default 3, 0 never asks
+        state:                       # the converged latest state, written by the kernel from each round
+          type: object
+          properties:
+            status: {type: string}
+            strategy: {type: string}
+            next_focus: {type: string}
+            round: {type: string}
+            at: {type: string}
+        idle_rounds: {type: integer, minimum: 0}  # rounds in a row without progress, kept by the kernel
+        wrap_asked: {type: string}   # the deadline already asked about, kept by the kernel
+  - name: goal_round
+    title: Goal check-in
+    spec_schema:
+      type: object
+      properties:
+        status: {type: string}       # the latest state and metrics seen in this round
+        strategy: {type: string}     # current strategy (may be omitted when unchanged)
+        next_focus: {type: string}   # what the next round focuses on
+        progressed: {type: boolean}  # whether this round made real progress
+        milestone: {type: string}    # key moment (optional): worth one progress entry on the goal
+        until_met: {type: boolean}   # the end condition has been reached
+instance_params:
+  type: object
+  required: [goal, schedule]
+  additionalProperties: false
+  properties:
+    goal: {type: string}
+    schedule: {type: string}
+    executor: {type: string}
+    instruction: {type: string}
+clock_rules:
+  - id: goal-round
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: goal_round
+      - action: call_agent
+        prompt: run-goal-round

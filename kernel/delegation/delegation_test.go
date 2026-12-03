@@ -294,6 +294,31 @@ func TestParentReopensOnlyWhenAllChildrenTerminal(t *testing.T) {
 	e.consistent(t)
 }
 
+// A goal is followed up over many rounds: when its delegated items end it goes back to open, not to review,
+// whether they finished or not (§6.3, §7.5).
+func TestGoalParentReturnsToOpenNotReview(t *testing.T) {
+	e := setup(t)
+	g := e.id(t, e.must(t, owner, "item.create", map[string]any{"kind": "goal", "title": "promote", "phase": "open", "spec": map[string]any{"watch": "stars"}}))
+	a := e.delegate(t, e.as("DEL"), g, workHost)
+	if got := e.item(t, g); got.Phase != domain.PhaseWaiting {
+		t.Fatalf("goal after delegating = %+v", got)
+	}
+	e.must(t, e.as("WRK"), "delegate.report", rep(a, "done", Evidence{Link: "https://x/1"}))
+	got := e.item(t, g)
+	if got.Phase != domain.PhaseOpen || got.WaitingOn != nil {
+		t.Fatalf("goal after its delegated item ended = %+v", got)
+	}
+	if evs := e.events(t); evs[len(evs)-1].Reason != ReasonGoalContinues {
+		t.Fatalf("reason = %q", evs[len(evs)-1].Reason)
+	}
+	b := e.delegate(t, e.as("DEL"), g, workHost)
+	e.must(t, owner, "item.transition", map[string]any{"id": b, "to": "dropped", "reason": "not needed"})
+	if got := e.item(t, g); got.Phase != domain.PhaseOpen {
+		t.Fatalf("goal after a dropped delegated item = %+v", got)
+	}
+	e.consistent(t)
+}
+
 func TestBlockedReportHandsParentBackAndIsRecorded(t *testing.T) {
 	e := setup(t)
 	parent := e.parent(t, "")

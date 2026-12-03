@@ -11,6 +11,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -88,7 +89,7 @@ func (e *Engine) addTag(ctx context.Context, c Call) error {
 // 动作只有 kind、assignee、parent 三个字段：标题取触发事项的标题（时钟规则取规则键）；
 // parent 为 "trigger" 表示以触发事项为父，否则是事项 id。assignee 过项目允许的执行者校验。
 // 实例驱动的规则例外：事项直接 open，项目取实例的项目，并成为后续动作的对象（附录 C.13，本人建实例即已同意）。
-func (e *Engine) createItem(_ context.Context, c Call) error {
+func (e *Engine) createItem(ctx context.Context, c Call) error {
 	title := c.Rule
 	in := map[string]any{"kind": str(c.Action, "kind"), "reason": "rule " + c.Rule}
 	if f := c.Instance; f != nil && c.Item == nil {
@@ -97,6 +98,18 @@ func (e *Engine) createItem(_ context.Context, c Call) error {
 		in["origin"] = map[string]string{"source": domain.OriginInstancePrefix + f.ID}
 		if f.Project != "" {
 			in["project"] = f.Project
+		}
+		// A schedule bound to a goal creates this period's round under the goal (§7.3): titled after the goal,
+		// linked by a parent relation. The engine skipped the period already when the goal is not active.
+		goal := instances.GoalOf(f.Params)
+		if goal != "" {
+			var g domain.Item
+			if err := e.o.Store.View(ctx, func(tx *store.Tx) (err error) { g, err = items.Get(tx, goal); return }); err != nil {
+				return err
+			}
+			if !hasTitle(f) {
+				in["title"] = g.Title + " · " + f.Due.In(scheduleLoc(f)).Format("2006-01-02 15:04")
+			}
 		}
 		res, err := c.Do("item.create", in)
 		if err != nil {
@@ -108,7 +121,11 @@ func (e *Engine) createItem(_ context.Context, c Call) error {
 		if err := json.Unmarshal(res.Value, &out); err != nil {
 			return err
 		}
-		return c.bind(out.ID)
+		if err := c.bind(out.ID); err != nil || goal == "" {
+			return err
+		}
+		_, err = c.Do("item.relate", map[string]any{"from": out.ID, "to": goal, "type": domain.RelParent, "reason": "rule " + c.Rule + ": round of goal"})
+		return err
 	}
 	if c.Item != nil {
 		title = c.Item.Title
@@ -148,18 +165,33 @@ func (e *Engine) createItem(_ context.Context, c Call) error {
 // 没有 title 参数时取类别名（内置包用中文名，其余用包名）加到期时刻，时刻按实例定时的时区（CRON_TZ，没有时本机时区），与本人看到的"每天 08:00"一致。
 func instanceTitle(f *Fired) string {
 	var p struct {
-		Title    string `json:"title"`
-		Schedule string `json:"schedule"`
+		Title string `json:"title"`
 	}
 	_ = json.Unmarshal(f.Params, &p)
 	if strings.TrimSpace(p.Title) != "" {
 		return strings.ReplaceAll(p.Title, "{date}", f.Due.In(time.Local).Format("2006-01-02"))
 	}
-	loc := time.Local
-	if sc, err := clock.ParseSchedule(p.Schedule); err == nil {
-		loc = sc.Location()
+	return cmp.Or(map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}[f.Pack].String(), f.Pack) + " " + f.Due.In(scheduleLoc(f)).Format("2006-01-02 15:04")
+}
+
+func hasTitle(f *Fired) bool {
+	var p struct {
+		Title string `json:"title"`
 	}
-	return cmp.Or(map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}[f.Pack].String(), f.Pack) + " " + f.Due.In(loc).Format("2006-01-02 15:04")
+	_ = json.Unmarshal(f.Params, &p)
+	return strings.TrimSpace(p.Title) != ""
+}
+
+// scheduleLoc 是实例定时的时区（CRON_TZ），没有时本机时区。
+func scheduleLoc(f *Fired) *time.Location {
+	var p struct {
+		Schedule string `json:"schedule"`
+	}
+	_ = json.Unmarshal(f.Params, &p)
+	if sc, err := clock.ParseSchedule(p.Schedule); err == nil {
+		return sc.Location()
+	}
+	return time.Local
 }
 
 // createTimer：after（时长）或 at（RFC 3339）建一次性提醒，schedule（时长或 cron）建周期 Timer。

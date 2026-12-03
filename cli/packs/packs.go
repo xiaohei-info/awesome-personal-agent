@@ -1,4 +1,4 @@
-// Package packs 实现 `apa pack list/validate` 与 `apa instance add/list/enable/disable`（附录 B.1、附录 C.10/C.11）。
+// Package packs 实现 `apa pack list/validate` 与 `apa instance add/list/update/enable/disable`（附录 B.1、附录 C.10/C.11）。
 // list 与 instance 是内核 /v1/packs、/v1/instances 的薄客户端：授权、参数校验与事件都在内核。
 // validate 不连内核：直接调用内核的包校验函数在本地预检，与加载器同一套规则，因此可离线运行。
 // 本包没有切规则模式的命令——规则切 auto 只走 Web 会话（§14.8）。
@@ -28,7 +28,7 @@ func usage(why, next string) error { return domain.NewError(domain.CodeInvalidRe
 
 const (
 	packUsage     = "usage: apa pack list | validate <dir>"
-	instanceUsage = "usage: apa instance list | add <pack> --param k=v [--param k=v]... [--project P] [--disabled] | enable <id> | disable <id>"
+	instanceUsage = "usage: apa instance list | add <pack> --param k=v [--param k=v]... [--project P] [--disabled] | update <id> --param k=v [--param k=v]... | enable <id> | disable <id>"
 )
 
 func runPack(c *client.Ctx, args []string) error {
@@ -81,8 +81,66 @@ func runInstance(c *client.Ctx, args []string) error {
 			return err
 		}
 		return call(c, "POST", "/instances", body)
+	case "update":
+		return update(c, rest)
 	}
 	return usage("unknown instance subcommand "+sub, instanceUsage)
+}
+
+// update is `apa instance update <id> --param k=v ...`: the given parameters replace the same keys of the current
+// parameters (read from GET /instances) and the result is sent whole with PATCH /instances/{id}, because
+// instance.update replaces params as a whole. `--param k=` with an empty value removes k. Changing schedule
+// re-arms the timer; other parameters keep the current period.
+func update(c *client.Ctx, args []string) error {
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return usage("update needs an instance id first", instanceUsage)
+	}
+	id := args[0]
+	set := map[string]json.RawMessage{}
+	fs := flag.NewFlagSet("instance update", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Func("param", "", func(kv string) error {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return errors.New("param must be k=v")
+		}
+		if v != "" && !json.Valid([]byte(v)) {
+			b, _ := json.Marshal(v)
+			v = string(b)
+		}
+		set[k] = json.RawMessage(v)
+		return nil
+	})
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || len(set) == 0 {
+		return usage("update takes one or more --param k=v", instanceUsage)
+	}
+	var list struct {
+		Instances []struct {
+			ID     string                     `json:"id"`
+			Params map[string]json.RawMessage `json:"params"`
+		} `json:"instances"`
+	}
+	if err := c.Do(context.Background(), "GET", "/instances", nil, &list); err != nil {
+		return err
+	}
+	for _, in := range list.Instances {
+		if in.ID != id {
+			continue
+		}
+		params := in.Params
+		if params == nil {
+			params = map[string]json.RawMessage{}
+		}
+		for k, v := range set {
+			if len(v) == 0 {
+				delete(params, k)
+			} else {
+				params[k] = v
+			}
+		}
+		return call(c, "PATCH", "/instances/"+url.PathEscape(id), map[string]any{"params": params})
+	}
+	return domain.NewError(domain.CodeNotFound, "instance "+id+" does not exist", "list instances with apa instance list")
 }
 
 // addBody 解析 `<包> --param k=v ...`。值按 JSON 解读（3、true、"x"、[1]），不是合法 JSON 时按字符串；

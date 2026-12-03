@@ -35,7 +35,7 @@ var bg = context.Background()
 
 func usage(why, next string) error { return domain.NewError(domain.CodeInvalidRequest, why, next) }
 
-const itemUsage = "usage: apa item show <id> [--part body|messages --offset --full] | list [--phase --kind --project --assignee --tag --q --sort --planned-for --from --to --origin-source --origin-ref --limit --cursor --full] | add | update <id> | comment <id> --text <t> [--reply-to <comment id>] [--mention <executor id or session:main>]... [--model --thinking --override <k=v>...] [--on <YYYY-MM-DD>] | thread <id> [--before <n> --limit <n> --full --format json|tree] | transition <id> --to <phase> --reason <r> | relate <from> (--to <item or material id> --type <t> | --key <k> [--domain <d>])"
+const itemUsage = "usage: apa item show <id> [--part body|messages --offset --full] | list [--phase --kind --project --assignee --tag --q --sort --planned-for --from --to --origin-source --origin-ref --limit --cursor --full] | add | update <id> | comment <id> --text <t> [--reply-to <comment id>] [--mention <executor id or session:main>]... [--model --thinking --override <k=v>...] [--on <YYYY-MM-DD>] | thread <id> [--before <n> --limit <n> --full --format json|tree] | transition <id> --to <phase> --reason <r> | relate <from> (--to <item or material id> --type <t> | --key <k> [--domain <d>]) | promote <id> --watch <w> [--until --standing --idle-limit --deadline --every --executor --instruction --reason]"
 
 const (
 	todayUsage = "usage: apa today [--full]"
@@ -89,6 +89,8 @@ func item(c *client.Ctx, args []string) error {
 		return write(c, args, "transition", "POST", "/transition")
 	case "relate":
 		return write(c, args, "relate", "POST", "/relations")
+	case "promote":
+		return promote(c, args)
 	}
 	return usage("unknown item subcommand "+sub, itemUsage)
 }

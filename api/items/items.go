@@ -65,6 +65,7 @@ func Routes(x *command.Executor, st *store.Store, staleAfter ...func() time.Dura
 		r.Handle(core.Route{Method: "POST", Path: "/proposals/batch", Handler: h.batch})
 		r.Handle(core.Route{Method: "GET", Path: "/today", Handler: h.today})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/revert", Handler: h.write("item.revert", "id", http.StatusOK)})
+		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/promote", Handler: h.write("item.promote", "id", http.StatusOK)})
 	}
 }
 

@@ -37,7 +37,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 分层检索 / 逐级展开 | layered retrieval / progressive drill-down | `apa search` = search |
 | 检索 | search | "Search" |
 | 来源原文 / 原文 | source original / original text | "Source originals", "Original" |
-| 事项类型: 任务/笔记/承诺/决策/委派/简报/例行任务 | task / note / commitment / decision / delegation / brief / routine | `vocab.ts:543` |
+| 事项类型: 任务/笔记/承诺/决策/委派/简报/例行任务/目标/目标跟进 | task / note / commitment / decision / delegation / brief / routine / goal / goal check-in | `vocab.ts:543` |
 | 优先级 低/普通/高/紧急 | low / normal / high / urgent | `vocab.ts:542` |
 | 关系 相关/上级/阻塞/由此派生/取代/依据/产出/纪要 | relates / parent / blocks / derived from / supersedes / basis / output / minutes | `vocab.ts:545` |
 | 截止 / 截止日 | deadline (field) / due (UI short) | "Deadline", "Due today" |
@@ -148,6 +148,8 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 能力包 / 能力包实例 / 内置包 | capability pack / pack instance / built-in pack | |
 | 枚举动作 | enumerated action | |
 | 例行任务 | routine | |
+| 目标 / 升为目标 | goal / make it a goal (promote to a goal) | kind `goal`, command `item.promote` |
+| 跟进频率 / 长期常驻 / 收口 | follow-up frequency / keep it running (standing) / wrap up | goal spec `standing`; question `goal_wrap_up` |
 | 主动服务 | Proactive (module) | kernel/proactive |
 | 链路深度 / 连锁 | chain depth / chained triggers | `chain_depth_exceeded` |
 | 规矩改动清单 / 改动页 | rule-change list / Changes page | "undoable on Changes" |

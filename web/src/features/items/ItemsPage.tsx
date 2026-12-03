@@ -7,6 +7,7 @@ import { PageHead } from "../../app/page";
 import { isMaterialId } from "../../app/relations";
 import { AttachedMessages } from "../attached-messages";
 import { BriefBody } from "../briefs/BriefBody";
+import { GoalCard, PromoteGoal, promotable } from "./Goal";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
 import { strings } from "./strings";
@@ -451,6 +452,8 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           )}
           {item.phase !== "proposed" && <PhaseActions key={"p" + item.version} item={item} onSubmit={(b) => act(() => api.post(path + "/transition", b, ifMatch))} />}
 
+          {item.kind === "goal" && <ErrorBoundary resetKey={item.version}><GoalCard item={item} /></ErrorBoundary>}
+
           {/* 正文：编辑时用编辑框替换正文，不并排两份 */}
           {editing ? (
             <ContentForm
@@ -540,6 +543,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => "#" + x).join(" ")}</dd></> : null}
           </dl>
           {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={load} />}
+          {promotable(item) && <PromoteGoal key={"g" + item.version} item={item} onDone={load} />}
           <RunSide item={item} />
           {item.phase !== "dropped" && (
             <div className="actions" aria-label={t.delFor(item.title)} role="group">
