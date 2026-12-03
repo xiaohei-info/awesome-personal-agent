@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -934,6 +935,65 @@ func TestProposeSourceEventRoute(t *testing.T) {
 	}
 	if r := e.web("POST", "/v1/source-events/sev_nope/propose", ""); r.Code != 404 {
 		t.Fatalf("missing: %d %s", r.Code, r.Body)
+	}
+}
+
+// {"related": item} makes the event a new proposal related to that item; it cannot be combined with into, and a missing
+// item is 404 without a proposal left behind (§9.4, appendix B.2).
+func TestProposeRelatedRoute(t *testing.T) {
+	e := setup(t)
+	if r := e.web("POST", "/v1/sources", hook); r.Code != 201 {
+		t.Fatalf("register: %d %s", r.Code, r.Body)
+	}
+	e.seedEvents("src_hook", [2]string{"a", "unjudged"}, [2]string{"b", "unjudged"})
+	var page eventPage
+	e.do(e.token(auth.Observer), "GET", "/v1/sources/src_hook/events", "").into(&page)
+	id := map[string]string{}
+	for _, ev := range page.Events {
+		id[ev.Subject] = ev.ID
+	}
+	var first domain.SourceEvent
+	if r := e.web("POST", "/v1/source-events/"+id["a"]+"/propose", ""); r.Code != 200 {
+		t.Fatalf("first: %d %s", r.Code, r.Body)
+	} else {
+		r.into(&first)
+	}
+	path := "/v1/source-events/" + id["b"] + "/propose"
+
+	if r := e.web("POST", path, `{"into":"`+first.Item+`","related":"`+first.Item+`"}`); r.Code != 400 {
+		t.Fatalf("into with related: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("POST", path, `{"related":"itm_nope"}`); r.Code != 404 {
+		t.Fatalf("missing item: %d %s", r.Code, r.Body)
+	}
+	r := e.web("POST", path, `{"related":"`+first.Item+`"}`)
+	if r.Code != 200 {
+		t.Fatalf("related: %d %s", r.Code, r.Body)
+	}
+	var got domain.SourceEvent
+	r.into(&got)
+	if got.Disposition != domain.DispositionProposed || got.Item == "" || got.Item == first.Item {
+		t.Fatalf("event: %+v", got)
+	}
+	var (
+		rels []domain.Relation
+		n    int
+	)
+	if err := e.st.View(context.Background(), func(tx *store.Tx) (err error) {
+		if rels, err = items.Relations(tx, got.Item); err != nil {
+			return err
+		}
+		l, err := items.List(tx, items.Filter{})
+		n = len(l)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rels, domain.Relation{Type: domain.RelRelates, From: got.Item, To: first.Item}) {
+		t.Fatalf("relations: %+v", rels)
+	}
+	if n != 2 {
+		t.Fatalf("refused requests left proposals behind: %d items", n)
 	}
 }
 

@@ -101,6 +101,44 @@ func TestProposeRelatedRefusesAClosedItem(t *testing.T) {
 	}
 }
 
+func TestProposeRelatedRefusesAMissingItem(t *testing.T) {
+	e := newEnv(t)
+	e.emit(opened("impl", "o/app#250", "feat"))
+	if err := e.st.Update(bg, func(tx *store.Tx) error { _, err := runner.Claim(tx, "run_batch", 10); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.in.ProposeRelated(bg, e.as("DEL"), e.msg("impl").ID, "itm_missing"); exitOf(err) != 5 {
+		t.Fatalf("related to a missing item: %v", err)
+	}
+	if n := e.itemCount(); n != 0 {
+		t.Fatalf("a refused propose left a proposal behind: %d items", n)
+	}
+}
+
+// An event attached by judgment stays pending and does not make its object the item's own: otherwise each such attach
+// would widen what the item tracks, and the next event about that object would attach without a check.
+func TestAgentAttachDoesNotAddToTheItemsObjects(t *testing.T) {
+	e := newEnv(t)
+	loose := e.own("theme of work", domain.PhaseOpen, nil)
+	e.emit(opened("other", "o/app#300", "feat: something else"))
+	if err := e.st.Update(bg, func(tx *store.Tx) error { _, err := runner.Claim(tx, "run_batch", 10); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if ev, err := e.in.AttachEvent(bg, e.as("DEL"), e.msg("other").ID, loose, "same theme"); err != nil || ev.Disposition != domain.DispositionAttached {
+		t.Fatalf("attach to an item that tracks no object: %+v %v", ev, err)
+	}
+	if m := e.msg("other"); m.AttachState != runner.AttachPending {
+		t.Fatalf("attach state: %q", m.AttachState)
+	}
+	var keys []string
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { keys, err = runner.ObjectKeys(tx, loose); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 0 {
+		t.Fatalf("a pending attach counted as an object the item tracks: %v", keys)
+	}
+}
+
 // otherObject only refuses when both sides name objects and they differ, on an item nobody else acts on.
 func TestOtherObjectNeedsTwoDifferentObjectsOnTheOwnersItem(t *testing.T) {
 	e := newEnv(t)

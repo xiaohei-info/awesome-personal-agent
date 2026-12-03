@@ -2,6 +2,7 @@ package sources_test
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,5 +82,43 @@ func TestSourceAuthRunsBundledProgram(t *testing.T) {
 		if code, _, _ := apa(t, home, reg, args...); code != domain.ExitUsage {
 			t.Fatalf("%v: %d", args, code)
 		}
+	}
+}
+
+// `apa source propose <event> [--into P | --related I]`: each flag maps to its own field of the request body, and the two
+// cannot be combined; a refused combination never reaches the kernel (appendix B.1).
+func TestProposeMapsIntoAndRelatedToTheRequestBody(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		code int
+		body string
+	}{
+		{"plain", []string{"sev_1"}, 0, ""},
+		{"into", []string{"sev_1", "--into", "itm_p"}, 0, `{"into":"itm_p"}`},
+		{"related", []string{"sev_1", "--related", "itm_r"}, 0, `{"related":"itm_r"}`},
+		{"both", []string{"sev_1", "--into", "itm_p", "--related", "itm_r"}, domain.ExitUsage, "-"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := "-"
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				if r.Method != "POST" || r.URL.Path != "/v1/source-events/sev_1/propose" {
+					t.Errorf("request: %s %s", r.Method, r.URL.Path)
+				}
+				got = strings.TrimSpace(string(b))
+				_, _ = w.Write([]byte(`{"id":"sev_1","disposition":"proposed","item":"itm_new"}`))
+			}))
+			defer ts.Close()
+			home := t.TempDir()
+			clienttest.Key(t, home, "", ts.URL, "t")
+			vars := map[string]string{"APA_HOME": home}
+			var out, errb bytes.Buffer
+			code := client.Main(append([]string{"source", "propose"}, c.args...), client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: home,
+				Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
+			if code != c.code || got != c.body {
+				t.Fatalf("exit %d body %q, want %d %q; stderr %s", code, got, c.code, c.body, errb.String())
+			}
+		})
 	}
 }
