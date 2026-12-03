@@ -383,6 +383,41 @@ func TestCommentsAttachToProposalWithoutRewritingIt(t *testing.T) {
 	}
 }
 
+// 飞书群消息（source_type chat）：引用回复按关联键挂到原消息建出的事项，不覆盖摘要与正文，并唤醒等人回复的事项。
+// 没有 chat-message 规则时它走 followmsg 的 refresh：覆盖原事项正文，且 waiting 事项不回 open。
+func TestChatReplyAttachesAndWakesWaitingItemWithoutRewritingIt(t *testing.T) {
+	e := newEnv(t, true, nil)
+	e.stub.Judge(modelstub.ChatJudge{Answer: "yes"})
+	e.emit("src_chat", "chat", ev("feishu-om_1", "chat.message", "运维群", map[string]any{
+		"summary": "ou_a: 周五前给我报价", "correlation_keys": []string{"feishu:msg:om_1"}}))
+	item := e.events("src_chat")[0].Item
+	if item == "" {
+		t.Fatalf("the chat message did not become an item: %+v", e.events("src_chat"))
+	}
+	e.must("item.transition", map[string]any{"id": item, "to": "open", "reason": "接受"})
+	e.must("item.transition", map[string]any{"id": item, "to": "waiting", "reason": "等对方回复", "waiting_on": map[string]any{"kind": "external", "ref": "ou_a"}})
+	before, calls := e.item(item), len(e.stub.Requests())
+
+	e.emit("src_chat", "chat", ev("feishu-om_2", "chat.message", "运维群", map[string]any{
+		"summary": "ou_b: 好的，周四发你", "detail": "别的正文", "correlation_keys": []string{"feishu:msg:om_2", "feishu:msg:om_1"}}))
+
+	evs := e.events("src_chat")
+	if len(evs) != 2 {
+		t.Fatalf("events %+v", evs)
+	}
+	reply := evs[1]
+	if reply.Disposition != domain.DispositionAttached || reply.Item != item || reply.AttachState != runner.AttachProcessed {
+		t.Fatalf("reply not attached: %+v", reply)
+	}
+	after := e.item(item)
+	if after.Phase != domain.PhaseOpen || after.Title != before.Title || after.Summary != before.Summary || after.Body != before.Body {
+		t.Fatalf("reply should wake the item without rewriting it: phase %s, %q/%q/%q -> %q/%q/%q", after.Phase, before.Title, before.Summary, before.Body, after.Title, after.Summary, after.Body)
+	}
+	if len(e.stub.Requests()) != calls {
+		t.Fatal("an attached reply must not reach the model")
+	}
+}
+
 // ACT-GH-04：判断为不值得，只记 ignored，不进建议流。
 func TestGitHubIssueJudgedNotWorthItIsIgnored(t *testing.T) {
 	e := newEnv(t, true, nil)

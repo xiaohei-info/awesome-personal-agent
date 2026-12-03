@@ -55,6 +55,12 @@ source_rules:
     match: {source_type: github, event_type: [issue.commented]}
     then: process
     on_update: attach
+# Group chat messages arrive one event each; a quoted or topic reply attaches by correlation key to the item made from the original message (waking an item that waits for a reply) and does not overwrite that item's summary or body.
+  - id: chat-message
+    match: {source_type: chat, event_type: [chat.message]}
+    project_by: none
+    then: process
+    on_update: attach
 webhook_schemes:
   - id: hmac-sha256-header
     signature_header: X-Hub-Signature-256
