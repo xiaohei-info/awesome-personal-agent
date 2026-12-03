@@ -28,9 +28,13 @@ func updateFixture(t *testing.T, dir, newApa string) *exec.Cmd {
 	t.Helper()
 	stubs, home, bin, newDir := filepath.Join(dir, "stubs"), filepath.Join(dir, "home"), filepath.Join(dir, "bin"), filepath.Join(dir, "new")
 	for name, body := range map[string]string{
-		"launchctl": "exit 0\n",
-		"codesign":  "echo Identifier=stub >&2\n",
-		"sleep":     "exit 0\n",
+		// 重启前后 pid 不同（kickstart 之后换成新进程）；脚本据此确认新进程在跑，而不是还没退出的旧进程。
+		"launchctl": "case \"$1\" in kickstart) : > '" + dir + "/kicked' ;; esac\n" +
+			"if [ -e '" + dir + "/kicked' ]; then printf '%s\\n' '222 0 info.xiaohei.apa'; else printf '%s\\n' '111 0 info.xiaohei.apa'; fi\n",
+		"codesign": "echo Identifier=stub >&2\n",
+		"sleep":    "exit 0\n",
+		// 重启后新的进程已打开账本（脚本用 lsof 确认写者就位）。
+		"lsof": "printf '%s\\n' \"stub 222 stub 5u REG 1,1 1 1 $APA_HOME/ledger.db\"\n",
 		// .backup 写出目标文件；查询一律答 0（没有在跑的运行）。
 		"sqlite3": `for a; do case "$a" in .backup*) f=${a#.backup \'}; : > "${f%\'}";; esac; done; echo 0` + "\n",
 	} {
@@ -143,5 +147,87 @@ func TestUpdateScriptInstallsPluginsPerVersionAndSwitchesExistingLinks(t *testin
 	}
 	if !strings.Contains(string(out), "restart") {
 		t.Errorf("no restart hint:\n%s", out)
+	}
+}
+
+// restartingStubs 把替身换成"重启瞬间账本读不出来"：kickstart 之后（新进程已在跑，pid 换成 222）
+// 只读查询以 SQLITE_CANTOPEN(14) 失败——账本没有活的写者时 WAL 索引不在位，那不是锁，busy 超时不会重试它。
+// clearFlag 为真时，第一次等待之后账本就又可读（服务起来了）；为假时一直读不出来。
+func restartingStubs(t *testing.T, dir string, clearFlag bool) (flag string) {
+	t.Helper()
+	flag = filepath.Join(dir, "restarting")
+	kicked := filepath.Join(dir, "kicked")
+	stubs := filepath.Join(dir, "stubs")
+	write(t, filepath.Join(stubs, "launchctl"), "#!/bin/sh\ncase \"$1\" in kickstart) : > '"+flag+"'; : > '"+kicked+"' ;; esac\n"+
+		"if [ -e '"+kicked+"' ]; then printf '%s\\n' '222 0 info.xiaohei.apa'; else printf '%s\\n' '111 0 info.xiaohei.apa'; fi\n", 0o755)
+	write(t, filepath.Join(stubs, "sqlite3"), `#!/bin/sh
+for a; do case "$a" in
+.backup*) f=${a#.backup \'}; : > "${f%\'}"; echo 0; exit 0;;
+*outcall_run*) echo 0; exit 0;;	# 重启前的"有在跑的任务"检查
+esac; done
+if [ -e '`+flag+`' ]; then
+	echo "Parse error in 4th command line argument: unable to open database file (14)" >&2
+	exit 1
+fi
+echo 7
+`, 0o755)
+	if clearFlag {
+		write(t, filepath.Join(stubs, "sleep"), "#!/bin/sh\nrm -f '"+flag+"'\n", 0o755)
+	}
+	return flag
+}
+
+// 重启瞬间的 after 快照：旧脚本在 set -e 下被 sqlite3 的 SQLITE_CANTOPEN(14) 打断，pid、版本与回退命令都没打印。
+// 现在先等服务就绪、读账本时重试，after.txt 照常写出，脚本以 0 退出。
+func TestUpdateScriptRetriesTheAfterSnapshotWhileTheRestartSettles(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	cmd := updateFixture(t, dir, "echo new\n")
+	restartingStubs(t, dir, true)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("update.sh: %v\n%s", err, out)
+	}
+	for _, bad := range []string{"did not come up", "after snapshot failed"} {
+		if strings.Contains(string(out), bad) {
+			t.Errorf("readiness not waited for (%q):\n%s", bad, out)
+		}
+	}
+	backups, _ := filepath.Glob(filepath.Join(home, "backup", "update-*"))
+	if len(backups) != 1 {
+		t.Fatalf("one backup expected: %v", backups)
+	}
+	if b, _ := os.ReadFile(filepath.Join(backups[0], "after.txt")); !strings.Contains(string(b), "max_seq 7") {
+		t.Errorf("after.txt was not written after the retry: %q\n%s", b, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(backups[0], "ROLLBACK.txt")); !regexp.MustCompile(`^cp -p '.*/apa' .*launchctl kickstart -k gui/\$\(id -u\)/info\.xiaohei\.apa\n$`).MatchString(string(b)) {
+		t.Errorf("ROLLBACK.txt: %q", b)
+	}
+}
+
+// 服务起不来、账本一直读不出：仍要打印 pid、版本与回退命令（旧行为在这些之前就退出），并写 ROLLBACK.txt；
+// 收尾后以非零退出码报告，让调用方知道这次部署没验成。
+func TestUpdateScriptStillPrintsRollbackWhenTheAfterSnapshotFails(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	cmd := updateFixture(t, dir, "echo new\n")
+	restartingStubs(t, dir, false)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("a failed after snapshot must exit non-zero:\n%s", out)
+	}
+	for _, want := range []string{"pid 111 -> 222", "--- rollback\ncp -p ", "update finished with a problem"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	backups, _ := filepath.Glob(filepath.Join(home, "backup", "update-*"))
+	if len(backups) != 1 {
+		t.Fatalf("one backup expected: %v", backups)
+	}
+	rb, _ := os.ReadFile(filepath.Join(backups[0], "ROLLBACK.txt"))
+	m := regexp.MustCompile(`(?m)^--- rollback\n(.+)$`).FindStringSubmatch(string(out))
+	if m == nil || strings.TrimSpace(string(rb)) != m[1] {
+		t.Errorf("ROLLBACK.txt %q is not the printed rollback command %v", rb, m)
 	}
 }
