@@ -134,20 +134,51 @@ func TestScreeningCarriesSessionItems(t *testing.T) {
 	}
 }
 
-// Item titles summarize source content: a meta-only outbound scope keeps them out of the screening input (§14.14).
+// Item titles summarize source content: when any receiving endpoint is meta-only, they stay out of the screening input,
+// whether the meta scope is the local one or the external one of a mixed setup (§14.14).
 func TestSessionItemsRespectMetaOnlyScope(t *testing.T) {
-	e, cls, _ := sessionEnv(t, "yes")
-	e.outbound("src_chat", registry.ScopeMeta, "")
-	pendingWindow(t, e, "ev_new", "Group")
-	if err := e.svc.Process(bg); err != nil {
-		t.Fatal(err)
-	}
-	for _, b := range cls.batches {
-		for _, q := range b {
-			if strings.Contains(string(q.Input), "session_items") || strings.Contains(q.Criteria, "session_items") {
-				t.Fatalf("meta-only scope must not send item titles: %s", q.Input)
+	for _, c := range []struct {
+		name            string
+		local, external string
+		externalChat    bool
+	}{
+		{"local meta", registry.ScopeMeta, "", false},
+		{"local full, external chat meta", "full", registry.ScopeMeta, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, cls, chat := sessionEnv(t, "yes")
+			if c.externalChat {
+				if err := e.st.Update(bg, func(tx *store.Tx) error {
+					_, err := policy.Update(tx, owner.Actor, "external chat", func(p *policy.Policy) error {
+						p.GenerateEndpoint.Locality = policy.LocalityExternal
+						return nil
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
+			e.outbound("src_chat", c.local, c.external)
+			pendingWindow(t, e, "ev_new", "Group")
+			if err := e.svc.Process(bg); err != nil {
+				t.Fatal(err)
+			}
+			if len(cls.batches) == 0 {
+				t.Fatal("the window must still be screened, only without item titles")
+			}
+			for _, b := range cls.batches {
+				for _, q := range b {
+					if strings.Contains(string(q.Input), "session_items") || strings.Contains(q.Criteria, "session_items") {
+						t.Fatalf("meta-only scope must not send item titles: %s", q.Input)
+					}
+				}
+			}
+			for _, r := range chat.calls {
+				if strings.Contains(r.User, "Open relay access for the group") || strings.Contains(r.System, "session_items") {
+					t.Fatalf("meta-only scope must not send item titles to the chat endpoint: %s", r.User)
+				}
+			}
+		})
 	}
 }
 

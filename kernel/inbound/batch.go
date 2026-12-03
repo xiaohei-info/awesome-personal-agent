@@ -134,7 +134,7 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 			"原建议该答复的人已在消息里明确答复或办了：用 `apa source ignore` 忽略这批，再用 `apa dismiss <建议 id> --reason \"<引用原话>\"` 替本人忽略那条建议，在结论的「替你处理了」写一行；"+
 			"是等待中事项的回音就挂上去。旁人顺口一句不算新需求：不另建建议，也不并入原建议。\n",
 			"Events marked \"in flight in this conversation\" belong to a conversation that already has a proposal the user has not decided or a waiting item. Read it first with `apa item show <id>`, then decide whether this batch answers it. "+
-				"When the person the proposal waits on has clearly answered or done it in the messages, ignore the batch with `apa source ignore`, dismiss the proposal for the user with `apa dismiss <proposal id> --reason \"<quote the message>\"`, and add a line under \"handled for you\"; "+
+				"When the person the proposal waits on has clearly answered or done it in the messages, ignore the batch with `apa source ignore`, dismiss the proposal for the user with `apa dismiss <proposal id> --reason \"<quote the message>\"`, and add a line under \"Handled for you\"; "+
 				"an echo of a waiting item gets attached to it. A bystander's passing remark is not a new request: do not create another proposal and do not merge it into the old one.\n"))
 	}
 	for i, ev := range evs {
