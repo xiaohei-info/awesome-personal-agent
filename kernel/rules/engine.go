@@ -323,6 +323,14 @@ func (e *Engine) instance(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 		ran = true
 		t := &trigger{entry: en, instance: &f, object: f.ID, depth: en.Event.ChainDepth,
 			ref: fmt.Sprintf("i%s:%d", f.ID, f.Due.UnixNano())}
+		if skip, err := e.goalSkip(ctx, f); err != nil {
+			return err
+		} else if skip != "" {
+			if err := e.skipped(ctx, d, t, f, skip); err != nil {
+				return err
+			}
+			continue
+		}
 		if e.o.Gate != nil {
 			skip, err := e.o.Gate(ctx, d.Key, d.Do, f.Params)
 			if err != nil {
@@ -345,6 +353,32 @@ func (e *Engine) instance(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 	// 包被删除或覆盖后不再有实例驱动的规则：实例还在到期，不能什么都不留。
 	return e.fail(ctx, ruleDef{State: State{Key: f.Pack + "/" + groupClock}}, &trigger{entry: en, object: f.ID, depth: en.Event.ChainDepth},
 		"instance", invalid("instance "+f.ID+" fired, but pack "+f.Pack+" has no instance-driven clock rule"))
+}
+
+// Reasons a goal-bound schedule skips a period (§7.3). A skipped period is not caught up.
+const (
+	SkipGoalEnded   = "skipped: the goal has ended"
+	SkipGoalWaiting = "skipped: the goal is waiting for the owner"
+)
+
+// goalSkip: a schedule bound to a goal only creates rounds while the goal is open or waiting. A goal that ended,
+// or that waits for the owner's decision or review, gets no new round; the period is recorded as skipped.
+func (e *Engine) goalSkip(ctx context.Context, f Fired) (string, error) {
+	goal := instances.GoalOf(f.Params)
+	if goal == "" {
+		return "", nil
+	}
+	var g domain.Item
+	err := e.o.Store.View(ctx, func(tx *store.Tx) (err error) { g, err = items.Get(tx, goal); return })
+	switch {
+	case isNotFound(err) || err == nil && (g.Kind != domain.KindGoal || g.Phase.Terminal()):
+		return SkipGoalEnded, nil
+	case err != nil:
+		return "", err
+	case g.Phase != domain.PhaseOpen && g.Phase != domain.PhaseWaiting:
+		return SkipGoalWaiting, nil
+	}
+	return "", nil
 }
 
 // skipped 记一条跳过；重处理同一个 instance.fired 时不重复记。

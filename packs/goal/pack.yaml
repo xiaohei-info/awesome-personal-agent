@@ -1,0 +1,53 @@
+name: goal
+version: 1.0.0
+description: 目标：把一件事项升为目标，按周期在它下面挂一轮跟进，结论收敛回目标，需要本人拍板时才问
+kinds:
+  - name: goal
+    title: 目标
+    spec_schema:
+      type: object
+      required: [watch]
+      properties:
+        watch: {type: string}        # 想盯什么：跟踪的目标、指标与关注点
+        until: {type: string}        # 截止条件（可选）：做到什么程度算收口
+        standing: {type: boolean}    # 长期常驻：不因到期或连续无推进问去留
+        idle_limit: {type: integer, minimum: 0}  # 连续几轮无推进问一次去留，缺省 3，0 不问
+        state:                       # 收敛后的最新状态，由内核按每轮结果写
+          type: object
+          properties:
+            status: {type: string}
+            strategy: {type: string}
+            next_focus: {type: string}
+            round: {type: string}
+            at: {type: string}
+        idle_rounds: {type: integer, minimum: 0}  # 连续无推进的轮数，内核维护
+        wrap_asked: {type: string}   # 已就哪个截止时刻问过去留，内核维护
+  - name: goal_round
+    title: 目标跟进
+    spec_schema:
+      type: object
+      properties:
+        status: {type: string}       # 本轮看到的最新状态与指标
+        strategy: {type: string}     # 当前策略（没变可不写）
+        next_focus: {type: string}   # 下轮重点
+        progressed: {type: boolean}  # 本轮有没有实质推进
+        milestone: {type: string}    # 关键节点（可选）：值得在目标上记一条进展的事
+        until_met: {type: boolean}   # 截止条件已经达到
+instance_params:
+  type: object
+  required: [goal, schedule]
+  additionalProperties: false
+  properties:
+    goal: {type: string}
+    schedule: {type: string}
+    executor: {type: string}
+    instruction: {type: string}
+clock_rules:
+  - id: goal-round
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: goal_round
+      - action: call_agent
+        prompt: run-goal-round

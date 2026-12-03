@@ -82,6 +82,7 @@ import (
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	kpolicy "github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/followup"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/stale"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/verify"
@@ -449,7 +450,12 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		spotcheck.Register(x),
 		fm.Register(x),
 		rules.RegisterWith(x, ld),
-		instances.Register(x, ld),
+		instances.Register(x, ld, func(c command.Commit, err error) {
+			slog.Error("stop schedules of ended goal", "object", c.Object, "err", err)
+		}),
+		goal.Register(x, func(c command.Commit, err error) {
+			slog.Error("goal follow-up", "object", c.Object, "err", err)
+		}),
 		blobs.Register(x, l.Blobs),
 		kmaterials.RegisterWith(x, ld), // 能力包声明的 material_kinds 与默认写入策略，提交时从加载器读
 		kpurge.Register(x, l.Blobs),

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/spotcheck"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -206,6 +208,13 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string,
 	if len(prior) > 0 {
 		mats = append(mats, Material{Name: "relay_input", Body: string(prior)})
 	}
+	if c.Bound && want("goal") {
+		m, err := s.goalMaterial(ctx, *c.Item)
+		if err != nil {
+			return err
+		}
+		mats = append(mats, m)
+	}
 	var digest []string
 	var win *window
 	var raw []RawFile
@@ -370,4 +379,48 @@ func (s *Service) callGenerate(ctx context.Context, g Generator, c rules.Call, p
 	_, err = c.Do("item.transition", map[string]any{"id": it.ID, "to": domain.PhaseDone, "reason": "rule " + c.Rule + ": generated",
 		"evidence": "run " + final.RunID})
 	return err
+}
+
+// goalRounds is how many earlier rounds the goal material carries, newest last.
+const goalRounds = 5
+
+// goalMaterial is the goal section for a round of a goal (§7.3, Appendix C.7): the goal's title, body (the original
+// background), deadline and spec (what to watch, the end condition and the converged latest state), and the
+// results of its latest earlier rounds. Empty when the item is not a round.
+func (s *Service) goalMaterial(ctx context.Context, it domain.Item) (Material, error) {
+	type round struct {
+		ID        string          `json:"id"`
+		Title     string          `json:"title"`
+		Phase     domain.Phase    `json:"phase"`
+		CreatedAt time.Time       `json:"created_at"`
+		Result    json.RawMessage `json:"result,omitempty"`
+	}
+	body := map[string]any{}
+	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		r, ok, err := goal.RoundOf(tx, it)
+		if err != nil || !ok {
+			return err
+		}
+		g := r.Goal
+		body["goal"] = map[string]any{"id": g.ID, "title": g.Title, "body": g.Body, "project": g.Project, "deadline": g.Deadline, "spec": g.Spec}
+		rs, err := goal.Rounds(tx, g.ID, r.Instance)
+		if err != nil {
+			return err
+		}
+		rs = slices.DeleteFunc(rs, func(x domain.Item) bool { return x.ID == it.ID })
+		if len(rs) > goalRounds {
+			rs = rs[len(rs)-goalRounds:]
+		}
+		out := []round{}
+		for _, x := range rs {
+			out = append(out, round{ID: x.ID, Title: x.Title, Phase: x.Phase, CreatedAt: x.CreatedAt, Result: x.Spec})
+		}
+		body["rounds"] = out
+		return nil
+	})
+	if err != nil {
+		return Material{}, err
+	}
+	b, err := json.Marshal(body)
+	return Material{Name: "goal", Body: string(b)}, err
 }

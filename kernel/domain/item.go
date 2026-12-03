@@ -15,6 +15,11 @@ const (
 	KindDecision   Kind = "decision"
 	KindDelegation Kind = "delegation"
 	KindBrief      Kind = "brief"
+	// KindGoal is a long-running goal: an item followed up on a schedule (§6.3). The kernel recognizes it in four
+	// places only: promotion (item.promote), schedules bound to it (instance parameter goal), delegation hand-back
+	// (a goal returns to open instead of review) and folding each finished round into its spec (§7.3).
+	// Its spec schema comes from the built-in goal pack.
+	KindGoal Kind = "goal"
 )
 
 // Priority 用于排序与投递阈值。

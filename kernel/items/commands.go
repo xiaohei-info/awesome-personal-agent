@@ -491,7 +491,7 @@ func syncTimer(tx *store.Tx, cur, it domain.Item) error {
 // 离开 needs_input（回答）是二档；改事项的指定 Agent、item.revert 是 3a。assignee 与 project 的写入都过名单校验。
 func Register(x *command.Executor, kinds *Kinds) error {
 	s := &svc{kinds: kinds}
-	for _, sp := range []command.Spec{s.create(), s.update(), s.transition(), s.relate(), s.revert(), s.progress()} {
+	for _, sp := range []command.Spec{s.create(), s.update(), s.transition(), s.relate(), s.revert(), s.progress(), s.promote()} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}
