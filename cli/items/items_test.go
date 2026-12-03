@@ -74,7 +74,11 @@ func newKernel(t *testing.T) *kernel {
 	if err := projects.Register(k.x); err != nil {
 		t.Fatal(err)
 	}
-	if err := kitems.Register(k.x, kitems.NewKinds()); err != nil {
+	kinds := kitems.NewKinds() // the goal kind, as the built-in goal pack declares it, so promotion can be exercised
+	if err := kinds.Register(domain.KindGoal, json.RawMessage(`{"type":"object","required":["watch"],"properties":{"watch":{"type":"string"},"until":{"type":"string"},"standing":{"type":"boolean"},"idle_limit":{"type":"integer","minimum":0}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := kitems.Register(k.x, kinds); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisions.Register(k.x); err != nil {
@@ -853,5 +857,31 @@ func TestItemShowIsBoundedAndSegmented(t *testing.T) {
 		if r := k.apa(auth.Observer, "item", "show", id, "--part", bad); r.code != domain.ExitUsage {
 			t.Fatalf("bad part %s: %d", bad, r.code)
 		}
+	}
+}
+
+// apa item promote：只走 POST /items/{id}/promote（不带 --every 时不建跟进安排）；用法错误在本地拦下（退出码 2）。
+func TestItemPromote(t *testing.T) {
+	k := newKernel(t)
+	id := k.openItem(map[string]any{"body": "original background"})
+	for _, args := range [][]string{
+		{"item", "promote", id},                                       // 没有 --watch
+		{"item", "promote", "--watch", "x"},                           // 没有事项 id
+		{"item", "promote", id, "--watch", "x", "--idle-limit", "-1"}, // 轮数不能为负
+		{"item", "promote", id, "--watch", "x", "--executor", "e"},    // --executor 属于跟进安排，要 --every
+	} {
+		if r := k.apa(auth.Worker, args...); r.code != 2 {
+			t.Fatalf("apa %v: exit %d, want 2 (%s)", args, r.code, r.errOut)
+		}
+	}
+	k.ok(auth.Worker, "item", "promote", id, "--watch", "stars", "--until", "1k stars", "--idle-limit", "2", "--deadline", "2026-02-01", "--reason", "follow it")
+	it := k.item(id)
+	spec, _ := it["spec"].(map[string]any)
+	if it["kind"] != "goal" || it["body"] != "original background" || it["phase"] != "open" || it["deadline"] == nil ||
+		spec["watch"] != "stars" || spec["until"] != "1k stars" || spec["idle_limit"] != float64(2) {
+		t.Fatalf("promoted item %+v", it)
+	}
+	if r := k.apa(auth.Worker, "item", "promote", id, "--watch", "again"); r.code != 2 {
+		t.Fatalf("promoting a goal again: exit %d (%s)", r.code, r.errOut)
 	}
 }
