@@ -61,6 +61,9 @@ func Package(c Config) (string, error) {
 	if err := c.buildSources(dir); err != nil {
 		return "", err
 	}
+	if err := c.copySourceDocs(dir); err != nil {
+		return "", err
+	}
 	if err := c.buildExts(dir); err != nil {
 		return "", err
 	}
@@ -105,6 +108,30 @@ func (c Config) buildSources(dir string) error {
 	for _, p := range cmds {
 		rel, _ := filepath.Rel(c.Root, p)
 		if err := c.buildGo("./"+filepath.ToSlash(rel), filepath.Join(dir, "sources", filepath.Base(p))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copySourceDocs 把每个来源自己的用户文档（sources/<来源>/README*.md）按仓库路径放进包内，
+// 与预编译的来源程序同目录，读文档不必再回仓库。没有文档的来源跳过。
+func (c Config) copySourceDocs(dir string) error {
+	docs, err := filepath.Glob(filepath.Join(c.Root, "sources", "*", "README*.md"))
+	if err != nil {
+		return err
+	}
+	for _, p := range docs {
+		rel, _ := filepath.Rel(c.Root, p)
+		dst := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, b, 0o644); err != nil {
 			return err
 		}
 	}
@@ -304,7 +331,7 @@ func writeTarball(dir, out string) error {
 	return gz.Close()
 }
 
-// packageBinaries 是包内的全部可执行二进制。
+// packageBinaries 是包内的全部可执行二进制：sources/* 下的文档目录与 README 不是常规文件或没有可执行位，都会被跳过。
 func packageBinaries(dir string) ([]string, error) {
 	var bins []string
 	for _, pat := range []string{"bin/*", "sources/*", "ext/*/*"} {
@@ -322,7 +349,7 @@ func packageBinaries(dir string) ([]string, error) {
 }
 
 // required 是 §16.6 表里每一类内容在包内必须存在的代表文件。
-var required = []string{"bin/apa", "sources/rss-source", "ext/telegram/ext.yaml",
+var required = []string{"bin/apa", "sources/rss-source", "sources/feishu/README.md", "sources/feishu/README.zh-CN.md", "ext/telegram/ext.yaml",
 	"plugins/hermes/README.md", "plugins/hermes/plugin.yaml", "plugins/hermes/__init__.py", "plugins/hermes/install.sh",
 	"plugins/alma/README.md", "plugins/alma/manifest.json", "plugins/alma/main.mjs",
 	"plugins/alma/headless/declaration.json", "plugins/alma/headless/alma-headless-run",
