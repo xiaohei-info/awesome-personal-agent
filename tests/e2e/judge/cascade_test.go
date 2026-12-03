@@ -230,6 +230,10 @@ func TestFlowAgentCascade(t *testing.T) {
 		defer f.WireEndpoints()
 		f.chat("cas-reuse", "yes", true)
 		same := ev{Subject: "cas-reuse", Detail: "完全相同的内容", Sender: "alice@example.invalid"}
+		// b is the same conversation as a: a pending proposal made from a would join b's input as session_items (§9.3).
+		// The batch stub ignores a here, so b's input is the same as a's.
+		f.BatchAgent(`"$APA" source ignore "$EV" --reason same-input-check >/dev/null`)
+		defer f.BatchAgent("")
 		a := f.write(withID(same, "cas-reuse-1"))[0]
 		f.judgmentOf(a)
 		b := f.write(withID(same, "cas-reuse-2"))[0]

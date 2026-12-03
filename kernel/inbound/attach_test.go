@@ -506,6 +506,29 @@ func TestPrefetchSkipsAttachedEvents(t *testing.T) {
 	}
 }
 
+// An event whose correlation key matches several open items is not attached but carries a correlation hint. The batch
+// prefetch asks with that same hint, so the per-event judge reuses the answer instead of asking the classifier again.
+func TestPrefetchCarriesCorrelationHint(t *testing.T) {
+	e := newEnv(t, true)
+	fm, err := followmsg.New(followmsg.Options{Store: e.st, Exec: e.x, OnError: func(err error) { t.Errorf("followmsg: %v", err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fm.Register(e.x); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.o.Intercept, e.svc.o.Attaches = fm.Intercept, fm.Attaches
+	for _, title := range []string{"first", "second"} {
+		e.must("item.relate", map[string]any{"from": e.openItem(title), "key": "thread-two"})
+	}
+	e.cls.Reset()
+	e.judge(`{"choice":"ignore","confidence":0.95}`)
+	e.emit("src_t", "ticket", ev("hint-c", "ticket.note", "third", map[string]any{"correlation_keys": []string{"thread-two"}}))
+	if bs := e.cls.Batches(); len(bs) != 1 || !strings.Contains(string(bs[0].Body), "matches several open items") {
+		t.Fatalf("%d classifier batches, want one batch that carries the correlation hint", len(bs))
+	}
+}
+
 // propose 发一条 ticket.opened 并返回它生成的建议。
 func (e *env) propose(src, id, subject string, extra map[string]any) string {
 	e.t.Helper()
