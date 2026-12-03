@@ -26,7 +26,7 @@ func buildPackage(t *testing.T) string {
 // ACT-REL-06：包内有 §16.6 表里的每一类内容；哈希清单未改动时全部通过，改动任一文件一个字节后该文件校验失败。
 func TestPackageContentsAndHashManifest(t *testing.T) {
 	dir := buildPackage(t)
-	if !strings.Contains(filepath.Base(dir), "0.2.0") {
+	if !strings.Contains(filepath.Base(dir), "0.2.1") {
 		t.Errorf("package dir %q carries no version", dir)
 	}
 	for _, p := range []string{"bin/apa", "sources/rss-source", "sources/mail-himalaya",
@@ -123,7 +123,7 @@ func TestRunPackFlag(t *testing.T) {
 	if code := run(root, []string{"-skip-web", "-pack", dst, "-no-verify"}, &out, &errb); code != 0 {
 		t.Fatalf("pack exit %d: %s", code, errb.String())
 	}
-	m, _ := filepath.Glob(filepath.Join(dst, "apa-0.2.0-*.tar.gz"))
+	m, _ := filepath.Glob(filepath.Join(dst, "apa-0.2.1-*.tar.gz"))
 	if len(m) != 1 || !strings.Contains(out.String(), "release: ok") {
 		t.Fatalf("no tarball: %v %q", m, out.String())
 	}
