@@ -97,17 +97,19 @@ func Thread(tx *store.Tx, ev domain.SourceEvent, since time.Time) ([]domain.Sour
 }
 
 // SessionItems returns the items that other events of ev's conversation (same definition as Thread) landed on,
-// most recently recorded first (§9.3). Events handed back or released after an attach do not count: that message was
-// confirmed not to belong to the item. The caller reads the items and filters by phase.
+// most recently recorded first (§9.3). Only events that currently hold their item count, as in Held: the proposal's
+// sources and live attachments. An event handed back or released after an attach falls back to pending and keeps the old
+// item id, so it counts again only once it becomes a proposal or an attachment anew. The caller reads the items and
+// filters by phase.
 func SessionItems(tx *store.Tx, ev domain.SourceEvent) ([]string, error) {
 	if len(ev.CorrelationKeys) > 0 || ev.Subject == "" {
 		return nil, nil
 	}
 	rows, err := tx.Query(`SELECT item FROM sources_runner_event
 		WHERE source_id = ? AND id <> ? AND subject = ? AND sender = ? AND correlation_keys IN ('', '[]')
-		AND item <> '' AND attach_state NOT IN (?, ?)
+		AND item <> '' AND disposition IN (?, ?)
 		GROUP BY item ORDER BY MAX(seq) DESC`,
-		ev.SourceID, ev.ID, ev.Subject, ev.Sender, AttachHandedBack, AttachReleased)
+		ev.SourceID, ev.ID, ev.Subject, ev.Sender, string(domain.DispositionProposed), string(domain.DispositionAttached))
 	if err != nil {
 		return nil, err
 	}

@@ -214,3 +214,69 @@ func TestFinishCountsEventsDisposedDuringTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// SessionItems follows the event's current hold on an item (§9.3): a window attached, handed back and then turned into a
+// new proposal points at the new proposal even though its attach state still says handed back; a released attach and
+// windows of other conversations do not count; the most recently recorded comes first.
+func TestSessionItemsFollowCurrentHold(t *testing.T) {
+	reg := store.NewRegistry()
+	if err := reg.Register(Module); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.TempDir(), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	insert := func(tx *store.Tx, id, subject string) error {
+		_, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+			occurred_at, correlation_keys, sender, sender_verified, ingested_at) VALUES ('d', ?, ?, 'src', 'r', 'chat.window', ?, '', '', '', 1, '[]', ?, 0, 1)`,
+			id, id, subject, subject)
+		return err
+	}
+	// requeue puts a pending event back into a running batch, where the batch run settles it.
+	requeue := func(tx *store.Tx, id string) error {
+		if err := Enqueue(tx, id, LevelNormal); err != nil {
+			return err
+		}
+		_, err := ClaimQueued(tx, "run_"+id, id)
+		return err
+	}
+	var got []string
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		for _, s := range []struct{ id, subject string }{{"ev_rehomed", "Group"}, {"ev_released", "Group"}, {"ev_proposal", "Group"}, {"ev_other", "Other"}, {"ev_new", "Group"}} {
+			if err := insert(tx, s.id, s.subject); err != nil {
+				return err
+			}
+		}
+		// Attached to itm_old, handed back, then proposed anew as itm_new.
+		for _, step := range []func() error{
+			func() error { return SetAttachState(tx, "ev_rehomed", AttachPending, "itm_old") },
+			func() error { return SetAttachState(tx, "ev_rehomed", AttachHandedBack, "") },
+			func() error { return requeue(tx, "ev_rehomed") },
+			func() error { return Resolve(tx, "ev_rehomed", domain.DispositionProposed, "itm_new") },
+			// Attached to itm_gone, then released: back to pending, still carrying the old item id.
+			func() error { return SetAttachState(tx, "ev_released", AttachPending, "itm_gone") },
+			func() error { return SetAttachState(tx, "ev_released", AttachReleased, "") },
+			func() error { return requeue(tx, "ev_proposal") },
+			func() error { return Resolve(tx, "ev_proposal", domain.DispositionProposed, "itm_recent") },
+			func() error { return requeue(tx, "ev_other") },
+			func() error { return Resolve(tx, "ev_other", domain.DispositionProposed, "itm_other") },
+		} {
+			if err := step(); err != nil {
+				return err
+			}
+		}
+		ev, err := Event(tx, "ev_new")
+		if err != nil {
+			return err
+		}
+		got, err = SessionItems(tx, ev)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"itm_recent", "itm_new"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("session items = %v, want %v", got, want)
+	}
+}
