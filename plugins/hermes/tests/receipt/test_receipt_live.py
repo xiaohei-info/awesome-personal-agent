@@ -139,10 +139,17 @@ def test_flow_delegate_recover_delegate_task_is_not_captured_and_invisible_to_th
 
 def test_flow_delegate_recover_paseo_dispatch_and_wait_reach_the_kernel(hermes, kernel):
     out = hermes(terminal(f"paseo run --no-wait --provider codex 'fix login. Ledger item: {ITEM}'", json.dumps({"agentId": "agt_42"})),
+                 terminal(f"paseo send agt_42 'also check {ITEM}'", "sent"),
                  terminal("paseo wait agt_42", "all green, PR #7"))
-    assert out == [[], []]
-    got = {r["path"]: r for r in requests(kernel, 2)}
-    assert got[f"/v1/items/{ITEM}/dispatches"]["session"] == "main-1"
+    assert out == [[], [], []]
+    got = {r["path"]: r for r in requests(kernel, 3)}
+    disp = got[f"/v1/items/{ITEM}/dispatches"]
+    # the executor goes along with the item, so the kernel can record it unattached (about = the item) when the item is
+    # not that executor's delegated child item, instead of refusing it
+    assert disp["session"] == "main-1" and disp["body"]["assignee"].startswith("hermes.paseo.") and disp["body"]["executor"]["kind"] == "remote-agent"
+    # a send gives only its session: the kernel continues it where the earlier dispatch is
+    cont = got["/v1/dispatches"]["body"]
+    assert cont["session"] == "agt_42" and "assignee" not in cont and "id" not in cont
     rep = got["/v1/reports"]
     assert rep["session"] == "main-1" and rep["body"]["session"] == "agt_42" and rep["body"]["outcome"] == "done"
 

@@ -10,11 +10,13 @@ Hermes' own sub-agents are not captured: `delegate_task` calls are not recorded 
 The standing instructions tell the parent to create the child item and name it in the task, and the sub-agent to record its
 own progress, dispatches and `apa report`; `apa_dispatch` with mech `delegate_task` records such a dispatch explicitly.
 
-- `post_tool_call` on the paseo commands in `tools/README.md` records every dispatch it recognises
-  (`apa dispatch add`): on the delegated item the call names, or, naming none (or naming the parent or another item), as an
-  unattached dispatch under its executor id with that item as `--about`. The kernel shows unattached dispatches to the
+- `post_tool_call` on the paseo commands in `tools/README.md` records every dispatch it recognises with one
+  `apa dispatch add <item named in the call, if any> --assignee <executor id> --executor <enrollment>`; the kernel records
+  it on that item when it is the executor's open delegated child item, otherwise (naming none, the parent or another item)
+  as an unattached dispatch under the executor id with the named item as `about`, instead of refusing it. The kernel shows unattached dispatches to the
   session every turn until the model attaches them (`apa dispatch attach`) or marks them untracked. `paseo send <agent>`
-  records `--session <agent>` and the kernel continues the item that session's earlier dispatch is on; when paseo says the
+  records `--session <agent>` alone and the kernel continues the item that session's earlier dispatch is attached to (a
+  session never attached to an item is refused, logged); when paseo says the
   agent is gone it sends `apa dispatch update --session <agent> --state lost` instead.
 - Results: a `terminal` command that runs `paseo wait <id>` or `paseo logs <id>` and exits 0 reports by the session
   handle (`apa report --session <id>`); the kernel finds the item from the dispatch record and refuses (logged, not retried)
