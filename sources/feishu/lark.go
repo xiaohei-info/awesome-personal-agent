@@ -98,7 +98,7 @@ var (
 )
 
 // authTypes are lark-cli error types that mean "fix the setup", not "retry later".
-var authTypes = map[string]bool{"authorization": true, "permission": true, "auth": true, "config": true, "configuration": true, "validation": true}
+var authTypes = map[string]bool{"authorization": true, "authentication": true, "permission": true, "auth": true, "config": true, "configuration": true, "validation": true}
 
 // findEnvelope reads the JSON envelope out of a stream that may carry warning lines before it: the whole text first,
 // then the text from each line that starts an object.

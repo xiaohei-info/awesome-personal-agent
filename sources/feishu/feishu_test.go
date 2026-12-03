@@ -529,6 +529,8 @@ func TestLarkErrorClassification(t *testing.T) {
 		contains     string
 	}{
 		{"missing scope", `echo '{"ok":false,"error":{"type":"authorization","subtype":"missing_scope","code":99991672,"message":"no scope","hint":"enable im:message in the console","console_url":"https://open.example/app"}}' >&2; exit 3`, ExitAuth, "https://open.example/app"},
+		// lark-cli reports a rejected identity as type "authentication"; the owner has to act, so it is not retried.
+		{"authentication", `echo '{"ok":false,"error":{"type":"authentication","subtype":"app_not_found","message":"app credentials are not valid"}}' >&2; exit 3`, ExitAuth, "credentials are not valid"},
 		{"not configured", `echo 'not configured, run lark-cli config init' >&2; exit 1`, ExitAuth, "config init"},
 		{"rate limit", `echo '{"ok":false,"error":{"type":"api_error","code":99991400,"message":"request trigger frequency limit"}}' >&2; exit 1`, ExitTemporary, "frequency"},
 		{"unknown", `echo 'dial tcp: i/o timeout' >&2; exit 1`, ExitTemporary, "timeout"},
