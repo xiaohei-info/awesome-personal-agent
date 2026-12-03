@@ -124,7 +124,8 @@ export function GoalCard({ item }: { item: Item }) {
     const r = await api.get<{ instances: Schedule[] }>("/instances");
     setSched(r.instances.find((i) => i.params.goal === item.id) ?? null);
   }, [api, item.id]);
-  useEffect(() => void load().catch(setErr), [load]);
+  // The goal ending or reopening turns its schedule off or lets it resume, so the card reloads on a phase or version change.
+  useEffect(() => void load().catch(setErr), [load, item.phase, item.version]);
 
   const edit = () => {
     const p = sched?.params.schedule ? parseCron(sched.params.schedule) : null;

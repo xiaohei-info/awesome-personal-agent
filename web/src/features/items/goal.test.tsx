@@ -36,6 +36,14 @@ function server(items: It[], instances: Record<string, unknown>[]) {
       Object.assign(ins, body);
       return json(200, ins);
     }
+    // The kernel turns a goal's schedule off when the goal ends; the stub does the same so the card has something to reload.
+    const tp = url.match(/^\/v1\/items\/([^/]+)\/transition$/);
+    if (tp && method === "POST") {
+      const it = items.find((i) => i.id === tp[1])!;
+      Object.assign(it, { phase: (body as { to: string }).to, version: (it.version as number) + 1 });
+      for (const ins of instances) if ((ins.params as { goal?: string }).goal === it.id && it.phase === "done") ins.enabled = false;
+      return json(200, { id: it.id });
+    }
     const pr = url.match(/^\/v1\/items\/([^/]+)\/promote$/);
     if (pr) {
       const it = items.find((i) => i.id === pr[1])!;
@@ -121,5 +129,18 @@ describe("目标", () => {
     await user.click(within(card).getByRole("button", { name: "设跟进频率" }));
     await user.click(within(card).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/instances", body: { pack: "goal", params: { goal: "g" } } }));
+  });
+
+  it("同页标为完成再重开：状态卡重新读取跟进安排，暂停与恢复按钮跟着变", async () => {
+    const user = userEvent.setup();
+    const goal = mk("g", "APA 推广", { kind: "goal", spec: { watch: "stars" } });
+    const s = server([goal], [{ id: "ins_g", pack: "goal", enabled: true, params: { goal: "g", schedule: "CRON_TZ=UTC 0 9 * * *" } }]);
+    mount("/items/g", s.impl);
+    const card = await screen.findByRole("region", { name: "目标" });
+    expect(await within(card).findByRole("button", { name: "暂停" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "完成" }));
+    expect(await within(card).findByText(/已暂停/)).toBeInTheDocument(); // 目标结束，安排被内核停用
+    await user.click(await screen.findByRole("button", { name: "重新打开" }));
+    expect(await within(card).findByRole("button", { name: "恢复" })).toBeInTheDocument(); // 重开不自动恢复；没重读时仍是「暂停」
   });
 });
