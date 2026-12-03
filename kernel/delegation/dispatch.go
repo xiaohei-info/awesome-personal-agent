@@ -101,7 +101,7 @@ CREATE INDEX delegation_dispatch_session ON delegation_dispatch(session);`,
 }
 
 type dispatchIn struct {
-	ID        string          `json:"id"` // 子事项；为空是未挂事项的派活，须带 assignee
+	ID        string          `json:"id"` // 子事项；为空时须带 assignee（未挂事项的派活）或 session（接续这个会话已挂的派出）
 	Session   string          `json:"session"`
 	Resumable bool            `json:"resumable"`
 	Cwd       string          `json:"cwd"`
@@ -109,6 +109,7 @@ type dispatchIn struct {
 	Handle    json.RawMessage `json:"handle"`
 	Continues string          `json:"continues"`
 	// Assignee、Executor 与 About 只用于未挂事项的派活：派给谁（随派活登记名录条目，同 delegate.create）、说明里提到的事项。
+	// 与 id 同给时，id 不是这个执行者未关闭的委派子事项就按未挂事项的派活记，id 改记为 About（target）。
 	Assignee string                `json:"assignee,omitempty"`
 	Executor *executors.Enrollment `json:"executor,omitempty"`
 	About    string                `json:"about,omitempty"`
@@ -134,8 +135,8 @@ func (v *dispatchIn) check() error {
 	if v.Resumable && blank(v.Session) {
 		return invalid("a resumable dispatch needs its session")
 	}
-	if blank(v.ID) && blank(v.Assignee) {
-		return invalid("give id (the delegated item) or, for a dispatch not yet attached to an item, assignee (with optional executor and about)")
+	if blank(v.ID) && blank(v.Assignee) && blank(v.Session) {
+		return invalid("give id (the delegated item), session (to continue a recorded session) or, for a dispatch not yet attached to an item, assignee (with optional executor and about)")
 	}
 	for _, id := range []string{v.ID, v.About} {
 		if id != "" && !strings.HasPrefix(id, "itm_") {
@@ -374,6 +375,10 @@ func (o Options) dispatch() command.Spec {
 				} else if ok && prev.Attached() {
 					v.ID, v.Continues = prev.Item, prev.ID
 				}
+			}
+			if v.ID == "" && v.Assignee == "" {
+				// 只给会话句柄：只能接续这个 harness 已挂到事项上的那次派出（宿主只知道句柄，比如向已有会话再发一条）。
+				return nil, invalid("no dispatch with this session is attached to an item; give the delegated item or assignee")
 			}
 			if v.ID == "" {
 				return o.unattached(c, v, harness)

@@ -349,7 +349,7 @@ func report(c *client.Ctx, args []string) error {
 	return send(c, hdr, "POST", "/items/"+url.PathEscape(id)+"/report", body)
 }
 
-const dispatchUsage = "usage: apa dispatch add (<item> | --assignee <executor> [--executor <json file|->] [--about <item>]) [--session S] [--resumable] [--cwd D] [--repo R] [--handle <json file|->] [--continues <dispatch>] [--idempotency-key K] | " +
+const dispatchUsage = "usage: apa dispatch add [<item>] [--assignee <executor> [--executor <json file|->] [--about <item>]] [--session S] [--resumable] [--cwd D] [--repo R] [--handle <json file|->] [--continues <dispatch>] [--idempotency-key K] | " +
 	"attach <dispatch> --parent <item> [--title --summary --body --priority --reason] | untrack <dispatch> | " +
 	"update (<dispatch> | --session <handle>) [--state ended|lost] [--resumable true|false]   (--executor and --handle take a file, - for stdin, or inline JSON)"
 
@@ -381,13 +381,11 @@ func dispatch(c *client.Ctx, args []string) error {
 			}
 			body["handle"] = json.RawMessage(data)
 		}
-		if id != "" {
-			return send(c, idem(*key), "POST", "/items/"+url.PathEscape(id)+"/dispatches", body)
+		// assignee、executor 与 about 也随事项 id 一起送：id 不是这个执行者未关闭的委派子事项时，内核据此改记为
+		// 未挂事项的派活并把 id 记作 about，而不是拒绝丢弃（§6.17）。
+		if *assignee != "" {
+			body["assignee"] = *assignee
 		}
-		if *assignee == "" {
-			return usage("give the delegated item, or --assignee for a dispatch not yet attached to an item", dispatchUsage)
-		}
-		body["assignee"] = *assignee
 		if *about != "" {
 			body["about"] = *about
 		}
@@ -397,6 +395,12 @@ func dispatch(c *client.Ctx, args []string) error {
 				return usage("--executor must be a JSON file or - with valid JSON", dispatchUsage)
 			}
 			body["executor"] = json.RawMessage(data)
+		}
+		if id != "" {
+			return send(c, idem(*key), "POST", "/items/"+url.PathEscape(id)+"/dispatches", body)
+		}
+		if *assignee == "" && *session == "" {
+			return usage("give the delegated item, --assignee for a dispatch not yet attached to an item, or --session to continue a recorded session", dispatchUsage)
 		}
 		return send(c, idem(*key), "POST", "/dispatches", body)
 	case "attach":
