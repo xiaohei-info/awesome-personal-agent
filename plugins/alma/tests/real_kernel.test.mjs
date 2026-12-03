@@ -13,7 +13,7 @@ import { createStanding, userMdPath } from "../lib/standing.mjs";
 import { CLI_TOOLS } from "../lib/tool_defs.mjs";
 import { createToolbox } from "../lib/tools.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
-import { executor } from "../lib/dispatch.mjs";
+import { executor, resumeHint } from "../lib/dispatch.mjs";
 import { cleanEnv, startKernel } from "./kernel.mjs";
 
 let kernel;
@@ -38,7 +38,7 @@ test.after(async () => {
 const quiet = { info() {}, warn() {} };
 
 /** A delegated child item, the only kind of item a dispatch can be recorded on; assigned to one of Alma's ways of delegating. */
-async function delegatedItem(title, mech = "alma_task") {
+async function delegatedItem(title, mech = "alma_task", params = { agent: "general" }) {
   const run = async (args) => {
     const res = await runApa(args, { threadId: "th_setup", config, baseEnv });
     assert.equal(res.ok, true, `apa ${args.join(" ")}: ${res.stdout} ${res.stderr}`);
@@ -46,7 +46,7 @@ async function delegatedItem(title, mech = "alma_task") {
   };
   const { id: parent } = await run(["propose", "--kind", "task", "--title", `${title} parent`]);
   await kernel.owner("POST", `/items/${parent}/accept`, {});
-  const { id: assignee, enrollment } = executor(mech, { agent: "general" });
+  const { id: assignee, enrollment } = executor(mech, params);
   const { id } = await run(["delegate", "--parent", parent, "--assignee", assignee, "--executor", JSON.stringify(enrollment), "--title", title]);
   return id;
 }
@@ -143,7 +143,7 @@ test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-a
   // and no second child item
   await receipts.onToolDidExecute({
     tool: "Bash",
-    args: { command: `alma herdr send hc:t24 'follow up on ${plain}'` },
+    args: { command: `alma herdr send --pane hc:t24 'follow up on ${plain}'` },
     result: { stdout: "" },
     context: { threadId: "th_main" },
   });
@@ -163,6 +163,46 @@ test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-a
   assert.equal(calls.length, 2);
   assert.equal(JSON.parse(calls[1].stdout).harness, "alma");
   ok();
+});
+
+test("remote paseo commands replayed as resumeHint gives them land on the delegated item, nothing stray", { timeout: 120_000 }, async () => {
+  const calls = [];
+  const receipts = createReceiptCapturer({
+    baseEnv,
+    config,
+    logger: quiet,
+    runApaFn: async (args, opts) => {
+      const res = await runApa(args, opts);
+      calls.push({ args, ...res });
+      return res;
+    },
+  });
+  const bash = (command, stdout = "") => receipts.onToolDidExecute({ tool: "Bash", args: { command }, result: { stdout }, context: { threadId: "th_remote" } });
+  const remote = executor("paseo", { host: "box1", profile: "reviewer" });
+  const child = await delegatedItem("remote review", "paseo", { host: "box1", profile: "reviewer" });
+  const hint = resumeHint({
+    harness: "alma",
+    item: child,
+    resumable: true,
+    handle: { mech: "paseo", host: "box1", target: "box1", agent_id: "agt_rem2" },
+    executor: remote.enrollment,
+  });
+  const all = async () => (await kernel.owner("GET", "/dispatches")).dispatches;
+  const seen = new Set((await all()).map((d) => d.id));
+
+  // a new session: recorded on the child item under the executor it was delegated to; nothing to attach
+  await bash(hint.or_new, "AGENT ID: agt_rem2");
+  assert.deepEqual(calls.map((c) => [c.args[1], c.ok]), [["add", true]], JSON.stringify(calls.map((c) => c.stderr)));
+  assert.equal(JSON.parse(calls[0].stdout).item, child, calls[0].stdout);
+  // a send to it: continued on the child item by the agent id, not by the host
+  await bash(hint.resume);
+  assert.deepEqual(calls.map((c) => [c.args[1], c.ok]), [["add", true], ["add", true]], JSON.stringify(calls.map((c) => c.stderr)));
+  assert.equal(JSON.parse(calls[1].stdout).item, child, calls[1].stdout);
+
+  // every new record is on the child item with its executor: no grandchild item, no unattached dispatch, no session "box1"
+  const added = (await all()).filter((d) => !seen.has(d.id));
+  assert.ok(added.length > 0);
+  assert.deepEqual(added.map((d) => [d.item, d.executor, d.session]), added.map(() => [child, remote.id, "agt_rem2"]));
 });
 
 test("every CLI-backed tool builds a command the real CLI parses", { timeout: 120_000 }, async () => {

@@ -163,7 +163,7 @@ test("apa_item_history adds a resume hint only for handles Alma wrote", async ()
   const { run } = recorder(JSON.stringify({ history: [{ dispatches }] }));
   const out = await run("apa_item_history", { item: "itm_1" });
   const [mine, theirs] = out.stdout.history[0].dispatches;
-  assert.match(mine.alma.resume, /^alma herdr send w1:p2 /);
+  assert.match(mine.alma.resume, /^alma herdr send --pane w1:p2 /);
   assert.equal(theirs.alma.use, "reference only");
   assert.equal(resumeHint({ harness: "alma", handle: { mech: "paseo", host: "box", target: "a b; rm" } }).use, "reference only");
   assert.throws(() => checkHandle({ mech: "alma_task", host: "box", prompt: "x" }));

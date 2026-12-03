@@ -70,28 +70,62 @@ function shellCommands(cmd) {
   return cmds;
 }
 
-// The only recognized shapes: `alma herdr new|send ...` and `paseo run|send ...` (also `paseo-profile-run`)
-// as the command actually executed, optionally behind VAR=value prefixes or `command`/`env`.
+// Options of these commands that take no value (`paseo <verb> --help`); every other option takes the next word as its
+// value unless written `--name=value` (`--host <H>`, `--provider <P>`, `--cwd <D>`, `--pane <P>`, `-o <F>`, ...).
+const NO_VALUE = new Set(["--no-wait", "--json", "--no-headers", "--no-color", "--quiet", "-q", "--version", "-v", "--help", "-h"]);
+
+// One pass over a command's words: its options (`{"--host": "box1"}`) and its positionals, an option's value never
+// counted as a positional.
+function parseArgs(words) {
+  const opts = {};
+  const pos = [];
+  for (let j = 0; j < words.length; j++) {
+    const a = words[j];
+    if (a === "--") {
+      pos.push(...words.slice(j + 1));
+      break;
+    }
+    if (!a.startsWith("-") || a === "-") {
+      pos.push(a);
+      continue;
+    }
+    const eq = a.indexOf("=");
+    if (a.startsWith("--") && eq > 0) opts[a.slice(0, eq)] = a.slice(eq + 1);
+    else if (NO_VALUE.has(a)) opts[a] = true;
+    else opts[a] = words[++j] ?? "";
+  }
+  return { opts, pos };
+}
+
+// The paseo parameters that make up the executor id, as `apa_delegate` takes them.
+function paseoParams(opts) {
+  const p = {};
+  for (const k of ["host", "profile", "provider", "model"]) if (typeof opts[`--${k}`] === "string") p[k] = opts[`--${k}`];
+  return p;
+}
+
+// The only recognized shapes, as the command actually executed (optionally behind VAR=value prefixes or `command`/`env`):
+// `alma herdr new ...`, `alma herdr send --pane P ...`, `paseo [opts] run|send [opts] ...` and
+// `paseo-profile-run [opts] <profile> ...`; options (global ones before the verb too) are read by `parseArgs`.
 function dispatchShape(argv) {
   let i = 0;
   while (i < argv.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i]) || argv[i] === "command" || argv[i] === "env")) i++;
   const w = argv.slice(i);
-  const positional = (from) => w.slice(from).find((x) => !x.startsWith("-")) || "";
-  // the paseo parameters that make up the executor id (`--name value` or `--name=value`), as `apa_delegate` takes them
-  const params = (from) => {
-    const p = {};
-    for (let j = from; j < w.length; j++) {
-      const m = w[j].match(/^--(host|profile|provider|model)(?:=(.*))?$/);
-      if (m) p[m[1]] = m[2] ?? w[++j] ?? "";
-    }
-    return p;
-  };
   if (w[0] === "alma" && w[1] === "herdr" && (w[2] === "new" || w[2] === "send")) {
-    return { mech: "herdr", target: w[2] === "send" ? positional(3) : "", params: {} };
+    const { opts } = parseArgs(w.slice(3));
+    if (w[2] === "new") return { mech: "herdr", target: "", params: {} };
+    // `alma herdr send` takes the pane only as --pane / -p (a send without one fails in Alma)
+    const pane = opts["--pane"] ?? opts["-p"];
+    return typeof pane === "string" && pane ? { mech: "herdr", target: pane, params: {} } : null;
   }
-  if (w[0] === "paseo-profile-run") return { mech: "paseo", target: "", params: { ...params(1), profile: positional(1) } };
-  if (w[0] === "paseo" && (w[1] === "run" || w[1] === "send")) {
-    return { mech: "paseo", target: w[1] === "send" ? positional(2) : "", params: params(2) };
+  if (w[0] === "paseo-profile-run") {
+    const { opts, pos } = parseArgs(w.slice(1));
+    return { mech: "paseo", target: "", params: { ...paseoParams(opts), profile: pos[0] || "" } };
+  }
+  if (w[0] === "paseo") {
+    const { opts, pos } = parseArgs(w.slice(1));
+    if (pos[0] === "run") return { mech: "paseo", target: "", params: paseoParams(opts) };
+    if (pos[0] === "send") return pos[1] ? { mech: "paseo", target: pos[1], params: paseoParams(opts) } : null;
   }
   return null;
 }
@@ -130,7 +164,7 @@ export function extractDispatchFromTool(toolName, args, result) {
       try {
         ex = executor(shape.mech, shape.params);
       } catch {
-        ex = executor(shape.mech); // parameters Alma's shapes do not allow: the plain executor of that mech
+        continue; // parameters Alma's shapes do not allow: not recorded (as in Hermes), never guessed as another executor
       }
       const { host, target } = ex.enrollment.handle;
       return {

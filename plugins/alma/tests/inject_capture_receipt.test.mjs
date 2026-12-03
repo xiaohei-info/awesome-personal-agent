@@ -7,7 +7,7 @@ import { createCapturer } from "../lib/capture.mjs";
 import { createInjector } from "../lib/inject.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
 import { bindThread } from "../lib/headless.mjs";
-import { executor } from "../lib/dispatch.mjs";
+import { executor, resumeHint } from "../lib/dispatch.mjs";
 
 test("injector prepends the standing instructions once per thread and adds --in-flight on the first turn", async () => {
   const calls = [];
@@ -182,6 +182,10 @@ test("receipt capturer records a Bash dispatch only for a real command shape wit
   await run("echo paseo run foo", "AGENT ID: a1");
   await run("alma herdr chats", "Herdr chat: w1:p1");
   await run("git log --grep='paseo send'", "");
+  // a herdr send without --pane fails in Alma; a positional is not a pane
+  await run("alma herdr send hc:t1x 'go on'", "");
+  // parameters Alma's shapes do not allow: not recorded rather than guessed as the local executor
+  await run("paseo run --host 'bad host' 'x'", "AGENT ID: a2");
   assert.equal(calls.length, 0);
   // real shapes: recorded, also behind env prefix or in a chain
   await run("cd ~/repo && FOO=1 alma herdr new 'job'", "Herdr chat started: hc:t1x");
@@ -219,7 +223,7 @@ test("a dispatch is one add the kernel places; a new session it leaves unattache
 
   // a send names no item: the kernel continues it by --session; the item it mentions is only --about, and nothing is attached
   calls.length = 0;
-  await run("alma herdr send hc:t24 'also for itm_0abc123def'", "");
+  await run("alma herdr send --pane hc:t24 'also for itm_0abc123def'", "");
   assert.equal(calls.length, 1);
   assert.equal(calls[0][2], "--assignee");
   assert.equal(flag(calls[0], "--about"), "itm_0abc123def");
@@ -235,4 +239,59 @@ test("a dispatch is one add the kernel places; a new session it leaves unattache
   calls.length = 0;
   await run("paseo run 'x for itm_ffee00112233'", "AGENT ID: agt_9");
   assert.equal(calls.length, 1);
+});
+
+test("the value of --host and other value options is never taken as the profile or the session", async () => {
+  const calls = [];
+  const receipts = createReceiptCapturer({
+    logger: { warn() {} },
+    runApaFn: async (args) => (calls.push(args), { ok: true, stdout: `{"id":"dsp_1","item":"itm_00aa11bb22"}` }),
+  });
+  const run = (command, stdout = "") => receipts.onToolDidExecute({ tool: "Bash", args: { command }, result: { stdout }, context: { threadId: "th" } });
+  const flag = (args, name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const handle = (args) => JSON.parse(flag(args, "--handle"));
+
+  // the commands resumeHint gives for a remote profile session, replayed as they are
+  const hint = resumeHint({
+    harness: "alma",
+    item: "itm_00aa11bb22",
+    resumable: true,
+    handle: { mech: "paseo", host: "box1", target: "box1", agent_id: "agt_rem2" },
+    executor: { handle: { mech: "paseo", host: "box1", target: "box1", profile: "reviewer" } },
+  });
+  assert.equal(hint.or_new, 'paseo-profile-run --host box1 reviewer "<task; name itm_00aa11bb22>"');
+  assert.equal(hint.resume, 'paseo send --host box1 agt_rem2 "<message; name itm_00aa11bb22>"');
+  const remote = executor("paseo", { host: "box1", profile: "reviewer" });
+
+  await run(hint.or_new, "AGENT ID: agt_rem2");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 5), ["dispatch", "add", "itm_00aa11bb22", "--assignee", remote.id]);
+  assert.deepEqual(JSON.parse(flag(calls[0], "--executor")), remote.enrollment);
+  assert.deepEqual(handle(calls[0]), { mech: "paseo", host: "box1", target: "box1", agent_id: "agt_rem2" });
+
+  calls.length = 0;
+  await run(hint.resume);
+  assert.equal(calls.length, 1);
+  assert.equal(flag(calls[0], "--session"), "agt_rem2");
+  assert.deepEqual(handle(calls[0]), { mech: "paseo", host: "box1", target: "box1", agent_id: "agt_rem2" });
+
+  // other spellings: an endpoint host, --host=value, global options before the verb, value options next to --no-wait
+  calls.length = 0;
+  await run("paseo-profile-run --host user@box1:8080 reviewer 'review itm_00aa11bb22'", "AGENT ID: agt_3");
+  assert.equal(flag(calls[0], "--assignee"), executor("paseo", { host: "user@box1:8080", profile: "reviewer" }).id);
+  await run("paseo --host box1 send agt_rem2 'go on'");
+  await run("paseo send --host=box1 --behavior steer --no-wait agt_rem2 'go on'");
+  await run("paseo run --no-wait --cwd ~/repo --host box1 --provider codex 'fix itm_00aa11bb22'", "AGENT ID: agt_4");
+  assert.deepEqual(
+    calls.slice(1).map((c) => [flag(c, "--session"), handle(c).target]),
+    [["agt_rem2", "box1"], ["agt_rem2", "box1"], ["agt_4", "box1"]],
+  );
+  assert.equal(flag(calls[3], "--assignee"), executor("paseo", { host: "box1", provider: "codex" }).id);
+
+  // a herdr send names its pane with --pane (the command resumeHint gives), also after other options
+  calls.length = 0;
+  const herdr = resumeHint({ harness: "alma", item: "itm_00aa11bb22", resumable: true, handle: { mech: "herdr", host: "box", pane: "w1:p2" } });
+  await run(herdr.resume);
+  await run("alma herdr send --computer box2 -p w1:p3 'go on'");
+  assert.deepEqual(calls.map((c) => flag(c, "--session")), ["w1:p2", "w1:p3"]);
 });
