@@ -15,8 +15,7 @@ truly yours. Not another chat window — you keep your Agents, toolchain, and mo
 
 **Your Agent decides how the work gets done; APA tracks whether anyone is on it and when to ask you.**
 
-<!-- Hero media: replace with the 30–60s demo GIF/video once recorded (see docs/demo-storyboard.md). -->
-![The Today page: three things for you to decide, three new proposals, and today's plan grouped by project](docs/screenshots/web-today.png)
+![APA workbench walkthrough: Today overview, answering a decision with one keystroke, reviewing and accepting an overnight Agent fix, tracing original source messages and audit history, delegating with @, and kernel-enforced permission cards](docs/screenshots/demo-workbench.gif)
 
 ## Quickstart
 

@@ -12,8 +12,7 @@ APA（Awesome Personal Agent）是架在 Agent（Hermes、Alma、Claude Code、C
 
 **Agent 管怎么把活干完，APA 管事情有没有人盯、什么时候该找你。**
 
-<!-- 首屏动图占位：录屏完成后可按 docs/demo-storyboard.md 直接替换下方静图。 -->
-![「今天」页：三件等你决定的事、三条新建议，以及按项目分组的今日安排](docs/screenshots/web-today.png)
+![APA 工作台 43 秒演示：「今天」总览、单键回答待决定问题、验收并行内回复 Agent 过夜修复、回溯原始来信与完整审计记录、`@` 执行者委派后台运行，以及内核强制权限卡](docs/screenshots/demo-workbench.gif)
 
 ## 快速上手
 
