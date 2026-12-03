@@ -2,6 +2,20 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.2
+
+Compared with 0.2.1:
+
+### Sources
+
+- **Read Feishu / Lark group chats.** A new bundled pull program, `feishu-source`, reads the groups a Feishu or Lark application (bot) is a member of through the official `lark-cli`, as the bot identity, in the source's own configuration directory (one source, one directory, one application, nothing shared with another tool). One event per message (`chat.message`), with the group, message, thread and sender identifiers kept in the event, so an answer can be sent to the original message later, after you agree. Ordinary group messages and quoted replies are covered; a reply inside a topic thread is read only as far as the group message listing returns it. Images, files, audio, video and cards arrive as a placeholder marked `partial`; media is not fetched. It is a read-only program: answering a message is a `lark-cli` call the main session makes after you confirm, not a write-back from APA. It is registered like `github-source` (`source_type: chat`) and is in the bundled list of every release package (Appendix D.10 of `docs/appendix-d-adapters.md`).
+- **A setup guide for it, step by step.** `sources/feishu/README.md` (English) and `README.zh-CN.md` (Chinese) cover installing `lark-cli` (including downloading the official release when npm has no registry access), putting `feishu-source` on the service's `PATH`, the registration command, the QR-code authorization and the macOS keychain, the developer-console steps (bot capability, application-identity permissions, publishing a version), adding the bot to a group, the self-check commands, an example of answering as the bot, and a troubleshooting table — including platform error `230027` (a scope ticked but not published) and the fact that the first run only seeds the cursor and does not backfill the history.
+- The bundled inbound-triage pack handles `chat.message` events (process, attach on update), so a quoted reply no longer replaces the item the original message created.
+
+### Upgrade notes
+
+- No ledger structure change, no migration, no new command or route: existing configuration files, registrations and data keep working. A host that wants the new source adds `feishu-source` to the service's `PATH` and registers it; nothing else changes.
+
 ## 0.2.1
 
 Compared with 0.2.0:
