@@ -118,6 +118,25 @@ test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-a
   const rep = await tool("apa_report", { id: taskItem, outcome: "done", summary: "Fixed and pushed", commit: "abc1234f" });
   assert.equal(rep.ok, true, `${rep.exit_code} ${rep.stdout} ${rep.stderr}`);
 
+  // A herdr session naming an item that is not delegated: recorded unattached, then attached as a new child of that item
+  const run = async (args) => JSON.parse((await runApa(args, { threadId: "th_setup", config, baseEnv })).stdout);
+  const { id: plain } = await run(["propose", "--kind", "task", "--title", "plain parent"]);
+  await kernel.owner("POST", `/items/${plain}/accept`, {});
+  const before = calls.length;
+  await receipts.onToolDidExecute({
+    tool: "Bash",
+    args: { command: `alma herdr new --cwd ~/repo 'work on ${plain}'` },
+    result: { stdout: "Herdr chat started: hc:t24" },
+    context: { threadId: "th_main" },
+  });
+  const tail = calls.slice(before);
+  assert.deepEqual(tail.map((c) => [c.args[1], c.ok]), [["add", false], ["add", true], ["attach", true]], JSON.stringify(tail.map((c) => c.stderr)));
+  const child = JSON.parse(tail[2].stdout);
+  assert.ok(child.id?.startsWith("itm_") && child.id !== plain && child.parent === plain, tail[2].stdout);
+  const onChild = await kernel.owner("GET", `/dispatches?item=${child.id}`);
+  assert.deepEqual(onChild.dispatches.map((d) => [d.session, d.harness]), [["hc:t24", "alma"]], JSON.stringify(onChild));
+  calls.splice(before);
+
   // A dispatch not yet on any item: --assignee with an --executor enrollment
   await receipts.onToolDidExecute({
     tool: "Bash",

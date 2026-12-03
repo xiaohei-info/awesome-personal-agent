@@ -190,3 +190,35 @@ test("receipt capturer records a Bash dispatch only for a real command shape wit
   assert.equal(calls.length, 2);
   assert.ok(calls[1].includes("agent-7"));
 });
+
+test("a new session naming an item that is not a delegated item is recorded unattached and attached under it", async () => {
+  const calls = [];
+  const refusal = { ok: false, exit_code: 2, stdout: "", stderr: '{"code":"invalid_request","why":"dispatches are recorded on delegated items; run apa delegate first"}' };
+  const receipts = createReceiptCapturer({
+    logger: { warn() {} },
+    runApaFn: async (args) => {
+      calls.push(args);
+      if (args[0] === "dispatch" && args[1] === "add" && args[2] === "itm_0abc123def") return refusal;
+      if (args[0] === "dispatch" && args[1] === "add") return { ok: true, stdout: '{"id":"dsp_1","item":""}' };
+      return { ok: true, stdout: "{}" };
+    },
+  });
+  const run = (command, stdout) => receipts.onToolDidExecute({ tool: "Bash", args: { command }, result: { stdout }, context: { threadId: "th" } });
+
+  await run("alma herdr new --cwd ~/repo 'fix login for itm_0abc123def'", "Herdr chat started: hc:t24");
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0].slice(0, 3), ["dispatch", "add", "itm_0abc123def"]);
+  const loose = calls[1];
+  assert.deepEqual(loose.slice(0, 4), ["dispatch", "add", "--assignee", loose[3]]);
+  assert.equal(loose[loose.indexOf("--about") + 1], "itm_0abc123def");
+  assert.equal(loose[loose.indexOf("--session") + 1], "hc:t24");
+  assert.ok(loose.includes("--handle") && loose.includes("--resumable"));
+  assert.deepEqual(calls[2], ["dispatch", "attach", "dsp_1", "--parent", "itm_0abc123def"]);
+
+  // a send continues a recorded session: no second child item; other refusals are not retried either
+  calls.length = 0;
+  await run("alma herdr send hc:t24 'also for itm_0abc123def'", "");
+  assert.equal(calls.length, 1);
+  await run("paseo run 'x for itm_ffee00112233'", "AGENT ID: agt_9");
+  assert.equal(calls.length, 2);
+});
