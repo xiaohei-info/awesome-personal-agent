@@ -459,3 +459,96 @@ func TestRetryableRounds(t *testing.T) {
 		t.Fatal("retries must not touch the goal or its schedule")
 	}
 }
+
+// A round still in flight past the deadline while the goal waits for the owner folds without asking, and does not
+// use up the deadline question: once the goal is open again the next round asks it.
+func TestDeadlineQuestionSurvivesAGoalThatWasWaiting(t *testing.T) {
+	e := newEnv(t, true)
+	g, _ := e.promoted(map[string]any{"watch": "renewal"})
+	e.must(owner, "item.update", map[string]any{"id": g, "deadline": t0.Add(36 * time.Hour)})
+	slow := e.round() // fired before the deadline, still running
+	e.must(owner, "item.update", map[string]any{"id": g, "ask": map[string]any{"question": "which way?", "options": []map[string]string{{"id": "a", "label": "A"}, {"id": "b", "label": "B"}}}})
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "needs_input", "reason": "ask"})
+	e.tick(24 * time.Hour) // past the deadline
+	e.finish(slow.ID, map[string]any{"status": "quote received", "progressed": true})
+	if it := e.item(g); it.Phase != domain.PhaseNeedsInput || it.Ask.Params["why"] == goal.WhyDeadline {
+		t.Fatalf("goal asked about the deadline while it waited: %s %+v", it.Phase, it.Ask)
+	}
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "open", "reason": "answered"})
+	next := e.round()
+	e.finish(next.ID, map[string]any{"status": "quote accepted", "progressed": true})
+	if it := e.item(g); it.Phase != domain.PhaseNeedsInput || it.Ask.Params["why"] != goal.WhyDeadline {
+		t.Fatalf("deadline question lost: %s %+v", it.Phase, it.Ask)
+	}
+}
+
+// A goal moved to another project takes its schedule along, so tuning, pausing and resuming keep working.
+func TestGoalMoveCarriesItsSchedule(t *testing.T) {
+	e := newEnv(t, true)
+	g, ins := e.promoted(map[string]any{"watch": "stars"})
+	var p struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "Other"}).Value, &p)
+	e.must(owner, "item.update", map[string]any{"id": g, "project": p.ID})
+	if len(e.errs) != 0 {
+		t.Fatalf("subscriber errors: %v", e.errs)
+	}
+	if in := e.instance(ins); in.Project != p.ID {
+		t.Fatalf("schedule project %q after the goal moved to %q", in.Project, p.ID)
+	}
+	e.must(owner, "instance.update", map[string]any{"id": ins, "params": map[string]any{"goal": g, "schedule": "12h"}})
+	e.must(owner, "instance.toggle", map[string]any{"id": ins, "enabled": false})
+	e.must(owner, "instance.toggle", map[string]any{"id": ins, "enabled": true})
+
+	// A goal moved while finished is aligned when its schedule resumes.
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "done", "reason": "reached"})
+	e.must(owner, "item.update", map[string]any{"id": g, "project": e.item(g).Project, "reason": "no-op"})
+	var q struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "Third"}).Value, &q)
+	e.must(owner, "item.update", map[string]any{"id": g, "project": q.ID})
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "open", "reason": "again"})
+	e.must(owner, "instance.toggle", map[string]any{"id": ins, "enabled": true})
+	if in := e.instance(ins); in.Project != q.ID || !in.Enabled {
+		t.Fatalf("resumed schedule %+v, want project %q", in, q.ID)
+	}
+}
+
+// Undoing the promotion leaves the schedule without a goal: it is turned off.
+func TestRevertedPromotionStopsItsSchedule(t *testing.T) {
+	e := newEnv(t, true)
+	g := e.task("Promote APA")
+	e.must(agent, "item.promote", map[string]any{"id": g, "spec": map[string]any{"watch": "stars"}})
+	ins := idOf(e.must(owner, "instance.create", map[string]any{"pack": "goal", "params": map[string]any{"goal": g, "schedule": "24h"}}))
+	var seq int64
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.ReadObject(tx, g)
+		for _, x := range es {
+			if x.Event.Type == domain.EvItemUpdated && strings.Contains(x.Event.Reason, "promoted") {
+				seq = x.Event.Seq
+			}
+		}
+		return err
+	})
+	e.must(owner, "item.revert", map[string]any{"id": g, "event": seq})
+	if e.item(g).Kind == domain.KindGoal || len(e.errs) != 0 {
+		t.Fatalf("kind %s, errors %v", e.item(g).Kind, e.errs)
+	}
+	if e.instance(ins).Enabled {
+		t.Fatal("schedule still on after the promotion was undone")
+	}
+}
+
+// A round cannot be promoted (its goal creates and closes it), and a goal must say what to watch.
+func TestPromoteRefusesRoundsAndBlankWatch(t *testing.T) {
+	e := newEnv(t, true)
+	e.promoted(map[string]any{"watch": "stars"})
+	if _, err := e.do(owner, "item.promote", map[string]any{"id": e.round().ID, "spec": map[string]any{"watch": "x"}}); err == nil {
+		t.Fatal("a goal round was promoted")
+	}
+	task := e.task("Plain")
+	if _, err := e.do(owner, "item.promote", map[string]any{"id": task, "spec": map[string]any{"watch": "  \t"}}); err == nil {
+		t.Fatal("a blank watch was accepted")
+	}
+	if e.item(task).Kind == domain.KindGoal {
+		t.Fatal("task promoted with a blank watch")
+	}
+}

@@ -24,8 +24,8 @@ type promoteIn struct {
 }
 
 // notPromotable are kinds that already carry their own kernel behavior: a delegation follows its parent,
-// a brief is written by its pack, and a goal is already one.
-var notPromotable = map[domain.Kind]bool{domain.KindGoal: true, domain.KindDelegation: true, domain.KindBrief: true}
+// a brief is written by its pack, a goal round is created and closed by its goal, and a goal is already one.
+var notPromotable = map[domain.Kind]bool{domain.KindGoal: true, domain.KindDelegation: true, domain.KindBrief: true, domain.KindGoalRound: true}
 
 // Has reports whether a spec schema is registered for kind (that is, a loaded pack declares it).
 func (k *Kinds) Has(kind domain.Kind) bool {
@@ -92,6 +92,8 @@ func (s *svc) promote() command.Spec {
 			switch {
 			case !s.kinds.Has(domain.KindGoal):
 				return invalid("the goal pack is not loaded, so there is no goal kind to promote to")
+			case blank(watchOf(next.Spec)):
+				return invalid("spec.watch is required: say what to keep an eye on")
 			case notPromotable[cur.Kind]:
 				return invalid("a " + string(cur.Kind) + " item cannot be promoted to a goal")
 			case cur.Phase == domain.PhaseProposed || cur.Phase.Terminal():
@@ -118,4 +120,13 @@ func (s *svc) promote() command.Spec {
 			}
 			return ref{next.ID}, emit(c, domain.EvItemUpdated, reason, "", payload{Op: "update", Before: &cur, Item: next})
 		}}
+}
+
+// watchOf returns spec.watch when it is a string, else "".
+func watchOf(spec json.RawMessage) string {
+	var v struct {
+		Watch string `json:"watch"`
+	}
+	_ = json.Unmarshal(spec, &v)
+	return v.Watch
 }

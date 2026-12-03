@@ -20,6 +20,8 @@ const (
 	// (a goal returns to open instead of review) and folding each finished round into its spec (§7.3).
 	// Its spec schema comes from the built-in goal pack.
 	KindGoal Kind = "goal"
+	// KindGoalRound is one period of a goal's follow-up, created and closed by the goal's schedule (goal pack).
+	KindGoalRound Kind = "goal_round"
 )
 
 // Priority 用于排序与投递阈值。

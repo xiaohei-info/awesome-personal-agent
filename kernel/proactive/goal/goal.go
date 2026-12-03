@@ -293,12 +293,14 @@ func Fold(ctx context.Context, x *command.Executor, item string) error {
 		why = WhyCondition
 	case g.Deadline != nil && !now.Before(*g.Deadline) && known.WrapAsked != g.Deadline.UTC().Format(time.RFC3339):
 		why = WhyDeadline
-		spec["wrap_asked"], _ = json.Marshal(g.Deadline.UTC().Format(time.RFC3339))
 	case limit > 0 && idle > 0 && idle%limit == 0:
 		why = WhyIdle
 	}
 	if r.Goal.Phase != domain.PhaseOpen && r.Goal.Phase != domain.PhaseWaiting {
 		why = "" // the goal already waits for the owner, or ended: update its state, ask nothing more
+	}
+	if why == WhyDeadline { // recorded only when the question is really asked, so a goal reopened later is still asked
+		spec["wrap_asked"], _ = json.Marshal(r.Goal.Deadline.UTC().Format(time.RFC3339))
 	}
 	spec["state"], _ = json.Marshal(st)
 	spec["idle_rounds"], _ = json.Marshal(idle)

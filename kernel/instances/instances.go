@@ -245,6 +245,15 @@ func withGoalProject(tx *store.Tx, in *Instance) {
 	}
 }
 
+// alignGoalProject sets the project of a goal-bound schedule to the goal's current project.
+func alignGoalProject(tx *store.Tx, in *Instance) {
+	if goal := GoalOf(in.Params); goal != "" {
+		if it, err := items.Get(tx, goal); err == nil {
+			in.Project = it.Project
+		}
+	}
+}
+
 // plan 把 params.schedule 译成 Timer 的形状：Go 时长（如 "24h"）或 5 段 cron 是周期定时，从 now 起算；
 // RFC3339 时刻是一次性提醒。没有 schedule 则不落 Timer。
 func plan(in Instance, now time.Time) (t domain.Timer, ok bool, err error) {
@@ -349,10 +358,17 @@ func Register(x *command.Executor, p Packs, onError ...func(command.Commit, erro
 		}
 	}
 	x.OnCommit(func(c command.Commit) {
-		if !goalEnders[c.Command] || c.Object == "" {
+		if !goalEnders[c.Command] && !goalMovers[c.Command] || c.Object == "" {
 			return
 		}
-		if err := StopEndedGoal(context.Background(), x, c.Object); err != nil {
+		var err error
+		if goalEnders[c.Command] {
+			err = StopEndedGoal(context.Background(), x, c.Object)
+		}
+		if goalMovers[c.Command] {
+			err = errors.Join(err, SyncGoalProject(context.Background(), x, c.Object))
+		}
+		if err != nil {
 			for _, f := range onError {
 				f(c, err)
 			}
@@ -362,7 +378,46 @@ func Register(x *command.Executor, p Packs, onError ...func(command.Commit, erro
 }
 
 // goalEnders are the commands whose commit can leave a goal done or dropped.
-var goalEnders = map[string]bool{"item.transition": true, "decision.answer": true, "item.revert": true}
+// item.revert can take the goal kind away (undoing the promotion) and purge.object removes the goal; both leave
+// its schedules without a goal, so they are turned off too.
+var goalEnders = map[string]bool{"item.transition": true, "decision.answer": true, "item.revert": true, "purge.object": true}
+
+// goalMovers are the commands whose commit can move a goal to another project.
+var goalMovers = map[string]bool{"item.update": true, "item.revert": true}
+
+// SyncGoalProject moves the schedules of item to the item's project when it is an unfinished goal that has moved,
+// so the schedule's rounds, tuning and resume keep working. A finished goal's schedules are aligned when resumed.
+func SyncGoalProject(ctx context.Context, x *command.Executor, item string) error {
+	var stale []string
+	var project string
+	if err := x.Store().View(ctx, func(tx *store.Tx) error {
+		it, err := items.Get(tx, item)
+		if isCode(err, domain.CodeNotFound) || (err == nil && (it.Kind != domain.KindGoal || it.Phase.Terminal())) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		project = it.Project
+		ins, err := ForGoal(tx, item)
+		for _, in := range ins {
+			if in.Project != project {
+				stale = append(stale, in.ID)
+			}
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range stale {
+		raw, _ := json.Marshal(map[string]any{"id": id, "project": project})
+		_, err := x.Do(ctx, command.Request{Identity: goalStopper, Command: "instance.update", Input: raw,
+			Chain: command.Chain{Mode: command.ChainKeep, From: item}})
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
 
 // goalStopper is the kernel identity that turns off a finished goal's schedules.
 var goalStopper = command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:instances", Via: domain.ViaClock}, Level: authz.LevelDelegate}
@@ -376,11 +431,12 @@ func StopEndedGoal(ctx context.Context, x *command.Executor, item string) error 
 	var stop []string
 	if err := x.Store().View(ctx, func(tx *store.Tx) error {
 		it, err := items.Get(tx, item)
-		if isCode(err, domain.CodeNotFound) || (err == nil && (it.Kind != domain.KindGoal || !it.Phase.Terminal())) {
-			return nil
-		}
-		if err != nil {
+		if err != nil && !isCode(err, domain.CodeNotFound) {
 			return err
+		}
+		// A goal that is still active keeps its schedules; one that ended, is no longer a goal or is gone does not.
+		if err == nil && it.Kind == domain.KindGoal && !it.Phase.Terminal() {
+			return nil
 		}
 		ins, err := ForGoal(tx, item)
 		for _, in := range ins {
@@ -503,6 +559,8 @@ func (s *svc) update() command.Spec {
 		}
 		if v.Project != nil {
 			in.Project = *v.Project
+		} else {
+			alignGoalProject(tx, &in) // the goal may have moved since the schedule was saved
 		}
 		withGoalProject(tx, &in)
 		return in, nil
@@ -573,6 +631,7 @@ func (s *svc) toggle() command.Spec {
 			if err != nil || !*v.Enabled || in.Enabled {
 				return err
 			}
+			alignGoalProject(tx, &in) // Apply aligns it, so a goal that moved while finished does not block the resume
 			return checkGoal(tx, in) // resuming a goal's schedule needs the goal to be unfinished
 		},
 		Apply: func(c *command.Ctx) (any, error) {
@@ -585,6 +644,9 @@ func (s *svc) toggle() command.Spec {
 				return ref{in.ID}, nil // 状态没变：不重排 Timer，周期不被重置
 			}
 			in.Enabled = *v.Enabled
+			if in.Enabled {
+				alignGoalProject(c.Tx, &in) // the goal may have moved while it was finished
+			}
 			if err := save(c.Tx, in); err != nil {
 				return nil, err
 			}
