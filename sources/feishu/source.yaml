@@ -1,0 +1,7 @@
+# Access declaration (main document §9.1): the pull program is named like the registrations that use it.
+program: feishu-source
+default: {zh: 飞书群聊, en: Feishu chats}
+# Sender (§9.1, Appendix D.1): the sender id is filled in by the platform (the open_id of the message sender), not written by the other party.
+sender:
+  trust: verified
+  hint: {zh: 飞书 open_id（ou_…）, en: Feishu open_id (ou_…)}
