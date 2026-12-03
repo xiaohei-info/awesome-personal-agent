@@ -2,6 +2,24 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.3
+
+Compared with 0.2.2:
+
+### Inbound and judgment
+
+- **A direct @ in a group or private chat now counts as urgent.** The second question of the source judge ("urgent or not") treats a message that mentions you or your Agent directly and asks you to look, review, reply or help as urgent, even without a same-day deadline, so it no longer waits in the 60-minute batch. The question itself now asks about direct mentions as well as handling within today.
+- **The urgency criteria are editable.** Settings › Source handling has a new "Urgency: criteria" card next to question 1's, with the same built-in / custom / follow-built-in-again behaviour; the question-1 card is renamed "Worth handling: criteria". The setting is stored as the optional `urgent_prompt` field of `source_pipeline`; empty follows the built-in text.
+
+### Packaging and operations
+
+- **Release packages ship each source's documentation.** `sources/*/README*.md` is copied into the package next to the prebuilt source programs (for example `sources/feishu/README.md` and `README.zh-CN.md`), listed in `SHA256SUMS` and checked by package verification.
+- **`deploy/launchd/update.sh` waits for the restart to settle.** It now waits until the new process holds the ledger and the ledger reads back before taking the "after" snapshot, retries a read that hits `SQLITE_CANTOPEN`, and always prints the pid, version, comparison and rollback command before reporting a failure.
+
+### Upgrade notes
+
+- No ledger structure change and no migration. `urgent_prompt` is additive; older policy versions read it as empty and follow the built-in text. Because the built-in urgency text changed, the first second-question judgment per event after the upgrade does not reuse cached answers.
+
 ## 0.2.2
 
 Compared with 0.2.1:

@@ -13,7 +13,7 @@ import (
 )
 
 // Release 是本发行的语义化版本号。
-const Release = "0.2.2"
+const Release = "0.2.3"
 
 // Info 是 `apa version` 与 GET /version 的响应。
 type Info struct {
