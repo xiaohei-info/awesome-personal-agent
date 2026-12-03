@@ -159,6 +159,8 @@ type disposeIn struct {
 	Reason      string             `json:"reason,omitempty"`
 	// WouldAccept 为真表示 accept: auto 的规则在 observe 档，只记录本来会自动接受。
 	WouldAccept bool `json:"would_accept,omitempty"`
+	// Related is the open item a new proposal is related to (`relates`) when the event continues it but needs its own action (§9.4).
+	Related string `json:"related,omitempty"`
 	mergeFields
 	// UnjudgedReason 是 unjudged 的原因（domain.Unjudged*）。
 	UnjudgedReason string `json:"unjudged_reason,omitempty"`

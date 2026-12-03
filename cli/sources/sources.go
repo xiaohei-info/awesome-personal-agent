@@ -20,7 +20,7 @@ import (
 )
 
 const usageText = "usage: apa source list | show <id> | add --id ID [--name N] [--type pull|webhook|script] [--command C] [--schedule D] [--timeout S] [--source-type T] [--credentials-path P] [--dedupe-domain D] [--default-project P] [--config JSON] [--enabled=false] | " +
-	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM] | ignore <event-id> [--reason R] | remind <event-id> [--reason R] | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
+	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM | --related ITEM] | ignore <event-id> [--reason R] | remind <event-id> [--reason R] | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
 
 func init() { client.Register("source", usageText, source) }
 
@@ -195,7 +195,7 @@ func settleEvent(c *client.Ctx, sub string, args []string) error {
 	return call(c, "POST", "/source-events/"+url.PathEscape(args[0])+"/"+sub, body)
 }
 
-// proposeEvent 解析 `propose <事件 id> [--into <建议 id>]`。
+// proposeEvent 解析 `propose <事件 id> [--into <建议 id> | --related <事项 id>]`。
 func proposeEvent(c *client.Ctx, args []string) error {
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return usage("propose takes an event id first", usageText)
@@ -203,12 +203,19 @@ func proposeEvent(c *client.Ctx, args []string) error {
 	fs := flag.NewFlagSet("source propose", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	into := fs.String("into", "", "")
+	related := fs.String("related", "", "")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return usage("invalid arguments for source propose", usageText)
 	}
+	if strings.TrimSpace(*into) != "" && strings.TrimSpace(*related) != "" {
+		return usage("source propose takes --into or --related, not both", usageText)
+	}
 	var body any
-	if strings.TrimSpace(*into) != "" {
+	switch {
+	case strings.TrimSpace(*into) != "":
 		body = map[string]string{"into": strings.TrimSpace(*into)}
+	case strings.TrimSpace(*related) != "":
+		body = map[string]string{"related": strings.TrimSpace(*related)}
 	}
 	return call(c, "POST", "/source-events/"+url.PathEscape(args[0])+"/propose", body)
 }

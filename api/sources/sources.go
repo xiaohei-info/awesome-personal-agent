@@ -92,6 +92,8 @@ type Proposer interface {
 	ProposeUnjudged(ctx context.Context, id command.Identity, event string) (domain.SourceEvent, error)
 	// ProposeInto 把处于处理中、未判定或 digest 的来源事件转为建议；into 非空时并入该已有建议（§9.3）。
 	ProposeInto(ctx context.Context, id command.Identity, event, into string) (domain.SourceEvent, error)
+	// ProposeRelated turns the event into a new proposal related to an open item (§9.4).
+	ProposeRelated(ctx context.Context, id command.Identity, event, related string) (domain.SourceEvent, error)
 	// AttachEvent 把处于处理中、未判定或 digest 的来源事件挂到指定未关闭事项（§9.3、§9.4）。
 	AttachEvent(ctx context.Context, id command.Identity, event, item, reason string) (domain.SourceEvent, error)
 	// Split 把误并入建议 from 的来源事件拆成一条新建议，返回新建议的 id（§9.3）。
@@ -901,14 +903,26 @@ func (a *api) outboundPreview(w http.ResponseWriter, r *http.Request, p *core.Pr
 
 func (a *api) propose(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var in struct {
-		Into string `json:"into,omitempty"`
+		Into    string `json:"into,omitempty"`
+		Related string `json:"related,omitempty"`
 	}
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-			return domain.NewError(domain.CodeInvalidRequest, "invalid JSON body: "+err.Error(), "pass {} or {\"into\": \"<proposal id>\"}")
+			return domain.NewError(domain.CodeInvalidRequest, "invalid JSON body: "+err.Error(), "pass {}, {\"into\": \"<proposal id>\"} or {\"related\": \"<item id>\"}")
 		}
 	}
-	ev, err := a.pr.ProposeInto(r.Context(), p.Identity, r.PathValue("id"), in.Into)
+	var (
+		ev  domain.SourceEvent
+		err error
+	)
+	switch {
+	case strings.TrimSpace(in.Related) == "":
+		ev, err = a.pr.ProposeInto(r.Context(), p.Identity, r.PathValue("id"), in.Into)
+	case strings.TrimSpace(in.Into) != "":
+		return domain.NewError(domain.CodeInvalidRequest, "into and related cannot be combined", "merge into a proposal, or make a new proposal related to an item")
+	default:
+		ev, err = a.pr.ProposeRelated(r.Context(), p.Identity, r.PathValue("id"), in.Related)
+	}
 	if err != nil {
 		return err
 	}

@@ -122,9 +122,11 @@ export const CLI_TOOLS = {
       on: s("Date it happened (YYYY-MM-DD), not later than today") },
     ["id", "text"],
     (a) => ["item", "comment", a.id, ...flags(a, "text", "reply_to", "on"), ...mentions(a.mention)]],
-  apa_source_propose: ["Turn a queued/running or backlog source event into a proposal, or merge it into an existing proposal (apa source propose).",
-    { id: s("Source event id"), into: s("Existing proposal id to merge this event into (optional)") }, ["id"],
-    (a) => ["source", "propose", a.id, ...flags(a, "into")]],
+  apa_source_propose: ["Turn a queued/running or backlog source event into a proposal, or merge it into an existing proposal (apa source propose). " +
+    "When the event continues an existing item but needs its own action (a new object to review, approve or answer), make it a new proposal related to that item instead of attaching it.",
+    { id: s("Source event id"), into: s("Existing proposal id to merge this event into (optional)"),
+      related: s("Existing open item this new proposal continues (optional; not with into)") }, ["id"],
+    (a) => ["source", "propose", a.id, ...flags(a, "into", "related")]],
   apa_source_ignore: ["Ignore a queued/running or backlog source event (apa source ignore). The reason is required.",
     { id: s("Source event id"), reason: REASON }, ["id", "reason"], (a) => ["source", "ignore", a.id, ...flags(a, "reason")]],
   apa_source_remind: ["Record a queued/running or backlog source event as only mentioned to the user, with no suggestion (apa source remind). " +

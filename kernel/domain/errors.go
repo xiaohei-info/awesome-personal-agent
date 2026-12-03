@@ -148,6 +148,10 @@ const (
 	ReasonOutOfScope     = "out_of_scope"
 	// ReasonChainDepthExceeded：连锁触发超过设置里的层数，命令不生效（退出码 6，§14.9）。
 	ReasonChainDepthExceeded = "chain_depth_exceeded"
+	// ReasonDistinctObject: a caller (any caller, the owner included) tried to attach a source event about another upstream
+	// object to an item that tracks a different object and has no executor to hand it to; attaching would drop the event's
+	// own action (exit code 6, §9.4).
+	ReasonDistinctObject = "distinct_object"
 )
 
 // 旧模型授权单不可用的原因：内核不再产出，只供读旧的拒绝记录。

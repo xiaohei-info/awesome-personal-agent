@@ -1240,6 +1240,31 @@ func Origins(tx *store.Tx, dedupeDomain, key string) ([]string, error) {
 	return out, rows.Err()
 }
 
+// ObjectKeys returns, sorted and without duplicates, the correlation keys of the upstream objects an item itself tracks:
+// those of the source events that built it or were merged into it (disposition proposed), and those of the messages the
+// kernel attached to it by correlation key as updates or echoes of the same object (attach_state processed). Messages
+// attached by judgment (inbound.attach_event by any caller, still pending) do not count: attaching relates an event to an
+// item, it does not make the event's object the item's own (§9.4). Keys from every dedupe domain count: the same object
+// may reach the ledger through more than one source.
+func ObjectKeys(tx *store.Tx, item string) ([]string, error) {
+	rows, err := tx.Query(`SELECT DISTINCT k.value FROM sources_runner_event e, json_each(e.correlation_keys) k
+		WHERE e.item = ? AND (e.disposition = ? OR (e.disposition = ? AND e.attach_state = ?)) ORDER BY k.value`,
+		item, string(domain.DispositionProposed), string(domain.DispositionAttached), AttachProcessed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
 // Attachment 是挂在某事项上的来源事件，Seq 是它的落盘顺序（跟进消息的确认游标）。
 type Attachment struct {
 	domain.SourceEvent
