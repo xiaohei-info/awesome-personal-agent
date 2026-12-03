@@ -96,6 +96,33 @@ func Thread(tx *store.Tx, ev domain.SourceEvent, since time.Time) ([]domain.Sour
 		string(domain.DispositionReminded), string(domain.DispositionPending), QueueQueued, QueueRunning)
 }
 
+// SessionItems returns the items that other events of ev's conversation (same definition as Thread) landed on,
+// most recently recorded first (§9.3). Events handed back or released after an attach do not count: that message was
+// confirmed not to belong to the item. The caller reads the items and filters by phase.
+func SessionItems(tx *store.Tx, ev domain.SourceEvent) ([]string, error) {
+	if len(ev.CorrelationKeys) > 0 || ev.Subject == "" {
+		return nil, nil
+	}
+	rows, err := tx.Query(`SELECT item FROM sources_runner_event
+		WHERE source_id = ? AND id <> ? AND subject = ? AND sender = ? AND correlation_keys IN ('', '[]')
+		AND item <> '' AND attach_state NOT IN (?, ?)
+		GROUP BY item ORDER BY MAX(seq) DESC`,
+		ev.SourceID, ev.ID, ev.Subject, ev.Sender, AttachHandedBack, AttachReleased)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ClaimQueued 把一条待处理事件并进运行 run（同一会话合并处置，§9.3）；已不在待处理时返回 false。
 func ClaimQueued(tx *store.Tx, run, id string) (bool, error) {
 	n, err := tx.Exec(`UPDATE sources_runner_event SET queue_state = ?, queue_run = ? WHERE id = ? AND queue_state = ?`, QueueRunning, run, id, QueueQueued)

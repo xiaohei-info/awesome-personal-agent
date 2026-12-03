@@ -195,6 +195,8 @@ The front matter takes one of two: `agent` declares the dedicated agent category
 
 Judge-type templates do not declare an output schema: the answer format of the chat endpoint is assembled by the kernel by question type, always carries `sufficient`, and has no confidence field (main document §8.4).
 
+The structured input is assembled by the kernel; a template body may refer to its keys by name. For the inbound templates `triage-screen` and `triage-urgent` the keys are listed in main document §9.3 ("Judge input"), including `session_items` (pending proposals and waiting items of the event's conversation, title and phase). When `session_items` is present the kernel appends a fixed note after the criteria of `triage-screen` (after the owner identity) saying that a message answering one of them is a "yes"; the template text itself is unchanged, and the owner's `judge_prompt` does not drop the note.
+
 Example (inbound pre-screening; the classification endpoint answers first, the chat endpoint re-answers the same question):
 
 ```markdown

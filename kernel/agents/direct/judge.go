@@ -72,6 +72,9 @@ type JudgeCall struct {
 	Criteria string
 	// Identity 非空时附在判据后面（本人身份，用来判断事件是否与本人有关），两道题共用。
 	Identity string
+	// Note, when non-empty, is appended after the criteria (and the identity) for this question only: context the caller
+	// has for this one subject, so subjects without it keep exactly the template's question and criteria.
+	Note string
 	// OnUndecided 非空时覆盖模板的保守默认（如 judge 第一题取 yes、第二题取 no）。
 	OnUndecided string
 }
@@ -277,6 +280,9 @@ func (p *pending) criteria() string {
 	}
 	if id := strings.TrimSpace(p.c.Identity); id != "" {
 		c += domain.T("\n\n本人身份（用来判断事件是否与本人有关，例如群聊是否点名本人）：\n", "\n\nThe user's identity (to judge whether an event concerns the user, for example whether a group chat names them):\n") + id
+	}
+	if n := strings.TrimSpace(p.c.Note); n != "" {
+		c += "\n\n" + n
 	}
 	return c
 }

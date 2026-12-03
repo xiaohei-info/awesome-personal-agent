@@ -320,12 +320,13 @@ func builtIn(tx *store.Tx, it domain.Item, dom string) bool {
 }
 
 // Attaches 只读预判 Intercept 会不会把事件挂靠到原事项（不写任何东西）；出错按不挂靠处理。
-func (s *Service) Attaches(ctx context.Context, ev domain.SourceEvent, onUpdate string) bool {
+// When it would not attach, hint is the correlation hint Intercept would return.
+func (s *Service) Attaches(ctx context.Context, ev domain.SourceEvent, onUpdate string) (bool, string) {
 	var p plan
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { p, err = resolve(tx, ev, onUpdate); return }); err != nil {
-		return false
+		return false, ""
 	}
-	return p.item != ""
+	return p.item != "", p.hint
 }
 
 // Intercept 满足 inbound.Intercept。

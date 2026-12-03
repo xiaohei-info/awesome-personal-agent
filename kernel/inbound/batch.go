@@ -89,7 +89,8 @@ func (s *Service) batchPromptTemplate() (packs.Prompt, bool) {
 
 // buildBatchPrompt 组装批处理提示词：正文取本人在设置页自定义的说明或内置模板正文，后面只附本批事件的元信息
 // （事件 id、来源、类型、时间、等级），绝不打包事件正文或原文（§9.3、§13.6）。
-func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, turn, thread map[string][]string) string {
+// session lists, under the first event of each conversation, the conversation's in-flight items (§9.3).
+func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, turn, thread, session map[string][]string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
 	b.WriteString(domain.T("\n\n## 本批待处理来源事件（仅元信息，请用 `apa source event <id>` 读原文）\n", "\n\n## Source events in this batch (metadata only; read the original with `apa source event <id>`)\n"))
@@ -128,6 +129,14 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 				"do not ignore it on the wording of the last batch alone. When it is worth following up, create a proposal with `apa source propose <one batch id>`, then merge the others with `apa source propose <other batch id> --into <proposal id>`; "+
 				"when it belongs to an existing item, attach each batch with `apa source attach <id> --to <item id>` (batches that were only mentioned can be attached too).\n"))
 	}
+	if len(session) > 0 {
+		b.WriteString(domain.T("带\"同会话在途\"的事件：同一会话里已有还在等本人定的建议或等待中的事项，先用 `apa item show <id>` 看原事，再判断这批消息是不是在回应它。"+
+			"原建议该答复的人已在消息里明确答复或办了：用 `apa source ignore` 忽略这批，再用 `apa dismiss <建议 id> --reason \"<引用原话>\"` 替本人忽略那条建议，在结论的「替你处理了」写一行；"+
+			"是等待中事项的回音就挂上去。旁人顺口一句不算新需求：不另建建议，也不并入原建议。\n",
+			"Events marked \"in flight in this conversation\" belong to a conversation that already has a proposal the user has not decided or a waiting item. Read it first with `apa item show <id>`, then decide whether this batch answers it. "+
+				"When the person the proposal waits on has clearly answered or done it in the messages, ignore the batch with `apa source ignore`, dismiss the proposal for the user with `apa dismiss <proposal id> --reason \"<quote the message>\"`, and add a line under \"handled for you\"; "+
+				"an echo of a waiting item gets attached to it. A bystander's passing remark is not a new request: do not create another proposal and do not merge it into the old one.\n"))
+	}
 	for i, ev := range evs {
 		at := ev.OccurredAt.UTC().Format(time.RFC3339)
 		level := ev.QueueLevel
@@ -145,6 +154,9 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 		}
 		for _, l := range thread[ev.ID] {
 			b.WriteString(domain.T("   同一会话：", "   same conversation: ") + l + "\n")
+		}
+		for _, l := range session[ev.ID] {
+			b.WriteString(domain.T("   同会话在途：", "   in flight in this conversation: ") + l + "\n")
 		}
 	}
 	return b.String()
@@ -402,8 +414,19 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		modes, turn := map[string]string{}, map[string][]string{}
+		modes, turn, session := map[string]string{}, map[string][]string{}, map[string][]string{}
+		seen := map[string]bool{} // conversations whose in-flight items are already listed
 		for _, e := range evs {
+			if k := threadKey(e); k != "" && !seen[k] {
+				seen[k] = true
+				its, err := sessionItems(tx, e)
+				if err != nil {
+					return err
+				}
+				if len(its) > 0 {
+					session[e.ID] = sessionLines(its)
+				}
+			}
 			mode, err := registry.HandlingMode(tx, e.SourceID)
 			if err != nil {
 				return err
@@ -417,7 +440,7 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 				turn[e.ID] = lines
 			}
 		}
-		prompt := buildBatchPrompt(basePrompt, evs, modes, turn, thread)
+		prompt := buildBatchPrompt(basePrompt, evs, modes, turn, thread, session)
 		if err := os.WriteFile(filepath.Join(runDir, "prompt.txt"), []byte(prompt), 0o600); err != nil {
 			return err
 		}

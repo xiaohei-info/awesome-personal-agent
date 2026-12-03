@@ -95,7 +95,8 @@ type Options struct {
 	// Intercept 是跟进消息归属（§9.4）；可为空。
 	Intercept Intercept
 	// Attaches 是 Intercept 的只读预判：事件会不会被挂靠到原事项。批量预取用它跳过不会走初筛的事件；可为空（视为不挂靠）。
-	Attaches func(ctx context.Context, ev domain.SourceEvent, onUpdate string) bool
+	// The hint is the one Intercept would return, so the prefetched screening asks the same question as the per-event one.
+	Attaches func(ctx context.Context, ev domain.SourceEvent, onUpdate string) (attached bool, hint string)
 	// Now 是时钟，缺省 clock.Now；自动重判按它算事件年龄与退避。
 	Now func() time.Time
 	// Rejudge 是自动重判的上限与节流，零值取 DefaultRejudge。
@@ -574,23 +575,43 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 }
 
 // judgeCalls 构造统一 judge 的两道是非题（§9.3）：内置包 inbound-triage 的 triage-screen 问"要不要处理"（未定按 yes），
-// triage-urgent 问"急不急"（未定按 no）。来源处理设置里可编辑的判据只用于第一题，本人身份两题共用。recipients 是邮件的收件信头。
-func (s *Service) judgeCalls(src domain.Source, ev domain.SourceEvent, hint, recipients string, o domain.Outbound, pol policy.Policy) (q1, q2 direct.JudgeCall) {
+// triage-urgent 问"急不急"（未定按 no）。来源处理设置里可编辑的判据只用于第一题，本人身份两题共用。
+// It reads the mail recipients and the conversation's in-flight items (session_items, §9.3) from the ledger; the batch
+// prefetch and the per-event judge both build their questions here, so their fingerprints match.
+func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.SourceEvent, hint string, o domain.Outbound, pol policy.Policy) (q1, q2 direct.JudgeCall, err error) {
+	var (
+		recipients string
+		session    []sessionItem
+	)
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+		if recipients, err = Recipients(tx, ev.ID); err != nil {
+			return err
+		}
+		session, err = sessionItems(tx, ev)
+		return err
+	}); err != nil {
+		return q1, q2, err
+	}
 	// 当前时间取到小时：它进指纹，同一小时内的批量预取与逐条作答仍复用同一结果。
-	in := eventInput(src, ev, hint, map[string]any{"now": s.o.Now().In(time.Local).Format("2006-01-02T15:00-07:00 Monday")})
+	extra := map[string]any{"now": s.o.Now().In(time.Local).Format("2006-01-02T15:00-07:00 Monday")}
+	var note string
+	if len(session) > 0 && sessionShareable(o, endpointLocalities(pol)) {
+		extra["session_items"], note = session, sessionNote()
+	}
+	in := eventInput(src, ev, hint, extra)
 	mat := materialSource(ev, recipients, o)
 	scope := direct.Scope{Source: src.ID} // 覆盖包给模板声明了 event_stats 时按来源统计
 	q1 = direct.JudgeCall{
 		Pack: DefaultPack, Template: Template, Input: in, MaterialSource: mat,
 		Subject: ev.ID, Source: src.ID, Scope: scope,
-		UnjudgedOnUnavailable: true, Criteria: pol.SourcePipeline.JudgePrompt, Identity: pol.SourcePipeline.OwnerIdentity,
+		UnjudgedOnUnavailable: true, Criteria: pol.SourcePipeline.JudgePrompt, Identity: pol.SourcePipeline.OwnerIdentity, Note: note,
 	}
 	q2 = direct.JudgeCall{
 		Pack: DefaultPack, Template: UrgentTemplate, Use: UseUrgent,
 		Input: in, MaterialSource: mat,
 		Subject: ev.ID, Source: src.ID, Scope: scope, Identity: pol.SourcePipeline.OwnerIdentity,
 	}
-	return q1, q2
+	return q1, q2, nil
 }
 
 // Recipients 从事件的信头里取收件人、抄送与邮件列表，各成一行；来源没带这些信头时为空。
@@ -629,11 +650,6 @@ func Recipients(tx *store.Tx, event string) (string, error) {
 
 const recipientChars = 500
 
-func (s *Service) recipients(ctx context.Context, event string) (out string, err error) {
-	err = s.o.Store.View(ctx, func(tx *store.Tx) (err error) { out, err = Recipients(tx, event); return })
-	return out, err
-}
-
 // enqueuePassthrough 处理规则直通事件（then: proposed）：跳过"要不要处理"，可判时问"急不急"，其余情况按普通进队列。
 func (s *Service) enqueuePassthrough(ctx context.Context, src domain.Source, ev domain.SourceEvent, m *matched, hint string) error {
 	level := runner.LevelNormal
@@ -643,11 +659,10 @@ func (s *Service) enqueuePassthrough(ctx context.Context, src domain.Source, ev 
 			return err
 		}
 		if outboundGate(o, pol, src) == "" {
-			rcpt, err := s.recipients(ctx, ev.ID)
+			_, q2, err := s.judgeCalls(ctx, src, ev, hint, o, pol)
 			if err != nil {
 				return err
 			}
-			_, q2 := s.judgeCalls(src, ev, hint, rcpt, o, pol)
 			v2, err := s.o.Judge.Judge(ctx, q2)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -678,11 +693,10 @@ func (s *Service) judgeAndEnqueue(ctx context.Context, src domain.Source, ev dom
 	if s.o.Judge == nil {
 		return s.withdraw(ctx, m, ev, proposal{}, unavailablePrefix+"no judge endpoint or chat endpoint configured")
 	}
-	rcpt, err := s.recipients(ctx, ev.ID)
+	q1, q2, err := s.judgeCalls(ctx, src, ev, hint, o, pol)
 	if err != nil {
 		return err
 	}
-	q1, q2 := s.judgeCalls(src, ev, hint, rcpt, o, pol)
 	if pf, ok := s.o.Judge.(Prefetcher); ok {
 		pf.Prefetch(ctx, []direct.JudgeCall{q1, q2})
 	}

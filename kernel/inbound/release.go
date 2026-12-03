@@ -279,24 +279,26 @@ func (s *Service) prefetchScreen(ctx context.Context, window []domain.SourceEven
 		if m != nil && rules.Exit(m.rule) != rules.ExitProcess {
 			continue
 		}
+		var hint string
 		if s.o.Attaches != nil {
 			onUpdate := ""
 			if m != nil {
 				onUpdate = m.rule.OnUpdate
 			}
-			if s.o.Attaches(ctx, ev, onUpdate) { // 归属在规则之前：会挂靠原事项的事件不进初筛
+			attached, h := s.o.Attaches(ctx, ev, onUpdate)
+			if attached { // 归属在规则之前：会挂靠原事项的事件不进初筛
 				continue
 			}
+			hint = h
 		}
 		o, pol, err := s.freshOutbound(ctx, src)
 		if err != nil || outboundGate(o, pol, src) != "" {
 			continue
 		}
-		rcpt, err := s.recipients(ctx, ev.ID)
+		q1, q2, err := s.judgeCalls(ctx, src, ev, hint, o, pol)
 		if err != nil {
 			continue
 		}
-		q1, q2 := s.judgeCalls(src, ev, "", rcpt, o, pol)
 		calls = append(calls, q1, q2)
 	}
 	if len(calls) > 0 {
