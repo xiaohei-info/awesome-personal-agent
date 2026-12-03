@@ -53,7 +53,7 @@ test("the switch never intercepts a tool call, and the guidance has no prohibiti
   const toolbox = createToolbox({ baseEnv: STATE, config: { preferDelegate: true } });
   for (const [tool, args] of [
     ["Bash", { command: 'alma herdr new --workspace w1 "fix bug"' }],
-    ["Bash", { command: 'alma herdr send w1:p1 "continue"' }],
+    ["Bash", { command: 'alma herdr send --pane w1:p1 "continue"' }],
     ["Skill", { skill: "herdr" }],
   ]) {
     const out = {};

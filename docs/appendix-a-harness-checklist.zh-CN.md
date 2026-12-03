@@ -47,9 +47,10 @@
 ## A.7.8 先定义认哪些派活，并给每条拿到句柄
 - **现象**：派活一直显示「正在跑」；或普通命令（比如搜代码时提到某个工具名）也留下派活记录。Alma 上见过：按字样匹配、没有句柄的幽灵记录（事项 `itm_caf47f3169b4692b`）。
 - **根因**：插件靠猜（例如按命令文本里的字样）认派活，又没有句柄；没有事项也没有句柄，结果回报、续接和对账判失联都无处挂。
-- **插件**：harness 若有自己的派活机制（原生子 agent、delegate 工具、调外部 agent 的命令等），插件必须自己定义怎么识别：只认插件明确定义了形状（工具名/命令形状）的调用，逐参数校验，不按命令文本里出现某些字样去模糊匹配。识别出的每条派活都要能拿到可回查的句柄（会话号、agent 名等，由插件按自身机制定义），结果回报、续接和对账判失联都靠它。识别不了或拿不到句柄的不自动记，交给模型显式用 `apa dispatch add` 记录。
-- **正例**：Hermes 的 receipt 部分只认 `delegate_task` 与 paseo 命令形状，带 paseo agent 名作句柄：`plugins/hermes/receipt/__init__.py`，形状定义在 `plugins/hermes/tools/dispatch.py`。
-- **现成（Alma）**：`extractDispatchFromTool` 把命令拆成简单命令，只认真正执行的 `alma herdr new|send` 与 `paseo run|send`；句柄取输出里的 pane/agent id（`send` 取目标参数），拿不到就不记：`plugins/alma/lib/receipt.mjs`。
+- **插件**：harness 若有调外部 agent 的命令，插件必须自己定义怎么识别：只认插件明确定义了形状（工具名/命令形状）的调用，逐参数校验，不按命令文本里出现某些字样去模糊匹配。识别出的每条派活都要能拿到可回查的句柄（会话号、agent 名等，由插件按自身机制定义），结果回报、续接和对账判失联都靠它。识别不了或拿不到句柄的不自动记，交给模型显式用 `apa dispatch add` 记录。
+- **原生子 agent 不捕获**：宿主自己的子 agent/子任务工具拿不到在父回合之外还能回查的句柄，完成钩子也不带事项，捕获只能按提示词文本猜记录和回报。插件对它不记也不回报（后台运行里子 agent 的 token 用量照常累加进运行用量）。改由常驻说明约定：一次性的只读检索不记；要跟踪的工作由父级先建子事项、在任务里写明事项 id 并要求子 agent 自己维护 APA；在事项上干活的子 agent 自己写进度、派活和 `apa report`。
+- **正例**：Hermes 的 receipt 部分只认 paseo 命令形状，带 paseo agent 名作句柄；不挂 `delegate_task` 与 `subagent_stop`：`plugins/hermes/receipt/__init__.py`，形状定义在 `plugins/hermes/tools/dispatch.py`。
+- **现成（Alma）**：`extractDispatchFromTool` 把命令拆成简单命令，只认真正执行的 `alma herdr new|send` 与 `paseo run|send`（含 `paseo-profile-run`），选项一遍读完，`--host <H>` 这类选项的值不会被当成 profile 或会话；句柄取输出里的 pane/agent id（`send` 取 `--pane` 或 agent id 参数），拿不到或参数不合 Alma 的形状就不记。新会话一次 `apa dispatch add`，带点名的事项与执行者：该事项不是这个执行者未关闭的委派子事项时，内核记成未挂事项的派活、把该事项记作 `about`，插件再以该事项为父 attach 上去，由内核建委派子事项。`send` 与 Hermes 一样只带会话，内核续接到该会话之前所在的事项。`Task` 不捕获，`chat.subagent.didComplete` 只累加用量：`plugins/alma/lib/receipt.mjs`。
 
 ## A.7.9 Hermes 接入方运维注意（非插件代码要求）
 - ACP 只是客户端，回合跑在网关。

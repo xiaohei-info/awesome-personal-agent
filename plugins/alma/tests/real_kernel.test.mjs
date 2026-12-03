@@ -13,6 +13,7 @@ import { createStanding, userMdPath } from "../lib/standing.mjs";
 import { CLI_TOOLS } from "../lib/tool_defs.mjs";
 import { createToolbox } from "../lib/tools.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
+import { executor, resumeHint } from "../lib/dispatch.mjs";
 import { cleanEnv, startKernel } from "./kernel.mjs";
 
 let kernel;
@@ -36,8 +37,8 @@ test.after(async () => {
 
 const quiet = { info() {}, warn() {} };
 
-/** A delegated child item, the only kind of item a dispatch can be recorded on. */
-async function delegatedItem(title) {
+/** A delegated child item, the only kind of item a dispatch can be recorded on; assigned to one of Alma's ways of delegating. */
+async function delegatedItem(title, mech = "alma_task", params = { agent: "general" }) {
   const run = async (args) => {
     const res = await runApa(args, { threadId: "th_setup", config, baseEnv });
     assert.equal(res.ok, true, `apa ${args.join(" ")}: ${res.stdout} ${res.stderr}`);
@@ -45,8 +46,8 @@ async function delegatedItem(title) {
   };
   const { id: parent } = await run(["propose", "--kind", "task", "--title", `${title} parent`]);
   await kernel.owner("POST", `/items/${parent}/accept`, {});
-  const executor = JSON.stringify({ kind: "native-subagent", host: "contract", label: "contract subagent" });
-  const { id } = await run(["delegate", "--parent", parent, "--assignee", "alma.task.general.contract", "--executor", executor, "--title", title]);
+  const { id: assignee, enrollment } = executor(mech, params);
+  const { id } = await run(["delegate", "--parent", parent, "--assignee", assignee, "--executor", JSON.stringify(enrollment), "--title", title]);
   return id;
 }
 
@@ -70,7 +71,7 @@ test("a captured human turn is accepted by the kernel's /v1/capture", async () =
   assert.equal(responses[0].body.captured, true, responses[0].raw);
 });
 
-test("receipt dispatch records and reports pass the real CLI and kernel", { timeout: 120_000 }, async () => {
+test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-agent records its own work", { timeout: 120_000 }, async () => {
   const calls = [];
   const receipts = createReceiptCapturer({
     baseEnv,
@@ -86,29 +87,71 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
     for (const c of calls) assert.equal(c.ok, true, `apa ${c.args.join(" ")} -> ${c.exit_code}: ${c.stdout} ${c.stderr}`);
   };
 
-  // A Task that ran to the end in the call: dispatch on the item named in the prompt, then its report by session
-  const syncItem = await delegatedItem("sync task");
+  // A herdr dispatch naming its delegated item is recorded on it
+  const herdrItem = await delegatedItem("herdr task", "herdr");
+  await receipts.onToolDidExecute({
+    tool: "Bash",
+    args: { command: `alma herdr new --cwd ~/repo 'fix it for ${herdrItem}'` },
+    result: { stdout: "Herdr chat started: w1:p2" },
+    context: { threadId: "th_main" },
+  });
+  assert.deepEqual(calls.map((c) => c.args.slice(0, 3)), [["dispatch", "add", herdrItem]]);
+  ok();
+
+  // A Task naming an item, synchronous or in the background, reaches neither the CLI nor the kernel
+  const taskItem = await delegatedItem("task sub-agent");
   await receipts.onToolDidExecute({
     tool: "Task",
-    args: { description: "Fix it", prompt: `Work on ${syncItem}`, subagent_type: "general" },
+    args: { description: "Fix it", prompt: `Work on ${taskItem}`, subagent_type: "general" },
     result: { taskId: "task_sync", status: "completed", result: "Fixed and pushed, commit abc1234f" },
     context: { threadId: "th_main" },
   });
-  assert.deepEqual(calls.map((c) => c.args[0] + (c.args[0] === "dispatch" ? ` ${c.args[2]}` : "")), [`dispatch ${syncItem}`, "report"]);
-  ok();
+  // a background Task finishing later (its own task id) only rolls up usage: nothing reaches the kernel either
+  receipts.onSubagentDidComplete({ taskId: "task_bg", threadId: "th_main", success: false, response: { content: "Blocked on access" } });
+  assert.equal(calls.length, 1);
 
-  // A background Task: dispatch at launch, report (failure -> blocked) when the subagent completes
-  const bgItem = await delegatedItem("background task");
+  // The sub-agent keeps APA itself with the plugin's tools: dispatch record, then its report on the item
+  const defs = createToolbox({ baseEnv, config }).toolDefs();
+  const tool = async (name, args) => JSON.parse(await defs[name].execute(args, { threadId: "th_main" }));
+  const handle = executor("alma_task", { agent: "general" }).enrollment.handle;
+  const disp = await tool("apa_dispatch", { item: taskItem, session: "task_sync", handle });
+  assert.equal(disp.ok, true, `${disp.exit_code} ${disp.stdout} ${disp.stderr}`);
+  const rep = await tool("apa_report", { id: taskItem, outcome: "done", summary: "Fixed and pushed", commit: "abc1234f" });
+  assert.equal(rep.ok, true, `${rep.exit_code} ${rep.stdout} ${rep.stderr}`);
+
+  // A herdr session naming an item that is not delegated: one add, which the kernel records unattached with that item as
+  // about (not refused), then attached as a new child of that item
+  const run = async (args) => JSON.parse((await runApa(args, { threadId: "th_setup", config, baseEnv })).stdout);
+  const { id: plain } = await run(["propose", "--kind", "task", "--title", "plain parent"]);
+  await kernel.owner("POST", `/items/${plain}/accept`, {});
+  const before = calls.length;
   await receipts.onToolDidExecute({
-    tool: "Task",
-    args: { description: "Look", prompt: `Investigate ${bgItem}`, subagent_type: "general", run_in_background: true },
-    result: { taskId: "task_bg", status: "running" },
+    tool: "Bash",
+    args: { command: `alma herdr new --cwd ~/repo 'work on ${plain}'` },
+    result: { stdout: "Herdr chat started: hc:t24" },
     context: { threadId: "th_main" },
   });
-  await receipts.onSubagentDidComplete({ taskId: "task_bg", threadId: "th_main", success: false, response: { content: "Blocked on access" } });
-  assert.equal(calls.length, 4);
-  assert.equal(calls[3].args[calls[3].args.indexOf("--outcome") + 1], "blocked");
-  ok();
+  const tail = calls.slice(before);
+  assert.deepEqual(tail.map((c) => [c.args[1], c.ok]), [["add", true], ["attach", true]], JSON.stringify(tail.map((c) => c.stderr)));
+  assert.equal(JSON.parse(tail[0].stdout).about, plain, tail[0].stdout);
+  const child = JSON.parse(tail[1].stdout);
+  assert.ok(child.id?.startsWith("itm_") && child.id !== plain && child.parent === plain, tail[1].stdout);
+  const sessionsOn = async (item) => (await kernel.owner("GET", `/dispatches?item=${item}`)).dispatches.map((d) => [d.session, d.harness]);
+  assert.deepEqual(await sessionsOn(child.id), [["hc:t24", "alma"]]);
+
+  // A follow-up sent to that session mentioning the parent: continued on the child item by its session, not refused,
+  // and no second child item
+  await receipts.onToolDidExecute({
+    tool: "Bash",
+    args: { command: `alma herdr send --pane hc:t24 'follow up on ${plain}'` },
+    result: { stdout: "" },
+    context: { threadId: "th_main" },
+  });
+  const sent = calls.slice(before + 2);
+  assert.deepEqual(sent.map((c) => [c.args[1], c.ok]), [["add", true]], JSON.stringify(sent.map((c) => c.stderr)));
+  assert.equal(JSON.parse(sent[0].stdout).item, child.id, sent[0].stdout);
+  assert.deepEqual(await sessionsOn(child.id), [["hc:t24", "alma"]]);
+  calls.splice(before);
 
   // A dispatch not yet on any item: --assignee with an --executor enrollment
   await receipts.onToolDidExecute({
@@ -117,9 +160,49 @@ test("receipt dispatch records and reports pass the real CLI and kernel", { time
     result: { stdout: "Herdr chat started: w1:p3" },
     context: { threadId: "th_main" },
   });
-  assert.equal(calls.length, 5);
-  assert.equal(JSON.parse(calls[4].stdout).harness, "alma");
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[1].stdout).harness, "alma");
   ok();
+});
+
+test("remote paseo commands replayed as resumeHint gives them land on the delegated item, nothing stray", { timeout: 120_000 }, async () => {
+  const calls = [];
+  const receipts = createReceiptCapturer({
+    baseEnv,
+    config,
+    logger: quiet,
+    runApaFn: async (args, opts) => {
+      const res = await runApa(args, opts);
+      calls.push({ args, ...res });
+      return res;
+    },
+  });
+  const bash = (command, stdout = "") => receipts.onToolDidExecute({ tool: "Bash", args: { command }, result: { stdout }, context: { threadId: "th_remote" } });
+  const remote = executor("paseo", { host: "box1", profile: "reviewer" });
+  const child = await delegatedItem("remote review", "paseo", { host: "box1", profile: "reviewer" });
+  const hint = resumeHint({
+    harness: "alma",
+    item: child,
+    resumable: true,
+    handle: { mech: "paseo", host: "box1", target: "box1", agent_id: "agt_rem2" },
+    executor: remote.enrollment,
+  });
+  const all = async () => (await kernel.owner("GET", "/dispatches")).dispatches;
+  const seen = new Set((await all()).map((d) => d.id));
+
+  // a new session: recorded on the child item under the executor it was delegated to; nothing to attach
+  await bash(hint.or_new, "AGENT ID: agt_rem2");
+  assert.deepEqual(calls.map((c) => [c.args[1], c.ok]), [["add", true]], JSON.stringify(calls.map((c) => c.stderr)));
+  assert.equal(JSON.parse(calls[0].stdout).item, child, calls[0].stdout);
+  // a send to it: continued on the child item by the agent id, not by the host
+  await bash(hint.resume);
+  assert.deepEqual(calls.map((c) => [c.args[1], c.ok]), [["add", true], ["add", true]], JSON.stringify(calls.map((c) => c.stderr)));
+  assert.equal(JSON.parse(calls[1].stdout).item, child, calls[1].stdout);
+
+  // every new record is on the child item with its executor: no grandchild item, no unattached dispatch, no session "box1"
+  const added = (await all()).filter((d) => !seen.has(d.id));
+  assert.ok(added.length > 0);
+  assert.deepEqual(added.map((d) => [d.item, d.executor, d.session]), added.map(() => [child, remote.id, "agt_rem2"]));
 });
 
 test("every CLI-backed tool builds a command the real CLI parses", { timeout: 120_000 }, async () => {

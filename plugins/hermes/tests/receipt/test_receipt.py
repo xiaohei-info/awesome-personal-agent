@@ -88,43 +88,40 @@ def flag(argv, name):
     return argv[argv.index(name) + 1]
 
 
-def test_registers_exactly_the_two_hooks(hooks):
-    assert set(hooks) == {"post_tool_call", "subagent_stop"}
+def wait(hooks, agent, output="", ok=True, session_id="s"):
+    """A `paseo wait <agent>` terminal call: the only call that brings a result back."""
+    return hooks["post_tool_call"](tool_name="terminal", session_id=session_id, args={"command": f"paseo wait {agent}"},
+                                   result=json.dumps({"output": output, "exit_code": 0 if ok else 1, "error": None if ok else "failed"}))
 
 
-def test_delegate_task_with_item_id_reports_each_task_to_its_own_item(apa, hooks):
-    other = OTHER
+def poke(hooks):
+    """A hook call that records nothing itself (it only re-sends what is pending)."""
+    hooks["post_tool_call"](tool_name="read_file", session_id="s", args={"path": "x"}, result="{}")
+
+
+def test_registers_only_post_tool_call(hooks):
+    assert set(hooks) == {"post_tool_call"}  # no subagent_stop: Hermes' own sub-agents record their work themselves
+
+
+def test_delegate_task_is_never_captured(apa, hooks):
     result = json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "PR #12 opened"},
                                      {"task_index": 1, "status": "failed", "error": "tests red", "summary": None}]})
-    out = hooks["post_tool_call"](tool_name="delegate_task", session_id="main-1", result=result,
-                                  args={"tasks": [{"goal": f"fix it\n\nLedger item: {ITEM}"}, {"goal": f"other {other}"}]})
-    assert out is None  # nothing for the model
-    got = sorted(calls(apa, 2), key=lambda c: c["argv"][1])
-    assert [c["argv"][:2] for c in got] == sorted([["report", ITEM], ["report", other]], key=lambda a: a[1])
-    by = {c["argv"][1]: c for c in got}
-    assert flag(by[ITEM]["argv"], "--outcome") == "done" and flag(by[ITEM]["argv"], "--summary") == "PR #12 opened"
-    assert flag(by[other]["argv"], "--outcome") == "blocked" and flag(by[other]["argv"], "--summary") == "tests red"
-    assert by[ITEM]["session"] == "main-1" and flag(by[ITEM]["argv"], "--idempotency-key").startswith("hermes-receipt-")
+    for args in ({"tasks": [{"goal": f"fix it\n\nLedger item: {ITEM}"}, {"goal": f"other {OTHER}"}]}, {"goal": f"go {ITEM}"},
+                 {"goal": "research X"}):
+        assert hooks["post_tool_call"](tool_name="delegate_task", session_id="main-1", args=args, result=result) is None
+    assert all_calls(apa, 1, wait=0.5) == []  # neither a dispatch record nor a report
 
 
 def test_receipt_report_names_the_hermes_key(apa, hooks):
-    hooks["post_tool_call"](tool_name="delegate_task", session_id="main-1",
-                            result=json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "ok"}]}),
-                            args={"tasks": [{"goal": f"x\n\nLedger item: {ITEM}"}]})
+    wait(hooks, "agt_1", "ok")
     assert len(calls(apa, 1)) == 1
-    assert set((apa / "log.as").read_text().split()) == {"hermes"}  # the dispatch record and the report
+    assert set((apa / "log.as").read_text().split()) == {"hermes"}
 
 
-def test_no_item_id_means_no_report(apa, hooks):
-    hooks["post_tool_call"](tool_name="delegate_task", session_id="s", args={"goal": "research X"},
-                            result=json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "ok"}]}))
+def test_no_paseo_session_means_no_report(apa, hooks):
     hooks["post_tool_call"](tool_name="terminal", session_id="s", args={"command": "codex exec 'no id here'"},
                             result=json.dumps({"output": "x", "exit_code": 0}))
-    hooks["subagent_stop"](parent_session_id="s", child_summary="found nothing", child_status="completed")
-    assert calls(apa, 1, wait=0.5) == []
-    # the delegate_task still went somewhere: it is recorded unattached, under its executor (§6.17)
-    (d,) = dispatches(apa, 1)
-    assert d["argv"][:3] == ["dispatch", "add", "--idempotency-key"] and flag(d["argv"], "--assignee").startswith("hermes.delegate_task.")
+    assert all_calls(apa, 1, wait=0.5) == []
 
 
 def test_other_tools_and_other_programs_are_never_captured(apa, hooks):
@@ -142,7 +139,7 @@ def test_paseo_waiter_reports_by_the_session_handle(apa, hooks):
                             result=json.dumps({"output": '{"status":"idle"}\nall green, PR #7', "exit_code": 0, "error": None}))
     (c,) = calls(apa, 1)
     assert c["argv"][:3] == ["report", "--session", "agt_42"] and flag(c["argv"], "--outcome") == "done" and flag(c["argv"], "--pr") == "#7"
-    assert c["session"] == "s"
+    assert c["session"] == "s" and flag(c["argv"], "--idempotency-key").startswith("hermes-receipt-")
 
 
 def test_a_wait_that_failed_reports_nothing(apa, hooks):
@@ -151,28 +148,19 @@ def test_a_wait_that_failed_reports_nothing(apa, hooks):
     assert all_calls(apa, 1, wait=0.5) == []
 
 
-def test_subagent_stop_reports_to_the_parent_session(apa, hooks):
-    hooks["subagent_stop"](parent_session_id="parent-9", child_summary=f"{ITEM} finished, PR #3", child_status="completed")
-    (c,) = calls(apa, 1)
-    assert c["argv"][:2] == ["report", ITEM] and c["session"] == "parent-9" and flag(c["argv"], "--outcome") == "done"
-
-
-def test_same_result_seen_by_both_hooks_is_reported_once(apa, hooks):
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} done", child_status="completed")
-    hooks["post_tool_call"](tool_name="delegate_task", session_id="s", args={"goal": f"go {ITEM}"},
-                            result=json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "done"}]}))
+def test_same_session_result_seen_twice_is_reported_once(apa, hooks):
+    wait(hooks, "agt_42", "done, PR #3")
+    hooks["post_tool_call"](tool_name="terminal", session_id="s", args={"command": "paseo logs agt_42 --tail 1"},
+                            result=json.dumps({"output": "done, PR #3", "exit_code": 0}))
     assert len(calls(apa, 2, wait=1)) == 1
 
 
 def test_hook_failures_are_swallowed(apa, hooks, settings):
     settings.apa_bin("/nonexistent/apa")
-    args = {"goal": f"go {ITEM}"}
-    ok = json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "x"}]})
-    assert hooks["post_tool_call"](tool_name="delegate_task", session_id="s", args=args, result=ok) is None  # missing binary
+    assert wait(hooks, "agt_1", "x") is None  # missing binary
     for bad in (None, "not json", 5):
-        assert hooks["post_tool_call"](tool_name="delegate_task", session_id="s", args=args, result=bad) is None
+        assert hooks["post_tool_call"](tool_name="terminal", session_id="s", args={"command": "paseo wait agt_2"}, result=bad) is None
         assert hooks["post_tool_call"](tool_name="terminal", session_id="s", args="junk", result=bad) is None
-    assert hooks["subagent_stop"](parent_session_id=None, child_summary=None, child_status=None) is None
 
 
 def test_hook_returns_without_waiting_for_apa(apa, hooks, settings):
@@ -181,14 +169,14 @@ def test_hook_returns_without_waiting_for_apa(apa, hooks, settings):
     slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
     settings.apa_bin(slow)
     t = time.monotonic()
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} done", child_status="completed")
+    wait(hooks, "agt_1", "done")
     assert time.monotonic() - t < 1
 
 
 def report_of(tmp, summary):
     ctx = Ctx()
     load_receipt().register(ctx)
-    ctx.hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} {summary}", child_status="completed")
+    wait(ctx.hooks, "agt_1", summary)
     (c,) = calls(tmp, 1)
     return c["argv"]
 
@@ -210,14 +198,6 @@ def test_done_without_any_result_is_still_done(apa):  # the summary is the resul
     assert not {"--pr", "--commit", "--branch", "--link"} & set(argv)
 
 
-def test_failed_executor_is_blocked_without_evidence(apa):
-    ctx = Ctx()
-    load_receipt().register(ctx)
-    ctx.hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} crashed, see PR #1", child_status="failed")
-    (c,) = calls(apa, 1)
-    assert flag(c["argv"], "--outcome") == "blocked" and "--pr" not in c["argv"]
-
-
 def log_lines(tmp, n, wait=5):
     f = tmp / "receipt.log"
     end = time.time() + wait
@@ -231,49 +211,48 @@ def log_lines(tmp, n, wait=5):
 @pytest.mark.parametrize("code", [2, 4, 23])
 def test_kernel_rejection_is_logged_and_never_resent(apa, hooks, code):
     (apa / "log.codes").write_text(f"{code}\n")
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} PR #1", child_status="completed")
+    wait(hooks, "agt_1", "PR #1")
     (line,) = log_lines(apa, 1)
-    assert f"item={ITEM}" in line and f"exit={code}" in line and "report" in line
+    assert "item=agt_1" in line and f"exit={code}" in line and "report" in line
     assert "PR #1" not in line and "TOKEN" not in line  # no conversation text
-    hooks["subagent_stop"](parent_session_id="s", child_summary="nothing", child_status="completed")
+    poke(hooks)
     assert len(calls(apa, 2, wait=1)) == 1
 
 
 def test_unreachable_kernel_keeps_the_request_and_resends_once_with_the_same_key(apa, hooks):
     (apa / "log.codes").write_text("7\n")
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} PR #1", child_status="completed")
+    wait(hooks, "agt_1", "PR #1")
     log_lines(apa, 1)
-    other = "itm_00aa00bb00cc"
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{other} PR #2", child_status="completed")  # next hook
+    wait(hooks, "agt_2", "PR #2")  # next hook
     got = calls(apa, 3)
     assert len(got) == 3
-    by_item = [c for c in got if c["argv"][1] == ITEM]
-    assert len(by_item) == 2 and flag(by_item[0]["argv"], "--idempotency-key") == flag(by_item[1]["argv"], "--idempotency-key")
-    hooks["subagent_stop"](parent_session_id="s", child_summary="nothing", child_status="completed")
+    first = [c for c in got if c["argv"][2] == "agt_1"]
+    assert len(first) == 2 and flag(first[0]["argv"], "--idempotency-key") == flag(first[1]["argv"], "--idempotency-key")
+    poke(hooks)
     assert len(calls(apa, 4, wait=1)) == 3  # never a second re-send
 
 
 def test_resend_survives_a_still_down_kernel_and_stops_after_success(apa, hooks):
     (apa / "log.codes").write_text("7\n7\n0\n")
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} PR #1", child_status="completed")
+    wait(hooks, "agt_1", "PR #1")
     log_lines(apa, 1)
     for n in (2, 3):  # second hook: still down; third hook: kernel is back
-        hooks["subagent_stop"](parent_session_id="s", child_summary="nothing", child_status="completed")
+        poke(hooks)
         assert len(calls(apa, n)) == n
     got = calls(apa, 3)
     assert len({flag(c["argv"], "--idempotency-key") for c in got}) == 1
     assert len(log_lines(apa, 1, wait=0.5)) == 1  # logged once, not per failed re-send
-    hooks["subagent_stop"](parent_session_id="s", child_summary="nothing", child_status="completed")
+    poke(hooks)
     assert len(calls(apa, 4, wait=1)) == 3  # delivered once, never again
 
 
 def test_resend_gives_up_after_a_bounded_number_of_tries(apa, hooks):
     (apa / "log.codes").write_text("7\n" * 50)
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} PR #1", child_status="completed")
+    wait(hooks, "agt_1", "PR #1")
     for n in range(2, 8):
         log_lines(apa, 1)
         calls(apa, n - 1)
-        hooks["subagent_stop"](parent_session_id="s", child_summary="nothing", child_status="completed")
+        poke(hooks)
     time.sleep(1)
     assert len(calls(apa, 99, wait=0.5)) == 6  # 1 send + 5 re-sends
     assert "gave up" in (apa / "receipt.log").read_text()
@@ -303,9 +282,9 @@ def test_recognisable_branch_forms_are_extracted(apa, prose, value):
 
 def test_missing_binary_is_logged(apa, hooks, settings):
     settings.apa_bin("/nonexistent/apa")
-    hooks["subagent_stop"](parent_session_id="s", child_summary=f"{ITEM} PR #1", child_status="completed")
+    wait(hooks, "agt_1", "PR #1")
     (line,) = log_lines(apa, 1)
-    assert f"item={ITEM}" in line and "cannot run apa" in line
+    assert "item=agt_1" in line and "cannot run apa" in line
 
 
 # ---- 委派记录的自动捕获（§6.17）：派出时记委派（点名委派子事项的记在它上面，否则未挂事项）；认不出的工具不记 ----
@@ -350,14 +329,6 @@ def test_paseo_send_continues_by_session_and_lost_marks_it(apa, hooks):
                             result=json.dumps({"output": "", "exit_code": 1, "error": "Agent agt_42 not found"}))
     got = dispatches(apa, 2)
     assert got[1]["argv"] == ["dispatch", "update", "--session", "agt_42", "--state", "lost"]
-
-
-def test_delegate_task_records_a_non_resumable_dispatch(apa, hooks):
-    hooks["post_tool_call"](tool_name="delegate_task", session_id="s", args={"goal": f"go {ITEM}"},
-                            result=json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "PR #5"}]}))
-    (d,) = dispatches(apa, 1)
-    assert d["argv"][:3] == ["dispatch", "add", ITEM] and "--resumable" not in d["argv"] and "--session" not in d["argv"]
-    assert flag(d["argv"], "--assignee").startswith("hermes.delegate_task.")
 
 
 def test_unrecognised_tools_record_nothing(apa, hooks):

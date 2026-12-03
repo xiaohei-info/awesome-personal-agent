@@ -464,6 +464,54 @@ func TestDispatchCommands(t *testing.T) {
 	}
 }
 
+// 插件捕获的派活点名的不是这个执行者的委派子事项（父事项）时不被拒绝丢弃：CLI 把 --assignee/--executor 随事项 id 送到内核，
+// 内核改记为未挂事项的派活并把该事项记作 about；挂上之后只带 --session 的续派接到挂上的子事项（§6.17、附录 A.1）。
+func TestDispatchNamingNonDelegatedItemIsNotDropped(t *testing.T) {
+	w := newWorld(t)
+	dlg := w.token(auth.Delegate, "")
+	parent := w.parent(w.project(nil))
+	list := func() []kdel.Dispatch {
+		r := w.raw("GET", "/v1/dispatches", "", func(r *http.Request) { r.AddCookie(w.cookie) })
+		var o struct{ Dispatches []kdel.Dispatch }
+		if r.code != 200 || json.Unmarshal(r.body, &o) != nil {
+			t.Fatalf("list dispatches: %d %s", r.code, r.body)
+		}
+		return o.Dispatches
+	}
+	// the argument shape the Hermes receipt sends for `paseo run` naming the parent item
+	r := w.apa(dlg, `{"mech":"paseo","host":"h1","agent_id":"agt_42"}`, "dispatch", "add", parent, "--assignee", "cli-test.paseo.h1",
+		"--executor", `{"kind":"remote-agent","host":"h1","label":"Paseo @ h1"}`, "--session", "agt_42", "--resumable", "--handle", "-")
+	var d kdel.Dispatch
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &d) != nil || d.Item != "" || d.About != parent || d.Executor != "cli-test.paseo.h1" {
+		t.Fatalf("a dispatch naming a non-delegated item must be recorded unattached with it as about: %+v", r)
+	}
+	if got := list(); len(got) != 1 || got[0].ID != d.ID {
+		t.Fatalf("the ledger must hold the dispatch: %+v", got)
+	}
+	r = w.apa(dlg, "", "dispatch", "attach", d.ID, "--parent", parent)
+	child := idOf(t, r)
+
+	// a later send to the same session gives only --session: it lands on the child item (the running dispatch, no second record)
+	r = w.apa(dlg, "", "dispatch", "add", "--session", "agt_42", "--resumable")
+	var next kdel.Dispatch
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &next) != nil || next.Item != child || next.ID != d.ID {
+		t.Fatalf("a send continues the attached session on its child item: %+v", r)
+	}
+	// a session that was never attached to an item: refused (exit 2), not recorded as a dispatch nobody owns
+	if r := w.apa(dlg, "", "dispatch", "add", "--session", "agt_unknown"); r.code != 2 {
+		t.Fatalf("an unknown session alone: %+v", r)
+	}
+	// the delegated child item of that executor, named with the same flags, takes the dispatch itself
+	r = w.apa(dlg, "", "dispatch", "add", child, "--assignee", "cli-test.paseo.h1", "--session", "agt_43")
+	var own kdel.Dispatch
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &own) != nil || own.Item != child || own.About != "" {
+		t.Fatalf("a dispatch on the executor's own child item: %+v", r)
+	}
+	if got := list(); len(got) != 2 {
+		t.Fatalf("dispatches = %+v", got)
+	}
+}
+
 // ACT-RPL-01..03：--link 可重复；库内链接在 done 时登记为产出，单个 --link 的证据形状不变，另带 links[]。
 func TestReportRepeatedLinksRegisterVaultOutputs(t *testing.T) {
 	w := newWorld(t)

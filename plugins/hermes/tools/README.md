@@ -40,21 +40,23 @@ Hermes decides how to delegate, with its own tools. There is no "executor id -> 
 - **`apa_delegate` with `start`** asks APA to start the executor itself (`apa delegate --start`, design §13.6), for
   executors `apa_executors` lists as `startable`; `start_model` and `start_thinking` (passed as `--model`, `--thinking`)
   must be values that list shows, else the kernel refuses with exit 2. (`model` alone stays the paseo model of a `mech`.) Without `start` Hermes dispatches with its own tools as below.
-- **Dispatches are captured after the call** (the receipt part's `post_tool_call`), every time: on the delegated item the
-  arguments name, otherwise unattached under the executor id (an item the call names that is not that executor's
-  delegated item becomes `about`):
+- **Dispatches are captured after the call** (the receipt part's `post_tool_call`), every time, as one
+  `apa dispatch add` carrying the item the call names (if any) together with `--assignee` and `--executor`. The kernel
+  places it: on that item when it is the executor's open delegated child item, otherwise unattached under the executor id
+  with the named item as `about` (never refused for naming the parent or another item):
 
   | Tool call | Dispatch record |
   |---|---|
-  | `delegate_task` | no session, not resumable, handle `{mech: delegate_task, host}` |
   | `terminal`: `paseo run ...` or `paseo-profile-run [--host H] <profile> <prompt>` | session = the agent id printed under `AGENT ID` (or `agentId` in JSON, also when other output of the same call surrounds it), resumable when found, handle `{mech: paseo, host, target?, agent_id}`, `cwd` from `--cwd` |
-  | `terminal`: `paseo send [--host H] <agent> ...` | `--session <agent>` with no item: the kernel puts it on the item that agent's earlier dispatch is attached to, as a continuation; when paseo says the agent is not found, `apa dispatch update --session <agent> --state lost` instead |
+  | `terminal`: `paseo send [--host H] <agent> ...` | `--session <agent>` alone (no item, no executor): the kernel puts it on the item that agent's earlier dispatch is attached to (the running record itself while it still runs, else a continuation); a session never attached to an item is refused (exit 2, logged); when paseo says the agent is not found, `apa dispatch update --session <agent> --state lost` instead |
 
   The record is written before any report, with an idempotency key; the kernel keeps one running record per item (or
   unattached executor), harness and session, so a manual `apa_dispatch` for the same dispatch adds nothing. Nothing is
   remembered in the Hermes process, so a restart loses nothing. Unattached dispatches come back in every injection with
   the commands to attach or untrack them; `apa_dispatch` with `action: attach` (`parent`, optional `title`) or
-  `action: untrack` does that, and `action: add` covers dispatches Hermes does not recognise.
+  `action: untrack` does that, and `action: add` covers dispatches Hermes does not recognise, `delegate_task` included:
+  Hermes' own sub-agents are never captured, so for tracked work the parent or the sub-agent records the dispatch (handle
+  `{mech: delegate_task, host}`, no session, not resumable) and the sub-agent reports with `apa report`.
 - **Tracked dispatches are checked by handle** (design §6.17). the headless part declares `headless.check` as this
   Python running `tools/check.py` (`dispatch.check`) on the stored handle: `paseo [--host target] inspect <agent_id> --json`,
   exit 0 while the agent is `running`, 4 (`exit_codes.gone`) when it is `idle`, `closed`, `error` or not found, 75 when the

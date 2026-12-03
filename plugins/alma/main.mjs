@@ -99,7 +99,7 @@ export async function activate(context) {
       }),
     );
 
-    // Subagent completion receipt + usage rollup
+    // Sub-agent token usage rollup (Task sub-agents are not captured or reported)
     disposables.push(
       context.events.on("chat.subagent.didComplete", (input) => receipts.onSubagentDidComplete(input)),
     );

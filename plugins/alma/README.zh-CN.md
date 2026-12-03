@@ -40,7 +40,7 @@ export APA_AGENT=alma    # 只是名字，不是凭据：只用来选 <APA_HOME>
 | `lib/standing.mjs` | 在 `~/.config/alma/USER.md` 的受管区块里维护 `apa guide --template`；兼作清理命令（`--remove`）。 |
 | `lib/prefer_delegate.mjs` | 可选开关（默认关）：只在提示词里引导编码工作改走 `apa delegate --start`，不拦截任何工具调用。 |
 | `lib/capture.mjs` | 本人对话回合捕获（`POST /v1/capture`，会话放在 `X-APA-Session` 头里，harness 取 Alma 钥匙绑定的），累计每次运行的 `usage.json`。 |
-| `lib/receipt.mjs` | 派活与完成回执（`tool.didExecute`、`chat.subagent.didComplete`）：任务里写了 `itm_` 事项就记到该事项上，用 Alma 的钥匙、以调用对话为会话执行。 |
+| `lib/receipt.mjs` | 外部派活记录（`tool.didExecute`）：`Bash` 执行 `alma herdr new|send` 或 `paseo run|send` 并拿到 pane/agent id 时记 `apa dispatch add`，一次调用带上命令里写的 `itm_` 事项，并总带 `--assignee` 与 `--executor`（执行者 id 按 `apa_delegate` 的同一规则从命令推出）：该事项是这个执行者未关闭的委派子事项就记在它上面，否则内核记成未挂事项的派活、把该事项记作 `about`，新会话再由插件 `apa dispatch attach <派活> --parent <事项>` 建子事项挂上；`send`（`alma herdr send --pane P`、`paseo send <agent>`）与 Hermes 一样只带 `--session`，内核续接到该会话之前所在的事项，会话不在任何事项上则拒绝（记日志、不新记）。选项一遍读完，`--host <H>` 等带值选项的值不会被当成 profile 或会话；参数不合执行者形状的调用不记。用 Alma 的钥匙、以调用对话为会话执行。`Task` 子 agent 不捕获也不回报：由常驻说明要求父级与子 agent 自己记（`apa_delegate`、`apa_dispatch`、`apa report`）。`chat.subagent.didComplete` 只把子 agent 的 token 用量累加进后台运行的 `usage.json`。 |
 | `lib/tools.mjs`、`lib/tool_defs.mjs` | 34 个原生 `apa_*` 工具（[对照表](#工具对照表)）与 `tool.willExecute` 权限拦截。每次调用带一次性钥匙指明调用对话，调用时作为 `apa --session` 传出。后台运行按工具档位放行：`read` 只有 APA 工具；`edit`/`full` 另加文件与终端工具；MCP、浏览器、`send_file`、`Skill`、`Task`、其他插件、`apa_declare_headless` 任何档位都拒绝。 |
 | `lib/dispatch.mjs`、`lib/materials.mjs` | Alma 各派活方式的执行者 id、句柄形状与续接提示；运行资料文件的定向读取。 |
 | `lib/apa.mjs` | 执行 `apa --as <agentName> [--session <threadId>] ...`；命令行没有对应命令的 HTTP 调用（唤醒投递、对话捕获）读同一个钥匙文件 `<APA_HOME>/keys/<agentName>.json`。 |
@@ -201,7 +201,7 @@ Hermes 插件的工具加上 `apa_declare_headless`，共 34 个，名称、参�
 
 与 Hermes 的差异：
 
-- `apa_delegate`、`apa_dispatch` 描述的是 Alma 的派活方式：`mech` 为 `alma_task`（带 `agent`）、`herdr` 或 `paseo`；句柄为 `{mech, host?, agent?, pane?, target?, agent_id?, profile?, provider?, model?}`。
+- `apa_delegate`、`apa_dispatch` 描述的是 Alma 的派活方式：`mech` 为 `alma_task`（带 `agent`）、`herdr` 或 `paseo`；句柄为 `{mech, host?, agent?, pane?, target?, agent_id?, profile?, provider?, model?}`。只有 `herdr`、`paseo` 命令自动记录，`alma_task` 只经这两个工具显式记录。
 - `apa_item_history` 的续接提示放在 `alma` 字段。
 - 后台运行里拒绝 `apa_declare_headless`。
 - `apa_list_dir` 返回 `{name, type}` 条目，工具结果里 `apa` 的输出是文本。

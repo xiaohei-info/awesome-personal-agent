@@ -3,8 +3,10 @@ Hermes decides how to delegate. This module only
 
 - derives a stable executor id, label and handle from the way Hermes delegated (the model names the mech and its
   parameters, never the id);
-- recognises Hermes' dispatching tool calls after the fact (capture) and turns them into dispatch records, and
-  recognises the calls that bring a dispatched session's result back (completions);
+- recognises the terminal calls that dispatch to an external executor (paseo) after the fact (capture) and turns them
+  into dispatch records, and recognises the calls that bring a dispatched session's result back (completions). Hermes'
+  own sub-agents (delegate_task) are not captured; a delegate_task dispatch is recorded only when the model asks for it
+  (apa_delegate / apa_dispatch with mech delegate_task);
 - checks handles against Hermes' own shapes before writing, and turns handles Hermes itself wrote back into resume
   hints for Hermes' own tools. Anything else is shown as reference only.
 
@@ -214,14 +216,10 @@ def _record(item, assignee, enrollment, body):
 
 
 def capture(tool_name, args, result, session_id=None):
-    """Dispatch records for a dispatching tool call: a list of dicts, each either an `apa dispatch add` input
+    """Dispatch records for a terminal call that runs paseo: a list of dicts, each either an `apa dispatch add` input
     {item?, assignee, executor, session?, resumable, handle, cwd?} or {"lost": session} for a resumed session that is gone.
-    Empty when the call is not one Hermes knows."""
+    Empty for any other call (delegate_task included)."""
     args = args if isinstance(args, dict) else {}
-    if tool_name == "delegate_task":
-        tasks = args.get("tasks") if isinstance(args.get("tasks"), list) else [args]
-        eid, enroll = executor("delegate_task", {})
-        return [_record(_item(t), eid, enroll, {"resumable": False, "handle": {"mech": "delegate_task", "host": local_host()}}) for t in tasks]
     if tool_name != "terminal":
         return []
     command = args.get("command") or ""

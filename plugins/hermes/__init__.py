@@ -5,7 +5,7 @@ One register(ctx) wires every part; each part is a subpackage with its own regis
   tools     the apa CLI as native Hermes tools that name Hermes' key and the session
   inject    session-start and pre-message context (pre_llm_call, post_compaction)
   capture   asynchronous conversation-candidate capture (post_llm_call, on_session_end)
-  receipt   dispatch records and receipts (post_tool_call, subagent_stop)
+  receipt   dispatch records and receipts for paseo (post_tool_call)
   wake      gateway loop that claims wake deliveries and opens a turn (opt-in)
   headless  the background-run declaration (post_api_request, tool apa_declare_headless)
 The parts share only tools/session.py (settings, key, session working directory).

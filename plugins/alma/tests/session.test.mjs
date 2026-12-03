@@ -56,7 +56,7 @@ test("a restart pulls the full workbench on a new cursor and does not repeat the
   const first = await a.send();
   assert.equal(first.text, "[APA GUIDE]\n\n[APA CTX]\n\nhi");
   assert.match(first.key, /^th_1~\d+$/);
-  assert.deepEqual([first.instruction, first.inFlight, first.check], ["9", true, true]);
+  assert.deepEqual([first.instruction, first.inFlight, first.check], ["10", true, true]);
   assert.ok(!first.text.includes("agents check output"));
 
   const second = await a.send();
@@ -65,7 +65,7 @@ test("a restart pulls the full workbench on a new cursor and does not repeat the
   await new Promise((r) => setTimeout(r, 5));
   const restarted = await processOf(env).send();
   assert.notEqual(restarted.key, first.key);
-  assert.deepEqual([restarted.instruction, restarted.inFlight, restarted.check], ["9", true, true]);
+  assert.deepEqual([restarted.instruction, restarted.inFlight, restarted.check], ["10", true, true]);
   assert.equal(restarted.text, "[APA CTX]\n\nhi", "standing instructions were recorded on disk");
 
   // A deleted thread forgets its record
@@ -102,7 +102,7 @@ test("a new compaction archive brings the full workbench back once", async (t) =
   archive("th_1", "0001-2026-01-01T00-00-00-000Z.md");
   const after = await p.send();
   assert.notEqual(after.key, first.key);
-  assert.deepEqual([after.instruction, after.inFlight, after.check, after.guide], ["9", false, true, true]);
+  assert.deepEqual([after.instruction, after.inFlight, after.check, after.guide], ["10", false, true, true]);
   assert.equal((await p.send()).key, after.key);
 
   archive("th_1", "0002-2026-01-02T00-00-00-000Z.md");

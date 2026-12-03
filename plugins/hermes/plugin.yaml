@@ -79,4 +79,3 @@ provides_hooks:
   - post_llm_call
   - post_tool_call
   - pre_llm_call
-  - subagent_stop

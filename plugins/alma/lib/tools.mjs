@@ -437,7 +437,9 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
           "marks it startable) give assignee and start=true: APA runs it and the report lands on the item; model and thinking " +
           "(start_model, start_thinking) override the executor's default with a value apa executors lists. Otherwise run it BEFORE handing work over, then " +
           "delegate with your own tools and put the child item id in the task: give mech (alma_task, herdr, or paseo with host and " +
-          "profile, or provider and model) and the plugin names the executor. For a person give assignee. Exit 21 = not allowed in this project.",
+          "profile, or provider and model) and the plugin names the executor. A Task sub-agent is not recorded or reported by the " +
+          "plugin: tell it to keep APA itself (apa_dispatch, comments, apa report on the child item). For a person give assignee. " +
+          "Exit 21 = not allowed in this project.",
         {
           parent: str("Parent item id"),
           mech: { type: "string", enum: MECHS, description: "How you will delegate" },
@@ -463,8 +465,10 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
       ),
       apa_dispatch: tool(
         "Record a dispatch the plugin could not capture by itself (apa dispatch add), mark one ended or lost (update), attach " +
-          "one recorded without an item to its parent item (attach), or mark it not worth tracking (untrack). Dispatches through " +
-          "Task, paseo and alma herdr commands are recorded automatically: on the child item they name, otherwise unattached.",
+          "one recorded without an item to its parent item (attach), or mark it not worth tracking (untrack). Only paseo and alma " +
+          "herdr commands are recorded automatically: on the child item they name when it is that executor's, a new session " +
+          "naming another item as a new child item under it, a send on the session's item, otherwise unattached. Task sub-agents are " +
+          "not: for tracked work the caller or the sub-agent records the dispatch here (handle mech alma_task) and reports with apa report.",
         {
           action: { type: "string", enum: ["add", "update", "attach", "untrack"], description: "add (default), update, attach or untrack" },
           parent: str("attach: the parent item"),

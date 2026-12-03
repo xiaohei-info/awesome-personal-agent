@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- `Task` sub-agents are no longer captured: `tool.didExecute` records only `alma herdr` and `paseo` dispatches, and `chat.subagent.didComplete` only adds sub-agent token usage to a background run's `usage.json`. The standing instructions (version 10) tell the parent and the sub-agent to record tracked work themselves.
+
+### Fixed
+- An `alma herdr new` / `paseo run` session naming an item that is not a delegated item was dropped after the kernel refused the record; the capture now sends one `apa dispatch add` with the item and `--assignee`/`--executor`, the kernel records it unattached with that item as `about`, and the plugin attaches it under that item (`apa dispatch attach --parent`), which creates the delegated child item. It no longer depends on the wording of a kernel error.
+- An `alma herdr send` / `paseo send` mentioning the parent item was refused and dropped; a send now carries only `--session` (no item, assignee or `about`, as in Hermes) and the kernel continues the session on its child item.
+- The value of `--host <H>` (and of every other value option) was taken as the profile of `paseo-profile-run --host <H> <profile>` or the session of `paseo send --host <H> <agent>`, the commands the resume hints give, which recorded a stray grandchild item or a stray unattached dispatch; options are now read in one pass. A call with parameters the executor shapes do not allow is no longer recorded as the local executor.
+- `alma herdr send` is recognized by its `--pane` / `-p` (the only form Alma accepts), and the resume hint gives `alma herdr send --pane <pane>`.
+- The captured executor id of a `paseo run` follows its `--profile` / `--provider` / `--model` / `--host` (and the profile of `paseo-profile-run`), the same id `apa_delegate` gives, so a run on its own delegated child item is recorded there.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

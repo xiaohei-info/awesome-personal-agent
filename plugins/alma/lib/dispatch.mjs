@@ -106,7 +106,7 @@ export function resumeHint(entry) {
   }
   if (mech === "herdr") {
     const fresh = `alma herdr new "<task; name ${item}>"`;
-    if (open && h.pane) return { use: "Bash", resume: `alma herdr send ${h.pane} "<message; name ${item}>"`, or_new: fresh };
+    if (open && h.pane) return { use: "Bash", resume: `alma herdr send --pane ${h.pane} "<message; name ${item}>"`, or_new: fresh };
     return { use: "Bash", new: fresh, why: "the session cannot be resumed" };
   }
   if (mech === "alma_task") {

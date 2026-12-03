@@ -3,23 +3,28 @@
 Part of the single `apa` plugin: it is linked and enabled with the rest (`../README.md`), not on its own.
 Needs `apa` on PATH (or `plugins.entries.apa.settings.apa_bin`) and Hermes' own key (`apa login --as hermes`, see `../README.md`).
 
-Records dispatches and forwards results for executors that do not run `apa report` themselves (design §6.17). It keeps no
+Records dispatches and forwards results for external executors started through paseo (design §6.17). It keeps no
 per-process memory of what the session delegated: which item a dispatch belongs to is the kernel's to know.
 
-- `post_tool_call` on `delegate_task` and on the paseo commands in `tools/README.md` records every dispatch it recognises
-  (`apa dispatch add`): on the delegated item the call names, or, naming none (or naming the parent or another item), as an
-  unattached dispatch under its executor id with that item as `--about`. The kernel shows unattached dispatches to the
+Hermes' own sub-agents are not captured: `delegate_task` calls are not recorded and no `subagent_stop` hook is registered.
+The standing instructions tell the parent to create the child item and name it in the task, and the sub-agent to record its
+own progress, dispatches and `apa report`; `apa_dispatch` with mech `delegate_task` records such a dispatch explicitly.
+
+- `post_tool_call` on the paseo commands in `tools/README.md` records every dispatch it recognises with one
+  `apa dispatch add <item named in the call, if any> --assignee <executor id> --executor <enrollment>`; the kernel records
+  it on that item when it is the executor's open delegated child item, otherwise (naming none, the parent or another item)
+  as an unattached dispatch under the executor id with the named item as `about`, instead of refusing it. The kernel shows unattached dispatches to the
   session every turn until the model attaches them (`apa dispatch attach`) or marks them untracked. `paseo send <agent>`
-  records `--session <agent>` and the kernel continues the item that session's earlier dispatch is on; when paseo says the
+  records `--session <agent>` alone and the kernel continues the item that session's earlier dispatch is attached to (a
+  session never attached to an item is refused, logged); when paseo says the
   agent is gone it sends `apa dispatch update --session <agent> --state lost` instead.
-- Results: `delegate_task`'s own result and `subagent_stop` (when the child summary names an item id) report to the item
-  they name. A `terminal` command that runs `paseo wait <id>` or `paseo logs <id>` and exits 0 reports by the session
+- Results: a `terminal` command that runs `paseo wait <id>` or `paseo logs <id>` and exits 0 reports by the session
   handle (`apa report --session <id>`); the kernel finds the item from the dispatch record and refuses (logged, not retried)
   while the dispatch is still unattached. Other terminal commands are not reports; `apa ...` itself is never captured.
 
-`completed` / exit 0 reports `done` with the result as summary and the evidence found in it (`--pr`, `--commit`, `--branch`, `--link`);
-with none found the summary itself is the result (still `done`). Anything else reports `blocked` with the error.
-The same target and outcome is reported once per process; the kernel also gets an idempotency key. The kernel writes each report
+Exit 0 reports `done` with the result as summary and the evidence found in it (`--pr`, `--commit`, `--branch`, `--link`);
+with none found the summary itself is the result (still `done`). A wait that failed or timed out reports nothing.
+The same session is reported once per process; the kernel also gets an idempotency key. The kernel writes each report
 on a delegated item as progress on its parent too.
 
 Failures: every non-zero `apa` exit is written to `$APA_RECEIPT_LOG` (default `$APA_HOME/hermes-receipt.log`, `~/.apa` when unset),

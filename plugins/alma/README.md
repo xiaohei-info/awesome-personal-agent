@@ -40,7 +40,7 @@ If the key file is missing, the key is refused, the key saved as `alma` belongs 
 | `lib/standing.mjs` | Keeps `apa guide --template` in a managed block of `~/.config/alma/USER.md`; also the cleanup command (`--remove`). |
 | `lib/prefer_delegate.mjs` | Opt-in switch (setting `preferDelegate`, **off by default**) to steer Alma coding work from `herdr` to `apa delegate --start` by prompt guidance only; no tool call is intercepted. |
 | `lib/capture.mjs` | Human-turn conversation capture (`chat.message.didReceive` -> `POST /v1/capture` with `capture_schema: 1`, the session in the `X-APA-Session` header and the harness taken from Alma's key, dropping APA runs/notices locally; only the typed text is kept: the known host and plugin segments are cut out first, see [Conversation capture](#conversation-capture)) and per-run `<run_dir>/usage.json` accumulation. |
-| `lib/receipt.mjs` | Dispatch & completion receipt capture (`tool.didExecute`, `chat.subagent.didComplete`): `apa dispatch add` on the `itm_` item named in the task (or `--assignee` + `--executor` when none), and `apa report --session <taskId> --outcome done|blocked` with evidence taken from the result. Runs with Alma's key and the calling thread as the session. |
+| `lib/receipt.mjs` | External dispatch capture (`tool.didExecute`): a `Bash` call that runs `alma herdr new|send` or `paseo run|send` and yields a pane or agent id becomes one `apa dispatch add` with the `itm_` item named in the command and always `--assignee` + `--executor` (the executor id derived from the command as `apa_delegate` derives it); the kernel records it on that item when it is the executor's open delegated child item, otherwise unattached with the item as `about`, and for a new session the plugin then runs `apa dispatch attach <dispatch> --parent <item>`, which creates the child item. A `send` (`alma herdr send --pane P`, `paseo send <agent>`) carries only `--session`, as in Hermes: the kernel continues the session on the item its earlier dispatch is on, and a session on no item is refused (logged, nothing recorded). Options are read in one pass, so the value of `--host <H>` and other value options is never taken as the profile or the session; a call with parameters the executor shapes do not allow is not recorded. Runs with Alma's key and the calling thread as the session. `Task` sub-agents are not captured or reported: the standing instructions tell the parent and the sub-agent to record tracked work themselves (`apa_delegate`, `apa_dispatch`, `apa report`). `chat.subagent.didComplete` only adds a sub-agent's token usage to a background run's `usage.json`. |
 | `lib/tools.mjs`, `lib/tool_defs.mjs` | The 34 native `apa_*` tools ([table](#tools)) and `tool.willExecute` access gating. Each `apa_*` call carries its own one-time key naming the calling thread, which the call passes as `apa --session`. Background runs get an allowlist per tier: `read` = the APA tools only; `edit`/`full` add files (`Read`, `Write`, `Edit`, `MultiEdit`, `EditHashline`, `NotebookEdit`, `Glob`, `Grep`) and terminal (`Bash`, `BashOutput`, `KillShell`, `run_script`); MCP, browser, `send_file`, `Skill`, `Task`, other plugins and `apa_declare_headless` are refused in every tier. |
 | `lib/dispatch.mjs`, `lib/materials.mjs` | Executor ids, handle shapes and resume hints for Alma's ways of delegating; targeted reads of a run's materials file. |
 | `lib/apa.mjs` | Runs `apa --as <agentName> [--session <threadId>] ...`; the HTTP calls the CLI has no command for (wake deliveries, capture) read the same key file, `<APA_HOME>/keys/<agentName>.json`. |
@@ -208,7 +208,7 @@ The Hermes plugins' tools plus `apa_declare_headless` (34), with the same names,
 
 Where Alma differs from Hermes:
 
-- `apa_delegate` and `apa_dispatch` describe Alma's ways of delegating: `mech` is `alma_task` (with `agent`), `herdr` or `paseo`; handles are `{mech, host?, agent?, pane?, target?, agent_id?, profile?, provider?, model?}`.
+- `apa_delegate` and `apa_dispatch` describe Alma's ways of delegating: `mech` is `alma_task` (with `agent`), `herdr` or `paseo`; handles are `{mech, host?, agent?, pane?, target?, agent_id?, profile?, provider?, model?}`. Only `herdr` and `paseo` commands are recorded automatically; an `alma_task` dispatch is recorded only through these tools.
 - `apa_item_history` puts its resume hint under `alma`.
 - `apa_declare_headless` is refused in background runs.
 - `apa_list_dir` returns `{name, type}` entries, and tool results carry `apa`'s output as text.
@@ -236,7 +236,7 @@ Then void Alma's key on the Web, delete `<APA_HOME>/keys/alma.json` and remove `
 
 ## Running Tests (Developers)
 
-All tests use temporary directories and never touch `~/.apa/`, `~/.hermes/`, or `~/.config/alma/`. `real_kernel.test.mjs` builds `apa` from this repo (needs `web/dist`, or set `APA_TEST_BIN`) and runs a throwaway `apa serve` on a free loopback port to check capture and receipt calls against the real kernel and CLI:
+All tests use temporary directories and never touch `~/.apa/`, `~/.hermes/`, or `~/.config/alma/`. `real_kernel.test.mjs` builds `apa` from this repo (needs `web/dist`, or set `APA_TEST_BIN`) and runs a throwaway `apa serve` on a free loopback port to check capture and dispatch calls against the real kernel and CLI:
 
 ```sh
 go test ./plugins/alma/headless/...

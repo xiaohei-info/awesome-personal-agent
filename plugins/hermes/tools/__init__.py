@@ -324,7 +324,9 @@ def register(ctx):
             "marks it startable) give assignee and start=true: APA runs it and the report lands on the item; model and thinking "
             "(start_model, start_thinking) override the executor's default with a value apa executors lists. Otherwise run it BEFORE handing work over, then "
             "delegate with your own tools and put the child item id in the task: give mech (delegate_task, or paseo with host and "
-            "profile, or provider and model) and the plugin names the executor. For a person give assignee. Exit 21 = not allowed in this project.")
+            "profile, or provider and model) and the plugin names the executor. A delegate_task sub-agent is not recorded or reported by the "
+            "plugin: tell it to keep APA itself (apa_dispatch, comments, apa report on the child item). For a person give assignee. "
+            "Exit 21 = not allowed in this project.")
     ctx.register_tool(name="apa_delegate", toolset=TOOLSET, handler=_delegate, description=desc, schema=_schema("apa_delegate", desc, {
         "parent": _s("Parent item id"), "mech": {"type": "string", "enum": list(dispatch.MECHS), "description": "How you will delegate"},
         "host": _s("paseo: the --host you will pass (machine or daemon); empty for this machine"),
@@ -336,8 +338,9 @@ def register(ctx):
         "title": _s("Child title"), "summary": _s("Summary"), "body": _s("Body"), "priority": _s("Priority"),
         "project": _s("Project id"), "reason": _REASON, "idempotency_key": _s("Idempotency key")}, ["parent"]))
     desc = ("Record a dispatch the plugin could not capture by itself (apa dispatch add), mark one ended or lost (update), attach "
-            "one recorded without an item to its parent item (attach), or mark it not worth tracking (untrack). Dispatches through "
-            "delegate_task and paseo commands are recorded automatically: on the child item they name, otherwise unattached.")
+            "one recorded without an item to its parent item (attach), or mark it not worth tracking (untrack). Only paseo commands "
+            "are recorded automatically (on the child item they name, otherwise unattached). delegate_task sub-agents are not: for "
+            "tracked work the caller or the sub-agent records the dispatch here (handle mech delegate_task) and reports with apa report.")
     ctx.register_tool(name="apa_dispatch", toolset=TOOLSET, handler=_dispatch, description=desc, schema=_schema("apa_dispatch", desc, {
         "action": {"type": "string", "enum": ["add", "update", "attach", "untrack"], "description": "add (default), update, attach or untrack"},
         "parent": _s("attach: the parent item"), "title": _s("attach: child title"), "reason": _REASON,
