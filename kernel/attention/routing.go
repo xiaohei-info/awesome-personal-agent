@@ -33,7 +33,7 @@ type Notice struct {
 	Origin   *domain.DeliveryOrigin
 }
 
-// Notify 让 n 走触达：按它所在的行判静默与合并，放行时按矩阵选去处。在调用方的事务里运行。
+// Notify 让 n 走触达：按它所在的行判静默与合并，静默只作用于外部渠道层，放行时按矩阵选去处。在调用方的事务里运行。
 func (a *Attention) Notify(tx *store.Tx, n Notice) error {
 	_, pol, err := policy.Current(tx)
 	if err != nil {
@@ -82,6 +82,23 @@ func throttleOf(id string) throttle {
 		}
 	}
 	return reminderThrottle
+}
+
+func quietRoutes(tx *store.Tx, pol policy.Policy, h held) (channel, nonChannel bool, err error) {
+	r, err := rowOf(tx, h)
+	if err != nil {
+		return false, false, err
+	}
+	l, err := resolve(tx, pol, r, h.priority)
+	if err != nil {
+		return false, false, err
+	}
+	channel = strings.HasPrefix(l.user, "channel:") || strings.HasPrefix(l.agent, "channel:")
+	nonChannel = l.user != "" && !strings.HasPrefix(l.user, "channel:") || l.agent != "" && !strings.HasPrefix(l.agent, "channel:")
+	if l.user == "" && l.agent == "" && r.floor {
+		nonChannel = true
+	}
+	return channel, nonChannel, nil
 }
 
 // row 是一条提醒在矩阵里的位置：按 keys 依次找行；floor 为真时两层都不推仍留一条 Web 未读，为假时只记在 APA。
@@ -245,6 +262,10 @@ func resolve(tx *store.Tx, pol policy.Policy, r row, prio domain.Priority) (laye
 // emit 按 r 所在行把 d（基础 id，路由待定）写成一层或两层投递；两层都不推时按 floor 留 Web 未读或什么都不出。
 // 返回是否写了投递。
 func (a *Attention) emit(tx *store.Tx, pol policy.Policy, r row, prio domain.Priority, d domain.Delivery, t delivery.Target) (bool, error) {
+	return a.emitWith(tx, pol, r, prio, d, t, func(string) bool { return true })
+}
+
+func (a *Attention) emitWith(tx *store.Tx, pol policy.Policy, r row, prio domain.Priority, d domain.Delivery, t delivery.Target, allow func(string) bool) (bool, error) {
 	l, err := resolve(tx, pol, r, prio)
 	if err != nil {
 		return false, err
@@ -256,12 +277,12 @@ func (a *Attention) emit(tx *store.Tx, pol policy.Policy, r row, prio domain.Pri
 		l.user = delivery.RouteWeb
 	}
 	var out []domain.Delivery
-	if l.user != "" {
+	if l.user != "" && allow(l.user) {
 		u := d
 		u.Route = l.user
 		out = append(out, u)
 	}
-	if l.agent != "" {
+	if l.agent != "" && allow(l.agent) {
 		g := d
 		g.Route = l.agent
 		if l.user != "" {

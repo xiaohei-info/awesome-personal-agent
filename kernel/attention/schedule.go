@@ -9,7 +9,7 @@ package attention
 //   - 同一事项同一类型的提醒点与已推或已排队的相距不足 dedup_min，不再推（被跳过的点不算推过）；
 //   - 事项一变（改期、改钟点、完成、放弃）就清掉它被拦住的提醒点，含它的、还没被领取的合并投递作废，
 //     成员放回去由下一次 Tick 按事项现状重算（作废的事项按新时间重新算点，旧点不再出现）；
-//   - 静默时段内拦到静默结束，结束后合并成一条；每日条数或消息数到上限就攒到下一个工作日的工作开始时间合并推一条；
+//   - 外部渠道层在静默时段内拦到静默结束，结束后合并成一条；Agent、下次对话和 Web 层即时可用；每日条数或消息数到上限就攒到下一个工作日的工作开始时间合并推一条；
 //   - 注入失败由投递队列按退避重试，超限或无人领取退回 Web 未读，不静默丢弃。
 
 import (
@@ -296,7 +296,7 @@ func (a *Attention) schedDup(tx *store.Tx, p SchedPoint, window time.Duration) (
 	return dup, err
 }
 
-// releaseScheduled 是到点提醒这一行的成批放行（flush 已按共享流水线判过静默）：到了每日件数或条数上限的
+// releaseScheduled 是到点提醒这一行的成批放行（flush 已按共享流水线判过渠道层静默）：到了每日件数或条数上限的
 // 攒到下一个工作日的工作开始时间；其余合成一条投递，按矩阵 scheduled 行的去处入队（日上限与暂停由投递队列判）。
 // 被静音的事项各自只留 Web 未读，不进合并消息。
 func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held, now time.Time) error {
@@ -404,8 +404,12 @@ func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held
 	sort.Strings(sorted)
 	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
 	id := schedBatchPrefix + hex.EncodeToString(sum[:8])
-	if _, err := a.emit(tx, pol, sched, "", domain.Delivery{ID: id, Item: ScheduleItem, Class: domain.DeliveryReminder, Version: 1,
-		Content: domain.DeliveryContent{Title: title, Summary: strings.Join(lines, "\n"), WebURL: "/today"}}, delivery.Target{}); err != nil {
+	allow, err := a.channelLayerAfterQuiet(tx, pol, batch)
+	if err != nil {
+		return err
+	}
+	if _, err := a.emitWith(tx, pol, sched, "", domain.Delivery{ID: id, Item: ScheduleItem, Class: domain.DeliveryReminder, Version: 1,
+		Content: domain.DeliveryContent{Title: title, Summary: strings.Join(lines, "\n"), WebURL: "/today"}}, delivery.Target{}, allow); err != nil {
 		return err
 	}
 	for _, k := range keys {
@@ -527,7 +531,7 @@ type PreviewEntry struct {
 }
 
 // SchedulePreview 按设置 s 算预览：提醒点按开关取 (now, now+24h]；同一事项同一类型相距不足去重窗口的只算一次；
-// 静默时段内的点并到静默结束那一刻；同一时刻（到分钟）的点是一批；每日上限按本机自然日截断（截断的次日合并，算作一批）。只读。
+// 送往外部渠道时静默时段内的点并到静默结束那一刻；同一时刻（到分钟）的点是一批；每日上限按本机自然日截断（截断的次日合并，算作一批）。只读。
 func SchedulePreview(tx *store.Tx, pol policy.Policy, s policy.Proactive, now time.Time) (Preview, error) {
 	pv := Preview{Entries: []PreviewEntry{}}
 	sched := row{keys: []string{policy.RowScheduled}, floor: true}
@@ -535,6 +539,7 @@ func SchedulePreview(tx *store.Tx, pol policy.Policy, s policy.Proactive, now ti
 	if err != nil {
 		return pv, err
 	}
+	quietChannel := strings.HasPrefix(l.user, "channel:") || strings.HasPrefix(l.agent, "channel:")
 	pv.Route = orElse(orElse(l.agent, l.user), delivery.RouteWeb)
 	if t, _ := pol.Disturb.Matrix(nil).Lookup("", policy.RowScheduled); t.Agent == policy.AgentMain {
 		if _, pv.Blocked, err = MainRoute(tx, pol); err != nil {
@@ -559,8 +564,10 @@ func SchedulePreview(tx *store.Tx, pol policy.Policy, s policy.Proactive, now ti
 		}
 		last[k] = p.At
 		rel := p.At.Truncate(time.Minute)
-		if end, ok := quietEnd(pol, p.At); ok {
-			rel = end
+		if quietChannel {
+			if end, ok := quietEnd(pol, p.At); ok {
+				rel = end
+			}
 		}
 		if len(slots) > 0 && slots[len(slots)-1].at.Equal(rel) {
 			slots[len(slots)-1].n++

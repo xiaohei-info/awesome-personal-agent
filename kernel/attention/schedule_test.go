@@ -254,6 +254,7 @@ func TestScheduleDedupWithinSixtyMinutes(t *testing.T) {
 func TestScheduleQuietHoldsThenMerges(t *testing.T) {
 	e := setup(t)
 	e.mainSession()
+	e.matrix(map[string]policy.Target{policy.RowScheduled: {Agent: policy.AgentOff, User: policy.UserDefault}})
 	e.policy(func(p *policy.Policy) { p.Disturb.Quiet = &policy.Quiet{Start: "22:00", End: "08:00", Zone: "Local"} })
 	e.at(local("2026-11-23", "06:00"))
 	e.item(map[string]any{"title": "跑步", "daily_at": "07:00"})
@@ -263,7 +264,7 @@ func TestScheduleQuietHoldsThenMerges(t *testing.T) {
 	e.to(local("2026-11-23", "07:30"))
 	none(t, e.wakes(), "quiet hours")
 	e.to(local("2026-11-23", "08:00"))
-	d := onlyBatch(t, e.wakes(), 2)
+	d := onlyBatch(t, e.drain("channel:chan"), 2)
 	if l := lines(d); !strings.HasPrefix(l[0], "- [跑步]") || !strings.HasPrefix(l[1], "- [早会]") || d.Content.Title != "到点提醒：跑步 等 2 件" {
 		t.Fatalf("lines = %q", l)
 	}
@@ -273,6 +274,7 @@ func TestScheduleQuietHoldsThenMerges(t *testing.T) {
 func TestScheduleSameBatchKeepsOnlyTheEnd(t *testing.T) {
 	e := setup(t)
 	e.mainSession()
+	e.matrix(map[string]policy.Target{policy.RowScheduled: {Agent: policy.AgentOff, User: policy.UserDefault}})
 	e.policy(func(p *policy.Policy) { p.Disturb.Quiet = &policy.Quiet{Start: "22:00", End: "08:00", Zone: "Local"} })
 	e.at(local("2026-11-23", "06:00"))
 	id := e.item(map[string]any{"title": "早会", "planned_for": "2026-11-23", "planned_slot": "07:00 - 07:30"})
@@ -280,11 +282,37 @@ func TestScheduleSameBatchKeepsOnlyTheEnd(t *testing.T) {
 	e.to(local("2026-11-23", "07:00"))
 	e.to(local("2026-11-23", "07:30"))
 	e.to(local("2026-11-23", "08:00"))
-	if d := onlyBatch(t, e.wakes(), 1); d.Content.Summary != "- [早会](/items/"+id+") —— 时段 07:00–07:30 到点，做完了就说一声" {
-		t.Fatalf("summary = %q", d.Content.Summary)
+	if d := e.claim("channel:chan"); d == nil || d.Content.Summary != "- [早会](/items/"+id+") —— 时段 07:00–07:30 到点，做完了就说一声" {
+		t.Fatalf("summary = %+v", d)
 	}
 	e.advance(time.Minute)
-	none(t, e.wakes(), "the dropped start point must not come back")
+	if d := e.claim("channel:chan"); d != nil {
+		t.Fatalf("the dropped start point must not come back: %+v", d)
+	}
+}
+
+func TestScheduleQuietWakesMainSessionWhileHoldingChannel(t *testing.T) {
+	e := setup(t)
+	e.mainSession()
+	e.matrix(map[string]policy.Target{policy.RowScheduled: {Agent: policy.AgentMain, User: policy.UserDefault}})
+	e.policy(func(p *policy.Policy) { p.Disturb.Quiet = &policy.Quiet{Start: "22:00", End: "08:00", Zone: "Local"} })
+	e.at(local("2026-11-23", "06:00"))
+	e.item(map[string]any{"title": "早会", "planned_for": "2026-11-23", "planned_slot": "07:30 - 07:45"})
+	e.enable(func(s *policy.Proactive) { s.End = false })
+	e.to(local("2026-11-23", "07:30"))
+	if got := e.wakes(); len(got) != 1 {
+		t.Fatalf("wake during quiet hours = %+v", got)
+	}
+	if got := e.drain("channel:chan"); len(got) != 0 {
+		t.Fatalf("channel during quiet hours = %+v", got)
+	}
+	e.to(local("2026-11-23", "08:00"))
+	if got := e.wakes(); len(got) != 0 {
+		t.Fatalf("wake repeated after quiet hours = %+v", got)
+	}
+	if got := e.drain("channel:chan"); len(got) != 1 {
+		t.Fatalf("channel after quiet hours = %+v", got)
+	}
 }
 
 // 同一个决策在对话里只说一次：事项被无关字段改动后手机层按新版本重发，Agent 层不重发；回答过再问是新的一次。
@@ -423,7 +451,7 @@ func TestScheduleWithoutMainSessionGoesToWeb(t *testing.T) {
 	}
 }
 
-// 预览：按当前数据假设现在开启，接下来 24 小时的条数、批数、下一批时刻与条数；静默内的点并到静默结束。
+// 预览：按当前数据假设现在开启，接下来 24 小时的条数、批数、下一批时刻与条数；主会话路由不受静默影响。
 func TestSchedulePreviewCountsNextDay(t *testing.T) {
 	e := setup(t)
 	e.mainSession()
@@ -432,7 +460,7 @@ func TestSchedulePreviewCountsNextDay(t *testing.T) {
 	e.item(map[string]any{"planned_for": "2026-11-24"})                                  // 明天 09:00
 	e.item(map[string]any{"planned_for": "2026-11-24", "planned_slot": "14:00 - 15:00"}) // 明天 14:00 与 15:00（都在 24 小时内）
 	e.item(map[string]any{"planned_for": "2026-11-24", "planned_slot": "18:00 - 19:00"}) // 超出 24 小时的不算
-	e.item(map[string]any{"daily_at": "07:00"})                                          // 明早 07:00 在静默里，并到 08:00
+	e.item(map[string]any{"daily_at": "07:00"})                                          // 明早 07:00 仍按主会话路由预览
 	e.item(map[string]any{"planned_for": "2026-11-20"})                                  // 过去的点不预览、不补推
 	var pv Preview
 	e.update(func(tx *store.Tx) (err error) {
@@ -443,7 +471,7 @@ func TestSchedulePreviewCountsNextDay(t *testing.T) {
 		pv, err = SchedulePreview(tx, pol, pol.Disturb.ProactiveSettings(), e.now)
 		return err
 	})
-	if pv.Total != 4 || pv.Batches != 4 || pv.NextAt == nil || !pv.NextAt.Equal(local("2026-11-24", "08:00")) || pv.NextCount != 1 ||
+	if pv.Total != 4 || pv.Batches != 4 || pv.NextAt == nil || !pv.NextAt.Equal(local("2026-11-24", "07:00")) || pv.NextCount != 1 ||
 		pv.Route != delivery.RouteWake || pv.Blocked != "" {
 		t.Fatalf("preview = %+v", pv)
 	}
