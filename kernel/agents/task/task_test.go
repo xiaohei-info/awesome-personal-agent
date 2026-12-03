@@ -129,6 +129,7 @@ echo '{"session_id":"sess-cli","outcome":"done"}'
 	"pwd":      `pwd -P > "$2/pwd"; echo '{"session_id":"s","outcome":"done"}'` + "\n",
 	"silent":   "true\n",
 	"exit1":    "exit 1\n",
+	"blocked":  `echo '{"session_id":"s","outcome":"blocked"}'` + "\n",
 	"hang":     "sleep 30\n",
 	"declined": `echo '{"session_id":"s","outcome":"needs_review"}'` + "\n",
 	// 等测试以运行所属 Agent 的钥匙写完账本再退出；末行只带会话 id，不带 outcome（有的 harness 的结果事件就是这样）。
@@ -1205,6 +1206,26 @@ func TestFailedGoalRoundIsRetried(t *testing.T) {
 	m := read(t, filepath.Join(e.runs, res.Run.ID, "materials.json"))
 	if !strings.Contains(m, "GOAL-BACKGROUND") || !strings.Contains(m, `\"watch\":\"stars\"`) {
 		t.Fatalf("materials lack the goal: %s", m)
+	}
+}
+
+// A round whose run reports blocked is not a transient failure: it is not dropped and the schedule is not fired again.
+func TestBlockedGoalRoundIsNotRetried(t *testing.T) {
+	e := setup(t)
+	e.harness("hx", "blocked")
+	e.setDailyExecutor("hx")
+	round, ins := e.goalRound()
+	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(round, ins)); err != nil {
+		t.Fatal(err)
+	}
+	e.waitResult()
+	if it := e.item(round); it.Phase == domain.PhaseDropped {
+		t.Fatalf("a blocked round was dropped for a retry")
+	}
+	for _, ev := range e.eventsOfType(instances.EvFired) {
+		if ev.Object == ins {
+			t.Fatal("schedule fired again after a blocked round")
+		}
 	}
 }
 

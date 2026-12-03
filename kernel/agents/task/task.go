@@ -770,9 +770,13 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		if faulted {
 			fault = faultOf(run)
 		}
-		retried, err := s.retryRound(ctx, it, fault, failure)
-		if err != nil {
-			return err
+		// A run that reported blocked, or whose report the kernel refused, did not fail transiently: it is not rerun.
+		retried := false
+		if tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" {
+			var err error
+			if retried, err = s.retryRound(ctx, it, fault, failure); err != nil {
+				return err
+			}
 		}
 		// 运行故障（没跑起来、非 0 退出、超时）是事件不是问题：记 run.finished（带类别码）并进健康视图，事项阶段不变（§6.4、§6.14 第 20 条）。
 		// 跑完了但结果没写回才问本人；运行者自己提了问题就保留它的问题。
