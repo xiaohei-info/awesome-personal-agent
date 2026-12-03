@@ -3515,7 +3515,7 @@ Each version is a set of versioned release packages; a new user can install ever
 | Content | Notes |
 |---|---|
 | Main program | A single static binary containing the kernel, CLI, Web and built-in capability packs; `apa version` outputs the version number, build commit, each module's schema version and each protocol version (HTTP API, Source execution contract, channel ext protocol, connector plugin interface, probability judgment protocol); built-in connector plugins are compiled into the main program |
-| Source programs and tool adapters | Precompiled and shipped in the package; register them with their in-package path |
+| Source programs and tool adapters | Precompiled and shipped in the package; register them with their in-package path. Each source's own user documentation (`sources/<source>/README*.md`, English first with a `zh-CN` version where there is one) ships at the same path inside the package, so the owner can read it without the source tree |
 | ext | Precompiled channel exts; `apa ext run <name>` runs them directly. Once the corresponding built-in channel is ready, the channel ext is no longer shipped with releases. Export and forwarding clients are not shipped (implement them yourself, Decision 79); the ext protocol and `apa ext check` remain for programs you write yourself |
 | First harness plugin | Plugin package and installation instructions |
 | Deployment samples | Configuration samples for system service units, reverse proxies and tunnels |

@@ -31,6 +31,7 @@ func TestPackageContentsAndHashManifest(t *testing.T) {
 	}
 	for _, p := range []string{"bin/apa", "sources/rss-source", "sources/mail-himalaya",
 		"ext/telegram/ext.yaml", "ext/telegram/telegram-ext",
+		"sources/feishu/README.md", "sources/feishu/README.zh-CN.md",
 		"plugins/hermes/README.md", "plugins/hermes/plugin.yaml", "plugins/hermes/__init__.py",
 		"plugins/alma/README.md", "plugins/alma/manifest.json", "plugins/alma/main.mjs",
 		"plugins/alma/headless/declaration.json", "plugins/alma/headless/alma-headless-run",
@@ -169,6 +170,37 @@ func TestVerifyRejectsTestClockBinary(t *testing.T) {
 	}
 	if err := checkNoTestBuild(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Fatal("missing binary must fail")
+	}
+}
+
+// 各来源自己的用户文档随包放在仓库的同一路径：逐字节一致、进哈希清单，且不被当作二进制。
+func TestPackageShipsSourceReadmes(t *testing.T) {
+	root, dir := moduleRoot(t), buildPackage(t)
+	for _, rel := range []string{"sources/feishu/README.md", "sources/feishu/README.zh-CN.md"} {
+		want, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Errorf("package misses %s: %v", rel, err)
+			continue
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s differs from the repository copy", rel)
+		}
+	}
+	if err := CheckSums(dir); err != nil {
+		t.Fatalf("package with source readmes fails its own manifest: %v", err)
+	}
+	bins, err := packageBinaries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bins {
+		if strings.HasSuffix(b, ".md") {
+			t.Errorf("%s must not be treated as a binary", b)
+		}
 	}
 }
 
