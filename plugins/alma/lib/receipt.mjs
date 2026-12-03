@@ -16,8 +16,9 @@
  * `apa_delegate` derives it). The kernel decides where it lands: on the item when it is that
  * executor's open delegated child item, otherwise unattached with the item as `about`. A new session
  * that came back unattached with an `about` is then attached under that item, which creates the
- * delegated child item. A send to an existing session names no item: the kernel continues the
- * session where its earlier dispatch is (`--session`), and an item the message mentions is only `--about`.
+ * delegated child item. A send to an existing session carries only `--session` (no item, no assignee), as in Hermes: the
+ * kernel continues the session on the item its earlier dispatch is on, and refuses (logged, nothing recorded) a session
+ * that is on no item.
  */
 import crypto from "node:crypto";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
@@ -208,12 +209,9 @@ export function createReceiptCapturer({ runApaFn = runApa, baseEnv = process.env
         [
           "dispatch",
           "add",
-          ...(info.itemId && info.fresh ? [info.itemId] : []),
-          "--assignee",
-          info.executorId,
-          "--executor",
-          JSON.stringify(info.executor),
-          ...(info.itemId && !info.fresh ? ["--about", info.itemId] : []),
+          // A send carries only its session, like Hermes: the executor a send's own arguments give (no --profile/--provider)
+          // need not be the one that started the session, and the kernel finds that session's item by --session alone.
+          ...(info.fresh ? [...(info.itemId ? [info.itemId] : []), "--assignee", info.executorId, "--executor", JSON.stringify(info.executor)] : []),
           "--handle",
           JSON.stringify(info.handle),
           "--idempotency-key",

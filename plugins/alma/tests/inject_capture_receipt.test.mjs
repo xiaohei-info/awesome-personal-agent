@@ -225,8 +225,9 @@ test("a dispatch is one add the kernel places; a new session it leaves unattache
   calls.length = 0;
   await run("alma herdr send --pane hc:t24 'also for itm_0abc123def'", "");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][2], "--assignee");
-  assert.equal(flag(calls[0], "--about"), "itm_0abc123def");
+  assert.equal(calls[0][2], "--handle");
+  for (const f of ["--assignee", "--executor", "--about"]) assert.ok(!calls[0].includes(f), f);
+  assert.ok(!calls[0].includes("itm_0abc123def"));
   assert.equal(flag(calls[0], "--session"), "hc:t24");
 
   // recorded on the item it names: nothing to attach; a profile run carries the executor id apa_delegate derives for it
