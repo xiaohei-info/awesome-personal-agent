@@ -2,6 +2,42 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.1
+
+Compared with 0.2.0:
+
+### Agents and identity
+
+- **Native Alma plugin.** Alma is supported as a harness with parity to the Hermes plugin: plugin-market manifest, install script (the macOS update script switches the plugin link on upgrade), conversation capture that keeps only the user's input, a wake delivery mode chosen explicitly in the plugin settings, an opt-in prompt hint that prefers `apa delegate` for coding work, and receipts that record only real dispatches carrying a handle.
+- **One Hermes plugin.** The seven Hermes plugins are merged into a single self-contained `apa` plugin; its launch declaration uses a stable link so upgrades no longer change it.
+- **No identity through environment variables.** Keys come only from key files (`--as` > `APA_AGENT` > default login). `APA_URL` / `APA_TOKEN` are refused, background runs write the ledger with their owning Agent's own key, and `apa doctor` flags missing keys and says which Agent's key a default login used.
+- Native sub-agents no longer capture automatically; the standing instructions guide the Agent to record its own work, and now include a "close the loop in APA" line.
+- The main session ID is a setting; the harness is identified by the key binding.
+- `apa executors declaration migrate` hands executors from one declaration to another without losing ids, handles or overrides.
+
+### Calendar and sources
+
+- **External calendar subscriptions.** The new `ics-source` program pulls subscribed calendars, a new source handling mode "calendar only" puts events on the calendar without creating items, `source.pull` fetches immediately, and `GET /calendar/events` serves the calendar. `ics_allow_cidrs` lets the host allow specific networks (fake-IP or internal subscriptions).
+- The Web calendar page is redesigned around subscriptions; week and month cells keep readable titles.
+- Mail: blank lines inside a header no longer truncate it.
+
+### Items and inbound
+
+- **Items can become goals** with periodic follow-up (the `goal` capability pack, with CLI, API and Web).
+- Suggestions already in flight for the same conversation are carried into screening and batch handling, and attaching to an existing item no longer swallows the new object's own actions.
+- Delegation receipts that name a PR already registered by another item are stored normally; delegation reports are written to the owning item's discussion; delegation briefs carry the parent item's information.
+- Attention quiets only external channel deliveries.
+
+### Website and docs
+
+- The product homepage and guides default to English, with new SEO/GEO groundwork and comparison pages; the README (English and Chinese) is restructured and agent-first, with a workbench demo.
+- New guides for agents: an install guide, a Hermes plugin setup page and a harness integration checklist.
+
+### Upgrade notes
+
+- Agents must use key files; remove `APA_URL` / `APA_TOKEN` from agent environments and issue keys in Settings › Agents (details in [docs/appendix-b-api-cli.md](docs/appendix-b-api-cli.md) §B.6).
+- Hermes users: the seven plugins are replaced by one `apa` plugin; the update script switches an existing link.
+
 ## 0.2.0
 
 The first public release. Compared with 0.1.1:

@@ -1,6 +1,6 @@
 manifest_version: 2
 name: apa
-version: 0.2.0
+version: 0.2.1
 description: >-
   APA (awesome-personal-agent) workbench for Hermes, as one plugin: injects the owner's workbench context into each
   session, wraps the apa CLI as 34 native tools, records delegations and their results, captures conversation
