@@ -136,7 +136,7 @@ func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 			case strings.Contains(in, "urgent-mail"):
 				ans[i] = model.Answer{ID: q.ID, PYes: 0.90, Source: "classifier"} // 两题都高分 -> urgent
 			case strings.Contains(in, "ignore-mail"):
-				if strings.HasPrefix(q.Question, "这条来源事件需要今天之内") {
+				if isUrgentQuestion(q) {
 					ans[i] = model.Answer{ID: q.ID, PYes: 0.40, Source: "classifier"} // 落在不确定带，但 Q1 为否，不应触发 chat
 				} else {
 					ans[i] = model.Answer{ID: q.ID, PYes: 0.05, Source: "classifier"}
@@ -144,7 +144,7 @@ func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 			case strings.Contains(in, "both-undecided"):
 				ans[i] = model.Answer{ID: q.ID, PYes: 0.35, Source: "classifier"} // 两题都落不确定带 -> 交 chat
 			case strings.Contains(in, "q2-undecided"):
-				if strings.HasPrefix(q.Question, "这条来源事件需要今天之内") {
+				if isUrgentQuestion(q) {
 					ans[i] = model.Answer{ID: q.ID, PYes: 0.35, Source: "classifier"} // Q2 不确定 -> 交 chat
 				} else {
 					ans[i] = model.Answer{ID: q.ID, PYes: 0.90, Source: "classifier"} // Q1 直接通过
@@ -175,7 +175,7 @@ func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 	}
 	for i, q := range cls.batches[0] {
 		// 本人改过的判断标准整段代替第一题的内置判据；第二题用自己的判据。题面里的安全约定不受影响。
-		urgent := strings.HasPrefix(q.Question, "这条来源事件需要今天之内")
+		urgent := isUrgentQuestion(q)
 		if strings.Contains(q.Criteria, "昵称阿江") == false {
 			t.Fatalf("question %d: owner identity is shared by both questions: %q", i, q.Criteria)
 		}
@@ -256,7 +256,7 @@ source_rules:
 		ans := make([]model.Answer, len(qs))
 		for i, q := range qs {
 			p := 0.85
-			if strings.HasPrefix(q.Question, "这条来源事件需要今天之内") {
+			if isUrgentQuestion(q) {
 				p = 0.05
 			}
 			ans[i] = model.Answer{ID: q.ID, PYes: p, Source: "classifier"}
@@ -302,7 +302,7 @@ func TestJudgeInputAndUrgentBand(t *testing.T) {
 		ans := make([]model.Answer, len(qs))
 		for i, q := range qs {
 			p := 0.90
-			if strings.HasPrefix(q.Question, "这条来源事件需要今天之内") {
+			if isUrgentQuestion(q) {
 				p = 0.62
 			}
 			ans[i] = model.Answer{ID: q.ID, PYes: p, Source: "classifier"}
@@ -343,5 +343,84 @@ func TestJudgeInputAndUrgentBand(t *testing.T) {
 	}
 	if pv := OutboundPreview(ev, "to: me@example.test\n"); !strings.Contains(pv["full"].Material, "to: me@") || strings.Contains(pv["excerpt"].Material+pv["meta"].Material, "to: me@") {
 		t.Fatalf("recipients leave only with the full scope: %+v", pv)
+	}
+}
+
+// isUrgentQuestion tells question 2 (triage-urgent) apart from question 1 by the built-in question text.
+func isUrgentQuestion(q model.Question) bool {
+	return strings.HasPrefix(q.Question, "这条来源事件急吗")
+}
+
+// source_pipeline.urgent_prompt 整段代替第二题（急不急）的内置判据，不影响第一题；留空跟随内置判据（含直接点名 @ 本人或 Agent）；
+// 本人身份两题共用。
+func TestUrgentPromptReplacesOnlySecondQuestionCriteria(t *testing.T) {
+	for name, tc := range map[string]struct{ urgent, judge string }{
+		"follow built-in": {},
+		"custom urgent":   {urgent: "客户点名的都算急"},
+		"both custom":     {urgent: "客户点名的都算急", judge: "发票都算需要处理"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cls := &spyClassifier{fn: func(qs []model.Question) model.JudgeResult {
+				ans := make([]model.Answer, len(qs))
+				for i, q := range qs {
+					ans[i] = model.Answer{ID: q.ID, PYes: 0.90, Source: "classifier"}
+				}
+				return model.JudgeResult{Answers: ans, Healthy: true}
+			}}
+			e := setupUnifiedJudgeEnv(t, cls, nil, "", tc.judge)
+			if err := e.st.Update(bg, func(tx *store.Tx) error {
+				_, err := policy.Update(tx, owner.Actor, "test urgent prompt", func(p *policy.Policy) error {
+					p.SourcePipeline.UrgentPrompt = tc.urgent
+					return nil
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ingestOne(t, e, "src_chat", "chat", "ev_at", "chat.mention", "@小黑 这个也要 review 下")
+			if err := e.svc.Process(bg); err != nil {
+				t.Fatal(err)
+			}
+			if len(cls.batches) != 1 || len(cls.batches[0]) != 2 {
+				t.Fatalf("batches %+v", cls.batches)
+			}
+			var q1, q2 *model.Question
+			for i := range cls.batches[0] {
+				if q := &cls.batches[0][i]; isUrgentQuestion(*q) {
+					q2 = q
+				} else {
+					q1 = q
+				}
+			}
+			if q1 == nil || q2 == nil {
+				t.Fatalf("want one question of each kind: %+v", cls.batches[0])
+			}
+			for _, q := range []*model.Question{q1, q2} {
+				if !strings.Contains(q.Criteria, "昵称阿江") {
+					t.Fatalf("owner identity is shared by both questions: %q", q.Criteria)
+				}
+			}
+			if !strings.Contains(q2.Question, "直接点名") {
+				t.Fatalf("question 2 asks about direct mentions too: %q", q2.Question)
+			}
+			if tc.urgent == "" {
+				if !strings.Contains(q2.Criteria, "已经恢复的告警") || !strings.Contains(q2.Criteria, "直接点名 @ 本人或 @ 本人的 Agent") {
+					t.Fatalf("empty urgent_prompt follows the built-in criteria with direct mentions: %q", q2.Criteria)
+				}
+			} else if !strings.HasPrefix(q2.Criteria, tc.urgent) || strings.Contains(q2.Criteria, "已经恢复的告警") {
+				t.Fatalf("urgent_prompt replaces question 2's criteria as a whole: %q", q2.Criteria)
+			}
+			if strings.Contains(q1.Criteria, "客户点名的都算急") {
+				t.Fatalf("urgent_prompt must not reach question 1: %q", q1.Criteria)
+			}
+			if tc.judge == "" && !strings.Contains(q1.Criteria, "值得进入处理队列") || tc.judge != "" && !strings.HasPrefix(q1.Criteria, tc.judge) {
+				t.Fatalf("question 1 keeps its own criteria: %q", q1.Criteria)
+			}
+			var ev domain.SourceEvent
+			_ = e.st.View(bg, func(tx *store.Tx) (err error) { ev, err = runner.Event(tx, "ev_at"); return })
+			if ev.QueueLevel != runner.LevelUrgent {
+				t.Fatalf("a high score on question 2 queues as urgent, got %s", ev.QueueLevel)
+			}
+		})
 	}
 }

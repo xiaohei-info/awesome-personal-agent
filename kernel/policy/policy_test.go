@@ -632,20 +632,27 @@ func TestSourcePipelineNormalizeAndLegacyMergeIgnored(t *testing.T) {
 	neg := -1
 	over := MaxPipelineRetries + 1
 	for name, mut := range map[string]func(*Policy){
-		"batch>max":      func(p *Policy) { p.SourcePipeline.BatchSize = MaxPipelineBatch + 1 },
-		"wait>max":       func(p *Policy) { p.SourcePipeline.WaitMinutes = MaxPipelineWait + 1 },
-		"max_batch>max":  func(p *Policy) { p.SourcePipeline.MaxBatch = MaxPipelineBatch + 1 },
-		"retries<0":      func(p *Policy) { p.SourcePipeline.MaxRetries = &neg },
-		"retries>max":    func(p *Policy) { p.SourcePipeline.MaxRetries = &over },
-		"daily>max":      func(p *Policy) { p.SourcePipeline.DailyBatchLimit = MaxPipelineDailyBatches + 1 },
-		"judge too long": func(p *Policy) { p.SourcePipeline.JudgePrompt = strings.Repeat("a", MaxPipelinePrompt+1) },
-		"batch too long": func(p *Policy) { p.SourcePipeline.BatchPrompt = strings.Repeat("a", MaxPipelinePrompt+1) },
+		"batch>max":       func(p *Policy) { p.SourcePipeline.BatchSize = MaxPipelineBatch + 1 },
+		"wait>max":        func(p *Policy) { p.SourcePipeline.WaitMinutes = MaxPipelineWait + 1 },
+		"max_batch>max":   func(p *Policy) { p.SourcePipeline.MaxBatch = MaxPipelineBatch + 1 },
+		"retries<0":       func(p *Policy) { p.SourcePipeline.MaxRetries = &neg },
+		"retries>max":     func(p *Policy) { p.SourcePipeline.MaxRetries = &over },
+		"daily>max":       func(p *Policy) { p.SourcePipeline.DailyBatchLimit = MaxPipelineDailyBatches + 1 },
+		"judge too long":  func(p *Policy) { p.SourcePipeline.JudgePrompt = strings.Repeat("a", MaxPipelinePrompt+1) },
+		"urgent too long": func(p *Policy) { p.SourcePipeline.UrgentPrompt = strings.Repeat("a", MaxPipelinePrompt+1) },
+		"batch too long":  func(p *Policy) { p.SourcePipeline.BatchPrompt = strings.Repeat("a", MaxPipelinePrompt+1) },
 	} {
 		q := Default()
 		mut(&q)
 		if _, err := normalize(q); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: got %v, want ErrInvalid", name, err)
 		}
+	}
+	// The limit counts characters, not bytes: exactly MaxPipelinePrompt CJK characters is accepted.
+	q := Default()
+	q.SourcePipeline.UrgentPrompt = strings.Repeat("急", MaxPipelinePrompt)
+	if _, err := normalize(q); err != nil {
+		t.Fatalf("urgent_prompt at the limit: %v", err)
 	}
 	raw := `{"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0},"permission_cap":{"default":"read","by_harness":{}},"merge_judge":"same","merge":{"batch_size":50,"prompt":"old"}}`
 	if _, _, err := decode(raw); err != nil {

@@ -230,7 +230,7 @@ var (
 	}
 )
 
-// sourcePipelineSections 是设置 › 来源处理（§9.3，取代原合并设置）：执行 Agent、队列参数与两份可调提示词。
+// sourcePipelineSections 是设置 › 来源处理（§9.3，取代原合并设置）：执行者、队列参数与可调的判据、本人身份和处理说明。
 var sourcePipelineSections = []section{
 	{key: "source_pipeline", group: agents, page: "/settings/source-pipeline",
 		get: func(p *kpolicy.Policy) any { return p.SourcePipeline },
@@ -244,6 +244,7 @@ var sourcePipelineSections = []section{
 			}
 			v.Executor = strings.TrimSpace(v.Executor)
 			v.JudgePrompt = strings.TrimSpace(v.JudgePrompt)
+			v.UrgentPrompt = strings.TrimSpace(v.UrgentPrompt)
 			v.OwnerIdentity = strings.TrimSpace(v.OwnerIdentity)
 			v.BatchPrompt = strings.TrimSpace(v.BatchPrompt)
 			p.SourcePipeline = v

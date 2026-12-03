@@ -577,7 +577,8 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 }
 
 // judgeCalls 构造统一 judge 的两道是非题（§9.3）：内置包 inbound-triage 的 triage-screen 问"要不要处理"（未定按 yes），
-// triage-urgent 问"急不急"（未定按 no）。来源处理设置里可编辑的判据只用于第一题，本人身份两题共用。
+// triage-urgent 问"急不急"（未定按 no）。来源处理设置里的 judge_prompt 只代替第一题的判据，urgent_prompt 只代替第二题的判据，
+// 本人身份两题共用。
 // It reads the mail recipients and the conversation's in-flight items (session_items, §9.3) from the ledger; the batch
 // prefetch and the per-event judge both build their questions here, so their fingerprints match.
 func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.SourceEvent, hint string, o domain.Outbound, pol policy.Policy) (q1, q2 direct.JudgeCall, err error) {
@@ -611,7 +612,7 @@ func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.S
 	q2 = direct.JudgeCall{
 		Pack: DefaultPack, Template: UrgentTemplate, Use: UseUrgent,
 		Input: in, MaterialSource: mat,
-		Subject: ev.ID, Source: src.ID, Scope: scope, Identity: pol.SourcePipeline.OwnerIdentity,
+		Subject: ev.ID, Source: src.ID, Scope: scope, Criteria: pol.SourcePipeline.UrgentPrompt, Identity: pol.SourcePipeline.OwnerIdentity,
 	}
 	return q1, q2, nil
 }

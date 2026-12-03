@@ -20,6 +20,7 @@ export interface SourcePipeline {
   max_retries?: number;
   daily_batch_limit?: number;
   judge_prompt?: string;
+  urgent_prompt?: string;
   owner_identity?: string;
   batch_prompt?: string;
   thread_window_minutes?: number;
@@ -32,6 +33,7 @@ export const DEFAULT_RETRIES = 2;
 export const DEFAULT_THREAD_MINUTES = 1440;
 const MAX_PROMPT = 12000;
 const JUDGE_PACK = "/packs/inbound-triage/prompts/triage-screen";
+const URGENT_PACK = "/packs/inbound-triage/prompts/triage-urgent";
 const BATCH_PACK = "/packs/inbound-triage/prompts/source-batch";
 
 type SavePipeline = (fields: Partial<SourcePipeline>) => Promise<number>;
@@ -82,6 +84,14 @@ export function SettingsSourcePipelinePage() {
             packPath={JUDGE_PACK}
             field="criteria"
             onSave={(text) => save({ judge_prompt: text })}
+          />
+          <PromptCard
+            title={t.urgentTitle}
+            hint={t.urgentHint}
+            value={sp.urgent_prompt ?? ""}
+            packPath={URGENT_PACK}
+            field="criteria"
+            onSave={(text) => save({ urgent_prompt: text })}
           />
           <IdentityCard sp={sp} save={save} />
           <PromptCard
