@@ -121,7 +121,7 @@ export const CHANNEL_PREFIX = "channel:";
 const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSay; askCode: AskSay; runFault: FaultSay; notice: NoticeSay; captureSource: string } = {
   phase: { proposed: { label: "建议" }, open: { label: "进行中" }, waiting: { label: "等待中" }, needs_input: { label: "等你决定" }, review: { label: "待验收" }, done: { label: "已完成" }, dropped: { label: "已放弃" } },
   priority: { low: { label: "低" }, normal: { label: "普通" }, high: { label: "高" }, urgent: { label: "紧急" } },
-  itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" } },
+  itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" }, goal: { label: "目标" }, goal_round: { label: "目标跟进" } },
   waiting: { human: { label: "等某人" }, executor: { label: "等执行者" }, external: { label: "等外部回复" }, time: { label: "等到某个时间" } },
   relation: { relates: { label: "相关" }, parent: { label: "上级" }, blocks: { label: "阻塞" }, derived_from: { label: "由此派生" }, supersedes: { label: "取代" }, basis: { label: "依据" }, output: { label: "产出" }, minutes: { label: "纪要" } },
   projectStatus: { active: { label: "进行中" }, paused: { label: "暂停" }, archived: { label: "已归档" } },
@@ -377,6 +377,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     brief: { label: "简报" },
     review: { label: "复盘" },
     routine: { label: "例行任务" },
+    goal: { label: "目标跟进" },
     "follow-up": { label: "跟进提醒" },
     "decision-card": { label: "决策卡片" },
     "background-run": { label: "Agent 后台运行" },
@@ -391,6 +392,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     "brief/scheduled-brief": { label: "按时写简报" },
     "review/scheduled-review": { label: "按时写复盘" },
     "routine/scheduled-routine": { label: "按时做例行任务" },
+    "goal/goal-round": { label: "按时跟进目标" },
     "guideline-draft/guideline-check": { label: "项目缺规范时起草一份" },
     "delegation-verify/verify-report": { label: "执行者交回结果时问我要不要核实" },
     "inbound-triage/github-issue": { label: "新 issue 交给模型筛" },
@@ -406,6 +408,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     title: { label: "标题" }, project: { label: "项目" }, created_at: { label: "创建时间" }, updated_at: { label: "更新时间" },
     phase: { label: "阶段" }, summary: { label: "摘要" }, tag: { label: "标签" }, tags: { label: "标签" }, deadline: { label: "截止" },
     planned_for: { label: "计划日期" }, priority: { label: "优先级" }, "spec.period": { label: "周期" }, "spec.result": { label: "结果" },
+    "spec.watch": { label: "盯什么" }, "spec.state.status": { label: "最新状态" }, "spec.state.strategy": { label: "当前策略" }, "spec.state.next_focus": { label: "下轮重点" },
   },
   askCode: {
     task_incomplete: () => "Agent 跑完了，但结果没有写回这件事（没落账）",
@@ -420,6 +423,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     hosted_missing: (p) => `托管文档 ${p?.path ?? ""} 在仓库里找不到了`,
     verify_delegation: (p) => `「${p?.title ?? ""}」交回说做完了，要不要采信？`,
     followup_rounds_used: (p) => `「${p?.title ?? ""}」已提醒 ${p?.rounds ?? ""} 轮仍没进展，怎么办？`,
+    goal_wrap_up: (p) => p?.why === "deadline" ? `「${p?.title ?? ""}」已经到期，还要继续跟进吗？` : p?.why === "condition" ? `「${p?.title ?? ""}」看起来已经达到收口条件，要收尾吗？` : `「${p?.title ?? ""}」连续 ${p?.rounds ?? ""} 轮没有推进，还要继续跟进吗？`,
   },
   notice: {
     task_refused: { say: (p) => `没能开始：${p?.detail ?? "配置不允许"}` },
@@ -548,7 +552,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
 const en: typeof zh = {
   phase: { proposed: { label: "Proposed" }, open: { label: "Open" }, waiting: { label: "Waiting" }, needs_input: { label: "Needs you" }, review: { label: "To review" }, done: { label: "Done" }, dropped: { label: "Dropped" } },
   priority: { low: { label: "Low" }, normal: { label: "Normal" }, high: { label: "High" }, urgent: { label: "Urgent" } },
-  itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" } },
+  itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" }, goal: { label: "Goal" }, goal_round: { label: "Goal check-in" } },
   waiting: { human: { label: "A person" }, executor: { label: "An executor" }, external: { label: "An outside reply" }, time: { label: "A point in time" } },
   relation: { relates: { label: "Related" }, parent: { label: "Parent" }, blocks: { label: "Blocks" }, derived_from: { label: "Derived from" }, supersedes: { label: "Supersedes" }, basis: { label: "Basis" }, output: { label: "Output" }, minutes: { label: "Minutes" } },
   projectStatus: { active: { label: "Active" }, paused: { label: "Paused" }, archived: { label: "Archived" } },
@@ -803,6 +807,7 @@ const en: typeof zh = {
     brief: { label: "Brief" },
     review: { label: "Review" },
     routine: { label: "Routine" },
+    goal: { label: "Goal follow-up" },
     "follow-up": { label: "Follow-up reminders" },
     "decision-card": { label: "Decision cards" },
     "background-run": { label: "Agent background runs" },
@@ -817,6 +822,7 @@ const en: typeof zh = {
     "brief/scheduled-brief": { label: "Write briefs on schedule" },
     "review/scheduled-review": { label: "Write reviews on schedule" },
     "routine/scheduled-routine": { label: "Run routines on schedule" },
+    "goal/goal-round": { label: "Follow up goals on schedule" },
     "guideline-draft/guideline-check": { label: "Draft a guideline when a project has none" },
     "delegation-verify/verify-report": { label: "Ask me whether to verify executor results" },
     "inbound-triage/github-issue": { label: "New issues go to the screening model" },
@@ -832,6 +838,7 @@ const en: typeof zh = {
     title: { label: "Title" }, project: { label: "Project" }, created_at: { label: "Created" }, updated_at: { label: "Updated" },
     phase: { label: "Phase" }, summary: { label: "Summary" }, tag: { label: "Tag" }, tags: { label: "Tags" }, deadline: { label: "Deadline" },
     planned_for: { label: "Planned for" }, priority: { label: "Priority" }, "spec.period": { label: "Period" }, "spec.result": { label: "Result" },
+    "spec.watch": { label: "Watching" }, "spec.state.status": { label: "Latest" }, "spec.state.strategy": { label: "Current strategy" }, "spec.state.next_focus": { label: "Next focus" },
   },
   askCode: {
     task_incomplete: () => "The Agent finished, but its result was not written back (not recorded)",
@@ -846,6 +853,7 @@ const en: typeof zh = {
     hosted_missing: (p) => `The hosted document ${p?.path ?? ""} is gone from the repo`,
     verify_delegation: (p) => `"${p?.title ?? ""}" was reported done. Accept the result?`,
     followup_rounds_used: (p) => `"${p?.title ?? ""}" had ${p?.rounds ?? ""} reminders and no progress. What now?`,
+    goal_wrap_up: (p) => p?.why === "deadline" ? `"${p?.title ?? ""}" has reached its deadline. Keep following up?` : p?.why === "condition" ? `"${p?.title ?? ""}" seems to have reached its end condition. Wrap it up?` : `"${p?.title ?? ""}" made no progress for ${p?.rounds ?? ""} rounds in a row. Keep following up?`,
   },
   notice: {
     task_refused: { say: (p) => `Couldn't start: ${p?.detail ?? "not allowed by settings"}` },
