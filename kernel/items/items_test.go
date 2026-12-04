@@ -8,6 +8,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1333,4 +1334,46 @@ func TestLegacyDecideWithoutProjectsAcceptsAnywhere(t *testing.T) {
 func withProjects(c policy.Card, projects ...string) policy.Card {
 	c.DecideProjects = projects
 	return c
+}
+
+// An edit that leaves the body and summary alone does not store them again in before (they are listed in
+// unchanged); revert, the fold check and items.Change still see the full earlier state. Payloads written before
+// this change carry the full before and decode as they are.
+func TestEditEventLeavesUnchangedBodyOutOfBefore(t *testing.T) {
+	e := setup(t)
+	body := strings.Repeat("long body line\n", 400)
+	id := e.create(t, owner, map[string]any{"phase": "open", "body": body, "summary": "one line"})
+	e.must(t, agent("wrk", authz.LevelDelegate), "item.update", map[string]any{"id": id, "status_label": "review"})
+	es := e.events(t)
+	last := es[len(es)-1]
+	if strings.Count(string(last.Payload), "long body line") != 400 {
+		t.Fatalf("body must be stored once (in item), payload %d bytes", len(last.Payload))
+	}
+	var raw struct {
+		Before    map[string]any `json:"before"`
+		Unchanged []string       `json:"unchanged"`
+	}
+	if err := json.Unmarshal(last.Payload, &raw); err != nil || raw.Before["body"] != nil || raw.Before["summary"] != nil || !slices.Equal(raw.Unchanged, []string{"body", "summary"}) {
+		t.Fatalf("before = %v unchanged = %v", raw.Before, raw.Unchanged)
+	}
+	before, after, err := Change(last.Payload)
+	if err != nil || before.Body != body || before.Summary != "one line" || before.StatusLabel != "" || after.StatusLabel != "review" {
+		t.Fatalf("Change: %+v %v", before, err)
+	}
+	e.must(t, owner, "item.revert", map[string]any{"id": id, "event": last.Seq})
+	if it := e.get(t, id); it.Body != body || it.Summary != "one line" || it.StatusLabel != "" {
+		t.Fatalf("revert lost the body or kept the edit: %+v", it)
+	}
+	// Changing the body keeps the old body in before.
+	e.must(t, owner, "item.update", map[string]any{"id": id, "body": "short"})
+	es = e.events(t)
+	if before, _, _ := Change(es[len(es)-1].Payload); before.Body != body {
+		t.Fatal("a changed body must stay in before")
+	}
+	// The old format: full before, no unchanged.
+	old := []byte(`{"op":"update","before":{"id":"x","title":"t","body":"b0","status_label":""},"item":{"id":"x","title":"t","body":"b0","status_label":"s"}}`)
+	if before, after, err := Change(old); err != nil || before.Body != "b0" || after.StatusLabel != "s" {
+		t.Fatalf("old payload: %+v %v", before, err)
+	}
+	e.verify(t)
 }
