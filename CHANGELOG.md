@@ -2,6 +2,29 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.4
+
+Compared with 0.2.3:
+
+### Inbound and judgment
+
+- **A direct @ in a chat goes straight to the urgent queue.** A source rule may now declare `urgent: true` (only with `then: proposed`); its events enter the queue as urgent without a model request, even while models are paused or no outbound scope is chosen. The built-in rule `chat-mention` does this for `chat.mention`: every chat source emits it for a direct mention of you or your Agent (not @all), so a short "please take a look" is no longer dropped or left in the batch by the judge.
+- **`feishu-source` recognizes direct mentions.** It reads the bot's own id once per pull (a failure is reported on stderr and the pull goes on) and emits `chat.mention` for messages that mention the bot or an id or name listed in the new keys `mention_ids` / `mention_names`, and `chat.message` otherwise.
+- **Short replies carry the message they answer.** A reply that did not attach to an item carries the first earlier event of the same source that shares a correlation key as `reply_to` (sender, time, up to 300 characters, within the chosen outbound scope), with a criteria note on the first question, so "fixed" or "done" is judged against the original message.
+- **Group chats share in-flight items across senders.** For chat sources, the in-flight items given to the judge and listed in the batch prompt come from every event of the same source and conversation, regardless of sender or correlation keys.
+
+### Performance and storage
+
+- **Pages open faster.** Reads use a pool of read-only connections beside the single writer, hot reads go through new indexes, responses over 1 KiB are gzip-compressed and Web assets are cached; trails and replays leave step payloads out unless asked for, list reads can leave bodies out, and the item page reads each resource once.
+- **The ledger stops growing without bound.** Finished source fetches and idempotency records expire after 7 days, reusable model results after 14, run directories default to 7 days, sources without their own term purge ignored originals after 7 days and other handled ones after 30, ignored events leave the search index, and `apa backup create` and `update.sh` keep the newest 5 backups.
+
+### Upgrade notes
+
+- **Ledger structure version 20** (indexes only; no table, column or row is changed). An older binary cannot open the upgraded ledger: roll back only with the pre-upgrade snapshot.
+- The first purge after the upgrade (at start) applies the new retention terms, and the first search sync removes ignored events from the index. Older backups beyond the newest 5 in `<APA_HOME>/backups/` are removed by the next `apa backup create` or upgrade.
+- New `item.updated` / `item.phase_changed` events leave an unchanged `body` and `summary` out of `before` and list them in `unchanged`; stored events are not rewritten.
+- `chat.mention` from any chat source now skips the model and is queued as urgent. A custom chat script that used `chat.mention` for notes to yourself or new conversations should emit `chat.window` for those, or override the rule with a same-name pack. Details are in B.6 of `docs/appendix-b-api-cli.md`.
+
 ## 0.2.3
 
 Compared with 0.2.2:

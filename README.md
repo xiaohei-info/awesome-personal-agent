@@ -1,7 +1,7 @@
 # APA
 
 [![CI](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.3-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
+[![Version](https://img.shields.io/badge/version-0.2.4-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [Website](https://xiaohei-info.github.io/awesome-personal-agent/) | [Quickstart](#quickstart) | [Guides](https://xiaohei-info.github.io/awesome-personal-agent/#guides)
@@ -42,13 +42,13 @@ The [install guide for Agents](docs/user/install-for-agents.md) downloads and ve
 
 ### Manual installation
 
-Download `apa-0.2.3-<os>-<arch>.tar.gz` and `SHA256SUMS` from
+Download `apa-0.2.4-<os>-<arch>.tar.gz` and `SHA256SUMS` from
 [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) (Linux/macOS, `amd64`/`arm64`). Each archive
 contains `bin/apa`, source programs, the Telegram ext, Hermes and Alma plugins, deployment samples, and user docs:
 
 ```bash
-grep " apa-0.2.3-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # verify archive (Linux: sha256sum -c)
-tar -xzf apa-0.2.3-darwin-arm64.tar.gz && cd apa-0.2.3-darwin-arm64
+grep " apa-0.2.4-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # verify archive (Linux: sha256sum -c)
+tar -xzf apa-0.2.4-darwin-arm64.tar.gz && cd apa-0.2.4-darwin-arm64
 shasum -a 256 -c SHA256SUMS                                               # verify unpacked files
 export PATH="$PWD/bin:$PATH"                                              # or copy bin/apa onto your PATH
 apa version
