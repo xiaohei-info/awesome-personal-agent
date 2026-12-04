@@ -572,3 +572,91 @@ func TestFilterItemsDateRange(t *testing.T) {
 		}
 	}
 }
+
+// Ignored source events stay out of the index (S4): an event ignored when it is synced is never indexed, one
+// ignored after it was indexed leaves on the next sync, one put back returns; ignored events indexed before this
+// rule are removed once. Their originals stay in the ledger.
+func TestIgnoredSourceEventsLeaveTheIndex(t *testing.T) {
+	e := setup(t)
+	indexed := func() (ids []string) {
+		e.st.View(bg, func(tx *store.Tx) error {
+			r, err := tx.Query("SELECT object FROM search_doc WHERE type = 'source' ORDER BY object")
+			if err != nil {
+				return err
+			}
+			defer r.Close()
+			for r.Next() {
+				var id string
+				r.Scan(&id)
+				ids = append(ids, id)
+			}
+			return r.Err()
+		})
+		return ids
+	}
+	update := func(f func(tx *store.Tx) error) {
+		t.Helper()
+		if err := e.st.Update(bg, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idOf := func(tx *store.Tx, subject string) string {
+		var id string
+		r, _ := tx.Query("SELECT id FROM sources_runner_event WHERE subject = ?", subject)
+		defer r.Close()
+		r.Next()
+		r.Scan(&id)
+		return id
+	}
+	var keep, drop, late string
+	update(func(tx *store.Tx) error {
+		for _, s := range []string{"keep", "drop", "late"} {
+			if err := runner.AppendInternal(tx, domain.Source{ID: "src_1"}, domain.SourceEvent{ID: s, Type: "n", Subject: s, Summary: "s", OccurredAt: e.now}); err != nil {
+				return err
+			}
+		}
+		keep, drop, late = idOf(tx, "keep"), idOf(tx, "drop"), idOf(tx, "late")
+		return runner.SetDisposition(tx, drop, domain.DispositionIgnored, "", "")
+	})
+	update(Sync)
+	if got := indexed(); !slices.Equal(got, sorted(keep, late)) {
+		t.Fatalf("after first sync %v", got)
+	}
+	// Ignored later: a disposition event on the source event makes the next sync re-read it.
+	update(func(tx *store.Tx) error {
+		if err := runner.SetDisposition(tx, late, domain.DispositionIgnored, "", ""); err != nil {
+			return err
+		}
+		_, err := eventlog.Append(tx, domain.Event{Type: "inbound.disposed", Object: late, Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:inbound", Via: domain.ViaClock}, Payload: json.RawMessage(`{}`), At: e.now})
+		return err
+	})
+	update(Sync)
+	if got := indexed(); !slices.Equal(got, []string{keep}) {
+		t.Fatalf("after ignore %v", got)
+	}
+	// Put back: indexed again.
+	update(func(tx *store.Tx) error {
+		if err := runner.RestoreIgnored(tx, late); err != nil {
+			return err
+		}
+		_, err := eventlog.Append(tx, domain.Event{Type: "inbound.disposed", Object: late, Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:inbound", Via: domain.ViaClock}, Payload: json.RawMessage(`{}`), At: e.now})
+		return err
+	})
+	update(Sync)
+	if got := indexed(); !slices.Equal(got, sorted(keep, late)) {
+		t.Fatalf("after restore %v", got)
+	}
+	// An ignored event indexed by an older build is removed once.
+	update(func(tx *store.Tx) error {
+		if err := put(tx, Doc{Type: TypeSource, ID: drop, Title: "drop"}, meta{typ: TypeSource}); err != nil {
+			return err
+		}
+		return setCursor(tx, "ignored", 0)
+	})
+	update(Sync)
+	if got := indexed(); !slices.Equal(got, sorted(keep, late)) {
+		t.Fatalf("after cleanup %v", got)
+	}
+}
+
+func sorted(s ...string) []string { slices.Sort(s); return s }

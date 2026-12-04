@@ -4,7 +4,8 @@
 //   - 索引是账本的派生数据：只读各模块的投影，只写本包自己的表，随时可以丢弃重建；不参与任何写入判定。
 //   - 增量同步按序号折叠：事件日志游标之后被动到的项目、事项、材料逐个从投影重读；来源事件按来源事件表的序号追加。
 //     命令模块不知道索引的存在；只有物理删除经 Forget 当场清掉（被删对象不再有新事件）。
-//   - 自有型材料索引正文；托管型与链接型只索引标题、位置、标签。来源事件只索引标题与摘要，对话捕获不进。
+//   - 自有型材料索引正文；托管型与链接型只索引标题、位置、标签。来源事件只索引标题与摘要，对话捕获与被忽略的不进
+//     （转为忽略时移出，放回时再进；§7.1）。
 //   - 查询见 find.go：任一词命中、bm25 字段加权、阶段与时间与当前项目系数；不调模型，同一查询同一账本结果相同。
 package search
 
@@ -199,8 +200,10 @@ func Sync(tx *store.Tx) error {
 			return err
 		}
 	case cur < head:
+		// Source events (sev_) are appended by syncSources; an event on one means its disposition may have changed:
+		// it leaves the index when ignored and comes back when put back.
 		r, err := tx.Query(`SELECT DISTINCT object FROM eventlog_event WHERE seq > ? AND seq <= ?
-			AND (object LIKE 'itm\_%' ESCAPE '\' OR object LIKE 'prj\_%' ESCAPE '\' OR object LIKE 'mat\_%' ESCAPE '\')`, cur, head)
+			AND (object LIKE 'itm\_%' ESCAPE '\' OR object LIKE 'prj\_%' ESCAPE '\' OR object LIKE 'mat\_%' ESCAPE '\' OR object LIKE 'sev\_%' ESCAPE '\')`, cur, head)
 		if err != nil {
 			return err
 		}
@@ -225,7 +228,27 @@ func Sync(tx *store.Tx) error {
 	if err := setCursor(tx, "events", head); err != nil {
 		return err
 	}
+	if err := dropIgnored(tx); err != nil {
+		return err
+	}
 	return syncSources(tx)
+}
+
+// dropIgnored removes, once, the ignored source events indexed before they were kept out of the index (the
+// "ignored" cursor records that it ran). Ignored events are noise in search; their originals stay in the ledger.
+func dropIgnored(tx *store.Tx) error {
+	done, err := cursor(tx, "ignored")
+	if err != nil || done != 0 {
+		return err
+	}
+	if err := removeWhere(tx, `type = ? AND object IN (SELECT id FROM sources_runner_event WHERE disposition = 'ignored')`, TypeSource); err != nil {
+		return err
+	}
+	// Deleted rows stay in the full-text segments until they are merged: merge once so the space is reclaimed.
+	if _, err := tx.Exec(`INSERT INTO search_index(search_index) VALUES ('optimize')`); err != nil {
+		return err
+	}
+	return setCursor(tx, "ignored", 1)
 }
 
 // rebuild 重建项目、事项、材料三类（来源事件另有游标）。
@@ -392,7 +415,9 @@ func materialDoc(tx *store.Tx, m materials.Material) (Doc, meta, error) {
 }
 
 func sourceDoc(tx *store.Tx, id string) (Doc, meta, bool, error) {
-	r, err := tx.Query("SELECT source_id, type, subject, summary, occurred_at FROM sources_runner_event WHERE id = ?", id)
+	// Ignored events and chat captures are not indexed (see syncSources).
+	r, err := tx.Query(`SELECT source_id, type, subject, summary, occurred_at FROM sources_runner_event WHERE id = ?
+		AND disposition <> 'ignored' AND source_id NOT LIKE 'capture:%'`, id)
 	if err != nil {
 		return Doc{}, meta{}, false, err
 	}
@@ -408,7 +433,8 @@ func sourceDoc(tx *store.Tx, id string) (Doc, meta, bool, error) {
 	return Doc{Type: TypeSource, ID: id, Title: subject, Summary: summary}, meta{typ: TypeSource, kind: typ, updated: at}, true, nil
 }
 
-// syncSources 追加来源事件表里游标之后的事件（标题与摘要不会再变）；游标超过表头时重建。对话捕获不进索引。
+// syncSources 追加来源事件表里游标之后的事件（标题与摘要不会再变）；游标超过表头时重建。对话捕获不进索引，
+// ignored events neither (a later disposition change re-reads the event through Sync's event scan).
 func syncSources(tx *store.Tx) error {
 	head, err := maxSeq(tx, "sources_runner_event")
 	if err != nil {
@@ -428,7 +454,7 @@ func syncSources(tx *store.Tx) error {
 		cur = 0
 	}
 	r, err := tx.Query(`SELECT id, type, subject, summary, occurred_at FROM sources_runner_event
-		WHERE seq > ? AND seq <= ? AND source_id NOT LIKE 'capture:%' ORDER BY seq`, cur, head)
+		WHERE seq > ? AND seq <= ? AND source_id NOT LIKE 'capture:%' AND disposition <> 'ignored' ORDER BY seq`, cur, head)
 	if err != nil {
 		return err
 	}
