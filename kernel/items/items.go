@@ -252,6 +252,18 @@ func List(tx *store.Tx, f Filter) ([]domain.Item, error) {
 	return query(tx, where+"ORDER BY id", args...)
 }
 
+// InPhases returns the items in any of phases, ordered by id like List; it reads through items_phase, not the whole table.
+func InPhases(tx *store.Tx, phases ...domain.Phase) ([]domain.Item, error) {
+	if len(phases) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(phases))
+	for i, p := range phases {
+		args[i] = string(p)
+	}
+	return query(tx, "WHERE phase IN (?"+strings.Repeat(", ?", len(phases)-1)+") ORDER BY id", args...)
+}
+
 // ByOriginSource 返回 origin.source 为 source 的事项，新建在前，至多 50 条（委派历史按例行任务实例取同一序列，§6.17）。
 func ByOriginSource(tx *store.Tx, source string) ([]domain.Item, error) {
 	return query(tx, `WHERE json_extract(data, '$.origin.source') = ? ORDER BY created_at DESC, id LIMIT 50`, source)

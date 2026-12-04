@@ -434,6 +434,39 @@ func ObjectsOfType(tx *store.Tx, typ string) (map[string]bool, error) {
 	return out, err
 }
 
+// Latest is an object's newest live event among some types (LatestOf).
+type Latest struct {
+	Seq  int64
+	Flag bool // the object has a live event of the flag type
+}
+
+// LatestOf returns, for each of objects that has a live event (imported ones skipped) whose type is in types, the
+// sequence number of the newest such event and whether one of them has type flag. It reads through
+// eventlog_event_object and does not decode payloads.
+func LatestOf(tx *store.Tx, objects, types []string, flag string) (map[string]Latest, error) {
+	out := map[string]Latest{}
+	if len(objects) == 0 || len(types) == 0 {
+		return out, nil
+	}
+	args := []any{flag}
+	for _, o := range objects {
+		args = append(args, o)
+	}
+	for _, t := range types {
+		args = append(args, t)
+	}
+	err := queryRows(tx, func(r *store.Rows) error {
+		var o string
+		var seq, flag int64
+		if err := r.Scan(&o, &seq, &flag); err != nil {
+			return err
+		}
+		out[o] = Latest{Seq: seq, Flag: flag != 0}
+		return nil
+	}, "SELECT object, MAX(seq), MAX(type = ?) FROM eventlog_event WHERE object IN (?"+strings.Repeat(", ?", len(objects)-1)+") AND type IN (?"+strings.Repeat(", ?", len(types)-1)+")"+live+" GROUP BY object", args...)
+	return out, err
+}
+
 // HasType reports whether object has an event of type typ.
 func HasType(tx *store.Tx, object, typ string) (bool, error) {
 	var n int64
