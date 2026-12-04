@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -826,4 +827,30 @@ func TestRenderStoresBodyOnce(t *testing.T) {
 	if storedContent("<!-- h -->", "") != "<!-- h -->\n\n\n" || storedContent("<!-- h -->\n\n\n", "") != "<!-- h -->\n\n\n" {
 		t.Fatal("empty body")
 	}
+}
+
+// PruneRenders empties old render records but keeps their hashes: a checkout several versions behind is still stale
+// (not a hand edit), and a render that comes back is filled in again.
+func TestPrunedRenderHashStillStale(t *testing.T) {
+	e := setup(t)
+	e.guideline(t, e.prj, projGuideline)
+	oldest := e.view(t)
+	for i := 1; i <= KeepRenders+1; i++ {
+		e.guideline(t, e.prj, fmt.Sprintf("%s\n\n## v%d\n\n- rule %d", projGuideline, i, i))
+	}
+	var n int64
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) { n, err = PruneRenders(tx); return }); err != nil || n == 0 {
+		t.Fatalf("prune: %d, %v", n, err)
+	}
+	if v := e.check(t, observer, oldest.Content); v.State != StateStale || v.Exit != ExitStale {
+		t.Fatalf("a pruned rendering must still be stale, not drift: %+v", v)
+	}
+	if len(e.needsInput(t)) != 0 {
+		t.Fatal("stale must not raise needs_input")
+	}
+	e.guideline(t, e.prj, projGuideline)
+	if got := e.view(t); got.Hash != oldest.Hash || !strings.Contains(got.Content, "先写测试") {
+		t.Fatalf("a pruned rendering that comes back must be whole again: %q", got.Content)
+	}
+	e.noErrors(t)
 }

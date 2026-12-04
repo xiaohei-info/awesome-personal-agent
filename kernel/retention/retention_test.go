@@ -489,11 +489,15 @@ func TestSweepExpiresProcessRecords(t *testing.T) {
 		"SELECT id FROM outcall_run":                        {"run_bg_old", "run_src_live", "run_src_new"},
 		"SELECT key FROM command_idem":                      {"\x00last-ok", "defaults:capture:prj_1", "req-new"},
 		"SELECT fingerprint FROM direct_result":             {"fp_new"},
-		"SELECT hash FROM agentsmd_render WHERE repo = 'r'": {"h1", "h3", "h4", "h5"},
+		"SELECT hash FROM agentsmd_render WHERE repo = 'r'": {"h1", "h2", "h3", "h4", "h5"},
 	} {
 		if got := ids(q); !slices.Equal(got, want) {
 			t.Errorf("%s = %q, want %q", q, got, want)
 		}
+	}
+	// The pruned render keeps its hash row but loses its text; the one an open drift refers to keeps both.
+	if got := ids("SELECT hash FROM agentsmd_render WHERE repo = 'r' AND content = '' AND body = ''"); !slices.Equal(got, []string{"h2"}) {
+		t.Errorf("emptied renders = %q, want [h2]", got)
 	}
 	if rep, _ := e.svc.Sweep(bg); rep.SourceRuns+rep.IdemKeys+rep.DirectResults+rep.Renders != 0 {
 		t.Fatalf("second sweep deleted again: %+v", rep)

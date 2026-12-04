@@ -253,8 +253,9 @@ func renderRepo(c *command.Ctx, tpl, project, repo string) (Render, bool, error)
 		return latest, false, nil
 	}
 	now := c.Now().UnixNano()
-	n, err := c.Tx.Exec("UPDATE agentsmd_render SET seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM agentsmd_render WHERE repo = ?), project = ?, rendered_at = ? WHERE repo = ? AND hash = ?",
-		repo, project, now, repo, r.Hash)
+	// The same hash is the same text, so a record whose content PruneRenders emptied is filled in again here.
+	n, err := c.Tx.Exec("UPDATE agentsmd_render SET seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM agentsmd_render WHERE repo = ?), project = ?, content = ?, body = ?, head = ?, tail = ?, sources = ?, rendered_at = ? WHERE repo = ? AND hash = ?",
+		repo, project, strings.TrimSuffix(r.Content, "\n\n"+r.body+"\n"), r.body, r.head, r.tail, r.Sources, now, repo, r.Hash)
 	if err != nil {
 		return r, false, err
 	}
@@ -292,11 +293,13 @@ func storedContent(content, body string) string {
 // KeepRenders is how many renders per repository PruneRenders keeps (newest first), besides the ones still needed.
 const KeepRenders = 3
 
-// PruneRenders deletes render records beyond the newest KeepRenders of each repository, except a render an open drift
-// or the repository's last check refers to (they are read to merge or compare a hand edit); returns how many.
-// A render deleted here that comes back (the guideline changed back) is simply recorded again.
+// PruneRenders empties the text (content, body, head, tail) of the render records beyond the newest KeepRenders of each repository, except
+// a render an open drift or the repository's last check refers to (they are read to merge or compare a hand edit);
+// returns how many. The row (repo, hash, seq) stays: renderByHash answers "is this file an older rendering" from the
+// hash alone, so a checkout several versions behind is still stale, not drift. A render that comes back (the guideline
+// changed back) is filled in again by renderRepo.
 func PruneRenders(tx *store.Tx) (int64, error) {
-	return tx.Exec(`DELETE FROM agentsmd_render WHERE
+	return tx.Exec(`UPDATE agentsmd_render SET content = '', body = '', head = '', tail = '' WHERE (content <> '' OR body <> '' OR head <> '' OR tail <> '') AND
 		(SELECT COUNT(*) FROM agentsmd_render n WHERE n.repo = agentsmd_render.repo AND n.seq > agentsmd_render.seq) >= ?
 		AND NOT EXISTS (SELECT 1 FROM agentsmd_drift d WHERE d.repo = agentsmd_render.repo AND d.render_hash = agentsmd_render.hash AND d.state = ?)
 		AND NOT EXISTS (SELECT 1 FROM agentsmd_check c WHERE c.repo = agentsmd_render.repo AND c.render_hash = agentsmd_render.hash)`,

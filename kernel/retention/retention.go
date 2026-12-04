@@ -81,7 +81,7 @@ type Report struct {
 	SourceRuns      int64     `json:"source_runs"`       // deleted records of finished source fetches
 	IdemKeys        int64     `json:"idem_keys"`         // deleted idempotency records
 	DirectResults   int64     `json:"direct_results"`    // deleted reusable model results
-	Renders         int64     `json:"renders"`           // deleted AGENTS.md render records
+	Renders         int64     `json:"renders"`           // AGENTS.md render records whose text was emptied
 	SkippedInFlight []string  `json:"skipped_in_flight"` // 目录还在、因在途而没动的运行 id
 	Error           string    `json:"error,omitempty"`
 }
