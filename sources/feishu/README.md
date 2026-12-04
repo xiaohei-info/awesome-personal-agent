@@ -109,7 +109,7 @@ apa source show src_feishu
 
 **The first run seeds the cursor and does not backfill.** A chat seen for the first time starts at the current time (or at the `window.from` the caller passed), so history from before the registration is not poured in; only messages that arrive afterwards become events. If you need an older message, pull it into APA by hand rather than expecting the source to replay it.
 
-What you should see: each new group message becomes one event of type `chat.message` on the Sources page with the group name as its subject, the sender's `open_id` as its sender (trusted), the message text untruncated, and the group / message / thread / sender ids in its headers. Images, files, audio, video and cards arrive as a placeholder with the event marked `partial`.
+What you should see: each new group message becomes one event on the Sources page — `chat.mention` when it directly @-mentions the bot (or someone in `mention_ids` / `mention_names`), otherwise `chat.message` — with the group name as its subject, the sender's `open_id` as its sender (trusted), the message text untruncated, and the group / message / thread / sender ids in its headers. Images, files, audio, video and cards arrive as a placeholder with the event marked `partial`.
 
 ## Answering a message as the bot
 
@@ -134,6 +134,10 @@ LARKSUITE_CLI_CONFIG_DIR=~/.apa/sources/src_feishu \
 | `chats` | empty | Chat ids (`oc_…`) to read. Empty reads every group the bot is in |
 | `exclude_chats` | empty | Chat ids never read, applied after `chats` |
 | `include_bots` | `false` | Also emit messages sent by applications and bots |
+| `mention_ids` | empty | `open_id`s (`ou_…`) whose direct @-mention makes a message `chat.mention`; put your own `open_id` here so that "@you" in a group is not missed. The bot's own `open_id` always counts: the source reads it once per run (`lark-cli api GET /open-apis/bot/v3/info --as bot`); if that call fails, the run still reads every message and only "@bot" is not recognized that time |
+| `mention_names` | empty | Display names matched case-insensitively against the @-mention's name, a fallback when you do not know the `open_id` |
+
+Mentions: a message that directly @-mentions the bot or a configured id or name becomes `chat.mention`, which the built-in rule queues as urgent without asking a model; "@all" (`@_all`) does not count. Every other message is `chat.message` and goes through the usual judge. A quoted reply whose original became an item is attached to that item first, whatever its type.
 
 Topics: ordinary group messages and quoted replies are read. A reply inside a topic thread is read only if the group message listing returns it, which the platform does not guarantee — the source makes no per-thread listing. A message that the listing marks with a thread carries `Thread-Id` and the correlation key `feishu:thread:<thread_id>`; see Appendix D.10 for the full event contract.
 

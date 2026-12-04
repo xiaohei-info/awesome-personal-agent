@@ -75,7 +75,7 @@ const zh = {
       "pr.merged": "合并请求已合并", "pr.closed": "合并请求已关闭", "pr.updated": "合并请求更新", "pr.commented": "合并请求评论",
       "pr.review_commented": "合并请求逐行评论", "pr.reviewed": "合并请求评审",
       "notification.review_requested": "请你评审", "notification.approval_requested": "请你审批", "repo.agents_md_changed": "仓库规范文件变化",
-      "chat.mention": "需要留意的会话", "chat.window": "会话新消息", "chat.topic": "只做话题归纳的群消息",
+      "chat.mention": "直接 @ 你或你的 Agent 的消息", "chat.window": "会话新消息", "chat.topic": "只做话题归纳的群消息",
     } as Record<string, string>,
     fields: {
       type: "消息类型", subject: "标题", summary: "摘要", detail: "正文", link: "链接", sender: "发件人",
@@ -92,6 +92,7 @@ const zh = {
     autoOn: "建出的建议自动接受",
     autoOff: "自动接受在观察中，还不会生效",
     attach: "能归到原事项时只记为后续消息",
+    urgent: "按急件进队列，不问模型",
   },
 
   advanced: "高级",
@@ -184,7 +185,7 @@ const en: typeof zh = {
       "pr.merged": "Pull request merged", "pr.closed": "Pull request closed", "pr.updated": "Pull request updated", "pr.commented": "Pull request comment",
       "pr.review_commented": "Pull request line comment", "pr.reviewed": "Pull request review",
       "notification.review_requested": "Your review requested", "notification.approval_requested": "Your approval requested", "repo.agents_md_changed": "Repository guide file changed",
-      "chat.mention": "Conversation to watch", "chat.window": "New conversation messages", "chat.topic": "Group messages for topic digests",
+      "chat.mention": "Messages that mention you or your Agent directly", "chat.window": "New conversation messages", "chat.topic": "Group messages for topic digests",
     },
     fields: {
       type: "Message type", subject: "Title", summary: "Summary", detail: "Body", link: "Link", sender: "Sender",
@@ -199,6 +200,7 @@ const en: typeof zh = {
     autoOn: "Proposals are accepted automatically",
     autoOff: "Auto-accept is only observing",
     attach: "Only recorded as a follow-up when an item matches",
+    urgent: "Queued as urgent without asking a model",
   },
 
   advanced: "Advanced",

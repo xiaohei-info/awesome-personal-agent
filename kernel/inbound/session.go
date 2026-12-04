@@ -25,12 +25,13 @@ type sessionItem struct {
 }
 
 // sessionItems finds the in-flight items of ev's conversation through the conversation's other events: items do not
-// store the conversation name (§9.3). Conversation captures and events with correlation keys have no conversation.
-func sessionItems(tx *store.Tx, ev domain.SourceEvent) ([]sessionItem, error) {
+// store the conversation name (§9.3). kind is the source type of ev's source: for a chat source the conversation is the
+// chat named by subject, otherwise the aggregated conversation (runner.SessionItems). Conversation captures have none.
+func sessionItems(tx *store.Tx, ev domain.SourceEvent, kind string) ([]sessionItem, error) {
 	if IsCaptureSource(ev.SourceID) {
 		return nil, nil
 	}
-	ids, err := runner.SessionItems(tx, ev)
+	ids, err := runner.SessionItems(tx, ev, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +52,27 @@ func sessionItems(tx *store.Tx, ev domain.SourceEvent) ([]sessionItem, error) {
 		}
 	}
 	return out, nil
+}
+
+// sessionKey names ev's conversation so a batch lists its in-flight items once ("" when it has none): the chat for a
+// chat source, whatever the event's sender and correlation keys, otherwise the aggregated conversation of threadKey.
+func sessionKey(ev domain.SourceEvent, kind string) string {
+	if kind == runner.KindChat && ev.Subject != "" && !IsCaptureSource(ev.SourceID) {
+		return ev.SourceID + "\x00" + ev.Subject
+	}
+	return threadKey(ev)
+}
+
+// sourceKind is the registered source type of a source; conversation captures are not registered and have none.
+func sourceKind(tx *store.Tx, id string) (string, error) {
+	if IsCaptureSource(id) {
+		return "", nil
+	}
+	src, err := registry.Get(tx, id)
+	if de := (*domain.Error)(nil); errors.As(err, &de) && de.Code == domain.CodeNotFound {
+		return "", nil // removed since the event was queued
+	}
+	return src.SourceKind, err
 }
 
 // sessionShareable reports whether item titles of this source may go into the structured input shared by every
@@ -82,4 +104,33 @@ func sessionLines(its []sessionItem) []string {
 		out[i] = fmt.Sprintf(domain.T("%s「%s」（阶段 %s）", "%s “%s” (phase %s)"), it.ID, it.Title, it.Phase)
 	}
 	return out
+}
+
+// replyChars caps the replied-to text that travels with an event: enough to say what was asked, below the excerpt scope.
+const replyChars = 300
+
+// replyTo is the earlier source event the event continues (runner.RelatedEvent), as given to the judge in reply_to (§9.3).
+type replyTo struct {
+	Sender     string `json:"sender,omitempty"`
+	OccurredAt string `json:"occurred_at,omitempty"`
+	Text       string `json:"text,omitempty"`
+}
+
+// replyOf condenses the replied-to event: its excerpt-scope text (§14.14), whitespace folded, at most replyChars.
+func replyOf(ev domain.SourceEvent) replyTo {
+	t, _ := registry.Trim(ev, registry.ScopeExcerpt)
+	text := strings.Join(strings.Fields(orElse(t.Detail, t.Summary, t.Subject)), " ")
+	if r := []rune(text); len(r) > replyChars {
+		text = string(r[:replyChars]) + "…"
+	}
+	return replyTo{Sender: t.Sender, OccurredAt: t.OccurredAt, Text: text}
+}
+
+// replyNote is appended to the "handle it or not" criteria only when reply_to is in the input (§9.3).
+func replyNote() string {
+	return domain.T("这条消息接着结构化输入 reply_to 里的那条（被引用或被回复的原消息）。"+
+		"若它是对原消息的答复、进展或结果，结合原消息判断要不要处理，不要因为回复很短（如「已修复」「好了」）就判「否」。",
+		"This message continues the one in reply_to of the structured input (the original message it quotes or replies to). "+
+			"If it answers, reports progress on or gives the result of that message, judge it together with the original; "+
+			"do not answer \"no\" only because the reply is short (such as \"fixed\" or \"done\").")
 }

@@ -421,9 +421,13 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 		modes, turn, session := map[string]string{}, map[string][]string{}, map[string][]string{}
 		seen := map[string]bool{} // conversations whose in-flight items are already listed
 		for _, e := range evs {
-			if k := threadKey(e); k != "" && !seen[k] {
+			kind, err := sourceKind(tx, e.SourceID)
+			if err != nil {
+				return err
+			}
+			if k := sessionKey(e, kind); k != "" && !seen[k] {
 				seen[k] = true
-				its, err := sessionItems(tx, e)
+				its, err := sessionItems(tx, e, kind)
 				if err != nil {
 					return err
 				}

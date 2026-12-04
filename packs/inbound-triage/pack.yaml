@@ -55,6 +55,14 @@ source_rules:
     match: {source_type: github, event_type: [issue.commented]}
     then: process
     on_update: attach
+# 直接 @ 本人或本人的 Agent（不含 @所有人）的即时通讯消息：各来源在接入口按平台原生的提及结构产出 chat.mention，
+# 规则直通且直接按急件进队列，不问模型（urgent: true）；引用回复仍先经关联键挂靠到原消息建出的事项。
+  - id: chat-mention
+    match: {source_type: chat, event_type: [chat.mention]}
+    project_by: none
+    then: proposed
+    urgent: true
+    on_update: attach
 # 群聊消息逐条入账；引用回复与话题回复经关联键挂靠到原消息建出的事项（唤醒等人回复的事项），不覆盖原事项的摘要与正文。
   - id: chat-message
     match: {source_type: chat, event_type: [chat.message]}

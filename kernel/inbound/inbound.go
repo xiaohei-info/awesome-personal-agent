@@ -585,22 +585,34 @@ func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.S
 	var (
 		recipients string
 		session    []sessionItem
+		parent     domain.SourceEvent
+		replied    bool
 	)
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
 		if recipients, err = Recipients(tx, ev.ID); err != nil {
 			return err
 		}
-		session, err = sessionItems(tx, ev)
+		if session, err = sessionItems(tx, ev, src.SourceKind); err != nil {
+			return err
+		}
+		parent, replied, err = runner.RelatedEvent(tx, ev)
 		return err
 	}); err != nil {
 		return q1, q2, err
 	}
 	// 当前时间取到小时：它进指纹，同一小时内的批量预取与逐条作答仍复用同一结果。
 	extra := map[string]any{"now": s.o.Now().In(time.Local).Format("2006-01-02T15:00-07:00 Monday")}
-	var note string
-	if len(session) > 0 && sessionShareable(o, endpointLocalities(pol)) {
-		extra["session_items"], note = session, sessionNote()
+	var notes []string
+	// In-flight titles and the replied-to text summarize source content: only when no receiving endpoint is meta-only (§14.14).
+	if sessionShareable(o, endpointLocalities(pol)) {
+		if len(session) > 0 {
+			extra["session_items"], notes = session, append(notes, sessionNote())
+		}
+		if replied {
+			extra["reply_to"], notes = replyOf(parent), append(notes, replyNote())
+		}
 	}
+	note := strings.Join(notes, "\n\n")
 	in := eventInput(src, ev, hint, extra)
 	mat := materialSource(ev, recipients, o)
 	scope := direct.Scope{Source: src.ID} // 覆盖包给模板声明了 event_stats 时按来源统计
@@ -654,7 +666,15 @@ func Recipients(tx *store.Tx, event string) (string, error) {
 const recipientChars = 500
 
 // enqueuePassthrough 处理规则直通事件（then: proposed）：跳过"要不要处理"，可判时问"急不急"，其余情况按普通进队列。
+// 规则声明 urgent: true 时两题都不问，直接按急件进队列：不调模型，不受模型暂停与外发范围影响（§9.3）。
 func (s *Service) enqueuePassthrough(ctx context.Context, src domain.Source, ev domain.SourceEvent, m *matched, hint string) error {
+	if m != nil && m.rule.Urgent {
+		reason := "rule " + m.key() + " queued urgent"
+		if hint != "" {
+			reason += "; " + hint
+		}
+		return s.dispose(ctx, m, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionPending, QueueLevel: runner.LevelUrgent, Reason: reason})
+	}
 	level := runner.LevelNormal
 	if s.o.Judge != nil {
 		o, pol, err := s.freshOutbound(ctx, src)

@@ -12,6 +12,7 @@ interface Rule {
   then: string;
   accept?: string;
   on_update?: string;
+  urgent?: boolean;
 }
 type Row = Rule & { pack: string };
 
@@ -57,6 +58,7 @@ export function SourceRules() {
     const on = live.has(`${r.pack}/source_rules/${r.id}`);
     const notes = [];
     if (r.then === "alert" && !on) notes.push(t.rules.alertOff);
+    if (r.urgent) notes.push(t.rules.urgent);
     if (r.accept === "auto") notes.push(on ? t.rules.autoOn : t.rules.autoOff);
     if (r.on_update === "attach") notes.push(t.rules.attach);
     return (
