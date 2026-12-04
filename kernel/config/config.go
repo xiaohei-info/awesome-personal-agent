@@ -60,7 +60,7 @@ type Config struct {
 	ICSAllowCIDRs []netip.Prefix
 }
 
-// Default 返回设计规定的默认值：额度 4/2，来源输出上限 32MB，Ingest 30 天，运行目录 14 天，
+// Default 返回设计规定的默认值：额度 4/2，来源输出上限 32MB，Ingest 30 天，运行目录 7 天，
 // 投递无人领取 30 分钟、失败退避 1/3/7/15/30 分钟，链路深度阈值 8。
 // 监听地址设计未规定，默认只绑本机回环，跨设备访问需显式改配置。
 func Default() Config {
@@ -72,7 +72,7 @@ func Default() Config {
 		MaxSourceEvent:       16 << 20,
 		MaxWebhookBody:       1 << 20, // 此前写死的值
 		IngestRetention:      30 * day,
-		RunRetention:         30 * day,
+		RunRetention:         7 * day,
 
 		DeliveryUnclaimedAfter: 30 * time.Minute,
 		DeliveryBackoff:        []time.Duration{time.Minute, 3 * time.Minute, 7 * time.Minute, 15 * time.Minute, 30 * time.Minute},

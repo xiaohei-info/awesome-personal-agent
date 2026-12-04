@@ -803,3 +803,27 @@ func TestDesignIndexAcceptsAnySpellingOfRepo(t *testing.T) {
 		t.Fatalf("hosted doc missing from the index:\n%s", e.view(t).Content)
 	}
 }
+
+// A render record keeps the body once: content holds the managed header and the file is put back together on read.
+// Records written before (the whole file in content) read the same.
+func TestRenderStoresBodyOnce(t *testing.T) {
+	e := setup(t)
+	e.guideline(t, e.prj, projGuideline)
+	v := e.view(t)
+	var content, body string
+	e.st.View(bg, func(tx *store.Tx) error {
+		r, _ := tx.Query("SELECT content, body FROM agentsmd_render WHERE repo = ? AND hash = ?", repo, v.Hash)
+		defer r.Close()
+		r.Next()
+		return r.Scan(&content, &body)
+	})
+	if strings.Contains(content, "先写测试") || !strings.HasPrefix(content, "<!-- apa:managed") || storedContent(content, body) != v.Content {
+		t.Fatalf("stored content %q", content)
+	}
+	if got := storedContent(v.Content, body); got != v.Content {
+		t.Fatal("an old record holding the whole file must read as it is")
+	}
+	if storedContent("<!-- h -->", "") != "<!-- h -->\n\n\n" || storedContent("<!-- h -->\n\n\n", "") != "<!-- h -->\n\n\n" {
+		t.Fatal("empty body")
+	}
+}

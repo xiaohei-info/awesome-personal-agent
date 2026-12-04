@@ -113,9 +113,22 @@ type Expired struct {
 // ExpiredContent 返回某来源落盘早于 before、原文还在的事件。还没处置（pending）与未判定（unjudged）的事件不在其中：
 // 入站流水线还要读它们的原文。是否挂着未关闭事项由调用方判定（事项属于别的模块）。
 func ExpiredContent(tx *store.Tx, sourceID string, before time.Time) ([]Expired, error) {
+	return expiredContent(tx, sourceID, before, before, "'pending', 'unjudged'", "'purged'")
+}
+
+// ExpiredByDefault is ExpiredContent for a source without its own retention (§6.15): ignored events stored before
+// ignoredBefore and other handled events stored before before. The backlog (unjudged, expired) is kept: releasing
+// it judges the original; so are originals stored before ledger structure version 8 (legacy), which an upgrade
+// promises to keep readable — only a term the owner set for the source clears them.
+func ExpiredByDefault(tx *store.Tx, sourceID string, ignoredBefore, before time.Time) ([]Expired, error) {
+	return expiredContent(tx, sourceID, ignoredBefore, before, "'pending', 'unjudged', 'expired'", "'purged', 'legacy'")
+}
+
+func expiredContent(tx *store.Tx, sourceID string, ignoredBefore, before time.Time, kept, states string) ([]Expired, error) {
 	r, err := tx.Query(`SELECT id, item, items FROM sources_runner_event
-		WHERE source_id = ? AND content_state <> 'purged' AND disposition NOT IN ('pending', 'unjudged')
-		AND COALESCE(ingested_at, occurred_at) < ? ORDER BY seq`, sourceID, before.UnixNano())
+		WHERE source_id = ? AND content_state NOT IN (`+states+`) AND disposition NOT IN (`+kept+`)
+		AND COALESCE(ingested_at, occurred_at) < CASE WHEN disposition = 'ignored' THEN ? ELSE ? END ORDER BY seq`,
+		sourceID, ignoredBefore.UnixNano(), before.UnixNano())
 	if err != nil {
 		return nil, err
 	}

@@ -881,6 +881,14 @@ func SucceededSince(tx *store.Tx, principal, command string, at time.Time) (bool
 	return ok, r.Err()
 }
 
+// ExpireIdem deletes idempotency records written before cut and returns how many: a retry of the same request
+// within that window still gets the first result. Kept for good: the receipt success markers (lastOKKey, read by
+// SucceededSince) and the kernel's one-off defaults (keys "defaults:…", which stop a startup default from being
+// applied again after the owner changed it, §16.5).
+func ExpireIdem(tx *store.Tx, cut time.Time) (int64, error) {
+	return tx.Exec(`DELETE FROM command_idem WHERE created_at < ? AND key <> ? AND key NOT LIKE 'defaults:%'`, cut.UnixNano(), lastOKKey)
+}
+
 // Version 返回对象当前版本，没有写入过为 0。
 func Version(tx *store.Tx, object string) (int64, error) { return loadVersion(tx, object) }
 

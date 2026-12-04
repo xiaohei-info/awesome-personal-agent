@@ -233,6 +233,17 @@ func TestNormalPullAdvancesCursorAndPassesContract(t *testing.T) {
 		in.Window.From != t0.Format(time.RFC3339) || in.Window.To != t0.Add(time.Minute).Format(time.RFC3339) {
 		t.Fatalf("stdin contract: %s", b)
 	}
+	// Once a fetch has finished, its recorded stdin no longer carries the cursor (the registration holds the current
+	// one) and the kept result of source.run_result names the outcome only.
+	if n := e.count(`SELECT COUNT(*) FROM outcall_run WHERE category = 'source' AND json_extract(spec, '$.stdin.cursor') <> ''`); n != 0 {
+		t.Fatalf("%d finished fetches still record a cursor", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM outcall_run WHERE category = 'source' AND json_extract(spec, '$.stdin.config.repo') = 'x/y'`); n != 2 {
+		t.Fatalf("stdin otherwise kept: %d", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM command_idem WHERE command = 'source.run_result' AND result LIKE '%cursor%'`); n != 0 {
+		t.Fatalf("%d run results keep the cursor", n)
+	}
 }
 
 // ACT-SRC-03：同一事件 id 重复、两个来源共用去重域，都只留一条。

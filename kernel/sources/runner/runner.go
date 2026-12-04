@@ -697,7 +697,33 @@ func (r *Runner) applyResult(c *command.Ctx) (any, error) {
 	if err := registry.SetRunState(tx, src.ID, cursor, encode(st)); err != nil {
 		return nil, err
 	}
-	return map[string]any{"id": src.ID, "class": in.Class, "cursor": cursor}, nil
+	if err := dropCursor(tx, in.RunID); err != nil {
+		return nil, err
+	}
+	// The result (kept as the idempotent reply) names the outcome only: the cursor is in the source registration.
+	return map[string]any{"id": src.ID, "class": in.Class}, nil
+}
+
+// dropCursor clears the cursor from the stdin recorded for a finished fetch: the source registration holds the
+// current one, and a cursor per fetch was most of the size of these records (§6.15).
+func dropCursor(tx *store.Tx, runID string) error {
+	rec, err := proc.Get(tx, runID)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(rec.Spec.Stdin, &doc) != nil || len(doc["cursor"]) == 0 || string(doc["cursor"]) == `""` {
+		return nil
+	}
+	doc["cursor"] = json.RawMessage(`""`)
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return proc.SetStdin(tx, runID, b)
 }
 
 // StreakFailures 是高频来源记 source.failed（kind: streak）的连续临时失败次数：拉取周期不超过重试封顶（maxBackoff）的来源，

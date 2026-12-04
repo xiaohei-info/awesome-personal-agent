@@ -4,6 +4,7 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -56,7 +58,14 @@ type Manifest struct {
 	Withheld    []string          `json:"withheld,omitempty"` // --no-secrets 时没进备份的密钥条目（sources/<id>、webhook-keys/<id>），只记名字，不记内容
 
 	Dir string `json:"-"` // 备份目录（Create 返回时填）
+	// Pruned are older backups removed from <home>/backups after this one was written (KeepBackups).
+	Pruned   []string `json:"-"`
+	PruneErr error    `json:"-"`
 }
+
+// KeepBackups is how many backups are kept in <home>/backups (backups made with `apa backup create` without --out
+// and pre-upgrade snapshots, newest first by creation time). Backups written elsewhere are not counted or touched.
+const KeepBackups = 5
 
 // Options 是 Create 的参数。
 type Options struct {
@@ -179,7 +188,47 @@ func Create(ctx context.Context, home string, o Options, reg *store.Registry, no
 	if err != nil {
 		return m, err
 	}
-	return m, os.WriteFile(filepath.Join(out, ManifestFile), append(b, '\n'), 0o600)
+	if err := os.WriteFile(filepath.Join(out, ManifestFile), append(b, '\n'), 0o600); err != nil {
+		return m, err
+	}
+	// The backup is complete here: failing to prune older ones is reported with it, never undoes it.
+	if dir := filepath.Join(l.Home, "backups"); filepath.Dir(out) == dir {
+		m.Pruned, m.PruneErr = prune(dir, out, KeepBackups)
+	}
+	return m, nil
+}
+
+// prune removes the backups in dir beyond the newest keep, never the one just written (current). Only directories
+// with a readable manifest count as backups; anything else in dir is left alone.
+func prune(dir, current string, keep int) ([]string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	type bk struct{ dir, at string }
+	var all []bk
+	for _, e := range ents {
+		p := filepath.Join(dir, e.Name())
+		if !e.IsDir() || p == current {
+			continue
+		}
+		if m, err := readManifest(p); err == nil {
+			all = append(all, bk{p, m.CreatedAt})
+		}
+	}
+	// RFC 3339 in UTC sorts as text; the name breaks ties within a second.
+	slices.SortFunc(all, func(a, b bk) int { return cmp.Or(cmp.Compare(b.at, a.at), cmp.Compare(b.dir, a.dir)) })
+	var out []string
+	for i, b := range all {
+		if i < keep-1 { // the current backup is the newest one kept
+			continue
+		}
+		if err := os.RemoveAll(b.dir); err != nil {
+			return out, err
+		}
+		out = append(out, b.dir)
+	}
+	return out, nil
 }
 
 // secretEntries 列出 home 里每个来源的凭据目录与接收密钥文件（只取名字），--no-secrets 恢复后据此提示补齐。

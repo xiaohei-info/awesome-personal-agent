@@ -2,11 +2,15 @@ package retention
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/direct"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
@@ -53,7 +57,7 @@ type env struct {
 func newEnv(t *testing.T, ingestKeep, runKeep time.Duration) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{proc.Module, webhook.Module, eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, materials.Module, registry.Module, runner.Module, Module} {
+	for _, m := range []store.Module{proc.Module, webhook.Module, eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, materials.Module, registry.Module, runner.Module, direct.Module, agentsmd.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -158,14 +162,14 @@ func TestSweepExpiresIngestBodiesKeepingMetadata(t *testing.T) {
 	}
 }
 
-// ACT-RET-01：默认保留期 30 天来自配置默认值，调短后即刻生效。
-func TestDefaultsAreThirtyDays(t *testing.T) {
+// ACT-RET-01：默认保留期来自配置默认值（请求体 30 天、运行目录 7 天），调短后即刻生效。
+func TestDefaultRetentionPeriods(t *testing.T) {
 	d := config.Default()
-	if d.IngestRetention != 30*24*time.Hour || d.RunRetention != 30*24*time.Hour {
+	if d.IngestRetention != 30*24*time.Hour || d.RunRetention != 7*24*time.Hour {
 		t.Fatalf("defaults = %v / %v", d.IngestRetention, d.RunRetention)
 	}
-	e := newEnv(t, time.Minute, 0) // RunRetention 缺省走 30 天
-	if e.svc.o.RunRetention != 30*24*time.Hour {
+	e := newEnv(t, time.Minute, 0) // RunRetention 缺省走 7 天
+	if e.svc.o.RunRetention != 7*24*time.Hour {
 		t.Fatalf("run retention default = %v", e.svc.o.RunRetention)
 	}
 	e.addIngest("i", t0, webhook.StateProcessed)
@@ -411,4 +415,87 @@ func TestRunSweepsAtStartAndAtScheduledTime(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// Process records past their fixed term are deleted by the sweep (§6.15): finished source fetches (not Agent runs,
+// not fetches still running), idempotency records (not the receipt markers or the kernel's one-off defaults), reusable
+// model results, and AGENTS.md renders beyond the newest three per repository (not one an open drift refers to).
+func TestSweepExpiresProcessRecords(t *testing.T) {
+	e := newEnv(t, 30*24*time.Hour, 0)
+	old, recent := e.now.Add(-8*day), e.now.Add(-day)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := e.st.Update(bg, func(tx *store.Tx) error { _, err := tx.Exec(q, args...); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(id string, cat domain.RunCategory, state domain.RunState, finished time.Time) {
+		t.Helper()
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			if _, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{ID: id, Category: cat, Target: "src_" + id, TimeoutSec: 60},
+				Spec: proc.Spec{Command: []string{"/bin/true"}}}, e.now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE outcall_run SET state = 'running' WHERE id = ?`, id); err != nil || !state.Terminal() {
+				return err
+			}
+			return proc.Settle(tx, id, state, nil, "", finished)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("run_src_old", domain.RunSource, domain.RunSucceeded, old)
+	run("run_src_fail", domain.RunSource, domain.RunFailed, old)
+	run("run_src_new", domain.RunSource, domain.RunSucceeded, recent)
+	run("run_src_live", domain.RunSource, domain.RunRunning, time.Time{})
+	run("run_bg_old", domain.RunBackground, domain.RunSucceeded, old)
+	for _, k := range []struct {
+		key string
+		at  time.Time
+	}{{"req-old", old}, {"req-new", recent}, {"\x00last-ok", old}, {"defaults:capture:prj_1", old}} {
+		exec(`INSERT INTO command_idem (principal, command, key, input_hash, result, version, created_at) VALUES ('p', 'c', ?, '', '', 0, ?)`, k.key, k.at.UnixNano())
+	}
+	exec(`INSERT INTO direct_result (fingerprint, result, created_at) VALUES ('fp_old', '{}', ?), ('fp_new', '{}', ?)`, e.now.Add(-15*day).UnixNano(), e.now.Add(-13*day).UnixNano())
+	for i := 1; i <= 5; i++ {
+		exec(`INSERT INTO agentsmd_render (repo, hash, project, content, body, head, tail, sources, seq, rendered_at) VALUES ('r', ?, 'p', 'h', 'b', '', '', '', ?, 0)`, fmt.Sprint("h", i), i)
+	}
+	exec(`INSERT INTO agentsmd_drift (item, repo, file_hash, render_hash, content, state) VALUES ('itm_d', 'r', 'f', 'h1', '', 'open')`)
+
+	rep, err := e.svc.Sweep(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.SourceRuns != 2 || rep.IdemKeys != 1 || rep.DirectResults != 1 || rep.Renders != 1 {
+		t.Fatalf("report %+v", rep)
+	}
+	ids := func(q string) (out []string) {
+		e.st.View(bg, func(tx *store.Tx) error {
+			r, err := tx.Query(q)
+			if err != nil {
+				return err
+			}
+			defer r.Close()
+			for r.Next() {
+				var s string
+				r.Scan(&s)
+				out = append(out, s)
+			}
+			return nil
+		})
+		slices.Sort(out)
+		return out
+	}
+	for q, want := range map[string][]string{
+		"SELECT id FROM outcall_run":                        {"run_bg_old", "run_src_live", "run_src_new"},
+		"SELECT key FROM command_idem":                      {"\x00last-ok", "defaults:capture:prj_1", "req-new"},
+		"SELECT fingerprint FROM direct_result":             {"fp_new"},
+		"SELECT hash FROM agentsmd_render WHERE repo = 'r'": {"h1", "h3", "h4", "h5"},
+	} {
+		if got := ids(q); !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", q, got, want)
+		}
+	}
+	if rep, _ := e.svc.Sweep(bg); rep.SourceRuns+rep.IdemKeys+rep.DirectResults+rep.Renders != 0 {
+		t.Fatalf("second sweep deleted again: %+v", rep)
+	}
 }

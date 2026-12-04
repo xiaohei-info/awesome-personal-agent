@@ -1,8 +1,10 @@
 // Package retention 按保留期清理运行数据（solution-design §6.15、§16.2）：
-// Ingest 请求体过期只留元数据（默认 30 天），运行目录过期整个删除（默认 14 天）。
+// Ingest 请求体过期只留元数据（默认 30 天），运行目录过期整个删除（默认 7 天）。
+// Process records with no lasting use expire on fixed terms (ledger.go): finished source fetches and idempotency
+// records after 7 days, reusable model results after 14, AGENTS.md renders beyond the newest 3 per repository.
 // 判断记录过保留期（默认 180 天）整条删除，命令 Event 里的结论留着，`apa why` 只显示结论（§6.16）。
 // 来源原文按来源的 content_retention_days 清除（content.go，默认不清理）。
-// 账本事实、Event 和 Run 记录不清理；在途（queued、running）运行的目录不动。
+// 账本事实、Event 和 Agent 运行的 Run 记录不清理；在途（queued、running）运行的目录不动。
 // 本包只删文件系统里的运行目录；Ingest 的清理由 webhook 模块自己的命令执行，不直写其数据。
 package retention
 
@@ -37,7 +39,7 @@ type Options struct {
 	Exec *command.Executor
 	// RunRetention、IngestRetention、JudgmentRetention 是本人没在设置里改过时的保留期（配置或默认）；
 	// 本人在设置里改过的存在账本里，每次清理时读取，优先于它们。
-	// RunRetention 是运行目录保留期，默认 30 天（config.Default）。
+	// RunRetention 是运行目录保留期，默认 7 天（config.Default）。
 	RunRetention    time.Duration
 	IngestRetention time.Duration
 	// JudgmentRetention 是判断记录保留期，默认 180 天（config.Default）。
@@ -76,6 +78,10 @@ type Report struct {
 	RunDirBytes     int64     `json:"run_dir_bytes"`     // 这些目录共多少字节
 	IngestBodies    int64     `json:"ingest_bodies"`     // 清掉正文的请求体条数
 	Judgments       int64     `json:"judgments"`         // 删除的判断记录条数
+	SourceRuns      int64     `json:"source_runs"`       // deleted records of finished source fetches
+	IdemKeys        int64     `json:"idem_keys"`         // deleted idempotency records
+	DirectResults   int64     `json:"direct_results"`    // deleted reusable model results
+	Renders         int64     `json:"renders"`           // deleted AGENTS.md render records
 	SkippedInFlight []string  `json:"skipped_in_flight"` // 目录还在、因在途而没动的运行 id
 	Error           string    `json:"error,omitempty"`
 }
@@ -111,6 +117,7 @@ func (s *Service) Sweep(ctx context.Context) (Report, error) {
 	if d := keep(keyJudgment, judgment); d > 0 {
 		errs = append(errs, s.expireJudgments(ctx, d, &rep))
 	}
+	errs = append(errs, s.expireRecords(ctx, &rep))
 	errs = append(errs, s.ExpireContent(ctx))
 	err = errors.Join(errs...)
 	if err != nil {
