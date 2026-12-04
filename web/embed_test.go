@@ -40,3 +40,19 @@ func TestEmbeddedHandlerResponds(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 }
+
+// Content-hashed assets are cached for good; the SPA entry must be re-read so a new build is picked up.
+func TestHandlerCachesHashedAssetsOnly(t *testing.T) {
+	h := handler(fstest.MapFS{
+		"index.html":           {Data: []byte("<div id=root></div>")},
+		"assets/index-AbC1.js": {Data: []byte("console.log(1)")},
+	})
+	if got := get(h, "/assets/index-AbC1.js").Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("asset Cache-Control = %q", got)
+	}
+	for _, p := range []string{"/", "/items/itm_1", "/index.html"} {
+		if got := get(h, p).Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s Cache-Control = %q", p, got)
+		}
+	}
+}

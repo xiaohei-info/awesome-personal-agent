@@ -31,6 +31,13 @@ func handler(root fs.FS) http.Handler {
 			http.Error(w, "web UI is not built: run `npm --prefix web run build`", http.StatusServiceUnavailable)
 			return
 		}
+		// Vite names everything under assets/ by content hash: a changed file gets a new name, so these can be cached
+		// for good. index.html (and every SPA route that falls back to it) must be re-read to pick up a new build.
+		if strings.HasPrefix(name, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		http.ServeFileFS(w, r, root, name)
 	})
 }
