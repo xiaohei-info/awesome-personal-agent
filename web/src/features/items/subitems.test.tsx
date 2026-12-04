@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
-import { traceRoute } from "../trace/testing";
+import { openItemSections, traceRoute } from "../trace/testing";
 
 // 子事项区（界面设计 §9.4）：父子取自关系 parent（子 → 父），只列直接子级，进度不算已放弃的；子事项顶上链回父事项；
 // 「关联」里不再重复列父子关系。替身按 api/items 的契约应答。
@@ -35,12 +35,18 @@ const impl = (async (url: string) => {
   if (/\/messages$/.test(url)) return json(200, { messages: [] });
   const m = url.match(/^\/v1\/items\/([^/]+)$/);
   const it = m && items.find((i) => i.id === m[1]);
-  if (it) return json(200, { item: it, relations: rels.filter((r) => r.from === it.id || r.to === it.id), progress: [] });
+  if (it) {
+    // GET /items/{id} carries summaries of the items on the other end of its relations (linked).
+    const mine = rels.filter((r) => r.from === it.id || r.to === it.id);
+    const linked = mine.map((r) => items.find((i) => i.id === (r.from === it.id ? r.to : r.from))!);
+    return json(200, { item: it, relations: mine, linked, progress: [] });
+  }
   return json(404, { code: "not_found", why: "no route", next: "x" });
 }) as unknown as typeof fetch;
 
 function mount(path: string) {
   sessionStorage.setItem("apa.csrf", "tok-1");
+  openItemSections();
   return render(<MemoryRouter initialEntries={[path]}><App features={[feature]} fetchImpl={withSession(impl)} /></MemoryRouter>);
 }
 beforeEach(() => sessionStorage.clear());

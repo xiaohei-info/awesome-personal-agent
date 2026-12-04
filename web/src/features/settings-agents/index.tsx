@@ -1,5 +1,5 @@
 import type { Feature } from "../../app/registry";
-import { SettingsAgentsPage } from "./SettingsAgentsPage";
+import { lazyPage } from "../../app/lazy";
 import { strings } from "./strings";
 
 export const feature: Feature = {
@@ -18,5 +18,5 @@ export const feature: Feature = {
     const n = new Set([...p.declarations, ...c.declarations].map((d) => d.harness)).size;
     return strings[lang].summary(n, p.declarations.length);
   },
-  element: <SettingsAgentsPage />,
+  element: lazyPage(() => import("./SettingsAgentsPage").then((m) => m.SettingsAgentsPage)),
 };

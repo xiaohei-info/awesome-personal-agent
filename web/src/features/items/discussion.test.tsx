@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { openItemSections } from "../trace/testing";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -75,6 +76,7 @@ function server(withRun = false, steer = false) {
 
 function mount(f: typeof fetch, at = "/items/itm_a") {
   sessionStorage.setItem("apa.csrf", "tok-1");
+  openItemSections();
   return render(<MemoryRouter initialEntries={[at]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
 }
 

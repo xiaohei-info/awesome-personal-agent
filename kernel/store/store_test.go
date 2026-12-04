@@ -426,3 +426,87 @@ func TestOpenFailsOnUnusableHome(t *testing.T) {
 		t.Fatal("garbage ledger accepted")
 	}
 }
+
+// Views run on the read-only pool: they proceed while a write transaction is open (seeing the last
+// committed snapshot), run concurrently with each other, and see a write once it commits.
+func TestViewRunsConcurrentlyWithOpenWrite(t *testing.T) {
+	s := open(t, t.TempDir(), mustReg(t, items))
+	if err := s.Update(ctx, func(tx *Tx) error {
+		_, err := tx.Exec("INSERT INTO items_item (id, title) VALUES (1, 'old')")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inWrite, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Update(ctx, func(tx *Tx) error {
+			if _, err := tx.Exec("UPDATE items_item SET title='new' WHERE id=1"); err != nil {
+				return err
+			}
+			close(inWrite)
+			<-release
+			return nil
+		})
+	}()
+	<-inWrite
+	// Several concurrent Views hold their transactions open at once while the writer is mid-transaction.
+	const n = 4
+	var wg sync.WaitGroup
+	var inside atomic.Int32
+	all := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := s.View(ctx, func(tx *Tx) error {
+				r, err := tx.Query("SELECT title FROM items_item WHERE id=1")
+				if err != nil {
+					return err
+				}
+				var title string
+				r.Next()
+				err = r.Scan(&title)
+				r.Close()
+				if err != nil {
+					return err
+				}
+				if title != "old" {
+					return fmt.Errorf("view saw uncommitted %q", title)
+				}
+				if inside.Add(1) == n {
+					close(all)
+				}
+				<-all
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := one(t, s, "SELECT title FROM items_item WHERE id=1"); got != "new" {
+		t.Fatalf("after commit: %v", got)
+	}
+	// Read connections cannot write even through Query, and the pool stays usable after a failed View.
+	err := s.View(ctx, func(tx *Tx) error {
+		r, err := tx.Query("UPDATE items_item SET title='x' WHERE id=1")
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		r.Next()
+		return r.Err()
+	})
+	if err == nil || !strings.Contains(err.Error(), "readonly") && !strings.Contains(err.Error(), "read-only") && !strings.Contains(err.Error(), "query_only") {
+		t.Fatalf("write via read pool: %v", err)
+	}
+	if got := one(t, s, "SELECT title FROM items_item WHERE id=1"); got != "new" {
+		t.Fatalf("after failed view: %v", got)
+	}
+}

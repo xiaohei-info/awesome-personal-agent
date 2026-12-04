@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -802,4 +803,54 @@ func TestDesignIndexAcceptsAnySpellingOfRepo(t *testing.T) {
 	if !strings.Contains(e.view(t).Content, "docs/arch.md") {
 		t.Fatalf("hosted doc missing from the index:\n%s", e.view(t).Content)
 	}
+}
+
+// A render record keeps the body once: content holds the managed header and the file is put back together on read.
+// Records written before (the whole file in content) read the same.
+func TestRenderStoresBodyOnce(t *testing.T) {
+	e := setup(t)
+	e.guideline(t, e.prj, projGuideline)
+	v := e.view(t)
+	var content, body string
+	e.st.View(bg, func(tx *store.Tx) error {
+		r, _ := tx.Query("SELECT content, body FROM agentsmd_render WHERE repo = ? AND hash = ?", repo, v.Hash)
+		defer r.Close()
+		r.Next()
+		return r.Scan(&content, &body)
+	})
+	if strings.Contains(content, "先写测试") || !strings.HasPrefix(content, "<!-- apa:managed") || storedContent(content, body) != v.Content {
+		t.Fatalf("stored content %q", content)
+	}
+	if got := storedContent(v.Content, body); got != v.Content {
+		t.Fatal("an old record holding the whole file must read as it is")
+	}
+	if storedContent("<!-- h -->", "") != "<!-- h -->\n\n\n" || storedContent("<!-- h -->\n\n\n", "") != "<!-- h -->\n\n\n" {
+		t.Fatal("empty body")
+	}
+}
+
+// PruneRenders empties old render records but keeps their hashes: a checkout several versions behind is still stale
+// (not a hand edit), and a render that comes back is filled in again.
+func TestPrunedRenderHashStillStale(t *testing.T) {
+	e := setup(t)
+	e.guideline(t, e.prj, projGuideline)
+	oldest := e.view(t)
+	for i := 1; i <= KeepRenders+1; i++ {
+		e.guideline(t, e.prj, fmt.Sprintf("%s\n\n## v%d\n\n- rule %d", projGuideline, i, i))
+	}
+	var n int64
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) { n, err = PruneRenders(tx); return }); err != nil || n == 0 {
+		t.Fatalf("prune: %d, %v", n, err)
+	}
+	if v := e.check(t, observer, oldest.Content); v.State != StateStale || v.Exit != ExitStale {
+		t.Fatalf("a pruned rendering must still be stale, not drift: %+v", v)
+	}
+	if len(e.needsInput(t)) != 0 {
+		t.Fatal("stale must not raise needs_input")
+	}
+	e.guideline(t, e.prj, projGuideline)
+	if got := e.view(t); got.Hash != oldest.Hash || !strings.Contains(got.Content, "先写测试") {
+		t.Fatalf("a pruned rendering that comes back must be whole again: %q", got.Content)
+	}
+	e.noErrors(t)
 }

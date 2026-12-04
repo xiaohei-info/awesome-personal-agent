@@ -113,6 +113,9 @@ func (h *handlers) why(w http.ResponseWriter, r *http.Request, p *core.Principal
 	if err != nil {
 		return err
 	}
+	if !withPayloads(r) {
+		kwhy.OmitPayloads(tl.Steps)
+	}
 	return core.WriteJSON(w, http.StatusOK, tl)
 }
 
@@ -230,6 +233,14 @@ func isNotFound(err error) bool {
 // traceable：处理经过含来源原文的标题与发件人，口径同 GET /sources/{id}/events（§9.4、§14.3）。
 func traceable(p *core.Principal) error { return readable(p) }
 
+// withPayloads reports whether the caller asked for the event payloads of a replay or trail
+// (?include_payload=1 or ?raw=1); without it steps carry no payload (kwhy.OmitPayloads).
+func withPayloads(r *http.Request) bool {
+	q := r.URL.Query()
+	on := func(v string) bool { return v == "1" || v == "true" }
+	return on(q.Get("include_payload")) || on(q.Get("raw"))
+}
+
 func (h *handlers) messageTrace(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	if err := traceable(p); err != nil {
 		return err
@@ -257,6 +268,9 @@ func (h *handlers) messageTrace(w http.ResponseWriter, r *http.Request, p *core.
 	})
 	if err != nil {
 		return err
+	}
+	if !withPayloads(r) {
+		kwhy.OmitTracePayloads(&t)
 	}
 	return core.WriteJSON(w, http.StatusOK, t)
 }
@@ -289,6 +303,9 @@ func (h *handlers) itemTrace(w http.ResponseWriter, r *http.Request, p *core.Pri
 	})
 	if err != nil {
 		return err
+	}
+	if !withPayloads(r) {
+		kwhy.OmitTracePayloads(&t)
 	}
 	return core.WriteJSON(w, http.StatusOK, t)
 }

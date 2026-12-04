@@ -82,18 +82,29 @@ func TripOf(en eventlog.Entry) (Trip, bool) {
 // Trips 按发生顺序返回全部熔断，是健康视图的数据来源。
 // shortcut: 每次读全部健康事件，熔断很多时给视图加分页。
 func Trips(tx *store.Tx) ([]Trip, error) {
-	var out []Trip
+	var all []eventlog.Entry
 	var after int64
 	for {
 		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvHealthAlert}, after, 500)
-		if err != nil || len(es) == 0 {
-			return out, err
+		if err != nil {
+			return nil, err
 		}
-		for _, en := range es {
-			after = en.Event.Seq
-			if t, ok := TripOf(en); ok {
-				out = append(out, t)
-			}
+		if len(es) == 0 {
+			return TripsIn(all), nil
+		}
+		all = append(all, es...)
+		after = es[len(es)-1].Event.Seq
+	}
+}
+
+// TripsIn picks the trips out of health.alert events already read (in order), so a reader that needs all
+// health alerts anyway (the health view) reads them once.
+func TripsIn(es []eventlog.Entry) []Trip {
+	var out []Trip
+	for _, en := range es {
+		if t, ok := TripOf(en); ok {
+			out = append(out, t)
 		}
 	}
+	return out
 }

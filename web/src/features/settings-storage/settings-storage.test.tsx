@@ -72,11 +72,11 @@ describe("设置 › 存储", () => {
     expect(a.getByLabelText("邮件 保留天数")).toHaveValue(90);
     const b = await row("日历");
     expect(b.getByText("最早一条: —")).toBeInTheDocument();
-    expect(b.getByLabelText("日历 保留天数")).toHaveValue(null); // 默认不清理
+    expect(b.getByLabelText("日历 保留天数")).toHaveValue(null); // 留空走默认期
     expect(screen.getByText("超期的原文会被清掉，无法恢复。")).toBeInTheDocument();
   });
 
-  it("设保留天数发 PUT {days:n}；清空发 {days:null}（不清理）", async () => {
+  it("设保留天数发 PUT {days:n}；清空发 {days:null}（回到默认期）", async () => {
     const s = server();
     mount(s.impl);
     const b = await row("日历");

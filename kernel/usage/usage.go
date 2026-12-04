@@ -264,7 +264,7 @@ func Summarize(tx *store.Tx, now time.Time, days int) (Summary, error) {
 		t := time.Unix(0, at).UTC()
 		s.Since = &t
 	}
-	// 运行者取运行记录（outcall_run 只增不删，运行目录过保留期也还在）。
+	// 运行者取运行记录；来源抓取的运行记录 7 天后会删（kernel/outcall/proc），所以 LEFT JOIN：取不到时运行者记为空。
 	rows, err := tx.Query(`SELECT u.at, u.part, u.purpose, u.agent, u.model, COALESCE(o.runner, ''), u.requests, u.reported, u.undeclared,
 		u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens
 		FROM usage_record u LEFT JOIN outcall_run o ON u.run_id <> '' AND o.id = u.run_id WHERE u.at >= ?`, from.UnixNano())

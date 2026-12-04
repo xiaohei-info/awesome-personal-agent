@@ -71,6 +71,9 @@ func ended(es []objEvent) *ObjectEnded {
 // Origins 给出各条建议的 Origin（没有来源事件的建议不在结果里）。只读。
 // shortcut: 每次读全部带链接的来源事件在内存里配对，事件到数万条时改为按对象路径建索引列。
 func Origins(tx *store.Tx, props []domain.Item) (map[string]Origin, error) {
+	if !slices.ContainsFunc(props, func(it domain.Item) bool { return it.Proposal != nil && len(it.Proposal.Sources) > 0 }) {
+		return map[string]Origin{}, nil // nothing to pair: do not read the source events at all
+	}
 	rows, err := tx.Query(`SELECT id, type, link, occurred_at, seq, correlation_keys FROM sources_runner_event`)
 	if err != nil {
 		return nil, err

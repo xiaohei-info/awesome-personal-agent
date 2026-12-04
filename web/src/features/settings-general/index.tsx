@@ -1,6 +1,6 @@
 import type { Feature } from "../../app/registry";
 import { LANG_NAMES } from "../../app/strings";
-import { SettingsGeneralPage } from "./SettingsGeneralPage";
+import { lazyPage } from "../../app/lazy";
 import { strings } from "./strings";
 
 export const feature: Feature = {
@@ -10,5 +10,5 @@ export const feature: Feature = {
   order: 0,
   section: "settings",
   summary: async (_api, lang) => strings[lang].summary(LANG_NAMES[lang]),
-  element: <SettingsGeneralPage />,
+  element: lazyPage(() => import("./SettingsGeneralPage").then((m) => m.SettingsGeneralPage)),
 };

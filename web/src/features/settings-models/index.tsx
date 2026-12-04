@@ -1,5 +1,5 @@
 import type { Feature } from "../../app/registry";
-import { SettingsModelsPage } from "./SettingsModelsPage";
+import { lazyPage } from "../../app/lazy";
 import { strings } from "./strings";
 
 type Doc = { judge_endpoint: unknown; generate_endpoint: unknown; models_paused?: boolean };
@@ -14,5 +14,5 @@ export const feature: Feature = {
     const t = strings[lang];
     return !d.judge_endpoint && !d.generate_endpoint ? t.noneYet : d.models_paused ? t.paused : t.running;
   },
-  element: <SettingsModelsPage />,
+  element: lazyPage(() => import("./SettingsModelsPage").then((m) => m.SettingsModelsPage)),
 };

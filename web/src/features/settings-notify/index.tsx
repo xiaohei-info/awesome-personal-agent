@@ -1,6 +1,6 @@
 import type { Feature } from "../../app/registry";
 import type { Doc } from "../../app/policy-cards";
-import { SettingsNotifyPage } from "./SettingsNotifyPage";
+import { lazyPage } from "../../app/lazy";
 import { strings } from "./strings";
 
 export const feature: Feature = {
@@ -15,5 +15,5 @@ export const feature: Feature = {
     const all = mutes.some((m) => m.scope === "all" && (!m.until || new Date(m.until) > new Date()));
     return strings[lang].summary(d.daily_cap ?? 20, mutes.filter((m) => m.scope !== "all").length, all);
   },
-  element: <SettingsNotifyPage />,
+  element: lazyPage(() => import("./SettingsNotifyPage").then((m) => m.SettingsNotifyPage)),
 };

@@ -111,8 +111,9 @@ function backend() {
   return (async (url: string) => {
     if (url === "/v1/projects") return json(200, { projects: [] });
     if (url === "/v1/sources") return json(200, { sources: [{ id: "src_gh", name: "GitHub" }, { id: "src_mail", name: "gmail 邮件" }] });
-    const m = /^\/v1\/source-events\/([^/]+)\/trace$/.exec(url);
-    if (m && TRACES[m[1]]) return json(200, TRACES[m[1]]);
+    // Steps carry their payload only with ?raw=1 (the page asks for it when raw values are shown).
+    const m = /^\/v1\/source-events\/([^/?]+)\/trace(\?raw=1)?$/.exec(url);
+    if (m && TRACES[m[1]]) return json(200, m[2] ? TRACES[m[1]] : JSON.parse(JSON.stringify(TRACES[m[1]], (k, v) => (k === "payload" ? undefined : v))));
     if (url.startsWith("/v1/sources/src_gh/events?")) {
       const p = new URL(url, "http://x").searchParams;
       const evs = [PROPOSED, RULE].map((t) => t.message!).filter((e) => !p.get("disposition") || p.get("disposition")!.split(",").includes(e.disposition));

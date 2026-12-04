@@ -116,7 +116,7 @@ func why(t *testing.T, e *baseline.Env, token, id string, extra ...string) (stri
 // webSteps 是 Web 事项详情时间线读的接口（GET /v1/why/{id}）。
 func webSteps(t *testing.T, e *baseline.Env, id string) []step {
 	t.Helper()
-	r := e.Web("GET", "/v1/why/"+id, "")
+	r := e.Web("GET", "/v1/why/"+id+"?include_payload=1", "") // the Web asks for payloads when raw values are shown; apa why always does
 	if r.Code != 200 {
 		t.Fatalf("Web 时间线 %s: %d %s", id, r.Code, r.Body)
 	}

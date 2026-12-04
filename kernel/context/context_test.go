@@ -588,3 +588,31 @@ func TestInjectedReminderCarriesOnlyTheReadHint(t *testing.T) {
 		t.Fatalf("the rule itself belongs to the standing instructions, not every turn:\n%s", out)
 	}
 }
+
+// A read from the start outside the workbench lists the current items only (unfinished ones and finished delegations whose
+// parent is still open), ordered by their latest change, the same as walking the whole log would.
+func TestFreshReadListsCurrentItemsInChangeOrder(t *testing.T) {
+	e := setup(t)
+	a := e.item(t, map[string]any{"title": "A"})
+	b := e.item(t, map[string]any{"title": "B"})
+	c := e.item(t, map[string]any{"title": "C"})
+	d := e.item(t, map[string]any{"title": "D", "kind": "delegation"})
+	e.do(t, owner, "item.relate", map[string]any{"from": d, "to": c, "type": "parent"})
+	e.do(t, owner, "item.transition", map[string]any{"id": d, "to": "done", "reason": "回执", "evidence": "pr"})
+	f := e.item(t, map[string]any{"title": "F"})
+	g := e.item(t, map[string]any{"title": "G", "kind": "delegation"})
+	e.do(t, owner, "item.relate", map[string]any{"from": g, "to": f, "type": "parent"})
+	e.do(t, owner, "item.transition", map[string]any{"id": g, "to": "done", "reason": "回执", "evidence": "pr"})
+	e.do(t, owner, "item.transition", map[string]any{"id": f, "to": "done", "reason": "收尾"})
+	done := e.item(t, map[string]any{"title": "H"})
+	e.do(t, owner, "item.transition", map[string]any{"id": done, "to": "dropped", "reason": "不做了"})
+	e.do(t, owner, "item.update", map[string]any{"id": a, "title": "A2", "reason": "rename"})
+
+	var got []string
+	for _, it := range e.build(t, Request{}).Items {
+		got = append(got, it.ID)
+	}
+	if want := []string{b, c, d, a}; !slices.Equal(got, want) {
+		t.Fatalf("fresh read = %v, want %v (current items by latest change)", got, want)
+	}
+}

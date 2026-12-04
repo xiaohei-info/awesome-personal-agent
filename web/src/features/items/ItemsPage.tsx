@@ -15,8 +15,11 @@ import { Pick, Val, useLabel } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { EntityPick, ItemPick, useItemTitle, useNamed, useNames } from "../../app/names";
 import { ViewTable, useViews } from "./TypeViews";
-import { QuestionCard, useAnswer, type DecisionItem } from "../decisions/DecisionsPage";
-import { TraceView } from "../trace/Trace";
+import { QuestionCard, useAnswer, type AskerInfo, type DecisionItem } from "../decisions/DecisionsPage";
+import { TraceView, type TraceData } from "../trace/Trace";
+import { useRaw } from "../../app/raw";
+import { useRunning, type RunSnapshot } from "../../app/running";
+import type { AttachedMessage } from "../attached-messages/AttachedMessages";
 import { RunSide } from "./RunSide";
 import { ItemMaterials, MATERIAL_RELATIONS, type MaterialRel, type MaterialRow } from "./ItemMaterials";
 import { linkTitle, readPrefill, registrable, withLink, type Vault } from "./prefill";
@@ -156,15 +159,26 @@ function ItemList() {
 
   useEffect(() => {
     setError(null);
-    const qs = new URLSearchParams();
+    // The list never shows bodies or specs: the summary view leaves them out (most of the list's size).
+    const qs = new URLSearchParams({ fields: "summary" });
     for (const [k, v] of [["sort", sort], ["planned_for", plannedFor]]) if (v) qs.set(k, v);
-    api.get<{ items: Item[] }>("/items" + (qs.size ? "?" + qs : "")).then(
+    api.get<{ items: Item[] }>("/items?" + qs).then(
       (r) => setItems(r.items),
       (e) => setError(e),
     );
   }, [api, sort, plannedFor]);
+  // A typed view reads fields by path (spec included): only its kind is read in full, when it is chosen.
+  const [viewItems, setViewItems] = useState<Item[] | null>(null);
+  const viewKind = view?.v.kind ?? "";
+  useEffect(() => {
+    setViewItems(null);
+    if (!viewKind) return;
+    let live = true;
+    api.get<{ items: Item[] }>("/items?kind=" + encodeURIComponent(viewKind)).then((r) => live && setViewItems(r.items), (e) => live && setError(e));
+    return () => { live = false; };
+  }, [api, viewKind]);
 
-  const all = items ?? [];
+  const all = useMemo(() => items ?? [], [items]);
   const projectOrder = useNamed("project").map((p) => p.id);
   // 行上操作之后把这一件换成服务端的最新值，分组、排序与筛选当场按新值重算（都在前端，口径就是 arrange 与七维筛选）：
   // 完成的移到组尾，筛掉的就不再显示；不重读整个列表，页面不卸载，滚动位置不动。
@@ -172,8 +186,18 @@ function ItemList() {
   const done = useCircleDone(t.listWhere, replace);
   // 默认不显示已放弃（删除就是转到已放弃）：没选阶段时先去掉；选了「已放弃」就是切出来看。阶段筛选的选项仍数全部，所以「已放弃」始终可选。
   const hide = (i: Item) => !f.phase && i.phase === "dropped";
-  const hidden = all.filter((i) => hide(i) && keep(i, f)).length;
-  const shown = arrange(all.filter((i) => keep(i, f) && !hide(i)), projectOrder, !!sort);
+  // Filtering, sorting and the facet counts go over every item: computed once per change of the list or the
+  // filters, not on every render (moving the keyboard cursor or opening the peek re-renders the page).
+  const fKey = JSON.stringify(f);
+  const orderKey = projectOrder.join(","); // f and projectOrder are new objects each render: the keys stand for them
+  const hidden = useMemo(() => all.filter((i) => hide(i) && keep(i, f)).length, [all, fKey]);
+  const shown = useMemo(() => arrange(all.filter((i) => keep(i, f) && !hide(i)), projectOrder, !!sort), [all, fKey, orderKey, sort]);
+  const counts = useMemo(() => DIMS.map((d) => {
+    const n = new Map<string, number>();
+    for (const i of all) if (keep(i, f, d) && (d === "phase" || !hide(i))) for (const v of valuesOf(i, d)) n.set(v, (n.get(v) ?? 0) + 1);
+    return { d, n };
+  }), [all, fKey]);
+  const boardItems = useMemo(() => arrange(all.filter((i) => keep(i, f)), projectOrder, !!sort), [all, fKey, orderKey, sort]);
   const name = (d: Dim, v: string): string =>
     v === NONE ? t.none[d] ?? t.notSet
     : d === "project" ? project(v)
@@ -184,9 +208,7 @@ function ItemList() {
     : d === "origin" ? (v === "instance:" ? t.fromSchedule : source(v))
     : v;
   // 每个维度的选项按「其余筛选都生效时」的条数从多到少排；只剩一种取值且没被选中的维度不显示。
-  const facets = DIMS.map((d) => {
-    const n = new Map<string, number>();
-    for (const i of all) if (keep(i, f, d) && (d === "phase" || !hide(i))) for (const v of valuesOf(i, d)) n.set(v, (n.get(v) ?? 0) + 1);
+  const facets = counts.map(({ d, n }) => {
     return { d, opts: [...n.entries()].sort((a, b) => b[1] - a[1] || name(d, a[0]).localeCompare(name(d, b[0]))) };
   }).filter((x) => (x.opts.length > 1 || f[x.d] || (x.d === "phase" && hidden > 0)) && !(board && x.d === "phase"));
   const active = DIMS.filter((d) => f[d]);
@@ -283,10 +305,10 @@ function ItemList() {
         </p>
       )}
       {error != null && <ErrorNote error={error} />}
-      {view && items && <ViewTable view={view} items={all} />}
+      {view && viewItems && <ViewTable view={view} items={viewItems} />}
       {!view && searching && <SearchResults query={{ q, project: f.project === NONE ? "" : f.project, phase: f.phase, kind: f.kind, tag: f.tag, after, before }} />}
       {!items && error == null && !searching && <Skeleton label={t.loading} />}
-      {board && items && <Board items={arrange(all.filter((i) => keep(i, f)), projectOrder, !!sort)} where={t.listWhere} onChange={replace} linkState={{ list: location.search }} project={f.project && f.project !== NONE ? f.project : undefined} />}
+      {board && items && <Board items={boardItems} where={t.listWhere} onChange={replace} linkState={{ list: location.search }} project={f.project && f.project !== NONE ? f.project : undefined} />}
       {!board && !view && !searching && items && !shown.length && error == null && (filtered
         ? <EmptyState title={t.noMatch} action={<button type="button" onClick={clearAll}>{t.clearFilters}</button>} />
         : <EmptyState title={t.noItems} note={t.noItemsNote} action={<Link className="btn" to="new">{t.create}</Link>} />)}
@@ -347,7 +369,7 @@ function pageGroups(rows: Item[]): [string, Item[]][] {
 const when = (at: string, precision?: string) => (precision === "day" ? new Date(at).toLocaleDateString(locale()) : new Date(at).toLocaleString(locale()));
 const grouped = (r: Relation, from: string) => r.from === from && isMaterialId(r.to) && (MATERIAL_RELATIONS as readonly string[]).includes(r.type);
 
-interface Detail { rejection?: Rejection; item: Item; relations: Relation[]; keys: { key: string; domain?: string }[]; others: Item[]; progress: Said[]; materials: MaterialRel[] }
+interface Detail { rejection?: Rejection; item: Item; relations: Relation[]; keys: { key: string; domain?: string }[]; linked: Item[]; progress: Said[]; materials: MaterialRel[]; asker?: AskerInfo }
 
 /** 事项详情。embedded：放在速览侧栏里（没有页面外框与返回链接，id 由速览给）。 */
 export function ItemDetail({ embedded }: { embedded?: string } = {}) {
@@ -371,12 +393,47 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   const from = useLocation().state as { list?: string; back?: string } | null;
   const back = from?.back ?? ".." + (from?.list ?? "");
 
+  // One wave: the item (with summaries of its parent, children and related items), its trail, its last run and
+  // its attached messages are requested together; the trail and the last run are shared by the discussion,
+  // the full trail, the run note and the run side panel instead of each fetching its own copy.
+  const raw = useRaw();
+  const { active } = useRunning();
+  const eid = encodeURIComponent(id);
+  const [trace, setTrace] = useState<TraceData | null>(null);
+  const [traceErr, setTraceErr] = useState<unknown>(null);
+  const [lastRun, setLastRun] = useState<RunSnapshot | null>(null);
+  const [messages, setMessages] = useState<AttachedMessage[] | null>(null);
+  const [messagesErr, setMessagesErr] = useState<unknown>(null);
+  const [runTick, setRunTick] = useState(0);
+  const loadTrace = useCallback(
+    () => api.get<TraceData>("/items/" + eid + "/trace" + (raw ? "?raw=1" : "")).then((t) => { setTrace(t); setTraceErr(null); }, setTraceErr),
+    [api, eid, raw],
+  );
+  // The last run is re-read when one of this item's runs starts, changes state or ends, or after a write here.
+  const runKey = (active ?? []).filter((a) => a.run?.target === id).map((a) => a.run!.id + ":" + a.run!.state).join(",");
+  useEffect(() => {
+    let live = true;
+    api.get<{ runs: RunSnapshot[] }>("/runs?category=task,background&limit=1&target=" + eid).then(
+      (r) => live && setLastRun(r.runs[r.runs.length - 1] ?? null),
+      () => live && setLastRun(null),
+    );
+    return () => { live = false; };
+  }, [api, eid, runKey, runTick]);
+  useEffect(() => {
+    setTrace(null);
+    setTraceErr(null);
+    void loadTrace();
+  }, [loadTrace]);
+  useEffect(() => {
+    let live = true;
+    setMessages(null);
+    setMessagesErr(null);
+    api.get<{ messages: AttachedMessage[] }>("/items/" + eid + "/messages").then((r) => live && setMessages(r.messages), (e) => live && setMessagesErr(e));
+    return () => { live = false; };
+  }, [api, eid]);
+
   const load = useCallback(async () => {
-    const eid = encodeURIComponent(id);
-    const [it, list] = await Promise.all([
-      api.get<{ item: Item; relations: Relation[]; correlation_keys?: { key: string; domain?: string }[]; progress?: Detail["progress"]; last_rejection?: Rejection | null }>("/items/" + eid),
-      api.get<{ items: Item[] }>("/items"),
-    ]);
+    const it = await api.get<{ item: Item; relations: Relation[]; linked?: Item[]; asker?: AskerInfo; correlation_keys?: { key: string; domain?: string }[]; progress?: Detail["progress"]; last_rejection?: Rejection | null }>("/items/" + eid);
     // 材料区的关系：依据、产出、纪要三类指向材料的边；材料读不到时按 id 显示，不丢这条关系。
     const materials = await Promise.all(
       it.relations.filter((r) => grouped(r, it.item.id)).map(async (r): Promise<MaterialRel> => {
@@ -386,8 +443,14 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
     );
     // 进展按发生时刻排：导入的历史条目不按写入顺序。
     const progress = [...(it.progress ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-    setD({ rejection: it.last_rejection ?? undefined, item: it.item, relations: it.relations, keys: it.correlation_keys ?? [], progress, materials, others: list.items.filter((i) => i.id !== id) });
-  }, [api, id]);
+    setD({ rejection: it.last_rejection ?? undefined, item: it.item, relations: it.relations, keys: it.correlation_keys ?? [], progress, materials, linked: it.linked ?? [], asker: it.asker });
+  }, [api, eid]);
+  // After a write: the item, its trail and its last run are read again (the trail and the run were keyed on the version before).
+  const reload = useCallback(async () => {
+    void loadTrace();
+    setRunTick((n) => n + 1);
+    await load();
+  }, [load, loadTrace]);
 
   useEffect(() => {
     setD(null);
@@ -401,7 +464,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
       await fn();
       setActErr(null);
       setEditing(false);
-      await load();
+      await reload();
     } catch (e) {
       setActErr(e);
     }
@@ -415,13 +478,14 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
 
   const answer = async (iid: string, body: { choice: string } | { text: string }) => {
     const ok = await post(iid, body);
-    await load().catch(() => undefined);
+    await reload().catch(() => undefined);
     return ok;
   };
   const ended = ["done", "dropped"].includes(item.phase);
   // 父子关系在子事项区与顶部的父事项里显示，「关联」里不再重复列。
   const parent = parentOf(item.id, d.relations);
   const kids = childrenOf(item.id, d.relations);
+  const linkedTitle = (lid: string) => d.linked.find((i) => i.id === lid)?.title;
 
   // 两栏（Multica 的事项详情）：左栏自上而下是标题、随阶段变化的主操作（等你决定时直接是问题卡）、正文、讨论与经过、
   // 「更多操作」折叠（状态标签、关联、材料、关联键）；右栏是属性（阶段、项目、优先级、计划、截止、标签）与排期、删除。
@@ -429,17 +493,17 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   return (
     <Wrap className="item-detail">
       {!embedded && <p className="backbar"><Link to={back}>{from?.back ? t.backPrev : t.back}</Link></p>}
-      {parent && <ParentLink id={parent} />}
+      {parent && <ParentLink id={parent} title={linkedTitle(parent)} />}
       <h1>{item.title}</h1>
       <div className="detail-cols">
         <div className="detail-main">
           {actErr != null && <ErrorNote error={actErr} reveal />}
           {item.phase === "needs_input" && item.ask && !item.ask.resolution ? (
-            <QuestionCard item={item as DecisionItem} rejection={d.rejection} onAnswer={answer} inItem />
+            <QuestionCard item={item as DecisionItem} rejection={d.rejection} onAnswer={answer} inItem asker={d.asker ?? null} />
           ) : (
             <RejectionNote rejection={d.rejection} what="edit" item={item.id} />
           )}
-          {!ended && <LastRunNote item={item.id} />}
+          {!ended && <LastRunNote item={item.id} last={lastRun} />}
           {/* 建议的接受与忽略：一行说明加两个按钮，与讨论输入框同一套边框与圆角，不单独顶在标题下 */}
           {item.phase === "proposed" && (
             <div className="proposal-strip" role="group" aria-label={t.proposalStrip}>
@@ -470,18 +534,19 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             </div>
           )}
 
-          <ErrorBoundary resetKey={item.version}><SubItems ids={kids} items={d.others} /></ErrorBoundary>
+          <ErrorBoundary resetKey={item.version}><SubItems ids={kids} items={d.linked} /></ErrorBoundary>
 
-          <ErrorBoundary><AttachedMessages itemId={id} /></ErrorBoundary>
+          <ErrorBoundary><AttachedMessages itemId={id} list={messages} error={messagesErr} /></ErrorBoundary>
 
-          <ErrorBoundary resetKey={item.version}><Discussion item={item} said={d.progress} rev={item.version} onPosted={() => void load()} /></ErrorBoundary>
+          <ErrorBoundary resetKey={item.version}><Discussion item={item} said={d.progress} trace={trace} traceError={traceErr} linked={d.linked} onPosted={() => void reload()} /></ErrorBoundary>
 
-          {/* 完整经过：发生过的每件事按时间排；讨论里已有的发言缩成一行链过去，子事项的历次派出与交回只在这里 */}
-          <Disclosure summary={<h2>{t.fullTrace}</h2>} aria-label={t.changes} persistKey="item.trace">
-            <ErrorBoundary resetKey={item.version}><TraceView path={path + "/trace"} rev={item.version} said={new Set(d.progress.map((p) => p.id))} /></ErrorBoundary>
+          {/* 完整经过：发生过的每件事按时间排；讨论里已有的发言缩成一行链过去，子事项的历次派出与交回只在这里。
+              Closed by default and mounted only when opened; it shows the trail already read for the discussion. */}
+          <Disclosure summary={<h2>{t.fullTrace}</h2>} aria-label={t.changes} persistKey="item.trace" lazy>
+            <ErrorBoundary resetKey={item.version}><TraceView data={trace} error={traceErr} said={new Set(d.progress.map((p) => p.id))} /></ErrorBoundary>
           </Disclosure>
 
-          <Disclosure summary={<h2>{t.moreActions}</h2>} aria-label={t.moreActions} persistKey="item.more">
+          <Disclosure summary={<h2>{t.moreActions}</h2>} aria-label={t.moreActions} persistKey="item.more" lazy>
             <div className="facts">
               <p>{t.label(item.status_label || t.notSet)}</p>
               {item.tags?.length ? <p>{t.tags(item.tags.join(t.listSep))}</p> : null}
@@ -497,10 +562,10 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
                   const other = out ? r.to : r.from;
                   const type = label("relation", r.type);
                   const to = isMaterialId(other) ? "/materials?id=" + encodeURIComponent(other) : "../" + encodeURIComponent(other);
-                  return <li key={n}>{out ? `${type} →` : `← ${type}`} <Link to={to}>{isMaterialId(other) ? other : <ItemTitle id={other} />}</Link></li>;
+                  return <li key={n}>{out ? `${type} →` : `← ${type}`} <Link to={to}>{isMaterialId(other) ? other : <ItemTitle id={other} title={linkedTitle(other)} />}</Link></li>;
                 })}
               </ul>
-              <RelateForm others={d.others} onSubmit={(b) => act(() => api.post(path + "/relations", b))} />
+              <RelateForm self={item.id} onSubmit={(b) => act(() => api.post(path + "/relations", b))} />
             </section>
 
             <ItemMaterials rels={d.materials} onRemove={(r) => act(() => api.post(path + "/relations", { to: r.to, type: r.type, remove: true }))} />
@@ -542,9 +607,9 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             {item.status_label && <><dt>{t.statusLabel}</dt><dd>{item.status_label}</dd></>}
             {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => "#" + x).join(" ")}</dd></> : null}
           </dl>
-          {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={load} />}
-          {promotable(item) && <PromoteGoal key={"g" + item.version} item={item} onDone={load} />}
-          <RunSide item={item} />
+          {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={reload} />}
+          {promotable(item) && <PromoteGoal key={"g" + item.version} item={item} onDone={reload} />}
+          <RunSide item={item} last={lastRun} />
           {item.phase !== "dropped" && (
             <div className="actions" aria-label={t.delFor(item.title)} role="group">
               <DeleteItem key={"x" + item.version} title={item.title} onConfirm={() => act(() => api.post(path + "/transition", { to: "dropped", reason: t.delReason(t.detailWhere) }, ifMatch))} />
@@ -608,7 +673,8 @@ function PhaseActions({ item, onSubmit }: { item: Item; onSubmit: (b: Record<str
   );
 }
 
-function RelateForm({ others, onSubmit }: { others: Item[]; onSubmit: (b: { to: string; type: string }) => void }) {
+// The candidates are read when the form mounts, i.e. when "More actions" is first opened (a lazy disclosure).
+function RelateForm({ self, onSubmit }: { self: string; onSubmit: (b: { to: string; type: string }) => void }) {
   const t = useT(strings);
   const [to, setTo] = useState("");
   const [type, setType] = useState("relates");
@@ -616,7 +682,7 @@ function RelateForm({ others, onSubmit }: { others: Item[]; onSubmit: (b: { to: 
     <form className="panel" onSubmit={(e) => { e.preventDefault(); if (to) onSubmit({ to, type }); }}>
       <div className="item-field">
         <span>{t.relateTo}</span>
-        <ItemPick label={t.relateTo} items={others} value={to} onChange={setTo} placeholder={t.choose} />
+        <ItemPick label={t.relateTo} exclude={self} value={to} onChange={setTo} placeholder={t.choose} />
       </div>
       <label>{t.relType} <Pick k="relation" value={type} onChange={setType} ids={REL_TYPES} /></label>
       <button type="submit" disabled={!to}>{t.relate}</button>
@@ -756,8 +822,9 @@ function NewItem() {
   );
 }
 
-function ItemTitle({ id }: { id: string }) {
-  return <>{useItemTitle(id)}</>;
+function ItemTitle({ id, title }: { id: string; title?: string }) {
+  const fetched = useItemTitle(title ? null : id);
+  return <>{title || fetched}</>;
 }
 
 function KeyForm({ onSubmit }: { onSubmit: (key: string) => void }) {

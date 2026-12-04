@@ -68,7 +68,7 @@ function ProjectList() {
   useEffect(() => void load(), [load]);
   // 每行靠右两个数：进行中几件、等你决定几件（等你决定大于 0 用醒目色）；取不到就不显示。
   const [items, setItems] = useState<Item[] | null>(null);
-  useEffect(() => void api.get<{ items: Item[] }>("/items").then((r) => setItems(r.items), () => setItems(null)), [api]);
+  useEffect(() => void api.get<{ items: Item[] }>("/items?fields=summary").then((r) => setItems(r.items), () => setItems(null)), [api]);
   const count = (pid: string, phase: string) => items?.filter((i) => i.project === pid && i.phase === phase).length ?? 0;
 
   // 新建项目：点开再填；建好直接进新项目的页面（界面设计 §6.2 第 5 条）。

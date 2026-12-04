@@ -201,11 +201,12 @@ func Collect(tx *store.Tx, o Options) (View, error) {
 	if v.DeliveryBacklog, err = o.Deliveries.Backlog(tx); err != nil {
 		return View{}, err
 	}
-	trips, err := chain.Trips(tx)
+	// health.alert is read once: chain trips and the other alert signals both come from it.
+	healthAlerts, err := readAlerts(tx)
 	if err != nil {
 		return View{}, err
 	}
-	if v.ChainTrips, err = openTrips(tx, trips, now); err != nil {
+	if v.ChainTrips, err = openTrips(tx, chain.TripsIn(healthAlerts), now); err != nil {
 		return View{}, err
 	}
 	if v.AgentsMDDrift, err = agentsmd.OpenDrifts(tx); err != nil {
@@ -223,7 +224,7 @@ func Collect(tx *store.Tx, o Options) (View, error) {
 	if v.Judge, v.Generate, v.Endpoint, err = endpoint(tx, v.Unjudged); err != nil {
 		return View{}, err
 	}
-	if v.ModelUnavailable, v.RuleFallbacks, v.ReceiptFailures, v.OtherAlerts, v.ClockLags, err = alerts(tx, now, o.Packs); err != nil {
+	if v.ModelUnavailable, v.RuleFallbacks, v.ReceiptFailures, v.OtherAlerts, v.ClockLags, err = alerts(tx, healthAlerts, now, o.Packs); err != nil {
 		return View{}, err
 	}
 	after := o.DelegationStallAfter
@@ -312,33 +313,31 @@ func outcall(tx *store.Tx, now time.Time) (Outcall, error) {
 	if err != nil {
 		return Outcall{}, err
 	}
-	recs, err := proc.List(tx) // shortcut: 全表扫描，Run 很多时给超时加按状态的查询
+	out := Outcall{Long: queueHealth(stats[proc.QueueLong]), Short: queueHealth(stats[proc.QueueShort])}
+	// 超时只在它仍是该目标最近一次运行、且结束不到 StaleAfter 时算现状：之后同一目标再跑一次（不论成败）即被取代。
+	// 只算 Agent 后台运行（含任务型与来源批处理：同一个时限，同一个说法，§13.6）；来源抓取与判断、生成调用的超时不经这里。
+	recs, err := proc.Query(tx, proc.Filter{States: []domain.RunState{domain.RunTimeout, domain.RunFailed},
+		Categories: []domain.RunCategory{domain.RunTask, domain.RunBackground, domain.RunSourceBatch}, FinishedSince: now.Add(-StaleAfter + 1)})
 	if err != nil {
 		return Outcall{}, err
 	}
-	out := Outcall{Long: queueHealth(stats[proc.QueueLong]), Short: queueHealth(stats[proc.QueueShort])}
-	// 超时只在它仍是该目标最近一次运行、且结束不到 StaleAfter 时算现状：之后同一目标再跑一次（不论成败）即被取代。
-	key := func(r domain.Run) string { return orElse(r.Target, r.ID) }
-	latest := map[string]string{}
-	for _, r := range recs { // 按序号升序
-		latest[key(r.Run)] = r.Run.ID
-	}
-	agent := func(c domain.RunCategory) bool {
-		return c == domain.RunTask || c == domain.RunBackground || c == domain.RunSourceBatch
-	}
-	for i, r := range recs {
-		current := latest[key(r.Run)] == r.Run.ID && (r.Run.FinishedAt == nil || now.Sub(*r.Run.FinishedAt) < StaleAfter)
-		bad := agent(r.Run.Category) && (r.Run.State == domain.RunTimeout || r.Run.State == domain.RunFailed)
-		if !current || !bad {
+	for _, r := range recs {
+		if r.Run.FinishedAt != nil && now.Sub(*r.Run.FinishedAt) >= StaleAfter {
 			continue
 		}
-		if done, err := settledRun(tx, r.Run, recs[i+1:]); err != nil || done {
+		if r.Run.Target != "" {
+			if latest, err := proc.Latest(tx, r.Run.Target); err != nil {
+				return Outcall{}, err
+			} else if latest != r.Run.ID {
+				continue
+			}
+		}
+		if done, err := settledRun(tx, r); err != nil || done {
 			if err != nil {
 				return Outcall{}, err
 			}
 			continue
 		}
-		// 只算 Agent 后台运行（含任务型与来源批处理：同一个时限，同一个说法，§13.6）；来源抓取与判断、生成调用的超时不经这里。
 		if r.Run.State == domain.RunTimeout {
 			out.Timeouts = append(out.Timeouts, r.Run)
 		} else {
@@ -349,8 +348,9 @@ func outcall(tx *store.Tx, now time.Time) (Outcall, error) {
 }
 
 // settledRun 报告失败或超时的运行 r 已没有要本人处理的：目标事项已完成或放弃，或同一父事项下的委派子单在 r 之后
-// 又有一次运行成功或还在跑（重派接续了这件事）。later 是 r 之后入队的运行（按序号升序）。
-func settledRun(tx *store.Tx, r domain.Run, later []proc.Record) (bool, error) {
+// 又有一次运行成功或还在跑（重派接续了这件事）。
+func settledRun(tx *store.Tx, rec proc.Record) (bool, error) {
+	r := rec.Run
 	if !strings.HasPrefix(r.Target, "itm_") {
 		return false, nil
 	}
@@ -361,16 +361,12 @@ func settledRun(tx *store.Tx, r domain.Run, later []proc.Record) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	for _, n := range later {
-		switch n.Run.State {
-		case domain.RunSucceeded, domain.RunRunning, domain.RunQueued:
-		default:
-			continue
-		}
-		if !strings.HasPrefix(n.Run.Target, "itm_") {
-			continue
-		}
-		if p, ok, err := items.ParentOf(tx, n.Run.Target); err != nil {
+	later, err := proc.LiveItemTargetsAfter(tx, rec.Seq)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range later {
+		if p, ok, err := items.ParentOf(tx, t); err != nil {
 			return false, err
 		} else if ok && p == parent {
 			return true, nil
@@ -386,66 +382,70 @@ func queueHealth(s proc.QueueStat) QueueHealth {
 // alerts 一遍读完 health.alert 并按来源分到各信号，分类只在这里（熔断由 chain.Trips 读，来源与能力包各有专属信号）：
 // 模型调用失败（kind=screening、followup、decision-card）→ 模型不可用，所属端点之后成功即清除；规则回退 observe，之后该规则切过模式即清除；
 // 回执与捕获被拒（kind=receipt）→ 回执与捕获失败，同凭据同命令成功或事项已终结即清除；其余 → 通用告警，对象已处理或过了 StaleAfter 即清除。
-// shortcut: 每次读全部健康事件，事件很多时加游标或时间窗。
-func alerts(tx *store.Tx, now time.Time, ph PackHealth) (model []ModelIssue, rules []RuleFallback, receipts []ReceiptFailure, other []OtherAlert, lags []ClockLag, err error) {
+// es is every health.alert in order (readAlerts).
+func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time, ph PackHealth) (model []ModelIssue, rules []RuleFallback, receipts []ReceiptFailure, other []OtherAlert, lags []ClockLag, err error) {
+	for _, en := range es {
+		e := en.Event
+		if en.Tombstone { // 对象已物理删除，告警内容没了，不再算现状
+			continue
+		}
+		var p struct {
+			Kind     string            `json:"kind"`
+			Rule     string            `json:"rule"`
+			Template string            `json:"template"`
+			Command  string            `json:"command"`
+			Exit     int               `json:"exit"`
+			Code     domain.Code       `json:"code"`
+			Reason   string            `json:"reason"`
+			Why      string            `json:"why"`
+			Params   map[string]string `json:"params"`
+			Item     string            `json:"item"`
+			Dropped  bool              `json:"dropped"`
+		}
+		_ = json.Unmarshal(e.Payload, &p)
+		switch {
+		case e.Reason == chain.ExceededReason || p.Kind == "source" || p.Kind == "pack":
+		case p.Kind == ClockLagKind: // 迟到只在最近一小时内算数：之后连续一小时没有新的迟到即清除
+			if e.At.After(now.Add(-ClockLagClearAfter)) {
+				lags = append(lags, ClockLag{Seq: e.Seq, Timer: e.Object, At: e.At})
+			}
+		case p.Kind == ScreeningKind || p.Kind == FollowupKind || p.Kind == DraftKind:
+			model = append(model, ModelIssue{Seq: e.Seq, Kind: p.Kind, Object: e.Object, Reason: e.Reason, template: p.Template, at: e.At})
+		case p.Kind == command.ReceiptKind:
+			if p.Code == "" {
+				if p.Code, err = rejectionCode(tx, e.Object, e.Seq); err != nil {
+					return nil, nil, nil, nil, nil, err
+				}
+			}
+			receipts = append(receipts, ReceiptFailure{Seq: e.Seq, Object: e.Object, Command: p.Command, Exit: p.Exit, Code: p.Code, Reason: p.Reason, Why: p.Why, Credential: e.Actor.Principal, at: e.At})
+		case e.Reason == RuleFallbackReason:
+			rules = append(rules, RuleFallback{Seq: e.Seq, Rule: p.Rule, At: e.At, object: e.Object})
+		default:
+			other = append(other, OtherAlert{Seq: e.Seq, Object: e.Object, Reason: e.Reason, Rule: p.Rule, Code: domain.NoticeCode(p.Code),
+				Params: p.Params, Item: p.Item, Dropped: p.Dropped, at: e.At})
+		}
+	}
+	if model, err = recovered(tx, model, ph); err == nil {
+		if receipts, err = receiptsOpen(tx, receipts); err == nil {
+			if rules, err = fallbacksOpen(tx, rules); err == nil {
+				other, err = othersOpen(tx, other, now)
+			}
+		}
+	}
+	return model, rules, receipts, other, lags, err
+}
+
+// readAlerts reads every health.alert in order (through the event type index).
+func readAlerts(tx *store.Tx) ([]eventlog.Entry, error) {
+	var all []eventlog.Entry
 	var after int64
 	for {
 		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvHealthAlert}, after, 500)
-		if err != nil {
-			return nil, nil, nil, nil, nil, err
+		if err != nil || len(es) == 0 {
+			return all, err
 		}
-		if len(es) == 0 {
-			if model, err = recovered(tx, model, ph); err == nil {
-				if receipts, err = receiptsOpen(tx, receipts); err == nil {
-					if rules, err = fallbacksOpen(tx, rules); err == nil {
-						other, err = othersOpen(tx, other, now)
-					}
-				}
-			}
-			return model, rules, receipts, other, lags, err
-		}
-		for _, en := range es {
-			e := en.Event
-			after = e.Seq
-			if en.Tombstone { // 对象已物理删除，告警内容没了，不再算现状
-				continue
-			}
-			var p struct {
-				Kind     string            `json:"kind"`
-				Rule     string            `json:"rule"`
-				Template string            `json:"template"`
-				Command  string            `json:"command"`
-				Exit     int               `json:"exit"`
-				Code     domain.Code       `json:"code"`
-				Reason   string            `json:"reason"`
-				Why      string            `json:"why"`
-				Params   map[string]string `json:"params"`
-				Item     string            `json:"item"`
-				Dropped  bool              `json:"dropped"`
-			}
-			_ = json.Unmarshal(e.Payload, &p)
-			switch {
-			case e.Reason == chain.ExceededReason || p.Kind == "source" || p.Kind == "pack":
-			case p.Kind == ClockLagKind: // 迟到只在最近一小时内算数：之后连续一小时没有新的迟到即清除
-				if e.At.After(now.Add(-ClockLagClearAfter)) {
-					lags = append(lags, ClockLag{Seq: e.Seq, Timer: e.Object, At: e.At})
-				}
-			case p.Kind == ScreeningKind || p.Kind == FollowupKind || p.Kind == DraftKind:
-				model = append(model, ModelIssue{Seq: e.Seq, Kind: p.Kind, Object: e.Object, Reason: e.Reason, template: p.Template, at: e.At})
-			case p.Kind == command.ReceiptKind:
-				if p.Code == "" {
-					if p.Code, err = rejectionCode(tx, e.Object, e.Seq); err != nil {
-						return nil, nil, nil, nil, nil, err
-					}
-				}
-				receipts = append(receipts, ReceiptFailure{Seq: e.Seq, Object: e.Object, Command: p.Command, Exit: p.Exit, Code: p.Code, Reason: p.Reason, Why: p.Why, Credential: e.Actor.Principal, at: e.At})
-			case e.Reason == RuleFallbackReason:
-				rules = append(rules, RuleFallback{Seq: e.Seq, Rule: p.Rule, At: e.At, object: e.Object})
-			default:
-				other = append(other, OtherAlert{Seq: e.Seq, Object: e.Object, Reason: e.Reason, Rule: p.Rule, Code: domain.NoticeCode(p.Code),
-					Params: p.Params, Item: p.Item, Dropped: p.Dropped, at: e.At})
-			}
-		}
+		all = append(all, es...)
+		after = es[len(es)-1].Event.Seq
 	}
 }
 
@@ -689,21 +689,27 @@ func attribute(m ModelIssue, agents map[string]string, judgeOn bool) string {
 
 // lastSuccess 取两个端点各自最近一次成功：序号 after 之后成功的 run.finished（生成型调用、探测通过、
 // 写明由哪一级定案的判断）的最大序号，以及判断记录里由分类端点（判断端点）或对话端点（生成端点）定案的最近时刻（记录没有序号）。
-// shortcut: 扫告警之后全部 run.finished，Run 很多时加游标或按类别查询。
+// Reads newest first and stops once both endpoints have a success or the scan reaches after.
 func lastSuccess(tx *store.Tx, after int64) (seqs map[string]int64, ats map[string]time.Time, err error) {
 	seqs, ats = map[string]int64{}, map[string]time.Time{}
-	note := func(ep string, seq int64) { seqs[ep] = max(seqs[ep], seq) }
-	for {
-		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvRunFinished}, after, 500)
+	note := func(ep string, seq int64) {
+		if _, ok := seqs[ep]; !ok { // newest first: the first success seen is the latest
+			seqs[ep] = seq
+		}
+	}
+	for before := int64(0); len(seqs) < 2; {
+		es, err := eventlog.QueryBefore(tx, eventlog.Filter{Type: domain.EvRunFinished}, before, 500)
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(es) == 0 {
-			break
-		}
+		done := len(es) == 0
 		for _, en := range es {
 			e := en.Event
-			after = e.Seq
+			before = e.Seq
+			if e.Seq <= after {
+				done = true
+				break
+			}
 			var p struct {
 				Category  string `json:"category"`
 				State     string `json:"state"`
@@ -720,6 +726,9 @@ func lastSuccess(tx *store.Tx, after int64) (seqs map[string]int64, ats map[stri
 			case p.Category == EndpointJudge && (p.Probe || p.DecidedBy == record.DecidedClassifier):
 				note(EndpointJudge, e.Seq)
 			}
+		}
+		if done {
+			break
 		}
 	}
 	for ep, by := range map[string]string{EndpointJudge: record.DecidedClassifier, EndpointGenerate: record.DecidedChat} {
@@ -739,7 +748,11 @@ func ProbeClears(tx *store.Tx, ph PackHealth, ep string) (bool, error) {
 	if (ep == EndpointJudge && judge == EndpointFailing) || (ep == EndpointGenerate && generate == EndpointFailing) {
 		return true, nil
 	}
-	model, _, _, _, _, err := alerts(tx, clock.Now(), ph)
+	es, err := readAlerts(tx)
+	if err != nil {
+		return false, err
+	}
+	model, _, _, _, _, err := alerts(tx, es, clock.Now(), ph)
 	if err != nil {
 		return false, err
 	}

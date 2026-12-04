@@ -74,8 +74,15 @@ func backupCmd(c *client.Ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		return c.Print(map[string]any{"ok": true, "backup": m.Dir, "no_secrets": m.NoSecrets, "schema_ledger": m.Schema.Ledger,
-			"event_max_seq": m.EventMaxSeq, "files": len(m.Files)})
+		res := map[string]any{"ok": true, "backup": m.Dir, "no_secrets": m.NoSecrets, "schema_ledger": m.Schema.Ledger,
+			"event_max_seq": m.EventMaxSeq, "files": len(m.Files)}
+		if len(m.Pruned) > 0 {
+			res["pruned"] = m.Pruned // older backups beyond the newest KeepBackups in <home>/backups
+		}
+		if m.PruneErr != nil {
+			res["prune_error"] = m.PruneErr.Error()
+		}
+		return c.Print(res)
 	case "verify":
 		pos, err := parse(sub, rest, func(*flag.FlagSet) {})
 		if err != nil || len(pos) != 1 {

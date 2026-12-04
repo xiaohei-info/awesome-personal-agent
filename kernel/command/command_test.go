@@ -387,6 +387,19 @@ func TestIdempotencyKey(t *testing.T) {
 	}
 }
 
+// The defaults: key prefix is the kernel's (never purged): any caller but the system is refused before anything is written.
+func TestDefaultsKeyPrefixIsReserved(t *testing.T) {
+	e := setup(t)
+	req := Request{Identity: owner, Command: "note.write", Input: in(noteIn{ID: "n", Body: "a"}), IdemKey: DefaultsKeyPrefix + "x"}
+	if _, err := e.x.Do(bg, req); exit(err) != domain.ExitUsage || e.applied != 0 {
+		t.Fatalf("an outside defaults: key must be refused: %v", err)
+	}
+	req.Identity = Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:defaults", Via: domain.ViaClock}, Level: authz.LevelDelegate}
+	if _, err := e.x.Do(bg, req); err != nil {
+		t.Fatalf("the kernel's own defaults: key: %v", err)
+	}
+}
+
 func TestKernelFieldsCannotBeWritten(t *testing.T) {
 	e := setup(t)
 	for _, body := range []string{

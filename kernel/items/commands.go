@@ -414,10 +414,18 @@ func editActions(own, wroteAssignee, wroteProject bool, first ...authz.Action) [
 }
 
 // marshalPayload 序列化事件 payload；版本与时间不进快照，折叠时按事件补上。
+// Before leaves out body and summary when they did not change (listed in Unchanged; payload.restore puts them back).
 func marshalPayload(p payload) (json.RawMessage, error) {
 	p.Item = bare(p.Item)
+	p.Unchanged = nil
 	if p.Before != nil {
 		b := bare(*p.Before)
+		if b.Body != "" && b.Body == p.Item.Body {
+			b.Body, p.Unchanged = "", append(p.Unchanged, "body")
+		}
+		if b.Summary != "" && b.Summary == p.Item.Summary {
+			b.Summary, p.Unchanged = "", append(p.Unchanged, "summary")
+		}
 		p.Before = &b
 	}
 	return json.Marshal(p)
@@ -1048,6 +1056,7 @@ func planRevert(tx *store.Tx, in revertIn) (revertPlan, error) {
 	if err := json.Unmarshal(target.Event.Payload, &p); err != nil {
 		return rp, invalid("event payload cannot be reverted")
 	}
+	p.restore() // newer events leave an unchanged body and summary out of before; older ones carry them
 	rp.cur, rp.next = cur, cur
 	switch {
 	case p.Op == "relate" && p.Relation != nil:

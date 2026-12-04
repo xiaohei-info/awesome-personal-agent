@@ -360,15 +360,18 @@ type pre struct {
 	tables  map[string]int
 	applied []string
 	policy  []string
-	columns []string // 表.列
+	columns []string // 表.列, and index:名 for indexes
 }
 
 func snapshot(t *testing.T, st *store.Store) pre {
 	return pre{tableCounts(t, st),
 		strCol(t, st, "SELECT module||'/'||version||'/'||checksum FROM store_migrations ORDER BY 1"),
 		strCol(t, st, "SELECT version||':'||doc FROM policy_version ORDER BY version"),
+		// Columns and the indexes declared by migrations: a structure version may add only indexes (version 20).
 		strCol(t, st, `SELECT m.name||'.'||c.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table'
-			AND m.name NOT LIKE 'material\_search%' ESCAPE '\' ORDER BY 1`)} // 旧的材料索引是派生数据，结构版本 15 整张换成统一索引（§16.5）
+			AND m.name NOT LIKE 'material\_search%' ESCAPE '\'
+			UNION ALL SELECT 'index:'||name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL
+			AND tbl_name NOT LIKE 'material\_%' ESCAPE '\' ORDER BY 1`)} // 旧的材料索引是派生数据，结构版本 15 整张换成统一索引（§16.5）
 }
 
 // 从版本 2 与每个结构版本的夹具升到主干最新，各自满足 §5.2 里账本层面的要求。
@@ -410,7 +413,7 @@ func TestMigrationChainFromEveryFixtureToLatest(t *testing.T) {
 				}
 			}
 			if v < latest && len(after.columns) <= len(p.columns) {
-				t.Errorf("V%d → V%d 应新增表或列", v, latest)
+				t.Errorf("V%d → V%d 应新增表、列或索引", v, latest)
 			}
 			// 不改写历史：每条 Event 的载荷哈希不变，序号从 1 起连续，末尾没有被追加。
 			hs, seqs := eventHashes(t, st)

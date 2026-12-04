@@ -1,4 +1,5 @@
 import { withSession } from "../../app/test-session";
+import { openItemSections } from "../trace/testing";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -86,6 +87,7 @@ function backend(seed: { items?: any[]; mats?: Mat[]; rels?: Rel[]; progress?: R
 
 function mount(fetchImpl: typeof fetch, path: string, authed = true) {
   if (authed) sessionStorage.setItem("apa.csrf", "tok-1");
+  openItemSections();
   return render(
     <MemoryRouter initialEntries={[path]}>
       <App features={[...items, sources, materials]} fetchImpl={withSession(fetchImpl)} />

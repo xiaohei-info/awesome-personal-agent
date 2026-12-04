@@ -214,23 +214,39 @@ func TestRetentionFollowsItemClose(t *testing.T) {
 	}
 }
 
-// ACT-RET-03：没设天数的来源不清理；null 把已设的改回不清理。
-func TestRetentionUnsetMeansKeep(t *testing.T) {
+// ACT-RET-03 (changed): a source without its own term uses the default — ignored originals after 7 days, other
+// handled ones after 30, the backlog and originals stored before structure version 8 never; null puts a set term
+// back to the default. A source's own term wins.
+func TestRetentionUnsetUsesDefaultTerms(t *testing.T) {
 	e := newContentEnv(t)
 	e.source("src_none", nil)
-	e.source("src_set", 1)
-	a := e.event("src_none", "a", domain.DispositionIgnored, "", "")
-	b := e.event("src_set", "b", domain.DispositionIgnored, "", "")
-	e.now = e.now.Add(1000 * 24 * time.Hour)
-	e.do(registry.CmdSetRetention, map[string]any{"id": "src_set", "days": nil})
-	e.sweepContent()
-	for _, sid := range []string{a, b} {
-		if st, _, _ := e.content(sid); st != runner.StateFull {
-			t.Fatalf("%s purged without a retention setting", sid)
-		}
+	e.source("src_long", 100)
+	ign := e.event("src_none", "ign", domain.DispositionIgnored, "", "")
+	att := e.event("src_none", "att", domain.DispositionDigest, "", "")
+	back := e.event("src_none", "back", domain.DispositionUnjudged, "", "")
+	long := e.event("src_long", "long", domain.DispositionIgnored, "", "")
+	legacy := e.event("src_none", "legacy", domain.DispositionIgnored, "", "")
+	if err := e.st.Update(bg, func(tx *store.Tx) error { // stored before structure version 8
+		_, err := tx.Exec(`UPDATE sources_runner_event SET content_state = 'legacy' WHERE id = ?`, legacy)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if len(e.audits()) != 0 {
-		t.Fatal("nothing was purged but an audit event was recorded")
+	state := func(sid string) string { st, _, _ := e.content(sid); return st }
+	e.now = e.now.Add(8 * 24 * time.Hour)
+	e.sweepContent()
+	if state(ign) != runner.StatePurged || state(att) != runner.StateFull || state(long) != runner.StateFull {
+		t.Fatalf("after 8 days: ignored %s, handled %s, own term %s", state(ign), state(att), state(long))
+	}
+	e.now = e.now.Add(23 * 24 * time.Hour)
+	e.sweepContent()
+	if state(att) != runner.StatePurged || state(back) != runner.StateFull || state(long) != runner.StateFull || state(legacy) != runner.StateLegacy {
+		t.Fatalf("after 31 days: handled %s, backlog %s, own term %s, legacy %s", state(att), state(back), state(long), state(legacy))
+	}
+	e.do(registry.CmdSetRetention, map[string]any{"id": "src_long", "days": nil})
+	e.sweepContent()
+	if state(long) != runner.StatePurged {
+		t.Fatal("null must put the source back on the default term")
 	}
 }
 

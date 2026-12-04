@@ -320,7 +320,7 @@ export function MaterialDetail(props: { id: string; onNotice: (s: string) => voi
       // 关联事项只取以本材料为终点的边（事项 → 材料）；标题读不到时退回 id。
       const relations = (r.relations ?? []).filter((x) => x.to === id);
       const titles: Record<string, string> = {};
-      if (relations.length) await api.get<{ items: { id: string; title: string }[] }>("/items").then((l) => l.items.forEach((i) => (titles[i.id] = i.title)), () => {});
+      if (relations.length) await api.get<{ items: { id: string; title: string }[] }>("/items?fields=summary").then((l) => l.items.forEach((i) => (titles[i.id] = i.title)), () => {});
       if (isLink(r.material)) return setLink(true), setD({ material: r.material, relations, titles, revision: null, revisions: [] });
       if (r.material.location) return setHosted(true), setD({ material: r.material, relations, titles, revision: null, revisions: [] });
       const h = await api.get<{ revisions: Revision[] }>(`/materials/${encodeURIComponent(id)}/revisions`);

@@ -708,13 +708,15 @@ func (b builder) mention(ev domain.SourceEvent, en eventlog.Entry) (Entry, error
 
 // itemPayload 是事项事件的快照（kernel/items 的 payload）。
 type itemPayload struct {
-	Op       string          `json:"op"`
-	Before   json.RawMessage `json:"before"`
-	Item     json.RawMessage `json:"item"`
-	To       string          `json:"to"`
-	Proposal string          `json:"proposal"`
-	Message  string          `json:"message"`
-	Progress *struct {
+	Op     string          `json:"op"`
+	Before json.RawMessage `json:"before"`
+	Item   json.RawMessage `json:"item"`
+	// Unchanged are the fields before leaves out because they equal item's (kernel/items marshalPayload).
+	Unchanged []string `json:"unchanged"`
+	To        string   `json:"to"`
+	Proposal  string   `json:"proposal"`
+	Message   string   `json:"message"`
+	Progress  *struct {
 		ID       string   `json:"id"`
 		Text     string   `json:"text"`
 		ReplyTo  string   `json:"reply_to"`
@@ -840,7 +842,7 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 	case t == domain.EvItemUpdated && p.Op == "relate":
 		e.Kind = KRelated
 	case t == domain.EvItemUpdated:
-		e.Kind, e.Args = KEdited, edits(p.Before, p.Item)
+		e.Kind, e.Args = KEdited, edits(p.Before, p.Item, p.Unchanged)
 		if w := snap(p.Item).WaitingOn; p.Op == "delegate.create" && w != nil {
 			e.Kind, e.Args = KPhase, map[string]any{"from": snap(p.Before).Phase, "to": snap(p.Item).Phase, "waiting_kind": w.Kind, "waiting_ref": w.Ref}
 		}
@@ -1098,15 +1100,20 @@ var traced = []string{"title", "summary", "body", "priority", "project", "assign
 func changed(payload json.RawMessage) []string {
 	var p itemPayload
 	_ = json.Unmarshal(payload, &p)
-	f, _ := edits(p.Before, p.Item)["fields"].([]string)
+	f, _ := edits(p.Before, p.Item, p.Unchanged)["fields"].([]string)
 	return f
 }
 
-// edits 比较改前改后两份快照：改过的字段，以及标签的增删。
-func edits(before, after json.RawMessage) map[string]any {
+// edits 比较改前改后两份快照：改过的字段，以及标签的增删。unchanged are fields before leaves out as equal to after.
+func edits(before, after json.RawMessage, unchanged []string) map[string]any {
 	var a, z map[string]any
 	_ = json.Unmarshal(before, &a)
 	_ = json.Unmarshal(after, &z)
+	if a != nil {
+		for _, k := range unchanged {
+			a[k] = z[k]
+		}
+	}
 	fields := []string{}
 	for _, k := range traced {
 		if !reflect.DeepEqual(a[k], z[k]) {

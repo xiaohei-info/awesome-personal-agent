@@ -310,14 +310,16 @@ func show(c *client.Ctx, args []string) error {
 	}
 	path := "/items/" + url.PathEscape(id)
 	var out map[string]any
-	if err := c.Do(bg, "GET", path, nil, &out); err != nil {
-		return err
-	}
-	// 挂靠消息另有路由，过滤在内核（§14.6）。
+	// 挂靠消息另有路由，过滤在内核（§14.6）。--part body does not show them; otherwise both reads go out at once.
 	var msgs struct {
 		Messages []any `json:"messages"`
 	}
-	if err := c.Do(bg, "GET", path+"/messages", nil, &msgs); err != nil {
+	getItem := func() error { return c.Do(bg, "GET", path, nil, &out) }
+	if *part == "body" {
+		if err := getItem(); err != nil {
+			return err
+		}
+	} else if err := both(c, getItem, func() error { return c.Do(bg, "GET", path+"/messages", nil, &msgs) }); err != nil {
 		return err
 	}
 	if msgs.Messages == nil {
@@ -604,11 +606,15 @@ func list(c *client.Ctx, args []string) error {
 	if n, err := strconv.Atoi(q.Get("limit")); err != nil || n < 1 || n > listMax {
 		return usage("--limit must be 1 to 200", listUsage)
 	}
+	full := *bools["full"]
+	rq := maps.Clone(q) // the request; q stays what next repeats on the command line
+	if !full {
+		rq.Set("fields", "summary") // the rows below keep no body or spec: do not fetch them
+	}
 	var out map[string]any
-	if err := c.Do(bg, "GET", "/items?"+q.Encode(), nil, &out); err != nil {
+	if err := c.Do(bg, "GET", "/items?"+rq.Encode(), nil, &out); err != nil {
 		return err
 	}
-	full := *bools["full"]
 	next := func() {
 		var cmds []string
 		if cur, _ := out["next_cursor"].(string); cur != "" {
@@ -702,8 +708,12 @@ func today(c *client.Ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	path := "/today"
+	if !full {
+		path += "?fields=summary" // compact drops body and spec anyway: do not fetch them
+	}
 	var out map[string]any
-	if err := c.Do(bg, "GET", "/today", nil, &out); err != nil {
+	if err := c.Do(bg, "GET", path, nil, &out); err != nil {
 		return err
 	}
 	if !full {
@@ -720,20 +730,43 @@ func inbox(c *client.Ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	type page struct {
+		Items []any `json:"items"`
+	}
+	var pending, suggestions page
+	get := func(phase string, l *page) func() error {
+		path := "/items?phase=" + phase
+		if !full {
+			path += "&fields=summary" // compact drops body and spec anyway: do not fetch them
+		}
+		return func() error { return c.Do(bg, "GET", path, nil, l) }
+	}
+	if err := both(c, get("needs_input", &pending), get("proposed", &suggestions)); err != nil {
+		return err
+	}
 	res := map[string][]any{}
-	for key, phase := range map[string]string{"pending": "needs_input", "suggestions": "proposed"} {
-		var l struct {
-			Items []any `json:"items"`
-		}
-		if err := c.Do(bg, "GET", "/items?phase="+phase, nil, &l); err != nil {
-			return err
-		}
+	for key, l := range map[string]page{"pending": pending, "suggestions": suggestions} {
 		if !full {
 			compact(l.Items)
 		}
 		res[key] = append([]any{}, l.Items...)
 	}
 	return c.Print(res)
+}
+
+// both runs two independent reads of one command at once and returns the first one's error before the second's, as if
+// they ran in order. The key is read once before, so the two requests share it.
+func both(c *client.Ctx, first, second func() error) error {
+	if _, err := c.Credentials(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- second() }()
+	err := first()
+	if err2 := <-done; err == nil {
+		err = err2
+	}
+	return err
 }
 
 // withNote 把 --evidence 作为说明或结果证据放进请求体（委派进入 done 必须带证据）；它不参与权限判定。

@@ -180,13 +180,10 @@ func candidates(batch []eventlog.Entry) (itemIDs, revIDs []string) {
 		case domain.EvItemCreated, domain.EvItemPhaseChanged:
 			add(&itemIDs, e.Object)
 		case domain.EvItemUpdated:
-			var p struct {
-				Before *struct{ Title, Body string } `json:"before"`
-				Item   struct{ Title, Body string }  `json:"item"`
-			}
 			// 只在标题或正文变化时起草：信息不足的事项不会因无关修改反复调用。没有 before 的 item.updated 是关系、
 			// 关联键、建议信息等变更（挂靠消息、积压只跑规则也会写），标题与正文没动，不起草。
-			if json.Unmarshal(e.Payload, &p) == nil && p.Before != nil && (p.Before.Title != p.Item.Title || p.Before.Body != p.Item.Body) {
+			// items.Change fills back a body that before leaves out as unchanged.
+			if before, after, err := items.Change(e.Payload); err == nil && before != nil && (before.Title != after.Title || before.Body != after.Body) {
 				add(&itemIDs, e.Object)
 			}
 		case domain.EvMaterialRevised, domain.EvMaterialRevisionProposed:

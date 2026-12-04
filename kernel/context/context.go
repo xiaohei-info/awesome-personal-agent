@@ -7,6 +7,7 @@
 package kcontext
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -50,6 +51,12 @@ var itemEvents = []string{domain.EvItemCreated, domain.EvItemUpdated, domain.EvI
 	domain.EvDecisionRequested, domain.EvDecisionResolved, domain.EvDelegationCreated, domain.EvDelegationReported, followmsg.EvAttached}
 
 var projectEvents = []string{domain.EvProjectUpdated, domain.EvProjectAllowedExecutorsChanged}
+
+// deltaTypes are the event types changes reads; the rest of the log (sources, runs, health…) is never loaded.
+var deltaTypes = slices.Concat(itemEvents, projectEvents, []string{domain.EvMaterialRevised})
+
+// unfinished are the phases a read from the start lists items in (closed ones are not changes, see settled).
+var unfinished = slices.DeleteFunc(slices.Clone(domain.Phases), domain.Phase.Terminal)
 
 // Request 是一次 `apa context` 调用。
 type Request struct {
@@ -225,7 +232,25 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 		return res, err
 	}
 
-	changed, changed2, attached, projectChanged, mats, err := changes(tx, after, head, project)
+	// A read from the start (after == 0) does not walk the whole event log: the workbench gives the overview instead of
+	// changes, and other scopes list the items that are current (current); both still take material changes.
+	var (
+		changed        []string
+		changed2       map[string]itemChange
+		attached       map[string]bool
+		projectChanged bool
+		mats           []matChange
+	)
+	switch {
+	case after > 0:
+		changed, changed2, attached, projectChanged, mats, err = changes(tx, after, head, project, deltaTypes)
+	case workbench:
+		_, _, _, _, mats, err = changes(tx, 0, head, project, []string{domain.EvMaterialRevised})
+	default:
+		if changed, attached, err = current(tx, inScope); err == nil {
+			_, _, _, _, mats, err = changes(tx, 0, head, project, []string{domain.EvMaterialRevised})
+		}
+	}
 	if err != nil {
 		return res, err
 	}
@@ -248,10 +273,9 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 	}
 	var tracked map[string]bool
 	if workbench && after == 0 {
-		if res.Overview, err = overview(tx, req, pol); err != nil {
+		if res.Overview, err = overview(tx, req, pol); err != nil { // 概览就是现状，不再逐条列变化
 			return res, err
 		}
-		changed = nil // 概览就是现状，不再逐条列变化
 	} else if workbench {
 		ts, err := Tracking(tx, req.Session, 0)
 		if err != nil {
@@ -608,15 +632,15 @@ type itemChange struct {
 	progress  string
 }
 
-// changes 读 (after, head] 的事件，返回按最近变更先后排序的去重事项 id、每个事项的变化、其中有新挂靠消息的事项、作用域项目是否有变更，
-// 以及有生效变更（material.revised）的材料，同样按最近变更先后排序。
-func changes(tx *store.Tx, after, head int64, project string) (ids []string, byItem map[string]itemChange, attached map[string]bool, projectChanged bool, mats []matChange, err error) {
+// changes 读 (after, head] 里类型在 types 之中的现场事件（只读这些类型，SQL 层过滤），返回按最近变更先后排序的去重事项 id、
+// 每个事项的变化、其中有新挂靠消息的事项、作用域项目是否有变更，以及有生效变更（material.revised）的材料，同样按最近变更先后排序。
+func changes(tx *store.Tx, after, head int64, project string, types []string) (ids []string, byItem map[string]itemChange, attached map[string]bool, projectChanged bool, mats []matChange, err error) {
 	last := map[string]int64{}
 	attached = map[string]bool{}
 	byItem = map[string]itemChange{}
 	byMat := map[string]matChange{}
 	for after < head {
-		es, err := eventlog.ReadLive(tx, after, 500)
+		es, err := eventlog.Query(tx, eventlog.Filter{Types: types, Live: true}, after, 500)
 		if err != nil {
 			return nil, nil, nil, false, nil, err
 		}
@@ -662,6 +686,37 @@ func changes(tx *store.Tx, after, head int64, project string) (ids []string, byI
 	}
 	slices.SortFunc(mats, func(a, b matChange) int { return int(a.seq - b.seq) })
 	return ids, byItem, attached, projectChanged, mats, nil
+}
+
+// current is what a read from the start (after == 0) lists outside the workbench: the items in scope that are not settled
+// (unfinished ones, and finished delegations a parent still has to take over) and have a live item event, ordered by
+// their latest one, plus which of them ever had a message attached. It is what changes from 0 gives after the settled
+// filter, reading only these items' events instead of the whole log.
+func current(tx *store.Tx, inScope func(project string) bool) (ids []string, attached map[string]bool, err error) {
+	open, err := items.InPhases(tx, unfinished...)
+	if err != nil {
+		return nil, nil, err
+	}
+	back, err := items.HandedBack(tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, it := range slices.Concat(open, back) {
+		if inScope(it.Project) {
+			ids = append(ids, it.ID)
+		}
+	}
+	latest, err := eventlog.LatestOf(tx, ids, itemEvents, followmsg.EvAttached)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { _, ok := latest[id]; return !ok })
+	slices.SortFunc(ids, func(a, b string) int { return cmp.Compare(latest[a].Seq, latest[b].Seq) })
+	attached = map[string]bool{}
+	for id, l := range latest {
+		attached[id] = l.Flag
+	}
+	return ids, attached, nil
 }
 
 // action 给出建议动作：建议流用 accept / dismiss，待决用 decide（档位没放开时内核拒绝，Agent 把链接交给本人）。

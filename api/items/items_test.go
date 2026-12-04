@@ -602,6 +602,26 @@ func TestTodayOverHTTP(t *testing.T) {
 	}
 }
 
+// fields=summary on GET /items and GET /today leaves body and spec out and keeps the rest; any other value is 400.
+func TestSummaryFieldsLeaveOutBodyAndSpec(t *testing.T) {
+	e := setup(t)
+	yday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	a := e.create(e.web, `{"kind":"task","title":"A","summary":"S","body":"BODY-TEXT","spec":{"k":"SPEC-TEXT"},"phase":"open","planned_for":"`+yday+`"}`)
+	for _, path := range []string{"/v1/items?fields=summary", "/v1/today?fields=summary"} {
+		rec := e.do("GET", path, "", e.web)
+		if b := rec.Body.String(); rec.Code != 200 || strings.Contains(b, "BODY-TEXT") || strings.Contains(b, "SPEC-TEXT") || !strings.Contains(b, `"summary":"S"`) || !strings.Contains(b, a.ID) {
+			t.Fatalf("%s = %d %s", path, rec.Code, b)
+		}
+		full := strings.TrimSuffix(path, "?fields=summary")
+		if b := e.do("GET", full, "", e.web).Body.String(); !strings.Contains(b, "BODY-TEXT") || !strings.Contains(b, "SPEC-TEXT") {
+			t.Fatalf("%s without fields must stay whole: %s", full, b)
+		}
+		if rec := e.do("GET", full+"?fields=all", "", e.web); rec.Code != 400 {
+			t.Fatalf("%s?fields=all = %d", full, rec.Code)
+		}
+	}
+}
+
 // ACT-STL-02：/today 的久未推进阈值取自规则（可热变），默认 14 天。
 func TestTodayStaleUsesRuleThreshold(t *testing.T) {
 	after := 14 * 24 * time.Hour
