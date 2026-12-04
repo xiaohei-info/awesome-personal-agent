@@ -271,12 +271,90 @@ func TestSessionItemsFollowCurrentHold(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		got, err = SessionItems(tx, ev)
+		got, err = SessionItems(tx, ev, "")
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"itm_recent", "itm_new"}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("session items = %v, want %v", got, want)
+	}
+}
+
+// For a chat source the conversation is the chat named by subject: messages that carry correlation keys and come from
+// different senders share their in-flight items; other source types keep the aggregated-conversation rule (no keys,
+// same sender), so the same rows give them nothing.
+func TestSessionItemsOfChatIgnoreKeysAndSender(t *testing.T) {
+	st := queueStore(t, 0)
+	var chat, other []string
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		for _, e := range []struct{ id, subject, sender, keys, disp, item string }{
+			{"ev_a", "Ops", "ou_alice", `["k:1"]`, "proposed", "itm_a"},
+			{"ev_b", "Ops", "ou_carol", `["k:2","k:1"]`, "attached", "itm_b"},
+			{"ev_c", "Fun", "ou_alice", `["k:3"]`, "proposed", "itm_c"},
+			{"ev_new", "Ops", "ou_bob", `["k:4"]`, "pending", ""},
+		} {
+			if _, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+				occurred_at, correlation_keys, sender, sender_verified, ingested_at, disposition, item) VALUES ('d', ?, ?, 'src', 'r', 'chat.message', ?, '', '', '', 1, ?, ?, 1, 1, ?, ?)`,
+				e.id, e.id, e.subject, e.keys, e.sender, e.disp, e.item); err != nil {
+				return err
+			}
+		}
+		ev, err := Event(tx, "ev_new")
+		if err != nil {
+			return err
+		}
+		if chat, err = SessionItems(tx, ev, KindChat); err != nil {
+			return err
+		}
+		other, err = SessionItems(tx, ev, "mail")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"itm_b", "itm_a"}; fmt.Sprint(chat) != fmt.Sprint(want) {
+		t.Fatalf("chat session items = %v, want %v", chat, want)
+	}
+	if len(other) != 0 {
+		t.Fatalf("a non-chat source keeps the old conversation rule: %v", other)
+	}
+}
+
+// RelatedEvent finds where the object an event refers to begins: the first earlier event of the same source sharing one
+// of its correlation keys (the quoted message, not a later sibling reply); events without keys, of other sources or
+// recorded later do not count.
+func TestRelatedEventIsTheFirstEarlierSharingAKey(t *testing.T) {
+	st := queueStore(t, 0)
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		for _, e := range []struct{ id, source, keys string }{
+			{"ev_foreign", "src2", `["k:1"]`},
+			{"ev_parent", "src", `["k:1"]`},
+			{"ev_sibling", "src", `["k:3","k:1"]`},
+			{"ev_reply", "src", `["k:2","k:1"]`},
+			{"ev_later", "src", `["k:5","k:2"]`},
+			{"ev_plain", "src", `[]`},
+		} {
+			if _, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+				occurred_at, correlation_keys, sender, sender_verified, ingested_at) VALUES ('d', ?, ?, ?, 'r', 'chat.message', 'Ops', '', '', '', 1, ?, '', 1, 1)`,
+				e.id, e.id, e.source, e.keys); err != nil {
+				return err
+			}
+		}
+		for id, want := range map[string]string{"ev_reply": "ev_parent", "ev_later": "ev_reply", "ev_parent": "", "ev_plain": ""} {
+			ev, err := Event(tx, id)
+			if err != nil {
+				return err
+			}
+			got, ok, err := RelatedEvent(tx, ev)
+			if err != nil {
+				return err
+			}
+			if ok != (want != "") || got.ID != want {
+				t.Errorf("%s: related %q (%v), want %q", id, got.ID, ok, want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

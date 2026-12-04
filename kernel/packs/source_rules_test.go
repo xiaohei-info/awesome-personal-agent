@@ -55,6 +55,22 @@ func TestSourceRuleExitsAndWhereValidation(t *testing.T) {
 	}
 }
 
+// urgent: true only rides on a pass-through rule (then: proposed, or then omitted); with any other exit there is no
+// pass-through to make urgent and the pack is refused (Appendix C.5).
+func TestSourceRuleUrgentOnlyWithProposed(t *testing.T) {
+	for _, r := range []string{"    then: proposed\n    urgent: true\n", "    urgent: true\n", "    then: process\n    urgent: false\n"} {
+		if got := validate(t, rulePack(r), nil); got != "" {
+			t.Errorf("%q rejected: %s", r, got)
+		}
+	}
+	for _, then := range []string{"process", "ignore", "digest", "alert\n    where: [{field: metrics.v, op: gt, value: 1}]"} {
+		r := "    then: " + then + "\n    urgent: true\n"
+		if got := validate(t, rulePack(r), nil); !strings.Contains(got, "urgent is only for pass-through rules") {
+			t.Errorf("%q: error %q, want urgent refused", r, got)
+		}
+	}
+}
+
 // FIX-4：旧流程的规则级字段（screen、prescreen、draft、extract、notify_urgent）一律在加载时明确拒绝。
 func TestLegacySourceRuleFieldsRejected(t *testing.T) {
 	cases := []struct{ field, line string }{

@@ -42,6 +42,9 @@ source_rules:
     match: {source_type: mail, event_type: [mail.received]}
     where: [{field: subject, op: contains, value: 验证码}]
     then: ignore
+  - id: at-me
+    match: {source_type: chat, event_type: [chat.mention]}
+    urgent: true
 clock_rules:
   - id: scheduled
     type: recur
@@ -233,7 +236,8 @@ func TestPacksListsLoadedPack(t *testing.T) {
 		t.Fatalf("packs = %+v", out.Packs)
 	}
 	// 来源规则原样列出（只读清单用，附录 B.2）。
-	rules := `"source_rules":[{"id":"noisy","match":{"event_type":["mail.received"],"source_type":"mail"},"where":[{"field":"subject","op":"contains","value":"验证码"}],"then":"ignore"}]`
+	rules := `"source_rules":[{"id":"noisy","match":{"event_type":["mail.received"],"source_type":"mail"},"where":[{"field":"subject","op":"contains","value":"验证码"}],"then":"ignore"},` +
+		`{"id":"at-me","match":{"event_type":["chat.mention"],"source_type":"chat"},"then":"proposed","urgent":true}]`
 	if !strings.Contains(rec.Body.String(), rules) {
 		t.Fatalf("source rules: %s", rec.Body)
 	}

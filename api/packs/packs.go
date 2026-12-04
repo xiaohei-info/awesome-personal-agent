@@ -135,6 +135,7 @@ type sourceRule struct {
 	Then     string         `json:"then"`
 	Accept   string         `json:"accept,omitempty"`
 	OnUpdate string         `json:"on_update,omitempty"`
+	Urgent   bool           `json:"urgent,omitempty"`
 }
 
 type condition struct {
@@ -166,7 +167,7 @@ func (a *api) packs(w http.ResponseWriter, _ *http.Request, _ *core.Principal) e
 			Kinds: []string{}, InstanceParams: p.InstanceParams, ClockRules: []packRule{}, EventRules: []packRule{}, Views: p.Views,
 			SourceRules: []sourceRule{}, DefaultInstruction: defaultInstruction(p)}
 		for _, s := range p.SourceRules {
-			x := sourceRule{ID: s.ID, Match: s.Match, Then: rules.Exit(s), Accept: s.Accept, OnUpdate: s.OnUpdate}
+			x := sourceRule{ID: s.ID, Match: s.Match, Then: rules.Exit(s), Accept: s.Accept, OnUpdate: s.OnUpdate, Urgent: s.Urgent}
 			for _, c := range s.Where {
 				x.Where = append(x.Where, condition(c))
 			}

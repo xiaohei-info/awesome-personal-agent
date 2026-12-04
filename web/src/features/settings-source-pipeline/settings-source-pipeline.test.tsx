@@ -57,6 +57,7 @@ function server(sp: Record<string, unknown> = {}) {
         packs: [{ name: "mine", source_rules: [
           { id: "noise", match: { source: "src_0a1b", event_type: ["mail.received"] }, where: [{ field: "subject", op: "contains", value: "验证码" }], then: "ignore" },
           { id: "hot", match: { source_type: "chat" }, where: [{ field: "sender", op: "prefix", value: "告警" }], then: "alert" },
+          { id: "at", match: { source_type: "chat", event_type: ["chat.mention"] }, then: "proposed", urgent: true, on_update: "attach" },
         ] }],
       });
     }
@@ -268,6 +269,10 @@ describe("设置 › 来源处理", () => {
     expect(rows[1]).toHaveTextContent("即时消息");
     expect(rows[1]).toHaveTextContent("发件人开头是「告警」");
     expect(rows[1]).toHaveTextContent("观察中，还不会真的提醒");
+    expect(rows[2]).toHaveTextContent("直接 @ 你或你的 Agent 的消息");
+    expect(rows[2]).toHaveTextContent("直接进处理队列");
+    expect(rows[2]).toHaveTextContent("按急件进队列，不问模型");
+    expect(rows[1]).not.toHaveTextContent("按急件进队列");
     expect(table).not.toHaveTextContent(/src_0a1b|source_rules|mine\/|mail\.received/);
     expect(box.querySelector("details")).toHaveTextContent("mine/noise");
   });

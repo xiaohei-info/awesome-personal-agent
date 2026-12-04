@@ -377,7 +377,7 @@ func TestUrgentPromptReplacesOnlySecondQuestionCriteria(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			ingestOne(t, e, "src_chat", "chat", "ev_at", "chat.mention", "@小黑 这个也要 review 下")
+			ingestOne(t, e, "src_chat", "chat", "ev_at", "chat.message", "@小黑 这个也要 review 下")
 			if err := e.svc.Process(bg); err != nil {
 				t.Fatal(err)
 			}

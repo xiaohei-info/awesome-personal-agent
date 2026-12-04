@@ -76,7 +76,7 @@ type ClockRule struct {
 	StaleAfter string `yaml:"stale_after" json:",omitempty"` // 只用于 stale，默认 14d
 }
 
-// Where、OnUpdate 是 v0.2 新字段，带 omitempty 以保持 v0.1 规则 hash 不变（见 ClockRule）。
+// Where、OnUpdate、Urgent 是 v0.2 新字段，带 omitempty 以保持既有规则 hash 不变（见 ClockRule）。
 type SourceRule struct {
 	ID              string         `yaml:"id"`
 	Match           map[string]any `yaml:"match"`
@@ -88,6 +88,8 @@ type SourceRule struct {
 	OnUpdate        string         `yaml:"on_update" json:",omitempty"` // refresh | attach：关联键命中本人未委派的事项时（§9.4）；省略按来源对象型处理
 	Accept          string         `yaml:"accept"`
 	Mode            string         `yaml:"mode"`
+	// Urgent puts a pass-through event (then: proposed) straight into the urgent queue without asking the judge (§9.3).
+	Urgent bool `yaml:"urgent,omitempty" json:"urgent,omitempty"`
 }
 
 type WebhookScheme struct {
@@ -579,6 +581,9 @@ func checkSourceRule(r SourceRule) error {
 	case "", "proposed", "ignore", "process", "digest", "alert":
 	default:
 		return fmt.Errorf("%s: then %q must be proposed, ignore, process, digest or alert", where, r.Then)
+	}
+	if r.Urgent && r.Then != "" && r.Then != "proposed" {
+		return fmt.Errorf("%s: urgent is only for pass-through rules (then: proposed), not then %q", where, r.Then)
 	}
 	if r.Then == "alert" && len(r.Where) == 0 {
 		return fmt.Errorf("%s: an alert rule must carry where[]: alert cannot hang on every event", where)

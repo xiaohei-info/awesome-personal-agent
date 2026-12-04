@@ -944,6 +944,29 @@ func Later(tx *store.Tx, id string) ([]domain.SourceEvent, error) {
 			WHERE a.value = b.value)`, id)
 }
 
+// RelatedEvent returns the source event that ev continues (§9.3 "Replied-to message"): the first event recorded
+// before ev in the same source that shares one of ev's correlation keys, that is, where the object ev refers to
+// begins (the message a quoted reply answers, the root of a thread). ok is false when ev carries no correlation key or
+// no earlier event shares one. Read only.
+func RelatedEvent(tx *store.Tx, ev domain.SourceEvent) (domain.SourceEvent, bool, error) {
+	if len(ev.CorrelationKeys) == 0 {
+		return domain.SourceEvent{}, false, nil
+	}
+	keys, err := json.Marshal(ev.CorrelationKeys)
+	if err != nil {
+		return domain.SourceEvent{}, false, err
+	}
+	evs, err := queryEvents(tx, `WHERE id = (SELECT id FROM sources_runner_event WHERE source_id = ?1 AND id <> ?2
+		AND seq < COALESCE((SELECT seq FROM sources_runner_event WHERE id = ?2), 9223372036854775807)
+		AND EXISTS (SELECT 1 FROM json_each(CASE WHEN correlation_keys = '' THEN '[]' ELSE correlation_keys END) a, json_each(?3) b
+			WHERE a.value = b.value)
+		ORDER BY seq LIMIT 1)`, ev.SourceID, ev.ID, string(keys))
+	if err != nil || len(evs) == 0 {
+		return domain.SourceEvent{}, false, err
+	}
+	return evs[0], true, nil
+}
+
 // Counts 返回某来源在 (since, until] 内落盘的来源事件数，以及当前在积压里（unjudged、expired）没有进入初筛结果的数目。
 func Counts(tx *store.Tx, sourceID string, since, until time.Time) (ingested, backlog int, err error) {
 	var in, bl int64 // store 只扫描 int64

@@ -55,6 +55,15 @@ source_rules:
     match: {source_type: github, event_type: [issue.commented]}
     then: process
     on_update: attach
+# Instant messages that directly mention the owner or the owner's Agent (not @all): each source emits chat.mention from
+# the platform's own mention structure at intake. They pass through straight into the urgent queue without asking a
+# model (urgent: true); quoted replies still attach first, by correlation key, to the item their original message became.
+  - id: chat-mention
+    match: {source_type: chat, event_type: [chat.mention]}
+    project_by: none
+    then: proposed
+    urgent: true
+    on_update: attach
 # Group chat messages arrive one event each; a quoted or topic reply attaches by correlation key to the item made from the original message (waking an item that waits for a reply) and does not overwrite that item's summary or body.
   - id: chat-message
     match: {source_type: chat, event_type: [chat.message]}
