@@ -236,6 +236,28 @@ func (l Lark) Messages(ctx context.Context, chatID string, start time.Time, page
 	return page, nil
 }
 
+// BotOpenID reads the open_id of the bot (application) this source reads as (GET /open-apis/bot/v3/info).
+func (l Lark) BotOpenID(ctx context.Context) (string, error) {
+	out, err := l.run(ctx, "api", "GET", "/open-apis/bot/v3/info", "--as", "bot", "--format", "json")
+	if err != nil {
+		return "", err
+	}
+	d, err := data(out)
+	if err != nil {
+		return "", err
+	}
+	var bot struct {
+		OpenID string `json:"open_id"`
+	}
+	if err := json.Unmarshal(d, &bot); err != nil {
+		return "", fmt.Errorf("unexpected bot info: %w", err)
+	}
+	if bot.OpenID == "" {
+		return "", errors.New("unexpected bot info: no open_id")
+	}
+	return bot.OpenID, nil
+}
+
 // Auth runs lark-cli's guided app setup (a QR code or link to open in the browser) against this source's own
 // config directory, which is what `apa source auth <id>` calls. The app secret stays in lark-cli's store.
 func Auth(ctx context.Context, l Lark, stdin io.Reader, stdout, stderr io.Writer) int {

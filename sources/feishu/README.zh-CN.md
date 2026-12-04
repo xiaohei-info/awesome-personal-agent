@@ -109,7 +109,7 @@ apa source show src_feishu
 
 **首次运行只种游标，不回填旧消息。** 第一次见到的群从当时开始读（或从调用方给的 `window.from` 开始），登记之前的历史不会灌进来；之后到达的消息才会成为事件。需要某条旧消息，就手工把内容带进 APA，别指望来源重放。
 
-正常应该看到：每条新的群消息在「来源」页成为一个 `chat.message` 事件，标题是群名，发送者是发送者 `open_id`（可信），正文不截断，群 / 消息 / 话题 / 发送者标识在 headers 里。图片、文件、语音、视频和卡片变成占位符，事件自报 `partial`。
+正常应该看到：每条新的群消息在「来源」页成为一个事件——直接 @ 机器人（或 `mention_ids` / `mention_names` 里的人）的是 `chat.mention`，其余是 `chat.message`——标题是群名，发送者是发送者 `open_id`（可信），正文不截断，群 / 消息 / 话题 / 发送者标识在 headers 里。图片、文件、语音、视频和卡片变成占位符，事件自报 `partial`。
 
 ## 以机器人身份回复消息
 
@@ -134,6 +134,10 @@ LARKSUITE_CLI_CONFIG_DIR=~/.apa/sources/src_feishu \
 | `chats` | 空 | 要读的群 id（`oc_…`）。空即读机器人所在的每个群 |
 | `exclude_chats` | 空 | 永不读取的群 id，在 `chats` 之后生效 |
 | `include_bots` | `false` | 是否也把应用和机器人发的消息变成事件 |
+| `mention_ids` | 空 | 被直接 @ 时让消息成为 `chat.mention` 的 `open_id`（`ou_…`）；把你自己的 `open_id` 写进来，群里「@你」就不会漏。机器人自己的 `open_id` 总是算数：来源每轮读一次（`lark-cli api GET /open-apis/bot/v3/info --as bot`），这一步失败时照常读完所有消息，只是这一轮认不出「@机器人」 |
+| `mention_names` | 空 | 按 @ 的显示名匹配（不区分大小写），不知道 `open_id` 时的兜底 |
+
+点名：直接 @ 机器人或上面配置的 id、名字的消息成为 `chat.mention`，内置规则不问模型、直接按急件进队列；「@所有人」（`@_all`）不算。其余消息是 `chat.message`，照常过判断。引用回复的原消息已建成事项时，不论类型都先挂到那个事项上。
 
 话题：普通群消息和引用回复都会读。话题内的回复只有群消息列表返回时才读得到，平台不保证——来源不做按话题的单列拉取。列表里带话题的消息会带 `Thread-Id` 与关联键 `feishu:thread:<thread_id>`；完整的事件契约见附录 D.10。
 

@@ -14,7 +14,10 @@
 // reply inside a topic thread appears in a chat listing is the platform's behavior and is not guaranteed here, and
 // no per-thread listing is made (Appendix D.10 states this limit).
 //
-// One event per message, `chat.message`, id `feishu-<message_id>`. Each event keeps what is needed to answer
+// One event per message, id `feishu-<message_id>`. A message that directly mentions the bot itself (its open_id, read
+// once per run with BotOpenID) or someone in config.mention_ids / config.mention_names is `chat.mention`, so the built-in
+// rule queues it as urgent without a model (§9.1); a mention of everyone (@all) does not count. Every other message is
+// `chat.message`. Each event keeps what is needed to answer
 // the message later (the owner confirms first; the reply is a lark-cli call by the main session, not an APA
 // write-back): chat id and name, message id, thread id, parent and root message id, sender id, in `headers`,
 // and the message as the platform returned it in `original`.
@@ -68,6 +71,8 @@ var maxBytes = 24 << 20
 type API interface {
 	Chats(ctx context.Context) ([]Chat, error)
 	Messages(ctx context.Context, chatID string, start time.Time, pageToken string) (Page, error)
+	// BotOpenID is the open_id of the bot the source reads as; a mention of it makes a message chat.mention.
+	BotOpenID(ctx context.Context) (string, error)
 }
 
 // Chat is one group the bot is in.
@@ -109,6 +114,62 @@ type Config struct {
 	Chats        []string `json:"chats"`         // allow list of chat ids (oc_…); empty: every group the bot is in
 	ExcludeChats []string `json:"exclude_chats"` // chat ids never read, applied after Chats
 	IncludeBots  bool     `json:"include_bots"`  // also emit messages sent by apps and bots (default: skipped, so the bot's own replies do not loop back)
+	// A message that mentions one of these open_ids (the owner, another account to watch), or someone whose display name
+	// equals one of MentionNames (case-insensitive, a fallback when the id is not known), is chat.mention; so is a mention of the bot itself.
+	MentionIDs   []string `json:"mention_ids"`
+	MentionNames []string `json:"mention_names"`
+}
+
+// watched is who a direct mention must name for a message to be chat.mention.
+type watched struct {
+	ids   map[string]bool
+	names []string
+}
+
+func newWatched(bot string, c Config) watched {
+	w := watched{ids: map[string]bool{}}
+	for _, id := range append([]string{bot}, c.MentionIDs...) {
+		if id = strings.TrimSpace(id); id != "" {
+			w.ids[id] = true
+		}
+	}
+	for _, n := range c.MentionNames {
+		if n = strings.TrimSpace(n); n != "" {
+			w.names = append(w.names, n)
+		}
+	}
+	return w
+}
+
+// named reports whether the message directly mentions a watched id or name; mentions of everyone are skipped.
+func (w watched) named(m message) bool {
+	for _, mt := range m.Mentions {
+		id := mentionID(mt.ID)
+		if mt.Key == "@_all" || id == "all" {
+			continue
+		}
+		if id != "" && w.ids[id] {
+			return true
+		}
+		for _, n := range w.names {
+			if strings.EqualFold(strings.TrimSpace(mt.Name), n) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mentionID reads a mention's id: the open_id as a string, or the open_id field of an id object.
+func mentionID(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case map[string]any:
+		id, _ := x["open_id"].(string)
+		return strings.TrimSpace(id)
+	}
+	return ""
 }
 
 var chatIDRe = regexp.MustCompile(`^oc_[A-Za-z0-9]+$`)
@@ -147,7 +208,7 @@ type missing struct {
 // Run executes one pull. On success stdout gets all events and then the cursor line; on failure stdout stays
 // empty and the diagnosis goes to stderr, so the cursor never moves past events that were not delivered.
 func Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, api API, now func() time.Time) int {
-	events, cursor, err := pull(ctx, stdin, api, now())
+	events, cursor, err := pull(ctx, stdin, stderr, api, now())
 	if err != nil {
 		fmt.Fprintln(stderr, "feishu source:", err)
 		var e *Error
@@ -231,7 +292,8 @@ func parseWindow(name, v string) (time.Time, error) {
 	return t, nil
 }
 
-func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event, string, error) {
+// pull reads the chats; warnings that do not stop the run (the bot's open_id is unknown) go to warn.
+func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now time.Time) ([]event, string, error) {
 	var in Input
 	if err := json.NewDecoder(stdin).Decode(&in); err != nil {
 		return nil, "", &Error{Exit: ExitAuth, Msg: "bad input: " + err.Error()}
@@ -292,6 +354,14 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 	sort.Strings(ids)
 	ids = slices.Compact(ids)
 
+	// A failure here only loses the bot's own mentions for this run: messages are still read, configured mentions still count.
+	bot, err := api.BotOpenID(ctx)
+	if err != nil {
+		fmt.Fprintln(warn, "feishu source: bot open_id unknown, mentions of the bot are not detected this run:", err)
+		bot = ""
+	}
+	who := newWatched(bot, in.Config)
+
 	next := saved // chats not listed this time keep their position
 	var out []event
 	var bud budget
@@ -304,7 +374,7 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 		if bud.full() {
 			continue
 		}
-		evs, err := sweep(ctx, api, byID[id], in.Config.IncludeBots, s, to, &bud)
+		evs, err := sweep(ctx, api, byID[id], in.Config.IncludeBots, who, s, to, &bud)
 		if err != nil {
 			return nil, "", fmt.Errorf("chat %s: %w", id, err)
 		}
@@ -319,7 +389,7 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 
 // sweep reads a chat from s.At forward, oldest first, while the run's budget allows, and advances s.
 // Messages after `to` are left for the next run. Skipped messages (system, recalled, bots) still move the cursor.
-func sweep(ctx context.Context, api API, chat Chat, includeBots bool, s *stream, to time.Time, bud *budget) ([]event, error) {
+func sweep(ctx context.Context, api API, chat Chat, includeBots bool, who watched, s *stream, to time.Time, bud *budget) ([]event, error) {
 	var out []event
 	// The platform's start is in whole seconds: start one second before the cursor's second, so a rounded or
 	// exclusive start cannot lose a message; what was handled already is dropped below.
@@ -345,7 +415,7 @@ func sweep(ctx context.Context, api API, chat Chat, includeBots bool, s *stream,
 			if !s.isNew(at, m.MessageID) {
 				continue
 			}
-			if ev, ok := toEvent(chat, m, raw, at, includeBots); ok {
+			if ev, ok := toEvent(chat, m, raw, at, includeBots, who); ok {
 				b, err := json.Marshal(ev)
 				if err != nil {
 					return nil, err
@@ -475,7 +545,7 @@ func postText(c map[string]any) string {
 }
 
 // toEvent maps a message to an event; ok is false for messages that carry nothing to act on.
-func toEvent(chat Chat, m message, raw json.RawMessage, at time.Time, includeBots bool) (event, bool) {
+func toEvent(chat Chat, m message, raw json.RawMessage, at time.Time, includeBots bool, who watched) (event, bool) {
 	if m.Deleted || m.MsgType == "system" {
 		return event{}, false
 	}
@@ -512,21 +582,25 @@ func toEvent(chat Chat, m message, raw json.RawMessage, at time.Time, includeBot
 	set("Sender-Type", m.Sender.SenderType)
 	var mentions []string
 	for _, mt := range m.Mentions {
-		who := strings.TrimSpace(mt.Name)
-		if id, _ := mt.ID.(string); who == "" {
-			who = id // an unnamed mention keeps its id rather than an empty entry
+		label := strings.TrimSpace(mt.Name)
+		if label == "" {
+			label = mentionID(mt.ID) // an unnamed mention keeps its id rather than an empty entry
 		}
-		if who != "" {
-			mentions = append(mentions, who)
+		if label != "" {
+			mentions = append(mentions, label)
 		}
 	}
 	if len(mentions) > 0 {
 		h["Mentions"] = mentions
 	}
 	text := render(m)
+	typ := "chat.message"
+	if who.named(m) {
+		typ = "chat.mention"
+	}
 	ev := event{
 		ID:              "feishu-" + m.MessageID,
-		Type:            "chat.message",
+		Type:            typ,
 		Subject:         name,
 		Summary:         clip(strings.TrimSpace(m.Sender.ID+": "+text), sumLimit),
 		Detail:          text,

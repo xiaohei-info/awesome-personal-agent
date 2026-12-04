@@ -21,9 +21,17 @@ type fake struct {
 	chatsErr error
 	msgErr   map[string]error
 	calls    []string
+	bot      string // the bot's own open_id
+	botErr   error
+	botCalls int
 }
 
 func (f *fake) Chats(context.Context) ([]Chat, error) { return f.chats, f.chatsErr }
+
+func (f *fake) BotOpenID(context.Context) (string, error) {
+	f.botCalls++
+	return f.bot, f.botErr
+}
 
 func (f *fake) Messages(_ context.Context, chat string, start time.Time, token string) (Page, error) {
 	f.calls = append(f.calls, fmt.Sprintf("%s@%s#%s", chat, start.UTC().Format(time.RFC3339), token))
@@ -450,6 +458,63 @@ func TestRunStdinNeedsCredentials(t *testing.T) {
 	}
 }
 
+// A direct mention of the bot itself, of a configured open_id (string or id object) or of a configured display name
+// (case-insensitive) makes the message chat.mention; @all, other people and plain messages stay chat.message.
+// The bot's open_id is read once per run, across chats.
+func TestDirectMentionsBecomeChatMention(t *testing.T) {
+	f := twoChats()
+	f.bot = "ou_bot"
+	mention := func(id, key, idJSON, name string) string {
+		return msg(id, t0.Add(time.Minute), key+" please look", fmt.Sprintf(`,"mentions":[{"key":%q,"id":%s,"name":%q}]`, key, idJSON, name))
+	}
+	f.msgs["oc_1"] = []string{
+		mention("om_bot", "@_user_1", `"ou_bot"`, "Helper"),
+		mention("om_owner", "@_user_1", `{"open_id":"ou_owner","user_id":"u1"}`, "Owner"),
+		mention("om_name", "@_user_1", `""`, "Helper-AGENT"),
+		mention("om_all", "@_all", `"all"`, "所有人"),
+		mention("om_other", "@_user_1", `"ou_carol"`, "Carol"),
+		msg("om_plain", t0.Add(time.Minute), "no mention", ""),
+	}
+	f.msgs["oc_2"] = []string{mention("om_bot2", "@_user_1", `"ou_bot"`, "Helper")}
+	r := run(t, f, input(`{"mention_ids":["ou_owner"],"mention_names":["helper-agent"]}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
+	if r.code != ExitOK {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	want := map[string]string{"feishu-om_bot": "chat.mention", "feishu-om_owner": "chat.mention", "feishu-om_name": "chat.mention",
+		"feishu-om_all": "chat.message", "feishu-om_other": "chat.message", "feishu-om_plain": "chat.message", "feishu-om_bot2": "chat.mention"}
+	got := map[string]string{}
+	for _, e := range r.events {
+		got[e.ID] = e.Type
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("types %v, want %v", got, want)
+	}
+	if f.botCalls != 1 {
+		t.Fatalf("the bot's open_id is read once per run, got %d calls", f.botCalls)
+	}
+}
+
+// When the bot's open_id cannot be read, the run still reads every message: configured mentions still count, mentions
+// of the bot are plain messages this time, and the cursor moves.
+func TestBotOpenIDFailureDoesNotBlockThePull(t *testing.T) {
+	f := twoChats()
+	f.botErr = &Error{Exit: ExitTemporary, Msg: "rate limited"}
+	f.msgs["oc_1"] = []string{
+		msg("om_bot", t0.Add(time.Minute), "@_user_1 hi", `,"mentions":[{"key":"@_user_1","id":"ou_bot","name":"Helper"}]`),
+		msg("om_owner", t0.Add(2*time.Minute), "@_user_1 hi", `,"mentions":[{"key":"@_user_1","id":"ou_owner","name":"Owner"}]`),
+	}
+	r := run(t, f, input(`{"mention_ids":["ou_owner"]}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
+	if r.code != ExitOK || len(r.events) != 2 || r.cursor == "" {
+		t.Fatalf("exit %d events %v stderr %s", r.code, ids(r.events), r.stderr)
+	}
+	if r.events[0].Type != "chat.message" || r.events[1].Type != "chat.mention" {
+		t.Fatalf("types %s %s", r.events[0].Type, r.events[1].Type)
+	}
+	if !strings.Contains(r.stderr, "bot open_id unknown") {
+		t.Fatalf("the degraded run says why: %q", r.stderr)
+	}
+}
+
 // fakeCLI writes a lark-cli stand-in that records its arguments and environment and prints the given output.
 func fakeCLI(t *testing.T, body string) (bin, dir string) {
 	t.Helper()
@@ -470,6 +535,7 @@ func TestLarkBuildsCommandsAndParsesEnvelope(t *testing.T) {
 	t.Setenv("SOME_OTHER_TOOL_VAR", "x")
 	bin, dir := fakeCLI(t, `case "$*" in
 *+chat-list*) echo '{"ok":true,"data":{"chats":[{"chat_id":"oc_1","name":"Ops","chat_status":"normal"}],"has_more":false}}';;
+*bot/v3/info*) echo '{"ok":true,"identity":"bot","data":{"activate_status":2,"app_name":"Helper","open_id":"ou_bot"}}';;
 *) echo '{"ok":true,"data":{"items":[{"message_id":"om_1","create_time":"1764583205123","msg_type":"text"}],"has_more":true,"page_token":"tok2"}}';;
 esac`)
 	l := Lark{Bin: bin, ConfigDir: "/creds/feishu"}
@@ -481,8 +547,11 @@ esac`)
 	if err != nil || len(p.Messages) != 1 || p.Next != "tok2" {
 		t.Fatalf("page %+v %v", p, err)
 	}
+	if bot, err := l.BotOpenID(context.Background()); err != nil || bot != "ou_bot" {
+		t.Fatalf("bot open_id %q %v", bot, err)
+	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, want := range []string{"im +chat-list --as bot", "api GET /open-apis/im/v1/messages --as bot --params", `"container_id":"oc_1"`, `"container_id_type":"chat"`,
+	for _, want := range []string{"im +chat-list --as bot", "api GET /open-apis/bot/v3/info --as bot --format json", "api GET /open-apis/im/v1/messages --as bot --params", `"container_id":"oc_1"`, `"container_id_type":"chat"`,
 		`"sort_type":"ByCreateTimeAsc"`, fmt.Sprintf(`"start_time":"%d"`, t0.Unix()), `"page_token":"tok1"`, "--format json"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("args lack %q:\n%s", want, args)
@@ -508,6 +577,7 @@ func TestRealListingFormatEndToEnd(t *testing.T) {
 		`"body":{"content":"{\"text\":\"@_user_1 ok\"}"},"mentions":[{"key":"@_user_1","id":"ou_b","id_type":"open_id","name":"Bob","tenant_key":"t"}]}`, at.UnixMilli(), at.UnixMilli())
 	bin, _ := fakeCLI(t, `case "$*" in
 *+chat-list*) echo '{"ok":true,"data":{"chats":[{"chat_id":"oc_1","name":"Ops","chat_status":"normal"}],"has_more":false}}';;
+*bot/v3/info*) echo '{"ok":true,"identity":"bot","data":{"open_id":"ou_b"}}';;
 *) echo '{"ok":true,"data":{"items":[`+item+`],"has_more":false}}';;
 esac`)
 	from := time.Date(2026, 12, 3, 10, 0, 35, 0, time.UTC)
@@ -516,7 +586,7 @@ esac`)
 		t.Fatalf("exit %d %s events %v", r.code, r.stderr, ids(r.events))
 	}
 	e := r.events[0]
-	if e.OccurredAt != "2026-12-03T10:00:50.321Z" || e.Detail != "@Bob ok" || e.Headers["Thread-Id"] != "omt_1" || e.Headers["Parent-Id"] != "om_1" || e.Headers["Root-Id"] != "om_1" ||
+	if e.Type != "chat.mention" || e.OccurredAt != "2026-12-03T10:00:50.321Z" || e.Detail != "@Bob ok" || e.Headers["Thread-Id"] != "omt_1" || e.Headers["Parent-Id"] != "om_1" || e.Headers["Root-Id"] != "om_1" ||
 		!reflect.DeepEqual(e.CorrelationKeys, []string{"feishu:msg:om_2", "feishu:msg:om_1", "feishu:thread:omt_1"}) {
 		t.Errorf("event %+v", e)
 	}
