@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -94,6 +95,14 @@ CREATE INDEX outcall_run_target ON outcall_run(target, state);`,
 CREATE INDEX outcall_judgment_subject ON outcall_judgment(subject);
 CREATE INDEX outcall_judgment_use ON outcall_judgment(use, created_at);
 CREATE INDEX outcall_judgment_source ON outcall_judgment(source, created_at) WHERE source <> '';`,
+}, {
+	// Ledger structure version 20 (performance): indexes only, no data change. Runs still queued or running by
+	// category (what is running now), a target's runs newest first (an item's last run), and runs of a category
+	// in order (the runs list, health, retention of source fetches).
+	Version: 3, Ledger: 20, Name: "ledger-v20-run-indexes",
+	SQL: `CREATE INDEX outcall_run_active ON outcall_run(category, state, seq) WHERE state IN ('queued', 'running');
+CREATE INDEX outcall_run_target_seq ON outcall_run(target, seq DESC);
+CREATE INDEX outcall_run_category ON outcall_run(category, seq);`,
 }}}
 
 // Spec 是子进程的统一契约："命令 + stdin JSON → 退出码 + stdout"。
@@ -133,6 +142,7 @@ type Request struct {
 
 // Record 是账本里的一条 Run 及其执行附注。
 type Record struct {
+	Seq      int64 // enqueue order
 	Run      domain.Run
 	Queue    Queue
 	Spec     Spec
@@ -242,7 +252,7 @@ func b2i(b bool) int64 {
 	return 0
 }
 
-const cols = `id, queue, category, runner, launch, target, harness, session_id, access, basis, chain_depth, state,
+const cols = `seq, id, queue, category, runner, launch, target, harness, session_id, access, basis, chain_depth, state,
 	exit_code, started_at, finished_at, timeout, fingerprint, spec, explicit, pgid, reason`
 
 func scan(rows *store.Rows) (Record, error) {
@@ -252,10 +262,10 @@ func scan(rows *store.Rows) (Record, error) {
 		harness, sid, access, basis, state  string
 		depth, started, finished, timeout   int64
 		fp, spec, reason                    string
-		explicit, pgid                      int64
+		explicit, pgid, seq                 int64
 		exit                                any
 	)
-	if err := rows.Scan(&id, &queue, &cat, &runner, &launch, &tgt, &harness, &sid, &access, &basis, &depth, &state,
+	if err := rows.Scan(&seq, &id, &queue, &cat, &runner, &launch, &tgt, &harness, &sid, &access, &basis, &depth, &state,
 		&exit, &started, &finished, &timeout, &fp, &spec, &explicit, &pgid, &reason); err != nil {
 		return rec, err
 	}
@@ -283,7 +293,7 @@ func scan(rows *store.Rows) (Record, error) {
 		r.FinishedAt = &t
 	}
 	r.Fault = FaultOf(r.State, r.ExitCode, reason, r.TimeoutSec)
-	rec.Run, rec.Queue, rec.Explicit, rec.PGID, rec.Reason = r, Queue(queue), explicit != 0, int(pgid), reason
+	rec.Seq, rec.Run, rec.Queue, rec.Explicit, rec.PGID, rec.Reason = seq, r, Queue(queue), explicit != 0, int(pgid), reason
 	return rec, nil
 }
 
@@ -318,6 +328,158 @@ func Get(tx *store.Tx, id string) (Record, error) {
 
 // List 按入队顺序返回全部 Run（`apa run list` 的依据）。
 func List(tx *store.Tx) ([]Record, error) { return query(tx, "ORDER BY seq") }
+
+// Filter selects runs for Query; empty fields do not restrict. Before is a run id: only runs enqueued before it.
+// Match, when set, is applied in Go after the SQL conditions (fields kept in the run snapshot) and before Limit.
+type Filter struct {
+	States     []domain.RunState
+	Categories []domain.RunCategory
+	Target     string
+	Before     string
+	// FinishedSince keeps only runs not finished yet or finished at or after it.
+	FinishedSince time.Time
+	// Newest returns the newest runs first; otherwise runs come in enqueue order.
+	Newest bool
+	Limit  int // 0 is no limit
+	Match  func(Record) bool
+}
+
+// ErrNoSuchRun is returned by Query when Filter.Before is not a run id.
+var ErrNoSuchRun = errors.New("proc: no such run")
+
+// Query returns the runs that match f, reading only them through the indexes instead of the whole table.
+func Query(tx *store.Tx, f Filter) ([]Record, error) {
+	where, args := []string{"1"}, []any{}
+	if f.Before != "" {
+		var seq int64
+		r, err := tx.Query("SELECT seq FROM outcall_run WHERE id = ?", f.Before)
+		if err != nil {
+			return nil, err
+		}
+		found := r.Next()
+		if found {
+			err = r.Scan(&seq)
+		}
+		if cerr := r.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, ErrNoSuchRun
+		}
+		where, args = append(where, "seq < ?"), append(args, seq)
+	}
+	if f.Target != "" {
+		where, args = append(where, "target = ?"), append(args, f.Target)
+	}
+	if !f.FinishedSince.IsZero() {
+		where, args = append(where, "(finished_at = 0 OR finished_at >= ?)"), append(args, f.FinishedSince.UnixNano())
+	}
+	if len(f.Categories) > 0 {
+		where = append(where, "category IN (?"+strings.Repeat(", ?", len(f.Categories)-1)+")")
+		for _, c := range f.Categories {
+			args = append(args, string(c))
+		}
+	}
+	if len(f.States) > 0 {
+		// States are written as literals so that state IN ('queued', 'running') matches the partial index outcall_run_active.
+		lits := make([]string, len(f.States))
+		for i, s := range f.States {
+			lits[i] = "'" + strings.ReplaceAll(string(s), "'", "''") + "'"
+		}
+		where = append(where, "state IN ("+strings.Join(lits, ", ")+")")
+	}
+	order := "seq"
+	if f.Newest {
+		order = "seq DESC"
+	}
+	q := "SELECT " + cols + " FROM outcall_run WHERE " + strings.Join(where, " AND ") + " ORDER BY " + order
+	if f.Limit > 0 && f.Match == nil {
+		q, args = q+" LIMIT ?", append(args, int64(f.Limit))
+	}
+	rows, err := tx.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record
+	for rows.Next() {
+		rec, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		if f.Match != nil && !f.Match(rec) {
+			continue
+		}
+		out = append(out, rec)
+		if f.Limit > 0 && len(out) == f.Limit {
+			break
+		}
+	}
+	return out, rows.Err()
+}
+
+// Latest returns the id of the most recently enqueued run on target; empty when it has none.
+func Latest(tx *store.Tx, target string) (string, error) {
+	r, err := tx.Query("SELECT id FROM outcall_run WHERE target = ? ORDER BY seq DESC LIMIT 1", target)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	var id string
+	if r.Next() {
+		err = r.Scan(&id)
+	}
+	if err == nil {
+		err = r.Err()
+	}
+	return id, err
+}
+
+// LiveItemTargetsAfter returns the item targets (distinct) of runs enqueued after seq that succeeded or are still
+// queued or running.
+func LiveItemTargetsAfter(tx *store.Tx, seq int64) ([]string, error) {
+	r, err := tx.Query(`SELECT DISTINCT target FROM outcall_run WHERE seq > ? AND state IN ('succeeded', 'running', 'queued')
+		AND target LIKE 'itm\_%' ESCAPE '\'`, seq)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var out []string
+	for r.Next() {
+		var t string
+		if err := r.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, r.Err()
+}
+
+// ExpireFinished deletes the runs of category that ended (any terminal state) before cut and returns how many.
+// Retention uses it for source fetches only (§6.15): their outcome is kept in the source statistics and run.finished.
+func ExpireFinished(tx *store.Tx, category domain.RunCategory, cut time.Time) (int64, error) {
+	return tx.Exec(`DELETE FROM outcall_run WHERE category = ? AND state IN ('succeeded', 'failed', 'timeout', 'stopped', 'interrupted')
+		AND finished_at > 0 AND finished_at < ?`, string(category), cut.UnixNano())
+}
+
+// SetStdin replaces the stdin recorded in the spec of a finished run (it is no longer read once the run ended); a run
+// still queued or running is left as it is. The source runner uses it to drop the cursor a fetch was given.
+func SetStdin(tx *store.Tx, id string, stdin json.RawMessage) error {
+	rec, err := Get(tx, id)
+	if err != nil || !rec.Run.State.Terminal() {
+		return err
+	}
+	rec.Spec.Stdin = stdin
+	b, err := json.Marshal(rec.Spec)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE outcall_run SET spec = ? WHERE id = ?", string(b), id)
+	return err
+}
 
 // InFlight 报告目标是否有排队或运行中的 Run；带目标事项的排队运行算在途。
 func InFlight(tx *store.Tx, target string) (bool, error) {

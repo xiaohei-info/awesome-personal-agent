@@ -55,7 +55,27 @@ ALTER TABLE eventlog_event ADD COLUMN recorded_at INTEGER NOT NULL DEFAULT 0;`,
 	Version: 4, Ledger: 14, Name: "ledger-v14-event-session",
 	// 表达式带 json_valid：建索引时逐行求值，个别不是 JSON 的 actor（只出现在手工修过的账本里）不能让升级失败。
 	SQL: `CREATE INDEX eventlog_event_session ON eventlog_event((CASE WHEN json_valid(actor) THEN json_extract(actor, '$.session') END), seq);`,
+}, {
+	// Ledger structure version 20 (performance): indexes only, no data change. By type (health signals, rejections,
+	// counts); the launch event of a run (what is running now and who started it); the proposal items an inbound
+	// disposition created or merged into (replay and trace). Expressions are guarded by json_valid like
+	// eventlog_event_session, so a hand-edited non-JSON payload cannot fail the upgrade. The query texts in
+	// LaunchOf and ReadDisposedFor repeat these expressions and WHERE clauses verbatim so the planner can use them.
+	Version: 5, Ledger: 20, Name: "ledger-v20-event-indexes",
+	SQL: `CREATE INDEX eventlog_event_type ON eventlog_event(type, seq);
+CREATE INDEX eventlog_event_launch ON eventlog_event(` + launchRunExpr + `, seq) WHERE ` + launchTypes + `;
+CREATE INDEX eventlog_event_disposed_item ON eventlog_event(` + disposedItemExpr + `, seq) WHERE ` + disposedLive + `;
+CREATE INDEX eventlog_event_disposed_items ON eventlog_event(seq) WHERE ` + disposedLive + ` AND ` + disposedMulti + `;`,
 }}}
+
+// Expressions shared verbatim by the version-20 indexes and the queries that use them.
+const (
+	launchTypes      = `type IN ('background.launched', 'resume.launched', 'delegation.dispatched')`
+	launchRunExpr    = `(CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload, '$.run_id'), json_extract(payload, '$.dispatch.run')) END)`
+	disposedLive     = `type = 'inbound.disposed' AND tombstone = 0`
+	disposedItemExpr = `(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.item') END)`
+	disposedMulti    = `json_valid(payload) AND json_type(payload, '$.items') = 'array'`
+)
 
 // PrevOfType 返回 session 在 before 之前最近一条 typ 事件的序号；没有为 0（"本回合"的起点：上一次同类事件之后）。
 func PrevOfType(tx *store.Tx, session, typ string, before int64) (int64, error) {
@@ -298,9 +318,40 @@ func ReadObjectLive(tx *store.Tx, object string) ([]Entry, error) {
 
 // ReadDisposedFor 返回把 item 建成（或并入）建议事项的入站处置事件（payload.item 或 payload.items 含它），按序号升序。
 // 回放建议事项时用它带出来源事件上的判断（§15.1）；这些事件的 object 是来源事件 id。
+// Both branches use a partial index (eventlog_event_disposed_item, eventlog_event_disposed_items).
 func ReadDisposedFor(tx *store.Tx, item string) ([]Entry, error) {
-	return collect(tx, "SELECT "+cols+` FROM eventlog_event WHERE type = 'inbound.disposed' AND tombstone = 0 AND (json_extract(payload, '$.item') = ?1
-		OR EXISTS (SELECT 1 FROM json_each(payload, '$.items') WHERE value = ?1)) ORDER BY seq`, item)
+	return collect(tx, "SELECT "+cols+` FROM eventlog_event WHERE seq IN (
+		SELECT seq FROM eventlog_event WHERE `+disposedLive+` AND `+disposedItemExpr+` = ?1
+		UNION
+		SELECT seq FROM eventlog_event WHERE `+disposedLive+` AND `+disposedMulti+`
+			AND EXISTS (SELECT 1 FROM json_each(payload, '$.items') WHERE value = ?1)
+	) ORDER BY seq`, item)
+}
+
+// LaunchOf returns the earliest launch event (background.launched, resume.launched, delegation.dispatched) that
+// names run: as the run launched (payload run_id or dispatch.run) or as the run that wrote it (actor.run);
+// ok is false when there is none. Equivalent to Query with Filter{Run, Types} over those types, limit 1, but the
+// launch lookup uses eventlog_event_launch and the actor fallback reads only launch events before that hit.
+func LaunchOf(tx *store.Tx, run string) (Entry, bool, error) {
+	es, err := collect(tx, "SELECT "+cols+" FROM eventlog_event WHERE "+launchTypes+" AND "+launchRunExpr+" = ? ORDER BY seq LIMIT 1", run)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	bound := int64(math.MaxInt64)
+	if len(es) > 0 {
+		bound = es[0].Event.Seq
+	}
+	by, err := collect(tx, "SELECT "+cols+" FROM eventlog_event WHERE "+launchTypes+" AND seq < ? AND json_valid(actor) AND json_extract(actor, '$.run') = ? ORDER BY seq LIMIT 1", bound, run)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	if len(by) > 0 {
+		return by[0], true, nil
+	}
+	if len(es) > 0 {
+		return es[0], true, nil
+	}
+	return Entry{}, false, nil
 }
 
 // ReadMentioning 返回事项一侧点名某条来源消息的事件（跟进消息的挂上、交回、退回，建议补到已有事项时随之改挂），按序号升序。
@@ -367,6 +418,28 @@ func query(tx *store.Tx, f Filter, cursor string, bound int64, order string, lim
 		sql += live
 	}
 	return collect(tx, sql+" ORDER BY "+order+" LIMIT ?", append(args, int64(limit))...)
+}
+
+// ObjectsOfType returns the objects that have at least one event of type typ (through eventlog_event_type).
+func ObjectsOfType(tx *store.Tx, typ string) (map[string]bool, error) {
+	out := map[string]bool{}
+	err := queryRows(tx, func(r *store.Rows) error {
+		var o string
+		if err := r.Scan(&o); err != nil {
+			return err
+		}
+		out[o] = true
+		return nil
+	}, "SELECT DISTINCT object FROM eventlog_event WHERE type = ?", typ)
+	return out, err
+}
+
+// HasType reports whether object has an event of type typ.
+func HasType(tx *store.Tx, object, typ string) (bool, error) {
+	var n int64
+	err := queryRows(tx, func(r *store.Rows) error { return r.Scan(&n) },
+		"SELECT COUNT(*) FROM (SELECT 1 FROM eventlog_event WHERE object = ? AND type = ? LIMIT 1)", object, typ)
+	return n > 0, err
 }
 
 // Head 返回当前最大序号，空日志为 0。

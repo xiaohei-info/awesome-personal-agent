@@ -11,6 +11,7 @@ package runs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -213,38 +214,40 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 		}
 		limit = n
 	}
+	f := proc.Filter{Target: target, Before: before, Newest: true, Limit: limit}
+	for st := range stateSet {
+		f.States = append(f.States, st)
+	}
+	for c := range categorySet {
+		f.Categories = append(f.Categories, c)
+	}
+	if agent != "" || executor != "" {
+		f.Match = func(rec proc.Record) bool {
+			run := rec.Run
+			return (agent == "" || run.AgentSnapshot != nil && policy.AgentKey(run.AgentID) == policy.AgentKey(agent)) &&
+				(executor == "" || run.AgentSnapshot != nil && run.Executor == executor)
+		}
+	}
 	out := []domain.Run{}
 	err := h.st.View(r.Context(), func(tx *store.Tx) error {
 		if err := authorize(tx, p); err != nil {
 			return err
 		}
-		recs, err := proc.List(tx)
+		recs, err := proc.Query(tx, f)
+		if errors.Is(err, proc.ErrNoSuchRun) {
+			return invalid("before is not a run id", "use the id of the oldest run on the previous page")
+		}
 		if err != nil {
 			return err
 		}
-		found := before == ""
-		for _, rec := range recs {
-			run := rec.Run
-			if run.ID == before {
-				found = true
-				break
-			}
-			if (len(stateSet) == 0 || stateSet[run.State]) && (len(categorySet) == 0 || categorySet[run.Category]) && (target == "" || run.Target == target) &&
-				(agent == "" || run.AgentSnapshot != nil && policy.AgentKey(run.AgentID) == policy.AgentKey(agent)) &&
-				(executor == "" || run.AgentSnapshot != nil && run.Executor == executor) {
-				out = append(out, run)
-			}
-		}
-		if !found {
-			return invalid("before is not a run id", "use the id of the oldest run on the previous page")
+		// The newest limit runs, returned in enqueue order.
+		for i := len(recs) - 1; i >= 0; i-- {
+			out = append(out, recs[i].Run)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
-	}
-	if len(out) > limit { // 保留最新的 limit 条，仍按入队顺序
-		out = out[len(out)-limit:]
 	}
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"runs": out})
 }
