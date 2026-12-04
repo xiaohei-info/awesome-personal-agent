@@ -91,6 +91,23 @@ func (c *Ctx) emit(w io.Writer, v any) error {
 	return err
 }
 
+// PrintRaw prints a JSON response body as the kernel sent it, compacted, without decoding it into Go values and encoding it
+// again (read commands that pass the response through use it when --pretty is not given). The body is still checked:
+// one that is not valid JSON is the same error as in Do; an empty body prints null.
+func (c *Ctx) PrintRaw(data []byte) error {
+	var b bytes.Buffer
+	if len(bytes.TrimSpace(data)) == 0 {
+		b.WriteString("null")
+	} else if err := json.Compact(&b, data); err != nil {
+		return errNotJSON
+	}
+	b.WriteByte('\n')
+	_, err := c.Env.Stdout.Write(b.Bytes())
+	return err
+}
+
+var errNotJSON = domain.NewError(domain.CodeInternal, "the kernel returned a response that is not valid JSON", "check that the saved address points at an APA kernel (`apa whoami`)")
+
 // usage 构造用法错误（退出码 2）。
 func usage(why, next string) error {
 	return domain.NewError(domain.CodeInvalidRequest, why, next)
@@ -319,7 +336,7 @@ func (c *Ctx) doWith(ctx context.Context, cr Credentials, hdr map[string]string,
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return domain.NewError(domain.CodeInternal, "the kernel returned a response that is not valid JSON", "check that the saved address points at an APA kernel (`apa whoami`)")
+		return errNotJSON
 	}
 	return nil
 }

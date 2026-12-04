@@ -337,7 +337,7 @@ func TestRelateAndListFilters(t *testing.T) {
 	// 有界：--limit 一页，带总数与续页命令；按续页能翻完（§17.2）。
 	page := k.ok(auth.Observer, "item", "list", "--limit", "2").json(t)
 	if len(page["items"].([]any)) != 2 || page["total"] != float64(3) || page["next_cursor"] != "2" ||
-		!strings.Contains(page["next"].([]any)[0].(string), "--cursor '2'") {
+		!strings.Contains(page["next"].([]any)[0].(string), "--cursor '2'") || strings.Contains(page["next"].([]any)[0].(string), "--fields") {
 		t.Fatalf("page 1 = %v", page)
 	}
 	if l := list("--limit", "2", "--cursor", "2"); len(l) != 1 {

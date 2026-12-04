@@ -30,11 +30,11 @@ func run(c *client.Ctx, args []string) error {
 		return domain.NewError(domain.CodeInvalidRequest, "apa health takes no arguments", "usage: apa health [--pretty]")
 	}
 	if !c.Pretty {
-		var raw map[string]any // 原样透传，不经过窄结构，新增字段不会被吞掉
+		var raw []byte // 原样透传，不经过窄结构，新增字段不会被吞掉
 		if err := c.Do(context.Background(), "GET", "/health", nil, &raw); err != nil {
 			return err
 		}
-		return c.Print(raw)
+		return c.PrintRaw(raw)
 	}
 	var rep report
 	if err := c.Do(context.Background(), "GET", "/health", nil, &rep); err != nil {
