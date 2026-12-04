@@ -18,7 +18,8 @@ import { ExecutorLink } from "../executors/RunBits";
 /** 发言在事项详情页内的锚点（讨论区的一条）。 */
 export const commentAnchor = (id: string) => "c-" + id;
 
-export interface TraceStep { seq: number; type: string; object: string; actor: { type: string; principal: string; via: string }; at: string; reason?: string; payload?: unknown; basis?: unknown; tombstone?: boolean }
+/** payload only comes with ?raw=1; precision and material are given without it (the two payload fields shown by default). */
+export interface TraceStep { seq: number; type: string; object: string; actor: { type: string; principal: string; via: string }; at: string; reason?: string; payload?: unknown; precision?: string; material?: unknown; basis?: unknown; tombstone?: boolean }
 export interface TraceEntry {
   at: string;
   who: { kind: string; name?: string; role?: string };
@@ -231,7 +232,7 @@ const isMat = (m: unknown): m is Mat => typeof (m as Mat)?.sent_chars === "numbe
 export function materialOf(e: TraceEntry): Mat | null {
   if (e.kind === "judged") return isMat((e.args?.level as Level | undefined)?.material) ? (e.args!.level as Level).material! : null;
   for (const s of e.steps) {
-    const m = (s.payload as { material?: unknown } | undefined)?.material;
+    const m = s.material ?? (s.payload as { material?: unknown } | undefined)?.material;
     if (s.type === "inbound.disposed" && isMat(m)) return m;
   }
   return null;
@@ -269,7 +270,7 @@ export function absorbWaiting(es: TraceEntry[]): TraceEntry[] {
 function Line({ e, prev, subjects, extra, said }: { e: TraceEntry; prev?: string; subjects?: boolean; extra?: ReactNode; said?: Set<string> }) {
   const who = useWho();
   // 导入的变更只知道日期时（payload.precision 为 day）只显示到日（§7.1）。
-  const day = e.steps.some((x) => (x.payload as { precision?: string } | undefined)?.precision === "day");
+  const day = e.steps.some((x) => (x.precision ?? (x.payload as { precision?: string } | undefined)?.precision) === "day");
   const at = day ? new Date(e.at).toLocaleDateString(locale()) : near(e.at, prev);
   const t = useT(strings);
   const mat = materialOf(e);
@@ -332,19 +333,25 @@ export function TraceList({ data, said }: { data: TraceData; said?: Set<string> 
   );
 }
 
-/** 按路径取一份经过并显示；rev 变化时重取（事项详情写入后）。 */
-export function TraceView({ path, rev, said }: { path: string; rev?: unknown; said?: Set<string> }) {
+/** 按路径取一份经过并显示；rev 变化时重取（事项详情写入后）。data/error given: show a trail the page already read.
+ *  Steps carry no payload unless "show raw values" is on (?raw=1). */
+export function TraceView({ path = "", rev, said, data: given, error: givenErr }: { path?: string; rev?: unknown; said?: Set<string>; data?: TraceData | null; error?: unknown }) {
   const t = useT(strings);
   const { api } = useSession();
-  const [data, setData] = useState<TraceData | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const raw = useRaw();
+  const [own, setData] = useState<TraceData | null>(null);
+  const [ownErr, setError] = useState<unknown>(null);
+  const shared = given !== undefined;
+  const data = shared ? given : own;
+  const error = shared ? givenErr ?? null : ownErr;
   useEffect(() => {
+    if (shared) return;
     let live = true;
-    api.get<TraceData>(path).then((d) => live && (setData(d), setError(null)), (e) => live && setError(e));
+    api.get<TraceData>(path + (raw ? (path.includes("?") ? "&" : "?") + "raw=1" : "")).then((d) => live && (setData(d), setError(null)), (e) => live && setError(e));
     return () => {
       live = false;
     };
-  }, [api, path, rev]);
+  }, [api, path, rev, raw, shared]);
   if (error != null) return <ErrorNote error={error} />;
   if (!data) return <Skeleton label={t.loading} />;
   return <TraceList data={data} said={said} />;
@@ -356,11 +363,12 @@ export function MessageTracePage() {
   const { id = "" } = useParams();
   const { api } = useSession();
   const source = useNames("source");
+  const raw = useRaw();
   const [data, setData] = useState<TraceData | null>(null);
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
-    api.get<TraceData>(`/source-events/${encodeURIComponent(id)}/trace`).then(setData, setError);
-  }, [api, id]);
+    api.get<TraceData>(`/source-events/${encodeURIComponent(id)}/trace` + (raw ? "?raw=1" : "")).then(setData, setError);
+  }, [api, id, raw]);
   if (error != null) return <main><ErrorNote error={error} /></main>;
   if (!data?.message) return <main><Skeleton shape="card" label={t.loading} /></main>;
   const m = data.message;

@@ -160,7 +160,7 @@ export interface ItemOption {
 }
 
 /** 可搜索事项选择器：按项目名与事项标题实时过滤，支持键盘导航与清空。未传 items 时自动取 GET /items。 */
-export function ItemPick({ value, onChange, label, items, placeholder, disabled, loading }: {
+export function ItemPick({ value, onChange, label, items, placeholder, disabled, loading, exclude }: {
   value: string;
   onChange: (id: string) => void;
   /** 输入框与列表的无障碍名称。 */
@@ -170,6 +170,8 @@ export function ItemPick({ value, onChange, label, items, placeholder, disabled,
   placeholder?: string;
   disabled?: boolean;
   loading?: boolean;
+  /** An item id left out of the self-loaded list (the item the picker is on). */
+  exclude?: string;
 }) {
   const { api } = useSession();
   const c = useT(common);
@@ -185,14 +187,15 @@ export function ItemPick({ value, onChange, label, items, placeholder, disabled,
   useEffect(() => {
     if (items !== undefined) return;
     let live = true;
-    api.get<{ items: ItemOption[] }>("/items").then(
-      (r) => live && setLoaded(r.items),
+    // Only id, title and project are shown: the summary view leaves out bodies (most of the list's size).
+    api.get<{ items: ItemOption[] }>("/items?fields=summary").then(
+      (r) => live && setLoaded(exclude ? r.items.filter((i) => i.id !== exclude) : r.items),
       () => live && setLoaded([]),
     );
     return () => {
       live = false;
     };
-  }, [api, items]);
+  }, [api, items, exclude]);
 
   const list = items ?? loaded ?? [];
   const isLoading = loading ?? (items === undefined && loaded === null);

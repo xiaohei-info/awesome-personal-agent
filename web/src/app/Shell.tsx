@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, typ
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { BackBar, COUNTS_EVENT } from "./page";
 import { AttentionProvider, useAttention } from "./attention";
-import { RunningProvider, useRunning } from "./running";
+import { LEDGER_EVENT, RunningProvider, useRunning } from "./running";
 import { DIAG, MOBILE, SETTINGS, SETTINGS_HOME, buildNav, featureAt, settingsGroups, type Entry, type Feature, type NavModel } from "./registry";
 import { SettingsHome } from "./SettingsHome";
 import { useLang, useT } from "./i18n";
@@ -33,9 +33,8 @@ export function useNarrow() {
 export function Shell(props: { features: Feature[] }) {
   const { api } = useSession();
   const lang = useLang();
-  const { pathname } = useLocation();
   return (
-    <AttentionProvider api={api} lang={lang} pathname={pathname}>
+    <AttentionProvider api={api} lang={lang}>
       <RunningProvider api={api}>
         <ShellBody {...props} />
       </RunningProvider>
@@ -71,10 +70,24 @@ function ShellBody({ features: all }: { features: Feature[] }) {
           () => setCounts((c) => ({ ...c, [f.id]: 0 })), // 取不到就不显示
         ),
       );
+    // Tab counts (spot checks) come from inbound handling: re-read after a write here or when the event feed brings
+    // new dispositions or judgments, not on every page switch.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onLedger = (e: Event) => {
+      const types = ((e as CustomEvent<string[]>).detail ?? []) as string[];
+      if (!types.some((x) => x.startsWith("inbound.") || x.startsWith("judgment."))) return;
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 1000);
+    };
     refresh();
     window.addEventListener(COUNTS_EVENT, refresh);
-    return () => window.removeEventListener(COUNTS_EVENT, refresh);
-  }, [api, features, pathname]);
+    window.addEventListener(LEDGER_EVENT, onLedger);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(COUNTS_EVENT, refresh);
+      window.removeEventListener(LEDGER_EVENT, onLedger);
+    };
+  }, [api, features]);
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {

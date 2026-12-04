@@ -115,7 +115,8 @@ func overview(tx *store.Tx, req Request, pol policy.Policy) ([]OverviewGroup, er
 		}
 		return nil
 	}
-	all, err := items.List(tx, items.Filter{})
+	// Every group lists unfinished items only, besides the hand-backs: read just those, not the whole history.
+	all, err := items.InPhases(tx, unfinished...)
 	if err != nil {
 		return nil, err
 	}
@@ -126,18 +127,17 @@ func overview(tx *store.Tx, req Request, pol policy.Policy) ([]OverviewGroup, er
 		}
 	}
 
-	var inflight []domain.Item
+	// 已结束、父事项还没结束的委派子事项是待接手的回收结果，与在途的一起列（§7.6）。
+	inflight, err := items.HandedBack(tx)
+	if err != nil {
+		return nil, err
+	}
 	for _, it := range all {
-		if it.Kind != domain.KindDelegation {
-			continue
-		}
-		// 已结束、父事项还没结束的委派子事项是待接手的回收结果，与在途的一起列（§7.6）。
-		if stale, err := settled(tx, it); err != nil {
-			return nil, err
-		} else if !stale {
+		if it.Kind == domain.KindDelegation {
 			inflight = append(inflight, it)
 		}
 	}
+	slices.SortFunc(inflight, func(a, b domain.Item) int { return strings.Compare(a.ID, b.ID) }) // the order List gives
 	slices.SortStableFunc(inflight, byNewest)
 	if err := add(OverviewGroup{Key: GroupDispatches, Query: "apa item list --kind delegation --phase open"}, inflight); err != nil {
 		return nil, err

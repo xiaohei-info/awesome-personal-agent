@@ -237,7 +237,7 @@ func New(d Deps) (*Server, error) {
 		}
 		s.writeError(w, domain.NewError(domain.CodeNotFound, "no such route", "check the path and method against the API list"))
 	})
-	s.handler = s.base(mux)
+	s.handler = s.base(withGzip(mux))
 	return s, nil
 }
 

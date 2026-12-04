@@ -21,3 +21,10 @@ export function traceRoute(url: string, events: DoubleEvent[]): Response | null 
   if (!m) return null;
   return new Response(JSON.stringify(traceOf(events.filter((e) => e.object === m[1]))), { status: 200, headers: { "Content-Type": "application/json" } });
 }
+
+/** The item detail mounts "Full history" and "More actions" only once opened (lazy disclosures). Tests that read
+ *  inside them start with both open, as a returning owner who left them open would (the state is per tab). */
+export function openItemSections() {
+  sessionStorage.setItem("apa.disc.item.trace", "1");
+  sessionStorage.setItem("apa.disc.item.more", "1");
+}

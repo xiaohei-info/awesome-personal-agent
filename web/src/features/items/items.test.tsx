@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
-import { traceRoute } from "../trace/testing";
+import { openItemSections, traceRoute } from "../trace/testing";
 
 // 测试边界替身：按 api/items、api/why 的契约应答（版本冲突 409、阶段进入约束 400、错误体见附录 B.3），
 // 写入后追加 Event（Web 会话 = human/web），与 CLI 共用同一份"账本"。
@@ -84,6 +84,7 @@ function ledger() {
 
 function mount(fetchImpl: typeof fetch, path = "/items") {
   sessionStorage.setItem("apa.csrf", "tok-1");
+  openItemSections();
   return render(
     <MemoryRouter initialEntries={[path]}>
       <App features={[feature]} fetchImpl={withSession(fetchImpl)} />
@@ -112,6 +113,32 @@ describe("事项列表与详情（ACT-ITEM-01）", () => {
     const fail = (async (u: string) => (u === "/v1/projects" ? json(200, {}) : err(403, "permission_denied", "credential kind cannot read items"))) as unknown as typeof fetch;
     mount(fail);
     expect(await screen.findByRole("alert")).toHaveTextContent("credential kind cannot read items");
+  });
+});
+
+describe("事项详情的读取（一波、不重复）", () => {
+  it("经过与最近一次运行各只读一次，与事项同一波发出；折叠的完整经过与更多操作不挂载，展开更多操作才读关联候选（摘要视图）", async () => {
+    const l = ledger();
+    sessionStorage.setItem("apa.csrf", "tok-1");
+    render(
+      <MemoryRouter initialEntries={["/items/item_a"]}>
+        <App features={[feature]} fetchImpl={withSession(l.impl)} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "item-a" });
+    await waitFor(() => expect(l.calls.some((c) => c.path === "/v1/items/item_a/trace")).toBe(true));
+    expect(l.calls.filter((c) => c.path === "/v1/items/item_a/trace")).toHaveLength(1);
+    expect(l.calls.filter((c) => c.path.startsWith("/v1/runs?") && c.path.includes("target=item_a"))).toHaveLength(1);
+    expect(l.calls.some((c) => c.path === "/v1/items" || c.path.startsWith("/v1/items?fields="))).toBe(false); // no item list for the detail
+    expect(screen.queryByRole("list", { name: "处理经过" })).toBeNull();
+    expect(screen.queryByLabelText("状态标签")).toBeNull();
+
+    fireEvent.click(within(screen.getByRole("group", { name: "更多操作" })).getByText("更多操作"));
+    expect(await screen.findByLabelText("状态标签")).toBeInTheDocument();
+    await waitFor(() => expect(l.calls.filter((c) => c.path === "/v1/items?fields=summary")).toHaveLength(1));
+    fireEvent.click(within(screen.getByRole("group", { name: "变更" })).getByText("完整经过"));
+    expect(await screen.findByRole("list", { name: "处理经过" })).toBeInTheDocument();
+    expect(l.calls.filter((c) => c.path === "/v1/items/item_a/trace")).toHaveLength(1); // the open trail reuses the read
   });
 });
 
@@ -289,7 +316,7 @@ describe("关联与按 tag 筛选（ACT-ITEM-12）", () => {
     const l = ledger();
     const impl = (async (url: string, init: RequestInit = {}) => {
       if (url === "/v1/projects") return json(200, { projects: [{ id: "prj_apa", name: "APA" }, { id: "prj_home", name: "生活" }] });
-      if (url === "/v1/items") {
+      if (url === "/v1/items?fields=summary") {
         return json(200, {
           items: [
             { id: "item_a", phase: "open", version: 1, kind: "task", title: "item-a" },
@@ -348,7 +375,7 @@ describe("关联与按 tag 筛选（ACT-ITEM-12）", () => {
     await screen.findByRole("link", { name: "item-b" });
     await userEvent.selectOptions(screen.getByLabelText("排序"), "planned_for");
     await userEvent.type(screen.getByLabelText("计划日期"), "2026-05-01");
-    await waitFor(() => expect(l.calls.some((c) => c.path === "/v1/items?sort=planned_for&planned_for=2026-05-01")).toBe(true));
+    await waitFor(() => expect(l.calls.some((c) => c.path === "/v1/items?fields=summary&sort=planned_for&planned_for=2026-05-01")).toBe(true));
   });
 
   it("搜索框有字时走统一检索：命中的词标出，阶段与变更时间交给服务端，一页往后翻，展开列出含命中词的段落", async () => {

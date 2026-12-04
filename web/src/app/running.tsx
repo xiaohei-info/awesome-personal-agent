@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { ApiClient } from "./api";
 
 // 正在跑（界面设计 §9.11）：外壳取一次 GET /v1/runs/active，侧栏「正在跑」的数字、正在跑页与事项右栏读同一份。
-// 随事件刷新：长轮询 GET /v1/events?cursor=&wait=（附录 B.4），有新事件就重取一次；不按固定间隔轮询。
+// 随事件刷新：长轮询 GET /v1/events?cursor=&wait=（附录 B.4），有与运行有关的新事件才重取一次；不按固定间隔轮询。
 
 /** 一次运行：为哪件事跑、哪个执行者、这次生效的模型与思考档及其出处（运行快照，附录 B.2）。 */
 export interface RunSnapshot {
@@ -52,6 +52,14 @@ interface Live { active: Active[] | null; reload: () => void }
 const Ctx = createContext<Live>({ active: null, reload: () => undefined });
 
 const WAIT = 25; // 秒：长轮询挂起的上限（服务端最多 60）
+
+/** Fired on window with the types of each page of new ledger events (detail: string[]); the attention summary
+ *  listens to refresh only when something it shows may have changed. */
+export const LEDGER_EVENT = "apa:ledger";
+
+// Only these events can change what is running: source polling and dispositions (most events) do not.
+const RUN_EVENTS = ["run.", "background.", "resume.", "delegation.", "agent.", "wake."];
+export const runRelated = (types: string[]) => types.some((t) => RUN_EVENTS.some((p) => t.startsWith(p)));
 const RETRY = 5000; // 出错后再试的间隔
 
 export function RunningProvider({ api, children }: { api: ApiClient; children: ReactNode }) {
@@ -76,9 +84,13 @@ export function RunningProvider({ api, children }: { api: ApiClient; children: R
       while (live) {
         const started = Date.now();
         try {
-          const page = await api.get<{ events: unknown[]; next: number }>(`/events?cursor=${cursor}&wait=${WAIT}`);
+          const page = await api.get<{ events: { type?: string }[]; next: number }>(`/events?cursor=${cursor}&wait=${WAIT}`);
           if (!live) return;
-          if (page.events?.length) reload();
+          if (page.events?.length) {
+            const types = page.events.map((e) => e.type ?? "");
+            if (runRelated(types)) reload();
+            window.dispatchEvent(new CustomEvent(LEDGER_EVENT, { detail: types }));
+          }
           cursor = page.next ?? cursor;
           if (Date.now() - started < 1000) await sleep(1000); // 服务端立即返回时不空转
         } catch {

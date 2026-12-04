@@ -30,7 +30,7 @@ func TestLayout(t *testing.T) {
 	want := map[string]string{
 		l.Config: "/h/config.yaml", l.Ledger: "/h/ledger.db", l.Blobs: "/h/blobs",
 		l.Packs: "/h/packs", l.Sources: "/h/sources", l.Runs: "/h/runs",
-		l.Logs: "/h/logs",
+		l.Logs:        "/h/logs",
 		l.HostSources: "/h/sources.json", l.HostDeclarations: "/h/declarations",
 		l.RunDir("r1"): "/h/runs/r1", l.SourceDir("s1"): "/h/sources/s1", l.PackDir("p"): "/h/packs/p",
 	}
@@ -73,7 +73,7 @@ func TestLoadDefaultsWhenMissing(t *testing.T) {
 	if c.MaxSubprocesses != 4 || c.MaxShortSubprocesses != 2 {
 		t.Fatal("quota defaults")
 	}
-	if c.IngestRetention != 30*24*time.Hour || c.RunRetention != 30*24*time.Hour {
+	if c.IngestRetention != 30*24*time.Hour || c.RunRetention != 7*24*time.Hour {
 		t.Fatal("retention defaults")
 	}
 	// 设计 §6.9：无人领取 30 分钟；失败退避 1、3、7、15、30 分钟。

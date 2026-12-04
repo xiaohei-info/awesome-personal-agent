@@ -730,3 +730,39 @@ func TestRestoreNoSecretsLeavesNotice(t *testing.T) {
 		t.Error("a full backup left a notice")
 	}
 }
+
+// Backups in <home>/backups (default output and pre-upgrade snapshots) keep the newest KeepBackups; anything else
+// there (a hand-made directory without a manifest) and backups written elsewhere are left alone.
+func TestCreateKeepsNewestBackupsOnly(t *testing.T) {
+	home := newHome(t, 1)
+	other := filepath.Join(home, "backups", "hand-made")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, err := Create(context.Background(), home, Options{Out: filepath.Join(t.TempDir(), "x")}, reg(t, true), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made []string
+	for i := 0; i < KeepBackups+2; i++ {
+		m, err := Create(context.Background(), home, Options{}, reg(t, true), now.Add(time.Duration(i)*time.Second))
+		if err != nil || m.PruneErr != nil {
+			t.Fatal(err, m.PruneErr)
+		}
+		made = append(made, m.Dir)
+		if want := max(0, i+1-KeepBackups); len(m.Pruned) != min(1, want) {
+			t.Fatalf("backup %d pruned %v", i, m.Pruned)
+		}
+	}
+	for i, d := range made {
+		_, err := os.Stat(d)
+		if kept := i >= len(made)-KeepBackups; kept != (err == nil) {
+			t.Errorf("backup %d kept=%v stat=%v", i, kept, err)
+		}
+	}
+	for _, d := range []string{other, elsewhere.Dir} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("%s removed: %v", d, err)
+		}
+	}
+}

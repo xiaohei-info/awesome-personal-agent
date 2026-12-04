@@ -28,7 +28,9 @@ function server(initial: DecisionItem[], decide?: (id: string, body: any) => Res
     const csrf = (init.headers as Record<string, string> | undefined)?.["X-CSRF-Token"] ?? null;
     calls.push({ method, path: url, body, csrf });
     if (url === "/v1/projects") return json(200, { projects: [] });
-    if (url === "/v1/items?phase=needs_input") return json(200, { items, last_rejections: rejections });
+    // The list carries each card's asker (who asks, why): the page does not replay each item (GET /why/{id}).
+    if (url === "/v1/items?phase=needs_input")
+      return json(200, { items, last_rejections: rejections, askers: Object.fromEntries(items.map((i) => [i.id, { type: "decision.requested", reason: "合并前需要本人确认", actor: {} }])) });
     const why = url.match(/^\/v1\/why\/(.+)$/);
     if (why) return json(200, { id: why[1], steps: [{ seq: 1, type: "decision.requested", reason: "合并前需要本人确认", actor: {}, at: "", object: why[1], chain_depth: 0 }] });
     const d = url.match(/^\/v1\/items\/(.+)\/decide$/);
@@ -104,11 +106,13 @@ describe("决策待办页（flow-decision-answer）", () => {
     expect(within(b).queryByLabelText("别的想法")).not.toBeInTheDocument();
   });
 
-  it("谁在问、为什么问：默认展开，读 /why 并显示原因（界面设计 §5.2）", async () => {
-    const s = server([item("a")]);
+  it("谁在问、为什么问：默认展开，取列表带的 asker 显示原因，不逐张读 /why；列表与导航汇总共用一次读取（界面设计 §5.2）", async () => {
+    const s = server([item("a"), item("b")]);
     mount(s.impl);
     const card = (await screen.findByText("问题 a")).closest("article")!;
     expect(await within(card).findByText(/合并前需要本人确认/)).toBeInTheDocument();
+    expect(s.calls.some((c) => c.path.startsWith("/v1/why/"))).toBe(false);
+    expect(s.calls.filter((c) => c.path === "/v1/items?phase=needs_input")).toHaveLength(1);
   });
 
   it("答完收成一行回执，带查看事项的链接", async () => {

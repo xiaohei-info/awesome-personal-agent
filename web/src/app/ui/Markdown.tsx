@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Link, useInRouterContext } from "react-router-dom";
 import remarkBreaks from "remark-breaks";
@@ -75,7 +75,9 @@ const tidy = (s: string) => s.replace(/\r\n?/g, "\n");
  * 块级正文。from：「#」对应的标题级别（嵌在页面里时下移，避免与页面标题抢层级）；
  * dropTitle：正文开头若恰好重复了所在栏目的标题，就不再画一遍。
  */
-export function Markdown({ source, from = 1, dropTitle, className }: { source: string; from?: number; dropTitle?: string; className?: string }) {
+// Memoized: a page with dozens of bodies (discussion, trail) re-renders on every keystroke or refresh, and parsing
+// markdown again is the expensive part. Props are plain strings and numbers, so shallow comparison is exact.
+export const Markdown = memo(function Markdown({ source, from = 1, dropTitle, className }: { source: string; from?: number; dropTitle?: string; className?: string }) {
   const plugins = useMemo(() => [remarkGfm, remarkBreaks, htmlAsText, ...(dropTitle !== undefined ? [dropFirstTitle(dropTitle)] : [])], [dropTitle]);
   return (
     <div className={"markdown" + (className ? " " + className : "")}>
@@ -84,7 +86,7 @@ export function Markdown({ source, from = 1, dropTitle, className }: { source: s
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 // 行内：只留强调、删除线、行内代码与链接；段落、标题、列表、引用、代码块、表格去掉块级标记只留文字，换行当空格，图片只留替代文字。
 const INLINE = ["strong", "em", "del", "code", "a", "img"];
@@ -96,7 +98,7 @@ const inlinePlugins = [remarkGfm, htmlAsText];
  * 行内正文：单行标题、列表行与表格单元格里的短摘要，不画成大字也不分段，截断交给所在容器。
  * links 为假时链接只留文字（所在行自己就是链接或按钮，不能再嵌一层）。
  */
-export function MarkdownInline({ source, links = true, className }: { source: string; links?: boolean; className?: string }) {
+export const MarkdownInline = memo(function MarkdownInline({ source, links = true, className }: { source: string; links?: boolean; className?: string }) {
   return (
     <span className={"md-inline" + (className ? " " + className : "")}>
       <ReactMarkdown components={links ? inline : inlineText} remarkPlugins={inlinePlugins} allowedElements={INLINE} unwrapDisallowed urlTransform={(u) => u}>
@@ -104,4 +106,4 @@ export function MarkdownInline({ source, links = true, className }: { source: st
       </ReactMarkdown>
     </span>
   );
-}
+});

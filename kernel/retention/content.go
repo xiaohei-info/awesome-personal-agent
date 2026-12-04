@@ -19,7 +19,13 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// 来源原文的保留期清除（§6.15）：来源设了 content_retention_days 才清（默认不清理）；
+// Default terms for the originals of a source without content_retention_days (§6.15).
+const (
+	IgnoredContentRetention = 7 * day
+	ContentRetention        = 30 * day
+)
+
+// 来源原文的保留期清除（§6.15）：来源设了 content_retention_days 按它清，没设的按默认期（被忽略的 7 天，其余已处置的 30 天，积压不清）；
 // 落盘超过天数、已处置、且不挂在任何未关闭事项上的事件，原文各部分与预览清掉，事件行留元信息并标 purged；
 // 附件清单里已取回的 blob 在没有别的引用时一并删除。每轮每个来源清掉了东西就记一条内部审计事件（条数与字节数），不逐条记。
 
@@ -69,11 +75,12 @@ func applyContent(c *command.Ctx, blobDir string) (any, error) {
 		return nil, err
 	}
 	res := ContentResult{SourceID: src.ID}
-	if src.ContentRetentionDays == nil { // 没设天数即不清理
-		return res, nil
+	var due []runner.Expired
+	if src.ContentRetentionDays != nil { // the source's own term wins
+		due, err = runner.ExpiredContent(c.Tx, src.ID, c.Now().Add(-time.Duration(*src.ContentRetentionDays)*day))
+	} else { // the default: ignored events after IgnoredContentRetention, other handled ones after ContentRetention
+		due, err = runner.ExpiredByDefault(c.Tx, src.ID, c.Now().Add(-IgnoredContentRetention), c.Now().Add(-ContentRetention))
 	}
-	cut := c.Now().Add(-time.Duration(*src.ContentRetentionDays) * 24 * time.Hour)
-	due, err := runner.ExpiredContent(c.Tx, src.ID, cut)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +151,7 @@ func anyOpen(tx *store.Tx, ids []string) (bool, error) {
 	return false, nil
 }
 
-// ExpireContent 对每个设了保留天数的来源清一轮到期原文；某个来源失败不影响其余，错误合并返回。
+// ExpireContent 对每个来源清一轮到期原文（按来源的天数或默认期）；某个来源失败不影响其余，错误合并返回。
 func (s *Service) ExpireContent(ctx context.Context) error {
 	var srcs []domain.Source
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { srcs, err = registry.List(tx); return }); err != nil {
@@ -152,9 +159,6 @@ func (s *Service) ExpireContent(ctx context.Context) error {
 	}
 	var errs []error
 	for _, src := range srcs {
-		if src.ContentRetentionDays == nil {
-			continue
-		}
 		body, _ := json.Marshal(contentIn{SourceID: src.ID})
 		if _, err := s.o.Exec.Do(ctx, command.Request{Identity: system, Command: CmdPurgeContent, Input: body}); err != nil {
 			errs = append(errs, fmt.Errorf("retention: purge content of %s: %w", src.ID, err))

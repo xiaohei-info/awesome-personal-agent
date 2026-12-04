@@ -206,7 +206,8 @@ func TodayItems(tx *store.Tx, now time.Time) (TodayList, error) {
 // TodayItemsAfter 同 TodayItems，久未推进的阈值由调用方给（能力包 stale 规则的 stale_after）。
 func TodayItemsAfter(tx *store.Tx, now time.Time, staleAfter time.Duration) (TodayList, error) {
 	l := TodayList{Planned: []domain.Item{}, Due: []domain.Item{}, Pending: []domain.Item{}, Stale: []domain.Item{}, Overdue: []domain.Item{}, HighPriority: []domain.Item{}}
-	all, err := List(tx, Filter{})
+	// Every list below only holds unfinished items: read just those, not the whole history.
+	all, err := query(tx, "WHERE phase IN ('open', 'waiting', 'needs_input', 'review') ORDER BY id")
 	if err != nil {
 		return l, err
 	}

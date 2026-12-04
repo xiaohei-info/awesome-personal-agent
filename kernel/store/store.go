@@ -5,8 +5,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,10 +22,16 @@ const LedgerFile = "ledger.db"
 // ErrReadOnly 在 View 事务内写入时返回。
 var ErrReadOnly = errors.New("store: write in read-only transaction")
 
-// Store 持有唯一一条写连接；所有事务经互斥锁串行，即单写者。
+// readConns caps the read-only connection pool used by View.
+const readConns = 6
+
+// Store holds the single write connection (all Update transactions are serialized by mu: single writer)
+// and a pool of read-only connections for View. WAL lets readers run concurrently with the writer, so a
+// slow read no longer blocks the rest of the API, and a write never waits for readers.
 type Store struct {
-	mu     sync.Mutex
+	mu     sync.Mutex // guards c: the one write connection (and backups that use it)
 	c      *conn
+	read   *sql.DB // read-only pool (mode=ro + query_only); nil for snapshots, which read through c
 	path   string
 	ledger int
 }
@@ -62,7 +71,30 @@ func Open(home string, reg *Registry) (*Store, error) {
 		c.close()
 		return nil, err
 	}
+	// The read pool is opened only after WAL is on and the schema is current: read-only connections
+	// rely on the -wal/-shm files the write connection keeps.
+	if s.read, err = openReadPool(path); err != nil {
+		c.close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// openReadPool opens the pool of read-only connections View uses. mode=ro makes the connections
+// unable to write at the file level; query_only additionally rejects writes issued via Query.
+func openReadPool(path string) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, fmt.Errorf("store: open read pool: %w", err)
+	}
+	db.SetMaxOpenConns(readConns)
+	db.SetMaxIdleConns(readConns)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: open read pool: %w", err)
+	}
+	return db, nil
 }
 
 func (s *Store) setup() error {
@@ -95,9 +127,19 @@ func (s *Store) Path() string { return s.path }
 
 // Close 关闭存储；等待进行中的事务结束。
 func (s *Store) Close() error {
+	var rerr error
+	if s.read != nil {
+		rerr = s.read.Close() // waits for connections in use to be returned
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.c.close()
+	if err := s.c.close(); err != nil {
+		return err
+	}
+	if rerr != nil {
+		return fmt.Errorf("store: close read pool: %w", rerr)
+	}
+	return nil
 }
 
 // Tx 是事务句柄，只在 Update/View 回调内有效。
@@ -126,8 +168,42 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 }
 
 // View 在一个只读事务内运行 fn，总是回滚。
+// Views run on the read-only pool concurrently with each other and with Update; each sees the
+// snapshot committed when its first read runs.
 func (s *Store) View(ctx context.Context, fn func(*Tx) error) error {
-	return s.run(ctx, true, fn)
+	if s.read == nil {
+		return s.run(ctx, true, fn)
+	}
+	return s.view(ctx, fn)
+}
+
+func (s *Store) view(ctx context.Context, fn func(*Tx) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	raw, err := s.read.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: read conn: %w", err)
+	}
+	c := &conn{raw: raw}
+	defer func() {
+		rbErr := c.execScript("ROLLBACK")
+		// A connection whose rollback failed may still hold a transaction: drop it from the pool.
+		if rbErr != nil {
+			raw.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		raw.Close()
+		if r := recover(); r != nil {
+			panic(r)
+		}
+		if err == nil {
+			err = rbErr
+		}
+	}()
+	if err := c.execScript("BEGIN"); err != nil {
+		return err
+	}
+	return fn(&Tx{c: c, readOnly: true})
 }
 
 func (s *Store) run(ctx context.Context, readOnly bool, fn func(*Tx) error) (err error) {

@@ -732,6 +732,12 @@ func errKind(err error) string {
 	return "model"
 }
 
+// ExpireResults deletes the reusable results written before cut and returns how many; a later call with the same
+// input asks the model again.
+func ExpireResults(tx *store.Tx, cut time.Time) (int64, error) {
+	return tx.Exec(`DELETE FROM direct_result WHERE created_at < ?`, cut.UnixNano())
+}
+
 func cachedResult(tx *store.Tx, fp string) (json.RawMessage, error) {
 	r, err := tx.Query(`SELECT result FROM direct_result WHERE fingerprint = ?`, fp)
 	if err != nil {

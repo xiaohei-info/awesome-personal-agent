@@ -113,6 +113,13 @@ CREATE TABLE item_import_map (
 	// 账本结构版本 17（讨论区的 @，§6.3）：这条发言 @ 了谁（执行者 id 或主会话，逗号分隔）；空串即没有 @，已有行不变。
 	Version: 7, Ledger: 17, Name: "ledger-v17-progress-mentions",
 	SQL: `ALTER TABLE item_progress ADD COLUMN mentions TEXT NOT NULL DEFAULT '';`,
+}, {
+	// Ledger structure version 20 (performance): indexes only, no data change. Progress by time window
+	// (the Today page and the progress filter) and relations from an item (both sides of a relation are indexed).
+	Version: 8, Ledger: 20, Name: "ledger-v20-items-indexes",
+	SQL: `CREATE INDEX item_progress_at ON item_progress(at, id);
+CREATE INDEX item_progress_on_date ON item_progress(on_date, at) WHERE on_date <> '';
+CREATE INDEX item_relations_from ON item_relations(from_id);`,
 }}}
 
 func invalid(why string) error {
@@ -243,6 +250,18 @@ func List(tx *store.Tx, f Filter) ([]domain.Item, error) {
 		where = "WHERE " + strings.Join(conds, " AND ") + " "
 	}
 	return query(tx, where+"ORDER BY id", args...)
+}
+
+// InPhases returns the items in any of phases, ordered by id like List; it reads through items_phase, not the whole table.
+func InPhases(tx *store.Tx, phases ...domain.Phase) ([]domain.Item, error) {
+	if len(phases) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(phases))
+	for i, p := range phases {
+		args[i] = string(p)
+	}
+	return query(tx, "WHERE phase IN (?"+strings.Repeat(", ?", len(phases)-1)+") ORDER BY id", args...)
 }
 
 // ByOriginSource 返回 origin.source 为 source 的事项，新建在前，至多 50 条（委派历史按例行任务实例取同一序列，§6.17）。
@@ -390,6 +409,37 @@ func DoneAt(tx *store.Tx) (known map[string]time.Time, unknown map[string]bool, 
 		}
 	}
 	return known, unknown, r.Err()
+}
+
+// DoneSince is DoneAt restricted to items whose latest move into done was at or after since: the transitions
+// before since are not read. Items done without a known date are left out.
+func DoneSince(tx *store.Tx, since time.Time) (map[string]time.Time, error) {
+	r, err := tx.Query(`SELECT e.object, e.type, e.at, json_extract(i.data, '$.ext.workbench') IS NOT NULL, COALESCE(json_extract(i.data, '$.ext.workbench.completed'), '')
+		FROM eventlog_event e JOIN items i ON i.id = e.object
+		WHERE e.type IN ('item.created', 'item.phase_changed') AND e.at >= ? AND i.phase = 'done' AND json_extract(e.payload, '$.item.phase') = 'done'
+		ORDER BY e.seq`, since.UnixNano())
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	out := map[string]time.Time{}
+	for r.Next() {
+		var id, typ, wb string
+		var at int64
+		var migrated bool
+		if err := r.Scan(&id, &typ, &at, &migrated, &wb); err != nil {
+			return nil, err
+		}
+		out[id] = time.Unix(0, at).UTC()
+		if typ != domain.EvItemCreated || !migrated {
+			continue
+		}
+		delete(out, id)
+		if d, err := time.ParseInLocation("2006-01-02", wb, time.Local); err == nil && !d.Before(since) {
+			out[id] = d.UTC()
+		}
+	}
+	return out, r.Err()
 }
 
 // RemapPreferred 是执行者统一切换的一步（§16.5）：把事项上旧的 preferred_agent_id 换成 preferred_executor

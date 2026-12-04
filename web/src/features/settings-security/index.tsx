@@ -1,5 +1,5 @@
 import type { Feature } from "../../app/registry";
-import { SettingsSecurityPage } from "./SettingsSecurityPage";
+import { lazyPage } from "../../app/lazy";
 import { strings } from "./strings";
 
 export const feature: Feature = {
@@ -9,5 +9,5 @@ export const feature: Feature = {
   order: 8,
   section: "settings",
   summary: async (api, lang) => strings[lang].summary((await api.get<{ sessions: unknown[] }>("/auth/sessions")).sessions.length),
-  element: <SettingsSecurityPage />,
+  element: lazyPage(() => import("./SettingsSecurityPage").then((m) => m.SettingsSecurityPage)),
 };

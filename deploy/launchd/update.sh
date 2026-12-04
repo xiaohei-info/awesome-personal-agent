@@ -34,7 +34,7 @@ ledger=$home/ledger.db
 stamp=$(date +%Y%m%d-%H%M%S)
 backup=$home/backup/update-$stamp
 # 保留的 update-* 备份份数（含本次）。只清本脚本生成的 update-*，$home/backup 下别的目录（手工备份）不动。
-keep_backups=10
+keep_backups=5
 
 # 列出并删除最近 keep_backups 份以外的 update-* 备份；目录名里的时间戳定宽，字典序即时间序。本次的 $backup 永不删除。
 prune_backups() {

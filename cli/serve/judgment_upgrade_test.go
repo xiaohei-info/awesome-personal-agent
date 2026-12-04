@@ -73,7 +73,7 @@ func TestV01JudgeEventsReplayAfterUpgradeAndStayOutOfJudgmentRecords(t *testing.
 			Judgment json.RawMessage
 		}
 	}
-	r := get(del, "/v1/why/itemx")
+	r := get(del, "/v1/why/itemx?include_payload=1") // payloads only on request
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &tl) != nil || len(tl.Steps) != 3 {
 		t.Fatalf("why after upgrade: %d %s", r.Code, r.Body)
 	}

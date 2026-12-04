@@ -108,6 +108,36 @@ func ParentOf(tx *store.Tx, id string) (parent string, ok bool, err error) {
 	return rs[0].To, true, nil
 }
 
+// DelegationChildren returns the ids of the delegation items whose parent is id, ordered by id, without reading them.
+func DelegationChildren(tx *store.Tx, id string) ([]string, error) {
+	r, err := tx.Query(`SELECT i.id FROM item_relations r JOIN items i ON i.id = r.from_id
+		WHERE r.type = ? AND r.to_id = ? AND i.kind = ? ORDER BY i.id`, domain.RelParent, id, domain.KindDelegation)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var out []string
+	for r.Next() {
+		var c string
+		if err := r.Scan(&c); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, r.Err()
+}
+
+// HandedBack returns the finished (done or dropped) delegation items whose parent (as ParentOf gives it) exists and is
+// not finished, ordered by id: results a parent still has to take over (§7.6). It reads only those items, not the history
+// of finished delegations.
+func HandedBack(tx *store.Tx) ([]domain.Item, error) {
+	return query(tx, `WHERE kind = ? AND phase IN (?, ?) AND id IN (
+		SELECT r.from_id FROM item_relations r JOIN items p ON p.id = r.to_id
+		WHERE r.type = ? AND p.phase NOT IN (?, ?)
+			AND r.to_id = (SELECT MIN(m.to_id) FROM item_relations m WHERE m.type = r.type AND m.from_id = r.from_id))
+		ORDER BY id`, domain.KindDelegation, domain.PhaseDone, domain.PhaseDropped, domain.RelParent, domain.PhaseDone, domain.PhaseDropped)
+}
+
 // Relate 是其他模块在自己事务里加一条"事项 <type> 终点"关系的入口（终点可以是事项或材料，§6.3），
 // 与 item.relate 同一落法：关系边、事项版本戳与折叠用的事件载荷。关系已存在时返回 (nil, false)，什么都不写。
 // 事件（item.updated）由调用方在同一事务追加，并对 from 做一次 command.Bump；at 必须等于那条事件的 At。

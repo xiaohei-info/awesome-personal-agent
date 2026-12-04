@@ -35,20 +35,26 @@ function safeHref(link?: string): string | null {
   }
 }
 
-export function AttachedMessages({ itemId }: { itemId: string }) {
+// list and error: given when the page read the messages itself (the item detail reads them together with the
+// item); left out, the section reads them.
+export function AttachedMessages({ itemId, list: given, error: givenErr }: { itemId: string; list?: AttachedMessage[] | null; error?: unknown }) {
   const { api } = useSession();
   const t = useT(strings);
-  const [list, setList] = useState<AttachedMessage[] | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const [own, setList] = useState<AttachedMessage[] | null>(null);
+  const [ownErr, setError] = useState<unknown>(null);
+  const shared = given !== undefined;
+  const list = shared ? given : own;
+  const error = shared ? givenErr ?? null : ownErr;
 
   useEffect(() => {
+    if (shared) return;
     setList(null);
     setError(null);
     api.get<{ messages: AttachedMessage[] }>("/items/" + encodeURIComponent(itemId) + "/messages").then(
       (r) => setList(r.messages),
       (e) => setError(e),
     );
-  }, [api, itemId]);
+  }, [api, itemId, shared]);
 
   return (
     <section aria-label={t.title}>

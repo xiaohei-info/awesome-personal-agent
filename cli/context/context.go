@@ -103,10 +103,13 @@ func run(c *client.Ctx, args []string) error {
 		cc = &cp
 	}
 
-	if *format == "inject" {
+	if *format == "inject" || !c.Pretty {
 		var raw []byte
 		if err := cc.Do(context.Background(), "GET", "/context?"+q.Encode(), nil, &raw); err != nil {
 			return err
+		}
+		if *format != "inject" {
+			return c.PrintRaw(raw)
 		}
 		_, err := c.Env.Stdout.Write(raw)
 		return err
@@ -124,15 +127,15 @@ func reportAgentsMD(q url.Values, dir string) {
 	if dir == "" {
 		return
 	}
-	root, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
+	root, ok := checkoutRoot(dir)
+	if !ok { // outside a checkout: no git process at all
 		return
 	}
 	origin, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil || strings.TrimSpace(string(origin)) == "" {
 		return
 	}
-	b, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), agentsmd.FileName))
+	b, err := os.ReadFile(filepath.Join(root, agentsmd.FileName))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		q.Set("agents_md_missing", "1")
@@ -142,4 +145,25 @@ func reportAgentsMD(q url.Values, dir string) {
 		q.Set("agents_md_hash", agentsmd.FileHash(string(b)))
 	}
 	q.Set("agents_md_repo", strings.TrimSpace(string(origin)))
+}
+
+// checkoutRoot finds the root of the checkout dir is in: the nearest directory, dir or above, with a .git entry (a
+// directory, or a file in a linked worktree or submodule), found without starting git. With GIT_DIR set, or when the
+// path cannot be made absolute, git decides (git rev-parse --show-toplevel).
+func checkoutRoot(dir string) (string, bool) {
+	d, err := filepath.Abs(dir)
+	if err != nil || os.Getenv("GIT_DIR") != "" {
+		root, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+		return strings.TrimSpace(string(root)), err == nil
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return d, true
+		}
+		up := filepath.Dir(d)
+		if up == d {
+			return "", false
+		}
+		d = up
+	}
 }

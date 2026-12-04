@@ -82,7 +82,7 @@ describe("事项列表（对齐工作台任务库）", () => {
     const done = screen.getByRole("link", { name: "甲" }).closest("li")!;
     expect(within(done).getByText("已完成")).toBeInTheDocument();
     expect(within(done).queryByRole("button")).toBeNull();
-    expect(s.calls.filter((c) => c.path === "/v1/items")).toHaveLength(1);
+    expect(s.calls.filter((c) => c.path === "/v1/items?fields=summary")).toHaveLength(1);
     expect(s.calls.filter((c) => c.path === "/v1/items/a")).toEqual([{ method: "GET", path: "/v1/items/a", body: undefined, ifMatch: undefined }]);
   });
 
@@ -97,7 +97,7 @@ describe("事项列表（对齐工作台任务库）", () => {
     await user.click(within(row).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(writes(s)).toEqual([{ method: "POST", path: "/v1/items/a/comments", body: { text: "联调通过" }, ifMatch: undefined }]));
     await waitFor(() => expect(within(row).queryByRole("group", { name: "记进展：甲" })).toBeNull());
-    expect(s.calls.filter((c) => c.path === "/v1/items")).toHaveLength(1);
+    expect(s.calls.filter((c) => c.path === "/v1/items?fields=summary")).toHaveLength(1);
   });
 
   it("行上排时间：只填日期不定时，写计划日期一项；行上原位显示新计划；建议与已结束的事没有行内操作", async () => {

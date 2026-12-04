@@ -28,6 +28,40 @@ type payload struct {
 	Proposal  string   `json:"proposal,omitempty"` // proposal.attached：被并入的建议
 	Messages  []string `json:"messages,omitempty"` // proposal.attach：改挂到目标的来源事件
 	Batch     string   `json:"batch,omitempty"`    // 批量忽略、接受与按同一对象合并的批次（§7.2），按批撤销据此找回
+	// Unchanged lists the large text fields (body, summary) left out of Before because they equal Item's (§6.7):
+	// a small edit no longer stores the whole body twice. Events written before this field existed carry full Before.
+	Unchanged []string `json:"unchanged,omitempty"`
+}
+
+// unchangedFields are the Before fields dropped when they equal Item's; they are the bulk of an item snapshot.
+var unchangedFields = []string{"body", "summary"}
+
+// restore fills the fields Before left out (Unchanged) from Item, giving the full state before the change.
+func (p *payload) restore() {
+	if p.Before == nil {
+		return
+	}
+	for _, f := range p.Unchanged {
+		switch f {
+		case "body":
+			p.Before.Body = p.Item.Body
+		case "summary":
+			p.Before.Summary = p.Item.Summary
+		}
+	}
+	p.Unchanged = nil
+}
+
+// Change decodes the payload of an item event into the state before (nil when the event has none) and after,
+// with the fields Before left out filled back in. Readers of item event payloads in other modules use it
+// instead of decoding before themselves.
+func Change(raw json.RawMessage) (before *domain.Item, after domain.Item, err error) {
+	var p payload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, domain.Item{}, err
+	}
+	p.restore()
+	return p.Before, p.Item, nil
 }
 
 // LastChange 是事项最近一次事项变更（每条各推进一次版本的事项事件）的操作与批次；没有时都为空。只读。

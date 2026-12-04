@@ -11,11 +11,13 @@ function stored(key: string | undefined, fallback: boolean): boolean {
   return v == null ? fallback : v === "1";
 }
 
-export function Disclosure({ summary, children, persistKey, defaultOpen = false, head, className, ...rest }: {
+export function Disclosure({ summary, children, persistKey, defaultOpen = false, head, lazy, className, ...rest }: {
   summary: ReactNode;
   children: ReactNode;
   persistKey?: string;
   defaultOpen?: boolean;
+  /** Mount the children only once the disclosure is first opened: a closed section then costs no requests or DOM. */
+  lazy?: boolean;
   /** 作分组头用：吸顶灰底的 .group-head。 */
   head?: boolean;
   className?: string;
@@ -23,19 +25,21 @@ export function Disclosure({ summary, children, persistKey, defaultOpen = false,
   "aria-label"?: string;
 }) {
   const [open, setOpen] = useState(() => stored(persistKey, defaultOpen));
+  const [opened, setOpened] = useState(open);
   return (
     <details {...rest} className={["disc", className].filter(Boolean).join(" ")} open={open}
       onToggle={(e) => {
         const now = (e.currentTarget as HTMLDetailsElement).open;
         if (now === open) return;
         setOpen(now);
+        if (now) setOpened(true);
         if (persistKey) sessionStorage.setItem(KEY + persistKey, now ? "1" : "0");
       }}>
       <summary className={head ? "group-head" : undefined}>
         <Chevron />
         {summary}
       </summary>
-      {children}
+      {(!lazy || opened) && children}
     </details>
   );
 }

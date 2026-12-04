@@ -53,16 +53,14 @@ type ItemHistory struct {
 // sequenceItems 返回与 it 同序列的事项及命中原因（不含经 continues 的）。
 func sequenceItems(tx *store.Tx, it domain.Item) (map[string]string, error) {
 	via := map[string]string{it.ID: "item"}
-	add := func(list []domain.Item, why string) {
-		for _, c := range list {
-			if c.Kind == domain.KindDelegation {
-				if _, ok := via[c.ID]; !ok {
-					via[c.ID] = why
-				}
+	add := func(ids []string, why string) {
+		for _, id := range ids {
+			if _, ok := via[id]; !ok {
+				via[id] = why
 			}
 		}
 	}
-	kids, err := items.Children(tx, it.ID)
+	kids, err := items.DelegationChildren(tx, it.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +68,7 @@ func sequenceItems(tx *store.Tx, it domain.Item) (map[string]string, error) {
 	if parent, ok, err := items.ParentOf(tx, it.ID); err != nil {
 		return nil, err
 	} else if ok {
-		sibs, err := items.Children(tx, parent)
+		sibs, err := items.DelegationChildren(tx, parent)
 		if err != nil {
 			return nil, err
 		}
@@ -85,15 +83,11 @@ func sequenceItems(tx *store.Tx, it domain.Item) (map[string]string, error) {
 			if _, ok := via[p.ID]; !ok {
 				via[p.ID] = "instance"
 			}
-			pk, err := items.Children(tx, p.ID)
+			pk, err := items.DelegationChildren(tx, p.ID)
 			if err != nil {
 				return nil, err
 			}
-			for _, c := range pk {
-				if _, ok := via[c.ID]; !ok && c.Kind == domain.KindDelegation {
-					via[c.ID] = "instance"
-				}
-			}
+			add(pk, "instance")
 		}
 	}
 	return via, nil

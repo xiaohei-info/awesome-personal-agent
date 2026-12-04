@@ -39,12 +39,48 @@ type Step struct {
 	RecordedAt  string          `json:"recorded_at,omitempty"` // 导入事件实际写入账本的时刻
 	Reason      string          `json:"reason,omitempty"`
 	Payload     json.RawMessage `json:"payload,omitempty"`
-	Evidence    string          `json:"evidence,omitempty"`
-	Redacted    bool            `json:"redacted,omitempty"`
-	Tombstone   bool            `json:"tombstone,omitempty"`
+	// Precision and Material are lifted out of the payload when the payload is left out (OmitPayloads): the only
+	// payload fields the processing trail shows by default (day-only imported changes, material sent to a model).
+	Precision string          `json:"precision,omitempty"`
+	Material  json.RawMessage `json:"material,omitempty"`
+	Evidence  string          `json:"evidence,omitempty"`
+	Redacted  bool            `json:"redacted,omitempty"`
+	Tombstone bool            `json:"tombstone,omitempty"`
 	// Judgment 是这条 Event 用到的判断（载荷带 judgment 字段，§8.6）：记录在就逐级展开，
 	// 过了保留期只剩 Event 载荷里的结论。结论与逐级过程不含资料正文，所以各凭据级别都可见。
 	Judgment *Judgment `json:"judgment,omitempty"`
+}
+
+// OmitPayloads drops the event payloads from steps, keeping precision and material (see Step). Replays and trails
+// leave payloads out unless asked for (they are most of the response and the default views do not show them).
+func OmitPayloads(steps []Step) {
+	for i := range steps {
+		s := &steps[i]
+		if len(s.Payload) == 0 {
+			continue
+		}
+		var p struct {
+			Precision string          `json:"precision"`
+			Material  json.RawMessage `json:"material"`
+		}
+		if json.Unmarshal(s.Payload, &p) == nil {
+			s.Precision = p.Precision
+			if len(p.Material) > 0 && string(p.Material) != "null" {
+				s.Material = p.Material
+			}
+		}
+		s.Payload = nil
+	}
+}
+
+// OmitTracePayloads applies OmitPayloads to every step of a trail, its origins included.
+func OmitTracePayloads(t *Trace) {
+	for i := range t.Entries {
+		OmitPayloads(t.Entries[i].Steps)
+	}
+	for i := range t.Origins {
+		OmitTracePayloads(&t.Origins[i])
+	}
 }
 
 // Judgment 是回放里的"判断"一行。Record 为空表示判断记录已过保留期（Expired），Answer 与 DecidedBy 取自命令 Event 的载荷。

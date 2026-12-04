@@ -403,7 +403,7 @@ describe("检索与筛选（ACT-MAT-09 / ACT-MAT-13）", () => {
     await userEvent.click(screen.getByRole("button", { name: "清空" }));
     await userEvent.type(itemCombo, "登录");
     await userEvent.click(await screen.findByRole("option", { name: /登录改造/ }));
-    expect(b.calls.some((c) => c.path === "/v1/items")).toBe(true);
+    expect(b.calls.some((c) => c.path === "/v1/items?fields=summary")).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "搜索" }));
     const hit = await screen.findByRole("listitem", { name: "mat_h" });
     expect(hit).toHaveTextContent("在仓库里（只读）");

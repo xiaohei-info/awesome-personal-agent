@@ -687,6 +687,9 @@ func (x *Executor) pipeline(tx *store.Tx, spec Spec, req Request, tr *trace) (Re
 	// 3 校验：幂等 → 乐观版本 → 命令自身约束
 	hash := sha256.Sum256(req.Input)
 	inHash := hex.EncodeToString(hash[:])
+	if strings.HasPrefix(req.IdemKey, DefaultsKeyPrefix) && caller.Actor.Type != domain.ActorSystem {
+		return Result{}, Commit{}, domain.NewError(domain.CodeInvalidRequest, "idempotency keys starting with "+DefaultsKeyPrefix+" are reserved for the kernel", "use another key")
+	}
 	if req.IdemKey != "" {
 		if prev, ok, err := loadIdem(tx, caller.Actor.Principal, spec.Name, req.IdemKey); err != nil {
 			return Result{}, Commit{}, err
@@ -879,6 +882,18 @@ func SucceededSince(tx *store.Tx, principal, command string, at time.Time) (bool
 	defer r.Close()
 	ok := r.Next()
 	return ok, r.Err()
+}
+
+// DefaultsKeyPrefix starts the idempotency keys of the kernel's one-off defaults (they are never purged, ExpireIdem).
+// Only system callers may use it; any other caller's key with it is refused, so no outside key is kept for good.
+const DefaultsKeyPrefix = "defaults:"
+
+// ExpireIdem deletes idempotency records written before cut and returns how many: a retry of the same request
+// within that window still gets the first result. Kept for good: the receipt success markers (lastOKKey, read by
+// SucceededSince) and the kernel's one-off defaults (keys "defaults:…", which stop a startup default from being
+// applied again after the owner changed it, §16.5).
+func ExpireIdem(tx *store.Tx, cut time.Time) (int64, error) {
+	return tx.Exec(`DELETE FROM command_idem WHERE created_at < ? AND key <> ? AND key NOT LIKE ?`, cut.UnixNano(), lastOKKey, DefaultsKeyPrefix+"%")
 }
 
 // Version 返回对象当前版本，没有写入过为 0。

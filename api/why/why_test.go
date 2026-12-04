@@ -176,9 +176,17 @@ func TestWhyTrimsByCredential(t *testing.T) {
 	e := setup(t)
 	id := e.createItem("fix login")
 
-	full, rec := e.get("/v1/why/"+id, e.web)
+	full, rec := e.get("/v1/why/"+id+"?include_payload=1", e.web)
 	if rec.Code != 200 || full.ID != id || len(full.Steps) == 0 {
 		t.Fatalf("owner why = %d %s", rec.Code, rec.Body)
+	}
+	// Without include_payload (or raw) the replay is the same timeline without the payloads.
+	lean, rec := e.get("/v1/why/"+id, e.web)
+	if rec.Code != 200 || len(lean.Steps) != len(full.Steps) || len(lean.Steps[0].Payload) != 0 || lean.Steps[0].Reason != "SECRET-REASON" {
+		t.Fatalf("default why keeps payloads: %d %s", rec.Code, rec.Body)
+	}
+	if raw, _ := e.get("/v1/why/"+id+"?raw=1", e.web); !strings.Contains(string(raw.Steps[0].Payload), "fix login") {
+		t.Fatalf("raw=1 lost the payload: %+v", raw.Steps[0])
 	}
 	if full.Steps[0].Type != domain.EvItemCreated || full.Steps[0].Reason != "SECRET-REASON" || !strings.Contains(string(full.Steps[0].Payload), "fix login") || full.Steps[0].Redacted {
 		t.Fatalf("owner step = %+v", full.Steps[0])
@@ -324,6 +332,13 @@ func TestTraceRoutes(t *testing.T) {
 	rec := e.do("GET", "/v1/items/"+id+"/trace", "", e.web)
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tr) != nil || len(tr.Entries) != 1 || tr.Entries[0].Kind != "created" {
 		t.Fatalf("owner trace: %d %s", rec.Code, rec.Body)
+	}
+	// Steps carry their payload only on request: the trail itself is the same.
+	if strings.Contains(rec.Body.String(), `"payload"`) {
+		t.Fatalf("default trace carries payloads: %s", rec.Body)
+	}
+	if rec := e.do("GET", "/v1/items/"+id+"/trace?raw=1", "", e.web); !strings.Contains(rec.Body.String(), `"payload"`) || !strings.Contains(rec.Body.String(), "fix login") {
+		t.Fatalf("raw trace lost payloads: %s", rec.Body)
 	}
 	if rec := e.do("GET", "/v1/items/"+id+"/trace", "", e.token(auth.Observer)); rec.Code != 200 {
 		t.Fatalf("observer trace: %d %s", rec.Code, rec.Body)

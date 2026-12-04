@@ -534,3 +534,18 @@ func TestTraceSettledByAgentOrOwner(t *testing.T) {
 		}
 	}
 }
+
+// An edit whose before leaves out the unchanged body and summary (kernel/items) lists only what changed.
+func TestTraceEditWithUnchangedBodyLeftOut(t *testing.T) {
+	e := traceEnv(t)
+	it := e.item("长正文", domain.PhaseOpen, "", 0, owner, "created")
+	e.revise(it, "update", domain.EvItemUpdated, time.Minute, owner, "", func(x *domain.Item) { x.Body, x.Summary = "正文", "摘要" })
+	e.revise(it, "update", domain.EvItemUpdated, 2*time.Minute, owner, "", func(x *domain.Item) { x.StatusLabel = "review" })
+	tr := e.trace(it, authz.LevelWeb)
+	if fs := tr.Entries[1].Args["fields"].([]string); len(fs) != 2 || fs[0] != "summary" || fs[1] != "body" {
+		t.Fatalf("body edit %+v", tr.Entries[1].Args)
+	}
+	if fs := tr.Entries[2].Args["fields"].([]string); len(fs) != 1 || fs[0] != "status_label" {
+		t.Fatalf("label edit %+v", tr.Entries[2].Args)
+	}
+}

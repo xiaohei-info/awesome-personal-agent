@@ -253,15 +253,15 @@ func TestUpdateScriptResignsTheCopyBeforeSwap(t *testing.T) {
 func TestUpdateScriptPrunesOldBackups(t *testing.T) {
 	s := read(t, "launchd/update.sh")
 	fn := regexp.MustCompile(`(?s)\nprune_backups\(\) \{.*?\n\}\n`).FindString(s)
-	if fn == "" || !strings.Contains(s, "\nkeep_backups=10\n") {
-		t.Fatal("update.sh 须有常量 keep_backups=10 与函数 prune_backups")
+	if fn == "" || !strings.Contains(s, "\nkeep_backups=5\n") {
+		t.Fatal("update.sh 须有常量 keep_backups=5 与函数 prune_backups")
 	}
 	if strings.Index(s, "\nprune_backups\n") < strings.Index(s, "launchctl kickstart") {
 		t.Fatal("须在换完二进制并核对之后才清旧备份")
 	}
 	home := t.TempDir()
 	var names []string
-	for i := 1; i <= 13; i++ {
+	for i := 1; i <= 8; i++ {
 		names = append(names, fmt.Sprintf("update-20261124-0000%02d", i))
 	}
 	for _, n := range append(names, "repair-20261101-000000") {
@@ -270,7 +270,7 @@ func TestUpdateScriptPrunesOldBackups(t *testing.T) {
 		}
 	}
 	cur := filepath.Join(home, "backup", names[len(names)-1])
-	out, err := exec.Command("sh", "-c", "set -eu; keep_backups=10; home=\"$1\"; backup=\"$2\""+fn+"prune_backups", "sh", home, cur).CombinedOutput()
+	out, err := exec.Command("sh", "-c", "set -eu; keep_backups=5; home=\"$1\"; backup=\"$2\""+fn+"prune_backups", "sh", home, cur).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

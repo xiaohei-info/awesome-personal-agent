@@ -6,7 +6,6 @@ package why
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
@@ -307,11 +306,11 @@ func (b builder) originOf(run domain.Run) (*Origin, error) {
 	if run.Category == domain.RunSourceBatch {
 		return &Origin{Kind: "source"}, nil
 	}
-	es, err := eventlog.Query(b.tx, eventlog.Filter{Run: run.ID, Types: []string{evBgLaunched, "resume.launched", evDispatched}}, 0, 1)
-	if err != nil || len(es) == 0 {
+	en, ok, err := eventlog.LaunchOf(b.tx, run.ID)
+	if err != nil || !ok {
 		return &Origin{Kind: "unknown"}, err
 	}
-	ev := es[0].Event
+	ev := en.Event
 	if ev.Type == "resume.launched" {
 		return &Origin{Kind: "resume"}, nil
 	}
@@ -474,7 +473,7 @@ func ActiveOf(tx *store.Tx, r Request) ([]Active, error) {
 	if d := authz.CanRead(authz.Request{Actor: r.Actor, Level: r.Level}); d.Err != nil {
 		return nil, d.Err
 	}
-	recs, err := proc.List(tx) // shortcut: 全表扫描，运行记录很多时给 state 加查询
+	recs, err := proc.Query(tx, proc.Filter{States: []domain.RunState{domain.RunQueued, domain.RunRunning}, Categories: activeCategories})
 	if err != nil {
 		return nil, err
 	}
@@ -482,9 +481,6 @@ func ActiveOf(tx *store.Tx, r Request) ([]Active, error) {
 	var running, queued []Active
 	for _, rec := range recs {
 		run := rec.Run
-		if run.State.Terminal() || !slices.Contains(activeCategories, run.Category) {
-			continue
-		}
 		a := Active{Run: &run, State: string(run.State), Since: run.StartedAt}
 		if a.Origin, err = b.originOf(run); err != nil {
 			return nil, err

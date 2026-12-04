@@ -253,14 +253,16 @@ func renderRepo(c *command.Ctx, tpl, project, repo string) (Render, bool, error)
 		return latest, false, nil
 	}
 	now := c.Now().UnixNano()
-	n, err := c.Tx.Exec("UPDATE agentsmd_render SET seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM agentsmd_render WHERE repo = ?), project = ?, rendered_at = ? WHERE repo = ? AND hash = ?",
-		repo, project, now, repo, r.Hash)
+	// The same hash is the same text, so a record whose content PruneRenders emptied is filled in again here.
+	n, err := c.Tx.Exec("UPDATE agentsmd_render SET seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM agentsmd_render WHERE repo = ?), project = ?, content = ?, body = ?, head = ?, tail = ?, sources = ?, rendered_at = ? WHERE repo = ? AND hash = ?",
+		repo, project, strings.TrimSuffix(r.Content, "\n\n"+r.body+"\n"), r.body, r.head, r.tail, r.Sources, now, repo, r.Hash)
 	if err != nil {
 		return r, false, err
 	}
 	if n == 0 {
+		// content stores the managed header only; the body is in body and scanRender joins them (storedContent).
 		if _, err := c.Tx.Exec("INSERT INTO agentsmd_render (repo, hash, project, content, body, head, tail, sources, seq, rendered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agentsmd_render WHERE repo = ?), ?)",
-			repo, r.Hash, project, r.Content, r.body, r.head, r.tail, r.Sources, repo, now); err != nil {
+			repo, r.Hash, project, strings.TrimSuffix(r.Content, "\n\n"+r.body+"\n"), r.body, r.head, r.tail, r.Sources, repo, now); err != nil {
 			return r, false, err
 		}
 	}
@@ -274,7 +276,34 @@ const renderCols = "repo, hash, project, content, body, head, tail, sources, ren
 
 func scanRender(r *store.Rows) (Render, error) {
 	var x Render
-	return x, r.Scan(&x.Repo, &x.Hash, &x.Project, &x.Content, &x.body, &x.head, &x.tail, &x.Sources, &x.RenderedAt)
+	err := r.Scan(&x.Repo, &x.Hash, &x.Project, &x.Content, &x.body, &x.head, &x.tail, &x.Sources, &x.RenderedAt)
+	x.Content = storedContent(x.Content, x.body)
+	return x, err
+}
+
+// storedContent is the whole file of a render record. Records written before the header was stored alone hold the
+// whole file in content (it ends with the body); newer ones hold the header, which never ends with a newline.
+func storedContent(content, body string) string {
+	if strings.HasSuffix(content, body+"\n") {
+		return content
+	}
+	return content + "\n\n" + body + "\n"
+}
+
+// KeepRenders is how many renders per repository PruneRenders keeps (newest first), besides the ones still needed.
+const KeepRenders = 3
+
+// PruneRenders empties the text (content, body, head, tail) of the render records beyond the newest KeepRenders of each repository, except
+// a render an open drift or the repository's last check refers to (they are read to merge or compare a hand edit);
+// returns how many. The row (repo, hash, seq) stays: renderByHash answers "is this file an older rendering" from the
+// hash alone, so a checkout several versions behind is still stale, not drift. A render that comes back (the guideline
+// changed back) is filled in again by renderRepo.
+func PruneRenders(tx *store.Tx) (int64, error) {
+	return tx.Exec(`UPDATE agentsmd_render SET content = '', body = '', head = '', tail = '' WHERE (content <> '' OR body <> '' OR head <> '' OR tail <> '') AND
+		(SELECT COUNT(*) FROM agentsmd_render n WHERE n.repo = agentsmd_render.repo AND n.seq > agentsmd_render.seq) >= ?
+		AND NOT EXISTS (SELECT 1 FROM agentsmd_drift d WHERE d.repo = agentsmd_render.repo AND d.render_hash = agentsmd_render.hash AND d.state = ?)
+		AND NOT EXISTS (SELECT 1 FROM agentsmd_check c WHERE c.repo = agentsmd_render.repo AND c.render_hash = agentsmd_render.hash)`,
+		KeepRenders, driftOpen)
 }
 
 func queryRender(tx *store.Tx, where string, args ...any) (Render, bool, error) {

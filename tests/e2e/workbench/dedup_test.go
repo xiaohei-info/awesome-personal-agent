@@ -83,7 +83,8 @@ await page.goto(base + "/items/" + %[1]q);
 await page.waitForSelector("section.discussion li.comment", { state: "visible" });
 out.childRows = await page.evaluate(() => document.querySelectorAll("section.discussion .stream li.stream-event[data-kind]").length);
 out.comments = await page.evaluate(() => document.querySelectorAll("section.discussion li.comment").length);
-await page.evaluate(() => { for (const d of document.querySelectorAll("details")) if (d.querySelector("ol.trace")) d.open = true; });
+// "Full history" mounts its trail only when opened (it shows the trail read for the discussion).
+await page.evaluate(() => { for (const d of document.querySelectorAll("details[aria-label='变更']")) d.open = true; });
 await page.waitForSelector("ol.trace li[data-kind='progress'] .said-line a", { state: "visible" });
 out.delegatedLine = await page.evaluate(() => document.querySelector("ol.trace li[data-kind='delegated']")?.textContent ?? "");
 out.waitingRows = await page.evaluate(() => [...document.querySelectorAll("ol.trace li[data-kind='phase']")].filter((li) => li.textContent.includes("等待中")).length);
