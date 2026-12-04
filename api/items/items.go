@@ -102,13 +102,9 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 		return err
 	}
 	// fields=summary leaves out body and spec (lists, pickers and boards never show them, and they are most of the size).
-	summary := false
-	switch q.Get("fields") {
-	case "":
-	case "summary":
-		summary = true
-	default:
-		return domain.NewError(domain.CodeInvalidRequest, "fields must be summary", "send fields=summary or leave it out")
+	summary, err := summaryFields(q)
+	if err != nil {
+		return err
 	}
 	// q：全文走统一索引（§7.1），命中的按相关度排在前面；读取闸在裁后的原文上复核（§14.14）。
 	var ranked []string
@@ -508,9 +504,24 @@ func todayCounts(tx *store.Tx, rs *readscope.Reader, now time.Time) (TodayCounts
 	return c, nil
 }
 
-// today：四组取材全在内核（kitems.TodayItems）。
+// summaryFields reads fields: empty is the whole item, summary leaves out body and spec.
+func summaryFields(q url.Values) (bool, error) {
+	switch q.Get("fields") {
+	case "":
+		return false, nil
+	case "summary":
+		return true, nil
+	}
+	return false, domain.NewError(domain.CodeInvalidRequest, "fields must be summary", "send fields=summary or leave it out")
+}
+
+// today：四组取材全在内核（kitems.TodayItems）。fields=summary leaves out body and spec like GET /items.
 func (h *handlers) today(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	if err := readable(p); err != nil {
+		return err
+	}
+	summary, err := summaryFields(r.URL.Query())
+	if err != nil {
 		return err
 	}
 	var out struct {
@@ -533,6 +544,11 @@ func (h *handlers) today(w http.ResponseWriter, r *http.Request, p *core.Princip
 			kept, scopes, err := rs.Items(*g)
 			if err != nil {
 				return err
+			}
+			if summary {
+				for i := range kept {
+					kept[i].Body, kept[i].Spec = "", nil
+				}
 			}
 			*g = kept
 			for id, t := range scopes {
