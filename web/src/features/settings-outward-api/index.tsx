@@ -1,5 +1,5 @@
 import type { Feature } from "../../app/registry";
-import { SettingsOutwardApiPage } from "./SettingsOutwardApiPage";
+import { lazyPage } from "../../app/lazy";
 import { strings } from "./strings";
 
 type Creds = { credentials: { revoked_at?: string; scope?: string }[] };
@@ -13,5 +13,5 @@ export const feature: Feature = {
     const r = await api.get<Creds>("/settings/ext-keys");
     return strings[lang].summary(r.credentials.filter((c) => !c.revoked_at && (c.scope === "forward" || c.scope?.split(".")[0] === "export")).length);
   },
-  element: <SettingsOutwardApiPage />,
+  element: lazyPage(() => import("./SettingsOutwardApiPage").then((m) => m.SettingsOutwardApiPage)),
 };

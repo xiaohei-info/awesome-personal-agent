@@ -74,7 +74,9 @@ describe("今天页（flow-web-workbench）", () => {
       if (url === "/v1/today") {
         const all = [...items.values()].filter(open);
         const pick = (ids?: string[]) => all.filter((i) => ids?.includes(i.id));
-        return json(200, { planned: all.filter((i) => i.planned_for && i.planned_for <= TODAY), due: [], pending: [], stale: [], overdue: pick(groups.overdue), high_priority: pick(groups.high) });
+        // counts: progress records this week, one per item per day (all written today here).
+        const counts = { done_today: 0, done_week: 0, progress_week: Object.keys(progress).length };
+        return json(200, { planned: all.filter((i) => i.planned_for && i.planned_for <= TODAY), due: [], pending: [], stale: [], overdue: pick(groups.overdue), high_priority: pick(groups.high), counts });
       }
       if (url === "/v1/items?phase=done") return json(200, { items: [], done_at: {} });
       if (url.startsWith("/v1/items?progress_from=")) {
@@ -296,10 +298,11 @@ describe("今天页（flow-web-workbench）", () => {
   });
 
   it("底部一行完成计数并指向日历下方的已完成；做完的事不在今天页重复列出", async () => {
-    const now = new Date().toISOString();
-    const done = { items: [mk("WB-X", { phase: "done" })], done_at: { "WB-X": now } };
-    mount(server({ planned: [], due: [], pending: [], stale: [] }, () => false, { "/v1/items?phase=done": done }).impl);
+    // The counts come with GET /today: the page no longer reads every done item or the week's progress for them.
+    const s = server({ planned: [], due: [], pending: [], stale: [], counts: { done_today: 1, done_week: 1, progress_week: 2 } } as unknown as Record<string, unknown[]>);
+    mount(s.impl);
     expect(await screen.findByText(/今天完成 1 件 · 本周完成 1 件/)).toBeInTheDocument();
+    expect(s.calls.some((c) => c.path === "/v1/items?phase=done" || c.path.includes("progress_from"))).toBe(false);
     expect(screen.getByRole("link", { name: "看已完成" })).toHaveAttribute("href", "/calendar?view=week#done");
     expect(screen.queryByText("事项 WB-X")).toBeNull();
   });

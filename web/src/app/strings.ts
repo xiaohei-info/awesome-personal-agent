@@ -82,6 +82,8 @@ const zh = {
   rejudgeBack: (days: number) => (days > 0 ? `恢复后自动判断（最近 ${days} 天的）` : "恢复后在积压里放开"),
   rejudgeChosen: (days: number) => (days > 0 ? `选好后自动判断（最近 ${days} 天的）` : "选好后在积压里放开"),
   relation: { basis: "依据", output: "产出", minutes: "纪要" } as Record<string, string>,
+  pageLoadFailed: "页面没加载出来。",
+  reload: "刷新",
 };
 
 const en: typeof zh = {
@@ -140,6 +142,8 @@ const en: typeof zh = {
   rejudgeBack: (days) => (days > 0 ? `Judged automatically once back (last ${days} days)` : "Release from the backlog once back"),
   rejudgeChosen: (days) => (days > 0 ? `Judged automatically once chosen (last ${days} days)` : "Release from the backlog once chosen"),
   relation: { basis: "basis", output: "output", minutes: "minutes" },
+  pageLoadFailed: "This page failed to load.",
+  reload: "Reload",
 };
 
 export const common: Dict<typeof zh> = { zh, en };

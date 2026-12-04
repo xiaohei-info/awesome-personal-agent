@@ -9,9 +9,7 @@ import type { Item } from "../items/ItemsPage";
 import { errorText as msg, locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
 import { useItemTitle, useNamed } from "../../app/names";
-import { loadDone, loadProgress } from "../calendar/Done";
-import { monday } from "../calendar/layout";
-import { hostClock, hostParts, useHostClock } from "../items/schedule";
+import { hostParts, useHostClock } from "../items/schedule";
 import { type RowAct } from "../items/RowActions";
 import { ItemRow } from "../items/ItemRow";
 import { Val, useLabel } from "../../app/values";
@@ -26,7 +24,8 @@ import { strings } from "./strings";
 // 行上的快捷操作：排时间（日期与时段）、记进展、更多，完成在行首圆圈；派活在事项讨论里 @。
 // 交互（交互样式规格 §3.1）：完成、放弃、改排期之后弹可撤销的提示，撤销就是用现有接口改回去（拍板项 3：立即写入、撤销时改回）；
 // 离开今天的那一行先收起再移除。J/K 移动当前行，Enter 打开，空格或 Shift+点击标题在右侧速览，E 完成，Z 撤销。
-interface Today { planned: Item[]; due: Item[]; pending: Item[]; stale: Item[]; overdue?: Item[]; high_priority?: Item[] }
+/** counts: the line under the page (done today, done this week, progress records this week), counted on the server. */
+interface Today { planned: Item[]; due: Item[]; pending: Item[]; stale: Item[]; overdue?: Item[]; high_priority?: Item[]; counts?: { done_today: number; done_week: number; progress_week: number } }
 type Why = "planned" | "due" | "overdue" | "high";
 export interface Entry { item: Item; why: Why[] }
 
@@ -63,7 +62,6 @@ export function TodayPage() {
   const attention = useAttention();
   const [data, setData] = useState<Today | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [doneN, setDoneN] = useState<{ today: number; week: number; progress: number | null } | null>(null);
   const [entering, setEntering] = useState<string | null>(null);
   const projects = useNamed("project");
   const label = useLabel();
@@ -76,20 +74,15 @@ export function TodayPage() {
     [api],
   );
   useEffect(() => { load(); }, [load]);
-  // 底部一行完成与进展计数：做完的事从上面消失后仍看得到进度；进展条数与 loadProgress 同一口径（同事同日算一条）。
-  // 完成的明细在日历下方的已完成，这里不重复列。取不到就不显示。
-  const countDone = useCallback(() => hostClock(api).then(async (c) => {
-    const [ds, ps] = await Promise.all([loadDone(api, c.utc_offset), loadProgress(api, monday(c.today), c.today, c.utc_offset).catch(() => null)]);
-    setDoneN({ today: ds.filter((d) => d.day === c.today).length, week: ds.filter((d) => d.day >= monday(c.today)).length, progress: ps && ps.reduce((n, p) => n + p.records.length, 0) });
-  }).catch(() => setDoneN(null)), [api]);
-  useEffect(() => { countDone(); }, [countDone]);
+  // 底部一行完成与进展计数：做完的事从上面消失后仍看得到进度；进展条数同事同日算一条。计数随 GET /today 一起回（服务端数），
+  // 不为三个数字拉全部已完成与本周进展。完成的明细在日历下方的已完成，这里不重复列。取不到就不显示。
+  const doneN = data?.counts ? { today: data.counts.done_today, week: data.counts.done_week, progress: data.counts.progress_week } : null;
   // 久未推进的批量处理写完整页重读（它会让事项离开这一组）。
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await fn(); } catch (e) { setError(e); }
     await load();
     refreshCounts();
-    countDone();
   };
 
   // 行上操作之后：先把这一件换成服务端的最新值，再静默重取一次 GET /today，按新的分组与先后就地重排（不显示加载、不卸载页面，滚动位置不动）。
@@ -101,7 +94,6 @@ export function TodayPage() {
     if (before) offerUndo(before, it, what);
     const r = await api.get<Today>("/today").catch(() => null);
     refreshCounts();
-    countDone();
     if (!r) return;
     if (!todayEntries(r).some((e) => e.item.id === it.id)) {
       const ids = order.current;
@@ -125,7 +117,6 @@ export function TodayPage() {
     const r = await api.get<Today>("/today").catch(() => null);
     if (r) setData(r);
     refreshCounts();
-    countDone();
   };
 
   /** 撤销提示：完成与放弃改回原来的阶段（等待中的带回原来在等的对象），改排期写回原来的计划日期与时段。 */

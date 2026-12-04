@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/api/readscope"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -34,6 +36,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/search"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+	kwhy "github.com/xiaohei-info/awesome-personal-agent/kernel/why"
 )
 
 const (
@@ -98,6 +101,15 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 	if err != nil {
 		return err
 	}
+	// fields=summary leaves out body and spec (lists, pickers and boards never show them, and they are most of the size).
+	summary := false
+	switch q.Get("fields") {
+	case "":
+	case "summary":
+		summary = true
+	default:
+		return domain.NewError(domain.CodeInvalidRequest, "fields must be summary", "send fields=summary or leave it out")
+	}
 	// q：全文走统一索引（§7.1），命中的按相关度排在前面；读取闸在裁后的原文上复核（§14.14）。
 	var ranked []string
 	if text := q.Get("q"); text != "" {
@@ -115,6 +127,7 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 	var (
 		its     []domain.Item
 		rejs    = map[string]Rejection{}
+		askers  map[string]*kwhy.Asker
 		done    map[string]time.Time
 		undone  map[string]bool
 		within  map[string][]domain.Progress
@@ -145,11 +158,27 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 		if its, scopes, err = readscope.New(tx, p.Caller).Items(its); err != nil {
 			return err
 		}
+		// Only items that ever had a rejection can have an open one: one indexed read instead of one per item.
+		rejected, err := eventlog.ObjectsOfType(tx, domain.EvCommandRejected)
+		if err != nil {
+			return err
+		}
 		for _, it := range its {
+			if !rejected[it.ID] {
+				continue
+			}
 			if rj, err := LastRejection(tx, it); err != nil {
 				return err
 			} else if rj != nil {
 				rejs[it.ID] = *rj
+			}
+		}
+		if f.Phase == domain.PhaseNeedsInput { // the question cards' "who asks, why", without one replay per card
+			askers = map[string]*kwhy.Asker{}
+			for _, it := range its {
+				if askers[it.ID], err = kwhy.AskerOf(tx, it.ID, replayLevel(p)); err != nil {
+					return err
+				}
 			}
 		}
 		switch f.Phase {
@@ -171,6 +200,11 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 	if its == nil {
 		its = []domain.Item{}
 	}
+	if summary {
+		for i := range its {
+			its[i].Body, its[i].Spec = "", nil
+		}
+	}
 	out := map[string]any{}
 	if page.limit > 0 { // 带 limit 时只回这一页，给总数与续页游标（附录 B.2）；不带时与以前一样回全部
 		out["total"] = len(its)
@@ -187,6 +221,15 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 		maps.DeleteFunc(scopes, func(id, _ string) bool { return !in[id] })
 	}
 	out["items"], out["last_rejections"] = its, rejs
+	if askers != nil {
+		at := map[string]*kwhy.Asker{}
+		for _, it := range its {
+			if a := askers[it.ID]; a != nil {
+				at[it.ID] = a
+			}
+		}
+		out["askers"] = at
+	}
 	if len(scopes) > 0 {
 		out["content_scopes"] = scopes
 	}
@@ -281,13 +324,15 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request, p *core.Principal
 		return err
 	}
 	var (
-		it    domain.Item
-		rels  []domain.Relation
-		rej   *Rejection
-		prog  []domain.Progress
-		keys  []kitems.Correlation
-		scope string
-		cut   *readscope.Trimmed
+		it     domain.Item
+		rels   []domain.Relation
+		linked []domain.Item
+		asker  *kwhy.Asker
+		rej    *Rejection
+		prog   []domain.Progress
+		keys   []kitems.Correlation
+		scope  string
+		cut    *readscope.Trimmed
 	)
 	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) {
 		if it, err = kitems.Get(tx, r.PathValue("id")); err != nil {
@@ -304,8 +349,16 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request, p *core.Principal
 		if rels, err = kitems.Relations(tx, it.ID); err != nil {
 			return err
 		}
+		if linked, err = linkedItems(tx, p, it.ID, rels); err != nil {
+			return err
+		}
 		if prog, err = kitems.Progress(tx, it.ID); err != nil {
 			return err
+		}
+		if it.Phase == domain.PhaseNeedsInput {
+			if asker, err = kwhy.AskerOf(tx, it.ID, replayLevel(p)); err != nil {
+				return err
+			}
 		}
 		rej, err = LastRejection(tx, it)
 		return err
@@ -322,7 +375,10 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request, p *core.Principal
 	if keys == nil {
 		keys = []kitems.Correlation{}
 	}
-	out := map[string]any{"item": it, "relations": rels, "progress": prog, "correlation_keys": keys, "last_rejection": rej}
+	out := map[string]any{"item": it, "relations": rels, "progress": prog, "correlation_keys": keys, "last_rejection": rej, "linked": linked}
+	if asker != nil {
+		out["asker"] = asker
+	}
 	if scope != readscope.Full { // 只有外部钥匙会被裁：写明按哪一档给的、正文裁掉了多少
 		out["content_scope"] = scope
 		if cut != nil {
@@ -330,6 +386,126 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request, p *core.Principal
 		}
 	}
 	return core.WriteJSON(w, http.StatusOK, out)
+}
+
+// linkedItems returns a summary (no body or spec) of every item on the other end of rels, in relation order, that
+// the caller may read: the detail page shows parent, children and related items from it without fetching each one.
+func linkedItems(tx *store.Tx, p *core.Principal, self string, rels []domain.Relation) ([]domain.Item, error) {
+	seen := map[string]bool{self: true}
+	var its []domain.Item
+	for _, r := range rels {
+		other := r.To
+		if other == self {
+			other = r.From
+		}
+		if seen[other] || !strings.HasPrefix(other, "itm_") {
+			continue
+		}
+		seen[other] = true
+		it, err := kitems.Get(tx, other)
+		if isNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		its = append(its, it)
+	}
+	its, _, err := readscope.New(tx, p.Caller).Items(its)
+	if err != nil {
+		return nil, err
+	}
+	for i := range its {
+		its[i].Body, its[i].Spec = "", nil
+	}
+	if its == nil {
+		its = []domain.Item{}
+	}
+	return its, nil
+}
+
+// replayLevel is the level an asker is trimmed at: external keys get the envelope only, as in a replay (§14.14).
+func replayLevel(p *core.Principal) authz.Level {
+	if p.Caller.External() {
+		return authz.LevelObserver
+	}
+	return p.Caller.Level
+}
+
+func isNotFound(err error) bool {
+	var de *domain.Error
+	return errors.As(err, &de) && de.Code == domain.CodeNotFound
+}
+
+// TodayCounts is the line under the Today page: items done today and since Monday (host time, briefs left out,
+// items without a known completion date not counted), and progress records since Monday (one per item per day,
+// the day being the progress date or else the host date it was written).
+type TodayCounts struct {
+	DoneToday    int `json:"done_today"`
+	DoneWeek     int `json:"done_week"`
+	ProgressWeek int `json:"progress_week"`
+}
+
+func todayCounts(tx *store.Tx, rs *readscope.Reader, now time.Time) (TodayCounts, error) {
+	var c TodayCounts
+	today := kitems.Today(now)
+	d, _ := time.ParseInLocation("2006-01-02", today, time.Local)
+	monday := d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+	week := monday.Format("2006-01-02")
+	done, err := kitems.DoneSince(tx, monday)
+	if err != nil {
+		return c, err
+	}
+	within, err := kitems.ProgressIn(tx, week, today)
+	if err != nil {
+		return c, err
+	}
+	var its []domain.Item
+	for id := range done {
+		if it, err := kitems.Get(tx, id); err == nil {
+			its = append(its, it)
+		} else if !isNotFound(err) {
+			return c, err
+		}
+	}
+	for id := range within {
+		if _, dup := done[id]; dup {
+			continue
+		}
+		if it, err := kitems.Get(tx, id); err == nil {
+			its = append(its, it)
+		} else if !isNotFound(err) {
+			return c, err
+		}
+	}
+	its, _, err = rs.Items(its)
+	if err != nil {
+		return c, err
+	}
+	for _, it := range its {
+		if it.Kind == domain.KindBrief {
+			continue
+		}
+		if at, ok := done[it.ID]; ok {
+			day := kitems.Today(at)
+			if day == today {
+				c.DoneToday++
+			}
+			if day >= week && day <= today {
+				c.DoneWeek++
+			}
+		}
+		days := map[string]bool{}
+		for _, p := range within[it.ID] {
+			day := p.On
+			if day == "" {
+				day = kitems.Today(p.At)
+			}
+			days[day] = true
+		}
+		c.ProgressWeek += len(days)
+	}
+	return c, nil
 }
 
 // today：四组取材全在内核（kitems.TodayItems）。
@@ -340,13 +516,18 @@ func (h *handlers) today(w http.ResponseWriter, r *http.Request, p *core.Princip
 	var out struct {
 		kitems.TodayList
 		ContentScopes map[string]string `json:"content_scopes,omitempty"`
+		Counts        TodayCounts       `json:"counts"`
 	}
 	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) {
-		l, err := kitems.TodayItemsAfter(tx, clock.Now(), h.staleAfter())
+		now := clock.Now()
+		l, err := kitems.TodayItemsAfter(tx, now, h.staleAfter())
 		if err != nil {
 			return err
 		}
 		rs := readscope.New(tx, p.Caller)
+		if out.Counts, err = todayCounts(tx, rs, now); err != nil {
+			return err
+		}
 		out.ContentScopes = map[string]string{}
 		for _, g := range []*[]domain.Item{&l.Planned, &l.Due, &l.Pending, &l.Stale, &l.Overdue, &l.HighPriority} {
 			kept, scopes, err := rs.Items(*g)
@@ -480,6 +661,9 @@ type Rejection struct {
 func LastRejection(tx *store.Tx, it domain.Item) (*Rejection, error) {
 	if it.Phase.Terminal() {
 		return nil, nil
+	}
+	if has, err := eventlog.HasType(tx, it.ID, domain.EvCommandRejected); err != nil || !has {
+		return nil, err
 	}
 	live := it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting
 	es, err := eventlog.ReadObject(tx, it.ID)

@@ -7,7 +7,7 @@ import type { Item } from "./ItemsPage";
 import { strings } from "./strings";
 
 // 子事项（界面设计 §9.4，对齐 Multica 任务页的子任务区）：父子取自事项关系 parent（子 → 父），数据就是详情已读的
-// GET /items/{id} 的 relations 与 GET /items 的列表，不另发请求。只列直接子级；多层的在子级自己的详情里再列。
+// GET /items/{id} 的 relations 与 linked（两端事项的摘要），不另发请求。只列直接子级；多层的在子级自己的详情里再列。
 // 进度是「已完成 / 不含已放弃的件数」：放弃的照样列出，但不让进度永远凑不满。
 
 type Rel = { type: string; from: string; to: string };
@@ -19,9 +19,10 @@ export const parentOf = (id: string, rels: Rel[]) => rels.find((r) => r.type ===
 export const childrenOf = (id: string, rels: Rel[]) => rels.filter((r) => r.type === "parent" && r.to === id).map((r) => r.from);
 
 /** 子事项详情顶部：所属父事项，点回去。 */
-export function ParentLink({ id }: { id: string }) {
+export function ParentLink({ id, title }: { id: string; title?: string }) {
   const t = useT(strings);
-  return <p className="parent-link sub">{t.parentItem} <Link to={path(id)}>{useItemTitle(id)}</Link></p>;
+  const fetched = useItemTitle(title ? null : id);
+  return <p className="parent-link sub">{t.parentItem} <Link to={path(id)}>{title || fetched}</Link></p>;
 }
 
 export function SubItems({ ids, items }: { ids: string[]; items: Item[] }) {
@@ -53,6 +54,7 @@ export function SubItems({ ids, items }: { ids: string[]; items: Item[] }) {
 }
 
 function Title({ item }: { item: Item }) {
-  const fallback = useItemTitle(item.id);
+  // Only an item the summaries did not cover (no title) is fetched by id.
+  const fallback = useItemTitle(item.title ? null : item.id);
   return <span className="line-1">{item.title || fallback}</span>;
 }

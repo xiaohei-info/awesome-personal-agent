@@ -1,5 +1,5 @@
 // Package why 实现 `apa why <id>`（设计 §15.1、附录 B.1）：回放事项或运行的来龙去脉。
-// 薄客户端：只调 GET /v1/why/{id}，内容按凭据裁剪由内核完成，这里不做任何裁剪或推断。
+// 薄客户端：只调 GET /v1/why/{id}（带 include_payload=1：命令行照旧给出载荷），内容按凭据裁剪由内核完成，这里不做任何裁剪或推断。
 package why
 
 import (
@@ -32,7 +32,7 @@ func run(c *client.Ctx, args []string) error {
 		return domain.NewError(domain.CodeInvalidRequest, "apa why takes exactly one item or run id", whyUsage)
 	}
 	var tl kwhy.Timeline
-	if err := c.Do(context.Background(), "GET", "/why/"+url.PathEscape(args[0]), nil, &tl); err != nil {
+	if err := c.Do(context.Background(), "GET", "/why/"+url.PathEscape(args[0])+"?include_payload=1", nil, &tl); err != nil {
 		return err
 	}
 	if !c.Pretty {

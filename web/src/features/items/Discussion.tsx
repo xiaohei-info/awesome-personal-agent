@@ -62,20 +62,31 @@ export function thread(said: Said[], entries: TraceEntry[], self?: string): (Com
 const isComment = (x: Comment | TraceEntry): x is Comment => "kids" in x;
 const OWNER = "owner";
 
-export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Said[]; rev?: unknown; onPosted?: () => void }) {
+// trace, traceError: the item's trail when the page already read it (the item detail reads it once for the
+// discussion and the full trail, and reads it again after a write; onPosted tells it). Left out, the discussion
+// reads the trail itself. linked: summaries of related items the page has (their phases need no extra reads).
+export function Discussion({ item, said, rev, onPosted, trace, traceError, linked }: { item: Item; said: Said[]; rev?: unknown; onPosted?: () => void; trace?: TraceData | null; traceError?: unknown; linked?: Item[] }) {
   const t = useT(strings);
   const { api } = useSession();
   const path = "/items/" + encodeURIComponent(item.id);
-  const [data, setData] = useState<TraceData | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  const shared = trace !== undefined;
+  const [own, setData] = useState<TraceData | null>(null);
+  const [ownErr, setError] = useState<unknown>(null);
+  const data = shared ? trace : own;
+  const error = shared ? traceError ?? null : ownErr;
   const [phases, setPhases] = useState<Record<string, string>>({});
   const [replying, setReplying] = useState<string | null>(null);
 
-  const load = useCallback(() => api.get<TraceData>(path + "/trace").then((d) => { setData(d); setError(null); }, setError), [api, path]);
+  const load = useCallback(
+    () => (shared ? Promise.resolve() : api.get<TraceData>(path + "/trace").then((d) => { setData(d); setError(null); }, setError)),
+    [api, path, shared],
+  );
   useEffect(() => { void load(); }, [load, rev]);
   const stream = data ? thread(said, data.entries, item.id) : [];
-  // 流里留下的子事项行（没有对应发言的交回）写子事项现在的阶段：每个子事项取一次。
-  const kidIds = [...new Set(stream.filter((x): x is TraceEntry => !isComment(x) && !!x.item && !x.item.gone && x.item.id !== item.id).map((e) => e.item!.id))].join(",");
+  // 流里留下的子事项行（没有对应发言的交回）写子事项现在的阶段：页面已有摘要的直接用，其余每个子事项取一次。
+  const known = new Map((linked ?? []).map((i) => [i.id, i.phase]));
+  const kidIds = [...new Set(stream.filter((x): x is TraceEntry => !isComment(x) && !!x.item && !x.item.gone && x.item.id !== item.id).map((e) => e.item!.id))]
+    .filter((id) => !known.has(id)).join(",");
   useEffect(() => {
     const ids = kidIds ? kidIds.split(",") : [];
     if (!ids.length) return;
@@ -84,6 +95,7 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
       .then((rs) => live && setPhases(Object.fromEntries(rs.filter((r): r is readonly [string, string] => !!r))));
     return () => { live = false; };
   }, [api, kidIds]);
+  const phaseOf = (id: string) => known.get(id) ?? phases[id];
 
   /** 发一条（回复时带 reply_to，@ 了谁带 mentions）；成功后重读讨论并告诉详情（版本号变了）。返回是否写成；失败的原因交给输入框。 */
   const [steerOut, setSteerOut] = useState<SteerOutcome | null>(null);
@@ -123,7 +135,7 @@ export function Discussion({ item, said, rev, onPosted }: { item: Item; said: Sa
       <ol className="stream" aria-label={t.discussion}>
         {stream.map((x, i) => isComment(x)
           ? <CommentView key={x.p.id} c={x} ctx={ctx} />
-          : <EventLine key={"e" + i} e={x} phase={x.item && phases[x.item.id]} />)}
+          : <EventLine key={"e" + i} e={x} phase={x.item && phaseOf(x.item.id)} />)}
       </ol>
       <Composer itemId={item.id} onSubmit={(text, mentions) => post(text, undefined, mentions)} />
     </section>

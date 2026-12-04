@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
-import { traceRoute } from "../trace/testing";
+import { openItemSections, traceRoute } from "../trace/testing";
 
 // 测试边界替身：按 api/items 的契约应答（POST /items 201、PATCH 带 If-Match 推进 version、POST correlation-keys），
 // 并像服务端一样把每次写入记成 Event（Web 会话 = human/web）。
@@ -56,6 +56,7 @@ function ledger() {
 
 function mount(l: ReturnType<typeof ledger>, path = "/items") {
   sessionStorage.setItem("apa.csrf", "tok-1");
+  openItemSections();
   return render(<MemoryRouter initialEntries={[path]}><App features={[feature]} fetchImpl={withSession(l.impl)} /></MemoryRouter>);
 }
 const field = (name: string) => screen.findByLabelText(name);

@@ -53,6 +53,9 @@ export function sortDecisions(items: DecisionItem[]): DecisionItem[] {
 interface WhyResp {
   steps: { type: string; reason?: string; actor?: { type: string; principal: string; via: string } }[];
 }
+/** Who put the question up and why (GET /items?phase=needs_input askers, GET /items/{id} asker). */
+export interface AskerInfo { type: string; reason?: string; actor?: { type: string; principal: string; via: string } }
+interface NeedsInputResp { items: DecisionItem[]; last_rejections?: Record<string, Rejection>; askers?: Record<string, AskerInfo> }
 
 const DAY_MS = 86_400_000;
 const SOON_MS = 3 * DAY_MS; // 三天内截止（或已过）用朱砂提示
@@ -71,13 +74,18 @@ function Due({ deadline }: { deadline: string }) {
 
 /** 谁在问、为什么问：取回放里最近一次 decision.requested（没有时取最近一次阶段变化，内核经 item.update 挂问题时是它），默认展开。
  *  内核问的、带类别码的：理由已在标题里说了人话，这里只写谁在问；内核问的、没有类别码的：是升级前的旧格式，照原文并标出。 */
-function Asker({ id, code }: { id: string; code?: string }) {
+// given: the asker the list or the item already carries (null: the item has none); left out, it is read from the
+// item's replay (GET /why/{id}).
+function Asker({ id, code, given }: { id: string; code?: string; given?: AskerInfo | null }) {
   const t = useT(strings);
   const { api } = useSession();
   const label = useLabel();
   const credential = useNames("credential");
-  const [step, setStep] = useState<WhyResp["steps"][number] | null>(null);
+  const [own, setStep] = useState<WhyResp["steps"][number] | null>(null);
+  const shared = given !== undefined;
+  const step = shared ? given ?? { type: "", reason: "" } : own;
   useEffect(() => {
+    if (shared) return;
     let live = true;
     api.get<WhyResp>("/why/" + encodeURIComponent(id)).then(
       (r) => {
@@ -87,7 +95,7 @@ function Asker({ id, code }: { id: string; code?: string }) {
       () => live && setStep(null),
     );
     return () => { live = false; };
-  }, [api, id]);
+  }, [api, id, shared]);
   if (!step) return null;
   const a = step.actor;
   const who = !a ? "" : a.type === "agent" ? credential(a.principal) : label("actorType", a.type);
@@ -102,13 +110,15 @@ function Asker({ id, code }: { id: string; code?: string }) {
 }
 
 /** 一张问题卡（等你决定页与事项详情共用）：问题、截止、是哪件事、谁在问为什么问、选项、别的想法；答完收成一行回执。 */
-export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inItem }: {
+export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inItem, asker }: {
   item: DecisionItem;
   focused?: boolean;
   onFocus?: () => void;
   rejection?: Rejection;
   onAnswer: (id: string, body: { choice: string } | { text: string }, said: string) => Promise<boolean>;
   inItem?: boolean;
+  /** Who asks and why, when the list or the item already carries it (null: nobody recorded); left out, the card reads the replay. */
+  asker?: AskerInfo | null;
 }) {
   const t = useT(strings);
   const project = useNames("project");
@@ -155,7 +165,7 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
         {item.project && <span className={inItem ? undefined : "dot"}>{project(item.project)}</span>}
         {item.priority && item.priority !== "normal" && <span className="dot"><Val k="priority" id={item.priority} /></span>}
       </p>
-      <Asker id={item.id} code={ask.code} />
+      <Asker id={item.id} code={ask.code} given={asker} />
       <RejectionNote rejection={rejection} what="answer" item={item.id} />
       {single && <p className="sub">{t.ackWhy}</p>}
       {/* 选项一律同等样式：不替本人暗示选哪个 */}
@@ -210,6 +220,7 @@ export function DecisionsPage() {
   const attention = useAttention();
   const [items, setItems] = useState<DecisionItem[] | null>(null);
   const [rejections, setRejections] = useState<Record<string, Rejection>>({});
+  const [askers, setAskers] = useState<Record<string, AskerInfo>>({});
   const [error, setError] = useState<unknown>(null);
   const [cur, setCur] = useState(0);
   const [receipts, setReceipts] = useState<{ id: string; title: string; said: string }[]>([]);
@@ -224,21 +235,24 @@ export function DecisionsPage() {
     return ok;
   };
 
+  const show = useCallback((r: NeedsInputResp) => {
+    setRejections(r.last_rejections ?? {});
+    setAskers(r.askers ?? {});
+    setItems(sortDecisions(r.items.filter(pending)));
+  }, []);
   const load = useCallback(
-    () =>
-      api.get<{ items: DecisionItem[]; last_rejections?: Record<string, Rejection> }>("/items?phase=needs_input").then(
-        (r) => {
-          setRejections(r.last_rejections ?? {});
-          setItems(sortDecisions(r.items.filter(pending)));
-        },
-        (e) => setError(e),
-      ),
-    [api],
+    () => api.get<NeedsInputResp>("/items?phase=needs_input").then(show, (e) => setError(e)),
+    [api, show],
   );
 
+  // The attention summary already read GET /items?phase=needs_input (with each card's asker): show that read, and
+  // follow it when the summary re-reads after a change. Only when the summary could not read it does the page ask.
+  const shared = attention?.needsInput as NeedsInputResp | null | undefined;
+  const summaryLoaded = attention != null;
   useEffect(() => {
-    load();
-  }, [load]);
+    if (shared) show(shared);
+    else if (summaryLoaded) load();
+  }, [shared, summaryLoaded, show, load]);
 
   const confirms = attention?.confirms ?? [];
   const reviews = attention?.reviews ?? [];
@@ -315,7 +329,7 @@ export function DecisionsPage() {
             <section aria-label={t.questions}>
               <div ref={list}>
                 {items.map((i, k) => (
-                  <ErrorBoundary key={i.id}><QuestionCard item={i} focused={k === at} onFocus={() => setCur(k)} rejection={rejections[i.id]} onAnswer={answer} /></ErrorBoundary>
+                  <ErrorBoundary key={i.id}><QuestionCard item={i} focused={k === at} onFocus={() => setCur(k)} rejection={rejections[i.id]} onAnswer={answer} asker={askers[i.id] ?? null} /></ErrorBoundary>
                 ))}
               </div>
             </section>

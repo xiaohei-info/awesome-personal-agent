@@ -3,6 +3,7 @@ import type { ApiClient } from "./api";
 import { COUNTS_EVENT } from "./page";
 import { loadStatus, type Status } from "./status";
 import type { DeclRec } from "./declaration";
+import { LEDGER_EVENT } from "./running";
 
 // 注意力汇总（界面设计 §5）：一处算出「等你决定、建议、系统要你处理、提醒」，导航角标、状态灯、今天页顶部都取它，数字永远一致。
 // 每一项都是服务端的现状：本页不缓存事项状态做判断依据，换页面或页面里数据变了（COUNTS_EVENT）就重取。
@@ -47,7 +48,12 @@ export interface Review {
   version: number;
 }
 
+/** GET /items?phase=needs_input as read for the summary: the For you to decide page shows it without reading it again. */
+export interface NeedsInput { items: unknown[]; last_rejections?: Record<string, unknown>; askers?: Record<string, unknown> }
+
 export interface Attention {
+  /** The needs_input read itself; null when it could not be read. */
+  needsInput: NeedsInput | null;
   questions: number;
   reviews: Review[];
   /** 还没回答的问题本身（今天页「要你处理」只列最前面几条的标题）。 */
@@ -79,33 +85,50 @@ export async function loadConfirms(api: ApiClient, lang: "zh" | "en"): Promise<C
 }
 
 export async function loadAttention(api: ApiClient, lang: "zh" | "en"): Promise<Attention> {
-  const [asks, confirms, proposals, reminders, status, reviews] = await Promise.all([
+  const [needsInput, confirms, proposals, reminders, status, reviews] = await Promise.all([
     // 每一项取不到（或形状不对）就当作没有，不拖累其余几项。
-    api.get<{ items: Question[] }>("/items?phase=needs_input").then((r) => r.items.filter(unanswered)).catch(() => [] as Question[]),
+    api.get<NeedsInput>("/items?phase=needs_input").then((r) => (Array.isArray(r.items) ? r : null)).catch(() => null),
     loadConfirms(api, lang),
     api.get<{ items: unknown[] }>("/items?phase=proposed").then((r) => r.items.length).catch(() => 0),
     api.get<{ deliveries: Reminder[] }>("/deliveries/unread").then((r) => [...r.deliveries].reverse().filter((d) => !OWN_CLASSES.has(d.class))).catch(() => [] as Reminder[]),
     loadStatus(api),
     api.get<{ items: Review[] }>("/items?phase=review").then((r) => r.items ?? []).catch(() => [] as Review[]),
   ]);
-  return { questions: asks.length, asks, reviews, confirms, decide: asks.length + confirms.length + reviews.length, proposals, reminders, status };
+  const asks = ((needsInput?.items ?? []) as Question[]).filter(unanswered);
+  return { needsInput, questions: asks.length, asks, reviews, confirms, decide: asks.length + confirms.length + reviews.length, proposals, reminders, status };
 }
 
 const Ctx = createContext<Attention | null>(null);
 
-/** 外壳在最外层取一次，下面的导航、状态灯、今天页都读同一份。 */
-export function AttentionProvider({ api, lang, pathname, children }: { api: ApiClient; lang: "zh" | "en"; pathname: string; children: ReactNode }) {
+// Ledger events that can change the summary (questions, proposals, reminders, confirmations, review, status).
+const ATTENTION_EVENTS = ["item.", "decision.", "delivery.", "revision.", "proposal.", "executor.", "health.", "source.failed", "run.finished"];
+const DEBOUNCE = 1000;
+
+/** 外壳在最外层取一次，下面的导航、状态灯、今天页都读同一份。
+ *  Re-read after a write on a page (COUNTS_EVENT) and when the event feed brings a change it shows, not on every
+ *  page switch (which used to re-send all of its requests). */
+export function AttentionProvider({ api, lang, children }: { api: ApiClient; lang: "zh" | "en"; children: ReactNode }) {
   const [a, setA] = useState<Attention | null>(null);
   useEffect(() => {
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => loadAttention(api, lang).then((x) => live && setA(x));
+    const onLedger = (e: Event) => {
+      const types = ((e as CustomEvent<string[]>).detail ?? []) as string[];
+      if (!types.some((t) => ATTENTION_EVENTS.some((p) => t.startsWith(p)))) return;
+      clearTimeout(timer);
+      timer = setTimeout(load, DEBOUNCE);
+    };
     load();
     window.addEventListener(COUNTS_EVENT, load);
+    window.addEventListener(LEDGER_EVENT, onLedger);
     return () => {
       live = false;
+      clearTimeout(timer);
       window.removeEventListener(COUNTS_EVENT, load);
+      window.removeEventListener(LEDGER_EVENT, onLedger);
     };
-  }, [api, lang, pathname]);
+  }, [api, lang]);
   return <Ctx.Provider value={a}>{children}</Ctx.Provider>;
 }
 
