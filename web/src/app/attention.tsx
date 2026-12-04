@@ -100,8 +100,14 @@ export async function loadAttention(api: ApiClient, lang: "zh" | "en"): Promise<
 
 const Ctx = createContext<Attention | null>(null);
 
-// Ledger events that can change the summary (questions, proposals, reminders, confirmations, review, status).
-const ATTENTION_EVENTS = ["item.", "decision.", "delivery.", "revision.", "proposal.", "executor.", "health.", "source.failed", "run.finished"];
+// Registered event types (kernel/domain/event.go, Appendix B.4) that can change the summary: questions and decisions,
+// proposals, reminders and confirmations (delegations, material revisions, rules), review, status. Prefixes match the
+// registered names only; a prefix with no registered event never fires.
+export const ATTENTION_EVENTS = [
+  "item.", "decision.", "proposal.", "delegation.", "material.revision", "rule.", "health.", "source.failed", "inbound.capture_failed", "command.rejected", "run.finished",
+];
+/** Safety net for a missed event: re-read when the page becomes visible again and at most this often while it is. */
+export const FALLBACK_REFRESH = 60_000;
 const DEBOUNCE = 1000;
 
 /** 外壳在最外层取一次，下面的导航、状态灯、今天页都读同一份。
@@ -120,11 +126,16 @@ export function AttentionProvider({ api, lang, children }: { api: ApiClient; lan
       timer = setTimeout(load, DEBOUNCE);
     };
     load();
+    const onVisible = () => document.visibilityState === "visible" && load();
+    const poll = setInterval(onVisible, FALLBACK_REFRESH);
+    document.addEventListener("visibilitychange", onVisible);
     window.addEventListener(COUNTS_EVENT, load);
     window.addEventListener(LEDGER_EVENT, onLedger);
     return () => {
       live = false;
       clearTimeout(timer);
+      clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener(COUNTS_EVENT, load);
       window.removeEventListener(LEDGER_EVENT, onLedger);
     };
