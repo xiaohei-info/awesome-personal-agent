@@ -4,7 +4,11 @@ Reads never truncate silently. A plain read (path only) is unchanged: up to MAX_
 big the file is, which bytes came back and where to go on (total_bytes, returned_bytes, offset, has_more, next_offset).
 offset/limit page through any file; for the kernel's materials file, catalog lists each material (entries, time range,
 bytes, fields, a sample) and material + since/until or from/to returns just that part. Pages stay under Hermes'
-per-result threshold (100K chars), so nothing is spilled to a file the run cannot read."""
+per-result threshold (100K chars), so nothing is spilled to a file the run cannot read.
+
+Secret-bearing files are refused, by the name asked for and by the name it resolves to (a link cannot dress one up):
+.env and .env.*, private keys and keystores, SSH identities, credential stores such as .netrc, and JSON files named for
+keys, tokens, secrets, credentials or auth. Listing a directory still shows their names."""
 import datetime
 import io
 import json
@@ -13,6 +17,10 @@ import re
 
 from . import session
 
+SECRET_NAMES = frozenset({".netrc", "_netrc", ".pgpass", ".npmrc", ".pypirc", ".git-credentials", ".htpasswd",
+                          "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"})
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk")
+SECRET_JSON = re.compile(r"(?:^|[-_.])(?:api[-_]?keys?|keys?|tokens?|secrets?|credentials?|creds|auth|service[-_]account)(?:[-_.]|$)")
 MAX_BYTES = 200_000  # plain read without paging arguments, as before
 PAGE = 30_000  # default page when offset/limit/material is given
 PAGE_MAX = 60_000
@@ -32,6 +40,13 @@ def _resolve(path):
     if not any(real == r or real.startswith(r + os.sep) for r in (work, runs)):
         raise ValueError(f"{path} is outside the working directory and the APA run directories")
     return real
+
+
+def _secret(name):
+    """True for a file name that holds credentials by convention (SECRET_NAMES, SECRET_SUFFIXES, .env*, key/token JSON)."""
+    name = name.lower()
+    return (name in SECRET_NAMES or name.startswith(".env") or name.endswith(SECRET_SUFFIXES)
+            or (name.endswith(".json") and bool(SECRET_JSON.search(name[:-5]))))
 
 
 def _int(v, name, lo=0):
@@ -80,6 +95,8 @@ def _bytes_page(f, total, offset, limit, legacy=False):
 def read_file(path, offset=None, limit=None, catalog=False, material=None, since=None, until=None, from_=None, to=None):
     try:
         real = _resolve(path)
+        if _secret(os.path.basename(path)) or _secret(os.path.basename(real)):
+            raise ValueError(f"{path} holds secrets (keys, tokens or credentials) and is not readable through APA")
         with open(real, "rb") as f:
             total = os.fstat(f.fileno()).st_size
             if catalog or material:

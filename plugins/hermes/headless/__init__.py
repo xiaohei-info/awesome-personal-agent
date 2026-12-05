@@ -74,7 +74,7 @@ def _declare(args, session_id=None, **_):
         return json.dumps({"ok": False, "error": str(e)})
     try:
         p = subprocess.run(session.argv(["declare", "-"], session_id), input=json.dumps(body),
-                           capture_output=True, text=True, timeout=TIMEOUT_SECS)
+                           capture_output=True, text=True, timeout=TIMEOUT_SECS, env=session.env())
     except (OSError, subprocess.SubprocessError) as e:
         return json.dumps({"ok": False, "error": f"cannot run apa: {type(e).__name__}: {e}"})
     return json.dumps({"exit_code": p.returncode, "ok": p.returncode == 0, "stdout": p.stdout.strip(), "stderr": p.stderr.strip()})

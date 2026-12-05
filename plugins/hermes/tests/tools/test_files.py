@@ -224,3 +224,28 @@ def test_material_without_entries_comes_whole_and_rejects_a_window(tools, env):
     assert read(tools, path, material="context", since="2026-11-01")["ok"] is False
     assert "activity" in read(tools, path, material="nope")["error"]
     assert read(tools, "README.md", catalog=True)["ok"] is False
+
+
+# Secret-bearing files inside the readable roots are refused, by the name asked for and by the name it resolves to;
+# listing still shows them, and look-alike names stay readable.
+@pytest.mark.parametrize("name", [".env", ".env.local", ".env.production", "server.pem", "tls.key", "store.p12", "id_rsa",
+                                  "id_ed25519", ".netrc", ".git-credentials", "credentials.json", "token.json",
+                                  "client_secret_123.json", "gcp-service-account.json", "api_key.json", "auth.json", "KEYS.JSON"])
+def test_secret_files_are_refused(tools, env, name):
+    (env / "checkout" / name).write_text("SECRET=1")
+    r = read(tools, name)
+    assert r["ok"] is False and "holds secrets" in r["error"] and "content" not in r
+    assert name in json.loads(tools["apa_list_dir"]({"path": "."}))["entries"]
+
+
+def test_a_link_cannot_dress_up_a_secret_file(tools, env):
+    (env / "checkout" / ".env").write_text("SECRET=1")
+    (env / "checkout" / "notes.txt").symlink_to(env / "checkout" / ".env")
+    r = read(tools, "notes.txt")
+    assert r["ok"] is False and "holds secrets" in r["error"]
+
+
+@pytest.mark.parametrize("name", ["environment.md", "keyboard.json", "monkey.json", "package.json", "tokenizer.py", "usage.json"])
+def test_ordinary_files_with_look_alike_names_stay_readable(tools, env, name):
+    (env / "checkout" / name).write_text("ok")
+    assert read(tools, name)["content"] == "ok"

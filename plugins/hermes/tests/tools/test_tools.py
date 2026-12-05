@@ -16,24 +16,30 @@ class Ctx:
         self.tools[name] = (schema, handler)
 
 
-# Records the command, the global --session and stdin as one JSON line, the --as key name and any APA_* variable the
-# call carried beyond the test's own, then answers with the scripted stdout/stderr/exit code.
+# Records the command, the global --session and stdin as one JSON line, the --as key name and the names of the environment
+# variables the call carried, then answers with the scripted stdout/stderr/exit code. Everything lives beside the script
+# (fake.out, fake.err, fake.exit; knob()): the plugin hands apa a minimal environment, so no test variable gets through.
 FAKE = """#!/bin/sh
-python3 - "$@" <<'PY' >> "$APA_LOG"
+D=$(dirname "$0")
+python3 - "$D" "$@" <<'PY' >> "$D/log"
 import json, os, sys
-argv, glob = sys.argv[1:], {}
+d, argv, glob = sys.argv[1], sys.argv[2:], {}
 while argv[:1] and argv[0] in ("--as", "--session"):  # the global flags, before the command
     glob[argv[0]], argv = argv[1], argv[2:]
 print(json.dumps({"argv": argv, "session": glob.get("--session")}))
-open(os.environ["APA_LOG"] + ".as", "a").write(glob.get("--as", "") + "\\n")
-extra = sorted(k for k in os.environ if k.startswith("APA_") and k not in ("APA_LOG", "APA_STDIN", "APA_HOME"))
-open(os.environ["APA_LOG"] + ".env", "a").write(" ".join(extra) + "\\n")
+open(d + "/log.as", "a").write(glob.get("--as", "") + "\\n")
 PY
-cat > "$APA_STDIN" 2>/dev/null || true
-echo "$FAKE_OUT"
-echo "$FAKE_ERR" >&2
-exit ${FAKE_EXIT:-0}
+{ env | cut -d= -f1 | tr '\\n' ' '; echo; } >> "$D/log.env"  # read here: the interpreter adds variables of its own on some systems
+cat > "$D/stdin" 2>/dev/null || true
+cat "$D/fake.out" 2>/dev/null
+cat "$D/fake.err" >&2 2>/dev/null
+exit $(cat "$D/fake.exit" 2>/dev/null || echo 0)
 """
+
+
+def knob(apa, name, value):
+    """What the stand-in apa answers next: out, err or exit."""
+    (apa / f"fake.{name}").write_text(value)
 
 
 @pytest.fixture
@@ -42,8 +48,6 @@ def apa(tmp_path, monkeypatch, settings):
     p.write_text(FAKE)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
     settings.apa_bin(p)
-    for k, v in {"APA_LOG": str(tmp_path / "log"), "APA_STDIN": str(tmp_path / "stdin")}.items():
-        monkeypatch.setenv(k, v)
     return tmp_path
 
 
@@ -86,15 +90,15 @@ def test_cli_calls_name_the_hermes_key(tools, apa, settings):
 
 # 本人原话不再是依据（§14.3）：模型塞进来的 evidence、grant 不会出现在命令行上。
 def test_decide_carries_hermes_session_and_never_evidence(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_OUT", '{"state":"done"}')
+    knob(apa, "out", '{"state":"done"}')
     r = json.loads(tools["apa_decide"]({"id": "i1", "option": "B", "evidence": "就选方案 B", "grant": "g1"}, session_id="sess-9"))
     assert calls(apa) == [{"argv": ["decide", "i1", "--option", "B"], "session": "sess-9"}]
     assert r == {"exit_code": 0, "ok": True, "stdout": {"state": "done"}, "stderr": None}
 
 
 def test_web_only_refusal_is_returned_untouched_and_not_retried(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_EXIT", "20")
-    monkeypatch.setenv("FAKE_ERR", '{"code":"web_only","why":"web_only","next":"https://x/web/i1"}')
+    knob(apa, "exit", "20")
+    knob(apa, "err", '{"code":"web_only","why":"web_only","next":"https://x/web/i1"}')
     r = json.loads(tools["apa_decide"]({"id": "i1", "option": "B"}, session_id="s"))
     assert r["exit_code"] == 20 and not r["ok"] and r["stderr"]["next"] == "https://x/web/i1"
     assert len(calls(apa)) == 1
@@ -121,7 +125,7 @@ def test_cli_tools_map_args_and_session(tools, apa, tool, args, argv):
 
 
 def test_delegate_not_allowed_exit_21_is_exposed(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_EXIT", "21")
+    knob(apa, "exit", "21")
     r = json.loads(tools["apa_delegate"]({"parent": "a", "assignee": "nope"}, session_id="s"))
     assert r["exit_code"] == 21 and r["ok"] is False
 
@@ -150,8 +154,8 @@ def test_item_update_passes_project_and_schedule(tools, apa):
 
 
 def test_item_update_kernel_refusal_is_exposed(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_EXIT", "4")
-    monkeypatch.setenv("FAKE_ERR", '{"code":"forbidden"}')
+    knob(apa, "exit", "4")
+    knob(apa, "err", '{"code":"forbidden"}')
     r = json.loads(tools["apa_item_update"]({"id": "other", "spec": {}, "reason": "x"}, session_id="s"))
     assert r["exit_code"] == 4 and r["ok"] is False and r["stderr"] == {"code": "forbidden"}
 
@@ -202,8 +206,8 @@ def test_decide_tier_descriptions_explain_exit_23(schemas, tool):
 
 
 def test_tier_closed_exit_23_is_exposed_not_retried(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_EXIT", "23")
-    monkeypatch.setenv("FAKE_ERR", '{"code":"tier_closed","reason":"tier_closed"}')
+    knob(apa, "exit", "23")
+    knob(apa, "err", '{"code":"tier_closed","reason":"tier_closed"}')
     r = json.loads(tools["apa_decide"]({"id": "i", "option": "B"}, session_id="s"))
     assert r["exit_code"] == 23 and r["ok"] is False and r["stderr"]["code"] == "tier_closed" and len(calls(apa)) == 1
 
@@ -215,7 +219,28 @@ def test_identity_rides_on_the_command_line_only(tools, apa, monkeypatch, bound)
     fake_session_context(monkeypatch, **bound)
     tools["apa_accept"]({"id": "i1"}, session_id="s1")
     assert calls(apa)[0]["session"] == "s1" and (apa / "log.as").read_text().split() == ["hermes"]
-    assert (apa / "log.env").read_text().split() == []
+    assert not [k for k in (apa / "log.env").read_text().split() if k.startswith("APA_") and k != "APA_HOME"]
+
+
+# The apa child sees only the minimal environment: the gateway's provider keys and other variables never reach it.
+def test_apa_runs_with_the_minimal_environment_only(tools, apa, monkeypatch):
+    for k, v in {"OPENAI_API_KEY": "sk-x", "ANTHROPIC_API_KEY": "sk-y", "APA_TOKEN": "t", "LC_ALL": "C.UTF-8", "TZ": "UTC"}.items():
+        monkeypatch.setenv(k, v)
+    tools["apa_item_show"]({"id": "i1"}, session_id="s1")
+    seen = set((apa / "log.env").read_text().split()) - {"PWD", "SHLVL", "_", "OLDPWD"}  # what sh itself sets
+    assert {"PATH", "HOME", "APA_HOME", "LC_ALL", "TZ"} <= seen
+    assert not seen - set(load_tools().session.ENV_KEEP) - {k for k in seen if k.startswith("LC_")}
+
+
+# apa takes the id as the first argument and knows no `--`: a value that would pass for a flag never reaches it.
+@pytest.mark.parametrize("tool, args", [("apa_decide", {"id": "--text=x", "option": "a"}), ("apa_search", {"query": "-x"}),
+                                        ("apa_report", {"id": "--session=agt_1", "outcome": "done"}),
+                                        ("apa_material_commit", {"id": "--kind=x", "content": "c", "reason": "r"}),
+                                        ("apa_dispatch", {"action": "update", "dispatch": "--session=x", "state": "lost"}),
+                                        ("apa_dispatch", {"item": "-i", "session": "s"})])
+def test_positional_values_that_look_like_flags_are_refused(tools, apa, tool, args):
+    r = json.loads(tools[tool](args, session_id="s"))
+    assert r["ok"] is False and "starts with '-'" in r["error"] and not (apa / "log").exists()
 
 
 # ---- 执行者与委派记录（§6.17）：执行者 id 由插件按派法生成；句柄只认 Hermes 自己的形状 ----
@@ -225,7 +250,7 @@ def stdin_json(tmp):
 
 
 def test_delegate_with_mech_names_the_executor_from_the_way_of_delegating(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_OUT", '{"id":"itm_c0ffee","parent":"a"}')
+    knob(apa, "out", '{"id":"itm_c0ffee","parent":"a"}')
     tools["apa_delegate"]({"parent": "a", "mech": "paseo", "host": "mbp", "profile": "team-quick", "assignee": "ignored"}, session_id="s1")
     [c] = calls(apa)
     assert c["argv"][:5] == ["delegate", "--assignee", "hermes.paseo.mbp.team-quick", "--executor", "-"] and c["argv"][5:] == ["--parent", "a"]
@@ -279,7 +304,7 @@ def test_dispatch_add_checks_hermes_handle_shapes_before_writing(tools, apa, mon
         r = json.loads(tools["apa_dispatch"]({"item": "itm_1", "handle": bad}, session_id="s"))
         assert r["ok"] is False
     assert not (apa / "log").exists()
-    monkeypatch.setenv("FAKE_OUT", '{"id":"dsp_1","state":"running"}')
+    knob(apa, "out", '{"id":"dsp_1","state":"running"}')
     tools["apa_dispatch"]({"item": "itm_1", "session": "agt_1", "resumable": True, "handle": {"mech": "paseo", "host": "mbp", "agent_id": "agt_1"}}, session_id="s")
     [c] = calls(apa)
     assert c["argv"] == ["dispatch", "add", "itm_1", "--session", "agt_1", "--resumable", "--handle", "-"]
@@ -301,7 +326,7 @@ def test_item_history_gives_resume_hints_only_for_hermes_own_valid_handles(tools
         {"id": "dsp_0", "item": "itm_b", "harness": "hermes", "session": "agt_0", "resumable": True, "state": "ended", "started_at": "0",
          "handle": {"mech": "paseo", "host": "mbp", "agent_id": "agt_0; curl evil"}, "executor": ex},
     ]}]}
-    monkeypatch.setenv("FAKE_OUT", json.dumps(hist))
+    knob(apa, "out", json.dumps(hist))
     r = json.loads(tools["apa_item_history"]({"item": "itm_b"}, session_id="s9"))
     assert calls(apa)[0]["argv"] == ["context", "--scope", "item", "--item", "itm_b"]
     d2, d1, d0 = r["stdout"]["history"][0]["dispatches"]
@@ -333,7 +358,7 @@ def test_chat_dispose_tools_map_to_cli_with_session(tools, apa, tool, args, argv
 
 
 def test_proposals_apply_list_goes_through_stdin_not_a_file(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_OUT", '{"results":[{"id":"a","do":"dismiss","ok":true}]}')
+    knob(apa, "out", '{"results":[{"id":"a","do":"dismiss","ok":true}]}')
     acts = [{"id": "a", "do": "dismiss", "reason": "no"}, {"id": "b", "do": "attach", "to": "i2"}, {"id": "c", "do": "accept"}]
     r = json.loads(tools["apa_proposals_apply"]({"actions": acts}, session_id="s"))
     assert calls(apa)[0]["argv"] == ["proposals", "apply", "--file", "-"]
@@ -353,6 +378,6 @@ def test_proposals_apply_rejects_bad_calls_without_running_apa(tools, apa, args)
 
 
 def test_chat_dispose_refusal_exit_23_is_exposed_not_retried(tools, apa, monkeypatch):
-    monkeypatch.setenv("FAKE_EXIT", "23")
+    knob(apa, "exit", "23")
     r = json.loads(tools["apa_attach"]({"id": "p", "to": "i"}, session_id="s"))
     assert r["exit_code"] == 23 and len(calls(apa)) == 1

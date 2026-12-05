@@ -29,7 +29,6 @@ Any failure leaves Hermes untouched: the loop logs, backs off, and the kernel re
 """
 import json
 import logging
-import pathlib
 import threading
 import urllib.error
 import urllib.request
@@ -62,10 +61,10 @@ def _http(method, path, body=None, timeout=HTTP_TIMEOUT_SECS):
     req = urllib.request.Request(f"{url}/v1{path}", data=data, method=method,
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with session.urlopen(req, timeout=timeout) as r:
             raw = r.read()
             return r.status, (json.loads(raw) if raw else None)
-    except urllib.error.HTTPError as e:
+    except urllib.error.HTTPError as e:  # also a redirect: never followed, the key stays with the kernel's address
         detail = e.read().decode(errors="replace")[:300]
         raise WakeError(f"{method} {path} -> {e.code}: {detail}") from e
     except (OSError, ValueError) as e:
@@ -141,10 +140,8 @@ def _loop(ctx, session_key, stop):
 
 
 def register(ctx):
-    plugin = getattr(ctx, "plugin_id", None) or readiness.NAME
-    gaps = readiness.current(enabled=True, key=plugin)
+    gaps = readiness.current()
     if gaps:  # default stays headless; apa-headless declares the same gaps
         log.info("apa-wake: not waking sessions, missing: %s", ", ".join(gaps))
         return
-    key = readiness.session_key(plugin)
-    threading.Thread(target=_loop, args=(ctx, key, stop), daemon=True, name="apa-wake").start()
+    threading.Thread(target=_loop, args=(ctx, readiness.session_key(), stop), daemon=True, name="apa-wake").start()

@@ -27,8 +27,11 @@ with none found the summary itself is the result (still `done`). A wait that fai
 The same session is reported once per process; the kernel also gets an idempotency key. The kernel writes each report
 on a delegated item as progress on its parent too.
 
-Failures: every non-zero `apa` exit is written to `$APA_RECEIPT_LOG` (default `$APA_HOME/hermes-receipt.log`, `~/.apa` when unset),
-read from the environment of that call, so a detached retry after the caller's environment changed (tests included) never writes
+Every `apa` call runs with the plugin's minimal environment (`tools/session.py` `env()`: PATH, HOME, APA_HOME, locale, time
+zone, temp and CA paths), never the gateway's.
+
+Failures: every non-zero `apa` exit is written to `$APA_HOME/hermes-receipt.log` (`~/.apa` when unset), with APA_HOME read from
+the environment of that call, so a detached retry after the caller's environment changed (tests included) never writes
 elsewhere: command, item id, exit code, reason; no credentials or conversation text. Exit 7 (kernel unreachable) keeps the request
 and its idempotency key and re-sends it at later hooks until the kernel answers (at most 5 re-sends, 50 pending); a refusal
 (2, 4, 6, 23 ...) is only logged and not retried, also on a re-send. A success is never repeated. Pending requests live in memory.

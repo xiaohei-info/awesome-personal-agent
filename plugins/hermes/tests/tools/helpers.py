@@ -1,5 +1,3 @@
-import contextlib
-import contextvars
 import pathlib
 import sys
 import types
@@ -16,25 +14,9 @@ def load_tools():
 
 
 def fake_gateway(monkeypatch):
-    """Stand-in for Hermes' per-session scope (agent.runtime_cwd, v0.23.0): the session's frozen working directory, set
-    for a turn as gateway/session_policy.py:policy_scope does. Returns session(cwd), a context manager for one turn."""
-    cwd = contextvars.ContextVar("cwd", default="")
-    runtime_cwd = types.ModuleType("agent.runtime_cwd")
-    runtime_cwd.scoped_session_cwd = cwd.get
-    agent = types.ModuleType("agent")
-    agent.runtime_cwd = runtime_cwd
-    for name, mod in (("agent", agent), ("agent.runtime_cwd", runtime_cwd)):
-        monkeypatch.setitem(sys.modules, name, mod)
-
-    @contextlib.contextmanager
-    def session(session_cwd=""):
-        token = cwd.set(str(session_cwd))
-        try:
-            yield
-        finally:
-            cwd.reset(token)
-
-    return session
+    """A gateway turn bound to a session's working directory (ctx.session_cwd()): returns session(cwd), a context
+    manager for one turn ("" = a session without one)."""
+    return pkg.HOST.turn
 
 
 def fake_session_context(monkeypatch, **bound):

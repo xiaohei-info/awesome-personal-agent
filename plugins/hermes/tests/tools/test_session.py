@@ -2,8 +2,6 @@
 and in the Agent's own key file, never in the environment (design §11.5)."""
 import json
 import os
-import sys
-import types
 
 import pytest
 
@@ -23,18 +21,46 @@ def test_argv_puts_the_global_flags_before_the_command(session, settings):
     assert session.argv(["guide"], "s2") == ["/opt/apa", "--as", "hermes-work", "--session", "s2", "guide"]
 
 
-def test_settings_come_from_hermes_config_and_nothing_else(session, settings, monkeypatch):
+def test_settings_come_from_ctx_get_config_and_nothing_else(session, settings, monkeypatch):
     monkeypatch.setenv("APA_AGENT", "from-env")  # the terminal entry's name; plugin calls never read it
-    assert session.agent() == "hermes"
+    assert session.agent() == "hermes" and session.apa_bin() == "apa"  # nothing set: the defaults
     settings.set("apa", "agent", "")  # empty means unset
     assert session.agent() == "hermes"
     settings.set("apa", "session_key", "agent:main")
-    assert session.setting("apa", "session_key") == "agent:main" and session.setting("apa", "missing", "d") == "d"
+    assert session.setting("session_key") == "agent:main" and session.setting("missing", "d") == "d"
+    settings.set("other-plugin", "agent", "x")  # another plugin's entry is not ours
+    assert session.agent() == "hermes"
 
 
-def test_without_hermes_config_the_defaults_apply(session, monkeypatch):
-    monkeypatch.setitem(sys.modules, "hermes_cli", None)  # import fails
-    assert session.agent() == "hermes" and session.apa_bin() == "apa"
+def test_register_binds_the_hermes_ctx_it_is_given(monkeypatch):
+    import pkg
+    plugin = pkg.load()
+    ctx = pkg.HostCtx()
+    ctx.config["plugins"]["entries"]["apa"] = {"settings": {"agent": "hermes-work"}}
+    for part in plugin._PARTS:
+        monkeypatch.setattr(part, "register", lambda c: None)
+    plugin.register(ctx)
+    assert plugin.tools.session.agent() == "hermes-work"
+
+
+def test_env_keeps_only_what_apa_needs(session, monkeypatch):
+    for k, v in {"OPENAI_API_KEY": "sk", "AWS_SECRET_ACCESS_KEY": "s", "HERMES_HOME": "/h", "APA_TOKEN": "t", "APA_URL": "u",
+                 "PYTHONPATH": "/p", "LC_ALL": "C", "LANG": "en_US.UTF-8"}.items():
+        monkeypatch.setenv(k, v)
+    env = session.env()
+    assert env["APA_HOME"] == os.environ["APA_HOME"] and env["PATH"] == os.environ["PATH"] and env["LC_ALL"] == "C"
+    assert not set(env) - set(session.ENV_KEEP) - {k for k in env if k.startswith("LC_")}
+    assert "APA_TOKEN" not in env and "APA_URL" not in env  # the CLI would refuse every call with these set
+
+
+def test_urlopen_never_follows_a_redirect(session, redirect):
+    import urllib.error
+    import urllib.request
+    url, hits = redirect
+    req = urllib.request.Request(url + "/v1/capture", data=b"{}", method="POST", headers={"Authorization": "Bearer secret"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        session.urlopen(req, timeout=5)
+    assert e.value.code == 307 and hits == []
 
 
 def test_key_reads_only_the_agents_own_key_file(session, tmp_path, monkeypatch, settings):
@@ -81,8 +107,7 @@ def test_headless_sessions_are_known_by_marker_or_by_hermes_source(session, tmp_
 
 def test_session_cwd_is_the_sessions_never_the_gateways(session, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setitem(sys.modules, "agent", None)
-    assert session.session_cwd() == os.getcwd()  # no gateway runtime: the process is the session
+    assert session.session_cwd() == os.getcwd()  # classic CLI: ctx.session_cwd() is the process's own
     scope = fake_gateway(monkeypatch)
     with scope(tmp_path / "work"):
         assert session.session_cwd() == str(tmp_path / "work")

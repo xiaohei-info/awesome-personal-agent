@@ -18,7 +18,6 @@ unreachable) keeps the request and its idempotency key and re-sends it at later 
 import hashlib
 import json
 import os
-import pathlib
 import re
 import shlex
 import subprocess
@@ -62,17 +61,16 @@ def _evidence(text):
     return ev
 
 
-def _log(item, args, code, reason, env=None):
-    """One line: command (no summary text), item id, exit code, reason. The path comes from the environment the call was
-    made with (env), not from whatever the process has when a detached thread gets here."""
-    env = env if env is not None else os.environ
+def _log(item, args, code, reason, env):
+    """One line in <APA_HOME>/hermes-receipt.log: command (no summary text), item id, exit code, reason. APA_HOME comes
+    from the environment the call was made with (env), not from whatever the process has when a detached thread gets here."""
     rest = list(args[1:])
     while rest[:1] and rest[0] in ("--as", "--session"):  # the global flags say who, the log says what
         rest = rest[2:]
     cmd = " ".join([*args[:1], *rest[:4]])
-    path = env.get("APA_RECEIPT_LOG") or str(pathlib.Path(env.get("APA_HOME") or pathlib.Path.home() / ".apa") / "hermes-receipt.log")
+    path = session.apa_home(env) / "hermes-receipt.log"
     try:
-        pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a") as f:
             f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} cmd={cmd!r} item={item} exit={code} reason={reason}\n")
     except OSError:
@@ -129,18 +127,13 @@ def _resend():
         _spawn(item, args, env, attempts, stdin, after)  # same args, so the same idempotency key
 
 
-def _env():
-    """The environment the call is made with (and its log path is read from): this process's, unchanged."""
-    return dict(os.environ)
-
-
 def _dispatch_calls(tool_name, args, result, session_id):
     """`apa dispatch add` / `update --state lost` calls for a dispatching terminal call (tools/dispatch.py decides what it is)."""
     out = []
     for rec in dispatch.capture(tool_name, args, result, session_id):
         if "lost" in rec:
             argv = session.argv(["dispatch", "update", "--session", rec["lost"], "--state", "lost"], session_id)
-            out.append((rec["lost"], argv, _env(), 0, None, None))
+            out.append((rec["lost"], argv, session.env(), 0, None, None))
             continue
         item = rec.get("item")
         key = "hermes-dispatch-" + hashlib.sha1(json.dumps({**rec, "by": session_id}, sort_keys=True).encode()).hexdigest()[:16]
@@ -153,7 +146,7 @@ def _dispatch_calls(tool_name, args, result, session_id):
         if rec.get("resumable"):
             argv.append("--resumable")
         argv += ["--handle", "-"]
-        out.append((item or rec.get("session"), argv, _env(), 0, json.dumps(rec["handle"]), None))
+        out.append((item or rec.get("session"), argv, session.env(), 0, json.dumps(rec["handle"]), None))
     return out
 
 
@@ -169,7 +162,7 @@ def _report(agent, summary, session_id):
         args += ["--summary", summary]
     for k, v in _evidence(summary).items():
         args += [k, v]
-    _spawn(agent, args, _env())
+    _spawn(agent, args, session.env())
 
 
 def _terminal(args, result, session_id):

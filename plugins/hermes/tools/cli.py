@@ -19,7 +19,7 @@ def call(args, session_id=None, stdin=None):
     """Result for the model: {exit_code, ok, stdout, stderr}. The kernel's verdict (exit 4/20/21/23 ...) passes through untouched."""
     try:
         p = subprocess.run(session.argv(args, session_id), input=stdin, capture_output=True, text=True,
-                           timeout=TIMEOUT_SECS, cwd=session.session_cwd())
+                           timeout=TIMEOUT_SECS, cwd=session.session_cwd(), env=session.env())
     except (OSError, subprocess.SubprocessError) as e:
         return {"ok": False, "error": f"cannot run apa: {type(e).__name__}: {e}"}
     return {"exit_code": p.returncode, "ok": p.returncode == 0,

@@ -1,10 +1,7 @@
 """Business tests: a claimed wake delivery opens a turn in the named session with the Agent's own key (no credential
 exchange, no tool of its own), and every failure goes back to the kernel without touching Hermes. Stand-ins: the kernel
 HTTP endpoint (kernel_stub) and Hermes' ctx."""
-import importlib.util
-import pathlib
 import sys
-import threading
 import time
 import types
 
@@ -42,8 +39,8 @@ def hermes_host(monkeypatch, gateway):
 
 def ready_loop(wake, monkeypatch):
     """Everything readiness asks for is in place; only the process kind differs between tests."""
-    monkeypatch.setattr(wake.readiness, "session_key", lambda key=None: SESSION)
-    monkeypatch.setattr(wake.readiness, "_injection_allowed", lambda key: True)
+    monkeypatch.setattr(wake.readiness, "session_key", lambda: SESSION)
+    monkeypatch.setattr(wake.readiness, "_injection_allowed", lambda: True)
     monkeypatch.setattr(wake, "LONG_POLL_SECS", 0)
     monkeypatch.setattr(wake, "BACKOFF_SECS", 0.05)
     monkeypatch.setattr(wake, "GATEWAY_POLL_SECS", 0.05)
@@ -67,8 +64,16 @@ def test_wake_delivery_opens_turn_with_run_id_and_no_credential(wake, kernel):
     (text, key), = ctx.injected
     assert key == SESSION and text == WAKE_TEXT  # the kernel's wording, unchanged
     assert "run_id=r1" in text and "it1" in text
-    assert _capture_blocks().sub("", text) == ""  # apa-capture drops the whole block
+    assert _strip_blocks(text) == ""  # apa-capture drops the whole block
     assert kernel.reports == [("ack", "wake_r1", {"version": 1, "external_ref": "r1"})] and kernel.run_posts == 0
+
+
+def test_a_redirect_is_refused_and_the_key_stays_with_the_kernel_address(wake, redirect):
+    url, hits = redirect
+    write_key(url)
+    with pytest.raises(wake.WakeError, match="307"):
+        wake.poll_once(Ctx(), SESSION, wait=0)
+    assert hits == []  # the host the redirect names never saw the Bearer token
 
 
 def test_empty_queue_injects_nothing(wake, kernel):
@@ -128,7 +133,7 @@ def test_wake_is_opt_in(wake, kernel, monkeypatch):
 
 def test_loop_does_not_start_while_anything_is_missing(wake, kernel, monkeypatch):
     kernel.wake()
-    monkeypatch.setattr(wake.readiness, "session_key", lambda key=None: SESSION)  # Hermes has not allowed injection
+    monkeypatch.setattr(wake.readiness, "session_key", lambda: SESSION)  # Hermes has not allowed injection
     ctx = Ctx()
     wake.register(ctx)
     time.sleep(0.3)
@@ -196,7 +201,7 @@ def test_notice_is_injected_as_facts_without_credential(wake, kernel):
     wake.poll_once(ctx, SESSION, wait=0)
     (text, key), = ctx.injected
     assert key == SESSION and text == notice_text("schedbatch:1", "reminder", NOTICE_TITLE, NOTICE_LINE)
-    assert _capture_blocks().sub("", text) == ""
+    assert _strip_blocks(text) == ""
     assert kernel.run_posts == 0 and "apa_run_" not in text
     assert kernel.reports == [("ack", "schedbatch:1", {"version": 1, "external_ref": "main-session"})]
 
@@ -240,5 +245,5 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
     assert [r[0] for r in kernel.reports] == ["ack", "ack"]
 
 
-def _capture_blocks():
-    return pkg.load().capture.APA_BLOCKS
+def _strip_blocks(text):
+    return pkg.load().capture._strip_blocks(text)
