@@ -368,7 +368,7 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 			res.Materials = append(res.Materials, MaterialEntry{ID: m.ID, Title: m.Title, Kind: m.Kind, Path: m.Location, Summary: sum})
 		}
 	}
-	if res.Deliveries, err = injected(tx, req, project, inboxID, workbench); err != nil {
+	if res.Deliveries, err = injected(tx, req, pol, project, inboxID, workbench); err != nil {
 		return res, err
 	}
 	if res.Pending != nil { // 一件事只在一处：这一轮在"等你处理"里的建议与问题不再作为事项增量列一遍
@@ -554,8 +554,11 @@ func conversation(session string) string {
 // injected 返回作用域内待注入的投递。带 Session 时每条只给该会话一次，并记 injected_to_session；
 // 不带 Session 给全部且不记录。投递的事项不在账本里（如合并摘要）时只在无项目作用域出现。
 // 按后台口径的读取（所属 Agent 有在途运行）既拿不到也不记录：投递是说给本人的，只进本人在场的会话（§11.6）。
-func injected(tx *store.Tx, req Request, project, inboxID string, workbench bool) ([]DeliveryEntry, error) {
-	if req.Reader.Unattended {
+// With a main session ID set, only that conversation gets and records them: scheduled, one-off or other conversations
+// opened with the same key must neither read them first (the sweep would close them out as delivered) nor use up the
+// one carry left after they fall back to the Web (§6.9, Decision 120).
+func injected(tx *store.Tx, req Request, pol policy.Policy, project, inboxID string, workbench bool) ([]DeliveryEntry, error) {
+	if req.Reader.Unattended || pol.MainSessionID != "" && conversation(req.Session) != conversation(pol.MainSessionID) {
 		return nil, nil
 	}
 	q := delivery.New(delivery.Options{})

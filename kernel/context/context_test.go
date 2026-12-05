@@ -454,6 +454,80 @@ func TestRunIdentityDoesNotConsumeInjections(t *testing.T) {
 	}
 }
 
+// With a main session ID set, injection-route deliveries reach only the main conversation: scheduled or one-off
+// conversations neither get nor record them, while pending or after the Web fallback, so they are not closed out as
+// delivered and the one carry after the fallback is left for the main conversation, which gets it under any cursor suffix.
+func TestInjectionsReachOnlyTheMainSession(t *testing.T) {
+	e := setup(t)
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error { p.MainSessionID = "th_main"; return nil })
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item := e.item(t, map[string]any{"title": "x"})
+	q := delivery.New(delivery.Options{})
+	later := delivery.New(delivery.Options{Now: func() time.Time { return time.Now().Add(31 * time.Minute) }})
+	mk := func(id string) {
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			_, _, err := q.Create(tx, domain.Delivery{ID: id, Item: item, Class: domain.DeliveryReminder, Route: delivery.RouteInject, Version: 1,
+				Content: domain.DeliveryContent{Title: "result"}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(id string) (d domain.Delivery) {
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { d, err = q.Get(tx, id); return }); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	sweep := func() {
+		if err := e.st.Update(bg, func(tx *store.Tx) error { _, err := later.Sweep(tx); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	others := func(id string) {
+		t.Helper()
+		for _, req := range []Request{{Session: "th_cron~1700000000000"}, {Session: "th_oneoff"}, {}} {
+			if r := e.build(t, req); len(r.Deliveries) != 0 {
+				t.Fatalf("session %q got deliveries: %+v", req.Session, r.Deliveries)
+			}
+		}
+		if d := get(id); len(d.Injections) != 0 {
+			t.Fatalf("injection recorded for a non-main session: %+v", d.Injections)
+		}
+	}
+
+	// Pending: a scheduled thread reads first; the sweep must not close the delivery out as delivered.
+	mk("d_pending")
+	others("d_pending")
+	sweep()
+	if d := get("d_pending"); d.State != domain.DeliveryFallbackWeb {
+		t.Fatalf("state after sweep = %s, want fallback_web", d.State)
+	}
+	// Back on the Web: the one remaining carry is still the main session's.
+	others("d_pending")
+	if r := e.build(t, Request{Session: "th_main~1700000000001"}); len(r.Deliveries) != 1 || r.Deliveries[0].ID != "d_pending" {
+		t.Fatalf("the main session must get it: %+v", r.Deliveries)
+	}
+	if d := get("d_pending"); len(d.Injections) != 1 || d.Injections[0].Session != "th_main~1700000000001" {
+		t.Fatalf("injections = %+v", d.Injections)
+	}
+
+	// Pending and read by the main session in time: closed out as delivered as before.
+	mk("d_main")
+	others("d_main")
+	if r := e.build(t, Request{Session: "th_main"}); len(r.Deliveries) != 1 || r.Deliveries[0].ID != "d_main" {
+		t.Fatalf("the main session must get it: %+v", r.Deliveries)
+	}
+	sweep()
+	if d := get("d_main"); d.State != domain.DeliveryDelivered {
+		t.Fatalf("state after sweep = %s, want delivered", d.State)
+	}
+}
+
 // ACT-BGG-03：事项上有排队中（算在途）的运行时，context 的事项条目与注入文本都给出在途运行提示。
 func TestInFlightRunIsHinted(t *testing.T) {
 	e := setup(t)
