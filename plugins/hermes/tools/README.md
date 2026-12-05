@@ -10,8 +10,15 @@ Tools and hooks run in Hermes' shared gateway process, so its cwd and environmen
 about identity is taken from there (design §11.5): every `apa` call names Hermes' key and the session on the command
 line, `apa --as <agent> --session <Hermes session_id> …` (`session.py`; `<agent>` is the `agent` setting, default
 `hermes`). Whether a call belongs to a background run is the kernel's to know (it knows which runs of this Agent are in
-flight); the plugin passes nothing about it. The working directory is the session's own, as Hermes froze it at session
-creation (for a run, the run's working directory).
+flight); the plugin passes nothing about it. The working directory is the session's own (`ctx.session_cwd()`; for a run,
+the run's working directory), and settings come from `ctx.get_config`.
+
+Every `apa` child gets a minimal environment, never the gateway's (which carries every provider key): `PATH`, `HOME`,
+`APA_HOME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `SSL_CERT_FILE`, `SSL_CERT_DIR` (`session.py` `env()`). The apa CLI reads
+`APA_HOME` and nothing else of APA from the environment; identity rides on `--as`.
+
+apa takes an id (or a search query) as the first argument after the command and knows no `--`, so a positional value
+that starts with `-` would pass for a flag: the tools refuse it before running apa.
 
 Registers toolset `apa`: `apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`,
 `apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_dispatch`, `apa_item_history`, and the read-tier set `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`. Every CLI tool runs `apa --as <agent> --session <Hermes session_id>`,
@@ -82,7 +89,11 @@ Hermes has no read-only file toolset, and task runs with `access: read` (brief, 
   the run directory, or the project checkout for `cwd: project_checkout`) and the APA run-directory root `<APA_HOME>/runs`;
   relative paths start at the working directory. No run directory reaches the gateway, so the whole runs root is readable,
   sibling runs included (the owner's choice: no environment variable for it); anything else is refused. A session with no
-  working directory is refused, never falling back to the process cwd. Nothing is truncated silently: every `apa_read_file` result carries `total_bytes`, `returned_bytes`, `offset`, `has_more` and `next_offset` (before `content`, so a host preview still shows them) and a `notice` when bytes are left. A path-only read is unchanged (up to 200 KB, `truncated` flag). `offset`/`limit` page any file (default 30000 bytes, at most 60000, never splitting a UTF-8 character); pages stay under Hermes' per-result spill threshold (100K chars), because a spilled result lands in `cache/spillover`, outside the run's directories, where the run cannot read it. For the kernel's materials file, `catalog=true` returns the kernel-written catalog (entries, time range, bytes, fields, a sample per material) and `material=<name>` returns one material: entries selected by `since`/`until` on its `time_fields` (since inclusive, until exclusive) and/or `from`/`to` entry numbers, paged by `limit` with `next_from`; a material without entries comes whole, paged by `offset`. Results are JSON with `ensure_ascii=False` (escaped CJK is six times longer). There is no write tool.
+  working directory is refused, never falling back to the process cwd. Secret-bearing files are refused by
+  `apa_read_file`, by the name asked for and by the name it resolves to: `.env` and `.env.*`, private keys and keystores
+  (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`), SSH identities (`id_rsa`, `id_ed25519`, ...),
+  credential stores (`.netrc`, `.pgpass`, `.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`) and JSON files named for
+  keys, tokens, secrets, credentials, auth or a service account; `apa_list_dir` still lists their names. Nothing is truncated silently: every `apa_read_file` result carries `total_bytes`, `returned_bytes`, `offset`, `has_more` and `next_offset` (before `content`, so a host preview still shows them) and a `notice` when bytes are left. A path-only read is unchanged (up to 200 KB, `truncated` flag). `offset`/`limit` page any file (default 30000 bytes, at most 60000, never splitting a UTF-8 character); pages stay under Hermes' per-result spill threshold (100K chars), because a spilled result lands in `cache/spillover`, outside the run's directories, where the run cannot read it. For the kernel's materials file, `catalog=true` returns the kernel-written catalog (entries, time range, bytes, fields, a sample per material) and `material=<name>` returns one material: entries selected by `since`/`until` on its `time_fields` (since inclusive, until exclusive) and/or `from`/`to` entry numbers, paged by `limit` with `next_from`; a material without entries comes whole, paged by `offset`. Results are JSON with `ensure_ascii=False` (escaped CJK is six times longer). There is no write tool.
 - `apa_item_update`: `apa item update <id> --spec <json> --reason ...`; the kernel judges it by Hermes' key and permission card.
 - `apa_material_commit`: `apa material commit [<id>] --from - --reason ... [--kind --title --project]`; the text travels on stdin, never in a shell. It only creates a pending revision the owner confirms.
 

@@ -1,8 +1,8 @@
 """Unit tests: the receipt hooks against a stand-in `apa` executable (test boundary only)."""
 import json
+import os
 import pathlib
 import stat
-import sys
 import time
 
 import pytest
@@ -25,18 +25,22 @@ class Ctx:
         self.hooks[name] = cb
 
 
+# Logs beside itself (the plugin hands apa a minimal environment, so no test variable gets through): log, log.as and
+# log.env (the environment variable names the call carried).
 FAKE = """#!/bin/sh
-python3 - "$@" <<'PY' >> "$APA_LOG"
+D=$(dirname "$0")
+python3 - "$D" "$@" <<'PY' >> "$D/log"
 import json, os, sys
-argv, glob = sys.argv[1:], {}
+d, argv, glob = sys.argv[1], sys.argv[2:], {}
 while argv[:1] and argv[0] in ("--as", "--session"):  # the global flags, before the command
     glob[argv[0]], argv = argv[1], argv[2:]
 print(json.dumps({"argv": argv, "session": glob.get("--session")}))
-open(os.environ["APA_LOG"] + ".as", "a").write(glob.get("--as", "") + "\\n")
+open(d + "/log.as", "a").write(glob.get("--as", "") + "\\n")
 PY
+{ env | cut -d= -f1 | tr '\\n' ' '; echo; } >> "$D/log.env"  # read here: the interpreter adds variables of its own on some systems
 echo "model must never see this"
-# exit codes queued in $APA_LOG.codes are consumed one per call
-if [ -s "$APA_LOG.codes" ]; then c=$(head -n1 "$APA_LOG.codes"); tail -n +2 "$APA_LOG.codes" > "$APA_LOG.codes.t"; mv "$APA_LOG.codes.t" "$APA_LOG.codes"; exit $c; fi
+# exit codes queued in log.codes are consumed one per call
+if [ -s "$D/log.codes" ]; then c=$(head -n1 "$D/log.codes"); tail -n +2 "$D/log.codes" > "$D/log.codes.t"; mv "$D/log.codes.t" "$D/log.codes"; exit $c; fi
 exit 0
 """
 
@@ -47,8 +51,6 @@ def apa(tmp_path, monkeypatch, settings):
     p.write_text(FAKE)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
     settings.apa_bin(p)
-    for k, v in {"APA_LOG": str(tmp_path / "log"), "APA_RECEIPT_LOG": str(tmp_path / "receipt.log")}.items():
-        monkeypatch.setenv(k, v)
     return tmp_path
 
 
@@ -198,8 +200,13 @@ def test_done_without_any_result_is_still_done(apa):  # the summary is the resul
     assert not {"--pr", "--commit", "--branch", "--link"} & set(argv)
 
 
+def receipt_log():
+    """<APA_HOME>/hermes-receipt.log (conftest points APA_HOME into the test's own directory)."""
+    return pathlib.Path(os.environ["APA_HOME"]) / "hermes-receipt.log"
+
+
 def log_lines(tmp, n, wait=5):
-    f = tmp / "receipt.log"
+    f = receipt_log()
     end = time.time() + wait
     while time.time() < end:
         if f.exists() and len(f.read_text().splitlines()) >= n:
@@ -255,7 +262,7 @@ def test_resend_gives_up_after_a_bounded_number_of_tries(apa, hooks):
         poke(hooks)
     time.sleep(1)
     assert len(calls(apa, 99, wait=0.5)) == 6  # 1 send + 5 re-sends
-    assert "gave up" in (apa / "receipt.log").read_text()
+    assert "gave up" in receipt_log().read_text()
 
 
 @pytest.mark.parametrize("prose", [

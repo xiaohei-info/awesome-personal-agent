@@ -17,9 +17,9 @@ _keys = {}          # Hermes session id -> session key whose kernel cursor this 
 _reinject = set()   # session ids whose next turn must inject the full summary again (after compaction)
 
 
-def _run(argv, out, slot, cwd):
+def _run(argv, out, slot, cwd, env):
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_SECS, cwd=cwd)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT_SECS, cwd=cwd, env=env)
         out[slot] = p.stdout.strip() if p.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         out[slot] = ""
@@ -47,8 +47,8 @@ def pre_llm_call(session_id="", is_first_turn=False, **_):
         jobs.append(["agents", "check"])
     out = [""] * len(jobs)
     # bare threads start with an empty context: read the session's scope here, on the hook's thread
-    cwd = session.session_cwd()
-    threads = [threading.Thread(target=_run, args=(session.argv(a, key), out, i, cwd), daemon=True) for i, a in enumerate(jobs)]
+    cwd, env = session.session_cwd(), session.env()
+    threads = [threading.Thread(target=_run, args=(session.argv(a, key), out, i, cwd, env), daemon=True) for i, a in enumerate(jobs)]
     for t in threads:
         t.start()
     for t in threads:

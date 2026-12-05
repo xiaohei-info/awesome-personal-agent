@@ -13,12 +13,17 @@ Candidate capture (design §11.2, appendix A.5): at `on_session_end` (turn level
   `oneshot`). The kernel no longer tells runs apart by credential, so this filter is the plugin's.
 - A turn that starts with an APA notice or wake message (`[APA ...]`, injected by the wake part) is not captured (logged as `apa_notice`): it is APA talking, and capturing it would loop the result back into the source pipeline. The owner's next turn is captured as usual.
 - APA blocks that sit inside an otherwise human turn (a notice or wake message merged after the owner's words, a quoted ledger increment or follow-up envelope) are cut out of both the user and the assistant text before sending. Only complete blocks are recognised (fixed head and tail); a free-form restatement by the assistant carries no marker and is left to the source pipeline to ignore.
-- Asynchronous and invisible: the POST runs in a detached helper process with all output discarded.
+- Asynchronous and invisible: the POST runs in a detached helper process with all output discarded. The helper gets the
+  plugin's minimal environment (`tools/session.py` `env()`), and the POST never follows a redirect: a 3xx is a refusal,
+  so the Agent's key is never sent to another host.
+- Blocks are found in one linear pass (heads are at most 200 characters, each tail is searched forward once), so a
+  turn full of unterminated `[APA` heads costs no more than reading it.
 - No forced continuation (`inject_message`, `continue`, ...); no judgment logic; any failure is swallowed.
 
 ## Failures are visible (appendix A.1)
 
-State dir `$APA_HERMES_CAPTURE_DIR` (default `$HERMES_HOME/apa-capture`): `capture.log` gets one line per failure (command, status/reason; no credentials, no conversation text).
+State dir `<Hermes home>/apa-capture` of the profile the hook runs for (Hermes' `get_hermes_home()`, resolved on every
+hook call and handed to the helper, so in a multi-profile gateway each profile keeps its own): `capture.log` gets one line per failure (command, status/reason; no credentials, no conversation text).
 Each failure is also noted as `{at, class}` (`failed.json`, newest 20; class is `kernel_unreachable`, `no_credentials`, `kernel_refused` or `plugin_error`) and rides in the `failures` field of the next request the kernel accepts, so the diagnostics page (`capture_failures`) shows latest time and class. Failures while the kernel is unreachable or no credential exists can only surface after a later successful request.
 Kernel answered but refused (4xx/5xx): not re-sent. Kernel unreachable: the request stays in `pending/` with its
 original key and the next hook after recovery re-sends it once; a refused re-send is treated as above.

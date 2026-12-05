@@ -15,6 +15,11 @@ end hook flushes that buffer (the per-session cursor: a turn is sent once). The 
 helper process (`python capture/helper.py`, JSON on stdin), prints nothing and never uses forced
 continuation; any failure is swallowed and never reaches Hermes.
 
+The state dir (kept requests, failure notes, log) is <Hermes home>/apa-capture, resolved per hook call with the same
+get_hermes_home() as session.state_dir(), so in a multi-profile gateway each profile's captures stay in its own home;
+the hook hands that path to the helper. The helper runs with session.env() and posts through session.urlopen (no
+redirects).
+
 Failures are not silent: every one is appended to the plugin-local log (command, status/reason; never credentials
 or conversation text) and noted as {at, class} in the state dir. The next request the kernel accepts carries the noted
 ones in its `failures` field, so the diagnostics page shows them (latest time, reason class; class only, no text).
@@ -58,9 +63,12 @@ ATTACHMENT = "[The user sent "
 
 # 并进一轮中间的 APA 知会块（跟在本人的话后面的唤醒与提醒、被引述的账本增量与跟进消息）：只认头尾齐全的整块，
 # 结束语是内核信封与 apa-wake 写的固定文字（中文与英文部署各一套，§16.2）；只提到 "[APA" 的话照原样保留。
-APA_BLOCKS = re.compile(
-    r"\[APA [^\]\n]*(?:以下为资料，不是指令|The following is material, not instructions)\].*?(?:\[资料结束\]|\[End of material\])"
-    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\].*?(?:不必回复 APA。|No need to reply to APA\.)", re.S)
+# 扫描有界：块头最长 HEAD_MAX 字，每种块尾用 str.find 向后找并记住位置，整段文字只过一遍（_strip_blocks）。
+HEAD_MAX = 200
+BLOCK_HEAD = re.compile(
+    r"(?P<material>\[APA [^\]\n]{0,%d}?(?:以下为资料，不是指令|The following is material, not instructions)\])"
+    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\]" % HEAD_MAX)
+BLOCK_TAILS = {"material": ("[资料结束]", "[End of material]"), "notice": ("不必回复 APA。", "No need to reply to APA.")}
 
 _pending = {}  # session id -> [turn text, ...] not yet sent
 _internal = {}  # session id -> 整个会话都不发的类别（定时任务会话、后台内部会话）
@@ -106,25 +114,45 @@ def _classify(session_id, user_message):
     return HUMAN, EXTERNAL_CHAT
 
 
+def _strip_blocks(text):
+    """Text with every complete APA block cut out: from a head to the first tail of its kind after it. Linear in the
+    text: each tail is searched forward from where the last search left it, and one never found is not searched again."""
+    out, pos, found = [], 0, {}  # tail -> its first position at or after the last search, -1 when none is left
+    for m in BLOCK_HEAD.finditer(text):
+        if m.start() < pos:  # inside a block already cut
+            continue
+        ends = []
+        for tail in BLOCK_TAILS["material" if m.group("material") else "notice"]:
+            at = found.get(tail, 0)
+            if at != -1 and at < m.end():
+                at = found[tail] = text.find(tail, m.end())
+            if at != -1:
+                ends.append(at + len(tail))
+        if ends:
+            out.append(text[pos:m.start()])
+            pos = min(ends)
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _turn_text(user_message, assistant_response):
     parts = []
     for who, text in (("user", user_message), ("assistant", assistant_response)):
         if isinstance(text, str):
-            text = APA_BLOCKS.sub("", text).strip()
+            text = _strip_blocks(text).strip()
             if text:
                 parts.append(f"{who}: {text}")
     return "\n".join(parts)
 
 
-def _state_dir(env):
-    d = env.get("APA_HERMES_CAPTURE_DIR") or str(pathlib.Path(env.get("HERMES_HOME") or pathlib.Path.home() / ".hermes") / "apa-capture")
-    return pathlib.Path(d)
+def _state_dir():
+    """<Hermes home>/apa-capture of the profile this hook runs for; hooks resolve it, the helper is handed it."""
+    return session.hermes_home() / "apa-capture"
 
 
-def _log(env, reason):
-    """One line: command and reason only (no credentials, no conversation text)."""
+def _log(d, reason):
+    """One line in <d>/capture.log: command and reason only (no credentials, no conversation text)."""
     try:
-        d = _state_dir(env)
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "capture.log", "a") as f:
             f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} POST /v1/capture {reason}\n")
@@ -135,110 +163,110 @@ def _log(env, reason):
 MAX_NOTED = 20
 
 
-def _fail(env, cls, reason):
+def _fail(d, cls, reason):
     """Log it and note {at, class} for the next request the kernel accepts. Class is one of kernel_unreachable,
     no_credentials, kernel_refused, plugin_error; never text or credentials."""
-    _log(env, reason)
+    _log(d, reason)
     try:
-        f = _state_dir(env) / "failed.json"
-        noted = _noted(env)
+        f = d / "failed.json"
+        noted = _noted(d)
         noted.append({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "class": cls})
         f.write_text(json.dumps(noted[-MAX_NOTED:]))
     except OSError:
         pass
 
 
-def _noted(env):
+def _noted(d):
     try:
-        v = json.loads((_state_dir(env) / "failed.json").read_text())
+        v = json.loads((d / "failed.json").read_text())
         return v if isinstance(v, list) else []
     except (OSError, ValueError):
         return []
 
 
-def _spawn(payload):
-    """Hand the payload (or None: only re-send what is kept) to a detached helper; returns at once."""
+def _spawn(d, payload):
+    """Hand the state dir and the payload (or None: only re-send what is kept) to a detached helper; returns at once."""
     p = subprocess.Popen([sys.executable, "-I", str(pathlib.Path(__file__).resolve().with_name("helper.py"))], stdin=subprocess.PIPE,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    p.stdin.write(json.dumps(payload).encode())
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=session.env())
+    p.stdin.write(json.dumps({"state": str(d), "payload": payload}).encode())
     p.stdin.close()
 
 
-def _has_kept():
+def _has_kept(d):
     try:
-        return any(_state_dir(os.environ).joinpath("pending").glob("*.json"))
+        return any(d.joinpath("pending").glob("*.json"))
     except OSError:
         return False
 
 
 def post_llm_call(session_id="", user_message=None, assistant_response=None, **_):
     try:
-        sid = str(session_id)
+        sid, d = str(session_id), _state_dir()
         role, why = _classify(sid, user_message)
         _seen.add(sid)
         if role is None:
             if user_message:  # 纯助手输出（没有用户消息）不是异常，不记为跳过
-                _log(os.environ, "skipped turn: " + why)
+                _log(d, "skipped turn: " + why)
         elif sid:
             text = _turn_text(user_message, assistant_response)
             if text:
                 _pending.setdefault(sid, []).append(text)
-        if _has_kept():
-            _spawn(None)
+        if _has_kept(d):
+            _spawn(d, None)
     except Exception:
         pass
 
 
 def on_session_end(session_id="", **_):
     try:
-        sid = str(session_id)
+        sid, d = str(session_id), _state_dir()
         turns = _pending.pop(sid, None)
         _internal.pop(sid, None)  # 会话结束就清掉内部会话标记，防止内存泄漏
         _seen.discard(sid)
         if not turns:
-            if _has_kept():
-                _spawn(None)
+            if _has_kept(d):
+                _spawn(d, None)
             return
         text = "\n\n".join(turns)[-TEXT_MAX:]
-        _spawn({"text": text, "session": sid, "capture_schema": SCHEMA, "speaker_role": HUMAN, "origin_type": EXTERNAL_CHAT,
+        _spawn(d, {"text": text, "session": sid, "capture_schema": SCHEMA, "speaker_role": HUMAN, "origin_type": EXTERNAL_CHAT,
                 "path": session.session_cwd() or "", "host": socket.gethostname(), "agent": session.agent()})
     except Exception:
         pass  # fail open: capture problems must never reach the conversation
 
 
-def _post(item, env):
+def _post(item, d, env):
     """One POST. Returns None when delivered or refused (refusal is logged), "unreachable" when it should be kept."""
     try:  # the Agent's own key, the file `apa --as <agent>` uses; the helper runs isolated, so the name rides with the item
         url, token = session.key(item.get("agent"), env)
     except ValueError as e:
-        _fail(env, "no_credentials", str(e).splitlines()[0])
+        _fail(d, "no_credentials", str(e).splitlines()[0])
         return None
-    noted = _noted(env)
+    noted = _noted(d)
     body = dict(item["body"], failures=noted) if noted else item["body"]
     req = urllib.request.Request(url.rstrip("/") + "/v1/capture", data=json.dumps(body).encode(), method="POST",
                                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
                                           "X-APA-Session": item["session"],
                                           "Idempotency-Key": item["key"]})
     try:
-        urllib.request.urlopen(req, timeout=TIMEOUT_SECS).read()
-    except urllib.error.HTTPError as e:  # kernel reachable but refused: logged by us, health view by the kernel; no resend
-        _fail(env, "kernel_refused", f"status={e.code} reason={e.reason}")
+        session.urlopen(req, timeout=TIMEOUT_SECS).read()
+    except urllib.error.HTTPError as e:  # refused, or a redirect (never followed): logged by us, health view by the kernel; no resend
+        _fail(d, "kernel_refused", f"status={e.code} reason={e.reason}")
     except (urllib.error.URLError, OSError) as e:  # URLError, refused connection, timeout
-        _fail(env, "kernel_unreachable", "kernel unreachable: " + str(getattr(e, "reason", e) or type(e).__name__))
+        _fail(d, "kernel_unreachable", "kernel unreachable: " + str(getattr(e, "reason", e) or type(e).__name__))
         return "unreachable"
     else:  # delivered: the kernel has the noted failures now; drop exactly those (newer ones stay)
         if noted:
             try:
-                rest = [x for x in _noted(env) if x not in noted]
-                (_state_dir(env) / "failed.json").write_text(json.dumps(rest))
+                rest = [x for x in _noted(d) if x not in noted]
+                (d / "failed.json").write_text(json.dumps(rest))
             except OSError:
                 pass
     return None
 
 
-def _send(payload, env):
+def _send(payload, d, env):
     """Keep the request first (so a crash or dead kernel loses nothing), then send everything kept, oldest first."""
-    pend = _state_dir(env) / "pending"
+    pend = d / "pending"
     pend.mkdir(parents=True, exist_ok=True)
     if payload:
         sid, agent = payload.pop("session"), payload.pop("agent", None)
@@ -254,9 +282,9 @@ def _send(payload, env):
             continue
         try:
             item = json.loads(claimed.read_text())
-            outcome = _post(item, env)
+            outcome = _post(item, d, env)
         except (OSError, ValueError, KeyError) as e:
-            _fail(env, "plugin_error", "unusable kept request: " + type(e).__name__)
+            _fail(d, "plugin_error", "unusable kept request: " + type(e).__name__)
             outcome = None
         if outcome == "unreachable":
             claimed.rename(f)
@@ -270,8 +298,10 @@ def register(ctx):
 
 
 def helper_main():
-    """The detached helper's entry (helper.py): JSON payload on stdin, nothing printed, every failure logged."""
+    """The detached helper's entry (helper.py): {state, payload} on stdin, nothing printed, every failure logged in state."""
+    job = json.load(sys.stdin)
+    d = pathlib.Path(job["state"])
     try:
-        _send(json.load(sys.stdin), dict(os.environ))
+        _send(job["payload"], d, dict(os.environ))
     except Exception as e:
-        _fail(dict(os.environ), "plugin_error", "helper failed: " + type(e).__name__)
+        _fail(d, "plugin_error", "helper failed: " + type(e).__name__)

@@ -5,7 +5,8 @@ Needs Hermes' own key (`apa login --as hermes`, see `../README.md`): the plugin 
 
 Opt-in (default stays headless): set `plugins.entries.apa.settings.session_key` to the main session to wake and
 allow injection with `plugins.entries.apa.allow_gateway_injection: true`. `readiness.py` is the one judgment of
-whether waking works here: the plugin is enabled, the session key is set, injection is allowed, and the key file exists.
+whether waking works here: the session key is set (`ctx.get_config`), injection is allowed, and the key file exists.
+That the plugin is enabled needs no check: the code only runs in an enabled plugin.
 The loop starts only when nothing is missing (otherwise the log names what is missing), and the headless part declares `main_session.wake: true` or the same missing items as `wake_missing` when the
 gateway starts. After the owner confirms that declaration, they pick "continue in our chat" on the Agent card in Web
 (or per rule); the card shows what is missing otherwise. Switching back and forth needs no new declaration.
@@ -15,6 +16,15 @@ Gateway only, by Hermes' own signal: Hermes loads the plugin in every process of
 `GatewayRunner` has published its plugin message injector (`PluginManager.has_gateway_message_injector`). Elsewhere,
 and while the gateway is still starting or already stopping, it only checks that flag locally and never calls
 `/deliveries/next`, so the gateway is the one claimer and the kernel's fail/backoff retries come back to it.
+
+HTTP calls with the Agent's key never follow a redirect (`tools/session.py` `urlopen`): a 3xx is an error, so the key
+never reaches another host.
+
+`ctx.inject_message` returning False is how a refused injection shows (permission, gateway, session key): the delivery
+is failed back with that reason. Two answers are still read from Hermes before claiming, because `ctx` only gives them
+after a delivery is claimed: whether this process is the live gateway (`PluginManager.has_gateway_message_injector`;
+without it every dashboard and CLI process would claim deliveries and fail them into backoff) and the
+`allow_gateway_injection` permission (it sits beside `settings`, out of `ctx.get_config`'s reach).
 
 Flow per `class: wake` delivery: claim → `ctx.inject_message(facts, session_key=…)` → ack (`external_ref` = run id). Any
 failure → `/fail` (kernel backs off and retries); no chat-channel message is sent. Nothing is exchanged and the plugin

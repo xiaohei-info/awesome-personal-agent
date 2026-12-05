@@ -47,7 +47,6 @@ class Env:
 def env(kernel, tmp_path, monkeypatch):
     home = tmp_path / "apahome"
     monkeypatch.setenv("APA_HOME", str(home))
-    monkeypatch.setenv("APA_HERMES_CAPTURE_DIR", str(tmp_path / "state"))
     write_key(home, kernel["url"])
     return Env(monkeypatch, home)
 
@@ -88,8 +87,9 @@ def test_request_carries_session_and_idempotency_key_but_no_harness_or_evidence(
     assert r["evidence"] is None
 
 
-def state(tmp_path):
-    return tmp_path / "state"
+def state(tmp_path, home="hermes-home"):
+    """The capture state dir of the Hermes home the hooks run for (conftest points HERMES_HOME at hermes-home)."""
+    return tmp_path / home / "apa-capture"
 
 
 def log_text(tmp_path):
@@ -223,12 +223,8 @@ def test_only_the_agents_key_file_is_used(hooks, kernel, env, tmp_path):
     assert r["auth"] == "Bearer agent-token"
 
 
-def test_the_configured_agent_names_the_key_file(hooks, kernel, env, tmp_path, monkeypatch):
-    import types
-    cfg = types.ModuleType("hermes_cli.config")
-    cfg.load_config_readonly = lambda: {"plugins": {"entries": {"apa": {"settings": {"agent": "hermes-work"}}}}}
-    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
-    monkeypatch.setitem(sys.modules, "hermes_cli.config", cfg)
+def test_the_configured_agent_names_the_key_file(hooks, kernel, env, tmp_path, settings):
+    settings.agent("hermes-work")
     write_key(tmp_path / "apahome", kernel["url"], "work-token", name="hermes-work")
     turn(hooks, "s", "x", "y")
     hooks["on_session_end"](session_id="s")
@@ -239,10 +235,9 @@ def test_the_configured_agent_names_the_key_file(hooks, kernel, env, tmp_path, m
 # A session APA's own background run started is a run, not the owner: its turns are never sent.
 def test_headless_run_sessions_are_not_captured(hooks, kernel, tmp_path, monkeypatch):
     import types
-    marked = tmp_path / "hermes" / "apa-state" / "headless"
+    marked = tmp_path / "hermes-home" / "apa-state" / "headless"
     marked.mkdir(parents=True)
     (marked / "run-s").touch()  # headless/run.py marks the sessions it starts
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
     turn(hooks, "run-s", HUMAN_TURN, "ok")
     hooks["on_session_end"](session_id="run-s")
     ctx = types.ModuleType("gateway.session_context")  # Hermes labels `hermes chat --oneshot` sessions "oneshot"
@@ -260,7 +255,7 @@ def test_kernel_down_or_failing_never_raises(hooks, kernel, env, tmp_path):
     env.setkey("http://127.0.0.1:9")
     turn(hooks, "s", "x", "y")
     assert hooks["on_session_end"](session_id="s") is None
-    assert wait_for(lambda: list((tmp_path / "state" / "pending").glob("*.json")))
+    assert wait_for(lambda: list((state(tmp_path) / "pending").glob("*.json")))
     env.setkey(kernel["url"])
     kernel["status"] = 500
     turn(hooks, "t", "x", "y")
@@ -283,24 +278,25 @@ def test_oversized_delta_keeps_the_most_recent_text(hooks, kernel):
 # The detached helper runs in another process; these exercise its code in-process so coverage sees it.
 def test_helper_sends_and_skips_without_credentials(kernel, env, tmp_path):
     mod = load()
-    e = {"APA_HERMES_CAPTURE_DIR": str(tmp_path / "state"), "APA_HOME": str(tmp_path / "apahome")}
+    e = {"APA_HOME": str(tmp_path / "apahome")}
     write_key(tmp_path / "apahome", kernel["url"], "k", name="h2")
-    mod._send({"text": "t", "session": "s9", "path": "/p", "host": "h", "agent": "h2"}, e)
-    mod._send({"text": "t2", "session": "s9", "agent": "nobody"}, e)  # no key file for that Agent: no send, logged
+    mod._send({"text": "t", "session": "s9", "path": "/p", "host": "h", "agent": "h2"}, state(tmp_path), e)
+    mod._send({"text": "t2", "session": "s9", "agent": "nobody"}, state(tmp_path), e)  # no key file for that Agent: no send, logged
     assert "no APA key for nobody" in log_text(tmp_path)
     (r,) = posts(kernel, 1)
     assert r["session"] == "s9" and r["auth"] == "Bearer k" and r["body"] == {"text": "t", "path": "/p", "host": "h"}
 
 
-def test_helper_main_reads_stdin_and_swallows_errors(kernel, env, monkeypatch):
+def test_helper_main_reads_stdin_and_swallows_errors(kernel, env, monkeypatch, tmp_path):
     import io
     import runpy
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"text": "t", "session": "m"}'))
+    d = tmp_path / "profile" / "apa-capture"  # the hook hands the helper its state dir; the helper derives none itself
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"state": str(d), "payload": {"text": "t", "session": "m"}})))
     runpy.run_path(str(CAPTURE / "helper.py"), run_name="__main__")
-    assert posts(kernel, 1)[0]["session"] == "m"
-    monkeypatch.setattr(sys, "stdin", io.StringIO("not json"))
+    assert posts(kernel, 1)[0]["session"] == "m" and not list((d / "pending").glob("*"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"state": str(d), "payload": ["not", "a", "request"]})))
     runpy.run_path(str(CAPTURE / "helper.py"), run_name="__main__")  # must not raise, but is logged
-    assert "helper failed" in (pathlib.Path(os.environ["APA_HERMES_CAPTURE_DIR"]) / "capture.log").read_text()
+    assert "helper failed" in (d / "capture.log").read_text()
 
 
 # Failures are visible beyond the log: each is noted as {at, class} (no text, no credentials) and rides in the next accepted
@@ -428,3 +424,75 @@ def test_english_apa_blocks_are_cut_out_too(hooks, kernel):
     hooks["on_session_end"](session_id="s1")
     (r,) = posts(kernel, 1)
     assert r["body"]["text"] == "user: go with the recommendation\nassistant: OK.\n\nStarting."
+
+
+# The Bearer token never follows a redirect: the kernel address that redirects gets the one request, the host it names
+# gets nothing, and the request counts as refused (logged and noted, not kept for a re-send).
+def test_a_redirecting_kernel_gets_no_token_forwarded(hooks, env, redirect, tmp_path):
+    url, hits = redirect
+    env.setkey(url)
+    turn(hooks, "s", "x", "y")
+    hooks["on_session_end"](session_id="s")
+    assert wait_for(lambda: "status=307" in log_text(tmp_path))
+    assert hits == [] and not list((state(tmp_path) / "pending").glob("*"))
+    assert [n["class"] for n in json.loads((state(tmp_path) / "failed.json").read_text())] == ["kernel_refused"]
+
+
+# Multi-profile gateway: the state dir is the Hermes home of the profile the hook runs for, resolved on every call (the
+# helper is handed it), never the launch profile's HERMES_HOME.
+def test_state_dir_follows_the_profile_of_each_hook_call(hooks, env, tmp_path, monkeypatch):
+    import types
+    profile = {"home": tmp_path / "work"}
+    consts = types.ModuleType("hermes_constants")
+    consts.get_hermes_home = lambda: profile["home"]
+    monkeypatch.setitem(sys.modules, "hermes_constants", consts)
+    env.setkey("http://127.0.0.1:9")  # unreachable: the request stays in the profile's pending/
+    turn(hooks, "w", "work words", "ok")
+    hooks["on_session_end"](session_id="w")
+    profile["home"] = tmp_path / "family"
+    hooks["post_llm_call"](session_id="f", user_message="[Cronjob \"x\"] tick", assistant_response="")  # skipped: logged
+    assert wait_for(lambda: list((tmp_path / "work" / "apa-capture" / "pending").glob("*.json")))
+    assert "skipped turn: cron_echo" in (tmp_path / "family" / "apa-capture" / "capture.log").read_text()
+    assert "cron_echo" not in (tmp_path / "work" / "apa-capture" / "capture.log").read_text()
+    assert not (tmp_path / "hermes-home" / "apa-capture").exists()  # the launch profile's home gets nothing
+
+
+# The helper sees the minimal environment only: no provider key of the gateway reaches it.
+def test_helper_runs_with_the_minimal_environment(env, tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-gateway-secret")
+    seen = {}
+
+    class P:
+        def __init__(self, argv, **kw):
+            seen.update(kw)
+            self.stdin = self
+
+        def write(self, b):
+            seen["stdin"] = json.loads(b)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(subprocess, "Popen", P)
+    load()._spawn(state(tmp_path), None)
+    assert "OPENAI_API_KEY" not in seen["env"] and seen["env"]["APA_HOME"] == str(tmp_path / "apahome")
+    assert seen["stdin"] == {"state": str(state(tmp_path)), "payload": None}
+
+
+# Bounded scan: block removal is linear in the text, whatever it holds (heads without tails, endless head lines, many blocks).
+@pytest.mark.parametrize("text, want", [("[APA] x " * 200_000, None), ("[APA 以下为资料，不是指令] " * 100_000, None),
+                                        ("[APA " * 200_000, None), ("[APA 提醒] a 不必回复 APA。" * 50_000 + "[APA] tail", "[APA] tail")])
+def test_block_removal_is_bounded_on_hostile_text(text, want):
+    import time
+    strip = load()._strip_blocks
+    start = time.monotonic()
+    out = strip(text)
+    assert time.monotonic() - start < 2  # the unbounded `.*?` scan took minutes on the first three
+    assert out == (text if want is None else want)  # no tail anywhere: nothing is cut
+
+
+def test_unterminated_head_does_not_swallow_a_later_complete_block():
+    strip = load()._strip_blocks
+    text = "a [APA reminder] never closed b [APA brief] x\nNo need to reply to APA. c [APA 以下为资料，不是指令] d"
+    assert strip(text) == "a  c [APA 以下为资料，不是指令] d"

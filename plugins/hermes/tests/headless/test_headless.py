@@ -30,7 +30,9 @@ def test_kernel_argv_per_tier_and_resume():
 def fake_apa(tmp_path, settings):
     out = tmp_path / "stdin.json"
     exe = tmp_path / "apa"
-    exe.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/argv\ncat > {out}\necho \"$FAKE_STDERR\" >&2\nexit ${{FAKE_EXIT:-0}}\n")
+    # knobs beside it (fake.stderr, fake.exit): the plugin hands apa a minimal environment
+    exe.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path}/argv\ncat > {out}\ncat {tmp_path}/fake.stderr >&2 2>/dev/null\n"
+                   f"exit $(cat {tmp_path}/fake.exit 2>/dev/null || echo 0)\n")
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     settings.apa_bin(exe)
     return tmp_path
@@ -100,10 +102,10 @@ def test_start_up_sync_retries_only_while_the_kernel_is_unreachable(fake_apa, mo
     monkeypatch.setattr(h.readiness, "current", lambda: [])
     monkeypatch.setattr(h, "_in_gateway", lambda: True)
     waits = []
-    monkeypatch.setenv("FAKE_EXIT", "7")
+    (fake_apa / "fake.exit").write_text("7")
     assert h._sync(sleep=waits.append)["exit_code"] == 7 and waits == [0, *h.RETRY_SECS]
     waits.clear()
-    monkeypatch.setenv("FAKE_EXIT", "4")
+    (fake_apa / "fake.exit").write_text("4")
     assert h._sync(sleep=waits.append)["exit_code"] == 4 and waits == [0]
 
 
@@ -143,8 +145,8 @@ def test_declared_command_runs_hermes_through_the_run_wrapper(monkeypatch, tmp_p
 
 
 def test_declare_passes_the_kernel_verdict_through(fake_apa, monkeypatch):
-    monkeypatch.setenv("FAKE_EXIT", "2")
-    monkeypatch.setenv("FAKE_STDERR", "bad declaration")
+    (fake_apa / "fake.exit").write_text("2")
+    (fake_apa / "fake.stderr").write_text("bad declaration")
     out = json.loads(load_headless()._declare({}))
     assert out["ok"] is False and out["exit_code"] == 2 and out["stderr"] == "bad declaration"
 
