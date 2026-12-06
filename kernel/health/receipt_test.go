@@ -102,3 +102,38 @@ func TestReceiptClearsOnlyOnSameCredentialAndCommandSuccess(t *testing.T) {
 		t.Fatalf("new rejection after success must show: %+v", v.ReceiptFailures)
 	}
 }
+
+// A rejection with no item (object = command name) clears after StaleAfter even though the same credential never
+// succeeds again (a one-off run credential); one on an item stays until the item ends or the credential succeeds.
+func TestItemlessReceiptClearsAfterStaleAfter(t *testing.T) {
+	e := newReceiptEnv(t)
+	err := e.x.Register(command.Spec{Name: "delegate.dispatch", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Receipt: true,
+		Object: func(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
+			var v struct{ Item string }
+			_ = json.Unmarshal(in, &v)
+			return authz.Object{ID: v.Item}, nil
+		},
+		Apply: func(*command.Ctx) (any, error) { return nil, domain.NewError(domain.CodeInvalidRequest, "bad dispatch", "fix") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "run:run_1", Via: domain.ViaCLI}, Level: authz.LevelDelegate}
+	for _, in := range []string{`{}`, `{"Item":"itm_open"}`} {
+		if _, err := e.x.Do(bg, command.Request{Identity: id, Command: "delegate.dispatch", Input: json.RawMessage(in)}); err == nil {
+			t.Fatal("dispatch should be rejected")
+		}
+	}
+	if v := e.collect(nil); len(v.ReceiptFailures) != 2 {
+		t.Fatalf("both rejections show while fresh: %+v", v.ReceiptFailures)
+	}
+	var v View
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		v, err = Collect(tx, Options{Deliveries: e.q, Now: func() time.Time { return t0.Add(StaleAfter) }})
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.ReceiptFailures) != 1 || v.ReceiptFailures[0].Object != "itm_open" || v.Healthy() {
+		t.Fatalf("only the item-bound rejection stays after StaleAfter: %+v", v.ReceiptFailures)
+	}
+}
