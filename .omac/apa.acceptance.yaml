@@ -743,13 +743,6 @@ flows:
           打开 Web 任务委派页查看子事项，再把它改派给 acc-work 名单内的另一执行者（先把该执行者加入名单）。
         expected: |-
           通过：能看到谁在干、干到哪、证据和跟进状态；改派后 assignee 更新且有 Event。失败：信息缺失。
-      - id: ACT-DLG-11
-        kind: business-action
-        step: 回执后可选核验
-        how: |-
-          在 Web 把 `delegation-verify` 包的规则切到 auto，MODEL_STUB 返回"存疑"，再执行一次带证据的回执。
-        expected: |-
-          通过：父事项生成决策请求交本人，不自动返工；规则为 observe 时只记录。失败：自动重派，或存疑被忽略。
 
   - id: flow-allowed-executors
     name: 项目限定的执行者是内核硬约束，任何入口都绕不过去
@@ -873,7 +866,7 @@ flows:
         how: |-
           运行 `APA_TOKEN=$OBS apa pack list`。
         expected: |-
-          通过：列出 brief、review、follow-up、decision-card、background-run、guideline-draft、agents-md、inbound-triage、delegation-verify。失败：缺任一内置包。
+          通过：列出 brief、review、follow-up、decision-card、background-run、guideline-draft、agents-md、inbound-triage。失败：缺任一内置包。
       - id: ACT-PACK-02
         kind: business-action
         step: 本地校验拒绝不合规的包

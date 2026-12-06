@@ -87,8 +87,8 @@ export const RULE_GROUP = ["clock_rules", "event_rules"] as const;
 export const RULE_CLASS = ["reminder", "action"] as const;
 
 /** 判断用途与内置模板：kernel/agents/direct/judge.go builtinUse（模板 → 用途） */
-export const JUDGE_USE = ["inbound_screen", "inbound_urgent", "capture_prescreen", "risk_screen", "delivery_defer", "followup_defer", "verify_gate"] as const;
-export const JUDGE_TEMPLATE = ["triage-screen", "triage-urgent", "capture-prescreen", "web-only-screening", "delivery-defer", "follow-up-defer", "delegation-screen"] as const;
+export const JUDGE_USE = ["inbound_screen", "inbound_urgent", "capture_prescreen", "risk_screen", "delivery_defer", "followup_defer"] as const;
+export const JUDGE_TEMPLATE = ["triage-screen", "triage-urgent", "capture-prescreen", "web-only-screening", "delivery-defer", "follow-up-defer"] as const;
 /** 判断后端、定案者、逐级结果：kernel/judgment/record/record.go */
 export const JUDGE_BACKEND = ["classifier", "chat"] as const;
 export const DECIDED_BY = ["classifier", "chat", "default"] as const;
@@ -129,7 +129,7 @@ export type DoctorCode = (typeof DOCTOR_CODE)[number];
 /** 内核生成的问题的类别码：kernel/domain/notice.go AskCode（Ask.code，设计 §6.3）。没有 code 的问题是旧格式，照原文显示。 */
 export const ASK_CODE = [
   "task_incomplete", "task_refused", "background_incomplete", "background_refused", "resume_refused", "rule_action_failed",
-  "source_auth_failed", "guideline_no_executor", "agentsmd_drift", "hosted_missing", "verify_delegation", "followup_rounds_used",
+  "source_auth_failed", "guideline_no_executor", "agentsmd_drift", "hosted_missing", "followup_rounds_used",
   "goal_wrap_up",
 ] as const;
 export type AskCode = (typeof ASK_CODE)[number];
@@ -180,11 +180,11 @@ export const EVENT_INTERNAL = [
 /** 材料 kind（内置写入策略见 kernel/policy/policy.go Default） */
 export const MATERIAL_KIND = ["minutes", "reference", "worknote", "requirement", "design", "guideline"] as const;
 /** 内置能力包：packs/ 下各目录 */
-export const PACK = ["brief", "review", "routine", "goal", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "delegation-verify"] as const;
+export const PACK = ["brief", "review", "routine", "goal", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage"] as const;
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "goal/goal-round", "guideline-draft/guideline-check", "delegation-verify/verify-report",
+  "routine/scheduled-routine", "goal/goal-round", "guideline-draft/guideline-check",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
 export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result",
@@ -195,5 +195,4 @@ export const PACK_BAND: Record<string, { low?: number; high?: number }> = {
   "triage-screen": { low: 0.15, high: 0.6 },
   "triage-urgent": { low: 0.15, high: 0.8 },
   "web-only-screening": { low: 0.2 },
-  "delegation-screen": { low: 0.2 },
 };

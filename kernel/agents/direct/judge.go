@@ -37,7 +37,6 @@ type Classifier interface {
 // 各内置判断模板的用途（§6.16）；其他判断型模板的用途取模板名。
 var builtinUse = map[string]string{
 	"triage-screen": "inbound_screen", "triage-urgent": "inbound_urgent", "web-only-screening": "risk_screen",
-	"delegation-screen": "verify_gate",
 }
 
 // JudgeCall 是一道判断题。四个部分（问法、判据、结构化输入、资料）对每一级都相同（§8.4）。

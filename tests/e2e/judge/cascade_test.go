@@ -5,7 +5,6 @@ package judge
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,9 +17,6 @@ import (
 
 func (f *fx) cls(subject string, p float64) {
 	f.Cls.Judge(modelstub.ClsJudge{Key: key(subject), PYes: pf(p)})
-}
-func (f *fx) clsErr(subject, code string) {
-	f.Cls.Judge(modelstub.ClsJudge{Key: key(subject), Error: code})
 }
 func (f *fx) chat(subject, answer string, sufficient bool) {
 	f.ModelStub.Judge(modelstub.ChatJudge{Key: key(subject), Answer: answer, Sufficient: &sufficient})
@@ -36,7 +32,7 @@ func (f *fx) one(subject string, extra ...func(*ev)) (srcEvent, judgment) {
 	return f.judgmentOf(f.write(e)[0])
 }
 
-// TestFlowAgentCascade 对应 flow-agent-cascade（ACT-CAS-01..26）。
+// TestFlowAgentCascade 对应 flow-agent-cascade（ACT-CAS-01..21）。
 func TestFlowAgentCascade(t *testing.T) {
 	f := setup(t)
 	f.installRelay()
@@ -509,7 +505,6 @@ func TestFlowAgentCascade(t *testing.T) {
 			{"packs/inbound-triage/prompts/triage-screen.md", "0.15", "0.60"},
 			{"packs/inbound-triage/prompts/triage-urgent.md", "0.15", "0.80"},
 			{"packs/decision-card/prompts/web-only-screening.md", "0.20", ""},
-			{"packs/delegation-verify/prompts/delegation-screen.md", "0.20", ""},
 		} {
 			fm := repoFile(t, w.file)
 			band := ""
@@ -532,122 +527,13 @@ func TestFlowAgentCascade(t *testing.T) {
 			}
 		}
 		// GET /packs 列出的包都在（实际路径以它为准）。
-		for _, name := range []string{"inbound-triage", "decision-card", "follow-up", "delegation-verify"} {
+		for _, name := range []string{"inbound-triage", "decision-card", "follow-up"} {
 			if !strings.Contains(f.APIRaw("GET", "/v1/packs", "", f.OBS).Body, name) {
 				t.Errorf("GET /packs 没有列出 %s", name)
 			}
 		}
 	})
 
-	const screenQ = "这份回执需要本人核实吗"
-	pair := func(name string) (parent, child string) {
-		r := f.apa(f.DEL, 0, "item", "add", "--kind", "task", "--title", name+"-parent", "--phase", "open", "--project", f.Projects["acc-open"])
-		parent = jsonMap(f.t, r.Stdout)["id"].(string)
-		d := f.apa(f.DEL, 0, "delegate", "--parent", parent, "--assignee", "work-host.cli", "--title", name+"-child")
-		child = jsonMap(f.t, d.Stdout)["id"].(string)
-		return
-	}
-	report := func(child string) {
-		f.apa(f.WRK, 0, "report", child, "--outcome", "done", "--summary", "已完成", "--link", "https://example.invalid/pr/1")
-	}
-	// verifyOutcome 等回执核实门控给出结论：返回判断记录（没有则 nil）与父事项上的核实决策请求。
-	verified := func(parent, child string) (*judgment, bool) {
-		var j *judgment
-		f.WaitFor(20*time.Second, func() bool {
-			js := f.judgmentsOf(child)
-			if len(js) > 0 {
-				j = &js[len(js)-1]
-				return true
-			}
-			return false
-		})
-		time.Sleep(1500 * time.Millisecond)
-		return j, f.item(parent)["ask"] != nil
-	}
-
-	f.step(t, "ACT-CAS-22 准备回执核实门控", func(t *testing.T) {
-		f.webOK("PATCH", "/rules/"+url.PathEscape("delegation-verify/event_rules/verify-report")+"/mode", `{"mode":"auto"}`, 200)
-		if !strings.Contains(f.webOK("GET", "/audit/events?limit=50&type=rule.mode_changed", "", 200), "verify-report") {
-			t.Error("没有对应的 rule.mode_changed Event")
-		}
-	})
-
-	f.step(t, "ACT-CAS-23 回执核实门控低于下限时不打扰本人", func(t *testing.T) {
-		f.reset()
-		f.cls(screenQ, 0.05)
-		parent, child := pair("cas23")
-		report(child)
-		j, ask := verified(parent, child)
-		if j == nil {
-			t.Fatal("没有判断记录")
-		}
-		eq(t, "use", j.Use, "verify_gate")
-		eq(t, "answer", j.Answer, "no")
-		eq(t, "decided_by", j.DecidedBy, "classifier")
-		if ask {
-			t.Error("父事项上不应有核实决策请求")
-		}
-	})
-
-	f.step(t, "ACT-CAS-24 回执核实门控高于下限时交本人核实", func(t *testing.T) {
-		f.reset()
-		f.cls(screenQ, 0.5)
-		before := len(f.runs("--category", "task"))
-		parent, child := pair("cas24")
-		report(child)
-		j, ask := verified(parent, child)
-		if j == nil {
-			t.Fatal("没有判断记录")
-		}
-		eq(t, "answer", j.Answer, "yes")
-		if !ask {
-			t.Error("父事项上应生成核实决策请求")
-		}
-		if n := len(f.judgeRequests()); n != 0 {
-			t.Errorf("MODEL_LOG 不应有真假判断类请求: %d", n)
-		}
-		if n := len(f.runs("--category", "task")); n != before {
-			t.Errorf("不应拉起任务型查证: %d → %d", before, n)
-		}
-	})
-
-	f.step(t, "ACT-CAS-25 回执核实门控各级未定时交本人核实", func(t *testing.T) {
-		f.reset()
-		f.clsErr(screenQ, "internal")
-		f.chat(screenQ, "no", false)
-		parent, child := pair("cas25")
-		report(child)
-		j, ask := verified(parent, child)
-		if j == nil {
-			t.Fatal("没有判断记录")
-		}
-		eq(t, "decided_by", j.DecidedBy, "default")
-		eq(t, "answer", j.Answer, "yes")
-		if !ask {
-			t.Error("各级未定应按保守默认交本人核实")
-		}
-	})
-
-	f.step(t, "ACT-CAS-26 两个端点都不可用时门控不运行，回执标未核验", func(t *testing.T) {
-		f.reset()
-		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint": null, "generate_endpoint": null}`, 200)
-		defer f.WireEndpoints()
-		parent, child := pair("cas26")
-		report(child)
-		time.Sleep(3 * time.Second)
-		if js := f.judgmentsOf(child); len(js) != 0 {
-			t.Errorf("不应有判断记录: %+v", js)
-		}
-		if f.item(parent)["ask"] != nil {
-			t.Error("不应有核实决策请求")
-		}
-		c := f.item(child)
-		eq(t, "子事项阶段", c["phase"], "done")
-		if !strings.Contains(mustJSON(c), "未核验") && !strings.Contains(mustJSON(f.audit(child, "")), "unverified") {
-			t.Errorf("回执应标未核验: %s", mustJSON(c))
-		}
-		f.webOK("PATCH", "/rules/"+url.PathEscape("delegation-verify/event_rules/verify-report")+"/mode", `{"mode":"observe"}`, 200)
-	})
 }
 
 func jsonEsc(s string) string {

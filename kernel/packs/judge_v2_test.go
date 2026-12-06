@@ -264,7 +264,6 @@ func TestBuiltinJudgeTemplatesUseV2Fields(t *testing.T) {
 	}
 	for _, w := range []want{
 		{"decision-card", "web-only-screening", 0.20, 0.20, "yes", true},
-		{"delegation-verify", "delegation-screen", 0.20, 0.20, "yes", false},
 	} {
 		p, _ := l.Get(w.pack)
 		m := p.Prompts[w.name].Meta

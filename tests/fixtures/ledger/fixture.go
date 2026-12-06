@@ -571,6 +571,7 @@ func (f *fx) item(id, phase, kind, title string, w *struct{ kind, ref string }, 
 
 // rulesState：六条内置规则的状态（hash 取自 v0.1.1 真实运行时的 rules_state，v0.1 内置包内容未变）。
 // 本人切换过：guideline-check observe→auto，verify-report observe→off；其余沿用包里的初始值。
+// handle-labelled 与 verify-report 所在的包已下线：这两行留作升级时账本里的孤儿规则行，升级后不列出、不执行、原样保留。
 func (f *fx) rulesState() {
 	type r struct{ key, pack, grp, id, mode, hash string }
 	rs := []r{

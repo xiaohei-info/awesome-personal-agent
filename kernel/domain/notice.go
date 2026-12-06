@@ -22,7 +22,6 @@ const (
 	AskGuidelineNoExecutor  AskCode = "guideline_no_executor" // 没有起草项目规范的执行者
 	AskAgentsMDDrift        AskCode = "agentsmd_drift"        // 仓库的 AGENTS.md 被手改；params.repo
 	AskHostedMissing        AskCode = "hosted_missing"        // 托管文档路径已不存在；params.path、params.repo
-	AskVerifyDelegation     AskCode = "verify_delegation"     // 委派回执完成，需要本人核实；params.title、params.low_confidence
 	AskFollowupRoundsUsed   AskCode = "followup_rounds_used"  // 跟进轮次用完；params.title、params.rounds
 	// AskGoalWrapUp asks whether a goal should keep going: its deadline passed, its end condition was reported met,
 	// or several rounds in a row made no progress. params.why is deadline, condition or idle; params.rounds is the
