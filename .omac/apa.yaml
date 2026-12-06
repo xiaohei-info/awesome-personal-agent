@@ -2710,7 +2710,6 @@ nodes:
     non_goals:
     - 不调用任何执行者
     - 不实现 handback（kernel-followmsg 负责）
-    - 不实现可选核验（kernel-verify 负责）
     - 除外呼调用器外不 import 网络或子进程库，不出现具体 harness、渠道、厂商名
     - 不直写其他模块的数据，模块协作经命令模型
     verification_commands:
@@ -4387,66 +4386,6 @@ nodes:
       producer: kernel-domain
       evidence_mode: artifact
     coverage_gate: 80
-- id: kernel-verify
-  worker: omac-worker-backend-2
-  blocked_by:
-  - kernel-rules
-  - kernel-delegation
-  - kernel-decisions
-  title: 委派结果核验
-  description: 产出 kernel-verify-module。
-  reviewer: omac-reviewer
-  contract:
-    objective: 回执后按规则调判断型初筛，存疑时在父事项生成决策请求交本人，不自动返工
-    non_goals:
-    - 默认 observe，切 auto 只在 Web
-    - 不自动重新委派
-    - 除外呼调用器外不 import 网络或子进程库，不出现具体 harness、渠道、厂商名
-    - 不直写其他模块的数据，模块协作经命令模型
-    verification_commands:
-    - go build ./...
-    - go test -count=1 ./kernel/proactive/verify/...
-    - go run ./tools/redline
-    integration_gates:
-    - name: kernel-verify-gate
-      layer: L1
-      source_of_truth:
-      - docs/solution-design.md#75-任务委派
-      delivery_goal: 回执后按规则调判断型初筛，存疑时在父事项生成决策请求交本人，不自动返工
-      covers:
-      - 委派结果核验
-      acceptance_refs:
-      - flow-delegate-recover
-      commands:
-      - go test -count=1 ./kernel/proactive/verify/... ./kernel/rules/... ./kernel/delegation/...
-        ./kernel/decisions/...
-    pr_base: main
-    acceptance_refs:
-    - flow-delegate-recover
-    source_of_truth:
-    - docs/solution-design.md#75-任务委派
-    scope_paths:
-    - kernel/proactive/verify/**
-    evidence_mode: fixture
-    produces:
-    - artifact_id: kernel-verify-module
-    consumes:
-    - artifact_id: kernel-rules-module
-      producer: kernel-rules
-      evidence_mode: artifact
-    - artifact_id: kernel-delegation-module
-      producer: kernel-delegation
-      evidence_mode: artifact
-    - artifact_id: kernel-decisions-module
-      producer: kernel-decisions
-      evidence_mode: artifact
-    - artifact_id: repo-ci-redline-tooling
-      producer: repo-ci-redline
-      evidence_mode: artifact
-    - artifact_id: kernel-domain-module
-      producer: kernel-domain
-      evidence_mode: artifact
-    coverage_gate: 80
 - id: kernel-delivery
   worker: omac-worker-backend-2
   blocked_by:
@@ -5780,71 +5719,6 @@ nodes:
       evidence_mode: artifact
     - artifact_id: cli-context-commands
       producer: cli-context
-      evidence_mode: artifact
-    - artifact_id: cli-packs-commands
-      producer: cli-packs
-      evidence_mode: artifact
-    - artifact_id: repo-ci-redline-tooling
-      producer: repo-ci-redline
-      evidence_mode: artifact
-    coverage_gate: 0
-- id: pack-delegation-verify
-  worker: omac-worker-backend-2
-  blocked_by:
-  - kernel-verify
-  - cli-delegation
-  - web-rules
-  - cli-packs
-  title: delegation-verify 内置包
-  description: 产出 pack-delegation-verify-pack。负责 1 个 business-action（flow-delegate-recover）。
-    行为测试放 tests/packs/delegation-verify，属配套文件。
-  reviewer: omac-reviewer
-  contract:
-    objective: delegation-verify 包响应 delegation.reported，判断型存疑时在父事项生成决策请求
-    non_goals:
-    - 初始 observe
-    - 不自动返工
-    - 能力包不含代码、命令和策略字段，mode 不能声明 auto
-    verification_commands:
-    - go run ./cli/apa pack validate packs/delegation-verify
-    - go test -count=1 ./tests/packs/delegation-verify/...
-    integration_gates:
-    - name: pack-delegation-verify-gate
-      layer: L1
-      source_of_truth:
-      - docs/appendix-c-capability-pack.md#c14-内置包声明的内容
-      - docs/solution-design.md#75-任务委派
-      delivery_goal: delegation-verify 包响应 delegation.reported，判断型存疑时在父事项生成决策请求
-      covers:
-      - ACT-DLG-11
-      acceptance_refs:
-      - flow-delegate-recover
-      commands:
-      - go test -count=1 ./tests/packs/delegation-verify/...
-    pr_base: main
-    acceptance_contributions:
-    - flow_id: flow-delegate-recover
-      action_ids:
-      - ACT-DLG-11
-    acceptance_refs:
-    - flow-delegate-recover
-    source_of_truth:
-    - docs/appendix-c-capability-pack.md#c14-内置包声明的内容
-    - docs/solution-design.md#75-任务委派
-    scope_paths:
-    - packs/delegation-verify/**
-    evidence_mode: fixture
-    produces:
-    - artifact_id: pack-delegation-verify-pack
-    consumes:
-    - artifact_id: kernel-verify-module
-      producer: kernel-verify
-      evidence_mode: artifact
-    - artifact_id: cli-delegation-commands
-      producer: cli-delegation
-      evidence_mode: artifact
-    - artifact_id: web-rules-page
-      producer: web-rules
       evidence_mode: artifact
     - artifact_id: cli-packs-commands
       producer: cli-packs
@@ -10364,7 +10238,6 @@ nodes:
   - pack-review
   - pack-follow-up
   - pack-decision-card
-  - pack-delegation-verify
   - pack-inbound-triage
   - pack-agents-md
   - pack-guideline-draft
@@ -10428,9 +10301,6 @@ nodes:
       evidence_mode: artifact
     - artifact_id: pack-decision-card-pack
       producer: pack-decision-card
-      evidence_mode: artifact
-    - artifact_id: pack-delegation-verify-pack
-      producer: pack-delegation-verify
       evidence_mode: artifact
     - artifact_id: pack-inbound-triage-pack
       producer: pack-inbound-triage
@@ -12063,7 +11933,6 @@ nodes:
   - cli-delegation
   - hermes-plugin-receipt
   - web-delegation
-  - pack-delegation-verify
   - hermes-plugin-capture
   - api-capture
   - e2e-env-baseline
@@ -12174,9 +12043,6 @@ nodes:
       evidence_mode: artifact
     - artifact_id: web-delegation-page
       producer: web-delegation
-      evidence_mode: artifact
-    - artifact_id: pack-delegation-verify-pack
-      producer: pack-delegation-verify
       evidence_mode: artifact
     - artifact_id: hermes-plugin-capture-plugin
       producer: hermes-plugin-capture
@@ -13781,7 +13647,6 @@ nodes:
     non_goals:
     - 不调用任何执行者
     - 不实现 handback（kernel-followmsg 负责）
-    - 不实现可选核验（kernel-verify 负责）
     - 除外呼调用器外不 import 网络或子进程库，不出现具体 harness、渠道、厂商名
     - 不直写其他模块的数据，模块协作经命令模型
     verification_commands:

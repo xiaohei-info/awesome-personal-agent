@@ -85,7 +85,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/stale"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/verify"
 	kprojects "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	kpurge "github.com/xiaohei-info/awesome-personal-agent/kernel/purge"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/resume"
@@ -305,18 +304,8 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if k.ret, err = retention.New(retention.Options{Store: st, Ingest: k.wh, Layout: l, Exec: x, RunRetention: cfg.RunRetention, IngestRetention: cfg.IngestRetention, JudgmentRetention: cfg.JudgmentRetention, KeepJudgments: cfg.JudgmentRetention == 0}); err != nil {
 		return nil, err
 	}
-	verifyAgent, err := verify.Handler(verify.Options{Store: st, Judge: judge})
-	if err != nil {
-		return nil, err
-	}
-	// 判断型：委派回执核验包（要求触发事项是委派子事项）走核验处理器，其余包的判断型模板只写判断记录。
-	genericJudge := rulejudge.Handler(judge)
-	judgeAgent := func(ctx context.Context, c rules.Call) error {
-		if pack, _, _ := strings.Cut(c.Rule, "/"); pack == "delegation-verify" {
-			return verifyAgent(ctx, c)
-		}
-		return genericJudge(ctx, c)
-	}
+	// 判断型：规则里的判断型模板只写判断记录。
+	judgeAgent := rulejudge.Handler(judge)
 	// call_agent 按模板类别分派：任务型与生成型由任务型服务处理，判断型见上。任务型服务要等调度器建好，闭包里再取。
 	var tk *task.Service
 	var hs *hosted.Service           // 托管型读取器的运行结果回到它；调度器建好后再赋值

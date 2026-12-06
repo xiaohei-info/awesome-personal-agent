@@ -1888,73 +1888,6 @@ nodes:
     requirement_refs:
     - REQ-G1-5
     coverage_gate: 80
-- id: delivery-verify-gate
-  worker: omac-worker-backend
-  blocked_by:
-  - cascade-engine
-  title: 回执核实门控题
-  description: 产出 delivery-verify-gate-delivery。负责 4 个 business-action（flow-agent-cascade）。要点：回执核实只问"需要本人核实吗"：低于下限不打扰，高于下限或各级未定交本人核实，两个端点都不可用时不运行并标"未核验"。
-  reviewer: omac-reviewer
-  contract:
-    objective: 交付回执核实门控题，使本节点负责的 4 条 business-action 在替身环境下按验收文档 expected 可复现通过
-    non_goals:
-    - 不改动本节点 objective 以外的业务模块语义；跨模块协作只经命令模型与已有 HTTP API
-    - 不新增本轮之外的命令、路由、事件类型或配置项；契约以附录 B/C 为准，与设计冲突时先提设计修改
-    - 不修改已被真实账本应用过的迁移；结构变更只经 ledger-schema-v3 或另起新迁移并在说明里写明
-    - 不在本节点实现其他节点负责的 action；需要时在 PR 说明里写明依赖
-    - 不为通过验收而接触真实模型端点、真实宿主、真实渠道账号或测试邮箱日历仓库（本轮只做替身验收）
-    verification_commands:
-    - go build ./...
-    - go run ./tools/redline
-    - go test -count=1 ./tests/conformance/ ./cli/serve/
-    - go test -count=1 ./kernel/proactive/...
-    integration_gates:
-    - name: delivery-verify-gate-gate
-      layer: L1
-      source_of_truth:
-      - docs/solution-design.md#89-各用途的不确定带与保守默认
-      - docs/solution-design.md#75-任务委派
-      delivery_goal: 回执核实门控题；实现了附录 B/C.14 中带【规划中（v0.2.0）】的哪个条目，就在同一 PR 去掉其标记（REQ-G1-5），对照测试通过
-      covers:
-      - ACT-CAS-23
-      - ACT-CAS-24
-      - ACT-CAS-25
-      - ACT-CAS-26
-      acceptance_refs:
-      - flow-agent-cascade
-      commands:
-      - go test -count=1 ./tests/conformance/ ./cli/serve/
-      - go test -count=1 ./kernel/proactive/...
-    pr_base: main
-    acceptance_contributions:
-    - flow_id: flow-agent-cascade
-      action_ids:
-      - ACT-CAS-23
-      - ACT-CAS-24
-      - ACT-CAS-25
-      - ACT-CAS-26
-    acceptance_refs:
-    - flow-agent-cascade
-    source_of_truth:
-    - docs/solution-design.md#89-各用途的不确定带与保守默认
-    - docs/solution-design.md#75-任务委派
-    scope_paths:
-    - kernel/proactive/verify/**
-    evidence_mode: fixture
-    produces:
-    - artifact_id: delivery-verify-gate-delivery
-      provides:
-      - id: receipt-verify-gate
-        ref: docs/solution-design.md#89-各用途的不确定带与保守默认
-    consumes:
-    - artifact_id: cascade-engine-delivery
-      producer: cascade-engine
-      evidence_mode: artifact
-      requires:
-      - judge-cascade
-    requirement_refs:
-    - REQ-G1-5
-    coverage_gate: 80
 - id: screening-v2
   worker: omac-worker-backend
   blocked_by:
@@ -5533,7 +5466,6 @@ nodes:
   - endpoint-config-split
   - cascade-engine
   - inbound-pipeline-v2
-  - delivery-verify-gate
   - fix.cascade-engine.600f13
   - fix.endpoint-config-split.1a33fa
   - fix.inbound-pipeline-v2.1189ac
@@ -5633,11 +5565,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - inbound-six-steps
-    - artifact_id: delivery-verify-gate-delivery
-      producer: delivery-verify-gate
-      evidence_mode: artifact
-      requires:
-      - receipt-verify-gate
     coverage_gate: 0
 - id: e2e-packs-screening
   worker: omac-worker-backend
@@ -8039,7 +7966,6 @@ nodes:
   - session-kind
   - wake-lease-recheck
   - cascade-engine
-  - delivery-verify-gate
   title: v0.1 替身版不回退：后台运行、无人值守约束、续接与任务型
   description: 产出 e2e-v01-background-flow-evidence。是 flow-bg-main-session、flow-bg-guards、flow-bg-task-runner、flow-bg-resume
     的唯一全流程 owner，并负责其中 26 个 v0.1 继承或跨模块 business-action。要点：真实宿主换 STUB_HARNESS、代码托管换本地仓库加录制事件、渠道换机器人替身；离不开真实依赖的断言注明由
@@ -8153,18 +8079,12 @@ nodes:
       evidence_mode: artifact
       requires:
       - judge-cascade
-    - artifact_id: delivery-verify-gate-delivery
-      producer: delivery-verify-gate
-      evidence_mode: artifact
-      requires:
-      - receipt-verify-gate
     coverage_gate: 0
 - id: e2e-v01-agents
   worker: omac-worker-backend
   blocked_by:
   - e2e-env-baseline
   - session-kind
-  - delivery-verify-gate
   - digest-exit
   - spot-check
   title: v0.1 替身版不回退：委派回收、简报、规范起草、AGENTS.md 与托管材料
@@ -8287,11 +8207,6 @@ nodes:
       requires:
       - session-kind-gate
       - plugin-session-kind
-    - artifact_id: delivery-verify-gate-delivery
-      producer: delivery-verify-gate
-      evidence_mode: artifact
-      requires:
-      - receipt-verify-gate
     - artifact_id: digest-exit-delivery
       producer: digest-exit
       evidence_mode: artifact
@@ -8426,7 +8341,6 @@ nodes:
   - judge-protocol-client
   - pack-loader-v2
   - cascade-engine
-  - delivery-verify-gate
   - screening-v2
   - inbound-pipeline-v2
   - capture-v2
@@ -8683,11 +8597,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - judge-cascade
-    - artifact_id: delivery-verify-gate-delivery
-      producer: delivery-verify-gate
-      evidence_mode: artifact
-      requires:
-      - receipt-verify-gate
     - artifact_id: screening-v2-delivery
       producer: screening-v2
       evidence_mode: artifact
@@ -11582,7 +11491,6 @@ nodes:
   - session-kind
   - wake-lease-recheck
   - cascade-engine
-  - delivery-verify-gate
   title: 'Fix e2e-v01-background: dfx-1222a3a43647'
   description: "Automatic fix for upstream defect(s) reported by release-gates.\n\n-
     [design-gap] anchors flow-bg-guards/ACT-BGG-04 (docs/solution-design.md#204-v020发布门槛)\n
@@ -11666,11 +11574,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - judge-cascade
-    - artifact_id: delivery-verify-gate-delivery
-      producer: delivery-verify-gate
-      evidence_mode: artifact
-      requires:
-      - receipt-verify-gate
     defect_refs:
     - dfx-1222a3a43647
     coverage_gate: 0

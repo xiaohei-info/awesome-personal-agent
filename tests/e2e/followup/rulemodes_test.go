@@ -490,8 +490,8 @@ func upgrade(t *testing.T) {
 			if !listed && strings.Contains(k, "/clock_rules/scheduled-") {
 				continue // 实例驱动的规则升级后不再列出（§7.3），启停在实例上
 			}
-			if !listed && k == "background-run/event_rules/handle-labelled" {
-				continue // 已下线的内置规则（决定 103）：包里没有了就不再列出、不再执行，账本里的行保留不改
+			if !listed && (k == "background-run/event_rules/handle-labelled" || k == "delegation-verify/event_rules/verify-report") {
+				continue // 已下线的内置规则（决定 103；交回核实包 2026-12-06 删除）：包里没有了就不再列出、不再执行，账本里的行保留不改
 			}
 			actionRules++
 			if a.Hash == b.Hash && a.Mode != b.Mode {

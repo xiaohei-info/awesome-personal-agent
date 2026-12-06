@@ -30,7 +30,7 @@ func (f *fx) delegate(parent, assignee string, extra ...string) string {
 	return idOf(f.t, f.apa(f.DEL, 0, args...).Stdout)
 }
 
-// TestFlowDelegateRecover 对应 flow-delegate-recover（ACT-DLG-01..11）：真实 Hermes 主会话委派，回执回到原事项。
+// TestFlowDelegateRecover 对应 flow-delegate-recover（ACT-DLG-01..10）：真实 Hermes 主会话委派，回执回到原事项。
 func TestFlowDelegateRecover(t *testing.T) {
 	f := setup(t, "")
 	defer f.flushEvidence("flow-delegate-recover-evidence.json")
@@ -229,28 +229,6 @@ func TestFlowDelegateRecover(t *testing.T) {
 		eq(t, "改派后 assignee", f.item(c10)["assignee"], "other-host.cli")
 		if len(f.events(c10, "item.updated")) == 0 {
 			t.Errorf("改派应有 Event")
-		}
-	})
-
-	f.step(t, "ACT-DLG-11 回执后可选核验", func(t *testing.T) {
-		stub := f.ModelStub
-		const mark = "请只依据资料段的回执自述和证据"
-		// observe：只记录。
-		p11 := f.add("acc-work", "DLG11-PARENT-QZK", "", "", "")
-		c11 := f.delegate(p11, "work-host.cli")
-		f.apa(f.WRK, 0, "report", c11, "--outcome", "done", "--summary", "已完成", "--pr", "https://example.invalid/acc/pr/11")
-		f.waitFor("observe 模式只记录“本来会做什么”", 30*time.Second, func() bool { return len(f.events(c11, "rule.observed")) > 0 })
-		eq(t, "observe 时父事项", f.phase(p11), "open")
-		// auto + MODEL_STUB 返回“存疑”。
-		stub.Reset()
-		stub.When(mark, replyJSON(`{"probability":0.2,"confidence":0.9}`))
-		f.webOK("PATCH", "/rules/"+"delegation-verify%2Fevent_rules%2Fverify-report"+"/mode", `{"mode":"auto"}`, 200)
-		p12 := f.add("acc-work", "DLG11B-PARENT-QZK", "", "", "")
-		c12 := f.delegate(p12, "work-host.cli")
-		f.apa(f.WRK, 0, "report", c12, "--outcome", "done", "--summary", "已完成", "--pr", "https://example.invalid/acc/pr/12")
-		f.waitFor("存疑时父事项生成决策请求交本人", 90*time.Second, func() bool { return f.phase(p12) == "needs_input" })
-		if kids := f.children(p12); len(kids) != 1 {
-			t.Errorf("不得自动返工/重派: 子事项 %v", kids)
 		}
 	})
 }

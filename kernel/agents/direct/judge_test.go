@@ -693,7 +693,7 @@ func TestBuiltinBandStartingValues(t *testing.T) {
 		low, high  float64
 	}{
 		{"inbound-triage", "triage-screen", 0.15, 0.60},
-		{"decision-card", "web-only-screening", 0.20, 0.20}, {"delegation-verify", "delegation-screen", 0.20, 0.20},
+		{"decision-card", "web-only-screening", 0.20, 0.20},
 	} {
 		pk, ok := ld.Get(w.pack)
 		if !ok {

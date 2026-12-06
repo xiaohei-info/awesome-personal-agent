@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -68,6 +69,7 @@ type env struct {
 	st     *store.Store
 	au     *auth.Auth
 	srv    *core.Server
+	eng    *rules.Engine
 	cookie *http.Cookie
 	csrf   string
 }
@@ -122,7 +124,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, st: st, au: au, srv: srv}
+	e := &env{t: t, st: st, au: au, srv: srv, eng: eng}
 	rec := e.do("POST", "/v1/auth/login", `{"password":"`+ownerPW+`"}`, nil)
 	if rec.Code != 200 {
 		t.Fatalf("login: %d %s", rec.Code, rec.Body)
@@ -423,6 +425,63 @@ func TestRuleModeFailureSemantics(t *testing.T) {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
+}
+
+// 已删除的内置包（交回核实 delegation-verify，附录 B.6）留在旧账本里的规则状态行与历史事件：
+// 重启对账不报错也不改它，GET /rules 不列、改模式 404，它监听的事件不再触发，历史事件照常可读。
+func TestRetiredPackRuleStateIsIgnored(t *testing.T) {
+	e := setup(t)
+	const legacy = "delegation-verify/event_rules/verify-report"
+	ctx := context.Background()
+	at := time.Now()
+	if err := e.st.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO rules_state (key, pack, grp, id, mode, hash) VALUES (?, 'delegation-verify', 'event_rules', 'verify-report', 'auto', 'h0')`, legacy); err != nil {
+			return err
+		}
+		for _, typ := range []string{rules.EvObserved, domain.EvRuleModeChanged} {
+			if _, err := eventlog.Append(tx, domain.Event{Type: typ, Object: "rule:" + legacy, Reason: "legacy", Payload: json.RawMessage(`{"rule":"` + legacy + `"}`),
+				Actor: domain.Actor{Type: domain.ActorSystem, Principal: "rule:" + legacy, Via: domain.ViaRule}, Basis: &domain.Basis{PolicyVersion: 1, RuleID: legacy}, At: at}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.eng.Reconcile(ctx); err != nil { // 升级后重启
+		t.Fatalf("reconcile with a retired rule row: %v", err)
+	}
+
+	rec := e.do("GET", "/v1/rules", "", e.bearer(auth.Observer))
+	if list := decode[struct{ Rules []rules.State }](t, rec).Rules; rec.Code != 200 || ruleOf(list, legacy).Key != "" || ruleOf(list, ruleKey).Key == "" {
+		t.Fatalf("GET /rules: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("PATCH", "/v1/rules/"+url.PathEscape(legacy)+"/mode", `{"mode":"off"}`, e.web); rec.Code != 404 {
+		t.Fatalf("PATCH retired rule: %d %s", rec.Code, rec.Body)
+	}
+
+	if err := e.st.Update(ctx, func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvDelegationReported, Object: "itm_child", Reason: "report", Payload: json.RawMessage(`{"outcome":"done"}`),
+			Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, At: at})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.eng.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.events(rules.EvObserved); len(got) != 1 || got[0].Reason != "legacy" {
+		t.Fatalf("retired rule fired or history lost: %+v", got)
+	}
+	if got := e.events(domain.EvRuleModeChanged); len(got) != 1 {
+		t.Fatalf("rule.mode_changed = %+v", got)
+	}
+	_ = e.st.View(ctx, func(tx *store.Tx) error {
+		if s, err := rules.List(tx); err != nil || ruleOf(s, legacy).Mode != rules.ModeAuto || ruleOf(s, legacy).Hash != "h0" {
+			t.Fatalf("legacy row rewritten: %+v %v", ruleOf(s, legacy), err)
+		}
+		return nil
+	})
 }
 
 // 评审阻塞项：非法 enabled 不能让 params 先落地再报错。
