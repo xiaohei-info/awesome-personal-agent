@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -374,54 +373,28 @@ func backlog(c *client.Ctx, args []string) error {
 		}
 		return call(c, "POST", "/source-events/"+args[0], body)
 	}
-	ids := []string{*src}
-	if *src == "" {
-		var list struct {
-			Sources []struct {
-				ID string `json:"id"`
-			} `json:"sources"`
-		}
-		if err := c.Do(context.Background(), "GET", "/sources", nil, &list); err != nil {
-			return err
-		}
-		ids = ids[:0]
-		for _, s := range list.Sources {
-			ids = append(ids, s.ID)
-		}
+	// One read across every source, by the same disposition the health view counts: chat capture is not in GET /sources.
+	q := url.Values{"limit": {"500"}}
+	if *src != "" {
+		q.Set("source", *src)
+	}
+	if *sortBy != "" {
+		q.Set("sort", *sortBy)
 	}
 	out := []json.RawMessage{}
-	for _, id := range ids {
-		for after := ""; ; {
-			var page struct {
-				Events    []json.RawMessage `json:"events"`
-				NextAfter int64             `json:"next_after"`
-			}
-			path := "/sources/" + url.PathEscape(id) + "/events?disposition=unjudged,expired&limit=500" + after
-			if *sortBy != "" {
-				path += "&sort=" + *sortBy
-			}
-			if err := c.Do(context.Background(), "GET", path, nil, &page); err != nil {
-				return err
-			}
-			out = append(out, page.Events...)
-			if page.NextAfter == 0 {
-				break
-			}
-			after = "&after=" + strconv.FormatInt(page.NextAfter, 10)
+	for {
+		var page struct {
+			Events    []json.RawMessage `json:"events"`
+			NextAfter int64             `json:"next_after"`
 		}
-	}
-	if *sortBy == "score" { // 各来源各自有序：合起来再按分数排一次（同分保持来源顺序），没有分数的在最后
-		score := func(e json.RawMessage) *float64 {
-			var v struct {
-				Score *float64 `json:"score"`
-			}
-			_ = json.Unmarshal(e, &v)
-			return v.Score
+		if err := c.Do(context.Background(), "GET", "/source-events/backlog?"+q.Encode(), nil, &page); err != nil {
+			return err
 		}
-		sort.SliceStable(out, func(i, j int) bool {
-			a, b := score(out[i]), score(out[j])
-			return a != nil && (b == nil || *a > *b)
-		})
+		out = append(out, page.Events...)
+		if page.NextAfter == 0 {
+			break
+		}
+		q.Set("after", strconv.FormatInt(page.NextAfter, 10))
 	}
 	return c.Print(map[string]any{"events": out, "total": len(out)})
 }

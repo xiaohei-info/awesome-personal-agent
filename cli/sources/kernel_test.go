@@ -514,11 +514,13 @@ func TestBacklogListAndRulesCommands(t *testing.T) {
 	dlg, obs := k.token(auth.Delegate), k.token(auth.Observer)
 	k.ownerOK("POST", "/v1/sources", `{"id":"src_hook","type":"webhook","source_type":"forge","config":{"scheme":"shared"}}`, nil)
 	if err := k.st.Update(context.Background(), func(tx *store.Tx) error {
-		for i, row := range []struct{ disp, reason string }{{"unjudged", "undecided"}, {"unjudged", ""}, {"expired", ""}, {"proposed", ""}} {
+		// The last one is a chat-capture increment: not in GET /sources, but counted by the health view's unjudged backlog.
+		for i, row := range []struct{ disp, reason, source string }{{"unjudged", "undecided", "src_hook"}, {"unjudged", "", "src_hook"}, {"expired", "", "src_hook"},
+			{"proposed", "", "src_hook"}, {"unjudged", "model_unavailable", "capture:prj_inbox"}} {
 			if _, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link, occurred_at,
 				correlation_keys, sender, sender_verified, disposition, item, attach_state, unjudged_reason, rejudges)
-				VALUES ('dd', ?, ?, 'src_hook', 'r', 't', 's', '', '', '', 1, '[]', '', 0, ?, '', '', ?, 0)`,
-				"e"+strconv.Itoa(i), "e"+strconv.Itoa(i), row.disp, row.reason); err != nil {
+				VALUES ('dd', ?, ?, ?, 'r', 't', 's', '', '', '', 1, '[]', '', 0, ?, '', '', ?, 0)`,
+				"e"+strconv.Itoa(i), "e"+strconv.Itoa(i), row.source, row.disp, row.reason); err != nil {
 				return err
 			}
 		}
@@ -532,15 +534,32 @@ func TestBacklogListAndRulesCommands(t *testing.T) {
 		Events []struct {
 			Disposition    string
 			UnjudgedReason string `json:"unjudged_reason"`
+			SourceID       string `json:"source_id"`
 		}
 	}
 	decode(t, k.apa(obs, "source", "backlog", "list"), &list)
-	if list.Total != 3 || len(list.Events) != 3 || list.Events[0].UnjudgedReason != "undecided" || list.Events[1].UnjudgedReason != "" {
+	if list.Total != 4 || len(list.Events) != 4 || list.Events[0].UnjudgedReason != "undecided" || list.Events[1].UnjudgedReason != "" ||
+		list.Events[3].SourceID != "capture:prj_inbox" {
 		t.Fatalf("list: %+v", list)
+	}
+	var unjudged int
+	if err := k.st.View(context.Background(), func(tx *store.Tx) error {
+		evs, err := runner.Unjudged(tx)
+		unjudged = len(evs)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if listed := list.Total - 1; listed != unjudged { // one of the four is expired
+		t.Fatalf("backlog list shows %d unjudged, the health view counts %d", listed, unjudged)
 	}
 	decode(t, k.apa(obs, "source", "backlog", "list", "--source", "src_hook"), &list)
 	if list.Total != 3 {
 		t.Fatalf("list --source: %+v", list)
+	}
+	decode(t, k.apa(obs, "source", "backlog", "list", "--source", "capture:prj_inbox"), &list)
+	if list.Total != 1 {
+		t.Fatalf("list --source capture: %+v", list)
 	}
 
 	if r := k.apa(obs, "source", "backlog", "rules"); r.code != domain.ExitPermissionDenied {
@@ -548,7 +567,7 @@ func TestBacklogListAndRulesCommands(t *testing.T) {
 	}
 	var res struct{ Attached, Disposed, Remaining int }
 	decode(t, k.apa(dlg, "source", "backlog", "rules"), &res)
-	if res.Attached != 0 || res.Disposed != 0 || res.Remaining != 3 {
+	if res.Attached != 0 || res.Disposed != 0 || res.Remaining != 4 {
 		t.Fatalf("rules: %+v", res)
 	}
 	// ACT-BKL-16：影子打分同为一档；没有判断端点时被拒，退出码 6，不外呼（noJudge 一调就 panic）。
