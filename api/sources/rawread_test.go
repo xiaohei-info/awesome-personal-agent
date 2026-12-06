@@ -338,7 +338,7 @@ func TestAttachedMessageFollowsTheKeysSourceScope(t *testing.T) {
 }
 
 // 列表预览与诊断路由（口子 1、3、4、5）：外部钥匙的事件列表按档位裁（摘录 500 字、元信息不给正文与清单、没给的 403）；
-// 外发预览、原始请求体、被拒行只给 Web 与内部钥匙；来源列表只列给了的来源，且不带命令、配置、凭据路径与游标。
+// 外发预览、原始请求体、被拒行、跨来源的积压只给 Web 与内部钥匙；来源列表只列给了的来源，且不带命令、配置、凭据路径与游标。
 func TestExternalKeyListsAndDiagnosticsFollowItsScopes(t *testing.T) {
 	e := setup(t)
 	e.registerRaw("src_ex", "src_meta", "src_hidden")
@@ -371,7 +371,7 @@ func TestExternalKeyListsAndDiagnosticsFollowItsScopes(t *testing.T) {
 		}
 	}
 	internal := e.token(auth.Observer)
-	for _, p := range []string{"/v1/source-events/" + hidden + "/outbound-preview", "/v1/sources/src_ex/ingests", "/v1/sources/src_ex/rejects"} {
+	for _, p := range []string{"/v1/source-events/" + hidden + "/outbound-preview", "/v1/sources/src_ex/ingests", "/v1/sources/src_ex/rejects", "/v1/source-events/backlog"} {
 		if r := e.do(key, "GET", p, ""); r.Code != 403 {
 			t.Errorf("external key %s: %d %s", p, r.Code, r.Body)
 		}

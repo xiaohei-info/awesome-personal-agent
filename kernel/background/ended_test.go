@@ -63,7 +63,7 @@ func (e *env) stopsOn(item string) []domain.Event {
 }
 
 // 事项结束即停运行（§13.6）：所属事项被放弃时，子事项上在跑的运行被停下、排队的被取消，各在自己的事项经过里留一条
-// run.stopped（谁结束的、哪个事项、什么阶段）；子事项阶段不变。
+// run.stopped（谁结束的、哪个事项、什么阶段）；没做完的委派子事项随之放弃（任务委派的同事务回调，§7.5）。
 func TestEndingAnItemStopsRunsUnderIt(t *testing.T) {
 	e := setup(t, 0)
 	e.svc.Attach(e.x)
@@ -79,7 +79,6 @@ func TestEndingAnItemStopsRunsUnderIt(t *testing.T) {
 	if !ok || q.Run.State != domain.RunQueued {
 		t.Fatalf("second run should be queued: %+v", q.Run)
 	}
-	kidBefore := e.item(running)
 
 	e.must(owner, "item.transition", map[string]any{"id": parent, "to": domain.PhaseDropped, "reason": "redone elsewhere"})
 	got := map[string]domain.RunState{}
@@ -102,8 +101,8 @@ func TestEndingAnItemStopsRunsUnderIt(t *testing.T) {
 			t.Fatalf("the record says who ended which item: %s by %+v", es[0].Payload, es[0].Actor)
 		}
 	}
-	if c := e.item(running); c.Phase != kidBefore.Phase {
-		t.Fatalf("the child keeps its phase: %s -> %s", kidBefore.Phase, c.Phase)
+	if c := e.item(running); c.Phase != domain.PhaseDropped {
+		t.Fatalf("the unfinished child is dropped with its parent: %s", c.Phase)
 	}
 	// 已终态的事项再收到命令不再记。
 	e.must(owner, "item.update", map[string]any{"id": parent, "title": "ship it later"})

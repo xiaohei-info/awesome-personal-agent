@@ -196,6 +196,7 @@ func Register(x *command.Executor, o Options) error {
 			return err
 		}
 	}
+	x.InTx(dropOnParentEnd) // before closeDispatches, which then ends the dispatches of the items it dropped
 	x.InTx(closeDispatches)
 	x.OnCommit(func(c command.Commit) {
 		if !settlers[c.Command] || c.Object == "" {
@@ -718,7 +719,66 @@ const (
 	ReasonChildrenFailed = "delegated items ended without finishing"
 	// ReasonGoalContinues: the parent is a goal; its delegated items ended and it goes back to open, not review.
 	ReasonGoalContinues = "delegated items ended; the goal keeps going"
+	// ReasonParentEnded: the parent item was closed (done or dropped) while this delegated item was still unfinished.
+	ReasonParentEnded = "parent item ended"
 )
+
+// dropOnParentEnd is an in-transaction hook (§7.5): when the command moved an item into done or dropped, every
+// delegated item under it (through delegated children, at any depth) that is still unfinished is dropped in the same
+// transaction with ReasonParentEnded, under the caller who closed the parent. Nobody waits for that work any more;
+// left open it would stay in the delegations list and the health view's stalled delegations for good. The runs on
+// them were already stopped by the background module's own hook (§13.6); reverting the parent does not reopen them.
+func dropOnParentEnd(c *command.Ctx) error {
+	var queue []string
+	seen := map[string]bool{}
+	for _, e := range c.Events() {
+		if seen[e.Object] || !items.Ended(e) {
+			continue
+		}
+		seen[e.Object] = true
+		it, err := items.Get(c.Tx, e.Object)
+		if err != nil {
+			return err
+		}
+		if it.Phase.Terminal() { // not moved back within the same command
+			queue = append(queue, it.ID)
+		}
+	}
+	for ; len(queue) > 0; queue = queue[1:] {
+		kids, err := items.DelegationChildren(c.Tx, queue[0])
+		if err != nil {
+			return err
+		}
+		for _, id := range kids {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			queue = append(queue, id)
+			k, err := items.Get(c.Tx, id)
+			if err != nil || k.Phase.Terminal() {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			_, _, snap, err := items.Revise(c.Tx, id, "transition", c.Now(), func(it *domain.Item) error {
+				it.Phase, it.WaitingOn = domain.PhaseDropped, nil
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := command.Bump(c.Tx, id); err != nil { // not the command's object: its version is bumped here
+				return err
+			}
+			if _, err := c.Emit(domain.Event{Type: domain.EvItemPhaseChanged, Object: id, Reason: ReasonParentEnded, Payload: snap}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // settleNoop 是无事可做时的占位对象：被拒绝的命令要留痕，留痕需要对象；它只占一行版本，不是事项。
 const settleNoop = "delegation:settle"

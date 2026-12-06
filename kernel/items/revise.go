@@ -41,6 +41,19 @@ func Revise(tx *store.Tx, id, op string, at time.Time, f func(*domain.Item) erro
 	return
 }
 
+// Ended reports whether e is an item event that moved its item from a live phase into done or dropped (read from the
+// before and after snapshots of this package's event payload). Modules that act when an item ends read it here.
+func Ended(e domain.Event) bool {
+	var p struct {
+		Before *struct{ Phase domain.Phase } `json:"before"`
+		Item   *struct{ Phase domain.Phase } `json:"item"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil || p.Before == nil || p.Item == nil {
+		return false
+	}
+	return !p.Before.Phase.Terminal() && p.Item.Phase.Terminal()
+}
+
 // ChainDepth 返回事项最近一条事件的链路深度，供命令管线之外写事件的模块沿用（§14.9）。
 func ChainDepth(tx *store.Tx, id string) (int, error) { return lastDepth(tx, id) }
 

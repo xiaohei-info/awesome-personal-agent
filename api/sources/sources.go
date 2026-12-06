@@ -218,6 +218,7 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/score", MaxBody: 1 << 10, Handler: a.backlogScore})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/rejudge", MaxBody: 1 << 10, Handler: a.backlogRejudge})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/restorable", Handler: readable(a.restorable)})
+		r.Handle(core.Route{Method: "GET", Path: "/source-events/backlog", Handler: readable(a.backlog)})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/{id}/outbound-preview", Handler: readable(a.outboundPreview)})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/restore", MaxBody: 1 << 10, Handler: a.restore})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/ignore", MaxBody: 1 << 14, Handler: a.ignoreBatch})
@@ -1135,6 +1136,57 @@ func (a *api) restorable(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return err
 	}); err != nil {
 		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, out)
+}
+
+// backlog lists the backlog (unjudged and expired) across every source, or one with ?source=, by the same disposition
+// the health view counts (§15.2): chat capture and sources that are no longer registered are not missed. Paging and
+// sort=score are those of GET /sources/{id}/events. The original content of every source is in it, so external keys
+// read each source's events instead.
+func (a *api) backlog(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	if err := internalOnly(p, "the backlog across sources"); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	after, limit, err := pageParams(q)
+	if err != nil {
+		return err
+	}
+	bySort, src := q.Get("sort"), q.Get("source")
+	if bySort != "" && bySort != "score" {
+		return invalid("sort is not valid", "use sort=score, or leave it out for the order the events arrived in")
+	}
+	ds := []domain.Disposition{domain.DispositionUnjudged, domain.DispositionExpired}
+	var next int64
+	out := map[string]any{}
+	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
+		if src != "" && !inbound.IsCaptureSource(src) {
+			if _, err := registry.Get(tx, src); err != nil {
+				return err
+			}
+		}
+		if bySort == "score" {
+			scrd, n, err := scoredPage(tx, src, ds, after, limit)
+			if err != nil {
+				return err
+			}
+			next = n
+			out["events"], err = viewScored(tx, scrd, scopeFull)
+			return err
+		}
+		evs, n, err := runner.EventPage(tx, src, ds, after, limit)
+		if err != nil {
+			return err
+		}
+		next = n
+		out["events"], err = viewEvents(tx, evs, scopeFull)
+		return err
+	}); err != nil {
+		return err
+	}
+	if next != 0 {
+		out["next_after"] = next
 	}
 	return core.WriteJSON(w, http.StatusOK, out)
 }

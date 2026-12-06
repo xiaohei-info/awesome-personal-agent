@@ -38,7 +38,7 @@ const RuleFallbackReason = "rule content changed, back to observe"
 // 同时实现 List 的（加载器本身）还用来把模型告警的模板归到判断端点或生成端点。
 type PackHealth interface{ Health() []packs.Rejection }
 
-// StaleAfter 是只能按时间收尾的告警（没有对象可看现状的熔断、其他健康告警、外呼超时）在没有新的同类告警时保留多久。
+// StaleAfter 是只能按时间收尾的告警（没有对象可看现状的熔断、没有事项的回执被拒、其他健康告警、外呼超时）在没有新的同类告警时保留多久。
 const StaleAfter = 24 * time.Hour
 
 // Options 配置汇总；Deliveries 必填，Packs 为空表示没有加载器（该信号恒为空）。
@@ -381,7 +381,7 @@ func queueHealth(s proc.QueueStat) QueueHealth {
 
 // alerts 一遍读完 health.alert 并按来源分到各信号，分类只在这里（熔断由 chain.Trips 读，来源与能力包各有专属信号）：
 // 模型调用失败（kind=screening、followup、decision-card）→ 模型不可用，所属端点之后成功即清除；规则回退 observe，之后该规则切过模式即清除；
-// 回执与捕获被拒（kind=receipt）→ 回执与捕获失败，同凭据同命令成功或事项已终结即清除；其余 → 通用告警，对象已处理或过了 StaleAfter 即清除。
+// 回执与捕获被拒（kind=receipt）→ 回执与捕获失败，同凭据同命令成功或事项已终结即清除，没有事项的过了 StaleAfter 清除；其余 → 通用告警，对象已处理或过了 StaleAfter 即清除。
 // es is every health.alert in order (readAlerts).
 func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time, ph PackHealth) (model []ModelIssue, rules []RuleFallback, receipts []ReceiptFailure, other []OtherAlert, lags []ClockLag, err error) {
 	for _, en := range es {
@@ -426,7 +426,7 @@ func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time, ph PackHealth) (mo
 		}
 	}
 	if model, err = recovered(tx, model, ph); err == nil {
-		if receipts, err = receiptsOpen(tx, receipts); err == nil {
+		if receipts, err = receiptsOpen(tx, receipts, now); err == nil {
 			if rules, err = fallbacksOpen(tx, rules); err == nil {
 				other, err = othersOpen(tx, other, now)
 			}
@@ -452,10 +452,16 @@ func readAlerts(tx *store.Tx) ([]eventlog.Entry, error) {
 // receiptsOpen 去掉已清除的回执与捕获告警：告警之后同一凭据又成功执行过同一命令（一次即清除），或被拒回执所指的事项已终结
 // （回执已无处可交，事后再成功的机会不会出现）。另一凭据或另一命令的成功不算。成功以命令管线为 Receipt 命令留下的最近成功标记为凭，
 // 调用方带不带幂等键都一样。
+// A rejection with no item (the object is the command name, e.g. an unattached dispatch with a bad request) has no item
+// whose end could clear it, and the same credential may never send that command again (a one-off run credential from
+// before decision 121 never can): like other alerts without an object to look at, it clears after StaleAfter.
 // shortcut: 每条告警一次查询，告警很多时按凭据与命令合并查询。
-func receiptsOpen(tx *store.Tx, rs []ReceiptFailure) ([]ReceiptFailure, error) {
+func receiptsOpen(tx *store.Tx, rs []ReceiptFailure, now time.Time) ([]ReceiptFailure, error) {
 	var open []ReceiptFailure
 	for _, r := range rs {
+		if r.Object == r.Command && now.Sub(r.at) >= StaleAfter {
+			continue
+		}
 		ok, err := command.SucceededSince(tx, r.Credential, r.Command, r.at)
 		if err == nil && !ok {
 			ok, err = terminal(tx, r.Object)

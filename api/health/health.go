@@ -267,7 +267,7 @@ func build(v khealth.View, rejudgeDays int) Report {
 		backlogSig,
 		sig("rule_fallbacks", len(v.RuleFallbacks), "a rule fell back to observe after its content changed and its mode has not been set since",
 			"re-review the rule in Web", ids(v.RuleFallbacks, func(f khealth.RuleFallback) string { return f.Rule })),
-		sig("receipt_failures", len(v.ReceiptFailures), "a receipt or capture was rejected by the kernel (exit 2, 4 or 23), has not succeeded since for that credential and command, and its item has not ended",
+		sig("receipt_failures", len(v.ReceiptFailures), "a receipt or capture was rejected by the kernel (exit 2, 4 or 23), has not succeeded since for that credential and command, and its item has not ended; a rejection without an item clears after 24 hours",
 			"audit page; credential or basis problems go to settings, a receipt turned needs_input is handled in decision todos",
 			ids(v.ReceiptFailures, func(r khealth.ReceiptFailure) string { return r.Object })),
 		sig("other_alerts", len(v.OtherAlerts), "a health alert without a dedicated signal was recorded in the last 24 hours, such as a failed rule action or a run that was not started, and its object has not been handled since; each notice has a stable code",
