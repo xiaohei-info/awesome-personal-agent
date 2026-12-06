@@ -319,6 +319,54 @@ func TestGoalParentReturnsToOpenNotReview(t *testing.T) {
 	e.consistent(t)
 }
 
+// Closing a parent drops its unfinished delegated items (at any depth) in the same command, under the closer and with
+// ReasonParentEnded; finished ones and unrelated items are left alone, and their running dispatches end (§7.5).
+func TestParentEndDropsUnfinishedDelegations(t *testing.T) {
+	e := setup(t)
+	parent := e.parent(t, "")
+	done := e.delegate(t, e.as("DEL"), parent, workHost)
+	e.must(t, e.as("WRK"), "delegate.report", rep(done, "done", Evidence{Link: "https://x/1"}))
+	live := e.delegate(t, e.as("DEL"), parent, workHost)
+	asks := e.delegate(t, e.as("DEL"), parent, workHost)
+	e.must(t, e.as("WRK"), "item.update", map[string]any{"id": asks, "ask": map[string]any{"question": "which?", "free_text": true}})
+	e.must(t, e.as("WRK"), "item.transition", map[string]any{"id": asks, "to": "needs_input", "reason": "need owner"})
+	grand := e.delegate(t, e.as("DEL"), live, workHost) // live is now waiting on it
+	other := e.delegate(t, e.as("DEL"), e.parent(t, ""), workHost)
+	e.must(t, e.as("WRK"), "delegate.dispatch", map[string]any{"id": live, "session": "s9"})
+
+	e.must(t, owner, "item.transition", map[string]any{"id": parent, "to": "done", "reason": "shipped another way"})
+	for _, id := range []string{live, asks, grand} {
+		if got := e.item(t, id); got.Phase != domain.PhaseDropped || got.WaitingOn != nil {
+			t.Fatalf("%s after the parent ended = %+v", id, got)
+		}
+	}
+	if got := e.item(t, done); got.Phase != domain.PhaseDone {
+		t.Fatalf("finished child changed: %+v", got)
+	}
+	if got := e.item(t, other); got.Phase != domain.PhaseOpen {
+		t.Fatalf("unrelated delegation changed: %+v", got)
+	}
+	dropped := map[string]bool{}
+	for _, ev := range e.events(t) {
+		if ev.Type == domain.EvItemPhaseChanged && ev.Reason == ReasonParentEnded {
+			if ev.Actor.Principal != "owner" {
+				t.Fatalf("cascade actor = %+v", ev.Actor)
+			}
+			dropped[ev.Object] = true
+		}
+	}
+	if len(dropped) != 3 {
+		t.Fatalf("cascade events = %v", dropped)
+	}
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		if ds, err := Running(tx); err != nil || len(ds) != 0 {
+			t.Fatalf("dispatches still running: %+v %v", ds, err)
+		}
+		return nil
+	})
+	e.consistent(t)
+}
+
 func TestBlockedReportHandsParentBackAndIsRecorded(t *testing.T) {
 	e := setup(t)
 	parent := e.parent(t, "")

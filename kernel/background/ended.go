@@ -31,7 +31,7 @@ type Stopper interface {
 func (s *Service) stopOnEnd(c *command.Ctx) error {
 	seen := map[string]bool{}
 	for _, e := range c.Events() {
-		if seen[e.Object] || !endedBy(e) {
+		if seen[e.Object] || !items.Ended(e) {
 			continue
 		}
 		seen[e.Object] = true
@@ -47,18 +47,6 @@ func (s *Service) stopOnEnd(c *command.Ctx) error {
 		}
 	}
 	return nil
-}
-
-// endedBy 认出一条把事项从非终态带进终态的事项事件（载荷里的前后快照，items 的事件载荷）。
-func endedBy(e domain.Event) bool {
-	var p struct {
-		Before *struct{ Phase domain.Phase } `json:"before"`
-		Item   *struct{ Phase domain.Phase } `json:"item"`
-	}
-	if json.Unmarshal(e.Payload, &p) != nil || p.Before == nil || p.Item == nil {
-		return false
-	}
-	return !p.Before.Phase.Terminal() && p.Item.Phase.Terminal()
 }
 
 func (s *Service) stopUnder(c *command.Ctx, ended domain.Item) error {
