@@ -27,6 +27,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -137,7 +138,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, instances.Module,
-		items.Module, executors.Module, proc.Module, rules.Module, delegation.Module, delivery.Module, wake.Module, attention.Module, Module} {
+		items.Module, executors.Module, proc.Module, rules.Module, delegation.Module, delivery.Module, wake.Module, attention.Module, materials.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +153,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	e.now.Store(t0.UnixNano())
 	e.x = command.New(st, e.clock)
 	kinds := items.NewKinds()
-	for _, err := range []error{Register(e.x), projects.Register(e.x), items.Register(e.x, kinds), executors.Register(e.x, executors.Options{Owner: "owner"}), rules.Register(e.x),
+	for _, err := range []error{Register(e.x), projects.Register(e.x), materials.Register(e.x), items.Register(e.x, kinds), executors.Register(e.x, executors.Options{Owner: "owner"}), rules.Register(e.x),
 		delegation.Register(e.x, delegation.Options{Owner: "owner", OnError: func(_ command.Commit, err error) { t.Errorf("delegation: %v", err) }})} {
 		if err != nil {
 			t.Fatal(err)

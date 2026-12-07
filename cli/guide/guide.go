@@ -95,7 +95,7 @@ Finding things: the ledger is the user's work context. Read it in steps; every r
   not in memory: apa material commit <guideline id> --from - --reason <why> (no guideline yet: --kind guideline --title <t>
   --project <id>). The user confirms it in the Web UI before it applies.
   The guideline is the project description: apa context gives it in the project block, only a pointer when the checkout's
-  AGENTS.md is already the current rendering, the text otherwise (over 32KB: apa material show <id>). AGENTS.md is rendered
+  AGENTS.md is already the current rendering, the text otherwise (over 64KB: apa material show <id>). AGENTS.md is rendered
   from it, so never edit that file by hand: commit a guideline revision naming the PR in --reason, and once the user confirms
   it run apa agents sync on the PR branch and commit the rendered file.
 
