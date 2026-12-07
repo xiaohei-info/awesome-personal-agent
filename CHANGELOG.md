@@ -2,6 +2,32 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.5
+
+Compared with 0.2.4:
+
+### Agents and delegation
+
+- **Reminders for your next chat reach only your main session.** When "Main session ID" is set on the Executors page, deliveries set to come up in the next chat are carried only into that conversation; a scheduled task or one-off thread of the same Agent no longer reads them first, which used to count them as delivered or use up the one carry after they fell back to Web. Nothing changes without a main session ID.
+- **Hand-backs rejected without an item stop alerting after 24 hours.** A rejected report that names no item (for example an unattached `delegate.dispatch`) used to keep its alert red forever; it now clears after the usual 24-hour stale period. Item-bound rejections clear as before.
+- **Closing a parent item drops its unfinished delegations.** When an item moves into `done` or `dropped`, every unfinished delegation item beneath it, at any depth, is dropped in the same step with the reason "parent item ended", and running dispatches end with it.
+- **The verification gate on hand-backs is removed.** The `delegation-verify` pack, its `verify_gate` judgment and the `verify_delegation` question are gone: a parent whose delegated items have all finished already goes to you for acceptance, so the extra check duplicated it.
+
+### Hermes plugin
+
+- **The `apa` plugin runs with a tighter footprint.** Every `apa` child process gets a minimal environment (`PATH`, `HOME`, `APA_HOME`, locale, `TZ`, `TMPDIR`, certificate variables only), requests that carry the key never follow redirects, the capture directory is per Hermes profile (`<Hermes home>/apa-capture`), and `read_file` refuses files that hold secrets (`.env*`, private keys, credential files).
+
+### Diagnostics
+
+- **The backlog list and the health count agree.** `apa source backlog list` now reads the backlog across all sources, including chat-capture events, through the new `GET /source-events/backlog`, so it matches the unjudged count on the health view.
+
+### Upgrade notes
+
+- No ledger structure change (still version 20) and no migration.
+- **Removed: the delegation verification gate.** Nothing is rewritten: the old `delegation-verify/event_rules/verify-report` rule state stays in the ledger but is no longer listed or run (`PATCH /rules/{id}/mode` on it returns 404), and old `rule.observed` events, `verify_gate` judgment records and `verify_delegation` questions still read, shown with the raw id or generic wording. If you relied on the extra check before a parent went to review, review the delegated results at the parent's acceptance step instead.
+- Hermes plugin: `APA_HERMES_CAPTURE_DIR` and `APA_RECEIPT_LOG` are no longer read (capture state is always under the Hermes home of the hook's profile; the receipt log is always `<APA_HOME>/hermes-receipt.log`). `apa` children no longer inherit `APA_URL`, `APA_TOKEN` or other gateway variables. Reinstall the plugin and restart the Hermes gateway after upgrading.
+- Report-rejection alerts without an item older than 24 hours disappear on the first read after the upgrade. Delegations left open under an already ended parent are not changed.
+
 ## 0.2.4
 
 Compared with 0.2.3:
