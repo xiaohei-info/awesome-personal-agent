@@ -4,6 +4,7 @@ import { locale, useT } from "../../app/i18n";
 import { useSession } from "../../app/session";
 import { LongText } from "../../app/ui";
 import { When } from "../briefs/ScheduleCard";
+import { ExecutorPick } from "../executors/ExecutorPick";
 import { DAYS, browserZone, parseCron, toCron, type Days } from "../briefs/schedule";
 import { strings as briefStrings } from "../briefs/strings";
 import type { Item } from "./ItemsPage";
@@ -13,7 +14,9 @@ import { strings } from "./strings";
 // 目标（设计 §6.3、§7.3「目标跟进」，界面设计 §9.4）：普通事项「升为目标」，目标详情顶部是收敛后的最新状态与跟进频率。
 // 升为目标是两步写入：POST /items/{id}/promote（item.promote）改类型与目标说明，再 POST /instances 建 goal 包的跟进安排
 // （参数 goal 指向这个目标）；第二步失败时目标已升好，卡片上显示「还没设跟进频率」，可在这里补设。
-// 调整频率是 PATCH /instances/{id} 整体替换参数（只换 schedule），暂停与恢复是 PATCH enabled。历次跟进是子事项，复用子事项区。
+// 调整是 PATCH /instances/{id} 整体替换参数（换 schedule 与 executor，其余原样带回），暂停与恢复是 PATCH enabled。历次跟进是子事项，复用子事项区。
+// Who runs each round (parameter executor) uses the same picker as briefs and routines: a round is a task-type run, so it
+// can go to an executor not on the APA host (crossHost, §13.6).
 
 /** 不能升为目标的类型：委派跟随父事项、简报由包写、目标本身，以及每轮跟进。 */
 const NOT_PROMOTABLE = new Set(["goal", "goal_round", "delegation", "brief"]);
@@ -29,7 +32,21 @@ interface GoalSpec {
   idle_rounds?: number;
   state?: { status?: string; strategy?: string; next_focus?: string; at?: string };
 }
-interface Schedule { id: string; enabled: boolean; params: { goal?: string; schedule?: string } & Record<string, unknown> }
+interface Schedule { id: string; enabled: boolean; params: { goal?: string; schedule?: string; executor?: string } & Record<string, unknown> }
+
+/** The clock rule of each round (pack goal); the picker previews "follow the rule" by it. */
+const GOAL_RULE = "goal/clock_rules/goal-round";
+
+/** Who runs each round: the schedule parameter executor; unset follows the rule or the daily executor. */
+function RoundExecutor({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  return <ExecutorPick runner="task" value={value} onChange={onChange} rule={GOAL_RULE} crossHost />;
+}
+
+/** Schedule parameters with executor set, or without the key when it is empty (follow the default); the rest is kept. */
+function withExecutor(params: Record<string, unknown>, executor: string): Record<string, unknown> {
+  const rest = Object.fromEntries(Object.entries(params).filter(([k]) => k !== "executor"));
+  return executor ? { ...rest, executor } : rest;
+}
 
 /** 定时的两个控件（哪几天、几点），与简报、例行任务同一套写法（CRON_TZ=浏览器时区）。 */
 function Cadence({ days, time, onDays, onTime }: { days: Days; time: string; onDays: (d: Days) => void; onTime: (t: string) => void }) {
@@ -54,6 +71,7 @@ export function PromoteGoal({ item, onDone }: { item: Item; onDone: () => Promis
   const [time, setTime] = useState("09:00");
   const [standing, setStanding] = useState(!item.deadline);
   const [until, setUntil] = useState(item.deadline ? item.deadline.slice(0, 10) : "");
+  const [executor, setExecutor] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const path = "/items/" + encodeURIComponent(item.id);
@@ -68,7 +86,7 @@ export function PromoteGoal({ item, onDone }: { item: Item; onDone: () => Promis
         deadline: standing ? null : until ? deadlineValue(until, null, offset) : item.deadline ?? null,
         reason: t.reason,
       });
-      await api.post("/instances", { pack: "goal", params: { goal: item.id, schedule: toCron(days, time, browserZone()) } });
+      await api.post("/instances", { pack: "goal", params: withExecutor({ goal: item.id, schedule: toCron(days, time, browserZone()) }, executor) });
       setOpen(false);
     } catch (x) {
       setErr(x);
@@ -92,6 +110,7 @@ export function PromoteGoal({ item, onDone }: { item: Item; onDone: () => Promis
       <form className="panel stack" onSubmit={submit}>
         <label>{t.watch} <textarea rows={3} value={watch} placeholder={t.watchHint} required onChange={(e) => setWatch(e.target.value)} /></label>
         <Cadence days={days} time={time} onDays={setDays} onTime={setTime} />
+        <RoundExecutor value={executor} onChange={setExecutor} />
         <fieldset>
           <legend>{t.stop}</legend>
           <label><input type="radio" name="goal-stop" checked={!standing} onChange={() => setStanding(false)} /> {t.byDate}</label>
@@ -118,6 +137,7 @@ export function GoalCard({ item }: { item: Item }) {
   const [editing, setEditing] = useState(false);
   const [days, setDays] = useState<Days>("*");
   const [time, setTime] = useState("09:00");
+  const [executor, setExecutor] = useState("");
   const [err, setErr] = useState<unknown>(null);
 
   const load = useCallback(async () => {
@@ -131,6 +151,7 @@ export function GoalCard({ item }: { item: Item }) {
     const p = sched?.params.schedule ? parseCron(sched.params.schedule) : null;
     setDays(p?.days ?? "*");
     setTime(p?.time ?? "09:00");
+    setExecutor(sched?.params.executor ?? "");
     setEditing(true);
   };
   const run = async (fn: () => Promise<unknown>) => {
@@ -145,8 +166,8 @@ export function GoalCard({ item }: { item: Item }) {
   };
   const schedule = () => toCron(days, time, browserZone());
   const save = () => run(() => sched
-    ? api.patch("/instances/" + encodeURIComponent(sched.id), { params: { ...sched.params, schedule: schedule() } })
-    : api.post("/instances", { pack: "goal", params: { goal: item.id, schedule: schedule() } }));
+    ? api.patch("/instances/" + encodeURIComponent(sched.id), { params: withExecutor({ ...sched.params, schedule: schedule() }, executor) })
+    : api.post("/instances", { pack: "goal", params: withExecutor({ goal: item.id, schedule: schedule() }, executor) }));
   const ended = ["done", "dropped"].includes(item.phase);
 
   return (
@@ -169,6 +190,7 @@ export function GoalCard({ item }: { item: Item }) {
         {sched === undefined ? null : editing ? (
           <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
             <Cadence days={days} time={time} onDays={setDays} onTime={setTime} />
+            <RoundExecutor value={executor} onChange={setExecutor} />
             <div className="actions">
               <button type="submit" className="primary">{t.save}</button>
               <button type="button" onClick={() => setEditing(false)}>{t.cancel}</button>

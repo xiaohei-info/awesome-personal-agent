@@ -22,7 +22,7 @@ function server(items: It[], instances: Record<string, unknown>[]) {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     if (method !== "GET") calls.push({ method, url, body });
     if (url === "/v1/projects") return json(200, { projects: [] });
-    if (url === "/v1/executors") return json(200, { executors: [] });
+    if (url.startsWith("/v1/executors")) return json(200, { executors: [{ id: "exe-a", kind: "external-cli", harness: "a", label: "exe-a" }, { id: "far-b", kind: "remote-agent", harness: "b", label: "far-b", host: "far", remote: true }], selected: { executor: "exe-a", source: "default" } });
     if (url === "/v1/host-clock" || url.startsWith("/v1/clock")) return json(200, { utc_offset: "+00:00" });
     if (url === "/v1/instances" && method === "GET") return json(200, { instances, agent_ready: true });
     if (url === "/v1/instances" && method === "POST") {
@@ -109,7 +109,7 @@ describe("目标", () => {
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "PATCH", url: "/v1/instances/ins_g", body: { enabled: false } }));
     expect(await within(card).findByRole("button", { name: "恢复" })).toBeInTheDocument();
 
-    await user.click(within(card).getByRole("button", { name: "调整频率" }));
+    await user.click(within(card).getByRole("button", { name: "调整跟进" }));
     await user.selectOptions(within(card).getByLabelText("多久跟一次"), "1");
     await user.click(within(card).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(s.calls.at(-1)?.method).toBe("PATCH"));
@@ -117,6 +117,12 @@ describe("目标", () => {
     expect(p.goal).toBe("g");
     expect(p.executor).toBe("exe-a"); // 其余参数原样带回
     expect(p.schedule).toMatch(/0 9 \* \* 1$/);
+
+    // A round can go to an executor on another machine (§13.6): the choice is written to the schedule parameter executor
+    await user.click(within(card).getByRole("button", { name: "调整跟进" }));
+    await user.selectOptions(await within(card).findByRole("combobox", { name: /执行者/ }), "far-b");
+    await user.click(within(card).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect((s.calls.at(-1)!.body as { params: Record<string, string> }).params.executor).toBe("far-b"));
   });
 
   it("还没设跟进频率的目标可以补设", async () => {
