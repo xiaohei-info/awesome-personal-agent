@@ -2,6 +2,22 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.7
+
+Compared with 0.2.6:
+
+### Agents and guidelines
+
+- **Project guideline inline cap raised to 64 KB, with file handoff for remote runs.** Inline project guidelines injected into runs now allow up to 64 KB (previously 32 KB). When a remote run's guideline still exceeds the cap, the kernel writes the full text to `guideline.md` in the run directory and passes its path and byte length in the prompt instead of truncating or omitting it.
+
+### Web UI
+
+- **Consistent overdue highlighting across Today, Items, Projects, and Detail views.** Open items planned before today are now highlighted with the same overdue emphasis as deadline-overdue items across the Today page (including narrow viewports where the past-due planned label was previously hidden), item lists, project views, and item details, matching the Calendar view's overdue count.
+
+### Upgrade notes
+
+- No ledger structure change (still version 20) and no migration.
+
 ## 0.2.6
 
 Compared with 0.2.5. Version 0.2.5 was never published as a GitHub Release, so 0.2.6 includes every change listed under 0.2.5 below, plus the following fixes.
