@@ -2,6 +2,26 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.6
+
+Compared with 0.2.5. Version 0.2.5 was never published as a GitHub Release, so 0.2.6 includes every change listed under 0.2.5 below, plus the following fixes.
+
+### Diagnostics
+
+- **`apa source backlog list` works for external keys.** `GET /source-events/backlog` now follows the read gate: an external key lists only the sources it was granted, each event trimmed to its level, and never chat-capture events; a source that was not granted is refused with 403. Before, every external key got 403, so `apa source backlog list` failed for keys carried over by the upgrade.
+
+### Hermes plugin
+
+- **The end-to-end wrapper driver binds the default context.** The test stand-in for the host now binds the plugin context the way the host does, so plugin settings are read through `ctx.get_config` as in a real gateway. No change for installed plugins.
+
+### Retention
+
+- **The next retention cleanup is no longer pushed back a day.** The next run time is taken when the startup cleanup begins, as in the loop, so a clock that moves past 04:10 during the cleanup no longer skips the whole day.
+
+### Upgrade notes
+
+- No ledger structure change (still version 20) and no migration. See the 0.2.5 section for the other upgrade notes.
+
 ## 0.2.5
 
 Compared with 0.2.4:
