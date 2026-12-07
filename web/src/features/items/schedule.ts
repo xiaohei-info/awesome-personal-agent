@@ -91,6 +91,20 @@ export function useHostClock(api: ApiClient): HostClock {
   return c;
 }
 
+const ACTIVE_PHASES = new Set(["open", "waiting", "needs_input", "review"]);
+
+/** 计划日期早于主机今天且仍未结：过期未办（与日历页同一口径）。 */
+export function isPlanOverdue(item: { phase: string; planned_for?: string | null }, today: string): boolean {
+  return !!item.planned_for && !!today && item.planned_for < today && ACTIVE_PHASES.has(item.phase);
+}
+
+/** 截止时刻已过且仍未结：已逾期。 */
+export function isDeadlineOverdue(item: { phase: string; deadline?: string | null }, now = Date.now()): boolean {
+  if (!item.deadline || !ACTIVE_PHASES.has(item.phase)) return false;
+  const ms = Date.parse(item.deadline);
+  return !Number.isNaN(ms) && ms < now;
+}
+
 /** 测试用：清掉缓存的主机时钟。 */
 export const resetHostClock = () => {
   cached = null;

@@ -4,7 +4,7 @@ import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
 import { loadDone, type Done } from "../calendar/Done";
-import { hostClock } from "../items/schedule";
+import { deadlineText, hostClock, isDeadlineOverdue, isPlanOverdue, useHostClock } from "../items/schedule";
 import { ProjectMaterials } from "../materials-hosted/ProjectMaterials";
 import type { Item } from "../items/ItemsPage";
 import { ItemRow, useCircleDone } from "../items/ItemRow";
@@ -373,6 +373,7 @@ const GROUPS = ["needs_input", "review", "open", "waiting"] as const;
 function ProjectItems({ id }: { id: string }) {
   const t = useT(strings);
   const { api } = useSession();
+  const { utc_offset: offset, today } = useHostClock(api);
   const [items, setItems] = useState<Item[] | null>(null);
   const [done, setDone] = useState<Done[]>([]);
   const [error, setError] = useState<unknown>(null);
@@ -388,8 +389,16 @@ function ProjectItems({ id }: { id: string }) {
   const location = useLocation();
   const from = { from: location.pathname + location.search };
   const [layout] = useLayout("project");
-  const row = (i: Item, meta?: string) => (
-    <ItemRow key={i.id} item={i} where={t.where} to={"/items/" + encodeURIComponent(i.id)} state={from} meta={meta && <span>{meta}</span>} onChange={replace} onDone={() => void finish(i)} />
+  const row = (i: Item, meta?: ReactNode) => (
+    <ItemRow key={i.id} item={i} where={t.where} to={"/items/" + encodeURIComponent(i.id)} state={from} meta={meta} onChange={replace} onDone={() => void finish(i)} />
+  );
+  const activeMeta = (i: Item) => (
+    <>
+      {i.planned_for && (isPlanOverdue(i, today)
+        ? <span className="badge warn">{t.planOverdue(i.planned_for)}</span>
+        : <span>{t.planned(i.planned_for)}</span>)}
+      {i.deadline && isDeadlineOverdue(i) && <span className="badge bad">{t.dueOverdue(deadlineText(i.deadline, offset))}</span>}
+    </>
   );
   // 看板（layout=board）把这几组横过来，项目页的卡片不再写项目名。
   if (layout === "board" && items)
@@ -410,14 +419,14 @@ function ProjectItems({ id }: { id: string }) {
       {active.map(([ph, l]) => (
         <section key={ph} aria-label={t.phaseGroup[ph]}>
           <Disclosure head defaultOpen persistKey={"project.group." + ph} summary={<h2 className="icon-line"><StatusIcon status={statusOf(ph)} label={false} />{t.phaseGroup[ph]} <span className="count-n">{l.length}</span></h2>}>
-            <ul className="rows">{l.map((i) => row(i, i.planned_for && t.planned(i.planned_for)))}</ul>
+            <ul className="rows">{l.map((i) => row(i, activeMeta(i)))}</ul>
           </Disclosure>
         </section>
       ))}
       {proposed > 0 && <p className="sub">{t.proposed(proposed)} · <Link to={"/proposals?project=" + encodeURIComponent(id)}>{t.toProposals}</Link></p>}
       {done.length > 0 && (
         <Disclosure head summary={<h2>{t.doneGroup(done.length)}</h2>} persistKey="project.done">
-          <ul className="rows">{done.map((d) => row(d.item, t.doneOn(d.day)))}</ul>
+          <ul className="rows">{done.map((d) => row(d.item, <span>{t.doneOn(d.day)}</span>))}</ul>
         </Disclosure>
       )}
     </section>

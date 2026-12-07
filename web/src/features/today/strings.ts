@@ -50,7 +50,7 @@ const zh = {
   seeItems: "看全部事项",
   why: {
     plannedToday: "计划今天",
-    plannedPast: (d: string) => `计划 ${d}，已过`,
+    plannedPast: (d: string) => `过期未办 · 原计划 ${d}`,
     dueToday: "今天截止",
     dueAt: (hm: string) => `今天 ${hm} 截止`,
     overdue: (d: string) => `逾期 · 原截止 ${d}`,
@@ -128,7 +128,7 @@ const en: typeof zh = {
   seeItems: "See all items",
   why: {
     plannedToday: "Planned today",
-    plannedPast: (d) => `Planned ${d}, passed`,
+    plannedPast: (d) => `Overdue · planned ${d}`,
     dueToday: "Due today",
     dueAt: (hm) => `Due today ${hm}`,
     overdue: (d) => `Overdue · was due ${d}`,

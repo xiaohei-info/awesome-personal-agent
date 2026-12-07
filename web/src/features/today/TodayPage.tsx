@@ -335,7 +335,10 @@ function TodayRow({ entry, onChange, onDone, cursor, peeked, entering, onPeek }:
   const marks: { cls: string; text: string }[] = [];
   if (why.includes("overdue") && due) marks.push({ cls: "badge bad", text: t.why.overdue(md(due.date)) });
   if (why.includes("due") && due) marks.push({ cls: "badge warn", text: due.time === "23:59:59" ? t.why.dueToday : t.why.dueAt(due.time.slice(0, 5)) });
-  if (why.includes("planned") && item.planned_for) marks.push({ cls: "badge plain", text: item.planned_for < today ? t.why.plannedPast(md(item.planned_for)) : t.why.plannedToday });
+  if (why.includes("planned") && item.planned_for) {
+    const past = item.planned_for < today;
+    marks.push({ cls: past ? "badge warn" : "badge plain", text: past ? t.why.plannedPast(md(item.planned_for)) : t.why.plannedToday });
+  }
   return (
     <ItemRow item={item} where={t.where} to={itemPath(item)} onChange={onChange} onDone={onDone} onPeek={onPeek} cursor={cursor} peeked={peeked} entering={entering}
       meta={<>

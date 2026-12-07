@@ -301,4 +301,19 @@ describe("默认筛选：进行中", () => {
     expect(screen.getByTestId("where")).toHaveTextContent(/^$/);
     expect(shownTitles()).toEqual(["在做的"]);
   });
+
+  it("未结事项标出计划过期未办（badge warn）与截止已逾期（badge bad），已完成不标", async () => {
+    const s = server([
+      mk("p1", { title: "计划过期", phase: "open", planned_for: "2000-01-02" }),
+      mk("d1", { title: "截止逾期", phase: "open", deadline: "2000-01-03T18:00:00+08:00" }),
+      mk("done1", { title: "已完成旧项", phase: "done", planned_for: "2000-01-02", deadline: "2000-01-03T18:00:00+08:00" }),
+    ]);
+    mount(s.impl, "/items?phase=all");
+    await screen.findByRole("link", { name: "计划过期" });
+    const badges = (title: string) =>
+      [...screen.getByRole("link", { name: title }).closest("li")!.querySelectorAll(".reasons > .badge")].map((x) => `${x.className}|${x.textContent}`);
+    expect(badges("计划过期")).toEqual(["badge warn|过期未办 · 计划 2000-01-02"]);
+    expect(badges("截止逾期")).toEqual([expect.stringMatching(/^badge bad\|已逾期 · 截止 2000-01-03/)]);
+    expect(badges("已完成旧项")).toEqual([]);
+  });
 });
