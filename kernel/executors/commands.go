@@ -535,12 +535,12 @@ type Picked struct {
 type listIn struct {
 	Project string `json:"project"`
 	// Runner 非空时给出选择预览（selected）并逐个标出不能用于这种运行的原因；Rule、Schedule、Item 是预览用的选择。
-	// Delegated 表示预览的是委派（可用不在本机的执行者）。
+	// CrossHost 表示预览的是能跨机的运行（委派、定时任务的任务型），可用不在本机的执行者（Want.CrossHost）。
 	Runner    string `json:"runner"`
 	Rule      string `json:"rule"`
 	Schedule  string `json:"schedule"`
 	Item      string `json:"item"`
-	Delegated bool   `json:"delegated"`
+	CrossHost bool   `json:"cross_host"`
 }
 
 func (o Options) list(c *command.Ctx) (any, error) {
@@ -584,7 +584,7 @@ func (o Options) list(c *command.Ctx) (any, error) {
 			}
 		}
 		if in.Runner != "" {
-			t, err := Resolve(c.Tx, pol, Want{Executor: e.ID, Source: SourceExplicit, Runner: in.Runner, Host: o.Host, Delegated: in.Delegated})
+			t, err := Resolve(c.Tx, pol, Want{Executor: e.ID, Source: SourceExplicit, Runner: in.Runner, Host: o.Host, CrossHost: in.CrossHost})
 			if err != nil {
 				return nil, err
 			}
@@ -598,7 +598,7 @@ func (o Options) list(c *command.Ctx) (any, error) {
 	res := map[string]any{"executors": out}
 	if in.Runner != "" {
 		id, source := Pick(pol, Selection{Item: in.Item, Schedule: in.Schedule, Rule: in.Rule, Runner: in.Runner})
-		t, err := Resolve(c.Tx, pol, Want{Executor: id, Source: source, Runner: in.Runner, Host: o.Host, Delegated: in.Delegated})
+		t, err := Resolve(c.Tx, pol, Want{Executor: id, Source: source, Runner: in.Runner, Host: o.Host, CrossHost: in.CrossHost})
 		if err != nil {
 			return nil, err
 		}

@@ -30,7 +30,7 @@ function useHostCap(executor: string): { host: string; id: string; cap: string }
   useEffect(() => {
     let active = true;
     setV(null);
-    const q = new URLSearchParams({ runner: "task", rule: ROUTINE_RULE, schedule: executor });
+    const q = new URLSearchParams({ runner: "task", rule: ROUTINE_RULE, schedule: executor, cross_host: "true" });
     api.get<ExecutorView>("/executors?" + q).then(async (view) => {
       const e = view.executors.find((x) => x.id === view.selected?.executor);
       const id = e?.harness ?? "";
@@ -110,7 +110,7 @@ export function RoutineForm({ edit, onDone, onCancel }: { edit?: Instance; onDon
       <label>{t.routineProject}<EntityPick kind="project" value={project} onChange={setProject} empty={t.noProject} /></label>
       {run && (
         <>
-          <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={ROUTINE_RULE} />
+          <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={ROUTINE_RULE} crossHost />
           <label>{t.access}<Pick k="perm" value={access} onChange={setAccess} ids={[...PERM]} /></label>
           {/* 权限上限只在执行者所属 Agent 的权限卡里改（界面设计 §4）；这里只读，超出时说清楚并给去改的落点。 */}
           {host?.host && <p className="sub">{t.capOf(host.host, label("perm", host.cap))}</p>}

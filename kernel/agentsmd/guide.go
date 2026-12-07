@@ -1,8 +1,11 @@
 package agentsmd
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 
@@ -158,4 +161,26 @@ func RemoteGuide(tx *store.Tx, project string) (*Guide, error) {
 		g.Mode, g.Content = ModeFile, text
 	}
 	return g, nil
+}
+
+// RemoteNote is the project guideline a remote run carries in its start prompt (§12.5): a session on the APA host reads it
+// through apa context, a remote run cannot. Over GuideCap the prompt gives only the path of GuideFile in runDir, and file is
+// the body for the caller to write there, so an executor without the apa CLI can still read it on demand. Without a project
+// or an effective guideline, or when it cannot be read, nothing is carried and the launch is not blocked.
+func RemoteNote(tx *store.Tx, project, runDir string) (note string, file []byte) {
+	if project == "" {
+		return "", nil
+	}
+	g, err := RemoteGuide(tx, project)
+	switch {
+	case err != nil || g == nil:
+		return "", nil
+	case g.Mode == ModeFile:
+		path := filepath.Join(runDir, GuideFile)
+		return fmt.Sprintf(domain.T("项目规范（rev=%s）：正文 %dKB，超过 %dKB 不随提示词，已存为 %s，动手前先读它；工作目录有本项目的 AGENTS.md 时以它为准。\n",
+			"Project guideline (rev=%s): the body is %dKB, over %dKB, so it is not in this prompt; it is saved as %s, read it before you start; if the working directory has this project's AGENTS.md, go by it.\n"),
+			g.Rev, g.Bytes/1024, GuideCap/1024, path), []byte(g.Content)
+	}
+	return domain.T("项目规范（rev="+g.Rev+"）：\n----- 项目规范 -----\n", "Project guideline (rev="+g.Rev+"):\n----- project guideline -----\n") + strings.TrimRight(inject.Defuse(g.Content), "\n") +
+		domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n"), nil
 }

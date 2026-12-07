@@ -58,6 +58,7 @@ const zh = {
     push_wake: "后台任务要对话接着处理一件事时",
     run_local: "派给在本机上的执行者时",
     run_remote: "派给不在本机上的执行者时",
+    run_remote_schedule: "定时任务交给不在本机上的执行者时",
     resume: "你回答了后台任务提的问题、它接着做时",
   } as Record<string, string>,
   names: {
@@ -68,6 +69,7 @@ const zh = {
     wake: "叫醒对话的说明",
     "run-task": "后台任务说明（本机）",
     "run-task-remote": "后台任务说明（不在本机）",
+    "run-task-remote-schedule": "定时任务说明（不在本机）",
     resume: "接着做的提示",
   } as Record<string, string>,
 
@@ -143,6 +145,7 @@ const en: typeof zh = {
     push_wake: "A background task needs the chat to carry on with something",
     run_local: "Work is handed to an executor on this machine",
     run_remote: "Work is handed to an executor on another machine",
+    run_remote_schedule: "A schedule hands its run to an executor on another machine",
     resume: "You answered a background task's question and it carries on",
   },
   names: {
@@ -153,6 +156,7 @@ const en: typeof zh = {
     wake: "Wake-up note",
     "run-task": "Background task instructions (this machine)",
     "run-task-remote": "Background task instructions (other machine)",
+    "run-task-remote-schedule": "Scheduled task instructions (other machine)",
     resume: "Carry-on hint",
   },
 

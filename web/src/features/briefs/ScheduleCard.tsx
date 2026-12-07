@@ -89,7 +89,7 @@ export function ScheduleCard({ i, fallback, agentReady, last, open, onChange }: 
       </summary>
       {error != null && <ErrorNote error={error} />}
       <form aria-label={t.scheduleOf(name)} onSubmit={(e) => void save(e)}>
-        <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={`${i.pack}/clock_rules/scheduled-${i.pack}`} />
+        <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={`${i.pack}/clock_rules/scheduled-${i.pack}`} crossHost />
         <fieldset disabled={!!raw.trim()}>
           <legend>{t.schedule}</legend>
           <select aria-label={t.whichDays} value={days} onChange={(e) => setDays(e.target.value as Days)}>

@@ -199,18 +199,20 @@ func setup(t *testing.T) *env {
 		return &fstest.MapFile{Data: b}
 	}
 	ld := packs.New(packs.Options{Builtin: fstest.MapFS{
-		"tk/prompts/write-brief.md":      builtin("brief/prompts/write-brief.md"),
-		"tk/prompts/write-review.md":     builtin("review/prompts/write-review.md"),
-		"tk/prompts/material.md":         {Data: []byte(materialMD)},
-		"tk/pack.yaml":                   {Data: []byte(packYAML)},
-		"tk/prompts/co.md":               {Data: []byte(checkoutMD)},
-		"tk/prompts/brief.md":            {Data: []byte(briefMD)},
-		"tk/prompts/slow.md":             {Data: []byte(slowMD)},
-		"tk/prompts/full.md":             {Data: []byte(fullMD)},
-		"tk/prompts/judged.md":           {Data: []byte(judgeMD)},
-		"tk/prompts/gen.md":              {Data: []byte(genMD)},
-		"goal/pack.yaml":                 builtin("goal/pack.yaml"),
-		"goal/prompts/run-goal-round.md": builtin("goal/prompts/run-goal-round.md"),
+		"tk/prompts/write-brief.md":                          builtin("brief/prompts/write-brief.md"),
+		"tk/prompts/write-review.md":                         builtin("review/prompts/write-review.md"),
+		"tk/prompts/material.md":                             {Data: []byte(materialMD)},
+		"tk/pack.yaml":                                       {Data: []byte(packYAML)},
+		"tk/prompts/co.md":                                   {Data: []byte(checkoutMD)},
+		"tk/prompts/brief.md":                                {Data: []byte(briefMD)},
+		"tk/prompts/slow.md":                                 {Data: []byte(slowMD)},
+		"tk/prompts/full.md":                                 {Data: []byte(fullMD)},
+		"tk/prompts/judged.md":                               {Data: []byte(judgeMD)},
+		"tk/prompts/gen.md":                                  {Data: []byte(genMD)},
+		"goal/pack.yaml":                                     builtin("goal/pack.yaml"),
+		"goal/prompts/run-goal-round.md":                     builtin("goal/prompts/run-goal-round.md"),
+		"background-run/pack.yaml":                           builtin("background-run/pack.yaml"),
+		"background-run/prompts/run-task-remote-schedule.md": builtin("background-run/prompts/run-task-remote-schedule.md"),
 	}, Kinds: items.NewKinds()})
 	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
 		t.Fatalf("load: %v %+v", err, rej)

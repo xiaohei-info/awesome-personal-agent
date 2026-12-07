@@ -88,11 +88,12 @@ func Pick(pol policy.Policy, sel Selection) (id, source string) {
 	return pol.DefaultExecutor, SourceDefault
 }
 
-// Want 是要拉起谁：Executor 为空表示没选。Delegated 为真表示这是委派即开工（apa delegate --start、讨论 @）：
-// 只有这种运行能交给不在 APA 主机上的执行者（有跨机模板与结构化回报、不发运行凭据，§13.6）。Host 是 APA 主机名。
+// Want 是要拉起谁：Executor 为空表示没选。CrossHost 为真表示这种运行能交给不在 APA 主机上的执行者：调用方有跨机模板，
+// 把要做的事与资料随提示词带过去，按回报结构从输出取结果、由内核代写账本，不发任何钥匙（委派即开工、讨论 @、
+// 定时任务的任务型运行，§13.6）。Host 是 APA 主机名。
 type Want struct {
 	Executor, Source, Runner, Host string
-	Delegated                      bool
+	CrossHost                      bool
 }
 
 // Target 是选中的执行者及其声明；Reason 非空表示现在拉不起（给人看的原因，调用方按各自的口径交回、告警或拒绝）。
@@ -134,7 +135,7 @@ var sourceWord = map[string]domain.Pair{SourceItem: {"事项指定的", "the ite
 	SourceDefault: {"日常", "the default "}, SourceMain: {"主", "the main "}, SourcePipeline: {"来源处理的", "the source-processing "}, SourceResume: {"原运行的", "the original run's "}, SourceExplicit: {"", "the "}}
 
 // Resolve 取出执行者 w.Executor 与它的生效声明，判定现在能不能拉起：在名录里、由已确认的无头运行声明登记、
-// 不在本机时只用于委派、声明提供权限卡上的那一档工具（§14.5）。以本人身份运行（main_session）不另要求声明：
+// 不在本机时只用于能跨机的运行（Want.CrossHost）、声明提供权限卡上的那一档工具（§14.5）。以本人身份运行（main_session）不另要求声明：
 // 声明的 main_session.args 有就追加。
 func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 	t.Source, t.Runner = w.Source, w.Runner
@@ -170,8 +171,8 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 		t.Reason = who + " " + t.Name() + domain.T(" 所属的声明已停用，要用它先在设置 › Agent 里重新启用并确认", "'s declaration is disabled; to use it, enable and confirm it again in Settings › Agents")
 	case e.Harness == "" || d.Headless == nil:
 		t.Reason = who + " " + t.Name() + domain.T(" 没有已确认的无头运行声明，APA 不知道怎么拉起它", " has no confirmed headless declaration, so APA does not know how to launch it")
-	case t.Remote && !w.Delegated:
-		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation")
+	case t.Remote && !w.CrossHost:
+		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派或定时任务派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation or a schedule's task run")
 	default:
 		t.Reason = t.AccessReason(t.Access)
 	}
@@ -193,7 +194,7 @@ func (t Target) AccessReason(request string) string {
 }
 
 // Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话。
-// ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工），{report_schema} 才展开为它的路径，否则为空。
+// ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工、跨机的任务型），{report_schema} 才展开为它的路径，否则为空。
 type Spec struct {
 	RunID, RunDir, Prompt, Resume string
 	Once                          map[string]string

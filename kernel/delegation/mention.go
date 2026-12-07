@@ -238,7 +238,7 @@ func (o Options) blocker(tx *store.Tx, pol policy.Policy, it domain.Item, proj *
 	}
 	// 与拉起（kernel/background startIn）同一处判定。
 	t, err := executors.Resolve(tx, pol, executors.Want{Executor: e.ID, Source: executors.SourceExplicit, Runner: executors.RunnerTask,
-		Host: o.Host, Delegated: true})
+		Host: o.Host, CrossHost: true})
 	if err != nil {
 		return "", err
 	}

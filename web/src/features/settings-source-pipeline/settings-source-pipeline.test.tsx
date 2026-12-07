@@ -122,7 +122,7 @@ describe("设置 › 来源处理", () => {
     // 本机上现在用不了的置灰，悬停是接口给的原因；不在本机的不进选择框
     expect(options[3]).toBeDisabled();
     expect(options[3]).toHaveAttribute("title", "没有已确认的无头运行声明，APA 不知道怎么拉起它");
-    const away = within(card).getByText("在其他机器上，只能用于委派").closest("details")!;
+    const away = within(card).getByText("在其他机器上，只能用于委派和定时任务").closest("details")!;
     expect(away).not.toHaveAttribute("open");
     expect(within(away).getByText("笔记本上的助手 · 在 mbp 上")).toHaveAttribute("title", "不在 APA 主机上");
     await userEvent.selectOptions(pick, "ops");

@@ -30,7 +30,7 @@ const MAX_STANDING = 12000;
 // 内核新登记、这里还没归组的放进「其他」，不丢。
 const GROUPS = [
   { key: "main", ids: ["standing", "turn", "push", "wake"] },
-  { key: "run", ids: ["run-task", "run-task-remote", "resume"] },
+  { key: "run", ids: ["run-task", "run-task-remote", "run-task-remote-schedule", "resume"] },
   { key: "both", ids: ["envelope"] },
 ] as const;
 const MAX_HOURS = 168;

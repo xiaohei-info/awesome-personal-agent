@@ -100,7 +100,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	}
 	// 权限卡挂在执行者所属的声明上：同一声明下的执行者共用一张卡（§14.5）。
 	t, err := executors.Resolve(tx, pol, executors.Want{Executor: child.Assignee, Source: executors.SourceExplicit, Runner: executors.RunnerTask,
-		Host: s.o.Host, Delegated: true})
+		Host: s.o.Host, CrossHost: true})
 	if err != nil {
 		return err
 	}
@@ -247,32 +247,11 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, re
 					"). If you cannot read it, say in your report what is missing and the user will send it.)\n"))
 		}
 		var note string
-		note, guide = remoteGuide(tx, child.Project, runDir)
+		note, guide = agentsmd.RemoteNote(tx, child.Project, runDir)
 		b.WriteString(note)
 	}
 	b.WriteString(shell.Close + "\n")
 	return b.String(), guide
-}
-
-// remoteGuide 是远程运行随提示词带的项目规范（§12.5）：本机运行经 apa context 读，委派提示词不放正文。
-// Over agentsmd.GuideCap the prompt gives only the path of agentsmd.GuideFile in runDir, and file is the body for the caller to write there,
-// so an executor without the apa CLI can still read it on demand. 读不到规范时不带，不挡启动。
-func remoteGuide(tx *store.Tx, project, runDir string) (note string, file []byte) {
-	if project == "" {
-		return "", nil
-	}
-	g, err := agentsmd.RemoteGuide(tx, project)
-	switch {
-	case err != nil || g == nil:
-		return "", nil
-	case g.Mode == agentsmd.ModeFile:
-		path := filepath.Join(runDir, agentsmd.GuideFile)
-		return fmt.Sprintf(domain.T("项目规范（rev=%s）：正文 %dKB，超过 %dKB 不随提示词，已存为 %s，动手前先读它；工作目录有本项目的 AGENTS.md 时以它为准。\n",
-			"Project guideline (rev=%s): the body is %dKB, over %dKB, so it is not in this prompt; it is saved as %s, read it before you start; if the working directory has this project's AGENTS.md, go by it.\n"),
-			g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024, path), []byte(g.Content)
-	}
-	return domain.T("项目规范（rev="+g.Rev+"）：\n----- 项目规范 -----\n", "Project guideline (rev="+g.Rev+"):\n----- project guideline -----\n") + strings.TrimRight(inject.Defuse(g.Content), "\n") +
-		domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n"), nil
 }
 
 // 不在本机的执行者随提示词带的讨论：最近 threadN 条发言，每条至多 threadRunes 字；所属事项正文与讨论合计至多 remoteRunes 字。
