@@ -83,11 +83,16 @@ func (s *Service) CallAgent(o AgentOptions) rules.Handler {
 // modeCreateItem 是实例参数 mode 的取值之一：实例到期只建事项，call_agent 不执行（§13.5）。
 const modeCreateItem = "create_item"
 
-// instParams 是实例参数里内核认的三个：mode、instruction（本人写的任务说明）、access（权限档位）。其余参数只作资料。
+// outputItemAndMaterial is a value of the instance parameter output: the result goes into the item and is also saved as a
+// material (routines, §13.5).
+const outputItemAndMaterial = "item_and_material"
+
+// instParams 是实例参数里内核认的几个：executor、mode、instruction（本人写的任务说明）、output（结果写到哪）。其余参数只作资料。
 type instParams struct {
 	Executor    string `json:"executor"`
 	Mode        string `json:"mode"`
 	Instruction string `json:"instruction"`
+	Output      string `json:"output"`
 }
 
 func instanceParams(c rules.Call) (p instParams) {
@@ -260,7 +265,7 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string,
 	}
 	ip := instanceParams(c)
 	t := Task{Selection: executors.Selection{Rule: c.Rule, Schedule: ip.Executor}, Pack: pack, Template: tmpl, Title: c.Rule, Materials: mats, Depth: depth, Instruction: ip.Instruction, Messages: msgs, Window: win, Files: raw,
-		Digest: digest, Actor: domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule}}
+		Digest: digest, AlsoMaterial: ip.Output == outputItemAndMaterial, Actor: domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule}}
 	switch {
 	case c.Bound:
 		if c.Item.Assignee != systemPrincipal {

@@ -183,8 +183,8 @@ func (s *Service) briefRaw(ctx context.Context, digest []summaries.DigestEntry, 
 			}
 		}
 	}
-	db, _ := json.Marshal(map[string]any{"digest": out})
-	return Material{Name: "digest", Body: string(db)}, files, nil
+	db, _ := json.Marshal(map[string]any{digestMaterial: out})
+	return Material{Name: digestMaterial, Body: string(db)}, files, nil
 }
 
 // rawScope 是简报运行读来源原文的范围：运行属于 APA 内部，已登记的来源与对话捕获一律全文，不受来源送外部模型端点的范围限制（§14.14）。

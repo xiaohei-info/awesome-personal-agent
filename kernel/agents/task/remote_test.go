@@ -12,7 +12,9 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -176,5 +178,131 @@ func TestRemoteRunOfMaterialTemplateDoesNotStart(t *testing.T) {
 	var ns *domain.NotStarted
 	if !errors.As(err, &ns) || ns.Code != domain.NoticeTaskRefused || !strings.Contains(ns.Detail, "材料修订") || len(e.runList()) != 0 {
 		t.Fatalf("%v", err)
+	}
+}
+
+// The material of a cross-host run is shared out by section (§13.6): a huge activity section cannot crowd out the digest,
+// and a cut part is marked where it stands. A brief that did not get its digest section whole still counts, but its digest
+// is not marked digested; run.finished names what was cut, and the next brief lists the digest again.
+func TestRemoteMaterialOverBudgetHoldsTheDigest(t *testing.T) {
+	report := `{"outcome":"done","summary":"brief","spec":{"period":"2026-03-01 08:30","sections":[{"title":"Today","body":"- x"}]}}`
+	for _, c := range []struct {
+		name         string
+		digest       int
+		marked       int64
+		cut          string
+		digestInFull bool
+	}{
+		{"activity is cut, the digest is whole", 2 << 10, 1, "activity", true},
+		{"the digest itself is cut", 200 << 10, 0, "activity,digest", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t)
+			tk := e.task(e.remote("hr", report), "write-brief")
+			digest := `{"digest":"` + strings.Repeat("d", c.digest) + `DIGEST-END"}`
+			tk.Materials = []Material{{Name: "activity", Body: strings.Repeat("a", 400<<10)}, {Name: digestMaterial, Body: digest}}
+			tk.Digest = []string{"evt_1"}
+			out, err := e.svc.Launch(bg, tk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := e.waitResult()
+			prompt := read(t, filepath.Join(e.runs, res.Run.ID, "prompt.seen"))
+			if len(prompt) > remoteBudget+16<<10 || !strings.Contains(prompt, "资料段 activity（已截断") || strings.Contains(prompt, digest) != c.digestInFull {
+				t.Fatalf("prompt of %d bytes: activity cut and marked, digest whole=%v", len(prompt), c.digestInFull)
+			}
+			if it := e.item(out.Item); it.Phase != domain.PhaseDone {
+				t.Fatalf("the brief itself counts: %s", it.Phase)
+			}
+			var marked int64
+			_ = e.st.View(bg, func(tx *store.Tx) error {
+				r, err := tx.Query(`SELECT COUNT(*) FROM summaries_digested WHERE event = 'evt_1'`)
+				if err == nil && r.Next() {
+					err = r.Scan(&marked)
+				}
+				r.Close()
+				return err
+			})
+			var p struct {
+				Cut []string `json:"material_cut"`
+			}
+			evs := e.agentEvents(out.Item)
+			if len(evs) == 0 || json.Unmarshal(evs[len(evs)-1].Payload, &p) != nil || strings.Join(p.Cut, ",") != c.cut || marked != c.marked {
+				t.Fatalf("digest marked %d (want %d), material_cut %v (want %s)", marked, c.marked, p.Cut, c.cut)
+			}
+		})
+	}
+}
+
+// A goal round on another machine that returned a report missing a declared field goes to the owner as is: running it
+// again would not fill the field. Only a run that returned no report is retried like one that wrote nothing back.
+func TestRemoteGoalRoundRetriesOnlyAMissingReport(t *testing.T) {
+	for _, c := range []struct {
+		name, report string
+		retried      bool
+	}{
+		{"incomplete report", `{"outcome":"done","summary":"looked","spec":{"progressed":true}}`, false},
+		{"no report", `nothing structured here`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t)
+			if err := goal.Register(e.x, func(_ command.Commit, err error) { e.errs <- err }); err != nil {
+				t.Fatal(err)
+			}
+			e.setDailyExecutor(e.remote("hr", c.report))
+			round, ins := e.goalRound()
+			if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(round, ins)); err != nil {
+				t.Fatal(err)
+			}
+			e.waitResult()
+			fired := 0
+			for _, ev := range e.eventsOfType(instances.EvFired) {
+				if ev.Object == ins {
+					fired++
+				}
+			}
+			it := e.item(round)
+			if c.retried && (it.Phase != domain.PhaseDropped || fired != 1) || !c.retried && (it.Phase != domain.PhaseNeedsInput || fired != 0) {
+				t.Fatalf("round %s, schedule fired %d times", it.Phase, fired)
+			}
+		})
+	}
+}
+
+// A routine that asks for the result as a material too cannot be handed back across hosts either: it does not start,
+// instead of delivering only half and reporting done.
+func TestRemoteRoutineWithMaterialOutputDoesNotStart(t *testing.T) {
+	e := setup(t)
+	e.setDailyExecutor(e.remote("hr", `{}`))
+	c := e.call("full", e.openItem())
+	c.Instance.Params = json.RawMessage(`{"schedule":"24h","output":"item_and_material"}`)
+	ns := notStarted(t, e.svc.CallAgent(AgentOptions{})(bg, c), domain.NoticeTaskRefused)
+	if !strings.Contains(ns.Detail, "另存为一条材料") || len(e.runList()) != 0 {
+		t.Fatalf("%+v", ns)
+	}
+}
+
+// A schedule's task run goes only to an executor the project allows: a cross-host one carries the project's guideline and
+// material to another machine (§6.14 item 5).
+func TestTaskRunOutsideProjectAllowedExecutorsDoesNotStart(t *testing.T) {
+	e := setup(t)
+	far := e.remote("hr", `{}`)
+	var p struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "P"}).Value, &p)
+	e.must(owner, "project.allowed_executors.set", map[string]any{"id": p.ID, "executors": []string{"someone-else"}})
+	tk := e.task(far, "write-brief")
+	tk.Project = p.ID
+	out, err := e.svc.Launch(bg, tk)
+	if ns := notStarted(t, err, domain.NoticeTaskRefused); !strings.Contains(ns.Detail, "项目允许的执行者") || out.Item != "" || len(e.runList()) != 0 {
+		t.Fatalf("%+v %+v", ns, out)
+	}
+}
+
+// The report is looked for in the spooled full output only up to maxSpooledReport, so a runaway output cannot exhaust
+// memory; over it the run says why there is no report.
+func TestRemoteReportIsNotSearchedInAHugeSpool(t *testing.T) {
+	res := proc.Result{Run: domain.Run{ID: "run_x"}, Stdout: []byte("tail without a report"), StdoutDropped: 1, StdoutTotal: maxSpooledReport + 1, StdoutFiles: []string{"stdout-001.txt"}}
+	if _, failure := reportOf(res, t.TempDir()); !strings.Contains(failure, "MiB") {
+		t.Fatalf("failure: %q", failure)
 	}
 }
