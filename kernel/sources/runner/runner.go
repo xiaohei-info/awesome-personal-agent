@@ -1342,11 +1342,16 @@ func Held(tx *store.Tx, item string, also []string) ([]domain.SourceEvent, error
 	return out, err
 }
 
-// EventPage 按落盘顺序返回某来源（sourceID 为空时全部来源）after 之后的至多 limit 条事件，ds 非空时只看这些处置；还有下一页时 next 是下一次的 after，否则为 0。
-func EventPage(tx *store.Tx, sourceID string, ds []domain.Disposition, after int64, limit int) ([]domain.SourceEvent, int64, error) {
+// EventPage 按落盘顺序返回这些来源（sources 为空时全部来源）after 之后的至多 limit 条事件，ds 非空时只看这些处置；还有下一页时 next 是下一次的 after，否则为 0。
+func EventPage(tx *store.Tx, sources []string, ds []domain.Disposition, after int64, limit int) ([]domain.SourceEvent, int64, error) {
 	where, args := `WHERE seq > ?`, []any{after}
-	if sourceID != "" { // empty: every source, including chat capture and sources no longer registered
-		where, args = `WHERE source_id = ? AND seq > ?`, []any{sourceID, after}
+	if len(sources) > 0 { // empty: every source, including chat capture and sources no longer registered
+		where = `WHERE source_id IN (?` + strings.Repeat(`,?`, len(sources)-1) + `) AND seq > ?`
+		args = args[:0]
+		for _, id := range sources {
+			args = append(args, id)
+		}
+		args = append(args, after)
 	}
 	if len(ds) > 0 {
 		where += ` AND disposition IN (?` + strings.Repeat(`,?`, len(ds)-1) + `)`

@@ -32,6 +32,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -783,10 +784,10 @@ func pageParams(q url.Values) (after int64, limit int, err error) {
 
 // scoredPage 按影子分数从高到低返回一页，没有分数的排最后。顺序是整体的，所以 after/next_after 在这里是已返回的条数（偏移），
 // 不是落盘序号。shortcut: 每次翻页都重读并重排该来源的全部匹配事件；积压到数万条时再给分数建索引。
-func scoredPage(tx *store.Tx, source string, ds []domain.Disposition, after int64, limit int) ([]inbound.Scored, int64, error) {
+func scoredPage(tx *store.Tx, sources []string, ds []domain.Disposition, after int64, limit int) ([]inbound.Scored, int64, error) {
 	var all []domain.SourceEvent
 	for cur := int64(0); ; {
-		page, next, err := runner.EventPage(tx, source, ds, cur, maxEventLimit)
+		page, next, err := runner.EventPage(tx, sources, ds, cur, maxEventLimit)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -852,7 +853,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, p *core.Principal) 
 		}
 		switch bySort {
 		case "score":
-			if scrd, next, err = scoredPage(tx, id, ds, after, limit); err != nil {
+			if scrd, next, err = scoredPage(tx, []string{id}, ds, after, limit); err != nil {
 				return err
 			}
 			out["events"], err = viewScored(tx, scrd, scope)
@@ -860,7 +861,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, p *core.Principal) 
 		case "recent": // 从新到旧，after/next_after 是偏移（同 score）
 			evs, next, err = runner.EventPageRecent(tx, id, ds, after, limit)
 		default:
-			evs, next, err = runner.EventPage(tx, id, ds, after, limit)
+			evs, next, err = runner.EventPage(tx, []string{id}, ds, after, limit)
 		}
 		if err != nil {
 			return err
@@ -1142,12 +1143,9 @@ func (a *api) restorable(w http.ResponseWriter, r *http.Request, p *core.Princip
 
 // backlog lists the backlog (unjudged and expired) across every source, or one with ?source=, by the same disposition
 // the health view counts (§15.2): chat capture and sources that are no longer registered are not missed. Paging and
-// sort=score are those of GET /sources/{id}/events. The original content of every source is in it, so external keys
-// read each source's events instead.
+// sort=score are those of GET /sources/{id}/events. Reads go through the read gate like any source event list (§14.14):
+// an external key gets only the sources it is given, each event trimmed to that source's level, and never chat capture.
 func (a *api) backlog(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	if err := internalOnly(p, "the backlog across sources"); err != nil {
-		return err
-	}
 	q := r.URL.Query()
 	after, limit, err := pageParams(q)
 	if err != nil {
@@ -1159,29 +1157,58 @@ func (a *api) backlog(w http.ResponseWriter, r *http.Request, p *core.Principal)
 	}
 	ds := []domain.Disposition{domain.DispositionUnjudged, domain.DispositionExpired}
 	var next int64
-	out := map[string]any{}
+	out := map[string]any{"events": []eventView{}}
 	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
-		if src != "" && !inbound.IsCaptureSource(src) {
-			if _, err := registry.Get(tx, src); err != nil {
-				return err
+		rs := readscope.New(tx, p.Caller)
+		var sources []string // empty: every source
+		switch {
+		case src != "":
+			if !inbound.IsCaptureSource(src) {
+				if _, err := registry.Get(tx, src); err != nil {
+					return err
+				}
 			}
+			if rs.Tier(src) == readscope.None {
+				return readscope.Denied()
+			}
+			sources = []string{src}
+		case !rs.All():
+			for id := range p.Caller.SourceScopes {
+				sources = append(sources, id)
+			}
+			if len(sources) == 0 {
+				return nil
+			}
+			sort.Strings(sources)
 		}
 		if bySort == "score" {
-			scrd, n, err := scoredPage(tx, src, ds, after, limit)
+			scrd, n, err := scoredPage(tx, sources, ds, after, limit)
 			if err != nil {
 				return err
 			}
-			next = n
-			out["events"], err = viewScored(tx, scrd, scopeFull)
-			return err
+			views := make([]scoredView, len(scrd))
+			for i, s := range scrd {
+				v, err := viewEvent(tx, s.SourceEvent, rs.Tier(s.SourceID))
+				if err != nil {
+					return err
+				}
+				views[i] = scoredView{eventView: v, Score: s.Score}
+			}
+			next, out["events"] = n, views
+			return nil
 		}
-		evs, n, err := runner.EventPage(tx, src, ds, after, limit)
+		evs, n, err := runner.EventPage(tx, sources, ds, after, limit)
 		if err != nil {
 			return err
 		}
-		next = n
-		out["events"], err = viewEvents(tx, evs, scopeFull)
-		return err
+		views := make([]eventView, len(evs))
+		for i, ev := range evs {
+			if views[i], err = viewEvent(tx, ev, rs.Tier(ev.SourceID)); err != nil {
+				return err
+			}
+		}
+		next, out["events"] = n, views
+		return nil
 	}); err != nil {
 		return err
 	}
