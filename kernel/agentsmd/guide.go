@@ -11,10 +11,15 @@ import (
 
 // 项目规范给 agent 的唯一入口是 `apa context`（远程运行读不了账本，随启动提示词带，§12.5）。
 // 宿主会自己加载工作目录的 AGENTS.md：文件就是当前应有的渲染时只给一句指向，免得同一份规范读两遍；
-// 其余情况给正文（超过 GuideCap 只给查看入口），不自动 sync。
+// 其余情况给正文（超过 GuideCap 的处理见 GuideCap），不自动 sync。
 
-// GuideCap 是规范正文随上下文或提示词带出的上限（字节）；超过只给 `apa material show` 的入口。
-const GuideCap = 32 << 10
+// GuideCap is the limit (UTF-8 bytes, roughly 20k CJK characters) for carrying the guideline body inline in context or a prompt.
+// Above it, a session reading context gets only the `apa material show` entry, and a remote run gets the body as GuideFile
+// in its run directory with the path in the prompt (§12.5).
+const GuideCap = 64 << 10
+
+// GuideFile is the file the kernel writes into a remote run's directory when the guideline body is over GuideCap.
+const GuideFile = "guideline.md"
 
 // 工作目录 AGENTS.md 与规范的关系（Guide.State）。
 const (
@@ -32,7 +37,8 @@ const (
 const (
 	ModePointer = "pointer" // 只给一句指向工作目录的 AGENTS.md
 	ModeBody    = "body"    // 带正文
-	ModeLink    = "link"    // 正文超过 GuideCap，只给查看入口
+	ModeLink    = "link"    // 正文超过 GuideCap，只给查看入口（会话读上下文）
+	ModeFile    = "file"    // body over GuideCap for a remote run: written to GuideFile in the run directory, the prompt gives the path
 )
 
 // Guide 是给 agent 的项目规范：哪份材料、哪一版、怎么给。它是注入清单里的一处（时机：会话读上下文与远程运行启动），
@@ -45,7 +51,7 @@ type Guide struct {
 	Mode     string `json:"mode"`
 	Version  string `json:"version"` // 正文 sha256 前 8 位
 	Bytes    int    `json:"bytes"`
-	Content  string `json:"content,omitempty"` // 只在 Mode 为 body 时
+	Content  string `json:"content,omitempty"` // only for body and file modes (for file, the caller writes it to disk instead of the prompt)
 }
 
 // Report 是 CLI 对工作目录 AGENTS.md 的上报：所在检出的 origin，以及文件 hash（FileHash）或文件不存在。
@@ -141,11 +147,15 @@ func (s *Service) Guide(tx *store.Tx, project string, rep Report) (*Guide, error
 }
 
 // RemoteGuide 是远程运行随启动提示词带的规范（读不了账本，也就没有指向可给）；没有生效的规范时返回 nil。
+// Over GuideCap it is ModeFile with the body: the caller writes it to GuideFile in the run directory and the prompt gives only the path.
 func RemoteGuide(tx *store.Tx, project string) (*Guide, error) {
 	text, g, err := guideText(tx, project)
 	if err != nil || g == nil {
 		return nil, err
 	}
 	g.State = GuideRemote
-	return g.give(text), nil
+	if g.give(text).Mode == ModeLink {
+		g.Mode, g.Content = ModeFile, text
+	}
+	return g, nil
 }

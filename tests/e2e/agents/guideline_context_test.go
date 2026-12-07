@@ -13,7 +13,7 @@ import (
 const handAPA = "# AGENTS.md\n\n给在本仓库工作的 coding agent 的规则。\n\n## 权威顺序\n\n- 设计文档优先。\n\n## 架构红线\n\n### 依赖方向\n\n- Web 只调用 HTTP API。\n\n## 红线检查\n\n- 提交前运行红线检查。\n"
 
 // TestGuidelineImportAndContextInjection 对应评估报告的验收点：手写 AGENTS.md 经检查→漂移→合回→确认→sync 导入为项目规范；
-// apa context 按工作目录 AGENTS.md 的 hash 决定给指向还是正文（一致 / 同内容手写 / 过期 / 缺失 / 不在检出 / 超过 32KB）。
+// apa context 按工作目录 AGENTS.md 的 hash 决定给指向还是正文（一致 / 同内容手写 / 过期 / 缺失 / 不在检出 / 超过 64KB）。
 func TestGuidelineImportAndContextInjection(t *testing.T) {
 	f := setup(t, "")
 	prj := f.Projects["acc-open"]
@@ -80,13 +80,13 @@ func TestGuidelineImportAndContextInjection(t *testing.T) {
 	elsewhere := t.TempDir()
 	contains(t, "不在检出里", inject(elsewhere, "--project", prj), "当前目录不是本项目仓库的检出", "新规矩")
 
-	// 超过 32KB：只给查看入口。
+	// 超过 64KB：只给查看入口。
 	_, cur = material()
-	big := "## 规则清单\n\n" + strings.Repeat("- 一条很长的规则，说明某个模块改动时必须同步的事项。\n", 700)
+	big := "## 规则清单\n\n" + strings.Repeat("- 一条很长的规则，说明某个模块改动时必须同步的事项。\n", 1200)
 	f.webOK("POST", "/materials/"+gid+"/revisions", `{"content":`+toJSON(big)+`,"reason":"大","based_on":"`+cur+`"}`, 201)
 	f.webOK("POST", "/revisions/"+f.proposedRev(gid)+"/confirm", "{}", 200)
 	out = inject(elsewhere, "--project", prj)
-	contains(t, "超过上限", out, "超过 32KB 不随附", "apa material show "+gid)
+	contains(t, "超过上限", out, "超过 64KB 不随附", "apa material show "+gid)
 	lacks(t, "超过上限不带正文", out, "一条很长的规则")
 	code, js, _ := f.apaEnv(f.DEL, elsewhere, nil, "context", "--project", prj)
 	if code != 0 {

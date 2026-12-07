@@ -148,11 +148,16 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	if !ok {
 		return refused(domain.T("能力包 "+startPack+" 没有任务模板 "+tmpl, "capability pack "+startPack+" has no task template "+tmpl))
 	}
-	prompt := renderPrompt(pr.Body, child.ID, runID, child.Project) + startMaterials(tx, child, parentID, remote)
+	materials, guide := startMaterials(tx, child, parentID, runDir, remote)
+	prompt := renderPrompt(pr.Body, child.ID, runID, child.Project) + materials
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return err
 	}
-	for name, body := range map[string][]byte{"prompt.md": []byte(prompt), executors.ReportSchemaFile: reportSchema} {
+	files := map[string][]byte{"prompt.md": []byte(prompt), executors.ReportSchemaFile: reportSchema}
+	if guide != nil {
+		files[agentsmd.GuideFile] = guide
+	}
+	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(runDir, name), body, 0o600); err != nil {
 			return err
 		}
@@ -195,7 +200,8 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 // 在本机时运行者用 apa context --scope item 自己读，这里只带一行标题。都包在资料外壳里（injection 包的 envelope，§14.10）。
 // 由讨论里的 @ 建出的子事项另写明来自哪条发言；不在本机时把讨论最近的几条随提示词带过去。所属事项正文与讨论共用 remoteRunes 字的上限，
 // 超了先从最早的发言截起，仍超再截正文，并注明截断与看全文的方法（裁剪不回写账本）。
-func startMaterials(tx *store.Tx, child domain.Item, parentID string, remote bool) string {
+// guide is the guideline body to write to agentsmd.GuideFile in runDir (nil when it is carried inline or there is none).
+func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, remote bool) (text string, guide []byte) {
 	var b strings.Builder
 	shell := inject.Wrap(domain.T("子事项资料", "child item material"))
 	b.WriteString("\n\n" + shell.Open + "\n" + shell.Truth + domain.T("\n子事项：", "\nChild item: ") + oneLine(child.Title) + "\n")
@@ -240,27 +246,33 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID string, remote boo
 				"(The material above was cut at "+fmt.Sprint(remoteRunes)+" characters; the full text is in APA item "+parentID+" (web /items/"+parentID+
 					"). If you cannot read it, say in your report what is missing and the user will send it.)\n"))
 		}
-		b.WriteString(remoteGuide(tx, child.Project))
+		var note string
+		note, guide = remoteGuide(tx, child.Project, runDir)
+		b.WriteString(note)
 	}
 	b.WriteString(shell.Close + "\n")
-	return b.String()
+	return b.String(), guide
 }
 
 // remoteGuide 是远程运行随提示词带的项目规范（§12.5）：本机运行经 apa context 读，委派提示词不放正文。
-// 读不到规范时不带，不挡启动。
-func remoteGuide(tx *store.Tx, project string) string {
+// Over agentsmd.GuideCap the prompt gives only the path of agentsmd.GuideFile in runDir, and file is the body for the caller to write there,
+// so an executor without the apa CLI can still read it on demand. 读不到规范时不带，不挡启动。
+func remoteGuide(tx *store.Tx, project, runDir string) (note string, file []byte) {
 	if project == "" {
-		return ""
+		return "", nil
 	}
 	g, err := agentsmd.RemoteGuide(tx, project)
 	switch {
 	case err != nil || g == nil:
-		return ""
-	case g.Mode == agentsmd.ModeLink:
-		return fmt.Sprintf(domain.T("项目规范（rev=%s）：正文 %dKB，超过 %dKB 未随附；工作目录有本项目的 AGENTS.md 时以它为准。\n", "Project guideline (rev=%s): the body is %dKB, over %dKB, not attached; if the working directory has this project's AGENTS.md, go by it.\n"), g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024)
+		return "", nil
+	case g.Mode == agentsmd.ModeFile:
+		path := filepath.Join(runDir, agentsmd.GuideFile)
+		return fmt.Sprintf(domain.T("项目规范（rev=%s）：正文 %dKB，超过 %dKB 不随提示词，已存为 %s，动手前先读它；工作目录有本项目的 AGENTS.md 时以它为准。\n",
+			"Project guideline (rev=%s): the body is %dKB, over %dKB, so it is not in this prompt; it is saved as %s, read it before you start; if the working directory has this project's AGENTS.md, go by it.\n"),
+			g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024, path), []byte(g.Content)
 	}
 	return domain.T("项目规范（rev="+g.Rev+"）：\n----- 项目规范 -----\n", "Project guideline (rev="+g.Rev+"):\n----- project guideline -----\n") + strings.TrimRight(inject.Defuse(g.Content), "\n") +
-		domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n")
+		domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n"), nil
 }
 
 // 不在本机的执行者随提示词带的讨论：最近 threadN 条发言，每条至多 threadRunes 字；所属事项正文与讨论合计至多 remoteRunes 字。

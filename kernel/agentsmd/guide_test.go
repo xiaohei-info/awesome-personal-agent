@@ -21,8 +21,8 @@ func wantGuide(t *testing.T, g *Guide, state, mode string) {
 	if g == nil || g.State != state || g.Mode != mode {
 		t.Fatalf("want %s/%s, got %+v", state, mode, g)
 	}
-	if (mode == ModeBody) != (g.Content != "") {
-		t.Fatalf("content only in body mode: %+v", g)
+	if (mode == ModeBody || mode == ModeFile) != (g.Content != "") {
+		t.Fatalf("content only in body and file modes: %+v", g)
 	}
 }
 
@@ -81,10 +81,11 @@ func TestGuideIncludesGlobalGuideline(t *testing.T) {
 	}
 }
 
-// 超过 32KB 只给查看入口，不带正文；文件一致时照样只给指向。
+// Over 64KB a session gets only the view entry, no body; a remote run gets the body for the run-directory file;
+// when the file matches it is still only a pointer.
 func TestGuideOverCapGivesLinkOnly(t *testing.T) {
 	e := setup(t)
-	big := "## 规则清单\n\n" + strings.Repeat("- 一条很长的规则，说明某个模块改动时必须同步的事项。\n", 700)
+	big := "## 规则清单\n\n" + strings.Repeat("- 一条很长的规则，说明某个模块改动时必须同步的事项。\n", 1200)
 	if len(big) <= GuideCap {
 		t.Fatalf("fixture must exceed the cap: %d", len(big))
 	}
@@ -97,7 +98,10 @@ func TestGuideOverCapGivesLinkOnly(t *testing.T) {
 	wantGuide(t, e.guide(t, e.prj, Report{Repo: repo, Hash: FileHash(e.view(t).Content)}), GuideCurrent, ModePointer)
 	var r *Guide
 	e.st.View(bg, func(tx *store.Tx) (err error) { r, err = RemoteGuide(tx, e.prj); return })
-	wantGuide(t, r, GuideRemote, ModeLink)
+	wantGuide(t, r, GuideRemote, ModeFile)
+	if r.Content != normalize(big) {
+		t.Fatalf("a remote run gets the full body to write to %s: %d bytes", GuideFile, len(r.Content))
+	}
 }
 
 // apaShaped 是 APA 仓库 AGENTS.md 的形态：一级标题与前言、"## " 小节下带 "### " 子节，没有 managed 头部。
@@ -128,7 +132,7 @@ const apaShaped = `# AGENTS.md
 
 // bnwatchShaped 是仓迹的形态：版本流水与规则清单已并入 docs/RULES.md，只剩做事规范，但仍有测试按小节名引用。
 var bnwatchShaped = "# 仓迹 AGENTS.md\n\n## 工作方式\n\n- 改行为同步 docs/RULES.md。\n\n## 结构检查\n\n" +
-	strings.Repeat("- archcheck 按本节核对模块边界与命名。\n", 900)
+	strings.Repeat("- archcheck 按本节核对模块边界与命名。\n", 1500)
 
 // 导入（检查→漂移→合回→确认→sync）两种形态：保留原标题与小节名；导入前后同内容的手写文件不重复给。
 func TestImportHandWrittenShapes(t *testing.T) {

@@ -78,7 +78,7 @@ func TestGuideTextBodyAndLink(t *testing.T) {
 
 	link := &agentsmd.Guide{Material: "mat_1", Global: "mat_0", Rev: "rev_0,rev_2", State: agentsmd.GuideMissing, Mode: agentsmd.ModeLink, Bytes: 160 << 10}
 	out = GuideText(link)
-	for _, s := range []string{"正文 160KB，超过 32KB 不随附", "`apa material show mat_0` 与 `apa material show mat_1`", "检出里没有 AGENTS.md"} {
+	for _, s := range []string{"正文 160KB，超过 64KB 不随附", "`apa material show mat_0` 与 `apa material show mat_1`", "检出里没有 AGENTS.md"} {
 		if !strings.Contains(out, s) {
 			t.Fatalf("link lacks %q: %s", s, out)
 		}
