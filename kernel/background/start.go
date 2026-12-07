@@ -312,29 +312,19 @@ func ruleOf(b *domain.Basis) string {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// fallbackReport 从运行的 stdout 取回报结构：整段是一个 JSON 对象，或最后一个带 outcome 与 summary 的 JSON 行。
+// fallbackReport takes the report structure from a run's stdout (executors.ReportOf), keeping the string fields a report uses.
 func fallbackReport(stdout []byte) (map[string]string, bool) {
-	try := func(b []byte) (map[string]string, bool) {
-		var v map[string]any
-		if json.Unmarshal(b, &v) != nil {
-			return nil, false
-		}
-		out := map[string]string{}
-		for _, k := range []string{"outcome", "summary", "pr", "commit", "branch", "link", "file"} {
-			if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
-				out[k] = strings.TrimSpace(s)
-			}
-		}
-		return out, out["outcome"] != "" && out["summary"] != ""
+	raw, ok := executors.ReportOf(stdout)
+	if !ok {
+		return nil, false
 	}
-	if r, ok := try([]byte(strings.TrimSpace(string(stdout)))); ok {
-		return r, true
-	}
-	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if r, ok := try([]byte(strings.TrimSpace(lines[i]))); ok {
-			return r, true
+	var v map[string]any
+	_ = json.Unmarshal(raw, &v) // ReportOf has checked it is an object
+	out := map[string]string{}
+	for _, k := range []string{"outcome", "summary", "pr", "commit", "branch", "link", "file"} {
+		if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
+			out[k] = strings.TrimSpace(s)
 		}
 	}
-	return nil, false
+	return out, true
 }

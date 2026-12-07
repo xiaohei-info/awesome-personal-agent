@@ -6,6 +6,7 @@ package executors
 // 不再各自拼 argv。旧的 Agent 卡（executors_agent）已取消（2026-11-28），只读保留给执行者统一切换（LegacyCards）。
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -215,6 +216,32 @@ type Built struct {
 
 // ReportSchemaFile 是内核写进运行目录的回报结构文件名（{report_schema}）。
 const ReportSchemaFile = "report-schema.json"
+
+// ReportOf finds the report structure in a run's stdout (§13.6): the whole output as one JSON object, or else the last
+// line that is one, carrying a non-empty string outcome and summary. It returns that object for the caller to decode.
+// Delegation fallbacks and cross-host task runs share it, so both read a report the same way.
+func ReportOf(stdout []byte) (json.RawMessage, bool) {
+	ok := func(b []byte) bool {
+		var v map[string]any
+		if json.Unmarshal(b, &v) != nil {
+			return false
+		}
+		o, _ := v["outcome"].(string)
+		s, _ := v["summary"].(string)
+		return strings.TrimSpace(o) != "" && strings.TrimSpace(s) != ""
+	}
+	out := bytes.TrimSpace(stdout)
+	if ok(out) {
+		return out, true
+	}
+	lines := bytes.Split(out, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := bytes.TrimSpace(lines[i]); ok(l) {
+			return l, true
+		}
+	}
+	return nil, false
+}
 
 // Build 是所有后台运行唯一的拼装（附录 A.2）：命令模板（展开占位符，执行者参数与覆盖放在 {executor_args} 处，没有就追加）
 // → 人格（本人没开"带人格和记忆"时 no_persona）→ 思考档（设置的"后台 Agent 运行"；执行者有生效的思考档覆盖时不再追加）
