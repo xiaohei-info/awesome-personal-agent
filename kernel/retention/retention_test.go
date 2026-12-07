@@ -417,6 +417,46 @@ func TestRunSweepsAtStartAndAtScheduledTime(t *testing.T) {
 	<-done
 }
 
+// The clock moving forward while the start-up sweep runs (the test clock jumps right after a restart) must not push the
+// schedule past the jump: the next sweep is due from the time the start-up sweep began, so it runs on the next wake.
+func TestRunSweepsAgainWhenClockJumpsDuringStartupSweep(t *testing.T) {
+	e := newEnv(t, 30*24*time.Hour, 30*24*time.Hour)
+	start := time.Date(2026, 11, 23, 3, 0, 0, 0, time.UTC)
+	jumped := start.Add(2 * day)
+	e.now = start
+	tick := make(chan struct{})
+	reports := make(chan Report, 4)
+	ctx, cancel := context.WithCancel(bg)
+	done := make(chan struct{})
+	go func() {
+		first := true
+		e.svc.Run(ctx, 4, 10, func() <-chan struct{} { return tick }, func(r Report, err error) {
+			if err != nil {
+				t.Error(err)
+			}
+			if first { // the jump lands while the start-up sweep is still running (before Run schedules the next one)
+				first, e.now = false, jumped
+			}
+			reports <- r
+		})
+		close(done)
+	}()
+	if r := <-reports; !r.At.Equal(start) {
+		t.Fatalf("start-up sweep at %v", r.At)
+	}
+	tick <- struct{}{}
+	select {
+	case r := <-reports:
+		if !r.At.Equal(jumped) {
+			t.Fatalf("sweep after the jump at %v", r.At)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no sweep after the clock jumped past 04:10 during the start-up sweep")
+	}
+	cancel()
+	<-done
+}
+
 // Process records past their fixed term are deleted by the sweep (§6.15): finished source fetches (not Agent runs,
 // not fetches still running), idempotency records (not the receipt markers or the kernel's one-off defaults), reusable
 // model results, and AGENTS.md renders beyond the newest three per repository (not one an open drift refers to).

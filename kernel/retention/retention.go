@@ -204,8 +204,10 @@ func Next(now time.Time, hour, min int) time.Time {
 // changed 是时钟被拨动的通知（测试构建）；nil 时只靠计时器。
 func (s *Service) Run(ctx context.Context, hour, minute int, changed func() <-chan struct{}, report func(Report, error)) {
 	sweep := func() { r, err := s.Sweep(ctx); report(r, err) }
-	sweep()
+	// The next one is due from when this sweep began, as in the loop below: a clock that moves past hour:minute while
+	// it runs (the test clock jumping right after a start) is caught on the next wake, not a day later.
 	next := Next(s.o.Now(), hour, minute)
+	sweep()
 	for {
 		// 最久睡一分钟再看时钟：休眠或系统时间被拨动后，不会错过 04:10 太久。
 		wait := time.NewTimer(min(max(next.Sub(s.o.Now()), 0), time.Minute))
