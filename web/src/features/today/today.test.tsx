@@ -223,7 +223,7 @@ describe("今天页（flow-web-workbench）", () => {
     expect(within(todays).getByRole("heading", { level: 2 })).toHaveTextContent("（4）");
     const marks = (title: string) => [...screen.getByRole("link", { name: title }).closest("li")!.querySelectorAll(".reasons > .badge")].map((x) => `${x.className}|${x.textContent}`);
     expect(marks("交报告")).toEqual(["badge bad|逾期 · 原截止 11-20"]);
-    expect(marks("修线上问题")).toEqual(["badge plain|计划 01-02，已过"]);
+    expect(marks("修线上问题")).toEqual(["badge warn|过期未办 · 原计划 01-02"]);
     expect(marks("看牙")).toEqual([]);
     // 优先级是标题前的小图标，读屏读得出「紧急」「高优先级」
     const prio = (title: string) => screen.getByRole("link", { name: title }).closest("li")!.querySelector(".prio");

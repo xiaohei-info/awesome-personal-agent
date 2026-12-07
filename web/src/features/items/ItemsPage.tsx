@@ -30,7 +30,7 @@ import { ParentLink, SubItems, childrenOf, parentOf } from "./SubItems";
 import { Board, LayoutSwitch, WaitingFields, useLayout, waitingOf } from "./Board";
 import { DeleteItem } from "./DeleteItem";
 import { ScheduleBlock, SlotFields, slotForm, slotValue } from "./ScheduleBlock";
-import { deadlineText, deadlineValue, useHostClock } from "./schedule";
+import { deadlineText, deadlineValue, isDeadlineOverdue, isPlanOverdue, useHostClock } from "./schedule";
 import { ApiError } from "../../app/api";
 import { Disclosure, EmptyState, ErrorBoundary, LIST_KEYS, LongText, PeekPanel, Skeleton, StatusLegend, StatusTag, useListKeys, usePageKeys, usePeek, useStatusOf } from "../../app/ui";
 
@@ -138,7 +138,7 @@ function ItemList() {
   const label = useLabel();
   const project = useNames("project");
   const source = useNames("source");
-  const { utc_offset: offset } = useHostClock(api);
+  const { utc_offset: offset, today } = useHostClock(api);
   const get = (k: string) => params.get(k) ?? "";
   const q = get("q"), sort = get("sort"), plannedFor = get("date"), after = get("after"), before = get("before");
   // 搜索框有字时进入检索：列表换成统一检索的命中（SearchResults），筛选只留检索支持的项目、阶段、类型与变更时间。
@@ -234,8 +234,12 @@ function ItemList() {
   const meta = (i: Item) => (
     <>
       {[i.status_label, i.tags?.map((x) => "#" + x).join(" ")].filter(Boolean).map((x) => <span key={x}>{x}</span>)}
-      {i.planned_for && <span className="slot">{t.planAt(i.planned_for, i.planned_slot)}</span>}
-      {i.deadline && <span>{t.due(deadlineText(i.deadline, offset))}</span>}
+      {i.planned_for && (isPlanOverdue(i, today)
+        ? <span className="badge warn">{t.planOverdue(t.planAt(i.planned_for, i.planned_slot))}</span>
+        : <span className="slot">{t.planAt(i.planned_for, i.planned_slot)}</span>)}
+      {i.deadline && (isDeadlineOverdue(i)
+        ? <span className="badge bad">{t.dueOverdue(deadlineText(i.deadline, offset))}</span>
+        : <span>{t.due(deadlineText(i.deadline, offset))}</span>)}
     </>
   );
 
@@ -388,7 +392,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   const credential = useNames("credential");
   const [editing, setEditing] = useState(false);
   const post = useAnswer(setActErr);
-  const { utc_offset: offset } = useHostClock(api);
+  const { utc_offset: offset, today } = useHostClock(api);
   // 回到来处：从事项列表来时带回原来的筛选与页码（list）；从别的列表（如建议页）点进来时回到那一页（back）。
   const from = useLocation().state as { list?: string; back?: string } | null;
   const back = from?.back ?? ".." + (from?.list ?? "");
@@ -601,9 +605,15 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             </dd>
             {item.priority && <><dt>{t.dims.priority}</dt><dd><Val k="priority" id={item.priority} /></dd></>}
             <dt>{t.dims.planned}</dt>
-            <dd>{item.planned_for ? t.planAt(item.planned_for, item.planned_slot) : t.notSet}</dd>
+            <dd>
+              {item.planned_for ? t.planAt(item.planned_for, item.planned_slot) : t.notSet}
+              {isPlanOverdue(item, today) && <> <span className="badge warn">{t.planOverdueTag}</span></>}
+            </dd>
             <dt>{t.deadlineField}</dt>
-            <dd>{item.deadline ? deadlineText(item.deadline, offset) : t.notSet}</dd>
+            <dd>
+              {item.deadline ? deadlineText(item.deadline, offset) : t.notSet}
+              {isDeadlineOverdue(item) && <> <span className="badge bad">{t.dueOverdueTag}</span></>}
+            </dd>
             {item.status_label && <><dt>{t.statusLabel}</dt><dd>{item.status_label}</dd></>}
             {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => "#" + x).join(" ")}</dd></> : null}
           </dl>
@@ -745,7 +755,7 @@ function NewItem() {
   const [slot, setSlot] = useState(() => slotForm(pre.plannedSlot));
   const [err, setErr] = useState<unknown>(null);
   const [created, setCreated] = useState<string | null>(null);
-  const { utc_offset: offset } = useHostClock(api);
+  const { utc_offset: offset, today } = useHostClock(api);
   const from = (useLocation().state as { from?: string } | null)?.from;
   // 每次打开新建页一个幂等键：连点两次、网络重试都只建出一件（§3.2）；被服务端拒绝（4xx）后换新键，改过的输入不算重放。
   const idem = useRef(crypto.randomUUID());
