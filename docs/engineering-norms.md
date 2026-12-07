@@ -31,3 +31,22 @@ These rules keep historical code and unmaintained branches from piling up. Apply
 - **Existing data stays compatible only through ignoring on read or a one-time migration.** When an old configuration item or column is removed, keep existing deployments working by ignoring unknown keys on deserialization or by an idempotent one-time migration; never keep a whole set of old business logic in the codebase just to stay compatible with old data.
 - **Clean up documents, tests and rules in the same change.** When old logic is deleted, its old unit tests, fake fixtures, rule entries and document references go in the same batch; no tests that exercise dead code and no outdated documents pointing at retired capabilities.
 - **List what to delete before you start; search for leftovers before you merge.** Before a refactor or large change, list what this change deletes alongside it; before merging, search the whole repository for references and confirm there are no orphaned functions, dead branches, unreferenced constants or orphaned files.
+
+## 4. Test suite quality: restraint over coverage
+
+These rules keep the suite small, readable and trustworthy. Apply them whenever you add or change tests; speed and concurrency are covered in section 2.
+
+- **Test the contract, not the implementation.** Cover the external contract (API, CLI, event payloads, invariants), the core main paths and the failure paths that really occur (bad input, outcall failure, unknown result, concurrency). Do not assert on private functions, internal call order or intermediate structures; a refactor that keeps behavior must not break tests.
+- **One purpose per test.** Each test has its own assertion purpose. Merge cases that differ only cosmetically into a table; delete a case whose failure would point to the same cause as another.
+- **No over-defensive or hair-splitting tests.** Do not test scenarios the design already rules out, internal invariants that a lower layer guarantees, or imagined extremes with no known failure behind them. Do not write coverage-driven tests, and do not use mocks beyond isolating external boundaries.
+- **A test that is fragile or hard to read is a defect.** If a test needs heavy setup, many mocks or exact internal wording to pass, simplify the code under test or the test, or delete it.
+
+## 5. Architecture and design: clear boundaries, reuse, contained complexity
+
+These rules keep the design simple and open to change. Apply them when you add a module, an abstraction, an extension point or a dependency.
+
+- **Clear boundaries.** Each module has one reason to exist, a narrow interface and a direction of dependency that matches the layering in the design; a change to one requirement touches a predictable, small set of places.
+- **Simple, elegant, extensible.** Prefer the plainest design that meets today's proven need and leaves room to grow through data, declarations and plug-in points, not through speculative frameworks.
+- **Reuse before building.** Look first for an existing module, library or tool in this repository and in the ecosystem; do not reinvent a wheel. Write down why when you build your own (see also the dependency rules in `AGENTS.md`).
+- **Separate what changes from what does not.** Name the stable core (invariants, contracts, the ledger model) and the parts that vary (sources, channels, harnesses, packs, policies). Put the varying parts behind declarative data or plug-ins; keep the stable core free of their names and details.
+- **Find where complexity lands and contain it.** For each feature, identify where the system's complexity concentrates (state machines, permission checks, scheduling, format conversion), and handle it in one place with a clear interface. Do not spread it as repeated special cases across callers, and do not hide it behind a layer that only forwards.
