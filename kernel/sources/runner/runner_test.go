@@ -871,7 +871,7 @@ func TestCorruptV2ColumnSurfacesErrorAndBadDispositionRejected(t *testing.T) {
 	if err := e.st.View(bg, func(tx *store.Tx) error { _, err := Events(tx, "src_a"); return err }); err == nil || !strings.Contains(err.Error(), "metrics") {
 		t.Fatalf("corrupt metrics must surface: %v", err)
 	}
-	if err := e.st.View(bg, func(tx *store.Tx) error { _, _, err := EventPage(tx, "src_a", nil, 0, 10); return err }); err == nil {
+	if err := e.st.View(bg, func(tx *store.Tx) error { _, _, err := EventPage(tx, []string{"src_a"}, nil, 0, 10); return err }); err == nil {
 		t.Fatal("EventPage must surface corrupt column")
 	}
 }

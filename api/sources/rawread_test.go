@@ -338,7 +338,8 @@ func TestAttachedMessageFollowsTheKeysSourceScope(t *testing.T) {
 }
 
 // 列表预览与诊断路由（口子 1、3、4、5）：外部钥匙的事件列表按档位裁（摘录 500 字、元信息不给正文与清单、没给的 403）；
-// 外发预览、原始请求体、被拒行、跨来源的积压只给 Web 与内部钥匙；来源列表只列给了的来源，且不带命令、配置、凭据路径与游标。
+// 跨来源的积压对外部钥匙只列给了的来源、逐条按档位裁；外发预览、原始请求体、被拒行只给 Web 与内部钥匙；
+// 来源列表只列给了的来源，且不带命令、配置、凭据路径与游标。
 func TestExternalKeyListsAndDiagnosticsFollowItsScopes(t *testing.T) {
 	e := setup(t)
 	e.registerRaw("src_ex", "src_meta", "src_hidden")
@@ -371,7 +372,58 @@ func TestExternalKeyListsAndDiagnosticsFollowItsScopes(t *testing.T) {
 		}
 	}
 	internal := e.token(auth.Observer)
-	for _, p := range []string{"/v1/source-events/" + hidden + "/outbound-preview", "/v1/sources/src_ex/ingests", "/v1/sources/src_ex/rejects", "/v1/source-events/backlog"} {
+	// The backlog across sources goes through the same read gate (§14.14): only the given sources, each at its level.
+	e.update(func(tx *store.Tx) error {
+		for _, s := range []string{"src_ex", "src_meta", "src_hidden"} {
+			evs, err := runner.Events(tx, s)
+			if err != nil {
+				return err
+			}
+			for _, ev := range evs {
+				if err := runner.SetDisposition(tx, ev.ID, domain.DispositionUnjudged, "", ""); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	type backlogged struct {
+		Events []struct {
+			SourceID string `json:"source_id"`
+			Detail   string `json:"detail"`
+		} `json:"events"`
+	}
+	for _, q := range []string{"", "?sort=score"} {
+		var bl backlogged
+		r := e.do(key, "GET", "/v1/source-events/backlog"+q, "")
+		r.into(&bl)
+		got := map[string]string{}
+		for _, ev := range bl.Events {
+			got[ev.SourceID] = ev.Detail
+		}
+		if r.Code != 200 || len(bl.Events) != 2 || utf8.RuneCountInString(got["src_ex"]) != 500 || got["src_meta"] != "" {
+			t.Fatalf("%q external backlog: %d %s", q, r.Code, r.Body)
+		}
+		if _, ok := got["src_hidden"]; ok {
+			t.Fatalf("%q external backlog lists a source the key was not given: %s", q, r.Body)
+		}
+		var ibl backlogged
+		ir := e.do(internal, "GET", "/v1/source-events/backlog"+q, "")
+		ir.into(&ibl)
+		if ir.Code != 200 || len(ibl.Events) != 4 {
+			t.Fatalf("%q internal backlog: %d %s", q, ir.Code, ir.Body)
+		}
+	}
+	if r := e.do(key, "GET", "/v1/source-events/backlog?source=src_hidden", ""); r.Code != 403 {
+		t.Fatalf("external backlog of a source the key was not given: %d %s", r.Code, r.Body)
+	}
+	var none backlogged
+	nr := e.do(e.scoped(auth.Observer, map[string]string{}), "GET", "/v1/source-events/backlog", "")
+	nr.into(&none)
+	if nr.Code != 200 || len(none.Events) != 0 {
+		t.Fatalf("external key given no source: %d %s", nr.Code, nr.Body)
+	}
+	for _, p := range []string{"/v1/source-events/" + hidden + "/outbound-preview", "/v1/sources/src_ex/ingests", "/v1/sources/src_ex/rejects"} {
 		if r := e.do(key, "GET", p, ""); r.Code != 403 {
 			t.Errorf("external key %s: %d %s", p, r.Code, r.Body)
 		}
