@@ -1,6 +1,7 @@
 package inbound
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -425,7 +426,7 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 			"reason":   res.Reason,
 		})
 		if _, err = eventlog.Append(tx, domain.Event{
-			Type: domain.EvRunFinished, Object: BatchTarget, Actor: system.Actor, Payload: payload, At: s.o.Now(),
+			Type: domain.EvRunFinished, Object: cmp.Or(res.Run.Target, BatchTarget), Actor: system.Actor, Payload: payload, At: s.o.Now(),
 		}); err != nil {
 			return err
 		}

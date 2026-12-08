@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -229,5 +230,39 @@ func TestRetiredCapturePendingIsSettled(t *testing.T) {
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) { ev, err = runner.Event(tx, "cap_1"); return })
 	if ev.Disposition != domain.DispositionIgnored {
 		t.Fatalf("retired capture event: %+v", ev)
+	}
+}
+
+// A finished daily review run is logged under the daily target, like its queued and blocked events.
+func TestDailyReviewFinishLoggedUnderDailyTarget(t *testing.T) {
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
+	registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
+	setDailyReview(t, e, policy.DailyReview{At: "05:00", MaxBatch: 2})
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local)
+	e.now = day.Add(6 * time.Hour)
+	enqueueEvent(t, e, "win_1", runner.LevelDaily, "text", day.Add(-2*time.Hour))
+	if err := e.svc.TickQueue(bg); err != nil {
+		t.Fatal(err)
+	}
+	runs := dailyRuns(t, e)
+	if len(runs) != 1 {
+		t.Fatalf("one daily run expected, got %d", len(runs))
+	}
+	run := runs[0].Run
+	run.State = domain.RunFailed
+	e.svc.SettleBatch(bg, proc.Result{Run: run, Reason: "exit 1"})
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		for obj, want := range map[string]int{DailyTarget: 1, BatchTarget: 0} {
+			es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvRunFinished, Object: obj}, 0, 10)
+			if err != nil {
+				return err
+			}
+			if len(es) != want {
+				t.Errorf("run.finished under %s: %d, want %d", obj, len(es), want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
