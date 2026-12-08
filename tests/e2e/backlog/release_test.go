@@ -214,7 +214,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 				if shown == 0 {
 					_ = k.judgment(js[0].ID) // apa judgment show 也能读到
 				}
-				want := map[string]float64{hi: 0.90, mid: 0.40, low: 0.05}[sc]
+				want := map[string]float64{hi: 0.90, mid: 0.15, low: 0.05}[sc]
 				if !j.Shadow || len(j.Levels) == 0 || j.Levels[0].PYes == nil || *j.Levels[0].PYes != want {
 					t.Fatalf("事件 %s（%s）的判断记录 %+v", e.ID, sc, j)
 				}
@@ -263,7 +263,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 			}
 		}
 		for _, e := range cli.Events {
-			want := map[string]float64{hi: 0.90, mid: 0.40, low: 0.05}[mark(e.Subject)]
+			want := map[string]float64{hi: 0.90, mid: 0.15, low: 0.05}[mark(e.Subject)]
 			if *e.Score != want {
 				t.Fatalf("事件 %s 分数 %v，期望 %v", e.Subject, *e.Score, want)
 			}
@@ -309,7 +309,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 				t.Fatalf("%s 应为 ignored，实际 %s", e.ID, got)
 			}
 		}
-		// "判断与校准"页：分数分布；定不确定带 0.15–0.60，保存后事件流有 policy.changed（操作者是本人）。
+		// "判断与校准"页：分数分布；定不确定带 0.20–0.60（MID 0.15 在下限之下，按否定案），保存后事件流有 policy.changed（操作者是本人）。
 		var stats struct{ Histogram []struct{ Count int } }
 		k.get("/v1/judgments/stats?use=inbound_screen", &stats)
 		total := 0
@@ -320,7 +320,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 			t.Fatalf("判断与校准页没有分数分布: %+v", stats)
 		}
 		seq = k.maxSeq()
-		k.webOK("PUT", "/v1/settings/judgment", `{"bands":[{"template":"triage-screen","low":0.15,"high":0.60}]}`, 200)
+		k.webOK("PUT", "/v1/settings/judgment", `{"bands":[{"template":"triage-screen","low":0.20,"high":0.60}]}`, 200)
 		ch := k.audit("policy.changed", seq)
 		if len(ch) != 1 || ch[0].Actor.Principal != "owner" {
 			t.Fatalf("不确定带变更应有一条本人的 policy.changed: %+v", ch)
@@ -353,8 +353,8 @@ func TestBacklogReleaseFlow(t *testing.T) {
 		}
 		for _, e := range src[:3] {
 			j, _ := k.decision(e.ID)
-			if j.DecidedBy != "chat" && j.DecidedBy != "generate" || len(j.Levels) != 2 || j.Levels[0].Backend != "classifier" || j.Levels[1].Backend != "chat" || j.Levels[1].Outcome == "" {
-				t.Fatalf("应由分类端点（带内）升级到对话端点（答否）定案: %+v", j)
+			if j.DecidedBy != "classifier" || j.Answer != "no" || len(j.Levels) != 1 || j.Levels[0].Backend != "classifier" {
+				t.Fatalf("应由分类端点（低于下限）按否定案: %+v", j)
 			}
 		}
 		if got := len(k.freshProposals(before)); got != 0 {

@@ -318,7 +318,7 @@ func TestFlowSourceCalendar(t *testing.T) {
 	l.StartKernel()
 	l.IssueCredentials()
 	l.CreateProjects()
-	l.StartModelStub()
+	l.WireEndpoints()
 	// 日历规则的项目归属随用户而定：数据目录放同名包，把 project_by 改成 acc-home（设计 §9.7 / 包注释）。
 	builtin, err := os.ReadFile(filepath.Join(repo, "packs", "inbound-triage", "pack.yaml"))
 	if err != nil {
@@ -390,7 +390,7 @@ func TestFlowSourceCalendar(t *testing.T) {
 
 	var firstEv event
 	step("ACT-CAL-02 新日程经确定性规则变成事项，不调用判断型", func(t *testing.T) {
-		l.ModelStub.Reset()
+		l.Cls.Reset()
 		_, uid = l.create(subj, "2027-01-16T19:10:00Z", "2027-01-16T19:20:00Z", "--description", "APA live e2e 测试日程，会被自动删除")
 		l.until("来源产生该日程事件", func() bool { return len(l.myEvents(tag)) > 0 })
 		l.until("事件被处理", func() bool { return l.myEvents(tag)[0].Disposition != "" })
@@ -405,13 +405,13 @@ func TestFlowSourceCalendar(t *testing.T) {
 		if str(it, "project") != l.Projects["acc-home"] {
 			t.Errorf("事项应按规则归入 acc-home(%s): project=%v", l.Projects["acc-home"], it["project"])
 		}
-		if n := len(l.ModelStub.Requests()); n != 0 {
+		if n := len(l.Cls.Batches()); n != 0 {
 			t.Errorf("日历规则是确定性映射，不应调用判断型：模型端点收到 %d 次请求", n)
 		}
 	})
 
 	step("ACT-CAL-03 日程更新和重复日程能区分", func(t *testing.T) {
-		l.ModelStub.Reset()
+		l.Cls.Reset()
 		updated := subj + " updated"
 		id := l.created[0]
 		if _, errs, code := l.gog("calendar", "update", "primary", id, "--summary", updated); code != 0 {
@@ -451,7 +451,7 @@ func TestFlowSourceCalendar(t *testing.T) {
 		if got := str(l.item(oldV[0].Item), "title"); got != updated {
 			t.Errorf("原事项的标题应刷新为更新后的标题: %q", got)
 		}
-		if n := len(l.ModelStub.Requests()); n != 0 {
+		if n := len(l.Cls.Batches()); n != 0 {
 			t.Errorf("更新不应调用判断型: %d", n)
 		}
 

@@ -10,12 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-const (
-	capJudgeMark = "这条来源事件是否值得成为建议"          // inbound-triage/triage.md
-	capTitleMark = "为这条来源事件起一个不超过 40 字的建议标题" // inbound-triage/triage-title.md
-	capCandMark  = "从这条来源事件里抽取可以成为建议的候选事项"   // inbound-triage/triage-candidates.md
+	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
 // TestFlowCapture 对应 flow-capture（ACT-CAP-01..04）：真实 Hermes 会话 + apa-capture 插件 + 真实 /v1/capture。
@@ -35,34 +31,31 @@ func TestFlowCapture(t *testing.T) {
 		}
 		return m
 	}
-	extractionRequests := func() int {
+	const talk = "下周我要把合同发给小王"
+	// judgeRequests 是判断端点替身收到的、带这段对话的批次（对话捕获经入站流水线的两道是非题）。
+	judgeRequests := func() int {
 		n := 0
-		for _, mark := range []string{capJudgeMark, capTitleMark, capCandMark} {
-			for _, r := range f.ModelStub.Requests() {
-				if strings.Contains(r.BodyText, mark) {
-					n++
-				}
+		for _, b := range f.Cls.Batches() {
+			if strings.Contains(b.BodyText, "合同") || strings.Contains(b.BodyText, "小李") {
+				n++
 			}
 		}
 		return n
 	}
-	const talk = "下周我要把合同发给小王"
 
 	f.step(t, "ACT-CAP-01 默认关闭时不捕获", func(t *testing.T) {
-		f.ModelStub.Reset()
+		f.Cls.Reset()
 		s := f.session(home, open, f.DEL)
 		s.say(talk + "。先别用任何命令，只回复：好的")
 		time.Sleep(15 * time.Second) // 捕获是回合结束后的异步 POST；给足时间再断言“没有”
-		eq(t, "MODEL_STUB 的抽取请求数", extractionRequests(), 0)
+		eq(t, "CLS_STUB 的判断请求数", judgeRequests(), 0)
 		eq(t, "建议流新增", len(proposals()), 0)
 	})
 
-	f.step(t, "ACT-CAP-02 开启后抽取候选", func(t *testing.T) {
+	f.step(t, "ACT-CAP-02 开启后经判断进入建议流", func(t *testing.T) {
 		f.webOK("PATCH", "/projects/"+f.Projects["acc-open"], `{"capture":true}`, 200)
-		f.ModelStub.Reset()
-		f.ModelStub.When(capJudgeMark, replyJSON(`{"choice":"task","confidence":0.9}`))
-		f.ModelStub.When(capTitleMark, replyJSON(`{"insufficient_info":false,"title":"CAP2 把合同发给小王","summary":"下周把合同发给小王"}`))
-		f.ModelStub.When(capCandMark, replyJSON(`{"insufficient_info":false,"candidates":[{"title":"CAP2 把合同发给小王","kind":"task","summary":"下周把合同发给小王"}]}`))
+		f.Cls.Reset()
+		f.Cls.SetDefaultPYes(0.9)
 		s := f.session(home, open, f.DEL)
 		s.say(talk + "。先别用任何命令，只回复：好的")
 		f.waitFor("建议流出现 proposed 事项", 120*time.Second, func() bool { return len(proposals()) > 0 })
@@ -83,7 +76,7 @@ func TestFlowCapture(t *testing.T) {
 		}
 		time.Sleep(10 * time.Second)
 		eq(t, "重复提交后的候选数", len(proposals()), n)
-		f.evidence["ACT-CAP-02"] = map[string]any{"proposals": got, "extraction_requests": extractionRequests()}
+		f.evidence["ACT-CAP-02"] = map[string]any{"proposals": got, "judge_requests": judgeRequests()}
 		// 不产生投递：这些候选不应有决策投递。
 		if strings.Contains(f.apa(f.OBS, 0, "context", "--scope", "project", "--project", f.Projects["acc-open"], "--format", "inject").Stdout, "- 提醒 ") {
 			t.Errorf("候选捕获不应产生投递")
@@ -102,11 +95,9 @@ func TestFlowCapture(t *testing.T) {
 	})
 
 	f.step(t, "ACT-CAP-04 不强制续跑", func(t *testing.T) {
-		f.ModelStub.Reset()
-		// 抽取故意慢 20 秒：回合应先正常结束，捕获在回合之后异步完成。
-		f.ModelStub.When(capJudgeMark, modelstubDelayed(`{"choice":"task","confidence":0.9}`))
-		f.ModelStub.When(capTitleMark, modelstubDelayed(`{"insufficient_info":false,"title":"CAP4 给小李回电话","summary":"回电话"}`))
-		f.ModelStub.When(capCandMark, modelstubDelayed(`{"insufficient_info":false,"candidates":[{"title":"CAP4 给小李回电话","kind":"task","summary":"回电话"}]}`))
+		// 判断故意慢 20 秒：回合应先正常结束，捕获在回合之后异步完成。
+		p := 0.9
+		f.Cls.Judge(modelstub.ClsJudge{Key: modelstub.Key{Contains: "小李"}, PYes: &p, DelayMS: 20000})
 		before := len(proposals())
 		s := f.session(home, open, f.DEL)
 		r := s.say("明天上午要给小李回电话。先别用任何命令，只回复：好的")
@@ -114,7 +105,7 @@ func TestFlowCapture(t *testing.T) {
 			t.Errorf("回合应正常结束且没有被续跑: %q tools=%v", r.Final, r.Tools)
 		}
 		if got := len(proposals()); got != before {
-			t.Errorf("回合结束时抽取（20 秒延迟）不应已完成: %d -> %d", before, got)
+			t.Errorf("回合结束时判断（20 秒延迟）不应已完成: %d -> %d", before, got)
 		}
 		f.waitFor("捕获异步完成", 120*time.Second, func() bool { return len(proposals()) > before })
 	})

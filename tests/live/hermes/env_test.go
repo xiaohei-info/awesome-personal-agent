@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
@@ -74,7 +73,7 @@ func setup(t *testing.T, serveExtra string) *fx {
 	e.ServeWith(serveExtra)
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	f := &fx{Env: e, t: t, top: t, evidence: map[string]any{}}
 	f.hermesBN = envOr("APA_LIVE_HERMES_BIN", "/opt/apa-live/venv/bin/hermes")
 	f.hermesPy = filepath.Join(filepath.Dir(f.hermesBN), "python")
@@ -500,9 +499,3 @@ func between(s, start, end string) string {
 func hostname() (string, error) { return os.Hostname() }
 
 func toJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
-
-func replyJSON(content string) modelstub.Reply { return modelstub.Reply{Content: content} }
-
-func modelstubDelayed(content string) modelstub.Reply {
-	return modelstub.Reply{Content: content, Delay: 20 * time.Second}
-}

@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
@@ -243,11 +242,10 @@ func TestFlowSourceGitHub(t *testing.T) {
 	l.StartKernel()
 	l.IssueCredentials()
 	l.CreateProjects()
-	l.StartModelStub()
-	// 决策投递走渠道 acc-chan 且不合并；模型端点超时放宽（默认 2s 对真实流程偏紧）。
+	l.WireEndpoints()
+	// 决策投递走渠道 acc-chan 且不合并。
 	l.webOK("PUT", "/v1/settings/policy", `{"disturb":{"routes":{"brief":"inject","decision":"channel:acc-chan","health":"web","reminder":"inject","wake":"web"},"merge_window_sec":0,"remind_on_deadline":true}}`, 200)
 	l.cred = filepath.Join(l.Home, "sources", src)
-	stub := l.ModelStub
 
 	step := func(name string, fn func(t *testing.T)) {
 		t.Helper()
@@ -309,8 +307,7 @@ func TestFlowSourceGitHub(t *testing.T) {
 	})
 
 	step("ACT-GH-02 新 Issue 变成建议", func(t *testing.T) {
-		stub.Reset()
-		stub.SetDefault(modelstub.Reply{Content: `{"choice":"task","confidence":0.95}`})
+		l.Cls.SetDefaultPYes(0.95)
 		before := l.deliveries()
 		title, num := l.newIssue("suggest")
 		ev := l.waitEvent(title)
@@ -340,96 +337,20 @@ func TestFlowSourceGitHub(t *testing.T) {
 		l.record("ACT-GH-02-item", ev.Item)
 	})
 
-	step("ACT-GH-03 低置信时生成标题和摘要", func(t *testing.T) {
-		stub.Reset()
-		// 生成型提示词含"建议标题"；规则先命中它，其余请求（判断型）返回低置信。
-		stub.When("建议标题", modelstub.Reply{Content: `{"insufficient_info":false,"title":"修复登录 500","summary":"登录接口返回 500，需要排查"}`})
-		stub.SetDefault(modelstub.Reply{Content: `{"choice":"task","confidence":0.4}`})
+	step("ACT-GH-03 落在不确定带内时按保守默认进建议，标题取 Issue 原标题", func(t *testing.T) {
+		l.Cls.SetDefaultPYes(0.40) // triage-screen 带 {0.22, 0.55}：带内按 on_undecided: yes
 		title, _ := l.newIssue("lowconf")
 		ev := l.waitEvent(title)
 		if ev.Disposition != "proposed" || ev.Item == "" {
 			t.Fatalf("事件应为 proposed: %+v", ev)
 		}
-		it := l.item(ev.Item)
-		if str(it, "title") != "修复登录 500" || str(it, "summary") != "登录接口返回 500，需要排查" {
-			t.Errorf("标题和摘要应来自生成型: title=%v summary=%v", it["title"], it["summary"])
+		if got := str(l.item(ev.Item), "title"); !strings.Contains(got, title) {
+			t.Errorf("标题应取 Issue 原标题: %q", got)
 		}
-		calls := 0
-		for _, rq := range stub.Requests() {
-			if strings.Contains(rq.BodyText, title) {
-				calls++
-			}
-		}
-		if calls < 2 {
-			t.Errorf("应有判断型 + 生成型两级调用，实际 %d 次", calls)
-		}
-		// 两级调用的权威记录是审计流里的 run.finished（Web 审计页同源）：判断型低置信，紧接着生成型，
-		// 然后才是该事件的 inbound.disposed 和事项创建。apa why <事项> 只列事项自己的步骤，不含这两次调用。
-		type auditEv struct {
-			Seq     int64          `json:"seq"`
-			Type    string         `json:"type"`
-			Object  string         `json:"object"`
-			Reason  string         `json:"reason"`
-			Payload map[string]any `json:"payload"`
-		}
-		audit := func(typ string) []auditEv {
-			var out struct {
-				Events []auditEv `json:"events"`
-			}
-			if err := json.Unmarshal([]byte(l.webOK("GET", "/v1/audit/events?limit=500&type="+typ, "", 200)), &out); err != nil {
-				t.Fatal(err)
-			}
-			return out.Events
-		}
-		ext, _ := l.item(ev.Item)["ext"].(map[string]any)
-		sev := str(ext, "source_event")
-		var disposed *auditEv
-		for _, e := range audit("inbound.disposed") {
-			if e.Object == sev {
-				e := e
-				disposed = &e
-			}
-		}
-		if disposed == nil {
-			t.Fatalf("审计里没有事件 %s 的 inbound.disposed", sev)
-		}
-		var judge, gen *auditEv // 取 disposed 之前最近的一次判断型和一次生成型
-		for _, e := range audit("run.finished") {
-			e := e
-			if e.Seq >= disposed.Seq {
-				continue
-			}
-			switch e.Payload["category"] {
-			case "judge":
-				judge = &e
-			case "generate":
-				gen = &e
-			}
-		}
-		if judge == nil || gen == nil {
-			t.Fatalf("事件 %s 之前应各有一次判断型和生成型 run.finished: judge=%v gen=%v", sev, judge != nil, gen != nil)
-		}
-		if conf, _ := judge.Payload["confidence"].(float64); judge.Payload["choice"] != "task" || conf != 0.4 || judge.Payload["template"] != "triage" || judge.Payload["state"] != "succeeded" {
-			t.Errorf("判断型应为低置信 task: %v", judge.Payload)
-		}
-		res, _ := gen.Payload["result"].(map[string]any)
-		if gen.Payload["template"] != "triage-title" || gen.Payload["state"] != "succeeded" || str(res, "title") != "修复登录 500" {
-			t.Errorf("生成型应产出标题: %v", gen.Payload)
-		}
-		if !(judge.Seq < gen.Seq && gen.Seq < disposed.Seq) || judge.Object == gen.Object {
-			t.Errorf("应为判断型 → 生成型 → 处置，实际 seq %d/%d/%d", judge.Seq, gen.Seq, disposed.Seq)
-		}
-		// 事项自己的时间线记录了判断结果和命中规则。
-		r := l.Apa(l.DEL, "", "why", ev.Item)
-		if r.Code != 0 || !strings.Contains(r.Stdout, "judged task (confidence 0.40)") || !strings.Contains(r.Stdout, "github-issue") {
-			t.Errorf("apa why 应带判断结果与规则: code=%d %.300s", r.Code, r.Stdout)
-		}
-		l.record("ACT-GH-03-runs", []string{judge.Object, gen.Object})
 	})
 
 	step("ACT-GH-04 判断为不值得时只记录", func(t *testing.T) {
-		stub.Reset()
-		stub.SetDefault(modelstub.Reply{Content: `{"choice":"ignore","confidence":0.95}`})
+		l.Cls.SetDefaultPYes(0.05)
 		beforeSug, beforeDel := len(l.suggestionIDs()), l.deliveries()
 		title, _ := l.newIssue("ignore")
 		ev := l.waitEvent(title)
@@ -445,8 +366,7 @@ func TestFlowSourceGitHub(t *testing.T) {
 	})
 
 	step("ACT-GH-05 接受后进入决策并送达", func(t *testing.T) {
-		stub.Reset()
-		stub.SetDefault(modelstub.Reply{Content: `{"probability":0.05,"confidence":0.95}`})
+		l.Cls.SetDefaultPYes(0.05)
 		l.webOK("POST", "/v1/items/"+acceptedItem+"/accept", `{}`, 200)
 		if p := str(l.item(acceptedItem), "phase"); p != "open" {
 			t.Fatalf("接受后应为 open，实际 %s", p)
@@ -522,8 +442,7 @@ func TestFlowSourceGitHub(t *testing.T) {
 			t.Fatal(err)
 		}
 		cursor := l.show().Cursor
-		stub.Reset()
-		stub.SetDefault(modelstub.Reply{Content: `{"choice":"task","confidence":0.95}`})
+		l.Cls.SetDefaultPYes(0.95)
 		title, _ := l.newIssue("authfail")
 		// 2026-11-20 改写（本人批准的清单第 9 条，live 只改不跑）：原断言生成 needs_input 事项；认证或配置失败只记为事件，统计带 kind=auth_or_config、不建事项。
 		l.until("以退出码 2 失败并记为认证或配置失败", func() bool {
