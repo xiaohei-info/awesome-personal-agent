@@ -24,7 +24,7 @@ const (
 	LevelDaily = "daily"
 )
 
-// The queue reads below repeat the predicate of the partial index sources_runner_event_queue (queue_state <> ''):
+// The queue reads below repeat the predicate of the partial index sources_runner_event_queue (a non-empty queue_state):
 // with the state bound as a parameter SQLite cannot prove the predicate itself and would scan the whole event table.
 const (
 	queuedSQL = `SELECT
