@@ -50,10 +50,10 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 		stderr string
 		want   bool
 	}{
-		"deleted thread":    {2, "Error: Thread not found: th_123 (session_missing)", true},
-		"other error":       {1, "Error: model timeout", false},
-		"alma unreachable":  {75, "Alma server unreachable at http://127.0.0.1:23001", false},
-		"wrong code":        {1, "Thread not found", false},
+		"deleted thread":   {2, "Error: Thread not found: th_123 (session_missing)", true},
+		"other error":      {1, "Error: model timeout", false},
+		"alma unreachable": {75, "Alma server unreachable at http://127.0.0.1:23001", false},
+		"wrong code":       {1, "Thread not found", false},
 	}
 	for name, c := range cases {
 		if got := h.Means("session_missing", c.code, nil, []byte(c.stderr)); got != c.want {
@@ -64,6 +64,14 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	// File itself declares no wake; the plugin fills main_session dynamically at submission time.
 	if d.MainSession == nil || d.MainSession.CanWake() || d.MainSession.Launch != "" {
 		t.Fatalf("main_session must declare no wake and no launch choice: %+v", d.MainSession)
+	}
+	// The exporter is named by the link install.sh sets in the bin directory, not a path: the declaration stays the same
+	// across upgrades, and the owner turns it on in Web (confirming the declaration registers no source).
+	if c := d.ConversationExport; c == nil || c.Command != "alma-apa-export" || c.Every() != "1h" || c.Name == nil {
+		t.Fatalf("conversation_export: %+v", c)
+	}
+	if got := executors.ExportSourceID(d.Harness); got != "src_alma_conversations" {
+		t.Fatalf("source id %s", got)
 	}
 }
 

@@ -1,3 +1,3 @@
 name: injection
-version: 1.1.0
+version: 1.2.0
 description: "All text given to harnesses (unified injection): the standing instructions at session start, the material envelope, agent notes on pushes and wake-ups, and the resume hint; registered by injection timing in kernel/inject and rendered by the kernel"

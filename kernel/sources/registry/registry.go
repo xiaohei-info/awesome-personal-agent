@@ -197,6 +197,7 @@ func Register(x *command.Executor, o Options) error {
 		// 来源的登记与修改是外部接入，3b：delegate 得硬线（退出码 20 并留痕），worker/observer 得 4。
 		m.spec(CmdRegisterExec, authz.ActionChangeSettings, opRegister, true),
 		m.spec(CmdUpdateExec, authz.ActionChangeSettings, opUpdate, true),
+		m.exportSpec(),
 		// 外发范围是数据去向，3b（裁决 3）。
 		{Name: CmdSetOutbound, Action: authz.ActionChangeSettings, Group: authz.GroupOutbound, Page: "/sources", Object: objectOf,
 			Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
@@ -891,10 +892,10 @@ func save(tx *store.Tx, s domain.Source, insert bool) error {
 	cfg := string(s.Config)
 	if insert {
 		_, err := tx.Exec(`INSERT INTO sources_registry_source
-			(id, name, type, source_type, command, schedule, timeout, credentials_path, dedupe_domain, default_project, outbound_local, outbound_external, config, cursor, enabled, stats)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, '')`,
+			(id, name, type, source_type, command, schedule, timeout, credentials_path, dedupe_domain, default_project, outbound_local, outbound_external, config, cursor, enabled, stats, handling_mode)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, '', ?)`,
 			s.ID, s.Name, string(s.Type), s.SourceKind, s.Command, s.Schedule, s.Timeout, s.CredentialsPath, s.DedupeDomain,
-			s.DefaultProject, s.Outbound.Local, derefOr(s.Outbound.External, ""), cfg, b2i(s.Enabled))
+			s.DefaultProject, s.Outbound.Local, derefOr(s.Outbound.External, ""), cfg, b2i(s.Enabled), s.HandlingMode)
 		return err
 	}
 	_, err := tx.Exec(`UPDATE sources_registry_source SET source_type = ?, command = ?, schedule = ?, timeout = ?,

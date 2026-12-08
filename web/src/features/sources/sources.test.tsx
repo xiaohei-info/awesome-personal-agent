@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
 import { feature as models } from "../settings-models/index";
-import { backlogReason } from "./shared";
+import { backlogReason, type Exporter } from "./shared";
 import { setChoice } from "../../app/i18n";
 
 // 测试边界替身：按 api/sources 的契约应答（/sources、PATCH enabled、webhook 密钥、ingests、replay、
@@ -19,7 +19,7 @@ interface Rj { run_id: string; line: number; reason: string; raw: string; at: st
 interface Ev { score?: number; id: string; type: string; subject?: string; occurred_at: string; disposition: string; queue?: string; queue_level?: string; item?: string; unjudged_reason?: string }
 
 interface Models { judge?: boolean; paused?: boolean }
-function backend(o: { createItem?: boolean; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number } } = {}) {
+function backend(o: { exporters?: Exporter[]; exportRefused?: boolean; createItem?: boolean; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number } } = {}) {
   const sources = o.sources ?? [];
   const events = o.events ?? [];
   const ingests = o.ingests ?? [];
@@ -65,7 +65,15 @@ function backend(o: { createItem?: boolean; projects?: { id: string; name: strin
       if (!cmd.endsWith("apple-pim-source")) return json(200, { name: null });
       return json(200, { name: u.searchParams.get("source_type") === "calendar" ? { zh: "Apple 日历", en: "Apple Calendar" } : { zh: "Apple 邮件", en: "Apple Mail" } });
     }
-    if (u.pathname === "/v1/sources" && method === "GET") return json(200, { sources, create_item_allowed: o.createItem ?? false });
+    if (u.pathname === "/v1/sources" && method === "GET") return json(200, { sources, create_item_allowed: o.createItem ?? false, conversation_exporters: o.exporters ?? [] });
+    if (u.pathname === "/v1/sources/conversation-export" && method === "POST") {
+      // 替身按服务端：命令与周期取自声明，登记成每日回看的脚本来源；导出器随之标上来源
+      if (o.exportRefused) return err(409, "conflict", "source src_mine already runs this conversation exporter");
+      const x = o.exporters!.find((e) => e.harness === body.harness)!;
+      x.source = x.source_id;
+      sources.push({ id: x.source_id, name: (x.name ?? x.agent).zh, type: "script", command: x.command, schedule: x.schedule, enabled: true, handling_mode: "daily_review" });
+      return json(201, sources[sources.length - 1]);
+    }
     if (u.pathname === "/v1/sources" && method === "POST") {
       if (o.webOnly) return err(403, "web_only", "custom commands can only be registered in the Web UI");
       if (body.outbound) return err(403, "web_only", "outbound is not part of the source registration");
@@ -227,6 +235,48 @@ describe("来源列表：类型、周期、状态与读取统计", () => {
     expect(await (await row("新闻订阅")).findByText("已停用")).toBeInTheDocument();
     await userEvent.click((await row("新闻订阅")).getByRole("switch", { name: "启用 新闻订阅" }));
     await waitFor(async () => expect((await row("新闻订阅")).queryByText("已停用")).not.toBeInTheDocument());
+  });
+});
+
+describe("一键开启对话回看（§9.3）", () => {
+  const alma = (): Exporter => ({ harness: "alma", agent: { zh: "Alma", en: "Alma" }, name: { zh: "Alma 对话", en: "Alma conversations" }, source_id: "src_alma_conversations", command: "alma-apa-export", schedule: "1h" });
+
+  it("已确认的 Agent 带对话导出器：列表上面给出要跑的命令和周期；点开启只 POST harness，之后它是列表里每日回看的来源，不再待开启", async () => {
+    const b = backend({ exporters: [alma()] });
+    mount(b.impl);
+    const card = within(await screen.findByRole("region", { name: "可以回看的对话" }));
+    const r = within(card.getByRole("listitem", { name: "Alma 对话" }));
+    expect(r.getByText("alma-apa-export")).toBeInTheDocument();
+    expect(r.getByText("每 1 小时")).toBeInTheDocument();
+    expect(b.calls.some((c) => c.method === "POST")).toBe(false); // 打开页面不登记任何来源
+    await userEvent.click(r.getByRole("button", { name: "开启每日回看" }));
+    await waitFor(() => expect(b.calls.find((c) => c.method === "POST")).toMatchObject({ path: "/v1/sources/conversation-export", body: { harness: "alma" }, csrf: "tok-1" }));
+    expect(await (await row("Alma 对话")).findByText("每日回看")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "可以回看的对话" })).not.toBeInTheDocument();
+  });
+
+  it("声明没写导出器名：待开启行与登记出的来源都用声明的名字，与服务端同一兜底", async () => {
+    const b = backend({ exporters: [{ ...alma(), name: undefined }] });
+    mount(b.impl);
+    const r = within(await screen.findByRole("listitem", { name: "Alma" }));
+    await userEvent.click(r.getByRole("button", { name: "开启每日回看" }));
+    expect(await (await row("Alma")).findByText("每日回看")).toBeInTheDocument();
+  });
+
+  it("已经开启（或以前手工登记过）的不再显示待开启", async () => {
+    mount(backend({ sources: [rss], exporters: [{ ...alma(), source: "src_rss" }] }).impl);
+    await row("新闻订阅");
+    expect(screen.queryByRole("region", { name: "可以回看的对话" })).not.toBeInTheDocument();
+  });
+
+  it("服务端拒绝时原地说明原因，仍可再点", async () => {
+    const b = backend({ exporters: [alma()], exportRefused: true });
+    mount(b.impl);
+    const r = within(await screen.findByRole("listitem", { name: "Alma 对话" }));
+    await userEvent.click(r.getByRole("button", { name: "开启每日回看" }));
+    expect(await r.findByRole("alert")).toBeInTheDocument();
+    expect(r.getByRole("button", { name: "开启每日回看" })).toBeEnabled();
+    expect(b.sources).toHaveLength(0);
   });
 });
 

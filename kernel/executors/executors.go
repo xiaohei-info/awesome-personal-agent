@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -429,6 +430,53 @@ type Declaration struct {
 	MainSession *MainSession        `json:"main_session,omitempty"`
 	Executors   []Executor          `json:"executors,omitempty"`
 	Selfcheck   *Selfcheck          `json:"selfcheck,omitempty"`
+	// ConversationExport 是这个宿主带的对话导出器（附录 A.2）。确认声明不登记来源：本人在 Web 来源页点开启时才按它登记（§9.3）。
+	ConversationExport *ConversationExport `json:"conversation_export,omitempty"`
+}
+
+// ConversationExport 声明一个对话导出器：读宿主会话库、输出 conversation.window 的来源程序（§9.2、§9.3）。只作数据保存，
+// 内核不执行它；本人在 Web 开启时，内核按它登记一个自定义脚本来源，处理方式为每日回看。
+type ConversationExport struct {
+	// Command 是来源命令，与自定义脚本来源的 command 同一写法（按空白切分）；写稳定的程序名，不写版本目录，声明跨版本才不变。
+	Command     string `json:"command"`
+	Schedule    string `json:"schedule,omitempty"` // 周期，空为 DefaultExportSchedule
+	Name        *Label `json:"name,omitempty"`     // 来源的显示名，空时用声明的名字
+	Description *Label `json:"description,omitempty"`
+}
+
+// DefaultExportSchedule 是导出器没写周期时的周期。
+const DefaultExportSchedule = "1h"
+
+// Every 是导出器的周期。
+func (c ConversationExport) Every() string {
+	if c.Schedule == "" {
+		return DefaultExportSchedule
+	}
+	return c.Schedule
+}
+
+// exportHarnessRe：带导出器的声明，harness 要能直接拼进来源 id（ExportSourceID 合乎来源 id 的写法）。
+var exportHarnessRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,45}$`)
+
+// ExportSourceID 是 harness 的导出器开启后登记的来源 id。
+func ExportSourceID(harness string) string { return "src_" + harness + "_conversations" }
+
+func (c ConversationExport) validate(harness string) error {
+	if !exportHarnessRe.MatchString(harness) {
+		return invalid("conversation_export needs a harness of lowercase letters, digits, - and _ (at most 46)")
+	}
+	if c.Command == "" || strings.Join(strings.Fields(c.Command), " ") != c.Command {
+		return invalid("conversation_export.command must be a program and its arguments separated by single spaces")
+	}
+	if c.Schedule != "" {
+		if d, err := time.ParseDuration(c.Schedule); err != nil || d < time.Second {
+			return invalid("conversation_export.schedule must be a duration of at least 1s, e.g. 1h")
+		}
+	}
+	if c.Name != nil && !c.Name.valid() || c.Description != nil && !c.Description.valid() {
+		return invalid("conversation_export.name and description need both zh and en")
+	}
+	return nil
 }
 
 // DisplayName 是声明给人看的名字：声明里部署语言的那个名字，没有时为 harness。
@@ -556,6 +604,11 @@ func (d Declaration) validate() error {
 	}
 	if d.Headless == nil && len(d.Executors) == 0 {
 		return invalid("declaration needs headless and/or executors")
+	}
+	if c := d.ConversationExport; c != nil {
+		if err := c.validate(d.Harness); err != nil {
+			return err
+		}
 	}
 	if d.Headless != nil {
 		if err := d.Headless.validate(); err != nil {

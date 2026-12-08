@@ -58,9 +58,9 @@ From the directory containing this README (your APA repo `plugins/alma/`, the ex
 sh install.sh
 ```
 
-It creates `${ALMA_CONFIG_DIR:-$HOME/.config/alma}/plugins/apa-alma` as a **real directory** whose entries `manifest.json`, `main.mjs`, `lib` and `headless` are links into this directory (Alma skips a plugin directory that is itself a symlink; an older top-level `apa-alma` link is replaced), and links `${APA_ALMA_BIN_DIR:-$HOME/.local/bin}/alma-headless-run` to `headless/alma-headless-run`. Each link it sets is printed; restart Alma afterwards.
+It creates `${ALMA_CONFIG_DIR:-$HOME/.config/alma}/plugins/apa-alma` as a **real directory** whose entries `manifest.json`, `main.mjs`, `lib` and `headless` are links into this directory (Alma skips a plugin directory that is itself a symlink; an older top-level `apa-alma` link is replaced), and links `${APA_ALMA_BIN_DIR:-$HOME/.local/bin}/alma-headless-run` to `headless/alma-headless-run` and `alma-apa-export` beside it to `export/alma-apa-export` (the daily review exporter; that directory must be on the APA service's `PATH`). Each link it sets is printed; restart Alma afterwards.
 
-`install.sh --if-linked [<dir>]` only re-points links that already exist and does nothing on a host without them. On macOS, `deploy/launchd/update.sh` runs it for every upgrade, so the Alma plugin follows the kernel version; `apa doctor` warns when the links point elsewhere.
+`install.sh --if-linked [<dir>]` only re-points links that already exist and does nothing on a host without them; the exporter link comes with the runner link, so an upgraded host that has `alma-headless-run` linked also gets `alma-apa-export`. On macOS, `deploy/launchd/update.sh` runs it for every upgrade, so the Alma plugin follows the kernel version; `apa doctor` warns when the links point elsewhere.
 
 > The declaration the plugin submits (`apa_declare_headless` or `app.ready`) launches `alma-headless-run` through `~/.config/alma/plugins/apa-alma/headless/alma-headless-run` when that link leads to the running plugin, so the command is the same across upgrades and an upgrade does not ask you to confirm a new declaration. Otherwise it uses the plugin's own absolute path.
 
@@ -113,7 +113,7 @@ APA pushes (wakes, reminders, briefs) reach Alma only after you choose a route i
 
 | `wakeMode` | What happens | Cost |
 |---|---|---|
-| `thread` (recommended) | The full text is sent straight to the main thread whose ID is in `wakeThreadId` (`POST /api/threads/<id>/send`). | None: the main session always receives the whole message. |
+| `thread` (recommended) | The full text (one `<apa-push>` or `<apa-wake>` block rendered by the kernel) is sent straight to the main thread whose ID is in `wakeThreadId` (`POST /api/threads/<id>/send`). | None: the main session always receives the whole message. |
 | `inbound` | Sent to Alma personal inbound (`source: "apa"`). Alma's triage model decides first. | If it judges *notify*, you get a one-line summary and the main session never sees the text, so a wake's follow-up is lost. |
 | `off` | APA pushes are not received. | No proactive push. |
 | `choose` (initial) | Nothing is delivered. | Pick one of the above. |
@@ -127,7 +127,7 @@ The settings apply without restarting Alma, but the poller starts only if Alma's
 
 ### Daily review export
 
-APA looks back over your conversations once a day instead of capturing them turn by turn (main document §9.3). `export/alma-apa-export` is the source program for that: register it in APA Web under **Sources › Add › Custom script** with the command `python3 <this directory>/export/alma-apa-export`, a schedule of at most an hour (for example `1h`), and set the source's handling to **Daily review**. Each run reads `~/Library/Application Support/alma/chat_threads.db` read-only (a copy is read when the store refuses a read-only open) from the cursor on and prints one `conversation.window` per thread and stretch of time, with the thread id in the `Session-Id` header.
+APA looks back over your conversations once a day instead of capturing them turn by turn (main document §9.3). `export/alma-apa-export` is the source program for that. The plugin's declaration names it (`conversation_export`: command `alma-apa-export`, schedule `1h`, Appendix A.2), so once you have confirmed the Alma declaration in **Settings › Agents**, **Sources** shows "Alma conversations" with **Turn on daily review**: one click registers it as a custom-script source set to **Daily review**. Confirming the declaration alone registers nothing. To register it by hand instead (other settings, or a host without the bin link), use **Sources › Advanced › Custom command source** with the command `alma-apa-export` (or `python3 <this directory>/export/alma-apa-export`), a schedule of at most an hour, and set the handling to **Daily review**. Each run reads `~/Library/Application Support/alma/chat_threads.db` read-only (a copy is read when the store refuses a read-only open) from the cursor on and prints one `conversation.window` per thread and stretch of time, with the thread id in the `Session-Id` header.
 
 It keeps only what you typed and the answers: user messages from the app or a channel (`metadata.source` in `human_sources`, default `app`, `feishu`, `routed`, plus a question Alma routed to a side thread) that are not automated, nudges, cron or approval turns (the assistant answers to left-out turns are left out with them); headless, cron and incognito threads are skipped. A routed question loses Alma's wrapper (the quoted excerpt and the `<system-reminder>`). Assistant messages keep only their text parts, only the last one of each turn, and a long one keeps its beginning and end (`assistant_chars`, default 400). A window holds at most `max_items` (40) messages and `max_chars` (24000) characters. APA's own injected blocks are removed by the kernel when it records the window. A missing store fails the run with a short message. Settings go in the source's `config`: `db`, `backfill_hours` (first run, default 24), `settle_minutes` (default 5), `assistant_chars`, `max_items`, `max_chars`, `human_sources`.
 
@@ -231,7 +231,7 @@ node ~/.config/alma/plugins/apa-alma/lib/standing.mjs --remove
 Set `ALMA_CONFIG_DIR` for this command if you set it for Alma. It removes only the managed block. To uninstall, run it first, then:
 
 ```sh
-rm -r ~/.config/alma/plugins/apa-alma ~/.local/bin/alma-headless-run
+rm -r ~/.config/alma/plugins/apa-alma ~/.local/bin/alma-headless-run ~/.local/bin/alma-apa-export
 rm -r ~/.config/alma/apa-state        # the plugin's own records
 ```
 

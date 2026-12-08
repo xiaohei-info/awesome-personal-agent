@@ -24,5 +24,6 @@
     "exit_codes": {"ok": [0], "session_missing": [1, 2], "gone": [4]},
     "exit_output": {"session_missing": ["No session found matching", "Resume retains gateway session policy"]}
   },
-  "main_session": {}
+  "main_session": {},
+  "conversation_export": {"command": "hermes-apa-export", "name": {"zh": "Hermes 对话", "en": "Hermes conversations"}}
 }

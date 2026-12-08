@@ -66,3 +66,39 @@ func TestUnifyKeepsTheCardsLaunchCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 程序的声明带对话导出器时，旧卡隔离出的声明不带它：id 拼不成来源 id 的卡照常切换，拼得成的也不另出一份导出器。
+func TestUnifySeparatedDeclarationsCarryNoExporter(t *testing.T) {
+	e := setup(t)
+	d := decl("hermes")
+	d.ConversationExport = &ConversationExport{Command: "hermes-apa-export"}
+	e.must(t, owner, "executor.register", d)
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM executors_entry`)
+		if err == nil {
+			_, err = tx.Exec(`INSERT INTO executors_agent (id,harness,name,options,enabled,rev) VALUES
+				('agent_D','hermes','upper','{}',1,1), ('agent_d','hermes','lower','{}',1,1)`)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		u, err := Unify(tx, nil)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(u.Declarations, []string{"agent_d", "agent_D"}) {
+			t.Fatalf("%+v", u)
+		}
+		recs, err := Records(tx, StateActive)
+		for _, r := range recs {
+			if (r.Declaration.ConversationExport != nil) != (r.Declaration.Harness == "hermes") {
+				t.Fatalf("%s: exporter %+v", r.Declaration.Harness, r.Declaration.ConversationExport)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
