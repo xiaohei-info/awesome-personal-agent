@@ -3,6 +3,7 @@ package registry
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -13,7 +14,8 @@ import (
 )
 
 // CmdEnableExport 开启一个已生效声明带的对话导出器：登记成自定义脚本来源，处理方式为每日回看（§9.3、附录 A.2）。
-// 与 source.register_script 同组同动作，另外只接受 Web 上的本人：它登记可执行命令，又定了处理方式。
+// 与 source.register_script 同组同动作，另外只接受 Web 上的本人：它登记可执行命令，又定了处理方式；
+// 别的调用者按"只有本人"归组，在授权一步就以硬线拒绝并留痕。
 const CmdEnableExport = "source.enable_conversation_export"
 
 // ExportTimeout 是导出器来源的运行超时（秒）。
@@ -43,7 +45,7 @@ func Exporters(tx *store.Tx) ([]Exporter, error) {
 	for _, rec := range recs {
 		d := rec.Declaration
 		c := d.ConversationExport
-		if c == nil {
+		if c == nil || d.Base != "" { // 隔离另写的声明不带导出器：一个程序只导一份对话
 			continue
 		}
 		if srcs == nil {
@@ -63,19 +65,29 @@ func Exporters(tx *store.Tx) ([]Exporter, error) {
 	return out, nil
 }
 
-// runningExport 找已经在跑这个导出器的来源：id 就是开启时用的，或某个脚本来源的命令里有同名的程序
-// （按旧说明手工登记的 `python3 <插件目录>/export/<程序>`），免得同一份对话被导两遍。
+// runningExport 找已经在跑这个导出器的来源：先找开启时用的 id；再找命令跑的是同一个程序的脚本来源，免得同一份对话被导两遍。
+// 导出器命令只有一个词时，按旧说明手工登记的 `python3 <插件目录>/export/<程序>` 里任一参数同名即算；
+// 多个词时（如带解释器）要整条命令逐词一致，不因共用解释器误配无关脚本。
 func runningExport(srcs []domain.Source, e Exporter) string {
-	prog := filepath.Base(strings.Fields(e.Command)[0])
 	for _, s := range srcs {
 		if s.ID == e.SourceID {
 			return s.ID
 		}
+	}
+	want := strings.Fields(e.Command)
+	for _, s := range srcs {
 		if s.Type != domain.SourceScript {
 			continue
 		}
-		for _, a := range strings.Fields(s.Command) {
-			if filepath.Base(a) == prog {
+		got := strings.Fields(s.Command)
+		if len(want) > 1 {
+			if slices.Equal(got, want) {
+				return s.ID
+			}
+			continue
+		}
+		for _, a := range got {
+			if filepath.Base(a) == filepath.Base(want[0]) {
 				return s.ID
 			}
 		}
@@ -100,16 +112,17 @@ func exportObject(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
 
 func (m *mod) exportSpec() command.Spec {
 	return command.Spec{Name: CmdEnableExport, Action: authz.ActionChangeSettings, Group: authz.GroupConnect, Page: "/sources", Object: exportObject,
+		GroupFor: func(_ *store.Tx, c command.Caller, _ authz.Object, _ json.RawMessage) (authz.Group, error) {
+			if c.Level != authz.LevelWeb {
+				return authz.GroupOwner, nil
+			}
+			return authz.GroupConnect, nil
+		},
 		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
 			_, err := m.planExport(tx, in)
 			return err
 		},
 		Apply: func(c *command.Ctx) (any, error) {
-			if c.Caller.Level != authz.LevelWeb {
-				e := domain.NewError(domain.CodeWebOnly, "only the owner can turn on a conversation exporter, in the Web UI", "give the sources page to the owner and stop; do not retry")
-				e.Reason = domain.ReasonHardLine
-				return nil, e
-			}
 			s, err := m.planExport(c.Tx, c.Input)
 			if err != nil {
 				return nil, err

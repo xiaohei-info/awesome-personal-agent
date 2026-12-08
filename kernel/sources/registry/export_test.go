@@ -87,6 +87,7 @@ func TestConversationExporterIsEnabledOnlyByTheOwner(t *testing.T) {
 	}
 
 	// Agent 即使开了"接入来源"也只得硬线：它登记可执行命令并定处理方式，只有 Web 本人能做。
+	// 硬线在授权一步判定，先于校验：harness 不存在也不先报 404，预检同样拒绝，每次拒绝都留痕。
 	agent := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "a", Via: domain.ViaCLI}, Level: authz.LevelDelegate, CredentialAgentID: "agent_a"}
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "card", func(p *policy.Policy) error {
@@ -97,11 +98,25 @@ func TestConversationExporterIsEnabledOnlyByTheOwner(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.do(agent, CmdEnableExport, m{"harness": "acme"}); exit(err) != domain.ExitWebOnly {
-		t.Fatalf("agent with connect open: %v", err)
+	delegate := e.bearer(t, auth.Delegate)
+	for i, r := range []command.Request{
+		{Identity: agent, Command: CmdEnableExport, Input: js(m{"harness": "acme"})},
+		{Identity: agent, Command: CmdEnableExport, Input: js(m{"harness": "nobody"})},
+		{Identity: agent, Command: CmdEnableExport, Input: js(m{"harness": "acme"}), Preflight: true},
+		{Identity: delegate, Command: CmdEnableExport, Input: js(m{"harness": "acme"})},
+	} {
+		if _, err := e.x.Do(bg, r); exit(err) != domain.ExitWebOnly {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
 	}
-	if _, err := e.do(e.bearer(t, auth.Delegate), CmdEnableExport, m{"harness": "acme"}); exit(err) != domain.ExitTierClosed {
-		t.Fatalf("delegate: %v", err)
+	rejected := 0
+	for _, ty := range e.types(t) {
+		if ty == domain.EvCommandRejected {
+			rejected++
+		}
+	}
+	if rejected != 4 {
+		t.Fatalf("each refusal must be recorded once, got %d", rejected)
 	}
 	if _, err := e.do(owner, CmdEnableExport, m{"harness": "acme", "command": "/bin/sh -c evil"}); exit(err) != domain.ExitUsage {
 		t.Fatalf("the command comes only from the declaration: %v", err)
@@ -141,5 +156,29 @@ func TestHandRegisteredExporterCountsAsEnabled(t *testing.T) {
 	}
 	if _, err := e.do(owner, CmdEnableExport, m{"harness": "acme"}); exit(err) != domain.ExitConflict {
 		t.Fatalf("enable over a hand-registered exporter: %v", err)
+	}
+}
+
+// 导出器命令带解释器时，只有整条命令一致的脚本来源才算已开启；共用同一个解释器的无关脚本不算。
+func TestExporterWithInterpreterIgnoresUnrelatedScripts(t *testing.T) {
+	e := setupExport(t)
+	d := exportDecl()
+	d["conversation_export"].(m)["command"] = "python3 /opt/acme/export.py"
+	if _, err := e.do(owner, "executor.register", d); err != nil {
+		t.Fatal(err)
+	}
+	other := m{"id": "src_job", "type": "script", "command": "python3 /opt/unrelated/job.py", "schedule": "1h", "timeout": 60}
+	if _, err := e.do(owner, CmdRegisterExec, other); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.exporters(t); len(got) != 1 || got[0].Source != "" {
+		t.Fatalf("an unrelated script must not count as the exporter: %+v", got)
+	}
+	same := m{"id": "src_mine", "type": "script", "command": "python3  /opt/acme/export.py", "schedule": "1h", "timeout": 60}
+	if _, err := e.do(owner, CmdRegisterExec, same); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.exporters(t); got[0].Source != "src_mine" {
+		t.Fatalf("the same command counts as enabled: %+v", got)
 	}
 }
