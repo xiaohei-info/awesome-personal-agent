@@ -809,7 +809,7 @@ func (r Result) Inject() string {
 		// 摘要保留换行（分节的结论压成一行读不了）：逐行压平、缩进，并转义能提前闭合信封的标签。
 		var sum []string
 		for _, l := range strings.Split(d.Summary, "\n") {
-			if l = oneLine(inject.Defuse(l)); l != "" {
+			if l = oneLine(l); l != "" {
 				sum = append(sum, l)
 			}
 		}

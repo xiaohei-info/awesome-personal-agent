@@ -5,8 +5,8 @@
 ## A.7.1 只捕获人的轮次：剥离注入段，跳过后台会话与系统轮
 - **现象**：账本里出现定时任务回显、后台整理器、异步委派完成通知、APA 自己的唤醒与提醒；捕获文本带宿主与插件的样板。
 - **根因**：宿主把系统轮也放在用户通道，并在用户消息前后拼自己的段落；捕获它们不对，捕获 APA 自己的话还会成环（§9.3）。
-- **插件**：宁缺毋滥，只上报能确认是人发起的轮次（`speaker_role: human`、`origin_type: external_chat`）。首轮是定时或后台头的整会话跳过，系统轮按前缀跳过；剥掉宿主与插件注入的段（宿主每轮塞的角色、记忆段，APA 的资料信封与唤醒提醒，reminder、记忆、Message sent-at、催办 `[System: …]`）；剥完为空的轮次不上报。
-- **现成**：Hermes `plugins/hermes/capture/__init__.py`（`SESSION_HEADS`、`TURN_HEADS`、`APA_BLOCKS`、`_classify`）。Alma `plugins/alma/lib/capture.mjs`（`TURN_DROP_PREFIXES`、`APA_ENVELOPE_RE`、`classifyUserTurn`、`formatTurnText`）；宿主每轮段落与空系统轮的剥离正在补。
+- **插件**：宁缺毋滥，只上报能确认是人发起的轮次（`speaker_role: human`、`origin_type: external_chat`）。首轮是定时或后台头的整会话跳过，系统轮按前缀跳过；剥掉宿主与插件注入的段（宿主每轮塞的角色、记忆段，APA 的资料信封（`note` 带资料提示句的 `apa-` 开标签到其后第一个同名闭标签，以及旧的方括号写法）与唤醒提醒，reminder、记忆、Message sent-at、催办 `[System: …]`）；剥完为空的轮次不上报。
+- **现成**：Hermes `plugins/hermes/capture/__init__.py`（`SESSION_HEADS`、`TURN_HEADS`、`BLOCK_HEAD`、`_strip_blocks`、`_classify`）。Alma `plugins/alma/lib/capture.mjs`（`TURN_DROP_PREFIXES`、`stripXmlEnvelopes`、`APA_ENVELOPE_RE`、`stripInjected`、`classifyUserTurn`、`formatTurnText`）；宿主每轮段落与空系统轮的剥离正在补。
 
 ## A.7.2 系统提示进不去时常驻说明的落点
 - **现象**：常驻说明到不了模型，或只在部分轮次到。

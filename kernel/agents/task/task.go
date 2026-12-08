@@ -412,7 +412,7 @@ func (s *Service) stage(runDir, matPath, prompt, itemID string, t Task) error {
 		msgs = []Message{}
 	}
 	b, err := json.MarshalIndent(materialsFile{
-		Notice: inject.Wrap(inject.TagMaterial, domain.T("资料", "material")).Notice, Item: itemView{ID: itemID, Title: t.Title, Project: t.Project},
+		Notice: inject.Notice(domain.T("资料", "material")), Item: itemView{ID: itemID, Title: t.Title, Project: t.Project},
 		Catalog: catalogOf(mats), Materials: mats, Messages: msgs}, "", "  ")
 	if err != nil {
 		return err

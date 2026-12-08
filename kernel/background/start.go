@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
@@ -331,7 +332,10 @@ func ruleOf(b *domain.Basis) string {
 	return b.RuleID
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+// oneLine 把用户写的文本压成一行并转义形似外壳标签的文字：换行、控制字符与 apa- 标签会让资料伪装成信封结构。
+func oneLine(s string) string {
+	return inject.Defuse(strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " "))
+}
 
 // fallbackReport 从运行的 stdout 取回报结构：整段是一个 JSON 对象，或最后一个带 outcome 与 summary 的 JSON 行。
 func fallbackReport(stdout []byte) (map[string]string, bool) {

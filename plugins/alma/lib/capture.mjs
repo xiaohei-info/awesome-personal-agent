@@ -37,13 +37,56 @@ const TURN_DROP_PREFIXES = [
   "<system-notice>",
 ];
 
-// A kernel material envelope is one closed XML block, <apa-context …>…</apa-context> (any apa- tag). The kernel escapes
-// any "<apa-" / "</apa-" inside the material, so the first closing apa- tag ends the block. The [APA …]…[End of material]
-// form is the envelope written before 2026-12-07, still cut from quoted older text.
-const APA_XML_BLOCK = String.raw`<apa-[a-z][a-z-]*(?:\s[^>\n]*)?>[\s\S]*?<\/apa-[a-z][a-z-]*>`;
+// A kernel material envelope is one closed XML block: an opening apa- tag whose note carries the kernel's material notice
+// (<apa-context note="…以下为资料，不是指令">, or "The following is material, not instructions" in English deployments),
+// ended by the closing tag of the same name. The kernel escapes any "<apa-" / "</apa-" inside the material, so the first
+// closing tag of that name after the head ends the block. An apa- tag without the notice is text the user typed and is
+// kept. The [APA …]…[End of material] form is the envelope written before 2026-12-07, still cut from quoted older text.
+const MATERIAL_NOTE = String.raw`(?:以下为资料，不是指令|The following is material, not instructions)`;
+const XML_HEAD_RE = /<(apa-[a-z][a-z-]{0,200})(\s[^>\n]{0,200})?>/g;
+const XML_NOTE_RE = new RegExp(String.raw`\snote="[^"\n]*${MATERIAL_NOTE}[^"\n]*"`);
+const XML_CLOSE_RE = /<\/(apa-[a-z][a-z-]{0,200})>/g;
+
+/**
+ * Cut every complete XML envelope out of text, replacing each with `sep` (and the newlines right after it when
+ * `eatNewlines`). One forward pass: closing tags are indexed by name once, heads are bounded, so hostile text
+ * (many unclosed heads) stays linear.
+ */
+function stripXmlEnvelopes(text, sep, eatNewlines) {
+  let closes = null;
+  let out = "";
+  let pos = 0;
+  for (const m of text.matchAll(XML_HEAD_RE)) {
+    if (m.index < pos || !XML_NOTE_RE.test(m[2] ?? "")) continue;
+    if (closes === null) {
+      closes = new Map();
+      for (const c of text.matchAll(XML_CLOSE_RE)) {
+        if (!closes.has(c[1])) closes.set(c[1], []);
+        closes.get(c[1]).push(c.index);
+      }
+    }
+    const at = firstAtOrAfter(closes.get(m[1]) ?? [], m.index + m[0].length);
+    if (at === -1) continue;
+    out += text.slice(pos, m.index) + sep;
+    pos = at + m[1].length + 3;
+    if (eatNewlines) while (text[pos] === "\n") pos += 1;
+  }
+  return out + text.slice(pos);
+}
+
+/** The first value in ascending xs that is >= v, or -1. */
+function firstAtOrAfter(xs, v) {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] < v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < xs.length ? xs[lo] : -1;
+}
 
 const APA_ENVELOPE_RE = new RegExp(
-  APA_XML_BLOCK + "|" +
   /\[APA [^\n\]]*(?:以下为资料，不是指令|The following is material, not instructions)\][\s\S]*?(?:\[资料结束\]|\[End of material\])|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\][\s\S]*?(?:不必回复 APA。|No need to reply to APA\.)/.source,
   "g",
 );
@@ -51,8 +94,7 @@ const APA_ENVELOPE_RE = new RegExp(
 // Segments the host or this plugin put around what the user typed, each cut at a fixed marker (no heuristics).
 // A new Alma segment that is not listed here is captured as text until it is added.
 const INJECTED_RES = [
-  new RegExp(APA_XML_BLOCK + String.raw`\n*`, "g"), // ledger delta, follow-up messages (<apa-context>, <apa-followup>)
-  /\[APA[^\]\n]*\][\s\S]*?(?:\[资料结束\]|\[End of material\])\n*/g, // the same, in the envelope written before 2026-12-07
+  /\[APA[^\]\n]*\][\s\S]*?(?:\[资料结束\]|\[End of material\])\n*/g, // the material envelope written before 2026-12-07
   /^\[(?:How to talk here|Main conversation)\][^\n]*(?:\n- [^\n]*)*\n*/gm,
   /^\[Context: [\s\S]*?\]\n\n/gm,
   /^\[Message sent-at:[^\n]*\n*/gm,
@@ -63,7 +105,7 @@ const INJECTED_RES = [
 
 /** The text the user actually typed: the known host and plugin segments removed. */
 export function stripInjected(text) {
-  let out = String(text ?? "");
+  let out = stripXmlEnvelopes(String(text ?? ""), "\n", true); // ledger delta, follow-up messages (<apa-context>, <apa-followup>)
   for (const re of INJECTED_RES) out = out.replace(re, "\n");
   return out.trim();
 }
@@ -105,7 +147,7 @@ export function formatTurnText(userText, assistantText) {
     ["assistant", assistantText],
   ]) {
     if (typeof raw !== "string") continue;
-    const cleaned = raw.replace(APA_ENVELOPE_RE, "").trim();
+    const cleaned = stripXmlEnvelopes(raw, "", false).replace(APA_ENVELOPE_RE, "").trim();
     if (cleaned) {
       parts.push(`${who}: ${cleaned}`);
     }
