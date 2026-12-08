@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/xiaohei-info/awesome-personal-agent/api/version"
 )
 
 const siteBaseURL = "https://xiaohei-info.github.io/awesome-personal-agent/"
@@ -226,4 +228,32 @@ func TestSEOAndGEOArtifacts(t *testing.T) {
 			t.Errorf("llms.txt missing expected reference %q", needle)
 		}
 	}
+}
+
+// TestSiteVersionMatchesRelease keeps the version the site advertises equal to api/version.Release,
+// so bumping the release without updating the site fails CI.
+func TestSiteVersionMatchesRelease(t *testing.T) {
+	reDotted := regexp.MustCompile(`\d+(?:\.\d+)+`) // whole dotted runs, so 127.0.0.1 is not a version
+	check := func(file string, needles ...string) {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		for _, n := range needles {
+			if !strings.Contains(s, n) {
+				t.Errorf("%s: missing %q (release %s)", file, n, version.Release)
+			}
+		}
+		if file == "llms.txt" {
+			for _, v := range reDotted.FindAllString(s, -1) {
+				if strings.Count(v, ".") == 2 && v != version.Release {
+					t.Errorf("llms.txt: stale version %s, want %s", v, version.Release)
+				}
+			}
+		}
+	}
+	r := version.Release
+	check("llms.txt", "Current version: v"+r, "## Quickstart (v"+r+")", "apa-"+r+"-darwin-arm64.tar.gz")
+	check("index.html", `"softwareVersion": "`+r+`"`, "Version "+r+" ·", `"`+r+` 版 ·`)
 }
