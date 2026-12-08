@@ -80,12 +80,14 @@ def text(d):
     return t
 
 
-def _inject(ctx, content, session_key, origin_session=""):
-    """Inject into origin_session first when present and distinct from the configured main session;
-    fall back to session_key with a warning if the originating session is unavailable.
-    Returns the session key that accepted the injection, or raises WakeError on failure."""
+def _inject(ctx, content, session_key, origin_session="", route_to_origin=None):
+    """Inject into session_key by default; when route_delegation_to_origin is enabled and origin_session
+    is present and distinct from session_key, try origin_session first and fall back to session_key with
+    a warning if unavailable. Returns the session key that accepted the injection, or raises WakeError."""
     origin = (origin_session or "").strip()
-    if origin and origin != session_key:
+    if route_to_origin is None:
+        route_to_origin = readiness.route_delegation_to_origin()
+    if route_to_origin and origin and origin != session_key:
         try:
             if ctx.inject_message(content, session_key=origin):
                 return origin

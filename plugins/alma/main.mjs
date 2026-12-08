@@ -41,6 +41,9 @@ export async function activate(context) {
     get wakeThreadId() {
       return setting("wakeThreadId");
     },
+    get routeDelegationToOrigin() {
+      return setting("routeDelegationToOrigin");
+    },
   };
   const disposables = [];
 

@@ -240,6 +240,11 @@
           "default": "<主会话线程ID>",
           "description": "Thread ID of Alma's main conversation, used when wakeMode is thread. Replace the placeholder."
         },
+        "routeDelegationToOrigin": {
+          "type": "boolean",
+          "default": false,
+          "description": "Route delegation completion reminders carrying origin_session back to the originating Alma thread first, falling back to the configured wake route if unavailable. Off by default (all reminders go to wakeThreadId / inbound)."
+        },
         "preferDelegate": {
           "type": "boolean",
           "default": false,

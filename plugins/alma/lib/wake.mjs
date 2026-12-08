@@ -16,9 +16,10 @@
  *    The kernel-rendered text names the run and the item; the woken turn writes back with Alma's own key
  *    (plugin tools or a terminal `apa`), and the run ends when the item leaves `open`.
  * 4. For run-less notices (reminders, briefs, decisions, delegation results):
- *    - When the delivery carries `origin_session` (e.g. a delegation completion reminder initiated from a
- *      specific Alma thread), tries `POST /api/threads/<origin_session>/send` first and falls back to the
- *      configured `wakeMode` (`wakeThreadId` or `personal/inbound`) with a warning if unavailable.
+ *    - By default delivers to the configured `wakeMode` (`wakeThreadId` or `personal/inbound`). When
+ *      `routeDelegationToOrigin` is enabled and the delivery carries `origin_session`, tries
+ *      `POST /api/threads/<origin_session>/send` first and falls back to the configured wake route with a
+ *      warning if unavailable.
  *    - Deduplicates by delivery id within the process so a lost ack never double-injects.
  */
 import { apaHttp, keyProblem } from "./apa.mjs";
@@ -90,6 +91,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
   const apiBase = String(env.ALMA_API_URL || "http://127.0.0.1:23001").replace(/\/+$/, "");
   const { mode, threadId, threadOk } = wakeChoice(config);
   const origin = String(originSession || "").trim();
+  const routeToOrigin = config?.routeDelegationToOrigin === true;
 
   if (mode !== "thread" && mode !== "inbound") {
     throw new Error(`wake delivery mode is ${mode}: choose thread or inbound in the apa-alma plugin settings`);
@@ -98,9 +100,9 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
     throw new Error("wakeMode is thread but wakeThreadId is not set");
   }
 
-  // Prefer the originating conversation when known and distinct from the configured wake thread;
+  // Opt-in: prefer the originating conversation when enabled, known, and distinct from wakeThreadId;
   // fall back cleanly to the configured wake route when the originating thread is unavailable.
-  if (origin && (mode !== "thread" || origin !== threadId)) {
+  if (routeToOrigin && origin && (mode !== "thread" || origin !== threadId)) {
     try {
       const res = await postToThread(apiBase, origin, text, fetchFn);
       return { ...res, target: "origin-thread" };

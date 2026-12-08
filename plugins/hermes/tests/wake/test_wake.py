@@ -243,12 +243,22 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
     assert [r[0] for r in kernel.reports] == ["ack", "ack"]
 
 
-def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, kernel):
-    """A delegation completion notice carrying origin_session injects into that session first, falls back to the
-    configured main session when unavailable, and preserves its external_ref on lost-ack retry."""
+def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, kernel, monkeypatch):
+    """By default origin_session is ignored and notices go to the configured session_key; when
+    route_delegation_to_origin is enabled, origin_session is tried first with fallback and lost-ack dedup."""
     origin = "agent:main:feishu:dm:ou_99"
-    kernel.notice(did="delegation:c1:1", origin_session=origin)
+    # Default (off): delivers to configured SESSION even when origin_session is present.
+    kernel.notice(did="delegation:c0:1", origin_session=origin)
     ctx = Ctx()
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert ctx.injected == [(notice_text("delegation:c0:1", "reminder", NOTICE_TITLE, NOTICE_LINE), SESSION)]
+    assert kernel.reports == [("ack", "delegation:c0:1", {"version": 1, "external_ref": "main-session"})]
+
+    # Opt-in enabled: routes to origin_session first.
+    monkeypatch.setattr(wake.readiness, "route_delegation_to_origin", lambda: True)
+    kernel.reports.clear()
+    ctx.injected.clear()
+    kernel.notice(did="delegation:c1:1", origin_session=origin)
     wake.poll_once(ctx, SESSION, wait=0)
     assert ctx.injected == [(notice_text("delegation:c1:1", "reminder", NOTICE_TITLE, NOTICE_LINE), origin)]
     assert kernel.reports == [("ack", "delegation:c1:1", {"version": 1, "external_ref": origin})]

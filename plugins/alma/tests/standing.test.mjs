@@ -119,7 +119,7 @@ test("activate warns in Alma when the key is missing and declares the settings i
 
   const manifest = JSON.parse(fs.readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   const properties = manifest.contributes.configuration.properties;
-  assert.deepEqual(Object.keys(properties).sort(), ["agentName", "apaBin", "modelChoices", "preferDelegate", "reinjectAfterCompaction", "standingInUserMd", "wakeMode", "wakeThreadId"]);
+  assert.deepEqual(Object.keys(properties).sort(), ["agentName", "apaBin", "modelChoices", "preferDelegate", "reinjectAfterCompaction", "routeDelegationToOrigin", "standingInUserMd", "wakeMode", "wakeThreadId"]);
 });
 
 test("activate warns in Alma when the saved key belongs to another Agent", async (t) => {
