@@ -8,6 +8,7 @@ package attention
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
@@ -44,7 +45,7 @@ func (a *Attention) delegationResult(tx *store.Tx, pol policy.Policy, e domain.E
 	if started, err := delegation.Started(tx, e.Object); err != nil || !started {
 		return err
 	}
-	from, _, err := originOf(tx, e.Object)
+	from, _, _, err := originOf(tx, e.Object)
 	if err != nil || from == "" {
 		return err
 	}
@@ -107,29 +108,41 @@ func (a *Attention) withdrawStuck(tx *store.Tx, child string) error {
 	return nil
 }
 
-// originOf 认出委派子事项的发起方：建它的那条 delegation.created 的操作者。后台运行发起的返回空（不推）。
-func originOf(tx *store.Tx, child string) (from, agent string, err error) {
+// conversationSession strips the "~<uint64>" cursor suffix plugins append after compaction or restart,
+// matching kernel/context so the returned id names the originating conversation itself.
+func conversationSession(session string) string {
+	s := strings.TrimSpace(session)
+	if i := strings.LastIndexByte(s, '~'); i > 0 {
+		if _, err := strconv.ParseUint(s[i+1:], 10, 64); err == nil {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+// originOf 认出委派子事项的发起方与发起会话：建它的那条 delegation.created 的操作者。后台运行发起的返回空（不推）。
+func originOf(tx *store.Tx, child string) (from, agent, session string, err error) {
 	es, err := eventlog.Query(tx, eventlog.Filter{Object: child, Type: domain.EvDelegationCreated}, 0, 1)
 	if err != nil || len(es) == 0 {
-		return "", "", err
+		return "", "", "", err
 	}
 	ev := es[0].Event
 	switch {
 	case ev.Actor.Run != "":
-		return "", "", nil
+		return "", "", "", nil
 	case ev.Actor.Type == domain.ActorHuman:
-		return fromUser, "", nil
+		return fromUser, "", "", nil
 	}
 	if ev.Basis != nil {
 		agent = ev.Basis.Agent
 	}
-	return fromAgent, agent, nil
+	return fromAgent, agent, conversationSession(ev.Actor.Session), nil
 }
 
 // delegationRow 是委派结果所在的行：只用发起方那一层，那一层不推时留 Web 未读。
 func delegationRow(tx *store.Tx, child string) (row, error) {
-	from, agent, err := originOf(tx, child)
-	return row{keys: []string{policy.RowDelegationResult}, floor: true, from: from, fromAgent: agent}, err
+	from, agent, session, err := originOf(tx, child)
+	return row{keys: []string{policy.RowDelegationResult}, floor: true, from: from, fromAgent: agent, fromSession: session}, err
 }
 
 // steerFailed 处理一条 run.steer_delivered（§13.6）：排队时存下、拉起后才递而没送达的，给发起递话的本人发一条通知，同一次递话只发一次。
@@ -198,7 +211,7 @@ func (a *Attention) runNotice(tx *store.Tx, pol policy.Policy, e domain.Event, k
 	}
 	id := fmt.Sprintf("push:run:%s:%s:%d", it.ID, kind, e.Seq)
 	if started {
-		from, _, err := originOf(tx, it.ID)
+		from, _, _, err := originOf(tx, it.ID)
 		if err != nil || from == "" {
 			return err
 		}

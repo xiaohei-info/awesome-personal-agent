@@ -125,6 +125,41 @@ def state_dir():
     return hermes_home() / STATE
 
 
+def headless_marker(state, session_id):
+    """File that says this session was created by apa-headless' own run wrapper (headless/run.py)."""
+    return pathlib.Path(state) / "headless" / f"{session_id}"
+
+
+def session_source():
+    """Hermes' source label of the session this turn belongs to ("oneshot" for `hermes chat --oneshot`), or "".
+    Read from the turn's bound session env: ctx.session_source() says the same but only exists from Hermes 0.23.5, and
+    this plugin supports 0.23.0 and later."""
+    try:
+        from gateway.session_context import get_session_env
+        return str(get_session_env("HERMES_SESSION_SOURCE", "") or "")
+    except Exception:  # noqa: BLE001 - no gateway runtime
+        return ""
+
+
+def current_session_key():
+    """Hermes gateway session key of the turn currently running (e.g. 'agent:main:telegram:dm:42'), or "" outside
+    the gateway. Used as the session recorded on delegations so wake deliveries can route back to the originating
+    conversation through ctx.inject_message(session_key=...)."""
+    try:
+        from gateway.session_context import get_session_env
+        return str(get_session_env("HERMES_SESSION_KEY", "") or "")
+    except Exception:  # noqa: BLE001 - no gateway runtime
+        return ""
+
+
+def is_headless(session_id):
+    """True for a session APA's background run started (its wrapper marked it, or Hermes labels it a one-shot run).
+    Such a session is a run, not the owner talking: capture leaves it out."""
+    if session_source() == "oneshot":
+        return True
+    return bool(session_id) and headless_marker(state_dir(), session_id).exists()
+
+
 def session_cwd():
     """The calling session's working directory (a run's is its work dir; ctx.session_cwd()), or None when it has none;
     never the gateway's."""

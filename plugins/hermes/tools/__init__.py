@@ -1,7 +1,7 @@
 """APA tools plugin for Hermes: the apa CLI as native tools that carry the Hermes session id."""
 import json
 
-from . import cli, dispatch, files
+from . import cli, dispatch, files, session
 
 TOOLSET = "apa"
 
@@ -173,13 +173,22 @@ def _flags(args, *names):
     return out
 
 
-def _cli_handler(build):
+def _origin_session(session_id):
+    """Session recorded on a delegation: the Hermes gateway session_key during an interactive gateway turn
+    (so wake can route back via ctx.inject_message(session_key=...)), else the tool's session_id."""
+    if session.is_headless(session_id):
+        return session_id
+    return session.current_session_key() or session_id
+
+
+def _cli_handler(build, use_origin=False):
     def handle(args, session_id=None, **_):
         try:
             argv = build(args)
         except ValueError as e:
             return json.dumps({"ok": False, "error": str(e)})
-        return json.dumps(cli.call(argv, session_id))
+        sid = _origin_session(session_id) if (use_origin and args.get("mention")) else session_id
+        return json.dumps(cli.call(argv, sid))
     return handle
 
 
@@ -244,7 +253,7 @@ def _delegate(args, session_id=None, **_):
         for k in ("model", "thinking"):  # start_model, start_thinking: "model" alone is the paseo model of a mech
             if args.get("start_" + k):
                 argv += ["--" + k, str(args["start_" + k])]
-    return json.dumps(cli.call(argv + _flags(args, *_DELEGATE_FLAGS), session_id, stdin=stdin))
+    return json.dumps(cli.call(argv + _flags(args, *_DELEGATE_FLAGS), _origin_session(session_id), stdin=stdin))
 
 
 def _dispatch(args, session_id=None, **_):
@@ -266,7 +275,7 @@ def _dispatch(args, session_id=None, **_):
     if action == "attach":
         if not args.get("parent"):
             return json.dumps({"ok": False, "error": "parent is required to attach"})
-        return json.dumps(cli.call(["dispatch", "attach", args["dispatch"], *_flags(args, "parent", "title", "reason")], session_id))
+        return json.dumps(cli.call(["dispatch", "attach", args["dispatch"], *_flags(args, "parent", "title", "reason")], _origin_session(session_id)))
     if action == "untrack":
         return json.dumps(cli.call(["dispatch", "untrack", args["dispatch"]], session_id))
     if not args.get("item"):
@@ -334,7 +343,7 @@ def register(ctx):
                           "tag": {"type": "array", "items": {"type": "string"}, "description": "Tags"}}, ["content", "reason"]))
     for name, (desc, props, req, build) in _CLI_TOOLS.items():
         ctx.register_tool(name=name, toolset=TOOLSET, schema=_schema(name, desc, props, req),
-                          handler=_cli_handler(build), description=desc)
+                          handler=_cli_handler(build, use_origin=(name == "apa_item_comment")), description=desc)
     desc = ("Handle proposals in bulk on the owner's behalf (apa proposals apply): recommended=true takes each proposal's recommendation "
             "(narrow with source or project), or actions lists one disposal per proposal ('item 3 dismiss, the rest as recommended' = list the rest explicitly). "
             "The result is per proposal; tell the owner each outcome. " + _EXIT23)

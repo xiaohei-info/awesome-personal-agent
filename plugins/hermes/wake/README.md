@@ -32,9 +32,11 @@ registers no tool: the woken turn writes back with Hermes' own key through the `
 kernel, which knows the wake run is in flight, applies the background rules to Hermes' calls until the run settles (the
 target item leaves `open`).
 
-Run-less deliveries on the same route (the kernel's proactive reminders, and brief/review/routine results the owner
+Run-less deliveries on the same route (the kernel's proactive reminders, delegation completion reminders, and brief/review/routine results the owner
 chose to push into the main session; design §7.4) are notices: claim → `ctx.inject_message(facts)` → ack
-(`external_ref` = `main-session`). The text has two
+(`external_ref` = originating session key when routed to `origin_session`, else `main-session`). When a delivery carries `origin_session`
+(set by the kernel on delegation results started from a Hermes gateway session, where delegation tools pass `HERMES_SESSION_KEY`), the plugin injects
+into `origin_session` first and falls back to the configured `session_key` with a warning if unavailable. The text has two
 parts split by a `———` line: for the person (the kernel's title and lines; for a decision also the numbered options,
 the recommendation and the link), then for the Agent (delivery id, item id, option ids, how to relay it). A refused injection is failed back (kernel backoff,
 then Web unread); a notice whose ack was lost is re-acked, not injected a second time, by the same gateway process. Across a

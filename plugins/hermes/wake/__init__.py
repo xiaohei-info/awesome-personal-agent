@@ -43,7 +43,7 @@ LONG_POLL_SECS = 30  # kernel caps wait at 60
 BACKOFF_SECS = 5
 GATEWAY_POLL_SECS = 1  # local check for the live gateway injector; no kernel call
 
-_injected = set()  # notice delivery ids already injected by this process; a lost ack must not inject twice
+_injected = {}  # notice delivery id -> external_ref already injected by this process; a lost ack must not inject twice
 stop = threading.Event()  # set by tests; Hermes ends the daemon thread with the process
 
 
@@ -80,21 +80,39 @@ def text(d):
     return t
 
 
+def _inject(ctx, content, session_key, origin_session=""):
+    """Inject into origin_session first when present and distinct from the configured main session;
+    fall back to session_key with a warning if the originating session is unavailable.
+    Returns the session key that accepted the injection, or raises WakeError on failure."""
+    origin = (origin_session or "").strip()
+    if origin and origin != session_key:
+        try:
+            if ctx.inject_message(content, session_key=origin):
+                return origin
+            log.warning("apa-wake: origin session %s refused injection, falling back to %s", origin, session_key)
+        except Exception as e:  # noqa: BLE001 - fall back to configured main session when origin fails
+            log.warning("apa-wake: origin session %s failed (%s), falling back to %s", origin, e, session_key)
+    if not ctx.inject_message(content, session_key=session_key):
+        raise WakeError("Hermes refused the injection (allow_gateway_injection, live gateway, session key)")
+    return session_key
+
+
 def handle_notice(ctx, d, session_key):
     """Inject a run-less delivery and ack it. Failures go back to the kernel."""
     ver = d["version"]
-    if d["id"] not in _injected:
+    ref = _injected.get(d["id"])
+    if not ref:
         try:
-            if not ctx.inject_message(text(d), session_key=session_key):
-                raise WakeError("Hermes refused the injection (allow_gateway_injection, live gateway, session key)")
+            target = _inject(ctx, text(d), session_key, d.get("origin_session"))
         except Exception as e:  # noqa: BLE001 - any failure goes back to the kernel, which retries with backoff
             try:
                 _http("POST", f"/deliveries/{d['id']}/fail", {"version": ver, "reason": str(e)[:200]})
             except WakeError as e2:
                 log.warning("apa-wake: fail report for %s lost: %s", d["id"], e2)
             raise
-        _injected.add(d["id"])
-    _http("POST", f"/deliveries/{d['id']}/ack", {"version": ver, "external_ref": "main-session"})
+        ref = target if target != session_key else "main-session"
+        _injected[d["id"]] = ref
+    _http("POST", f"/deliveries/{d['id']}/ack", {"version": ver, "external_ref": ref})
 
 
 def handle(ctx, d, session_key):
@@ -105,8 +123,7 @@ def handle(ctx, d, session_key):
     try:
         if not d.get("run"):
             raise WakeError("wake delivery carries no run id")
-        if not ctx.inject_message(text(d), session_key=session_key):
-            raise WakeError("Hermes refused the injection (allow_gateway_injection, live gateway, session key)")
+        _inject(ctx, text(d), session_key, d.get("origin_session"))
     except Exception as e:  # noqa: BLE001 - any failure goes back to the kernel, which retries with backoff
         try:
             _http("POST", f"/deliveries/{d['id']}/fail", {"version": ver, "reason": str(e)[:200]})

@@ -123,7 +123,7 @@ wakeMode: thread
 wakeThreadId: <main thread ID>     # placeholder "<主会话线程ID>" until you replace it
 ```
 
-The settings apply without restarting Alma, but the poller starts only if Alma's key file (step 1) was there when the plugin loaded. A wake turn needs no extra credential: its text names the run and the item, and the turn writes back with Alma's own key; the run ends when the item leaves `open`.
+The settings apply without restarting Alma, but the poller starts only if Alma's key file (step 1) was there when the plugin loaded. For delegation completion reminders carrying `origin_session` (the Alma thread that initiated the delegation), the plugin sends to that thread first (`POST /api/threads/<origin_session>/send`) and falls back to the configured `wakeMode` (`wakeThreadId` or `inbound`) with a warning if the originating thread is unavailable. A wake turn needs no extra credential: its text names the run and the item, and the turn writes back with Alma's own key; the run ends when the item leaves `open`.
 
 ### Daily review export
 

@@ -88,10 +88,13 @@ class Kernel:
         self.deliveries.append({"id": did, "item": "it1", "run": run, "class": "wake", "route": "wake", "version": version,
                                 "content": {"title": "写周报"}, "text": wake_text(run)})
 
-    def notice(self, did="schedbatch:1", cls="reminder", title=NOTICE_TITLE, summary=NOTICE_LINE):
+    def notice(self, did="schedbatch:1", cls="reminder", title=NOTICE_TITLE, summary=NOTICE_LINE, origin_session=""):
         """A run-less delivery on the wake route (the kernel's proactive reminder or a scheduled-task output)."""
-        self.deliveries.append({"id": did, "item": "attention:schedule", "run": "", "class": cls, "route": "wake", "version": 1,
-                                "content": {"title": title, "summary": summary}, "text": notice_text(did, cls, title, summary)})
+        d = {"id": did, "item": "attention:schedule", "run": "", "class": cls, "route": "wake", "version": 1,
+             "content": {"title": title, "summary": summary}, "text": notice_text(did, cls, title, summary)}
+        if origin_session:
+            d["origin_session"] = origin_session
+        self.deliveries.append(d)
 
     def stop(self):
         self.srv.shutdown()

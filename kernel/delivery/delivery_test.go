@@ -510,3 +510,22 @@ func TestWakeDeliveryCarriesRunID(t *testing.T) {
 		t.Fatalf("channel delivery has run %q", d.Run)
 	}
 }
+
+func TestOriginSessionPersistedAndTrimmed(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.update(func(tx *store.Tx) error {
+		_, _, err := e.q.Create(tx, domain.Delivery{
+			ID: "delegation:c1:1", Item: "c1", Class: domain.DeliveryReminder, Route: RouteWake, Version: 1,
+			OriginSession: " th_origin_1 ",
+			Content:       domain.DeliveryContent{Title: "Delegation done: fix bug"},
+		})
+		return err
+	})
+	d := e.claim(RouteWake)
+	if d == nil || d.OriginSession != "th_origin_1" {
+		t.Fatalf("claimed = %+v", d)
+	}
+	if got := e.get("delegation:c1:1"); got.OriginSession != "th_origin_1" {
+		t.Fatalf("get = %+v", got)
+	}
+}

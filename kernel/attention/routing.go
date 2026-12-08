@@ -110,7 +110,7 @@ type row struct {
 	inst  string
 	// from 非空时只用发起方那一层（委派结果）：fromUser 只看本人层，fromAgent 只看 Agent 层；
 	// fromAgent 不是主 Agent 时 main 不唤醒主会话，按该行的 Else 走。
-	from, fromAgent string
+	from, fromAgent, fromSession string
 }
 
 // templateKinds 是模板型运行的事项：失败归"没出来"（与健康推送的判定一致）。
@@ -287,6 +287,9 @@ func (a *Attention) emitWith(tx *store.Tx, pol policy.Policy, r row, prio domain
 		g.Route = l.agent
 		if l.user != "" {
 			g.ID += AgentSuffix
+		}
+		if l.toMain && r.fromSession != "" {
+			g.OriginSession = r.fromSession
 		}
 		if l.toMain && r.task != nil { // 定时任务的产出进主会话：内容换成带类别的正文
 			g.Content = TaskContent(*r.task, r.pack, a.o.WebURL(r.task.ID))
