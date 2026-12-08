@@ -73,12 +73,47 @@ func TestQuotedMailTailIsDroppedFirst(t *testing.T) {
 	if full := budget.Fit(src, 0); !strings.Contains(full.Text, "Original Message") || full.Mode != budget.ModeNone {
 		t.Fatalf("within budget the quote is sent whole: %+v", full.Trace)
 	}
-	for _, s := range []string{"好的\n\nOn Mon, Dec 1, 2026 at 9:00 AM Ann <ann@example.com> wrote:\n> hi", "收到\n\n在 2026年12月1日 写道：\n> 你好", "ok\n发件人: Ann\n主题: x"} {
+	for _, s := range []string{"好的\n\nOn Mon, Dec 1, 2026 at 9:00 AM Ann <ann@example.com> wrote:\n> hi", "收到\n\n在 2026年12月1日 写道：\n> 你好", "ok\n发件人: Ann\n发送时间: 2026年12月1日\n主题: x", "ok\n> 发件人：Ann\n> 收件人：Bob"} {
 		if body, q := splitQuote(s); q == "" || strings.Contains(body, "wrote") || strings.Contains(body, "写道") || strings.Contains(body, "发件人") {
 			t.Errorf("%q: body %q quote %q", s, body, q)
 		}
 	}
 	if body, q := splitQuote("-----Original Message-----\nonly quoted"); q != "" || body == "" {
 		t.Errorf("a body that is all quote stays the body: %q / %q", body, q)
+	}
+}
+
+// 正文里提到"发件人：张三"、后面不是信头的行不算引用开始，整段仍是正文。
+func TestQuoteStartNeedsTwoHeaderLines(t *testing.T) {
+	s := "请核对一下。\n发件人：张三 说明天交。\n我们周三前给答复。"
+	if body, q := splitQuote(s); q != "" || body != s {
+		t.Fatalf("body %q quote %q", body, q)
+	}
+}
+
+// JSON null 的信头与名单里的 null、空白项不送，不出现字面量 <nil>。
+func TestHeaderLinesSkipNull(t *testing.T) {
+	hs := headerSections(map[string]any{"To": nil, "Mentions": []any{nil, " ", "alice"}})
+	if hs.Recipients != "" || hs.Session != "mentions: alice" {
+		t.Fatalf("headers: %+v", hs)
+	}
+}
+
+// 样式与脚本块各自成对去掉：<style> 不会一直删到后面的 </script>。摘录范围先规范化再截前 500 个字符：
+// 长样式块不占摘录，不漏出半截 CSS，正文仍送出且不超过上限。
+func TestStyleBlocksAndExcerptCleanedFirst(t *testing.T) {
+	if got := cleanText("<style>a{}</style>保留<script>x()</script>"); got != "保留" {
+		t.Fatalf("clean: %q", got)
+	}
+	if got := cleanText("<style>a{}</style>中间<p>正文</p><script>x()</script>"); !strings.Contains(got, "中间") || !strings.Contains(got, "正文") {
+		t.Fatalf("text between a style and a script was removed: %q", got)
+	}
+	ev := domain.SourceEvent{Type: "mail.received", Detail: "<style>" + strings.Repeat(".a{color:red}", 100) + "</style><p>请今天确认报价。</p>" + strings.Repeat("长", 800)}
+	src, _ := materialAt(ev, Headers{}, registry.ScopeExcerpt)
+	if strings.Contains(src.Body, "color") || !strings.Contains(src.Body, "请今天确认报价。") {
+		t.Fatalf("excerpt: %q", src.Body)
+	}
+	if n := len([]rune(strings.TrimPrefix(src.Body, sectionLabel("正文", "Body")+"\n"))); n > registry.ExcerptChars {
+		t.Fatalf("excerpt body has %d characters, over %d", n, registry.ExcerptChars)
 	}
 }

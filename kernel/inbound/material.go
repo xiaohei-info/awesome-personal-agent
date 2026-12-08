@@ -53,13 +53,18 @@ func headerLines(hs map[string]any, keys [][2]string) string {
 	var b strings.Builder
 	for _, h := range keys {
 		v, ok := hs[h[0]]
-		if !ok {
+		if !ok || v == nil { // JSON null 的信头当作没带
 			continue
 		}
 		if l, many := v.([]any); many {
-			s := make([]string, len(l))
-			for i, x := range l {
-				s[i] = fmt.Sprint(x)
+			s := make([]string, 0, len(l))
+			for _, x := range l {
+				if x == nil {
+					continue
+				}
+				if t := strings.TrimSpace(fmt.Sprint(x)); t != "" {
+					s = append(s, t)
+				}
 			}
 			v = strings.Join(s, ", ")
 		}
@@ -102,6 +107,9 @@ func materialSource(ev domain.SourceEvent, hs Headers, o domain.Outbound) func(l
 func materialAt(ev domain.SourceEvent, hs Headers, scope string) (budget.Source, bool) {
 	if scope != registry.ScopeFull {
 		ev = withMessages(ev)
+	}
+	if scope == registry.ScopeExcerpt { // 先规范化再截前 ExcerptChars 个字符：长样式块与标签不占摘录，也不漏出半截 CSS
+		ev.Detail = cleanText(ev.Detail)
 	}
 	t, ok := registry.Trim(ev, scope)
 	if !ok {
@@ -183,8 +191,9 @@ func OutboundPreview(ev domain.SourceEvent, hs Headers) map[string]OutboundView 
 
 var (
 	htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
-	// styleBlock 是整段的样式与脚本：连同内容一起去掉。
-	styleBlock = regexp.MustCompile(`(?is)<(style|script)\b[^>]*>.*?</(style|script)\s*>`)
+	// styleBlock 是整段的样式与脚本：连同内容一起去掉。两种标签各自成对匹配（RE2 没有反向引用），
+	// 免得 <style> 一直删到后面某个 </script>。
+	styleBlock = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style\s*>|<script\b[^>]*>.*?</script\s*>`)
 	// blockBreak 是分段的标签：换成换行，免得前后两段粘在一起。
 	blockBreak = regexp.MustCompile(`(?i)<br\s*/?>|</(p|div|li|tr|h[1-6]|table|blockquote|pre)\s*>`)
 	// htmlTag 只认常见的 HTML 标签名：正文里尖括号包着的邮件地址（<a@b.c>）与比较符号不受影响。
@@ -248,7 +257,7 @@ func foldURL(raw string) string {
 }
 
 // quoteStart 是邮件正文里引用往来邮件开始的行：转发或回复时客户端加的分隔行与"某某写道"。
-var quoteStart = regexp.MustCompile(`(?mi)^[ \t>]*(?:-{2,}\s*original message\s*-{2,}|-{2,}\s*原始邮件\s*-{2,}|发件人[:：]|from:[^\n]*\n[ \t>]*(?:sent|date):|on\b[^\n]{0,300}(?:\n[^\n]{0,300})?\bwrote:[ \t]*$|在[^\n]{0,200}写道[:：][ \t]*$)`)
+var quoteStart = regexp.MustCompile(`(?mi)^[ \t>]*(?:-{2,}\s*original message\s*-{2,}|-{2,}\s*原始邮件\s*-{2,}|发件人[:：][^\n]*\n[ \t>]*(?:发送时间|日期|时间|收件人)[:：]|from:[^\n]*\n[ \t>]*(?:sent|date):|on\b[^\n]{0,300}(?:\n[^\n]{0,300})?\bwrote:[ \t]*$|在[^\n]{0,200}写道[:：][ \t]*$)`)
 
 // splitQuote 把正文尾部引用的往来邮件分出来：body 是新写的部分，quote 从第一处引用开始到结尾。
 // 正文一开头就是引用（没有新写的内容）时不拆，整段都是正文。
