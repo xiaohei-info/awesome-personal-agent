@@ -297,7 +297,6 @@ func forExternal(s domain.Source) domain.Source {
 func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var (
 		out        []sourceView
-		captures   []domain.Source // 对话捕获只给 Web 本人：来源页据此设处理方式
 		createItem bool
 	)
 	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
@@ -325,9 +324,6 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 			out = append(out, v)
 		}
 		if p.Web {
-			if captures, err = registry.ListCapture(tx); err != nil {
-				return err
-			}
 			// "直接立项"能不能选：处理来源的 Agent 的权限卡开了"替我拍板"才行（§9.3），来源页据此置灰并说明原因。
 			_, createItem, err = registry.CreateItemAllowed(tx, clock.Now())
 		}
@@ -336,9 +332,6 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 		return err
 	}
 	res := map[string]any{"sources": out}
-	if len(captures) > 0 {
-		res["capture_sources"] = captures
-	}
 	if p.Web {
 		res["create_item_allowed"] = createItem
 	}
@@ -842,7 +835,7 @@ func (a *api) events(w http.ResponseWriter, r *http.Request, p *core.Principal) 
 		out  = map[string]any{}
 	)
 	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
-		if !inbound.IsCaptureSource(id) { // 对话捕获不在登记表里；外部钥匙读它由下面的档位拒绝（§14.14）
+		if !domain.IsCaptureSource(id) { // 对话捕获不在登记表里；外部钥匙读它由下面的档位拒绝（§14.14）
 			if _, err := registry.Get(tx, id); err != nil {
 				return err
 			}
@@ -889,7 +882,7 @@ func (a *api) outboundPreview(w http.ResponseWriter, r *http.Request, p *core.Pr
 		if err != nil {
 			return err
 		}
-		if !inbound.IsCaptureSource(ev.SourceID) {
+		if !domain.IsCaptureSource(ev.SourceID) {
 			if _, err := registry.Get(tx, ev.SourceID); err != nil {
 				return err
 			}
@@ -1163,7 +1156,7 @@ func (a *api) backlog(w http.ResponseWriter, r *http.Request, p *core.Principal)
 		var sources []string // empty: every source
 		switch {
 		case src != "":
-			if !inbound.IsCaptureSource(src) {
+			if !domain.IsCaptureSource(src) {
 				if _, err := registry.Get(tx, src); err != nil {
 					return err
 				}

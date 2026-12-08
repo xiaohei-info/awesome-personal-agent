@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -202,83 +201,6 @@ func TestRuleDecidedEventsAreNotHeldBack(t *testing.T) {
 	evs := e.events("src_t")
 	if len(evs) != 1 || evs[0].Disposition != domain.DispositionProposed || e.calls() != 0 {
 		t.Fatalf("event %+v requests %d", evs, e.calls())
-	}
-}
-
-func (e *env) setCaptureOutbound(project string, v any) {
-	e.t.Helper()
-	e.must("project.capture_outbound.set", map[string]any{"id": project, "value": v})
-}
-
-// 验收 ACT-OBD-16/17：对话捕获按项目的 capture_outbound 裁剪；未选择且端点在外部时对话不送。
-func TestCaptureFollowsProjectOutbound(t *testing.T) {
-	text := []rune(strings.Repeat("话", 2000))
-	copy(text, []rune("CAP2-HEAD"))
-	copy(text[600:], []rune("CAP2-MID"))
-	copy(text[2000-9:], []rune("CAP2-TAIL"))
-
-	t.Run("not chosen: nothing is sent", func(t *testing.T) {
-		e := newEnv(t, true)
-		e.locality("external")
-		e.setCapture(e.web, true)
-		if out, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": "CAP-MARK 下周把合同发给小王"}); err != nil || !out.Captured {
-			t.Fatalf("out %+v err %v", out, err)
-		}
-		ev := e.waitDisposed("capture:" + e.web)
-		if e.calls() != 0 || ev.Disposition != domain.DispositionUnjudged || ev.UnjudgedReason != domain.UnjudgedOutboundUnset {
-			t.Fatalf("requests %d event %+v", e.calls(), ev)
-		}
-	})
-	t.Run("excerpt: trimmed", func(t *testing.T) {
-		e := newEnv(t, true)
-		e.locality("external")
-		e.screen(0.95)
-		e.setCapture(e.web, true)
-		e.setCaptureOutbound(e.web, "excerpt")
-		if _, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": string(text)}); err != nil {
-			t.Fatal(err)
-		}
-		e.waitDisposed("capture:" + e.web)
-		body := e.sent(0)
-		if !strings.Contains(body, "CAP2-HEAD") || strings.Contains(body, "CAP2-MID") || strings.Contains(body, "CAP2-TAIL") {
-			t.Fatalf("conversation was not trimmed to the excerpt: %.200s", body)
-		}
-	})
-	t.Run("local endpoint gets the whole delta", func(t *testing.T) {
-		e := newEnv(t, true)
-		e.locality("local")
-		e.screen(0.95)
-		e.setCapture(e.web, true)
-		if _, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": string(text)}); err != nil {
-			t.Fatal(err)
-		}
-		e.waitDisposed("capture:" + e.web)
-		if !strings.Contains(e.sent(0), "CAP2-TAIL") {
-			t.Fatal("local endpoint should receive the full delta")
-		}
-	})
-}
-
-// 选定项目的捕获范围后，积压里的对话增量同样自动重判。
-func TestCaptureRejudgedAfterProjectScopeChosen(t *testing.T) {
-	e := newEnv(t, true)
-	e.svc.o.Now = e.Now
-	e.locality("external")
-	e.screen(0.95)
-	e.setCapture(e.web, true)
-	if _, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": "CAP-MARK 发合同"}); err != nil {
-		t.Fatal(err)
-	}
-	e.waitDisposed("capture:" + e.web)
-	e.setCaptureOutbound(e.web, "full")
-	if err := e.svc.Rejudge(bg); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.events("capture:" + e.web)[0]; got.Disposition == domain.DispositionUnjudged || (got.Disposition == domain.DispositionPending && got.Queue == "") {
-		t.Fatalf("event %+v", got)
-	}
-	if !strings.Contains(e.sent(0), "CAP-MARK") {
-		t.Fatal("rejudge did not reach the model")
 	}
 }
 

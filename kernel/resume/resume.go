@@ -537,8 +537,10 @@ func (s *Service) settle(ctx context.Context, res proc.Result) (bool, error) {
 	}
 	if sid := sessionOf(res.Stdout); sid != "" {
 		if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE resume_run SET session_id = ? WHERE run_id = ?`, sid, run.ID)
-			return err
+			if _, err := tx.Exec(`UPDATE resume_run SET session_id = ? WHERE run_id = ?`, sid, run.ID); err != nil {
+				return err
+			}
+			return proc.SetSession(tx, run.ID, sid)
 		}); err != nil {
 			return false, err
 		}

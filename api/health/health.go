@@ -48,9 +48,6 @@ type Signal struct {
 	// Trips 只有 chain_trips 给：逐条列出被拦下的对象、命令与出自哪次运行；对象不是事项（没有对象的命令记命令名）时
 	// 展示层链到那次运行，不当成事项。detail 仍是对象 id 列表。
 	Trips []TripRow `json:"trips,omitempty"`
-	// Captures 只有 capture_failures 给：按原因类别汇总最近 24 小时没能捕获的对话增量。只含类别、次数、最近时间与项目 id，
-	// 不带对话内容与凭据；展示层据类别说人话。detail 仍是类别列表。
-	Captures []CaptureRow `json:"captures,omitempty"`
 }
 
 // TripRow 是 chain_trips 的一条熔断：object 是被拦下的事项，没有对象的命令为命令名；run 是发出它的运行（有时）。
@@ -58,15 +55,6 @@ type TripRow struct {
 	Object  string `json:"object"`
 	Command string `json:"command,omitempty"`
 	Run     string `json:"run,omitempty"`
-}
-
-// CaptureRow 是 capture_failures 的一类原因：class 取 capture_disabled、kernel_unreachable、no_credentials、
-// kernel_refused、plugin_error；last_at 是最近一次失败的时间。
-type CaptureRow struct {
-	Class   string    `json:"class"`
-	Count   int       `json:"count"`
-	LastAt  time.Time `json:"last_at"`
-	Project string    `json:"project,omitempty"`
 }
 
 // Notice 是 other_alerts 的一条（规则动作失败、运行没拉起）。只含类别码与内核生成的机制参数，不带错误原文。
@@ -266,7 +254,7 @@ func build(v khealth.View, rejudgeDays int) Report {
 		backlogSig,
 		sig("rule_fallbacks", len(v.RuleFallbacks), "a rule fell back to observe after its content changed and its mode has not been set since",
 			"re-review the rule in Web", ids(v.RuleFallbacks, func(f khealth.RuleFallback) string { return f.Rule })),
-		sig("receipt_failures", len(v.ReceiptFailures), "a receipt or capture was rejected by the kernel (exit 2, 4 or 23), has not succeeded since for that credential and command, and its item has not ended; a rejection without an item clears after 24 hours",
+		sig("receipt_failures", len(v.ReceiptFailures), "a receipt was rejected by the kernel (exit 2, 4 or 23), has not succeeded since for that credential and command, and its item has not ended; a rejection without an item clears after 24 hours",
 			"audit page; credential or basis problems go to settings, a receipt turned needs_input is handled in decision todos",
 			ids(v.ReceiptFailures, func(r khealth.ReceiptFailure) string { return r.Object })),
 		sig("other_alerts", len(v.OtherAlerts), "a health alert without a dedicated signal was recorded in the last 24 hours, such as a failed rule action or a run that was not started, and its object has not been handled since; each notice has a stable code",
@@ -275,25 +263,12 @@ func build(v khealth.View, rejudgeDays int) Report {
 			"delegations page: nudge, reassign or delegate again", ids(v.StalledDelegations, func(d khealth.StalledDelegation) string { return d.Item }))),
 		warn(sig("clock_lag", len(v.ClockLags), "a timer fired 5 minutes or more after its scheduled time (including timers missed while the kernel was down); clears after an hour without lateness",
 			"health page; if it keeps happening, check host sleep and load", ids(v.ClockLags, func(l khealth.ClockLag) string { return l.Timer }))),
-		warn(sig("capture_failures", len(v.CaptureFailures), "a conversation delta was not captured in the last 24 hours: the project's capture is off, or the plugin could not deliver it (kernel unreachable or refused, no credentials); counted by reason class, never with the text or credentials; clears when 24 hours pass without a new one",
-			"projects page to check capture status; for plugin failures check the kernel address and credential the plugin uses", func() []string {
-				cs := make([]string, 0, len(v.CaptureFailures))
-				for _, f := range v.CaptureFailures {
-					cs = append(cs, f.Class)
-				}
-				return cs
-			}())),
 	}}
 	rep = withRejections(rep, v.PackRejections)
 	for i := range rep.Signals {
 		if rep.Signals[i].ID == "other_alerts" {
 			for _, a := range v.OtherAlerts {
 				rep.Signals[i].Notices = append(rep.Signals[i].Notices, Notice{a.Object, a.Rule, a.Code, a.Params, a.Item, a.Dropped})
-			}
-		}
-		if rep.Signals[i].ID == "capture_failures" {
-			for _, f := range v.CaptureFailures {
-				rep.Signals[i].Captures = append(rep.Signals[i].Captures, CaptureRow{f.Class, f.Count, f.LastAt, f.Project})
 			}
 		}
 		if rep.Signals[i].ID == "chain_trips" {

@@ -89,37 +89,6 @@ func EnsureInbox(ctx context.Context, x *command.Executor, st *store.Store, owne
 	return out.ID, nil
 }
 
-// SeedCapture 是对话捕获改为默认开启的一次性迁移（§16.5）：启动时把还没开启的项目逐个开启，
-// 经 project.update 落账，操作者是 system（kernel:defaults）。已开启的项目不动、不写事件，重复执行不重复写；
-// 幂等键按项目固定，开启过之后即使被直接调 API 关掉，也不会被再次打开。
-func SeedCapture(ctx context.Context, x *command.Executor, st *store.Store, owner string) error {
-	var todo []string
-	if err := st.View(ctx, func(tx *store.Tx) error {
-		ps, err := List(tx)
-		for _, p := range ps {
-			if !p.Capture {
-				todo = append(todo, p.ID)
-			}
-		}
-		return err
-	}); err != nil {
-		return err
-	}
-	system := command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:defaults", Via: domain.ViaClock, OnBehalfOf: owner},
-		Level: authz.LevelDelegate}
-	for _, id := range todo {
-		raw, _ := json.Marshal(map[string]any{"id": id, "capture": true})
-		if _, err := x.Do(ctx, command.Request{Identity: system, Command: "project.update", Input: raw,
-			IdemKey: "defaults:capture:" + id, Owner: owner}); err != nil {
-			return fmt.Errorf("projects: enable capture for %s: %w", id, err)
-		}
-	}
-	return nil
-}
-
-// CmdSetCaptureOutbound 设置项目的 capture_outbound，只 Web。
-const CmdSetCaptureOutbound = "project.capture_outbound.set"
-
 func invalid(why string) error {
 	return domain.NewError(domain.CodeInvalidRequest, why, "fix the request and retry")
 }
@@ -134,16 +103,15 @@ func conflict(why string) error {
 
 // ---- 读 ----
 
-const cols = "id, name, intro, tags, status, repos, allowed_executors, capture, capture_outbound, allowed_executor_match, system_role"
+// cols are the columns read. The columns capture and capture_outbound of the retired chat capture stay in the table
+// (migrations only add); they are no longer read, and saving a project keeps what they hold (§16.5).
+const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_executor_match, system_role"
 
 func scan(r *store.Rows) (domain.Project, error) {
 	var p domain.Project
-	var tags, status, repos, allowed, capOut, match string
-	if err := r.Scan(&p.ID, &p.Name, &p.Intro, &tags, &status, &repos, &allowed, &p.Capture, &capOut, &match, &p.SystemRole); err != nil {
+	var tags, status, repos, allowed, match string
+	if err := r.Scan(&p.ID, &p.Name, &p.Intro, &tags, &status, &repos, &allowed, &match, &p.SystemRole); err != nil {
 		return p, err
-	}
-	if capOut != "" { // 空串即未选择
-		p.CaptureOutbound = &capOut
 	}
 	p.Status = domain.ProjectStatus(status)
 	for _, f := range []struct {
@@ -247,8 +215,9 @@ func save(tx *store.Tx, p domain.Project, insert bool) error {
 	if match == nil {
 		match = []domain.ExecutorMatch{}
 	}
-	_, err := tx.Exec(verb+" INTO projects ("+cols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), p.Capture, derefOr(p.CaptureOutbound), enc(match), p.SystemRole)
+	_, err := tx.Exec(verb+" INTO projects ("+cols+", capture, capture_outbound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,"+
+		" COALESCE((SELECT capture FROM projects WHERE id = ?), 0), COALESCE((SELECT capture_outbound FROM projects WHERE id = ?), ''))",
+		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), enc(match), p.SystemRole, p.ID, p.ID)
 	return err
 }
 
@@ -371,12 +340,11 @@ type createIn struct {
 }
 
 type updateIn struct {
-	ID      string                `json:"id"`
-	Name    *string               `json:"name"`
-	Intro   *string               `json:"intro"`
-	Tags    *[]string             `json:"tags"`
-	Status  *domain.ProjectStatus `json:"status"`
-	Capture *bool                 `json:"capture"`
+	ID     string                `json:"id"`
+	Name   *string               `json:"name"`
+	Intro  *string               `json:"intro"`
+	Tags   *[]string             `json:"tags"`
+	Status *domain.ProjectStatus `json:"status"`
 }
 
 type repoIn struct {
@@ -389,30 +357,6 @@ type checkoutIn struct {
 	Remote string `json:"remote"`
 	Host   string `json:"host"`
 	Path   string `json:"path"`
-}
-
-type captureOutboundIn struct {
-	ID    string          `json:"id"`
-	Value json.RawMessage `json:"value"` // 缺省不合法；null 改回未选择
-}
-
-func derefOr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
-func parseCaptureOutbound(in json.RawMessage) (*string, error) {
-	var v captureOutboundIn
-	if err := decode(in, &v); err != nil {
-		return nil, err
-	}
-	var val *string
-	if len(v.Value) == 0 || json.Unmarshal(v.Value, &val) != nil || (val != nil && !domain.ValidOutboundScope(*val)) {
-		return nil, invalid("value must be full, excerpt, meta, none or null")
-	}
-	return val, nil
 }
 
 type executorsIn struct {
@@ -560,7 +504,7 @@ func Register(x *command.Executor) error {
 				if v.Status == "" {
 					v.Status = domain.ProjectActive
 				}
-				p := domain.Project{ID: id, Name: v.Name, Intro: v.Intro, Tags: v.Tags, Status: v.Status, Capture: true} // 对话捕获默认开启，不再逐个项目打开
+				p := domain.Project{ID: id, Name: v.Name, Intro: v.Intro, Tags: v.Tags, Status: v.Status}
 				if err := save(c.Tx, p, true); err != nil {
 					return nil, err
 				}
@@ -570,16 +514,11 @@ func Register(x *command.Executor) error {
 				return ref{id}, nil
 			}},
 		{Name: "project.update", Action: authz.ActionManageProject, Group: authz.GroupOrganize, Page: "/projects",
-			GroupFor: func(_ *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
-				var v updateIn
-				_ = decode(in, &v)
-				return captureTier(v.Capture != nil), nil
-			},
 			Object: objectOf(func(v updateIn) string { return v.ID }),
 			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
 				var v updateIn
 				_ = decode(in, &v)
-				if v.Name == nil && v.Intro == nil && v.Tags == nil && v.Status == nil && v.Capture == nil {
+				if v.Name == nil && v.Intro == nil && v.Tags == nil && v.Status == nil {
 					return invalid("nothing to update")
 				}
 				if v.Name != nil {
@@ -617,9 +556,6 @@ func Register(x *command.Executor) error {
 					}
 					if v.Status != nil {
 						p.Status = *v.Status
-					}
-					if v.Capture != nil {
-						p.Capture = *v.Capture
 					}
 					return nil
 				})
@@ -707,31 +643,6 @@ func Register(x *command.Executor) error {
 					return domain.NewError(domain.CodeNotFound, "checkout is not registered in this project", "list the project's repos")
 				})
 			}},
-		// 对话捕获送外部端点的范围是数据去向，属 3b（§14.14）。
-		{Name: CmdSetCaptureOutbound, Action: authz.ActionChangeSettings, Group: authz.GroupOutbound, Page: "/projects",
-			Object: objectOf(func(v captureOutboundIn) string { return v.ID }),
-			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
-				_, err := parseCaptureOutbound(in)
-				return err
-			},
-			Apply: func(c *command.Ctx) (any, error) {
-				next, _ := parseCaptureOutbound(c.Input)
-				p, err := Get(c.Tx, c.Object.ID)
-				if err != nil {
-					return nil, err
-				}
-				if derefOr(p.CaptureOutbound) == derefOr(next) { // 未变不记事件（幂等）
-					return ref{p.ID}, nil
-				}
-				p.CaptureOutbound = next
-				if err := save(c.Tx, p, false); err != nil {
-					return nil, err
-				}
-				if _, err := c.Emit(domain.Event{Type: domain.EvProjectUpdated, Object: p.ID, Payload: snapshot("capture_outbound", p)}); err != nil {
-					return nil, err
-				}
-				return ref{p.ID}, nil
-			}},
 		{Name: "project.allowed_executors.set", Action: authz.ActionChangeSettings, Group: authz.GroupAgents, Page: "/projects",
 			Object: objectOf(func(v executorsIn) string { return v.ID }),
 			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
@@ -790,7 +701,6 @@ func Register(x *command.Executor) error {
 					p := *candidate
 					p.SystemRole = domain.ProjectRoleInbox
 					p.Name = InboxDefaultName
-					p.Capture = true
 					if err := save(c.Tx, p, false); err != nil {
 						return nil, err
 					}
@@ -799,7 +709,7 @@ func Register(x *command.Executor) error {
 					}
 					return ref{p.ID}, nil
 				}
-				p := domain.Project{ID: InboxDefaultID, Name: InboxDefaultName, Status: domain.ProjectActive, Capture: true, SystemRole: domain.ProjectRoleInbox}
+				p := domain.Project{ID: InboxDefaultID, Name: InboxDefaultName, Status: domain.ProjectActive, SystemRole: domain.ProjectRoleInbox}
 				if err := save(c.Tx, p, true); err != nil {
 					return nil, err
 				}
@@ -815,14 +725,6 @@ func Register(x *command.Executor) error {
 		}
 	}
 	return nil
-}
-
-// captureTier：改对话捕获字段是 3a（改日常），其余项目信息是一档。字段不再有 CLI 与 Web 入口，只有启动迁移（SeedCapture）与直接调 API 会写它。
-func captureTier(capture bool) authz.Group {
-	if capture {
-		return authz.GroupRules
-	}
-	return authz.GroupOrganize
 }
 
 // parseExecutors 把 executors 字段落成三态：null → nil（不限制），[] → 空非 nil，名单 → 去重后的名单。

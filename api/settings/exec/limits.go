@@ -63,7 +63,6 @@ type Limits struct {
 	ShortRuns        int         `json:"short_runs"`
 	ChainDepth       int         `json:"chain_depth"`
 	TrustedOnly      bool        `json:"trusted_only"` // 后台运行只看信任发件人的消息
-	CaptureOff       int         `json:"capture_off"`  // 关了对话捕获的项目数
 	FixedRules       []string    `json:"fixed_rules"`  // 改不了的规则
 	DeniedWeek       int         `json:"denied_week"`  // 最近 7 天被拦下的次数
 	Denied           []Denial    `json:"denied"`       // 最近的几次，新的在前
@@ -131,9 +130,6 @@ func limits(tx *store.Tx, agent string, fb Fallback, now time.Time) (Limits, err
 	for _, pr := range prs {
 		if pr.AllowedExecutors != nil {
 			out.ExecutorProjects++
-		}
-		if !pr.Capture {
-			out.CaptureOff++
 		}
 	}
 	since := now.Add(-deniedWindow)

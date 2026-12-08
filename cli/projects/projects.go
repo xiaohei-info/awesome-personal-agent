@@ -20,7 +20,7 @@ import (
 func init() { client.Register("project", usageText, run) }
 
 const usageText = "usage: apa project list [--cursor <c>] [--full] | show <id> | create --name N [--intro T] [--tag T]... [--status S] | " +
-	"update <id> [--name N] [--intro T] [--tag T]... [--status S] [--capture=bool] | " +
+	"update <id> [--name N] [--intro T] [--tag T]... [--status S] | " +
 	"repos add|remove <id> --remote URL | repos add|remove <id> --path DIR [--host H]"
 
 func usage(why string) error { return domain.NewError(domain.CodeInvalidRequest, why, usageText) }
@@ -182,20 +182,6 @@ func fields(args []string, create bool) (map[string]any, error) {
 		body["tags"] = append(tags, v)
 		return nil
 	})
-	if !create { // 新项目的对话捕获恒为开启，创建时没有这一项；update 保留它（3a，默认已开，一般不需要）
-		fs.Func("capture", "", func(v string) error {
-			switch v {
-			case "true", "":
-				body["capture"] = true
-			case "false":
-				body["capture"] = false
-			default:
-				return os.ErrInvalid
-			}
-			return nil
-		})
-		args = bareCapture(args)
-	}
 	fs.Func("allowed-executors", "", func(v string) error {
 		ids := []string{}
 		for _, id := range strings.Split(v, ",") {
@@ -216,18 +202,6 @@ func fields(args []string, create bool) (map[string]any, error) {
 		return nil, usage("update needs at least one field to change")
 	}
 	return body, nil
-}
-
-// --capture 可以不带值：`--capture` 等价于 `--capture=true`。
-func bareCapture(args []string) []string {
-	out := make([]string, len(args))
-	for i, a := range args {
-		if a == "--capture" || a == "-capture" {
-			a = "--capture=true"
-		}
-		out[i] = a
-	}
-	return out
 }
 
 // repos：给了 --path 就是本机检出（worker 可写），否则是远程地址（需要 delegate）。谁能做由内核判定。

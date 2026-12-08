@@ -423,18 +423,3 @@ func TestPausedModelsAreReportedAsPausedWithoutProbing(t *testing.T) {
 		t.Fatalf("doctor probed a paused endpoint %d times", n)
 	}
 }
-
-// 外部端点下 Inbox 对话捕获未选外发范围时，sources 自检给出 warning（subject=capture:<inboxID>）；本机端点不告警。
-func TestDoctorWarnsExternalEndpointWithUnsetInboxCaptureOutbound(t *testing.T) {
-	inbox := &domain.Project{ID: "prj_inbox", Name: "Inbox", Status: domain.ProjectActive, Capture: true, SystemRole: domain.ProjectRoleInbox}
-	extPol := policy.Policy{JudgeEndpoint: &policy.JudgeEndpoint{URL: "https://api.example/v1", Locality: policy.LocalityExternal}}
-	c := sources(Facts{Policy: extPol, Inbox: inbox}, Env{})
-	if c.Status != Warning || c.Code != CodeSourcesAttention || len(c.Details) != 1 || c.Details[0].Subject != "capture:prj_inbox" || c.Details[0].Code != CodeSourceOutboundUnset {
-		t.Fatalf("external unset inbox capture should warn: %+v", c)
-	}
-	localPol := policy.Policy{JudgeEndpoint: &policy.JudgeEndpoint{URL: "http://127.0.0.1:8000/v1", Locality: policy.LocalityLocal}}
-	c2 := sources(Facts{Policy: localPol, Inbox: inbox}, Env{})
-	if c2.Status != OK || c2.Code != CodeSourcesNone {
-		t.Fatalf("local endpoint should not warn on unset capture_outbound: %+v", c2)
-	}
-}

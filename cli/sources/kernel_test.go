@@ -567,7 +567,8 @@ func TestBacklogListAndRulesCommands(t *testing.T) {
 	}
 	var res struct{ Attached, Disposed, Remaining int }
 	decode(t, k.apa(dlg, "source", "backlog", "rules"), &res)
-	if res.Attached != 0 || res.Disposed != 0 || res.Remaining != 4 {
+	// The backlog of the retired chat capture is settled as ignored; the other three have no rule (§9.3).
+	if res.Attached != 0 || res.Disposed != 1 || res.Remaining != 3 {
 		t.Fatalf("rules: %+v", res)
 	}
 	// ACT-BKL-16：影子打分同为一档；没有判断端点时被拒，退出码 6，不外呼（noJudge 一调就 panic）。

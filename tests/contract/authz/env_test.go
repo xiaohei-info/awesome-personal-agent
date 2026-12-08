@@ -22,6 +22,7 @@ import (
 	settingsexec "github.com/xiaohei-info/awesome-personal-agent/api/settings/exec"
 	settingspolicy "github.com/xiaohei-info/awesome-personal-agent/api/settings/policy"
 	settingspurge "github.com/xiaohei-info/awesome-personal-agent/api/settings/purge"
+	apisources "github.com/xiaohei-info/awesome-personal-agent/api/sources"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/blobs"
@@ -41,6 +42,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	kpurge "github.com/xiaohei-info/awesome-personal-agent/kernel/purge"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/search"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	_ "modernc.org/sqlite"
@@ -77,7 +79,7 @@ func setupWith(t *testing.T, decisions bool) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, materials.Module, executors.Module, delegation.Module, proc.Module, runner.Module, instances.Module, core.Module, search.Module} {
+		items.Module, materials.Module, executors.Module, delegation.Module, proc.Module, registry.Module, runner.Module, instances.Module, core.Module, search.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -121,6 +123,11 @@ func setupWith(t *testing.T, decisions bool) *env {
 	if decisions {
 		must(kdecisions.Register(e.x))
 		groups = append(groups, apidecisions.Routes(e.x, ""))
+		// Enabling or disabling a source is the matrix's "change everyday rules" command (§14.3).
+		must(registry.Register(e.x, registry.Options{}))
+		srcs, err := apisources.Mount(st, e.x, e.au, nil, nil, apisources.Declared{})
+		must(err)
+		groups = append(groups, srcs)
 	}
 	e.srv, err = core.New(core.Deps{Store: st, Auth: e.au, Groups: groups})
 	must(err)

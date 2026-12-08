@@ -103,6 +103,11 @@ CREATE INDEX outcall_judgment_source ON outcall_judgment(source, created_at) WHE
 	SQL: `CREATE INDEX outcall_run_active ON outcall_run(category, state, seq) WHERE state IN ('queued', 'running');
 CREATE INDEX outcall_run_target_seq ON outcall_run(target, seq DESC);
 CREATE INDEX outcall_run_category ON outcall_run(category, seq);`,
+}, {
+	// Ledger structure version 21 (daily review, §9.3): the harness session of each run, looked up when a conversation
+	// window arrives so that APA's own sessions are left out. Index only; sessions are filled in as runs settle.
+	Version: 4, Ledger: 21, Name: "ledger-v21-run-session",
+	SQL: `CREATE INDEX outcall_run_session ON outcall_run(session_id) WHERE session_id <> '';`,
 }}}
 
 // Spec 是子进程的统一契约："命令 + stdin JSON → 退出码 + stdout"。
@@ -161,9 +166,9 @@ func inFlightGuarded(c domain.RunCategory) bool {
 	return c == domain.RunTask || c == domain.RunBackground || c == domain.RunSource || c == domain.RunSourceBatch
 }
 
-// CountCategorySince 统计某个运行类别自 since（含）以来入队的次数（供来源处理线每日批数上限使用）。
-func CountCategorySince(tx *store.Tx, c domain.RunCategory, since time.Time) (int, error) {
-	r, err := tx.Query(`SELECT COUNT(*) FROM outcall_run WHERE category = ? AND enqueued_at >= ?`, string(c), since.UnixNano())
+// CountTargetSince 统计某个运行目标自 since（含）以来入队的次数（供来源处理线每日批数上限使用：只数来源批处理，不数每日回看）。
+func CountTargetSince(tx *store.Tx, target string, since time.Time) (int, error) {
+	r, err := tx.Query(`SELECT COUNT(*) FROM outcall_run WHERE target = ? AND enqueued_at >= ?`, target, since.UnixNano())
 	if err != nil {
 		return 0, err
 	}
@@ -479,6 +484,40 @@ func SetStdin(tx *store.Tx, id string, stdin json.RawMessage) error {
 	}
 	_, err = tx.Exec("UPDATE outcall_run SET spec = ? WHERE id = ?", string(b), id)
 	return err
+}
+
+// SetSession records the harness session a run ended up in (§9.3): the session its declaration assigned is stored at
+// enqueue; the one taken from the output (headless.session.extract) is stored by the calling module when the run settles.
+// An empty sid leaves the record as it is.
+func SetSession(tx *store.Tx, id, sid string) error {
+	if sid == "" {
+		return nil
+	}
+	_, err := tx.Exec(`UPDATE outcall_run SET session_id = ? WHERE id = ? AND session_id <> ?`, sid, id, sid)
+	return err
+}
+
+// FillSession records sid on a run that has no session yet (the one-time backfill of §16.5); it reports whether it did.
+func FillSession(tx *store.Tx, id, sid string) (bool, error) {
+	if sid == "" {
+		return false, nil
+	}
+	n, err := tx.Exec(`UPDATE outcall_run SET session_id = ? WHERE id = ? AND session_id = ''`, sid, id)
+	return n > 0, err
+}
+
+// RunSession reports whether sid is the harness session of a run APA started (background, task, resume or batch
+// runs alike): conversation windows of these sessions are not reviewed (§9.3).
+func RunSession(tx *store.Tx, sid string) (bool, error) {
+	if sid == "" {
+		return false, nil
+	}
+	r, err := tx.Query(`SELECT 1 FROM outcall_run WHERE session_id = ? LIMIT 1`, sid)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	return r.Next(), r.Err()
 }
 
 // InFlight 报告目标是否有排队或运行中的 Run；带目标事项的排队运行算在途。

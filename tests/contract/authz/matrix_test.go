@@ -15,6 +15,7 @@ import (
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/decisions"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/items"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/projects"
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/sources"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
@@ -64,6 +65,10 @@ func (e *env) subject(col string, n int) string {
 		return e.item(workHost, fmt.Sprintf("m%d", n))
 	case "decide":
 		return e.cmd(owner, "item.create", map[string]any{"kind": "task", "title": fmt.Sprintf("p%d", n), "assignee": workHost})
+	case "rules":
+		id := fmt.Sprintf("src_m%d", n)
+		e.cmd(owner, "source.register_script", map[string]any{"id": id, "name": id, "type": "script", "source_type": "rss", "command": "/bin/true", "schedule": "1h", "timeout": 30})
+		return id
 	}
 	return e.cmd(owner, "project.create", map[string]any{"name": fmt.Sprintf("P%d", n)})
 }
@@ -77,7 +82,7 @@ func cliArgs(col, id string, n int) []string {
 	case "decide":
 		return []string{"accept", id}
 	case "rules":
-		return []string{"project", "update", id, "--capture=true"}
+		return []string{"source", "disable", id}
 	}
 	return []string{"project", "repos", "add", id, "--remote", fmt.Sprintf("https://example.com/r%d.git", n)}
 }
@@ -91,7 +96,7 @@ func httpCall(col, id string, n int) (method, path, body string) {
 	case "decide":
 		return "POST", "/v1/items/" + id + "/accept", `{}`
 	case "rules":
-		return "PATCH", "/v1/projects/" + id, `{"capture":true}`
+		return "PATCH", "/v1/sources/" + id, `{"enabled":false}`
 	}
 	return "POST", "/v1/projects/" + id + "/repos", fmt.Sprintf(`{"op":"add_remote","remote":"https://example.com/r%d.git"}`, n)
 }
@@ -166,7 +171,7 @@ func TestEntryMatrixIdentityByTier(t *testing.T) {
 				secret := e.secret[row.who]
 				if row.who == run {
 					target := id
-					if col == "rules" || col == "power" { // 对象是项目：运行的目标另建一条事项
+					if col == "rules" || col == "power" { // 对象是来源或项目：运行的目标另建一条事项
 						target = e.item(workHost, fmt.Sprintf("t%d", n))
 					}
 					secret = e.runFor(target)
@@ -181,7 +186,7 @@ func TestEntryMatrixIdentityByTier(t *testing.T) {
 					if code != 0 {
 						o = outcomeOf(t, 403, errb.Bytes())
 						if o.exit != code {
-							t.Fatalf("%s %s cli: exit %d but body says %d", row.who, col, code, o.exit)
+							t.Fatalf("%s %s cli: exit %d but body says %d: %s", row.who, col, code, o.exit, errb.String())
 						}
 					}
 					got[entry] = o

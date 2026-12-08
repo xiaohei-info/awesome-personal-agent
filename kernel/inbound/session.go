@@ -28,7 +28,7 @@ type sessionItem struct {
 // store the conversation name (§9.3). kind is the source type of ev's source: for a chat source the conversation is the
 // chat named by subject, otherwise the aggregated conversation (runner.SessionItems). Conversation captures have none.
 func sessionItems(tx *store.Tx, ev domain.SourceEvent, kind string) ([]sessionItem, error) {
-	if IsCaptureSource(ev.SourceID) {
+	if domain.IsCaptureSource(ev.SourceID) {
 		return nil, nil
 	}
 	ids, err := runner.SessionItems(tx, ev, kind)
@@ -57,7 +57,7 @@ func sessionItems(tx *store.Tx, ev domain.SourceEvent, kind string) ([]sessionIt
 // sessionKey names ev's conversation so a batch lists its in-flight items once ("" when it has none): the chat for a
 // chat source, whatever the event's sender and correlation keys, otherwise the aggregated conversation of threadKey.
 func sessionKey(ev domain.SourceEvent, kind string) string {
-	if kind == runner.KindChat && ev.Subject != "" && !IsCaptureSource(ev.SourceID) {
+	if kind == runner.KindChat && ev.Subject != "" && !domain.IsCaptureSource(ev.SourceID) {
 		return ev.SourceID + "\x00" + ev.Subject
 	}
 	return threadKey(ev)
@@ -65,7 +65,7 @@ func sessionKey(ev domain.SourceEvent, kind string) string {
 
 // sourceKind is the registered source type of a source; conversation captures are not registered and have none.
 func sourceKind(tx *store.Tx, id string) (string, error) {
-	if IsCaptureSource(id) {
+	if domain.IsCaptureSource(id) {
 		return "", nil
 	}
 	src, err := registry.Get(tx, id)

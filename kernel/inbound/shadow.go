@@ -141,7 +141,7 @@ func (s *Service) BacklogScore(ctx context.Context, req command.Request, source 
 			continue
 		}
 		dec := registry.Decide(src.Outbound, loc)
-		if dec.Block != "" {
+		if dec.Block != "" || src.HandlingMode == domain.HandlingDailyReview { // 每日回看的来源不送判断模型（§9.3）
 			res.Skipped++
 			continue
 		}

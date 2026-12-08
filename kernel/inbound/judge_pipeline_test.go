@@ -85,7 +85,7 @@ func setupUnifiedJudgeEnv(t *testing.T, cls *spyClassifier, extraPackYAML string
 
 func ingestOne(t *testing.T, e *env, srcID, sourceType, evID, evType, subject string) string {
 	t.Helper()
-	if !IsCaptureSource(srcID) {
+	{
 		var exists bool
 		_ = e.st.View(bg, func(tx *store.Tx) error {
 			_, err := registry.Get(tx, srcID)
@@ -246,17 +246,15 @@ source_rules:
 	// 2) 聊天（命中 chat-patrol 的 then: extract 与 then: ignore）
 	ingestOne(t, e, "src_chat", "chat", "ev_chat_m", "chat.mention", "@我 明天同步")
 	ingestOne(t, e, "src_chat", "chat", "ev_chat_t", "chat.topic", "纯主题群")
-	// 3) 对话捕获（capture:<project> 内部来源）
-	ingestOne(t, e, capturePrefix+e.mail, "capture", "ev_cap", "conversation.delta", "对话里托办的事")
 
 	if err := e.svc.Process(bg); err != nil {
 		t.Fatal(err)
 	}
-	// 3 条走统一 judge（邮件、聊天 mention、对话捕获）共 6 题在一次批量请求里完成；chat.topic 被规则直接 ignore 不调模型。
-	if len(cls.batches) != 1 || len(cls.batches[0]) != 6 {
-		t.Fatalf("expected 1 unified judge batch with 6 questions (mail, chat, capture x 2), got %d batches (%v)", len(cls.batches), cls.batches)
+	// 2 条走统一 judge（邮件、聊天 mention）共 4 题在一次批量请求里完成；chat.topic 被规则直接 ignore 不调模型。
+	if len(cls.batches) != 1 || len(cls.batches[0]) != 4 {
+		t.Fatalf("expected 1 unified judge batch with 4 questions (mail, chat x 2), got %d batches (%v)", len(cls.batches), cls.batches)
 	}
-	for _, id := range []string{"ev_mail", "ev_chat_m", "ev_cap"} {
+	for _, id := range []string{"ev_mail", "ev_chat_m"} {
 		var ev domain.SourceEvent
 		_ = e.st.View(bg, func(tx *store.Tx) (err error) { ev, err = runner.Event(tx, id); return })
 		if ev.Disposition != domain.DispositionPending || ev.Queue != runner.QueueQueued || ev.QueueLevel != runner.LevelNormal {

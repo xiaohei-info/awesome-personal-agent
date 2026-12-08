@@ -164,6 +164,43 @@ func (s SourcePipeline) Retries() int {
 	return *s.MaxRetries
 }
 
+// DailyReview is the daily review of conversations (§9.3, Settings › Source handling): events of sources whose handling
+// mode is daily_review wait in the daily queue and are reviewed once a day by one run. The zero value is the default:
+// running, at 05:00 local time, by the daily executor, with the built-in daily-review prompt, at most 20 events a run.
+type DailyReview struct {
+	// Executor runs the review (an executor id); empty takes the daily executor (default_executor).
+	Executor string `json:"executor,omitempty"`
+	// At is the local time of day ("HH:MM") the review starts; events recorded before it are reviewed that day.
+	At string `json:"at,omitempty"`
+	// Paused stops starting reviews; the events keep waiting in the daily queue.
+	Paused bool `json:"paused,omitempty"`
+	// Prompt replaces the body of the built-in daily-review template when non-empty.
+	Prompt string `json:"prompt,omitempty"`
+	// MaxBatch is the most events one review run takes; more are reviewed by further runs the same day.
+	MaxBatch int `json:"max_batch,omitempty"`
+}
+
+// Defaults of the daily review.
+const (
+	DefaultDailyReviewAt    = "05:00"
+	DefaultDailyReviewBatch = 20
+)
+
+func (d DailyReview) MaxBatchSize() int { return cmp.Or(d.MaxBatch, DefaultDailyReviewBatch) }
+
+// Cut is the latest daily start at or before now, in now's location: the events recorded before it are due.
+func (d DailyReview) Cut(now time.Time) time.Time {
+	m, err := ParseClock(cmp.Or(d.At, DefaultDailyReviewAt))
+	if err != nil {
+		m, _ = ParseClock(DefaultDailyReviewAt)
+	}
+	c := time.Date(now.Year(), now.Month(), now.Day(), m/60, m%60, 0, 0, now.Location())
+	if c.After(now) {
+		c = c.AddDate(0, 0, -1)
+	}
+	return c
+}
+
 // Mute 的 Scope 取值。
 const (
 	MuteSource  = "source"
@@ -312,6 +349,8 @@ type Policy struct {
 	ModelsPaused bool `json:"models_paused"`
 	// SourcePipeline 是来源处理线的设置（§9.3）；旧文档没有此键读作全部默认，旧键 merge_judge/merge 读取时忽略。
 	SourcePipeline SourcePipeline `json:"source_pipeline"`
+	// DailyReview is the daily review of conversations (§9.3); older documents lack it and read the defaults.
+	DailyReview DailyReview `json:"daily_review"`
 	// Injection 是给 harness 的文字与"等你处理"的提醒节奏（§11.6，设置 › 注入）；旧文档没有此键读作全部默认。
 	Injection Injection `json:"injection"`
 	// NoteVaults 是笔记库登记（§6.13、§12.8）：名字在实例内唯一，OpenURL 是"在笔记应用打开"的 URL 模板。
@@ -625,6 +664,9 @@ func normalize(p Policy) (Policy, error) {
 	if err := normalizeSourcePipeline(&p.SourcePipeline); err != nil {
 		return p, err
 	}
+	if err := normalizeDailyReview(&p.DailyReview); err != nil {
+		return p, err
+	}
 	if err := normalizeInjection(&p.Injection); err != nil {
 		return p, err
 	}
@@ -663,6 +705,24 @@ func normalizeSourcePipeline(sp *SourcePipeline) error {
 	}
 	if len([]rune(sp.BatchPrompt)) > MaxPipelinePrompt {
 		return invalid("source_pipeline batch_prompt exceeds %d characters", MaxPipelinePrompt)
+	}
+	return nil
+}
+
+func normalizeDailyReview(d *DailyReview) error {
+	d.Executor = strings.TrimSpace(d.Executor)
+	d.At = strings.TrimSpace(d.At)
+	d.Prompt = strings.TrimSpace(d.Prompt)
+	if d.At != "" {
+		if _, err := ParseClock(d.At); err != nil {
+			return invalid("daily_review at %q: use HH:MM", d.At)
+		}
+	}
+	if d.MaxBatch < 0 || d.MaxBatch > MaxPipelineBatch {
+		return invalid("daily_review max_batch %d: use 1 to %d", d.MaxBatch, MaxPipelineBatch)
+	}
+	if len([]rune(d.Prompt)) > MaxPipelinePrompt {
+		return invalid("daily_review prompt exceeds %d characters", MaxPipelinePrompt)
 	}
 	return nil
 }

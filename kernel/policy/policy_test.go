@@ -662,3 +662,27 @@ func TestBackgroundRunTimeoutDefaultAndBounds(t *testing.T) {
 		}
 	}
 }
+
+// The daily review settings (§9.3): the start time is HH:MM, the run size 1–100, the prompt bounded; Cut is the latest
+// start at or before now.
+func TestDailyReviewSettings(t *testing.T) {
+	for _, bad := range []DailyReview{{At: "5am"}, {At: "25:00"}, {MaxBatch: -1}, {MaxBatch: MaxPipelineBatch + 1}, {Prompt: strings.Repeat("x", MaxPipelinePrompt+1)}} {
+		if err := normalizeDailyReview(&bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	d := DailyReview{At: " 06:30 ", Executor: " ex "}
+	if err := normalizeDailyReview(&d); err != nil || d.At != "06:30" || d.Executor != "ex" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local)
+	if c := (DailyReview{}).Cut(day.Add(4 * time.Hour)); !c.Equal(day.Add(-19 * time.Hour)) {
+		t.Errorf("before 05:00 the cut is yesterday's: %v", c)
+	}
+	if c := (DailyReview{}).Cut(day.Add(5 * time.Hour)); !c.Equal(day.Add(5 * time.Hour)) {
+		t.Errorf("at 05:00 the cut is today's: %v", c)
+	}
+	if n := (DailyReview{}).MaxBatchSize(); n != DefaultDailyReviewBatch {
+		t.Errorf("default run size %d", n)
+	}
+}

@@ -43,9 +43,6 @@ type Project struct {
 	AllowedExecutors []string `json:"allowed_executors"`
 	// AllowedExecutorMatch 是旧的按维度匹配规则，只读保留：不再参与判定，切换时展开成 AllowedExecutors 后清空。
 	AllowedExecutorMatch []ExecutorMatch `json:"allowed_executor_match,omitempty"`
-	Capture              bool            `json:"capture,omitempty"`
-	// CaptureOutbound 是对话增量送外部端点的范围（full、excerpt、meta、none）；nil 未选择，没有缺省值（§6.5、§14.14）。
-	CaptureOutbound *string `json:"capture_outbound"`
 	// SystemRole 是内核维护的系统角色标记（目前仅 "inbox"）；外部不可写入（§6.5）。
 	SystemRole string `json:"system_role,omitempty"`
 }
@@ -375,8 +372,17 @@ const (
 	SourcePull    SourceType = "pull"
 	SourceScript  SourceType = "script"
 	SourceWebhook SourceType = "webhook"
-	SourceCapture SourceType = "capture" // 对话捕获的内部来源，只用来存处理方式（§9.3）
+	// SourceCapture is the internal source of the retired chat capture (§9.3): its rows stay in the registry only so
+	// that history reads the same; nothing creates them any more.
+	SourceCapture SourceType = "capture"
 )
+
+// IsCaptureSource reports whether a source id is a retired chat-capture source ("capture:<project>"). History only:
+// its events are the owner's conversations, readable by the owner alone, and are not grouped by conversation (§9.3).
+func IsCaptureSource(id string) bool {
+	p, ok := strings.CutPrefix(id, "capture:")
+	return ok && p != ""
+}
 
 // Source 是来源登记。SourceKind 是能力包规则匹配用的语义类型，内核只当字符串比较。
 type Source struct {
@@ -427,7 +433,18 @@ const (
 	// HandlingCalendarOnly 是只上日历：事件只入账并显示在日历页，不经规则、判断与队列，不建建议、不提醒（§9.3）。
 	// 只用于语义类型为 calendar 的来源，如订阅的日历。
 	HandlingCalendarOnly = "calendar_only"
+	// HandlingDailyReview is the daily review: events are recorded and go through the rules but never to the judge;
+	// they wait in the daily queue and are reviewed once a day by the daily review run against the ledger (§9.3).
+	HandlingDailyReview = "daily_review"
 )
+
+// EventConversationWindow is the event type of a conversation window: the messages of one harness session over a
+// stretch of time, carried in `items` (§9.2). Every harness exporter emits this one type.
+const EventConversationWindow = "conversation.window"
+
+// HeaderSessionID is the header a conversation window names its harness session in (§9.2): the kernel leaves out
+// windows of sessions that APA itself started (§9.3).
+const HeaderSessionID = "Session-Id"
 
 type Disposition string
 

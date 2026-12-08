@@ -70,7 +70,7 @@ func (r *Reader) Tier(source string) string {
 	if r.All() {
 		return Full
 	}
-	if strings.HasPrefix(source, "capture:") {
+	if domain.IsCaptureSource(source) {
 		return None
 	}
 	return r.c.SourceScopes[source]
@@ -81,7 +81,7 @@ func (r *Reader) source(id string) (bool, error) {
 	if id == "" || strings.HasPrefix(id, domain.OriginInstancePrefix) {
 		return false, nil
 	}
-	if strings.HasPrefix(id, "capture:") {
+	if domain.IsCaptureSource(id) {
 		return true, nil
 	}
 	if ok, seen := r.registered[id]; seen {

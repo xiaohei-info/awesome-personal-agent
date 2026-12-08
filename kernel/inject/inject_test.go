@@ -139,3 +139,22 @@ func TestEnglishDeployment(t *testing.T) {
 		t.Fatal("back to zh keeps the original text")
 	}
 }
+
+// StripMaterial removes complete shells that carry the material notice and pushes or wakes that end with the Agent
+// note; text the person typed that only looks like them is kept (§9.3).
+func TestStripMaterial(t *testing.T) {
+	shell := Wrap(TagContext, "账本增量")
+	push := PushText(domain.Delivery{ID: "d1", Class: domain.DeliveryReminder, Content: domain.DeliveryContent{Title: "合同"}})
+	for in, want := range map[string]string{
+		shell.Open + "\n" + shell.Truth + "\nitem a\n" + shell.Close + "\n帮我看下": "帮我看下",
+		"前面\n" + WakeText("后台任务要接着处理一件事", "run_1", "itm_1") + "\n后面":            "前面\n后面",
+		push + "\n好的": "好的",
+		"<apa-context>没有资料声明的标签</apa-context>": "<apa-context>没有资料声明的标签</apa-context>",
+		"[APA 提醒] 我自己打的，没有备查行":                 "[APA 提醒] 我自己打的，没有备查行",
+		shell.Open + " 没有闭标签":                  shell.Open + " 没有闭标签",
+	} {
+		if got := StripMaterial(in); got != want {
+			t.Errorf("StripMaterial(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

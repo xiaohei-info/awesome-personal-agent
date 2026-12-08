@@ -422,6 +422,12 @@ func (s *Service) BacklogRules(ctx context.Context, req command.Request, source 
 }
 
 func (s *Service) rulesOne(ctx context.Context, id command.Identity, sn snapshot, ev domain.SourceEvent, call func(rulesIn) (command.Result, error)) (attached, settled bool, err error) {
+	if domain.IsCaptureSource(ev.SourceID) { // backlog of the retired chat capture: settled the same way as in the pipeline (§9.3)
+		if _, err := call(rulesIn{Event: ev.ID, Disposition: domain.DispositionIgnored, Reason: CaptureRetiredReason}); err != nil {
+			return false, false, err
+		}
+		return false, true, nil
+	}
 	src, err := sn.source(ev.SourceID)
 	if err != nil {
 		return false, false, err

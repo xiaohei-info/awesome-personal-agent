@@ -724,13 +724,13 @@ func planHandling(tx *store.Tx, in json.RawMessage) (domain.Source, string, erro
 		return s, "", err
 	}
 	switch h.Mode {
-	case domain.HandlingNormal, domain.HandlingRemindOnly, domain.HandlingCreateItem:
+	case domain.HandlingNormal, domain.HandlingRemindOnly, domain.HandlingCreateItem, domain.HandlingDailyReview:
 	case domain.HandlingCalendarOnly:
 		if s.SourceKind != CalendarKind { // 只上日历的事件只在日历页出现：别的语义类型选它就再也看不到了
 			return s, "", invalid("calendar_only is only for sources whose source_type is calendar", "keep this source on normal or remind_only")
 		}
 	default:
-		return s, "", invalid("handling_mode must be normal, remind_only, create_item or calendar_only", "fix handling_mode")
+		return s, "", invalid("handling_mode must be normal, remind_only, create_item, calendar_only or daily_review", "fix handling_mode")
 	}
 	if h.Mode == domain.HandlingCreateItem && s.HandlingMode != h.Mode {
 		agent, ok, err := CreateItemAllowed(tx, clock.Now())
@@ -793,7 +793,7 @@ func applyHandling(c *command.Ctx) (any, error) {
 	return s, nil
 }
 
-// HandlingMode 是来源（含对话捕获）的处理方式；表里没有这个来源时为空。
+// HandlingMode 是来源的处理方式；表里没有这个来源时为空。
 func HandlingMode(tx *store.Tx, id string) (string, error) {
 	s, err := row(tx, id)
 	if isNotFound(err) {
@@ -954,7 +954,7 @@ func notFound(id string) error {
 	return domain.NewError(domain.CodeNotFound, "source "+id+" not found", "list sources and retry")
 }
 
-// row 读一行，含对话捕获的内部来源。
+// row 读一行，含退场的对话捕获留下的内部行。
 func row(tx *store.Tx, id string) (domain.Source, error) {
 	r, err := tx.Query(`SELECT `+cols+` FROM sources_registry_source WHERE id = ?`, id)
 	if err != nil {
@@ -980,24 +980,9 @@ func SetRunState(tx *store.Tx, id, cursor string, stats json.RawMessage) error {
 	return err
 }
 
-// List 按 id 升序返回全部登记。
-func List(tx *store.Tx) ([]domain.Source, error) { return list(tx, "!=") }
-
-// ListCapture 按 id 升序返回对话捕获的内部来源：它们不是登记的来源，Get 与 List 看不到，只有处理方式可改。
-func ListCapture(tx *store.Tx) ([]domain.Source, error) { return list(tx, "=") }
-
-// EnsureCapture 在调用方事务内记下一个对话捕获来源（已有则不动），使它能像其他来源一样设处理方式。
-func EnsureCapture(tx *store.Tx, id string) error {
-	_, err := row(tx, id)
-	if !isNotFound(err) {
-		return err
-	}
-	return save(tx, domain.Source{ID: id, Type: domain.SourceCapture, SourceKind: string(domain.SourceCapture),
-		Outbound: domain.Outbound{Local: ScopeFull}, Enabled: true, HandlingMode: domain.HandlingNormal}, true)
-}
-
-func list(tx *store.Tx, op string) ([]domain.Source, error) {
-	r, err := tx.Query(`SELECT `+cols+` FROM sources_registry_source WHERE type `+op+` ? ORDER BY id`, string(domain.SourceCapture))
+// List 按 id 升序返回全部登记；退场的对话捕获留下的内部行不算登记（只读忽略，§16.5）。
+func List(tx *store.Tx) ([]domain.Source, error) {
+	r, err := tx.Query(`SELECT `+cols+` FROM sources_registry_source WHERE type != ? ORDER BY id`, string(domain.SourceCapture))
 	if err != nil {
 		return nil, err
 	}

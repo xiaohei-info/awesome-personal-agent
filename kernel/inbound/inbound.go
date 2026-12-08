@@ -33,6 +33,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/record"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/metrics"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -58,6 +59,12 @@ const (
 	ChoiceIgnore = "ignore"
 	// CalendarOnlyReason 是"只上日历"来源的事件落账时的处置理由（§9.3）。
 	CalendarOnlyReason = "source is calendar only"
+	// OwnRunReason is the disposition reason of a conversation window of a session APA itself started (§9.3).
+	OwnRunReason = "conversation of an APA run"
+	// DailyReason is the disposition reason of an event that waits in the daily queue (§9.3).
+	DailyReason = "daily review: queued for the daily review"
+	// CaptureRetiredReason settles a chat-capture increment left pending when chat capture was retired (§9.3).
+	CaptureRetiredReason = "chat capture was retired"
 	// UseUrgent 是统一 judge 第二题（急不急）在判断记录里的用途。
 	UseUrgent = "inbound_urgent"
 
@@ -122,12 +129,10 @@ type Service struct {
 	rejudging sync.Mutex
 	probe     probeState
 	// batching 串行化队列节拍，避免并发重复取批。
-	batching     sync.Mutex
-	batchBlocked string // 上次已告警的拉不起批处理的原因（s.batching 保护）
+	batching sync.Mutex
+	blocked  map[string]string // 按目标（批处理、每日回看）上次已告警的拉不起的原因（s.batching 保护）
 	// notifying 串行化批处理结论通知的投递与待重试文件清理，避免 SettleBatch 与定时重推并发重复。
 	notifying sync.Mutex
-	// captures 跟踪捕获触发的后台处理；测试在关账本前等它们退出，否则提交后钩子会撞上已关闭的连接。
-	captures sync.WaitGroup
 }
 
 // New 返回 Service。Store、Exec、Packs、Judge 必须给出。
@@ -257,9 +262,6 @@ func (s *Service) Register(x *command.Executor) error {
 	if err != nil {
 		return err
 	}
-	if err := s.registerCapture(x); err != nil {
-		return err
-	}
 	if err := registerPropose(x); err != nil {
 		return err
 	}
@@ -282,12 +284,6 @@ func (s *Service) Register(x *command.Executor) error {
 		switch {
 		case c.Command == runner.CmdRunResult || c.Command == runner.CmdIngest:
 			s.process()
-		case c.Command == CmdCapture && captured(c.Value): // 只在收下了增量时才触发处理；记失败类别的那几种没有新事件要处理
-			s.captures.Add(1)
-			go func() { // 捕获发生在插件钩子的时限内，模型调用不能占着请求
-				defer s.captures.Done()
-				s.process()
-			}()
 		}
 	})
 	return nil
@@ -308,11 +304,6 @@ func addJudgmentRef(tx *store.Tx, payload map[string]any, id string) error {
 	return nil
 }
 
-func captured(v json.RawMessage) bool {
-	var o CaptureOut
-	return json.Unmarshal(v, &o) == nil && o.Captured
-}
-
 // ProcessAndTick 处置新事件后顺带检查一次队列：立即队列与满条数的批不等下一个维护节拍（§9.3）。
 func (s *Service) ProcessAndTick(ctx context.Context) error {
 	return errors.Join(s.Process(ctx), s.TickQueue(ctx))
@@ -326,15 +317,14 @@ func (s *Service) process() {
 
 // snapshot 是一轮处理开始时读到的账本事实。
 type snapshot struct {
-	captureModes map[string]string // 对话捕获来源的处理方式
-	events       []domain.SourceEvent
-	sources      map[string]domain.Source
-	modes        map[string]string
-	made         map[string]string // 来源事件 id → 已为它建出的事项（上一轮中途失败留下的）
-	projs        []domain.Project
-	inboxID      string
-	policy       int
-	locs         []string // 统一 judge 实际会调用的端点的位置：外发范围按它们取
+	events  []domain.SourceEvent
+	sources map[string]domain.Source
+	modes   map[string]string
+	made    map[string]string // 来源事件 id → 已为它建出的事项（上一轮中途失败留下的）
+	projs   []domain.Project
+	inboxID string
+	policy  int
+	locs    []string // 统一 judge 实际会调用的端点的位置：外发范围按它们取
 }
 
 func (s *Service) load(ctx context.Context) (sn snapshot, err error) {
@@ -374,14 +364,6 @@ func (sn *snapshot) loadFacts(tx *store.Tx, _ time.Time) error {
 			break
 		}
 	}
-	captures, err := registry.ListCapture(tx)
-	if err != nil {
-		return err
-	}
-	sn.captureModes = map[string]string{}
-	for _, c := range captures {
-		sn.captureModes[c.ID] = c.HandlingMode
-	}
 	// shortcut: 每轮扫一遍全部事项找出已建事项；事项量大到拖慢时，给事项加按来源事件的索引。
 	its, err := items.List(tx, items.Filter{})
 	if err != nil {
@@ -402,15 +384,9 @@ func (sn *snapshot) loadFacts(tx *store.Tx, _ time.Time) error {
 	return err
 }
 
-// source 取事件所属来源；对话增量的内部来源不在登记表里。
+// source 取事件所属来源。
 func (sn *snapshot) source(id string) (domain.Source, error) {
 	if src, ok := sn.sources[id]; ok {
-		return src, nil
-	}
-	if proj, isCapture := captureProject(id); isCapture {
-		src := captureSource(id)
-		src.HandlingMode = sn.captureModes[id]
-		src.Outbound = captureOutbound(sn.projs, proj)
 		return src, nil
 	}
 	return domain.Source{}, fmt.Errorf("source %s is not registered", id)
@@ -532,10 +508,38 @@ type proposal struct {
 	judgment       string
 }
 
+// ownRunSession reports whether a conversation window names a session APA itself started: a background, task or
+// batch run (proc.RunSession).
+func (s *Service) ownRunSession(ctx context.Context, ev domain.SourceEvent) (own bool, err error) {
+	err = s.o.Store.View(ctx, func(tx *store.Tx) error {
+		hs, err := ReadHeaders(tx, ev.ID)
+		if err != nil || hs.SessionID == "" {
+			return err
+		}
+		own, err = proc.RunSession(tx, hs.SessionID)
+		return err
+	})
+	return own, err
+}
+
 func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) error {
+	if domain.IsCaptureSource(ev.SourceID) {
+		// Chat capture was retired (§9.3, Decision 133): a capture increment still pending from before the switch is
+		// settled as ignored, the way the daily review replaced it.
+		return s.dispose(ctx, nil, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionIgnored, Reason: CaptureRetiredReason})
+	}
 	src, err := sn.source(ev.SourceID)
 	if err != nil {
 		return err
+	}
+	if ev.Type == domain.EventConversationWindow {
+		own, err := s.ownRunSession(ctx, ev)
+		if err != nil {
+			return err
+		}
+		if own { // APA's own background and batch sessions are already in the ledger: reviewing them would loop (§9.3)
+			return s.dispose(ctx, nil, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionIgnored, Reason: OwnRunReason})
+		}
 	}
 	if src.HandlingMode == domain.HandlingCalendarOnly {
 		// 只上日历（§9.3）：不做跟进归属、不跑规则、不调模型、不进队列；事件留在账本里供日历页读取。
@@ -568,10 +572,16 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 		return s.dispose(ctx, m, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionDigest, Reason: "rule " + m.key() + " digests this event"})
 	case rules.ExitAlert:
 		return s.alert(ctx, sn, ev, m)
+	}
+	if src.HandlingMode == domain.HandlingDailyReview {
+		// Daily review (§9.3): recorded and through the rules, never to the judge; it waits for the daily review run.
+		return s.dispose(ctx, m, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionPending, QueueLevel: runner.LevelDaily, Reason: DailyReason})
+	}
+	switch exit {
 	case rules.ExitProposed:
 		// 规则直通（日历、提醒等结构化事件）：跳过 judge 第一题（要不要处理），只问第二题（急不急），直接进队列（§9.3）。
 		return s.enqueuePassthrough(ctx, src, ev, m, hint)
-	default: // process、未命中规则与对话捕获走同一段统一 judge（§9.3）
+	default: // process 与未命中规则走同一段统一 judge（§9.3）
 		return s.judgeAndEnqueue(ctx, src, ev, m, hint)
 	}
 }
@@ -803,17 +813,6 @@ func (sn *snapshot) outboundBlock(src domain.Source) string {
 	return registry.Decide(src.Outbound, sn.locs...).Block
 }
 
-// captureOutbound 是项目对话捕获的外发范围：本机端点收全文，外部范围取项目的 capture_outbound，未选择则外部端点不送（§6.5、§14.14）。
-func captureOutbound(projs []domain.Project, project string) domain.Outbound {
-	o := domain.Outbound{Local: registry.ScopeFull}
-	for _, p := range projs {
-		if p.ID == project {
-			o.External = p.CaptureOutbound
-		}
-	}
-	return o
-}
-
 // freshOutbound 读此刻的外发范围与策略（不走整轮快照：积压很多时本人中途改的范围必须立即生效）。
 func (s *Service) freshOutbound(ctx context.Context, src domain.Source) (domain.Outbound, policy.Policy, error) {
 	var (
@@ -824,14 +823,6 @@ func (s *Service) freshOutbound(ctx context.Context, src domain.Source) (domain.
 		var err error
 		if _, pol, err = policy.Current(tx); err != nil {
 			return err
-		}
-		if proj, isCapture := captureProject(src.ID); isCapture {
-			p, err := projects.Get(tx, proj)
-			if err != nil {
-				return err
-			}
-			o = captureOutbound([]domain.Project{p}, proj)
-			return nil
 		}
 		cur, err := registry.Get(tx, src.ID)
 		o = cur.Outbound
@@ -886,10 +877,6 @@ func orElse(ss ...string) string {
 
 // project 按 rules.Project 的优先级解析归属项目：规则的 project_by，其次来源的默认项目，都没有则不归项目。
 func (s *Service) project(sn snapshot, src domain.Source, ev domain.SourceEvent, m *matched) (string, error) {
-	if src.SourceKind == CaptureKind { // 对话增量属于提交它的项目，不看规则
-		id, _ := captureProject(src.ID)
-		return id, nil
-	}
 	if m == nil {
 		return src.DefaultProject, nil
 	}

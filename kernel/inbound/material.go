@@ -24,6 +24,8 @@ import (
 type Headers struct {
 	Recipients string
 	Session    string
+	// SessionID is the harness session a conversation window names (§9.2); empty for other events.
+	SessionID string
 }
 
 // headerChars 是单个信头值的字符上限：群发邮件的收件人与群里的提及名单可以很长，不让它们挤占正文。
@@ -46,7 +48,8 @@ func ReadHeaders(tx *store.Tx, event string) (Headers, error) {
 	if err := json.Unmarshal(p.Content, &hs); err != nil {
 		return Headers{}, fmt.Errorf("source event %s headers: %w", event, err)
 	}
-	return Headers{Recipients: headerLines(hs, recipientHeaders), Session: headerLines(hs, sessionHeaders)}, nil
+	sid, _ := hs[domain.HeaderSessionID].(string)
+	return Headers{Recipients: headerLines(hs, recipientHeaders), Session: headerLines(hs, sessionHeaders), SessionID: strings.TrimSpace(sid)}, nil
 }
 
 func headerLines(hs map[string]any, keys [][2]string) string {

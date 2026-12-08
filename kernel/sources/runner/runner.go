@@ -27,6 +27,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -818,6 +819,9 @@ func jsonOrEmpty(v any, empty bool) (string, error) {
 }
 
 func insertEvent(tx *store.Tx, src domain.Source, runID string, ev parsedEvent, at time.Time) error {
+	if ev.Type == domain.EventConversationWindow {
+		ev = stripWindow(ev)
+	}
 	key := src.DedupeKeyFor(ev.ID)
 	if gone, err := tombstoned(tx, key); err != nil || gone { // 本人物理删除过的事件不重新入账，也不算被拒收（§6.15）
 		return err
@@ -1552,4 +1556,21 @@ func queryRejects(tx *store.Tx, tail, sourceID string, args ...any) ([]Reject, [
 // Unjudged 按落盘顺序返回判断型初筛未能判定的来源事件（disposition 为 unjudged）；健康视图只读。
 func Unjudged(tx *store.Tx) ([]domain.SourceEvent, error) {
 	return queryEvents(tx, `WHERE disposition = ?`, string(domain.DispositionUnjudged))
+}
+
+// stripWindow removes APA's own injected blocks from a conversation window before it is recorded (§9.3): the
+// messages, the summary and the body. This is the one place it happens, for pulled and pushed windows alike; what
+// each harness itself injects is left out by its exporter.
+func stripWindow(ev parsedEvent) parsedEvent {
+	ev.Summary, ev.Detail = inject.StripMaterial(ev.Summary), inject.StripMaterial(ev.Detail)
+	items := make([]domain.EventMessage, 0, len(ev.Items))
+	for _, m := range ev.Items {
+		m.Text = inject.StripMaterial(m.Text)
+		if m.Text == "" && len(m.Attachments) == 0 {
+			continue // the message was only APA's own block
+		}
+		items = append(items, m)
+	}
+	ev.Items = items
+	return ev
 }

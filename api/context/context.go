@@ -4,7 +4,6 @@
 //
 // 路由里没有业务规则：增量投影、游标、注入渲染在 kernel/context；
 // 本层只做认证后的参数搬运。会话取自 X-APA-Session 头（与审计同源），不带会话时不读不写游标。
-// 捕获（/capture）属于 kernel-capture，不在这里。
 package context
 
 import (

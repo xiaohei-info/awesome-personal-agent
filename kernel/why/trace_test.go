@@ -383,7 +383,7 @@ func TestTraceItemWithDelegation(t *testing.T) {
 // 本包不依赖入站、抽检、跟进消息与委派，事件类型的字面值在这里对齐。
 func TestTraceEventTypesMatchProducers(t *testing.T) {
 	for got, want := range map[string]string{
-		evDisposed: kinbound.EvDisposed, evRequeued: kinbound.EvRequeued, evCaptured: kinbound.EvCaptured, evSpotReviewed: spotcheck.EvReviewed,
+		evDisposed: kinbound.EvDisposed, evRequeued: kinbound.EvRequeued, evSpotReviewed: spotcheck.EvReviewed,
 		evFollowAttach: followmsg.EvAttached, evFollowDone: followmsg.EvProcessed, evFollowBack: followmsg.EvHandedBack, evFollowRelease: followmsg.EvReleased,
 		evObserved: rules.EvObserved, evDispatched: delegation.EvDispatched, evDispatchUpd: delegation.EvDispatchUpdated,
 		evBgLaunched: background.EvLaunched,

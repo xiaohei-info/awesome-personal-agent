@@ -56,6 +56,7 @@ const (
 	SourceDefault  = "default"  // 分工：日常执行者
 	SourceMain     = "main"     // 分工：主执行者
 	SourcePipeline = "pipeline" // 来源处理线设置里选定的执行者
+	SourceDaily    = "daily"    // the executor chosen for the daily review
 	SourceResume   = "resume"   // 续接原运行的执行者
 )
 
@@ -64,6 +65,7 @@ const (
 	RunnerTask        = "task"
 	RunnerMainSession = "main_session"
 	RunnerSourceBatch = "source_batch"
+	RunnerDailyReview = "daily_review"
 )
 
 // Selection 是一次拉起可用的选择：Item 是事项上指定的执行者，Schedule 是安排参数里的执行者，Rule 是规则键。
@@ -77,6 +79,8 @@ func Pick(pol policy.Policy, sel Selection) (id, source string) {
 	switch {
 	case sel.Runner == RunnerSourceBatch:
 		return Pipeline(pol)
+	case sel.Runner == RunnerDailyReview:
+		return Daily(pol)
 	case sel.Item != "":
 		return sel.Item, SourceItem
 	case sel.Schedule != "":
@@ -495,6 +499,14 @@ func (f MainSessionFallback) Authenticate(tx *store.Tx) (command.Caller, error) 
 func Pipeline(pol policy.Policy) (id, source string) {
 	if pol.SourcePipeline.Executor != "" {
 		return pol.SourcePipeline.Executor, SourcePipeline
+	}
+	return pol.DefaultExecutor, SourceDefault
+}
+
+// Daily is the executor of the daily review: the one chosen in its settings, otherwise the daily executor (§9.3).
+func Daily(pol policy.Policy) (id, source string) {
+	if pol.DailyReview.Executor != "" {
+		return pol.DailyReview.Executor, SourceDaily
 	}
 	return pol.DefaultExecutor, SourceDefault
 }

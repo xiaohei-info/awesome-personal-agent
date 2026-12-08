@@ -776,6 +776,9 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 		if _, err := tx.Exec(`UPDATE background_run SET session_id = ? WHERE run_id = ?`, sessionID, run.ID); err != nil {
 			return err
 		}
+		if err := proc.SetSession(tx, run.ID, sessionID); err != nil {
+			return err
+		}
 		depth, err := items.ChainDepth(tx, itemID) // 沿用事项当前深度：运行者的写入已在运行深度上加一，结束记录不能把它拉回去
 		if err != nil {
 			return err
@@ -824,4 +827,26 @@ func LastLink(tx *store.Tx, itemID string) (l Link, ok bool, err error) {
 		return Link{}, false, err
 	}
 	return l, true, nil
+}
+
+// RunSessions maps each background run that recorded a harness session to that session (the backfill of §16.5).
+func RunSessions(tx *store.Tx) (map[string]string, error) {
+	return runSessions(tx, `SELECT run_id, session_id FROM background_run WHERE session_id <> ''`)
+}
+
+func runSessions(tx *store.Tx, q string) (map[string]string, error) {
+	r, err := tx.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	out := map[string]string{}
+	for r.Next() {
+		var run, sid string
+		if err := r.Scan(&run, &sid); err != nil {
+			return nil, err
+		}
+		out[run] = sid
+	}
+	return out, r.Err()
 }

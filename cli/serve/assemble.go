@@ -16,7 +16,6 @@ import (
 	"time"
 
 	apiagentsmd "github.com/xiaohei-info/awesome-personal-agent/api/agentsmd"
-	apicapture "github.com/xiaohei-info/awesome-personal-agent/api/capture"
 	apichannel "github.com/xiaohei-info/awesome-personal-agent/api/channel"
 	apiconnections "github.com/xiaohei-info/awesome-personal-agent/api/connections"
 	apicontext "github.com/xiaohei-info/awesome-personal-agent/api/context"
@@ -491,7 +490,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	if k.srv, err = core.New(core.Deps{Store: st, Auth: a, Web: web.Handler(), Groups: []core.RouteGroup{
 		apiitems.Routes(x, st, k.stale.After), apidecisions.Routes(x, ""), apiprojects.Routes(st, x), apipolicy.Routes(st, a), apipolicy.ProbeRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld}), apipolicy.OverviewRoutes(st, ld, k.stale.After), creds,
-		apicapture.Routes(x), apicontext.Routes(st, x, ld, k.agm), apidelegation.Routes(x), apideliveries.Routes(st, q, x, 0), apichannel.Routes(x, st, nil), apichannel.IdentifyRoutes(kchannel.NewIdentifier(nil)), apiconnections.Routes(st, x, conns, caller, k.send),
+		apicontext.Routes(st, x, ld, k.agm), apidelegation.Routes(x), apideliveries.Routes(st, q, x, 0), apichannel.Routes(x, st, nil), apichannel.IdentifyRoutes(kchannel.NewIdentifier(nil)), apiconnections.Routes(st, x, conns, caller, k.send),
 		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, x, k.disp, bg), apievents.Routes(st, 0),
 		apiexec.Routes(st, x), apiexec.LimitsRoutes(st, apiexec.Fallback{Long: cfg.MaxSubprocesses, Short: cfg.MaxShortSubprocesses, Chain: x.MaxChainDepth}), apioutbound.Routes(st, x), apipurge.Routes(x), apiretention.Routes(x, st, retention.Defaults(cfg.RunRetention, cfg.IngestRetention, cfg.JudgmentRetention)), sources, apiwhy.Routes(st), apiwhy.RuleChangeRoutes(st, x), apijudgments.Routes(st, &spotcheck.Service{Store: st, Exec: x, Proposer: k.in, Clock: clock.Now}), apihealth.Routes(st, q, ld, cfg.DelegationStallAfter, cfg.UnjudgedRejudgeWindow), apihealth.DoctorRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld, Conns: conns, KeyFile: vault.Path()}), apimaterials.Routes(st, x, hs), apisearch.Routes(st), apiagentsmd.Routes(x, k.agm), apiusage.Routes(st), apiversion.Routes(ledger)}}); err != nil {
 		return nil, err
@@ -582,8 +581,10 @@ func (k *kernel) start(ctx context.Context) error {
 	} else if n > 0 {
 		slog.Info("released proposals left waiting for batch classification", "count", n)
 	}
-	if err := kprojects.SeedCapture(ctx, k.x, k.st, owner); err != nil { // 对话捕获默认开启：已有项目一次性补开（§16.5）
+	if n, err := backfillRunSessions(ctx, k.st); err != nil { // 运行的会话汇到运行记录：每日回看据它略过 APA 自己的会话（§9.3、§16.5）
 		return err
+	} else if n > 0 {
+		slog.Info("recorded the sessions of earlier runs", "count", n)
 	}
 	if err := k.st.Update(ctx, seedDelivery); err != nil { // 投递矩阵采用建议值：已有部署一次性写入（§16.5）
 		return err

@@ -148,7 +148,7 @@ const (
 // 本包不依赖入站与抽检，事件类型的字面值在此对齐（装配处的测试守住一致）。
 const (
 	evRequeued      = "inbound.requeued"
-	evCaptured      = "inbound.captured"
+	evCaptured      = "inbound.captured" // retired chat capture: kept so history still reads (§9.3)
 	evSpotReviewed  = "inbound.spot_reviewed"
 	evFollowAttach  = "followmsg.attached"
 	evFollowDone    = "followmsg.processed"

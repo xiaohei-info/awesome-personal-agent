@@ -579,6 +579,19 @@ func TestPackIsDeclarativeAndToolNeutral(t *testing.T) {
 		t.Error("source-batch overflow line must name where proposals and verbal reminders actually are")
 	}
 	sourceBatchRulesAgree(t, sb.Body)
+	// The daily review is a task template of its own (§9.3): it audits the three misses and gives every window an outcome.
+	dr, ok := p.Prompts["daily-review"]
+	if !ok || dr.Meta.Agent != "task" {
+		t.Fatalf("daily-review must be a task template in inbound-triage: %+v", dr.Meta)
+	}
+	for _, want := range []string{"漏建事项", "漏跟进", "漏关闭", "apa source ignore", "apa source attach", "apa source propose", "无需告知"} {
+		if !strings.Contains(dr.Body, want) {
+			t.Errorf("daily-review lost %q", want)
+		}
+	}
+	if strings.Contains(sb.Body, "conversation.delta") {
+		t.Error("source-batch must not mention the retired chat capture")
+	}
 	for _, old := range []string{"triage", "triage-title", "triage-candidates", "triage-draft", "triage-extract", "merge-batch", "capture-prescreen"} {
 		if _, ok := p.Prompts[old]; ok {
 			t.Errorf("removed template %s must not exist", old)
@@ -734,12 +747,12 @@ func sourceBatchRulesAgree(t *testing.T, body string) {
 		t.Fatalf("source-batch items out of the documented order: %v", item)
 	}
 	for ref, cmd := range map[string]string{"按第 1 条忽略": "apa source ignore", "第 1 条（纯噪声才忽略）": "apa source ignore",
-		"第 2 条（挂到已有事项）": "apa source attach", "第 4 条（口头提醒）": "apa source remind", "按第 2 条挂上": "apa source attach"} {
+		"第 2 条（挂到已有事项）": "apa source attach", "第 4 条（口头提醒）": "apa source remind"} {
 		if !strings.Contains(body, ref) || "第 "+item[cmd]+" 条" != ref[strings.Index(ref, "第"):strings.Index(ref, "条")+len("条")] {
 			t.Errorf("reference %q does not point at the %s item", ref, cmd)
 		}
 	}
-	for _, want := range []string{"apa search", "每页 30 条", "conversation.delta", "等你在网页上确认", "先排除、挂靠和口头提醒", "已经办结", "大杂烩", "当天的临时会议", "写进最后结论的「要你定」"} {
+	for _, want := range []string{"apa search", "每页 30 条", "等你在网页上确认", "先排除、挂靠和口头提醒", "已经办结", "大杂烩", "当天的临时会议", "写进最后结论的「要你定」"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("source-batch lost %q", want)
 		}

@@ -910,6 +910,9 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 				run.ID, itemID, sessionID, via); err != nil {
 				return err
 			}
+			if err := proc.SetSession(tx, run.ID, sessionID); err != nil {
+				return err
+			}
 		}
 		depth, err := items.ChainDepth(tx, itemID) // 沿用事项当前深度：运行者的写入已在运行深度上加一，结束记录不能把它拉回去
 		if err != nil {
@@ -933,4 +936,22 @@ func SessionOf(tx *store.Tx, itemID string) (sessionID string, ok bool, err erro
 		return "", false, r.Err()
 	}
 	return sessionID, true, r.Scan(&sessionID)
+}
+
+// RunSessions maps each task run that recorded a harness session to that session (the backfill of §16.5).
+func RunSessions(tx *store.Tx) (map[string]string, error) {
+	r, err := tx.Query(`SELECT run_id, session_id FROM agenttask_session WHERE session_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	out := map[string]string{}
+	for r.Next() {
+		var run, sid string
+		if err := r.Scan(&run, &sid); err != nil {
+			return nil, err
+		}
+		out[run] = sid
+	}
+	return out, r.Err()
 }

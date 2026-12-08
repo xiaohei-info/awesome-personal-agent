@@ -247,6 +247,8 @@ var sourcePipelineSections = []section{
 			p.SourcePipeline = v
 			return nil
 		}},
+	// The daily review of conversations (§9.3): executor, start time, pause, prompt and run size; trimmed and checked by the kernel.
+	sect("daily_review", agents, "/settings/source-pipeline", func(p *kpolicy.Policy) *kpolicy.DailyReview { return &p.DailyReview }),
 }
 
 // injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 113）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话

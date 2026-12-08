@@ -15,9 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -74,23 +72,10 @@ func newBatchRunID() (string, error) {
 	return "run_" + hex.EncodeToString(b[:]), nil
 }
 
-func (s *Service) batchPromptTemplate() (packs.Prompt, bool) {
-	if s.o.Packs == nil {
-		return packs.Prompt{}, false
-	}
-	for _, pk := range s.o.Packs.List() {
-		if pk.Name == DefaultPack {
-			pr, ok := pk.Prompts[BatchTemplate]
-			return pr, ok
-		}
-	}
-	return packs.Prompt{}, false
-}
-
 // buildBatchPrompt 组装批处理提示词：正文取本人在设置页自定义的说明或内置模板正文，后面只附本批事件的元信息
 // （事件 id、来源、类型、时间、等级），绝不打包事件正文或原文（§9.3、§13.6）。
 // session lists, under the first event of each conversation, the conversation's in-flight items (§9.3).
-func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, turn, thread, session map[string][]string) string {
+func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]string, thread, session map[string][]string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
 	b.WriteString(domain.T("\n\n## 本批待处理来源事件（仅元信息，请用 `apa source event <id>` 读原文）\n", "\n\n## Source events in this batch (metadata only; read the original with `apa source event <id>`)\n"))
@@ -118,12 +103,6 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 			"确属已有事项的后续用 `apa source attach <id> --to <事项 id> --reason <这次推进了什么>`，说明会同时记成那件事的一条进展。\n",
 			"Events marked mode=create_item come from sources the user set to \"create items directly\": `apa source propose` creates an open item right away; "+
 				"a follow-up of an existing item goes in with `apa source attach <id> --to <item id> --reason <what moved this time>`, and the reason is also recorded as progress on that item.\n"))
-	}
-	if len(turn) > 0 {
-		b.WriteString(domain.T("带\"本回合已写\"的对话增量：列出的是主会话在这一回合里已经建过或写过的事项。主会话在场、上下文全，以它为准："+
-			"同一件事只挂到这些事项上（`apa source attach`），不另建；与它们无关的才按上面的规矩处理。\n",
-			"Conversation deltas marked \"written this turn\" list the items the main session already created or wrote in that turn. The main session was there with full context, so go by it: "+
-				"attach the same matter only to those items (`apa source attach`), do not create another; handle the unrelated ones by the rules above.\n"))
 	}
 	if len(thread) > 0 {
 		b.WriteString(domain.T("带\"同一会话\"的事件与列出的其他批次是同一段对话：对方前面提的请求在后一批里仍然有效，先用 `apa source event <id>` 读前几批，再把整段对话当一件事处理，"+
@@ -153,9 +132,6 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 		}
 		fmt.Fprintf(&b, "%d. id=%s | source=%s | type=%s | time=%s | level=%s%s\n",
 			i+1, ev.ID, ev.SourceID, ev.Type, at, level, mode)
-		for _, l := range turn[ev.ID] {
-			b.WriteString(domain.T("   本回合已写：", "   written this turn: ") + l + "\n")
-		}
 		for _, l := range thread[ev.ID] {
 			b.WriteString(domain.T("   同一会话：", "   same conversation: ") + l + "\n")
 		}
@@ -170,9 +146,9 @@ func buildBatchPrompt(base string, evs []domain.SourceEvent, modes map[string]st
 const threadLimit = 10
 
 // threadKey 是同一段会话的标识（与 runner.Thread 同一口径）；不成会话的事件为空。
-// 对话捕获不算：它的标题是固定占位、不分会话，同一回合写过什么另由"本回合已写"给出。
+// 退场的对话捕获不算：它的标题是固定占位、不分会话。
 func threadKey(ev domain.SourceEvent) string {
-	if len(ev.CorrelationKeys) > 0 || ev.Subject == "" || IsCaptureSource(ev.SourceID) {
+	if len(ev.CorrelationKeys) > 0 || ev.Subject == "" || domain.IsCaptureSource(ev.SourceID) {
 		return ""
 	}
 	return ev.SourceID + "\x00" + ev.Subject + "\x00" + ev.Sender
@@ -266,48 +242,6 @@ func lastDisposedReason(tx *store.Tx, id string) (string, error) {
 	return "", nil
 }
 
-// turnLimit 是一段对话增量最多附带几条"本回合已写"。
-const turnLimit = 10
-
-// turnWrites 是对话增量所属会话在这一回合（上一次捕获之后到这次捕获）写过的事项：事项 id、标题、阶段与写入的事件类型。
-// 只给对话捕获的事件；会话身份来自捕获请求本身（§9.3、§7.6），不参与授权。
-func turnWrites(tx *store.Tx, ev domain.SourceEvent) ([]string, error) {
-	if !IsCaptureSource(ev.SourceID) {
-		return nil, nil
-	}
-	es, err := eventlog.ReadObject(tx, ev.ID)
-	if err != nil {
-		return nil, err
-	}
-	var session string
-	var at int64
-	for _, e := range es {
-		if e.Event.Type == EvCaptured {
-			session, at = e.Event.Actor.Session, e.Event.Seq
-		}
-	}
-	if session == "" {
-		return nil, nil
-	}
-	from, err := eventlog.PrevOfType(tx, session, EvCaptured, at)
-	if err != nil {
-		return nil, err
-	}
-	ts, err := eventlog.SessionTouches(tx, session, from, at, turnLimit)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, t := range ts {
-		it, err := items.Get(tx, t.Object)
-		if err != nil {
-			continue // 已物理删除
-		}
-		out = append(out, fmt.Sprintf(domain.T("%s「%s」（阶段 %s；%s）", "%s “%s” (phase %s; %s)"), it.ID, strings.Join(strings.Fields(it.Title), " "), it.Phase, strings.Join(t.Types, ", ")))
-	}
-	return out, nil
-}
-
 func expandArgs(in []string, pairs ...string) []string {
 	r := strings.NewReplacer(pairs...)
 	out := make([]string, len(in))
@@ -333,7 +267,8 @@ func (s *Service) TickQueue(ctx context.Context) error {
 
 	notifyErr := s.flushPendingNotifications(ctx)
 	tickErr := s.tickQueueLocked(ctx)
-	return errors.Join(notifyErr, tickErr)
+	dailyErr := s.tickDailyLocked(ctx)
+	return errors.Join(notifyErr, tickErr, dailyErr)
 }
 
 func (s *Service) tickQueueLocked(ctx context.Context) error {
@@ -358,7 +293,7 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 			return err
 		}
 		if pol.SourcePipeline.DailyBatchLimit > 0 {
-			if todayCnt, err = proc.CountCategorySince(tx, domain.RunSourceBatch, startOfLocalDay(now)); err != nil {
+			if todayCnt, err = proc.CountTargetSince(tx, BatchTarget, startOfLocalDay(now)); err != nil {
 				return err
 			}
 		}
@@ -383,53 +318,38 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 	if !immediate && !byCount && !byWait {
 		return nil
 	}
-	pr, ok := s.batchPromptTemplate()
+	pr, ok := s.prompt(BatchTemplate)
 	if !ok {
 		return fmt.Errorf("inbound: batch prompt template %s/%s not loaded", DefaultPack, BatchTemplate)
 	}
 	if why := target.Reason; why != "" {
-		return s.alertBatchBlocked(ctx, why, now)
-	}
-	access := target.Access // 工具档位取执行者所属声明权限卡上的值（§14.5）
-	runID, err := newBatchRunID()
-	if err != nil {
-		return err
-	}
-	runDir := filepath.Join(s.o.Batch.RunsDir, runID)
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
-		return err
+		return s.alertBlocked(ctx, BatchTarget, why, now)
 	}
 	basePrompt := strings.TrimSpace(sp.BatchPrompt)
 	if basePrompt == "" {
 		basePrompt = pr.Body
 	}
-
-	var launched bool
-	err = s.o.Store.Update(ctx, func(tx *store.Tx) error {
-		inFlight, err := proc.InFlight(tx, BatchTarget)
-		if err != nil || inFlight {
-			return err
-		}
+	return s.launch(ctx, BatchTarget, BatchTarget, target, pol, func(tx *store.Tx, runID string) (string, error) {
 		evs, err := runner.Claim(tx, runID, sp.MaxBatchSize())
 		if err != nil || len(evs) == 0 {
-			return err
+			return "", err
 		}
 		evs, thread, err := claimThreads(tx, runID, evs, now.Add(-sp.ThreadWindow()))
 		if err != nil {
-			return err
+			return "", err
 		}
-		modes, turn, session := map[string]string{}, map[string][]string{}, map[string][]string{}
+		modes, session := map[string]string{}, map[string][]string{}
 		seen := map[string]bool{} // conversations whose in-flight items are already listed
 		for _, e := range evs {
 			kind, err := sourceKind(tx, e.SourceID)
 			if err != nil {
-				return err
+				return "", err
 			}
 			if k := sessionKey(e, kind); k != "" && !seen[k] {
 				seen[k] = true
 				its, err := sessionItems(tx, e, kind)
 				if err != nil {
-					return err
+					return "", err
 				}
 				if len(its) > 0 {
 					session[e.ID] = sessionLines(its)
@@ -437,81 +357,31 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 			}
 			mode, err := registry.HandlingMode(tx, e.SourceID)
 			if err != nil {
-				return err
+				return "", err
 			}
 			modes[e.SourceID] = mode
-			lines, err := turnWrites(tx, e)
-			if err != nil {
-				return err
-			}
-			if len(lines) > 0 {
-				turn[e.ID] = lines
-			}
 		}
-		prompt := buildBatchPrompt(basePrompt, evs, modes, turn, thread, session)
-		if err := os.WriteFile(filepath.Join(runDir, "prompt.txt"), []byte(prompt), 0o600); err != nil {
-			return err
-		}
-		built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt})
-		if err != nil {
-			return err
-		}
-		run := domain.Run{
-			ID:            runID,
-			Category:      domain.RunSourceBatch,
-			Runner:        BatchTarget,
-			Launch:        "headless",
-			Target:        BatchTarget,
-			Harness:       target.Program(),
-			SessionID:     built.SessionID,
-			Access:        access,
-			TimeoutSec:    int(pol.BackgroundRunTimeout() / time.Second),
-			AgentSnapshot: &built.Snapshot,
-		}
-		if err := executors.CheckRun(tx, run); err != nil {
-			return err
-		}
-		if _, err := proc.Enqueue(tx, proc.Request{
-			Run:  run,
-			Spec: proc.Spec{Command: built.Command, Dir: runDir, RunDir: runDir, Cancel: built.Cancel, Await: built.Await, Exits: built.Exits},
-		}, now); err != nil {
-			return err
-		}
-		body, _ := json.Marshal(run)
-		if _, err := eventlog.Append(tx, domain.Event{
-			Type: domain.EvAgentQueued, Object: BatchTarget, Actor: system.Actor, Payload: body, At: now,
-		}); err != nil {
-			return err
-		}
-		launched = true
-		return nil
+		return buildBatchPrompt(basePrompt, evs, modes, thread, session), nil
 	})
-	if err != nil {
-		_ = os.RemoveAll(runDir)
-		return err
-	}
-	if !launched {
-		_ = os.RemoveAll(runDir)
-		return nil
-	}
-	s.batchBlocked = ""
-	return s.o.Batch.Queue.Dispatch(ctx)
 }
 
-// alertBatchBlocked 在队列该开批却拉不起处理 Agent 时记一条健康告警（事件否则静默堆积）；同一原因只记一次，
-// 成功入队后重置，下次再卡会再报。告警在批处理入队事件（agent.queued）之后由健康视图清除。调用方持有 s.batching。
-func (s *Service) alertBatchBlocked(ctx context.Context, why string, now time.Time) error {
-	if why == s.batchBlocked {
+// alertBlocked 在队列该开批却拉不起处理 Agent 时记一条健康告警（事件否则静默堆积）；同一目标同一原因只记一次，
+// 成功入队后重置，下次再卡会再报。告警在该目标的入队事件（agent.queued）之后由健康视图清除。调用方持有 s.batching。
+func (s *Service) alertBlocked(ctx context.Context, tgt, why string, now time.Time) error {
+	if why == s.blocked[tgt] {
 		return nil
 	}
 	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
-		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvHealthAlert, Object: BatchTarget, Actor: system.Actor, At: now, Payload: json.RawMessage(`{"kind":"source_batch_blocked"}`),
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvHealthAlert, Object: tgt, Actor: system.Actor, At: now, Payload: json.RawMessage(`{"kind":"source_batch_blocked"}`),
 			Reason: domain.T("来源事件在排队，但处理 Agent 拉不起来：", "source events are queued but the processing agent cannot start: ") + why})
 		return err
 	}); err != nil {
 		return err
 	}
-	s.batchBlocked = why
+	if s.blocked == nil {
+		s.blocked = map[string]string{}
+	}
+	s.blocked[tgt] = why
 	return nil
 }
 
@@ -539,6 +409,12 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 			return err
 		}
 		hl, hasHL, _ = executors.RunHeadless(tx, res.Run)
+		// The batch session is recorded like every other run's, so its conversation is not reviewed back (§9.3).
+		if hasHL {
+			if err := proc.SetSession(tx, res.Run.ID, executors.ExtractSession(hl.Session.Extract, res.Stdout)); err != nil {
+				return err
+			}
+		}
 		payload, _ := json.Marshal(map[string]any{
 			"run":      res.Run.ID,
 			"category": res.Run.Category,

@@ -145,10 +145,8 @@ func (e *env) source() domain.Source {
 // 验收 ACT-OBD-10：外发范围不能用凭据写——三个入口的 delegate 请求都是 403，范围不变。
 func TestCredentialsCannotWriteOutbound(t *testing.T) {
 	e := setup(t)
-	proj := e.projectID()
 	for _, tc := range []struct{ path, body string }{
 		{"/v1/settings/sources/src_obd/outbound", `{"local":"full","external":"full"}`},
-		{"/v1/settings/projects/" + proj + "/capture-outbound", `{"value":"full"}`},
 	} {
 		for _, kind := range []auth.Kind{auth.Delegate, auth.Worker, auth.Observer} {
 			rec := e.do("PUT", tc.path, tc.body, e.token(kind))
@@ -162,11 +160,6 @@ func TestCredentialsCannotWriteOutbound(t *testing.T) {
 	}
 	if s := e.source(); s.Outbound.External != nil {
 		t.Fatalf("source outbound changed: %+v", s.Outbound)
-	}
-	var p domain.Project
-	_ = e.st.View(bg, func(tx *store.Tx) (err error) { p, err = kp.Get(tx, proj); return })
-	if p.CaptureOutbound != nil {
-		t.Fatalf("capture_outbound changed: %v", *p.CaptureOutbound)
 	}
 }
 
@@ -194,27 +187,5 @@ func TestOwnerSetsAndReadsOutbound(t *testing.T) {
 	}
 	if rec := e.web("PUT", "/v1/settings/sources/nope/outbound", `{"external":"full"}`); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown source: %d", rec.Code)
-	}
-
-	pp := "/v1/settings/projects/" + e.projectID() + "/capture-outbound"
-	if rec := e.web("GET", pp, ""); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"value":null}` {
-		t.Fatalf("project initial: %d %s", rec.Code, rec.Body)
-	}
-	if rec := e.web("PUT", pp, `{"value":"meta"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"value":"meta"`) {
-		t.Fatalf("project put: %d %s", rec.Code, rec.Body)
-	}
-	if rec := e.web("PUT", pp, `{"value":"all"}`); rec.Code != http.StatusBadRequest {
-		t.Errorf("project bad value: %d", rec.Code)
-	}
-	if rec := e.web("PUT", pp, `{}`); rec.Code != http.StatusBadRequest {
-		t.Errorf("project missing value: %d", rec.Code)
-	}
-	// 项目的其他更新不会把已选的范围冲回未选择
-	if _, err := e.x.Do(bg, command.Request{Identity: command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true},
-		Command: "project.update", Input: json.RawMessage(`{"id":"` + e.projectID() + `","intro":"x"}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if rec := e.web("GET", pp, ""); !strings.Contains(rec.Body.String(), `"value":"meta"`) {
-		t.Fatalf("capture_outbound lost by an unrelated update: %s", rec.Body)
 	}
 }

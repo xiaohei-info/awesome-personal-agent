@@ -19,12 +19,15 @@ const (
 
 	LevelUrgent = "urgent"
 	LevelNormal = "normal"
+	// LevelDaily is the daily queue of daily-review sources (§9.3): its events are taken only by the daily review run,
+	// never by the source batches.
+	LevelDaily = "daily"
 )
 
 // Enqueue 把一条 pending、不在队列里的事件放进待处理。
 func Enqueue(tx *store.Tx, id, level string) error {
-	if level != LevelUrgent && level != LevelNormal {
-		return domain.NewError(domain.CodeInvalidRequest, "queue level "+level+" is unknown", "use urgent or normal")
+	if level != LevelUrgent && level != LevelNormal && level != LevelDaily {
+		return domain.NewError(domain.CodeInvalidRequest, "queue level "+level+" is unknown", "use urgent, normal or daily")
 	}
 	n, err := tx.Exec(`UPDATE sources_runner_event SET queue_state = ?, queue_level = ?, queue_run = '', queue_tries = 0
 		WHERE id = ? AND disposition = ? AND queue_state = ''`, QueueQueued, level, id, string(domain.DispositionPending))
@@ -40,7 +43,7 @@ type QueueStat struct {
 	Oldest         time.Time
 }
 
-// Queued 读待处理的统计。
+// Queued 读待处理的统计（不含每日回看队列）。
 func Queued(tx *store.Tx) (QueueStat, error) {
 	var st QueueStat
 	var u, n, oldest int64
@@ -48,7 +51,7 @@ func Queued(tx *store.Tx) (QueueStat, error) {
 		COALESCE(SUM(CASE WHEN queue_level = ? THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN queue_level <> ? THEN 1 ELSE 0 END), 0),
 		COALESCE(MIN(CASE WHEN COALESCE(ingested_at, 0) > 0 THEN ingested_at ELSE occurred_at END), 0)
-		FROM sources_runner_event WHERE queue_state = ?`, LevelUrgent, LevelUrgent, QueueQueued)
+		FROM sources_runner_event WHERE queue_state = ? AND queue_level <> ?`, LevelUrgent, LevelUrgent, QueueQueued, LevelDaily)
 	if err != nil {
 		return st, err
 	}
@@ -68,11 +71,43 @@ func Queued(tx *store.Tx) (QueueStat, error) {
 // Claim 在调用方事务内取至多 limit 条待处理事件转处理中并记下运行 id：立即的在前，同等级按落盘顺序。
 // 调用方在同一事务里把运行入队，事务串行化保证同一事件只被一批取到。
 func Claim(tx *store.Tx, run string, limit int) ([]domain.SourceEvent, error) {
-	evs, err := queryEvents(tx, `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ?
-		ORDER BY CASE WHEN queue_level = ? THEN 0 ELSE 1 END, seq LIMIT ?)`, QueueQueued, LevelUrgent, limit)
+	evs, err := queryEvents(tx, `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_level <> ?
+		ORDER BY CASE WHEN queue_level = ? THEN 0 ELSE 1 END, seq LIMIT ?)`, QueueQueued, LevelDaily, LevelUrgent, limit)
 	if err != nil {
 		return nil, err
 	}
+	return claim(tx, run, evs)
+}
+
+// DailyDue counts the events of the daily queue recorded before cut: the ones today's daily review takes (§9.3).
+func DailyDue(tx *store.Tx, cut time.Time) (int, error) {
+	var n int64
+	r, err := tx.Query(`SELECT COUNT(*) FROM sources_runner_event WHERE queue_state = ? AND queue_level = ?
+		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ?`, QueueQueued, LevelDaily, cut.UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	if r.Next() {
+		if err := r.Scan(&n); err != nil {
+			return 0, err
+		}
+	}
+	return int(n), r.Err()
+}
+
+// ClaimDaily takes, in the caller's transaction, at most limit events of the daily queue recorded before cut, in the
+// order they were recorded, and marks them running under run (§9.3).
+func ClaimDaily(tx *store.Tx, run string, cut time.Time, limit int) ([]domain.SourceEvent, error) {
+	evs, err := queryEvents(tx, `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_level = ?
+		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ? ORDER BY seq LIMIT ?)`, QueueQueued, LevelDaily, cut.UnixNano(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return claim(tx, run, evs)
+}
+
+func claim(tx *store.Tx, run string, evs []domain.SourceEvent) ([]domain.SourceEvent, error) {
 	for i := range evs {
 		if _, err := tx.Exec(`UPDATE sources_runner_event SET queue_state = ?, queue_run = ? WHERE id = ? AND queue_state = ?`,
 			QueueRunning, run, evs[i].ID, QueueQueued); err != nil {

@@ -11,7 +11,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/secrets"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -28,7 +27,6 @@ type ExtKey struct {
 type Facts struct {
 	Policy       policy.Policy
 	Sources      []domain.Source
-	Inbox        *domain.Project    // 内置 Inbox 项目（用于外部端点下检查对话捕获外发范围，§14.14）
 	Declarations []executors.Record // 生效的声明
 	ExtKeys      []ExtKey
 	// AgentKeys 是每个 Agent（声明键，policy.AgentKey）名下没吊销、不在轮换到期中的 worker / delegate / observer 钥匙数。
@@ -54,13 +52,6 @@ func ReadFacts(ctx context.Context, st *store.Store) (f Facts, err error) {
 		}
 		if f.Sources, err = registry.List(tx); err != nil {
 			return err
-		}
-		if cols, err := columns(tx, "projects"); err != nil {
-			return err
-		} else if cols["system_role"] {
-			if p, err := projects.Inbox(tx); err == nil {
-				f.Inbox = &p
-			}
 		}
 		// 只查生效的声明：本人停用的不再拉起，诊断也不再对它报错（§14.12）。
 		if f.Declarations, err = executors.Records(tx, executors.StateActive); err != nil {

@@ -22,7 +22,6 @@ import (
 	kcontext "github.com/xiaohei-info/awesome-personal-agent/kernel/context"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	km "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -256,7 +255,7 @@ func (h *handlers) messageTrace(w http.ResponseWriter, r *http.Request, p *core.
 		if err != nil {
 			return err
 		}
-		if p.Caller.External() && inbound.IsCaptureSource(ev.SourceID) { // 对话捕获不给外部受众的钥匙；看来与不存在一样
+		if p.Caller.External() && domain.IsCaptureSource(ev.SourceID) { // 对话捕获不给外部受众的钥匙；看来与不存在一样
 			return domain.NewError(domain.CodeNotFound, "source event not found", "check the id")
 		}
 		level, err := replayLevel(tx, p, id, false)
@@ -297,7 +296,7 @@ func (h *handlers) itemTrace(w http.ResponseWriter, r *http.Request, p *core.Pri
 			return err
 		}
 		if p.Caller.External() {
-			t.Origins = slices.DeleteFunc(t.Origins, func(o kwhy.Trace) bool { return inbound.IsCaptureSource(o.Message.Source) })
+			t.Origins = slices.DeleteFunc(t.Origins, func(o kwhy.Trace) bool { return domain.IsCaptureSource(o.Message.Source) })
 		}
 		return nil
 	})

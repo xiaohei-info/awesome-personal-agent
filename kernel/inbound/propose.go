@@ -412,7 +412,7 @@ func mergeKeyOf(ev domain.SourceEvent) string {
 		return ev.MergeKey
 	}
 	// 对话捕获与按会话聚合的消息，标题是固定占位或会话名，推不出"同一件事"：只认来源给的键，并不并由处理它的 Agent 决定。
-	if IsCaptureSource(ev.SourceID) || len(ev.Messages) > 0 {
+	if domain.IsCaptureSource(ev.SourceID) || len(ev.Messages) > 0 {
 		return ""
 	}
 	if l := normalizeLink(ev.Link); l != "" {

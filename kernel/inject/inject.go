@@ -281,7 +281,7 @@ func ResumeText(item, title string) string {
 // TurnText 是每轮"等你处理"组后的一句提示。
 func TurnText() string { return strings.TrimSpace(Template(TurnHint)) }
 
-// pushKind 是推送开头的方括号标签（按投递类别）；apa-capture 之类的插件按"[APA"开头、PushTail 的结尾认出整块。
+// pushKind 是推送开头的方括号标签（按投递类别）；入站剥离（StripMaterial）按"[APA"开头、PushTail 的结尾认出整块。
 var pushKind = map[domain.DeliveryClass]domain.Pair{domain.DeliveryDecision: {"APA 提醒", "APA reminder"}, domain.DeliveryReminder: {"APA 提醒", "APA reminder"},
 	domain.DeliveryBrief: {"APA 简报", "APA brief"}, domain.DeliveryHealth: {"APA 需要你看一下", "APA needs your attention"}}
 

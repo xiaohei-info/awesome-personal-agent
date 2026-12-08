@@ -148,8 +148,8 @@ func ignoredByOldCascade(tx *store.Tx, id string) (bool, error) {
 			return false, nil
 		}
 		a := e.Event.Actor
-		// 只上日历的来源事件不是判断忽略的，不能放回积压（§9.3）。
-		return p.Disposition == domain.DispositionIgnored && p.Rule == "" && e.Event.Reason != CalendarOnlyReason &&
+		// 只上日历、APA 自己的会话与退场的对话捕获都不是判断忽略的，不能放回积压（§9.3）。
+		return p.Disposition == domain.DispositionIgnored && p.Rule == "" && e.Event.Reason != CalendarOnlyReason && e.Event.Reason != OwnRunReason && e.Event.Reason != CaptureRetiredReason &&
 			a.Type == domain.ActorSystem && a.Principal == systemPrinc, nil
 	}
 	return false, nil

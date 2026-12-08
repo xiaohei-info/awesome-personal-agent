@@ -107,7 +107,7 @@ func TestCreateAndUpdatePersist(t *testing.T) {
 	var out struct{ ID string }
 	_ = json.Unmarshal(r.Value, &out)
 	p := e.get(t, out.ID)
-	if p.Name != "Work" || p.Status != domain.ProjectActive || !p.Capture || len(p.Tags) != 2 || p.AllowedExecutors != nil {
+	if p.Name != "Work" || p.Status != domain.ProjectActive || len(p.Tags) != 2 || p.AllowedExecutors != nil {
 		t.Fatalf("created project: %+v", p)
 	}
 	ev := e.events(t)
@@ -115,14 +115,13 @@ func TestCreateAndUpdatePersist(t *testing.T) {
 		t.Fatalf("events: %+v", ev)
 	}
 
-	// 改项目信息是一档；对话捕获开关是 3a，档位只整理的 delegate 得 23。
+	// 改项目信息是一档；退场的对话捕获开关不再是字段（未知字段 400）。
 	e.must(t, delegate, "project.update", map[string]any{"id": out.ID, "status": "paused", "name": "Work2"})
-	if _, err := e.do(t, delegate, "project.update", map[string]any{"id": out.ID, "capture": true}); exit(err) != domain.ExitTierClosed {
-		t.Fatalf("delegate capture switch: %v", err)
+	if _, err := e.do(t, owner, "project.update", map[string]any{"id": out.ID, "capture": true}); exit(err) != domain.ExitUsage {
+		t.Fatalf("retired capture field: %v", err)
 	}
-	e.must(t, owner, "project.update", map[string]any{"id": out.ID, "capture": true})
 	p = e.get(t, out.ID)
-	if p.Status != domain.ProjectPaused || !p.Capture || p.Name != "Work2" || p.Intro != "i" || len(p.Tags) != 2 {
+	if p.Status != domain.ProjectPaused || p.Name != "Work2" || p.Intro != "i" || len(p.Tags) != 2 {
 		t.Fatalf("patch must only change given fields: %+v", p)
 	}
 
@@ -571,44 +570,6 @@ func TestAllowedExecutorMatch(t *testing.T) {
 	}
 }
 
-// 对话捕获默认开启的一次性迁移：只补开还没开的项目，操作者是 kernel:defaults，重复执行不再写；已开的项目不动、不写事件。
-func TestSeedCaptureEnablesOnceAndIsIdempotent(t *testing.T) {
-	e := setup(t)
-	mk := func(name string) string {
-		var out struct{ ID string }
-		_ = json.Unmarshal(e.must(t, owner, "project.create", map[string]any{"name": name}).Value, &out)
-		return out.ID
-	}
-	off, on := mk("old"), mk("new")
-	e.must(t, owner, "project.update", map[string]any{"id": off, "capture": false}) // 升级前的项目：capture 是 false
-	before := len(e.events(t))
-	seed := func() {
-		t.Helper()
-		if err := SeedCapture(bg, e.x, e.st, "owner"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seed()
-	if !e.get(t, off).Capture || !e.get(t, on).Capture {
-		t.Fatal("every project must have capture on after the migration")
-	}
-	ev := e.events(t)
-	if len(ev) != before+1 || ev[before].Object != off || ev[before].Actor.Principal != "kernel:defaults" || ev[before].Type != domain.EvProjectUpdated {
-		t.Fatalf("exactly one system event for the one project that was off: %+v", ev[before:])
-	}
-	seed()
-	seed()
-	if len(e.events(t)) != before+1 {
-		t.Fatal("repeated runs must not write again")
-	}
-	// 之后被直接调 API 关掉的，迁移不再把它打开（一次性）。
-	e.must(t, owner, "project.update", map[string]any{"id": off, "capture": false})
-	seed()
-	if e.get(t, off).Capture {
-		t.Fatal("the migration is one-time")
-	}
-}
-
 // 内置 Inbox：新库创建 prj_inbox，幂等且事件折叠一致；列表永远置顶。
 func TestEnsureInboxCreatesFreshAndVerifiesFold(t *testing.T) {
 	e := setup(t)
@@ -620,7 +581,7 @@ func TestEnsureInboxCreatesFreshAndVerifiesFold(t *testing.T) {
 		t.Fatalf("EnsureInbox: id=%q err=%v", id, err)
 	}
 	p := e.get(t, id)
-	if !p.IsInbox() || p.Name != InboxDefaultName || p.Status != domain.ProjectActive || !p.Capture {
+	if !p.IsInbox() || p.Name != InboxDefaultName || p.Status != domain.ProjectActive {
 		t.Fatalf("unexpected inbox: %+v", p)
 	}
 	before := len(e.events(t))
@@ -656,7 +617,7 @@ func TestEnsureInboxClaimsExistingAndVerifiesFold(t *testing.T) {
 		t.Fatalf("want claimed id %s, got %q err %v", old.ID, id, err)
 	}
 	p := e.get(t, old.ID)
-	if !p.IsInbox() || p.Name != InboxDefaultName || !p.Capture {
+	if !p.IsInbox() || p.Name != InboxDefaultName {
 		t.Fatalf("claimed inbox: %+v", p)
 	}
 	if err := e.st.View(bg, Verify); err != nil {
