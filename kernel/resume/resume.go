@@ -579,3 +579,22 @@ func sessionOf(stdout []byte) string {
 	}
 	return sm.SessionID
 }
+
+// RunSessions maps each resume run that recorded a harness session to that session (the backfill of §16.5): a fresh
+// resume ran in a session of its own, which the run record did not keep before.
+func RunSessions(tx *store.Tx) (map[string]string, error) {
+	r, err := tx.Query(`SELECT run_id, session_id FROM resume_run WHERE session_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	out := map[string]string{}
+	for r.Next() {
+		var run, sid string
+		if err := r.Scan(&run, &sid); err != nil {
+			return nil, err
+		}
+		out[run] = sid
+	}
+	return out, r.Err()
+}
