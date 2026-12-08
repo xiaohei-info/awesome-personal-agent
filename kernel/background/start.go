@@ -100,7 +100,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	}
 	// 权限卡挂在执行者所属的声明上：同一声明下的执行者共用一张卡（§14.5）。
 	t, err := executors.Resolve(tx, pol, executors.Want{Executor: child.Assignee, Source: executors.SourceExplicit, Runner: executors.RunnerTask,
-		Host: s.o.Host, Delegated: true})
+		Host: s.o.Host, CrossHost: true})
 	if err != nil {
 		return err
 	}
@@ -247,32 +247,11 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, re
 					"). If you cannot read it, say in your report what is missing and the user will send it.)\n"))
 		}
 		var note string
-		note, guide = remoteGuide(tx, child.Project, runDir)
+		note, guide = agentsmd.RemoteNote(tx, child.Project, runDir)
 		b.WriteString(note)
 	}
 	b.WriteString(shell.Close + "\n")
 	return b.String(), guide
-}
-
-// remoteGuide 是远程运行随提示词带的项目规范（§12.5）：本机运行经 apa context 读，委派提示词不放正文。
-// Over agentsmd.GuideCap the prompt gives only the path of agentsmd.GuideFile in runDir, and file is the body for the caller to write there,
-// so an executor without the apa CLI can still read it on demand. 读不到规范时不带，不挡启动。
-func remoteGuide(tx *store.Tx, project, runDir string) (note string, file []byte) {
-	if project == "" {
-		return "", nil
-	}
-	g, err := agentsmd.RemoteGuide(tx, project)
-	switch {
-	case err != nil || g == nil:
-		return "", nil
-	case g.Mode == agentsmd.ModeFile:
-		path := filepath.Join(runDir, agentsmd.GuideFile)
-		return fmt.Sprintf(domain.T("项目规范（rev=%s）：正文 %dKB，超过 %dKB 不随提示词，已存为 %s，动手前先读它；工作目录有本项目的 AGENTS.md 时以它为准。\n",
-			"Project guideline (rev=%s): the body is %dKB, over %dKB, so it is not in this prompt; it is saved as %s, read it before you start; if the working directory has this project's AGENTS.md, go by it.\n"),
-			g.Rev, g.Bytes/1024, agentsmd.GuideCap/1024, path), []byte(g.Content)
-	}
-	return domain.T("项目规范（rev="+g.Rev+"）：\n----- 项目规范 -----\n", "Project guideline (rev="+g.Rev+"):\n----- project guideline -----\n") + strings.TrimRight(inject.Defuse(g.Content), "\n") +
-		domain.T("\n----- 项目规范结束 -----\n", "\n----- end of project guideline -----\n"), nil
 }
 
 // 不在本机的执行者随提示词带的讨论：最近 threadN 条发言，每条至多 threadRunes 字；所属事项正文与讨论合计至多 remoteRunes 字。
@@ -333,29 +312,19 @@ func ruleOf(b *domain.Basis) string {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// fallbackReport 从运行的 stdout 取回报结构：整段是一个 JSON 对象，或最后一个带 outcome 与 summary 的 JSON 行。
+// fallbackReport takes the report structure from a run's stdout (executors.ReportOf), keeping the string fields a report uses.
 func fallbackReport(stdout []byte) (map[string]string, bool) {
-	try := func(b []byte) (map[string]string, bool) {
-		var v map[string]any
-		if json.Unmarshal(b, &v) != nil {
-			return nil, false
-		}
-		out := map[string]string{}
-		for _, k := range []string{"outcome", "summary", "pr", "commit", "branch", "link", "file"} {
-			if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
-				out[k] = strings.TrimSpace(s)
-			}
-		}
-		return out, out["outcome"] != "" && out["summary"] != ""
+	raw, ok := executors.ReportOf(stdout)
+	if !ok {
+		return nil, false
 	}
-	if r, ok := try([]byte(strings.TrimSpace(string(stdout)))); ok {
-		return r, true
-	}
-	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if r, ok := try([]byte(strings.TrimSpace(lines[i]))); ok {
-			return r, true
+	var v map[string]any
+	_ = json.Unmarshal(raw, &v) // ReportOf has checked it is an object
+	out := map[string]string{}
+	for _, k := range []string{"outcome", "summary", "pr", "commit", "branch", "link", "file"} {
+		if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
+			out[k] = strings.TrimSpace(s)
 		}
 	}
-	return nil, false
+	return out, true
 }

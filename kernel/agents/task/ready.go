@@ -18,21 +18,22 @@ const (
 	SkipAgentNotReadyEn = "skipped: the agent cannot run in the background yet"
 )
 
-// AgentReady 报告日常执行者能否后台运行：分工里选了日常执行者，它由已确认的无头运行声明登记、在 APA 主机 host 上，
-// 声明提供权限卡上的那一档（§13.6）。
+// AgentReady 报告日常执行者能否跑定时任务：分工里选了日常执行者，它由已确认的无头运行声明登记，
+// 声明提供权限卡上的那一档；不在 APA 主机 host 上的也行，运行走跨机模式（§13.6）。
 func AgentReady(tx *store.Tx, host string) (bool, error) {
 	t, err := ReadyFor(tx, "", "", host)
 	return t.Reason == "", err
 }
 
-// ReadyFor 按任务型拉起时同一口径（规则 rule、安排参数里的执行者 schedule）选出执行者并判定能否拉起。
+// ReadyFor 按任务型拉起时同一口径（规则 rule、安排参数里的执行者 schedule）选出执行者并判定能否拉起：
+// 任务型能跨机（Launch 对不在本机的执行者走跨机模式），所以与 Launch 一样带 CrossHost。
 func ReadyFor(tx *store.Tx, rule, schedule, host string) (executors.Target, error) {
 	_, pol, err := policy.Current(tx)
 	if err != nil {
 		return executors.Target{}, err
 	}
 	id, source := executors.Pick(pol, executors.Selection{Rule: rule, Schedule: schedule, Runner: executors.RunnerTask})
-	return executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerTask, Host: host})
+	return executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerTask, Host: host, CrossHost: true})
 }
 
 // Gate 是规则引擎在执行实例驱动的规则之前的检查（rules.Options.Gate）：周期简报（create_item 建 brief 事项、

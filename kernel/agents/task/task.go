@@ -21,9 +21,11 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/allowlist"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -85,7 +87,7 @@ type Options struct {
 	WebBase string
 	// Host 是 APA 主机名，用来判断项目在本机有没有检出、执行者在不在本机；空时取 os.Hostname()，取不到按没有本机检出拒绝。
 	Host string
-	Now func() time.Time
+	Now  func() time.Time
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
 }
@@ -151,7 +153,10 @@ type Task struct {
 	Digest []string
 	// Window 是简报的取材窗口：运行结束时由内核并回事项的 spec.since/until，Agent 整体替换 spec 也不会丢（§7.3）。
 	Window *window
-	Actor  domain.Actor // 触发入口（Via 必填），类型记为 agent
+	// AlsoMaterial means the instance also asks for the result as a material (a routine with output item_and_material);
+	// a cross-host run cannot hand that back and is not started (remoteRefusal).
+	AlsoMaterial bool
+	Actor        domain.Actor // 触发入口（Via 必填），类型记为 agent
 }
 
 // Outcome 是 Launch 的结果。Run 为空表示没有拉起，事项已进 needs_input，Reason 说明原因。
@@ -220,7 +225,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 			project = &p
 		}
 		id, source := executors.Pick(pol, t.Selection)
-		target, err = executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerTask, Host: s.o.Host})
+		target, err = executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerTask, Host: s.o.Host, CrossHost: true})
 		return err
 	})
 	if err != nil || ran {
@@ -236,11 +241,20 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	out := Outcome{Item: t.Target}
 	access := target.Access
 	workDir, noCheckout := projects.WorkDir(pr.Meta.Cwd, project, s.o.Host)
+	if target.Remote { // 执行者在自己的机器上干活：本机有没有检出与它无关，运行目录只是 APA 备料与收输出的地方
+		workDir, noCheckout = "", ""
+	}
 	switch {
 	case packs.UsesPlaceholder(pr.Body, "instruction_path") && t.Instruction == "":
 		out.Reason = domain.T("实例没有任务说明（instruction），模板要求经 instruction_path 交给运行者", "the instance has no instruction, and the template needs one passed to the runner via instruction_path")
 	case target.Reason != "":
 		out.Reason = target.Reason
+	// A cross-host run carries the project guideline and material to another machine, and a local one writes in the
+	// project: both go only to an executor the project allows (§6.14 item 5). A task run's executor is never the owner.
+	case project != nil && !project.ExecutorAllowed(domain.ExecutorRef{ID: target.Entry.ID, Host: target.Entry.Host, Harness: target.Entry.Harness}, ""):
+		out.Reason = domain.T("执行者 "+target.Entry.ID+" 不在项目允许的执行者名单内", "executor "+target.Entry.ID+" is not in the project's allowed executors")
+	case target.Remote && s.remoteRefusal(pr, t, target.Name()) != "":
+		out.Reason = s.remoteRefusal(pr, t, target.Name())
 	case !forwarded:
 		out.Reason = domain.T("输入含未进转发白名单的挂靠消息，不交给任务型", "the input has attached messages from senders outside the forwarding allowlist; not handed to a task agent")
 	case noCheckout != "":
@@ -266,8 +280,24 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	runDir := filepath.Join(s.o.RunsDir, runID)
 	matPath := filepath.Join(runDir, "materials.json")
 	instrPath := filepath.Join(runDir, instructionFile)
+	mats, err := materialsJSON(itemID, t)
+	if err != nil {
+		return out, err
+	}
+	files := map[string][]byte{}
+	var cut []string
 	prompt := renderPrompt(pr.Body, itemID, runID, t.Project, matPath, instrPath)
-	if err := s.stage(runDir, matPath, prompt, itemID, t); err != nil {
+	if target.Remote { // 跨机：读不了运行目录，说明与资料随提示词带过去，回报走结构化输出（remote.go）
+		var guide []byte
+		if prompt, guide, cut, err = s.remotePrompt(ctx, pr.Body, itemID, runID, t, runDir); err != nil {
+			return out, err
+		}
+		files[executors.ReportSchemaFile] = remoteSchema
+		if guide != nil {
+			files[agentsmd.GuideFile] = guide
+		}
+	}
+	if err := s.stage(runDir, matPath, prompt, mats, files, t); err != nil {
 		return out, err
 	}
 
@@ -275,7 +305,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	if workDir != "" {
 		dir = workDir
 	}
-	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt})
+	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ReportSchema: target.Remote})
 	if err != nil {
 		return out, err
 	}
@@ -303,7 +333,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if _, err = eventlog.Append(tx, domain.Event{Type: domain.EvAgentQueued, Object: itemID, Actor: system.Actor, ChainDepth: run.ChainDepth, Payload: body, At: s.o.Now()}); err != nil {
 			return err
 		}
-		return saveResultDecl(tx, runID, resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest})
+		return saveResultDecl(tx, runID, resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut})
 	})
 	if err != nil {
 		return out, err
@@ -399,26 +429,33 @@ func outputFile(res proc.Result) []byte {
 // instructionFile 是运行目录里放任务说明的文件名（附录 C.7 的 instruction_path）。
 const instructionFile = "instruction.txt"
 
-func (s *Service) stage(runDir, matPath, prompt, itemID string, t Task) error {
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
-		return err
-	}
+// materialsJSON 是资料文件的内容：账本快照（目标事项）加外部资料与挂靠消息（走到这里的都已通过白名单）。
+func materialsJSON(itemID string, t Task) ([]byte, error) {
 	mats := t.Materials
 	if mats == nil {
 		mats = []Material{}
 	}
-	msgs := t.Messages // 走到这里的都已通过白名单
+	msgs := t.Messages
 	if msgs == nil {
 		msgs = []Message{}
 	}
-	b, err := json.MarshalIndent(materialsFile{
+	return json.MarshalIndent(materialsFile{
 		Notice: inject.Wrap("资料").Open, Item: itemView{ID: itemID, Title: t.Title, Project: t.Project},
 		Catalog: catalogOf(mats), Materials: mats, Messages: msgs}, "", "  ")
-	if err != nil {
+}
+
+// stage 写运行目录：资料文件、原文文件、任务说明、提示词，以及 files（跨机运行的回报结构与超长的项目规范）。
+func (s *Service) stage(runDir, matPath, prompt string, mats []byte, files map[string][]byte, t Task) error {
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(matPath, b, 0o600); err != nil {
+	if err := os.WriteFile(matPath, mats, 0o600); err != nil {
 		return err
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(runDir, name), body, 0o600); err != nil {
+			return err
+		}
 	}
 	for _, f := range t.Files {
 		if err := os.WriteFile(filepath.Join(runDir, f.Name), []byte(f.Text), 0o400); err != nil {
@@ -560,10 +597,18 @@ type resultDecl struct {
 	Material bool     `json:"material,omitempty"`
 	Window   *window  `json:"window,omitempty"`
 	Digest   []string `json:"digest,omitempty"` // 选取的"知会"来源事件，成功后才汇入
+	Remote   bool     `json:"remote,omitempty"` // 跨机运行：结果从回报结构取，由内核代写（remote.go）
+	// Cut names the material parts a cross-host start prompt cut or left out (section names, messages, source file
+	// names); empty when the material arrived whole.
+	Cut []string `json:"cut,omitempty"`
 }
 
+// digestHeld is true when the run did not get the digest section whole: even a valid result does not mark the digest
+// digested, and the next brief lists those events again (§7.3, §13.6).
+func (d resultDecl) digestHeld() bool { return slices.Contains(d.Cut, digestMaterial) }
+
 func saveResultDecl(tx *store.Tx, runID string, d resultDecl) error {
-	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 {
+	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote {
 		return nil
 	}
 	b, err := json.Marshal(d)
@@ -706,6 +751,16 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}); err != nil {
 		return err
 	}
+	faulted := run.State != domain.RunSucceeded
+	var remote *remoteResult // 跨机运行：内核先把回报写进事项，结果是否写全照常按模板声明判定
+	if decl.Remote && !faulted && it.Phase == domain.PhaseOpen {
+		var r remoteResult
+		var err error
+		if it, r, err = s.applyRemote(ctx, run, res, it); err != nil {
+			return err
+		}
+		remote = &r
+	}
 	if decl.Window != nil {
 		var err error
 		if it, err = s.keepWindow(ctx, it, *decl.Window); err != nil {
@@ -722,12 +777,25 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	evidence, absent := decl.judge(tr, it.Spec)
 
 	via, failure, done := "cli", "", it.Phase == domain.PhaseDone
-	faulted := run.State != domain.RunSucceeded
+	if decl.Remote {
+		via = "stdout" // 跨机运行的结果只从输出里的回报结构来
+	}
 	switch {
 	case faulted:
 		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
 	case it.Phase != domain.PhaseOpen:
-		// CLI 回执已生效
+		// CLI 回执已生效，或跨机运行的回报提了问题
+	case remote != nil && remote.failure != "":
+		failure = remote.failure
+	case remote != nil && len(absent) > 0: // a report came back incomplete: a rerun would not fill it, so ask the owner, no retry
+		failure = domain.T("跨机运行的回报说完成，但", "the cross-host report says done, but ") + absentText(absent)
+		remote.final = true
+	case remote != nil && it.Kind != domain.KindDelegation:
+		in, _ := json.Marshal(map[string]any{"id": it.ID, "to": domain.PhaseDone, "reason": "cross-host run reported its result", "evidence": "run " + run.ID + " report structure"})
+		if _, err := s.o.Exec.Do(ctx, command.Request{Identity: system, Command: "item.transition", Input: in}); err != nil {
+			return err
+		}
+		done = true
 	case evidence != "" && tr.outcome != "blocked" && it.Kind != domain.KindDelegation:
 		in, _ := json.Marshal(map[string]any{"id": it.ID, "to": domain.PhaseDone, "reason": "task run wrote its result back", "evidence": "run " + run.ID + " wrote " + evidence})
 		if _, err := s.o.Exec.Do(ctx, command.Request{Identity: system, Command: "item.transition", Input: in}); err != nil {
@@ -752,7 +820,8 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		it.Phase = domain.PhaseDone
 	}
 	// "知会"只在这份简报是有效结果时才算汇入；崩溃在转 done 与这里之间时，下一份会再列一次，不会丢（§7.3）。
-	if failure == "" && validResult(it, decl.Fields) && len(decl.Digest) > 0 {
+	// A cross-host run that did not get the digest section whole leaves it to the next brief too; material_cut says so.
+	if failure == "" && validResult(it, decl.Fields) && len(decl.Digest) > 0 && !decl.digestHeld() {
 		es := make([]summaries.DigestEntry, len(decl.Digest))
 		for i, id := range decl.Digest {
 			es[i].Event = id
@@ -772,7 +841,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		}
 		// A run that reported blocked, or whose report the kernel refused, did not fail transiently: it is not rerun.
 		retried := false
-		if tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" {
+		if tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" && (remote == nil || !remote.final) {
 			var err error
 			if retried, err = s.retryRound(ctx, it, fault, failure); err != nil {
 				return err
@@ -786,7 +855,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			}
 		}
 	}
-	return s.record(ctx, run, it.ID, sm.SessionID, via, failure)
+	return s.record(ctx, run, it.ID, sm.SessionID, via, failure, decl.Cut)
 }
 
 // retryRound retries it when it is a round of a goal that is still open and the failure qualifies (goal.Retryable).
@@ -835,7 +904,9 @@ func faultOf(r domain.Run) *domain.Fault {
 }
 
 // record 记会话 id，并追加一条 actor=agent 的 Event（Run 记录本身在 outcall_run）。
-func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID, via, failure string) error {
+// cut is the material a cross-host run did not get whole; when not empty it goes into the payload as material_cut, since
+// the result rests on incomplete material.
+func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID, via, failure string, cut []string) error {
 	if sessionID == "" {
 		sessionID = run.SessionID
 	}
@@ -847,8 +918,12 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 		state = string(run.State)
 	}
 	// recorded 说清"结果落账了没有"：失败时运行者的结果没有写进事项；fault 是运行故障的类别码（§6.11）。
-	body, err := json.Marshal(map[string]any{"run_id": run.ID, "category": "task", "state": state, "via": via,
-		"session_id": sessionID, "error": failure, "recorded": failure == "", "fault": faultOf(run)})
+	payload := map[string]any{"run_id": run.ID, "category": "task", "state": state, "via": via,
+		"session_id": sessionID, "error": failure, "recorded": failure == "", "fault": faultOf(run)}
+	if len(cut) > 0 {
+		payload["material_cut"] = cut
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

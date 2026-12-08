@@ -72,11 +72,11 @@ func TestPickResolveAndBuildOneChain(t *testing.T) {
 			}
 			return got
 		}
-		// 不在本机的执行者只能经委派派活，其余运行给出原因，不悄悄剔除。
+		// 不在本机的执行者只用于能跨机的运行（委派、定时任务的任务型），其余运行给出原因，不悄悄剔除。
 		if r := resolve(Want{Executor: "host.far", Runner: RunnerTask}).Reason; r == "" {
-			t.Fatal("remote executor must not run a non-delegated task")
+			t.Fatal("remote executor must not run a run that cannot cross hosts")
 		}
-		if r := resolve(Want{Executor: "host.far", Runner: RunnerTask, Delegated: true}).Reason; r != "" {
+		if r := resolve(Want{Executor: "host.far", Runner: RunnerTask, CrossHost: true}).Reason; r != "" {
 			t.Fatal(r)
 		}
 		if r := resolve(Want{Executor: "nobody", Runner: RunnerTask}).Reason; r == "" {

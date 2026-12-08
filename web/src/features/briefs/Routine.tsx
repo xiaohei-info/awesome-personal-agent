@@ -23,19 +23,20 @@ export interface Instance { id: string; pack: string; agent_ready?: boolean; age
 
 const ROUTINE_RULE = "routine/clock_rules/scheduled-routine";
 
-/** 到点会用哪个执行者（与拉起同一口径的预览），以及它所属 Agent 权限卡上的工具档（GET /agents/{agent}/limits）。id 是所属 Agent。 */
-function useHostCap(executor: string): { host: string; id: string; cap: string } | null {
+/** 到点会用哪个执行者（与拉起同一口径的预览），以及它所属 Agent 权限卡上的工具档（GET /agents/{agent}/limits）。id 是所属 Agent；remote 表示它不在 APA 主机上。 */
+interface HostCap { host: string; id: string; cap: string; remote: boolean }
+function useHostCap(executor: string): HostCap | null {
   const { api } = useSession();
-  const [v, setV] = useState<{ host: string; id: string; cap: string } | null>(null);
+  const [v, setV] = useState<HostCap | null>(null);
   useEffect(() => {
     let active = true;
     setV(null);
-    const q = new URLSearchParams({ runner: "task", rule: ROUTINE_RULE, schedule: executor });
+    const q = new URLSearchParams({ runner: "task", rule: ROUTINE_RULE, schedule: executor, cross_host: "true" });
     api.get<ExecutorView>("/executors?" + q).then(async (view) => {
       const e = view.executors.find((x) => x.id === view.selected?.executor);
       const id = e?.harness ?? "";
       const cap = id ? await api.get<{ card: { tool: string } }>("/agents/" + encodeURIComponent(id) + "/limits").then((l) => l.card.tool, () => "read") : "read";
-      if (active) setV({ host: e ? executorName(e) : view.selected?.executor ?? "", id, cap });
+      if (active) setV({ host: e ? executorName(e) : view.selected?.executor ?? "", id, cap, remote: !!e?.remote });
     }, () => {});
     return () => { active = false; };
   }, [api, executor]);
@@ -65,10 +66,14 @@ export function RoutineForm({ edit, onDone, onCancel }: { edit?: Instance; onDon
   const [error, setError] = useState<unknown>(null);
   const run = mode === "run";
   const over = run && host && PERM.indexOf(access as (typeof PERM)[number]) > PERM.indexOf(host.cap as (typeof PERM)[number]);
+  // An executor not on the APA host cannot hand a material back: "also save as notes" would be refused when due (§13.6),
+  // so the form stops here instead of saving a schedule that cannot run.
+  const remoteMaterial = run && output === "item_and_material" && !!host?.remote;
 
   async function create(e: FormEvent) {
     e.preventDefault();
     if (run && !instruction.trim()) return setError(new Error(t.needInstruction));
+    if (remoteMaterial) return;
     try {
       const params = {
         schedule: edit?.params.schedule && !timed ? edit.params.schedule : toCron(days, time, cron?.zone ?? browserZone()),
@@ -110,7 +115,7 @@ export function RoutineForm({ edit, onDone, onCancel }: { edit?: Instance; onDon
       <label>{t.routineProject}<EntityPick kind="project" value={project} onChange={setProject} empty={t.noProject} /></label>
       {run && (
         <>
-          <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={ROUTINE_RULE} />
+          <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={ROUTINE_RULE} crossHost />
           <label>{t.access}<Pick k="perm" value={access} onChange={setAccess} ids={[...PERM]} /></label>
           {/* 权限上限只在执行者所属 Agent 的权限卡里改（界面设计 §4）；这里只读，超出时说清楚并给去改的落点。 */}
           {host?.host && <p className="sub">{t.capOf(host.host, label("perm", host.cap))}</p>}
@@ -121,9 +126,10 @@ export function RoutineForm({ edit, onDone, onCancel }: { edit?: Instance; onDon
               {OUTPUTS.map((o) => <option key={o} value={o}>{t.outputs[o]}</option>)}
             </select>
           </label>
+          {remoteMaterial && host && <p className="sub">{t.remoteNoMaterial(host.host)}</p>}
         </>
       )}
-      <button type="submit">{edit ? t.save : t.routineCreate}</button>{onCancel && <> <button type="button" onClick={onCancel}>{t.cancel}</button></>}
+      <button type="submit" disabled={remoteMaterial}>{edit ? t.save : t.routineCreate}</button>{onCancel && <> <button type="button" onClick={onCancel}>{t.cancel}</button></>}
       {error != null && <ErrorNote error={error} />}
     </form>
   );

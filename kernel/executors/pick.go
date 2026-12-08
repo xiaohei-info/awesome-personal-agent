@@ -6,6 +6,7 @@ package executors
 // 不再各自拼 argv。旧的 Agent 卡（executors_agent）已取消（2026-11-28），只读保留给执行者统一切换（LegacyCards）。
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -88,11 +89,12 @@ func Pick(pol policy.Policy, sel Selection) (id, source string) {
 	return pol.DefaultExecutor, SourceDefault
 }
 
-// Want 是要拉起谁：Executor 为空表示没选。Delegated 为真表示这是委派即开工（apa delegate --start、讨论 @）：
-// 只有这种运行能交给不在 APA 主机上的执行者（有跨机模板与结构化回报、不发运行凭据，§13.6）。Host 是 APA 主机名。
+// Want 是要拉起谁：Executor 为空表示没选。CrossHost 为真表示这种运行能交给不在 APA 主机上的执行者：调用方有跨机模板，
+// 把要做的事与资料随提示词带过去，按回报结构从输出取结果、由内核代写账本，不发任何钥匙（委派即开工、讨论 @、
+// 定时任务的任务型运行，§13.6）。Host 是 APA 主机名。
 type Want struct {
 	Executor, Source, Runner, Host string
-	Delegated                      bool
+	CrossHost                      bool
 }
 
 // Target 是选中的执行者及其声明；Reason 非空表示现在拉不起（给人看的原因，调用方按各自的口径交回、告警或拒绝）。
@@ -134,7 +136,7 @@ var sourceWord = map[string]domain.Pair{SourceItem: {"事项指定的", "the ite
 	SourceDefault: {"日常", "the default "}, SourceMain: {"主", "the main "}, SourcePipeline: {"来源处理的", "the source-processing "}, SourceResume: {"原运行的", "the original run's "}, SourceExplicit: {"", "the "}}
 
 // Resolve 取出执行者 w.Executor 与它的生效声明，判定现在能不能拉起：在名录里、由已确认的无头运行声明登记、
-// 不在本机时只用于委派、声明提供权限卡上的那一档工具（§14.5）。以本人身份运行（main_session）不另要求声明：
+// 不在本机时只用于能跨机的运行（Want.CrossHost）、声明提供权限卡上的那一档工具（§14.5）。以本人身份运行（main_session）不另要求声明：
 // 声明的 main_session.args 有就追加。
 func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 	t.Source, t.Runner = w.Source, w.Runner
@@ -170,8 +172,8 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 		t.Reason = who + " " + t.Name() + domain.T(" 所属的声明已停用，要用它先在设置 › Agent 里重新启用并确认", "'s declaration is disabled; to use it, enable and confirm it again in Settings › Agents")
 	case e.Harness == "" || d.Headless == nil:
 		t.Reason = who + " " + t.Name() + domain.T(" 没有已确认的无头运行声明，APA 不知道怎么拉起它", " has no confirmed headless declaration, so APA does not know how to launch it")
-	case t.Remote && !w.Delegated:
-		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation")
+	case t.Remote && !w.CrossHost:
+		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派或定时任务派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation or a schedule's task run")
 	default:
 		t.Reason = t.AccessReason(t.Access)
 	}
@@ -193,7 +195,7 @@ func (t Target) AccessReason(request string) string {
 }
 
 // Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话。
-// ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工），{report_schema} 才展开为它的路径，否则为空。
+// ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工、跨机的任务型），{report_schema} 才展开为它的路径，否则为空。
 type Spec struct {
 	RunID, RunDir, Prompt, Resume string
 	Once                          map[string]string
@@ -214,6 +216,32 @@ type Built struct {
 
 // ReportSchemaFile 是内核写进运行目录的回报结构文件名（{report_schema}）。
 const ReportSchemaFile = "report-schema.json"
+
+// ReportOf finds the report structure in a run's stdout (§13.6): the whole output as one JSON object, or else the last
+// line that is one, carrying a non-empty string outcome and summary. It returns that object for the caller to decode.
+// Delegation fallbacks and cross-host task runs share it, so both read a report the same way.
+func ReportOf(stdout []byte) (json.RawMessage, bool) {
+	ok := func(b []byte) bool {
+		var v map[string]any
+		if json.Unmarshal(b, &v) != nil {
+			return false
+		}
+		o, _ := v["outcome"].(string)
+		s, _ := v["summary"].(string)
+		return strings.TrimSpace(o) != "" && strings.TrimSpace(s) != ""
+	}
+	out := bytes.TrimSpace(stdout)
+	if ok(out) {
+		return out, true
+	}
+	lines := bytes.Split(out, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := bytes.TrimSpace(lines[i]); ok(l) {
+			return l, true
+		}
+	}
+	return nil, false
+}
 
 // Build 是所有后台运行唯一的拼装（附录 A.2）：命令模板（展开占位符，执行者参数与覆盖放在 {executor_args} 处，没有就追加）
 // → 人格（本人没开"带人格和记忆"时 no_persona）→ 思考档（设置的"后台 Agent 运行"；执行者有生效的思考档覆盖时不再追加）
