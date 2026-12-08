@@ -113,7 +113,7 @@ APA pushes (wakes, reminders, briefs) reach Alma only after you choose a route i
 
 | `wakeMode` | What happens | Cost |
 |---|---|---|
-| `thread` (recommended) | The full text is sent straight to the main thread whose ID is in `wakeThreadId` (`POST /api/threads/<id>/send`). | None: the main session always receives the whole message. |
+| `thread` (recommended) | The full text (one `<apa-push>` or `<apa-wake>` block rendered by the kernel) is sent straight to the main thread whose ID is in `wakeThreadId` (`POST /api/threads/<id>/send`). | None: the main session always receives the whole message. |
 | `inbound` | Sent to Alma personal inbound (`source: "apa"`). Alma's triage model decides first. | If it judges *notify*, you get a one-line summary and the main session never sees the text, so a wake's follow-up is lost. |
 | `off` | APA pushes are not received. | No proactive push. |
 | `choose` (initial) | Nothing is delivered. | Pick one of the above. |

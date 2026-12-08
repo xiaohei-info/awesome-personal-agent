@@ -142,6 +142,8 @@ const (
 	TagFollowup  = "apa-followup"   // 挂到事项上的跟进消息
 	TagChildItem = "apa-child-item" // 后台运行启动时的子事项资料
 	TagResume    = "apa-resume"     // 续接资料
+	TagPush      = "apa-push"       // 推进主会话的提醒、决策、简报与健康告警（kind 属性为投递类别）
+	TagWake      = "apa-wake"       // 唤醒主会话（run、item 属性）
 )
 
 // Shell 是资料外壳：开标签一行（带这段资料的名称与"以下为资料"提示）、真理源声明、闭标签一行。
@@ -268,9 +270,23 @@ func PushTail(facts string) string {
 	return strings.TrimSpace(fill(Template(PushNote), "facts", facts))
 }
 
-// WakeText 是唤醒主会话的整段文字。
+// WakeText 是唤醒主会话的整段文字：成对的 apa-wake 标签包住 wake 模板（带 run、item 属性）。
 func WakeText(what, run, item string) string {
-	return strings.TrimSpace(fill(Template(Wake), "what", what, "run", run, "item", item))
+	body := strings.TrimSpace(fill(Template(Wake), "what", what, "run", run, "item", item))
+	return pushShell(TagWake, domain.T("APA 唤醒", "APA wake"), body, "run", run, "item", item)
+}
+
+// pushShell 用资料外壳的开闭标签包住一条推送或唤醒（不带真理源那一行）；正文经 Defuse，外部标题与摘要
+// 不能提前闭合外壳或伪造新外壳。外壳在代码里加，数据目录里 push / wake 模板的覆写破坏不了它。
+func pushShell(tag, label, body string, attrs ...string) string {
+	var a []string
+	for i := 0; i+1 < len(attrs); i += 2 {
+		if attrs[i+1] != "" {
+			a = append(a, attrs[i], attrs[i+1])
+		}
+	}
+	s := Wrap(tag, label, a...)
+	return s.Open + "\n" + Defuse(body) + "\n" + s.Close
 }
 
 // ResumeText 是续接新会话的提示句。
@@ -281,12 +297,13 @@ func ResumeText(item, title string) string {
 // TurnText 是每轮"等你处理"组后的一句提示。
 func TurnText() string { return strings.TrimSpace(Template(TurnHint)) }
 
-// pushKind 是推送开头的方括号标签（按投递类别）；入站剥离（StripMaterial）按"[APA"开头、PushTail 的结尾认出整块。
+// pushKind 是推送外壳的名称（按投递类别），写进 apa-push 开标签的 note。
 var pushKind = map[domain.DeliveryClass]domain.Pair{domain.DeliveryDecision: {"APA 提醒", "APA reminder"}, domain.DeliveryReminder: {"APA 提醒", "APA reminder"},
 	domain.DeliveryBrief: {"APA 简报", "APA brief"}, domain.DeliveryHealth: {"APA 需要你看一下", "APA needs your attention"}}
 
 // PushText 是推进主会话的一条投递的整段文字（§7.4、§13.6）：横线前是给本人的话（标题、摘要、选项与推荐、链接），
-// 横线后是只给 Agent 的事实（投递与事项 id、选项编号）与指向常驻说明的一句。唤醒类另见 WakeText。插件原样注入。
+// 横线后是只给 Agent 的事实（投递与事项 id、选项编号）与指向常驻说明的一句；整段在成对的 apa-push 标签里
+// （kind、delivery、item 属性）。唤醒类另见 WakeText。插件原样注入。
 func PushText(d domain.Delivery) string {
 	if d.Class == domain.DeliveryWake || d.Run != "" {
 		what := domain.T("后台任务要接着处理一件事", "A background task needs to continue something")
@@ -311,7 +328,7 @@ func PushText(d domain.Delivery) string {
 	if kind == "" {
 		kind = "APA"
 	}
-	body := []string{strings.TrimSpace("[" + kind + "] " + title), summary}
+	body := []string{title, summary}
 	if d.Class == domain.DeliveryDecision {
 		lines, ids := choices(c)
 		body = append(body, lines...)
@@ -333,7 +350,11 @@ func PushText(d domain.Delivery) string {
 			out = append(out, x)
 		}
 	}
-	return strings.Join(out, "\n")
+	item := d.Item
+	if strings.Contains(item, ":") {
+		item = ""
+	}
+	return pushShell(TagPush, kind, strings.Join(out, "\n"), "kind", string(d.Class), "delivery", d.ID, "item", item)
 }
 
 // choices 把决策选项（"<id>: <标签>"）排成给本人的编号行，并给出编号到选项 id 的对照（给 Agent）。

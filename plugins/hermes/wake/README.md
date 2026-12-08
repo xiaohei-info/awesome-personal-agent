@@ -36,8 +36,8 @@ Run-less deliveries on the same route (the kernel's proactive reminders, delegat
 chose to push into the main session; design §7.4) are notices: claim → `ctx.inject_message(facts)` → ack
 (`external_ref` = originating session key when routed to `origin_session`, else `main-session`). By default all notices go to the configured `session_key`. Set `plugins.entries.apa.settings.route_delegation_to_origin: true`
 to inject delegation results carrying `origin_session` (set by the kernel when delegation tools pass `HERMES_SESSION_KEY`)
-into `origin_session` first, falling back to the configured `session_key` with a warning if unavailable. The text has two
-parts split by a `———` line: for the person (the kernel's title and lines; for a decision also the numbered options,
+into `origin_session` first, falling back to the configured `session_key` with a warning if unavailable. The text is one
+closed block (`<apa-push …>` … `</apa-push>`, or `<apa-wake …>` … `</apa-wake>` for a wake) with two parts split by a `———` line: for the person (the kernel's title and lines; for a decision also the numbered options,
 the recommendation and the link), then for the Agent (delivery id, item id, option ids, how to relay it). A refused injection is failed back (kernel backoff,
 then Web unread); a notice whose ack was lost is re-acked, not injected a second time, by the same gateway process. Across a
 gateway restart that memory is gone, so the Agent part names the delivery id and the relay rule says one id is relayed once.

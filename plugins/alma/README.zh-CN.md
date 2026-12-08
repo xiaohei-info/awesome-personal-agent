@@ -112,7 +112,7 @@ APA 的主动推送（唤醒、提醒、简报）要在插件设置里选定投�
 
 | `wakeMode` | 行为 | 代价 |
 |---|---|---|
-| `thread`（推荐） | 全文直推 `wakeThreadId` 指定的主会话（`POST /api/threads/<id>/send`）。 | 无：主会话一定收到全文。 |
+| `thread`（推荐） | 全文（内核渲染好的一个 `<apa-push>` 或 `<apa-wake>` 块）直推 `wakeThreadId` 指定的主会话（`POST /api/threads/<id>/send`）。 | 无：主会话一定收到全文。 |
 | `inbound` | 送入 Alma personal inbound（`source: "apa"`），先经 Alma 的分拣小模型。 | 判成 *notify* 时只给你发一句摘要，主会话收不到正文，wake 的后续动作会丢。 |
 | `off` | 不接收 APA 推送。 | 没有主动推送。 |
 | `choose`（初始值） | 什么都不投递。 | 请在上面三项里选一个。 |

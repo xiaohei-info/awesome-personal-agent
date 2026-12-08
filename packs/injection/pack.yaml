@@ -1,3 +1,3 @@
 name: injection
-version: 1.1.0
+version: 1.2.0
 description: 给 harness 的全部文字（注入统一管理）：会话开头的常驻说明、资料外壳、推送与唤醒的 Agent 备查、续接提示；按注入时机登记在 kernel/inject，内核统一渲染

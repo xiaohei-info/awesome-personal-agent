@@ -708,11 +708,11 @@ func TestWakeLease(t *testing.T) {
 	})
 }
 
-// wakeTurnFor 判断网关的主会话里是否有一条形如 [APA wake] 的用户消息，带这个运行 id 与目标事项（插件领取投递后注入的回合）。
+// wakeTurnFor 判断网关的主会话里是否有一条以 <apa-wake 开头的用户消息，带这个运行 id 与目标事项（插件领取投递后注入的回合）。
 func (f *fx) wakeTurnFor(runID, item string) bool {
 	var n int
 	err := f.gwDB().QueryRow(`SELECT count(*) FROM messages m JOIN sessions s ON s.id = m.session_id
-		WHERE s.session_key = ? AND m.role = 'user' AND m.content LIKE '[APA wake]%' AND m.content LIKE ? AND m.content LIKE ?`,
+		WHERE s.session_key = ? AND m.role = 'user' AND m.content LIKE '<apa-wake %' AND m.content LIKE ? AND m.content LIKE ?`,
 		sessionID, "%"+runID+"%", "%"+item+"%").Scan(&n)
 	return err == nil && n > 0
 }

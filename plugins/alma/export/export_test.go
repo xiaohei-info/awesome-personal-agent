@@ -94,8 +94,8 @@ func TestAlmaExportWindows(t *testing.T) {
 	add("m1", "t_main", msg("user", text("帮我把合同发给小王")), `{"source":"app"}`, 60)
 	add("m2", "t_main", msg("assistant", map[string]any{"type": "reasoning", "text": "THINKING"}, text("正在查")), `{}`, 59)
 	add("m3", "t_main", msg("assistant", map[string]any{"type": "tool-Bash", "output": "TOOL-OUTPUT"}, text(long)), `{}`, 58)
-	add("m4", "t_main", msg("user", text("[APA 提醒] 合同")), `{"source":"app","automated":true}`, 57)
-	add("m5", "t_main", msg("user", text("[APA wake] x")), `{"source":"thread-send"}`, 56)
+	add("m4", "t_main", msg("user", text("<apa-push kind=\"reminder\">\n合同\n</apa-push>")), `{"source":"app","automated":true}`, 57)
+	add("m5", "t_main", msg("user", text("<apa-wake run=\"r1\">\nx\n</apa-wake>")), `{"source":"thread-send"}`, 56)
 	add("m6", "t_side", msg("user", text("[The user is replying to your (the assistant's) message id x. Quoted excerpt: 很长的引述]\n\n那就周五发\n<system-reminder>The user sent this in the main conversation.</system-reminder>")),
 		`{"source":"dispatch","personalRunId":"r"}`, 50)
 	add("m7", "t_head", msg("user", text("后台运行的提示词")), `{"source":"app"}`, 50)
@@ -161,7 +161,7 @@ func TestAlmaExportSkipsAnswersToLeftOutTurns(t *testing.T) {
 		{msg("assistant", text("ORPHAN 上一段的回答")), `{}`},
 		{msg("user", text("周报改成周四交")), `{"source":"app"}`},
 		{msg("assistant", text("好，改到周四")), `{}`},
-		{msg("user", text("[APA 提醒] 周报")), `{"source":"app","automated":true}`},
+		{msg("user", text("<apa-push kind=\"reminder\">\n周报\n</apa-push>")), `{"source":"app","automated":true}`},
 		{msg("assistant", text("AUTOMATED 已处理提醒")), `{}`},
 		{msg("user", text("cron nudge")), `{"source":"cron"}`},
 		{msg("assistant", text("AUTOMATED cron 回复")), `{}`},

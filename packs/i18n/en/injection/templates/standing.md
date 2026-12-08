@@ -25,7 +25,7 @@ Waiting for the user ("Waiting for you"; apa pending list shows all):
 - "Hand it to you": apa accept <id> --reason <the user's words>, then do it or delegate it (--start); a question: apa decide <id> --option <o> --reason <the user's words>, then carry on.
 - Review entries ("review"): accepted → apa item transition <id> --to done --reason <basis>; sent back → --to open --reason <the user's notes>.
 
-Pushed notices ("[APA ...]", Agent notes after "———"):
+Pushed notices (<apa-push> and <apa-wake> blocks; Agent notes after "———"):
 - Relay only what is above the rule: same order and headings, no ids, commands or internal words; one notice, one reply; never relay a delivery id twice.
 - Already done or decided by the user: mark it read with the basis as reason; one line or nothing. Asked before and unchanged: say it still waits, with the options. Decisions come with options and the recommendation.
 - Results riding along: only what the user must decide or know, after answering the user.

@@ -6,13 +6,14 @@ import (
 	"strings"
 )
 
-// StripMaterial removes what APA itself put into a conversation (§9.3, §11.6): every complete material shell (an
-// opening apa- tag whose note carries the material notice, through the first closing tag of the same name; the kernel
-// escapes look-alike tags inside the material, so that closing tag ends the shell) and every push or wake (a line that
-// starts with "[APA", through the line that carries the Agent note of PushTail and WakeText). Conversation windows are
-// cleaned here, once, when they are recorded, so APA's own deltas, follow-up messages, reminders and wakes do not come
-// back as things the owner said. An apa- tag without the notice, or a "[APA" line without its Agent note, is text the
-// person typed and is kept.
+// StripMaterial removes what APA itself put into a conversation (§9.3, §11.6): every complete shell (an opening apa-
+// tag whose note carries the material notice, through the first closing tag of the same name; the kernel escapes
+// look-alike tags inside, so that closing tag ends the shell). Material, follow-up messages, pushes (apa-push) and
+// wakes (apa-wake) all use this one shell. Text recorded before pushes were shells still holds the bracketed form (a
+// line that starts with "[APA", through the line that carries the Agent note of PushTail and WakeText); that form is
+// removed too. Conversation windows are cleaned here, once, when they are recorded, so APA's own deltas, follow-up
+// messages, reminders and wakes do not come back as things the owner said. An apa- tag without the notice, or a "[APA"
+// line without its Agent note, is text the person typed and is kept.
 // The markers come from the effective injection templates, so they follow the deployment language and any override.
 func StripMaterial(text string) string {
 	if !strings.Contains(text, "apa-") && !strings.Contains(text, "[APA") {
@@ -23,7 +24,7 @@ func StripMaterial(text string) string {
 		out = stripShells(out, regexp.MustCompile(`\snote="[^"\n]*`+regexp.QuoteMeta(tail)+`[^"\n]*"`))
 	}
 	if head := agentNoteHead(); head != "" {
-		// A push or wake: a "[APA …]" line, then at most 40 lines later the line with the Agent note.
+		// A push or wake in the older bracketed form: a "[APA …]" line, then at most 40 lines later the line with the Agent note.
 		push := regexp.MustCompile(`(?m)^\[APA[^\]\n]*\][^\n]*\n(?:[^\n]*\n){0,40}?` + regexp.QuoteMeta(head) + `[^\n]*(?:\n|$)`)
 		out = push.ReplaceAllString(out, "")
 	}
