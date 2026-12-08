@@ -51,7 +51,7 @@ func TestGetVersionNeedsNoCredentialAndMatchesCurrent(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("route and Current differ:\n%v\n%v", got, want)
 	}
-	if got["version"] != "0.2.7" || got["commit"] == "" || got["test_clock"] != clock.TestClockBuild {
+	if got["version"] != "0.2.8" || got["commit"] == "" || got["test_clock"] != clock.TestClockBuild {
 		t.Fatalf("bad identity fields: %v", got)
 	}
 	if got["schema"].(map[string]any)["ledger"] != float64(7) {
