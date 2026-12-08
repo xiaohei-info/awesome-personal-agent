@@ -562,9 +562,6 @@ func TestOpenURLMatchesWebPreview(t *testing.T) {
 	}
 }
 
-// 写作的资料预算（max_material_tokens）：缺省与改动前的 24000 字逐字等价（同一份系数）；0、负数、过小、过大都拒绝并给出范围；
-// 旧文档里按字存的预算读取时换算一次，重复读与存回后再读都不会二次换算；换算回字符数与旧行为一致。
-
 // 来源处理线设置：零值取默认、越界拒绝；旧策略文档里留下的 merge_judge 与 merge 读取时忽略，不报错。
 func TestSourcePipelineNormalizeAndLegacyMergeIgnored(t *testing.T) {
 	p := Default()
