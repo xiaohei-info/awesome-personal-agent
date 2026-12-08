@@ -2,6 +2,7 @@
 //
 //	GET/POST /sources        GET/PATCH /sources/{id}
 //	GET /sources/declared-name          接入层为一份登记声明的显示名（中英），新登记表单预填用
+//	POST /sources/conversation-export   开启一个已生效声明带的对话导出器（只 Web 本人，每日回看）
 //	GET /settings/sources/{id}/self-sender  运行一次来源程序的 identity 模式，取本人身份供预填（只 Web）
 //	PUT /settings/sources/{id}/trusted-senders  只替换这个来源的转发白名单（只 Web；需确认的来源只能清空）
 //	POST /sources/{id}/webhook          创建或轮换 webhook 接收密钥
@@ -193,6 +194,7 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/sources", Handler: readable(a.list)})
 		r.Handle(core.Route{Method: "POST", Path: "/sources", Handler: a.create})
+		r.Handle(core.Route{Method: "POST", Path: "/sources/conversation-export", MaxBody: 1 << 10, Handler: a.enableExport})
 		r.Handle(core.Route{Method: "GET", Path: "/sources/declared-name", Handler: readable(a.declaredName)})
 		r.Handle(core.Route{Method: "GET", Path: "/sources/{id}", Handler: readable(a.get)})
 		r.Handle(core.Route{Method: "GET", Path: "/settings/sources/{id}/self-sender", Handler: a.selfSender})
@@ -298,6 +300,7 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 	var (
 		out        []sourceView
 		createItem bool
+		exporters  []registry.Exporter
 	)
 	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
 		ss, err := registry.List(tx)
@@ -325,7 +328,11 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 		}
 		if p.Web {
 			// "直接立项"能不能选：处理来源的 Agent 的权限卡开了"替我拍板"才行（§9.3），来源页据此置灰并说明原因。
-			_, createItem, err = registry.CreateItemAllowed(tx, clock.Now())
+			if _, createItem, err = registry.CreateItemAllowed(tx, clock.Now()); err != nil {
+				return err
+			}
+			// 已确认的声明带的对话导出器：来源页据此给一键开启（§9.3）；确认声明本身不登记来源。
+			exporters, err = registry.Exporters(tx)
 		}
 		return err
 	}); err != nil {
@@ -334,6 +341,7 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 	res := map[string]any{"sources": out}
 	if p.Web {
 		res["create_item_allowed"] = createItem
+		res["conversation_exporters"] = exporters
 	}
 	return core.WriteJSON(w, http.StatusOK, res)
 }
@@ -460,6 +468,19 @@ func (a *api) create(w http.ResponseWriter, r *http.Request, p *core.Principal) 
 		cmd = registry.CmdRegisterExec
 	}
 	res, err := a.run(r, p, cmd, in, true)
+	if err != nil {
+		return err
+	}
+	return writeValue(w, http.StatusCreated, res)
+}
+
+// enableExport：本人在来源页一键开启对话导出器。命令与周期由内核从已生效的声明取，请求只带 harness。
+func (a *api) enableExport(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	in, err := body(r)
+	if err != nil {
+		return err
+	}
+	res, err := a.run(r, p, registry.CmdEnableExport, in, true)
 	if err != nil {
 		return err
 	}

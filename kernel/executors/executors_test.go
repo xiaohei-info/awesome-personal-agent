@@ -467,8 +467,19 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"bad kind":            mod(func(d *Declaration) { d.Executors[0].Kind = "robot" }),
 		"empty id":            mod(func(d *Declaration) { d.Executors[0].ID = "" }),
 		"duplicate id":        mod(func(d *Declaration) { d.Executors = append(d.Executors, build) }),
-		"unknown field":       `{"harness":"acme","executors":[{"id":"a","kind":"human","invoke":"rm -rf /"}]}`,
-		"not json":            `harness: acme`,
+		"export no command":   mod(func(d *Declaration) { d.ConversationExport = &ConversationExport{} }),
+		"export loose spaces": mod(func(d *Declaration) { d.ConversationExport = &ConversationExport{Command: "acme-export  --all"} }),
+		"export bad schedule": mod(func(d *Declaration) {
+			d.ConversationExport = &ConversationExport{Command: "acme-export", Schedule: "hourly"}
+		}),
+		"export half name": mod(func(d *Declaration) {
+			d.ConversationExport = &ConversationExport{Command: "acme-export", Name: &Label{Zh: "甲"}}
+		}),
+		"export id-unsafe harness": mod(func(d *Declaration) {
+			d.Harness, d.ConversationExport = "Acme", &ConversationExport{Command: "acme-export"}
+		}),
+		"unknown field": `{"harness":"acme","executors":[{"id":"a","kind":"human","invoke":"rm -rf /"}]}`,
+		"not json":      `harness: acme`,
 	}
 	for name, in := range cases {
 		if _, err := e.do(worker, "executor.declare", in); exit(err) != domain.ExitUsage {
@@ -697,6 +708,28 @@ func TestSameDeclarationDoesNotMakeANewRevision(t *testing.T) {
 	}
 	if n := len(e.eventTypes(t)); n != 2 {
 		t.Fatalf("only declared + confirmed events expected, got %v", e.eventTypes(t))
+	}
+}
+
+// 对话导出器随声明一起比对：同一份（插件每次启动重交）不产生新版本，改了导出器才要本人再确认（附录 A.2）。
+func TestConversationExportIsPartOfTheDeclaration(t *testing.T) {
+	e := setup(t)
+	worker := e.bearer(t, auth.Spec{Kind: auth.Worker})
+	d := decl("acme", build)
+	d.ConversationExport = &ConversationExport{Command: "acme-export", Name: &Label{"Acme 对话", "Acme conversations"}}
+	e.must(t, worker, "executor.declare", d)
+	e.must(t, owner, "executor.confirm", ref{"acme", 1})
+	if got := string(e.must(t, worker, "executor.declare", d).Value); got != `{"harness":"acme","rev":1}` {
+		t.Fatalf("same declaration with an exporter: %s", got)
+	}
+	d.ConversationExport.Schedule = "30m"
+	if got := string(e.must(t, worker, "executor.declare", d).Value); got != `{"harness":"acme","rev":2}` {
+		t.Fatalf("a changed exporter needs the owner again: %s", got)
+	}
+	var rec Record
+	_ = e.st.View(bg, func(tx *store.Tx) (err error) { rec, _, err = Active(tx, "acme"); return })
+	if c := rec.Declaration.ConversationExport; c == nil || c.Command != "acme-export" || c.Every() != DefaultExportSchedule {
+		t.Fatalf("active exporter: %+v", c)
 	}
 }
 
