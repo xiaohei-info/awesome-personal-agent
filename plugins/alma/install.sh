@@ -6,7 +6,8 @@
 # Usage: install.sh [--if-linked] [<dir>]
 #   --if-linked  only re-point the links this host already has; with none, do nothing. deploy/launchd/update.sh
 #                uses this, so a host without the Alma plugin is left untouched. The exporter link comes with the
-#                runner link: a host that has alma-headless-run linked also gets alma-apa-export.
+#                runner link: a host that has alma-headless-run linked also gets alma-apa-export, and an existing
+#                alma-apa-export link is re-pointed on its own, so it never dangles after an upgrade.
 # Alma only loads real directories under its plugin directory (a top-level symlink is skipped), so apa-alma is
 # a real directory whose entries are links; an older top-level apa-alma link is replaced by one.
 # Alma loads plugins at startup: restart Alma after the links change.
@@ -47,6 +48,10 @@ if [ -z "$if_linked" ] || [ -L "$bin" ]; then
 	mkdir -p "$(dirname "$bin")"
 	ln -sfn "$src/headless/alma-headless-run" "$bin"
 	echo "$bin"
+	changed=1
+fi
+if [ -z "$if_linked" ] || [ -L "$bin" ] || [ -L "$export_bin" ]; then
+	mkdir -p "$(dirname "$export_bin")"
 	ln -sfn "$src/export/alma-apa-export" "$export_bin"
 	echo "$export_bin"
 	changed=1

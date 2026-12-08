@@ -251,6 +251,12 @@ test("install.sh links the plugin entries, the runner and the exporter, re-point
     assert.equal(fs.readlinkSync(path.join(plugin, "lib")), path.join(fs.realpathSync(v2), "lib"));
     assert.equal(fs.existsSync(bin) || fs.existsSync(exporter), false);
     assert.ok(fs.existsSync(path.join(v1, "lib")), "the old version is left in place");
+
+    // An exporter link without the runner link is re-pointed on its own; the runner link stays missing.
+    fs.symlinkSync(path.join(v1, "export", "alma-apa-export"), exporter);
+    assert.equal(run("--if-linked", v2).split("\n").filter(Boolean).slice(-1)[0], exporter);
+    assert.equal(fs.readlinkSync(exporter), path.join(fs.realpathSync(v2), "export", "alma-apa-export"));
+    assert.equal(fs.existsSync(bin), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
