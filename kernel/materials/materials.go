@@ -118,7 +118,7 @@ type Revision struct {
 	BasedOn  string       `json:"based_on"`
 	State    string       `json:"state"`
 	At       time.Time    `json:"at"`
-	Summary  string       `json:"summary,omitempty"` // 生成型起草的变更摘要；未起草或起草失败为空（§12.4）
+	Summary  string       `json:"summary,omitempty"` // 只见于历史：生成端点取消前起草的变更摘要；新修订为空，显示取修订理由（§12.4）
 }
 
 // Pending 是一条待确认的 proposed 修订；BaselineChanged 为真时确认界面要提示"基线已变化"。

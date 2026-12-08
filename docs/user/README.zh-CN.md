@@ -8,7 +8,7 @@ English version: [English](README.md)
 |---|---|---|
 | [quickstart.md](quickstart.zh-CN.md) | 安装、初始化、启动、第一次看到价值 | 第一次使用 |
 | [install-for-agents.md](install-for-agents.zh-CN.md) | 写给 Agent 的逐步安装：下载与校验、作为服务运行、接入 Agent、本人要确认的事、怎么汇报 | 让你的 Agent 替你安装 APA |
-| [run-tiers.md](run-tiers.zh-CN.md) | 三档运行形态：只有内核、加模型端点、加 Agent，各自可用与不可用的能力 | 想知道手里有什么就能用什么 |
+| [run-tiers.md](run-tiers.zh-CN.md) | 三档运行形态：只有内核、加判断端点、加 Agent，各自可用与不可用的能力 | 想知道手里有什么就能用什么 |
 | [troubleshooting.md](troubleshooting.zh-CN.md) | 用 `apa doctor` 定位问题，常见症状与处理 | 装不上、跑不起来、没有提醒 |
 | [memory.md](memory.zh-CN.md) | APA 与 Agent 记忆怎么分工：什么进 APA、什么留在记忆，Agent 何时先查 APA | 同时在用 Agent 自带或外接的记忆 |
 | [security.md](security.zh-CN.md) | 远程访问、登录与会话、外发范围、凭据与备份的保管 | 把 Web 暴露到本机之外之前 |

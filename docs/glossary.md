@@ -126,11 +126,9 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 |---|---|---|
 | 判断 / 判断记录 | judgment / judgment record | |
 | 概率判断协议 | probability judgment protocol | `probability-judgment/1` |
-| 判断端点 / 生成端点 / 写作端点 | judge endpoint / generate endpoint / writing endpoint | UI: "Scoring model" / "Writing model" |
-| 打分模型 / 写作模型 | scoring model / writing model | `judgeBackend` |
-| 对话补全兼容协议 | chat-completions-compatible protocol | |
+| 判断端点 | judge endpoint | UI: "Scoring model"; the only model endpoint the kernel calls |
+| 打分模型 / 写作模型 | scoring model / writing model | `judgeBackend`; "writing model" only labels history from before the kernel kept only the judge endpoint |
 | 判断模板 | judgment template | |
-| 级联 / 同题升级 / 接力 | cascade / same-question escalation / relay | §8.3 |
 | 专属 agent | dedicated agent | §8 |
 | 暂停模型 | pause models | "Models are paused" |
 | 自报置信度 | self-reported confidence | |

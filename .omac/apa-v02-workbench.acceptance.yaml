@@ -132,8 +132,9 @@ requirements:
 - id: REQ-WB-18
   source: docs/changes-v0.2.0.md#10.3 WB-18; docs/solution-design.md#8.4
   summary: 生成端点 max_material_chars（默认 24000），旧策略版本读作默认值，只在 Web 的设置 › 模型改；超出时裁剪并留痕
-  disposition: in-scope
+  disposition: out-of-scope
   verification: action
+  reason: 已取消（2026-12-08）：生成端点与它的资料预算随生成端点删除，资料预算只有判断端点的 max_material_chars（默认 8000）（本人批准，设计 docs/solution-design.md §8.4、§21.1 决定 132）
 - id: REQ-WB-19
   source: docs/changes-v0.2.0.md#10.3 WB-19、10.8; docs/solution-design.md#14.5
   summary: item.progress 可列入授权单 actions（订正实现）；已签发的单不多出权限
@@ -381,8 +382,9 @@ requirements:
 - id: REQ-WEB-MODELBUDGET
   source: docs/solution-design.md#4.1 设置 › 模型; OMAC-NOTES.md#1 R3
   summary: 设置 › 模型页的生成端点一块新增资料预算字段，缺省显示 24000，保存后写进 generate_endpoint.max_material_chars
-  disposition: in-scope
+  disposition: out-of-scope
   verification: action
+  reason: 已取消（2026-12-08）：设置 › 模型页只剩判断端点一块，生成端点的资料预算字段删除（本人批准，设计 docs/solution-design.md §8.4、§21.1 决定 132）
 # ---------- 导入（W18）细则 ----------
 - id: REQ-IMP-TIMELINE
   source: docs/solution-design.md#7.1 历史、事件标记; 20.3 W18
@@ -1017,12 +1019,13 @@ flows:
   actions:
   - id: ACT-BUD-01
     kind: business-action
-    step: 生成端点的资料预算缺省 24000 且只在 Web 可改
+    step: 已取消（2026-12-08），见 REQ-WB-18：生成端点的资料预算缺省 24000 且只在 Web 可改
     how: |-
       WEB 调用 `GET /v1/settings/model-endpoints`；浏览器打开"设置 › 模型"看生成端点一块；在页面把资料预算改为 3000 保存；再用 DEL 调 `PUT /v1/settings/model-endpoints`。
     expected: |-
       通过：未设过时 `generate_endpoint.max_material_chars` 读作 24000，页面显示 24000；保存后读回 3000 并记 policy.changed；DEL 的 PUT 被拒（403）。
       失败：缺省不是 24000、页面无此字段，或非 Web 能改。
+      （现由同编号用例改验判断端点的 max_material_chars：未设过时读作 8000，Web 改为 3000 后读回并记 policy.changed，DEL 的 PUT 被拒（403）。）
     requirement_ids: [REQ-WB-18, REQ-WEB-MODELBUDGET]
   - id: ACT-BUD-02
     kind: business-action
@@ -1032,6 +1035,7 @@ flows:
     expected: |-
       通过：资料正文不超过 3000 个字符，开头约 2250 个字符等于原文开头、结尾约 750 个字符等于原文结尾，中间是一行"省略 N 个字符"且 N 等于被省略的字符数。
       失败：超出预算、只截头不留尾，或省略数不对。
+      （其中送给起草一项已取消（2026-12-08），见决定 132：改看 CLS_STUB 该题的 material（判断端点预算 3000），material 以段标签 [正文] 开头，首尾比例按整段 material 核对。）
     requirement_ids: [REQ-RAW-BUDGET-CUT, REQ-WB-18]
   - id: ACT-BUD-03
     kind: business-action
@@ -1041,6 +1045,7 @@ flows:
     expected: |-
       通过：送出的是最新的若干条完整消息，没有被切开的消息，并有一行写明省略了更早的几条，条数正确。
       失败：消息被从中间切断，或保留的是最旧的消息。
+      （其中 triage-extract 请求一项已取消（2026-12-08），见决定 132：改看判断端点该题 material 的 [消息记录] 段。）
     requirement_ids: [REQ-RAW-BUDGET-CUT]
   - id: ACT-BUD-04
     kind: business-action
@@ -1068,6 +1073,7 @@ flows:
     expected: |-
       通过：送出的正文不超过 500 个字符（excerpt），不出现"省略 N 个字符"之外的超范围内容。
       失败：外部端点收到超出外发范围的内容。
+      （其中生成端点一项已取消（2026-12-08），见决定 132：改把判断端点位置设为 external，看 CLS_STUB 该题的 material。）
     requirement_ids: [REQ-RAW-BUDGET-CUT]
   - id: ACT-BUD-07
     kind: business-action

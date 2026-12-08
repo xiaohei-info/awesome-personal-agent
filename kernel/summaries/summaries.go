@@ -1,7 +1,6 @@
 // Package summaries 是简报"知会"一节的资料（digest.go）：摘要出口（then: digest）的来源事件，按简报汇入一次（设计 §9.3）。
 //
-// 内核不起草摘要（§8.1）：事项的一句话摘要由写入方（本人或 Agent）填写，没有时各处按标题显示；材料修订的变更摘要
-// 由提交方随修订给出（revision.summarize 仍可补），没有时取修订理由。
+// 内核不起草摘要（§8.1）：事项的一句话摘要由写入方（本人或 Agent）填写，没有时各处按标题显示；材料修订没有变更摘要时取修订理由。
 package summaries
 
 import "github.com/xiaohei-info/awesome-personal-agent/kernel/store"

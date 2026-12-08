@@ -8,6 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **只留判断端点，不再由模型起草。** APA 只调用一种模型：给是非题打分的判断端点。“设置 › 模型”只显示判断端点，“设置 › Agent”的思考强度卡只留后台运行一项。升级后第一次启动时写一个新的策略版本，去掉生成端点（`generate_endpoint`，以及 v0.1 的 `model_endpoint`）连同其中的密钥；旧版本留在历史里。没有判断端点时，规则判不了的事件留在积压里（`model_unavailable`），配好判断端点后再判断。建议沿用来源消息自己的标题与摘要，决策卡与摘要由规则按账本内容组装。初筛更准：“要不要处理”的不确定带为 0.22–0.55，未定时按“要处理”；“急不急”为 0.20–0.55，未定时按“不急”；两道题的判据重写并带了例子，送给判断端点的资料先清理（HTML、不可见字符、跟踪链接、正文里重复的摘要），按段加标注，超出预算时先去掉邮件的引用尾部。在“设置 › 来源处理”自定义过“要不要处理：判断标准”的，旧版里“拿不准时不强行判否”那句和针对对话增量（`conversation.delta`）的条目会被去掉一次，编号随之理顺。能力包作者：`agent: generate`、`choices`、`output_schema`、`relay_to` 与 `tools` 不再接受，判断模板用 `answer_by: [classifier]` 作答（M-22）。
 - **注入外壳改用 XML 闭合标签与定时任务支持跨机执行。** 所有注入资料块改用成对 `<apa-…>` XML 闭合标签，宿主与模型都能准确识别边界；升级本机 APA 时请同步更新 Alma / Hermes 插件，确保捕获剥离新格式外壳。简报、周报、例行任务与目标轮次等定时任务现支持派给其他机器上的已授权执行者运行（不传本机凭据，由内核按结构化回报写回账本），同时 `apa executors --delegated`（`?delegated=true`）更名为 `--cross-host`（`?cross_host=true`）。账本结构无需迁移，详见 `CHANGELOG.md` 的 0.2.8 一节。
 
 - **项目规范注入上限放宽与逾期标记统一。** 注入运行的项目规范直贴上限从 32 KB 放宽到 64 KB，远程运行仍超限时自动写入运行目录的 `guideline.md` 并在提示词中给出路径。Web 端今天页（含窄屏）、事项列表、项目页与详情页统一高亮展示计划过期未办与截止逾期事项，与日历页过期统计口径一致。无需迁移，详见 `CHANGELOG.md` 的 0.2.7 一节。
@@ -168,6 +169,8 @@ v0.2.0 新增的工作台能力。
 
 ### 生成端点的协议
 
+**发布前已被取代**：生成端点已取消，只留判断端点（M-22）。
+
 - “设置 › 模型 › 写作模型”第一项新增“协议”：**OpenAI 兼容**（默认）、**Anthropic 兼容**、**OpenAI Responses**，各用原生的结构化输出方式（`response_format`、强制调用的输出工具、`text.format`），“获取模型”和“测试连接”按所选协议走，测试结果写明协议与结构化输出方式。
 - 经网关接 Claude 模型时选“Anthropic 兼容”：网关把对话补全请求转成消息接口时会丢掉结构化约束，起草建议因此逐条失败（“不是单个 JSON 值”）。
 - 已保存的生成端点不迁移，没写协议的按“OpenAI 兼容”，行为不变。回退到旧版本前把协议改回“OpenAI 兼容”，旧版本只会按它调用。
@@ -193,7 +196,7 @@ v0.2.0 新增的工作台能力。
 | M-5 | 提醒类规则初始模式改为 `auto`：内置提醒类规则若仍是 v0.1 的初始 `observe` 且你从未切换过，升级时切到 `auto` | 不需要操作；每条切换记 `rule.mode_changed`，并有一条健康类说明。不想要时把对应规则设回 `observe` 或 `off` |
 | M-6 | 监听非本机地址的部署必须配置 https 的 `public_url`，否则 `apa serve` 拒绝启动 | 升级前补上；`apa doctor --upgrade-check` 会报告 |
 | M-7 | 能力包字段变更：`confidence_threshold`、`escalate_to` 移除，判断型模板须有 `on_undecided`；`follow_up` 规则不再写 `do[]` | 数据目录里覆盖内置包的用户包若仍带旧写法，整包被拒绝、内置包生效；按健康视图列出的字段改写 |
-| M-8 | 模型端点配置改为 `judge_endpoint` 与 `generate_endpoint` | 已存的策略不改写；`PUT /settings/model-endpoints` 本版仍接受旧形状。下一次在 Web 保存端点设置时写成新字段，并声明端点位置 |
+| M-8 | 模型端点配置改为 `judge_endpoint` 与 `generate_endpoint` | 已存的策略不改写；`PUT /settings/model-endpoints` 本版仍接受旧形状。下一次在 Web 保存端点设置时写成新字段，并声明端点位置**发布前已被取代**：`generate_endpoint` 已取消，只留 `judge_endpoint`（M-22）。 |
 | M-9 | API 枚举与计数：`unjudged_reason` 新增 `outbound_unset`、`restored`，来源事件处置新增 `digest`、`alerted`；`GET /health` 信号由十一项变十三项 | 按枚举穷举判断的调用方要接受新值；按总数断言的调用方与测试要改 |
 | M-10 | 渠道 ext 会领到 `item` 为空的提醒投递（`alert` 出口） | 自行实现的渠道 ext 要能处理空的 `item`；随包附带的 ext 已适配 |
 | M-11 | 账本数据结构版本升到 4（只增；v0.1 的 2 → 4，已跟主干升到 3 的部署 3 → 4，版本 4 是来源显示名一列）；旧版本二进制拒绝打开升级后的账本 | 升级前备份；回退只有恢复升级前快照一条路，升级之后写入的内容会丢 |
@@ -207,6 +210,7 @@ v0.2.0 新增的工作台能力。
 | M-19 | 账本数据结构版本升到 8（只增）：来源原文、导入批次、链接型材料等的表与列一次迁移；旧版本二进制拒绝打开升级后的账本 | 升级前备份；回退只有恢复升级前快照一条路；升级前落盘的来源事件完整程度记 `legacy`，照常可读，不回填 |
 | M-20 | 单条来源事件上限 `max_source_event_mb` 默认 16 MiB，必须小于 `max_source_output_mb`：旧配置里把 `max_source_output_mb` 设为 16 或更小的，升级后 `apa serve` 拒绝启动 | 升级前把 `max_source_output_mb` 调到大于 `max_source_event_mb`（默认 32），或同时调小后者；升级前自行核对运行配置 |
 | M-21 | 发布包不再附带导出 ext 与 webhook 转发 ext；`apa connection list --direction` 只接受 `channel` | 需要导出或转发的，自己写程序接“设置 › 对外接口”签发的密钥（接口与密钥不变）；已在运行的旧版程序照常可用；脚本里用过 `--direction output` 的去掉这个参数 |
+| M-22 | 内核只留判断端点：`generate_endpoint`（及 v0.1 的 `model_endpoint`）取消，能力包字段 `agent: generate`、`choices`、`output_schema`、`relay_to` 与 `tools` 一并取消 | 已存的策略不用处理：第一次启动时写一个新的策略版本，去掉旧段与其中的密钥。向 `PUT /settings/model-endpoints` 发 `generate_endpoint` 或 `model_endpoint` 的脚本会得到 400，改为只发 `judge_endpoint`。数据目录里覆盖内置包、用了已取消字段的用户包整包拒绝，内置包生效；生成型模板改写成判断型或任务型。想让事件被筛选就配判断端点，不配时事件留在积压里 |
 
 没有迁移要求的变更是纯加法或只改文档。
 
