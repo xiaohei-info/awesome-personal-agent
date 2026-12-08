@@ -33,7 +33,7 @@ const zh = {
   scope: {
     standing: "也进装了 APA 插件的后台执行者，按那次运行的权限卡",
     turn: "只给有你在场的对话，后台执行者不给",
-    envelope: "主对话里包每轮的变化；后台执行者里包子事项与续接资料",
+    envelope: "主对话里包每轮的变化与推送、唤醒；后台执行者里包子事项与续接资料",
   } as Record<string, string>,
   trigger: "什么情况下",
   length: (n: number) => `${n} 字`,
@@ -120,7 +120,7 @@ const en: typeof zh = {
   scope: {
     standing: "Also reaches background executors with the APA plugin, rendered for that run's card",
     turn: "Only for chats you are in; background executors do not get it",
-    envelope: "In the main chat it wraps each turn's changes; for executors, the sub-item and carry-on material",
+    envelope: "In the main chat it wraps each turn's changes, pushes and wakes; for executors, the sub-item and carry-on material",
   },
   trigger: "On what",
   length: (n) => `${n} characters`,
