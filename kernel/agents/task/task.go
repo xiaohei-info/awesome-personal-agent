@@ -287,7 +287,14 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	if workDir != "" {
 		dir = workDir
 	}
-	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ReportSchema: target.Remote})
+	bs := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ReportSchema: target.Remote}
+	if target.Remote { // the executor prepares its working directory itself; the repo only when the template works in the project
+		bs.Item = itemID
+		if pr.Meta.Cwd == "project_checkout" {
+			bs.Repo, bs.Checkout = projects.RemoteRepo(project, target.Entry.Host)
+		}
+	}
+	built, err := target.Build(pol, bs)
 	if err != nil {
 		return out, err
 	}
