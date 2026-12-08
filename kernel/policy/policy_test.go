@@ -664,7 +664,7 @@ func TestBackgroundRunTimeoutDefaultAndBounds(t *testing.T) {
 }
 
 // The daily review settings (§9.3): the start time is HH:MM, the run size 1–100, the prompt bounded; Cut is the latest
-// start at or before now.
+// start at or before now, in local time.
 func TestDailyReviewSettings(t *testing.T) {
 	for _, bad := range []DailyReview{{At: "5am"}, {At: "25:00"}, {MaxBatch: -1}, {MaxBatch: MaxPipelineBatch + 1}, {Prompt: strings.Repeat("x", MaxPipelinePrompt+1)}} {
 		if err := normalizeDailyReview(&bad); err == nil {
@@ -681,6 +681,10 @@ func TestDailyReviewSettings(t *testing.T) {
 	}
 	if c := (DailyReview{}).Cut(day.Add(5 * time.Hour)); !c.Equal(day.Add(5 * time.Hour)) {
 		t.Errorf("at 05:00 the cut is today's: %v", c)
+	}
+	// The start time is local wall-clock time whatever location now is given in.
+	if c := (DailyReview{}).Cut(day.Add(5*time.Hour + time.Minute).UTC()); !c.Equal(day.Add(5 * time.Hour)) {
+		t.Errorf("a UTC now still cuts at local 05:00: %v", c)
 	}
 	if n := (DailyReview{}).MaxBatchSize(); n != DefaultDailyReviewBatch {
 		t.Errorf("default run size %d", n)

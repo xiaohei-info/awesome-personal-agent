@@ -188,13 +188,15 @@ const (
 
 func (d DailyReview) MaxBatchSize() int { return cmp.Or(d.MaxBatch, DefaultDailyReviewBatch) }
 
-// Cut is the latest daily start at or before now, in now's location: the events recorded before it are due.
+// Cut is the latest daily start at or before now, in local time (like the batch's start of day): the events
+// recorded before it are due.
 func (d DailyReview) Cut(now time.Time) time.Time {
 	m, err := ParseClock(cmp.Or(d.At, DefaultDailyReviewAt))
 	if err != nil {
 		m, _ = ParseClock(DefaultDailyReviewAt)
 	}
-	c := time.Date(now.Year(), now.Month(), now.Day(), m/60, m%60, 0, 0, now.Location())
+	now = now.In(time.Local)
+	c := time.Date(now.Year(), now.Month(), now.Day(), m/60, m%60, 0, 0, time.Local)
 	if c.After(now) {
 		c = c.AddDate(0, 0, -1)
 	}
