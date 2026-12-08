@@ -146,3 +146,21 @@ func TestBacklogRulesRequiresOwnersWords(t *testing.T) {
 		t.Fatalf("delegate: %v", err)
 	}
 }
+
+// A daily-review source gets no proposal from a backlog rule run, as in the pipeline: the event stays in the backlog.
+func TestBacklogRulesLeavesDailyReviewProposals(t *testing.T) {
+	e := newEnv(t, false)
+	e.emit("src_t", "plain", ev("opened", "ticket.opened", "登录页 500", map[string]any{"link": "https://git.example/org/web/issues/7"}))
+	e.backlogged("src_t", "ticket", "opened", domain.DispositionUnjudged, domain.UnjudgedModelUnavailable)
+	setHandling(t, e, "src_t", domain.HandlingDailyReview)
+	res, err := e.rules(owner, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != (RulesResult{Remaining: 1}) || len(e.allItems()) != 0 {
+		t.Fatalf("result %+v, items %d", res, len(e.allItems()))
+	}
+	if x := e.byID("src_t")["opened"]; x.Disposition != domain.DispositionUnjudged || x.Item != "" {
+		t.Fatalf("opened must stay in the backlog: %+v", x)
+	}
+}
