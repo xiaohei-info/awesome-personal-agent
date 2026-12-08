@@ -3,7 +3,6 @@
 package judge
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,9 +16,6 @@ import (
 
 func (f *fx) cls(subject string, p float64) {
 	f.Cls.Judge(modelstub.ClsJudge{Key: key(subject), PYes: pf(p)})
-}
-func (f *fx) chat(subject, answer string, sufficient bool) {
-	f.ModelStub.Judge(modelstub.ChatJudge{Key: key(subject), Answer: answer, Sufficient: &sufficient})
 }
 
 // one 写一条事件并等它处置完，返回来源事件与它的判断记录。
@@ -63,30 +59,23 @@ func TestFlowAgentCascade(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-CAS-02 落入不确定带的题交对话端点重答同一题", func(t *testing.T) {
+	f.step(t, "ACT-CAS-02 落入不确定带的题按模板的 on_undecided 取保守默认，只有分类端点一级", func(t *testing.T) {
 		f.reset()
 		f.cls("cas-band", 0.40)
-		f.chat("cas-band", "yes", true)
-		_, j := f.one("cas-band", func(e *ev) { e.Detail = "cas-band 资料正文 UNIQUE-MATERIAL" })
-		cb := parseCls(t, f.Cls.Batches()[0].BodyText)
-		jr := f.judgeRequests()
-		if len(jr) != 2 {
-			t.Fatalf("MODEL_LOG 判断题请求 = %d，期望 2（要不要处理、急不急）", len(jr))
+		e, j := f.one("cas-band")
+		if n := len(j.Levels); n != 1 {
+			t.Fatalf("判断记录应只有分类端点一级，实际 %d: %+v", n, j)
 		}
-		q := cb.Questions[0]
-		for _, must := range []string{q.Question, "cas-band", "UNIQUE-MATERIAL", "alice@example.invalid"} {
-			if !strings.Contains(jr[0], jsonEsc(must)) {
-				t.Errorf("对话端点的请求里缺少与分类端点一致的内容 %q", must)
-			}
-		}
-		if strings.Contains(jr[0], "0.4") || strings.Contains(jr[0], "p_yes") {
-			t.Errorf("对话端点的请求里不应带上一级的答案: %s", jr[0])
-		}
+		eq(t, "levels[0].backend", j.Levels[0].Backend, "classifier")
 		eq(t, "levels[0].outcome", j.Levels[0].Outcome, "uncertain")
-		eq(t, "levels[1].backend", j.Levels[1].Backend, "chat")
-		eq(t, "decided_by", j.DecidedBy, "chat")
-		eq(t, "band.low", j.Band.Low, 0.15)
-		eq(t, "band.high", j.Band.High, 0.60)
+		eq(t, "decided_by", j.DecidedBy, "default")
+		eq(t, "answer（triage-screen 的 on_undecided: yes）", j.Answer, "yes")
+		eq(t, "low_confidence", j.LowConfidence, true)
+		eq(t, "band.low", j.Band.Low, 0.22)
+		eq(t, "band.high", j.Band.High, 0.55)
+		if e.Disposition != "proposed" || e.Item == "" {
+			t.Errorf("带内按要处理，应留为建议: %+v", e)
+		}
 	})
 
 	var relayItem string
@@ -94,21 +83,21 @@ func TestFlowAgentCascade(t *testing.T) {
 		id := f.triggerItem(title, "acc-relay")
 		return id
 	}
-	f.step(t, "ACT-CAS-03 生成型信息不足且声明了 relay_to 时接力到任务型", func(t *testing.T) {
+	f.step(t, "ACT-CAS-03 事件规则 call_agent 直接拉起任务型，在新建的同名目标事项上运行", func(t *testing.T) {
 		f.reset()
 		f.mode("receipt")
-		f.ModelStub.When("ACCRELAYGEN", reply(`{"insufficient_info":true}`))
 		relayItem = relay("cas03")
-		f.waitFor("接力的任务型 Run 结束", 60*time.Second, func() bool {
+		f.waitFor("任务型 Run 结束", 60*time.Second, func() bool {
 			rs := f.runs("--category", "task")
 			return len(rs) == 1 && rs[0].State != "running" && rs[0].State != "queued"
 		})
-		gens := f.runFinished("generate")
-		if len(gens) == 0 {
-			t.Fatal("没有 category=generate 的 run.finished")
+		r := f.runs("--category", "task")[0]
+		if r.Target == relayItem {
+			t.Error("任务型应在新建的目标事项上运行")
 		}
+		eq(t, "目标事项经回执转 done", f.phase(r.Target), "done")
 		if js := f.judgmentsOf(relayItem); len(js) != 0 {
-			t.Errorf("接力不应记成同题升级的判断记录: %+v", js)
+			t.Errorf("拉起任务型不应写判断记录: %+v", js)
 		}
 	})
 
@@ -116,7 +105,6 @@ func TestFlowAgentCascade(t *testing.T) {
 		f.reset()
 		f.mode("exit1")
 		before := len(f.runs("--category", "task"))
-		f.ModelStub.When("ACCRELAYGEN", reply(`{"insufficient_info":true}`))
 		relay("cas04")
 		f.waitFor("第二个任务型 Run 失败", 60*time.Second, func() bool {
 			rs := f.runs("--category", "task")
@@ -144,32 +132,8 @@ func TestFlowAgentCascade(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-CAS-05 生成型输出不符合 schema 视为失败", func(t *testing.T) {
-		f.reset()
-		f.mode("receipt")
-		f.ModelStub.When("ACCRELAYGEN", reply(`{"note":"缺必填字段"}`))
-		before := len(f.runFinished("generate"))
-		id := relay("cas05")
-		f.waitFor("生成型调用结束", 60*time.Second, func() bool { return len(f.runFinished("generate")) > before })
-		last := f.runFinished("generate")[0]
-		for _, e := range f.runFinished("generate") {
-			if e.Object == id {
-				last = e
-			}
-		}
-		eq(t, "run.finished.state", last.Payload["state"], "failed")
-		// 对本人已有事项的事件规则：失败只记 run.finished（failed）和 health.alert，事项阶段不变（§8.7）；否则转 needs_input。
-		if p := f.phase(id); p == "open" && len(f.audit(id, "health.alert")) == 0 {
-			t.Errorf("事项停在 open 而没有 health.alert，等于静默失败")
-		}
-		if spec := mustJSON(f.item(id)["spec"]); strings.Contains(spec, "缺必填字段") {
-			t.Errorf("不合规内容进入了 spec: %s", spec)
-		}
-	})
-
 	f.step(t, "ACT-CAS-06 stdout 末段兜底回执", func(t *testing.T) {
 		f.reset()
-		f.ModelStub.When("ACCRELAYGEN", reply(`{"insufficient_info":true}`))
 		f.mode("summary-only")
 		before := len(f.runs("--category", "task"))
 		f.triggerItem("cas06a", "acc-sum")
@@ -217,32 +181,6 @@ func TestFlowAgentCascade(t *testing.T) {
 		eq(t, "都缺时事项阶段", it["phase"], "needs_input")
 		if !strings.Contains(mustJSON(it["ask"]), "运行期间目标事项没有被写回") || !strings.Contains(mustJSON(it["ask"]), "stdout") {
 			t.Errorf("needs_input 应写明这次运行实际留下了什么: %s", mustJSON(it["ask"]))
-		}
-	})
-
-	f.step(t, "ACT-CAS-07 对话端点上同一输入复用结果", func(t *testing.T) {
-		f.reset()
-		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint": null}`, 200)
-		defer f.WireEndpoints()
-		f.chat("cas-reuse", "yes", true)
-		same := ev{Subject: "cas-reuse", Detail: "完全相同的内容", Sender: "alice@example.invalid"}
-		// b is the same conversation as a: a pending proposal made from a would join b's input as session_items (§9.3).
-		// The batch stub ignores a here, so b's input is the same as a's.
-		f.BatchAgent(`"$APA" source ignore "$EV" --reason same-input-check >/dev/null`)
-		defer f.BatchAgent("")
-		a := f.write(withID(same, "cas-reuse-1"))[0]
-		f.judgmentOf(a)
-		b := f.write(withID(same, "cas-reuse-2"))[0]
-		_, jb := f.judgmentOf(b)
-		if n := len(f.judgeRequests()); n != 2 {
-			t.Errorf("MODEL_LOG 判断题请求 = %d，期望 2（两道题各一次）", n)
-		}
-		reused := false
-		for _, l := range jb.Levels {
-			reused = reused || l.Reused
-		}
-		if !reused {
-			t.Errorf("第二条判断记录应标 reused: %+v", jb)
 		}
 	})
 
@@ -307,11 +245,9 @@ func TestFlowAgentCascade(t *testing.T) {
 		f.reset()
 		f.webOK("PUT", "/settings/policy", `{"default_executor":"","main_executor":""}`, 200)
 		defer f.webOK("PUT", "/settings/policy", `{"default_executor":"`+harnessName+`","main_executor":"`+harnessName+`"}`, 200)
-		f.ModelStub.When("ACCRELAYGEN", reply(`{"insufficient_info":true}`))
-		id := relay("cas10")
-		_ = id
-		// 2026-11-20 改写：原等待接力终止于 needs_input；任务型没拉起是事件：诊断页有原因为没选执行者的 task_refused 通知，事项不转 needs_input。
-		f.waitFor("接力终止于没拉起的通知", 20*time.Second, func() bool { return f.NoticeWith("task_refused", "还没选") >= 1 })
+		relay("cas10")
+		// 任务型没拉起是事件：诊断页有原因为没选执行者的 task_refused 通知，事项不转 needs_input。
+		f.waitFor("没拉起的通知", 20*time.Second, func() bool { return f.NoticeWith("task_refused", "还没选") >= 1 })
 		if f.hasPhase("cas10", "needs_input") {
 			t.Errorf("没拉起不应把事项转 needs_input")
 		}
@@ -328,13 +264,10 @@ func TestFlowAgentCascade(t *testing.T) {
 		eq(t, "判断型照常", j.DecidedBy, "classifier")
 	})
 
-	f.step(t, "ACT-CAS-11 概率低于下限按否定案，不再问对话端点", func(t *testing.T) {
+	f.step(t, "ACT-CAS-11 概率低于下限按否定案", func(t *testing.T) {
 		f.reset()
 		f.cls("cas-below", 0.10)
 		e, j := f.one("cas-below")
-		if n := len(f.judgeRequests()); n != 0 {
-			t.Errorf("MODEL_LOG 不应有这道题: %d", n)
-		}
 		eq(t, "decided_by", j.DecidedBy, "classifier")
 		eq(t, "answer", j.Answer, "no")
 		eq(t, "处置", e.Disposition, "ignored")
@@ -347,9 +280,6 @@ func TestFlowAgentCascade(t *testing.T) {
 		f.reset()
 		f.cls("cas-above", 0.85)
 		e, j := f.one("cas-above")
-		if n := len(f.judgeRequests()); n != 0 {
-			t.Errorf("MODEL_LOG 不应有判断题请求: %d", n)
-		}
 		eq(t, "decided_by", j.DecidedBy, "classifier")
 		eq(t, "answer", j.Answer, "yes")
 		if _, ok := f.proposals()[e.Item]; !ok {
@@ -357,53 +287,9 @@ func TestFlowAgentCascade(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-CAS-13 对话端点回答否且资料足够时按忽略定案", func(t *testing.T) {
-		f.reset()
-		f.cls("cas-chat-no", 0.40)
-		f.chat("cas-chat-no", "no", true)
-		e, j := f.one("cas-chat-no")
-		eq(t, "decided_by", j.DecidedBy, "chat")
-		eq(t, "answer", j.Answer, "no")
-		eq(t, "处置", e.Disposition, "ignored")
-		eq(t, "low_confidence", j.LowConfidence, false)
-		if !strings.Contains(f.APIRaw("GET", "/v1/judgments/spot-check?limit=500", "", f.OBS).Body, j.ID) {
-			t.Errorf("被忽略的事件应进入抽检池")
-		}
-	})
-
-	lowConfidence := func(t *testing.T, subject string, e srcEvent, j judgment) {
-		t.Helper()
-		eq(t, subject+" decided_by", j.DecidedBy, "default")
-		eq(t, subject+" answer", j.Answer, "yes")
-		eq(t, subject+" low_confidence", j.LowConfidence, true)
-		if e.Disposition != "proposed" || e.Item == "" {
-			t.Errorf("%s 应留为建议: %+v", subject, e)
-			return
-		}
-	}
-	f.step(t, "ACT-CAS-14 对话端点自报资料不足时取保守默认，留为建议", func(t *testing.T) {
-		f.reset()
-		f.cls("cas-insufficient", 0.40)
-		f.chat("cas-insufficient", "no", false)
-		e, j := f.one("cas-insufficient")
-		lowConfidence(t, "cas-insufficient", e, j)
-	})
-
-	f.step(t, "ACT-CAS-15 对话端点输出不合 schema 视为未定", func(t *testing.T) {
-		f.reset()
-		f.cls("cas-badjson", 0.40)
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: key("cas-badjson"), Raw: `{"verdict": "maybe"}`})
-		e, j := f.one("cas-badjson")
-		if o := j.Levels[1].Outcome; o != "error" && o != "uncertain" {
-			t.Errorf("levels[1].outcome = %q，期望 error 或 uncertain", o)
-		}
-		lowConfidence(t, "cas-badjson", e, j)
-	})
-
-	f.step(t, "ACT-CAS-16 对话端点不可用时入站事件记未判定，不放进建议流", func(t *testing.T) {
+	f.step(t, "ACT-CAS-16 判断端点不可用时入站事件记未判定，不放进建议流", func(t *testing.T) {
 		f.reset()
 		f.Cls.SetFault(modelstub.ClsFault{Status: 503})
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: key("cas-both-down"), Status: 503})
 		id := f.write(ev{Subject: "cas-both-down", ID: "cas-both-down"})[0]
 		down := f.settled(id, 90*time.Second)
 		eq(t, "故障期间处置", down.Disposition, "unjudged")
@@ -418,29 +304,6 @@ func TestFlowAgentCascade(t *testing.T) {
 			e, _ := f.srcEvent(id)
 			return e.Disposition == "ignored"
 		})
-	})
-
-	f.step(t, "ACT-CAS-17 对话端点自报的置信度不被读取", func(t *testing.T) {
-		f.reset()
-		f.cls("cas-selfconf", 0.40)
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: key("cas-selfconf"), Raw: `{"answer": "no", "sufficient": false, "confidence": 0.99}`})
-		e, j := f.one("cas-selfconf")
-		jr := f.judgeRequests()
-		if len(jr) != 4 {
-			t.Fatalf("判断题请求 = %d，期望 4（要不要处理、急不急各一次，不合 schema 各重问一次）", len(jr))
-		}
-		for _, r := range jr {
-			if strings.Contains(strings.ToLower(r), "confidence") {
-				t.Errorf("输出 schema 不应含置信度字段: %s", r)
-			}
-			if !contains(r, "answer", "sufficient") {
-				t.Errorf("输出 schema 应有 answer 与 sufficient: %s", r)
-			}
-		}
-		lowConfidence(t, "cas-selfconf", e, j)
-		if strings.Contains(mustJSON(f.rawJudgment(j.ID)), "0.99") {
-			t.Error("判断记录里不应出现 0.99")
-		}
 	})
 
 	f.step(t, "ACT-CAS-18 single_shot 模板不升级，落入带内即取保守默认", func(t *testing.T) {
@@ -463,37 +326,6 @@ func TestFlowAgentCascade(t *testing.T) {
 		if n := len(f.Cls.Batches()); n != 1 {
 			t.Errorf("超时不重试，CLS_LOG 请求 = %d，期望 1", n)
 		}
-		if n := len(f.judgeRequests()); n != 0 {
-			t.Errorf("single_shot 不应交给对话端点: %d", n)
-		}
-	})
-
-	f.step(t, "ACT-CAS-20 接力到任务型时含未进转发白名单的挂靠消息则转交本人", func(t *testing.T) {
-		f.reset()
-		f.mode("receipt")
-		f.ModelStub.When("ACCRELAYGEN", reply(`{"insufficient_info":true}`))
-		const pr = "https://example.invalid/acc/test-repo/pull/20"
-		parent := jsonMap(t, f.apa(f.DEL, 0, "item", "add", "--kind", "task", "--title", "cas20-parent", "--phase", "open",
-			"--project", f.Projects["acc-open"]).Stdout)["id"].(string)
-		child := jsonMap(t, f.apa(f.DEL, 0, "delegate", "--parent", parent, "--assignee", "work-host.cli", "--title", "cas20-child").Stdout)["id"].(string)
-		f.apa(f.WRK, 0, "report", child, "--outcome", "progress", "--summary", "已开 PR", "--pr", pr)
-		raw, _ := json.Marshal(map[string]any{"id": "cas20-msg", "type": "acc.comment", "subject": "cas20 后续消息", "detail": "来自白名单之外的发送者",
-			"sender": "stranger@elsewhere.invalid", "correlation_keys": []string{pr}, "occurred_at": "2030-01-01T00:00:00Z"})
-		appendLine(t, f.events, string(raw))
-		f.waitFor("挂靠消息落盘", 60*time.Second, func() bool { e, ok := f.srcEvent("cas20-msg"); return ok && e.Disposition == "attached" })
-		before := len(f.runs("--category", "task"))
-		f.apa(f.DEL, 0, "item", "update", child, "--tags", "acc-relay-open", "--reason", "触发接力")
-		f.apa(f.DEL, 0, "item", "transition", child, "--to", "waiting", "--waiting-on", "external:cas20", "--reason", "go")
-		f.apa(f.DEL, 0, "item", "transition", child, "--to", "open", "--reason", "go")
-		// 2026-11-20 改写（本人裁决："没拉起"类改为事件）：原等待接力另建的同名目标事项转 needs_input、needs_input 列表写明"白名单"；
-		// 复核挪到建目标事项之前：不另建事项，诊断页有一条 task_refused 通知、原因写明"白名单"。"不应拉起任务型"不变。
-		f.waitFor("接力没拉起的通知", 60*time.Second, func() bool { return f.NoticeWith("task_refused", "白名单") >= 1 })
-		if n := len(f.runs("--category", "task")); n != before {
-			t.Errorf("不应拉起任务型：Run %d → %d", before, n)
-		}
-		if f.hasPhase("cas20-child", "needs_input") {
-			t.Error("没拉起不应把事项转 needs_input")
-		}
 	})
 
 	f.step(t, "ACT-CAS-21 内置判断模板的不确定带起始值", func(t *testing.T) {
@@ -502,8 +334,8 @@ func TestFlowAgentCascade(t *testing.T) {
 			low, high string
 		}
 		for _, w := range []want{
-			{"packs/inbound-triage/prompts/triage-screen.md", "0.15", "0.60"},
-			{"packs/inbound-triage/prompts/triage-urgent.md", "0.15", "0.80"},
+			{"packs/inbound-triage/prompts/triage-screen.md", "0.22", "0.55"},
+			{"packs/inbound-triage/prompts/triage-urgent.md", "0.20", "0.55"},
 			{"packs/decision-card/prompts/web-only-screening.md", "0.20", ""},
 		} {
 			fm := repoFile(t, w.file)
@@ -536,21 +368,7 @@ func TestFlowAgentCascade(t *testing.T) {
 
 }
 
-func jsonEsc(s string) string {
-	b, _ := json.Marshal(s)
-	return strings.Trim(string(b), `"`)
-}
-
-func appendLine(t *testing.T, path, line string) {
-	t.Helper()
-	fh, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	must(t, err)
-	defer fh.Close()
-	_, err = fh.WriteString(line + "\n")
-	must(t, err)
-}
-
-// taskFinished 只留任务型运行的 run.finished（同一事项上可能还有生成型的调用记录）。
+// taskFinished 只留任务型运行的 run.finished。
 func taskFinished(es []auditEvent) (out []auditEvent) {
 	for _, e := range es {
 		if e.Payload["category"] == "task" {

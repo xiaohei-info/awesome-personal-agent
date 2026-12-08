@@ -16,7 +16,7 @@ export function initialDoc(): Record<string, any> {
     disturb: { routes: { decision: "inject", health: "web" }, merge_window_sec: 1800, quiet_exempt: true, daily_cap: 20, mutes: [] },
     background_run_timeout_sec: 14400,
     background_persona: false,
-    thinking: { judge: "low", write: "medium", background: "medium" },
+    thinking: { background: "medium" },
     channels: {},
     default_executor: "",
     main_executor: "",

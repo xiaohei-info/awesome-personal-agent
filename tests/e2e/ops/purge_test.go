@@ -260,12 +260,10 @@ func TestFlowPurge(t *testing.T) {
 		f.waitFor("覆盖包生效", 30*time.Second, func() bool {
 			return regexp.MustCompile(`"name":"inbound-triage"[^{]*"source":"data"`).MatchString(f.APIRaw("GET", "/v1/packs", "", f.OBS).Body)
 		})
-		// 来源事件经 triage-screen：判断端点落在 band 内（0.15–0.60）才升级到对话端点，统计只出现在对话端点的请求里。
+		// 来源事件经 triage-screen：统计随判断端点的结构化输入送出；0.40 落在带内，按保守默认进建议流。
 		f.WireEndpoints()
 		f.BatchAgent("") // 过了 judge 的事件由批处理替身逐条转为建议
-		f.ModelStub.Reset()
 		f.Cls.PYes(modelstub.Key{Contains: judge}, 0.40)
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: judge}, Answer: "yes"})
 		q := filepath.Join(f.Root, "prg05-source")
 		for _, d := range []string{"in", "done"} {
 			if err := os.MkdirAll(filepath.Join(q, d), 0o755); err != nil {
@@ -309,13 +307,13 @@ func TestFlowPurge(t *testing.T) {
 		f.webOK("POST", "/items/"+dropped+"/dismiss", `{"reason":"不要"}`, http.StatusOK)
 
 		lastReq := func() string {
-			reqs := f.ModelStub.Requests()
-			for i := len(reqs) - 1; i >= 0; i-- { // 起草请求在判断之后，不带统计
+			reqs := f.Cls.Batches()
+			for i := len(reqs) - 1; i >= 0; i-- {
 				if strings.Contains(reqs[i].BodyText, judge) {
 					return reqs[i].BodyText
 				}
 			}
-			t.Fatal("对话端点没有收到判断题")
+			t.Fatal("判断端点没有收到判断题")
 			return ""
 		}
 		propose("PRG05 丢弃后再来一条", "s2")

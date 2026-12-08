@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/allowlist"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -114,14 +113,6 @@ const systemPrincipal = "kernel:agents-task"
 
 var system = command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: systemPrincipal, Via: domain.ViaClock}, Level: authz.LevelWorker}
 
-// Message 是挂靠消息。只有进了转发白名单（§14.6）的才会作为资料进入运行目录。
-type Message struct {
-	Source   string
-	Sender   string
-	Verified bool
-	Body     string
-}
-
 // Material 是一份外部资料（来源事件正文等）。只写进资料文件。
 type Material struct {
 	Name string
@@ -146,7 +137,6 @@ type Task struct {
 	// 它是本人的要求，不是外部资料，不进提示词正文。
 	Instruction string
 	Materials   []Material
-	Messages    []Message
 	// Files 是写进运行目录的只读来源原文文件（简报的 digest 与 proposals 引用的来源事件，§7.3）。
 	Files []RawFile
 	// Digest 是本次简报选取的"知会"来源事件：运行成功（事项转 done）后才记为已汇入，失败或没写全时下一份仍会取到（§7.3）。
@@ -196,7 +186,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		t.Instruction = pr.Meta.DefaultInstruction
 	}
 	var target executors.Target // 选出的执行者；工具档位取它所属声明权限卡上的值（§14.5）
-	var forwarded, ran bool
+	var ran bool
 	var pol policy.Policy
 	var project *domain.Project
 	err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
@@ -231,12 +221,6 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	if err != nil || ran {
 		return Outcome{Item: t.Target}, err
 	}
-	forwarded = true
-	if allowlist.RunsFiltered(pol, target.Key) {
-		for _, m := range t.Messages {
-			forwarded = forwarded && authz.ForwardAllowed(pol, m.Source, m.Sender, m.Verified)
-		}
-	}
 
 	out := Outcome{Item: t.Target}
 	access := target.Access
@@ -255,8 +239,6 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		out.Reason = domain.T("执行者 "+target.Entry.ID+" 不在项目允许的执行者名单内", "executor "+target.Entry.ID+" is not in the project's allowed executors")
 	case target.Remote && s.remoteRefusal(pr, t, target.Name()) != "":
 		out.Reason = s.remoteRefusal(pr, t, target.Name())
-	case !forwarded:
-		out.Reason = domain.T("输入含未进转发白名单的挂靠消息，不交给任务型", "the input has attached messages from senders outside the forwarding allowlist; not handed to a task agent")
 	case noCheckout != "":
 		out.Reason = noCheckout
 	}
@@ -391,7 +373,6 @@ type materialsFile struct {
 	Item      itemView       `json:"item"`
 	Catalog   []catalogEntry `json:"catalog"` // 各段的目录，在正文之前（catalog.go）
 	Materials []Material     `json:"materials"`
-	Messages  []Message      `json:"messages"`
 }
 
 type itemView struct {
@@ -435,13 +416,9 @@ func materialsJSON(itemID string, t Task) ([]byte, error) {
 	if mats == nil {
 		mats = []Material{}
 	}
-	msgs := t.Messages
-	if msgs == nil {
-		msgs = []Message{}
-	}
 	return json.MarshalIndent(materialsFile{
 		Notice: inject.Notice(domain.T("资料", "material")), Item: itemView{ID: itemID, Title: t.Title, Project: t.Project},
-		Catalog: catalogOf(mats), Materials: mats, Messages: msgs}, "", "  ")
+		Catalog: catalogOf(mats), Materials: mats}, "", "  ")
 }
 
 // stage 写运行目录：资料文件、原文文件、任务说明、提示词，以及 files（跨机运行的回报结构与超长的项目规范）。

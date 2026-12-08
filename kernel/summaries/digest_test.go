@@ -1,6 +1,7 @@
 package summaries
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
+
+var bg = context.Background()
 
 func digestStore(t *testing.T) *store.Store {
 	t.Helper()

@@ -202,6 +202,6 @@ func setup(t testing.TB) *baseline.Env {
 	e.StartKernel()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	return e
 }

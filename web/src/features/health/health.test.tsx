@@ -19,10 +19,9 @@ const TITLES = ["来源读取失败", "Agent 后台运行排队或超时", "提�
 const FINE = {
   ok: true,
   checks: [
-    { name: "tier", status: "ok", code: "tier_kernel_only", why: "tier 1 (kernel only): no generate endpoint is configured; this is a complete mode, not an error", next: "to reach tier 2, configure the generate endpoint", data: { tier: 1 } },
-    { name: "model_endpoint", status: "ok", code: "models_none", why: "no endpoint is configured (optional)", next: "configure the endpoints", details: [
+    { name: "tier", status: "ok", code: "tier_kernel_only", why: "tier 1 (kernel only): no judge endpoint is configured; this is a complete mode, not an error", next: "to reach tier 2, configure the judge endpoint", data: { tier: 1 } },
+    { name: "model_endpoint", status: "ok", code: "models_none", why: "no judge endpoint is configured (optional)", next: "configure the judge endpoint", details: [
       { subject: "judge_endpoint", status: "ok", code: "not_configured", why: "not configured (optional); not an error" },
-      { subject: "generate_endpoint", status: "ok", code: "not_configured", why: "not configured (optional); not an error" },
     ] },
     { name: "sources", status: "ok", code: "sources_ok", why: "2 sources: commands exist and the outbound scope fits the endpoints", next: "nothing to do", data: { count: 2 }, details: [
       { subject: "src_mail", status: "ok", code: "source_ok", why: "command found, outbound scope fits the endpoints, last run: ok", data: { last_run: "ok" } },
@@ -107,7 +106,7 @@ describe("诊断 › 状态（flow-health / ACT-HLT-01；界面设计 §5.3）",
       delivery_backlog: { ok: false, count: 1, severity: "error", why: "deliveries are queued", detail: ["d1"] },
       chain_trips: { ok: false, count: 1, severity: "error", why: "the breaker stopped", detail: ["itm_3"] },
       pack_rejections: { ok: false, count: 1, severity: "error", why: "a pack failed to load", detail: ["pk"], rejections: [{ pack: "pk", source: "user", reason: "band is required" }] },
-      model_unavailable: { ok: false, count: 3, severity: "error", why: "x", detail: { judge: "", generate: "not_configured", endpoint: "not_configured", judgements: [{ kind: "decision-card", object: "itm_1", endpoint: "generate" }] } },
+      model_unavailable: { ok: false, count: 1, severity: "error", why: "x", detail: { judge: "not_configured", endpoint: "not_configured", judgements: [] } },
       unjudged_backlog: { ok: false, count: 57, severity: "warning", why: "w", detail: { model_unavailable: 50, models_paused: 0, outbound_unset: 3, undecided: 2, restored: 2, expired: 3, sources: [{ source: "src_mail", count: 57 }] } },
       rule_fallbacks: { ok: false, count: 1, severity: "error", why: "fell back to observe", detail: ["p/event_rules/rule-1"] },
       receipt_failures: { ok: false, count: 2, severity: "error", why: "rejected", detail: ["itm_7", "itm_8"] },
@@ -131,8 +130,8 @@ describe("诊断 › 状态（flow-health / ACT-HLT-01；界面设计 §5.3）",
     const pk = row(/个能力包没加载上/);
     expect(pk).toHaveTextContent("修好包文件后会自动重新加载");
     expect(within(pk).queryByRole("link")).not.toBeInTheDocument(); // 动作在本机，网页上没有按钮
-    const gen = row(/写作模型还没配置/);
-    expect(gen).toHaveTextContent("建议和简报暂时写不出来");
+    const gen = row(/打分模型还没配置/);
+    expect(gen).toHaveTextContent("规则判不了的新消息暂时筛不了，先留在积压里");
     expect(within(gen).getByRole("link", { name: "去配置" })).toHaveAttribute("href", "/settings/models");
     expect(within(row(/3 条消息在等你选发给模型多少内容/)).getByRole("link", { name: "去选" })).toHaveAttribute("href", "/settings/models#endpoint-sources");
     expect(within(row(/2 条找回的消息等你放进建议/)).getByRole("link", { name: "去放开" })).toHaveAttribute("href", "/sources");
@@ -167,7 +166,7 @@ describe("诊断 › 状态（flow-health / ACT-HLT-01；界面设计 §5.3）",
 
   it("模型已暂停：放在仅供知晓、不计数，页头是中性的「模型已暂停」；暂停期间积下的条数一并说明", async () => {
     const r = report({
-      model_unavailable: { detail: { judge: "paused", generate: "paused", endpoint: "", paused: true } },
+      model_unavailable: { detail: { judge: "paused", endpoint: "", paused: true } },
       unjudged_backlog: { ok: false, count: 2, severity: "warning", why: "w", detail: { model_unavailable: 0, models_paused: 2, outbound_unset: 0, undecided: 0, restored: 0, expired: 0, rejudge_days: 7, sources: [] } },
     });
     mount(serve(() => json(200, r)).impl);
@@ -235,7 +234,7 @@ describe("诊断 › 状态的自检详情（flow-doctor / ACT-DOC-12）", () =>
     const models = within(sec).getByLabelText("模型");
     expect(within(models).getAllByText("未接入")[0]).toHaveClass("badge");
     expect(within(models).getAllByText("未接入")[0]).not.toHaveClass("warn");
-    expect(models).toHaveTextContent("写作模型 · 未接入");
+    expect(models).toHaveTextContent("打分模型 · 未接入");
     expect(within(models).getAllByText("未接入")).toHaveLength(1); // 检查一级只用灰色标记说一次，不再重复一句
     const sources = within(sec).getByLabelText("来源");
     expect(sources.tagName).toBe("DETAILS");

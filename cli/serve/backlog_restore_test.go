@@ -31,9 +31,8 @@ func TestBacklogRestoreOnUpgradedFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cls, chat := modelstub.NewCls(), modelstub.New()
+	cls := modelstub.NewCls()
 	defer cls.Close()
-	defer chat.Close()
 	cls.SetDefaultPYes(0.01)                                       // 新级联：分类端点低分即忽略，并留下判断记录
 	cls.PYes(modelstub.Key{Contains: "Old cascade ignored"}, 0.05) // 放回的排在前面，且仍低于下限
 	addr, stop := start(t, home)
@@ -174,7 +173,7 @@ func TestBacklogRestoreOnUpgradedFixture(t *testing.T) {
 	}
 	sort.Strings(names)
 	first := names[0]
-	if n, _ := disposed(); n != baseDisposed || len(chat.Requests()) != 0 || len(cls.Batches()) != 0 {
+	if n, _ := disposed(); n != baseDisposed || len(cls.Batches()) != 0 {
 		t.Fatal("preview wrote or called a model")
 	}
 
@@ -206,7 +205,7 @@ func TestBacklogRestoreOnUpgradedFixture(t *testing.T) {
 	if code != 200 || json.Unmarshal(b, &res) != nil || res.Restored != m.OldCascadeIgnored.BySource[first] {
 		t.Fatalf("restore %s: %d %s", first, code, b)
 	}
-	if n, byDlg := disposed(); n != baseDisposed+res.Restored || byDlg != baseCaller+res.Restored || len(chat.Requests()) != 0 || len(cls.Batches()) != 0 {
+	if n, byDlg := disposed(); n != baseDisposed+res.Restored || byDlg != baseCaller+res.Restored || len(cls.Batches()) != 0 {
 		t.Fatalf("disposed %d (by the caller %d), restored %d", n, byDlg, res.Restored)
 	}
 
@@ -256,7 +255,7 @@ func TestBacklogRestoreOnUpgradedFixture(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&li)
 	resp.Body.Close()
-	ep := fmt.Sprintf(`{"judge_endpoint":{"url":%q,"protocol":"probability-judgment/1","locality":"local"},"generate_endpoint":{"url":%q,"model":"acc-model","api_key":"k","locality":"local"}}`, cls.URL(), chat.URL())
+	ep := fmt.Sprintf(`{"judge_endpoint":{"url":%q,"protocol":"probability-judgment/1","locality":"local"}}`, cls.URL())
 	req, _ := http.NewRequest("PUT", base+"/settings/model-endpoints", strings.NewReader(ep))
 	for _, c := range resp.Cookies() {
 		req.AddCookie(c)

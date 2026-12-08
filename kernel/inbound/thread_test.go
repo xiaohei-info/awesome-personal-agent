@@ -46,7 +46,7 @@ func chatWindow(t *testing.T, e *env, id, subject, level string, at time.Time, r
 // 同一会话分几批进来（§9.3）：第三批到达时，前面只口头提醒过的两批作为前文交给 Agent，同会话还在排队的一批并进本批，
 // 别的会话不受影响；Agent 能把整段对话一并升为建议，也能把只提醒过的一批挂到已有事项。
 func TestBatchCarriesSameConversation(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	fm, err := followmsg.New(followmsg.Options{Store: e.st, Exec: e.x, Owner: "owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestBatchCarriesSameConversation(t *testing.T) {
 
 // Agent 忽略或只口头提醒来源事件必须写自己的理由，理由原样落账；本人不写理由时仍用默认句子。
 func TestAgentSettleNeedsOwnReason(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	registerBatchAgent(t, e, policy.SourcePipeline{UrgentImmediate: true})
 	for _, id := range []string{"ev_a", "ev_b", "ev_c"} {
 		chatWindow(t, e, id, "chat "+id, runner.LevelUrgent, e.now, "")

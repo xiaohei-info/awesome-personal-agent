@@ -86,7 +86,7 @@ func TestBacklogRulesDisposesRuleExitsAndLeavesRest(t *testing.T) {
 	if x := e.byID("src_m")["m1"]; x.Disposition != domain.DispositionUnjudged || x.UnjudgedReason != "" {
 		t.Fatalf("m1 must stay as it was: %+v", x)
 	}
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := e.calls(); n != 0 {
 		t.Fatalf("model called %d times", n)
 	}
 	if who := disposedBy(t, e, t1["noise"].ID); who[len(who)-1] != "owner" {

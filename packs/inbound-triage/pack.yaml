@@ -1,5 +1,5 @@
 name: inbound-triage
-version: 1.0.0
+version: 1.1.0
 description: 来源事件处理线：代码托管、邮件、日历、提醒的来源规则，webhook 校验与映射，统一 judge 与批处理提示词
 # 邮件和日历的项目归属随用户而定（项目 id 由本机生成）：在数据目录放同名包，把 project_by 改成 "fixed:<项目 id>"。
 source_rules:

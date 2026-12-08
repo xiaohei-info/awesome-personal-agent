@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
@@ -20,11 +21,11 @@ func TestFlowJudgeSystemOne(t *testing.T) {
 
 	f.step(t, "设置页：获取模型、测试连接", func(t *testing.T) {
 		m := jsonMap(t, f.webOK("POST", "/settings/model-endpoints/models", mustJSON(map[string]any{
-			"endpoint": "judge", "url": cfg["url"], "api_key": "***", "protocol": "system-one"}), 200))
+			"url": cfg["url"], "api_key": "***", "protocol": "system-one"}), 200))
 		if m["ok"] != true || len(m["models"].([]any)) != 1 {
 			t.Fatalf("models: %v", m)
 		}
-		d := jsonMap(t, f.webOK("POST", "/settings/model-endpoints/test", mustJSON(map[string]any{"endpoint": "judge", "config": cfg}), 200))
+		d := jsonMap(t, f.webOK("POST", "/settings/model-endpoints/test", mustJSON(map[string]any{"config": cfg}), 200))
 		eq(t, "code", d["code"], "ok")
 		eq(t, "probability_source", sub(d, "data")["probability_source"], "native")
 	})
@@ -52,12 +53,12 @@ func TestFlowJudgeSystemOne(t *testing.T) {
 		}
 	})
 
-	f.step(t, "漏答：该题交对话端点", func(t *testing.T) {
+	f.step(t, "漏答：该题记未判定，不写判断记录", func(t *testing.T) {
 		f.reset()
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("so-omit"), Omit: true})
-		f.chat("so-omit", "yes", true)
-		_, j := f.one("so-omit")
-		eq(t, "levels[0].error_code", j.Levels[0].ErrorCode, "missing_result")
-		eq(t, "decided_by", j.DecidedBy, "chat")
+		e := f.settled(f.write(ev{Subject: "so-omit", ID: "so-omit"})[0], 60*time.Second)
+		eq(t, "处置", e.Disposition, "unjudged")
+		eq(t, "原因", e.Unjudged, "model_unavailable")
+		eq(t, "判断记录", e.Judgment, "")
 	})
 }

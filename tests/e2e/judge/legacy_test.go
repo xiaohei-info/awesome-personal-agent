@@ -172,15 +172,17 @@ func legacyFixture(t *testing.T, e *baseline.Env) {
 	fx := e.LedgerFixture(2)
 	k := startOnFixture(t, e, fx)
 
-	t.Run("ACT-EPC-04 旧账本里的 model_endpoint 读作生成端点", func(t *testing.T) {
+	t.Run("ACT-EPC-04 旧账本里的 model_endpoint 升级时丢弃，判断端点仍未配置", func(t *testing.T) {
 		code, body := k.do("GET", "/v1/settings/model-endpoints", "")
 		if code != 200 {
 			t.Fatalf("GET model-endpoints: %d %s", code, body)
 		}
 		got := jsonMap(t, body)
-		g := sub(got, "generate_endpoint")
-		eq(t, "generate_endpoint.url", g["url"], endpoint.URL)
-		eq(t, "generate_endpoint.locality", g["locality"], "external")
+		for _, gone := range []string{"generate_endpoint", "model_endpoint"} {
+			if _, has := got[gone]; has {
+				t.Errorf("设置里不应再有 %s: %s", gone, body)
+			}
+		}
 		if got["judge_endpoint"] != nil {
 			t.Errorf("judge_endpoint 应为 null: %v", got["judge_endpoint"])
 		}
@@ -190,23 +192,19 @@ func legacyFixture(t *testing.T, e *baseline.Env) {
 				t.Errorf("策略版本 %d 的内容哈希改变: %s → %s", id, sum, after[id])
 			}
 		}
-		// 权限模型切换（2026-11-20，§16.5）在启动时写一个新策略版本：去掉旧字段（含旧形状的 model_endpoint），旧版本原样保留。
+		// 权限模型切换（2026-11-20，§16.5）在启动时写一个新策略版本，按新结构写出：旧端点段（连同其中的密钥）随之去掉，
+		// 只留判断端点的迁移（switchJudgeOnly）见最新一版已干净就不再写。旧版本原样保留。
 		if len(after) != len(want)+1 {
 			t.Errorf("升级只应新增切换写的那一个策略版本: %d → %d", len(want), len(after))
 		}
-		if latest := latestPolicyDoc(t, fx.Home); strings.Contains(latest, `"model_endpoint"`) || !strings.Contains(latest, "generate_endpoint") {
-			t.Errorf("切换后的策略版本应是新形状: %s", latest)
+		if latest := latestPolicyDoc(t, fx.Home); strings.Contains(latest, `"model_endpoint"`) || strings.Contains(latest, `"generate_endpoint"`) || strings.Contains(latest, endpoint.URL) {
+			t.Errorf("升级后的策略版本不应再带已取消的端点段: %s", latest)
 		}
 	})
 
-	t.Run("ACT-EPC-06 本人在 Web 保存后写成新字段，旧版本不变", func(t *testing.T) {
-		_, body := k.do("GET", "/v1/settings/model-endpoints", "")
-		got := jsonMap(t, body)
-		save := map[string]any{"generate_endpoint": stripResponseOnly(sub(got, "generate_endpoint"))}
-		if j := sub(got, "judge_endpoint"); j != nil {
-			save["judge_endpoint"] = stripResponseOnly(j)
-		}
-		if code, b := k.do("PUT", "/v1/settings/model-endpoints", mustJSON(save)); code != 200 {
+	t.Run("ACT-EPC-06 本人在 Web 保存判断端点后写成新版本，旧版本不变", func(t *testing.T) {
+		j := map[string]any{"url": "http://127.0.0.1:1/judge", "protocol": "probability-judgment/1", "locality": "local"}
+		if code, b := k.do("PUT", "/v1/settings/model-endpoints", mustJSON(map[string]any{"judge_endpoint": j})); code != 200 {
 			t.Fatalf("保存: %d %s", code, b)
 		}
 		after := policyVersions(t, fx.Home)
@@ -219,40 +217,32 @@ func legacyFixture(t *testing.T, e *baseline.Env) {
 			}
 		}
 		latest := latestPolicyDoc(t, fx.Home)
-		if !strings.Contains(latest, "generate_endpoint") || strings.Contains(latest, "screening_timeout_ms") {
-			t.Errorf("新版本应有 generate_endpoint、不再有 screening_timeout_ms: %s", latest)
+		if !strings.Contains(latest, "judge_endpoint") || strings.Contains(latest, "screening_timeout_ms") {
+			t.Errorf("新版本应有 judge_endpoint、不再有 screening_timeout_ms: %s", latest)
 		}
-		if strings.Contains(latest, `"model_endpoint"`) {
-			t.Errorf("新版本不应再有 model_endpoint: %s", latest)
+		if strings.Contains(latest, `"model_endpoint"`) || strings.Contains(latest, `"generate_endpoint"`) {
+			t.Errorf("新版本不应再有已取消的端点段: %s", latest)
 		}
 	})
 
-	t.Run("ACT-EPC-05 旧形状的 PUT 请求仍被接受", func(t *testing.T) {
-		j := map[string]any{"url": "http://127.0.0.1:1/judge", "protocol": "probability-judgment/1", "locality": "local"}
-		if code, b := k.do("PUT", "/v1/settings/model-endpoints", mustJSON(map[string]any{"judge_endpoint": j})); code != 200 {
-			t.Fatalf("设置判断端点 J: %d %s", code, b)
+	t.Run("ACT-EPC-05 写已取消的端点段被拒（400），配置不变", func(t *testing.T) {
+		_, before := k.do("GET", "/v1/settings/model-endpoints", "")
+		versions := len(policyVersions(t, fx.Home))
+		for _, body := range []string{
+			`{"model_endpoint": {"url": "http://127.0.0.1:2/v1", "model": "acc-model", "api_key": "k1"}}`,
+			`{"generate_endpoint": {"url": "http://127.0.0.1:2/v1", "model": "acc-model"}}`,
+			`{"generate_endpoint": null}`,
+		} {
+			code, b := k.do("PUT", "/v1/settings/model-endpoints", body)
+			if code != 400 || !strings.Contains(b, "judge endpoint") {
+				t.Errorf("PUT %s: %d %s，期望 400 并说明只留判断端点", body, code, b)
+			}
 		}
-		legacy := `{"model_endpoint": {"url": "http://127.0.0.1:2/v1", "model": "acc-model", "api_key": "k1"}}`
-		code, b := k.do("PUT", "/v1/settings/model-endpoints", legacy)
-		if code != 200 {
-			t.Fatalf("旧形状 PUT: %d %s", code, b)
+		if _, after := k.do("GET", "/v1/settings/model-endpoints", ""); after != before {
+			t.Errorf("被拒的写入改动了配置: %s → %s", before, after)
 		}
-		got := jsonMap(t, b)
-		g := sub(got, "generate_endpoint")
-		eq(t, "generate.url", g["url"], "http://127.0.0.1:2/v1")
-		eq(t, "generate.model", g["model"], "acc-model")
-		eq(t, "generate.locality", g["locality"], "external")
-		eq(t, "judge_endpoint 保持 J", sub(got, "judge_endpoint")["url"], "http://127.0.0.1:1/judge")
+		if n := len(policyVersions(t, fx.Home)); n != versions {
+			t.Errorf("被拒的写入不应新增策略版本: %d → %d", versions, n)
+		}
 	})
-}
-
-// stripResponseOnly 去掉只在响应里出现的字段（api_key_set），得到 Web 页面保存时提交的形状。
-func stripResponseOnly(m map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range m {
-		if k != "api_key_set" {
-			out[k] = v
-		}
-	}
-	return out
 }

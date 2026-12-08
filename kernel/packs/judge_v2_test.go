@@ -36,9 +36,10 @@ func TestRemovedFieldsRejectedWithNewSpelling(t *testing.T) {
 		want    []string
 	}{
 		{"confidence_threshold", judge("question_type: yes_no\non_undecided: yes\nconfidence_threshold: 0.7\n"), []string{"confidence_threshold", "band", "answer_by"}},
-		{"judge escalate_to", judge("question_type: yes_no\non_undecided: yes\nescalate_to: x\n"), []string{"escalate_to", "answer_by", "rule"}},
-		{"generate escalate_to", map[string]string{"g": "---\nagent: generate\nescalate_to: y\noutput_schema: {type: object}\n---\nq\n"}, []string{"escalate_to", "relay_to"}},
-		{"choice with need-explanation and no on_undecided", judge("question_type: choice\nchoices: [remind, 需要解释]\n"), []string{"on_undecided", "需要解释"}},
+		{"judge escalate_to", judge("question_type: yes_no\non_undecided: yes\nescalate_to: x\n"), []string{"escalate_to", "rule"}},
+		{"generate prompt", map[string]string{"g": "---\nagent: generate\n---\nq\n"}, []string{"generate is removed", "task prompt"}},
+		{"answer_by chat", judge("question_type: yes_no\non_undecided: yes\nanswer_by: [classifier, chat]\n"), []string{"answer_by", "chat is removed"}},
+		{"choice question", judge("question_type: choice\non_undecided: a\n"), []string{"yes_no"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -60,16 +61,12 @@ func TestJudgeFieldCombinations(t *testing.T) {
 	bad := []struct{ name, front, want string }{
 		{"missing on_undecided", "question_type: yes_no\n", "on_undecided"},
 		{"on_undecided maybe", "question_type: yes_no\non_undecided: maybe\n", "on_undecided"},
-		{"choice on_undecided outside choices", "question_type: choice\nchoices: [a, b]\non_undecided: c\n", "on_undecided"},
-		{"score on_undecided not a number", "question_type: score\non_undecided: high\n", "on_undecided"},
-		{"classifier on choice", "question_type: choice\nchoices: [a]\non_undecided: a\nanswer_by: [classifier]\n", "classifier"},
 		{"unknown backend", "question_type: yes_no\non_undecided: yes\nanswer_by: [mystery]\n", "mystery"},
 		{"empty answer_by", "question_type: yes_no\non_undecided: yes\nanswer_by: []\n", "answer_by"},
 		{"band low>high", "question_type: yes_no\non_undecided: yes\nband: {low: 0.7, high: 0.3}\n", "band"},
 		{"band out of range", "question_type: yes_no\non_undecided: yes\nband: {low: 1.2}\n", "band"},
 		{"empty band", "question_type: yes_no\non_undecided: yes\nband: {}\n", "band"},
-		{"band without classifier", "question_type: yes_no\non_undecided: yes\nanswer_by: [chat]\nband: {low: 0.1}\n", "band"},
-		{"single_shot without classifier", "question_type: yes_no\non_undecided: yes\nanswer_by: [chat]\nsingle_shot: true\n", "single_shot"},
+		{"chat only", "question_type: yes_no\non_undecided: yes\nanswer_by: [chat]\n", "chat is removed"},
 	}
 	for _, c := range bad {
 		t.Run(c.name, func(t *testing.T) {
@@ -79,58 +76,29 @@ func TestJudgeFieldCombinations(t *testing.T) {
 			}
 		})
 	}
-	ok := "question_type: yes_no\nanswer_by: [classifier, chat]\nband: {low: 0.15, high: 0.60}\non_undecided: yes\ncriteria: 需要本人做事的算。\n"
+	ok := "question_type: yes_no\nanswer_by: [classifier]\nband: {low: 0.15, high: 0.60}\non_undecided: yes\ncriteria: 需要本人做事的算。\n"
 	if got := validate(t, v2Head, judge(ok)); got != "" {
 		t.Fatalf("compliant template rejected: %s", got)
 	}
 }
 
-// 缺省与单端 band：yes_no 缺省 [classifier, chat]，其余 [chat]；只写一端时另一端取相同的值。
+// 缺省与单端 band：answer_by 缺省 [classifier]；只写一端时另一端取相同的值。
 func TestJudgeDefaultsAndOneSidedBand(t *testing.T) {
 	dir := t.TempDir()
 	writePack(t, dir, map[string]string{
-		"pack.yaml":        v2Head,
-		"prompts/yn.md":    "---\nagent: judge\nquestion_type: yes_no\nband: {low: 0.2}\non_undecided: \"no\"\n---\nq\n",
-		"prompts/ch.md":    "---\nagent: judge\nquestion_type: choice\nchoices: [a, b]\non_undecided: b\n---\nq\n",
-		"prompts/score.md": "---\nagent: judge\nquestion_type: score\non_undecided: 3\n---\nq\n",
+		"pack.yaml":     v2Head,
+		"prompts/yn.md": "---\nagent: judge\nquestion_type: yes_no\nband: {low: 0.2}\non_undecided: \"no\"\n---\nq\n",
 	})
 	p, err := Validate(dir, newKinds().CheckSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	yn, ch := p.Prompts["yn"].Meta, p.Prompts["ch"].Meta
-	if strings.Join(yn.AnswerBy, ",") != "classifier,chat" || strings.Join(ch.AnswerBy, ",") != "chat" {
-		t.Errorf("answer_by defaults: %v %v", yn.AnswerBy, ch.AnswerBy)
+	yn := p.Prompts["yn"].Meta
+	if strings.Join(yn.AnswerBy, ",") != "classifier" {
+		t.Errorf("answer_by default: %v", yn.AnswerBy)
 	}
 	if *yn.Band.Low != 0.2 || *yn.Band.High != 0.2 {
 		t.Errorf("one-sided band = %v %v", *yn.Band.Low, *yn.Band.High)
-	}
-}
-
-// ACT-PACK-09：relay_to 只能由生成型指向任务型。
-func TestRelayToOnlyGenerateToTask(t *testing.T) {
-	gen := func(relay string) string {
-		return "---\nagent: generate\nrelay_to: " + relay + "\noutput_schema: {type: object}\n---\nq\n"
-	}
-	task := "---\nagent: task\n---\nt\n"
-	cases := []struct {
-		name    string
-		prompts map[string]string
-		want    string // 空表示应通过
-	}{
-		{"judge with relay_to", judge("question_type: yes_no\non_undecided: yes\nrelay_to: t\n"), "relay_to"},
-		{"generate to generate", map[string]string{"g": gen("g2"), "g2": gen("t"), "t": task}, "task"},
-		{"generate to missing", map[string]string{"g": gen("nope")}, "nope"},
-		{"task with relay_to", map[string]string{"t": "---\nagent: task\nrelay_to: t\n---\nt\n"}, "relay_to"},
-		{"generate to task", map[string]string{"g": gen("t"), "t": task}, ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := validate(t, v2Head, c.prompts)
-			if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
-				t.Fatalf("want %q, got %q", c.want, got)
-			}
-		})
 	}
 }
 
@@ -210,7 +178,7 @@ func TestV01OverridePackRejectedBuiltinWinsThenRepaired(t *testing.T) {
 	}
 
 	// 按提示改成新写法并改 band，重新生效。
-	fixed := "---\nagent: judge\nquestion_type: yes_no\nanswer_by: [classifier, chat]\nband: {low: 0.10, high: 0.50}\non_undecided: yes\n---\n这条值得看吗 {item_id}\n"
+	fixed := "---\nagent: judge\nquestion_type: yes_no\nanswer_by: [classifier]\nband: {low: 0.10, high: 0.50}\non_undecided: yes\n---\n这条值得看吗 {item_id}\n"
 	writePack(t, data, map[string]string{"inbound-triage/prompts/triage.md": fixed})
 	if _, err := l.Load(); err != nil {
 		t.Fatal(err)
@@ -268,7 +236,7 @@ func TestBuiltinJudgeTemplatesUseV2Fields(t *testing.T) {
 		p, _ := l.Get(w.pack)
 		m := p.Prompts[w.name].Meta
 		if m.Agent != "judge" || m.QuestionType != "yes_no" || m.Band == nil || *m.Band.Low != w.low || *m.Band.High != w.high ||
-			m.OnUndecided != w.onUndecided || m.SingleShot != w.singleShot || m.Criteria == "" || strings.Join(m.AnswerBy, ",") != "classifier,chat" {
+			m.OnUndecided != w.onUndecided || m.SingleShot != w.singleShot || m.Criteria == "" || strings.Join(m.AnswerBy, ",") != "classifier" {
 			t.Errorf("%s/%s = %+v", w.pack, w.name, m)
 		}
 	}

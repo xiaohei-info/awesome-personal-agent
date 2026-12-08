@@ -83,23 +83,14 @@ type Outcall struct {
 // 与初筛不同，它出健康类投递（notify.go），同时进"模型不可用"。
 const FollowupKind = "followup"
 
-// ModelIssue 是一次模型调用失败或超时（含 web_only 初筛、跟进判断、起草）。Endpoint 是它所属的端点（EndpointJudge 或
-// EndpointGenerate）；该端点此后有任一次成功的真实调用或探测通过即清除（见 recovered）。
+// ModelIssue 是一次判断调用失败或超时（web_only 初筛、跟进判断）；判断端点此后有任一次成功的真实调用或探测通过即清除（见 recovered）。
 type ModelIssue struct {
-	Seq      int64
-	Kind     string
-	Object   string
-	Reason   string
-	Endpoint string
-	template string // 写入点记下的提示词模板，用来归端点
-	at       time.Time
+	Seq    int64
+	Kind   string
+	Object string
+	Reason string
+	at     time.Time
 }
-
-// 模型告警所属的端点（ModelIssue.Endpoint），与 Run 的 category 同值。
-const (
-	EndpointJudge    = string(domain.RunJudge)
-	EndpointGenerate = string(domain.RunGenerate)
-)
 
 // OtherAlert 是没有专属信号的 health.alert（规则动作失败、运行没拉起等）。Code 与 Params 是"动作没能完成"的稳定类别码
 // （domain.NoticeCode）与机制参数，Item 是受影响的事项，Dropped 表示规则建的那一份已被收掉；升级前的告警这几项为空。
@@ -138,7 +129,7 @@ type ReceiptFailure struct {
 	at         time.Time
 }
 
-// 模型端点现状（View.Endpoint）。
+// 判断端点现状（View.Judge、View.Endpoint）。
 const (
 	EndpointNotConfigured = "not_configured" // 没有配置，而有事件在等它
 	EndpointFailing       = "failing"        // 最近一次调用在全部重试后仍失败，之后没有成功
@@ -154,11 +145,9 @@ type View struct {
 	AgentsMDDrift    []agentsmd.OpenDrift
 	PackRejections   []packs.Rejection
 	ModelUnavailable []ModelIssue
-	// Endpoint 是模型端点现状，空表示正常（或没有配置、也没有事件在等它）；计入"模型不可用"。
-	Endpoint string
-	// Judge 与 Generate 是判断端点与生成端点各自的现状（空、EndpointNotConfigured、EndpointFailing、EndpointPaused）；
-	// Endpoint 取其中较差的，暂停时为空。
-	Judge, Generate string
+	// Judge 是判断端点的现状（空、EndpointNotConfigured、EndpointFailing、EndpointPaused）；
+	// Endpoint 同它，只是暂停时为空：空表示正常（或没有配置、也没有事件在等它），非空计入"模型不可用"。
+	Judge, Endpoint string
 	// Unjudged 是未判定积压（disposition 为 unjudged），单独一个提醒级信号；Expired 是已过期、不计入积压的条数。
 	Unjudged        []domain.SourceEvent
 	Expired         int
@@ -221,10 +210,10 @@ func Collect(tx *store.Tx, o Options) (View, error) {
 	if v.Expired, err = runner.CountExpired(tx); err != nil {
 		return View{}, err
 	}
-	if v.Judge, v.Generate, v.Endpoint, err = endpoint(tx, v.Unjudged); err != nil {
+	if v.Judge, v.Endpoint, err = endpoint(tx, v.Unjudged); err != nil {
 		return View{}, err
 	}
-	if v.ModelUnavailable, v.RuleFallbacks, v.ReceiptFailures, v.OtherAlerts, v.ClockLags, err = alerts(tx, healthAlerts, now, o.Packs); err != nil {
+	if v.ModelUnavailable, v.RuleFallbacks, v.ReceiptFailures, v.OtherAlerts, v.ClockLags, err = alerts(tx, healthAlerts, now); err != nil {
 		return View{}, err
 	}
 	after := o.DelegationStallAfter
@@ -240,51 +229,35 @@ func Collect(tx *store.Tx, o Options) (View, error) {
 	return v, nil
 }
 
-// endpoint 判定两个端点的现状：生成端点调用持续失败总是异常；某个端点没有配置只在有事件因此未判定时才算异常（不用模型是允许的，§5.6）。
-// 判断端点的故障由 direct 记在 direct_judge_health：分类端点整批失败后即使对话端点定案也要报（§8.8）。
-// 本人暂停了模型时两者都是 EndpointPaused，不算异常：暂停前留下的故障标记要等恢复后的调用来清除。
-func endpoint(tx *store.Tx, backlog []domain.SourceEvent) (judge, generate, worst string, err error) {
+// endpoint 判定判断端点的现状：调用持续失败（direct 记在 direct_judge_health）是异常；没有配置只在有事件因此未判定时才算异常
+// （不用模型是允许的，§5.6）。本人暂停了模型时是 EndpointPaused，不算异常：暂停前留下的故障标记要等恢复后的调用来清除。
+func endpoint(tx *store.Tx, backlog []domain.SourceEvent) (judge, worst string, err error) {
 	_, pol, err := policy.Current(tx)
 	if err != nil {
-		return "", EndpointFailing, EndpointFailing, err
+		return EndpointFailing, EndpointFailing, err
 	}
 	if pol.ModelsPaused {
-		return EndpointPaused, EndpointPaused, "", nil
+		return EndpointPaused, "", nil
 	}
-	h, err := direct.HealthIn(tx)
-	if err != nil {
-		return "", EndpointFailing, EndpointFailing, err
-	}
-	if h.Unavailable {
-		generate = EndpointFailing
-	}
+	configured := pol.JudgeEndpoint != nil && pol.JudgeEndpoint.URL != ""
 	jh, err := direct.JudgeHealthIn(tx)
 	if err != nil {
-		return EndpointFailing, generate, EndpointFailing, err
+		return EndpointFailing, EndpointFailing, err
 	}
 	// 判断端点可选：撤掉之后旧故障记录不再报，否则没有调用能把它清掉。
-	if jh.Unavailable && pol.JudgeEndpoint != nil && pol.JudgeEndpoint.URL != "" {
-		judge = EndpointFailing
+	if jh.Unavailable && configured {
+		return EndpointFailing, EndpointFailing, nil
 	}
-	waiting := false
+	if configured {
+		return "", "", nil
+	}
 	for _, e := range backlog {
 		// 外发范围未选择、放回积压的事件与端点有没有配置无关；v0.1 的 undecided 按 model_unavailable 对待
 		if e.UnjudgedReason != domain.UnjudgedOutboundUnset && e.UnjudgedReason != domain.UnjudgedRestored {
-			waiting = true
-			break
+			return EndpointNotConfigured, EndpointNotConfigured, nil
 		}
 	}
-	if waiting && (pol.JudgeEndpoint == nil || pol.JudgeEndpoint.URL == "") {
-		judge = EndpointNotConfigured
-	}
-	if waiting && generate == "" && (pol.GenerateEndpoint.URL == "" || pol.GenerateEndpoint.Model == "") {
-		generate = EndpointNotConfigured
-	}
-	worst = generate
-	if judge == EndpointFailing || (judge != "" && worst == "") {
-		worst = judge
-	}
-	return judge, generate, worst, nil
+	return "", "", nil
 }
 
 func sourceFailures(tx *store.Tx) ([]SourceFailure, error) {
@@ -380,27 +353,26 @@ func queueHealth(s proc.QueueStat) QueueHealth {
 }
 
 // alerts 一遍读完 health.alert 并按来源分到各信号，分类只在这里（熔断由 chain.Trips 读，来源与能力包各有专属信号）：
-// 模型调用失败（kind=screening、followup、decision-card）→ 模型不可用，所属端点之后成功即清除；规则回退 observe，之后该规则切过模式即清除；
+// 判断调用失败（kind=screening、followup）→ 模型不可用，判断端点之后成功即清除；已取消的起草留下的告警（kind=decision-card）不再算；规则回退 observe，之后该规则切过模式即清除；
 // 回执与捕获被拒（kind=receipt）→ 回执与捕获失败，同凭据同命令成功或事项已终结即清除，没有事项的过了 StaleAfter 清除；其余 → 通用告警，对象已处理或过了 StaleAfter 即清除。
 // es is every health.alert in order (readAlerts).
-func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time, ph PackHealth) (model []ModelIssue, rules []RuleFallback, receipts []ReceiptFailure, other []OtherAlert, lags []ClockLag, err error) {
+func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time) (model []ModelIssue, rules []RuleFallback, receipts []ReceiptFailure, other []OtherAlert, lags []ClockLag, err error) {
 	for _, en := range es {
 		e := en.Event
 		if en.Tombstone { // 对象已物理删除，告警内容没了，不再算现状
 			continue
 		}
 		var p struct {
-			Kind     string            `json:"kind"`
-			Rule     string            `json:"rule"`
-			Template string            `json:"template"`
-			Command  string            `json:"command"`
-			Exit     int               `json:"exit"`
-			Code     domain.Code       `json:"code"`
-			Reason   string            `json:"reason"`
-			Why      string            `json:"why"`
-			Params   map[string]string `json:"params"`
-			Item     string            `json:"item"`
-			Dropped  bool              `json:"dropped"`
+			Kind    string            `json:"kind"`
+			Rule    string            `json:"rule"`
+			Command string            `json:"command"`
+			Exit    int               `json:"exit"`
+			Code    domain.Code       `json:"code"`
+			Reason  string            `json:"reason"`
+			Why     string            `json:"why"`
+			Params  map[string]string `json:"params"`
+			Item    string            `json:"item"`
+			Dropped bool              `json:"dropped"`
 		}
 		_ = json.Unmarshal(e.Payload, &p)
 		switch {
@@ -409,8 +381,9 @@ func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time, ph PackHealth) (mo
 			if e.At.After(now.Add(-ClockLagClearAfter)) {
 				lags = append(lags, ClockLag{Seq: e.Seq, Timer: e.Object, At: e.At})
 			}
-		case p.Kind == ScreeningKind || p.Kind == FollowupKind || p.Kind == DraftKind:
-			model = append(model, ModelIssue{Seq: e.Seq, Kind: p.Kind, Object: e.Object, Reason: e.Reason, template: p.Template, at: e.At})
+		case p.Kind == DraftKind:
+		case p.Kind == ScreeningKind || p.Kind == FollowupKind:
+			model = append(model, ModelIssue{Seq: e.Seq, Kind: p.Kind, Object: e.Object, Reason: e.Reason, at: e.At})
 		case p.Kind == command.ReceiptKind:
 			if p.Code == "" {
 				if p.Code, err = rejectionCode(tx, e.Object, e.Seq); err != nil {
@@ -425,7 +398,7 @@ func alerts(tx *store.Tx, es []eventlog.Entry, now time.Time, ph PackHealth) (mo
 				Params: p.Params, Item: p.Item, Dropped: p.Dropped, at: e.At})
 		}
 	}
-	if model, err = recovered(tx, model, ph); err == nil {
+	if model, err = recovered(tx, model); err == nil {
 		if receipts, err = receiptsOpen(tx, receipts, now); err == nil {
 			if rules, err = fallbacksOpen(tx, rules); err == nil {
 				other, err = othersOpen(tx, other, now)
@@ -635,78 +608,32 @@ func orElse(a, b string) string {
 	return b
 }
 
-// recovered 去掉已恢复的模型告警：每条告警先归到端点（模板的 agent 类型：judge → 判断端点，generate → 生成端点；
-// 没有配判断端点时判断型由对话端点即生成端点作答），该端点在告警之后有任一次成功的真实调用（复用缓存不算）或探测通过即清除。
-// 不再要求"同一模板再成功一次"：起草、初筛逐事项只做一次，那件事未必会再发生。model 按序号升序。
-func recovered(tx *store.Tx, model []ModelIssue, ph PackHealth) ([]ModelIssue, error) {
+// recovered 去掉已恢复的判断告警：判断端点在告警之后有任一次成功的真实调用（复用缓存不算）或探测通过即清除。
+// 不再要求"同一模板再成功一次"：初筛、跟进逐事项只做一次，那件事未必会再发生。model 按序号升序。
+func recovered(tx *store.Tx, model []ModelIssue) ([]ModelIssue, error) {
 	if len(model) == 0 {
 		return nil, nil
 	}
-	_, pol, err := policy.Current(tx)
-	if err != nil {
-		return nil, err
-	}
-	judgeOn := pol.JudgeEndpoint != nil && pol.JudgeEndpoint.URL != ""
-	agents := templateAgents(ph)
-	seqs, ats, err := lastSuccess(tx, model[0].Seq)
+	seq, at, err := lastSuccess(tx, model[0].Seq)
 	if err != nil {
 		return nil, err
 	}
 	var open []ModelIssue
 	for _, m := range model {
-		m.Endpoint = attribute(m, agents, judgeOn)
-		if seqs[m.Endpoint] <= m.Seq && !ats[m.Endpoint].After(m.at) {
+		if seq <= m.Seq && !at.After(m.at) {
 			open = append(open, m)
 		}
 	}
 	return open, nil
 }
 
-// templateAgents 取已加载包里各提示词模板的 agent 类型；加载器不可用时为空，由 attribute 按告警的 kind 兜底。
-func templateAgents(ph PackHealth) map[string]string {
-	l, ok := ph.(interface{ List() []*packs.Pack })
-	if !ok {
-		return nil
-	}
-	out := map[string]string{}
-	for _, p := range l.List() {
-		for name, pr := range p.Prompts {
-			if _, dup := out[name]; !dup {
-				out[name] = pr.Meta.Agent
-			}
-		}
-	}
-	return out
-}
-
-func attribute(m ModelIssue, agents map[string]string, judgeOn bool) string {
-	agent := agents[m.template]
-	if agent == "" { // 模板不在已加载的包里：初筛与跟进推迟（已取消，升级前留下的告警）是判断型，其余起草是生成型
-		agent = EndpointGenerate
-		if m.Kind == ScreeningKind || m.Kind == FollowupKind {
-			agent = EndpointJudge
-		}
-	}
-	if agent == EndpointJudge && judgeOn {
-		return EndpointJudge
-	}
-	return EndpointGenerate
-}
-
-// lastSuccess 取两个端点各自最近一次成功：序号 after 之后成功的 run.finished（生成型调用、探测通过、
-// 写明由哪一级定案的判断）的最大序号，以及判断记录里由分类端点（判断端点）或对话端点（生成端点）定案的最近时刻（记录没有序号）。
-// Reads newest first and stops once both endpoints have a success or the scan reaches after.
-func lastSuccess(tx *store.Tx, after int64) (seqs map[string]int64, ats map[string]time.Time, err error) {
-	seqs, ats = map[string]int64{}, map[string]time.Time{}
-	note := func(ep string, seq int64) {
-		if _, ok := seqs[ep]; !ok { // newest first: the first success seen is the latest
-			seqs[ep] = seq
-		}
-	}
-	for before := int64(0); len(seqs) < 2; {
+// lastSuccess 取判断端点最近一次成功：序号 after 之后成功的 run.finished（探测通过、写明由分类端点定案的判断）的最大序号，
+// 以及判断记录里由分类端点定案的最近时刻（记录没有序号）。从新到旧读，读到第一条成功或读过 after 即停。
+func lastSuccess(tx *store.Tx, after int64) (seq int64, at time.Time, err error) {
+	for before := int64(0); seq == 0; {
 		es, err := eventlog.QueryBefore(tx, eventlog.Filter{Type: domain.EvRunFinished}, before, 500)
 		if err != nil {
-			return nil, nil, err
+			return 0, time.Time{}, err
 		}
 		done := len(es) == 0
 		for _, en := range es {
@@ -726,58 +653,44 @@ func lastSuccess(tx *store.Tx, after int64) (seqs map[string]int64, ats map[stri
 			if en.Tombstone || json.Unmarshal(e.Payload, &p) != nil || p.State != string(domain.RunSucceeded) || p.Reused {
 				continue
 			}
-			switch {
-			case p.Category == EndpointGenerate, p.Category == EndpointJudge && p.DecidedBy == record.DecidedChat:
-				note(EndpointGenerate, e.Seq)
-			case p.Category == EndpointJudge && (p.Probe || p.DecidedBy == record.DecidedClassifier):
-				note(EndpointJudge, e.Seq)
+			if p.Category == string(domain.RunJudge) && (p.Probe || p.DecidedBy == record.DecidedClassifier) {
+				seq = e.Seq
+				break
 			}
 		}
 		if done {
 			break
 		}
 	}
-	for ep, by := range map[string]string{EndpointJudge: record.DecidedClassifier, EndpointGenerate: record.DecidedChat} {
-		if ats[ep], err = record.LatestDecided(tx, by); err != nil {
-			return nil, nil, err
-		}
-	}
-	return seqs, ats, nil
+	at, err = record.LatestDecided(tx, record.DecidedClassifier)
+	return seq, at, err
 }
 
-// ProbeClears 报告端点 ep（EndpointJudge 或 EndpointGenerate）有没有要由探测通过来清除的故障：端点故障标记，或归它的未恢复告警。
-func ProbeClears(tx *store.Tx, ph PackHealth, ep string) (bool, error) {
-	judge, generate, _, err := endpoint(tx, nil)
+// ProbeClears 报告判断端点有没有要由探测通过来清除的故障：端点故障标记，或未恢复的判断告警。
+func ProbeClears(tx *store.Tx) (bool, error) {
+	judge, _, err := endpoint(tx, nil)
 	if err != nil {
 		return false, err
 	}
-	if (ep == EndpointJudge && judge == EndpointFailing) || (ep == EndpointGenerate && generate == EndpointFailing) {
+	if judge == EndpointFailing {
 		return true, nil
 	}
 	es, err := readAlerts(tx)
 	if err != nil {
 		return false, err
 	}
-	model, _, _, _, _, err := alerts(tx, es, clock.Now(), ph)
-	if err != nil {
-		return false, err
-	}
-	for _, m := range model {
-		if m.Endpoint == ep {
-			return true, nil
-		}
-	}
-	return false, nil
+	model, _, _, _, _, err := alerts(tx, es, clock.Now())
+	return len(model) > 0, err
 }
 
-// RecordProbe 在本人测试已保存的端点或自检通过后调用：有要清除的故障时经 direct 记下探测通过（清端点故障标记、留一条 run.finished），
+// RecordProbe 在本人测试已保存的判断端点或自检通过后调用：有要清除的故障时经 direct 记下探测通过（清端点故障标记、留一条 run.finished），
 // 没有时什么也不写，查看自检不会每次都留痕。
-func RecordProbe(tx *store.Tx, ph PackHealth, ep string, actor domain.Actor, at time.Time) error {
-	ok, err := ProbeClears(tx, ph, ep)
+func RecordProbe(tx *store.Tx, actor domain.Actor, at time.Time) error {
+	ok, err := ProbeClears(tx)
 	if err != nil || !ok {
 		return err
 	}
-	return direct.RecordProbe(tx, ep, actor, at)
+	return direct.RecordProbe(tx, actor, at)
 }
 
 // StalledDelegation 是一个超过 delegation_stall_after 没有回执或进展的委派子事项（修复入口：任务委派页）。

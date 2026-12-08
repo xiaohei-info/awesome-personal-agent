@@ -17,8 +17,11 @@ const autoRule = "acc-inbound/source_rules/acc-auto"
 // setModel 在 Web 设置里写模型端点；endpoint 为空表示清除。
 func (k *kit) setModel(endpoint string) {
 	k.t.Helper()
-	body, _ := json.Marshal(map[string]any{"generate_endpoint": map[string]any{
-		"url": endpoint, "model": "acc-model", "api_key": "stub-key", "locality": "local"}})
+	var ep any // 空串：清除判断端点
+	if endpoint != "" {
+		ep = map[string]any{"url": endpoint, "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"}
+	}
+	body, _ := json.Marshal(map[string]any{"judge_endpoint": ep})
 	k.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
 }
 
@@ -57,7 +60,7 @@ func (k *kit) unjudgedBacklog() int {
 
 func (k *kit) stubRequestsAbout(subject string) int {
 	n := 0
-	for _, r := range k.ModelStub.Requests() {
+	for _, r := range k.Cls.Batches() {
 		if strings.Contains(r.BodyText, subject) {
 			n++
 		}
@@ -127,12 +130,12 @@ func TestFlowTriageFailure(t *testing.T) {
 		if noModel.Disposition != "unjudged" || noModel.Item != "" {
 			t.Fatalf("无模型端点应记 unjudged、不进建议流: %+v", noModel)
 		}
-		if n := len(k.ModelStub.Requests()); n != 0 {
-			t.Errorf("端点已清除，MODEL_STUB 不应有请求，实际 %d", n)
+		if n := len(k.Cls.Batches()); n != 0 {
+			t.Errorf("端点已清除，判断端点不应有请求，实际 %d", n)
 		}
 
-		k.ModelStub.SetDefault(modelstub.Reply{Status: 500})
-		k.setModel(k.ModelStub.URL()) // 恢复端点，但模型返回 500
+		k.Cls.SetFault(modelstub.ClsFault{Status: 500})
+		k.setModel(k.Cls.URL()) // 恢复端点，但模型返回 500
 		model500 = k.settled(k.emit("comment.created", "模型返回500时的评论"))
 		if model500.Disposition != "unjudged" || model500.Item != "" {
 			t.Fatalf("模型 500 应记 unjudged、不进建议流: %+v", model500)
@@ -157,8 +160,9 @@ func TestFlowTriageFailure(t *testing.T) {
 	})
 
 	k.step("ACT-TRI-02 手动转建议", func(t *testing.T) {
-		k.ModelStub.SetDefault(modelstub.Reply{Content: `{"choice":"task","confidence":0.9}`})
-		before, reqs := k.itemCount(), len(k.ModelStub.Requests())
+		k.Cls.SetFault(modelstub.ClsFault{})
+		k.Cls.SetDefaultPYes(0.9)
+		before, reqs := k.itemCount(), len(k.Cls.Batches())
 		k.webOK("POST", "/v1/source-events/"+noModel.ID+"/propose", `{}`, 200)
 		var ev SrcEvent
 		for _, e := range k.events() {
@@ -175,14 +179,14 @@ func TestFlowTriageFailure(t *testing.T) {
 		if k.itemCount() != before+1 {
 			t.Errorf("应恰好多一个事项")
 		}
-		if len(k.ModelStub.Requests()) != reqs {
+		if len(k.Cls.Batches()) != reqs {
 			t.Error("手动转建议不再判断，不应调用模型")
 		}
 	})
 
 	k.step("ACT-TRI-03 确定性规则不需要模型", func(t *testing.T) {
 		k.setModel("")
-		reqs := len(k.ModelStub.Requests())
+		reqs := len(k.Cls.Batches())
 		ev := k.settled(k.emit("issue.opened", "规则直接映射的事件"))
 		if ev.Disposition != "proposed" || ev.Item == "" {
 			t.Fatalf("命中 then: proposed 的规则应照常进建议流: %+v", ev)
@@ -191,7 +195,7 @@ func TestFlowTriageFailure(t *testing.T) {
 		if it.Kind != "task" || it.Project != k.Projects["acc-work"] || it.Phase != "proposed" {
 			t.Errorf("kind 和项目应由规则给出: %+v", it)
 		}
-		if len(k.ModelStub.Requests()) != reqs {
+		if len(k.Cls.Batches()) != reqs {
 			t.Error("规则命中不应调用模型")
 		}
 	})

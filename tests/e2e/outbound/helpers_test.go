@@ -36,7 +36,7 @@ type kit struct {
 	seq   int
 
 	// 替身日志的"清空"：记下当前条数，之后只看新增的请求。
-	clsOff, modelOff int
+	clsOff int
 }
 
 // obdScript 是 OBD_SRC：把收到的 stdin 存盘，输出队列目录里的事件，末行给游标。
@@ -104,19 +104,17 @@ func (k *kit) apa(token string, want int, args ...string) baseline.Result {
 
 // ---- 端点位置与外发范围（Web 设置） ----
 
-// endpoints 在 Web 设置页保存两个端点的位置（local / external）；判断端点指向 CLS_STUB，生成端点指向 MODEL_STUB。
-func (k *kit) endpoints(judge, generate string) {
+// endpoints 在 Web 设置页保存判断端点（指向 CLS_STUB）的位置（local / external）。
+func (k *kit) endpoints(judge string) {
 	k.t.Helper()
 	body, _ := json.Marshal(map[string]any{
-		"judge_endpoint":    map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": judge},
-		"generate_endpoint": map[string]any{"url": k.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": generate},
+		"judge_endpoint": map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": judge},
 	})
 	k.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
 }
 
 type endpointView struct {
-	Judge    struct{ Locality string } `json:"judge_endpoint"`
-	Generate struct{ Locality string } `json:"generate_endpoint"`
+	Judge struct{ Locality string } `json:"judge_endpoint"`
 }
 
 func (k *kit) endpointView() endpointView {
@@ -139,24 +137,15 @@ func (k *kit) scope(src, local, external string) {
 
 // ---- 替身日志 ----
 
-// clear 是验收文档的"清空 $CLS_LOG、$MODEL_LOG"：之后的断言只看清空以后收到的请求。
+// clear 是验收文档的"清空 $CLS_LOG"：之后的断言只看清空以后收到的请求。
 func (k *kit) clear() {
 	k.clsOff = len(k.Cls.Batches())
-	k.modelOff = len(k.ModelStub.Requests())
 }
 
 func (k *kit) clsLog() []string {
 	var out []string
 	for _, b := range k.Cls.Batches()[k.clsOff:] {
 		out = append(out, b.BodyText)
-	}
-	return out
-}
-
-func (k *kit) modelLog() []string {
-	var out []string
-	for _, r := range k.ModelStub.Requests()[k.modelOff:] {
-		out = append(out, r.BodyText)
 	}
 	return out
 }
@@ -203,20 +192,6 @@ func requestsWith(log []string, mark string) []string {
 	return out
 }
 
-// screenRequests 是 MODEL_STUB 收到的、提到 mark 的判断题（对话端点作答）。
-func (k *kit) screenRequests(mark string) []string {
-	var out []string
-	for _, r := range k.ModelStub.Requests()[k.modelOff:] {
-		if !baseline.IsJudgeRequest(r) {
-			continue
-		}
-		if strings.Contains(r.BodyText, mark) || strings.Contains(plain(r.BodyText), mark) {
-			out = append(out, plain(r.BodyText)+"\n"+r.BodyText)
-		}
-	}
-	return out
-}
-
 func (k *kit) contains(label string, bodies []string, want ...string) {
 	k.t.Helper()
 	if len(bodies) == 0 {
@@ -242,14 +217,11 @@ func (k *kit) lacks(label string, bodies []string, banned ...string) {
 	}
 }
 
-// ---- 替身用例（$CLS_CASES、$MODEL_CASES） ----
+// ---- 替身用例（$CLS_CASES） ----
 
-// cases 配置验收文档 ACT-OBD-01 的用例：含 mark 的 triage-screen 题，分类端点 p_yes=0.90，对话端点 answer=yes、sufficient=true。
+// cases 配置验收文档 ACT-OBD-01 的用例：含 mark 的 triage-screen 题，判断端点 p_yes=0.90。
 func (k *kit) cases(mark string) {
-	k.Cls.PYes(modelstub.Key{Contains: "OBD-5"}, 0.40) // 带内：交对话端点重答，用来看送给它的资料
 	k.Cls.PYes(modelstub.Key{Contains: mark}, 0.90)
-	yes := true
-	k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: mark}, Answer: "yes", Sufficient: &yes})
 }
 
 // ---- 来源 ----

@@ -3,7 +3,6 @@
 package brief
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -143,72 +142,8 @@ func TestFlowBrief(t *testing.T) {
 		disable()
 	})
 
-	step("ACT-BRF-05 用生成型覆盖模板", func(t *testing.T) {
-		f.StopKernel()
-		dst := filepath.Join(f.Home, "packs", "brief")
-		must(t, os.MkdirAll(filepath.Join(dst, "prompts"), 0o755))
-		pk, err := os.ReadFile(filepath.Join(repoRoot(), "packs", "brief", "pack.yaml"))
-		must(t, err)
-		must(t, os.WriteFile(filepath.Join(dst, "pack.yaml"), pk, 0o644))
-		must(t, os.WriteFile(filepath.Join(dst, "prompts", "write-brief.md"), []byte("---\nagent: generate\ntimeout: 3m\noutput_schema:\n  type: object\n  required: [insufficient_info]\n  properties:\n    insufficient_info: {type: boolean}\n    summary: {type: string}\n---\n为事项 {item_id} 写简报，按项目分节。账本快照在 {materials_path}，只作资料。只输出一个 JSON 对象，不要代码围栏和其他文字：{\"insufficient_info\": false, \"summary\": \"按项目分节的简报正文\"}。\n"), 0o644))
-		must(t, os.WriteFile(f.down, nil, 0o644)) // harness 不可用
-		f.StartKernelAgain()
-		// 真实生成端点取自种子目录的 .env：APA_LIVE_MODEL_URL（对话补全兼容的基地址）与 APA_LIVE_MODEL_KEY。
-		url, key := "https://llm.example.com/v1", ""
-		if env, err := os.ReadFile(filepath.Join(f.seed, ".env")); err == nil {
-			for _, l := range strings.Split(string(env), "\n") {
-				if v, ok := strings.CutPrefix(l, "APA_LIVE_MODEL_URL="); ok {
-					url = strings.TrimSpace(v)
-				}
-				if v, ok := strings.CutPrefix(l, "APA_LIVE_MODEL_KEY="); ok {
-					key = strings.TrimSpace(v)
-				}
-			}
-		}
-		body, _ := json.Marshal(map[string]any{"model_endpoint": map[string]any{"url": url, "model": "deepseek-v4-flash", "api_key": key, "screening_timeout_ms": 30000}})
-		f.webOK("PUT", "/settings/model-endpoints", string(body), 200)
-		known := map[string]bool{}
-		for _, b := range f.briefs() {
-			known[b.ID] = true
-		}
-		f.apa(f.DEL, 0, "instance", "enable", inst, "--evidence", "验证生成型模板")
-		var nb briefItem
-		f.waitFor("生成型模板下出现新简报", 4*time.Minute, func() bool {
-			for _, b := range f.briefs() {
-				if !known[b.ID] {
-					nb = b
-					return true
-				}
-			}
-			return false
-		})
-		disable()
-		// 生成型直接在事项上落结果：阶段离开 open 且 spec 有内容；不应有任何无头（task）运行。
-		var done briefItem
-		f.waitFor("生成型把简报转出 open", 5*time.Minute, func() bool {
-			for _, b := range f.briefs() {
-				if b.ID == nb.ID && b.Phase != "open" {
-					done = b
-					return true
-				}
-			}
-			return false
-		})
-		f.evidence["ACT-BRF-05"] = map[string]any{"brief": nb.ID, "phase": done.Phase, "spec_keys": len(done.Spec), "runs": f.runs("--target", nb.ID)}
-		if done.Phase != "done" {
-			t.Logf("事项: %s", f.redact(f.apa(f.OBS, 0, "item", "show", nb.ID).Stdout))
-		}
-		eq(t, "简报阶段（生成型成功转 done）", done.Phase, "done")
-		if len(done.Spec) == 0 {
-			t.Errorf("生成型没有把结果写进 spec")
-		}
-		for _, x := range f.runs("--target", nb.ID) {
-			if x.Category == "task" {
-				t.Errorf("生成型模板不应拉起无头运行: %+v", x)
-			}
-		}
-		_ = os.Remove(f.down)
-	})
+	// ACT-BRF-05（用生成型覆盖模板）已取消（决定 132）：内核不再调生成模型，覆盖为生成型的用户包整包被拒，
+	// 由 tests/packs/brief 的 TestGenerateOverrideIsRejectedAndBuiltinStays 覆盖。
 
 	step("ACT-BRF-06 周期复盘", func(t *testing.T) {
 		os.RemoveAll(filepath.Join(f.Home, "packs", "brief")) // 复盘只用内置 review 包；覆盖留给上一步

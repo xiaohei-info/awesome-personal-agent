@@ -76,11 +76,10 @@ func TestFlowRunTiers(t *testing.T) {
 		_, sigs := k.health(k.OBS)
 		d, _ := sigs["model_unavailable"].Detail.(map[string]any)
 		eq(t, "model_unavailable.detail.judge", d["judge"], "not_configured")
-		eq(t, "model_unavailable.detail.generate", d["generate"], "not_configured")
 		if p := k.webOK("GET", "/packs", "", 200); !strings.Contains(p, `"name":"acc-tier"`) {
 			t.Error("acc-tier 包没有加载")
 		}
-		if k.Cls != nil || k.ModelStub != nil {
+		if k.Cls != nil {
 			t.Error("第一档实例不应有任何模型端点替身")
 		}
 	})

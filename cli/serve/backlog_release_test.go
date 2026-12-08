@@ -16,7 +16,7 @@ import (
 	ledgerfixture "github.com/xiaohei-info/awesome-personal-agent/tests/fixtures/ledger"
 )
 
-// ACT-BKL-09、ACT-BKL-10：升级后的合成账本上，本人配好两个端点、依次只跑规则、打分，再放开重判：
+// ACT-BKL-09、ACT-BKL-10：升级后的合成账本上，本人配好判断端点、依次只跑规则、打分，再放开重判：
 // 今天从积压新进入建议流的恰为 backlog_release_per_day（5）条，都是 [FX-HIGH]；输出 deferred 等于剩余积压；
 // 每个放回的事件各记一条 inbound.requeued（操作者是调用者）；同一天再放开只推迟不放行，积压数不变；缺本人原话被拒。
 func TestBacklogRejudgeOnUpgradedFixture(t *testing.T) {
@@ -29,16 +29,11 @@ func TestBacklogRejudgeOnUpgradedFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cls, chat := modelstub.NewCls(), modelstub.New()
+	cls := modelstub.NewCls()
 	defer cls.Close()
-	defer chat.Close()
 	cls.PYes(modelstub.Key{Contains: "[FX-HIGH]"}, 0.90)
-	cls.PYes(modelstub.Key{Contains: "[FX-MID]"}, 0.40)
+	cls.PYes(modelstub.Key{Contains: "[FX-MID]"}, 0.15)
 	cls.PYes(modelstub.Key{Contains: "[FX-LOW]"}, 0.05)
-	yes := true
-	chat.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "[FX-MID]"}, Answer: "no", Sufficient: &yes})
-	chat.Judge(modelstub.ChatJudge{Answer: "yes", Sufficient: &yes})
-	chat.SetDefault(modelstub.Reply{Content: `{"title":"起草标题","summary":"起草摘要","kind":"task","recommend":"accept","reason":"值得看"}`})
 	addr, stop := start(t, home)
 	defer stop()
 	base := "http://" + addr.String() + "/v1"
@@ -119,7 +114,7 @@ func TestBacklogRejudgeOnUpgradedFixture(t *testing.T) {
 		return
 	}
 	words := map[string]string{"X-APA-Session": "s1"} // 积压各步是一档：delegate 不要本人原话
-	ep := fmt.Sprintf(`{"judge_endpoint":{"url":%q,"protocol":"probability-judgment/1","locality":"local"},"generate_endpoint":{"url":%q,"model":"acc-model","api_key":"k","locality":"local"}}`, cls.URL(), chat.URL())
+	ep := fmt.Sprintf(`{"judge_endpoint":{"url":%q,"protocol":"probability-judgment/1","locality":"local"}}`, cls.URL())
 	req, _ := http.NewRequest("PUT", base+"/settings/model-endpoints", strings.NewReader(ep))
 	for _, c := range cookies {
 		req.AddCookie(c)
@@ -140,7 +135,7 @@ func TestBacklogRejudgeOnUpgradedFixture(t *testing.T) {
 	backlogBefore := len(events("unjudged,expired"))
 	cls.Reset() // 之后只看放开重判期间的批次
 	cls.PYes(modelstub.Key{Contains: "[FX-HIGH]"}, 0.90)
-	cls.PYes(modelstub.Key{Contains: "[FX-MID]"}, 0.40)
+	cls.PYes(modelstub.Key{Contains: "[FX-MID]"}, 0.15)
 	cls.PYes(modelstub.Key{Contains: "[FX-LOW]"}, 0.05)
 
 	// observer、负的 limit 都被拒，积压不变。

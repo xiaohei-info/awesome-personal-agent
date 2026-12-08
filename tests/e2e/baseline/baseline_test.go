@@ -170,38 +170,6 @@ func TestFlowEnvBaseline(t *testing.T) {
 		}
 	})
 
-	step("ACT-ENV-05 对话端点替身 MODEL_STUB", func(t *testing.T) {
-		e.StartModelStub()
-		yes := 0.91
-		e.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "ACC-INV-HI"}, Answer: "no", PYes: &yes})
-		// 同一匹配键：分类端点给概率，对话端点给（可以不同的）答案。
-		if got := e.clsBatch(t, [][2]string{{"q1", "ACC-INV-HI"}}); got["q1"] != 0.91 {
-			t.Errorf("CLS_STUB 同键概率 = %v", got)
-		}
-		var ans struct {
-			Answer     string `json:"answer"`
-			Sufficient bool   `json:"sufficient"`
-		}
-		if err := json.Unmarshal([]byte(e.chatContent(t, e.judgeChat("ACC-INV-HI 判断题", false))), &ans); err != nil || ans.Answer != "no" || !ans.Sufficient {
-			t.Errorf("MODEL_STUB 判断题答案 = %+v %v", ans, err)
-		}
-		e.ModelStub.Enqueue(modelstub.Reply{Content: "scripted-reply-1"})
-		if got := e.chatContent(t, e.genChat("hello-env-05")); got != "scripted-reply-1" {
-			t.Errorf("生成请求没有返回脚本内容: %q", got)
-		}
-		reqs := e.ModelStub.Requests()
-		if len(reqs) != 2 || !IsJudgeRequest(reqs[0]) || IsJudgeRequest(reqs[1]) || !strings.Contains(reqs[1].BodyText, "hello-env-05") {
-			t.Errorf("MODEL_LOG 应能区分判断题与生成请求并记录完整请求体: %+v", reqs)
-		}
-		if raw := e.chatRaw(t, e.judgeChat("ACC-INV-HI 判断题", true)); !strings.Contains(raw, `"logprobs"`) {
-			t.Errorf("开启对数概率后响应应含 logprobs: %s", raw)
-		}
-		e.ModelStub.Enqueue(modelstub.Reply{Status: 500})
-		if !strings.Contains(e.chatRaw(t, e.genChat("boom")), "error") {
-			t.Error("HTTP 500 不可脚本化")
-		}
-	})
-
 	step("ACT-ENV-06 无头运行替身及其声明", func(t *testing.T) {
 		e.DeclareStubHarness()
 		r := e.Web("GET", "/v1/settings/commands", "")
@@ -373,12 +341,11 @@ func TestFlowEnvBaseline(t *testing.T) {
 		}
 	})
 
-	step("ACT-ENV-09 接线两个模型端点替身", func(t *testing.T) {
+	step("ACT-ENV-09 接线判断端点替身", func(t *testing.T) {
 		e.WireEndpoints()
 		r := e.Web("GET", "/v1/settings/model-endpoints", "")
 		var got struct {
-			Judge    map[string]any `json:"judge_endpoint"`
-			Generate map[string]any `json:"generate_endpoint"`
+			Judge map[string]any `json:"judge_endpoint"`
 		}
 		if r.Code != 200 || json.Unmarshal([]byte(r.Body), &got) != nil {
 			t.Fatalf("读取端点设置: %d %s", r.Code, r.Body)
@@ -386,17 +353,8 @@ func TestFlowEnvBaseline(t *testing.T) {
 		if got.Judge["url"] != e.Cls.URL() || got.Judge["protocol"] != "probability-judgment/1" || got.Judge["locality"] != "local" {
 			t.Errorf("判断端点应指向 CLS_STUB: %v", got.Judge)
 		}
-		if got.Generate["url"] != e.ModelStub.URL() || got.Generate["locality"] != "local" {
-			t.Errorf("生成端点应指向 MODEL_STUB: %v", got.Generate)
-		}
-		// 两个端点真能连通（`apa doctor` 尚未随内核交付，见交付说明）。
 		if got := e.clsBatch(t, [][2]string{{"q1", "ACC-INV-HI"}}); got["q1"] != 0.91 {
 			t.Errorf("CLS_STUB 不可达: %v", got)
-		}
-		n := len(e.ModelStub.Requests())
-		e.chatContent(t, e.genChat("ping"))
-		if len(e.ModelStub.Requests()) != n+1 {
-			t.Error("MODEL_STUB 不可达")
 		}
 	})
 

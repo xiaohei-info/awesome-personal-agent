@@ -33,8 +33,8 @@ INSERT INTO health_cursor (id, seq) SELECT id, seq FROM chain_cursor;`,
 // 设计（§14.4）只要求进健康视图，不产出投递；这是唯一不出投递的健康告警。
 const ScreeningKind = "screening"
 
-// DraftKind 是 decision-card 包的卡片文案、阈值判定与摘要起草失败的 payload.kind。与初筛失败同理：
-// 逐事项发生、按规则继续，只进健康视图（"模型不可用"），不出投递。
+// DraftKind 是已取消的卡片文案与摘要起草（内核不再调生成模型，§8.1）失败时留下的告警的 payload.kind：
+// 不出投递，也不再算进健康视图。
 const DraftKind = "decision-card"
 
 // Notifier 是"健康告警 → 健康类投递"的唯一出口（设计 §15.2）：按游标读 health.alert，

@@ -71,7 +71,7 @@ const (
 	NoticeResumeRefused     NoticeCode = "resume_refused"     // 本人回答后续接复核没通过；params.detail
 	NoticeModelUnset        NoticeCode = "model_unset"        // 动作需要的模型端点没有配置
 	NoticeModelsPaused      NoticeCode = "models_paused"      // 本人暂停了模型
-	NoticeOutboundBlocked   NoticeCode = "outbound_blocked"   // 外发范围不允许把内容送往模型端点
+	NoticeOutboundBlocked   NoticeCode = "outbound_blocked"   // 只见于历史：生成端点取消前，外发范围不允许把内容送往它；账本里已有的通知照常显示
 	NoticeChainTripped      NoticeCode = "chain_tripped"      // 链路深度超过阈值，没有派发
 	NoticeActionRejected    NoticeCode = "action_rejected"    // 动作被授权规则拦下；params.code 是拒绝原因码（domain.Code）
 	NoticeActionFailed      NoticeCode = "action_failed"      // 其余失败；原因只在操作记录里

@@ -62,8 +62,8 @@ func TestAlertObserveRecordsOnlyTheCrossing(t *testing.T) {
 			t.Errorf("%s: observe produced a delivery", id)
 		}
 	}
-	if len(e.allItems()) != 0 || len(e.stub.Requests()) != 0 {
-		t.Fatalf("items %d model requests %d", len(e.allItems()), len(e.stub.Requests()))
+	if len(e.allItems()) != 0 || e.calls() != 0 {
+		t.Fatalf("items %d model requests %d", len(e.allItems()), e.calls())
 	}
 }
 
@@ -89,7 +89,7 @@ func TestAlertAutoDeliversOnceAndWhyReplaysIt(t *testing.T) {
 		d.Content.Title != "磁盘" || d.Content.Summary != "磁盘用量" || d.Content.WebURL != "https://mon.example/disk-a" {
 		t.Fatalf("delivery %+v origin %+v", d, d.Origin)
 	}
-	if len(e.stub.Requests()) != 0 {
+	if e.calls() != 0 {
 		t.Fatal("alert exit called the model")
 	}
 

@@ -57,9 +57,8 @@ type Env struct {
 	// 档位为「连日常规矩也替我改」的钥匙，已交付流程里由 Agent 做的二档、3a 动作照常生效；3b 仍只在 Web。
 	DELO, AgentID string
 
-	Projects  map[string]string  // 项目名 → 项目 id
-	ModelStub *modelstub.Stub    // MODEL_STUB（生成端点；判断题按 Key 配置）
-	Cls       *modelstub.ClsStub // CLS_STUB（判断端点）
+	Projects map[string]string  // 项目名 → 项目 id
+	Cls      *modelstub.ClsStub // CLS_STUB（判断端点，内核唯一的模型端点）
 
 	srv      *exec.Cmd
 	proc     *Proc
@@ -168,7 +167,7 @@ func Run(m *testing.M) int {
 	return m.Run()
 }
 
-// New 准备目录与二进制，但不启动任何进程；按 StartKernel、IssueCredentials、CreateProjects、StartModelStub、
+// New 准备目录与二进制，但不启动任何进程；按 StartKernel、IssueCredentials、CreateProjects、WireEndpoints、
 // DeclareStubHarness 的顺序逐步建立环境，或直接用 Setup。
 func New(t testing.TB) *Env {
 	t.Helper()
@@ -194,9 +193,6 @@ func New(t testing.TB) *Env {
 	e.LocalRepo = e.newLocalRepo()
 	t.Cleanup(func() {
 		e.StopKernel()
-		if e.ModelStub != nil {
-			e.ModelStub.Close()
-		}
 		if e.Cls != nil {
 			e.Cls.Close()
 		}
@@ -226,14 +222,14 @@ func (e *Env) newLocalRepo() string {
 	return "file://" + dir
 }
 
-// Setup 一次建好全部环境（单端点的 legacy 接线）。需要判断/生成两个端点的流程在其后调用 WireEndpoints。
+// Setup 一次建好全部环境：判断端点接 CLS_STUB（默认 p_yes 0.5，落在内置两道题的不确定带内：要处理、不急）。
 func Setup(t testing.TB) *Env {
 	t.Helper()
 	e := New(t)
 	e.StartKernel()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	e.DeclareStubHarness()
 	return e
 }
@@ -656,16 +652,6 @@ func (e *Env) CreateProjects() {
 	}
 	allowed("acc-work", `{"executors":["work-host.cli"]}`)
 	allowed("acc-empty", `{"executors":[]}`)
-}
-
-// StartModelStub 启动 MODEL_STUB 并在 Web 设置里把模型端点 base_url 指向它。
-func (e *Env) StartModelStub() {
-	e.T.Helper()
-	e.ModelStub = modelstub.NewAt(loopback + ":0")
-	// 位置声明为 local：替身在本机；未声明按 external，外部端点在来源未选外发范围时不送内容（§14.14）。
-	body, _ := json.Marshal(map[string]any{"generate_endpoint": map[string]any{
-		"url": e.ModelStub.URL(), "model": "acc-model", "api_key": "stub-key", "locality": "local"}})
-	e.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
 }
 
 // DeclareStubHarness 经 `apa declare` 提交 acc-stub（read/edit/full 三档，声明 resume 与 session 取法）与

@@ -17,7 +17,7 @@ import (
 
 // B5 验收：三个面向 Agent 的去向命令（propose + --into 并入、ignore、attach + handback 撤回）。
 func TestEventDispositionCommandsProposeIntoIgnoreAttachAndHandback(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	fm, err := followmsg.New(followmsg.Options{Store: e.st, Exec: e.x, Owner: "owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestHandbackAfterAttachRequeuesEvent(t *testing.T) {
 		}
 		return model.JudgeResult{Answers: ans, Healthy: true}
 	}}
-	e := setupUnifiedJudgeEnv(t, cls, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	fm, err := followmsg.New(followmsg.Options{Store: e.st, Exec: e.x, Owner: "owner"})
 	if err != nil {
 		t.Fatal(err)

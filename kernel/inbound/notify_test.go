@@ -17,7 +17,7 @@ import (
 
 // B4 验收：有输出时产生一条知会并按矩阵 source_result 行路由；空输出时用固定说明；过长时会截断。
 func TestBatchResultNotificationAndDeliveryRouting(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	_, _ = registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
 	att := attention.New(attention.Options{
 		Queue:  e.queue,
@@ -140,7 +140,7 @@ func TestBatchResultNotificationAndDeliveryRouting(t *testing.T) {
 // FIX-3：stream-json 输出包含工具调用、工具返回、事件 id、原文正文与启动日志时，
 // 推给主会话的投递内容只能包含执行器声明提取出的最终助手文本，绝不能泄漏任何工具记录、日志或事件 id。
 func TestBatchResultFiltersStreamJSONToolsAndLogs(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	_, _ = registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
 	// 覆盖声明为 stream-json + final_text，贴合实际执行器声明。
 	e.must("executor.register", executors.Declaration{
@@ -245,7 +245,7 @@ func TestBatchResultFiltersStreamJSONToolsAndLogs(t *testing.T) {
 // FIX-5：SettleBatch 时结论通知写入遇到暂时性错误，结论必须进入可持久重试状态；
 // 即使经过失败的定时重推甚至重启（新 Service 实例），后续维护循环仍能补投且最终只产生一条投递。
 func TestBatchResultNotificationPersistsAndRetriesAfterFailure(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	q, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
 	att := attention.New(attention.Options{
 		Queue:  e.queue,

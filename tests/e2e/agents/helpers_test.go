@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
@@ -29,10 +28,6 @@ event_rules:
     mode: observe
     when: {event: item.created, kind: task, tag_any: [acc-task]}
     do: [{action: call_agent, prompt: acc-task}]
-  - id: run-gen
-    mode: observe
-    when: {event: item.created, kind: task, tag_any: [acc-gen]}
-    do: [{action: call_agent, prompt: acc-gen}]
   - id: run-timeout
     mode: observe
     when: {event: item.created, kind: task, tag_any: [acc-timeout]}
@@ -55,18 +50,6 @@ access: read
 timeout: 1m
 ---
 ACCTIMEOUT 事项 {item_id}：挂起直到超时。
-`,
-	"prompts/acc-gen.md": `---
-agent: generate
-timeout: 30s
-output_schema:
-  type: object
-  required: [insufficient_info]
-  properties:
-    insufficient_info: {type: boolean}
-    note: {type: string}
----
-ACCGEN 事项 {item_id}：写出一句说明；资料不足时把 insufficient_info 设为 true。
 `,
 }
 
@@ -103,7 +86,7 @@ func setup(t *testing.T, cfg string) *fx {
 	}
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	f.declareHarness()
 	f.webOK("PUT", "/settings/policy", `{"default_executor":"`+harness+`","main_executor":"`+harness+`"}`, 200)
 	return f
@@ -279,29 +262,6 @@ func (f *fx) agentCalls(object, category string) []event {
 	return out
 }
 
-// templateCalls 只留指定提示词模板的调用：系统发起的摘要、卡片文案同属 generate，但模板不同。
-func (f *fx) templateCalls(object, category, template string) []event {
-	f.t.Helper()
-	var out []event
-	for _, e := range f.agentCalls(object, category) {
-		if e.Payload["template"] == template {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-// modelRequests 只留正文含 mark 的模型请求：系统发起的摘要、卡片文案也走同一个端点，不属被验收的调用。
-func (f *fx) modelRequests(mark string) []modelstub.Request {
-	var out []modelstub.Request
-	for _, r := range f.ModelStub.Requests() {
-		if strings.Contains(r.BodyText, mark) {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 func (f *fx) item(id string) map[string]any {
 	f.t.Helper()
 	var out struct {
@@ -376,5 +336,3 @@ func eq(t *testing.T, what string, got, want any) {
 		t.Errorf("%s = %v，期望 %v", what, got, want)
 	}
 }
-
-func reply(content string) modelstub.Reply { return modelstub.Reply{Content: content} }

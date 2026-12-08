@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
@@ -107,7 +106,7 @@ func envOr(k, def string) string {
 	return def
 }
 
-// setup 建环境：init、放入验收能力包、serve、签发凭据与项目、模型端点（MODEL_STUB）、真实 Hermes 的 HERMES_HOME 与声明。
+// setup 建环境：init、放入验收能力包、serve、签发凭据与项目、判断端点（CLS_STUB）、真实 Hermes 的 HERMES_HOME 与声明。
 func setup(t *testing.T) *fx {
 	t.Helper()
 	e := baseline.New(t)
@@ -120,7 +119,7 @@ func setup(t *testing.T) *fx {
 	e.Serve()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	f := &fx{Env: e, t: t, evidence: map[string]any{}}
 	f.prepareHermes()
 	f.declareHermes()
@@ -457,12 +456,25 @@ func (f *fx) postIssue(source, secret string, number int, title, body, delivery 
 	}
 }
 
-// modelRequests 只留正文含 mark 的模型请求。
-func (f *fx) modelRequests(mark string) []modelstub.Request {
-	var out []modelstub.Request
-	for _, r := range f.ModelStub.Requests() {
-		if strings.Contains(r.BodyText, mark) || strings.Contains(r.BodyText, strings.ReplaceAll(mark, "-", "\\u002d")) {
-			out = append(out, r)
+// judgeQuestions 是判断端点替身收到的、资料或输入里含 mark 的题目（逐题拆开，三段分别取出）。
+func (f *fx) judgeQuestions(mark string) (out []struct{ Question, Criteria, Material string }) {
+	for _, b := range f.Cls.Batches() {
+		var req struct {
+			Questions []struct {
+				Question string         `json:"question"`
+				Criteria string         `json:"criteria"`
+				Material string         `json:"material"`
+				Input    map[string]any `json:"input"`
+			} `json:"questions"`
+		}
+		if json.Unmarshal([]byte(b.BodyText), &req) != nil {
+			continue
+		}
+		for _, q := range req.Questions {
+			in, _ := json.Marshal(q.Input)
+			if strings.Contains(q.Material, mark) || strings.Contains(string(in), mark) {
+				out = append(out, struct{ Question, Criteria, Material string }{q.Question, q.Criteria, q.Material})
+			}
 		}
 	}
 	return out

@@ -17,8 +17,9 @@ import (
 )
 
 // sessionEnv sets up a group conversation "Group" with a pending proposal, a waiting item and a long-running open item,
-// plus a pending proposal in another conversation. The classifier leaves every question undecided, so the chat endpoint answers.
-func sessionEnv(t *testing.T, chatAnswer string) (*env, *spyClassifier, *spyChat) {
+// plus a pending proposal in another conversation. The classifier leaves every question undecided (on the band's low edge),
+// so each takes its conservative default.
+func sessionEnv(t *testing.T) (*env, *spyClassifier) {
 	t.Helper()
 	cls := &spyClassifier{fn: func(qs []model.Question) model.JudgeResult {
 		ans := make([]model.Answer, len(qs))
@@ -27,11 +28,7 @@ func sessionEnv(t *testing.T, chatAnswer string) (*env, *spyClassifier, *spyChat
 		}
 		return model.JudgeResult{Answers: ans, Healthy: true}
 	}}
-	chat := &spyChat{fn: func(model.Request) (model.Response, error) {
-		raw, _ := json.Marshal(map[string]any{"answer": chatAnswer, "sufficient": true})
-		return model.Response{Content: string(raw)}, nil
-	}}
-	e := setupUnifiedJudgeEnv(t, cls, chat, "", "")
+	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	e.must(registry.CmdRegisterExec, map[string]any{"id": "src_chat", "type": "script", "source_type": "chat", "command": "/bin/true", "schedule": "1m", "timeout": 30})
 	at := e.now.Add(-time.Hour)
 	for i, x := range []struct {
@@ -60,7 +57,7 @@ func sessionEnv(t *testing.T, chatAnswer string) (*env, *spyClassifier, *spyChat
 			t.Fatal(err)
 		}
 	}
-	return e, cls, chat
+	return e, cls
 }
 
 // pendingWindow records a new, unprocessed window of conversation subject.
@@ -77,10 +74,10 @@ func pendingWindow(t *testing.T, e *env, id, subject string) {
 }
 
 // A new window of a conversation that has a pending proposal or a waiting item carries their titles and phases to the
-// screening (§9.3): the classifier and the chat endpoint see the same structured input, the batch prefetch asks the same
-// question as the per-event judge (one classifier request), and open items or other conversations do not count.
+// screening (§9.3): the batch prefetch asks the same question as the per-event judge (one classifier request), and open
+// items or other conversations do not count.
 func TestScreeningCarriesSessionItems(t *testing.T) {
-	e, cls, chat := sessionEnv(t, "yes")
+	e, cls := sessionEnv(t)
 	pendingWindow(t, e, "ev_new", "Group")
 	pendingWindow(t, e, "ev_bob", "Other2")
 	if err := e.svc.Process(bg); err != nil {
@@ -118,15 +115,6 @@ func TestScreeningCarriesSessionItems(t *testing.T) {
 	if strings.Contains(otherIn, "session_items") {
 		t.Fatalf("a conversation without in-flight items carries none: %s", otherIn)
 	}
-	var sawChat bool
-	for _, c := range chat.calls {
-		if strings.Contains(c.User, "Open relay access for the group") {
-			sawChat = true
-		}
-	}
-	if !sawChat {
-		t.Fatal("the chat screening must see the in-flight proposal")
-	}
 	var got domain.SourceEvent
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) { got, err = runner.Event(tx, "ev_new"); return })
 	if got.Disposition != domain.DispositionPending || got.Queue != runner.QueueQueued {
@@ -140,17 +128,17 @@ func TestSessionItemsRespectMetaOnlyScope(t *testing.T) {
 	for _, c := range []struct {
 		name            string
 		local, external string
-		externalChat    bool
+		externalJudge   bool
 	}{
 		{"local meta", registry.ScopeMeta, "", false},
-		{"local full, external chat meta", "full", registry.ScopeMeta, true},
+		{"local full, external judge meta", "full", registry.ScopeMeta, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e, cls, chat := sessionEnv(t, "yes")
-			if c.externalChat {
+			e, cls := sessionEnv(t)
+			if c.externalJudge {
 				if err := e.st.Update(bg, func(tx *store.Tx) error {
-					_, err := policy.Update(tx, owner.Actor, "external chat", func(p *policy.Policy) error {
-						p.GenerateEndpoint.Locality = policy.LocalityExternal
+					_, err := policy.Update(tx, owner.Actor, "external judge", func(p *policy.Policy) error {
+						p.JudgeEndpoint.Locality = policy.LocalityExternal
 						return nil
 					})
 					return err
@@ -173,11 +161,6 @@ func TestSessionItemsRespectMetaOnlyScope(t *testing.T) {
 					}
 				}
 			}
-			for _, r := range chat.calls {
-				if strings.Contains(r.User, "Open relay access for the group") || strings.Contains(r.System, "session_items") {
-					t.Fatalf("meta-only scope must not send item titles to the chat endpoint: %s", r.User)
-				}
-			}
 		})
 	}
 }
@@ -185,7 +168,7 @@ func TestSessionItemsRespectMetaOnlyScope(t *testing.T) {
 // The batch run sees the conversation's in-flight items under the event, with ids to act on, once per conversation,
 // and the kernel-appended rule for answering them (§9.3).
 func TestBatchPromptListsSessionItems(t *testing.T) {
-	e, _, _ := sessionEnv(t, "yes")
+	e, _ := sessionEnv(t)
 	_, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{UrgentImmediate: true})
 	chatWindow(t, e, "ev_new", "Group", runner.LevelUrgent, e.now, "")
 	chatWindow(t, e, "ev_new2", "Group", runner.LevelUrgent, e.now, "")

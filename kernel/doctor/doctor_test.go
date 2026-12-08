@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,14 +16,12 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
-	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
@@ -100,11 +97,11 @@ func TestTierReportsLevelAndWhatIsMissing(t *testing.T) {
 	}
 	c := tier(f)
 	requireCodes(t, "codes.go", c)
-	if c.Data["tier"] != 1 || c.Code != CodeTierKernelOnly || c.Status != OK || !strings.Contains(c.Next, "generate endpoint") {
+	if c.Data["tier"] != 1 || c.Code != CodeTierKernelOnly || c.Status != OK || !strings.Contains(c.Next, "judge endpoint") {
 		t.Fatalf("tier 1 expected: %+v", c)
 	}
 	setPolicy(t, st, func(p *policy.Policy) {
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: "http://x/v1", Model: "m", Locality: "local"}
+		p.JudgeEndpoint = &policy.JudgeEndpoint{URL: "http://x/v1", Locality: "local"}
 	})
 	f, _ = ReadFacts(bg, st)
 	if c := tier(f); c.Data["tier"] != 2 || c.Code != CodeTierNoHost || !strings.Contains(c.Next, "Agent plugin") {
@@ -116,26 +113,23 @@ func TestTierReportsLevelAndWhatIsMissing(t *testing.T) {
 	}
 }
 
-// ACT-DOC-06：正常端点两项为正常且示例不含账本内容；self_reported 与协议不符为错误。
+// ACT-DOC-06：正常的判断端点为正常且示例不含账本内容；self_reported 与协议不符为错误。
 func TestModelEndpointProbesSampleAndFlagsBadProtocol(t *testing.T) {
-	cls, gen := modelstub.NewCls(), modelstub.New()
+	cls := modelstub.NewCls()
 	defer cls.Close()
-	defer gen.Close()
-	gen.SetDefault(modelstub.Reply{Content: `{"answer":"yes","sufficient":true}`})
 	st := newStore(t)
 	setPolicy(t, st, func(p *policy.Policy) {
 		p.JudgeEndpoint = &policy.JudgeEndpoint{URL: cls.URL(), Protocol: policy.ProtocolProbability, Locality: "local"}
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: gen.URL(), Model: "m", Locality: "local"}
 	})
 	f, _ := ReadFacts(bg, st)
 	e := Env{Model: &model.Client{}}
 	c := modelEndpoint(bg, f, e)
 	requireCodes(t, "codes.go", c)
-	if c.Status != OK || c.Code != CodeModelsOK || len(c.Details) != 2 || c.Details[0].Code != CodeOK || c.Details[0].Data["elapsed_ms"] == nil {
-		t.Fatalf("healthy endpoints: %+v", c)
+	if c.Status != OK || c.Code != CodeModelsOK || len(c.Details) != 1 || c.Details[0].Code != CodeOK || c.Details[0].Data["elapsed_ms"] == nil {
+		t.Fatalf("healthy endpoint: %+v", c)
 	}
-	if len(cls.Batches()) != 1 || len(gen.Requests()) != 1 {
-		t.Fatalf("one sample request each expected: %d %d", len(cls.Batches()), len(gen.Requests()))
+	if len(cls.Batches()) != 1 {
+		t.Fatalf("one sample request expected: %d", len(cls.Batches()))
 	}
 	if !strings.Contains(cls.Batches()[0].BodyText, "Is 7 greater than 3") {
 		t.Fatalf("sample question missing: %s", cls.Batches()[0].BodyText)
@@ -155,18 +149,9 @@ func TestModelEndpointProbesSampleAndFlagsBadProtocol(t *testing.T) {
 			t.Fatalf("reason: %s", d.Why)
 		}
 	}
-	cls.SetFault(modelstub.ClsFault{})
-	gen.SetDefault(modelstub.Reply{Status: 500})
-	if d, _ := modelEndpoint(bg, f, e).Find("generate_endpoint"); d.Status != Error || !strings.Contains(d.Why, "500") {
-		t.Fatalf("generate 500: %+v", d)
-	}
-	gen.SetDefault(modelstub.Reply{Content: "not json"})
-	if d, _ := modelEndpoint(bg, f, e).Find("generate_endpoint"); d.Status != Warning {
-		t.Fatalf("schema violation is a warning: %+v", d)
-	}
 	// 未配置不是错误。
-	f.Policy.JudgeEndpoint, f.Policy.GenerateEndpoint = nil, policy.GenerateEndpoint{}
-	if c := modelEndpoint(bg, f, e); c.Status != OK || c.Code != CodeModelsNone || c.Details[0].Code != CodeNotConfigured || c.Details[1].Code != CodeNotConfigured {
+	f.Policy.JudgeEndpoint = nil
+	if c := modelEndpoint(bg, f, e); c.Status != OK || c.Code != CodeModelsNone || len(c.Details) != 1 || c.Details[0].Code != CodeNotConfigured {
 		t.Fatalf("unconfigured: %+v", c)
 	}
 }
@@ -175,7 +160,7 @@ func TestModelEndpointProbesSampleAndFlagsBadProtocol(t *testing.T) {
 func TestSourcesFlagMissingCommandUnsetScopeAndFullTextOutbound(t *testing.T) {
 	st := newStore(t)
 	setPolicy(t, st, func(p *policy.Policy) {
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: "http://x/v1", Model: "m", Locality: "external"}
+		p.JudgeEndpoint = &policy.JudgeEndpoint{URL: "http://x/v1", Locality: "external"}
 	})
 	okStats := `{"runs":2,"last_success_at":"2026-11-12T10:00:00Z"}`
 	addSource(t, st, "src_ok", "script", "", "good", "excerpt", okStats)
@@ -216,7 +201,7 @@ func TestSourcesFlagMissingCommandUnsetScopeAndFullTextOutbound(t *testing.T) {
 		t.Fatalf("next step: %+v", d)
 	}
 	// 没有外部端点时，外部范围不起作用。
-	f.Policy.GenerateEndpoint.Locality = "local"
+	f.Policy.JudgeEndpoint.Locality = "local"
 	if d, _ := sources(f, Env{CommandExists: func(string) bool { return true }}).Find("src_unset"); d.Status != OK {
 		t.Fatalf("local endpoint: %+v", d)
 	}
@@ -405,10 +390,9 @@ func TestProbeReportsRegionUnavailable(t *testing.T) {
 		}))
 		e := Env{Model: &model.Client{}}
 		j := ProbeJudge(bg, &policy.JudgeEndpoint{URL: srv.URL + "/v1", Protocol: policy.ProtocolSystemOne, Model: "m", TimeoutMs: 5000}, e)
-		g := ProbeGenerate(bg, policy.GenerateEndpoint{URL: srv.URL + "/v1", Model: "m"}, policy.Thinking{}, e)
 		srv.Close()
-		if j.Status != Error || j.Code != c.want || g.Code != c.want {
-			t.Fatalf("%d %s: judge=%+v generate=%+v", c.status, c.body, j, g)
+		if j.Status != Error || j.Code != c.want {
+			t.Fatalf("%d %s: judge=%+v", c.status, c.body, j)
 		}
 		if c.want == CodeRegionUnavailable && (!strings.Contains(j.Next, "gateway") || strings.Contains(j.Why, "protocol")) {
 			t.Fatalf("region text: %+v", j)
@@ -416,30 +400,13 @@ func TestProbeReportsRegionUnavailable(t *testing.T) {
 	}
 }
 
-// 生成端点探测固定低档（写作项调高也不跟，免得超时）；写作项不指定时不发参数。
-func TestProbeGenerateAsksForLowThinking(t *testing.T) {
-	for write, want := range map[string]bool{"": true, "high": true, policy.ThinkingOff: false} {
-		var body string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			b, _ := io.ReadAll(r.Body)
-			body = string(b)
-			w.WriteHeader(http.StatusBadRequest)
-		}))
-		ProbeGenerate(bg, policy.GenerateEndpoint{URL: srv.URL + "/v1", Model: "m", Protocol: policy.ProtocolResponses}, policy.Thinking{Write: write}, Env{Model: &model.Client{}})
-		srv.Close()
-		if body == "" || strings.Contains(body, `"reasoning":{"effort":"low"}`) != want || strings.Contains(body, `"reasoning"`) != want {
-			t.Fatalf("write %q: %s", write, body)
-		}
-	}
-}
-
 // 暂停模型（§8.7、§15.5）：运行形态与模型端点两项都是正常，结论写"已暂停"，不向端点发探测。
 func TestPausedModelsAreReportedAsPausedWithoutProbing(t *testing.T) {
 	st := newStore(t)
-	gen := modelstub.New()
-	t.Cleanup(gen.Close)
+	cls := modelstub.NewCls()
+	t.Cleanup(cls.Close)
 	setPolicy(t, st, func(p *policy.Policy) {
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: gen.URL(), Model: "m", Locality: "local"}
+		p.JudgeEndpoint = &policy.JudgeEndpoint{URL: cls.URL(), Locality: "local"}
 		p.ModelsPaused = true
 	})
 	f, err := ReadFacts(bg, st)
@@ -452,79 +419,20 @@ func TestPausedModelsAreReportedAsPausedWithoutProbing(t *testing.T) {
 	if c := modelEndpoint(bg, f, Env{Model: &model.Client{}}); c.Status != OK || c.Code != CodeModelsPaused || len(c.Details) != 0 || !strings.Contains(c.Why, "paused") {
 		t.Fatalf("model endpoint while paused: %+v", c)
 	}
-	if n := len(gen.Requests()); n != 0 {
+	if n := len(cls.Batches()); n != 0 {
 		t.Fatalf("doctor probed a paused endpoint %d times", n)
-	}
-}
-
-func builtinPacks(t *testing.T) *packs.Loader {
-	t.Helper()
-	ld := packs.New(packs.Options{Builtin: rootpacks.FS, DataDir: t.TempDir(), Kinds: items.NewKinds()})
-	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
-		t.Fatalf("load builtin packs: %v %v", rej, err)
-	}
-	return ld
-}
-
-// 自检用决策卡片文案的真实模板探测生成端点：请求带的是模板自己的结构约束（不是内置小样例）。
-// 端点答不了真实约束时，自检不能再报"正常"。
-func TestProbeGenerateUsesTheDraftTemplate(t *testing.T) {
-	ld := builtinPacks(t)
-	for _, c := range []struct {
-		name, reply string
-		status      Status
-		code, shape string
-	}{
-		{"valid", `{"insufficient_info":false,"title":"选择发布时间","question":"何时正式发布？","options":[{"id":"A","label":"今晚发布","consequence":"今晚值班观察"},{"id":"B","label":"明天上午发布","consequence":"延迟一夜"}]}`, OK, CodeOK, ""},
-		{"fenced", "```json\n{\"insufficient_info\":false}\n```", Error, CodeDraftSchema, model.ShapeFence},
-		{"prose", "I could not draft this one.", Error, CodeDraftSchema, model.ShapePlainText},
-		{"empty", "", Error, CodeDraftSchema, model.ShapeEmpty},
-		{"wrong type", `{"insufficient_info":"no"}`, Error, CodeDraftSchema, ""},
-		{"required field missing", `{"title":"a"}`, Error, CodeDraftSchema, ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			gen := modelstub.New()
-			defer gen.Close()
-			gen.SetDefault(modelstub.Reply{Content: c.reply})
-			d := ProbeGenerate(bg, policy.GenerateEndpoint{URL: gen.URL(), Model: "m", Locality: "local"}, policy.Thinking{}, Env{Model: &model.Client{}, Packs: ld})
-			if d.Status != c.status || d.Code != c.code || d.Data["shape"] != nilIfEmpty(c.shape) || d.Data["sample"] != "draft" {
-				t.Fatalf("%+v", d)
-			}
-			sent := gen.Requests()[0].BodyText
-			if !strings.Contains(sent, "insufficient_info") || !strings.Contains(sent, "consequence") || !strings.Contains(sent, "itm_doctor_sample") {
-				t.Fatalf("probe did not carry the template's constraints: %s", sent)
-			}
-		})
-	}
-}
-
-func nilIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-// 没有起草模板可用（包没加载）时退回内置小样例，不因此报错。
-func TestProbeGenerateFallsBackToTheBuiltinSample(t *testing.T) {
-	gen := modelstub.New()
-	defer gen.Close()
-	gen.SetDefault(modelstub.Reply{Content: `{"answer":"yes","sufficient":true}`})
-	d := ProbeGenerate(bg, policy.GenerateEndpoint{URL: gen.URL(), Model: "m", Locality: "local"}, policy.Thinking{}, Env{Model: &model.Client{}, Packs: fakePacks{}})
-	if d.Status != OK || d.Data["sample"] != "builtin" {
-		t.Fatalf("%+v", d)
 	}
 }
 
 // 外部端点下 Inbox 对话捕获未选外发范围时，sources 自检给出 warning（subject=capture:<inboxID>）；本机端点不告警。
 func TestDoctorWarnsExternalEndpointWithUnsetInboxCaptureOutbound(t *testing.T) {
 	inbox := &domain.Project{ID: "prj_inbox", Name: "Inbox", Status: domain.ProjectActive, Capture: true, SystemRole: domain.ProjectRoleInbox}
-	extPol := policy.Policy{GenerateEndpoint: policy.GenerateEndpoint{URL: "https://api.example/v1", Model: "m", Locality: policy.LocalityExternal}}
+	extPol := policy.Policy{JudgeEndpoint: &policy.JudgeEndpoint{URL: "https://api.example/v1", Locality: policy.LocalityExternal}}
 	c := sources(Facts{Policy: extPol, Inbox: inbox}, Env{})
 	if c.Status != Warning || c.Code != CodeSourcesAttention || len(c.Details) != 1 || c.Details[0].Subject != "capture:prj_inbox" || c.Details[0].Code != CodeSourceOutboundUnset {
 		t.Fatalf("external unset inbox capture should warn: %+v", c)
 	}
-	localPol := policy.Policy{GenerateEndpoint: policy.GenerateEndpoint{URL: "http://127.0.0.1:8000/v1", Model: "m", Locality: policy.LocalityLocal}}
+	localPol := policy.Policy{JudgeEndpoint: &policy.JudgeEndpoint{URL: "http://127.0.0.1:8000/v1", Locality: policy.LocalityLocal}}
 	c2 := sources(Facts{Policy: localPol, Inbox: inbox}, Env{})
 	if c2.Status != OK || c2.Code != CodeSourcesNone {
 		t.Fatalf("local endpoint should not warn on unset capture_outbound: %+v", c2)

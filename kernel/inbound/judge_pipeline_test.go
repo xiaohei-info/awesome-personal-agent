@@ -36,20 +36,7 @@ func (c *spyClassifier) Judge(_ context.Context, _ policy.JudgeEndpoint, qs []mo
 	return c.fn(qs), nil
 }
 
-type spyChat struct {
-	mu    sync.Mutex
-	calls []model.Request
-	fn    func(req model.Request) (model.Response, error)
-}
-
-func (c *spyChat) Complete(_ context.Context, _ policy.GenerateEndpoint, req model.Request) (model.Response, error) {
-	c.mu.Lock()
-	c.calls = append(c.calls, req)
-	c.mu.Unlock()
-	return c.fn(req)
-}
-
-func setupUnifiedJudgeEnv(t *testing.T, cls *spyClassifier, chat *spyChat, extraPackYAML string, judgePrompt string) *env {
+func setupUnifiedJudgeEnv(t *testing.T, cls *spyClassifier, extraPackYAML string, judgePrompt string) *env {
 	t.Helper()
 	e := newEnv(t, false)
 	e.noAutoBatch = true
@@ -75,9 +62,6 @@ func setupUnifiedJudgeEnv(t *testing.T, cls *spyClassifier, chat *spyChat, extra
 			if cls != nil {
 				p.JudgeEndpoint = &policy.JudgeEndpoint{URL: "http://judge.local", Protocol: policy.ProtocolProbability, Locality: policy.LocalityLocal}
 			}
-			if chat != nil {
-				p.GenerateEndpoint = policy.GenerateEndpoint{URL: "http://chat.local", Model: "m", Locality: policy.LocalityLocal}
-			}
 			p.SourcePipeline.JudgePrompt = judgePrompt
 			p.SourcePipeline.OwnerIdentity = "昵称阿江"
 			return nil
@@ -89,7 +73,6 @@ func setupUnifiedJudgeEnv(t *testing.T, cls *spyClassifier, chat *spyChat, extra
 	ds, err := direct.New(direct.Options{
 		Store:      e.st,
 		Packs:      e.loadr,
-		Model:      chat,
 		Classifier: cls,
 		Now:        func() time.Time { return e.now },
 	})
@@ -126,7 +109,7 @@ func ingestOne(t *testing.T, e *env, srcID, sourceType, evID, evType, subject st
 }
 
 // B2 验收 1：一步两题一次分类端点请求；两题各自未定时的保守结局（第一题未定→进队列，第二题未定→普通）；
-// 第一题判否→忽略且不追问对话端点第二题；自定义判断标准附在判据里。
+// 第一题判否→忽略；自定义判断标准代替第一题的判据。
 func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 	cls := &spyClassifier{fn: func(qs []model.Question) model.JudgeResult {
 		ans := make([]model.Answer, len(qs))
@@ -137,15 +120,15 @@ func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 				ans[i] = model.Answer{ID: q.ID, PYes: 0.90, Source: "classifier"} // 两题都高分 -> urgent
 			case strings.Contains(in, "ignore-mail"):
 				if isUrgentQuestion(q) {
-					ans[i] = model.Answer{ID: q.ID, PYes: 0.40, Source: "classifier"} // 落在不确定带，但 Q1 为否，不应触发 chat
+					ans[i] = model.Answer{ID: q.ID, PYes: 0.40, Source: "classifier"} // 落在不确定带，但 Q1 为否
 				} else {
 					ans[i] = model.Answer{ID: q.ID, PYes: 0.05, Source: "classifier"}
 				}
 			case strings.Contains(in, "both-undecided"):
-				ans[i] = model.Answer{ID: q.ID, PYes: 0.35, Source: "classifier"} // 两题都落不确定带 -> 交 chat
+				ans[i] = model.Answer{ID: q.ID, PYes: 0.35, Source: "classifier"} // 两题都落不确定带 -> 各取保守默认
 			case strings.Contains(in, "q2-undecided"):
 				if isUrgentQuestion(q) {
-					ans[i] = model.Answer{ID: q.ID, PYes: 0.35, Source: "classifier"} // Q2 不确定 -> 交 chat
+					ans[i] = model.Answer{ID: q.ID, PYes: 0.35, Source: "classifier"} // Q2 不确定 -> 不急
 				} else {
 					ans[i] = model.Answer{ID: q.ID, PYes: 0.90, Source: "classifier"} // Q1 直接通过
 				}
@@ -153,12 +136,7 @@ func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 		}
 		return model.JudgeResult{Answers: ans, Healthy: true}
 	}}
-	chat := &spyChat{fn: func(req model.Request) (model.Response, error) {
-		// 对话端点一律自报资料不足 -> 触发各自保守默认（Q1: yes 进队列；Q2: no 不急）
-		raw, _ := json.Marshal(map[string]any{"answer": "no", "sufficient": false})
-		return model.Response{Content: string(raw)}, nil
-	}}
-	e := setupUnifiedJudgeEnv(t, cls, chat, "", "发票和报销单都算需要处理")
+	e := setupUnifiedJudgeEnv(t, cls, "", "发票和报销单都算需要处理")
 
 	ingestOne(t, e, "src_mail", "mail", "ev_urgent", "mail.received", "urgent-mail")
 	ingestOne(t, e, "src_mail", "mail", "ev_ignore", "mail.received", "ignore-mail")
@@ -183,10 +161,6 @@ func TestUnifiedJudgeTwoQuestionsAndUndecidedDefaults(t *testing.T) {
 			urgent && !strings.Contains(q.Criteria, "已经恢复的告警") {
 			t.Fatalf("question %d: judge_prompt applies to Q1 only: %q / %q", i, q.Criteria, q.Question)
 		}
-	}
-	// ev_ignore 的 Q1 判否，不得再问 chat（chat 只被 both-undecided 的 Q1/Q2 与 q2-undecided 的 Q2 调了 3 次）。
-	if len(chat.calls) != 3 {
-		t.Fatalf("expected 3 chat fallback calls (none for ignored event), got %d", len(chat.calls))
 	}
 
 	check := func(id string, wantDisp domain.Disposition, wantQueue, wantLevel string) {
@@ -213,7 +187,7 @@ func TestRulePassthroughSkipsFirstQuestion(t *testing.T) {
 		}
 		return model.JudgeResult{Answers: ans, Healthy: true}
 	}}
-	e := setupUnifiedJudgeEnv(t, cls, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	ingestOne(t, e, "src_cal", "calendar", "ev_cal", "event.created", "下午评审会")
 	if err := e.svc.Process(bg); err != nil {
 		t.Fatal(err)
@@ -228,7 +202,7 @@ func TestRulePassthroughSkipsFirstQuestion(t *testing.T) {
 	}
 
 	// 无模型端点时规则直通仍按 normal 进队列，不落 unjudged。
-	e2 := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e2 := setupUnifiedJudgeEnv(t, nil, "", "")
 	ingestOne(t, e2, "src_rem", "reminder", "ev_rem", "reminder.due", "续保")
 	if err := e2.svc.Process(bg); err != nil {
 		t.Fatal(err)
@@ -263,7 +237,7 @@ source_rules:
 		}
 		return model.JudgeResult{Answers: ans, Healthy: true}
 	}}
-	e := setupUnifiedJudgeEnv(t, cls, nil, chatPatrolYAML, "")
+	e := setupUnifiedJudgeEnv(t, cls, chatPatrolYAML, "")
 	if _, ok := e.loadr.Get("chat-patrol"); !ok {
 		t.Fatal("chat-patrol pack failed to load")
 	}
@@ -296,20 +270,21 @@ source_rules:
 	}
 }
 
-// 两题的输入带本机当前时间；邮件的收件信头只随全文资料送出；急不急一题放行上限 0.80，0.62 不再直接判急。
+// 两题的输入带本机当前时间；邮件的收件信头作为 [收件人] 段排在正文之后、只随全文资料送出；急不急一题的不确定带是 0.20–0.55，
+// 带内的 0.50 不直接判急。
 func TestJudgeInputAndUrgentBand(t *testing.T) {
 	cls := &spyClassifier{fn: func(qs []model.Question) model.JudgeResult {
 		ans := make([]model.Answer, len(qs))
 		for i, q := range qs {
 			p := 0.90
 			if isUrgentQuestion(q) {
-				p = 0.62
+				p = 0.50
 			}
 			ans[i] = model.Answer{ID: q.ID, PYes: p, Source: "classifier"}
 		}
 		return model.JudgeResult{Answers: ans, Healthy: true}
 	}}
-	e := setupUnifiedJudgeEnv(t, cls, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	ingestOne(t, e, "src_mail", "mail", "ev_to", "mail.received", "周会纪要")
 	headers := `{"To":"me@example.test","Cc":["a@example.test","b@example.test"],"List-Id":"<team.example.test>","Received":"hop"}`
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
@@ -332,16 +307,16 @@ func TestJudgeInputAndUrgentBand(t *testing.T) {
 		if in["now"] != now || in["stats"] != nil {
 			t.Fatalf("input %s, want now %s and no stats", q.Input, now)
 		}
-		if !strings.HasPrefix(q.Material, "to: me@example.test\ncc: a@example.test, b@example.test\nlist_id: <team.example.test>\n") || strings.Contains(q.Material, "hop") {
+		if q.Material != "[摘要]\nsum\n[正文]\nbody\n\n[收件人]\nto: me@example.test\ncc: a@example.test, b@example.test\nlist_id: <team.example.test>" {
 			t.Fatalf("material %q", q.Material)
 		}
 	}
 	var ev domain.SourceEvent
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) { ev, err = runner.Event(tx, "ev_to"); return })
 	if ev.QueueLevel != runner.LevelNormal {
-		t.Fatalf("p=0.62 must not be urgent on its own: %+v", ev)
+		t.Fatalf("p=0.50 is inside the urgent band and must not be urgent on its own: %+v", ev)
 	}
-	if pv := OutboundPreview(ev, "to: me@example.test\n"); !strings.Contains(pv["full"].Material, "to: me@") || strings.Contains(pv["excerpt"].Material+pv["meta"].Material, "to: me@") {
+	if pv := OutboundPreview(ev, Headers{Recipients: "to: me@example.test"}); !strings.Contains(pv["full"].Material, "to: me@") || strings.Contains(pv["excerpt"].Material+pv["meta"].Material, "to: me@") {
 		t.Fatalf("recipients leave only with the full scope: %+v", pv)
 	}
 }
@@ -367,7 +342,7 @@ func TestUrgentPromptReplacesOnlySecondQuestionCriteria(t *testing.T) {
 				}
 				return model.JudgeResult{Answers: ans, Healthy: true}
 			}}
-			e := setupUnifiedJudgeEnv(t, cls, nil, "", tc.judge)
+			e := setupUnifiedJudgeEnv(t, cls, "", tc.judge)
 			if err := e.st.Update(bg, func(tx *store.Tx) error {
 				_, err := policy.Update(tx, owner.Actor, "test urgent prompt", func(p *policy.Policy) error {
 					p.SourcePipeline.UrgentPrompt = tc.urgent
@@ -404,7 +379,7 @@ func TestUrgentPromptReplacesOnlySecondQuestionCriteria(t *testing.T) {
 				t.Fatalf("question 2 asks about direct mentions too: %q", q2.Question)
 			}
 			if tc.urgent == "" {
-				if !strings.Contains(q2.Criteria, "已经恢复的告警") || !strings.Contains(q2.Criteria, "直接点名 @ 本人或 @ 本人的 Agent") {
+				if !strings.Contains(q2.Criteria, "已经恢复的告警") || !strings.Contains(q2.Criteria, "直接点名 @ 本人或本人的 Agent") {
 					t.Fatalf("empty urgent_prompt follows the built-in criteria with direct mentions: %q", q2.Criteria)
 				}
 			} else if !strings.HasPrefix(q2.Criteria, tc.urgent) || strings.Contains(q2.Criteria, "已经恢复的告警") {
@@ -413,7 +388,7 @@ func TestUrgentPromptReplacesOnlySecondQuestionCriteria(t *testing.T) {
 			if strings.Contains(q1.Criteria, "客户点名的都算急") {
 				t.Fatalf("urgent_prompt must not reach question 1: %q", q1.Criteria)
 			}
-			if tc.judge == "" && !strings.Contains(q1.Criteria, "值得进入处理队列") || tc.judge != "" && !strings.HasPrefix(q1.Criteria, tc.judge) {
+			if tc.judge == "" && !strings.Contains(q1.Criteria, "### 三、校准") || tc.judge != "" && !strings.HasPrefix(q1.Criteria, tc.judge) {
 				t.Fatalf("question 1 keeps its own criteria: %q", q1.Criteria)
 			}
 			var ev domain.SourceEvent

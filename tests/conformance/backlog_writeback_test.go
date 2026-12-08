@@ -19,7 +19,7 @@ func TestBacklogReleaseConclusionWrittenBackToSection89(t *testing.T) {
 		t.Fatal("section 8.9 not found")
 	}
 	sec := s[i:j]
-	for _, want := range []string{"accepted on a synthetic fixture using stand-ins for the classification endpoint and the chat endpoint", "backlog_release_per_day", "0.15", "0.60", "L5", "**not** concluded"} {
+	for _, want := range []string{"accepted on a synthetic fixture using a stand-in for the classification endpoint", "backlog_release_per_day", "0.22", "0.55", "L5", "**not** concluded"} {
 		if !strings.Contains(sec, want) {
 			t.Fatalf("§8.9 lacks %q", want)
 		}

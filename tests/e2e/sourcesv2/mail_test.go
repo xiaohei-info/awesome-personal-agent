@@ -279,7 +279,6 @@ echo '{"cursor":"'"$cursor"'"}'
 		waitExternal(ctl)
 		before := k.item(root)
 		sug := len(k.suggestions())
-		reqs := len(k.ModelStub.Requests())
 
 		k.SetToolCase("mail-thread-2")
 		reply := k.settled(src, "<mid-t2@example.com>")
@@ -306,7 +305,6 @@ echo '{"cursor":"'"$cursor"'"}'
 		if strings.Contains(k.BatchPrompts(), reply.ID) {
 			t.Error("挂靠的回信不应进批处理")
 		}
-		_ = reqs
 
 		// 72 小时过去：没回信的对照事项被提醒，已回到 open 的事项没有（未到期的跟进定时已取消）。
 		k.TCAdvance(73 * 3600)

@@ -125,7 +125,6 @@ type env struct {
 	clk       *clock.Clock
 	r         *runner.Runner
 	svc       *Service
-	stub      *modelstub.Stub    // 对话端点（生成端点）替身
 	cls       *modelstub.ClsStub // 判断端点（分类端点）替身
 	dir       string
 	now       time.Time
@@ -159,8 +158,7 @@ func newEnv(t *testing.T, configured bool) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &env{t: t, st: st, dir: t.TempDir(), now: t0, stub: modelstub.New(), cls: modelstub.NewCls(), done: make(chan proc.Result, 16), errs: make(chan error, 16)}
-	t.Cleanup(e.stub.Close)
+	e := &env{t: t, st: st, dir: t.TempDir(), now: t0, cls: modelstub.NewCls(), done: make(chan proc.Result, 16), errs: make(chan error, 16)}
 	t.Cleanup(e.cls.Close)
 	e.x = command.New(st, e.Now)
 	lay := config.LayoutOf(filepath.Join(e.dir, "home"))
@@ -195,8 +193,7 @@ func newEnv(t *testing.T, configured bool) *env {
 	if rej, err := e.loadr.Load(); err != nil || len(rej) != 0 {
 		t.Fatalf("load: %v %+v", err, rej)
 	}
-	judge, err := direct.New(direct.Options{Store: st, Packs: e.loadr, Model: &model.Client{}, Now: e.Now,
-		Sleep: func(context.Context, time.Duration) error { return nil }, Attempts: 2})
+	judge, err := direct.New(direct.Options{Store: st, Packs: e.loadr, Classifier: &model.Client{Sleep: func(context.Context, time.Duration) error { return nil }}, Now: e.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +243,6 @@ func (e *env) configureModel() {
 	e.t.Helper()
 	err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: e.stub.URL(), Model: "m1", APIKey: "k", Locality: policy.LocalityLocal}
 			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: e.cls.URL(), Protocol: policy.ProtocolProbability, Locality: policy.LocalityLocal, TimeoutMs: 1000}
 			return nil
 		})
@@ -410,11 +406,8 @@ func (e *env) allItems() (out []domain.Item) {
 	return
 }
 
-// screen 让分类端点对所有初筛题回答 p_yes = p；draft 让生成端点对起草与抽取请求返回 content。
+// screen 让分类端点对所有初筛题回答 p_yes = p。
 func (e *env) screen(p float64) { e.cls.SetDefaultPYes(p) }
-func (e *env) draft(content string) {
-	e.stub.SetDefault(modelstub.Reply{Content: content})
-}
 
 // judge 沿用 v0.1 测试里"判断结论"的写法：含 ignore 的结论让分类端点答"否"，其余答"是"。
 func (e *env) judge(content string) {
@@ -425,31 +418,8 @@ func (e *env) judge(content string) {
 	e.screen(0.95)
 }
 
-// chatOnly 去掉判断端点，只留对话端点：初筛由对话端点答"是"，其余请求（起草、抽取）得到 reply。
-// 外发范围的测试用它，因为所有内容都经同一个端点，容易数请求、查泄漏。
-func (e *env) chatOnly(reply string) {
-	e.t.Helper()
-	err := e.st.Update(bg, func(tx *store.Tx) error {
-		_, err := policy.Update(tx, owner.Actor, "chat only", func(p *policy.Policy) error { p.JudgeEndpoint = nil; return nil })
-		return err
-	})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	e.stub.Judge(modelstub.ChatJudge{Answer: "yes"})
-	e.draft(reply)
-}
-
-// requests 返回生成端点收到的、模板为 tmpl 的请求数（system 段里带模板的问法，这里按输出 schema 的特征字段识别）。
-func (e *env) drafts() int {
-	n := 0
-	for _, r := range e.stub.Requests() {
-		if strings.Contains(r.BodyText, "起草一条建议") {
-			n++
-		}
-	}
-	return n
-}
+// calls 是判断端点收到的请求（批）数：入站只有这一个模型端点。
+func (e *env) calls() int { return len(e.cls.Batches()) }
 
 // ACT-TRI-03：没有模型端点时，命中 then: proposed 规则的事件照常进建议流，kind 和项目正确，且不外呼。
 func TestRuleProposesWithoutModel(t *testing.T) {
@@ -471,7 +441,7 @@ func TestRuleProposesWithoutModel(t *testing.T) {
 	if !strings.Contains(it.Body, "外部正文") {
 		t.Fatalf("body %q", it.Body)
 	}
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := e.calls(); n != 0 {
 		t.Fatalf("model was called %d times", n)
 	}
 }
@@ -510,18 +480,17 @@ func TestUnconfiguredModelLeavesEventUnjudged(t *testing.T) {
 	}
 }
 
-// ACT-TRI-05：两个端点都配置却都不可用：重试用尽后记 unjudged（model_unavailable）；事件不丢，不进建议流，也不当作"把握低"。
-func TestModelFailureLeavesEventUnjudgedAfterRetries(t *testing.T) {
+// ACT-TRI-05：判断端点配置却不可用：记 unjudged（model_unavailable）；事件不丢，不进建议流，也不当作"把握低"。
+func TestModelFailureLeavesEventUnjudged(t *testing.T) {
 	e := newEnv(t, true)
 	e.cls.SetFault(modelstub.ClsFault{Status: 503})
-	e.stub.SetDefault(modelstub.Reply{Status: 500})
 	e.emit("src_m", "inbox", ev("m1", "mail.received", "合同请签字", nil))
 	evs := e.events("src_m")
 	if len(evs) != 1 || evs[0].Disposition != domain.DispositionUnjudged || evs[0].UnjudgedReason != domain.UnjudgedModelUnavailable || len(e.allItems()) != 0 {
 		t.Fatalf("event %+v items %d", evs, len(e.allItems()))
 	}
-	if n := len(e.stub.Requests()); n != 2 {
-		t.Fatalf("chat attempts = %d, want 2 (retried with backoff)", n)
+	if n := e.calls(); n == 0 {
+		t.Fatal("the judge endpoint was never asked")
 	}
 }
 
@@ -534,18 +503,14 @@ func TestScreenedOutIsIgnoredWithRecord(t *testing.T) {
 	if d.Disposition != domain.DispositionIgnored || d.Item != "" || d.Judgment == "" || len(e.allItems()) != 0 {
 		t.Fatalf("event %+v items %d", d, len(e.allItems()))
 	}
-	if len(e.stub.Requests()) != 0 || len(e.cls.Batches()) != 1 {
-		t.Fatalf("chat %d cls %d", len(e.stub.Requests()), len(e.cls.Batches()))
+	if e.calls() != 1 {
+		t.Fatalf("judge batches %d, want 1 (both questions in one batch)", e.calls())
 	}
 }
 
-// ACT-EPC-08 / ACT-TRI-07：只配判断端点时 judge 照常定案，不向生成端点发请求。
-func TestOnlyJudgeEndpointDraftsFromEventTitle(t *testing.T) {
+// ACT-EPC-08 / ACT-TRI-07：判断端点定案：低于下限忽略；高于上限进队列，批处理后建议标题取事件标题。
+func TestJudgeEndpointDecidesAndProposalTakesEventTitle(t *testing.T) {
 	e := newEnv(t, true)
-	e.st.Update(bg, func(tx *store.Tx) error {
-		_, err := policy.Update(tx, owner.Actor, "gen off", func(p *policy.Policy) error { p.GenerateEndpoint = policy.GenerateEndpoint{}; return nil })
-		return err
-	})
 	e.cls.PYes(modelstub.Key{Contains: "epc-low"}, 0.05)
 	e.cls.PYes(modelstub.Key{Contains: "epc-high"}, 0.9)
 	e.emit("src_x", "other", ev("epc-low", "thing.happened", "epc-low", nil), ev("epc-high", "thing.happened", "epc-high", map[string]any{"summary": "原始摘要"}))
@@ -556,17 +521,14 @@ func TestOnlyJudgeEndpointDraftsFromEventTitle(t *testing.T) {
 	if it := e.item(d.Item); d.Disposition != domain.DispositionProposed || it.Title != "epc-high" {
 		t.Fatalf("high: %+v %+v", d, it)
 	}
-	if len(e.stub.Requests()) != 0 {
-		t.Fatal("generate endpoint was called")
-	}
 }
 
-// ACT-EPC-09：两个端点都不配：规则判不了的事件记 unjudged（model_unavailable），不发任何请求。
+// ACT-EPC-09：没配判断端点：规则判不了的事件记 unjudged（model_unavailable），不发任何请求。
 func TestNoEndpointsOnlyRulesApply(t *testing.T) {
 	e := newEnv(t, false)
 	e.emit("src_x", "other", ev("none1", "thing.happened", "自由文本", nil))
 	d := e.events("src_x")[0]
-	if d.Disposition != domain.DispositionUnjudged || d.UnjudgedReason != domain.UnjudgedModelUnavailable || len(e.stub.Requests())+len(e.cls.Batches()) != 0 {
+	if d.Disposition != domain.DispositionUnjudged || d.UnjudgedReason != domain.UnjudgedModelUnavailable || e.calls() != 0 {
 		t.Fatalf("event %+v", d)
 	}
 }
@@ -597,7 +559,7 @@ func TestExistingProposalIsNotRedrafted(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := e.item(p0.ID)
-	if it.Title != "v01-prop 旧建议" || it.Body != "旧正文" || it.Proposal != nil || len(e.stub.Requests())+len(e.cls.Batches()) != 0 {
+	if it.Title != "v01-prop 旧建议" || it.Body != "旧正文" || it.Proposal != nil || e.calls() != 0 {
 		t.Fatalf("item %+v", it)
 	}
 }
@@ -607,7 +569,6 @@ func TestRejudgeRunsFullPipelineAfterRecovery(t *testing.T) {
 	e := newEnv(t, true)
 	e.svc.o.Now = e.Now
 	e.cls.SetFault(modelstub.ClsFault{Status: 503})
-	e.stub.SetDefault(modelstub.Reply{Status: 500})
 	e.emit("src_x", "other", ev("tri-down-1", "thing.happened", "tri-down 自由文本", nil))
 	if d := e.events("src_x")[0]; d.Disposition != domain.DispositionUnjudged || d.UnjudgedReason != domain.UnjudgedModelUnavailable {
 		t.Fatalf("event %+v", d)

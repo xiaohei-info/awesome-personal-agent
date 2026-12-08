@@ -73,7 +73,6 @@ func setup(t *testing.T) *fx {
 	e.ServeWith("guideline_draft_executor: work-host.cli\n")
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
 	f := &fx{Env: e, t: t, evidence: map[string]any{}}
 	f.prepareHermes()
 	f.declareHermes()

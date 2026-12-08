@@ -94,7 +94,6 @@ import (
 	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/summaries"
 	kusage "github.com/xiaohei-info/awesome-personal-agent/kernel/usage"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/wake"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/webhook"
@@ -202,7 +201,6 @@ type kernel struct {
 	push   *khealth.Pusher
 	hn     *khealth.Notifier
 	rs     *resume.Service
-	sum    *summaries.Service
 	packs  *kpacks.Loader
 	agm    *agentsmd.Service
 	agmWG  sync.WaitGroup  // 事件触发的 AGENTS.md 检测；测试收尾时等它们结束
@@ -215,9 +213,6 @@ type kernel struct {
 
 	drainDue  atomic.Bool   // 本轮时钟排了规则或跟进的待办
 	drain     chan struct{} // 唤醒后台循环：待办要调模型，不能占着时钟循环
-	sumDue    atomic.Bool   // 有命令提交：摘要服务要追赶事件
-	draft     chan struct{} // 唤醒决策卡片起草
-	summarize chan struct{} // 唤醒摘要起草
 	failed    []domain.Run  // 上次进程遗留、已按失败落账的运行，由后台循环交给各模块
 	policyVer int           // 时钟循环上次看到的策略版本（policyChanged）
 }
@@ -242,12 +237,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if _, err := ld.Load(); err != nil {
 		return nil, err
 	}
-	judge, err := direct.New(direct.Options{Store: st, Packs: ld, Model: &model.Client{}})
-	if err != nil {
-		return nil, err
-	}
-	// 决策卡片文案与投递阈值挡在投递前，失败不重试，要单独一个 Attempts=1 的实例。
-	screenJudge, err := direct.New(direct.Options{Store: st, Packs: ld, Model: &model.Client{}, Attempts: 1})
+	judge, err := direct.New(direct.Options{Store: st, Packs: ld, Classifier: &model.Client{}})
 	if err != nil {
 		return nil, err
 	}
@@ -266,19 +256,15 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	conns := kconnections.New(vault, caller.Decl)
 	q := delivery.New(delivery.Options{UnclaimedAfter: cfg.DeliveryUnclaimedAfter, Backoff: cfg.DeliveryBackoff, Deliverable: kconnections.Deliverable})
-	sum, err := summaries.New(summaries.Options{Store: st, Exec: x, Gen: judge, Owner: owner})
-	if err != nil {
-		return nil, err
-	}
 	base := cfg.PublicURL
 	if base == "" {
 		base = apiURL
 	}
 	// 投递里的事项链接用绝对地址：注入主会话的消息只有文字，相对路径点不开。
-	att := attention.New(attention.Options{Queue: q, Drafter: screenJudge, WebURL: func(id string) string { return strings.TrimRight(base, "/") + "/items/" + id }})
-	k := &kernel{st: st, x: x, layout: l, att: att, sum: sum, hn: khealth.NewNotifier(att), push: khealth.NewPusher(att), packs: ld,
+	att := attention.New(attention.Options{Queue: q, WebURL: func(id string) string { return strings.TrimRight(base, "/") + "/items/" + id }})
+	k := &kernel{st: st, x: x, layout: l, att: att, hn: khealth.NewNotifier(att), push: khealth.NewPusher(att), packs: ld,
 		send:  &kchannel.Sender{Store: st, Queue: q, Conns: conns, Call: caller, Base: base},
-		drain: make(chan struct{}, 1), draft: make(chan struct{}, 1), summarize: make(chan struct{}, 1)}
+		drain: make(chan struct{}, 1)}
 
 	// 跟进消息归属与入站流水线互相接线：拦截在判断之前，退回后立即唤醒入站流水线。
 	fm, err := followmsg.New(followmsg.Options{Store: st, Exec: x, Owner: owner,
@@ -314,7 +300,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		if pack, _, _ := strings.Cut(c.Rule, "/"); pack == "guideline-draft" {
 			return draftGuideline(ctx, c)
 		}
-		return tk.CallAgent(task.AgentOptions{Judge: judgeAgent, Generate: judge})(ctx, c)
+		return tk.CallAgent(task.AgentOptions{Judge: judgeAgent})(ctx, c)
 	}
 	var bg *background.Service // start_background_run 的处理器；调度器建好后再赋值
 	startBackground := func(ctx context.Context, c rules.Call) error { return bg.Handler()(ctx, c) }
@@ -455,7 +441,6 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		return nil, err
 	}
 	att.Attach(x, st, logErr("attention"))
-	x.OnCommit(func(command.Commit) { k.sumDue.Store(true) })
 	k.hn.Attach(x, st, logErr("health delivery"))
 	x.OnCommit(func(command.Commit) { // 推送哪些事（§7.4）：命令提交后立即追赶；不经命令写下的事件由维护循环追赶
 		if err := k.push.Sync(context.Background(), st); err != nil {
@@ -555,6 +540,9 @@ func (k *kernel) start(ctx context.Context) error {
 		return err
 	}
 	if err := switchExecutors(ctx, k.st, clock.Now); err != nil { // "谁来干活"统一为执行者的一次性切换，幂等（§16.5）
+		return err
+	}
+	if err := switchJudgeOnly(ctx, k.st); err != nil { // 只留判断端点后的一次性策略迁移，幂等（§16.5）
 		return err
 	}
 	// 无法落成 Timer 的 schedule 是某个包的问题，规则状态已登记，不挡启动。
@@ -677,8 +665,6 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			}
 			report("policy watch", k.policyChanged(ctx))
 			nudge(k.drainDue.Swap(false), k.drain)
-			nudge(k.att.DraftDue(), k.draft)
-			nudge(k.sumDue.Swap(false), k.summarize)
 			select {
 			case <-ctx.Done():
 				return
@@ -748,16 +734,6 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			}
 		}
 	}()
-	// decision-card 包的起草要调模型，各用一个循环：模型慢或不可用时不挡规则与跟进，摘要积压也不拖住决策投递。
-	// 启动时与每个维护间隔各做一次，补上重启前未完成的起草。
-	k.worker(ctx, &wg, k.draft, func() {
-		report("decision drafts", k.att.Drafts(ctx, k.st))
-		k.syncHealth(ctx, report)
-	})
-	k.worker(ctx, &wg, k.summarize, func() {
-		report("summaries", k.sum.Drain(ctx))
-		k.syncHealth(ctx, report)
-	})
 	return func() {
 		wg.Wait()
 		k.disp.Close()
@@ -832,27 +808,6 @@ func nudge(due bool, ch chan struct{}) {
 	case ch <- struct{}{}:
 	default:
 	}
-}
-
-// worker 起一个循环：启动时、被唤醒时、每个维护间隔各跑一次 f，直到 ctx 取消。
-func (k *kernel) worker(ctx context.Context, wg *sync.WaitGroup, wakeUp <-chan struct{}, f func()) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		f()
-		tk := time.NewTicker(maintainInterval)
-		defer tk.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-wakeUp:
-				f()
-			case <-tk.C:
-				f()
-			}
-		}
-	}()
 }
 
 // syncHealth 追赶不经命令提交写下的健康告警（规则动作失败、跟进失败等），命令提交的由 Attach 立即追赶。

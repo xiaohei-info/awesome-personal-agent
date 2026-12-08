@@ -211,7 +211,7 @@ func TestDLV06(t *testing.T) {
 	e.ServeWith("delivery_unclaimed_after: 20s\ndelivery_backoff: 1s,2s\n")
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	e.DeclareStubHarness()
 	f.setDisturb(disturb{Routes: route(map[string]string{"decision": "acc-dead"})})
 

@@ -53,10 +53,9 @@ type kit struct {
 	t      *testing.T
 	stubs  map[string]string // 来源 id → 该来源专用的 SRC_STUB 所在目录
 	clsOff int
-	modOff int
 }
 
-// setup 建一套基线环境：init、serve、凭据、项目，判断端点接 CLS_STUB、生成端点接 MODEL_STUB（都是 local）。
+// setup 建一套基线环境：init、serve、凭据、项目，判断端点接 CLS_STUB（local）。
 func setup(t *testing.T) *kit {
 	t.Helper()
 	srcStubBin(t)
@@ -118,12 +117,9 @@ func tail(s string, n int) string {
 // ---- 端点设置 ----
 
 type endpoints struct {
-	Generate struct {
-		MaxMaterialTokens int    `json:"max_material_tokens"`
-		Locality          string `json:"locality"`
-	} `json:"generate_endpoint"`
 	Judge struct {
-		MaxMaterialChars int `json:"max_material_chars"`
+		MaxMaterialChars int    `json:"max_material_chars"`
+		Locality         string `json:"locality"`
 	} `json:"judge_endpoint"`
 }
 
@@ -144,17 +140,14 @@ func (k *kit) endpoints(token string) (int, endpoints) {
 	return r.Code, out
 }
 
-// putEndpoints 在 Web 设置页写两个端点（与页面保存同一接口）：generate 的位置与资料预算由参数给出，judge 一直是 CLS_STUB（local）。
+// putEndpoints 在 Web 设置页写判断端点（与页面保存同一接口）：CLS_STUB，位置与资料预算（字符数）由参数给出。
 func (k *kit) putEndpoints(locality string, budget int) {
 	k.t.Helper()
-	gen := map[string]any{"url": k.ModelStub.URL(), "model": "acc-model", "locality": locality}
+	judge := map[string]any{"url": k.Cls.URL(), "protocol": "probability-judgment/1", "locality": locality}
 	if budget > 0 {
-		gen["max_material_tokens"] = budget
+		judge["max_material_chars"] = budget
 	}
-	body, _ := json.Marshal(map[string]any{
-		"judge_endpoint":    map[string]any{"url": k.Cls.URL(), "protocol": "probability-judgment/1", "locality": "local"},
-		"generate_endpoint": gen,
-	})
+	body, _ := json.Marshal(map[string]any{"judge_endpoint": judge})
 	k.web("PUT", "/v1/settings/model-endpoints", string(body), 200)
 }
 
@@ -300,70 +293,45 @@ func (k *kit) item(id string) itemView {
 
 // ---- 替身日志 ----
 
-// clear 是验收文档的"清空 $CLS_LOG、$MODEL_LOG"：之后的断言只看清空以后收到的请求。
+// clear 是验收文档的"清空 $CLS_LOG"：之后的断言只看清空以后收到的请求。
 func (k *kit) clear() {
 	k.clsOff = len(k.Cls.Batches())
-	k.modOff = len(k.ModelStub.Requests())
 }
 
-// plain 把请求体里的 JSON 转义还原成文本（中文、换行在请求体里是转义的）。
-func plain(s string) string {
-	var v any
-	if json.Unmarshal([]byte(s), &v) != nil {
-		return s
-	}
-	var sb strings.Builder
-	var walk func(any)
-	walk = func(x any) {
-		switch t := x.(type) {
-		case string:
-			sb.WriteString(t + "\n")
-		case []any:
-			for _, e := range t {
-				walk(e)
-			}
-		case map[string]any:
-			for _, e := range t {
-				walk(e)
-			}
-		}
-	}
-	walk(v)
-	return sb.String()
-}
-
-// generateAbout 是清空以后 MODEL_STUB 收到的、含 mark 的生成请求（起草、抽取；判断题不算）的还原文本。
-func (k *kit) generateAbout(mark string) []string {
+// materialAbout 是清空以后 CLS_STUB 收到的、题目含 mark（标题在结构化输入里，正文在资料里）的判断题送出的资料（questions[].material）。
+func (k *kit) materialAbout(mark string) []string {
 	var out []string
-	for _, r := range k.ModelStub.Requests()[k.modOff:] {
-		if !baseline.IsJudgeRequest(r) { // 送资料给生成端点的只剩对话端点的判断题（摘要请求不算）
+	for _, b := range k.Cls.Batches()[k.clsOff:] {
+		var req struct {
+			Questions []struct {
+				Input    json.RawMessage `json:"input"`
+				Material string          `json:"material"`
+			} `json:"questions"`
+		}
+		if json.Unmarshal(b.Body, &req) != nil {
 			continue
 		}
-		if p := plain(r.BodyText); strings.Contains(p, mark) {
-			out = append(out, p)
+		for _, q := range req.Questions {
+			if strings.Contains(string(q.Input), mark) || strings.Contains(q.Material, mark) {
+				out = append(out, q.Material)
+			}
 		}
 	}
 	return out
 }
 
-func (k *kit) waitGenerate(mark string) string {
+// waitMaterial 等 CLS_STUB 收到含 mark 的判断题，返回最后一道题的资料。
+func (k *kit) waitMaterial(mark string) string {
 	k.t.Helper()
 	var got string
-	k.until("MODEL_LOG 出现含 "+mark+" 的生成请求", func() bool {
-		if g := k.generateAbout(mark); len(g) > 0 {
-			got = g[len(g)-1]
+	k.until("CLS_LOG 出现含 "+mark+" 的判断题", func() bool {
+		if m := k.materialAbout(mark); len(m) > 0 {
+			got = m[len(m)-1]
 			return true
 		}
 		return false
 	})
 	return got
-}
-
-// escalate 让含 mark 的题落进不确定带，由对话端点重答"是"：送给生成端点的资料就是这道判断题的资料。
-func (k *kit) escalate(mark string) {
-	k.screenYes(mark, 0.4)
-	yes := true
-	k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: mark}, Answer: "yes", Sufficient: &yes})
 }
 
 // screenYes 配置 CLS_STUB：题目含 mark 的初筛 p_yes。

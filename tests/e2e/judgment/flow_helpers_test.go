@@ -15,11 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
-// cases 配置 ACT-JRC-01 的替身用例：$CLS_CASES（triage-screen 的概率）与 $MODEL_CASES（对话端点的答案）。
+// cases 配置 ACT-JRC-01 的替身用例：$CLS_CASES（triage-screen 的概率；JRC-MID、JRC-UND 落在不确定带 0.22–0.55 内）。
 func (f *fx) cases() {
 	for _, c := range []struct {
 		k string
@@ -27,9 +25,6 @@ func (f *fx) cases() {
 	}{{"JRC-HIGH", 0.90}, {"JRC-LOW", 0.05}, {"JRC-MID", 0.30}, {"JRC-UND", 0.30}} {
 		f.cls(c.k, c.p)
 	}
-	sufficient, insufficient := true, false
-	f.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "JRC-MID"}, Answer: "yes", Sufficient: &sufficient})
-	f.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "JRC-UND"}, Answer: "no", Sufficient: &insufficient})
 }
 
 func (f *fx) lastSeq() int64 {

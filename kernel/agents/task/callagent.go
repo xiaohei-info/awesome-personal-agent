@@ -3,49 +3,31 @@ package task
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/direct"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/allowlist"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/spotcheck"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
-
-// Generator 是生成型入口（*direct.Service 满足它）。
-type Generator interface {
-	Do(ctx context.Context, c direct.Call) (direct.Outcome, error)
-}
 
 // AgentOptions 配置 call_agent 动作的处理器。
 type AgentOptions struct {
 	// Judge 处理判断型模板（如委派核验）；为空时判断型模板按未登记处理器失败。
 	Judge rules.Handler
-	// Generate 处理生成型模板（用户把简报这类包覆盖为生成型时，§8.7）；为空时同样失败。
-	Generate Generator
 }
 
 // CallAgent 返回规则 call_agent 动作的处理器：按模板声明的类别分派（附录 C.7）。
 //   - task：拉起任务型。对象是本次规则执行里 create_item 建的事项（实例到期，C.13）时，就在这个事项上运行，
 //     先把它指派给内核身份，回执与失败才属于"改自己的事项"；否则按 §8.4 另建目标事项。
-//   - generate：账本快照作资料调生成型，结果写进事项 spec 并转 done；要升级到任务型时照任务型处理；
-//     没有可用结果时转 needs_input 问本人怎么收尾（§8.7）；调用失败返回错误，规则建的事项由规则引擎转 dropped。
 //   - judge：交给 Judge。
 //
 // 能力包取规则键的包名；执行者按 事项 > 安排 > 规则 > 分工 选（§13.6）。
@@ -66,11 +48,7 @@ func (s *Service) CallAgent(o AgentOptions) rules.Handler {
 		}
 		switch pr.Meta.Agent {
 		case "task":
-			return s.callTask(ctx, c, pack, tmpl, nil, nil)
-		case "generate":
-			if o.Generate != nil {
-				return s.callGenerate(ctx, o.Generate, c, pack, tmpl)
-			}
+			return s.callTask(ctx, c, pack, tmpl)
 		case "judge":
 			if o.Judge != nil {
 				return o.Judge(ctx, c)
@@ -100,19 +78,6 @@ func instanceParams(c rules.Call) (p instParams) {
 		_ = json.Unmarshal(c.Instance.Params, &p) // 参数已按包的 instance_params 校验；类型不符的字段取空
 	}
 	return p
-}
-
-// callMaterials 是 call_agent 给生成型的通用资料：实例参数加账本快照（§8.4、§10）。任务型按模板的 materials 在 callTask 里组装。
-func (s *Service) callMaterials(ctx context.Context, c rules.Call) ([]Material, error) {
-	snap, err := s.ledgerSnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	mats := []Material{{Name: "ledger_snapshot", Body: snap}}
-	if c.Instance != nil {
-		mats = append([]Material{{Name: "instance_params", Body: string(c.Instance.Params)}}, mats...)
-	}
-	return mats, nil
 }
 
 // ledgerSnapshot 是按项目分组的事项摘要（id、标题、阶段、更新时间）：未归档项目及其事项，另含不属于任何项目的事项。
@@ -187,9 +152,8 @@ func (s *Service) spotCheckMaterial(ctx context.Context) (Material, error) {
 	return Material{Name: "spot_check", Body: string(b)}, err
 }
 
-// callTask 拉起任务型；prior 是接力时上一步的定案结果（结构化输入，§8.3），msgs 是接力时事项上的挂靠消息。
-// 资料按模板的 materials 组装（附录 C.7）：没声明的段不查询；简报选取的 digest 条目记在本次运行上，运行成功才汇入。
-func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string, msgs []Message, prior json.RawMessage) error {
+// callTask 拉起任务型。资料按模板的 materials 组装（附录 C.7）：没声明的段不查询；简报选取的 digest 条目记在本次运行上，运行成功才汇入。
+func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string) error {
 	depth, over, err := s.launchDepth(ctx, c)
 	if err != nil || over {
 		return err
@@ -209,9 +173,6 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string,
 			return err
 		}
 		mats = append(mats, Material{Name: "ledger_snapshot", Body: snap})
-	}
-	if len(prior) > 0 {
-		mats = append(mats, Material{Name: "relay_input", Body: string(prior)})
 	}
 	if c.Bound && want("goal") {
 		m, err := s.goalMaterial(ctx, *c.Item)
@@ -264,7 +225,7 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string,
 		}
 	}
 	ip := instanceParams(c)
-	t := Task{Selection: executors.Selection{Rule: c.Rule, Schedule: ip.Executor}, Pack: pack, Template: tmpl, Title: c.Rule, Materials: mats, Depth: depth, Instruction: ip.Instruction, Messages: msgs, Window: win, Files: raw,
+	t := Task{Selection: executors.Selection{Rule: c.Rule, Schedule: ip.Executor}, Pack: pack, Template: tmpl, Title: c.Rule, Materials: mats, Depth: depth, Instruction: ip.Instruction, Window: win, Files: raw,
 		Digest: digest, AlsoMaterial: ip.Output == outputItemAndMaterial, Actor: domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule}}
 	switch {
 	case c.Bound:
@@ -296,94 +257,6 @@ func (s *Service) launchDepth(ctx context.Context, c rules.Call) (depth int, ove
 		return depth, true, &domain.NotStarted{Code: domain.NoticeChainTripped, Detail: fmt.Sprintf(domain.T("链路深度 %d 超过阈值 %d，规则没有派发运行", "chain depth %d exceeds the threshold %d; the rule launched no run"), depth, max)}
 	}
 	return depth, false, nil
-}
-
-// attachedMessages 是事项上尚未处理的挂靠消息（pending、forwarded），不推进 attach_state；是否进白名单由 Launch 判定。
-func (s *Service) attachedMessages(ctx context.Context, item string) ([]Message, error) {
-	var out []Message
-	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
-		as, err := allowlist.Messages(tx, item, allowlist.Reader{Level: authz.LevelWeb})
-		for _, a := range as {
-			if a.AttachState == runner.AttachPending || a.AttachState == runner.AttachForwarded {
-				out = append(out, Message{Source: a.Source, Sender: a.Sender, Verified: a.SenderVerified, Body: a.Detail})
-			}
-		}
-		return err
-	})
-	return out, err
-}
-
-func (s *Service) callGenerate(ctx context.Context, g Generator, c rules.Call, pack, tmpl string) error {
-	if c.Item == nil {
-		return invalid("call_agent with a generate template needs an item")
-	}
-	depth, over, err := s.launchDepth(ctx, c)
-	if err != nil || over {
-		return err
-	}
-	it := c.Item
-	mats, err := s.callMaterials(ctx, c)
-	if err != nil {
-		return err
-	}
-	snap, err := json.Marshal(map[string]any{"notice": inject.Notice(domain.T("资料", "material")),
-		"item": itemView{ID: it.ID, Title: it.Title, Project: it.Project}, "materials": mats})
-	if err != nil {
-		return err
-	}
-	in, _ := json.Marshal(map[string]string{"item_id": it.ID, "project_id": it.Project})
-	actor := domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule}
-	var basis *domain.Basis
-	// 模型调用连同重试可能持续很久（模板 timeout × 尝试数），先留痕，事项在这段时间里不是静默的 open。
-	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
-		pv, _, err := policy.Current(tx)
-		if err != nil {
-			return err
-		}
-		basis = &domain.Basis{PolicyVersion: pv, RuleID: c.Rule}
-		body, err := json.Marshal(map[string]any{"category": domain.RunGenerate, "template": tmpl, "target": it.ID, "state": domain.RunRunning})
-		if err != nil {
-			return err
-		}
-		_, err = eventlog.Append(tx, domain.Event{Type: domain.EvRunStarted, Object: it.ID, Actor: actor, Basis: basis,
-			Reason: "generate started", Payload: body, ChainDepth: depth, At: s.o.Now()})
-		return err
-	}); err != nil {
-		return err
-	}
-	out, err := g.Do(ctx, direct.Call{Pack: pack, Template: tmpl, Input: in, Material: string(snap), Target: it.ID, Project: it.Project,
-		Actor: actor, Basis: basis, ChainDepth: depth})
-	switch {
-	case errors.Is(err, model.ErrNotConfigured):
-		return fmt.Errorf(domain.T("生成型需要模型端点，请在 Web 设置里配置: %w", "a generate call needs a model endpoint; configure one in Web settings: %w"), err)
-	case errors.Is(err, direct.ErrOutboundBlocked):
-		return &domain.NotStarted{Code: domain.NoticeOutboundBlocked, Detail: domain.T("外发范围不允许把该来源的内容送往生成端点，请在来源页选择外发范围后重试", "the outbound scope does not allow sending this source's content to the generate endpoint; choose an outbound scope on the source page and retry"), Cause: err}
-	case err != nil:
-		return fmt.Errorf(domain.T("生成型调用失败: %w", "generate call failed: %w"), err)
-	case out.HandoffTask != "":
-		// 接力到任务型：事项上还没处理的挂靠消息一并带上，含未进转发白名单的则 Launch 转 needs_input 交本人（§8.3 末行）。
-		msgs, err := s.attachedMessages(ctx, it.ID)
-		if err != nil {
-			return err
-		}
-		var prior json.RawMessage
-		if n := len(out.Steps); n > 0 {
-			prior = out.Final().Result
-		}
-		return s.callTask(ctx, c, pack, out.HandoffTask, msgs, prior)
-	case !out.Settled:
-		return c.Ask(it.ID, domain.T("生成型没有给出可用结果：", "the generate call gave no usable result: ")+out.Reason)
-	}
-	if len(out.Steps) == 0 {
-		return errors.New("task: generate outcome has no steps")
-	}
-	final := out.Final()
-	if _, err := c.Do("item.update", map[string]any{"id": it.ID, "spec": final.Result, "reason": "rule " + c.Rule + ": generated"}); err != nil {
-		return err
-	}
-	_, err = c.Do("item.transition", map[string]any{"id": it.ID, "to": domain.PhaseDone, "reason": "rule " + c.Rule + ": generated",
-		"evidence": "run " + final.RunID})
-	return err
 }
 
 // goalRounds is how many earlier rounds the goal material carries, newest last.

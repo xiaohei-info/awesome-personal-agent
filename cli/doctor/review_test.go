@@ -19,7 +19,7 @@ import (
 
 // ACT-UPG-02 的"只读"：经 client.Main 跑 --upgrade-check，不执行来源适配器、插件自检命令，不探测模型端点；目录哈希不变，退出码 0。
 func TestUpgradeCheckThroughMainExecutesNothing(t *testing.T) {
-	e, cls, gen := healthy(t)
+	e, cls := healthy(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 	touch := e.script("touch-marker", "touch "+marker+"\nexit 0\n")
 	e.addSource("doc-mail", "script", "mail", touch, "meta")
@@ -41,7 +41,7 @@ func TestUpgradeCheckThroughMainExecutesNothing(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("an adapter or selfcheck command was executed by --upgrade-check")
 	}
-	if len(cls.Batches()) != 0 || len(gen.Requests()) != 0 {
+	if len(cls.Batches()) != 0 {
 		t.Fatal("--upgrade-check probed the model endpoints")
 	}
 	if tree(t, e.home) != before {

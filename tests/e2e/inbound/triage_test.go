@@ -31,19 +31,12 @@ source_rules:
 
 const triAutoRule = "acc-tri-rules/source_rules/tri-auto"
 
-// endpoints 在 Web 设置页写两个端点：空串表示清除该端点，否则指向对应替身（local）。
-func (k *kit) setEndpoints(judge, generate bool) {
+// setJudge 在 Web 设置页写判断端点：false 表示清除，否则指向 CLS_STUB（local）。
+func (k *kit) setJudge(judge bool) {
 	k.t.Helper()
-	body := map[string]any{}
+	body := map[string]any{"judge_endpoint": nil} // JSON null 清除端点
 	if judge {
 		body["judge_endpoint"] = map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"}
-	} else {
-		body["judge_endpoint"] = nil // JSON null 清除端点
-	}
-	if generate {
-		body["generate_endpoint"] = map[string]any{"url": k.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": "local"}
-	} else {
-		body["generate_endpoint"] = nil
 	}
 	b, _ := json.Marshal(body)
 	k.webOK("PUT", "/v1/settings/model-endpoints", string(b), 200)
@@ -100,7 +93,7 @@ func TestFlowTriageFailure(t *testing.T) {
 
 	k.step("ACT-TRI-01 两个端点都未配置时规则判不了的事件记未判定", func(t *testing.T) {
 		before := len(k.proposed())
-		k.setEndpoints(false, false)
+		k.setJudge(false)
 		k.clear()
 		k.emit("tri-none-1", "tri-none 自由文本")
 		ev := k.waitEvent(inpSrc, "tri-none-1", wait)
@@ -113,7 +106,6 @@ func TestFlowTriageFailure(t *testing.T) {
 		}
 		quiet()
 		eq(t, "CLS_LOG 新请求", len(k.Cls.Batches())-k.clsOff, 0)
-		eq(t, "MODEL_LOG 新请求", len(k.ModelStub.Requests())-k.modelOff, 0)
 	})
 
 	k.step("ACT-TRI-02 本人手动把未判定事件转为建议，不再判断", func(t *testing.T) {
@@ -148,7 +140,6 @@ func TestFlowTriageFailure(t *testing.T) {
 			}
 		}
 		eq(t, "CLS_LOG 新请求", len(k.Cls.Batches())-k.clsOff, 0)
-		eq(t, "MODEL_LOG 新请求", len(k.ModelStub.Requests())-k.modelOff, 0)
 	})
 
 	k.step("ACT-TRI-03 确定性规则不需要模型", func(t *testing.T) {
@@ -162,7 +153,6 @@ func TestFlowTriageFailure(t *testing.T) {
 		eq(t, "kind", it.Kind, "task")
 		eq(t, "project", it.Project, k.Projects["acc-work"])
 		eq(t, "CLS_LOG 新请求", len(k.Cls.Batches())-k.clsOff, 0)
-		eq(t, "MODEL_LOG 新请求", len(k.ModelStub.Requests())-k.modelOff, 0)
 	})
 
 	k.step("ACT-TRI-04 规则自动接受走观察模式", func(t *testing.T) {
@@ -200,12 +190,10 @@ func TestFlowTriageFailure(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-TRI-05 两个端点都配置但都不可用时同样记未判定，不直接放进建议流", func(t *testing.T) {
-		k.setEndpoints(true, true)
+	k.step("ACT-TRI-05 判断端点配置但不可用时同样记未判定，不直接放进建议流", func(t *testing.T) {
+		k.setJudge(true)
 		before := len(k.proposed())
 		k.Cls.SetFault(modelstub.ClsFault{Status: 503})
-		k.ModelStub.Judge(modelstub.ChatJudge{Key: keyOf("tri-down"), Status: 500})
-		k.ModelStub.When("tri-down", failReply(500))
 		k.clear()
 		k.emit("tri-down-1", "tri-down 自由文本")
 		ev := k.waitEvent(inpSrc, "tri-down-1", wait)
@@ -215,9 +203,6 @@ func TestFlowTriageFailure(t *testing.T) {
 		if len(k.clsAbout("tri-down")) == 0 {
 			t.Error("CLS_LOG 应有这道题")
 		}
-		if !k.WaitFor(wait, func() bool { return len(k.modelAbout("tri-down", true)) > 0 }) {
-			t.Error("MODEL_LOG 应有同题重答的判断请求")
-		}
 		if n := k.unjudgedBacklog(); n < 1 {
 			t.Errorf("健康视图应报告模型不可用: %d", n)
 		}
@@ -226,7 +211,6 @@ func TestFlowTriageFailure(t *testing.T) {
 	k.step("ACT-TRI-06 端点恢复后未判定事件自动重判并进入完整流水线", func(t *testing.T) {
 		k.Cls.SetFault(modelstub.ClsFault{})
 		k.screenCls("tri-down", 0.90)
-		k.ModelStub.Reset()
 		before := k.rawEvent(inpSrc, "tri-down-1")["rejudges"]
 		// 模型仍不可用时重判退避 10 分钟：用测试时钟越过退避，再等后台重判。
 		k.TCAdvance(11 * 60)
@@ -249,8 +233,8 @@ func TestFlowTriageFailure(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-TRI-07 只有判断端点时照常进队列成为建议", func(t *testing.T) {
-		k.setEndpoints(true, false)
+	k.step("ACT-TRI-07 判断端点定案后照常进队列成为建议，标题与摘要取来源原文", func(t *testing.T) {
+		k.setJudge(true)
 		k.screenCls("tri-clsonly", 0.90)
 		k.clear()
 		k.emit("tri-clsonly-1", "tri-clsonly 原始标题", func(e *Ev) { e.Summary = "原始摘要" })
@@ -261,8 +245,7 @@ func TestFlowTriageFailure(t *testing.T) {
 		eq(t, "summary", it.Summary, "原始摘要")
 		eq(t, "kind", it.Kind, "task")
 		eq(t, "project", it.Project, "prj_inbox") // 同上
-		eq(t, "MODEL_LOG 请求", k.modelAny("tri-clsonly"), 0)
-		k.setEndpoints(true, true)
+
 		k.removePack("acc-tri-rules")
 	})
 }

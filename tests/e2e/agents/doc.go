@@ -1,4 +1,4 @@
-// Package agents 是 flow-agent-cascade（ACT-CAS-01..10）、flow-outcall-limits（ACT-OUT-01..08）以及 v0.1 替身版不回退的
+// Package agents 是 flow-outcall-limits（ACT-OUT-01..08）以及 v0.1 替身版不回退的
 // flow-delegate-recover（ACT-DLG-02..10）、flow-brief（ACT-BRF-01..06）、flow-guideline-draft（ACT-DRF-01..04）、
 // flow-agents-md（ACT-AGM-01..10）、flow-material-hosted（ACT-HST-01..08）的全流程验收（build tag: e2e）。
 //

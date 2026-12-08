@@ -78,7 +78,7 @@ func TestFlowFollowUp(t *testing.T) {
 	f := newFx(t)
 	f.WireEndpoints()
 	f.webOK("PUT", "/settings/policy", `{"disturb":{"routes":{"brief":"web","decision":"web","health":"web","reminder":"web","wake":"web"},"merge_window_sec":0,"remind_on_deadline":false}}`, 200)
-	var clsBefore, modelBefore int
+	var clsBefore int
 
 	step(t, "ACT-FUP-01 缩短跟进间隔并停掉模型替身", func(t *testing.T) {
 		f.shortPack(nil)
@@ -91,9 +91,8 @@ func TestFlowFollowUp(t *testing.T) {
 		if n := len(f.events("", "rule.mode_changed")); n != 0 {
 			t.Fatalf("不应为此切换过模式，审计里有 %d 条 rule.mode_changed", n)
 		}
-		clsBefore, modelBefore = len(f.Cls.Batches()), len(f.ModelStub.Requests())
+		clsBefore = len(f.Cls.Batches())
 		f.Cls.Close()
-		f.ModelStub.Close()
 	})
 
 	var fu1 string
@@ -111,8 +110,8 @@ func TestFlowFollowUp(t *testing.T) {
 		if p := f.show(fu1).Phase; p != "waiting" {
 			t.Errorf("FU-1 阶段 = %s，期望 waiting", p)
 		}
-		if len(f.Cls.Batches()) != clsBefore || len(f.ModelStub.Requests()) != modelBefore {
-			t.Errorf("跟进不得调用模型: CLS %d→%d MODEL %d→%d", clsBefore, len(f.Cls.Batches()), modelBefore, len(f.ModelStub.Requests()))
+		if len(f.Cls.Batches()) != clsBefore {
+			t.Errorf("跟进不得调用模型: CLS %d→%d", clsBefore, len(f.Cls.Batches()))
 		}
 	})
 
@@ -240,23 +239,23 @@ func TestFlowFollowUp(t *testing.T) {
 		if _, ok := disturbKeys()["followup_defer"]; ok {
 			t.Fatal("PUT 带的 followup_defer 应被忽略，读回不应出现")
 		}
-		f.Cls, f.ModelStub = nil, nil
-		f.WireEndpoints() // 按 ACT-ENV-04、05 恢复两个替身并接线
+		f.Cls = nil
+		f.WireEndpoints() // 按 ACT-ENV-04 恢复判断端点替身并接线
 		f.Cls.SetDefaultPYes(0.95)
-		clsBefore, modelBefore := len(f.Cls.Batches()), len(f.ModelStub.Requests())
+		clsBefore := len(f.Cls.Batches())
 		fu7 := f.newItem("FU-7")
 		f.wait(fu7)
 		f.advanceUntilReminded(fu7, 1)
 		if f.reminders(fu7) != 1 || len(f.events(fu7, "followup.deferred")) != 0 {
 			t.Errorf("FU-7 应照常收到第一轮提醒、不被跳过: %+v", f.unread())
 		}
-		if len(f.Cls.Batches()) != clsBefore || len(f.ModelStub.Requests()) != modelBefore {
-			t.Errorf("跟进不得调用模型: CLS %d→%d MODEL %d→%d", clsBefore, len(f.Cls.Batches()), modelBefore, len(f.ModelStub.Requests()))
+		if len(f.Cls.Batches()) != clsBefore {
+			t.Errorf("跟进不得调用模型: CLS %d→%d", clsBefore, len(f.Cls.Batches()))
 		}
 	})
 
 	step(t, "ACT-FUP-12 覆盖包里 follow_up 规则带 do[] 被拒绝", func(t *testing.T) {
-		f.Cls, f.ModelStub = nil, nil
+		f.Cls = nil
 		f.WireEndpoints()
 		f.shortPack(func(s string) string {
 			return strings.Replace(s, "remind_rounds: 2", "remind_rounds: 2\n    do: [{call_agent: follow-up}]", 1)
@@ -347,14 +346,12 @@ func TestFlowFollowUpUpgrade(t *testing.T) {
 	})
 
 	step(t, "ACT-FUP-14 升级后已排的跟进定时不变，到期按新梯度处理", func(t *testing.T) {
-		cls, model := modelstub.NewClsAt("127.0.0.1:0"), modelstub.NewAt("127.0.0.1:0")
+		cls := modelstub.NewClsAt("127.0.0.1:0")
 		defer cls.Close()
-		defer model.Close()
 		n := startInst(t, e.Bin["apa"], fx.Home, "language: zh\n", true) // 已有中文部署升级时按附录 B.6 加这一行
 		n.login(fx.M.WebSecret)
 		endpoints, _ := json.Marshal(map[string]any{
-			"judge_endpoint":    map[string]any{"url": cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
-			"generate_endpoint": map[string]any{"url": model.URL(), "api_key": "stub-key", "model": "acc-model", "locality": "local"},
+			"judge_endpoint": map[string]any{"url": cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
 		})
 		must := func(code int, body string) {
 			t.Helper()
@@ -391,12 +388,6 @@ func TestFlowFollowUpUpgrade(t *testing.T) {
 			}
 			return false
 		})
-		for _, r := range model.Requests() {
-			// 事项转 waiting 时 decision-card 包起草的一句话摘要是另一个模板的外呼，不是跟进判断。
-			if strings.Contains(r.BodyText, fuX) && !strings.Contains(r.BodyText, "一句话摘要") {
-				t.Errorf("MODEL_STUB 里不应有为 FU-X 发出的跟进判断请求: %s", r.BodyText)
-			}
-		}
 		for _, b := range cls.Batches() {
 			if strings.Contains(b.BodyText, fuX) {
 				t.Errorf("CLS_STUB 里不应有为 FU-X 发出的判断请求: %s", b.BodyText)

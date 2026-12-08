@@ -60,10 +60,6 @@ func (noJudge) Judge(context.Context, direct.JudgeCall) (direct.Verdict, error) 
 	panic("judge must not be called")
 }
 
-func (noJudge) Do(context.Context, direct.Call) (direct.Outcome, error) {
-	panic("judge must not be called")
-}
-
 type env struct {
 	t     *testing.T
 	st    *store.Store
@@ -1234,7 +1230,7 @@ func TestOutboundPreviewRoute(t *testing.T) {
 	if r.Code != 200 || len(pv) != 3 {
 		t.Fatalf("observer: %d %s", r.Code, r.Body)
 	}
-	if f, m := pv["full"], pv["meta"]; !strings.HasPrefix(f.Material, "s\n") || !strings.HasSuffix(f.Material, "https://x.example/a") || pv["excerpt"].Material != "s" || f.Link != "x.example" || m.Material != "" || m.Subject != "a" {
+	if f, m := pv["full"], pv["meta"]; f.Material != "[摘要]\ns\n\n[链接]\nhttps://x.example/a" || pv["excerpt"].Material != "[摘要]\ns" || f.Link != "x.example" || m.Material != "" || m.Subject != "a" {
 		t.Fatalf("preview: %+v", pv)
 	}
 	var after int64

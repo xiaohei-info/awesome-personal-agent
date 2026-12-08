@@ -138,7 +138,7 @@ func TestRestorePreviewMatchesOnlyOldCascadeIgnored(t *testing.T) {
 	if p := e.preview("src_c"); p.Matched != 0 || p.Sources == nil {
 		t.Fatalf("a record-bearing ignore must not match: %+v", p)
 	}
-	if e.head() != before || len(e.stub.Requests()) != 0 || len(e.cls.Batches()) != 1 { // 唯一一批是 setup 里 src_c 的打分
+	if e.head() != before || e.calls() != 1 { // 唯一一批是 setup 里 src_c 的打分
 		t.Fatal("preview must not write or call a model")
 	}
 	e.view(func(tx *store.Tx) {
@@ -204,7 +204,7 @@ func TestRestoreMovesEventsBackWithAuditAndIsIdempotent(t *testing.T) {
 			t.Fatalf("%s/%s must stay ignored: %+v", c.src, c.id, x)
 		}
 	}
-	if len(e.stub.Requests()) != 0 || len(e.cls.Batches()) != batches || len(e.allItems()) != 0 {
+	if e.calls() != batches || len(e.allItems()) != 0 {
 		t.Fatal("restoring must not call a model or create items")
 	}
 

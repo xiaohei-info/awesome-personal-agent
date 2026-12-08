@@ -25,9 +25,8 @@ func setupOutputLimit(t *testing.T) *kit {
 	e.ServeWith("max_source_output_mb: 2\nmax_source_event_mb: 1\n")
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
-	e.DeclareStubHarness()
 	e.WireEndpoints()
+	e.DeclareStubHarness()
 	e.BatchAgent("")
 	e.InstallToolStub()
 	return &kit{Env: e, t: t}

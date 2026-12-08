@@ -21,10 +21,6 @@ const (
 	exitBasis  = 23 // 代答缺依据
 )
 
-func judgeYes(key string) modelstub.ChatJudge {
-	return modelstub.ChatJudge{Key: modelstub.Key{Contains: key}, Answer: "yes"}
-}
-
 type kit struct {
 	*baseline.Env
 	t      *testing.T
@@ -32,7 +28,7 @@ type kit struct {
 	seq    int
 
 	// 替身日志的"清空"：记下当前条数，之后只看新增的请求。
-	clsOff, modelOff int
+	clsOff int
 }
 
 // 脚本来源：把收到的 stdin 存盘，输出队列目录里的事件，末行给游标。
@@ -380,29 +376,14 @@ func (k *kit) proposalFrom(src, id string) string {
 
 func ptr[T any](v T) *T { return &v }
 
-// screen 配置 triage-screen：含 key 的题，判断端点 p_yes=p；pNo 时对话端点重答 no 且资料不足（"把握低"）。
+// screen 配置判断端点：含 key 的题 p_yes=p（落在不确定带内时取保守默认并标"把握低"）。
 // 规则按添加顺序首个命中，具体的关键字须先于通用关键字配置。
 func (k *kit) screen(key string, p float64) {
 	k.Cls.Judge(modelstub.ClsJudge{Key: modelstub.Key{Contains: key}, PYes: ptr(p)})
 }
 
-func (k *kit) unsure(key string) {
-	k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: key}, Answer: "no", Sufficient: ptr(false)})
-}
-
 func (k *kit) clear() {
 	k.clsOff = len(k.Cls.Batches())
-	k.modelOff = len(k.ModelStub.Requests())
-}
-
-// modelLogWith 是清空以来 MODEL_STUB 收到的、提到 mark 的请求。
-func (k *kit) modelLogWith(mark string) (n int) {
-	for _, r := range k.ModelStub.Requests()[k.modelOff:] {
-		if strings.Contains(r.BodyText, mark) {
-			n++
-		}
-	}
-	return
 }
 
 func (k *kit) clsLogWith(mark string) (n int) {

@@ -103,7 +103,7 @@ func latestBatchRun(t *testing.T, e *env) proc.Record {
 
 // B3 验收 1：满 N 条触发、等够 T 分钟触发、紧急开关（默认关走攒批、开则立刻触发）、同一时刻只跑一批、提示词不带原文。
 func TestBatchTriggersSingleFlightAndMetadataOnlyPrompt(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	q, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{
 		BatchSize:       3,
 		WaitMinutes:     30,
@@ -176,7 +176,7 @@ func TestBatchTriggersSingleFlightAndMetadataOnlyPrompt(t *testing.T) {
 	}
 
 	// 5) 放完剩余的，测试等够 T 分钟触发 + 空输出兜底
-	e2 := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e2 := setupUnifiedJudgeEnv(t, nil, "", "")
 	q2, _ := registerBatchAgent(t, e2, policy.SourcePipeline{BatchSize: 10, WaitMinutes: 30, MaxBatch: 20})
 	enqueueEvent(t, e2, "ev_wait", runner.LevelNormal, "body", e2.now)
 	e2.now = e2.now.Add(29 * time.Minute)
@@ -197,7 +197,7 @@ func TestBatchTriggersSingleFlightAndMetadataOnlyPrompt(t *testing.T) {
 	}
 
 	// 6) 打开 urgent_immediate：1 条急件立刻触发，且遵守 daily_batch_limit
-	e3 := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e3 := setupUnifiedJudgeEnv(t, nil, "", "")
 	q3, _ := registerBatchAgent(t, e3, policy.SourcePipeline{BatchSize: 10, WaitMinutes: 30, UrgentImmediate: true, DailyBatchLimit: 1})
 	enqueueEvent(t, e3, "ev_imm", runner.LevelUrgent, "body", e3.now)
 	if err := e3.svc.TickQueue(bg); err != nil || q3.dispatched != 1 {
@@ -221,7 +221,7 @@ func TestBatchTriggersSingleFlightAndMetadataOnlyPrompt(t *testing.T) {
 // B3 验收 2：运行失败、超时、内核重启恢复三种情况，未处置事件都回到待处理并计次，超重试上限转入积压（process_failed）。
 func TestBatchFailureTimeoutAndRestartRecovery(t *testing.T) {
 	retries := 2
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	_, _ = registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1, WaitMinutes: 30, MaxRetries: &retries})
 	enqueueEvent(t, e, "ev_flaky", runner.LevelNormal, "body", e.now)
 
@@ -279,7 +279,7 @@ func TestBatchFailureTimeoutAndRestartRecovery(t *testing.T) {
 
 // 处理 Agent 拉不起来时队列不再静默堆积：记一条健康告警，同一原因不刷屏，能拉起后再卡会再报。
 func TestBatchBlockedWritesOneHealthAlert(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	q := &spyBatchQueue{}
 	e.svc.AttachBatch(BatchOptions{RunsDir: filepath.Join(e.dir, "runs"), Queue: q})
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
@@ -320,7 +320,7 @@ func TestBatchBlockedWritesOneHealthAlert(t *testing.T) {
 
 // 未指定处理的执行者：用日常执行者和它所属声明权限卡上的工具档位，不借主执行者更高的权限。
 func TestBatchWithoutAgentUsesDefaultAgentNotMain(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
 	e.must("executor.register", executors.Declaration{Harness: "stub-main", Headless: &executors.Headless{Command: []string{"/bin/echo", "{prompt}"},
 		Session: executors.Session{Extract: "--session-id"}, Access: map[string][]string{"read": {}, "edit": {}, "full": {}}}})

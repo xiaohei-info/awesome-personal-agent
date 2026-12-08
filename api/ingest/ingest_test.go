@@ -63,10 +63,6 @@ func (stubJudge) Judge(context.Context, direct.JudgeCall) (direct.Verdict, error
 	return direct.Verdict{Answer: "no", DecidedBy: "default"}, nil
 }
 
-func (stubJudge) Do(context.Context, direct.Call) (direct.Outcome, error) {
-	return direct.Outcome{}, nil
-}
-
 type m = map[string]any
 
 func js(v any) json.RawMessage { b, _ := json.Marshal(v); return b }

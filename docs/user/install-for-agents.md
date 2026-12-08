@@ -258,7 +258,7 @@ Tell the user these are theirs to decide, and where:
 | What you may do for them (the permission card: by default viewing, organizing items and handling source events; every other group stays off until they turn it on) | Settings › Agents › your Agent › Permissions |
 | Letting APA start you in the background (a declaration your plugin submits) | Settings › Agents › your Agent › Review and allow |
 | Who does the daily work and who acts as their main Agent | Executors |
-| Model endpoints (optional; reaches tier 2) | Settings › Models |
+| Judge endpoint (optional; reaches tier 2) | Settings › Models |
 | Sources such as mail and calendar (optional) | Sources; see [quickstart.md](quickstart.md) |
 
 ## 9. Report back

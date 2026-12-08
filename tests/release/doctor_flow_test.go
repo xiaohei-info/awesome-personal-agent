@@ -183,7 +183,6 @@ func newDocFx(t *testing.T) *docFx {
 	// 自检在本机探测工具适配来源：工具替身目录放在 PATH 最前（与内核看到的一致）。
 	t.Setenv("PATH", e.ToolBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f := &docFx{Env: e, t: t, dir: filepath.Join(e.Root, "doctor-flow")}
-	f.answerProbe()
 	if err := os.MkdirAll(f.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -381,12 +380,12 @@ func TestFlowDoctor(t *testing.T) {
 		if tier.Data["tier"] != float64(3) || tier.Status == "error" {
 			t.Fatalf("默认环境应为第三档: %+v", tier)
 		}
-		f.webOK("PUT", "/v1/settings/model-endpoints", `{"judge_endpoint":null,"generate_endpoint":null}`, 200)
+		f.webOK("PUT", "/v1/settings/model-endpoints", `{"judge_endpoint":null}`, 200)
 		f.confirmHostlessDeclarations()
 		rep := f.doctor()
 		tier = rep.check(t, "tier")
-		if tier.Data["tier"] != float64(1) || tier.Status != "ok" || !strings.Contains(tier.Next, "generate endpoint") {
-			t.Errorf("清空端点与声明后应为第一档并指出需配置生成端点: %+v", tier)
+		if tier.Data["tier"] != float64(1) || tier.Status != "ok" || !strings.Contains(tier.Next, "judge endpoint") {
+			t.Errorf("清空端点与声明后应为第一档并指出需配置判断端点: %+v", tier)
 		}
 		if me := rep.check(t, "model_endpoint"); me.Status == "error" {
 			t.Errorf("未配置端点不算错误: %+v", me)
@@ -400,12 +399,10 @@ func TestFlowDoctor(t *testing.T) {
 
 	step("ACT-DOC-06 模型端点：发内置示例题核对协议，不取账本内容", func(t *testing.T) {
 		f.Cls.Reset()
-		f.ModelStub.Reset()
-		f.answerProbe()
 		rep := f.doctor()
 		me := rep.check(t, "model_endpoint")
-		if me.Status != "ok" || len(me.Details) != 2 {
-			t.Fatalf("正常时两项为正常: %+v", me)
+		if me.Status != "ok" || len(me.Details) != 1 {
+			t.Fatalf("正常时判断端点一项为正常: %+v", me)
 		}
 		for _, d := range me.Details {
 			if d.Status != "ok" || !strings.Contains(d.Why, " ms") {
@@ -413,20 +410,11 @@ func TestFlowDoctor(t *testing.T) {
 			}
 		}
 		batches := f.Cls.Batches()
-		reqs := f.ModelStub.Requests()
 		if len(batches) != 1 || batches[0].Questions != 1 {
 			t.Fatalf("CLS_STUB 应恰好收到一道内置示例题，实际 %d 批", len(batches))
 		}
-		if len(reqs) != 1 {
-			t.Fatalf("MODEL_STUB 应恰好收到一次结构化输出示例请求，实际 %d 次", len(reqs))
-		}
-		for _, body := range []string{batches[0].BodyText, reqs[0].BodyText} {
-			if strings.Contains(body, privateTitle) {
-				t.Errorf("示例请求含账本内容: %s", body)
-			}
-			if !strings.Contains(body, "7") {
-				t.Errorf("示例请求应是内置的固定文本: %s", body)
-			}
+		if body := batches[0].BodyText; strings.Contains(body, privateTitle) || !strings.Contains(body, "7") {
+			t.Errorf("示例请求应是内置的固定文本、不含账本内容: %s", body)
 		}
 		for name, fault := range map[string]modelstub.ClsFault{
 			"self_reported": {Source: "self_reported"},
@@ -460,16 +448,14 @@ func TestFlowDoctor(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.webOK("POST", "/v1/sources", mustJSON(map[string]any{"id": "src_doc_unset", "name": "src_doc_unset", "type": "script", "command": noop, "schedule": "1h", "timeout": 10}), 201)
-		gen := f.Web("GET", "/v1/settings/model-endpoints", "")
-		_ = gen
 		f.setOutbound("src_doc_missing", "meta")
 		f.setOutbound("src_doc_mail", "meta")
-		f.setGenerateLocality("external")
+		f.setJudgeLocality("external")
 		f.setOutbound("src_doc_ok", "full")
 		defer func() {
 			f.dropSources("src_doc_missing", "src_doc_mail", "src_doc_unset")
 			f.setOutbound("src_doc_ok", "meta")
-			f.setGenerateLocality("local")
+			f.setJudgeLocality("local")
 		}()
 		rep := f.doctor()
 		src := rep.check(t, "sources")
@@ -655,11 +641,6 @@ func TestFlowDoctor(t *testing.T) {
 	})
 }
 
-// answerProbe 让 MODEL_STUB 按 JSON Schema 回答自检的结构化输出示例请求（示例请求的系统提示是固定文本）。
-func (f *docFx) answerProbe() {
-	f.ModelStub.When("configuration probe", modelstub.Reply{Content: `{"answer":"yes","sufficient":true}`})
-}
-
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func hashFiles(t *testing.T, paths ...string) string {
@@ -705,10 +686,11 @@ func (f *docFx) setOutbound(id, external string) {
 	f.webOK("PUT", "/v1/settings/sources/"+id+"/outbound", `{"local":"full","external":"`+external+`"}`, 200)
 }
 
-func (f *docFx) setGenerateLocality(loc string) {
+// setJudgeLocality 改判断端点（CLS_STUB）声明的位置。
+func (f *docFx) setJudgeLocality(loc string) {
 	f.t.Helper()
 	f.webOK("PUT", "/v1/settings/model-endpoints", mustJSON(map[string]any{
-		"generate_endpoint": map[string]any{"url": f.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": loc}}), 200)
+		"judge_endpoint": map[string]any{"url": f.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": loc}}), 200)
 }
 
 // writeBadTriagePack 写一个覆盖内置 inbound-triage 的用户包：判断模板带已移除的 confidence_threshold 与 escalate_to，缺 on_undecided。

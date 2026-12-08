@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
@@ -65,8 +64,6 @@ func TestFlowInboundRules(t *testing.T) {
 	e.StartKernel()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartCls()
-	e.StartModelStub()
 	e.WireEndpoints()
 	e.DeclareStubHarness()
 	e.BatchAgent("") // 过了 judge 的事件由批处理替身逐条转为建议
@@ -93,7 +90,6 @@ func TestFlowInboundRules(t *testing.T) {
 		gh = f.register("src_irl_gh", "github", "irl-gh")
 		restart()
 		e.Cls.Reset()
-		e.ModelStub.Reset()
 		if !strings.Contains(f.apa(e.OBS, 0, "pack", "list").Stdout, "acc-rules") {
 			t.Error("apa pack list 应列出 acc-rules")
 		}
@@ -442,8 +438,6 @@ case "$BODY" in
 *) "$APA" source ignore "$EV" --reason "接缝噪声" >/dev/null ;;
 esac`, seen, target, open.ID, open.ID))
 		defer e.BatchAgent("")
-		// 进行中事项会请求一句话摘要；给个合法回答，免得留下一条要等同模板成功才清除的起草失败。
-		e.ModelStub.SetDefault(modelstub.Reply{Content: `{"insufficient_info":true}`})
 		for _, s := range []string{"接缝并入", "接缝挂靠", "接缝忽略"} {
 			f.pYes(s, 0.9)
 		}
@@ -460,12 +454,11 @@ esac`, seen, target, open.ID, open.ID))
 		f.until("挂靠事项记下进展", func() bool { return len(f.audit(open.ID, "item.progress_added")) == 1 })
 	})
 
-	var clsAt, modelAt int
-	f.step("ACT-IRL-25 撤掉两个模型端点并停止替身", func() {
-		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint":null,"generate_endpoint":null}`, 200)
+	var clsAt int
+	f.step("ACT-IRL-25 撤掉判断端点并停止替身", func() {
+		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint":null}`, 200)
 		e.Cls.Close()
-		e.ModelStub.Close()
-		clsAt, modelAt = f.clsLines(), f.modelLines()
+		clsAt = f.clsLines()
 	})
 
 	f.step("ACT-IRL-26 不配模型端点时结构化事件照常被规则处置", func() {
@@ -488,7 +481,6 @@ esac`, seen, target, open.ID, open.ID))
 		eq(t, "irl-s2 disposition", got["irl-s2"].Disposition, "unjudged")
 		eq(t, "irl-s2 unjudged_reason", got["irl-s2"].UnjudgedReason, "model_unavailable")
 		eq(t, "CLS_LOG 行数不变", f.clsLines(), clsAt)
-		eq(t, "MODEL_LOG 行数不变", f.modelLines(), modelAt)
 		var h struct {
 			Signals []struct {
 				ID     string          `json:"id"`
@@ -498,7 +490,7 @@ esac`, seen, target, open.ID, open.ID))
 		f.must(json.Unmarshal([]byte(f.apa(e.OBS, 0, "health").Stdout), &h))
 		for _, s := range h.Signals {
 			if s.ID == "model_unavailable" {
-				// 内核把两个端点合成一个状态：都未配置时 detail.endpoint 为 not_configured（验收文档写的是 judge、generate 各一项）。
+				// 判断端点未配置、又有事件在等它：detail.endpoint 为 not_configured。
 				var d struct {
 					Endpoint string `json:"endpoint"`
 				}
@@ -509,7 +501,7 @@ esac`, seen, target, open.ID, open.ID))
 	})
 
 	f.step("ACT-IRL-27 恢复端点与替身", func() {
-		e.Cls, e.ModelStub = nil, nil
+		e.Cls = nil
 		e.WireEndpoints()
 		f.must(os.RemoveAll(packDir))
 		restart()

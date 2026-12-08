@@ -211,16 +211,13 @@ func requireCodes(t *testing.T, r kdoctor.Report) {
 	}
 }
 
-// healthy 备好一个除"最近一次备份"外一切正常的实例：两个端点接替身、已确认的宿主声明、已选范围的来源。
-func healthy(t *testing.T) (*env, *modelstub.ClsStub, *modelstub.Stub) {
+// healthy 备好一个除"最近一次备份"外一切正常的实例：判断端点接替身、已确认的宿主声明、已选范围的来源。
+func healthy(t *testing.T) (*env, *modelstub.ClsStub) {
 	e := newEnv(t)
-	cls, gen := modelstub.NewCls(), modelstub.New()
+	cls := modelstub.NewCls()
 	t.Cleanup(cls.Close)
-	t.Cleanup(gen.Close)
-	gen.SetDefault(modelstub.Reply{Content: `{"prompt":"请选择发布窗口","options":[{"id":"A","label":"今晚发布","consequence":"今晚生效"},{"id":"B","label":"明天上午发布","consequence":"明天生效"}],"insufficient_info":false}`})
 	e.setPolicy(func(p *policy.Policy) {
 		p.JudgeEndpoint = &policy.JudgeEndpoint{URL: cls.URL(), Protocol: policy.ProtocolProbability, Locality: "local"}
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: gen.URL(), Model: "m", Locality: "local"}
 	})
 	ok := e.script("good-source", "exit 0\n")
 	e.addSource("doc-ok", "script", "", ok, "excerpt")
@@ -238,7 +235,7 @@ esac
 	})
 	e.agentKey("acc-stub", "acc-stub")
 	e.writeFile("backups/b1/manifest.json", `{"format":1,"created_at":"2026-11-11T10:00:00Z"}`)
-	return e, cls, gen
+	return e, cls
 }
 
 // agentKey 给 Agent 签一把 delegate 钥匙，并在本机按 name 保存钥匙文件，文件里记的所属 Agent 为 recorded（空则不记）。
@@ -257,7 +254,7 @@ func (e *env) agentKey(name, recorded string) {
 
 // ACT-DOC-01 与 ACT-DOC-02：健康实例每类检查都有结论、没有错误、退出码 0，JSON 字段齐全；只读且不含账本里的用户内容。
 func TestDoctorHealthyInstanceIsReadOnlyAndFreeOfLedgerContent(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.update(func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO eventlog_event (type, object, actor, reason, payload, chain_depth, basis, resolved_via, evidence, at)
 			VALUES ('item.created', 'o1', 'u', '', '{"title":"ACC-DOCTOR-PRIVATE-TITLE"}', 0, '', '', '', 1)`)
@@ -306,7 +303,7 @@ func TestDoctorHealthyInstanceIsReadOnlyAndFreeOfLedgerContent(t *testing.T) {
 
 // ACT-DOC-03：目录权限被放开时指出，并给下一步；有错误时退出码 1。
 func TestDoctorFlagsOpenDataDirectoryPermissions(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.seal()
 	must(t, os.Chmod(e.home, 0o777))
 	c := find(t, Run(bg, e.input()), kdoctor.DataDir)
@@ -470,7 +467,7 @@ func TestDoctorSameStructureWithPendingMigrationWarnsAndSkips(t *testing.T) {
 
 // ACT-DOC-04 与 ACT-DPL-10：监听非本机地址而没有 https 的 public_url 是错误，退出码 1；无法解析的 config.yaml 指明位置。
 func TestDoctorRuntimeConfigErrors(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.seal()
 	UseRegistry(func() (*store.Registry, error) { return e.reg, nil })
 	run := func() (int, kdoctor.Report) {
@@ -509,7 +506,7 @@ func TestDoctorRuntimeConfigErrors(t *testing.T) {
 
 // ACT-DOC-05：形态按手里有什么判断，清空后回到第一档，未配置不是错误。
 func TestDoctorTierFollowsConfiguration(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.seal()
 	if c := find(t, Run(bg, e.input()), kdoctor.Tier); c.Data["tier"] != float64(3) && c.Data["tier"] != 3 {
 		t.Fatalf("tier 3 expected: %+v", c)
@@ -518,30 +515,23 @@ func TestDoctorTierFollowsConfiguration(t *testing.T) {
 	e2.seal()
 	r := Run(bg, e2.input())
 	c := find(t, r, kdoctor.Tier)
-	if c.Data["tier"] != 1 || c.Status != kdoctor.OK || !strings.Contains(c.Next, "generate endpoint") || find(t, r, kdoctor.ModelEndpoint).Status != kdoctor.OK {
+	if c.Data["tier"] != 1 || c.Status != kdoctor.OK || !strings.Contains(c.Next, "judge endpoint") || find(t, r, kdoctor.ModelEndpoint).Status != kdoctor.OK {
 		t.Fatalf("tier 1: %+v", c)
 	}
 }
 
 // ACT-DOC-06：示例题是内置固定文本，不含账本数据；判断端点自报概率或协议不符时报错。
 func TestDoctorProbesEndpointsWithBuiltInSamples(t *testing.T) {
-	e, cls, gen := healthy(t)
+	e, cls := healthy(t)
 	e.seal()
 	r := Run(bg, e.input())
 	me := find(t, r, kdoctor.ModelEndpoint)
-	if me.Status != kdoctor.OK || len(me.Details) != 2 || me.Details[0].Data["elapsed_ms"] == nil {
+	if me.Status != kdoctor.OK || len(me.Details) != 1 || me.Details[0].Data["elapsed_ms"] == nil {
 		t.Fatalf("%+v", me)
 	}
-	if len(cls.Batches()) != 1 || len(gen.Requests()) != 1 {
-		t.Fatalf("requests: %d %d", len(cls.Batches()), len(gen.Requests()))
+	if len(cls.Batches()) != 1 {
+		t.Fatalf("requests: %d", len(cls.Batches()))
 	}
-	// 生成端点答得了小样例、答不了起草模板的约束（代码块包着）：不能再报正常，要说出具体原因。
-	gen.SetDefault(modelstub.Reply{Content: "```json\n{\"title\":\"x\",\"kind\":\"task\"}\n```"})
-	r = Run(bg, e.input())
-	if d := find(t, r, kdoctor.ModelEndpoint).Details[1]; r.OK || d.Status != kdoctor.Error || d.Code != kdoctor.CodeDraftSchema || d.Data["shape"] != "markdown_fence" {
-		t.Fatalf("draft template failure not reported: %+v", d)
-	}
-	gen.SetDefault(modelstub.Reply{Content: `{"prompt":"请选择发布窗口","options":[{"id":"A","label":"今晚发布","consequence":"今晚生效"},{"id":"B","label":"明天上午发布","consequence":"明天生效"}],"insufficient_info":false}`})
 	cls.SetFault(modelstub.ClsFault{Source: "self_reported"})
 	if r := Run(bg, e.input()); r.OK || find(t, r, kdoctor.ModelEndpoint).Status != kdoctor.Error {
 		t.Fatalf("self_reported must fail")
@@ -554,9 +544,8 @@ func TestDoctorProbesEndpointsWithBuiltInSamples(t *testing.T) {
 
 // ACT-DOC-07：命令缺失、工具版本不符、外发范围未选、外部全文外发各被指出；doc-ok 在本地端点上正常。
 func TestDoctorSourcesMissingCommandToolVersionUnsetAndFullText(t *testing.T) {
-	e, _, gen := healthy(t)
-	_ = gen
-	e.setPolicy(func(p *policy.Policy) { p.GenerateEndpoint.Locality = "external" })
+	e, _ := healthy(t)
+	e.setPolicy(func(p *policy.Policy) { p.JudgeEndpoint.Locality = "external" })
 	e.update(func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE sources_registry_source SET outbound_external = 'full' WHERE id = 'doc-ok'`)
 		return err
@@ -595,7 +584,7 @@ func TestDoctorSourcesMissingCommandToolVersionUnsetAndFullText(t *testing.T) {
 
 // ACT-DOC-08：覆盖内置包的用户包用了已移除字段时，逐字段指出并说明内置包生效。
 func TestDoctorPackFieldReasons(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.seal()
 	src, dst := "inbound-triage", filepath.Join(e.home, "packs", "inbound-triage")
 	must(t, fs.WalkDir(rootpacks.FS, src, func(p string, d fs.DirEntry, err error) error {
@@ -627,7 +616,7 @@ func TestDoctorPackFieldReasons(t *testing.T) {
 
 // ACT-DOC-09、ACT-DOC-10、ACT-SKD-14：插件不上报会话类型、无头命令不可执行、重复提醒只盘点，宿主一侧文件不动。
 func TestDoctorHostPluginAndOverlaps(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.seal()
 	// 正常：版本与最近调用时间都在。
 	r := Run(bg, e.input())
@@ -791,7 +780,7 @@ func TestDoctorChannelsBacklogBeforeAndAfterClaim(t *testing.T) {
 
 // ACT-BAK-09：--no-secrets 恢复出的目录里，缺失的来源凭据与 webhook 接收密钥在来源检查里给警告，补齐后消失。
 func TestDoctorFlagsSecretsMissingAfterNoSecretsRestore(t *testing.T) {
-	e, _, _ := healthy(t)
+	e, _ := healthy(t)
 	e.writeFile(backup.NoticeFile, `{"no_secrets":true,"withheld":["sources/doc-ok","webhook-keys/hook1"]}`)
 	e.seal()
 	UseRegistry(func() (*store.Registry, error) { return e.reg, nil })

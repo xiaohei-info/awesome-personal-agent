@@ -97,7 +97,7 @@ describe("自动规则 › 筛选门槛", () => {
     expect(within(rates).getByText("打分模型")).toBeInTheDocument();
     expect(within(rates).getByText("写作模型")).toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "各问题的比例" })).getByText("25.0%")).toBeInTheDocument();
-    expect((await card()).getByRole("status")).toHaveTextContent("最近 30 天：约跳过 10 · 交给写作模型 0 · 直接起草 3");
+    expect((await card()).getByRole("status")).toHaveTextContent("最近 30 天：约跳过 10 · 拿不准按要处理 0 · 进队列 3");
     await userEvent.selectOptions(screen.getByLabelText("看最近"), "7");
     await waitFor(async () => expect((await card()).getByRole("status")).toHaveTextContent("最近 7 天：约跳过 4"));
     expect(be.calls.some((c) => c.path.includes("since=7d"))).toBe(true);
@@ -109,9 +109,9 @@ describe("自动规则 › 筛选门槛", () => {
     mount(backend().impl);
     const c = await card();
     expect(c.getByRole("button", { name: "保存这两条线" })).toBeDisabled();
-    expect(c.getByText(/下线 0.15 · 上线 0.60（默认）/)).toBeInTheDocument();
+    expect(c.getByText(/下线 0.22 · 上线 0.55（默认）/)).toBeInTheDocument();
     slide(c, "下线", 0.01);
-    expect(c.getByRole("status")).toHaveTextContent("约跳过 0 · 交给写作模型 10 · 直接起草 3");
+    expect(c.getByRole("status")).toHaveTextContent("约跳过 0 · 拿不准按要处理 10 · 进队列 3");
     expect(c.getByRole("button", { name: "保存这两条线" })).toBeEnabled();
   });
 

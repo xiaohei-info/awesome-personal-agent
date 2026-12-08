@@ -38,7 +38,6 @@ interface HealthSignal {
 }
 interface Endpoints {
   judge_endpoint?: { url?: string } | null;
-  generate_endpoint?: { url?: string } | null;
   models_paused?: boolean;
 }
 
@@ -226,8 +225,7 @@ function SourcesHome() {
     loadBacklog();
     api.get<Endpoints>("/settings/model-endpoints").then(
       (r) => {
-        const judge = !!r.judge_endpoint?.url;
-        setModels({ judge, any: judge || !!r.generate_endpoint?.url, paused: !!r.models_paused });
+        setModels({ judge: !!r.judge_endpoint?.url, paused: !!r.models_paused });
       },
       () => setModels(null),
     );

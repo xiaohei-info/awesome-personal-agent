@@ -61,14 +61,14 @@ func (o onlyPack) List() []*packs.Pack { return []*packs.Pack{o.p} }
 
 // 真实内置包 + 真实内核跟进模块 + 模型替身（唯一的外部边界）。
 type env struct {
-	t    *testing.T
-	st   *store.Store
-	x    *command.Executor
-	stub *modelstub.Stub
-	svc  *fu.Service
-	clk  *clock.Clock
-	q    *delivery.Queue
-	now  time.Time
+	t   *testing.T
+	st  *store.Store
+	x   *command.Executor
+	cls *modelstub.ClsStub
+	svc *fu.Service
+	clk *clock.Clock
+	q   *delivery.Queue
+	now time.Time
 	// every 是包里 follow_up 规则声明的跟进间隔，每一轮都按它。
 	every time.Duration
 }
@@ -87,8 +87,8 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &env{t: t, st: st, now: t0, stub: modelstub.New()}
-	t.Cleanup(e.stub.Close)
+	e := &env{t: t, st: st, now: t0, cls: modelstub.NewCls()}
+	t.Cleanup(e.cls.Close)
 	now := func() time.Time { return e.now }
 	e.x = command.New(st, now)
 	if err := items.Register(e.x, items.NewKinds()); err != nil {
@@ -148,7 +148,7 @@ func (e *env) configure() {
 	e.t.Helper()
 	err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: e.stub.URL(), Model: "m1", APIKey: "k"}
+			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: e.cls.URL(), Protocol: policy.ProtocolProbability}
 			return nil
 		})
 		return err
@@ -190,15 +190,6 @@ func (e *env) get(id string) domain.Item {
 		e.t.Fatal(err)
 	}
 	return it
-}
-
-func (e *env) reply(content string) {
-	e.stub.SetDefault(modelstub.Reply{Content: content})
-}
-
-func (e *env) judged(choice string) {
-	b, _ := json.Marshal(map[string]any{"choice": choice, "confidence": 0.9})
-	e.reply(string(b))
 }
 
 func (e *env) due() error {
@@ -285,7 +276,7 @@ func TestFirstRoundRemindsWithThreeActionsWithoutModel(t *testing.T) {
 	if len(opts) != 1 || strings.Join(opts[0], "/") != "已催/再等/放弃" {
 		t.Fatalf("reminders = %v", opts)
 	}
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := len(e.cls.Batches()); n != 0 {
 		t.Fatalf("model requests = %d", n)
 	}
 }

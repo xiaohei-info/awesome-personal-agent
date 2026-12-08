@@ -67,26 +67,25 @@ func hasHost(f Facts) bool {
 }
 
 func tier(f Facts) Check {
-	gen := f.Policy.GenerateEndpoint
-	model2 := gen.URL != "" && gen.Model != ""
+	model2 := f.Policy.JudgeEndpoint != nil && f.Policy.JudgeEndpoint.URL != ""
 	host := hasHost(f)
 	c := Check{Name: Tier, Status: OK, Data: map[string]any{"model_endpoint": model2, "host": host, "models_paused": f.Policy.ModelsPaused}}
 	switch {
 	case f.Policy.ModelsPaused: // 生效中的策略里端点已视为未配置
 		c.Data["tier"], c.Code = 1, CodeTierPaused
-		c.Why = "tier 1 (kernel only) while the models are paused: the endpoints are kept but not called; this is a chosen state, not an error"
+		c.Why = "tier 1 (kernel only) while the models are paused: the judge endpoint is kept but not called; this is a chosen state, not an error"
 		c.Next = "to use the models again, resume them in Web settings (model endpoints)"
 	case !model2:
 		c.Data["tier"], c.Code = 1, CodeTierKernelOnly
-		c.Why = "tier 1 (kernel only): no generate endpoint is configured; this is a complete mode, not an error"
-		c.Next = "to reach tier 2, configure the generate endpoint in Web settings (model endpoints)"
+		c.Why = "tier 1 (kernel only): no judge endpoint is configured; rules still run, and events the rules cannot decide wait in the backlog; this is a complete mode, not an error"
+		c.Next = "to reach tier 2, configure the judge endpoint in Web settings (model endpoints)"
 	case !host:
 		c.Data["tier"], c.Code = 2, CodeTierNoHost
-		c.Why = "tier 2 (kernel + model endpoint): no confirmed background-run declaration from an Agent"
+		c.Why = "tier 2 (kernel + judge endpoint): no confirmed background-run declaration from an Agent"
 		c.Next = "to reach tier 3, install the Agent plugin and confirm its declaration in Web"
 	default:
 		c.Data["tier"], c.Code = 3, CodeTierFull
-		c.Why = "tier 3 (kernel + model endpoint + Agent): a generate endpoint and a confirmed Agent declaration are in place"
+		c.Why = "tier 3 (kernel + judge endpoint + Agent): a judge endpoint and a confirmed Agent declaration are in place"
 		c.Next = "nothing to do"
 	}
 	return c
@@ -110,18 +109,17 @@ func authzCheck(f Facts) Check {
 func modelEndpoint(ctx context.Context, f Facts, e Env) Check {
 	c := Check{Name: ModelEndpoint, Status: OK}
 	if f.Policy.ModelsPaused {
-		c.Code, c.Why, c.Next = CodeModelsPaused, "paused: the endpoints are kept but the kernel does not call them, so they are not probed", "resume the models in Web settings (model endpoints) when you want them to work"
+		c.Code, c.Why, c.Next = CodeModelsPaused, "paused: the judge endpoint is kept but the kernel does not call it, so it is not probed", "resume the models in Web settings (model endpoints) when you want them to work"
 		return c
 	}
 	c.Add(ProbeJudge(ctx, f.Policy.JudgeEndpoint, e))
-	c.Add(ProbeGenerate(ctx, f.Policy.GenerateEndpoint, f.Policy.Thinking, e))
 	switch {
-	case c.Details[0].Code == CodeNotConfigured && c.Details[1].Code == CodeNotConfigured:
-		c.Code, c.Why, c.Next = CodeModelsNone, "no endpoint is configured (optional)", "configure the endpoints in Web settings (model endpoints) when you want the models to work"
+	case c.Details[0].Code == CodeNotConfigured:
+		c.Code, c.Why, c.Next = CodeModelsNone, "no judge endpoint is configured (optional): events the rules cannot decide wait in the backlog", "configure the judge endpoint in Web settings (model endpoints) when you want events judged"
 	case c.Status == OK:
-		c.Code, c.Why, c.Next = CodeModelsOK, "configured endpoints answered the built-in sample request; unconfigured ones are not an error", "nothing to do"
+		c.Code, c.Why, c.Next = CodeModelsOK, "the judge endpoint answered the built-in sample question", "nothing to do"
 	default:
-		c.Code, c.Why, c.Next = CodeModelsFailing, "an endpoint did not answer the built-in sample request as the protocol requires; see details", "fix the endpoint in Web settings (model endpoints)"
+		c.Code, c.Why, c.Next = CodeModelsFailing, "the judge endpoint did not answer the built-in sample question as the protocol requires; see details", "fix the endpoint in Web settings (model endpoints)"
 	}
 	return c
 }

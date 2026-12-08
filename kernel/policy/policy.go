@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -165,29 +164,6 @@ func (s SourcePipeline) Retries() int {
 	return *s.MaxRetries
 }
 
-const (
-	// CharsPerToken 是资料预算的 token 估算系数：每这么多个字符记 1 个 token（向上取整）。写作预算使用它。
-	// 模型由本人配置、分词各家不同，内核不带 tokenizer，按这个明写的系数估算（§8.4）。
-	CharsPerToken = 1.5
-	// MinBudgetTokens 与 MaxBudgetTokens 是写作资料预算的范围，设置页与服务端必须一致。
-	MinBudgetTokens = 2000
-	MaxBudgetTokens = 500000
-)
-
-// TokensOfChars 按 CharsPerToken 把字符数估成 token 数，向上取整。
-func TokensOfChars(chars int) int { return int(math.Ceil(float64(chars) / CharsPerToken)) }
-
-// CheckBudgetTokens 校验一个资料预算（token）在 MinBudgetTokens 到 MaxBudgetTokens 之间；0、负数、过小、过大都拒绝并写明范围，不截到边界。
-func CheckBudgetTokens(field string, n int) error {
-	if n < MinBudgetTokens || n > MaxBudgetTokens {
-		return invalid("%s %d: use %d to %d", field, n, MinBudgetTokens, MaxBudgetTokens)
-	}
-	return nil
-}
-
-// TokenChars 是 TokensOfChars 的反向：token 预算最多装下多少个字符（向下取整，保证估出的 token 数不超预算）。
-func TokenChars(tokens int) int { return int(math.Floor(float64(tokens) * CharsPerToken)) }
-
 // Mute 的 Scope 取值。
 const (
 	MuteSource  = "source"
@@ -240,31 +216,11 @@ const (
 	ProtocolSystemOne = "system-one"
 )
 
-// 生成端点的协议（§8.1）：按接口形态命名。空串等同 ProtocolChatCompletions（旧版本策略文档没有此键）。
-const (
-	ProtocolChatCompletions = "chat-completions"
-	ProtocolMessages        = "messages"
-	ProtocolResponses       = "responses"
-	ProtocolGenerateContent = "generate-content"
-)
-
-// GenerateProtocol 是生成端点协议的实际取值：未写按 chat-completions。
-func GenerateProtocol(p string) string {
-	if p == "" {
-		return ProtocolChatCompletions
-	}
-	return p
-}
-
 // 判断端点的默认值（附录 B.2、§8.8）。
 const (
 	DefaultJudgeTimeoutMs        = 10000
 	DefaultJudgeMaxBatch         = 32
 	DefaultJudgeMaxMaterialChars = 8000
-	// DefaultGenerateMaxMaterialChars 是改动前写作预算的缺省字数（§8.4），只用来换算与锁等价：缺省 token 数 = 它 ÷ CharsPerToken。
-	DefaultGenerateMaxMaterialChars = 24000
-	// DefaultGenerateBudgetTokens 是写作资料预算的缺省值，与旧缺省逐字等价（24000 ÷ 1.5）。
-	DefaultGenerateBudgetTokens = 16000
 	// 后台运行时限（§13.6、§6.13）：所有后台运行（推送主会话的 wake/headless、派给执行者的 task 与续接）共用同一个值，
 	// 唯一语义是防卡死、防无限运行，不影响事项本身。默认 4 小时，设置页按小时编辑（0.25–24 小时）。
 	DefaultBackgroundRunTimeoutSec = 4 * 60 * 60
@@ -280,31 +236,6 @@ func EffectiveLocality(l string) string {
 	return LocalityExternal
 }
 
-// GenerateEndpoint 是生成端点；空 URL 表示未配置。APIKey 只存账本，不进 Event。
-// Locality 由本人声明端点是否在自己可控的主机上，未声明按 external（§14.14）。Protocol 见 GenerateProtocol。
-type GenerateEndpoint struct {
-	URL      string `json:"url,omitempty"`
-	APIKey   string `json:"api_key,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Locality string `json:"locality,omitempty"`
-	Protocol string `json:"protocol,omitempty"`
-	// MaxMaterialTokens 是每次调用的资料预算（按 CharsPerToken 估算的 token）；已存的策略没有这个键，读作默认值。
-	MaxMaterialTokens int `json:"max_material_tokens,omitempty"`
-	// MaxMaterialChars 是旧版按字数存的预算，只读：读取时一次换算进 MaxMaterialTokens 并清空，之后存回的文档不再有它。
-	MaxMaterialChars int `json:"max_material_chars,omitempty"`
-}
-
-// MaterialBudget 是资料预算的实际取值（token）：未设置按默认值。
-func (g GenerateEndpoint) MaterialBudget() int {
-	if g.MaxMaterialTokens <= 0 {
-		return DefaultGenerateBudgetTokens
-	}
-	return g.MaxMaterialTokens
-}
-
-// MaterialChars 是资料预算折成的字符数，交给按字符裁剪的 budget.Fit。
-func (g GenerateEndpoint) MaterialChars() int { return TokenChars(g.MaterialBudget()) }
-
 // JudgeEndpoint 是分类（判断）端点；Policy 里为 nil 表示未配置。
 type JudgeEndpoint struct {
 	URL              string `json:"url"`
@@ -315,13 +246,6 @@ type JudgeEndpoint struct {
 	TimeoutMs        int    `json:"timeout_ms"`
 	MaxBatch         int    `json:"max_batch"`
 	MaxMaterialChars int    `json:"max_material_chars"`
-}
-
-// legacyModelEndpoint 是 v0.1 策略文档里的单一 model_endpoint，只在读取旧版本时出现（§16.5）。
-type legacyModelEndpoint struct {
-	URL    string `json:"url"`
-	Model  string `json:"model"`
-	APIKey string `json:"api_key"`
 }
 
 // Channel 是渠道的登记属性（§10.3）。TextOnly：渠道只能发文字，决策投递只带一条需要登录的链接。
@@ -361,9 +285,10 @@ type Policy struct {
 	// 执行者统一切换前的旧键 legacy:<程序> 由切换改成 <程序>，读取时也按 AgentKey 认。
 	AgentCards map[string]Card `json:"agent_cards"`
 	// Limits 是同时运行数与连锁层数（§14.9）；旧文档没有此键，读作全部取运行配置的初值。
-	Limits           Limits              `json:"limits"`
+	Limits Limits `json:"limits"`
+	// JudgeEndpoint 是唯一的模型端点（§8.8）。v0.1 的 model_endpoint 与已取消的 generate_endpoint 段读取时忽略，
+	// 下一次写入策略就不再带它们（RetiredKeys）。
 	JudgeEndpoint    *JudgeEndpoint      `json:"judge_endpoint"`
-	GenerateEndpoint GenerateEndpoint    `json:"generate_endpoint"`
 	ForwardAllowlist map[string][]string `json:"forward_allowlist"`
 	ChannelAnswerers map[string][]string `json:"channel_answerers"`
 	Channels         map[string]Channel  `json:"channels"`
@@ -382,7 +307,7 @@ type Policy struct {
 	RuleAgent         map[string]string `json:"rule_agent,omitempty"`
 	MainSessionLaunch MainSessionLaunch `json:"main_session_launch"`
 	Judgment          Judgment          `json:"judgment"`
-	// ModelsPaused 为真时两个端点的配置与密钥原样保留，但内核按两者都未配置运行（Current 给出的就是这个视图，§8.7）。
+	// ModelsPaused 为真时判断端点的配置与密钥原样保留，但内核按未配置运行（Current 给出的就是这个视图，§8.7）。
 	// 没有任何端点时规整为假。只在 Web 改。
 	ModelsPaused bool `json:"models_paused"`
 	// SourcePipeline 是来源处理线的设置（§9.3）；旧文档没有此键读作全部默认，旧键 merge_judge/merge 读取时忽略。
@@ -397,41 +322,25 @@ type Policy struct {
 	// BackgroundPersona 为真时后台运行带上 Agent 平时的人格、记忆与常驻说明；默认关，关着时拉起命令追加声明的
 	// headless.no_persona 标志（§13.6）。旧策略版本没有此键，读作关。
 	BackgroundPersona bool `json:"background_persona"`
-	// Thinking 是各类模型调用与后台运行的思考强度（low、medium、high，或 off 表示不发这个参数）；旧策略版本没有此键，空读作各自的默认值（§8.1、§13.6）。
+	// Thinking 是后台 Agent 运行的思考强度（low、medium、high，或 off 表示不发这个参数）；旧策略版本没有此键，空读作默认值（§13.6）。
+	// 旧文档里的 judge、write 两项随对话端点取消（判断端点不收思考强度），读取时忽略。
 	Thinking Thinking `json:"thinking"`
 }
 
-// Thinking 按用途分三项：判断（要不要处理、急不急）、写作（一句话摘要与起草）、后台 Agent 运行。
+// Thinking 是后台 Agent 运行的思考强度。
 type Thinking struct {
-	Judge      string `json:"judge"`
-	Write      string `json:"write"`
 	Background string `json:"background"`
 }
 
 // 思考强度的默认值。
 const (
-	DefaultJudgeThinking      = "low"
-	DefaultWriteThinking      = "medium"
 	DefaultBackgroundThinking = "medium"
-	ThinkingOff               = "off" // 不指定：不发该参数，端点不接受时的出口
+	ThinkingOff               = "off" // 不指定：不发该参数，宿主不接受时的出口
 )
 
-// Effective 返回补全默认值后的三项。
+// Effective 返回补全默认值后的设置。
 func (t Thinking) Effective() Thinking {
-	return Thinking{cmp.Or(t.Judge, DefaultJudgeThinking), cmp.Or(t.Write, DefaultWriteThinking), cmp.Or(t.Background, DefaultBackgroundThinking)}
-}
-
-// ModelEffort 是一次模型调用要发的思考强度：判断类取判断项，其余取写作项；不指定返回空。
-func (t Thinking) ModelEffort(judging bool) string {
-	e := t.Effective()
-	v := e.Write
-	if judging {
-		v = e.Judge
-	}
-	if v == ThinkingOff {
-		return ""
-	}
-	return v
+	return Thinking{cmp.Or(t.Background, DefaultBackgroundThinking)}
 }
 
 // BackgroundRunTimeout 返回生效的后台运行时限；未设置时取 DefaultBackgroundRunTimeoutSec（4 小时）。
@@ -598,10 +507,8 @@ func normalize(p Policy) (Policy, error) {
 	if p.BackgroundRunTimeoutSec < MinBackgroundRunTimeoutSec || p.BackgroundRunTimeoutSec > MaxBackgroundRunTimeoutSec {
 		return p, invalid("background_run_timeout_sec %d: use %d to %d (0.25h to 24h)", p.BackgroundRunTimeoutSec, MinBackgroundRunTimeoutSec, MaxBackgroundRunTimeoutSec)
 	}
-	for _, e := range []string{p.Thinking.Judge, p.Thinking.Write, p.Thinking.Background} {
-		if !oneOf(e, "", ThinkingOff, "low", "medium", "high") {
-			return p, invalid("thinking %q: use off, low, medium or high", e)
-		}
+	if e := p.Thinking.Background; !oneOf(e, "", ThinkingOff, "low", "medium", "high") {
+		return p, invalid("thinking %q: use off, low, medium or high", e)
 	}
 	for k, r := range p.Disturb.Push {
 		if !slices.Contains(PushCategories, k) {
@@ -702,7 +609,7 @@ func normalize(p Policy) (Policy, error) {
 	if err := normalizeEndpoints(&p); err != nil {
 		return p, err
 	}
-	if p.GenerateEndpoint.URL == "" && p.JudgeEndpoint == nil {
+	if p.JudgeEndpoint == nil {
 		p.ModelsPaused = false
 	}
 
@@ -829,6 +736,9 @@ func normalizeJudgment(p Policy) (Policy, error) {
 	return p, nil
 }
 
+// CheckEndpointURL 校验端点地址是 http(s) URL；Web 的"获取模型"用它检查未保存的地址。不合规时返回包装 ErrInvalid 的错误。
+func CheckEndpointURL(field, raw string) error { return checkURL(field, raw) }
+
 func checkURL(field, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -848,36 +758,12 @@ func normLocality(field, v string) (string, error) {
 	return "", invalid("%s locality %q must be local or external", field, v)
 }
 
-// NormalizeEndpoints 按保存时的同一套规则校验并补全两个端点；Web 的"测试连接"用它检查未保存的草稿。
+// NormalizeEndpoints 按保存时的同一套规则校验并补全判断端点；Web 的"测试连接"用它检查未保存的草稿。
 // 不合规时返回包装 ErrInvalid 的错误。
 func NormalizeEndpoints(p *Policy) error { return normalizeEndpoints(p) }
 
-// normalizeEndpoints 校验两个端点并补全默认值；生成端点的 URL 为空时整个视为未配置。
+// normalizeEndpoints 校验判断端点并补全默认值；nil 表示未配置。
 func normalizeEndpoints(p *Policy) (err error) {
-	if g := &p.GenerateEndpoint; g.URL == "" {
-		*g = GenerateEndpoint{}
-	} else {
-		if err = checkURL("generate_endpoint", g.URL); err != nil {
-			return err
-		}
-		if g.Locality, err = normLocality("generate_endpoint", g.Locality); err != nil {
-			return err
-		}
-		if !oneOf(g.Protocol, "", ProtocolChatCompletions, ProtocolMessages, ProtocolResponses, ProtocolGenerateContent) {
-			return invalid("generate_endpoint protocol %q", g.Protocol)
-		}
-		if g.MaxMaterialTokens == 0 && g.MaxMaterialChars > 0 { // 旧文档：换算一次；有了 token 值就以它为准，所以重复读不会二次换算
-			// 旧值不受新范围约束，读取时落进范围，免得整份策略读不出来。
-			g.MaxMaterialTokens = min(max(int(float64(g.MaxMaterialChars)/CharsPerToken), MinBudgetTokens), MaxBudgetTokens)
-		}
-		g.MaxMaterialChars = 0
-		if g.MaxMaterialTokens == 0 {
-			g.MaxMaterialTokens = DefaultGenerateBudgetTokens
-		}
-		if err = CheckBudgetTokens("generate_endpoint max_material_tokens", g.MaxMaterialTokens); err != nil {
-			return err
-		}
-	}
 	j := p.JudgeEndpoint
 	if j == nil {
 		return nil
@@ -922,30 +808,21 @@ func clone(p Policy) Policy {
 	return out
 }
 
-// decode 读一个存储的版本；legacy 为真表示它还是 v0.1 的 model_endpoint 形状（读作生成端点，不改写存储）。
-func decode(doc string) (p Policy, legacy bool, err error) {
-	w := struct {
-		Policy
-		Legacy *legacyModelEndpoint `json:"model_endpoint"`
-	}{Policy: Policy{Disturb: Disturb{DailyCap: DefaultDailyCap}, Judgment: Judgment{SpotCheck: SpotCheck{PerBrief: DefaultSpotCheckPerBrief}}, BackgroundRunTimeoutSec: DefaultBackgroundRunTimeoutSec}} // 旧文档没有这些键：升级后默认值即生效
-	if err := json.Unmarshal([]byte(doc), &w); err != nil {
-		return Policy{}, false, fmt.Errorf("policy: stored document: %w", err)
+// decode 读一个存储的版本。已取消的段（RetiredKeys）不在结构体里，解码时忽略。
+func decode(doc string) (Policy, error) {
+	p := Policy{Disturb: Disturb{DailyCap: DefaultDailyCap}, Judgment: Judgment{SpotCheck: SpotCheck{PerBrief: DefaultSpotCheckPerBrief}}, BackgroundRunTimeoutSec: DefaultBackgroundRunTimeoutSec} // 旧文档没有这些键：升级后默认值即生效
+	if err := json.Unmarshal([]byte(doc), &p); err != nil {
+		return Policy{}, fmt.Errorf("policy: stored document: %w", err)
 	}
-	p = w.Policy
-	if l := w.Legacy; l != nil {
-		legacy = true
-		p.GenerateEndpoint = GenerateEndpoint{URL: l.URL, Model: l.Model, APIKey: l.APIKey}
-	}
-	p, err = normalize(p)
-	return p, legacy, err
+	return normalize(p)
 }
 
 // Current 返回最新版本号与生效中的配置；尚无版本时为 (0, Default())。
-// 模型暂停时两个端点在这里已视为未配置（ModelsPaused 仍为真，供调用方区分原因）：内核各处据此退化，与没配端点一致（§8.7）。
+// 模型暂停时判断端点在这里已视为未配置（ModelsPaused 仍为真，供调用方区分原因）：内核各处据此退化，与没配端点一致（§8.7）。
 func Current(tx *store.Tx) (int, Policy, error) {
-	v, p, _, err := latest(tx)
+	v, p, err := latest(tx)
 	if p.ModelsPaused {
-		p.GenerateEndpoint, p.JudgeEndpoint = GenerateEndpoint{}, nil
+		p.JudgeEndpoint = nil
 	}
 	return v, p, err
 }
@@ -966,28 +843,27 @@ func Version(tx *store.Tx) (int, error) {
 
 // Stored 返回最新版本号与存储的配置原文（暂停时端点与密钥照常在内）。只给设置页的读写与本人手动的端点探测用。
 func Stored(tx *store.Tx) (int, Policy, error) {
-	v, p, _, err := latest(tx)
-	return v, p, err
+	return latest(tx)
 }
 
-func latest(tx *store.Tx) (int, Policy, bool, error) {
+func latest(tx *store.Tx) (int, Policy, error) {
 	r, err := tx.Query("SELECT version, doc FROM policy_version ORDER BY version DESC LIMIT 1")
 	if err != nil {
-		return 0, Policy{}, false, err
+		return 0, Policy{}, err
 	}
 	defer r.Close()
 	if !r.Next() {
-		return 0, Default(), false, r.Err()
+		return 0, Default(), r.Err()
 	}
 	var (
 		v   int64
 		doc string
 	)
 	if err := r.Scan(&v, &doc); err != nil {
-		return 0, Policy{}, false, err
+		return 0, Policy{}, err
 	}
-	p, legacy, err := decode(doc)
-	return int(v), p, legacy, err
+	p, err := decode(doc)
+	return int(v), p, err
 }
 
 // SwitchObject 是权限模型切换事件（authz.switched）的对象。
@@ -1002,6 +878,10 @@ func Switched(tx *store.Tx) (bool, error) {
 // legacyKeys 是旧权限模型留在策略文档里的段：高风险类别、初筛超时、按材料类别直接写（2026-11-20 取消）；
 // 档位与工具上限（2026-11-26 由权限卡取代，§14.3、§16.5）。
 var legacyKeys = []string{"agent_tier", "material_write", "permission_cap", "screening_timeout_ms", "web_only"}
+
+// RetiredKeys 是已取消的模型端点段：v0.1 的 model_endpoint 与对话补全的 generate_endpoint（内核只留判断端点，§8.8）。
+// 读取时忽略；下一次写入策略就不再带它们（连同其中的密钥），旧版本留在历史里（§16.5）。
+var RetiredKeys = []string{"generate_endpoint", "model_endpoint"}
 
 // LegacyKeys 返回最新一版存储文档里还带着的旧权限模型段；空表示已切换到新文档。
 func LegacyKeys(tx *store.Tx) ([]string, error) {
@@ -1071,8 +951,7 @@ func At(tx *store.Tx, v int) (Policy, error) {
 		}
 		return Policy{}, domain.NewError(domain.CodeNotFound, fmt.Sprintf("policy version %d does not exist", v), "list policy changes and retry")
 	}
-	p, _, err := decode(doc)
-	return p, err
+	return decode(doc)
 }
 
 // Sections 把配置拆成顶层段（段名 → JSON），供比较前后值与撤回。
@@ -1122,7 +1001,7 @@ func Update(tx *store.Tx, actor domain.Actor, reason string, mutate func(*Policy
 
 // UpdateWith 同 Update，并在 policy.changed 上记依据 basis（档位、所属 Agent），规矩改动清单据此认出 Agent 改的段（§14.3）。
 func UpdateWith(tx *store.Tx, actor domain.Actor, basis *domain.Basis, reason string, mutate func(*Policy) error) (int, error) {
-	cur, old, legacy, err := latest(tx) // 判权在调用方：设置路由与命令管线都先过 authz.Decide（§14.3）
+	cur, old, err := latest(tx) // 判权在调用方：设置路由与命令管线都先过 authz.Decide（§14.3）
 	if err != nil {
 		return 0, err
 	}
@@ -1152,14 +1031,20 @@ func UpdateWith(tx *store.Tx, actor domain.Actor, basis *domain.Basis, reason st
 			changed = append(changed, k)
 		}
 	}
-	if legacy { // 最新版本还是旧形状：本人保存即写成新字段，哪怕值没变（§16.5）
-		changed = append(changed, "model_endpoint")
-	}
 	dropped, err := LegacyKeys(tx) // 旧权限模型的段：下一次写入就不再带它们（旧版本留在历史里）
 	if err != nil {
 		return 0, err
 	}
 	changed = append(changed, dropped...)
+	retired, err := StoredRaw(tx, RetiredKeys...) // 已取消的端点段（含其中的密钥）：同样在下一次写入时去掉
+	if err != nil {
+		return 0, err
+	}
+	for _, k := range RetiredKeys {
+		if _, ok := retired[k]; ok {
+			changed = append(changed, k)
+		}
+	}
 	if len(changed) == 0 {
 		return cur, nil
 	}
@@ -1176,9 +1061,6 @@ func UpdateWith(tx *store.Tx, actor domain.Actor, basis *domain.Basis, reason st
 	}
 
 	shown := clone(next)
-	if shown.GenerateEndpoint.APIKey != "" {
-		shown.GenerateEndpoint.APIKey = "***"
-	}
 	if shown.JudgeEndpoint != nil && shown.JudgeEndpoint.APIKey != "" {
 		shown.JudgeEndpoint.APIKey = "***"
 	}

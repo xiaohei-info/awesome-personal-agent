@@ -186,12 +186,11 @@ Services such as Gmail, Google Calendar and Google Drive require the user to bri
 
 ## D.7 Model endpoints
 
-The generate endpoint is called with the generation protocol the owner selected (main document §8.1; comparison table below). Judge endpoints have adapters per protocol (main document §8.8); this release has the native judgment interface `system-one` and the generic protocol for self-built services, `probability-judgment/1`, built in. Endpoints are provided by the user. The following conclusions are written back here by the v0.2.0 spikes and local upgrade verification (main document §20.4, §21.3):
+The kernel calls only the judge endpoint (main document §8.1, §8.8), which has adapters per protocol; this release has the native judgment interface `system-one` and the generic protocol for self-built services, `probability-judgment/1`, built in. Endpoints are provided by the user. The following conclusions are written back here by the v0.2.0 spikes and local upgrade verification (main document §20.4, §21.3):
 
 | Item | What is written back | Status |
 |---|---|---|
-| `SPIKE-STRUCT` | The category of the generate endpoint under test (local inference service, externally hosted service), how it supports JSON Schema structured output, and how the built-in templates fare | To be confirmed in this release |
-| `SPIKE-LOGPROB` | Whether the endpoint under test returns the log probability of the first output token, the ranking quality after conversion, and whether `chat-logprobs` is opened | The conversion path has been verified on the chat endpoint test double (main document §8.8); the real endpoint and ranking quality await local upgrade verification L8, and `chat-logprobs` is not opened before then |
+| `SPIKE-LOGPROB` | Whether the endpoint under test returns the log probability of the first output token, the ranking quality after conversion, and whether `chat-logprobs` is opened | The conversion path has been verified on a log-probability test double (main document §8.8); the real endpoint and ranking quality await local upgrade verification L8, and `chat-logprobs` is not opened before then |
 | `SPIKE-CLS-BATCH` | The latency distribution and batch limit of the classification endpoint under test, and whether the defaults should change | Handling of timeouts, over-limit and batches has been verified on the classification endpoint test double (main document §8.8). `system-one` had one smoke test on the official interface (one batch of 3 Chinese questions, `jev-latest` → `jev-1.14.0`): a cold call took about 9.7 seconds (including connection setup, close to the `timeout_ms` default of 10000), a warm call about 0.2 seconds; the latency distribution and defaults await local upgrade verification L8 |
 
 **Known implementation of `system-one`** (checked against the official documentation, 2026-11):
@@ -204,33 +203,6 @@ The generate endpoint is called with the generation protocol the owner selected 
 | Limits | No limit on the number of questions; 64k tokens per request (state plus all questions), 32k tokens per question; request body at most 32 MiB; rate limiting is per organization, exceeding it returns 429, possibly with `retry-after`; overload returns 529 |
 | Regions | The official interface returns 451 for some regions (`Typesafe is not available in your region.`); the kernel records `region_unavailable`, and "Test connection" suggests switching to a reachable gateway address or proxy |
 | Timeout | A cold call takes about 9.7 seconds; when newly configured on the Web, `timeout_ms` is prefilled with 30000 |
-
-**Generation protocols and the interfaces they correspond to** (checked against the official documentation, 2026-11):
-
-| Protocol | Name shown on the Web | Corresponding interface | How this release uses it |
-|---|---|---|---|
-| `chat-completions` | OpenAI Chat Completions | OpenAI Chat Completions, and local inference services and gateways that speak the same shape | See main document §8.1; a bare root address gets `/v1` appended by default |
-| `responses` | OpenAI Responses | OpenAI Responses API (`/v1/responses`) | `instructions` holds the system part, `input` holds the user part, `store: false`; a bare root address gets `/v1` appended by default |
-| `messages` | Anthropic Messages | Anthropic Messages API (`/v1/messages`), and gateways that speak the same shape | Version header `anthropic-version: 2023-06-01`, key in `x-api-key`; `max_tokens` fixed at 16384; output tool name `output`; a bare root address gets `/v1` appended by default |
-| `generate-content` | Google Gemini native | Google Gemini native API (`/v1beta/models/{model}:generateContent`), and gateways that speak the same shape | Key in `x-goog-api-key`; `systemInstruction` holds the system part, `contents` holds the user part, `generationConfig` sets `responseMimeType: "application/json"` and `responseJsonSchema`; the response filters out `thought: true` thinking parts and reads `usageMetadata`, and a safety block or empty candidates is reported as an error; a bare root address gets `/v1beta` appended by default (one that already has `/v1` or `/v1beta` is kept as is) |
-
-**Thinking effort and output limit of the `responses` protocol (field-verified, 2026-11-27, calling an externally hosted reasoning model through a self-hosted gateway)**: `reasoning.effort` is passed through to the upstream and takes effect; with `low` set, a single output drops from thousands to tens of thousands of tokens without it to about 235–1091 tokens and 3.7–11.9 seconds. `max_output_tokens` is silently dropped by the upstream (with a request limit of 64 it still output 1091 tokens with status `completed`), so the kernel does not send it.
-
-**How structured output and thinking are handled in the messages interface**. Basis: [Thinking](https://platform.claude.com/docs/en/build-with-claude/thinking), [Thinking in tool and multi-turn workflows](https://platform.claude.com/docs/en/build-with-claude/thinking-tool-workflows), [Define tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [Claude Haiku 5.5 migration guide](https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide).
-
-- Explicitly enabled manual thinking (`thinking: {type: "enabled"}`) does not accept forced tool calls (`tool_choice` of `any` or a named tool) and returns an error. So the kernel does not send the `thinking` field.
-- Most Claude 5 models have adaptive thinking on by default. Under adaptive thinking, models such as Claude Haiku 5.5 accept forced tool calls, and the reply starts directly with the tool call without a thinking block; Claude Opus 5.5, Sonnet 5.5, Fable 5.1/5.2 and Mythos 5.1/5.2 always return 400 for forced tool calls. For these models, choose another protocol (through a gateway, choose the gateway's chat completions or responses interface); "Test connection" shows the 400 and the reason given by the endpoint.
-- The kernel takes the result by block `type`, not by position: `thinking`, `redacted_thinking` and `text` blocks before the tool call are all ignored, and only the `input` of the `tool_use` block named `output` is taken. When `stop_reason` is `max_tokens`, it is treated as truncated, and possibly incomplete tool arguments are not used.
-- The messages interface's JSON output (`output_config.format`) is not used: it is also a native mechanism, but gateways vary in how they forward this field, and tool calls are compatible more widely.
-
-**Which protocol to choose when connecting through a gateway**. When a gateway converts between the chat completions interface and the messages interface, `response_format` has no corresponding field, so the structural constraint is lost, and thinking content may also leak into the body; this is the common cause of "the output of draft proposals did not pass". Choose the interface the gateway exposes that matches the upstream model's native one:
-
-- The upstream is a Claude model and the gateway exposes `/v1/messages` (gateways such as New API and Magpie do): choose "Anthropic Messages" and fill in the gateway's `…/v1` as the address. When the upstream model returns 400 for forced tool calls (see above), choose "OpenAI Chat Completions" or "OpenAI Responses" instead and confirm that the gateway keeps the structural constraint for it.
-- The upstream is an OpenAI model: choose "OpenAI Responses" or "OpenAI Chat Completions".
-- The upstream is a Gemini model (such as `gemini-4-hydrogen`): choose "Google Gemini native"; for the official address fill in `https://generativelanguage.googleapis.com/v1beta` (or just the root domain, and `/v1beta` is appended automatically); through a gateway such as New API, fill in the gateway's root address or `…/v1beta` (`…/v1` also works).
-- Local inference services generally speak only the chat completions interface: choose "OpenAI Chat Completions".
-
-Whichever you choose, click "Test connection" first: it sends one request with the real constraints of the draft-proposal template, and the conclusion states the protocol and the native structured output method; when it does not pass, it states the shape of what was returned.
 
 A self-built classification service can be connected by speaking `probability-judgment/1`; the classification endpoint test double used for acceptance in the repository (which speaks both protocols) can serve as a reference (main document §18).
 
@@ -264,7 +236,7 @@ On the kernel side, the only limits related to original text are whole-record re
 | webhook request body | `max_webhook_body_mb`, default 1 | Returns 413, nothing is stored |
 | A single fetched attachment | 32 MiB | Fetching fails, the list is unchanged |
 
-Trimming when content is sent to a model or Agent is not in this list: it applies only to one call and does not change the ledger (main document §8.4, §14.14). Among these, 8000 characters per question for the judge endpoint, 24000 characters for the generate endpoint, the first 500 characters of the body when the outbound scope is an excerpt, and 2000 characters per attached message forwarded to an executor are all budgets on the calling side.
+Trimming when content is sent to a model or Agent is not in this list: it applies only to one call and does not change the ledger (main document §8.4, §14.14). Among these, 8000 characters per question for the judge endpoint (`max_material_chars`), the first 500 characters of the body when the outbound scope is an excerpt, and 2000 characters per attached message forwarded to an executor are all budgets on the calling side.
 
 **HTML to text** is done by one package shared by source programs; the library choice is recorded in main document §18. Conversion requirements: links keep their addresses; lists, quotes and tables keep their structure; no scripts are executed and no remote resources are fetched. When conversion fails, `detail` is left empty, `original` is stored as usual, and it self-reports as `partial`.
 

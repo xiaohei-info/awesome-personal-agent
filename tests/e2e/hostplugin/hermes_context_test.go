@@ -22,7 +22,7 @@ func newKernel(t *testing.T, extra string) *fx {
 	e.ServeWith(extra)
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	e.DeclareStubHarness()
 	return &fx{e, t}
 }

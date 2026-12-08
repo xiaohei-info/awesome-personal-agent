@@ -30,7 +30,7 @@ func (e *Env) WaitFor(within time.Duration, cond func() bool) bool {
 	return cond()
 }
 
-// ---- 两个模型端点替身（ACT-ENV-04、05、09） ----
+// ---- 判断端点替身（ACT-ENV-04、05、09） ----
 
 // StartCls 启动 CLS_STUB（讲 probability-judgment/1 的判断端点替身）。
 func (e *Env) StartCls() {
@@ -38,38 +38,15 @@ func (e *Env) StartCls() {
 	e.Cls = modelstub.NewClsAt(loopback + ":0")
 }
 
-// IsJudgeRequest 报告 MODEL_STUB 收到的请求是不是判断题（结构化输出 schema 含 sufficient，或要求 logprobs）；否则是生成请求。
-func IsJudgeRequest(r modelstub.Request) bool {
-	var b struct {
-		Logprobs       bool `json:"logprobs"`
-		ResponseFormat struct {
-			JSONSchema struct {
-				Schema struct {
-					Properties map[string]json.RawMessage `json:"properties"`
-				} `json:"schema"`
-			} `json:"json_schema"`
-		} `json:"response_format"`
-	}
-	if json.Unmarshal(r.Body, &b) != nil {
-		return false
-	}
-	_, ok := b.ResponseFormat.JSONSchema.Schema.Properties["sufficient"]
-	return ok || b.Logprobs
-}
-
-// WireEndpoints 在 Web 设置页把判断端点设为 CLS_STUB（probability-judgment/1，local），生成端点设为 MODEL_STUB（local）。
-// 两个替身缺哪个就先启动哪个。需要"只配一个""都不配"的流程自行改设置并在末尾再调用本方法恢复。
+// WireEndpoints 在 Web 设置页把判断端点设为 CLS_STUB（probability-judgment/1，local；替身在本机，未声明按 external 时
+// 来源未选外部外发范围就不送内容，§14.14）。替身没启动就先启动。需要"不配端点"的流程自行改设置并在末尾再调用本方法恢复。
 func (e *Env) WireEndpoints() {
 	e.T.Helper()
 	if e.Cls == nil {
 		e.StartCls()
 	}
-	if e.ModelStub == nil {
-		e.ModelStub = modelstub.NewAt(loopback + ":0")
-	}
 	body, _ := json.Marshal(map[string]any{
-		"judge_endpoint":    map[string]any{"url": e.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
-		"generate_endpoint": map[string]any{"url": e.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": "local"},
+		"judge_endpoint": map[string]any{"url": e.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
 	})
 	e.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
 }

@@ -79,7 +79,6 @@ func TestFlowProposalGroupBulk(t *testing.T) {
 	k.step("ACT-PGB-01 两条 CI 失败通知、两条指向同一 PR 的评审请求进建议流", func(t *testing.T) {
 		k.registerSource(srcG)
 		k.screen("pgb", 0.90)
-		k.ModelStub.Judge(judgeYes("pgb"))
 		k.emit(srcG, Ev{ID: "pgb-ci-1", Type: "mail.received", Subject: "pgb 修复 main 分支 CI build 失败（一）"})
 		k.emit(srcG, Ev{ID: "pgb-ci-2", Type: "mail.received", Subject: "pgb 排查 main 分支 CI e2e 失败（二）"})
 		k.emit(srcG, Ev{ID: "pgb-ob-1", Type: "mail.received", Subject: "pgb 评审 PR #77：新增导出", Link: "https://code.test/o/r/pull/77"})

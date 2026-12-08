@@ -58,10 +58,6 @@ func (noopJudge) Judge(context.Context, direct.JudgeCall) (direct.Verdict, error
 	return direct.Verdict{Unavailable: true}, nil
 }
 
-func (noopJudge) Do(context.Context, direct.Call) (direct.Outcome, error) {
-	return direct.Outcome{}, nil
-}
-
 func scheme() []packs.WebhookScheme {
 	return []packs.WebhookScheme{
 		{ID: "hmac", SignatureHeader: "X-Sig-256", SignaturePrefix: "sha256=", Algorithm: "hmac-sha256", SignedPayload: "body", DeliveryIDHeader: "X-Delivery"},

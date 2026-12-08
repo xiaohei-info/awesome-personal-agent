@@ -76,6 +76,7 @@ type run struct {
 	policyDoc map[string]string // 改指向 MODEL_STUB 之后、升级之前的策略版本文档哈希
 	groups    map[string]int    // 升级前来源事件按 来源/处置/原因 的计数
 	srv       *server
+	reqAtUp   int // 新版本内核启动（ACT-UPG-04）时 MODEL_STUB 已收到的请求数：之后旧端点不应再收到任何请求
 	session   string
 	csrf      string
 	itemSeq   int
@@ -84,7 +85,8 @@ type run struct {
 func chain(t *testing.T, v, latest int) {
 	r := &run{lab: newLab(t), v: v, latest: latest}
 	r.stub = modelstub.NewAt("127.0.0.1:0")
-	// 升级演练不验模型的回答，只验请求有没有发出：替身一律答 503，待判断的跟进与决策卡片起草保持待办，不被消耗。
+	// 替身是夹具里旧 model_endpoint 指向的端点：升级后内核只留判断端点，旧段被落掉，替身不应再收到请求（ACT-UPG-08、09）。
+	// 旧二进制在升级前可能调它，一律答 503。
 	r.stub.SetDefault(modelstub.Reply{Status: 503})
 	t.Cleanup(r.stub.Close)
 
@@ -96,7 +98,7 @@ func chain(t *testing.T, v, latest int) {
 	r.step(t, "ACT-UPG-05 各表行数不减", r.upg05)
 	r.step(t, "ACT-UPG-06 不改写历史 Event", r.upg06)
 	r.step(t, "ACT-UPG-07 旧事项与旧判断可回放", r.upg07)
-	r.step(t, "ACT-UPG-08 旧端点配置可用、策略版本不变", r.upg08)
+	r.step(t, "ACT-UPG-08 旧端点配置被落掉、已存策略版本不变", r.upg08)
 	r.step(t, "ACT-UPG-10 默认值变更逐条留痕", r.upg10)
 	r.step(t, "ACT-UPG-11 被拒的用户包有去处", r.upg11)
 	r.step(t, "ACT-UPG-12 口令可登录、旧会话失效", r.upg12)
@@ -355,6 +357,7 @@ func (r *run) upg15(t *testing.T) {
 }
 
 func (r *run) upg04(t *testing.T) {
+	r.reqAtUp = len(r.stub.Requests())
 	r.srv = r.serve(r.apaBin(), r.home)
 	snaps := r.backups(r.home)
 	if len(snaps) != 1 || !strings.Contains(filepath.Base(snaps[0]), "pre-upgrade") {
@@ -534,23 +537,13 @@ func (r *run) upg08(t *testing.T) {
 	if web.Code != 200 {
 		t.Fatalf("读取端点设置: %d %s", web.Code, web.Body)
 	}
-	got := decode[struct {
-		Generate struct{ URL, Locality, Model string } `json:"generate_endpoint"`
-	}](t, web.Body)
-	if got.Generate.URL != r.stub.URL() || got.Generate.Locality != "external" {
-		t.Errorf("generate_endpoint = %+v，期望等于旧 model_endpoint（%s）且位置 external", got.Generate, r.stub.URL())
+	// 内核只留判断端点：旧 model_endpoint（连同密钥）不再出现在设置里，也不在最新一版策略里。
+	for _, gone := range []string{`"generate_endpoint"`, `"model_endpoint"`, r.stub.URL(), fixtureAPIKey} {
+		if strings.Contains(web.Body, gone) {
+			t.Errorf("端点设置里不应再有 %s: %s", gone, web.Body)
+		}
 	}
-	if strings.Contains(web.Body, fixtureAPIKey) {
-		t.Errorf("读取端点设置不应回显密钥明文")
-	}
-
-	before := len(r.stub.Requests())
-	r.newDecision("升级演练：决策卡片起草")
-	waitFor(t, "旧端点配置发出生成请求", 40*time.Second, func() bool { return len(r.stub.Requests()) > before })
-	req := r.stub.Requests()[before]
-	if !strings.HasSuffix(req.Path, "/chat/completions") || !strings.Contains(strings.Join(req.Header["Authorization"], ""), fixtureAPIKey) {
-		t.Errorf("生成请求没有用旧配置的路径与密钥: %s %v", req.Path, req.Header["Authorization"])
-	}
+	r.newDecision("升级演练：决策卡片按规则组装")
 
 	db := openRO(t, r.home)
 	rows, err := db.Query(`SELECT version, doc FROM policy_version ORDER BY version`)
@@ -558,6 +551,7 @@ func (r *run) upg08(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rows.Close()
+	var latest string
 	for rows.Next() {
 		var ver int
 		var doc string
@@ -567,6 +561,10 @@ func (r *run) upg08(t *testing.T) {
 		if want, ok := r.policyDoc[itoa(ver)]; ok && sha(doc) != want {
 			t.Errorf("已存的策略版本 %d 被改写", ver)
 		}
+		latest = doc
+	}
+	if strings.Contains(latest, "model_endpoint") || strings.Contains(latest, "generate_endpoint") || strings.Contains(latest, fixtureAPIKey) {
+		t.Errorf("最新一版策略仍带已取消的端点段或其密钥")
 	}
 }
 
@@ -576,7 +574,6 @@ func (r *run) upg09(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.home, "test-clock-offset"), []byte("86400\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	reqBefore := len(r.stub.Requests())
 	time.Sleep(75 * time.Second)
 
 	ro := openRO(t, r.home)
@@ -629,10 +626,8 @@ func (r *run) upg09(t *testing.T) {
 	if oc != r.m.OldCascadeIgnored.Count+len(r.m.OutsideWindow) {
 		t.Errorf("被旧级联忽略的事件应原样保持 ignored：%d，清单 %d+%d", oc, r.m.OldCascadeIgnored.Count, len(r.m.OutsideWindow))
 	}
-	for _, q := range r.stub.Requests()[reqBefore:] {
-		if strings.Contains(q.BodyText, "[FX-") {
-			t.Errorf("替身收到了来源事件的判断题请求: %.200s", q.BodyText)
-		}
+	for _, q := range r.stub.Requests()[r.reqAtUp:] {
+		t.Errorf("已取消的旧端点收到了请求: %s %.200s", q.Path, q.BodyText)
 	}
 }
 

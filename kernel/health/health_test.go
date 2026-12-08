@@ -232,7 +232,8 @@ func TestEventBackedSignals(t *testing.T) {
 	if len(v.ChainTrips) != 1 || v.ChainTrips[0].Object != "item_1" || v.ChainTrips[0].Depth != 4 {
 		t.Fatalf("trips %+v", v.ChainTrips)
 	}
-	if len(v.ModelUnavailable) != 2 || v.ModelUnavailable[0].Object != "item_2" || v.ModelUnavailable[1].Object != "item_3" {
+	// 已取消的起草（§8.1）留下的告警不再算进任何信号。
+	if len(v.ModelUnavailable) != 1 || v.ModelUnavailable[0].Object != "item_2" {
 		t.Fatalf("model %+v", v.ModelUnavailable)
 	}
 	if len(v.RuleFallbacks) != 1 || v.RuleFallbacks[0].Rule != "inbound/x" {
@@ -244,28 +245,29 @@ func TestEventBackedSignals(t *testing.T) {
 	}
 }
 
-// flow-follow-up / ACT-FUP-06：跟进判断失败进"模型不可用"并使视图不健康。没有配判断端点时判断型由生成端点作答，
-// 告警归生成端点；该端点之后任一次真实成功调用即清除，失败、复用缓存或告警之前的成功都不算；再失败重新出现。
-func TestFollowupFailureSurfacesAndRecoversOnEndpoint(t *testing.T) {
+// flow-follow-up / ACT-FUP-06：跟进判断失败进"模型不可用"并使视图不健康；判断端点之后任一次真实成功（由分类端点定案或探测通过）
+// 即清除，失败、复用缓存、告警之前的成功、已取消的生成调用都不算；再失败重新出现。
+func TestFollowupFailureSurfacesAndRecoversOnJudgeEndpoint(t *testing.T) {
 	e := setup(t)
-	run := func(cat, state string, reused bool) {
-		e.event(domain.EvRunFinished, "item_9", cat+" "+state, map[string]any{"category": cat, "template": "other", "state": state, "reused": reused})
+	run := func(cat, state string, reused bool, decidedBy string) {
+		e.event(domain.EvRunFinished, "item_9", cat+" "+state, map[string]any{"category": cat, "template": "other", "state": state, "reused": reused, "decided_by": decidedBy})
 	}
-	run("generate", "succeeded", false) // 失败之前的成功不算恢复
+	run("judge", "succeeded", false, "classifier") // 失败之前的成功不算恢复
 	e.event(domain.EvHealthAlert, "item_1", "follow-up judgement failed", map[string]string{"kind": FollowupKind, "template": "judge-follow"})
 	v := e.collect(nil)
-	if v.Healthy() || len(v.ModelUnavailable) != 1 || v.ModelUnavailable[0].Endpoint != EndpointGenerate {
+	if v.Healthy() || len(v.ModelUnavailable) != 1 {
 		t.Fatalf("not surfaced: %+v", v.ModelUnavailable)
 	}
-	run("generate", "failed", false)
-	run("generate", "succeeded", true)
-	run("judge", "succeeded", false) // 没写明哪一级定案的判断型不算任一端点
+	run("judge", "failed", false, "classifier")
+	run("judge", "succeeded", true, "classifier")
+	run("judge", "succeeded", false, "") // 没写明由分类端点定案的不算
+	run("generate", "succeeded", false, "")
 	if v = e.collect(nil); len(v.ModelUnavailable) != 1 {
 		t.Fatalf("failed/reused/unattributed call cleared the signal: %+v", v.ModelUnavailable)
 	}
-	run("generate", "succeeded", false) // 别的模板、别的事项也算：恢复看端点，不等同一件事再发生
+	run("judge", "succeeded", false, "classifier") // 别的事项也算：恢复看端点，不等同一件事再发生
 	if v = e.collect(nil); !v.Healthy() {
-		t.Fatalf("not cleared after endpoint recovered: %+v", v.ModelUnavailable)
+		t.Fatalf("not cleared after the judge endpoint recovered: %+v", v.ModelUnavailable)
 	}
 	e.event(domain.EvHealthAlert, "item_1", "follow-up judgement failed", map[string]string{"kind": FollowupKind, "template": "judge-follow"})
 	if v = e.collect(nil); len(v.ModelUnavailable) != 1 {
@@ -273,67 +275,22 @@ func TestFollowupFailureSurfacesAndRecoversOnEndpoint(t *testing.T) {
 	}
 }
 
-type promptPacks map[string]string // 模板名 → agent
-
-func (promptPacks) Health() []packs.Rejection { return nil }
-func (p promptPacks) List() []*packs.Pack {
-	pk := &packs.Pack{Name: "decision-card", Prompts: map[string]packs.Prompt{}}
-	for name, agent := range p {
-		pk.Prompts[name] = packs.Prompt{Meta: packs.PromptMeta{Agent: agent}}
-	}
-	return []*packs.Pack{pk}
-}
-
-// 配了判断端点时，告警按模板的 agent 类型分到两个端点，各自恢复：写作告警不因判断端点答题而清除，反之亦然。
-func TestModelAlertsSplitByEndpoint(t *testing.T) {
-	e := setup(t)
-	e.setJudgeEndpoint(true)
-	ph := promptPacks{"decision-card-copy": "generate", "delivery-defer": "judge"}
-	e.event(domain.EvHealthAlert, "item_1", "decision-card-copy draft failed", map[string]string{"kind": DraftKind, "template": "decision-card-copy"})
-	e.event(domain.EvHealthAlert, "item_1", "delivery-defer draft failed", map[string]string{"kind": DraftKind, "template": "delivery-defer"})
-	e.event(domain.EvHealthAlert, "item_2", "web_only screening did not complete", map[string]any{"kind": ScreeningKind, "template": "unknown-template"})
-	v := e.collect(ph)
-	got := map[string]string{}
-	for _, m := range v.ModelUnavailable {
-		got[m.Reason] = m.Endpoint
-	}
-	if len(got) != 3 || got["decision-card-copy draft failed"] != EndpointGenerate || got["delivery-defer draft failed"] != EndpointJudge ||
-		got["web_only screening did not complete"] != EndpointJudge {
-		t.Fatalf("attribution: %+v", v.ModelUnavailable)
-	}
-	// 由对话端点定案的判断是生成端点在答题；由分类端点定案的才是判断端点。
-	e.event(domain.EvRunFinished, "item_3", "judge succeeded", map[string]any{"category": "judge", "state": "succeeded", "decided_by": "chat"})
-	if v = e.collect(ph); len(v.ModelUnavailable) != 2 || v.ModelUnavailable[0].Endpoint != EndpointJudge {
-		t.Fatalf("after chat answered: %+v", v.ModelUnavailable)
-	}
-	e.event(domain.EvRunFinished, "item_3", "judge succeeded", map[string]any{"category": "judge", "state": "succeeded", "decided_by": "classifier"})
-	if v = e.collect(ph); !v.Healthy() {
-		t.Fatalf("after classifier answered: %+v", v.ModelUnavailable)
-	}
-}
-
-// 写作告警之后本人测试已保存的生成端点通过：生成端点的告警消失；判断端点仍在失败时它的信号保留，测通后也消失。
-func TestProbeClearsOnlyItsEndpoint(t *testing.T) {
+// 判断端点在失败、又有判断告警时，本人测试已保存的判断端点通过：两者都消失；没有要清除的故障时探测通过不留痕。
+func TestProbeClearsJudgeFailures(t *testing.T) {
 	e := setup(t)
 	e.setJudgeEndpoint(true)
 	e.recordJudgeFault()
-	e.event(domain.EvHealthAlert, "item_1", "decision-card-copy draft failed", map[string]string{"kind": DraftKind, "template": "decision-card-copy"})
 	e.event(domain.EvHealthAlert, "item_2", "web_only screening did not complete", map[string]any{"kind": ScreeningKind, "template": "web-only-screening"})
-	probe := func(ep string) {
-		e.update(func(tx *store.Tx) error { return RecordProbe(tx, nil, ep, owner.Actor, t0) })
+	probe := func() { e.update(func(tx *store.Tx) error { return RecordProbe(tx, owner.Actor, t0) }) }
+	if v := e.collect(nil); len(v.ModelUnavailable) != 1 || v.Judge != EndpointFailing || v.Healthy() {
+		t.Fatalf("before probe: %+v judge=%q", v.ModelUnavailable, v.Judge)
 	}
-	probe(EndpointGenerate)
-	v := e.collect(nil)
-	if len(v.ModelUnavailable) != 1 || v.ModelUnavailable[0].Endpoint != EndpointJudge || v.Judge != EndpointFailing || v.Healthy() {
-		t.Fatalf("after generate probe: %+v judge=%q", v.ModelUnavailable, v.Judge)
+	probe()
+	if v := e.collect(nil); !v.Healthy() || v.Judge != "" {
+		t.Fatalf("after probe: %+v judge=%q", v.ModelUnavailable, v.Judge)
 	}
-	probe(EndpointJudge)
-	if v = e.collect(nil); !v.Healthy() || v.Judge != "" {
-		t.Fatalf("after judge probe: %+v judge=%q", v.ModelUnavailable, v.Judge)
-	}
-	// 没有要清除的故障时探测通过不留痕：查看自检不会每次都写一条。
 	before := e.count(domain.EvRunFinished)
-	probe(EndpointGenerate)
+	probe()
 	if e.count(domain.EvRunFinished) != before {
 		t.Fatal("probe with nothing to clear wrote an event")
 	}
@@ -614,13 +571,13 @@ func (e *env) recordJudgeFault() {
 	})
 }
 
-// ACT-JDP-04/09：判断端点故障（分类端点整批失败后由对话端点定案）在健康视图里仍可见，且与生成端点分开。
-func TestJudgeEndpointFailureIsVisibleAndSeparate(t *testing.T) {
+// ACT-JDP-04/09：判断端点故障（分类端点整批失败）在健康视图里可见。
+func TestJudgeEndpointFailureIsVisible(t *testing.T) {
 	e := setup(t)
 	e.setJudgeEndpoint(true)
 	e.recordJudgeFault()
 	v := e.collect(nil)
-	if v.Judge != EndpointFailing || v.Generate != "" || v.Endpoint != EndpointFailing || v.Healthy() {
+	if v.Judge != EndpointFailing || v.Endpoint != EndpointFailing || v.Healthy() {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -634,7 +591,7 @@ func TestLegacyUndecidedBacklogNeedsEndpoint(t *testing.T) {
 				occurred_at, correlation_keys, sender, sender_verified, disposition, unjudged_reason) VALUES ('d', 'e', 'ev1', 'src_1', 'run', 't', 's', '', '', '', 0, '[]', '', 0, 'unjudged', ?)`, reason)
 			return err
 		})
-		if v := e.collect(nil); v.Generate != want || v.Judge != want {
+		if v := e.collect(nil); v.Endpoint != want || v.Judge != want {
 			t.Fatalf("reason %q: %+v", reason, v)
 		}
 	}

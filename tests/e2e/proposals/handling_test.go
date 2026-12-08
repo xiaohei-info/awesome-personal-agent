@@ -222,10 +222,8 @@ func TestFlowProposalHandling(t *testing.T) {
 		k.registerSource(srcA)
 		k.registerSource(srcB)
 		// 具体的关键字先于通用关键字（首个命中生效）。
-		k.screen("prh-unsure", 0.35)
-		k.unsure("prh-unsure")
+		k.screen("prh-unsure", 0.35) // 落在不确定带内：按保守默认进建议流，标"把握低"
 		k.screen("prh", 0.90)
-		k.ModelStub.Judge(judgeYes("prh"))
 		out := k.apa(k.OBS, 0, "source", "list").Stdout
 		for _, id := range []string{srcA, srcB} {
 			if !strings.Contains(out, `"id":"`+id+`"`) {
@@ -384,7 +382,6 @@ func TestFlowProposalHandling(t *testing.T) {
 			t.Errorf("prh-att-2 应出现在 T3 的消息列表: %v", k.messages(t3))
 		}
 		eq(t, "含 prh-att-2 的初筛请求", k.clsLogWith("prh 合同第三版意见"), 0)
-		eq(t, "含 prh-att-2 的起草请求", k.modelLogWith("prh 合同第三版意见"), 0)
 	})
 
 	k.step("ACT-PRH-10 本人在 Web 把建议补到已有事项", func(t *testing.T) {

@@ -167,8 +167,8 @@ event_rules:
 	})
 
 	step(t, "造出：模型不可用和未判定积压", func(t *testing.T) {
-		f.ModelStub.Reset()
-		f.ModelStub.SetDefault(modelstub.Reply{Status: 500})
+		f.Cls.Reset()
+		f.Cls.SetFault(modelstub.ClsFault{Status: 500})
 		f.webOK("PATCH", "/projects/"+open, `{"capture":true}`, http.StatusOK)
 		f.capture("acc-open", "HLT 模型端点故障时提交", "s1")
 		f.waitFor("模型不可用进入健康视图", 60*time.Second, func() bool { return !f.health().sig("model_unavailable").OK })

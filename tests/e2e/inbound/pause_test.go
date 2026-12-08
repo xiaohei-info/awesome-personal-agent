@@ -33,7 +33,7 @@ func (k *kit) signal(id string) (ok bool, detail map[string]any) {
 func TestFlowModelsPause(t *testing.T) {
 	k := newKit(t)
 	k.registerInp()
-	k.setEndpoints(true, true)
+	k.setJudge(true)
 	pause := func(on bool) {
 		b, _ := json.Marshal(map[string]any{"models_paused": on})
 		k.webOK("PUT", "/v1/settings/model-endpoints", string(b), 200)
@@ -43,8 +43,8 @@ func TestFlowModelsPause(t *testing.T) {
 		pause(true)
 		var got map[string]json.RawMessage
 		k.must(json.Unmarshal([]byte(k.webOK("GET", "/v1/settings/model-endpoints", "", 200)), &got))
-		if string(got["models_paused"]) != "true" || string(got["judge_endpoint"]) == "null" || string(got["generate_endpoint"]) == "null" {
-			t.Fatalf("暂停时设置里应保留两个端点: %s", got)
+		if string(got["models_paused"]) != "true" || string(got["judge_endpoint"]) == "null" {
+			t.Fatalf("暂停时设置里应保留判断端点: %s", got)
 		}
 		k.clear()
 		k.emit("pz-1", "pz-paused 暂停期间的事件")
@@ -53,9 +53,8 @@ func TestFlowModelsPause(t *testing.T) {
 		eq(t, "unjudged_reason", ev.Unjudged, "models_paused")
 		quiet()
 		eq(t, "CLS_LOG 新请求", len(k.Cls.Batches())-k.clsOff, 0)
-		eq(t, "MODEL_LOG 新请求", len(k.ModelStub.Requests())-k.modelOff, 0)
 		ok, d := k.signal("model_unavailable")
-		if !ok || d["paused"] != true || d["generate"] != "paused" {
+		if !ok || d["paused"] != true || d["judge"] != "paused" {
 			t.Errorf("模型信号应为正常的已暂停: ok=%v %v", ok, d)
 		}
 		if _, b := k.signal("unjudged_backlog"); b["models_paused"] != float64(1) {

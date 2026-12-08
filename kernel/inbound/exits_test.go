@@ -44,8 +44,8 @@ func TestDigestExitCreatesNothing(t *testing.T) {
 	e := newEnv(t, true)
 	e.emit("src_x", "exits", ev("d1", "x.news", "本周简讯", nil))
 	d := e.disposition("src_x", "d1")
-	if d.Disposition != domain.DispositionDigest || d.Item != "" || len(e.allItems()) != 0 || len(e.stub.Requests()) != 0 {
-		t.Fatalf("event %+v items %d requests %d", d, len(e.allItems()), len(e.stub.Requests()))
+	if d.Disposition != domain.DispositionDigest || d.Item != "" || len(e.allItems()) != 0 || e.calls() != 0 {
+		t.Fatalf("event %+v items %d requests %d", d, len(e.allItems()), e.calls())
 	}
 }
 
@@ -130,14 +130,14 @@ func TestProjectByFixedNoneAndSourceDefault(t *testing.T) {
 	}
 }
 
-// then: process 统一走 judge 与队列，不调用生成端点抽取。
+// then: process 统一走 judge 与队列。
 func TestProcessExitRunsUnifiedJudgeAndQueues(t *testing.T) {
 	e := newEnv(t, true)
 	e.screen(0.9)
 	e.emit("src_x", "exits", ev("c1", "x.chat", "群聊", nil))
 	got := e.disposition("src_x", "c1")
-	if got.Judgment == "" || got.QueueLevel != runner.LevelUrgent || len(e.stub.Requests()) != 0 {
-		t.Fatalf("got %+v requests %d", got, len(e.stub.Requests()))
+	if got.Judgment == "" || got.QueueLevel != runner.LevelUrgent || e.calls() != 1 {
+		t.Fatalf("got %+v requests %d", got, e.calls())
 	}
 }
 

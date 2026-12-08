@@ -69,7 +69,7 @@ source_rules:
     mode: observe
 `
 
-// newKit 建好环境：init → 项目 → 验收能力包 → serve → 凭据 → MODEL_STUB → 登记 ACC_SOURCE。
+// newKit 建好环境：init → 项目 → 验收能力包 → serve → 凭据 → 判断端点 → 登记 ACC_SOURCE。
 func newKit(t *testing.T) *kit {
 	t.Helper()
 	e := baseline.New(t)
@@ -78,7 +78,7 @@ func newKit(t *testing.T) *kit {
 	e.Serve()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	e.DeclareStubHarness()
 	pack := filepath.Join(e.Home, "packs", "acc-inbound")
 	k.must(os.MkdirAll(pack, 0o755))

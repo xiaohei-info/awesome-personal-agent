@@ -33,10 +33,7 @@ func (e *env) locality(loc string) {
 	e.t.Helper()
 	err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "locality", func(p *policy.Policy) error {
-			p.GenerateEndpoint.Locality = loc
-			if p.JudgeEndpoint != nil {
-				p.JudgeEndpoint.Locality = loc
-			}
+			p.JudgeEndpoint.Locality = loc
 			return nil
 		})
 		return err
@@ -67,7 +64,7 @@ func (e *env) outbound(id, local, external string) {
 // sent 返回自 from 起模型端点收到的全部请求体。
 func (e *env) sent(from int) string {
 	var b strings.Builder
-	for _, r := range e.stub.Requests()[from:] {
+	for _, r := range e.cls.Batches()[from:] {
 		b.WriteString(r.BodyText)
 	}
 	return b.String()
@@ -92,10 +89,10 @@ func TestEndpointReceivesOnlyTheChosenScope(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, true)
 			e.locality(c.locality)
-			e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+			e.screen(0.95)
 			e.registerObd(c.local, c.external)
 			e.emit(obdSrc, "inbox", obdEvent("o1", "OBD 外发测试"))
-			if n := len(e.stub.Requests()); n == 0 {
+			if n := e.calls(); n == 0 {
 				t.Fatal("the endpoint was never called")
 			}
 			got := e.sent(0)
@@ -120,10 +117,10 @@ func TestEndpointReceivesOnlyTheChosenScope(t *testing.T) {
 func TestAllEndpointsNoneRoutesToDigest(t *testing.T) {
 	e := newEnv(t, true)
 	e.locality("external")
-	e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+	e.screen(0.95)
 	e.registerObd("full", "none")
 	e.emit(obdSrc, "inbox", obdEvent("o4", "OBD-4 外发测试"))
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := e.calls(); n != 0 {
 		t.Fatalf("endpoint received %d requests: %s", n, e.sent(0))
 	}
 	evs := e.events(obdSrc)
@@ -137,10 +134,10 @@ func TestUnsetScopeHoldsBackThenRejudgesWhenChosen(t *testing.T) {
 	e := newEnv(t, true)
 	e.svc.o.Now = e.Now
 	e.locality("external")
-	e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+	e.screen(0.95)
 	e.registerObd("full", "")
 	e.emit(obdSrc, "inbox", obdEvent("o1", "OBD-RSS-1"))
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := e.calls(); n != 0 {
 		t.Fatalf("content was sent while the scope was not chosen: %s", e.sent(0))
 	}
 	got := e.events(obdSrc)[0]
@@ -148,8 +145,8 @@ func TestUnsetScopeHoldsBackThenRejudgesWhenChosen(t *testing.T) {
 		t.Fatalf("event %+v", got)
 	}
 	// 范围仍未选：维护一轮什么也不发
-	if err := e.svc.Rejudge(bg); err != nil || len(e.stub.Requests()) != 0 {
-		t.Fatalf("err=%v requests=%d", err, len(e.stub.Requests()))
+	if err := e.svc.Rejudge(bg); err != nil || e.calls() != 0 {
+		t.Fatalf("err=%v requests=%d", err, e.calls())
 	}
 	if g := e.events(obdSrc)[0]; g.Rejudges != 0 || g.UnjudgedReason != domain.UnjudgedOutboundUnset {
 		t.Fatalf("event requeued without a chosen scope: %+v", g)
@@ -186,7 +183,7 @@ func TestUnsetScopeHoldsBackThenRejudgesWhenChosen(t *testing.T) {
 func TestUnsetExternalScopeDoesNotBlockLocalEndpoint(t *testing.T) {
 	e := newEnv(t, true)
 	e.locality("local")
-	e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+	e.screen(0.95)
 	e.registerObd("full", "")
 	e.emit(obdSrc, "inbox", obdEvent("o1", "OBD 外发测试"))
 	if evs := e.events(obdSrc); evs[0].Disposition != domain.DispositionProposed {
@@ -203,8 +200,8 @@ func TestRuleDecidedEventsAreNotHeldBack(t *testing.T) {
 	e.locality("external")
 	e.emit("src_t", "ticket", ev("t1", "ticket.opened", "登录页 500", map[string]any{"link": "https://git.example/org/web/issues/7"}))
 	evs := e.events("src_t")
-	if len(evs) != 1 || evs[0].Disposition != domain.DispositionProposed || len(e.stub.Requests()) != 0 {
-		t.Fatalf("event %+v requests %d", evs, len(e.stub.Requests()))
+	if len(evs) != 1 || evs[0].Disposition != domain.DispositionProposed || e.calls() != 0 {
+		t.Fatalf("event %+v requests %d", evs, e.calls())
 	}
 }
 
@@ -228,14 +225,14 @@ func TestCaptureFollowsProjectOutbound(t *testing.T) {
 			t.Fatalf("out %+v err %v", out, err)
 		}
 		ev := e.waitDisposed("capture:" + e.web)
-		if len(e.stub.Requests()) != 0 || ev.Disposition != domain.DispositionUnjudged || ev.UnjudgedReason != domain.UnjudgedOutboundUnset {
-			t.Fatalf("requests %d event %+v", len(e.stub.Requests()), ev)
+		if e.calls() != 0 || ev.Disposition != domain.DispositionUnjudged || ev.UnjudgedReason != domain.UnjudgedOutboundUnset {
+			t.Fatalf("requests %d event %+v", e.calls(), ev)
 		}
 	})
 	t.Run("excerpt: trimmed", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.locality("external")
-		e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+		e.screen(0.95)
 		e.setCapture(e.web, true)
 		e.setCaptureOutbound(e.web, "excerpt")
 		if _, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": string(text)}); err != nil {
@@ -250,7 +247,7 @@ func TestCaptureFollowsProjectOutbound(t *testing.T) {
 	t.Run("local endpoint gets the whole delta", func(t *testing.T) {
 		e := newEnv(t, true)
 		e.locality("local")
-		e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+		e.screen(0.95)
 		e.setCapture(e.web, true)
 		if _, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": string(text)}); err != nil {
 			t.Fatal(err)
@@ -267,7 +264,7 @@ func TestCaptureRejudgedAfterProjectScopeChosen(t *testing.T) {
 	e := newEnv(t, true)
 	e.svc.o.Now = e.Now
 	e.locality("external")
-	e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+	e.screen(0.95)
 	e.setCapture(e.web, true)
 	if _, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": "CAP-MARK 发合同"}); err != nil {
 		t.Fatal(err)
@@ -308,7 +305,7 @@ func TestScopeChangeMidBatchAppliesToNextEvent(t *testing.T) {
 		change  func(e *env)
 		has     []string
 		missing []string
-		reqs    int // 第二条事件产生的请求数（初筛一次、起草一次）
+		reqs    int // 第二条事件产生的请求数（两道题各一次）
 		disp    domain.Disposition
 	}{
 		{"scope full→meta", func(e *env) { e.outbound(obdSrc, "full", "meta") }, []string{"docs.example.org"}, []string{"HEAD-MARK", "TAIL-MARK", "SUM-MARK"}, 2, domain.DispositionProposed},
@@ -318,7 +315,7 @@ func TestScopeChangeMidBatchAppliesToNextEvent(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, true)
-			e.chatOnly(`{"candidates":[{"title":"t","kind":"task"}]}`)
+			e.screen(0.95)
 			e.locality("external")
 			e.registerObd("full", "full")
 			if c.name == "locality local→external" {
@@ -329,7 +326,7 @@ func TestScopeChangeMidBatchAppliesToNextEvent(t *testing.T) {
 			}
 			e.svc.o.Judge = &hookJudge{passJudge: passJudge{e.svc.o.Judge}, before: func() { c.change(e) }}
 			e.emit(obdSrc, "inbox", obdEvent("o1", "OBD-1 外发测试"), obdEvent("o2", "OBD-2 外发测试"))
-			rs := e.stub.Requests()
+			rs := e.cls.Batches()
 			if len(rs) != 2+c.reqs {
 				t.Fatalf("requests = %d, want %d", len(rs), 2+c.reqs)
 			}
@@ -362,7 +359,7 @@ func TestOutboundPreviewMatchesWhatIsSent(t *testing.T) {
 	ev := domain.SourceEvent{ID: "sev_p", SourceID: "mail", Type: "message", Subject: "renewal", Sender: "a@example.com",
 		Summary: "please confirm", Detail: strings.Repeat("长", registry.ExcerptChars+20), Link: "https://docs.example.com/x?token=t",
 		OccurredAt: time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC), Messages: []domain.EventMessage{{Sender: "b@example.com", Text: "follow-up"}}}
-	pv := OutboundPreview(ev, "")
+	pv := OutboundPreview(ev, Headers{})
 	if len(pv) != 3 {
 		t.Fatalf("preview has full, excerpt and meta only: %v", pv)
 	}

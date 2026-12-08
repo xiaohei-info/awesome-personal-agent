@@ -28,7 +28,6 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
@@ -362,8 +361,8 @@ func TestFlowWebhook(t *testing.T) {
 	e.Serve()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
-	e.ModelStub.SetDefault(modelstub.Reply{Content: `{"choice":"task","confidence":0.95}`})
+	e.WireEndpoints()
+	e.Cls.SetDefaultPYes(0.95)
 	e.BatchAgent("") // 过了 judge 的事件由批处理替身逐条转为建议
 
 	step("ACT-HOOK-01 创建接收地址和密钥", func(t *testing.T) {
@@ -422,8 +421,8 @@ func TestFlowWebhook(t *testing.T) {
 		if !found {
 			t.Fatalf("proposed 里没有该事项: %+v", f.items("proposed"))
 		}
-		if len(f.ModelStub.Requests()) == 0 {
-			t.Fatal("GitHub 事件应经判断型（MODEL_STUB）进入流水线")
+		if len(f.Cls.Batches()) == 0 {
+			t.Fatal("GitHub 事件应经判断型（CLS_STUB）进入流水线")
 		}
 	})
 

@@ -4,8 +4,8 @@
 // 工作方式是电平触发：事项一变（Sync）就按事项现状重算它该有什么投递——proposed 与初筛未返回的不产出，
 // 待决的决策产出一条（版本取事项版本），事项变化后旧版本投递作废（Supersede）；时间相关的（截止已过再提醒、
 // 静默结束补发、合并窗口到期、无人领取退回 Web 未读）由一个周期 Timer 驱动的 Tick 处理。
-// 配了 Drafter 且策略配了模型端点时，决策投递先经 decision-card 包起草卡片文案，见 draft.go。
-// 本包只写自己的游标、暂存与起草表，投递表经 delivery.Queue 写入，事项与策略只读。
+// 决策投递的内容按确定性规则由事项与它的决策请求组装（decisionContent），不调模型（§8.1）。
+// 本包只写自己的游标与暂存表，投递表经 delivery.Queue 写入，事项与策略只读。
 package attention
 
 import (
@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -66,7 +65,7 @@ CREATE INDEX attention_held_item ON attention_held(item);
 CREATE INDEX attention_held_release ON attention_held(release_at);`,
 }, {
 	Version: 2, Name: "create-attention-draft",
-	// 每个待决决策一行：哪个版本起草到了哪一步（pending 未返回时不投递）、卡片文案；verdict 是已取消的投递推迟判定留下的列，不再读写。
+	// 已取消的决策卡片起草表（内核不再起草卡片文案，§8.1）：结构只增不改（§16.5），不再读写。
 	SQL: `CREATE TABLE attention_draft (
 	item TEXT PRIMARY KEY,
 	version INTEGER NOT NULL,
@@ -86,14 +85,11 @@ type Options struct {
 	Now       func() time.Time
 	TickEvery time.Duration            // 周期 Timer 间隔，默认 30 秒
 	WebURL    func(item string) string // 投递里的 Web 链接，默认 /items/<id>
-	// Drafter 起草决策卡片文案；为空时投递内容只按规则。
-	Drafter Drafter
 }
 
-// Attention 的状态都在账本里；draftDue 只是"有待起草"的唤醒信号。
+// Attention 的状态都在账本里。
 type Attention struct {
-	o        Options
-	draftDue atomic.Bool
+	o Options
 }
 
 // New 返回触达模块。
@@ -304,11 +300,7 @@ func (a *Attention) reconcile(tx *store.Tx, pol policy.Policy, id string) error 
 	if _, err := tx.Exec(`DELETE FROM attention_held WHERE item = ? AND version < ? AND id NOT LIKE ?`, id, ver, delivery.ResultPrefix+"%"); err != nil {
 		return err
 	}
-	dr, ready, err := a.draft(tx, pol, it, ver)
-	if err != nil || !ready {
-		return err // 起草未返回前不投递；返回后 Drafts 会再重算这个事项
-	}
-	content := dr.content(it)
+	content := decisionContent(it)
 	content.WebURL = a.o.WebURL(id)
 	h := held{
 		id: fmt.Sprintf("decision:%s:%d", id, ver), item: id, class: domain.DeliveryDecision, priority: it.Priority, version: ver,
@@ -368,6 +360,16 @@ func answeredByPerson(r *domain.Resolution) bool {
 	return r.ResolvedVia == decisions.ViaWeb && (r.Choice != "" || r.Text != "")
 }
 
+// decisionContent 按规则组装决策投递的内容：标题取事项标题，摘要取决策问题，选项与推荐取事项上的决策请求（回答仍按选项 id）。
+func decisionContent(it domain.Item) domain.DeliveryContent {
+	ask := it.Ask
+	c := domain.DeliveryContent{Title: it.Title, Summary: ask.Question, Recommend: ask.Recommend}
+	for _, o := range ask.Options {
+		c.Options = append(c.Options, o.ID+": "+o.Label)
+	}
+	return c
+}
+
 // nearDeadline：本人开启了豁免，且事项的决策截止距 now 不超过 NearDeadline（已过也算）。
 func nearDeadline(pol policy.Policy, it domain.Item, now time.Time) bool {
 	return pol.Disturb.QuietExempt && it.Ask != nil && it.Ask.Deadline != nil && it.Ask.Deadline.Sub(now) <= NearDeadline
@@ -376,9 +378,6 @@ func nearDeadline(pol policy.Policy, it domain.Item, now time.Time) bool {
 // drop 作废事项的全部未终结投递并清掉它被拦住的提醒。
 func (a *Attention) drop(tx *store.Tx, id string) error {
 	if _, err := a.o.Queue.Supersede(tx, id, delivery.AllVersions); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM attention_draft WHERE item = ?`, id); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM attention_held WHERE item = ? AND id NOT LIKE ?`, id, delivery.ResultPrefix+"%") // 结果通知随事项变化不作废

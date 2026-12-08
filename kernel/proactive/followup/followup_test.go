@@ -57,7 +57,7 @@ clock_rules:
 	deferMD = `---
 agent: judge
 question_type: yes_no
-answer_by: [classifier, chat]
+answer_by: [classifier]
 band: {high: 0.85}
 on_undecided: "no"
 criteria: 对方仍在合理的响应期内的，这一轮可以晚点提。
@@ -67,19 +67,18 @@ criteria: 对方仍在合理的响应期内的，这一轮可以晚点提。
 )
 
 type env struct {
-	t    *testing.T
-	st   *store.Store
-	x    *command.Executor
-	stub *modelstub.Stub
-	cls  *modelstub.ClsStub
-	svc  *Service
-	clk  *clock.Clock
-	a    *attention.Attention
-	q    *delivery.Queue
-	ld   *packs.Loader
-	eng  *rules.Engine
-	dir  string // 能力包数据目录
-	now  time.Time
+	t   *testing.T
+	st  *store.Store
+	x   *command.Executor
+	cls *modelstub.ClsStub
+	svc *Service
+	clk *clock.Clock
+	a   *attention.Attention
+	q   *delivery.Queue
+	ld  *packs.Loader
+	eng *rules.Engine
+	dir string // 能力包数据目录
+	now time.Time
 }
 
 func setup(t *testing.T, configured bool) *env {
@@ -96,8 +95,7 @@ func setup(t *testing.T, configured bool) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &env{t: t, st: st, now: t0, stub: modelstub.New(), cls: modelstub.NewCls()}
-	t.Cleanup(e.stub.Close)
+	e := &env{t: t, st: st, now: t0, cls: modelstub.NewCls()}
 	t.Cleanup(e.cls.Close)
 	now := func() time.Time { return e.now }
 	e.x = command.New(st, now)
@@ -172,7 +170,6 @@ func (e *env) configure() {
 	e.t.Helper()
 	err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: e.stub.URL(), Model: "m1", APIKey: "k", Locality: policy.LocalityLocal}
 			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: e.cls.URL(), Protocol: policy.ProtocolProbability, Locality: policy.LocalityLocal, TimeoutMs: 1000}
 			return nil
 		})
@@ -306,7 +303,7 @@ func (e *env) progress(id, text string) {
 	e.do("item.progress", map[string]any{"id": id, "text": text})
 }
 
-func (e *env) calls() int { return len(e.stub.Requests()) + len(e.cls.Batches()) }
+func (e *env) calls() int { return len(e.cls.Batches()) }
 
 func (e *env) judgments() (rs []record.Record) {
 	e.t.Helper()

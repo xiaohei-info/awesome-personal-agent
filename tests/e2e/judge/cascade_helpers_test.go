@@ -8,26 +8,21 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
 
-// accRelay 是 flow-agent-cascade 的测试能力包（ACT-CAS-03 起）：relay-gen（生成型，relay_to: relay-task）、
-// relay-task（任务型，result_fields: [result]）、ss-judge（single_shot 的判断型），分别由 tag 触发。
+// accRelay 是 flow-agent-cascade 的测试能力包（ACT-CAS-03 起）：relay-task（任务型，result_fields: [result]）、
+// sum-task（任务型，自己回执）、ss-judge（single_shot 的判断型），分别由 tag 触发。
 var accRelay = map[string]string{
 	"pack.yaml": `name: acc-relay
 version: 1.0.0
-description: 验收用：生成型接力任务型、single_shot 判断型
+description: 验收用：事件规则拉起任务型、single_shot 判断型
 event_rules:
   - id: relay
     mode: observe
     when: {event: item.created, kind: task, tag_any: [acc-relay]}
-    do: [{action: call_agent, prompt: relay-gen}]
-  - id: relay-open
-    mode: observe
-    when: {event: item.phase_changed, to_phase: open, tag_any: [acc-relay-open]}
-    do: [{action: call_agent, prompt: relay-gen}]
+    do: [{action: call_agent, prompt: relay-task}]
   - id: sum
     mode: observe
     when: {event: item.created, kind: task, tag_any: [acc-sum]}
@@ -40,19 +35,6 @@ event_rules:
     mode: observe
     when: {event: item.created, kind: note, phase: proposed}
     do: [{action: set_phase, phase: open}]
-`,
-	"prompts/relay-gen.md": `---
-agent: generate
-relay_to: relay-task
-timeout: 30s
-output_schema:
-  type: object
-  required: [insufficient_info]
-  properties:
-    insufficient_info: {type: boolean}
-    note: {type: string}
----
-ACCRELAYGEN 事项 {item_id}：写出一句说明；资料不足时把 insufficient_info 设为 true。
 `,
 	"prompts/relay-task.md": `---
 agent: task
@@ -72,7 +54,7 @@ ACCSUMTASK 事项 {item_id}：自己回执（apa report），不声明 result_fi
 	"prompts/ss-judge.md": `---
 agent: judge
 question_type: yes_no
-answer_by: [classifier, chat]
+answer_by: [classifier]
 band: {low: 0.3, high: 0.7}
 on_undecided: no
 single_shot: true
@@ -122,7 +104,7 @@ exec %q "$@"
 	f.webOK("POST", "/settings/declarations/"+harnessName+"/1/confirm", "", 200)
 	f.AgentKey(harnessName)
 	f.webOK("PUT", "/settings/policy", `{"default_executor":"`+harnessName+`","main_executor":"`+harnessName+`"}`, 200)
-	for _, r := range []string{"relay", "relay-open", "sum", "ss", "auto-accept-note"} {
+	for _, r := range []string{"relay", "sum", "ss", "auto-accept-note"} {
 		f.webOK("PATCH", "/rules/"+url.PathEscape(relayRule+r)+"/mode", `{"mode":"auto"}`, 200)
 	}
 }
@@ -238,16 +220,7 @@ func (f *fx) rawJudgment(id string) map[string]any {
 	return jsonMap(f.t, f.webOK("GET", "/judgments/"+id, "", 200))
 }
 
-func contains(s string, subs ...string) bool {
-	for _, x := range subs {
-		if !strings.Contains(s, x) {
-			return false
-		}
-	}
-	return true
-}
-
-// hasPhase 报告是否有标题为 title 的事项处在 phase（接力建出的目标事项与触发事项同名）。
+// hasPhase 报告是否有标题为 title 的事项处在 phase（规则拉起任务型建出的目标事项与触发事项同名）。
 func (f *fx) hasPhase(title, phase string) bool {
 	f.t.Helper()
 	var out struct {

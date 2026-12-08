@@ -26,10 +26,10 @@ func TestOutboundScope(t *testing.T) {
 		rssID        = "src_rss"
 	)
 
-	k.step("ACT-OBD-01 两个端点都声明为外部端点", func(t *testing.T) {
-		k.endpoints("external", "external")
+	k.step("ACT-OBD-01 判断端点声明为外部端点", func(t *testing.T) {
+		k.endpoints("external")
 		v := k.endpointView()
-		if v.Judge.Locality != "external" || v.Generate.Locality != "external" {
+		if v.Judge.Locality != "external" {
 			t.Fatalf("位置未保存: %+v", v)
 		}
 		k.clear()
@@ -99,9 +99,9 @@ func TestOutboundScope(t *testing.T) {
 		k.clear()
 		k.emit(4)
 		ev := k.waitEvent(obdSrc, "OBD-4", wait)
-		time.Sleep(3 * time.Second) // 给"万一外发了"留出时间：两个替身都不应出现 OBD-4
-		if n := len(requestsWith(k.clsLog(), "OBD-4")) + len(requestsWith(k.modelLog(), "OBD-4")); n != 0 {
-			t.Fatalf("两个外部端点不应收到 OBD-4，实际 %d 个请求", n)
+		time.Sleep(3 * time.Second) // 给"万一外发了"留出时间：替身不应出现 OBD-4
+		if n := len(requestsWith(k.clsLog(), "OBD-4")); n != 0 {
+			t.Fatalf("外部端点不应收到 OBD-4，实际 %d 个请求", n)
 		}
 		if ev.Disposition != "digest" || ev.Item != "" {
 			t.Fatalf("OBD-4 应走摘要出口、不建事项: %+v", ev)
@@ -120,53 +120,31 @@ func TestOutboundScope(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-OBD-07 按端点位置分别取范围：本机端点全文，外部端点 meta", func(t *testing.T) {
-		k.endpoints("local", "external")
+	k.step("ACT-OBD-07 按端点位置取范围：本机端点按本机范围收全文，不受外部范围 meta 影响", func(t *testing.T) {
+		k.endpoints("local")
 		k.scope(obdSrc, "full", "meta")
 		k.clear()
 		k.emit(5)
 		k.waitEvent(obdSrc, "OBD-5", wait)
 		k.contains("CLS_STUB（本机）", requestsWith(k.clsLog(), "OBD-5"), "HEAD-MARK", "MID-MARK", "TAIL-MARK")
-		screen := k.screenRequests("OBD-5")
-		k.contains("MODEL_STUB（外部）", screen, "OBD-5 外发测试", "docs.example.org")
-		k.lacks("MODEL_STUB（外部）", screen, "SUM-MARK", "HEAD-MARK", "MID-MARK", "TAIL-MARK")
-	})
-
-	k.step("ACT-OBD-08 某端点范围为 none：该端点不可用，级联交下一级", func(t *testing.T) {
-		k.endpoints("external", "local")
-		k.scope(obdSrc, "full", "none")
-		k.clear()
-		k.emit(6)
-		ev := k.waitEvent(obdSrc, "OBD-6", wait)
-		if n := len(requestsWith(k.clsLog(), "OBD-6")); n != 0 {
-			t.Fatalf("外部判断端点不应收到 OBD-6，实际 %d 个请求", n)
-		}
-		k.contains("MODEL_STUB triage-screen", k.screenRequests("OBD-6"), "HEAD-MARK", "MID-MARK", "TAIL-MARK")
-		if ev.Disposition == "ignored" || ev.Disposition == "unjudged" {
-			t.Fatalf("OBD-6 不应被忽略或记未判定: %+v", ev)
-		}
-		j := k.judgment(ev.Judgment)
-		if j.DecidedBy != "chat" || len(j.Levels) == 0 || j.Levels[0].Backend != "classifier" || j.Levels[0].Outcome != "skipped" {
-			t.Fatalf("分类端点那一级应 skipped、由 chat 定案: %+v", j)
-		}
 	})
 
 	k.step("ACT-OBD-09 端点位置未声明时按 external 处理", func(t *testing.T) {
+		k.scope(obdSrc, "full", "none")
 		body, _ := json.Marshal(map[string]any{
-			"judge_endpoint":    map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1"},
-			"generate_endpoint": map[string]any{"url": k.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model"},
+			"judge_endpoint": map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1"},
 		})
 		k.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
 		v := k.endpointView()
-		if v.Judge.Locality != "external" || v.Generate.Locality != "external" {
+		if v.Judge.Locality != "external" {
 			t.Fatalf("未声明的位置应返回 external: %+v", v)
 		}
 		k.clear()
 		k.emit(7)
 		ev := k.waitEvent(obdSrc, "OBD-7", wait)
 		time.Sleep(3 * time.Second)
-		if n := len(requestsWith(k.clsLog(), "OBD-7")) + len(requestsWith(k.modelLog(), "OBD-7")); n != 0 {
-			t.Fatalf("按 external（none）处理，两个替身不应出现 OBD-7，实际 %d", n)
+		if n := len(requestsWith(k.clsLog(), "OBD-7")); n != 0 {
+			t.Fatalf("按 external（none）处理，替身不应出现 OBD-7，实际 %d", n)
 		}
 		if ev.Disposition != "digest" {
 			t.Fatalf("OBD-7 应走摘要出口: %+v", ev)
@@ -214,8 +192,8 @@ func TestOutboundScope(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-OBD-12 外部范围未选择且端点都在外部：记 outbound_unset，不外发", func(t *testing.T) {
-		k.endpoints("external", "external")
+	k.step("ACT-OBD-12 外部范围未选择且端点在外部：记 outbound_unset，不外发", func(t *testing.T) {
+		k.endpoints("external")
 		k.clear()
 		var ev SrcEvent
 		if !k.WaitFor(wait, func() bool {
@@ -232,7 +210,7 @@ func TestOutboundScope(t *testing.T) {
 		if ev.Unjudged != "outbound_unset" || ev.Item != "" {
 			t.Fatalf("应是 unjudged / outbound_unset、不进建议流: %+v", ev)
 		}
-		if n := len(requestsWith(k.clsLog(), "OBD-RSS-1")) + len(requestsWith(k.modelLog(), "OBD-RSS-1")); n != 0 {
+		if n := len(requestsWith(k.clsLog(), "OBD-RSS-1")); n != 0 {
 			t.Fatalf("外部端点不应收到 OBD-RSS-1，实际 %d", n)
 		}
 	})
@@ -333,7 +311,7 @@ func TestOutboundScope(t *testing.T) {
 		if ev.Unjudged != "outbound_unset" {
 			t.Fatalf("应因 capture_outbound 未选择而未判定: %+v", ev)
 		}
-		if n := len(requestsWith(k.clsLog(), "CAP-MARK")) + len(requestsWith(k.modelLog(), "CAP-MARK")); n != 0 {
+		if n := len(requestsWith(k.clsLog(), "CAP-MARK")); n != 0 {
 			t.Fatalf("对话原文不应送往外部端点，实际 %d 个请求", n)
 		}
 	})
@@ -341,12 +319,10 @@ func TestOutboundScope(t *testing.T) {
 	k.step("ACT-OBD-17 对话捕获按项目 capture_outbound 裁剪", func(t *testing.T) {
 		k.webOK("PUT", "/v1/settings/projects/"+open()+"/capture-outbound", `{"value":"excerpt"}`, 200)
 		k.Cls.PYes(modelstub.Key{Contains: "CAP2-"}, 0.9)
-		yes := true
-		k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "CAP2-"}, Answer: "yes", Sufficient: &yes})
 		k.clear()
 		k.capture(open(), body2000("CAP2-HEAD", "CAP2-MID", "CAP2-TAIL"))
 		if !k.WaitFor(wait, func() bool { return len(requestsWith(k.clsLog(), "CAP2-HEAD")) > 0 }) {
-			t.Fatalf("judge 请求没有出现\nCLS=%d MODEL=%d\n%s", len(k.clsLog()), len(k.modelLog()), k.ServiceLog())
+			t.Fatalf("judge 请求没有出现\nCLS=%d\n%s", len(k.clsLog()), k.ServiceLog())
 		}
 		k.contains("triage-screen", requestsWith(k.clsLog(), "CAP2-"), "CAP2-HEAD")
 		k.lacks("triage-screen", requestsWith(k.clsLog(), "CAP2-"), "CAP2-MID", "CAP2-TAIL")
@@ -394,14 +370,14 @@ func TestOutboundScope(t *testing.T) {
 	})
 
 	k.step("ACT-OBD-19 恢复缺省端点接线", func(t *testing.T) {
-		k.endpoints("local", "local")
+		k.endpoints("local")
 		k.webOK("PATCH", "/v1/projects/"+open(), `{"capture":false}`, 200)
 		for _, s := range []string{obdSrc, rssID} {
 			k.apa(k.DEL, 0, "source", "disable", s)
 		}
 		v := k.endpointView()
-		if v.Judge.Locality != "local" || v.Generate.Locality != "local" {
-			t.Fatalf("两个端点应恢复为 local: %+v", v)
+		if v.Judge.Locality != "local" {
+			t.Fatalf("判断端点应恢复为 local: %+v", v)
 		}
 	})
 }

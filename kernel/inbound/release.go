@@ -71,7 +71,13 @@ func rejudgeSpec() command.Spec {
 			if err != nil {
 				return err
 			}
-			return pausedErr(pol)
+			if err := pausedErr(pol); err != nil {
+				return err
+			}
+			if pol.JudgeEndpoint == nil || pol.JudgeEndpoint.URL == "" { // 没有判断端点，放回的事件只会再次未判定
+				return noJudgeEndpoint("rejudged")
+			}
+			return nil
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parseRelease(c.Input)
@@ -138,7 +144,6 @@ func (s *Service) BacklogRejudge(ctx context.Context, req command.Request, sourc
 	var (
 		ordered  []domain.SourceEvent
 		maxBatch int
-		hasJudge bool
 		used     int
 	)
 	now := s.o.Now()
@@ -147,8 +152,8 @@ func (s *Service) BacklogRejudge(ctx context.Context, req command.Request, sourc
 		if err != nil {
 			return err
 		}
-		if ep := pol.JudgeEndpoint; ep != nil && ep.URL != "" {
-			hasJudge, maxBatch = true, ep.MaxBatch
+		if ep := pol.JudgeEndpoint; ep != nil {
+			maxBatch = ep.MaxBatch
 		}
 		if maxBatch <= 0 {
 			maxBatch = policy.DefaultJudgeMaxBatch
@@ -163,14 +168,12 @@ func (s *Service) BacklogRejudge(ctx context.Context, req command.Request, sourc
 				return err
 			}
 		}
-		if hasJudge { // 没有判断端点时没有分数，按落盘顺序
-			scored, err := SortByScore(tx, evs)
-			if err != nil {
-				return err
-			}
-			for i := range scored {
-				evs[i] = scored[i].SourceEvent
-			}
+		scored, err := SortByScore(tx, evs)
+		if err != nil {
+			return err
+		}
+		for i := range scored {
+			evs[i] = scored[i].SourceEvent
 		}
 		ordered = evs
 		used, err = releasedToday(tx, now)
@@ -198,12 +201,10 @@ func (s *Service) BacklogRejudge(ctx context.Context, req command.Request, sourc
 		if !unlimited && allow < k {
 			k = allow
 		}
-		if hasJudge && k > maxBatch {
+		if k > maxBatch {
 			k = maxBatch
 		}
-		if hasJudge {
-			s.prefetchScreen(ctx, rest[:min(len(rest), maxBatch)])
-		}
+		s.prefetchScreen(ctx, rest[:min(len(rest), maxBatch)])
 		batch := rest[:k]
 		rest = rest[k:]
 		proposed, stop, berrs := s.releaseBatch(ctx, call, batch, &res)

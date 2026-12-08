@@ -399,7 +399,7 @@ out.imgSrc = await page.evaluate(() => document.querySelector(".markdown img").g
 	})
 
 	var proposals []SrcEvent
-	var clsLines, modelLines int
+	var clsLines int
 	k.step("ACT-WBN-15 为手机走查准备建议并停掉全部替身", func(t *testing.T) {
 		// 走默认的 judge 与批处理（内置 inbound-triage 包），所以这里不写规则。
 		k.Cls.SetDefaultPYes(0.99)
@@ -440,13 +440,9 @@ out.imgSrc = await page.evaluate(() => document.querySelector(".markdown img").g
 		}
 		// 停掉全部替身：之后的页面操作若还需要模型就会失败。STUB_HARNESS 在本流程里从未启动，进程表里本来就没有。
 		k.Cls.Close()
-		k.ModelStub.Close()
-		clsLines, modelLines = len(k.Cls.Batches()), len(k.ModelStub.Requests())
+		clsLines = len(k.Cls.Batches())
 		if _, err := http.Get(k.Cls.URL()); err == nil {
 			t.Error("CLS_STUB 仍在监听")
-		}
-		if _, err := http.Get(k.ModelStub.URL()); err == nil {
-			t.Error("MODEL_STUB 仍在监听")
 		}
 	})
 
@@ -645,16 +641,15 @@ await page.waitForSelector(".act-row [role='menu']", { state: "detached" });
 		}
 		// 全程不需要模型与宿主
 		eq(t, "CLS_LOG 行数", len(k.Cls.Batches()), clsLines)
-		eq(t, "MODEL_LOG 行数", len(k.ModelStub.Requests()), modelLines)
 	})
 
 	k.step("ACT-WBN-17 恢复替身", func(t *testing.T) {
-		k.Cls, k.ModelStub = nil, nil
+		k.Cls = nil
 		k.WireEndpoints()
-		clsBefore, modelBefore := len(k.Cls.Batches()), len(k.ModelStub.Requests())
+		clsBefore := len(k.Cls.Batches())
 		k.probeStubs()
-		if len(k.Cls.Batches()) != clsBefore+1 || len(k.ModelStub.Requests()) != modelBefore+1 {
-			t.Errorf("恢复后的替身没有记录测试请求: CLS %d→%d，MODEL %d→%d", clsBefore, len(k.Cls.Batches()), modelBefore, len(k.ModelStub.Requests()))
+		if len(k.Cls.Batches()) != clsBefore+1 {
+			t.Errorf("恢复后的替身没有记录测试请求: CLS %d→%d", clsBefore, len(k.Cls.Batches()))
 		}
 	})
 }

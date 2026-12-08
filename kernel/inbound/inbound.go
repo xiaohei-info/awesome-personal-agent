@@ -579,17 +579,18 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 // judgeCalls 构造统一 judge 的两道是非题（§9.3）：内置包 inbound-triage 的 triage-screen 问"要不要处理"（未定按 yes），
 // triage-urgent 问"急不急"（未定按 no）。来源处理设置里的 judge_prompt 只代替第一题的判据，urgent_prompt 只代替第二题的判据，
 // 本人身份两题共用。
-// It reads the mail recipients and the conversation's in-flight items (session_items, §9.3) from the ledger; the batch
+// It reads the event's header sections (recipients, chat session meta) and the conversation's in-flight items
+// (session_items, §9.3) from the ledger; the batch
 // prefetch and the per-event judge both build their questions here, so their fingerprints match.
 func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.SourceEvent, hint string, o domain.Outbound, pol policy.Policy) (q1, q2 direct.JudgeCall, err error) {
 	var (
-		recipients string
-		session    []sessionItem
-		parent     domain.SourceEvent
-		replied    bool
+		hs      Headers
+		session []sessionItem
+		parent  domain.SourceEvent
+		replied bool
 	)
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
-		if recipients, err = Recipients(tx, ev.ID); err != nil {
+		if hs, err = ReadHeaders(tx, ev.ID); err != nil {
 			return err
 		}
 		if session, err = sessionItems(tx, ev, src.SourceKind); err != nil {
@@ -603,18 +604,20 @@ func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.S
 	// 当前时间取到小时：它进指纹，同一小时内的批量预取与逐条作答仍复用同一结果。
 	extra := map[string]any{"now": s.o.Now().In(time.Local).Format("2006-01-02T15:00-07:00 Monday")}
 	var notes []string
+	urgentNote := ""
 	// In-flight titles and the replied-to text summarize source content: only when no receiving endpoint is meta-only (§14.14).
 	if sessionShareable(o, endpointLocalities(pol)) {
 		if len(session) > 0 {
 			extra["session_items"], notes = session, append(notes, sessionNote())
 		}
 		if replied {
-			extra["reply_to"], notes = replyOf(parent), append(notes, replyNote())
+			// 两道题都看被回复的原消息：短回复（"好的""今天能给吗"）离开原消息判不出要不要处理，也判不出急不急。
+			extra["reply_to"], notes, urgentNote = replyOf(parent), append(notes, replyNote()), replyNote()
 		}
 	}
 	note := strings.Join(notes, "\n\n")
 	in := eventInput(src, ev, hint, extra)
-	mat := materialSource(ev, recipients, o)
+	mat := materialSource(ev, hs, o)
 	scope := direct.Scope{Source: src.ID} // 覆盖包给模板声明了 event_stats 时按来源统计
 	q1 = direct.JudgeCall{
 		Pack: DefaultPack, Template: Template, Input: in, MaterialSource: mat,
@@ -625,45 +628,10 @@ func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.S
 		Pack: DefaultPack, Template: UrgentTemplate, Use: UseUrgent,
 		Input: in, MaterialSource: mat,
 		Subject: ev.ID, Source: src.ID, Scope: scope, Criteria: pol.SourcePipeline.UrgentPrompt, Identity: pol.SourcePipeline.OwnerIdentity,
+		Note: urgentNote,
 	}
 	return q1, q2, nil
 }
-
-// Recipients 从事件的信头里取收件人、抄送与邮件列表，各成一行；来源没带这些信头时为空。
-func Recipients(tx *store.Tx, event string) (string, error) {
-	p, err := runner.ReadPart(tx, event, runner.PartHeaders)
-	if de := (*domain.Error)(nil); errors.As(err, &de) && de.Code == domain.CodeNotFound {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	var hs map[string]any
-	if err := json.Unmarshal(p.Content, &hs); err != nil {
-		return "", fmt.Errorf("source event %s headers: %w", event, err)
-	}
-	var b strings.Builder
-	for _, h := range [][2]string{{"To", "to"}, {"Cc", "cc"}, {"List-Id", "list_id"}} {
-		v, ok := hs[h[0]]
-		if !ok {
-			continue
-		}
-		if l, many := v.([]any); many {
-			s := make([]string, len(l))
-			for i, x := range l {
-				s[i] = fmt.Sprint(x)
-			}
-			v = strings.Join(s, ", ")
-		}
-		r := []rune(fmt.Sprint(v))
-		if len(r) > recipientChars { // 群发邮件的收件人可以很长，不让它挤掉正文
-			r = append(r[:recipientChars], '…')
-		}
-		fmt.Fprintf(&b, "%s: %s\n", h[1], string(r))
-	}
-	return b.String(), nil
-}
-
-const recipientChars = 500
 
 // enqueuePassthrough 处理规则直通事件（then: proposed）：跳过"要不要处理"，可判时问"急不急"，其余情况按普通进队列。
 // 规则声明 urgent: true 时两题都不问，直接按急件进队列：不调模型，不受模型暂停与外发范围影响（§9.3）。
@@ -714,7 +682,7 @@ func (s *Service) judgeAndEnqueue(ctx context.Context, src domain.Source, ev dom
 		return s.withdraw(ctx, m, ev, proposal{}, why)
 	}
 	if s.o.Judge == nil {
-		return s.withdraw(ctx, m, ev, proposal{}, unavailablePrefix+"no judge endpoint or chat endpoint configured")
+		return s.withdraw(ctx, m, ev, proposal{}, unavailablePrefix+"no judge endpoint configured")
 	}
 	q1, q2, err := s.judgeCalls(ctx, src, ev, hint, o, pol)
 	if err != nil {
@@ -728,7 +696,7 @@ func (s *Service) judgeAndEnqueue(ctx context.Context, src domain.Source, ev dom
 		return err
 	}
 	if v1.Unavailable {
-		why := unavailablePrefix + "no judge endpoint or chat endpoint answered"
+		why := unavailablePrefix + "the judge endpoint is not configured or did not answer"
 		if v1.Paused {
 			why = pausedPrefix + "the owner paused the models in settings"
 		}
@@ -822,16 +790,12 @@ const (
 	outboundNonePrefix  = "outbound scope is none: "
 )
 
-// endpointLocalities 是此刻已配置的判断端点与生成端点的位置；一个都没配置时为空（调用方自己报不可用，不会发出请求）。
+// endpointLocalities 是此刻已配置的判断端点的位置；没配置时为空（调用方自己报不可用，不会发出请求）。
 func endpointLocalities(pol policy.Policy) []string {
-	var locs []string
 	if ep := pol.JudgeEndpoint; ep != nil && ep.URL != "" {
-		locs = append(locs, policy.EffectiveLocality(ep.Locality))
+		return []string{policy.EffectiveLocality(ep.Locality)}
 	}
-	if g := pol.GenerateEndpoint; g.URL != "" && g.Model != "" {
-		locs = append(locs, policy.EffectiveLocality(g.Locality))
-	}
-	return locs
+	return nil
 }
 
 // outboundBlock 报告外发控制此刻是否拦下这个来源的内容（registry.BlockUnset、BlockNone 或空）。
@@ -874,83 +838,6 @@ func (s *Service) freshOutbound(ctx context.Context, src domain.Source) (domain.
 		return err
 	})
 	return o, pol, err
-}
-
-// material 是按端点位置裁剪后的资料正文（只做外发范围，不做预算，供外发预览与测试）；ok 为假表示该位置的端点被外发范围排除（§14.14）。
-func material(ev domain.SourceEvent, o domain.Outbound) func(locality string) (string, bool) {
-	src := materialSource(ev, "", o)
-	return func(locality string) (string, bool) {
-		s, ok := src(locality)
-		return budget.Fit(s, 0).Text, ok
-	}
-}
-
-// materialSource 是按端点位置裁剪后的结构化资料：先外发范围，预算由调用方按端点再做（budget.Fit）。
-// 聚合事件的消息与正文同等对待，它们也是来源内容。
-func materialSource(ev domain.SourceEvent, recipients string, o domain.Outbound) func(locality string) (budget.Source, bool) {
-	return func(locality string) (budget.Source, bool) {
-		return materialAt(ev, recipients, registry.ScopeFor(o, locality))
-	}
-}
-
-// materialAt 是按一个外发范围裁剪后的资料；范围不可外发时 ok 为假。
-// 全文范围下聚合消息保持一条一个整体，预算不够时能整条保留；摘录与元信息范围本来就只有开头几百字符，消息并进正文一起截。
-func materialAt(ev domain.SourceEvent, recipients, scope string) (budget.Source, bool) {
-	if scope != registry.ScopeFull {
-		ev = withMessages(ev)
-	}
-	t, ok := registry.Trim(ev, scope)
-	if !ok {
-		return budget.Source{}, false
-	}
-	src := budget.Source{Body: t.Summary + "\n" + t.Detail}
-	if scope == registry.ScopeFull {
-		src.Body = recipients + src.Body // 收件信头与正文同属原文，只在全文范围送出；放在最前，裁剪时保得住
-		if t.Link != "" {
-			src.Body += "\n" + t.Link // 完整链接只在全文范围内送出，其余范围只有结构化输入里的域名
-		}
-		for _, m := range ev.Messages {
-			src.Messages = append(src.Messages, m.Sender+": "+m.Body())
-		}
-	}
-	return src, true
-}
-
-// withMessages 把聚合事件的消息接到正文后面，与正文一起按范围裁剪。
-func withMessages(ev domain.SourceEvent) domain.SourceEvent {
-	if len(ev.Messages) == 0 {
-		return ev
-	}
-	var b strings.Builder
-	b.WriteString(ev.Detail)
-	for _, m := range ev.Messages {
-		fmt.Fprintf(&b, "\n%s: %s", m.Sender, m.Body())
-	}
-	ev.Detail = b.String()
-	return ev
-}
-
-// OutboundView 是一条来源事件在某个外发范围下实际送给模型的内容：前五项是结构化输入里的元信息
-// （与 eventInput 同源，链接只有域名），Material 是资料正文（与 material 同源）。
-type OutboundView struct {
-	EventType  string `json:"event_type"`
-	Subject    string `json:"subject"`
-	Sender     string `json:"sender"`
-	OccurredAt string `json:"occurred_at"`
-	Link       string `json:"link"`
-	Material   string `json:"material"`
-}
-
-// OutboundPreview 按 full、excerpt、meta 三个可外发的范围分别给出送出的内容（§14.14），供 Web 选范围前预览。
-// 只读，不调模型；none 与未选择不外发，不在结果里。
-func OutboundPreview(ev domain.SourceEvent, recipients string) map[string]OutboundView {
-	meta, _ := registry.Trim(ev, registry.ScopeMeta)
-	out := map[string]OutboundView{}
-	for _, scope := range []string{registry.ScopeFull, registry.ScopeExcerpt, registry.ScopeMeta} {
-		src, _ := materialAt(ev, recipients, scope)
-		out[scope] = OutboundView{EventType: meta.Type, Subject: meta.Subject, Sender: meta.Sender, OccurredAt: meta.OccurredAt, Link: meta.Link, Material: budget.Fit(src, 0).Text}
-	}
-	return out
 }
 
 // eventInput 是送给每一级的结构化输入：只含元信息（类型、标题、发送者、时间、链接域名），正文走资料段按位置裁剪。

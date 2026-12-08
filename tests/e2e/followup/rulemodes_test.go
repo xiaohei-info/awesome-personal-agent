@@ -322,7 +322,7 @@ func freshInstall(t *testing.T) {
 		if len(evs) == 0 || evs[0].Actor.Type != "system" {
 			t.Errorf("到期应由 system 触发: %+v", evs)
 		}
-		if f.ModelStub != nil {
+		if f.Cls != nil {
 			t.Error("该实例未配端点")
 		}
 		if h := f.healthText(); !strings.Contains(h, `"endpoint":""`) {

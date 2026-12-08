@@ -115,9 +115,9 @@ func TestFlowStale(t *testing.T) {
 		k.advance(120, 30)
 	})
 
-	var cls0, model0 int
+	var cls0 int
 	k.step("ACT-STL-02 超过阈值的任务与承诺列入\"今天\"的久未推进一组", func(t *testing.T) {
-		cls0, model0 = len(k.Cls.Batches()), len(k.ModelStub.Requests())
+		cls0 = len(k.Cls.Batches())
 		cli, web := k.today(), k.webToday()
 		for name, td := range map[string]todayList{"CLI": cli, "Web": web} {
 			g := td.ids("stale")
@@ -150,7 +150,6 @@ func TestFlowStale(t *testing.T) {
 		k.advance(150, 30)
 		eq(t, "第二次检查后的提醒条数", k.remindersMentioning("ST-1", "ST-3"), 1)
 		eq(t, "CLS_LOG 行数", len(k.Cls.Batches()), cls0)
-		eq(t, "MODEL_LOG 行数", len(k.ModelStub.Requests()), model0)
 	})
 
 	k.step("ACT-STL-04 系统不自动改状态", func(t *testing.T) {

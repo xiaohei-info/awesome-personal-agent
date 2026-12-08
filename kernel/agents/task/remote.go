@@ -138,10 +138,6 @@ func remoteParts(t Task, mats []Material) []remotePart {
 	for _, m := range mats {
 		ps = append(ps, remotePart{name: m.Name, label: domain.T("资料段 "+m.Name, "Material section "+m.Name), text: m.Body})
 	}
-	if len(t.Messages) > 0 {
-		b, _ := json.Marshal(t.Messages) // all of them passed the forwarding allowlist
-		ps = append(ps, remotePart{name: "messages", label: domain.T("挂靠消息", "Attached messages"), text: string(b)})
-	}
 	if len(t.Files) > 0 {
 		g := remotePart{}
 		for _, f := range t.Files {

@@ -50,7 +50,7 @@ type env struct {
 	auth *auth.Auth
 	x    *command.Executor
 	srv  *core.Server
-	stub *modelstub.Stub
+	cls  *modelstub.ClsStub
 	proj string
 }
 
@@ -69,10 +69,9 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	stub := modelstub.New()
-	t.Cleanup(stub.Close)
-	stub.Judge(modelstub.ChatJudge{Answer: "yes"}) // 没有判断端点：预筛由对话端点答"是"
-	stub.SetDefault(modelstub.Reply{Content: `{"candidates":[{"title":"补发布脚本","kind":"task"}]}`})
+	cls := modelstub.NewCls()
+	t.Cleanup(cls.Close)
+	cls.SetDefaultPYes(0.9) // 初筛由判断端点答"是"
 	x := command.New(st, time.Now)
 	kinds := items.NewKinds()
 	for _, err := range []error{projects.Register(x), items.Register(x, kinds)} {
@@ -82,7 +81,7 @@ func setup(t *testing.T) *env {
 	}
 	if err := st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: stub.URL(), Model: "m1", APIKey: "k", Locality: policy.LocalityLocal}
+			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: cls.URL(), Protocol: policy.ProtocolProbability, Locality: policy.LocalityLocal, TimeoutMs: 1000}
 			return nil
 		})
 		return err
@@ -101,7 +100,7 @@ func setup(t *testing.T) *env {
 	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
 		t.Fatalf("load: %v %+v", err, rej)
 	}
-	judge, err := direct.New(direct.Options{Store: st, Packs: ld, Model: &model.Client{}, Attempts: 1})
+	judge, err := direct.New(direct.Options{Store: st, Packs: ld, Classifier: &model.Client{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +116,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, st: st, auth: a, x: x, srv: srv, stub: stub}
+	e := &env{t: t, st: st, auth: a, x: x, srv: srv, cls: cls}
 	r, err := x.Do(bg, command.Request{Identity: owner, Command: "project.create", Input: []byte(`{"name":"web"}`), Owner: "owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +203,7 @@ func TestCaptureEndpointNoEffectWhenDisabled(t *testing.T) {
 	if m := e.body(e.post(e.token(auth.Worker, ""), body), 200); m["captured"] != false || m["reason"] != inbound.ReasonCaptureDisabled {
 		t.Fatalf("disabled: %v", m)
 	}
-	if len(e.events()) != 0 || len(e.stub.Requests()) != 0 {
+	if len(e.events()) != 0 || len(e.cls.Batches()) != 0 {
 		t.Fatal("no-op requests must leave no trace")
 	}
 }
