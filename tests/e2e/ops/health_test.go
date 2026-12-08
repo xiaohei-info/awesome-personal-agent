@@ -61,7 +61,7 @@ func (s signal) outcall(t *testing.T) outcallDetail {
 var signalIDs = []string{"source_failures", "outcall", "delivery_backlog", "chain_trips", "agentsmd_drift", "pack_rejections", "model_unavailable", "unjudged_backlog", "rule_fallbacks", "receipt_failures", "other_alerts"}
 
 // allSignalIDs 是健康视图恒有的十三项（§15.2、附录 B）：后两项是 v0.2.0 追加的提醒级信号，不影响 healthy，由 e2e-followup 造出异常。
-var allSignalIDs = append(append([]string{}, signalIDs...), "stalled_delegations", "clock_lag", "capture_failures")
+var allSignalIDs = append(append([]string{}, signalIDs...), "stalled_delegations", "clock_lag")
 
 // quietWindow 是 ACT-HLT-02 里"不做任何修复操作"的观察时长。验收文档为 10 分钟；默认按 30 秒缩放
 // （合约命令不带 -timeout，go test 默认 10 分钟超时放不下 10 分钟窗口加造数），
@@ -87,13 +87,12 @@ func (f *fx) waitUnjudged() {
 // 长时运行额度与短任务额度都调到 1，让两个队列都能排出队来。
 func TestFlowHealth(t *testing.T) {
 	f := opsFx(t, "max_subprocesses: 1\nmax_short_subprocesses: 1\n")
-	open := f.Projects["acc-open"]
 	var driftItem, tripItem string
 
-	step(t, "全新环境十四项信号都正常", func(t *testing.T) {
+	step(t, "全新环境十三项信号都正常", func(t *testing.T) {
 		h := f.health()
 		if !h.Healthy || len(h.Signals) != len(allSignalIDs) {
-			t.Fatalf("全新环境应健康且有十四项信号: %+v", h)
+			t.Fatalf("全新环境应健康且有十三项信号: %+v", h)
 		}
 		for i, id := range allSignalIDs {
 			if h.Signals[i].ID != id || !h.Signals[i].OK {
@@ -132,13 +131,16 @@ event_rules:
 		f.waitFor("规则内容变化后回退 observe 进入健康视图", 30*time.Second, func() bool { return !f.health().sig("rule_fallbacks").OK })
 	})
 
-	step(t, "造出：回执与捕获失败", func(t *testing.T) {
-		// 只读凭据提交捕获：内核可达但拒绝（退出码 4），同一事务记 health.alert。
-		body, _ := json.Marshal(map[string]string{"text": "HLT 只读凭据的捕获", "project": f.Projects["acc-open"]})
-		if r := f.APIRaw("POST", "/v1/capture", string(body), f.OBS); r.Code != http.StatusForbidden {
-			t.Fatalf("只读凭据的捕获应被拒绝: %d %s", r.Code, r.Body)
+	step(t, "造出：回执被拒", func(t *testing.T) {
+		// 回执被拒：WRK2 对 WRK 的委派子事项 apa report，内核可达但拒绝（退出码 4），同一事务记 health.alert。
+		parent := f.task("HLT 回执被拒的父事项", "x-plain")
+		child := decode[struct {
+			ID string `json:"id"`
+		}](t, f.apa(f.DEL, 0, "delegate", "--parent", parent, "--assignee", "work-host.cli", "--title", "只有 WRK 能回执", "--reason", "委派").Stdout).ID
+		if r := f.Apa(f.WRK2, "", "report", child, "--outcome", "progress", "--summary", "越权回执"); r.Code == 0 {
+			t.Fatalf("WRK2 不应能给 WRK 的委派回执: %s", r.Stdout)
 		}
-		f.waitFor("回执与捕获失败进入健康视图", 30*time.Second, func() bool { return !f.health().sig("receipt_failures").OK })
+		f.waitFor("回执被拒进入健康视图", 30*time.Second, func() bool { return !f.health().sig("receipt_failures").OK })
 	})
 
 	step(t, "造出：其他健康告警", func(t *testing.T) {
@@ -169,8 +171,7 @@ event_rules:
 	step(t, "造出：模型不可用和未判定积压", func(t *testing.T) {
 		f.Cls.Reset()
 		f.Cls.SetFault(modelstub.ClsFault{Status: 500})
-		f.webOK("PATCH", "/projects/"+open, `{"capture":true}`, http.StatusOK)
-		f.capture("acc-open", "HLT 模型端点故障时提交", "s1")
+		f.emit("src_acc_hlt", "HLT 模型端点故障时提交")
 		f.waitFor("模型不可用进入健康视图", 60*time.Second, func() bool { return !f.health().sig("model_unavailable").OK })
 	})
 
@@ -231,8 +232,8 @@ event_rules:
 		if cli.Healthy {
 			t.Fatal("十一类问题都在时不应报健康")
 		}
-		if len(cli.Signals) != len(signalIDs)+3 { // 前十一项 + stalled_delegations、clock_lag、capture_failures(提醒级,另测)
-			t.Fatalf("应恒有十四项信号(前十一类已造出): %+v", cli.Signals)
+		if len(cli.Signals) != len(signalIDs)+2 { // 前十一项 + stalled_delegations、clock_lag(提醒级,另测)
+			t.Fatalf("应恒有十三项信号(前十一类已造出): %+v", cli.Signals)
 		}
 		for i, id := range signalIDs {
 			s := cli.Signals[i]

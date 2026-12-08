@@ -2,11 +2,11 @@
 
 英文正文见 [appendix-a-harness.md §A.7](appendix-a-harness.md#a7-harness-integration-checklist-best-practices)，两份保持一致。对接新 harness 时逐条对照。每条写现象、根因、插件侧做法、Hermes/Alma 的现成做法。内核已解决的问题（运行级凭据与身份跨进程传递、主会话 ID 设置项、交差判定）不在此列。
 
-## A.7.1 只捕获人的轮次：剥离注入段，跳过后台会话与系统轮
-- **现象**：账本里出现定时任务回显、后台整理器、异步委派完成通知、APA 自己的唤醒与提醒；捕获文本带宿主与插件的样板。
-- **根因**：宿主把系统轮也放在用户通道，并在用户消息前后拼自己的段落；捕获它们不对，捕获 APA 自己的话还会成环（§9.3）。
-- **插件**：宁缺毋滥，只上报能确认是人发起的轮次（`speaker_role: human`、`origin_type: external_chat`）。首轮是定时或后台头的整会话跳过，系统轮按前缀跳过；剥掉宿主与插件注入的段（宿主每轮塞的角色、记忆段，APA 的资料信封（`note` 带资料提示句的 `apa-` 开标签到其后第一个同名闭标签，以及旧的方括号写法）与唤醒提醒，reminder、记忆、Message sent-at、催办 `[System: …]`）；剥完为空的轮次不上报。
-- **现成**：Hermes `plugins/hermes/capture/__init__.py`（`SESSION_HEADS`、`TURN_HEADS`、`BLOCK_HEAD`、`_strip_blocks`、`_classify`）。Alma `plugins/alma/lib/capture.mjs`（`TURN_DROP_PREFIXES`、`stripXmlEnvelopes`、`APA_ENVELOPE_RE`、`stripInjected`、`classifyUserTurn`、`formatTurnText`）；宿主每轮段落与空系统轮的剥离正在补。
+## A.7.1 只导出本人的对话：跳过后台会话、系统轮与宿主包装
+- **现象**：每日回看把定时任务回显、后台整理器、异步委派完成通知、APA 自己的后台提示词当成本人说的话，或读到宿主每轮塞的样板。
+- **根因**：宿主把系统轮也放在用户通道，后台与定时会话和本人的会话存在同一个库里，转发或引用的轮次外面还包着宿主自己的段落；回看 APA 自己的运行还会成环（主文档 §9.3）。
+- **导出器**：读存下来的原话，不读送给模型的内容。整会话跳过不是本人在说话的（插件的无头运行包装标记过的、定时、一次性与子 Agent 会话）；按宿主自己的标记（display kind、metadata 标志、已知前缀）跳过单条系统轮；去掉宿主的包装。APA 自己的资料外壳与推送交给内核在入账时统一剥离。宁缺毋滥：认不出是本人的不导出。会话 id 放进 `Session-Id`，内核据它略过 APA 自己运行的会话。
+- **现成**：Hermes `plugins/hermes/export/hermes-apa-export`（`DROP_KINDS`、`DROP_PREFIXES`、`exclude_sources`、`apa-state/headless` 标记）。Alma `plugins/alma/export/alma-apa-export`（`DROP_FLAGS`、`human_sources`、`REPLY_WRAPPER`、`SYSTEM_REMINDER`，跳过无头运行、定时与无痕对话）。
 
 ## A.7.2 系统提示进不去时常驻说明的落点
 - **现象**：常驻说明到不了模型，或只在部分轮次到。

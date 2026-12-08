@@ -98,7 +98,7 @@ func TestShellIsDefinedOnce(t *testing.T) {
 	}
 }
 
-// 插件只搬运：登记处的任何一句规矩都不出现在插件代码里；推送块的结尾与外壳闭标签与内核一致（apa-capture 据它们认出整块）。
+// 插件只搬运：登记处的任何一句规矩都不出现在插件代码里。APA 自己注入的块由内核在对话窗口入账时剥离（inject.StripMaterial），插件不再认外壳与推送的结尾。
 func TestPluginsCarryNoRuleText(t *testing.T) {
 	root := repoRoot(t)
 	var rules []string
@@ -117,16 +117,6 @@ func TestPluginsCarryNoRuleText(t *testing.T) {
 			}
 		}
 	})
-	parts := strings.Split(strings.TrimSuffix(inject.PushTail(""), "。"), "。")
-	end := parts[len(parts)-1] + "。" // 推送块的最后一句
-	// "</apa-"：插件按它认出任一外壳的闭标签
-	closeTag := strings.TrimSuffix(inject.Wrap(inject.TagContext, "").Close, strings.TrimPrefix(inject.TagContext, "apa-")+">")
-	for _, m := range []string{closeTag, end} {
-		escaped := strings.NewReplacer("[", `\[`, "]", `\]`).Replace(m) // 写在正则里的样子
-		if !strings.Contains(pluginText.String(), m) && !strings.Contains(pluginText.String(), escaped) {
-			t.Errorf("no plugin recognizes the kernel marker %q (apa-capture cuts injected blocks by it)", m)
-		}
-	}
 }
 
 func repoRoot(t *testing.T) string {

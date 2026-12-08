@@ -223,7 +223,7 @@ The ledger keeps the complete original text of source events, and source program
 | `http-json` | Fields taken as is per the mapping, not truncated | Unchanged; the mapped JSON record goes into `original` as is | — |
 | `dir-watch` | Events had only path, modification time and size | Unchanged. The event says "the file changed"; the original is the file itself, which stays where it is, and `link` points to it; the file content is not read into the ledger | Not applicable |
 | webhook field mappings | When the mapping did not write `detail`, the raw payload was only in the receipt record and was cleared after 30 days | The request body is kept permanently as the `original` of the event's original text (main document §9.5) | — |
-| Chat capture | The full text of the chat increment is in `detail` | Unchanged | — |
+| Conversation exporters (`alma-apa-export`, `hermes-apa-export`) | New in this release | The owner's messages are whole; an assistant answer longer than `assistant_chars` keeps its beginning and end, and tool output and reasoning are not exported (main document §9.3); the kernel stores the window as it arrives, minus APA's own injected blocks | — |
 | Source scripts and conversion scripts outside the repository | Cannot be inventoried | The contract requires no truncation, checked by the script author; when the full text cannot be obtained, it self-reports `content` | — |
 
 On the kernel side, the only limits related to original text are whole-record rejection or whole-run failure; there is no truncation:

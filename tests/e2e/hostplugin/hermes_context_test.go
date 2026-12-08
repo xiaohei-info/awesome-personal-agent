@@ -178,7 +178,6 @@ func TestFlowHermesContext(t *testing.T) {
 		pytest(t, "plugins/hermes/tests/inject/test_inject.py",
 			"test_failures_let_the_message_through", "test_slow_kernel_is_abandoned_within_two_seconds", "test_stale_instruction_version_is_reported_to_kernel")
 		pytest(t, "plugins/hermes/tests/receipt/test_receipt.py", "test_unreachable_kernel_keeps_the_request_and_resends_once_with_the_same_key")
-		pytest(t, "plugins/hermes/tests/capture/test_capture.py")
 		cmd := exec.Command("go", "test", "-count=1", "./kernel/context/", "-run", "TestInstructionVersion|TestInjectRoutedDeliveriesOncePerSession", "-v")
 		cmd.Dir = repoRoot()
 		out, err := cmd.CombinedOutput()

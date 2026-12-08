@@ -3,11 +3,8 @@
 package agents
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -309,25 +306,6 @@ func (f *fx) titled(title string) []string {
 		}
 	}
 	return ids
-}
-
-// capture 以 WRK 提交一段对话增量；session 区分同一内容的不同会话。
-func (f *fx) capture(project, text, session string) {
-	f.t.Helper()
-	body, _ := json.Marshal(map[string]string{"text": text, "project": f.Projects[project]})
-	req, _ := http.NewRequest("POST", f.URL+"/v1/capture", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+f.WRK)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-APA-Session", session)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || !strings.Contains(string(b), `"captured":true`) {
-		f.t.Fatalf("capture: %d %s", resp.StatusCode, b)
-	}
 }
 
 func eq(t *testing.T, what string, got, want any) {

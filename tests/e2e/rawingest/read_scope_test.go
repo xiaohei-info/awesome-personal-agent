@@ -4,8 +4,12 @@ package rawingest
 
 import (
 	"encoding/json"
+	"fmt"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
@@ -204,26 +208,17 @@ func TestFlowRawReadScope(t *testing.T) {
 		}
 	})
 
-	// 2026-11-26 改写（权限卡）：对话捕获与其他来源一样，Web 登录、内部钥匙与运行凭据读全文；外部受众的钥匙与 ext 密钥读不到。
-	k.step("ACT-RSC-07 对话捕获的原文对内部受众开放，外部读不到", func(t *testing.T) {
+	// 对话捕获已删除（2026-12-08，决定 133）：账本里的历史捕获事件仍按原口径读，Web 登录与内部钥匙读全文，外部受众的钥匙与 ext 密钥读不到。
+	k.step("ACT-RSC-07 历史对话捕获的原文对内部受众开放，外部读不到", func(t *testing.T) {
 		open := e.Projects["acc-open"]
-		k.web("PATCH", "/v1/projects/"+open, `{"capture":true}`, 200)
-		body, _ := json.Marshal(map[string]any{"text": "rsc-07 下周一提交报销单", "project": open})
-		if r := k.APIRaw("POST", "/v1/capture", string(body), k.WRK); r.Code != 200 {
-			t.Fatalf("提交对话增量: %d %s", r.Code, r.Body)
+		id := "cap_rsc07"
+		ledger := "file:" + filepath.Join(k.Home, "ledger.db")
+		q := fmt.Sprintf(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+			occurred_at, correlation_keys, sender, sender_verified, disposition) VALUES ('capture:%[1]s', '%[2]s', '%[2]s', 'capture:%[1]s', '', 'conversation.delta',
+			'conversation delta', '', 'rsc-07 下周一提交报销单', '', %[3]d, '[]', '', 0, 'ignored')`, open, id, time.Now().UnixNano())
+		if out, err := exec.Command("sqlite3", ledger, q).CombinedOutput(); err != nil {
+			t.Fatalf("写入历史捕获事件: %v %s", err, out)
 		}
-		var id string
-		k.until("出现对话捕获事件", func() bool {
-			var out struct {
-				Events []listed `json:"events"`
-			}
-			r := k.Web("GET", "/v1/sources/capture:"+open+"/events", "")
-			if r.Code != 200 || json.Unmarshal([]byte(r.Body), &out) != nil || len(out.Events) == 0 {
-				return false
-			}
-			id = out.Events[0].ID
-			return true
-		})
 		web := k.readEvent("", id, "", 200)
 		if web.Body == nil || !strings.Contains(*web.Body, "rsc-07 下周一提交报销单") || web.Scope != "full" {
 			t.Errorf("Web 登录应读到捕获全文: %+v", web)

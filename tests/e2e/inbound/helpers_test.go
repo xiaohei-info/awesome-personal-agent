@@ -227,12 +227,7 @@ type SrcEvent struct {
 
 func (k *kit) events(src, query string) []SrcEvent {
 	k.t.Helper()
-	var r baseline.Resp
-	if strings.HasPrefix(src, "capture:") { // 内部来源只对 Web 登录放行（ACT-CAP-11）
-		r = k.Web("GET", "/v1/sources/"+src+"/events?limit=500"+query, "")
-	} else {
-		r = k.APIRaw("GET", "/v1/sources/"+src+"/events?limit=500"+query, "", k.OBS)
-	}
+	r := k.APIRaw("GET", "/v1/sources/"+src+"/events?limit=500"+query, "", k.OBS)
 	if r.Code != 200 {
 		k.t.Fatalf("来源事件: %d %s", r.Code, r.Body)
 	}

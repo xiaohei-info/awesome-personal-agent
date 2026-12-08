@@ -202,7 +202,7 @@ requirements:
   verification: action
 - id: REQ-K12-1
   source: docs/solution-design.md#6.5, 6.10, 14.14 (K-12)
-  summary: Source 有 default_project 与 outbound {local, external}；Project 有 capture_outbound；外发范围只能在 Web 设置，API/CLI 写入被拒
+  summary: Source 有 default_project 与 outbound {local, external}；外发范围只能在 Web 设置，API/CLI 写入被拒（项目的 capture_outbound 随对话捕获删除，2026-12-08，决定 133）
   disposition: in-scope
   verification: action
 - id: REQ-K12-2
@@ -259,6 +259,12 @@ requirements:
 - id: REQ-K17-1
   source: docs/solution-design.md#9.3; docs/appendix-c-capability-pack.md#C.14 (K-17)
   summary: 对话捕获走 extract：capture-prescreen 预筛，再 triage-extract 抽取，一段对话零到多条候选；预筛为否时生成型零调用
+  disposition: out-of-scope
+  verification: action
+  reason: 已取消（2026-12-08）：对话捕获整体删除（POST /capture、capture:<项目>、conversation.delta、插件逐轮钩子），改为每日回看，由 REQ-K17-2 覆盖（本人批准，设计 docs/solution-design.md §9.3、§21.1 决定 133）；对应验收动作 ACT-CAP-* 随之删除
+- id: REQ-K17-2
+  source: docs/solution-design.md#9.2, 9.3, 11.2, 16.5; docs/appendix-b-api-cli.md#B.6 (决定 133)
+  summary: 对话每日回看：conversation.window 入账剥离 APA 自己注入的块、APA 运行的会话不回看；daily_review 来源不经判断进每日队列，每天定点按 max_batch 分批回看，一次一批；daily_review 设置可在 Web 改；Alma/Hermes 导出器输出合规窗口
   disposition: in-scope
   verification: action
 - id: REQ-K18-1
@@ -440,7 +446,7 @@ requirements:
   verification: action
 - id: REQ-N19-2
   source: docs/solution-design.md#14.14; OMAC-NOTES.md#1.3
-  summary: 外部端点（替身请求日志）收不到超出来源或项目外发范围的内容；对话捕获按项目 capture_outbound 裁剪
+  summary: 外部端点（替身请求日志）收不到超出来源外发范围的内容（对话捕获按项目 capture_outbound 裁剪一项随对话捕获删除，2026-12-08，决定 133）
   disposition: in-scope
   verification: action
 - id: REQ-N20-1
@@ -1367,22 +1373,6 @@ flows:
     how: 在 Web 把 OBD_SRC 的外部范围改为 `full`，打开来源页并运行 `apa doctor --json`；再把它改为 `excerpt` 后重跑 `apa doctor --json`。
     expected: 通过：来源页每个来源都显示 local 与 external 两个当前范围；外部范围为 full 时 doctor 有一条"有来源向外部端点发送全文"并点名 OBD_SRC，改为 excerpt 后这一条消失。失败：来源页不显示范围，或 doctor 不报告、改后不消失。
     requirement_ids:
-    - REQ-N19-2
-  - id: ACT-OBD-16
-    kind: business-action
-    step: 项目的对话捕获外发范围未选择时，对话增量不送外部端点
-    how: '在 Web 项目页开启 acc-open 的对话捕获，capture_outbound 保持未选择（两个端点都是 external）；清空日志；运行 `curl -X POST -H "Authorization: Bearer $WRK" -d ''{"text":"CAP-MARK 下周把合同发给小王","project":"acc-open"}'' $APA_URL/v1/capture`，等待 1 分钟后查看两个替身日志。'
-    expected: 通过：`$CLS_LOG`、`$MODEL_LOG` 都没有含 CAP-MARK 的请求。失败：对话原文被送往外部端点。
-    requirement_ids:
-    - REQ-K12-1
-    - REQ-N19-2
-  - id: ACT-OBD-17
-    kind: business-action
-    step: 对话捕获按项目 capture_outbound 裁剪
-    how: 在 Web 项目页把 acc-open 的 capture_outbound 选为 `excerpt`；`$CLS_CASES` 把 capture-prescreen 含 `CAP2-` 的题配 p_yes=0.9；清空日志；提交一段 2000 字符的对话增量：以 `CAP2-HEAD` 开头，第 600 字符处写 `CAP2-MID`，末尾写 `CAP2-TAIL`（同 ACT-OBD-16 的 `POST /v1/capture`）；等待 1 分钟后查看日志。
-    expected: 通过：capture-prescreen 题与 triage-extract 请求都含 CAP2-HEAD，都不含 CAP2-MID 与 CAP2-TAIL。失败：外部端点收到超出 excerpt 的对话内容。
-    requirement_ids:
-    - REQ-K12-1
     - REQ-N19-2
   - id: ACT-OBD-18
     kind: business-action
@@ -2439,89 +2429,37 @@ flows:
     expected: 通过：事件流里出现 `proposal.attached`（ACT-PRH-08）与 `item.progress_added`（本步）；webhook 转发 ext 不转发这两类事件，但它的游标推进越过它们，之后的 `item.created` 照常被转发。失败：事件流缺这两类事件，或订阅方在未知类型上停住、报错退出。
     requirement_ids:
     - REQ-K14-1
-- id: flow-capture
-  name: 对话候选只在开启捕获的项目里进入建议流，先预筛再抽取，一段对话可出多条
+- id: flow-daily-review
+  name: 对话每日回看：导出器出窗口、入账去掉 APA 自己的块、不经判断进每日队列、每天定点分批回看
   actions:
-  - id: ACT-CAP-01
+  - id: ACT-DRV-01
     kind: business-action
-    step: 默认关闭时不捕获
-    how: acc-open 的捕获保持默认值。清空 `$CLS_LOG`、`$MODEL_LOG`。用 WRK 请求 `POST /v1/capture`，请求体 `{"text":"下周我要把合同发给小王","project":"acc-open","host":"acc-stub"}`。查看建议流。
-    expected: '通过：返回 200 `{"captured": false, "reason": ...}`；两个替身日志都没有请求；建议流无新增。失败：默认就捕获。'
+    step: 导出器输出内核接受的对话窗口
+    how: 运行 `go test ./plugins/alma/export/ ./plugins/hermes/export/`：用临时会话库喂给 `alma-apa-export` 与 `hermes-apa-export`，输出交内核的 `runner.ParseEvents` 解析。
+    expected: 通过：只有本人在说话的会话出窗口，类型 `conversation.window`、`Session-Id` 为会话 id；后台、定时、一次性、无痕会话，系统通知、压缩摘要、APA 后台提示词，工具输出与思考链都不出现；每轮只留最后一条回答，长回答截头尾；按返回的游标再跑一次不重复。失败：内核拒收，或上述内容漏出。
     requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-02
-    kind: flow-step
-    step: 开启 acc-open 的捕获
-    how: 负责人：验收执行者。时机：ACT-CAP-03 之前。在 Web 项目设置里打开 acc-open 的对话捕获；端点都是本机端点，`capture_outbound` 保持本机缺省。
-    expected: 通过：`APA_TOKEN=$OBS apa project show acc-open` 显示捕获已开启。失败：无法开启，本流程后续动作记为未执行。
-  - id: ACT-CAP-03
+    - REQ-K17-2
+  - id: ACT-DRV-02
     kind: business-action
-    step: 一段含两件事的对话先预筛再抽取，得到两条建议
-    how: '`$CLS_CASES`：模板 capture-prescreen、关键字 cap-two → p_yes 0.90。`$MODEL_CASES`：triage-extract、关键字 cap-two → 返回两条候选 `[{"title":"把合同发给小王","deadline":"<下周三>"},{"title":"周五订会议室"}]`。清空两个日志。用 WRK 请求 `POST /v1/capture`，`{"text":"cap-two 下周三前把合同发给小王；另外周五要订会议室","project":"acc-open","host":"acc-stub"}`。等异步抽取完成（至多 1 分钟）后查看建议流，并用 Web 登录读 `GET /v1/sources/capture:acc-open/events`。'
-    expected: 通过：`$CLS_LOG` 先有一道 capture-prescreen 题，随后 `$MODEL_LOG` 有一次 triage-extract 请求；建议流新增两条 proposed 事项，项目 acc-open；内部来源事件 disposition 为 `proposed`，`items` 含两条事项 id；用 CHAN 请求 `GET /v1/deliveries/next?wait=1` 领不到投递。失败：只得到一条建议、未经预筛直接抽取，或产生投递。
+    step: 入账去掉 APA 自己的块，APA 运行的会话不回看
+    how: 运行 `go test ./kernel/inject/ -run TestStripMaterial` 与 `go test ./kernel/sources/runner/ -run TestConversationWindowStripsAPAOwnBlocks`、`go test ./kernel/inbound/ -run TestDailyReviewSkipsJudgeAndLeavesOutOwnRuns`。
+    expected: 通过：带资料提示句的 apa- 外壳与推送、唤醒整块去掉，用户自己打的形似文字保留，只剩 APA 块的消息不入账；其他事件类型原样入账；`Session-Id` 为 APA 运行会话的窗口记 ignored（`conversation of an APA run`）。失败：APA 的块留在对话里，或 APA 自己的运行被回看。
     requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-04
+    - REQ-K17-2
+  - id: ACT-DRV-03
     kind: business-action
-    step: 预筛为否时生成型零调用
-    how: '`$CLS_CASES`：capture-prescreen、关键字 cap-chat → p_yes 0.03（低于下限 0.10）。清空两个日志。WRK 请求 `POST /v1/capture` `{"text":"cap-chat 好的谢谢，今天天气不错","project":"acc-open","host":"acc-stub"}`。一分钟后查看。'
-    expected: 通过：`$CLS_LOG` 有这道预筛题；`$MODEL_LOG` 没有任何请求（不抽取、不重答）；内部来源事件 disposition 为 `ignored`；建议流无新增。失败：调用了生成型或产生建议。
+    step: 每日回看不经判断，每天定点分批、一次一批
+    how: 运行 `go test ./kernel/inbound/ -run 'TestDailyReview'`。
+    expected: 通过：daily_review 来源的事件不调判断端点，进每日队列；来源批处理不取它们；开始时刻之前入账的当天回看，之后的留到第二天；每批至多 max_batch 条，在途时不起第二批，结束后接着跑余下的；暂停时不起；提示词只有元信息。失败：调了判断、被来源批处理取走、超量或并发。
     requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-05
+    - REQ-K17-2
+  - id: ACT-DRV-04
     kind: business-action
-    step: 预筛落在下限之上即抽取（宁可多抽）
-    how: '`$CLS_CASES`：capture-prescreen、关键字 cap-maybe → p_yes 0.30。`$MODEL_CASES`：triage-extract、关键字 cap-maybe → 一条候选 "cap-maybe 回电话给房东"。WRK 提交 `{"text":"cap-maybe 回头记得给房东回电话","project":"acc-open","host":"acc-stub"}`。'
-    expected: 通过：`$MODEL_LOG` 有一次 triage-extract 请求，没有对预筛题的同题重答；建议流新增一条"cap-maybe 回电话给房东"。失败：落在下限之上却不抽取。
+    step: Web 设置每日回看，只写 daily_review 段
+    how: 运行 `npm --prefix web run test -- --run src/features/settings-source-pipeline src/features/sources`。
+    expected: 通过：设置 › 来源处理里有每日回看的开关、开始时刻、每批条数、执行者与说明，保存只发 `daily_review` 段；来源的处理方式能选「每日回看」。失败：保存覆盖来源处理设置，或选不了。
     requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-06
-    kind: business-action
-    step: 抽取出零条候选时不建建议
-    how: '`$CLS_CASES`：capture-prescreen、关键字 cap-zero → p_yes 0.90。`$MODEL_CASES`：triage-extract、关键字 cap-zero → `[]`。WRK 提交 `{"text":"cap-zero 我们讨论了一下架构","project":"acc-open","host":"acc-stub"}`。'
-    expected: 通过：有一次抽取请求；建议流无新增；内部来源事件 disposition 为 `ignored`。失败：出现空标题建议，或事件停在 pending。
-    requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-07
-    kind: business-action
-    step: 判断端点不可用时直接交生成型抽取
-    how: '`$CLS_CASES`：关键字 cap-nocls → 整批返回 503。`$MODEL_CASES`：triage-extract、关键字 cap-nocls → 一条候选 "cap-nocls 交报销单"。WRK 提交 `{"text":"cap-nocls 明天交报销单","project":"acc-open","host":"acc-stub"}`。'
-    expected: 通过：抽取照常发生，建议流新增"cap-nocls 交报销单"。失败：因分类端点不可用而丢弃或未判定。
-    requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-08
-    kind: business-action
-    step: 两个端点都不可用时捕获的增量记未判定，不丢
-    how: '`$CLS_CASES` 与 `$MODEL_CASES` 让关键字 cap-down 的请求全部返回 5xx。WRK 提交 `{"text":"cap-down 下周一体检","project":"acc-open","host":"acc-stub"}`。用 Web 登录查看 `capture:acc-open` 的来源事件。'
-    expected: 通过：该内部来源事件 disposition 为 `unjudged`、原因 `model_unavailable`；建议流无新增。失败：事件丢失或直接进入建议流。
-    requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-09
-    kind: business-action
-    step: 同一段对话重复提交不产生重复候选
-    how: 把 ACT-CAP-03 的请求体原样再提交一次。
-    expected: 通过：没有新的内部来源事件或新建议；`$MODEL_LOG` 没有第二次 cap-two 抽取请求。失败：出现重复建议。
-    requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-10
-    kind: business-action
-    step: 运行身份下不生效
-    how: 用 ACT-PROP-08 取得的 RUN_TOK（带 `APA_RUN=$RUN_ID`，或按 ACT-PROP-08 的方法重新取得）请求 `POST /v1/capture` `{"text":"cap-run 记一下要买票","project":"acc-open"}`。
-    expected: '通过：返回 200 `{"captured": false, "reason": ...}`；不产生内部来源事件、候选或后续运行；两个替身日志无请求。失败：产生候选。'
-    requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-11
-    kind: business-action
-    step: 捕获的原文只对 Web 登录可见
-    how: 分别用 OBS 与 Web 登录会话请求 `GET /v1/sources/capture:acc-open/events`；用 OBS 请求 `GET /v1/sources`。
-    expected: 通过：OBS 返回 404，Web 登录返回事件列表；`GET /v1/sources` 不含 `capture:acc-open`。失败：observer 能读到对话原文。
-    requirement_ids:
-    - REQ-K17-1
-  - id: ACT-CAP-12
-    kind: flow-step
-    step: 恢复 acc-open 的捕获设置
-    how: 负责人：验收执行者。时机：本流程结束时。在 Web 关闭 acc-open 的对话捕获。
-    expected: 通过：`apa project show acc-open` 显示捕获已关闭。失败：设置未恢复，记录在验收结果里。
+    - REQ-K17-2
 - id: flow-upgrade-rollback
   name: 已有 v0.1 部署升级到主干版本不丢数据、不改历史，失败整体回滚，回退只靠升级前快照
   actions:

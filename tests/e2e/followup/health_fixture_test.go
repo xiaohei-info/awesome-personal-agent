@@ -3,10 +3,8 @@
 package followup
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -292,23 +290,12 @@ type outcallDetail struct {
 // the ten signal ids, in design §15.2 order.
 var signalIDs = []string{"source_failures", "outcall", "delivery_backlog", "chain_trips", "agentsmd_drift", "pack_rejections", "model_unavailable", "unjudged_backlog", "rule_fallbacks", "receipt_failures", "other_alerts"}
 
-// capture 以 WRK 提交一段对话增量；session 区分同一内容的不同会话。
-func (f *fx) capture(project, text, session string) {
+// emit registers a script source that hands in one event with this subject on its first pull (schedule 24h, so it
+// does not pull again during the test): a source event that goes through the judge like any other.
+func (f *fx) emit(id, subject string) {
 	f.t.Helper()
-	body, _ := json.Marshal(map[string]string{"text": text, "project": f.Projects[project]})
-	req, _ := http.NewRequest("POST", f.URL+"/v1/capture", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+f.WRK)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-APA-Session", session)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || !strings.Contains(string(b), `"captured":true`) {
-		f.t.Fatalf("capture: %d %s", resp.StatusCode, b)
-	}
+	ev, _ := json.Marshal(map[string]string{"id": id + "-1", "type": "note", "subject": subject, "occurred_at": "2026-01-01T00:00:00Z"})
+	f.addScriptSource(id, f.script(id+".sh", "cat >/dev/null\necho '"+string(ev)+"'\necho '{\"cursor\":\"c\"}'\n"), "24h", 30)
 }
 
 // waitFor 轮询直到 cond 为真。

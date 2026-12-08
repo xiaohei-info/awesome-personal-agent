@@ -102,7 +102,10 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 接入口 | intake | "Source intake key" (webhook key) |
 | 入站 | inbound | inbound pipeline |
 | 定时拉取 / 自定义脚本 / 外部送来 / 对话捕获 | scheduled pull / custom script / pushed in (webhook) / chat capture | `vocab.ts:580` |
-| 捕获 | capture | |
+| 捕获 | capture (retired; history only) | |
+| 每日回看 | daily review | handling mode `daily_review`, Settings › Source handling |
+| 对话窗口 | conversation window | `conversation.window` |
+| 导出器 | exporter | `plugins/<harness>/export` |
 | 处理方式 | handling | "Handling" (`sources/strings.ts`) |
 | 常规处理 | As usual | `normal` |
 | 只口头提醒 | Mention only | `remind_only` |

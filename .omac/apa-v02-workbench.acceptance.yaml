@@ -339,6 +339,7 @@ requirements:
   summary: 对话捕获的内部来源原文只对 Web 登录开放
   disposition: in-scope
   verification: action
+  reason: 对话捕获已删除（2026-12-08，决定 133），本条只验历史事件的读取口径：账本里已有的 capture:<项目> 事件仍只对 Web 登录与内部受众开放
 - id: REQ-RAW-BUDGET-CUT
   source: docs/solution-design.md#8.4 资料预算与裁剪留痕
   summary: 超预算时单段正文保留开头 3/4 与结尾 1/4 预算，中间一行"省略 N 个字符"；聚合消息从最新往前整条保留并写明省略几条；先按外发范围再按预算
@@ -988,10 +989,10 @@ flows:
     kind: business-action
     step: 对话捕获的内部来源原文只对 Web 登录开放
     how: |-
-      用 STUB_HARNESS 提交一段对话增量产生一条对话捕获事件；用 OBS 与 WEB 各读一次 `GET /v1/source-events/<该事件 id>`。
+      在账本里准备一条历史对话捕获事件（来源 `capture:<项目>`，对话捕获已于 2026-12-08 删除，决定 133）；用外部受众的 ext 钥匙与 WEB 各读一次 `GET /v1/source-events/<该事件 id>`。
     expected: |-
-      通过：WEB 返回全文；OBS 返回 403。
-      失败：token 读到对话捕获原文。
+      通过：WEB 返回全文；外部受众的钥匙返回 403。
+      失败：外部钥匙读到对话捕获原文。
     requirement_ids: [REQ-RAW-CAPTURE]
 - id: flow-storage
   name: 存储用量可查，按来源列出事件数与原文字节数，Web 设置 › 存储页与 GET /storage 同源

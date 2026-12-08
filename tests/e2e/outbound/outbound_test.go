@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
 const wait = 60 * time.Second
@@ -157,7 +156,6 @@ func TestOutboundScope(t *testing.T) {
 		for _, c := range []struct{ method, path, body string }{
 			{"PUT", "/v1/settings/sources/" + obdSrc + "/outbound", `{"local":"full","external":"full"}`},
 			{"PATCH", "/v1/sources/" + obdSrc, `{"outbound":{"external":"full"}}`},
-			{"PUT", "/v1/settings/projects/" + k.Projects["acc-open"] + "/capture-outbound", `{"value":"full"}`},
 		} {
 			if r := k.APIRaw(c.method, c.path, c.body, k.DEL); r.Code != 403 {
 				t.Fatalf("%s %s 应返回 403，实际 %d %s", c.method, c.path, r.Code, r.Body)
@@ -166,9 +164,6 @@ func TestOutboundScope(t *testing.T) {
 		after := k.sourceShow(obdSrc)
 		if after.Outbound.Local != before.Outbound.Local || *after.Outbound.External != *before.Outbound.External {
 			t.Fatalf("来源的外发范围被改变: %+v → %+v", before.Outbound, after.Outbound)
-		}
-		if v := k.captureOutbound(k.Projects["acc-open"]); v != nil {
-			t.Fatalf("项目的 capture_outbound 被改变: %v", *v)
 		}
 		if n1 := k.sourceUpdates(); n1 != n0 {
 			t.Fatalf("事件流里不应有新的来源更新事件: %d → %d", n0, n1)
@@ -290,44 +285,6 @@ func TestOutboundScope(t *testing.T) {
 		}
 	})
 
-	open := func() string { return k.Projects["acc-open"] }
-	k.step("ACT-OBD-16 项目的 capture_outbound 未选择：对话增量不送外部端点", func(t *testing.T) {
-		k.webOK("PATCH", "/v1/projects/"+open(), `{"capture":true}`, 200)
-		k.clear()
-		k.capture(open(), "CAP-MARK 下周把合同发给小王")
-		// 捕获是异步处理：先等这段对话在内部来源 capture:<项目> 里被处置（按 outbound_unset 留作未判定），再断言替身没有收到它。
-		var ev SrcEvent
-		if !k.WaitFor(wait, func() bool {
-			for _, e := range k.events("capture:"+open(), "") {
-				if e.Disposition == "unjudged" {
-					ev = e
-					return true
-				}
-			}
-			return false
-		}) {
-			t.Fatalf("对话增量没有被记为未判定\n%s", k.ServiceLog())
-		}
-		if ev.Unjudged != "outbound_unset" {
-			t.Fatalf("应因 capture_outbound 未选择而未判定: %+v", ev)
-		}
-		if n := len(requestsWith(k.clsLog(), "CAP-MARK")); n != 0 {
-			t.Fatalf("对话原文不应送往外部端点，实际 %d 个请求", n)
-		}
-	})
-
-	k.step("ACT-OBD-17 对话捕获按项目 capture_outbound 裁剪", func(t *testing.T) {
-		k.webOK("PUT", "/v1/settings/projects/"+open()+"/capture-outbound", `{"value":"excerpt"}`, 200)
-		k.Cls.PYes(modelstub.Key{Contains: "CAP2-"}, 0.9)
-		k.clear()
-		k.capture(open(), body2000("CAP2-HEAD", "CAP2-MID", "CAP2-TAIL"))
-		if !k.WaitFor(wait, func() bool { return len(requestsWith(k.clsLog(), "CAP2-HEAD")) > 0 }) {
-			t.Fatalf("judge 请求没有出现\nCLS=%d\n%s", len(k.clsLog()), k.ServiceLog())
-		}
-		k.contains("triage-screen", requestsWith(k.clsLog(), "CAP2-"), "CAP2-HEAD")
-		k.lacks("triage-screen", requestsWith(k.clsLog(), "CAP2-"), "CAP2-MID", "CAP2-TAIL")
-	})
-
 	k.step("ACT-OBD-18 v0.1 账本升级后已有来源：外部范围未选择、默认项目为空", func(t *testing.T) {
 		fx := k.LedgerFixture(2)
 		base := k.serveFixture(fx.Home)
@@ -371,7 +328,6 @@ func TestOutboundScope(t *testing.T) {
 
 	k.step("ACT-OBD-19 恢复缺省端点接线", func(t *testing.T) {
 		k.endpoints("local")
-		k.webOK("PATCH", "/v1/projects/"+open(), `{"capture":false}`, 200)
 		for _, s := range []string{obdSrc, rssID} {
 			k.apa(k.DEL, 0, "source", "disable", s)
 		}

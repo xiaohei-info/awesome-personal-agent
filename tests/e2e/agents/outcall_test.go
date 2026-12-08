@@ -143,7 +143,6 @@ func TestFlowOutcallQueue(t *testing.T) {
 	t.Parallel()
 	f := setup(t, "max_subprocesses: 1\nmax_short_subprocesses: 1\n")
 	f.auto("run-task")
-	f.webOK("PATCH", "/projects/"+f.Projects["acc-open"], `{"capture":true}`, 200)
 	smp := f.sample()
 	var order []string
 
@@ -168,15 +167,16 @@ func TestFlowOutcallQueue(t *testing.T) {
 	})
 
 	t.Run("ACT-OUT-02 长时运行占满时来源拉取与模型调用照常", func(t *testing.T) {
-		f.Cls.SetDefaultPYes(0.9) // 对话捕获经判断端点两道是非题，都答是
-		f.addScriptSource("src_acc_tick", f.script("tick.sh", "cat >/dev/null\necho '{\"cursor\":\"c\"}'\n"), "1s")
-		f.capture("acc-open", "OUT02 长时运行占满时的判断", "s1")
+		f.Cls.SetDefaultPYes(0.9) // 来源事件经判断端点两道是非题，都答是
+		f.addScriptSource("src_acc_tick", f.script("tick.sh", "cat >/dev/null\n"+
+			"echo '{\"id\":\"out02\",\"type\":\"note\",\"subject\":\"OUT02 长时运行占满时的判断\",\"occurred_at\":\"2026-01-01T00:00:00Z\"}'\n"+
+			"echo '{\"cursor\":\"c\"}'\n"), "1s")
 		f.waitFor("来源拉取在短任务队列执行", 15*time.Second, func() bool {
 			return count(f.runs("--category", "source"), state("succeeded")) >= 1
 		})
 		// 判断完的事件进队列；批处理是长时运行，本步没配批处理 Agent，只看模型调用照常。
 		f.waitFor("模型调用不受影响", 15*time.Second, func() bool {
-			return strings.Contains(f.APIRaw("GET", "/v1/sources/capture:"+f.Projects["acc-open"]+"/events", "", f.OBS).Body, `"queue":"queued"`)
+			return strings.Contains(f.APIRaw("GET", "/v1/sources/src_acc_tick/events", "", f.OBS).Body, `"queue":"queued"`)
 		})
 		// 这两件事发生时长时运行仍占满额度，否则证明不了互不挤占。
 		rs := f.taskRuns()

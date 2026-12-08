@@ -8,6 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **对话改为每天回看一次，不再逐轮捕获。** 删除对话捕获：插件不再把每一轮对话送给 APA，“消息来源”、项目页和健康页也不再有捕获相关的内容。各个 Agent 的对话改由导出器（`plugins/alma/export/alma-apa-export`、`plugins/hermes/export/hermes-apa-export`）读取：把它登记为自定义脚本来源，处理方式设为新的“每日回看”。这类来源不逐条判断，每天定点（默认 05:00，早报之前）由一次运行对照账本，只找该建没建的事项、没记下的进展、对话里已经办完的事。开始时刻、暂停、谁来回看、每批条数和回看说明在“设置 › 来源处理 › 每日回看”里改；结果像来源处理结果一样推送，简报也会带上。APA 自己的提醒与注入块在对话入账时去掉，APA 自己运行的对话不回看（M-23）。
 - **只留判断端点，不再由模型起草。** APA 只调用一种模型：给是非题打分的判断端点。“设置 › 模型”只显示判断端点，“设置 › Agent”的思考强度卡只留后台运行一项。升级后第一次启动时写一个新的策略版本，去掉生成端点（`generate_endpoint`，以及 v0.1 的 `model_endpoint`）连同其中的密钥；旧版本留在历史里。没有判断端点时，规则判不了的事件留在积压里（`model_unavailable`），配好判断端点后再判断。建议沿用来源消息自己的标题与摘要，决策卡与摘要由规则按账本内容组装。初筛更准：“要不要处理”的不确定带为 0.22–0.55，未定时按“要处理”；“急不急”为 0.20–0.55，未定时按“不急”；两道题的判据重写并带了例子，送给判断端点的资料先清理（HTML、不可见字符、跟踪链接、正文里重复的摘要），按段加标注，超出预算时先去掉邮件的引用尾部。在“设置 › 来源处理”自定义过“要不要处理：判断标准”的，旧版里“拿不准时不强行判否”那句和针对对话增量（`conversation.delta`）的条目会被去掉一次，编号随之理顺。能力包作者：`agent: generate`、`choices`、`output_schema`、`relay_to` 与 `tools` 不再接受，判断模板用 `answer_by: [classifier]` 作答（M-22）。
 - **注入外壳改用 XML 闭合标签与定时任务支持跨机执行。** 所有注入资料块改用成对 `<apa-…>` XML 闭合标签，宿主与模型都能准确识别边界；升级本机 APA 时请同步更新 Alma / Hermes 插件，确保捕获剥离新格式外壳。简报、周报、例行任务与目标轮次等定时任务现支持派给其他机器上的已授权执行者运行（不传本机凭据，由内核按结构化回报写回账本），同时 `apa executors --delegated`（`?delegated=true`）更名为 `--cross-host`（`?cross_host=true`）。账本结构无需迁移，详见 `CHANGELOG.md` 的 0.2.8 一节。
 
@@ -210,6 +211,7 @@ v0.2.0 新增的工作台能力。
 | M-19 | 账本数据结构版本升到 8（只增）：来源原文、导入批次、链接型材料等的表与列一次迁移；旧版本二进制拒绝打开升级后的账本 | 升级前备份；回退只有恢复升级前快照一条路；升级前落盘的来源事件完整程度记 `legacy`，照常可读，不回填 |
 | M-20 | 单条来源事件上限 `max_source_event_mb` 默认 16 MiB，必须小于 `max_source_output_mb`：旧配置里把 `max_source_output_mb` 设为 16 或更小的，升级后 `apa serve` 拒绝启动 | 升级前把 `max_source_output_mb` 调到大于 `max_source_event_mb`（默认 32），或同时调小后者；升级前自行核对运行配置 |
 | M-21 | 发布包不再附带导出 ext 与 webhook 转发 ext；`apa connection list --direction` 只接受 `channel` | 需要导出或转发的，自己写程序接“设置 › 对外接口”签发的密钥（接口与密钥不变）；已在运行的旧版程序照常可用；脚本里用过 `--direction output` 的去掉这个参数 |
+| M-23 | 删除对话捕获：`POST /capture`、项目字段 `capture` 与 `capture_outbound` 及其设置路由、`apa project update --capture`、健康信号 `capture_failures`；账本结构版本升到 21（只加一个索引） | 把每个 Agent 的导出器登记为自定义脚本来源（周期不超过一小时），处理方式设为“每日回看”；升级后重启 Alma 和 Hermes，卸掉旧的捕获钩子。调用 `POST /capture` 或读取 `capture_outbound` 的脚本要停用；旧的捕获事件仍可查看 |
 | M-22 | 内核只留判断端点：`generate_endpoint`（及 v0.1 的 `model_endpoint`）取消，能力包字段 `agent: generate`、`choices`、`output_schema`、`relay_to` 与 `tools` 一并取消 | 已存的策略不用处理：第一次启动时写一个新的策略版本，去掉旧段与其中的密钥。向 `PUT /settings/model-endpoints` 发 `generate_endpoint` 或 `model_endpoint` 的脚本会得到 400，改为只发 `judge_endpoint`。数据目录里覆盖内置包、用了已取消字段的用户包整包拒绝，内置包生效；生成型模板改写成判断型或任务型。想让事件被筛选就配判断端点，不配时事件留在积压里 |
 
 没有迁移要求的变更是纯加法或只改文档。

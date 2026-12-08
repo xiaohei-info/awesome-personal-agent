@@ -282,12 +282,7 @@ type SrcEvent struct {
 
 func (k *kit) events(src, query string) []SrcEvent {
 	k.t.Helper()
-	var r baseline.Resp
-	if strings.HasPrefix(src, "capture:") { // 内部来源只对 Web 登录放行
-		r = k.Web("GET", "/v1/sources/"+src+"/events?limit=500"+query, "")
-	} else {
-		r = k.APIRaw("GET", "/v1/sources/"+src+"/events?limit=500"+query, "", k.OBS)
-	}
+	r := k.APIRaw("GET", "/v1/sources/"+src+"/events?limit=500"+query, "", k.OBS)
 	if r.Code != 200 {
 		k.t.Fatalf("来源事件: %d %s", r.Code, r.Body)
 	}
@@ -397,16 +392,6 @@ func (k *kit) sourceUpdates() int {
 		}
 	}
 	return n
-}
-
-// captureOutbound 读项目的 capture_outbound（nil 为未选择）。
-func (k *kit) captureOutbound(project string) *string {
-	k.t.Helper()
-	var v struct {
-		Value *string `json:"value"`
-	}
-	k.must(json.Unmarshal([]byte(k.webOK("GET", "/v1/settings/projects/"+project+"/capture-outbound", "", 200)), &v))
-	return v.Value
 }
 
 // requeuedBySystem 报告事件流里是否有一条操作者为 system、针对该来源事件的 inbound.requeued。
@@ -523,16 +508,6 @@ func (k *kit) doctorSource(id string) doctorDetail {
 }
 
 // ---- 对话捕获 ----
-
-// capture 以 WRK 提交一段对话增量（POST /v1/capture）。
-func (k *kit) capture(project, text string) {
-	k.t.Helper()
-	body, _ := json.Marshal(map[string]any{"text": text, "project": project})
-	r := k.APIRaw("POST", "/v1/capture", string(body), k.WRK)
-	if r.Code != 200 || !strings.Contains(r.Body, `"captured":true`) {
-		k.t.Fatalf("POST /v1/capture: %d %s", r.Code, r.Body)
-	}
-}
 
 // ---- 账本夹具 ----
 

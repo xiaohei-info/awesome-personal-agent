@@ -1416,8 +1416,6 @@ nodes:
       - ACT-OBD-12
       - ACT-OBD-13
       - ACT-OBD-14
-      - ACT-OBD-16
-      - ACT-OBD-17
       - ACT-OBD-18
       acceptance_refs:
       - flow-outbound-scope
@@ -1440,8 +1438,6 @@ nodes:
       - ACT-OBD-12
       - ACT-OBD-13
       - ACT-OBD-14
-      - ACT-OBD-16
-      - ACT-OBD-17
       - ACT-OBD-18
     acceptance_refs:
     - flow-outbound-scope
@@ -2133,92 +2129,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - outbound-trim
-    requirement_refs:
-    - REQ-G1-5
-    coverage_gate: 80
-- id: capture-v2
-  worker: omac-worker-frontend-2
-  blocked_by:
-  - inbound-pipeline-v2
-  title: 对话捕获：预筛加抽取，一段多条
-  description: 产出 capture-v2-delivery。负责 10 个 business-action（flow-capture）。要点：W10。capture-prescreen
-    预筛（下限之上即抽取）再 triage-extract；预筛为否时生成型零调用；零候选不建建议；判断端点不可用直接抽取、两个都不可用记未判定；重复提交不重复；运行身份下不生效；原文只对
-    Web 可见；按项目 capture_outbound 裁剪。
-  reviewer: omac-reviewer
-  contract:
-    objective: 交付对话捕获：预筛加抽取，一段多条，使本节点负责的 10 条 business-action 在替身环境下按验收文档 expected
-      可复现通过
-    non_goals:
-    - 不改动本节点 objective 以外的业务模块语义；跨模块协作只经命令模型与已有 HTTP API
-    - 不新增本轮之外的命令、路由、事件类型或配置项；契约以附录 B/C 为准，与设计冲突时先提设计修改
-    - 不修改已被真实账本应用过的迁移；结构变更只经 ledger-schema-v3 或另起新迁移并在说明里写明
-    - 不在本节点实现其他节点负责的 action；需要时在 PR 说明里写明依赖
-    - 不为通过验收而接触真实模型端点、真实宿主、真实渠道账号或测试邮箱日历仓库（本轮只做替身验收）
-    verification_commands:
-    - go build ./...
-    - go run ./tools/redline
-    - go test -count=1 ./tests/conformance/ ./cli/serve/
-    - go test -count=1 ./kernel/inbound/...
-    - go test -count=1 ./api/capture/...
-    integration_gates:
-    - name: capture-v2-gate
-      layer: L1
-      source_of_truth:
-      - docs/solution-design.md#93-事件到事项
-      - docs/appendix-c-capability-pack.md#c14-内置包声明的内容
-      - docs/solution-design.md#1414-外发控制
-      delivery_goal: 对话捕获：预筛加抽取，一段多条；实现了附录 B/C.14 中带【规划中（v0.2.0）】的哪个条目，就在同一 PR 去掉其标记（REQ-G1-5），对照测试通过
-      covers:
-      - ACT-CAP-01
-      - ACT-CAP-03
-      - ACT-CAP-04
-      - ACT-CAP-05
-      - ACT-CAP-06
-      - ACT-CAP-07
-      - ACT-CAP-08
-      - ACT-CAP-09
-      - ACT-CAP-10
-      - ACT-CAP-11
-      acceptance_refs:
-      - flow-capture
-      commands:
-      - go test -count=1 ./tests/conformance/ ./cli/serve/
-      - go test -count=1 ./kernel/inbound/...
-      - go test -count=1 ./api/capture/...
-    pr_base: main
-    acceptance_contributions:
-    - flow_id: flow-capture
-      action_ids:
-      - ACT-CAP-01
-      - ACT-CAP-03
-      - ACT-CAP-04
-      - ACT-CAP-05
-      - ACT-CAP-06
-      - ACT-CAP-07
-      - ACT-CAP-08
-      - ACT-CAP-09
-      - ACT-CAP-10
-      - ACT-CAP-11
-    acceptance_refs:
-    - flow-capture
-    source_of_truth:
-    - docs/solution-design.md#93-事件到事项
-    - docs/appendix-c-capability-pack.md#c14-内置包声明的内容
-    - docs/solution-design.md#1414-外发控制
-    scope_paths:
-    - kernel/inbound/capture.go
-    evidence_mode: fixture
-    produces:
-    - artifact_id: capture-v2-delivery
-      provides:
-      - id: capture-extract
-        ref: docs/solution-design.md#93-事件到事项
-    consumes:
-    - artifact_id: inbound-pipeline-v2-delivery
-      producer: inbound-pipeline-v2
-      evidence_mode: artifact
-      requires:
-      - inbound-six-steps
     requirement_refs:
     - REQ-G1-5
     coverage_gate: 80
@@ -5656,7 +5566,6 @@ nodes:
   worker: omac-worker-backend
   blocked_by:
   - e2e-env-baseline
-  - capture-v2
   - web-sources-v2
   - outbound-scope
   - endpoint-config-split
@@ -5706,11 +5615,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - acc-env-helpers
-    - artifact_id: capture-v2-delivery
-      producer: capture-v2
-      evidence_mode: artifact
-      requires:
-      - capture-extract
     - artifact_id: web-sources-v2-delivery
       producer: web-sources-v2
       evidence_mode: artifact
@@ -6099,13 +6003,12 @@ nodes:
   - attribution-v2
   - builtin-struct-rules
   - rule-modes-v2
-  - capture-v2
   title: 入站六步、判不了时与对话捕获全流程
-  description: 产出 e2e-inbound-pipeline-flow-evidence。是 flow-inbound-pipeline、flow-triage-failure、flow-capture
+  description: 产出 e2e-inbound-pipeline-flow-evidence。是 flow-inbound-pipeline、flow-triage-failure
     的唯一全流程 owner。
   reviewer: omac-reviewer
   contract:
-    objective: 在 flow-env-baseline 的替身环境上用测试构建的真实二进制独立执行并证明完整流程：flow-inbound-pipeline、flow-triage-failure、flow-capture
+    objective: 在 flow-env-baseline 的替身环境上用测试构建的真实二进制独立执行并证明完整流程：flow-inbound-pipeline、flow-triage-failure
     non_goals:
     - 不实现或修改产品功能；发现缺陷回流对应实现节点（经 OMAC 缺陷反馈），不改断言迁就实现
     - 不把节点级单元测试当作全流程证据
@@ -6120,26 +6023,22 @@ nodes:
       source_of_truth:
       - docs/solution-design.md#93-事件到事项
       - docs/solution-design.md#87-不可用时
-      delivery_goal: 在 flow-env-baseline 的替身环境上用测试构建的真实二进制独立执行并证明完整流程：flow-inbound-pipeline、flow-triage-failure、flow-capture
+      delivery_goal: 在 flow-env-baseline 的替身环境上用测试构建的真实二进制独立执行并证明完整流程：flow-inbound-pipeline、flow-triage-failure
       covers:
       - flow-inbound-pipeline
       - flow-triage-failure
-      - flow-capture
       acceptance_refs:
       - flow-inbound-pipeline
       - flow-triage-failure
-      - flow-capture
       commands:
       - go test -tags=e2e -count=1 ./tests/e2e/inbound/...
     pr_base: main
     acceptance_claims:
     - flow-inbound-pipeline
     - flow-triage-failure
-    - flow-capture
     acceptance_refs:
     - flow-inbound-pipeline
     - flow-triage-failure
-    - flow-capture
     source_of_truth:
     - docs/solution-design.md#93-事件到事项
     - docs/solution-design.md#87-不可用时
@@ -6177,11 +6076,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - rule-modes-v2
-    - artifact_id: capture-v2-delivery
-      producer: capture-v2
-      evidence_mode: artifact
-      requires:
-      - capture-extract
     coverage_gate: 0
 - id: e2e-proposals
   worker: omac-worker-frontend
@@ -8343,7 +8237,6 @@ nodes:
   - cascade-engine
   - screening-v2
   - inbound-pipeline-v2
-  - capture-v2
   - proposal-merge-key
   - proposal-attach-batch
   - web-proposals
@@ -8607,11 +8500,6 @@ nodes:
       evidence_mode: artifact
       requires:
       - inbound-six-steps
-    - artifact_id: capture-v2-delivery
-      producer: capture-v2
-      evidence_mode: artifact
-      requires:
-      - capture-extract
     - artifact_id: proposal-merge-key-delivery
       producer: proposal-merge-key
       evidence_mode: artifact
@@ -11658,8 +11546,6 @@ nodes:
       - ACT-OBD-12
       - ACT-OBD-13
       - ACT-OBD-14
-      - ACT-OBD-16
-      - ACT-OBD-17
       - ACT-OBD-18
       acceptance_refs:
       - flow-outbound-scope
