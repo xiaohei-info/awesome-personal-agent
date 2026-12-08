@@ -10,8 +10,8 @@ restart or an `apa_declare_headless` call.
 Executors are not declared: Hermes registers them when it first delegates (`apa_delegate`, see `tools/README.md`).
 The submitted `headless.command` runs `hermes chat` through `run.py` (`[<Hermes' python>, <plugin>/headless/run.py,
 --state <Hermes home>/apa-state, --run-dir {run_dir}, --, hermes, chat, …]`, by the plugin's install link like `check`). The
-wrapper passes stdout, stderr and the exit code through unchanged, marks the session as APA's own run (so capture leaves
-it out) and writes the run's usage (below). No identity, run context or directory reaches Hermes' gateway through the
+wrapper passes stdout, stderr and the exit code through unchanged, marks the session as APA's own run (so the daily review
+exporter leaves it out) and writes the run's usage (below). No identity, run context or directory reaches Hermes' gateway through the
 environment; the tools use Hermes' own key (`apa --as hermes`).
 
 Measured on Hermes v0.22.5 (not copied from appendix A); from v0.23.0 `--oneshot` is a client of the shared gateway:

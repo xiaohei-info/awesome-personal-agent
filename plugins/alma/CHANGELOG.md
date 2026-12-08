@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- `export/alma-apa-export`, the daily review exporter: an APA source program that reads Alma's chat store read-only and emits `conversation.window` events (the owner's typed turns and the last answer of each turn, without Alma's wrappers, tool parts and reasoning).
+
+### Removed
+- Turn-by-turn conversation capture (`POST /v1/capture` from `chat.message.didReceive`, `lib/capture.mjs`): the kernel retired chat capture in favour of the daily review. Per-run `usage.json` accounting stays, now in `lib/usage.mjs`.
+
 ### Changed
 - `Task` sub-agents are no longer captured: `tool.didExecute` records only `alma herdr` and `paseo` dispatches, and `chat.subagent.didComplete` only adds sub-agent token usage to a background run's `usage.json`. The standing instructions (version 10) tell the parent and the sub-agent to record tracked work themselves.
 

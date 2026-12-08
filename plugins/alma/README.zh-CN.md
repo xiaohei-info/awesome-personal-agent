@@ -29,7 +29,7 @@ export APA_AGENT=alma    # 只是名字，不是凭据：只用来选 <APA_HOME>
 
 插件自己发起的调用总是点名钥匙（`apa --as <agentName>`，设置项 `agentName`，默认 `alma`），并把调用对话作为 `--session` 传给内核。环境里有 `APA_URL` 或 `APA_TOKEN` 时 `apa` 命令行直接拒绝执行（退出码 2），旧配置留下的要从 Alma 运行环境里删掉。
 
-钥匙文件不在、钥匙被拒、按 `alma` 存的其实是别的 Agent 的钥匙（启动时用 `apa whoami` 核对；否则 Alma 的写入会记在那个 Agent 名下），或 `apa` 跑不起来时，插件会在 Alma 里明确提示：启动时弹一条警告通知；某次 `apa` 调用因此失败时，每个对话再带一条 `[APA plugin]` 说明，请 Agent 转告你。没有钥匙文件时，对话捕获、唤醒轮询和启动时的声明提交都不工作。`apa whoami` 显示一次调用用的是哪个钥匙文件、哪个地址、哪个 Agent。
+钥匙文件不在、钥匙被拒、按 `alma` 存的其实是别的 Agent 的钥匙（启动时用 `apa whoami` 核对；否则 Alma 的写入会记在那个 Agent 名下），或 `apa` 跑不起来时，插件会在 Alma 里明确提示：启动时弹一条警告通知；某次 `apa` 调用因此失败时，每个对话再带一条 `[APA plugin]` 说明，请 Agent 转告你。没有钥匙文件时，唤醒轮询和启动时的声明提交都不工作。`apa whoami` 显示一次调用用的是哪个钥匙文件、哪个地址、哪个 Agent。
 
 ## 包含什么
 
@@ -39,12 +39,13 @@ export APA_AGENT=alma    # 只是名字，不是凭据：只用来选 <APA_HOME>
 | `lib/inject.mjs` | 逐条消息注入账本（`chat.message.willSend` -> `apa context --session <threadId>~<ms> --scope cwd --format inject`）：Alma 启动后和压缩后该对话的第一条消息带完整工作台，其余只带变化；常驻说明过期提醒、`apa agents check`，以及常驻说明的首条消息兜底。 |
 | `lib/standing.mjs` | 在 `~/.config/alma/USER.md` 的受管区块里维护 `apa guide --template`；兼作清理命令（`--remove`）。 |
 | `lib/prefer_delegate.mjs` | 可选开关（默认关）：只在提示词里引导编码工作改走 `apa delegate --start`，不拦截任何工具调用。 |
-| `lib/capture.mjs` | 本人对话回合捕获（`POST /v1/capture`，会话放在 `X-APA-Session` 头里，harness 取 Alma 钥匙绑定的），累计每次运行的 `usage.json`。 |
+| `lib/usage.mjs` | 累计每次后台运行的 `<run_dir>/usage.json`（`chat.message.didReceive`，只对绑定到 APA 后台运行的对话）。对话不再逐轮送给 APA，每日回看之后经 `export/alma-apa-export` 读取。 |
+| `export/alma-apa-export` | 每日回看的导出器：APA 拉取型来源程序（Python 3，只用标准库），只读 Alma 的对话库，按对话和时间段输出 `conversation.window`。见[每日回看导出](#每日回看导出)。 |
 | `lib/receipt.mjs` | 外部派活记录（`tool.didExecute`）：`Bash` 执行 `alma herdr new|send` 或 `paseo run|send` 并拿到 pane/agent id 时记 `apa dispatch add`，一次调用带上命令里写的 `itm_` 事项，并总带 `--assignee` 与 `--executor`（执行者 id 按 `apa_delegate` 的同一规则从命令推出）：该事项是这个执行者未关闭的委派子事项就记在它上面，否则内核记成未挂事项的派活、把该事项记作 `about`，新会话再由插件 `apa dispatch attach <派活> --parent <事项>` 建子事项挂上；`send`（`alma herdr send --pane P`、`paseo send <agent>`）与 Hermes 一样只带 `--session`，内核续接到该会话之前所在的事项，会话不在任何事项上则拒绝（记日志、不新记）。选项一遍读完，`--host <H>` 等带值选项的值不会被当成 profile 或会话；参数不合执行者形状的调用不记。用 Alma 的钥匙、以调用对话为会话执行。`Task` 子 agent 不捕获也不回报：由常驻说明要求父级与子 agent 自己记（`apa_delegate`、`apa_dispatch`、`apa report`）。`chat.subagent.didComplete` 只把子 agent 的 token 用量累加进后台运行的 `usage.json`。 |
 | `lib/tools.mjs`、`lib/tool_defs.mjs` | 34 个原生 `apa_*` 工具（[对照表](#工具对照表)）与 `tool.willExecute` 权限拦截。每次调用带一次性钥匙指明调用对话，调用时作为 `apa --session` 传出。后台运行按工具档位放行：`read` 只有 APA 工具；`edit`/`full` 另加文件与终端工具；MCP、浏览器、`send_file`、`Skill`、`Task`、其他插件、`apa_declare_headless` 任何档位都拒绝。 |
 | `lib/dispatch.mjs`、`lib/materials.mjs` | Alma 各派活方式的执行者 id、句柄形状与续接提示；运行资料文件的定向读取。 |
-| `lib/apa.mjs` | 执行 `apa --as <agentName> [--session <threadId>] ...`；命令行没有对应命令的 HTTP 调用（唤醒投递、对话捕获）读同一个钥匙文件 `<APA_HOME>/keys/<agentName>.json`。 |
-| `lib/headless.mjs` | 标记 `alma-headless-run` 为 APA 后台运行建的对话（`${ALMA_CONFIG_DIR:-~/.config/alma}/apa-state/bindings/<threadId>.json`：运行 id、运行目录、工作目录、工具档位，不含任何凭据），用于按档放行工具、限定只读文件工具的目录、不捕获这些对话。 |
+| `lib/apa.mjs` | 执行 `apa --as <agentName> [--session <threadId>] ...`；命令行没有对应命令的 HTTP 调用（唤醒投递）读同一个钥匙文件 `<APA_HOME>/keys/<agentName>.json`。 |
+| `lib/headless.mjs` | 标记 `alma-headless-run` 为 APA 后台运行建的对话（`${ALMA_CONFIG_DIR:-~/.config/alma}/apa-state/bindings/<threadId>.json`：运行 id、运行目录、工作目录、工具档位，不含任何凭据），用于按档放行工具、限定只读文件工具的目录。 |
 | `lib/wake.mjs` | 唤醒轮询（用 Alma 的钥匙；投递方式在插件设置里选，见[唤醒投递](#唤醒投递二选一)）。被唤醒的回合用 Alma 自己的钥匙写回。 |
 | `headless/` | 无头运行器 `alma-headless-run` 与 `declaration.json`。 |
 
@@ -123,9 +124,11 @@ wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程
 
 设置改动无需重启 Alma，但轮询只在插件加载时 Alma 的钥匙文件（第 1 步）已在的情况下才会启动。唤醒回合不需要额外凭据：正文里写明运行和事项，回合用 Alma 自己的钥匙写回；事项离开 `open` 时运行结束。
 
-### 对话捕获
+### 每日回看导出
 
-Alma 和本插件会在你输入的文字前后夹带一些段落。上报一轮对话前，`lib/capture.mjs:stripInjected` 按固定标记把它们剥掉：`[How to talk here]` / `[Main conversation]`（标题行及其后的 `- ` 行）、APA 资料块 `<apa-…>` … `</apa-…>`（账本增量 `<apa-context>`、跟进消息 `<apa-followup>`；引述里的旧写法 `[APA …]` 到 `[资料结束]` / `[End of material]` 的块照样剥掉）、`[Context: …]`、`[Message sent-at: …]`、`[System: Your last message told …]`、`EMOTION SYSTEM …`、`## Relevant Memories …`。剥完为空的轮（纯系统轮）不上报。Alma 以后新增的段落在加进清单之前会被当作正文捕获。
+APA 不再逐轮捕获对话，改为每天回看一次（主文档 §9.3）。`export/alma-apa-export` 就是它的来源程序：在 APA Web 的 **来源 › 添加 › 自定义脚本** 里登记，命令填 `python3 <本目录>/export/alma-apa-export`，周期不超过一小时（如 `1h`），并把这个来源的处理方式设为 **每日回看**。每次运行从游标起只读 `~/Library/Application Support/alma/chat_threads.db`（只读打开被拒时读一份副本），按对话和时间段各输出一条 `conversation.window`，对话 id 放在 `Session-Id` 头里。
+
+只留你打的字和回答：来自 App 或渠道的用户消息（`metadata.source` 在 `human_sources` 里，默认 `app`、`feishu`、`routed`，另加 Alma 转到旁路对话的提问），不含自动消息、催办、定时与审批回合；后台运行、定时与无痕对话整段跳过。转到旁路的提问去掉 Alma 包的引述与 `<system-reminder>`。助手消息只留文字部分，每一轮只留最后一条，过长的保留开头和结尾（`assistant_chars`，默认 400）。一个窗口至多 `max_items`（40）条消息、`max_chars`（24000）个字符。APA 自己注入的块由内核在入账时去掉。设置写在来源的 `config` 里：`db`、`backfill_hours`（首次回溯，默认 24）、`settle_minutes`（默认 5）、`assistant_chars`、`max_items`、`max_chars`、`human_sources`。
 
 ### 可选：优先用 `apa delegate --start` 而不是 `herdr`（默认关）
 

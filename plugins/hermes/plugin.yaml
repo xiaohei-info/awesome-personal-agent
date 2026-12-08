@@ -3,8 +3,8 @@ name: apa
 version: 0.2.8
 description: >-
   APA (awesome-personal-agent) workbench for Hermes, as one plugin: injects the owner's workbench context into each
-  session, wraps the apa CLI as 34 native tools, records delegations and their results, captures conversation
-  candidates, wakes the main session for deliveries, and declares how APA runs Hermes in the background.
+  session, wraps the apa CLI as 34 native tools, records delegations and their results, wakes the main
+  session for deliveries, and declares how APA runs Hermes in the background.
   Requires the apa CLI on PATH (or settings.apa_bin) and a running APA kernel; the plugin carries no credentials of its
   own: it uses the Agent key saved by `apa login --as hermes --url <APA address> --token -` (issued in APA Web:
   Settings > Agents). Without that key every call is refused and the plugin tells the owner how to fix it.
@@ -73,9 +73,7 @@ provides_tools:
   - apa_item_history
   - apa_declare_headless
 provides_hooks:
-  - on_session_end
   - post_api_request
   - post_compaction
-  - post_llm_call
   - post_tool_call
   - pre_llm_call

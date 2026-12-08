@@ -2,7 +2,7 @@
   "id": "apa-alma",
   "name": "APA for Alma",
   "version": "0.1.0",
-  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, human-turn & usage capture, external dispatch records, sub-agent usage, headless-run marking, read/edit/full access gating, and opt-in wake delivery.",
+  "description": "Native APA harness integration for Alma: standing instructions, per-turn ledger injection, per-run usage, a daily review exporter, external dispatch records, sub-agent usage, headless-run marking, read/edit/full access gating, and opt-in wake delivery.",
   "author": {
     "name": "xiaohei-info",
     "url": "https://github.com/xiaohei-info/awesome-personal-agent"

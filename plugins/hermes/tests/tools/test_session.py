@@ -57,7 +57,7 @@ def test_urlopen_never_follows_a_redirect(session, redirect):
     import urllib.error
     import urllib.request
     url, hits = redirect
-    req = urllib.request.Request(url + "/v1/capture", data=b"{}", method="POST", headers={"Authorization": "Bearer secret"})
+    req = urllib.request.Request(url + "/v1/deliveries/next", data=b"{}", method="POST", headers={"Authorization": "Bearer secret"})
     with pytest.raises(urllib.error.HTTPError) as e:
         session.urlopen(req, timeout=5)
     assert e.value.code == 307 and hits == []
@@ -90,19 +90,6 @@ def test_apa_home_and_runs_root(session, tmp_path, monkeypatch):
     assert session.runs_root() == tmp_path / "h" / "runs"
     monkeypatch.delenv("APA_HOME")
     assert session.apa_home() == session.apa_home({}) and session.apa_home().name == ".apa"
-
-
-def test_headless_sessions_are_known_by_marker_or_by_hermes_source(session, tmp_path, monkeypatch):
-    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hh"))
-    assert not session.is_headless("s1") and not session.is_headless("")
-    marker = session.headless_marker(session.state_dir(), "s1")
-    marker.parent.mkdir(parents=True)
-    marker.touch()
-    assert session.is_headless("s1") and not session.is_headless("s2")
-    fake_session_context(monkeypatch, source="oneshot")
-    assert session.is_headless("s2")
-    fake_session_context(monkeypatch, source="telegram")
-    assert not session.is_headless("s2")
 
 
 def test_session_cwd_is_the_sessions_never_the_gateways(session, tmp_path, monkeypatch):

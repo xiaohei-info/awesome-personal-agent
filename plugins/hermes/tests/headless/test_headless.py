@@ -181,7 +181,7 @@ def test_selfcheck_reports_json():
     out = subprocess.run([sys.executable, str(HEADLESS / "selfcheck.py")], capture_output=True, text=True, timeout=5, check=True).stdout
     r = json.loads(out)
     assert "reports_session_kind" not in r and r["overlaps"] == [] and r["plugin_version"]
-    assert {"name": "pre_llm_call", "installed": True} in r["hooks"] and len(r["hooks"]) == 6  # plugin.yaml provides_hooks; no subagent_stop
+    assert {"name": "pre_llm_call", "installed": True} in r["hooks"] and len(r["hooks"]) == 4  # plugin.yaml provides_hooks; no subagent_stop, no capture hooks
 
 
 def test_session_usage_sums_every_call_of_the_session(tmp_path):

@@ -6,7 +6,7 @@ readiness.py judges it. The kernel executes it; this plugin only hands it over v
 so an unchanged declaration never asks the owner again.
 
 The declared command runs `hermes chat` through run.py, a thin wrapper: it marks the session as APA's own background run
-(capture leaves it out) and, after the client exits, writes this run's token usage into the run directory. The usage
+(the daily review exporter leaves it out) and, after the client exits, writes this run's token usage into the run directory. The usage
 comes from _record_usage, which sums every model call per Hermes session under Hermes' home; run.py takes the
 increment of one run. No identity, run context or directory reaches the gateway through the environment (design §11.5).
 """

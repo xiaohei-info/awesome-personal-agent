@@ -11,21 +11,21 @@ v0.23.0 or later.
 | `core` | Adds APA's standing instructions to the system prompt, and a one-line notice when Hermes has no APA key |
 | `tools` | The `apa` CLI as 33 native Hermes tools (34 with `apa_declare_headless`), plus delegation records |
 | `inject` | Injects the workbench overview at session start, then only what changed, before each message |
-| `capture` | Sends finished conversation turns to APA as candidate items (the kernel decides what to keep) |
 | `receipt` | Records dispatches and forwards results of work Hermes hands to other agents through paseo (its own `delegate_task` sub-agents record their work themselves) |
 | `wake` | Gateway only, optional: lets APA continue work in your main Hermes chat |
 | `headless` | Submits how APA may start Hermes in the background; you allow it on the Web |
+| `export` | Not a plugin part: `hermes-apa-export`, the daily review exporter, an APA source program that reads your Hermes sessions read-only (see [Daily review export](#daily-review-export)) |
 
 Everything beyond the plugin's own code is disclosed here, in `plugin.yaml` and in each part's `README.md`:
 
 - **External prerequisite:** the `apa` command-line client from an APA release and a running APA kernel. The plugin
-  runs `apa` as a subprocess and talks to the kernel's HTTP API (`/capture`, `/deliveries/next`) with the same key; it
+  runs `apa` as a subprocess and talks to the kernel's HTTP API (`/deliveries/next`) with the same key; it
   contacts nothing else and ships no binaries.
 - **Credentials:** the plugin holds none. It uses the Agent key you save with `apa login --as hermes --url <APA address> --token -`
   (issued in APA Web, **Settings › Agents**), stored by `apa` in `<APA_HOME>/keys/hermes.json` (mode 0600). Without that
   key every call is refused and Hermes tells you so in the session.
-- **What leaves the machine:** only to your own APA kernel. Capture sends finished conversation turns only when the project
-  has capture enabled (the kernel decides), never turns of APA's own background runs.
+- **What leaves the machine:** only to your own APA kernel. The plugin sends no conversation turns; the daily review reads
+  them once a day through the exporter, which you register as a source yourself.
 
 ## Prerequisites
 
@@ -99,6 +99,25 @@ Coming from the older seven-plugin layout (`apa-core`, `apa-tools`, …)? `insta
 
 If you only want headless background runs and do not need main-session wake/notices, leave the wake settings unset;
 the headless part reports the missing wake items cleanly in `main_session.wake_missing`.
+
+## Daily review export
+
+APA looks back over your conversations once a day instead of capturing them turn by turn (main document §9.3).
+`export/hermes-apa-export` (Python 3, standard library only) is the source program for that: register it in APA Web under
+**Sources › Add › Custom script** with the command `python3 <this directory>/export/hermes-apa-export`, a schedule of at
+most an hour (for example `1h`), and set the source's handling to **Daily review**. Each run reads `state.db` of Hermes'
+home and of every profile read-only from the cursor on, and prints one `conversation.window` per session and stretch of
+time, with the session id in the `Session-Id` header.
+
+It reads `messages.content` (what was said), never `api_content` (what was sent to the model). It leaves out sessions
+whose `sessions.source` is in `exclude_sources` (default `oneshot`, `cron`, `subagent`) and sessions the headless wrapper
+marked as APA's own runs (`apa-state/headless/<session id>`); user rows whose `display_kind` is `internal_notification`,
+`process_complete` or `steer`, compaction summaries, and turns that start with one of `drop_prefixes` (system and APA
+background prompts); tool rows and reasoning. Each turn keeps only its last assistant message, and a long one keeps its
+beginning and end (`assistant_chars`, default 400); a window holds at most `max_items` (40) messages and `max_chars`
+(24000) characters. APA's own injected blocks are removed by the kernel when it records the window. Settings go in the
+source's `config`: `home` (default `~/.hermes`), `backfill_hours` (first run, default 24), `settle_minutes` (default 5),
+`assistant_chars`, `max_items`, `max_chars`, `exclude_sources`, `drop_prefixes`.
 
 ## 3. Optional: continue in your main chat
 

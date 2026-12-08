@@ -131,7 +131,7 @@ export function runApa(args, { threadId = "", stdin = null, timeoutMs = CLI_TIME
 
 /**
  * Direct HTTP JSON call to APA kernel `/v1<path>` with the plugin's own key (`loadKey`), for the routes the CLI
- * has no command for (wake deliveries, capture).
+ * has no command for (wake deliveries).
  */
 export async function apaHttp(method, apiPath, { body = undefined, timeoutMs = HTTP_TIMEOUT_MS, headers = {}, config = null, env = process.env } = {}) {
   const key = loadKey(config, env);

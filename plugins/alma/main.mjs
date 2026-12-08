@@ -5,9 +5,9 @@
  * Exports `activate(context)` returning `{ dispose() }`.
  */
 import { agentName, keyProblem, runApa } from "./lib/apa.mjs";
-import { createCapturer } from "./lib/capture.mjs";
 import { SETUP_HINT, createInjector, keyOwnerProblem, setupProblem } from "./lib/inject.mjs";
 import { createReceiptCapturer } from "./lib/receipt.mjs";
+import { createUsageRecorder } from "./lib/usage.mjs";
 import { createStanding } from "./lib/standing.mjs";
 import { buildDeclaration, createToolbox, discoverModels } from "./lib/tools.mjs";
 import { createWakeService } from "./lib/wake.mjs";
@@ -46,7 +46,7 @@ export async function activate(context) {
 
   const standing = createStanding({ logger, config: pluginConfig });
   const injector = createInjector({ logger, config: pluginConfig, standing });
-  const capturer = createCapturer({ logger, config: pluginConfig });
+  const usage = createUsageRecorder({ logger });
   const receipts = createReceiptCapturer({ logger, config: pluginConfig });
   const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m) });
   const toolbox = createToolbox({
@@ -61,22 +61,13 @@ export async function activate(context) {
 
   // 2. Register Alma lifecycle & chat hooks
   if (context?.events?.on) {
-    // Record raw human prompt BEFORE incremental injection modifies output.content.
+    // Per-turn ledger injection
     disposables.push(
-      context.events.on(
-        "chat.message.willSend",
-        async (input, output) => {
-          capturer.noteUserMessage(input);
-          await injector.onMessageWillSend(input, output);
-        },
-        { priority: 10 },
-      ),
+      context.events.on("chat.message.willSend", (input, output) => injector.onMessageWillSend(input, output), { priority: 10 }),
     );
 
-    // Conversation turn capture + per-run token usage.json
-    disposables.push(
-      context.events.on("chat.message.didReceive", (input) => capturer.onMessageDidReceive(input)),
-    );
+    // Per-run token usage.json
+    disposables.push(context.events.on("chat.message.didReceive", (input) => usage.onMessageDidReceive(input)));
 
     // Tool access gating (read/edit/full) + per-call thread keys for apa_* tools
     disposables.push(
@@ -109,7 +100,6 @@ export async function activate(context) {
       context.events.on("thread.deleted", (input) => {
         if (input?.threadId) {
           injector.clearThread(input.threadId);
-          capturer.clearThread(input.threadId);
         }
       }),
     );

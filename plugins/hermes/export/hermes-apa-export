@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""hermes-apa-export: Hermes conversations as APA conversation windows for the daily review.
+
+An APA pull source program (APA source contract, main document §9.2). It reads the session stores of Hermes
+(`state.db` of the home and of each profile) read-only and writes one `conversation.window` event per session and
+stretch of time on stdout, then the cursor line. The kernel removes APA's own injected blocks when it records a
+window; this program leaves out what Hermes itself adds:
+
+- it reads `messages.content` (what was said), never `api_content` (what was sent to the model, with injections);
+- sessions that are not the owner talking: `sessions.source` in exclude_sources (one-shot, cron and sub-agent runs),
+  and sessions the plugin's headless wrapper marked as APA's own runs (`apa-state/headless/<session id>`);
+- user rows that are not the owner's words: internal notifications, process completions and steering
+  (`display_kind`), compaction summaries, and turns that start with a known system prefix (drop_prefixes);
+- tool rows, reasoning, and the progress messages before an answer: each turn keeps only its last assistant message,
+  and a long one keeps its beginning and end.
+
+stdin: {"config": {...}, "cursor": "...", ...}. Config keys, all optional:
+  home             Hermes home (default: ~/.hermes)
+  backfill_hours   how far back the first run reads (default 24)
+  settle_minutes   messages younger than this wait for the next run (default 5)
+  assistant_chars  longest assistant reply kept whole (default 400)
+  max_items        most messages in one window (default 40)
+  max_chars        most characters in one window (default 24000)
+  exclude_sources  session sources left out (default ["oneshot", "cron", "subagent"])
+  drop_prefixes    user turns starting with one of these are left out (default: see DROP_PREFIXES)
+The cursor is the end of the last stretch exported (UTC, ISO 8601). Nothing is written to Hermes's stores.
+"""
+import glob
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+
+DROP_KINDS = ("internal_notification", "process_complete", "steer")
+DROP_PREFIXES = [
+    "[CONTEXT COMPACTION",
+    "[Cron",
+    "[IMPORTANT:",
+    "[INTERNAL NOTIFICATION",
+    "[ASYNC DELEGATION",
+    "[APA",
+    "你在子事项 ",
+    "你正在执行一次 APA ",
+]
+
+
+def iso(t):
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def parse_time(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def open_ro(path):
+    """Open a store read-only. A WAL store whose app is not running may refuse a read-only open; then read a copy."""
+    for _ in range(3):
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            con.execute("SELECT 1 FROM messages LIMIT 1")
+            return con, None
+        except sqlite3.OperationalError:
+            time.sleep(0.2)
+    tmp = tempfile.mkdtemp(prefix="hermes-apa-export-")
+    for suffix in ("", "-wal"):
+        if os.path.exists(path + suffix):
+            shutil.copy2(path + suffix, os.path.join(tmp, "store.db" + suffix))
+    return sqlite3.connect(os.path.join(tmp, "store.db")), tmp
+
+
+def clip(text, limit):
+    if len(text) <= limit:
+        return text
+    half = max(limit // 2, 1)
+    return text[:half].rstrip() + "\n…\n" + text[-half:].lstrip()
+
+
+def windows(rows, cfg):
+    """Cut one session's messages into windows of at most max_items messages and max_chars characters."""
+    out, cur, size = [], [], 0
+    for item in rows:
+        n = len(item["text"])
+        if cur and (len(cur) >= cfg["max_items"] or size + n > cfg["max_chars"]):
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(item)
+        size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
+def stores(home):
+    """The session stores: the home's and each profile's, named for event ids."""
+    out = []
+    if os.path.exists(os.path.join(home, "state.db")):
+        out.append(("main", os.path.join(home, "state.db")))
+    for p in sorted(glob.glob(os.path.join(home, "profiles", "*", "state.db"))):
+        out.append((os.path.basename(os.path.dirname(p)), p))
+    return out
+
+
+def export(name, path, start, end, cfg):
+    con, tmp = open_ro(path)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(messages)")}
+        kind = "display_kind" if "display_kind" in cols else "NULL"
+        summary = "_compressed_summary" if "_compressed_summary" in cols else "0"
+        excluded = list(cfg["exclude_sources"])
+        marks = ",".join("?" * len(excluded)) or "''"
+        sessions = con.execute(
+            f"SELECT id, COALESCE(title, display_name, id) FROM sessions WHERE source NOT IN ({marks})"
+            " AND COALESCE(last_activity_at, ended_at, started_at) > ? ORDER BY id",
+            (*excluded, start.timestamp())).fetchall()
+        marked = os.path.join(os.path.dirname(path), "apa-state", "headless")
+        for sid, title in sessions:
+            if os.path.exists(os.path.join(marked, sid)):
+                continue  # an APA background run (headless/run.py marked it)
+            rows = []
+            for mid, role, content, ts, dk, summ in con.execute(
+                    f"SELECT id, role, content, timestamp, {kind}, {summary} FROM messages WHERE session_id = ? AND timestamp > ? AND timestamp <= ?"
+                    " AND role IN ('user', 'assistant') ORDER BY timestamp, id", (sid, start.timestamp(), end.timestamp())):
+                text = (content or "").strip()
+                if not text or summ:
+                    continue
+                if role == "user":
+                    if dk in DROP_KINDS or any(text.startswith(p) for p in cfg["drop_prefixes"]):
+                        continue
+                elif rows and rows[-1]["sender"] == "assistant":
+                    rows.pop()  # within one turn only the last assistant message (the answer) is kept
+                if role == "assistant":
+                    text = clip(text, cfg["assistant_chars"])
+                at = iso(datetime.fromtimestamp(ts, timezone.utc))
+                rows.append({"id": mid, "sender": role, "text": text, "at": at})
+            if not any(r["sender"] == "user" for r in rows):
+                continue  # a session where the owner said nothing in this stretch has nothing to review
+            for w in windows(rows, cfg):
+                print(json.dumps({
+                    "id": f"hermes:{name}:{sid}:{w[0]['id']}",
+                    "type": "conversation.window",
+                    "subject": str(title)[:200],
+                    "occurred_at": w[-1]["at"],
+                    "items": [{"sender": r["sender"], "text": r["text"], "at": r["at"]} for r in w],
+                    "headers": {"Session-Id": sid},
+                }, ensure_ascii=False))
+    finally:
+        con.close()
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main():
+    req = json.load(sys.stdin)
+    cfg = {"home": "~/.hermes", "backfill_hours": 24, "settle_minutes": 5,
+           "assistant_chars": 400, "max_items": 40, "max_chars": 24000,
+           "exclude_sources": ["oneshot", "cron", "subagent"], "drop_prefixes": DROP_PREFIXES}
+    cfg.update({k: v for k, v in (req.get("config") or {}).items() if v is not None})
+    now = datetime.now(timezone.utc)
+    end = now - timedelta(minutes=cfg["settle_minutes"])
+    start = parse_time(req["cursor"]) if req.get("cursor") else now - timedelta(hours=cfg["backfill_hours"])
+    if end > start:
+        for name, path in stores(os.path.expanduser(cfg["home"])):
+            export(name, path, start, end, cfg)
+    print(json.dumps({"cursor": iso(max(start, end))}))
+
+
+if __name__ == "__main__":
+    main()

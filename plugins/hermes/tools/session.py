@@ -22,7 +22,7 @@ import pathlib
 import urllib.request
 
 DEFAULT_AGENT = "hermes"
-STATE = "apa-state"  # under Hermes' home: per-session usage ledger and headless-session markers (headless/run.py)
+STATE = "apa-state"  # under Hermes' home: per-session usage ledger and headless-session markers (headless/run.py; the exporter reads them)
 # What an apa child may see of this process's environment: the apa CLI reads APA_HOME (identity rides on --as, never in
 # the environment); the rest is what any program needs to find binaries, its home, locale, time zone, temp files and CA
 # certificates. LC_* is kept as a family.
@@ -123,30 +123,6 @@ def hermes_home():
 
 def state_dir():
     return hermes_home() / STATE
-
-
-def headless_marker(state, session_id):
-    """File that says this session was created by apa-headless' own run wrapper (headless/run.py)."""
-    return pathlib.Path(state) / "headless" / f"{session_id}"
-
-
-def session_source():
-    """Hermes' source label of the session this turn belongs to ("oneshot" for `hermes chat --oneshot`), or "".
-    Read from the turn's bound session env: ctx.session_source() says the same but only exists from Hermes 0.23.5, and
-    this plugin supports 0.23.0 and later."""
-    try:
-        from gateway.session_context import get_session_env
-        return str(get_session_env("HERMES_SESSION_SOURCE", "") or "")
-    except Exception:  # noqa: BLE001 - no gateway runtime
-        return ""
-
-
-def is_headless(session_id):
-    """True for a session APA's background run started (its wrapper marked it, or Hermes labels it a one-shot run).
-    Such a session is a run, not the owner talking: capture leaves it out."""
-    if session_source() == "oneshot":
-        return True
-    return bool(session_id) and headless_marker(state_dir(), session_id).exists()
 
 
 def session_cwd():

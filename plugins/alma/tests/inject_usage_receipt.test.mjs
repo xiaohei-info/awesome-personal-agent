@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createCapturer } from "../lib/capture.mjs";
+import { createUsageRecorder } from "../lib/usage.mjs";
 import { createInjector } from "../lib/inject.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
 import { bindThread } from "../lib/headless.mjs";
@@ -37,8 +37,8 @@ test("injector prepends the standing instructions once per thread and adds --in-
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("capturer records usage.json for bound runs and captures only verified human turns", async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-cap-"));
+test("usage.json is recorded for bound runs only; ordinary chats are not sent anywhere", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-usage-"));
   const stateDir = path.join(root, "state");
   const runDir = path.join(root, "run-dir");
   const workDir = path.join(root, "work-dir");
@@ -48,37 +48,18 @@ test("capturer records usage.json for bound runs and captures only verified huma
 
   try {
     bindThread("th_run", { runId: "r1", runDir, workDir, accessTier: "read" }, env);
-
-    const captured = [];
-    const capturer = createCapturer({
-      baseEnv: env,
-      apaHttpFn: async (method, apiPath, opts) => {
-        captured.push({ method, apiPath, body: opts.body, headers: opts.headers });
-        return { status: 200, ok: true, body: { captured: true } };
-      },
-    });
-
-    // Bound run turn: records usage.json across two calls, does NOT POST /capture
-    capturer.noteUserMessage({ threadId: "th_run", content: "Summarize materials" });
-    await capturer.onMessageDidReceive({
+    const usage = createUsageRecorder({ baseEnv: env });
+    usage.onMessageDidReceive({
       threadId: "th_run",
       model: "openai:gpt-5",
-      response: {
-        content: "Done",
-        usage: { promptTokens: 100, completionTokens: 40, cachedInputTokens: 20, cacheWriteInputTokens: 5 },
-      },
+      response: { content: "Done", usage: { promptTokens: 100, completionTokens: 40, cachedInputTokens: 20, cacheWriteInputTokens: 5 } },
     });
-    await capturer.onMessageDidReceive({
+    usage.onMessageDidReceive({
       threadId: "th_run",
       model: "openai:gpt-5",
-      response: {
-        content: "Done 2",
-        usage: { promptTokens: 50, completionTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0 },
-      },
+      response: { content: "Done 2", usage: { promptTokens: 50, completionTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0 } },
     });
-    assert.equal(captured.length, 0);
-    const usage = JSON.parse(fs.readFileSync(path.join(runDir, "usage.json"), "utf8"));
-    assert.deepEqual(usage, {
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDir, "usage.json"), "utf8")), {
       input_tokens: 150,
       output_tokens: 50,
       cache_read_tokens: 20,
@@ -86,22 +67,9 @@ test("capturer records usage.json for bound runs and captures only verified huma
       model: "openai:gpt-5",
     });
 
-    // APA notice turn in ordinary chat: dropped locally
-    capturer.noteUserMessage({ threadId: "th_main", content: "[APA 提醒] Follow up on item itm_0123abcd" });
-    await capturer.onMessageDidReceive({ threadId: "th_main", response: { content: "Noted" } });
-    assert.equal(captured.length, 0);
-
-    // Genuine human turn in ordinary chat: posted with capture_schema=1, speaker_role=human, origin_type=external_chat
-    capturer.noteUserMessage({ threadId: "th_main", content: "Remember to renew domain next Friday" });
-    await capturer.onMessageDidReceive({ threadId: "th_main", response: { content: "Got it, I will track it." } });
-    assert.equal(captured.length, 1);
-    assert.equal(captured[0].apiPath, "/capture");
-    assert.equal(captured[0].body.capture_schema, 1);
-    assert.equal(captured[0].body.speaker_role, "human");
-    assert.equal(captured[0].body.origin_type, "external_chat");
-    assert.equal(captured[0].headers["X-APA-Harness"], undefined); // the harness is the one Alma's key is bound to
-    assert.equal(captured[0].headers["X-APA-Session"], "th_main");
-    assert.match(captured[0].body.text, /renew domain/);
+    // An ordinary chat thread is not a run: nothing is written.
+    usage.onMessageDidReceive({ threadId: "th_main", response: { content: "Noted", usage: { promptTokens: 1 } } });
+    assert.deepEqual(fs.readdirSync(runDir), ["usage.json"]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

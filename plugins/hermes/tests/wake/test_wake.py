@@ -64,7 +64,6 @@ def test_wake_delivery_opens_turn_with_run_id_and_no_credential(wake, kernel):
     (text, key), = ctx.injected
     assert key == SESSION and text == WAKE_TEXT  # the kernel's wording, unchanged
     assert "run_id=r1" in text and "it1" in text
-    assert _strip_blocks(text) == ""  # apa-capture drops the whole block
     assert kernel.reports == [("ack", "wake_r1", {"version": 1, "external_ref": "r1"})] and kernel.run_posts == 0
 
 
@@ -201,7 +200,6 @@ def test_notice_is_injected_as_facts_without_credential(wake, kernel):
     wake.poll_once(ctx, SESSION, wait=0)
     (text, key), = ctx.injected
     assert key == SESSION and text == notice_text("schedbatch:1", "reminder", NOTICE_TITLE, NOTICE_LINE)
-    assert _strip_blocks(text) == ""
     assert kernel.run_posts == 0 and "apa_run_" not in text
     assert kernel.reports == [("ack", "schedbatch:1", {"version": 1, "external_ref": "main-session"})]
 
@@ -244,6 +242,3 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
     assert len(ctx.injected) == 1
     assert [r[0] for r in kernel.reports] == ["ack", "ack"]
 
-
-def _strip_blocks(text):
-    return pkg.load().capture._strip_blocks(text)

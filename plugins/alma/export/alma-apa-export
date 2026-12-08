@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""alma-apa-export: Alma conversations as APA conversation windows for the daily review.
+
+An APA pull source program (APA source contract, main document §9.2). It reads Alma's chat store read-only and
+writes one `conversation.window` event per thread and stretch of time on stdout, then the cursor line. The kernel
+removes APA's own injected blocks when it records a window; this program leaves out what Alma itself adds:
+
+- messages that are not the owner's own words (automated turns, nudges, cron and approval turns, thread sends,
+  follow-ups and resumes), judged by the message's metadata;
+- headless, cron and incognito threads;
+- Alma's wrappers around a question routed to a side thread (the quoted excerpt and the system reminder);
+- reasoning and tool parts of assistant messages, and the progress messages before an answer: each turn keeps only
+  its last assistant message, and a long one keeps its beginning and end.
+
+stdin: {"config": {...}, "cursor": "...", ...}. Config keys, all optional:
+  db               path of chat_threads.db (default: ~/Library/Application Support/alma/chat_threads.db)
+  backfill_hours   how far back the first run reads (default 24)
+  settle_minutes   messages younger than this wait for the next run (default 5)
+  assistant_chars  longest assistant reply kept whole (default 400)
+  max_items        most messages in one window (default 40)
+  max_chars        most characters in one window (default 24000)
+  human_sources    message sources that are the owner typing (default ["app", "feishu", "routed"]); a question
+                   dispatched to a side thread counts too
+The cursor is the end of the last stretch exported (UTC, ISO 8601). Nothing is written to Alma's store.
+"""
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+
+DEFAULT_DB = os.path.expanduser("~/Library/Application Support/alma/chat_threads.db")
+DROP_FLAGS = ("automated", "personalNudge", "cronRunId", "cronAttemptId", "personalApprovalId")
+REPLY_WRAPPER = re.compile(r"^\[The user is replying to your[^\n]*?Quoted excerpt:[\s\S]*?\]\n\n")
+SYSTEM_REMINDER = re.compile(r"\n?<system-reminder>[\s\S]*?</system-reminder>")
+
+
+def iso(t):
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def parse_time(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def open_ro(path):
+    """Open the store read-only. A WAL store whose app is not running may refuse a read-only open; then read a copy."""
+    for _ in range(3):
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            con.execute("SELECT 1 FROM chat_messages LIMIT 1")
+            return con, None
+        except sqlite3.OperationalError:
+            time.sleep(0.2)
+    tmp = tempfile.mkdtemp(prefix="alma-apa-export-")
+    for suffix in ("", "-wal"):
+        if os.path.exists(path + suffix):
+            shutil.copy2(path + suffix, os.path.join(tmp, "store.db" + suffix))
+    return sqlite3.connect(os.path.join(tmp, "store.db")), tmp
+
+
+def clip(text, limit):
+    if len(text) <= limit:
+        return text
+    half = max(limit // 2, 1)
+    return text[:half].rstrip() + "\n…\n" + text[-half:].lstrip()
+
+
+def text_of(message):
+    parts = message.get("parts") or []
+    return "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") == "text").strip()
+
+
+def owner_text(meta, text, human_sources):
+    """The owner's words in a user message, or None when it is not the owner typing."""
+    if any(meta.get(k) for k in DROP_FLAGS):
+        return None
+    source = meta.get("source") or "app"
+    routed = source == "dispatch" and meta.get("personalRunId")
+    if source not in human_sources and not routed:
+        return None
+    text = SYSTEM_REMINDER.sub("", REPLY_WRAPPER.sub("", text)).strip()
+    return text or None
+
+
+def windows(rows, cfg):
+    """Cut one thread's messages into windows of at most max_items messages and max_chars characters."""
+    out, cur, size = [], [], 0
+    for item in rows:
+        n = len(item["text"])
+        if cur and (len(cur) >= cfg["max_items"] or size + n > cfg["max_chars"]):
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(item)
+        size += n
+    if cur:
+        out.append(cur)
+    return out
+
+
+def main():
+    req = json.load(sys.stdin)
+    cfg = {"db": DEFAULT_DB, "backfill_hours": 24, "settle_minutes": 5, "assistant_chars": 400,
+           "max_items": 40, "max_chars": 24000, "human_sources": ["app", "feishu", "routed"]}
+    cfg.update({k: v for k, v in (req.get("config") or {}).items() if v is not None})
+    now = datetime.now(timezone.utc)
+    end = now - timedelta(minutes=cfg["settle_minutes"])
+    start = parse_time(req["cursor"]) if req.get("cursor") else now - timedelta(hours=cfg["backfill_hours"])
+    if end <= start:
+        print(json.dumps({"cursor": iso(start)}))
+        return
+    con, tmp = open_ro(os.path.expanduser(cfg["db"]))
+    try:
+        threads = {}
+        for tid, title, tmeta, incognito in con.execute(
+                "SELECT id, title, metadata, COALESCE(is_incognito, 0) FROM chat_threads WHERE id IN"
+                " (SELECT DISTINCT thread_id FROM chat_messages WHERE created_at > ? AND created_at <= ?)", (iso(start), iso(end))):
+            meta = json.loads(tmeta or "{}")
+            if not (incognito or meta.get("headless") or meta.get("isCron")):
+                threads[tid] = title
+        rows = {tid: [] for tid in threads}
+        for mid, tid, raw, mmeta, created in con.execute(
+                "SELECT id, thread_id, message, metadata, created_at FROM chat_messages WHERE created_at > ? AND created_at <= ?"
+                " ORDER BY created_at, id", (iso(start), iso(end))):
+            if tid not in rows:
+                continue
+            message, meta = json.loads(raw), json.loads(mmeta or "{}")
+            text = text_of(message)
+            if message.get("role") == "user":
+                text, who = owner_text(meta, text, set(cfg["human_sources"])), "user"
+            elif message.get("role") == "assistant":
+                text, who = (clip(text, cfg["assistant_chars"]) if text else None), "assistant"
+            else:
+                continue
+            if not text:
+                continue
+            turn = rows[tid]
+            if who == "assistant" and turn and turn[-1]["sender"] == "assistant":
+                turn.pop()  # within one turn only the last assistant message (the answer) is kept, not the progress before it
+            turn.append({"id": mid, "sender": who, "text": text, "at": created})
+        for tid in sorted(rows):
+            if not any(r["sender"] == "user" for r in rows[tid]):
+                continue  # a thread where the owner said nothing in this stretch has nothing to review
+            for w in windows(rows[tid], cfg):
+                print(json.dumps({
+                    "id": f"alma:{tid}:{w[0]['id']}",
+                    "type": "conversation.window",
+                    "subject": (threads[tid] or tid)[:200],
+                    "occurred_at": w[-1]["at"],
+                    "items": [{"sender": r["sender"], "text": r["text"], "at": r["at"]} for r in w],
+                    "headers": {"Session-Id": tid},
+                }, ensure_ascii=False))
+    finally:
+        con.close()
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    print(json.dumps({"cursor": iso(end)}))
+
+
+if __name__ == "__main__":
+    main()

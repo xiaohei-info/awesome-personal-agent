@@ -3,7 +3,7 @@
 
 A thin wrapper around one `hermes chat --oneshot` run, so nothing about the run has to reach Hermes' gateway through
 the environment (design §11.5):
-  - it marks the session as APA's own background run (<state>/headless/<session id>), so apa-capture leaves it out;
+  - it marks the session as APA's own background run (<state>/headless/<session id>), so the exporter leaves it out;
     the id is known up front on a resume, otherwise from the first stream-json line that carries it;
   - after the client exits it writes this run's token usage to <run dir>/usage.json (declaration headless.usage):
     the session's total from <state>/usage/<session id>.json (apa-headless' post_api_request hook) minus what the

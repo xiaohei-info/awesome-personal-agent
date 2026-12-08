@@ -7,7 +7,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { apaHttp, runApa } from "../lib/apa.mjs";
-import { createCapturer } from "../lib/capture.mjs";
 import { createInjector, setupProblem } from "../lib/inject.mjs";
 import { createStanding, userMdPath } from "../lib/standing.mjs";
 import { CLI_TOOLS } from "../lib/tool_defs.mjs";
@@ -50,26 +49,6 @@ async function delegatedItem(title, mech = "alma_task", params = { agent: "gener
   const { id } = await run(["delegate", "--parent", parent, "--assignee", assignee, "--executor", JSON.stringify(enrollment), "--title", title]);
   return id;
 }
-
-test("a captured human turn is accepted by the kernel's /v1/capture", async () => {
-  const responses = [];
-  const capturer = createCapturer({
-    baseEnv,
-    config,
-    logger: quiet,
-    apaHttpFn: async (...args) => {
-      const res = await apaHttp(...args);
-      responses.push(res);
-      return res;
-    },
-  });
-  capturer.noteUserMessage({ threadId: "th_chat", content: "Remember to renew the passport before March" });
-  await capturer.onMessageDidReceive({ threadId: "th_chat", response: { content: "Noted, I will keep track." } });
-
-  assert.equal(responses.length, 1);
-  assert.equal(responses[0].status, 200, responses[0].raw);
-  assert.equal(responses[0].body.captured, true, responses[0].raw);
-});
 
 test("external CLI dispatches are recorded, Task sub-agents are not, and a sub-agent records its own work", { timeout: 120_000 }, async () => {
   const calls = [];

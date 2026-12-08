@@ -9,7 +9,7 @@
  * - Marks the thread as a headless APA run (run id, run dir, working directory = this
  *   process's cwd, `access` tier `read|edit|full`) before sending the prompt so Alma's
  *   `apa-alma` plugin applies read/edit/full tool gating, confines its read-only file
- *   tools and does not capture the thread; removes the mark on exit. No credential:
+ *   tools; removes the mark on exit. No credential:
  *   the run writes with Alma's own APA key.
  * - Sends the prompt (`POST /api/threads/:id/send`) and polls
  *   `GET /api/threads/:id/run-status?reply=1&ignoreShells=1` until completion.

@@ -22,7 +22,7 @@
  */
 import crypto from "node:crypto";
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
-import { recordRunUsage } from "./capture.mjs";
+import { recordRunUsage } from "./usage.mjs";
 import { executor } from "./dispatch.mjs";
 
 const ITEM_ID_RE = /\b(itm_[0-9a-f]+)\b/;
