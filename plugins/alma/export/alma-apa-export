@@ -31,6 +31,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 DEFAULT_DB = os.path.expanduser("~/Library/Application Support/alma/chat_threads.db")
@@ -49,18 +50,23 @@ def parse_time(s):
 
 def open_ro(path):
     """Open the store read-only. A WAL store whose app is not running may refuse a read-only open; then read a copy."""
+    uri = f"file:{urllib.parse.quote(path)}?mode=ro"
     for _ in range(3):
         try:
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            con = sqlite3.connect(uri, uri=True, timeout=5)
             con.execute("SELECT 1 FROM chat_messages LIMIT 1")
             return con, None
         except sqlite3.OperationalError:
             time.sleep(0.2)
     tmp = tempfile.mkdtemp(prefix="alma-apa-export-")
-    for suffix in ("", "-wal"):
-        if os.path.exists(path + suffix):
-            shutil.copy2(path + suffix, os.path.join(tmp, "store.db" + suffix))
-    return sqlite3.connect(os.path.join(tmp, "store.db")), tmp
+    try:
+        for suffix in ("", "-wal"):
+            if os.path.exists(path + suffix):
+                shutil.copy2(path + suffix, os.path.join(tmp, "store.db" + suffix))
+        return sqlite3.connect(os.path.join(tmp, "store.db")), tmp
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
 
 
 def clip(text, limit):
@@ -113,7 +119,10 @@ def main():
     if end <= start:
         print(json.dumps({"cursor": iso(start)}))
         return
-    con, tmp = open_ro(os.path.expanduser(cfg["db"]))
+    path = os.path.expanduser(cfg["db"])
+    if not os.path.exists(path):
+        sys.exit(f"alma-apa-export: chat store not found: {path}")
+    con, tmp = open_ro(path)
     try:
         threads = {}
         for tid, title, tmeta, incognito in con.execute(
@@ -123,6 +132,9 @@ def main():
             if not (incognito or meta.get("headless") or meta.get("isCron")):
                 threads[tid] = title
         rows = {tid: [] for tid in threads}
+        # An answer belongs to the user turn before it: after a turn that is left out (or before the first owner turn of
+        # the stretch) the assistant messages are left out too, so they neither leak nor replace the owner's last answer.
+        skip_assistant = {tid: True for tid in threads}
         for mid, tid, raw, mmeta, created in con.execute(
                 "SELECT id, thread_id, message, metadata, created_at FROM chat_messages WHERE created_at > ? AND created_at <= ?"
                 " ORDER BY created_at, id", (iso(start), iso(end))):
@@ -132,7 +144,10 @@ def main():
             text = text_of(message)
             if message.get("role") == "user":
                 text, who = owner_text(meta, text, set(cfg["human_sources"])), "user"
+                skip_assistant[tid] = not text
             elif message.get("role") == "assistant":
+                if skip_assistant[tid]:
+                    continue
                 text, who = (clip(text, cfg["assistant_chars"]) if text else None), "assistant"
             else:
                 continue

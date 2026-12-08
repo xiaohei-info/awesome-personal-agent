@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,15 @@ import (
 
 func run(t *testing.T, stdin string) []byte {
 	t.Helper()
+	out, stderr, err := exporter(t, stdin)
+	if err != nil {
+		t.Fatalf("exporter: %v\n%s", err, stderr)
+	}
+	return out
+}
+
+func exporter(t *testing.T, stdin string) ([]byte, string, error) {
+	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not installed")
 	}
@@ -26,10 +37,30 @@ func run(t *testing.T, stdin string) []byte {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	return out, stderr.String(), err
+}
+
+// chatStore makes an Alma chat store with the columns the exporter reads.
+func chatStore(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	con, err := sql.Open("sqlite", path)
 	if err != nil {
-		t.Fatalf("exporter: %v\n%s", err, stderr.String())
+		t.Fatal(err)
 	}
-	return out
+	t.Cleanup(func() { con.Close() })
+	for _, q := range []string{
+		`CREATE TABLE chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, metadata TEXT DEFAULT '{}', is_incognito INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT)`,
+		`CREATE TABLE chat_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, message TEXT NOT NULL, metadata TEXT DEFAULT '{}', created_at TEXT NOT NULL)`,
+	} {
+		if _, err := con.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return con
+}
+
+func at(minAgo int) string {
+	return time.Now().UTC().Add(-time.Duration(minAgo) * time.Minute).Format("2006-01-02T15:04:05.000Z")
 }
 
 func msg(role string, parts ...map[string]any) string {
@@ -43,18 +74,9 @@ func text(s string) map[string]any { return map[string]any{"type": "text", "text
 // is not the owner talking and Alma's own wrappers, keeping one answer per turn, and moving the cursor on (§9.3).
 func TestAlmaExportWindows(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "chat_threads.db")
-	con, err := sql.Open("sqlite", db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer con.Close()
-	at := func(minAgo int) string {
-		return time.Now().UTC().Add(-time.Duration(minAgo) * time.Minute).Format("2006-01-02T15:04:05.000Z")
-	}
+	con := chatStore(t, db)
 	long := strings.Repeat("结论", 400)
 	for _, q := range []string{
-		`CREATE TABLE chat_threads (id TEXT PRIMARY KEY, title TEXT NOT NULL, metadata TEXT DEFAULT '{}', is_incognito INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT)`,
-		`CREATE TABLE chat_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, message TEXT NOT NULL, metadata TEXT DEFAULT '{}', created_at TEXT NOT NULL)`,
 		`INSERT INTO chat_threads (id, title, metadata) VALUES ('t_main', '合同', '{}'), ('t_side', '旁路', '{"personalRun":{"runId":"r"}}'),
 			('t_head', 'run', '{"headless":true}'), ('t_quiet', 'bot', '{}')`,
 		`INSERT INTO chat_threads (id, title, is_incognito) VALUES ('t_inc', 'secret', 1)`,
@@ -122,3 +144,54 @@ func TestAlmaExportWindows(t *testing.T) {
 }
 
 func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// An answer belongs to the user turn before it: the reply to a left-out automated turn neither leaks nor replaces the
+// owner's last answer, and an assistant message before the stretch's first owner turn is left out too.
+func TestAlmaExportSkipsAnswersToLeftOutTurns(t *testing.T) {
+	// The path has characters that a SQLite URI would otherwise read as a query or an escape.
+	db := filepath.Join(t.TempDir(), "a #b%3Fc", "chat_threads.db")
+	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	con := chatStore(t, db)
+	if _, err := con.Exec(`INSERT INTO chat_threads (id, title) VALUES ('t1', '周报')`); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []struct{ msg, meta string }{
+		{msg("assistant", text("ORPHAN 上一段的回答")), `{}`},
+		{msg("user", text("周报改成周四交")), `{"source":"app"}`},
+		{msg("assistant", text("好，改到周四")), `{}`},
+		{msg("user", text("[APA 提醒] 周报")), `{"source":"app","automated":true}`},
+		{msg("assistant", text("AUTOMATED 已处理提醒")), `{}`},
+		{msg("user", text("cron nudge")), `{"source":"cron"}`},
+		{msg("assistant", text("AUTOMATED cron 回复")), `{}`},
+	} {
+		if _, err := con.Exec(`INSERT INTO chat_messages (id, thread_id, message, metadata, created_at) VALUES (?, 't1', ?, ?, ?)`,
+			fmt.Sprintf("m%d", i), m.msg, m.meta, at(60-i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := run(t, `{"config":{"db":`+strconvQuote(db)+`},"cursor":null}`)
+	evs, rejects := runner.ParseEvents(out, 16<<20)
+	if len(rejects) != 0 || len(evs) != 1 {
+		t.Fatalf("want one window: %+v\n%s", rejects, out)
+	}
+	if it := evs[0].Items; len(it) != 2 || it[0].Text != "周报改成周四交" || it[1].Text != "好，改到周四" {
+		t.Fatalf("window: %+v", it)
+	}
+	if strings.Contains(string(out), "AUTOMATED") || strings.Contains(string(out), "ORPHAN") {
+		t.Fatalf("answers to left-out turns leaked: %s", out)
+	}
+}
+
+// A missing store fails at once with a short message on stderr, without creating a store or leaving a copy behind.
+func TestAlmaExportMissingStore(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "nope", "chat_threads.db")
+	out, stderr, err := exporter(t, `{"config":{"db":`+strconvQuote(db)+`},"cursor":null}`)
+	if err == nil || len(out) != 0 || !strings.Contains(stderr, "chat store not found") || strings.Contains(stderr, "Traceback") {
+		t.Fatalf("err %v, stdout %q, stderr %q", err, out, stderr)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Fatalf("a store was created: %v", err)
+	}
+}

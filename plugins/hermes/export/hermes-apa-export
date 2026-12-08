@@ -33,6 +33,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 DROP_KINDS = ("internal_notification", "process_complete", "steer")
@@ -42,7 +43,6 @@ DROP_PREFIXES = [
     "[IMPORTANT:",
     "[INTERNAL NOTIFICATION",
     "[ASYNC DELEGATION",
-    "[APA",
     "你在子事项 ",
     "你正在执行一次 APA ",
 ]
@@ -58,18 +58,23 @@ def parse_time(s):
 
 def open_ro(path):
     """Open a store read-only. A WAL store whose app is not running may refuse a read-only open; then read a copy."""
+    uri = f"file:{urllib.parse.quote(path)}?mode=ro"
     for _ in range(3):
         try:
-            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            con = sqlite3.connect(uri, uri=True, timeout=5)
             con.execute("SELECT 1 FROM messages LIMIT 1")
             return con, None
         except sqlite3.OperationalError:
             time.sleep(0.2)
     tmp = tempfile.mkdtemp(prefix="hermes-apa-export-")
-    for suffix in ("", "-wal"):
-        if os.path.exists(path + suffix):
-            shutil.copy2(path + suffix, os.path.join(tmp, "store.db" + suffix))
-    return sqlite3.connect(os.path.join(tmp, "store.db")), tmp
+    try:
+        for suffix in ("", "-wal"):
+            if os.path.exists(path + suffix):
+                shutil.copy2(path + suffix, os.path.join(tmp, "store.db" + suffix))
+        return sqlite3.connect(os.path.join(tmp, "store.db")), tmp
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
 
 
 def clip(text, limit):
@@ -111,25 +116,30 @@ def export(name, path, start, end, cfg):
         kind = "display_kind" if "display_kind" in cols else "NULL"
         summary = "_compressed_summary" if "_compressed_summary" in cols else "0"
         excluded = list(cfg["exclude_sources"])
-        marks = ",".join("?" * len(excluded)) or "''"
+        # A session without a source is the owner's like any other; only the listed sources are left out.
+        exclude = f" AND COALESCE(source, '') NOT IN ({','.join('?' * len(excluded))})" if excluded else ""
         sessions = con.execute(
-            f"SELECT id, COALESCE(title, display_name, id) FROM sessions WHERE source NOT IN ({marks})"
-            " AND COALESCE(last_activity_at, ended_at, started_at) > ? ORDER BY id",
-            (*excluded, start.timestamp())).fetchall()
+            "SELECT id, COALESCE(title, display_name, id) FROM sessions WHERE COALESCE(last_activity_at, ended_at, started_at) > ?"
+            f"{exclude} ORDER BY id",
+            (start.timestamp(), *excluded)).fetchall()
         marked = os.path.join(os.path.dirname(path), "apa-state", "headless")
         for sid, title in sessions:
-            if os.path.exists(os.path.join(marked, sid)):
-                continue  # an APA background run (headless/run.py marked it)
+            if os.path.basename(sid) != sid or os.path.exists(os.path.join(marked, sid)):
+                continue  # an APA background run (headless/run.py marked it), or an id that is not a plain file name
             rows = []
+            # An answer belongs to the user turn before it: after a turn that is left out (or before the first owner
+            # turn of the stretch) the assistant rows are left out too, so they neither leak nor replace the owner's answer.
+            skip_assistant = True
             for mid, role, content, ts, dk, summ in con.execute(
                     f"SELECT id, role, content, timestamp, {kind}, {summary} FROM messages WHERE session_id = ? AND timestamp > ? AND timestamp <= ?"
                     " AND role IN ('user', 'assistant') ORDER BY timestamp, id", (sid, start.timestamp(), end.timestamp())):
                 text = (content or "").strip()
-                if not text or summ:
-                    continue
                 if role == "user":
-                    if dk in DROP_KINDS or any(text.startswith(p) for p in cfg["drop_prefixes"]):
+                    skip_assistant = not text or bool(summ) or dk in DROP_KINDS or any(text.startswith(p) for p in cfg["drop_prefixes"])
+                    if skip_assistant:
                         continue
+                elif skip_assistant or not text or summ:
+                    continue
                 elif rows and rows[-1]["sender"] == "assistant":
                     rows.pop()  # within one turn only the last assistant message (the answer) is kept
                 if role == "assistant":

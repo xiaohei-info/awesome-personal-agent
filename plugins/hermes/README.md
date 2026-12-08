@@ -110,10 +110,12 @@ home and of every profile read-only from the cursor on, and prints one `conversa
 time, with the session id in the `Session-Id` header.
 
 It reads `messages.content` (what was said), never `api_content` (what was sent to the model). It leaves out sessions
-whose `sessions.source` is in `exclude_sources` (default `oneshot`, `cron`, `subagent`) and sessions the headless wrapper
+whose `sessions.source` is in `exclude_sources` (default `oneshot`, `cron`, `subagent`; a session without a source is
+kept) and sessions the headless wrapper
 marked as APA's own runs (`apa-state/headless/<session id>`); user rows whose `display_kind` is `internal_notification`,
 `process_complete` or `steer`, compaction summaries, and turns that start with one of `drop_prefixes` (system and APA
-background prompts); tool rows and reasoning. Each turn keeps only its last assistant message, and a long one keeps its
+background prompts), with the assistant answers to those left-out turns; tool rows and reasoning. Each turn keeps only
+its last assistant message, and a long one keeps its
 beginning and end (`assistant_chars`, default 400); a window holds at most `max_items` (40) messages and `max_chars`
 (24000) characters. APA's own injected blocks are removed by the kernel when it records the window. Settings go in the
 source's `config`: `home` (default `~/.hermes`), `backfill_hours` (first run, default 24), `settle_minutes` (default 5),
