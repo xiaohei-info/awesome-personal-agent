@@ -283,7 +283,8 @@ func TestMalformedBodies(t *testing.T) {
 		{routes[0], `{"background_run_timeout_sec":1800} {}`},
 		{routes[0], `{"background_run_timeout_sec":"x"}`},
 		{routes[0], `{"web_only":{"categories":[]}}`},
-		{routes[2], `{"model_endpoint":{"url":"ftp://x","screening_timeout_ms":10}}`},
+		{routes[2], `{"model_endpoint":{"url":"http://x","model":"m"}}`},
+		{routes[2], `{"generate_endpoint":{"url":"http://x","model":"m"}}`},
 		{routes[3], `{"permission_cap":{"default":"root","by_harness":{}}}`},
 	} {
 		rec := e.do("PUT", c.path, c.body, e.web)
@@ -345,7 +346,7 @@ func TestAccessLimitsAndModelEndpointSecret(t *testing.T) {
 			t.Errorf("removed section %s accepted: %d %s", c[1], rec.Code, rec.Body)
 		}
 	}
-	rec = e.do("PUT", routes[2], `{"generate_endpoint":{"url":"https://m.example/v1","model":"m","api_key":"sk-secret"}}`, e.web)
+	rec = e.do("PUT", routes[2], `{"judge_endpoint":{"url":"https://m.example/v1","model":"m","api_key":"sk-secret"}}`, e.web)
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), "sk-secret") {
 		t.Fatalf("PUT leaked key: %d %s", rec.Code, rec.Body)
 	}
@@ -354,10 +355,10 @@ func TestAccessLimitsAndModelEndpointSecret(t *testing.T) {
 		t.Fatalf("GET: %s", rec.Body)
 	}
 	// 不带 api_key 或回传占位保持原密钥，只改模型名。
-	e.do("PUT", routes[2], `{"generate_endpoint":{"url":"https://m.example/v1","model":"m2"}}`, e.web)
-	e.do("PUT", routes[2], `{"generate_endpoint":{"url":"https://m.example/v1","model":"m2","api_key":"***"}}`, e.web)
-	if _, p := e.current(); p.GenerateEndpoint.APIKey != "sk-secret" || p.GenerateEndpoint.Model != "m2" {
-		t.Fatalf("endpoint %+v", p.GenerateEndpoint)
+	e.do("PUT", routes[2], `{"judge_endpoint":{"url":"https://m.example/v1","model":"m2"}}`, e.web)
+	e.do("PUT", routes[2], `{"judge_endpoint":{"url":"https://m.example/v1","model":"m2","api_key":"***"}}`, e.web)
+	if _, p := e.current(); p.JudgeEndpoint.APIKey != "sk-secret" || p.JudgeEndpoint.Model != "m2" {
+		t.Fatalf("endpoint %+v", p.JudgeEndpoint)
 	}
 	// 事件载荷里没有明文密钥。
 	if err := e.st.View(bg, func(tx *store.Tx) error {
@@ -496,36 +497,36 @@ func (e *env) endpoints(body string) map[string]json.RawMessage {
 	return out
 }
 
-// flow-endpoint-config / flow-outbound-scope：两个端点分别配置，未声明的位置返回 external，缺省字段取默认值，两者都可清空为 null。
-func TestSplitEndpointsDefaultsAndNull(t *testing.T) {
+// flow-endpoint-config / flow-outbound-scope：判断端点未声明的位置返回 external，缺省字段取默认值，可清空为 null；
+// 已取消的生成端点段（generate_endpoint、v0.1 的 model_endpoint）写入返回 400，读取不再出现。
+func TestJudgeEndpointDefaultsNullAndRetiredSections(t *testing.T) {
 	e := setup(t)
-	out := e.endpoints(`{"judge_endpoint":{"url":"http://cls.example/j","protocol":"probability-judgment/1"},"generate_endpoint":{"url":"http://gen.example/v1","model":"m"}}`)
-	var j, g map[string]any
+	out := e.endpoints(`{"judge_endpoint":{"url":"http://cls.example/j","protocol":"probability-judgment/1"}}`)
+	var j map[string]any
 	_ = json.Unmarshal(out["judge_endpoint"], &j)
-	_ = json.Unmarshal(out["generate_endpoint"], &g)
-	if j["locality"] != "external" || g["locality"] != "external" || g["protocol"] != "chat-completions" || j["timeout_ms"] != 10000.0 || j["max_batch"] != 32.0 ||
-		j["max_material_chars"] != 8000.0 || out["screening_timeout_ms"] != nil {
-		t.Fatalf("judge=%v generate=%v out=%v", j, g, out)
+	if j["locality"] != "external" || j["timeout_ms"] != 10000.0 || j["max_batch"] != 32.0 || j["max_material_chars"] != 8000.0 || out["generate_endpoint"] != nil {
+		t.Fatalf("judge=%v out=%v", j, out)
 	}
-	out = e.endpoints(`{"judge_endpoint":null,"generate_endpoint":null}`)
-	if string(out["judge_endpoint"]) != "null" || string(out["generate_endpoint"]) != "null" {
-		t.Fatalf("not cleared: %s %s", out["judge_endpoint"], out["generate_endpoint"])
+	out = e.endpoints(`{"judge_endpoint":null}`)
+	if string(out["judge_endpoint"]) != "null" {
+		t.Fatalf("not cleared: %s", out["judge_endpoint"])
 	}
-	for _, bad := range []string{`{"judge_endpoint":{"url":""}}`, `{"generate_endpoint":{"url":"ftp://x"}}`, `{"judge_endpoint":{"url":"http://x","locality":"near"}}`,
-		`{"generate_endpoint":{"url":"http://x","bogus":1}}`, `{"generate_endpoint":{"url":"http://x","protocol":"gemini"}}`} {
+	for _, bad := range []string{`{"judge_endpoint":{"url":""}}`, `{"judge_endpoint":{"url":"http://x","locality":"near"}}`, `{"judge_endpoint":{"url":"http://x","bogus":1}}`,
+		`{"generate_endpoint":{"url":"http://x","model":"m"}}`, `{"model_endpoint":{"url":"http://x","model":"m"}}`, `{"generate_endpoint":null}`} {
 		if rec := e.do("PUT", routes[2], bad, e.web); rec.Code != 400 {
 			t.Errorf("%s accepted: %d", bad, rec.Code)
 		}
 	}
 }
 
-// flow-endpoint-config / flow-upgrade-rollback：旧账本里的 model_endpoint 读作生成端点；旧形状 PUT 仍接受且不动判断端点；
-// 本人保存后写成新字段，旧版本逐字节不变。
-func TestLegacyShapeReadAndPut(t *testing.T) {
+// flow-upgrade-rollback：旧账本里的 model_endpoint 与 generate_endpoint 读取时忽略、不出现在响应里；本人保存后新版本不再带它们
+// （连同其中的密钥），旧版本逐字节不变。
+func TestRetiredEndpointsInOldLedgerAreDroppedOnSave(t *testing.T) {
 	e := setup(t)
 	const legacy = `{"web_only":{"categories":["funds"],"rules":[]},"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0,"remind_on_deadline":true},` +
 		`"material_write":{"default":"proposed","kinds":{}},"permission_cap":{"default":"read","by_harness":{}},` +
-		`"model_endpoint":{"url":"http://old.example/v1","model":"old-m","api_key":"sk-old","screening_timeout_ms":45000},"persona":""}`
+		`"model_endpoint":{"url":"http://old.example/v1","model":"old-m","api_key":"sk-old","screening_timeout_ms":45000},` +
+		`"generate_endpoint":{"url":"http://gen.example/v1","model":"g","api_key":"sk-gen"},"persona":""}`
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := tx.Exec("INSERT INTO policy_version (version, doc, at) VALUES (1, ?, 1)", legacy)
 		return err
@@ -533,32 +534,14 @@ func TestLegacyShapeReadAndPut(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := e.do("GET", routes[2], "", e.web)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"url":"http://old.example/v1"`) || !strings.Contains(rec.Body.String(), `"locality":"external"`) ||
-		!strings.Contains(rec.Body.String(), `"judge_endpoint":null`) || strings.Contains(rec.Body.String(), "screening_timeout_ms") ||
-		strings.Contains(rec.Body.String(), "model_endpoint") || strings.Contains(rec.Body.String(), "sk-old") {
-		t.Fatalf("GET: %d %s", rec.Code, rec.Body)
+	if body := rec.Body.String(); rec.Code != 200 || !strings.Contains(body, `"judge_endpoint":null`) || strings.Contains(body, "old.example") ||
+		strings.Contains(body, "gen.example") || strings.Contains(body, "model_endpoint") || strings.Contains(body, "generate_endpoint") {
+		t.Fatalf("GET: %d %s", rec.Code, body)
 	}
 	if v, _ := e.current(); v != 1 {
 		t.Fatalf("read created a version: %d", v)
 	}
-
-	// 先设判断端点 J，再用旧形状 PUT：生成端点按所给值（external），旧形状里的初筛超时随初筛取消而忽略，J 不变，旧密钥可经占位保留。
 	e.endpoints(`{"judge_endpoint":{"url":"http://cls.example/j","api_key":"sk-j"}}`)
-	out := e.endpoints(`{"model_endpoint":{"url":"http://stub.example/v1","model":"acc-model","api_key":"k1","screening_timeout_ms":45000}}`)
-	var g map[string]any
-	_ = json.Unmarshal(out["generate_endpoint"], &g)
-	if g["url"] != "http://stub.example/v1" || g["model"] != "acc-model" || g["locality"] != "external" || out["screening_timeout_ms"] != nil ||
-		!strings.Contains(string(out["judge_endpoint"]), "http://cls.example/j") {
-		t.Fatalf("generate=%v out=%v", g, out)
-	}
-	if _, p := e.current(); p.GenerateEndpoint.APIKey != "k1" || p.JudgeEndpoint.APIKey != "sk-j" {
-		t.Fatalf("policy %+v", p)
-	}
-	// 旧形状与新段混用有歧义，拒绝。
-	if rec := e.do("PUT", routes[2], `{"model_endpoint":{"url":"","model":"","api_key":"","screening_timeout_ms":1},"judge_endpoint":null}`, e.web); rec.Code != 400 {
-		t.Fatalf("mixed shapes accepted: %d", rec.Code)
-	}
-	// 旧版本文档逐字节不变，新版本里没有 model_endpoint。
 	var docs []string
 	if err := e.st.View(bg, func(tx *store.Tx) error {
 		r, err := tx.Query("SELECT doc FROM policy_version ORDER BY version")
@@ -577,69 +560,9 @@ func TestLegacyShapeReadAndPut(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(docs) != 3 || docs[0] != legacy || strings.Contains(docs[1], "model_endpoint") || strings.Contains(docs[2], "model_endpoint") {
+	if len(docs) != 2 || docs[0] != legacy || strings.Contains(docs[1], "model_endpoint") || strings.Contains(docs[1], "generate_endpoint") ||
+		strings.Contains(docs[1], "sk-old") || strings.Contains(docs[1], "sk-gen") {
 		t.Fatalf("docs = %v", docs)
-	}
-}
-
-// flow-endpoint-config：本人在设置页不改任何值直接保存旧账本，仍追加一个新版本（新字段、密钥保留）；再保存一次无变化不加版本。
-func TestSaveUnchangedOverLegacyWritesNewVersion(t *testing.T) {
-	e := setup(t)
-	const legacy = `{"web_only":{"categories":["funds"],"rules":[]},"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0,"remind_on_deadline":true},` +
-		`"material_write":{"default":"proposed","kinds":{}},"permission_cap":{"default":"read","by_harness":{}},` +
-		`"model_endpoint":{"url":"http://old.example/v1","model":"old-m","api_key":"sk-old","screening_timeout_ms":45000},"persona":""}`
-	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		_, err := tx.Exec("INSERT INTO policy_version (version, doc, at) VALUES (1, ?, 1)", legacy)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	same := `{"judge_endpoint":null,"generate_endpoint":{"url":"http://old.example/v1","model":"old-m","locality":"external"}}`
-	var out map[string]json.RawMessage
-	for i, want := range []string{"2", "2"} {
-		rec := e.do("PUT", routes[2], same, e.web)
-		if rec.Code != 200 {
-			t.Fatalf("save %d: %d %s", i, rec.Code, rec.Body)
-		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		if string(out["version"]) != want {
-			t.Fatalf("save %d: version %s, want %s", i, out["version"], want)
-		}
-	}
-	if _, p := e.current(); p.GenerateEndpoint.APIKey != "sk-old" {
-		t.Fatalf("api key lost: %+v", p.GenerateEndpoint)
-	}
-}
-
-// ACT-BUD-01（generate-budget-setting）：生成端点的资料预算（估算 token）未设过读作缺省（与旧 24000 字等价）；Web 保存后读回；
-// 省略该字段的请求（旧形状）不重置已存的值；0、负数、过小、过大都 400 并写明可用范围，被拒后已存的值不变。
-func TestGenerateMaterialBudget(t *testing.T) {
-	e := setup(t)
-	gen := func(out map[string]json.RawMessage) map[string]any {
-		var g map[string]any
-		_ = json.Unmarshal(out["generate_endpoint"], &g)
-		return g
-	}
-	if g := gen(e.endpoints(`{"generate_endpoint":{"url":"http://gen.example/v1","model":"m"}}`)); g["max_material_tokens"] != float64(kpolicy.TokensOfChars(kpolicy.DefaultGenerateMaxMaterialChars)) {
-		t.Fatalf("缺省应与旧 24000 字等价：%v", g)
-	}
-	if g := gen(e.endpoints(`{"generate_endpoint":{"url":"http://gen.example/v1","model":"m","max_material_tokens":500000}}`)); g["max_material_tokens"] != 500000.0 {
-		t.Fatalf("保存后应读回 500000：%v", g)
-	}
-	if g := gen(e.endpoints(`{"generate_endpoint":{"url":"http://gen.example/v2","model":"m"}}`)); g["max_material_tokens"] != 500000.0 {
-		t.Fatalf("省略字段不得重置预算：%v", g)
-	}
-	for _, n := range []string{"0", "-1", "1999", "500001"} {
-		rec := e.do("PUT", routes[2], `{"generate_endpoint":{"url":"http://gen.example/v1","max_material_tokens":`+n+`}}`, e.web)
-		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "use 2000 to 500000") {
-			t.Fatalf("预算 %s：%d %s", n, rec.Code, rec.Body)
-		}
-	}
-	if g := gen(e.endpoints(`{"generate_endpoint":{"url":"http://gen.example/v2","model":"m"}}`)); g["max_material_tokens"] != 500000.0 {
-		t.Fatalf("被拒后预算不变：%v", g)
-	}
-	if rec := e.do("PUT", routes[2], `{"generate_endpoint":{"url":"http://gen.example/v1","max_material_chars":3000}}`, e.web); rec.Code != 400 {
-		t.Fatalf("旧的字数字段不再接受：%d", rec.Code)
 	}
 }
 

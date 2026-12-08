@@ -14,10 +14,9 @@ import (
 )
 
 const (
-	genBudget       = 3000 // ACT-BUD-02 起生成端点的资料预算
-	genBudgetTokens = 2000 // 同一份预算折成 token（3000 字 ÷ 1.5），页面与接口按 token 存
-	judgeBudget     = 8000 // 判断端点的资料预算缺省
-	excerptLen      = 500  // excerpt 外发范围的字符数
+	defaultBudget = 8000 // 判断端点的资料预算缺省（字符）
+	judgeBudget   = 3000 // ACT-BUD-01 起本人在 Web 改成的资料预算
+	excerptLen    = 500  // excerpt 外发范围的字符数
 )
 
 type mat struct {
@@ -33,11 +32,11 @@ func headTailCut(t *testing.T, req, orig string, budget int) (sent int) {
 	n := runes(orig)
 	start := strings.Index(req, orig[:60])
 	if start < 0 {
-		t.Fatal("起草请求里找不到原文开头")
+		t.Fatal("判断题的资料里找不到原文开头")
 	}
 	loc := regexp.MustCompile(`\n\[省略 (\d+) 个字符\]\n`).FindStringSubmatchIndex(req[start:])
 	if loc == nil {
-		t.Fatalf("起草请求里没有\"省略 N 个字符\"一行")
+		t.Fatalf("判断题的资料里没有\"省略 N 个字符\"一行")
 	}
 	omitted, _ := strconv.Atoi(req[start+loc[2] : start+loc[3]])
 	markerEnd := start + loc[1]
@@ -48,10 +47,10 @@ func headTailCut(t *testing.T, req, orig string, budget int) (sent int) {
 	if head != orig[:len(head)] {
 		t.Error("资料开头不是原文开头")
 	}
-	if tail != orig[n-tailLen:] {
+	if tail != string([]rune(orig)[n-tailLen:]) {
 		t.Error("资料结尾不是原文结尾")
 	}
-	if rest := req[markerEnd+tailLen:]; !strings.HasPrefix(rest, "\n") {
+	if rest := req[markerEnd+tailLen:]; rest != "" && !strings.HasPrefix(rest, "\n") {
 		t.Errorf("资料结尾之后紧跟的不是换行，原文尾部之外还有内容: %.40q", rest)
 	}
 	if h, ex := runes(head), keep*3/4; h != ex {
@@ -74,36 +73,36 @@ func TestFlowMaterialBudget(t *testing.T) {
 	k := setup(t)
 	bigBody := strings.TrimSpace(asString(k.stubOut("big-body")[0]["detail"]))
 	bigRaw := asString(k.stubOut("big-body")[0]["detail"])
+	bigMaterial := "[正文]\n" + bigBody // 判断题资料里正文一段的样子：标题行 + 正文（kernel/inbound materialAt），预算按整段裁
 	var bigEv srcEvent
 	var bigItem string
 
-	k.step("ACT-BUD-01 生成端点的资料预算缺省 16000 token（原 24000 字）且只在 Web 可改", func(t *testing.T) {
+	k.step("ACT-BUD-01 判断端点的资料预算缺省 8000 字符且只在 Web 可改", func(t *testing.T) {
 		_, ep := k.endpoints("")
-		eq(t, "未设过时 generate_endpoint.max_material_tokens（与旧 24000 字等价）", ep.Generate.MaxMaterialTokens, 16000)
-		k.putEndpoints("local", genBudgetTokens)
+		eq(t, "未设过时 judge_endpoint.max_material_chars", ep.Judge.MaxMaterialChars, defaultBudget)
+		k.putEndpoints("local", judgeBudget)
 		_, ep = k.endpoints("")
-		eq(t, "保存后读回 max_material_tokens", ep.Generate.MaxMaterialTokens, genBudgetTokens)
-		eq(t, "判断端点的资料预算缺省", ep.Judge.MaxMaterialChars, judgeBudget)
+		eq(t, "保存后读回 max_material_chars", ep.Judge.MaxMaterialChars, judgeBudget)
 		if n := len(k.audit("policy.changed")); n == 0 {
 			t.Error("保存资料预算应记 policy.changed")
 		}
-		r := k.APIRaw("PUT", "/v1/settings/model-endpoints", `{"generate_endpoint":{"max_material_tokens":2000}}`, k.DEL)
+		r := k.APIRaw("PUT", "/v1/settings/model-endpoints", `{"judge_endpoint":{"url":"`+k.Cls.URL()+`","max_material_chars":2000}}`, k.DEL)
 		eq(t, "DEL 调 PUT /v1/settings/model-endpoints 的 HTTP 状态", r.Code, 403)
 		_, ep = k.endpoints("")
-		eq(t, "被拒后预算不变", ep.Generate.MaxMaterialTokens, genBudgetTokens)
+		eq(t, "被拒后预算不变", ep.Judge.MaxMaterialChars, judgeBudget)
 	})
 
-	k.step("ACT-BUD-02 超预算的长正文按首 3/4 尾 1/4 裁剪送给对话端点", func(t *testing.T) {
+	k.step("ACT-BUD-02 超预算的长正文按首 3/4 尾 1/4 裁剪送给判断端点", func(t *testing.T) {
 		k.addStub("src_acc_raw", "mail", "full", "full")
-		k.escalate("Big body")
+		k.screenYes("Big body", 0.9)
 		k.clear()
 		k.setCase("src_acc_raw", "big-body")
 		bigEv = k.disposed("src_acc_raw", "big-big-body")
 		eq(t, "处置", bigEv.Disposition, "proposed")
 		bigItem = bigEv.Item
-		req := k.waitGenerate("Big body")
-		sent := headTailCut(t, req, bigBody, genBudget)
-		t.Logf("判断请求里的资料 %d / %d 字符", sent, runes(bigBody))
+		req := k.waitMaterial("Big body")
+		sent := headTailCut(t, req, bigMaterial, judgeBudget)
+		t.Logf("判断题里的正文 %d / %d 字符", sent, runes(bigMaterial))
 	})
 
 	k.step("ACT-BUD-03 聚合消息从最新一条往前整条保留", func(t *testing.T) {
@@ -115,11 +114,11 @@ source_rules:
   - {id: obj-proposed, match: {source_type: acc-obj, event_type: [mail.received]}, kind: task, project_by: none, then: proposed}
 `)
 		k.addStub("src_acc_chat", "chat", "full", "full")
-		k.escalate("Long chat")
+		k.screenYes("Long chat", 0.9)
 		k.clear()
 		k.setCase("src_acc_chat", "chat-long")
 		k.disposed("src_acc_chat", "chat-long-1")
-		req := k.waitGenerate("Long chat")
+		req := k.waitMaterial("Long chat")
 		items := k.stubOut("chat-long")[0]["items"].([]any)
 		total := len(items)
 		var want []string // 每条完整消息送出时的样子：发送者: 正文
@@ -129,7 +128,7 @@ source_rules:
 		}
 		loc := regexp.MustCompile(`\[省略更早的 (\d+) 条消息\]\n`).FindStringSubmatchIndex(req)
 		if loc == nil {
-			t.Fatalf("判断请求里没有\"省略更早的 N 条消息\"一行:\n%s", req)
+			t.Fatalf("判断题的资料里没有\"省略更早的 N 条消息\"一行:\n%s", req)
 		}
 		omitted, _ := strconv.Atoi(req[loc[2]:loc[3]])
 		var kept []string
@@ -153,7 +152,7 @@ source_rules:
 	})
 
 	k.step("ACT-BUD-04 裁剪量在判断记录里可见，原文不变", func(t *testing.T) {
-		// 判断记录：apa why 里初筛一级记送出字符数、裁剪前字符数与方式（判断端点预算 8000）。
+		// 判断记录：apa why 里初筛一级记送出字符数、裁剪前字符数与方式（判断端点预算 judgeBudget）。
 		var why struct {
 			Steps []struct {
 				Judgment *struct {
@@ -178,7 +177,7 @@ source_rules:
 			t.Fatal("apa why 的判断记录初筛一级没有 material")
 		}
 		eq(t, "初筛送出字符数（判断端点预算）", lv.Sent, judgeBudget)
-		eq(t, "初筛裁剪前字符数", lv.Original, runes(bigBody))
+		eq(t, "初筛裁剪前字符数", lv.Original, runes(bigMaterial))
 		eq(t, "初筛裁剪方式", lv.Mode, "head_tail")
 
 		// 账本里的原文没变：body 的 sha256 与 SRC_STUB 输出相同。
@@ -226,14 +225,14 @@ source_rules:
 	})
 
 	k.step("ACT-BUD-06 外发范围先于预算生效", func(t *testing.T) {
-		k.putEndpoints("external", genBudgetTokens)
-		defer k.putEndpoints("local", genBudgetTokens) // 流程结束改回 local
+		k.putEndpoints("external", judgeBudget)
+		defer k.putEndpoints("local", judgeBudget) // 流程结束改回 local
 		k.addStub("src_acc_raw_ex", "mail", "full", "excerpt")
 		k.clear()
 		k.setCase("src_acc_raw_ex", "big-body")
 		ev := k.disposed("src_acc_raw_ex", "big-big-body")
 		eq(t, "处置", ev.Disposition, "proposed")
-		req := k.waitGenerate("Big body")
+		req := k.waitMaterial("Big body")
 		if !strings.Contains(req, bigBody[:excerptLen]) {
 			t.Error("外部端点应收到正文的前 500 个字符")
 		}

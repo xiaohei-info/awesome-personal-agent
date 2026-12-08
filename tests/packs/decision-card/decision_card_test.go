@@ -1,7 +1,6 @@
 package decisioncard
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,20 +28,17 @@ func loadPack(t *testing.T) *kp.Pack {
 	return p
 }
 
-// flow-screening：C.14 声明的三个生成型提示词，输出 schema 带"信息不足"标记。
-func TestGenerativePromptsCarryInsufficientInfoMarker(t *testing.T) {
+// 内核不调生成模型（§8.1）：卡片文案、一句话摘要与修订摘要三个生成型提示词不再随包，包里只剩判断型。
+func TestNoGenerativePrompts(t *testing.T) {
 	p := loadPack(t)
-	for _, name := range []string{"decision-card-copy", "one-line-summary", "revision-summary"} {
-		pr, ok := p.Prompts[name]
-		if !ok {
-			t.Fatalf("missing generate prompt %s", name)
+	for _, gone := range []string{"decision-card-copy", "one-line-summary", "revision-summary"} {
+		if _, ok := p.Prompts[gone]; ok {
+			t.Errorf("%s must be removed", gone)
 		}
-		if pr.Meta.Agent != "generate" || pr.Meta.OutputSchema == nil {
-			t.Fatalf("%s must be generate with output_schema, got %+v", name, pr.Meta)
-		}
-		b, _ := json.Marshal(pr.Meta.OutputSchema)
-		if !strings.Contains(string(b), "insufficient_info") {
-			t.Errorf("%s output_schema lacks the insufficient_info marker: %s", name, b)
+	}
+	for name, pr := range p.Prompts {
+		if pr.Meta.Agent != "judge" {
+			t.Errorf("%s is %s, want judge", name, pr.Meta.Agent)
 		}
 	}
 }
@@ -60,7 +56,8 @@ func TestJudgePromptsAndScreeningHasNoEventStats(t *testing.T) {
 	if !ok {
 		t.Fatal("missing web-only-screening prompt")
 	}
-	if sc.Meta.Agent != "judge" || sc.Meta.QuestionType != "yes_no" || !sc.Meta.SingleShot || sc.Meta.OnUndecided != "yes" || sc.Meta.Band == nil {
+	if sc.Meta.Agent != "judge" || sc.Meta.QuestionType != "yes_no" || !sc.Meta.SingleShot || sc.Meta.OnUndecided != "yes" || sc.Meta.Band == nil ||
+		len(sc.Meta.AnswerBy) != 1 || sc.Meta.AnswerBy[0] != "classifier" {
 		t.Fatalf("web-only-screening must be a single_shot yes_no judge with on_undecided yes: %+v", sc.Meta)
 	}
 	if sc.Meta.EventStats != "" {

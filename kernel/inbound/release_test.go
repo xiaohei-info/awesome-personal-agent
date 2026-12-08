@@ -17,9 +17,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
-const releaseDraft = `{"title":"起草标题","summary":"起草摘要","kind":"task","recommend":"accept","reason":"值得看"}`
-
-// newReleaseEnv 造一批合成积压：high 条 [FX-H]（分类端点 0.90）、mid 条 [FX-M]（0.40，带内，对话端点答否）、low 条 [FX-L]（0.05），
+// newReleaseEnv 造一批合成积压：high 条 [FX-H]（分类端点 0.90）、mid 条 [FX-M]（0.15，低于下限答否，分数排在两者之间）、low 条 [FX-L]（0.05），
 // 落盘顺序里三种交错；处置在 unjudged、expired 与旧原因之间轮换。端点在事件落盘之后才配（否则入站会先去问替身）。
 func newReleaseEnv(t *testing.T, perDay, high, mid, low int) *scoreEnv {
 	t.Helper()
@@ -50,12 +48,9 @@ func newReleaseEnv(t *testing.T, perDay, high, mid, low int) *scoreEnv {
 		e.backlogged("src_t", "ticket", fmt.Sprintf("e%03d", i), disp, why)
 	}
 	e.configure(true)
-	yes := true
 	e.cls.PYes(modelstub.Key{Contains: "[FX-H]"}, 0.90)
-	e.cls.PYes(modelstub.Key{Contains: "[FX-M]"}, 0.40)
+	e.cls.PYes(modelstub.Key{Contains: "[FX-M]"}, 0.15)
 	e.cls.PYes(modelstub.Key{Contains: "[FX-L]"}, 0.05)
-	e.stub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "[FX-M]"}, Answer: "no", Sufficient: &yes})
-	e.draft(releaseDraft)
 	return e
 }
 
@@ -187,7 +182,7 @@ func TestRejudgeFollowsScoreAndDailyCap(t *testing.T) {
 	}
 }
 
-// ACT-BKL-08、13：被忽略的不占额度；[FX-L] 被分类端点直接按否定案，[FX-M] 在带内由对话端点定案为否，各有一条记录。
+// ACT-BKL-08、13：被忽略的不占额度；[FX-L] 与 [FX-M] 都被分类端点直接按否定案，各有一条记录。
 func TestRejudgeIgnoredEventsDoNotUseTheCap(t *testing.T) {
 	e := newReleaseEnv(t, 2, 0, 6, 4)
 	if _, err := e.score(owner, "本人：打分", ""); err != nil {
@@ -208,15 +203,8 @@ func TestRejudgeIgnoredEventsDoNotUseTheCap(t *testing.T) {
 		if final == nil || final.Answer != "no" {
 			t.Fatalf("%s: no screening record: %+v", x.ID, e.records(x.ID))
 		}
-		switch {
-		case strings.Contains(x.Subject, "[FX-M]"):
-			if final.DecidedBy != record.DecidedChat || len(final.Levels) != 2 {
-				t.Fatalf("%s: %+v", x.ID, final)
-			}
-		default:
-			if final.DecidedBy != record.DecidedClassifier || len(final.Levels) != 1 {
-				t.Fatalf("%s: %+v", x.ID, final)
-			}
+		if final.DecidedBy != record.DecidedClassifier || len(final.Levels) != 1 {
+			t.Fatalf("%s: %+v", x.ID, final)
 		}
 	}
 }
@@ -241,38 +229,20 @@ func TestRejudgeSubmitsScreeningInBatches(t *testing.T) {
 	}
 }
 
-// ACT-BKL-17：没有判断端点时按落盘顺序，由对话端点一题一次地回答；答否的不占额度；不碰分类端点。
-func TestRejudgeWithoutJudgeEndpointUsesChatInDiskOrder(t *testing.T) {
+// ACT-BKL-17：没有判断端点时放开重判被拒（放回的事件只会再次未判定），积压原样。
+func TestRejudgeRefusedWithoutJudgeEndpoint(t *testing.T) {
 	e := newReleaseEnv(t, 3, 6, 0, 0)
-	no := true
-	e.stub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "积压 1"}, Answer: "no", Sufficient: &no})
-	e.stub.Judge(modelstub.ChatJudge{Answer: "yes"})
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error { p.JudgeEndpoint = nil; return nil })
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	res := e.mustRejudge(0)
-	if res != (ReleaseResult{Requeued: 4, Deferred: 2}) {
-		t.Fatalf("%+v", res)
+	if _, err := e.rejudge("", 0); code(err) != domain.CodeConflict || !strings.Contains(err.Error(), "judge endpoint") {
+		t.Fatalf("want a conflict naming the judge endpoint, got %v", err)
 	}
-	if len(e.cls.Batches()) != 0 {
-		t.Fatal("classifier was called")
-	}
-	var subjects []string
-	for _, x := range e.events("src_t") {
-		if x.Disposition == domain.DispositionProposed {
-			subjects = append(subjects, x.Subject)
-		}
-	}
-	// 落盘顺序是 e000..e005；e001 答否被忽略，不占额度，所以 e000、e002、e003 进入建议流。
-	want := []string{"[FX-H] 积压 0", "[FX-H] 积压 2", "[FX-H] 积压 3"}
-	if strings.Join(subjects, "|") != strings.Join(want, "|") {
-		t.Fatalf("proposed %v, want %v", subjects, want)
-	}
-	if got := e.byID("src_t")["e001"].Disposition; got != domain.DispositionIgnored {
-		t.Fatalf("e001 %s", got)
+	if e.count(domain.DispositionUnjudged)+e.count(domain.DispositionExpired) != 6 || e.calls() != 0 {
+		t.Fatal("a refused rejudge changed the backlog or reached the model")
 	}
 }
 
@@ -320,7 +290,7 @@ func TestRejudgeRecordsOutboundUnsetWithoutSending(t *testing.T) {
 	e := newReleaseEnv(t, 5, 3, 0, 0)
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.JudgeEndpoint.Locality, p.GenerateEndpoint.Locality = policy.LocalityExternal, policy.LocalityExternal
+			p.JudgeEndpoint.Locality = policy.LocalityExternal
 			return nil
 		})
 		return err
@@ -339,18 +309,12 @@ func TestRejudgeRecordsOutboundUnsetWithoutSending(t *testing.T) {
 	for _, b := range e.cls.Batches() {
 		t.Fatalf("classifier received %s", b.BodyText)
 	}
-	for _, r := range e.stub.Requests() {
-		if strings.Contains(r.BodyText, "积压") {
-			t.Fatalf("chat endpoint received event content: %s", r.BodyText)
-		}
-	}
 }
 
 // 模型不可用：把真实错误报出来，不继续放，已放回的事件仍在积压里（原因 model_unavailable），不进建议流。
 func TestRejudgeStopsWhenModelUnavailable(t *testing.T) {
 	e := newReleaseEnv(t, 5, 4, 0, 0)
 	e.cls.SetFault(modelstub.ClsFault{Status: 503})
-	e.stub.SetDefault(modelstub.Reply{Status: 503})
 	res, err := e.rejudge("", 0)
 	if err == nil || code(err) != domain.CodeConflict {
 		t.Fatalf("want a conflict error, got %v", err)

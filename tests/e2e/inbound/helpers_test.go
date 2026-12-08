@@ -34,7 +34,7 @@ type kit struct {
 	seq   int
 
 	// 替身日志的"清空"：记下当前条数，之后只看新增的请求。
-	clsOff, modelOff int
+	clsOff int
 }
 
 // inpScript 是 INP_SCRIPT：把收到的 stdin 存盘，输出队列目录里的事件，末行给游标（Source 执行契约，§9.2）。
@@ -108,12 +108,11 @@ func eq(t *testing.T, what string, got, want any) {
 	}
 }
 
-// ---- 替身日志与用例（$CLS_LOG、$MODEL_LOG、$CLS_CASES、$MODEL_CASES） ----
+// ---- 替身日志与用例（$CLS_LOG、$CLS_CASES） ----
 
-// clear 是验收文档的"清空 $CLS_LOG、$MODEL_LOG"：之后的断言只看清空以后收到的请求。
+// clear 是验收文档的"清空 $CLS_LOG"：之后的断言只看清空以后收到的请求。
 func (k *kit) clear() {
 	k.clsOff = len(k.Cls.Batches())
-	k.modelOff = len(k.ModelStub.Requests())
 }
 
 // plain 把请求体里的 JSON 转义还原：中文、链接在请求体里可能被 \u 转义。
@@ -166,34 +165,10 @@ func (k *kit) clsQuestions() int {
 	return n
 }
 
-// modelAbout 是清空以后 MODEL_STUB 收到的、含 mark 的请求；judge 为 true 取判断题，false 取生成请求（起草、抽取）。
-func (k *kit) modelAbout(mark string, judge bool) []string {
-	var out []string
-	for _, r := range k.ModelStub.Requests()[k.modelOff:] {
-		if baseline.IsJudgeRequest(r) != judge {
-			continue
-		}
-		if p := plain(r.BodyText); strings.Contains(p, mark) {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// modelAny 是清空以后 MODEL_STUB 收到的、含 mark 的全部请求（判断题与生成）。
-func (k *kit) modelAny(mark string) int {
-	return len(k.modelAbout(mark, true)) + len(k.modelAbout(mark, false))
-}
-
 func keyOf(contains string) modelstub.Key { return modelstub.Key{Contains: contains} }
 
 // screenCls 配置 triage-screen：含 mark 的题，分类端点 p_yes。
 func (k *kit) screenCls(mark string, p float64) { k.Cls.PYes(keyOf(mark), p) }
-
-// chatJudge 配置对话端点对含 mark 的判断题的作答。
-func (k *kit) chatJudge(mark, answer string, sufficient bool) {
-	k.ModelStub.Judge(modelstub.ChatJudge{Key: keyOf(mark), Answer: answer, Sufficient: &sufficient})
-}
 
 // ---- 来源 ----
 
@@ -435,8 +410,6 @@ func (k *kit) removePack(name string) {
 	k.t.Helper()
 	k.must(os.RemoveAll(filepath.Join(k.Home, "packs", name)))
 }
-
-func failReply(status int) modelstub.Reply { return modelstub.Reply{Status: status} }
 
 func readFile(p string) ([]byte, error) { return os.ReadFile(p) }
 

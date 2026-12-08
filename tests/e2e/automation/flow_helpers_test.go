@@ -26,7 +26,7 @@ type kit struct {
 	*baseline.Env
 	t *testing.T
 
-	clsBase, modelBase int // ACT-*-01 记下的 $CLS_LOG、$MODEL_LOG 行数基线
+	clsBase int // ACT-*-01 记下的 $CLS_LOG 行数基线
 }
 
 func newKit(t *testing.T) *kit {
@@ -76,18 +76,16 @@ func (k *kit) apa(token string, want int, args ...string) baseline.Result {
 
 func (k *kit) restart() { k.t.Helper(); k.StopKernel(); k.StartKernelAgain() }
 
-// markModelBaseline 是验收文档的 `wc -l $CLS_LOG $MODEL_LOG`：之后断言"行数与基线相同"。
+// markModelBaseline 是验收文档的 `wc -l $CLS_LOG`：之后断言"行数与基线相同"。
 func (k *kit) markModelBaseline() {
-	k.clsBase, k.modelBase = len(k.Cls.Batches()), len(k.ModelStub.Requests())
+	k.clsBase = len(k.Cls.Batches())
 }
 
+// noModelCalls 断言判断端点（内核唯一的模型端点）的请求数与基线相同。
 func (k *kit) noModelCalls(when string) {
 	k.t.Helper()
 	if n := len(k.Cls.Batches()) - k.clsBase; n != 0 {
 		k.t.Errorf("%s：CLS_LOG 比基线多 %d 条请求", when, n)
-	}
-	if n := len(k.ModelStub.Requests()) - k.modelBase; n != 0 {
-		k.t.Errorf("%s：MODEL_LOG 比基线多 %d 条请求: %s", when, n, k.ModelStub.Requests()[k.modelBase].BodyText)
 	}
 }
 
@@ -420,21 +418,6 @@ func materialBody(t *testing.T, materials, name string) string {
 		}
 	}
 	return ""
-}
-
-// noModelCallsBeyondItemSummaries 是 `$CLS_LOG`、`$MODEL_LOG` 行数与基线相同的断言，唯一的放宽是 kernel/summaries 的一句话摘要
-// （设计 §6.3：任何 open 事项缺 summary 且配了生成端点时由内核起草，与来源规则、routine 的执行路径无关）。
-// 新增的 MODEL_LOG 请求必须全部是这类草稿且只针对 kind 的事项，CLS_LOG 与判断题一条都不许有。
-func (k *kit) noModelCallsBeyondItemSummaries(when, kind string) {
-	k.t.Helper()
-	if n := len(k.Cls.Batches()) - k.clsBase; n != 0 {
-		k.t.Errorf("%s：CLS_LOG 比基线多 %d 条请求", when, n)
-	}
-	for _, r := range k.ModelStub.Requests()[k.modelBase:] {
-		if baseline.IsJudgeRequest(r) || !strings.Contains(r.BodyText, "写一句话摘要") || !strings.Contains(r.BodyText, `\"kind\":\"`+kind+`\"`) {
-			k.t.Errorf("%s：MODEL_LOG 出现 %s 执行路径上的模型请求: %s", when, kind, r.BodyText)
-		}
-	}
 }
 
 // alignClock 等到内核时钟（真实时间加测试时钟偏移）落在某分钟的前 20 秒内，使随后约 40 秒的计数断言

@@ -14,17 +14,21 @@ import (
 // 裁剪方式（Trace.Mode）。
 const (
 	ModeNone          = "none"            // 未超预算，原样送出
+	ModeQuote         = "quote_dropped"   // 省略正文尾部的引用回复后已在预算内
 	ModeHeadTail      = "head_tail"       // 单段正文：留开头 3/4 与结尾 1/4，中间写明省略的字符数
 	ModeNewest        = "newest_messages" // 聚合消息：从最新一条往前整条保留，更早的整条省略
 	ProposalBodyChars = 4000              // 事项正文的字符上限（§9.3）
 )
 
-// Source 是一次调用的资料：Body 是正文（含摘要与链接），Messages 是聚合事件的消息（每条一个整体，旧在前），
-// Suffix 是随资料附上的未关闭事项清单，不被裁剪，但计入预算。
+// Source 是一次调用的资料：Body 是正文，Quote 是正文尾部引用的往来邮件（超预算时最先整段省略），
+// Messages 是聚合事件的消息（每条一个整体，旧在前；MessagesLabel 非空时作为它们的标题行），
+// Suffix 是随资料附上的短段（如收件人、链接），不被裁剪，但计入预算。
 type Source struct {
-	Body     string
-	Messages []string
-	Suffix   string
+	Body          string
+	Quote         string
+	Messages      []string
+	MessagesLabel string
+	Suffix        string
 }
 
 // Trace 是一次裁剪的留痕：实际送出的字符数、裁剪前的字符数与方式。
@@ -50,11 +54,18 @@ func messagesMarker(n int) string {
 	return fmt.Sprintf(domain.T("[省略更早的 %d 条消息]", "[%d earlier messages omitted]"), n)
 }
 
-// join 按送出时的顺序拼出完整资料：正文、各条消息各占一行、清单另起一段。
-func join(body string, msgs []string, suffix string) string {
-	parts := make([]string, 0, len(msgs)+1)
+func quoteMarker(n int) string {
+	return fmt.Sprintf(domain.T("[省略引用的往来邮件 %d 个字符]", "[%d characters of quoted earlier mail omitted]"), n)
+}
+
+// join 按送出时的顺序拼出完整资料：正文（含引用）、消息标题与各条消息各占一行、短段另起一段。
+func join(body string, msgs []string, label, suffix string) string {
+	parts := make([]string, 0, len(msgs)+2)
 	if body != "" {
 		parts = append(parts, body)
+	}
+	if len(msgs) > 0 && label != "" {
+		parts = append(parts, label)
 	}
 	parts = append(parts, msgs...)
 	out := strings.Join(parts, "\n")
@@ -64,15 +75,30 @@ func join(body string, msgs []string, suffix string) string {
 	return strings.TrimSpace(out)
 }
 
+// withQuote 把引用接在正文后面。
+func withQuote(body, quote string) string {
+	if quote == "" {
+		return body
+	}
+	return strings.TrimSpace(body + "\n" + quote)
+}
+
 // Fit 把资料裁到 max 个字符以内（max 不大于 0 表示不设预算）。先于它的外发范围裁剪由调用方完成。
+// 超预算时先整段省略引用的往来邮件，仍超再按单段或聚合消息的规则裁正文。
 func Fit(s Source, max int) Result {
-	s.Body, s.Suffix = strings.TrimSpace(s.Body), strings.TrimSpace(s.Suffix)
-	full := join(s.Body, s.Messages, s.Suffix)
+	s.Body, s.Quote, s.Suffix = strings.TrimSpace(s.Body), strings.TrimSpace(s.Quote), strings.TrimSpace(s.Suffix)
+	full := join(withQuote(s.Body, s.Quote), s.Messages, s.MessagesLabel, s.Suffix)
 	orig := count(full)
 	if max <= 0 || orig <= max {
 		return Result{full, Trace{orig, orig, ModeNone}}
 	}
-	// 清单不裁，先从预算里扣掉；留出至少四分之一给资料本身，免得清单把资料挤没。
+	if s.Quote != "" {
+		s.Body = withQuote(s.Body, quoteMarker(count(s.Quote)))
+		if t := join(s.Body, s.Messages, s.MessagesLabel, s.Suffix); count(t) <= max {
+			return Result{t, Trace{count(t), orig, ModeQuote}}
+		}
+	}
+	// 短段不裁，先从预算里扣掉；留出至少四分之一给资料本身，免得短段把资料挤没。
 	room := max
 	if s.Suffix != "" {
 		room = max - count(s.Suffix) - 2
@@ -80,7 +106,11 @@ func Fit(s Source, max int) Result {
 	room = max4(room, max/4)
 	var text, mode string
 	if len(s.Messages) > 0 {
-		text, mode = fitMessages(s.Body, s.Messages, room), ModeNewest
+		msgs := s.Messages
+		if s.MessagesLabel != "" { // 标题行随消息一起计入，放在保留下来的消息前面
+			room -= count(s.MessagesLabel) + 1
+		}
+		text, mode = fitMessages(s.Body, msgs, s.MessagesLabel, max4(room, 1)), ModeNewest
 	} else {
 		text, mode = headTail(s.Body, room), ModeHeadTail
 	}
@@ -115,7 +145,7 @@ func headTail(s string, max int) string {
 
 // fitMessages 聚合消息：正文头部（至多占一半）照单段规则裁，消息从最新一条往前整条保留，放不下的更早的整条省略并写明条数。
 // 最新一条单条就放不下时仍要送它：按单段规则裁这一条，不能一条都不送。
-func fitMessages(body string, msgs []string, max int) string {
+func fitMessages(body string, msgs []string, label string, max int) string {
 	if count(body) > max/2 {
 		body = headTail(body, max/2)
 	}
@@ -131,21 +161,24 @@ func fitMessages(body string, msgs []string, max int) string {
 		if need > left {
 			if len(keep) == 0 {
 				keep = append(keep, headTail(msgs[i], max4(left-1, 1)))
-				return compose(body, msgs[:i], keep)
+				return compose(body, label, msgs[:i], keep)
 			}
-			return compose(body, msgs[:i+1], keep)
+			return compose(body, label, msgs[:i+1], keep)
 		}
 		left -= need
 		keep = append(keep, msgs[i])
 	}
-	return compose(body, nil, keep)
+	return compose(body, label, nil, keep)
 }
 
-// compose 把正文、省略行与保留的消息（keep 是新到旧）按原顺序拼起来；dropped 是被省略的更早的消息。
-func compose(body string, dropped, keep []string) string {
+// compose 把正文、消息标题、省略行与保留的消息（keep 是新到旧）按原顺序拼起来；dropped 是被省略的更早的消息。
+func compose(body, label string, dropped, keep []string) string {
 	var lines []string
 	if body != "" {
 		lines = append(lines, body)
+	}
+	if label != "" {
+		lines = append(lines, label)
 	}
 	if len(dropped) > 0 {
 		lines = append(lines, messagesMarker(len(dropped)))

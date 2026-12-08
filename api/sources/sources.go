@@ -894,8 +894,8 @@ func (a *api) outboundPreview(w http.ResponseWriter, r *http.Request, p *core.Pr
 				return err
 			}
 		}
-		rcpt, err := inbound.Recipients(tx, ev.ID)
-		out = inbound.OutboundPreview(ev, rcpt)
+		hs, err := inbound.ReadHeaders(tx, ev.ID)
+		out = inbound.OutboundPreview(ev, hs)
 		return err
 	}); err != nil {
 		return err

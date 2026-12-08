@@ -19,13 +19,12 @@ func (e *env) setPaused(on bool) {
 	}
 }
 
-// 暂停模型（§8.7）：两个端点都配着，规则判不了的事件记未判定，原因 models_paused（不是 model_unavailable），零模型请求；
+// 暂停模型（§8.7）：判断端点配着，规则判不了的事件记未判定，原因 models_paused（不是 model_unavailable），零模型请求；
 // 规则照常；暂停期间不自动重判；恢复后新事件立即被判断。
 func TestPausedModelsLeaveEventUnjudgedAsPaused(t *testing.T) {
 	e := newEnv(t, true)
 	e.svc.o.Now = e.Now
 	e.screen(0.9)
-	e.draft(`{"title":"恢复后起草","kind":"task"}`)
 	e.setPaused(true)
 
 	e.emit("src_x", "other", ev("p1", "thing.happened", "暂停期间的事件", nil))
@@ -43,8 +42,8 @@ func TestPausedModelsLeaveEventUnjudgedAsPaused(t *testing.T) {
 	if d := e.events("src_x")[0]; d.Disposition != domain.DispositionUnjudged || d.Rejudges != 0 {
 		t.Fatalf("paused backlog must not be rejudged while paused: %+v", d)
 	}
-	if n, m := len(e.cls.Batches()), len(e.stub.Requests()); n != 0 || m != 0 {
-		t.Fatalf("paused models were called: judge %d, generate %d", n, m)
+	if n := e.calls(); n != 0 {
+		t.Fatalf("paused models were called %d times", n)
 	}
 
 	e.setPaused(false)
@@ -70,7 +69,7 @@ func TestBacklogScoreAndRejudgeRefusedWhilePaused(t *testing.T) {
 	if _, err := e.rejudge("", 0); code(err) != domain.CodeModelsPaused {
 		t.Fatalf("rejudge while paused: %v", err)
 	}
-	if e.count(domain.DispositionUnjudged)+e.count(domain.DispositionExpired) != 2 || len(e.cls.Batches()) != 0 || len(e.stub.Requests()) != 0 {
+	if e.count(domain.DispositionUnjudged)+e.count(domain.DispositionExpired) != 2 || e.calls() != 0 {
 		t.Fatal("a refused call changed the backlog or reached the model")
 	}
 	e.setPaused(false)

@@ -67,7 +67,7 @@ func TestChatMentionQueuesUrgentWithoutModel(t *testing.T) {
 		t.Errorf("no model may be asked: %d questions", len(qs))
 		return model.JudgeResult{Healthy: true}
 	}}
-	e := setupUnifiedJudgeEnv(t, cls, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	e.setPaused(true)
 	ingestOne(t, e, "src_chat", "chat", "ev_at", "chat.mention", "@helper fixed")
 	ingestOne(t, e, "src_chat", "chat", "ev_msg", "chat.message", "lunch?")
@@ -100,7 +100,7 @@ func TestChatMentionQueuesUrgentWithoutModel(t *testing.T) {
 // travel with it (§9.3): the conversation of a chat source is the chat named by subject, whoever answers in it. The
 // batch run lists them under the event as well.
 func TestChatSessionItemsIgnoreKeysAndSender(t *testing.T) {
-	e, cls, _ := sessionEnv(t, "yes")
+	e, cls := sessionEnv(t)
 	chatMessage(t, e, "ev_bob", "Group", "ou_bob", "it is on", []string{"k:msg:9"}, e.now, "pending", "")
 	if err := e.svc.Process(bg); err != nil {
 		t.Fatal(err)
@@ -131,11 +131,11 @@ func TestChatSessionItemsIgnoreKeysAndSender(t *testing.T) {
 }
 
 // A reply that did not attach to an item (the original message became none) carries the message it continues as
-// reply_to, with a note on question 1 not to drop a short answer; question 2 gets no note. When an endpoint gets only
-// meta, neither the replied-to text nor the note is sent (§14.14).
+// reply_to, with a note on both questions not to judge a short answer apart from it. When an endpoint gets only meta,
+// neither the replied-to text nor the note is sent (§14.14).
 func TestReplyCarriesRepliedToMessage(t *testing.T) {
 	for _, metaOnly := range []bool{false, true} {
-		e, cls, chat := sessionEnv(t, "yes")
+		e, cls := sessionEnv(t)
 		if metaOnly {
 			e.outbound("src_chat", registry.ScopeMeta, "")
 		}
@@ -152,11 +152,6 @@ func TestReplyCarriesRepliedToMessage(t *testing.T) {
 					t.Fatalf("meta-only scope must not send the replied-to message: %s / %q", q.Input, q.Criteria)
 				}
 			}
-			for _, r := range chat.calls {
-				if strings.Contains(r.User, "Deploy failed") {
-					t.Fatalf("meta-only scope must not send the replied-to message to the chat endpoint: %s", r.User)
-				}
-			}
 			continue
 		}
 		var in struct {
@@ -171,8 +166,8 @@ func TestReplyCarriesRepliedToMessage(t *testing.T) {
 		if string(q1.Input) != string(q2.Input) {
 			t.Fatalf("both questions share one input: %s / %s", q1.Input, q2.Input)
 		}
-		if !strings.Contains(q1.Criteria, "reply_to") || strings.Contains(q2.Criteria, "reply_to") {
-			t.Fatalf("only question 1 gets the reply note: %q / %q", q1.Criteria, q2.Criteria)
+		if !strings.Contains(q1.Criteria, "reply_to") || !strings.Contains(q2.Criteria, "reply_to") {
+			t.Fatalf("both questions get the reply note: %q / %q", q1.Criteria, q2.Criteria)
 		}
 	}
 }

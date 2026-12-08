@@ -246,7 +246,7 @@ $APA delegate --parent "$ITEM" --assignee work-host.cli --title fwd-child > "$OU
 			t.Fatalf("退回的消息应成为新的建议事项: %+v", ev)
 		}
 		eq(t, "建议事项的 phase", f.phase(ev.Item), "proposed")
-		for _, r := range f.ModelStub.Requests() {
+		for _, r := range f.Cls.Batches() {
 			if strings.Contains(r.BodyText, "ACCMAIN") && strings.Contains(r.BodyText, mark) {
 				t.Errorf("内容不应进入任何运行提示词: %s", r.BodyText)
 			}

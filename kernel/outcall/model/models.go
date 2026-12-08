@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 )
 
 const (
@@ -21,22 +20,20 @@ const (
 	maxListBody = 1 << 20
 )
 
-// ListModels 取端点的模型列表：GET <base>/models，读 data[].id 或 models[].name（设计 §4.1 "设置 › 模型"）。
-// protocol 是生成端点的协议，决定默认版本前缀、鉴权头与分页参数（同 Complete）。判断端点传空串。
-// 请求只带鉴权头，不带任何账本内容。返回去重排序后的 id，至多 MaxModels 个，超出时 truncated 为真。
+// ListModels 取判断端点的模型列表：GET <base>/models，读 data[].id 或 models[].name（设计 §4.1 "设置 › 模型"）。
+// base 是接口根（chat-logprobs 是端点 URL，system-one 是 SystemOneBase）；路径为空时补 /v1。
+// 请求只带 Bearer 鉴权头，不带任何账本内容。返回去重排序后的 id，至多 MaxModels 个，超出时 truncated 为真。
 // 非 2xx 返回 *StatusError；超时返回 ErrTimeout；响应不是模型列表返回 ErrBadResponse。
-func (c *Client) ListModels(ctx context.Context, url, key, protocol string) (ids []string, truncated bool, err error) {
+func (c *Client) ListModels(ctx context.Context, base, key string) (ids []string, truncated bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, ModelsTimeout)
 	defer cancel()
-	target := endpointBase(url, protocol) + "/models"
-	if w, ok := wires[policy.GenerateProtocol(protocol)]; ok && w.listQuery != "" {
-		target += w.listQuery
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listBase(base)+"/models", nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("model: bad endpoint url: %w", scrub(err, key))
 	}
-	setAuth(req.Header, protocol, key)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	hc := c.HTTP
 	if hc == nil {
 		hc = &http.Client{}
@@ -56,7 +53,7 @@ func (c *Client) ListModels(ctx context.Context, url, key, protocol string) (ids
 	if len(raw) > maxListBody {
 		return nil, false, fmt.Errorf("%w: body exceeds %d bytes", ErrBadResponse, maxListBody)
 	}
-	// 生成端点给 data[].id 或 models[].name（内容生成协议可能带 models/ 前缀）；system-one 判断接口给 models[].name。
+	// 兼容接口给 data[].id；system-one 判断接口给 models[].name。
 	var out struct {
 		Data *[]struct {
 			ID string `json:"id"`
@@ -75,11 +72,7 @@ func (c *Client) ListModels(ctx context.Context, url, key, protocol string) (ids
 		}
 	} else {
 		for _, m := range *out.Models {
-			n := m.Name
-			if protocol == policy.ProtocolGenerateContent {
-				n = strings.TrimPrefix(n, "models/")
-			}
-			names = append(names, n)
+			names = append(names, m.Name)
 		}
 	}
 	seen := map[string]bool{}
@@ -97,4 +90,18 @@ func (c *Client) ListModels(ctx context.Context, url, key, protocol string) (ids
 		ids = []string{}
 	}
 	return ids, false, nil
+}
+
+// listBase 规范化接口根：去掉末尾斜杠与误粘贴的 /models；路径为空时补上默认版本前缀 /v1，已带前缀时原样保留。
+func listBase(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.TrimRight(raw, "/")
+	}
+	p := strings.TrimRight(strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/models"), "/")
+	if p == "" {
+		p = "/v1"
+	}
+	u.Path, u.RawPath = p, ""
+	return strings.TrimRight(u.String(), "/")
 }

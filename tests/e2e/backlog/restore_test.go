@@ -67,9 +67,6 @@ func TestBacklogRestoreFlow(t *testing.T) {
 	k.Cls.SetDefaultPYes(0.05) // 新级联：低于不确定带下限，分类端点直接按否并留下判断记录
 	k.Cls.PYes(modelstub.Key{Contains: "ignored 1"}, 0.95)
 	k.Cls.PYes(modelstub.Key{Contains: "ignored 2"}, 0.95) // 一部分放回的事件分数高，会进入建议流并受每日上限约束
-	yes := true
-	k.ModelStub.Judge(modelstub.ChatJudge{Answer: "yes", Sufficient: &yes})
-	k.ModelStub.SetDefault(modelstub.Reply{Content: draftReply})
 
 	var (
 		win         struct{ From, To string }
@@ -163,7 +160,7 @@ func TestBacklogRestoreFlow(t *testing.T) {
 			}
 		}
 		if len(k.inboundSince(seq0)) != 0 || len(k.eventRequests()) != 0 || len(stillIgnored()) != len(oldCascade)+len(controls) {
-			for _, r := range k.modelLog() {
+			for _, r := range k.clsLog() {
 				t.Logf("MODEL 请求: %.600s", plain(r.BodyText))
 			}
 			t.Fatalf("预览写了处置 Event、调了模型或改了处置: 请求=%d ignored=%d want %d", len(k.eventRequests()), len(stillIgnored()), len(oldCascade)+len(controls))
@@ -347,11 +344,6 @@ func TestBacklogRestoreFlow(t *testing.T) {
 		for _, b := range k.clsLog() {
 			if strings.Contains(plain(b.BodyText), "Old cascade ignored") {
 				t.Fatal("判断端点收到了 restored 事件的判断题")
-			}
-		}
-		for _, r := range k.judgeRequests() {
-			if strings.Contains(plain(r.BodyText), "Old cascade ignored") {
-				t.Fatal("对话端点收到了 restored 事件的判断题")
 			}
 		}
 	})

@@ -9,24 +9,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/budget"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
-
-// genBudget 把写作预算设成 n 个字符（折成 token：1.5 字符一个，n 取 1.5 的整数倍时折算无余数）。
-func (e *env) genBudget(n int) {
-	e.t.Helper()
-	err := e.st.Update(bg, func(tx *store.Tx) error {
-		_, err := policy.Update(tx, owner.Actor, "budget", func(p *policy.Policy) error {
-			p.GenerateEndpoint.MaxMaterialTokens = policy.TokensOfChars(n)
-			return nil
-		})
-		return err
-	})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-}
 
 // materialOf 读事件处置 Event 载荷里的 material。
 func (e *env) materialOf(evID string) *budget.Trace {
@@ -75,7 +59,6 @@ func TestLongBodyIsKeptWholeInLedgerAndCappedOnItemBody(t *testing.T) {
 func TestMidBodyIsCopiedWhole(t *testing.T) {
 	e := newEnv(t, true)
 	e.screen(0.95)
-	e.draft(`{"title":"中等邮件","summary":"s","kind":"task","reason":"r"}`)
 	body := numbered(3000)
 	e.emit("src_x", "other", ev("mid1", "mail.received", "中等邮件", map[string]any{"detail": body}))
 	d := e.events("src_x")[0]
@@ -88,12 +71,12 @@ func TestMidBodyIsCopiedWhole(t *testing.T) {
 func TestOutboundPreviewAppliesScope(t *testing.T) {
 	body := numbered(20000)
 	ev := domain.SourceEvent{ID: "sev_o9", SourceID: "src_x", Type: "x.obd", Subject: "范围先于预算", Detail: body, Link: "https://example.test/a"}
-	pv := OutboundPreview(ev, "")
+	pv := OutboundPreview(ev, Headers{})
 	full, excerpt, meta := pv["full"], pv["excerpt"], pv["meta"]
 	if len([]rune(full.Material)) < 10000 {
 		t.Fatalf("full preview too short: %d", len([]rune(full.Material)))
 	}
-	if !strings.HasPrefix(excerpt.Material, body[:100]) || len([]rune(excerpt.Material)) > 600 {
+	if !strings.HasPrefix(excerpt.Material, "[正文]\n"+body[:100]) || len([]rune(excerpt.Material)) > 600 {
 		t.Fatalf("excerpt preview = %d chars", len([]rune(excerpt.Material)))
 	}
 	if meta.Material != "" || meta.Subject != "范围先于预算" {

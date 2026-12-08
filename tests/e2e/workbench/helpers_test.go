@@ -285,7 +285,7 @@ func (k *kit) findItem(title string) string {
 	return ""
 }
 
-// probeStubs 向两个替身各发一次测试请求（ACT-ENV-04、05 的 curl）。
+// probeStubs 向判断端点替身发一次测试请求（ACT-ENV-04 的 curl）。
 func (k *kit) probeStubs() {
 	k.t.Helper()
 	post := func(u, body string) {
@@ -296,5 +296,4 @@ func (k *kit) probeStubs() {
 		resp.Body.Close()
 	}
 	post(k.Cls.URL(), `{"protocol":"probability-judgment/1","questions":[{"id":"q1","question":"是吗","criteria":"c","input":{"k":"v"}}]}`)
-	post(k.ModelStub.URL()+"/chat/completions", `{"model":"acc-model","messages":[{"role":"user","content":"ping"}]}`)
 }

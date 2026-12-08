@@ -391,22 +391,12 @@ func (k *kit) askedWhether(subject string) int {
 	return n
 }
 
-// chatJudge 配 MODEL_STUB 的判断题作答（对话端点，题目内容含 subject）。
-func (k *kit) chatJudge(subject, answer string, sufficient bool) {
-	k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: subject}, Answer: answer, Sufficient: &sufficient})
-}
+// modelLines 是判断端点替身日志（CLS_LOG）的当前行数。
+func (k *kit) modelLines() int { return len(k.Cls.Batches()) }
 
-// modelLines 是两份模型替身日志（CLS_LOG、MODEL_LOG）的当前总行数。
-func (k *kit) modelLines() int { return len(k.Cls.Batches()) + len(k.ModelStub.Requests()) }
-
-// modelAbout 数两份模型替身里含 text 的请求数。
+// modelAbout 数判断端点替身里含 text 的请求数。
 func (k *kit) modelAbout(text string) int {
 	n := 0
-	for _, r := range k.ModelStub.Requests() {
-		if strings.Contains(r.BodyText, text) {
-			n++
-		}
-	}
 	for _, b := range k.Cls.Batches() {
 		if strings.Contains(b.BodyText, text) {
 			n++
@@ -532,17 +522,6 @@ func (k *kit) judgment(ev SrcEvent) Judgment {
 		k.t.Fatal(err)
 	}
 	return j
-}
-
-// judgeRequests 数 MODEL_STUB 收到的、题目含 subject 的判断题请求（对话端点的重答）。
-func (k *kit) judgeRequests(subject string) int {
-	n := 0
-	for _, r := range k.ModelStub.Requests() {
-		if baseline.IsJudgeRequest(r) && strings.Contains(r.BodyText, subject) {
-			n++
-		}
-	}
-	return n
 }
 
 // suggestions 是建议流里的事项 id（apa inbox 的 suggestions）。

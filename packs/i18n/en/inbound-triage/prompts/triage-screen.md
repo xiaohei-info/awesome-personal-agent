@@ -1,23 +1,26 @@
 ---
 agent: judge
 question_type: yes_no
-answer_by: [classifier, chat]
-band: {low: 0.15, high: 0.60}
+answer_by: [classifier]
+band: {low: 0.22, high: 0.55}
 on_undecided: yes
 criteria: |
-  Standard (shared by all sources): answer "yes" for events the user needs to know about, follow up, reply to, approve or decide, or that bring real progress, change or risk to the user's unfinished work or personal matters; answer "no" for pure ads and marketing, mass promotions, general news other than automatic bill receipts, pure small talk, and matters already settled on the spot in this conversation or rejected by the user. Better not to miss something that really needs doing: when unsure, do not force a "no".
+  Standard (shared by all sources): answer "yes" when the event needs the user to know, reply, review, approve, decide or follow up, or brings real progress, change, a blocker or risk to the user's unfinished work or personal matters; answer "no" for broadcasts, promotions, routine notices and small talk that are unrelated to the user and ask nothing of them.
 
-  ### 1. Worth entering the processing queue ("yes")
-  - Things others asked the user to do, or that wait for the user to reply, confirm, review, approve or decide (mail, code-hosting comments and issues, instant-message mentions or follow-up questions, to-dos mentioned in a conversation).
-  - Messages with new progress, changes, blockers or risks on items the user is working on.
-  - Bills, payments, contracts, renewals, unusual sign-ins, schedules, or important notices.
-  - Commitments, follow-up to-dos or leads mentioned in a captured conversation that are not done yet or need separate follow-up.
+  ### 1. Answer "yes"
+  1. Someone asks the user to do something, names or chases the user, and waits for the user to reply, confirm, review, approve or decide (mail, instant messages, code-hosting comments and issues).
+  2. On code hosting, a review is requested from the user (review_requested), or changes are requested on the user's pull request (changes requested), or a review comment blocks the merge.
+  3. The same matter as an in-flight item of the same conversation or the replied-to message, bringing new progress, a change, a blocker or a risk.
+  4. Bills, payments, contracts, renewals, unusual sign-ins, schedule changes, and other important notices the user has to handle or know about.
 
-  ### 2. Can be ignored ("no")
-  - Obvious ads, marketing, bulk news, and community or subscription broadcasts unrelated to the user.
-  - Pure greetings and chat, emoji floods, group messages with nothing substantive.
-  - Things fully finished and verified on the spot in the conversation, or that the user clearly rejected.
-timeout: 90s
+  ### 2. Answer "no"
+  1. Ads, marketing, bulk news, and community or subscription broadcasts unrelated to the user.
+  2. Routine broadcasts from bots and system accounts (sender_type bot or app in the conversation meta, or a noreply-style automatic sender), such as builds passing, deployments finished, routine daily or weekly reports; unless they name the user or report a failure or blocker on something the user owns.
+  3. Greetings and chat, emoji floods, group messages with nothing substantive; group discussions and task splits that name or copy other people and do not involve the user.
+  4. One-time verification codes, alerts that already recovered, echo notices of pull requests already merged or closed.
+
+  ### 3. Calibration
+  Judge the event's relation to the user only from the facts in it: give a clear yes or no when the evidence is clear; give a middling confidence only when both readings hold up and the material really is not enough. A short body does not mean unimportant (a review request is often just a title), and a long or urgent-sounding message does not mean it concerns the user.
 ---
 Does the user need to know about or handle this source event?
 

@@ -65,38 +65,3 @@ func (e *Env) clsBatch(t *testing.T, qs [][2]string) map[string]float64 {
 	}
 	return got
 }
-
-func (e *Env) judgeChat(text string, logprobs bool) map[string]any {
-	req := map[string]any{"model": "acc-model", "messages": []map[string]string{{"role": "user", "content": text}},
-		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "judge",
-			"schema": map[string]any{"type": "object", "properties": map[string]any{"answer": map[string]any{"type": "string"}, "sufficient": map[string]any{"type": "boolean"}}}}}}
-	if logprobs {
-		req["logprobs"] = true
-	}
-	return req
-}
-
-func (e *Env) genChat(text string) map[string]any {
-	return map[string]any{"model": "acc-model", "messages": []map[string]string{{"role": "user", "content": text}}}
-}
-
-func (e *Env) chatRaw(t *testing.T, req map[string]any) string {
-	t.Helper()
-	_, body := e.post(t, e.ModelStub.URL()+"/chat/completions", req)
-	return body
-}
-
-func (e *Env) chatContent(t *testing.T, req map[string]any) string {
-	t.Helper()
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal([]byte(e.chatRaw(t, req)), &out); err != nil || len(out.Choices) == 0 {
-		t.Fatalf("MODEL_STUB 响应不可解析: %v", err)
-	}
-	return out.Choices[0].Message.Content
-}

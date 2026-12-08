@@ -30,10 +30,9 @@ export const inProgress = () => {
   return s > 0 && s < 4;
 };
 
-/** 模型的现状：有没有打分模型、有没有任何模型、是否暂停（GET /settings/model-endpoints）。 */
+/** 模型的现状：有没有打分模型（内核唯一的模型端点）、是否暂停（GET /settings/model-endpoints）。 */
 export interface Models {
   judge: boolean;
-  any: boolean;
   paused: boolean;
 }
 
@@ -110,7 +109,7 @@ export function BacklogFlow({ total, models, onChanged, ignoreAll }: { total: nu
         <p className="big">{t.left(left)}</p>
         {models.paused ? (
           <p><button className="primary" disabled>{t.release}</button> <span className="sub">{t.paused}</span> {resume}</p>
-        ) : !models.any ? (
+        ) : !models.judge ? (
           <p><button className="primary" disabled>{t.release}</button> <span className="sub">{t.noModel}</span> <Link to="/settings/models">{t.connectModel}</Link></p>
         ) : (
           <button className="primary" disabled={busy} onClick={() => call<{ requeued: number; deferred: number }>("/source-events/rejudge", (r) => ({ ...p, step: 4, release: r }))}>{t.release}</button>

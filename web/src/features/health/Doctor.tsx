@@ -57,7 +57,7 @@ function useSay(): (code: DoctorCode, data?: DoctorData) => string {
   };
 }
 
-/** 对象的显示名：来源用来源名，端点叫「写作模型」「打分模型」，能力包与渠道走词表。 */
+/** 对象的显示名：来源用来源名，判断端点叫「打分模型」，能力包与渠道走词表。 */
 function useSubject(): (check: string, d: DoctorDetail) => string {
   const t = useT(strings);
   const label = useLabel();

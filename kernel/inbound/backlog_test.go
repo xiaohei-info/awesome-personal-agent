@@ -31,22 +31,22 @@ func TestRejudgeAfterModelRecovers(t *testing.T) {
 			t.Fatalf("%s: %+v", id, x)
 		}
 	}
-	if err := e.svc.Rejudge(bg); err != nil || len(e.stub.Requests()) != 0 {
-		t.Fatalf("no endpoint: err=%v requests=%d", err, len(e.stub.Requests()))
+	if err := e.svc.Rejudge(bg); err != nil || e.calls() != 0 {
+		t.Fatalf("no endpoint: err=%v requests=%d", err, e.calls())
 	}
 
 	e.configureModel()
 	e.cls.SetFault(modelstub.ClsFault{Status: 503})
-	e.stub.SetDefault(modelstub.Reply{Status: 500})
 	if err := e.svc.Rejudge(bg); err != nil {
 		t.Fatal(err)
 	}
 	got := e.byID("src_m")
-	if n := len(e.stub.Requests()); n != 2 || got["m1"].Rejudges != 1 || got["m1"].Disposition != domain.DispositionUnjudged || got["m2"].Rejudges != 0 {
+	n := e.calls()
+	if n == 0 || got["m1"].Rejudges != 1 || got["m1"].Disposition != domain.DispositionUnjudged || got["m2"].Rejudges != 0 {
 		t.Fatalf("probe should stop after the first failure: requests=%d %+v", n, got)
 	}
-	if err := e.svc.Rejudge(bg); err != nil || len(e.stub.Requests()) != 2 {
-		t.Fatalf("backoff not honoured: requests=%d", len(e.stub.Requests()))
+	if err := e.svc.Rejudge(bg); err != nil || e.calls() != n {
+		t.Fatalf("backoff not honoured: requests %d -> %d", n, e.calls())
 	}
 
 	e.cls.Reset()
@@ -129,7 +129,7 @@ func TestRejudgeOffLeavesBacklogUntouched(t *testing.T) {
 			t.Fatalf("%s touched while rejudge is off: %+v", id, x)
 		}
 	}
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := e.calls(); n != 0 {
 		t.Fatalf("model called %d times", n)
 	}
 }

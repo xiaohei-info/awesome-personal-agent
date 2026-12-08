@@ -61,7 +61,9 @@ func assetPaths(html string) (out []string) {
 func assertChatLogprobs(t *testing.T, f *fx) {
 	t.Helper()
 	f.reset()
-	b, _ := json.Marshal(map[string]any{"judge_endpoint": map[string]any{"url": f.ModelStub.URL(), "protocol": "chat-logprobs", "model": "acc-model", "locality": "local"}})
+	lp := modelstub.NewAt("127.0.0.1:0") // chat-logprobs 是对话补全端点：判断端点替身讲 probability-judgment/1，换算路径另起一个对话替身
+	t.Cleanup(lp.Close)
+	b, _ := json.Marshal(map[string]any{"judge_endpoint": map[string]any{"url": lp.URL(), "protocol": "chat-logprobs", "model": "acc-model", "locality": "local"}})
 	r := f.Web("PUT", "/v1/settings/model-endpoints", string(b))
 	if r.Code >= 400 && r.Code < 500 {
 		after := f.webOK("GET", "/settings/model-endpoints", "", 200)
@@ -74,8 +76,8 @@ func assertChatLogprobs(t *testing.T, f *fx) {
 		t.Fatalf("PUT chat-logprobs: HTTP %d %s", r.Code, r.Body)
 	}
 	defer f.setJudge(nil)
-	f.ModelStub.Judge(modelstub.ChatJudge{Key: key("jdp-lp-a"), PYes: pf(0.8320)})
-	f.ModelStub.Judge(modelstub.ChatJudge{Key: key("jdp-lp-b"), PYes: pf(0.5)})
+	lp.Judge(modelstub.ChatJudge{Key: key("jdp-lp-a"), PYes: pf(0.8320)})
+	lp.Judge(modelstub.ChatJudge{Key: key("jdp-lp-b"), PYes: pf(0.5)})
 	a := f.write(ev{Subject: "jdp-lp-a", ID: "jdp-lp-a"})[0]
 	_, ja := f.judgmentOf(a)
 	eq(t, "probability_source", ja.Levels[0].ProbabilitySource, "logprobs")

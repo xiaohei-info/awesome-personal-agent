@@ -43,9 +43,6 @@ const KindGuideline = "guideline"
 // EvRevisionRejected 记 proposed 修订被拒绝。它不在对外稳定类型表内（§10.1），只供审计与回放。
 const EvRevisionRejected = "material.revision_rejected"
 
-// EvRevisionSummarized 记一条修订写入了变更摘要。同样不在对外稳定类型表内，只供审计。
-const EvRevisionSummarized = "material.revision_summarized"
-
 // builtinKinds 是内置 kind；能力包的 material_kinds 经 RegisterWith 的 PackSource 扩展。
 var builtinKinds = []string{"minutes", "reference", "worknote", "requirement", "design", KindGuideline}
 
@@ -520,7 +517,7 @@ type Result struct {
 	State    string `json:"state"`
 }
 
-// Register 登记 material.commit、material.link、revision.confirm、revision.reject、material.revert、revision.summarize，kind 只接受内置集合。
+// Register 登记 material.commit、material.link、revision.confirm、revision.reject、material.revert，kind 只接受内置集合。
 func Register(x *command.Executor) error { return RegisterWith(x, nil) }
 
 // RegisterWith 同 Register；src 里能力包声明的 material_kinds 也接受，默认写入策略取包声明（Web 按 kind 设置的优先）。
@@ -528,7 +525,7 @@ func Register(x *command.Executor) error { return RegisterWith(x, nil) }
 // 档位（§14.3）：commit、link 是一档（生效还是留待确认见 writeMode）；confirm 与 reject 是二档，规范类是 3a（规范生效）；
 // revert 与改材料信息是 3a。observer 得到 4（范围外）。
 func RegisterWith(x *command.Executor, src PackSource) error {
-	for _, sp := range []command.Spec{commit(src), confirm(), reject(), revert(), summarize(), link(src), update(src)} {
+	for _, sp := range []command.Spec{commit(src), confirm(), reject(), revert(), link(src), update(src)} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}
@@ -888,67 +885,6 @@ func revert() command.Spec {
 				return nil, err
 			}
 			return Result{m.ID, nv.ID, StateCurrent}, nil
-		},
-	}
-}
-
-type summarizeIn struct {
-	ID      string `json:"id"` // 修订 id
-	Summary string `json:"summary"`
-}
-
-// summarize 写入修订的变更摘要（内核起草后以 system 身份调用，没有 HTTP 入口）。只写一次：已有摘要返回冲突。
-// 摘要不改修订内容与状态，也不触发生效。
-func summarize() command.Spec {
-	parse := func(in json.RawMessage) (summarizeIn, error) {
-		var v summarizeIn
-		return v, decode(in, &v)
-	}
-	return command.Spec{
-		Name: "revision.summarize", Action: authz.ActionReviseMaterial, Group: authz.GroupInternal,
-		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
-			v, err := parse(in)
-			if err != nil {
-				return authz.Object{}, err
-			}
-			o, _, _, err := revisionObject(tx, v.ID)
-			return o, err
-		},
-		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
-			v, err := parse(in)
-			if err != nil {
-				return err
-			}
-			if blank(v.Summary) {
-				return invalid("summary is required")
-			}
-			_, _, r, err := revisionObject(tx, v.ID)
-			if err != nil {
-				return err
-			}
-			if r.Summary != "" {
-				return conflict("revision already has a summary", "nothing to do")
-			}
-			return nil
-		},
-		Apply: func(c *command.Ctx) (any, error) {
-			v, err := parse(c.Input)
-			if err != nil {
-				return nil, err
-			}
-			_, m, r, err := revisionObject(c.Tx, v.ID)
-			if err != nil {
-				return nil, err
-			}
-			r.Summary = strings.TrimSpace(v.Summary)
-			if _, err := c.Tx.Exec("UPDATE revisions SET summary = ? WHERE id = ?", r.Summary, r.ID); err != nil {
-				return nil, err
-			}
-			if _, err := c.Emit(domain.Event{Type: EvRevisionSummarized, Object: m.ID, Reason: "revision summary drafted",
-				Payload: snapshot(m, r, nil)}); err != nil {
-				return nil, err
-			}
-			return Result{m.ID, r.ID, r.State}, nil
 		},
 	}
 }

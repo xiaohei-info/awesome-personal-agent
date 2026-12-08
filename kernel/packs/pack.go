@@ -131,25 +131,28 @@ type Prompt struct {
 type PromptMeta struct {
 	Agent        string `yaml:"agent"`
 	RunAs        string `yaml:"run_as"`
-	QuestionType string `yaml:"question_type"`
-	Choices      []any  `yaml:"choices"`
-	// ConfidenceThreshold 与 EscalateTo 是 v0.1 已移除的字段：只为识别并拒绝（C.7、C.11），通过校验的模板恒为空。
+	QuestionType string `yaml:"question_type"` // 判断型：只有 yes_no
+	// ConfidenceThreshold 与 EscalateTo 是 v0.1 已移除的字段，Choices、OutputSchema、RelayTo、Tools 随生成型与对话端点移除：
+	// 只为识别并拒绝、给出新写法（C.7、C.11），通过校验的模板恒为空。
 	ConfidenceThreshold *float64       `yaml:"confidence_threshold"`
 	EscalateTo          string         `yaml:"escalate_to"`
+	Choices             []any          `yaml:"choices"`
 	OutputSchema        map[string]any `yaml:"output_schema"`
-	AnswerBy            []string       `yaml:"answer_by"`    // 判断型：答题顺序；校验后缺省已按题型补全
-	Band                *Band          `yaml:"band"`         // yes_no 且含 classifier：不确定带；校验后两端都有值
-	OnUndecided         any            `yaml:"on_undecided"` // 判断型必填
+	RelayTo             string         `yaml:"relay_to"`
+	Tools               any            `yaml:"tools"`
+	AnswerBy            []string       `yaml:"answer_by"`    // 判断型：只有 classifier；校验后缺省已补全
+	Band                *Band          `yaml:"band"`         // 判断型：不确定带；校验后两端都有值
+	OnUndecided         any            `yaml:"on_undecided"` // 判断型必填：yes 或 no
 	SingleShot          bool           `yaml:"single_shot"`
 	Criteria            string         `yaml:"criteria"`
-	RelayTo             string         `yaml:"relay_to"` // 生成型：信息不足时接力的任务型模板
 	EventStats          string         `yaml:"event_stats"`
-	Timeout             string         `yaml:"timeout"`
-	Access              string         `yaml:"access"` // 已取消（2026-11-26）：工具档位取权限卡；只为旧包能照常加载（严格解码）保留这个键，读时忽略
-	Cwd                 string         `yaml:"cwd"`
-	ResultFields        []string       `yaml:"result_fields"`   // 任务型：spec 里要写全的字段，顶层键或 a[].b（§8.4）
-	ResultMaterial      bool           `yaml:"result_material"` // 任务型：结果是一条材料修订
-	Tools               any            `yaml:"tools"`           // 只为识别并拒绝"生成型声明工具"
+	// Timeout 已取消：判断的时限取判断端点的 timeout_ms，后台运行的取策略 background_run_timeout_sec（§13.6）；
+	// 只为旧包能照常加载（严格解码）保留这个键，读时忽略。
+	Timeout        string   `yaml:"timeout"`
+	Access         string   `yaml:"access"` // 已取消（2026-11-26）：工具档位取权限卡；只为旧包能照常加载（严格解码）保留这个键，读时忽略
+	Cwd            string   `yaml:"cwd"`
+	ResultFields   []string `yaml:"result_fields"`   // 任务型：spec 里要写全的字段，顶层键或 a[].b（§8.4）
+	ResultMaterial bool     `yaml:"result_material"` // 任务型：结果是一条材料修订
 
 	// DefaultInstruction 是任务型模板在实例没写 instruction 时交给运行者的默认内容要求（C.7）：随发行更新，不写进账本。
 	DefaultInstruction string `yaml:"default_instruction"`
@@ -410,7 +413,7 @@ func schemaChecker(checkSchema func(json.RawMessage) error) func(string, map[str
 func finish(p *Pack, files map[string][]byte, names []string, checkSchema func(json.RawMessage) error) (*Pack, error) {
 	got, err := finishAll(p, files, names, checkSchema)
 	if err != nil && p.Prompts == nil { // 出错时提示词还没读：规则部分的错误之外补上提示词的
-		if perr := loadParts(p, files, names, schemaChecker(checkSchema)); perr != nil {
+		if perr := loadParts(p, files, names); perr != nil {
 			err = fmt.Errorf("%w; %v", err, perr)
 		}
 	}
@@ -517,7 +520,7 @@ func finishAll(p *Pack, files map[string][]byte, names []string, checkSchema fun
 		}
 	}
 
-	if err := loadParts(p, files, names, schema); err != nil {
+	if err := loadParts(p, files, names); err != nil {
 		return nil, err
 	}
 	for _, a := range actions {
@@ -648,7 +651,7 @@ func checkAction(a Action) error {
 	return nil
 }
 
-func loadParts(p *Pack, files map[string][]byte, names []string, schema func(string, map[string]any) error) error {
+func loadParts(p *Pack, files map[string][]byte, names []string) error {
 	p.Prompts = map[string]Prompt{}
 	p.Views = map[string]View{}
 	p.Templates = map[string]string{}
@@ -658,7 +661,7 @@ func loadParts(p *Pack, files map[string][]byte, names []string, schema func(str
 		switch dir {
 		case "prompts/":
 			name := strings.TrimSuffix(base, ".md")
-			pr, err := parsePrompt(files[n], n, schema)
+			pr, err := parsePrompt(files[n])
 			if err != nil {
 				bad = append(bad, fmt.Sprintf("%s: %v", n, err))
 				continue
@@ -688,7 +691,7 @@ func loadParts(p *Pack, files map[string][]byte, names []string, schema func(str
 	return checkPromptRefs(p)
 }
 
-// checkPromptRefs 校验跨模板的引用：relay_to 只能由生成型指向本包的任务型模板。
+// checkPromptRefs 校验模板与包的引用：{instruction_path} 要包声明 instruction 参数，default_instruction 要正文用到它。
 func checkPromptRefs(p *Pack) error {
 	names := make([]string, 0, len(p.Prompts))
 	for n := range p.Prompts {
@@ -702,17 +705,6 @@ func checkPromptRefs(p *Pack) error {
 		}
 		if p.Prompts[n].Meta.DefaultInstruction != "" && !usesPlaceholder(p.Prompts[n].Body, "instruction_path") {
 			return fmt.Errorf("prompts/%s.md: default_instruction needs {instruction_path} in the prompt body", n)
-		}
-		to := p.Prompts[n].Meta.RelayTo
-		if to == "" {
-			continue
-		}
-		t, ok := p.Prompts[to]
-		switch {
-		case !ok:
-			return fmt.Errorf("prompts/%s.md: relay_to %q does not exist in prompts/", n, to)
-		case t.Meta.Agent != "task":
-			return fmt.Errorf("prompts/%s.md: relay_to %q must be a task prompt (generate relays to task only)", n, to)
 		}
 	}
 	return nil
@@ -739,7 +731,7 @@ func declaresInstruction(params map[string]any) bool {
 	return ins["type"] == "string"
 }
 
-func parsePrompt(data []byte, file string, schema func(string, map[string]any) error) (Prompt, error) {
+func parsePrompt(data []byte) (Prompt, error) {
 	head, body, ok := splitFrontMatter(data)
 	if !ok {
 		return Prompt{}, errors.New("front matter (--- ... ---) is required")
@@ -753,7 +745,7 @@ func parsePrompt(data []byte, file string, schema func(string, map[string]any) e
 			return Prompt{}, fmt.Errorf("unknown placeholder {%s}; allowed: item_id, run_id, project_id, materials_path, instruction_path", mt[1])
 		}
 	}
-	if err := checkPromptMeta(&m, file, schema); err != nil {
+	if err := checkPromptMeta(&m); err != nil {
 		return Prompt{}, err
 	}
 	return Prompt{Meta: m, Body: body}, nil
@@ -776,7 +768,7 @@ func splitFrontMatter(data []byte) (head []byte, body string, ok bool) {
 	return []byte(rest[:i]), strings.TrimPrefix(after, "\n"), true
 }
 
-func checkPromptMeta(m *PromptMeta, file string, schema func(string, map[string]any) error) error {
+func checkPromptMeta(m *PromptMeta) error {
 	switch {
 	case m.Agent != "" && m.RunAs != "":
 		return errors.New("declare either agent or run_as, not both")
@@ -786,21 +778,11 @@ func checkPromptMeta(m *PromptMeta, file string, schema func(string, map[string]
 	if m.EventStats != "" && m.EventStats != "proposal_outcome" {
 		return fmt.Errorf("event_stats %q must be proposal_outcome", m.EventStats)
 	}
-	if m.Timeout != "" {
-		if d, err := time.ParseDuration(m.Timeout); err != nil || d <= 0 {
-			return fmt.Errorf("timeout %q is not a positive duration", m.Timeout)
-		}
-	}
 	if m.Cwd != "" && m.Cwd != "run_dir" && m.Cwd != "project_checkout" {
 		return fmt.Errorf("cwd %q must be run_dir or project_checkout", m.Cwd)
 	}
 	if err := removedFields(m); err != nil {
 		return err
-	}
-	if m.OutputSchema != nil {
-		if err := schema(file+" output_schema", m.OutputSchema); err != nil {
-			return err
-		}
 	}
 	switch {
 	case m.Agent != "task" && (len(m.ResultFields) > 0 || m.ResultMaterial):
@@ -829,52 +811,27 @@ func checkPromptMeta(m *PromptMeta, file string, schema func(string, map[string]
 			return fmt.Errorf("run_as %q must be main_session", m.RunAs)
 		}
 		if m.EventStats != "" {
-			return errors.New("event_stats is only allowed on judge and generate prompts")
+			return errors.New("event_stats is only allowed on judge prompts")
 		}
-		if m.hasJudgeFields() || m.OutputSchema != nil || m.RelayTo != "" {
-			return errors.New("run_as main_session cannot carry judge or generate fields")
+		if m.hasJudgeFields() {
+			return errors.New("run_as main_session cannot carry judge fields")
 		}
 		return nil
 	}
 	switch m.Agent {
 	case "judge":
-		if m.OutputSchema != nil {
-			return errors.New("a judge prompt produces a text answer: output_schema is not allowed")
-		}
-		if m.Tools != nil {
-			return errors.New("a judge prompt cannot declare tools")
-		}
-		if m.RelayTo != "" {
-			return errors.New("relay_to is only for generate prompts")
-		}
-		switch m.QuestionType {
-		case "yes_no", "score":
-		case "choice":
-			if len(m.Choices) == 0 {
-				return errors.New("question_type choice requires choices")
-			}
-		default:
-			return fmt.Errorf("a judge prompt needs question_type yes_no, choice or score, got %q", m.QuestionType)
+		if m.QuestionType != "yes_no" {
+			return fmt.Errorf("a judge prompt needs question_type yes_no (the judge endpoint answers yes/no questions only), got %q", m.QuestionType)
 		}
 		if err := checkJudge(m); err != nil {
 			return err
 		}
-	case "generate":
-		if m.OutputSchema == nil {
-			return errors.New("a generate prompt requires output_schema")
-		}
-		if m.Tools != nil {
-			return errors.New("a generate prompt cannot declare tools")
-		}
-		if m.hasJudgeFields() {
-			return errors.New("question_type, choices, answer_by, band, on_undecided, single_shot and criteria are for judge prompts")
-		}
 	case "task":
-		if m.hasJudgeFields() || m.EventStats != "" || m.RelayTo != "" {
-			return errors.New("judge fields, event_stats and relay_to are not for task prompts")
+		if m.hasJudgeFields() || m.EventStats != "" {
+			return errors.New("judge fields and event_stats are not for task prompts")
 		}
 	default:
-		return fmt.Errorf("agent %q must be judge, generate or task", m.Agent)
+		return fmt.Errorf("agent %q must be judge or task", m.Agent)
 	}
 	if m.Agent != "task" && (m.Access != "" || m.Cwd != "") {
 		return errors.New("access and cwd are only for task prompts")
@@ -883,7 +840,7 @@ func checkPromptMeta(m *PromptMeta, file string, schema func(string, map[string]
 }
 
 func (m *PromptMeta) hasJudgeFields() bool {
-	return m.QuestionType != "" || m.Choices != nil || m.AnswerBy != nil || m.Band != nil ||
+	return m.QuestionType != "" || m.AnswerBy != nil || m.Band != nil ||
 		m.OnUndecided != nil || m.SingleShot || m.Criteria != ""
 }
 
@@ -894,20 +851,19 @@ func removedFields(m *PromptMeta) error {
 		bad = append(bad, "confidence_threshold is removed: for yes_no questions use band and answer_by (the kernel no longer reads the model's self-reported confidence)")
 	}
 	if m.EscalateTo != "" {
-		switch m.Agent {
-		case "generate":
-			bad = append(bad, "escalate_to is removed on generate prompts: use relay_to: <task prompt>")
-		default:
-			bad = append(bad, "escalate_to is removed on judge prompts: write escalation of the same question in answer_by; write the next step after a verdict in the rule that uses it (source rule draft/extract, rule do[])")
-		}
+		bad = append(bad, "escalate_to is removed: write the next step after a verdict in the rule that uses it (source rule draft/extract, rule do[])")
 	}
-	for _, c := range m.Choices {
-		if s := fmt.Sprint(c); s == "需要解释" || s == "need_explanation" {
-			bad = append(bad, fmt.Sprintf("choices option %q is removed: delete it; express \"cannot answer\" with on_undecided and chain a generate prompt in the rule when an explanation is needed", s))
-		}
+	if m.Agent == "generate" {
+		bad = append(bad, "agent generate is removed: the kernel calls no generation model; write the text in a task prompt (a background run) or let the writer fill it in")
+	}
+	if m.Choices != nil {
+		bad = append(bad, "choices is removed: the judge endpoint answers yes/no questions only (question_type yes_no)")
+	}
+	if m.OutputSchema != nil || m.RelayTo != "" || m.Tools != nil {
+		bad = append(bad, "output_schema, relay_to and tools are removed with generate prompts")
 	}
 	if m.Agent == "judge" && m.OnUndecided == nil {
-		bad = append(bad, "on_undecided is required on judge prompts: set the more conservative answer used when no level decides (yes/no, one of choices, or a number)")
+		bad = append(bad, "on_undecided is required on judge prompts: set the more conservative answer (yes or no) used when the judge endpoint does not decide")
 	}
 	if len(bad) == 0 {
 		return nil
@@ -915,32 +871,13 @@ func removedFields(m *PromptMeta) error {
 	return errors.New(strings.Join(bad, "; "))
 }
 
-// checkJudge 校验判断型新字段的组合（C.7、C.11），并补全 answer_by 缺省与 band 的单端写法。
+// checkJudge 校验判断型字段（C.7、C.11），并补全 answer_by 缺省与 band 的单端写法。
 func checkJudge(m *PromptMeta) error {
-	hasClassifier := m.QuestionType == "yes_no" && m.AnswerBy == nil // 缺省的 yes_no 含 classifier
-	for _, b := range m.AnswerBy {
-		switch b {
-		case "classifier":
-			if m.QuestionType != "yes_no" {
-				return fmt.Errorf("answer_by classifier is only for yes_no questions, not %s", m.QuestionType)
-			}
-			hasClassifier = true
-		case "chat":
-		default:
-			return fmt.Errorf("answer_by %q must be classifier or chat", b)
-		}
-	}
-	if m.AnswerBy != nil && len(m.AnswerBy) == 0 {
-		return errors.New("answer_by cannot be empty")
-	}
 	if m.AnswerBy == nil {
-		m.AnswerBy = []string{"chat"}
-		if m.QuestionType == "yes_no" {
-			m.AnswerBy = []string{"classifier", "chat"}
-		}
+		m.AnswerBy = []string{"classifier"}
 	}
-	if !hasClassifier && (m.Band != nil || m.SingleShot) {
-		return errors.New("band and single_shot need classifier in answer_by")
+	if len(m.AnswerBy) != 1 || m.AnswerBy[0] != "classifier" {
+		return fmt.Errorf("answer_by %v must be [classifier]: the kernel keeps only the judge endpoint (answer_by chat is removed)", m.AnswerBy)
 	}
 	if m.Band != nil {
 		lo, hi := m.Band.Low, m.Band.High
@@ -961,28 +898,8 @@ func checkJudge(m *PromptMeta) error {
 		}
 		m.Band = &Band{Low: lo, High: hi}
 	}
-	return checkOnUndecided(m)
-}
-
-func checkOnUndecided(m *PromptMeta) error {
-	switch m.QuestionType {
-	case "yes_no":
-		if v, _ := m.OnUndecided.(string); v != "yes" && v != "no" {
-			return fmt.Errorf("on_undecided %v must be yes or no for a yes_no question", m.OnUndecided)
-		}
-	case "choice":
-		for _, c := range m.Choices {
-			if fmt.Sprint(c) == fmt.Sprint(m.OnUndecided) {
-				return nil
-			}
-		}
-		return fmt.Errorf("on_undecided %v must be one of choices", m.OnUndecided)
-	case "score":
-		switch m.OnUndecided.(type) {
-		case int, int64, float64:
-		default:
-			return fmt.Errorf("on_undecided %v must be a number for a score question", m.OnUndecided)
-		}
+	if v, _ := m.OnUndecided.(string); v != "yes" && v != "no" {
+		return fmt.Errorf("on_undecided %v must be yes or no", m.OnUndecided)
 	}
 	return nil
 }

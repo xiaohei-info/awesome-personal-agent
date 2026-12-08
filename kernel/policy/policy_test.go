@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,7 +121,7 @@ func TestEachChangeIsNewVersionWithEvent(t *testing.T) {
 		func(p *Policy) error { p.AgentCards["agent_a"] = DefaultCard().With(GroupDecide); return nil },
 		func(p *Policy) error { p.AgentCards["legacy:h1"] = DefaultCard().WithTool(PermEdit); return nil },
 		func(p *Policy) error {
-			p.GenerateEndpoint = GenerateEndpoint{URL: "http://127.0.0.1:9/v1", Model: "m", APIKey: "sk-secret"}
+			p.JudgeEndpoint = &JudgeEndpoint{URL: "http://127.0.0.1:9/v1", Model: "m", APIKey: "sk-secret"}
 			return nil
 		},
 	}
@@ -133,7 +132,7 @@ func TestEachChangeIsNewVersionWithEvent(t *testing.T) {
 	}
 	_, p := current(t, s)
 	if p.Disturb.Routes["decision:urgent"] != "wake" || !p.Card("agent_a").Allows(GroupDecide, time.Now()) ||
-		p.Card("legacy:h1").Tool != PermEdit || p.GenerateEndpoint.APIKey != "sk-secret" {
+		p.Card("legacy:h1").Tool != PermEdit || p.JudgeEndpoint.APIKey != "sk-secret" {
 		t.Fatalf("policy = %+v", p)
 	}
 	es := events(t, s)
@@ -163,7 +162,7 @@ func TestEachChangeIsNewVersionWithEvent(t *testing.T) {
 		"route":    func(p *Policy) error { p.Disturb.Routes["mystery"] = "x"; return nil },
 		"priority": func(p *Policy) error { p.Disturb.Routes["decision:meh"] = "x"; return nil },
 		"group":    func(p *Policy) error { p.AgentCards["a"] = DefaultCard().With("boss"); return nil },
-		"url":      func(p *Policy) error { p.GenerateEndpoint.URL = "ftp://x"; return nil },
+		"url":      func(p *Policy) error { p.JudgeEndpoint.URL = "ftp://x"; return nil },
 		"mutate":   func(p *Policy) error { return errors.New("boom") },
 	} {
 		if _, err := update(t, s, owner, bad); err == nil {
@@ -271,14 +270,14 @@ func TestStoredDocWithoutDailyCapDefaultsTo20(t *testing.T) {
 		out, _ := json.Marshal(m)
 		return string(out)
 	}
-	p, _, err := decode(doc(""))
+	p, err := decode(doc(""))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Disturb.DailyCap != DefaultDailyCap || p.Disturb.Mutes == nil || len(p.Disturb.Mutes) != 0 {
 		t.Fatalf("%+v", p.Disturb)
 	}
-	q, _, err := decode(doc("0"))
+	q, err := decode(doc("0"))
 	if err != nil || q.Disturb.DailyCap != 0 {
 		t.Fatalf("explicit 0 must stay unlimited: %v %+v", err, q.Disturb)
 	}
@@ -286,7 +285,7 @@ func TestStoredDocWithoutDailyCapDefaultsTo20(t *testing.T) {
 
 // 升级前的策略文档没有 main_session_launch：读作两份空表（都没选，按声明与无头运行），不改写存储；取值只能是两种拉起方式。
 func TestMainSessionLaunchOldDocAndValues(t *testing.T) {
-	p, _, err := decode(legacyDoc)
+	p, err := decode(legacyDoc)
 	if err != nil || p.MainSessionLaunch.ByHarness == nil || p.MainSessionLaunch.ByRule == nil || len(p.MainSessionLaunch.ByHarness)+len(p.MainSessionLaunch.ByRule) != 0 {
 		t.Fatalf("old doc: %v %+v", err, p.MainSessionLaunch)
 	}
@@ -342,22 +341,32 @@ func storedDocs(t *testing.T, s *store.Store) (docs []string) {
 	return
 }
 
-// 旧 model_endpoint 读作生成端点（位置 external），超时提到顶层，判断端点为空；读取不产生新版本、不改写旧文档。
-func TestLegacyModelEndpointReadsAsGenerateEndpoint(t *testing.T) {
+// 已取消的端点段（v0.1 的 model_endpoint、对话补全的 generate_endpoint）与思考强度的 judge、write 两项读取时忽略：
+// 判断端点为空；读取不产生新版本、不改写旧文档。
+func TestRetiredEndpointSectionsAreIgnoredOnRead(t *testing.T) {
 	s := open(t)
 	seedLegacy(t, s)
 	v, p := current(t, s)
-	g := p.GenerateEndpoint
-	if v != 1 || g.URL != "http://127.0.0.1:9/v1" || g.Model != "old-m" || g.APIKey != "sk-old" || g.Locality != LocalityExternal ||
-		p.JudgeEndpoint != nil {
+	if v != 1 || p.JudgeEndpoint != nil {
 		t.Fatalf("v=%d policy=%+v", v, p)
 	}
 	if d := storedDocs(t, s); len(d) != 1 || d[0] != legacyDoc {
 		t.Fatalf("stored docs rewritten: %v", d)
 	}
+	gen := `{"disturb":{"routes":{"decision":"inject"}},"generate_endpoint":{"url":"http://127.0.0.1:9/gen","model":"m","api_key":"sk-gen","max_material_tokens":16000},` +
+		`"thinking":{"judge":"low","write":"high","background":"low"}}`
+	if err := s.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec("INSERT INTO policy_version (version, doc, at) VALUES (2, ?, 2)", gen)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if v, p = current(t, s); v != 2 || p.JudgeEndpoint != nil || p.Thinking.Effective().Background != "low" {
+		t.Fatalf("v=%d policy=%+v", v, p)
+	}
 }
 
-// 本人在 Web 不改任何值直接保存：仍追加一个新版本，写成新字段，旧版本逐字节不变。
+// 本人在 Web 不改任何值直接保存：仍追加一个新版本，不再带已取消的段（含其中的密钥），旧版本逐字节不变。
 func TestSaveOverLegacyWritesNewFieldsAndKeepsOldVersion(t *testing.T) {
 	s := open(t)
 	seedLegacy(t, s)
@@ -370,12 +379,15 @@ func TestSaveOverLegacyWritesNewFieldsAndKeepsOldVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 旧形状与已取消的段（初筛超时等）不再写进新版本。
-	for _, k := range []string{"model_endpoint", "screening_timeout_ms", "web_only", "material_write", "agent_tier", "permission_cap"} {
+	for _, k := range []string{"model_endpoint", "generate_endpoint", "screening_timeout_ms", "web_only", "material_write", "agent_tier", "permission_cap"} {
 		if _, ok := m[k]; ok {
 			t.Fatalf("new version still has %s: %s", k, d[1])
 		}
 	}
-	for _, k := range []string{"judge_endpoint", "generate_endpoint", "agent_cards"} {
+	if strings.Contains(d[1], "sk-old") {
+		t.Fatalf("the retired endpoint's key is still in the new version: %s", d[1])
+	}
+	for _, k := range []string{"judge_endpoint", "agent_cards"} {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("new version lacks %s: %s", k, d[1])
 		}
@@ -393,19 +405,17 @@ func TestSaveOverLegacyWritesNewFieldsAndKeepsOldVersion(t *testing.T) {
 func TestEndpointDefaultsAndValidation(t *testing.T) {
 	s := open(t)
 	_, p := current(t, s)
-	if p.JudgeEndpoint != nil || p.GenerateEndpoint.URL != "" {
+	if p.JudgeEndpoint != nil {
 		t.Fatalf("defaults = %+v", p)
 	}
 	must(t, s, func(p *Policy) error {
 		p.JudgeEndpoint = &JudgeEndpoint{URL: "http://127.0.0.1:9/judge", APIKey: "sk-j"}
-		p.GenerateEndpoint = GenerateEndpoint{URL: "http://127.0.0.1:9/gen", Model: "m"}
 		return nil
 	})
 	_, p = current(t, s)
 	j := p.JudgeEndpoint
-	if j.Protocol != ProtocolProbability || j.TimeoutMs != 10000 || j.MaxBatch != 32 || j.MaxMaterialChars != 8000 ||
-		j.Locality != LocalityExternal || p.GenerateEndpoint.Locality != LocalityExternal || p.GenerateEndpoint.MaterialBudget() != DefaultGenerateBudgetTokens {
-		t.Fatalf("judge=%+v generate=%+v", j, p.GenerateEndpoint)
+	if j.Protocol != ProtocolProbability || j.TimeoutMs != 10000 || j.MaxBatch != 32 || j.MaxMaterialChars != 8000 || j.Locality != LocalityExternal {
+		t.Fatalf("judge=%+v", j)
 	}
 	for _, e := range events(t, s) {
 		if strings.Contains(string(e.Event.Payload), "sk-j") {
@@ -419,28 +429,14 @@ func TestEndpointDefaultsAndValidation(t *testing.T) {
 		"system-one model": func(p *Policy) { p.JudgeEndpoint.Protocol = ProtocolSystemOne; p.JudgeEndpoint.Model = "" },
 		"judge locality":   func(p *Policy) { p.JudgeEndpoint.Locality = "nearby" },
 		"judge batch":      func(p *Policy) { p.JudgeEndpoint.MaxBatch = -1 },
-		"gen url":          func(p *Policy) { p.GenerateEndpoint.URL = "ftp://x" },
-		"gen locality":     func(p *Policy) { p.GenerateEndpoint.Locality = "nearby" },
-		"gen protocol":     func(p *Policy) { p.GenerateEndpoint.Protocol = "unknown-proto" },
 	} {
 		if _, err := update(t, s, owner, func(p *Policy) error { bad(p); return nil }); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	for _, proto := range []string{"", ProtocolChatCompletions, ProtocolResponses, ProtocolMessages, ProtocolGenerateContent} {
-		must(t, s, func(p *Policy) error { p.GenerateEndpoint.Protocol = proto; return nil })
-		_, got := current(t, s)
-		want := proto
-		if want == "" {
-			want = ProtocolChatCompletions
-		}
-		if GenerateProtocol(got.GenerateEndpoint.Protocol) != want {
-			t.Errorf("protocol %q → effective %q, want %q", proto, GenerateProtocol(got.GenerateEndpoint.Protocol), want)
-		}
-	}
 }
 
-// 暂停模型（§8.7）：旧文档没有 models_paused 即不暂停；暂停是一次策略变更；Current 里两个端点视为未配置，
+// 暂停模型（§8.7）：旧文档没有 models_paused 即不暂停；暂停是一次策略变更；Current 里判断端点视为未配置，
 // Stored 原样保留端点与密钥；恢复后 Current 立即给回原配置；没有端点时规整为不暂停。
 func TestModelsPausedKeepsEndpointsButCurrentSeesNone(t *testing.T) {
 	s := open(t)
@@ -456,33 +452,33 @@ func TestModelsPausedKeepsEndpointsButCurrentSeesNone(t *testing.T) {
 	if es := events(t, s); es[len(es)-1].Event.Type != domain.EvPolicyChanged || !strings.Contains(string(es[len(es)-1].Event.Payload), `"models_paused"`) {
 		t.Fatalf("pausing must be a policy.changed naming models_paused: %+v", es[len(es)-1].Event)
 	}
-	if _, p := current(t, s); !p.ModelsPaused || p.GenerateEndpoint.URL != "" || p.JudgeEndpoint != nil {
+	if _, p := current(t, s); !p.ModelsPaused || p.JudgeEndpoint != nil {
 		t.Fatalf("paused Current must see no endpoint: %+v", p)
 	}
 	var stored Policy
 	if err := s.View(ctx, func(tx *store.Tx) (err error) { _, stored, err = Stored(tx); return }); err != nil {
 		t.Fatal(err)
 	}
-	if !stored.ModelsPaused || stored.GenerateEndpoint.APIKey != "sk-old" || stored.JudgeEndpoint == nil || stored.JudgeEndpoint.APIKey != "cls-key" {
+	if !stored.ModelsPaused || stored.JudgeEndpoint == nil || stored.JudgeEndpoint.APIKey != "cls-key" {
 		t.Fatalf("Stored must keep endpoints and keys while paused: %+v", stored)
 	}
 	// 暂停期间改端点：写入口基于存储原文，密钥不丢，仍是暂停。
-	must(t, s, func(p *Policy) error { p.GenerateEndpoint.Model = "new-m"; return nil })
+	must(t, s, func(p *Policy) error { p.JudgeEndpoint.Model = "new-m"; return nil })
 	if err := s.View(ctx, func(tx *store.Tx) (err error) { _, stored, err = Stored(tx); return }); err != nil {
 		t.Fatal(err)
 	}
-	if !stored.ModelsPaused || stored.GenerateEndpoint.APIKey != "sk-old" || stored.GenerateEndpoint.Model != "new-m" {
-		t.Fatalf("editing while paused: %+v", stored.GenerateEndpoint)
+	if !stored.ModelsPaused || stored.JudgeEndpoint.APIKey != "cls-key" || stored.JudgeEndpoint.Model != "new-m" {
+		t.Fatalf("editing while paused: %+v", stored.JudgeEndpoint)
 	}
 	if got := must(t, s, func(p *Policy) error { p.ModelsPaused = false; return nil }); got != v+2 {
 		t.Fatalf("resume version = %d, want %d", got, v+2)
 	}
-	if _, p := current(t, s); p.ModelsPaused || p.GenerateEndpoint.APIKey != "sk-old" || p.JudgeEndpoint == nil {
+	if _, p := current(t, s); p.ModelsPaused || p.JudgeEndpoint == nil || p.JudgeEndpoint.APIKey != "cls-key" {
 		t.Fatalf("resumed Current must give the configuration back: %+v", p)
 	}
-	// 两个端点都撤掉：暂停没有意义，规整为不暂停。
+	// 端点撤掉：暂停没有意义，规整为不暂停。
 	must(t, s, func(p *Policy) error {
-		p.ModelsPaused, p.GenerateEndpoint, p.JudgeEndpoint = true, GenerateEndpoint{}, nil
+		p.ModelsPaused, p.JudgeEndpoint = true, nil
 		return nil
 	})
 	if _, p := current(t, s); p.ModelsPaused {
@@ -568,58 +564,6 @@ func TestOpenURLMatchesWebPreview(t *testing.T) {
 
 // 写作的资料预算（max_material_tokens）：缺省与改动前的 24000 字逐字等价（同一份系数）；0、负数、过小、过大都拒绝并给出范围；
 // 旧文档里按字存的预算读取时换算一次，重复读与存回后再读都不会二次换算；换算回字符数与旧行为一致。
-func TestGenerateMaterialBudgetTokens(t *testing.T) {
-	g := GenerateEndpoint{URL: "http://127.0.0.1:9/gen", Model: "m"}
-	if g.MaterialBudget() != DefaultGenerateBudgetTokens || TokensOfChars(DefaultGenerateMaxMaterialChars) != DefaultGenerateBudgetTokens ||
-		g.MaterialChars() != DefaultGenerateMaxMaterialChars || TokensOfChars(DefaultGenerateMaxMaterialChars+1) != DefaultGenerateBudgetTokens+1 {
-		t.Fatalf("default must equal the old %d-character budget at %.1f characters per token: %d tokens, %d chars", DefaultGenerateMaxMaterialChars, CharsPerToken, g.MaterialBudget(), g.MaterialChars())
-	}
-	for _, n := range []int{0, -1, MinBudgetTokens - 1, MaxBudgetTokens + 1} {
-		p := Default()
-		p.GenerateEndpoint = g
-		p.GenerateEndpoint.MaxMaterialTokens = n
-		_, err := normalize(p)
-		if n == 0 {
-			if err != nil { // 0 在存储形状里等于没设；页面与接口另行拒绝 0（见 api 测试）
-				t.Errorf("stored zero means unset: %v", err)
-			}
-			continue
-		}
-		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), fmt.Sprintf("use %d to %d", MinBudgetTokens, MaxBudgetTokens)) {
-			t.Errorf("budget %d: %v", n, err)
-		}
-	}
-	for _, c := range []struct{ chars, tokens int }{{24000, 16000}, {3000, 2000}, {12000, 8000}, {1000, MinBudgetTokens}, {10_000_000, MaxBudgetTokens}} {
-		src := Default()
-		src.GenerateEndpoint = GenerateEndpoint{URL: "http://127.0.0.1:9/gen", Model: "m", MaxMaterialChars: c.chars}
-		doc, _ := json.Marshal(src)
-		p, _, err := decode(string(doc))
-		if err != nil || p.GenerateEndpoint.MaxMaterialTokens != c.tokens || p.GenerateEndpoint.MaxMaterialChars != 0 {
-			t.Fatalf("legacy %d chars: %+v %v", c.chars, p.GenerateEndpoint, err)
-		}
-		b, _ := json.Marshal(p)
-		again, _, err := decode(string(b)) // 存回再读：不再二次除
-		if err != nil || again.GenerateEndpoint.MaxMaterialTokens != c.tokens || strings.Contains(string(b), "max_material_chars") {
-			t.Fatalf("second read of %d chars: %+v %v %s", c.chars, again.GenerateEndpoint, err, b)
-		}
-	}
-}
-
-// 写作预算与合并预算共用同一份系数与范围，网页那一份常量必须与内核同值（两种语言各存一份，这里锁住）。
-func TestWebBudgetConstantsMatchKernel(t *testing.T) {
-	b, err := os.ReadFile("../../web/src/app/tokenBudget/constants.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		fmt.Sprintf("CHARS_PER_TOKEN = %v;", CharsPerToken), fmt.Sprintf("DEFAULT_BUDGET_TOKENS = %d;", DefaultGenerateBudgetTokens),
-		fmt.Sprintf("MIN_BUDGET_TOKENS = %d;", MinBudgetTokens), fmt.Sprintf("MAX_BUDGET_TOKENS = %d;", MaxBudgetTokens),
-	} {
-		if !strings.Contains(string(b), want) {
-			t.Errorf("web/src/app/tokenBudget/constants.ts lacks %q", want)
-		}
-	}
-}
 
 // 来源处理线设置：零值取默认、越界拒绝；旧策略文档里留下的 merge_judge 与 merge 读取时忽略，不报错。
 func TestSourcePipelineNormalizeAndLegacyMergeIgnored(t *testing.T) {
@@ -655,7 +599,7 @@ func TestSourcePipelineNormalizeAndLegacyMergeIgnored(t *testing.T) {
 		t.Fatalf("urgent_prompt at the limit: %v", err)
 	}
 	raw := `{"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0},"permission_cap":{"default":"read","by_harness":{}},"merge_judge":"same","merge":{"batch_size":50,"prompt":"old"}}`
-	if _, _, err := decode(raw); err != nil {
+	if _, err := decode(raw); err != nil {
 		t.Fatalf("legacy merge fields must be ignored on read: %v", err)
 	}
 }
@@ -698,7 +642,7 @@ func TestBackgroundRunTimeoutDefaultAndBounds(t *testing.T) {
 		t.Fatalf("Default = %d / %v", d.BackgroundRunTimeoutSec, d.BackgroundRunTimeout())
 	}
 	// 旧策略文档没有 background_run_timeout_sec 字段，解码后读作 4 小时默认值
-	p, _, err := decode(`{"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0},"permission_cap":{"default":"read","by_harness":{}}}`)
+	p, err := decode(`{"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0},"permission_cap":{"default":"read","by_harness":{}}}`)
 	if err != nil || p.BackgroundRunTimeoutSec != DefaultBackgroundRunTimeoutSec || p.BackgroundRunTimeout() != 4*time.Hour {
 		t.Fatalf("legacy decode: %d %v (err=%v)", p.BackgroundRunTimeoutSec, p.BackgroundRunTimeout(), err)
 	}

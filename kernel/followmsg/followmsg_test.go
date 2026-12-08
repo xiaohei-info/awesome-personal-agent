@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	kusage "github.com/xiaohei-info/awesome-personal-agent/kernel/usage"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,7 +77,7 @@ type env struct {
 	clk     *clock.Clock
 	r       *runner.Runner
 	in      *inbound.Service
-	stub    *modelstub.Stub
+	cls     *modelstub.ClsStub
 	dir     string
 	now     time.Time
 	done    chan proc.Result
@@ -92,7 +93,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, executors.Module, delegation.Module, proc.Module, delivery.Module, registry.Module, runner.Module, rules.Module, direct.Module} {
+		items.Module, executors.Module, delegation.Module, proc.Module, delivery.Module, registry.Module, runner.Module, rules.Module, direct.Module, kusage.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -102,9 +103,9 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &env{t: t, st: st, au: auth.New(nil), secret: map[string]string{}, dir: t.TempDir(), now: t0, stub: modelstub.New(),
+	e := &env{t: t, st: st, au: auth.New(nil), secret: map[string]string{}, dir: t.TempDir(), now: t0, cls: modelstub.NewCls(),
 		done: make(chan proc.Result, 16), errs: make(chan error, 16), src: "src_t"}
-	t.Cleanup(e.stub.Close)
+	t.Cleanup(e.cls.Close)
 	e.x = command.New(st, e.Now)
 	lay := config.LayoutOf(filepath.Join(e.dir, "home"))
 	if err := lay.Ensure(); err != nil {
@@ -120,7 +121,7 @@ func newEnv(t *testing.T) *env {
 	}
 	err = st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: e.stub.URL(), Model: "m1", APIKey: "k", Locality: policy.LocalityLocal}
+			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: e.cls.URL(), Protocol: policy.ProtocolProbability, Locality: policy.LocalityLocal, TimeoutMs: 1000}
 			return nil
 		})
 		return err
@@ -128,7 +129,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.stub.Judge(modelstub.ChatJudge{Answer: "yes"}) // 没有判断端点：初筛由对话端点答"是"；起草得不到合规输出，退化为来源标题
+	e.cls.SetDefaultPYes(0.9) // 初筛由判断端点答"是"
 	var p struct{ ID string }
 	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "acc-work"}), &p)
 	e.proj = p.ID
@@ -151,8 +152,7 @@ func newEnv(t *testing.T) *env {
 	if rej, err := loadr.Load(); err != nil || len(rej) != 0 {
 		t.Fatalf("load: %v %+v", err, rej)
 	}
-	judge, err := direct.New(direct.Options{Store: st, Packs: loadr, Model: &model.Client{}, Now: e.Now,
-		Sleep: func(context.Context, time.Duration) error { return nil }, Attempts: 2})
+	judge, err := direct.New(direct.Options{Store: st, Packs: loadr, Classifier: &model.Client{Sleep: func(context.Context, time.Duration) error { return nil }}, Now: e.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	in, err = inbound.New(inbound.Options{Store: st, Exec: e.x, Packs: loadr, Judge: judge, Owner: "owner",
-		Intercept: fm.Intercept, OnError: func(err error) { e.errs <- err }})
+		Intercept: fm.Intercept, Attaches: fm.Attaches, OnError: func(err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestFollowUpAttachesToDelegatedItem(t *testing.T) {
 	if n := e.itemCount(); n != before {
 		t.Fatalf("items %d -> %d: attaching must not create an item", before, n)
 	}
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := len(e.cls.Batches()); n != 0 {
 		t.Fatalf("attached message reached the model %d times", n)
 	}
 	if got := e.item(child).Phase; got != domain.PhaseOpen {
@@ -495,7 +495,7 @@ func TestHandbackOnceReturnsMessageToTriage(t *testing.T) {
 	if m.AttachState != runner.AttachHandedBack || m.Queue != runner.QueueQueued {
 		t.Fatalf("after handback %+v", m) // 进判断流并入队待批处理，而不是又挂回去
 	}
-	if n := len(e.stub.Requests()); n == 0 {
+	if n := len(e.cls.Batches()); n == 0 {
 		t.Fatal("handed-back message did not reach triage")
 	}
 	if _, err := e.do(e.as("WRK"), CmdHandback, map[string]string{"message": id, "reason": "again"}); exitOf(err) != domain.ExitConflict {
@@ -557,7 +557,7 @@ func TestClosedItemIsNotGuessed(t *testing.T) {
 	if got := e.item(child).Phase; got != domain.PhaseDone {
 		t.Fatalf("closed item is now %s", got)
 	}
-	reqs := e.stub.Requests()
+	reqs := e.cls.Batches()
 	if len(reqs) == 0 || !strings.Contains(reqs[0].BodyText, "only closed items ("+child+")") {
 		t.Fatalf("triage input lacks the correlation clue: %+v", reqs)
 	}
@@ -576,7 +576,7 @@ func TestSeveralOpenItemsAreNotGuessed(t *testing.T) {
 	if m.Queue != runner.QueueQueued || m.AttachState != "" || m.Item == a || m.Item == b {
 		t.Fatalf("message %+v", m)
 	}
-	reqs := e.stub.Requests()
+	reqs := e.cls.Batches()
 	if len(reqs) == 0 || !strings.Contains(reqs[0].BodyText, "several open items") || !strings.Contains(reqs[0].BodyText, a) || !strings.Contains(reqs[0].BodyText, b) {
 		t.Fatalf("triage input lacks the correlation clue: %+v", reqs)
 	}
@@ -592,7 +592,7 @@ func TestUncorrelatedEventGoesToTriage(t *testing.T) {
 			t.Fatalf("%s: %+v", id, m)
 		}
 	}
-	for _, r := range e.stub.Requests() {
+	for _, r := range e.cls.Batches() {
 		if strings.Contains(r.BodyText, "correlation:") {
 			t.Fatalf("clue invented: %s", r.BodyText)
 		}
@@ -654,7 +654,7 @@ func TestSourceObjectUpdateRefreshesProposedItem(t *testing.T) {
 	e := newEnv(t)
 	e.emit(comment("u1", "obj#1"))
 	item := e.propose("u1")
-	before, calls := e.itemCount(), len(e.stub.Requests())
+	before, calls := e.itemCount(), len(e.cls.Batches())
 
 	e.emit(comment("u2", "obj#1"))
 
@@ -662,7 +662,7 @@ func TestSourceObjectUpdateRefreshesProposedItem(t *testing.T) {
 	if m.Disposition != domain.DispositionAttached || m.AttachState != runner.AttachProcessed || m.Item != item {
 		t.Fatalf("update %+v", m)
 	}
-	if e.itemCount() != before || len(e.stub.Requests()) != calls {
+	if e.itemCount() != before || len(e.cls.Batches()) != calls {
 		t.Fatalf("update created an item or reached triage: items %d -> %d", before, e.itemCount())
 	}
 	if it := e.item(item); it.Title != "review u2" || it.Phase != domain.PhaseProposed {
@@ -824,8 +824,8 @@ func TestEchoReturnsWaitingItemToOpenAndCanBeReverted(t *testing.T) {
 	if it.Phase != domain.PhaseOpen || it.Title != "等房东确认维修时间" || it.WaitingOn != nil {
 		t.Fatalf("item after echo: %+v", it)
 	}
-	if e.itemCount() != before || len(e.stub.Requests()) != 0 {
-		t.Fatalf("echo created a suggestion or reached a model: items %d -> %d, model calls %d", before, e.itemCount(), len(e.stub.Requests()))
+	if e.itemCount() != before || len(e.cls.Batches()) != 0 {
+		t.Fatalf("echo created a suggestion or reached a model: items %d -> %d, model calls %d", before, e.itemCount(), len(e.cls.Batches()))
 	}
 	pe := e.phaseEvents(item)
 	last := pe[len(pe)-1]
@@ -901,7 +901,7 @@ func TestEchoOnProposedItemOnlyAttaches(t *testing.T) {
 	e.emit(reply("fm-13", "acc.reply", "fm-thread-3"))
 
 	m := e.msg("fm-13")
-	if m.Item != item || m.AttachState != runner.AttachProcessed || e.item(item).Phase != domain.PhaseProposed || e.itemCount() != before || len(e.stub.Requests()) != 0 {
+	if m.Item != item || m.AttachState != runner.AttachProcessed || e.item(item).Phase != domain.PhaseProposed || e.itemCount() != before || len(e.cls.Batches()) != 0 {
 		t.Fatalf("echo on proposed: %+v phase %s items %d -> %d", m, e.item(item).Phase, before, e.itemCount())
 	}
 	if p := e.item(item).Proposal; p == nil || !slices.Contains(p.Sources, m.ID) {
@@ -1006,8 +1006,8 @@ func TestRegisteredKeyAttachesWithoutRule(t *testing.T) {
 	e.emit(comment("inp-att-1", "inp-thread-1"))
 
 	m := e.msg("inp-att-1")
-	if m.Disposition != domain.DispositionAttached || m.Item != item || e.itemCount() != before || len(e.stub.Requests()) != 0 {
-		t.Fatalf("event %+v, items %d -> %d, model calls %d", m, before, e.itemCount(), len(e.stub.Requests()))
+	if m.Disposition != domain.DispositionAttached || m.Item != item || e.itemCount() != before || len(e.cls.Batches()) != 0 {
+		t.Fatalf("event %+v, items %d -> %d, model calls %d", m, before, e.itemCount(), len(e.cls.Batches()))
 	}
 	if it := e.item(item); it.Title != "inp-thread 合同修订" || it.Phase != domain.PhaseOpen {
 		t.Fatalf("registered-key message rewrote the item: %+v", it)
@@ -1036,12 +1036,12 @@ func TestSourceObjectUpdateRefreshesAcceptedItem(t *testing.T) {
 	e.emit(comment("a1", "cal-uid-1"))
 	item := e.propose("a1")
 	e.must(owner, "item.transition", map[string]any{"id": item, "to": "open", "reason": "接受"})
-	before, calls := e.itemCount(), len(e.stub.Requests())
+	before, calls := e.itemCount(), len(e.cls.Batches())
 
 	e.emit(comment("a2", "cal-uid-1"))
 
 	m := e.msg("a2")
-	if m.Item != item || m.AttachState != runner.AttachProcessed || e.itemCount() != before || len(e.stub.Requests()) != calls {
+	if m.Item != item || m.AttachState != runner.AttachProcessed || e.itemCount() != before || len(e.cls.Batches()) != calls {
 		t.Fatalf("update %+v", m)
 	}
 	if it := e.item(item); it.Title != "review a2" || it.Phase != domain.PhaseOpen {

@@ -25,7 +25,7 @@ func TestCalendarOnlySourceSkipsThePipeline(t *testing.T) {
 		}
 		return model.JudgeResult{Answers: ans}
 	}}
-	e := setupUnifiedJudgeEnv(t, cls, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	ingestOne(t, e, "src_rss", "rss", "ev_rss", "feed.entry", "not a calendar")
 	if _, err := e.do(owner, registry.CmdSetHandling, "", map[string]any{"id": "src_rss", "mode": domain.HandlingCalendarOnly}); err == nil ||
 		!strings.Contains(err.Error(), "calendar") {
@@ -78,7 +78,7 @@ func TestCalendarOnlySourceSkipsThePipeline(t *testing.T) {
 // proposal by "backlog rules only": they are settled as ignored with the calendar reason, and agents cannot propose
 // from them.
 func TestCalendarOnlySwitchSettlesBacklogWithoutRules(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	e.must(registry.CmdRegisterExec, map[string]any{"id": "src_cal", "type": "script", "source_type": "calendar", "command": "/bin/true",
 		"schedule": "1h", "timeout": 30})
 	ingestOne(t, e, "src_cal", "calendar", "ev_old", "event.created", "Planning")

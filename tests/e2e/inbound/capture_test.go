@@ -79,7 +79,6 @@ func TestFlowCapture(t *testing.T) {
 		}
 		quiet()
 		eq(t, "CLS_LOG 新请求", len(k.Cls.Batches())-k.clsOff, 0)
-		eq(t, "MODEL_LOG 新请求", len(k.ModelStub.Requests())-k.modelOff, 0)
 		eq(t, "建议流条数", len(k.proposed()), before)
 	})
 
@@ -137,23 +136,10 @@ func TestFlowCapture(t *testing.T) {
 		}
 	})
 
-	k.step("ACT-CAP-07 判断端点不可用时由对话端点回答同一题", func(t *testing.T) {
+	k.step("ACT-CAP-07/08 判断端点不可用时捕获的增量记未判定，不丢", func(t *testing.T) {
 		before, seen := len(k.proposed()), k.captureIDs(open)
 		k.Cls.SetFault(modelstub.ClsFault{Status: 503})
 		defer k.Cls.SetFault(modelstub.ClsFault{})
-		k.chatJudge("cap-nocls", "yes", true)
-		k.clear()
-		k.capture(k.WRK, open, "cap-nocls 明天交报销单")
-		ev := k.waitCapture(open, seen)
-		eq(t, "disposition", ev.Disposition, "proposed")
-		eq(t, "建议流新增", len(k.proposed()), before+1)
-	})
-
-	k.step("ACT-CAP-08 两个端点都不可用时捕获的增量记未判定，不丢", func(t *testing.T) {
-		before, seen := len(k.proposed()), k.captureIDs(open)
-		k.Cls.SetFault(modelstub.ClsFault{Status: 503})
-		defer k.Cls.SetFault(modelstub.ClsFault{})
-		k.ModelStub.Judge(modelstub.ChatJudge{Key: keyOf("cap-down"), Status: 500})
 		k.capture(k.WRK, open, "cap-down 下周一体检")
 		ev := k.waitCapture(open, seen)
 		eq(t, "disposition", ev.Disposition, "unjudged")

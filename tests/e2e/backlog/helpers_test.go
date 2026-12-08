@@ -10,7 +10,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,10 +20,7 @@ import (
 	ledgerfixture "github.com/xiaohei-info/awesome-personal-agent/tests/fixtures/ledger"
 )
 
-// draftReply 是 triage-draft 生成请求的合法起草结果。
-const draftReply = `{"title":"起草标题","summary":"起草摘要","kind":"task","recommend":"accept","reason":"值得看"}`
-
-// kit 是一套"升级后夹具副本 + 真实二进制 + 两个模型端点替身"的验收环境（ACT-BKL-01、ACT-RST-01）。
+// kit 是一套"升级后夹具副本 + 真实二进制 + 判断端点替身"的验收环境（ACT-BKL-01、ACT-RST-01）。
 type kit struct {
 	*baseline.Env
 	t   *testing.T
@@ -32,7 +28,7 @@ type kit struct {
 	cfg map[string]string
 
 	// 替身日志的"清空"：记下当前条数，之后只看新增的请求。
-	clsOff, modelOff int
+	clsOff int
 }
 
 // newKit 复制最新结构版本的账本夹具（LEDGER_FIXTURE_V<latest>），在其上启动 apa serve（unjudged_rejudge_days: 0、每日上限 5）。
@@ -53,7 +49,7 @@ func newKit(t *testing.T, cfg map[string]string, wire bool) *kit {
 	e.BatchAgent("") // 过了 judge 的事件由批处理替身逐条转为建议
 	k := &kit{Env: e, t: t, fx: fx, cfg: c}
 	if wire {
-		k.wire("local", "local", 0)
+		k.wire("local", 0)
 	}
 	return k
 }
@@ -98,80 +94,33 @@ func (k *kit) get(path string, out any) {
 	k.must(json.Unmarshal([]byte(r.Body), out))
 }
 
-// wire 在 Web 设置页把判断端点指向 CLS_STUB、生成端点指向 MODEL_STUB（位置 judge/generate），judge 的 max_batch 为 maxBatch（0 即缺省 32）。
-func (k *kit) wire(judge, generate string, maxBatch int) {
+// wire 在 Web 设置页把判断端点指向 CLS_STUB（位置 judge），max_batch 为 maxBatch（0 即缺省 32）。
+func (k *kit) wire(judge string, maxBatch int) {
 	k.t.Helper()
 	if k.Cls == nil {
 		k.StartCls()
-	}
-	if k.ModelStub == nil {
-		k.ModelStub = modelstub.NewAt("127.0.0.1:0")
 	}
 	j := map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": judge}
 	if maxBatch > 0 {
 		j["max_batch"] = maxBatch
 	}
-	body, _ := json.Marshal(map[string]any{"judge_endpoint": j,
-		"generate_endpoint": map[string]any{"url": k.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": generate}})
-	k.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
-	k.settleSummaries()
-}
-
-// settleSummaries 等一句话摘要服务（kernel/summaries，按事件游标追赶）追上当前的事件日志末尾。
-// 夹具的旧形状 model_endpoint 指向一个不可达的地址：内核一启动，摘要服务就拿夹具里缺摘要的事项去问它，
-// 外呼调用器退避重试约 7 秒才放弃，余下的事项随后发往刚接上的 MODEL_STUB，其中带来源事件正文的会被 eventRequests 数进去。
-// 这些请求属于摘要服务的追赶，与积压放开无关；不等它追上，它们何时落进后面哪一步的统计窗口取决于机器快慢。
-func (k *kit) settleSummaries() {
-	k.t.Helper()
-	seq := k.maxSeq()
-	if !k.WaitFor(60*time.Second, func() bool { return k.summariesCursor() >= seq }) {
-		k.t.Fatalf("摘要服务 60 秒内没有追上事件 %d（游标 %d）", seq, k.summariesCursor())
-	}
-}
-
-// summariesCursor 读账本里摘要服务的游标（只读打开）。
-func (k *kit) summariesCursor() int64 {
-	k.t.Helper()
-	out, err := exec.Command("sqlite3", "-readonly", filepath.Join(k.Home, "ledger.db"), "SELECT seq FROM summaries_cursor WHERE id = 1").CombinedOutput()
-	if err != nil {
-		k.t.Fatalf("读摘要游标: %v %s", err, out)
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil {
-		k.t.Fatalf("摘要游标不是整数: %q", out)
-	}
-	return n
-}
-
-// wireGenerateOnly 只配生成端点，判断端点留空。
-func (k *kit) wireGenerateOnly() {
-	k.t.Helper()
-	k.ModelStub = modelstub.NewAt("127.0.0.1:0")
-	body, _ := json.Marshal(map[string]any{"judge_endpoint": nil,
-		"generate_endpoint": map[string]any{"url": k.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": "local"}})
+	body, _ := json.Marshal(map[string]any{"judge_endpoint": j})
 	k.webOK("PUT", "/v1/settings/model-endpoints", string(body), 200)
 }
 
-// cases 配置 $CLS_CASES 与 $MODEL_CASES（ACT-BKL-01）：HIGH 0.90、MID 0.40、LOW 0.05；对话端点 MID 答否，其余答是；起草返回合法结果。
+// cases 配置 $CLS_CASES（ACT-BKL-01）：HIGH 0.90、MID 0.15、LOW 0.05（MID 与 LOW 都低于不确定带下限，按否定案；分数排序仍是高、中、低）。
 func (k *kit) cases() {
 	k.t.Helper()
 	k.Cls.PYes(modelstub.Key{Contains: "[FX-HIGH]"}, 0.90)
-	k.Cls.PYes(modelstub.Key{Contains: "[FX-MID]"}, 0.40)
+	k.Cls.PYes(modelstub.Key{Contains: "[FX-MID]"}, 0.15)
 	k.Cls.PYes(modelstub.Key{Contains: "[FX-LOW]"}, 0.05)
-	yes := true
-	k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "[FX-MID]"}, Answer: "no", Sufficient: &yes})
-	k.ModelStub.Judge(modelstub.ChatJudge{Answer: "yes", Sufficient: &yes})
-	k.ModelStub.SetDefault(modelstub.Reply{Content: draftReply})
 }
 
-// clear 是验收文档的"清空 $CLS_LOG、$MODEL_LOG"。
+// clear 是验收文档的"清空 $CLS_LOG"。
 func (k *kit) clear() {
-	k.clsOff, k.modelOff = 0, 0
+	k.clsOff = 0
 	if k.Cls != nil {
 		k.clsOff = len(k.Cls.Batches())
-	}
-	if k.ModelStub != nil {
-		k.modelOff = len(k.ModelStub.Requests())
 	}
 }
 
@@ -186,43 +135,17 @@ func (k *kit) clsLog() []modelstub.ClsBatch {
 	return b[k.clsOff:]
 }
 
-func (k *kit) modelLog() []modelstub.Request {
-	if k.ModelStub == nil {
-		return nil
-	}
-	r := k.ModelStub.Requests()
-	if k.modelOff > len(r) {
-		k.modelOff = 0
-	}
-	return r[k.modelOff:]
-}
-
-// judgeRequests 是 MODEL_STUB 收到的判断题（非起草请求）。
-func (k *kit) judgeRequests() (out []modelstub.Request) {
-	for _, r := range k.modelLog() {
-		if baseline.IsJudgeRequest(r) && carriesEvent(r.BodyText) {
-			out = append(out, r)
-		}
-	}
-	return
-}
-
 func carriesEvent(body string) bool {
 	return has(plain(body), "Old cascade ignored", "[FX-", "synthetic body", "sev_")
 }
 
-// eventRequests 是清空日志以来两个替身收到的、带来源事件内容（标题、正文、事件 id）的请求。
+// eventRequests 是清空日志以来判断端点替身收到的、带来源事件内容（标题、正文、事件 id）的请求。
 // 内核启动后夹具里与积压无关的后台任务（如过期的跟进提醒）也可能问一次模型，那不属于积压放开，所以"无请求"只数带事件内容的。
 func (k *kit) eventRequests() (out []string) {
 	carries := carriesEvent
 	for _, b := range k.clsLog() {
 		if carries(b.BodyText) {
 			out = append(out, b.BodyText)
-		}
-	}
-	for _, r := range k.modelLog() {
-		if carries(r.BodyText) {
-			out = append(out, r.BodyText)
 		}
 	}
 	return
@@ -510,21 +433,4 @@ func (k *kit) clsAsk(text string) float64 {
 		k.t.Fatalf("CLS_STUB 没有给出 p_yes: %+v", out)
 	}
 	return *out.Results[0].PYes
-}
-
-// chatDraft 向 MODEL_STUB 发一条生成请求，返回回复内容。
-func (k *kit) chatDraft(text string) string {
-	k.t.Helper()
-	body, _ := json.Marshal(map[string]any{"model": "acc-model", "messages": []map[string]string{{"role": "user", "content": text}}})
-	resp, err := http.Post(k.ModelStub.URL()+"/chat/completions", "application/json", bytes.NewReader(body))
-	k.must(err)
-	defer resp.Body.Close()
-	var out struct {
-		Choices []struct{ Message struct{ Content string } }
-	}
-	k.must(json.NewDecoder(resp.Body).Decode(&out))
-	if len(out.Choices) == 0 {
-		k.t.Fatal("MODEL_STUB 没有回复")
-	}
-	return out.Choices[0].Message.Content
 }

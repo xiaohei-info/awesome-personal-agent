@@ -109,7 +109,7 @@ func TestFlowRoutine(t *testing.T) {
 				t.Errorf("create_item 不应为事项 %s 创建 Run，实际 %d", id, n)
 			}
 		}
-		k.noModelCallsBeyondItemSummaries("ACT-RTN-02", "routine")
+		k.noModelCalls("ACT-RTN-02")
 	})
 
 	k.step("ACT-RTN-03 create_item 模式不需要宿主", func(t *testing.T) {

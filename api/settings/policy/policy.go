@@ -171,7 +171,7 @@ var (
 		disturbSection,
 		sect("background_run_timeout_sec", rules, "/settings/agents", func(p *kpolicy.Policy) *int { return &p.BackgroundRunTimeoutSec }),
 		sect("background_persona", agents, "/settings/agents", func(p *kpolicy.Policy) *bool { return &p.BackgroundPersona }),
-		// 响应里总是补全默认值后的三项，Web 据此显示"当前默认"。
+		// 响应里总是补全默认值后的设置，Web 据此显示"当前默认"。
 		{key: "thinking", group: agents, page: "/settings/agents",
 			get: func(p *kpolicy.Policy) any { return p.Thinking.Effective() },
 			set: func(p *kpolicy.Policy, raw json.RawMessage) error {
@@ -222,11 +222,8 @@ var (
 	}
 	modelEndpointSections = []section{
 		{key: "judge_endpoint", group: outbound, page: "/settings/models", get: getJudge, set: setJudge},
-		{key: "generate_endpoint", group: outbound, page: "/settings/models", get: getGenerate, set: setGenerate},
-		// 暂停模型：两个端点原样保留，内核按未配置运行（§8.7）；没有端点时内核规整为 false。
+		// 暂停模型：判断端点原样保留，内核按未配置运行（§8.7）；没有端点时内核规整为 false。
 		sect("models_paused", rules, "/settings/models", func(p *kpolicy.Policy) *bool { return &p.ModelsPaused }),
-		// v0.1 的请求形状：只在 PUT 里被接受（等同只设生成端点，位置 external），响应一律是新形状（附录 B.2）。
-		{key: legacyKey, group: outbound, page: "/settings/models", set: setLegacy},
 	}
 )
 
@@ -285,9 +282,6 @@ func retired(old, now string) error {
 		"list executors with apa executors, then send "+now)
 }
 
-// legacyKey 是 v0.1 的 PUT 体里的段名；它没有 get，不会出现在响应里。
-const legacyKey = "model_endpoint"
-
 // 端点请求体里 api_key 为 nil 或占位 "***" 表示保持原密钥，显式 "" 表示清除；读取时只给 api_key_set 与 api_key_hint。
 // api_key_hint 是只读字段：照 GET 的形状回传时出现在请求体里，忽略它，免得严格解码拒绝。
 type endpointReq struct {
@@ -300,18 +294,6 @@ type endpointReq struct {
 	TimeoutMs        int     `json:"timeout_ms"`
 	MaxBatch         int     `json:"max_batch"`
 	MaxMaterialChars int     `json:"max_material_chars"`
-}
-
-type generateReq struct {
-	URL        string  `json:"url"`
-	APIKey     *string `json:"api_key"`
-	APIKeyHint *string `json:"api_key_hint"`
-	Protocol   string  `json:"protocol"`
-	Model      string  `json:"model"`
-	Locality   string  `json:"locality"`
-	// 资料预算（估算 token）只有 Web 能改（策略写入口本身要求 Web 登录）；省略时保持已存的值，不让旧形状的请求悄悄重置它；
-	// 给了就必须在范围内，0 也拒绝（所以用指针区分"没带"与"带了 0"）。
-	MaxMaterialTokens *int `json:"max_material_tokens"`
 }
 
 // keyHint 是已存密钥的末 4 个字符，供 Web 显示"已设置 ····末 4 位"；短于 12 个字符的密钥不给，免得暴露过大比例。
@@ -328,14 +310,6 @@ func keepKey(in *string, old string) string {
 		return old
 	}
 	return *in
-}
-
-// keepBudget：请求没带预算时沿用已存的值；带了就必须在范围内（0、负数、范围外都 400，不当作"没设"）。
-func keepBudget(in *int, old int) (int, error) {
-	if in == nil {
-		return old, nil
-	}
-	return *in, kpolicy.CheckBudgetTokens("generate_endpoint max_material_tokens", *in)
 }
 
 func getJudge(p *kpolicy.Policy) any {
@@ -363,46 +337,6 @@ func setJudge(p *kpolicy.Policy, raw json.RawMessage) error {
 	p.JudgeEndpoint = &kpolicy.JudgeEndpoint{URL: r.URL, APIKey: keepKey(r.APIKey, old), Protocol: r.Protocol, Model: r.Model,
 		Locality: r.Locality, TimeoutMs: r.TimeoutMs, MaxBatch: r.MaxBatch, MaxMaterialChars: r.MaxMaterialChars}
 	return nil
-}
-
-func getGenerate(p *kpolicy.Policy) any {
-	g := p.GenerateEndpoint
-	if g.URL == "" {
-		return nil
-	}
-	return map[string]any{"url": g.URL, "api_key_set": g.APIKey != "", "api_key_hint": keyHint(g.APIKey), "protocol": kpolicy.GenerateProtocol(g.Protocol), "model": g.Model, "locality": g.Locality,
-		"max_material_tokens": g.MaterialBudget()}
-}
-
-func setGenerate(p *kpolicy.Policy, raw json.RawMessage) error {
-	var r *generateReq
-	if err := strictDecode(raw, &r); err != nil {
-		return err
-	}
-	if r == nil {
-		p.GenerateEndpoint = kpolicy.GenerateEndpoint{}
-		return nil
-	}
-	budget, err := keepBudget(r.MaxMaterialTokens, p.GenerateEndpoint.MaxMaterialTokens)
-	if err != nil {
-		return err
-	}
-	p.GenerateEndpoint = kpolicy.GenerateEndpoint{URL: r.URL, APIKey: keepKey(r.APIKey, p.GenerateEndpoint.APIKey), Model: r.Model, Locality: r.Locality, Protocol: r.Protocol,
-		MaxMaterialTokens: budget}
-	return nil
-}
-
-func setLegacy(p *kpolicy.Policy, raw json.RawMessage) error {
-	var r struct {
-		generateReq
-		ScreeningTimeoutMs int `json:"screening_timeout_ms"`
-	}
-	if err := strictDecode(raw, &r); err != nil {
-		return err
-	}
-	p.GenerateEndpoint = kpolicy.GenerateEndpoint{URL: r.URL, APIKey: keepKey(r.APIKey, p.GenerateEndpoint.APIKey), Model: r.Model, Locality: kpolicy.LocalityExternal, Protocol: r.Protocol,
-		MaxMaterialTokens: p.GenerateEndpoint.MaxMaterialTokens}
-	return nil // screening_timeout_ms 随初筛取消，旧形状里带了也忽略
 }
 
 // Routes 返回策略设置路由分组，交给 core.Deps.Groups。a 用于删除自写程序渠道时吊销它的密钥。
@@ -729,8 +663,10 @@ func write(st *store.Store, path string, secs []section) core.Handler {
 		for _, s := range secs {
 			known[s.key] = s
 		}
-		if _, old := body[legacyKey]; old && len(body) > 1 && known[legacyKey].set != nil {
-			return domain.NewError(domain.CodeInvalidRequest, "model_endpoint (v0.1 shape) cannot be combined with the new sections", "send either the old shape or the new one")
+		for _, k := range kpolicy.RetiredKeys { // 已取消的端点段（内核只留判断端点，§8.8）：写它们返回 400 并说明
+			if _, old := body[k]; old {
+				return domain.NewError(domain.CodeInvalidRequest, k+" was retired: the kernel keeps only the judge endpoint", "send judge_endpoint")
+			}
 		}
 		var touched []section
 		for k := range body {

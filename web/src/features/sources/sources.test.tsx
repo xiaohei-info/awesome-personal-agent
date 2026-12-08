@@ -18,7 +18,7 @@ interface Src { name: string; default_project?: string; outbound?: { local: stri
 interface Rj { run_id: string; line: number; reason: string; raw: string; at: string }
 interface Ev { score?: number; id: string; type: string; subject?: string; occurred_at: string; disposition: string; queue?: string; queue_level?: string; item?: string; unjudged_reason?: string }
 
-interface Models { judge?: boolean; generate?: boolean; paused?: boolean }
+interface Models { judge?: boolean; paused?: boolean }
 function backend(o: { createItem?: boolean; captures?: Src[]; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number } } = {}) {
   const sources = o.sources ?? [];
   const events = o.events ?? [];
@@ -41,7 +41,7 @@ function backend(o: { createItem?: boolean; captures?: Src[]; projects?: { id: s
     }
     if (u.pathname === "/v1/settings/model-endpoints") {
       const m = o.models ?? {};
-      return json(200, { judge_endpoint: m.judge ? { url: "http://127.0.0.1:1/judge" } : null, generate_endpoint: m.generate ? { url: "https://llm.example.com/v1" } : null, models_paused: !!m.paused });
+      return json(200, { judge_endpoint: m.judge ? { url: "http://127.0.0.1:1/judge" } : null, models_paused: !!m.paused });
     }
     if (u.pathname === "/v1/source-events/rules" && method === "POST") return json(200, { attached: 1, disposed: 1, remaining: 3 });
     if (u.pathname === "/v1/source-events/score" && method === "POST") {
@@ -698,7 +698,7 @@ describe("处理积压四步（§9.3、界面设计 §9.7）", () => {
   });
 
   it("按顺序走完：规则 → 试打分 → 定线 → 放进建议；当天放不完时说余下明天", async () => {
-    const b = backend({ sources: [rss], backlog: { count: 5 }, models: { judge: true, generate: true }, release: { requeued: 2, deferred: 1 } });
+    const b = backend({ sources: [rss], backlog: { count: 5 }, models: { judge: true }, release: { requeued: 2, deferred: 1 } });
     mount(b.impl);
     const f = await flow();
     expect(f.getByText("剩 5 条")).toBeInTheDocument();
@@ -730,17 +730,17 @@ describe("处理积压四步（§9.3、界面设计 §9.7）", () => {
     expect(posts(b)).toEqual(["rules"]);
   });
 
-  it("没有打分模型：第 2 步可跳过，直接到放进建议，不调打分", async () => {
-    const b = backend({ sources: [rss], backlog: { count: 5 }, models: { generate: true } });
+  it("没有打分模型：第 2 步可跳过；第 4 步放进建议置灰并给去接模型的入口，只跑了规则", async () => {
+    const b = backend({ sources: [rss], backlog: { count: 5 }, models: {} });
     mount(b.impl);
     const f = await flow();
     await userEvent.click(f.getByRole("button", { name: "开始" }));
     expect(await f.findByText("没有打分模型")).toBeInTheDocument();
     await userEvent.click(f.getByRole("button", { name: "跳过" }));
     expect(f.getByText("第 4 步：放进建议")).toHaveAttribute("aria-current", "step");
-    await userEvent.click(f.getByRole("button", { name: "放进建议" }));
-    expect(await f.findByText("放进了 3 条")).toBeInTheDocument();
-    expect(posts(b)).toEqual(["rules", "rejudge"]);
+    expect(f.getByRole("button", { name: "放进建议" })).toBeDisabled();
+    expect(f.getByRole("link", { name: "去接模型" })).toHaveAttribute("href", "/settings/models");
+    expect(posts(b)).toEqual(["rules"]);
   });
 
   it("模型已暂停：第 1 步照常，第 2、4 步置灰并给去恢复的入口", async () => {

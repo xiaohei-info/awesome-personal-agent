@@ -85,7 +85,7 @@ func TestCaptureDisabledIsRecordedNotSilent(t *testing.T) {
 	if got := e.failures(); len(got) != 1 || got[0].Class != FailDisabled || got[0].Project != e.web {
 		t.Fatalf("failures %+v", got)
 	}
-	if len(e.events("capture:"+e.web)) != 0 || len(e.stub.Requests()) != 0 || len(e.allItems()) != 0 {
+	if len(e.events("capture:"+e.web)) != 0 || e.calls() != 0 || len(e.allItems()) != 0 {
 		t.Fatal("disabled capture: no source event, model call or item")
 	}
 	var raw string

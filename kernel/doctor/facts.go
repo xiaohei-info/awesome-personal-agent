@@ -180,13 +180,10 @@ func columns(tx *store.Tx, table string) (map[string]bool, error) {
 	return out, r.Err()
 }
 
-// ExternalInUse 报告是否配置了位置为 external（含未声明）的模型端点：只有这时外部范围才起作用（设计 §14.14）。
+// ExternalInUse 报告判断端点是否配置且位置为 external（含未声明）：只有这时外部范围才起作用（设计 §14.14）。
 func ExternalInUse(p policy.Policy) bool {
-	if je := p.JudgeEndpoint; je != nil && je.URL != "" && policy.EffectiveLocality(je.Locality) == policy.LocalityExternal {
-		return true
-	}
-	g := p.GenerateEndpoint
-	return g.URL != "" && policy.EffectiveLocality(g.Locality) == policy.LocalityExternal
+	je := p.JudgeEndpoint
+	return je != nil && je.URL != "" && policy.EffectiveLocality(je.Locality) == policy.LocalityExternal
 }
 
 // ChannelName 取 ext 密钥 scope 里的渠道名；不是渠道密钥返回空。

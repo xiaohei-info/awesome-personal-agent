@@ -67,7 +67,7 @@ const (
 	WhoSource = "source"
 
 	RoleJudge    = "judge"
-	RoleGenerate = "generate"
+	RoleGenerate = "generate" // 只见于历史：生成端点取消前的起草、生成型调用记录
 )
 
 // ItemRef 是一行涉及的事项。Gone 为真表示事项已被永久删除。

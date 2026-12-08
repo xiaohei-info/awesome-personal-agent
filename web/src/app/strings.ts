@@ -5,8 +5,8 @@
 // | 事项 | item | 决策 / 决策待办 | decision / Decisions |
 // | 建议 / 建议流 | proposal / Proposals | 来源 | source |
 // | 外发范围 | outbound scope | 判断 / 判断记录 | judgment / judgment record |
-// | 判断端点 | judge endpoint | 生成端点 | generate endpoint |
-// | 不确定带 | uncertainty band | 影子模式 | shadow mode |
+// | 判断端点 | judge endpoint | 不确定带 | uncertainty band |
+// | 影子模式 | shadow mode | | |
 // | 抽检 | spot check | 授权单 | grant |
 // | 执行者 | executor | 能力包 | capability pack |
 // | 简报 | brief | 知会 | digest |

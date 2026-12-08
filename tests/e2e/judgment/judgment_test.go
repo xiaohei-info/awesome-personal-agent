@@ -2,7 +2,7 @@
 
 // Package judgment 按验收文档 flow-judgment-record（ACT-JRC-01..21）用真实 apa 二进制（-tags apa_testclock 测试构建）
 // 独立执行"判断记录、计数、校准与抽检"全流程。环境来自 flow-env-baseline 的共用脚本（tests/e2e/baseline）：
-// 隔离的 APA_HOME、五个凭据、CLS_STUB / MODEL_STUB 两个端点替身、STUB_HARNESS、测试时钟、合成账本夹具。
+// 隔离的 APA_HOME、五个凭据、CLS_STUB 判断端点替身、STUB_HARNESS、测试时钟、合成账本夹具。
 // 不使用任何真实模型端点、宿主或账号；这些由本机升级验证 L1–L12 承接。
 //
 // Web 步骤走 Web 页面调用的同一套 HTTP API（已登录会话 + CSRF）。ego-browser 不在本主机，页面渲染本身不在此验证。
@@ -17,8 +17,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
 func TestFlowJudgmentRecord(t *testing.T) {
@@ -58,16 +56,8 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		if !strings.Contains(out, `"p_yes":0.9`) {
 			t.Fatalf("CLS_STUB 没有返回配置的概率: %s", out)
 		}
-		chat := httpPost(t, f.ModelStub.URL()+"/chat/completions", map[string]any{"model": "acc-model",
-			"messages": []map[string]string{{"role": "user", "content": "JRC-MID"}},
-			"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "judge",
-				"schema": map[string]any{"type": "object", "properties": map[string]any{"answer": map[string]any{"type": "string"}, "sufficient": map[string]any{"type": "boolean"}}}}}})
-		if !strings.Contains(chat, `answer`) || !strings.Contains(chat, `yes`) {
-			t.Fatalf("MODEL_STUB 没有返回配置的答案: %s", chat)
-		}
-		// 清空两个替身日志（Reset 同时清空用例，所以重配一次）。
+		// 清空替身日志（Reset 同时清空用例，所以重配一次）。
 		f.Cls.Reset()
-		f.ModelStub.Reset()
 		f.cases()
 		cursorBefore = f.lastSeq()
 	})
@@ -98,8 +88,8 @@ func TestFlowJudgmentRecord(t *testing.T) {
 			if !strings.Contains(r.Template, "inbound-triage") || !strings.Contains(r.Template, "triage-screen") || !strings.Contains(r.Template, "@") {
 				t.Errorf("%s: template 应含包名、triage-screen 与内容 hash: %q", k, r.Template)
 			}
-			if r.Band.Low != 0.15 || r.Band.High != 0.60 {
-				t.Errorf("%s: band 应为 0.15/0.60: %+v", k, r.Band)
+			if r.Band.Low != 0.22 || r.Band.High != 0.55 {
+				t.Errorf("%s: band 应为 0.22/0.55: %+v", k, r.Band)
 			}
 			for i, l := range r.Levels {
 				if l.Endpoint == "" || l.Locality == "" || l.Model == "" || l.DurationMs == nil {
@@ -121,13 +111,16 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		}
 		check("JRC-HIGH", "classifier", "yes", "decided")
 		check("JRC-LOW", "classifier", "no", "decided")
-		check("JRC-MID", "chat", "yes", "uncertain", "decided")
-		check("JRC-UND", "default", rc["JRC-UND"].Answer, "uncertain", "uncertain") // 两级都未定：定案者是 default，答案由缺省路径给出（留为建议）
+		// 落在不确定带内：分类端点是唯一一级，定案者是 default，答案取 triage-screen 的 on_undecided（yes，留为建议）。
+		check("JRC-MID", "default", "yes", "uncertain")
+		check("JRC-UND", "default", "yes", "uncertain")
 		if p := rc["JRC-HIGH"].Levels[0].PYes; p == nil || *p != 0.90 || rc["JRC-HIGH"].Levels[0].ProbabilitySource != "native" {
 			t.Errorf("JRC-HIGH 一级应为 p_yes=0.90、probability_source=native: %+v", rc["JRC-HIGH"].Levels[0])
 		}
-		if !rc["JRC-UND"].LowConf {
-			t.Errorf("JRC-UND 应 low_confidence=true")
+		for _, k := range []string{"JRC-MID", "JRC-UND"} {
+			if !rc[k].LowConf {
+				t.Errorf("%s 应 low_confidence=true", k)
+			}
 		}
 		highItem, midItem, undItem, lowRec = ev["JRC-HIGH"].Item, ev["JRC-MID"].Item, ev["JRC-UND"].Item, rc["JRC-LOW"].ID
 	})
@@ -181,12 +174,12 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		}
 		hi := judged(why(f.OBS, highItem))
 		if hi == nil || hi.ID != rc["JRC-HIGH"].ID || len(hi.Levels) != 1 || hi.Levels[0].PYes == nil || *hi.Levels[0].PYes != 0.90 ||
-			hi.Levels[0].Outcome != "decided" || hi.Band.High != 0.60 || hi.Answer != "yes" {
-			t.Errorf("apa why <JRC-HIGH 事项> 应有一行判断（p=0.90 高于上限 0.60 → 是、定案）: %+v", hi)
+			hi.Levels[0].Outcome != "decided" || hi.Band.High != 0.55 || hi.Answer != "yes" {
+			t.Errorf("apa why <JRC-HIGH 事项> 应有一行判断（p=0.90 高于上限 0.55 → 是、定案）: %+v", hi)
 		}
 		mid := judged(why(f.OBS, midItem))
-		if mid == nil || mid.ID != rc["JRC-MID"].ID || len(mid.Levels) != 2 || mid.Levels[0].Outcome != "uncertain" || mid.Levels[1].Answer != "yes" || mid.Levels[1].Outcome != "decided" {
-			t.Errorf("apa why <JRC-MID 事项> 应列出两级（分类端点落入不确定带、对话端点答是并定案）: %+v", mid)
+		if mid == nil || mid.ID != rc["JRC-MID"].ID || len(mid.Levels) != 1 || mid.Levels[0].Outcome != "uncertain" || mid.DecidedBy != "default" || mid.Answer != "yes" {
+			t.Errorf("apa why <JRC-MID 事项> 应列出分类端点落入不确定带、按保守默认定案为是: %+v", mid)
 		}
 		// Web 事项详情的时间线是同一份数据。
 		var web struct {
@@ -198,7 +191,7 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		}
 		var shown record
 		if err := json.Unmarshal([]byte(f.apa(f.OBS, 0, "judgment", "show", rc["JRC-MID"].ID).Stdout), &shown); err != nil ||
-			shown.ID != rc["JRC-MID"].ID || len(shown.Levels) != 2 || shown.Levels[0].Backend != "classifier" || shown.Levels[1].Backend != "chat" || shown.DecidedBy != "chat" {
+			shown.ID != rc["JRC-MID"].ID || len(shown.Levels) != 1 || shown.Levels[0].Backend != "classifier" || shown.DecidedBy != "default" {
 			t.Errorf("apa judgment show 应逐级列出后端、结果与定案者: %v %+v", err, shown)
 		}
 	})
@@ -249,11 +242,11 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		if c := apiStats.row("classifier"); c.Calls != 4 || c.Decided != 2 || c.Uncertain != 2 {
 			t.Errorf("classifier 应 calls=4 decided=2 uncertain=2: %+v", c)
 		}
-		if c := apiStats.row("chat"); c.Calls != 2 || c.Decided != 1 || c.Uncertain != 1 {
-			t.Errorf("chat 应 calls=2 decided=1 uncertain=1: %+v", c)
+		if len(apiStats.Rows) != 1 {
+			t.Errorf("只有分类端点一个后端，应只有一行: %+v", apiStats.Rows)
 		}
-		if len(apiStats.Rates) != 1 || !near(apiStats.Rates[0].Escalation, 0.5) || !near(apiStats.Rates[0].Undecided, 0.25) {
-			t.Errorf("rates 应 escalation=0.5 undecided=0.25: %+v", apiStats.Rates)
+		if len(apiStats.Rates) != 1 || !near(apiStats.Rates[0].Escalation, 0.5) || !near(apiStats.Rates[0].Undecided, 0.5) {
+			t.Errorf("rates 应 escalation=0.5 undecided=0.5: %+v", apiStats.Rates)
 		}
 		if !reflect.DeepEqual(apiStats, viaCLI) {
 			t.Errorf("CLI 与 API 数值应一致:\ncli=%s\napi=%s", cli, body)
@@ -295,7 +288,7 @@ func TestFlowJudgmentRecord(t *testing.T) {
 			t.Fatalf("应有一组指标: %+v", base.Rates)
 		}
 		r := base.Rates[0]
-		if !near(r.Escalation, 0.5) || !near(r.Undecided, 0.25) || !near(r.Acceptance, 2.0/3) || r.FalseDrop != 0 {
+		if !near(r.Escalation, 0.5) || !near(r.Undecided, 0.5) || !near(r.Acceptance, 2.0/3) || r.FalseDrop != 0 {
 			t.Errorf("升级率、未定率、接受率、误丢率与 ACT-JRC-08/09 不一致: %+v", r)
 		}
 		total, at := 0, map[float64]int{}
@@ -309,7 +302,7 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		if other := f.get(f.OBS, "/v1/judgments/stats?use=inbound_screen"); !strings.Contains(other, `"rows"`) {
 			t.Errorf("应可按用途分组: %s", other)
 		}
-		if other := f.get(f.OBS, "/v1/judgments/stats?template="+url.QueryEscape(f.statTemplate)+"&source="+f.srcID); !strings.Contains(other, `"backend":"chat"`) {
+		if other := f.get(f.OBS, "/v1/judgments/stats?template="+url.QueryEscape(f.statTemplate)+"&source="+f.srcID); !strings.Contains(other, `"backend":"classifier"`) {
 			t.Errorf("应可按来源与后端分组: %s", other)
 		}
 	})
@@ -408,9 +401,7 @@ func TestFlowJudgmentRecord(t *testing.T) {
 		if policyChanged() != before+1 {
 			t.Errorf("保存影子开关后事件流应有 policy.changed")
 		}
-		sufficient := true
 		f.cls("JRC-SHD", 0.05)
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "JRC-SHD"}, Answer: "yes", Sufficient: &sufficient})
 		f.emit("JRC-SHD")
 		shdEvent = f.eventOf("JRC-SHD")
 		var shadow *record
@@ -421,7 +412,7 @@ func TestFlowJudgmentRecord(t *testing.T) {
 			}
 		}
 		if shadow == nil || len(shadow.Levels) == 0 || shadow.Levels[0].PYes == nil || *shadow.Levels[0].PYes != 0.05 {
-			t.Fatalf("应有一条 shadow=true、含分类端点 p_yes=0.05 的判断记录: %+v", recs)
+			t.Fatalf("应有一条 shadow=true、含分类端点 p_yes=0.05 的判断记录: %+v（事件 %+v）", recs, shdEvent)
 		}
 		var fin *record
 		for i := range recs {
@@ -430,7 +421,7 @@ func TestFlowJudgmentRecord(t *testing.T) {
 			}
 		}
 		if shdEvent.Disposition != "proposed" || shdEvent.Item == "" {
-			t.Errorf("事件应由对话端点定案成为建议，而不是按 0.05 被忽略: %+v", shdEvent)
+			t.Errorf("事件应按保守默认（on_undecided: yes）成为建议，而不是按 0.05 被忽略: %+v", shdEvent)
 		}
 		disposed := ""
 		for _, s := range f.audit("inbound.disposed") {
@@ -442,8 +433,8 @@ func TestFlowJudgmentRecord(t *testing.T) {
 			t.Errorf("处置 Event 的 judgment 应指向非影子的那条记录，但该事件只有一条 shadow=true 的记录 %s（处置 Event 指向 %s，即影子记录被用作处置依据）", shadow.ID, disposed)
 			return
 		}
-		if fin.Answer != "yes" || fin.DecidedBy != "chat" {
-			t.Errorf("处置应按没有分类端点的路径由对话端点定案（answer=yes）: %+v", fin)
+		if fin.Answer != "yes" || fin.DecidedBy != "default" || !fin.LowConf {
+			t.Errorf("处置应不用影子分数、按保守默认定案（answer=yes、low_confidence）: %+v", fin)
 		}
 		if disposed != fin.ID {
 			t.Errorf("处置 Event 的 judgment 应指向非影子的那条 %s，实际 %s（影子 %s）", fin.ID, disposed, shadow.ID)

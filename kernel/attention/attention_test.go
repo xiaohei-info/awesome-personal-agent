@@ -3,17 +3,11 @@ package attention
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
-	builtin "github.com/xiaohei-info/awesome-personal-agent/packs"
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -59,8 +53,8 @@ type env struct {
 // useClockNow 为真时 setup 不注入 Now（测试时钟构建的测试用）。
 var useClockNow bool
 
-// setup 搭好触达；给了 drafter 时决策投递先经它起草卡片文案与阈值判定。
-func setup(t *testing.T, drafter ...Drafter) *env {
+// setup 搭好触达。
+func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module, Module, executors.Module, delegation.Module, instances.Module} {
@@ -90,9 +84,6 @@ func setup(t *testing.T, drafter ...Drafter) *env {
 	}
 	e.q = delivery.New(delivery.Options{Now: now, UnclaimedAfter: 5 * time.Minute, Lease: 24 * time.Hour})
 	e.a = New(Options{Queue: e.q, Now: now})
-	if len(drafter) > 0 {
-		e.a = New(Options{Queue: e.q, Now: now, Drafter: drafter[0]})
-	}
 	e.a.Attach(e.x, st, func(err error) { t.Errorf("attention: %v", err) })
 	e.clk, err = clock.New(st, func(tx *store.Tx, c clock.Command) error {
 		switch {
@@ -694,103 +685,16 @@ func hasCode(err error, code domain.Code) bool {
 	return ok && de.Code == code
 }
 
-// fakeDrafter 按模板回固定结果；err 非空时每次卡片调用都失败。
-type fakeDrafter struct {
-	card  string
-	err   error
-	calls []direct.Call
-}
-
-func (f *fakeDrafter) Do(_ context.Context, c direct.Call) (direct.Outcome, error) {
-	f.calls = append(f.calls, c)
-	if f.err != nil {
-		return direct.Outcome{}, f.err
-	}
-	return direct.Outcome{Settled: true, Steps: []direct.Step{{Result: json.RawMessage(f.card)}}}, nil
-}
-
-func (e *env) withModel() {
-	e.policy(func(p *policy.Policy) {
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: "http://model.invalid", Model: "m"}
-	})
-}
-
-func (e *env) drafts() {
-	e.t.Helper()
-	if !e.a.DraftDue() {
-		e.t.Fatal("no draft was registered")
-	}
-	if err := e.a.Drafts(bg, e.st); err != nil {
-		e.t.Fatal(err)
-	}
-}
-
-// 决策卡片文案由生成型起草：起草返回前不投递，返回后标题、摘要、选项说明、推荐取卡片，选项 id 与回答不变（§7.4、§6.9）。
-// 起草返回后立即按矩阵投递，只有卡片这一次模型调用（投递推迟判定已取消，2026-11-23；出厂合并窗口 30 分钟也不推迟决策）。
-func TestDecisionCardDraftShapesContent(t *testing.T) {
-	f := &fakeDrafter{card: `{"insufficient_info":false,"title":"要不要发版","question":"今天发 1.2 吗？",
-		"options":[{"id":"A","label":"发","consequence":"用户今晚拿到修复"},{"id":"B","label":"不发"}],
-		"recommendation":"先发，回滚成本低","why_now":"窗口今晚关闭"}`}
-	e := setup(t, f)
+// 决策投递的内容按规则由事项与决策请求组装，立即投递，不调模型（§7.4、§8.1）：标题取事项标题，摘要取问题，
+// 选项是"id: 说明"，推荐取事项上推荐的选项。
+func TestDecisionDeliveryContentFollowsRules(t *testing.T) {
+	e := setup(t)
 	e.toChannel()
-	e.withModel()
 	id := e.asked(map[string]any{"recommend": "A"})
-	if d := e.claim("channel:chan"); d != nil {
-		t.Fatalf("delivered before the card draft returned: %+v", d)
-	}
-	e.drafts()
 	d := e.claim("channel:chan")
-	want := domain.DeliveryContent{Title: "要不要发版", Summary: "今天发 1.2 吗？\n为什么现在：窗口今晚关闭",
-		Options: []string{"A: 发（用户今晚拿到修复）", "B: 不发"}, Recommend: "A: 先发，回滚成本低", WebURL: "/items/" + id}
-	if d == nil || !reflect.DeepEqual(d.Content, want) {
-		t.Fatalf("card content %+v, want %+v", d, want)
-	}
-	if len(f.calls) != 1 || f.calls[0].Actor.Type != domain.ActorSystem || f.calls[0].Basis == nil || f.calls[0].Template != TemplateCard {
-		t.Fatalf("want exactly the card call, recorded as system with basis: %+v", f.calls)
-	}
-}
-
-const cardJSON = `{"insufficient_info":false,"title":"t","question":"q","options":[{"id":"A","label":"a"},{"id":"B","label":"b"}],"recommendation":"r","why_now":"w"}`
-
-// 模型未配置时不等待起草，按规则内容与路由立即投递，不调用模型（§5.6）。
-func TestDecisionCardWithoutModelFallsBackToRules(t *testing.T) {
-	f := &fakeDrafter{}
-	e := setup(t, f)
-	e.toChannel()
-	e.asked(nil)
-	d := e.claim("channel:chan")
-	if d == nil || d.Content.Title != "t" || d.Content.Summary != "ship it?" || len(d.Content.Options) != 2 || len(f.calls) != 0 {
-		t.Fatalf("rule delivery %+v, calls %d", d, len(f.calls))
-	}
-}
-
-// 起草失败按规则投递，不阻塞；失败记 kind=decision-card 的 health.alert，进健康视图（§5.6）。
-func TestDecisionCardFailureFallsBackToRulesAndAlerts(t *testing.T) {
-	f := &fakeDrafter{err: errors.New("direct: model unavailable")}
-	e := setup(t, f)
-	e.toChannel()
-	e.withModel()
-	id := e.asked(nil)
-	e.drafts()
-	d := e.claim("channel:chan")
-	if d == nil || d.Content.Title != "t" || d.Content.Summary != "ship it?" || len(d.Content.Options) != 2 || d.Route != "channel:chan" {
-		t.Fatalf("fallback delivery %+v", d)
-	}
-	if err := e.st.View(bg, func(tx *store.Tx) error {
-		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvHealthAlert}, 0, 10)
-		if err != nil {
-			return err
-		}
-		// 卡片文案失败一次记一条，带 kind 与所用模板，健康视图据此归类并按模板清除。
-		if len(es) != 1 || es[0].Event.Object != id {
-			t.Fatalf("health alerts %+v", es)
-		}
-		if p := string(es[0].Event.Payload); !strings.Contains(p, `"kind":"decision-card"`) || !strings.Contains(p, `"template":"decision-card-copy"`) {
-			t.Fatalf("alert payload %s", p)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if d == nil || d.Content.Title != "t" || d.Content.Summary != "ship it?" || len(d.Content.Options) != 2 ||
+		!strings.HasPrefix(d.Content.Options[0], "A: ") || d.Content.Recommend != "A" || d.Content.WebURL != "/items/"+id {
+		t.Fatalf("rule delivery %+v", d)
 	}
 }
 
@@ -1138,61 +1042,6 @@ func TestBriefHonorsMute(t *testing.T) {
 	}
 	if u := e.unread(); len(u) != 1 || u[0].Class != domain.DeliveryBrief || u[0].Suppressed != "muted" {
 		t.Fatalf("muted brief should be Web unread: %+v", u)
-	}
-}
-
-// lateDrafter 让真实 direct.Service 在 setup 建好存储之后再接入。
-type lateDrafter struct{ Drafter }
-
-// 真实统一出口：来源 external 范围未选择、生成端点在外部时，卡片起草对生成端点零请求（即使事项没有正文），
-// 且不卡投递；范围选定后同一事项的下一次起草正常发出请求。
-func TestCardDraftSendsNothingToExternalEndpointWhenScopeNotChosen(t *testing.T) {
-	late := &lateDrafter{}
-	e := setup(t, late)
-	stub := modelstub.New()
-	t.Cleanup(stub.Close)
-	stub.SetDefault(modelstub.Reply{Content: cardJSON})
-	ld := packs.New(packs.Options{Builtin: builtin.FS, Kinds: items.NewKinds()})
-	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
-		t.Fatalf("load: %v %+v", err, rej)
-	}
-	svc, err := direct.New(direct.Options{Store: e.st, Packs: ld, Model: &model.Client{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	late.Drafter = svc
-	e.policy(func(p *policy.Policy) {
-		p.GenerateEndpoint = policy.GenerateEndpoint{URL: stub.URL(), Model: "m", APIKey: "k", Locality: policy.LocalityExternal}
-	})
-	e.update(func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO sources_registry_source
-			(id, type, source_type, command, schedule, timeout, credentials_path, dedupe_domain, default_project, outbound_local, outbound_external, config, cursor, enabled, stats)
-			VALUES ('src_a', 'pull', 'k', '', '', 0, '', '', '', 'full', '', '', '', 1, '')`)
-		return err
-	})
-	e.toChannel()
-	id := e.item(map[string]any{"title": "Calendar event #11", "origin": map[string]string{"source": "src_a"}}) // 没有正文：标题也是来源内容
-	e.ask(id, nil)
-	e.drafts()
-	if n := len(stub.Requests()); n != 0 {
-		t.Fatalf("external endpoint got %d requests for source content with scope unset", n)
-	}
-	if d := e.claim("channel:chan"); d == nil {
-		t.Fatal("a blocked card draft must not hold the delivery back")
-	}
-}
-
-// 外发范围拦下卡片起草（direct.ErrOutboundBlocked）不是起草失败：不重试、不卡投递，投递按没有卡片文案的路径走；
-// 与摘要起草是同一个统一出口（kernel/agents/direct）的第二个调用方。
-func TestCardDraftOutboundBlockedIsNotAFailure(t *testing.T) {
-	f := &fakeDrafter{err: fmt.Errorf("%w (outbound_unset, source src_a)", direct.ErrOutboundBlocked)}
-	e := setup(t, f)
-	e.toChannel()
-	e.withModel()
-	e.asked(nil)
-	e.drafts()
-	if len(f.calls) != 1 {
-		t.Fatalf("draft calls = %d, want exactly 1 (no retry)", len(f.calls))
 	}
 }
 

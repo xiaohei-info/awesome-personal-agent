@@ -3,7 +3,6 @@
 package backlog
 
 import (
-	"cmp"
 	"encoding/json"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/isolation"
 	"os/exec"
@@ -90,22 +89,18 @@ func TestBacklogReleaseFlow(t *testing.T) {
 		if v.Schema.Ledger < 3 {
 			t.Fatalf("apa version 的 schema.ledger 应为升级后的值: %+v", v)
 		}
-		// 替身脚本生效：向两个替身各发一条测试请求得到配置的结果。
-		for mark, want := range map[string]float64{hi: 0.90, mid: 0.40, low: 0.05} {
+		// 替身脚本生效：向判断端点替身发测试请求得到配置的结果。
+		for mark, want := range map[string]float64{hi: 0.90, mid: 0.15, low: 0.05} {
 			if got := k.clsAsk(mark + " 测试"); got != want {
 				t.Fatalf("CLS_STUB 对 %s 应答 %v，期望 %v", mark, got, want)
 			}
 		}
-		if got := k.chatDraft("ping"); !strings.Contains(got, "起草标题") {
-			t.Fatalf("MODEL_STUB 生成请求应返回合法起草结果: %s", got)
-		}
 		var web struct {
-			Judge    struct{ Locality, Protocol string } `json:"judge_endpoint"`
-			Generate struct{ Locality string }           `json:"generate_endpoint"`
+			Judge struct{ Locality, Protocol string } `json:"judge_endpoint"`
 		}
 		k.must(json.Unmarshal([]byte(k.webOK("GET", "/v1/settings/model-endpoints", "", 200)), &web))
-		if web.Judge.Locality != "local" || web.Generate.Locality != "local" {
-			t.Fatalf("两个端点应为 local: %+v", web)
+		if web.Judge.Locality != "local" {
+			t.Fatalf("判断端点应为 local: %+v", web)
 		}
 		for _, b := range k.backlog() {
 			origins[b.ID] = orig{b.Disposition, b.Unjudged, mark(b.Subject)}
@@ -161,7 +156,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 			t.Fatalf("rules %+v，清单 attachable=%d structured=%d 积压=%d", res, attachable, structured, total)
 		}
 		if len(k.eventRequests()) != 0 {
-			t.Fatalf("只跑规则不应有模型请求: cls=%d model=%d", len(k.clsLog()), len(k.modelLog()))
+			t.Fatalf("只跑规则不应有模型请求: cls=%d", len(k.clsLog()))
 		}
 		perEvent := map[string]int{}
 		for _, e := range k.audit("inbound.disposed", seq) {
@@ -231,8 +226,8 @@ func TestBacklogReleaseFlow(t *testing.T) {
 				t.Fatalf("判断端点一批 %d 题，超过 max_batch 32", b.Questions)
 			}
 		}
-		if len(k.clsLog()) == 0 || len(k.judgeRequests()) != 0 {
-			t.Fatalf("打分应只走判断端点: cls 批次=%d model 判断题=%d", len(k.clsLog()), len(k.judgeRequests()))
+		if len(k.clsLog()) == 0 {
+			t.Fatal("打分应走判断端点")
 		}
 		if len(k.proposed()) != proposedBefore {
 			t.Fatal("打分新建了事项")
@@ -466,7 +461,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 		// 判断端点 max_batch 改为 2，整批时延 5 秒；起草请求也慢 5 秒，让已放回的事件停在 pending 时进程被杀。
 		// 分类端点的结果会在 7 天窗口内复用前几天预取的答案，所以"第 2 批请求"未必出现；这里以"事件已放回、还没处理完（pending）"为杀进程的时机。
 		k.Cls.SetFault(modelstub.ClsFault{DelayMS: 5000})
-		k.wire("local", "local", 2)
+		k.wire("local", 2)
 		k.clear()
 		var wg sync.WaitGroup
 		wg.Add(1)
@@ -530,7 +525,7 @@ func TestBacklogReleaseFlow(t *testing.T) {
 	k.step("ACT-BKL-13 已到期与旧原因的事件同样被放开", func(t *testing.T) {
 		k.Cls.Reset()
 		k.cases()
-		k.wire("local", "local", 0)
+		k.wire("local", 0)
 		days := 0
 		for ; days < 90; days++ {
 			k.TCAdvance(86400)
@@ -600,11 +595,6 @@ func TestBacklogReleaseFlow(t *testing.T) {
 func TestBacklogReleaseWithoutJudgeEndpoint(t *testing.T) {
 	k := newKit(t, nil, false)
 	k.step("ACT-BKL-15 准备没有判断端点的第二份副本", func(t *testing.T) {
-		k.wireGenerateOnly()
-		yes := true
-		k.ModelStub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: hi}, Answer: "yes", Sufficient: &yes})
-		k.ModelStub.Judge(modelstub.ChatJudge{Answer: "no", Sufficient: &yes})
-		k.ModelStub.SetDefault(modelstub.Reply{Content: draftReply})
 		var res struct{ Attached, Disposed, Remaining int }
 		k.ownerOK("本人：先只跑规则", &res, "source", "backlog", "rules")
 		if res.Attached != k.manifestInt("attachable") || res.Disposed != k.manifestInt("structured_rule_hits") {
@@ -612,8 +602,8 @@ func TestBacklogReleaseWithoutJudgeEndpoint(t *testing.T) {
 		}
 		var ep map[string]any
 		k.must(json.Unmarshal([]byte(k.webOK("GET", "/v1/settings/model-endpoints", "", 200)), &ep))
-		if ep["judge_endpoint"] != nil || ep["generate_endpoint"] == nil {
-			t.Fatalf("设置页应显示判断端点未配置、生成端点已配置: %v", ep)
+		if ep["judge_endpoint"] != nil {
+			t.Fatalf("设置页应显示判断端点未配置: %v", ep)
 		}
 		k.clear()
 	})
@@ -628,75 +618,24 @@ func TestBacklogReleaseWithoutJudgeEndpoint(t *testing.T) {
 			t.Fatalf("不带原话的 HTTP 打分不应成功: %d", got.Code)
 		}
 		if len(k.allJudgments()) != before || len(k.eventRequests()) != 0 {
-			t.Fatalf("被拒的打分写了判断记录或调了模型: 记录 %d→%d 请求 %d", before, len(k.allJudgments()), len(k.modelLog()))
+			t.Fatalf("被拒的打分写了判断记录或调了模型: 记录 %d→%d", before, len(k.allJudgments()))
 		}
 	})
 
-	k.step("ACT-BKL-17 没有判断端点时由对话端点逐条回答同一道初筛题并受上限约束", func(t *testing.T) {
-		before := k.proposed()
-		order := k.backlog()
-		res := k.rejudge()
-		fresh := k.freshProposals(before)
-		if len(fresh) != perDay {
-			t.Fatalf("今天新增建议 %d 条，期望恰 %d（%+v）", len(fresh), perDay, res)
+	k.step("ACT-BKL-17 没有判断端点时放开重判被拒，积压原样", func(t *testing.T) {
+		before, backlog := k.proposed(), len(k.backlog())
+		r := k.owner("本人：放开重判", "source", "backlog", "rejudge")
+		if r.Code != 6 || !strings.Contains(r.Stdout+r.Stderr, "judge endpoint") {
+			t.Fatalf("rejudge 退出码 %d，期望 6（HTTP 409）并说明没有判断端点\n%s%s", r.Code, r.Stdout, r.Stderr)
 		}
-		if res.Deferred != len(k.backlog()) || res.Deferred == 0 {
-			t.Fatalf("其余应 deferred: %+v 积压 %d", res, len(k.backlog()))
-		}
-		reqs := k.judgeRequests()
-		if len(reqs) == 0 {
-			t.Fatal("对话端点没有收到判断题")
-		}
-		var seen []string
-		for _, r := range reqs {
-			if n := strings.Count(r.BodyText, "triage-screen") + strings.Count(plain(r.BodyText), "sev_"); n == 0 {
-				t.Fatalf("判断请求里没有这道初筛题: %s", r.BodyText)
-			}
-			ids := sevIDs(plain(r.BodyText))
-			if len(ids) != 1 {
-				t.Fatalf("每个判断请求只含一道题（一个事件），实际 %v", ids)
-			}
-			seen = append(seen, ids[0])
-		}
-		rank := map[string]int{}
-		for i, e := range order {
-			rank[e.ID] = i
-		}
-		var inLedgerOrder []string
-		for _, id := range seen {
-			inLedgerOrder = append(inLedgerOrder, id)
-		}
-		if !slices.IsSortedFunc(inLedgerOrder, func(a, b string) int { return cmp.Compare(a, b) }) {
-			t.Fatalf("处理顺序不是落盘顺序: %v", inLedgerOrder)
-		}
-		for _, e := range fresh {
-			j, ok := k.decision(e.ID)
-			answered := 0 // 没有判断端点时分类端点一级记为 skipped（设计 §8.10 levels[].outcome），真正作答的只有对话端点
-			for _, l := range j.Levels {
-				if l.Outcome != "skipped" {
-					answered++
-					if l.Backend != "chat" {
-						answered += 100
-					}
-				}
-			}
-			if !ok || answered != 1 || j.DecidedBy != "chat" {
-				t.Fatalf("%s 的判断记录只应有对话端点一级作答: %+v", e.Subject, j)
-			}
-		}
-		for _, e := range k.all("ignored") {
-			if !strings.Contains(e.Subject, mid) && !strings.Contains(e.Subject, low) {
-				continue
-			}
-			if j, ok := k.decision(e.ID); ok && j.DecidedBy == "chat" && j.Answer == "no" && e.Disposition != "ignored" {
-				t.Fatalf("答否的事件应被忽略: %+v", e)
-			}
+		if len(k.proposed()) != len(before) || len(k.backlog()) != backlog || len(k.eventRequests()) != 0 {
+			t.Fatalf("被拒的放开重判动了积压或调了模型: 建议 %d→%d 积压 %d→%d", len(before), len(k.proposed()), backlog, len(k.backlog()))
 		}
 	})
 
 	k3 := newKit(t, nil, false)
 	k3.step("ACT-BKL-18 把端点改为外部并保持来源外发范围未选", func(t *testing.T) {
-		k3.wire("external", "external", 0)
+		k3.wire("external", 0)
 		k3.cases()
 		for _, s := range k3.sources() {
 			var sh struct {
@@ -722,11 +661,6 @@ func TestBacklogReleaseWithoutJudgeEndpoint(t *testing.T) {
 		for _, b := range k3.clsLog() {
 			if carriesEvent(b.BodyText) {
 				t.Fatalf("来源事件内容被发往外部判断端点: %s", b.BodyText)
-			}
-		}
-		for _, r := range k3.modelLog() {
-			if carriesEvent(r.BodyText) {
-				t.Fatalf("来源事件内容被发往外部生成端点: %s", r.BodyText)
 			}
 		}
 		unset := 0

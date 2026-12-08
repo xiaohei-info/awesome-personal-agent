@@ -70,7 +70,7 @@ export const MUTE_SCOPE = ["source", "project", "item", "all"] as const;
 /** 端点位置：kernel/policy/policy.go Locality* */
 export const LOCALITY = ["local", "external"] as const;
 /** 判断协议：kernel/policy/policy.go Protocol*；对数概率换算的协议在 SPIKE-LOGPROB（§21.3）有结论前 Web 不提供，前端产物里不得出现它的名字（ACT-JDP-11）。 */
-export const PROTOCOL = ["system-one", "probability-judgment/1", "chat-completions", "messages", "responses", "generate-content"] as const;
+export const PROTOCOL = ["system-one", "probability-judgment/1"] as const;
 /** 概率来源（§8.8；内核按字面量写入） */
 export const PROB_SOURCE = ["native", "logprobs", "self_reported"] as const;
 
@@ -106,7 +106,7 @@ export const DOCTOR_CHECK = ["data_dir", "config", "tier", "model_endpoint", "so
 /** 自检结论的机器码：kernel/doctor/codes.go Code*（Check.code、Detail.code、data.problems） */
 export const DOCTOR_CODE = [
   "ok", "not_configured", "no_client", "unreachable", "timeout", "unauthorized", "protocol_error", "self_reported", "invalid_request",
-  "no_answer", "http_status", "schema_mismatch", "draft_schema", "bad_response", "region_unavailable",
+  "no_answer", "region_unavailable",
   "skipped", "ledger_unreadable", "ledger_schema_differs", "facts_unreadable",
   "data_dir_ok", "data_dir_no_backup", "data_dir_missing", "data_dir_permissions", "ledger_missing", "ledger_damaged", "ledger_too_new", "ledger_migrate",
   "config_ok", "config_invalid", "config_exposed", "host_file_invalid",
@@ -192,7 +192,7 @@ export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phas
 /** 内置判断模板在能力包里声明的不确定带起始值（packs/<包>/prompts/<模板>.md 的 band，§8.9）；缺的一端按 0 或 1。
  * 筛选门槛页拖线的起点；本人在 Web 覆盖过的以策略为准。ids.check 对照包文件防漂移。 */
 export const PACK_BAND: Record<string, { low?: number; high?: number }> = {
-  "triage-screen": { low: 0.15, high: 0.6 },
-  "triage-urgent": { low: 0.15, high: 0.8 },
+  "triage-screen": { low: 0.22, high: 0.55 },
+  "triage-urgent": { low: 0.2, high: 0.55 },
   "web-only-screening": { low: 0.2 },
 };

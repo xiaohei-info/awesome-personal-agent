@@ -457,15 +457,16 @@ describe("设置 › Agent › 所有 Agent 共用 › Agent 后台运行的人�
 });
 
 describe("设置 › Agent › 所有 Agent 共用 › 思考强度", () => {
-  it("三项各选低/中/高并标出默认；保存写 thinking", async () => {
+  it("后台 Agent 运行一项，选低/中/高并标出默认；保存写 thinking", async () => {
     const s = server({ live: [hermes(1, "active")] });
     mount(s.impl, "/settings/agents");
     const card = await screen.findByRole("region", { name: "思考强度" });
-    expect(within(card).getByLabelText("判断要不要处理、急不急")).toHaveValue("low");
-    expect(within(card).getByRole("option", { name: "低（默认）" })).toBeInTheDocument();
-    expect(within(card).getAllByRole("option", { name: "不指定" })).toHaveLength(3);
+    expect(within(card).getByLabelText("后台 Agent 运行")).toHaveValue("medium");
+    expect(within(card).getByRole("option", { name: "中（默认）" })).toBeInTheDocument();
+    expect(within(card).getAllByRole("option", { name: "不指定" })).toHaveLength(1);
+    expect(within(card).queryByLabelText("判断要不要处理、急不急")).toBeNull();
     await userEvent.selectOptions(within(card).getByLabelText("后台 Agent 运行"), "high"); // 选了就存
-    await waitFor(() => expect(writes(s, "/settings/policy")).toContainEqual({ method: "PUT", url: "/v1/settings/policy", body: { thinking: { judge: "low", write: "medium", background: "high" } } }));
+    await waitFor(() => expect(writes(s, "/settings/policy")).toContainEqual({ method: "PUT", url: "/v1/settings/policy", body: { thinking: { background: "high" } } }));
   });
 });
 

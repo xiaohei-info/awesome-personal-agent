@@ -48,25 +48,24 @@ func TestFlowEndpointConfig(t *testing.T) {
 	cls := modelstub.NewClsAt("127.0.0.1:0")
 	t.Cleanup(cls.Close)
 	e.Cls = cls
-	e.ModelStub = modelstub.NewAt("127.0.0.1:0")
 	f := &fx{Env: e, t: t, src: "src_acctext", events: filepath.Join(e.Root, "acc_text_events.jsonl")}
 	f.registerText()
 	e.BatchAgent("") // 过了 judge 的事件由批处理替身逐条转为建议
 
 	f.step(t, "ACT-EPC-01 新配置键带默认值", func(t *testing.T) {
-		f.webOK("PUT", "/settings/model-endpoints", mustJSON(map[string]any{
-			"judge_endpoint": map[string]any{"url": cls.URL()}, "generate_endpoint": map[string]any{"url": e.ModelStub.URL()}}), 200)
+		f.webOK("PUT", "/settings/model-endpoints", mustJSON(map[string]any{"judge_endpoint": map[string]any{"url": cls.URL()}}), 200)
 		got := jsonMap(t, f.webOK("GET", "/settings/model-endpoints", "", 200))
 		j := sub(got, "judge_endpoint")
 		for k, want := range map[string]any{"timeout_ms": 10000.0, "max_batch": 32.0, "max_material_chars": 8000.0, "protocol": "probability-judgment/1", "locality": "external"} {
 			eq(t, "judge_endpoint."+k, j[k], want)
 		}
-		eq(t, "generate_endpoint.locality", sub(got, "generate_endpoint")["locality"], "external")
-		// 初筛超时随初筛取消（2026-11-20）：设置里不再有 screening_timeout_ms，顶层与端点里都没有。
-		if _, top := got["screening_timeout_ms"]; top {
-			t.Error("设置里不应再有 screening_timeout_ms")
+		// 内核只留判断端点（§8.8）：设置里没有生成端点段；初筛超时随初筛取消（2026-11-20），顶层与端点里都没有 screening_timeout_ms。
+		for _, k := range []string{"generate_endpoint", "model_endpoint", "screening_timeout_ms"} {
+			if _, has := got[k]; has {
+				t.Errorf("设置里不应有 %s", k)
+			}
 		}
-		if _, nested := sub(got, "generate_endpoint")["screening_timeout_ms"]; nested {
+		if _, nested := j["screening_timeout_ms"]; nested {
 			t.Error("端点里不应有 screening_timeout_ms")
 		}
 		jd := jsonMap(t, f.webOK("GET", "/settings/judgment", "", 200))
@@ -88,23 +87,19 @@ func TestFlowEndpointConfig(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-EPC-02 在 Web 分别配置两个端点", func(t *testing.T) {
+	f.step(t, "ACT-EPC-02 在 Web 配置判断端点", func(t *testing.T) {
 		f.webOK("PUT", "/settings/model-endpoints", mustJSON(map[string]any{
-			"judge_endpoint":    map[string]any{"url": cls.URL(), "api_key": "acc-cls-key", "locality": "local", "timeout_ms": 8000},
-			"generate_endpoint": map[string]any{"url": e.ModelStub.URL(), "model": "acc-model", "api_key": "acc-gen-key", "locality": "local"}}), 200)
+			"judge_endpoint": map[string]any{"url": cls.URL(), "api_key": "acc-cls-key", "locality": "local", "timeout_ms": 8000}}), 200)
 		body := f.webOK("GET", "/settings/model-endpoints", "", 200)
-		if strings.Contains(body, "acc-cls-key") || strings.Contains(body, "acc-gen-key") {
+		if strings.Contains(body, "acc-cls-key") {
 			t.Fatalf("api_key 不应读回明文: %s", body)
 		}
 		got := jsonMap(t, body)
-		j, g := sub(got, "judge_endpoint"), sub(got, "generate_endpoint")
+		j := sub(got, "judge_endpoint")
 		eq(t, "judge.url", j["url"], cls.URL())
 		eq(t, "judge.api_key_set", j["api_key_set"], true)
 		eq(t, "judge.locality", j["locality"], "local")
 		eq(t, "judge.timeout_ms", j["timeout_ms"], 8000.0)
-		eq(t, "generate.url", g["url"], e.ModelStub.URL())
-		eq(t, "generate.model", g["model"], "acc-model")
-		eq(t, "generate.api_key_set", g["api_key_set"], true)
 		if !strings.Contains(f.webOK("GET", "/audit/events?limit=20&type=policy.changed", "", 200), "policy.changed") {
 			t.Error("审计页没有 policy.changed")
 		}
@@ -131,35 +126,15 @@ func TestFlowEndpointConfig(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-EPC-07 只配生成端点时判断题全部由对话端点回答", func(t *testing.T) {
-		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint": null}`, 200)
-		f.reset()
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: key("epc-gen-only"), Answer: "yes"})
-		f.ModelStub.Judge(modelstub.ChatJudge{Key: key("epc-gen-only"), Answer: "yes"})
-		id := f.write(ev{Subject: "epc-gen-only", Detail: "只有生成端点", ID: "epc-gen-only"})[0]
-		se, j := f.judgmentOf(id)
-		if n := len(cls.Batches()); n != 0 {
-			t.Errorf("CLS_LOG 应无新请求，实际 %d", n)
-		}
-		eq(t, "levels[0].outcome", j.Levels[0].Outcome, "skipped")
-		eq(t, "levels[0].backend", j.Levels[0].Backend, "classifier")
-		eq(t, "decided_by", j.DecidedBy, "chat")
-		eq(t, "处置", se.Disposition, "proposed")
-	})
-
-	f.step(t, "ACT-EPC-08 只配判断端点时是非题照常定案，起草退化为来源标题", func(t *testing.T) {
+	f.step(t, "ACT-EPC-08 判断端点定案是非题，建议标题取来源标题", func(t *testing.T) {
 		f.reset()
 		f.webOK("PUT", "/settings/model-endpoints", mustJSON(map[string]any{
-			"judge_endpoint":    map[string]any{"url": cls.URL(), "api_key": "acc-cls-key", "locality": "local"},
-			"generate_endpoint": nil}), 200)
+			"judge_endpoint": map[string]any{"url": cls.URL(), "api_key": "acc-cls-key", "locality": "local"}}), 200)
 		cls.Judge(modelstub.ClsJudge{Key: key("epc-judge-low"), PYes: pf(0.05)})
 		cls.Judge(modelstub.ClsJudge{Key: key("epc-judge-high"), PYes: pf(0.9)})
 		ids := f.write(ev{Subject: "epc-judge-low", ID: "epc-judge-low"}, ev{Subject: "epc-judge-high", Detail: "需要决定", ID: "epc-judge-high"})
 		low := f.settled(ids[0], 60*time.Second)
 		high := f.settled(ids[1], 60*time.Second)
-		if n := len(f.ModelStub.Requests()); n != 0 {
-			t.Errorf("MODEL_LOG 应无请求，实际 %d", n)
-		}
 		eq(t, "第一条处置", low.Disposition, "ignored")
 		eq(t, "第二条处置", high.Disposition, "proposed")
 		item := jsonMap(t, f.apa(f.OBS, 0, "item", "show", high.Item, "--full").Stdout)
@@ -170,15 +145,15 @@ func TestFlowEndpointConfig(t *testing.T) {
 		eq(t, "建议标题", it["title"], "epc-judge-high")
 	})
 
-	f.step(t, "ACT-EPC-09 两个端点都不配时只走规则", func(t *testing.T) {
+	f.step(t, "ACT-EPC-09 不配判断端点时只走规则", func(t *testing.T) {
 		f.reset()
-		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint": null, "generate_endpoint": null}`, 200)
+		f.webOK("PUT", "/settings/model-endpoints", `{"judge_endpoint": null}`, 200)
 		id := f.write(ev{Subject: "epc-none", Detail: "没有模型", ID: "epc-none"})[0]
 		se := f.settled(id, 60*time.Second)
 		eq(t, "处置", se.Disposition, "unjudged")
 		eq(t, "原因", se.Unjudged, "model_unavailable")
-		if len(cls.Batches()) != 0 || len(f.ModelStub.Requests()) != 0 {
-			t.Errorf("两份日志都应无请求: cls=%d model=%d", len(cls.Batches()), len(f.ModelStub.Requests()))
+		if n := len(cls.Batches()); n != 0 {
+			t.Errorf("CLS_LOG 应无请求，实际 %d", n)
 		}
 		// 决策请求不做初筛，立即按规则进入决策流。
 		task := f.apa(f.DEL, 0, "item", "add", "--kind", "task", "--title", "epc-ask", "--phase", "open", "--assignee", "work-host.cli",
@@ -191,17 +166,18 @@ func TestFlowEndpointConfig(t *testing.T) {
 		}
 		_, d := f.modelHealth()
 		eq(t, "model_unavailable.detail.judge", d["judge"], "not_configured")
-		eq(t, "model_unavailable.detail.generate", d["generate"], "not_configured")
+		if _, has := d["generate"]; has {
+			t.Errorf("健康视图不应再有生成端点的状态: %v", d)
+		}
 	})
 
 	f.step(t, "ACT-EPC-10 恢复缺省端点接线", func(t *testing.T) {
 		e.WireEndpoints()
 		got := jsonMap(t, f.webOK("GET", "/settings/model-endpoints", "", 200))
 		eq(t, "judge.url", sub(got, "judge_endpoint")["url"], cls.URL())
-		eq(t, "generate.url", sub(got, "generate_endpoint")["url"], e.ModelStub.URL())
 	})
 
-	f.step(t, "ACT-EPC-04..06 旧账本里的 model_endpoint 读作生成端点", func(t *testing.T) {
+	f.step(t, "ACT-EPC-04..06 旧账本里已取消的端点段升级时丢弃，写入被拒", func(t *testing.T) {
 		legacyFixture(t, e)
 	})
 }

@@ -99,9 +99,6 @@ func TestBacklogScoreWritesShadowRecordsAndSortsByScore(t *testing.T) {
 	if fmt.Sprint(e.disposed("src_t")) != fmt.Sprint(before) || e.disposed("src_u")["u1"] != domain.DispositionUnjudged || len(e.allItems()) != 0 {
 		t.Fatal("scoring must not change any disposition or create items")
 	}
-	if n := len(e.stub.Requests()); n != 0 {
-		t.Fatalf("chat endpoint called %d times", n)
-	}
 	total := 0
 	for _, b := range e.cls.Batches() {
 		if b.Questions > 32 {
@@ -160,8 +157,8 @@ func TestBacklogScoreRefusals(t *testing.T) {
 	if _, err := e.score(owner, "", ""); err == nil || code(err) != domain.CodeConflict {
 		t.Fatalf("no judge endpoint: %v", err)
 	}
-	if rs := e.records(e.events("src_t")[0].ID); len(rs) != 0 || len(e.stub.Requests()) != 0 || len(e.cls.Batches()) != 0 {
-		t.Fatalf("records %v, requests %d", rs, len(e.stub.Requests()))
+	if rs := e.records(e.events("src_t")[0].ID); len(rs) != 0 || e.calls() != 0 {
+		t.Fatalf("records %v, requests %d", rs, e.calls())
 	}
 
 	e = newScoreEnv(t)

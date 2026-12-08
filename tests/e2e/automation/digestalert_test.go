@@ -459,15 +459,7 @@ func TestFlowDigestAlert(t *testing.T) {
 	})
 
 	k.step("ACT-DGA-19 场景十整条路径不调模型、不依赖宿主定时任务", func(t *testing.T) {
-		// ACT-DGA-14 之后简报事项自己的一句话摘要（kind=brief）不属于场景十路径，验收文档不计入；其余请求一条都不许有。
-		if n := len(k.Cls.Batches()) - k.clsBase; n != 0 {
-			t.Errorf("CLS_LOG 比基线多 %d 条请求", n)
-		}
-		for _, r := range k.ModelStub.Requests()[k.modelBase:] {
-			if !strings.Contains(r.BodyText, `\"kind\":\"brief\"`) || strings.Contains(r.BodyText, "资讯") || strings.Contains(r.BodyText, "acc 队列长度") {
-				t.Errorf("MODEL_LOG 出现场景十路径上的模型请求: %s", r.BodyText)
-			}
-		}
+		k.noModelCalls("ACT-DGA-19")
 	})
 
 	k.step("ACT-DGA-20 清理", func(t *testing.T) {

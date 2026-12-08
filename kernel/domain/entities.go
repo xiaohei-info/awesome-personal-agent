@@ -232,7 +232,7 @@ type RunCategory string
 
 const (
 	RunJudge       RunCategory = "judge"
-	RunGenerate    RunCategory = "generate"
+	RunGenerate    RunCategory = "generate" // 只见于历史：生成端点取消前的生成型调用记录，按类别筛选、回放照常可读
 	RunTask        RunCategory = "task"
 	RunBackground  RunCategory = "background"
 	RunSourceBatch RunCategory = "source_batch"

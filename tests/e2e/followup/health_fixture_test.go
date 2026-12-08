@@ -106,7 +106,7 @@ func opsFx(t *testing.T, cfg string) *fx {
 	e.ServeWith(cfg)
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	f := &fx{e, t}
 	f.declareHarness()
 	f.webOK("PUT", "/settings/policy", `{"default_executor":"`+harness+`","main_executor":"`+harness+`"}`, 200)

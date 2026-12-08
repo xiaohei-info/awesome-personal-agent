@@ -101,7 +101,7 @@ func newWakeKernel(t *testing.T) *fx {
 	e.Serve()
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	e.DeclareStubHarness()
 	return &fx{e, t}
 }

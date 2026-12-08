@@ -118,13 +118,9 @@ export function rowsOf(s: Signal): Row[] {
     case "pack_rejections":
       return [row("packs", true, s.count)]; // 动作在本机：修好包文件后自动重新加载
     case "model_unavailable": {
-      const m = (d ?? {}) as { judge?: string; generate?: string; judgements?: { endpoint?: string }[] };
-      const out: Row[] = [];
-      for (const k of ["generate", "judge"] as const) {
-        const fails = list<{ endpoint?: string }>(m.judgements).filter((j) => (j.endpoint || "judge") === k).length;
-        if (m[k] === "not_configured" || m[k] === "failing" || fails) out.push(row(m[k] === "not_configured" ? "modelUnset:" + k : "modelFail:" + k, true, fails, "/settings/models"));
-      }
-      return out.length ? out : [row("modelFail:generate", true, s.count, "/settings/models")];
+      const m = (d ?? {}) as { judge?: string; judgements?: unknown[] };
+      const fails = list<unknown>(m.judgements).length;
+      return [row(m.judge === "not_configured" ? "modelUnset:judge" : "modelFail:judge", true, fails || s.count, "/settings/models")];
     }
     case "unjudged_backlog":
       return [

@@ -89,7 +89,6 @@ func TestFlowInboundPipeline(t *testing.T) {
 		eq(t, "建议流条数", len(k.proposed()), before)
 		quiet()
 		eq(t, "CLS_LOG 含 inp-att 的批次", len(k.clsAbout("inp-att")), 0)
-		eq(t, "MODEL_LOG 含 inp-att 的请求", k.modelAny("inp-att"), 0)
 	})
 
 	k.step("ACT-INP-04 第 3 步规则先于判断：规则给出明确出口时不调模型", func(t *testing.T) {
@@ -101,7 +100,6 @@ func TestFlowInboundPipeline(t *testing.T) {
 		eq(t, "judgment", ev.Judgment, "")
 		quiet()
 		eq(t, "CLS_LOG 含 inp-rule 的批次", len(k.clsAbout("inp-rule")), 0)
-		eq(t, "MODEL_LOG 含 inp-rule 的请求", k.modelAny("inp-rule"), 0)
 		k.removePack("acc-inp-rules")
 	})
 
@@ -120,7 +118,6 @@ func TestFlowInboundPipeline(t *testing.T) {
 			t.Errorf("CLS_LOG 应有这道题，实际 %d", n)
 		}
 		quiet()
-		eq(t, "MODEL_LOG 含 inp-low 的请求", k.modelAny("inp-low"), 0)
 		eq(t, "建议流条数", len(k.proposed()), before)
 	})
 
@@ -137,25 +134,21 @@ func TestFlowInboundPipeline(t *testing.T) {
 		if p := it.Proposal; p == nil || len(p.Sources) != 1 || p.Sources[0] != ev.ID {
 			t.Errorf("proposal.sources 应是这条来源事件: %+v", it.Proposal)
 		}
-		if n := len(k.modelAbout("inp-high", true)); n != 0 {
-			t.Errorf("MODEL_LOG 里不应有 inp-high 的判断题（分类端点已定案），实际 %d", n)
-		}
 		if p := k.BatchPrompts(); !strings.Contains(p, ev.ID) || strings.Contains(p, "正文 inp-high") {
 			t.Errorf("批处理提示词应带事件 id、不带正文: %s", p)
 		}
 	})
 
-	k.step("ACT-INP-07 各级未定时按要处理进队列，不丢", func(t *testing.T) {
+	k.step("ACT-INP-07 落在不确定带内时按要处理进队列，不丢", func(t *testing.T) {
 		k.screenCls("inp-unsure", 0.35)
-		k.chatJudge("inp-unsure", "no", false)
 		k.clear()
 		k.emit("inp-unsure-1", "inp-unsure 也许相关的通知")
 		ev := k.waitEvent(inpSrc, "inp-unsure-1", wait)
 		eq(t, "disposition", ev.Disposition, "proposed")
 		j := k.judgment(ev.Judgment)
-		if len(j.Levels) != 2 || j.Levels[0].Backend != "classifier" || j.Levels[0].PYes == nil || *j.Levels[0].PYes != 0.35 ||
-			j.Levels[1].Answer != "no" || j.Levels[1].Sufficient == nil || *j.Levels[1].Sufficient || j.DecidedBy != "default" || !j.LowConfidence {
-			t.Errorf("判断记录应显示两级（分类端点 0.35 → 对话端点 no 且资料不足），保守默认定案: %+v", j)
+		if len(j.Levels) != 1 || j.Levels[0].Backend != "classifier" || j.Levels[0].PYes == nil || *j.Levels[0].PYes != 0.35 ||
+			j.DecidedBy != "default" || !j.LowConfidence {
+			t.Errorf("判断记录应只有分类端点一级（0.35 落在带内），保守默认定案: %+v", j)
 		}
 	})
 
@@ -260,8 +253,7 @@ func TestFlowInboundUpgradeKeepsOldProposals(t *testing.T) {
 		}
 		hdr := map[string]string{"Cookie": cookies[0].Name + "=" + cookies[0].Value, "X-CSRF-Token": login.CSRF}
 		ep, _ := json.Marshal(map[string]any{
-			"judge_endpoint":    map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
-			"generate_endpoint": map[string]any{"url": k.ModelStub.URL(), "api_key": "stub-key", "model": "acc-model", "locality": "local"},
+			"judge_endpoint": map[string]any{"url": k.Cls.URL(), "api_key": "stub-key", "protocol": "probability-judgment/1", "locality": "local"},
 		})
 		if code, body, _ := k.fixtureHTTP(base, "PUT", "/v1/settings/model-endpoints", "", string(ep), hdr); code != 200 {
 			t.Fatalf("夹具接线端点: %d %s", code, body)
@@ -282,7 +274,7 @@ func TestFlowInboundUpgradeKeepsOldProposals(t *testing.T) {
 		if !strings.Contains(raw, "旧正文") {
 			t.Errorf("P0 正文应不变: %s", raw)
 		}
-		eq(t, "含 v01-prop 的模型请求数", k.modelAny("v01-prop"), 0)
+		eq(t, "含 v01-prop 的模型请求数", len(k.clsAbout("v01-prop")), 0)
 		eq(t, "含 v01-prop 的 CLS 批次数", len(k.clsAbout("v01-prop")), 0)
 		if after := k.fixtureHTTP2(base, "/v1/audit/events?limit=500&object="+p0, hdr); after != eventsBefore {
 			t.Errorf("P0 的 Event 在升级后不应新增起草相关记录:\nbefore=%s\nafter=%s", eventsBefore, after)

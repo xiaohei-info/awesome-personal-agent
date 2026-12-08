@@ -14,12 +14,16 @@ import (
 
 func key(s string) modelstub.Key { return modelstub.Key{Contains: s} }
 
-// chatSays 让对话端点对含 s 的判断题回答 answer（资料足够）。
-func (f *fx) chatSays(s, answer string) {
-	f.ModelStub.Judge(modelstub.ChatJudge{Key: key(s), Answer: answer})
+// unjudged 等事件处置完，断言它因判断端点没给出可用答复而记未判定、没有判断记录（分类端点是唯一一级，§8.3）。
+func (f *fx) unjudged(t *testing.T, id string) {
+	t.Helper()
+	e := f.settled(id, 90*time.Second)
+	eq(t, id+" 处置", e.Disposition, "unjudged")
+	eq(t, id+" 原因", e.Unjudged, "model_unavailable")
+	eq(t, id+" 判断记录", e.Judgment, "")
 }
 
-// TestFlowJudgeProtocol 对应 flow-judge-protocol（ACT-JDP-02..13）：真实 apa 二进制 + CLS_STUB / MODEL_STUB，
+// TestFlowJudgeProtocol 对应 flow-judge-protocol（ACT-JDP-02..13）：真实 apa 二进制 + CLS_STUB，
 // 事件经 ACC_TEXT 来源走真实入站流水线，按 triage-screen 模板的判断题与分类端点交互。
 func TestFlowJudgeProtocol(t *testing.T) {
 	f := setup(t)
@@ -79,16 +83,13 @@ func TestFlowJudgeProtocol(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-JDP-03 单题错误只让该题交对话端点，同批其他题照常定案", func(t *testing.T) {
+	f.step(t, "ACT-JDP-03 单题错误只让该题记未判定，同批其他题照常定案", func(t *testing.T) {
 		f.reset()
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("jdp-q-ok"), PYes: pf(0.05)})
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("jdp-q-big"), Error: "input_too_large"})
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("jdp-q-unsup"), Error: "unsupported_question"})
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("jdp-q-int"), Error: "internal"})
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("jdp-q-miss"), Omit: true})
-		for _, s := range []string{"jdp-q-big", "jdp-q-unsup", "jdp-q-int", "jdp-q-miss"} {
-			f.chatSays(s, "no")
-		}
 		subjects := []string{"jdp-q-ok", "jdp-q-big", "jdp-q-unsup", "jdp-q-int", "jdp-q-miss"}
 		var evs []ev
 		for _, s := range subjects {
@@ -105,37 +106,25 @@ func TestFlowJudgeProtocol(t *testing.T) {
 			}
 			t.Fatalf("CLS_LOG 应只有 1 批 10 题且没有重发，实际 %d 批，题数 %v", len(bs), sz)
 		}
-		if n := len(f.judgeRequests()); n != 4 {
-			t.Errorf("MODEL_LOG 判断题请求 = %d，期望 4", n)
-		}
 		_, ok := f.judgmentOf("jdp-q-ok")
 		eq(t, "jdp-q-ok decided_by", ok.DecidedBy, "classifier")
-		for s, code := range map[string]string{"jdp-q-big": "input_too_large", "jdp-q-unsup": "unsupported_question", "jdp-q-int": "internal", "jdp-q-miss": "missing_result"} {
-			_, j := f.judgmentOf(s)
-			if len(j.Levels) < 2 {
-				t.Errorf("%s 应有两级记录: %+v", s, j)
-				continue
-			}
-			eq(t, s+" levels[0].outcome", j.Levels[0].Outcome, "error")
-			eq(t, s+" levels[0].error_code", j.Levels[0].ErrorCode, code)
-			eq(t, s+" levels[1].backend", j.Levels[1].Backend, "chat")
-			eq(t, s+" decided_by", j.DecidedBy, "chat")
+		for _, s := range []string{"jdp-q-big", "jdp-q-unsup", "jdp-q-int", "jdp-q-miss"} {
+			f.unjudged(t, s)
 		}
 	})
 
-	f.step(t, "ACT-JDP-04 整批 400 与协议错误不重试，整批交对话端点并进健康视图", func(t *testing.T) {
+	f.step(t, "ACT-JDP-04 整批 400 与协议错误不重试，整批记未判定并进健康视图", func(t *testing.T) {
 		cases := []struct {
-			name, code string
-			fault      modelstub.ClsFault
+			name  string
+			fault modelstub.ClsFault
 		}{
-			{"jdp-400", "invalid_request", modelstub.ClsFault{Status: 400}},
-			{"jdp-proto", "protocol_error", modelstub.ClsFault{Protocol: "probability-judgment/9"}},
-			{"jdp-range", "protocol_error", modelstub.ClsFault{Raw: `{"protocol":"probability-judgment/1","model":"m","probability_source":"native","results":[{"id":"q1","p_yes":1.5},{"id":"q2","p_yes":1.5},{"id":"q3","p_yes":1.5}]}`}},
+			{"jdp-400", modelstub.ClsFault{Status: 400}},
+			{"jdp-proto", modelstub.ClsFault{Protocol: "probability-judgment/9"}},
+			{"jdp-range", modelstub.ClsFault{Raw: `{"protocol":"probability-judgment/1","model":"m","probability_source":"native","results":[{"id":"q1","p_yes":1.5},{"id":"q2","p_yes":1.5},{"id":"q3","p_yes":1.5}]}`}},
 		}
 		for _, c := range cases {
 			f.reset()
 			f.Cls.SetFault(c.fault)
-			f.chatSays(c.name, "no")
 			var evs []ev
 			for i := 1; i <= 3; i++ {
 				evs = append(evs, ev{Subject: fmt.Sprintf("%s-%d", c.name, i), ID: fmt.Sprintf("%s-%d", c.name, i)})
@@ -147,22 +136,11 @@ func TestFlowJudgeProtocol(t *testing.T) {
 			if n := len(f.Cls.Batches()); n != 1 {
 				t.Errorf("%s: CLS_LOG 请求次数 = %d，期望 1（不重试）", c.name, n)
 			}
-			if n := len(f.judgeRequests()); n != 3 {
-				t.Errorf("%s: MODEL_LOG 判断题 = %d，期望全部 3 题", c.name, n)
-			}
 			for _, id := range ids {
-				_, j := f.judgmentOf(id)
-				eq(t, id+" levels[0].error_code", j.Levels[0].ErrorCode, c.code)
-				eq(t, id+" decided_by", j.DecidedBy, "chat")
+				f.unjudged(t, id)
 			}
 			if n, _ := f.modelHealth(); n == 0 {
 				t.Errorf("%s: 健康视图没有 model_unavailable 信号", c.name)
-			}
-			// 机制性说明只进诊断，不进提示词。
-			for _, body := range f.judgeRequests() {
-				if strings.Contains(body, "scripted failure") || strings.Contains(body, c.code) {
-					t.Errorf("%s: 错误信息进入了对话端点的提示词: %s", c.name, body)
-				}
 			}
 		}
 	})
@@ -170,15 +148,11 @@ func TestFlowJudgeProtocol(t *testing.T) {
 	f.step(t, "ACT-JDP-05 凭据无效时判断端点标为不可用直到下一次成功", func(t *testing.T) {
 		f.reset()
 		f.Cls.SetFault(modelstub.ClsFault{Status: 401})
-		f.chatSays("jdp-auth", "no")
 		a := f.write(ev{Subject: "jdp-auth-a", ID: "jdp-auth-a"})[0]
-		f.settled(a, 60*time.Second)
+		f.unjudged(t, a)
 		if n := len(f.Cls.Batches()); n != 1 {
 			t.Errorf("401 那一批应不重试，请求次数 = %d", n)
 		}
-		_, ja := f.judgmentOf(a)
-		eq(t, "levels[0].error_code", ja.Levels[0].ErrorCode, "unauthorized")
-		eq(t, "decided_by", ja.DecidedBy, "chat")
 		if _, d := f.modelHealth(); d["judge"] != "failing" {
 			t.Errorf("model_unavailable.detail.judge = %v，期望 failing（detail=%v）", d["judge"], d)
 		}
@@ -198,22 +172,20 @@ func TestFlowJudgeProtocol(t *testing.T) {
 		}
 	})
 
-	f.step(t, "ACT-JDP-06 超时与 5xx 退避重试至多 2 次，仍失败交下一级", func(t *testing.T) {
+	f.step(t, "ACT-JDP-06 超时与 5xx 退避重试至多 2 次，仍失败记未判定", func(t *testing.T) {
 		// 超时按验收文档 15 秒 / 10 秒等比缩小为 3 秒 / 1 秒：把 timeout_ms 改成 1000。
 		f.setJudge(map[string]any{"timeout_ms": 1000})
 		for _, c := range []struct {
 			name  string
 			fault modelstub.ClsFault
-			codes []string
 		}{
-			{"jdp-503", modelstub.ClsFault{Status: 503}, []string{"unavailable"}},
-			{"jdp-slow", modelstub.ClsFault{DelayMS: 3000}, []string{"timeout"}},
+			{"jdp-503", modelstub.ClsFault{Status: 503}},
+			{"jdp-slow", modelstub.ClsFault{DelayMS: 3000}},
 		} {
 			f.reset()
 			f.Cls.SetFault(c.fault)
-			f.chatSays(c.name, "no")
 			id := f.write(ev{Subject: c.name, ID: c.name})[0]
-			_, j := f.judgmentOf(id)
+			f.unjudged(t, id)
 			bs := f.Cls.Batches()
 			if len(bs) != 3 {
 				t.Fatalf("%s: CLS_LOG 请求次数 = %d，期望 3（首发加至多 2 次退避重试）", c.name, len(bs))
@@ -222,8 +194,6 @@ func TestFlowJudgeProtocol(t *testing.T) {
 			if g2 <= g1 && c.name == "jdp-503" {
 				t.Errorf("%s: 重试间隔应递增: %v, %v", c.name, g1, g2)
 			}
-			eq(t, c.name+" error_code", j.Levels[0].ErrorCode, c.codes[0])
-			eq(t, c.name+" decided_by", j.DecidedBy, "chat")
 		}
 		f.setJudge(nil)
 	})
@@ -254,14 +224,13 @@ func TestFlowJudgeProtocol(t *testing.T) {
 
 		f.reset()
 		f.Cls.SetFault(modelstub.ClsFault{Status: 413})
-		f.chatSays("jdp-split2-", "no")
 		evs = nil
 		for i := 1; i <= 8; i++ {
 			evs = append(evs, ev{Subject: fmt.Sprintf("jdp-split2-%d", i), ID: fmt.Sprintf("jdp-split2-%d", i)})
 		}
 		ids = f.write(evs...)
 		for _, id := range ids {
-			f.settled(id, 60*time.Second)
+			f.unjudged(t, id)
 		}
 		sizes = nil
 		for _, b := range f.Cls.Batches() {
@@ -269,14 +238,6 @@ func TestFlowJudgeProtocol(t *testing.T) {
 		}
 		if fmt.Sprint(sizes) != "[16 8 8]" {
 			t.Fatalf("一律 413 时应是 16、8、8 后不再拆，实际 %v", sizes)
-		}
-		if n := len(f.judgeRequests()); n != 8 {
-			t.Errorf("8 题应全部交对话端点，MODEL_LOG 判断题 = %d", n)
-		}
-		for _, id := range ids {
-			_, j := f.judgmentOf(id)
-			eq(t, id+" error_code", j.Levels[0].ErrorCode, "batch_too_large")
-			eq(t, id+" decided_by", j.DecidedBy, "chat")
 		}
 	})
 
@@ -301,29 +262,19 @@ func TestFlowJudgeProtocol(t *testing.T) {
 
 		f.reset()
 		f.Cls.SetFault(modelstub.ClsFault{Status: 429, RetryAfter: 30})
-		f.chatSays("jdp-rl-long", "no")
 		start := time.Now()
 		id = f.write(ev{Subject: "jdp-rl-long", ID: "jdp-rl-long"})[0]
-		_, j = f.judgmentOf(id)
+		f.unjudged(t, id)
 		if d := time.Since(start); d > 25*time.Second {
 			t.Errorf("Retry-After: 30 超过 timeout_ms，内核不应等待，实际耗时 %v", d)
 		}
-		eq(t, "error_code", j.Levels[0].ErrorCode, "rate_limited")
-		eq(t, "decided_by", j.DecidedBy, "chat")
 	})
 
 	f.step(t, "ACT-JDP-09 self_reported 的概率不被采信", func(t *testing.T) {
 		f.reset()
 		f.Cls.SetFault(modelstub.ClsFault{Source: "self_reported"})
 		f.Cls.Judge(modelstub.ClsJudge{Key: key("jdp-self"), PYes: pf(0.01)})
-		f.chatSays("jdp-self", "yes")
-		e, j := f.judgmentOf(f.write(ev{Subject: "jdp-self", ID: "jdp-self"})[0])
-		if o := j.Levels[0].Outcome; o != "error" && o != "skipped" {
-			t.Errorf("levels[0].outcome = %q，期望 error 或 skipped", o)
-		}
-		eq(t, "decided_by", j.DecidedBy, "chat")
-		eq(t, "answer", j.Answer, "yes")
-		eq(t, "处置", e.Disposition, "proposed")
+		f.unjudged(t, f.write(ev{Subject: "jdp-self", ID: "jdp-self"})[0]) // 0.01 若被采信会按否忽略
 		if n, _ := f.modelHealth(); n == 0 {
 			t.Error("健康视图没有分类端点不可用的信号")
 		}

@@ -1,7 +1,7 @@
 package inbound
 
 // 积压放开第 2 步：影子打分（§9.3、§8.10）。用判断端点给剩余积压按批打分，只写带 shadow 标记的判断记录，
-// 不改处置、不建事项、不问对话端点；来源页与 CLI 按这个分数排序。
+// 不改处置、不建事项；来源页与 CLI 按这个分数排序。
 
 import (
 	"context"
@@ -42,9 +42,10 @@ type ScoreResult struct {
 	Skipped int `json:"skipped"`
 }
 
-func noJudgeEndpoint() error {
-	return domain.NewError(domain.CodeConflict, "no judge endpoint is configured, so the backlog cannot be scored",
-		"set a judge endpoint in Settings first, or release the backlog with the chat endpoint (apa source backlog rejudge)")
+// noJudgeEndpoint 拒绝需要判断端点的积压操作（what：scored 或 rejudged）。
+func noJudgeEndpoint(what string) error {
+	return domain.NewError(domain.CodeConflict, "no judge endpoint is configured, so the backlog cannot be "+what,
+		"set a judge endpoint in Settings > Models first")
 }
 
 // pausedErr 在本人暂停了模型时拒绝需要模型的积压操作（影子打分、放开重判，§8.7、§9.3）；pol 是生效中的策略。
@@ -74,7 +75,7 @@ func scoreSpec(s *Service) command.Spec {
 				return err
 			}
 			if pol.JudgeEndpoint == nil || pol.JudgeEndpoint.URL == "" {
-				return noJudgeEndpoint()
+				return noJudgeEndpoint("scored")
 			}
 			return nil
 		},
@@ -106,7 +107,7 @@ func (s *Service) BacklogScore(ctx context.Context, req command.Request, source 
 			return err
 		}
 		if pol.JudgeEndpoint == nil || pol.JudgeEndpoint.URL == "" { // 校验之后端点被撤掉
-			return noJudgeEndpoint()
+			return noJudgeEndpoint("scored")
 		}
 		ep = *pol.JudgeEndpoint
 		ids, err := runner.Backlog(tx, source)

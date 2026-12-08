@@ -228,20 +228,20 @@ describe("设置 › 来源处理", () => {
     await waitFor(() =>
       expect(s.puts.at(-1)).toEqual({
         url: "/v1/settings/judgment",
-        body: { bands: [{ template: "triage-screen", low: 0.2, high: 0.6 }] },
+        body: { bands: [{ template: "triage-screen", low: 0.2, high: 0.55 }] },
       }),
     );
-    // 急不急一题默认放行上限 0.80，单独保存，不盖掉另一题刚存的值。
+    // 急不急一题默认放行上限 0.55，单独保存，不盖掉另一题刚存的值。
     const urgent = screen.getByRole("region", { name: "急不急：拿不准的范围" });
     const hi = within(urgent).getByLabelText("上限");
-    expect(hi).toHaveValue(0.8);
+    expect(hi).toHaveValue(0.55);
     await userEvent.clear(hi);
     await userEvent.type(hi, "0.9");
     await blur();
     await waitFor(() =>
       expect(s.puts.at(-1)?.body.bands).toEqual([
-        { template: "triage-screen", low: 0.2, high: 0.6 },
-        { template: "triage-urgent", low: 0.15, high: 0.9 },
+        { template: "triage-screen", low: 0.2, high: 0.55 },
+        { template: "triage-urgent", low: 0.2, high: 0.9 },
       ]),
     );
   });

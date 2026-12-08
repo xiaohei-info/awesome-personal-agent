@@ -178,7 +178,7 @@ func TestCHP04BackoffExhaustedFallsBackToWeb(t *testing.T) {
 	e.ServeWith("delivery_backoff: 1s,1s,1s,1s,1s\n")
 	e.IssueCredentials()
 	e.CreateProjects()
-	e.StartModelStub()
+	e.WireEndpoints()
 	e.DeclareStubHarness()
 	f := wrap(t, e)
 

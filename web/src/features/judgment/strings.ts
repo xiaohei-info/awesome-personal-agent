@@ -17,7 +17,7 @@ const zh = {
   lines: (low: string, high: string) => `下线 ${low} · 上线 ${high}`,
   packDefault: "（默认）",
   // 拖线时的估算：按分数分布的桶估，标「约」
-  estimateTriage: (days: number, a: number, b: number, c: number) => `最近 ${days} 天：约跳过 ${a} · 交给写作模型 ${b} · 直接起草 ${c}`,
+  estimateTriage: (days: number, a: number, b: number, c: number) => `最近 ${days} 天：约跳过 ${a} · 拿不准按要处理 ${b} · 进队列 ${c}`,
   estimate: (days: number, a: number, b: number, c: number) => `最近 ${days} 天：下线以下约 ${a} · 两线之间 ${b} · 上线以上 ${c}`,
   saveLines: "保存这两条线",
   useDefault: "用默认值",
@@ -47,7 +47,7 @@ const en: typeof zh = {
   high: "Upper line",
   lines: (low, high) => `Lower ${low} · Upper ${high}`,
   packDefault: " (default)",
-  estimateTriage: (days, a, b, c) => `Last ${days} days: about ${a} dropped · ${b} to the writing model · ${c} drafted`,
+  estimateTriage: (days, a, b, c) => `Last ${days} days: about ${a} dropped · ${b} kept as unsure · ${c} queued`,
   estimate: (days, a, b, c) => `Last ${days} days: about ${a} below · ${b} between · ${c} above`,
   saveLines: "Save these lines",
   useDefault: "Use default",

@@ -34,13 +34,11 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
-	kmaterials "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 )
 
 type result struct {
@@ -1495,58 +1493,21 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $key" -
 	}
 }
 
-// decision-card 包的生成型与判断型都已装配：命令提交后摘要循环起草事项一句话摘要与材料修订摘要，
-// 待投递的决策等初筛与卡片文案起草返回后才投递，内容取卡片文案（§7.4、§8.1、§12.4）。
-func TestServeDraftsDecisionCardAndSummaries(t *testing.T) {
+// 内核不起草（§8.1）：决策投递按规则由事项与决策请求组装，立即投递；事项没有写摘要时摘要留空（各处按标题显示）。
+func TestServeDeliversDecisionWithoutDrafting(t *testing.T) {
 	k := assembled(t)
-	stub := modelstub.New()
-	t.Cleanup(stub.Close)
-	stub.Judge(modelstub.ChatJudge{Key: modelstub.Key{Contains: "下单？"}, Answer: "no"}) // web_only 初筛（只有对话端点）：回答否、资料足够，不升级
-	stub.When("写一句话摘要", modelstub.Reply{Content: `{"insufficient_info":false,"summary":"等供应商报价"}`})
-	stub.When("概述修订", modelstub.Reply{Content: `{"insufficient_info":false,"summary":"新增结论"}`})
-	stub.When("写一张决策卡片", modelstub.Reply{Content: `{"insufficient_info":false,"title":"卡片标题","question":"现在下单吗？"}`})
-	if err := k.st.Update(context.Background(), func(tx *store.Tx) error {
-		_, err := policy.Update(tx, hostOwner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: stub.URL(), Model: "m"}
-			return nil
-		})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
-	report := func(what string, err error) {
-		if err != nil {
-			t.Fatalf("%s: %v", what, err)
-		}
-	}
 	var it struct{ ID string }
 	_ = json.Unmarshal(k.do(t, command.Chain{}, "item.create", map[string]any{"title": "采购服务器", "kind": "task", "phase": "open", "assignee": owner, "body": "等报价"}), &it)
-	var pr struct{ ID string }
-	_ = json.Unmarshal(k.do(t, command.Chain{}, "project.create", map[string]any{"name": "P"}), &pr)
-	var mr kmaterials.Result
-	_ = json.Unmarshal(k.do(t, command.Chain{}, "material.commit", map[string]any{"project": pr.ID, "kind": "minutes", "title": "周会", "content": "结论", "reason": "r"}), &mr)
-	if !k.sumDue.Load() {
-		t.Fatal("commits did not wake the summary loop")
-	}
-	report("summaries", k.sum.Drain(ctx))
-
 	k.do(t, command.Chain{}, "decision.request", map[string]any{"id": it.ID,
 		"ask": map[string]any{"question": "下单？", "options": []map[string]any{{"id": "A", "label": "下单"}, {"id": "B", "label": "再等"}}}})
-	report("attention sync", k.st.Update(ctx, k.att.Sync))
-	if !k.att.DraftDue() {
-		t.Fatal("decision did not wait for its card draft")
+	if err := k.st.Update(ctx, k.att.Sync); err != nil {
+		t.Fatal(err)
 	}
-	report("decision drafts", k.att.Drafts(ctx, k.st))
-
 	err := k.st.View(ctx, func(tx *store.Tx) error {
 		got, err := kitems.Get(tx, it.ID)
-		if err != nil || got.Summary != "等供应商报价" {
+		if err != nil || got.Summary != "" {
 			t.Errorf("item summary %q %v", got.Summary, err)
-		}
-		v, err := kmaterials.GetRevision(tx, mr.Revision)
-		if err != nil || v.Summary != "新增结论" {
-			t.Errorf("revision summary %q %v", v.Summary, err)
 		}
 		r, err := tx.Query(`SELECT content FROM delivery_delivery WHERE item = ? AND class = 'decision'`, it.ID)
 		if err != nil {
@@ -1555,13 +1516,13 @@ func TestServeDraftsDecisionCardAndSummaries(t *testing.T) {
 		defer r.Close()
 		var content string
 		if !r.Next() {
-			t.Fatal("no decision delivery after the card draft")
+			t.Fatal("no decision delivery")
 		}
 		if err := r.Scan(&content); err != nil {
 			return err
 		}
-		if !strings.Contains(content, `"title":"卡片标题"`) || !strings.Contains(content, "现在下单吗？") || !strings.Contains(content, "A: 下单") {
-			t.Errorf("delivery content not drafted from the card: %s", content)
+		if !strings.Contains(content, `"title":"采购服务器"`) || !strings.Contains(content, "下单？") || !strings.Contains(content, "A: 下单") {
+			t.Errorf("delivery content not assembled by rules: %s", content)
 		}
 		return nil
 	})

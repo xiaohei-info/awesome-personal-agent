@@ -4,7 +4,7 @@ package doctor
 // 取值稳定，只增不改；web/src/app/ids.ts 的 DOCTOR_CODE 与它对照（ids.check.test.ts）。
 // 一个对象有多处问题时，Detail.Code 是第一处，Data["problems"] 按顺序列出全部问题的机器码。
 const (
-	// 模型端点探测（ProbeJudge、ProbeGenerate；Web 的"测试连接"同用）
+	// 判断端点探测（ProbeJudge；Web 的"测试连接"同用）
 	CodeOK             = "ok"
 	CodeNotConfigured  = "not_configured"
 	CodeNoClient       = "no_client"
@@ -15,11 +15,6 @@ const (
 	CodeSelfReported   = "self_reported"
 	CodeInvalidRequest = "invalid_request"
 	CodeNoAnswer       = "no_answer"
-	CodeHTTPStatus     = "http_status"
-	CodeSchemaMismatch = "schema_mismatch"
-	// CodeDraftSchema：端点能答，但起草建议模板的结构化输出过不了校验（起草每次都失败）；Data["shape"] 是返回内容的形态（有则给）。
-	CodeDraftSchema = "draft_schema"
-	CodeBadResponse = "bad_response"
 	// CodeRegionUnavailable：服务在当前网络位置不可用（HTTP 451 或说明地区受限的 403）。
 	CodeRegionUnavailable = "region_unavailable"
 

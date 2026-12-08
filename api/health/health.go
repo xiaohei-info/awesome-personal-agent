@@ -195,16 +195,15 @@ func build(v khealth.View, rejudgeDays int) Report {
 	outcall := map[string]any{"long": queue(v.Outcall.Long), "short": queue(v.Outcall.Short),
 		"timeouts": ids(v.Outcall.Timeouts, func(r domain.Run) string { return r.ID }), "failures": failures}
 	type modelDetail struct {
-		Kind     string `json:"kind"`
-		Object   string `json:"object"`
-		Endpoint string `json:"endpoint"` // judge 或 generate：这次失败归哪个端点
+		Kind   string `json:"kind"`
+		Object string `json:"object"`
 	}
 	screening, judgements := []string{}, []modelDetail{}
 	for _, m := range v.ModelUnavailable {
 		if m.Kind == khealth.ScreeningKind {
 			screening = append(screening, m.Object)
 		} else {
-			judgements = append(judgements, modelDetail{m.Kind, m.Object, m.Endpoint})
+			judgements = append(judgements, modelDetail{m.Kind, m.Object})
 		}
 	}
 	endpointDown := 0
@@ -262,7 +261,7 @@ func build(v khealth.View, rejudgeDays int) Report {
 		sig("pack_rejections", len(v.PackRejections), "a pack failed to load; the last valid version is kept",
 			"fix the pack, then hot-reload", ids(v.PackRejections, func(r packs.Rejection) string { return r.Pack })),
 		sig("model_unavailable", len(v.ModelUnavailable)+endpointDown, "the model endpoint is not configured while events wait for it, keeps failing, or a model call failed and that endpoint has not succeeded since (a real call or a passing test of the saved endpoint clears it)",
-			"settings page: model endpoint", map[string]any{"judge": v.Judge, "generate": v.Generate, "endpoint": v.Endpoint, "paused": v.Generate == khealth.EndpointPaused,
+			"settings page: model endpoint", map[string]any{"judge": v.Judge, "endpoint": v.Endpoint, "paused": v.Judge == khealth.EndpointPaused,
 				"screening": screening, "judgements": judgements}),
 		backlogSig,
 		sig("rule_fallbacks", len(v.RuleFallbacks), "a rule fell back to observe after its content changed and its mode has not been set since",
@@ -342,37 +341,22 @@ func withRejections(rep Report, rs []packs.Rejection) Report {
 	return rep
 }
 
-// recordProbes：自检对已保存端点的探测通过时，经 kernel/health.RecordProbe 记下（只在该端点确有未恢复的失败时写），
-// 诊断页因此在自检通过后不再显示该端点此前的失败（§15.2）。
-func recordProbes(ctx context.Context, st *store.Store, ph khealth.PackHealth, checks []kdoctor.Check, actor domain.Actor) error {
-	var eps []string
+// recordProbes：自检对已保存的判断端点探测通过时，经 kernel/health.RecordProbe 记下（只在确有未恢复的失败时写），
+// 诊断页因此在自检通过后不再显示判断端点此前的失败（§15.2）。
+func recordProbes(ctx context.Context, st *store.Store, checks []kdoctor.Check, actor domain.Actor) error {
+	passed := false
 	for _, c := range checks {
 		if c.Name != kdoctor.ModelEndpoint {
 			continue
 		}
 		for _, d := range c.Details {
-			if d.Status != kdoctor.OK || d.Code != kdoctor.CodeOK {
-				continue
-			}
-			switch d.Subject {
-			case "judge_endpoint":
-				eps = append(eps, khealth.EndpointJudge)
-			case "generate_endpoint":
-				eps = append(eps, khealth.EndpointGenerate)
-			}
+			passed = passed || d.Subject == "judge_endpoint" && d.Status == kdoctor.OK && d.Code == kdoctor.CodeOK
 		}
 	}
-	if len(eps) == 0 {
+	if !passed {
 		return nil
 	}
-	return st.Update(ctx, func(tx *store.Tx) error {
-		for _, ep := range eps {
-			if err := khealth.RecordProbe(tx, ph, ep, actor, clock.Now()); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return st.Update(ctx, func(tx *store.Tx) error { return khealth.RecordProbe(tx, actor, clock.Now()) })
 }
 
 // DoctorRoutes 返回 GET /doctor（附录 B.2，设计 §15.5）：内核一侧的自检结果，与 `apa doctor` 的对应项同一份代码。
@@ -393,7 +377,7 @@ func DoctorRoutes(st *store.Store, env kdoctor.Env) core.RouteGroup {
 				}
 			}
 			checks := kdoctor.Kernel(r.Context(), f, env)
-			if err := recordProbes(r.Context(), st, env.Packs, checks, p.Caller.Actor); err != nil {
+			if err := recordProbes(r.Context(), st, checks, p.Caller.Actor); err != nil {
 				return err
 			}
 			return core.WriteJSON(w, http.StatusOK, kdoctor.Assemble(checks...))

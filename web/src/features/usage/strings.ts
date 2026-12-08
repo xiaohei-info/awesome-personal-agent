@@ -8,7 +8,7 @@ const zh = {
   views: { all: "总览", internal: "APA 内部请求", daily: "日常 Agent 处理", delegated: "任务型 Agent" },
   ledes: {
     all: "模型和 Agent 用了多少 token，分三类。",
-    internal: "APA 自己发出的模型请求：来源判断、卡片文案、摘要。",
+    internal: "APA 自己发出的模型请求：来源判断（要不要处理、急不急）。",
     daily: "APA 自己拉起的运行：来源批量处理、简报与定时任务等。",
     delegated: "委派与讨论里 @ 拉起的执行者运行，含续接。",
   },
@@ -91,7 +91,7 @@ const en: typeof zh = {
   views: { all: "Overview", internal: "APA requests", daily: "Routine agent work", delegated: "Task agents" },
   ledes: {
     all: "Tokens used by models and agents, in three classes.",
-    internal: "Requests APA sends to its judge and generate endpoints: source screening, decision card wording, summaries.",
+    internal: "Requests APA sends to its judge endpoint: source screening (worth handling, urgent).",
     daily: "Routine runs APA starts itself: source batches, briefs and schedules, main-executor rule runs, with resumes.",
     delegated: "Executor runs started by delegations and @ mentions in discussions, and their resumes.",
   },

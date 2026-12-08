@@ -175,7 +175,7 @@ func (s *source) wait(ids ...string) map[string]event {
 			if len(log) > 3000 {
 				log = log[len(log)-3000:]
 			}
-			s.f.t.Logf("诊断：来源事件 %s\nCLS 批数 %d，MODEL 请求数 %d\n内核日志尾部：%s", evs, s.f.clsLines(), s.f.modelLines(), log)
+			s.f.t.Logf("诊断：来源事件 %s\nCLS 批数 %d\n内核日志尾部：%s", evs, s.f.clsLines(), log)
 		}
 	}()
 	s.f.until(s.id+" 的事件 "+strings.Join(ids, ",")+" 处置完毕", func() bool {
@@ -263,28 +263,16 @@ func (f *fx) clsMentions(id string) int {
 	return n
 }
 
-func (f *fx) modelMentions(id string) int {
-	n := 0
-	for _, r := range f.ModelStub.Requests() {
-		if strings.Contains(r.BodyText, id) {
-			n++
-		}
-	}
-	return n
-}
-
 func (f *fx) noModelCalls(id string) {
 	f.t.Helper()
-	if c, m := f.clsMentions(id), f.modelMentions(id); c != 0 || m != 0 {
-		f.t.Errorf("%s 不应调用任何模型端点，实际 CLS_LOG %d 条、MODEL_LOG %d 条", id, c, m)
+	if c := f.clsMentions(id); c != 0 {
+		f.t.Errorf("%s 不应调用模型端点，实际 CLS_LOG %d 条", id, c)
 	}
 }
 
 func (f *fx) clsLines() int { return len(f.Cls.Batches()) }
 
-func (f *fx) modelLines() int { return len(f.ModelStub.Requests()) }
-
-// 两个端点的请求体里没有来源事件的去重 id（只有标题、摘要等内容），所以替身与日志断言都按事件标题里的唯一片段匹配（"题目内容"）。
+// 端点的请求体里没有来源事件的去重 id（只有标题、摘要等内容），所以替身与日志断言都按事件标题里的唯一片段匹配（"题目内容"）。
 // 匹配要落在结构化输入的 subject 字段上：输入还带来去重清单（recent_done、active_proposals），别的建议标题也在请求体里，
 // 只按标题子串匹配会命中错的那一条。
 func (f *fx) pYes(subject string, p float64) {

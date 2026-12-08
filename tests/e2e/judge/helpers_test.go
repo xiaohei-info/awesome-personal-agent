@@ -12,12 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/tests/doubles/modelstub"
 	"github.com/xiaohei-info/awesome-personal-agent/tests/e2e/baseline"
 )
 
 // fx 是 flow-judge-protocol / flow-endpoint-config / flow-agent-cascade 共用的验收环境：
-// flow-env-baseline 的两个模型端点替身 + 自由文本来源 ACC_TEXT（验收文档 ACT-JDP-01）。
+// flow-env-baseline 的判断端点替身 + 自由文本来源 ACC_TEXT（验收文档 ACT-JDP-01）。
 type fx struct {
 	*baseline.Env
 	t      *testing.T
@@ -33,7 +32,7 @@ echo '{"cursor":"c"}'
 exit 0
 `
 
-// setup 建环境并按 ACT-JDP-01 接线：判断端点 → CLS_STUB、生成端点 → MODEL_STUB（均 local），ACC_TEXT 外发范围 local=full。
+// setup 建环境并按 ACT-JDP-01 接线：判断端点 → CLS_STUB（local），ACC_TEXT 外发范围 local=full。
 func setup(t *testing.T) *fx {
 	t.Helper()
 	e := baseline.Setup(t)
@@ -198,31 +197,8 @@ func (f *fx) judgmentOf(eventID string) (srcEvent, judgment) {
 	return e, js[len(js)-1]
 }
 
-// reset 清空两个替身的脚本与日志（验收文档：每个动作开始前清空 CLS_LOG 与 MODEL_LOG）。
-func (f *fx) reset() {
-	f.Cls.Reset()
-	f.ModelStub.Reset()
-}
-
-// judgeRequests 是 MODEL_STUB 收到的判断题请求（生成请求不算）。
-func (f *fx) judgeRequests() (out []string) {
-	for _, r := range f.ModelStub.Requests() {
-		if baseline.IsJudgeRequest(r) {
-			out = append(out, r.BodyText)
-		}
-	}
-	return
-}
-
-// genRequests 是 MODEL_STUB 收到的生成请求。
-func (f *fx) genRequests() (out []string) {
-	for _, r := range f.ModelStub.Requests() {
-		if !baseline.IsJudgeRequest(r) {
-			out = append(out, r.BodyText)
-		}
-	}
-	return
-}
+// reset 清空替身的脚本与日志（验收文档：每个动作开始前清空 CLS_LOG）。
+func (f *fx) reset() { f.Cls.Reset() }
 
 type clsReq struct {
 	Protocol  string `json:"protocol"`
@@ -308,5 +284,3 @@ func netListen() (string, error) {
 	defer l.Close()
 	return l.Addr().String(), nil
 }
-
-func reply(content string) modelstub.Reply { return modelstub.Reply{Content: content} }

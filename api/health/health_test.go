@@ -298,24 +298,24 @@ func TestClockLagIsWarningAndKeepsHealthy(t *testing.T) {
 	}
 }
 
-// ACT-EPC-09：model_unavailable 的 detail 是 {judge, generate, endpoint}，各取空、not_configured 或 failing，endpoint 取较差者。
-func TestModelUnavailableDetailSplitsJudgeAndGenerate(t *testing.T) {
+// ACT-EPC-09：model_unavailable 的 detail 是 {judge, endpoint, paused}：判断端点取空、not_configured 或 failing。
+func TestModelUnavailableDetailReportsJudgeEndpoint(t *testing.T) {
 	detail := func(e *env) map[string]any {
 		t.Helper()
 		s := e.report(auth.Observer).byID("model_unavailable")
 		d, _ := s.Detail.(map[string]any)
 		return d
 	}
-	want := func(d map[string]any, judge, generate, endpoint string) {
+	want := func(d map[string]any, judge, endpoint string) {
 		t.Helper()
-		if d["judge"] != judge || d["generate"] != generate || d["endpoint"] != endpoint {
-			t.Fatalf("detail %v, want judge=%q generate=%q endpoint=%q", d, judge, generate, endpoint)
+		if _, has := d["generate"]; has || d["judge"] != judge || d["endpoint"] != endpoint {
+			t.Fatalf("detail %v, want judge=%q endpoint=%q", d, judge, endpoint)
 		}
 	}
 	e := setup(t, fakePacks(nil))
-	want(detail(e), "", "", "")
+	want(detail(e), "", "")
 
-	// 没配置任何端点而有事件在等：两个端点都 not_configured。
+	// 没配置判断端点而有事件在等：not_configured。
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
 			occurred_at, correlation_keys, sender, sender_verified, disposition, unjudged_reason) VALUES ('d', 'e1', 'e1', 'src_rss', 'run', 't', 's', '', '', '', 0, '[]', '', 0, 'unjudged', 'model_unavailable')`)
@@ -323,16 +323,22 @@ func TestModelUnavailableDetailSplitsJudgeAndGenerate(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want(detail(e), "not_configured", "not_configured", "not_configured")
+	want(detail(e), "not_configured", "not_configured")
 
-	// 生成端点持续失败：generate 为 failing，judge 仍只是没配置，endpoint 取较差的 failing。
+	// 判断端点配上但持续失败：failing。
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO direct_health (id, since, last_error) VALUES (1, 1, 'boom')`)
+		if _, err := policy.Update(tx, owner.Actor, "judge", func(p *policy.Policy) error {
+			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: "http://127.0.0.1:9/v1"}
+			return nil
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO direct_judge_health (id, since, last_error) VALUES (1, 1, 'boom')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want(detail(e), "not_configured", "failing", "failing")
+	want(detail(e), "failing", "failing")
 }
 
 // 暂停模型（§8.7、§15.2）：暂停期间未判定的事件记 models_paused，进积压提醒；模型信号是正常的"已暂停"，
@@ -341,13 +347,13 @@ func TestPausedModelsAreHealthyAndCountedApart(t *testing.T) {
 	e := setup(t, fakePacks(nil))
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		if _, err := policy.Update(tx, owner.Actor, "pause", func(p *policy.Policy) error {
-			p.GenerateEndpoint = policy.GenerateEndpoint{URL: "http://127.0.0.1:9/v1", Model: "m", APIKey: "k"}
+			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: "http://127.0.0.1:9/v1", APIKey: "k"}
 			p.ModelsPaused = true
 			return nil
 		}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO direct_health (id, since, last_error) VALUES (1, 1, 'boom')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO direct_judge_health (id, since, last_error) VALUES (1, 1, 'boom')`); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
@@ -359,7 +365,7 @@ func TestPausedModelsAreHealthyAndCountedApart(t *testing.T) {
 	r := e.report(auth.Observer)
 	m := r.byID("model_unavailable")
 	md, _ := m.Detail.(map[string]any)
-	if !m.OK || md["paused"] != true || md["judge"] != "paused" || md["generate"] != "paused" || md["endpoint"] != "" || !r.Healthy {
+	if !m.OK || md["paused"] != true || md["judge"] != "paused" || md["endpoint"] != "" || !r.Healthy {
 		t.Fatalf("model signal %+v healthy=%v", m, r.Healthy)
 	}
 	b := r.byID("unjudged_backlog")

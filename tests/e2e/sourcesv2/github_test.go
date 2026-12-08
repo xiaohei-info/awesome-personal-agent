@@ -83,26 +83,22 @@ func TestFlowSourceGithub(t *testing.T) {
 	})
 
 	var low SrcEvent
-	k.step("ACT-GH-03 初筛落入不确定带且对话端点也未定时按处理进队列", func(t *testing.T) {
+	k.step("ACT-GH-03 初筛落入不确定带时按保守默认处理进队列", func(t *testing.T) {
 		const subject = "登录页文案错别字"
 		k.clsYes(subject, 0.4)
-		k.chatJudge(subject, "yes", false)
 		k.ghAt("gh-issue-labeled", hLabeled)
 		low = k.settledPrefix(src, "issue-acc-org-acc-repo#12-")
 		if low.Disposition != "proposed" || low.Item == "" {
 			t.Fatalf("事件应成为建议: %+v", low)
 		}
-		if n := k.judgeRequests(subject); n < 1 {
-			t.Errorf("MODEL_LOG 应有同一道初筛题的重答请求，实际 %d", n)
-		}
 		j := k.judgment(low)
-		if len(j.Levels) != 2 || j.Levels[0].Backend != "classifier" || j.Levels[1].Backend != "chat" || j.DecidedBy != "default" {
-			t.Errorf("判断记录应有分类端点与对话端点两级、由保守默认定案: %+v", j)
+		if len(j.Levels) != 1 || j.Levels[0].Backend != "classifier" || j.DecidedBy != "default" {
+			t.Errorf("判断记录应只有分类端点一级、由保守默认定案: %+v", j)
 		}
-		// apa why 回放该来源事件：处置步骤展开判断记录，两级逐级列出。
+		// apa why 回放该来源事件：处置步骤展开判断记录。
 		d, ok := stepOf(k.why(low.ID), "inbound.disposed")
-		if !ok || d.Judgment == nil || d.Judgment.Record == nil || d.Judgment.ID != j.ID || d.Judgment.DecidedBy != "default" || len(d.Judgment.Record.Levels) != 2 {
-			t.Errorf("apa why <来源事件> 应展开两级判断、由 default 定案: %+v", d)
+		if !ok || d.Judgment == nil || d.Judgment.Record == nil || d.Judgment.ID != j.ID || d.Judgment.DecidedBy != "default" || len(d.Judgment.Record.Levels) != 1 {
+			t.Errorf("apa why <来源事件> 应展开判断、由 default 定案: %+v", d)
 		}
 	})
 

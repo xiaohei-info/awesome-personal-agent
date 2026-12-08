@@ -22,7 +22,7 @@ import (
 // "只口头提醒"来源（§9.3）：照常进队列、只有它的事件也拉起批处理、提示词标模式；Agent 建建议被内核拒绝且不留事项，
 // 挂靠与记为已口头提醒可以；本人事后能补建。
 func TestRemindOnlySource(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	fm, err := followmsg.New(followmsg.Options{Store: e.st, Exec: e.x, Owner: "owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestRemindOnlySource(t *testing.T) {
 
 // 常规来源的事件，Agent 可自行记为已口头提醒，之后仍可按要求补建建议。
 func TestAgentMayRemindAndLaterProposeOnNormalSource(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	ingestOne(t, e, "src_mail", "mail", "ev_fyi", "mail.received", "fyi")
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		if err := runner.Enqueue(tx, "ev_fyi", runner.LevelNormal); err != nil {
@@ -140,7 +140,7 @@ func TestAgentMayRemindAndLaterProposeOnNormalSource(t *testing.T) {
 // 对话捕获来源与其他来源同一机制（§9.3）：第一次捕获后即可由本人设"只口头提醒"，提示词标模式，Agent 建不了建议；
 // 它仍不是登记的来源。
 func TestRemindOnlyCaptureSource(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	var proj struct{ ID string }
 	if err := json.Unmarshal(e.must("project.create", map[string]any{"name": "work"}), &proj); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ import (
 
 // 来源处理结论的条目（§9.3）：按这一批的处置推出要你定与知道一下；处理后现算状态，整卡处理完视同已读；同日多卡同一对象只留在最新那张。
 func TestBatchEntriesResolveAndCollapse(t *testing.T) {
-	e := setupUnifiedJudgeEnv(t, nil, nil, "", "")
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	if err := decisions.Register(e.x); err != nil {
 		t.Fatal(err)
 	}

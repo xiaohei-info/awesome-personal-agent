@@ -46,16 +46,15 @@ func exit(err error) int {
 	return -1
 }
 
-// ledger 是完整的"账本 → 决策 → 初筛 → 触达"链路：真存储、真命令管线、真时钟、decision-card 内置包、MODEL_STUB。
+// ledger 是完整的"账本 → 决策 → 初筛 → 触达"链路：真存储、真命令管线、真时钟、内置包、判断端点替身。
 type ledger struct {
-	st   *store.Store
-	x    *command.Executor
-	clk  *clock.Clock
-	stub *modelstub.Stub
-	cls  *modelstub.ClsStub // 判断端点：web_only 初筛先问它
-	q    *delivery.Queue
-	att  *attention.Attention
-	now  time.Time
+	st  *store.Store
+	x   *command.Executor
+	clk *clock.Clock
+	cls *modelstub.ClsStub // 判断端点：web_only 初筛问它
+	q   *delivery.Queue
+	att *attention.Attention
+	now time.Time
 }
 
 func newLedger(t *testing.T) *ledger {
@@ -71,8 +70,7 @@ func newLedger(t *testing.T) *ledger {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &ledger{st: st, now: t0, stub: modelstub.New(), cls: modelstub.NewCls()}
-	t.Cleanup(e.stub.Close)
+	e := &ledger{st: st, now: t0, cls: modelstub.NewCls()}
 	t.Cleanup(e.cls.Close)
 	e.cls.SetDefaultPYes(0.05)
 	now := func() time.Time { return e.now }
@@ -106,10 +104,8 @@ func newLedger(t *testing.T) *ledger {
 	if err := st.Update(bg, e.att.Start); err != nil {
 		t.Fatal(err)
 	}
-	ep := policy.GenerateEndpoint{URL: e.stub.URL(), Model: "m1", APIKey: "k"}
 	if err := st.Update(bg, func(tx *store.Tx) error {
 		_, err := policy.Update(tx, owner.Actor, "model", func(p *policy.Policy) error {
-			p.GenerateEndpoint = ep
 			p.JudgeEndpoint = &policy.JudgeEndpoint{URL: e.cls.URL(), Protocol: policy.ProtocolProbability, Locality: policy.LocalityLocal, TimeoutMs: 5000}
 			return nil
 		})

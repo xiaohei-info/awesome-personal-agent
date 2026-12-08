@@ -2,7 +2,6 @@ package inbound
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -59,16 +58,7 @@ func (e *env) submit(text string) domain.SourceEvent {
 	return e.waitDisposed("capture:" + e.web)
 }
 
-func (e *env) extractReqs() (n int) {
-	for _, r := range e.stub.Requests() {
-		if strings.Contains(r.BodyText, "确需本人后续处理或拍板的候选事项") {
-			n++
-		}
-	}
-	return
-}
-
-// ACT-CAP-03：对话捕获按普通来源走统一 judge（两题）并进队列，不调用生成端点抽取。
+// ACT-CAP-03：对话捕获按普通来源走统一 judge（两题，一批）并进队列。
 func TestCaptureJudgesAndEnqueuesLikeNormalSource(t *testing.T) {
 	e := newEnv(t, true)
 	e.setCapture(e.web, true)
@@ -77,8 +67,8 @@ func TestCaptureJudgesAndEnqueuesLikeNormalSource(t *testing.T) {
 	if ev.Disposition != domain.DispositionPending || ev.Queue != runner.QueueQueued || ev.Judgment == "" {
 		t.Fatalf("event %+v", ev)
 	}
-	if len(e.cls.Batches()) == 0 || len(e.stub.Requests()) != 0 {
-		t.Fatalf("judge batches %d, generate requests %d", len(e.cls.Batches()), len(e.stub.Requests()))
+	if e.calls() != 1 {
+		t.Fatalf("judge batches %d", e.calls())
 	}
 	e.drainBatch()
 	ev = e.events("capture:" + e.web)[0]
@@ -87,14 +77,14 @@ func TestCaptureJudgesAndEnqueuesLikeNormalSource(t *testing.T) {
 	}
 }
 
-// ACT-CAP-04：judge 判不值得时生成端点零调用，事件忽略，不入队、不建建议。
-func TestCapturePrescreenNoMeansNoGenerateCall(t *testing.T) {
+// ACT-CAP-04：judge 判不值得时事件忽略，不入队、不建建议。
+func TestCaptureScreenedOutIsIgnored(t *testing.T) {
 	e := newEnv(t, true)
 	e.setCapture(e.web, true)
 	e.screen(0.03)
 	ev := e.submit("cap-chat 好的谢谢，今天天气不错")
-	if ev.Disposition != domain.DispositionIgnored || ev.Queue != "" || len(e.cls.Batches()) == 0 || len(e.stub.Requests()) != 0 || len(e.allItems()) != 0 {
-		t.Fatalf("event %+v generate %d items %d", ev, len(e.stub.Requests()), len(e.allItems()))
+	if ev.Disposition != domain.DispositionIgnored || ev.Queue != "" || e.calls() == 0 || len(e.allItems()) != 0 {
+		t.Fatalf("event %+v items %d", ev, len(e.allItems()))
 	}
 }
 
@@ -109,24 +99,11 @@ func TestCaptureUncertainJudgeEnqueuesNormal(t *testing.T) {
 	}
 }
 
-// ACT-CAP-07：判断端点不可用时，由对话补全端点按概率判断退路作答并入队。
-func TestCaptureJudgeDownFallsBackToChatJudge(t *testing.T) {
+// ACT-CAP-07/08：判断端点不可用：增量记未判定（model_unavailable），不丢，也不进建议流。
+func TestCaptureJudgeDownIsUnjudged(t *testing.T) {
 	e := newEnv(t, true)
 	e.setCapture(e.web, true)
 	e.cls.SetFault(modelstub.ClsFault{Status: 503})
-	e.stub.Judge(modelstub.ChatJudge{Answer: "yes"})
-	ev := e.submit("cap-nocls 明天交报销单")
-	if ev.Disposition != domain.DispositionPending || ev.Queue != runner.QueueQueued || len(e.stub.Requests()) == 0 {
-		t.Fatalf("event %+v requests %d", ev, len(e.stub.Requests()))
-	}
-}
-
-// ACT-CAP-08：两个端点都不可用：增量记未判定（model_unavailable），不丢，也不进建议流。
-func TestCaptureBothEndpointsDownIsUnjudged(t *testing.T) {
-	e := newEnv(t, true)
-	e.setCapture(e.web, true)
-	e.cls.SetFault(modelstub.ClsFault{Status: 503})
-	e.stub.SetDefault(modelstub.Reply{Status: 500})
 	ev := e.submit("cap-down 下周一体检")
 	if ev.Disposition != domain.DispositionUnjudged || ev.UnjudgedReason != domain.UnjudgedModelUnavailable || len(e.allItems()) != 0 {
 		t.Fatalf("event %+v", ev)
@@ -141,7 +118,7 @@ func TestCaptureDisabledProjectDoesNothing(t *testing.T) {
 	if err != nil || out.Captured || out.Reason != ReasonCaptureDisabled {
 		t.Fatalf("out %+v err %v", out, err)
 	}
-	if len(e.events("capture:"+e.web)) != 0 || len(e.stub.Requests()) != 0 || len(e.allItems()) != 0 {
+	if len(e.events("capture:"+e.web)) != 0 || e.calls() != 0 || len(e.allItems()) != 0 {
 		t.Fatal("a disabled project must leave no source event, model call or item")
 	}
 	if got := e.failures(); len(got) != 1 || got[0].Class != FailDisabled || got[0].Project != e.web {
@@ -220,7 +197,6 @@ func TestCaptureAdmitsExternalHumanTurn(t *testing.T) {
 	e := newEnv(t, true)
 	e.setCapture(e.web, true)
 	e.screen(0.90)
-	e.draft(`{"candidates":[{"title":"cap-human 交季度报表","kind":"task"}]}`)
 	out, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": "cap-human 下周一交季度报表",
 		"capture_schema": 1, "speaker_role": "human", "origin_type": "external_chat"})
 	if err != nil || !out.Captured || out.Event == "" {
@@ -244,7 +220,6 @@ func TestCaptureLegacyRequestIsAdmittedAndAuditedAsLegacy(t *testing.T) {
 	e := newEnv(t, true)
 	e.setCapture(e.web, true)
 	e.screen(0.90)
-	e.draft(`{"candidates":[{"title":"cap-legacy 续签护照","kind":"task"}]}`)
 	out, err := e.capture(caller(authz.LevelWorker, "s1"), map[string]any{"project": e.web, "text": "cap-legacy 记得续签护照"})
 	if err != nil || !out.Captured {
 		t.Fatalf("out %+v err %v", out, err)
@@ -293,7 +268,7 @@ func TestCaptureFiltersNonExternalOrigins(t *testing.T) {
 	if n := len(e.failures()); n != 0 {
 		t.Fatalf("filtered turns are expected, not failures: %+v", e.failures())
 	}
-	if n := len(e.stub.Requests()); n != 0 {
+	if n := e.calls(); n != 0 {
 		t.Fatalf("filtered turns must not call the model, got %d", n)
 	}
 }
