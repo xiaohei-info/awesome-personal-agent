@@ -506,13 +506,16 @@ func FillSession(tx *store.Tx, id, sid string) (bool, error) {
 	return n > 0, err
 }
 
+// runSessionSQL repeats the predicate of the partial index outcall_run_session so that SQLite can use it for a bound sid.
+const runSessionSQL = `SELECT 1 FROM outcall_run WHERE session_id = ? AND session_id <> '' LIMIT 1`
+
 // RunSession reports whether sid is the harness session of a run APA started (background, task, resume or batch
 // runs alike): conversation windows of these sessions are not reviewed (§9.3).
 func RunSession(tx *store.Tx, sid string) (bool, error) {
 	if sid == "" {
 		return false, nil
 	}
-	r, err := tx.Query(`SELECT 1 FROM outcall_run WHERE session_id = ? LIMIT 1`, sid)
+	r, err := tx.Query(runSessionSQL, sid)
 	if err != nil {
 		return false, err
 	}

@@ -24,6 +24,22 @@ const (
 	LevelDaily = "daily"
 )
 
+// The queue reads below repeat the predicate of the partial index sources_runner_event_queue (queue_state <> ''):
+// with the state bound as a parameter SQLite cannot prove the predicate itself and would scan the whole event table.
+const (
+	queuedSQL = `SELECT
+		COALESCE(SUM(CASE WHEN queue_level = ? THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN queue_level <> ? THEN 1 ELSE 0 END), 0),
+		COALESCE(MIN(CASE WHEN COALESCE(ingested_at, 0) > 0 THEN ingested_at ELSE occurred_at END), 0)
+		FROM sources_runner_event WHERE queue_state = ? AND queue_state <> '' AND queue_level <> ?`
+	claimWhere = `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_state <> '' AND queue_level <> ?
+		ORDER BY CASE WHEN queue_level = ? THEN 0 ELSE 1 END, seq LIMIT ?)`
+	dailyDueSQL = `SELECT COUNT(*) FROM sources_runner_event WHERE queue_state = ? AND queue_state <> '' AND queue_level = ?
+		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ?`
+	claimDailyWhere = `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_state <> '' AND queue_level = ?
+		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ? ORDER BY seq LIMIT ?)`
+)
+
 // Enqueue 把一条 pending、不在队列里的事件放进待处理。
 func Enqueue(tx *store.Tx, id, level string) error {
 	if level != LevelUrgent && level != LevelNormal && level != LevelDaily {
@@ -47,11 +63,7 @@ type QueueStat struct {
 func Queued(tx *store.Tx) (QueueStat, error) {
 	var st QueueStat
 	var u, n, oldest int64
-	r, err := tx.Query(`SELECT
-		COALESCE(SUM(CASE WHEN queue_level = ? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN queue_level <> ? THEN 1 ELSE 0 END), 0),
-		COALESCE(MIN(CASE WHEN COALESCE(ingested_at, 0) > 0 THEN ingested_at ELSE occurred_at END), 0)
-		FROM sources_runner_event WHERE queue_state = ? AND queue_level <> ?`, LevelUrgent, LevelUrgent, QueueQueued, LevelDaily)
+	r, err := tx.Query(queuedSQL, LevelUrgent, LevelUrgent, QueueQueued, LevelDaily)
 	if err != nil {
 		return st, err
 	}
@@ -71,8 +83,7 @@ func Queued(tx *store.Tx) (QueueStat, error) {
 // Claim 在调用方事务内取至多 limit 条待处理事件转处理中并记下运行 id：立即的在前，同等级按落盘顺序。
 // 调用方在同一事务里把运行入队，事务串行化保证同一事件只被一批取到。
 func Claim(tx *store.Tx, run string, limit int) ([]domain.SourceEvent, error) {
-	evs, err := queryEvents(tx, `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_level <> ?
-		ORDER BY CASE WHEN queue_level = ? THEN 0 ELSE 1 END, seq LIMIT ?)`, QueueQueued, LevelDaily, LevelUrgent, limit)
+	evs, err := queryEvents(tx, claimWhere, QueueQueued, LevelDaily, LevelUrgent, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +93,7 @@ func Claim(tx *store.Tx, run string, limit int) ([]domain.SourceEvent, error) {
 // DailyDue counts the events of the daily queue recorded before cut: the ones today's daily review takes (§9.3).
 func DailyDue(tx *store.Tx, cut time.Time) (int, error) {
 	var n int64
-	r, err := tx.Query(`SELECT COUNT(*) FROM sources_runner_event WHERE queue_state = ? AND queue_level = ?
-		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ?`, QueueQueued, LevelDaily, cut.UnixNano())
+	r, err := tx.Query(dailyDueSQL, QueueQueued, LevelDaily, cut.UnixNano())
 	if err != nil {
 		return 0, err
 	}
@@ -99,8 +109,7 @@ func DailyDue(tx *store.Tx, cut time.Time) (int, error) {
 // ClaimDaily takes, in the caller's transaction, at most limit events of the daily queue recorded before cut, in the
 // order they were recorded, and marks them running under run (§9.3).
 func ClaimDaily(tx *store.Tx, run string, cut time.Time, limit int) ([]domain.SourceEvent, error) {
-	evs, err := queryEvents(tx, `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_level = ?
-		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ? ORDER BY seq LIMIT ?)`, QueueQueued, LevelDaily, cut.UnixNano(), limit)
+	evs, err := queryEvents(tx, claimDailyWhere, QueueQueued, LevelDaily, cut.UnixNano(), limit)
 	if err != nil {
 		return nil, err
 	}

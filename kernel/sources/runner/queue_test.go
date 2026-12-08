@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -351,6 +352,50 @@ func TestRelatedEventIsTheFirstEarlierSharingAKey(t *testing.T) {
 			}
 			if ok != (want != "") || got.ID != want {
 				t.Errorf("%s: related %q (%v), want %q", id, got.ID, ok, want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The queue reads go through the partial index sources_runner_event_queue instead of scanning the event table.
+func TestQueueReadsUseQueueIndex(t *testing.T) {
+	st := queueStore(t, 3)
+	if err := st.View(bg, func(tx *store.Tx) error {
+		for name, q := range map[string]struct {
+			sql  string
+			args []any
+		}{
+			"Queued":     {queuedSQL, []any{LevelUrgent, LevelUrgent, QueueQueued, LevelDaily}},
+			"Claim":      {"SELECT id FROM sources_runner_event " + claimWhere, []any{QueueQueued, LevelDaily, LevelUrgent, 5}},
+			"DailyDue":   {dailyDueSQL, []any{QueueQueued, LevelDaily, 100}},
+			"ClaimDaily": {"SELECT id FROM sources_runner_event " + claimDailyWhere, []any{QueueQueued, LevelDaily, 100, 5}},
+		} {
+			r, err := tx.Query("EXPLAIN QUERY PLAN "+q.sql, q.args...)
+			if err != nil {
+				return err
+			}
+			var plan []string
+			for r.Next() {
+				var a, b, c int64
+				var d string
+				if err := r.Scan(&a, &b, &c, &d); err != nil {
+					r.Close()
+					return err
+				}
+				plan = append(plan, d)
+			}
+			r.Close()
+			p := strings.Join(plan, "; ")
+			if !strings.Contains(p, "USING INDEX sources_runner_event_queue") && !strings.Contains(p, "USING COVERING INDEX sources_runner_event_queue") {
+				t.Errorf("%s: plan %s, want the queue index", name, p)
+			}
+			for _, step := range plan {
+				if strings.HasPrefix(step, "SCAN sources_runner_event") && !strings.Contains(step, "INDEX") {
+					t.Errorf("%s: full table scan in %s", name, p)
+				}
 			}
 		}
 		return nil

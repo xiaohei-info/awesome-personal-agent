@@ -96,3 +96,30 @@ func TestQueryFiltersInSQLThroughIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// RunSession looks a session up through the partial index outcall_run_session, not by scanning the runs.
+func TestRunSessionUsesSessionIndex(t *testing.T) {
+	st := openStore(t, t.TempDir())
+	if err := st.View(ctx, func(tx *store.Tx) error {
+		r, err := tx.Query("EXPLAIN QUERY PLAN "+runSessionSQL, "sid")
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		var plan []string
+		for r.Next() {
+			var a, b, c int64
+			var d string
+			if err := r.Scan(&a, &b, &c, &d); err != nil {
+				return err
+			}
+			plan = append(plan, d)
+		}
+		if p := strings.Join(plan, "; "); !strings.Contains(p, "SEARCH outcall_run USING") || !strings.Contains(p, "outcall_run_session") {
+			t.Errorf("plan %s, want a search through outcall_run_session", p)
+		}
+		return r.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
