@@ -820,7 +820,10 @@ func jsonOrEmpty(v any, empty bool) (string, error) {
 
 func insertEvent(tx *store.Tx, src domain.Source, runID string, ev parsedEvent, at time.Time) error {
 	if ev.Type == domain.ConversationWindow {
-		ev = stripWindow(ev)
+		had := len(ev.Items) > 0 || ev.Summary != "" || ev.Detail != ""
+		if ev = stripWindow(ev); had && len(ev.Items) == 0 && ev.Summary == "" && ev.Detail == "" {
+			return nil // the window was only APA's own blocks: nothing to record or review (§9.3)
+		}
 	}
 	key := src.DedupeKeyFor(ev.ID)
 	if gone, err := tombstoned(tx, key); err != nil || gone { // 本人物理删除过的事件不重新入账，也不算被拒收（§6.15）
