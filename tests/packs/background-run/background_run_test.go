@@ -243,7 +243,7 @@ func readAll(fsys interface {
 	return nil
 }
 
-// C.14：包只声明委派即开工的任务型提示词（run-task、run-task-remote），没有规则、kind 与时钟规则；提示词不出现 harness 名。
+// C.14：包只声明后台运行的任务型提示词（委派即开工的 run-task、run-task-remote，跨机定时任务的 run-task-remote-schedule），没有规则、kind 与时钟规则；提示词不出现 harness 名。
 func TestPackDeclaresWhatC14Lists(t *testing.T) {
 	ld := packs.New(packs.Options{Builtin: rootpacks.FS, Kinds: items.NewKinds()})
 	rej, err := ld.Load()
@@ -259,7 +259,7 @@ func TestPackDeclaresWhatC14Lists(t *testing.T) {
 	if !ok {
 		t.Fatal("background-run is not an active builtin pack")
 	}
-	if len(p.Kinds) != 0 || len(p.ClockRules) != 0 || len(p.EventRules) != 0 || len(p.Prompts) != 2 {
+	if len(p.Kinds) != 0 || len(p.ClockRules) != 0 || len(p.EventRules) != 0 || len(p.Prompts) != 3 {
 		t.Fatalf("kinds=%d clock=%d event=%d prompts=%d", len(p.Kinds), len(p.ClockRules), len(p.EventRules), len(p.Prompts))
 	}
 	k := p.Prompts["run-task"]

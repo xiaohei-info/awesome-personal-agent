@@ -42,6 +42,8 @@ const (
 	ResumeHead    = "resume"
 	RunTask       = "run-task"
 	RunTaskRemote = "run-task-remote"
+	// RunTaskRemoteSchedule 包住定时任务的任务模板，交给不在 APA 主机上的执行者（跨机的任务型，§13.6）。
+	RunTaskRemoteSchedule = "run-task-remote-schedule"
 )
 
 // Entry 是一处注入：时机、触发条件、文字在哪个包的哪个文件、能不能在设置里自定义。
@@ -64,6 +66,7 @@ var Entries = []Entry{
 	{ID: Wake, Timings: []string{Push}, Trigger: "push_wake", Pack: Pack, File: "templates/wake.md"},
 	{ID: RunTask, Timings: []string{RunStart}, Trigger: "run_local", Pack: "background-run", File: "prompts/run-task.md"},
 	{ID: RunTaskRemote, Timings: []string{RunStart}, Trigger: "run_remote", Pack: "background-run", File: "prompts/run-task-remote.md"},
+	{ID: RunTaskRemoteSchedule, Timings: []string{RunStart}, Trigger: "run_remote_schedule", Pack: "background-run", File: "prompts/run-task-remote-schedule.md"},
 	{ID: ResumeHead, Timings: []string{Resume}, Trigger: "resume", Pack: Pack, File: "templates/resume.md"},
 }
 

@@ -81,7 +81,7 @@ const pickZh = {
   unusable: " · 现在用不了",
   declDisabled: " · 声明已停用",
   unusableNow: "它现在用不了，到执行者页看看",
-  elsewhere: "在其他机器上，只能用于委派",
+  elsewhere: "在其他机器上，只能用于委派和定时任务",
 };
 const pickEn: typeof pickZh = {
   label: "Which executor",
@@ -99,7 +99,7 @@ const pickEn: typeof pickZh = {
   unusable: " · can't be used now",
   declDisabled: " · declaration disabled",
   unusableNow: "It can't be used now; see the executors page",
-  elsewhere: "On other machines; only for delegation",
+  elsewhere: "On other machines; only for delegation and schedules",
 };
 export const pick: Dict<typeof pickZh> = { zh: pickZh, en: pickEn };
 

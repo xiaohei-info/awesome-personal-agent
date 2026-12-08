@@ -51,7 +51,7 @@ func idem(key string) map[string]string {
 }
 
 const (
-	executorsUsage = "usage: apa executors [--project <id>] [--runner task|main_session|source_batch [--rule <rule>] [--schedule <executor>] [--item <executor>] [--delegated]]" +
+	executorsUsage = "usage: apa executors [--project <id>] [--runner task|main_session|source_batch [--rule <rule>] [--schedule <executor>] [--item <executor>] [--cross-host]]" +
 		" | set <executor> [--model <m>] [--thinking <t>] [--override <key=value>]... | use <executor> --as daily|main|source | use <executor> --rule <rule>" +
 		" | declaration disable|enable <declaration> | declaration migrate <from> --to <to> [--executor <id>]... [--dry-run]"
 	useUsage = "usage: apa executors use <executor> --as daily|main|source | apa executors use <executor> --rule <rule key>; " +
@@ -86,15 +86,15 @@ func executors(c *client.Ctx, args []string) error {
 	for _, n := range []string{"project", "runner", "rule", "schedule", "item"} {
 		fs.Func(n, "", func(v string) error { q.Set(n, v); return nil })
 	}
-	delegated := fs.Bool("delegated", false, "")
+	crossHost := fs.Bool("cross-host", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return usage("invalid arguments for executors", executorsUsage)
 	}
-	if *delegated {
-		q.Set("delegated", "true")
+	if *crossHost {
+		q.Set("cross_host", "true")
 	}
-	if q.Get("runner") == "" && (q.Has("rule") || q.Has("schedule") || q.Has("item") || *delegated) {
-		return usage("--rule, --schedule, --item and --delegated preview a selection; give --runner too", executorsUsage)
+	if q.Get("runner") == "" && (q.Has("rule") || q.Has("schedule") || q.Has("item") || *crossHost) {
+		return usage("--rule, --schedule, --item and --cross-host preview a selection; give --runner too", executorsUsage)
 	}
 	path := "/executors"
 	if len(q) > 0 {

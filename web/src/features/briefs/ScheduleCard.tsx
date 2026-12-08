@@ -89,7 +89,7 @@ export function ScheduleCard({ i, fallback, agentReady, last, open, onChange }: 
       </summary>
       {error != null && <ErrorNote error={error} />}
       <form aria-label={t.scheduleOf(name)} onSubmit={(e) => void save(e)}>
-        <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={`${i.pack}/clock_rules/scheduled-${i.pack}`} />
+        <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={`${i.pack}/clock_rules/scheduled-${i.pack}`} crossHost />
         <fieldset disabled={!!raw.trim()}>
           <legend>{t.schedule}</legend>
           <select aria-label={t.whichDays} value={days} onChange={(e) => setDays(e.target.value as Days)}>
@@ -120,7 +120,7 @@ export function ScheduleCard({ i, fallback, agentReady, last, open, onChange }: 
         <div className="actions">
           <button type="submit">{t.save}</button>
           <button type="button" aria-pressed={i.enabled} onClick={() => void toggle()}>{i.enabled ? t.pause : t.resume}</button>
-          <button type="button" disabled={!agentReady || dirty} onClick={() => void runNow()}>{t.runNow}</button>
+          <button type="button" disabled={!(i.agent_ready ?? agentReady) || dirty} onClick={() => void runNow()}>{t.runNow}</button>
           {dirty ? <span className="sub">{t.saveFirst}</span> : note && <span role="status" className="sub">{note}</span>}
         </div>
       </form>

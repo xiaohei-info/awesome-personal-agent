@@ -21,7 +21,7 @@ const routines = [{ id: "ins_r", pack: "routine", params: { schedule: "CRON_TZ=U
 const instances = [{ id: "ins_1", pack: "brief", params: { schedule: "30 8 * * 1-5" }, enabled: true }, { id: "ins_2", pack: "follow-up", params: {}, enabled: true }];
 
 interface Calls { posts: { body: unknown; csrf: string | null }[]; urls: string[]; patches?: { url: string; body: unknown }[]; puts?: any[] }
-function server(o: { delivery?: unknown; patchFail?: boolean; fail?: boolean; items?: unknown[]; reject?: boolean; routine?: boolean; host?: string; caps?: Record<string, string>; ready?: boolean; instances?: unknown[] } = {}, calls: Calls = { posts: [], urls: [] }) {
+function server(o: { delivery?: unknown; patchFail?: boolean; fail?: boolean; items?: unknown[]; reject?: boolean; routine?: boolean; host?: string; far?: string; caps?: Record<string, string>; ready?: boolean; instances?: unknown[]; remoteHost?: boolean } = {}, calls: Calls = { posts: [], urls: [] }) {
   const f = (async (url: string, init?: RequestInit) => {
     calls.urls.push(url);
     if (url === "/v1/projects") return json(200, { projects: [{ id: "home", name: "家务" }, { id: "work", name: "工作" }] });
@@ -39,7 +39,8 @@ function server(o: { delivery?: unknown; patchFail?: boolean; fail?: boolean; it
     }
     if (url === "/v1/settings/policy" && o.delivery) return json(200, { version: 3, disturb: { daily_cap: 20, mutes: [], delivery: o.delivery } });
     if (url === "/v1/packs") return json(200, { packs: o.routine ? [...packs, { name: "routine", instance_params: {} }] : packs });
-    if (url.startsWith("/v1/executors?")) return json(200, { executors: o.host ? [{ id: o.host, kind: "external-cli", harness: o.host, label: o.host }] : [], selected: { executor: o.host ?? "", source: "default", ...(o.host ? {} : { reason: "还没选日常执行者" }) } });
+    if (url.startsWith("/v1/executors?") && o.far) return json(200, { executors: [{ id: o.far, kind: "remote-agent", harness: "px", label: o.far, host: "far", remote: true }], selected: { executor: "", source: "default", reason: "还没选日常执行者" } });
+    if (url.startsWith("/v1/executors?")) return json(200, { executors: o.host ? [{ id: o.host, kind: "external-cli", harness: o.host, label: o.host, ...(o.remoteHost ? { host: "far", remote: true } : {}) }] : [], selected: { executor: o.host ?? "", source: "default", ...(o.host ? {} : { reason: "还没选日常执行者" }) } });
     const lim = url.match(/^\/v1\/agents\/([^/]+)\/limits$/);
     if (lim) return json(200, { card: { groups: {}, tool: o.caps?.[decodeURIComponent(lim[1])] ?? "read" } });
     const ip = url.match(/^\/v1\/instances\/([^/]+)$/);
@@ -258,6 +259,21 @@ describe("简报页", () => {
     expect(calls.patches!.at(-1)).toEqual({ url: "/v1/instances/ins_1", body: { params: { schedule: "30 8 * * 5" } } });
   });
 
+  it("定时任务能交给其他机器上的执行者：预览带 cross_host，它可以选（§13.6）", async () => {
+    const calls: Calls = { posts: [], urls: [] };
+    mount(server({ ready: true, far: "far-agent" }, calls));
+    const card = within(await screen.findByRole("group", { name: "简报" }));
+    await userEvent.click(card.getByText("简报"));
+    expect(await card.findByRole("option", { name: "far-agent · 在 far 上" })).toBeEnabled();
+    expect(calls.urls.some((u) => u.startsWith("/v1/executors?") && new URLSearchParams(u.split("?")[1]).get("cross_host") === "true")).toBe(true);
+  });
+
+  it("「立即跑一次」按这个安排自己的执行者判定能不能跑：它的执行者能跑时，日常执行者没选好也可以点", async () => {
+    mount(server({ instances: [{ ...instances[0], agent_ready: true }] }));
+    const card = within(await screen.findByRole("group", { name: "简报" }));
+    expect(card.getByRole("button", { name: "立即跑一次" })).toBeEnabled();
+  });
+
   it("有没保存的改动时不能立即跑一次（免得跑旧配置）；保存成功后改动标记清掉、可以跑；保存失败不显示已保存", async () => {
     const calls: Calls = { posts: [], urls: [], patches: [] };
     mount(server({ ready: true, patchFail: true }, calls));
@@ -412,6 +428,21 @@ describe("简报页", () => {
     await userEvent.selectOptions(form.getByLabelText("结果写到哪"), "item_and_material");
     await userEvent.click(form.getByRole("button", { name: "安排例行任务" }));
     expect(calls.posts).toEqual([{ body: { pack: "routine", params: { schedule: `CRON_TZ=${browserZone()} 0 9 * * 1`, mode: "run", instruction: "按本周完成的事写周报草稿", access: "edit", output: "item_and_material" } }, csrf: "tok-1" }]);
+  });
+
+  it("例行任务交给不在 APA 主机上的执行者时，「也存一份纪要」交不回：说明原因并拦下，不发请求", async () => {
+    const calls: Calls = { posts: [], urls: [] };
+    mount(server({ routine: true, host: "far-agent", remoteHost: true }, calls));
+    const form = within(await screen.findByRole("form", { name: "新的例行任务" }));
+    await userEvent.click(form.getByRole("radio", { name: "让 Agent 去做" }));
+    await userEvent.type(form.getByLabelText("要它做的事"), "写周报");
+    await userEvent.selectOptions(form.getByLabelText("结果写到哪"), "item_and_material");
+    expect(await form.findByText(/far-agent 不在 APA 主机上，交不回纪要/)).toBeInTheDocument();
+    expect(form.getByRole("button", { name: "安排例行任务" })).toBeDisabled();
+    await userEvent.selectOptions(form.getByLabelText("结果写到哪"), "item");
+    expect(form.queryByText(/交不回纪要/)).not.toBeInTheDocument();
+    await userEvent.click(form.getByRole("button", { name: "安排例行任务" }));
+    expect(calls.posts).toHaveLength(1);
   });
 
   it("没设默认宿主时，选「让 Agent 去做」提示到点会停下来问你，并给去设置的入口", async () => {
