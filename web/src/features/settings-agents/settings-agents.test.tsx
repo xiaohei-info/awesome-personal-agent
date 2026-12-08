@@ -77,7 +77,7 @@ function server(o: Opts = {}) {
       const id = decodeURIComponent(m[1]);
       const card = st.perm[id] ?? { groups: { view: {}, organize: {}, source_events: {} }, tool: "read" };
       return json(200, { card, keys: [], executor_projects: 3, run_timeout_sec: 14400, long_runs: 4, short_runs: 2, chain_depth: 8,
-        trusted_only: !card.runs_all_messages, capture_off: 2, fixed_rules: ["runs_not_captured", "done_needs_evidence", "same_account_host"],
+        trusted_only: !card.runs_all_messages, fixed_rules: ["runs_not_captured", "done_needs_evidence", "same_account_host"],
         denied_week: 1, denied: [{ at: "2030-01-01T00:00:00Z", object: "itm_1", group: "purge", code: "tier_closed", reason: "tier_closed", exit: 23, web_url: "/purge" }] });
     }
     m = /^\/v1\/settings\/agents\/([^/]+)\/card$/.exec(url);

@@ -11,7 +11,7 @@ import { feature } from "./index";
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const err = (status: number, code: string, why: string) => json(status, { code, why, next: "fix the input" });
 
-interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null; capture?: boolean; capture_outbound?: string | null }
+interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
 function server(opts: { putDenied?: boolean; withInbox?: boolean } = {}) {
   const projects: P[] = [
@@ -60,12 +60,6 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean } = {}) {
     }
     if (url === "/v1/items?phase=done") {
       return json(200, { items: [{ id: "item_4", phase: "done", version: 1, kind: "task", title: "做完的事", project: "p_work" }], done_at: { item_4: "2030-01-08T02:00:00Z" } });
-    }
-    const co = url.match(/^\/v1\/settings\/projects\/([^/]+)\/capture-outbound$/);
-    if (co && method === "PUT") {
-      const p = projects.find((x) => x.id === co[1])!;
-      p.capture_outbound = body.value;
-      return json(200, { value: p.capture_outbound });
     }
     const a = url.match(/^\/v1\/settings\/projects\/([^/]+)\/allowed-executors$/);
     if (a && method === "PUT") {
