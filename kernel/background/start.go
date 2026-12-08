@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
@@ -203,7 +204,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 // guide is the guideline body to write to agentsmd.GuideFile in runDir (nil when it is carried inline or there is none).
 func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, remote bool) (text string, guide []byte) {
 	var b strings.Builder
-	shell := inject.Wrap(domain.T("子事项资料", "child item material"))
+	shell := inject.Wrap(inject.TagChildItem, domain.T("子事项资料", "child item material"))
 	b.WriteString("\n\n" + shell.Open + "\n" + shell.Truth + domain.T("\n子事项：", "\nChild item: ") + oneLine(child.Title) + "\n")
 	p, perr := items.Get(tx, parentID)
 	if perr == nil {
@@ -220,7 +221,7 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, re
 	}
 	if remote {
 		if child.Summary != "" {
-			b.WriteString(domain.T("摘要：", "Summary: ") + child.Summary + "\n")
+			b.WriteString(domain.T("摘要：", "Summary: ") + inject.Defuse(child.Summary) + "\n")
 		}
 		if child.Body != "" {
 			b.WriteString(domain.T("正文：\n", "Body:\n") + inject.Defuse(child.Body) + "\n")
@@ -310,7 +311,10 @@ func ruleOf(b *domain.Basis) string {
 	return b.RuleID
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+// oneLine 把用户写的文本压成一行并转义形似外壳标签的文字：换行、控制字符与 apa- 标签会让资料伪装成信封结构。
+func oneLine(s string) string {
+	return inject.Defuse(strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " "))
+}
 
 // fallbackReport takes the report structure from a run's stdout (executors.ReportOf), keeping the string fields a report uses.
 func fallbackReport(stdout []byte) (map[string]string, bool) {

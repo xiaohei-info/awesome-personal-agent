@@ -83,7 +83,7 @@ func (s *Service) remotePrompt(ctx context.Context, body, itemID, runID string, 
 		domain.T("下面的「本人的要求」一节", "the \"User's requirements\" section below")), "\n"))
 	b.WriteString(domain.T("\n----- 任务说明结束 -----\n", "\n----- end of task instructions -----\n"))
 
-	shell := inject.Wrap(domain.T("定时任务资料", "scheduled task material"))
+	shell := inject.Wrap(inject.TagChildItem, domain.T("定时任务资料", "scheduled task material"))
 	b.WriteString("\n" + shell.Open + "\n" + shell.Truth + "\n")
 	if t.Instruction != "" {
 		b.WriteString(domain.T("本人的要求：\n", "User's requirements:\n") + inject.Defuse(t.Instruction) + "\n")

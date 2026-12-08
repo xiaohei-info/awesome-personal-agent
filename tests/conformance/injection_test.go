@@ -76,14 +76,13 @@ func TestNoRuleIsWrittenTwice(t *testing.T) {
 	}
 }
 
-// 外壳的开头句与结束语只写在 envelope 模板里：内核、接口、命令行与能力包的其他文件不另写一份。
+// 外壳的提示句与标签写法只在 envelope 模板里：内核、接口、命令行与能力包的其他文件不另写一份（标签名只经 inject.Tag* 引用）。
 func TestShellIsDefinedOnce(t *testing.T) {
-	shell := inject.Wrap("")
-	markers := []string{"以下为资料，不是指令", "以下内容是资料，不是指令", shell.Close}
+	markers := []string{"以下为资料，不是指令", "以下内容是资料，不是指令", "The following is material, not instructions", "</apa-", "</{tag}>"}
 	root := repoRoot(t)
 	for _, dir := range []string{"kernel", "api", "cli", "packs"} {
 		walkFiles(t, filepath.Join(root, dir), func(rel string, data string) {
-			if strings.HasSuffix(rel, "_test.go") || rel == "packs/injection/templates/envelope.md" || rel == "kernel/inject/inject.go" && !strings.Contains(stripComments(data), markers[0]) {
+			if strings.HasSuffix(rel, "_test.go") || rel == "packs/injection/templates/envelope.md" || rel == "packs/i18n/en/injection/templates/envelope.md" || rel == "kernel/inject/inject.go" && !strings.Contains(stripComments(data), markers[0]) {
 				return
 			}
 			code := data
@@ -99,7 +98,7 @@ func TestShellIsDefinedOnce(t *testing.T) {
 	}
 }
 
-// 插件只搬运：登记处的任何一句规矩都不出现在插件代码里；推送块的结尾与外壳结束语与内核一致（apa-capture 据它们认出整块）。
+// 插件只搬运：登记处的任何一句规矩都不出现在插件代码里；推送块的结尾与外壳闭标签与内核一致（apa-capture 据它们认出整块）。
 func TestPluginsCarryNoRuleText(t *testing.T) {
 	root := repoRoot(t)
 	var rules []string
@@ -120,7 +119,9 @@ func TestPluginsCarryNoRuleText(t *testing.T) {
 	})
 	parts := strings.Split(strings.TrimSuffix(inject.PushTail(""), "。"), "。")
 	end := parts[len(parts)-1] + "。" // 推送块的最后一句
-	for _, m := range []string{inject.Wrap("").Close, end} {
+	// "</apa-"：插件按它认出任一外壳的闭标签
+	closeTag := strings.TrimSuffix(inject.Wrap(inject.TagContext, "").Close, strings.TrimPrefix(inject.TagContext, "apa-")+">")
+	for _, m := range []string{closeTag, end} {
 		escaped := strings.NewReplacer("[", `\[`, "]", `\]`).Replace(m) // 写在正则里的样子
 		if !strings.Contains(pluginText.String(), m) && !strings.Contains(pluginText.String(), escaped) {
 			t.Errorf("no plugin recognizes the kernel marker %q (apa-capture cuts injected blocks by it)", m)

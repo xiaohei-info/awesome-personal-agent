@@ -126,7 +126,7 @@ The settings apply without restarting Alma, but the poller starts only if Alma's
 
 ### Conversation capture
 
-Alma and this plugin put segments around what you typed. Before a turn is reported, `lib/capture.mjs:stripInjected` cuts these out by fixed marker: `[How to talk here]` / `[Main conversation]` (the header and its `- ` lines), `[APA …]` blocks up to `[资料结束]` / `[End of material]` (ledger delta, follow-up message), `[Context: …]`, `[Message sent-at: …]`, `[System: Your last message told …]`, `EMOTION SYSTEM …` and `## Relevant Memories …`. A turn that is empty afterwards (a system-only turn) is not reported. A new Alma segment is captured as text until its marker is added to the list.
+Alma and this plugin put segments around what you typed. Before a turn is reported, `lib/capture.mjs:stripInjected` cuts these out by fixed marker: `[How to talk here]` / `[Main conversation]` (the header and its `- ` lines), APA material blocks `<apa-…>` … `</apa-…>` (ledger delta `<apa-context>`, follow-up messages `<apa-followup>`; the older `[APA …]` … `[资料结束]` / `[End of material]` form is still cut from quoted text), `[Context: …]`, `[Message sent-at: …]`, `[System: Your last message told …]`, `EMOTION SYSTEM …` and `## Relevant Memories …`. A turn that is empty afterwards (a system-only turn) is not reported. A new Alma segment is captured as text until its marker is added to the list.
 
 ### Optional: Prefer `apa delegate --start` Over `herdr` (Default Off)
 

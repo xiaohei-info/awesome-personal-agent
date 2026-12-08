@@ -66,7 +66,7 @@ func TestRemoteScheduleRunReportsThroughTheKernel(t *testing.T) {
 	runDir := filepath.Join(e.runs, out.Run)
 
 	prompt := read(t, filepath.Join(runDir, "prompt.seen"))
-	for _, want := range []string{"定时任务的事项 " + out.Item, "写一份简报，写回事项 " + out.Item, "OWNER-INSTRUCTION", injection, "RAW-BODY", inject.Wrap("定时任务资料").Open} {
+	for _, want := range []string{"定时任务的事项 " + out.Item, "写一份简报，写回事项 " + out.Item, "OWNER-INSTRUCTION", injection, "RAW-BODY", inject.Wrap(inject.TagChildItem, "定时任务资料").Open} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("the remote prompt lacks %q:\n%s", want, prompt)
 		}

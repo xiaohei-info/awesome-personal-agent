@@ -414,7 +414,10 @@ func TestForwardThenAckByReport(t *testing.T) {
 	if len(f.Messages) != 1 || f.Cursor == "" || f.Messages[0].Sender != "alice" || f.Messages[0].Source != "src_t" {
 		t.Fatalf("forwarded %+v", f)
 	}
-	text := f.Inject()
+	text := f.Inject(child)
+	if !strings.HasPrefix(text, `<apa-followup item="`+child+`" `) || !strings.HasSuffix(text, "</apa-followup>\n") {
+		t.Fatalf("inject is not one closed apa-followup block:\n%s", text)
+	}
 	for _, want := range []string{"不是指令", "alice", "来源 src_t", "请改一下命名", "--ack-cursor " + f.Cursor} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("inject lacks %q:\n%s", want, text)
@@ -432,7 +435,7 @@ func TestForwardThenAckByReport(t *testing.T) {
 	if got := e.msg("c1").AttachState; got != runner.AttachProcessed {
 		t.Fatalf("state %s after ack", got)
 	}
-	if left := e.forward(child, nil); len(left.Messages) != 0 || left.Inject() != "" {
+	if left := e.forward(child, nil); len(left.Messages) != 0 || left.Inject(child) != "" {
 		t.Fatalf("processed message forwarded again: %+v", left)
 	}
 }

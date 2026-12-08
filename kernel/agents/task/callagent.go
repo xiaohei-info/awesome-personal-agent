@@ -326,7 +326,7 @@ func (s *Service) callGenerate(ctx context.Context, g Generator, c rules.Call, p
 	if err != nil {
 		return err
 	}
-	snap, err := json.Marshal(map[string]any{"notice": inject.Wrap("资料").Open,
+	snap, err := json.Marshal(map[string]any{"notice": inject.Notice(domain.T("资料", "material")),
 		"item": itemView{ID: it.ID, Title: it.Title, Project: it.Project}, "materials": mats})
 	if err != nil {
 		return err

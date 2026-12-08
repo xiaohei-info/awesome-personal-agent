@@ -125,7 +125,7 @@ wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程
 
 ### 对话捕获
 
-Alma 和本插件会在你输入的文字前后夹带一些段落。上报一轮对话前，`lib/capture.mjs:stripInjected` 按固定标记把它们剥掉：`[How to talk here]` / `[Main conversation]`（标题行及其后的 `- ` 行）、`[APA …]` 到 `[资料结束]` / `[End of material]` 的块（账本增量、跟进消息）、`[Context: …]`、`[Message sent-at: …]`、`[System: Your last message told …]`、`EMOTION SYSTEM …`、`## Relevant Memories …`。剥完为空的轮（纯系统轮）不上报。Alma 以后新增的段落在加进清单之前会被当作正文捕获。
+Alma 和本插件会在你输入的文字前后夹带一些段落。上报一轮对话前，`lib/capture.mjs:stripInjected` 按固定标记把它们剥掉：`[How to talk here]` / `[Main conversation]`（标题行及其后的 `- ` 行）、APA 资料块 `<apa-…>` … `</apa-…>`（账本增量 `<apa-context>`、跟进消息 `<apa-followup>`；引述里的旧写法 `[APA …]` 到 `[资料结束]` / `[End of material]` 的块照样剥掉）、`[Context: …]`、`[Message sent-at: …]`、`[System: Your last message told …]`、`EMOTION SYSTEM …`、`## Relevant Memories …`。剥完为空的轮（纯系统轮）不上报。Alma 以后新增的段落在加进清单之前会被当作正文捕获。
 
 ### 可选：优先用 `apa delegate --start` 而不是 `herdr`（默认关）
 

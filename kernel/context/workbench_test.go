@@ -115,7 +115,7 @@ func TestUnattachedDispatchEveryTurnAndInjectBudget(t *testing.T) {
 		many = append(many, Entry{ID: fmt.Sprintf("itm_%04d", i), Title: long, Phase: domain.PhaseOpen, Action: "apa item show x"})
 	}
 	out := Result{Items: many}.Inject()
-	if n := len([]rune(out)); n > InjectBudget || !strings.Contains(out, "条未列出：apa context --scope all") || !strings.HasSuffix(out, inject.Wrap("").Close+"\n") {
+	if n := len([]rune(out)); n > InjectBudget || !strings.Contains(out, "条未列出：apa context --scope all") || !strings.HasSuffix(out, inject.Wrap(inject.TagContext, "").Close+"\n") {
 		t.Fatalf("budget: %d runes\n%s", n, out[len(out)-200:])
 	}
 	// 工作台概览：多组都满、每组另有未列出的；说明行也计入，整份仍不超过上限。
@@ -125,7 +125,7 @@ func TestUnattachedDispatchEveryTurnAndInjectBudget(t *testing.T) {
 			Query: "apa item list --phase open --project prj_x"})
 	}
 	ov := Result{Overview: groups}.Inject()
-	if n := len([]rune(ov)); n > InjectBudget || !strings.Contains(ov, "条未列出") || !strings.HasSuffix(ov, inject.Wrap("").Close+"\n") {
+	if n := len([]rune(ov)); n > InjectBudget || !strings.Contains(ov, "条未列出") || !strings.HasSuffix(ov, inject.Wrap(inject.TagContext, "").Close+"\n") {
 		t.Fatalf("overview budget: %d runes", n)
 	}
 }

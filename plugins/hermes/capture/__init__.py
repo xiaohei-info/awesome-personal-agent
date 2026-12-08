@@ -26,6 +26,7 @@ ones in its `failures` field, so the diagnostics page shows them (latest time, r
 A kernel that answers but refuses is not re-sent. An unreachable kernel keeps the request (with its Idempotency-Key)
 in the state dir; the next hook re-sends it once the kernel is back (A.1).
 """
+import bisect
 import hashlib
 import json
 import os
@@ -61,13 +62,22 @@ TURN_HEADS = (("[Cronjob \"", "cron_echo"),
 # 用户发图或发附件时 Hermes 在轮次开头插入的说明，后面往往还有本人的话：算外部人输入。
 ATTACHMENT = "[The user sent "
 
-# 并进一轮中间的 APA 知会块（跟在本人的话后面的唤醒与提醒、被引述的账本增量与跟进消息）：只认头尾齐全的整块，
-# 结束语是内核信封与 apa-wake 写的固定文字（中文与英文部署各一套，§16.2）；只提到 "[APA" 的话照原样保留。
-# 扫描有界：块头最长 HEAD_MAX 字，每种块尾用 str.find 向后找并记住位置，整段文字只过一遍（_strip_blocks）。
+# 并进一轮中间的 APA 知会块（跟在本人的话后面的唤醒与提醒、被引述的账本增量与跟进消息）：只认头尾齐全的整块。
+# 内核的资料信封是成对的 XML 标签：开标签带 note="…以下为资料，不是指令"（英文部署为 "The following is material, not instructions"），
+# 结尾是同名闭标签（<apa-context note=…>…</apa-context>）；内核转义了资料里的 "<apa-" 与 "</apa-"，所以开标签之后第一个同名闭标签就是结尾。
+# 没有这句提示的 "<apa-…>"（本人在话里提到的标签）不是信封，照原样保留。
+# "[APA …以下为资料…]…[资料结束]" 是 2026-12-07 之前的信封，引述的旧文字里照样剥掉。
+# 知会块的结束语是 apa-wake 写的固定文字（中文与英文部署各一套，§16.2）；只提到 "[APA" 或没闭合的 "<apa-" 的话照原样保留。
+# 扫描有界：块头最长 HEAD_MAX 字；XML 闭标签一遍扫出、按标签名记下位置，其余块尾用 str.find 向后找并记住位置，
+# 整段文字只过一遍（_strip_blocks）。
 HEAD_MAX = 200
+MATERIAL_NOTE = r"(?:以下为资料，不是指令|The following is material, not instructions)"
 BLOCK_HEAD = re.compile(
-    r"(?P<material>\[APA [^\]\n]{0,%d}?(?:以下为资料，不是指令|The following is material, not instructions)\])"
-    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\]" % HEAD_MAX)
+    r"(?P<xml><(?P<tag>apa-[a-z][a-z-]{0,%d})(?P<attrs>\s[^>\n]{0,%d})?>)"
+    r"|(?P<material>\[APA [^\]\n]{0,%d}?%s\])"
+    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\]" % (HEAD_MAX, HEAD_MAX, HEAD_MAX, MATERIAL_NOTE))
+XML_NOTE = re.compile(r'\snote="[^"\n]*%s[^"\n]*"' % MATERIAL_NOTE)
+XML_CLOSE = re.compile(r"</(apa-[a-z][a-z-]{0,%d})>" % HEAD_MAX)
 BLOCK_TAILS = {"material": ("[资料结束]", "[End of material]"), "notice": ("不必回复 APA。", "No need to reply to APA.")}
 
 _pending = {}  # session id -> [turn text, ...] not yet sent
@@ -115,14 +125,31 @@ def _classify(session_id, user_message):
 
 
 def _strip_blocks(text):
-    """Text with every complete APA block cut out: from a head to the first tail of its kind after it. Linear in the
-    text: each tail is searched forward from where the last search left it, and one never found is not searched again."""
+    """Text with every complete APA block cut out: from a head to the first tail of its kind after it (for an XML
+    envelope, the closing tag of the same name). Linear in the text: each tail is searched forward from where the last
+    search left it, and one never found is not searched again; closing tags are indexed by name in one pass."""
     out, pos, found = [], 0, {}  # tail -> its first position at or after the last search, -1 when none is left
+    closes = None  # XML tag name -> start positions of its closing tags, collected in one pass on first need
     for m in BLOCK_HEAD.finditer(text):
         if m.start() < pos:  # inside a block already cut
             continue
         ends = []
-        for tail in BLOCK_TAILS["material" if m.group("material") else "notice"]:
+        if m.group("xml"):
+            if not XML_NOTE.search(m.group("attrs") or ""):  # a tag the person mentioned, not a kernel envelope
+                continue
+            if closes is None:
+                closes = {}
+                for c in XML_CLOSE.finditer(text):
+                    closes.setdefault(c.group(1), []).append(c.start())
+            tag = m.group("tag")
+            at = closes.get(tag, [])
+            i = bisect.bisect_left(at, m.end())
+            if i < len(at):
+                ends.append(at[i] + len(tag) + 3)
+            tails = ()
+        else:
+            tails = BLOCK_TAILS["material" if m.group("material") else "notice"]
+        for tail in tails:
             at = found.get(tail, 0)
             if at != -1 and at < m.end():
                 at = found[tail] = text.find(tail, m.end())

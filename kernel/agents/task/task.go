@@ -440,7 +440,7 @@ func materialsJSON(itemID string, t Task) ([]byte, error) {
 		msgs = []Message{}
 	}
 	return json.MarshalIndent(materialsFile{
-		Notice: inject.Wrap("资料").Open, Item: itemView{ID: itemID, Title: t.Title, Project: t.Project},
+		Notice: inject.Notice(domain.T("资料", "material")), Item: itemView{ID: itemID, Title: t.Title, Project: t.Project},
 		Catalog: catalogOf(mats), Materials: mats, Messages: msgs}, "", "  ")
 }
 

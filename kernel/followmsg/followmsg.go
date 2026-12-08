@@ -1048,13 +1048,13 @@ func oneLine(s string, limit int) string {
 	return s
 }
 
-// Inject 渲染注入文本；没有消息返回空串。
-func (f Forwarded) Inject() string {
+// Inject 渲染事项 item 的跟进消息注入文本（整段在 apa-followup 标签里，事项 id 是开标签的 item 属性）；没有消息返回空串。
+func (f Forwarded) Inject(item string) string {
 	if len(f.Messages) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	shell := inject.Wrap(domain.T("跟进消息", "follow-up messages"))
+	shell := inject.Wrap(inject.TagFollowup, domain.T("跟进消息", "follow-up messages"), "item", item)
 	b.WriteString(shell.Open + "\n")
 	for _, m := range f.Messages {
 		verified := domain.T("未核实", "unverified")
