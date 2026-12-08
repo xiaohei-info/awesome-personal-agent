@@ -121,13 +121,17 @@ def test_declaration_is_the_same_across_installed_versions(tmp_path, monkeypatch
         installed = tmp_path / "share" / version / "hermes"
         shutil.copytree(HEADLESS.parent, installed, ignore=shutil.ignore_patterns("tests", "__pycache__"))
         subprocess.run(["sh", str(installed / "install.sh"), str(installed)], check=True, capture_output=True,
-                       env={"HERMES_HOME": str(tmp_path / "hermes-home"), "PATH": "/usr/bin:/bin"})
+                       env={"HERMES_HOME": str(tmp_path / "hermes-home"), "APA_HERMES_BIN_DIR": str(tmp_path / "bin"),
+                            "PATH": "/usr/bin:/bin"})
         h = load_headless(plugins / "apa")
         monkeypatch.setattr(h.readiness, "current", lambda: [])
         bodies.append(json.dumps(h.declaration()))
     assert bodies[0] == bodies[1]
     assert json.loads(bodies[0])["headless"]["check"]["command"][1] == str(plugins / "apa" / "tools" / "check.py")
     assert json.loads(bodies[0])["headless"]["command"][1] == str(plugins / "apa" / "headless" / "run.py")
+    # The exporter is named by the stable link install.sh sets in the bin directory, never by a version directory.
+    assert json.loads(bodies[0])["conversation_export"]["command"] == "hermes-apa-export"
+    assert os.readlink(tmp_path / "bin" / "hermes-apa-export") == str(installed.resolve() / "export" / "hermes-apa-export")
 
 
 def test_declared_check_without_links_is_the_sibling_tools():

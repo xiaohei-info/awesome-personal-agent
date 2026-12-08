@@ -57,9 +57,9 @@ export APA_AGENT=alma    # 只是名字，不是凭据：只用来选 <APA_HOME>
 sh install.sh
 ```
 
-它把 `${ALMA_CONFIG_DIR:-$HOME/.config/alma}/plugins/apa-alma` 建成一个**真实目录**，里面的 `manifest.json`、`main.mjs`、`lib`、`headless` 链接到本目录（Alma 会跳过本身是软链的插件目录；旧的顶层 `apa-alma` 链接会被替换），并把 `${APA_ALMA_BIN_DIR:-$HOME/.local/bin}/alma-headless-run` 链接到运行器。设置的每个链接会打印出来；之后重启 Alma。
+它把 `${ALMA_CONFIG_DIR:-$HOME/.config/alma}/plugins/apa-alma` 建成一个**真实目录**，里面的 `manifest.json`、`main.mjs`、`lib`、`headless` 链接到本目录（Alma 会跳过本身是软链的插件目录；旧的顶层 `apa-alma` 链接会被替换），并把 `${APA_ALMA_BIN_DIR:-$HOME/.local/bin}/alma-headless-run` 链接到运行器、同目录的 `alma-apa-export` 链接到 `export/alma-apa-export`（每日回看的导出器；这个目录要在 APA 服务的 `PATH` 里）。设置的每个链接会打印出来；之后重启 Alma。
 
-`install.sh --if-linked [<目录>]` 只改指已经存在的链接，没装过的机器什么也不做。macOS 上每次升级由 `deploy/launchd/update.sh` 调用它，插件跟随内核版本；链接指向别处时 `apa doctor` 会警告。
+`install.sh --if-linked [<目录>]` 只改指已经存在的链接，没装过的机器什么也不做；导出器的链接随运行器的链接一起：已链好 `alma-headless-run` 的机器升级时也会得到 `alma-apa-export`。macOS 上每次升级由 `deploy/launchd/update.sh` 调用它，插件跟随内核版本；链接指向别处时 `apa doctor` 会警告。
 
 > 插件提交的声明（`apa_declare_headless` 或 `app.ready`）在上述链接指向正在运行的插件时经由它启动运行器，因此升级前后命令不变，不会要求你重新确认声明；否则用插件自身的绝对路径。
 
@@ -126,7 +126,7 @@ wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程
 
 ### 每日回看导出
 
-APA 不再逐轮捕获对话，改为每天回看一次（主文档 §9.3）。`export/alma-apa-export` 就是它的来源程序：在 APA Web 的 **来源 › 添加 › 自定义脚本** 里登记，命令填 `python3 <本目录>/export/alma-apa-export`，周期不超过一小时（如 `1h`），并把这个来源的处理方式设为 **每日回看**。每次运行从游标起只读 `~/Library/Application Support/alma/chat_threads.db`（只读打开被拒时读一份副本），按对话和时间段各输出一条 `conversation.window`，对话 id 放在 `Session-Id` 头里。
+APA 不再逐轮捕获对话，改为每天回看一次（主文档 §9.3）。`export/alma-apa-export` 就是它的来源程序。插件的声明里写了它（`conversation_export`：命令 `alma-apa-export`，周期 `1h`，附录 A.2），你在 **设置 › Agent** 确认 Alma 的声明后，**消息来源** 页会出现“Alma 对话”和 **开启每日回看**：点一下就登记成处理方式为 **每日回看** 的自定义脚本来源。只确认声明不会登记任何来源。也可以手工登记（要别的设置，或机器上没有这个链接）：在 **消息来源 › 高级 › 自定义命令来源** 里，命令填 `alma-apa-export`（或 `python3 <本目录>/export/alma-apa-export`），周期不超过一小时，处理方式设为 **每日回看**。每次运行从游标起只读 `~/Library/Application Support/alma/chat_threads.db`（只读打开被拒时读一份副本），按对话和时间段各输出一条 `conversation.window`，对话 id 放在 `Session-Id` 头里。
 
 只留你打的字和回答：来自 App 或渠道的用户消息（`metadata.source` 在 `human_sources` 里，默认 `app`、`feishu`、`routed`，另加 Alma 转到旁路对话的提问），不含自动消息、催办、定时与审批回合；后台运行、定时与无痕对话整段跳过。转到旁路的提问去掉 Alma 包的引述与 `<system-reminder>`。助手消息只留文字部分，每一轮只留最后一条，过长的保留开头和结尾（`assistant_chars`，默认 400）。一个窗口至多 `max_items`（40）条消息、`max_chars`（24000）个字符。APA 自己注入的块由内核在入账时去掉。设置写在来源的 `config` 里：`db`、`backfill_hours`（首次回溯，默认 24）、`settle_minutes`（默认 5）、`assistant_chars`、`max_items`、`max_chars`、`human_sources`。
 
@@ -224,7 +224,7 @@ node ~/.config/alma/plugins/apa-alma/lib/standing.mjs --remove
 如果给 Alma 设过 `ALMA_CONFIG_DIR`，执行这条命令时也要设。它只删受管区块。卸载时先执行它，再：
 
 ```sh
-rm -r ~/.config/alma/plugins/apa-alma ~/.local/bin/alma-headless-run
+rm -r ~/.config/alma/plugins/apa-alma ~/.local/bin/alma-headless-run ~/.local/bin/alma-apa-export
 rm -r ~/.config/alma/apa-state        # 插件自己的记录
 ```
 

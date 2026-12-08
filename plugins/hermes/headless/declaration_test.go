@@ -54,6 +54,14 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	if d.MainSession == nil || d.MainSession.CanWake() || d.MainSession.Launch != "" {
 		t.Fatalf("main_session must declare no wake and no launch choice: %+v", d.MainSession)
 	}
+	// The exporter is named by the link install.sh sets in the bin directory, not a path: the declaration stays the same
+	// across upgrades, and the owner turns it on in Web (confirming the declaration registers no source).
+	if c := d.ConversationExport; c == nil || c.Command != "hermes-apa-export" || c.Every() != "1h" || c.Name == nil {
+		t.Fatalf("conversation_export: %+v", c)
+	}
+	if got := executors.ExportSourceID(d.Harness); got != "src_hermes_conversations" {
+		t.Fatalf("source id %s", got)
+	}
 }
 
 // The plugin adds headless.check when it submits (by the apa-tools link, apa-headless/__init__.py check_command); the kernel must

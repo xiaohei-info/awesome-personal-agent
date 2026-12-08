@@ -132,7 +132,12 @@ func TestUpdateScriptInstallsPluginsPerVersionAndSwitchesExistingLinks(t *testin
 	if _, err := os.Stat(filepath.Join(want, "plugin.yaml")); err != nil {
 		t.Errorf("plugins not copied: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(share, "links")); strings.TrimSpace(string(b)) != filepath.Join(hermes, "apa") {
+	// The Hermes conversation exporter comes with the plugin link, under the stable name its declaration uses.
+	exporter := filepath.Join(dir, ".local", "bin", "hermes-apa-export")
+	if got, _ := os.Readlink(exporter); got != filepath.Join(want, "export", "hermes-apa-export") {
+		t.Errorf("hermes-apa-export -> %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(share, "links")); strings.TrimSpace(string(b)) != filepath.Join(hermes, "apa")+"\n"+exporter {
 		t.Errorf("links file: %q", b)
 	}
 	ents, _ := os.ReadDir(share)

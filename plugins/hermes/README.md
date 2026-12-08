@@ -86,7 +86,7 @@ plugins:
 
 ```sh
 APA_PKG=~/.local/share/apa/apa-<version>-<os>-<arch>    # the unpacked release package
-sh "$APA_PKG/plugins/hermes/install.sh"                 # links it as ~/.hermes/plugins/apa
+sh "$APA_PKG/plugins/hermes/install.sh"                 # links it as ~/.hermes/plugins/apa, and the exporter as ~/.local/bin/hermes-apa-export
 hermes plugins enable apa
 ```
 
@@ -103,9 +103,14 @@ the headless part reports the missing wake items cleanly in `main_session.wake_m
 ## Daily review export
 
 APA looks back over your conversations once a day instead of capturing them turn by turn (main document §9.3).
-`export/hermes-apa-export` (Python 3, standard library only) is the source program for that: register it in APA Web under
-**Sources › Add › Custom script** with the command `python3 <this directory>/export/hermes-apa-export`, a schedule of at
-most an hour (for example `1h`), and set the source's handling to **Daily review**. Each run reads `state.db` of Hermes'
+`export/hermes-apa-export` (Python 3, standard library only) is the source program for that. The plugin's declaration
+names it (`conversation_export`: command `hermes-apa-export`, schedule `1h`, Appendix A.2), and `install.sh` links it
+as `${APA_HERMES_BIN_DIR:-$HOME/.local/bin}/hermes-apa-export` (that directory must be on the APA service's `PATH`). Once
+you have confirmed the Hermes declaration in **Settings › Agents**, **Sources** shows "Hermes conversations" with
+**Turn on daily review**: one click registers it as a custom-script source set to **Daily review**. Confirming the
+declaration alone registers nothing. To register it by hand instead, use **Sources › Advanced › Custom command source** with the
+command `hermes-apa-export` (or `python3 <this directory>/export/hermes-apa-export`), a schedule of at most an hour, and
+set the handling to **Daily review**. Each run reads `state.db` of Hermes'
 home and of every profile read-only from the cursor on, and prints one `conversation.window` per session and stretch of
 time, with the session id in the `Session-Id` header.
 
@@ -201,7 +206,7 @@ it again. If the declaration did change (a new plugin version declares something
 
 ```sh
 hermes plugins disable apa
-rm ~/.hermes/plugins/apa
+rm ~/.hermes/plugins/apa ~/.local/bin/hermes-apa-export
 hermes gateway restart
 ```
 
