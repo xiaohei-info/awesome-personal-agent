@@ -2,6 +2,28 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.9
+
+Compared with 0.2.8:
+
+### Inbound, judgment and daily conversation review
+
+- **Judge-only model architecture (`BREAKING`, M-22).** Removed `generate_endpoint` (and v0.1's `model_endpoint`) along with its credentials; APA now calls only the yes/no judge endpoint, while proposals, decision cards, and summaries are assembled deterministically from the ledger. Improved pre-screening uncertainty bands (`0.22–0.55` for worth-handling, `0.20–0.55` for urgent) and cleaned/sectioned judge inputs.
+- **Daily conversation review replaces real-time capture (`BREAKING`, M-23).** Removed turn-by-turn chat capture from plugins, Sources, project, and health pages. Agent conversations now enter via `alma-apa-export` / `hermes-apa-export` as a `daily_review` custom-script source reviewed once per day (05:00 by default) against the ledger.
+- **One-click daily review for confirmed Agents.** Confirmed Alma and Hermes declarations expose their conversation exporter on the Sources page with a one-click "Turn on daily review" action (owner-only on the Web with re-authentication; confirming a declaration alone registers nothing).
+
+### Delivery, injection and plugins
+
+- **Route delegation results back to the originating conversation (#641).** Delegation completion deliveries now carry `origin_session` (recorded from `--session` on `apa delegate`, `dispatch`, and `--mention`), with opt-in routing (`routeDelegationToOrigin` / `route_delegation_to_origin`, default `false`) in the bundled Alma and Hermes plugins.
+- **Closed XML push and wake blocks (`BREAKING`).** Reminders, decisions, briefs, and health notices pushed into main sessions now render as `<apa-push …>…</apa-push>`, and wakes as `<apa-wake …>…</apa-wake>`, with inner tag-like sequences escaped.
+- **Harness plugin developer docs.** Added `plugins/README.md` and expanded Appendix A (`§A.1`, `§A.7.10`) with standard plugin settings, `--session` / `origin_session` contracts, and failure-handling guidelines.
+
+### Upgrade notes
+
+- Ledger structure bumps from version 20 to 21 (backward-incompatible downgrade: take a ledger snapshot before upgrading).
+- Re-run the Alma / Hermes plugin `install.sh` (or upgrade) so the conversation exporter is linked into `~/.local/bin` and the updated declaration/wake code is active.
+- If you customized standing instructions in "Settings › What Agents are told" or overrode `wake.md`, update `[APA ...]` push/wake references to `<apa-push>` / `<apa-wake>` or switch back to following the built-in.
+
 ## 0.2.8
 
 Compared with 0.2.7:
