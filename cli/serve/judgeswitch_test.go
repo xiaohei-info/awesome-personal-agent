@@ -165,3 +165,43 @@ func policyDocs(t *testing.T, st *store.Store) (docs []string) {
 	}
 	return docs
 }
+
+// 带着已取消端点段、但自定义判据里没有旧版偏置句与对话增量条目的旧文档：端点段落掉，判据原样保留，不按编号习惯重排。
+func TestSwitchJudgeOnlyKeepsCleanCustomPrompt(t *testing.T) {
+	reg, err := registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	st, err := store.Open(t.TempDir(), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	prompt := "## 3. 判「是」\n2. 别人托办的事。\n5. 有截止时间的。\n\n### 五、判「否」\n1. 广告。"
+	doc, _ := policy.Sections(policy.Default())
+	doc["model_endpoint"] = json.RawMessage(`{"url":"http://gen.example/v1","model":"g","api_key":"sk-gen"}`)
+	sp, _ := json.Marshal(map[string]string{"judge_prompt": prompt})
+	doc["source_pipeline"] = sp
+	old, _ := json.Marshal(doc)
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO policy_version (version, doc, at) VALUES (1, ?, 1)`, string(old))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := switchJudgeOnly(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	docs := policyDocs(t, st)
+	if len(docs) != 2 || strings.Contains(docs[1], "model_endpoint") {
+		t.Fatalf("want one new version without model_endpoint, got %d: %v", len(docs), docs)
+	}
+	var p policy.Policy
+	if err := st.View(ctx, func(tx *store.Tx) (err error) { _, p, err = policy.Stored(tx); return }); err != nil {
+		t.Fatal(err)
+	}
+	if p.SourcePipeline.JudgePrompt != prompt {
+		t.Fatalf("a clean custom prompt was rewritten: %q", p.SourcePipeline.JudgePrompt)
+	}
+}

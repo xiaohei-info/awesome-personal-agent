@@ -69,9 +69,9 @@ func legacyJudgePrompt(s string) bool {
 
 // cleanJudgePrompt 清理自定义的"要不要处理"判据：去掉旧版内置判据的偏置句与针对对话增量（conversation.delta）的条目
 // （对话不再逐段实时判断），再把删改后错乱的编号按出现顺序重排：标题的中文序号与数字序号、标题下的 "1. " 列表（每个标题下重新计数）。
-// 空串与已经干净的判据原样返回，所以重复执行不再改动。
+// 不含旧版内置判据痕迹（legacyJudgePrompt）的判据原样返回，不按编号习惯改写本人的判据，所以重复执行不再改动。
 func cleanJudgePrompt(s string) string {
-	if strings.TrimSpace(s) == "" {
+	if !legacyJudgePrompt(s) {
 		return s
 	}
 	for _, b := range biasedSentences {
