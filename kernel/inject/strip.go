@@ -4,25 +4,33 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // StripMaterial removes what APA itself put into a conversation (§9.3, §11.6): every complete shell (an opening apa-
-// tag whose note carries the material notice, through the first closing tag of the same name; the kernel escapes
+// tag whose note carries a material notice, through the first closing tag of the same name; the kernel escapes
 // look-alike tags inside, so that closing tag ends the shell). Material, follow-up messages, pushes (apa-push) and
-// wakes (apa-wake) all use this one shell. Text recorded before pushes were shells still holds the bracketed form (a
-// line that starts with "[APA", through the line that carries the Agent note of PushTail and WakeText); that form is
-// removed too. Conversation windows are cleaned here, once, when they are recorded, so APA's own deltas, follow-up
+// wakes (apa-wake) all use this one shell. A note counts as a material notice when it holds the phrase that the
+// material notice and the push and wake notes share ("资料，不是指令" / "material, not instructions", either language),
+// or the fixed part of the effective envelope notice (an overridden envelope template). Text recorded before pushes
+// were shells still holds the bracketed form (a line that starts with "[APA", through the line that carries the Agent
+// note of PushTail and WakeText); that form is removed too. Conversation windows are cleaned here, once, when they are recorded, so APA's own deltas, follow-up
 // messages, reminders and wakes do not come back as things the owner said. An apa- tag without the notice, or a "[APA"
 // line without its Agent note, is text the person typed and is kept.
-// The markers come from the effective injection templates, so they follow the deployment language and any override.
+// The Agent note marker and the envelope tail come from the effective injection templates, so they follow the
+// deployment language and any override.
 func StripMaterial(text string) string {
 	if !strings.Contains(text, "apa-") && !strings.Contains(text, "[APA") {
 		return text
 	}
 	out := text
-	if tail := noteTail(); tail != "" {
-		out = stripShells(out, regexp.MustCompile(`\snote="[^"\n]*`+regexp.QuoteMeta(tail)+`[^"\n]*"`))
+	var marks []string
+	for _, m := range append([]string{noteTail()}, materialMarks...) {
+		if m != "" {
+			marks = append(marks, regexp.QuoteMeta(m))
+		}
 	}
+	out = stripShells(out, regexp.MustCompile(`\snote="[^"\n]*(?:`+strings.Join(marks, "|")+`)[^"\n]*"`))
 	if head := agentNoteHead(); head != "" {
 		// A push or wake in the older bracketed form: a "[APA …]" line, then at most 40 lines later the line with the Agent note.
 		push := regexp.MustCompile(`(?m)^\[APA[^\]\n]*\][^\n]*\n(?:[^\n]*\n){0,40}?` + regexp.QuoteMeta(head) + `[^\n]*(?:\n|$)`)
@@ -50,8 +58,15 @@ func agentNoteHead() string {
 	return strings.TrimSpace(head)
 }
 
+// materialMarks is the phrase every note of an APA block carries, whatever triggered the block.
+var materialMarks = []string{"资料，不是指令", "material, not instructions"}
+
+// maxShellAttrs bounds an opening tag's attributes; long delivery ids still fit.
+const maxShellAttrs = 2048
+
 var (
-	shellHead  = regexp.MustCompile(`<(apa-[a-z][a-z-]{0,64})(\s[^>\n]{0,400})?>`)
+	// shellHead's attributes are capped at maxShellAttrs runes in stripShells (RE2 repeat counts stop at 1000).
+	shellHead  = regexp.MustCompile(`<(apa-[a-z][a-z-]{0,64})(\s[^>\n]*)?>`)
 	shellClose = regexp.MustCompile(`</(apa-[a-z][a-z-]{0,64})>`)
 	blankRun   = regexp.MustCompile(`\n{3,}`)
 )
@@ -70,7 +85,7 @@ func stripShells(text string, shellNote *regexp.Regexp) string {
 		if m[4] >= 0 {
 			attrs = text[m[4]:m[5]]
 		}
-		if !shellNote.MatchString(attrs) {
+		if utf8.RuneCountInString(attrs) > maxShellAttrs || !shellNote.MatchString(attrs) {
 			continue
 		}
 		if closes == nil {
