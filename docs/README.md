@@ -51,7 +51,7 @@ Every diagram has an interactive HTML version and a rendered PNG.
 | Readers new to APA | §1–§4 → §19.5 |
 | Reviewers | The two decision tables at the start of the main document → §1–§5 → §8 → §9.3 → §14 → §20–§21 |
 | Kernel and web developers | §5 → §6–§10 → §12–§15 → §17 → Appendix B, C; web developers also read the UI design |
-| Harness plugin developers | §5 → §6.13 → §11 → §13.6 → §14 → Appendix A |
+| Harness plugin developers | [`plugins/README.md`](../plugins/README.md) (entry point and settings quick reference) → §5 → §6.13 → §11 → §13.6 → §14 → Appendix A |
 | Ext and Source developers | §5 → §9 → §10 → §17 → Appendix B, D |
 
 ## Directory conventions

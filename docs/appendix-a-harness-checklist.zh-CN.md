@@ -17,7 +17,7 @@
 ## A.7.3 推送（wake）投递方式必须由用户显式选择
 - **现象**：推送只剩一句摘要，超时时只有空标题，或主会话收不到。
 - **根因**：宿主自己的外来消息分拣会先过小模型，判成通知时主会话收不到正文，wake 的后续动作丢失。
-- **插件**：三选一：直推主会话（推荐）、走宿主分拣、关闭。默认留占位；未选择时声明与健康检查提示、启动告警、首次推送失败并说明原因，不静默选一个。
+- **插件**：三选一：直推主会话（推荐）、走宿主分拣、关闭。默认留占位；未选择时声明与健康检查提示、启动告警、首次推送失败并说明原因，不静默选一个。委派结果回原会话是另一个可选开关，默认关闭（A.7.10）。
 - **格式**：推送正文是内核渲染好的一个闭合块（提醒、决策、简报与健康告警是 `<apa-push kind="…">`…`</apa-push>`，唤醒是 `<apa-wake run="…" item="…">`…`</apa-wake>`，决定 134），插件整段原样注入，不拆、不改、不加前缀。
 - **现成**：Alma `plugins/alma/lib/wake.mjs`（`wakeMode`、`WAKE_MODES`、`WAKE_THREAD_PLACEHOLDER`）。Hermes `plugins/hermes/wake`。
 
@@ -57,3 +57,10 @@
 - ACP 只是客户端，回合跑在网关。
 - 网关只在无消息平台、无待跑定时任务、无客户端连接时才闲置自退；不要指望关掉一个客户端它就退出。
 - 外置卷以 `noowners` 挂载时，launchd 拒读其上的临时 plist，冷启动失败；launchd 文件与网关工作文件放系统卷。
+
+## A.7.10 委派结果回原会话：默认关闭、显式开启，只在目标已不存在时降级
+- **现象**：在旁支会话里发起的委派，结果回到了主会话，脱离上下文；或开了回原会话后，同一个委派的结果散落在不同会话里，或同一条结果投递了两次。
+- **根因**：委派上不带会话标识时，内核只能指向主会话的 wake 路由。有了 `origin_session` 后，插件若无条件路由过去，会改变所有现有用户的结果去向；若任何错误都降级，原会话只是一时忙，结果也会被挪到主会话。
+- **插件**：每次委派写入（`apa delegate`、`apa dispatch add`/`attach`、带 `--mention` 的评论）都用 `--session` 传当前会话标识，不经环境变量传。提供开关 `routeDelegationToOrigin`（或宿主自己的拼写），默认 `false`，只对带非空 `origin_session` 的投递生效。开启时先投 `origin_session`；只有目标永久不存在（如 404）或校验不通过时才带 warning 降级回默认 wake 目标；瞬时失败（409 忙、5xx、网络错误或超时）调用 `POST /deliveries/{id}/fail` 交内核退避重试。拼进 URL 或路径前校验 `origin_session`（拒绝空值、`.`、`..`、`/`、`\`、控制字符，其余做 URL 编码）。`ack` 的 `external_ref` 记实际收到的会话；进程内保存「投递 id → `external_ref`」，`ack` 丢失时不重复投递。契约细节见英文版 §A.1「Standard plugin configuration and delivery parameters」。
+- **现成**：Alma `plugins/alma/lib/wake.mjs`（`routeDelegationToOrigin`、`deliverToAlma`、`postToThread`、`injectedNotices`），设置项在 `plugins/alma/manifest.json`。Hermes `plugins/hermes/wake/__init__.py`（`_inject`、`handle_notice`、`_injected`）、`plugins/hermes/wake/readiness.py`（`route_delegation_to_origin`），会话标识取自 `plugins/hermes/tools/session.py`（`current_session_key`）。两个开关默认都是 `false`。
+- **尚未做到**：两个插件目前对原会话投递的任何失败都降级回默认目标；Alma 对 `origin_session` 做了 URL 编码，但没有拒绝 `.`、`..`。需按上面的规则收紧；新插件按上面的规则实现。
