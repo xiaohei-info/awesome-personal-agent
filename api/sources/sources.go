@@ -1135,9 +1135,9 @@ func (a *api) restorable(w http.ResponseWriter, r *http.Request, p *core.Princip
 }
 
 // backlog lists the backlog (unjudged and expired) across every source, or one with ?source=, by the same disposition
-// the health view counts (§15.2): chat capture and sources that are no longer registered are not missed. Paging and
+// the health view counts (§15.2): the retired chat capture and sources that are no longer registered are not missed. Paging and
 // sort=score are those of GET /sources/{id}/events. Reads go through the read gate like any source event list (§14.14):
-// an external key gets only the sources it is given, each event trimmed to that source's level, and never chat capture.
+// an external key gets only the sources it is given, each event trimmed to that source's level, and never the retired chat capture.
 func (a *api) backlog(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	q := r.URL.Query()
 	after, limit, err := pageParams(q)

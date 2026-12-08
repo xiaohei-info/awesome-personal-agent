@@ -47,7 +47,7 @@ HOST = HostCtx()  # replaced per test (conftest)
 
 
 def load(where=PLUGIN):
-    """A fresh import of the plugin at `where`; its parts are attributes (load().capture, .tools, .wake, ...)."""
+    """A fresh import of the plugin at `where`; its parts are attributes (load().tools, .wake, ...)."""
     for k in [k for k in sys.modules if k == NAME or k.startswith(NAME + ".")]:
         del sys.modules[k]
     spec = importlib.util.spec_from_file_location(NAME, pathlib.Path(where) / "__init__.py", submodule_search_locations=[str(where)])

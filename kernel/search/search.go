@@ -415,7 +415,7 @@ func materialDoc(tx *store.Tx, m materials.Material) (Doc, meta, error) {
 }
 
 func sourceDoc(tx *store.Tx, id string) (Doc, meta, bool, error) {
-	// Ignored events and chat captures are not indexed (see syncSources).
+	// Ignored events and the retired chat captures are not indexed (see syncSources).
 	r, err := tx.Query(`SELECT source_id, type, subject, summary, occurred_at FROM sources_runner_event WHERE id = ?
 		AND disposition <> 'ignored' AND source_id NOT LIKE 'capture:%'`, id)
 	if err != nil {

@@ -178,7 +178,7 @@ func validScope(kind Kind, audience string, scopes map[string]string) error {
 	}
 	for src, sc := range scopes {
 		if src == "" || strings.HasPrefix(src, "capture:") {
-			return invalid("source_scopes names registered sources; conversation capture is only readable by the owner")
+			return invalid("source_scopes names registered sources; the retired chat capture is only readable by the owner")
 		}
 		if !ValidSourceScope(sc) {
 			return invalid("a source scope must be full, excerpt or meta; leave the source out to give nothing")

@@ -213,8 +213,8 @@ func TestRulePassthroughSkipsFirstQuestion(t *testing.T) {
 	}
 }
 
-// B2 验收 3：对话捕获、聊天（then: process）、邮件全部走同一段统一 judge 并进队列。
-func TestCaptureChatAndMailShareUnifiedJudge(t *testing.T) {
+// B2 验收 3：聊天（then: process）与邮件走同一段统一 judge 并进队列。
+func TestChatAndMailShareUnifiedJudge(t *testing.T) {
 	chatPatrolYAML := `name: chat-patrol
 version: 1.0.0
 description: chat patrol unified process rule test

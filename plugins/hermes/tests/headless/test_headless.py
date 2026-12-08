@@ -238,7 +238,7 @@ def test_run_wrapper_passes_hermes_through_and_writes_this_runs_usage(tmp_path):
     assert json.loads((tmp_path / "argv").read_text()) == ["chat", "-q", "hi", "--format", "stream-json"]
     assert json.loads((run_dir / "usage.json").read_text()) == {"input_tokens": 100, "output_tokens": 7, "cache_read_tokens": 60,
                                                                 "cache_write_tokens": 10, "model": "m"}
-    assert (tmp_path / "state" / "headless" / "sess-1").exists()  # capture leaves this session out
+    assert (tmp_path / "state" / "headless" / "sess-1").exists()  # the exporter leaves this session out
     # a resume of the same session: the session total carries the first run over, the run's own usage does not
     (run_dir / "usage.json").unlink()
     p, run_dir = run_wrapped(tmp_path, "--resume", "sess-1", code=3)

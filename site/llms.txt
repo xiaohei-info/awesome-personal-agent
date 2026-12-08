@@ -66,7 +66,7 @@ apa guide
 
 ## Supported Agent harnesses
 
-- **Hermes** (`plugins/hermes/`): one native plugin named `apa` (context injection, 33 CLI tools plus declaration, capture, receipts, wake, headless declaration), validated with `hermes plugins validate`.
+- **Hermes** (`plugins/hermes/`): one native plugin named `apa` (context injection, 33 CLI tools plus declaration, receipts, wake, headless declaration, and a conversation exporter for the daily review), validated with `hermes plugins validate`.
 - **Alma** (`plugins/alma/`): native plugin (`apa-alma`) with 34 `apa_*` tools, `USER.md` standing instructions, compaction re-injection, wake routing, and headless runner.
 - **Claude Code, Codex CLI, Pi, and any CLI Agent**: supported today through the `apa` CLI (`apa login --as`, `apa guide`) and headless executor declarations. Full native session plugins are open for contribution (Appendix A).
 

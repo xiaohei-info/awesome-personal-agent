@@ -139,7 +139,7 @@ footer a { color: var(--ink-2); }
       <tr>
         <td><strong>Hermes</strong></td>
         <td data-i18n="t.r1c2">Native single plugin <code>apa</code> (<code>plugins/hermes/</code>)</td>
-        <td data-i18n="t.r1c3">Prompt injection, incremental context, turn capture, dispatch receipts, optional gateway wake (wake part)</td>
+        <td data-i18n="t.r1c3">Prompt injection, incremental context, dispatch receipts, optional gateway wake (wake part); a conversation exporter for the daily review</td>
         <td data-i18n="t.r1c4">Supported via the headless declaration</td>
       </tr>
       <tr>
@@ -172,7 +172,7 @@ apa guide</code></pre>
 
   <h2 data-i18n="s3.h">Choosing between native plugins and CLI-only</h2>
   <ul>
-    <li data-i18n="s3.l1"><strong>Use Hermes or Alma native plugins</strong> if you want automatic workbench injection at session start, automatic capture of finished turns, and wake delivery back into your main chat. Follow <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/hermes/README.md">plugins/hermes/README.md</a> or <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/alma/README.md">plugins/alma/README.md</a>.</li>
+    <li data-i18n="s3.l1"><strong>Use Hermes or Alma native plugins</strong> if you want automatic workbench injection at session start, a daily look-back over your conversations for anything left unrecorded, and wake delivery back into your main chat. Follow <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/hermes/README.md">plugins/hermes/README.md</a> or <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/alma/README.md">plugins/alma/README.md</a>.</li>
     <li data-i18n="s3.l2"><strong>Use CLI-only (Claude Code, Codex CLI, Pi)</strong> if you want your coding Agent to read items, post progress, ask decisions, and submit reports immediately without waiting for a native plugin. You can also register it as a delegated coding executor alongside Hermes or Alma.</li>
     <li data-i18n="s3.l3"><strong>Want native hooks for Claude Code, Codex CLI, or Pi?</strong> The hook contract and research notes are documented in <a href="https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md">Appendix A</a>; none of these adapters require touching the APA kernel.</li>
   </ul>
@@ -225,7 +225,7 @@ apa guide</code></pre>
     "s1.h": "v0.2.0 接入能力对比",
     "t.c1": "Agent harness", "t.c2": "当前接入方式", "t.c3": "会话钩子与唤醒", "t.c4": "后台执行",
     "t.r1c2": "原生单插件 <code>apa</code>（<code>plugins/hermes/</code>）",
-    "t.r1c3": "系统提示注入、增量上下文、对话捕获、派活回执、可选网关唤醒（wake 部分）",
+    "t.r1c3": "系统提示注入、增量上下文、派活回执、可选网关唤醒（wake 部分）；每日回看用的对话导出器",
     "t.r1c4": "通过无头声明支持",
     "t.r2c2": "原生插件（<code>plugins/alma/</code>，34 个 <code>apa_*</code> 工具）",
     "t.r2c3": "<code>USER.md</code> 常驻指令块、逐条增量注入、压缩后重注、显式 <code>wakeMode</code>（<code>thread</code> / <code>inbound</code> / <code>off</code>）",
@@ -237,7 +237,7 @@ apa guide</code></pre>
     "s2.p1": "钥匙一律由你本人在 Web 控制台（<em>设置 › Agent</em>）签发，Agent 不能自己签发。每个 Agent 的钥匙保存在 <code>&lt;APA_HOME&gt;/keys/&lt;name&gt;.json</code>（权限 <code>0600</code>）：",
     "s2.p2": "注意：<code>APA_AGENT</code> 只是钥匙名字，不是凭据。在 v0.2.0 中，如果环境里残留旧的 <code>APA_URL</code> 或 <code>APA_TOKEN</code> 变量，<code>apa</code> 会直接拒绝运行（退出码 <code>2</code>）。",
     "s3.h": "原生插件与纯 CLI 怎么选",
-    "s3.l1": "<strong>选 Hermes 或 Alma 原生插件：</strong>希望开场自动注入工作台、自动捕获对话里提到的事、并把唤醒推回主会话。按 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/hermes/README.md\">plugins/hermes/README.md</a> 或 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/alma/README.zh-CN.md\">plugins/alma/README.zh-CN.md</a> 配置即可。",
+    "s3.l1": "<strong>选 Hermes 或 Alma 原生插件：</strong>希望开场自动注入工作台、每天回看对话里漏记的事、并把唤醒推回主会话。按 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/hermes/README.md\">plugins/hermes/README.md</a> 或 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/plugins/alma/README.zh-CN.md\">plugins/alma/README.zh-CN.md</a> 配置即可。",
     "s3.l2": "<strong>选纯 CLI（Claude Code、Codex CLI、Pi）：</strong>立刻就能查事项、写进展、提问题和交回执，不必等原生插件；也可以把它登记为编码执行者，和 Hermes 或 Alma 配合分工。",
     "s3.l3": "<strong>想为 Claude Code / Codex CLI / Pi 写原生插件？</strong>钩子契约与实测结论都在 <a href=\"https://github.com/xiaohei-info/awesome-personal-agent/blob/main/docs/appendix-a-harness.md\">附录 A</a>，适配完全不需要改内核。",
     "s4.h": "客观边界",
