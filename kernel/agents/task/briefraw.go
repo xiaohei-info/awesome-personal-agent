@@ -19,7 +19,7 @@ import (
 )
 
 // rawNotice 是原文文件开头的资料声明：取 injection 包的资料外壳，不在这里另写一份（§14.10）。
-func rawNotice() string { return inject.Wrap(domain.T("来源原文", "source original")).Open }
+func rawNotice() string { return inject.Wrap(inject.TagSource, domain.T("来源原文", "source original")).Notice }
 
 // 简报的来源原文文件（设计 §7.3"来源原文"、§14.14）：digest 与 proposals 引用的来源事件，原文各写一个只读文件。
 const (

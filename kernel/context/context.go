@@ -740,7 +740,7 @@ func action(it domain.Item) string {
 // runningNotice 是事项行下的在途标记；在途时不重复处理的规矩在常驻说明里。外壳与真理源声明在 injection 包的 envelope 模板（§14.10）。
 var runningNotice = domain.Pair{"在途运行：该事项有排队或运行中的运行。", "Running: this item has a queued or running run."}
 
-// oneLine 把用户写的文本压成一行并换掉外壳结束语：换行、控制字符与结束语会让资料伪装成信封结构。
+// oneLine 把用户写的文本压成一行并转义形似外壳标签的文字：换行、控制字符与 apa- 标签会让资料伪装成信封结构。
 func oneLine(s string) string {
 	return inject.Defuse(strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }), " "))
 }
@@ -760,7 +760,7 @@ func (r Result) Inject() string {
 		}
 		b.WriteByte('\n')
 	}
-	shell := inject.Wrap(domain.T("账本增量", "ledger delta"))
+	shell := inject.Wrap(inject.TagContext, domain.T("账本增量", "ledger delta"))
 	line(&head, shell.Open)
 	line(&head, shell.Truth)
 	if r.Instruction.Stale {
@@ -806,7 +806,7 @@ func (r Result) Inject() string {
 	}
 	for _, d := range r.Deliveries {
 		line(&tail, domain.T("- 提醒 ", "- reminder "), d.ID, " | ", d.Class, " | ", oneLine(d.Title))
-		// 摘要保留换行（分节的结论压成一行读不了）：逐行压平、缩进，并换掉能提前结束信封的结束语。
+		// 摘要保留换行（分节的结论压成一行读不了）：逐行压平、缩进，并转义能提前闭合信封的标签。
 		var sum []string
 		for _, l := range strings.Split(d.Summary, "\n") {
 			if l = oneLine(inject.Defuse(l)); l != "" {
@@ -854,9 +854,8 @@ func (r Result) Inject() string {
 		line(&tail, domain.T("- 在途未回执的委派 ", "- delegation in flight, no report yet "), f.Item, " | ", who, domain.T(" | 派出 ", " | sent "), age, domain.T(" | 等待若随重启断了，重新等待它的结果；已不需要：apa dispatch untrack ", " ago | if the wait broke on a restart, wait for its result again; no longer needed: apa dispatch untrack "), f.ID)
 	}
 	line(&tail, shell.Close)
-	for _, m := range r.Messages { // 消息带自己的信封；事项 id 由内核生成，不是外部内容
-		line(&tail, domain.T("事项 ", "Follow-up messages for item "), m.Item, domain.T(" 的跟进消息：", ":"))
-		tail.WriteString(m.Inject())
+	for _, m := range r.Messages { // 消息带自己的信封，事项 id 在开标签的 item 属性里，信封外不留文字
+		tail.WriteString(m.Inject(m.Item))
 	}
 	// 事项行能放几条：从全部往下减，直到连同“另有几条”的说明行整份不超过上限。
 	// 头尾（项目、材料、投递、消息）不截；只有它们本身就超过上限时整份才会超出。
@@ -928,7 +927,7 @@ var guideWhy = map[string]domain.Pair{
 	agentsmd.GuideRemote:    {"执行者不在 APA 主机上", "the executor is not on the APA host"},
 }
 
-// GuideText 渲染项目规范一节：指向、正文或查看入口。正文里能提前结束信封的结束语被换掉。g 为 nil 时为空串。
+// GuideText 渲染项目规范一节：指向、正文或查看入口。正文里能提前闭合信封的标签被转义。g 为 nil 时为空串。
 func GuideText(g *agentsmd.Guide) string {
 	if g == nil {
 		return ""

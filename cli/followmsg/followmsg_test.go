@@ -473,7 +473,7 @@ func TestContextScopeItemAndItemShowFilter(t *testing.T) {
 		t.Fatalf("worker: %+v", o)
 	}
 	r := w.apa(wrk, "context", "--scope", "item", "--format", "inject")
-	if !strings.Contains(r.out, "事项 "+item+" 的跟进消息") || !strings.Contains(r.out, "body m1") || strings.Contains(r.out, "body m2") {
+	if !strings.Contains(r.out, `<apa-followup item="`+item+`" `) || !strings.Contains(r.out, "body m1") || strings.Contains(r.out, "body m2") {
 		t.Fatalf("inject: %+v", r)
 	}
 	var bob, noSender string

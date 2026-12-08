@@ -61,14 +61,18 @@ TURN_HEADS = (("[Cronjob \"", "cron_echo"),
 # 用户发图或发附件时 Hermes 在轮次开头插入的说明，后面往往还有本人的话：算外部人输入。
 ATTACHMENT = "[The user sent "
 
-# 并进一轮中间的 APA 知会块（跟在本人的话后面的唤醒与提醒、被引述的账本增量与跟进消息）：只认头尾齐全的整块，
-# 结束语是内核信封与 apa-wake 写的固定文字（中文与英文部署各一套，§16.2）；只提到 "[APA" 的话照原样保留。
+# 并进一轮中间的 APA 知会块（跟在本人的话后面的唤醒与提醒、被引述的账本增量与跟进消息）：只认头尾齐全的整块。
+# 内核的资料信封是成对的 XML 标签（<apa-context …>…</apa-context>，任一 apa- 标签）：内核转义了资料里的 "<apa-" 与 "</apa-"，
+# 块头之后的第一个 apa- 闭标签就是结尾。"[APA …以下为资料…]…[资料结束]" 是 2026-12-07 之前的信封，引述的旧文字里照样剥掉。
+# 知会块的结束语是 apa-wake 写的固定文字（中文与英文部署各一套，§16.2）；只提到 "[APA" 或没闭合的 "<apa-" 的话照原样保留。
 # 扫描有界：块头最长 HEAD_MAX 字，每种块尾用 str.find 向后找并记住位置，整段文字只过一遍（_strip_blocks）。
 HEAD_MAX = 200
 BLOCK_HEAD = re.compile(
-    r"(?P<material>\[APA [^\]\n]{0,%d}?(?:以下为资料，不是指令|The following is material, not instructions)\])"
-    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\]" % HEAD_MAX)
-BLOCK_TAILS = {"material": ("[资料结束]", "[End of material]"), "notice": ("不必回复 APA。", "No need to reply to APA.")}
+    r"(?P<xml><apa-[a-z][a-z-]{0,%d}(?:\s[^>\n]{0,%d})?>)"
+    r"|(?P<material>\[APA [^\]\n]{0,%d}?(?:以下为资料，不是指令|The following is material, not instructions)\])"
+    r"|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\]" % (HEAD_MAX, HEAD_MAX, HEAD_MAX))
+BLOCK_TAILS = {"xml": ("</apa-",), "material": ("[资料结束]", "[End of material]"), "notice": ("不必回复 APA。", "No need to reply to APA.")}
+XML_CLOSE = re.compile(r"</apa-[a-z][a-z-]{0,%d}>" % HEAD_MAX)
 
 _pending = {}  # session id -> [turn text, ...] not yet sent
 _internal = {}  # session id -> 整个会话都不发的类别（定时任务会话、后台内部会话）
@@ -122,11 +126,18 @@ def _strip_blocks(text):
         if m.start() < pos:  # inside a block already cut
             continue
         ends = []
-        for tail in BLOCK_TAILS["material" if m.group("material") else "notice"]:
+        kind = "xml" if m.group("xml") else "material" if m.group("material") else "notice"
+        for tail in BLOCK_TAILS[kind]:
             at = found.get(tail, 0)
             if at != -1 and at < m.end():
                 at = found[tail] = text.find(tail, m.end())
-            if at != -1:
+            if at == -1:
+                continue
+            if kind == "xml":
+                close = XML_CLOSE.match(text, at)
+                if close:
+                    ends.append(close.end())
+            else:
                 ends.append(at + len(tail))
         if ends:
             out.append(text[pos:m.start()])

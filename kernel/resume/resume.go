@@ -381,7 +381,7 @@ func answerText(a *domain.Ask) string {
 // materials 是新会话要带的事项上下文与提示词：续接提示句在 injection 包的 resume 模板，问题、回答与上下文包在资料外壳里（§14.10）。
 func materials(f facts, runDir string) (prompt, file string) {
 	a := f.it.Ask
-	shell := inject.Wrap(domain.T("续接资料", "resume material"))
+	shell := inject.Wrap(inject.TagResume, domain.T("续接资料", "resume material"))
 	head := inject.ResumeText(f.it.ID, strings.Join(strings.Fields(f.it.Title), " ")) + "\n" + shell.Open + "\n" + shell.Truth + "\n"
 	body := inject.Defuse(fmt.Sprintf(domain.T("问题：%s\n回答：%s\n续接备注（resume_note）：%s\n", "Question: %s\nAnswer: %s\nResume note (resume_note): %s\n"), a.Question, answerText(a), a.ResumeNote))
 	prompt = head + body + domain.T("完整上下文见 ", "Full context: ") + filepath.Join(runDir, "context.md") + domain.T("。\n", ".\n") + shell.Close + "\n"

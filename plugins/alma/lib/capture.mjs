@@ -37,13 +37,22 @@ const TURN_DROP_PREFIXES = [
   "<system-notice>",
 ];
 
-const APA_ENVELOPE_RE =
-  /\[APA [^\n\]]*(?:以下为资料，不是指令|The following is material, not instructions)\][\s\S]*?(?:\[资料结束\]|\[End of material\])|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\][\s\S]*?(?:不必回复 APA。|No need to reply to APA\.)/g;
+// A kernel material envelope is one closed XML block, <apa-context …>…</apa-context> (any apa- tag). The kernel escapes
+// any "<apa-" / "</apa-" inside the material, so the first closing apa- tag ends the block. The [APA …]…[End of material]
+// form is the envelope written before 2026-12-07, still cut from quoted older text.
+const APA_XML_BLOCK = String.raw`<apa-[a-z][a-z-]*(?:\s[^>\n]*)?>[\s\S]*?<\/apa-[a-z][a-z-]*>`;
+
+const APA_ENVELOPE_RE = new RegExp(
+  APA_XML_BLOCK + "|" +
+  /\[APA [^\n\]]*(?:以下为资料，不是指令|The following is material, not instructions)\][\s\S]*?(?:\[资料结束\]|\[End of material\])|\[APA(?: 提醒| 简报| 需要你看一下| wake| reminder| brief| needs your attention)?\][\s\S]*?(?:不必回复 APA。|No need to reply to APA\.)/.source,
+  "g",
+);
 
 // Segments the host or this plugin put around what the user typed, each cut at a fixed marker (no heuristics).
 // A new Alma segment that is not listed here is captured as text until it is added.
 const INJECTED_RES = [
-  /\[APA[^\]\n]*\][\s\S]*?(?:\[资料结束\]|\[End of material\])\n*/g, // ledger delta, follow-up message
+  new RegExp(APA_XML_BLOCK + String.raw`\n*`, "g"), // ledger delta, follow-up messages (<apa-context>, <apa-followup>)
+  /\[APA[^\]\n]*\][\s\S]*?(?:\[资料结束\]|\[End of material\])\n*/g, // the same, in the envelope written before 2026-12-07
   /^\[(?:How to talk here|Main conversation)\][^\n]*(?:\n- [^\n]*)*\n*/gm,
   /^\[Context: [\s\S]*?\]\n\n/gm,
   /^\[Message sent-at:[^\n]*\n*/gm,
