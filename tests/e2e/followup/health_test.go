@@ -145,7 +145,7 @@ event_rules:
 
 	step(t, "造出：模型不可用和未判定积压", func(t *testing.T) {
 		f.Cls.Reset()
-		f.Cls.SetFault(modelstub.ClsFault{Status: 500})
+		f.Cls.SetFault(modelstub.ClsFault{Status: 401}) // 致命故障：判断端点记为不可用（§8.8）；5xx 只算暂时失败，不改端点现状
 		f.emit("src_acc_hlt", "HLT 模型端点故障时提交")
 		f.waitFor("模型不可用进入健康视图", 60*time.Second, func() bool { return !f.health().sig("model_unavailable").OK })
 	})

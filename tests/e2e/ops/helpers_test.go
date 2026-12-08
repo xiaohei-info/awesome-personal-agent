@@ -155,12 +155,16 @@ func (f *fx) itemIDs() map[string]bool {
 	return m
 }
 
-// emit registers a script source that hands in one event with this subject on its first pull (schedule 24h, so it
-// does not pull again during the test): a source event that goes through the judge like any other.
+// emit registers a script source that hands in one event with this subject, dated now, on its first pull and nothing
+// after (a marker file next to the script): a source event that goes through the judge like any other.
 func (f *fx) emit(id, subject string) {
 	f.t.Helper()
-	ev, _ := json.Marshal(map[string]string{"id": id + "-1", "type": "note", "subject": subject, "occurred_at": "2026-01-01T00:00:00Z"})
-	f.addScriptSource(id, f.script(id+".sh", "cat >/dev/null\necho '"+string(ev)+"'\necho '{\"cursor\":\"c\"}'\n"), "24h", 30)
+	ev, _ := json.Marshal(map[string]string{"id": id + "-1", "type": "note", "subject": subject, "occurred_at": "OCCURRED"})
+	done := f.script(id+".done", "")
+	if err := os.Remove(done); err != nil {
+		f.t.Fatal(err)
+	}
+	f.addScriptSource(id, f.script(id+".sh", "cat >/dev/null\nif [ ! -e '"+done+"' ]; then touch '"+done+"'; echo '"+strings.Replace(string(ev), "OCCURRED", "'\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"'", 1)+"'; fi\necho '{\"cursor\":\"c\"}'\n"), "1s", 30)
 }
 
 // vacuumLedger 对已停止的内核的账本做 VACUUM，清掉 SQLite 空闲页里残留的已删除内容。
