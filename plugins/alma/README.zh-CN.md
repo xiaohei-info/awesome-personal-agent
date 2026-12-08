@@ -122,7 +122,7 @@ wakeMode: thread
 wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程ID>"
 ```
 
-设置改动无需重启 Alma，但轮询只在插件加载时 Alma 的钥匙文件（第 1 步）已在的情况下才会启动。唤醒回合不需要额外凭据：正文里写明运行和事项，回合用 Alma 自己的钥匙写回；事项离开 `open` 时运行结束。
+设置改动无需重启 Alma，但轮询只在插件加载时 Alma 的钥匙文件（第 1 步）已在的情况下才会启动。默认所有提醒仍投递到已配置的 `wakeMode`（`wakeThreadId` 或 `inbound`）。如需将携带 `origin_session` 的委派完成提醒优先推回发起委派的原对话，可开启 `routeDelegationToOrigin: true`（`POST /api/threads/<origin_session>/send`），原对话不可用时记警告并回退到已配置的唤醒路由。唤醒回合不需要额外凭据：正文里写明运行和事项，回合用 Alma 自己的钥匙写回；事项离开 `open` 时运行结束。
 
 ### 每日回看导出
 

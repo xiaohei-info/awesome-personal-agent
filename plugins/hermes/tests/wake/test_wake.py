@@ -242,3 +242,62 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
     assert len(ctx.injected) == 1
     assert [r[0] for r in kernel.reports] == ["ack", "ack"]
 
+
+def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, kernel, monkeypatch):
+    """By default origin_session is ignored and notices go to the configured session_key; when
+    route_delegation_to_origin is enabled, origin_session is tried first with fallback and lost-ack dedup."""
+    origin = "agent:main:feishu:dm:ou_99"
+    # Default (off): delivers to configured SESSION even when origin_session is present.
+    kernel.notice(did="delegation:c0:1", origin_session=origin)
+    ctx = Ctx()
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert ctx.injected == [(notice_text("delegation:c0:1", "reminder", NOTICE_TITLE, NOTICE_LINE), SESSION)]
+    assert kernel.reports == [("ack", "delegation:c0:1", {"version": 1, "external_ref": "main-session"})]
+
+    # Opt-in enabled: routes to origin_session first.
+    monkeypatch.setattr(wake.readiness, "route_delegation_to_origin", lambda: True)
+    kernel.reports.clear()
+    ctx.injected.clear()
+    kernel.notice(did="delegation:c1:1", origin_session=origin)
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert ctx.injected == [(notice_text("delegation:c1:1", "reminder", NOTICE_TITLE, NOTICE_LINE), origin)]
+    assert kernel.reports == [("ack", "delegation:c1:1", {"version": 1, "external_ref": origin})]
+
+    # Origin session equal to configured main session injects once and acks as main-session.
+    kernel.reports.clear()
+    ctx.injected.clear()
+    kernel.notice(did="delegation:c2:2", origin_session=SESSION)
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert len(ctx.injected) == 1 and ctx.injected[0][1] == SESSION
+    assert kernel.reports == [("ack", "delegation:c2:2", {"version": 1, "external_ref": "main-session"})]
+
+    # When origin session refuses injection, fall back to configured main session.
+    class FallbackCtx(Ctx):
+        def inject_message(self, content, role="user", *, session_key=None, origin=None):
+            self.injected.append((content, session_key))
+            return session_key == SESSION
+
+    kernel.reports.clear()
+    fb = FallbackCtx()
+    kernel.notice(did="delegation:c3:3", origin_session="agent:main:feishu:dm:gone")
+    wake.poll_once(fb, SESSION, wait=0)
+    assert [k for _, k in fb.injected] == ["agent:main:feishu:dm:gone", SESSION]
+    assert kernel.reports == [("ack", "delegation:c3:3", {"version": 1, "external_ref": "main-session"})]
+
+    # Lost ack for an origin-routed notice re-acks with the origin session ref without double-injecting.
+    kernel.reports.clear()
+    ctx.injected.clear()
+    kernel.fail_ack = True
+    kernel.notice(did="delegation:c4:4", origin_session=origin)
+    with pytest.raises(wake.WakeError, match="500"):
+        wake.poll_once(ctx, SESSION, wait=0)
+    kernel.fail_ack = False
+    kernel.notice(did="delegation:c4:4", origin_session=origin)
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert len(ctx.injected) == 1
+    assert kernel.reports == [
+        ("ack", "delegation:c4:4", {"version": 1, "external_ref": origin}),
+        ("ack", "delegation:c4:4", {"version": 1, "external_ref": origin}),
+    ]
+
+

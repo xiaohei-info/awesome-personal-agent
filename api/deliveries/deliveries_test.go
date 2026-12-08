@@ -734,3 +734,41 @@ func TestUnreadForExternalKeysKeepsOnlyMetadata(t *testing.T) {
 		t.Fatalf("internal key summary = %q", got)
 	}
 }
+
+func TestNextReturnsOriginSessionOnWakeRoute(t *testing.T) {
+	e := setup(t, delivery.Options{})
+	dlg, _ := e.key(auth.Spec{Kind: auth.Delegate, AgentID: "agent_a", Harness: "h"})
+	rt := delivery.WakeRoute("agent_a")
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		if _, _, err := e.q.Create(tx, domain.Delivery{
+			ID: "delegation:itm_1:1", Item: "itm_1", Class: domain.DeliveryReminder, Route: rt, Version: 1,
+			OriginSession: "th_origin_9",
+			Content:       domain.DeliveryContent{Title: "Delegation done: work", Summary: "all good"},
+		}); err != nil {
+			return err
+		}
+		_, _, err := e.q.Create(tx, domain.Delivery{
+			ID: "delegation:itm_2:2", Item: "itm_2", Class: domain.DeliveryReminder, Route: rt, Version: 1,
+			Content: domain.DeliveryContent{Title: "Delegation done: plain", Summary: "ok"},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec1 := e.do("GET", "/v1/deliveries/next", "", dlg)
+	var body1 map[string]any
+	if err := json.Unmarshal(rec1.Body.Bytes(), &body1); err != nil || rec1.Code != 200 {
+		t.Fatalf("first next: %d %s", rec1.Code, rec1.Body)
+	}
+	if body1["origin_session"] != "th_origin_9" || body1["text"] == "" {
+		t.Fatalf("first delivery missing origin_session or text: %v", body1)
+	}
+	rec2 := e.do("GET", "/v1/deliveries/next", "", dlg)
+	var body2 map[string]any
+	if err := json.Unmarshal(rec2.Body.Bytes(), &body2); err != nil || rec2.Code != 200 {
+		t.Fatalf("second next: %d %s", rec2.Code, rec2.Body)
+	}
+	if _, present := body2["origin_session"]; present {
+		t.Fatalf("empty origin_session must be omitted: %v", body2)
+	}
+}

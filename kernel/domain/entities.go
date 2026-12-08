@@ -211,8 +211,11 @@ type Delivery struct {
 	// Suppressed 记被日上限（daily_cap）或静音（muted）压成"只留 Web 未读"的原因；为空表示没被压。
 	Suppressed string `json:"suppressed,omitempty"`
 	// Origin 只在没有事项（Item 为空）时出现：规则 alert 出口的提醒记触发它的来源事件与规则（§6.9）。
-	Origin    *DeliveryOrigin `json:"origin,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
+	Origin *DeliveryOrigin `json:"origin,omitempty"`
+	// OriginSession is the originating conversation session id (from delegation.created actor.session) for
+	// Agent-layer delegation result deliveries on the wake route, so plugins can route back to the originating conversation (§6.9, §13.6).
+	OriginSession string    `json:"origin_session,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // DeliveryOrigin 是没有事项的提醒的出处：来源事件 id、规则 id（包/组/id）与来源 id（静音按来源对照）。

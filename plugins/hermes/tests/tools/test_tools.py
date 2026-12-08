@@ -381,3 +381,36 @@ def test_chat_dispose_refusal_exit_23_is_exposed_not_retried(tools, apa, monkeyp
     knob(apa, "exit", "23")
     r = json.loads(tools["apa_attach"]({"id": "p", "to": "i"}, session_id="s"))
     assert r["exit_code"] == 23 and len(calls(apa)) == 1
+
+
+def test_delegation_tools_record_gateway_session_key_when_present(tools, apa, monkeypatch):
+    """Inside a Hermes gateway turn, delegations carry HERMES_SESSION_KEY (the routable conversation key) as --session
+    instead of the ephemeral transcript session_id; non-mention comments and headless runs keep session_id."""
+    import sys
+    import types
+
+    env_vals = {"HERMES_SESSION_KEY": "agent:main:feishu:dm:ou_42", "HERMES_SESSION_SOURCE": ""}
+    sc = types.ModuleType("gateway.session_context")
+    sc.get_session_env = lambda name, default="": env_vals.get(name, default)
+    gw = types.ModuleType("gateway")
+    gw.session_context = sc
+    monkeypatch.setitem(sys.modules, "gateway", gw)
+    monkeypatch.setitem(sys.modules, "gateway.session_context", sc)
+
+    tools["apa_delegate"]({"parent": "a", "assignee": "dev", "start": True}, session_id="sess_tx_1")
+    tools["apa_dispatch"]({"action": "attach", "dispatch": "dsp_1", "parent": "a"}, session_id="sess_tx_1")
+    tools["apa_item_comment"]({"id": "a", "text": "please check", "mention": "dev"}, session_id="sess_tx_1")
+    tools["apa_item_comment"]({"id": "a", "text": "plain note"}, session_id="sess_tx_1")
+
+    # Headless oneshot runs keep session_id rather than taking a gateway key.
+    env_vals["HERMES_SESSION_SOURCE"] = "oneshot"
+    tools["apa_delegate"]({"parent": "a", "assignee": "dev", "start": True}, session_id="sess_headless")
+
+    got = [(c["argv"][0], c["session"]) for c in calls(apa)]
+    assert got == [
+        ("delegate", "agent:main:feishu:dm:ou_42"),
+        ("dispatch", "agent:main:feishu:dm:ou_42"),
+        ("item", "agent:main:feishu:dm:ou_42"),
+        ("item", "sess_tx_1"),
+        ("delegate", "sess_headless"),
+    ]

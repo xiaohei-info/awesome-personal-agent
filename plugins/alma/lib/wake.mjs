@@ -15,8 +15,12 @@
  *      on any error so the kernel retries with backoff.
  *    The kernel-rendered text names the run and the item; the woken turn writes back with Alma's own key
  *    (plugin tools or a terminal `apa`), and the run ends when the item leaves `open`.
- * 4. For run-less notices (reminders, briefs, decisions):
- *    - Routes `delivery.text` and deduplicates by delivery id within the process so a lost ack never double-injects.
+ * 4. For run-less notices (reminders, briefs, decisions, delegation results):
+ *    - By default delivers to the configured `wakeMode` (`wakeThreadId` or `personal/inbound`). When
+ *      `routeDelegationToOrigin` is enabled and the delivery carries `origin_session`, tries
+ *      `POST /api/threads/<origin_session>/send` first and falls back to the configured wake route with a
+ *      warning if unavailable.
+ *    - Deduplicates by delivery id within the process so a lost ack never double-injects.
  */
 import { apaHttp, keyProblem } from "./apa.mjs";
 
@@ -70,24 +74,46 @@ export function wakeReadiness(env = process.env, config = null) {
   return { ready: missing.length === 0 && mode !== "off", missing, mode };
 }
 
-export async function deliverToAlma(text, { env = process.env, config = null, fetchFn = fetch } = {}) {
+async function postToThread(apiBase, threadId, text, fetchFn) {
+  const resp = await fetchFn(`${apiBase}/api/threads/${encodeURIComponent(threadId)}/send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => "");
+    throw new Error(`POST /api/threads/${threadId}/send failed (${resp.status}): ${detail.slice(0, 200)}`);
+  }
+  return { target: "thread", threadId };
+}
+
+export async function deliverToAlma(text, { env = process.env, config = null, fetchFn = fetch, originSession = "", logger = console } = {}) {
   const apiBase = String(env.ALMA_API_URL || "http://127.0.0.1:23001").replace(/\/+$/, "");
   const { mode, threadId, threadOk } = wakeChoice(config);
+  const origin = String(originSession || "").trim();
+  const routeToOrigin = config?.routeDelegationToOrigin === true;
+
+  if (mode !== "thread" && mode !== "inbound") {
+    throw new Error(`wake delivery mode is ${mode}: choose thread or inbound in the apa-alma plugin settings`);
+  }
+  if (mode === "thread" && !threadOk) {
+    throw new Error("wakeMode is thread but wakeThreadId is not set");
+  }
+
+  // Opt-in: prefer the originating conversation when enabled, known, and distinct from wakeThreadId;
+  // fall back cleanly to the configured wake route when the originating thread is unavailable.
+  if (routeToOrigin && origin && (mode !== "thread" || origin !== threadId)) {
+    try {
+      const res = await postToThread(apiBase, origin, text, fetchFn);
+      return { ...res, target: "origin-thread" };
+    } catch (err) {
+      logger.warn?.(`[apa-alma] origin thread ${origin} unavailable, falling back to configured wake route (${mode}): ${err?.message || err}`);
+    }
+  }
 
   if (mode === "thread") {
-    if (!threadOk) throw new Error("wakeMode is thread but wakeThreadId is not set");
-    const resp = await fetchFn(`${apiBase}/api/threads/${encodeURIComponent(threadId)}/send`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => "");
-      throw new Error(`POST /api/threads/${threadId}/send failed (${resp.status}): ${detail.slice(0, 200)}`);
-    }
-    return { target: "thread", threadId };
+    return postToThread(apiBase, threadId, text, fetchFn);
   }
-  if (mode !== "inbound") throw new Error(`wake delivery mode is ${mode}: choose thread or inbound in the apa-alma plugin settings`);
 
   // Alma Personal Agent inbound API (same endpoint as `alma personal inbound --source apa`); Alma triages it first.
   const resp = await fetchFn(`${apiBase}/api/personal/inbound`, {
@@ -109,7 +135,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
 }
 
 export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAlma, baseEnv = process.env, config = null, notify = null, logger = console } = {}) {
-  const injectedNotices = new Set();
+  const injectedNotices = new Map();
   let stopped = false;
   let loopPromise = null;
   let warnedUnchosen = false;
@@ -135,22 +161,25 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       throw new Error(`delivery ${delivery?.id} carries no text to inject`);
     }
     const version = delivery.version;
+    const originSession = String(delivery?.origin_session || "").trim();
     const isNotice = !delivery.run && delivery.class !== "wake";
 
     if (isNotice) {
-      if (!injectedNotices.has(delivery.id)) {
+      let ref = injectedNotices.get(delivery.id);
+      if (!ref) {
         try {
-          await deliverFn(text, { env: baseEnv, config });
+          const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });
+          ref = res?.target === "origin-thread" && res?.threadId ? res.threadId : "main-session";
         } catch (err) {
           await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
             body: { version, reason: String(err.message || err).slice(0, 200) },
           }).catch(() => {});
           throw err;
         }
-        injectedNotices.add(delivery.id);
+        injectedNotices.set(delivery.id, ref);
       }
       await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/ack`, {
-        body: { version, external_ref: "main-session" },
+        body: { version, external_ref: ref },
       });
       return;
     }
@@ -159,7 +188,7 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       throw new Error(`wake delivery ${delivery.id} carries no run id`);
     }
     try {
-      await deliverFn(text, { env: baseEnv, config });
+      await deliverFn(text, { env: baseEnv, config, originSession, logger });
     } catch (err) {
       await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
         body: { version, reason: String(err.message || err).slice(0, 200) },

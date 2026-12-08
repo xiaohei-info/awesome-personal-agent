@@ -388,6 +388,8 @@ func regWith(t *testing.T, nReg, nRunner int) *store.Registry {
 	el.Migrations = el.Migrations[:2] // 也没有结构版本 8 的导入标记列
 	pol := policy.Module
 	pol.Migrations = pol.Migrations[:2] // 也没有结构版本 8 的导入单条数列
+	dlv := delivery.Module
+	dlv.Migrations = dlv.Migrations[:3] // 也没有结构版本 22 的委派原会话列
 	src.Migrations = src.Migrations[:3]
 	if nReg > 0 {
 		src.Migrations = src.Migrations[:nReg]
@@ -398,7 +400,7 @@ func regWith(t *testing.T, nReg, nRunner int) *store.Registry {
 	}
 	r := store.NewRegistry()
 	for _, m := range []store.Module{el, au, pol, command.Module, ex,
-		delivery.Module, src, run, kdoctor.Module} {
+		dlv, src, run, kdoctor.Module} {
 		must(t, r.Register(m))
 	}
 	return r
@@ -426,8 +428,8 @@ func openLegacy(t *testing.T, old *store.Registry) string {
 func TestDoctorOlderStructureWarnsAndReadsLegacySources(t *testing.T) {
 	home := openLegacy(t, regWith(t, 2, 0))
 	reg := fullReg(t)
-	if reg.SchemaLedger() != 20 {
-		t.Fatalf("precondition: structure 20, got %d", reg.SchemaLedger())
+	if reg.SchemaLedger() != 22 {
+		t.Fatalf("precondition: structure 22, got %d", reg.SchemaLedger())
 	}
 	in := Input{Home: home, Reg: reg, Model: &model.Client{}, Now: now}
 	r := Run(bg, in)
@@ -438,7 +440,7 @@ func TestDoctorOlderStructureWarnsAndReadsLegacySources(t *testing.T) {
 		t.Fatalf("sources: %+v", c)
 	}
 	u := UpgradeCheck(bg, in)
-	if c := find(t, u, checkSchema); !strings.Contains(c.Why, "3 → 20") {
+	if c := find(t, u, checkSchema); !strings.Contains(c.Why, "3 → 22") {
 		t.Fatalf("upgrade check: %+v", c)
 	}
 	if c := find(t, u, checkOutbound); c.Status != kdoctor.OK {

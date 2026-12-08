@@ -37,6 +37,11 @@ config_schema:
     default: ""
     label: Main session to wake
     description: Hermes session the wake loop opens turns in. Waking also needs plugins.entries.apa.allow_gateway_injection true; without both the host stays headless-only.
+  route_delegation_to_origin:
+    type: bool
+    default: false
+    label: Route delegation reminders to origin session
+    description: When true, delegation completion reminders carrying origin_session are injected into the originating session first (falling back to session_key if unavailable). Off by default so all reminders go to session_key.
 provides_tools:
   - apa_read_file
   - apa_list_dir

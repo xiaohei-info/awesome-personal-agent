@@ -94,6 +94,10 @@ CREATE TABLE delivery_injection (
 	Version: 3, Ledger: 3, Name: "ledger-v3-origin-suppressed",
 	SQL: `ALTER TABLE delivery_delivery ADD COLUMN origin TEXT NOT NULL DEFAULT '';
 ALTER TABLE delivery_delivery ADD COLUMN suppressed TEXT NOT NULL DEFAULT '';`,
+}, {
+	// Ledger structure version 22 (§6.9, §7.4, §13.6): originating conversation session id for wake-routed delegation results.
+	Version: 4, Ledger: 22, Name: "ledger-v22-delivery-origin-session",
+	SQL: `ALTER TABLE delivery_delivery ADD COLUMN origin_session TEXT NOT NULL DEFAULT '';`,
 }}}
 
 // DefaultBackoff 是失败退避：第 n 次失败后 Backoff[n-1] 再可领；第 len+1 次失败转 fallback_web。
@@ -149,7 +153,7 @@ func notFound(id string) error {
 	return domain.NewError(domain.CodeNotFound, "delivery "+id+" not found", "check the delivery id")
 }
 
-const cols = "id, item, run, class, route, content, version, state, attempts, next_attempt_at, external_ref, suppressed, origin, created_at"
+const cols = "id, item, run, class, route, content, version, state, attempts, next_attempt_at, external_ref, suppressed, origin, origin_session, created_at"
 
 func ns(t time.Time) int64 { return t.UnixNano() }
 
@@ -175,7 +179,7 @@ func (q *Queue) list(tx *store.Tx, where string, args ...any) ([]domain.Delivery
 			class, content, st, origin string
 			attempts, next, created    int64
 		)
-		if err := r.Scan(&d.ID, &d.Item, &d.Run, &class, &d.Route, &content, &d.Version, &st, &attempts, &next, &d.ExternalRef, &d.Suppressed, &origin, &created); err != nil {
+		if err := r.Scan(&d.ID, &d.Item, &d.Run, &class, &d.Route, &content, &d.Version, &st, &attempts, &next, &d.ExternalRef, &d.Suppressed, &origin, &d.OriginSession, &created); err != nil {
 			return err
 		}
 		d.CreatedAt = time.Unix(0, created).UTC()
@@ -280,9 +284,9 @@ func (q *Queue) Create(tx *store.Tx, d domain.Delivery) (domain.Delivery, bool, 
 		state = domain.DeliveryFallbackWeb
 	}
 	if _, err := tx.Exec(`INSERT INTO delivery_delivery
-		(id, item, run, class, route, content, version, state, next_attempt_at, created_at, suppressed, origin)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.Item, d.Run, string(d.Class), d.Route, string(content), d.Version, string(state), now, now, d.Suppressed, origin); err != nil {
+		(id, item, run, class, route, content, version, state, next_attempt_at, created_at, suppressed, origin, origin_session)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.Item, d.Run, string(d.Class), d.Route, string(content), d.Version, string(state), now, now, d.Suppressed, origin, strings.TrimSpace(d.OriginSession)); err != nil {
 		return d, false, err
 	}
 	got, err := q.Get(tx, d.ID)

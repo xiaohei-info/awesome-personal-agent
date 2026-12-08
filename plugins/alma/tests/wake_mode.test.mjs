@@ -65,3 +65,105 @@ test("first wake while unchosen fails the delivery with the reason and warns the
   assert.match(posted[0].p, /\/deliveries\/del_1\/fail$/);
   assert.match(posted[0].body.reason, /^wake_mode_unset/);
 });
+
+test("origin_session defaults to configured wake route and routes to origin thread when routeDelegationToOrigin is enabled", async () => {
+  const calls = [];
+  const warnings = [];
+  const logger = { warn: (m) => warnings.push(m) };
+  const okFetch = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    return { ok: true, json: async () => ({ threadId: "th_in" }) };
+  };
+
+  // Default (routeDelegationToOrigin unset / false) stays on the configured wakeThreadId / inbound.
+  assert.deepEqual(
+    await deliverToAlma("done 0", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: okFetch, originSession: "th_orig", logger }),
+    { target: "thread", threadId: "th_main" },
+  );
+  assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_main/send");
+  assert.equal(
+    (await deliverToAlma("done 0b", { env, config: { wakeMode: "inbound", routeDelegationToOrigin: false }, fetchFn: okFetch, originSession: "th_orig", logger })).target,
+    "personal-inbound",
+  );
+  assert.equal(calls.at(-1).url, "http://alma.test/api/personal/inbound");
+
+  // When enabled, distinct origin_session in thread mode hits the originating thread directly.
+  assert.deepEqual(
+    await deliverToAlma("done 1", { env, config: { wakeMode: "thread", wakeThreadId: "th_main", routeDelegationToOrigin: true }, fetchFn: okFetch, originSession: "th_orig", logger }),
+    { target: "origin-thread", threadId: "th_orig" },
+  );
+  assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_orig/send");
+
+  // Same origin_session as wakeThreadId sends once to wakeThreadId.
+  const before = calls.length;
+  assert.deepEqual(
+    await deliverToAlma("done 2", { env, config: { wakeMode: "thread", wakeThreadId: "th_main", routeDelegationToOrigin: true }, fetchFn: okFetch, originSession: "th_main", logger }),
+    { target: "thread", threadId: "th_main" },
+  );
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_main/send");
+
+  // Origin thread works in inbound mode too when enabled.
+  assert.deepEqual(
+    await deliverToAlma("done 3", { env, config: { wakeMode: "inbound", routeDelegationToOrigin: true }, fetchFn: okFetch, originSession: "th_orig", logger }),
+    { target: "origin-thread", threadId: "th_orig" },
+  );
+  assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_orig/send");
+
+  // When the originating thread is unavailable (e.g. deleted / 404), fall back to configured thread or inbound with a warning.
+  const goneCalls = [];
+  const goneFetch = async (url, init) => {
+    goneCalls.push({ url, body: JSON.parse(init.body) });
+    if (url.includes("/threads/th_gone/")) return { ok: false, status: 404, text: async () => "thread not found" };
+    return { ok: true, json: async () => ({ threadId: "th_in" }) };
+  };
+  assert.deepEqual(
+    await deliverToAlma("done 4", { env, config: { wakeMode: "thread", wakeThreadId: "th_main", routeDelegationToOrigin: true }, fetchFn: goneFetch, originSession: "th_gone", logger }),
+    { target: "thread", threadId: "th_main" },
+  );
+  assert.deepEqual(goneCalls.map((c) => c.url), [
+    "http://alma.test/api/threads/th_gone/send",
+    "http://alma.test/api/threads/th_main/send",
+  ]);
+  assert.equal(
+    (await deliverToAlma("done 5", { env, config: { wakeMode: "inbound", routeDelegationToOrigin: true }, fetchFn: goneFetch, originSession: "th_gone", logger })).target,
+    "personal-inbound",
+  );
+  assert.equal(goneCalls.at(-1).url, "http://alma.test/api/personal/inbound");
+  assert.equal(warnings.length, 2);
+
+  // Unchosen mode still refuses even when origin_session and routeDelegationToOrigin are set.
+  await assert.rejects(
+    deliverToAlma("x", { env, config: { wakeMode: "choose", routeDelegationToOrigin: true }, fetchFn: async () => assert.fail("no request"), originSession: "th_orig", logger }),
+    /choose thread or inbound/,
+  );
+});
+
+test("handleDelivery forwards origin_session, acks with origin thread ref, and preserves ref on lost-ack retry", async () => {
+  const acks = [];
+  let failNextAck = true;
+  let deliverCalls = 0;
+  const wake = createWakeService({
+    baseEnv: env,
+    config: { wakeMode: "thread", wakeThreadId: "th_main" },
+    logger: { warn() {} },
+    apaHttpFn: async (_method, p, opts) => {
+      acks.push({ p, body: opts?.body });
+      if (failNextAck) {
+        failNextAck = false;
+        throw new Error("ack timeout");
+      }
+      return { status: 200, ok: true, body: {} };
+    },
+    deliverFn: async (text, opts) => {
+      deliverCalls += 1;
+      assert.equal(opts.originSession, "th_orig");
+      return { target: "origin-thread", threadId: opts.originSession };
+    },
+  });
+  const d = { id: "delegation:itm_1:1", version: 1, class: "reminder", origin_session: "th_orig", text: "[APA 提醒] 委派完成" };
+  await assert.rejects(wake.handleDelivery(d), /ack timeout/);
+  await wake.handleDelivery(d); // lost ack retry: must not re-deliver and must re-ack with the same ref
+  assert.equal(deliverCalls, 1);
+  assert.deepEqual(acks.map((a) => a.body.external_ref), ["th_orig", "th_orig"]);
+});

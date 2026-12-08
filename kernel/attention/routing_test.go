@@ -469,3 +469,96 @@ func TestRunStoppedNotifiesOnce(t *testing.T) {
 		t.Fatalf("stopped notices %d, phase %s → %s", n, before, e.phase(id))
 	}
 }
+
+// Delegation result notifications carry the originating conversation session (origin_session) when started
+// from the main Agent's session (stripping any ~<cursor> suffix), and omit it when there is no session,
+// when started by another Agent, or when started by the owner.
+func TestDelegationResultCarriesOriginSession(t *testing.T) {
+	e := setup(t)
+	e.mainSession()
+
+	createStarted := func(actor domain.Actor, basis *domain.Basis, runID string) string {
+		child := e.item(map[string]any{"title": "task " + runID})
+		e.update(func(tx *store.Tx) error {
+			if _, err := eventlog.Append(tx, domain.Event{
+				Type: domain.EvDelegationCreated, Object: child, Actor: actor, Basis: basis, Payload: []byte(`{}`), At: e.now,
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO delegation_dispatch (id, item, executor, harness, session, resumable, cwd, repo, handle, continues, state, unattended, started_at, ended_at, run)
+				VALUES (?, ?, 'w1', 'hx', '', 0, '', '', '{}', '', 'running', 0, ?, 0, ?)`, "dsp_"+runID, child, e.now.UnixNano(), runID)
+			return err
+		})
+		return child
+	}
+	reportDone := func(child string) {
+		e.update(func(tx *store.Tx) error {
+			_, err := eventlog.Append(tx, domain.Event{
+				Type: domain.EvDelegationReported, Object: child, Actor: worker.Actor,
+				Payload: []byte(`{"report":{"outcome":"done","summary":"finished"}}`), At: e.now,
+			})
+			return err
+		})
+		e.update(e.a.Sync)
+	}
+
+	mainActor := func(sess string) domain.Actor {
+		return domain.Actor{Type: domain.ActorAgent, Principal: "hx", Via: domain.ViaCLI, Session: sess}
+	}
+	mainBasis := &domain.Basis{Agent: "hx"}
+
+	// 1. Main Agent with session (including cursor suffix): wake delivery carries normalized origin_session.
+	c1 := createStarted(mainActor("th_orig_42~1700000001"), mainBasis, "run_1")
+	reportDone(c1)
+	var got1 *domain.Delivery
+	e.update(func(tx *store.Tx) (err error) { got1, err = e.q.Claim(tx, delivery.RouteWake); return })
+	if got1 == nil || got1.Item != c1 || got1.OriginSession != "th_orig_42" {
+		t.Fatalf("main agent with session: got %+v", got1)
+	}
+
+	// 2. Main Agent without session (e.g. terminal CLI): wake delivery omits origin_session.
+	c2 := createStarted(mainActor(""), mainBasis, "run_2")
+	reportDone(c2)
+	var got2 *domain.Delivery
+	e.update(func(tx *store.Tx) (err error) { got2, err = e.q.Claim(tx, delivery.RouteWake); return })
+	if got2 == nil || got2.Item != c2 || got2.OriginSession != "" {
+		t.Fatalf("main agent without session: got %+v", got2)
+	}
+
+	// 3. Another Agent with session: routed via Else (inject), never carries origin_session to main wake.
+	c3 := createStarted(domain.Actor{Type: domain.ActorAgent, Principal: "other", Via: domain.ViaCLI, Session: "th_other"}, &domain.Basis{Agent: "agt_other"}, "run_3")
+	reportDone(c3)
+	if ds := e.injectable(); len(ds) != 1 || ds[0].Item != c3 || ds[0].OriginSession != "" {
+		t.Fatalf("non-main agent: injectable = %+v", ds)
+	}
+
+	// 4. Stopped delegation started by main Agent also carries origin_session.
+	c4 := createStarted(mainActor("th_orig_stop"), mainBasis, "run_4")
+	e.update(func(tx *store.Tx) error {
+		_, err := eventlog.Append(tx, domain.Event{
+			Type: domain.EvRunStopped, Object: c4, Actor: owner.Actor,
+			Payload: []byte(`{"run_id":"run_4","category":"background","from":"running"}`), At: e.now,
+		})
+		return err
+	})
+	e.update(e.a.Sync)
+	var got4 *domain.Delivery
+	e.update(func(tx *store.Tx) (err error) { got4, err = e.q.Claim(tx, delivery.RouteWake); return })
+	if got4 == nil || got4.Item != c4 || got4.OriginSession != "th_orig_stop" {
+		t.Fatalf("stopped delegation: got %+v", got4)
+	}
+
+	// 5. Owner-started delegation: goes to Web unread with no origin_session.
+	c5 := createStarted(owner.Actor, nil, "run_5")
+	reportDone(c5)
+	var found5 *domain.Delivery
+	for _, d := range e.unread() {
+		if d.Item == c5 {
+			cp := d
+			found5 = &cp
+		}
+	}
+	if found5 == nil || found5.OriginSession != "" {
+		t.Fatalf("owner-started delegation: unread = %+v", found5)
+	}
+}

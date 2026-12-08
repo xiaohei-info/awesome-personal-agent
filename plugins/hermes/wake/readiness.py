@@ -13,6 +13,7 @@ whether the owner allowed injection (allow_gateway_injection sits beside setting
 from ..tools import session
 
 SESSION_KEY = "session_key"  # plugins.entries.apa.settings.session_key
+ROUTE_ORIGIN_KEY = "route_delegation_to_origin"  # plugins.entries.apa.settings.route_delegation_to_origin
 
 # Order is the order the owner fixes them in.
 GAPS = {
@@ -67,6 +68,16 @@ def current():
 def session_key():
     """The Hermes session apa-wake opens turns in: plugins.entries.<plugin id>.settings.session_key ("" when unset)."""
     return str(session.setting(SESSION_KEY, ""))
+
+
+def route_delegation_to_origin():
+    """Whether delegation reminders route back to origin_session first (default False -> always session_key)."""
+    v = session.setting(ROUTE_ORIGIN_KEY, False)
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    return bool(v)
 
 
 def missing(codes):
