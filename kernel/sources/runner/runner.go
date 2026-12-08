@@ -819,7 +819,7 @@ func jsonOrEmpty(v any, empty bool) (string, error) {
 }
 
 func insertEvent(tx *store.Tx, src domain.Source, runID string, ev parsedEvent, at time.Time) error {
-	if ev.Type == domain.EventConversationWindow {
+	if ev.Type == domain.ConversationWindow {
 		ev = stripWindow(ev)
 	}
 	key := src.DedupeKeyFor(ev.ID)

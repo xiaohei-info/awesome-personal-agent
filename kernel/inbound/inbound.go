@@ -532,7 +532,7 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 	if err != nil {
 		return err
 	}
-	if ev.Type == domain.EventConversationWindow {
+	if ev.Type == domain.ConversationWindow {
 		own, err := s.ownRunSession(ctx, ev)
 		if err != nil {
 			return err

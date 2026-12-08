@@ -89,7 +89,7 @@ func TestAlmaExportWindows(t *testing.T) {
 	}
 	byThread := map[string]runner.IngestEvent{}
 	for _, ev := range evs {
-		if ev.Type != domain.EventConversationWindow {
+		if ev.Type != domain.ConversationWindow {
 			t.Fatalf("type %s", ev.Type)
 		}
 		byThread[ev.Headers[domain.HeaderSessionID].(string)] = ev

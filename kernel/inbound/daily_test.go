@@ -174,10 +174,10 @@ func headers(t *testing.T, e *env, id, body string) {
 func TestDailyReviewSkipsJudgeAndLeavesOutOwnRuns(t *testing.T) {
 	cls := &spyClassifier{}
 	e := setupUnifiedJudgeEnv(t, cls, "", "")
-	ingestOne(t, e, "src_chats", "conversation", "win_owner", domain.EventConversationWindow, "planning")
+	ingestOne(t, e, "src_chats", "conversation", "win_owner", domain.ConversationWindow, "planning")
 	setHandling(t, e, "src_chats", domain.HandlingDailyReview)
 	headers(t, e, "win_owner", `{"Session-Id":"sess-owner"}`)
-	ingestOne(t, e, "src_chats", "conversation", "win_run", domain.EventConversationWindow, "batch")
+	ingestOne(t, e, "src_chats", "conversation", "win_run", domain.ConversationWindow, "batch")
 	headers(t, e, "win_run", `{"Session-Id":"sess-apa"}`)
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		r, err := proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunBackground, Target: "itm_x", TimeoutSec: 60},

@@ -302,7 +302,7 @@ func TestConversationWindowStripsAPAOwnBlocks(t *testing.T) {
 	}
 	for _, ev := range evs {
 		switch ev.Type {
-		case domain.EventConversationWindow:
+		case domain.ConversationWindow:
 			if len(ev.Messages) != 2 || ev.Messages[0].Text != "帮我把合同发给小王" || ev.Messages[1].Text != "<apa-x>我自己写的</apa-x>" {
 				t.Fatalf("window messages: %+v", ev.Messages)
 			}

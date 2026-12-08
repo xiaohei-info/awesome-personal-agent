@@ -438,9 +438,9 @@ const (
 	HandlingDailyReview = "daily_review"
 )
 
-// EventConversationWindow is the event type of a conversation window: the messages of one harness session over a
+// ConversationWindow is the event type of a conversation window: the messages of one harness session over a
 // stretch of time, carried in `items` (§9.2). Every harness exporter emits this one type.
-const EventConversationWindow = "conversation.window"
+const ConversationWindow = "conversation.window"
 
 // HeaderSessionID is the header a conversation window names its harness session in (§9.2): the kernel leaves out
 // windows of sessions that APA itself started (§9.3).
