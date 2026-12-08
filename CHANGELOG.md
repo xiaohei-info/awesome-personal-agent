@@ -2,6 +2,25 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.8
+
+Compared with 0.2.7:
+
+### Injection and plugins
+
+- **Closed XML content wrappers (`BREAKING`).** Every injected material block now renders as a closed XML element (`<apa-context>`, `<apa-followup item="…">`, `<apa-child-item>`, `<apa-resume>`) carrying the material-not-instructions notice in its `note` attribute, with tag-like `<apa-…` sequences inside the content escaped to `&lt;`. Follow-up messages carry their item id in the tag attribute instead of a separate header line, and `materials.json` / source-original headers carry the plain notice sentence without brackets. Built-in `injection` pack bumped to `1.1.0`. The bundled Alma and Hermes plugins strip both the new XML blocks and older bracketed blocks from captured turns.
+
+### Schedules and executors
+
+- **Cross-host task-type schedules (`run-task-remote-schedule`).** Scheduled task runs (briefs, weekly reviews, routines, goal rounds) can now execute on authorized executors on other machines without sending local APA credentials. The kernel packs the task instruction, material catalog, per-section material (within a 64 KB shared budget), and project guideline into the start prompt and writes back the returned structured report. Templates whose output revises materials stay local, and task runs now enforce the project's allowed-executors list (`task_refused`). Built-in `background-run` pack bumped to `2.2.0`.
+- **Selection-preview flag renamed (`BREAKING`).** `GET /executors?delegated=true` is now `GET /executors?cross_host=true`, and `apa executors --delegated` is now `apa executors --cross-host`.
+
+### Upgrade notes
+
+- No ledger structure change (still version 20) and no migration.
+- Update the installed Alma / Hermes plugin together with the binary so conversation capture strips the new `<apa-…>` wrapper blocks.
+- Scripts that preview cross-host executors with `--delegated` or `delegated=true` should switch to `--cross-host` or `cross_host=true`.
+
 ## 0.2.7
 
 Compared with 0.2.6:

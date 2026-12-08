@@ -8,6 +8,8 @@ The first public release. Compared with 0.1.1 it covers language (English by def
 
 ### Latest changes
 
+- **Closed XML injection wrappers and cross-host scheduled tasks.** Injected material blocks now use closed `<apa-…>` XML tags so hosts and models can parse boundaries cleanly; update the Alma or Hermes plugin alongside the upgrade so capture strips the new blocks. Scheduled task runs (briefs, weekly reviews, routines, goal rounds) can now run on authorized executors on other machines without local APA credentials, and `apa executors --delegated` (`?delegated=true`) is renamed to `--cross-host` (`?cross_host=true`). No ledger migration; see the 0.2.8 section of `CHANGELOG.md`.
+
 - **Larger guideline cap and unified overdue markers.** Project guidelines injected into runs now inline up to 64 KB (previously 32 KB), and remote runs that still exceed the cap receive the full text in `guideline.md` inside the run directory. In the Web UI, open items planned before today now show clear overdue highlighting on the Today, Items, Projects, and Detail pages (including narrow screens), matching the Calendar view's overdue count. Nothing to migrate; see the 0.2.7 section of `CHANGELOG.md`.
 
 - **Fixes on top of 0.2.5.** `apa source backlog list` works again for external keys: they list only the sources they were granted, each event trimmed to its level, and a source that was not granted is refused (403). The retention cleanup is no longer pushed back a day when the clock moves during the startup cleanup. 0.2.5 was never published as a Release, so 0.2.6 includes everything below. Nothing to migrate; see the 0.2.6 section of `CHANGELOG.md`.
