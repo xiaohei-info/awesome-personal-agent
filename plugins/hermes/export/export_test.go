@@ -63,7 +63,9 @@ func store(t *testing.T, path string, rows func(exec func(string, ...any))) {
 // keeps one answer per turn, and the windows are accepted by the kernel (§9.3).
 func TestHermesExportWindows(t *testing.T) {
 	home := t.TempDir()
-	ago := func(min int) float64 { return float64(time.Now().Add(-time.Duration(min)*time.Minute).UnixNano()) / 1e9 }
+	ago := func(min int) float64 {
+		return float64(time.Now().Add(-time.Duration(min)*time.Minute).UnixNano()) / 1e9
+	}
 	store(t, filepath.Join(home, "state.db"), func(ex func(string, ...any)) {
 		ex(`INSERT INTO sessions (id, source, title, started_at, last_activity_at) VALUES ('s_cli', 'cli', '发版', ?, ?), ('s_cron', 'cron', 'c', ?, ?), ('s_one', 'oneshot', 'o', ?, ?),
 			('s_run', 'cli', 'run', ?, ?)`, ago(90), ago(30), ago(90), ago(30), ago(90), ago(30), ago(90), ago(30))
