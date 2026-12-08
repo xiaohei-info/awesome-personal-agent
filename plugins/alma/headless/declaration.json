@@ -33,5 +33,6 @@
     "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75]},
     "exit_output": {"session_missing": ["Thread not found", "session_missing"]}
   },
-  "main_session": {}
+  "main_session": {},
+  "conversation_export": {"command": "alma-apa-export", "name": {"zh": "Alma 对话", "en": "Alma conversations"}}
 }

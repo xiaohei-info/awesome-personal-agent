@@ -119,7 +119,7 @@ func separate(base Declaration, c LegacyCard, dropped map[string]string) (Declar
 		return d, nil, err
 	}
 	opts := d.InstanceOptions
-	d.Harness, d.Base, d.Name, d.InstanceOptions, d.Executors, d.Selfcheck = c.ID, c.Harness, &Label{Zh: c.Name, En: c.Name}, nil, nil, nil
+	d.Harness, d.Base, d.Name, d.InstanceOptions, d.Executors, d.Selfcheck, d.ConversationExport = c.ID, c.Harness, &Label{Zh: c.Name, En: c.Name}, nil, nil, nil, nil
 	vals := map[string]string{}
 	for _, k := range slices.Sorted(maps.Keys(c.Values)) {
 		v := c.Values[k]

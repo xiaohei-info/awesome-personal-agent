@@ -26,6 +26,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
@@ -82,7 +83,7 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, core.Module, registry.Module, webhook.Module,
-		projects.Module, clock.Module, items.Module, runner.Module, rules.Module, proc.Module, materials.Module, search.Module} {
+		projects.Module, clock.Module, items.Module, runner.Module, rules.Module, proc.Module, materials.Module, search.Module, executors.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -98,6 +99,9 @@ func setup(t *testing.T) *env {
 	e.x = x
 	e.au = auth.New(e.clock)
 	if err := registry.Register(x, registry.Options{Bundled: []string{"fetch-feed"}, Declared: declared}); err != nil {
+		t.Fatal(err)
+	}
+	if err := executors.Register(x, executors.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	e.wh, err = webhook.New(webhook.Options{Store: st, Exec: x, Packs: fakePacks{}, Auth: e.au, Secrets: webhook.KeyFiles{Dir: e.keys, Auth: e.au}, Now: e.clock})
@@ -380,6 +384,51 @@ func TestCustomCommandsRejectedForTokensAcceptedInWeb(t *testing.T) {
 	}
 	if r := e.do(dlg, "PATCH", "/v1/sources/src_mail", `{"enabled":false}`); r.Code != 403 || r.code() != "tier_closed" {
 		t.Fatalf("delegate disabling a source is 3a, closed by default: %d %s", r.Code, r.Body)
+	}
+}
+
+// 一键开启对话导出器（§9.3）：GET /sources 只给 Web 本人列出已确认声明带的导出器，确认声明不登记来源；
+// 开启只认 Web 本人，命令取自声明，登记成每日回看的脚本来源，之后它是普通来源、不再列为待开启。
+func TestConversationExporterRoutes(t *testing.T) {
+	e := setup(t)
+	decl := `{"harness":"acme","headless":{"command":["acme","{prompt}"],"session":{"extract":"$.session_id"},"access":{"read":[]}},` +
+		`"conversation_export":{"command":"acme-apa-export","schedule":"30m"}}`
+	if _, err := e.x.Do(context.Background(), command.Request{Identity: command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb},
+		Level: authz.LevelWeb, Fresh: true}, Command: "executor.register", Input: json.RawMessage(decl)}); err != nil {
+		t.Fatal(err)
+	}
+	type list struct {
+		Sources   []domain.Source     `json:"sources"`
+		Exporters []registry.Exporter `json:"conversation_exporters"`
+	}
+	var got list
+	e.web("GET", "/v1/sources", "").into(&got)
+	if len(got.Sources) != 0 || len(got.Exporters) != 1 || got.Exporters[0].Command != "acme-apa-export" || got.Exporters[0].Schedule != "30m" || got.Exporters[0].Source != "" {
+		t.Fatalf("web list: %+v", got)
+	}
+	dlg := e.token(auth.Delegate)
+	if r := e.do(dlg, "GET", "/v1/sources", ""); strings.Contains(r.Body.String(), "conversation_exporters") {
+		t.Fatalf("exporters are for the owner on the Web only: %s", r.Body)
+	}
+	if r := e.do(dlg, "POST", "/v1/sources/conversation-export", `{"harness":"acme"}`); r.Code != 403 {
+		t.Fatalf("delegate enable: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"other"}`); r.Code != 404 {
+		t.Fatalf("no such exporter: %d %s", r.Code, r.Body)
+	}
+	r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"acme"}`)
+	var s domain.Source
+	r.into(&s)
+	if r.Code != 201 || s.ID != "src_acme_conversations" || s.Type != domain.SourceScript || s.HandlingMode != domain.HandlingDailyReview || s.Schedule != "30m" {
+		t.Fatalf("web enable: %d %s", r.Code, r.Body)
+	}
+	got = list{}
+	e.web("GET", "/v1/sources", "").into(&got)
+	if len(got.Sources) != 1 || got.Exporters[0].Source != s.ID {
+		t.Fatalf("after enabling: %+v", got)
+	}
+	if r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"acme"}`); r.Code != 409 {
+		t.Fatalf("enable twice: %d %s", r.Code, r.Body)
 	}
 }
 

@@ -1,9 +1,12 @@
 #!/bin/sh
 # Link the APA Hermes plugin (one plugin, name: apa) from <dir> (default: the directory of this script) into Hermes'
-# plugin directory as <plugins>/apa, printing the link it sets on stdout.
+# plugin directory as <plugins>/apa, and the conversation exporter hermes-apa-export into the bin directory
+# (${APA_HERMES_BIN_DIR:-$HOME/.local/bin}), printing each link it sets on stdout. The Hermes declaration names the
+# exporter by that stable name (conversation_export), so an upgrade does not change the declaration; the bin directory
+# must be on the PATH of the APA service.
 # Usage: install.sh [--if-linked] [<dir>]
 #   --if-linked  only re-point the link Hermes already has; with none, do nothing. deploy/launchd/update.sh uses this,
-#                so a host without the Hermes plugin is left untouched. An older install (seven links apa-core,
+#                so a host without the Hermes plugin is left untouched; a host with it also gets the exporter link. An older install (seven links apa-core,
 #                apa-inject, apa-capture, apa-receipt, apa-tools, apa-headless, apa-wake) counts as linked: its links are
 #                removed and replaced by the one apa link.
 # Hermes loads plugins when the gateway and Dashboard start: restart both after the link changes.
@@ -29,6 +32,10 @@ for link in $legacy; do
 done
 ln -sfn "$src" "$dst/apa"
 echo "$dst/apa"
+bin=${APA_HERMES_BIN_DIR:-$HOME/.local/bin}
+mkdir -p "$bin"
+ln -sfn "$src/export/hermes-apa-export" "$bin/hermes-apa-export"
+echo "$bin/hermes-apa-export"
 echo "Hermes plugin now points to $src: restart the Hermes gateway and Dashboard for it to take effect" >&2
 if [ -n "$legacy" ]; then
 	echo "Replaced the old apa-* links. Move your settings from plugins.entries.apa-core / apa-wake to plugins.entries.apa in Hermes' config.yaml and run: hermes plugins enable apa" >&2
