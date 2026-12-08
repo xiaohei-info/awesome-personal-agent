@@ -27,8 +27,7 @@ function server(init: { judge?: any; days?: number } = {}) {
   let probe: any = { subject: "judge_endpoint", status: "ok", code: "ok", why: "answered the built-in sample question in 820 ms", data: { elapsed_ms: 820, model: "model-b" } };
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
-    if (url === "/v1/projects") return json(200, { projects: [{ id: "p_chat", name: "聊天项目", capture: true, capture_outbound: null }, { id: "p_x", name: "不记聊天", capture: false }] });
-    if (url === "/v1/settings/projects/p_chat/capture-outbound" && method === "PUT") return puts.push({ capture: JSON.parse(init.body as string), csrf: (init.headers as Record<string, string>)?.["X-CSRF-Token"] ?? null }), json(200, { value: JSON.parse(init.body as string).value });
+    if (url === "/v1/projects") return json(200, { projects: [] });
     if (url === "/v1/health") return json(200, { healthy: true, signals: [{ id: "unjudged_backlog", ok: false, detail: { models_paused: 14, rejudge_days: days } }] });
     if (url === "/v1/sources") return json(200, { sources: [{ id: "s1", name: "甲来源", outbound: { local: "full", external: null } }, { id: "s2", name: "乙来源", outbound: { local: "full", external: "meta" } }, { id: "s3", name: "丙来源" }] });
     const body = init.body ? JSON.parse(init.body as string) : undefined;
@@ -189,22 +188,13 @@ describe("设置 › 模型", () => {
     expect(g.getByRole("link", { name: "在下面选" })).toHaveAttribute("href", "#endpoint-sources");
   });
 
-  it("模型端点能收哪些来源：每个来源一行、记聊天的项目一行，只在这里改（§14.14）", async () => {
+  it("模型端点能收哪些来源：每个来源一行，只在这里改（§14.14）", async () => {
     const s = server();
     mount(s.impl);
     const sec = await card("模型端点能收哪些来源");
     expect(await sec.findByRole("listitem", { name: "甲来源" })).toBeInTheDocument();
     expect(sec.getByRole("listitem", { name: "丙来源" })).toBeInTheDocument();
-    expect(sec.queryByRole("listitem", { name: "不记聊天" })).not.toBeInTheDocument();
-    const chat = within(sec.getByRole("listitem", { name: "聊天项目" }));
-    // 不预选、标「还没选」，选之前不能保存；保存只发 value，带 CSRF
-    const group = chat.getByRole("radiogroup", { name: "聊天内容发给外部模型时" });
-    expect(within(group).getAllByRole("radio").every((r) => !(r as HTMLInputElement).checked)).toBe(true);
-    expect(chat.getByText("还没选")).toBeInTheDocument();
-    expect(chat.getByRole("button", { name: "保存" })).toBeDisabled();
-    await userEvent.click(within(group).getByRole("radio", { name: "只有标题" }));
-    await userEvent.click(chat.getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(s.puts).toContainEqual({ capture: { value: "meta" }, csrf: "tok-1" }));
+    expect(sec.queryByRole("listitem", { name: "聊天项目" })).not.toBeInTheDocument();
   });
 
   it("flow-endpoint-config: 没配时有空状态；新配端点的位置没有预选，选之前不保存；取消配置发 null", async () => {
@@ -284,27 +274,5 @@ describe("设置 › 模型", () => {
     mount(server({ judge: null }).impl);
     await screen.findByRole("region", { name: "还没有配置模型端点" });
     expect(screen.queryByRole("switch")).toBeNull();
-  });
-
-  it("模型端点能收哪些来源：有内置 Inbox 时置顶带徽章，其他无仓库项目默认折叠", async () => {
-    const base = server();
-    const impl = (async (url: string, init?: RequestInit) => {
-      if (url === "/v1/projects") {
-        return json(200, {
-          projects: [
-            { id: "p_repo", name: "绑定仓库项目", capture: true, capture_outbound: null, repos: [{ remote: "git@h:a/b.git" }] },
-            { id: "p_misc", name: "零散无仓项目", capture: true, capture_outbound: null, repos: [] },
-            { id: "prj_inbox", name: "Inbox", system_role: "inbox", capture: true, capture_outbound: null, repos: [] },
-          ],
-        });
-      }
-      return base.impl(url, init);
-    }) as unknown as typeof fetch;
-    mount(impl);
-    const sec = await card("模型端点能收哪些来源");
-    const inboxRow = await sec.findByRole("listitem", { name: "Inbox" });
-    expect(inboxRow).toHaveTextContent("内置");
-    expect(sec.getByRole("listitem", { name: "绑定仓库项目" })).toBeInTheDocument();
-    expect(sec.getByText("其他未绑定仓库的项目（1）")).toBeInTheDocument();
   });
 });

@@ -144,7 +144,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     internal: { label: "服务出错" },
     models_paused: { label: "模型已暂停，先去设置里恢复" },
   },
-  sourceType: { pull: { label: "定时拉取" }, script: { label: "自定义脚本" }, webhook: { label: "外部送来" }, capture: { label: "对话捕获" } },
+  sourceType: { pull: { label: "定时拉取" }, script: { label: "自定义脚本" }, webhook: { label: "外部送来" }, capture: { label: "对话捕获（已停用）" } },
   disposition: { pending: { label: "处理中" }, attached: { label: "已并入事项" }, proposed: { label: "已成建议" }, ignored: { label: "已跳过" }, unjudged: { label: "还没筛" }, expired: { label: "已过期" }, digest: { label: "只进了简报" }, alerted: { label: "已直接提醒" }, reminded: { label: "已口头提醒" } },
   queueStatus: { queued: { label: "待处理" }, running: { label: "处理中" }, done: { label: "已处理" } },
   // 之后会不会自动判断随运行配置，提示由 strings.ts:rejudgeHint 给，不写死在这里。
@@ -204,7 +204,6 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     other_alerts: { label: "其他告警" },
     stalled_delegations: { label: "委派久无回音" },
     clock_lag: { label: "定时器迟到" },
-    capture_failures: { label: "聊天没记下" },
   },
   rejectReason: {
     hard_line: { label: "只有你本人能做" },
@@ -227,7 +226,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     purge: { label: "物理删除", hint: "彻底删除事项、材料及其来源事件，删了找不回来" },
   },
   fixedRule: {
-    runs_not_captured: { label: "Agent 后台运行里的对话不会被记成新的来源事件" },
+    runs_not_captured: { label: "Agent 后台运行里的对话不进每日回看" },
     done_needs_evidence: { label: "报「完成」要有依据：交给别人做的事写明结果即可，其他事项要带 PR、提交或链接" },
     same_account_host: { label: "它和 APA 在同一台电脑上运行时，有终端就能直接碰到数据文件" },
   },
@@ -566,7 +565,7 @@ const en: typeof zh = {
     internal: { label: "Server error" },
     models_paused: { label: "Models are paused; resume them in settings" },
   },
-  sourceType: { pull: { label: "Scheduled pull" }, script: { label: "Custom script" }, webhook: { label: "Pushed in" }, capture: { label: "Chat capture" } },
+  sourceType: { pull: { label: "Scheduled pull" }, script: { label: "Custom script" }, webhook: { label: "Pushed in" }, capture: { label: "Chat capture (retired)" } },
   disposition: { pending: { label: "In progress" }, attached: { label: "Added to an item" }, proposed: { label: "Became a proposal" }, ignored: { label: "Skipped" }, unjudged: { label: "Not judged yet" }, expired: { label: "Expired" }, digest: { label: "Brief only" }, alerted: { label: "Alerted directly" }, reminded: { label: "Mentioned only" } },
   queueStatus: { queued: { label: "Queued" }, running: { label: "Processing" }, done: { label: "Processed" } },
   unjudgedReason: {
@@ -625,7 +624,6 @@ const en: typeof zh = {
     other_alerts: { label: "Other alerts" },
     stalled_delegations: { label: "Delegations gone quiet" },
     clock_lag: { label: "Timers running late" },
-    capture_failures: { label: "Chats not noted" },
   },
   rejectReason: {
     hard_line: { label: "Only you can do this" },
@@ -648,7 +646,7 @@ const en: typeof zh = {
     purge: { label: "Permanent deletion", hint: "Delete items, materials and their source events for good" },
   },
   fixedRule: {
-    runs_not_captured: { label: "Chats inside background runs are not recorded as new source events" },
+    runs_not_captured: { label: "Conversations inside background runs are left out of the daily review" },
     done_needs_evidence: { label: "Reporting done needs a basis: for handed-over work the written result is enough; other items need a PR, commit or link" },
     same_account_host: { label: "When it runs on the same computer as APA, a terminal can reach the data files directly" },
   },

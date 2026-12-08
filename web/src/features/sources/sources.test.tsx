@@ -19,7 +19,7 @@ interface Rj { run_id: string; line: number; reason: string; raw: string; at: st
 interface Ev { score?: number; id: string; type: string; subject?: string; occurred_at: string; disposition: string; queue?: string; queue_level?: string; item?: string; unjudged_reason?: string }
 
 interface Models { judge?: boolean; paused?: boolean }
-function backend(o: { createItem?: boolean; captures?: Src[]; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number } } = {}) {
+function backend(o: { createItem?: boolean; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number } } = {}) {
   const sources = o.sources ?? [];
   const events = o.events ?? [];
   const ingests = o.ingests ?? [];
@@ -65,7 +65,7 @@ function backend(o: { createItem?: boolean; captures?: Src[]; projects?: { id: s
       if (!cmd.endsWith("apple-pim-source")) return json(200, { name: null });
       return json(200, { name: u.searchParams.get("source_type") === "calendar" ? { zh: "Apple 日历", en: "Apple Calendar" } : { zh: "Apple 邮件", en: "Apple Mail" } });
     }
-    if (u.pathname === "/v1/sources" && method === "GET") return json(200, { sources, capture_sources: o.captures, create_item_allowed: o.createItem ?? false });
+    if (u.pathname === "/v1/sources" && method === "GET") return json(200, { sources, create_item_allowed: o.createItem ?? false });
     if (u.pathname === "/v1/sources" && method === "POST") {
       if (o.webOnly) return err(403, "web_only", "custom commands can only be registered in the Web UI");
       if (body.outbound) return err(403, "web_only", "outbound is not part of the source registration");
@@ -94,7 +94,7 @@ function backend(o: { createItem?: boolean; captures?: Src[]; projects?: { id: s
     }
     const p = u.pathname.match(/^\/v1\/sources\/([^/]+)(\/.*)?$/);
     if (p) {
-      const s = [...sources, ...(o.captures ?? [])].find((x) => x.id === decodeURIComponent(p[1]));
+      const s = sources.find((x) => x.id === decodeURIComponent(p[1]));
       if (!s) return err(404, "not_found", "source not found");
       if (!p[2] && method === "PATCH") {
         if ("enabled" in body) s.enabled = body.enabled;
@@ -438,30 +438,32 @@ describe("只口头提醒（§9.3）", () => {
     }
   });
 
-  it("对话捕获来源按项目称呼列出，同样能设只口头提醒", async () => {
-    const b = backend({ sources: [], projects: [{ id: "prj_a", name: "家务" }], captures: [{ id: "capture:prj_a", name: "", type: "capture", enabled: true, handling_mode: "normal" }] });
+  it("每日回看：任何来源都能选，列表上标出来，PATCH 只带 handling_mode", async () => {
+    const b = backend({ sources: [rss] });
     mount(b.impl);
-    const li = await row("对话捕获 · 家务");
-    expect(li.queryByRole("switch")).not.toBeInTheDocument();
+    const li = await row("新闻订阅");
     await userEvent.click(li.getByRole("button", { name: "详情" }));
-    await userEvent.click(within(await li.findByRole("group", { name: "处理方式" })).getByRole("button", { name: "只口头提醒" }));
-    await waitFor(() => expect(b.calls.find((c) => c.method === "PATCH")).toMatchObject({ path: "/v1/sources/capture%3Aprj_a", body: { handling_mode: "remind_only" } }));
+    await userEvent.click(within(await li.findByRole("group", { name: "处理方式" })).getByRole("button", { name: "每日回看" }));
+    await waitFor(() => expect(b.calls.find((c) => c.method === "PATCH")).toMatchObject({ path: "/v1/sources/src_rss", body: { handling_mode: "daily_review" } }));
+    const daily = backend({ sources: [{ ...rss, handling_mode: "daily_review" }] });
+    mount(daily.impl);
+    expect((await screen.findAllByText("每日回看")).length).toBeGreaterThan(0);
   });
 });
 
 describe("直接立项（§9.3）", () => {
   it("处理消息的 Agent 没开「替我拍板」时置灰并说明；开了才能选，PATCH 只带 handling_mode", async () => {
-    const closed = backend({ sources: [], projects: [{ id: "prj_a", name: "家务" }], captures: [{ id: "capture:prj_a", name: "", type: "capture", enabled: true, handling_mode: "normal" }] });
+    const closed = backend({ sources: [rss] });
     const view = mount(closed.impl);
-    let li = await row("对话捕获 · 家务");
+    let li = await row("新闻订阅");
     await userEvent.click(li.getByRole("button", { name: "详情" }));
     expect(within(await li.findByRole("group", { name: "处理方式" })).getByRole("button", { name: "直接立项" })).toBeDisabled();
     expect(li.getByText(/要开「替我拍板」才能直接立项/)).toBeInTheDocument();
     view.unmount();
 
-    const open = backend({ createItem: true, sources: [], projects: [{ id: "prj_a", name: "家务" }], captures: [{ id: "capture:prj_a", name: "", type: "capture", enabled: true, handling_mode: "normal" }] });
+    const open = backend({ createItem: true, sources: [rss] });
     mount(open.impl);
-    li = await row("对话捕获 · 家务");
+    li = await row("新闻订阅");
     await userEvent.click(li.getByRole("button", { name: "详情" }));
     await userEvent.click(within(await li.findByRole("group", { name: "处理方式" })).getByRole("button", { name: "直接立项" }));
     await waitFor(() => expect(open.calls.find((c) => c.method === "PATCH")).toMatchObject({ body: { handling_mode: "create_item" } }));

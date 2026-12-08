@@ -14,7 +14,6 @@ import { strings } from "./strings";
 import { PROJECT_STATUS } from "../../app/ids";
 import { Pick, Val } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
-import { ScopeRadios } from "../sources/Outbound";
 import { GuidelineCard } from "./GuidelineCard";
 
 // 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、
@@ -31,10 +30,6 @@ export interface Project {
   allowed_executors: string[] | null;
   /** 按机器或宿主匹配的名单（§14.7）；与 allowed_executors 任一命中即允许。 */
   allowed_executor_match?: Match[];
-  /** 只读：新建恒为开启、没有开关；仍可经 API 关掉，关掉的项目不在「设置 › 模型」里列外发范围。 */
-  capture?: boolean;
-  /** 对话增量送外部模型的范围；null 为还没选，没有缺省值（§6.5、§14.14）。 */
-  capture_outbound?: string | null;
   /** 系统角色标记（如 "inbox"）；外部不可写入（§6.5）。 */
   system_role?: string;
 }
@@ -210,29 +205,6 @@ function EditForm({ p, onSaved }: { p: Project; onSaved: (p: Project) => void })
       <button type="submit">{t.saveProject}</button>
       {error != null && <ErrorNote error={error} />}
     </form>
-  );
-}
-
-/** 从聊天里记下的内容发给外部模型时送多少：PUT /settings/projects/{id}/capture-outbound {value}，只 Web；不预选。
- * 在「设置 › 模型」的「模型端点能收哪些来源」里编辑（§14.14），项目页不再逐个配。 */
-export function CaptureOutbound({ p, onSaved }: { p: Project; onSaved: (p: Project) => void }) {
-  const t = useT(strings);
-  const { api } = useSession();
-  const { error, run } = useAct();
-  const saved = p.capture_outbound ?? null;
-  const [draft, setDraft] = useState<string | null>(saved);
-  const save = () =>
-    run(async () => {
-      const r = await api.put<{ value: string | null }>(`/settings/projects/${p.id}/capture-outbound`, { value: draft });
-      onSaved({ ...p, capture_outbound: r.value });
-    });
-  return (
-    <section className="panel" aria-label={t.captureOut}>
-      <ScopeRadios name={`${p.id}-capture`} legend={t.captureOut} value={draft} onChange={setDraft} />
-      {saved === null && <span className="badge warn">{t.notChosen}</span>}{" "}
-      <button type="button" disabled={draft === saved} onClick={() => void save()}>{t.save}</button>
-      {error != null && <ErrorNote error={error} />}
-    </section>
   );
 }
 

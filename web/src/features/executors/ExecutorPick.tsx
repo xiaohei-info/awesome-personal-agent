@@ -19,7 +19,7 @@ export interface Executor {
   disabled?: boolean;
 }
 export interface ExecutorView { executors: Executor[]; selected?: { executor: string; source: string; reason?: string } }
-export type Runner = "task" | "main_session" | "source_batch";
+export type Runner = "task" | "main_session" | "source_batch" | "daily_review";
 
 /** 执行者的显示名：有标签用标签；与 Agent 同名的那一个（声明没列执行者时内核建的）用 Agent 的名字。 */
 export const executorName = (e: Pick<Executor, "id" | "label" | "agent" | "harness">) => e.label || (e.id === e.harness && e.agent) || e.id;

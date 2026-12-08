@@ -22,6 +22,8 @@ function server(sp: Record<string, unknown> = {}) {
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     if (url === "/v1/projects") return json(200, { projects: [] });
+    if (url === "/v1/executors?runner=daily_review") return json(200, { executors: [{ id: "ops", kind: "external-cli", harness: "hermes", label: "值班助手", agent: "Hermes" }], selected: { executor: "ops", source: "default" } });
+    if (url === "/v1/packs/inbound-triage/prompts/daily-review") return json(200, { body: "内置回看说明" });
     if (url === "/v1/executors?runner=source_batch") {
       return json(200, {
         executors: [
@@ -40,7 +42,7 @@ function server(sp: Record<string, unknown> = {}) {
     if (url === "/v1/settings/source-pipeline" && method === "PUT") {
       const body = JSON.parse(init.body as string);
       puts.push({ url, body });
-      doc = { version: ++version, source_pipeline: body.source_pipeline };
+      doc = { ...doc, ...body, version: ++version }; // PUT 只替换体里出现的段
       return json(200, doc);
     }
     if (url === "/v1/settings/judgment" && method === "GET") return json(200, { version, bands, shadow: [], spot_check: { per_brief: 5 } });
@@ -128,6 +130,23 @@ describe("设置 › 来源处理", () => {
     await userEvent.selectOptions(pick, "ops");
     expect(within(card).getByRole("link", { name: "去看这个执行者" })).toHaveAttribute("href", "/executors/ops");
     await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ source_pipeline: { batch_size: 10, executor: "ops" } }));
+  });
+
+  it("每日回看：开关、开始时刻、每批条数与执行者只存 daily_review 段，来源处理的设置不动", async () => {
+    const s = server({ batch_size: 10 });
+    open(s.impl);
+    const card = await screen.findByRole("region", { name: "什么时候回看" });
+    const at = within(card).getByLabelText("每天几点开始");
+    expect(at).toHaveValue("05:00");
+    await userEvent.click(within(card).getByLabelText("暂停（对话先留着）"));
+    await userEvent.clear(at);
+    await userEvent.type(at, "06:30");
+    await blur();
+    await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ daily_review: { paused: true, at: "06:30", max_batch: 20 } }));
+    const who = await screen.findByRole("region", { name: "谁来回看" });
+    await userEvent.selectOptions(await within(who).findByRole("combobox"), "ops");
+    await waitFor(() => expect(s.puts.at(-1)?.body).toEqual({ daily_review: { paused: true, at: "06:30", max_batch: 20, executor: "ops" } }));
+    expect(await screen.findByDisplayValue("内置回看说明")).toBeInTheDocument();
   });
 
   it("本人身份单独保存，不混进判断标准", async () => {

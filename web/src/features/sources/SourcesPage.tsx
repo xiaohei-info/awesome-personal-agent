@@ -7,7 +7,7 @@ import { useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
 import { Val } from "../../app/values";
 import { useRaw } from "../../app/raw";
-import { forgetNames, useNames } from "../../app/names";
+import { forgetNames } from "../../app/names";
 import { rejudgeDays } from "../../app/status";
 import { strings } from "./strings";
 import { ago, period, when, type Source } from "./shared";
@@ -158,17 +158,6 @@ function Detail({ source, createItem, rejudgeDays, add, onChooseOutbound, onSave
   );
 }
 
-/** 对话捕获的内部来源：只有处理方式可设，名字按项目称呼。 */
-function CaptureDetail({ source, createItem, onSaved }: { source: Source; createItem: boolean; onSaved: () => void }) {
-  const t = useT(strings);
-  return (
-    <section role="region" aria-label={t.detail(source.name)} className="panel">
-      <HandlingMode source={source} createItem={createItem} onSaved={onSaved} />
-      <RecentMessages source={source.id} />
-    </section>
-  );
-}
-
 /** 消息来源：来源列表；/sources/events/:id 是一条消息的处理经过。 */
 export function SourcesPage() {
   return (
@@ -183,9 +172,7 @@ function SourcesHome() {
   const t = useT(strings);
   const { api } = useSession();
   const [sources, setSources] = useState<Source[] | null>(null);
-  const [captures, setCaptures] = useState<Source[]>([]);
   const [createItem, setCreateItem] = useState(false);
-  const nameOf = useNames("source");
   const [error, setError] = useState<unknown>(null);
   const [params] = useSearchParams(); // 挂靠消息的「加入可读名单」带 ?open=<来源>&add=<发件人>
   const [selected, setSelected] = useState<string | null>(params.get("open"));
@@ -198,10 +185,9 @@ function SourcesHome() {
 
   const load = useCallback(
     () =>
-      api.get<{ sources: Source[]; capture_sources?: Source[]; create_item_allowed?: boolean }>("/sources").then(
+      api.get<{ sources: Source[]; create_item_allowed?: boolean }>("/sources").then(
         (r) => {
           setSources(r.sources);
-          setCaptures(r.capture_sources ?? []);
           setCreateItem(r.create_item_allowed ?? false);
         },
         (e) => setError(e),
@@ -246,7 +232,8 @@ function SourcesHome() {
   );
   const reminding = (s: Source) =>
     (s.handling_mode === "remind_only" && <span className="badge">{t.handlingRemind}</span>) ||
-    (s.handling_mode === "create_item" && <span className="badge">{t.handlingCreate}</span>);
+    (s.handling_mode === "create_item" && <span className="badge">{t.handlingCreate}</span>) ||
+    (s.handling_mode === "daily_review" && <span className="badge">{t.handlingDaily}</span>);
   const waiting = backlog?.outbound_unset ?? 0;
   const total = backlog?.count ?? 0;
   const ignoreAll = total > 0 && (
@@ -270,7 +257,7 @@ function SourcesHome() {
       <section role="region" aria-label={t.list}>
         {sources === null ? (
           error === null && <Skeleton label={t.loading} />
-        ) : sources.length === 0 && captures.length === 0 ? (
+        ) : sources.length === 0 ? (
           <EmptyState title={t.none} action={
             <button
               className="primary"
@@ -295,16 +282,6 @@ function SourcesHome() {
                 {selected === s.id && <Detail key={rev} source={s} createItem={createItem} add={s.id === params.get("open") ? params.get("add") ?? undefined : undefined} rejudgeDays={backlog?.rejudgeDays} onChooseOutbound={chooseOutbound} onSaved={() => void load()} />}
               </li>
             ))}
-            {captures.map((c) => {
-              const s = { ...c, name: nameOf(c.id) };
-              return (
-                <li key={s.id} id={`source-${s.id}`} aria-label={s.name}>
-                  <span aria-hidden="true">{"\ud83d\udcac"}</span> <strong>{s.name}</strong> {reminding(s)}
-                  <div role="group" aria-label={t.ops(s.name)} className="ops">{detailsButton(s.id)}</div>
-                  {selected === s.id && <CaptureDetail source={s} createItem={createItem} onSaved={() => void load()} />}
-                </li>
-              );
-            })}
           </ul>
         )}
       </section>

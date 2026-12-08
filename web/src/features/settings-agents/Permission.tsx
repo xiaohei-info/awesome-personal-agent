@@ -28,7 +28,6 @@ interface Limits {
   short_runs: number;
   chain_depth: number;
   trusted_only: boolean;
-  capture_off: number;
   fixed_rules: string[];
   denied_week: number;
   denied: { at: string; object: string; group: string; code: string; reason: string; exit: number; web_url?: string }[];
@@ -171,7 +170,6 @@ function LimitsList({ l }: { l: Limits }) {
     [t.runs, t.runsLine(l.long_runs, l.short_runs), "/settings/agents"],
     [t.chain, t.chainLine(l.chain_depth), "/settings/agents"],
     [t.messages, l.trusted_only ? t.trustedOnly : t.allMessages, "#permissions"],
-    [t.capture, t.captureLine(l.capture_off), "/projects"],
   ];
   return (
     <section aria-label={t.others} className="panel stack">

@@ -15,8 +15,6 @@ export interface Signal {
   /** receipt_failures 的逐条原因（api/health.ReceiptRejection）：命令、退出码、原因码、凭据。 */
   receipts?: { object: string; command: string; exit: number; code?: string; reason?: string; credential: string }[];
   /** other_alerts 的逐条通知：动作没能完成的类别码、机制参数与受影响的事项（dropped：规则建的那一份已作废）。 */
-  /** capture_failures 按原因类别汇总（api/health.CaptureRow）：类别、次数、最近一次的时间、项目 id；不含对话内容与凭据。 */
-  captures?: { class: string; count: number; last_at: string; project?: string }[];
   notices?: { object: string; rule?: string; code?: string; params?: Record<string, string>; item?: string; dropped?: boolean }[];
   /** chain_trips 的逐条熔断（api/health.TripRow）：被拦下的对象（没有对象的命令是命令名）、命令、发出它的运行。 */
   trips?: { object: string; command?: string; run?: string }[];
@@ -156,9 +154,6 @@ export function rowsOf(s: Signal): Row[] {
     }
     case "clock_lag":
       return [row("lag", false, s.count)];
-    case "capture_failures":
-      // 无项目归属已统一兜底进入内置 Inbox；此处保留的均为捕获被关闭或插件/内核故障，都要你处理。
-      return (s.captures ?? []).map((x) => ({ ...row("capture", true, x.count, "/projects"), code: x.class, params: { at: x.last_at } }));
     default:
       return [row("unknown:" + s.id, true, s.count)];
   }

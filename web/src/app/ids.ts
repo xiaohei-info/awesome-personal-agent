@@ -47,6 +47,7 @@ export const ERROR_CODE = [
 export const GENERIC_ERROR: readonly string[] = ["invalid_request", "conflict", "internal"];
 
 /** 来源类型：kernel/domain/entities.go SourceType */
+/** "capture" is the retired chat capture: history only (§9.3). */
 export const SOURCE_TYPE = ["pull", "script", "webhook", "capture"] as const;
 /** 来源事件处置：kernel/domain/entities.go Disposition */
 export const DISPOSITION = ["pending", "attached", "proposed", "ignored", "unjudged", "expired", "digest", "alerted", "reminded"] as const;
@@ -99,7 +100,7 @@ export const SPOT_RESULT = ["should_see", "correct"] as const;
 /** 健康信号：api/health/health.go 的 sig(...) */
 export const HEALTH_SIGNAL = [
   "source_failures", "outcall", "delivery_backlog", "chain_trips", "agentsmd_drift", "pack_rejections", "model_unavailable",
-  "unjudged_backlog", "rule_fallbacks", "receipt_failures", "other_alerts", "stalled_delegations", "clock_lag", "capture_failures",
+  "unjudged_backlog", "rule_fallbacks", "receipt_failures", "other_alerts", "stalled_delegations", "clock_lag",
 ] as const;
 /** 自检项：kernel/doctor/report.go Order */
 export const DOCTOR_CHECK = ["data_dir", "config", "tier", "model_endpoint", "sources", "packs", "host_plugin", "overlaps", "channels", "secrets", "connections", "authz"] as const;

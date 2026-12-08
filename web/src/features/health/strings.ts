@@ -49,7 +49,7 @@ const zh = {
   fallbacks: (n: number) => `${n} 条规则内容变了，已退回试运行`,
   receipts: (n: number) => `Agent 交回的结果被拒了 ${n} 次`,
   receiptOne: (who: string, cmd: string, why: string) => `${who}${cmd}被拒：${why}`,
-  receiptCmd: { "delegate.report": "交回结果", "inbound.capture": "记下对话里的事" } as Record<string, string>,
+  receiptCmd: { "delegate.report": "交回结果" } as Record<string, string>,
   receiptNoReason: "原因没有记下（升级前的记录），去操作记录看",
   receiptImpact: "结果没有落账，事项没被修改",
   goTier: "去放开它的档位",
@@ -62,10 +62,6 @@ const zh = {
   noticeUnknown: "有一步没完成，原因见操作记录",
   stalled: "派出去超过 24 小时没回音",
   lag: (n: number) => `${n} 个定时迟到了；常发生时检查主机是否休眠`,
-  captureLine: (cls: string, n: number, at: string) =>
-    `${({ capture_disabled: "项目的聊天记录被关掉了，没有记下", kernel_unreachable: "插件连不上 APA，聊天没送出去",
-      no_credentials: "插件没有可用的凭据，聊天没送出去", kernel_refused: "APA 拒绝了插件送来的聊天", plugin_error: "插件自己出错，聊天没送出去" } as Record<string, string>)[cls] ?? "聊天没能记下"}（近 24 小时 ${n} 次，最近 ${new Date(at).toLocaleString("zh-CN")}）`,
-  captureFix: (_cls: string): string => "去看项目",
   unknown: (n: number) => `${n} 处问题`,
   // 影响
   sourceImpact: "这个来源的新消息进不来",
@@ -117,7 +113,6 @@ const zh = {
     notice: "这件事之后还没被处理过；处理过、或 24 小时后消失",
     others: "这件事之后还没被处理过；处理过、或 24 小时后消失",
     stalled: "很久没有回报或进展；执行者回报或有新进展后消失",
-    capture: "24 小时内有过这类失败；之后 24 小时没有新的就消失",
   } as Record<string, string>,
 };
 
@@ -166,7 +161,7 @@ const en: typeof zh = {
   fallbacks: (n) => `${n} rules changed and went back to trial`,
   receipts: (n) => `Results from an Agent were rejected ${n} times`,
   receiptOne: (who, cmd, why) => `${who}: ${cmd} was rejected — ${why}`,
-  receiptCmd: { "delegate.report": "handing back a result", "inbound.capture": "noting something from chat" },
+  receiptCmd: { "delegate.report": "handing back a result" },
   receiptNoReason: "no reason was recorded (older record); see the activity log",
   receiptImpact: "Nothing was recorded; the item was not changed",
   goTier: "Open its tier",
@@ -179,10 +174,6 @@ const en: typeof zh = {
   noticeUnknown: "A step didn't finish; see the audit log for why",
   stalled: "Handed out over 24 hours ago with no reply",
   lag: (n) => `${n} timers fired late; if it keeps happening, check machine sleep`,
-  captureLine: (cls, n, at) =>
-    `${({ capture_disabled: "Chat capture is off for the project, so it was not noted", kernel_unreachable: "The plugin could not reach APA; the chat was not sent",
-      no_credentials: "The plugin has no usable credential; the chat was not sent", kernel_refused: "APA refused what the plugin sent", plugin_error: "The plugin failed itself; the chat was not sent" } as Record<string, string>)[cls] ?? "A chat could not be noted"} (${n} in the last 24 hours, latest ${new Date(at).toLocaleString("en-US")})`,
-  captureFix: () => "See the project",
   unknown: (n) => `${n} problems`,
   sourceImpact: "New messages from it can't get in",
   notDone: "It didn't get done",
@@ -231,7 +222,6 @@ const en: typeof zh = {
     notice: "Not handled since; gone once handled, or after 24 hours",
     others: "Not handled since; gone once handled, or after 24 hours",
     stalled: "No report or progress for a long time; gone with the next report or progress",
-    capture: "This kind of failure happened in the last 24 hours; gone after 24 hours without a new one",
   } as Record<string, string>,
 };
 
