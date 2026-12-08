@@ -31,7 +31,7 @@ function Row({ x, onDone }: { x: Exporter; onDone: () => void }) {
   const { api } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const name = x.name?.[lang] ?? t.exporterName(x.agent[lang]);
+  const name = (x.name ?? x.agent)[lang]; // 与服务端登记的来源名同一兜底：没写导出器名就用声明的名字
   const p = period(x.schedule);
   const enable = async () => {
     setBusy(true);
@@ -40,8 +40,9 @@ function Row({ x, onDone }: { x: Exporter; onDone: () => void }) {
       await api.post("/sources/conversation-export", { harness: x.harness });
     } catch (e) {
       setError(e);
-      setBusy(false);
       return;
+    } finally {
+      setBusy(false);
     }
     toast(t.exportEnabled(name));
     onDone();
@@ -53,7 +54,7 @@ function Row({ x, onDone }: { x: Exporter; onDone: () => void }) {
       <span className="sub">{p ? t.every(p.n, t.units[p.unit]) : x.schedule}</span>{" "}
       <code>{x.command}</code>
       {x.description && <p className="sub">{x.description[lang]}</p>}
-      <div className="ops">
+      <div className="ops" role="group">
         <button className="primary" disabled={busy} onClick={() => void enable()}>{t.exportEnable}</button>
       </div>
       {error !== null && <ErrorNote error={error} />}

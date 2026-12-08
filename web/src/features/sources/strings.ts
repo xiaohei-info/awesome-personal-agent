@@ -29,7 +29,6 @@ const zh = {
   // 一键开启对话回看（§9.3）：已确认的 Agent 能导出你和它的对话
   exportersTitle: "可以回看的对话",
   exportersLede: "这些 Agent 能把你和它的对话交给 APA。开启后每天回看一次，找漏记的事。",
-  exporterName: (agent: string) => `${agent} 对话`,
   exportEnable: "开启每日回看",
   exportEnabled: (name: string) => `已开启每日回看：${name}`,
   // 外发范围（§14.14）
@@ -210,7 +209,6 @@ const en: typeof zh = {
   addFirst: "Add your first source",
   exportersTitle: "Conversations to review",
   exportersLede: "These Agents can hand your conversations with them to APA. Turn one on and APA looks them over once a day for anything missed.",
-  exporterName: (agent) => `${agent} conversations`,
   exportEnable: "Turn on daily review",
   exportEnabled: (name) => `Daily review on: ${name}`,
   toLocal: "To models on my machine",

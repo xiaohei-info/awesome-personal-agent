@@ -71,7 +71,7 @@ function backend(o: { exporters?: Exporter[]; exportRefused?: boolean; createIte
       if (o.exportRefused) return err(409, "conflict", "source src_mine already runs this conversation exporter");
       const x = o.exporters!.find((e) => e.harness === body.harness)!;
       x.source = x.source_id;
-      sources.push({ id: x.source_id, name: x.name!.zh, type: "script", command: x.command, schedule: x.schedule, enabled: true, handling_mode: "daily_review" });
+      sources.push({ id: x.source_id, name: (x.name ?? x.agent).zh, type: "script", command: x.command, schedule: x.schedule, enabled: true, handling_mode: "daily_review" });
       return json(201, sources[sources.length - 1]);
     }
     if (u.pathname === "/v1/sources" && method === "POST") {
@@ -253,6 +253,14 @@ describe("一键开启对话回看（§9.3）", () => {
     await waitFor(() => expect(b.calls.find((c) => c.method === "POST")).toMatchObject({ path: "/v1/sources/conversation-export", body: { harness: "alma" }, csrf: "tok-1" }));
     expect(await (await row("Alma 对话")).findByText("每日回看")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "可以回看的对话" })).not.toBeInTheDocument();
+  });
+
+  it("声明没写导出器名：待开启行与登记出的来源都用声明的名字，与服务端同一兜底", async () => {
+    const b = backend({ exporters: [{ ...alma(), name: undefined }] });
+    mount(b.impl);
+    const r = within(await screen.findByRole("listitem", { name: "Alma" }));
+    await userEvent.click(r.getByRole("button", { name: "开启每日回看" }));
+    expect(await (await row("Alma")).findByText("每日回看")).toBeInTheDocument();
   });
 
   it("已经开启（或以前手工登记过）的不再显示待开启", async () => {
