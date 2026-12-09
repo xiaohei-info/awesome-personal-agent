@@ -2,6 +2,25 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.11
+
+Compared with 0.2.10:
+
+### Daily conversation review
+
+- **Standalone built-in scheduled feature (`BREAKING`, #653).** Daily conversation review moves out of "Sources" handling modes and "Settings › Source handling" onto the **Schedules** page (`/briefs/schedule`) alongside Daily Brief and Weekly Review, with an editable prompt that can be restored to default. Confirmed Agents that declare a conversation exporter (`conversation_export`) now enable daily conversation review by default, and `conversation.window` events route into the daily queue automatically. Removed the 20-window per-run cap (`max_batch`); each scheduled run paginates through all due windows via `apa source daily-queue` (`apa_source_daily_queue`), records each outcome as it goes, and pushes one consolidated summary.
+
+### Background runs and triage
+
+- **External run reconnect resilience and explicit reattach (#650).** When a launch fails with `not_started` and `headless.await` is configured, APA verifies and continues waiting with backoff instead of settling the run as failed. Detached, `failed`, `interrupted`, or `timeout` Agent background runs with `headless.await` can now be explicitly reopened and reattached via `apa run reattach` (`POST /runs/{id}/reattach`).
+- **Distinguish external PR merge/close notices in triage (#651).** `triage-screen` now distinguishes open-source or external pull request merge/close notifications from owned tasks when deciding whether an inbound event needs handling.
+- **Carry completion evidence on Web delegation acceptance.** Accepting a completed item in the Web UI (Items and Decisions pages) now passes completion evidence to the underlying delegation.
+
+### Upgrade notes
+
+- No ledger structure change (still version 22) and no database migration.
+- Reinstall the bundled Alma or Hermes plugin if you use its `apa_source_daily_queue` tool (plugin tools increased from 34 to 35).
+
 ## 0.2.10
 
 Compared with 0.2.9:
