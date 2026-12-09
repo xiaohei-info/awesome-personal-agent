@@ -430,7 +430,8 @@ type Declaration struct {
 	MainSession *MainSession        `json:"main_session,omitempty"`
 	Executors   []Executor          `json:"executors,omitempty"`
 	Selfcheck   *Selfcheck          `json:"selfcheck,omitempty"`
-	// ConversationExport 是这个宿主带的对话导出器（附录 A.2）。确认声明不登记来源：本人在 Web 来源页点开启时才按它登记（§9.3）。
+	// ConversationExport is the harness's conversation exporter (Appendix A.2). Once the declaration is confirmed, APA
+	// automatically registers and enables it as a script source if no source already runs it (§9.3).
 	ConversationExport *ConversationExport `json:"conversation_export,omitempty"`
 }
 

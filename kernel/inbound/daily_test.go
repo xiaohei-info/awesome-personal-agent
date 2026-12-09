@@ -11,7 +11,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -55,20 +54,21 @@ func settleRun(t *testing.T, e *env, id string) {
 	}
 }
 
-// The daily queue (§9.3): events wait until the daily start time; a run takes only those recorded before it, at most
-// max_batch, one run at a time; the source batch never takes them; the prompt carries metadata only.
-func TestDailyReviewRunsAfterStartTimeInBoundedRuns(t *testing.T) {
+// The daily queue (§9.3): events wait until the daily start time; ONE run per day claims every window recorded before
+// that time with no batch-size cap; the Agent paginates via `apa source daily-queue`; late windows wait for tomorrow;
+// the source batch never takes daily events; the prompt carries no conversation text.
+func TestDailyReviewRunsOncePerDayWithoutBatchCap(t *testing.T) {
 	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	q, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
-	setDailyReview(t, e, policy.DailyReview{At: "05:00", MaxBatch: 2})
+	setDailyReview(t, e, policy.DailyReview{At: "05:00"})
 	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local)
 	e.now = day.Add(6 * time.Hour) // 06:00: after today's start
-	for _, id := range []string{"win_1", "win_2", "win_3"} {
+	for _, id := range []string{"win_1", "win_2", "win_3", "win_4", "win_5"} {
 		enqueueEvent(t, e, id, runner.LevelDaily, "SECRET-CONVERSATION-TEXT", day.Add(-2*time.Hour))
 	}
 	enqueueEvent(t, e, "win_late", runner.LevelDaily, "SECRET-CONVERSATION-TEXT", day.Add(5*time.Hour+30*time.Minute))
 
-	// The windows recorded before today's 05:00 are due; the one recorded at 05:30 waits for tomorrow.
+	// All 5 windows before 05:00 are claimed in ONE run; the 05:30 window stays queued for tomorrow.
 	if err := e.svc.TickQueue(bg); err != nil {
 		t.Fatal(err)
 	}
@@ -84,38 +84,66 @@ func TestDailyReviewRunsAfterStartTimeInBoundedRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := string(prompt)
-	if strings.Contains(p, "SECRET-CONVERSATION-TEXT") || !strings.Contains(p, "漏建事项") ||
-		!strings.Contains(p, "id=win_1") || !strings.Contains(p, "id=win_2") || strings.Contains(p, "id=win_3") || strings.Contains(p, "win_late") {
-		t.Fatalf("prompt must list the first two due windows, metadata only:\n%s", p)
+	if strings.Contains(p, "SECRET-CONVERSATION-TEXT") || !strings.Contains(p, "apa source daily-queue") || !strings.Contains(p, "5") {
+		t.Fatalf("prompt must carry scope and CLI pagination instruction only:\n%s", p)
+	}
+	// Verify all 5 due windows are running under this run, while win_late remains queued.
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		inRun, err := runner.InRun(tx, runs[0].Run.ID)
+		if err != nil || len(inRun) != 5 {
+			t.Fatalf("all 5 due windows must be claimed in one run, got %d (%v)", len(inRun), err)
+		}
+		late, err := runner.Event(tx, "win_late")
+		if err != nil || late.Queue != runner.QueueQueued {
+			t.Fatalf("late window must stay queued: %+v (%v)", late, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	// One at a time: nothing more while it is in flight.
+	// Simulate partial progress then failure/timeout: 2 disposed windows stay done; 3 undisposed return to queued (never dropped).
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		for _, id := range []string{"win_1", "win_2"} {
+			if _, err := tx.Exec(`UPDATE sources_runner_event SET disposition = 'ignored', queue_state = 'done' WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settleRun(t, e, runs[0].Run.ID)
+	failed := runs[0].Run
+	failed.State = domain.RunFailed
+	e.svc.SettleBatch(bg, proc.Result{Run: failed, Reason: "timeout"})
+
+	// Same day after today's run finished: TickQueue does NOT start a second run today even though 3 windows remain queued.
 	if err := e.svc.TickQueue(bg); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(dailyRuns(t, e)); n != 1 {
-		t.Fatalf("a second run started while one is in flight: %d", n)
+		t.Fatalf("must not launch a second automatic daily review on the same day, got %d", n)
 	}
-	// After it ends, the next run takes the rest that was due; the late window waits for tomorrow.
-	settleRun(t, e, runs[0].Run.ID)
-	if err := e.svc.TickQueue(bg); err != nil {
+	// Verify disposed stayed done and undisposed returned to queued (not unjudged).
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		for _, id := range []string{"win_1", "win_2"} {
+			ev, err := runner.Event(tx, id)
+			if err != nil || ev.Disposition != domain.DispositionIgnored || ev.Queue != runner.QueueDone {
+				t.Fatalf("disposed %s lost progress: %+v (%v)", id, ev, err)
+			}
+		}
+		for _, id := range []string{"win_3", "win_4", "win_5"} {
+			ev, err := runner.Event(tx, id)
+			if err != nil || ev.Disposition != domain.DispositionPending || ev.Queue != runner.QueueQueued {
+				t.Fatalf("undisposed %s must return to queued: %+v (%v)", id, ev, err)
+			}
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	runs = dailyRuns(t, e)
-	if len(runs) != 2 {
-		t.Fatalf("the rest must start once the first ends: %d runs", len(runs))
-	}
-	prompt, _ = os.ReadFile(filepath.Join(runsDir, runs[1].Run.ID, "prompt.txt"))
-	if !strings.Contains(string(prompt), "id=win_3") || strings.Contains(string(prompt), "win_late") {
-		t.Fatalf("second run:\n%s", prompt)
-	}
-	settleRun(t, e, runs[1].Run.ID)
-	if err := e.svc.TickQueue(bg); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(dailyRuns(t, e)); n != 2 {
-		t.Fatalf("the window recorded after today's start must wait: %d runs", n)
-	}
+
 	// No source batch ever took a daily event, though batch_size is 1.
 	var batches int
 	_ = e.st.View(bg, func(tx *store.Tx) error {
@@ -130,13 +158,66 @@ func TestDailyReviewRunsAfterStartTimeInBoundedRuns(t *testing.T) {
 	if batches != 0 {
 		t.Fatalf("the source batch took daily events: %d runs", batches)
 	}
-	// Tomorrow after 05:00 the late window is due.
+
+	// Next day after 05:00: resumes the 3 undisposed windows PLUS win_late (4 total) in one run.
 	e.now = day.Add(29 * time.Hour)
 	if err := e.svc.TickQueue(bg); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(dailyRuns(t, e)); n != 3 {
-		t.Fatalf("the late window is due the next day: %d runs", n)
+	runs = dailyRuns(t, e)
+	if len(runs) != 2 {
+		t.Fatalf("next day must resume remaining windows + late window: %d runs", len(runs))
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		inRun, err := runner.InRun(tx, runs[1].Run.ID)
+		if err != nil || len(inRun) != 4 {
+			t.Fatalf("next day run must claim 3 resumed + 1 late = 4 windows, got %d (%v)", len(inRun), err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Custom prompt overrides the built-in template body while preserving the kernel's scope and pagination note.
+func TestDailyReviewCustomPrompt(t *testing.T) {
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
+	_, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{})
+	setDailyReview(t, e, policy.DailyReview{At: "05:00", Prompt: "MY CUSTOM DAILY REVIEW PROMPT"})
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local)
+	e.now = day.Add(6 * time.Hour)
+	enqueueEvent(t, e, "win_1", runner.LevelDaily, "secret", day.Add(-time.Hour))
+	if err := e.svc.TickQueue(bg); err != nil {
+		t.Fatal(err)
+	}
+	runs := dailyRuns(t, e)
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 run, got %d", len(runs))
+	}
+	p, err := os.ReadFile(filepath.Join(runsDir, runs[0].Run.ID, "prompt.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(p), "MY CUSTOM DAILY REVIEW PROMPT") || !strings.Contains(string(p), "apa source daily-queue") {
+		t.Fatalf("custom prompt must keep scope note:\n%s", p)
+	}
+}
+
+// RunDailyNow manually launches a daily review for all queued windows up to now, and rejects when busy or empty.
+func TestRunDailyNow(t *testing.T) {
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
+	registerBatchAgent(t, e, policy.SourcePipeline{})
+	if _, err := e.svc.RunDailyNow(bg); err == nil {
+		t.Fatal("RunDailyNow with no queued windows must fail")
+	}
+	enqueueEvent(t, e, "win_1", runner.LevelDaily, "text", e.now.Add(-time.Minute))
+	enqueueEvent(t, e, "win_2", runner.LevelDaily, "text", e.now)
+	n, err := e.svc.RunDailyNow(bg)
+	if err != nil || n != 2 {
+		t.Fatalf("RunDailyNow: n=%d err=%v", n, err)
+	}
+	if _, err := e.svc.RunDailyNow(bg); err == nil {
+		t.Fatal("RunDailyNow while already running must fail")
 	}
 }
 
@@ -154,11 +235,6 @@ func TestDailyReviewPaused(t *testing.T) {
 	}
 }
 
-func setHandling(t *testing.T, e *env, src, mode string) {
-	t.Helper()
-	e.must(registry.CmdSetHandling, map[string]any{"id": src, "mode": mode})
-}
-
 func headers(t *testing.T, e *env, id, body string) {
 	t.Helper()
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
@@ -170,13 +246,12 @@ func headers(t *testing.T, e *env, id, body string) {
 	}
 }
 
-// A daily-review source never reaches the judge: its events wait in the daily queue. A conversation window of a
-// session APA itself ran is left out (§9.3).
-func TestDailyReviewSkipsJudgeAndLeavesOutOwnRuns(t *testing.T) {
+// Conversation windows automatically route to the daily queue without setting any source handling_mode,
+// and never reach the judge. A conversation window of a session APA itself ran is left out (§9.3).
+func TestConversationWindowSkipsJudgeAndLeavesOutOwnRuns(t *testing.T) {
 	cls := &spyClassifier{}
 	e := setupUnifiedJudgeEnv(t, cls, "", "")
 	ingestOne(t, e, "src_chats", "conversation", "win_owner", domain.ConversationWindow, "planning")
-	setHandling(t, e, "src_chats", domain.HandlingDailyReview)
 	headers(t, e, "win_owner", `{"Session-Id":"sess-owner"}`)
 	ingestOne(t, e, "src_chats", "conversation", "win_run", domain.ConversationWindow, "batch")
 	headers(t, e, "win_run", `{"Session-Id":"sess-apa"}`)
@@ -194,7 +269,7 @@ func TestDailyReviewSkipsJudgeAndLeavesOutOwnRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(cls.batches) != 0 {
-		t.Fatalf("a daily-review source must not reach the judge: %d requests", len(cls.batches))
+		t.Fatalf("conversation.window must not reach the judge: %d requests", len(cls.batches))
 	}
 	var owned, run domain.SourceEvent
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) {
@@ -237,7 +312,7 @@ func TestRetiredCapturePendingIsSettled(t *testing.T) {
 func TestDailyReviewFinishLoggedUnderDailyTarget(t *testing.T) {
 	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1})
-	setDailyReview(t, e, policy.DailyReview{At: "05:00", MaxBatch: 2})
+	setDailyReview(t, e, policy.DailyReview{At: "05:00"})
 	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local)
 	e.now = day.Add(6 * time.Hour)
 	enqueueEvent(t, e, "win_1", runner.LevelDaily, "text", day.Add(-2*time.Hour))

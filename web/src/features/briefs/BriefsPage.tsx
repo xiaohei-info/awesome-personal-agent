@@ -11,6 +11,7 @@ import { strings } from "./strings";
 import { Pick } from "../../app/values";
 import { RoutineForm, type Instance } from "./Routine";
 import { ScheduleCard, When } from "./ScheduleCard";
+import { DailyReviewCard } from "./DailyReviewCard";
 import { InstanceReminders, ReminderScope } from "../settings-notify/Reminder";
 import { BriefDetail } from "./BriefDetail";
 import { Library } from "./Library";
@@ -149,6 +150,7 @@ export function Schedule() {
             const last = lastOf(i.id);
             return <ErrorBoundary key={i.id}><ScheduleCard i={i} fallback={defaults[i.pack] ?? ""} agentReady={agentReady} open={nav?.open === i.id} last={last && { id: last.id, at: last.created_at }} onChange={replace} /></ErrorBoundary>;
           })}
+          <ErrorBoundary><DailyReviewCard open={nav?.open === "daily_review"} /></ErrorBoundary>
         </div>
         <More open={!scheduled.length} label={t.more}>
         <form className="panel" aria-label={t.newSchedule} onSubmit={(e) => void create(e)}>

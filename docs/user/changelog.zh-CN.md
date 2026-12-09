@@ -8,6 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **每日对话回看独立为内置定期功能，与每日简报、周复盘并列。** 每日对话回看不再放在“消息来源”的处理方式或“设置 › 来源处理”里，而是独立展示在**定时安排**页（`/briefs/schedule`，接口 `/settings/daily-review`、`GET /daily-review`、`POST /daily-review/run`）。确认带对话导出器（`conversation_export`）的 Agent 声明后默认自动开启，无需再到来源页手动点开启；`conversation.window` 按事件类型自动进入每日回看队列。删除旧的“每批 20 条（`max_batch`）”限制：每天到点只起一次回看，由 Agent 调用 `apa source daily-queue`（`apa_source_daily_queue`）按页读完当天全部窗口、逐条落账，最后合并推送一次汇总（中途异常或超时已落账的不丢失，未处理的下次续读）。回看提示词像每日简报一样在定时安排页开放查看、编辑与恢复默认。
 - **跨机执行者支持透传事项与项目仓库上下文。** `headless.remote_args` 新增 `{item_id}`、`{repo}` 与 `{checkout}` 占位符，便于远端执行者按事项自动准备仓库缓存与独立 worktree；旧声明不受影响。详见 `CHANGELOG.md` 的 0.2.10 一节。
 - **委派完成提醒支持回原会话。** 委派结果投递现携带 `origin_session`，Alma 与 Hermes 插件可按需开启开关（默认关闭），把委派完成提醒送回发起该委派的原对话，而不是统一落到主会话。详见 `CHANGELOG.md` 的 0.2.9 一节。
 - **推送改为闭合的 XML 块。** 推进主会话的提醒、决策、简报和健康告警现在是一个 `<apa-push …>` … `</apa-push>` 块，唤醒是 `<apa-wake …>` … `</apa-wake>`，不再以 `[APA 提醒]`、`[APA wake]` 开头。Agent 转述给你的内容不变。如果你在数据目录的 `injection` 包里覆写了 `wake.md`，请去掉其中的 `[APA wake]` 前缀。如果你在“设置 › 给 Agent 的说明”里自定义过常驻说明，升级不会改动你的文字：请手动把其中对 `[APA ...]` 推送的引用改成 `<apa-push>` / `<apa-wake>` 块，或恢复跟随内置。

@@ -442,9 +442,6 @@ const (
 	// HandlingCalendarOnly 是只上日历：事件只入账并显示在日历页，不经规则、判断与队列，不建建议、不提醒（§9.3）。
 	// 只用于语义类型为 calendar 的来源，如订阅的日历。
 	HandlingCalendarOnly = "calendar_only"
-	// HandlingDailyReview is the daily review: events are recorded and go through the rules but never to the judge;
-	// they wait in the daily queue and are reviewed once a day by the daily review run against the ledger (§9.3).
-	HandlingDailyReview = "daily_review"
 )
 
 // ConversationWindow is the event type of a conversation window: the messages of one harness session over a

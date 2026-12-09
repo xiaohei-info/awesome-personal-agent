@@ -458,8 +458,8 @@ func (s *Service) rulesOne(ctx context.Context, id command.Identity, sn snapshot
 	case rules.ExitDigest:
 		d.Disposition = domain.DispositionDigest
 	case rules.ExitProposed:
-		// Remind-only and daily-review sources never get a proposal from a rule: the event stays in the backlog (§9.3).
-		if src.HandlingMode == domain.HandlingRemindOnly || src.HandlingMode == domain.HandlingDailyReview {
+		// Remind-only sources and conversation windows never get a proposal from a backlog rule: the event stays in the backlog (§9.3).
+		if src.HandlingMode == domain.HandlingRemindOnly || ev.Type == domain.ConversationWindow {
 			return false, false, nil
 		}
 		d.Disposition = domain.DispositionProposed

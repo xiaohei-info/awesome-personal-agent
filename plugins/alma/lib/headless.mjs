@@ -50,6 +50,7 @@ export const RUN_APA_TOOLS = new Set([
   "apa_material_list",
   "apa_material_show",
   "apa_source_event",
+  "apa_source_daily_queue",
   "apa_search",
   "apa_source_propose",
   "apa_source_ignore",

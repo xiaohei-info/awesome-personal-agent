@@ -270,7 +270,7 @@ func (s *Service) prefetchScreen(ctx context.Context, window []domain.SourceEven
 	var calls []direct.JudgeCall
 	for _, ev := range window {
 		src, err := sn.source(ev.SourceID)
-		if err != nil || src.HandlingMode == domain.HandlingCalendarOnly || src.HandlingMode == domain.HandlingDailyReview { // 只上日历与每日回看的事件不送模型（§9.3）
+		if err != nil || src.HandlingMode == domain.HandlingCalendarOnly || ev.Type == domain.ConversationWindow { // 只上日历与每日回看的对话窗口不送模型（§9.3）
 			continue
 		}
 		m, err := s.match(src, ev)

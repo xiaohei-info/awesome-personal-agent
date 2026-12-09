@@ -110,20 +110,6 @@ const zh = {
   bandHigh: "上限",
   bandBad: "填 0 到 1 之间的两个数，且下限不大于上限",
   bandDefault: "（当前用内置默认）",
-  dailyHeading: "每日回看",
-  dailyLede: "设为「每日回看」的来源每天回看一次，找漏掉的事。",
-  dailyScheduleTitle: "什么时候回看",
-  dailyScheduleHint: "开始时刻前进来的当天回看，之后的留到明天。",
-  dailyOnLabel: "每日回看",
-  dailyOn: "开",
-  dailyOff: "暂停（对话先留着）",
-  dailyAtLabel: "每天几点开始",
-  dailyAtBad: "开始时刻要写成 HH:MM",
-  dailyMaxBatchLabel: "每日回看一批最多几条",
-  dailyAgentTitle: "谁来回看",
-  dailyAgentHint: "不选就用日常执行者；它会读到这些对话。",
-  dailyPromptTitle: "给回看 Agent 的说明",
-  dailyPromptHint: "后面会自动附上本次的对话清单。",
 };
 
 const en: typeof zh = {
@@ -232,20 +218,6 @@ const en: typeof zh = {
   bandHigh: "High",
   bandBad: "Enter two numbers between 0 and 1, with low <= high",
   bandDefault: " (built-in default)",
-  dailyHeading: "Daily review",
-  dailyLede: "“Daily review” sources are looked over once a day for missed things.",
-  dailyScheduleTitle: "When to review",
-  dailyScheduleHint: "Earlier ones are reviewed that day; later ones tomorrow.",
-  dailyOnLabel: "Daily review",
-  dailyOn: "On",
-  dailyOff: "Paused (conversations wait)",
-  dailyAtLabel: "Start every day at",
-  dailyAtBad: "Write the start time as HH:MM",
-  dailyMaxBatchLabel: "Most conversations in one review run",
-  dailyAgentTitle: "Who reviews",
-  dailyAgentHint: "None means the daily executor; it reads these chats.",
-  dailyPromptTitle: "Instructions for the reviewing Agent",
-  dailyPromptHint: "The list of conversations is added after it.",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };

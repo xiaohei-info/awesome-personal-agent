@@ -19,7 +19,7 @@ import (
 )
 
 const usageText = "usage: apa source list | show <id> | add --id ID [--name N] [--type pull|webhook|script] [--command C] [--schedule D] [--timeout S] [--source-type T] [--credentials-path P] [--dedupe-domain D] [--default-project P] [--config JSON] [--enabled=false] | " +
-	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | propose <event-id> [--into ITEM | --related ITEM] | ignore <event-id> [--reason R] | remind <event-id> [--reason R] | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
+	"rename <id> <name> | enable <id> | disable <id> | webhook create|rotate|revoke <id> | ingests <id> | event <event-id> [--part body|original|headers|attachments|messages] | daily-queue [--source ID] [--state running|queued] [--after N] [--limit N] | propose <event-id> [--into ITEM | --related ITEM] | ignore <event-id> [--reason R] | remind <event-id> [--reason R] | attach <event-id> --to ITEM [--reason R] | results [--date YYYY-MM-DD] | rejects <id> [--after N] [--limit N] | replay <ingest-id> | backlog list [--source ID] [--sort score] | backlog rules|score [--source ID] | backlog rejudge [--source ID] [--limit N] | backlog restore --from T --to T [--source ID] [--dry-run] | auth <id>"
 
 func init() { client.Register("source", usageText, source) }
 
@@ -84,6 +84,12 @@ func source(c *client.Ctx, args []string) error {
 			return err
 		}
 		return readEvent(c, path)
+	case "daily-queue":
+		path, err := dailyQueuePath(rest)
+		if err != nil {
+			return err
+		}
+		return call(c, "GET", path, nil)
 	case "propose":
 		return proposeEvent(c, rest)
 	case "ignore", "remind":
@@ -236,6 +242,24 @@ func attachEvent(c *client.Ctx, args []string) error {
 		body["reason"] = strings.TrimSpace(*reason)
 	}
 	return call(c, "POST", "/source-events/"+url.PathEscape(args[0])+"/attach", body)
+}
+
+// dailyQueuePath parses `daily-queue [--source ID] [--state running|queued] [--after N] [--limit N]`.
+func dailyQueuePath(args []string) (string, error) {
+	fs := flag.NewFlagSet("source daily-queue", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	q := url.Values{}
+	for _, k := range []string{"source", "state", "after", "limit"} {
+		fs.Func(k, "", func(v string) error { q.Set(k, v); return nil })
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return "", usage("invalid arguments for source daily-queue", usageText)
+	}
+	path := "/source-events/daily-queue"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return path, nil
 }
 
 // rejectsPath 解析 `rejects <id> [--after N] [--limit N]`；分页取值由内核校验，next_after 原样给下一次的 --after。

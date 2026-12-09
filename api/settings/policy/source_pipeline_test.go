@@ -48,6 +48,44 @@ func TestSourcePipelineEndpoint(t *testing.T) {
 	if rec := e.do("GET", "/v1/settings/merge", "", e.web); rec.Code != 404 {
 		t.Fatalf("old /settings/merge = %d, want 404", rec.Code)
 	}
+	// daily_review 已独立到 /settings/daily-review，不再挂在 /settings/source-pipeline 下。
+	if rec := e.do("GET", "/v1/settings/source-pipeline", "", e.web); strings.Contains(rec.Body.String(), `"daily_review"`) {
+		t.Fatalf("source-pipeline must not carry daily_review: %s", rec.Body)
+	}
+	if rec := e.do("PUT", "/v1/settings/source-pipeline", `{"daily_review":{"at":"06:00"}}`, e.web); rec.Code != 400 {
+		t.Fatalf("daily_review on source-pipeline = %d, want 400", rec.Code)
+	}
+}
+
+func TestDailyReviewSettingsEndpoint(t *testing.T) {
+	e := setup(t)
+	if rec := e.do("GET", "/v1/settings/daily-review", "", e.web); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"daily_review"`) {
+		t.Fatalf("GET /settings/daily-review = %d %s", rec.Code, rec.Body)
+	}
+	body := `{"daily_review":{"executor":"ops","at":"06:30","paused":true,"prompt":"  Focus on promises  "}}`
+	if rec := e.do("PUT", "/v1/settings/daily-review", body, e.web); rec.Code != 200 {
+		t.Fatalf("PUT valid = %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("GET", "/v1/settings/daily-review", "", e.web)
+	for _, want := range []string{`"executor":"ops"`, `"at":"06:30"`, `"paused":true`, `"prompt":"Focus on promises"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("GET missing %s: %s", want, rec.Body)
+		}
+	}
+	// Retired max_batch field is rejected on PUT.
+	if rec := e.do("PUT", "/v1/settings/daily-review", `{"daily_review":{"max_batch":20}}`, e.web); rec.Code != 400 {
+		t.Fatalf("PUT max_batch = %d, want 400", rec.Code)
+	}
+	// Empty prompt restores default (omitted in JSON).
+	if rec := e.do("PUT", "/v1/settings/daily-review", `{"daily_review":{"prompt":"   "}}`, e.web); rec.Code != 200 {
+		t.Fatalf("PUT blank prompt = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/settings/daily-review", "", e.web); strings.Contains(rec.Body.String(), `"prompt"`) {
+		t.Fatalf("blank prompt must restore default: %s", rec.Body)
+	}
+	if rec := e.do("PUT", "/v1/settings/daily-review", `{"daily_review":{"at":"25:00"}}`, e.web); rec.Code != 400 {
+		t.Fatalf("invalid at = %d, want 400", rec.Code)
+	}
 }
 
 // 来源处理段决定谁来跑批处理、用什么指令，归"Agent 与执行者配置"：只开规则组的 Agent 改不了，开了 Agent 组的可以。

@@ -106,11 +106,11 @@ APA looks back over your conversations once a day instead of capturing them turn
 `export/hermes-apa-export` (Python 3, standard library only) is the source program for that. The plugin's declaration
 names it (`conversation_export`: command `hermes-apa-export`, schedule `1h`, Appendix A.2), and `install.sh` links it
 as `${APA_HERMES_BIN_DIR:-$HOME/.local/bin}/hermes-apa-export` (that directory must be on the APA service's `PATH`). Once
-you have confirmed the Hermes declaration in **Settings › Agents**, **Sources** shows "Hermes conversations" with
-**Turn on daily review**: one click registers it as a custom-script source set to **Daily review**. Confirming the
-declaration alone registers nothing. To register it by hand instead, use **Sources › Advanced › Custom command source** with the
-command `hermes-apa-export` (or `python3 <this directory>/export/hermes-apa-export`), a schedule of at most an hour, and
-set the handling to **Daily review**. Each run reads `state.db` of Hermes'
+you have confirmed the Hermes declaration in **Settings › Agents**, APA automatically registers and enables
+`src_hermes_conversations`, and its `conversation.window` events flow into the built-in **Daily conversation review**
+on the **Schedules** page by default. To register it by hand instead, use **Sources › Advanced › Custom command source**
+with the command `hermes-apa-export` (or `python3 <this directory>/export/hermes-apa-export`) and a schedule of at most
+an hour. Each run reads `state.db` of Hermes'
 home and of every profile read-only from the cursor on, and prints one `conversation.window` per session and stretch of
 time, with the session id in the `Session-Id` header.
 

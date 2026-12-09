@@ -441,6 +441,21 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	att.Attach(x, st, logErr("attention"))
 	k.hn.Attach(x, st, logErr("health delivery"))
+	x.OnCommit(func(c command.Commit) { // Confirmed Agent declarations with conversation_export get daily review enabled by default (§9.3).
+		if c.Command != "executor.confirm" && c.Command != "executor.register" {
+			return
+		}
+		n, err := sregistry.EnsureExporters(context.Background(), st, clock.Now())
+		if err != nil {
+			slog.Error("auto-enable conversation exporters", "err", err)
+			return
+		}
+		if n > 0 {
+			if err := k.rn.Sync(context.Background()); err != nil {
+				slog.Error("sync source timers after enabling conversation exporters", "err", err)
+			}
+		}
+	})
 	x.OnCommit(func(command.Commit) { // 推送哪些事（§7.4）：命令提交后立即追赶；不经命令写下的事件由维护循环追赶
 		if err := k.push.Sync(context.Background(), st); err != nil {
 			slog.Error("push", "err", err)
@@ -593,6 +608,16 @@ func (k *kernel) start(ctx context.Context) error {
 		return err
 	} else if n > 0 {
 		slog.Info("named sources registered before display names existed", "count", n)
+	}
+	if n, err := sregistry.ClearDailyReviewHandling(ctx, k.st); err != nil { // Retired handling_mode daily_review → normal (§9.3, §16.5)
+		return err
+	} else if n > 0 {
+		slog.Info("reset retired daily_review handling_mode to normal", "count", n)
+	}
+	if n, err := sregistry.EnsureExporters(ctx, k.st, clock.Now()); err != nil { // Confirmed Agents with conversation_export get daily review enabled by default (§9.3)
+		return err
+	} else if n > 0 {
+		slog.Info("auto-enabled conversation exporters for confirmed Agents", "count", n)
 	}
 	if err := k.st.Update(ctx, k.hn.Sync); err != nil { // 装配期的能力包拒绝与规则回退
 		return err

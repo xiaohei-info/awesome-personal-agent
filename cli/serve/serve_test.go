@@ -37,6 +37,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 )
@@ -1657,5 +1659,78 @@ func TestAssembleIngestBodyLimitFollowsConfig(t *testing.T) {
 	}
 	if got := post(1<<20, 1200<<10); got != http.StatusRequestEntityTooLarge {
 		t.Fatalf("1.2 MiB body must exceed the default 1 MiB limit, got %d", got)
+	}
+}
+
+// Confirming a declaration with conversation_export auto-registers and schedules its exporter source by default (§9.3),
+// and startup clears retired daily_review handling modes idempotently.
+func TestAssembleAutoEnablesConversationExporterOnConfirm(t *testing.T) {
+	l := config.LayoutOf(filepath.Join(t.TempDir(), "h"))
+	if err := l.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(l.Home, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	k, err := assemble(st, l, config.Default(), "http://127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	decl := map[string]any{
+		"harness":             "acme",
+		"headless":            map[string]any{"command": []string{"acme", "{prompt}"}, "session": map[string]any{"extract": "$.session_id"}, "access": map[string]any{"read": []string{}}},
+		"conversation_export": map[string]any{"command": "acme-apa-export", "schedule": "30m", "name": map[string]string{"zh": "Acme 对话", "en": "Acme conversations"}},
+	}
+	raw, _ := json.Marshal(decl)
+	if _, err := k.x.Do(context.Background(), command.Request{Identity: hostOwner, Command: "executor.register", Input: raw}); err != nil {
+		t.Fatal(err)
+	}
+	var src domain.Source
+	if err := st.View(context.Background(), func(tx *store.Tx) (err error) {
+		src, err = sregistry.Get(tx, "src_acme_conversations")
+		return err
+	}); err != nil {
+		t.Fatalf("exporter source was not auto-registered on confirm: %v", err)
+	}
+	if !src.Enabled || src.HandlingMode != domain.HandlingNormal || src.Command != "acme-apa-export" || src.Schedule != "30m" {
+		t.Fatalf("auto-registered exporter source: %+v", src)
+	}
+	stats, err := runner.StatsOf(src)
+	if err != nil || stats.TimerPeriod != "30m" {
+		t.Fatalf("exporter timer must be synced immediately: %+v (%v)", stats, err)
+	}
+
+	// Simulate a legacy row carrying retired handling_mode='daily_review'; startup clears it back to normal.
+	if err := st.Update(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE sources_registry_source SET handling_mode = 'daily_review' WHERE id = ?`, src.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var rawMode string
+	if err := st.View(context.Background(), func(tx *store.Tx) error {
+		r, err := tx.Query(`SELECT handling_mode FROM sources_registry_source WHERE id = ?`, src.ID)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		if r.Next() {
+			return r.Scan(&rawMode)
+		}
+		return nil
+	}); err != nil || rawMode != domain.HandlingNormal {
+		t.Fatalf("startup must reset legacy daily_review handling_mode, got %q (%v)", rawMode, err)
 	}
 }

@@ -573,8 +573,8 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 	case rules.ExitAlert:
 		return s.alert(ctx, sn, ev, m)
 	}
-	if src.HandlingMode == domain.HandlingDailyReview {
-		// Daily review (§9.3): recorded and through the rules, never to the judge; it waits for the daily review run.
+	if ev.Type == domain.ConversationWindow {
+		// Built-in daily review (§9.3): conversation windows go through rules, never to the judge; they wait in the daily queue.
 		return s.dispose(ctx, m, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionPending, QueueLevel: runner.LevelDaily, Reason: DailyReason})
 	}
 	switch exit {
