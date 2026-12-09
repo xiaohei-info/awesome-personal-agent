@@ -2,6 +2,19 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.10
+
+Compared with 0.2.9:
+
+### Cross-host executors
+
+- **Pass item and repository context via `headless.remote_args` (#648).** `headless.remote_args` now supports three new placeholders—`{item_id}`, `{repo}`, and `{checkout}`—so cross-host executors can receive the item ID, project repository remote URL, and any host-matched checkout path when preparing per-item workspaces or worktrees. Existing declarations continue to work unchanged.
+
+### Upgrade notes
+
+- No ledger structure change (still version 22) and no migration.
+- Only declarations that adopt the new `{item_id}` / `{repo}` / `{checkout}` placeholders require this version (older binaries reject unknown placeholders).
+
 ## 0.2.9
 
 Compared with 0.2.8:

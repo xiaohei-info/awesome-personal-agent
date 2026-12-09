@@ -6,7 +6,7 @@
 - Repository: https://github.com/xiaohei-info/awesome-personal-agent
 - Releases: https://github.com/xiaohei-info/awesome-personal-agent/releases
 - License: MIT
-- Current version: v0.2.9
+- Current version: v0.2.10
 
 ## What APA is (and is not)
 
@@ -16,7 +16,7 @@ APA is a single self-hosted Go binary (`apa`) backed by SQLite and an embedded R
 - **Your Agent owns**: the agent loop, chat interface, model routing, tool sandbox, tool-level permissions, and personal long-term memory.
 - **Explicit non-goals**: no built-in agent loop, no multi-user team collaboration, no workflow/field designer, no billing/quota management, no hidden user profile inferred from chats.
 
-## Quickstart (v0.2.9)
+## Quickstart (v0.2.10)
 
 Let your coding Agent install it by pasting this prompt:
 
@@ -25,11 +25,11 @@ Install APA for me by following
 https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/user/install-for-agents.md
 ```
 
-Or run locally from a release archive (`apa-0.2.9-<os>-<arch>.tar.gz` plus `SHA256SUMS` for Linux/macOS `amd64`/`arm64`):
+Or run locally from a release archive (`apa-0.2.10-<os>-<arch>.tar.gz` plus `SHA256SUMS` for Linux/macOS `amd64`/`arm64`):
 
 ```sh
-grep " apa-0.2.9-darwin-arm64.tar.gz$" SHA256SUMS | shasum -a 256 -c -   # verify archive (sha256sum -c on Linux)
-tar -xzf apa-0.2.9-darwin-arm64.tar.gz && cd apa-0.2.9-darwin-arm64
+grep " apa-0.2.10-darwin-arm64.tar.gz$" SHA256SUMS | shasum -a 256 -c -   # verify archive (sha256sum -c on Linux)
+tar -xzf apa-0.2.10-darwin-arm64.tar.gz && cd apa-0.2.10-darwin-arm64
 shasum -a 256 -c SHA256SUMS          # verify unpacked files
 export PATH="$PWD/bin:$PATH"
 apa version
