@@ -481,3 +481,70 @@ func TestSteerRunRoute(t *testing.T) {
 		t.Fatalf("run.steered: %d %v", n, err)
 	}
 }
+
+// POST /runs/{id}/reattach (§13.6): observer denied, non-awaitable run returns 400, interrupted run
+// reopens and starts a single await watcher, and a repeated call while watched returns already=true.
+func TestReattachRunRoute(t *testing.T) {
+	e := setup(t)
+	owner := command.Trusted{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: true}
+	res, err := e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"t"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item, other struct{ ID string }
+	_ = json.Unmarshal(res.Value, &item)
+	res, err = e.x.Do(bg, command.Request{Identity: owner, Command: "item.create", Input: json.RawMessage(`{"kind":"task","title":"u"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(res.Value, &other)
+	plain := e.enqueue(domain.Run{Category: domain.RunBackground, Target: other.ID, TimeoutSec: 60})
+	gate := t.TempDir() + "/go"
+	var run domain.Run
+	now := time.Now()
+	if err := e.st.Update(bg, func(tx *store.Tx) (err error) {
+		run, err = proc.Enqueue(tx, proc.Request{Run: domain.Run{Category: domain.RunTask, Target: item.ID, TimeoutSec: 60},
+			Spec: proc.Spec{Command: []string{"/bin/true"}, Await: []string{"/bin/sh", "-c", `while [ ! -f "$1" ]; do sleep 0.02; done`, "sh", gate}}}, now)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?", now.UnixNano(), run.ID); err != nil {
+			return err
+		}
+		return proc.Settle(tx, run.ID, domain.RunInterrupted, nil, "executor unreachable", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do("POST", "/v1/runs/"+run.ID+"/reattach", "", e.token(auth.Observer)); rec.Code == 200 {
+		t.Fatalf("observer reattached a run: %s", rec.Body)
+	}
+	if rec := e.do("POST", "/v1/runs/"+plain+"/reattach", "", e.web); rec.Code != 400 || !strings.Contains(rec.Body.String(), "headless.await") {
+		t.Fatalf("no await command: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("POST", "/v1/runs/"+run.ID+"/reattach", "", e.web)
+	var out struct {
+		Run     domain.Run
+		Item    string
+		Already bool
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Run.State != domain.RunRunning || out.Item != item.ID || out.Already {
+		t.Fatalf("first reattach: %d %s", rec.Code, rec.Body)
+	}
+	rec2 := e.do("POST", "/v1/runs/"+run.ID+"/reattach", "", e.web)
+	out = struct {
+		Run     domain.Run
+		Item    string
+		Already bool
+	}{}
+	if rec2.Code != 200 || json.Unmarshal(rec2.Body.Bytes(), &out) != nil || !out.Already {
+		t.Fatalf("second reattach must be idempotent: %d %s", rec2.Code, rec2.Body)
+	}
+	var n int
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.Query(tx, eventlog.Filter{Type: domain.EvRunReattached, Run: run.ID}, 0, 10)
+		n = len(es)
+		return err
+	}); err != nil || n != 1 {
+		t.Fatalf("run.reattached written %d times: %v", n, err)
+	}
+}

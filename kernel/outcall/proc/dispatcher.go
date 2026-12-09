@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -194,7 +195,7 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 	}
 	for i, rec := range resume {
 		d.wg.Add(1)
-		go d.run(rec, true, d.watch(rec.Run.ID), time.Duration(i)*resumeStagger)
+		go d.run(rec, true, false, d.watch(rec.Run.ID), time.Duration(i)*resumeStagger)
 	}
 	for _, rec := range adopt {
 		d.wg.Add(1)
@@ -293,7 +294,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context) error {
 				break
 			}
 			d.wg.Add(1)
-			go d.run(rec, false, d.watch(rec.Run.ID), 0)
+			go d.run(rec, false, false, d.watch(rec.Run.ID), 0)
 		}
 	}
 	return nil
@@ -391,27 +392,38 @@ func (d *Dispatcher) environ(rec Record) []string {
 	return env
 }
 
-// run 执行一条已置为 running 的 Run 并落账终态。resumed 为真时是重启后的续等：先跑 Spec.Await（delay 后开始）。
-// 时限总是从首次拉起算。w 在拉起之前（持 d.mu 时）登记，Stop 才不会错过刚被选中的运行。
+// healthyExecWindow is how long an exec attempt must stay alive before a subsequent transient
+// disconnect resets the consecutive retry counter (while total run time stays bounded by deadline).
+const healthyExecWindow = time.Minute
+
+// run 执行一条已置为 running 的 Run 并落账终态。resumed 为真时是重启或重新接管后的续等：先跑 Spec.Await（delay 后开始）；
+// noRelaunch 为真时，续等报告找不到会话（NotStarted）不再重新拉起 Spec.Command，避免重复建会话。
+// 时限总是从首次拉起算。w 在拉起之前（持 d.mu 时）登记，Stop 与 Reattach 才不会错过刚被选中的运行。
 //
 // 执行者暂时连不上（退出码在 Spec.Exits.Unreachable）不是失败：不落账、不调取消命令，按 d.backoff 退避后再试——声明了续等命令的
 // 改跑续等（拉起命令可能已在对方那边起了会话，再拉一次会重复），续等报告找不到这次运行的会话（NotStarted）时改回拉起命令；
-// 续等报告会话已不在（Gone），或退避用完仍连不上，记 interrupted，也不调取消命令（§7.7、§13.6）。
-func (d *Dispatcher) run(rec Record, resumed bool, w *watch, delay time.Duration) {
+// 续等报告会话已不在（Gone），或连续退避用完仍连不上，记 interrupted，也不调取消命令（§7.7、§13.6）。
+// 拉起命令非零退出（且不在 Unreachable）但声明了续等与 NotStarted 时，先以续等命令核验一次外部会话是否仍在运行，避免中途递话或流断开误判失败。
+func (d *Dispatcher) run(rec Record, resumed, noRelaunch bool, w *watch, delay time.Duration) {
 	defer d.wg.Done()
 	defer d.unwatch(rec.Run.ID, w)
 	deadline := rec.Run.StartedAt.Add(time.Duration(rec.Run.TimeoutSec) * time.Second)
 	var (
-		state  domain.RunState
-		exit   *int
-		reason string
-		out    stdoutSink
-		errb   *tail
+		state      domain.RunState
+		exit       *int
+		reason     string
+		out        stdoutSink
+		errb       *tail
+		verifying  bool
+		origExit   *int
+		origReason string
+		origOut    stdoutSink
+		origErr    *tail
 	)
 	if delay > 0 {
 		state, reason = d.pause(rec, delay, deadline, w)
 	}
-	for attempt, await := 0, resumed; state == ""; attempt++ {
+	for attempt, consecutive, await := 0, 0, resumed; state == ""; attempt++ {
 		argv := rec.Spec.Command
 		if await {
 			argv = rec.Spec.Await
@@ -421,23 +433,44 @@ func (d *Dispatcher) run(rec Record, resumed bool, w *watch, delay time.Duration
 		if await || attempt > 0 {
 			timeout = deadline.Sub(d.opt.Now())
 		}
+		execStart := d.opt.Now()
 		state, exit, reason = d.exec(rec, argv, await, deadline, timeout, out, errb, w)
 		retry, next, to := classify(rec.Spec, await, state, exit)
 		if to != state {
 			state, reason = to, reasonGone+": "+reason
 		}
 		if !retry {
+			if !await && state == domain.RunFailed && exit != nil && len(rec.Spec.Await) > 0 && len(rec.Spec.Exits.NotStarted) > 0 {
+				verifying, noRelaunch = true, true
+				origExit, origReason, origOut, origErr = exit, reason, out, errb
+				state, exit, await = "", nil, true
+				continue
+			}
 			break
 		}
-		if attempt >= len(d.backoff) {
-			state, reason = domain.RunInterrupted, fmt.Sprintf("%s after %d attempts: %s", reasonUnreachable, attempt+1, reason)
+		if await && !next {
+			if verifying {
+				state, exit, reason, out, errb = domain.RunFailed, origExit, origReason, origOut, origErr
+				break
+			}
+			if noRelaunch {
+				state, reason = domain.RunInterrupted, reasonGone+": "+reason
+				break
+			}
+		}
+		if d.opt.Now().Sub(execStart) >= healthyExecWindow {
+			consecutive = 0
+		}
+		if consecutive >= len(d.backoff) {
+			state, reason = domain.RunInterrupted, fmt.Sprintf("%s after %d attempts: %s", reasonUnreachable, consecutive+1, reason)
 			break
 		}
 		// shortcut: 附注落账失败只少一条过程记录，不影响重试与终态。
 		_ = d.st.Update(context.Background(), func(tx *store.Tx) error {
-			return note(tx, rec.Run.ID, fmt.Sprintf("%s, retry %d/%d: %s", reasonUnreachable, attempt+1, len(d.backoff), reason))
+			return note(tx, rec.Run.ID, fmt.Sprintf("%s, retry %d/%d: %s", reasonUnreachable, consecutive+1, len(d.backoff), reason))
 		})
-		state, reason = d.pause(rec, jitter(d.backoff[attempt]), deadline, w)
+		state, reason = d.pause(rec, jitter(d.backoff[consecutive]), deadline, w)
+		consecutive++
 		exit, await = nil, next
 	}
 	if state == detached { // 关停时脱开：执行者那边的会话还在跑，运行上下文留给它，重启后续等
@@ -747,6 +780,67 @@ func (d *Dispatcher) Stop(ctx context.Context, id, why string) (domain.Run, erro
 	return res.Run, nil
 }
 
+// Reattach attaches a live await watcher to an external run that is running without a local watcher
+// (or was just reopened from failed/interrupted/timeout by run.reattach). Idempotent: if this
+// dispatcher is already watching the run, returns already=true without starting a duplicate watcher.
+// Never relaunches Spec.Command (NotStarted settles as interrupted).
+func (d *Dispatcher) Reattach(ctx context.Context, id string) (domain.Run, bool, error) {
+	d.mu.Lock()
+	d.smu.Lock()
+	watched := d.live[id] != nil
+	d.smu.Unlock()
+	if watched {
+		d.mu.Unlock()
+		var run domain.Run
+		err := d.st.View(ctx, func(tx *store.Tx) error {
+			rec, err := Get(tx, id)
+			run = rec.Run
+			return err
+		})
+		return run, true, err
+	}
+	var rec Record
+	err := d.st.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		if rec, err = Get(tx, id); err != nil {
+			return err
+		}
+		if len(rec.Spec.Await) == 0 {
+			return domain.NewError(domain.CodeInvalidRequest, "this run cannot be reattached because its declaration has no headless.await", "declare headless.await")
+		}
+		if rec.Run.State != domain.RunRunning {
+			return domain.NewError(domain.CodeConflict, "run is "+string(rec.Run.State)+", not running", "reopen the run before reattaching")
+		}
+		if rec.Run.StartedAt == nil {
+			return domain.NewError(domain.CodeConflict, "run has no start time; cannot reattach", "start a new run instead")
+		}
+		if d.opt.CheckStarted != nil && rec.Run.AgentSnapshot != nil {
+			if err := d.opt.CheckStarted(tx, rec.Run); err != nil {
+				return err
+			}
+		}
+		if rec.PGID > 0 {
+			if groupAlive(rec.PGID) {
+				syscall.Kill(-rec.PGID, syscall.SIGKILL)
+			}
+			if _, err := tx.Exec("UPDATE outcall_run SET pgid = 0 WHERE id = ?", id); err != nil {
+				return err
+			}
+			rec.PGID = 0
+		}
+		return nil
+	})
+	if err != nil {
+		d.mu.Unlock()
+		return domain.Run{}, false, err
+	}
+	w := d.watch(rec.Run.ID)
+	d.wg.Add(1)
+	d.mu.Unlock()
+	go d.run(rec, true, true, w, 0)
+	return rec.Run, false, nil
+}
+
 // detached 是 exec 内部的标记：关停时带续等命令的运行只杀本机进程、不落账。
 const detached domain.RunState = "detached"
 
@@ -917,14 +1011,21 @@ func (t *tail) bytes() []byte {
 
 func (t *tail) result() ([]byte, bool) { return t.bytes(), false }
 
-// withStderr 在失败附注后接上 stderr 的最后一个非空行，最多 300 字节。
+// withStderr 在失败附注后接上 stderr 的最后一个非空行（若末尾为结构化 JSON 错误则提炼 code/message），最多 300 字节。
 func withStderr(reason string, stderr io.Writer) string {
 	t, ok := stderr.(*tail)
 	if !ok {
 		return reason
 	}
-	lines := strings.Split(strings.TrimSpace(string(t.bytes())), "\n")
-	last := strings.TrimSpace(lines[len(lines)-1])
+	raw := strings.TrimSpace(string(t.bytes()))
+	if raw == "" {
+		return reason
+	}
+	last := jsonStderr(raw)
+	if last == "" {
+		lines := strings.Split(raw, "\n")
+		last = strings.TrimSpace(lines[len(lines)-1])
+	}
 	if last == "" {
 		return reason
 	}
@@ -932,4 +1033,58 @@ func withStderr(reason string, stderr io.Writer) string {
 		last = last[len(last)-300:]
 	}
 	return reason + ": " + last
+}
+
+// jsonStderr extracts a one-line summary from a trailing JSON error object on stderr (e.g.
+// {"error":{"code":"...","message":"..."}}), so multi-line CLI JSON errors do not reduce to "}".
+func jsonStderr(raw string) string {
+	if !strings.HasSuffix(raw, "}") {
+		return ""
+	}
+	var starts []int
+	if strings.HasPrefix(raw, "{") {
+		starts = append(starts, 0)
+	}
+	for i := 0; i < len(raw)-1; i++ {
+		if raw[i] == '\n' && raw[i+1] == '{' {
+			starts = append(starts, i+1)
+		}
+	}
+	for i := len(starts) - 1; i >= 0; i-- {
+		var obj map[string]any
+		if json.Unmarshal([]byte(raw[starts[i]:]), &obj) != nil {
+			continue
+		}
+		if s := extractJSONError(obj); s != "" {
+			return strings.Join(strings.Fields(s), " ")
+		}
+	}
+	return ""
+}
+
+func extractJSONError(obj map[string]any) string {
+	strField := func(m map[string]any, k string) string {
+		s, _ := m[k].(string)
+		return strings.TrimSpace(s)
+	}
+	format := func(m map[string]any) string {
+		code, msg := strField(m, "code"), strField(m, "message")
+		switch {
+		case code != "" && msg != "":
+			return code + ": " + msg
+		case msg != "":
+			return msg
+		default:
+			return code
+		}
+	}
+	if inner, ok := obj["error"].(map[string]any); ok {
+		if s := format(inner); s != "" {
+			return s
+		}
+	}
+	if s := strField(obj, "error"); s != "" {
+		return s
+	}
+	return format(obj)
 }

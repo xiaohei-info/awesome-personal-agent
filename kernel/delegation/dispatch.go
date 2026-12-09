@@ -521,6 +521,29 @@ func FinishRun(tx *store.Tx, runID, session string, resumable bool, at time.Time
 	return nil
 }
 
+// ReopenRun reopens the dispatch record of a run that is being reattached to its external session (§13.6):
+// ended or lost dispatches return to running (clearing ended_at) and record delegation.dispatch_updated.
+func ReopenRun(tx *store.Tx, runID string, at time.Time, actor domain.Actor, depth int) error {
+	ds, err := queryDispatches(tx, "WHERE run = ?", runID)
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if d.State == DispatchRunning {
+			continue
+		}
+		d.State, d.EndedAt = DispatchRunning, nil
+		if err := putDispatch(tx, d); err != nil {
+			return err
+		}
+		if _, err := eventlog.Append(tx, domain.Event{Type: EvDispatchUpdated, Object: d.Item, Actor: actor, Reason: "reattach run " + runID,
+			Payload: dispatchPayload(d), ChainDepth: depth, At: at}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Unattached 返回仍在跟、还没挂到事项上的派活，按开始时间倒序。
 func Unattached(tx *store.Tx) ([]Dispatch, error) {
 	return queryDispatches(tx, "WHERE item = '' AND state = ? ORDER BY started_at DESC, id", DispatchRunning)
