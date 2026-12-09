@@ -419,6 +419,7 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"nothing declared":    Declaration{Harness: "acme"},
 		"empty command":       mod(func(d *Declaration) { d.Headless.Command = nil }),
 		"unknown placeholder": mod(func(d *Declaration) { d.Headless.Command = []string{"acme", "{token}"} }),
+		"repo outside remote": mod(func(d *Declaration) { d.Headless.Command = []string{"acme", "--repo={repo}"} }),
 		"both session modes":  mod(func(d *Declaration) { d.Headless.Session.Assign = []string{"--sid"} }),
 		"no session mode":     mod(func(d *Declaration) { d.Headless.Session = Session{} }),
 		"no access tier":      mod(func(d *Declaration) { d.Headless.Access = nil }),

@@ -670,11 +670,14 @@ func (e Executor) validate() error {
 var (
 	// 命令模板的占位符：{report_schema} 是内核写进运行目录的回报结构（JSON Schema）的路径，{run_id} 是这次运行的 id。
 	// 内核不经命令模板交任何身份或凭据（§14.2）。
+	// remote_args also takes {item_id} (the item the run works on), {repo} (the project's repository remote) and {checkout}
+	// (the checkout the project registers for the executor's host), so the executor's side can prepare a working
+	// directory on its own machine (§13.6); each expands to empty when absent.
 	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
 	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	probePlaceholders  = map[string]bool{CheckHandle: true, "{session_id}": true}
-	remotePlaceholders = map[string]bool{"{report_schema}": true}
+	remotePlaceholders = map[string]bool{"{report_schema}": true, "{item_id}": true, "{repo}": true, "{checkout}": true}
 	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
 )
 

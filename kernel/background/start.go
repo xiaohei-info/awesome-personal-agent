@@ -163,7 +163,12 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 			return err
 		}
 	}
-	built, err := t.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, Once: once, ReportSchema: true})
+	bs := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, Once: once, ReportSchema: true}
+	if remote { // the executor prepares a per-item working directory on its own machine (remote_args)
+		bs.Item = child.ID
+		bs.Repo, bs.Checkout = projects.RemoteRepo(project, entry.Host)
+	}
+	built, err := t.Build(pol, bs)
 	if err != nil {
 		return err
 	}

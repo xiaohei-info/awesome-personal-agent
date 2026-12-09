@@ -200,8 +200,11 @@ func (t Target) AccessReason(request string) string {
 
 // Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话。
 // ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工、跨机的任务型），{report_schema} 才展开为它的路径，否则为空。
+// Item, Repo and Checkout only fill {item_id}, {repo} and {checkout} in remote_args: an executor that is not on the APA
+// host prepares its working directory from them on its own machine (§13.6).
 type Spec struct {
 	RunID, RunDir, Prompt, Resume string
+	Item, Repo, Checkout          string
 	Once                          map[string]string
 	ReportSchema                  bool
 }
@@ -286,7 +289,8 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	}
 	argv = append(argv, hl.Access[t.Access]...)
 	if t.Remote {
-		argv = append(argv, Expand(hl.RemoteArgs, vals, nil)...)
+		remote := map[string]string{"{report_schema}": schema, "{item_id}": s.Item, "{repo}": s.Repo, "{checkout}": s.Checkout}
+		argv = append(argv, Expand(hl.RemoteArgs, remote, nil)...)
 	}
 	b := Built{Effective: l.Effective}
 	switch {

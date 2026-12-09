@@ -133,6 +133,44 @@ func TestDelegateStartRunsTheExecutorFromItsDeclaration(t *testing.T) {
 	}
 }
 
+// A remote executor is told where the work lives (§13.6): remote_args get the child item, the project's repository and the
+// checkout registered for the executor's host, so its side can prepare a per-item working directory; absent values are empty.
+func TestDelegateStartPassesTheRepoToARemoteExecutor(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.declareStartable(map[string]any{"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}", "--checkout={checkout}"}})
+	var p struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "P"}).Value, &p)
+	const remote = "https://git.example/o/r.git"
+	e.must(owner, "project.repo.add", map[string]any{"id": p.ID, "remote": remote})
+	start := func(project string) (child string, argv []string) {
+		t.Helper()
+		parent := e.newItem("ship it", nil, map[string]any{"project": project})
+		e.open(parent)
+		var out struct{ ID string }
+		_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.far", "start": true}).Value, &out)
+		return out.ID, e.argvOf(e.waitResult().Run.ID)
+	}
+	has := func(argv []string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !slices.Contains(argv, w) {
+				t.Fatalf("argv lacks %q: %q", w, argv)
+			}
+		}
+	}
+
+	child, argv := start(p.ID)
+	has(argv, "--item="+child, "--repo="+remote, "--checkout=")
+
+	e.must(owner, "project.checkout.set", map[string]any{"id": p.ID, "remote": remote, "host": "far", "path": "/srv/r"})
+	child, argv = start(p.ID)
+	has(argv, "--item="+child, "--repo="+remote, "--checkout=/srv/r")
+
+	child, argv = start("")
+	has(argv, "--item="+child, "--repo=", "--checkout=")
+}
+
 // 后续任务（合并、部署、复审）在 stdout 回报一个已由别的事项登记的 PR：兜底回执照常落库、子事项 done，
 // 不被记成"卡住"；PR 关联键仍归最先登记它的事项。
 func TestFallbackReportOnAPRAnotherItemRegistered(t *testing.T) {

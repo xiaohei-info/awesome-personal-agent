@@ -237,6 +237,24 @@ func WorkDir(cwd string, p *domain.Project, host string) (dir, refuse string) {
 	return "", domain.T("项目在本机（"+host+"）没有可用的检出目录", "the project has no usable checkout on this host ("+host+")")
 }
 
+// RemoteRepo is where a project's code is for an executor that is not on the APA host (§13.6): the checkout the project
+// registers for host (the executor's machine) with its repository's remote, otherwise the remote of the project's first
+// repository and no checkout, leaving the executor's side to prepare a working directory. Both are empty without a
+// project or repository.
+func RemoteRepo(p *domain.Project, host string) (remote, checkout string) {
+	if p == nil || len(p.Repos) == 0 {
+		return "", ""
+	}
+	for _, r := range p.Repos {
+		for _, c := range r.Checkouts {
+			if c.Host == host {
+				return r.Remote, c.Path
+			}
+		}
+	}
+	return p.Repos[0].Remote, ""
+}
+
 // ---- 当前目录到项目的映射（§7.6） ----
 
 // Scope 是映射的输入。Host 是本机主机名，由调用方提供。
