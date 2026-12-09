@@ -660,7 +660,7 @@ function PhaseActions({ item, onSubmit }: { item: Item; onSubmit: (b: Record<str
   const text = (p: string) => (review ? (p === "done" ? t.acceptReview : t.returnReview) : p === "open" ? (ended ? t.reopen : t.backToOpen) : p === "waiting" ? t.toWaiting : t.done);
   const reason = (p: string) => (review ? (p === "done" ? t.acceptReviewReason : note.trim()) : p === "done" ? t.doneReason : t.phaseReason(label("phase", p)));
   const needs = (p: string) => p === "waiting" || (p === "done" && item.kind === "delegation" && !review) || (review && p === "open");
-  const submit = (p: string) => onSubmit({ to: p, reason: reason(p), ...(p === "done" && evidence.trim() ? { evidence: evidence.trim() } : {}), ...(p === "waiting" ? { waiting_on: waitingOf(wKind, wRef) } : {}) });
+  const submit = (p: string) => onSubmit({ to: p, reason: reason(p), ...(p === "done" ? (evidence.trim() ? { evidence: evidence.trim() } : review ? { evidence: t.acceptReviewReason } : {}) : {}), ...(p === "waiting" ? { waiting_on: waitingOf(wKind, wRef) } : {}) });
   return (
     <div className="stack" aria-label={t.phaseActions} role="group">
       <div className="actions">

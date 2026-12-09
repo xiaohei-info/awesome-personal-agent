@@ -251,7 +251,7 @@ describe("待验收", () => {
     const sec = within(await screen.findByRole("region", { name: "待验收" }));
     const first = sec.getByRole("link", { name: "排行榜已上线" }).closest("li") as HTMLElement;
     await userEvent.click(within(first).getByRole("button", { name: "验收通过" }));
-    await waitFor(() => expect(s.calls.find((c) => c.path === "/v1/items/r1/transition")).toMatchObject({ body: { to: "done", reason: "本人验收通过" }, ifMatch: "3" }));
+    await waitFor(() => expect(s.calls.find((c) => c.path === "/v1/items/r1/transition")).toMatchObject({ body: { to: "done", reason: "本人验收通过", evidence: "本人验收通过" }, ifMatch: "3" }));
     const second = sec.getByRole("link", { name: "切换带单员" }).closest("li") as HTMLElement;
     await userEvent.click(within(second).getByRole("button", { name: "退回" }));
     await userEvent.type(within(second).getByRole("textbox", { name: /哪里不行/ }), "带单员名单没更新");

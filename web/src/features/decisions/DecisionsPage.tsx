@@ -374,7 +374,7 @@ function ReviewRow({ item, onError }: { item: Review; onError: (e: unknown) => v
   const move = async (to: "done" | "open", reason: string) => {
     setBusy(true);
     try {
-      await api.post(path + "/transition", { to, reason }, { "If-Match": String(item.version) });
+      await api.post(path + "/transition", { to, reason, ...(to === "done" ? { evidence: reason } : {}) }, { "If-Match": String(item.version) });
       if (to === "open") await api.post(path + "/comments", { text: reason });
       refreshCounts();
     } catch (e) {

@@ -172,6 +172,14 @@ describe("改 status_label（ACT-ITEM-02）", () => {
 });
 
 describe("转阶段（主操作区）", () => {
+  it("待验收的委派事项点「验收通过」带上完成依据（内核要求委派转完成须有依据）", async () => {
+    const l = ledger();
+    l.items.push({ id: "item_rv", phase: "review", version: 1, kind: "delegation", title: "item-rv" });
+    mount(l.impl, "/items/item_rv");
+    await userEvent.click(within(await screen.findByRole("group", { name: "改阶段" })).getByRole("button", { name: "验收通过" }));
+    await waitFor(() => expect(l.calls.filter((c) => c.path.endsWith("/transition")).at(-1)?.body).toEqual({ to: "done", reason: "本人验收通过", evidence: "本人验收通过" }));
+  });
+
   it("等待就地填等什么再确认；回到进行中一键；详情只有「删除…」一个放弃入口，先确认", async () => {
     const l = ledger();
     mount(l.impl, "/items/item_a");
