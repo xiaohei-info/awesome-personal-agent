@@ -99,6 +99,56 @@ func TestReattachDelegatedRunCollectsFinalReport(t *testing.T) {
 	}
 }
 
+// Reattaching a failed delegated run that then fails again must not hit an idempotency conflict
+// on background:unreported:<run>: it must emit a second run.finished, close the dispatch, and not
+// trigger OnError.
+func TestReattachDelegatedRunFailsAgainWithoutConflict(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	awaitSh := filepath.Join(e.dir, "await.sh")
+	if err := os.WriteFile(awaitSh, []byte("#!/bin/sh\necho '{\"error\":{\"code\":\"AGENT_FAILED\",\"message\":\"still failing\"}}' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.declareStartable(map[string]any{"await": map[string]any{"command": []string{awaitSh, "{run_id}"}}})
+	if err := os.WriteFile(filepath.Join(e.dir, "px.sh"), []byte("echo '{\"error\":{\"code\":\"WAIT_FAILED\",\"message\":\"stream interrupted\"}}' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent := e.newItem("ship feature", nil, nil)
+	e.open(parent)
+	var child struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "subtask", "start": true}).Value, &child)
+	first := e.waitResult()
+	if first.Run.State != domain.RunFailed {
+		t.Fatalf("first settlement must be failed: %+v", first.Run)
+	}
+
+	e.must(owner, "run.reattach", map[string]any{"run": first.Run.ID})
+	if _, already, err := e.disp.Reattach(bg, first.Run.ID); err != nil || already {
+		t.Fatalf("disp.Reattach: %v already=%v", err, already)
+	}
+	second := e.waitResult()
+	if second.Run.State != domain.RunFailed {
+		t.Fatalf("second settlement must be failed: %+v %q", second.Run, second.Reason)
+	}
+	select {
+	case err := <-e.errs:
+		t.Fatalf("unexpected OnError during second settlement: %v", err)
+	default:
+	}
+	if fin := e.ofType(domain.EvRunFinished); len(fin) != 2 {
+		t.Fatalf("want 2 run.finished events, got %d", len(fin))
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		d, ok, err := delegation.ByRun(tx, first.Run.ID)
+		if err != nil || !ok || d.State != delegation.DispatchEnded {
+			t.Fatalf("dispatch must close to ended: ok=%v %+v %v", ok, d, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Guards: no headless.await, another active run on the same target, and terminal target item are all rejected.
 func TestReattachPreconditionGuards(t *testing.T) {
 	e := setup(t, 0)
