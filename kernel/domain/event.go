@@ -121,6 +121,9 @@ const (
 	EvRunSteered = "run.steered"
 	// EvRunSteerDelivered 是一次递话的结果：载荷 {run_id, comment, delivered, fault, detail, deferred, by}，操作者是内核。没送达不判运行失败。
 	EvRunSteerDelivered = "run.steer_delivered"
+	// EvRunReattached records an external Agent run reattached to its underlying session (§13.6):
+	// object is the run's target item, payload {run_id, category, from}.
+	EvRunReattached = "run.reattached"
 	EvSourceFailed      = "source.failed"
 	EvImportCompleted   = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
 	EvHealthAlert       = "health.alert"
@@ -151,7 +154,7 @@ var RegisteredEventTypes = []string{
 	EvAgentConfigured, EvAgentQueued, EvRunStarted, EvRunFinished, EvSourceFailed, EvHealthAlert,
 	EvAuthLogin, EvAuthLoginLocked, EvAuthPasswordChanged, EvAuthSessionRevoked,
 	EvItemProgressAdded, EvProposalAttached, EvImportCompleted,
-	EvRunStopped, EvRunSteered, EvRunSteerDelivered,
+	EvRunStopped, EvRunSteered, EvRunSteerDelivered, EvRunReattached,
 }
 
 var registered = func() map[string]bool {

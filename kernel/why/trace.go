@@ -928,6 +928,8 @@ func (b builder) plain(en eventlog.Entry, id string) (Entry, error) {
 		}
 	case t == domain.EvRunStopped: // 谁停下了这次运行；事项保持原样，可重跑或改派（§13.6）
 		e.Kind, e.Args = KRun, stopArgs(en.Event.Payload)
+	case t == domain.EvRunReattached: // 重新接管外部运行（§13.6）
+		e.Kind, e.Args = KRun, map[string]any{"state": "reattached"}
 	case t == domain.EvRunSteered || t == domain.EvRunSteerDelivered: // 递话与它的送达结果（§13.6）
 		e.Kind, e.Args = KRun, steerArgs(t, en.Event.Payload)
 		if t == domain.EvRunSteerDelivered {
@@ -976,6 +978,8 @@ func (b builder) child(k domain.Item) ([]Entry, error) {
 			e.Kind = KRejected
 		case domain.EvRunStopped:
 			e.Kind, e.Args = KRun, stopArgs(en.Event.Payload)
+		case domain.EvRunReattached:
+			e.Kind, e.Args = KRun, map[string]any{"state": "reattached"}
 		case domain.EvItemProgressAdded: // 子事项上只有事项结束后到达的回报进父事项的经过：它不写父事项的讨论
 			if p.Late == nil || p.Progress == nil {
 				continue

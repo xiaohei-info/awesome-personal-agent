@@ -572,9 +572,11 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		reported bool // 运行窗口里有过回执（不看是谁写的）
 		resulted bool // 这次运行期间有过"完成"或"卡住"的回执
 		progress bool // 这次运行期间交过"进展"回执：事项保持 open 是它自己的选择，不是没交回
+		fellBack bool // 本次收尾已由 fallback 写出真实回执
 		hl       executors.Headless
 	)
 	read := func(tx *store.Tx) (err error) {
+		reported, resulted, progress = false, false, false
 		if it, err = items.Get(tx, run.Target); err != nil {
 			return err
 		}
@@ -584,9 +586,12 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		reps, err := delegation.Reports(tx, it.ID)
 		for _, r := range reps {
 			mine := r.Actor.Run == run.ID || run.StartedAt != nil && !r.At.Before(*run.StartedAt) // 运行窗口里的回执，不看是谁写的
-			reported = reported || mine
-			progress = progress || mine && r.Outcome == delegation.OutcomeProgress
-			resulted = resulted || mine && (r.Outcome == delegation.OutcomeDone || r.Outcome == delegation.OutcomeBlocked)
+			// A synthetic blocked report written earlier by unreported() (before reattach) must not
+			// suppress collecting the real stdout report when the reattached run finishes.
+			synthetic := !fellBack && r.Actor.Principal == systemPrincipal && r.Outcome == delegation.OutcomeBlocked
+			reported = reported || (mine && !synthetic)
+			progress = progress || (mine && r.Outcome == delegation.OutcomeProgress)
+			resulted = resulted || (mine && !synthetic && (r.Outcome == delegation.OutcomeDone || r.Outcome == delegation.OutcomeBlocked))
 		}
 		if err == nil {
 			hl, _, err = executors.RunHeadless(tx, run)
@@ -601,8 +606,11 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		if r, ok := fallbackReport(res.Stdout); ok {
 			if err := s.fallback(ctx, run, it.ID, r); err != nil {
 				s.fail(run.ID, err)
-			} else if err := s.o.Store.View(ctx, read); err != nil {
-				return err
+			} else {
+				fellBack = true
+				if err := s.o.Store.View(ctx, read); err != nil {
+					return err
+				}
 			}
 		}
 	}

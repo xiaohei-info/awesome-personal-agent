@@ -619,6 +619,42 @@ func Settle(tx *store.Tx, id string, state domain.RunState, exit *int, reason st
 	return err
 }
 
+// Reopen moves a failed, interrupted, or timed-out run with an await command back to running
+// so the dispatcher can reattach to its external session (§13.6). A run already in running is
+// returned as is. If the original deadline already passed, timeout is extended by one timeout
+// window from now without altering started_at.
+func Reopen(tx *store.Tx, id string, now time.Time) (Record, error) {
+	rec, err := Get(tx, id)
+	if err != nil {
+		return Record{}, err
+	}
+	if len(rec.Spec.Await) == 0 {
+		return Record{}, domain.NewError(domain.CodeInvalidRequest, "this run cannot be reattached because its declaration has no headless.await", "wait for a new run or declare headless.await")
+	}
+	if rec.Run.StartedAt == nil {
+		return Record{}, domain.NewError(domain.CodeConflict, "run never started; nothing to reattach to", "start a new run instead")
+	}
+	if !rec.Run.State.CanReattach() {
+		return Record{}, domain.NewError(domain.CodeConflict, "run already ended as "+string(rec.Run.State)+"; cannot reattach", "only running, failed, interrupted or timeout runs can be reattached")
+	}
+	if rec.Run.State == domain.RunRunning {
+		return rec, nil
+	}
+	timeout := rec.Run.TimeoutSec
+	if timeout > 0 && !now.Before(rec.Run.StartedAt.Add(time.Duration(timeout)*time.Second)) {
+		elapsed := int(now.Sub(*rec.Run.StartedAt).Seconds())
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		timeout = elapsed + timeout
+	}
+	if _, err := tx.Exec("UPDATE outcall_run SET state = 'running', exit_code = NULL, finished_at = 0, reason = '', pgid = 0, timeout = ? WHERE id = ?",
+		timeout, id); err != nil {
+		return Record{}, err
+	}
+	return Get(tx, id)
+}
+
 // 失败附注里由本包写下的固定前缀（dispatcher.exec、Recover）；FaultOf 据它们归类，不解析程序输出。
 const (
 	reasonShutdown    = "shutdown"

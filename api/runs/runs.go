@@ -1,6 +1,6 @@
 // Package runs 是运行记录分组的 HTTP 路由（附录 B.2，设计 §6.11）：
 // GET /runs（可按 state、category、target、agent、executor 筛选，before 翻页）、GET /runs/{id}、正在跑 GET /runs/active、
-// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop、递话 POST /runs/{id}/steer（§13.6）。
+// 运行轨迹 GET /runs/{id}/trace、中途停止 POST /runs/{id}/stop、递话 POST /runs/{id}/steer、重新接管 POST /runs/{id}/reattach（§13.6）。
 //
 // 路由里没有业务规则：Run 的读取在 kernel/outcall/proc，授权判定在 kernel/authz；
 // 本层只做认证后的参数校验与搬运。响应只含 §6.11 的字段（状态、执行统计、授权依据），
@@ -33,9 +33,10 @@ const (
 	maxLimit     = 500
 )
 
-// Stopper 是外呼调用器的中途停止（proc.Dispatcher.Stop）。
+// Stopper 是外呼调用器的运行控制（proc.Dispatcher.Stop 与 Reattach）。
 type Stopper interface {
 	Stop(ctx context.Context, id, why string) (domain.Run, error)
+	Reattach(ctx context.Context, id string) (domain.Run, bool, error)
 }
 
 // Steerer 是后台运行模块的递话（background.Service.SteerNow）：run.steer 提交之后递出，交回送达结果。
@@ -43,7 +44,7 @@ type Steerer interface {
 	SteerNow(ctx context.Context, run, comment string, queued bool) (background.Delivery, error)
 }
 
-// Routes 返回运行记录路由分组，交给 core.Deps.Groups。x 执行 run.stop、run.steer 的授权与留痕，stop 在命令提交后真正停下运行，steer 在命令提交后递出那段话。
+// Routes 返回运行记录路由分组，交给 core.Deps.Groups。x 执行 run.stop、run.steer、run.reattach 的授权与留痕，stop 在命令提交后真正停下或重新接管运行，steer 在命令提交后递出那段话。
 func Routes(st *store.Store, x *command.Executor, stop Stopper, steer Steerer) core.RouteGroup {
 	h := &handlers{st: st, x: x, stop: stop, steer: steer}
 	return func(r *core.Router) {
@@ -53,6 +54,7 @@ func Routes(st *store.Store, x *command.Executor, stop Stopper, steer Steerer) c
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}/trace", Handler: h.trace})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/stop", MaxBody: 1 << 10, Handler: h.stopRun})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/steer", MaxBody: 64 << 10, Handler: h.steerRun})
+		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/reattach", MaxBody: 1 << 10, Handler: h.reattachRun})
 	}
 }
 
@@ -152,6 +154,27 @@ func (h *handlers) steerRun(w http.ResponseWriter, r *http.Request, p *core.Prin
 	}
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"run": sr.Run, "item": sr.Item, "target": sr.Target, "comment": sr.Comment,
 		"delivered": d.Delivered, "queued": d.Queued, "fault": d.Fault})
+}
+
+// reattachRun reattaches a detached, failed, interrupted, or timed-out external Agent run to its
+// underlying session via headless.await (§13.6). Idempotent when already watched in this process.
+func (h *handlers) reattachRun(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	id := r.PathValue("id")
+	in, _ := json.Marshal(map[string]string{"run": id})
+	ctx := context.WithoutCancel(r.Context())
+	res, err := h.x.Do(ctx, command.Request{Identity: p.Identity, Command: "run.reattach", Input: in, WebURL: p.WebURL})
+	if err != nil {
+		return err
+	}
+	var rr background.ReattachResult
+	if err := json.Unmarshal(res.Value, &rr); err != nil {
+		return err
+	}
+	run, already, err := h.stop.Reattach(ctx, id)
+	if err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"run": run, "item": rr.Item, "already": already})
 }
 
 // authorize：observer 及以上可读；ext 与 webhook 凭据另有用途，不能读账本。判定交给 authz。

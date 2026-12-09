@@ -1124,3 +1124,184 @@ func TestRestartReattachesLiveAndInterruptsGone(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// Multi-line JSON error on stderr extracts code/message instead of keeping only the closing "}".
+func TestWithStderrExtractsJSONError(t *testing.T) {
+	errb := tail{limit: tailLimit}
+	errb.Write([]byte("{\n  \"error\": {\n    \"code\": \"OUTPUT_SCHEMA_FAILED\",\n    \"message\": \"A foreground turn is already active\"\n  }\n}\n"))
+	got := withStderr("exit status 1", &errb)
+	want := "exit status 1: OUTPUT_SCHEMA_FAILED: A foreground turn is already active"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// Non-zero launch exit on an awaitable declaration verifies via Spec.Await before failing or cancelling:
+// if the external session is still alive, await takes over cleanly; if NotStarted, the original launch
+// failure is preserved without relaunching.
+func TestLaunchFailureVerifiesViaAwait(t *testing.T) {
+	dir := t.TempDir()
+	h := retryHarness(t, t.TempDir(), 10*time.Millisecond)
+
+	// Case 1: launch exits 1 (e.g. mid-run steer broke the wait stream), external session is still alive.
+	launches1, awaits1, cancelled1 := filepath.Join(dir, "l1"), filepath.Join(dir, "a1"), filepath.Join(dir, "c1")
+	r1 := h.enqueueSpec(Spec{
+		Command: counted(launches1, `echo '{"error":{"code":"WAIT_FAILED","message":"stream broke"}}' >&2; exit 1`),
+		Await:   counted(awaits1, `echo '{"agentId":"a1","outcome":"done","summary":"ok"}'`),
+		Cancel:  []string{"/bin/sh", "-c", "echo x > " + cancelled1},
+		Exits:   domain.RunExits{Unreachable: []int{75}, Gone: []int{4}, NotStarted: []int{3}},
+	})
+	h.dispatch()
+	res1 := h.next()
+	if res1.Run.ID != r1.ID || res1.Run.State != domain.RunSucceeded || !strings.Contains(string(res1.Stdout), `"agentId":"a1"`) {
+		t.Fatalf("alive session must succeed via await: %+v %q %q", res1.Run, res1.Stdout, res1.Reason)
+	}
+	if lines(t, launches1) != 1 || lines(t, awaits1) != 1 {
+		t.Fatalf("launch=%d await=%d, want 1 and 1", lines(t, launches1), lines(t, awaits1))
+	}
+	if _, err := os.Stat(cancelled1); err == nil {
+		t.Fatal("must not cancel a live session verified via await")
+	}
+
+	// Case 2: launch exits 1 before creating any session; await confirms NotStarted (3) -> fail with original error, never relaunch.
+	launches2, awaits2 := filepath.Join(dir, "l2"), filepath.Join(dir, "a2")
+	r2 := h.enqueueSpec(Spec{
+		Command: counted(launches2, `echo 'bad workspace config' >&2; exit 1`),
+		Await:   counted(awaits2, "exit 3"),
+		Exits:   domain.RunExits{Unreachable: []int{75}, Gone: []int{4}, NotStarted: []int{3}},
+	})
+	h.dispatch()
+	res2 := h.next()
+	if res2.Run.ID != r2.ID || res2.Run.State != domain.RunFailed || !strings.Contains(res2.Reason, "bad workspace config") {
+		t.Fatalf("not_started must preserve original launch failure: %+v %q", res2.Run, res2.Reason)
+	}
+	if lines(t, launches2) != 1 || lines(t, awaits2) != 1 {
+		t.Fatalf("must not relaunch on verifying NotStarted: launch=%d await=%d", lines(t, launches2), lines(t, awaits2))
+	}
+}
+
+// Reattach resumes a failed/interrupted/timeout/detached external run via Spec.Await, is idempotent
+// under concurrent calls (no double attach), extends an expired deadline without altering started_at,
+// and never relaunches Spec.Command when Spec.Await reports NotStarted.
+func TestReattachResumesAndPreventsDoubleAttach(t *testing.T) {
+	dir := t.TempDir()
+	h := retryHarness(t, t.TempDir(), 10*time.Millisecond)
+
+	// 1) Reattach a failed run whose external session is still active; second concurrent Reattach is idempotent.
+	gate := filepath.Join(dir, "gate")
+	launches, awaits := filepath.Join(dir, "l1"), filepath.Join(dir, "a1")
+	var r domain.Run
+	if err := h.st.Update(ctx, func(tx *store.Tx) (err error) {
+		r, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunTask, Target: "item_1", TimeoutSec: 30},
+			Spec: Spec{
+				Command: counted(launches, "exit 1"),
+				Await:   []string{"/bin/sh", "-c", `echo x >> "$1"; while [ ! -f "$2" ]; do sleep 0.02; done; echo '{"agentId":"a1","outcome":"done","summary":"reattached"}'`, "sh", awaits, gate},
+				Exits:   domain.RunExits{Unreachable: []int{75}, Gone: []int{4}}, // no NotStarted so initial launch settles failed
+			}}, time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.dispatch()
+	if res := h.next(); res.Run.State != domain.RunFailed {
+		t.Fatalf("initial run must fail: %+v", res.Run)
+	}
+	if err := h.st.Update(ctx, func(tx *store.Tx) error {
+		_, err := Reopen(tx, r.ID, time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got1, already1, err := h.d.Reattach(ctx, r.ID)
+	if err != nil || already1 || got1.State != domain.RunRunning {
+		t.Fatalf("first reattach: %v already=%v %+v", err, already1, got1)
+	}
+	got2, already2, err := h.d.Reattach(ctx, r.ID)
+	if err != nil || !already2 || got2.State != domain.RunRunning {
+		t.Fatalf("second reattach must be idempotent: %v already=%v %+v", err, already2, got2)
+	}
+	release(t, gate)
+	res := h.next()
+	if res.Run.ID != r.ID || res.Run.State != domain.RunSucceeded || !strings.Contains(string(res.Stdout), `"summary":"reattached"`) {
+		t.Fatalf("reattached run result: %+v %q %q", res.Run, res.Stdout, res.Reason)
+	}
+	if lines(t, awaits) != 1 || lines(t, launches) != 1 {
+		t.Fatalf("await=%d launch=%d, want 1 and 1", lines(t, awaits), lines(t, launches))
+	}
+
+	// 2) Reattaching an expired timeout run extends deadline without mutating started_at.
+	var expired domain.Run
+	past := time.Now().Add(-time.Hour)
+	if err := h.st.Update(ctx, func(tx *store.Tx) (err error) {
+		expired, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunBackground, Target: "item_exp", TimeoutSec: 60},
+			Spec: Spec{Command: []string{"/bin/false"}, Await: []string{"/bin/sh", "-c", `echo '{"outcome":"done","summary":"late-ok"}'`}}}, past)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?", past.UnixNano(), expired.ID); err != nil {
+			return err
+		}
+		return Settle(tx, expired.ID, domain.RunTimeout, nil, "timeout after 60s", past.Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.Update(ctx, func(tx *store.Tx) error {
+		rec, err := Reopen(tx, expired.ID, time.Now())
+		if err != nil {
+			return err
+		}
+		if !rec.Run.StartedAt.Equal(past) || rec.Run.TimeoutSec <= 60 {
+			t.Fatalf("Reopen must preserve started_at and extend expired timeout: %+v", rec.Run)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, already, err := h.d.Reattach(ctx, expired.ID); err != nil || already {
+		t.Fatalf("reattach expired: %v already=%v", err, already)
+	}
+	if res := h.next(); res.Run.ID != expired.ID || res.Run.State != domain.RunSucceeded {
+		t.Fatalf("reattached expired run must collect finished output: %+v %q", res.Run, res.Reason)
+	}
+
+	// 3) Reattach where Spec.Await returns NotStarted (3) settles interrupted without relaunching or cancelling.
+	l3, c3 := filepath.Join(dir, "l3"), filepath.Join(dir, "c3")
+	var missing domain.Run
+	if err := h.st.Update(ctx, func(tx *store.Tx) (err error) {
+		missing, err = Enqueue(tx, Request{Run: domain.Run{Category: domain.RunBackground, Target: "item_miss", TimeoutSec: 30},
+			Spec: Spec{
+				Command: counted(l3, "echo should-never-relaunch"),
+				Await:   []string{"/bin/sh", "-c", "exit 3"},
+				Cancel:  []string{"/bin/sh", "-c", "echo x > " + c3},
+				Exits:   domain.RunExits{Unreachable: []int{75}, Gone: []int{4}, NotStarted: []int{3}},
+			}}, time.Now())
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if _, err = tx.Exec("UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?", now.UnixNano(), missing.ID); err != nil {
+			return err
+		}
+		return Settle(tx, missing.ID, domain.RunInterrupted, nil, reasonUnreachable, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.Update(ctx, func(tx *store.Tx) error {
+		_, err := Reopen(tx, missing.ID, time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, already, err := h.d.Reattach(ctx, missing.ID); err != nil || already {
+		t.Fatalf("reattach missing: %v already=%v", err, already)
+	}
+	if res := h.next(); res.Run.ID != missing.ID || res.Run.State != domain.RunInterrupted {
+		t.Fatalf("not_started on reattach must settle interrupted: %+v %q", res.Run, res.Reason)
+	}
+	if lines(t, l3) != 0 {
+		t.Fatalf("reattach must never relaunch Spec.Command: launch count=%d", lines(t, l3))
+	}
+	if _, err := os.Stat(c3); err == nil {
+		t.Fatal("not_started on reattach must not invoke cancel")
+	}
+}

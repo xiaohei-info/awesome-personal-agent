@@ -272,6 +272,12 @@ func (s RunState) CanTransition(to RunState) bool {
 	return false
 }
 
+// CanReattach reports whether a run in state s can be reattached to its external session
+// (already running without a live watcher, or ended as failed/interrupted/timeout).
+func (s RunState) CanReattach() bool {
+	return s == RunRunning || s == RunFailed || s == RunInterrupted || s == RunTimeout
+}
+
 // RunExits 是声明里与重试、中断有关的退出码语义（headless.exit_codes，附录 A.2），随运行规格落账，外呼调用器据它判定，
 // 不认识声明。Unreachable：执行者那边暂时连不上（守护进程不可达、超时、空输出），不判失败、不调取消，按退避重试；
 // Gone：续等命令确认这次运行起的会话已不在（进程没了），记 interrupted；NotStarted：续等命令找不到这次运行起的会话，改回拉起命令重试。
