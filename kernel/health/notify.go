@@ -12,6 +12,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -158,7 +159,11 @@ func alertNotice(tx *store.Tx, en eventlog.Entry) (attention.Notice, bool, error
 	case p.Kind == "pack":
 		say(domain.T("能力包「"+p.Pack+"」没加载上", "Capability pack “"+p.Pack+"” did not load"), domain.T("仍在用上一版 —— 去健康页看原因，改好后生效", "The previous version is still in use — see why on the health page; it takes effect once fixed"), "/health")
 	case p.Kind == "source_batch_blocked":
-		say(domain.T("来源消息在排队，处理的 Agent 起不来", "Source messages are queued but the processing agent cannot start"), domain.T("去设置里检查处理来源的 Agent", "Check the source-processing agent in settings"), "/settings/source-pipeline")
+		if e.Object == inbound.DailyTarget {
+			say(domain.T("每日对话回看已到点，但执行的 Agent 起不来", "Daily conversation review is due but the running agent cannot start"), domain.T("去定时安排里检查每日对话回看的执行者", "Check the daily conversation review executor in schedules"), "/briefs/schedule")
+		} else {
+			say(domain.T("来源消息在排队，处理的 Agent 起不来", "Source messages are queued but the processing agent cannot start"), domain.T("去设置里检查处理来源的 Agent", "Check the source-processing agent in settings"), "/settings/source-pipeline")
+		}
 	case p.Kind == "source_names":
 		say(domain.T("有来源还没起名字", "Some sources have no name yet"), domain.T("先按类型命名了 —— 去来源页改成认得出的名字", "They were named by type for now — rename them on the sources page"), "/sources")
 	case p.Kind == "rules_upgrade":

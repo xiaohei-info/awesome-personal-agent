@@ -21,6 +21,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
@@ -605,5 +606,21 @@ func TestJudgeFaultIgnoredOnceJudgeEndpointRemoved(t *testing.T) {
 	e.setJudgeEndpoint(false)
 	if v := e.collect(nil); v.Judge != "" || v.Endpoint != "" || !v.Healthy() {
 		t.Fatalf("%+v", v)
+	}
+}
+
+func TestSourceBatchBlockedAlertTargetURL(t *testing.T) {
+	e := setup(t)
+	e.event(domain.EvHealthAlert, inbound.BatchTarget, "blocked", map[string]string{"kind": "source_batch_blocked"})
+	e.event(domain.EvHealthAlert, inbound.DailyTarget, "blocked", map[string]string{"kind": "source_batch_blocked"})
+	ds := e.sync()
+	if len(ds) != 2 {
+		t.Fatalf("deliveries = %+v, want 2", ds)
+	}
+	if ds[0].Content.WebURL != "/settings/source-pipeline" {
+		t.Fatalf("batch url = %q, want /settings/source-pipeline", ds[0].Content.WebURL)
+	}
+	if ds[1].Content.WebURL != "/briefs/schedule" {
+		t.Fatalf("daily url = %q, want /briefs/schedule", ds[1].Content.WebURL)
 	}
 }

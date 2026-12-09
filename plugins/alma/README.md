@@ -170,7 +170,7 @@ apa executors                    # Lists confirmed executors (Alma should appear
 
 ## Tools
 
-The Hermes plugins' tools plus `apa_declare_headless` (34), with the same names, parameters, descriptions and `apa` commands (`tests/parity.test.mjs` compares them with `plugins/hermes/tools`). As in Hermes, all of the ledger tools are available to an APA background run in every tool tier, `read` included; what a call may change is decided by the kernel from the key's permission card. "Decides" means it acts for the owner: it answers exit 23 unless the card allows it.
+The Hermes plugins' tools plus `apa_declare_headless` (35), with the same names, parameters, descriptions and `apa` commands (`tests/parity.test.mjs` compares them with `plugins/hermes/tools`). As in Hermes, all of the ledger tools are available to an APA background run in every tool tier, `read` included; what a call may change is decided by the kernel from the key's permission card. "Decides" means it acts for the owner: it answers exit 23 unless the card allows it.
 
 | Tool (Hermes and Alma) | `apa` command | Effect | In a background run |
 |---|---|---|---|

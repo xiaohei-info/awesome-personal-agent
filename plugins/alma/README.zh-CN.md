@@ -163,7 +163,7 @@ apa executors                    # 已确认的执行者（Alma 应显示可启�
 
 ## 工具对照表
 
-Hermes 插件的工具加上 `apa_declare_headless`，共 34 个，名称、参数、说明和 `apa` 命令一致（`tests/parity.test.mjs` 与 `plugins/hermes/tools` 对账）。和 Hermes 一样，账本工具在后台运行的所有工具档位（含 `read`）都可用；一次调用能改什么由内核按钥匙的权限卡判定。“替本人决定”的工具在权限卡没开时返回退出码 23。
+Hermes 插件的工具加上 `apa_declare_headless`，共 35 个，名称、参数、说明和 `apa` 命令一致（`tests/parity.test.mjs` 与 `plugins/hermes/tools` 对账）。和 Hermes 一样，账本工具在后台运行的所有工具档位（含 `read`）都可用；一次调用能改什么由内核按钥匙的权限卡判定。“替本人决定”的工具在权限卡没开时返回退出码 23。
 
 | 工具（Hermes 与 Alma） | `apa` 命令 | 效果 | 后台运行 |
 |---|---|---|---|
