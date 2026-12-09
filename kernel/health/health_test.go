@@ -610,6 +610,9 @@ func TestJudgeFaultIgnoredOnceJudgeEndpointRemoved(t *testing.T) {
 }
 
 func TestSourceBatchBlockedAlertTargetURL(t *testing.T) {
+	if dailyReviewTarget != inbound.DailyTarget {
+		t.Fatalf("dailyReviewTarget = %q, want %q", dailyReviewTarget, inbound.DailyTarget)
+	}
 	e := setup(t)
 	e.event(domain.EvHealthAlert, inbound.BatchTarget, "blocked", map[string]string{"kind": "source_batch_blocked"})
 	e.event(domain.EvHealthAlert, inbound.DailyTarget, "blocked", map[string]string{"kind": "source_batch_blocked"})
