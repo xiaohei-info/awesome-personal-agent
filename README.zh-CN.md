@@ -1,7 +1,7 @@
 # APA
 
 [![CI](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaohei-info/awesome-personal-agent/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.2.9-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
+[![Version](https://img.shields.io/badge/version-0.2.10-blue)](https://github.com/xiaohei-info/awesome-personal-agent/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
 [English](README.md) | [简体中文](README.zh-CN.md) | [官网](https://xiaohei-info.github.io/awesome-personal-agent/?lang=zh) | [快速上手](#快速上手) | [场景与对比](https://xiaohei-info.github.io/awesome-personal-agent/?lang=zh#guides)
@@ -35,11 +35,11 @@ https://raw.githubusercontent.com/xiaohei-info/awesome-personal-agent/main/docs/
 
 ### 手动安装
 
-从 [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 下载 `apa-0.2.9-<os>-<arch>.tar.gz` 与 `SHA256SUMS`（覆盖 Linux 与 macOS 的 `amd64` / `arm64`）。包内自带 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例和用户文档：
+从 [Releases](https://github.com/xiaohei-info/awesome-personal-agent/releases) 下载 `apa-0.2.10-<os>-<arch>.tar.gz` 与 `SHA256SUMS`（覆盖 Linux 与 macOS 的 `amd64` / `arm64`）。包内自带 `bin/apa`、来源程序、Telegram ext、Hermes 与 Alma 插件、部署样例和用户文档：
 
 ```bash
-grep " apa-0.2.9-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # 校验发布包（Linux 用 sha256sum -c）
-tar -xzf apa-0.2.9-darwin-arm64.tar.gz && cd apa-0.2.9-darwin-arm64
+grep " apa-0.2.10-darwin-arm64.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # 校验发布包（Linux 用 sha256sum -c）
+tar -xzf apa-0.2.10-darwin-arm64.tar.gz && cd apa-0.2.10-darwin-arm64
 shasum -a 256 -c SHA256SUMS                                               # 校验包内文件
 export PATH="$PWD/bin:$PATH"                                              # 或把 bin/apa 拷到 PATH 目录
 apa version
