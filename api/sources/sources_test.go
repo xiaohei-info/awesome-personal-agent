@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -387,9 +388,10 @@ func TestCustomCommandsRejectedForTokensAcceptedInWeb(t *testing.T) {
 	}
 }
 
-// 一键开启对话导出器（§9.3）：GET /sources 只给 Web 本人列出已确认声明带的导出器，确认声明不登记来源；
-// 开启只认 Web 本人，命令取自声明，登记成每日回看的脚本来源，之后它是普通来源、不再列为待开启。
-func TestConversationExporterRoutes(t *testing.T) {
+// Built-in daily conversation review routes (§9.3): GET /daily-review reports queue depth, running state and (for Web)
+// connected exporters; GET /source-events/daily-queue paginates pending windows metadata-only; POST /daily-review/run
+// requires Web or rules group; retired POST /sources/conversation-export returns 404 and GET /sources omits exporters.
+func TestDailyReviewStatusQueueAndRunRoutes(t *testing.T) {
 	e := setup(t)
 	decl := `{"harness":"acme","headless":{"command":["acme","{prompt}"],"session":{"extract":"$.session_id"},"access":{"read":[]}},` +
 		`"conversation_export":{"command":"acme-apa-export","schedule":"30m"}}`
@@ -397,38 +399,80 @@ func TestConversationExporterRoutes(t *testing.T) {
 		Level: authz.LevelWeb, Fresh: true}, Command: "executor.register", Input: json.RawMessage(decl)}); err != nil {
 		t.Fatal(err)
 	}
-	type list struct {
-		Sources   []domain.Source     `json:"sources"`
-		Exporters []registry.Exporter `json:"conversation_exporters"`
+	if n, err := registry.EnsureExporters(context.Background(), e.st, time.Now()); err != nil || n != 1 {
+		t.Fatalf("EnsureExporters: n=%d err=%v", n, err)
 	}
-	var got list
-	e.web("GET", "/v1/sources", "").into(&got)
-	if len(got.Sources) != 0 || len(got.Exporters) != 1 || got.Exporters[0].Command != "acme-apa-export" || got.Exporters[0].Schedule != "30m" || got.Exporters[0].Source != "" {
-		t.Fatalf("web list: %+v", got)
+	// GET /sources no longer carries conversation_exporters; POST /sources/conversation-export is gone.
+	if r := e.web("GET", "/v1/sources", ""); strings.Contains(r.Body.String(), "conversation_exporters") {
+		t.Fatalf("GET /sources must not return retired conversation_exporters: %s", r.Body)
+	}
+	if r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"acme"}`); r.Code != 404 {
+		t.Fatalf("retired POST /sources/conversation-export: %d %s", r.Code, r.Body)
+	}
+
+	// Enqueue 3 conversation windows into the daily queue.
+	if err := e.st.Update(context.Background(), func(tx *store.Tx) error {
+		for i := range 3 {
+			id := fmt.Sprintf("sev_win_%d", i+1)
+			if _, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+				occurred_at, correlation_keys, sender, sender_verified, ingested_at, disposition, queue_state, queue_level)
+				VALUES ('d', ?, ?, 'src_acme_conversations', 'r', ?, ?, '', 'SECRET-CONVERSATION-BODY', '', ?, '[]', 'owner', 1, ?, 'pending', 'queued', 'daily')`,
+				id, id, domain.ConversationWindow, fmt.Sprintf("Chat %d", i+1), time.Now().Add(-time.Hour).UnixNano(), time.Now().Add(-time.Hour).UnixNano()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /daily-review: Web gets exporters + queued count; delegate omits exporters.
+	type drStatus struct {
+		Queued    int                 `json:"queued"`
+		Running   bool                `json:"running"`
+		Exporters []registry.Exporter `json:"exporters"`
+	}
+	var st drStatus
+	e.web("GET", "/v1/daily-review", "").into(&st)
+	if st.Queued != 3 || st.Running || len(st.Exporters) != 1 || st.Exporters[0].Source != "src_acme_conversations" || !st.Exporters[0].Enabled {
+		t.Fatalf("GET /daily-review (web): %+v", st)
 	}
 	dlg := e.token(auth.Delegate)
-	if r := e.do(dlg, "GET", "/v1/sources", ""); strings.Contains(r.Body.String(), "conversation_exporters") {
-		t.Fatalf("exporters are for the owner on the Web only: %s", r.Body)
+	if r := e.do(dlg, "GET", "/v1/daily-review", ""); r.Code != 200 || strings.Contains(r.Body.String(), `"exporters"`) {
+		t.Fatalf("GET /daily-review (delegate): %d %s", r.Code, r.Body)
 	}
-	if r := e.do(dlg, "POST", "/v1/sources/conversation-export", `{"harness":"acme"}`); r.Code != 403 {
-		t.Fatalf("delegate enable: %d %s", r.Code, r.Body)
+
+	// GET /source-events/daily-queue?state=queued&limit=2: paginates metadata-only (never leaks body).
+	type page struct {
+		Events    []eventView `json:"events"`
+		Remaining int         `json:"remaining"`
+		NextAfter int64       `json:"next_after"`
 	}
-	if r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"other"}`); r.Code != 404 {
-		t.Fatalf("no such exporter: %d %s", r.Code, r.Body)
+	var p1 page
+	r1 := e.do(dlg, "GET", "/v1/source-events/daily-queue?state=queued&limit=2", "")
+	if r1.Code != 200 || strings.Contains(r1.Body.String(), "SECRET-CONVERSATION-BODY") {
+		t.Fatalf("daily-queue page 1 must succeed without body text: %d %s", r1.Code, r1.Body)
 	}
-	r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"acme"}`)
-	var s domain.Source
-	r.into(&s)
-	if r.Code != 201 || s.ID != "src_acme_conversations" || s.Type != domain.SourceScript || s.HandlingMode != domain.HandlingDailyReview || s.Schedule != "30m" {
-		t.Fatalf("web enable: %d %s", r.Code, r.Body)
+	r1.into(&p1)
+	if len(p1.Events) != 2 || p1.Remaining != 3 || p1.NextAfter == 0 {
+		t.Fatalf("page 1: %+v", p1)
 	}
-	got = list{}
-	e.web("GET", "/v1/sources", "").into(&got)
-	if len(got.Sources) != 1 || got.Exporters[0].Source != s.ID {
-		t.Fatalf("after enabling: %+v", got)
+	var p2 page
+	e.do(dlg, "GET", fmt.Sprintf("/v1/source-events/daily-queue?state=queued&limit=2&after=%d", p1.NextAfter), "").into(&p2)
+	if len(p2.Events) != 1 || p2.Remaining != 3 || p2.NextAfter != 0 {
+		t.Fatalf("page 2: %+v", p2)
 	}
-	if r := e.web("POST", "/v1/sources/conversation-export", `{"harness":"acme"}`); r.Code != 409 {
-		t.Fatalf("enable twice: %d %s", r.Code, r.Body)
+	if r := e.do(dlg, "GET", "/v1/source-events/daily-queue?state=bogus", ""); r.Code != 400 {
+		t.Fatalf("bad state: %d %s", r.Code, r.Body)
+	}
+
+	// POST /daily-review/run: delegate without rules group is rejected with 403.
+	if r := e.do(dlg, "POST", "/v1/daily-review/run", `{}`); r.Code != 403 {
+		t.Fatalf("delegate run daily review: %d %s", r.Code, r.Body)
+	}
+	// Web call reaches inbound.RunDailyNow (returns 409 because test setup does not attach a subprocess queue).
+	if r := e.web("POST", "/v1/daily-review/run", `{}`); r.Code != 409 {
+		t.Fatalf("web run daily review without attached runner: %d %s", r.Code, r.Body)
 	}
 }
 
@@ -1468,7 +1512,7 @@ func TestSourceHandlingModeRoute(t *testing.T) {
 	if r := e.web("PATCH", path, `{"handling_mode":"remind_only"}`); r.Code != 200 || !strings.Contains(r.Body.String(), `"handling_mode":"remind_only"`) {
 		t.Fatalf("web: %d %s", r.Code, r.Body)
 	}
-	if r := e.web("PATCH", path, `{"handling_mode":"daily_review"}`); r.Code != 200 || !strings.Contains(r.Body.String(), `"handling_mode":"daily_review"`) {
-		t.Fatalf("daily review: %d %s", r.Code, r.Body)
+	if r := e.web("PATCH", path, `{"handling_mode":"daily_review"}`); r.Code != 400 {
+		t.Fatalf("retired daily_review handling mode must be 400: %d %s", r.Code, r.Body)
 	}
 }

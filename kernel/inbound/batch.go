@@ -405,7 +405,11 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		if err != nil {
 			return err
 		}
-		fin, err = runner.Finish(tx, res.Run.ID, ok, pol.SourcePipeline.Retries())
+		retries := pol.SourcePipeline.Retries()
+		if res.Run.Target == DailyTarget {
+			retries = -1
+		}
+		fin, err = runner.Finish(tx, res.Run.ID, ok, retries)
 		if err != nil {
 			return err
 		}
@@ -564,7 +568,11 @@ func (s *Service) RecoverBatches(ctx context.Context) error {
 			if alive {
 				continue
 			}
-			if _, err := runner.Finish(tx, runID, false, retries); err != nil {
+			maxTries := retries
+			if err == nil && rec.Run.Target == DailyTarget {
+				maxTries = -1
+			}
+			if _, err := runner.Finish(tx, runID, false, maxTries); err != nil {
 				return err
 			}
 		}

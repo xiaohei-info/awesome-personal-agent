@@ -480,4 +480,79 @@ describe("简报页", () => {
     mount(server({ fail: true }));
     expect(await screen.findByRole("alert")).toHaveTextContent("ledger unavailable");
   });
+
+  it("每日对话回看与简报并列：展示已接对话 Agent、待回看条数、改时间与提示词、恢复默认、启停与立即跑一次，无每批条数项", async () => {
+    let daily: Record<string, unknown> = { at: "05:00", paused: false };
+    let queued = 3;
+    let running = false;
+    const puts: unknown[] = [];
+    const runPosts: string[] = [];
+    const base = server({ host: "ops", ready: true });
+    const impl = (async (url: string, init?: RequestInit) => {
+      if (url === "/v1/settings/daily-review" && init?.method === "PUT") {
+        const body = JSON.parse(init.body as string);
+        puts.push(body);
+        daily = body.daily_review;
+        return json(200, { version: 2, daily_review: daily });
+      }
+      if (url === "/v1/settings/daily-review") return json(200, { version: 1, daily_review: daily });
+      if (url === "/v1/daily-review") {
+        return json(200, {
+          queued,
+          running,
+          exporters: [{ harness: "alma", agent: { zh: "Alma", en: "Alma" }, name: { zh: "Alma 对话", en: "Alma conversations" }, source_id: "src_alma_conversations", source: "src_alma_conversations", enabled: true }],
+        });
+      }
+      if (url === "/v1/daily-review/run" && init?.method === "POST") {
+        runPosts.push(url);
+        queued = 0;
+        running = true;
+        return json(202, { claimed: 3 });
+      }
+      if (url === "/v1/packs/inbound-triage/prompts/daily-review") return json(200, { body: "内置回看提示词" });
+      return base(url, init);
+    }) as unknown as typeof fetch;
+
+    mount(impl);
+    const card = within((await screen.findByText("每日对话回看")).closest("details")!);
+    expect(card.getByText(/每天 05:00 · 开/)).toBeInTheDocument();
+    expect(card.getByText("3 段待回看")).toBeInTheDocument();
+    expect(card.getByRole("link", { name: "Alma 对话" })).toHaveAttribute("href", "/sources?open=src_alma_conversations");
+    // No max_batch input anywhere in the daily review card
+    expect(card.queryByLabelText(/每批|最多几条/)).not.toBeInTheDocument();
+
+    const prompt = card.getByRole("textbox", { name: /回看说明/ });
+    expect(prompt).toHaveValue("内置回看提示词");
+    expect(card.getByText("默认")).toBeInTheDocument();
+
+    // Edit time and prompt, save -> PUT /settings/daily-review without max_batch
+    const at = card.getByLabelText("几点");
+    await userEvent.clear(at);
+    await userEvent.type(at, "06:30");
+    await userEvent.clear(prompt);
+    await userEvent.type(prompt, "优先核对承诺和阻塞项");
+    expect(card.getByText("已改")).toBeInTheDocument();
+    expect(card.getByRole("button", { name: "立即跑一次" })).toBeDisabled();
+    await userEvent.click(card.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(puts.at(-1)).toEqual({ daily_review: { at: "06:30", paused: false, executor: "", prompt: "优先核对承诺和阻塞项" } }));
+
+    // Restore default prompt -> saves empty prompt
+    await userEvent.click(card.getByRole("button", { name: "恢复默认" }));
+    expect(prompt).toHaveValue("内置回看提示词");
+    await userEvent.click(card.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(puts.at(-1)).toEqual({ daily_review: { at: "06:30", paused: false, executor: "", prompt: "" } }));
+
+    // Pause and resume
+    await userEvent.click(card.getByRole("button", { name: "停用" }));
+    await waitFor(() => expect(puts.at(-1)).toMatchObject({ daily_review: { paused: true } }));
+    await userEvent.click(card.getByRole("button", { name: "启用" }));
+    await waitFor(() => expect(puts.at(-1)).toMatchObject({ daily_review: { paused: false } }));
+
+    // Run now -> POST /daily-review/run
+    const runBtn = card.getByRole("button", { name: "立即跑一次" });
+    expect(runBtn).toBeEnabled();
+    await userEvent.click(runBtn);
+    await waitFor(() => expect(runPosts).toEqual(["/v1/daily-review/run"]));
+    expect(await card.findByText("回看中")).toBeInTheDocument();
+  });
 });

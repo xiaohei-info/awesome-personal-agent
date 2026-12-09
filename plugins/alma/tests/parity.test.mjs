@@ -36,7 +36,7 @@ test("the toolset is Hermes' toolset: names, parameters, descriptions and argv",
   const hermes = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", DUMP, HERMES], { encoding: "utf8" }));
   const defs = createToolbox({ baseEnv: {} }).toolDefs();
   assert.deepEqual(Object.keys(defs).sort(), [...Object.keys(hermes.tools), "apa_declare_headless"].sort());
-  assert.equal(Object.keys(defs).length, 34);
+  assert.equal(Object.keys(defs).length, 35);
 
   // Where Alma's own ways of delegating differ from Hermes'.
   const own = new Set(["apa_delegate", "apa_dispatch", "apa_item_history"]);

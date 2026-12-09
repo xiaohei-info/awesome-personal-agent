@@ -26,19 +26,6 @@ export interface SourcePipeline {
   thread_window_minutes?: number;
 }
 
-/** 每日回看（§9.3）：同一路由的 daily_review 段；零值即默认（05:00、日常执行者、内置提示词、每批 20 条）。 */
-export interface DailyReview {
-  executor?: string;
-  at?: string;
-  paused?: boolean;
-  prompt?: string;
-  max_batch?: number;
-}
-
-export const DEFAULT_DAILY_AT = "05:00";
-export const DEFAULT_DAILY_BATCH = 20;
-const DAILY_PACK = "/packs/inbound-triage/prompts/daily-review";
-
 export const DEFAULT_BATCH = 10;
 export const DEFAULT_WAIT = 30;
 export const DEFAULT_MAX_BATCH = 20;
@@ -50,8 +37,7 @@ const URGENT_PACK = "/packs/inbound-triage/prompts/triage-urgent";
 const BATCH_PACK = "/packs/inbound-triage/prompts/source-batch";
 
 type SavePipeline = (fields: Partial<SourcePipeline>) => Promise<number>;
-type SaveDaily = (fields: Partial<DailyReview>) => Promise<number>;
-type PipelineDoc = { version: number; source_pipeline: SourcePipeline; daily_review?: DailyReview };
+type PipelineDoc = { version: number; source_pipeline: SourcePipeline };
 
 export function SettingsSourcePipelinePage() {
   const t = useT(strings);
@@ -80,17 +66,8 @@ export function SettingsSourcePipelinePage() {
     setDoc(next);
     return next.version;
   };
-  // 每日回看只写自己的段，来源处理的设置原样不动（PUT 只替换体里出现的段）。
-  const saveDaily: SaveDaily = async (fields) => {
-    const next = await api.put<PipelineDoc>("/settings/source-pipeline", {
-      daily_review: { ...(doc?.daily_review ?? {}), ...fields },
-    });
-    setDoc(next);
-    return next.version;
-  };
 
   const sp = doc?.source_pipeline;
-  const dr = doc?.daily_review ?? {};
   return (
     <PolicyPage title={t.title} lede={t.lede} error={error} ready={!!sp} onRetry={() => void load()}>
       {sp && (
@@ -126,18 +103,6 @@ export function SettingsSourcePipelinePage() {
             field="body"
             onSave={(text) => save({ batch_prompt: text })}
           />
-          <h2 className="section-title">{t.dailyHeading}</h2>
-          <p className="sub">{t.dailyLede}</p>
-          <DailyScheduleCard dr={dr} save={saveDaily} />
-          <DailyExecutorCard dr={dr} save={saveDaily} />
-          <PromptCard
-            title={t.dailyPromptTitle}
-            hint={t.dailyPromptHint}
-            value={dr.prompt ?? ""}
-            packPath={DAILY_PACK}
-            field="body"
-            onSave={(text) => saveDaily({ prompt: text })}
-          />
           <details className="panel">
             <summary>{t.advanced}</summary>
             <RetryCard sp={sp} save={save} />
@@ -156,54 +121,6 @@ function ExecutorCard({ sp, save }: { sp: SourcePipeline; save: SavePipeline }) 
   return (
     <Card title={t.agentTitle} hint={t.agentHint} dirty={dirty} onSave={() => save({ executor })}>
       <ExecutorPick runner="source_batch" value={executor} onChange={setExecutor} label={t.agentLabel} />
-    </Card>
-  );
-}
-
-function DailyExecutorCard({ dr, save }: { dr: DailyReview; save: SaveDaily }) {
-  const t = useT(strings);
-  const [executor, setExecutor, dirty] = useDraft(dr.executor ?? "", () => dr.executor ?? "");
-  return (
-    <Card title={t.dailyAgentTitle} hint={t.dailyAgentHint} dirty={dirty} onSave={() => save({ executor })}>
-      <ExecutorPick runner="daily_review" value={executor} onChange={setExecutor} label={t.agentLabel} />
-    </Card>
-  );
-}
-
-/** 每日回看的开关、开始时刻与每批条数：暂停时事件留在每日队列里，恢复后照常回看。 */
-function DailyScheduleCard({ dr, save }: { dr: DailyReview; save: SaveDaily }) {
-  const t = useT(strings);
-  const init = () => ({ on: !dr.paused, at: dr.at || DEFAULT_DAILY_AT, maxBatch: String(dr.max_batch || DEFAULT_DAILY_BATCH) });
-  const [d, setD, dirty] = useDraft([dr.paused, dr.at, dr.max_batch], init);
-  const onSave = () => {
-    const maxBatch = Number(d.maxBatch);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.at)) return reject(t.dailyAtBad);
-    if (!Number.isInteger(maxBatch) || maxBatch < 1 || maxBatch > 100) return reject(t.maxBatchBad);
-    return save({ paused: !d.on, at: d.at, max_batch: maxBatch });
-  };
-  return (
-    <Card title={t.dailyScheduleTitle} hint={t.dailyScheduleHint} dirty={dirty} onSave={onSave}>
-      <fieldset>
-        <legend>{t.dailyOnLabel}</legend>
-        <label className="row">
-          <input type="radio" name="daily_on" checked={d.on} onChange={() => setD({ ...d, on: true })} />
-          <span>{t.dailyOn}</span>
-        </label>
-        <label className="row">
-          <input type="radio" name="daily_on" checked={!d.on} onChange={() => setD({ ...d, on: false })} />
-          <span>{t.dailyOff}</span>
-        </label>
-      </fieldset>
-      <p className="sentence">
-        <label>
-          {t.dailyAtLabel} <input type="time" aria-label={t.dailyAtLabel} value={d.at} onChange={(e) => setD({ ...d, at: e.target.value })} />
-        </label>
-        <label>
-          {t.maxBatchLabel}{" "}
-          <input type="number" min={1} max={100} aria-label={t.dailyMaxBatchLabel} value={d.maxBatch} onChange={(e) => setD({ ...d, maxBatch: e.target.value })} />{" "}
-          {t.batchUnit}
-        </label>
-      </p>
     </Card>
   );
 }

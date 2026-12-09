@@ -27,20 +27,9 @@ export interface Source {
   stats?: Stats;
   outbound?: Outbound;
   default_project?: string; // 规则没给项目时归到这里（§9.1）；空为不归
-  handling_mode?: "normal" | "remind_only" | "create_item" | "calendar_only" | "daily_review"; // 处理方式（§9.3），只有本人能改
+  handling_mode?: "normal" | "remind_only" | "create_item" | "calendar_only"; // 处理方式（§9.3），只有本人能改
   // 发件人可信的结论（§9.1），由来源程序的接入声明给出，本人不能改
   sender?: { trust: "verified" | "unverified"; hint?: { zh: string; en: string }; self?: string };
-}
-// 已确认的 Agent 声明里带的对话导出器（GET /sources 的 conversation_exporters，只给 Web 本人）：source 非空表示已经开启。
-export interface Exporter {
-  harness: string;
-  agent: { zh: string; en: string };
-  name?: { zh: string; en: string };
-  description?: { zh: string; en: string };
-  source_id: string;
-  command: string;
-  schedule: string;
-  source?: string;
 }
 export interface SourceEvent {
   id: string;

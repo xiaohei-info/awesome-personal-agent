@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -368,10 +369,12 @@ func TestQueueReadsUseQueueIndex(t *testing.T) {
 			sql  string
 			args []any
 		}{
-			"Queued":     {queuedSQL, []any{LevelUrgent, LevelUrgent, QueueQueued, LevelDaily}},
-			"Claim":      {"SELECT id FROM sources_runner_event " + claimWhere, []any{QueueQueued, LevelDaily, LevelUrgent, 5}},
-			"DailyDue":   {dailyDueSQL, []any{QueueQueued, LevelDaily, 100}},
-			"ClaimDaily": {"SELECT id FROM sources_runner_event " + claimDailyWhere, []any{QueueQueued, LevelDaily, 100, 5}},
+			"Queued":          {queuedSQL, []any{LevelUrgent, LevelUrgent, QueueQueued, LevelDaily}},
+			"Claim":           {"SELECT id FROM sources_runner_event " + claimWhere, []any{QueueQueued, LevelDaily, LevelUrgent, 5}},
+			"DailyDue":        {dailyDueSQL, []any{QueueQueued, LevelDaily, 100}},
+			"ClaimAllDaily":   {claimAllDailySQL, []any{QueueRunning, "run_1", QueueQueued, LevelDaily, 100}},
+			"DailyQueueCount": {dailyQueueCountSQL, []any{QueueRunning, LevelDaily, string(domain.DispositionPending)}},
+			"DailyQueuePage":  {"SELECT seq, id FROM sources_runner_event " + dailyQueuePageWhere + " ORDER BY seq LIMIT ?", []any{QueueRunning, LevelDaily, string(domain.DispositionPending), 0, 20}},
 		} {
 			r, err := tx.Query("EXPLAIN QUERY PLAN "+q.sql, q.args...)
 			if err != nil {
@@ -397,6 +400,80 @@ func TestQueueReadsUseQueueIndex(t *testing.T) {
 					t.Errorf("%s: full table scan in %s", name, p)
 				}
 			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaimAllDailyPageAndFinishNeverDrops(t *testing.T) {
+	st := queueStore(t, 5)
+	cut := time.Now().Add(time.Hour)
+	var ids []string
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE sources_runner_event SET queue_level = ?`, LevelDaily); err != nil {
+			return err
+		}
+		for i := range 5 {
+			ids = append(ids, fmt.Sprintf("ev_%02d", i))
+		}
+		n, err := ClaimAllDaily(tx, "run_daily_1", cut)
+		if err != nil || n != 5 {
+			t.Fatalf("ClaimAllDaily: n=%d err=%v", n, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Page 1 (limit 2): returns first 2 events, next cursor > 0, remaining 5.
+	var next1 int64
+	if err := st.View(bg, func(tx *store.Tx) error {
+		p1, next, rem, err := DailyQueuePage(tx, QueueRunning, nil, 0, 2)
+		if err != nil || len(p1) != 2 || next == 0 || rem != 5 {
+			t.Fatalf("page 1: len=%d next=%d rem=%d err=%v", len(p1), next, rem, err)
+		}
+		if p1[0].ID != ids[0] || p1[1].ID != ids[1] {
+			t.Fatalf("page 1 ids: %v", []string{p1[0].ID, p1[1].ID})
+		}
+		next1 = next
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Dispose first 2 events while running, then fetch page 2 using cursor next1: no skipped or duplicated items.
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		for _, id := range ids[:2] {
+			if _, err := tx.Exec(`UPDATE sources_runner_event SET disposition = 'ignored', queue_state = 'done' WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		p2, next2, rem, err := DailyQueuePage(tx, QueueRunning, nil, next1, 2)
+		if err != nil || len(p2) != 2 || next2 == 0 || rem != 3 {
+			t.Fatalf("page 2: len=%d next=%d rem=%d err=%v", len(p2), next2, rem, err)
+		}
+		if p2[0].ID != ids[2] || p2[1].ID != ids[3] {
+			t.Fatalf("page 2 ids: %v", []string{p2[0].ID, p2[1].ID})
+		}
+		p3, next3, rem, err := DailyQueuePage(tx, QueueRunning, nil, next2, 2)
+		if err != nil || len(p3) != 1 || next3 != 0 || rem != 3 || p3[0].ID != ids[4] {
+			t.Fatalf("page 3: len=%d next=%d rem=%d err=%v", len(p3), next3, rem, err)
+		}
+		// Finish with maxTries=-1 (daily review): disposed stay done, undisposed always requeue (never drop to unjudged).
+		fin, err := Finish(tx, "run_daily_1", false, -1)
+		if err != nil {
+			return err
+		}
+		if len(fin.Done) != 2 || len(fin.Requeued) != 3 || len(fin.Dropped) != 0 {
+			t.Fatalf("Finish daily: %+v", fin)
+		}
+		// Even after many retries, daily review Finish(-1) still requeues instead of dropping.
+		if n, err := ClaimAllDaily(tx, "run_daily_2", cut); err != nil || n != 3 {
+			t.Fatalf("re-claim remaining: n=%d err=%v", n, err)
+		}
+		fin2, err := Finish(tx, "run_daily_2", false, -1)
+		if err != nil || len(fin2.Requeued) != 3 || len(fin2.Dropped) != 0 {
+			t.Fatalf("second Finish daily: %+v err=%v", fin2, err)
 		}
 		return nil
 	}); err != nil {

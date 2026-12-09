@@ -171,6 +171,11 @@
         "description": "Read a source event and its original content."
       },
       {
+        "id": "apa_source_daily_queue",
+        "name": "List Daily Review Queue",
+        "description": "Paginate pending conversation windows queued for daily review."
+      },
+      {
         "id": "apa_search",
         "name": "Search Ledger",
         "description": "Search across items, materials, projects, and source events."

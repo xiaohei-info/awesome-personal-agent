@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -36,8 +37,12 @@ const (
 		ORDER BY CASE WHEN queue_level = ? THEN 0 ELSE 1 END, seq LIMIT ?)`
 	dailyDueSQL = `SELECT COUNT(*) FROM sources_runner_event WHERE queue_state = ? AND queue_state <> '' AND queue_level = ?
 		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ?`
-	claimDailyWhere = `WHERE id IN (SELECT id FROM sources_runner_event WHERE queue_state = ? AND queue_state <> '' AND queue_level = ?
-		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ? ORDER BY seq LIMIT ?)`
+	claimAllDailySQL = `UPDATE sources_runner_event SET queue_state = ?, queue_run = ?
+		WHERE queue_state = ? AND queue_state <> '' AND queue_level = ?
+		AND COALESCE(NULLIF(ingested_at, 0), occurred_at) < ?`
+	dailyQueueCountSQL = `SELECT COUNT(*) FROM sources_runner_event
+		WHERE queue_state = ? AND queue_state <> '' AND queue_level = ? AND disposition = ?`
+	dailyQueuePageWhere = `WHERE queue_state = ? AND queue_state <> '' AND queue_level = ? AND disposition = ? AND seq > ?`
 )
 
 // Enqueue 把一条 pending、不在队列里的事件放进待处理。
@@ -106,14 +111,59 @@ func DailyDue(tx *store.Tx, cut time.Time) (int, error) {
 	return int(n), r.Err()
 }
 
-// ClaimDaily takes, in the caller's transaction, at most limit events of the daily queue recorded before cut, in the
-// order they were recorded, and marks them running under run (§9.3).
-func ClaimDaily(tx *store.Tx, run string, cut time.Time, limit int) ([]domain.SourceEvent, error) {
-	evs, err := queryEvents(tx, claimDailyWhere, QueueQueued, LevelDaily, cut.UnixNano(), limit)
-	if err != nil {
-		return nil, err
+// ClaimAllDaily claims every event of the daily queue recorded before cut under run in the caller's transaction, with no
+// batch-size cap (§9.3). Returns how many events were claimed.
+func ClaimAllDaily(tx *store.Tx, run string, cut time.Time) (int, error) {
+	n, err := tx.Exec(claimAllDailySQL, QueueRunning, run, QueueQueued, LevelDaily, cut.UnixNano())
+	return int(n), err
+}
+
+// DailyQueuePage returns one page of pending daily-review events in the given queue state (QueueRunning or QueueQueued),
+// ordered by seq after cursor `after`, along with the next cursor (0 if no more pages) and the total remaining count.
+// When sources is non-empty, only events from those sources are returned.
+func DailyQueuePage(tx *store.Tx, state string, sources []string, after int64, limit int) (events []domain.SourceEvent, next int64, remaining int, err error) {
+	if limit <= 0 {
+		limit = 20
 	}
-	return claim(tx, run, evs)
+	countSQL := dailyQueueCountSQL
+	countArgs := []any{state, LevelDaily, string(domain.DispositionPending)}
+	where := dailyQueuePageWhere
+	pageArgs := []any{state, LevelDaily, string(domain.DispositionPending), after}
+	if len(sources) > 0 {
+		in := ` AND source_id IN (?` + strings.Repeat(`,?`, len(sources)-1) + `)`
+		countSQL += in
+		where += in
+		for _, id := range sources {
+			countArgs = append(countArgs, id)
+			pageArgs = append(pageArgs, id)
+		}
+	}
+	var total int64
+	r, err := tx.Query(countSQL, countArgs...)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if r.Next() {
+		if err := r.Scan(&total); err != nil {
+			r.Close()
+			return nil, 0, 0, err
+		}
+	}
+	if err := r.Close(); err != nil {
+		return nil, 0, 0, err
+	}
+	as, err := querySeq(tx, where+` ORDER BY seq LIMIT ?`, append(pageArgs, limit+1)...)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if len(as) > limit {
+		next, as = as[limit-1].Seq, as[:limit]
+	}
+	events = make([]domain.SourceEvent, len(as))
+	for i, a := range as {
+		events[i] = a.SourceEvent
+	}
+	return events, next, int(total), nil
 }
 
 func claim(tx *store.Tx, run string, evs []domain.SourceEvent) ([]domain.SourceEvent, error) {
@@ -214,7 +264,8 @@ type Finished struct {
 }
 
 // Finish 在调用方事务内收尾运行 run 取走的事件：无论运行退出是否成功，只有已经有了去向（不再是 pending）的
-// 事件才算已处理（运行中途的处置命令可能已把它标为 done，同样计入 Done）；仍为 pending 的未处理事件一律计次放回待处理，计次超过 maxTries 的离开队列、转入积压。
+// 事件才算已处理（运行中途的处置命令可能已把它标为 done，同样计入 Done）；仍为 pending 的未处理事件一律计次放回待处理，
+// 计次超过 maxTries 的离开队列、转入积压；maxTries < 0 时（每日对话回看）永不转入积压，一律放回待处理供下次续读。
 func Finish(tx *store.Tx, run string, _ bool, maxTries int) (Finished, error) {
 	var f Finished
 	r, err := tx.Query(`SELECT id, disposition, queue_tries FROM sources_runner_event WHERE queue_run = ? AND queue_state IN (?, ?) ORDER BY seq`, run, QueueRunning, QueueDone)
@@ -244,7 +295,7 @@ func Finish(tx *store.Tx, run string, _ bool, maxTries int) (Finished, error) {
 		case x.disp != string(domain.DispositionPending):
 			q, args = `UPDATE sources_runner_event SET queue_state = ? WHERE id = ?`, []any{QueueDone, x.id}
 			f.Done = append(f.Done, x.id)
-		case int(x.tries)+1 <= maxTries:
+		case maxTries < 0 || int(x.tries)+1 <= maxTries:
 			q, args = `UPDATE sources_runner_event SET queue_state = ?, queue_run = '', queue_tries = queue_tries + 1 WHERE id = ?`, []any{QueueQueued, x.id}
 			f.Requeued = append(f.Requeued, x.id)
 		default:

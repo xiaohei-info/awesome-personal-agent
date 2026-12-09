@@ -1,40 +1,38 @@
 package registry
 
 import (
-	"encoding/json"
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// CmdEnableExport 开启一个已生效声明带的对话导出器：登记成自定义脚本来源，处理方式为每日回看（§9.3、附录 A.2）。
-// 与 source.register_script 同组同动作，另外只接受 Web 上的本人：它登记可执行命令，又定了处理方式；
-// 别的调用者按"只有本人"归组，在授权一步就以硬线拒绝并留痕。
-const CmdEnableExport = "source.enable_conversation_export"
-
-// ExportTimeout 是导出器来源的运行超时（秒）。
+// ExportTimeout is the run timeout (seconds) of a conversation exporter source.
 const ExportTimeout = 300
 
-// Exporter 是一个已生效声明带的对话导出器，给 Web 来源页的一键开启（GET /sources 的 conversation_exporters）。
+// Exporter describes a conversation exporter declared by an active Agent declaration (§9.3, Appendix A.2).
+// Once the owner confirms the declaration, APA automatically registers it as an enabled script source (if no source
+// already runs it), and its conversation.window events flow into the built-in daily review by default.
 type Exporter struct {
 	Harness     string           `json:"harness"`
-	Agent       executors.Label  `json:"agent"` // 声明的名字；没有时两份都是 harness
+	Agent       executors.Label  `json:"agent"`
 	Name        *executors.Label `json:"name,omitempty"`
 	Description *executors.Label `json:"description,omitempty"`
 	SourceID    string           `json:"source_id"`
 	Command     string           `json:"command"`
 	Schedule    string           `json:"schedule"`
-	// Source 是已经在跑这个导出器的来源 id（开启过，或本人以前手工登记过同一个程序）；空表示还没开启。
-	Source string `json:"source,omitempty"`
+	// Source is the source id running this exporter (auto-registered or manually registered); empty if none yet.
+	Source  string `json:"source,omitempty"`
+	Enabled bool   `json:"enabled"`
 }
 
-// Exporters 列出所有已生效、带对话导出器的声明，按 harness 排序；确认声明本身不登记任何来源。
+// Exporters lists all active declarations that declare a conversation exporter, ordered by harness.
 func Exporters(tx *store.Tx) ([]Exporter, error) {
 	recs, err := executors.Records(tx, executors.StateActive)
 	if err != nil {
@@ -45,7 +43,7 @@ func Exporters(tx *store.Tx) ([]Exporter, error) {
 	for _, rec := range recs {
 		d := rec.Declaration
 		c := d.ConversationExport
-		if c == nil || d.Base != "" { // 隔离另写的声明不带导出器：一个程序只导一份对话
+		if c == nil || d.Base != "" { // Isolated declarations do not own a second exporter for the same program.
 			continue
 		}
 		if srcs == nil {
@@ -57,21 +55,30 @@ func Exporters(tx *store.Tx) ([]Exporter, error) {
 		if d.Name != nil {
 			agent = *d.Name
 		}
-		e := Exporter{Harness: d.Harness, Agent: agent, Name: c.Name, Description: c.Description,
-			SourceID: executors.ExportSourceID(d.Harness), Command: c.Command, Schedule: c.Every()}
-		e.Source = runningExport(srcs, e)
+		e := Exporter{
+			Harness:     d.Harness,
+			Agent:       agent,
+			Name:        c.Name,
+			Description: c.Description,
+			SourceID:    executors.ExportSourceID(d.Harness),
+			Command:     c.Command,
+			Schedule:    c.Every(),
+		}
+		if src, ok := runningExport(srcs, e); ok {
+			e.Source = src.ID
+			e.Enabled = src.Enabled
+		}
 		out = append(out, e)
 	}
 	return out, nil
 }
 
-// runningExport 找已经在跑这个导出器的来源：先找开启时用的 id；再找命令跑的是同一个程序的脚本来源，免得同一份对话被导两遍。
-// 导出器命令只有一个词时，按旧说明手工登记的 `python3 <插件目录>/export/<程序>` 里任一参数同名即算；
-// 多个词时（如带解释器）要整条命令逐词一致，不因共用解释器误配无关脚本。
-func runningExport(srcs []domain.Source, e Exporter) string {
+// runningExport finds an existing source running this exporter (whether enabled or disabled), first by the standard
+// source id and then by matching the script command so manually registered exporters are never duplicated.
+func runningExport(srcs []domain.Source, e Exporter) (domain.Source, bool) {
 	for _, s := range srcs {
 		if s.ID == e.SourceID {
-			return s.ID
+			return s, true
 		}
 	}
 	want := strings.Fields(e.Command)
@@ -82,78 +89,42 @@ func runningExport(srcs []domain.Source, e Exporter) string {
 		got := strings.Fields(s.Command)
 		if len(want) > 1 {
 			if slices.Equal(got, want) {
-				return s.ID
+				return s, true
 			}
 			continue
 		}
 		for _, a := range got {
 			if filepath.Base(a) == filepath.Base(want[0]) {
-				return s.ID
+				return s, true
 			}
 		}
 	}
-	return ""
+	return domain.Source{}, false
 }
 
-type exportInput struct {
-	Harness string `json:"harness"`
+// EnsureExporters registers conversation exporter sources for every active Agent declaration that declares
+// conversation_export and does not yet have a source running it (§9.3). Idempotent: existing sources (even if disabled
+// by the owner) are left untouched.
+func EnsureExporters(ctx context.Context, st *store.Store, at time.Time) (int, error) {
+	n := 0
+	err := st.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		n, err = EnsureExportersTx(tx, at)
+		return err
+	})
+	return n, err
 }
 
-func exportObject(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
-	var r exportInput
-	if err := strict(in, &r); err != nil {
-		return authz.Object{}, err
-	}
-	if r.Harness == "" {
-		return authz.Object{}, invalid("harness is required", "name the Agent whose conversation exporter to turn on")
-	}
-	return authz.Object{ID: executors.ExportSourceID(r.Harness)}, nil
-}
-
-func (m *mod) exportSpec() command.Spec {
-	return command.Spec{Name: CmdEnableExport, Action: authz.ActionChangeSettings, Group: authz.GroupConnect, Page: "/sources", Object: exportObject,
-		GroupFor: func(_ *store.Tx, c command.Caller, _ authz.Object, _ json.RawMessage) (authz.Group, error) {
-			if c.Level != authz.LevelWeb {
-				return authz.GroupOwner, nil
-			}
-			return authz.GroupConnect, nil
-		},
-		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
-			_, err := m.planExport(tx, in)
-			return err
-		},
-		Apply: func(c *command.Ctx) (any, error) {
-			s, err := m.planExport(c.Tx, c.Input)
-			if err != nil {
-				return nil, err
-			}
-			if err := save(c.Tx, s, true); err != nil {
-				return nil, err
-			}
-			if _, err := c.Emit(domain.Event{Type: EvRegistered, Object: s.ID, Payload: snapshot(s)}); err != nil {
-				return nil, err
-			}
-			return s, nil
-		}}
-}
-
-// planExport 按 harness 当前生效的声明组出要登记的来源：命令与周期只取声明（调用方给不了命令），
-// 其余与 source.register_script 同一套校验。
-func (m *mod) planExport(tx *store.Tx, in json.RawMessage) (domain.Source, error) {
-	var r exportInput
-	if err := strict(in, &r); err != nil {
-		return domain.Source{}, err
-	}
+// EnsureExportersTx is the transactional core of EnsureExporters.
+func EnsureExportersTx(tx *store.Tx, at time.Time) (int, error) {
 	es, err := Exporters(tx)
 	if err != nil {
-		return domain.Source{}, err
+		return 0, err
 	}
+	n := 0
 	for _, e := range es {
-		if e.Harness != r.Harness {
-			continue
-		}
 		if e.Source != "" {
-			return domain.Source{}, domain.NewError(domain.CodeConflict, "source "+e.Source+" already runs this conversation exporter", "manage it in the source list")
+			continue
 		}
 		label := e.Agent
 		if e.Name != nil {
@@ -161,15 +132,48 @@ func (m *mod) planExport(tx *store.Tx, in json.RawMessage) (domain.Source, error
 		}
 		name, err := cleanName(domain.T(label.Zh, label.En))
 		if err != nil {
-			return domain.Source{}, err
+			return n, err
 		}
 		if name, err = numbered(tx, name, e.SourceID); err != nil {
-			return domain.Source{}, err
+			return n, err
 		}
-		s := domain.Source{ID: e.SourceID, Name: name, Type: domain.SourceScript, Command: e.Command, Schedule: e.Schedule, Timeout: ExportTimeout,
-			Outbound: domain.Outbound{Local: ScopeFull}, Enabled: true, HandlingMode: domain.HandlingDailyReview}
-		return s, m.check(s, true)
+		s := domain.Source{
+			ID:           e.SourceID,
+			Name:         name,
+			Type:         domain.SourceScript,
+			Command:      e.Command,
+			Schedule:     e.Schedule,
+			Timeout:      ExportTimeout,
+			Outbound:     domain.Outbound{Local: ScopeFull},
+			Enabled:      true,
+			HandlingMode: domain.HandlingNormal,
+		}
+		if err := save(tx, s, true); err != nil {
+			return n, err
+		}
+		if _, err := eventlog.Append(tx, domain.Event{
+			Type:    EvRegistered,
+			Object:  s.ID,
+			Actor:   namer,
+			Payload: snapshot(s),
+			Reason:  "auto-enabled conversation exporter from confirmed Agent declaration",
+			At:      at,
+		}); err != nil {
+			return n, err
+		}
+		n++
 	}
-	return domain.Source{}, domain.NewError(domain.CodeNotFound, "no confirmed declaration of "+r.Harness+" declares a conversation exporter",
-		"confirm the Agent's declaration in Settings › Agents first")
+	return n, nil
+}
+
+// ClearDailyReviewHandling is a one-time idempotent upgrade step (§16.5): resets sources that carried the retired
+// handling_mode "daily_review" back to "normal". Conversation windows route to the built-in daily review by event type.
+func ClearDailyReviewHandling(ctx context.Context, st *store.Store) (int, error) {
+	var n int64
+	err := st.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		n, err = tx.Exec(`UPDATE sources_registry_source SET handling_mode = ? WHERE handling_mode = 'daily_review'`, domain.HandlingNormal)
+		return err
+	})
+	return int(n), err
 }

@@ -127,7 +127,7 @@ The settings apply without restarting Alma, but the poller starts only if Alma's
 
 ### Daily review export
 
-APA looks back over your conversations once a day instead of capturing them turn by turn (main document §9.3). `export/alma-apa-export` is the source program for that. The plugin's declaration names it (`conversation_export`: command `alma-apa-export`, schedule `1h`, Appendix A.2), so once you have confirmed the Alma declaration in **Settings › Agents**, **Sources** shows "Alma conversations" with **Turn on daily review**: one click registers it as a custom-script source set to **Daily review**. Confirming the declaration alone registers nothing. To register it by hand instead (other settings, or a host without the bin link), use **Sources › Advanced › Custom command source** with the command `alma-apa-export` (or `python3 <this directory>/export/alma-apa-export`), a schedule of at most an hour, and set the handling to **Daily review**. Each run reads `~/Library/Application Support/alma/chat_threads.db` read-only (a copy is read when the store refuses a read-only open) from the cursor on and prints one `conversation.window` per thread and stretch of time, with the thread id in the `Session-Id` header.
+APA looks back over your conversations once a day instead of capturing them turn by turn (main document §9.3). `export/alma-apa-export` is the source program for that. The plugin's declaration names it (`conversation_export`: command `alma-apa-export`, schedule `1h`, Appendix A.2), so once you have confirmed the Alma declaration in **Settings › Agents**, APA automatically registers and enables `src_alma_conversations`, and its `conversation.window` events flow into the built-in **Daily conversation review** on the **Schedules** page by default. To register it by hand instead (other settings, or a host without the bin link), use **Sources › Advanced › Custom command source** with the command `alma-apa-export` (or `python3 <this directory>/export/alma-apa-export`) and a schedule of at most an hour. Each run reads `~/Library/Application Support/alma/chat_threads.db` read-only (a copy is read when the store refuses a read-only open) from the cursor on and prints one `conversation.window` per thread and stretch of time, with the thread id in the `Session-Id` header.
 
 It keeps only what you typed and the answers: user messages from the app or a channel (`metadata.source` in `human_sources`, default `app`, `feishu`, `routed`, plus a question Alma routed to a side thread) that are not automated, nudges, cron or approval turns (the assistant answers to left-out turns are left out with them); headless, cron and incognito threads are skipped. A routed question loses Alma's wrapper (the quoted excerpt and the `<system-reminder>`). Assistant messages keep only their text parts, only the last one of each turn, and a long one keeps its beginning and end (`assistant_chars`, default 400). A window holds at most `max_items` (40) messages and `max_chars` (24000) characters. APA's own injected blocks are removed by the kernel when it records the window. A missing store fails the run with a short message. Settings go in the source's `config`: `db`, `backfill_hours` (first run, default 24), `settle_minutes` (default 5), `assistant_chars`, `max_items`, `max_chars`, `human_sources`.
 
@@ -170,7 +170,7 @@ apa executors                    # Lists confirmed executors (Alma should appear
 
 ## Tools
 
-The Hermes plugins' tools plus `apa_declare_headless` (34), with the same names, parameters, descriptions and `apa` commands (`tests/parity.test.mjs` compares them with `plugins/hermes/tools`). As in Hermes, all of the ledger tools are available to an APA background run in every tool tier, `read` included; what a call may change is decided by the kernel from the key's permission card. "Decides" means it acts for the owner: it answers exit 23 unless the card allows it.
+The Hermes plugins' tools plus `apa_declare_headless` (35), with the same names, parameters, descriptions and `apa` commands (`tests/parity.test.mjs` compares them with `plugins/hermes/tools`). As in Hermes, all of the ledger tools are available to an APA background run in every tool tier, `read` included; what a call may change is decided by the kernel from the key's permission card. "Decides" means it acts for the owner: it answers exit 23 unless the card allows it.
 
 | Tool (Hermes and Alma) | `apa` command | Effect | In a background run |
 |---|---|---|---|
@@ -186,6 +186,7 @@ The Hermes plugins' tools plus `apa_declare_headless` (34), with the same names,
 | `apa_material_show` | `material show` | read | yes |
 | `apa_search` | `search` | read | yes |
 | `apa_source_event` | `source event` | read | yes |
+| `apa_source_daily_queue` | `source daily-queue` | read | yes |
 | `apa_reminder_list` | `reminder list` | read | yes |
 | `apa_executors` | `executors` | read | yes |
 | `apa_propose` | `propose` | write | yes |

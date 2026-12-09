@@ -66,6 +66,7 @@ provides_tools:
   - apa_material_list
   - apa_material_show
   - apa_source_event
+  - apa_source_daily_queue
   - apa_search
   - apa_item_comment
   - apa_source_propose

@@ -21,8 +21,8 @@ const zh = {
   next: "下一页",
   pageOf: (p: number, n: number) => `第 ${p} / ${n} 页`,
   suggest: "每天早上给我一份",
-  instances: "定时简报",
-  scheduled: "按时给我简报",
+  instances: "定时简报与回看",
+  scheduled: "定时简报与回看",
   instanceList: "已安排的",
   disabled: "（已停用）",
   pack: "做什么",
@@ -83,6 +83,13 @@ const zh = {
   more: "再安排一个",
   newSchedule: "新的定时简报",
   scheduleOf: (what: string) => `${what}的安排`,
+  dailyReviewTitle: "每日对话回看",
+  dailyPrompt: "回看说明",
+  dailyRunning: "回看中",
+  dailyQueued: (n: number) => `${n} 段待回看`,
+  dailyExporters: "已接入对话：",
+  dailyNoExporters: "确认带对话导出的 Agent 后自动开启",
+  dailyAtBad: "请填 24 小时制时间，如 05:00",
 };
 
 const en: typeof zh = {
@@ -105,8 +112,8 @@ const en: typeof zh = {
   next: "Next",
   pageOf: (p, n) => `Page ${p} of ${n}`,
   suggest: "Send me one every morning",
-  instances: "Scheduled briefs",
-  scheduled: "Send me briefs on a schedule",
+  instances: "Scheduled briefs and review",
+  scheduled: "Scheduled briefs and review",
   instanceList: "Scheduled",
   disabled: " (disabled)",
   pack: "What",
@@ -167,6 +174,13 @@ const en: typeof zh = {
   more: "Schedule another",
   newSchedule: "New scheduled brief",
   scheduleOf: (what) => `${what} schedule`,
+  dailyReviewTitle: "Daily conversation review",
+  dailyPrompt: "Review instructions",
+  dailyRunning: "Reviewing",
+  dailyQueued: (n) => `${n} waiting`,
+  dailyExporters: "Connected chats:",
+  dailyNoExporters: "Starts automatically once an Agent with chat export is confirmed",
+  dailyAtBad: "Use 24-hour time, e.g. 05:00",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };

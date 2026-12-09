@@ -122,3 +122,27 @@ func TestProposeMapsIntoAndRelatedToTheRequestBody(t *testing.T) {
 		})
 	}
 }
+
+func TestDailyQueueMapsPaginationFlags(t *testing.T) {
+	var gotPath, gotQuery string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"events":[],"remaining":0}`))
+	}))
+	defer ts.Close()
+	home := t.TempDir()
+	clienttest.Key(t, home, "", ts.URL, "t")
+	vars := map[string]string{"APA_HOME": home}
+	var out, errb bytes.Buffer
+	code := client.Main([]string{"source", "daily-queue", "--after", "42", "--limit", "10", "--state", "queued", "--source", "src_alma"},
+		client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: home, Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient})
+	if code != 0 || gotPath != "/v1/source-events/daily-queue" || gotQuery != "after=42&limit=10&source=src_alma&state=queued" {
+		t.Fatalf("daily-queue: code=%d path=%q query=%q err=%s", code, gotPath, gotQuery, errb.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if code := client.Main([]string{"source", "daily-queue", "extra"},
+		client.Env{Getenv: func(k string) string { return vars[k] }, UserHome: home, Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient}); code != domain.ExitUsage {
+		t.Fatalf("extra arg must fail with usage: %d", code)
+	}
+}

@@ -2,7 +2,9 @@
 //
 //	GET/POST /sources        GET/PATCH /sources/{id}
 //	GET /sources/declared-name          接入层为一份登记声明的显示名（中英），新登记表单预填用
-//	POST /sources/conversation-export   开启一个已生效声明带的对话导出器（只 Web 本人，每日回看）
+//	GET /daily-review                   内置每日对话回看的运行现状（待回看窗口数、是否在跑、上次成功时间；Web 另带已接会话的 Agent 列表）
+//	POST /daily-review/run              立即跑一次每日对话回看（3a，与 POST /instances/{id}/run 同级）
+//	GET /source-events/daily-queue      按页拉取每日对话回看队列的待处理窗口元信息（默认 state=running，after + limit 分页）
 //	GET /settings/sources/{id}/self-sender  运行一次来源程序的 identity 模式，取本人身份供预填（只 Web）
 //	PUT /settings/sources/{id}/trusted-senders  只替换这个来源的转发白名单（只 Web；需确认的来源只能清空）
 //	POST /sources/{id}/webhook          创建或轮换 webhook 接收密钥
@@ -48,6 +50,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	kpolicy "github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -108,6 +111,8 @@ type Proposer interface {
 	BacklogScore(ctx context.Context, req command.Request, source string) (inbound.ScoreResult, error)
 	// BacklogRejudge 是积压放开第 4 步：放开重判，进入建议流的数量受每日上限约束（§9.3）。limit 大于 0 时本次至多放这么多条进入建议流。
 	BacklogRejudge(ctx context.Context, req command.Request, source string, limit int) (inbound.ReleaseResult, error)
+	// RunDailyNow starts one built-in daily conversation review immediately for all queued windows up to now (§9.3).
+	RunDailyNow(ctx context.Context) (int, error)
 }
 
 const (
@@ -194,8 +199,9 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/sources", Handler: readable(a.list)})
 		r.Handle(core.Route{Method: "POST", Path: "/sources", Handler: a.create})
-		r.Handle(core.Route{Method: "POST", Path: "/sources/conversation-export", MaxBody: 1 << 10, Handler: a.enableExport})
 		r.Handle(core.Route{Method: "GET", Path: "/sources/declared-name", Handler: readable(a.declaredName)})
+		r.Handle(core.Route{Method: "GET", Path: "/daily-review", Handler: readable(a.dailyReview)})
+		r.Handle(core.Route{Method: "POST", Path: "/daily-review/run", MaxBody: 1 << 10, Handler: a.runDailyReview})
 		r.Handle(core.Route{Method: "GET", Path: "/sources/{id}", Handler: readable(a.get)})
 		r.Handle(core.Route{Method: "GET", Path: "/settings/sources/{id}/self-sender", Handler: a.selfSender})
 		r.Handle(core.Route{Method: "PUT", Path: "/settings/sources/{id}/trusted-senders", MaxBody: 64 << 10, Handler: a.trustedSenders})
@@ -222,6 +228,7 @@ func Mount(st *store.Store, x *command.Executor, au *auth.Auth, rp Replayer, pr 
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/rejudge", MaxBody: 1 << 10, Handler: a.backlogRejudge})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/restorable", Handler: readable(a.restorable)})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/backlog", Handler: readable(a.backlog)})
+		r.Handle(core.Route{Method: "GET", Path: "/source-events/daily-queue", Handler: readable(a.dailyQueue)})
 		r.Handle(core.Route{Method: "GET", Path: "/source-events/{id}/outbound-preview", Handler: readable(a.outboundPreview)})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/restore", MaxBody: 1 << 10, Handler: a.restore})
 		r.Handle(core.Route{Method: "POST", Path: "/source-events/ignore", MaxBody: 1 << 14, Handler: a.ignoreBatch})
@@ -300,7 +307,6 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 	var (
 		out        []sourceView
 		createItem bool
-		exporters  []registry.Exporter
 	)
 	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
 		ss, err := registry.List(tx)
@@ -331,8 +337,6 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 			if _, createItem, err = registry.CreateItemAllowed(tx, clock.Now()); err != nil {
 				return err
 			}
-			// 已确认的声明带的对话导出器：来源页据此给一键开启（§9.3）；确认声明本身不登记来源。
-			exporters, err = registry.Exporters(tx)
 		}
 		return err
 	}); err != nil {
@@ -341,7 +345,6 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 	res := map[string]any{"sources": out}
 	if p.Web {
 		res["create_item_allowed"] = createItem
-		res["conversation_exporters"] = exporters
 	}
 	return core.WriteJSON(w, http.StatusOK, res)
 }
@@ -474,17 +477,59 @@ func (a *api) create(w http.ResponseWriter, r *http.Request, p *core.Principal) 
 	return writeValue(w, http.StatusCreated, res)
 }
 
-// enableExport：本人在来源页一键开启对话导出器。命令与周期由内核从已生效的声明取，请求只带 harness。
-func (a *api) enableExport(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	in, err := body(r)
+// dailyReview returns runtime status of the built-in daily conversation review (§9.3): queued windows count, whether a
+// run is currently in flight, the last successful run time, and (for Web logins) connected Agent conversation exporters.
+func (a *api) dailyReview(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var (
+		queued    int
+		running   bool
+		lastAt    time.Time
+		hasLast   bool
+		exporters []registry.Exporter
+	)
+	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
+		var err error
+		if queued, err = runner.DailyDue(tx, clock.Now().Add(time.Nanosecond)); err != nil {
+			return err
+		}
+		if running, err = proc.InFlight(tx, inbound.DailyTarget); err != nil {
+			return err
+		}
+		if lastAt, hasLast, err = proc.LastSuccess(tx, domain.RunSourceBatch, inbound.DailyTarget); err != nil {
+			return err
+		}
+		if p.Web {
+			exporters, err = registry.Exporters(tx)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	res := map[string]any{"queued": queued, "running": running}
+	if hasLast {
+		res["last_run_at"] = lastAt.UTC()
+	}
+	if p.Web {
+		res["exporters"] = exporters
+	}
+	return core.WriteJSON(w, http.StatusOK, res)
+}
+
+// runDailyReview manually launches one built-in daily conversation review immediately (3a, same tier as instance.run).
+func (a *api) runDailyReview(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	if !p.Web {
+		if _, err := core.Authorize(a.st, r, p, authz.GroupRules, "/briefs/schedule", "daily_review"); err != nil {
+			return err
+		}
+	}
+	if a.pr == nil {
+		return domain.NewError(domain.CodeConflict, "daily review runner is not attached", "check service configuration")
+	}
+	claimed, err := a.pr.RunDailyNow(r.Context())
 	if err != nil {
 		return err
 	}
-	res, err := a.run(r, p, registry.CmdEnableExport, in, true)
-	if err != nil {
-		return err
-	}
-	return writeValue(w, http.StatusCreated, res)
+	return core.WriteJSON(w, http.StatusAccepted, map[string]any{"claimed": claimed})
 }
 
 // patch：可改字段交给 update 命令（script 来源走只 Web 的那条）；enabled 单独交给启停命令。
@@ -1226,6 +1271,82 @@ func (a *api) backlog(w http.ResponseWriter, r *http.Request, p *core.Principal)
 	}); err != nil {
 		return err
 	}
+	if next != 0 {
+		out["next_after"] = next
+	}
+	return core.WriteJSON(w, http.StatusOK, out)
+}
+
+const defaultDailyQueueLimit = 20
+
+// dailyQueue returns one page of pending conversation windows in the daily review queue (§9.3).
+// Defaults to state=running (the windows claimed by the active review run) and limit=20; pass state=queued to inspect
+// windows waiting for the next review. Returns metadata only (no conversation text) so the Agent paginates cleanly and
+// reads each window with GET /source-events/{id}?part=messages.
+func (a *api) dailyQueue(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	q := r.URL.Query()
+	after, limit, err := pageParams(q)
+	if err != nil {
+		return err
+	}
+	if q.Get("limit") == "" {
+		limit = defaultDailyQueueLimit
+	}
+	state := runner.QueueRunning
+	switch s := q.Get("state"); s {
+	case "", runner.QueueRunning:
+		state = runner.QueueRunning
+	case runner.QueueQueued:
+		state = runner.QueueQueued
+	default:
+		return invalid("state is not valid", "use state=running or state=queued")
+	}
+	src := q.Get("source")
+	var (
+		next      int64
+		remaining int
+		views     = []eventView{}
+	)
+	if err := a.st.View(r.Context(), func(tx *store.Tx) error {
+		rs := readscope.New(tx, p.Caller)
+		var sources []string
+		switch {
+		case src != "":
+			if _, err := registry.Get(tx, src); err != nil {
+				return err
+			}
+			if rs.Tier(src) == readscope.None {
+				return readscope.Denied()
+			}
+			sources = []string{src}
+		case !rs.All():
+			for id := range p.Caller.SourceScopes {
+				sources = append(sources, id)
+			}
+			if len(sources) == 0 {
+				return nil
+			}
+			sort.Strings(sources)
+		}
+		evs, n, rem, err := runner.DailyQueuePage(tx, state, sources, after, limit)
+		if err != nil {
+			return err
+		}
+		views = make([]eventView, len(evs))
+		for i, ev := range evs {
+			ev.Detail = "" // Never embed conversation text in queue listing; read via /source-events/{id}?part=messages.
+			v, err := viewEvent(tx, ev, rs.Tier(ev.SourceID))
+			if err != nil {
+				return err
+			}
+			views[i] = v
+		}
+		next, remaining = n, rem
+		return nil
+	}); err != nil {
+		return err
+	}
+	out := map[string]any{"events": views, "remaining": remaining}
 	if next != 0 {
 		out["next_after"] = next
 	}

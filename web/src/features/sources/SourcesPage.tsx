@@ -10,8 +10,7 @@ import { useRaw } from "../../app/raw";
 import { forgetNames } from "../../app/names";
 import { rejudgeDays } from "../../app/status";
 import { strings } from "./strings";
-import { ago, period, when, type Exporter, type Source } from "./shared";
-import { Exporters } from "./Exporters";
+import { ago, period, when, type Source } from "./shared";
 import { BacklogFlow, IgnoreAll, inProgress, SourceBacklog, type Models } from "./Backlog";
 import { Ingests, Registration, Rejects, RestorePanel, WebhookKey } from "./Advanced";
 import { DefaultProject, Digest, HandlingMode } from "./Digest";
@@ -174,7 +173,6 @@ function SourcesHome() {
   const { api } = useSession();
   const [sources, setSources] = useState<Source[] | null>(null);
   const [createItem, setCreateItem] = useState(false);
-  const [exporters, setExporters] = useState<Exporter[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [params] = useSearchParams(); // 挂靠消息的「加入可读名单」带 ?open=<来源>&add=<发件人>
   const [selected, setSelected] = useState<string | null>(params.get("open"));
@@ -187,11 +185,10 @@ function SourcesHome() {
 
   const load = useCallback(
     () =>
-      api.get<{ sources: Source[]; create_item_allowed?: boolean; conversation_exporters?: Exporter[] }>("/sources").then(
+      api.get<{ sources: Source[]; create_item_allowed?: boolean }>("/sources").then(
         (r) => {
           setSources(r.sources);
           setCreateItem(r.create_item_allowed ?? false);
-          setExporters(r.conversation_exporters ?? []);
         },
         (e) => setError(e),
       ),
@@ -235,8 +232,7 @@ function SourcesHome() {
   );
   const reminding = (s: Source) =>
     (s.handling_mode === "remind_only" && <span className="badge">{t.handlingRemind}</span>) ||
-    (s.handling_mode === "create_item" && <span className="badge">{t.handlingCreate}</span>) ||
-    (s.handling_mode === "daily_review" && <span className="badge">{t.handlingDaily}</span>);
+    (s.handling_mode === "create_item" && <span className="badge">{t.handlingCreate}</span>);
   const waiting = backlog?.outbound_unset ?? 0;
   const total = backlog?.count ?? 0;
   const ignoreAll = total > 0 && (
@@ -257,7 +253,6 @@ function SourcesHome() {
       <PageReminder row="source_failing"><SourceAlertRule /></PageReminder>
       {error !== null && <ErrorNote error={error} />}
       {waiting > 0 && <p className="badge warn"><Link to={MODEL_SOURCES}>{t.unsetNotice(waiting)}</Link></p>}
-      <Exporters exporters={exporters} onDone={() => { forgetNames(api, "source"); void load(); }} />
       <section role="region" aria-label={t.list}>
         {sources === null ? (
           error === null && <Skeleton label={t.loading} />

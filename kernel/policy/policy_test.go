@@ -663,10 +663,10 @@ func TestBackgroundRunTimeoutDefaultAndBounds(t *testing.T) {
 	}
 }
 
-// The daily review settings (§9.3): the start time is HH:MM, the run size 1–100, the prompt bounded; Cut is the latest
-// start at or before now, in local time.
+// The daily review settings (§9.3): the start time is HH:MM and the prompt is bounded; Cut is the latest start at or
+// before now, in local time; legacy stored policy documents with max_batch decode cleanly and drop it.
 func TestDailyReviewSettings(t *testing.T) {
-	for _, bad := range []DailyReview{{At: "5am"}, {At: "25:00"}, {MaxBatch: -1}, {MaxBatch: MaxPipelineBatch + 1}, {Prompt: strings.Repeat("x", MaxPipelinePrompt+1)}} {
+	for _, bad := range []DailyReview{{At: "5am"}, {At: "25:00"}, {Prompt: strings.Repeat("x", MaxPipelinePrompt+1)}} {
 		if err := normalizeDailyReview(&bad); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
@@ -686,7 +686,8 @@ func TestDailyReviewSettings(t *testing.T) {
 	if c := (DailyReview{}).Cut(day.Add(5*time.Hour + time.Minute).UTC()); !c.Equal(day.Add(5 * time.Hour)) {
 		t.Errorf("a UTC now still cuts at local 05:00: %v", c)
 	}
-	if n := (DailyReview{}).MaxBatchSize(); n != DefaultDailyReviewBatch {
-		t.Errorf("default run size %d", n)
+	p, err := decode(`{"disturb":{"routes":{"decision":"web"}},"daily_review":{"at":"06:00","max_batch":20}}`)
+	if err != nil || p.DailyReview.At != "06:00" {
+		t.Fatalf("legacy daily_review with max_batch must decode cleanly: %+v %v", p.DailyReview, err)
 	}
 }

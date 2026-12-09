@@ -584,7 +584,7 @@ func TestPackIsDeclarativeAndToolNeutral(t *testing.T) {
 	if !ok || dr.Meta.Agent != "task" {
 		t.Fatalf("daily-review must be a task template in inbound-triage: %+v", dr.Meta)
 	}
-	for _, want := range []string{"漏建事项", "漏跟进", "漏关闭", "apa source ignore", "apa source attach", "apa source propose", "无需告知"} {
+	for _, want := range []string{"漏建事项", "漏跟进", "漏关闭", "apa source daily-queue", "apa source ignore", "apa source attach", "apa source propose", "无需告知"} {
 		if !strings.Contains(dr.Body, want) {
 			t.Errorf("daily-review lost %q", want)
 		}

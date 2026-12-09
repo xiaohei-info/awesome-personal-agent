@@ -1,6 +1,6 @@
 // Package policy 是策略设置分组的 HTTP 路由（附录 B.2，设计 §14.3、§14.4、§11.2）：
 // /settings/policy、/settings/allowlists、/settings/model-endpoints、/settings/access-limits、/settings/judgment、/settings/note-vaults、
-// /settings/source-pipeline、/settings/injection。
+// /settings/source-pipeline、/settings/daily-review、/settings/injection。
 //
 // 路由里没有业务规则：校验、规整、人格长度、新版本与事件全部由内核 kernel/policy.Update 判定。
 // 本层只做两件事：按段的档位判权（3a 改日常看 Agent 档位，3b 只给刚输过口令的 Web 本人，Authorize），
@@ -247,8 +247,12 @@ var sourcePipelineSections = []section{
 			p.SourcePipeline = v
 			return nil
 		}},
-	// The daily review of conversations (§9.3): executor, start time, pause, prompt and run size; trimmed and checked by the kernel.
-	sect("daily_review", agents, "/settings/source-pipeline", func(p *kpolicy.Policy) *kpolicy.DailyReview { return &p.DailyReview }),
+}
+
+// dailyReviewSections is the built-in daily conversation review settings route (§9.3, Schedules page):
+// executor, start time (at), pause, and custom prompt (no batch-size cap).
+var dailyReviewSections = []section{
+	sect("daily_review", agents, "/briefs/schedule", func(p *kpolicy.Policy) *kpolicy.DailyReview { return &p.DailyReview }),
 }
 
 // injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 113）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话
@@ -352,6 +356,7 @@ func Routes(st *store.Store, a *auth.Auth) core.RouteGroup {
 			"/settings/judgment":        judgmentSections,
 			"/settings/note-vaults":     noteVaultSections,
 			"/settings/source-pipeline": sourcePipelineSections,
+			"/settings/daily-review":    dailyReviewSections,
 			"/settings/injection":       injectionSections,
 		} {
 			r.Handle(core.Route{Method: "GET", Path: path, Handler: read(st, path, secs)})

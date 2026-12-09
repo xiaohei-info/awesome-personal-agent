@@ -197,7 +197,6 @@ func Register(x *command.Executor, o Options) error {
 		// 来源的登记与修改是外部接入，3b：delegate 得硬线（退出码 20 并留痕），worker/observer 得 4。
 		m.spec(CmdRegisterExec, authz.ActionChangeSettings, opRegister, true),
 		m.spec(CmdUpdateExec, authz.ActionChangeSettings, opUpdate, true),
-		m.exportSpec(),
 		// 外发范围是数据去向，3b（裁决 3）。
 		{Name: CmdSetOutbound, Action: authz.ActionChangeSettings, Group: authz.GroupOutbound, Page: "/sources", Object: objectOf,
 			Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
@@ -725,13 +724,13 @@ func planHandling(tx *store.Tx, in json.RawMessage) (domain.Source, string, erro
 		return s, "", err
 	}
 	switch h.Mode {
-	case domain.HandlingNormal, domain.HandlingRemindOnly, domain.HandlingCreateItem, domain.HandlingDailyReview:
+	case domain.HandlingNormal, domain.HandlingRemindOnly, domain.HandlingCreateItem:
 	case domain.HandlingCalendarOnly:
 		if s.SourceKind != CalendarKind { // 只上日历的事件只在日历页出现：别的语义类型选它就再也看不到了
 			return s, "", invalid("calendar_only is only for sources whose source_type is calendar", "keep this source on normal or remind_only")
 		}
 	default:
-		return s, "", invalid("handling_mode must be normal, remind_only, create_item, calendar_only or daily_review", "fix handling_mode")
+		return s, "", invalid("handling_mode must be normal, remind_only, create_item or calendar_only", "fix handling_mode")
 	}
 	if h.Mode == domain.HandlingCreateItem && s.HandlingMode != h.Mode {
 		agent, ok, err := CreateItemAllowed(tx, clock.Now())
@@ -933,6 +932,9 @@ func scan(r *store.Rows) (domain.Source, error) {
 	}
 	if stats != "" {
 		s.Stats = json.RawMessage(stats)
+	}
+	if s.HandlingMode == "daily_review" { // Retired handling mode: conversation.window routes to daily review directly (§9.3).
+		s.HandlingMode = domain.HandlingNormal
 	}
 	return s, nil
 }

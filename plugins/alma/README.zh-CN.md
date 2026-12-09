@@ -126,7 +126,7 @@ wakeThreadId: <主会话线程 ID>     # 替换前是占位值 "<主会话线程
 
 ### 每日回看导出
 
-APA 不再逐轮捕获对话，改为每天回看一次（主文档 §9.3）。`export/alma-apa-export` 就是它的来源程序。插件的声明里写了它（`conversation_export`：命令 `alma-apa-export`，周期 `1h`，附录 A.2），你在 **设置 › Agent** 确认 Alma 的声明后，**消息来源** 页会出现“Alma 对话”和 **开启每日回看**：点一下就登记成处理方式为 **每日回看** 的自定义脚本来源。只确认声明不会登记任何来源。也可以手工登记（要别的设置，或机器上没有这个链接）：在 **消息来源 › 高级 › 自定义命令来源** 里，命令填 `alma-apa-export`（或 `python3 <本目录>/export/alma-apa-export`），周期不超过一小时，处理方式设为 **每日回看**。每次运行从游标起只读 `~/Library/Application Support/alma/chat_threads.db`（只读打开被拒时读一份副本），按对话和时间段各输出一条 `conversation.window`，对话 id 放在 `Session-Id` 头里。
+APA 不再逐轮捕获对话，改为每天回看一次（主文档 §9.3）。`export/alma-apa-export` 就是它的来源程序。插件的声明里写了它（`conversation_export`：命令 `alma-apa-export`，周期 `1h`，附录 A.2），你在 **设置 › Agent** 确认 Alma 的声明后，APA 会自动登记并启用 `src_alma_conversations`，其 `conversation.window` 默认进入 **定时安排** 页的内置 **每日对话回看**。也可以手工登记（要别的设置，或机器上没有这个链接）：在 **消息来源 › 高级 › 自定义命令来源** 里，命令填 `alma-apa-export`（或 `python3 <本目录>/export/alma-apa-export`），周期不超过一小时。每次运行从游标起只读 `~/Library/Application Support/alma/chat_threads.db`（只读打开被拒时读一份副本），按对话和时间段各输出一条 `conversation.window`，对话 id 放在 `Session-Id` 头里。
 
 只留你打的字和回答：来自 App 或渠道的用户消息（`metadata.source` 在 `human_sources` 里，默认 `app`、`feishu`、`routed`，另加 Alma 转到旁路对话的提问），不含自动消息、催办、定时与审批回合；后台运行、定时与无痕对话整段跳过。转到旁路的提问去掉 Alma 包的引述与 `<system-reminder>`。助手消息只留文字部分，每一轮只留最后一条，过长的保留开头和结尾（`assistant_chars`，默认 400）。一个窗口至多 `max_items`（40）条消息、`max_chars`（24000）个字符。APA 自己注入的块由内核在入账时去掉。设置写在来源的 `config` 里：`db`、`backfill_hours`（首次回溯，默认 24）、`settle_minutes`（默认 5）、`assistant_chars`、`max_items`、`max_chars`、`human_sources`。
 
@@ -163,7 +163,7 @@ apa executors                    # 已确认的执行者（Alma 应显示可启�
 
 ## 工具对照表
 
-Hermes 插件的工具加上 `apa_declare_headless`，共 34 个，名称、参数、说明和 `apa` 命令一致（`tests/parity.test.mjs` 与 `plugins/hermes/tools` 对账）。和 Hermes 一样，账本工具在后台运行的所有工具档位（含 `read`）都可用；一次调用能改什么由内核按钥匙的权限卡判定。“替本人决定”的工具在权限卡没开时返回退出码 23。
+Hermes 插件的工具加上 `apa_declare_headless`，共 35 个，名称、参数、说明和 `apa` 命令一致（`tests/parity.test.mjs` 与 `plugins/hermes/tools` 对账）。和 Hermes 一样，账本工具在后台运行的所有工具档位（含 `read`）都可用；一次调用能改什么由内核按钥匙的权限卡判定。“替本人决定”的工具在权限卡没开时返回退出码 23。
 
 | 工具（Hermes 与 Alma） | `apa` 命令 | 效果 | 后台运行 |
 |---|---|---|---|
@@ -179,6 +179,7 @@ Hermes 插件的工具加上 `apa_declare_headless`，共 34 个，名称、参�
 | `apa_material_show` | `material show` | 只读 | 可用 |
 | `apa_search` | `search` | 只读 | 可用 |
 | `apa_source_event` | `source event` | 只读 | 可用 |
+| `apa_source_daily_queue` | `source daily-queue` | 只读 | 可用 |
 | `apa_reminder_list` | `reminder list` | 只读 | 可用 |
 | `apa_executors` | `executors` | 只读 | 可用 |
 | `apa_propose` | `propose` | 写入 | 可用 |

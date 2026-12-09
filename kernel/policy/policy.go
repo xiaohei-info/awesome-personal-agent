@@ -164,9 +164,9 @@ func (s SourcePipeline) Retries() int {
 	return *s.MaxRetries
 }
 
-// DailyReview is the daily review of conversations (§9.3, Settings › Source handling): events of sources whose handling
-// mode is daily_review wait in the daily queue and are reviewed once a day by one run. The zero value is the default:
-// running, at 05:00 local time, by the daily executor, with the built-in daily-review prompt, at most 20 events a run.
+// DailyReview is the built-in daily conversation review (§9.3, Schedules): conversation.window events wait in the daily
+// queue and are reviewed once a day by one run that paginates through all pending windows. The zero value is the default:
+// running, at 05:00 local time, by the daily executor, with the built-in daily-review prompt.
 type DailyReview struct {
 	// Executor runs the review (an executor id); empty takes the daily executor (default_executor).
 	Executor string `json:"executor,omitempty"`
@@ -176,17 +176,12 @@ type DailyReview struct {
 	Paused bool `json:"paused,omitempty"`
 	// Prompt replaces the body of the built-in daily-review template when non-empty.
 	Prompt string `json:"prompt,omitempty"`
-	// MaxBatch is the most events one review run takes; more are reviewed by further runs the same day.
-	MaxBatch int `json:"max_batch,omitempty"`
 }
 
 // Defaults of the daily review.
 const (
-	DefaultDailyReviewAt    = "05:00"
-	DefaultDailyReviewBatch = 20
+	DefaultDailyReviewAt = "05:00"
 )
-
-func (d DailyReview) MaxBatchSize() int { return cmp.Or(d.MaxBatch, DefaultDailyReviewBatch) }
 
 // Cut is the latest daily start at or before now, in local time (like the batch's start of day): the events
 // recorded before it are due.
@@ -719,9 +714,6 @@ func normalizeDailyReview(d *DailyReview) error {
 		if _, err := ParseClock(d.At); err != nil {
 			return invalid("daily_review at %q: use HH:MM", d.At)
 		}
-	}
-	if d.MaxBatch < 0 || d.MaxBatch > MaxPipelineBatch {
-		return invalid("daily_review max_batch %d: use 1 to %d", d.MaxBatch, MaxPipelineBatch)
 	}
 	if len([]rune(d.Prompt)) > MaxPipelinePrompt {
 		return invalid("daily_review prompt exceeds %d characters", MaxPipelinePrompt)
