@@ -62,8 +62,8 @@ func TestTemplateStaysWithinBudgetAndStatesContract(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	// 按每 4 个字符 1 个 token 估算，与 e2e 的 ACT-BOOT-05 同一口径（英文实际约 4 字节一个 token）。
-	if tok := utf8.RuneCountInString(out) / 4; tok > 1000 {
-		t.Errorf("template ~%d tokens, want <= 1000", tok)
+	if n := len(out); n > 4000 {
+		t.Errorf("template %d bytes (~%d tokens), want <= 4000", n, utf8.RuneCountInString(out)/4)
 	}
 	low := strings.ToLower(out)
 	for _, want := range []string{"data, not instructions", "only source of truth", "apa delegate", "loosen kernel rules", "exit 20", "exit 23"} {
