@@ -579,15 +579,18 @@ func TestPackIsDeclarativeAndToolNeutral(t *testing.T) {
 		t.Error("source-batch overflow line must name where proposals and verbal reminders actually are")
 	}
 	sourceBatchRulesAgree(t, sb.Body)
-	// The daily review is a task template of its own (§9.3): it audits the three misses and gives every window an outcome.
+	// The daily review is a task template of its own (§9.3): it audits the four gaps via session-driven full-status search and gives every window an outcome.
 	dr, ok := p.Prompts["daily-review"]
 	if !ok || dr.Meta.Agent != "task" {
 		t.Fatalf("daily-review must be a task template in inbound-triage: %+v", dr.Meta)
 	}
-	for _, want := range []string{"漏建事项", "漏跟进", "漏关闭", "apa source daily-queue", "apa source ignore", "apa source attach", "apa source propose", "无需告知"} {
+	for _, want := range []string{"跟丢 / 漏建", "需要补充", "漏关闭", "需要提醒", "apa search", "--include-dropped", "apa source daily-queue", "apa source ignore", "apa source attach", "apa source propose", "无需告知"} {
 		if !strings.Contains(dr.Body, want) {
 			t.Errorf("daily-review lost %q", want)
 		}
+	}
+	if strings.Contains(dr.Body, "--phase open") {
+		t.Error("daily-review must not guide scanning open-only lists (--phase open)")
 	}
 	if strings.Contains(sb.Body, "conversation.delta") {
 		t.Error("source-batch must not mention the retired chat capture")
