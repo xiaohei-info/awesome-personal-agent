@@ -2,6 +2,24 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.13
+
+Compared with 0.2.12:
+
+### Pushed notices and standing rules
+
+- **Action-categorized pushes and standing rules (#660).** Pushed notices into the main session now tag each item with an explicit `act` category (`agent_work`, `new_item`, `user_decision`, `fyi`), and source-handling summaries list proposal IDs and projects. Standing instructions treat pushes as the Agent's back office—acting within its permission card when covered by the user's words or a standing rule, and asking in its own words for the rest. Added **Standing rules** under *Settings › What Agents are told* (one rule per line, empty by default, owner-password protected) injected after standing instructions and matched in background triage without widening permissions.
+- **Consistent owner identity injection (#658).** Unified owner identity injection across inbound batch triage, daily conversation review, daily brief, and weekly review prompts.
+
+### Remote dispatch and AGENTS.md
+
+- **Point remote runs at `AGENTS.md` when up to date (#659).** When a remote executor clones or creates a worktree from the project's default branch and its `AGENTS.md` already matches the current rendered guideline (tracked via `default_hash`), the dispatch prompt points to `AGENTS.md` instead of repeating the full guideline body; stale, missing, manually edited, pinned-checkout, or repo-less runs still receive the full guideline. Also clarifies that same-host executors with differing host labels share the same per-item worktree flow.
+
+### Upgrade notes
+
+- **Ledger schema upgraded from version 22 to 23** (`agentsmd_check.default_hash`); older binaries cannot open an upgraded ledger—back up `ledger.db` before upgrading.
+- No plugin reinstall is required; if you customized standing instructions, update the "Pushed notices" section or switch back to the built-in template.
+
 ## 0.2.12
 
 Compared with 0.2.11:
