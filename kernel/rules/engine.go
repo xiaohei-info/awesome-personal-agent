@@ -357,19 +357,31 @@ func (e *Engine) instance(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 
 // Reasons a goal-bound schedule skips a period (§7.3). A skipped period is not caught up.
 const (
-	SkipGoalEnded   = "skipped: the goal has ended"
-	SkipGoalWaiting = "skipped: the goal is waiting for the owner"
+	SkipGoalEnded             = "skipped: the goal has ended"
+	SkipGoalWaiting           = "skipped: the goal is waiting for the owner"
+	SkipGoalRoundActive       = "skipped: a round of this goal is already active"
+	SkipGoalWaitingDelegation = "skipped: the goal is waiting on delegated work"
 )
 
-// goalSkip: a schedule bound to a goal only creates rounds while the goal is open or waiting. A goal that ended,
-// or that waits for the owner's decision or review, gets no new round; the period is recorded as skipped.
+// goalSkip: a schedule bound to a goal only creates rounds while the goal is open or waiting, has no active
+// (open or needs_input) round already in flight, and—in drive mode—is not waiting on unfinished delegation children.
 func (e *Engine) goalSkip(ctx context.Context, f Fired) (string, error) {
-	goal := instances.GoalOf(f.Params)
-	if goal == "" {
+	goalID := instances.GoalOf(f.Params)
+	if goalID == "" {
 		return "", nil
 	}
-	var g domain.Item
-	err := e.o.Store.View(ctx, func(tx *store.Tx) (err error) { g, err = items.Get(tx, goal); return })
+	var (
+		g    domain.Item
+		kids []domain.Item
+	)
+	err := e.o.Store.View(ctx, func(tx *store.Tx) error {
+		var err error
+		if g, err = items.Get(tx, goalID); err != nil {
+			return err
+		}
+		kids, err = items.Children(tx, goalID)
+		return err
+	})
 	switch {
 	case isNotFound(err) || err == nil && (g.Kind != domain.KindGoal || g.Phase.Terminal()):
 		return SkipGoalEnded, nil
@@ -377,6 +389,23 @@ func (e *Engine) goalSkip(ctx context.Context, f Fired) (string, error) {
 		return "", err
 	case g.Phase != domain.PhaseOpen && g.Phase != domain.PhaseWaiting:
 		return SkipGoalWaiting, nil
+	}
+	src := domain.OriginInstancePrefix + f.ID
+	for _, k := range kids {
+		if k.Origin != nil && k.Origin.Source == src && (k.Phase == domain.PhaseOpen || k.Phase == domain.PhaseNeedsInput) {
+			return SkipGoalRoundActive, nil
+		}
+	}
+	var gs struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.Unmarshal(g.Spec, &gs)
+	if gs.Mode == "drive" && g.Phase == domain.PhaseWaiting {
+		for _, k := range kids {
+			if k.Kind == domain.KindDelegation && !k.Phase.Terminal() && !strings.HasPrefix(k.StatusLabel, "blocked: ") {
+				return SkipGoalWaitingDelegation, nil
+			}
+		}
 	}
 	return "", nil
 }

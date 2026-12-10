@@ -382,7 +382,8 @@ func TestDeadlineAsksOnceAndStandingNeverAsks(t *testing.T) {
 	e := newEnv(t, true)
 	g, _ := e.promoted(map[string]any{"watch": "renewal"})
 	e.must(owner, "item.update", map[string]any{"id": g, "deadline": t0.Add(36 * time.Hour)})
-	e.round() // day 1: before the deadline
+	day1 := e.round() // day 1: before the deadline
+	e.finish(day1.ID, map[string]any{"status": "waiting for quotes", "progressed": true})
 	r := e.round()
 	e.finish(r.ID, map[string]any{"status": "quote received", "progressed": true})
 	it := e.item(g)

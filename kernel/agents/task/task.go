@@ -12,6 +12,7 @@ package task
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -146,7 +147,25 @@ type Task struct {
 	// AlsoMaterial means the instance also asks for the result as a material (a routine with output item_and_material);
 	// a cross-host run cannot hand that back and is not started (remoteRefusal).
 	AlsoMaterial bool
-	Actor        domain.Actor // 触发入口（Via 必填），类型记为 agent
+	// Cwd optionally overrides pr.Meta.Cwd ("project_checkout" or "run_dir").
+	Cwd string
+	// PreferCheckout uses project_checkout automatically when the goal's project has a usable checkout, falling back
+	// to run_dir when it has none (drive mode default).
+	PreferCheckout bool
+	// ResumeSession optionally asks Launch to resume the previous drive round's session when the resolved executor
+	// matches and declares headless.resume; otherwise Launch silently starts a fresh session with rich context.
+	ResumeSession *ResumeCandidate
+	// FallbackFresh allows one fresh-session re-launch on a Target item whose previous resumed launch failed due to a
+	// missing or broken session, checking proc.InFlight instead of proc.HasRun.
+	FallbackFresh bool
+	Actor         domain.Actor // 触发入口（Via 必填），类型记为 agent
+}
+
+// ResumeCandidate identifies a previous drive round's harness session eligible for cross-round reuse.
+type ResumeCandidate struct {
+	SessionID string `json:"session_id"`
+	Harness   string `json:"harness"`
+	Executor  string `json:"executor,omitempty"`
 }
 
 // Outcome 是 Launch 的结果。Run 为空表示没有拉起，事项已进 needs_input，Reason 说明原因。
@@ -203,8 +222,14 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 				t.Selection.Item = it.PreferredExecutor
 			}
 			t.Title, t.Project = it.Title, it.Project
-			if ran, err = proc.HasRun(tx, t.Target); err != nil || ran {
-				return err
+			if t.FallbackFresh {
+				if ran, err = proc.InFlight(tx, t.Target); err != nil || ran {
+					return err
+				}
+			} else {
+				if ran, err = proc.HasRun(tx, t.Target); err != nil || ran {
+					return err
+				}
 			}
 		}
 		if t.Project != "" {
@@ -224,7 +249,13 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 
 	out := Outcome{Item: t.Target}
 	access := target.Access
-	workDir, noCheckout := projects.WorkDir(pr.Meta.Cwd, project, s.o.Host)
+	cwd := cmp.Or(t.Cwd, pr.Meta.Cwd)
+	if cwd == "" && t.PreferCheckout {
+		if (!target.Remote && project != nil && project.LocalCheckout(s.o.Host) != nil) || (target.Remote && project != nil && len(project.Repos) > 0) {
+			cwd = "project_checkout"
+		}
+	}
+	workDir, noCheckout := projects.WorkDir(cwd, project, s.o.Host)
 	if target.Remote { // 执行者在自己的机器上干活：本机有没有检出与它无关，运行目录只是 APA 备料与收输出的地方
 		workDir, noCheckout = "", ""
 	}
@@ -274,7 +305,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if prompt, guide, cut, err = s.remotePrompt(ctx, pr.Body, itemID, runID, t, runDir); err != nil {
 			return out, err
 		}
-		files[executors.ReportSchemaFile] = remoteSchema
+		files[executors.ReportSchemaFile] = remoteSchemaFor(t)
 		if guide != nil {
 			files[agentsmd.GuideFile] = guide
 		}
@@ -288,9 +319,15 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		dir = workDir
 	}
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ReportSchema: target.Remote}
+	if !t.FallbackFresh && t.ResumeSession != nil && t.ResumeSession.SessionID != "" &&
+		target.Program() == t.ResumeSession.Harness &&
+		(t.ResumeSession.Executor == "" || target.Entry.ID == t.ResumeSession.Executor) &&
+		len(target.Record.Declaration.Headless.Resume) > 0 {
+		bs.Resume = t.ResumeSession.SessionID
+	}
 	if target.Remote { // the executor prepares its working directory itself; the repo only when the template works in the project
 		bs.Item = itemID
-		if pr.Meta.Cwd == "project_checkout" {
+		if cwd == "project_checkout" {
 			bs.Repo, bs.Checkout = projects.RemoteRepo(project, target.Entry.Host)
 		}
 	}
@@ -300,6 +337,12 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	}
 	run := domain.Run{AgentSnapshot: &built.Snapshot, Runner: "task", Launch: "headless", ID: runID, Category: domain.RunTask, Target: itemID, Harness: target.Program(), SessionID: built.SessionID,
 		Access: access, TimeoutSec: int(pol.BackgroundRunTimeout() / time.Second)} // 任务型与 wake 同一来源：策略 background_run_timeout_sec（§13.6）
+	decl := resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut, Resumed: built.Resumed}
+	if built.Resumed { // preserve launch metadata so session_missing can fall back seamlessly to a fresh session
+		selCopy := t.Selection
+		decl.Pack, decl.Template, decl.Cwd, decl.PreferCheckout, decl.Instruction = t.Pack, t.Template, t.Cwd, t.PreferCheckout, t.Instruction
+		decl.Selection = &selCopy
+	}
 	err = s.o.Store.Update(ctx, func(tx *store.Tx) error {
 		it, err := items.Get(tx, itemID)
 		if err != nil {
@@ -322,7 +365,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if _, err = eventlog.Append(tx, domain.Event{Type: domain.EvAgentQueued, Object: itemID, Actor: system.Actor, ChainDepth: run.ChainDepth, Payload: body, At: s.o.Now()}); err != nil {
 			return err
 		}
-		return saveResultDecl(tx, runID, resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut})
+		return saveResultDecl(tx, runID, decl)
 	})
 	if err != nil {
 		return out, err
@@ -585,6 +628,15 @@ type resultDecl struct {
 	// Cut names the material parts a cross-host start prompt cut or left out (section names, messages, source file
 	// names); empty when the material arrived whole.
 	Cut []string `json:"cut,omitempty"`
+	// Resumed is true when this task run reused a previous drive round's harness session; the fields below allow
+	// Settle to fall back seamlessly to a fresh session on the same round item if resume fails (§7.3).
+	Resumed        bool                 `json:"resumed,omitempty"`
+	Pack           string               `json:"pack,omitempty"`
+	Template       string               `json:"template,omitempty"`
+	Cwd            string               `json:"cwd,omitempty"`
+	PreferCheckout bool                 `json:"prefer_checkout,omitempty"`
+	Instruction    string               `json:"instruction,omitempty"`
+	Selection      *executors.Selection `json:"selection,omitempty"`
 }
 
 // digestHeld is true when the run did not get the digest section whole: even a valid result does not mark the digest
@@ -592,7 +644,7 @@ type resultDecl struct {
 func (d resultDecl) digestHeld() bool { return slices.Contains(d.Cut, digestMaterial) }
 
 func saveResultDecl(tx *store.Tx, runID string, d resultDecl) error {
-	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote {
+	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote && !d.Resumed {
 		return nil
 	}
 	b, err := json.Marshal(d)
@@ -758,6 +810,20 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		return err
 	}
 
+	// Cross-round drive session reuse fallback (§7.3): when a resumed drive round fails due to a missing/broken
+	// session before making any writes, clear the stale session and immediately relaunch a fresh session with the
+	// full rich ledger context on the same round item without burning retries or stalling the goal.
+	if decl.Resumed && faulted && it.Phase == domain.PhaseOpen && s.isResumeFailure(ctx, run, res, tr) {
+		failure := domain.T("续接会话失败，回退新会话：", "resumed session failed, falling back to a fresh session: ") + res.Reason
+		if err := s.record(ctx, run, it.ID, "", "failed", failure, decl.Cut, true); err != nil {
+			return err
+		}
+		if err := s.clearGoalSession(ctx, it); err != nil {
+			return err
+		}
+		return s.launchFreshFallback(ctx, run, decl, it)
+	}
+
 	evidence, absent := decl.judge(tr, it.Spec)
 
 	via, failure, done := "cli", "", it.Phase == domain.PhaseDone
@@ -839,7 +905,109 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			}
 		}
 	}
-	return s.record(ctx, run, it.ID, sm.SessionID, via, failure, decl.Cut)
+	sid := sm.SessionID
+	if remote != nil && remote.sessionID != "" && sid == "" {
+		sid = remote.sessionID
+	}
+	if err := s.record(ctx, run, it.ID, sid, via, failure, decl.Cut, false); err != nil {
+		return err
+	}
+	if failure == "" && !faulted {
+		if eff := cmp.Or(sid, run.SessionID); eff != "" {
+			if err := s.recordGoalSession(ctx, it, eff, run.Harness, executorOf(run)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// isResumeFailure reports whether a failed resumed task run failed because the session could not be resumed:
+// either the declaration's exit_codes/exit_output["session_missing"] matched, or the process exited non-zero
+// (RunFailed) before writing anything to the round item.
+func (s *Service) isResumeFailure(ctx context.Context, run domain.Run, res proc.Result, tr runTrace) bool {
+	if run.State != domain.RunFailed {
+		return false
+	}
+	var matched bool
+	_ = s.o.Store.View(ctx, func(tx *store.Tx) error {
+		recs, err := executors.Records(tx, executors.StateActive)
+		if err != nil {
+			return err
+		}
+		for _, rc := range recs {
+			if rc.Harness == run.Harness && rc.Declaration.Headless != nil && run.ExitCode != nil {
+				if rc.Declaration.Headless.Means("session_missing", *run.ExitCode, res.Stdout, res.Stderr) {
+					matched = true
+					return nil
+				}
+			}
+		}
+		return nil
+	})
+	return matched || tr.writes == 0
+}
+
+func (s *Service) recordGoalSession(ctx context.Context, it domain.Item, sessionID, harness, executor string) error {
+	var r goal.Round
+	var ok bool
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+		r, ok, err = goal.RoundOf(tx, it)
+		return err
+	}); err != nil || !ok {
+		return err
+	}
+	return goal.RecordSession(ctx, s.o.Exec, r.Goal.ID, it.ID, sessionID, harness, executor)
+}
+
+func (s *Service) clearGoalSession(ctx context.Context, it domain.Item) error {
+	var r goal.Round
+	var ok bool
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+		r, ok, err = goal.RoundOf(tx, it)
+		return err
+	}); err != nil || !ok {
+		return err
+	}
+	return goal.ClearSession(ctx, s.o.Exec, r.Goal.ID, it.ID)
+}
+
+func (s *Service) launchFreshFallback(ctx context.Context, run domain.Run, decl resultDecl, it domain.Item) error {
+	if decl.Pack == "" || decl.Template == "" {
+		return nil
+	}
+	sel := executors.Selection{Runner: executors.RunnerTask}
+	if decl.Selection != nil {
+		sel = *decl.Selection
+	}
+	var mats []Material
+	if pk, ok := s.o.Packs.Get(decl.Pack); ok {
+		want := wants(pk.Prompts[decl.Template].Meta.Materials)
+		if want("goal") {
+			targetKey := s.targetAgentKey(ctx, sel)
+			m, err := s.goalMaterial(ctx, it, targetKey)
+			if err != nil {
+				return err
+			}
+			mats = append(mats, m)
+		}
+	}
+	_, err := s.Launch(ctx, Task{
+		Target:         it.ID,
+		Selection:      sel,
+		Pack:           decl.Pack,
+		Template:       decl.Template,
+		Title:          it.Title,
+		Project:        it.Project,
+		Materials:      mats,
+		Depth:          run.ChainDepth,
+		Instruction:    decl.Instruction,
+		Cwd:            decl.Cwd,
+		PreferCheckout: decl.PreferCheckout,
+		FallbackFresh:  true,
+		Actor:          system.Actor,
+	})
+	return err
 }
 
 // retryRound retries it when it is a round of a goal that is still open and the failure qualifies (goal.Retryable).
@@ -890,8 +1058,8 @@ func faultOf(r domain.Run) *domain.Fault {
 // record 记会话 id，并追加一条 actor=agent 的 Event（Run 记录本身在 outcall_run）。
 // cut is the material a cross-host run did not get whole; when not empty it goes into the payload as material_cut, since
 // the result rests on incomplete material.
-func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID, via, failure string, cut []string) error {
-	if sessionID == "" {
+func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID, via, failure string, cut []string, omitRunSession bool) error {
+	if sessionID == "" && !omitRunSession {
 		sessionID = run.SessionID
 	}
 	state := "succeeded"

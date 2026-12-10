@@ -535,6 +535,9 @@ func (k *kernel) handleTimer(tx *store.Tx, c clock.Command) error {
 	case instances.Owns(c):
 		k.drainDue.Store(true) // instance.fired 由规则执行消费
 		return instances.HandleTimer(tx, c)
+	case goal.Owns(c):
+		k.drainDue.Store(true) // drive relay timer emits instance.fired consumed by rules
+		return goal.HandleTimer(tx, c)
 	case k.stale.Owns(c):
 		return k.stale.HandleTimer(tx, c)
 	case k.fu.Owns(c):

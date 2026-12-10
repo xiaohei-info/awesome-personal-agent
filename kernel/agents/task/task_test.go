@@ -197,6 +197,7 @@ func setup(t *testing.T) *env {
 		"tk/prompts/judged.md":                               {Data: []byte(judgeMD)},
 		"goal/pack.yaml":                                     builtin("goal/pack.yaml"),
 		"goal/prompts/run-goal-round.md":                     builtin("goal/prompts/run-goal-round.md"),
+		"goal/prompts/drive-goal-round.md":                   builtin("goal/prompts/drive-goal-round.md"),
 		"background-run/pack.yaml":                           builtin("background-run/pack.yaml"),
 		"background-run/prompts/run-task-remote-schedule.md": builtin("background-run/prompts/run-task-remote-schedule.md"),
 	}, Kinds: items.NewKinds()})
