@@ -1,6 +1,8 @@
 # Access declaration (main document §9.1): the pull program is named like the registrations that use it.
 program: feishu-source
 default: {zh: 飞书群聊, en: Feishu chats}
+# Config fields that name the owner; their values are told to the models that read the messages (§9.1).
+owner_fields: [mention_ids, mention_names]
 # Sender (§9.1, Appendix D.1): the sender id is filled in by the platform (the open_id of the message sender), not written by the other party.
 sender:
   trust: verified

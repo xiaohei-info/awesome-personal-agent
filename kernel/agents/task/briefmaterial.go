@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -339,9 +340,18 @@ func (s *Service) briefLedger(ctx context.Context, c rules.Call, p briefPlan) (o
 			return err
 		}
 		if want("context") {
-			if seg["context"], err = contextSection(tx, srcs, p, out.w, now); err != nil {
+			c, err := contextSection(tx, srcs, p, out.w, now)
+			if err != nil {
 				return err
 			}
+			_, pol, err := policy.Current(tx)
+			if err != nil {
+				return err
+			}
+			if who := policy.OwnerText(pol.SourcePipeline.OwnerIdentity, srcs, s.o.OwnerIDs); who != "" {
+				c["owner"] = who
+			}
+			seg["context"] = c
 		}
 		if want("prior") {
 			seg["prior"] = priorSection(out.prior, p)

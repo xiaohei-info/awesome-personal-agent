@@ -97,6 +97,8 @@ type Options struct {
 	Judge Judge
 	// Owner 是本人的标识，自动接受时作为 on_behalf_of。
 	Owner string
+	// OwnerIDs lists the owner's accounts and names declared on a source (§9.3); may be nil.
+	OwnerIDs policy.SourceOwnerIDs
 	// OnError 接收提交后自动处理失败的错误（OnCommit 回调没有返回值）；可为空。
 	OnError func(error)
 	// Intercept 是跟进消息归属（§9.4）；可为空。
@@ -588,7 +590,7 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 
 // judgeCalls 构造统一 judge 的两道是非题（§9.3）：内置包 inbound-triage 的 triage-screen 问"要不要处理"（未定按 yes），
 // triage-urgent 问"急不急"（未定按 no）。来源处理设置里的 judge_prompt 只代替第一题的判据，urgent_prompt 只代替第二题的判据，
-// 本人身份两题共用。
+// 本人身份两题共用（owner_identity plus the identifiers declared on this event's source）。
 // It reads the event's header sections (recipients, chat session meta) and the conversation's in-flight items
 // (session_items, §9.3) from the ledger; the batch
 // prefetch and the per-event judge both build their questions here, so their fingerprints match.
@@ -626,18 +628,19 @@ func (s *Service) judgeCalls(ctx context.Context, src domain.Source, ev domain.S
 		}
 	}
 	note := strings.Join(notes, "\n\n")
+	who := policy.OwnerText(pol.SourcePipeline.OwnerIdentity, []domain.Source{src}, s.o.OwnerIDs)
 	in := eventInput(src, ev, hint, extra)
 	mat := materialSource(ev, hs, o)
 	scope := direct.Scope{Source: src.ID} // 覆盖包给模板声明了 event_stats 时按来源统计
 	q1 = direct.JudgeCall{
 		Pack: DefaultPack, Template: Template, Input: in, MaterialSource: mat,
 		Subject: ev.ID, Source: src.ID, Scope: scope,
-		UnjudgedOnUnavailable: true, Criteria: pol.SourcePipeline.JudgePrompt, Identity: pol.SourcePipeline.OwnerIdentity, Note: note,
+		UnjudgedOnUnavailable: true, Criteria: pol.SourcePipeline.JudgePrompt, Identity: who, Note: note,
 	}
 	q2 = direct.JudgeCall{
 		Pack: DefaultPack, Template: UrgentTemplate, Use: UseUrgent,
 		Input: in, MaterialSource: mat,
-		Subject: ev.ID, Source: src.ID, Scope: scope, Criteria: pol.SourcePipeline.UrgentPrompt, Identity: pol.SourcePipeline.OwnerIdentity,
+		Subject: ev.ID, Source: src.ID, Scope: scope, Criteria: pol.SourcePipeline.UrgentPrompt, Identity: who,
 		Note: urgentNote,
 	}
 	return q1, q2, nil

@@ -134,7 +134,7 @@ LARKSUITE_CLI_CONFIG_DIR=~/.apa/sources/src_feishu \
 | `chats` | 空 | 要读的群 id（`oc_…`）。空即读机器人所在的每个群 |
 | `exclude_chats` | 空 | 永不读取的群 id，在 `chats` 之后生效 |
 | `include_bots` | `false` | 是否也把应用和机器人发的消息变成事件 |
-| `mention_ids` | 空 | 被直接 @ 时让消息成为 `chat.mention` 的 `open_id`（`ou_…`）；把你自己的 `open_id` 写进来，群里「@你」就不会漏。机器人自己的 `open_id` 总是算数：来源每轮读一次（`lark-cli api GET /open-apis/bot/v3/info --as bot`），这一步失败时照常读完所有消息，只是这一轮认不出「@机器人」 |
+| `mention_ids` | 空 | 被直接 @ 时让消息成为 `chat.mention` 的 `open_id`（`ou_…`）；把你自己的 `open_id` 写进来，群里「@你」就不会漏。`mention_ids` 与 `mention_names` 的值也会作为你的本人标识告诉读消息的模型，让它分清「@你」和「@别人」（只写你自己或由你负责应答的账号）。机器人自己的 `open_id` 总是算数：来源每轮读一次（`lark-cli api GET /open-apis/bot/v3/info --as bot`），这一步失败时照常读完所有消息，只是这一轮认不出「@机器人」 |
 | `mention_names` | 空 | 按 @ 的显示名匹配（不区分大小写），不知道 `open_id` 时的兜底 |
 
 点名：直接 @ 机器人或上面配置的 id、名字的消息成为 `chat.mention`，内置规则不问模型、直接按急件进队列；「@所有人」（`@_all`）不算。其余消息是 `chat.message`，照常过判断。引用回复的原消息已建成事项时，不论类型都先挂到那个事项上。

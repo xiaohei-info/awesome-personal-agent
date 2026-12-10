@@ -88,6 +88,8 @@ type Options struct {
 	// Host 是 APA 主机名，用来判断项目在本机有没有检出、执行者在不在本机；空时取 os.Hostname()，取不到按没有本机检出拒绝。
 	Host string
 	Now  func() time.Time
+	// OwnerIDs lists the owner's accounts and names declared on a source (§9.3); may be nil.
+	OwnerIDs policy.SourceOwnerIDs
 	// OnError 接收 Settle 里无法交给调用方的错误（落账失败等）；可为空。
 	OnError func(runID string, err error)
 }

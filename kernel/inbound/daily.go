@@ -114,7 +114,11 @@ func (s *Service) tickDailyLocked(ctx context.Context) error {
 		if err != nil || n == 0 {
 			return "", err
 		}
-		return buildDailyPrompt(base, n, cut), nil
+		who, err := s.ownerSection(tx, pol.SourcePipeline.OwnerIdentity, nil)
+		if err != nil {
+			return "", err
+		}
+		return buildDailyPrompt(strings.TrimSpace(base)+who, n, cut), nil
 	})
 }
 
@@ -178,7 +182,11 @@ func (s *Service) RunDailyNow(ctx context.Context) (int, error) {
 			return "", err
 		}
 		claimed = n
-		return buildDailyPrompt(base, n, now), nil
+		who, err := s.ownerSection(tx, pol.SourcePipeline.OwnerIdentity, nil)
+		if err != nil {
+			return "", err
+		}
+		return buildDailyPrompt(strings.TrimSpace(base)+who, n, now), nil
 	}); err != nil {
 		return 0, err
 	}

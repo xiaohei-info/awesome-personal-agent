@@ -134,6 +134,15 @@ func declaredName(s domain.Source, lang string) string {
 	return d.NameFor(s.Config, lang)
 }
 
+// ownerIDs are the owner's accounts and names on a registration, taken only from the config fields its declaration lists.
+func ownerIDs(s domain.Source) []string {
+	d, ok := srcdecl.Find(sourceDecls, string(s.Type), s.Command, s.SourceKind)
+	if !ok {
+		return nil
+	}
+	return d.OwnerIDs(s.Config)
+}
+
 // storedName 是登记没给名字时存下的声明名：账本里只存一种语言的名字（本人改名后也只有一种），
 // 取部署语言，与通知、简报、卡片的语言一致；Web 新登记表单按界面语言预填，提交的就是本人看到的那一个。
 func storedName(s domain.Source) string { return declaredName(s, domain.Lang()) }
@@ -273,7 +282,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	rejudge := inbound.DefaultRejudge
 	rejudge.Window = cfg.UnjudgedRejudgeWindow
-	if k.in, err = inbound.New(inbound.Options{Store: st, Exec: x, Packs: ld, Judge: judge, Owner: owner,
+	if k.in, err = inbound.New(inbound.Options{Store: st, Exec: x, Packs: ld, Judge: judge, Owner: owner, OwnerIDs: ownerIDs,
 		Intercept: fm.Intercept, Attaches: fm.Attaches, OnError: logErr("inbound"), Rejudge: rejudge, BacklogReleasePerDay: cfg.BacklogReleasePerDay,
 		Series: metrics.Series{}, Alert: &metrics.Alerter{Attention: att}}); err != nil {
 		return nil, err
@@ -381,7 +390,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 				return att.SourceResult(tx, run.ID, summary, entries)
 			})
 		}})
-	if tk, err = task.New(task.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, WebBase: base, Host: host,
+	if tk, err = task.New(task.Options{Store: st, Exec: x, Packs: ld, Queue: k.disp, RunsDir: l.Runs, WebBase: base, Host: host, OwnerIDs: ownerIDs,
 		OnError: func(run string, err error) { slog.Error("task run", "run", run, "err", err) }}); err != nil {
 		return nil, err
 	}
