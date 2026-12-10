@@ -43,6 +43,9 @@ const (
 	driftIgnored  = "ignore"
 )
 
+// defaultBranch is the host of a check that read the repository's default branch (Trigger).
+const defaultBranch = "default-branch"
+
 // 重新渲染的时机：规范生效、托管文档登记或路径变化、仓库增删。
 var rerenderOn = []string{"revision.confirm", "material.add", "material.refresh", "material.relocate", "project.repo.add", "project.repo.remove"}
 
@@ -346,10 +349,14 @@ func (s *Service) record(c *command.Ctx, in checkIn, vd *Verdict) error {
 	if vd.State == StateStale && prompted != vd.RenderHash {
 		vd.Prompt, prompted = true, vd.RenderHash
 	}
-	_, err = c.Tx.Exec(`INSERT INTO agentsmd_check (repo, state, file_hash, render_hash, host, checked_at, prompted_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
+	if _, err = c.Tx.Exec(`INSERT INTO agentsmd_check (repo, state, file_hash, render_hash, host, checked_at, prompted_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (repo) DO UPDATE SET state = excluded.state, file_hash = excluded.file_hash, render_hash = excluded.render_hash,
 		host = excluded.host, checked_at = excluded.checked_at, prompted_hash = excluded.prompted_hash`,
-		in.Repo, vd.State, vd.FileHash, vd.RenderHash, in.Host, c.Now().UnixNano(), prompted)
+		in.Repo, vd.State, vd.FileHash, vd.RenderHash, in.Host, c.Now().UnixNano(), prompted); err != nil || in.Host != defaultBranch {
+		return err
+	}
+	// A missing file has no hash, which clears what was recorded before.
+	_, err = c.Tx.Exec("UPDATE agentsmd_check SET default_hash = ? WHERE repo = ?", vd.FileHash, in.Repo)
 	return err
 }
 
@@ -704,7 +711,7 @@ func (s *Service) Trigger(ctx context.Context, repo string, changed []string) (*
 	if err != nil {
 		return nil, fmt.Errorf("agentsmd: read %s on the default branch of %s: %w", FileName, reg.Remote, err)
 	}
-	in := checkIn{Repo: reg.Remote, Host: "default-branch", Content: &content, Missing: !exists}
+	in := checkIn{Repo: reg.Remote, Host: defaultBranch, Content: &content, Missing: !exists}
 	if !exists {
 		in.Content = nil
 	}

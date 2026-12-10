@@ -549,7 +549,7 @@ func TestStartMaterialsDefuseTitlesAndSummary(t *testing.T) {
 	parent := e.newItem("父"+evil, nil, nil)
 	var text string
 	if err := e.st.View(bg, func(tx *store.Tx) error {
-		text, _ = startMaterials(tx, domain.Item{Title: "子" + evil, Summary: "摘" + evil}, parent, t.TempDir(), true)
+		text, _ = startMaterials(tx, domain.Item{Title: "子" + evil, Summary: "摘" + evil}, parent, t.TempDir(), "", true)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

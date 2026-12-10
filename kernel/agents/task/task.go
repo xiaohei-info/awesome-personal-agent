@@ -301,10 +301,14 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	}
 	files := map[string][]byte{}
 	var cut []string
+	var repo, checkout string // the executor prepares its working directory itself; the repo only when the template works in the project
+	if target.Remote && cwd == "project_checkout" {
+		repo, checkout = projects.RemoteRepo(project, target.Entry.Host)
+	}
 	prompt := renderPrompt(pr.Body, itemID, runID, t.Project, matPath, instrPath)
 	if target.Remote { // 跨机：读不了运行目录，说明与资料随提示词带过去，回报走结构化输出（remote.go）
 		var guide []byte
-		if prompt, guide, cut, err = s.remotePrompt(ctx, pr.Body, itemID, runID, t, runDir); err != nil {
+		if prompt, guide, cut, err = s.remotePrompt(ctx, pr.Body, itemID, runID, t, runDir, target.CloneRepo(repo, checkout)); err != nil {
 			return out, err
 		}
 		files[executors.ReportSchemaFile] = remoteSchemaFor(targetKind)
@@ -327,11 +331,8 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		len(target.Record.Declaration.Headless.Resume) > 0 {
 		bs.Resume = t.ResumeSession.SessionID
 	}
-	if target.Remote { // the executor prepares its working directory itself; the repo only when the template works in the project
-		bs.Item = itemID
-		if cwd == "project_checkout" {
-			bs.Repo, bs.Checkout = projects.RemoteRepo(project, target.Entry.Host)
-		}
+	if target.Remote {
+		bs.Item, bs.Repo, bs.Checkout = itemID, repo, checkout
 	}
 	built, err := target.Build(pol, bs)
 	if err != nil {

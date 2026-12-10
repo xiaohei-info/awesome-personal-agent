@@ -1,11 +1,13 @@
 package background
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,5 +94,58 @@ func TestRemoteGuideInPrompt(t *testing.T) {
 	b, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(b), "很长的一条规则") || len(b) <= agentsmd.GuideCap {
 		t.Fatalf("the full body is in %s: %d %v", path, len(b), err)
+	}
+}
+
+// With the project's repository handed to the executor and its default branch's AGENTS.md current, the start prompt only
+// points at that file; an outdated one gets the body again.
+func TestRemotePromptPointsAtDefaultBranchGuide(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.declareStartable(map[string]any{"remote_args": []string{"--apa-item={item_id}", "--apa-repo={repo}"}})
+	const repo = "https://example.com/acme/app.git"
+	var file string
+	agm, err := agentsmd.New(e.x, agentsmd.Options{
+		Template: "{managed_header}\n{global_summary}\n{project_sections}\n{design_doc_index}\n{fixed_guidance}\n",
+		Fetch:    func(context.Context, string) (string, bool, error) { return file, true, nil },
+		OnError:  func(err error) { t.Error(err) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p, m struct{ ID, Revision string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "P"}).Value, &p)
+	e.must(owner, "project.repo.add", map[string]any{"id": p.ID, "remote": repo})
+	_ = json.Unmarshal(e.must(owner, "material.commit", map[string]any{"project": p.ID, "kind": "guideline", "title": "g", "content": "## 约定\n\n- 提交前跑测试", "reason": "r"}).Value, &m)
+	e.must(owner, "revision.confirm", map[string]any{"id": m.Revision})
+	start := func() (prompt string, argv []string) {
+		t.Helper()
+		parent := e.newItem("ship it", nil, map[string]any{"project": p.ID})
+		e.open(parent)
+		e.must(owner, "delegate.create", map[string]any{"parent": parent, "assignee": "px.far", "start": true})
+		run := e.waitResult().Run.ID
+		b, err := os.ReadFile(filepath.Join(e.runs, run, "prompt.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b), e.argvOf(run)
+	}
+
+	if prompt, _ := start(); !strings.Contains(prompt, "- 提交前跑测试") {
+		t.Fatalf("default branch never read, body attached: %q", prompt)
+	}
+	view, err := agm.Get(bg, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file = view.Content
+	if _, err := agm.Trigger(bg, repo, []string{agentsmd.FileName}); err != nil {
+		t.Fatal(err)
+	}
+	prompt, argv := start()
+	if !strings.Contains(prompt, "已在工作目录的 AGENTS.md（rev="+m.Revision+"）") || strings.Contains(prompt, "- 提交前跑测试") {
+		t.Fatalf("only the pointer: %q", prompt)
+	}
+	if !slices.Contains(argv, "--apa-repo="+repo) {
+		t.Fatalf("the executor gets the repository it is pointed at: %v", argv)
 	}
 }

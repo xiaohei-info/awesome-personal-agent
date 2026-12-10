@@ -82,6 +82,12 @@ CREATE TABLE agentsmd_drift (
 	state TEXT NOT NULL,
 	UNIQUE (repo, file_hash, render_hash)
 ) WITHOUT ROWID;`,
+}, {
+	// Ledger structure version 23 (§12.5): what the default branch last showed, kept apart from the latest check, which
+	// any checkout overwrites. Seeded from rows whose latest check is a default-branch one.
+	Version: 2, Ledger: 23, Name: "ledger-v23-agentsmd-default-hash",
+	SQL: `ALTER TABLE agentsmd_check ADD COLUMN default_hash TEXT NOT NULL DEFAULT '';
+UPDATE agentsmd_check SET default_hash = file_hash WHERE host = 'default-branch';`,
 }}}
 
 // Render 是一条渲染记录。Content 是完整文件（含头部标记），Body 是 hash 的输入。
