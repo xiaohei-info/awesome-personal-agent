@@ -1,5 +1,5 @@
 name: inbound-triage
-version: 1.1.0
+version: 1.2.0
 description: "Source event pipeline: source rules for code hosting, mail, calendar and reminders, webhook verification and mapping, the unified judge and the batch prompt"
 # Which project mail and calendar belong to depends on the user (project ids are generated locally): put a pack with the same name in the data directory and change project_by to "fixed:<project id>".
 source_rules:
