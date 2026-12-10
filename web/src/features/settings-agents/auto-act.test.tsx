@@ -14,6 +14,7 @@ const K1 = "brief/event_rules/tag-hit"; // 不在词表里：名字取包的说�
 const K2 = "follow-up/clock_rules/stale-check"; // 内置规则：名字取词表
 const K3 = "gone/event_rules/x"; // 包已不在：没有 class
 const K4 = "background-run/event_rules/handle"; // 以 Agent 本人身份运行
+const K5 = "brief/source_rules/hot"; // 来源规则：在消息来源页管，不在这里
 const N1 = "周期简报", N2 = "14 天没动静的事项问我一声";
 
 
@@ -26,6 +27,7 @@ function server(opts: { denied?: boolean; auditFails?: boolean; cards?: Record<s
     { key: K3, pack: "gone", group: "event_rules", id: "x", mode: "off", hash: "h3" },
     { key: K4, pack: "background-run", group: "event_rules", id: "handle", mode: "auto", hash: "h4", class: "action", runner: "main_session" },
     { key: "follow-up/clock_rules/follow-up-interval", pack: "follow-up", group: "clock_rules", id: "follow-up-interval", mode: "auto", hash: "h5", class: "reminder" },
+    { key: K5, pack: "brief", group: "source_rules", id: "hot", mode: "observe", hash: "h6", class: "action" },
   ];
   const now = Date.now();
   const observed = [
@@ -94,7 +96,7 @@ describe("设置 › Agent › 权限总览与替我动手", () => {
     expect(o.getByText(/只有你本人能做/)).toBeInTheDocument();
   });
 
-  it("ACT-RULE-03: 按类别分「替我动手 / 其他」，名字是中文，模式是「关 / 试运行 / 开」；提醒类规则不在列表里（由提醒与推送的单选写模式）", async () => {
+  it("ACT-RULE-03: 按类别分「替我动手 / 其他」，名字是中文，模式是「关 / 试运行 / 开」；提醒类规则（提醒与推送的单选写模式）与来源规则（消息来源页）不在列表里", async () => {
     mount(server().impl);
     const act = within(await screen.findByRole("region", { name: "替我动手" }));
     expect(screen.getByRole("region", { name: "替我动手" })).toHaveAttribute("id", "auto-action"); // 状态页、Agent 页与内核拒绝体链到这个锚点
@@ -104,6 +106,8 @@ describe("设置 › Agent › 权限总览与替我动手", () => {
     expect(await checked(N1)).toBe("试运行");
     expect(within(screen.getByRole("region", { name: "其他" })).getByText("x")).toBeInTheDocument();
     expect(screen.queryByText(K1)).not.toBeInTheDocument(); // 原始 key 只在「显示原始值」里
+    expect(document.getElementById("rule-" + K5)).toBeNull();
+    expect(act.getAllByRole("radiogroup")).toHaveLength(2); // K1、K4；来源规则 K5 不在这里
   });
 
   it("ACT-RULE-03: 本人切开，请求带 CSRF，路径为编码后的规则 key，页面显示服务端返回的模式", async () => {

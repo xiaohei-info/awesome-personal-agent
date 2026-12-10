@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
 import { useNames } from "../../app/names";
 import { strings } from "./strings";
 
 // 当前生效的来源规则（§9.3）：只读。GET /packs 的包列表与包内声明顺序就是匹配顺序；动作类规则是否生效看 GET /rules。
+// 有模式的规则（出现在 GET /rules 里）的开关在消息来源页（界面设计 §9.7），这里只给一个落到那条规则的链接。
 interface Rule {
   id: string;
   match?: Record<string, unknown>;
@@ -23,7 +25,7 @@ export function SourceRules() {
   const { api } = useSession();
   const sourceName = useNames("source");
   const [rows, setRows] = useState<Row[] | null>(null);
-  const [live, setLive] = useState<Set<string>>(new Set());
+  const [modes, setModes] = useState<Map<string, string>>(new Map());
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     api.get<{ packs?: { name: string; source_rules?: Rule[] }[] }>("/packs").then(
@@ -31,7 +33,7 @@ export function SourceRules() {
       () => setFailed(true),
     );
     api.get<{ rules?: { key: string; mode: string }[] }>("/rules").then(
-      (r) => setLive(new Set((r.rules ?? []).filter((x) => x.mode === "auto").map((x) => x.key))),
+      (r) => setModes(new Map((r.rules ?? []).map((x) => [x.key, x.mode]))),
       () => undefined,
     );
   }, [api]);
@@ -55,7 +57,8 @@ export function SourceRules() {
     return parts.join(t.rules.and) || t.rules.anyMessage;
   };
   const exit = (r: Row) => {
-    const on = live.has(`${r.pack}/source_rules/${r.id}`);
+    const key = `${r.pack}/source_rules/${r.id}`;
+    const on = modes.get(key) === "auto";
     const notes = [];
     if (r.then === "alert" && !on) notes.push(t.rules.alertOff);
     if (r.urgent) notes.push(t.rules.urgent);
@@ -65,6 +68,7 @@ export function SourceRules() {
       <>
         {t.rules.exits[r.then] ?? r.then}
         {notes.map((n) => <div key={n} className="sub">{n}</div>)}
+        {modes.has(key) && <div className="sub"><Link to={"/sources#rule-" + encodeURIComponent(key)}>{t.rules.switchAt}</Link></div>}
       </>
     );
   };

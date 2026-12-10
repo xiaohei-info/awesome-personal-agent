@@ -14,12 +14,13 @@ import { setChoice } from "../../app/i18n";
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const err = (status: number, code: string, why: string) => json(status, { code, why, next: "fix the request" });
 
-interface Src { name: string; default_project?: string; outbound?: { local: string; external: string | null }; id: string; type: string; command?: string; schedule?: string; cursor?: string; enabled: boolean; stats?: Record<string, unknown>; handling_mode?: string }
+interface Src { source_type?: string; name: string; default_project?: string; outbound?: { local: string; external: string | null }; id: string; type: string; command?: string; schedule?: string; cursor?: string; enabled: boolean; stats?: Record<string, unknown>; handling_mode?: string }
 interface Rj { run_id: string; line: number; reason: string; raw: string; at: string }
 interface Ev { score?: number; id: string; type: string; subject?: string; occurred_at: string; disposition: string; queue?: string; queue_level?: string; item?: string; unjudged_reason?: string }
 
 interface Models { judge?: boolean; paused?: boolean }
-function backend(o: { createItem?: boolean; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number } } = {}) {
+interface RuleState { key: string; pack: string; group: string; id: string; mode: string; class?: string }
+function backend(o: { createItem?: boolean; projects?: { id: string; name: string }[]; sources?: Src[]; events?: Ev[]; rejects?: Rj[]; ingests?: any[]; webOnly?: boolean; restorable?: { source: string; id: string }[]; outboundFails?: boolean; backlog?: { count: number; outbound_unset?: number; rejudge_days?: number }; models?: Models; release?: { requeued: number; deferred: number }; rules?: RuleState[]; packs?: unknown[]; observed?: { seq: number; object: string; actor: string; at: string }[] } = {}) {
   const sources = o.sources ?? [];
   const events = o.events ?? [];
   const ingests = o.ingests ?? [];
@@ -34,6 +35,17 @@ function backend(o: { createItem?: boolean; projects?: { id: string; name: strin
     calls.push({ method, path: url, body, csrf: (init.headers as Record<string, string> | undefined)?.["X-CSRF-Token"] ?? null });
     const u = new URL(url, "http://x");
     if (u.pathname === "/v1/projects") return json(200, { projects: o.projects ?? [] });
+    // 规则（api/packs 的 GET /v1/rules、PATCH /v1/rules/{id}/mode、GET /v1/packs）与试运行记录（GET /v1/audit/events）
+    if (u.pathname === "/v1/rules") return json(200, { rules: o.rules ?? [] });
+    if (u.pathname === "/v1/packs") return json(200, { packs: o.packs ?? [] });
+    const rm = u.pathname.match(/^\/v1\/rules\/([^/]+)\/mode$/);
+    if (rm && method === "PATCH") {
+      const r = (o.rules ?? []).find((x) => x.key === decodeURIComponent(rm[1]));
+      if (!r) return err(404, "not_found", "no such rule");
+      r.mode = body.mode;
+      return json(200, r);
+    }
+    if (u.pathname === "/v1/audit/events") return json(200, { events: (o.observed ?? []).filter((e) => "rule:" + e.actor === u.searchParams.get("actor")) });
     if (u.pathname.startsWith("/v1/items/")) return json(200, { item: { id: u.pathname.slice("/v1/items/".length), title: "跟进报销审批" } });
     if (u.pathname === "/v1/health") {
       const b = o.backlog ?? { count: 0 };
@@ -937,5 +949,52 @@ describe("来源的显示名（§9.1）", () => {
     const link = await within(recent).findByRole("link", { name: "去向：跟进报销审批" });
     expect(link).toHaveAttribute("href", "/items/itm_reimburse");
     expect(recent).not.toHaveTextContent("itm_reimburse");
+  });
+});
+
+describe("来源规则随来源管理（界面设计 §9.7）", () => {
+  const mail: Src = { id: "src_mail", name: "工作邮箱", type: "pull", source_type: "mail", enabled: true };
+  const cal1: Src = { id: "src_cal1", name: "家庭日历", type: "pull", source_type: "calendar", enabled: true };
+  const cal2: Src = { id: "src_cal2", name: "公司日历", type: "pull", source_type: "calendar", enabled: true };
+  const VIP = "vip/source_rules/boss";
+  const rule = (pack: string, id: string, mode: string, group = "source_rules"): RuleState => ({ key: `${pack}/${group}/${id}`, pack, group, id, mode, class: "action" });
+  const setup = () =>
+    backend({
+      sources: [mail, cal1, cal2],
+      rules: [rule("vip", "boss", "observe"), rule("mailtype", "all-mail", "auto"), rule("cal", "invites", "off"), rule("other", "x", "auto", "event_rules")],
+      packs: [
+        { name: "vip", description: "老板来信", source_rules: [{ id: "boss", match: { source: "src_mail" }, then: "alert" }] },
+        { name: "mailtype", description: "邮件即时提醒", source_rules: [{ id: "all-mail", match: { source_type: "mail" }, then: "alert" }] },
+        { name: "cal", description: "日程自动接受", source_rules: [{ id: "invites", match: { source_type: ["calendar"] }, then: "proposed", accept: "auto" }] },
+        { name: "other", description: "不跟来源绑定的规则" },
+      ],
+      observed: [{ seq: 5, object: "itm_a", actor: VIP, at: new Date(Date.now() - 3600e3).toISOString() }],
+    });
+
+  it("对上一个来源的规则在它的详情里切「关 / 试运行 / 开」、看本周试运行记录；按类型对上几个来源的集中在一块；不跟来源绑定的规则不在这页", async () => {
+    const b = setup();
+    mount(b.impl);
+    const shared = within(await screen.findByRole("region", { name: "跟多个来源有关的规则" }));
+    expect(shared.getByText("日程自动接受")).toBeInTheDocument();
+    expect(shared.queryByText("老板来信")).toBeNull();
+    expect(screen.queryByText("不跟来源绑定的规则")).toBeNull();
+
+    await details("工作邮箱");
+    const own = within(await screen.findByRole("region", { name: "这个来源的规则" }));
+    expect(own.getByText("邮件即时提醒")).toBeInTheDocument(); // 按类型只对上这一个来源
+    const modes = within(own.getByRole("radiogroup", { name: "老板来信：开关" }));
+    expect((modes.getByRole("radio", { name: "试运行" }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(own.getByRole("button", { name: "本周本来会做 1 次 ›" }));
+    expect(await own.findByText(/跟进报销审批/)).toBeInTheDocument();
+
+    await userEvent.click(modes.getByRole("radio", { name: "开" }));
+    expect(await own.findByText("已保存")).toBeInTheDocument();
+    expect(b.calls.find((c) => c.method === "PATCH" && c.path.startsWith("/v1/rules/"))).toMatchObject({ path: `/v1/rules/${encodeURIComponent(VIP)}/mode`, body: { mode: "auto" }, csrf: "tok-1" });
+  });
+
+  it("状态页带 #rule-<规则键> 落到这页时，展开规则所属来源的详情", async () => {
+    mount(setup().impl, "/sources#rule-" + encodeURIComponent(VIP));
+    const d = within(await screen.findByRole("region", { name: "来源 工作邮箱" }));
+    expect(d.getByRole("radiogroup", { name: "老板来信：开关" }).closest("li")).toHaveAttribute("id", "rule-" + VIP);
   });
 });

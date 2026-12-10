@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, type Save, SaveState, Skeleton, toast } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { PageReminder, SourceAlertRule } from "../settings-notify/Reminder";
@@ -15,11 +15,13 @@ import { BacklogFlow, IgnoreAll, inProgress, SourceBacklog, type Models } from "
 import { Ingests, Registration, Rejects, RestorePanel, WebhookKey } from "./Advanced";
 import { DefaultProject, Digest, HandlingMode } from "./Digest";
 import { TrustedSenders } from "./TrustedSenders";
-import { Link, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { RecentMessages } from "./Recent";
 import { MessageTracePage } from "../trace/Trace";
+import { ownerOf, RuleList, SOURCE_RULES, useRules, type Rule } from "../rules/RuleRow";
 
 // 消息来源页（界面设计 §9.7）：来源列表 → 积压四步；排障与一次性操作在「高级」里。
+// 有模式的来源规则（source_rules）在这里管：对上一个来源的放在那个来源的详情里，其余放在列表下面一块（ownerOf）。
 // 来源不再逐个配外发：送模型端点的范围在「设置 › 模型」（MODEL_SOURCES），钥匙读多少在签发钥匙时选（§14.14）。
 // 授权（自定义命令只 Web）、命令校验、转建议的规则都在服务端；本页只调用并如实展示服务端的回答。
 
@@ -126,7 +128,7 @@ function Rename({ s, onSaved }: { s: Source; onSaved: () => void }) {
   );
 }
 
-function Detail({ source, createItem, rejudgeDays, add, onChooseOutbound, onSaved }: { source: Source; createItem: boolean; rejudgeDays?: number; add?: string; onChooseOutbound: () => void; onSaved: () => void }) {
+function Detail({ source, createItem, rejudgeDays, add, rules, onChooseOutbound, onSaved }: { source: Source; createItem: boolean; rejudgeDays?: number; add?: string; rules?: ReactNode; onChooseOutbound: () => void; onSaved: () => void }) {
   const t = useT(strings);
   const raw = useRaw();
   const st = source.stats;
@@ -137,6 +139,12 @@ function Detail({ source, createItem, rejudgeDays, add, onChooseOutbound, onSave
       {source.type === "webhook" && <WebhookKey source={source} />}
       <DefaultProject source={source} onSaved={onSaved} />
       <TrustedSenders source={source} add={add} />
+      {rules && (
+        <section role="region" aria-label={t.rulesHere}>
+          <h4>{t.rulesHere}</h4>
+          {rules}
+        </section>
+      )}
       <RecentMessages source={source.id} />
       <SourceBacklog source={source.id} rejudgeDays={rejudgeDays} onChooseOutbound={onChooseOutbound} />
       <Digest source={source.id} />
@@ -182,6 +190,9 @@ function SourcesHome() {
   const [backlog, setBacklog] = useState<Backlog | null>(null);
   const [models, setModels] = useState<Models | null>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
+  const rules = useRules();
+  const { hash } = useLocation();
+  const landed = useRef("");
 
   const load = useCallback(
     () =>
@@ -227,6 +238,24 @@ function SourcesHome() {
   useEffect(() => {
     if (selected && loaded) document.getElementById(`source-${selected}`)?.scrollIntoView?.({ block: "start" });
   }, [selected, loaded]);
+
+  // 来源规则按归属分开；包与来源都读到之前不分，免得先全落在公共一块里。
+  const owned = new Map<string | null, Rule[]>();
+  if (sources && rules.packs)
+    for (const r of rules.rules ?? []) {
+      if (r.group !== SOURCE_RULES) continue;
+      const o = ownerOf(r, rules.packs, sources);
+      owned.set(o, [...(owned.get(o) ?? []), r]);
+    }
+  // 状态页的「去重新打开」带 #rule-<规则键>：规则在某个来源的详情里时先展开它，外壳再滚到这条规则。
+  useEffect(() => {
+    if (!hash.startsWith("#rule-") || landed.current === hash || !sources || !rules.packs || !rules.rules) return;
+    landed.current = hash;
+    const r = rules.rules.find((x) => x.key === decodeURIComponent(hash.slice("#rule-".length)));
+    const o = r && ownerOf(r, rules.packs, sources);
+    if (o) setSelected(o);
+  }, [hash, sources, rules.packs, rules.rules]);
+  const shared = owned.get(null);
   const detailsButton = (id: string) => (
     <button aria-expanded={selected === id} onClick={() => setSelected(selected === id ? null : id)}>{t.details}</button>
   );
@@ -252,6 +281,7 @@ function SourcesHome() {
       <PageHead lede={t.lede}>{t.title}</PageHead>
       <PageReminder row="source_failing"><SourceAlertRule /></PageReminder>
       {error !== null && <ErrorNote error={error} />}
+      {rules.error != null && <ErrorNote error={rules.error} />}
       {waiting > 0 && <p className="badge warn"><Link to={MODEL_SOURCES}>{t.unsetNotice(waiting)}</Link></p>}
       <section role="region" aria-label={t.list}>
         {sources === null ? (
@@ -278,12 +308,19 @@ function SourcesHome() {
                 <div role="group" aria-label={t.ops(s.name)} className="ops">
                   <EnabledSwitch s={s} onSaved={() => void load()} /> {detailsButton(s.id)}
                 </div>
-                {selected === s.id && <Detail key={rev} source={s} createItem={createItem} add={s.id === params.get("open") ? params.get("add") ?? undefined : undefined} rejudgeDays={backlog?.rejudgeDays} onChooseOutbound={chooseOutbound} onSaved={() => void load()} />}
+                {selected === s.id && <Detail key={rev} source={s} createItem={createItem} add={s.id === params.get("open") ? params.get("add") ?? undefined : undefined} rejudgeDays={backlog?.rejudgeDays} rules={owned.has(s.id) && <RuleList list={owned.get(s.id)!} rules={rules} />} onChooseOutbound={chooseOutbound} onSaved={() => void load()} />}
               </li>
             ))}
           </ul>
         )}
       </section>
+      {shared && (
+        <section role="region" aria-label={t.sharedRules} className="panel" id="source-rules">
+          <h2>{t.sharedRules}</h2>
+          <p className="sub">{t.sharedRulesHint}</p>
+          <RuleList list={shared} rules={rules} />
+        </section>
+      )}
       {(total > 0 || inProgress()) && models && <BacklogFlow total={total} models={models} onChanged={changed} ignoreAll={ignoreAll} />}
       <details ref={advanced}>
         <summary>{t.advanced}</summary>

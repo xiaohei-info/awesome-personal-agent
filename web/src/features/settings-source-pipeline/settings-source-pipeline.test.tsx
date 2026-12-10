@@ -269,6 +269,8 @@ describe("设置 › 来源处理", () => {
     expect(rows[1]).toHaveTextContent("即时消息");
     expect(rows[1]).toHaveTextContent("发件人开头是「告警」");
     expect(rows[1]).toHaveTextContent("观察中，还不会真的提醒");
+    expect(within(rows[1]).getByRole("link", { name: "去消息来源里开关" })).toHaveAttribute("href", "/sources#rule-mine%2Fsource_rules%2Fhot"); // 开关在消息来源页
+    expect(within(rows[0]).queryByRole("link")).toBeNull(); // 没有模式的规则没有开关
     expect(rows[2]).toHaveTextContent("直接 @ 你或你的 Agent 的消息");
     expect(rows[2]).toHaveTextContent("直接进处理队列");
     expect(rows[2]).toHaveTextContent("按急件进队列，不问模型");

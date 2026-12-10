@@ -93,6 +93,7 @@ const zh = {
     autoOff: "自动接受在观察中，还不会生效",
     attach: "能归到原事项时只记为后续消息",
     urgent: "按急件进队列，不问模型",
+    switchAt: "去消息来源里开关",
   },
 
   advanced: "高级",
@@ -201,6 +202,7 @@ const en: typeof zh = {
     autoOff: "Auto-accept is only observing",
     attach: "Only recorded as a follow-up when an item matches",
     urgent: "Queued as urgent without asking a model",
+    switchAt: "Switch it in Sources",
   },
 
   advanced: "Advanced",

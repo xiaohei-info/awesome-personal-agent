@@ -67,9 +67,13 @@ export interface Status {
 const num = (d: unknown, k: string) => Number((d as Record<string, unknown> | undefined)?.[k] ?? 0);
 const list = <T>(d: unknown) => (Array.isArray(d) ? (d as T[]) : []);
 const enc = encodeURIComponent;
-/** 被退回试运行的规则落到哪：提醒类（跟进、停滞）的开关在提醒与推送的矩阵行上，其余在设置 › Agent ›「替我动手」。 */
+/**
+ * 被退回试运行的规则落到哪：提醒类（跟进、停滞）的开关在提醒与推送的矩阵行上；来源规则（<包>/source_rules/<id>）在消息来源页，
+ * 那一页按规则键展开它所属来源的详情；其余在设置 › Agent ›「替我动手」。
+ */
 const REMINDER_ROWS: Record<string, string> = { "follow-up/clock_rules/follow-up-interval": "followup", "follow-up/clock_rules/stale-check": "stale" };
-const ruleLink = (k: string) => (REMINDER_ROWS[k] ? "/settings/notify#reminder-" + REMINDER_ROWS[k] : "/settings/agents#rule-" + enc(k));
+const ruleLink = (k: string) =>
+  REMINDER_ROWS[k] ? "/settings/notify#reminder-" + REMINDER_ROWS[k] : (k.split("/")[1] === "source_rules" ? "/sources" : "/settings/agents") + "#rule-" + enc(k);
 
 /** 一条信号拆成行。信号本身、判定与清除条件全在服务端（§15.2），这里只按对象拆开并归类。 */
 export function rowsOf(s: Signal): Row[] {
