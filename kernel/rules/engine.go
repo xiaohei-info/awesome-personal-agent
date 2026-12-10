@@ -363,8 +363,8 @@ const (
 	SkipGoalWaitingDelegation = "skipped: the goal is waiting on delegated work"
 )
 
-// goalSkip: a schedule bound to a goal only creates rounds while the goal is open or waiting, has no active
-// (open or needs_input) round already in flight, and—in drive mode—is not waiting on unfinished delegation children.
+// goalSkip: a schedule bound to a goal only creates rounds while the goal is open or waiting, and—in drive mode—
+// has no active (open or needs_input) round already in flight and is not waiting on unfinished delegation children.
 func (e *Engine) goalSkip(ctx context.Context, f Fired) (string, error) {
 	goalID := instances.GoalOf(f.Params)
 	if goalID == "" {
@@ -390,20 +390,22 @@ func (e *Engine) goalSkip(ctx context.Context, f Fired) (string, error) {
 	case g.Phase != domain.PhaseOpen && g.Phase != domain.PhaseWaiting:
 		return SkipGoalWaiting, nil
 	}
-	src := domain.OriginInstancePrefix + f.ID
-	for _, k := range kids {
-		if k.Origin != nil && k.Origin.Source == src && (k.Phase == domain.PhaseOpen || k.Phase == domain.PhaseNeedsInput) {
-			return SkipGoalRoundActive, nil
-		}
-	}
 	var gs struct {
 		Mode string `json:"mode"`
 	}
 	_ = json.Unmarshal(g.Spec, &gs)
-	if gs.Mode == "drive" && g.Phase == domain.PhaseWaiting {
+	if gs.Mode == "drive" {
+		src := domain.OriginInstancePrefix + f.ID
 		for _, k := range kids {
-			if k.Kind == domain.KindDelegation && !k.Phase.Terminal() && !strings.HasPrefix(k.StatusLabel, "blocked: ") {
-				return SkipGoalWaitingDelegation, nil
+			if k.Origin != nil && k.Origin.Source == src && (k.Phase == domain.PhaseOpen || k.Phase == domain.PhaseNeedsInput) {
+				return SkipGoalRoundActive, nil
+			}
+		}
+		if g.Phase == domain.PhaseWaiting {
+			for _, k := range kids {
+				if k.Kind == domain.KindDelegation && !k.Phase.Terminal() && !strings.HasPrefix(k.StatusLabel, "blocked: ") {
+					return SkipGoalWaitingDelegation, nil
+				}
 			}
 		}
 	}

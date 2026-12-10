@@ -61,7 +61,7 @@ export function ModelLine({ run }: { run: ModelFields }) {
 }
 
 /** 停止一次在途的运行：先问一句，确认后 POST /runs/{id}/stop；成功后重取正在跑与注意力汇总。 */
-export function StopRun({ run, onStopped }: { run: string; onStopped?: () => void }) {
+export function StopRun({ run, ask, onStopped }: { run: string; ask?: string; onStopped?: () => void }) {
   const t = useT(strings);
   const { api } = useSession();
   const { reload } = useRunning();
@@ -89,7 +89,7 @@ export function StopRun({ run, onStopped }: { run: string; onStopped?: () => voi
         <button type="button" onClick={() => setAsking(true)}>{t.stop}</button>
       ) : (
         <>
-          <span className="sub">{t.stopAsk}</span>
+          <span className="sub">{ask ?? t.stopAsk}</span>
           <button type="button" className="danger" disabled={busy} onClick={() => void stop()}>{t.stopConfirm}</button>
           <button type="button" onClick={() => setAsking(false)}>{t.cancel}</button>
         </>

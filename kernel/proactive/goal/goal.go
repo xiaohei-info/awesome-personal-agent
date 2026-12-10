@@ -33,6 +33,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -230,14 +231,19 @@ var transientFaults = map[domain.RunFaultCode]bool{domain.FaultTimeout: true, do
 	domain.FaultLost: true, domain.FaultInterrupted: true, domain.FaultUnreachable: true}
 
 // Retryable reports whether a failed round run is replaced by a fresh round: the failure is transient (a transient
-// fault, or fault nil for a run that ended without writing its result), the schedule is still on, and fewer than
-// MaxRetries rounds directly before this one were dropped. Rounds of a goal waiting for the owner are not retried:
-// rule execution would skip the fresh round anyway.
+// fault, or fault nil for a run that ended without writing its result), the round was not manually stopped, the
+// schedule is still on, and fewer than MaxRetries rounds directly before this one were dropped. Rounds of a goal
+// waiting for the owner are not retried: rule execution would skip the fresh round anyway.
 func Retryable(tx *store.Tx, r Round, fault *domain.Fault) (bool, error) {
 	if fault != nil && !transientFaults[fault.Code] {
 		return false, nil
 	}
 	if r.Goal.Phase != domain.PhaseOpen && r.Goal.Phase != domain.PhaseWaiting {
+		return false, nil
+	}
+	if stopped, err := eventlog.Query(tx, eventlog.Filter{Object: r.Item.ID, Type: domain.EvRunStopped}, 0, 1); err != nil {
+		return false, err
+	} else if len(stopped) > 0 {
 		return false, nil
 	}
 	in, err := instances.Get(tx, r.Instance)
@@ -374,7 +380,6 @@ func Fold(ctx context.Context, x *command.Executor, item string) error {
 		if err := do("milestone", "item.progress", map[string]any{"id": r.Goal.ID, "text": m}); err != nil {
 			return err
 		}
-		hasLedgerActivity = true
 	}
 
 	st := State{

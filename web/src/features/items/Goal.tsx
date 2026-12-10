@@ -315,8 +315,11 @@ export function GoalCard({ item, linked = [], onChanged }: { item: Item; linked?
   const schedule = () => toCron(days, time, browserZone());
   const save = () => run(async () => {
     if (isDrive) {
+      // Omit kernel-maintained fields (state, idle_rounds, wrap_asked) when saving settings; the kernel also enforces this.
+      const { state: _st, idle_rounds: _ir, ...editable } = spec as GoalSpec & { wrap_asked?: unknown };
+      delete editable.wrap_asked;
       const nextSpec: GoalSpec = {
-        ...spec,
+        ...editable,
         mode: "drive",
         until: editUntil.trim(),
         drive: {
@@ -354,7 +357,7 @@ export function GoalCard({ item, linked = [], onChanged }: { item: Item; linked?
             {activeRun?.run && (
               <span>{t.drivingNow(roundsUsed + 1, maxRounds, since(activeRun.run.started_at, nowMs))}</span>
             )}
-            {!activeRun && item.phase === "waiting" && activeDelegations.length > 0 && (
+            {!activeRun && (item.phase === "waiting" || item.phase === "open") && activeDelegations.length > 0 && (
               <span>{t.waitingDelegations(activeDelegations.length)}</span>
             )}
             {!activeRun && item.phase === "needs_input" && <span>{t.waitingOwner}</span>}
@@ -362,11 +365,23 @@ export function GoalCard({ item, linked = [], onChanged }: { item: Item; linked?
             {!activeRun && !ended && item.phase === "open" && sched?.enabled && nextAt && (
               <span>{t.nextWakeCountdown(remain, nextAtLabel)}</span>
             )}
+            {!activeRun && !ended && item.phase === "open" && sched?.enabled && !nextAt && activeDelegations.length === 0 && (
+              <span className="sub">{t.driveNoNext}</span>
+            )}
           </div>
           {!ended && (
             <div className="actions">
               {activeRun?.run?.steerable && <SteerRun run={activeRun.run.id} onSent={() => void onChanged?.()} />}
-              {activeRun?.run && inFlight(activeRun.run.state) && <StopRun run={activeRun.run.id} onStopped={() => void onChanged?.()} />}
+              {activeRun?.run && inFlight(activeRun.run.state) && (
+                <StopRun
+                  run={activeRun.run.id}
+                  ask={t.stopDriveAsk}
+                  onStopped={() => {
+                    void load().catch(setErr);
+                    void onChanged?.();
+                  }}
+                />
+              )}
               {sched && !activeRun && (
                 <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api.post("/instances/" + encodeURIComponent(sched.id) + "/run", {}))}>
                   {t.runNow}

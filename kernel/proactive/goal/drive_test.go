@@ -387,11 +387,42 @@ func TestDriveWaitUntilAndCleanup(t *testing.T) {
 		t.Fatalf("state.next_at not cleared on pause: %v", sp.State.NextAt)
 	}
 
-	// Re-enabling instance resumes drive; marking goal done cancels timer.
+	// Re-enabling instance resumes drive; invalid or past wait_until falls back to cooldown_sec.
 	e.must(owner, "instance.toggle", map[string]any{"id": ins, "enabled": true})
 	if _, armed := e.driveTimer(ins); !armed {
 		t.Fatal("re-enabling drive instance did not arm wake timer")
 	}
+	n = len(e.calls)
+	e.tick(goal.ResumeAfterAnswerCooldown)
+	if len(e.calls) != n+1 {
+		t.Fatal("re-enabled drive did not start round")
+	}
+	r3 := *e.calls[n].Item
+	e.finish(r3.ID, map[string]any{
+		"status":        "Bad timestamp test",
+		"progressed":    true,
+		"actions_taken": []string{"step"},
+		"wait_until":    "not-a-timestamp",
+	})
+	tm, armed = e.driveTimer(ins)
+	if !armed || !tm.At.Equal(e.now.Add(60*time.Second)) {
+		t.Fatalf("invalid wait_until did not fall back to cooldown: armed=%v at=%v want=%v", armed, tm.At, e.now.Add(60*time.Second))
+	}
+	n = len(e.calls)
+	e.tick(60 * time.Second)
+	r4 := *e.calls[n].Item
+	e.finish(r4.ID, map[string]any{
+		"status":        "Past timestamp test",
+		"progressed":    true,
+		"actions_taken": []string{"step 2"},
+		"wait_until":    e.now.Add(-10 * time.Minute).UTC().Format(time.RFC3339),
+	})
+	tm, armed = e.driveTimer(ins)
+	if !armed || !tm.At.Equal(e.now.Add(60*time.Second)) {
+		t.Fatalf("past wait_until did not fall back to cooldown: armed=%v at=%v want=%v", armed, tm.At, e.now.Add(60*time.Second))
+	}
+
+	// Marking goal done cancels timer.
 	e.must(owner, "item.transition", map[string]any{"id": g, "to": "done", "reason": "finished"})
 	if _, armed := e.driveTimer(ins); armed {
 		t.Fatal("finishing goal left drive timer armed")
@@ -430,6 +461,170 @@ func TestDriveRoundNeedsInputPauseAndResume(t *testing.T) {
 		t.Fatalf("goal did not launch next round after round question was answered (calls %d -> %d)", n, len(e.calls))
 	}
 	_ = g
+}
+
+// M1: drive relay must never silently stall when a stuck round is manually dropped or closed without Fold result,
+// or when the owner manually transitions a waiting goal back to open (both with and without an active delegation).
+func TestDriveResumesOnManualRoundDropDoneAndWaitingToOpen(t *testing.T) {
+	e := newDriveEnv(t)
+	g, ins := e.driveGoal(map[string]any{"drive": map[string]any{"cooldown_sec": 60}})
+
+	// 1. Round stays open (e.g. run faulted) and owner manually drops it -> drive schedules cooldown wake.
+	r1 := e.runNow(ins)
+	e.must(owner, "item.transition", map[string]any{"id": r1.ID, "to": "dropped", "reason": "discard stuck round"})
+	tm, armed := e.driveTimer(ins)
+	if !armed || !tm.At.Equal(e.now.Add(60*time.Second)) {
+		t.Fatalf("manual round drop did not arm cooldown timer: armed=%v at=%v", armed, tm.At)
+	}
+	if sp := e.spec(g); sp.State == nil || sp.State.NextAt == nil || !sp.State.NextAt.Equal(tm.At) {
+		t.Fatalf("state.next_at not set after manual round drop: %+v", sp.State)
+	}
+	n := len(e.calls)
+	e.tick(60 * time.Second)
+	if len(e.calls) != n+1 {
+		t.Fatal("drive did not wake after manual round drop")
+	}
+
+	// 2. Round closed manually as done with no spec.status (Fold returns early) -> drive still resumes after cooldown.
+	r2 := *e.calls[n].Item
+	e.must(owner, "item.transition", map[string]any{"id": r2.ID, "to": "done", "reason": "closed manually"})
+	tm, armed = e.driveTimer(ins)
+	if !armed || !tm.At.Equal(e.now.Add(60*time.Second)) {
+		t.Fatalf("manual round done (no status) did not arm cooldown timer: armed=%v at=%v", armed, tm.At)
+	}
+	n = len(e.calls)
+	e.tick(60 * time.Second)
+	if len(e.calls) != n+1 {
+		t.Fatal("drive did not wake after manual round done")
+	}
+
+	// 3. Goal waiting on external/time with no delegations -> owner manually moves waiting -> open -> resumes.
+	r3 := *e.calls[n].Item
+	e.finish(r3.ID, map[string]any{"status": "step 3", "progressed": true, "actions_taken": []string{"work"}})
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "waiting", "waiting_on": map[string]string{"kind": "external", "ref": "vendor"}, "reason": "wait"})
+	if _, armed := e.driveTimer(ins); armed {
+		t.Fatal("timer still armed while waiting")
+	}
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "open", "reason": "vendor replied"})
+	tm, armed = e.driveTimer(ins)
+	if !armed || !tm.At.Equal(e.now.Add(60*time.Second)) {
+		t.Fatalf("waiting->open did not arm cooldown timer: armed=%v at=%v", armed, tm.At)
+	}
+	n = len(e.calls)
+	e.tick(60 * time.Second)
+	if len(e.calls) != n+1 {
+		t.Fatal("drive did not wake after waiting->open")
+	}
+
+	// 4. Goal waiting on active delegation -> owner moves waiting -> open while delegation still runs (must not wake yet),
+	//    then delegation finishes -> drive wakes even though ReasonGoalContinues does not fire on an already-open goal.
+	r4 := *e.calls[n].Item
+	childID := idOf(e.must(owner, "delegate.create", map[string]any{"parent": g, "assignee": "owner", "title": "Run checks"}))
+	e.finish(r4.ID, map[string]any{"status": "delegated checks", "progressed": true, "actions_taken": []string{"delegated"}})
+	e.must(owner, "item.transition", map[string]any{"id": g, "to": "open", "reason": "reopen manually"})
+	if _, armed := e.driveTimer(ins); armed {
+		t.Fatal("timer armed while active delegation still unfinished")
+	}
+	e.must(owner, "delegate.report", map[string]any{"id": childID, "outcome": "done", "summary": "checks passed"})
+	tm, armed = e.driveTimer(ins)
+	if !armed || !tm.At.Equal(e.now.Add(goal.DelegationWakeCooldown)) {
+		t.Fatalf("delegation completion under already-open drive goal did not arm 30s wake: armed=%v at=%v", armed, tm.At)
+	}
+	n = len(e.calls)
+	e.tick(goal.DelegationWakeCooldown)
+	if len(e.calls) != n+1 {
+		t.Fatal("drive did not wake after delegation ended under open goal")
+	}
+	if len(e.errs) != 0 {
+		t.Fatalf("subscriber errors: %v", e.errs)
+	}
+}
+
+// M2: non-kernel item.update with a stale goal.spec snapshot (such as Web editing drive settings while rounds advance)
+// must preserve stored state (rounds_used, status, session_id, next_at, round), idle_rounds and wrap_asked.
+func TestGoalUpdatePreservesKernelStateFromStaleSnapshot(t *testing.T) {
+	e := newDriveEnv(t)
+	g, ins := e.driveGoal(map[string]any{"drive": map[string]any{"max_rounds": 3, "cooldown_sec": 60}})
+
+	// Round 1 completes -> take stale snapshot.
+	r1 := e.runNow(ins)
+	e.finish(r1.ID, map[string]any{"status": "step 1", "progressed": true, "actions_taken": []string{"a1"}})
+	if err := goal.RecordSession(bg, e.x, g, r1.ID, "sess-1", "h1", "exe-1"); err != nil {
+		t.Fatal(err)
+	}
+	staleSpec := e.spec(g)
+
+	// Round 2 advances status, rounds_used, session_id, next_at, idle_rounds.
+	e.tick(60 * time.Second)
+	r2 := *e.calls[len(e.calls)-1].Item
+	e.finish(r2.ID, map[string]any{"status": "step 2", "progressed": false})
+	if err := goal.RecordSession(bg, e.x, g, r2.ID, "sess-2", "h1", "exe-1"); err != nil {
+		t.Fatal(err)
+	}
+	before := e.spec(g)
+	if before.State.RoundsUsed != 2 || before.IdleRounds != 1 || before.State.SessionID != "sess-2" || before.State.NextAt == nil {
+		t.Fatalf("unexpected state before stale patch: %+v %+v", before, before.State)
+	}
+
+	// Owner sends stale snapshot (rounds_used=1, status="step 1", session_id="sess-1", idle_rounds=0) with new until & max_rounds.
+	e.must(owner, "item.update", map[string]any{
+		"id": g,
+		"spec": map[string]any{
+			"mode":        "drive",
+			"until":       "Updated acceptance criteria",
+			"drive":       map[string]any{"max_rounds": 5, "cooldown_sec": 90},
+			"idle_rounds": 0,
+			"wrap_asked":  "2099-01-01T00:00:00Z",
+			"state":       staleSpec.State,
+		},
+		"reason": "edited drive settings",
+	})
+
+	after := e.spec(g)
+	if after.Until != "Updated acceptance criteria" || after.EffectiveMaxRounds() != 5 || after.EffectiveCooldown() != 90*time.Second {
+		t.Fatalf("editable drive fields not applied: %+v", after)
+	}
+	if after.State == nil || after.State.RoundsUsed != 2 || after.State.Status != "step 2" ||
+		after.State.SessionID != "sess-2" || after.State.Round != r2.ID ||
+		after.State.NextAt == nil || !after.State.NextAt.Equal(*before.State.NextAt) {
+		t.Fatalf("kernel state rolled back by stale patch: got %+v, want %+v", after.State, before.State)
+	}
+	if after.IdleRounds != 1 || after.WrapAsked != "" {
+		t.Fatalf("idle_rounds/wrap_asked rolled back or forged: idle=%d wrap_asked=%q", after.IdleRounds, after.WrapAsked)
+	}
+}
+
+// M3 (Q1=A): a round's self-reported milestone is recorded as a progress note only and does NOT count as objective
+// ledger activity; claiming progressed: true with only a milestone and empty actions_taken or unchanged status must
+// still increment idle_rounds.
+func TestDriveMilestoneAloneDoesNotBypassObjectiveProgress(t *testing.T) {
+	e := newDriveEnv(t)
+	g, ins := e.driveGoal(map[string]any{"idle_limit": 2, "drive": map[string]any{"max_rounds": 0, "cooldown_sec": 30}})
+
+	// Round 1: reports progressed: true + milestone, but empty actions_taken -> idle_rounds must increment to 1.
+	r1 := e.runNow(ins)
+	e.finish(r1.ID, map[string]any{
+		"status":     "checking status",
+		"progressed": true,
+		"milestone":  "self-reported milestone 1",
+	})
+	if sp := e.spec(g); sp.IdleRounds != 1 {
+		t.Fatalf("milestone with empty actions_taken bypassed objective check: idle_rounds=%d, want 1", sp.IdleRounds)
+	}
+
+	// Round 2: reports progressed: true + milestone + actions_taken, but unchanged status -> idle_rounds hits 2 -> needs_input.
+	e.tick(30 * time.Second)
+	r2 := *e.calls[len(e.calls)-1].Item
+	e.finish(r2.ID, map[string]any{
+		"status":        "checking status",
+		"progressed":    true,
+		"actions_taken": []string{"re-checked"},
+		"milestone":     "self-reported milestone 2",
+	})
+	it := e.item(g)
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["why"] != goal.WhyIdle {
+		t.Fatalf("milestone with unchanged status bypassed idle_limit: phase=%s spec=%+v ask=%+v", it.Phase, e.spec(g), it.Ask)
+	}
 }
 
 func hasSkippedReason(t *testing.T, e *env, ins, want string) bool {

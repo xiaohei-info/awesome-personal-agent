@@ -382,8 +382,7 @@ func TestDeadlineAsksOnceAndStandingNeverAsks(t *testing.T) {
 	e := newEnv(t, true)
 	g, _ := e.promoted(map[string]any{"watch": "renewal"})
 	e.must(owner, "item.update", map[string]any{"id": g, "deadline": t0.Add(36 * time.Hour)})
-	day1 := e.round() // day 1: before the deadline
-	e.finish(day1.ID, map[string]any{"status": "waiting for quotes", "progressed": true})
+	e.round() // day 1: before the deadline
 	r := e.round()
 	e.finish(r.ID, map[string]any{"status": "quote received", "progressed": true})
 	it := e.item(g)
@@ -551,5 +550,33 @@ func TestPromoteRefusesRoundsAndBlankWatch(t *testing.T) {
 	}
 	if e.item(task).Kind == domain.KindGoal {
 		t.Fatal("task promoted with a blank watch")
+	}
+}
+
+// Watch-mode backward compatibility (B1): leaving an earlier round open (e.g. after a run fault) or in needs_input
+// must NOT block the next scheduled period from creating a fresh round.
+func TestWatchModeCreatesNextRoundWhilePreviousOpenOrNeedsInput(t *testing.T) {
+	e := newEnv(t, true)
+	e.promoted(map[string]any{"watch": "stars"})
+
+	// Day 1 round stays open (never finished) -> Day 2 still creates a new round.
+	r1 := e.round()
+	if e.item(r1.ID).Phase != domain.PhaseOpen {
+		t.Fatalf("r1 phase = %s, want open", e.item(r1.ID).Phase)
+	}
+	r2 := e.round()
+	if r2.ID == r1.ID {
+		t.Fatal("day 2 did not create a new round while day 1 stayed open")
+	}
+
+	// Put day 2 round into needs_input -> Day 3 still creates a new round.
+	e.must(agent, "item.update", map[string]any{"id": r2.ID, "ask": map[string]any{
+		"question": "Check channel?",
+		"options":  []map[string]string{{"id": "a", "label": "Yes"}, {"id": "b", "label": "No"}},
+	}})
+	e.must(agent, "item.transition", map[string]any{"id": r2.ID, "to": "needs_input", "reason": "ask owner"})
+	r3 := e.round()
+	if r3.ID == r2.ID || r3.ID == r1.ID {
+		t.Fatal("day 3 did not create a new round while day 2 was in needs_input")
 	}
 }

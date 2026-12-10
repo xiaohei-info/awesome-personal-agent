@@ -206,6 +206,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	}
 	var target executors.Target // 选出的执行者；工具档位取它所属声明权限卡上的值（§14.5）
 	var ran bool
+	var targetKind domain.Kind
 	var pol policy.Policy
 	var project *domain.Project
 	err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
@@ -218,6 +219,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 			if err != nil {
 				return err
 			}
+			targetKind = it.Kind
 			if it.PreferredExecutor != "" {
 				t.Selection.Item = it.PreferredExecutor
 			}
@@ -305,7 +307,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if prompt, guide, cut, err = s.remotePrompt(ctx, pr.Body, itemID, runID, t, runDir); err != nil {
 			return out, err
 		}
-		files[executors.ReportSchemaFile] = remoteSchemaFor(t)
+		files[executors.ReportSchemaFile] = remoteSchemaFor(targetKind)
 		if guide != nil {
 			files[agentsmd.GuideFile] = guide
 		}
@@ -889,9 +891,10 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		if faulted {
 			fault = faultOf(run)
 		}
-		// A run that reported blocked, or whose report the kernel refused, did not fail transiently: it is not rerun.
+		// A run that was manually stopped, reported blocked, or whose report the kernel refused did not fail
+		// transiently: it is not rerun.
 		retried := false
-		if tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" && (remote == nil || !remote.final) {
+		if run.State != domain.RunStopped && tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" && (remote == nil || !remote.final) {
 			var err error
 			if retried, err = s.retryRound(ctx, it, fault, failure); err != nil {
 				return err

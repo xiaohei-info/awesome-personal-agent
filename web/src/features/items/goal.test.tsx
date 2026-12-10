@@ -42,7 +42,20 @@ function server(items: It[], instances: Record<string, unknown>[], activeRuns: R
     const st = url.match(/^\/v1\/runs\/([^/]+)\/steer$/);
     if (st && method === "POST") return json(200, { delivered: true });
     const sp = url.match(/^\/v1\/runs\/([^/]+)\/stop$/);
-    if (sp && method === "POST") return json(200, { stopped: true });
+    if (sp && method === "POST") {
+      // Simulate kernel M4: stopping a drive round pauses its bound instance and drops the round.
+      for (const ins of instances) {
+        const g = items.find((i) => i.id === (ins.params as { goal?: string }).goal);
+        if (g && (g.spec as { mode?: string } | undefined)?.mode === "drive") ins.enabled = false;
+      }
+      return json(200, { stopped: true });
+    }
+    const patchItem = url.match(/^\/v1\/items\/([^/]+)$/);
+    if (patchItem && method === "PATCH") {
+      const it = items.find((i) => i.id === patchItem[1])!;
+      Object.assign(it, body, { version: (it.version as number) + 1 });
+      return json(200, { id: it.id });
+    }
     // The kernel turns a goal's schedule off when the goal ends; the stub does the same so the card has something to reload.
     const tp = url.match(/^\/v1\/items\/([^/]+)\/transition$/);
     if (tp && method === "POST") {
@@ -233,6 +246,40 @@ describe("目标", () => {
     await user.type(within(card).getByRole("textbox"), "优先修复 flaky 测试");
     await user.click(within(card).getByRole("button", { name: "递过去" }));
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/runs/run_live_3/steer", body: { text: "优先修复 flaky 测试" } }));
-    expect(within(card).getByRole("button", { name: "停止" })).toBeInTheDocument();
+    // M4: 点击「停止」提示停整个推进，确认后停下运行并刷新推进实例状态为已暂停
+    await user.click(within(card).getByRole("button", { name: "停止" }));
+    expect(within(card).getByText(/停止推进？当前轮次会丢弃并暂停后续自动推进/)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(s.calls.some((c) => c.method === "POST" && c.url === "/v1/runs/run_live_3/stop")).toBe(true));
+    expect(await within(card).findByRole("button", { name: "恢复推进" })).toBeInTheDocument();
+  });
+
+  it("持续推进未排程下一轮时展示停摆提示，编辑推进设置不带回旧内核状态字段", async () => {
+    const user = userEvent.setup();
+    const goal = mk("g", "持续攻坚", {
+      kind: "goal",
+      spec: {
+        mode: "drive",
+        until: "CI 全绿",
+        idle_rounds: 1,
+        wrap_asked: "2026-12-11T00:00:00Z",
+        drive: { max_rounds: 10, cooldown_sec: 120 },
+        state: { status: "上轮故障", rounds_used: 3, session_id: "sess-3", round: "r3" },
+      },
+    });
+    const s = server([goal], [{ id: "ins_d", pack: "goal", enabled: true, params: { goal: "g" } }]);
+    mount("/items/g", s.impl);
+    const card = await screen.findByRole("region", { name: "目标" });
+    expect(await within(card).findByText(/当前未排程下一轮/)).toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "调整推进设置" }));
+    await user.click(within(card).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(s.calls.some((c) => c.method === "PATCH" && c.url === "/v1/items/g")).toBe(true));
+    const patch = s.calls.find((c) => c.method === "PATCH" && c.url === "/v1/items/g")!;
+    const spec = (patch.body as { spec: Record<string, unknown> }).spec;
+    expect(spec.state).toBeUndefined();
+    expect(spec.idle_rounds).toBeUndefined();
+    expect(spec.wrap_asked).toBeUndefined();
+    expect(spec.until).toBe("CI 全绿");
   });
 });

@@ -65,8 +65,8 @@ var goalRoundRemoteSchema = json.RawMessage(`{"type":"object","properties":{"out
 	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2},"free_text":{"type":"boolean"}},"required":["question","options"]}},` +
 	`"required":["outcome","summary"]}`)
 
-func remoteSchemaFor(t Task) json.RawMessage {
-	if t.Pack == "goal" {
+func remoteSchemaFor(kind domain.Kind) json.RawMessage {
+	if kind == domain.KindGoalRound {
 		return goalRoundRemoteSchema
 	}
 	return remoteSchema
@@ -280,7 +280,8 @@ func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Resu
 	if s := bytes.TrimSpace(rep.Spec); len(s) > 0 && !bytes.Equal(s, []byte("null")) {
 		specRaw := rep.Spec
 		// For goal_round, fold optional top-level progress summary into spec.milestone when milestone is absent so
-		// cross-host executors record milestones consistently with local runners.
+		// cross-host executors record milestones consistently with local runners. Note: milestone is recorded as a
+		// progress note only and does not satisfy drive mode's objective progress check (§7.3).
 		if it.Kind == domain.KindGoalRound && strings.TrimSpace(rep.Progress) != "" {
 			var obj map[string]any
 			if json.Unmarshal(specRaw, &obj) == nil && obj != nil {

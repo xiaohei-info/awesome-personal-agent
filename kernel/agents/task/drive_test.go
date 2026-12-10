@@ -8,10 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -345,5 +348,171 @@ func TestRemoteDriveGoalStructuredReportParity(t *testing.T) {
 	_ = e.st.View(bg, func(tx *store.Tx) (err error) { inst, err = instances.Get(tx, ins); return })
 	if !inst.Enabled {
 		t.Fatal("instance should remain enabled while waiting for owner acceptance")
+	}
+
+	// N3: remoteSchemaFor selects goalRoundRemoteSchema strictly by KindGoalRound (not by pack name).
+	if string(remoteSchemaFor(domain.KindGoalRound)) != string(goalRoundRemoteSchema) {
+		t.Fatal("remoteSchemaFor(KindGoalRound) did not return goalRoundRemoteSchema")
+	}
+	if string(remoteSchemaFor(domain.KindBrief)) != string(remoteSchema) {
+		t.Fatal("remoteSchemaFor(KindBrief) did not return generic remoteSchema")
+	}
+}
+
+// M3 (Q1=A): remote cross-host progress folded into spec.milestone does NOT satisfy drive's objective progress check
+// when actions_taken is empty or status is unchanged.
+func TestRemoteDriveProgressDoesNotBypassObjectiveCheck(t *testing.T) {
+	e := setup(t)
+	if err := goal.Register(e.x, func(_ command.Commit, err error) { t.Errorf("goal: %v", err) }); err != nil {
+		t.Fatal(err)
+	}
+	far := e.remote("hremidle", `{"outcome":"done","summary":"Checked again","progress":"Still monitoring","spec":{"status":"monitoring","progressed":true}}`)
+	e.setDailyExecutor(far)
+
+	g, ins, r1 := e.driveGoalWithRound(map[string]any{"idle_limit": 2}, "")
+	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(r1, ins)); err != nil {
+		t.Fatal(err)
+	}
+	res := e.waitResult()
+	if res.Run.State != domain.RunSucceeded || e.item(r1).Phase != domain.PhaseDone {
+		t.Fatalf("remote round failed: state=%s phase=%s", res.Run.State, e.item(r1).Phase)
+	}
+	var sp goal.Spec
+	_ = json.Unmarshal(e.item(g).Spec, &sp)
+	if sp.IdleRounds != 1 {
+		t.Fatalf("remote progress-only report bypassed objective check: idle_rounds=%d, want 1", sp.IdleRounds)
+	}
+}
+
+// M4 (Q2=B): manually stopping an in-flight drive round (run.stop + RunStopped) stops the whole drive:
+// it pauses the bound schedule, drops the stopped round, and NEVER retries as a transient failure (neither in drive
+// nor in watch mode).
+func TestStopRunDoesNotRetryGoalRoundAndStopsDrive(t *testing.T) {
+	e := setup(t)
+	if err := background.Register(e.x); err != nil {
+		t.Fatal(err)
+	}
+	if err := goal.Register(e.x, func(_ command.Commit, err error) { t.Errorf("goal: %v", err) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register a local harness that sleeps until stopped (no sleep in test; e.disp.Stop terminates it immediately).
+	scriptPath := filepath.Join(e.dir, "hold.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\nsleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.must(owner, "executor.register", map[string]any{
+		"harness": "hhold",
+		"headless": map[string]any{
+			"command": []string{"sh", scriptPath, "{prompt}", "{run_dir}"},
+			"session": map[string]any{"extract": "$.session_id"},
+			"access":  map[string][]string{"read": {}, "edit": {}},
+		},
+	})
+	e.setCard("hhold", "edit")
+	e.setDailyExecutor("hhold")
+
+	// 1. Drive mode: run.stop + disp.Stop pauses instance, drops round, emits no instance.fired retry.
+	g, ins, r1 := e.driveGoalWithRound(map[string]any{}, "")
+	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(r1, ins)); err != nil {
+		t.Fatal(err)
+	}
+	var runID string
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		rs, err := proc.Active(tx, r1)
+		if len(rs) > 0 {
+			runID = rs[0].Run.ID
+		}
+		return err
+	})
+	if runID == "" {
+		t.Fatal("drive round run not active")
+	}
+
+	e.must(owner, "run.stop", map[string]any{"run": runID})
+	if _, err := e.disp.Stop(bg, runID, "stopped by owner"); err != nil {
+		t.Fatal(err)
+	}
+	res := e.waitResult()
+	if res.Run.State != domain.RunStopped {
+		t.Fatalf("stopped run state = %s, want stopped", res.Run.State)
+	}
+	if ph := e.item(r1).Phase; ph != domain.PhaseDropped {
+		t.Fatalf("stopped drive round phase = %s, want dropped", ph)
+	}
+	var inst instances.Instance
+	_ = e.st.View(bg, func(tx *store.Tx) (err error) { inst, err = instances.Get(tx, ins); return })
+	if inst.Enabled {
+		t.Fatal("drive schedule still enabled after stopping drive run")
+	}
+	// Verify no retry instance.fired event was emitted for ins.
+	var fired int
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.ReadObject(tx, ins)
+		for _, x := range es {
+			if x.Event.Type == instances.EvFired {
+				fired++
+			}
+		}
+		return err
+	})
+	if fired != 0 {
+		t.Fatalf("stopping drive round triggered %d retry instance.fired event(s), want 0", fired)
+	}
+	// Verify goal.Retryable also refuses a stopped round directly.
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		rd, ok, err := goal.RoundOf(tx, e.item(r1))
+		if err != nil || !ok {
+			t.Fatalf("RoundOf: ok=%v err=%v", ok, err)
+		}
+		retry, err := goal.Retryable(tx, rd, nil)
+		if err != nil || retry {
+			t.Fatalf("Retryable(stopped round) = %v, err=%v; want false", retry, err)
+		}
+		return nil
+	})
+	_ = g
+
+	// 2. Watch mode: manual RunStopped must NOT auto-retry either, and keeps watch schedule enabled.
+	wr, wins := e.goalRound()
+	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(wr, wins)); err != nil {
+		t.Fatal(err)
+	}
+	var wRunID string
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		rs, err := proc.Active(tx, wr)
+		if len(rs) > 0 {
+			wRunID = rs[0].Run.ID
+		}
+		return err
+	})
+	if wRunID == "" {
+		t.Fatal("watch round run not active")
+	}
+	e.must(owner, "run.stop", map[string]any{"run": wRunID})
+	if _, err := e.disp.Stop(bg, wRunID, "stopped by owner"); err != nil {
+		t.Fatal(err)
+	}
+	wres := e.waitResult()
+	if wres.Run.State != domain.RunStopped {
+		t.Fatalf("stopped watch run state = %s, want stopped", wres.Run.State)
+	}
+	var wfired int
+	_ = e.st.View(bg, func(tx *store.Tx) error {
+		es, err := eventlog.ReadObject(tx, wins)
+		for _, x := range es {
+			if x.Event.Type == instances.EvFired {
+				wfired++
+			}
+		}
+		return err
+	})
+	if wfired != 0 {
+		t.Fatalf("stopping watch round triggered %d retry instance.fired event(s), want 0", wfired)
+	}
+	var winst instances.Instance
+	_ = e.st.View(bg, func(tx *store.Tx) (err error) { winst, err = instances.Get(tx, wins); return })
+	if !winst.Enabled {
+		t.Fatal("stopping a watch round unexpectedly disabled the watch schedule")
 	}
 }

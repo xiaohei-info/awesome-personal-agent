@@ -189,6 +189,9 @@ func ClearSession(ctx context.Context, x *command.Executor, goalID, roundID stri
 	return err
 }
 
+// armDriveTimer schedules the drive relay one-shot timer. It reuses domain.TimerWaitUntil with the distinct
+// DriveTimerID prefix ("goal_drive_<instance_id>"); correct dispatch depends on goal.Owns being checked before
+// the items.HandleTimer fallback in cli/serve/assemble.go (and test clock routers).
 func armDriveTimer(ctx context.Context, st *store.Store, instanceID string, at time.Time) error {
 	return st.Update(ctx, func(tx *store.Tx) error {
 		if err := clock.Cancel(tx, DriveTimerID(instanceID)); err != nil && !isNotFound(err) {
@@ -231,7 +234,8 @@ func roundActivity(tx *store.Tx, r Round) (activeDelegation, ledgerActivity bool
 			return false, false, err
 		}
 		for _, p := range ps {
-			if !p.At.Before(r.Item.CreatedAt) {
+			// Ignore milestone progress entries folded by kernel:goal itself; only real ledger progress writes count.
+			if p.Actor != system.Actor.Principal && !p.At.Before(r.Item.CreatedAt) {
 				ledgerActivity = true
 				break
 			}
@@ -240,8 +244,9 @@ func roundActivity(tx *store.Tx, r Round) (activeDelegation, ledgerActivity bool
 	return activeDelegation, ledgerActivity, nil
 }
 
-// driveProgressed applies the objective progress guard for drive mode: claiming progressed: true without any ledger
-// activity (new delegation, progress entry, or milestone) still requires non-empty actions_taken and a changed status.
+// driveProgressed applies the objective progress guard for drive mode: claiming progressed: true without real ledger
+// activity (such as a new delegation or direct goal progress entry) still requires non-empty actions_taken and a
+// changed status; self-reported round milestones do not satisfy this check.
 func driveProgressed(res Result, known Spec, hasLedgerActivity bool) bool {
 	if res.UntilMet && strings.TrimSpace(res.Verification) != "" {
 		return true
@@ -285,10 +290,12 @@ func parseWaitUntil(raw string, now time.Time, deadline *time.Time) (time.Time, 
 }
 
 // onDriveCommit wires drive-mode lifecycle events on commit:
-//   - ReasonGoalContinues (delegations all finished) → schedule short-cooldown wake (~30s)
+//   - ReasonGoalContinues / delegation end under open drive goal → schedule short-cooldown wake (~30s)
 //   - decision.answer / transition back from needs_input on goal → reset idle_rounds/rounds_used & resume
 //   - decision.answer on a drive goal_round → close answered round & resume goal
+//   - drive round dropped/done without Fold, or drive goal returning to open → schedule cooldown wake if eligible
 //   - goal ended / waiting / needs_input / switched to watch → cancel drive timer & clear next_at
+//   - run.stop on a drive round → pause drive schedule & drop stopped round (stop whole drive)
 //   - instance.toggle off/on, instance.run → cancel or resume drive timer
 func onDriveCommit(ctx context.Context, x *command.Executor, c command.Commit) error {
 	if c.Actor.Principal == system.Actor.Principal && c.Command == "item.update" {
@@ -309,12 +316,21 @@ func onDriveCommit(ctx context.Context, x *command.Executor, c command.Commit) e
 		return handleInstanceToggle(ctx, x, c)
 	case "instance.run":
 		return handleInstanceRun(ctx, x, c)
+	case "run.stop":
+		return handleRunStopped(ctx, x, c)
 	}
 	return nil
 }
 
 func handleDelegationContinues(ctx context.Context, x *command.Executor, c command.Commit) error {
 	var goals []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			goals = append(goals, id)
+		}
+	}
 	if err := x.Store().View(ctx, func(tx *store.Tx) error {
 		for _, seq := range c.Seqs {
 			e, ok, err := readEventBySeq(tx, seq)
@@ -325,7 +341,19 @@ func handleDelegationContinues(ctx context.Context, x *command.Executor, c comma
 				continue
 			}
 			if e.Type == domain.EvItemPhaseChanged && e.Reason == delegation.ReasonGoalContinues {
-				goals = append(goals, e.Object)
+				add(e.Object)
+			}
+		}
+		// If the owner moved a waiting drive goal back to open while a delegation was still running, ReasonGoalContinues
+		// will not fire when the delegation finishes; resume the open drive goal once its delegated child ends.
+		if c.Object != "" {
+			if it, err := items.Get(tx, c.Object); err == nil && it.Kind == domain.KindDelegation &&
+				(it.Phase.Terminal() || strings.HasPrefix(it.StatusLabel, "blocked: ")) {
+				if parent, has, err := items.ParentOf(tx, it.ID); err == nil && has {
+					if g, err := items.Get(tx, parent); err == nil && g.Kind == domain.KindGoal && g.Phase == domain.PhaseOpen {
+						add(g.ID)
+					}
+				}
 			}
 		}
 		return nil
@@ -334,7 +362,7 @@ func handleDelegationContinues(ctx context.Context, x *command.Executor, c comma
 	}
 	var errs []error
 	for _, g := range goals {
-		errs = append(errs, scheduleGoalWake(ctx, x, g, DelegationWakeCooldown, false, "delegations finished"))
+		errs = append(errs, scheduleGoalWake(ctx, x, g, DelegationWakeCooldown, false, true, "delegations finished"))
 	}
 	return errors.Join(errs...)
 }
@@ -395,7 +423,7 @@ func handleAnswered(ctx context.Context, x *command.Executor, c command.Commit) 
 	}
 	if it.Kind == domain.KindGoal {
 		if it.Phase == domain.PhaseOpen {
-			return scheduleGoalWake(ctx, x, it.ID, ResumeAfterAnswerCooldown, true, "owner answered goal question")
+			return scheduleGoalWake(ctx, x, it.ID, ResumeAfterAnswerCooldown, true, false, "owner answered goal question")
 		}
 		return stopGoalDriveTimer(ctx, x, it.ID, "goal left open after answer")
 	}
@@ -418,10 +446,10 @@ func handleAnswered(ctx context.Context, x *command.Executor, c command.Commit) 
 			}); err != nil {
 				return err
 			}
-			return scheduleGoalWake(ctx, x, round.Goal.ID, ResumeAfterAnswerCooldown, true, "owner answered round question")
+			return scheduleGoalWake(ctx, x, round.Goal.ID, ResumeAfterAnswerCooldown, true, false, "owner answered round question")
 		}
 		if it.Phase == domain.PhaseDropped {
-			return scheduleGoalWake(ctx, x, round.Goal.ID, ResumeAfterAnswerCooldown, false, "round dropped after answer")
+			return scheduleGoalWake(ctx, x, round.Goal.ID, ResumeAfterAnswerCooldown, false, false, "round dropped after answer")
 		}
 	}
 	return nil
@@ -432,11 +460,17 @@ func handleGoalPhaseChange(ctx context.Context, x *command.Executor, c command.C
 		return nil
 	}
 	var (
-		it            domain.Item
-		exists        bool
-		fromNeedsIn   bool
-		hasInstances  bool
-		boundInsts    []instances.Instance
+		it               domain.Item
+		exists           bool
+		fromNeedsIn      bool
+		enteredOpen      bool
+		hasInstances     bool
+		boundInsts       []instances.Instance
+		goalSpec         Spec
+		round            Round
+		isRd             bool
+		roundGoalSpec    Spec
+		delegationParent string
 	)
 	if err := x.Store().View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -451,22 +485,46 @@ func handleGoalPhaseChange(ctx context.Context, x *command.Executor, c command.C
 			return err
 		}
 		hasInstances = len(boundInsts) > 0
-		if !exists || it.Kind != domain.KindGoal || it.Phase != domain.PhaseOpen {
+		if exists && it.Kind == domain.KindGoal {
+			_ = json.Unmarshal(object(it.Spec), &goalSpec)
+			if it.Phase == domain.PhaseOpen {
+				for _, seq := range c.Seqs {
+					e, ok, err := readEventBySeq(tx, seq)
+					if err != nil || !ok {
+						continue
+					}
+					if e.Type == domain.EvItemPhaseChanged && e.Object == it.ID {
+						var p struct {
+							Before *struct {
+								Phase domain.Phase `json:"phase"`
+							} `json:"before"`
+						}
+						if json.Unmarshal(e.Payload, &p) == nil && p.Before != nil {
+							if p.Before.Phase == domain.PhaseNeedsInput {
+								fromNeedsIn = true
+							}
+							if p.Before.Phase != domain.PhaseOpen {
+								enteredOpen = true
+							}
+						}
+					}
+				}
+			}
 			return nil
 		}
-		for _, seq := range c.Seqs {
-			e, ok, err := readEventBySeq(tx, seq)
-			if err != nil || !ok {
-				continue
+		if exists && it.Kind != domain.KindGoal {
+			if round, isRd, err = RoundOf(tx, it); err != nil {
+				return err
 			}
-			if e.Type == domain.EvItemPhaseChanged && e.Object == it.ID {
-				var p struct {
-					Before *struct {
-						Phase domain.Phase `json:"phase"`
-					} `json:"before"`
-				}
-				if json.Unmarshal(e.Payload, &p) == nil && p.Before != nil && p.Before.Phase == domain.PhaseNeedsInput {
-					fromNeedsIn = true
+			if isRd {
+				_ = json.Unmarshal(object(round.Goal.Spec), &roundGoalSpec)
+				return nil
+			}
+			if it.Kind == domain.KindDelegation && (it.Phase.Terminal() || strings.HasPrefix(it.StatusLabel, "blocked: ")) {
+				if parent, has, err := items.ParentOf(tx, it.ID); err == nil && has {
+					if g, err := items.Get(tx, parent); err == nil && g.Kind == domain.KindGoal && g.Phase == domain.PhaseOpen {
+						delegationParent = g.ID
+					}
 				}
 			}
 		}
@@ -474,21 +532,39 @@ func handleGoalPhaseChange(ctx context.Context, x *command.Executor, c command.C
 	}); err != nil {
 		return err
 	}
-	if !hasInstances {
+	if hasInstances {
+		if !exists || it.Kind != domain.KindGoal || it.Phase != domain.PhaseOpen {
+			var errs []error
+			for _, in := range boundInsts {
+				errs = append(errs, cancelDriveTimer(ctx, x.Store(), in.ID))
+			}
+			if exists && it.Kind == domain.KindGoal && !it.Phase.Terminal() {
+				errs = append(errs, clearNextAt(ctx, x, it.ID, "goal paused or waiting"))
+			}
+			return errors.Join(errs...)
+		}
+		if fromNeedsIn {
+			return scheduleGoalWake(ctx, x, it.ID, ResumeAfterAnswerCooldown, true, false, "goal resumed from needs_input")
+		}
+		if enteredOpen && goalSpec.IsDrive() {
+			return scheduleGoalWake(ctx, x, it.ID, goalSpec.EffectiveCooldown(), false, true, "goal returned to open")
+		}
 		return nil
 	}
-	if !exists || it.Kind != domain.KindGoal || it.Phase != domain.PhaseOpen {
-		var errs []error
-		for _, in := range boundInsts {
-			errs = append(errs, cancelDriveTimer(ctx, x.Store(), in.ID))
+	if isRd && roundGoalSpec.IsDrive() {
+		if c.Actor.Principal == system.Actor.Principal {
+			return nil // goal module's own transitions (Retry, handleAnswered, handleRunStopped) handle scheduling directly
 		}
-		if exists && it.Kind == domain.KindGoal && !it.Phase.Terminal() {
-			errs = append(errs, clearNextAt(ctx, x, it.ID, "goal paused or waiting"))
+		if it.Phase == domain.PhaseDropped {
+			return scheduleGoalWake(ctx, x, round.Goal.ID, roundGoalSpec.EffectiveCooldown(), false, true, "drive round dropped")
 		}
-		return errors.Join(errs...)
+		if it.Phase == domain.PhaseDone && (roundGoalSpec.State == nil || roundGoalSpec.State.Round != it.ID) {
+			return scheduleGoalWake(ctx, x, round.Goal.ID, roundGoalSpec.EffectiveCooldown(), false, true, "drive round finished without fold")
+		}
+		return nil
 	}
-	if fromNeedsIn {
-		return scheduleGoalWake(ctx, x, it.ID, ResumeAfterAnswerCooldown, true, "goal resumed from needs_input")
+	if delegationParent != "" {
+		return scheduleGoalWake(ctx, x, delegationParent, DelegationWakeCooldown, false, true, "delegations finished")
 	}
 	return nil
 }
@@ -560,7 +636,59 @@ func handleInstanceToggle(ctx context.Context, x *command.Executor, c command.Co
 		}
 		return clearNextAt(ctx, x, goalID, "goal drive paused")
 	}
-	return scheduleGoalWake(ctx, x, goalID, ResumeAfterAnswerCooldown, false, "goal drive resumed")
+	return scheduleGoalWake(ctx, x, goalID, ResumeAfterAnswerCooldown, false, false, "goal drive resumed")
+}
+
+func handleRunStopped(ctx context.Context, x *command.Executor, c command.Commit) error {
+	if c.Object == "" || len(c.Seqs) == 0 {
+		return nil
+	}
+	var (
+		it    domain.Item
+		round Round
+		isRd  bool
+		isDrv bool
+	)
+	if err := x.Store().View(ctx, func(tx *store.Tx) error {
+		var err error
+		it, err = items.Get(tx, c.Object)
+		if isNotFound(err) || err != nil {
+			return err
+		}
+		round, isRd, err = RoundOf(tx, it)
+		if err != nil || !isRd {
+			return err
+		}
+		var known Spec
+		_ = json.Unmarshal(object(round.Goal.Spec), &known)
+		isDrv = known.IsDrive()
+		return nil
+	}); err != nil || !isRd || !isDrv {
+		return err
+	}
+	// Stopping a drive round stops the whole drive (§7.3): pause the schedule first (cancelling any relay timer and
+	// clearing next_at), then drop the round so a later resume starts cleanly without hitting SkipGoalRoundActive.
+	tog, _ := json.Marshal(map[string]any{"id": round.Instance, "enabled": false, "reason": "drive stopped by owner"})
+	if _, err := x.Do(ctx, command.Request{
+		Identity: system,
+		Command:  "instance.toggle",
+		Input:    tog,
+		Chain:    command.Chain{Mode: command.ChainKeep, From: it.ID},
+	}); err != nil {
+		return err
+	}
+	if !it.Phase.Terminal() {
+		drop, _ := json.Marshal(map[string]any{"id": it.ID, "to": domain.PhaseDropped, "reason": "drive stopped by owner"})
+		if _, err := x.Do(ctx, command.Request{
+			Identity: system,
+			Command:  "item.transition",
+			Input:    drop,
+			Chain:    command.Chain{Mode: command.ChainKeep, From: it.ID},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func handleInstanceRun(ctx context.Context, x *command.Executor, c command.Commit) error {
@@ -601,7 +729,8 @@ func handleInstanceRun(ctx context.Context, x *command.Executor, c command.Commi
 
 // scheduleGoalWake arms the drive relay timer for an eligible open drive goal and updates state.next_at.
 // When resetCounters is true (resuming after owner answer / needs_input), idle_rounds and state.rounds_used reset to 0.
-func scheduleGoalWake(ctx context.Context, x *command.Executor, goalID string, delay time.Duration, resetCounters bool, reason string) error {
+// When keepExisting is true, an already-armed drive timer (such as a wait_until) is preserved instead of overwritten.
+func scheduleGoalWake(ctx context.Context, x *command.Executor, goalID string, delay time.Duration, resetCounters, keepExisting bool, reason string) error {
 	var (
 		g        domain.Item
 		known    Spec
@@ -631,6 +760,13 @@ func scheduleGoalWake(ctx context.Context, x *command.Executor, goalID string, d
 		}
 		if instID == "" {
 			return nil
+		}
+		if keepExisting {
+			if _, armed, err := clock.Get(tx, DriveTimerID(instID)); err != nil {
+				return err
+			} else if armed {
+				return nil
+			}
 		}
 		kids, err := items.Children(tx, goalID)
 		if err != nil {
