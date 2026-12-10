@@ -245,7 +245,7 @@ func compose(tpl string, tx *store.Tx, project, repo string) (Render, error) {
 	return r, nil
 }
 
-// renderRepo 渲染一个仓库并记账：结果与最新记录相同时不动；与旧记录相同时让旧记录重新成为最新；否则新增并记事件。
+// renderRepo 渲染一个仓库并记账：结果、项目与来源修订都与最新记录相同时不动；与旧记录相同时让旧记录重新成为最新；否则新增并记事件。
 func renderRepo(c *command.Ctx, tpl, project, repo string) (Render, bool, error) {
 	r, err := compose(tpl, c.Tx, project, repo)
 	if err != nil {
@@ -255,7 +255,7 @@ func renderRepo(c *command.Ctx, tpl, project, repo string) (Render, bool, error)
 	if err != nil {
 		return r, false, err
 	}
-	if ok && latest.Hash == r.Hash {
+	if ok && latest.Hash == r.Hash && latest.Project == project && latest.Sources == r.Sources {
 		return latest, false, nil
 	}
 	now := c.Now().UnixNano()

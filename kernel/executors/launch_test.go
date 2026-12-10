@@ -48,3 +48,27 @@ func TestLaunchArgsComeFromHandleAndDeclaredChoices(t *testing.T) {
 		}
 	}
 }
+
+// A remote working directory is made from the repository only when the declaration passes {repo} on and no registered
+// checkout takes precedence (§12.5).
+func TestCloneRepo(t *testing.T) {
+	target := func(args ...string) Target {
+		return Target{Record: Record{Declaration: Declaration{Headless: &Headless{RemoteArgs: args}}}}
+	}
+	const repo = "https://example.com/acme/app.git"
+	for _, tc := range []struct {
+		name     string
+		target   Target
+		checkout string
+		want     string
+	}{
+		{"repo passed on", target("--repo={repo}"), "", repo},
+		{"registered checkout wins", target("--repo={repo}"), "/srv/app", ""},
+		{"repo not passed on", target("--item={item_id}"), "", ""},
+		{"no headless declaration", Target{}, "", ""},
+	} {
+		if got := tc.target.CloneRepo(repo, tc.checkout); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

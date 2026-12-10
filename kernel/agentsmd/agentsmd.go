@@ -46,8 +46,8 @@ const (
 // defaultBranch is the host of a check that read the repository's default branch (Trigger).
 const defaultBranch = "default-branch"
 
-// 重新渲染的时机：规范生效、托管文档登记或路径变化、仓库增删。
-var rerenderOn = []string{"revision.confirm", "material.add", "material.refresh", "material.relocate", "project.repo.add", "project.repo.remove"}
+// 重新渲染的时机：规范生效或回退、托管文档登记或路径变化、仓库增删。
+var rerenderOn = []string{"revision.confirm", "material.revert", "material.add", "material.refresh", "material.relocate", "project.repo.add", "project.repo.remove"}
 
 // Options 注入本模块读取但不拥有的东西。
 type Options struct {
@@ -352,8 +352,12 @@ func (s *Service) record(c *command.Ctx, in checkIn, vd *Verdict) error {
 	if _, err = c.Tx.Exec(`INSERT INTO agentsmd_check (repo, state, file_hash, render_hash, host, checked_at, prompted_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (repo) DO UPDATE SET state = excluded.state, file_hash = excluded.file_hash, render_hash = excluded.render_hash,
 		host = excluded.host, checked_at = excluded.checked_at, prompted_hash = excluded.prompted_hash`,
-		in.Repo, vd.State, vd.FileHash, vd.RenderHash, in.Host, c.Now().UnixNano(), prompted); err != nil || in.Host != defaultBranch {
+		in.Repo, vd.State, vd.FileHash, vd.RenderHash, in.Host, c.Now().UnixNano(), prompted); err != nil {
 		return err
+	}
+	// The host is reported by the caller: only the kernel's own read (Trigger) says what the default branch holds.
+	if in.Host != defaultBranch || c.Caller.Actor != system.Actor {
+		return nil
 	}
 	// A missing file has no hash, which clears what was recorded before.
 	_, err = c.Tx.Exec("UPDATE agentsmd_check SET default_hash = ? WHERE repo = ?", vd.FileHash, in.Repo)

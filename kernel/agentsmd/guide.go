@@ -164,13 +164,14 @@ func RemoteGuide(tx *store.Tx, project, repo string) (*Guide, error) {
 		if err != nil {
 			return nil, err
 		}
-		// The latest rendering is current: every command that changes its inputs renders again after commit.
+		// The latest rendering may lag behind the ledger (the render after commit failed, or a guideline was purged), so it
+		// counts only when it was made for this project from the current revisions.
 		rec, ok, err := latestRender(tx, repo)
 		if err != nil {
 			return nil, err
 		}
 		switch {
-		case ok && hash == rec.Hash:
+		case ok && hash == rec.Hash && rec.Project == project && rec.Sources == g.Rev:
 			g.State = GuideCurrent
 		case hash == sum(text):
 			g.State = GuideSame
