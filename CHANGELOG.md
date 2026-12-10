@@ -2,6 +2,11 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.14 (2026-12-10)
+
+### Fixes
+- **e2e & standing template**: trimmed built-in `standing.md` templates under 4000 characters (`ACT-BOOT-05`) and polled `GET /agents-md` in `ACT-HST-05` to avoid async `agents.render` race conditions during release verification.
+
 ## 0.2.13
 
 Compared with 0.2.12:
