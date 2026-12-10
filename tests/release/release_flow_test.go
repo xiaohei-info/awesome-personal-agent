@@ -276,7 +276,7 @@ func TestFlowRelease(t *testing.T) {
 			if json.Unmarshal(cliVersion, &cli) != nil || json.Unmarshal(raw, &apiVersion) != nil || !reflect.DeepEqual(cli, apiVersion) {
 				t.Fatalf("两者内容应相同:\ncli=%s\napi=%s", cliVersion, raw)
 			}
-			if apiVersion["version"] != "0.2.13" || apiVersion["commit"] != headCommit {
+			if apiVersion["version"] != "0.2.14" || apiVersion["commit"] != headCommit {
 				t.Errorf("version/commit 不符（发布提交 %s）: %v", headCommit, apiVersion)
 			}
 			proto, _ := apiVersion["protocols"].(map[string]any)
