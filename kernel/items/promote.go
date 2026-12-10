@@ -52,7 +52,7 @@ func (s *svc) promote() command.Spec {
 			return
 		}
 		if len(bytes.TrimSpace(v.Spec)) == 0 || bytes.Equal(bytes.TrimSpace(v.Spec), []byte("null")) {
-			err = invalid("spec is required: the goal spec says what to keep an eye on (spec.watch)")
+			err = invalid("spec is required: watch mode needs spec.watch and drive mode needs spec.until")
 			return
 		}
 		if cur, err = Get(tx, v.ID); err != nil {
@@ -92,13 +92,14 @@ func (s *svc) promote() command.Spec {
 			switch {
 			case !s.kinds.Has(domain.KindGoal):
 				return invalid("the goal pack is not loaded, so there is no goal kind to promote to")
-			case blank(watchOf(next.Spec)):
-				return invalid("spec.watch is required: say what to keep an eye on")
 			case notPromotable[cur.Kind]:
 				return invalid("a " + string(cur.Kind) + " item cannot be promoted to a goal")
 			case cur.Phase == domain.PhaseProposed || cur.Phase.Terminal():
 				return domain.NewError(domain.CodeConflict, "only an accepted, unfinished item can be promoted to a goal (phase is "+string(cur.Phase)+")",
 					"accept or reopen the item first")
+			}
+			if err := checkGoalSpec(next.Spec); err != nil {
+				return err
 			}
 			return s.check(tx, next)
 		},
@@ -122,11 +123,44 @@ func (s *svc) promote() command.Spec {
 		}}
 }
 
-// watchOf returns spec.watch when it is a string, else "".
-func watchOf(spec json.RawMessage) string {
+// checkGoalSpec validates mode-dependent requirements of a goal's spec (§6.3, §7.3):
+// watch mode (default) requires spec.watch; drive mode requires spec.until and valid drive bounds.
+func checkGoalSpec(spec json.RawMessage) error {
 	var v struct {
+		Mode  string `json:"mode"`
 		Watch string `json:"watch"`
+		Until string `json:"until"`
+		Drive *struct {
+			MaxRounds   *int   `json:"max_rounds"`
+			CooldownSec *int   `json:"cooldown_sec"`
+			CwdMode     string `json:"cwd_mode"`
+		} `json:"drive"`
 	}
-	_ = json.Unmarshal(spec, &v)
-	return v.Watch
+	if err := json.Unmarshal(spec, &v); err != nil {
+		return invalid("goal spec must be a JSON object")
+	}
+	switch v.Mode {
+	case "", "watch":
+		if blank(v.Watch) {
+			return invalid("spec.watch is required: say what to keep an eye on")
+		}
+	case "drive":
+		if blank(v.Until) {
+			return invalid("spec.until is required in drive mode: say what counts as achieved")
+		}
+		if v.Drive != nil {
+			if v.Drive.MaxRounds != nil && *v.Drive.MaxRounds < 0 {
+				return invalid("spec.drive.max_rounds must be 0 or more")
+			}
+			if v.Drive.CooldownSec != nil && *v.Drive.CooldownSec < 15 {
+				return invalid("spec.drive.cooldown_sec must be at least 15 seconds")
+			}
+			if v.Drive.CwdMode != "" && v.Drive.CwdMode != "project_checkout" && v.Drive.CwdMode != "run_dir" {
+				return invalid("spec.drive.cwd_mode must be project_checkout or run_dir")
+			}
+		}
+	default:
+		return invalid("spec.mode must be watch or drive")
+	}
+	return nil
 }

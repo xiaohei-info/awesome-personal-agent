@@ -41,14 +41,15 @@ var (
 // env wires the real store, command pipeline, items, instances, clock, rule engine and the built-in goal pack;
 // call_agent is a recorder, so a test plays the round's runner by writing the round's spec and closing it.
 type env struct {
-	t     *testing.T
-	st    *store.Store
-	x     *command.Executor
-	clk   *clock.Clock
-	eng   *rules.Engine
-	now   time.Time
-	calls []rules.Call
-	errs  []error
+	t      *testing.T
+	st     *store.Store
+	x      *command.Executor
+	clk    *clock.Clock
+	eng    *rules.Engine
+	now    time.Time
+	calls  []rules.Call
+	onCall func(rules.Call) error
+	errs   []error
 }
 
 func goalPack(t *testing.T) fstest.MapFS {
@@ -550,5 +551,33 @@ func TestPromoteRefusesRoundsAndBlankWatch(t *testing.T) {
 	}
 	if e.item(task).Kind == domain.KindGoal {
 		t.Fatal("task promoted with a blank watch")
+	}
+}
+
+// Watch-mode backward compatibility (B1): leaving an earlier round open (e.g. after a run fault) or in needs_input
+// must NOT block the next scheduled period from creating a fresh round.
+func TestWatchModeCreatesNextRoundWhilePreviousOpenOrNeedsInput(t *testing.T) {
+	e := newEnv(t, true)
+	e.promoted(map[string]any{"watch": "stars"})
+
+	// Day 1 round stays open (never finished) -> Day 2 still creates a new round.
+	r1 := e.round()
+	if e.item(r1.ID).Phase != domain.PhaseOpen {
+		t.Fatalf("r1 phase = %s, want open", e.item(r1.ID).Phase)
+	}
+	r2 := e.round()
+	if r2.ID == r1.ID {
+		t.Fatal("day 2 did not create a new round while day 1 stayed open")
+	}
+
+	// Put day 2 round into needs_input -> Day 3 still creates a new round.
+	e.must(agent, "item.update", map[string]any{"id": r2.ID, "ask": map[string]any{
+		"question": "Check channel?",
+		"options":  []map[string]string{{"id": "a", "label": "Yes"}, {"id": "b", "label": "No"}},
+	}})
+	e.must(agent, "item.transition", map[string]any{"id": r2.ID, "to": "needs_input", "reason": "ask owner"})
+	r3 := e.round()
+	if r3.ID == r2.ID || r3.ID == r1.ID {
+		t.Fatal("day 3 did not create a new round while day 2 was in needs_input")
 	}
 }

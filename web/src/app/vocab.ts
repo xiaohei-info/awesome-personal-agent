@@ -404,7 +404,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     agentsmd_drift: (p) => `仓库 ${p?.repo ?? ""} 的 AGENTS.md 被手改过，要怎么处理？`,
     hosted_missing: (p) => `托管文档 ${p?.path ?? ""} 在仓库里找不到了`,
     followup_rounds_used: (p) => `「${p?.title ?? ""}」已提醒 ${p?.rounds ?? ""} 轮仍没进展，怎么办？`,
-    goal_wrap_up: (p) => p?.why === "deadline" ? `「${p?.title ?? ""}」已经到期，还要继续跟进吗？` : p?.why === "condition" ? `「${p?.title ?? ""}」看起来已经达到收口条件，要收尾吗？` : `「${p?.title ?? ""}」连续 ${p?.rounds ?? ""} 轮没有推进，还要继续跟进吗？`,
+    goal_wrap_up: (p) => p?.why === "deadline" ? `「${p?.title ?? ""}」已经到期，还要继续跟进吗？` : p?.why === "condition" ? `「${p?.title ?? ""}」看起来已经达到达成标准，要验收收尾吗？` : p?.why === "rounds_limit" ? `「${p?.title ?? ""}」已推进 ${p?.rounds ?? ""} 轮达到本阶段上限，还要继续推进吗？` : `「${p?.title ?? ""}」连续 ${p?.rounds ?? ""} 轮没有推进，还要继续跟进吗？`,
   },
   notice: {
     task_refused: { say: (p) => `没能开始：${p?.detail ?? "配置不允许"}` },
@@ -825,7 +825,7 @@ const en: typeof zh = {
     agentsmd_drift: (p) => `AGENTS.md in ${p?.repo ?? "a repo"} was edited by hand. What should happen?`,
     hosted_missing: (p) => `The hosted document ${p?.path ?? ""} is gone from the repo`,
     followup_rounds_used: (p) => `"${p?.title ?? ""}" had ${p?.rounds ?? ""} reminders and no progress. What now?`,
-    goal_wrap_up: (p) => p?.why === "deadline" ? `"${p?.title ?? ""}" has reached its deadline. Keep following up?` : p?.why === "condition" ? `"${p?.title ?? ""}" seems to have reached its end condition. Wrap it up?` : `"${p?.title ?? ""}" made no progress for ${p?.rounds ?? ""} rounds in a row. Keep following up?`,
+    goal_wrap_up: (p) => p?.why === "deadline" ? `"${p?.title ?? ""}" has reached its deadline. Keep following up?` : p?.why === "condition" ? `"${p?.title ?? ""}" appears to have met its end condition. Accept and wrap it up?` : p?.why === "rounds_limit" ? `"${p?.title ?? ""}" reached its ${p?.rounds ?? ""}-round limit. Keep driving it?` : `"${p?.title ?? ""}" made no progress for ${p?.rounds ?? ""} rounds in a row. Keep following up?`,
   },
   notice: {
     task_refused: { say: (p) => `Couldn't start: ${p?.detail ?? "not allowed by settings"}` },

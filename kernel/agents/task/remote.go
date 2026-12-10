@@ -50,9 +50,27 @@ const digestMaterial = "digest"
 
 // remoteSchema is the report structure of a cross-host task run (JSON Schema), passed through {report_schema}.
 var remoteSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["done","blocked"]},` +
-	`"summary":{"type":"string"},"spec":{"type":"object"},` +
-	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2}},"required":["question","options"]}},` +
+	`"summary":{"type":"string"},"spec":{"type":"object"},"progress":{"type":"string"},"session_id":{"type":"string"},` +
+	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2},"free_text":{"type":"boolean"}},"required":["question","options"]}},` +
 	`"required":["outcome","summary"]}`)
+
+// goalRoundRemoteSchema explicitly types goal_round spec fields (including drive fields until_met, verification,
+// actions_taken, wait_until and milestone) so cross-host executors report identically to local runners (§7.3, §13.6).
+var goalRoundRemoteSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["done","blocked"]},` +
+	`"summary":{"type":"string"},"progress":{"type":"string"},"session_id":{"type":"string"},` +
+	`"spec":{"type":"object","properties":{` +
+	`"status":{"type":"string"},"progressed":{"type":"boolean"},"strategy":{"type":"string"},"next_focus":{"type":"string"},` +
+	`"milestone":{"type":"string"},"until_met":{"type":"boolean"},"actions_taken":{"type":"array","items":{"type":"string"}},` +
+	`"verification":{"type":"string"},"wait_until":{"type":"string"}}},` +
+	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2},"free_text":{"type":"boolean"}},"required":["question","options"]}},` +
+	`"required":["outcome","summary"]}`)
+
+func remoteSchemaFor(kind domain.Kind) json.RawMessage {
+	if kind == domain.KindGoalRound {
+		return goalRoundRemoteSchema
+	}
+	return remoteSchema
+}
 
 // remoteRefusal is why a cross-host run of template pr for t cannot start; empty when it can. A result that is a material
 // revision (the template's, or an instance asking for one besides the item, t.AlsoMaterial) cannot be handed back.
@@ -195,12 +213,15 @@ func share(sizes []int, budget int) []int {
 
 // remoteReport is the structured report of a cross-host run (remoteSchema).
 type remoteReport struct {
-	Outcome string          `json:"outcome"`
-	Summary string          `json:"summary"`
-	Spec    json.RawMessage `json:"spec"`
-	Ask     *struct {
+	Outcome   string          `json:"outcome"`
+	Summary   string          `json:"summary"`
+	Progress  string          `json:"progress"`
+	SessionID string          `json:"session_id"`
+	Spec      json.RawMessage `json:"spec"`
+	Ask       *struct {
 		Question string   `json:"question"`
 		Options  []string `json:"options"`
+		FreeText bool     `json:"free_text"`
 	} `json:"ask"`
 }
 
@@ -237,8 +258,9 @@ func reportOf(res proc.Result, runsDir string) (rep remoteReport, failure string
 // is true when retrying would not help: the run returned a report, but it reported blocked, the kernel refused it, or it
 // lacks declared result fields (settle). Only a missing report is retried like a run that wrote nothing back.
 type remoteResult struct {
-	failure string
-	final   bool
+	failure   string
+	final     bool
+	sessionID string
 }
 
 // applyRemote writes the report of a cross-host run to its target item, in the kernel's identity (§13.6): spec and the
@@ -250,20 +272,35 @@ func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Resu
 	case missing != "":
 		return it, remoteResult{failure: missing}, nil
 	case rep.Outcome == "blocked":
-		return it, remoteResult{failure: domain.T("跨机运行报告受阻：", "the cross-host run reported blocked: ") + rep.Summary, final: true}, nil
+		return it, remoteResult{failure: domain.T("跨机运行报告受阻：", "the cross-host run reported blocked: ") + rep.Summary, final: true, sessionID: rep.SessionID}, nil
 	case rep.Outcome != "done":
-		return it, remoteResult{failure: domain.T("跨机运行的回报结果是 ", "the cross-host report outcome is ") + fmt.Sprintf("%q", rep.Outcome), final: true}, nil
+		return it, remoteResult{failure: domain.T("跨机运行的回报结果是 ", "the cross-host report outcome is ") + fmt.Sprintf("%q", rep.Outcome), final: true, sessionID: rep.SessionID}, nil
 	}
 	upd := map[string]any{"id": it.ID, "summary": oneLine(rep.Summary), "reason": "cross-host run " + run.ID + " reported"}
 	if s := bytes.TrimSpace(rep.Spec); len(s) > 0 && !bytes.Equal(s, []byte("null")) {
-		upd["spec"] = rep.Spec
+		specRaw := rep.Spec
+		// For goal_round, fold optional top-level progress summary into spec.milestone when milestone is absent so
+		// cross-host executors record milestones consistently with local runners. Note: milestone is recorded as a
+		// progress note only and does not satisfy drive mode's objective progress check (§7.3).
+		if it.Kind == domain.KindGoalRound && strings.TrimSpace(rep.Progress) != "" {
+			var obj map[string]any
+			if json.Unmarshal(specRaw, &obj) == nil && obj != nil {
+				if m, _ := obj["milestone"].(string); strings.TrimSpace(m) == "" {
+					obj["milestone"] = strings.TrimSpace(rep.Progress)
+					if merged, err := json.Marshal(obj); err == nil {
+						specRaw = merged
+					}
+				}
+			}
+		}
+		upd["spec"] = specRaw
 	}
 	if rep.Ask != nil {
 		opts := make([]domain.AskOption, len(rep.Ask.Options))
 		for i, o := range rep.Ask.Options {
 			opts[i] = domain.AskOption{ID: fmt.Sprintf("o%d", i+1), Label: o}
 		}
-		upd["ask"] = domain.AskInput{Question: rep.Ask.Question, Options: opts}
+		upd["ask"] = domain.AskInput{Question: rep.Ask.Question, Options: opts, FreeText: rep.Ask.FreeText}
 	}
 	id := system // written for this run: the events carry its id, as a delegation fallback's do
 	id.Actor.Run = run.ID
@@ -281,13 +318,13 @@ func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Resu
 	}
 	var de *domain.Error
 	if errors.As(err, &de) { // the report itself is wrong (spec against the kind's schema, a question with one option): not retried
-		return it, remoteResult{failure: domain.T("跨机运行的回报被内核拒绝（", "the kernel refused the cross-host report (") + de.Error() + domain.T("）", ")"), final: true}, nil
+		return it, remoteResult{failure: domain.T("跨机运行的回报被内核拒绝（", "the kernel refused the cross-host report (") + de.Error() + domain.T("）", ")"), final: true, sessionID: rep.SessionID}, nil
 	}
 	if err != nil {
-		return it, remoteResult{}, err
+		return it, remoteResult{sessionID: rep.SessionID}, err
 	}
 	err = s.o.Store.View(ctx, func(tx *store.Tx) (err error) { it, err = items.Get(tx, it.ID); return err })
-	return it, remoteResult{}, err
+	return it, remoteResult{sessionID: rep.SessionID}, err
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
