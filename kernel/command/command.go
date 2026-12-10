@@ -242,6 +242,8 @@ type Spec struct {
 	GroupFor func(tx *store.Tx, c Caller, o authz.Object, in json.RawMessage) (authz.Group, error)
 	// Page 是这个动作所在的 Web 页面（如 /settings/agents），被拒时作为本人直接做这件事的链接返回。
 	Page string
+	// PageFor 非空时取代 Page：按输入或对象给出所在的 Web 页面；只据账本与输入得出。
+	PageFor func(tx *store.Tx, o authz.Object, in json.RawMessage) string
 	// Receipt 标记回执与捕获类命令（§14.5 失败可见）：它们多由插件异步发起、对模型不可见，
 	// 内核可达但拒绝（退出码 2、4、23）时，管线在独立事务里另记 health.alert。
 	Receipt bool
@@ -381,9 +383,10 @@ func (x *Executor) Allowed(tx *store.Tx, c Caller, name string, input json.RawMe
 		actions = spec.Actions(tx, c, obj, input)
 	}
 	agent := c.Agent()
+	page := resolvePage(spec, tx, obj, input)
 	for _, act := range actions {
 		ar := authz.Request{Actor: c.Actor, Level: c.Level, Action: act, Group: group, Object: obj, Fresh: c.Fresh,
-			Agent: agent, Card: pol.Card(agent), Now: x.now(), Page: spec.Page}
+			Agent: agent, Card: pol.Card(agent), Now: x.now(), Page: page}
 		if d := authz.Decide(pol, ar); d.Err != nil {
 			return d.Err
 		}
@@ -665,9 +668,10 @@ func (x *Executor) pipeline(tx *store.Tx, spec Spec, req Request, tr *trace) (Re
 	agent := caller.Agent()
 	card := pol.Card(agent)
 	now := x.now()
+	page := resolvePage(spec, tx, obj, req.Input)
 	for _, act := range actions {
 		ar := authz.Request{Actor: caller.Actor, Level: caller.Level, Action: act, Group: group, Object: obj, Fresh: caller.Fresh,
-			Agent: agent, Card: card, Now: now, Owner: req.Owner, WebURL: webURL, Page: spec.Page, Channel: channel, Sender: sender}
+			Agent: agent, Card: card, Now: now, Owner: req.Owner, WebURL: webURL, Page: page, Channel: channel, Sender: sender}
 		d := authz.Decide(pol, ar)
 		if d.Err == nil {
 			continue
@@ -975,4 +979,13 @@ func chainDepth(tx *store.Tx, c Chain) (int, error) {
 		d++
 	}
 	return d, nil
+}
+
+func resolvePage(spec Spec, tx *store.Tx, o authz.Object, in json.RawMessage) string {
+	if spec.PageFor != nil {
+		if p := spec.PageFor(tx, o, in); p != "" {
+			return p
+		}
+	}
+	return spec.Page
 }

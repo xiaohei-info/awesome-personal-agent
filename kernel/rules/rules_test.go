@@ -1038,3 +1038,24 @@ func TestInstanceTitleUsesScheduleZone(t *testing.T) {
 		t.Fatalf("title: %q", got)
 	}
 }
+
+func TestSetModeRefusalPageMatchesRuleLocation(t *testing.T) {
+	e := newEnv(t, map[string]string{"acc/pack.yaml": tagRule}, nil)
+	cases := []struct {
+		rule     string
+		wantPage string
+	}{
+		{rule: "inbox/source_rules/vip", wantPage: "/sources#rule-inbox%2Fsource_rules%2Fvip"},
+		{rule: tagKey, wantPage: "/settings/agents#auto-action"},
+	}
+	for _, tc := range cases {
+		err := e.setMode(delegate, tc.rule, ModeAuto)
+		var de *domain.Error
+		if !errors.As(err, &de) {
+			t.Fatalf("%s: expected *domain.Error, got %v", tc.rule, err)
+		}
+		if de.WebURL == nil || *de.WebURL != tc.wantPage {
+			t.Fatalf("%s: WebURL = %v, want %q", tc.rule, de.WebURL, tc.wantPage)
+		}
+	}
+}
