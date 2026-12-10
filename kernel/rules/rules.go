@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -280,6 +281,17 @@ func setMode(src PackSource) command.Spec {
 		return v, decode(in, &v)
 	}
 	return command.Spec{Name: "rule.set_mode", Action: authz.ActionChangeSettings, Group: authz.GroupRules, Page: "/settings/agents#auto-action",
+		PageFor: func(_ *store.Tx, _ authz.Object, in json.RawMessage) string {
+			v, err := parse(in)
+			if err != nil {
+				return ""
+			}
+			parts := strings.Split(v.Rule, "/")
+			if len(parts) >= 2 && parts[1] == "source_rules" {
+				return "/sources#rule-" + url.PathEscape(v.Rule)
+			}
+			return ""
+		},
 		Object: func(_ *store.Tx, in json.RawMessage) (authz.Object, error) {
 			v, err := parse(in)
 			if err != nil {
