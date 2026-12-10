@@ -726,6 +726,9 @@ func normalizeDailyReview(d *DailyReview) error {
 type Injection struct {
 	// Standing 是自定义的常驻说明全文；空为跟随内置（随升级更新）。
 	Standing string `json:"standing,omitempty"`
+	// StandingRules 是本人的代办约定（§11.6 第 9 条，决定 137）：哪些事 Agent 可以不问就替本人办，一行一条。出厂为空；
+	// 只有本人在 Web 改。非空时内核接在常驻说明之后，并附进来源批处理与每日回看的提示词。
+	StandingRules string `json:"standing_rules,omitempty"`
 	// DueWindowHours 是"临近截止"的时间窗（小时），RepeatHours 是同一件事再次提醒的间隔（小时）；0 取默认。
 	DueWindowHours int `json:"due_window_hours,omitempty"`
 	RepeatHours    int `json:"repeat_hours,omitempty"`
@@ -737,7 +740,19 @@ const (
 	DefaultRepeatHours    = 24
 	MaxInjectionHours     = 168
 	MaxStandingRunes      = 12000
+	MaxStandingRuleRunes  = 4000
 )
+
+// Rules 是代办约定的各条：按行拆开、去掉首尾空白与行首的列表记号，空行不算。没有约定时为 nil。
+func (i Injection) Rules() []string {
+	var out []string
+	for _, l := range strings.Split(i.StandingRules, "\n") {
+		if l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "-*•")); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
 
 func (i Injection) DueWindow() time.Duration {
 	return time.Duration(cmp.Or(i.DueWindowHours, DefaultDueWindowHours)) * time.Hour
@@ -750,6 +765,10 @@ func normalizeInjection(i *Injection) error {
 	i.Standing = strings.TrimSpace(i.Standing)
 	if len([]rune(i.Standing)) > MaxStandingRunes {
 		return invalid("injection standing exceeds %d characters", MaxStandingRunes)
+	}
+	i.StandingRules = strings.TrimSpace(i.StandingRules)
+	if len([]rune(i.StandingRules)) > MaxStandingRuleRunes {
+		return invalid("injection standing_rules exceeds %d characters", MaxStandingRuleRunes)
 	}
 	if i.DueWindowHours < 0 || i.DueWindowHours > MaxInjectionHours {
 		return invalid("injection due_window_hours %d: use 1 to %d", i.DueWindowHours, MaxInjectionHours)
