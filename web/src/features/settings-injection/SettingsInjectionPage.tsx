@@ -6,7 +6,8 @@ import { Card, PolicyPage, reject, useDraft } from "../../app/policy-cards";
 import { strings } from "./strings";
 
 // 设置 › 给 Agent 的说明（§11.6，决定 113）：GET /injections 是清单（每处的时机、触发条件、长度、版本、内置还是自定义与全文，
-// 与内核实际渲染同一组函数）；GET/PUT /settings/injection 存常驻说明的自定义全文（空为跟随内置）与等你处理的提醒节奏。校验以服务端为准。
+// 与内核实际渲染同一组函数）；GET/PUT /settings/injection 存常驻说明的自定义全文（空为跟随内置）、代办约定（决定 137，只有本人能改，
+// 出厂为空）与等你处理的提醒节奏。校验以服务端为准。
 export interface InjectionRow {
   id: string;
   timings: string[];
@@ -21,15 +22,17 @@ export interface InjectionRow {
 export interface InjectionSettings {
   version: number;
   standing_instructions: string;
+  standing_rules: string;
   pending_reminders: { due_window_hours: number; repeat_hours: number };
 }
 
 const MAX_STANDING = 12000;
+const MAX_RULES = 4000;
 
 // 清单按「给谁」分组（键是 kernel/inject 的登记键，不改内核）：主对话的 Agent、APA 派出的后台执行者、两边都用。
 // 内核新登记、这里还没归组的放进「其他」，不丢。
 const GROUPS = [
-  { key: "main", ids: ["standing", "turn", "push", "wake"] },
+  { key: "main", ids: ["standing", "standing-rules", "turn", "push-notes", "push-acts", "push", "wake"] },
   { key: "run", ids: ["run-task", "run-task-remote", "run-task-remote-schedule", "resume"] },
   { key: "both", ids: ["envelope"] },
 ] as const;
@@ -97,6 +100,7 @@ export function SettingsInjectionPage() {
           {standing && (
             <StandingCard value={doc.standing_instructions} builtin={standing.builtin} onSave={(text) => save({ standing_instructions: text })} />
           )}
+          <RulesCard value={doc.standing_rules ?? ""} onSave={(text) => save({ standing_rules: text })} />
           <PacingCard doc={doc} save={save} />
         </>
       )}
@@ -148,6 +152,24 @@ function StandingCard({ value, builtin, onSave }: { value: string; builtin: stri
           <button type="button" className="quiet" data-save onClick={() => setText(base)}>{custom ? t.followBuiltin : t.resetDefault}</button>
         )}
       </div>
+    </Card>
+  );
+}
+
+// 代办约定：本人写的、Agent 可以不问就替本人办的事，一行一条；出厂为空。只有本人能改（服务端要求刚输过口令，api 层会弹出）。
+function RulesCard({ value, onSave }: { value: string; onSave: (text: string) => Promise<number> }) {
+  const t = useT(strings);
+  const [text, setText, dirty] = useDraft(value, () => value);
+  const submit = () => {
+    const trimmed = text.trim();
+    if (trimmed.length > MAX_RULES) return reject(t.promptTooLong(MAX_RULES));
+    return onSave(trimmed);
+  };
+  return (
+    <Card title={t.rulesTitle} hint={t.rulesHint} dirty={dirty} onSave={submit}>
+      <p className="sub">{t.rulesWhat}</p>
+      <p className="sub">{t.rulesAfter}</p>
+      <textarea rows={6} aria-label={t.rulesTitle} placeholder={t.rulesPlaceholder} value={text} onChange={(e) => setText(e.target.value)} />
     </Card>
   );
 }

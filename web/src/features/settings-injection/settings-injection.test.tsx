@@ -13,7 +13,7 @@ const BUILTIN = "# APA (standing instructions)\n[organize] - line";
 
 function server(standing = "") {
   let version = 3;
-  let doc = { version, standing_instructions: standing, pending_reminders: { due_window_hours: 24, repeat_hours: 24 } };
+  let doc = { version, standing_instructions: standing, standing_rules: "", pending_reminders: { due_window_hours: 24, repeat_hours: 24 } };
   const puts: any[] = [];
   const rows = () => [
     { id: "standing", timings: ["session_start"], trigger: "session_start", customizable: true, custom: doc.standing_instructions !== "",
@@ -76,6 +76,20 @@ describe("设置 › 给 Agent 的说明", () => {
     await userEvent.click(card.getByRole("button", { name: "恢复跟随内置" }));
     await waitFor(() => expect(s.puts.at(-1)).toEqual({ standing_instructions: "" }));
     expect(await card.findByText(/当前：跟随内置/)).toBeInTheDocument();
+  });
+
+  it("代办约定出厂为空、给一行示例；写了按原文存（去首尾空白）", async () => {
+    const s = server();
+    open(s.impl);
+    const card = within(await screen.findByRole("region", { name: "代办约定" }));
+    const box = card.getByRole("textbox", { name: "代办约定" });
+    expect(box).toHaveValue("");
+    expect(box).toHaveAttribute("placeholder", expect.stringMatching(/^例：/));
+    expect(card.getByText(/只有你能改/)).toBeInTheDocument();
+    expect(screen.queryByText(/主会话|宿主|主助手/)).toBeNull();
+    await userEvent.type(box, "  别人请我评审的 PR，直接接下  ");
+    await userEvent.tab();
+    await waitFor(() => expect(s.puts.at(-1)).toEqual({ standing_rules: "别人请我评审的 PR，直接接下" }));
   });
 
   it("提醒节奏按小时存，越界不存", async () => {

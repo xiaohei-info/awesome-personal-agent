@@ -39,7 +39,7 @@ func BatchEntries(tx *store.Tx, run string) ([]domain.DeliveryEntry, error) {
 				continue
 			}
 			seen[it.ID] = true
-			out = append(out, domain.DeliveryEntry{Kind: domain.EntryDecide, Item: it.ID, Title: clip(it.Title)})
+			out = append(out, domain.DeliveryEntry{Kind: domain.EntryDecide, Item: it.ID, Title: clip(it.Title), Project: it.Project})
 		case ev.Disposition == domain.DispositionReminded:
 			out = append(out, domain.DeliveryEntry{Kind: domain.EntryNotice, Event: ev.ID, Title: clip(eventTitle(ev))})
 		}

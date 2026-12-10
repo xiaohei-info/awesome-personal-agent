@@ -71,7 +71,8 @@ func (h *handlers) told(w http.ResponseWriter, r *http.Request, p *core.Principa
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"told": keys})
 }
 
-// instructions 是 GET /instructions：按调用者的权限卡渲染的常驻说明（设置里自定义了就用自定义），带版本。
+// instructions 是 GET /instructions：按调用者的权限卡渲染的常驻说明（设置里自定义了就用自定义），带版本；
+// 本人写了代办约定时接在后面（决定 137，跟随内置与自定义都接），version 仍只是常驻说明模板的版本。
 func (h *handlers) instructions(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var out map[string]any
 	if err := h.st.View(r.Context(), func(tx *store.Tx) error {
@@ -84,7 +85,8 @@ func (h *handlers) instructions(w http.ResponseWriter, r *http.Request, p *core.
 		if p.Web {
 			card = policy.DefaultCard()
 		}
-		out = map[string]any{"text": inject.RenderStanding(tmpl, card, clock.Now()), "version": inject.Version(tmpl), "custom": custom,
+		text := inject.RenderStanding(tmpl, card, clock.Now()) + inject.StandingRulesText(pol.Injection.Rules())
+		out = map[string]any{"text": text, "version": inject.Version(tmpl), "custom": custom,
 			"instruction_version": kcontext.InstructionVersion}
 		return nil
 	}); err != nil {

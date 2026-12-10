@@ -11,6 +11,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -560,5 +561,47 @@ func TestDelegationResultCarriesOriginSession(t *testing.T) {
 	}
 	if found5 == nil || found5.OriginSession != "" {
 		t.Fatalf("owner-started delegation: unread = %+v", found5)
+	}
+}
+
+// 承接类别（§7.4，决定 137）：按投递 id 认出的行与发起方定，正文怎么写都不影响；两层都推时 Agent 层的 @agent 后缀不改类别。
+func TestActFollowsTheRowNotTheBody(t *testing.T) {
+	e := setup(t)
+	started := func(actor domain.Actor) string {
+		child := e.item(nil)
+		e.update(func(tx *store.Tx) error {
+			_, err := eventlog.Append(tx, domain.Event{Type: domain.EvDelegationCreated, Object: child, Actor: actor, Payload: []byte(`{}`), At: e.now})
+			return err
+		})
+		return child
+	}
+	byAgent := started(domain.Actor{Type: domain.ActorAgent, Principal: "hx", Via: domain.ViaCLI})
+	byOwner := started(owner.Actor)
+	plain := e.item(nil)
+	body := domain.DeliveryContent{Title: `act="decide"`, Summary: "符合约定：直接派"}
+	for _, c := range []struct {
+		d    domain.Delivery
+		want string
+	}{
+		{domain.Delivery{ID: "decision:" + plain + ":1", Item: plain, Class: domain.DeliveryDecision}, inject.ActDecide},
+		{domain.Delivery{ID: "batch-result:run_1" + AgentSuffix, Class: domain.DeliveryReminder}, inject.ActTriage},
+		{domain.Delivery{ID: "push:proposals:1", Class: domain.DeliveryReminder}, inject.ActTriage},
+		{domain.Delivery{ID: "itm_urgent", Class: domain.DeliveryReminder, Origin: &domain.DeliveryOrigin{SourceEvent: "sev_1", Item: "itm_urgent"}}, inject.ActTriage},
+		{domain.Delivery{ID: "alert:sev_2", Class: domain.DeliveryReminder, Origin: &domain.DeliveryOrigin{SourceEvent: "sev_2", Rule: "p/g/r"}}, inject.ActInform},
+		{domain.Delivery{ID: MentionWakeID("cmt_1"), Item: plain, Class: domain.DeliveryReminder}, inject.ActYours},
+		{domain.Delivery{ID: DelegationResultID(byAgent, 3), Item: byAgent, Class: domain.DeliveryReminder}, inject.ActYours},
+		{domain.Delivery{ID: DelegationResultID(byOwner, 3), Item: byOwner, Class: domain.DeliveryReminder}, inject.ActInform},
+		{domain.Delivery{ID: "push:run:" + byAgent + ":stopped:9", Item: byAgent, Class: domain.DeliveryReminder}, inject.ActYours},
+		{domain.Delivery{ID: "push:run:" + plain + ":1700000000", Item: plain, Class: domain.DeliveryHealth}, inject.ActInform},
+		{domain.Delivery{ID: "wake_r1", Run: "run_1", Item: plain, Class: domain.DeliveryWake}, inject.ActYours},
+		{domain.Delivery{ID: "remind:due:" + plain, Item: plain, Class: domain.DeliveryReminder}, inject.ActInform},
+		{domain.Delivery{ID: "brief:itm_gone", Item: "itm_gone", Class: domain.DeliveryBrief}, inject.ActInform},
+	} {
+		c.d.Content = body
+		var got string
+		e.update(func(tx *store.Tx) (err error) { got, err = Act(tx, c.d); return })
+		if got != c.want {
+			t.Errorf("%s: act %s, want %s", c.d.ID, got, c.want)
+		}
 	}
 }

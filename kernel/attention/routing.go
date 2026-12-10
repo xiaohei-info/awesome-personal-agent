@@ -14,6 +14,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -165,6 +166,47 @@ func rowOf(tx *store.Tx, h held) (row, error) {
 		return taskRow(tx, it, false)
 	}
 	return one(policy.RowSourceAlert) // 规则 alert 出口与紧急建议（带出处、没有事项）
+}
+
+// 承接类别对照表（injection 包的 push-acts）里矩阵行之外的细分键（决定 137）。
+const (
+	actMention = "mention"                         // 讨论里 @ 了主会话
+	actWake    = "wake"                            // 后台运行唤醒主会话
+	byAgent    = ".agent"                          // 发起方是 Agent 的委派结果与运行失败
+	actUrgent  = policy.RowSourceAlert + ".urgent" // 紧急建议（与规则 alert 同在 source_alert 行）
+)
+
+// Act 是推进主会话的一条投递的承接类别（§7.4，决定 137）：与选路由同一处按投递 id 认出矩阵的行（rowOf），
+// 再按 injection 包的对照表取类别；不读正文，外部内容改不了它。唤醒、@ 主会话、发起方是 Agent 的委派结果与运行失败、
+// 紧急建议各有细分键，先于所在的行查；对照表里没有的一律 inform。领取时现算，不落账。
+func Act(tx *store.Tx, d domain.Delivery) (string, error) {
+	id := strings.TrimSuffix(d.ID, AgentSuffix)
+	switch {
+	case d.Class == domain.DeliveryWake || d.Run != "":
+		return inject.ActOf(actWake), nil
+	case strings.HasPrefix(id, delivery.MentionPrefix):
+		return inject.ActOf(actMention), nil
+	case d.Origin != nil && d.Origin.Item != "":
+		return inject.ActOf(actUrgent, policy.RowSourceAlert), nil
+	}
+	r, err := rowOf(tx, held{id: id, item: d.Item})
+	if err != nil {
+		return "", err
+	}
+	keys := r.keys
+	if run := strings.HasPrefix(id, "push:run:"); run || strings.HasPrefix(id, delivery.ResultPrefix) {
+		from := r.from
+		if run {
+			if from, _, _, err = originOf(tx, d.Item); err != nil {
+				return "", err
+			}
+		}
+		if from == fromAgent {
+			row := map[bool]string{true: policy.RowRunFailed, false: policy.RowDelegationResult}[run]
+			keys = append([]string{row + byAgent}, keys...)
+		}
+	}
+	return inject.ActOf(keys...), nil
 }
 
 // taskRow 是定时任务产出（failed 为假）或"没出来"（failed 为真）所在的行：按实例覆盖 → 按类型 → 其他。

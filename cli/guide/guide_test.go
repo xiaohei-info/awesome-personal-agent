@@ -142,12 +142,12 @@ func TestTemplateFollowsTheCallersCard(t *testing.T) {
 	}
 }
 
-// 等你处理的规矩（替办边界、提醒节奏、交给你时怎么接、推送怎么转述）只在常驻说明里写一次；能不能替办每条由内核按卡给出，
+// 等你处理的规矩（替办边界、提醒节奏、交给你时怎么接、推送按承接类别怎么接）只在常驻说明里写一次；能不能替办每条由内核按卡给出，
 // 所以这几条不随卡增减。apa guide 列出对应命令。
 func TestTemplateStatesHowPendingIsHandled(t *testing.T) {
 	out := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{}},"tool":"read"}}`, "--template")
-	for _, want := range []string{"the user said so here or the ledger shows a result you can check", "--reason with that basis", "Not sure: ask",
-		`"Only you" entries`, "apa pending told <key>", `"Hand it to you"`, "Relay only what is above the rule", "running apa as that run"} {
+	for _, want := range []string{"the user said so here, a standing rule of theirs covers it, or the ledger shows a result you can check", "--reason with that basis", "Not sure: ask",
+		`"Only you" entries`, "apa pending told <key>", `"Hand it to you"`, `act="triage"`, "Speak as yourself", "running apa as that run"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("template lacks %q:\n%s", want, out)
 		}
