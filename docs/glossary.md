@@ -25,6 +25,8 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 托管型材料 / 自有型材料 / 链接型材料 | hosted material / owned material / link material | `materials-hosted`, material `form: link` |
 | 规范 | guideline | "Project guideline", "New guideline" |
 | 项目约定 / 协作约定 | project conventions / collaboration conventions | |
+| 代办约定 | standing rules (the owner's) | `standing_rules`; what an Agent may handle for the owner without asking (Decision 137); not "standing instructions" |
+| 承接类别 | handling category | `act` on a push: `yours`, `triage`, `decide`, `inform` |
 | 修订 / 材料修订 | revision / material revision | |
 | 笔记库 | note vault | "Note vaults" |
 | 进展 | progress | "Add progress" |
@@ -316,5 +318,5 @@ The settings page "What Agents are told" names each injection point by a generic
 
 ## Runtime literals kept in Chinese
 
-Some quoted strings in the documents are literal values the kernel, packs or plugins produce or match. They are kept verbatim with an English gloss, for example `无需告知` ("nothing to report", the source-batch sentinel), `不必回复 APA。` (the fixed ending the capture plugin matches), the `zh:` values in bilingual declarations, and Chinese UI labels quoted in e2e locators.
+Some quoted strings in the documents are literal values the kernel, packs or plugins produce or match. They are kept verbatim with an English gloss, for example `无需告知` ("nothing to report", the source-batch sentinel), `符合约定：` ("matches a standing rule:", the mark the source batch puts on an entry a standing rule covers), the `zh:` values in bilingual declarations, and Chinese UI labels quoted in e2e locators.
 
