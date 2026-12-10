@@ -17,6 +17,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	apifm "github.com/xiaohei-info/awesome-personal-agent/api/followmsg"
 	apiitems "github.com/xiaohei-info/awesome-personal-agent/api/items"
+	apipacks "github.com/xiaohei-info/awesome-personal-agent/api/packs"
 	apiwhy "github.com/xiaohei-info/awesome-personal-agent/api/why"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client/clienttest"
@@ -30,14 +31,17 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	km "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	ksearch "github.com/xiaohei-info/awesome-personal-agent/kernel/search"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 	_ "modernc.org/sqlite"
 )
 
@@ -59,7 +63,7 @@ type kernel struct {
 func newKernel(t *testing.T) *kernel {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, kitems.Module, executors.Module, runner.Module, proc.Module, core.Module, km.Module, ksearch.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, kitems.Module, instances.Module, executors.Module, runner.Module, proc.Module, core.Module, km.Module, ksearch.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -74,11 +78,15 @@ func newKernel(t *testing.T) *kernel {
 	if err := projects.Register(k.x); err != nil {
 		t.Fatal(err)
 	}
-	kinds := kitems.NewKinds() // the goal kind, as the built-in goal pack declares it, so promotion can be exercised
-	if err := kinds.Register(domain.KindGoal, json.RawMessage(`{"type":"object","required":["watch"],"properties":{"watch":{"type":"string"},"until":{"type":"string"},"standing":{"type":"boolean"},"idle_limit":{"type":"integer","minimum":0}}}`)); err != nil {
-		t.Fatal(err)
+	kinds := kitems.NewKinds()
+	ld := packs.New(packs.Options{Builtin: rootpacks.FS, DataDir: t.TempDir(), Kinds: kinds})
+	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
+		t.Fatalf("load packs: %v %+v", err, rej)
 	}
 	if err := kitems.Register(k.x, kinds); err != nil {
+		t.Fatal(err)
+	}
+	if err := instances.Register(k.x, ld); err != nil {
 		t.Fatal(err)
 	}
 	if err := decisions.Register(k.x); err != nil {
@@ -87,7 +95,7 @@ func newKernel(t *testing.T) *kernel {
 	if err := inbound.RegisterAttach(k.x); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: k.auth, Groups: []core.RouteGroup{apiitems.Routes(k.x, st), apifm.Routes(k.x), apiwhy.Routes(st)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: k.auth, Groups: []core.RouteGroup{apiitems.Routes(k.x, st), apipacks.Routes(st, k.x, ld, "this-host"), apifm.Routes(k.x), apiwhy.Routes(st)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +120,7 @@ func newKernel(t *testing.T) *kernel {
 		}
 		k.tokens[decider] = s
 		_, err = policy.Update(tx, owner.Actor, "test tier", func(p *policy.Policy) error {
-			p.AgentCards["agent_d"] = policy.DefaultCard().With(policy.GroupDecide)
+			p.AgentCards["agent_d"] = policy.DefaultCard().With(policy.GroupDecide).With(policy.GroupRules)
 			return nil
 		})
 		return err
@@ -883,5 +891,39 @@ func TestItemPromote(t *testing.T) {
 	}
 	if r := k.apa(auth.Worker, "item", "promote", id, "--watch", "again"); r.code != 2 {
 		t.Fatalf("promoting a goal again: exit %d (%s)", r.code, r.errOut)
+	}
+}
+
+func TestItemPromoteDriveMode(t *testing.T) {
+	k := newKernel(t)
+	id := k.openItem(map[string]any{"body": "drive background"})
+	for _, args := range [][]string{
+		{"item", "promote", id, "--mode", "drive"},                                          // missing --until
+		{"item", "promote", id, "--mode", "bad", "--watch", "x"},                            // invalid mode
+		{"item", "promote", id, "--mode", "drive", "--until", "ok", "--cooldown", "5s"},     // cooldown < 15s
+		{"item", "promote", id, "--mode", "drive", "--until", "ok", "--cwd", "bad"},         // invalid cwd
+		{"item", "promote", id, "--mode", "watch", "--watch", "x", "--max-rounds", "5"},     // drive-only flag in watch mode
+		{"item", "promote", id, "--mode", "watch", "--watch", "x", "--start-now"},           // --start-now needs --every in watch mode
+	} {
+		if r := k.apa(auth.Worker, args...); r.code != 2 {
+			t.Fatalf("apa %v: exit %d, want 2 (%s)", args, r.code, r.errOut)
+		}
+	}
+	out := k.ok(decider, "item", "promote", id,
+		"--mode", "drive", "--until", "All tests pass",
+		"--max-rounds", "6", "--cooldown", "45s", "--cwd", "project_checkout",
+		"--idle-limit", "2", "--start-now").json(t)
+	if out["started"] != true {
+		t.Fatalf("expected started=true in output: %+v", out)
+	}
+	if _, ok := out["schedule"].(map[string]any); !ok {
+		t.Fatalf("expected bound instance under schedule: %+v", out)
+	}
+	it := k.item(id)
+	spec, _ := it["spec"].(map[string]any)
+	drive, _ := spec["drive"].(map[string]any)
+	if it["kind"] != "goal" || spec["mode"] != "drive" || spec["until"] != "All tests pass" ||
+		drive["max_rounds"] != float64(6) || drive["cooldown_sec"] != float64(45) || drive["cwd_mode"] != "project_checkout" {
+		t.Fatalf("drive goal spec mismatch: %+v", it)
 	}
 }

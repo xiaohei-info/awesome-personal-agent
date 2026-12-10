@@ -520,7 +520,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           )}
           {item.phase !== "proposed" && <PhaseActions key={"p" + item.version} item={item} onSubmit={(b) => act(() => api.post(path + "/transition", b, ifMatch))} />}
 
-          {item.kind === "goal" && <ErrorBoundary resetKey={item.version}><GoalCard item={item} /></ErrorBoundary>}
+          {item.kind === "goal" && <ErrorBoundary resetKey={item.version}><GoalCard item={item} linked={d.linked} onChanged={reload} /></ErrorBoundary>}
 
           {/* 正文：编辑时用编辑框替换正文，不并排两份 */}
           {editing ? (

@@ -15,13 +15,14 @@ const mk = (id: string, title: string, over: Record<string, unknown> = {}): It =
 
 interface Call { method: string; url: string; body: unknown }
 
-function server(items: It[], instances: Record<string, unknown>[]) {
+function server(items: It[], instances: Record<string, unknown>[], activeRuns: Record<string, unknown>[] = [], linkedByItem: Record<string, It[]> = {}) {
   const calls: Call[] = [];
   const impl = (async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     if (method !== "GET") calls.push({ method, url, body });
     if (url === "/v1/projects") return json(200, { projects: [] });
+    if (url === "/v1/runs/active") return json(200, { runs: activeRuns });
     if (url.startsWith("/v1/executors")) return json(200, { executors: [{ id: "exe-a", kind: "external-cli", harness: "a", label: "exe-a" }, { id: "far-b", kind: "remote-agent", harness: "b", label: "far-b", host: "far", remote: true }], selected: { executor: "exe-a", source: "default" } });
     if (url === "/v1/host-clock" || url.startsWith("/v1/clock")) return json(200, { utc_offset: "+00:00" });
     if (url === "/v1/instances" && method === "GET") return json(200, { instances, agent_ready: true });
@@ -30,12 +31,18 @@ function server(items: It[], instances: Record<string, unknown>[]) {
       instances.push(ins);
       return json(201, ins);
     }
+    const ri = url.match(/^\/v1\/instances\/([^/]+)\/run$/);
+    if (ri && method === "POST") return json(200, { id: ri[1] });
     const pi = url.match(/^\/v1\/instances\/([^/]+)$/);
     if (pi && method === "PATCH") {
       const ins = instances.find((i) => i.id === pi[1])!;
       Object.assign(ins, body);
       return json(200, ins);
     }
+    const st = url.match(/^\/v1\/runs\/([^/]+)\/steer$/);
+    if (st && method === "POST") return json(200, { delivered: true });
+    const sp = url.match(/^\/v1\/runs\/([^/]+)\/stop$/);
+    if (sp && method === "POST") return json(200, { stopped: true });
     // The kernel turns a goal's schedule off when the goal ends; the stub does the same so the card has something to reload.
     const tp = url.match(/^\/v1\/items\/([^/]+)\/transition$/);
     if (tp && method === "POST") {
@@ -56,7 +63,7 @@ function server(items: It[], instances: Record<string, unknown>[]) {
     if (/\/messages$/.test(url)) return json(200, { messages: [] });
     const m = url.match(/^\/v1\/items\/([^/]+)$/);
     const it = m && items.find((i) => i.id === m[1]);
-    if (it) return json(200, { item: it, relations: [], progress: [] });
+    if (it) return json(200, { item: it, relations: [], progress: [], linked: linkedByItem[it.id] ?? [] });
     return json(404, { code: "not_found", why: "no route", next: "x" });
   }) as unknown as typeof fetch;
   return { impl, calls };
@@ -148,5 +155,84 @@ describe("目标", () => {
     expect(await within(card).findByText(/已暂停/)).toBeInTheDocument(); // 目标结束，安排被内核停用
     await user.click(await screen.findByRole("button", { name: "重新打开" }));
     expect(await within(card).findByRole("button", { name: "恢复" })).toBeInTheDocument(); // 重开不自动恢复；没重读时仍是「暂停」
+  });
+
+  it("持续推进模式升为目标：until 必填校验、无 schedule 建实例并立即跑第一轮", async () => {
+    const user = userEvent.setup();
+    const s = server([mk("t", "修复全部测试")], []);
+    mount("/items/t", s.impl);
+    await user.click(await screen.findByRole("button", { name: "升为目标" }));
+    const form = screen.getByRole("region", { name: "升为目标" });
+    await user.click(within(form).getByLabelText("持续推进（直到达成）"));
+    const submitBtn = within(form).getByRole("button", { name: "升为目标" });
+    expect(submitBtn).toBeDisabled(); // until 未填不能提交
+    await user.type(within(form).getByLabelText("达成标准"), "全部单测和 CI 全绿");
+    expect(submitBtn).not.toBeDisabled();
+    await user.click(submitBtn);
+    await waitFor(() => expect(s.calls).toHaveLength(3));
+    expect(s.calls[0]).toMatchObject({
+      method: "POST",
+      url: "/v1/items/t/promote",
+      body: { spec: { mode: "drive", until: "全部单测和 CI 全绿", idle_limit: 2, drive: { max_rounds: 10, cooldown_sec: 120, reuse_session: true } } },
+    });
+    expect(s.calls[1]).toMatchObject({ method: "POST", url: "/v1/instances", body: { pack: "goal", params: { goal: "t" } } });
+    expect((s.calls[1].body as { params: Record<string, unknown> }).params.schedule).toBeUndefined();
+    expect(s.calls[2]).toMatchObject({ method: "POST", url: "/v1/instances/ins_new/run" });
+  });
+
+  it("持续推进目标状态栏：展示轮次进度、验证结果、下一次唤醒倒计时、立即跑一轮与暂停/恢复", async () => {
+    const user = userEvent.setup();
+    const nextAt = new Date(Date.now() + 90_000).toISOString();
+    const goal = mk("g", "持续攻坚", {
+      kind: "goal",
+      spec: {
+        mode: "drive",
+        until: "CI 全绿",
+        drive: { max_rounds: 10, cooldown_sec: 120 },
+        state: {
+          status: "已修 3 个用例",
+          verification: "go test ./kernel/... 通过",
+          rounds_used: 2,
+          next_at: nextAt,
+          at: new Date().toISOString(),
+        },
+      },
+    });
+    const s = server([goal], [{ id: "ins_d", pack: "goal", enabled: true, params: { goal: "g" } }]);
+    mount("/items/g", s.impl);
+    const card = await screen.findByRole("region", { name: "目标" });
+    expect(within(card).getByText("本阶段第 2/10 轮")).toBeInTheDocument();
+    expect(within(card).getByText("go test ./kernel/... 通过")).toBeInTheDocument();
+    expect(await within(card).findByText(/下次唤醒/)).toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "立即跑一轮" }));
+    await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/instances/ins_d/run" }));
+
+    await user.click(within(card).getByRole("button", { name: "暂停推进" }));
+    await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "PATCH", url: "/v1/instances/ins_d", body: { enabled: false } }));
+    expect(await within(card).findByRole("button", { name: "恢复推进" })).toBeInTheDocument();
+  });
+
+  it("持续推进运行中：顶部直接提供递话（steer）与停止按钮", async () => {
+    const user = userEvent.setup();
+    const goal = mk("g", "持续攻坚", {
+      kind: "goal",
+      spec: { mode: "drive", until: "CI 全绿", drive: { max_rounds: 10, cooldown_sec: 120 }, state: { status: "推进中", rounds_used: 2 } },
+    });
+    const round = mk("r3", "持续攻坚 · 第 3 轮", { kind: "goal_round", phase: "open" });
+    const activeRuns = [{
+      run: { id: "run_live_3", category: "task", state: "running", target: "r3", steerable: true, started_at: new Date(Date.now() - 120_000).toISOString() },
+      item: { id: "r3", title: "持续攻坚 · 第 3 轮" },
+      state: "running",
+    }];
+    const s = server([goal], [{ id: "ins_d", pack: "goal", enabled: true, params: { goal: "g" } }], activeRuns, { g: [round] });
+    mount("/items/g", s.impl);
+    const card = await screen.findByRole("region", { name: "目标" });
+    expect(await within(card).findByText(/正在推进第 3\/10 轮/)).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "追加要求" }));
+    await user.type(within(card).getByRole("textbox"), "优先修复 flaky 测试");
+    await user.click(within(card).getByRole("button", { name: "递过去" }));
+    await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/runs/run_live_3/steer", body: { text: "优先修复 flaky 测试" } }));
+    expect(within(card).getByRole("button", { name: "停止" })).toBeInTheDocument();
   });
 });
