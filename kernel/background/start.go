@@ -149,7 +149,11 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	if !ok {
 		return refused(domain.T("能力包 "+startPack+" 没有任务模板 "+tmpl, "capability pack "+startPack+" has no task template "+tmpl))
 	}
-	materials, guide := startMaterials(tx, child, parentID, runDir, remote)
+	var repo, checkout string
+	if remote { // the executor prepares a per-item working directory on its own machine (remote_args)
+		repo, checkout = projects.RemoteRepo(project, entry.Host)
+	}
+	materials, guide := startMaterials(tx, child, parentID, runDir, t.CloneRepo(repo, checkout), remote)
 	prompt := renderPrompt(pr.Body, child.ID, runID, child.Project) + materials
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return err
@@ -164,9 +168,8 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 		}
 	}
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, Once: once, ReportSchema: true}
-	if remote { // the executor prepares a per-item working directory on its own machine (remote_args)
-		bs.Item = child.ID
-		bs.Repo, bs.Checkout = projects.RemoteRepo(project, entry.Host)
+	if remote {
+		bs.Item, bs.Repo, bs.Checkout = child.ID, repo, checkout
 	}
 	built, err := t.Build(pol, bs)
 	if err != nil {
@@ -207,7 +210,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 // 由讨论里的 @ 建出的子事项另写明来自哪条发言；不在本机时把讨论最近的几条随提示词带过去。所属事项正文与讨论共用 remoteRunes 字的上限，
 // 超了先从最早的发言截起，仍超再截正文，并注明截断与看全文的方法（裁剪不回写账本）。
 // guide is the guideline body to write to agentsmd.GuideFile in runDir (nil when it is carried inline or there is none).
-func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, remote bool) (text string, guide []byte) {
+func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir, cloneRepo string, remote bool) (text string, guide []byte) {
 	var b strings.Builder
 	shell := inject.Wrap(inject.TagChildItem, domain.T("子事项资料", "child item material"))
 	b.WriteString("\n\n" + shell.Open + "\n" + shell.Truth + domain.T("\n子事项：", "\nChild item: ") + oneLine(child.Title) + "\n")
@@ -253,7 +256,7 @@ func startMaterials(tx *store.Tx, child domain.Item, parentID, runDir string, re
 					"). If you cannot read it, say in your report what is missing and the user will send it.)\n"))
 		}
 		var note string
-		note, guide = agentsmd.RemoteNote(tx, child.Project, runDir)
+		note, guide = agentsmd.RemoteNote(tx, child.Project, cloneRepo, runDir)
 		b.WriteString(note)
 	}
 	b.WriteString(shell.Close + "\n")

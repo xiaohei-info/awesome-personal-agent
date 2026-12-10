@@ -82,6 +82,12 @@ CREATE TABLE agentsmd_drift (
 	state TEXT NOT NULL,
 	UNIQUE (repo, file_hash, render_hash)
 ) WITHOUT ROWID;`,
+}, {
+	// Ledger structure version 23 (§12.5): what the default branch last showed, kept apart from the latest check, which
+	// any checkout overwrites. Seeded from rows whose latest check is a default-branch one.
+	Version: 2, Ledger: 23, Name: "ledger-v23-agentsmd-default-hash",
+	SQL: `ALTER TABLE agentsmd_check ADD COLUMN default_hash TEXT NOT NULL DEFAULT '';
+UPDATE agentsmd_check SET default_hash = file_hash WHERE host = 'default-branch';`,
 }}}
 
 // Render 是一条渲染记录。Content 是完整文件（含头部标记），Body 是 hash 的输入。
@@ -239,7 +245,7 @@ func compose(tpl string, tx *store.Tx, project, repo string) (Render, error) {
 	return r, nil
 }
 
-// renderRepo 渲染一个仓库并记账：结果与最新记录相同时不动；与旧记录相同时让旧记录重新成为最新；否则新增并记事件。
+// renderRepo 渲染一个仓库并记账：结果、项目与来源修订都与最新记录相同时不动；与旧记录相同时让旧记录重新成为最新；否则新增并记事件。
 func renderRepo(c *command.Ctx, tpl, project, repo string) (Render, bool, error) {
 	r, err := compose(tpl, c.Tx, project, repo)
 	if err != nil {
@@ -249,7 +255,7 @@ func renderRepo(c *command.Ctx, tpl, project, repo string) (Render, bool, error)
 	if err != nil {
 		return r, false, err
 	}
-	if ok && latest.Hash == r.Hash {
+	if ok && latest.Hash == r.Hash && latest.Project == project && latest.Sources == r.Sources {
 		return latest, false, nil
 	}
 	now := c.Now().UnixNano()

@@ -1,9 +1,11 @@
 package agentsmd
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -65,7 +67,7 @@ func TestGuideStatesFollowWorkdirFile(t *testing.T) {
 	}
 	// 远程运行：读不了账本，随提示词带正文。
 	var r *Guide
-	e.st.View(bg, func(tx *store.Tx) (err error) { r, err = RemoteGuide(tx, e.prj); return })
+	e.st.View(bg, func(tx *store.Tx) (err error) { r, err = RemoteGuide(tx, e.prj, ""); return })
 	wantGuide(t, r, GuideRemote, ModeBody)
 	e.noErrors(t)
 }
@@ -97,7 +99,7 @@ func TestGuideOverCapGivesLinkOnly(t *testing.T) {
 	}
 	wantGuide(t, e.guide(t, e.prj, Report{Repo: repo, Hash: FileHash(e.view(t).Content)}), GuideCurrent, ModePointer)
 	var r *Guide
-	e.st.View(bg, func(tx *store.Tx) (err error) { r, err = RemoteGuide(tx, e.prj); return })
+	e.st.View(bg, func(tx *store.Tx) (err error) { r, err = RemoteGuide(tx, e.prj, ""); return })
 	wantGuide(t, r, GuideRemote, ModeFile)
 	if r.Content != normalize(big) {
 		t.Fatalf("a remote run gets the full body to write to %s: %d bytes", GuideFile, len(r.Content))
@@ -178,4 +180,105 @@ func TestImportHandWrittenShapes(t *testing.T) {
 			wantGuide(t, e.guide(t, e.prj, Report{Repo: repo, Hash: FileHash(s.Content)}), GuideStale, tc.mode)
 		})
 	}
+}
+
+// A remote run whose working directory comes from the default branch gets a pointer only while that branch's AGENTS.md
+// is the current rendering (§12.5); never read, stale, edited or missing carry the body.
+func TestRemoteGuidePointsAtCurrentDefaultBranch(t *testing.T) {
+	e := setup(t)
+	e.guideline(t, e.prj, projGuideline)
+	var file string
+	exists := true
+	e.fetch = func(context.Context, string) (string, bool, error) { return file, exists, nil }
+	read := func() {
+		t.Helper()
+		if _, err := e.svc.Trigger(bg, repo, []string{FileName}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(from, state, mode string) {
+		t.Helper()
+		var g *Guide
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { g, err = RemoteGuide(tx, e.prj, from); return }); err != nil {
+			t.Fatal(err)
+		}
+		wantGuide(t, g, state, mode)
+	}
+
+	want(repo, GuideRemote, ModeBody) // the default branch was never read
+	v1 := e.view(t)
+	file = v1.Content
+	read()
+	want(repo, GuideCurrent, ModePointer)
+	want("", GuideRemote, ModeBody) // the run gets no repository
+
+	// A check from some checkout is not the default branch and does not replace what was read there.
+	e.must(t, owner, "agents.check", map[string]any{"repo": repo, "host": "laptop", "missing": true})
+	want(repo, GuideCurrent, ModePointer)
+
+	e.guideline(t, e.prj, projGuideline+"\n\n## 新增\n\n- 新规矩")
+	want(repo, GuideRemote, ModeBody) // the default branch still has the old rendering
+	file = edited(e.view(t))
+	read()
+	want(repo, GuideRemote, ModeBody)
+	file = e.view(t).Content
+	read()
+	want(repo, GuideCurrent, ModePointer)
+	exists = false
+	read()
+	want(repo, GuideRemote, ModeBody)
+	e.noErrors(t)
+}
+
+// The pointer needs the latest rendering to be of this project and of the revisions now in effect (§12.5).
+func TestRemoteGuideFollowsRevisionsInEffect(t *testing.T) {
+	e := setup(t)
+	e.guideline(t, "", "## 全局\n\n- 说中文")
+	mat := e.guideline(t, e.prj, projGuideline)
+	var first string
+	e.st.View(bg, func(tx *store.Tx) (err error) { _, first, err = guideline(tx, e.prj); return })
+	e.guideline(t, e.prj, projGuideline+"\n\n## 新增\n\n- 新规矩")
+	var file string
+	e.fetch = func(context.Context, string) (string, bool, error) { return file, true, nil }
+	read := func() {
+		t.Helper()
+		file = e.view(t).Content
+		if _, err := e.svc.Trigger(bg, repo, []string{FileName}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(state, mode string) {
+		t.Helper()
+		var g *Guide
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { g, err = RemoteGuide(tx, e.prj, repo); return }); err != nil {
+			t.Fatal(err)
+		}
+		wantGuide(t, g, state, mode)
+	}
+	read()
+	want(GuideCurrent, ModePointer)
+
+	// A revert renders again, and the default branch still has the reverted text.
+	e.must(t, owner, "material.revert", map[string]any{"id": mat, "to": first, "reason": "r"})
+	if strings.Contains(e.view(t).Content, "- 新规矩") {
+		t.Fatal("material.revert must render again")
+	}
+	want(GuideRemote, ModeBody)
+	read()
+	want(GuideCurrent, ModePointer)
+
+	// A new revision with the same text still counts as current.
+	e.guideline(t, e.prj, projGuideline+"\n")
+	want(GuideCurrent, ModePointer)
+
+	// Only the kernel's own read speaks for the default branch.
+	e.must(t, observer, "agents.check", map[string]any{"repo": repo, "host": defaultBranch, "missing": true})
+	want(GuideCurrent, ModePointer)
+
+	// Purged without a new rendering: only the global guideline is left, which the file does not match.
+	if err := e.st.Update(bg, func(tx *store.Tx) error { _, err := materials.Purge(tx, mat); return err }); err != nil {
+		t.Fatal(err)
+	}
+	want(GuideRemote, ModeBody)
+	e.noErrors(t)
 }

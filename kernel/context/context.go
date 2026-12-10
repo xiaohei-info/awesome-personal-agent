@@ -936,7 +936,7 @@ func GuideText(g *agentsmd.Guide) string {
 	rev := "rev=" + oneLine(g.Rev)
 	switch g.Mode {
 	case agentsmd.ModePointer:
-		return domain.T("  项目规范：已在工作目录的 AGENTS.md（"+rev+"），宿主已加载，不再重复。\n", "  Project guideline: already in the working directory's AGENTS.md ("+rev+"), loaded by the host, not repeated.\n")
+		return "  " + agentsmd.PointerNote(oneLine(g.Rev))
 	case agentsmd.ModeLink:
 		cmds := "`apa material show " + strings.ReplaceAll(ids, " ", domain.T("` 与 `apa material show ", "` and `apa material show ")) + "`"
 		return domain.T("  项目规范（"+rev+"）："+guideWhy[g.State].String()+"。正文 "+strconv.Itoa(g.Bytes/1024)+"KB，超过 "+

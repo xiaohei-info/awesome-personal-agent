@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -138,7 +139,7 @@ func setup(t *testing.T, maxDepth int) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, instances.Module,
-		items.Module, executors.Module, proc.Module, rules.Module, delegation.Module, delivery.Module, wake.Module, attention.Module, materials.Module, Module} {
+		items.Module, executors.Module, proc.Module, rules.Module, delegation.Module, delivery.Module, wake.Module, attention.Module, materials.Module, agentsmd.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

@@ -91,7 +91,7 @@ func (s *Service) remoteRefusal(pr packs.Prompt, t Task, executor string) string
 // at parts of the prompt, and in the content wrapper the owner's instruction, the material catalog, then each material
 // section, the attached messages and the source files within remoteBudget. cut names the parts that were cut or left out;
 // guide is the guideline body for agentsmd.GuideFile (nil when it is inline or there is none).
-func (s *Service) remotePrompt(ctx context.Context, body, itemID, runID string, t Task, runDir string) (prompt string, guide []byte, cut []string, err error) {
+func (s *Service) remotePrompt(ctx context.Context, body, itemID, runID string, t Task, runDir, cloneRepo string) (prompt string, guide []byte, cut []string, err error) {
 	pk, _ := s.o.Packs.Get(remotePack)
 	var b strings.Builder
 	b.WriteString(renderPrompt(pk.Prompts[remoteTemplate].Body, itemID, runID, t.Project, "", ""))
@@ -126,7 +126,7 @@ func (s *Service) remotePrompt(ctx context.Context, body, itemID, runID string, 
 	}
 	err = s.o.Store.View(ctx, func(tx *store.Tx) error {
 		var note string
-		note, guide = agentsmd.RemoteNote(tx, t.Project, runDir)
+		note, guide = agentsmd.RemoteNote(tx, t.Project, cloneRepo, runDir)
 		b.WriteString(note)
 		return nil
 	})

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
@@ -248,6 +249,16 @@ func ReportOf(stdout []byte) (json.RawMessage, bool) {
 		}
 	}
 	return nil, false
+}
+
+// CloneRepo returns repo when a remote run's working directory is made from its default branch: the declaration passes
+// {repo} on to the executor and no fixed checkout takes precedence. Otherwise empty.
+func (t Target) CloneRepo(repo, checkout string) string {
+	h := t.Record.Declaration.Headless
+	if checkout == "" && h != nil && slices.ContainsFunc(h.RemoteArgs, func(a string) bool { return strings.Contains(a, "{repo}") }) {
+		return repo
+	}
+	return ""
 }
 
 // Build 是所有后台运行唯一的拼装（附录 A.2）：命令模板（展开占位符，执行者参数与覆盖放在 {executor_args} 处，没有就追加）
