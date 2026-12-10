@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -362,8 +363,29 @@ func (s *Service) tickQueueLocked(ctx context.Context) error {
 			}
 			modes[e.SourceID] = mode
 		}
-		return buildBatchPrompt(basePrompt, evs, modes, thread, session), nil
+		who, err := s.ownerSection(tx, sp.OwnerIdentity, evs)
+		if err != nil {
+			return "", err
+		}
+		return buildBatchPrompt(strings.TrimSpace(basePrompt)+who, evs, modes, thread, session), nil
 	})
+}
+
+// ownerSection is the "who the user is" section of a batch-style prompt, with the identifiers of the sources the
+// events come from; nil events take every registered source.
+func (s *Service) ownerSection(tx *store.Tx, identity string, evs []domain.SourceEvent) (string, error) {
+	srcs, err := registry.List(tx)
+	if err != nil {
+		return "", err
+	}
+	if evs != nil {
+		in := map[string]bool{}
+		for _, e := range evs {
+			in[e.SourceID] = true
+		}
+		srcs = slices.DeleteFunc(srcs, func(src domain.Source) bool { return !in[src.ID] })
+	}
+	return policy.OwnerSection(policy.OwnerText(identity, srcs, s.o.OwnerIDs)), nil
 }
 
 // alertBlocked 在队列该开批却拉不起处理 Agent 时记一条健康告警（事件否则静默堆积）；同一目标同一原因只记一次，

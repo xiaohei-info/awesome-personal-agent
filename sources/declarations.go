@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -34,6 +35,9 @@ type Declaration struct {
 	Default           Text            `yaml:"default"`
 	Sender            Sender          `yaml:"sender"`  // 发件人是否可信（§9.1），必填
 	Content           Content         `yaml:"content"` // 原文取回能力（附录 D.8），可选
+	// OwnerFields whitelists the config fields that hold the owner\'s accounts or names (§9.1). Their values are put into
+	// prompts, so a field holding a credential or an endpoint address must never be listed.
+	OwnerFields []string `yaml:"owner_fields"`
 }
 
 // Content 是接入声明的可选 content 段。
@@ -160,6 +164,27 @@ func Find(ds []Declaration, typ, command, sourceType string) (Declaration, bool)
 		}
 	}
 	return Declaration{}, false
+}
+
+// OwnerIDs returns the non-empty strings in the config fields listed by OwnerFields (a string or a list of strings),
+// without duplicates and each on one line.
+func (d Declaration) OwnerIDs(config json.RawMessage) []string {
+	var cfg map[string]any
+	_ = json.Unmarshal(config, &cfg) // validated at registration; a non-object has no fields
+	var out []string
+	for _, f := range d.OwnerFields {
+		vs, ok := cfg[f].([]any)
+		if !ok {
+			vs = []any{cfg[f]}
+		}
+		for _, v := range vs {
+			s, _ := v.(string)
+			if s = strings.Join(strings.Fields(s), " "); s != "" && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 // NameFor 是声明给这份 config 的名字（lang 为 zh 或 en）：By 字段命中 Names 时用它，否则用 Name；

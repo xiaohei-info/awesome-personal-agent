@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -290,5 +291,35 @@ func TestActivityByBusinessDateAndProposalsOrder(t *testing.T) {
 		pr.Proposals[0].Title != "高优先级" || pr.Proposals[1].Title != "把握低" || pr.Proposals[2].Title != "普通" ||
 		!slices.Contains(pr.Proposals[0].Why, "priority_high") {
 		t.Fatalf("proposals order: %v %s", err, m["proposals"])
+	}
+}
+
+// Briefs and reviews learn who the owner is from context.owner (§7.3); the key is absent when nothing is configured.
+func TestBriefContextCarriesOwnerOnlyWhenConfigured(t *testing.T) {
+	for _, identity := range []string{"昵称阿江", ""} {
+		e := setup(t)
+		e.harness("hx", "summary")
+		e.setDailyExecutor("hx")
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			_, err := policy.Update(tx, owner.Actor, "identity", func(p *policy.Policy) error {
+				p.SourcePipeline.OwnerIdentity = identity
+				return nil
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.svc.CallAgent(AgentOptions{})(bg, e.call("write-review", e.openItemWithOrigin("instance:ins_1"))); err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Context map[string]any `json:"context"`
+		}
+		if err := json.Unmarshal([]byte(materialsOf(e, e.waitResult().Run.ID)["context"]), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := m.Context["owner"]; ok != (identity != "") || ok && got != identity {
+			t.Fatalf("identity %q: context.owner = %v (present %v)", identity, got, ok)
+		}
 	}
 }
