@@ -9,6 +9,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
@@ -84,8 +85,14 @@ func newDriveEnv(t *testing.T) *env {
 	}
 	if e.eng, err = rules.New(rules.Options{
 		Store: st, Exec: e.x, Packs: ld, Owner: "owner", Now: func() time.Time { return e.now },
-		Handlers: map[string]rules.Handler{"call_agent": func(_ context.Context, c rules.Call) error { e.calls = append(e.calls, c); return nil }},
-		OnError:  func(err error) { t.Errorf("rules: %v", err) },
+		Handlers: map[string]rules.Handler{"call_agent": func(_ context.Context, c rules.Call) error {
+			e.calls = append(e.calls, c)
+			if e.onCall != nil {
+				return e.onCall(c)
+			}
+			return nil
+		}},
+		OnError: func(err error) { t.Errorf("rules: %v", err) },
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -625,6 +632,115 @@ func TestDriveMilestoneAloneDoesNotBypassObjectiveProgress(t *testing.T) {
 	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["why"] != goal.WhyIdle {
 		t.Fatalf("milestone with unchanged status bypassed idle_limit: phase=%s spec=%+v ask=%+v", it.Phase, e.spec(g), it.Ask)
 	}
+}
+
+// Blocker regression: when a timer-triggered drive round is refused before launch (e.g. no daily executor configured)
+// and the rule engine drops it via handBack (ActorType=ActorSystem, Principal=rule:<key>), drive must NOT treat it as
+// a manual drop or re-arm the relay timer; only 1 round is attempted and no infinite rebuild loop occurs (§7.3).
+func TestDriveRefusedRoundDoesNotLoop(t *testing.T) {
+	e := newDriveEnv(t)
+	g, ins := e.driveGoal(map[string]any{"drive": map[string]any{"max_rounds": 2, "cooldown_sec": 30}})
+
+	// Round 1 succeeds and arms the 30s relay timer for Round 2.
+	r1 := e.runNow(ins)
+	e.finish(r1.ID, map[string]any{"status": "round 1 ok", "progressed": true, "actions_taken": []string{"step 1"}})
+	if _, armed := e.driveTimer(ins); !armed {
+		t.Fatal("expected relay timer armed after round 1")
+	}
+
+	// Next launch is refused before start (same NotStarted error task.Service.Launch returns when no executor is usable).
+	e.onCall = func(c rules.Call) error {
+		id := ""
+		if c.Item != nil {
+			id = c.Item.ID
+		}
+		return &domain.NotStarted{Code: domain.NoticeTaskRefused, Detail: "no daily executor configured", Item: id}
+	}
+
+	// Timer fires -> rule creates round 2 -> call_agent refuses -> rule handBack drops round 2 as ActorSystem.
+	callsBefore := len(e.calls)
+	e.tick(30 * time.Second)
+	if len(e.calls) != callsBefore+1 {
+		t.Fatalf("expected exactly 1 call_agent attempt on refused firing, got %d -> %d", callsBefore, len(e.calls))
+	}
+	r2 := *e.calls[len(e.calls)-1].Item
+	if ph := e.item(r2.ID).Phase; ph != domain.PhaseDropped {
+		t.Fatalf("refused round phase = %s, want dropped", ph)
+	}
+	if _, armed := e.driveTimer(ins); armed {
+		t.Fatal("drive timer must NOT be re-armed after rule handBack drops a refused round")
+	}
+	if sp := e.spec(g); sp.State != nil && sp.State.NextAt != nil {
+		t.Fatalf("stale state.next_at was not cleared after refused round drop: %v", sp.State.NextAt)
+	}
+
+	// Advancing the clock repeatedly must never create another round.
+	for range 5 {
+		e.tick(60 * time.Second)
+	}
+	if len(e.calls) != callsBefore+1 {
+		t.Fatalf("refused drive round looped: calls grew from %d to %d", callsBefore+1, len(e.calls))
+	}
+	if len(e.errs) != 0 {
+		t.Fatalf("subscriber errors: %v", e.errs)
+	}
+}
+
+// Nit 2 regression: a drive round transitioned to done without writing spec.status (so Fold returns early) must still
+// count toward rounds_used and idle_rounds so max_rounds and idle_limit cannot be bypassed.
+func TestDriveUnfoldedDoneCountsTowardStopLoss(t *testing.T) {
+	runner := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "cred_runner", Via: domain.ViaCLI}, Level: authz.LevelDelegate}
+
+	t.Run("max_rounds enforced", func(t *testing.T) {
+		e := newDriveEnv(t)
+		g, ins := e.driveGoal(map[string]any{"idle_limit": 0, "drive": map[string]any{"max_rounds": 2, "cooldown_sec": 30}})
+
+		r1 := e.runNow(ins)
+		e.must(runner, "item.transition", map[string]any{"id": r1.ID, "to": "done", "reason": "done without status"})
+		if sp := e.spec(g); sp.State == nil || sp.State.RoundsUsed != 1 {
+			t.Fatalf("round 1 without status did not increment rounds_used: %+v", sp.State)
+		}
+		if _, armed := e.driveTimer(ins); !armed {
+			t.Fatal("expected cooldown timer after round 1 (< max_rounds)")
+		}
+
+		e.tick(30 * time.Second)
+		r2 := *e.calls[len(e.calls)-1].Item
+		e.must(owner, "item.transition", map[string]any{"id": r2.ID, "to": "done", "reason": "closed manually without status"})
+		it := e.item(g)
+		if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["why"] != goal.WhyRoundsLimit || it.Ask.Params["rounds"] != "2" {
+			t.Fatalf("unfolded done rounds bypassed max_rounds=2: phase=%s ask=%+v spec=%+v", it.Phase, it.Ask, e.spec(g))
+		}
+		if _, armed := e.driveTimer(ins); armed {
+			t.Fatal("drive timer must be cancelled when unfolded done hits max_rounds")
+		}
+		calls := len(e.calls)
+		e.tick(60 * time.Second)
+		if len(e.calls) != calls {
+			t.Fatal("unexpected round launched after hitting max_rounds")
+		}
+	})
+
+	t.Run("idle_limit enforced", func(t *testing.T) {
+		e := newDriveEnv(t)
+		g, ins := e.driveGoal(map[string]any{"idle_limit": 2, "drive": map[string]any{"max_rounds": 0, "cooldown_sec": 30}})
+
+		r1 := e.runNow(ins)
+		e.must(runner, "item.transition", map[string]any{"id": r1.ID, "to": "done", "reason": "done without status"})
+		if sp := e.spec(g); sp.IdleRounds != 1 || sp.State == nil || sp.State.RoundsUsed != 1 {
+			t.Fatalf("round 1 without status did not count as idle: idle=%d state=%+v", sp.IdleRounds, sp.State)
+		}
+		e.tick(30 * time.Second)
+		r2 := *e.calls[len(e.calls)-1].Item
+		e.must(runner, "item.transition", map[string]any{"id": r2.ID, "to": "done", "reason": "done without status"})
+		it := e.item(g)
+		if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["why"] != goal.WhyIdle || it.Ask.Params["rounds"] != "2" {
+			t.Fatalf("unfolded done rounds bypassed idle_limit=2: phase=%s ask=%+v spec=%+v", it.Phase, it.Ask, e.spec(g))
+		}
+		if _, armed := e.driveTimer(ins); armed {
+			t.Fatal("drive timer must be cancelled when unfolded done hits idle_limit")
+		}
+	})
 }
 
 func hasSkippedReason(t *testing.T, e *env, ins, want string) bool {

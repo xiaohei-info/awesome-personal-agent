@@ -283,6 +283,7 @@ export function GoalCard({ item, linked = [], onChanged }: { item: Item; linked?
 
   const roundIds = new Set(linked.filter((k) => k.kind === "goal_round").map((k) => k.id));
   const activeRun = (active ?? []).find((a) => a.run && inFlight(a.run.state) && (roundIds.has(a.run.target) || (a.item?.id && roundIds.has(a.item.id))));
+  const openRound = linked.find((k) => k.kind === "goal_round" && (k.phase === "open" || k.phase === "needs_input"));
   const activeDelegations = linked.filter((k) => k.kind === "delegation" && !["done", "dropped"].includes(k.phase) && !k.status_label?.startsWith("blocked: "));
 
   const edit = () => {
@@ -366,7 +367,11 @@ export function GoalCard({ item, linked = [], onChanged }: { item: Item; linked?
               <span>{t.nextWakeCountdown(remain, nextAtLabel)}</span>
             )}
             {!activeRun && !ended && item.phase === "open" && sched?.enabled && !nextAt && activeDelegations.length === 0 && (
-              <span className="sub">{t.driveNoNext}</span>
+              <span className="sub">
+                {openRound
+                  ? (openRound.phase === "needs_input" ? t.driveRoundNeedsInput : t.driveRoundOpen)
+                  : t.driveNoNext}
+              </span>
             )}
           </div>
           {!ended && (

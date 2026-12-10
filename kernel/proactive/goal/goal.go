@@ -463,21 +463,7 @@ func Fold(ctx context.Context, x *command.Executor, item string) error {
 	spec["idle_rounds"], _ = json.Marshal(idle)
 	upd := map[string]any{"id": r.Goal.ID, "spec": spec, "summary": firstLine(res.Status), "reason": "goal follow-up: round " + r.Item.ID}
 	if why != "" {
-		roundsParam := strconv.Itoa(idle)
-		if why == WhyRoundsLimit {
-			roundsParam = strconv.Itoa(roundsUsed)
-		}
-		params := map[string]string{"why": why, "rounds": roundsParam, "title": r.Goal.Title}
-		if why == WhyCondition && strings.TrimSpace(res.Verification) != "" {
-			params["verification"] = firstLine(res.Verification)
-		}
-		upd["ask"] = map[string]any{
-			"question": domain.T("这个目标还要继续跟进吗？", "Should this goal keep going?"),
-			"code":     domain.AskGoalWrapUp,
-			"params":   params,
-			"options":  domain.GoalWrapUpOptions(),
-			"free_text": true,
-		}
+		upd["ask"] = wrapUpAsk(r.Goal, why, idle, roundsUsed, res.Verification)
 	}
 	if err := do("state", "item.update", upd); err != nil {
 		return err
@@ -497,6 +483,24 @@ func Fold(ctx context.Context, x *command.Executor, item string) error {
 		return nil
 	}
 	return do("ask", "item.transition", map[string]any{"id": r.Goal.ID, "to": domain.PhaseNeedsInput, "reason": "goal follow-up: " + why})
+}
+
+func wrapUpAsk(g domain.Item, why string, idle, roundsUsed int, verification string) map[string]any {
+	roundsParam := strconv.Itoa(idle)
+	if why == WhyRoundsLimit {
+		roundsParam = strconv.Itoa(roundsUsed)
+	}
+	params := map[string]string{"why": why, "rounds": roundsParam, "title": g.Title}
+	if why == WhyCondition && strings.TrimSpace(verification) != "" {
+		params["verification"] = firstLine(verification)
+	}
+	return map[string]any{
+		"question":  domain.T("这个目标还要继续跟进吗？", "Should this goal keep going?"),
+		"code":      domain.AskGoalWrapUp,
+		"params":    params,
+		"options":   domain.GoalWrapUpOptions(),
+		"free_text": true,
+	}
 }
 
 func object(spec json.RawMessage) json.RawMessage {

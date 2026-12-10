@@ -41,14 +41,15 @@ var (
 // env wires the real store, command pipeline, items, instances, clock, rule engine and the built-in goal pack;
 // call_agent is a recorder, so a test plays the round's runner by writing the round's spec and closing it.
 type env struct {
-	t     *testing.T
-	st    *store.Store
-	x     *command.Executor
-	clk   *clock.Clock
-	eng   *rules.Engine
-	now   time.Time
-	calls []rules.Call
-	errs  []error
+	t      *testing.T
+	st     *store.Store
+	x      *command.Executor
+	clk    *clock.Clock
+	eng    *rules.Engine
+	now    time.Time
+	calls  []rules.Call
+	onCall func(rules.Call) error
+	errs   []error
 }
 
 func goalPack(t *testing.T) fstest.MapFS {

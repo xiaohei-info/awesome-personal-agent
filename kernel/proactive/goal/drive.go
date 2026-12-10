@@ -552,14 +552,20 @@ func handleGoalPhaseChange(ctx context.Context, x *command.Executor, c command.C
 		return nil
 	}
 	if isRd && roundGoalSpec.IsDrive() {
-		if c.Actor.Principal == system.Actor.Principal {
-			return nil // goal module's own transitions (Retry, handleAnswered, handleRunStopped) handle scheduling directly
+		if c.Actor.Type == domain.ActorSystem {
+			// System/rule transitions (Retry, handleAnswered, handleRunStopped, or rule handBack when a round is
+			// refused before launch) must never re-arm relay; if a non-goal system actor dropped the round (such as
+			// rule handBack on a timer-triggered launch refusal), clear any stale next_at without arming a timer.
+			if c.Actor.Principal != system.Actor.Principal && it.Phase == domain.PhaseDropped {
+				return clearNextAt(ctx, x, round.Goal.ID, "drive round dropped by system")
+			}
+			return nil
 		}
 		if it.Phase == domain.PhaseDropped {
 			return scheduleGoalWake(ctx, x, round.Goal.ID, roundGoalSpec.EffectiveCooldown(), false, true, "drive round dropped")
 		}
 		if it.Phase == domain.PhaseDone && (roundGoalSpec.State == nil || roundGoalSpec.State.Round != it.ID) {
-			return scheduleGoalWake(ctx, x, round.Goal.ID, roundGoalSpec.EffectiveCooldown(), false, true, "drive round finished without fold")
+			return settleUnfoldedDriveRound(ctx, x, round)
 		}
 		return nil
 	}
@@ -725,6 +731,161 @@ func handleInstanceRun(ctx context.Context, x *command.Executor, c command.Commi
 		return err
 	}
 	return clearNextAt(ctx, x, goalID, "manual drive round started")
+}
+
+// settleUnfoldedDriveRound accounts for a drive round that reached done without writing spec.status (so Fold returned
+// early). It counts the round against rounds_used and idle_rounds (unless real ledger activity occurred during the
+// round), enforces drive stop-loss bounds (deadline, max_rounds, idle_limit), and schedules the cooldown wake only
+// if the goal remains open and eligible.
+func settleUnfoldedDriveRound(ctx context.Context, x *command.Executor, r Round) error {
+	var (
+		g              domain.Item
+		known          Spec
+		spec           map[string]json.RawMessage
+		instID         string
+		hasActiveRound bool
+		activeDel      bool
+		ledgerActivity bool
+		timerArmed     bool
+		shouldProcess  bool
+	)
+	if err := x.Store().View(ctx, func(tx *store.Tx) error {
+		it, err := items.Get(tx, r.Item.ID)
+		if isNotFound(err) || err != nil || it.Phase != domain.PhaseDone {
+			return err
+		}
+		var res Result
+		_ = json.Unmarshal(it.Spec, &res)
+		if strings.TrimSpace(res.Status) != "" {
+			return nil // has status; Fold owns it
+		}
+		g, err = items.Get(tx, r.Goal.ID)
+		if isNotFound(err) || err != nil || g.Kind != domain.KindGoal || g.Phase != domain.PhaseOpen {
+			return err
+		}
+		_ = json.Unmarshal(object(g.Spec), &known)
+		if !known.IsDrive() {
+			return nil
+		}
+		if known.State != nil && known.State.Round != "" {
+			if known.State.Round == it.ID {
+				return nil // already accounted for
+			}
+			if last, err := items.Get(tx, known.State.Round); err == nil && last.CreatedAt.After(it.CreatedAt) {
+				return nil // older round finished late
+			}
+		}
+		ins, err := instances.ForGoal(tx, g.ID)
+		if err != nil {
+			return err
+		}
+		for _, in := range ins {
+			if in.Enabled {
+				instID = in.ID
+				break
+			}
+		}
+		if instID == "" {
+			return nil
+		}
+		if _, armed, err := clock.Get(tx, DriveTimerID(instID)); err != nil {
+			return err
+		} else {
+			timerArmed = armed
+		}
+		kids, err := items.Children(tx, g.ID)
+		if err != nil {
+			return err
+		}
+		for _, k := range kids {
+			if k.Origin != nil && k.Origin.Source == domain.OriginInstancePrefix+instID &&
+				(k.Phase == domain.PhaseOpen || k.Phase == domain.PhaseNeedsInput) {
+				hasActiveRound = true
+			}
+		}
+		activeDel, ledgerActivity, err = roundActivity(tx, Round{Item: it, Goal: g, Instance: instID})
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(object(g.Spec), &spec); err != nil {
+			return err
+		}
+		shouldProcess = true
+		return nil
+	}); err != nil || !shouldProcess {
+		return err
+	}
+	if spec == nil {
+		spec = map[string]json.RawMessage{}
+	}
+	now := x.Now()
+	st := State{Round: r.Item.ID, At: now}
+	if known.State != nil {
+		st = *known.State
+		st.Round = r.Item.ID
+		st.At = now
+	}
+	roundsUsed := st.RoundsUsed + 1
+	st.RoundsUsed = roundsUsed
+	idle := 0
+	if !ledgerActivity {
+		idle = known.IdleRounds + 1
+	}
+	maxRounds := known.EffectiveMaxRounds()
+	limit := known.EffectiveIdleLimit()
+	var why string
+	switch {
+	case !known.Standing && g.Deadline != nil && !now.Before(*g.Deadline) && known.WrapAsked != g.Deadline.UTC().Format(time.RFC3339):
+		why = WhyDeadline
+	case maxRounds > 0 && roundsUsed >= maxRounds:
+		why = WhyRoundsLimit
+	case !known.Standing && limit > 0 && idle > 0 && idle%limit == 0:
+		why = WhyIdle
+	}
+	var nextAt *time.Time
+	if why != "" {
+		st.NextAt = nil
+	} else if !hasActiveRound && !activeDel && !timerArmed {
+		at := now.Add(known.EffectiveCooldown()).UTC()
+		nextAt = &at
+		st.NextAt = nextAt
+	}
+	if why == WhyDeadline {
+		spec["wrap_asked"], _ = json.Marshal(g.Deadline.UTC().Format(time.RFC3339))
+	}
+	spec["state"], _ = json.Marshal(st)
+	spec["idle_rounds"], _ = json.Marshal(idle)
+	upd := map[string]any{"id": g.ID, "spec": spec, "reason": "goal drive: round " + r.Item.ID + " finished without status"}
+	if why != "" {
+		upd["ask"] = wrapUpAsk(g, why, idle, roundsUsed, "")
+	}
+	do := func(step, cmd string, in any) error {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		_, err = x.Do(ctx, command.Request{
+			Identity: system,
+			Command:  cmd,
+			Input:    b,
+			IdemKey:  "goal:unfolded:" + r.Item.ID + ":" + step,
+			Chain:    command.Chain{Mode: command.ChainKeep, From: r.Item.ID},
+		})
+		return err
+	}
+	if err := do("state", "item.update", upd); err != nil {
+		return err
+	}
+	if why != "" {
+		if err := cancelDriveTimer(ctx, x.Store(), instID); err != nil {
+			return err
+		}
+		return do("ask", "item.transition", map[string]any{"id": g.ID, "to": domain.PhaseNeedsInput, "reason": "goal follow-up: " + why})
+	}
+	if nextAt != nil {
+		return armDriveTimer(ctx, x.Store(), instID, *nextAt)
+	}
+	return nil
 }
 
 // scheduleGoalWake arms the drive relay timer for an eligible open drive goal and updates state.next_at.
