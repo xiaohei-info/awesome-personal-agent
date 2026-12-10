@@ -303,6 +303,11 @@ func (s *svc) check(tx *store.Tx, it domain.Item) error {
 			return err
 		}
 	}
+	if it.Kind == domain.KindGoal && len(bytes.TrimSpace(it.Spec)) > 0 {
+		if err := checkGoalSpec(it.Spec); err != nil {
+			return err
+		}
+	}
 	return s.kinds.check(it.Kind, it.Spec)
 }
 

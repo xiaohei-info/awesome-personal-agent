@@ -224,6 +224,17 @@ func checkGoal(tx *store.Tx, in Instance) error {
 	case in.Project != it.Project:
 		return invalid("a goal's schedule belongs to the goal's project " + it.Project)
 	}
+	if in.Pack == "goal" {
+		var gs struct {
+			Mode string `json:"mode"`
+		}
+		_ = json.Unmarshal(it.Spec, &gs)
+		if gs.Mode != "drive" {
+			if s, ok, _ := schedule(in.Params); !ok || len(bytes.TrimSpace([]byte(s))) == 0 {
+				return invalid("schedule is required for a watch-mode goal")
+			}
+		}
+	}
 	others, err := ForGoal(tx, goal)
 	if err != nil {
 		return err
