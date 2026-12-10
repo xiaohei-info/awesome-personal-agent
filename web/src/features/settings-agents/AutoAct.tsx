@@ -1,85 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
 import { EmptyState, Skeleton } from "../../app/ui";
-import { useSession } from "../../app/session";
-import { locale, useLang, useT } from "../../app/i18n";
+import { useLang, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
-import { useItemTitle } from "../../app/names";
 import type { Doc, Save } from "../../app/policy-cards";
-import { useRaw } from "../../app/raw";
 import { entryOf } from "../../app/values";
-import { RULE_MODE } from "../../app/ids";
 import { ExecutorPick, type Runner } from "../executors/ExecutorPick";
+import { RuleRow, SOURCE_RULES, useRules, type Rule } from "../rules/RuleRow";
+import { strings as ruleStrings } from "../rules/strings";
 import { autoAct as strings } from "./strings";
 
-// 设置 › Agent ›「替我动手」（界面设计 §6.1）：动作类与其他规则，只切模式、选执行者，不编辑规则内容。
-// 提醒类规则（class: reminder）的模式由提醒与推送 › 自动规则的单选写（不提醒即关），不在这里重复。
+// 设置 › Agent ›「替我动手」（界面设计 §6.1、§9.8）：不跟来源绑定的动作类与其他规则，只切模式、选执行者，不编辑规则内容。
+// 来源规则（source_rules）在消息来源页随来源管理（§9.7），不在这里重复；
+// 提醒类规则（class: reminder）的模式由提醒与推送 › 自动规则的单选写（不提醒即关），也不在这里重复。
 // 模式、用哪个执行者（rule_executor）、在哪里做都是即改即存，旁边写「已保存」；用哪个执行者默认收起成一行。
-// 形状对应 GET /v1/rules（含 class）、PATCH /v1/rules/{id}/mode（附录 B.2）、GET /v1/packs 与 GET /v1/audit/events（§14.8）。
-// 谁能切、切到什么、观察记录怎么产生都由服务端判定；被拒绝时模式保持原值。
 // 以你的身份运行的规则（runner=main_session）另可覆盖在哪里做：写 /settings/policy 的 main_session_launch.by_rule，
 // by_harness 原样带回；没覆盖就沿用执行者所属 Agent 的设置（§13.6）。策略文档与本页其他卡片共用（pol、save），版本号不各记一份。
 
-interface Rule { key: string; pack: string; group: string; id: string; mode: string; class?: "reminder" | "action"; runner?: string }
 interface Launch { by_harness?: Record<string, string>; by_rule?: Record<string, string> }
-interface Pack { name: string; description?: string }
-interface Observed { seq: number; object: string; at: string; reason?: string; payload?: { would_do?: unknown } }
-
-const WEEK = 7 * 24 * 3600 * 1000;
-const observed = (key: string) => "/audit/events?" + new URLSearchParams({ type: "rule.observed", actor: "rule:" + key, limit: "500" });
-
-function Line({ e }: { e: Observed }) {
-  const t = useT(strings);
-  const raw = useRaw();
-  const title = useItemTitle(e.object);
-  return (
-    <li>
-      {t.observed(title, new Date(e.at).toLocaleString(locale()))}
-      {raw && <code className="raw-id">{`#${e.seq} ${e.reason ?? ""} ${JSON.stringify(e.payload?.would_do ?? null)}`}</code>}
-    </li>
-  );
-}
-
-/** 试运行的规则：本周本来会做几次，点开是一句话列表。 */
-function Trial({ rule, name }: { rule: Rule; name: string }) {
-  const t = useT(strings);
-  const { api } = useSession();
-  const [events, setEvents] = useState<Observed[] | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    api.get<{ events: Observed[] }>(observed(rule.key)).then((r) => setEvents(r.events), setError);
-  }, [api, rule.key]);
-  if (error != null) return <ErrorNote error={error} />;
-  if (!events) return null;
-  const week = events.filter((e) => Date.now() - new Date(e.at).getTime() < WEEK);
-  return (
-    <>
-      <button type="button" className="quiet" aria-expanded={open} disabled={!week.length} onClick={() => setOpen(!open)}>
-        {open ? t.hide : t.week(week.length)}
-      </button>
-      {open && (
-        <ul aria-label={t.observations(name)} className="sub-list">
-          {[...week].reverse().map((e) => <Line key={e.seq} e={e} />)}
-        </ul>
-      )}
-    </>
-  );
-}
-
-function Modes({ id, name, value, onChange }: { id: string; name: string; value: string; onChange: (m: string) => void }) {
-  const lang = useLang();
-  const t = useT(strings);
-  return (
-    <fieldset className="seg-radio" role="radiogroup" aria-label={t.mode(name)}>
-      {RULE_MODE.map((m) => (
-        <label key={m}>
-          <input type="radio" name={"mode-" + id} value={m} checked={value === m} onChange={() => onChange(m)} />
-          {entryOf(lang, "ruleMode", m)?.label ?? m}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
 
 function LaunchPick({ name, value, onChange }: { name: string; value: string; onChange: (v: string) => void }) {
   const t = useT(strings);
@@ -91,36 +27,19 @@ function LaunchPick({ name, value, onChange }: { name: string; value: string; on
 }
 
 export function AutoAct({ pol, save }: { pol: Doc; save: Save }) {
-  const { api } = useSession();
   const lang = useLang();
-  const raw = useRaw();
   const t = useT(strings);
-  const [rules, setRules] = useState<Rule[] | null>(null);
-  const [packs, setPacks] = useState<Pack[]>([]);
-  const [error, setError] = useState<unknown>(null);
-  const [saved, setSaved] = useState<string | null>(null); // 即改即存：刚存好的那条规则旁短暂写「已保存」
+  const hint = useT(ruleStrings).hint;
+  const rules = useRules();
   const ruleExecutors = (pol.rule_executor ?? {}) as Record<string, string>;
   const launch = pol.main_session_launch as Launch | undefined;
-
-  const load = useCallback(async () => {
-    try {
-      setRules((await api.get<{ rules: Rule[] }>("/rules")).rules);
-      setError(null);
-    } catch (e) {
-      setRules(null);
-      setError(e);
-    }
-  }, [api]);
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => { api.get<{ packs: Pack[] }>("/packs").then((r) => setPacks(r.packs), () => setPacks([])); }, [api]);
 
   async function write(key: string, body: unknown) {
     try {
       await save("policy", body);
-      setError(null);
-      setSaved(key);
+      rules.setNote({ key });
     } catch (e) {
-      setError(e); // 选择框的值仍是服务端未改动的原值
+      rules.setNote({ key, error: e }); // 选择框的值仍是服务端未改动的原值
     }
   }
   function setExecutor(key: string, id: string) {
@@ -136,55 +55,28 @@ export function AutoAct({ pol, save }: { pol: Doc; save: Save }) {
     return write(r.key, { main_session_launch: { by_harness: launch?.by_harness ?? {}, by_rule } });
   }
 
-  async function setMode(r: Rule, mode: string) {
-    try {
-      const next = await api.patch<Rule>(`/rules/${encodeURIComponent(r.key)}/mode`, { mode });
-      setRules((l) => l!.map((x) => (x.key === r.key ? { ...x, ...next } : x)));
-      setError(null);
-      setSaved(r.key);
-    } catch (e) {
-      setError(e); // 单选的值仍是 r.mode，即服务端未改动的原模式
-    }
-  }
-  // 规则名：词表按「包/规则 id」查；查不到时用包的说明。
-  const nameOf = (r: Rule) => entryOf(lang, "rule", `${r.pack}/${r.id}`)?.label ?? packs.find((p) => p.name === r.pack)?.description ?? r.id;
-  const groupOf = (r: Rule) => r.class ?? "other";
+  const shown = (rules.rules ?? []).filter((r) => r.group !== SOURCE_RULES);
   const groups = (["action", "other"] as const)
-    .map((g) => ({ g, list: (rules ?? []).filter((r) => groupOf(r) === g) }))
+    .map((g) => ({ g, list: shown.filter((r) => (r.class ?? "other") === g) }))
     .filter((x) => x.list.length);
 
   return (
     <>
-      {error != null && <ErrorNote error={error} />}
-      {!rules && error == null && <Skeleton shape="card" label={t.loading} />}
-      {rules && !groups.length && <EmptyState title={t.none} />}
+      {rules.error != null && <ErrorNote error={rules.error} />}
+      {!rules.rules && rules.error == null && <Skeleton shape="card" label={t.loading} />}
+      {rules.rules && !groups.length && <EmptyState title={t.none} />}
       {groups.map(({ g, list }) => (
         <section key={g} aria-label={t.groups[g]} className="panel" id={"auto-" + g}>
           <h2>{t.groups[g]}</h2>
           <ul className="rows">
-            {list.map((r) => {
-              const name = nameOf(r);
-              return (
-                <li key={r.key} className="rule" id={"rule-" + r.key}>
-                  <div>
-                    <strong>{name}</strong>
-                    <p className="sub">
-                      {entryOf(lang, "ruleGroup", r.group)?.label ?? r.group}
-                      {raw && <code className="raw-id">{r.key}</code>}
-                    </p>
-                    {r.mode === "observe" && <Trial rule={r} name={name} />}
-                    {r.runner && <ExecutorPick collapsed runner={r.runner as Runner} value={ruleExecutors[r.key] ?? ""} onChange={(id) => void setExecutor(r.key, id)} />}
-                    {r.runner === "main_session" && <LaunchPick name={name} value={launch?.by_rule?.[r.key] ?? ""} onChange={(v) => void setRuleLaunch(r, v)} />}
-                  </div>
-                  <div>
-                    <Modes id={r.key} name={name} value={r.mode} onChange={(m) => void setMode(r, m)} />
-                    {saved === r.key && <span role="status" className="saved-note">{t.saved()}</span>}
-                  </div>
-                </li>
-              );
-            })}
+            {list.map((r) => (
+              <RuleRow key={r.key} r={r} rules={rules} sub={entryOf(lang, "ruleGroup", r.group)?.label ?? r.group}>
+                {r.runner && <ExecutorPick collapsed runner={r.runner as Runner} value={ruleExecutors[r.key] ?? ""} onChange={(id) => void setExecutor(r.key, id)} />}
+                {r.runner === "main_session" && <LaunchPick name={rules.nameOf(r)} value={launch?.by_rule?.[r.key] ?? ""} onChange={(v) => void setRuleLaunch(r, v)} />}
+              </RuleRow>
+            ))}
           </ul>
-          <p className="sub">{t.hint}</p>
+          <p className="sub">{hint}</p>
         </section>
       ))}
     </>
