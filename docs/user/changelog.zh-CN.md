@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **目标新增持续推进模式（攻坚模式），推进直到达成。** 除了原有的定期巡检（`watch`），把事项升为目标时现在可选「持续推进（`drive`）」模式：按你填写的达成条件（`--until`）一轮接一轮推进，直到验证达成后再交回给你验收。内核通过单次接力定时控制每轮节奏，支持轮次上限、冷却间隔、空转止损、显式 `wait_until` 等待、单飞与在途委派门控、跨轮会话复用（执行者支持 resume 时自动续接，失效回退新会话）以及跨机执行者对等回报；目标页同步提供实时推进状态条、轮次进度、下次唤醒倒计时、纠偏/停止、立即运行与暂停/恢复控制（命令行：`apa item promote <id> --mode drive --until …`）。详见 `CHANGELOG.md` 的 0.2.12 一节。
+- **优化每日对话回看出厂默认提示词。** 同步更新中英文 `daily-review` 默认提示词模板，建新建议前先核对账本未完结事项，使回看结论更聚焦准确。详见 `CHANGELOG.md` 的 0.2.12 一节。
 - **每日对话回看独立为内置定期功能，与每日简报、周复盘并列。** 每日对话回看不再放在“消息来源”的处理方式或“设置 › 来源处理”里，而是独立展示在**定时安排**页（`/briefs/schedule`，接口 `/settings/daily-review`、`GET /daily-review`、`POST /daily-review/run`）。确认带对话导出器（`conversation_export`）的 Agent 声明后默认自动开启，无需再到来源页手动点开启；`conversation.window` 按事件类型自动进入每日回看队列。删除旧的“每批 20 条（`max_batch`）”限制：每天到点只起一次回看，由 Agent 调用 `apa source daily-queue`（`apa_source_daily_queue`）按页读完当天全部窗口、逐条落账，最后合并推送一次汇总（中途异常或超时已落账的不丢失，未处理的下次续读）。回看提示词像每日简报一样在定时安排页开放查看、编辑与恢复默认。详见 `CHANGELOG.md` 的 0.2.11 一节。
 - **外部运行断线重连与显式重附着。** 启动返回 `not_started` 且声明了 `headless.await` 时，APA 会退避核验并继续等待而不是直接判失败；已脱离、失败、中断或超时的后台运行可通过 `apa run reattach`（`POST /runs/{id}/reattach`）显式重新打开并继续等待结果。
 - **外部 PR 合并/关闭通知分诊优化与 Web 验收依据传递。** `triage-screen` 区分外部开源项目的 PR 合并/关闭通知与本人负责的事项；在 Web 端验收通过时向对应的委派传递完成依据。详见 `CHANGELOG.md` 的 0.2.11 一节。

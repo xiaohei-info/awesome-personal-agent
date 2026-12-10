@@ -2,6 +2,24 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.2.12
+
+Compared with 0.2.11:
+
+### Goal drive mode
+
+- **Continuous goal drive mode (#656).** Goals now support two modes: periodic `watch` (existing default) and continuous `drive`, which pushes a goal forward round by round until its completion condition (`until`) is met and verified. Drive mode adds a kernel-controlled one-shot relay timer with configurable round caps (`max_rounds`), cooldown (`cooldown_sec`), idle stop-loss, explicit `wait_until` scheduling, single-flight and waiting-delegation gates, cross-round session reuse (`headless.resume` with automatic fresh-session fallback), project checkout working-directory support (`cwd_mode`), and full remote-executor parity. When the condition is verified, APA hands the goal back for owner acceptance (`needs_input`).
+- **CLI and Web UI for drive mode (#656).** `apa item promote` adds `--mode`, `--until`, `--max-rounds`, `--cooldown`, `--cwd`, and `--start-now`; the Goal page adds a `watch` / `drive` mode switch, required completion condition validation, and a live drive status bar with round progress, countdown/next wakeup, steer/stop controls, run-now, pause/resume, and verification results.
+
+### Daily conversation review
+
+- **Refined built-in daily review prompt (#655).** Updated the default Chinese and English `daily-review` prompt templates to check existing ledger items before proposing new ones and keep review output concise and focused.
+
+### Upgrade notes
+
+- No ledger structure change (still version 22) and no database migration.
+- Existing `watch` goals continue working unchanged; no plugin reinstall is required.
+
 ## 0.2.11
 
 Compared with 0.2.10:
