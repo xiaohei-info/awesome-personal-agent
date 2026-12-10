@@ -763,6 +763,10 @@ func TestNextReturnsOriginSessionOnWakeRoute(t *testing.T) {
 	if body1["origin_session"] != "th_origin_9" || body1["text"] == "" {
 		t.Fatalf("first delivery missing origin_session or text: %v", body1)
 	}
+	// 承接类别随领取现算（决定 137）：这条委派查不到发起方，按知会；开标签带同一个 act。
+	if text, _ := body1["text"].(string); body1["act"] != "inform" || !strings.Contains(text, `act="inform"`) {
+		t.Fatalf("wake-route claim carries act: %v", body1)
+	}
 	rec2 := e.do("GET", "/v1/deliveries/next", "", dlg)
 	var body2 map[string]any
 	if err := json.Unmarshal(rec2.Body.Bytes(), &body2); err != nil || rec2.Code != 200 {

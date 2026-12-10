@@ -180,13 +180,15 @@ const (
 )
 
 // DeliveryEntry 是来源处理结论里的一条：要你定指向建议（Item），知道一下指向来源事件（Event）。
-// 投递时只记种类、对象与标题；State 在读取时按对象现状现算，不落账。
+// 投递时只记种类、对象、标题与建议所在项目；State 在读取时按对象现状现算，不落账。
 type DeliveryEntry struct {
 	Kind  string `json:"kind"`
 	Item  string `json:"item,omitempty"`
 	Event string `json:"event,omitempty"`
 	Title string `json:"title"`
-	State string `json:"state,omitempty"`
+	// Project 是建议在投递时所在的项目 id（推送给 Agent 的备查里带上，决定 137）；没有项目或早先的结论为空。
+	Project string `json:"project,omitempty"`
+	State   string `json:"state,omitempty"`
 }
 
 // Injection 记录注入到哪个会话；注入不等于送达。

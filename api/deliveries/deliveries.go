@@ -1,6 +1,6 @@
 // Package deliveries 是投递领取协议的 HTTP 路由（附录 B.2，设计 §10.3、§14.2）：
 //
-//	GET  /deliveries/next?wait=      长轮询领取（带租约）；唤醒路由的响应另带 text：推进主会话的整段文字（kernel/inject）
+//	GET  /deliveries/next?wait=      长轮询领取（带租约）；唤醒路由的响应另带 act（承接类别）与 text：推进主会话的整段文字（kernel/inject）
 //	POST /deliveries/{id}/ack        送达回报（带版本号与外部消息 ref）
 //	POST /deliveries/{id}/fail       失败回报（内核退避重试，超限退回 Web 未读）
 //	GET  /deliveries/unread?class=   Web 未读（查看）
@@ -113,21 +113,31 @@ func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principa
 	}
 	deadline := clock.Now().Add(time.Duration(min(wait, MaxWait)) * time.Second)
 	for {
-		var d *domain.Delivery
+		var (
+			d   *domain.Delivery
+			act string
+		)
+		agent := p.Caller.Kind == auth.Worker || p.Caller.Kind == auth.Delegate
 		if err := h.st.Update(r.Context(), func(tx *store.Tx) (err error) {
 			if d, err = h.q.Claim(tx, rt); err != nil || d == nil {
 				return err
+			}
+			if agent { // 承接类别在领取时由触达现算，不落账（§7.4，决定 137）
+				if act, err = attention.Act(tx, *d); err != nil {
+					return err
+				}
 			}
 			return wake.Lease(tx, p.Caller, *d, clock.Now()) // 租约只供观测（§13.6）
 		}); err != nil {
 			return err
 		}
 		if d != nil {
-			if p.Caller.Kind == auth.Worker || p.Caller.Kind == auth.Delegate { // 唤醒路由：推进主会话的整段文字由内核渲染，插件原样注入（§11.6）
+			if agent { // 唤醒路由：推进主会话的整段文字由内核渲染，插件原样注入（§11.6）
 				return core.WriteJSON(w, http.StatusOK, struct {
 					*domain.Delivery
+					Act  string `json:"act"`
 					Text string `json:"text"`
-				}{d, inject.PushText(*d)})
+				}{d, act, inject.PushText(*d, act)})
 			}
 			return core.WriteJSON(w, http.StatusOK, d)
 		}
