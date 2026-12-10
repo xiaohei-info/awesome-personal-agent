@@ -254,9 +254,15 @@ func TestFlowMaterialHosted(t *testing.T) {
 			t.Fatal("agents check 之后应生成修正登记事项（needs_input）")
 		}
 		eq(t, "修正事项阶段", f.itemShow(fix.(string))["phase"], "needs_input")
-		after := decode[struct {
-			Content string `json:"content"`
-		}](t, f.webOK("GET", "/agents-md?repo="+rp.origin, "", http.StatusOK)).Content
+		var after string
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			after = decode[struct {
+				Content string `json:"content"`
+			}](t, f.webOK("GET", "/agents-md?repo="+rp.origin, "", http.StatusOK)).Content
+			if !strings.Contains(after, "docs/other.md") {
+				break
+			}
+		}
 		if strings.Contains(after, "docs/other.md") {
 			t.Errorf("索引应随之重新渲染，不再列出已删除的路径: %s", after)
 		}
