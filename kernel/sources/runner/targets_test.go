@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,6 +249,37 @@ func TestQuarantinedUsesPartialIndex(t *testing.T) {
 			if detail == "SCAN source_target" {
 				t.Errorf("plan scans the table: %s", detail)
 			}
+		}
+		return r.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Review Major #4: Held, read in the transaction of every item that ends (closure fingerprints), goes through the
+// partial index sources_runner_event_item in seq order: no table scan, no temporary sort.
+func TestHeldUsesItemIndex(t *testing.T) {
+	st := queueStore(t, 3)
+	if err := st.View(bg, func(tx *store.Tx) error {
+		r, err := tx.Query("EXPLAIN QUERY PLAN SELECT seq, "+eventCols+" FROM sources_runner_event "+heldWhere+" ORDER BY seq",
+			"itm_1", string(domain.DispositionProposed), string(domain.DispositionAttached))
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		var plan []string
+		for r.Next() {
+			var id, parent, unused int64
+			var detail string
+			if err := r.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
+			plan = append(plan, detail)
+		}
+		p := strings.Join(plan, "; ")
+		t.Logf("Held plan: %s", p)
+		if !strings.Contains(p, "INDEX sources_runner_event_item") || strings.Contains(p, "TEMP B-TREE") {
+			t.Errorf("Held plan %s, want the item index without a temporary sort", p)
 		}
 		return r.Err()
 	}); err != nil {

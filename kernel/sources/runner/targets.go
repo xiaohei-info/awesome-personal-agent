@@ -47,8 +47,9 @@ const (
 	RestoredByOwner = "owner"
 )
 
-// targetsMigration is sources_runner v11 (ledger structure version 26, W29): the subject version of a source event and
-// the source targets.
+// targetsMigration is sources_runner v11 (ledger structure version 26, W29): the subject version of a source event,
+// the source targets, and the partial index of events held by an item (Held, read when every item ends to record its
+// closure fingerprints, §9.3).
 var targetsMigration = store.Migration{
 	Version: 11, Ledger: 26, Name: "ledger-v26-event-version-source-target",
 	SQL: `ALTER TABLE sources_runner_event ADD COLUMN version TEXT NOT NULL DEFAULT '';
@@ -64,7 +65,8 @@ CREATE TABLE source_target (
 	updated_at  TEXT NOT NULL,
 	PRIMARY KEY (source, target)
 ) WITHOUT ROWID;
-CREATE INDEX source_target_probe ON source_target(probe_after) WHERE state = 'quarantined';`,
+CREATE INDEX source_target_probe ON source_target(probe_after) WHERE state = 'quarantined';
+CREATE INDEX sources_runner_event_item ON sources_runner_event(item, seq) WHERE item <> '';`,
 }
 
 // TargetRow is one row of source_target.

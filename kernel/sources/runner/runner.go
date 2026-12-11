@@ -1364,9 +1364,13 @@ func Attachments(tx *store.Tx, item string) ([]Attachment, error) {
 	return querySeq(tx, `WHERE disposition = ? AND item = ? ORDER BY seq`, string(domain.DispositionAttached), item)
 }
 
+// heldWhere reads an item's events through the partial index sources_runner_event_item: item <> '' lets the planner
+// use it (an empty item holds nothing), and the index's seq gives the order without a sort.
+const heldWhere = `WHERE (item = ? AND item <> '' AND disposition IN (?, ?))`
+
 // Held 按落盘顺序返回事项名下的全部来源事件：指向它的建议来源与挂靠消息，加上 also 里列出的（建议的 sources 可能含已不指向它的旧记录）。
 func Held(tx *store.Tx, item string, also []string) ([]domain.SourceEvent, error) {
-	where, args := `WHERE (item = ? AND disposition IN (?, ?))`, []any{item, string(domain.DispositionProposed), string(domain.DispositionAttached)}
+	where, args := heldWhere, []any{item, string(domain.DispositionProposed), string(domain.DispositionAttached)}
 	if len(also) > 0 {
 		where += ` OR id IN (?` + strings.Repeat(`,?`, len(also)-1) + `)`
 		for _, id := range also {

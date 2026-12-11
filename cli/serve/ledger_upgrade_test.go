@@ -471,4 +471,15 @@ func TestUpgrade25To26AddsSourceFacts(t *testing.T) {
 	if got := scalar(t, s, "SELECT phase FROM items WHERE id = 'i25'"); got != "done" {
 		t.Errorf("item rewritten: %v", got)
 	}
+	// The partial index of events held by an item is the same after the upgrade as on a new ledger.
+	const itemIndex = "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'sources_runner_event_item'"
+	fresh, err := store.Open(t.TempDir(), full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	up, want := scalar(t, s, itemIndex), scalar(t, fresh, itemIndex)
+	if up == nil || up != want {
+		t.Errorf("sources_runner_event_item after the upgrade %v, on a new ledger %v", up, want)
+	}
 }
