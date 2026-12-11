@@ -15,6 +15,7 @@ import { PROJECT_STATUS } from "../../app/ids";
 import { Pick, Val } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { GuidelineCard } from "./GuidelineCard";
+import { Automation } from "./Automation";
 
 // 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、
 // GET /v1/executors、PUT /v1/settings/projects/{id}/allowed-executors（附录 B.2；body 带 executors 与 match）。
@@ -154,6 +155,7 @@ function ProjectDetail() {
         <EditForm key={p.id + p.name} p={p} onSaved={setP} />
         {!inbox && <Repos p={p} onChange={setP} />}
         <Executors p={p} onSaved={setP} />
+        {!inbox && <Automation key={p.id + JSON.stringify(p.allowed_executors)} p={p} />}
       </Disclosure>
     </main>
   );
