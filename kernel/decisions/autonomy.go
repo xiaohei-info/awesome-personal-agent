@@ -149,13 +149,21 @@ func Route(a domain.AskInput, pol policy.Policy, s Scope) Routed {
 }
 
 // Summary renders the autonomy policy for a reader (§11.6 item 9): the effective rows at the global layer, intersected
-// with the reader's permission card (nil: no card layer), followed by the supplement. Session standing instructions and
+// with the reader's permission card (nil: no card layer), followed by the supplement. A card that opens "Decide for me"
+// only in some projects lists the automatic rows as automatic in those projects, not as closed. Session standing instructions and
 // the source batch and daily review prompts carry it.
 func Summary(pol policy.Policy, card *policy.Card, now time.Time) string {
 	all := EffectiveAll(pol, Scope{Card: card, Now: now})
+	var limited []string // "Decide for me" open only in some projects: an automatic row is automatic there, not closed
+	if card != nil && card.Allows(policy.GroupDecide, now) {
+		limited = card.DecideProjects
+	}
 	rows := make([]inject.AutonomyRow, len(all))
 	for i, r := range all {
 		rows[i] = inject.AutonomyRow{Row: string(r.Row), Auto: r.Value == policy.AutonomyAuto, CardClosed: r.Basis.CardClosed}
+		if r.Basis.CardClosed && len(limited) > 0 {
+			rows[i].Auto, rows[i].CardClosed, rows[i].Projects = true, false, limited
+		}
 	}
 	return inject.AutonomyText(rows, pol.Autonomy.Supplement)
 }

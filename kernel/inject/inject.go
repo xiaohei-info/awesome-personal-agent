@@ -277,23 +277,27 @@ func holds(tag string, card policy.Card, now time.Time) bool {
 }
 
 // AutonomyRow is one row of the autonomy summary: the row (an autonomy row class), whether it is decided without asking
-// for this reader, and whether the reader's permission card turned an automatic row into the user's.
+// for this reader, whether the reader's permission card turned an automatic row into the user's, and, for an automatic
+// row, the projects the card limits deciding for the user to (empty: no limit).
 type AutonomyRow struct {
 	Row        string
 	Auto       bool
 	CardClosed bool
+	Projects   []string
 }
 
 // AutonomyText is the autonomy policy summary appended after the standing instructions and to batch prompts (§11.6
-// item 9, Decision 138): the autonomy template with the automatic rows, the rows the user decides, the rows the reader's
-// card closes, and the user's supplement. A template line whose placeholder has nothing to show is left out. The policy
+// item 9, Decision 138): the autonomy template with the automatic rows, the automatic rows the reader's card limits to
+// some projects, the rows the user decides, the rows the reader's card closes, and the user's supplement. A template line whose placeholder has nothing to show is left out. The policy
 // is the user's own setting, not material, so it is not wrapped; the supplement passes through Defuse.
 func AutonomyText(rows []AutonomyRow, supplement string) string {
-	var auto, owner, card []string
+	var auto, owner, card, limited, projects []string
 	for _, r := range rows {
 		switch {
 		case r.CardClosed:
 			card = append(card, r.Row)
+		case r.Auto && len(r.Projects) > 0:
+			limited, projects = append(limited, r.Row), r.Projects
 		case r.Auto:
 			auto = append(auto, r.Row)
 		default:
@@ -301,7 +305,7 @@ func AutonomyText(rows []AutonomyRow, supplement string) string {
 		}
 	}
 	vals := map[string]string{"auto": strings.Join(auto, ", "), "owner": strings.Join(owner, ", "), "card": strings.Join(card, ", "),
-		"supplement": Defuse(strings.TrimSpace(supplement))}
+		"limited": strings.Join(limited, ", "), "projects": strings.Join(projects, ", "), "supplement": Defuse(strings.TrimSpace(supplement))}
 	var b strings.Builder
 	lines := strings.Split(strings.TrimSpace(Template(Autonomy)), "\n")
 	for i, l := range lines {
@@ -317,7 +321,8 @@ func AutonomyText(rows []AutonomyRow, supplement string) string {
 		if i+1 < len(lines) && lines[i+1] == "{supplement}" && vals["supplement"] == "" {
 			continue // the supplement's heading goes with it
 		}
-		b.WriteString(fill(l, "auto", vals["auto"], "owner", vals["owner"], "card", vals["card"], "supplement", vals["supplement"]) + "\n")
+		b.WriteString(fill(l, "auto", vals["auto"], "owner", vals["owner"], "card", vals["card"], "limited", vals["limited"],
+			"projects", vals["projects"], "supplement", vals["supplement"]) + "\n")
 	}
 	return "\n" + b.String()
 }

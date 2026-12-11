@@ -42,9 +42,11 @@ func autonomyView(tx *store.Tx) (map[string]any, error) {
 		return nil, err
 	}
 	now := clock.Now()
-	var closed []string // Agents whose card does not open "Decide for me" (§14.5): every automatic row asks the owner for them
+	// Agents whose card does not open "Decide for me" at all (§14.5): every automatic row asks the owner for them. A card
+	// that opens it only in some projects is not listed: in those projects its automatic rows are decided.
+	closed := []string{}
 	for agent, c := range pol.AgentCards {
-		if !authz.DecideOpen(c, "", now) {
+		if !c.Allows(kpolicy.GroupDecide, now) {
 			closed = append(closed, agent)
 		}
 	}

@@ -39,6 +39,20 @@ func (e *env) injections() []injectionRow {
 	return out.Injections
 }
 
+// agentToken is a delegate key of the Agent declaration agent (its permission card is keyed by it).
+func (e *env) agentToken(agent string) func(*http.Request) {
+	e.t.Helper()
+	var secret string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, s, err := e.auth.Issue(tx, auth.Spec{Kind: auth.Delegate, AgentID: agent, Harness: "h"})
+		secret = s
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+secret) }
+}
+
 func (e *env) instructions(mod func(*http.Request)) string {
 	e.t.Helper()
 	rec := e.do("GET", "/v1/instructions", "", mod)
@@ -163,6 +177,26 @@ func TestInstructionsCarryAutonomy(t *testing.T) {
 	if !strings.HasPrefix(got, "# APA (standing instructions)") || !strings.HasSuffix(got, "\n评审任务书必读 AGENTS.md\n") ||
 		!strings.Contains(got, "your card does not allow deciding for the user: owner.accept.review, owner.close") {
 		t.Fatalf("the default card does not open deciding: the automatic rows ask the user, supplement last: %q", got)
+	}
+	// A card that opens "Decide for me" only in some projects: the automatic rows are automatic there, not closed.
+	limited := e.agentToken("agent_p")
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "test", func(p *policy.Policy) error {
+			if p.AgentCards == nil {
+				p.AgentCards = map[string]policy.Card{}
+			}
+			c := policy.DefaultCard().With(policy.GroupDecide)
+			c.DecideProjects = []string{"prj_a"}
+			p.AgentCards["agent_p"] = c
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.instructions(limited); strings.Contains(got, "your card does not allow") ||
+		!strings.Contains(got, "only in the projects your card allows deciding for the user (prj_a); elsewhere the user decides: owner.accept.review, owner.close") {
+		t.Fatalf("project-limited card: %q", got)
 	}
 	set("CUSTOM", policy.Autonomy{Preset: policy.PresetFull})
 	if got := e.instructions(agent); !strings.HasPrefix(got, "CUSTOM\n\nThe user's autonomy policy") {
