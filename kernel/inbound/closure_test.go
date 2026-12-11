@@ -63,6 +63,25 @@ func TestClosedSubjectVersionIsNotRaisedAgain(t *testing.T) {
 		t.Fatalf("proposal.suppressed: %+v", suppressed)
 	}
 
+	// Review Major #3: a suppressed re-raise is not a judge's ignore; restoring the backlog leaves it ignored.
+	from, to := time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		p, err := PreviewRestore(tx, from, to, "src_t")
+		if err == nil && p.Matched != 0 {
+			t.Errorf("restore preview matches a suppressed re-raise: %+v", p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.do(owner, CmdBacklogRestore, "", map[string]any{"from": from, "to": to, "source": "src_t"})
+	if err != nil || restored(r) != 0 {
+		t.Fatalf("restore: %s %v", r.Value, err)
+	}
+	if x := e.events("src_t")[1]; x.Disposition != domain.DispositionIgnored {
+		t.Errorf("restore put a suppressed re-raise back: %+v", x)
+	}
+
 	e.now = e.now.Add(items.ClosureCooldown + time.Hour)
 	e.emit("src_t", "ticket", ev("t5", "ticket.labeled", "login 500", map[string]any{"correlation_keys": keys, "version": "v1"}))
 	if last := e.events("src_t")[4]; last.Disposition != domain.DispositionProposed {
