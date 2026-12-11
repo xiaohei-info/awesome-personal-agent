@@ -9,7 +9,7 @@ import (
 )
 
 const askScript = preamble + `
-$APA ask "$ITEM" --question 选哪个 --option A=甲 --option B=乙 --resume-note RN-1 > "$OUT/ask.out" 2>&1; rc ask
+$APA ask "$ITEM" --class owner.tradeoff --question 选哪个 --option A=甲 --option B=乙 --resume-note RN-1 > "$OUT/ask.out" 2>&1; rc ask
 `
 
 // askAndStop 建 tag 事项，等运行者用 apa ask 提交带 resume_note 的决策请求并结束；返回事项与第一次运行。

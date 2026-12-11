@@ -166,9 +166,8 @@ func (e *Env) AskDecision(title string) string {
 	if r.Code != 0 || json.Unmarshal([]byte(r.Stdout), &m) != nil || m.ID == "" {
 		e.fatal("item add %s: %d %s %s", title, r.Code, r.Stdout, r.Stderr)
 	}
-	if r := e.Apa(e.WRK, "", "ask", m.ID, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A"); r.Code != 0 {
-		e.fatal("ask: %d %s %s", r.Code, r.Stdout, r.Stderr)
-	}
+	// 本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2）：档位放开的 Agent 能代答，没开的得 23。
+	e.webOK("POST", "/v1/items/"+m.ID+"/ask", `{"ask":{"question":"选哪个方案","recommend":"A","options":[{"id":"A","label":"方案A"},{"id":"B","label":"方案B"}]}}`, 200)
 	return m.ID
 }
 

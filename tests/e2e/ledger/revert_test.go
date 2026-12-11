@@ -14,7 +14,10 @@ func TestFlowAgentRevert(t *testing.T) {
 	e := setup(t)
 	target := addTask(t, e, "original-title")
 	decided := addTask(t, e, "needs-a-call", "--assignee", "work-host.cli")
-	ok(t, e.Apa(e.WRK, "", "ask", decided, "--question", "ship it?", "--option", "yes=Yes", "--option", "no=No"), "ask")
+	// 本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2）：下面由 Agent 代答再撤回。
+	if r := e.Web("POST", "/v1/items/"+decided+"/ask", `{"ask":{"question":"ship it?","options":[{"id":"yes","label":"Yes"},{"id":"no","label":"No"}]}}`); r.Code != 200 {
+		t.Fatalf("ask: %d %s", r.Code, r.Body)
+	}
 	before := audit(t, e, "")           // 只取一次：异步事件可能在两次读取之间追加，分别取长度和元素会越界
 	cursor := before[len(before)-1].Seq // 上次访问：此后才是"新变更"
 

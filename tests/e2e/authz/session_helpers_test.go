@@ -53,7 +53,10 @@ func (k *kit) decision(project, question string, tags ...string) string {
 		args = append(args, "--tags", strings.Join(tags, ","))
 	}
 	id := k.idOf("item add", k.Apa(k.DEL, "", args...))
-	k.expect("ask", k.Apa(k.WRK, "", "ask", id, "--question", question, "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A", "--free-text"), 0)
+	// 本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2）：这些用例测的是代答边界。
+	body, _ := json.Marshal(map[string]any{"ask": map[string]any{"question": question, "recommend": "A", "free_text": true,
+		"options": []map[string]string{{"id": "A", "label": "方案A"}, {"id": "B", "label": "方案B"}}}})
+	k.webOK("POST", "/v1/items/"+id+"/ask", string(body), 200)
 	return id
 }
 

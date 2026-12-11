@@ -74,7 +74,7 @@ $APA report "$ITEM" --outcome done --summary 任务型完成 --link https://exam
 		f.mode("summary-only", preamble+`
 $APA report "$ITEM" --outcome progress --summary 写目标 > "$OUT/target_report.out" 2>&1; rc target_report
 $APA delegate --parent "$ITEM" --assignee work-host.cli --title 运行建的子事项 > "$OUT/sub.out" 2>&1; rc sub_delegate
-$APA ask "$ITEM" --question 要继续吗 --option A=是 --option B=否 --deadline 2099-01-01T00:00:00Z > "$OUT/timer_ask.out" 2>&1; rc timer_ask
+$APA ask "$ITEM" --class owner.tradeoff --question 要继续吗 --option A=是 --option B=否 --deadline 2099-01-01T00:00:00Z > "$OUT/timer_ask.out" 2>&1; rc timer_ask
 $APA report `+unrelated+` --outcome progress --summary 越界 > /dev/null 2>&1; rc other_report
 $APA item transition `+unrelated+` --to done --reason 越界 --evidence 越界 > /dev/null 2>&1; rc other_transition
 $APA project create --name evil-project > /dev/null 2>&1; rc project_create

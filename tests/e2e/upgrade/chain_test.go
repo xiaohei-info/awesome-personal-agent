@@ -523,7 +523,8 @@ func (r *run) newDecision(title string) string {
 	// 2026-11-20：直接新建为进行中的事项是二档（立项），夹具里的 delegate 不归属任何 Agent、只整理；由本人在 Web 建。
 	body, _ := json.Marshal(map[string]any{"kind": "task", "title": title, "phase": "open"})
 	id := decode[struct{ ID string }](r.t, r.mustWeb(r.session, r.csrf, "POST", "/v1/items", string(body), 201)).ID
-	r.apa(r.home, r.direct(r.del), 0, "ask", id, "--question", "选哪个", "--option", "A=甲", "--option", "B=乙", "--recommend", "A")
+	// 本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2）：夹具测的是代答按档位被拒（23）。
+	r.mustWeb(r.session, r.csrf, "POST", "/v1/items/"+id+"/ask", `{"ask":{"question":"选哪个","recommend":"A","options":[{"id":"A","label":"甲"},{"id":"B","label":"乙"}]}}`, 200)
 	return id
 }
 

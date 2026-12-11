@@ -16,7 +16,7 @@ func TestFlowDecisionTimeout(t *testing.T) {
 
 	deadline := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
 	id := f.task("tmo-2", "acc-work")
-	if r := f.Apa(f.WRK, "", "ask", id, "--question", "选哪个", "--option", "A=甲", "--option", "B=乙", "--deadline", deadline, "--default-on-timeout", "A"); r.Code != 2 {
+	if r := f.Apa(f.WRK, "", "ask", id, "--class", "owner.tradeoff", "--question", "选哪个", "--option", "A=甲", "--option", "B=乙", "--deadline", deadline, "--default-on-timeout", "A"); r.Code != 2 {
 		t.Fatalf("带 --default-on-timeout 的 ask 应为用法错误（2）: %d %s%s", r.Code, r.Stdout, r.Stderr)
 	}
 	f.ask(id, "--deadline", deadline)

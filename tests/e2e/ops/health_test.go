@@ -178,7 +178,7 @@ event_rules:
 	step(t, "造出：投递积压", func(t *testing.T) {
 		f.webOK("PUT", "/settings/policy", `{"disturb":{"routes":{"brief":"web","decision":"acc-chan","health":"web","reminder":"web","wake":"web"},"merge_window_sec":0,"remind_on_deadline":false}}`, http.StatusOK)
 		id := f.task("HLT 需要决策", "x-plain")
-		f.apa(f.WRK, 0, "ask", id, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
+		f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
 		f.waitFor("投递积压进入健康视图", 30*time.Second, func() bool { return !f.health().sig("delivery_backlog").OK })
 	})
 

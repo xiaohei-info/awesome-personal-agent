@@ -3,6 +3,7 @@
 package authz
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -17,14 +18,25 @@ func TestFlowDecisionAnswer(t *testing.T) {
 		return k.idOf("item add", k.Apa(k.DEL, "", "item", "add", "--kind", "task", "--title", title, "--phase", "open", "--assignee", workHost,
 			"--project", k.Projects["acc-work"]))
 	}
-	askBy := func(id string, extra ...string) {
-		k.expect("ask", k.Apa(k.WRK, "", append([]string{"ask", id, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A", "--free-text"}, extra...)...), 0)
+	// askBy 是本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2）：这一组用例测的是代答的边界。next 是 "选项=阶段"。
+	askBy := func(id string, next ...string) {
+		opts := []map[string]string{{"id": "A", "label": "方案A"}, {"id": "B", "label": "方案B"}}
+		for _, n := range next {
+			o, ph, _ := strings.Cut(n, "=")
+			for _, x := range opts {
+				if x["id"] == o {
+					x["next"] = ph
+				}
+			}
+		}
+		body, _ := json.Marshal(map[string]any{"ask": map[string]any{"question": "选哪个方案", "recommend": "A", "free_text": true, "options": opts}})
+		k.webOK("POST", "/v1/items/"+id+"/ask", string(body), 200)
 	}
 	pending := func() string { return k.Apa(k.OBS, "", "inbox").Stdout }
 
 	k.step("ACT-DEC-01 worker 为自己的事项提交决策请求", func(t *testing.T) {
 		id := workItem("dec-1")
-		k.expect("ask", k.Apa(k.WRK, "", "ask", id, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A", "--free-text"), 0)
+		k.expect("ask", k.Apa(k.WRK, "", "ask", id, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A", "--free-text"), 0)
 		eq(t, "阶段", k.phase(id), "needs_input")
 		a := k.ask(id)
 		if a["question"] != "选哪个方案" || a["recommend"] != "A" || a["free_text"] != true || len(a["options"].([]any)) != 2 {
@@ -34,7 +46,7 @@ func TestFlowDecisionAnswer(t *testing.T) {
 			t.Error("决策待办里没有它")
 		}
 		// 一次只有一个问题：未回答时再提一个问题被拒绝，原问题不变。
-		if r := k.Apa(k.WRK, "", "ask", id, "--question", "第二个问题", "--option", "X=x"); r.Code == 0 {
+		if r := k.Apa(k.WRK, "", "ask", id, "--class", "owner.tradeoff", "--question", "第二个问题", "--option", "X=x"); r.Code == 0 {
 			t.Error("同一事项同时存在两个问题")
 		}
 		eq(t, "原问题", k.ask(id)["question"], "选哪个方案")
@@ -53,13 +65,20 @@ func TestFlowDecisionAnswer(t *testing.T) {
 			t.Error("回答后应离开决策待办")
 		}
 		declared := workItem("dec-2b")
-		askBy(declared, "--next", "A=done")
+		askBy(declared, "A=done")
 		k.webOK("POST", "/v1/items/"+declared+"/decide", `{"choice":"A"}`, 200)
 		eq(t, "按选项声明前进", k.phase(declared), "done")
 	})
 
 	// 2026-11-20 改写（裁决 2：二档全开含回答问题）：档位放开的 Agent 替本人回答，记成 Agent 自己做的，可在 Agent 改动里按次撤回。
 	k.step("ACT-DEC-03 档位放开的 Agent 代答，可见且可按次撤回", func(t *testing.T) {
+		// Agent 带本人定的类别提的问题只限本人回答（§14.3）：档位放开的 Agent 也是 20（person_only）。
+		person := workItem("dec-3p")
+		k.expect("ask", k.Apa(k.WRK, "", "ask", person, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B"), 0)
+		if r := k.Apa(k.DEL, "", "decide", person, "--option", "B"); r.Code != 20 || !strings.Contains(r.Stdout+r.Stderr, "person_only") {
+			t.Errorf("只限本人回答的问题被 Agent 答了: %d %s%s", r.Code, r.Stdout, r.Stderr)
+		}
+		// 本人在 Web 写的问题（没有类别）照旧可以代答。
 		id := workItem("dec-3")
 		askBy(id)
 		k.expect("Agent decide", k.Apa(k.DEL, "", "decide", id, "--option", "B"), 0)

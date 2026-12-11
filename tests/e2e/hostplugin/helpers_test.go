@@ -114,13 +114,13 @@ func (f *fx) add(project, title, phase string, extra ...string) string {
 	return idOf(f.t, f.apa(f.DEL, 0, args...).Stdout)
 }
 
-// ask 用 WRK 给事项写入带两个选项的决策请求。
-func (f *fx) ask(id string, extra ...string) {
+// ask 由本人在 Web 给事项写入带两个选项的决策请求（没有类别，不是只限本人回答的，§7.2）。
+func (f *fx) ask(id string) {
 	f.t.Helper()
-	f.apa(f.WRK, 0, append([]string{"ask", id, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A"}, extra...)...)
+	f.webOK("POST", "/items/"+id+"/ask", `{"ask":{"question":"选哪个方案","recommend":"A","options":[{"id":"A","label":"方案A"},{"id":"B","label":"方案B"}]}}`, 200)
 }
 
-// decision 建一条普通待决事项并返回事项 id。
+// decision 建一条普通待决事项并返回事项 id：本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2），代答按档位判定。
 func (f *fx) decision(project, title string) string {
 	f.t.Helper()
 	id := f.add(project, title, "open")

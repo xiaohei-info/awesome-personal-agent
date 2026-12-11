@@ -159,7 +159,7 @@ func TestFlowEndpointConfig(t *testing.T) {
 		task := f.apa(f.DEL, 0, "item", "add", "--kind", "task", "--title", "epc-ask", "--phase", "open", "--assignee", "work-host.cli",
 			"--project", e.Projects["acc-work"]).Stdout
 		taskID := jsonMap(t, task)["id"].(string)
-		f.apa(e.WRK, 0, "ask", taskID, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
+		f.apa(e.WRK, 0, "ask", taskID, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
 		item := f.Web("GET", "/v1/items/"+taskID, "")
 		if strings.Contains(item.Body, `"screening_pending":true`) {
 			t.Errorf("没有端点时决策不应停在初筛中: %s", item.Body)

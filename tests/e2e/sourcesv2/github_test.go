@@ -124,7 +124,7 @@ func TestFlowSourceGithub(t *testing.T) {
 		eq(t, "接受后阶段", k.item(accepted).Phase, "open")
 		// 接受后的事项没有指派；worker 只能对自己的事项提问，先由本人（DEL 附原话）指给 work-host.cli。
 		k.apa(k.DEL, 0, "item", "update", accepted, "--assignee", "work-host.cli")
-		k.apa(k.WRK, 0, "ask", accepted, "--question", "这个 Issue 先处理哪部分", "--option", "A=先排查", "--option", "B=先回复", "--next", "A=done", "--recommend", "A", "--free-text")
+		k.apa(k.WRK, 0, "ask", accepted, "--class", "owner.tradeoff", "--question", "这个 Issue 先处理哪部分", "--option", "A=先排查", "--option", "B=先回复", "--next", "A=done", "--recommend", "A", "--free-text")
 		eq(t, "ask 后阶段", k.item(accepted).Phase, "needs_input")
 		k.until("渠道 ext 把决策发到机器人替身", func() bool {
 			for _, m := range bot.Sent() {

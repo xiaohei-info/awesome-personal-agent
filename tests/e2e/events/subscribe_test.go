@@ -162,7 +162,7 @@ func TestFlowEventSubscribe(t *testing.T) {
 	t.Run("ACT-EVT-04 只开放登记类型", func(t *testing.T) {
 		// 让账本里出现更多种类的事件：决策请求、项目与策略变化。
 		id := f.task("evt-04")
-		f.apa(f.WRK, 0, "ask", id, "--question", "选哪个", "--option", "A=甲", "--option", "B=乙", "--recommend", "A")
+		f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", "选哪个", "--option", "A=甲", "--option", "B=乙", "--recommend", "A")
 		f.webOK("PUT", "/settings/projects/"+f.Projects["acc-open"]+"/allowed-executors", `{"executors":["work-host.cli"]}`, 200)
 
 		es, _ := f.feed(f.OBS, 0)

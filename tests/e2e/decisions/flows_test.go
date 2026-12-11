@@ -107,7 +107,7 @@ func TestFlowDecisionAnswer(t *testing.T) {
 			t.Error("决策待办里没有它")
 		}
 		// 一次只有一个问题：未回答时再提一个问题被拒绝，原问题不变。
-		if r := f.Apa(f.WRK, "", "ask", id, "--question", "第二个问题", "--option", "X=x"); r.Code == 0 {
+		if r := f.Apa(f.WRK, "", "ask", id, "--class", "owner.tradeoff", "--question", "第二个问题", "--option", "X=x"); r.Code == 0 {
 			t.Error("同一事项同时存在两个问题")
 		}
 		eq(t, "原问题", f.item(id)["ask"].(map[string]any)["question"], "选哪个方案")

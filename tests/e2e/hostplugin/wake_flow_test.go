@@ -216,7 +216,7 @@ func TestFlowWakeLease(t *testing.T) {
 	f.step("ACT-WAK-09 唤醒回合需要本人时转 needs_input，不直接打扰", func(t *testing.T) {
 		i4 := f.tagged("WAK-I4", "acc-wake")
 		r := f.waitRun(i4)
-		f.asAgent(key, 0, "ask", i4, "--question", "要继续吗", "--option", "yes=是", "--option", "no=否")
+		f.asAgent(key, 0, "ask", i4, "--class", "owner.tradeoff", "--question", "要继续吗", "--option", "yes=是", "--option", "no=否")
 		if ph := f.phase(i4); ph != "needs_input" {
 			t.Fatalf("ask 后事项应转 needs_input: %s", ph)
 		}

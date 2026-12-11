@@ -294,7 +294,7 @@ func TestFlowAgentsMD(t *testing.T) {
 		f.webOK("POST", "/revisions/"+f.proposedRev(gid)+"/confirm", "{}", 200)
 		has(t, "规范已生效", f.render(repo).Content, "资金类决策可代答")
 		id := f.add("acc-work", "AGM10 付款", "", "acc-finance", "work-host.cli")
-		f.apa(f.WRK, 0, "ask", id, "--question", "是否同意付款", "--option", "A=同意", "--option", "B=拒绝")
+		f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", "是否同意付款", "--option", "A=同意", "--option", "B=拒绝")
 		r := f.apa(f.DEL, 20, "decide", id, "--option", "A", "--evidence", "本人说同意")
 		has(t, "退出码 20 的 code", r.Stderr, `"code":"web_only"`)
 		eq(t, "决策未被回答", len(f.events(id, "decision.resolved")), 0)

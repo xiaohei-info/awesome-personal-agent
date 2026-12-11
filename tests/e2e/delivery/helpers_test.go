@@ -92,7 +92,7 @@ func (f *fx) task(title string, extra ...string) string {
 // ask 用 WRK 为事项写入带两个选项的决策请求。
 func (f *fx) ask(id string, extra ...string) {
 	f.t.Helper()
-	f.apa(f.WRK, 0, append([]string{"ask", id, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A"}, extra...)...)
+	f.apa(f.WRK, 0, append([]string{"ask", id, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A"}, extra...)...)
 }
 
 // delivery 是渠道 ext 领到的投递（只列验收关心的字段）。
