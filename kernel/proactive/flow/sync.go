@@ -335,6 +335,13 @@ func (s *Service) fact(tx *store.Tx, e domain.Event, message string, sig Signal)
 	if ev.Version != "" && key != "" { // a version of the flow's own subject: a new one starts a new generation (A4)
 		sig.Detail["subject_version"] = ev.Version
 	}
+	if key != "" { // the size of the subject's change as the source measured it (gate small_change)
+		for _, m := range changeMetrics {
+			if v, ok := ev.Metrics[m]; ok {
+				sig.Detail[metricPrefix+m] = strconv.FormatFloat(v, 'f', -1, 64)
+			}
+		}
+	}
 	if ev.Type == "pr.merged" { // the source fact check (§7.2): only a merge by the owner's account is checked
 		owner := s.o.OwnerOf != nil && s.o.OwnerOf(tx, ev)
 		outcome, p, err := decisions.CheckFact(tx, it.ID, decisions.MergeFact{Subject: key, Version: ev.Version, ByOwner: owner}, s.o.Now())

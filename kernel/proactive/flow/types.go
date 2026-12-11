@@ -163,11 +163,13 @@ type State struct {
 	// Decided are decisions taken since the last turn started (routed or answered); the next brief carries them.
 	Decided []Decided `json:"decided,omitempty"`
 	Last    *Last     `json:"last,omitempty"`
-	// Playbook flows: the latest change a turn reported (gate small_change, the release train), the latest review count
+	// Playbook flows: the latest change a turn reported (gate small_change, the release train), the change the source
+	// reports for the subject's current version (its metrics; gate small_change), the latest review count
 	// of open blockers (gate findings_clear), the source fact types attached in this generation (gate fact_seen), the
 	// gates that failed for the current work (carried into the next brief), the units a planning turn reported and the
 	// units of the expand or subflow step in progress.
 	Change    *Change      `json:"change,omitempty"`
+	Source    *Change      `json:"source_change,omitempty"`
 	Review    *ReviewState `json:"review,omitempty"`
 	Seen      []string     `json:"seen,omitempty"`
 	Gates     []string     `json:"gates,omitempty"`

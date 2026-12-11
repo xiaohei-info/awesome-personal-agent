@@ -122,11 +122,18 @@ func (d *decider) failed(gs []string, res *Result) []string {
 }
 
 // small is the gate small_change on the latest change a turn reported and the project's rule: no core path, and either
-// only low-risk paths or within the file and line limits. A quality gate, not a security boundary.
+// only low-risk paths or within the file and line limits. Files and lines are the larger of the executor's report and
+// the source's measure of the subject's current version (State.Source); without a source measure the report alone
+// counts. Paths come from the report only: when the source counts more changed files than the report lists paths, the
+// low-risk shortcut does not apply. A quality gate, not a security boundary.
 func (d *decider) small() bool {
-	c, r := d.st().Change, d.in.Facts.Small
+	c, src, r := d.st().Change, d.st().Source, d.in.Facts.Small
 	if c == nil || (c.Files == 0 && len(c.Paths) == 0 && c.Additions+c.Deletions == 0) {
 		return false
+	}
+	files, lines := max(c.Files, len(c.Paths)), c.Additions+c.Deletions
+	if src != nil {
+		files, lines = max(files, src.Files), max(lines, src.Additions+src.Deletions)
 	}
 	match := func(pats []string, p string) bool {
 		return slices.ContainsFunc(pats, func(pat string) bool { return domain.PathMatch(pat, p) })
@@ -136,10 +143,48 @@ func (d *decider) small() bool {
 			return false
 		}
 	}
-	if len(c.Paths) > 0 && len(r.LowRiskPaths) > 0 && !slices.ContainsFunc(c.Paths, func(p string) bool { return !match(r.LowRiskPaths, p) }) {
+	listed := src == nil || len(c.Paths) >= src.Files
+	if listed && len(c.Paths) > 0 && len(r.LowRiskPaths) > 0 && !slices.ContainsFunc(c.Paths, func(p string) bool { return !match(r.LowRiskPaths, p) }) {
 		return true
 	}
-	return max(c.Files, len(c.Paths)) <= r.MaxFiles && c.Additions+c.Deletions <= r.MaxLines
+	return files <= r.MaxFiles && lines <= r.MaxLines
+}
+
+// Metrics of a source fact the gate small_change reads (Appendix C.6a), carried in a fact signal's detail under
+// metricPrefix.
+const (
+	metricAdditions    = "additions"
+	metricDeletions    = "deletions"
+	metricChangedFiles = "changed_files"
+	metricPrefix       = "metric."
+)
+
+var changeMetrics = []string{metricAdditions, metricDeletions, metricChangedFiles}
+
+// sourceChange is the change a fact signal's metrics measure, nil when it carries none.
+func sourceChange(detail map[string]string) *Change {
+	var c Change
+	found := false
+	for _, m := range changeMetrics {
+		v, ok := detail[metricPrefix+m]
+		if !ok {
+			continue
+		}
+		f, _ := strconv.ParseFloat(v, 64) // written by Sync from a float
+		found = true
+		switch n := int(max(f, 0)); m {
+		case metricAdditions:
+			c.Additions = n
+		case metricDeletions:
+			c.Deletions = n
+		case metricChangedFiles:
+			c.Files = n
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &c
 }
 
 // pbReported applies a turn conclusion of a playbook flow (table B, playbook column).

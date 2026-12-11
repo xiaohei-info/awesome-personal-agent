@@ -442,9 +442,13 @@ func (d *decider) fact(sig Signal, onlyRecord bool) {
 			}
 		}
 		st.Subject = v
+		st.Source = nil // the source's measure of an earlier version does not hold for this one
 	}
 	if typ := sig.Detail["type"]; d.playbook() && typ != "" && !slices.Contains(st.Seen, typ) { // gate fact_seen
 		st.Seen = append(st.Seen, typ)
+	}
+	if c := sourceChange(sig.Detail); d.playbook() && c != nil { // gate small_change
+		st.Source = c
 	}
 	if sig.Detail["owner_merge"] == "1" { // A5: an effect by the owner's account is checked against permits, paused or not
 		if p := sig.Detail["permit"]; p != "" {

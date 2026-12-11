@@ -127,6 +127,64 @@ func TestDecidePlaybook(t *testing.T) {
 					t.Errorf("%s wait %+v", o.Phase, w)
 				}
 			}},
+		{name: "small_change: the source's metrics larger than the report send the change to review", phase: domain.PhaseOpen,
+			spec: func() Spec {
+				s := pbInFlight("implement", "impl")
+				s.State.Source = &Change{Files: 2, Additions: 450, Deletions: 30}
+				return s
+			}(),
+			facts: func() Facts {
+				r := verified
+				r.Change = &Change{Files: 1, Additions: 2, Paths: []string{"docs/a.md"}}
+				f, _ := pbReport(r, Facts{})
+				return f
+			}(), sigs: []Signal{{Kind: SigReported, Ref: "t1"}},
+			check: func(t *testing.T, o Output) {
+				if tn := o.Spec.State.Turn; tn == nil || tn.Step != "review" || tn.Role != "rev" {
+					t.Errorf("turn %+v", tn)
+				}
+			}},
+		{name: "small_change: low-risk paths do not cover the files the source counts", phase: domain.PhaseOpen,
+			spec: func() Spec {
+				s := pbInFlight("implement", "impl")
+				s.State.Source = &Change{Files: 14, Additions: 20}
+				return s
+			}(),
+			facts: func() Facts {
+				r := verified
+				r.Change = &Change{Files: 1, Additions: 2, Paths: []string{"docs/a.md"}}
+				f, _ := pbReport(r, Facts{})
+				f.Small.LowRiskPaths = []string{"docs/**"}
+				return f
+			}(), sigs: []Signal{{Kind: SigReported, Ref: "t1"}},
+			check: func(t *testing.T, o Output) {
+				if tn := o.Spec.State.Turn; tn == nil || tn.Step != "review" {
+					t.Errorf("turn %+v", tn)
+				}
+			}},
+		{name: "small_change: a fact's metrics are recorded for the subject's version", phase: domain.PhaseOpen,
+			spec:  func() Spec { s := pbInFlight("implement", "impl"); s.State.Subject = "sha1"; return s }(),
+			facts: pbFacts(Facts{}), sigs: []Signal{{Kind: SigFact, Ref: "e1", Detail: map[string]string{"type": "pr.updated", "key": "o/r#1",
+				"subject_version": "sha1", "metric.additions": "450", "metric.deletions": "30", "metric.changed_files": "2"}}},
+			check: func(t *testing.T, o Output) {
+				if c := o.Spec.State.Source; c == nil || c.Files != 2 || c.Additions != 450 || c.Deletions != 30 || o.Spec.State.Turn == nil {
+					t.Errorf("source %+v turn %+v", c, o.Spec.State.Turn)
+				}
+			}},
+		{name: "small_change: a new version without metrics drops the earlier measure; the report alone decides", phase: domain.PhaseOpen,
+			spec: func() Spec {
+				s := pbSpec("classify")
+				s.State.Subject, s.State.Source = "sha1", &Change{Files: 30, Additions: 900}
+				s.State.Change = &Change{Files: 1, Additions: 2, Paths: []string{"docs/a.md"}}
+				return s
+			}(),
+			facts: pbFacts(Facts{}), sigs: []Signal{{Kind: SigFact, Ref: "e2", Detail: map[string]string{"type": "pr.updated", "key": "o/r#1", "subject_version": "sha2"}}},
+			check: func(t *testing.T, o Output) {
+				if st := o.Spec.State; st.Source != nil || st.Step != "train" { // small: past review; the pr.updated just seen meets await
+
+					t.Errorf("source %+v step %s", st.Source, st.Step)
+				}
+			}},
 		{name: "B advance: a failed pass gate is rework with a kernel finding", spec: pbInFlight("implement", "impl"), phase: domain.PhaseOpen,
 			facts: func() Facts { f, _ := pbReport(adv, Facts{Permits: granted(domain.ClassPushBranch)}); return f }(), sigs: []Signal{{Kind: SigReported, Ref: "t1"}},
 			check: func(t *testing.T, o Output) {

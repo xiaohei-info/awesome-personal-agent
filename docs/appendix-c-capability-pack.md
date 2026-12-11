@@ -221,7 +221,7 @@ A flow names its playbook as `<pack>/<id>`, or by its id when exactly one loaded
 
 | Gate | Input | True when | Input missing |
 |---|---|---|---|
-| `small_change` | `change` of the latest implementation turn, and `metrics` of source facts of the same subject | No path matches the project's `core_paths`, and either every path matches `low_risk_paths`, or files ≤ `max_files` and added plus deleted lines ≤ `max_lines` (the larger of the executor's report and the source fact is used) | False (review) |
+| `small_change` | `change` of the latest implementation turn, and the `metrics` `changed_files`, `additions` and `deletions` of the latest source fact on the subject's current version (a new version without them drops the earlier ones) | No path matches the project's `core_paths`, and either every path matches `low_risk_paths` (paths come from the executor's report; when the source fact counts more changed files than the report lists paths, this way does not apply), or files ≤ `max_files` and added plus deleted lines ≤ `max_lines` (the larger of the executor's report and the source fact is used; without source metrics the report alone) | False (review) |
 | `findings_clear` | `findings` of the turn being checked; as a gate step, the latest review of the current generation (the latest turn that reported findings or whose step passes on `findings_clear`) | No `open` `blocker` with evidence | False |
 | `has_verification` | `verification` of the turn being checked; as a gate step, of the latest turn in the current generation | Not empty | False |
 | `fact_seen:<type>` | Facts attached to the flow in the current generation | A fact of that event type exists | False |
