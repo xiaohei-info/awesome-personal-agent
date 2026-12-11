@@ -60,13 +60,14 @@ func post(c *client.Ctx, id, verb string, body map[string]any) error {
 	return c.Print(out)
 }
 
-const askUsage = `apa ask <id> --question <q> [--option <id=label>]... [--next <id=phase>]... [--recommend <id>] [--free-text] [--deadline <RFC3339>] [--resume-note <t>] [--reason <t>]`
+const askUsage = `apa ask <id> --class <ask class> --question <q> [--option <id=label>]... [--next <id=phase>]... [--recommend <id>] [--free-text] [--deadline <RFC3339>] [--resume-note <t>] [--reason <t>]`
 
 func ask(c *client.Ctx, args []string) error {
-	var q, rec, deadline, note, reason string
+	var q, rec, deadline, note, reason, class string
 	var free bool
 	var opts, nexts kv
 	id, err := parse("ask", askUsage, args, func(fs *flag.FlagSet) {
+		fs.StringVar(&class, "class", "", "")
 		fs.StringVar(&q, "question", "", "")
 		fs.Var(&opts, "option", "")
 		fs.Var(&nexts, "next", "")
@@ -103,7 +104,8 @@ func ask(c *client.Ctx, args []string) error {
 	if len(next) > 0 {
 		return usage("--next refers to an option that was not given with --option", "usage: "+askUsage)
 	}
-	a := map[string]any{"question": q, "recommend": rec, "resume_note": note}
+	// 类别由内核校验（缺或未知为 6，§7.2）：这里不兜底，免得 CLI 与内核各有一份类别表。
+	a := map[string]any{"question": q, "recommend": rec, "resume_note": note, "class": class}
 	if len(options) > 0 {
 		a["options"] = options
 	}

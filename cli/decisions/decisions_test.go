@@ -192,11 +192,18 @@ func errOf(t *testing.T, r result) domain.Error {
 func (w *world) asked(extra, wrk string) string {
 	w.t.Helper()
 	id := w.item(`{"kind":"task","title":"t","phase":"open","assignee":"wrk1"` + extra + `}`)
-	r := w.apa(wrk, "ask", id, "--question", "ship it?", "--option", "A=yes", "--option", "B=no", "--next", "B=dropped", "--recommend", "A")
-	if r.code != 0 {
+	r := w.apa(wrk, "ask", id, "--class", "owner.tradeoff", "--question", "ship it?", "--option", "A=yes", "--option", "B=no", "--next", "B=dropped", "--recommend", "A")
+	if r.code != 0 || !strings.Contains(r.out, `"routed":"asked"`) || !strings.Contains(r.out, `"person_only":true`) {
 		w.t.Fatalf("ask: %+v", r)
 	}
 	return id
+}
+
+// ownerAsked 是本人在 Web 写的问题（没有类别，不是只限本人回答的）：档位放开的 Agent 能代答。
+func (w *world) ownerAsked() string {
+	w.t.Helper()
+	return w.item(`{"kind":"task","title":"t","phase":"needs_input","assignee":"wrk1","ask":{"question":"ship it?","recommend":"A",` +
+		`"options":[{"id":"A","label":"yes"},{"id":"B","label":"no","next":"dropped"}]}}`)
 }
 
 // flow-decision-answer / ACT-DEC-01、03、06：worker 经 apa ask 进 needs_input；回答是二档：只整理的 Agent 为 23，
@@ -210,9 +217,23 @@ func TestAskDecideAndFirstAnswerWins(t *testing.T) {
 		it.Ask.Options[1].Next != domain.PhaseDropped || it.Ask.Recommend != "A" {
 		t.Fatalf("after ask: %+v", it)
 	}
-	if r := w.apa(wrk, "ask", id, "--question", "again?"); r.code != 6 {
+	if r := w.apa(wrk, "ask", id, "--class", "owner.scope", "--question", "again?", "--free-text"); r.code != 6 {
 		t.Fatalf("second ask want 6: %+v", r)
 	}
+	// 只限本人回答：卡上开了「拍板」的 Agent 答也是 20。
+	if r := w.apa(dlg, "decide", id, "--option", "A"); r.code != 20 || errOf(t, r).Reason != "person_only" {
+		t.Fatalf("person-only question want 20: %+v", r)
+	}
+	// 一次切换：不带类别是 6（class_required）；工作内类别当场定下，事项不变。
+	other := w.item(`{"kind":"task","title":"o","phase":"open","assignee":"wrk1"}`)
+	if r := w.apa(wrk, "ask", other, "--question", "q", "--option", "A=a", "--option", "B=b"); r.code != 6 || errOf(t, r).Reason != "class_required" {
+		t.Fatalf("no class want 6: %+v", r)
+	}
+	if r := w.apa(wrk, "ask", other, "--class", "work.fix", "--question", "q", "--option", "A=a", "--option", "B=b", "--recommend", "B"); r.code != 0 ||
+		!strings.Contains(r.out, `"routed":"auto"`) || !strings.Contains(r.out, `"choice":"B"`) || w.get(other).Phase != domain.PhaseOpen {
+		t.Fatalf("work class: %+v", r)
+	}
+	id = w.ownerAsked()
 	// 档位未放开：退出码 23，状态不变；旧的 --evidence 不再是依据。
 	if r := w.apa(closed, "decide", id, "--option", "A", "--evidence", "owner: yes"); r.code != 23 || errOf(t, r).Code != domain.CodeTierClosed {
 		t.Fatalf("decide with tier closed want 23: %+v", r)
@@ -238,24 +259,21 @@ func TestAskDecideAndFirstAnswerWins(t *testing.T) {
 func TestDecidePermissionAndFreeText(t *testing.T) {
 	w := newWorld(t)
 	wrk, dlg, obs := w.token(auth.Worker, "wrk1"), w.agent("agent_a", policy.DefaultCard().With(policy.GroupDecide)), w.token(auth.Observer, "")
-	id := w.asked("", wrk)
+	id := w.ownerAsked()
 	if r := w.apa(obs, "decide", id, "--option", "A"); r.code != 4 {
 		t.Fatalf("observer want 4: %+v", r)
 	}
 	if r := w.apa(wrk, "decide", id, "--option", "A"); r.code != 23 {
 		t.Fatalf("worker on its own item want 23: %+v", r)
 	}
-	free := w.item(`{"kind":"task","title":"f","phase":"open","assignee":"wrk1"}`)
-	if r := w.apa(wrk, "ask", free, "--question", "q", "--free-text", "--option", "A=a"); r.code != 0 {
-		t.Fatal(r)
-	}
+	free := w.item(`{"kind":"task","title":"f","phase":"needs_input","assignee":"wrk1","ask":{"question":"q","free_text":true,"options":[{"id":"A","label":"a"}]}}`)
 	if r := w.apa(dlg, "decide", free, "--text", "another idea"); r.code != 0 {
 		t.Fatal(r)
 	}
 	if got := w.get(free).Ask.Resolution; got == nil || got.Text != "another idea" {
 		t.Fatalf("resolution = %+v", got)
 	}
-	if r := w.apa(wrk, "ask", "nope", "--question", "q"); r.code != 5 {
+	if r := w.apa(wrk, "ask", "nope", "--class", "work.fix", "--question", "q"); r.code != 5 {
 		t.Fatalf("missing item want 5: %+v", r)
 	}
 }

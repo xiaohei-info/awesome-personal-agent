@@ -221,6 +221,14 @@ func askCodeBy(c command.Caller, cur *domain.Ask, next *domain.AskInput) error {
 	return invalid("ask.code and ask.params are written by the kernel only")
 }
 
+// askClassBy：未答问题的类别只有内核与 Web 本人能改（§7.2、§14.3）：Agent 改掉类别就能把只限本人回答的问题变成自己能答的。
+func askClassBy(c command.Caller, cur *domain.Ask, next *domain.AskInput) error {
+	if next == nil || cur == nil || cur.Resolution != nil || cur.Class == next.Class || c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
+		return nil
+	}
+	return invalid("ask.class of an open question cannot be changed by an Agent")
+}
+
 // checkOrigin：import: 前缀的 origin.source 只由导入写入（§7.1），普通创建与更新都拒绝。
 func checkOrigin(o *domain.Origin) error {
 	if o != nil && strings.HasPrefix(o.Source, "import:") {
@@ -768,6 +776,9 @@ func (s *svc) update() command.Spec {
 				if err := askCodeBy(c.Caller, cur.Ask, &next.Ask.AskInput); err != nil {
 					return nil, err
 				}
+				if err := askClassBy(c.Caller, cur.Ask, &next.Ask.AskInput); err != nil {
+					return nil, err
+				}
 			}
 			// Goal kernel-maintained state fields (state, idle_rounds, wrap_asked) are written by the goal module only;
 			// non-kernel updates (e.g. Web editing drive settings with a stale snapshot) preserve the stored values (§7.3).
@@ -885,6 +896,9 @@ func (s *svc) transition() command.Spec {
 			as := editActions(boundOr(tx, c, o), false, false)
 			if leavesPending(cur.Phase, v.To) {
 				as = append(as, authz.ActionAnswerDecision)
+			}
+			if cur.Phase == domain.PhaseNeedsInput && cur.Ask != nil && cur.Ask.PersonOnly() { // 只限本人回答的问题不能绕道转阶段（§14.3）
+				as = append([]authz.Action{authz.ActionPersonOnly}, as...)
 			}
 			return as
 		},
@@ -1056,7 +1070,12 @@ type revertPlan struct {
 
 // revertible 是可撤销的事件类型；decision.resolved 的快照带变更前的事项，恢复它即恢复未回答的 ask（§6.4）。
 // 外部副作用（已发出的消息等）不在账本里，撤销不碰。
-var revertible = []string{domain.EvItemUpdated, domain.EvItemPhaseChanged, domain.EvDecisionResolved}
+// decision.routed 里自治约定自动定下的那种（op decision.autonomy，§7.2）也可撤销：快照的 before 是本该交给本人的问题，
+// 恢复它就把原待决改为本人定的问题。
+var revertible = []string{domain.EvItemUpdated, domain.EvItemPhaseChanged, domain.EvDecisionResolved, domain.EvDecisionRouted}
+
+// opRoutedAutonomy 是 decisions.OpRoutedAutonomy（本包不能 import decisions）。
+const opRoutedAutonomy = "decision.autonomy"
 
 // leavesPending：离开"建议"（立项或丢弃）与离开"等你决定"（回答）是二档，不论走哪条命令（§14.3）。
 // 离开建议、等你决定或待验收是替本人拍板（"替我拍板"组）：Agent 替本人验收也一样。
@@ -1104,7 +1123,8 @@ func planRevert(tx *store.Tx, in revertIn) (revertPlan, error) {
 	switch {
 	case p.Op == "relate" && p.Relation != nil:
 		rp.rel, rp.remove = p.Relation, !p.Remove
-	case (p.Op == "update" || p.Op == "transition" || p.Op == "decision.answer" || p.Op == "proposal.accept" || p.Op == "proposal.dismiss") && p.Before != nil:
+	case (p.Op == "update" || p.Op == "transition" || p.Op == "decision.answer" || p.Op == "proposal.accept" || p.Op == "proposal.dismiss" ||
+		p.Op == opRoutedAutonomy) && p.Before != nil:
 		rp.next = *p.Before
 		rp.next.ItemKernelState = cur.ItemKernelState // 内核字段不回退
 	default:

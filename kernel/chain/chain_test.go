@@ -291,7 +291,7 @@ func TestOwnerRedelegationStartsNewChainWhileAskAndTimerKeepDepth(t *testing.T) 
 		t.Fatal("setup: delegated child has depth 0")
 	}
 	want := e.depth(sub)
-	ask := map[string]any{"question": "ship it?", "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}
+	ask := map[string]any{"question": "ship it?", "class": domain.ClassTradeoff, "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}
 	e.do(e.as("WRK"), "decision.request", map[string]any{"id": sub, "ask": ask}, keep(sub))
 	if got := e.depth(sub); got != want {
 		t.Fatalf("after ask depth = %d, want %d", got, want)
@@ -337,7 +337,7 @@ func TestDefaultChainKeepsDepthUntilOwnerRedelegates(t *testing.T) {
 	if want == 0 {
 		t.Fatal("setup: child depth 0")
 	}
-	ask := map[string]any{"question": "ship it?", "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}
+	ask := map[string]any{"question": "ship it?", "class": domain.ClassTradeoff, "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}
 	e.do(e.as("WRK"), "decision.request", map[string]any{"id": sub, "ask": ask}, command.Chain{})
 	e.do(owner, "decision.answer", map[string]any{"id": sub, "choice": "A"}, command.Chain{})
 	resolved := -1

@@ -169,18 +169,22 @@ func (e *env) verify(t *testing.T) {
 }
 
 func ask(extra map[string]any) map[string]any {
-	a := map[string]any{"question": "ship it?", "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no", "next": "dropped"}}}
+	a := map[string]any{"question": "ship it?", "class": domain.ClassTradeoff, "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no", "next": "dropped"}}}
 	for k, v := range extra {
 		a[k] = v
 	}
 	return a
 }
 
-// asked 建一个 open 事项并提交普通决策请求，返回 id。
+// asked 建一个 open 事项并由本人在 Web 提交普通决策请求（没有类别：不是只限本人回答的，档位放开的 Agent 能代答），返回 id。
 func (e *env) asked(t *testing.T, extra map[string]any) string {
 	t.Helper()
 	id := e.item(t, map[string]any{"assignee": "wrk"})
-	e.must(t, worker, "decision.request", "", map[string]any{"id": id, "ask": ask(extra)})
+	a := ask(extra)
+	if _, ok := extra["class"]; !ok {
+		delete(a, "class")
+	}
+	e.must(t, owner, "decision.request", "", map[string]any{"id": id, "ask": a})
 	return id
 }
 

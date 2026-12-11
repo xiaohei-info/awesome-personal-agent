@@ -134,7 +134,7 @@ func (e *env) sent(tags ...string) (item string, d domain.Delivery, token string
 	e.t.Helper()
 	var out struct{ ID string }
 	_ = json.Unmarshal(e.do(owner, "item.create", map[string]any{"title": "t", "kind": "task", "phase": "open", "assignee": "wrk", "tags": tags}), &out)
-	e.do(worker, "decision.request", map[string]any{"id": out.ID, "ask": map[string]any{"question": "ship it?",
+	e.do(worker, "decision.request", map[string]any{"id": out.ID, "ask": map[string]any{"question": "ship it?", "class": domain.ClassTradeoff,
 		"options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}})
 	e.update(func(tx *store.Tx) error {
 		got, err := e.q.Claim(tx, delivery.ChannelRoute("chan"))
@@ -262,7 +262,7 @@ func TestChannelAnswerRejections(t *testing.T) {
 	e2 := setup(t)
 	var out struct{ ID string }
 	_ = json.Unmarshal(e2.do(owner, "item.create", map[string]any{"title": "t", "kind": "task", "phase": "open", "assignee": "wrk"}), &out)
-	e2.do(worker, "decision.request", map[string]any{"id": out.ID, "ask": map[string]any{"question": "q", "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "A2", "label": "other"}}}})
+	e2.do(worker, "decision.request", map[string]any{"id": out.ID, "ask": map[string]any{"question": "q", "class": domain.ClassTradeoff, "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "A2", "label": "other"}}}})
 	var fresh domain.Delivery
 	e2.update(func(tx *store.Tx) error {
 		g, err := e2.q.Claim(tx, delivery.ChannelRoute("chan"))

@@ -135,7 +135,7 @@ func (e *env) sent(tags ...string) (item string, d domain.Delivery, token string
 	e.t.Helper()
 	var out struct{ ID string }
 	_ = json.Unmarshal(e.do(e.t, owner, "item.create", map[string]any{"title": "t", "kind": "task", "phase": "open", "assignee": "wrk", "tags": tags}), &out)
-	e.do(e.t, wrk, "decision.request", map[string]any{"id": out.ID, "ask": map[string]any{"question": "ship it?", "free_text": true,
+	e.do(e.t, wrk, "decision.request", map[string]any{"id": out.ID, "ask": map[string]any{"question": "ship it?", "free_text": true, "class": domain.ClassTradeoff,
 		"options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}})
 	e.update(func(tx *store.Tx) error {
 		got, err := e.q.Claim(tx, delivery.ChannelRoute("chan"))
