@@ -3,6 +3,7 @@ package decisions
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -293,4 +294,44 @@ func TestWorkClassNeedsOptions(t *testing.T) {
 	if it := e.get(t, id); it.Phase != domain.PhaseOpen || it.Ask != nil {
 		t.Fatalf("the item stays as it was: %+v", it)
 	}
+}
+
+// decision.routed for an automatic row stores its snapshot the way every item event does (§6.7): before has no version
+// or times, and a body equal before and after is stored once (unchanged lists it); reverting still restores it.
+func TestRoutedPayloadStoresTheBodyOnce(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{"agent_wrk": policy.DefaultCard().With(policy.GroupDecide)})
+	body := strings.Repeat("long body line\n", 600) // ~9 KB
+	id := e.item(t, map[string]any{"assignee": "wrk", "body": body})
+	if r, err := e.ask(t, worker, id, ask(map[string]any{"class": domain.ClassClose, "recommend": "B"})); err != nil || r.Routed.Routed != RoutedAuto {
+		t.Fatalf("routed: %+v %v", r, err)
+	}
+	ev := e.last(t, id, domain.EvDecisionRouted)
+	var p struct {
+		Before    map[string]json.RawMessage `json:"before"`
+		Unchanged []string                   `json:"unchanged"`
+		Routed    *Routed                    `json:"routed"`
+	}
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(ev.Payload), "long body line"); n != 600 || len(p.Unchanged) != 1 || p.Unchanged[0] != "body" || p.Routed == nil {
+		t.Fatalf("body stored %d/600 lines, unchanged %v, %d bytes", n, p.Unchanged, len(ev.Payload))
+	}
+	for _, k := range []string{"created_at", "updated_at", "body"} {
+		if _, ok := p.Before[k]; ok {
+			t.Fatalf("before carries %s", k)
+		}
+	}
+	if v := string(p.Before["version"]); v != "" && v != "0" { // the version belongs to the command pipeline
+		t.Fatalf("before carries version %s", v)
+	}
+	if string(p.Before["phase"]) != `"needs_input"` || p.Before["ask"] == nil {
+		t.Fatalf("before is the question for the owner: %s", ev.Payload)
+	}
+	e.must(t, owner, "item.revert", "", map[string]any{"id": id, "event": ev.Seq})
+	if it := e.get(t, id); it.Phase != domain.PhaseNeedsInput || it.Body != body || it.Ask.Resolution != nil {
+		t.Fatalf("reverted: phase %s, body kept %v", it.Phase, it.Body == body)
+	}
+	e.verify(t)
 }

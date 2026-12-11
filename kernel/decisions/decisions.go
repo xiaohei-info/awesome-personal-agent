@@ -243,14 +243,11 @@ const (
 // settleRouted 落下当场定下的题（§7.2）：工作内类别不改事项；自治约定自动的那一行写下结果（resolved_via: autonomy）并按选项转阶段。
 // 都记一条 decision.routed（载荷是事项快照加 routed）。
 func settleRouted(c *command.Ctx, v requestIn, r Routed) (any, error) {
-	var pending domain.Item
 	op := OpRoutedWork
 	if r.Via == ViaAutonomy {
 		op = OpRoutedAutonomy
 	}
-	_, it, snap, err := items.Revise(c.Tx, v.ID, op, c.Now(), func(it *domain.Item) error {
-		pending = *it
-		pending.Ask, pending.Phase, pending.WaitingOn = &domain.Ask{AskInput: v.Ask}, domain.PhaseNeedsInput, nil
+	before, it, snap, err := items.Revise(c.Tx, v.ID, op, c.Now(), func(it *domain.Item) error {
 		if r.Via == ViaWork {
 			return nil
 		}
@@ -270,15 +267,16 @@ func settleRouted(c *command.Ctx, v requestIn, r Routed) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.Via == ViaAutonomy { // before is the question as it would have been put to the owner: reverting asks the owner
+		pending := before
+		pending.Ask, pending.Phase, pending.WaitingOn = &domain.Ask{AskInput: v.Ask}, domain.PhaseNeedsInput, nil
+		if snap, err = items.Snapshot(op, pending, it); err != nil {
+			return nil, err
+		}
+	}
 	var p map[string]json.RawMessage
 	if err := json.Unmarshal(snap, &p); err != nil {
 		return nil, err
-	}
-	if r.Via == ViaAutonomy {
-		if p["before"], err = json.Marshal(pending); err != nil {
-			return nil, err
-		}
-		delete(p, "unchanged")
 	}
 	if p["routed"], err = json.Marshal(r); err != nil {
 		return nil, err

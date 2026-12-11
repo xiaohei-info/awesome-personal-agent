@@ -41,6 +41,14 @@ func Revise(tx *store.Tx, id, op string, at time.Time, f func(*domain.Item) erro
 	return
 }
 
+// Snapshot is the payload of an item event that moved before to after under op, written the same way as Revise's:
+// without version and times, and with an unchanged body and summary left out of before (§6.7). A module whose event
+// records a different before than the stored one (decision.routed records the question as it would have been put to
+// the owner, §7.2) builds its payload here.
+func Snapshot(op string, before, after domain.Item) (json.RawMessage, error) {
+	return marshalPayload(payload{Op: op, Before: &before, Item: after})
+}
+
 // Ended reports whether e is an item event that moved its item from a live phase into done or dropped (read from the
 // before and after snapshots of this package's event payload). Modules that act when an item ends read it here.
 func Ended(e domain.Event) bool {
