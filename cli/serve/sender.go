@@ -40,6 +40,14 @@ func senderCeiling(s domain.Source, eventType string) runner.SenderCeiling {
 	return runner.CeilingUnverified
 }
 
+// excludeField is the config field a source's declaration names for the targets its program never reads (§9.2).
+func excludeField(s domain.Source) string {
+	if d, ok := srcdecl.Find(sourceDecls, string(s.Type), s.Command, s.SourceKind); ok {
+		return d.Targets.Exclude
+	}
+	return ""
+}
+
 // senderInfo 是对本人显示的来源结论（GET /sources 的 sender）：只有可信与需确认两种。
 func senderInfo(ld *kpacks.Loader) func(domain.Source) sources.Sender {
 	return func(s domain.Source) sources.Sender {
