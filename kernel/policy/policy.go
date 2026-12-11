@@ -400,6 +400,9 @@ type NoteVault struct {
 // 打开方式模板不接受的协议：脚本类与文件类（§12.8、风险 43）。
 var forbiddenOpenSchemes = []string{"javascript", "data", "vbscript", "file"}
 
+// RoleName is the form of a playbook role name in a role_executor mapping (global or a project's).
+var RoleName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
 var schemePrefix = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):`)
 
 func normalizeNoteVaults(vs []NoteVault) ([]NoteVault, error) {
@@ -649,8 +652,8 @@ func normalize(p Policy) (Policy, error) {
 		}
 	}
 	for k, v := range p.RoleExecutor {
-		if k == "" || strings.TrimSpace(v) == "" {
-			return p, invalid("role_executor %q needs a role and an executor id", k)
+		if !RoleName.MatchString(k) || strings.TrimSpace(v) == "" {
+			return p, invalid("role_executor %q needs a role name (lowercase letters, digits, _) and an executor id", k)
 		}
 		p.RoleExecutor[k] = strings.TrimSpace(v)
 	}

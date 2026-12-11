@@ -374,10 +374,7 @@ type automationIn struct {
 	ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
 }
 
-var (
-	roleName   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	playbookID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-)
+var playbookID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // check validates the settings (§6.5): roles name executor ids, paths are usable patterns, limits within range.
 func (v automationIn) check() error {
@@ -385,7 +382,7 @@ func (v automationIn) check() error {
 		return invalid(err.Error())
 	}
 	for r, e := range v.RoleExecutor {
-		if !roleName.MatchString(r) || strings.TrimSpace(e) == "" {
+		if !policy.RoleName.MatchString(r) || strings.TrimSpace(e) == "" {
 			return invalid("role_executor: role " + strconv.Quote(r) + " needs a name (lowercase letters, digits, _) and an executor id")
 		}
 	}
