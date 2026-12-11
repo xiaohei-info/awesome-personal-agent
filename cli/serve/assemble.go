@@ -84,7 +84,6 @@ import (
 	kpolicy "github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/followup"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/stale"
 	kprojects "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -461,12 +460,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		fm.Register(x),
 		rules.RegisterWith(x, ld),
 		k.flow.Register(),
-		instances.Register(x, ld, func(c command.Commit, err error) {
-			slog.Error("stop schedules of ended goal", "object", c.Object, "err", err)
-		}),
-		goal.Register(x, func(c command.Commit, err error) {
-			slog.Error("goal follow-up", "object", c.Object, "err", err)
-		}),
+		instances.Register(x, ld),
 		blobs.Register(x, l.Blobs),
 		kmaterials.RegisterWith(x, ld), // 能力包声明的 material_kinds 与默认写入策略，提交时从加载器读
 		kpurge.Register(x, l.Blobs),
@@ -574,9 +568,6 @@ func (k *kernel) handleTimer(tx *store.Tx, c clock.Command) error {
 		return instances.HandleTimer(tx, c)
 	case flow.Owns(c):
 		return flow.HandleTimer(tx, c)
-	case goal.Owns(c):
-		k.drainDue.Store(true) // drive relay timer emits instance.fired consumed by rules
-		return goal.HandleTimer(tx, c)
 	case k.stale.Owns(c):
 		return k.stale.HandleTimer(tx, c)
 	case k.fu.Owns(c):

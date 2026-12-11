@@ -195,9 +195,6 @@ func setup(t *testing.T) *env {
 		"tk/prompts/slow.md":                                 {Data: []byte(slowMD)},
 		"tk/prompts/full.md":                                 {Data: []byte(fullMD)},
 		"tk/prompts/judged.md":                               {Data: []byte(judgeMD)},
-		"goal/pack.yaml":                                     builtin("goal/pack.yaml"),
-		"goal/prompts/run-goal-round.md":                     builtin("goal/prompts/run-goal-round.md"),
-		"goal/prompts/drive-goal-round.md":                   builtin("goal/prompts/drive-goal-round.md"),
 		"background-run/pack.yaml":                           builtin("background-run/pack.yaml"),
 		"background-run/prompts/run-task-remote-schedule.md": builtin("background-run/prompts/run-task-remote-schedule.md"),
 	}, Kinds: items.NewKinds()})
@@ -1097,88 +1094,6 @@ func TestCallAgentRunsTaskOnRuleItemOnce(t *testing.T) {
 	}
 	if err := h(bg, e.call("judged", id)); err == nil {
 		t.Fatal("judge template without a judge handler accepted")
-	}
-}
-
-// goalRound sets up a goal with a bound schedule and one round under it, as rule execution leaves them, and returns
-// the round and the schedule.
-func (e *env) goalRound() (string, string) {
-	e.t.Helper()
-	var ref struct{ ID string }
-	_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "goal", "title": "Promote APA", "phase": "open", "body": "GOAL-BACKGROUND",
-		"spec": map[string]any{"watch": "stars"}}).Value, &ref)
-	g := ref.ID
-	_ = json.Unmarshal(e.must(owner, "instance.create", map[string]any{"pack": "goal", "params": map[string]any{"goal": g, "schedule": "24h"}}).Value, &ref)
-	ins := ref.ID
-	_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "goal_round", "title": "Promote APA · round", "phase": "open",
-		"origin": map[string]string{"source": domain.OriginInstancePrefix + ins}}).Value, &ref)
-	e.must(owner, "item.relate", map[string]any{"from": ref.ID, "to": g, "type": "parent"})
-	return ref.ID, ins
-}
-
-func (e *env) goalCall(round, ins string) rules.Call {
-	it := e.item(round)
-	params, _ := json.Marshal(map[string]string{"goal": "", "schedule": "24h"})
-	_ = e.st.View(bg, func(tx *store.Tx) error {
-		in, err := instances.Get(tx, ins)
-		params = in.Params
-		return err
-	})
-	return rules.Call{Rule: "goal/clock_rules/goal-round", Action: packs.Action{"action": "call_agent", "prompt": "run-goal-round"}, Item: &it, Bound: true,
-		Instance: &rules.Fired{ID: ins, Pack: "goal", Params: params, Due: t0},
-		Do:       func(cmd string, in any) (command.Result, error) { return e.do(owner, cmd, in) }}
-}
-
-// A round of a goal whose run fails transiently is dropped and its schedule fired once more, instead of leaving the
-// round open (§7.3); the run itself is still recorded as a fault. The round's materials carry the goal.
-func TestFailedGoalRoundIsRetried(t *testing.T) {
-	e := setup(t)
-	e.harness("hx", "exit1")
-	e.setDailyExecutor("hx")
-	round, ins := e.goalRound()
-	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(round, ins)); err != nil {
-		t.Fatal(err)
-	}
-	res := e.waitResult()
-	if res.Run.State != domain.RunFailed {
-		t.Fatalf("run state %s", res.Run.State)
-	}
-	if it := e.item(round); it.Phase != domain.PhaseDropped || it.Ask != nil {
-		t.Fatalf("round after a transient fault: %s %+v", it.Phase, it.Ask)
-	}
-	fired := 0
-	for _, ev := range e.eventsOfType(instances.EvFired) {
-		if ev.Object == ins {
-			fired++
-		}
-	}
-	if fired != 1 {
-		t.Fatalf("schedule fired %d times, want one retry", fired)
-	}
-	assertFaultEvent(t, e, round, domain.FaultExitNonzero, "exit status 1")
-	m := read(t, filepath.Join(e.runs, res.Run.ID, "materials.json"))
-	if !strings.Contains(m, "GOAL-BACKGROUND") || !strings.Contains(m, `\"watch\":\"stars\"`) {
-		t.Fatalf("materials lack the goal: %s", m)
-	}
-}
-
-// A round whose run reports blocked is not a transient failure: it is not dropped and the schedule is not fired again.
-func TestBlockedGoalRoundIsNotRetried(t *testing.T) {
-	e := setup(t)
-	e.harness("hx", "blocked")
-	e.setDailyExecutor("hx")
-	round, ins := e.goalRound()
-	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(round, ins)); err != nil {
-		t.Fatal(err)
-	}
-	e.waitResult()
-	if it := e.item(round); it.Phase == domain.PhaseDropped {
-		t.Fatalf("a blocked round was dropped for a retry")
-	}
-	for _, ev := range e.eventsOfType(instances.EvFired) {
-		if ev.Object == ins {
-			t.Fatal("schedule fired again after a blocked round")
-		}
 	}
 }
 

@@ -732,10 +732,7 @@ func reopenable(tx *store.Tx, child string) (parent string, ok bool, err error) 
 
 // reopen 把父事项交回本人：进入待验收（review，与等你决定同属"要你处理"）。子事项全部做完时等本人确认收尾；
 // 有子事项做不下去或被放弃时同样交回，原因（ReasonChildrenFailed）写进事件，"等你处理"按子事项现状写明为什么（§7.5、§11.6）。
-//
-// A goal is the exception (§6.3, §7.5): it is followed up over many rounds, so finishing its delegated children does
-// not finish the goal. It returns to open (ReasonGoalContinues) and keeps its schedule; whether to wrap it up is
-// asked by the goal follow-up itself (§7.3), not by a review after every hand-back.
+// 受活跃流程管辖的父事项不到这里（reopenable）：推进器按子任务结局自己决定（§6.14 第 25 条）。
 func reopen(c *command.Ctx, parent string) error {
 	kids, err := items.Children(c.Tx, parent)
 	if err != nil {
@@ -749,9 +746,6 @@ func reopen(c *command.Ctx, parent string) error {
 	}
 	_, _, snap, err := items.Revise(c.Tx, parent, "delegate.settle", c.Now(), func(it *domain.Item) error {
 		it.Phase, it.WaitingOn = domain.PhaseReview, nil
-		if it.Kind == domain.KindGoal {
-			it.Phase, reason = domain.PhaseOpen, ReasonGoalContinues
-		}
 		return nil
 	})
 	if err != nil {
@@ -765,8 +759,6 @@ func reopen(c *command.Ctx, parent string) error {
 const (
 	ReasonChildrenDone   = "all delegated items finished"
 	ReasonChildrenFailed = "delegated items ended without finishing"
-	// ReasonGoalContinues: the parent is a goal; its delegated items ended and it goes back to open, not review.
-	ReasonGoalContinues = "delegated items ended; the goal keeps going"
 	// ReasonParentEnded: the parent item was closed (done or dropped) while this delegated item was still unfinished.
 	ReasonParentEnded = "parent item ended"
 )

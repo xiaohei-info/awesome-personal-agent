@@ -323,14 +323,6 @@ func (e *Engine) instance(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 		ran = true
 		t := &trigger{entry: en, instance: &f, object: f.ID, depth: en.Event.ChainDepth,
 			ref: fmt.Sprintf("i%s:%d", f.ID, f.Due.UnixNano())}
-		if skip, err := e.goalSkip(ctx, f); err != nil {
-			return err
-		} else if skip != "" {
-			if err := e.skipped(ctx, d, t, f, skip); err != nil {
-				return err
-			}
-			continue
-		}
 		if e.o.Gate != nil {
 			skip, err := e.o.Gate(ctx, d.Key, d.Do, f.Params)
 			if err != nil {
@@ -353,63 +345,6 @@ func (e *Engine) instance(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 	// 包被删除或覆盖后不再有实例驱动的规则：实例还在到期，不能什么都不留。
 	return e.fail(ctx, ruleDef{State: State{Key: f.Pack + "/" + groupClock}}, &trigger{entry: en, object: f.ID, depth: en.Event.ChainDepth},
 		"instance", invalid("instance "+f.ID+" fired, but pack "+f.Pack+" has no instance-driven clock rule"))
-}
-
-// Reasons a goal-bound schedule skips a period (§7.3). A skipped period is not caught up.
-const (
-	SkipGoalEnded             = "skipped: the goal has ended"
-	SkipGoalWaiting           = "skipped: the goal is waiting for the owner"
-	SkipGoalRoundActive       = "skipped: a round of this goal is already active"
-	SkipGoalWaitingDelegation = "skipped: the goal is waiting on delegated work"
-)
-
-// goalSkip: a schedule bound to a goal only creates rounds while the goal is open or waiting, and—in drive mode—
-// has no active (open or needs_input) round already in flight and is not waiting on unfinished delegation children.
-func (e *Engine) goalSkip(ctx context.Context, f Fired) (string, error) {
-	goalID := instances.GoalOf(f.Params)
-	if goalID == "" {
-		return "", nil
-	}
-	var (
-		g    domain.Item
-		kids []domain.Item
-	)
-	err := e.o.Store.View(ctx, func(tx *store.Tx) error {
-		var err error
-		if g, err = items.Get(tx, goalID); err != nil {
-			return err
-		}
-		kids, err = items.Children(tx, goalID)
-		return err
-	})
-	switch {
-	case isNotFound(err) || err == nil && (g.Kind != domain.KindGoal || g.Phase.Terminal()):
-		return SkipGoalEnded, nil
-	case err != nil:
-		return "", err
-	case g.Phase != domain.PhaseOpen && g.Phase != domain.PhaseWaiting:
-		return SkipGoalWaiting, nil
-	}
-	var gs struct {
-		Mode string `json:"mode"`
-	}
-	_ = json.Unmarshal(g.Spec, &gs)
-	if gs.Mode == "drive" {
-		src := domain.OriginInstancePrefix + f.ID
-		for _, k := range kids {
-			if k.Origin != nil && k.Origin.Source == src && (k.Phase == domain.PhaseOpen || k.Phase == domain.PhaseNeedsInput) {
-				return SkipGoalRoundActive, nil
-			}
-		}
-		if g.Phase == domain.PhaseWaiting {
-			for _, k := range kids {
-				if k.Kind == domain.KindDelegation && !k.Phase.Terminal() && !strings.HasPrefix(k.StatusLabel, "blocked: ") {
-					return SkipGoalWaitingDelegation, nil
-				}
-			}
-		}
-	}
-	return "", nil
 }
 
 // skipped 记一条跳过；重处理同一个 instance.fired 时不重复记。

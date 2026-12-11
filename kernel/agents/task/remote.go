@@ -4,8 +4,8 @@ package task
 // cannot read the run directory or the ledger and gets no key, so the kernel wraps the task template in the
 // background-run template run-task-remote-schedule, carries the owner's instruction and the material in the start prompt
 // (within remoteBudget), passes the report structure through {report_schema}, and at the end writes the structured
-// report to the ledger itself (applyRemote). Judging the result, marking the digest and retrying a goal round then go
-// through the same path as a local run.
+// report to the ledger itself (applyRemote). Judging the result and marking the digest then go through the same path as
+// a local run.
 
 import (
 	"bytes"
@@ -50,27 +50,9 @@ const digestMaterial = "digest"
 
 // remoteSchema is the report structure of a cross-host task run (JSON Schema), passed through {report_schema}.
 var remoteSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["done","blocked"]},` +
-	`"summary":{"type":"string"},"spec":{"type":"object"},"progress":{"type":"string"},"session_id":{"type":"string"},` +
+	`"summary":{"type":"string"},"spec":{"type":"object"},"session_id":{"type":"string"},` +
 	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2},"free_text":{"type":"boolean"}},"required":["question","options"]}},` +
 	`"required":["outcome","summary"]}`)
-
-// goalRoundRemoteSchema explicitly types goal_round spec fields (including drive fields until_met, verification,
-// actions_taken, wait_until and milestone) so cross-host executors report identically to local runners (§7.3, §13.6).
-var goalRoundRemoteSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["done","blocked"]},` +
-	`"summary":{"type":"string"},"progress":{"type":"string"},"session_id":{"type":"string"},` +
-	`"spec":{"type":"object","properties":{` +
-	`"status":{"type":"string"},"progressed":{"type":"boolean"},"strategy":{"type":"string"},"next_focus":{"type":"string"},` +
-	`"milestone":{"type":"string"},"until_met":{"type":"boolean"},"actions_taken":{"type":"array","items":{"type":"string"}},` +
-	`"verification":{"type":"string"},"wait_until":{"type":"string"}}},` +
-	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2},"free_text":{"type":"boolean"}},"required":["question","options"]}},` +
-	`"required":["outcome","summary"]}`)
-
-func remoteSchemaFor(kind domain.Kind) json.RawMessage {
-	if kind == domain.KindGoalRound {
-		return goalRoundRemoteSchema
-	}
-	return remoteSchema
-}
 
 // remoteRefusal is why a cross-host run of template pr for t cannot start; empty when it can. A result that is a material
 // revision (the template's, or an instance asking for one besides the item, t.AlsoMaterial) cannot be handed back.
@@ -215,7 +197,6 @@ func share(sizes []int, budget int) []int {
 type remoteReport struct {
 	Outcome   string          `json:"outcome"`
 	Summary   string          `json:"summary"`
-	Progress  string          `json:"progress"`
 	SessionID string          `json:"session_id"`
 	Spec      json.RawMessage `json:"spec"`
 	Ask       *struct {
@@ -278,22 +259,7 @@ func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Resu
 	}
 	upd := map[string]any{"id": it.ID, "summary": oneLine(rep.Summary), "reason": "cross-host run " + run.ID + " reported"}
 	if s := bytes.TrimSpace(rep.Spec); len(s) > 0 && !bytes.Equal(s, []byte("null")) {
-		specRaw := rep.Spec
-		// For goal_round, fold optional top-level progress summary into spec.milestone when milestone is absent so
-		// cross-host executors record milestones consistently with local runners. Note: milestone is recorded as a
-		// progress note only and does not satisfy drive mode's objective progress check (§7.3).
-		if it.Kind == domain.KindGoalRound && strings.TrimSpace(rep.Progress) != "" {
-			var obj map[string]any
-			if json.Unmarshal(specRaw, &obj) == nil && obj != nil {
-				if m, _ := obj["milestone"].(string); strings.TrimSpace(m) == "" {
-					obj["milestone"] = strings.TrimSpace(rep.Progress)
-					if merged, err := json.Marshal(obj); err == nil {
-						specRaw = merged
-					}
-				}
-			}
-		}
-		upd["spec"] = specRaw
+		upd["spec"] = rep.Spec
 	}
 	if rep.Ask != nil {
 		opts := make([]domain.AskOption, len(rep.Ask.Options))

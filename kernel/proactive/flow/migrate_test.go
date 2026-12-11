@@ -49,7 +49,7 @@ func TestMigrateGoals(t *testing.T) {
 	if _, err := ld.Load(); err != nil {
 		t.Fatal(err)
 	}
-	if err := instances.Register(e.x, ld, nil); err != nil {
+	if err := instances.Register(e.x, ld); err != nil {
 		t.Fatal(err)
 	}
 	future := e.now.Add(2 * time.Hour)

@@ -23,19 +23,7 @@ const (
 	AskAgentsMDDrift        AskCode = "agentsmd_drift"        // 仓库的 AGENTS.md 被手改；params.repo
 	AskHostedMissing        AskCode = "hosted_missing"        // 托管文档路径已不存在；params.path、params.repo
 	AskFollowupRoundsUsed   AskCode = "followup_rounds_used"  // 跟进轮次用完；params.title、params.rounds
-	// AskGoalWrapUp asks whether a goal should keep going: its deadline passed, its end condition was reported met,
-	// or several rounds in a row made no progress. params.why is deadline, condition or idle; params.rounds is the
-	// number of rounds without progress. Options are GoalWrapUpOptions.
-	AskGoalWrapUp AskCode = "goal_wrap_up"
 )
-
-// GoalWrapUpOptions are the real choices for AskGoalWrapUp: keep following up (back to open), wrap it up as
-// done, or drop it. Ending the goal stops its schedule (§7.3).
-func GoalWrapUpOptions() []AskOption {
-	return []AskOption{{ID: "continue", Label: T("继续跟进", "Keep following up")},
-		{ID: "finish", Label: T("收尾完成", "Wrap it up as done"), Next: PhaseDone},
-		{ID: "drop", Label: T("放弃", "Drop"), Next: PhaseDropped}}
-}
 
 // RunFaultCode 是一次运行失败的稳定类别码（Run.Fault，§6.11）：由外呼调用器按终态、退出码与失败附注归类，
 // Web 按它显示"出了什么事、下一步做什么"。它是事件，不是问题：运行故障不把事项转 needs_input。

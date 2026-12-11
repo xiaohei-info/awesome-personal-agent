@@ -209,7 +209,7 @@ type PromptMeta struct {
 
 // MaterialNames 是 materials 可列的资料段（C.7）。context、prior、open_items 只有声明时才给。
 var MaterialNames = []string{"instance_params", "ledger_snapshot", "context", "prior", "schedule", "decisions", "due_waiting",
-	"planned", "activity", "open_items", "proposals", "digest", "spot_check", "goal"}
+	"planned", "activity", "open_items", "proposals", "digest", "spot_check"}
 
 // Band 是不确定带 {low, high}（C.7）；只写一端时另一端取相同的值。
 type Band struct {

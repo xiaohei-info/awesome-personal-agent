@@ -16,32 +16,20 @@ import (
 const ReasonPromoted = "promoted to goal"
 
 type promoteIn struct {
-	ID   string          `json:"id"`
-	Spec json.RawMessage `json:"spec"`
+	ID string `json:"id"`
 	// Deadline is optional: absent keeps the current deadline, null clears it (a standing goal has none).
 	Deadline *json.RawMessage `json:"deadline"`
 	Reason   string           `json:"reason"`
 }
 
-// notPromotable are kinds that already carry their own kernel behavior: a delegation follows its parent,
-// a brief is written by its pack, a goal round is created and closed by its goal, and a goal is already one.
-var notPromotable = map[domain.Kind]bool{domain.KindGoal: true, domain.KindDelegation: true, domain.KindBrief: true, domain.KindGoalRound: true}
+// notPromotable are kinds that already carry their own kernel behavior: a delegation follows its parent, a brief is
+// written by its pack, a turn by its flow, a goal round is history, and a goal is already one.
+var notPromotable = map[domain.Kind]bool{domain.KindGoal: true, domain.KindDelegation: true, domain.KindBrief: true, domain.KindGoalRound: true,
+	domain.KindFlowTurn: true}
 
-// Has reports whether a spec schema is registered for kind (that is, a loaded pack declares it).
-func (k *Kinds) Has(kind domain.Kind) bool {
-	if k == nil {
-		return false
-	}
-	k.mu.RLock()
-	defer k.mu.RUnlock()
-	_, ok := k.schemas[kind]
-	return ok
-}
-
-// promote is item.promote: it turns an existing item into a goal in place (§6.3, §7.1). Title, body, project,
-// relations, progress and history stay; the kind becomes goal and the spec is replaced by the goal spec, which
-// must match the schema of the goal pack. The phase does not change. Binding a follow-up schedule is a separate
-// instance.create with the parameter goal (§7.3), so promotion stays within this module's data.
+// promote is item.promote: it turns an existing item into a goal in place (§6.3, §7.1). Title, body, spec, project,
+// relations, progress and history stay; only the kind becomes goal (and the deadline when given). The phase does not
+// change. What moves a goal forward is a flow (apa flow start, §7.3), a separate command.
 func (s *svc) promote() command.Spec {
 	plan := func(tx *store.Tx, in json.RawMessage) (cur, next domain.Item, v promoteIn, err error) {
 		if err = decode(in, &v); err != nil {
@@ -51,15 +39,11 @@ func (s *svc) promote() command.Spec {
 			err = invalid("item id is required")
 			return
 		}
-		if len(bytes.TrimSpace(v.Spec)) == 0 || bytes.Equal(bytes.TrimSpace(v.Spec), []byte("null")) {
-			err = invalid("spec is required: watch mode needs spec.watch and drive mode needs spec.until")
-			return
-		}
 		if cur, err = Get(tx, v.ID); err != nil {
 			return
 		}
 		next = cur
-		next.Kind, next.Spec = domain.KindGoal, v.Spec
+		next.Kind = domain.KindGoal
 		if v.Deadline != nil {
 			next.Deadline = nil
 			if !bytes.Equal(bytes.TrimSpace(*v.Deadline), []byte("null")) {
@@ -90,16 +74,11 @@ func (s *svc) promote() command.Spec {
 				return err
 			}
 			switch {
-			case !s.kinds.Has(domain.KindGoal):
-				return invalid("the goal pack is not loaded, so there is no goal kind to promote to")
 			case notPromotable[cur.Kind]:
 				return invalid("a " + string(cur.Kind) + " item cannot be promoted to a goal")
 			case cur.Phase == domain.PhaseProposed || cur.Phase.Terminal():
 				return domain.NewError(domain.CodeConflict, "only an accepted, unfinished item can be promoted to a goal (phase is "+string(cur.Phase)+")",
 					"accept or reopen the item first")
-			}
-			if err := checkGoalSpec(next.Spec); err != nil {
-				return err
 			}
 			return s.check(tx, next)
 		},
@@ -121,46 +100,4 @@ func (s *svc) promote() command.Spec {
 			}
 			return ref{next.ID}, emit(c, domain.EvItemUpdated, reason, "", payload{Op: "update", Before: &cur, Item: next})
 		}}
-}
-
-// checkGoalSpec validates mode-dependent requirements of a goal's spec (§6.3, §7.3):
-// watch mode (default) requires spec.watch; drive mode requires spec.until and valid drive bounds.
-func checkGoalSpec(spec json.RawMessage) error {
-	var v struct {
-		Mode  string `json:"mode"`
-		Watch string `json:"watch"`
-		Until string `json:"until"`
-		Drive *struct {
-			MaxRounds   *int   `json:"max_rounds"`
-			CooldownSec *int   `json:"cooldown_sec"`
-			CwdMode     string `json:"cwd_mode"`
-		} `json:"drive"`
-	}
-	if err := json.Unmarshal(spec, &v); err != nil {
-		return invalid("goal spec must be a JSON object")
-	}
-	switch v.Mode {
-	case "", "watch":
-		if blank(v.Watch) {
-			return invalid("spec.watch is required: say what to keep an eye on")
-		}
-	case "drive":
-		if blank(v.Until) {
-			return invalid("spec.until is required in drive mode: say what counts as achieved")
-		}
-		if v.Drive != nil {
-			if v.Drive.MaxRounds != nil && *v.Drive.MaxRounds < 0 {
-				return invalid("spec.drive.max_rounds must be 0 or more")
-			}
-			if v.Drive.CooldownSec != nil && *v.Drive.CooldownSec < 15 {
-				return invalid("spec.drive.cooldown_sec must be at least 15 seconds")
-			}
-			if v.Drive.CwdMode != "" && v.Drive.CwdMode != "project_checkout" && v.Drive.CwdMode != "run_dir" {
-				return invalid("spec.drive.cwd_mode must be project_checkout or run_dir")
-			}
-		}
-	default:
-		return invalid("spec.mode must be watch or drive")
-	}
-	return nil
 }

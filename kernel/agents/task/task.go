@@ -38,7 +38,6 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/summaries"
@@ -150,24 +149,8 @@ type Task struct {
 	// a cross-host run cannot hand that back and is not started (remoteRefusal).
 	AlsoMaterial bool
 	// Cwd optionally overrides pr.Meta.Cwd ("project_checkout" or "run_dir").
-	Cwd string
-	// PreferCheckout uses project_checkout automatically when the goal's project has a usable checkout, falling back
-	// to run_dir when it has none (drive mode default).
-	PreferCheckout bool
-	// ResumeSession optionally asks Launch to resume the previous drive round's session when the resolved executor
-	// matches and declares headless.resume; otherwise Launch silently starts a fresh session with rich context.
-	ResumeSession *ResumeCandidate
-	// FallbackFresh allows one fresh-session re-launch on a Target item whose previous resumed launch failed due to a
-	// missing or broken session, checking proc.InFlight instead of proc.HasRun.
-	FallbackFresh bool
-	Actor         domain.Actor // 触发入口（Via 必填），类型记为 agent
-}
-
-// ResumeCandidate identifies a previous drive round's harness session eligible for cross-round reuse.
-type ResumeCandidate struct {
-	SessionID string `json:"session_id"`
-	Harness   string `json:"harness"`
-	Executor  string `json:"executor,omitempty"`
+	Cwd   string
+	Actor domain.Actor // 触发入口（Via 必填），类型记为 agent
 }
 
 // Outcome 是 Launch 的结果。Run 为空表示没有拉起，事项已进 needs_input，Reason 说明原因。
@@ -208,7 +191,6 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	}
 	var target executors.Target // 选出的执行者；工具档位取它所属声明权限卡上的值（§14.5）
 	var ran bool
-	var targetKind domain.Kind
 	var pol policy.Policy
 	var project *domain.Project
 	err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
@@ -221,19 +203,12 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 			if err != nil {
 				return err
 			}
-			targetKind = it.Kind
 			if it.PreferredExecutor != "" {
 				t.Selection.Item = it.PreferredExecutor
 			}
 			t.Title, t.Project = it.Title, it.Project
-			if t.FallbackFresh {
-				if ran, err = proc.InFlight(tx, t.Target); err != nil || ran {
-					return err
-				}
-			} else {
-				if ran, err = proc.HasRun(tx, t.Target); err != nil || ran {
-					return err
-				}
+			if ran, err = proc.HasRun(tx, t.Target); err != nil || ran {
+				return err
 			}
 		}
 		if t.Project != "" {
@@ -254,11 +229,6 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	out := Outcome{Item: t.Target}
 	access := target.Access
 	cwd := cmp.Or(t.Cwd, pr.Meta.Cwd)
-	if cwd == "" && t.PreferCheckout {
-		if (!target.Remote && project != nil && project.LocalCheckout(s.o.Host) != nil) || (target.Remote && project != nil && len(project.Repos) > 0) {
-			cwd = "project_checkout"
-		}
-	}
 	workDir, noCheckout := projects.WorkDir(cwd, project, s.o.Host)
 	if target.Remote { // 执行者在自己的机器上干活：本机有没有检出与它无关，运行目录只是 APA 备料与收输出的地方
 		workDir, noCheckout = "", ""
@@ -313,7 +283,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		if prompt, guide, cut, err = s.remotePrompt(ctx, pr.Body, itemID, runID, t, runDir, target.CloneRepo(repo, checkout)); err != nil {
 			return out, err
 		}
-		files[executors.ReportSchemaFile] = remoteSchemaFor(targetKind)
+		files[executors.ReportSchemaFile] = remoteSchema
 		if guide != nil {
 			files[agentsmd.GuideFile] = guide
 		}
@@ -327,12 +297,6 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 		dir = workDir
 	}
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Prompt: prompt, ReportSchema: target.Remote}
-	if !t.FallbackFresh && t.ResumeSession != nil && t.ResumeSession.SessionID != "" &&
-		target.Program() == t.ResumeSession.Harness &&
-		(t.ResumeSession.Executor == "" || target.Entry.ID == t.ResumeSession.Executor) &&
-		len(target.Record.Declaration.Headless.Resume) > 0 {
-		bs.Resume = t.ResumeSession.SessionID
-	}
 	if target.Remote {
 		bs.Item, bs.Repo, bs.Checkout = itemID, repo, checkout
 	}
@@ -342,12 +306,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	}
 	run := domain.Run{AgentSnapshot: &built.Snapshot, Runner: "task", Launch: "headless", ID: runID, Category: domain.RunTask, Target: itemID, Harness: target.Program(), SessionID: built.SessionID,
 		Access: access, TimeoutSec: int(pol.BackgroundRunTimeout() / time.Second)} // 任务型与 wake 同一来源：策略 background_run_timeout_sec（§13.6）
-	decl := resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut, Resumed: built.Resumed}
-	if built.Resumed { // preserve launch metadata so session_missing can fall back seamlessly to a fresh session
-		selCopy := t.Selection
-		decl.Pack, decl.Template, decl.Cwd, decl.PreferCheckout, decl.Instruction = t.Pack, t.Template, t.Cwd, t.PreferCheckout, t.Instruction
-		decl.Selection = &selCopy
-	}
+	decl := resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut}
 	err = s.o.Store.Update(ctx, func(tx *store.Tx) error {
 		it, err := items.Get(tx, itemID)
 		if err != nil {
@@ -633,15 +592,6 @@ type resultDecl struct {
 	// Cut names the material parts a cross-host start prompt cut or left out (section names, messages, source file
 	// names); empty when the material arrived whole.
 	Cut []string `json:"cut,omitempty"`
-	// Resumed is true when this task run reused a previous drive round's harness session; the fields below allow
-	// Settle to fall back seamlessly to a fresh session on the same round item if resume fails (§7.3).
-	Resumed        bool                 `json:"resumed,omitempty"`
-	Pack           string               `json:"pack,omitempty"`
-	Template       string               `json:"template,omitempty"`
-	Cwd            string               `json:"cwd,omitempty"`
-	PreferCheckout bool                 `json:"prefer_checkout,omitempty"`
-	Instruction    string               `json:"instruction,omitempty"`
-	Selection      *executors.Selection `json:"selection,omitempty"`
 }
 
 // digestHeld is true when the run did not get the digest section whole: even a valid result does not mark the digest
@@ -649,7 +599,7 @@ type resultDecl struct {
 func (d resultDecl) digestHeld() bool { return slices.Contains(d.Cut, digestMaterial) }
 
 func saveResultDecl(tx *store.Tx, runID string, d resultDecl) error {
-	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote && !d.Resumed {
+	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote {
 		return nil
 	}
 	b, err := json.Marshal(d)
@@ -815,20 +765,6 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		return err
 	}
 
-	// Cross-round drive session reuse fallback (§7.3): when a resumed drive round fails due to a missing/broken
-	// session before making any writes, clear the stale session and immediately relaunch a fresh session with the
-	// full rich ledger context on the same round item without burning retries or stalling the goal.
-	if decl.Resumed && faulted && it.Phase == domain.PhaseOpen && s.isResumeFailure(ctx, run, res, tr) {
-		failure := domain.T("续接会话失败，回退新会话：", "resumed session failed, falling back to a fresh session: ") + res.Reason
-		if err := s.record(ctx, run, it.ID, "", "failed", failure, decl.Cut, true); err != nil {
-			return err
-		}
-		if err := s.clearGoalSession(ctx, it); err != nil {
-			return err
-		}
-		return s.launchFreshFallback(ctx, run, decl, it)
-	}
-
 	evidence, absent := decl.judge(tr, it.Spec)
 
 	via, failure, done := "cli", "", it.Phase == domain.PhaseDone
@@ -887,25 +823,9 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}
 	if failure != "" {
 		via = "failed"
-		// A round of a goal whose run failed transiently is replaced by a fresh round a limited number of times,
-		// so one flaky run neither stalls the goal nor asks the owner (§7.3). Faults of the environment and
-		// exhausted retries fall through to the usual handling below.
-		var fault *domain.Fault
-		if faulted {
-			fault = faultOf(run)
-		}
-		// A run that was manually stopped, reported blocked, or whose report the kernel refused did not fail
-		// transiently: it is not rerun.
-		retried := false
-		if run.State != domain.RunStopped && tr.outcome != "blocked" && sm.Outcome != "blocked" && tr.rejected == "" && (remote == nil || !remote.final) {
-			var err error
-			if retried, err = s.retryRound(ctx, it, fault, failure); err != nil {
-				return err
-			}
-		}
 		// 运行故障（没跑起来、非 0 退出、超时）是事件不是问题：记 run.finished（带类别码）并进健康视图，事项阶段不变（§6.4、§6.14 第 20 条）。
 		// 跑完了但结果没写回才问本人；运行者自己提了问题就保留它的问题。
-		if !retried && !faulted && it.Phase != domain.PhaseNeedsInput {
+		if !faulted && it.Phase != domain.PhaseNeedsInput {
 			if err := s.needsInput(ctx, it.ID, domain.AskTaskIncomplete, failure); err != nil {
 				return err
 			}
@@ -918,127 +838,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if err := s.record(ctx, run, it.ID, sid, via, failure, decl.Cut, false); err != nil {
 		return err
 	}
-	if failure == "" && !faulted {
-		if eff := cmp.Or(sid, run.SessionID); eff != "" {
-			if err := s.recordGoalSession(ctx, it, eff, run.Harness, executorOf(run)); err != nil {
-				return err
-			}
-		}
-	}
 	return nil
-}
-
-// isResumeFailure reports whether a failed resumed task run failed because the session could not be resumed:
-// either the declaration's exit_codes/exit_output["session_missing"] matched, or the process exited non-zero
-// (RunFailed) before writing anything to the round item.
-func (s *Service) isResumeFailure(ctx context.Context, run domain.Run, res proc.Result, tr runTrace) bool {
-	if run.State != domain.RunFailed {
-		return false
-	}
-	var matched bool
-	_ = s.o.Store.View(ctx, func(tx *store.Tx) error {
-		recs, err := executors.Records(tx, executors.StateActive)
-		if err != nil {
-			return err
-		}
-		for _, rc := range recs {
-			if rc.Harness == run.Harness && rc.Declaration.Headless != nil && run.ExitCode != nil {
-				if rc.Declaration.Headless.Means("session_missing", *run.ExitCode, res.Stdout, res.Stderr) {
-					matched = true
-					return nil
-				}
-			}
-		}
-		return nil
-	})
-	return matched || tr.writes == 0
-}
-
-func (s *Service) recordGoalSession(ctx context.Context, it domain.Item, sessionID, harness, executor string) error {
-	var r goal.Round
-	var ok bool
-	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
-		r, ok, err = goal.RoundOf(tx, it)
-		return err
-	}); err != nil || !ok {
-		return err
-	}
-	return goal.RecordSession(ctx, s.o.Exec, r.Goal.ID, it.ID, sessionID, harness, executor)
-}
-
-func (s *Service) clearGoalSession(ctx context.Context, it domain.Item) error {
-	var r goal.Round
-	var ok bool
-	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
-		r, ok, err = goal.RoundOf(tx, it)
-		return err
-	}); err != nil || !ok {
-		return err
-	}
-	return goal.ClearSession(ctx, s.o.Exec, r.Goal.ID, it.ID)
-}
-
-func (s *Service) launchFreshFallback(ctx context.Context, run domain.Run, decl resultDecl, it domain.Item) error {
-	if decl.Pack == "" || decl.Template == "" {
-		return nil
-	}
-	sel := executors.Selection{Runner: executors.RunnerTask}
-	if decl.Selection != nil {
-		sel = *decl.Selection
-	}
-	var mats []Material
-	if pk, ok := s.o.Packs.Get(decl.Pack); ok {
-		want := wants(pk.Prompts[decl.Template].Meta.Materials)
-		if want("goal") {
-			targetKey := s.targetAgentKey(ctx, sel)
-			m, err := s.goalMaterial(ctx, it, targetKey)
-			if err != nil {
-				return err
-			}
-			mats = append(mats, m)
-		}
-	}
-	_, err := s.Launch(ctx, Task{
-		Target:         it.ID,
-		Selection:      sel,
-		Pack:           decl.Pack,
-		Template:       decl.Template,
-		Title:          it.Title,
-		Project:        it.Project,
-		Materials:      mats,
-		Depth:          run.ChainDepth,
-		Instruction:    decl.Instruction,
-		Cwd:            decl.Cwd,
-		PreferCheckout: decl.PreferCheckout,
-		FallbackFresh:  true,
-		Actor:          system.Actor,
-	})
-	return err
-}
-
-// retryRound retries it when it is a round of a goal that is still open and the failure qualifies (goal.Retryable).
-func (s *Service) retryRound(ctx context.Context, it domain.Item, fault *domain.Fault, failure string) (bool, error) {
-	if it.Phase != domain.PhaseOpen {
-		return false, nil // the runner already handed it on (asked a question, reported); leave that as it is
-	}
-	var r goal.Round
-	retry := false
-	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
-		var ok bool
-		var err error
-		if r, ok, err = goal.RoundOf(tx, it); err != nil || !ok {
-			return err
-		}
-		retry, err = goal.Retryable(tx, r, fault)
-		return err
-	}); err != nil || !retry {
-		return false, err
-	}
-	cause := failure
-	if fault != nil {
-		cause = string(fault.Code)
-	}
-	return true, goal.Retry(ctx, s.o.Exec, r, cause)
 }
 
 // needsInput 把事项转 needs_input：附类别码与原因，选项为我来处理、放弃（§8.3）。
