@@ -69,7 +69,9 @@ func (s *Service) Sync(ctx context.Context) error {
 			return nil
 		}
 		for _, f := range order {
-			s.fail(s.Step(ctx, f, sigs[f]))
+			if err := s.Step(ctx, f, sigs[f]); err != nil && ctx.Err() == nil {
+				s.fail(err)
+			}
 		}
 		if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(`INSERT INTO flow_cursor (id, seq) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq`, last)

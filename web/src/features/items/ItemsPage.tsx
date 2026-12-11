@@ -7,7 +7,7 @@ import { PageHead } from "../../app/page";
 import { isMaterialId } from "../../app/relations";
 import { AttachedMessages } from "../attached-messages";
 import { BriefBody } from "../briefs/BriefBody";
-import { FlowCard, StartFlow, isFlow, startable } from "./Flow";
+import { FlowCard, isFlow } from "./Flow";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
 import { strings } from "./strings";
@@ -618,7 +618,6 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => "#" + x).join(" ")}</dd></> : null}
           </dl>
           {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={reload} />}
-          {startable(item) && <StartFlow key={"f" + item.version} item={item} onDone={reload} />}
           <RunSide item={item} last={lastRun} />
           {item.phase !== "dropped" && (
             <div className="actions" aria-label={t.delFor(item.title)} role="group">

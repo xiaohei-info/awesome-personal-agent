@@ -182,7 +182,10 @@ var RegisteredEventTypes = []string{
 	EvAuthLogin, EvAuthLoginLocked, EvAuthPasswordChanged, EvAuthSessionRevoked,
 	EvItemProgressAdded, EvProposalAttached, EvImportCompleted,
 	EvRunStopped, EvRunSteered, EvRunSteerDelivered, EvRunReattached,
+	EvFlowStarted, EvFlowTurnStarted, EvFlowTurnReported, EvFlowTurnEnded, EvFlowWaiting, EvFlowHandedBack, EvFlowViolation,
+	EvFlowFinished, EvFlowPaused, EvFlowResumed, EvFlowStopped, EvFlowUpdated, EvFlowTimerFired, EvFlowMigrated,
 	EvDecisionRouted,
+	EvPermitGranted, EvPermitAsked, EvPermitDenied, EvPermitUsed, EvPermitRevoked,
 }
 
 var registered = func() map[string]bool {

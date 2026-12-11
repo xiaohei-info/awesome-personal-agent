@@ -152,7 +152,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 枚举动作 | enumerated action | |
 | 例行任务 | routine | |
 | 目标 / 升为目标 | goal / make it a goal (promote to a goal) | kind `goal`, command `item.promote`; after W29 promotion only changes the kind, and following a goal up is a flow (Decision 138) |
-| 跟进频率 / 长期常驻 / 收口 | follow-up frequency / keep it running (standing) / wrap up | goal spec `standing`; question `goal_wrap_up`. **Retired by W29**: frequency → cadence (`spec.flow.cadence`); standing → `budget.max_idle: 0`; `goal_wrap_up` removed (open ones move to `review`) |
+| 节奏 / 长期常驻 | cadence / keep it running | a coordinator flow's `spec.flow.cadence` (schedule syntax) and `budget.max_idle: 0`; they replace the retired goal follow-up frequency and `standing`; the wrap-up question `goal_wrap_up` is gone (open ones moved to `review` at the migration) |
 | 主动服务 | Proactive (module) | kernel/proactive |
 | 链路深度 / 连锁 | chain depth / chained triggers | `chain_depth_exceeded` |
 

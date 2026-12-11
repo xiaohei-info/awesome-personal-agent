@@ -93,7 +93,9 @@ func (s *Service) Scan(ctx context.Context) error {
 		return err
 	}
 	for _, f := range missing {
-		s.fail(s.Step(ctx, f, []Signal{{Kind: SigScan}}))
+		if err := s.Step(ctx, f, []Signal{{Kind: SigScan}}); err != nil && ctx.Err() == nil {
+			s.fail(err)
+		}
 	}
 	return nil
 }

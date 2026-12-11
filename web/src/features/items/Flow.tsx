@@ -3,25 +3,17 @@ import { ErrorNote } from "../../app/errors";
 import { locale, useT } from "../../app/i18n";
 import { useSession } from "../../app/session";
 import { ConfirmInline, Disclosure, LongText } from "../../app/ui";
-import { ExecutorPick } from "../executors/ExecutorPick";
 import type { Item } from "./ItemsPage";
 import { strings } from "./strings";
 
 // 流程（设计 §7.3「流程推进器」，界面设计 §9.4）：事项带 spec.flow 时显示流程视图；数据取 GET /flows/{id}
-// （摘要、回合摘要、许可、等待与预算），回合结果正文经事项页读。开流程是 POST /flows（协调者、达成标准、可选节奏）。
+// （摘要、回合摘要、许可、等待与预算），回合结果正文经事项页读。页面不另设开流程的表单（apa flow start、来源规则、协调者）。
 // 刷新沿用现有轮询写法：防重入，后台标签页停轮询。
-
-/** 不能开流程的类型：委派跟随父事项、简报由包写、回合属于它的流程、历史回合只读。 */
-const NOT_STARTABLE = new Set(["delegation", "brief", "flow_turn", "goal_round"]);
 
 /** 事项带 spec.flow 即为流程。 */
 export function isFlow(it: Item): boolean {
   const f = (it.spec as { flow?: { driver?: string } } | undefined)?.flow;
   return !!f?.driver;
-}
-
-export function startable(it: Item): boolean {
-  return !isFlow(it) && !NOT_STARTABLE.has(it.kind) && !["proposed", "done", "dropped"].includes(it.phase);
 }
 
 interface Wait { kind: string; until?: string }
@@ -164,54 +156,5 @@ export function FlowCard({ item, onChanged }: { item: Item; onChanged?: () => Pr
       )}
       {err != null && <ErrorNote error={err} />}
     </section>
-  );
-}
-
-/** 开流程：协调者（留空用主执行者）、达成标准与可选节奏；提交 POST /flows。 */
-export function StartFlow({ item, onDone }: { item: Item; onDone: () => Promise<void> }) {
-  const t = useT(strings).flow;
-  const { api } = useSession();
-  const [open, setOpen] = useState(false);
-  const [coordinator, setCoordinator] = useState("");
-  const [until, setUntil] = useState("");
-  const [cadence, setCadence] = useState("");
-  const [err, setErr] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  if (!open) {
-    return (
-      <div className="actions">
-        <button type="button" onClick={() => setOpen(true)}>{t.start}</button>
-        <span className="sub">{t.startHint}</span>
-      </div>
-    );
-  }
-  const submit = async () => {
-    setErr(null);
-    setBusy(true);
-    try {
-      const body: Record<string, unknown> = { item: item.id, until: until.trim(), reason: t.reason };
-      if (coordinator) body.coordinator = coordinator;
-      if (cadence.trim()) body.cadence = cadence.trim();
-      await api.post("/flows", body);
-      setOpen(false);
-      await onDone();
-    } catch (x) {
-      setErr(x);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <form className="panel stack" aria-label={t.start} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <label>{t.untilField} <textarea rows={2} value={until} required placeholder={t.untilHint} onChange={(e) => setUntil(e.target.value)} /></label>
-      <ExecutorPick runner="main_session" value={coordinator} onChange={setCoordinator} label={t.coordinator} collapsed />
-      <small className="sub">{t.coordinatorHint}</small>
-      <label>{t.cadence} <input value={cadence} placeholder={t.cadenceHint} onChange={(e) => setCadence(e.target.value)} /></label>
-      <div className="actions">
-        <button type="submit" className="primary" disabled={busy || !until.trim()}>{t.submit}</button>
-        <button type="button" onClick={() => setOpen(false)}>{t.cancel}</button>
-      </div>
-      {err != null && <ErrorNote error={err} />}
-    </form>
   );
 }

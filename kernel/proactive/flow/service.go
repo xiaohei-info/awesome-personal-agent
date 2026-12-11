@@ -169,7 +169,9 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.nudge:
-			s.fail(s.Sync(ctx))
+			if err := s.Sync(ctx); err != nil && ctx.Err() == nil { // shutting down cancels a Sync in progress: not an error
+				s.fail(err)
+			}
 		}
 	}
 }

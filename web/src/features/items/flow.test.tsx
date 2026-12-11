@@ -7,7 +7,7 @@ import { App } from "../../app/App";
 import { feature } from "./index";
 import { traceRoute } from "../trace/testing";
 
-// 流程（设计 §7.3「流程推进器」，界面设计 §9.4）：普通事项「开流程推进」是 POST /flows；带 spec.flow 的事项显示流程视图
+// 流程（设计 §7.3「流程推进器」，界面设计 §9.4）：页面不另设开流程的表单；带 spec.flow 的事项显示流程视图
 // （GET /flows/{id}：预算、等待、回合摘要、许可），控制走 /flows/{id}/pause|resume|stop|budget。替身按 api/flows 的契约应答。
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 type It = Record<string, unknown> & { id: string };
@@ -61,23 +61,12 @@ function mount(path: string, impl: typeof fetch) {
 beforeEach(() => sessionStorage.clear());
 
 describe("流程", () => {
-  it("普通事项开流程推进：POST /flows 带达成标准与节奏", async () => {
-    const user = userEvent.setup();
-    const s = server([mk("t", "回复评审")], null);
+  it("事项页不另设开流程的表单", async () => {
+    const s = server([mk("t", "回复评审"), mk("d", "委派的活", { kind: "delegation" })], null);
     mount("/items/t", s.impl);
-    await user.click(await screen.findByRole("button", { name: "开流程推进" }));
-    const form = screen.getByRole("form", { name: "开流程推进" });
-    await user.type(within(form).getByLabelText(/达成标准/), "群里回了评审结论");
-    await user.type(within(form).getByLabelText(/节奏/), "24h");
-    await user.click(within(form).getByRole("button", { name: "开始推进" }));
-    await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/flows", body: { item: "t", until: "群里回了评审结论", cadence: "24h" } }));
-  });
-
-  it("委派、回合与历史回合没有开流程的入口", async () => {
-    const s = server([mk("d", "委派的活", { kind: "delegation" }), mk("r", "某回合", { kind: "flow_turn" })], null);
-    mount("/items/d", s.impl);
-    await screen.findByRole("heading", { level: 1, name: "委派的活" });
-    expect(screen.queryByRole("button", { name: "开流程推进" })).toBeNull();
+    await screen.findByRole("heading", { level: 1, name: "回复评审" });
+    expect(screen.queryByRole("region", { name: "流程" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /流程/ })).toBeNull();
   });
 
   it("流程视图显示预算、等待、回合与许可，可暂停、加预算与撤回许可", async () => {
