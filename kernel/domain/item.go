@@ -365,6 +365,10 @@ type ItemKernelState struct {
 	UpdatedAt  time.Time `json:"updated_at,omitzero"`
 	// Imported 只有导入写下的事项才有（导入已取消，只读的历史值）：导入批次与实际写入时刻。跟进与久未推进以它和最后一次非导入变更中较晚的一个起算（§7.1、§7.3）。
 	Imported *ImportInfo `json:"imported,omitempty"`
+	// OriginRun is set only on a delegation child item created by an Agent while that Agent's APA-launched
+	// headless run (not a wake turn) works on the parent item or one of its ancestors: the id of that run.
+	// Results of such delegations are not pushed (§13.6); items created before this field have none.
+	OriginRun string `json:"origin_run,omitempty"`
 }
 
 // ImportInfo 是事项的导入信息（§6.3）：批次号与实际写入账本的时刻。

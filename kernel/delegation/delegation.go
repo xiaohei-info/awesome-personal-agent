@@ -31,6 +31,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -302,10 +303,14 @@ func (o Options) createChild(c *command.Ctx, v createIn) (created, error) {
 	if prio == "" {
 		prio = domain.PriorityNormal
 	}
+	origin, err := originRun(c.Tx, c.Caller.Runs, parent.ID)
+	if err != nil {
+		return created{}, err
+	}
 	child := domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindDelegation, Title: title, Summary: v.Summary, Body: v.Body,
 		Priority: prio, Project: parent.Project, Assignee: v.Assignee, Origin: v.origin,
 		// 后台运行建立的子事项带 unattended 并沿链路继承；本人显式重新委派开始新链路（§7.5）。
-		ItemKernelState: domain.ItemKernelState{ChainDepth: c.ChainDepth,
+		ItemKernelState: domain.ItemKernelState{ChainDepth: c.ChainDepth, OriginRun: origin,
 			Unattended: c.Caller.Unattended || (parent.Unattended && c.Caller.Level != authz.LevelWeb)}}
 	child, snap, err := items.Create(c.Tx, child, parent.ID, c.Now())
 	if err != nil {
@@ -332,6 +337,36 @@ func (o Options) createChild(c *command.Ctx, v createIn) (created, error) {
 	}
 	_, err = c.Emit(domain.Event{Type: typ, Object: parent.ID, Reason: "waiting on " + v.Assignee, Payload: psnap})
 	return created{ID: child.ID, Parent: parent.ID}, err
+}
+
+// originHops bounds the walk up the parent chain in originRun; parent relations cannot form cycles, this only guards bad data.
+const originHops = 16
+
+// originRun returns the caller's run that this delegation comes from (§13.6): an APA-launched headless run of the
+// caller's own Agent (runs come from the ledger at authentication, Decision 108) whose work item is parent or one of its
+// ancestors. Wake turns do not count: they are turns of the main session, whose results go back to it. Empty otherwise,
+// for example the same Agent delegating from an interactive session under an item no run of it works on.
+func originRun(tx *store.Tx, runs []domain.Run, parent string) (string, error) {
+	work := map[string]string{}
+	for _, r := range runs {
+		if r.Launch != policy.LaunchWake && r.Target != "" {
+			work[r.Target] = r.ID
+		}
+	}
+	if len(work) == 0 {
+		return "", nil
+	}
+	for cur, hop := parent, 0; hop <= originHops; hop++ {
+		if run, ok := work[cur]; ok {
+			return run, nil
+		}
+		up, ok, err := items.ParentOf(tx, cur)
+		if err != nil || !ok {
+			return "", err
+		}
+		cur = up
+	}
+	return "", nil
 }
 
 type attachIn struct {

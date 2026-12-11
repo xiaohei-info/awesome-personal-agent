@@ -17,6 +17,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -266,6 +267,92 @@ func TestStartedDelegationResultNotifiesWhoStartedIt(t *testing.T) {
 	}
 	if again := results(); len(again) != 1 || again[0].ID != ds[0].ID {
 		t.Fatalf("catching up again (after a restart) must not queue it twice: %+v", again)
+	}
+}
+
+// INJ-8 (§13.6): a delegation the Agent starts with its own key while its APA-launched headless run works on the parent
+// item is marked origin_run and its result is not pushed; the same Agent, during the same run, delegating under an item
+// no run of it works on (an interactive session) gets the result pushed to its layer as before.
+func TestDelegationFromAHeadlessRunIsNotPushed(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.configure("receipt")
+	e.declareStartable()
+	e.auto("main")
+	work := e.newItem("work", []string{"agent-ok"}, nil)
+	e.open(work)
+	rs := e.runList()
+	if len(rs) != 1 || rs[0].Run.Target != work || rs[0].Run.Launch != "headless" {
+		t.Fatalf("one headless run on the work item: %+v", rs)
+	}
+	runID := rs[0].Run.ID
+	key := e.agentKey(t, runID)
+	other := e.newItem("asked in chat", nil, nil)
+	e.open(other)
+
+	delegate := func(parent string) string {
+		var c struct{ ID string }
+		_ = json.Unmarshal(e.must(key, "delegate.create", map[string]any{"parent": parent, "assignee": "px.quick", "title": "sub " + parent, "start": true}).Value, &c)
+		if res := e.waitResult(); res.Run.Target != c.ID {
+			t.Fatalf("the started delegation ran: %+v", res.Run)
+		}
+		return c.ID
+	}
+	fromRun, fromChat := delegate(work), delegate(other)
+	if got := e.item(fromRun).OriginRun; got != runID {
+		t.Fatalf("child under the run's work item: origin_run = %q, want %q", got, runID)
+	}
+	if got := e.item(fromChat).OriginRun; got != "" {
+		t.Fatalf("child under an unrelated item: origin_run = %q", got)
+	}
+
+	a := attention.New(attention.Options{Queue: delivery.New(delivery.Options{Now: e.clock}), Now: e.clock})
+	if err := e.st.Update(bg, a.Sync); err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		all, err := delivery.Since(tx, t0.Add(-time.Hour))
+		for _, s := range all {
+			if strings.HasPrefix(s.ID, delivery.ResultPrefix) {
+				count[s.Item]++
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count[fromRun] != 0 || count[fromChat] != 1 {
+		t.Fatalf("result deliveries: from the run %d (want 0), from the chat %d (want 1)", count[fromRun], count[fromChat])
+	}
+	if err := os.WriteFile(filepath.Join(e.runs, runID, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.waitResult()
+}
+
+// A wake turn is a turn of the main session, not a headless run: what it delegates under its own item keeps no origin_run,
+// so the result goes back to the main session (§13.6).
+func TestDelegationFromAWakeTurnKeepsNoOriginRun(t *testing.T) {
+	e := setup(t, 0)
+	e.svc.Attach(e.x)
+	e.declareStartable()
+	e.wakeHarness("hwake")
+	e.setPolicy(func(pol *policy.Policy) {
+		pol.DefaultExecutor, pol.MainExecutor = "hwake", "hwake"
+		pol.AgentCards["hwake"] = policy.DefaultCard().WithTool(policy.PermEdit)
+	})
+	e.auto("main")
+	turn := e.newItem("turn", []string{"agent-ok"}, nil)
+	e.open(turn)
+	rs := e.runList()
+	if len(rs) != 1 || rs[0].Run.Launch != policy.LaunchWake || rs[0].Run.Target != turn {
+		t.Fatalf("one wake run on the item: %+v", rs)
+	}
+	var c struct{ ID string }
+	_ = json.Unmarshal(e.must(e.agentKey(t, rs[0].Run.ID), "delegate.create", map[string]any{"parent": turn, "assignee": "px.quick", "title": "sub"}).Value, &c)
+	if it := e.item(c.ID); it.OriginRun != "" || !it.Unattended { // unattended: the key was a background caller of the live turn
+		t.Fatalf("a wake turn's delegation: origin_run = %q, unattended = %v", it.OriginRun, it.Unattended)
 	}
 }
 
