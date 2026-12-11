@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 	apidelegation "github.com/xiaohei-info/awesome-personal-agent/api/delegation"
 	apideliveries "github.com/xiaohei-info/awesome-personal-agent/api/deliveries"
 	apievents "github.com/xiaohei-info/awesome-personal-agent/api/events"
+	apiflows "github.com/xiaohei-info/awesome-personal-agent/api/flows"
 	apifollowmsg "github.com/xiaohei-info/awesome-personal-agent/api/followmsg"
 	apihealth "github.com/xiaohei-info/awesome-personal-agent/api/health"
 	apiingest "github.com/xiaohei-info/awesome-personal-agent/api/ingest"
@@ -81,6 +83,7 @@ import (
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	kpolicy "github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/followup"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/stale"
@@ -132,6 +135,16 @@ func declaredName(s domain.Source, lang string) string {
 		return ""
 	}
 	return d.NameFor(s.Config, lang)
+}
+
+// ownerAct reports whether a source event was done by the owner's account: a verified sender among the owner's
+// identifiers on its registration (§9.1, §9.3). The flow engine's fact check and source rules' from_owner read it.
+func ownerAct(tx *store.Tx, ev domain.SourceEvent) bool {
+	if !ev.SenderVerified || ev.Sender == "" {
+		return false
+	}
+	src, err := sregistry.Get(tx, ev.SourceID)
+	return err == nil && slices.Contains(ownerIDs(src), ev.Sender)
 }
 
 // ownerIDs are the owner's accounts and names on a registration, taken only from the config fields its declaration lists.
@@ -214,6 +227,7 @@ type kernel struct {
 	agmWG  sync.WaitGroup  // 事件触发的 AGENTS.md 检测；测试收尾时等它们结束
 	ids    identityFetcher // 来源 identity 模式（§9.2）
 	wk     *wake.Service
+	flow   *flow.Service
 	send   *kchannel.Sender // 渠道发送器：内置渠道连接领取投递并经外呼调用器发送（§2.2）
 
 	resumeMu  sync.Mutex
@@ -346,6 +360,9 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		if !k.rs.Settle(ctx, res) { // 续接因会话失效已改用新会话重新拉起时，不再按失败收尾
 			bg.Settle(ctx, res)
 		}
+		if k.flow != nil { // 回合运行的结算不经命令落账：唤醒推进器读它
+			k.flow.Nudge()
+		}
 		k.in.SettleBatch(ctx, res)
 		hs.OnResult(res)
 		if res.Run.Launch == kpolicy.LaunchWake { // 超时、失败等不经命令提交的终态：立即释放租约
@@ -414,6 +431,12 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	k.rs.Attach(x) // 回答与续接 Run 入队同一事务（§13.6）；事件规则随后命中时看到在途运行而跳过
 	bg.Attach(x)   // 委派即开工（apa delegate --start）：建子事项与 Run 入队同一事务（§7.5）
+	// 流程推进器（§7.3，W29）：回合经后台运行的同一启动拼装入队；提交后只唤醒它的工作协程，由它逐流程推进。
+	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: ownerAct,
+		OnError: func(err error) { slog.Error("flow engine", "err", err) }}); err != nil {
+		return nil, err
+	}
+	k.flow.Attach()
 
 	if err := errors.Join(
 		kitems.Register(x, kinds),
@@ -433,6 +456,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		spotcheck.Register(x),
 		fm.Register(x),
 		rules.RegisterWith(x, ld),
+		k.flow.Register(),
 		instances.Register(x, ld, func(c command.Commit, err error) {
 			slog.Error("stop schedules of ended goal", "object", c.Object, "err", err)
 		}),
@@ -515,7 +539,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if k.srv, err = core.New(core.Deps{Store: st, Auth: a, Web: web.Handler(), Groups: []core.RouteGroup{
 		apiitems.Routes(x, st, k.stale.After), apidecisions.Routes(x, ""), apiprojects.Routes(st, x), apipolicy.Routes(st, a), apipolicy.ProbeRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld}), apipolicy.OverviewRoutes(st, ld, k.stale.After), creds,
 		apicontext.Routes(st, x, ld, k.agm), apidelegation.Routes(x), apideliveries.Routes(st, q, x, 0), apichannel.Routes(x, st, nil), apichannel.IdentifyRoutes(kchannel.NewIdentifier(nil)), apiconnections.Routes(st, x, conns, caller, k.send),
-		apifollowmsg.Routes(x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, x, k.disp, bg), apievents.Routes(st, 0),
+		apifollowmsg.Routes(x), apiflows.Routes(st, x), apiingest.Routes(k.wh, int64(cfg.MaxWebhookBody)), apipacks.Routes(st, x, ld, host), apiruns.Routes(st, x, k.disp, bg), apievents.Routes(st, 0),
 		apiexec.Routes(st, x), apiexec.LimitsRoutes(st, apiexec.Fallback{Long: cfg.MaxSubprocesses, Short: cfg.MaxShortSubprocesses, Chain: x.MaxChainDepth}), apioutbound.Routes(st, x), apipurge.Routes(x), apiretention.Routes(x, st, retention.Defaults(cfg.RunRetention, cfg.IngestRetention, cfg.JudgmentRetention)), sources, apiwhy.Routes(st), apiwhy.RuleChangeRoutes(st, x), apijudgments.Routes(st, &spotcheck.Service{Store: st, Exec: x, Proposer: k.in, Clock: clock.Now}), apihealth.Routes(st, q, ld, cfg.DelegationStallAfter, cfg.UnjudgedRejudgeWindow), apihealth.DoctorRoutes(st, kdoctor.Env{Model: &model.Client{}, Packs: ld, Conns: conns, KeyFile: vault.Path()}), apimaterials.Routes(st, x, hs), apisearch.Routes(st), apiagentsmd.Routes(x, k.agm), apiusage.Routes(st), apiversion.Routes(ledger)}}); err != nil {
 		return nil, err
 	}
@@ -544,6 +568,8 @@ func (k *kernel) handleTimer(tx *store.Tx, c clock.Command) error {
 	case instances.Owns(c):
 		k.drainDue.Store(true) // instance.fired 由规则执行消费
 		return instances.HandleTimer(tx, c)
+	case flow.Owns(c):
+		return flow.HandleTimer(tx, c)
 	case goal.Owns(c):
 		k.drainDue.Store(true) // drive relay timer emits instance.fired consumed by rules
 		return goal.HandleTimer(tx, c)
@@ -700,6 +726,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 		var nextReload time.Time
 		for {
 			report("clock tick failed", k.rn.Tick(ctx, k.clk))
+			k.flow.Nudge() // 流程定时器到点只追加 flow.timer_fired，推进由推进器读事件
 			k.resumeMu.Lock()
 			due := k.resumeDue
 			k.resumeDue = nil
@@ -748,6 +775,8 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			report("wake receipts", k.wk.Settle(ctx, k.st, k.result)) // 补上重启前漏掉的回执，先于调度器的超时判定
 			report("dispatch", k.disp.Dispatch(ctx))
 			report("dispatch reconcile", k.dsr.Reconcile(ctx)) // 启动时一次、之后每个维护间隔：在跟派活不靠结束事件收尾（§6.17）
+			report("flow sync", k.flow.Sync(ctx))               // 不经命令写下的事件（定时器、运行结算）由维护循环追赶
+			report("flow scan", k.flow.Scan(ctx))               // 唤醒保证：缺了的补上（§6.14 第 24 条）
 			report("rules", k.eng.Drain(ctx))
 			report("follow-up", k.fu.Drain(ctx))
 			k.syncHealth(ctx, report)
@@ -767,6 +796,11 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 				maintain()
 			}
 		}
+	}()
+	wg.Add(1)
+	go func() { // 流程推进器：提交后被唤醒，一次一批（§7.3）
+		defer wg.Done()
+		k.flow.Run(ctx)
 	}()
 	wg.Add(1)
 	go func() { // 渠道发送器：发送走网络，单独一个循环，不占时钟与后台循环

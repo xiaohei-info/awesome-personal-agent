@@ -1,0 +1,257 @@
+// Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|report|turn-ended|permit|
+// pause|resume|stop|budget and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
+// routes; every rule (person-only 20, the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
+package flows
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"io"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+)
+
+func init() {
+	client.Register("flow", "usage: "+flowUsage, flowCmd)
+	client.Register("permit", "usage: "+permitUsage, permitCmd)
+}
+
+var bg = context.Background()
+
+const (
+	flowUsage = "apa flow start <item> --coordinator <executor> --until <criterion> [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--reason <r>]" +
+		" | show <id> | list [--project <id>] [--phase <phase>] | report <turn> --file <result file or -> | turn-ended <turn>" +
+		" | permit <flow> --effect <effect> --subject <correlation key> [--version <subject version>] | pause <id> [--reason <r>] | resume <id> [--reason <r>]" +
+		" | stop <id> [--reason <r>] | budget <id> --add-turns <n>"
+	permitUsage = "apa permit revoke <id>"
+)
+
+func usage(why string) error {
+	return domain.NewError(domain.CodeInvalidRequest, why, "usage: "+flowUsage)
+}
+
+type kv []string
+
+func (k *kv) String() string     { return strings.Join(*k, ",") }
+func (k *kv) Set(v string) error { *k = append(*k, v); return nil }
+
+// parse takes the first positional argument as the id and the rest as flags.
+func parse(name string, args []string, define func(*flag.FlagSet)) (string, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if define != nil {
+		define(fs)
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return "", usage("an id is required first for flow " + name)
+	}
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return "", usage("invalid arguments for flow " + name)
+	}
+	return args[0], nil
+}
+
+func flowCmd(c *client.Ctx, args []string) error {
+	if len(args) == 0 {
+		return usage("no flow subcommand given")
+	}
+	sub, args := args[0], args[1:]
+	switch sub {
+	case "start":
+		return start(c, args)
+	case "show":
+		id, err := parse(sub, args, nil)
+		if err != nil {
+			return err
+		}
+		return get(c, "/flows/"+url.PathEscape(id))
+	case "list":
+		fs := flag.NewFlagSet("list", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		project := fs.String("project", "", "")
+		phase := fs.String("phase", "", "")
+		if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+			return usage("invalid arguments for flow list")
+		}
+		q := url.Values{}
+		if *project != "" {
+			q.Set("project", *project)
+		}
+		if *phase != "" {
+			q.Set("phase", *phase)
+		}
+		p := "/flows"
+		if len(q) > 0 {
+			p += "?" + q.Encode()
+		}
+		return get(c, p)
+	case "report":
+		return report(c, args)
+	case "turn-ended":
+		id, err := parse(sub, args, nil)
+		if err != nil {
+			return err
+		}
+		return post(c, "/turns/"+url.PathEscape(id)+"/ended", map[string]any{})
+	case "permit":
+		var effect, subject, version string
+		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			fs.StringVar(&effect, "effect", "", "")
+			fs.StringVar(&subject, "subject", "", "")
+			fs.StringVar(&version, "version", "", "")
+		})
+		if err != nil {
+			return err
+		}
+		if effect == "" || subject == "" {
+			return usage("--effect and --subject are required")
+		}
+		body := map[string]any{"effect": effect, "subject": subject}
+		if version != "" {
+			body["version"] = version
+		}
+		return post(c, "/flows/"+url.PathEscape(id)+"/permits", body)
+	case "pause", "resume", "stop":
+		var reason string
+		id, err := parse(sub, args, func(fs *flag.FlagSet) { fs.StringVar(&reason, "reason", "", "") })
+		if err != nil {
+			return err
+		}
+		body := map[string]any{}
+		if reason != "" {
+			body["reason"] = reason
+		}
+		return post(c, "/flows/"+url.PathEscape(id)+"/"+sub, body)
+	case "budget":
+		var n int
+		id, err := parse(sub, args, func(fs *flag.FlagSet) { fs.IntVar(&n, "add-turns", 0, "") })
+		if err != nil {
+			return err
+		}
+		if n < 1 {
+			return usage("--add-turns must be 1 or more")
+		}
+		return post(c, "/flows/"+url.PathEscape(id)+"/budget", map[string]any{"add_turns": n})
+	}
+	return usage("unknown flow subcommand " + sub)
+}
+
+func start(c *client.Ctx, args []string) error {
+	var coordinator, playbook, until, cadence, reason string
+	var budgets, rows, subjects kv
+	item, err := parse("start", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&coordinator, "coordinator", "", "")
+		fs.StringVar(&playbook, "playbook", "", "")
+		fs.StringVar(&until, "until", "", "")
+		fs.StringVar(&cadence, "cadence", "", "")
+		fs.StringVar(&reason, "reason", "", "")
+		fs.Var(&budgets, "budget", "")
+		fs.Var(&rows, "autonomy", "")
+		fs.Var(&subjects, "subject", "")
+	})
+	if err != nil {
+		return err
+	}
+	body := map[string]any{"item": item}
+	for k, v := range map[string]string{"coordinator": coordinator, "playbook": playbook, "until": until, "cadence": cadence, "reason": reason} {
+		if v != "" {
+			body[k] = v
+		}
+	}
+	if len(budgets) > 0 {
+		b := map[string]any{}
+		for _, p := range budgets {
+			k, v, ok := strings.Cut(p, "=")
+			if !ok {
+				return usage("--budget takes key=value")
+			}
+			if k == "deadline" {
+				t, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					return usage("--budget deadline must be an RFC 3339 time")
+				}
+				b[k] = t
+				continue
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return usage("--budget " + k + " must be a whole number")
+			}
+			b[k] = n
+		}
+		body["budget"] = b
+	}
+	if len(rows) > 0 {
+		m := map[string]string{}
+		for _, p := range rows {
+			k, v, ok := strings.Cut(p, "=")
+			if !ok {
+				return usage("--autonomy takes row=owner")
+			}
+			m[k] = v
+		}
+		body["autonomy"] = m
+	}
+	if len(subjects) > 0 {
+		body["subjects"] = []string(subjects)
+	}
+	return post(c, "/flows", body)
+}
+
+func report(c *client.Ctx, args []string) error {
+	var file string
+	id, err := parse("report", args, func(fs *flag.FlagSet) { fs.StringVar(&file, "file", "", "") })
+	if err != nil {
+		return err
+	}
+	if file == "" {
+		return usage("--file is required (a JSON turn result; - reads standard input)")
+	}
+	var data []byte
+	if file == "-" {
+		data, err = io.ReadAll(c.Env.Stdin)
+	} else {
+		data, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return usage("cannot read the result: " + err.Error())
+	}
+	var res map[string]any
+	if err := json.Unmarshal(data, &res); err != nil || res == nil {
+		return usage("the result must be one JSON object")
+	}
+	return post(c, "/turns/"+url.PathEscape(id)+"/result", res)
+}
+
+func permitCmd(c *client.Ctx, args []string) error {
+	if len(args) < 1 || args[0] != "revoke" {
+		return domain.NewError(domain.CodeInvalidRequest, "unknown permit subcommand", "usage: "+permitUsage)
+	}
+	if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+		return domain.NewError(domain.CodeInvalidRequest, "a permit id is required", "usage: "+permitUsage)
+	}
+	return post(c, "/permits/"+url.PathEscape(args[1])+"/revoke", map[string]any{})
+}
+
+func get(c *client.Ctx, path string) error {
+	var out any
+	if err := c.Do(bg, "GET", path, nil, &out); err != nil {
+		return err
+	}
+	return c.Print(out)
+}
+
+func post(c *client.Ctx, path string, body any) error {
+	var out any
+	if err := c.Do(bg, "POST", path, body, &out); err != nil {
+		return err
+	}
+	return c.Print(out)
+}

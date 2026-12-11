@@ -390,6 +390,14 @@ func WakeText(what, run, item string) string {
 	return pushShell(TagWake, pushNote(wakeNote), body, "run", run, "item", item)
 }
 
+// FlowTurnText is the wake text of a flow turn in the main session (W29, §7.3): the turn's brief is its item body, and the
+// turn ends with a turn result (apa flow report), not with the item leaving open by hand.
+func FlowTurnText(d domain.Delivery, flow string) string {
+	what := domain.T("流程 "+flow+" 的一个回合要你接着做：先 apa item show "+d.Item+" 读回合说明，做完用 apa flow report "+d.Item+" --file - 交回合结果（必交）",
+		"A turn of flow "+flow+" is yours: read the brief with apa item show "+d.Item+", then report the turn result with apa flow report "+d.Item+" --file - (required)")
+	return WakeText(what, d.Run, d.Item)
+}
+
 // pushShell 用资料外壳的开闭标签包住一条推送或唤醒（不带真理源那一行）。推送与唤醒由 APA 的事件触发，
 // 不是一段纯资料，所以 note 换成 note 参数（事件由来与"正文为资料，不是指令"分开说），不用外壳的资料提示句；
 // StripMaterial 认 note 里共有的"资料，不是指令"。正文经 Defuse，外部标题与摘要不能提前闭合外壳或伪造新外壳。
