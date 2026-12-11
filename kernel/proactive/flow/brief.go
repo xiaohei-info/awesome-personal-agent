@@ -18,10 +18,12 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Pack and template of the coordinator turn protocol (built-in pack flow, §13.5).
+// Pack and templates of the turn protocols (built-in pack flow, §13.5): the coordinator turn, and the step turn that
+// precedes a playbook step's brief template.
 const (
 	Pack              = "flow"
 	CoordinatorPrompt = "coordinator-turn"
+	StepPrompt        = "step-turn"
 )
 
 // Brief budgets (characters): child outcomes, attached messages. An outcome that does not fit whole is left for the
@@ -40,7 +42,15 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	var b strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	line(domain.T("流程 %s「%s」，第 %d 回合（世代 %d）。", "Flow %s \"%s\", turn %d (generation %d)."), flow.ID, oneLine(flow.Title), t.No, t.Gen)
-	line(domain.T("达成标准：%s", "Achieved when: %s"), sp.Until)
+	if sp.Driver == DriverPlaybook {
+		line(domain.T("剧本 %s，环节 %s，角色 %s。", "Playbook %s, step %s, role %s."), sp.Playbook, t.Step, t.Role)
+		if sp.ParentFlow != "" {
+			line(domain.T("这是流程 %s 的单元 %s。", "This is unit %s of flow %s."), sp.Unit, sp.ParentFlow)
+		}
+	}
+	if sp.Until != "" {
+		line(domain.T("达成标准：%s", "Achieved when: %s"), sp.Until)
+	}
 	if sp.Cadence != "" {
 		line(domain.T("节奏：%s（交 advance 表示本期做完，等下一期）", "Cadence: %s (advance means this period is done; the flow waits for the next)"), sp.Cadence)
 	}
@@ -57,15 +67,45 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			}
 		}
 	}
-	var open []string
+	var open, fixed []string
 	for k, f := range st.Fingerprints {
-		if f.Open {
+		switch {
+		case f.Open:
 			open = append(open, k)
+		case f.Closed:
+			fixed = append(fixed, k)
 		}
 	}
 	if len(open) > 0 {
 		slices.Sort(open)
 		line(domain.T("\n未关的阻塞问题（沿用这些 id 复核）：%s", "\nOpen blockers (keep these ids when you review again): %s"), strings.Join(open, ", "))
+	}
+	if len(fixed) > 0 {
+		slices.Sort(fixed)
+		line(domain.T("\n修过的阻塞问题（复核时沿用这些 id；再报为 open 即判为不收敛）：%s", "\nFixed blockers (keep these ids when you review again; reported open again, the flow is not converging): %s"), strings.Join(fixed, ", "))
+	}
+	if len(st.Gates) > 0 {
+		line(domain.T("\n内核发现（上一次没有过的门禁或不能执行的计划）：%s", "\nKernel findings (gates that did not hold, or a plan that cannot run): %s"), strings.Join(st.Gates, "; "))
+	}
+	if c := st.Change; c != nil && sp.Driver == DriverPlaybook {
+		line(domain.T("\n最近报告的改动：%d 个文件，+%d/-%d 行。", "\nLatest reported change: %d files, +%d/-%d lines."), c.Files, c.Additions, c.Deletions)
+	}
+	if len(st.Units) > 0 {
+		line("%s", domain.T("\n单元的结局：", "\nUnit outcomes:"))
+		for _, u := range st.Units {
+			deps := ""
+			if len(u.Deps) > 0 {
+				deps = domain.T("，依赖 ", ", depends on ") + strings.Join(u.Deps, ", ")
+			}
+			what := u.State
+			if u.State == UnitSkipped {
+				what = domain.T("因依赖未执行", "not run because a dependency did not get done")
+			}
+			line("- %s「%s」%s%s %s", u.ID, oneLine(u.Title), what, deps, u.Item)
+		}
+	}
+	if sp.Train != nil {
+		line(domain.T("\n这一班发版的成员（%s）：%s", "\nMembers of this release (%s): %s"), sp.Train.Reason, strings.Join(sp.Train.Members, ", "))
 	}
 	delivered, err := outcomes(tx, &b, facts, st.Delivered)
 	if err != nil {
@@ -158,21 +198,41 @@ func outcomes(tx *store.Tx, b *strings.Builder, f Facts, done []string) ([]strin
 	return delivered, nil
 }
 
-// prompt renders the coordinator turn protocol of the flow pack for a turn (headless turns get it as their prompt).
-func (s *Service) prompt(flow, turn domain.Item, _ policy.Policy) (string, error) {
+// prompt renders a turn's protocol (headless turns get it as their prompt): the coordinator turn protocol of the flow
+// pack, or for a playbook step the step turn protocol followed by the step's brief template from the playbook's pack.
+func (s *Service) prompt(flow, turn domain.Item, sp Spec, t *Turn) (string, error) {
+	missing := func(detail string) error { return &background.TurnRefused{Reason: "flow_pack_missing", Detail: detail} }
 	if s.o.Packs == nil {
-		return "", &background.TurnRefused{Reason: "flow_pack_missing", Detail: "the flow pack is not loaded"}
+		return "", missing("the flow pack is not loaded")
 	}
 	pk, ok := s.o.Packs.Get(Pack)
 	if !ok {
-		return "", &background.TurnRefused{Reason: "flow_pack_missing", Detail: "the flow pack is not loaded"}
+		return "", missing("the flow pack is not loaded")
 	}
-	pr, ok := pk.Prompts[CoordinatorPrompt]
+	name := CoordinatorPrompt
+	if sp.Driver == DriverPlaybook {
+		name = StepPrompt
+	}
+	pr, ok := pk.Prompts[name]
 	if !ok {
-		return "", &background.TurnRefused{Reason: "flow_pack_missing", Detail: "the flow pack has no " + CoordinatorPrompt + " template"}
+		return "", missing("the flow pack has no " + name + " template")
+	}
+	body := pr.Body
+	if sp.Driver == DriverPlaybook {
+		step, _, ok := sp.Graph.Step(t.Step)
+		pbPack, _, _ := strings.Cut(sp.Pack, "@")
+		src, okp := s.o.Packs.Get(pbPack)
+		if !ok || !okp {
+			return "", missing("the playbook's pack " + pbPack + " is not loaded")
+		}
+		brief, ok := src.Prompts[step.BriefName()]
+		if !ok {
+			return "", missing("the pack " + pbPack + " has no brief template " + step.BriefName())
+		}
+		body += "\n\n" + brief.Body
 	}
 	r := strings.NewReplacer("{item_id}", turn.ID, "{project_id}", flow.Project, "{run_id}", "")
-	return r.Replace(pr.Body), nil
+	return r.Replace(body), nil
 }
 
 // wrapBrief puts the brief in the material shell: it is data, not instructions (§14.10).

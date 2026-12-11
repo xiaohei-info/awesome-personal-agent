@@ -10,6 +10,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 )
 
 // Decide is the flow engine's state machine (§7.3): from the flow's state, the signals of one batch and the facts it
@@ -22,7 +23,7 @@ func Decide(in Input) Output {
 	if d.s.State.Again == nil {
 		d.s.State.Again = map[string]int{}
 	}
-	if d.s.State.Step == "" {
+	if d.s.State.Step == "" && d.s.Driver != DriverPlaybook {
 		d.s.State.Step = StepTurn
 	}
 	if d.phase.Terminal() { // A0: the flow ended (by the owner, an answer or the engine): nothing stays in flight
@@ -69,6 +70,8 @@ type decider struct {
 	// preempted is set when a violation replaced the flow's question in this step: an answer read in the same batch
 	// was given to the replaced question and is not applied to the violation.
 	preempted bool
+	// needPermit stops the step at a declared effect not decided yet (ActPermitReq): the step decides it and runs again.
+	needPermit bool
 }
 
 func (d *decider) st() *State { return &d.s.State }
@@ -90,7 +93,7 @@ func (d *decider) closeTurn(reason string) {
 func (d *decider) newGen(why string) {
 	st := d.st()
 	st.Gen++
-	st.Delivered, st.Permits = nil, nil
+	st.Delivered, st.Permits, st.Seen = nil, nil, nil
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {
 			delete(st.Fingerprints, k)
@@ -203,7 +206,7 @@ func (d *decider) reported(sig Signal) {
 	}
 	res := f.Result
 	st.Turn = nil
-	st.Last = &Last{Conclusion: res.Conclusion, Turn: t.ID, At: d.in.Now}
+	st.Last = &Last{Conclusion: res.Conclusion, Turn: t.ID, At: d.in.Now, Gen: st.Gen, Verified: strings.TrimSpace(res.Verification) != ""}
 	if d.paused() { // A1
 		return
 	}
@@ -214,6 +217,10 @@ func (d *decider) reported(sig Signal) {
 	}
 	if fps := d.fingerprints(t.Step, res.Findings); len(fps) > 0 {
 		d.handBack(domain.AskFlowNotConverging, map[string]string{"fingerprints": strings.Join(fps, ",")})
+		return
+	}
+	if d.playbook() {
+		d.pbReported(t, res)
 		return
 	}
 	switch res.Conclusion {
@@ -234,7 +241,9 @@ func (d *decider) reported(sig Signal) {
 	}
 }
 
-// fingerprints updates the blocker fingerprints and returns the ones reported open again after being closed.
+// fingerprints updates the blocker fingerprints and returns the ones reported open again after being closed. A completed
+// turn that does not list an open fingerprint as open closes it, whatever its step: a fix turn does not list the
+// review's findings, which counts as one fix (W29 design §4.4).
 func (d *decider) fingerprints(step string, findings []Finding) []string {
 	st := d.st()
 	if st.Fingerprints == nil {
@@ -256,7 +265,7 @@ func (d *decider) fingerprints(step string, findings []Finding) []string {
 		st.Fingerprints[k] = fp
 	}
 	for k, fp := range st.Fingerprints {
-		if strings.HasPrefix(k, step+"/") && fp.Open && !open[k] {
+		if fp.Open && !open[k] {
 			fp.Open, fp.Closed = false, true
 			st.Fingerprints[k] = fp
 		}
@@ -268,10 +277,11 @@ func (d *decider) fingerprints(step string, findings []Finding) []string {
 	return again
 }
 
-// finish ends an achieved flow: done when a rule started it or accepting results is automatic, else review.
+// finish ends an achieved flow: done when the kernel started it (a rule, a unit subflow, a release of the train) or
+// accepting results is automatic, else review.
 func (d *decider) finish() {
 	to := domain.PhaseReview
-	if d.s.Origin == "rule" || d.in.Autonomy[domain.ClassAcceptResult] {
+	if d.s.Origin != "" || d.in.Autonomy[domain.ClassAcceptResult] {
 		to = domain.PhaseDone
 	}
 	d.st().Wait = nil
@@ -390,7 +400,16 @@ func (d *decider) checkWait() {
 	}
 }
 
+// wake ends a satisfied wait: a coordinator flow opens for its next turn; a playbook flow goes on in its graph.
 func (d *decider) wake() {
+	d.resume()
+	if d.playbook() {
+		d.pbWake()
+	}
+}
+
+// resume ends the wait and opens the flow.
+func (d *decider) resume() {
 	d.st().Wait = nil
 	d.phase = domain.PhaseOpen
 }
@@ -423,6 +442,9 @@ func (d *decider) fact(sig Signal, onlyRecord bool) {
 			}
 		}
 		st.Subject = v
+	}
+	if typ := sig.Detail["type"]; d.playbook() && typ != "" && !slices.Contains(st.Seen, typ) { // gate fact_seen
+		st.Seen = append(st.Seen, typ)
 	}
 	if sig.Detail["owner_merge"] == "1" { // A5: an effect by the owner's account is checked against permits, paused or not
 		if p := sig.Detail["permit"]; p != "" {
@@ -535,6 +557,8 @@ func (d *decider) answered(sig Signal) {
 		d.settled[q.Permit] = true
 		if granted {
 			st.Permits = append(st.Permits, q.Permit)
+		} else if d.playbook() && st.Turn == nil { // an effect a step declared and the owner declined: the step's declined way
+			d.declined()
 		}
 	case FromHandBack:
 		d.handBackAnswer(q, choice, text)
@@ -571,8 +595,15 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 		st.GrantedTurns += MoreTurns
 		d.lift(q)
 	case "change_executor": // the executor id is the answer's note (a hand-back allows free text, so a choice may carry it)
-		if e := strings.TrimSpace(text); e != "" {
+		if e := strings.TrimSpace(text); e != "" && !d.playbook() {
 			d.s.Coordinator = e
+		} else if e != "" { // a playbook flow: the current step's role is played by the new executor in this flow
+			if step, ok := d.step(); ok && step.Role != "" {
+				if d.s.RoleExecutor == nil {
+					d.s.RoleExecutor = map[string]string{}
+				}
+				d.s.RoleExecutor[d.stepRole(step)] = e
+			}
 		}
 		st.Idle = 0
 		d.goOn(q) // the new executor gets turns to run, as "more turns" would
@@ -587,7 +618,12 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 			d.setWait(&WaitState{Kind: w.Kind, Since: d.in.Now, Until: at(d.in.Now.Add(span)), Children: w.Children, Mode: w.Mode, Fact: w.Fact})
 			return
 		}
-	case "skip":
+	case "skip": // stop waiting: a wait step goes on as if what it waited for came
+		if step, ok := d.step(); d.playbook() && ok && step.Kind() == packs.StepKindWait {
+			st.Wait = nil
+			d.move(d.s.Graph.Next(step.ID, "advance"))
+			return
+		}
 	default: // free text: carried into the next turn as the owner's note, which goes on as a choice to go on would
 		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Text: text, Via: "owner"})
 		if q.Code == domain.AskFlowIdle {
@@ -666,10 +702,28 @@ func (d *decider) guarantee() {
 		if st.Asked != nil {
 			return
 		}
+		if d.playbook() {
+			d.enter()
+			return
+		}
 		if !d.inFlight() && d.budgetOK() {
 			d.startTurn(Turn{No: st.Turns + 1, Gen: st.Gen, Step: st.Step, Executor: d.s.Coordinator})
 		}
 	case domain.PhaseWaiting: // C4: a wait the kernel does not govern always has its timer
+		if w := st.Wait; d.playbook() && w != nil {
+			switch w.Kind {
+			case WaitUnits:
+				if step, ok := d.step(); ok && step.ID == w.Ref {
+					d.expand(step)
+				}
+			case WaitTrain:
+				d.checkTrain()
+			}
+			if d.phase != domain.PhaseWaiting {
+				d.guarantee()
+				return
+			}
+		}
 		if w := st.Wait; w != nil && w.Until != nil && !d.acted(ActWait) {
 			if t := d.in.Facts.TimerAt; t == nil || !t.Equal(*w.Until) {
 				d.act(Action{Kind: ActWait, Reason: w.Kind})

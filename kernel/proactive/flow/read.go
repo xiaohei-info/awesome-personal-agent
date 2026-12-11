@@ -42,6 +42,14 @@ type View struct {
 	Permits    []decisions.PermitRow `json:"permits"`
 	Ask        *domain.Ask           `json:"ask,omitempty"`
 	Guaranteed bool                  `json:"guaranteed"`
+	// Units are the units of the expand or subflow step in progress (playbook flows), with the phase of each subflow.
+	Units []UnitView `json:"units"`
+}
+
+// UnitView is one unit in the flow view: its dependencies, state and subflow.
+type UnitView struct {
+	UnitState
+	Phase domain.Phase `json:"phase,omitempty"`
 }
 
 // Show reads one flow; not_found when the item is not a flow.
@@ -54,7 +62,19 @@ func Show(tx *store.Tx, id string) (View, error) {
 	if !ok {
 		return View{}, domain.NewError(domain.CodeNotFound, id+" is not a flow", "start one with apa flow start")
 	}
-	v := View{ID: it.ID, Title: it.Title, Project: it.Project, Phase: it.Phase, Flow: sp, Subjects: []string{}, Turns: []TurnView{}, Ask: it.Ask}
+	v := View{ID: it.ID, Title: it.Title, Project: it.Project, Phase: it.Phase, Flow: sp, Subjects: []string{}, Turns: []TurnView{}, Ask: it.Ask,
+		Units: []UnitView{}}
+	for _, u := range sp.State.Units {
+		uv := UnitView{UnitState: u}
+		if u.Item != "" {
+			if ui, err := items.Get(tx, u.Item); err == nil {
+				uv.Phase = ui.Phase
+			} else if !notFound(err) {
+				return v, err
+			}
+		}
+		v.Units = append(v.Units, uv)
+	}
 	keys, err := items.Correlations(tx, it.ID)
 	if err != nil {
 		return v, err
@@ -102,6 +122,8 @@ type Summary struct {
 	Phase       domain.Phase `json:"phase"`
 	Driver      Driver       `json:"driver"`
 	Coordinator string       `json:"coordinator,omitempty"`
+	Playbook    string       `json:"playbook,omitempty"`
+	Step        string       `json:"step,omitempty"`
 	Gen         int          `json:"gen"`
 	Turns       int          `json:"turns"`
 	Wait        string       `json:"wait,omitempty"`
@@ -128,7 +150,10 @@ func List(tx *store.Tx, project string, phase domain.Phase) ([]Summary, error) {
 		}
 		sp, _ := specOf(it)
 		s := Summary{ID: it.ID, Title: it.Title, Project: it.Project, Phase: it.Phase, Driver: sp.Driver, Coordinator: sp.Coordinator,
-			Gen: sp.State.Gen, Turns: sp.State.Turns, UpdatedAt: it.UpdatedAt}
+			Playbook: sp.Playbook, Gen: sp.State.Gen, Turns: sp.State.Turns, UpdatedAt: it.UpdatedAt}
+		if sp.Driver == DriverPlaybook {
+			s.Step = sp.State.Step
+		}
 		if sp.State.Wait != nil {
 			s.Wait = sp.State.Wait.Kind
 		}

@@ -47,6 +47,10 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 			return false, nil
 		case w.Kind == WaitHold:
 			return true, nil
+		case w.Kind == WaitUnits:
+			return unitsGuaranteed(tx, st)
+		case w.Kind == WaitTrain:
+			return trainGuaranteed(tx, it.Project, w.Ref)
 		case w.Until == nil:
 			return false, nil
 		}
@@ -61,6 +65,43 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// unitsGuaranteed: a flow waiting on units has at least one running unit and every running unit's subflow is still
+// active (each has its own wake guarantee); a unit that ended but is not yet read wakes the flow at the next step.
+func unitsGuaranteed(tx *store.Tx, st State) (bool, error) {
+	running := 0
+	for _, u := range st.Units {
+		if u.State != UnitRunning {
+			continue
+		}
+		running++
+		ui, err := items.Get(tx, u.Item)
+		if err != nil || !items.ActiveFlow(ui) {
+			return false, ignoreNotFound(err)
+		}
+	}
+	return running > 0, nil
+}
+
+// trainGuaranteed: a member riding a release is woken by the release (an active flow with its own guarantee); a member
+// at the station by the project's train timer, or by the release in progress when it ends.
+func trainGuaranteed(tx *store.Tx, project, ref string) (bool, error) {
+	if ref != "" {
+		r, err := items.Get(tx, ref)
+		if err != nil {
+			return false, ignoreNotFound(err)
+		}
+		return items.ActiveFlow(r), nil
+	}
+	if project == "" {
+		return false, nil
+	}
+	if _, ok, err := clock.Get(tx, TrainTimerID(project)); err != nil || ok {
+		return ok, err
+	}
+	t, err := readTrain(tx, project)
+	return t.release != "", err
 }
 
 // answerUnread reports whether the flow's newest decision.resolved is past the engine's cursor, so Sync still reads it.
@@ -136,6 +177,15 @@ func (s *Service) Scan(ctx context.Context) error {
 	}
 	for _, f := range fs {
 		if err := s.Step(ctx, f.ID, []Signal{scanSignal(f)}); err != nil && ctx.Err() == nil {
+			s.fail(err)
+		}
+	}
+	var ps []string
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { ps, err = trainProjects(tx); return }); err != nil {
+		return err
+	}
+	for _, p := range ps { // the release trains are recomputed too (§4.8)
+		if err := s.Train(ctx, p); err != nil && ctx.Err() == nil {
 			s.fail(err)
 		}
 	}

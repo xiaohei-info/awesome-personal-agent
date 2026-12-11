@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 )
 
 // Driver is how a flow decides its next step.
@@ -100,12 +101,45 @@ type Spec struct {
 	Budget      Budget            `json:"budget"`
 	Autonomy    map[string]string `json:"autonomy,omitempty"`
 	Launch      Launch            `json:"launch,omitzero"`
-	// Origin is rule when a rule started the flow: reaching done does not wait for the owner's acceptance.
+	// Origin is rule when a rule started the flow, unit for a unit subflow and train for a release the train started:
+	// reaching done does not wait for the owner's acceptance.
 	Origin     string `json:"origin,omitempty"`
 	ParentFlow string `json:"parent_flow,omitempty"`
 	Unit       string `json:"unit,omitempty"`
-	State      State  `json:"state"`
+	// Graph is the playbook as it was when the flow started (driver playbook): the pack version is pinned, so upgrading
+	// the pack does not change a flow in progress (Appendix C.6a).
+	Graph *packs.Playbook `json:"graph,omitempty"`
+	// RoleExecutor is the flow's own role mapping: the owner's "change the executor" answer on a playbook flow writes the
+	// step's role here; it takes precedence over the project and global mappings.
+	RoleExecutor map[string]string `json:"role_executor,omitempty"`
+	// Train lists the members of a release the release train started (§7.3).
+	Train *TrainSpec `json:"train,omitempty"`
+	// Depth is the chain depth the flow started at (§14.9): every turn runs at Depth+1 whatever its reports wrote on the
+	// flow item, so a long flow does not use up the chain depth turn by turn.
+	Depth int   `json:"depth,omitempty"`
+	State State `json:"state"`
 }
+
+// TrainSpec is spec.flow.train of a release flow: the project, its member flows and why it departed.
+type TrainSpec struct {
+	Project string   `json:"project"`
+	Members []string `json:"members"`
+	Reason  string   `json:"reason"` // quiet | max_wait | runtime
+}
+
+// Departure reasons of a release.
+const (
+	DepartQuiet   = "quiet"
+	DepartMaxWait = "max_wait"
+	DepartRuntime = "runtime"
+)
+
+// Origins of a flow (Spec.Origin).
+const (
+	OriginRule  = "rule"
+	OriginUnit  = "unit"
+	OriginTrain = "train"
+)
 
 // State is spec.flow.state, written by the flow engine only.
 type State struct {
@@ -129,6 +163,42 @@ type State struct {
 	// Decided are decisions taken since the last turn started (routed or answered); the next brief carries them.
 	Decided []Decided `json:"decided,omitempty"`
 	Last    *Last     `json:"last,omitempty"`
+	// Playbook flows: the latest change a turn reported (gate small_change, the release train), the latest review count
+	// of open blockers (gate findings_clear), the source fact types attached in this generation (gate fact_seen), the
+	// gates that failed for the current work (carried into the next brief), the units a planning turn reported and the
+	// units of the expand or subflow step in progress.
+	Change    *Change      `json:"change,omitempty"`
+	Review    *ReviewState `json:"review,omitempty"`
+	Seen      []string     `json:"seen,omitempty"`
+	Gates     []string     `json:"gates,omitempty"`
+	Planned   []Unit       `json:"planned,omitempty"`
+	PlannedBy string       `json:"planned_by,omitempty"`
+	Units     []UnitState  `json:"units,omitempty"`
+}
+
+// ReviewState is the count of open blockers with evidence in the latest review of a generation.
+type ReviewState struct {
+	Gen  int `json:"gen"`
+	Open int `json:"open"`
+}
+
+// Unit states of an expand or subflow step.
+const (
+	UnitPending = "pending"
+	UnitRunning = "running"
+	UnitDone    = "done"
+	UnitDropped = "dropped"
+	UnitSkipped = "skipped" // a unit it depends on did not get done
+)
+
+// UnitState is one unit of an expand or subflow step: its subflow item once started.
+type UnitState struct {
+	ID    string   `json:"id"`
+	Title string   `json:"title"`
+	Brief string   `json:"brief,omitempty"`
+	Deps  []string `json:"deps,omitempty"`
+	Item  string   `json:"item,omitempty"`
+	State string   `json:"state"`
 }
 
 // Turn is the current turn.
@@ -141,6 +211,10 @@ type Turn struct {
 	Retries    int    `json:"retries,omitempty"`
 	Supplement bool   `json:"supplement,omitempty"`
 	Run        string `json:"run,omitempty"`
+	// Role and Runner are the playbook role of the turn's step and how it runs (task or main_session); a coordinator's
+	// turn runs main_session.
+	Role   string `json:"role,omitempty"`
+	Runner string `json:"runner,omitempty"`
 }
 
 // Wait kinds.
@@ -151,6 +225,8 @@ const (
 	WaitCadence  = "cadence"
 	WaitCoalesce = "coalesce"
 	WaitHold     = "hold"
+	WaitTrain    = "train" // at the release train's station (ref empty) or riding a release (ref is the release flow)
+	WaitUnits    = "units" // the unit subflows of an expand or subflow step (ref is the step)
 )
 
 // WaitState is spec.flow.state.wait.
@@ -161,6 +237,7 @@ type WaitState struct {
 	Children []string   `json:"children,omitempty"` // snapshot of the child tasks unfinished when the wait began
 	Mode     string     `json:"mode,omitempty"`     // all | any
 	Fact     *FactKey   `json:"fact,omitempty"`
+	Ref      string     `json:"ref,omitempty"`
 }
 
 // FactKey names an awaited source fact: its event type and, optionally, a correlation key.
@@ -211,6 +288,8 @@ type Last struct {
 	Conclusion Conclusion `json:"conclusion"`
 	Turn       string     `json:"turn"`
 	At         time.Time  `json:"at"`
+	Gen        int        `json:"gen,omitempty"`
+	Verified   bool       `json:"verified,omitempty"` // the turn reported a verification (gate has_verification)
 }
 
 // ---- turn result (flow.report) ----
@@ -334,6 +413,8 @@ const (
 	ActPermitSet ActionKind = "permit_set" // the owner answered a permit question
 	ActViolation ActionKind = "violation"  // an owner effect happened without a permit
 	ActNewGen    ActionKind = "new_gen"    // the generation advanced; Reason says why
+	ActPermitReq ActionKind = "permit_req" // a playbook step needs a decision on one declared effect before its turn
+	ActExpand    ActionKind = "expand"     // start the unit subflow of one unit
 )
 
 // Action is one thing a step does. Key is <flow>:<gen>:<seq>:<kind>[:<i>], recorded on the event it writes.
@@ -351,6 +432,9 @@ type Action struct {
 	Granted  bool              `json:"granted,omitempty"`
 	Event    int64             `json:"event,omitempty"`
 	Params   map[string]string `json:"params,omitempty"`
+	Effect   domain.AskClass   `json:"effect,omitempty"`   // permit_req: the declared effect
+	Executor string            `json:"executor,omitempty"` // permit_req: the step's executor, whose permission card counts
+	Unit     string            `json:"unit,omitempty"`     // expand: the unit id
 }
 
 // ---- decision input and output ----
@@ -367,6 +451,20 @@ type Facts struct {
 	TimerAt *time.Time
 	// ChainOver is true when a new turn would exceed the chain depth limit.
 	ChainOver bool
+
+	// Playbook flows.
+	// Roles maps each role of the playbook to its executor (project, then global mapping, then the role's default runner).
+	Roles map[string]string
+	// Small is the project's small-change rule with its defaults.
+	Small domain.SmallChange
+	// Permits are all permits of the flow; Declined are effects an earlier owner answer declines (no row is written).
+	Permits  []PermitFact
+	Declined []domain.AskClass
+	// Subject is the flow's first subject key: the subject of the effects its steps declare.
+	Subject string
+	// Units are the phases of the unit subflow items; Release is the phase of the release a train member rides.
+	Units   map[string]domain.Phase
+	Release *domain.Phase
 }
 
 // TurnFact is the current turn item.
@@ -390,6 +488,9 @@ type PermitFact struct {
 	Effect  domain.AskClass
 	Subject string
 	Version string
+	Gen     int
+	State   string
+	Live    bool // granted and not expired
 }
 
 // Input is everything Decide reads.

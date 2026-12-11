@@ -12,6 +12,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -23,7 +24,7 @@ const TimerPrefix = "flow_wait_"
 func TimerID(flow string) string { return TimerPrefix + flow }
 
 // facts reads what one step needs for a flow, in the step's transaction (§4.2 of the W29 design).
-func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, limit int) (Facts, error) {
+func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, limit int) (Facts, error) {
 	var f Facts
 	if t := sp.State.Turn; t != nil && t.ID != "" {
 		ti, err := items.Get(tx, t.ID)
@@ -39,14 +40,8 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, limit int) (Facts
 	if f.Children, err = children(tx, it.ID); err != nil {
 		return f, err
 	}
-	ps, err := decisions.FlowPermits(tx, it.ID)
-	if err != nil {
+	if err := s.permitFacts(tx, it.ID, s.o.Now(), &f); err != nil {
 		return f, err
-	}
-	for _, p := range ps {
-		if p.State == decisions.PermitAsked {
-			f.AskedPermits = append(f.AskedPermits, PermitFact{ID: p.ID, Effect: p.Effect, Subject: p.Subject, Version: p.Version})
-		}
 	}
 	if tm, ok, err := clock.Get(tx, TimerID(it.ID)); err != nil {
 		return f, err
@@ -54,12 +49,105 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, limit int) (Facts
 		at := tm.At.UTC()
 		f.TimerAt = &at
 	}
-	depth, err := items.ChainDepth(tx, it.ID)
-	if err != nil {
-		return f, err
+	f.ChainOver = sp.Depth+1 > limit
+	var err2 error
+	if sp.Driver == DriverPlaybook {
+		err2 = s.playbookFacts(tx, it, sp, pol, &f)
 	}
-	f.ChainOver = depth+1 > limit
-	return f, nil
+	return f, err2
+}
+
+// permitFacts reads the permits of the flow: all of them (a playbook step's declared effects) and the asked ones (the
+// questions to put on the flow once no turn is in flight).
+func (s *Service) permitFacts(tx *store.Tx, flow string, now time.Time, f *Facts) error {
+	ps, err := decisions.FlowPermits(tx, flow)
+	if err != nil {
+		return err
+	}
+	f.Permits, f.AskedPermits = nil, nil
+	for _, p := range ps {
+		pf := PermitFact{ID: p.ID, Effect: p.Effect, Subject: p.Subject, Version: p.Version, Gen: p.Gen, State: p.State, Live: p.Live(now)}
+		f.Permits = append(f.Permits, pf)
+		if p.State == decisions.PermitAsked {
+			f.AskedPermits = append(f.AskedPermits, pf)
+		}
+	}
+	return nil
+}
+
+// playbookFacts reads what a playbook flow's step needs: the executor of each role, the project's small-change rule, the
+// flow's subject, the phases of its unit subflows and of the release a train member rides.
+func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, f *Facts) error {
+	var proj *domain.Project
+	if it.Project != "" {
+		p, err := projects.Get(tx, it.Project)
+		if err != nil && !notFound(err) {
+			return err
+		}
+		if err == nil {
+			proj = &p
+		}
+	}
+	if sp.Graph != nil {
+		f.Roles = map[string]string{}
+		for role, r := range sp.Graph.Roles {
+			f.Roles[role] = RoleExecutor(pol, proj, role, r.DefaultRunner)
+		}
+	}
+	if proj != nil {
+		f.Small = proj.SmallChange.Effective()
+	} else {
+		f.Small = (*domain.SmallChange)(nil).Effective()
+	}
+	keys, err := items.Correlations(tx, it.ID)
+	if err != nil {
+		return err
+	}
+	if len(keys) > 0 {
+		f.Subject = keys[0].Key
+	}
+	for _, u := range sp.State.Units {
+		if u.Item == "" {
+			continue
+		}
+		ui, err := items.Get(tx, u.Item)
+		if err != nil && !notFound(err) {
+			return err
+		}
+		if f.Units == nil {
+			f.Units = map[string]domain.Phase{}
+		}
+		if err != nil { // a unit item that vanished counts as dropped
+			f.Units[u.Item] = domain.PhaseDropped
+			continue
+		}
+		f.Units[u.Item] = ui.Phase
+	}
+	if w := sp.State.Wait; w != nil && w.Kind == WaitTrain && w.Ref != "" {
+		ph := domain.PhaseDropped
+		if r, err := items.Get(tx, w.Ref); err == nil {
+			ph = r.Phase
+		} else if !notFound(err) {
+			return err
+		}
+		f.Release = &ph
+	}
+	return nil
+}
+
+// RoleExecutor resolves who plays a playbook role (§6.17): the project's role_executor, the global role_executor, then the
+// role's default runner (task: the everyday executor; main_session: the main executor). Empty when none is set.
+func RoleExecutor(pol policy.Policy, p *domain.Project, role, defaultRunner string) string {
+	if p != nil && p.RoleExecutor[role] != "" {
+		return p.RoleExecutor[role]
+	}
+	if e := pol.RoleExecutor[role]; e != "" {
+		return e
+	}
+	if defaultRunner == executors.RunnerMainSession {
+		return pol.MainExecutor
+	}
+	return pol.DefaultExecutor
 }
 
 // children are the delegated items under the flow and under each of its turns.
@@ -123,15 +211,15 @@ func children(tx *store.Tx, flow string) ([]Child, error) {
 }
 
 // scope is what decisions.Effective reads for a flow: the project's and the flow's row overrides and the permission
-// card of the Agent the coordinator belongs to (§7.2).
-func (s *Service) scope(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, pv int, now time.Time) (decisions.Scope, error) {
+// card of the Agent the executor acting for the flow belongs to (§7.2): the coordinator, or a playbook step's executor.
+func (s *Service) scope(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, pv int, now time.Time, executor string) (decisions.Scope, error) {
 	sc := decisions.Scope{Project: it.Project, FlowRows: sp.Autonomy, Now: now, PolicyVersion: pv}
 	rows, err := projectRows(tx, it.Project)
 	if err != nil {
 		return sc, err
 	}
 	sc.ProjectRows = rows
-	t, err := executors.Resolve(tx, pol, executors.Want{Executor: sp.Coordinator, Source: executors.SourceExplicit, Runner: executors.RunnerMainSession})
+	t, err := executors.Resolve(tx, pol, executors.Want{Executor: executor, Source: executors.SourceExplicit, Runner: executors.RunnerMainSession})
 	if err != nil {
 		return sc, err
 	}
@@ -140,9 +228,29 @@ func (s *Service) scope(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 	return sc, nil
 }
 
+// actor is the executor acting for the flow now: the coordinator; for a playbook flow the executor of the turn in flight,
+// else of the current step's role.
+func actor(sp Spec, f Facts) string {
+	if sp.Driver != DriverPlaybook {
+		return sp.Coordinator
+	}
+	if t := sp.State.Turn; t != nil && t.Executor != "" {
+		return t.Executor
+	}
+	if sp.Graph != nil {
+		if step, _, ok := sp.Graph.Step(sp.State.Step); ok && step.Role != "" {
+			if e := sp.RoleExecutor[step.Role]; e != "" {
+				return e
+			}
+			return f.Roles[step.Role]
+		}
+	}
+	return ""
+}
+
 // autonomy gives all 16 effective rows in one call (decisions.EffectiveAll): true is automatic.
-func (s *Service) autonomy(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, pv int, now time.Time) (map[domain.AskClass]bool, error) {
-	sc, err := s.scope(tx, it, sp, pol, pv, now)
+func (s *Service) autonomy(tx *store.Tx, it domain.Item, sp Spec, f Facts, pol policy.Policy, pv int, now time.Time) (map[domain.AskClass]bool, error) {
+	sc, err := s.scope(tx, it, sp, pol, pv, now, actor(sp, f))
 	if err != nil {
 		return nil, err
 	}

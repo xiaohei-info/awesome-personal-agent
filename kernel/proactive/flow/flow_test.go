@@ -61,6 +61,12 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 		f.fail = nil
 		return background.StartedTurn{}, err
 	}
+	// The project's allowed executors are checked as the real launch path does (§14.7).
+	if turn, err := items.Get(tx, t.Turn); err == nil && turn.Project != "" {
+		if p, err := projects.Get(tx, turn.Project); err == nil && !p.ExecutorAllowed(domain.ExecutorRef{ID: t.Executor}, "owner") {
+			return background.StartedTurn{}, &background.TurnRefused{Reason: background.RefusedNotAllowed, Detail: t.Executor}
+		}
+	}
 	id := fmt.Sprintf("run_%02d", len(f.runs)+1)
 	run := domain.Run{ID: id, Category: domain.RunBackground, Runner: t.Runner, Launch: "wake", Target: t.Turn, TimeoutSec: 3600}
 	if _, err := proc.Enqueue(tx, proc.Request{Run: run, External: true}, now); err != nil {
@@ -78,6 +84,8 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 type flowPacks struct{ p *packs.Pack }
 
 func (f flowPacks) Get(name string) (*packs.Pack, bool) { return f.p, name == Pack && f.p != nil }
+
+func (f flowPacks) List() []*packs.Pack { return []*packs.Pack{f.p} }
 
 type env struct {
 	t   *testing.T
