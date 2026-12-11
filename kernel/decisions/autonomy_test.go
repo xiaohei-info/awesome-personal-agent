@@ -280,3 +280,17 @@ func TestProjectOverrideDecides(t *testing.T) {
 		t.Fatalf("item: %+v", it)
 	}
 }
+
+// A work-internal class is always decided with an option, never asked (§7.2): free text without options is 2 and the
+// item does not move to needs_input.
+func TestWorkClassNeedsOptions(t *testing.T) {
+	e := setup(t)
+	id := e.item(t, map[string]any{"assignee": "wrk"})
+	a := map[string]any{"class": domain.ClassWorkFix, "question": "how to fix it?", "free_text": true}
+	if _, err := e.ask(t, worker, id, a); exit(err) != domain.ExitUsage {
+		t.Fatalf("work class without options: %v", err)
+	}
+	if it := e.get(t, id); it.Phase != domain.PhaseOpen || it.Ask != nil {
+		t.Fatalf("the item stays as it was: %+v", it)
+	}
+}

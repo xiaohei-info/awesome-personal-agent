@@ -297,6 +297,9 @@ func checkAsk(a domain.AskInput, it domain.Item) error {
 	if e := domain.CheckAsk(a); e != nil { // 问题的最小语义：至少两个真实选项或允许写别的想法（§6.14 第 20 条）
 		return e
 	}
+	if a.Class.Work() && len(a.Options) == 0 { // a work-internal class is always decided by an option, never asked (§7.2)
+		return invalid("a work-internal ask class needs options: it is decided at once with the recommended option, else the first")
+	}
 	ids := map[string]bool{}
 	for _, o := range a.Options {
 		ids[o.ID] = true
