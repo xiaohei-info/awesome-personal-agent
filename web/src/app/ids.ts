@@ -7,7 +7,7 @@ export const PHASE = ["proposed", "open", "waiting", "needs_input", "review", "d
 /** 优先级：kernel/domain/item.go Priority* */
 export const PRIORITY = ["low", "normal", "high", "urgent"] as const;
 /** 事项类型：kernel/domain/item.go Kind*；routine 来自 packs/routine */
-export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round"] as const;
+export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round", "flow_turn"] as const;
 /** 等待对象：kernel/domain/item.go Waiting* */
 export const WAITING = ["human", "executor", "external", "time"] as const;
 /** 事项关系：kernel/domain/item.go Rel* */
@@ -131,6 +131,10 @@ export type DoctorCode = (typeof DOCTOR_CODE)[number];
 export const ASK_CODE = [
   "task_incomplete", "task_refused", "background_incomplete", "background_refused", "resume_refused", "rule_action_failed",
   "source_auth_failed", "guideline_no_executor", "agentsmd_drift", "hosted_missing", "followup_rounds_used",
+  // 流程推进器交回本人与本人定的待决（kernel/domain/flow.go，W29），只限本人回答
+  "flow_budget_exhausted", "flow_idle", "flow_not_converging", "flow_wait_timeout", "flow_no_report", "flow_run_failed", "flow_violation",
+  "flow_step_failed", "flow_decision",
+  // 只见于历史：目标迁成流程前在问的去留问题（迁移时转待验收）
   "goal_wrap_up",
 ] as const;
 export type AskCode = (typeof ASK_CODE)[number];
@@ -175,6 +179,9 @@ export const EVENT = [
   "decision.requested", "decision.resolved", "delegation.created", "delegation.reported", "command.rejected",
   "material.revised", "material.revision_proposed", "guideline.activated", "project.updated", "project.allowed_executors_changed",
   "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished", "run.stopped", "run.steered", "run.steer_delivered", "run.reattached", "decision.routed",
+  "flow.started", "flow.turn_started", "flow.turn_reported", "flow.turn_ended", "flow.waiting", "flow.handed_back", "flow.violation", "flow.finished",
+  "flow.paused", "flow.resumed", "flow.stopped", "flow.updated", "flow.timer_fired", "flow.migrated",
+  "permit.granted", "permit.asked", "permit.denied", "permit.used", "permit.revoked",
   "source.failed", "health.alert", "inbound.capture_failed", "auth.login", "auth.login_locked", "auth.password_changed", "auth.session_revoked", "authz.switched", "proposal.batch_handled", "proposal.batch_undone",
 ] as const;
 /** 内部审计事件类型（各模块写入，不在对外清单里；查不到的显示原值） */
@@ -193,15 +200,14 @@ export const EVENT_INTERNAL = [
 /** 材料 kind（内置写入策略见 kernel/policy/policy.go Default） */
 export const MATERIAL_KIND = ["minutes", "reference", "worknote", "requirement", "design", "guideline"] as const;
 /** 内置能力包：packs/ 下各目录 */
-export const PACK = ["brief", "review", "routine", "goal", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage"] as const;
+export const PACK = ["brief", "review", "routine", "flow", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage"] as const;
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "goal/goal-round", "guideline-draft/guideline-check",
+  "routine/scheduled-routine", "guideline-draft/guideline-check",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
-export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result",
-  "spec.watch", "spec.state.status", "spec.state.strategy", "spec.state.next_focus"] as const;
+export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result"] as const;
 /** 内置判断模板在能力包里声明的不确定带起始值（packs/<包>/prompts/<模板>.md 的 band，§8.9）；缺的一端按 0 或 1。
  * 筛选门槛页拖线的起点；本人在 Web 覆盖过的以策略为准。ids.check 对照包文件防漂移。 */
 export const PACK_BAND: Record<string, { low?: number; high?: number }> = {
