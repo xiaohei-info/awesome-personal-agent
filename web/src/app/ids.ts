@@ -134,6 +134,8 @@ export const ASK_CODE = [
   // 流程推进器交回本人与本人定的待决（kernel/domain/flow.go，W29），只限本人回答
   "flow_budget_exhausted", "flow_idle", "flow_not_converging", "flow_wait_timeout", "flow_no_report", "flow_run_failed", "flow_violation",
   "flow_step_failed", "flow_decision",
+  // 按证据结案、自治约定留给本人定（owner.close，W29）
+  "close_evidence",
   // 只见于历史：目标迁成流程前在问的去留问题（迁移时转待验收）
   "goal_wrap_up",
 ] as const;
@@ -182,6 +184,7 @@ export const EVENT = [
   "flow.started", "flow.turn_started", "flow.turn_reported", "flow.turn_ended", "flow.waiting", "flow.handed_back", "flow.violation", "flow.finished",
   "flow.paused", "flow.resumed", "flow.stopped", "flow.updated", "flow.timer_fired", "flow.migrated",
   "permit.granted", "permit.asked", "permit.denied", "permit.used", "permit.revoked",
+  "source.target_quarantined", "source.target_restored", "proposal.suppressed",
   "source.failed", "health.alert", "inbound.capture_failed", "auth.login", "auth.login_locked", "auth.password_changed", "auth.session_revoked", "authz.switched", "proposal.batch_handled", "proposal.batch_undone",
 ] as const;
 /** 内部审计事件类型（各模块写入，不在对外清单里；查不到的显示原值） */

@@ -47,6 +47,9 @@ type Options struct {
 	Now        func() time.Time
 	// DelegationStallAfter 是委派多久没有回执就算长时间无回执；0 取默认 24 小时（运行配置 delegation_stall_after）。
 	DelegationStallAfter time.Duration
+	// Unguaranteed lists the active flows without a wake guarantee (the flow engine's flow.Missing, §6.14 item 24); nil
+	// reads none. Health does not import the engine.
+	Unguaranteed func(*store.Tx) ([]string, error)
 }
 
 // SourceFailure 是一个来源的失败现状：当前连续失败或已停用（来源页是修复入口）。Kind 是最近一次失败的类别
@@ -156,13 +159,20 @@ type View struct {
 	// StalledDelegations 与 ClockLags 是 v0.2.0 追加的两个提醒级信号，都不影响 Healthy。
 	StalledDelegations []StalledDelegation
 	ClockLags          []ClockLag
+	// W29 (§15.2): flows without a wake guarantee and open flow violations are errors; quarantined source targets are a
+	// reminder; Suppressed counts re-raises skipped by closure fingerprints in the last 30 days (a count, not an alert).
+	FlowsUnguaranteed  []string
+	FlowViolations     []FlowViolation
+	QuarantinedTargets []runner.TargetRow
+	Suppressed         int
 }
 
 // Healthy 为真表示异常级信号都正常。未判定积压只是待本人处理的提醒，不影响它。
 func (v View) Healthy() bool {
 	return len(v.SourceFailures) == 0 && len(v.Outcall.Timeouts) == 0 && len(v.Outcall.Failures) == 0 && len(v.DeliveryBacklog) == 0 &&
 		len(v.ChainTrips) == 0 && len(v.AgentsMDDrift) == 0 && len(v.PackRejections) == 0 &&
-		len(v.ModelUnavailable) == 0 && v.Endpoint == "" && len(v.RuleFallbacks) == 0 && len(v.ReceiptFailures) == 0 && len(v.OtherAlerts) == 0
+		len(v.ModelUnavailable) == 0 && v.Endpoint == "" && len(v.RuleFallbacks) == 0 && len(v.ReceiptFailures) == 0 && len(v.OtherAlerts) == 0 &&
+		len(v.FlowsUnguaranteed) == 0 && len(v.FlowViolations) == 0
 }
 
 // Collect 在调用方的只读事务内汇总。任一来源读取失败都原样返回，不给出残缺的"健康"。
@@ -219,6 +229,14 @@ func Collect(tx *store.Tx, o Options) (View, error) {
 	}
 	if v.StalledDelegations, err = stalledDelegations(tx, now, after); err != nil {
 		return View{}, err
+	}
+	if v.FlowViolations, v.QuarantinedTargets, v.Suppressed, err = Flows(tx, now); err != nil {
+		return View{}, err
+	}
+	if o.Unguaranteed != nil {
+		if v.FlowsUnguaranteed, err = o.Unguaranteed(tx); err != nil {
+			return View{}, err
+		}
 	}
 	return v, nil
 }
