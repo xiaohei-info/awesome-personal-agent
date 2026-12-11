@@ -25,7 +25,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 托管型材料 / 自有型材料 / 链接型材料 | hosted material / owned material / link material | `materials-hosted`, material `form: link` |
 | 规范 | guideline | "Project guideline", "New guideline" |
 | 项目约定 / 协作约定 | project conventions / collaboration conventions | |
-| 代办约定 | standing rules (the owner's) | `standing_rules`; what an Agent may handle for the owner without asking (Decision 137); not "standing instructions" |
+| 代办约定 | standing rules (the owner's) | `standing_rules`; what an Agent may handle for the owner without asking (Decision 137); not "standing instructions". **Retired by W29** (Decision 138): the text becomes the supplement of the autonomy policy |
 | 承接类别 | handling category | `act` on a push: `yours`, `triage`, `decide`, `inform` |
 | 修订 / 材料修订 | revision / material revision | |
 | 笔记库 | note vault | "Note vaults" |
@@ -39,7 +39,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 分层检索 / 逐级展开 | layered retrieval / progressive drill-down | `apa search` = search |
 | 检索 | search | "Search" |
 | 来源原文 / 原文 | source original / original text | "Source originals", "Original" |
-| 事项类型: 任务/笔记/承诺/决策/委派/简报/例行任务/目标/目标跟进 | task / note / commitment / decision / delegation / brief / routine / goal / goal check-in | `vocab.ts:543` |
+| 事项类型: 任务/笔记/承诺/决策/委派/简报/例行任务/目标/目标跟进/流程回合 | task / note / commitment / decision / delegation / brief / routine / goal / goal check-in / flow turn | `vocab.ts:543`; flow turn = kind `flow_turn` (W29); goal check-in (`goal_round`) is history only after W29 ("Earlier round") |
 | 优先级 低/普通/高/紧急 | low / normal / high / urgent | `vocab.ts:542` |
 | 关系 相关/上级/阻塞/由此派生/取代/依据/产出/纪要 | relates / parent / blocks / derived from / supersedes / basis / output / minutes | `vocab.ts:545` |
 | 截止 / 截止日 | deadline (field) / due (UI short) | "Deadline", "Due today" |
@@ -151,10 +151,55 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 能力包 / 能力包实例 / 内置包 | capability pack / pack instance / built-in pack | |
 | 枚举动作 | enumerated action | |
 | 例行任务 | routine | |
-| 目标 / 升为目标 | goal / make it a goal (promote to a goal) | kind `goal`, command `item.promote` |
-| 跟进频率 / 长期常驻 / 收口 | follow-up frequency / keep it running (standing) / wrap up | goal spec `standing`; question `goal_wrap_up` |
+| 目标 / 升为目标 | goal / make it a goal (promote to a goal) | kind `goal`, command `item.promote`; after W29 promotion only changes the kind, and following a goal up is a flow (Decision 138) |
+| 跟进频率 / 长期常驻 / 收口 | follow-up frequency / keep it running (standing) / wrap up | goal spec `standing`; question `goal_wrap_up`. **Retired by W29**: frequency → cadence (`spec.flow.cadence`); standing → `budget.max_idle: 0`; `goal_wrap_up` removed (open ones move to `review`) |
 | 主动服务 | Proactive (module) | kernel/proactive |
 | 链路深度 / 连锁 | chain depth / chained triggers | `chain_depth_exceeded` |
+
+## Flows and autonomy (W29, Decision 138)
+
+| 中文 | English | Note |
+|---|---|---|
+| 流程 / 流程事项 | flow / flow item | any item that carries `spec.flow`; not "workflow" (no workflow engine, main document §2.2) |
+| 推进器 | the flow engine | `kernel/proactive/flow`, part of Proactive; replaces goal follow-up |
+| 驱动方式 剧本驱动 / 协调者驱动 | driver: playbook-driven / coordinator-driven | `driver: playbook` / `driver: coordinator` |
+| 剧本 | playbook | pack field `playbooks`; built-in `pr-review`, `change-delivery`, `plan-units`, `unit-delivery`, `release` |
+| 环节 | step | turn step, gate step, wait step, expand step, subflow step |
+| 回合 | turn | kind `flow_turn`, a child item of the flow |
+| 回合结论 | turn conclusion | `advance`, `again`, `done`, `wait`, `decide`, `fail` |
+| 回合结果 | turn result | `spec.result`, written by `flow.report` |
+| 回合说明 | turn brief | the prompt of a turn, assembled by fixed rules |
+| 补交回合 | supplementary turn | `supplement: true`; started once when a turn ended without a result |
+| 协调者 | coordinator | the executor that drives a coordinator flow |
+| 角色 / 角色映射 | role / role mapping | `role_executor`, global with project overrides |
+| 门禁 | gate | `small_change`, `findings_clear`, `has_verification`, `fact_seen:<type>` |
+| 世代 | generation | `state.gen`; new subject version, owner's answer, changed completion criterion |
+| 迟到回报 | late report | a result from an older generation; only goes into the next brief |
+| 阻塞指纹 | blocker fingerprint | `<step>/<finding id>`; reopened after closing → `flow_not_converging` |
+| 结案指纹 | closure fingerprint | table `item_closure`; suppresses a re-raise of the same subject version for 30 days |
+| 待决 | pending decision | `state.pending` |
+| 问题类别 | ask class | `class` on `ask`: work-internal `work.*`, owner decisions `owner.*`, effect classes; not `DeliveryClass` |
+| 自治约定 | autonomy policy | policy `autonomy`; settings page *Autonomy policy* (`/settings/autonomy`) |
+| 预设 先问我 / 常规自动 / 全自动 | preset Ask me first / Routine auto / Full auto | `ask_me` / `routine` / `full` |
+| 行 / 自动 / 本人定 | row / Auto / Ask me | row values `auto` / `owner` |
+| 补充说明 | supplement | `autonomy.supplement`; the former standing rules |
+| 效果 | effect | the 10 outward-effect classes (`push_branch` … `spend`) |
+| 效果许可 | effect permit | table `decision_permit`, ids `pmt_…`; states asked, granted, denied, used, revoked |
+| 来源事实核对 | source fact check | `decisions.CheckFact`; a merge without a permit → `flow_violation` |
+| 替你定的 | Decided for you | `/audit?view=autonomy`, `GET /decisions/autonomous` |
+| 交回 (流程) | hand back | `flow.handed_back`; hand-back codes `flow_*` |
+| 节奏 | cadence | `spec.flow.cadence`, schedule syntax; replaces the goal's follow-up frequency |
+| 唤醒保证 | wake guarantee | every unfinished flow has exactly one (main document §6.14) |
+| 维护扫描 | maintenance scan | `flow.Scan`, same loop as dispatch reconciliation |
+| 合并唤醒 | coalesced wake | `coalesce` window, 30 s |
+| 主体 / 主体版本 | subject / subject version | a correlation key such as `o/r#262`; source event field `version` |
+| 来源子目标 / 隔离 / 复探 | source target / quarantine / probe | table `source_target`; `targets[]`, `skip_targets`, `probe_targets` |
+| 发版列车 | release train | departure, members; project setting `release_train` |
+| 小改动规则 / 核心路径 / 低风险路径 | small-change rule / core paths / low-risk paths | project setting `small_change` |
+| 自动推进 (项目页) | Automatic progression | project page section |
+| 只限本人回答 / 本人亲自 | person-only | authorization action `ActionPersonOnly`, param `person_only`; unlike owner-only, no password re-entry |
+| 单元 / 单元子流程 | unit / unit subflow | expand step; `unit-delivery` |
+| 内核键 | kernel keys | `spec.flow`, `spec.turn`, `spec.result` |
 | 规矩改动清单 / 改动页 | rule-change list / Changes page | "undoable on Changes" |
 | 撤回 | undo (UI) / revert (design prose) | UI "Undo" |
 
