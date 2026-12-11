@@ -90,6 +90,53 @@ type SourceRule struct {
 	Mode            string         `yaml:"mode"`
 	// Urgent puts a pass-through event (then: proposed) straight into the urgent queue without asking the judge (§9.3).
 	Urgent bool `yaml:"urgent,omitempty" json:"urgent,omitempty"`
+	// Flow are the parameters of the exit then: start_flow (C.5, W29): the event becomes a flow item.
+	Flow *FlowParams `yaml:"flow,omitempty" json:"flow,omitempty"`
+}
+
+// FlowParams are the parameters of the enumerated action start_flow and of the source-rule exit then: start_flow
+// (C.5, C.6, W29): exactly one of playbook and coordinator; until_template names a prompt of the pack whose text is the
+// flow's achievement criterion; autonomy rows may only be tightened to owner.
+type FlowParams struct {
+	Playbook      string            `yaml:"playbook,omitempty" json:"playbook,omitempty"`
+	Coordinator   string            `yaml:"coordinator,omitempty" json:"coordinator,omitempty"`
+	UntilTemplate string            `yaml:"until_template,omitempty" json:"until_template,omitempty"`
+	Budget        map[string]int    `yaml:"budget,omitempty" json:"budget,omitempty"`
+	Cadence       string            `yaml:"cadence,omitempty" json:"cadence,omitempty"`
+	Autonomy      map[string]string `yaml:"autonomy,omitempty" json:"autonomy,omitempty"`
+}
+
+// flowBudgetKeys are the budget keys start_flow takes, with the kernel caps (C.6a).
+var flowBudgetKeys = map[string]int{"max_turns": 100, "max_again": 10, "max_idle": 100, "max_parallel": 8, "turn_timeout_sec": 1 << 30}
+
+// check validates start_flow parameters at load time (C.6).
+func (f FlowParams) check(where string) error {
+	if (f.Playbook == "") == (f.Coordinator == "") {
+		return fmt.Errorf("%s: start_flow takes exactly one of playbook and coordinator", where)
+	}
+	if f.UntilTemplate == "" {
+		return fmt.Errorf("%s: start_flow needs until_template (a prompt of the pack whose text is the criterion)", where)
+	}
+	for k, v := range f.Budget {
+		hi, ok := flowBudgetKeys[k]
+		if !ok || v < 0 || v > hi {
+			return fmt.Errorf("%s: budget.%s is not a start_flow budget key or is out of range", where, k)
+		}
+	}
+	for k, v := range f.Autonomy {
+		if v != "owner" {
+			return fmt.Errorf("%s: autonomy.%s may only be tightened to owner in a pack", where, k)
+		}
+	}
+	return nil
+}
+
+// FlowParamsOf reads start_flow parameters from an event-rule action.
+func FlowParamsOf(a Action) FlowParams {
+	b, _ := json.Marshal(a)
+	var f FlowParams
+	_ = json.Unmarshal(b, &f)
+	return f
 }
 
 type WebhookScheme struct {
@@ -212,7 +259,8 @@ var (
 		"create_item":          {"kind", "assignee", "parent"},
 		"create_timer":         {"after", "at", "schedule"},
 		"call_agent":           {"prompt"},
-		"start_background_run": {"runner", "prompt", "access", "cwd", "executor"}, // harness 已取消（2026-11-28）：执行者决定声明
+		"start_background_run": {"runner", "prompt", "access", "cwd", "executor"},                              // harness 已取消（2026-11-28）：执行者决定声明
+		"start_flow":           {"playbook", "coordinator", "until_template", "budget", "cadence", "autonomy"}, // W29（§7.3）
 	}
 )
 
@@ -529,6 +577,18 @@ func finishAll(p *Pack, files map[string][]byte, names []string, checkSchema fun
 				return nil, fmt.Errorf("action %s: prompt %q not found in prompts/", a["action"], name)
 			}
 		}
+		if name, _ := a["until_template"].(string); name != "" {
+			if _, ok := p.Prompts[name]; !ok {
+				return nil, fmt.Errorf("action start_flow: until_template %q not found in prompts/", name)
+			}
+		}
+	}
+	for _, r := range p.SourceRules {
+		if r.Flow != nil {
+			if _, ok := p.Prompts[r.Flow.UntilTemplate]; !ok {
+				return nil, fmt.Errorf("source_rules.%s.flow: until_template %q not found in prompts/", r.ID, r.Flow.UntilTemplate)
+			}
+		}
 	}
 	return p, nil
 }
@@ -582,8 +642,18 @@ func checkSourceRule(r SourceRule) error {
 	}
 	switch r.Then {
 	case "", "proposed", "ignore", "process", "digest", "alert":
+		if r.Flow != nil {
+			return fmt.Errorf("%s: flow is only for then: start_flow", where)
+		}
+	case "start_flow":
+		if r.Flow == nil {
+			return fmt.Errorf("%s: then: start_flow needs its parameters under flow", where)
+		}
+		if err := r.Flow.check(where + ".flow"); err != nil {
+			return err
+		}
 	default:
-		return fmt.Errorf("%s: then %q must be proposed, ignore, process, digest or alert", where, r.Then)
+		return fmt.Errorf("%s: then %q must be proposed, ignore, process, digest, alert or start_flow", where, r.Then)
 	}
 	if r.Urgent && r.Then != "" && r.Then != "proposed" {
 		return fmt.Errorf("%s: urgent is only for pass-through rules (then: proposed), not then %q", where, r.Then)
@@ -627,7 +697,7 @@ func checkAction(a Action) error {
 	name, _ := a["action"].(string)
 	allowed, ok := actionKeys[name]
 	if !ok {
-		return fmt.Errorf("action %q is not in the enumeration (set_phase, add_tag, create_item, create_timer, call_agent, start_background_run)", name)
+		return fmt.Errorf("action %q is not in the enumeration (set_phase, add_tag, create_item, create_timer, call_agent, start_background_run, start_flow)", name)
 	}
 	for k := range a {
 		if k == "action" {
@@ -640,6 +710,9 @@ func checkAction(a Action) error {
 		if !found {
 			return fmt.Errorf("action %s: field %q is not allowed", name, k)
 		}
+	}
+	if name == "start_flow" {
+		return FlowParamsOf(a).check("action start_flow")
 	}
 	if name == "start_background_run" {
 		switch a["runner"] {

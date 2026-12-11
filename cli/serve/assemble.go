@@ -297,6 +297,9 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	rejudge := inbound.DefaultRejudge
 	rejudge.Window = cfg.UnjudgedRejudgeWindow
 	if k.in, err = inbound.New(inbound.Options{Store: st, Exec: x, Packs: ld, Judge: judge, Owner: owner, OwnerIDs: ownerIDs,
+		StartFlow: func(ctx context.Context, ev domain.SourceEvent, project, rule string, p kpacks.FlowParams) (string, error) {
+			return k.flow.StartForEvent(ctx, ev, project, rule, p)
+		},
 		Intercept: fm.Intercept, Attaches: fm.Attaches, OnError: logErr("inbound"), Rejudge: rejudge, BacklogReleasePerDay: cfg.BacklogReleasePerDay,
 		Series: metrics.Series{}, Alert: &metrics.Alerter{Attention: att}}); err != nil {
 		return nil, err
@@ -326,8 +329,9 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	var bg *background.Service // start_background_run 的处理器；调度器建好后再赋值
 	startBackground := func(ctx context.Context, c rules.Call) error { return bg.Handler()(ctx, c) }
+	startFlow := func(ctx context.Context, c rules.Call) error { return k.flow.Handler()(ctx, c) } // 推进器在后台运行之后建好
 	if k.eng, err = rules.New(rules.Options{Store: st, Exec: x, Packs: ld, Owner: owner,
-		Handlers: map[string]rules.Handler{"call_agent": callAgent, background.Action: startBackground}, Reminder: att, OnError: logErr("rules"),
+		Handlers: map[string]rules.Handler{"call_agent": callAgent, background.Action: startBackground, flow.RuleAction: startFlow}, Reminder: att, OnError: logErr("rules"),
 		Gate: func(ctx context.Context, pack string, do []kpacks.Action, params json.RawMessage) (string, error) {
 			return tk.Gate(ctx, pack, do, params)
 		}}); err != nil {

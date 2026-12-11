@@ -87,3 +87,28 @@ func TestLegacySourceRuleFieldsRejected(t *testing.T) {
 		}
 	}
 }
+
+// then: start_flow (C.5, W29) carries its parameters under flow; exactly one of playbook and coordinator, an existing
+// until_template, budget keys within the caps, autonomy only tightened. flow is refused on any other exit.
+func TestSourceRuleStartFlow(t *testing.T) {
+	until := map[string]string{"until": "---\nagent: task\n---\nreplied in the thread\n"}
+	ok := "    then: start_flow\n    flow: {coordinator: main, until_template: until, budget: {max_turns: 5}, autonomy: {merge_own: owner}}\n"
+	if got := validate(t, rulePack(ok), until); got != "" {
+		t.Fatalf("start_flow rejected: %s", got)
+	}
+	bad := []struct{ rule, want string }{
+		{"    then: start_flow\n", "needs its parameters under flow"},
+		{"    then: proposed\n    flow: {coordinator: main, until_template: until}\n", "only for then: start_flow"},
+		{"    then: start_flow\n    flow: {until_template: until}\n", "exactly one of playbook and coordinator"},
+		{"    then: start_flow\n    flow: {coordinator: main, playbook: p, until_template: until}\n", "exactly one of playbook and coordinator"},
+		{"    then: start_flow\n    flow: {coordinator: main, until_template: nope}\n", "until_template"},
+		{"    then: start_flow\n    flow: {coordinator: main, until_template: until, autonomy: {merge_own: auto}}\n", "tightened to owner"},
+		{"    then: start_flow\n    flow: {coordinator: main, until_template: until, budget: {max_turns: 1000}}\n", "out of range"},
+		{"    then: start_flow\n    mode: auto\n    flow: {coordinator: main, until_template: until}\n", "mode auto"},
+	}
+	for _, c := range bad {
+		if got := validate(t, rulePack(c.rule), until); got == "" || !strings.Contains(got, c.want) {
+			t.Errorf("%q: error %q, want it to contain %q", c.rule, got, c.want)
+		}
+	}
+}

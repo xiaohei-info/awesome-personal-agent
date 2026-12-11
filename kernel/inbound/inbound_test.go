@@ -716,14 +716,14 @@ func TestProcessIsIdempotent(t *testing.T) {
 // 不支持的匹配条件是规则错误：暴露出来，事件不被吞掉。
 func TestUnsupportedMatchConditionIsReported(t *testing.T) {
 	src := domain.Source{ID: "s", SourceKind: "k"}
-	if _, err := matchFlat(map[string]any{"colour": "red"}, src, domain.SourceEvent{}); err == nil {
+	if _, err := matchFlat(map[string]any{"colour": "red"}, src, domain.SourceEvent{}, false); err == nil {
 		t.Fatal("unsupported condition accepted")
 	}
-	ok, err := matchFlat(map[string]any{"source_type": "k", "event_type": []any{"a", "b"}}, src, domain.SourceEvent{Type: "b"})
+	ok, err := matchFlat(map[string]any{"source_type": "k", "event_type": []any{"a", "b"}}, src, domain.SourceEvent{Type: "b"}, false)
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if ok, _ := matchFlat(map[string]any{"event_type": "a"}, src, domain.SourceEvent{Type: "b"}); ok {
+	if ok, _ := matchFlat(map[string]any{"event_type": "a"}, src, domain.SourceEvent{Type: "b"}, false); ok {
 		t.Fatal("mismatch matched")
 	}
 }
