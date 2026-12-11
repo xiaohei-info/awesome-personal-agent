@@ -19,6 +19,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -48,6 +49,11 @@ var Module = store.Module{Name: "projects", Migrations: []store.Migration{{
 	Version: 4, Ledger: 10, Name: "ledger-v10-project-system-role",
 	SQL: `ALTER TABLE projects ADD COLUMN system_role TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX projects_system_role ON projects(system_role) WHERE system_role <> '';`,
+}, {
+	// Ledger structure version 24 (W29, §6.5): a project's automatic-progression settings as one JSON object, written only
+	// by project.automation (owner-only). Existing projects read the empty object: no project override.
+	Version: 5, Ledger: 24, Name: "ledger-v24-project-automation",
+	SQL: `ALTER TABLE projects ADD COLUMN automation TEXT NOT NULL DEFAULT '{}';`,
 }}}
 
 const (
@@ -105,23 +111,30 @@ func conflict(why string) error {
 
 // cols are the columns read. The columns capture and capture_outbound of the retired chat capture stay in the table
 // (migrations only add); they are no longer read, and saving a project keeps what they hold (§16.5).
-const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_executor_match, system_role"
+const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_executor_match, system_role, automation"
+
+// automation is the JSON of the automation column (§6.5): the project's automatic-progression settings.
+type automation struct {
+	Autonomy map[string]string `json:"autonomy,omitempty"`
+}
 
 func scan(r *store.Rows) (domain.Project, error) {
 	var p domain.Project
-	var tags, status, repos, allowed, match string
-	if err := r.Scan(&p.ID, &p.Name, &p.Intro, &tags, &status, &repos, &allowed, &match, &p.SystemRole); err != nil {
+	var tags, status, repos, allowed, match, auto string
+	if err := r.Scan(&p.ID, &p.Name, &p.Intro, &tags, &status, &repos, &allowed, &match, &p.SystemRole, &auto); err != nil {
 		return p, err
 	}
 	p.Status = domain.ProjectStatus(status)
+	var a automation
 	for _, f := range []struct {
 		raw string
 		dst any
-	}{{tags, &p.Tags}, {repos, &p.Repos}, {allowed, &p.AllowedExecutors}, {match, &p.AllowedExecutorMatch}} {
+	}{{tags, &p.Tags}, {repos, &p.Repos}, {allowed, &p.AllowedExecutors}, {match, &p.AllowedExecutorMatch}, {auto, &a}} {
 		if err := json.Unmarshal([]byte(f.raw), f.dst); err != nil {
 			return p, fmt.Errorf("projects: corrupt row %s: %w", p.ID, err)
 		}
 	}
+	p.Autonomy = a.Autonomy
 	if len(p.AllowedExecutorMatch) == 0 {
 		p.AllowedExecutorMatch = nil
 	}
@@ -215,9 +228,10 @@ func save(tx *store.Tx, p domain.Project, insert bool) error {
 	if match == nil {
 		match = []domain.ExecutorMatch{}
 	}
-	_, err := tx.Exec(verb+" INTO projects ("+cols+", capture, capture_outbound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,"+
+	_, err := tx.Exec(verb+" INTO projects ("+cols+", capture, capture_outbound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"+
 		" COALESCE((SELECT capture FROM projects WHERE id = ?), 0), COALESCE((SELECT capture_outbound FROM projects WHERE id = ?), ''))",
-		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), enc(match), p.SystemRole, p.ID, p.ID)
+		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), enc(match), p.SystemRole,
+		enc(automation{Autonomy: p.Autonomy}), p.ID, p.ID)
 	return err
 }
 
@@ -344,6 +358,12 @@ func newID() (string, error) {
 		return "", err
 	}
 	return "prj_" + hex.EncodeToString(b), nil
+}
+
+// automationIn is the input of project.automation.
+type automationIn struct {
+	ID       string            `json:"id"`
+	Autonomy map[string]string `json:"autonomy"`
 }
 
 type ref struct {
@@ -683,6 +703,29 @@ func Register(x *command.Executor) error {
 					return nil, err
 				}
 				return ref{p.ID}, nil
+			}},
+		// A project's automatic-progression settings (W29, §6.5): only the owner, on the Web (owner-only: they decide what
+		// Agents may do without asking, §14.3). The autonomy rows replace the project's overrides as a whole.
+		{Name: "project.automation", Action: authz.ActionChangeSettings, Group: authz.GroupOwner, Page: "/projects",
+			Object: objectOf(func(v automationIn) string { return v.ID }),
+			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
+				var v automationIn
+				_ = decode(in, &v)
+				if err := policy.CheckAutonomyRows("autonomy", v.Autonomy); err != nil {
+					return invalid(err.Error())
+				}
+				return nil
+			},
+			Apply: func(c *command.Ctx) (any, error) {
+				var v automationIn
+				_ = decode(c.Input, &v)
+				return edit(c, "automation", func(p *domain.Project) error {
+					p.Autonomy = v.Autonomy
+					if len(p.Autonomy) == 0 {
+						p.Autonomy = nil
+					}
+					return nil
+				})
 			}},
 		// 系统内部命令：启动时认领老库收件箱或新建内置 Inbox（§6.5、§16.5）。
 		{Name: CmdEnsureInbox, Action: authz.ActionManageProject, Group: authz.GroupInternal,

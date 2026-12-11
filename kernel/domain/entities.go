@@ -45,6 +45,9 @@ type Project struct {
 	AllowedExecutorMatch []ExecutorMatch `json:"allowed_executor_match,omitempty"`
 	// SystemRole 是内核维护的系统角色标记（目前仅 "inbox"）；外部不可写入（§6.5）。
 	SystemRole string `json:"system_role,omitempty"`
+	// Autonomy is the project layer of the autonomy policy (§6.5, §7.2): row → auto or owner, set only by the owner on the
+	// Web (project.automation). Stored in the project's automation column.
+	Autonomy map[string]string `json:"autonomy,omitempty"`
 }
 
 // IsInbox 报告该项目是否为内置 Inbox。

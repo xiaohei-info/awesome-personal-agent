@@ -46,6 +46,7 @@ func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
 		r.Handle(core.Route{Method: "GET", Path: "/projects/{id}", Handler: readable(a.get)})
 		r.Handle(core.Route{Method: "PATCH", Path: "/projects/{id}", Handler: a.patch})
 		r.Handle(core.Route{Method: "POST", Path: "/projects/{id}/repos", Handler: a.repos})
+		a.automationRoutes(r)
 	}
 }
 
