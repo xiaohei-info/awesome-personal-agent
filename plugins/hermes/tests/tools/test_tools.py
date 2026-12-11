@@ -66,7 +66,14 @@ def test_registers_the_apa_tools(tools):
     assert set(tools) == {"apa_read_file", "apa_list_dir", "apa_item_update", "apa_material_commit", "apa_propose", "apa_ask", "apa_decide", "apa_accept", "apa_dismiss", "apa_executors", "apa_delegate",
                           "apa_report", "apa_dispatch", "apa_item_history", "apa_attach", "apa_proposals_apply", "apa_item_comment",
                           "apa_item_list", "apa_item_show", "apa_item_thread", "apa_project_list", "apa_project_show", "apa_material_list", "apa_material_show", "apa_source_event", "apa_source_daily_queue", "apa_search", "apa_source_propose", "apa_source_ignore", "apa_source_attach", "apa_source_remind",
-                          "apa_item_transition", "apa_reminder_list", "apa_reminder_read"}
+                          "apa_item_transition", "apa_reminder_list", "apa_reminder_read", "apa_flow_report", "apa_flow_permit", "apa_flow_show"}
+
+
+def test_flow_report_sends_the_result_on_stdin(tools, apa):
+    tools["apa_flow_report"]({"turn": "itm_t1", "result": {"conclusion": "advance", "summary": "s", "progress": {"progressed": True}}}, session_id="s1")
+    assert calls(apa) == [{"argv": ["flow", "report", "itm_t1", "--file", "-"], "session": "s1"}]
+    assert json.loads((apa / "stdin").read_text())["conclusion"] == "advance"
+    assert json.loads(tools["apa_flow_report"]({"turn": "itm_t1"}, session_id="s1"))["ok"] is False
 
 
 def test_query_tools_map_to_read_commands(tools, apa):

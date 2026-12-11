@@ -21,8 +21,21 @@ _REASON = _s("Short reason, recorded in the ledger event.")
 # The ask classes the kernel accepts (domain.AskClass, §7.2); the kernel refuses any other with exit 6.
 ASK_CLASSES = ["work.fix", "work.approach", "work.retry", "work.nit", "work.routine", "owner.accept.review", "owner.accept.proposal", "owner.accept.result", "owner.close", "owner.scope", "owner.tradeoff", "push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend"]
 
+# The effect classes flow permits are for (domain.AskClass effect rows, §7.2).
+EFFECTS = ["push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend"]
+
 # name -> (description, properties, required, argv builder)
 _CLI_TOOLS = {
+    "apa_flow_show": ("Read a flow (apa flow show): driver, phase, generation, budget use, what it waits for, turn summaries and permits. Read-only.",
+                      {"id": _s("Flow item id")}, ["id"], lambda a: ["flow", "show", _pos(a["id"])]),
+    "apa_flow_permit": ("Ask for a permit before an outward effect in a flow turn (apa flow permit). Do the effect only on state granted; "
+                        "on asked do not do it, finish what you can and report the turn as usual (the user answers after the turn); on denied do not do it.",
+                        {"flow": _s("Flow item id (first line of the turn brief)"),
+                         "effect": {"type": "string", "enum": EFFECTS, "description": "The outward effect"},
+                         "subject": _s("Correlation key of what the effect touches, e.g. owner/repo#12"),
+                         "version": _s("The subject's version, e.g. the pull request's head commit (optional)")},
+                        ["flow", "effect", "subject"],
+                        lambda a: ["flow", "permit", _pos(a["flow"]), *_flags(a, "effect", "subject", "version")]),
     "apa_decide": ("Answer a decision on the owner's behalf (apa decide). " + _EXIT23,
                    {"id": _s("Item id"), "option": _s("Chosen option id"), "text": _s("Free-text answer"),
                     "reason": _REASON}, ["id"],
@@ -201,6 +214,18 @@ def _cli_handler(build, use_origin=False):
     return handle
 
 
+def _flow_report(args, session_id=None, **_):
+    """apa flow report <turn> --file -: the turn result goes on stdin, never into a temp file."""
+    result = args.get("result")
+    if not args.get("turn") or not isinstance(result, dict):
+        return json.dumps({"ok": False, "error": "turn and result (an object) are required"})
+    try:
+        argv = ["flow", "report", _pos(args["turn"]), "--file", "-"]
+    except ValueError as e:
+        return json.dumps({"ok": False, "error": str(e)})
+    return json.dumps(cli.call(argv, session_id, stdin=json.dumps(result, ensure_ascii=False)))
+
+
 def _material_commit(args, session_id=None, **_):
     content = args.get("content") or ""
     for need, ok in (("content", content), ("reason", args.get("reason"))):
@@ -350,6 +375,13 @@ def register(ctx):
                           "kind": _s("Material kind, e.g. guideline"), "title": _s("Title of a new material"),
                           "project": _s("Project id"), "based_on": _s("Revision this is based on"),
                           "tag": {"type": "array", "items": {"type": "string"}, "description": "Tags"}}, ["content", "reason"]))
+    desc = ("Report the result of a flow turn (apa flow report <turn> --file -); every turn must end with one. result is the turn "
+            "result: conclusion advance|again|done|wait|decide|fail, summary, progress {progressed, actions}; done needs verification, "
+            "wait needs wait {children: all|any, fact: {type, key}, until}, decide needs decision {class, question, options, recommend}; "
+            "optional findings, change, evidence. Exit 6: fix the result and report again.")
+    ctx.register_tool(name="apa_flow_report", toolset=TOOLSET, handler=_flow_report, description=desc,
+                      schema=_schema("apa_flow_report", desc, {
+                          "turn": _s("Turn item id"), "result": {"type": "object", "description": "The turn result"}}, ["turn", "result"]))
     for name, (desc, props, req, build) in _CLI_TOOLS.items():
         ctx.register_tool(name=name, toolset=TOOLSET, schema=_schema(name, desc, props, req),
                           handler=_cli_handler(build, use_origin=(name == "apa_item_comment")), description=desc)

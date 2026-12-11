@@ -22,6 +22,9 @@ export const PLUGIN_TOOL_PREFIX = "plugin--apa-alma--";
 // APA tools a bound background run may call in every tier (mirrors the Hermes `apa` toolset). The host-level tool
 // `apa_declare_headless` is never available to a bound run.
 export const RUN_APA_TOOLS = new Set([
+  "apa_flow_report",
+  "apa_flow_permit",
+  "apa_flow_show",
   "apa_propose",
   "apa_ask",
   "apa_decide",

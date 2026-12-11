@@ -134,7 +134,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
   return { target: "personal-inbound", threadId: typeof body?.threadId === "string" ? body.threadId : "" };
 }
 
-export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAlma, baseEnv = process.env, config = null, notify = null, logger = console } = {}) {
+export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAlma, baseEnv = process.env, config = null, notify = null, logger = console, onTurnPosted = null } = {}) {
   const injectedNotices = new Map();
   let stopped = false;
   let loopPromise = null;
@@ -188,7 +188,9 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       throw new Error(`wake delivery ${delivery.id} carries no run id`);
     }
     try {
-      await deliverFn(text, { env: baseEnv, config, originSession, logger });
+      const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });
+      // A flow turn (delivery.turn): the turn-end tracker reports when this thread's answer ends (lib/turn_end.mjs).
+      if (delivery.turn && onTurnPosted) onTurnPosted(res?.threadId || wakeChoice(config).threadId, delivery.turn, delivery.id);
     } catch (err) {
       await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
         body: { version, reason: String(err.message || err).slice(0, 200) },

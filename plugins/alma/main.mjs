@@ -10,6 +10,7 @@ import { createReceiptCapturer } from "./lib/receipt.mjs";
 import { createUsageRecorder } from "./lib/usage.mjs";
 import { createStanding } from "./lib/standing.mjs";
 import { buildDeclaration, createToolbox, discoverModels } from "./lib/tools.mjs";
+import { createTurnEndTracker } from "./lib/turn_end.mjs";
 import { createWakeService } from "./lib/wake.mjs";
 
 export async function activate(context) {
@@ -51,7 +52,8 @@ export async function activate(context) {
   const injector = createInjector({ logger, config: pluginConfig, standing });
   const usage = createUsageRecorder({ logger });
   const receipts = createReceiptCapturer({ logger, config: pluginConfig });
-  const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m) });
+  const turnEnd = createTurnEndTracker({ logger, config: pluginConfig });
+  const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m), onTurnPosted: turnEnd.posted });
   const toolbox = createToolbox({
     config: pluginConfig,
     getWakeStatus: () => wake.readiness(),
@@ -71,6 +73,8 @@ export async function activate(context) {
 
     // Per-run token usage.json
     disposables.push(context.events.on("chat.message.didReceive", (input) => usage.onMessageDidReceive(input)));
+    // Flow turns woken in the main session report their end (apa flow turn-ended) once the thread's answer is final
+    disposables.push(context.events.on("chat.message.didReceive", (input) => turnEnd.onMessageDidReceive(input)));
 
     // Tool access gating (read/edit/full) + per-call thread keys for apa_* tools
     disposables.push(
