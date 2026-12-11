@@ -215,6 +215,23 @@ func Get(tx *store.Tx, id string) (domain.Item, error) {
 	return its[0], nil
 }
 
+// GetMany reads the items with these ids in one query through the primary key; missing ids are left out.
+func GetMany(tx *store.Tx, ids []string) (map[string]domain.Item, error) {
+	out := make(map[string]domain.Item, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	its, err := query(tx, "WHERE id IN (?"+strings.Repeat(", ?", len(ids)-1)+")", args...)
+	for _, it := range its {
+		out[it.ID] = it
+	}
+	return out, err
+}
+
 // ByMergeKey 返回合并键为 key 的事项（§9.3），按 id 排序；key 为空时没有结果。
 func ByMergeKey(tx *store.Tx, key string) ([]domain.Item, error) {
 	if key == "" {

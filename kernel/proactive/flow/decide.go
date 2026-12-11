@@ -531,14 +531,18 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 		return
 	case "more_turns":
 		st.GrantedTurns += MoreTurns
-		if q.Params["limit"] == "again" {
-			st.Again[q.Params["step"]] = 0
-		}
-	case "change_executor":
+		d.lift(q)
+	case "change_executor": // the executor id is the answer's note (a hand-back allows free text, so a choice may carry it)
 		if e := strings.TrimSpace(text); e != "" {
 			d.s.Coordinator = e
 		}
 		st.Idle = 0
+		if q.Code == domain.AskFlowBudgetExhausted { // the new executor gets turns to run, as "more turns" would
+			if q.Params["limit"] == "turns" {
+				st.GrantedTurns += MoreTurns
+			}
+			d.lift(q)
+		}
 	case "continue", "retry", "accept":
 		st.Idle = 0
 		if q.Code == domain.AskFlowNotConverging {
@@ -555,6 +559,21 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Text: text, Via: "owner"})
 	}
 	st.Wait = nil
+}
+
+// lift lifts the exhausted limit of a flow_budget_exhausted hand-back the owner chose to go on from: the step's rework
+// count starts over, a passed deadline is removed (the turn budget still bounds the flow). Otherwise budgetOK would
+// hand the flow back again at once.
+func (d *decider) lift(q *Pending) {
+	if q.Code != domain.AskFlowBudgetExhausted {
+		return
+	}
+	switch q.Params["limit"] {
+	case "again":
+		d.st().Again[q.Params["step"]] = 0
+	case "deadline":
+		d.s.Budget.Deadline = nil
+	}
 }
 
 // ---- C: the wake guarantee ----
@@ -586,6 +605,11 @@ func (d *decider) guarantee() {
 	}
 	switch d.phase {
 	case domain.PhaseOpen:
+		// The owner answered the flow's question (the item left needs_input) but the answer is not read yet: the
+		// answer's signal decides what comes next (wait again, a denied permit, ...), never a turn of the old generation.
+		if st.Asked != nil {
+			return
+		}
 		if !d.inFlight() && d.budgetOK() {
 			d.startTurn(Turn{No: st.Turns + 1, Gen: st.Gen, Step: st.Step, Executor: d.s.Coordinator})
 		}

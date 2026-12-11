@@ -152,6 +152,12 @@ func CheckAsk(a AskInput) *Error {
 		return NewError(CodeInvalidRequest, "ask needs at least two options or free_text: a question with one possible answer is not a decision",
 			"offer at least two real choices, allow free_text, or record an event instead of asking")
 	}
+	// A work-internal class is always decided at once by an option, never asked (§7.2): every path that takes an ask
+	// (decision.request, a turn result's decide, an item's ask) refuses one without options.
+	if a.Class.Work() && len(a.Options) == 0 {
+		return NewError(CodeInvalidRequest, "a work-internal ask class needs options: it is decided at once with the recommended option, else the first",
+			"offer the options; the recommended one, else the first, is taken")
+	}
 	return nil
 }
 

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	kdecisions "github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -53,7 +54,7 @@ func Routes(x *command.Executor, webBase string) core.RouteGroup {
 // ?since（RFC 3339）&project&cursor（上一页给的 next_cursor）；正文按需经事项接口取。
 func (h *handlers) autonomous(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
 	q := r.URL.Query()
-	f := kdecisions.AutonomousFilter{Project: q.Get("project")}
+	f := kdecisions.AutonomousFilter{Project: q.Get("project"), Cursor: q.Get("cursor"), Now: clock.Now()}
 	if v := q.Get("since"); v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
@@ -61,16 +62,9 @@ func (h *handlers) autonomous(w http.ResponseWriter, r *http.Request, _ *core.Pr
 		}
 		f.Since = t
 	}
-	if v := q.Get("cursor"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 0 {
-			return domain.NewError(domain.CodeInvalidRequest, "cursor must be the next_cursor of the previous page", "drop it to read from the newest")
-		}
-		f.Before = n
-	}
 	var (
 		list []kdecisions.Autonomous
-		next int64
+		next string
 	)
 	if err := h.x.Store().View(r.Context(), func(tx *store.Tx) (err error) {
 		list, next, err = kdecisions.ListAutonomous(tx, f)
@@ -79,8 +73,8 @@ func (h *handlers) autonomous(w http.ResponseWriter, r *http.Request, _ *core.Pr
 		return err
 	}
 	out := map[string]any{"entries": list}
-	if next > 0 {
-		out["next_cursor"] = strconv.FormatInt(next, 10)
+	if next != "" {
+		out["next_cursor"] = next
 	}
 	return core.WriteJSON(w, http.StatusOK, out)
 }

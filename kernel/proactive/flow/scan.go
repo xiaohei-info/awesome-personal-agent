@@ -31,6 +31,9 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 	st := sp.State
 	switch it.Phase {
 	case domain.PhaseOpen:
+		if st.Asked != nil { // answered, the answer not read yet: its decision.resolved wakes the engine (Sync)
+			return it.Ask != nil && it.Ask.Resolution != nil, nil
+		}
 		if st.Turn == nil || st.Turn.ID == "" {
 			return false, nil
 		}
@@ -86,8 +89,14 @@ func Missing(tx *store.Tx) ([]string, error) {
 
 // Scan is the maintenance scan (§4.8 of the W29 design): at start and every maintenance interval, every active flow
 // without a wake guarantee gets one step with a scan signal, which restores it (start the turn, re-arm the timer, hand
-// back). Kernel restarts do not fail runs; a lost timer comes back here.
+// back). Kernel restarts do not fail runs; a lost timer comes back here. It holds the Sync lock and catches up with
+// the event log first, so a signal already written (an answer, a report) is decided before the scan judges the flow.
 func (s *Service) Scan(ctx context.Context) error {
+	s.syncMu.lock()
+	defer s.syncMu.unlock()
+	if err := s.sync(ctx); err != nil {
+		return err
+	}
 	var missing []string
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { missing, err = Missing(tx); return }); err != nil {
 		return err

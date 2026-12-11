@@ -47,10 +47,12 @@ var (
 	stranger = command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "other", Via: domain.ViaCLI}, Level: authz.LevelDelegate, CredentialHarness: "elsewhere"}
 )
 
-// fakeStarter records turn starts and leaves an external run in flight on each turn, like a wake turn.
+// fakeStarter records turn starts and leaves an external run in flight on each turn, like a wake turn. With sessions,
+// each run is linked to its turn with session sess-<run>, as a headless declaration that assigns the session at launch.
 type fakeStarter struct {
-	starts []background.TurnStart
-	runs   []string
+	starts   []background.TurnStart
+	runs     []string
+	sessions bool
 }
 
 func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnStart) (background.StartedTurn, error) {
@@ -58,6 +60,11 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 	run := domain.Run{ID: id, Category: domain.RunBackground, Runner: t.Runner, Launch: "wake", Target: t.Turn, TimeoutSec: 3600}
 	if _, err := proc.Enqueue(tx, proc.Request{Run: run, External: true}, now); err != nil {
 		return background.StartedTurn{}, err
+	}
+	if f.sessions {
+		if _, err := tx.Exec(`INSERT INTO background_run (run_id, item, target, session_id) VALUES (?, ?, ?, ?)`, id, t.Flow, t.Turn, "sess-"+id); err != nil {
+			return background.StartedTurn{}, err
+		}
 	}
 	f.starts, f.runs = append(f.starts, t), append(f.runs, id)
 	return background.StartedTurn{Run: id, Launch: "wake"}, nil

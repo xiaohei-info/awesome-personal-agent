@@ -134,7 +134,9 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 			}
 		case ActWait:
 			w := st.Wait
-			if w == nil {
+			// A wait the same step put a question in front of (a permit asked during the turn) is not armed: the flow
+			// ends the step in needs_input, and the answer starts the next turn.
+			if w == nil || phase != domain.PhaseWaiting {
 				continue
 			}
 			if err := armTimer(c.Tx, it.ID, w.Until); err != nil {

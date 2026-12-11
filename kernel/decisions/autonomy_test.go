@@ -358,15 +358,15 @@ func TestAutonomousProjectFilterPages(t *testing.T) {
 		}
 	}
 	var page []Autonomous
-	var next int64
+	var next string
 	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
 		page, next, err = ListAutonomous(tx, AutonomousFilter{Project: pa, Limit: 2})
 		return
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 1 || page[0].Project != pa || next != 0 {
-		t.Fatalf("page %+v next %d", page, next)
+	if len(page) != 1 || page[0].Project != pa || next != "" {
+		t.Fatalf("page %+v next %q", page, next)
 	}
 }
 

@@ -176,17 +176,14 @@ func hasKey(ev domain.SourceEvent, key string) bool {
 	return false
 }
 
-// sourceEvents are the source events attached to the flow item (followmsg.attached), oldest first.
+// sourceEvents are the source events the flow item holds, oldest first: the ones attached to it (followmsg.attached)
+// and the one it was proposed from (an item accepted from a proposal, then made a flow by hand).
 func (s *Service) sourceEvents(tx *store.Tx, flow string) []domain.SourceEvent {
-	as, err := runner.Attachments(tx, flow)
+	evs, err := runner.Held(tx, flow, nil)
 	if err != nil {
 		return nil
 	}
-	out := make([]domain.SourceEvent, 0, len(as))
-	for _, a := range as {
-		out = append(out, a.SourceEvent)
-	}
-	return out
+	return evs
 }
 
 func notFound(err error) bool {

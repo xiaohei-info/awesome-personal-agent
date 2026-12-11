@@ -1,6 +1,7 @@
 package decisions
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -168,56 +170,152 @@ func Summary(pol policy.Policy, card *policy.Card, now time.Time) string {
 	return inject.AutonomyText(rows, pol.Autonomy.Supplement)
 }
 
-// Autonomous is one row of *Decided for you* (§7.2): an owner decision the autonomy policy settled without asking.
-// Effect permits join the list with the permit table (flows). Work-internal decisions are not listed.
+// Autonomous is one row of *Decided for you* (§7.2): an owner decision the autonomy policy settled without asking
+// (kind decision, read from decision.routed), or an effect permit it granted (kind permit, read from decision_permit
+// with via autonomy). Work-internal decisions are not listed.
 type Autonomous struct {
-	Seq     int64           `json:"seq"`
+	Seq     int64           `json:"seq"` // decision: the decision.routed event, which item.revert takes; 0 on a permit
 	At      time.Time       `json:"at"`
-	Kind    string          `json:"kind"` // decision
-	Item    string          `json:"item"`
+	Kind    string          `json:"kind"` // decision | permit
+	Item    string          `json:"item"` // the item decided on; a permit's flow
 	Title   string          `json:"title"`
 	Project string          `json:"project,omitempty"`
-	Class   domain.AskClass `json:"class"`
+	Class   domain.AskClass `json:"class"` // a permit's effect
 	Choice  string          `json:"choice"`
-	Label   string          `json:"label,omitempty"` // the chosen option's label
+	Label   string          `json:"label,omitempty"`   // the chosen option's label
+	Permit  string          `json:"permit,omitempty"`  // a permit's id, which permit.revoke takes
+	Subject string          `json:"subject,omitempty"` // a permit's subject key
 	Basis   *Basis          `json:"basis,omitempty"`
-	State   string          `json:"state"` // active | reverted
+	State   string          `json:"state"` // active | reverted | happened (a used permit) | expired (a permit past its 24 hours)
 }
 
-// States of a *Decided for you* row.
+// Kinds and states of a *Decided for you* row.
 const (
+	KindDecision  = "decision"
+	KindPermit    = "permit"
 	StateInEffect = "active"
 	StateReverted = "reverted"
+	StateHappened = "happened"
+	StateExpired  = "expired"
 )
 
-// AutonomousFilter pages *Decided for you*: newest first, before a cursor (0: from the newest), not older than Since
-// (zero: no bound), only one project when Project is set.
+// AutonomousFilter pages *Decided for you*: newest first, after a cursor (empty: from the newest; otherwise the next
+// cursor of the previous page), not older than Since (zero: no bound), only one project when Project is set.
 type AutonomousFilter struct {
 	Since   time.Time
 	Project string
-	Before  int64
+	Cursor  string
 	Limit   int
+	Now     time.Time // when a granted permit counts as expired
 }
 
-// ListAutonomous reads one page of *Decided for you* from the decision.routed events with resolved_via autonomy
-// (through the type index; each row's item snapshot is in its own payload, so no item is read). The project filter is
-// part of the query, so a page is never emptied after the fact. next is the cursor of the following page, 0 at the end.
-func ListAutonomous(tx *store.Tx, f AutonomousFilter) (out []Autonomous, next int64, err error) {
+// autonomousCursor is where each of the two sources stopped: the decisions before an event seq, the permits before a
+// (created_at, rowid) of decision_permit; End marks a source read to its end.
+type autonomousCursor struct {
+	D    int64  `json:"d,omitempty"`
+	DEnd bool   `json:"de,omitempty"`
+	PAt  string `json:"pa,omitempty"`
+	PRow int64  `json:"pr,omitempty"`
+	PEnd bool   `json:"pe,omitempty"`
+}
+
+func (c autonomousCursor) encode() string {
+	if c.DEnd && c.PEnd {
+		return ""
+	}
+	b, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func parseAutonomousCursor(s string) (autonomousCursor, error) {
+	var c autonomousCursor
+	if s == "" {
+		return c, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || json.Unmarshal(b, &c) != nil || c.D < 0 || c.PRow < 0 {
+		return c, domain.NewError(domain.CodeInvalidRequest, "cursor must be the next_cursor of the previous page", "drop it to read from the newest")
+	}
+	return c, nil
+}
+
+// ListAutonomous reads one page of *Decided for you*. Decisions come from the decision.routed events with resolved_via
+// autonomy (through the type index; each row's item snapshot is in its own payload, so no item is read); permits from
+// decision_permit with via autonomy (through decision_permit_via, their flows read in one query per batch). The two are
+// merged newest first, and the cursor keeps the place in each. The project filter is applied while reading, so a page
+// is never emptied after the fact. next is the cursor of the following page, empty at the end.
+func ListAutonomous(tx *store.Tx, f AutonomousFilter) (out []Autonomous, next string, err error) {
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50
 	}
-	es, err := eventlog.QueryBefore(tx, eventlog.Filter{Type: domain.EvDecisionRouted, ResolvedVia: ViaAutonomy, ItemProject: f.Project, Live: true}, f.Before, f.Limit)
+	cur, err := parseAutonomousCursor(f.Cursor)
 	if err != nil {
-		return nil, 0, err
+		return nil, "", err
+	}
+	ds, dScanned, dMore, err := autonomousDecisions(tx, f, cur)
+	if err != nil {
+		return nil, "", err
+	}
+	ps, pScanned, pMore, err := autonomousPermits(tx, f, cur)
+	if err != nil {
+		return nil, "", err
 	}
 	out = []Autonomous{}
 	var objects []string
+	i, j := 0, 0
+	for len(out) < f.Limit && (i < len(ds) || j < len(ps)) {
+		if j >= len(ps) || (i < len(ds) && !ds[i].At.Before(ps[j].row.At)) {
+			out = append(out, ds[i])
+			objects = append(objects, ds[i].Item)
+			i++
+			continue
+		}
+		out = append(out, ps[j].row)
+		j++
+	}
+	nc := cur
+	// Each source moves past what this page shows; a source whose rows all made the page moves past everything it read.
+	switch {
+	case i == len(ds):
+		nc.D, nc.DEnd = dScanned, !dMore
+	case i > 0:
+		nc.D = ds[i-1].Seq
+	}
+	switch {
+	case j == len(ps):
+		nc.PAt, nc.PRow, nc.PEnd = pScanned.at, pScanned.rowid, !pMore
+	case j > 0:
+		nc.PAt, nc.PRow = ps[j-1].at, ps[j-1].rowid
+	}
+	rev, err := eventlog.Reverted(tx, objects)
+	if err != nil {
+		return nil, "", err
+	}
+	for k := range out {
+		if out[k].Kind == KindDecision && rev[out[k].Seq] {
+			out[k].State = StateReverted
+		}
+	}
+	return out, nc.encode(), nil
+}
+
+// autonomousDecisions reads up to f.Limit decisions before the cursor; scanned is the seq of the last event read
+// (tombstones included), more whether older ones may remain.
+func autonomousDecisions(tx *store.Tx, f AutonomousFilter, cur autonomousCursor) (out []Autonomous, scanned int64, more bool, err error) {
+	if cur.DEnd {
+		return nil, cur.D, false, nil
+	}
+	es, err := eventlog.QueryBefore(tx, eventlog.Filter{Type: domain.EvDecisionRouted, ResolvedVia: ViaAutonomy, ItemProject: f.Project, Live: true}, cur.D, f.Limit)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	scanned = cur.D
 	for _, e := range es {
 		ev := e.Event
 		if !f.Since.IsZero() && ev.At.Before(f.Since) {
-			return finish(tx, out, objects, 0)
+			return out, scanned, false, nil
 		}
-		next = ev.Seq
+		scanned = ev.Seq
 		var p struct {
 			Item   domain.Item `json:"item"`
 			Routed Routed      `json:"routed"`
@@ -225,7 +323,7 @@ func ListAutonomous(tx *store.Tx, f AutonomousFilter) (out []Autonomous, next in
 		if e.Tombstone || json.Unmarshal(ev.Payload, &p) != nil {
 			continue
 		}
-		a := Autonomous{Seq: ev.Seq, At: ev.At, Kind: "decision", Item: ev.Object, Title: p.Item.Title, Project: p.Item.Project,
+		a := Autonomous{Seq: ev.Seq, At: ev.At, Kind: KindDecision, Item: ev.Object, Title: p.Item.Title, Project: p.Item.Project,
 			Class: p.Routed.Class, Choice: p.Routed.Choice, Basis: p.Routed.Basis, State: StateInEffect}
 		if p.Item.Ask != nil {
 			for _, o := range p.Item.Ask.Options {
@@ -235,23 +333,85 @@ func ListAutonomous(tx *store.Tx, f AutonomousFilter) (out []Autonomous, next in
 			}
 		}
 		out = append(out, a)
-		objects = append(objects, ev.Object)
 	}
-	if len(es) < f.Limit {
-		next = 0
-	}
-	return finish(tx, out, objects, next)
+	return out, scanned, len(es) == f.Limit, nil
 }
 
-func finish(tx *store.Tx, out []Autonomous, objects []string, next int64) ([]Autonomous, int64, error) {
-	rev, err := eventlog.Reverted(tx, objects)
-	if err != nil {
-		return nil, 0, err
+// whereAutonomous reads the permits granted by the autonomy policy newest first through decision_permit_via, not older
+// than since when bounded, before a (created_at, rowid) place when after.
+func whereAutonomous(since, after bool) string {
+	w := `WHERE via = ?`
+	if since {
+		w += ` AND created_at >= ?`
 	}
-	for i := range out {
-		if rev[out[i].Seq] {
-			out[i].State = StateReverted
+	if after {
+		w += ` AND created_at <= ? AND (created_at < ? OR rowid < ?)`
+	}
+	return w + ` ORDER BY created_at DESC, rowid DESC LIMIT ?`
+}
+
+type permitPos struct {
+	at    string
+	rowid int64
+}
+
+type autonomousPermit struct {
+	row   Autonomous
+	at    string
+	rowid int64
+}
+
+// autonomousPermits reads up to f.Limit permits granted by the autonomy policy before the cursor, newest first,
+// through decision_permit_via; with a project filter it reads on in batches until the page is full or the rows end.
+func autonomousPermits(tx *store.Tx, f AutonomousFilter, cur autonomousCursor) (out []autonomousPermit, scanned permitPos, more bool, err error) {
+	scanned = permitPos{at: cur.PAt, rowid: cur.PRow}
+	if cur.PEnd {
+		return nil, scanned, false, nil
+	}
+	for {
+		args := []any{ViaAutonomy}
+		if !f.Since.IsZero() {
+			args = append(args, stamp(&f.Since))
+		}
+		if scanned.at != "" {
+			args = append(args, scanned.at, scanned.at, scanned.rowid)
+		}
+		rows, pos, err := queryPermitsAt(tx, whereAutonomous(!f.Since.IsZero(), scanned.at != ""), append(args, f.Limit)...)
+		if err != nil {
+			return nil, scanned, false, err
+		}
+		flows := make([]string, 0, len(rows))
+		for _, p := range rows {
+			flows = append(flows, p.Flow)
+		}
+		its, err := items.GetMany(tx, flows)
+		if err != nil {
+			return nil, scanned, false, err
+		}
+		for k, p := range rows {
+			scanned = pos[k]
+			it := its[p.Flow]
+			if f.Project != "" && it.Project != f.Project {
+				continue
+			}
+			state := StateInEffect
+			switch {
+			case p.State == PermitUsed:
+				state = StateHappened
+			case p.State == PermitRevoked:
+				state = StateReverted
+			case !p.Live(f.Now):
+				state = StateExpired
+			}
+			b := p.Basis
+			out = append(out, autonomousPermit{row: Autonomous{At: p.CreatedAt, Kind: KindPermit, Item: p.Flow, Title: it.Title, Project: it.Project,
+				Class: p.Effect, Permit: p.ID, Subject: p.Subject, Basis: &b, State: state}, at: pos[k].at, rowid: pos[k].rowid})
+			if len(out) == f.Limit {
+				return out, scanned, true, nil
+			}
+		}
+		if len(rows) < f.Limit {
+			return out, scanned, false, nil
 		}
 	}
-	return out, next, nil
 }

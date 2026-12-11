@@ -132,7 +132,10 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	if _, err := proc.Enqueue(tx, req, now); err != nil {
 		return StartedTurn{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO background_run (run_id, item, target) VALUES (?, ?, ?)`, runID, t.Flow, t.Turn); err != nil {
+	// The session id known at launch (a declaration that assigns it) is recorded now: the turn may report and the next
+	// turn start before this run settles, and resuming reads it here (a session only extracted at settlement is not
+	// known yet then, and the next turn starts a fresh session).
+	if _, err := tx.Exec(`INSERT INTO background_run (run_id, item, target, session_id) VALUES (?, ?, ?, ?)`, runID, t.Flow, t.Turn, req.Run.SessionID); err != nil {
 		return StartedTurn{}, err
 	}
 	if req.Run.Launch == wake.LaunchWake {

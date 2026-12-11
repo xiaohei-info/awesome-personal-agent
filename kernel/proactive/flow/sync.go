@@ -26,6 +26,11 @@ const batch = 500
 func (s *Service) Sync(ctx context.Context) error {
 	s.syncMu.lock()
 	defer s.syncMu.unlock()
+	return s.sync(ctx)
+}
+
+// sync is Sync with the lock held.
+func (s *Service) sync(ctx context.Context) error {
 	for {
 		var (
 			order []string

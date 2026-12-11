@@ -219,6 +219,8 @@ func (s *Service) start() command.Spec {
 				return invalid("a " + string(it.Kind) + " item cannot become a flow")
 			case it.Phase == domain.PhaseProposed || it.Phase.Terminal():
 				return conflict("only an accepted, unfinished item can become a flow (phase is "+string(it.Phase)+")", "accept or reopen the item first")
+			case it.Phase == domain.PhaseNeedsInput: // its open question would stay behind, unanswered, under the flow
+				return conflict("the item waits for an answer to its question", "answer the question first, then start the flow")
 			case items.IsFlow(it):
 				return conflict("the item is already a flow", "read it with apa flow show")
 			}
@@ -268,7 +270,8 @@ func (s *Service) start() command.Spec {
 			if err != nil {
 				return nil, err
 			}
-			_, it, snap, err := items.Revise(c.Tx, v.Item, "flow.start", c.Now(), func(it *domain.Item) error {
+			// Revise moves a waiting item to open and drops its own wait timer; the phase change is an event of its own.
+			before, it, snap, err := items.Revise(c.Tx, v.Item, "flow.start", c.Now(), func(it *domain.Item) error {
 				it.Spec, err = withSpec(it.Spec, "flow", sp)
 				it.Phase, it.WaitingOn = domain.PhaseOpen, nil
 				return err
@@ -279,7 +282,11 @@ func (s *Service) start() command.Spec {
 			if _, err := command.Bump(c.Tx, it.ID); err != nil {
 				return nil, err
 			}
-			if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: "flow started", Payload: snap}); err != nil {
+			typ := domain.EvItemUpdated
+			if before.Phase != it.Phase {
+				typ = domain.EvItemPhaseChanged
+			}
+			if _, err := c.Emit(domain.Event{Type: typ, Object: it.ID, Reason: "flow started", Payload: snap}); err != nil {
 				return nil, err
 			}
 			for _, k := range v.Subjects { // the subject keys: later source events with one of them attach to the flow (§9.4)

@@ -101,6 +101,14 @@ func Permit(c *command.Ctx, r PermitRequest) (PermitResult, error) {
 		r.Effect = domain.ClassMergeExternal
 	}
 	now := c.Now()
+	// The same ask again in the same generation (a second call in one turn, or a later turn before anything changed)
+	// returns the permit already asked or still granted: one row, one event, one question to the owner.
+	if same, ok, err := openPermit(c.Tx, r, now); err != nil || ok {
+		if err != nil {
+			return PermitResult{}, err
+		}
+		return PermitResult{State: same.State, Permit: same.ID, Effect: same.Effect, Via: same.Via, ExpiresAt: same.ExpiresAt}, nil
+	}
 	prev, ok, err := lastAnswer(c.Tx, r.Subject, r.Effect, r.Version, now.Add(-AnswerReuse))
 	if err != nil {
 		return PermitResult{}, err
@@ -173,7 +181,7 @@ func UsePermit(c *command.Ctx, id string, event int64) error {
 // MatchPermit is the fact check (§7.2): the live granted permit of the flow for subject whose effect is one of effects
 // and whose version matches when both sides know it. Empty when there is none.
 func MatchPermit(tx *store.Tx, flow, subject string, effects []domain.AskClass, version string, now time.Time) (string, error) {
-	rows, err := queryPermits(tx, `WHERE subject = ? AND state = ? AND flow = ? ORDER BY created_at DESC`, subject, PermitGranted, flow)
+	rows, err := queryPermits(tx, whereMatch, subject, PermitGranted, flow)
 	if err != nil {
 		return "", err
 	}
@@ -191,12 +199,12 @@ func MatchPermit(tx *store.Tx, flow, subject string, effects []domain.AskClass, 
 
 // FlowPermits returns the permits of a flow, newest first.
 func FlowPermits(tx *store.Tx, flow string) ([]PermitRow, error) {
-	return queryPermits(tx, `WHERE flow = ? ORDER BY created_at DESC, id`, flow)
+	return queryPermits(tx, whereFlow, flow)
 }
 
 // GetPermit reads one permit; not_found when there is none.
 func GetPermit(tx *store.Tx, id string) (PermitRow, error) {
-	rows, err := queryPermits(tx, `WHERE id = ?`, id)
+	rows, err := queryPermits(tx, whereID, id)
 	if err != nil {
 		return PermitRow{}, err
 	}
@@ -262,10 +270,24 @@ func revokePermit() command.Spec {
 		}}
 }
 
+// openPermit is the flow's permit for the same generation, effect, subject and version that is still asked or granted
+// and live (through decision_permit_flow).
+func openPermit(tx *store.Tx, r PermitRequest, now time.Time) (PermitRow, bool, error) {
+	rows, err := queryPermits(tx, whereOpen, r.Flow, r.Gen, string(r.Effect), r.Subject, r.Version, PermitAsked, PermitGranted)
+	if err != nil {
+		return PermitRow{}, false, err
+	}
+	for _, p := range rows {
+		if p.State == PermitAsked || p.Live(now) {
+			return p, true, nil
+		}
+	}
+	return PermitRow{}, false, nil
+}
+
 // lastAnswer is the owner's latest answer (granted by owner, or denied) on subject, effect and version since since.
 func lastAnswer(tx *store.Tx, subject string, effect domain.AskClass, version string, since time.Time) (PermitRow, bool, error) {
-	rows, err := queryPermits(tx, `WHERE subject = ? AND effect = ? AND state IN (?, ?, ?) AND via = ? AND version = ? AND decided_at >= ?
-		ORDER BY decided_at DESC LIMIT 1`, subject, effect, PermitGranted, PermitUsed, PermitDenied, ViaOwner, version, stamp(&since))
+	rows, err := queryPermits(tx, whereLastAnswer, subject, effect, PermitGranted, PermitUsed, PermitDenied, ViaOwner, version, stamp(&since))
 	if err != nil || len(rows) == 0 {
 		return PermitRow{}, false, err
 	}
@@ -319,22 +341,43 @@ func insertPermit(tx *store.Tx, p PermitRow) error {
 	return err
 }
 
+// The queries of decision_permit (each one's plan is checked in permit_test.go): the flow's permits and the fact check
+// through decision_permit_flow, an owner's earlier answer through decision_permit_subject, one permit by its key.
+const (
+	selectPermits = `SELECT rowid, id, flow, turn, effect, subject, version, gen, state, via, basis, created_at, decided_at, expires_at, used_event, revoked_at
+		FROM decision_permit `
+	whereFlow       = `WHERE flow = ? ORDER BY created_at DESC, rowid DESC`
+	whereMatch      = `WHERE subject = ? AND state = ? AND flow = ? ORDER BY created_at DESC`
+	whereOpen       = `WHERE flow = ? AND gen = ? AND effect = ? AND subject = ? AND version = ? AND state IN (?, ?) ORDER BY created_at DESC`
+	whereLastAnswer = `WHERE subject = ? AND effect = ? AND state IN (?, ?, ?) AND via = ? AND version = ? AND decided_at >= ?
+		ORDER BY decided_at DESC LIMIT 1`
+	whereID = `WHERE id = ?`
+)
+
 func queryPermits(tx *store.Tx, where string, args ...any) ([]PermitRow, error) {
-	r, err := tx.Query(`SELECT id, flow, turn, effect, subject, version, gen, state, via, basis, created_at, decided_at, expires_at, used_event, revoked_at
-		FROM decision_permit `+where, args...)
+	rows, _, err := queryPermitsAt(tx, where, args...)
+	return rows, err
+}
+
+// queryPermitsAt is queryPermits that also gives each row's place in decision_permit_via order: its stored created_at
+// and rowid (the cursor of *Decided for you*).
+func queryPermitsAt(tx *store.Tx, where string, args ...any) ([]PermitRow, []permitPos, error) {
+	r, err := tx.Query(selectPermits+where, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer r.Close()
 	var out []PermitRow
+	var pos []permitPos
 	for r.Next() {
 		var p PermitRow
 		var effect, basis, created, decided, expires, revoked string
-		var gen int64
-		if err := r.Scan(&p.ID, &p.Flow, &p.Turn, &effect, &p.Subject, &p.Version, &gen, &p.State, &p.Via, &basis, &created, &decided, &expires,
+		var gen, rowid int64
+		if err := r.Scan(&rowid, &p.ID, &p.Flow, &p.Turn, &effect, &p.Subject, &p.Version, &gen, &p.State, &p.Via, &basis, &created, &decided, &expires,
 			&p.UsedEvent, &revoked); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		pos = append(pos, permitPos{at: created, rowid: rowid})
 		p.Gen = int(gen)
 		p.Effect = domain.AskClass(effect)
 		_ = json.Unmarshal([]byte(basis), &p.Basis)
@@ -344,5 +387,5 @@ func queryPermits(tx *store.Tx, where string, args ...any) ([]PermitRow, error) 
 		p.DecidedAt, p.ExpiresAt, p.RevokedAt = unstamp(decided), unstamp(expires), unstamp(revoked)
 		out = append(out, p)
 	}
-	return out, r.Err()
+	return out, pos, r.Err()
 }

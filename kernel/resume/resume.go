@@ -368,15 +368,19 @@ func expand(in []string, pairs ...string) []string {
 
 func answerText(a *domain.Ask) string {
 	r := a.Resolution
-	if r.Text != "" {
+	if r.Choice == "" {
 		return r.Text
 	}
+	out := r.Choice
 	for _, o := range a.Options {
 		if o.ID == r.Choice {
-			return r.Choice + domain.T("（"+o.Label+"）", " ("+o.Label+")")
+			out = r.Choice + domain.T("（"+o.Label+"）", " ("+o.Label+")")
 		}
 	}
-	return r.Choice
+	if r.Text != "" { // a choice with the owner's note
+		out += domain.T("：", ": ") + r.Text
+	}
+	return out
 }
 
 // materials 是新会话要带的事项上下文与提示词：续接提示句在 injection 包的 resume 模板，问题、回答与上下文包在资料外壳里（§14.10）。
