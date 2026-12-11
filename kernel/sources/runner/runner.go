@@ -157,7 +157,7 @@ ALTER TABLE sources_runner_event ADD COLUMN queue_level TEXT NOT NULL DEFAULT ''
 ALTER TABLE sources_runner_event ADD COLUMN queue_run TEXT NOT NULL DEFAULT '';
 ALTER TABLE sources_runner_event ADD COLUMN queue_tries INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX sources_runner_event_queue ON sources_runner_event(queue_state, seq) WHERE queue_state <> '';`,
-}}}
+}, targetsMigration}}
 
 // Stats 是登记表 stats 列的内容（来源页读取）。
 type Stats struct {
@@ -214,6 +214,9 @@ type Options struct {
 	Owner string
 	// ICSAllowCIDRs 是主机配置 ics_allow_cidrs：非空时随包的订阅日历拉取程序经 APA_ICS_ALLOW_CIDRS 收到这些放行网段（附录 D.9）。
 	ICSAllowCIDRs []netip.Prefix
+	// ExcludeField names a source's own exclusion field for its targets (from its access declaration, §9.2); nil or
+	// empty means the source cannot exclude a target.
+	ExcludeField ExcludeField
 }
 
 // SenderCeiling 是发件人上限：verified 时保留事件自报的 sender_verified，unverified 时一律未核实，none 时清空发件人。
@@ -268,6 +271,14 @@ func (r *Runner) maxEvent() int {
 	return DefaultMaxEvent
 }
 
+// excludeField is the source's own exclusion field for its targets; empty when it declares none.
+func (r *Runner) excludeField(s domain.Source) string {
+	if r.o.ExcludeField == nil {
+		return ""
+	}
+	return r.o.ExcludeField(s)
+}
+
 // Attach 接上外呼调用器（它的 OnResult 又要指向 Handle，所以不能在 New 里给）。
 func (r *Runner) Attach(d Dispatcher) { r.disp = d }
 
@@ -289,6 +300,11 @@ func (r *Runner) Register(x *command.Executor) error {
 	}
 	if err := x.Register(pullSpec(r)); err != nil {
 		return err
+	}
+	for _, sp := range targetSpecs(func(src domain.Source) string { return r.excludeField(src) }) {
+		if err := x.Register(sp); err != nil {
+			return err
+		}
 	}
 	x.OnCommit(func(c command.Commit) {
 		if strings.HasPrefix(c.Command, "source.") && c.Command != CmdRunResult && c.Command != CmdIngest && c.Command != CmdPull {
@@ -395,7 +411,7 @@ func (r *Runner) HandleTimer(tx *store.Tx, c clock.Command) error {
 	if now.Before(st.NextAttemptAt) {
 		return nil // 退避中
 	}
-	run, spec, err := r.plan(src, st, now)
+	run, spec, err := r.pullPlan(tx, src, st, now)
 	if err != nil {
 		return err
 	}
@@ -429,11 +445,23 @@ type stdinDoc struct {
 	Window          stdinWindow     `json:"window"`
 	RunID           string          `json:"run_id"`
 	CredentialsPath string          `json:"credentials_path,omitempty"` // 只传路径，内核不读内容
+	// SkipTargets are the source's quarantined targets to leave out, ProbeTargets those of them to try once (§9.2).
+	SkipTargets  []string `json:"skip_targets,omitempty"`
+	ProbeTargets []string `json:"probe_targets,omitempty"`
+}
+
+// pullPlan is plan for a pull: stdin also names the quarantined targets to skip and those due for a probe (§9.2).
+func (r *Runner) pullPlan(tx *store.Tx, s domain.Source, st Stats, now time.Time) (domain.Run, proc.Spec, error) {
+	skip, probe, err := skipAndProbe(tx, s.ID, now)
+	if err != nil {
+		return domain.Run{}, proc.Spec{}, err
+	}
+	return r.plan(s, st, now, skip, probe)
 }
 
 // plan 组装来源 Run 与它的 "命令 + stdin JSON"（§9.2）。
 // shortcut: 命令按空白切分，不支持带引号的参数；需要复杂参数时写进来源的 config。
-func (r *Runner) plan(s domain.Source, st Stats, now time.Time) (domain.Run, proc.Spec, error) {
+func (r *Runner) plan(s domain.Source, st Stats, now time.Time, skip, probe []string) (domain.Run, proc.Spec, error) {
 	argv := strings.Fields(s.Command)
 	if len(argv) == 0 {
 		return domain.Run{}, proc.Spec{}, domain.NewError(domain.CodeInvalidRequest, "source "+s.ID+" has no command", "fix the registration")
@@ -443,7 +471,7 @@ func (r *Runner) plan(s domain.Source, st Stats, now time.Time) (domain.Run, pro
 		return domain.Run{}, proc.Spec{}, err
 	}
 	doc := stdinDoc{SourceID: s.ID, Config: s.Config, Cursor: s.Cursor, RunID: id, CredentialsPath: s.CredentialsPath,
-		Window: stdinWindow{To: now.UTC().Format(time.RFC3339)}}
+		Window: stdinWindow{To: now.UTC().Format(time.RFC3339)}, SkipTargets: skip, ProbeTargets: probe}
 	if len(doc.Config) == 0 {
 		doc.Config = json.RawMessage(`{}`)
 	}
@@ -501,6 +529,7 @@ type resultIn struct {
 	Events     []parsedEvent `json:"events,omitempty"`
 	Rejects    []Reject      `json:"rejects,omitempty"`
 	Cursor     string        `json:"cursor,omitempty"`
+	Targets    []Target      `json:"targets,omitempty"` // the targets reported beside a valid cursor (§9.2)
 	// ChancePeriod 是失败退出时来源声明的"这次没拿到的内容多久才有一次机会"（§9.2）；没声明为空，按拉取周期算。
 	ChancePeriod string `json:"chance_period,omitempty"`
 }
@@ -563,7 +592,7 @@ func (r *Runner) Handle(ctx context.Context, res proc.Result) error {
 		case !p.cursorOK:
 			in.Class, in.Reason = clsTransient, "last line is not a valid cursor"
 		default:
-			in.Cursor = p.cursor
+			in.Cursor, in.Targets = p.cursor, p.targets
 		}
 	}
 	if in.Class == clsOK {
@@ -644,6 +673,9 @@ func (r *Runner) applyResult(c *command.Ctx) (any, error) {
 	cursor := src.Cursor
 	st.Runs++
 	if in.Class == clsOK {
+		if err := settleTargets(c, src.ID, in.Targets, in.FinishedAt); err != nil {
+			return nil, err
+		}
 		cursor = in.Cursor
 		st.ConsecutiveFailures, st.LastError, st.LastFailureKind, st.NextAttemptAt = 0, "", "", time.Time{}
 		st.LastSuccessAt = in.FinishedAt
@@ -780,7 +812,7 @@ const IdentityTimeout = 10
 // IdentityPlan 是来源 s 的 identity 模式（§9.2）：同一份 stdin、同一工作目录，命令是程序名加 identity；
 // 走短任务队列，本人发起所以排在前面。结果不落事件、不动游标，由发起方按 Target 取走。
 func (r *Runner) IdentityPlan(s domain.Source, now time.Time) (proc.Request, error) {
-	run, spec, err := r.plan(s, Stats{}, now)
+	run, spec, err := r.plan(s, Stats{}, now, nil, nil)
 	if err != nil {
 		return proc.Request{}, err
 	}
@@ -806,7 +838,7 @@ func nextAttempt(at time.Time, schedule string, failures int) time.Time {
 func AppendInternal(tx *store.Tx, src domain.Source, ev domain.SourceEvent) error {
 	return insertEvent(tx, src, "", parsedEvent{ID: ev.ID, Type: ev.Type, Subject: ev.Subject, Summary: ev.Summary,
 		Detail: ev.Detail, Link: ev.Link, OccurredAt: ev.OccurredAt, CorrelationKeys: ev.CorrelationKeys,
-		Sender: ev.Sender, SenderVerified: ev.SenderVerified, DueAt: ev.DueAt, StartsAt: ev.StartsAt, EndsAt: ev.EndsAt, AllDay: ev.AllDay}, ev.OccurredAt) // 内核自产事件的发生时刻就是落盘时刻
+		Sender: ev.Sender, SenderVerified: ev.SenderVerified, DueAt: ev.DueAt, StartsAt: ev.StartsAt, EndsAt: ev.EndsAt, AllDay: ev.AllDay, Version: ev.Version}, ev.OccurredAt) // 内核自产事件的发生时刻就是落盘时刻
 }
 
 // jsonOrEmpty 把可选字段存成 JSON；没有时存空串，与迁移的列缺省一致。
@@ -861,11 +893,11 @@ func insertEvent(tx *store.Tx, src domain.Source, runID string, ev parsedEvent, 
 	}
 	n, err := tx.Exec(`INSERT OR IGNORE INTO sources_runner_event
 		(dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link, occurred_at, correlation_keys, sender, sender_verified,
-		 metrics, merge_key, prev_metrics, content_state, ingested_at, due_at, starts_at, ends_at, all_day)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 metrics, merge_key, prev_metrics, content_state, ingested_at, due_at, starts_at, ends_at, all_day, version)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		key.Domain, key.EventID, id, src.ID, runID, ev.Type, ev.Subject, ev.Summary, previewOf(ev.Detail),
 		ev.Link, ev.OccurredAt.UnixNano(), string(keys), ev.Sender, verified, metrics, ev.MergeKey, prev, StateFull, at.UnixNano(),
-		ev.DueAt, ev.StartsAt, ev.EndsAt, allDay)
+		ev.DueAt, ev.StartsAt, ev.EndsAt, allDay, ev.Version)
 	if err != nil || n == 0 { // 重复事件被忽略：它不是这个序列的新样本，不动上一次取值，也不改写已存的原文
 		return err
 	}
@@ -949,7 +981,7 @@ const eventCols = `id, source_id, dedupe_domain, event_id, type, subject, summar
 	correlation_keys, sender, sender_verified, disposition, item, attach_state, unjudged_reason, rejudges,
 	metrics, merge_key, items, judgment,
 	COALESCE((SELECT CAST(content AS TEXT) FROM sources_runner_event_part p WHERE p.event_id = sources_runner_event.id AND p.part = 'messages'), messages),
-	prev_metrics, due_at, starts_at, ends_at, all_day, queue_state, queue_level`
+	prev_metrics, due_at, starts_at, ends_at, all_day, queue_state, queue_level, version`
 
 // Events 按落盘顺序返回某来源的来源事件。
 func Events(tx *store.Tx, sourceID string) ([]domain.SourceEvent, error) {
@@ -1424,7 +1456,7 @@ func querySeq(tx *store.Tx, tail string, args ...any) ([]Attachment, error) {
 		e := &a.SourceEvent
 		if err := rows.Scan(&a.Seq, &e.ID, &e.SourceID, &e.DedupeKey.Domain, &e.DedupeKey.EventID, &e.Type, &e.Subject, &e.Summary,
 			&e.Detail, &e.Link, &at, &keys, &e.Sender, &verified, &disp, &e.Item, &e.AttachState, &e.UnjudgedReason, &rejudges, &x.metrics, &e.MergeKey, &x.items, &e.Judgment, &x.messages, &x.prev,
-			&e.DueAt, &e.StartsAt, &e.EndsAt, &allDay, &e.Queue, &e.QueueLevel); err != nil {
+			&e.DueAt, &e.StartsAt, &e.EndsAt, &allDay, &e.Queue, &e.QueueLevel, &e.Version); err != nil {
 			return nil, err
 		}
 		e.AllDay = allDay != 0
@@ -1488,7 +1520,7 @@ func queryEvents(tx *store.Tx, where string, args ...any) ([]domain.SourceEvent,
 		)
 		if err := rows.Scan(&e.ID, &e.SourceID, &e.DedupeKey.Domain, &e.DedupeKey.EventID, &e.Type, &e.Subject, &e.Summary,
 			&e.Detail, &e.Link, &at, &keys, &e.Sender, &verified, &disp, &e.Item, &e.AttachState, &e.UnjudgedReason, &rejudges, &x.metrics, &e.MergeKey, &x.items, &e.Judgment, &x.messages, &x.prev,
-			&e.DueAt, &e.StartsAt, &e.EndsAt, &allDay, &e.Queue, &e.QueueLevel); err != nil {
+			&e.DueAt, &e.StartsAt, &e.EndsAt, &allDay, &e.Queue, &e.QueueLevel, &e.Version); err != nil {
 			return nil, err
 		}
 		e.AllDay = allDay != 0

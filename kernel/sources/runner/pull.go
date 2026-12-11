@@ -87,7 +87,7 @@ func (r *Runner) applyPull(c *command.Ctx) (any, error) {
 		return nil, err
 	}
 	now := r.o.Now()
-	run, spec, err := r.plan(src, st, now)
+	run, spec, err := r.pullPlan(c.Tx, src, st, now)
 	if err != nil {
 		return nil, err
 	}

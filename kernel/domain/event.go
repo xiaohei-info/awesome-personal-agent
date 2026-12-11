@@ -146,14 +146,21 @@ const (
 	EvFlowTimerFired   = "flow.timer_fired"
 	EvFlowMigrated     = "flow.migrated"
 	// Effect permits (§7.2, W29): the object is the flow item; payload permit, effect, subject, version, via.
-	EvPermitGranted   = "permit.granted"
-	EvPermitAsked     = "permit.asked"
-	EvPermitDenied    = "permit.denied"
-	EvPermitUsed      = "permit.used"
-	EvPermitRevoked   = "permit.revoked"
-	EvSourceFailed    = "source.failed"
-	EvImportCompleted = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
-	EvHealthAlert     = "health.alert"
+	EvPermitGranted = "permit.granted"
+	EvPermitAsked   = "permit.asked"
+	EvPermitDenied  = "permit.denied"
+	EvPermitUsed    = "permit.used"
+	EvPermitRevoked = "permit.revoked"
+	// Source targets (§9.2, W29): the object is the source; payload target, status, code, fails (quarantined) or by
+	// (restored: probe, owner).
+	EvSourceTargetQuarantined = "source.target_quarantined"
+	EvSourceTargetRestored    = "source.target_restored"
+	// EvProposalSuppressed records a re-raised source event settled as ignored by a closure fingerprint (§9.3, W29): the
+	// object is the source event; payload key, version, item.
+	EvProposalSuppressed = "proposal.suppressed"
+	EvSourceFailed       = "source.failed"
+	EvImportCompleted    = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
+	EvHealthAlert        = "health.alert"
 	// EvAuthzSwitched 记权限模型第二版的一次性切换（§16.5）：撤了哪些授权单、清了哪些问题、写了哪一版策略。
 	// 内部事件，不在 B.4 的对外稳定集合里。
 	EvAuthzSwitched = "authz.switched"
@@ -186,6 +193,7 @@ var RegisteredEventTypes = []string{
 	EvFlowFinished, EvFlowPaused, EvFlowResumed, EvFlowStopped, EvFlowUpdated, EvFlowTimerFired, EvFlowMigrated,
 	EvDecisionRouted,
 	EvPermitGranted, EvPermitAsked, EvPermitDenied, EvPermitUsed, EvPermitRevoked,
+	EvSourceTargetQuarantined, EvSourceTargetRestored, EvProposalSuppressed,
 }
 
 var registered = func() map[string]bool {

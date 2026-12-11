@@ -526,9 +526,12 @@ type SourceEvent struct {
 	// v0.2.0：标准事件的可选字段与判断关联（§6.10）。Items 是挂靠或生成的事项 id；来源程序给的聚合消息在 Messages，不进 API。
 	Metrics  map[string]float64 `json:"metrics,omitempty"`
 	MergeKey string             `json:"merge_key,omitempty"`
-	Items    []string           `json:"items,omitempty"`
-	Judgment string             `json:"judgment,omitempty"`
-	Messages []EventMessage     `json:"-"`
+	// Version is the version of the subject the event is about, such as a pull request's head commit (§9.2, W29). The
+	// kernel only compares it (a flow's new generation, closure fingerprints, effect permits); empty means unknown.
+	Version  string         `json:"version,omitempty"`
+	Items    []string       `json:"items,omitempty"`
+	Judgment string         `json:"judgment,omitempty"`
+	Messages []EventMessage `json:"-"`
 	// PrevMetrics 是入账那一刻同一序列（来源，第一个关联键，指标名）上一次的取值；序列第一次出现的指标没有条目。
 	// 变化类字段条件（changed、crosses_*）据此判断，重启、重判和重放都得到同一结果（§9.2）。
 	PrevMetrics map[string]float64 `json:"-"`

@@ -870,6 +870,22 @@ func SetEnabled(c *command.Ctx, id string, enabled bool) (domain.Source, error) 
 	return s, err
 }
 
+// SetConfig replaces a source's config in the caller's command and records source.updated, as the source configuration
+// command does (excluding a source target writes into the source's own exclusion field, §9.2). Unchanged config records
+// nothing.
+func SetConfig(c *command.Ctx, id string, cfg json.RawMessage) (domain.Source, error) {
+	s, err := Get(c.Tx, id)
+	if err != nil || string(s.Config) == string(cfg) {
+		return s, err
+	}
+	s.Config = cfg
+	if err := save(c.Tx, s, false); err != nil {
+		return s, err
+	}
+	_, err = c.Emit(domain.Event{Type: EvUpdated, Object: s.ID, Payload: snapshot(s)})
+	return s, err
+}
+
 // snapshot 是事件载荷：登记内容，不含调度模块维护的游标与统计。
 func snapshot(s domain.Source) json.RawMessage {
 	s.Cursor, s.Stats = "", nil

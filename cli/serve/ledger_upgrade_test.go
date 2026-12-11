@@ -99,8 +99,8 @@ func TestFrozenMigrationsMatchV01Release(t *testing.T) {
 			t.Errorf("%s: frozen v0.1 migration removed", key)
 		}
 	}
-	if reg.SchemaLedger() != 25 {
-		t.Errorf("schema.ledger = %d, want 25", reg.SchemaLedger())
+	if reg.SchemaLedger() != 26 {
+		t.Errorf("schema.ledger = %d, want 26", reg.SchemaLedger())
 	}
 }
 
@@ -250,8 +250,8 @@ func TestUpgradeV2ToLatestKeepsRowsAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.SchemaLedger() != 25 {
-		t.Fatalf("ledger = %d, want 25", s.SchemaLedger())
+	if s.SchemaLedger() != 26 {
+		t.Fatalf("ledger = %d, want 26", s.SchemaLedger())
 	}
 	after := take(t, s)
 
@@ -265,7 +265,7 @@ func TestUpgradeV2ToLatestKeepsRowsAndHistory(t *testing.T) {
 			t.Errorf("table %s lost rows: %d -> %d", n, before.rows[n], after.rows[n])
 		}
 	}
-	for _, n := range []string{"item_progress", "item_correlation", "outcall_judgment", "sources_runner_metric", "connections_connection", "connections_status", "secrets_value", "usage_record"} {
+	for _, n := range []string{"item_progress", "item_correlation", "outcall_judgment", "sources_runner_metric", "connections_connection", "connections_status", "secrets_value", "usage_record", "item_closure", "source_target"} {
 		if _, ok := after.rows[n]; !ok {
 			t.Errorf("new table %s missing", n)
 		}
@@ -296,6 +296,9 @@ func TestUpgradeV2ToLatestKeepsRowsAndHistory(t *testing.T) {
 	}
 	if got := scalar(t, s, "SELECT unjudged_reason FROM sources_runner_event WHERE id = 'se0'"); got != "undecided" {
 		t.Errorf("unjudged_reason rewritten: %v", got)
+	}
+	if got := scalar(t, s, "SELECT version FROM sources_runner_event WHERE id = 'se0'"); got != "" { // ledger 26: an old event's subject version is unknown
+		t.Errorf("old source event version = %v, want empty", got)
 	}
 }
 
@@ -408,4 +411,64 @@ func TestServeRefusesToMigrateWithoutSnapshot(t *testing.T) {
 		t.Fatalf("ledger was touched: %v", err)
 	}
 	s.Close()
+}
+
+// Ledger structure 25 → 26 (W29 source facts): the upgrade only adds item_closure, source_target and the source event's
+// version column; existing items and source events keep their rows, old events read an unknown version.
+func TestUpgrade25To26AddsSourceFacts(t *testing.T) {
+	home := t.TempDir()
+	full, err := registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := store.NewRegistry()
+	for _, m := range full.Modules() {
+		var keep []store.Migration
+		for _, mg := range m.Migrations {
+			if mg.LedgerVersion() <= 25 {
+				keep = append(keep, mg)
+			}
+		}
+		if err := old.Register(store.Module{Name: m.Name, Migrations: keep}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s25, err := store.Open(home, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s25.SchemaLedger() != 25 {
+		t.Fatalf("ledger before = %d, want 25", s25.SchemaLedger())
+	}
+	seedExec(t, s25, `INSERT INTO items (id, phase, kind, project, assignee, data, created_at, updated_at) VALUES ('i25', 'done', 'task', '', '', '{"title":"t"}', 1, 1)`)
+	seedExec(t, s25, `INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link, occurred_at, correlation_keys, sender, sender_verified)
+		VALUES ('gh', 'e1', 'se25', 'src_gh', '', 'pr.merged', 's', '', '', '', 1, '["o/r#1"]', '', 0)`)
+	before := take(t, s25)
+	s25.Close()
+
+	s, err := store.Open(home, full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.SchemaLedger() != 26 {
+		t.Fatalf("ledger after = %d, want 26", s.SchemaLedger())
+	}
+	after := take(t, s)
+	for n, c := range before.rows {
+		if after.rows[n] != c {
+			t.Errorf("table %s: %d -> %d rows", n, c, after.rows[n])
+		}
+	}
+	for _, n := range []string{"item_closure", "source_target"} {
+		if c, ok := after.rows[n]; !ok || c != 0 {
+			t.Errorf("new table %s: present %v, rows %d", n, ok, c)
+		}
+	}
+	if got := scalar(t, s, "SELECT version FROM sources_runner_event WHERE id = 'se25'"); got != "" {
+		t.Errorf("old event version = %v, want empty (unknown)", got)
+	}
+	if got := scalar(t, s, "SELECT phase FROM items WHERE id = 'i25'"); got != "done" {
+		t.Errorf("item rewritten: %v", got)
+	}
 }

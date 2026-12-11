@@ -127,7 +127,7 @@ CREATE INDEX item_relations_from ON item_relations(from_id);`,
 	Version: 9, Ledger: 25, Name: "ledger-v25-flow-active-index",
 	SQL: `CREATE INDEX items_flow_active ON items(project, phase)
 	WHERE json_extract(data, '$.spec.flow.driver') IS NOT NULL AND phase NOT IN ('done', 'dropped');`,
-}}}
+}, closureMigration}}
 
 func invalid(why string) error {
 	return domain.NewError(domain.CodeInvalidRequest, why, "fix the request and retry")

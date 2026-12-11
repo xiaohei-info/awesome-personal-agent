@@ -38,6 +38,14 @@ type Declaration struct {
 	// OwnerFields whitelists the config fields that hold the owner\'s accounts or names (§9.1). Their values are put into
 	// prompts, so a field holding a credential or an endpoint address must never be listed.
 	OwnerFields []string `yaml:"owner_fields"`
+	// Targets is the optional targets section (main document §9.2): Exclude names the config field (a list of ids)
+	// that holds the targets the program never reads; excluding a quarantined target writes into it.
+	Targets Targets `yaml:"targets"`
+}
+
+// Targets is the targets section of an access declaration.
+type Targets struct {
+	Exclude string `yaml:"exclude"`
 }
 
 // Content 是接入声明的可选 content 段。

@@ -115,7 +115,7 @@ func TestPlanPassesICSAllowCIDRsOnlyToICSSource(t *testing.T) {
 		want    string
 	}{{"/opt/apa/bin/ics-source", cidrs, "198.18.0.0/15,fd00:696e::/32"}, {"rss-source", cidrs, ""}, {"ics-source", nil, ""}} {
 		r := &Runner{o: Options{ICSAllowCIDRs: c.cidrs}}
-		_, spec, err := r.plan(domain.Source{ID: "src_c", Command: c.command}, Stats{}, time.Now())
+		_, spec, err := r.plan(domain.Source{ID: "src_c", Command: c.command}, Stats{}, time.Now(), nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
