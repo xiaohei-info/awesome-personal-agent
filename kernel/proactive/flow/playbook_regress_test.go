@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,8 @@ func prEnv(t *testing.T) (*env, string) {
 	return e, proj
 }
 
+// B1: a gate followed by a step with a declared effect. The question holds the flow at the effect's step (merge_ask),
+// so the owner's yes, which starts a new generation, runs that step instead of deciding findings_clear again (it would
 // fail in the new generation and send an approved PR to await_update for 7 days).
 func TestPRReviewApprovedMergeRunsMergeStep(t *testing.T) {
 	e, proj := prEnv(t)
@@ -62,6 +66,7 @@ func TestCase2ASmallChangeHeldAtMerge(t *testing.T) {
 	}
 }
 
+// B4: the owner declines the merge of change-delivery: the flow goes to the owner's review at once, it does not loop
 // through the review step until max_turns (the 30-day denial would decline every later merge without asking).
 func TestCase2AMergeDeclinedGoesToReview(t *testing.T) {
 	e, proj := deliveryEnv(t)
@@ -101,6 +106,7 @@ func TestCase2BMergeDeclinedGoesToReview(t *testing.T) {
 	}
 }
 
+// B2: the maintenance scan recomputes the release train without ending the quiet window; the train departs when its
 // timer fires.
 func TestTrainScanKeepsQuietWindow(t *testing.T) {
 	e, proj := deliveryEnv(t)
@@ -127,6 +133,7 @@ func TestTrainScanKeepsQuietWindow(t *testing.T) {
 	}
 }
 
+// B3: a delivery left for the owner's acceptance after its release, or held by the owner, is not in flight: a later
 // member departs after the quiet window, not after max_wait_hours.
 func TestTrainQuietWithDeliveryInReviewOrHeld(t *testing.T) {
 	e, proj := deliveryEnv(t)
@@ -173,5 +180,35 @@ func TestPlaybookRetryKeepsRoleAndRunner(t *testing.T) {
 		if !strings.Contains(e.item(t2.ID).Body, "implementer") {
 			t.Errorf("%s: the brief lost the role:\n%s", outcome, e.item(t2.ID).Body)
 		}
+	}
+}
+
+// M2: 20 planned units with long titles and briefs in Chinese keep spec.flow within its limit; the units start, and a
+// cut brief points to the planning turn.
+func TestPlanUnitsLongChineseWithinSpecLimit(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders v3")
+	e.startPlaybook(y, "plan-units")
+	us := make([]Unit, MaxUnits)
+	for i := range us {
+		us[i] = Unit{ID: fmt.Sprintf("u%02d", i), Title: strings.Repeat("订单结算模块重构", 12), Brief: strings.Repeat("把结算拆成独立步骤并补齐对账与回滚的测试。", 30)}
+		if i > 0 {
+			us[i].Deps = []string{us[i-1].ID}
+		}
+	}
+	plan := e.play(y, "plan", Result{Conclusion: ResAdvance, Units: us})
+	it := e.item(y)
+	st := e.spec(y).State
+	if it.Phase != domain.PhaseWaiting || st.Wait == nil || st.Wait.Kind != WaitUnits || len(st.Units) != MaxUnits {
+		t.Fatalf("units did not start: %s %+v", it.Phase, st.Wait)
+	}
+	var raw struct {
+		Flow json.RawMessage `json:"flow"`
+	}
+	if err := json.Unmarshal(it.Spec, &raw); err != nil || len(raw.Flow) > MaxSpecBytes {
+		t.Fatalf("spec.flow is %d bytes (%v)", len(raw.Flow), err)
+	}
+	if b := e.item(st.Units[0].Item).Body; !strings.Contains(b, plan.ID) {
+		t.Errorf("a cut unit brief does not point to the planning turn %s:\n%s", plan.ID, b)
 	}
 }

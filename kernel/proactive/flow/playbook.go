@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
@@ -151,7 +152,11 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 	if len(res.Findings) > 0 || slices.Contains(step.Pass, packs.GateFindingsClear) {
 		st.Review = &ReviewState{Gen: st.Gen, Open: openBlockers(res.Findings)}
 	}
-	if len(res.Units) > 0 {
+	if len(res.Units) > 0 { // units that cannot run are planned again at once: they are never kept in spec.flow
+		if why := checkUnits(res.Units); why != "" {
+			d.rework(t.Step, []string{FindingUnitsInvalid + ": " + why})
+			return
+		}
 		st.Planned, st.PlannedBy = plannedUnits(res.Units, t.ID), t.Step
 	}
 	switch res.Conclusion {
@@ -393,45 +398,106 @@ func (d *decider) expand(step packs.Step) {
 	d.progressUnits(step)
 }
 
-// Unit text kept in the flow's state (spec.flow stays within 16 KB): a longer brief is cut and points to the planning
-// turn, whose result keeps the whole plan.
+// Bounds of planned units kept in the flow's state, so spec.flow stays within MaxSpecBytes whatever a planning turn
+// reports (§7.3): ids and dependencies are checked (checkUnits), titles and briefs share one budget of JSON-encoded
+// bytes split evenly between the units. A longer brief is cut and points to the planning turn, whose result keeps the
+// whole plan; the unit item gets the brief that was kept.
 const (
-	unitTitleRunes = 200
-	unitBriefRunes = 600
+	maxUnitIDBytes    = 64
+	maxUnitGraphBytes = 2 << 10 // all unit ids and dependencies
+	unitTextBytes     = 5 << 10 // all unit titles and briefs
+	unitTitleBytes    = 240
 )
 
 func plannedUnits(us []Unit, turn string) []Unit {
+	per := unitTextBytes / len(us)
+	more := domain.T("（完整计划见 apa item show ", " (the whole plan: apa item show ") + turn + domain.T("）", ")")
 	out := make([]Unit, len(us))
 	for i, u := range us {
-		u.Title = clip(u.Title, unitTitleRunes)
-		if b := strings.TrimSpace(u.Brief); len([]rune(b)) > unitBriefRunes {
-			u.Brief = clip(b, unitBriefRunes) + domain.T("（完整计划见 apa item show ", " (the whole plan: apa item show ") + turn + domain.T("）", ")")
+		u.Title = clipJSON(strings.TrimSpace(u.Title), min(unitTitleBytes, per/2))
+		room := per - jsonLen(u.Title)
+		if b := strings.TrimSpace(u.Brief); jsonLen(b) > room {
+			u.Brief = clipJSON(b, max(room-jsonLen(more), 0)) + more
+		} else {
+			u.Brief = b
 		}
 		out[i] = u
 	}
 	return out
 }
 
-// checkUnits is the static check of planned units (§7.3): 1..20 units, unique ids, dependencies on known ids, no cycle.
+// clipJSON cuts s at a rune boundary so that its JSON-encoded text (without quotes) takes at most n bytes; a cut text
+// ends with an ellipsis within the limit.
+func clipJSON(s string, n int) string {
+	if jsonLen(s) <= n {
+		return s
+	}
+	const ell = "…"
+	if n < len(ell) {
+		return ""
+	}
+	used, cut := 0, 0
+	for i, r := range s {
+		if used+runeJSONLen(r) > n-len(ell) {
+			break
+		}
+		used += runeJSONLen(r)
+		cut = i + utf8.RuneLen(r)
+	}
+	return s[:cut] + ell
+}
+
+// jsonLen is the length of s as a JSON string body, as encoding/json writes it.
+func jsonLen(s string) int {
+	n := 0
+	for _, r := range s {
+		n += runeJSONLen(r)
+	}
+	return n
+}
+
+func runeJSONLen(r rune) int {
+	switch {
+	case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t':
+		return 2
+	case r < 0x20 || r == '<' || r == '>' || r == '&' || r == '\u2028' || r == '\u2029' || r == utf8.RuneError:
+		return 6
+	}
+	return utf8.RuneLen(r)
+}
+
+// checkUnits is the static check of planned units (§7.3): 1..20 units, unique ids of at most 64 bytes, dependencies on
+// other units listed once, ids and dependencies within 2 KB together, no cycle.
 func checkUnits(us []Unit) string {
 	if len(us) == 0 || len(us) > MaxUnits {
 		return "1 to 20 units are needed"
 	}
-	ids := map[string]bool{}
+	ids, size := map[string]bool{}, 0
 	for _, u := range us {
 		if strings.TrimSpace(u.ID) == "" || ids[u.ID] {
 			return "every unit needs a unique id"
 		}
+		if len(u.ID) > maxUnitIDBytes {
+			return "unit ids are at most 64 bytes"
+		}
 		ids[u.ID] = true
+		size += len(u.ID)
 	}
 	deps := map[string][]string{}
 	for _, u := range us {
-		for _, dep := range u.Deps {
+		for i, dep := range u.Deps {
 			if !ids[dep] || dep == u.ID {
 				return "unit " + u.ID + " depends on " + strconv.Quote(dep) + ", which is not another unit"
 			}
+			if slices.Contains(u.Deps[:i], dep) {
+				return "unit " + u.ID + " lists " + strconv.Quote(dep) + " twice"
+			}
+			size += len(dep)
 		}
 		deps[u.ID] = u.Deps
+	}
+	if size > maxUnitGraphBytes {
+		return "the unit ids and dependencies are too long (at most 2 KB together)"
 	}
 	state := map[string]int{} // 1 visiting, 2 done
 	var cyclic func(id string) bool
