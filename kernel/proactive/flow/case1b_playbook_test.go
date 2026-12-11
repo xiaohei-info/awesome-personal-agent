@@ -184,7 +184,7 @@ func TestCase1BPlaybookSourceFacts(t *testing.T) {
 	if n, used := p.count(domain.EvFlowViolation, f), p.count(domain.EvPermitUsed, f); n != 0 || used != 1 {
 		t.Fatalf("row 6: violations %d, permits used %d", n, used)
 	}
-	if ph := p.item(f).Phase; ph != domain.PhaseReview && ph != domain.PhaseDone {
+	if ph := p.item(f).Phase; ph != domain.PhaseDone {
 		t.Fatalf("row 6: flow %s", ph)
 	}
 	if n := p.questions(f); n != 1 {
@@ -234,7 +234,7 @@ func TestCase1BPlaybookFallbackViolationAndDecline(t *testing.T) {
 	p.must(ownerID, "decision.answer", map[string]any{"id": h, "choice": "no"})
 	p.sync()
 	st := p.spec(h).State
-	if ph := p.item(h).Phase; (ph != domain.PhaseReview && ph != domain.PhaseDone) || st.Turn != nil || st.Turns != turns {
+	if ph := p.item(h).Phase; ph != domain.PhaseDone || st.Turn != nil || st.Turns != turns {
 		t.Fatalf("row 8: %s, turns %d→%d, turn %+v", ph, turns, st.Turns, st.Turn)
 	}
 	p.verify()
