@@ -338,6 +338,15 @@ func (s *Service) Intercept(ctx context.Context, ev domain.SourceEvent, onUpdate
 	if p.item == "" {
 		return false, p.hint, nil
 	}
+	if p.wakes { // an item governed by an active flow keeps its phase: the attached event is the flow engine's fact signal (§9.4)
+		if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+			_, governed, err := items.ActiveFlowAncestor(tx, p.item)
+			p.wakes = !governed
+			return err
+		}); err != nil {
+			return false, "", err
+		}
+	}
 	// 先写事项、后记消息：中途失败时消息仍是 pending，下一轮重做；两条写入各有幂等键，不会重复。
 	switch {
 	case p.how == refresh:

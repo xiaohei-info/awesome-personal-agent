@@ -4,6 +4,7 @@ package attention
 // 告诉发起这次委派的一方。Agent 的会话发起的走矩阵的 Agent 层（发起的是主 Agent 才唤醒主会话，否则按该行的 Else），
 // 本人发起的走本人层，后台运行发起的不推（回执已作为进展写回它所在的父事项）。外部 harness 自己派出的（委派记录没有运行 id）
 // 由 harness 自己通知，这里不重复推。一次回执一条：id 由子事项与回执事件序号决定，重启或重复追赶都不会再入队。
+// 受活跃流程管辖的（子事项自己或父链上有未结束的流程，W29）一律不推，停止与中断通知同样不推：结局由推进器单路带进下一回合。
 
 import (
 	"encoding/json"
@@ -44,6 +45,9 @@ func (a *Attention) delegationResult(tx *store.Tx, pol policy.Policy, e domain.E
 	}
 	if started, err := delegation.Started(tx, e.Object); err != nil || !started {
 		return err
+	}
+	if governed, err := governed(tx, e.Object); err != nil || governed {
+		return err // the flow engine brings the outcome into one next turn (§6.14 item 27)
 	}
 	from, _, _, err := originOf(tx, e.Object)
 	if err != nil || from == "" {
@@ -146,6 +150,13 @@ func originOf(tx *store.Tx, child string) (from, agent, session string, err erro
 	return fromAgent, agent, conversationSession(ev.Actor.Session), nil
 }
 
+// governed reports whether item is governed by an active flow: it or an item up its parent chain is an active flow
+// (items.ActiveFlowAncestor). The check is structural; it reads no identity.
+func governed(tx *store.Tx, item string) (bool, error) {
+	_, ok, err := items.ActiveFlowAncestor(tx, item)
+	return ok, err
+}
+
 // delegationRow 是委派结果所在的行：只用发起方那一层，那一层不推时留 Web 未读。
 func delegationRow(tx *store.Tx, child string) (row, error) {
 	from, agent, session, err := originOf(tx, child)
@@ -211,6 +222,9 @@ func (a *Attention) runNotice(tx *store.Tx, pol policy.Policy, e domain.Event, k
 	}
 	if err != nil {
 		return err
+	}
+	if governed, err := governed(tx, it.ID); err != nil || governed {
+		return err // a turn or a child of an active flow: the flow engine retries, supplements or hands back (§6.14 item 27)
 	}
 	started, err := delegation.Started(tx, it.ID)
 	if err != nil {

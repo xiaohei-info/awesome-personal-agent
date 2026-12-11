@@ -193,9 +193,9 @@ func invalid(why string) error {
 
 func timerID(item string) string { return timerPrefix + item }
 
-// following 判断事项是否该被跟进：等人、等执行者、等外部。
+// following 判断事项是否该被跟进：等人、等执行者、等外部。流程事项不在其列：它的等待各有时限，由推进器自己唤醒（§6.14 第 24 条）。
 func following(it domain.Item) bool {
-	return it.Phase == domain.PhaseWaiting && it.WaitingOn != nil && it.WaitingOn.Kind != domain.WaitingTime
+	return it.Phase == domain.PhaseWaiting && it.WaitingOn != nil && it.WaitingOn.Kind != domain.WaitingTime && !items.IsFlow(it)
 }
 
 func isNotFound(err error) bool {

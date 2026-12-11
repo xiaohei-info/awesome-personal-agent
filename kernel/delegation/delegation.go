@@ -323,20 +323,33 @@ func (o Options) createChild(c *command.Ctx, v createIn) (created, error) {
 	if _, err := c.Emit(domain.Event{Type: domain.EvDelegationCreated, Object: child.ID, Reason: reason, Payload: snap}); err != nil {
 		return created{}, err
 	}
-	// 父事项（管线的授权对象，版本由管线加）转 waiting，等这个执行者。
+	// 父事项（管线的授权对象，版本由管线加）转 waiting，等这个执行者。受活跃流程管辖的父事项（流程事项本身或它的回合）
+	// 阶段只由推进器定（§6.14 第 25 条）：不转阶段，只记这一条事项事件。
+	flowOwned := flowGoverned(parent)
 	before, _, psnap, err := items.Revise(c.Tx, parent.ID, "delegate.create", c.Now(), func(it *domain.Item) error {
-		it.Phase, it.WaitingOn = domain.PhaseWaiting, &domain.WaitingOn{Kind: domain.WaitingExecutor, Ref: v.Assignee}
+		if !flowOwned {
+			it.Phase, it.WaitingOn = domain.PhaseWaiting, &domain.WaitingOn{Kind: domain.WaitingExecutor, Ref: v.Assignee}
+		}
 		return nil
 	})
 	if err != nil {
 		return created{}, err
 	}
-	typ := domain.EvItemUpdated
-	if before.Phase != domain.PhaseWaiting {
+	typ, why := domain.EvItemUpdated, "waiting on "+v.Assignee
+	switch {
+	case flowOwned:
+		why = "delegated to " + v.Assignee + " under its flow"
+	case before.Phase != domain.PhaseWaiting:
 		typ = domain.EvItemPhaseChanged
 	}
-	_, err = c.Emit(domain.Event{Type: typ, Object: parent.ID, Reason: "waiting on " + v.Assignee, Payload: psnap})
+	_, err = c.Emit(domain.Event{Type: typ, Object: parent.ID, Reason: why, Payload: psnap})
 	return created{ID: child.ID, Parent: parent.ID}, err
+}
+
+// flowGoverned reports whether an item's phase belongs to the flow engine (§6.14 item 25): an active flow item, or a
+// turn of one.
+func flowGoverned(it domain.Item) bool {
+	return it.Kind == domain.KindFlowTurn && !it.Phase.Terminal() || items.ActiveFlow(it)
 }
 
 // originHops bounds the walk up the parent chain in originRun; parent relations cannot form cycles, this only guards bad data.
@@ -702,8 +715,8 @@ func reopenable(tx *store.Tx, child string) (parent string, ok bool, err error) 
 	if err != nil {
 		return "", false, err
 	}
-	if p.Phase != domain.PhaseWaiting || p.WaitingOn == nil || p.WaitingOn.Kind != domain.WaitingExecutor {
-		return "", false, nil
+	if p.Phase != domain.PhaseWaiting || p.WaitingOn == nil || p.WaitingOn.Kind != domain.WaitingExecutor || flowGoverned(p) {
+		return "", false, nil // a flow decides itself when its child tasks end (§6.14 item 25)
 	}
 	kids, err := items.Children(tx, parent)
 	if err != nil {
