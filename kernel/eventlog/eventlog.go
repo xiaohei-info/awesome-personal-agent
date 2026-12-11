@@ -470,7 +470,7 @@ func LatestOf(tx *store.Tx, objects, types []string, flag string) (map[string]La
 }
 
 // Reverted returns the sequence numbers that item reverts on objects undid (the reverts field the items module writes
-// into its revert events, §6.4). It reads through eventlog_event_object.
+// into its revert events, §6.4). It reads through eventlog_event_object (revertedSQL).
 func Reverted(tx *store.Tx, objects []string) (map[int64]bool, error) {
 	out := map[int64]bool{}
 	if len(objects) == 0 {
@@ -487,9 +487,15 @@ func Reverted(tx *store.Tx, objects []string) (map[int64]bool, error) {
 		}
 		out[seq] = true
 		return nil
-	}, "SELECT json_extract(payload, '$.reverts') FROM eventlog_event WHERE object IN (?"+strings.Repeat(", ?", len(objects)-1)+
-		") AND type IN ('item.updated', 'item.phase_changed')"+live+" AND json_valid(payload) AND json_extract(payload, '$.reverts') IS NOT NULL", args...)
+	}, revertedSQL(len(objects)), args...)
 	return out, err
+}
+
+// revertedSQL is Reverted's query for n objects. The unary + on type keeps the planner off eventlog_event_type: without
+// table statistics it would otherwise prefer the type index and scan every item update in the log.
+func revertedSQL(n int) string {
+	return "SELECT json_extract(payload, '$.reverts') FROM eventlog_event WHERE object IN (?" + strings.Repeat(", ?", n-1) +
+		") AND +type IN ('item.updated', 'item.phase_changed')" + live + " AND json_valid(payload) AND json_extract(payload, '$.reverts') IS NOT NULL"
 }
 
 // HasType reports whether object has an event of type typ.
