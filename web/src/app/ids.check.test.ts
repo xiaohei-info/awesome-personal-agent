@@ -98,6 +98,7 @@ const CASES: [string, string, () => string[]][] = [
   ["NOTICE_CODE", "notice", () => typed("domain/notice.go", "NoticeCode")],
   ["GRANT_REASON", "grantReason", () => named("domain/errors.go", "GrantReason")],
   ["REJECT_REASON", "rejectReason", () => named("domain/errors.go", "Reason")],
+  ["ASK_CLASS", "askClass", () => typed("domain/askclass.go", "AskClass")],
   ["PERMISSION_GROUP", "permissionGroup", () => named("kernel/policy/card.go", "Group")],
   ["FIXED_RULE", "fixedRule", () => block("api/settings/exec/limits.go", "var fixedRules = []string{")],
   ["REVERT_WHY", "revertWhy", () => named("kernel/why/rulechanges.go", "Revert")],
