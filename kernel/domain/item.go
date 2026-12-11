@@ -125,6 +125,8 @@ type AskInput struct {
 	Deadline         *time.Time        `json:"deadline,omitempty"`
 	DefaultOnTimeout string            `json:"default_on_timeout,omitempty"`
 	ResumeNote       string            `json:"resume_note,omitempty"`
+	// Class is the ask class (§7.2): required on every ask an Agent writes; kernel questions carry a Code instead.
+	Class AskClass `json:"class,omitempty"`
 }
 
 // CheckAsk 是问题的最小语义（§6.14 第 20 条）：问题非空，选项 id 与名字非空且不重复，并且本人有真实的选择——
