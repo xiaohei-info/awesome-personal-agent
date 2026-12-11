@@ -251,6 +251,9 @@ func (d *decider) enter() {
 				continue
 			}
 			st := d.st()
+			if len(st.Pending) > 0 { // a question waits to be put: the turn starts once it is answered
+				return
+			}
 			role := d.stepRole(step)
 			runner := step.Runner
 			if runner == "" {

@@ -685,6 +685,12 @@ func (d *decider) guarantee() {
 					Params:   map[string]string{"class": string(p.Effect), "subject": p.Subject, "version": p.Version}})
 			}
 		}
+		// A playbook flow first walks to the step the question holds it at (gates decided on this generation's facts, a
+		// turn step stopping at its asked effect, no turn started while a question waits), so that step is what the
+		// state records and the answer, which starts a new generation, goes on from it instead of deciding the gates again.
+		if d.playbook() && d.phase == domain.PhaseOpen && st.Asked == nil && len(st.Pending) > 0 {
+			d.enter()
+		}
 		if st.Asked == nil && len(st.Pending) > 0 && (d.phase == domain.PhaseOpen || d.phase == domain.PhaseWaiting) {
 			next := st.Pending[0]
 			st.Pending = st.Pending[1:]
