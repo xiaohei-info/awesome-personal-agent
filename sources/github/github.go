@@ -19,6 +19,10 @@
 // opened 的 sender 是对象的作者（接口返回的 user.login），已核实；issue 列表不给 closed、merged、updated 的动作者，
 // 这些事件不带 sender（填作者会把别人的评论、关闭显示成作者做的）。
 //
+// PR events of a pull (opened, updated, closed, merged) also read the PR detail endpoint once per PR (Appendix D):
+// version is the head commit, metrics are additions, deletions and changed_files, and pr.merged carries the merger
+// (merged_by.login) as its verified sender. When that call fails they are left out.
+//
 // 评论另按仓库读（issues/comments、pulls/comments），每条一个事件：issue.commented、pr.commented、pr.review_commented，
 // sender 是评论的作者，已核实；id 只含评论 id，编辑后再读到同一条由 admit 与内核去重。
 //
@@ -111,6 +115,10 @@ type event struct {
 	CorrelationKeys []string       `json:"correlation_keys,omitempty"`
 	Sender          string         `json:"sender,omitempty"`
 	SenderVerified  bool           `json:"sender_verified,omitempty"`
+	// Version and Metrics come from the PR detail endpoint (main document §9.2, Appendix D): the head commit and the
+	// added and deleted lines and changed files. Absent when unknown.
+	Version string             `json:"version,omitempty"`
+	Metrics map[string]float64 `json:"metrics,omitempty"`
 }
 
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -303,13 +311,67 @@ func pull(ctx context.Context, stdin io.Reader, api API, now time.Time) ([]event
 // 每页读完后把 since 收到已读的最新时间再从第一页读：页码翻页时，读取途中被更新的对象移到队尾，
 // 后面的对象前移一位，会有对象落在两页之间读不到。一整页都是同一秒时 since 无法前进，才翻页。
 func sweepIssues(ctx context.Context, api API, repo string, s *stream, to time.Time, budget int) ([]event, int, error) {
-	return sweep(ctx, api, "/repos/"+repo+"/issues?state=all&", s, to, budget, func(raw json.RawMessage) (time.Time, []event, error) {
+	evs, used, err := sweep(ctx, api, "/repos/"+repo+"/issues?state=all&", s, to, budget, func(raw json.RawMessage) (time.Time, []event, error) {
 		var it issueRaw
 		if err := json.Unmarshal(raw, &it); err != nil || it.Number == 0 || it.UpdatedAt.IsZero() {
 			return time.Time{}, nil, fmt.Errorf("bad issue item")
 		}
 		return it.UpdatedAt, issueEvents(repo, it, s.Floor), nil
 	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return prDetails(ctx, api, repo, evs), used, nil
+}
+
+// prDetail is the part of GET /repos/{owner}/{repo}/pulls/{number} the PR events carry.
+type prDetail struct {
+	Additions    *float64 `json:"additions"`
+	Deletions    *float64 `json:"deletions"`
+	ChangedFiles *float64 `json:"changed_files"`
+	Head         struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+	MergedBy *struct {
+		Login string `json:"login"`
+	} `json:"merged_by"`
+}
+
+// prDetails fills the PR events of this pull from the PR detail endpoint, one call per PR whose state changed
+// (Appendix D): version is the head commit, metrics are additions, deletions and changed_files, and pr.merged gets the
+// merger as its verified sender. A failed call (rate limit, network, not found) leaves the events as the list gave
+// them: the kernel treats the version, metrics and merger as unknown.
+func prDetails(ctx context.Context, api API, repo string, evs []event) []event {
+	got := map[string]*prDetail{}
+	for i := range evs {
+		ev := &evs[i]
+		if !strings.HasPrefix(ev.Type, "pr.") || ev.Type == "pr.commented" || ev.Type == "pr.review_commented" || len(ev.CorrelationKeys) == 0 {
+			continue
+		}
+		key := ev.CorrelationKeys[0]
+		d, seen := got[key]
+		if !seen {
+			_, num, _ := strings.Cut(key, "#")
+			if body, err := api.Get(ctx, "/repos/"+repo+"/pulls/"+num); err == nil {
+				var x prDetail
+				if json.Unmarshal(body, &x) == nil {
+					d = &x
+				}
+			}
+			got[key] = d
+		}
+		if d == nil {
+			continue
+		}
+		ev.Version = d.Head.SHA
+		if d.Additions != nil && d.Deletions != nil && d.ChangedFiles != nil {
+			ev.Metrics = map[string]float64{"additions": *d.Additions, "deletions": *d.Deletions, "changed_files": *d.ChangedFiles}
+		}
+		if ev.Type == "pr.merged" && d.MergedBy != nil && d.MergedBy.Login != "" {
+			ev.Sender, ev.SenderVerified = d.MergedBy.Login, true
+		}
+	}
+	return evs
 }
 
 // sweep 是按 updated_at 升序、带 since 的列表接口的通用读法（翻页与续传见 sweepIssues）。
