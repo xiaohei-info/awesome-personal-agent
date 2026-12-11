@@ -120,6 +120,13 @@ CREATE TABLE item_import_map (
 	SQL: `CREATE INDEX item_progress_at ON item_progress(at, id);
 CREATE INDEX item_progress_on_date ON item_progress(on_date, at) WHERE on_date <> '';
 CREATE INDEX item_relations_from ON item_relations(from_id);`,
+}, {
+	// Ledger structure version 25 (W29, flow engine §7.3): a partial index over active flows (items with spec.flow that
+	// are not done or dropped). The maintenance scan, the release train and the flow list read it; queries repeat its
+	// WHERE clause so the planner uses it. Index only, no data change.
+	Version: 9, Ledger: 25, Name: "ledger-v25-flow-active-index",
+	SQL: `CREATE INDEX items_flow_active ON items(project, phase)
+	WHERE json_extract(data, '$.spec.flow.driver') IS NOT NULL AND phase NOT IN ('done', 'dropped');`,
 }}}
 
 func invalid(why string) error {

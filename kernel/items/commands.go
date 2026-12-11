@@ -365,7 +365,7 @@ func (s *svc) check(tx *store.Tx, it domain.Item) error {
 			return err
 		}
 	}
-	return s.kinds.check(it.Kind, it.Spec)
+	return s.kinds.check(it.Kind, withoutKernelKeys(it.Spec))
 }
 
 // projectOf 读项目；引用不存在的项目是请求错误，不是 not_found。
@@ -645,6 +645,7 @@ func (s *svc) create() command.Spec {
 	}
 	build := func(tx *store.Tx, v createIn, id string) (domain.Item, error) {
 		it := v.item(id)
+		it.Spec = withoutKernelKeys(it.Spec) // spec.flow, spec.turn and spec.result are the flow engine's (§6.3)
 		p, err := defaultProject(tx, it.Kind, it.Project)
 		if err != nil {
 			return it, err
@@ -808,6 +809,12 @@ func (s *svc) update() command.Spec {
 			// non-kernel updates (e.g. Web editing drive settings with a stale snapshot) preserve the stored values (§7.3).
 			if _, wroteSpec := patch["spec"]; wroteSpec && next.Kind == domain.KindGoal && c.Caller.Actor.Type != domain.ActorSystem {
 				if next.Spec, err = preserveGoalKernelSpec(cur.Spec, next.Spec); err != nil {
+					return nil, err
+				}
+			}
+			// spec.flow, spec.turn and spec.result are written by the flow engine only (§6.3): an edit keeps them as stored.
+			if _, wroteSpec := patch["spec"]; wroteSpec {
+				if next.Spec, err = keepKernelKeys(cur.Spec, next.Spec); err != nil {
 					return nil, err
 				}
 			}
