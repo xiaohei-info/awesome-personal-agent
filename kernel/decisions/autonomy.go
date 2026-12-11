@@ -200,13 +200,13 @@ type AutonomousFilter struct {
 }
 
 // ListAutonomous reads one page of *Decided for you* from the decision.routed events with resolved_via autonomy
-// (through the type index; each row's item snapshot is in its own payload, so no item is read). next is the cursor of
-// the following page, 0 at the end.
+// (through the type index; each row's item snapshot is in its own payload, so no item is read). The project filter is
+// part of the query, so a page is never emptied after the fact. next is the cursor of the following page, 0 at the end.
 func ListAutonomous(tx *store.Tx, f AutonomousFilter) (out []Autonomous, next int64, err error) {
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50
 	}
-	es, err := eventlog.QueryBefore(tx, eventlog.Filter{Type: domain.EvDecisionRouted, ResolvedVia: ViaAutonomy, Live: true}, f.Before, f.Limit)
+	es, err := eventlog.QueryBefore(tx, eventlog.Filter{Type: domain.EvDecisionRouted, ResolvedVia: ViaAutonomy, ItemProject: f.Project, Live: true}, f.Before, f.Limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -222,7 +222,7 @@ func ListAutonomous(tx *store.Tx, f AutonomousFilter) (out []Autonomous, next in
 			Item   domain.Item `json:"item"`
 			Routed Routed      `json:"routed"`
 		}
-		if e.Tombstone || json.Unmarshal(ev.Payload, &p) != nil || (f.Project != "" && p.Item.Project != f.Project) {
+		if e.Tombstone || json.Unmarshal(ev.Payload, &p) != nil {
 			continue
 		}
 		a := Autonomous{Seq: ev.Seq, At: ev.At, Kind: "decision", Item: ev.Object, Title: p.Item.Title, Project: p.Item.Project,

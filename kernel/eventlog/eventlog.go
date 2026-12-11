@@ -375,6 +375,9 @@ type Filter struct {
 	Live        bool
 	// ResolvedVia 只取决定入口为它的事件（如 autonomy："替你定的"，§7.2）。
 	ResolvedVia string
+	// ItemProject keeps only events whose payload item snapshot is in this project ($.item.project of the items
+	// module's payload). It narrows rows another indexed condition (type) has already selected.
+	ItemProject string
 }
 
 // Query 返回序号大于 after、满足 f 的至多 limit 条事件，按序号升序（审计页用）。
@@ -399,6 +402,9 @@ func query(tx *store.Tx, f Filter, cursor string, bound int64, order string, lim
 		if c.val != "" {
 			sql, args = sql+" AND "+c.col+" = ?", append(args, c.val)
 		}
+	}
+	if f.ItemProject != "" {
+		sql, args = sql+" AND json_valid(payload) AND json_extract(payload, '$.item.project') = ?", append(args, f.ItemProject)
 	}
 	if f.Run != "" {
 		sql += " AND (json_extract(actor, '$.run') = ? OR (json_valid(payload) AND (json_extract(payload, '$.run_id') = ? OR json_extract(payload, '$.dispatch.run') = ?)))"

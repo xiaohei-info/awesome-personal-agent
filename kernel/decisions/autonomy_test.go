@@ -335,3 +335,37 @@ func TestRoutedPayloadStoresTheBodyOnce(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+// *Decided for you* filtered by project pages in the query: a page is not emptied by rows of other projects while the
+// cursor says there is more.
+func TestAutonomousProjectFilterPages(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{"agent_wrk": policy.DefaultCard().With(policy.GroupDecide)})
+	project := func(name string) string {
+		r, err := e.do(owner, "project.create", "", map[string]any{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p struct{ ID string }
+		_ = json.Unmarshal(r.Value, &p)
+		return p.ID
+	}
+	pa, pb := project("a"), project("b")
+	for _, p := range []string{pa, pb, pb} { // the oldest is in a; the two newest fill a page of 2 with b
+		id := e.item(t, map[string]any{"assignee": "wrk", "project": p})
+		if r, err := e.ask(t, worker, id, ask(map[string]any{"class": domain.ClassClose})); err != nil || r.Routed.Routed != RoutedAuto {
+			t.Fatalf("routed: %+v %v", r, err)
+		}
+	}
+	var page []Autonomous
+	var next int64
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		page, next, err = ListAutonomous(tx, AutonomousFilter{Project: pa, Limit: 2})
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].Project != pa || next != 0 {
+		t.Fatalf("page %+v next %d", page, next)
+	}
+}
