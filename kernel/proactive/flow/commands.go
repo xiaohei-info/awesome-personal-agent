@@ -1,0 +1,768 @@
+package flow
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+)
+
+func invalid(why string) error {
+	return domain.NewError(domain.CodeInvalidRequest, why, "fix the request and retry")
+}
+
+func conflict(why, next string) error { return domain.NewError(domain.CodeConflict, why, next) }
+
+func decode(in json.RawMessage, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(in))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return invalid("bad input: " + err.Error())
+	}
+	return nil
+}
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// itemObject is the authorization object of a command on an item; every field comes from the ledger.
+func itemObject(tx *store.Tx, id string) (authz.Object, domain.Item, error) {
+	if blank(id) {
+		return authz.Object{}, domain.Item{}, invalid("id is required")
+	}
+	it, err := items.Get(tx, id)
+	if err != nil {
+		return authz.Object{}, it, err
+	}
+	return authz.Object{ID: it.ID, Assignee: it.Assignee, Kind: string(it.Kind), Project: it.Project}, it, nil
+}
+
+// ---- flow.start ----
+
+type startIn struct {
+	Item        string            `json:"item"`
+	Playbook    string            `json:"playbook,omitempty"`
+	Coordinator string            `json:"coordinator,omitempty"`
+	Until       string            `json:"until,omitempty"`
+	Budget      *budgetIn         `json:"budget,omitempty"`
+	Autonomy    map[string]string `json:"autonomy,omitempty"`
+	Subjects    []string          `json:"subjects,omitempty"`
+	Cadence     string            `json:"cadence,omitempty"`
+	Launch      *Launch           `json:"launch,omitempty"`
+	Origin      string            `json:"origin,omitempty"` // rule: set by the start_flow action only
+	Reason      string            `json:"reason,omitempty"`
+}
+
+type budgetIn struct {
+	MaxTurns       *int       `json:"max_turns,omitempty"`
+	MaxAgain       *int       `json:"max_again,omitempty"`
+	MaxIdle        *int       `json:"max_idle,omitempty"`
+	MaxParallel    *int       `json:"max_parallel,omitempty"`
+	Deadline       *time.Time `json:"deadline,omitempty"`
+	TurnTimeoutSec *int       `json:"turn_timeout_sec,omitempty"`
+}
+
+// notFlows are kinds the kernel already moves itself: a delegation follows its parent, a brief its pack, a turn its flow.
+var notFlows = map[domain.Kind]bool{domain.KindDelegation: true, domain.KindBrief: true, domain.KindFlowTurn: true, domain.KindGoalRound: true}
+
+// coordinatorOf resolves the coordinator executor: empty or "main" is the main executor (§6.17).
+func coordinatorOf(pol policy.Policy, c string) string {
+	if c == "" || c == "main" {
+		return pol.MainExecutor
+	}
+	return c
+}
+
+func (v startIn) spec(pol policy.Policy) (Spec, error) {
+	sp := Spec{V: 1, Until: strings.TrimSpace(v.Until), Cadence: strings.TrimSpace(v.Cadence), Autonomy: v.Autonomy, Origin: v.Origin,
+		Budget: Budget{MaxTurns: DefaultMaxTurns, MaxAgain: DefaultMaxAgain, MaxIdle: DefaultMaxIdle, MaxParallel: DefaultMaxParallel},
+		State:  State{Step: StepTurn, Gen: 1}}
+	switch {
+	case v.Playbook != "" && v.Coordinator != "":
+		return sp, invalid("give either playbook or coordinator, not both")
+	case v.Playbook != "":
+		return sp, conflict("playbook "+v.Playbook+" is not loaded", "start a coordinator flow with --coordinator <executor>")
+	}
+	sp.Driver, sp.Coordinator = DriverCoordinator, coordinatorOf(pol, v.Coordinator)
+	if sp.Coordinator == "" {
+		return sp, conflict("no coordinator: the main executor is not set", "pick one with --coordinator <executor>, or set the main executor under Settings › Agent")
+	}
+	if sp.Until == "" {
+		return sp, invalid("until is required: say what counts as achieved")
+	}
+	if utf8.RuneCountInString(sp.Until) > MaxSummary {
+		return sp, invalid("until is longer than 4000 characters")
+	}
+	if sp.Cadence != "" {
+		if _, err := clock.ParseSchedule(sp.Cadence); err != nil {
+			return sp, invalid("cadence: " + err.Error())
+		}
+	}
+	if b := v.Budget; b != nil {
+		set := func(dst *int, p *int, lo, hi int, name string) error {
+			if p == nil {
+				return nil
+			}
+			if *p < lo || *p > hi {
+				return invalid("budget." + name + " is out of range")
+			}
+			*dst = *p
+			return nil
+		}
+		for _, e := range []error{set(&sp.Budget.MaxTurns, b.MaxTurns, 1, MaxTurnsCap, "max_turns"), set(&sp.Budget.MaxAgain, b.MaxAgain, 0, MaxAgainCap, "max_again"),
+			set(&sp.Budget.MaxIdle, b.MaxIdle, 0, MaxTurnsCap, "max_idle"), set(&sp.Budget.MaxParallel, b.MaxParallel, 1, MaxParallelCap, "max_parallel"),
+			set(&sp.Budget.TurnTimeoutSec, b.TurnTimeoutSec, 0, 1<<30, "turn_timeout_sec")} {
+			if e != nil {
+				return sp, e
+			}
+		}
+		sp.Budget.Deadline = b.Deadline
+	}
+	if sp.Budget.MaxIdle == 0 && sp.Cadence == "" {
+		return sp, invalid("budget.max_idle 0 (never hand back on idle turns) is only for flows with a cadence")
+	}
+	if v.Launch != nil {
+		if v.Launch.CwdMode != "" && v.Launch.CwdMode != "project_checkout" && v.Launch.CwdMode != "run_dir" {
+			return sp, invalid("launch.cwd_mode must be project_checkout or run_dir")
+		}
+		sp.Launch = Launch{ReuseSession: v.Launch.ReuseSession, CwdMode: v.Launch.CwdMode}
+	}
+	if err := policy.CheckAutonomyRows("autonomy", v.Autonomy); err != nil {
+		return sp, invalid(err.Error())
+	}
+	return sp, nil
+}
+
+func (s *Service) start() command.Spec {
+	parse := func(in json.RawMessage) (startIn, error) {
+		var v startIn
+		return v, decode(in, &v)
+	}
+	loosens := func(tx *store.Tx, v startIn) (bool, error) {
+		_, pol, err := policy.Current(tx)
+		if err != nil || len(v.Autonomy) == 0 {
+			return false, err
+		}
+		it, err := items.Get(tx, v.Item)
+		if err != nil {
+			return false, err
+		}
+		rows, err := projectRows(tx, it.Project)
+		if err != nil {
+			return false, err
+		}
+		return decisions.CheckTighten(pol, rows, v.Autonomy) != nil, nil
+	}
+	// KeepVersion: the start writes one item event for spec.flow and one per new subject key, and bumps the item for each.
+	return command.Spec{Name: "flow.start", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, KeepVersion: true,
+		// A flow-level override that loosens a row is the owner's alone (§7.2): an Agent gets 20, the owner re-enters the password.
+		GroupFor: func(tx *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
+			v, err := parse(in)
+			if err != nil {
+				return "", err
+			}
+			if l, err := loosens(tx, v); err != nil || l {
+				return authz.GroupOwner, err
+			}
+			return authz.GroupOrganize, nil
+		},
+		Actions: func(tx *store.Tx, c command.Caller, o authz.Object, in json.RawMessage) []authz.Action {
+			return []authz.Action{authz.ActionUpdateOwn, authz.ActionRunnerTask} // the coordinator must be allowed in the project (exit 21)
+		},
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, it, err := itemObject(tx, v.Item)
+			if err != nil {
+				return o, err
+			}
+			_, pol, err := policy.Current(tx)
+			if err != nil {
+				return o, err
+			}
+			o.Executor = coordinatorOf(pol, v.Coordinator)
+			if it.Project != "" {
+				p, err := projects.Get(tx, it.Project)
+				if err != nil {
+					return o, err
+				}
+				o.ProjectInfo = &p
+			}
+			return o, nil
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			it, err := items.Get(tx, v.Item)
+			if err != nil {
+				return err
+			}
+			switch {
+			case notFlows[it.Kind]:
+				return invalid("a " + string(it.Kind) + " item cannot become a flow")
+			case it.Phase == domain.PhaseProposed || it.Phase.Terminal():
+				return conflict("only an accepted, unfinished item can become a flow (phase is "+string(it.Phase)+")", "accept or reopen the item first")
+			case items.IsFlow(it):
+				return conflict("the item is already a flow", "read it with apa flow show")
+			}
+			_, pol, err := policy.Current(tx)
+			if err != nil {
+				return err
+			}
+			sp, err := v.spec(pol)
+			if err != nil {
+				return err
+			}
+			for _, k := range v.Subjects {
+				if blank(k) {
+					return invalid("subjects must not be blank")
+				}
+			}
+			if _, ok, err := executors.Get(tx, sp.Coordinator); err != nil {
+				return err
+			} else if !ok {
+				return conflict("coordinator "+sp.Coordinator+" is not in the executor list", "pick one from apa executors")
+			}
+			return nil
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			_, pol, err := policy.Current(c.Tx)
+			if err != nil {
+				return nil, err
+			}
+			if c.Caller.Level != authz.LevelWeb && c.Caller.Actor.Type != domain.ActorSystem {
+				it, err := items.Get(c.Tx, v.Item)
+				if err != nil {
+					return nil, err
+				}
+				rows, err := projectRows(c.Tx, it.Project)
+				if err != nil {
+					return nil, err
+				}
+				if err := decisions.CheckTighten(pol, rows, v.Autonomy); err != nil {
+					return nil, err
+				}
+			}
+			if v.Origin != "" && c.Caller.Actor.Via != domain.ViaRule && c.Caller.Actor.Type != domain.ActorSystem {
+				v.Origin = "" // only a rule's start_flow marks a flow as rule-started
+			}
+			sp, err := v.spec(pol)
+			if err != nil {
+				return nil, err
+			}
+			_, it, snap, err := items.Revise(c.Tx, v.Item, "flow.start", c.Now(), func(it *domain.Item) error {
+				it.Spec, err = withSpec(it.Spec, "flow", sp)
+				it.Phase, it.WaitingOn = domain.PhaseOpen, nil
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := command.Bump(c.Tx, it.ID); err != nil {
+				return nil, err
+			}
+			if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: "flow started", Payload: snap}); err != nil {
+				return nil, err
+			}
+			for _, k := range v.Subjects { // the subject keys: later source events with one of them attach to the flow (§9.4)
+				b, added, err := items.RelateKey(c.Tx, it.ID, items.Correlation{Key: strings.TrimSpace(k)}, c.Now())
+				if err != nil {
+					return nil, err
+				}
+				if added {
+					if _, err := command.Bump(c.Tx, it.ID); err != nil {
+						return nil, err
+					}
+					if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: "flow subject " + k, Payload: b}); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if err := emitFlow(c, domain.EvFlowStarted, it.ID, reasonOr(v.Reason, "flow started"), map[string]any{"driver": sp.Driver,
+				"coordinator": sp.Coordinator, "until": sp.Until, "cadence": sp.Cadence, "budget": sp.Budget, "subjects": v.Subjects}); err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": it.ID, "flow": sp}, nil
+		}}
+}
+
+func projectRows(tx *store.Tx, project string) (map[string]string, error) {
+	if project == "" {
+		return nil, nil
+	}
+	p, err := projects.Get(tx, project)
+	var de *domain.Error
+	switch {
+	case err == nil:
+		return p.Autonomy, nil
+	case errors.As(err, &de) && de.Code == domain.CodeNotFound:
+		return nil, nil
+	}
+	return nil, err
+}
+
+func reasonOr(r, def string) string {
+	if blank(r) {
+		return def
+	}
+	return r
+}
+
+func emitFlow(c *command.Ctx, typ, flow, reason string, payload map[string]any) error {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: typ, Object: flow, Reason: reason, Payload: b})
+	return err
+}
+
+// ---- flow.report and flow.turn_ended ----
+
+type reportIn struct {
+	ID     string          `json:"id"`
+	Result json.RawMessage `json:"result"`
+	Reason string          `json:"reason,omitempty"`
+}
+
+// turnObject is the authorization object of a turn receipt: the turn item, assigned to its executor. Only the Agent of
+// the turn's executor passes the receipt check below (exit code 4, not_turn_executor).
+func turnObject(tx *store.Tx, id string) (authz.Object, error) {
+	o, it, err := itemObject(tx, id)
+	if err != nil {
+		return o, err
+	}
+	if it.Kind != domain.KindFlowTurn {
+		return o, invalid(id + " is not a flow turn")
+	}
+	return o, nil
+}
+
+// notTurnExecutor is the refusal of a receipt or permit from someone other than the turn's executor.
+func notTurnExecutor() error {
+	e := domain.NewError(domain.CodePermissionDenied, "only the Agent of the turn's executor can do this", "do not retry")
+	e.Reason = "not_turn_executor"
+	return e
+}
+
+// checkTurnCaller: the Web owner and the kernel always pass; an Agent must belong to the turn's executor (§6.6 of the
+// W29 design). A key bound to the executor id is that executor; otherwise the key's Agent must be the executor's Agent.
+func checkTurnCaller(tx *store.Tx, c command.Caller, turn domain.Item) error {
+	if c.Level == authz.LevelWeb || c.Actor.Type == domain.ActorSystem || c.Actor.Principal == turn.Assignee {
+		return nil
+	}
+	_, pol, err := policy.Current(tx)
+	if err != nil {
+		return err
+	}
+	t, err := executors.Resolve(tx, pol, executors.Want{Executor: turn.Assignee, Source: executors.SourceExplicit, Runner: executors.RunnerMainSession})
+	if err != nil {
+		return err
+	}
+	if t.Key != "" && t.Key == c.Agent() {
+		return nil
+	}
+	return notTurnExecutor()
+}
+
+// CheckResult validates a turn result against the contract (§7.3): exit code 6 on anything invalid or missing.
+func CheckResult(raw json.RawMessage) (Result, error) {
+	bad := func(why string) error {
+		e := domain.NewError(domain.CodeConflict, "turn result: "+why, "fix the result and report it again; the turn stays open")
+		e.Reason = "result_invalid"
+		return e
+	}
+	if len(raw) > MaxResultBytes {
+		return Result{}, bad("larger than 64 KB")
+	}
+	var r Result
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, bad(err.Error())
+	}
+	if blank(r.Summary) {
+		return r, bad("summary is required")
+	}
+	if utf8.RuneCountInString(r.Summary) > MaxSummary {
+		return r, bad("summary is longer than 4000 characters")
+	}
+	ids := map[string]bool{}
+	for _, f := range r.Findings {
+		if blank(f.ID) || ids[f.ID] {
+			return r, bad("every finding needs a unique id")
+		}
+		ids[f.ID] = true
+		if !slices.Contains([]string{"blocker", "important", "nit", "design_gap"}, f.Severity) || !slices.Contains([]string{"open", "fixed", "wontfix"}, f.Status) {
+			return r, bad("finding " + f.ID + ": severity or status is not in the enumeration")
+		}
+	}
+	switch r.Conclusion {
+	case ResAdvance, ResAgain, ResFail:
+	case ResDone:
+		if blank(r.Verification) {
+			return r, bad("done needs verification")
+		}
+	case ResWait:
+		w := r.Wait
+		if w == nil || (w.Children == "" && w.Fact == nil && w.Until == nil) {
+			return r, bad("wait needs children, fact or until")
+		}
+		if w.Children != "" && w.Children != "all" && w.Children != "any" {
+			return r, bad("wait.children must be all or any")
+		}
+		if w.Fact != nil && blank(w.Fact.Type) {
+			return r, bad("wait.fact needs a type")
+		}
+	case ResDecide:
+		d := r.Decision
+		if d == nil || !d.Class.Valid() {
+			return r, bad("decide needs a decision with a valid class")
+		}
+		if err := domain.CheckAsk(domain.AskInput{Question: d.Question, Options: d.Options, FreeText: d.FreeText, Class: d.Class}); err != nil {
+			return r, err
+		}
+	default:
+		return r, bad("conclusion must be advance, again, done, wait, decide or fail")
+	}
+	return r, nil
+}
+
+func (s *Service) report() command.Spec {
+	parse := func(in json.RawMessage) (reportIn, error) {
+		var v reportIn
+		return v, decode(in, &v)
+	}
+	return command.Spec{Name: "flow.report", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Receipt: true, Unbounded: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			return turnObject(tx, v.ID)
+		},
+		Refine: func(tx *store.Tx, c command.Caller, o *authz.Object, _ json.RawMessage) error {
+			it, err := items.Get(tx, o.ID)
+			if err != nil {
+				return err
+			}
+			return checkTurnCaller(tx, c, it)
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			_, err = CheckResult(v.Result)
+			return err
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			res, _ := CheckResult(v.Result)
+			cur, err := items.Get(c.Tx, v.ID)
+			if err != nil {
+				return nil, err
+			}
+			ts, _, _ := turnOf(cur)
+			if cur.Phase.Terminal() { // a result after the turn was closed is only progress (like a late delegation report)
+				w, err := items.AppendProgress(c.Tx, cur.ID, domain.T("回合关闭后才交的结果：", "Result reported after the turn was closed: ")+res.Summary, c.Caller.Actor.Principal, c.Now())
+				if err != nil {
+					return nil, err
+				}
+				if _, err := c.Emit(domain.Event{Type: w.Type, Object: w.Object, Reason: "late turn result", Payload: w.Payload}); err != nil {
+					return nil, err
+				}
+				return map[string]any{"id": cur.ID, "late": true}, nil
+			}
+			_, it, snap, err := items.Revise(c.Tx, v.ID, "flow.report", c.Now(), func(it *domain.Item) error {
+				it.Spec, err = withSpec(it.Spec, "result", res)
+				it.Phase, it.WaitingOn = domain.PhaseDone, nil
+				it.Summary = firstLine(res.Summary)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.Emit(domain.Event{Type: domain.EvItemPhaseChanged, Object: it.ID, Reason: reasonOr(v.Reason, "turn reported "+string(res.Conclusion)),
+				Evidence: strings.Join(res.Evidence, " "), Payload: snap}); err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": it.ID, "flow": ts.Flow, "conclusion": res.Conclusion},
+				emitFlow(c, domain.EvFlowTurnReported, ts.Flow, "turn "+it.ID+" reported "+string(res.Conclusion),
+					map[string]any{"turn": it.ID, "no": ts.No, "gen": ts.Gen, "conclusion": res.Conclusion})
+		}}
+}
+
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if r := []rune(l); len(r) > 200 {
+				return string(r[:200]) + "…"
+			}
+			return l
+		}
+	}
+	return ""
+}
+
+func (s *Service) turnEnded() command.Spec {
+	parse := func(in json.RawMessage) (reportIn, error) {
+		var v reportIn
+		return v, decode(in, &v)
+	}
+	return command.Spec{Name: "flow.turn_ended", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Receipt: true, Unbounded: true, KeepVersion: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			return turnObject(tx, v.ID)
+		},
+		Refine: func(tx *store.Tx, c command.Caller, o *authz.Object, _ json.RawMessage) error {
+			it, err := items.Get(tx, o.ID)
+			if err != nil {
+				return err
+			}
+			return checkTurnCaller(tx, c, it)
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			it, err := items.Get(c.Tx, v.ID)
+			if err != nil {
+				return nil, err
+			}
+			ts, res, _ := turnOf(it)
+			if it.Phase != domain.PhaseOpen || res != nil {
+				return map[string]any{"noop": true}, nil
+			}
+			return map[string]any{"noop": false}, emitFlow(c, domain.EvFlowTurnEnded, ts.Flow, "turn "+it.ID+" ended without a result",
+				map[string]any{"turn": it.ID, "no": ts.No, "gen": ts.Gen})
+		}}
+}
+
+// ---- flow.permit ----
+
+type permitIn struct {
+	ID      string          `json:"id"`
+	Effect  domain.AskClass `json:"effect"`
+	Subject string          `json:"subject"`
+	Version string          `json:"subject_version,omitempty"`
+}
+
+func (s *Service) permit() command.Spec {
+	parse := func(in json.RawMessage) (permitIn, error) {
+		var v permitIn
+		return v, decode(in, &v)
+	}
+	return command.Spec{Name: "flow.permit", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, KeepVersion: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, it, err := itemObject(tx, v.ID)
+			if err != nil {
+				return o, err
+			}
+			if sp, ok := specOf(it); ok && sp.State.Turn != nil {
+				o.Assignee = sp.State.Turn.Executor // the current turn's executor acts on the flow for this
+			}
+			return o, nil
+		},
+		Refine: func(tx *store.Tx, c command.Caller, o *authz.Object, _ json.RawMessage) error {
+			it, err := items.Get(tx, o.ID)
+			if err != nil {
+				return err
+			}
+			sp, ok := specOf(it)
+			if !ok || sp.State.Turn == nil || sp.State.Turn.ID == "" {
+				if c.Level == authz.LevelWeb {
+					return nil
+				}
+				return notTurnExecutor()
+			}
+			turn, err := items.Get(tx, sp.State.Turn.ID)
+			if err != nil {
+				return err
+			}
+			return checkTurnCaller(tx, c, turn)
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			it, err := items.Get(tx, v.ID)
+			if err != nil {
+				return err
+			}
+			sp, ok := specOf(it)
+			switch {
+			case !ok || it.Phase.Terminal():
+				return conflict(v.ID+" is not an active flow", "read it with apa flow show")
+			case sp.State.Wait != nil && sp.State.Wait.Kind == WaitHold:
+				return conflict("the flow is paused", "wait for the owner to resume it")
+			case !v.Effect.Effect():
+				return conflict("effect "+string(v.Effect)+" is not one of the effect classes", "apa guide lists them")
+			case blank(v.Subject):
+				return invalid("subject is required")
+			}
+			return nil
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			it, err := items.Get(c.Tx, v.ID)
+			if err != nil {
+				return nil, err
+			}
+			sp, _ := specOf(it)
+			pv, pol, err := policy.Current(c.Tx)
+			if err != nil {
+				return nil, err
+			}
+			scope, err := s.scope(c.Tx, it, sp, pol, pv, c.Now())
+			if err != nil {
+				return nil, err
+			}
+			turn := ""
+			if sp.State.Turn != nil {
+				turn = sp.State.Turn.ID
+			}
+			return decisions.Permit(c, decisions.PermitRequest{Flow: it.ID, Turn: turn, Gen: sp.State.Gen, Effect: v.Effect, Subject: strings.TrimSpace(v.Subject),
+				Version: v.Version, AuthorIsOwner: s.authoredByOwner(c.Tx, it.ID, v.Subject), Policy: pol, Scope: scope})
+		}}
+}
+
+// ---- flow.pause, flow.resume, flow.stop, flow.budget ----
+
+type controlIn struct {
+	ID       string `json:"id"`
+	Reason   string `json:"reason,omitempty"`
+	AddTurns int    `json:"add_turns,omitempty"`
+}
+
+var controlEvents = map[string]string{"pause": domain.EvFlowPaused, "resume": domain.EvFlowResumed, "stop": domain.EvFlowStopped}
+
+// control records the owner's (or a delegate's) control of a flow; the flow engine applies it as a signal. Resume is
+// person-only (§7.3): only the owner takes a flow back out of hold.
+func (s *Service) control(name, op string) command.Spec {
+	parse := func(in json.RawMessage) (controlIn, error) {
+		var v controlIn
+		return v, decode(in, &v)
+	}
+	sp := command.Spec{Name: name, Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, KeepVersion: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, _, err := itemObject(tx, v.ID)
+			return o, err
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			it, err := items.Get(tx, v.ID)
+			if err != nil {
+				return err
+			}
+			f, ok := specOf(it)
+			paused := ok && f.State.Wait != nil && f.State.Wait.Kind == WaitHold
+			switch {
+			case !ok || it.Phase.Terminal():
+				return conflict(v.ID+" is not an active flow", "read it with apa flow show")
+			case op == "pause" && paused:
+				return conflict("the flow is already paused", "resume it on the Web")
+			case op == "resume" && !paused:
+				return conflict("the flow is not paused", "nothing to resume")
+			}
+			return nil
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			return map[string]any{"id": v.ID, "op": op}, emitFlow(c, controlEvents[op], v.ID, reasonOr(v.Reason, op), map[string]any{"op": op})
+		}}
+	if op == "resume" {
+		sp.Actions = func(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
+			return []authz.Action{authz.ActionPersonOnly, authz.ActionUpdateOwn}
+		}
+	}
+	return sp
+}
+
+// budget is flow.budget: the owner grants more turns (person-only); the generation does not change.
+func (s *Service) budget() command.Spec {
+	parse := func(in json.RawMessage) (controlIn, error) {
+		var v controlIn
+		return v, decode(in, &v)
+	}
+	return command.Spec{Name: "flow.budget", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
+		Actions: func(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
+			return []authz.Action{authz.ActionPersonOnly, authz.ActionUpdateOwn}
+		},
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, _, err := itemObject(tx, v.ID)
+			return o, err
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			if v.AddTurns < 1 || v.AddTurns > MaxTurnsCap {
+				return invalid("add_turns must be 1..100")
+			}
+			it, err := items.Get(tx, v.ID)
+			if err != nil {
+				return err
+			}
+			if !items.ActiveFlow(it) {
+				return conflict(v.ID+" is not an active flow", "read it with apa flow show")
+			}
+			return nil
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			var granted int
+			_, it, snap, err := items.Revise(c.Tx, v.ID, "flow.budget", c.Now(), func(it *domain.Item) error {
+				sp, _ := specOf(*it)
+				sp.State.GrantedTurns += v.AddTurns
+				granted = sp.State.GrantedTurns
+				var err error
+				it.Spec, err = withSpec(it.Spec, "flow", sp)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: "flow budget", Payload: snap}); err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": it.ID, "granted_turns": granted}, emitFlow(c, domain.EvFlowUpdated, it.ID, reasonOr(v.Reason, "more turns"),
+				map[string]any{"field": "budget", "add_turns": v.AddTurns})
+		}}
+}

@@ -632,6 +632,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			}
 		}
 	// 运行故障是事件不是问题：记 run.finished（带类别码）并进健康视图，事项阶段不变；跑完了却没交回才问本人（§6.14 第 20 条）。
+	case it.Kind == domain.KindFlowTurn: // a flow turn's ending is the flow engine's signal (run.finished below); the turn keeps its phase (§7.3)
 	case failure != "" && !faulted && it.Phase != domain.PhaseNeedsInput && !it.Phase.Terminal(): // 运行者自己提了问题就保留它的问题
 		if err := s.needsInput(ctx, it.ID, failure); err != nil {
 			return err

@@ -64,6 +64,8 @@ type decider struct {
 	s     Spec
 	phase domain.Phase
 	acts  []Action
+	// settled are permits answered in this step: the facts still show them asked.
+	settled map[string]bool
 }
 
 func (d *decider) st() *State { return &d.s.State }
@@ -111,7 +113,7 @@ func (d *decider) ended() {
 func (d *decider) signal(sig Signal) {
 	switch sig.Kind {
 	case SigControl: // A2 and the owner's pause and resume
-		d.control(sig.Detail["op"])
+		d.control(sig.Detail["op"], ByOwner)
 		return
 	case SigReported:
 		d.reported(sig)
@@ -146,7 +148,13 @@ func (d *decider) signal(sig Signal) {
 	}
 }
 
-func (d *decider) control(op string) {
+// Who held or ended a flow (Action.Reason of pause and drop): the owner's control commands record their own event.
+const (
+	ByOwner      = "owner"
+	ByRunStopped = "run_stopped"
+)
+
+func (d *decider) control(op, by string) {
 	st := d.st()
 	switch op {
 	case "stop": // A2
@@ -155,14 +163,14 @@ func (d *decider) control(op string) {
 		}
 		st.Wait, st.Asked, st.Pending = nil, nil, nil
 		d.phase = domain.PhaseDropped
-		d.act(Action{Kind: ActDrop, Reason: "stopped"})
+		d.act(Action{Kind: ActDrop, Reason: by})
 	case "pause":
 		if !d.paused() {
 			st.Wait = &WaitState{Kind: WaitHold, Since: d.in.Now}
 			if d.phase != domain.PhaseNeedsInput {
 				d.phase = domain.PhaseWaiting
 			}
-			d.act(Action{Kind: ActPause, Reason: "owner"})
+			d.act(Action{Kind: ActPause, Reason: by})
 		}
 	case "resume":
 		if d.paused() {
@@ -170,7 +178,7 @@ func (d *decider) control(op string) {
 			if d.phase == domain.PhaseWaiting {
 				d.phase = domain.PhaseOpen
 			}
-			d.act(Action{Kind: ActResume})
+			d.act(Action{Kind: ActResume, Reason: by})
 		}
 	}
 }
@@ -458,7 +466,7 @@ func (d *decider) runEnded(sig Signal) {
 		if t.Gen < st.Gen {
 			return // stopped because a new generation began; the guarantee starts the next turn
 		}
-		d.control("pause") // someone stopped the turn: the flow holds until the owner resumes it
+		d.control("pause", ByRunStopped) // someone stopped the turn: the flow holds until the owner resumes it
 	case OutcomeTransient:
 		if t.Retries < MaxTransientRetries {
 			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Retries: t.Retries + 1, Supplement: t.Supplement})
@@ -498,6 +506,10 @@ func (d *decider) answered(sig Signal) {
 		granted := choice == "yes"
 		st.Decided = append(st.Decided, rec)
 		d.act(Action{Kind: ActPermitSet, Permit: q.Permit, Granted: granted})
+		if d.settled == nil {
+			d.settled = map[string]bool{}
+		}
+		d.settled[q.Permit] = true
 		if granted {
 			st.Permits = append(st.Permits, q.Permit)
 		}
@@ -555,7 +567,7 @@ func (d *decider) guarantee() {
 	// C5: permits asked during the turn become the flow's question once the turn is over; one question at a time.
 	if !d.inFlight() {
 		for _, p := range d.in.Facts.AskedPermits {
-			if !d.pendingPermit(p.ID) {
+			if !d.pendingPermit(p.ID) && !d.settled[p.ID] {
 				st.Pending = append(st.Pending, Pending{Origin: FromPermit, Code: domain.AskFlowDecision, Class: p.Effect, Permit: p.ID,
 					Question: domain.T("要做这件对外的事吗：", "Do this outward effect: ") + string(p.Effect) + " " + p.Subject,
 					Options:  []domain.AskOption{{ID: "yes", Label: domain.T("做", "Do it")}, {ID: "no", Label: domain.T("不做", "Do not")}},

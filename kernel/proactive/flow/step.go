@@ -1,0 +1,358 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+)
+
+type stepIn struct {
+	ID      string   `json:"id"`
+	Signals []Signal `json:"signals,omitempty"`
+}
+
+// stepSpec is the internal command flow.step (§7.3): one step of one flow in one write transaction. It re-reads the flow,
+// takes the facts and the effective autonomy rows, runs Decide, applies the actions and writes the new state. A step
+// that changes nothing writes nothing. KeepVersion: the step bumps every item it writes an item event on itself.
+func (s *Service) stepSpec() command.Spec {
+	parse := func(in json.RawMessage) (stepIn, error) {
+		var v stepIn
+		return v, decode(in, &v)
+	}
+	return command.Spec{Name: "flow.step", Action: authz.ActionUpdateOwn, Group: authz.GroupInternal, KeepVersion: true, Unbounded: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, _, err := itemObject(tx, v.ID)
+			return o, err
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			out, err := s.step(c, v.ID, v.Signals)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": v.ID, "changed": out.Changed, "actions": kindsOf(out.Actions), "phase": out.Phase}, nil
+		}}
+}
+
+func kindsOf(as []Action) []ActionKind {
+	out := make([]ActionKind, len(as))
+	for i, a := range as {
+		out[i] = a.Kind
+	}
+	return out
+}
+
+// Step runs one step of a flow as the flow engine (used by Sync and Scan, and by tests).
+func (s *Service) Step(ctx context.Context, flow string, sigs []Signal) error {
+	b, err := json.Marshal(stepIn{ID: flow, Signals: sigs})
+	if err != nil {
+		return err
+	}
+	_, err = s.o.Exec.Do(ctx, command.Request{Identity: system, Command: "flow.step", Input: b, Owner: s.o.Owner,
+		Chain: command.Chain{Mode: command.ChainKeep, From: flow}})
+	return err
+}
+
+func (s *Service) step(c *command.Ctx, id string, sigs []Signal) (Output, error) {
+	it, err := items.Get(c.Tx, id)
+	if err != nil {
+		if notFound(err) {
+			return Output{}, nil
+		}
+		return Output{}, err
+	}
+	sp, ok := specOf(it)
+	if !ok {
+		return Output{}, nil
+	}
+	pv, pol, err := policy.Current(c.Tx)
+	if err != nil {
+		return Output{}, err
+	}
+	facts, err := s.facts(c.Tx, it, sp, s.o.Exec.ChainLimit(pol))
+	if err != nil {
+		return Output{}, err
+	}
+	auto, err := s.autonomy(c.Tx, it, sp, pol, pv, c.Now())
+	if err != nil {
+		return Output{}, err
+	}
+	out := Decide(Input{Flow: id, Now: c.Now(), Spec: sp, Phase: it.Phase, Signals: sigs, Facts: facts, Autonomy: auto})
+	if !out.Changed {
+		return out, nil
+	}
+	return out, s.apply(c, it, sp, facts, pol, out)
+}
+
+// apply records one step's actions and the new state (§4.6 of the W29 design). The flow item gets exactly one item
+// event for the step (its new spec.flow, phase, waiting_on and question); each turn it creates or closes gets its own.
+func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts, pol policy.Policy, out Output) error {
+	st := &out.Spec.State
+	phase := out.Phase
+	newAsk := false
+	for _, a := range out.Actions {
+		switch a.Kind {
+		case ActStartTurn:
+			if err := s.startTurn(c, it, &out.Spec, facts, pol, a); err != nil {
+				var ref *background.TurnRefused
+				if !errors.As(err, &ref) {
+					return err
+				}
+				// The turn could not be started: it is closed and the flow handed back (flow_step_failed) in the same step.
+				if err := s.closeTurn(c, st.Turn.ID, "not_started"); err != nil {
+					return err
+				}
+				st.Turn = nil
+				st.Asked = &Pending{Origin: FromHandBack, Code: domain.AskFlowStepFailed, Question: handBackQuestion(domain.AskFlowStepFailed),
+					Options: handBackOptions(domain.AskFlowStepFailed), FreeText: true, Params: map[string]string{"reason": ref.Reason, "detail": ref.Detail}}
+				phase, newAsk = domain.PhaseNeedsInput, true
+				if err := emitFlow(c, domain.EvFlowHandedBack, it.ID, "turn not started: "+ref.Reason, map[string]any{"code": domain.AskFlowStepFailed, "params": st.Asked.Params}); err != nil {
+					return err
+				}
+			}
+		case ActCloseTurn:
+			if err := s.closeTurn(c, a.Close, a.Reason); err != nil {
+				return err
+			}
+		case ActWait:
+			w := st.Wait
+			if w == nil {
+				continue
+			}
+			if err := armTimer(c.Tx, it.ID, w.Until); err != nil {
+				return err
+			}
+			if err := emitFlow(c, domain.EvFlowWaiting, it.ID, "flow waits: "+w.Kind, map[string]any{"wait": w}); err != nil {
+				return err
+			}
+		case ActRoute:
+			if err := s.route(c, a); err != nil {
+				return err
+			}
+		case ActAsk, ActHandBack:
+			newAsk = true
+			if a.Kind == ActHandBack {
+				if err := emitFlow(c, domain.EvFlowHandedBack, it.ID, "handed back: "+string(a.Ask.Code), map[string]any{"code": a.Ask.Code, "params": a.Ask.Params}); err != nil {
+					return err
+				}
+			}
+		case ActPause:
+			if err := cancelTimer(c.Tx, it.ID); err != nil {
+				return err
+			}
+			if a.Reason != ByOwner {
+				if err := emitFlow(c, domain.EvFlowPaused, it.ID, "flow paused: "+a.Reason, map[string]any{"by": a.Reason}); err != nil {
+					return err
+				}
+			}
+		case ActFinish:
+			if err := cancelTimer(c.Tx, it.ID); err != nil {
+				return err
+			}
+			if err := emitFlow(c, domain.EvFlowFinished, it.ID, "flow achieved", map[string]any{"to": a.Reason}); err != nil {
+				return err
+			}
+		case ActDrop:
+			if err := cancelTimer(c.Tx, it.ID); err != nil {
+				return err
+			}
+			if a.Reason != ByOwner {
+				if err := emitFlow(c, domain.EvFlowFinished, it.ID, "flow ended: "+a.Reason, map[string]any{"to": domain.PhaseDropped, "by": a.Reason}); err != nil {
+					return err
+				}
+			}
+		case ActPermitUse:
+			if err := decisions.UsePermit(c, a.Permit, a.Event); err != nil {
+				return err
+			}
+		case ActPermitSet:
+			if err := decisions.SettlePermit(c, a.Permit, a.Granted); err != nil {
+				return err
+			}
+		case ActViolation:
+			if err := emitFlow(c, domain.EvFlowViolation, it.ID, "an effect happened without a permit", map[string]any{"subject": a.Params["subject"], "event": a.Event}); err != nil {
+				return err
+			}
+		}
+	}
+	if b, _ := json.Marshal(out.Spec); len(b) > MaxSpecBytes {
+		return fmt.Errorf("flow %s: spec.flow is %d bytes, over the 16 KB limit", it.ID, len(b))
+	}
+	if !phase.Terminal() && phase != domain.PhaseWaiting {
+		if err := cancelTimer(c.Tx, it.ID); err != nil {
+			return err
+		}
+	}
+	_, after, snap, err := items.Revise(c.Tx, it.ID, "flow.step", c.Now(), func(x *domain.Item) error {
+		var err error
+		if x.Spec, err = withSpec(x.Spec, "flow", out.Spec); err != nil {
+			return err
+		}
+		if phase.Terminal() && x.Phase.Terminal() {
+			return nil // ended by someone else: the phase stays theirs
+		}
+		x.Phase = phase
+		x.WaitingOn = nil
+		if phase == domain.PhaseWaiting {
+			x.WaitingOn = waitingOn(out.Spec)
+		}
+		if newAsk && st.Asked != nil {
+			a := st.Asked
+			x.Ask = &domain.Ask{AskInput: domain.AskInput{Question: a.Question, Code: a.Code, Params: a.Params, Options: a.Options, Recommend: a.Recommend,
+				FreeText: a.FreeText, Class: a.Class}}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, it.ID); err != nil {
+		return err
+	}
+	typ := domain.EvItemUpdated
+	switch {
+	case newAsk && after.Phase == domain.PhaseNeedsInput:
+		typ = domain.EvDecisionRequested
+	case after.Phase != it.Phase:
+		typ = domain.EvItemPhaseChanged
+	}
+	_, err = c.Emit(domain.Event{Type: typ, Object: it.ID, Reason: "flow step " + strconv.Itoa(out.Spec.State.Seq), Payload: snap})
+	return err
+}
+
+// waitingOn is what a waiting flow waits on (§6.3): its executor for child tasks, the owner for a pause, otherwise an
+// external event. Never waiting_on time: the flow's own timer governs its waits, not the item's.
+func waitingOn(sp Spec) *domain.WaitingOn {
+	w := sp.State.Wait
+	switch {
+	case w == nil:
+		return &domain.WaitingOn{Kind: domain.WaitingExternal, Ref: "flow"}
+	case w.Kind == WaitHold:
+		return &domain.WaitingOn{Kind: domain.WaitingHuman, Ref: "owner"}
+	case w.Kind == WaitChildren || w.Kind == WaitCoalesce:
+		return &domain.WaitingOn{Kind: domain.WaitingExecutor, Ref: sp.Coordinator}
+	}
+	return &domain.WaitingOn{Kind: domain.WaitingExternal, Ref: "flow:" + w.Kind}
+}
+
+func armTimer(tx *store.Tx, flow string, at *time.Time) error {
+	if err := cancelTimer(tx, flow); err != nil {
+		return err
+	}
+	if at == nil {
+		return nil
+	}
+	_, err := clock.Add(tx, domain.Timer{ID: TimerID(flow), Target: flow, Kind: domain.TimerWaitUntil, At: at.UTC()})
+	return err
+}
+
+func cancelTimer(tx *store.Tx, flow string) error {
+	if err := clock.Cancel(tx, TimerID(flow)); err != nil && !notFound(err) {
+		return err
+	}
+	return nil
+}
+
+// closeTurn moves a turn item to dropped with a reason code; a run still in flight on it is stopped because its item
+// ended (the background runs' rule). An ended turn is left as it is.
+func (s *Service) closeTurn(c *command.Ctx, turn, reason string) error {
+	cur, err := items.Get(c.Tx, turn)
+	if err != nil || cur.Phase.Terminal() {
+		return err
+	}
+	_, _, snap, err := items.Revise(c.Tx, turn, "flow.close_turn", c.Now(), func(x *domain.Item) error {
+		x.Phase, x.WaitingOn = domain.PhaseDropped, nil
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, turn); err != nil {
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvItemPhaseChanged, Object: turn, Reason: "turn closed: " + reason, Payload: snap})
+	return err
+}
+
+// route records a decision a turn's class settled (§7.2): on the turn item, as decision.routed (work-internal, or an
+// automatic row listed in Decided for you and revertible there).
+func (s *Service) route(c *command.Ctx, a Action) error {
+	if a.Decision == nil || a.Route == nil || a.RouteOn == "" {
+		return nil
+	}
+	via := decisions.ViaWork
+	if a.Route.Via == "autonomy" {
+		via = decisions.ViaAutonomy
+	}
+	return decisions.RecordRouted(c, a.RouteOn, domain.AskInput{Question: a.Decision.Question, Options: a.Decision.Options, Recommend: a.Decision.Recommend,
+		FreeText: a.Decision.FreeText, Class: a.Decision.Class}, decisions.Routed{Routed: decisions.RoutedAuto, Class: a.Decision.Class, Choice: a.Route.Choice, Via: via})
+}
+
+// startTurn creates the turn item under the flow and queues its run (§4.7 of the W29 design).
+func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Facts, pol policy.Policy, a Action) error {
+	st := &sp.State
+	t := st.Turn
+	runner := executors.RunnerMainSession
+	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key}
+	brief, delivered, err := s.brief(c.Tx, flow, *sp, facts, pol, t)
+	if err != nil {
+		return err
+	}
+	title := fmt.Sprintf(domain.T("%s · 第 %d 回合", "%s · turn %d"), flow.Title, t.No)
+	if t.Supplement {
+		title += domain.T("（补交）", " (supplementary)")
+	}
+	spec, err := withSpec(nil, "turn", ts)
+	if err != nil {
+		return err
+	}
+	depth, err := items.ChainDepth(c.Tx, flow.ID)
+	if err != nil {
+		return err
+	}
+	turn := domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindFlowTurn, Title: title, Body: brief, Priority: flow.Priority, Project: flow.Project,
+		Assignee: t.Executor, Spec: spec, ItemKernelState: domain.ItemKernelState{ChainDepth: depth}}
+	turn, snap, err := items.Create(c.Tx, turn, flow.ID, c.Now())
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, turn.ID); err != nil {
+		return err
+	}
+	if _, err := c.Emit(domain.Event{Type: domain.EvItemCreated, Object: turn.ID, Reason: "flow turn", Payload: snap}); err != nil {
+		return err
+	}
+	t.ID = turn.ID
+	prompt, err := s.prompt(flow, turn, pol)
+	if err != nil {
+		return err
+	}
+	started, err := s.o.Starter.StartTurn(c.Tx, c.Now(), background.TurnStart{Flow: flow.ID, Turn: turn.ID, Executor: t.Executor, Runner: runner,
+		Prompt: prompt + "\n\n" + wrapBrief(brief), TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Depth: depth + 1})
+	if err != nil {
+		return err
+	}
+	t.Run = started.Run
+	st.Delivered = append(st.Delivered, delivered...)
+	st.Decided = nil
+	return emitFlow(c, domain.EvFlowTurnStarted, flow.ID, fmt.Sprintf("turn %d started", t.No), map[string]any{"turn": turn.ID, "no": t.No, "gen": t.Gen,
+		"step": t.Step, "executor": t.Executor, "key": a.Key, "run": started.Run, "launch": started.Launch, "supplement": t.Supplement, "retries": t.Retries})
+}
