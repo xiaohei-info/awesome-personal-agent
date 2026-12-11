@@ -67,6 +67,8 @@ type Ctx struct {
 	Pretty bool
 	// Note 是全局 --evidence 的值：只作为说明或结果证据随 item add/transition 进请求体（委派完成须带证据），不参与任何权限判定（§14.3）。
 	Note string
+	// Notes are all the --evidence values in order: closing by evidence sends them as references (W29).
+	Notes []string
 	// Session is the global --session value, sent as X-APA-Session. It is the only source of the session header.
 	Session string
 	as      string       // global --as: key name under <APA_HOME>/keys
@@ -165,8 +167,10 @@ func Main(args []string, env Env) int {
 		case a == "--evidence" && i+1 < len(args):
 			i++
 			c.Note = args[i]
+			c.Notes = append(c.Notes, c.Note)
 		case strings.HasPrefix(a, "--evidence="):
 			c.Note = strings.TrimPrefix(a, "--evidence=")
+			c.Notes = append(c.Notes, c.Note)
 		case a == "--grant" && i+1 < len(args):
 			i++
 		case strings.HasPrefix(a, "--grant="):

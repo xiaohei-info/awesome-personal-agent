@@ -58,7 +58,7 @@ func Routes(x *command.Executor, st *store.Store, staleAfter ...func() time.Dura
 		r.Handle(core.Route{Method: "GET", Path: "/items/{id}", Handler: h.get})
 		r.Handle(core.Route{Method: "POST", Path: "/items", Handler: h.write("item.create", "", http.StatusCreated)})
 		r.Handle(core.Route{Method: "PATCH", Path: "/items/{id}", Handler: h.write("item.update", "id", http.StatusOK)})
-		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/transition", Handler: h.write("item.transition", "id", http.StatusOK)})
+		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/transition", Handler: h.writeWith(transitionCommand, "id", http.StatusOK)})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/relations", Handler: h.write("item.relate", "from", http.StatusOK)})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/correlation-keys", Handler: h.write("item.relate", "from", http.StatusOK)})
 		r.Handle(core.Route{Method: "DELETE", Path: "/items/{id}/correlation-keys", Handler: h.write("item.relate", "from", http.StatusOK)})
@@ -578,6 +578,15 @@ func commentCommand(body map[string]json.RawMessage) string {
 		delete(body, "mentions")
 	}
 	return "item.progress"
+}
+
+// transitionCommand picks the command of a phase change: a body whose evidence is a list of references is closing by
+// evidence (decision.close, routed as owner.close, W29); anything else is item.transition.
+func transitionCommand(body map[string]json.RawMessage) string {
+	if raw, ok := body["evidence"]; ok && len(raw) > 0 && raw[0] == '[' {
+		return "decision.close"
+	}
+	return "item.transition"
 }
 
 // writeWith 同 write，命令由请求体决定。

@@ -23,6 +23,9 @@ const (
 	AskAgentsMDDrift        AskCode = "agentsmd_drift"        // 仓库的 AGENTS.md 被手改；params.repo
 	AskHostedMissing        AskCode = "hosted_missing"        // 托管文档路径已不存在；params.path、params.repo
 	AskFollowupRoundsUsed   AskCode = "followup_rounds_used"  // 跟进轮次用完；params.title、params.rounds
+	// AskCloseEvidence is an Agent's close by evidence that the autonomy policy leaves to the owner (class owner.close,
+	// W29); params.to (done or dropped), params.reason (a close reason code), params.evidence (references, space-separated).
+	AskCloseEvidence AskCode = "close_evidence"
 )
 
 // RunFaultCode 是一次运行失败的稳定类别码（Run.Fault，§6.11）：由外呼调用器按终态、退出码与失败附注归类，

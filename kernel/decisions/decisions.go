@@ -86,7 +86,7 @@ type ref struct {
 // observer 得到 4（范围外）。
 func Register(x *command.Executor) error {
 	for _, sp := range []command.Spec{request(), answer(), proposal("proposal.accept", domain.PhaseOpen, "proposal accepted"),
-		proposal("proposal.dismiss", domain.PhaseDropped, "proposal dismissed"), revokePermit()} {
+		proposal("proposal.dismiss", domain.PhaseDropped, "proposal dismissed"), revokePermit(), closeSpec()} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}

@@ -932,3 +932,23 @@ func TestDismissalsAndUndoOverHTTP(t *testing.T) {
 		t.Fatalf("back in proposals: %s", rec.Body)
 	}
 }
+
+// W29: a transition whose evidence is a list of references is closing by evidence (decision.close); a string evidence
+// is the note of an ordinary transition, as before.
+func TestTransitionWithEvidenceReferencesClosesByEvidence(t *testing.T) {
+	e := setup(t)
+	a := e.create(e.web, `{"kind":"task","title":"a","phase":"open"}`)
+	if rec := e.do("POST", "/v1/items/"+a.ID+"/transition", `{"to":"done","reason":"already_done","evidence":["not a reference"]}`, e.web); rec.Code != 400 {
+		t.Fatalf("a malformed reference = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/v1/items/"+a.ID+"/transition", `{"to":"done","reason":"already_done","evidence":["pr:o/r#7"]}`, e.web); rec.Code != 200 {
+		t.Fatalf("close by evidence = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.get(a.ID).Item; got.Phase != "done" {
+		t.Fatalf("phase = %s", got.Phase)
+	}
+	b := e.create(e.web, `{"kind":"task","title":"b","phase":"open"}`)
+	if rec := e.do("POST", "/v1/items/"+b.ID+"/transition", `{"to":"done","reason":"finished","evidence":"see the chat"}`, e.web); rec.Code != 200 {
+		t.Fatalf("an ordinary transition with a note = %d %s", rec.Code, rec.Body)
+	}
+}
