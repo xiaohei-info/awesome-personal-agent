@@ -475,3 +475,59 @@ func TestAutomationPutNeedsTheAutonomyField(t *testing.T) {
 		t.Fatalf("not cleared: %v", got)
 	}
 }
+
+// PUT /settings/projects/{id}/automation also takes the role mapping, the small-change rule and the release train
+// (W29, §6.5): GET gives them with the defaults filled in under effective; an executor the project does not allow is
+// exit code 21 (403) and changes nothing; a bad path pattern is 400; a field left out is cleared.
+func TestAutomationPlaybookSettings(t *testing.T) {
+	e := setup(t)
+	id := e.create(e.token(auth.Delegate))
+	path := "/v1/settings/projects/" + id + "/automation"
+	full := `{"autonomy":{"deploy":"owner"},"role_executor":{"implementer":"exe-a"},` +
+		`"small_change":{"core_paths":["kernel/**"],"max_files":5},"release_train":{"quiet_min":45,"runtime_paths":["deploy/**"]}}`
+	if r := e.web("PUT", path, full); r.Code != 200 {
+		t.Fatalf("put: %d %s", r.Code, r.Body)
+	}
+	var got struct {
+		RoleExecutor map[string]string    `json:"role_executor"`
+		SmallChange  *domain.SmallChange  `json:"small_change"`
+		ReleaseTrain *domain.ReleaseTrain `json:"release_train"`
+		Effective    struct {
+			SmallChange  domain.SmallChange  `json:"small_change"`
+			ReleaseTrain domain.ReleaseTrain `json:"release_train"`
+		} `json:"effective"`
+	}
+	e.web("GET", path, "").into(&got)
+	if got.RoleExecutor["implementer"] != "exe-a" || got.SmallChange.MaxFiles != 5 || got.Effective.SmallChange.MaxLines != 300 ||
+		got.Effective.ReleaseTrain.QuietMin != 45 || got.Effective.ReleaseTrain.MaxWaitHours != 24 || got.Effective.ReleaseTrain.Playbook != "release" {
+		t.Fatalf("automation: %+v", got)
+	}
+	if err := e.st.Update(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE projects SET allowed_executors = '["exe-b"]' WHERE id = ?`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.web("PUT", path, `{"autonomy":{},"role_executor":{"implementer":"exe-a"}}`); r.Code != 403 || r.code() != "executor_not_allowed" {
+		t.Fatalf("a role mapped to an executor the project does not allow: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("PUT", path, `{"autonomy":{},"small_change":{"core_paths":["a/["]}}`); r.Code != 400 {
+		t.Fatalf("bad path pattern: %d %s", r.Code, r.Body)
+	}
+	e.web("GET", path, "").into(&got)
+	if got.RoleExecutor["implementer"] != "exe-a" {
+		t.Fatal("a refused PUT changed the settings")
+	}
+	if r := e.web("PUT", path, `{"autonomy":{}}`); r.Code != 200 {
+		t.Fatalf("clear: %d %s", r.Code, r.Body)
+	}
+	var cleared struct {
+		RoleExecutor map[string]string    `json:"role_executor"`
+		SmallChange  *domain.SmallChange  `json:"small_change"`
+		ReleaseTrain *domain.ReleaseTrain `json:"release_train"`
+	}
+	e.web("GET", path, "").into(&cleared)
+	if len(cleared.RoleExecutor) != 0 || cleared.SmallChange != nil || cleared.ReleaseTrain != nil {
+		t.Fatalf("not cleared: %+v", cleared)
+	}
+}

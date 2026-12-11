@@ -333,6 +333,9 @@ type Policy struct {
 	// MainSessionID 是主 Agent 平时对话的会话：主 Agent 的钥匙发来的请求没带会话时按它归属（§13.6）；空表示没填。
 	MainSessionID string            `json:"main_session_id,omitempty"`
 	RuleExecutor  map[string]string `json:"rule_executor,omitempty"`
+	// RoleExecutor maps playbook roles to executor ids (§6.17, W29); a project's role_executor overrides it, and a role
+	// mapped nowhere takes its default_runner (task: the everyday executor, main_session: the main executor).
+	RoleExecutor map[string]string `json:"role_executor,omitempty"`
 	// DefaultHarness、DefaultAgentID、MainAgentID、RuleAgent 是按 Agent 卡选人的旧字段：已取消（2026-11-28），只读，
 	// 只在执行者统一切换时换算成上面三项后清空（§16.5）；v0.2.0 之后第一个版本去掉读兼容。
 	DefaultHarness    string            `json:"default_harness,omitempty"`
@@ -644,6 +647,12 @@ func normalize(p Policy) (Policy, error) {
 		if k == "" || strings.TrimSpace(v) == "" {
 			return p, invalid("rule_executor %q needs a rule key and an executor id", k)
 		}
+	}
+	for k, v := range p.RoleExecutor {
+		if k == "" || strings.TrimSpace(v) == "" {
+			return p, invalid("role_executor %q needs a role and an executor id", k)
+		}
+		p.RoleExecutor[k] = strings.TrimSpace(v)
 	}
 
 	if err := normalizeEndpoints(&p); err != nil {

@@ -189,6 +189,8 @@ var (
 		sect("main_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainExecutor }),
 		sect("main_session_id", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainSessionID }),
 		sect("rule_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]string { return &p.RuleExecutor }),
+		// Playbook roles → executor ids (W29, §6.17); a project's role_executor overrides it.
+		sect("role_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]string { return &p.RoleExecutor }),
 		{key: "main_session_launch", group: agents, page: "/settings/agents",
 			get: func(p *kpolicy.Policy) any { return p.MainSessionLaunch },
 			set: func(p *kpolicy.Policy, raw json.RawMessage) error {

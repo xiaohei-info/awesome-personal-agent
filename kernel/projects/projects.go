@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -115,7 +117,10 @@ const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_e
 
 // automation is the JSON of the automation column (§6.5): the project's automatic-progression settings.
 type automation struct {
-	Autonomy map[string]string `json:"autonomy,omitempty"`
+	Autonomy     map[string]string    `json:"autonomy,omitempty"`
+	RoleExecutor map[string]string    `json:"role_executor,omitempty"`
+	SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
+	ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
 }
 
 func scan(r *store.Rows) (domain.Project, error) {
@@ -134,7 +139,7 @@ func scan(r *store.Rows) (domain.Project, error) {
 			return p, fmt.Errorf("projects: corrupt row %s: %w", p.ID, err)
 		}
 	}
-	p.Autonomy = a.Autonomy
+	p.Autonomy, p.RoleExecutor, p.SmallChange, p.ReleaseTrain = a.Autonomy, a.RoleExecutor, a.SmallChange, a.ReleaseTrain
 	if len(p.AllowedExecutorMatch) == 0 {
 		p.AllowedExecutorMatch = nil
 	}
@@ -231,7 +236,7 @@ func save(tx *store.Tx, p domain.Project, insert bool) error {
 	_, err := tx.Exec(verb+" INTO projects ("+cols+", capture, capture_outbound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"+
 		" COALESCE((SELECT capture FROM projects WHERE id = ?), 0), COALESCE((SELECT capture_outbound FROM projects WHERE id = ?), ''))",
 		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), enc(match), p.SystemRole,
-		enc(automation{Autonomy: p.Autonomy}), p.ID, p.ID)
+		enc(automation{Autonomy: p.Autonomy, RoleExecutor: p.RoleExecutor, SmallChange: p.SmallChange, ReleaseTrain: p.ReleaseTrain}), p.ID, p.ID)
 	return err
 }
 
@@ -360,10 +365,64 @@ func newID() (string, error) {
 	return "prj_" + hex.EncodeToString(b), nil
 }
 
-// automationIn is the input of project.automation.
+// automationIn is the input of project.automation: the project's automatic-progression settings as a whole.
 type automationIn struct {
-	ID       string            `json:"id"`
-	Autonomy map[string]string `json:"autonomy"`
+	ID           string               `json:"id"`
+	Autonomy     map[string]string    `json:"autonomy"`
+	RoleExecutor map[string]string    `json:"role_executor,omitempty"`
+	SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
+	ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
+}
+
+var (
+	roleName   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	playbookID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+)
+
+// check validates the settings (§6.5): roles name executor ids, paths are usable patterns, limits within range.
+func (v automationIn) check() error {
+	if err := policy.CheckAutonomyRows("autonomy", v.Autonomy); err != nil {
+		return invalid(err.Error())
+	}
+	for r, e := range v.RoleExecutor {
+		if !roleName.MatchString(r) || strings.TrimSpace(e) == "" {
+			return invalid("role_executor: role " + strconv.Quote(r) + " needs a name (lowercase letters, digits, _) and an executor id")
+		}
+	}
+	paths := func(field string, ps []string) error {
+		if len(ps) > domain.MaxAutomationPaths {
+			return invalid(field + ": at most 100 paths")
+		}
+		for _, p := range ps {
+			if !domain.ValidPathPattern(p) {
+				return invalid(field + ": " + strconv.Quote(p) + " is not a path pattern")
+			}
+		}
+		return nil
+	}
+	if c := v.SmallChange; c != nil {
+		if err := paths("small_change.core_paths", c.CorePaths); err != nil {
+			return err
+		}
+		if err := paths("small_change.low_risk_paths", c.LowRiskPaths); err != nil {
+			return err
+		}
+		if c.MaxFiles < 0 || c.MaxFiles > domain.MaxSmallChangeFiles || c.MaxLines < 0 || c.MaxLines > domain.MaxSmallChangeLines {
+			return invalid("small_change: max_files and max_lines must be 0 (default) or positive and within range")
+		}
+	}
+	if t := v.ReleaseTrain; t != nil {
+		if err := paths("release_train.runtime_paths", t.RuntimePaths); err != nil {
+			return err
+		}
+		if t.QuietMin < 0 || t.QuietMin > domain.MaxTrainQuietMin || t.MaxWaitHours < 0 || t.MaxWaitHours > domain.MaxTrainMaxWaitHours {
+			return invalid("release_train: quiet_min and max_wait_hours must be 0 (default) or positive and within range")
+		}
+		if t.Playbook != "" && !playbookID.MatchString(t.Playbook) {
+			return invalid("release_train.playbook: " + strconv.Quote(t.Playbook) + " is not a playbook id")
+		}
+	}
+	return nil
 }
 
 type ref struct {
@@ -706,23 +765,50 @@ func Register(x *command.Executor) error {
 			}},
 		// A project's automatic-progression settings (W29, §6.5): only the owner, on the Web (owner-only: they decide what
 		// Agents may do without asking, §14.3). The autonomy rows replace the project's overrides as a whole.
+		// The role executors must be allowed in the project (exit code 21, §14.7): they are checked as the executors of
+		// the command, for every caller.
 		{Name: "project.automation", Action: authz.ActionChangeSettings, Group: authz.GroupOwner, Page: "/projects",
-			Object: objectOf(func(v automationIn) string { return v.ID }),
+			Actions: func(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
+				return []authz.Action{authz.ActionChangeSettings, authz.ActionRunnerTask}
+			},
+			Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+				o, err := objectOf(func(v automationIn) string { return v.ID })(tx, in)
+				if err != nil {
+					return o, err
+				}
+				var v automationIn
+				_ = decode(in, &v)
+				p, err := Get(tx, v.ID)
+				if err != nil {
+					return o, err
+				}
+				for _, e := range v.RoleExecutor {
+					o.Followers = append(o.Followers, strings.TrimSpace(e))
+				}
+				slices.Sort(o.Followers)
+				if len(o.Followers) > 0 {
+					o.ProjectInfo = &p
+				}
+				return o, nil
+			},
 			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
 				var v automationIn
 				_ = decode(in, &v)
-				if err := policy.CheckAutonomyRows("autonomy", v.Autonomy); err != nil {
-					return invalid(err.Error())
-				}
-				return nil
+				return v.check()
 			},
 			Apply: func(c *command.Ctx) (any, error) {
 				var v automationIn
 				_ = decode(c.Input, &v)
 				return edit(c, "automation", func(p *domain.Project) error {
-					p.Autonomy = v.Autonomy
+					p.Autonomy, p.RoleExecutor, p.SmallChange, p.ReleaseTrain = v.Autonomy, nil, v.SmallChange, v.ReleaseTrain
 					if len(p.Autonomy) == 0 {
 						p.Autonomy = nil
+					}
+					for r, e := range v.RoleExecutor {
+						if p.RoleExecutor == nil {
+							p.RoleExecutor = map[string]string{}
+						}
+						p.RoleExecutor[r] = strings.TrimSpace(e)
 					}
 					return nil
 				})
