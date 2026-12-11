@@ -643,6 +643,9 @@ func (h *handlers) writeWith(cmdOf func(map[string]json.RawMessage) string, path
 		if len(out.Items) > 0 {
 			resp["items"] = out.Items
 		}
+		if err := withRouted(res.Value, resp); err != nil {
+			return err
+		}
 		if !res.Replayed { // 重放时"最后一条"可能已是别的进展，不附
 			for _, f := range extra {
 				if err := f(r, out.ID, resp); err != nil {
@@ -652,6 +655,24 @@ func (h *handlers) writeWith(cmdOf func(map[string]json.RawMessage) string, path
 		}
 		return core.WriteJSON(w, status, resp)
 	}
+}
+
+// routedKeys are the fields of a routed decision's result (decisions.Routed, §7.2).
+var routedKeys = []string{"routed", "class", "choice", "via", "basis", "phase", "person_only"}
+
+// withRouted copies the routing of a command routed as an ask class (closing by evidence, W29) into the response, as
+// POST /items/{id}/ask gives it: whether it was settled at once (auto) or went to the owner (asked, needs_input).
+func withRouted(value json.RawMessage, resp map[string]any) error {
+	var v map[string]json.RawMessage
+	if err := json.Unmarshal(value, &v); err != nil || v["routed"] == nil {
+		return err
+	}
+	for _, k := range routedKeys {
+		if x, ok := v[k]; ok {
+			resp[k] = x
+		}
+	}
+	return nil
 }
 
 // withComment 在发言的响应里附上刚追加的那条（附录 B.2）。

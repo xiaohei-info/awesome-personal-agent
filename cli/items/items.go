@@ -249,7 +249,8 @@ func write(c *client.Ctx, args []string, sub, method, suffix string) error {
 		if body["to"] == nil {
 			return usage("--to is required", hint)
 		}
-		if r, _ := body["reason"].(string); slices.Contains(closeReasons, r) && len(c.Notes) > 0 {
+		to, _ := body["to"].(string)
+		if r, _ := body["reason"].(string); (to == "done" || to == "dropped") && slices.Contains(closeReasons, r) && len(c.Notes) > 0 {
 			body["evidence"] = c.Notes // closing by evidence: references, routed as owner.close (W29)
 		} else {
 			withNote(c, body)
