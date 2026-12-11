@@ -1,12 +1,14 @@
 package projects
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
 // automationRoutes are a project's automatic-progression settings (W29, §6.5, Appendix B.2):
@@ -32,13 +34,22 @@ func (a *api) getAutomation(w http.ResponseWriter, r *http.Request, _ *core.Prin
 }
 
 func (a *api) setAutomation(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	var in struct {
-		Autonomy map[string]string `json:"autonomy"`
-	}
-	if err := core.DecodeJSON(r, &in); err != nil {
+	var body json.RawMessage
+	if err := core.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(map[string]any{"id": r.PathValue("id"), "autonomy": in.Autonomy})
+	// autonomy replaces the project's overrides as a whole, so it must be sent: a body without it, or with an unknown
+	// field, would otherwise clear every override silently. {"autonomy": {}} clears them on purpose.
+	var in struct {
+		Autonomy *map[string]string `json:"autonomy"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.Autonomy == nil {
+		return domain.NewError(domain.CodeInvalidRequest, "the body must be {\"autonomy\": {...}} with no other fields",
+			"send every override of the project in autonomy; send {\"autonomy\": {}} to clear them")
+	}
+	raw, err := json.Marshal(map[string]any{"id": r.PathValue("id"), "autonomy": *in.Autonomy})
 	if err != nil {
 		return err
 	}
