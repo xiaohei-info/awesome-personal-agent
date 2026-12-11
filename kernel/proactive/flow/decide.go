@@ -611,18 +611,24 @@ func (d *decider) goOn(q *Pending) {
 	d.lift(q)
 }
 
-// lift lifts the exhausted limit of a flow_budget_exhausted hand-back the owner chose to go on from: the step's rework
-// count starts over, a passed deadline is removed (the turn budget still bounds the flow). Otherwise budgetOK would
-// hand the flow back again at once.
+// lift lifts the exhausted limits of a flow_budget_exhausted hand-back the owner chose to go on from: the named step's
+// rework count starts over, and so does every limit exceeded now besides the one the hand-back named (budgetOK checks
+// them in turn, so the turn limit may hide an exceeded rework count or a passed deadline): the current step's rework
+// count, a passed deadline (the turn budget still bounds the flow). Otherwise budgetOK would hand the flow back again
+// at once for the next limit.
 func (d *decider) lift(q *Pending) {
 	if q.Code != domain.AskFlowBudgetExhausted {
 		return
 	}
-	switch q.Params["limit"] {
-	case "again":
-		d.st().Again[q.Params["step"]] = 0
-	case "deadline":
-		d.s.Budget.Deadline = nil
+	st, b := d.st(), &d.s.Budget
+	if q.Params["limit"] == "again" {
+		st.Again[q.Params["step"]] = 0
+	}
+	if b.MaxAgain > 0 && st.Again[st.Step] > b.MaxAgain {
+		st.Again[st.Step] = 0
+	}
+	if b.Deadline != nil && !d.in.Now.Before(*b.Deadline) {
+		b.Deadline = nil
 	}
 }
 
