@@ -296,6 +296,23 @@ func TestDroppedNeedsReasonAndTerminalItemsReopen(t *testing.T) {
 	}
 }
 
+// Review Major #5: closing by evidence is only a move to done or dropped (its routing is printed); a transition to
+// another phase with a close reason code and --evidence stays an ordinary transition with a note.
+func TestTransitionClosesByEvidenceOnlyToDoneOrDropped(t *testing.T) {
+	k := newKernel(t)
+	id := k.openItem()
+	r := k.ok(auth.Delegate, "item", "transition", id, "--to", "done", "--reason", "already_done", "--evidence", "pr:o/r#1", "--evidence", "commit:abc")
+	if out := r.json(t); out["routed"] != "asked" || out["class"] != "owner.close" || out["phase"] != "needs_input" || k.phase(id) != "needs_input" {
+		t.Fatalf("close by evidence: %s (phase %s)", r.out, k.phase(id))
+	}
+	done := k.openItem()
+	k.ok(auth.Delegate, "item", "transition", done, "--to", "done", "--reason", "finished")
+	r = k.ok(auth.Delegate, "item", "transition", done, "--to", "open", "--reason", "duplicate", "--evidence", "pr:o/r#1")
+	if _, routed := r.json(t)["routed"]; routed || k.phase(done) != "open" {
+		t.Fatalf("reopen with a note: %s (phase %s)", r.out, k.phase(done))
+	}
+}
+
 // ACT-ITEM-13：读不存在的对象退出码 5，且不输出空对象。
 func TestShowMissingItemExits5(t *testing.T) {
 	k := newKernel(t)

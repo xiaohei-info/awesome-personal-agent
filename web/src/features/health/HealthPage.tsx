@@ -97,6 +97,10 @@ function useSay(): (r: Row, st: Status) => Said {
       case "others": return { problem: t.others(r.n), button: t.look, to: r.to };
       case "stalled": return { problem: t.stalled, impact: t.stalledImpact, button: t.nudge, to: r.to };
       case "lag": return { problem: t.lag(r.n) };
+      case "flowViolation": return { problem: t.flowViolation(r.params?.subject ?? ""), impact: t.flowViolationImpact, button: t.seeFlow, to: r.to };
+      case "flowUnguaranteed": return { problem: t.flowUnguaranteed(r.n), impact: t.flowUnguaranteedImpact, button: t.seeFlows, to: r.to };
+      case "targets": return { problem: t.targets(source(r.obj ?? ""), r.n), impact: t.targetsImpact, button: t.seeTargets, to: r.to };
+      case "suppressed": return { problem: t.suppressed(r.n) };
       default: return { problem: t.unknown(r.n) };
     }
   };
@@ -116,7 +120,7 @@ function ItemName({ id }: { id?: string }) {
 function Line({ r, said, raw }: { r: Row; said: Said; raw: boolean }) {
   const t = useT(strings);
   const clears = r.act ? t.clears[r.kind.split(":")[0]] : undefined; // 要你处理的每条写明为什么还算、怎样会消失
-  const itemRow = r.kind === "chain" || r.kind === "stalled" || r.kind === "runFail" || (r.kind === "receipt" && !!r.obj?.startsWith("itm_"));
+  const itemRow = r.kind === "flowViolation" || r.kind === "chain" || r.kind === "stalled" || r.kind === "runFail" || (r.kind === "receipt" && !!r.obj?.startsWith("itm_"));
   return (
     <li className="act-row">
       <div>

@@ -52,7 +52,7 @@ const (
 	threadUsage = "usage: apa item thread <id> [--before <before from the previous page>] [--limit <1-100, default 20>] [--full] [--format json|tree]; " +
 		"newest last, the page stays within the read budget; without --full each entry omits its raw events (steps); " +
 		"comments carry reply_to and mentions (who was mentioned and how far each got); --format tree prints the replies nested under what they answer"
-	transitionUsage = "usage: apa item transition <id> --to <proposed|open|waiting|needs_input|review|done|dropped> --reason <r> [--waiting-on <kind>:<ref> --evidence <note or result evidence> --version <n>]"
+	transitionUsage = "usage: apa item transition <id> --to <proposed|open|waiting|needs_input|review|done|dropped> --reason <r> [--waiting-on <kind>:<ref> --evidence <note or result evidence> --version <n>] | transition <id> --to done|dropped --reason already_done|superseded|duplicate|obsolete --evidence <commit:|pr:|run:|conv:|event: reference>..."
 	relateUsage     = "usage: apa item relate <from> --to <item or material id> --type <parent|blocks|derived_from|supersedes|relates|basis|output|minutes> [--remove] [--reason <r> --version <n>]\n   or: apa item relate <from> --key <correlation key> [--domain <dedupe domain>] [--remove]"
 )
 
@@ -249,7 +249,12 @@ func write(c *client.Ctx, args []string, sub, method, suffix string) error {
 		if body["to"] == nil {
 			return usage("--to is required", hint)
 		}
-		withNote(c, body)
+		to, _ := body["to"].(string)
+		if r, _ := body["reason"].(string); (to == "done" || to == "dropped") && slices.Contains(closeReasons, r) && len(c.Notes) > 0 {
+			body["evidence"] = c.Notes // closing by evidence: references, routed as owner.close (W29)
+		} else {
+			withNote(c, body)
+		}
 	}
 	if sub == "relate" {
 		if body["key"] != nil { // 登记或移除关联键：POST / DELETE …/correlation-keys
@@ -770,6 +775,9 @@ func both(c *client.Ctx, first, second func() error) error {
 }
 
 // withNote 把 --evidence 作为说明或结果证据放进请求体（委派进入 done 必须带证据）；它不参与权限判定。
+// closeReasons are the reason codes of closing by evidence (main document §7.1).
+var closeReasons = []string{"already_done", "superseded", "duplicate", "obsolete"}
+
 func withNote(c *client.Ctx, body map[string]any) {
 	if c.Note != "" {
 		body["evidence"] = c.Note

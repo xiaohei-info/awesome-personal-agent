@@ -7,3 +7,6 @@ owner_fields: [mention_ids, mention_names]
 sender:
   trust: verified
   hint: {zh: 飞书 open_id（ou_…）, en: Feishu open_id (ou_…)}
+# Source targets (§9.2): each chat read is a target; excluding one adds it to exclude_chats.
+targets:
+  exclude: exclude_chats

@@ -336,4 +336,24 @@ describe("运行故障与被拒的交回说人话（界面设计 §5.3）", () =
     expect(act().getByText(/要重新登录/)).toBeInTheDocument();
     expect(main().queryByText(/其他告警/)).toBeNull();
   });
+  it("W29：流程违规与缺唤醒保证的流程要你处理；被隔离的来源子目标与被抑制的重提仅供知晓", async () => {
+    const flows = {
+      unguaranteed: ["itm_f2"],
+      violations: [{ flow: "itm_f1", subject: "o/r#263", event: "42" }],
+      quarantined: [{ source: "src_mail", target: "oc_1", status: "transient", code: "PAGE_NOT_READY" }, { source: "src_mail", target: "oc_2", status: "gone" }],
+      suppressed: 4,
+    };
+    mount(serve(() => json(200, { ...report(), healthy: false, flows })).impl);
+    expect(await screen.findByRole("heading", { level: 1, name: "2 件要处理" })).toBeInTheDocument();
+    const act = () => within(main().getByRole("region", { name: "要你处理" }));
+    const info = () => within(main().getByRole("region", { name: "仅供知晓" }));
+    const row = (re: RegExp) => act().getByText(re).closest("li")!;
+    const v = row(/没有许可就合入了 o\/r#263/);
+    expect(v).toHaveTextContent("流程已暂停，等你定");
+    expect(within(v).getByRole("link", { name: "看这个流程" })).toHaveAttribute("href", "/items/itm_f1");
+    expect(within(row(/1 个流程没有东西会唤醒它/)).getByRole("link", { name: "看这些流程" })).toHaveAttribute("href", "/items/itm_f2");
+    const q = info().getByText(/邮件 有 2 个子目标被隔离/).closest("li")!;
+    expect(within(q).getByRole("link", { name: "看子目标" })).toHaveAttribute("href", "/sources?open=src_mail#targets");
+    expect(info().getByText("近 30 天跳过了 4 条重提已了结之事的消息")).toBeInTheDocument();
+  });
 });

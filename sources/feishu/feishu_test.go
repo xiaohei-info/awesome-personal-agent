@@ -76,11 +76,12 @@ func input(cfg string, cursor string, from, to time.Time) string {
 }
 
 type result struct {
-	code   int
-	events []event
-	cursor string
-	stderr string
-	raw    string
+	code    int
+	events  []event
+	cursor  string
+	targets []target
+	stderr  string
+	raw     string
 }
 
 func run(t *testing.T, api API, in string, now time.Time) result {
@@ -95,11 +96,16 @@ func run(t *testing.T, api API, in string, now time.Time) result {
 		}
 		return r
 	}
-	var last map[string]string
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || last["cursor"] == "" {
+	var last struct {
+		Cursor  string   `json:"cursor"`
+		Targets []target `json:"targets"` // source targets beside the cursor (main document §9.2)
+	}
+	dec := json.NewDecoder(strings.NewReader(lines[len(lines)-1]))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&last); err != nil || last.Cursor == "" {
 		t.Fatalf("last line is not a cursor: %q", lines[len(lines)-1])
 	}
-	r.cursor = last["cursor"]
+	r.cursor, r.targets = last.Cursor, last.Targets
 	for _, l := range lines[:len(lines)-1] {
 		if l == "" {
 			continue
@@ -650,5 +656,58 @@ esac`)
 	}
 	if args, _ := os.ReadFile(filepath.Join(dir, "args")); strings.Count(string(args), "+chat-list") != 2 {
 		t.Fatalf("args %s", args)
+	}
+}
+
+// Source targets (main document §9.2, Appendix D): every chat read is reported; a chat whose page the platform refuses
+// with a reason is reported transient with that code while the others go on; quarantined chats are skipped unless the
+// kernel asks for a probe.
+func TestChatsAreReportedAsSourceTargets(t *testing.T) {
+	f := twoChats()
+	f.msgs["oc_1"] = []string{msg("om_1", t0.Add(time.Minute), "one", "")}
+	f.msgs["oc_2"] = []string{msg("om_2", t0.Add(time.Minute), "two", "")}
+	f.msgErr = map[string]error{"oc_1": &Error{Exit: ExitTemporary, Msg: "api_error: PAGE_NOT_READY", Code: "PAGE_NOT_READY"}}
+	r := run(t, f, input(`{}`, "", t0, t0.Add(time.Hour)), t0.Add(time.Hour))
+	if r.code != ExitOK {
+		t.Fatalf("one unreadable chat must not fail the run: exit %d %s", r.code, r.stderr)
+	}
+	want := []target{{ID: "oc_1", Status: "transient", Code: "PAGE_NOT_READY"}, {ID: "oc_2", Status: "ok"}}
+	if !reflect.DeepEqual(r.targets, want) || !reflect.DeepEqual(ids(r.events), []string{"feishu-om_2"}) {
+		t.Fatalf("targets %+v events %v", r.targets, ids(r.events))
+	}
+	var cur map[string]stream
+	if err := json.Unmarshal([]byte(r.cursor), &cur); err != nil || !cur["oc_1"].At.Equal(t0) {
+		t.Errorf("the unreadable chat keeps its position: %s", r.cursor)
+	}
+
+	skip := func(probe string) string {
+		return fmt.Sprintf(`{"source_id":"src_f","config":{},"cursor":"","window":{"from":%q,"to":%q},"credentials_path":"/c","skip_targets":["oc_1"],"probe_targets":[%s]}`,
+			t0.Format(time.RFC3339), t0.Add(time.Hour).Format(time.RFC3339), probe)
+	}
+	f.msgErr = nil
+	f.calls = nil
+	if r := run(t, f, skip(""), t0.Add(time.Hour)); !reflect.DeepEqual(r.targets, []target{{ID: "oc_2", Status: "ok"}}) {
+		t.Errorf("a quarantined chat is skipped: %+v", r.targets)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "oc_1") {
+			t.Errorf("skipped chat was read: %v", f.calls)
+		}
+	}
+	if r := run(t, f, skip(`"oc_1"`), t0.Add(time.Hour)); len(r.targets) != 2 || r.targets[0] != (target{ID: "oc_1", Status: "ok"}) {
+		t.Errorf("a probed chat is read and reported: %+v", r.targets)
+	}
+}
+
+func TestReasonCodeOfPlatformErrors(t *testing.T) {
+	e := classify(`{"ok":false,"error":{"type":"api_error","message":"chat page PAGE_NOT_READY, retry later"}}`, "")
+	if e.Exit != ExitTemporary || e.Code != "PAGE_NOT_READY" {
+		t.Errorf("page error: %+v", e)
+	}
+	if e := classify(`{"ok":false,"error":{"type":"rate_limit","message":"too many requests"}}`, ""); e.Code != rateLimit {
+		t.Errorf("rate limit: %+v", e)
+	}
+	if e := classify("", "connection reset"); e.Code != "" {
+		t.Errorf("an error without an envelope has no code: %+v", e)
 	}
 }

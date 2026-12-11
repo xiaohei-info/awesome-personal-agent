@@ -113,6 +113,73 @@ func TestDecide(t *testing.T) {
 					t.Errorf("ask %s", askCode(o))
 				}
 			}},
+		{name: "A5: a violation preempts the flow's open question", phase: domain.PhaseNeedsInput,
+			spec: func() Spec {
+				s := base()
+				s.State.Asked = &Pending{Origin: FromPermit, Code: domain.AskFlowDecision, Class: domain.ClassMergeExternal, Permit: "pmt_1"}
+				return s
+			}(),
+			sigs: []Signal{{Kind: SigFact, Ev: 7, Detail: map[string]string{"type": "pr.merged", "key": "o/r#1", "owner_merge": "1"}}},
+			want: []ActionKind{ActViolation, ActHandBack}, phOut: domain.PhaseNeedsInput,
+			check: func(t *testing.T, o Output) {
+				if askCode(o) != domain.AskFlowViolation || o.Spec.State.Asked.Params["subject"] != "o/r#1" || len(o.Spec.State.Pending) != 0 {
+					t.Errorf("asked %+v pending %+v", o.Spec.State.Asked, o.Spec.State.Pending)
+				}
+			}},
+		{name: "A5: an answer read with a violation was given to the replaced question and is not applied", phase: domain.PhaseOpen,
+			spec: func() Spec {
+				s := base()
+				s.State.Asked = &Pending{Origin: FromPermit, Code: domain.AskFlowDecision, Class: domain.ClassMergeExternal, Permit: "pmt_1"}
+				return s
+			}(),
+			sigs: []Signal{{Kind: SigFact, Ev: 7, Detail: map[string]string{"type": "pr.merged", "key": "o/r#1", "owner_merge": "1"}},
+				{Kind: SigAnswered, Detail: map[string]string{"choice": "yes"}}},
+			want: []ActionKind{ActViolation, ActHandBack}, phOut: domain.PhaseNeedsInput,
+			check: func(t *testing.T, o Output) {
+				if askCode(o) != domain.AskFlowViolation || o.Spec.State.Gen != 1 {
+					t.Errorf("asked %+v gen %d", o.Spec.State.Asked, o.Spec.State.Gen)
+				}
+			}},
+		{name: "A5: an open violation question stands; a further violation is only recorded", phase: domain.PhaseNeedsInput,
+			spec: func() Spec {
+				s := base()
+				s.State.Asked = &Pending{Origin: FromHandBack, Code: domain.AskFlowViolation, Params: map[string]string{"subject": "o/r#1", "event": "7"}}
+				return s
+			}(),
+			sigs: []Signal{{Kind: SigFact, Ev: 8, Detail: map[string]string{"type": "pr.merged", "key": "o/r#2", "owner_merge": "1"}}},
+			want: []ActionKind{ActViolation}, phOut: domain.PhaseNeedsInput,
+			check: func(t *testing.T, o Output) {
+				if o.Spec.State.Asked.Params["event"] != "7" {
+					t.Errorf("asked %+v", o.Spec.State.Asked)
+				}
+			}},
+		{name: "A1/A5: paused, an owner merge without a permit is still a violation; the hold stays", phase: domain.PhaseWaiting,
+			spec: func() Spec { s := inFlight(); s.State.Wait = &WaitState{Kind: WaitHold, Since: now}; return s }(),
+			sigs: []Signal{{Kind: SigFact, Ev: 7, Detail: map[string]string{"type": "pr.merged", "key": "o/r#1", "owner_merge": "1"}}},
+			want: []ActionKind{ActCloseTurn, ActViolation, ActHandBack}, phOut: domain.PhaseNeedsInput,
+			check: func(t *testing.T, o Output) {
+				if askCode(o) != domain.AskFlowViolation || o.Spec.State.Wait == nil || o.Spec.State.Wait.Kind != WaitHold {
+					t.Errorf("asked %+v wait %+v", o.Spec.State.Asked, o.Spec.State.Wait)
+				}
+			}},
+		{name: "A1/A5: paused, an owner merge with a permit uses it", phase: domain.PhaseWaiting,
+			spec: func() Spec { s := base(); s.State.Wait = &WaitState{Kind: WaitHold, Since: now}; return s }(),
+			sigs: []Signal{{Kind: SigFact, Ev: 7, Detail: map[string]string{"type": "pr.merged", "owner_merge": "1", "permit": "pmt_1"}}},
+			want: []ActionKind{ActPermitUse}, phOut: domain.PhaseWaiting},
+		{name: "A1/A11: paused, an answer to the flow's question applies and the hold stays", phase: domain.PhaseOpen,
+			spec: func() Spec {
+				s := base()
+				s.State.Wait = &WaitState{Kind: WaitHold, Since: now}
+				s.State.Asked = &Pending{Origin: FromHandBack, Code: domain.AskFlowViolation}
+				return s
+			}(),
+			sigs: []Signal{{Kind: SigAnswered, Detail: map[string]string{"choice": "accept"}}},
+			want: []ActionKind{ActNewGen}, phOut: domain.PhaseWaiting,
+			check: func(t *testing.T, o Output) {
+				if o.Spec.State.Asked != nil || o.Spec.State.Wait == nil || o.Spec.State.Wait.Kind != WaitHold || o.Spec.State.Gen != 2 {
+					t.Errorf("asked %+v wait %+v gen %d", o.Spec.State.Asked, o.Spec.State.Wait, o.Spec.State.Gen)
+				}
+			}},
 		{name: "A5: an owner merge with a permit uses it", spec: inFlight(), phase: domain.PhaseOpen,
 			sigs: []Signal{{Kind: SigFact, Ev: 7, Detail: map[string]string{"type": "pr.merged", "owner_merge": "1", "permit": "pmt_1"}}},
 			want: []ActionKind{ActPermitUse}, phOut: domain.PhaseOpen},

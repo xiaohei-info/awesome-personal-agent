@@ -43,7 +43,7 @@ func (r *Runner) FetchPlan(s domain.Source, ev domain.SourceEvent, n int, att At
 	if att.Ref == "" {
 		return proc.Request{}, domain.NewError(domain.CodeConflict, "attachment has no fetch handle", "the source program gave no ref for it")
 	}
-	run, spec, err := r.plan(s, Stats{}, now)
+	run, spec, err := r.plan(s, Stats{}, now, nil, nil)
 	if err != nil {
 		return proc.Request{}, err
 	}

@@ -139,20 +139,47 @@ func classify(stderr, stdout string) *Error {
 		}
 		switch {
 		case rateRe.MatchString(msg) || e.Type == "rate_limit":
-			return &Error{Exit: ExitTemporary, Msg: msg}
+			return &Error{Exit: ExitTemporary, Msg: msg, Code: rateLimit}
 		case authTypes[e.Type] || e.Code == 99991672 || e.Code == 99991679 || e.Code == 232025 || authRe.MatchString(msg):
 			return &Error{Exit: ExitAuth, Msg: msg}
 		}
-		return &Error{Exit: ExitTemporary, Msg: msg}
+		return &Error{Exit: ExitTemporary, Msg: msg, Code: reasonCode(e.Subtype, e.Type, e.Message)}
 	}
 	msg := strings.TrimSpace(stderr + " " + stdout)
 	if rateRe.MatchString(msg) {
-		return &Error{Exit: ExitTemporary, Msg: msg}
+		return &Error{Exit: ExitTemporary, Msg: msg, Code: rateLimit}
 	}
 	if authRe.MatchString(msg) {
 		return &Error{Exit: ExitAuth, Msg: msg}
 	}
 	return &Error{Exit: ExitTemporary, Msg: msg}
+}
+
+// rateLimit is the Error code of a rate limit: it affects every chat, so the run fails and is retried.
+const rateLimit = "rate_limit"
+
+var upperCode = regexp.MustCompile(`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b`)
+
+// reasonCode is one word for why a call failed: an upper-case platform code in the message (PAGE_NOT_READY), else the
+// error's subtype or type; only letters, digits, '_', '.' and '-' are kept.
+func reasonCode(subtype, typ, message string) string {
+	c := upperCode.FindString(message)
+	if c == "" {
+		c = subtype
+	}
+	if c == "" {
+		c = typ
+	}
+	c = strings.Map(func(r rune) rune {
+		if r == '_' || r == '.' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return -1
+	}, c)
+	if len(c) > 64 {
+		c = c[:64]
+	}
+	return c
 }
 
 // data unwraps a success envelope.

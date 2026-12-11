@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,12 +27,16 @@ type upstream struct {
 	agents *string        // 默认分支根目录 AGENTS.md 的 blob sha；nil 表示没有该文件（404）
 	// comments 是两类评论列表（键 issues、pulls），语义同 issue 列表
 	comments map[string][]string
+	// pulls are the PR detail responses (GET /repos/o/r/pulls/{n}); a PR without one answers 404.
+	pulls map[int]string
 }
+
+var pullDetailRe = regexp.MustCompile(`/pulls/(\d+)$`)
 
 // issueCalls 是对 issue 列表的请求（AGENTS.md 读取不算）。
 func (u *upstream) issueCalls() []string {
 	return slices.DeleteFunc(slices.Clone(u.calls), func(c string) bool {
-		return strings.Contains(c, "/contents/") || strings.Contains(c, "/comments?")
+		return strings.Contains(c, "/contents/") || strings.Contains(c, "/comments?") || pullDetailRe.MatchString(c)
 	})
 }
 
@@ -59,6 +64,13 @@ func (u *upstream) Get(_ context.Context, path string) ([]byte, error) {
 			return nil, &Error{Exit: ExitAuth, Msg: "gh: Not Found (HTTP 404)", NotFound: true}
 		}
 		return []byte(fmt.Sprintf(`{"type":"file","sha":%q,"html_url":"https://github.com/o/r/blob/main/AGENTS.md"}`, *u.agents)), nil
+	}
+	if m := pullDetailRe.FindStringSubmatch(p.Path); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		if d, ok := u.pulls[n]; ok {
+			return []byte(d), nil
+		}
+		return nil, &Error{Exit: ExitAuth, Msg: "gh: Not Found (HTTP 404)", NotFound: true}
 	}
 	q := p.Query()
 	var all []string
@@ -1006,5 +1018,71 @@ func TestHugeBodiesSpreadAcrossRunsWithoutLoss(t *testing.T) {
 	}
 	if len(seen) < 60 {
 		t.Fatalf("只发出 %d 个", len(seen))
+	}
+}
+
+// PR events carry the head commit, size metrics and the merger from the PR detail endpoint, one call per changed PR;
+// when that call fails they are emitted from the list alone (Appendix D, SPIKE-GH-PR-METRICS).
+func TestPRDetailsFillVersionMetricsAndMerger(t *testing.T) {
+	api := &upstream{pulls: map[int]string{
+		5: `{"additions":10,"deletions":2,"changed_files":3,"head":{"sha":"sha5"},"merged_by":null}`,
+		6: `{"additions":1,"deletions":0,"changed_files":1,"head":{"sha":"sha6"},"merged_by":{"login":"bob"}}`,
+	}}
+	open, _ := json.Marshal(map[string]any{"number": 5, "title": "t5", "html_url": "https://github.com/o/r/pull/5", "created_at": at(time.Hour),
+		"updated_at": at(2 * time.Hour), "user": map[string]string{"login": "alice"}, "pull_request": map[string]any{}})
+	api.set(5, string(open))
+	api.set(6, item(6, at(time.Hour), at(3*time.Hour), at(3*time.Hour), at(3*time.Hour), ""))
+	api.set(7, item(7, at(time.Hour), at(4*time.Hour), at(4*time.Hour), at(4*time.Hour), ""))
+	o := pullOnce(t, api, repoCfg, "")
+	byID := map[string]map[string]any{}
+	for _, ev := range o.events {
+		byID[ev["id"].(string)] = ev
+	}
+	opened, updated := byID["pr-o-r#5-opened"], byID["pr-o-r#5-updated-"+fmt.Sprint(t0.Add(2*time.Hour).Unix())]
+	for _, ev := range []map[string]any{opened, updated} {
+		if ev == nil || ev["version"] != "sha5" {
+			t.Fatalf("open PR events without the head commit: %v", o.events)
+		}
+		m, _ := ev["metrics"].(map[string]any)
+		if m["additions"] != 10.0 || m["deletions"] != 2.0 || m["changed_files"] != 3.0 {
+			t.Errorf("metrics = %v", ev["metrics"])
+		}
+	}
+	if opened["sender"] != "alice" {
+		t.Errorf("opened keeps its author: %v", opened)
+	}
+	if m := byID["pr-o-r#6-merged"]; m["version"] != "sha6" || m["sender"] != "bob" || m["sender_verified"] != true {
+		t.Errorf("merged PR: %v", m)
+	}
+	if m := byID["pr-o-r#7-merged"]; m == nil || m["version"] != nil || m["sender"] != nil || m["metrics"] != nil {
+		t.Errorf("a failed detail call leaves version, metrics and merger unknown: %v", m)
+	}
+	calls := 0
+	for _, c := range api.calls {
+		if pullDetailRe.MatchString(c) {
+			calls++
+		}
+	}
+	if calls != 3 {
+		t.Errorf("detail calls = %d, want one per changed PR (3): %v", calls, api.calls)
+	}
+}
+
+// countingAPI counts the calls made through it.
+type countingAPI struct{ calls int }
+
+func (c *countingAPI) Get(context.Context, string) ([]byte, error) {
+	c.calls++
+	return []byte(`{"head":{"sha":"s"}}`), nil
+}
+
+// Review Nit #4: once the run is cancelled, no more PR detail calls are made; the events go out as the list gave them.
+func TestPRDetailsStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	api := &countingAPI{}
+	evs := prDetails(ctx, api, "o/r", []event{{Type: "pr.updated", CorrelationKeys: []string{"o/r#1"}}, {Type: "pr.merged", CorrelationKeys: []string{"o/r#2"}}})
+	if api.calls != 0 || len(evs) != 2 || evs[0].Version != "" || evs[1].Version != "" {
+		t.Fatalf("calls %d, events %+v", api.calls, evs)
 	}
 }

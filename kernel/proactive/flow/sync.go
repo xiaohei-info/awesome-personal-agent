@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
@@ -254,14 +255,18 @@ func (s *Service) fact(tx *store.Tx, e domain.Event, message string, sig Signal)
 	}
 	sig.Kind, sig.Ref = SigFact, ev.ID
 	sig.Detail = map[string]string{"type": ev.Type, "key": key}
-	if ev.Type == "pr.merged" && s.o.OwnerOf != nil && s.o.OwnerOf(tx, ev) { // the fact check covers merges by the owner's account
-		sig.Detail["owner_merge"] = "1"
-		sp, _ := specOf(it)
-		p, err := matchPermit(tx, it.ID, key, sp.State.Subject, s.o.Now())
+	if ev.Version != "" && key != "" { // a version of the flow's own subject: a new one starts a new generation (A4)
+		sig.Detail["subject_version"] = ev.Version
+	}
+	if ev.Type == "pr.merged" { // the source fact check (§7.2): only a merge by the owner's account is checked
+		owner := s.o.OwnerOf != nil && s.o.OwnerOf(tx, ev)
+		outcome, p, err := decisions.CheckFact(tx, it.ID, decisions.MergeFact{Subject: key, Version: ev.Version, ByOwner: owner}, s.o.Now())
 		if err != nil {
 			return "", sig, false, err
 		}
-		sig.Detail["permit"] = p
+		if outcome != decisions.FactRecorded {
+			sig.Detail["owner_merge"], sig.Detail["permit"] = "1", p
+		}
 	}
 	return it.ID, sig, true, nil
 }

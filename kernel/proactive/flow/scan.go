@@ -2,23 +2,14 @@ package flow
 
 import (
 	"context"
-	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
-
-func matchPermit(tx *store.Tx, flow, key, version string, now time.Time) (string, error) {
-	if key == "" {
-		return "", nil
-	}
-	return decisions.MatchPermit(tx, flow, key, []domain.AskClass{domain.ClassMergeOwn, domain.ClassMergeExternal}, version, now)
-}
 
 // Guarantee reports whether an unfinished flow has its one wake guarantee (§6.14 item 24): an open flow has its turn in
 // flight (the turn item open and its run queued or running), or its question's answer not yet read by Sync; a waiting flow has its timer no later than the wait's

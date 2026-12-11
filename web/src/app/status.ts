@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ApiClient } from "./api";
 import { COUNTS_EVENT } from "./page";
 
-// 形状对应 GET /v1/health（api/health.Report，附录 B.2）：十四项信号、顺序固定，判定全在服务端；这里只归类给界面用。
+// 形状对应 GET /v1/health（api/health.Report，附录 B.2）：十三项信号、顺序固定，另有 search 与 flows，判定全在服务端；这里只归类给界面用。
 export interface Signal {
   id: string;
   ok: boolean;
@@ -24,6 +24,16 @@ export interface HealthReport {
   signals: Signal[];
   /** 检索统计（GET /health 的 search，附录 B.2）：总次数、零命中、只命中部分词的次数与第一次计数的日期；不是信号，不影响 healthy。 */
   search?: { queries: number; zero: number; partial: number; since?: string };
+  /** W29（GET /health 的 flows，附录 B.2）：缺唤醒保证的流程、流程违规、被隔离的来源子目标与近 30 天被抑制的重提数。 */
+  flows?: FlowsHealth;
+}
+
+/** GET /health 的 flows（api/health.FlowsView）。 */
+export interface FlowsHealth {
+  unguaranteed: string[];
+  violations: { flow: string; subject?: string; event?: string }[];
+  quarantined: { source: string; target: string; status?: string; code?: string; since?: string; probe_after?: string }[];
+  suppressed: number;
 }
 
 /**
@@ -163,13 +173,30 @@ export function rowsOf(s: Signal): Row[] {
   }
 }
 
+/**
+ * W29 的几行（§15.2）：流程违规与缺唤醒保证的流程要你处理；被隔离的来源子目标按来源一行、被抑制的重提一行，仅供知晓。
+ */
+export function flowRows(f?: FlowsHealth): Row[] {
+  if (!f) return [];
+  const row = (kind: string, act: boolean, n: number, to?: string, obj?: string): Row => ({ signal: "flows", kind, act, bad: act, obj, n, to });
+  const bySource = new Map<string, number>();
+  for (const q of f.quarantined ?? []) bySource.set(q.source, (bySource.get(q.source) ?? 0) + 1);
+  const unguaranteed = f.unguaranteed ?? [];
+  return [
+    ...(f.violations ?? []).map((v) => ({ ...row("flowViolation", true, 1, "/items/" + enc(v.flow), v.flow), params: v.subject ? { subject: v.subject } : undefined })),
+    ...(unguaranteed.length ? [row("flowUnguaranteed", true, unguaranteed.length, unguaranteed.length === 1 ? "/items/" + enc(unguaranteed[0]) : "/items")] : []),
+    ...[...bySource].map(([src, n]) => row("targets", false, n, "/sources?open=" + enc(src) + "#targets", src)),
+    ...(f.suppressed ? [row("suppressed", false, f.suppressed)] : []),
+  ];
+}
+
 /** 暂停模型、停用来源是本人的选择，不算要处理（§8.7）；按对象计数，没有网页动作的信号仍要说明，但只有「要你处理」亮灯。 */
 export function assess(r: HealthReport): Status {
   const model = r.signals.find((s) => s.id === "model_unavailable");
   const paused = (model?.detail as { paused?: boolean } | undefined)?.paused === true;
   const backlog = r.signals.find((s) => s.id === "unjudged_backlog");
   const pausedBacklog = num(backlog?.detail, "models_paused");
-  const rows = r.signals.flatMap(rowsOf);
+  const rows = [...r.signals.flatMap(rowsOf), ...flowRows(r.flows)];
   const act = rows.filter((x) => x.act);
   const info = rows.filter((x) => !x.act);
   const fine = r.signals.filter((s) => s.ok);

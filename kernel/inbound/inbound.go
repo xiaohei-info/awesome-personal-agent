@@ -184,7 +184,20 @@ type disposeIn struct {
 	Conditions []metrics.Condition `json:"conditions,omitempty"`
 	Alert      bool                `json:"alert,omitempty"`
 	WouldAlert bool                `json:"would_alert,omitempty"`
+	// Suppressed is the closure fingerprint that settled a re-raised event as ignored (§9.3, W29).
+	Suppressed *suppression `json:"suppressed,omitempty"`
 }
+
+// suppression names the fingerprint a re-raise matched.
+type suppression struct {
+	Domain  string `json:"domain"`
+	Key     string `json:"key"`
+	Version string `json:"subject_version"`
+	Item    string `json:"item"`
+}
+
+// ClosedRecentlyReason is the disposition reason of a re-raise suppressed by a closure fingerprint (§9.3).
+const ClosedRecentlyReason = "closed_recently"
 
 func parseDispose(in json.RawMessage) (disposeIn, error) {
 	var v disposeIn
@@ -253,6 +266,15 @@ func (s *Service) Register(x *command.Executor) error {
 			p, _ := json.Marshal(payload)
 			if _, err := c.Emit(domain.Event{Type: EvDisposed, Object: v.Event, Reason: v.Reason, Payload: p}); err != nil {
 				return nil, err
+			}
+			if x := v.Suppressed; x != nil {
+				if err := items.Suppressed(c.Tx, items.Closure{Domain: x.Domain, Key: x.Key, Version: x.Version, Item: x.Item}, c.Now()); err != nil {
+					return nil, err
+				}
+				b, _ := json.Marshal(map[string]string{"key": x.Key, "version": x.Version, "item": x.Item})
+				if _, err := c.Emit(domain.Event{Type: domain.EvProposalSuppressed, Object: v.Event, Reason: ClosedRecentlyReason, Payload: b}); err != nil {
+					return nil, err
+				}
 			}
 			if v.WouldAlert {
 				return nil, s.observeAlert(c, v)
@@ -535,6 +557,29 @@ func (s *Service) ownRunSession(ctx context.Context, ev domain.SourceEvent) (own
 	return own, err
 }
 
+// closedRecently is the closure fingerprint ev re-raises: one of its keys with the same subject version on an item
+// closed within items.ClosureCooldown. A new or unknown version is never suppressed.
+func (s *Service) closedRecently(ctx context.Context, ev domain.SourceEvent) (*suppression, error) {
+	if ev.Version == "" || len(ev.CorrelationKeys) == 0 {
+		return nil, nil
+	}
+	var out *suppression
+	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		since := s.o.Now().Add(-items.ClosureCooldown)
+		for _, k := range ev.CorrelationKeys {
+			c, ok, err := items.RecentClosure(tx, items.ClosureDomain(ev.DedupeKey.Domain, k), k, ev.Version, since)
+			if err != nil || ok {
+				if ok {
+					out = &suppression{Domain: c.Domain, Key: c.Key, Version: c.Version, Item: c.Item}
+				}
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) error {
 	if domain.IsCaptureSource(ev.SourceID) {
 		// Chat capture was retired (§9.3, Decision 133): a capture increment still pending from before the switch is
@@ -570,6 +615,13 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 			return err
 		}
 		hint = h
+	}
+	// A subject version closed within the cooldown is not raised again (§9.3): before rules and the judge.
+	if x, err := s.closedRecently(ctx, ev); err != nil || x != nil {
+		if err != nil {
+			return err
+		}
+		return s.dispose(ctx, nil, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionIgnored, Reason: ClosedRecentlyReason, Suppressed: x})
 	}
 	if merr != nil {
 		return merr

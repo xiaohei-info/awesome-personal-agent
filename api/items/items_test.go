@@ -932,3 +932,70 @@ func TestDismissalsAndUndoOverHTTP(t *testing.T) {
 		t.Fatalf("back in proposals: %s", rec.Body)
 	}
 }
+
+// W29: a transition whose evidence is a list of references is closing by evidence (decision.close); a string evidence
+// is the note of an ordinary transition, as before.
+func TestTransitionWithEvidenceReferencesClosesByEvidence(t *testing.T) {
+	e := setup(t)
+	a := e.create(e.web, `{"kind":"task","title":"a","phase":"open"}`)
+	if rec := e.do("POST", "/v1/items/"+a.ID+"/transition", `{"to":"done","reason":"already_done","evidence":["not a reference"]}`, e.web); rec.Code != 400 {
+		t.Fatalf("a malformed reference = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/v1/items/"+a.ID+"/transition", `{"to":"done","reason":"already_done","evidence":["pr:o/r#7"]}`, e.web); rec.Code != 200 {
+		t.Fatalf("close by evidence = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.get(a.ID).Item; got.Phase != "done" {
+		t.Fatalf("phase = %s", got.Phase)
+	}
+	b := e.create(e.web, `{"kind":"task","title":"b","phase":"open"}`)
+	if rec := e.do("POST", "/v1/items/"+b.ID+"/transition", `{"to":"done","reason":"finished","evidence":"see the chat"}`, e.web); rec.Code != 200 {
+		t.Fatalf("an ordinary transition with a note = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Review Major #5: the response of closing by evidence carries its routing (as POST /items/{id}/ask does), so the
+// caller tells an automatic close from a question for the owner; the owner's own close is direct and has none.
+func TestCloseByEvidenceResponseCarriesRouting(t *testing.T) {
+	e := setup(t)
+	wrk := e.agent("agt_w", policy.DefaultCard())
+	body := `{"to":"done","reason":"already_done","evidence":["pr:o/r#7"]}`
+	type routedResp struct {
+		Routed     string `json:"routed"`
+		Class      string `json:"class"`
+		Choice     string `json:"choice"`
+		Via        string `json:"via"`
+		Phase      string `json:"phase"`
+		PersonOnly bool   `json:"person_only"`
+	}
+	asked := e.create(e.web, `{"kind":"task","title":"a","phase":"open"}`)
+	rec := e.do("POST", "/v1/items/"+asked.ID+"/transition", body, wrk)
+	var r routedResp
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &r) != nil || r.Routed != "asked" || r.Class != "owner.close" || r.Phase != "needs_input" || !r.PersonOnly {
+		t.Fatalf("asked close = %d %s", rec.Code, rec.Body)
+	}
+
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "test", func(p *policy.Policy) error {
+			p.Autonomy.Preset = policy.PresetRoutine
+			p.AgentCards["agt_w"] = policy.DefaultCard().With(policy.GroupDecide)
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	auto := e.create(e.web, `{"kind":"task","title":"b","phase":"open"}`)
+	rec = e.do("POST", "/v1/items/"+auto.ID+"/transition", body, wrk)
+	r = routedResp{}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &r) != nil || r.Routed != "auto" || r.Choice != "close" || r.Via != "autonomy" {
+		t.Fatalf("automatic close = %d %s", rec.Code, rec.Body)
+	}
+	if got := e.get(auto.ID).Item; got.Phase != "done" {
+		t.Fatalf("automatic close left %s", got.Phase)
+	}
+
+	own := e.create(e.web, `{"kind":"task","title":"c","phase":"open"}`)
+	if rec = e.do("POST", "/v1/items/"+own.ID+"/transition", body, e.web); rec.Code != 200 || strings.Contains(rec.Body.String(), `"routed"`) {
+		t.Fatalf("owner close = %d %s", rec.Code, rec.Body)
+	}
+}

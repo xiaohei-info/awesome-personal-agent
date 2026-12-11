@@ -178,23 +178,41 @@ func UsePermit(c *command.Ctx, id string, event int64) error {
 	return emitPermit(c, domain.EvPermitUsed, row)
 }
 
-// MatchPermit is the fact check (§7.2): the live granted permit of the flow for subject whose effect is one of effects
-// and whose version matches when both sides know it. Empty when there is none.
-func MatchPermit(tx *store.Tx, flow, subject string, effects []domain.AskClass, version string, now time.Time) (string, error) {
-	rows, err := queryPermits(tx, whereMatch, subject, PermitGranted, flow)
+// Outcomes of the source fact check (§7.2).
+const (
+	FactRecorded  = ""          // not checked: only a fact for the flow
+	FactUsed      = "used"      // a live permit covered the effect
+	FactViolation = "violation" // the owner's account did it without a permit
+)
+
+// MergeFact is a merge of a subject governed by a flow, as a source event reported it.
+type MergeFact struct {
+	Subject string // the correlation key of the subject on the flow
+	Version string // the merged subject version; empty when unknown
+	// ByOwner is true only when the merger is known and is the owner's account (a verified sender among the owner's
+	// identifiers); a merge by someone else, or by an unknown merger, is only a fact.
+	ByOwner bool
+}
+
+// CheckFact is the source fact check (§7.2) for a flow: a merge by the owner's account uses the flow's live granted
+// permit for the subject (merge_own or merge_external, versions equal when both are known) and otherwise is a violation;
+// a merge by someone else or by an unknown merger is not checked (nothing can tell them apart). It only reads: the
+// flow engine records the use or the violation in its step.
+func CheckFact(tx *store.Tx, flow string, f MergeFact, now time.Time) (outcome, permit string, err error) {
+	if !f.ByOwner || f.Subject == "" {
+		return FactRecorded, "", nil
+	}
+	rows, err := queryPermits(tx, whereMatch, f.Subject, PermitGranted, flow)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, p := range rows {
-		ok := false
-		for _, e := range effects {
-			ok = ok || p.Effect == e
-		}
-		if ok && p.Live(now) && (version == "" || p.Version == "" || p.Version == version) {
-			return p.ID, nil
+		merge := p.Effect == domain.ClassMergeOwn || p.Effect == domain.ClassMergeExternal
+		if merge && p.Live(now) && (f.Version == "" || p.Version == "" || p.Version == f.Version) {
+			return FactUsed, p.ID, nil
 		}
 	}
-	return "", nil
+	return FactViolation, "", nil
 }
 
 // FlowPermits returns the permits of a flow, newest first.

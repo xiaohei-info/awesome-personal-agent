@@ -23,7 +23,9 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	khealth "github.com/xiaohei-info/awesome-personal-agent/kernel/health"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
 	ksearch "github.com/xiaohei-info/awesome-personal-agent/kernel/search"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -105,12 +107,24 @@ type Report struct {
 	Signals []Signal `json:"signals"`
 	// Search 是检索的零命中统计（§7.1）：不是故障信号，不影响 healthy，供判断要不要加语义检索。
 	Search ksearch.Stats `json:"search"`
+	// Flows are the W29 rows of the health view (§15.2): flows without a wake guarantee and open flow violations count
+	// against healthy; quarantined source targets are a reminder; suppressed is a count, not an alert.
+	Flows FlowsView `json:"flows"`
+}
+
+// FlowsView is the flows part of GET /health.
+type FlowsView struct {
+	Unguaranteed []string                `json:"unguaranteed"`
+	Violations   []khealth.FlowViolation `json:"violations"`
+	Quarantined  []runner.TargetRow      `json:"quarantined"`
+	Suppressed   int                     `json:"suppressed"`
 }
 
 // Routes 返回健康路由分组，交给 core.Deps.Groups。ph 为空表示没有能力包加载器。
 // rejudge 是运行配置的自动重判窗口（unjudged_rejudge_days），只原样带进 unjudged_backlog 的 detail，0 表示关闭。
 func Routes(st *store.Store, q *delivery.Queue, ph khealth.PackHealth, stallAfter, rejudge time.Duration) core.RouteGroup {
-	h := &handlers{st: st, opts: khealth.Options{Deliveries: q, Packs: ph, DelegationStallAfter: stallAfter}, rejudgeDays: int(rejudge / (24 * time.Hour))}
+	h := &handlers{st: st, opts: khealth.Options{Deliveries: q, Packs: ph, DelegationStallAfter: stallAfter, Unguaranteed: flow.Missing},
+		rejudgeDays: int(rejudge / (24 * time.Hour))}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/health", Handler: h.get})
 	}
@@ -143,6 +157,14 @@ func (h *handlers) get(w http.ResponseWriter, r *http.Request, p *core.Principal
 	rep := build(v, h.rejudgeDays)
 	rep.Search = ss
 	return core.WriteJSON(w, http.StatusOK, rep)
+}
+
+// nonNil gives an empty list for nil, so detail lists are always arrays.
+func nonNil[T any](xs []T) []T {
+	if xs == nil {
+		return []T{}
+	}
+	return xs
 }
 
 func ids[T any](xs []T, id func(T) string) []string {
@@ -264,6 +286,8 @@ func build(v khealth.View, rejudgeDays int) Report {
 		warn(sig("clock_lag", len(v.ClockLags), "a timer fired 5 minutes or more after its scheduled time (including timers missed while the kernel was down); clears after an hour without lateness",
 			"health page; if it keeps happening, check host sleep and load", ids(v.ClockLags, func(l khealth.ClockLag) string { return l.Timer }))),
 	}}
+	rep.Flows = FlowsView{Unguaranteed: nonNil(v.FlowsUnguaranteed), Violations: nonNil(v.FlowViolations), Quarantined: nonNil(v.QuarantinedTargets),
+		Suppressed: v.Suppressed}
 	rep = withRejections(rep, v.PackRejections)
 	for i := range rep.Signals {
 		if rep.Signals[i].ID == "other_alerts" {

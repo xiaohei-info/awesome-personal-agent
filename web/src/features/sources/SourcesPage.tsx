@@ -15,6 +15,7 @@ import { BacklogFlow, IgnoreAll, inProgress, SourceBacklog, type Models } from "
 import { Ingests, Registration, Rejects, RestorePanel, WebhookKey } from "./Advanced";
 import { DefaultProject, Digest, HandlingMode } from "./Digest";
 import { TrustedSenders } from "./TrustedSenders";
+import { Targets } from "./Targets";
 import { Link, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { RecentMessages } from "./Recent";
 import { MessageTracePage } from "../trace/Trace";
@@ -139,6 +140,7 @@ function Detail({ source, createItem, rejudgeDays, add, rules, onChooseOutbound,
       {source.type === "webhook" && <WebhookKey source={source} />}
       <DefaultProject source={source} onSaved={onSaved} />
       <TrustedSenders source={source} add={add} />
+      <Targets source={source.id} />
       {rules && (
         <section role="region" aria-label={t.rulesHere}>
           <h4>{t.rulesHere}</h4>

@@ -92,6 +92,9 @@ type Page struct {
 type Error struct {
 	Exit int
 	Msg  string
+	// Code is the platform's reason in one word (such as PAGE_NOT_READY, or rate_limit), reported with a chat that
+	// could not be read (main document §9.2 source targets); empty when unknown.
+	Code string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -107,6 +110,18 @@ type Input struct {
 		To   string `json:"to"`
 	} `json:"window"`
 	CredentialsPath string `json:"credentials_path"`
+	// SkipTargets are the quarantined chats the kernel asks to leave out, ProbeTargets those of them to try once (§9.2).
+	SkipTargets  []string `json:"skip_targets"`
+	ProbeTargets []string `json:"probe_targets"`
+}
+
+// target is one chat's outcome in this run, reported beside the cursor (main document §9.2). The platform answers
+// PAGE_NOT_READY both for a dissolved group (or one the bot left) and for a page not ready yet, so a chat that cannot be
+// read is always transient with the platform's code; the kernel quarantines it after 3 in a row (Appendix D).
+type target struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Code   string `json:"code,omitempty"`
 }
 
 // Config is the registration's config. Without Chats the source reads every group the bot is in.
@@ -208,7 +223,7 @@ type missing struct {
 // Run executes one pull. On success stdout gets all events and then the cursor line; on failure stdout stays
 // empty and the diagnosis goes to stderr, so the cursor never moves past events that were not delivered.
 func Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, api API, now func() time.Time) int {
-	events, cursor, err := pull(ctx, stdin, stderr, api, now())
+	events, cursor, targets, err := pull(ctx, stdin, stderr, api, now())
 	if err != nil {
 		fmt.Fprintln(stderr, "feishu source:", err)
 		var e *Error
@@ -222,7 +237,11 @@ func Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, api API
 	for _, ev := range events {
 		_ = enc.Encode(ev)
 	}
-	_ = enc.Encode(map[string]string{"cursor": cursor})
+	last := map[string]any{"cursor": cursor}
+	if len(targets) > 0 {
+		last["targets"] = targets
+	}
+	_ = enc.Encode(last)
 	return ExitOK
 }
 
@@ -293,25 +312,25 @@ func parseWindow(name, v string) (time.Time, error) {
 }
 
 // pull reads the chats; warnings that do not stop the run (the bot's open_id is unknown) go to warn.
-func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now time.Time) ([]event, string, error) {
+func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now time.Time) ([]event, string, []target, error) {
 	var in Input
 	if err := json.NewDecoder(stdin).Decode(&in); err != nil {
-		return nil, "", &Error{Exit: ExitAuth, Msg: "bad input: " + err.Error()}
+		return nil, "", nil, &Error{Exit: ExitAuth, Msg: "bad input: " + err.Error()}
 	}
 	for _, id := range append(slices.Clone(in.Config.Chats), in.Config.ExcludeChats...) {
 		if !chatIDRe.MatchString(id) {
-			return nil, "", &Error{Exit: ExitAuth, Msg: fmt.Sprintf("bad chat id %q, want oc_…", id)}
+			return nil, "", nil, &Error{Exit: ExitAuth, Msg: fmt.Sprintf("bad chat id %q, want oc_…", id)}
 		}
 	}
 	saved := map[string]*stream{}
 	if in.Cursor != "" {
 		if err := json.Unmarshal([]byte(in.Cursor), &saved); err != nil {
-			return nil, "", &Error{Exit: ExitAuth, Msg: "bad cursor: " + err.Error()}
+			return nil, "", nil, &Error{Exit: ExitAuth, Msg: "bad cursor: " + err.Error()}
 		}
 	}
 	to, err := parseWindow("to", in.Window.To)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	if to.IsZero() {
 		to = now
@@ -319,7 +338,7 @@ func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now tim
 	to = to.UTC().Truncate(time.Millisecond)
 	from, err := parseWindow("from", in.Window.From)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	// A chat seen for the first time starts at the window start, or now: the history is not poured into the pipeline.
 	start := from.UTC().Truncate(time.Millisecond)
@@ -329,7 +348,7 @@ func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now tim
 
 	chats, err := api.Chats(ctx)
 	if err != nil {
-		return nil, "", fmt.Errorf("list chats: %w", err)
+		return nil, "", nil, fmt.Errorf("list chats: %w", err)
 	}
 	byID := map[string]Chat{}
 	for _, c := range chats {
@@ -341,7 +360,7 @@ func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now tim
 	if len(in.Config.Chats) > 0 {
 		for _, id := range in.Config.Chats {
 			if _, ok := byID[id]; !ok {
-				return nil, "", &Error{Exit: ExitAuth, Msg: fmt.Sprintf("chat %s is not among the groups the bot is in; add the bot to the group or remove it from config.chats", id)}
+				return nil, "", nil, &Error{Exit: ExitAuth, Msg: fmt.Sprintf("chat %s is not among the groups the bot is in; add the bot to the group or remove it from config.chats", id)}
 			}
 			ids = append(ids, id)
 		}
@@ -350,7 +369,10 @@ func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now tim
 			ids = append(ids, id)
 		}
 	}
-	ids = slices.DeleteFunc(ids, func(id string) bool { return slices.Contains(in.Config.ExcludeChats, id) })
+	ids = slices.DeleteFunc(ids, func(id string) bool {
+		quarantined := slices.Contains(in.SkipTargets, id) && !slices.Contains(in.ProbeTargets, id)
+		return slices.Contains(in.Config.ExcludeChats, id) || quarantined
+	})
 	sort.Strings(ids)
 	ids = slices.Compact(ids)
 
@@ -364,6 +386,7 @@ func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now tim
 
 	next := saved // chats not listed this time keep their position
 	var out []event
+	var targets []target
 	var bud budget
 	for _, id := range ids {
 		s := saved[id]
@@ -374,17 +397,29 @@ func pull(ctx context.Context, stdin io.Reader, warn io.Writer, api API, now tim
 		if bud.full() {
 			continue
 		}
+		before := *s
 		evs, err := sweep(ctx, api, byID[id], in.Config.IncludeBots, who, s, to, &bud)
-		if err != nil {
-			return nil, "", fmt.Errorf("chat %s: %w", id, err)
+		var e *Error
+		switch {
+		case err == nil:
+			targets = append(targets, target{ID: id, Status: "ok"})
+		case ctx.Err() == nil && errors.As(err, &e) && e.Exit == ExitTemporary && e.Code != "" && e.Code != rateLimit:
+			// The platform refused this chat's page with a reason (PAGE_NOT_READY for a dissolved group, one the bot
+			// left, or a page not ready yet): the others go on and the kernel counts it (§9.2). Nothing of it is kept.
+			fmt.Fprintf(warn, "feishu source: chat %s: %v\n", id, err)
+			*s = before
+			targets = append(targets, target{ID: id, Status: "transient", Code: e.Code})
+			continue
+		default: // auth, rate limit, network or an unreadable message: the run fails and is retried as before
+			return nil, "", nil, fmt.Errorf("chat %s: %w", id, err)
 		}
 		out = append(out, evs...)
 	}
 	cursor, err := json.Marshal(next)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	return out, string(cursor), nil
+	return out, string(cursor), targets, nil
 }
 
 // sweep reads a chat from s.At forward, oldest first, while the run's budget allows, and advances s.

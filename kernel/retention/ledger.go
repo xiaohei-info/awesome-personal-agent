@@ -10,7 +10,9 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -44,6 +46,8 @@ func (s *Service) expireRecords(ctx context.Context, rep *Report) error {
 			return direct.ExpireResults(tx, now.Add(-DirectResultRetention))
 		}},
 		{"AGENTS.md renders", &rep.Renders, agentsmd.PruneRenders},
+		{"closure fingerprints", &rep.Closures, func(tx *store.Tx) (int64, error) { return items.ExpireClosures(tx, now.Add(-items.ClosureRetention)) }},
+		{"source targets", &rep.Targets, func(tx *store.Tx) (int64, error) { return runner.ExpireTargets(tx, now.Add(-runner.TargetOKRetention)) }},
 	}
 	var errs []error
 	for _, st := range steps {

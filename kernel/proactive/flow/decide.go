@@ -66,6 +66,9 @@ type decider struct {
 	acts  []Action
 	// settled are permits answered in this step: the facts still show them asked.
 	settled map[string]bool
+	// preempted is set when a violation replaced the flow's question in this step: an answer read in the same batch
+	// was given to the replaced question and is not applied to the violation.
+	preempted bool
 }
 
 func (d *decider) st() *State { return &d.s.State }
@@ -123,8 +126,11 @@ func (d *decider) signal(sig Signal) {
 		return
 	}
 	if d.paused() { // A1: while paused, child outcomes and facts are only recorded (they are read again on resume)
-		if sig.Kind == SigFact {
+		switch sig.Kind {
+		case SigFact: // the fact check still runs: the merge happened, and the cursor does not replay it on resume
 			d.fact(sig, true)
+		case SigAnswered: // the owner's answer to the flow's question applies; the hold stays
+			d.answeredHeld(sig)
 		}
 		return
 	}
@@ -418,25 +424,42 @@ func (d *decider) fact(sig Signal, onlyRecord bool) {
 		}
 		st.Subject = v
 	}
-	if onlyRecord {
-		return
-	}
-	if sig.Detail["owner_merge"] == "1" { // A5: an effect by the owner's account is checked against permits
+	if sig.Detail["owner_merge"] == "1" { // A5: an effect by the owner's account is checked against permits, paused or not
 		if p := sig.Detail["permit"]; p != "" {
 			d.act(Action{Kind: ActPermitUse, Permit: p, Event: sig.Ev})
 		} else {
-			if d.inFlight() {
-				d.closeTurn("violation")
-			}
-			d.act(Action{Kind: ActViolation, Event: sig.Ev, Params: map[string]string{"subject": sig.Detail["key"], "event": strconv.FormatInt(sig.Ev, 10)}})
-			d.handBack(domain.AskFlowViolation, map[string]string{"subject": sig.Detail["key"], "event": strconv.FormatInt(sig.Ev, 10)})
+			d.violation(sig)
 			return
 		}
+	}
+	if onlyRecord {
+		return
 	}
 	if w := st.Wait; w != nil && w.Kind == WaitFact && w.Fact != nil && w.Fact.Type == sig.Detail["type"] &&
 		(w.Fact.Key == "" || w.Fact.Key == sig.Detail["key"]) && !d.inFlight() {
 		d.wake()
 	}
+}
+
+// violation records an effect by the owner's account without a permit (A5): the turn in flight is closed and the flow
+// is handed back with flow_violation at once. The violation preempts the question the flow had open (a decision, a
+// permit or another hand-back): that question is dropped, not queued, because an answer starts a new generation and
+// what still needs the owner comes back by itself (a permit still asked through C5, a kernel hand-back is level
+// triggered, a turn raises its decision again). An open flow_violation question stands; a further violation is only
+// recorded.
+func (d *decider) violation(sig Signal) {
+	params := map[string]string{"subject": sig.Detail["key"], "event": strconv.FormatInt(sig.Ev, 10)}
+	if d.inFlight() {
+		d.closeTurn("violation")
+	}
+	d.act(Action{Kind: ActViolation, Event: sig.Ev, Params: params})
+	st := d.st()
+	if a := st.Asked; a != nil && a.Code == domain.AskFlowViolation {
+		return
+	}
+	st.Asked = nil
+	d.preempted = true
+	d.putAsk(handBackPending(domain.AskFlowViolation, params))
 }
 
 // runEnded handles a turn run that settled, or a wake turn that ended, without a result (A7).
@@ -488,7 +511,7 @@ func (d *decider) runEnded(sig Signal) {
 func (d *decider) answered(sig Signal) {
 	st := d.st()
 	q := st.Asked
-	if q == nil {
+	if q == nil || d.preempted { // an answer read with this step was given to the question the violation replaced
 		return
 	}
 	st.Asked = nil
@@ -515,6 +538,21 @@ func (d *decider) answered(sig Signal) {
 		}
 	case FromHandBack:
 		d.handBackAnswer(q, choice, text)
+	}
+}
+
+// answeredHeld applies an answer to the flow's question while the owner holds the flow (A1): the answer decides as
+// it would (a new generation, a permit settled, the flow ended), and the flow stays held, waiting, until the owner
+// resumes it. Otherwise the answered flow would sit open with nothing to wake it.
+func (d *decider) answeredHeld(sig Signal) {
+	st := d.st()
+	hold := st.Wait
+	if st.Asked == nil || d.preempted {
+		return
+	}
+	d.answered(sig)
+	if !d.phase.Terminal() {
+		st.Wait, d.phase = hold, domain.PhaseWaiting
 	}
 }
 
@@ -679,7 +717,11 @@ func (d *decider) startTurn(t Turn) {
 
 // handBack hands the flow back to the owner with a kernel code (person-only, §6.2 of the W29 design).
 func (d *decider) handBack(code domain.AskCode, params map[string]string) {
-	d.ask(Pending{Origin: FromHandBack, Code: code, Question: handBackQuestion(code), Options: handBackOptions(code), FreeText: true, Params: params})
+	d.ask(handBackPending(code, params))
+}
+
+func handBackPending(code domain.AskCode, params map[string]string) Pending {
+	return Pending{Origin: FromHandBack, Code: code, Question: handBackQuestion(code), Options: handBackOptions(code), FreeText: true, Params: params}
 }
 
 // ask puts a question on the flow, or queues it behind the one already asked (C5).

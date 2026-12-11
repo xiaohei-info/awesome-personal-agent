@@ -58,7 +58,7 @@ func Routes(x *command.Executor, st *store.Store, staleAfter ...func() time.Dura
 		r.Handle(core.Route{Method: "GET", Path: "/items/{id}", Handler: h.get})
 		r.Handle(core.Route{Method: "POST", Path: "/items", Handler: h.write("item.create", "", http.StatusCreated)})
 		r.Handle(core.Route{Method: "PATCH", Path: "/items/{id}", Handler: h.write("item.update", "id", http.StatusOK)})
-		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/transition", Handler: h.write("item.transition", "id", http.StatusOK)})
+		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/transition", Handler: h.writeWith(transitionCommand, "id", http.StatusOK)})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/relations", Handler: h.write("item.relate", "from", http.StatusOK)})
 		r.Handle(core.Route{Method: "POST", Path: "/items/{id}/correlation-keys", Handler: h.write("item.relate", "from", http.StatusOK)})
 		r.Handle(core.Route{Method: "DELETE", Path: "/items/{id}/correlation-keys", Handler: h.write("item.relate", "from", http.StatusOK)})
@@ -580,6 +580,15 @@ func commentCommand(body map[string]json.RawMessage) string {
 	return "item.progress"
 }
 
+// transitionCommand picks the command of a phase change: a body whose evidence is a list of references is closing by
+// evidence (decision.close, routed as owner.close, W29); anything else is item.transition.
+func transitionCommand(body map[string]json.RawMessage) string {
+	if raw, ok := body["evidence"]; ok && len(raw) > 0 && raw[0] == '[' {
+		return "decision.close"
+	}
+	return "item.transition"
+}
+
 // writeWith 同 write，命令由请求体决定。
 func (h *handlers) writeWith(cmdOf func(map[string]json.RawMessage) string, pathKey string, status int, extra ...func(r *http.Request, id string, out map[string]any) error) core.Handler {
 	return func(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
@@ -634,6 +643,9 @@ func (h *handlers) writeWith(cmdOf func(map[string]json.RawMessage) string, path
 		if len(out.Items) > 0 {
 			resp["items"] = out.Items
 		}
+		if err := withRouted(res.Value, resp); err != nil {
+			return err
+		}
 		if !res.Replayed { // 重放时"最后一条"可能已是别的进展，不附
 			for _, f := range extra {
 				if err := f(r, out.ID, resp); err != nil {
@@ -643,6 +655,24 @@ func (h *handlers) writeWith(cmdOf func(map[string]json.RawMessage) string, path
 		}
 		return core.WriteJSON(w, status, resp)
 	}
+}
+
+// routedKeys are the fields of a routed decision's result (decisions.Routed, §7.2).
+var routedKeys = []string{"routed", "class", "choice", "via", "basis", "phase", "person_only"}
+
+// withRouted copies the routing of a command routed as an ask class (closing by evidence, W29) into the response, as
+// POST /items/{id}/ask gives it: whether it was settled at once (auto) or went to the owner (asked, needs_input).
+func withRouted(value json.RawMessage, resp map[string]any) error {
+	var v map[string]json.RawMessage
+	if err := json.Unmarshal(value, &v); err != nil || v["routed"] == nil {
+		return err
+	}
+	for _, k := range routedKeys {
+		if x, ok := v[k]; ok {
+			resp[k] = x
+		}
+	}
+	return nil
 }
 
 // withComment 在发言的响应里附上刚追加的那条（附录 B.2）。

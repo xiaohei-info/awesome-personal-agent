@@ -39,6 +39,13 @@ describe("取值词表", () => {
     expect(container).toHaveTextContent("Needs you");
   });
 
+  it("按证据结案的问题写明结案去向与原因码（close_evidence）", () => {
+    const p = { to: "dropped", reason: "duplicate", evidence: "pr:o/r#7" };
+    expect(vocab.zh.askCode.close_evidence(p)).toBe("按证据结案（放弃）吗？原因：重复。证据：pr:o/r#7");
+    expect(vocab.en.askCode.close_evidence({ ...p, to: "done", reason: "already_done" })).toBe("Close this item as done on the evidence given? Reason: already done. Evidence: pr:o/r#7");
+    expect(vocab.en.askCode.close_evidence({ ...p, reason: "new_code" })).toContain("Reason: new_code.");
+  });
+
   it("Pick：选项文字是名字，提交的是 ID", async () => {
     let got = "";
     render(<Pick k="perm" label="档位" value="read" onChange={(v) => (got = v)} />);
