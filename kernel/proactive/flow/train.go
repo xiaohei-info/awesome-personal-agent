@@ -204,6 +204,9 @@ func readTrain(tx *store.Tx, project string) (trainFlows, error) {
 			t.station = append(t.station, f)
 			t.since[f.ID] = w.Since
 		case w != nil && w.Kind == WaitTrain:
+		case f.Phase == domain.PhaseReview || w != nil && w.Kind == WaitHold:
+			// Not in flight: a delivery left for the owner's acceptance, or held by the owner, does not keep the
+			// project from being quiet (it would hold every later member to max_wait_hours).
 		case delivers(sp.Graph):
 			t.inFlight = true
 		}
@@ -338,6 +341,9 @@ func (s *Service) depart(c *command.Ctx, p domain.Project, cfg domain.ReleaseTra
 
 type trainIn struct {
 	Project string `json:"project"`
+	// Fired is true when the project's train timer fired (quiet has lasted); the maintenance scan recomputes with false,
+	// so it keeps the start of quiet the timer holds instead of ending the quiet window.
+	Fired bool `json:"fired,omitempty"`
 }
 
 // trainSpec is the internal command flow.train: recompute a project's release train (its timer fired, or the
@@ -357,7 +363,7 @@ func (s *Service) trainSpec() command.Spec {
 		Apply: func(c *command.Ctx) (any, error) {
 			var v trainIn
 			_ = decode(c.Input, &v)
-			return map[string]any{"project": v.Project}, s.recompute(c, v.Project, true)
+			return map[string]any{"project": v.Project}, s.recompute(c, v.Project, v.Fired)
 		}}
 }
 

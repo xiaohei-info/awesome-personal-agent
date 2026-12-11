@@ -2,6 +2,7 @@ package flow
 
 import (
 	"testing"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
@@ -57,5 +58,59 @@ func TestCase2ASmallChangeHeldAtMerge(t *testing.T) {
 	e.sync()
 	if tn := e.current(x); tn.Step != "merge" || tn.Executor != "impl" {
 		t.Fatalf("after the answer: %+v", tn)
+	}
+}
+
+// timer fires.
+func TestTrainScanKeepsQuietWindow(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	e.boarded(x)
+	due := e.now.Add(30 * time.Minute)
+	for range 3 {
+		e.now = e.now.Add(5 * time.Minute)
+		if err := e.f.Scan(bg); err != nil {
+			t.Fatal(err)
+		}
+		e.sync()
+		if rs := e.releases(proj); len(rs) != 0 {
+			t.Fatalf("the scan departed the train inside the quiet window at %v", e.now)
+		}
+		if at, ok := e.timerAt(TrainTimerID(proj)); !ok || !at.Equal(due) {
+			t.Fatalf("the scan moved the train timer: %v %v, want %v", at, ok, due)
+		}
+	}
+	e.tick(15 * time.Minute)
+	if rs := e.releases(proj); len(rs) != 1 || e.spec(rs[0]).Train.Reason != DepartQuiet {
+		t.Fatalf("no departure when the timer fired: %v", rs)
+	}
+}
+
+// member departs after the quiet window, not after max_wait_hours.
+func TestTrainQuietWithDeliveryInReviewOrHeld(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	e.boarded(x)
+	e.tick(30 * time.Minute)
+	r := e.releases(proj)[0]
+	e.must(ownerID, "decision.answer", map[string]any{"id": r, "choice": "yes"})
+	e.sync()
+	e.play(r, "deploy", Result{Conclusion: ResAdvance})
+	e.play(r, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(r, "publish", Result{Conclusion: ResAdvance})
+	if p := e.item(x).Phase; p != domain.PhaseReview {
+		t.Fatalf("member after the release: %s", p)
+	}
+	held := e.projectItem(proj, "held")
+	e.startPlaybook(held, "change-delivery")
+	e.must(ownerID, "flow.pause", map[string]any{"id": held})
+	e.sync()
+	x2 := e.projectItem(proj, "x2")
+	e.startPlaybook(x2, "change-delivery")
+	e.boarded(x2)
+	if at, ok := e.timerAt(TrainTimerID(proj)); !ok || !at.Equal(e.now.Add(30*time.Minute)) {
+		t.Fatalf("train timer %v %v, want the quiet window %v", at, ok, e.now.Add(30*time.Minute))
 	}
 }

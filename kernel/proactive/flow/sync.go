@@ -87,7 +87,7 @@ func (s *Service) sync(ctx context.Context) error {
 			}
 		}
 		for _, p := range trains {
-			if err := s.Train(ctx, p); err != nil && ctx.Err() == nil {
+			if err := s.Train(ctx, p, true); err != nil && ctx.Err() == nil {
 				s.fail(err)
 			}
 		}
@@ -182,9 +182,10 @@ func trainFired(e domain.Event) string {
 	return p.Train
 }
 
-// Train recomputes a project's release train as the flow engine (its timer fired; the maintenance scan).
-func (s *Service) Train(ctx context.Context, project string) error {
-	b, err := json.Marshal(trainIn{Project: project})
+// Train recomputes a project's release train as the flow engine: fired when its timer fired, not when the maintenance
+// scan recomputes it.
+func (s *Service) Train(ctx context.Context, project string, fired bool) error {
+	b, err := json.Marshal(trainIn{Project: project, Fired: fired})
 	if err != nil {
 		return err
 	}

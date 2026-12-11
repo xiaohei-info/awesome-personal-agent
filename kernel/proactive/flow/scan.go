@@ -185,7 +185,7 @@ func (s *Service) Scan(ctx context.Context) error {
 		return err
 	}
 	for _, p := range ps { // the release trains are recomputed too (§4.8)
-		if err := s.Train(ctx, p); err != nil && ctx.Err() == nil {
+		if err := s.Train(ctx, p, false); err != nil && ctx.Err() == nil {
 			s.fail(err)
 		}
 	}
