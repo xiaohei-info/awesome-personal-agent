@@ -7,7 +7,7 @@ import { PageHead } from "../../app/page";
 import { isMaterialId } from "../../app/relations";
 import { AttachedMessages } from "../attached-messages";
 import { BriefBody } from "../briefs/BriefBody";
-import { GoalCard, PromoteGoal, promotable } from "./Goal";
+import { FlowCard, isFlow } from "./Flow";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
 import { strings } from "./strings";
@@ -15,7 +15,7 @@ import { Pick, Val, useLabel } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { EntityPick, ItemPick, useItemTitle, useNamed, useNames } from "../../app/names";
 import { ViewTable, useViews } from "./TypeViews";
-import { QuestionCard, useAnswer, type AskerInfo, type DecisionItem } from "../decisions/DecisionsPage";
+import { QuestionCard, useAnswer, type Answer, type AskerInfo, type DecisionItem } from "../decisions/DecisionsPage";
 import { TraceView, type TraceData } from "../trace/Trace";
 import { useRaw } from "../../app/raw";
 import { useRunning, type RunSnapshot } from "../../app/running";
@@ -480,7 +480,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   const path = "/items/" + encodeURIComponent(id);
   const ifMatch = { "If-Match": String(item.version) };
 
-  const answer = async (iid: string, body: { choice: string } | { text: string }) => {
+  const answer = async (iid: string, body: Answer) => {
     const ok = await post(iid, body);
     await reload().catch(() => undefined);
     return ok;
@@ -520,7 +520,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           )}
           {item.phase !== "proposed" && <PhaseActions key={"p" + item.version} item={item} onSubmit={(b) => act(() => api.post(path + "/transition", b, ifMatch))} />}
 
-          {item.kind === "goal" && <ErrorBoundary resetKey={item.version}><GoalCard item={item} linked={d.linked} onChanged={reload} /></ErrorBoundary>}
+          {isFlow(item) && <ErrorBoundary resetKey={item.version}><FlowCard item={item} onChanged={reload} /></ErrorBoundary>}
 
           {/* 正文：编辑时用编辑框替换正文，不并排两份 */}
           {editing ? (
@@ -618,7 +618,6 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
             {item.tags?.length ? <><dt>{t.dims.tag}</dt><dd>{item.tags.map((x) => "#" + x).join(" ")}</dd></> : null}
           </dl>
           {item.kind !== "brief" && <ScheduleBlock item={item} path={path} onSaved={reload} />}
-          {promotable(item) && <PromoteGoal key={"g" + item.version} item={item} onDone={reload} />}
           <RunSide item={item} last={lastRun} />
           {item.phase !== "dropped" && (
             <div className="actions" aria-label={t.delFor(item.title)} role="group">

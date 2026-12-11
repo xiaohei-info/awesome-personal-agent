@@ -786,3 +786,13 @@ func TestResumeMaterialsDefuseTheTitle(t *testing.T) {
 		t.Fatalf("resume prompt:\n%s", prompt)
 	}
 }
+
+// A choice that carries the owner's note (decision.answer takes both on a question that allows free text) is resumed
+// with both: the option and its label, then the note.
+func TestAnswerTextChoiceWithNote(t *testing.T) {
+	a := &domain.Ask{AskInput: domain.AskInput{Question: "q", Options: []domain.AskOption{{ID: "change_executor", Label: "L"}}, FreeText: true},
+		Resolution: &domain.Resolution{Choice: "change_executor", Text: "rev2"}}
+	if got := answerText(a); !strings.HasPrefix(got, "change_executor") || !strings.Contains(got, "L") || !strings.HasSuffix(got, "rev2") {
+		t.Fatalf("answer = %q", got)
+	}
+}

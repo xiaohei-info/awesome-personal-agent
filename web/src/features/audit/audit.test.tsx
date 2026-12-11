@@ -198,4 +198,34 @@ describe("诊断 › 操作记录 › 替你定的", () => {
     await waitFor(() => expect(posts).toEqual([{ url: "/v1/items/itm_c/revert", body: { event: 21 } }]));
     expect(screen.queryByRole("form")).toBeNull();
   });
+  it("自动发的效果许可也在列：写明效果与对象，撤回走 permit.revoke；已发生的不给按钮", async () => {
+    const posts: { url: string; body: unknown }[] = [];
+    const impl = (async (url: string, init: RequestInit = {}) => {
+      const u = new URL(url, "http://x");
+      if ((init.method ?? "GET") === "POST") {
+        posts.push({ url: u.pathname, body: JSON.parse(String(init.body)) });
+        return json(200, { ok: true });
+      }
+      if (u.pathname === "/v1/decisions/autonomous") return json(200, { entries: [
+        { seq: 0, at: "2030-01-02T00:00:00Z", kind: "permit", item: "itm_f", title: "回复评审", class: "notify_external", choice: "", permit: "pmt_a",
+          subject: "chat:thread:t1", basis: { preset: "routine", layer: "preset", policy_version: 41 }, state: "active" },
+        { seq: 0, at: "2030-01-01T00:00:00Z", kind: "permit", item: "itm_f", title: "回复评审", class: "merge_own", choice: "", permit: "pmt_b",
+          subject: "o/r#1", basis: { preset: "routine", layer: "preset", policy_version: 41 }, state: "happened" },
+      ] });
+      if (u.pathname === "/v1/audit/activity") return json(200, { entries: [] });
+      if (u.pathname === "/v1/projects") return json(200, { projects: [] });
+      return json(404, { code: "not_found", why: "no such route", next: "" });
+    }) as unknown as typeof fetch;
+    mount(impl, "/audit?view=autonomy");
+    const r = within(await screen.findByRole("list", { name: "替你定的" }));
+    const live = within(r.getByTestId("autonomous-pmt_a"));
+    expect(live.getByText(/在正在处理的 PR 与群线程里回复 · 许可对 chat:thread:t1 做这件事/)).toBeInTheDocument();
+    expect(live.getByRole("link", { name: "回复评审" })).toHaveAttribute("href", "/items/itm_f");
+    const used = within(r.getByTestId("autonomous-pmt_b"));
+    expect(used.getByText("按预设 · 约定版本 41 · 已发生，撤不回")).toBeInTheDocument();
+    expect(used.queryByRole("button", { name: "撤回" })).toBeNull();
+    await userEvent.click(live.getByRole("button", { name: "撤回" }));
+    await userEvent.click(live.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(posts).toEqual([{ url: "/v1/permits/pmt_a/revoke", body: {} }]));
+  });
 });

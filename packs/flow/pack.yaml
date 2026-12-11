@@ -1,0 +1,3 @@
+name: flow
+version: 1.0.0
+description: 流程推进器的说明模板：协调者回合协议 coordinator-turn（一回合读什么、怎样用 apa flow report 交回合结果、带类别提问、用 apa flow permit 申请效果许可、用 --parent <流程事项> 派活）。不含种类与规则（回合种类 flow_turn 是内核种类），不声明模式、命令或脚本

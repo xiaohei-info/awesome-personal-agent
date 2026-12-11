@@ -128,7 +128,29 @@ const (
 	// (resolved_via work) or a row the autonomy policy makes automatic (resolved_via autonomy, listed in Decided for you and
 	// revertible with item.revert). It is an item event: the payload is the item snapshot (before is the pending question)
 	// plus routed {class, choice, via, basis}.
-	EvDecisionRouted  = "decision.routed"
+	EvDecisionRouted = "decision.routed"
+	// Flow lifecycle (§7.3, W29): the object is the flow item; turn events carry turn, no, gen, executor and key; payloads
+	// carry only what changed.
+	EvFlowStarted      = "flow.started"
+	EvFlowTurnStarted  = "flow.turn_started"
+	EvFlowTurnReported = "flow.turn_reported"
+	EvFlowTurnEnded    = "flow.turn_ended"
+	EvFlowWaiting      = "flow.waiting"
+	EvFlowHandedBack   = "flow.handed_back"
+	EvFlowViolation    = "flow.violation"
+	EvFlowFinished     = "flow.finished"
+	EvFlowPaused       = "flow.paused"
+	EvFlowResumed      = "flow.resumed"
+	EvFlowStopped      = "flow.stopped"
+	EvFlowUpdated      = "flow.updated"
+	EvFlowTimerFired   = "flow.timer_fired"
+	EvFlowMigrated     = "flow.migrated"
+	// Effect permits (§7.2, W29): the object is the flow item; payload permit, effect, subject, version, via.
+	EvPermitGranted   = "permit.granted"
+	EvPermitAsked     = "permit.asked"
+	EvPermitDenied    = "permit.denied"
+	EvPermitUsed      = "permit.used"
+	EvPermitRevoked   = "permit.revoked"
 	EvSourceFailed    = "source.failed"
 	EvImportCompleted = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
 	EvHealthAlert     = "health.alert"
@@ -160,7 +182,10 @@ var RegisteredEventTypes = []string{
 	EvAuthLogin, EvAuthLoginLocked, EvAuthPasswordChanged, EvAuthSessionRevoked,
 	EvItemProgressAdded, EvProposalAttached, EvImportCompleted,
 	EvRunStopped, EvRunSteered, EvRunSteerDelivered, EvRunReattached,
+	EvFlowStarted, EvFlowTurnStarted, EvFlowTurnReported, EvFlowTurnEnded, EvFlowWaiting, EvFlowHandedBack, EvFlowViolation,
+	EvFlowFinished, EvFlowPaused, EvFlowResumed, EvFlowStopped, EvFlowUpdated, EvFlowTimerFired, EvFlowMigrated,
 	EvDecisionRouted,
+	EvPermitGranted, EvPermitAsked, EvPermitDenied, EvPermitUsed, EvPermitRevoked,
 }
 
 var registered = func() map[string]bool {

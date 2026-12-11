@@ -16,6 +16,8 @@ const (
 	ExitProcess  = "process"
 	ExitDigest   = "digest"
 	ExitAlert    = "alert"
+	// ExitStartFlow makes the event a flow item (C.5, W29); an action rule: it acts only in mode auto.
+	ExitStartFlow = "start_flow"
 )
 
 // Exit 返回规则的出口：省略取 proposed。包校验已保证取值在枚举内。

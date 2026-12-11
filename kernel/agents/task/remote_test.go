@@ -8,14 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -104,37 +100,6 @@ func TestRemoteScheduleRunReportsThroughTheKernel(t *testing.T) {
 	})
 	if qerr != nil || digested != 1 {
 		t.Fatalf("a valid remote brief marks its digest: %d %v", digested, qerr)
-	}
-}
-
-// A round of a goal run on another machine folds into the goal like a local one: the kernel writes the round's
-// result, closes it, and the goal's state follows (§7.3).
-func TestRemoteGoalRoundFoldsIntoGoal(t *testing.T) {
-	e := setup(t)
-	if err := goal.Register(e.x, func(_ command.Commit, err error) { e.errs <- err }); err != nil {
-		t.Fatal(err)
-	}
-	far := e.remote("hr", `{"outcome":"done","summary":"stars up","spec":{"status":"120 stars\nup 20","progressed":true}}`)
-	e.setDailyExecutor(far)
-	round, ins := e.goalRound()
-	if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(round, ins)); err != nil {
-		t.Fatal(err)
-	}
-	res := e.waitResult()
-	if p := read(t, filepath.Join(e.runs, res.Run.ID, "prompt.seen")); !strings.Contains(p, "GOAL-BACKGROUND") {
-		t.Fatalf("the remote prompt carries the goal: %s", p)
-	}
-	if it := e.item(round); it.Phase != domain.PhaseDone {
-		t.Fatalf("round %s", it.Phase)
-	}
-	var parent string
-	_ = e.st.View(bg, func(tx *store.Tx) (err error) { parent, _, err = items.ParentOf(tx, round); return })
-	g := e.item(parent)
-	var spec struct {
-		State struct{ Status, Round string } `json:"state"`
-	}
-	if json.Unmarshal(g.Spec, &spec) != nil || spec.State.Round != round || g.Summary != "120 stars" {
-		t.Fatalf("goal state: %s %q", g.Spec, g.Summary)
 	}
 }
 
@@ -229,41 +194,6 @@ func TestRemoteMaterialOverBudgetHoldsTheDigest(t *testing.T) {
 			evs := e.agentEvents(out.Item)
 			if len(evs) == 0 || json.Unmarshal(evs[len(evs)-1].Payload, &p) != nil || strings.Join(p.Cut, ",") != c.cut || marked != c.marked {
 				t.Fatalf("digest marked %d (want %d), material_cut %v (want %s)", marked, c.marked, p.Cut, c.cut)
-			}
-		})
-	}
-}
-
-// A goal round on another machine that returned a report missing a declared field goes to the owner as is: running it
-// again would not fill the field. Only a run that returned no report is retried like one that wrote nothing back.
-func TestRemoteGoalRoundRetriesOnlyAMissingReport(t *testing.T) {
-	for _, c := range []struct {
-		name, report string
-		retried      bool
-	}{
-		{"incomplete report", `{"outcome":"done","summary":"looked","spec":{"progressed":true}}`, false},
-		{"no report", `nothing structured here`, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			e := setup(t)
-			if err := goal.Register(e.x, func(_ command.Commit, err error) { e.errs <- err }); err != nil {
-				t.Fatal(err)
-			}
-			e.setDailyExecutor(e.remote("hr", c.report))
-			round, ins := e.goalRound()
-			if err := e.svc.CallAgent(AgentOptions{})(bg, e.goalCall(round, ins)); err != nil {
-				t.Fatal(err)
-			}
-			e.waitResult()
-			fired := 0
-			for _, ev := range e.eventsOfType(instances.EvFired) {
-				if ev.Object == ins {
-					fired++
-				}
-			}
-			it := e.item(round)
-			if c.retried && (it.Phase != domain.PhaseDropped || fired != 1) || !c.retried && (it.Phase != domain.PhaseNeedsInput || fired != 0) {
-				t.Fatalf("round %s, schedule fired %d times", it.Phase, fired)
 			}
 		})
 	}

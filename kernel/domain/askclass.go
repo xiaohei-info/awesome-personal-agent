@@ -86,4 +86,5 @@ func ClassRequired(why string) *Error {
 
 // PersonOnly reports whether the unresolved question a is answered only by the owner in person (§14.3): its class is a
 // row of the autonomy policy, so it was routed to the owner. An Agent cannot answer it even with "Decide for me" open.
-func (a Ask) PersonOnly() bool { return a.Resolution == nil && a.Class.Row() }
+// Questions the flow engine puts to the owner (ask codes flow_*) are person-only as well.
+func (a Ask) PersonOnly() bool { return a.Resolution == nil && (a.Class.Row() || a.Code.Flow()) }

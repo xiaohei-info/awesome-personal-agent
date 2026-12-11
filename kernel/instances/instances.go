@@ -163,9 +163,6 @@ func (s *svc) check(tx *store.Tx, in Instance) error {
 	if json.Unmarshal(in.Params, &ins) == nil && utf8.RuneCountInString(ins.Instruction) > packs.MaxInstructionRunes {
 		return invalid(fmt.Sprintf("instruction is longer than %d characters", packs.MaxInstructionRunes))
 	}
-	if err := checkGoal(tx, in); err != nil {
-		return err
-	}
 	if in.Project != "" {
 		if _, err := projects.Get(tx, in.Project); err != nil {
 			if isCode(err, domain.CodeNotFound) {
@@ -177,17 +174,9 @@ func (s *svc) check(tx *store.Tx, in Instance) error {
 	return nil
 }
 
-// GoalOf returns the goal item a schedule is bound to (instance parameter goal, §7.3, Appendix C.10); empty when
-// the parameter is absent. Any pack may declare it; the kernel only reads this one key.
-func GoalOf(params json.RawMessage) string {
-	var p struct {
-		Goal string `json:"goal"`
-	}
-	_ = json.Unmarshal(params, &p)
-	return p.Goal
-}
-
-// ForGoal returns the schedules bound to goal, enabled or not.
+// ForGoal returns the schedules whose parameter goal names goal, enabled or not. It is read only: schedules are no
+// longer bound to goals (W29, §7.3); the one-time migration of goals to flows reads it to move a watch goal's
+// cadence into spec.flow.cadence and turn the schedule off (§16.5). Removed with the migration code.
 func ForGoal(tx *store.Tx, goal string) ([]Instance, error) {
 	all, err := List(tx)
 	if err != nil {
@@ -195,74 +184,14 @@ func ForGoal(tx *store.Tx, goal string) ([]Instance, error) {
 	}
 	var out []Instance
 	for _, in := range all {
-		if GoalOf(in.Params) == goal {
+		var p struct {
+			Goal string `json:"goal"`
+		}
+		if json.Unmarshal(in.Params, &p) == nil && p.Goal == goal {
 			out = append(out, in)
 		}
 	}
 	return out, nil
-}
-
-// checkGoal: a schedule bound to a goal points to an existing, unfinished goal item, belongs to the goal's project,
-// and is the only schedule of that goal, so each period creates at most one round under it.
-func checkGoal(tx *store.Tx, in Instance) error {
-	goal := GoalOf(in.Params)
-	if goal == "" {
-		return nil
-	}
-	it, err := items.Get(tx, goal)
-	if isCode(err, domain.CodeNotFound) {
-		return invalid("goal " + goal + " does not exist")
-	}
-	if err != nil {
-		return err
-	}
-	switch {
-	case it.Kind != domain.KindGoal:
-		return invalid("item " + goal + " is not a goal; promote it first (item.promote)")
-	case it.Phase.Terminal():
-		return domain.NewError(domain.CodeConflict, "goal "+goal+" has ended", "reopen the goal before scheduling its follow-ups")
-	case in.Project != it.Project:
-		return invalid("a goal's schedule belongs to the goal's project " + it.Project)
-	}
-	if in.Pack == "goal" {
-		var gs struct {
-			Mode string `json:"mode"`
-		}
-		_ = json.Unmarshal(it.Spec, &gs)
-		if gs.Mode != "drive" {
-			if s, ok, _ := schedule(in.Params); !ok || len(bytes.TrimSpace([]byte(s))) == 0 {
-				return invalid("schedule is required for a watch-mode goal")
-			}
-		}
-	}
-	others, err := ForGoal(tx, goal)
-	if err != nil {
-		return err
-	}
-	for _, o := range others {
-		if o.ID != in.ID {
-			return domain.NewError(domain.CodeConflict, "goal "+goal+" already has schedule "+o.ID, "change that schedule instead of adding another")
-		}
-	}
-	return nil
-}
-
-// withGoalProject fills the project of a goal-bound schedule from its goal when the caller did not give one.
-func withGoalProject(tx *store.Tx, in *Instance) {
-	if goal := GoalOf(in.Params); goal != "" && in.Project == "" {
-		if it, err := items.Get(tx, goal); err == nil {
-			in.Project = it.Project
-		}
-	}
-}
-
-// alignGoalProject sets the project of a goal-bound schedule to the goal's current project.
-func alignGoalProject(tx *store.Tx, in *Instance) {
-	if goal := GoalOf(in.Params); goal != "" {
-		if it, err := items.Get(tx, goal); err == nil {
-			in.Project = it.Project
-		}
-	}
 }
 
 // plan 把 params.schedule 译成 Timer 的形状：Go 时长（如 "24h"）或 5 段 cron 是周期定时，从 now 起算；
@@ -359,115 +288,16 @@ type ref struct {
 
 // Register 在命令执行器上登记实例命令。四条都按 manage_source 授权（§14.3）：本人与 delegate 可，
 // worker、observer、运行身份不可；ext 与 webhook 凭据默认不能调用。
-// It also subscribes to item commits: when a goal ends (done or dropped), its enabled schedules are turned off
-// through instance.toggle, which cancels their timers (§7.3). onError receives failures of that step; nil drops them.
-func Register(x *command.Executor, p Packs, onError ...func(command.Commit, error)) error {
+func Register(x *command.Executor, p Packs) error {
 	s := &svc{packs: p}
 	for _, sp := range []command.Spec{s.create(), s.update(), s.toggle(), s.run()} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}
 	}
-	x.OnCommit(func(c command.Commit) {
-		if !goalEnders[c.Command] && !goalMovers[c.Command] || c.Object == "" {
-			return
-		}
-		var err error
-		if goalEnders[c.Command] {
-			err = StopEndedGoal(context.Background(), x, c.Object)
-		}
-		if goalMovers[c.Command] {
-			err = errors.Join(err, SyncGoalProject(context.Background(), x, c.Object))
-		}
-		if err != nil {
-			for _, f := range onError {
-				f(c, err)
-			}
-		}
-	})
 	return nil
 }
 
-// goalEnders are the commands whose commit can leave a goal done or dropped.
-// item.revert can take the goal kind away (undoing the promotion) and purge.object removes the goal; both leave
-// its schedules without a goal, so they are turned off too.
-var goalEnders = map[string]bool{"item.transition": true, "decision.answer": true, "item.revert": true, "purge.object": true}
-
-// goalMovers are the commands whose commit can move a goal to another project.
-var goalMovers = map[string]bool{"item.update": true, "item.revert": true}
-
-// SyncGoalProject moves the schedules of item to the item's project when it is an unfinished goal that has moved,
-// so the schedule's rounds, tuning and resume keep working. A finished goal's schedules are aligned when resumed.
-func SyncGoalProject(ctx context.Context, x *command.Executor, item string) error {
-	var stale []string
-	var project string
-	if err := x.Store().View(ctx, func(tx *store.Tx) error {
-		it, err := items.Get(tx, item)
-		if isCode(err, domain.CodeNotFound) || (err == nil && (it.Kind != domain.KindGoal || it.Phase.Terminal())) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		project = it.Project
-		ins, err := ForGoal(tx, item)
-		for _, in := range ins {
-			if in.Project != project {
-				stale = append(stale, in.ID)
-			}
-		}
-		return err
-	}); err != nil {
-		return err
-	}
-	var errs []error
-	for _, id := range stale {
-		raw, _ := json.Marshal(map[string]any{"id": id, "project": project})
-		_, err := x.Do(ctx, command.Request{Identity: goalStopper, Command: "instance.update", Input: raw,
-			Chain: command.Chain{Mode: command.ChainKeep, From: item}})
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
-}
-
-// goalStopper is the kernel identity that turns off a finished goal's schedules.
-var goalStopper = command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:instances", Via: domain.ViaClock}, Level: authz.LevelDelegate}
-
-// ReasonGoalEnded is the reason recorded on instance.toggled when a schedule stops because its goal ended.
-const ReasonGoalEnded = "goal ended"
-
-// StopEndedGoal turns off the enabled schedules of item when it is a goal that has ended; otherwise it does nothing.
-// Turning a schedule off cancels its timer; reopening the goal does not turn it back on (the owner resumes it).
-func StopEndedGoal(ctx context.Context, x *command.Executor, item string) error {
-	var stop []string
-	if err := x.Store().View(ctx, func(tx *store.Tx) error {
-		it, err := items.Get(tx, item)
-		if err != nil && !isCode(err, domain.CodeNotFound) {
-			return err
-		}
-		// A goal that is still active keeps its schedules; one that ended, is no longer a goal or is gone does not.
-		if err == nil && it.Kind == domain.KindGoal && !it.Phase.Terminal() {
-			return nil
-		}
-		ins, err := ForGoal(tx, item)
-		for _, in := range ins {
-			if in.Enabled {
-				stop = append(stop, in.ID)
-			}
-		}
-		return err
-	}); err != nil {
-		return err
-	}
-	var errs []error
-	for _, id := range stop {
-		raw, _ := json.Marshal(map[string]any{"id": id, "enabled": false, "reason": ReasonGoalEnded})
-		_, err := x.Do(ctx, command.Request{Identity: goalStopper, Command: "instance.toggle", Input: raw,
-			Chain: command.Chain{Mode: command.ChainKeep, From: item}})
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
-}
 
 func existing(tx *store.Tx, id string) (authz.Object, error) {
 	if id == "" {
@@ -531,14 +361,11 @@ func (s *svc) create() command.Spec {
 			if len(bytes.TrimSpace(v.Params)) == 0 {
 				return invalid("params is required")
 			}
-			in := instance(o.ID, v)
-			withGoalProject(tx, &in)
-			return s.check(tx, in)
+			return s.check(tx, instance(o.ID, v))
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
 			in := instance(c.Object.ID, v)
-			withGoalProject(c.Tx, &in)
 			if err := save(c.Tx, in); err != nil {
 				return nil, err
 			}
@@ -570,10 +397,7 @@ func (s *svc) update() command.Spec {
 		}
 		if v.Project != nil {
 			in.Project = *v.Project
-		} else {
-			alignGoalProject(tx, &in) // the goal may have moved since the schedule was saved
 		}
-		withGoalProject(tx, &in)
 		return in, nil
 	}
 	return command.Spec{Name: "instance.update", Action: authz.ActionManageSource, Group: authz.GroupRules, GroupFor: agentTier, Page: "/briefs/schedule",
@@ -636,15 +460,6 @@ func (s *svc) toggle() command.Spec {
 			}
 			return existing(tx, v.ID)
 		},
-		Validate: func(tx *store.Tx, o authz.Object, raw json.RawMessage) error {
-			v, _ := parse(raw)
-			in, err := Get(tx, o.ID)
-			if err != nil || !*v.Enabled || in.Enabled {
-				return err
-			}
-			alignGoalProject(tx, &in) // Apply aligns it, so a goal that moved while finished does not block the resume
-			return checkGoal(tx, in) // resuming a goal's schedule needs the goal to be unfinished
-		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
 			in, err := Get(c.Tx, v.ID)
@@ -655,9 +470,6 @@ func (s *svc) toggle() command.Spec {
 				return ref{in.ID}, nil // 状态没变：不重排 Timer，周期不被重置
 			}
 			in.Enabled = *v.Enabled
-			if in.Enabled {
-				alignGoalProject(c.Tx, &in) // the goal may have moved while it was finished
-			}
 			if err := save(c.Tx, in); err != nil {
 				return nil, err
 			}

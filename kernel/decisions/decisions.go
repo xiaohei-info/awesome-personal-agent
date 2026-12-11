@@ -80,13 +80,13 @@ type ref struct {
 	ID string `json:"id"`
 }
 
-// Register 在命令执行器上登记 decision.request、decision.answer、proposal.accept、proposal.dismiss。
+// Register 在命令执行器上登记 decision.request、decision.answer、proposal.accept、proposal.dismiss 与 permit.revoke（效果许可，W29）。
 //
 // 档位（§14.3）：提交决策请求是一档；回答、接受、丢弃是二档，AGENTS.md 漂移问题的回答是 3a（改以后同步写进仓库的内容）。
 // observer 得到 4（范围外）。
 func Register(x *command.Executor) error {
 	for _, sp := range []command.Spec{request(), answer(), proposal("proposal.accept", domain.PhaseOpen, "proposal accepted"),
-		proposal("proposal.dismiss", domain.PhaseDropped, "proposal dismissed")} {
+		proposal("proposal.dismiss", domain.PhaseDropped, "proposal dismissed"), revokePermit()} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}
@@ -146,6 +146,13 @@ func request() command.Spec {
 			if v.Ask.Class != "" && !v.Ask.Class.Valid() {
 				return classRequired("ask.class " + string(v.Ask.Class) + " is not an ask class")
 			}
+			// A flow item and its turns take only work-internal classes: their phase belongs to the flow engine, other
+			// questions go through the turn result (conclusion decide) (§6.14 item 25, §7.2).
+			if (items.ActiveFlow(it) || it.Kind == domain.KindFlowTurn && !it.Phase.Terminal()) && !v.Ask.Class.Work() {
+				e := domain.NewError(domain.CodeConflict, "questions on a flow or its turn take only work-internal classes", "report conclusion=decide with the decision in the turn result (apa flow report)")
+				e.Reason = ReasonFlowOwned
+				return e
+			}
 			switch it.Phase {
 			case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseReview: // 待验收时也能问：问题比"等你验收"更具体
 			case domain.PhaseNeedsInput:
@@ -177,6 +184,9 @@ func request() command.Spec {
 			return settleRouted(c, v, r)
 		}}
 }
+
+// ReasonFlowOwned is the reason of the refusal of a non-work question on a flow or its turn (exit code 6, §7.2).
+const ReasonFlowOwned = "flow_owned"
 
 // classRequired 是缺类别或类别未知（§7.2）：退出码 6，原因 class_required。
 func classRequired(why string) error { return domain.ClassRequired(why) }
@@ -295,9 +305,6 @@ func checkAsk(a domain.AskInput, it domain.Item) error {
 	if e := domain.CheckAsk(a); e != nil { // 问题的最小语义：至少两个真实选项或允许写别的想法（§6.14 第 20 条）
 		return e
 	}
-	if a.Class.Work() && len(a.Options) == 0 { // a work-internal class is always decided by an option, never asked (§7.2)
-		return invalid("a work-internal ask class needs options: it is decided at once with the recommended option, else the first")
-	}
 	ids := map[string]bool{}
 	for _, o := range a.Options {
 		ids[o.ID] = true
@@ -385,8 +392,8 @@ func resolve(it domain.Item, v answerIn) (domain.Phase, error) {
 		return "", conflict("the decision was already resolved or is not waiting for an answer", "read the item's ask.resolution; the first answer stands")
 	}
 	switch {
-	case v.Choice != "" && v.Text != "":
-		return "", invalid("give either choice or text, not both")
+	case v.Choice != "" && v.Text != "" && !it.Ask.FreeText: // where the owner may write, a choice may carry a note (§7.2)
+		return "", invalid("give either choice or text, not both: this decision does not accept free text")
 	case v.Choice == "" && blank(v.Text):
 		return "", invalid("choice or text is required")
 	case v.Choice != "":
@@ -626,4 +633,45 @@ func HandleTimer(_ *store.Tx, c clock.Command) error {
 		return invalid("timer " + c.TimerID + " is not a decision timeout")
 	}
 	return nil
+}
+
+// RecordRouted records, in the caller's transaction, a decision a flow turn's class settled (§7.2, W29): the turn item
+// keeps its phase and gets the decided question as its ask, recorded as decision.routed like an ask settled by its
+// class (an automatic row is listed in Decided for you and revertible: before is the question as the owner would have
+// got it). It bumps the item's version itself (the flow step is not the turn's command).
+func RecordRouted(c *command.Ctx, item string, ask domain.AskInput, r Routed) error {
+	op := OpRoutedWork
+	if r.Via == ViaAutonomy {
+		op = OpRoutedAutonomy
+	}
+	before, it, _, err := items.Revise(c.Tx, item, op, c.Now(), func(it *domain.Item) error {
+		res := domain.Resolution{Choice: r.Choice, ResolvedVia: r.Via, AnsweredBy: r.Via, ResolvedAt: c.Now()}
+		it.Ask = &domain.Ask{AskInput: ask, Resolution: &res}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	pending := before
+	pending.Ask, pending.Phase, pending.WaitingOn = &domain.Ask{AskInput: ask}, domain.PhaseNeedsInput, nil
+	snap, err := items.Snapshot(op, pending, it)
+	if err != nil {
+		return err
+	}
+	var p map[string]json.RawMessage
+	if err := json.Unmarshal(snap, &p); err != nil {
+		return err
+	}
+	if p["routed"], err = json.Marshal(r); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, item); err != nil {
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvDecisionRouted, Object: item, Reason: "decided by ask class " + string(r.Class), Payload: payload, ResolvedVia: r.Via})
+	return err
 }

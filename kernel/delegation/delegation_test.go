@@ -296,27 +296,34 @@ func TestParentReopensOnlyWhenAllChildrenTerminal(t *testing.T) {
 	e.consistent(t)
 }
 
-// A goal is followed up over many rounds: when its delegated items end it goes back to open, not to review,
-// whether they finished or not (§6.3, §7.5).
-func TestGoalParentReturnsToOpenNotReview(t *testing.T) {
+// The phase of an active flow belongs to the flow engine (§6.14 item 25): delegating under it does not move it to
+// waiting, and its delegated items ending does not hand it back to review.
+func TestFlowParentKeepsItsPhase(t *testing.T) {
 	e := setup(t)
-	g := e.id(t, e.must(t, owner, "item.create", map[string]any{"kind": "goal", "title": "promote", "phase": "open", "spec": map[string]any{"watch": "stars"}}))
-	a := e.delegate(t, e.as("DEL"), g, workHost)
-	if got := e.item(t, g); got.Phase != domain.PhaseWaiting {
-		t.Fatalf("goal after delegating = %+v", got)
+	f := e.id(t, e.must(t, owner, "item.create", map[string]any{"kind": "task", "title": "flow", "phase": "open"}))
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, _, snap, err := items.Revise(tx, f, "flow.start", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), func(it *domain.Item) error {
+			it.Spec = json.RawMessage(`{"flow":{"v":1,"driver":"coordinator","coordinator":"x"}}`)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := command.Bump(tx, f); err != nil {
+			return err
+		}
+		_, err = eventlog.Append(tx, domain.Event{Type: domain.EvItemUpdated, Object: f, Actor: owner.Actor, Payload: snap, At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := e.delegate(t, e.as("DEL"), f, workHost)
+	if got := e.item(t, f); got.Phase != domain.PhaseOpen {
+		t.Fatalf("flow after delegating = %+v", got)
 	}
 	e.must(t, e.as("WRK"), "delegate.report", rep(a, "done", Evidence{Link: "https://x/1"}))
-	got := e.item(t, g)
-	if got.Phase != domain.PhaseOpen || got.WaitingOn != nil {
-		t.Fatalf("goal after its delegated item ended = %+v", got)
-	}
-	if evs := e.events(t); evs[len(evs)-1].Reason != ReasonGoalContinues {
-		t.Fatalf("reason = %q", evs[len(evs)-1].Reason)
-	}
-	b := e.delegate(t, e.as("DEL"), g, workHost)
-	e.must(t, owner, "item.transition", map[string]any{"id": b, "to": "dropped", "reason": "not needed"})
-	if got := e.item(t, g); got.Phase != domain.PhaseOpen {
-		t.Fatalf("goal after a dropped delegated item = %+v", got)
+	if got := e.item(t, f); got.Phase != domain.PhaseOpen {
+		t.Fatalf("flow after its delegated item ended = %+v", got)
 	}
 	e.consistent(t)
 }

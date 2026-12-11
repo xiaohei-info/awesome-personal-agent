@@ -11,7 +11,6 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -99,18 +98,6 @@ func (e *Engine) createItem(ctx context.Context, c Call) error {
 		if f.Project != "" {
 			in["project"] = f.Project
 		}
-		// A schedule bound to a goal creates this period's round under the goal (§7.3): titled after the goal,
-		// linked by a parent relation. The engine skipped the period already when the goal is not active.
-		goal := instances.GoalOf(f.Params)
-		if goal != "" {
-			var g domain.Item
-			if err := e.o.Store.View(ctx, func(tx *store.Tx) (err error) { g, err = items.Get(tx, goal); return }); err != nil {
-				return err
-			}
-			if !hasTitle(f) {
-				in["title"] = g.Title + " · " + f.Due.In(scheduleLoc(f)).Format("2006-01-02 15:04")
-			}
-		}
 		res, err := c.Do("item.create", in)
 		if err != nil {
 			return err
@@ -121,11 +108,7 @@ func (e *Engine) createItem(ctx context.Context, c Call) error {
 		if err := json.Unmarshal(res.Value, &out); err != nil {
 			return err
 		}
-		if err := c.bind(out.ID); err != nil || goal == "" {
-			return err
-		}
-		_, err = c.Do("item.relate", map[string]any{"from": out.ID, "to": goal, "type": domain.RelParent, "reason": "rule " + c.Rule + ": round of goal"})
-		return err
+		return c.bind(out.ID)
 	}
 	if c.Item != nil {
 		title = c.Item.Title
@@ -172,14 +155,6 @@ func instanceTitle(f *Fired) string {
 		return strings.ReplaceAll(p.Title, "{date}", f.Due.In(time.Local).Format("2006-01-02"))
 	}
 	return cmp.Or(map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}[f.Pack].String(), f.Pack) + " " + f.Due.In(scheduleLoc(f)).Format("2006-01-02 15:04")
-}
-
-func hasTitle(f *Fired) bool {
-	var p struct {
-		Title string `json:"title"`
-	}
-	_ = json.Unmarshal(f.Params, &p)
-	return strings.TrimSpace(p.Title) != ""
 }
 
 // scheduleLoc 是实例定时的时区（CRON_TZ），没有时本机时区。

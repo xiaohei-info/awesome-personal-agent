@@ -204,6 +204,21 @@
         "id": "apa_source_attach",
         "name": "Attach Source Event",
         "description": "Attach a source event to an existing open item."
+      },
+      {
+        "id": "apa_flow_report",
+        "name": "Report Flow Turn",
+        "description": "Report the result of a flow turn (required at the end of every turn)."
+      },
+      {
+        "id": "apa_flow_permit",
+        "name": "Ask Flow Permit",
+        "description": "Ask for a permit before an outward effect in a flow turn."
+      },
+      {
+        "id": "apa_flow_show",
+        "name": "Show Flow",
+        "description": "Read a flow: phase, budget, waits, turns and permits."
       }
     ],
     "configuration": {

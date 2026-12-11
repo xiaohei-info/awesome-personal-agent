@@ -21,7 +21,7 @@ import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { MECHS, checkHandle, executor, resumeHint } from "./dispatch.mjs";
 import { readMaterials } from "./materials.mjs";
 import { PLUGIN_TOOL_PREFIX, checkToolAccess, runDirs } from "./headless.mjs";
-import { CLI_TOOLS, EXIT23, REASON, flags, schema } from "./tool_defs.mjs";
+import { CLI_TOOLS, EXIT23, FLOW_REPORT, REASON, flags, schema } from "./tool_defs.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
@@ -284,6 +284,12 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
     return execCli(argv, ctx, { stdin: String(a.content) });
   }
 
+  /** `apa flow report <turn> --file -`: the turn result goes on stdin, never into a temp file. */
+  function flowReport(a, ctx) {
+    if (!a.turn || !a.result || typeof a.result !== "object" || Array.isArray(a.result)) return refuse("turn and result (an object) are required");
+    return execCli(["flow", "report", String(a.turn), "--file", "-"], ctx, { stdin: JSON.stringify(a.result) });
+  }
+
   /** `apa proposals apply`: --recommended, or a disposal list on stdin (--file -), never a temp file. */
   function proposalsApply(a, ctx) {
     const { actions } = a;
@@ -497,6 +503,7 @@ export function createToolbox({ runApaFn = runApa, baseEnv = process.env, config
         ["item"],
         itemHistory,
       ),
+      apa_flow_report: tool(FLOW_REPORT, { turn: str("Turn item id"), result: { type: "object", description: "The turn result" } }, ["turn", "result"], flowReport),
       apa_declare_headless: tool(
         "Submit this host's headless-run declaration to the ledger (apa declare); it takes effect after the owner confirms in Web.",
         {},

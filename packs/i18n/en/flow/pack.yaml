@@ -1,0 +1,3 @@
+name: flow
+version: 1.0.0
+description: "Templates of the flow engine: the coordinator turn protocol coordinator-turn (what a turn reads, how it reports with apa flow report, asks with a class, requests effect permits with apa flow permit, and dispatches with --parent <flow item>). No kinds and no rules (the turn kind flow_turn is a kernel kind); declares no mode, commands or scripts"

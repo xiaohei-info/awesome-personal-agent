@@ -1,0 +1,419 @@
+// Package flow is the flow engine of Proactive (design §7.3, W29, Decision 138): it moves flows forward one turn at a
+// time. A flow is an item with spec.flow. This package holds the pure state machine (Decide), the internal command
+// flow.step that applies one decision in one write transaction, the signal intake (a cursor over the live event log,
+// woken after each commit), its timers, the maintenance scan with the wake-guarantee check (Guarantee), the
+// deterministic turn brief and the one-time migration of goals.
+//
+// It does not judge whether to ask (Decisions does, through the effective autonomy values it is handed), starts no
+// process (turns are queued through the one launch path of background runs and started by the outcall invoker after
+// commit), and writes other modules' data only through their in-transaction functions (items.Revise, items.Create,
+// decisions.Permit…). No kernel package imports it except the assembly and its own API and CLI entries.
+package flow
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+)
+
+// Driver is how a flow decides its next step.
+type Driver string
+
+const (
+	DriverCoordinator Driver = "coordinator" // one coordinator executor decides each next step itself
+	DriverPlaybook    Driver = "playbook"    // a closed graph of steps declared by a pack (S5, Appendix C.6a)
+)
+
+// StepTurn is the only step of a coordinator flow.
+const StepTurn = "turn"
+
+// Conclusion is the verdict of a turn result.
+type Conclusion string
+
+const (
+	ResAdvance Conclusion = "advance"
+	ResAgain   Conclusion = "again"
+	ResDone    Conclusion = "done"
+	ResWait    Conclusion = "wait"
+	ResDecide  Conclusion = "decide"
+	ResFail    Conclusion = "fail"
+)
+
+// Kernel bounds and defaults (§7.3, Appendix C.6a).
+const (
+	DefaultMaxTurns    = 20
+	DefaultMaxAgain    = 3
+	DefaultMaxIdle     = 2
+	DefaultMaxParallel = 3
+	MaxTurnsCap        = 100
+	MaxAgainCap        = 10
+	MaxParallelCap     = 8
+	// MaxTransientRetries is how many times a turn whose run failed transiently is started again.
+	MaxTransientRetries = 2
+	// MoreTurns is what answering "more turns" on a budget hand-back grants.
+	MoreTurns = 5
+)
+
+// Wait limits of waits the kernel does not govern (§6.14 item 24, §7.3).
+const (
+	ChildrenWait = 24 * time.Hour
+	FactWait     = 7 * 24 * time.Hour
+	TimeWaitMax  = 30 * 24 * time.Hour
+	CoalesceWait = 30 * time.Second
+)
+
+// Size limits (§3.2, §3.3 of the W29 design).
+const (
+	MaxSpecBytes   = 16 << 10
+	MaxResultBytes = 64 << 10
+	MaxSummary     = 4000
+)
+
+// Budget is spec.flow.budget. Zero MaxIdle never hands back on idle turns (coordinator flows with a cadence only).
+type Budget struct {
+	MaxTurns       int        `json:"max_turns"`
+	MaxAgain       int        `json:"max_again"`
+	MaxIdle        int        `json:"max_idle"`
+	MaxParallel    int        `json:"max_parallel"`
+	Deadline       *time.Time `json:"deadline,omitempty"`
+	TurnTimeoutSec int        `json:"turn_timeout_sec,omitempty"`
+}
+
+// Launch holds the coordinator turn options.
+type Launch struct {
+	ReuseSession bool   `json:"reuse_session,omitempty"`
+	CwdMode      string `json:"cwd_mode,omitempty"`
+	Session      string `json:"session,omitempty"` // a session a migrated goal left, offered to the first turn
+}
+
+// Spec is spec.flow.
+type Spec struct {
+	V           int               `json:"v"`
+	Driver      Driver            `json:"driver"`
+	Playbook    string            `json:"playbook,omitempty"`
+	Pack        string            `json:"pack,omitempty"`
+	Coordinator string            `json:"coordinator,omitempty"`
+	Until       string            `json:"until,omitempty"`
+	Cadence     string            `json:"cadence,omitempty"`
+	Requires    []string          `json:"requires,omitempty"`
+	Budget      Budget            `json:"budget"`
+	Autonomy    map[string]string `json:"autonomy,omitempty"`
+	Launch      Launch            `json:"launch,omitzero"`
+	// Origin is rule when a rule started the flow: reaching done does not wait for the owner's acceptance.
+	Origin     string `json:"origin,omitempty"`
+	ParentFlow string `json:"parent_flow,omitempty"`
+	Unit       string `json:"unit,omitempty"`
+	State      State  `json:"state"`
+}
+
+// State is spec.flow.state, written by the flow engine only.
+type State struct {
+	Step    string `json:"step"`
+	Gen     int    `json:"gen"`
+	Seq     int    `json:"seq"`
+	Subject string `json:"subject_version,omitempty"` // the subject's current version (source fact version)
+	Turn    *Turn  `json:"turn,omitempty"`
+	// Counters
+	Turns        int            `json:"turns"`
+	Idle         int            `json:"idle"`
+	Again        map[string]int `json:"again,omitempty"`
+	GrantedTurns int            `json:"granted_turns,omitempty"`
+	Wait         *WaitState     `json:"wait,omitempty"`
+	// Asked is the question on the flow item now; Pending are the ones waiting for it to be answered (one at a time).
+	Asked        *Pending               `json:"asked,omitempty"`
+	Pending      []Pending              `json:"pending,omitempty"`
+	Fingerprints map[string]Fingerprint `json:"fingerprints,omitempty"`
+	Delivered    []string               `json:"delivered,omitempty"`
+	Permits      []string               `json:"permits,omitempty"`
+	// Decided are decisions taken since the last turn started (routed or answered); the next brief carries them.
+	Decided []Decided `json:"decided,omitempty"`
+	Last    *Last     `json:"last,omitempty"`
+}
+
+// Turn is the current turn.
+type Turn struct {
+	ID         string `json:"id"`
+	No         int    `json:"no"`
+	Gen        int    `json:"gen"`
+	Step       string `json:"step"`
+	Executor   string `json:"executor"`
+	Retries    int    `json:"retries,omitempty"`
+	Supplement bool   `json:"supplement,omitempty"`
+	Run        string `json:"run,omitempty"`
+}
+
+// Wait kinds.
+const (
+	WaitChildren = "children"
+	WaitFact     = "fact"
+	WaitTime     = "time"
+	WaitCadence  = "cadence"
+	WaitCoalesce = "coalesce"
+	WaitHold     = "hold"
+)
+
+// WaitState is spec.flow.state.wait.
+type WaitState struct {
+	Kind     string     `json:"kind"`
+	Since    time.Time  `json:"since"`
+	Until    *time.Time `json:"until,omitempty"`
+	Children []string   `json:"children,omitempty"` // snapshot of the child tasks unfinished when the wait began
+	Mode     string     `json:"mode,omitempty"`     // all | any
+	Fact     *FactKey   `json:"fact,omitempty"`
+}
+
+// FactKey names an awaited source fact: its event type and, optionally, a correlation key.
+type FactKey struct {
+	Type string `json:"type"`
+	Key  string `json:"key,omitempty"`
+}
+
+// Origins of a pending question.
+const (
+	FromDecision = "decision"  // a turn concluded decide and the class asks the owner
+	FromPermit   = "permit"    // flow permit returned asked
+	FromHandBack = "hand_back" // the kernel hands the flow back
+)
+
+// Pending is a question for the owner on the flow item.
+type Pending struct {
+	Origin    string             `json:"origin"`
+	Code      domain.AskCode     `json:"code"`
+	Class     domain.AskClass    `json:"class,omitempty"`
+	Question  string             `json:"question"`
+	Options   []domain.AskOption `json:"options,omitempty"`
+	Recommend string             `json:"recommend,omitempty"`
+	FreeText  bool               `json:"free_text,omitempty"`
+	Params    map[string]string  `json:"params,omitempty"`
+	Permit    string             `json:"permit,omitempty"`
+}
+
+// Fingerprint is the state of one blocker fingerprint <step>/<finding id>.
+type Fingerprint struct {
+	Open   bool `json:"open,omitempty"`
+	Closed bool `json:"closed,omitempty"` // it was closed once
+}
+
+// Decided is one decision taken for the flow without a turn (routed automatically or answered by the owner).
+type Decided struct {
+	Class    domain.AskClass `json:"class,omitempty"`
+	Code     domain.AskCode  `json:"code,omitempty"`
+	Question string          `json:"question,omitempty"`
+	Choice   string          `json:"choice,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	Via      string          `json:"via"`
+	Permit   string          `json:"permit,omitempty"`
+}
+
+// Last is the latest turn conclusion.
+type Last struct {
+	Conclusion Conclusion `json:"conclusion"`
+	Turn       string     `json:"turn"`
+	At         time.Time  `json:"at"`
+}
+
+// ---- turn result (flow.report) ----
+
+// Result is the turn result contract (§7.3): spec.result of a turn.
+type Result struct {
+	Conclusion   Conclusion  `json:"conclusion"`
+	Summary      string      `json:"summary"`
+	Findings     []Finding   `json:"findings,omitempty"`
+	Change       *Change     `json:"change,omitempty"`
+	Wait         *ResultWait `json:"wait,omitempty"`
+	Decision     *Decision   `json:"decision,omitempty"`
+	Progress     Progress    `json:"progress"`
+	Verification string      `json:"verification,omitempty"`
+	Units        []Unit      `json:"units,omitempty"`
+	Evidence     []string    `json:"evidence,omitempty"`
+}
+
+// Finding is one review finding.
+type Finding struct {
+	ID       string `json:"id"`
+	Severity string `json:"severity"` // blocker | important | nit | design_gap
+	Evidence string `json:"evidence,omitempty"`
+	Status   string `json:"status"` // open | fixed | wontfix
+}
+
+// Change is what a turn changed.
+type Change struct {
+	Files          int      `json:"files"`
+	Additions      int      `json:"additions"`
+	Deletions      int      `json:"deletions"`
+	Paths          []string `json:"paths,omitempty"`
+	AffectsRuntime bool     `json:"affects_runtime,omitempty"`
+}
+
+// ResultWait is what a turn waits for: child tasks (all or any), a source fact, or a time.
+type ResultWait struct {
+	Children string     `json:"children,omitempty"`
+	Fact     *FactKey   `json:"fact,omitempty"`
+	Until    *time.Time `json:"until,omitempty"`
+}
+
+// Decision is a pending decision of a turn; it is routed by its class (§7.2).
+type Decision struct {
+	Class     domain.AskClass    `json:"class"`
+	Question  string             `json:"question"`
+	Options   []domain.AskOption `json:"options,omitempty"`
+	Recommend string             `json:"recommend,omitempty"`
+	FreeText  bool               `json:"free_text,omitempty"`
+}
+
+// Progress says whether the turn moved the work and what it did.
+type Progress struct {
+	Progressed bool     `json:"progressed"`
+	Actions    []string `json:"actions,omitempty"`
+}
+
+// Unit is one planned unit (playbook planning steps, S5).
+type Unit struct {
+	ID    string   `json:"id"`
+	Title string   `json:"title"`
+	Brief string   `json:"brief,omitempty"`
+	Deps  []string `json:"deps,omitempty"`
+}
+
+// ---- signals ----
+
+// SignalKind is what happened to a flow.
+type SignalKind string
+
+const (
+	SigStart     SignalKind = "start"      // flow.start was recorded
+	SigReported  SignalKind = "reported"   // a turn wrote its result
+	SigTurnEnded SignalKind = "turn_ended" // the harness says a wake turn ended
+	SigRunEnded  SignalKind = "run_ended"  // a turn's run settled; Detail outcome
+	SigChild     SignalKind = "child"      // a child task ended
+	SigAnswered  SignalKind = "answered"   // the flow's question was answered; Detail choice, text
+	SigTimer     SignalKind = "timer"      // the flow's timer fired; Detail until
+	SigFact      SignalKind = "fact"       // a source event attached to the flow; Detail type, key, subject_version, owner_merge, permit, event
+	SigSubflow   SignalKind = "subflow"    // a unit subflow ended (playbooks, S5)
+	SigTrain     SignalKind = "train"      // the release the flow rode ended (playbooks, S5)
+	SigOwnerEdit SignalKind = "owner_edit" // the owner changed until, the budget or overrides; Detail field
+	SigControl   SignalKind = "control"    // Detail op: pause | resume | stop
+	SigScan      SignalKind = "scan"       // the maintenance scan found no wake guarantee
+)
+
+// Run outcomes of SigRunEnded (Detail outcome).
+const (
+	OutcomeExited    = "exited"
+	OutcomeTransient = "failed_transient"
+	OutcomeFailed    = "failed"
+	OutcomeTimeout   = "timeout"
+	OutcomeStopped   = "stopped"
+)
+
+// Signal is one signal for one flow. Field names avoid the kernel-maintained input keys (it travels in flow.step's input).
+type Signal struct {
+	Kind   SignalKind        `json:"kind"`
+	Ref    string            `json:"ref,omitempty"`
+	Ev     int64             `json:"ev,omitempty"`
+	Detail map[string]string `json:"detail,omitempty"`
+}
+
+// ---- actions ----
+
+// ActionKind is what one step does.
+type ActionKind string
+
+const (
+	ActStartTurn ActionKind = "start_turn" // create the turn item and queue its run
+	ActCloseTurn ActionKind = "close_turn" // move a turn item to dropped (its run, if any, is stopped by the item ending)
+	ActWait      ActionKind = "wait"       // move to waiting; arm the flow timer when the wait has a limit
+	ActRoute     ActionKind = "route"      // record a decision the class or the autonomy policy settles
+	ActAsk       ActionKind = "ask"        // put a question (decision, permit, hand-back) on the flow item
+	ActHandBack  ActionKind = "hand_back"  // the flow is handed back (an ask with a kernel code); recorded as flow.handed_back
+	ActPause     ActionKind = "pause"      // hold the flow (owner pause, or a violation)
+	ActResume    ActionKind = "resume"     // the owner resumed
+	ActFinish    ActionKind = "finish"     // to review or done; flow.finished
+	ActDrop      ActionKind = "drop"       // to dropped; flow.stopped
+	ActPermitUse ActionKind = "permit_use" // a source fact used a granted permit
+	ActPermitSet ActionKind = "permit_set" // the owner answered a permit question
+	ActViolation ActionKind = "violation"  // an owner effect happened without a permit
+	ActNewGen    ActionKind = "new_gen"    // the generation advanced; Reason says why
+)
+
+// Action is one thing a step does. Key is <flow>:<gen>:<seq>:<kind>[:<i>], recorded on the event it writes.
+type Action struct {
+	Kind     ActionKind        `json:"kind"`
+	Key      string            `json:"key"`
+	Turn     *Turn             `json:"turn,omitempty"`
+	Close    string            `json:"close,omitempty"`  // the turn to close
+	Reason   string            `json:"reason,omitempty"` // close reason, finish target, drop reason, new_gen cause
+	Ask      *Pending          `json:"ask,omitempty"`
+	Route    *Decided          `json:"route,omitempty"`
+	RouteOn  string            `json:"route_on,omitempty"` // the turn whose decision was routed
+	Decision *Decision         `json:"decision,omitempty"`
+	Permit   string            `json:"permit,omitempty"`
+	Granted  bool              `json:"granted,omitempty"`
+	Event    int64             `json:"event,omitempty"`
+	Params   map[string]string `json:"params,omitempty"`
+}
+
+// ---- decision input and output ----
+
+// Facts are what one step reads from the ledger for one flow (in flow.step's transaction).
+type Facts struct {
+	// Turn is the current turn item (state.turn.id), nil when there is none.
+	Turn *TurnFact
+	// Children are the child tasks of the flow and of its turns.
+	Children []Child
+	// AskedPermits are permits of this flow asked during a turn whose question is not on the flow yet.
+	AskedPermits []PermitFact
+	// TimerAt is when the flow's wait timer is set, nil when there is none.
+	TimerAt *time.Time
+	// ChainOver is true when a new turn would exceed the chain depth limit.
+	ChainOver bool
+}
+
+// TurnFact is the current turn item.
+type TurnFact struct {
+	ID     string
+	Phase  domain.Phase
+	Result *Result
+}
+
+// Child is one child task: a delegated item under the flow or one of its turns.
+type Child struct {
+	ID      string
+	Ended   bool
+	Outcome string // done | blocked | dropped
+	Key     string // <child>:<report seq>, what Delivered records
+}
+
+// PermitFact is a permit asked during a turn.
+type PermitFact struct {
+	ID      string
+	Effect  domain.AskClass
+	Subject string
+	Version string
+}
+
+// Input is everything Decide reads.
+type Input struct {
+	Flow     string // the flow item id (action keys)
+	Now      time.Time
+	Spec     Spec
+	Phase    domain.Phase
+	Signals  []Signal
+	Facts    Facts
+	Autonomy map[domain.AskClass]bool // effective autonomy rows, true = automatic (decisions.EffectiveAll)
+}
+
+// Output is the new state and the actions.
+type Output struct {
+	Spec    Spec
+	Phase   domain.Phase
+	Actions []Action
+	Changed bool
+}
+
+func clone(s Spec) Spec {
+	b, _ := json.Marshal(s)
+	var out Spec
+	_ = json.Unmarshal(b, &out)
+	return out
+}

@@ -15,13 +15,16 @@ const (
 	KindDecision   Kind = "decision"
 	KindDelegation Kind = "delegation"
 	KindBrief      Kind = "brief"
-	// KindGoal is a long-running goal: an item followed up on a schedule (§6.3). The kernel recognizes it in four
-	// places only: promotion (item.promote), schedules bound to it (instance parameter goal), delegation hand-back
-	// (a goal returns to open instead of review) and folding each finished round into its spec (§7.3).
-	// Its spec schema comes from the built-in goal pack.
+	// KindGoal is a long-running goal (§6.3). The kernel recognizes it only when promoting (item.promote changes the
+	// kind) and once when migrating goals to flows (§16.5); what moves it forward is its spec.flow (§7.3).
 	KindGoal Kind = "goal"
-	// KindGoalRound is one period of a goal's follow-up, created and closed by the goal's schedule (goal pack).
+	// KindGoalRound is one period of a retired goal follow-up. Existing ones keep their kind and are shown read-only
+	// as history turns of the migrated flow (§16.5); nothing creates them any more.
 	KindGoalRound Kind = "goal_round"
+	// KindFlowTurn is one turn of a flow (§6.3, §7.3, W29): a child of the flow item created by the flow engine. The
+	// executor writes only its result (spec.result, through flow.report); spec.turn is written by the flow engine. It is a
+	// kernel kind like delegation: no pack registers a schema for it.
+	KindFlowTurn Kind = "flow_turn"
 )
 
 // Priority 用于排序与投递阈值。
@@ -148,6 +151,12 @@ func CheckAsk(a AskInput) *Error {
 	if len(a.Options) < 2 && !a.FreeText {
 		return NewError(CodeInvalidRequest, "ask needs at least two options or free_text: a question with one possible answer is not a decision",
 			"offer at least two real choices, allow free_text, or record an event instead of asking")
+	}
+	// A work-internal class is always decided at once by an option, never asked (§7.2): every path that takes an ask
+	// (decision.request, a turn result's decide, an item's ask) refuses one without options.
+	if a.Class.Work() && len(a.Options) == 0 {
+		return NewError(CodeInvalidRequest, "a work-internal ask class needs options: it is decided at once with the recommended option, else the first",
+			"offer the options; the recommended one, else the first, is taken")
 	}
 	return nil
 }

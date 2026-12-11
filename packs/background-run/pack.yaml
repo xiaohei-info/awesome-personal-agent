@@ -1,3 +1,3 @@
 name: background-run
-version: 2.2.0
+version: 2.2.1
 description: 后台运行的任务型提示词：委派即开工的执行者在 APA 主机上时用 run-task（用所属 Agent 的钥匙自己回执），在别的机器上时用 run-task-remote（回报走结构化输出）；定时任务交给别的机器上的执行者时用 run-task-remote-schedule 包住任务模板（回报走结构化输出，由内核代写账本）

@@ -255,37 +255,6 @@ func checkOrigin(o *domain.Origin) error {
 	return nil
 }
 
-// goalKernelSpecKeys are the keys inside goal.spec maintained exclusively by the kernel goal module.
-var goalKernelSpecKeys = []string{"state", "idle_rounds", "wrap_asked"}
-
-// preserveGoalKernelSpec carries over curSpec's kernel-owned keys into nextSpec and removes any caller-supplied
-// overrides when absent in curSpec, preventing stale snapshots from rolling back counters or session metadata.
-func preserveGoalKernelSpec(curSpec, nextSpec json.RawMessage) (json.RawMessage, error) {
-	var curMap, nextMap map[string]json.RawMessage
-	if len(bytes.TrimSpace(curSpec)) > 0 {
-		_ = json.Unmarshal(curSpec, &curMap)
-	}
-	if len(bytes.TrimSpace(nextSpec)) > 0 && !bytes.Equal(bytes.TrimSpace(nextSpec), []byte("null")) {
-		if err := json.Unmarshal(nextSpec, &nextMap); err != nil {
-			return nextSpec, err
-		}
-	}
-	if nextMap == nil {
-		if len(curMap) == 0 {
-			return nextSpec, nil
-		}
-		nextMap = map[string]json.RawMessage{}
-	}
-	for _, k := range goalKernelSpecKeys {
-		if v, ok := curMap[k]; ok {
-			nextMap[k] = v
-		} else {
-			delete(nextMap, k)
-		}
-	}
-	return json.Marshal(nextMap)
-}
-
 func transit(cur domain.Item, in transitionIn) (domain.Item, error) {
 	next := cur
 	next.Phase = in.To
@@ -360,12 +329,7 @@ func (s *svc) check(tx *store.Tx, it domain.Item) error {
 			return err
 		}
 	}
-	if it.Kind == domain.KindGoal && len(bytes.TrimSpace(it.Spec)) > 0 {
-		if err := checkGoalSpec(it.Spec); err != nil {
-			return err
-		}
-	}
-	return s.kinds.check(it.Kind, it.Spec)
+	return s.kinds.check(it.Kind, withoutKernelKeys(it.Kind, it.Spec))
 }
 
 // projectOf 读项目；引用不存在的项目是请求错误，不是 not_found。
@@ -645,6 +609,7 @@ func (s *svc) create() command.Spec {
 	}
 	build := func(tx *store.Tx, v createIn, id string) (domain.Item, error) {
 		it := v.item(id)
+		it.Spec = withoutKernelKeys(it.Kind, it.Spec) // spec.flow (and a turn's spec.turn and spec.result) are the flow engine's (§6.3)
 		p, err := defaultProject(tx, it.Kind, it.Project)
 		if err != nil {
 			return it, err
@@ -804,10 +769,9 @@ func (s *svc) update() command.Spec {
 					return nil, err
 				}
 			}
-			// Goal kernel-maintained state fields (state, idle_rounds, wrap_asked) are written by the goal module only;
-			// non-kernel updates (e.g. Web editing drive settings with a stale snapshot) preserve the stored values (§7.3).
-			if _, wroteSpec := patch["spec"]; wroteSpec && next.Kind == domain.KindGoal && c.Caller.Actor.Type != domain.ActorSystem {
-				if next.Spec, err = preserveGoalKernelSpec(cur.Spec, next.Spec); err != nil {
+			// spec.flow (and a turn's spec.turn and spec.result) are written by the flow engine only (§6.3): an edit keeps them as stored.
+			if _, wroteSpec := patch["spec"]; wroteSpec {
+				if next.Spec, err = keepKernelKeys(cur.Kind, cur.Spec, next.Spec); err != nil {
 					return nil, err
 				}
 			}

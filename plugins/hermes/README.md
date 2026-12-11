@@ -9,7 +9,7 @@ v0.23.0 or later.
 | Part (directory) | What it does |
 |---|---|
 | `core` | Adds APA's standing instructions to the system prompt, and a one-line notice when Hermes has no APA key |
-| `tools` | The `apa` CLI as 33 native Hermes tools (34 with `apa_declare_headless`), plus delegation records |
+| `tools` | The `apa` CLI as 36 native Hermes tools (37 with `apa_declare_headless`), plus delegation records; the flow tools `apa_flow_report` (turn result on stdin to `apa flow report <turn> --file -`), `apa_flow_permit` and `apa_flow_show` among them. Hermes runs coordinator flow turns headless (Appendix A.4 confirms only the session-end hook), so a turn without a result is detected when its process exits |
 | `inject` | Injects the workbench overview at session start, then only what changed, before each message |
 | `receipt` | Records dispatches and forwards results of work Hermes hands to other agents through paseo (its own `delegate_task` sub-agents record their work themselves) |
 | `wake` | Gateway only, optional: lets APA continue work in your main Hermes chat |

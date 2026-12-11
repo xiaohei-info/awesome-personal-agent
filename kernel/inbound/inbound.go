@@ -118,6 +118,9 @@ type Options struct {
 	Alert *metrics.Alerter
 	// Batch 配置来源处理线的队列调度、批处理运行与结论投递（§9.3、§13.6）。
 	Batch BatchOptions
+	// StartFlow makes a source event a flow item for the exit then: start_flow (§9.3, W29) and returns the item; the flow
+	// engine provides it. Not injected: a start_flow rule in mode auto leaves its event pending and reports the error.
+	StartFlow func(ctx context.Context, ev domain.SourceEvent, project, rule string, p packs.FlowParams) (string, error)
 }
 
 // Service 消费 pending 的来源事件。
@@ -450,7 +453,7 @@ func (m *matched) key() string {
 func (s *Service) match(src domain.Source, ev domain.SourceEvent) (*matched, error) {
 	for _, p := range s.o.Packs.List() {
 		for _, r := range p.SourceRules {
-			ok, err := matchFlat(r.Match, src, ev)
+			ok, err := matchFlat(r.Match, src, ev, s.fromOwner(src, ev))
 			if err == nil && ok {
 				ok, err = rules.Where(r.Where, src, ev, s.o.Series)
 			}
@@ -465,9 +468,15 @@ func (s *Service) match(src domain.Source, ev domain.SourceEvent) (*matched, err
 	return nil, nil
 }
 
+// fromOwner reports whether the event's sender is the owner (§9.1, §9.3): a verified sender among the owner's identifiers
+// declared on its source. An unknown or unverified sender is never the owner.
+func (s *Service) fromOwner(src domain.Source, ev domain.SourceEvent) bool {
+	return ev.SenderVerified && ev.Sender != "" && s.o.OwnerIDs != nil && slices.Contains(s.o.OwnerIDs(src), ev.Sender)
+}
+
 // matchFlat：每个键的值是标量（相等）或标量列表（成员），全部满足才命中。
-// 条件键：source_type（来源登记的语义类型）、event_type、source（来源 id）、sender。
-func matchFlat(m map[string]any, src domain.Source, ev domain.SourceEvent) (bool, error) {
+// 条件键：source_type（来源登记的语义类型）、event_type、source（来源 id）、sender、from_owner（发送者是不是本人，W29）。
+func matchFlat(m map[string]any, src domain.Source, ev domain.SourceEvent, owner bool) (bool, error) {
 	for k, v := range m {
 		var got string
 		switch k {
@@ -479,8 +488,10 @@ func matchFlat(m map[string]any, src domain.Source, ev domain.SourceEvent) (bool
 			got = src.ID
 		case "sender":
 			got = ev.Sender
+		case "from_owner":
+			got = fmt.Sprint(owner)
 		default:
-			return false, fmt.Errorf("condition %q is not supported (source_type, event_type, source, sender)", k)
+			return false, fmt.Errorf("condition %q is not supported (source_type, event_type, source, sender, from_owner)", k)
 		}
 		want := []string{fmt.Sprint(v)}
 		if l, ok := v.([]any); ok {
@@ -574,6 +585,10 @@ func (s *Service) one(ctx context.Context, sn snapshot, ev domain.SourceEvent) e
 		return s.dispose(ctx, m, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionDigest, Reason: "rule " + m.key() + " digests this event"})
 	case rules.ExitAlert:
 		return s.alert(ctx, sn, ev, m)
+	case rules.ExitStartFlow:
+		if done, err := s.startFlow(ctx, sn, src, ev, m); err != nil || done {
+			return err
+		}
 	}
 	if ev.Type == domain.ConversationWindow {
 		// Built-in daily review (§9.3): conversation windows go through rules, never to the judge; they wait in the daily queue.
@@ -784,6 +799,37 @@ func (s *Service) alert(ctx context.Context, sn snapshot, ev domain.SourceEvent,
 		d.Disposition, d.WouldAlert, d.Reason = domain.DispositionIgnored, true, "rule "+m.key()+" is observing: would alert"
 	}
 	return s.dispose(ctx, m, ev, d)
+}
+
+// startFlow handles the exit then: start_flow (§9.3, W29): in mode auto the event becomes a flow item and is settled as
+// attached to it; in observe only rule.observed "would start a flow" is recorded and the event goes on through the judge
+// like an unmatched one; off goes on the same way without the record. done is true when the event was settled.
+func (s *Service) startFlow(ctx context.Context, sn snapshot, src domain.Source, ev domain.SourceEvent, m *matched) (bool, error) {
+	switch sn.modes[m.key()] {
+	case rules.ModeAuto:
+	case rules.ModeOff:
+		return false, nil
+	default:
+		p, _ := json.Marshal(map[string]any{"rule": m.key(), "event": ev.ID, "would_do": rules.ExitStartFlow})
+		err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
+			_, err := eventlog.Append(tx, domain.Event{Type: rules.EvObserved, Object: ev.ID, Actor: domain.Actor{Type: domain.ActorSystem, Principal: "rule:" + m.key(), Via: domain.ViaRule},
+				Basis: &domain.Basis{RuleID: m.key()}, Reason: "observe: would start a flow by " + m.key(), Payload: p, At: s.o.Now()})
+			return err
+		})
+		return false, err
+	}
+	if s.o.StartFlow == nil || m.rule.Flow == nil {
+		return false, fmt.Errorf("source rule %s uses the %s exit but no handler is configured", m.key(), rules.ExitStartFlow)
+	}
+	project, err := s.project(sn, src, ev, m)
+	if err != nil {
+		return false, err
+	}
+	item, err := s.o.StartFlow(ctx, ev, project, m.key(), *m.rule.Flow)
+	if err != nil {
+		return false, err
+	}
+	return true, s.dispose(ctx, m, ev, disposeIn{Event: ev.ID, Disposition: domain.DispositionAttached, Item: item, Reason: "rule " + m.key() + " started a flow"})
 }
 
 // observeAlert 记 observe 档 alert 规则“本来会提醒”：对象是来源事件，操作者是规则本身，Web 规则设置页按它筛选观察记录。

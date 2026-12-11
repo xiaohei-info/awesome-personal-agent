@@ -126,7 +126,7 @@ func ask(c *client.Ctx, args []string) error {
 	return post(c, id, "ask", map[string]any{"ask": a, "reason": reason})
 }
 
-const decideUsage = `apa decide <id> (--option <id> | --text <t>) [--reason <t>]`
+const decideUsage = `apa decide <id> (--option <id> [--text <note>] | --text <t>) [--reason <t>]`
 
 func decide(c *client.Ctx, args []string) error {
 	var opt, text, reason string

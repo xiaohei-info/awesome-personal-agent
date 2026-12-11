@@ -99,8 +99,8 @@ func TestFrozenMigrationsMatchV01Release(t *testing.T) {
 			t.Errorf("%s: frozen v0.1 migration removed", key)
 		}
 	}
-	if reg.SchemaLedger() != 24 {
-		t.Errorf("schema.ledger = %d, want 24", reg.SchemaLedger())
+	if reg.SchemaLedger() != 25 {
+		t.Errorf("schema.ledger = %d, want 25", reg.SchemaLedger())
 	}
 }
 
@@ -250,8 +250,8 @@ func TestUpgradeV2ToLatestKeepsRowsAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.SchemaLedger() != 24 {
-		t.Fatalf("ledger = %d, want 24", s.SchemaLedger())
+	if s.SchemaLedger() != 25 {
+		t.Fatalf("ledger = %d, want 25", s.SchemaLedger())
 	}
 	after := take(t, s)
 

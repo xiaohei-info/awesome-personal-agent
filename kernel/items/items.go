@@ -120,6 +120,13 @@ CREATE TABLE item_import_map (
 	SQL: `CREATE INDEX item_progress_at ON item_progress(at, id);
 CREATE INDEX item_progress_on_date ON item_progress(on_date, at) WHERE on_date <> '';
 CREATE INDEX item_relations_from ON item_relations(from_id);`,
+}, {
+	// Ledger structure version 25 (W29, flow engine §7.3): a partial index over active flows (items with spec.flow that
+	// are not done or dropped). The maintenance scan, the release train and the flow list read it; queries repeat its
+	// WHERE clause so the planner uses it. Index only, no data change.
+	Version: 9, Ledger: 25, Name: "ledger-v25-flow-active-index",
+	SQL: `CREATE INDEX items_flow_active ON items(project, phase)
+	WHERE json_extract(data, '$.spec.flow.driver') IS NOT NULL AND phase NOT IN ('done', 'dropped');`,
 }}}
 
 func invalid(why string) error {
@@ -206,6 +213,23 @@ func Get(tx *store.Tx, id string) (domain.Item, error) {
 		return domain.Item{}, notFound(id)
 	}
 	return its[0], nil
+}
+
+// GetMany reads the items with these ids in one query through the primary key; missing ids are left out.
+func GetMany(tx *store.Tx, ids []string) (map[string]domain.Item, error) {
+	out := make(map[string]domain.Item, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	its, err := query(tx, "WHERE id IN (?"+strings.Repeat(", ?", len(ids)-1)+")", args...)
+	for _, it := range its {
+		out[it.ID] = it
+	}
+	return out, err
 }
 
 // ByMergeKey 返回合并键为 key 的事项（§9.3），按 id 排序；key 为空时没有结果。

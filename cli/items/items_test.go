@@ -872,62 +872,27 @@ func TestItemShowIsBoundedAndSegmented(t *testing.T) {
 	}
 }
 
-// apa item promote：只走 POST /items/{id}/promote（不带 --every 时不建跟进安排）；用法错误在本地拦下（退出码 2）。
+// apa item promote only changes the kind to goal (W29): body, spec and phase stay; the goal parameters are gone (moved to
+// apa flow start), so passing one is a usage error (exit code 2), and promoting a goal again is refused.
 func TestItemPromote(t *testing.T) {
 	k := newKernel(t)
 	id := k.openItem(map[string]any{"body": "original background"})
 	for _, args := range [][]string{
-		{"item", "promote", id},                                       // 没有 --watch
-		{"item", "promote", "--watch", "x"},                           // 没有事项 id
-		{"item", "promote", id, "--watch", "x", "--idle-limit", "-1"}, // 轮数不能为负
-		{"item", "promote", id, "--watch", "x", "--executor", "e"},    // --executor 属于跟进安排，要 --every
+		{"item", "promote"},                         // no item id
+		{"item", "promote", id, "--watch", "x"},     // goal parameters moved to apa flow start
+		{"item", "promote", id, "--mode", "drive"},  // same
+		{"item", "promote", id, "--deadline", "no"}, // not a date
 	} {
 		if r := k.apa(auth.Worker, args...); r.code != 2 {
 			t.Fatalf("apa %v: exit %d, want 2 (%s)", args, r.code, r.errOut)
 		}
 	}
-	k.ok(auth.Worker, "item", "promote", id, "--watch", "stars", "--until", "1k stars", "--idle-limit", "2", "--deadline", "2026-02-01", "--reason", "follow it")
+	k.ok(auth.Worker, "item", "promote", id, "--deadline", "2026-02-01", "--reason", "follow it")
 	it := k.item(id)
-	spec, _ := it["spec"].(map[string]any)
-	if it["kind"] != "goal" || it["body"] != "original background" || it["phase"] != "open" || it["deadline"] == nil ||
-		spec["watch"] != "stars" || spec["until"] != "1k stars" || spec["idle_limit"] != float64(2) {
+	if it["kind"] != "goal" || it["body"] != "original background" || it["phase"] != "open" || it["deadline"] == nil {
 		t.Fatalf("promoted item %+v", it)
 	}
-	if r := k.apa(auth.Worker, "item", "promote", id, "--watch", "again"); r.code != 2 {
+	if r := k.apa(auth.Worker, "item", "promote", id); r.code != 2 {
 		t.Fatalf("promoting a goal again: exit %d (%s)", r.code, r.errOut)
-	}
-}
-
-func TestItemPromoteDriveMode(t *testing.T) {
-	k := newKernel(t)
-	id := k.openItem(map[string]any{"body": "drive background"})
-	for _, args := range [][]string{
-		{"item", "promote", id, "--mode", "drive"},                                          // missing --until
-		{"item", "promote", id, "--mode", "bad", "--watch", "x"},                            // invalid mode
-		{"item", "promote", id, "--mode", "drive", "--until", "ok", "--cooldown", "5s"},     // cooldown < 15s
-		{"item", "promote", id, "--mode", "drive", "--until", "ok", "--cwd", "bad"},         // invalid cwd
-		{"item", "promote", id, "--mode", "watch", "--watch", "x", "--max-rounds", "5"},     // drive-only flag in watch mode
-		{"item", "promote", id, "--mode", "watch", "--watch", "x", "--start-now"},           // --start-now needs --every in watch mode
-	} {
-		if r := k.apa(auth.Worker, args...); r.code != 2 {
-			t.Fatalf("apa %v: exit %d, want 2 (%s)", args, r.code, r.errOut)
-		}
-	}
-	out := k.ok(decider, "item", "promote", id,
-		"--mode", "drive", "--until", "All tests pass",
-		"--max-rounds", "6", "--cooldown", "45s", "--cwd", "project_checkout",
-		"--idle-limit", "2", "--start-now").json(t)
-	if out["started"] != true {
-		t.Fatalf("expected started=true in output: %+v", out)
-	}
-	if _, ok := out["schedule"].(map[string]any); !ok {
-		t.Fatalf("expected bound instance under schedule: %+v", out)
-	}
-	it := k.item(id)
-	spec, _ := it["spec"].(map[string]any)
-	drive, _ := spec["drive"].(map[string]any)
-	if it["kind"] != "goal" || spec["mode"] != "drive" || spec["until"] != "All tests pass" ||
-		drive["max_rounds"] != float64(6) || drive["cooldown_sec"] != float64(45) || drive["cwd_mode"] != "project_checkout" {
-		t.Fatalf("drive goal spec mismatch: %+v", it)
 	}
 }

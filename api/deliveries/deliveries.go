@@ -114,8 +114,9 @@ func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principa
 	deadline := clock.Now().Add(time.Duration(min(wait, MaxWait)) * time.Second)
 	for {
 		var (
-			d   *domain.Delivery
-			act string
+			d          *domain.Delivery
+			act        string
+			turn, flow string
 		)
 		agent := p.Caller.Kind == auth.Worker || p.Caller.Kind == auth.Delegate
 		if err := h.st.Update(r.Context(), func(tx *store.Tx) (err error) {
@@ -127,17 +128,29 @@ func (h *handlers) next(w http.ResponseWriter, r *http.Request, p *core.Principa
 					return err
 				}
 			}
+			if d.Class == domain.DeliveryWake && d.Item != "" { // a flow turn's wake carries turn and flow (W29): the plugin reports its end
+				if it, err := kitems.Get(tx, d.Item); err == nil && it.Kind == domain.KindFlowTurn {
+					turn = it.ID
+					flow, _, _ = kitems.ParentOf(tx, it.ID)
+				}
+			}
 			return wake.Lease(tx, p.Caller, *d, clock.Now()) // 租约只供观测（§13.6）
 		}); err != nil {
 			return err
 		}
 		if d != nil {
 			if agent { // 唤醒路由：推进主会话的整段文字由内核渲染，插件原样注入（§11.6）
+				text := inject.PushText(*d, act)
+				if turn != "" {
+					text = inject.FlowTurnText(*d, flow)
+				}
 				return core.WriteJSON(w, http.StatusOK, struct {
 					*domain.Delivery
 					Act  string `json:"act"`
 					Text string `json:"text"`
-				}{d, act, inject.PushText(*d, act)})
+					Turn string `json:"turn,omitempty"`
+					Flow string `json:"flow,omitempty"`
+				}{d, act, text, turn, flow})
 			}
 			return core.WriteJSON(w, http.StatusOK, d)
 		}

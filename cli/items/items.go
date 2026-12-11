@@ -35,7 +35,7 @@ var bg = context.Background()
 
 func usage(why, next string) error { return domain.NewError(domain.CodeInvalidRequest, why, next) }
 
-const itemUsage = "usage: apa item show <id> [--part body|messages --offset --full] | list [--phase --kind --project --assignee --tag --q --sort --planned-for --from --to --origin-source --origin-ref --limit --cursor --full] | add | update <id> | comment <id> --text <t> [--reply-to <comment id>] [--mention <executor id or session:main>]... [--model --thinking --override <k=v>...] [--on <YYYY-MM-DD>] | thread <id> [--before <n> --limit <n> --full --format json|tree] | transition <id> --to <phase> --reason <r> | relate <from> (--to <item or material id> --type <t> | --key <k> [--domain <d>]) | promote <id> [--mode watch|drive] [--watch <w>] [--until <u>] [--standing --idle-limit --max-rounds --cooldown --cwd --deadline --every --executor --instruction --start-now --reason]"
+const itemUsage = "usage: apa item show <id> [--part body|messages --offset --full] | list [--phase --kind --project --assignee --tag --q --sort --planned-for --from --to --origin-source --origin-ref --limit --cursor --full] | add | update <id> | comment <id> --text <t> [--reply-to <comment id>] [--mention <executor id or session:main>]... [--model --thinking --override <k=v>...] [--on <YYYY-MM-DD>] | thread <id> [--before <n> --limit <n> --full --format json|tree] | transition <id> --to <phase> --reason <r> | relate <from> (--to <item or material id> --type <t> | --key <k> [--domain <d>]) | promote <id> [--deadline <RFC 3339|YYYY-MM-DD>] [--reason <r>]"
 
 const (
 	todayUsage = "usage: apa today [--full]"

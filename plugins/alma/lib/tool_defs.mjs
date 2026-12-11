@@ -30,10 +30,29 @@ export const REASON = s("Short reason, recorded in the ledger event.");
 /** The ask classes the kernel accepts (domain.AskClass, §7.2); the kernel refuses any other with exit 6. */
 export const ASK_CLASSES = ["work.fix", "work.approach", "work.retry", "work.nit", "work.routine", "owner.accept.review", "owner.accept.proposal", "owner.accept.result", "owner.close", "owner.scope", "owner.tradeoff", "push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend"];
 
+/** The effect classes flow permits are for (domain.AskClass effect rows, §7.2). */
+export const EFFECTS = ["push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend"];
+
+/** Description of apa_flow_report (a stdin tool, outside CLI_TOOLS; same text in Hermes). */
+export const FLOW_REPORT =
+  "Report the result of a flow turn (apa flow report <turn> --file -); every turn must end with one. result is the turn " +
+  "result: conclusion advance|again|done|wait|decide|fail, summary, progress {progressed, actions}; done needs verification, " +
+  "wait needs wait {children: all|any, fact: {type, key}, until}, decide needs decision {class, question, options, recommend}; " +
+  "optional findings, change, evidence. Exit 6: fix the result and report again.";
+
 const mentions = (v) => String(v || "").split(",").map((m) => m.trim()).filter(Boolean).flatMap((m) => ["--mention", m]);
 
 // name -> [description, properties, required, argv builder]
 export const CLI_TOOLS = {
+  apa_flow_show: ["Read a flow (apa flow show): driver, phase, generation, budget use, what it waits for, turn summaries and permits. Read-only.",
+    { id: s("Flow item id") }, ["id"], (a) => ["flow", "show", a.id]],
+  apa_flow_permit: ["Ask for a permit before an outward effect in a flow turn (apa flow permit). Do the effect only on state granted; " +
+    "on asked do not do it, finish what you can and report the turn as usual (the user answers after the turn); on denied do not do it.",
+    { flow: s("Flow item id (first line of the turn brief)"), effect: { type: "string", enum: EFFECTS, description: "The outward effect" },
+      subject: s("Correlation key of what the effect touches, e.g. owner/repo#12"),
+      version: s("The subject's version, e.g. the pull request's head commit (optional)") },
+    ["flow", "effect", "subject"],
+    (a) => ["flow", "permit", a.flow, ...flags(a, "effect", "subject", "version")]],
   apa_decide: [`Answer a decision on the owner's behalf (apa decide). ${EXIT23}`,
     { id: s("Item id"), option: s("Chosen option id"), text: s("Free-text answer"), reason: REASON }, ["id"],
     (a) => ["decide", a.id, ...flags(a, "option", "text", "reason")]],

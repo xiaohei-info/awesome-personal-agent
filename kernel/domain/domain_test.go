@@ -153,7 +153,10 @@ func TestEventSubscribeRegisteredTypes(t *testing.T) {
 delegation.created delegation.reported command.rejected material.revised material.revision_proposed
 guideline.activated project.updated project.allowed_executors_changed rule.mode_changed allowlist.changed
 policy.changed grant.issued grant.revoked agent.configured agent.queued run.started run.finished source.failed health.alert
-auth.login auth.login_locked auth.password_changed auth.session_revoked item.progress_added proposal.attached import.completed run.stopped run.steered run.steer_delivered run.reattached decision.routed`)
+auth.login auth.login_locked auth.password_changed auth.session_revoked item.progress_added proposal.attached import.completed run.stopped run.steered run.steer_delivered run.reattached
+flow.started flow.turn_started flow.turn_reported flow.turn_ended flow.waiting flow.handed_back flow.violation flow.finished
+flow.paused flow.resumed flow.stopped flow.updated flow.timer_fired flow.migrated decision.routed
+permit.granted permit.asked permit.denied permit.used permit.revoked`)
 	if strings.Join(RegisteredEventTypes, " ") != strings.Join(want, " ") {
 		t.Fatalf("登记事件类型与附录 B.4 不一致: %v", RegisteredEventTypes)
 	}

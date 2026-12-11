@@ -46,6 +46,7 @@ If the key file is missing, the key is refused, the key saved as `alma` belongs 
 | `lib/dispatch.mjs`, `lib/materials.mjs` | Executor ids, handle shapes and resume hints for Alma's ways of delegating; targeted reads of a run's materials file. |
 | `lib/apa.mjs` | Runs `apa --as <agentName> [--session <threadId>] ...`; the HTTP calls the CLI has no command for (wake deliveries) read the same key file, `<APA_HOME>/keys/<agentName>.json`. |
 | `lib/headless.mjs` | Marks the threads `alma-headless-run` started for APA background runs (`${ALMA_CONFIG_DIR:-~/.config/alma}/apa-state/bindings/<threadId>.json`: run id, run and working directory, tool tier; no credential), used for the tier allowlist and the read-only file tools. |
+| `lib/turn_end.mjs` | Turn-end tracker for flow turns woken in the main session: after the poller posts a delivery that carries `turn` into a thread, the first final `chat.message.didReceive` on that thread (by `response.finishReason`, not a tool-call step) calls `apa flow turn-ended <turn>` once; the kernel then closes a turn left without a result and starts one supplementary turn. The thread known before posting (`wakeThreadId`, in `thread` mode only) is registered before the post (withdrawn if the post fails). In memory only: after a plugin restart a pending turn falls back to its time limit. When the wake thread is shared, your own message on it whose answer ends while a flow turn is pending also counts as that turn's end; the kernel then starts one supplementary turn (or ignores it if the turn already reported). |
 | `lib/wake.mjs` | Poller (delivery route chosen in the plugin settings, see [Wake delivery](#wake-delivery-choose-one)) (`GET /v1/deliveries/next`, with Alma's key) that routes wake/notice turns into Alma (`POST /api/personal/inbound` with `source: "apa"`, equivalent to `alma personal inbound --source apa`, or `POST /api/threads/<wakeThreadId>/send`). The woken turn writes back with Alma's own key. |
 | `headless/alma-headless-run` | Thin Node.js headless runner talking directly to Alma's local REST/WebSocket API (`localhost:23001`): thread create/resume, the headless-run mark (`--run-dir`, `--run-id`, `--access`, working directory = its cwd), structured JSON terminal output, fallback `usage.json`, and timeout/WebSocket `stop_generation` cancellation. |
 | `headless/declaration.json` | Native APA harness declaration for Alma (`harness: "alma"`). |
@@ -191,6 +192,9 @@ The Hermes plugins' tools plus `apa_declare_headless` (35), with the same names,
 | `apa_executors` | `executors` | read | yes |
 | `apa_propose` | `propose` | write | yes |
 | `apa_ask` | `ask` | write | yes |
+| `apa_flow_show` | `flow show` | read | yes |
+| `apa_flow_permit` | `flow permit` | write | yes |
+| `apa_flow_report` | `flow report <turn> --file -` (result on stdin) | write | yes |
 | `apa_report` | `report` | write | yes |
 | `apa_item_update` | `item update` | write | yes |
 | `apa_item_comment` | `item comment` | write | yes |

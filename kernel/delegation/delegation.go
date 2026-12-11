@@ -323,20 +323,33 @@ func (o Options) createChild(c *command.Ctx, v createIn) (created, error) {
 	if _, err := c.Emit(domain.Event{Type: domain.EvDelegationCreated, Object: child.ID, Reason: reason, Payload: snap}); err != nil {
 		return created{}, err
 	}
-	// 父事项（管线的授权对象，版本由管线加）转 waiting，等这个执行者。
+	// 父事项（管线的授权对象，版本由管线加）转 waiting，等这个执行者。受活跃流程管辖的父事项（流程事项本身或它的回合）
+	// 阶段只由推进器定（§6.14 第 25 条）：不转阶段，只记这一条事项事件。
+	flowOwned := flowGoverned(parent)
 	before, _, psnap, err := items.Revise(c.Tx, parent.ID, "delegate.create", c.Now(), func(it *domain.Item) error {
-		it.Phase, it.WaitingOn = domain.PhaseWaiting, &domain.WaitingOn{Kind: domain.WaitingExecutor, Ref: v.Assignee}
+		if !flowOwned {
+			it.Phase, it.WaitingOn = domain.PhaseWaiting, &domain.WaitingOn{Kind: domain.WaitingExecutor, Ref: v.Assignee}
+		}
 		return nil
 	})
 	if err != nil {
 		return created{}, err
 	}
-	typ := domain.EvItemUpdated
-	if before.Phase != domain.PhaseWaiting {
+	typ, why := domain.EvItemUpdated, "waiting on "+v.Assignee
+	switch {
+	case flowOwned:
+		why = "delegated to " + v.Assignee + " under its flow"
+	case before.Phase != domain.PhaseWaiting:
 		typ = domain.EvItemPhaseChanged
 	}
-	_, err = c.Emit(domain.Event{Type: typ, Object: parent.ID, Reason: "waiting on " + v.Assignee, Payload: psnap})
+	_, err = c.Emit(domain.Event{Type: typ, Object: parent.ID, Reason: why, Payload: psnap})
 	return created{ID: child.ID, Parent: parent.ID}, err
+}
+
+// flowGoverned reports whether an item's phase belongs to the flow engine (§6.14 item 25): an active flow item, or a
+// turn of one.
+func flowGoverned(it domain.Item) bool {
+	return it.Kind == domain.KindFlowTurn && !it.Phase.Terminal() || items.ActiveFlow(it)
 }
 
 // originHops bounds the walk up the parent chain in originRun; parent relations cannot form cycles, this only guards bad data.
@@ -702,8 +715,8 @@ func reopenable(tx *store.Tx, child string) (parent string, ok bool, err error) 
 	if err != nil {
 		return "", false, err
 	}
-	if p.Phase != domain.PhaseWaiting || p.WaitingOn == nil || p.WaitingOn.Kind != domain.WaitingExecutor {
-		return "", false, nil
+	if p.Phase != domain.PhaseWaiting || p.WaitingOn == nil || p.WaitingOn.Kind != domain.WaitingExecutor || flowGoverned(p) {
+		return "", false, nil // a flow decides itself when its child tasks end (§6.14 item 25)
 	}
 	kids, err := items.Children(tx, parent)
 	if err != nil {
@@ -719,10 +732,7 @@ func reopenable(tx *store.Tx, child string) (parent string, ok bool, err error) 
 
 // reopen 把父事项交回本人：进入待验收（review，与等你决定同属"要你处理"）。子事项全部做完时等本人确认收尾；
 // 有子事项做不下去或被放弃时同样交回，原因（ReasonChildrenFailed）写进事件，"等你处理"按子事项现状写明为什么（§7.5、§11.6）。
-//
-// A goal is the exception (§6.3, §7.5): it is followed up over many rounds, so finishing its delegated children does
-// not finish the goal. It returns to open (ReasonGoalContinues) and keeps its schedule; whether to wrap it up is
-// asked by the goal follow-up itself (§7.3), not by a review after every hand-back.
+// 受活跃流程管辖的父事项不到这里（reopenable）：推进器按子任务结局自己决定（§6.14 第 25 条）。
 func reopen(c *command.Ctx, parent string) error {
 	kids, err := items.Children(c.Tx, parent)
 	if err != nil {
@@ -736,9 +746,6 @@ func reopen(c *command.Ctx, parent string) error {
 	}
 	_, _, snap, err := items.Revise(c.Tx, parent, "delegate.settle", c.Now(), func(it *domain.Item) error {
 		it.Phase, it.WaitingOn = domain.PhaseReview, nil
-		if it.Kind == domain.KindGoal {
-			it.Phase, reason = domain.PhaseOpen, ReasonGoalContinues
-		}
 		return nil
 	})
 	if err != nil {
@@ -752,8 +759,6 @@ func reopen(c *command.Ctx, parent string) error {
 const (
 	ReasonChildrenDone   = "all delegated items finished"
 	ReasonChildrenFailed = "delegated items ended without finishing"
-	// ReasonGoalContinues: the parent is a goal; its delegated items ended and it goes back to open, not review.
-	ReasonGoalContinues = "delegated items ended; the goal keeps going"
 	// ReasonParentEnded: the parent item was closed (done or dropped) while this delegated item was still unfinished.
 	ReasonParentEnded = "parent item ended"
 )

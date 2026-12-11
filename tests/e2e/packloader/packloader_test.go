@@ -32,7 +32,7 @@ func TestFlowPackLoader(t *testing.T) {
 
 	packStep(t, "ACT-PACK-01 列出内置包", func(t *testing.T) {
 		got := packList(t, e)
-		for _, n := range []string{"brief", "review", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "routine", "goal"} {
+		for _, n := range []string{"brief", "review", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "routine", "flow"} {
 			if p, ok := got[n]; !ok || p.Source != "builtin" {
 				t.Errorf("缺内置包 %s: %+v", n, p)
 			}

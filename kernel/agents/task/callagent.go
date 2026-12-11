@@ -5,21 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/allowlist"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/chain"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/judgment/spotcheck"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -70,12 +64,6 @@ const modeCreateItem = "create_item"
 // outputItemAndMaterial is a value of the instance parameter output: the result goes into the item and is also saved as a
 // material (routines, §13.5).
 const outputItemAndMaterial = "item_and_material"
-
-// goalPromptWatch and goalPromptDrive are the task templates of the built-in goal pack.
-const (
-	goalPromptWatch = "run-goal-round"
-	goalPromptDrive = "drive-goal-round"
-)
 
 // instParams 是实例参数里内核认的几个：executor、mode、instruction（本人写的任务说明）、output（结果写到哪）。其余参数只作资料。
 type instParams struct {
@@ -164,97 +152,6 @@ func (s *Service) spotCheckMaterial(ctx context.Context) (Material, error) {
 	return Material{Name: "spot_check", Body: string(b)}, err
 }
 
-// goalDispatch captures drive-mode routing options resolved from the bound goal before launching a round.
-type goalDispatch struct {
-	drive          bool
-	cwdMode        string
-	preferCheckout bool
-	resume         *ResumeCandidate
-}
-
-// resolveGoalDispatch inspects the bound goal of a round item: in drive mode it routes the prompt to
-// drive-goal-round, resolves cwd_mode, and looks up the previous round's resumable session candidate.
-func (s *Service) resolveGoalDispatch(ctx context.Context, it domain.Item, pack, tmpl string) (string, goalDispatch, error) {
-	var gd goalDispatch
-	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
-		r, ok, err := goal.RoundOf(tx, it)
-		if err != nil || !ok {
-			return err
-		}
-		var known goal.Spec
-		_ = json.Unmarshal(r.Goal.Spec, &known)
-		if !known.IsDrive() {
-			return nil
-		}
-		gd.drive = true
-		if pack == "goal" && tmpl == goalPromptWatch {
-			if pk, ok := s.o.Packs.Get(pack); ok {
-				if _, has := pk.Prompts[goalPromptDrive]; has {
-					tmpl = goalPromptDrive
-				}
-			}
-		}
-		gd.cwdMode = known.EffectiveCwdMode()
-		if gd.cwdMode == "" {
-			gd.preferCheckout = true
-		}
-		if known.ShouldReuseSession() {
-			cand, err := s.driveResumeCandidate(tx, r, known)
-			if err != nil {
-				return err
-			}
-			gd.resume = cand
-		}
-		return nil
-	})
-	return tmpl, gd, err
-}
-
-// driveResumeCandidate picks the previous succeeded round's session info for a drive goal: first from
-// goal.spec.state, falling back to the latest completed round's recorded task run.
-func (s *Service) driveResumeCandidate(tx *store.Tx, r goal.Round, known goal.Spec) (*ResumeCandidate, error) {
-	if known.State != nil && known.State.SessionID != "" && known.State.SessionHarness != "" {
-		return &ResumeCandidate{
-			SessionID: known.State.SessionID,
-			Harness:   known.State.SessionHarness,
-			Executor:  known.State.SessionExecutor,
-		}, nil
-	}
-	rs, err := goal.Rounds(tx, r.Goal.ID, r.Instance)
-	if err != nil {
-		return nil, err
-	}
-	for i := len(rs) - 1; i >= 0; i-- {
-		prev := rs[i]
-		if prev.ID == r.Item.ID || prev.Phase != domain.PhaseDone {
-			continue
-		}
-		recs, err := proc.Query(tx, proc.Filter{Target: prev.ID, Categories: []domain.RunCategory{domain.RunTask}, Limit: 1})
-		if err != nil {
-			return nil, err
-		}
-		if len(recs) == 0 || recs[0].Run.State != domain.RunSucceeded {
-			continue
-		}
-		run := recs[0].Run
-		sid := run.SessionID
-		if sid == "" {
-			if s, ok, err := SessionOf(tx, prev.ID); err == nil && ok {
-				sid = s
-			}
-		}
-		if sid == "" || run.Harness == "" {
-			continue
-		}
-		execID := ""
-		if run.AgentSnapshot != nil {
-			execID = run.AgentSnapshot.Executor
-		}
-		return &ResumeCandidate{SessionID: sid, Harness: run.Harness, Executor: execID}, nil
-	}
-	return nil, nil
-}
-
 // callTask 拉起任务型。资料按模板的 materials 组装（附录 C.7）：没声明的段不查询；简报选取的 digest 条目记在本次运行上，运行成功才汇入。
 func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string) error {
 	depth, over, err := s.launchDepth(ctx, c)
@@ -265,13 +162,6 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 	sel := executors.Selection{Rule: c.Rule, Schedule: ip.Executor, Runner: executors.RunnerTask}
 	if c.Item != nil && c.Item.PreferredExecutor != "" {
 		sel.Item = c.Item.PreferredExecutor
-	}
-	var gd goalDispatch
-	if c.Bound && c.Item != nil {
-		tmpl, gd, err = s.resolveGoalDispatch(ctx, *c.Item, pack, tmpl)
-		if err != nil {
-			return err
-		}
 	}
 	var declared, fields []string
 	if pk, ok := s.o.Packs.Get(pack); ok {
@@ -288,14 +178,6 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 			return err
 		}
 		mats = append(mats, Material{Name: "ledger_snapshot", Body: snap})
-	}
-	if c.Bound && want("goal") {
-		targetKey := s.targetAgentKey(ctx, sel)
-		m, err := s.goalMaterial(ctx, *c.Item, targetKey)
-		if err != nil {
-			return err
-		}
-		mats = append(mats, m)
 	}
 	var digest []string
 	var win *window
@@ -341,21 +223,18 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 		}
 	}
 	t := Task{
-		Selection:      sel,
-		Pack:           pack,
-		Template:       tmpl,
-		Title:          c.Rule,
-		Materials:      mats,
-		Depth:          depth,
-		Instruction:    ip.Instruction,
-		Window:         win,
-		Files:          raw,
-		Digest:         digest,
-		AlsoMaterial:   ip.Output == outputItemAndMaterial,
-		Cwd:            gd.cwdMode,
-		PreferCheckout: gd.preferCheckout,
-		ResumeSession:  gd.resume,
-		Actor:          domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule},
+		Selection:    sel,
+		Pack:         pack,
+		Template:     tmpl,
+		Title:        c.Rule,
+		Materials:    mats,
+		Depth:        depth,
+		Instruction:  ip.Instruction,
+		Window:       win,
+		Files:        raw,
+		Digest:       digest,
+		AlsoMaterial: ip.Output == outputItemAndMaterial,
+		Actor:        domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule},
 	}
 	switch {
 	case c.Bound:
@@ -406,211 +285,6 @@ func (s *Service) launchDepth(ctx context.Context, c rules.Call) (depth int, ove
 		return depth, true, &domain.NotStarted{Code: domain.NoticeChainTripped, Detail: fmt.Sprintf(domain.T("链路深度 %d 超过阈值 %d，规则没有派发运行", "chain depth %d exceeds the threshold %d; the rule launched no run"), depth, max)}
 	}
 	return depth, false, nil
-}
-
-// Bounds for enriched goal material so it stays readable and fits comfortably inside cross-host budgets.
-const (
-	goalRounds          = 5
-	goalFinishedDeleg   = 10
-	goalProgressEntries = 20
-	goalTextMaxRunes    = 600
-)
-
-func trimRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + "…"
-}
-
-// goalMaterial is the goal section for a round of a goal (§7.3, Appendix C.7): the goal's title, body (the original
-// background), phase, deadline and spec, the results (and resolved questions) of its latest earlier rounds, its
-// delegation children with latest reports, recent progress and discussion comments, and attached source messages
-// filtered strictly by forward_allowlist. Empty when the item is not a round.
-func (s *Service) goalMaterial(ctx context.Context, it domain.Item, targetKey string) (Material, error) {
-	type roundAsk struct {
-		Question string `json:"question"`
-		Choice   string `json:"choice,omitempty"`
-		Text     string `json:"text,omitempty"`
-	}
-	type round struct {
-		ID        string          `json:"id"`
-		Title     string          `json:"title"`
-		Phase     domain.Phase    `json:"phase"`
-		CreatedAt time.Time       `json:"created_at"`
-		Result    json.RawMessage `json:"result,omitempty"`
-		Ask       *roundAsk       `json:"ask,omitempty"`
-	}
-	type delegReport struct {
-		Outcome string    `json:"outcome"`
-		Summary string    `json:"summary"`
-		PR      string    `json:"pr,omitempty"`
-		Commit  string    `json:"commit,omitempty"`
-		Branch  string    `json:"branch,omitempty"`
-		Link    string    `json:"link,omitempty"`
-		File    string    `json:"file,omitempty"`
-		At      time.Time `json:"at"`
-	}
-	type delegView struct {
-		ID          string       `json:"id"`
-		Title       string       `json:"title"`
-		Phase       domain.Phase `json:"phase"`
-		Assignee    string       `json:"assignee,omitempty"`
-		StatusLabel string       `json:"status_label,omitempty"`
-		Summary     string       `json:"summary,omitempty"`
-		UpdatedAt   time.Time    `json:"updated_at"`
-		LastReport  *delegReport `json:"last_report,omitempty"`
-	}
-	type progressView struct {
-		ID    string    `json:"id"`
-		Text  string    `json:"text"`
-		On    string    `json:"on,omitempty"`
-		Actor string    `json:"actor,omitempty"`
-		At    time.Time `json:"at"`
-	}
-	type discussionView struct {
-		ID       string    `json:"id"`
-		Text     string    `json:"text"`
-		Actor    string    `json:"actor,omitempty"`
-		At       time.Time `json:"at"`
-		ReplyTo  string    `json:"reply_to,omitempty"`
-		Mentions []string  `json:"mentions,omitempty"`
-	}
-	type msgView struct {
-		ID         string    `json:"id"`
-		Source     string    `json:"source"`
-		Sender     string    `json:"sender,omitempty"`
-		Subject    string    `json:"subject,omitempty"`
-		Summary    string    `json:"summary,omitempty"`
-		OccurredAt time.Time `json:"occurred_at"`
-	}
-	body := map[string]any{}
-	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
-		r, ok, err := goal.RoundOf(tx, it)
-		if err != nil || !ok {
-			return err
-		}
-		g := r.Goal
-		body["goal"] = map[string]any{
-			"id": g.ID, "title": g.Title, "body": g.Body, "project": g.Project,
-			"phase": g.Phase, "deadline": g.Deadline, "spec": g.Spec,
-		}
-		rs, err := goal.Rounds(tx, g.ID, r.Instance)
-		if err != nil {
-			return err
-		}
-		rs = slices.DeleteFunc(rs, func(x domain.Item) bool { return x.ID == it.ID })
-		if len(rs) > goalRounds {
-			rs = rs[len(rs)-goalRounds:]
-		}
-		out := []round{}
-		for _, x := range rs {
-			rd := round{ID: x.ID, Title: x.Title, Phase: x.Phase, CreatedAt: x.CreatedAt, Result: x.Spec}
-			if x.Ask != nil && x.Ask.Resolution != nil {
-				rd.Ask = &roundAsk{Question: x.Ask.Question, Choice: x.Ask.Resolution.Choice, Text: x.Ask.Resolution.Text}
-			}
-			out = append(out, rd)
-		}
-		body["rounds"] = out
-
-		// Delegations under the goal (all active + latest finished) with their latest report.
-		kids, err := items.Children(tx, g.ID)
-		if err != nil {
-			return err
-		}
-		var activeDeleg, finishedDeleg []domain.Item
-		for _, k := range kids {
-			if k.Kind != domain.KindDelegation {
-				continue
-			}
-			if k.Phase.Terminal() {
-				finishedDeleg = append(finishedDeleg, k)
-			} else {
-				activeDeleg = append(activeDeleg, k)
-			}
-		}
-		slices.SortStableFunc(activeDeleg, func(a, b domain.Item) int { return a.CreatedAt.Compare(b.CreatedAt) })
-		slices.SortStableFunc(finishedDeleg, func(a, b domain.Item) int { return a.UpdatedAt.Compare(b.UpdatedAt) })
-		if len(finishedDeleg) > goalFinishedDeleg {
-			finishedDeleg = finishedDeleg[len(finishedDeleg)-goalFinishedDeleg:]
-		}
-		delegOut := make([]delegView, 0, len(activeDeleg)+len(finishedDeleg))
-		for _, k := range append(activeDeleg, finishedDeleg...) {
-			dv := delegView{
-				ID: k.ID, Title: k.Title, Phase: k.Phase, Assignee: k.Assignee,
-				StatusLabel: trimRunes(k.StatusLabel, goalTextMaxRunes),
-				Summary:     trimRunes(k.Summary, goalTextMaxRunes),
-				UpdatedAt:   k.UpdatedAt,
-			}
-			if reps, err := delegation.Reports(tx, k.ID); err == nil && len(reps) > 0 {
-				last := reps[len(reps)-1]
-				dv.LastReport = &delegReport{
-					Outcome: last.Outcome, Summary: trimRunes(last.Summary, goalTextMaxRunes),
-					PR: last.Evidence.PR, Commit: last.Evidence.Commit, Branch: last.Evidence.Branch, Link: last.Evidence.Link, File: last.Evidence.File, At: last.At,
-				}
-			}
-			delegOut = append(delegOut, dv)
-		}
-		body["delegations"] = delegOut
-
-		// Progress and discussion comments on the goal.
-		ps, err := items.Progress(tx, g.ID)
-		if err != nil {
-			return err
-		}
-		progOut := []progressView{}
-		for _, p := range ps {
-			if p.ReplyTo != "" {
-				continue
-			}
-			progOut = append(progOut, progressView{ID: p.ID, Text: trimRunes(p.Text, goalTextMaxRunes), On: p.On, Actor: p.Actor, At: p.At})
-		}
-		if len(progOut) > goalProgressEntries {
-			progOut = progOut[len(progOut)-goalProgressEntries:]
-		}
-		body["progress"] = progOut
-
-		discSrc := ps
-		if len(discSrc) > goalProgressEntries {
-			discSrc = discSrc[len(discSrc)-goalProgressEntries:]
-		}
-		discOut := make([]discussionView, 0, len(discSrc))
-		for _, p := range discSrc {
-			discOut = append(discOut, discussionView{
-				ID: p.ID, Text: trimRunes(p.Text, goalTextMaxRunes), Actor: p.Actor, At: p.At, ReplyTo: p.ReplyTo, Mentions: p.Mentions,
-			})
-		}
-		body["discussion"] = discOut
-
-		// Attached source messages on the goal, strictly filtered by forward_allowlist (§14.6).
-		reader := allowlist.Reader{Level: authz.LevelDelegate, Unattended: true, Agent: targetKey}
-		ms, err := allowlist.Messages(tx, g.ID, reader)
-		if err != nil {
-			return err
-		}
-		msgOut := make([]msgView, 0, len(ms))
-		for _, m := range ms {
-			msgOut = append(msgOut, msgView{
-				ID: m.ID, Source: m.Source, Sender: m.Sender, Subject: trimRunes(m.Subject, goalTextMaxRunes),
-				Summary: trimRunes(m.Summary, goalTextMaxRunes), OccurredAt: m.OccurredAt,
-			})
-		}
-		body["messages"] = msgOut
-		if _, pol, err := policy.Current(tx); err == nil {
-			if keep := allowlist.Keep(pol, reader, g); keep != nil {
-				if withheld, err := allowlist.Withheld(tx, g.ID, keep); err == nil && withheld > 0 {
-					body["messages_withheld"] = withheld
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return Material{}, err
-	}
-	b, err := json.Marshal(body)
-	return Material{Name: "goal", Body: string(b)}, err
 }
 
 func executorOf(run domain.Run) string {

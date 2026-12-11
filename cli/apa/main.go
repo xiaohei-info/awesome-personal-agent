@@ -14,18 +14,19 @@ import (
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/doctor"     // 登记 doctor 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/events"     // 登记 events 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/ext"        // 登记 ext 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/followmsg"  // 登记 handback 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/guide"      // 登记 guide 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/health"     // 登记 health 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/items"      // 登记 item、propose、inbox 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/judgment"   // 登记 judgment 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/materials"  // 登记 material、blob 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/packs"      // 登记 pack、instance 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/pending"    // 登记 pending 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/projects"   // 登记 project 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/reminders"  // 登记 reminder 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/runs"       // 登记 run 子命令
-	_ "github.com/xiaohei-info/awesome-personal-agent/cli/search"     // 登记 search 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/flows"
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/followmsg" // 登记 handback 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/guide"     // 登记 guide 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/health"    // 登记 health 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/items"     // 登记 item、propose、inbox 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/judgment"  // 登记 judgment 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/materials" // 登记 material、blob 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/packs"     // 登记 pack、instance 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/pending"   // 登记 pending 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/projects"  // 登记 project 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/reminders" // 登记 reminder 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/runs"      // 登记 run 子命令
+	_ "github.com/xiaohei-info/awesome-personal-agent/cli/search"    // 登记 search 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/serve"
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/settings" // 登记 settings、purge 子命令
 	_ "github.com/xiaohei-info/awesome-personal-agent/cli/sources"  // 登记 source 子命令

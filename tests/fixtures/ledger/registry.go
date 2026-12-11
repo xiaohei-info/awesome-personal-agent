@@ -19,6 +19,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/connections"
 	kcontext "github.com/xiaohei-info/awesome-personal-agent/kernel/context"
+	kdecisions "github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	kdoctor "github.com/xiaohei-info/awesome-personal-agent/kernel/doctor"
@@ -31,6 +32,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/followup"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	kprojects "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -53,7 +55,7 @@ var Modules = []store.Module{eventlog.Module, auth.Module, policy.Module, comman
 	delivery.Module, attention.Module, proc.Module, direct.Module, task.Module, followup.Module, rules.Module,
 	instances.Module, sregistry.Module, runner.Module, webhook.Module, channel.Module,
 	materials.Module, hosted.Module, search.Module, guideline.Module, agentsmd.Module, background.Module, chain.Module,
-	khealth.Module, kdoctor.Module, resume.Module, wake.Module, summaries.Module, connections.Module, secrets.Module, retention.Module, kusage.Module}
+	khealth.Module, kdoctor.Module, resume.Module, wake.Module, summaries.Module, connections.Module, secrets.Module, retention.Module, kusage.Module, kdecisions.Module, flow.Module}
 
 // Latest 是主干当前登记的最高账本结构版本（发布物 schema.ledger）。
 func Latest() (int, error) {

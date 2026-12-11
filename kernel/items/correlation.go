@@ -1,7 +1,9 @@
 package items
 
 import (
+	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -83,4 +85,30 @@ func checkCorrelation(x Correlation) error {
 		return invalid("correlation domain must not contain whitespace or control characters")
 	}
 	return nil
+}
+
+// RelateKey registers a correlation key on an item in the caller's transaction, the same way item.relate with a key
+// does (§9.4): the key row, the item's timestamp and the event payload the fold reads. It returns added false and
+// writes nothing when the key is already registered. The caller appends the item.updated event with the payload and
+// bumps the item's version once; at must equal that event's At.
+func RelateKey(tx *store.Tx, item string, x Correlation, at time.Time) (json.RawMessage, bool, error) {
+	if err := checkCorrelation(x); err != nil {
+		return nil, false, err
+	}
+	if has, err := hasCorrelation(tx, item, x); err != nil || has {
+		return nil, false, err
+	}
+	cur, err := Get(tx, item)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := setCorrelation(tx, item, x, false); err != nil {
+		return nil, false, err
+	}
+	cur = stamped(cur, at)
+	if err := save(tx, cur); err != nil {
+		return nil, false, err
+	}
+	b, err := marshalPayload(payload{Op: "relate", Item: cur, Key: &x})
+	return b, err == nil, err
 }

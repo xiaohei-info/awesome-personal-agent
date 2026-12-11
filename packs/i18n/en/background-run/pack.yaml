@@ -1,3 +1,3 @@
 name: background-run
-version: 2.2.0
+version: 2.2.1
 description: "Task prompts of background runs: for delegate-and-start, run-task when the executor is on the APA host (it reports itself with its Agent's key) and run-task-remote when it is on another machine (the report goes through structured output); run-task-remote-schedule wraps the task template when a schedule hands its run to an executor on another machine (the report goes through structured output and the kernel writes the ledger)"
