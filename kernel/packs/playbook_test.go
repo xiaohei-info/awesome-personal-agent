@@ -50,6 +50,7 @@ func TestPlaybookLoadChecks(t *testing.T) {
 		{"1 unique step ids", one("      - {id: a, role: r, brief: review}\n      - {id: a, role: r, brief: review}\n"), "duplicate step id"},
 		{"2 on targets exist", one("      - {id: a, role: r, brief: review, on: {again: nowhere}}\n"), "is not a step, done or review"},
 		{"3 every step reachable", one("      - {id: a, role: r, brief: review, on: {advance: done}}\n      - {id: b, role: r, brief: review}\n"), "cannot be reached"},
+		{"3 declined is a way on only from a step with effects", one("      - {id: a, role: r, brief: review, on: {advance: done, declined: b}}\n      - {id: b, role: r, brief: review}\n"), "cannot be reached"},
 		{"3 done reachable", one("      - {id: a, role: r, brief: review, on: {advance: b}}\n      - {id: b, role: r, brief: review, on: {advance: a}}\n"), "no path reaches done"},
 		{"4 roles declared", one("      - {id: a, role: ghost, brief: review}\n"), "is not declared in roles"},
 		{"5 brief template exists", one("      - {id: a, role: r, brief: missing.md}\n"), "not found in prompts/"},

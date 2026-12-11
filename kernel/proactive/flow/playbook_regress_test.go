@@ -61,6 +61,45 @@ func TestCase2ASmallChangeHeldAtMerge(t *testing.T) {
 	}
 }
 
+// through the review step until max_turns (the 30-day denial would decline every later merge without asking).
+func TestCase2AMergeDeclinedGoesToReview(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	e.implemented(x)
+	turns := e.spec(x).State.Turns
+	e.must(ownerID, "decision.answer", map[string]any{"id": x, "choice": "no"})
+	e.sync()
+	st := e.spec(x).State
+	if p := e.item(x).Phase; p != domain.PhaseReview || st.Turn != nil || st.Turns != turns {
+		t.Fatalf("declined merge: %s turns %d→%d turn %+v", p, turns, st.Turns, st.Turn)
+	}
+	e.verify()
+}
+
+// B4: the same for plan-units: a declined merge goes to the owner's review, not back to the acceptance step.
+func TestCase2BMergeDeclinedGoesToReview(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "y")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}}})
+	u := e.spec(y).State.Units[0].Item
+	e.play(u, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u, "review", Result{Conclusion: ResAdvance})
+	e.play(y, "accept", Result{Conclusion: ResAdvance, Verification: "integration ok"})
+	if it := e.item(y); it.Ask == nil || e.spec(y).State.Step != "merge" {
+		t.Fatalf("merge question: %s %+v", it.Phase, e.spec(y).State)
+	}
+	turns := e.spec(y).State.Turns
+	e.must(ownerID, "decision.answer", map[string]any{"id": y, "choice": "no"})
+	e.sync()
+	st := e.spec(y).State
+	if p := e.item(y).Phase; p != domain.PhaseReview || st.Turn != nil || st.Turns != turns {
+		t.Fatalf("declined merge: %s turns %d→%d turn %+v", p, turns, st.Turns, st.Turn)
+	}
+}
+
 // timer fires.
 func TestTrainScanKeepsQuietWindow(t *testing.T) {
 	e, proj := deliveryEnv(t)

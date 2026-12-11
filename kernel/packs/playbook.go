@@ -318,6 +318,9 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 			continue
 		}
 		for _, k := range onKeys[s.Kind()] {
+			if k == "declined" && len(s.Effects) == 0 { // only a declared effect can be declined
+				continue
+			}
 			if t := pb.Next(id, k); t != "" && !seen[t] {
 				seen[t] = true
 				queue = append(queue, t)

@@ -191,7 +191,7 @@ playbooks:
          on: {advance: merge, again: fix}}
       - {id: fix, role: implementer, brief: fix.md, on: {advance: review}}
       - {id: merge, role: implementer, brief: merge.md, effects: [merge_own],
-         on: {advance: train, declined: review}}
+         on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
 ```
 
@@ -215,7 +215,7 @@ A flow names its playbook as `<pack>/<id>`, or by its id when exactly one loaded
 | Expand step | `expand: {unit: <playbook>, max_parallel: N}` | Takes the `units[]` of the previous planning turn and starts one unit subflow per unit in dependency order, at most `max_parallel` at a time (default 3, cap 8); joins when every unit has an outcome |
 | Subflow step | `subflow: <playbook>` | Runs one child flow of that playbook and continues on its outcome |
 
-**`on` keys**: `advance`, `again`, `wait`, `fail`, `declined` (turn steps), `pass` and `fail` (gate steps), `advance` (wait and expand steps: the wait is met, every unit has an outcome), `advance` and `fail` (subflow steps: the child flow is done, or ended otherwise). A target is a step id or a pseudo-step: `done` (achieved) or `review` (to the owner for review); a step whose id is `review` takes precedence over the pseudo-step, and `done` cannot be a step id. Defaults: `advance` and a gate's `pass` → next step; `again` → the same step; `wait` → the same step when the wait is met; no `fail` → hand back `flow_step_failed`; no `declined` → to the owner for review with a note (whatever the steps are called).
+**`on` keys**: `advance`, `again`, `wait`, `fail`, `declined` (turn steps), `pass` and `fail` (gate steps), `advance` (wait and expand steps: the wait is met, every unit has an outcome), `advance` and `fail` (subflow steps: the child flow is done, or ended otherwise). A target is a step id or a pseudo-step: `done` (achieved) or `review` (to the owner for review); a step whose id is `review` takes precedence over the pseudo-step, and `done` cannot be a step id. Defaults: `advance` and a gate's `pass` → next step; `again` → the same step; `wait` → the same step when the wait is met; no `fail` → hand back `flow_step_failed`; no `declined` → to the owner for review with a note (whatever the steps are called). `declined` is a way on only from a step that declares `effects`, and is taken only when the owner declines one of them; a `declined` way back to an earlier step would meet the same declined effect again (a denial is reused, main document §7.2), so the built-in playbooks leave it to the default.
 
 **Gates** (a closed set, decided by the kernel, no model call; main document §7.3):
 

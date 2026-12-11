@@ -28,7 +28,7 @@ playbooks:
       - {id: classify, gate: small_change, on: {pass: merge, fail: review}}
       - {id: review, role: reviewer, brief: review, pass: [findings_clear], on: {advance: merge, again: fix}}
       - {id: fix, role: implementer, brief: fix, on: {advance: review}}
-      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train, declined: review}}
+      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: plan-units
     roles:
@@ -40,7 +40,7 @@ playbooks:
       - {id: plan, role: planner, brief: plan}
       - {id: units, expand: {unit: unit-delivery, max_parallel: 3}}
       - {id: accept, role: acceptor, brief: accept, pass: [has_verification], on: {advance: merge, again: plan}}
-      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train, declined: accept}}
+      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: unit-delivery
     roles:

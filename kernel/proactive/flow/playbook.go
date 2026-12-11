@@ -327,6 +327,14 @@ func (d *decider) permitState(e domain.AskClass) string {
 	return state
 }
 
+// declares reports whether the current step declares effect e (merge_own covers its tightened form merge_external).
+func (d *decider) declares(e domain.AskClass) bool {
+	step, ok := d.step()
+	return ok && slices.ContainsFunc(step.Effects, func(s string) bool {
+		return domain.AskClass(s) == e || (domain.AskClass(s) == domain.ClassMergeOwn && e == domain.ClassMergeExternal)
+	})
+}
+
 // declined takes the current step's declined way (default: to the owner for review).
 func (d *decider) declined() {
 	d.move(d.s.Graph.Next(d.st().Step, "declined"))

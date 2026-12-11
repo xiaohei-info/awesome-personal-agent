@@ -557,7 +557,7 @@ func (d *decider) answered(sig Signal) {
 		d.settled[q.Permit] = true
 		if granted {
 			st.Permits = append(st.Permits, q.Permit)
-		} else if d.playbook() && st.Turn == nil { // an effect a step declared and the owner declined: the step's declined way
+		} else if d.playbook() && st.Turn == nil && d.declares(q.Class) { // an effect the step declared and the owner declined: the step's declined way
 			d.declined()
 		}
 	case FromHandBack:
