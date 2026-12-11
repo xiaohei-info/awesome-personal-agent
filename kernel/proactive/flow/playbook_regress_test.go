@@ -10,8 +10,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
-// prEnv is the Case 2A project with the roles of pr-review mapped too.
-func prEnv(t *testing.T) (*env, string) {
+// prReviewEnv is the Case 2A project with the roles of pr-review mapped too.
+func prReviewEnv(t *testing.T) (*env, string) {
 	e, proj := deliveryEnv(t)
 	e.must(ownerID, "project.automation", map[string]any{"id": proj,
 		"autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
@@ -25,7 +25,7 @@ func prEnv(t *testing.T) (*env, string) {
 // so the owner's yes, which starts a new generation, runs that step instead of deciding findings_clear again (it would
 // fail in the new generation and send an approved PR to await_update for 7 days).
 func TestPRReviewApprovedMergeRunsMergeStep(t *testing.T) {
-	e, proj := prEnv(t)
+	e, proj := prReviewEnv(t)
 	x := e.projectItem(proj, "review o/r#9")
 	e.startPlaybook(x, "pr-review")
 	e.play(x, "ack", Result{Conclusion: ResAdvance})
