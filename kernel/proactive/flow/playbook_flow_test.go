@@ -26,6 +26,11 @@ func as(executor string) command.Identity {
 // under kernel/orders, roles mapped to executors of an Agent whose card opens "Decide for me".
 func deliveryEnv(t *testing.T) (*env, string) {
 	e := setup(t)
+	return e, e.deliveryProject()
+}
+
+// deliveryProject creates the Case 2A project and the executors its roles map to.
+func (e *env) deliveryProject() string {
 	for _, id := range []string{"impl", "planner", "ops"} {
 		e.must(ownerID, "executor.put", map[string]any{"id": id, "kind": "external-cli"})
 	}
@@ -39,7 +44,7 @@ func deliveryEnv(t *testing.T) (*env, string) {
 		"autonomy":      map[string]string{"merge_own": "owner", "deploy": "owner"},
 		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"},
 		"small_change":  map[string]any{"core_paths": []string{"kernel/orders/**", "kernel/risk/**"}}})
-	return e, p.ID
+	return p.ID
 }
 
 func (e *env) projectItem(project, title string) string {

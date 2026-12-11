@@ -16,12 +16,17 @@ import (
 // prReviewEnv is the Case 2A project with the roles of pr-review mapped too.
 func prReviewEnv(t *testing.T) (*env, string) {
 	e, proj := deliveryEnv(t)
+	e.mapPRReview(proj)
+	return e, proj
+}
+
+// mapPRReview maps the roles of pr-review in the Case 2A project.
+func (e *env) mapPRReview(proj string) {
 	e.must(ownerID, "project.automation", map[string]any{"id": proj,
 		"autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
 		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev",
 			"deployer": "ops", "responder": "impl", "reviewer_light": "rev"},
 		"small_change": map[string]any{"core_paths": []string{"kernel/orders/**", "kernel/risk/**"}}})
-	return e, proj
 }
 
 // B1: a gate followed by a step with a declared effect. The question holds the flow at the effect's step (merge_ask),
