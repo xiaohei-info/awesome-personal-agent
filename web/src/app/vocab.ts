@@ -105,6 +105,12 @@ const len = (d: DoctorData, k: string) => (Array.isArray(d?.[k]) ? (d![k] as unk
 /** 渠道路由 channel:<名> 的显示名。 */
 export const CHANNEL_PREFIX = "channel:";
 
+// The close reason codes of closing by evidence (askCode close_evidence, params.reason; main document §7.1).
+const closeReason: Record<"zh" | "en", Record<string, string>> = {
+  zh: { already_done: "已经做完", superseded: "已被取代", duplicate: "重复", obsolete: "已过时" },
+  en: { already_done: "already done", superseded: "superseded", duplicate: "a duplicate", obsolete: "obsolete" },
+};
+
 const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSay; askCode: AskSay; runFault: FaultSay; notice: NoticeSay; captureSource: string } = {
   phase: { proposed: { label: "建议" }, open: { label: "进行中" }, waiting: { label: "等待中" }, needs_input: { label: "等你决定" }, review: { label: "待验收" }, done: { label: "已完成" }, dropped: { label: "已放弃" } },
   priority: { low: { label: "低" }, normal: { label: "普通" }, high: { label: "高" }, urgent: { label: "紧急" } },
@@ -461,7 +467,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     flow_violation: (p) => `${p?.subject ?? "一件对外的事"} 没有许可就发生了，流程已暂停`,
     flow_step_failed: (p) => p?.reason === "executor_not_allowed" ? "回合的执行者不在项目允许的执行者里" : p?.reason === "chain_depth_exceeded" ? "链路太深，流程停下了" : "流程的这一步做不下去，怎么办？",
     flow_decision: (p) => `流程要你定：${p?.class ?? ""}${p?.subject ? ` · ${p.subject}` : ""}`,
-    close_evidence: (p) => `按证据结案吗？${p?.evidence ?? ""}`,
+    close_evidence: (p) => `按证据结案${p?.to === "done" ? "（标为完成）" : p?.to === "dropped" ? "（放弃）" : ""}吗？原因：${closeReason.zh[p?.reason ?? ""] ?? p?.reason ?? ""}。证据：${p?.evidence ?? ""}`,
     goal_wrap_up: (p) => p?.why === "deadline" ? `「${p?.title ?? ""}」已经到期，还要继续跟进吗？` : p?.why === "condition" ? `「${p?.title ?? ""}」看起来已经达到达成标准，要验收收尾吗？` : p?.why === "rounds_limit" ? `「${p?.title ?? ""}」已推进 ${p?.rounds ?? ""} 轮达到本阶段上限，还要继续推进吗？` : `「${p?.title ?? ""}」连续 ${p?.rounds ?? ""} 轮没有推进，还要继续跟进吗？`,
   },
   notice: {
@@ -939,7 +945,7 @@ const en: typeof zh = {
     flow_violation: (p) => `${p?.subject ?? "An outward effect"} happened without a permit; the flow is paused`,
     flow_step_failed: (p) => p?.reason === "executor_not_allowed" ? "The turn's executor is not among the project's allowed executors" : p?.reason === "chain_depth_exceeded" ? "The chain got too deep; the flow stopped" : "This step of the flow cannot go on. What now?",
     flow_decision: (p) => `The flow needs your call: ${p?.class ?? ""}${p?.subject ? ` · ${p.subject}` : ""}`,
-    close_evidence: (p) => `Close this item on the evidence given? ${p?.evidence ?? ""}`,
+    close_evidence: (p) => `Close this item${p?.to === "done" ? " as done" : p?.to === "dropped" ? " as dropped" : ""} on the evidence given? Reason: ${closeReason.en[p?.reason ?? ""] ?? p?.reason ?? ""}. Evidence: ${p?.evidence ?? ""}`,
     goal_wrap_up: (p) => p?.why === "deadline" ? `"${p?.title ?? ""}" has reached its deadline. Keep following up?` : p?.why === "condition" ? `"${p?.title ?? ""}" appears to have met its end condition. Accept and wrap it up?` : p?.why === "rounds_limit" ? `"${p?.title ?? ""}" reached its ${p?.rounds ?? ""}-round limit. Keep driving it?` : `"${p?.title ?? ""}" made no progress for ${p?.rounds ?? ""} rounds in a row. Keep following up?`,
   },
   notice: {
