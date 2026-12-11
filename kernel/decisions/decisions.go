@@ -179,11 +179,7 @@ func request() command.Spec {
 }
 
 // classRequired 是缺类别或类别未知（§7.2）：退出码 6，原因 class_required。
-func classRequired(why string) error {
-	e := domain.NewError(domain.CodeConflict, why, "pass --class with one of the ask classes (apa guide lists them); upgrade the plugin if it does not send one")
-	e.Reason = ReasonClassRequired
-	return e
-}
+func classRequired(why string) error { return domain.ClassRequired(why) }
 
 // route 按类别判定这道题去哪（§7.2）：读当前策略、事项所在项目的覆盖与调用者所属 Agent 的权限卡；Web 本人与内核不经权限卡这一层。
 func route(c *command.Ctx, v requestIn, agent bool) (Routed, error) {

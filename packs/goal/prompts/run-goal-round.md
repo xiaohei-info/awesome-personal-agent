@@ -22,5 +22,5 @@ default_instruction: |-
 - until_met：只有目标的截止条件已经达到时写 true
 status 与 progressed 写全才算完成。写回成功就是回执，直接结束，不要再报 done，也不要改目标事项本身：内核会把本轮结果收敛到目标上。
 
-平时安静地做完就结束。只有遇到必须本人拍板、不定就卡住的事（要不要换打法、异常或退稿怎么处理、要不要花钱或以本人名义对外发东西），才用 apa item update {item_id} --ask 在本轮事项上提一个问题（至少两个真实选项），再用 apa item transition {item_id} --to needs_input 交给本人；不要为了汇报而提问。
+平时安静地做完就结束。只有遇到必须本人拍板、不定就卡住的事（要不要换打法、异常或退稿怎么处理、要不要花钱或以本人名义对外发东西），才用 apa ask {item_id} --class <类别> --question <问题> --option <id=选项>... 在本轮事项上提一个问题（至少两个真实选项；类别按常驻说明里的自治约定选）；内核按自治约定答复自动定下或交给本人，交给本人时事项转 needs_input，不要自己再转阶段；不要为了汇报而提问。
 做不下去时用 apa report {item_id} --outcome blocked --summary <原因>（没有终端时用 `apa_report` 工具）。

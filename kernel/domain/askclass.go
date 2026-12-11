@@ -74,6 +74,16 @@ func (c AskClass) Row() bool { return in(c, DecisionRows) || c.Effect() }
 // Valid reports whether c is one of the enumerated classes.
 func (c AskClass) Valid() bool { return c.Work() || c.Row() }
 
+// ReasonClassRequired is the stable reason of the refusal of a missing or unknown ask class (§7.2): exit code 6.
+const ReasonClassRequired = "class_required"
+
+// ClassRequired is the refusal of a missing or unknown ask class (§7.2): exit code 6, reason class_required.
+func ClassRequired(why string) *Error {
+	e := NewError(CodeConflict, why, "pass --class with one of the ask classes (apa guide lists them); upgrade the plugin if it does not send one")
+	e.Reason = ReasonClassRequired
+	return e
+}
+
 // PersonOnly reports whether the unresolved question a is answered only by the owner in person (§14.3): its class is a
 // row of the autonomy policy, so it was routed to the owner. An Agent cannot answer it even with "Decide for me" open.
 func (a Ask) PersonOnly() bool { return a.Resolution == nil && a.Class.Row() }

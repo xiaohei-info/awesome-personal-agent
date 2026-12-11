@@ -270,9 +270,11 @@ func TestParentReopensOnlyWhenAllChildrenTerminal(t *testing.T) {
 		t.Fatalf("parent reopened with a live child: %+v", got)
 	}
 
-	// 另一个子事项进 needs_input：父事项仍 waiting。
-	e.must(t, e.as("WRK"), "item.update", map[string]any{"id": b, "ask": map[string]any{"question": "which?", "free_text": true}})
-	e.must(t, e.as("WRK"), "item.transition", map[string]any{"id": b, "to": "needs_input", "reason": "need owner"})
+	// 另一个子事项进 needs_input（Agent 经 decision.request 问本人，§7.2）：父事项仍 waiting。
+	if err := decisions.Register(e.x); err != nil {
+		t.Fatal(err)
+	}
+	e.must(t, e.as("WRK"), "decision.request", map[string]any{"id": b, "ask": map[string]any{"class": "owner.tradeoff", "question": "which?", "free_text": true}})
 	if got := e.item(t, parent); got.Phase != domain.PhaseWaiting {
 		t.Fatalf("parent reopened while child needs input: %+v", got)
 	}
@@ -328,8 +330,10 @@ func TestParentEndDropsUnfinishedDelegations(t *testing.T) {
 	e.must(t, e.as("WRK"), "delegate.report", rep(done, "done", Evidence{Link: "https://x/1"}))
 	live := e.delegate(t, e.as("DEL"), parent, workHost)
 	asks := e.delegate(t, e.as("DEL"), parent, workHost)
-	e.must(t, e.as("WRK"), "item.update", map[string]any{"id": asks, "ask": map[string]any{"question": "which?", "free_text": true}})
-	e.must(t, e.as("WRK"), "item.transition", map[string]any{"id": asks, "to": "needs_input", "reason": "need owner"})
+	if err := decisions.Register(e.x); err != nil {
+		t.Fatal(err)
+	}
+	e.must(t, e.as("WRK"), "decision.request", map[string]any{"id": asks, "ask": map[string]any{"class": "owner.tradeoff", "question": "which?", "free_text": true}})
 	grand := e.delegate(t, e.as("DEL"), live, workHost) // live is now waiting on it
 	other := e.delegate(t, e.as("DEL"), e.parent(t, ""), workHost)
 	e.must(t, e.as("WRK"), "delegate.dispatch", map[string]any{"id": live, "session": "s9"})

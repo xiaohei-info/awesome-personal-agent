@@ -207,7 +207,25 @@ func checkAskWrite(cur, next *domain.Ask) error {
 	if e := domain.CheckAsk(next.AskInput); e != nil {
 		return e
 	}
+	if next.Class != "" && !next.Class.Valid() { // §7.2: an unknown class is refused on every path, as decision.request does
+		return domain.ClassRequired("ask.class " + string(next.Class) + " is not an ask class")
+	}
 	return nil
+}
+
+// askNewBy: a new question (none before, or replacing an answered one) is written by an Agent only through
+// decision.request, which checks its class and routes it (§7.2, §14.3); item.create and item.update would put it to the
+// owner unrouted and, without a class, answerable by the Agent itself. The kernel and the owner on the Web may still
+// write one directly. An Agent may reword the open question it already has (its class is guarded by askClassBy).
+func askNewBy(c command.Caller, cur, next *domain.Ask) error {
+	if next == nil || c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
+		return nil
+	}
+	if cur != nil && (cur.Resolution == nil || reflect.DeepEqual(cur.AskInput, next.AskInput)) {
+		return nil
+	}
+	return domain.NewError(domain.CodeInvalidRequest, "an Agent writes a question with decision.request, not by writing ask on the item",
+		"use apa ask <item> --class <class> (decision.request); it routes the question and moves the item to needs_input when the owner decides")
 }
 
 // askCodeBy：问题的类别码与参数只由内核身份（及 Web 上的本人）写（§6.3），否则 agent 能把自己的问题伪装成内核的类别。
@@ -699,6 +717,9 @@ func (s *svc) create() command.Spec {
 			if err != nil {
 				return nil, err
 			}
+			if err := askNewBy(c.Caller, nil, built.Ask); err != nil {
+				return nil, err
+			}
 			it := stamped(built, c.Now())
 			it.ChainDepth = c.ChainDepth
 			if err := save(c.Tx, it); err != nil {
@@ -777,6 +798,9 @@ func (s *svc) update() command.Spec {
 					return nil, err
 				}
 				if err := askClassBy(c.Caller, cur.Ask, &next.Ask.AskInput); err != nil {
+					return nil, err
+				}
+				if err := askNewBy(c.Caller, cur.Ask, next.Ask); err != nil {
 					return nil, err
 				}
 			}

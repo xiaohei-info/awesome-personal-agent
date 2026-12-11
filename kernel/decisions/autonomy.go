@@ -23,7 +23,7 @@ const (
 // ReasonClassRequired and ReasonAutonomyLoosen are the stable reasons of the refusals in §7.2 (person_only is
 // authz.ReasonPersonOnly).
 const (
-	ReasonClassRequired  = "class_required"
+	ReasonClassRequired  = domain.ReasonClassRequired
 	ReasonAutonomyLoosen = "autonomy_loosen"
 )
 

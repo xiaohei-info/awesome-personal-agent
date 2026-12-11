@@ -21,6 +21,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -853,9 +854,12 @@ func TestRunnerQuestionIsKept(t *testing.T) {
 	e.open(id)
 	runDir := filepath.Join(e.runs, e.runList()[0].Run.ID)
 	run := e.agentKey(t, e.runList()[0].Run.ID)
-	ask := map[string]any{"question": "付款走哪个账户？", "options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}}
-	e.must(run, "item.update", map[string]any{"id": id, "ask": ask, "reason": "need owner"})
-	e.must(run, "item.transition", map[string]any{"id": id, "to": "needs_input", "reason": "need owner"})
+	if err := decisions.Register(e.x); err != nil {
+		t.Fatal(err)
+	}
+	// An Agent puts a question to the owner with decision.request (§7.2): an owner class under the default policy asks.
+	ask := map[string]any{"class": "owner.tradeoff", "question": "付款走哪个账户？", "options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}}
+	e.must(run, "decision.request", map[string]any{"id": id, "ask": ask, "reason": "need owner"})
 	if err := os.WriteFile(filepath.Join(runDir, "go"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,5 @@
 name: goal
-version: 1.1.0
+version: 1.1.1
 description: 目标：把一件事项升为目标，支持定期关注（watch）或持续推进直到达成（drive），每轮结论收敛回目标，需要本人拍板或验收时才问
 kinds:
   - name: goal

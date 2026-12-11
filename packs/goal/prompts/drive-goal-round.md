@@ -23,7 +23,7 @@ default_instruction: |-
 2. 在你当前权限允许的范围内，优先直接完成能推进目标的具体工作（修改、排查、测试、验证等）；需要并行或跨机专长时，用 `apa delegate --parent <goal_id> --assignee <执行者> --start` 派活（无 APA 终端时只做本轮可直接完成的工作，并在 `next_focus` 写明建议）。
 3. 必须以实际执行与实测结果为依据填写 `actions_taken` 与 `verification`；**严禁在未实测验证的情况下填写 `until_met: true`**。
 4. 如果当前必须等待外部异步事件（如远端构建窗口、外部审批时间点等），在 `wait_until` 填 RFC 3339 时间戳并结束本轮，让内核到点再唤醒，避免空转。
-5. 如果本轮无法靠自己解决且必须本人拍板（多路线取舍、权限外操作、对外不可逆动作），用 `apa item update {item_id} --ask` 在本轮事项上提一个至少包含两个真实选项的问题，再用 `apa item transition {item_id} --to needs_input` 交给本人；不要为了汇报进展而提问。
+5. 如果本轮无法靠自己解决且必须本人拍板（多路线取舍、权限外操作、对外不可逆动作），用 `apa ask {item_id} --class <类别> --question <问题> --option <id=选项>...` 在本轮事项上提一个至少包含两个真实选项的问题（类别按常驻说明里的自治约定选：取舍用 owner.tradeoff，范围用 owner.scope，对外效果用对应的效果类别）；内核按自治约定答复自动定下或交给本人，交给本人时事项转 needs_input，不要自己再转阶段；不要为了汇报进展而提问。
 
 用 `apa item update {item_id} --spec` 写回本轮结果（没有终端时用 `apa_item_update` 工具；跨机无 APA 时放进结束返回的 JSON `spec` 对象），键名照写，不带 `spec.` 前缀，不要再套一层：
 - `status`：本轮最新状态与进展结论，第一行是一句话结论（它会成为目标的一句话摘要）

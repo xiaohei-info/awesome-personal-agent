@@ -191,7 +191,10 @@ func TestFlowItemLifecycle(t *testing.T) {
 
 	t.Run("ACT-ITEM-10 调用方不能写内核维护的字段", func(t *testing.T) {
 		c := addTask(t, e, "kernel-fields")
-		ok(t, e.Apa(e.DEL, "", "item", "update", c, "--ask", `{"question":"q?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}`, "--reason", "prep"), "准备 ask")
+		// 本人在 Web 写下问题（Agent 只能经 apa ask 提问，§7.2）。
+		if r := e.Web("PATCH", "/v1/items/"+c, `{"ask":{"question":"q?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}}`); r.Code != 200 {
+			t.Fatalf("准备 ask: %d %s", r.Code, r.Body)
+		}
 		snap := func() [3]any {
 			it := show(t, e, c)
 			ask, _ := it["ask"].(map[string]any)

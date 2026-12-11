@@ -1,5 +1,5 @@
 name: goal
-version: 1.1.0
+version: 1.1.1
 description: "Goal: promote an item to a goal in watch mode (periodic check-ins) or drive mode (continuous push until the end condition is met), fold each round's result back into the goal, and ask the user only for decisions or final acceptance"
 kinds:
   - name: goal
