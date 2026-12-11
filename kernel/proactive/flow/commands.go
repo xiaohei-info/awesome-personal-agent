@@ -289,6 +289,13 @@ func (s *Service) start() command.Spec {
 				return nil, err
 			}
 			sp.Depth = c.ChainDepth
+			cur, err := items.Get(c.Tx, v.Item)
+			if err != nil {
+				return nil, err
+			}
+			if err := seedFacts(c.Tx, cur, v.Subjects, &sp); err != nil {
+				return nil, err
+			}
 			// Revise moves a waiting item to open and drops its own wait timer; the phase change is an event of its own.
 			before, it, snap, err := items.Revise(c.Tx, v.Item, "flow.start", c.Now(), func(it *domain.Item) error {
 				it.Spec, err = withSpec(it.Spec, "flow", sp)

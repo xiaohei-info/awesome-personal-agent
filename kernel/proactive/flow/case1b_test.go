@@ -9,6 +9,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/followmsg"
 	khealth "github.com/xiaohei-info/awesome-personal-agent/kernel/health"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -22,6 +23,7 @@ type prEnv struct {
 	*env
 	fm  *followmsg.Service
 	src domain.Source
+	in  *inbound.Service // the inbound pipeline, wired by setupPRPlaybook
 }
 
 func setupPR(t *testing.T) *prEnv {

@@ -30,6 +30,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -104,7 +105,7 @@ func setup(t *testing.T) *env {
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module,
 		delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module,
-		attention.Module, executors.Module, delegation.Module, instances.Module, runner.Module, decisions.Module, Module} {
+		attention.Module, executors.Module, delegation.Module, instances.Module, runner.Module, decisions.Module, rules.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

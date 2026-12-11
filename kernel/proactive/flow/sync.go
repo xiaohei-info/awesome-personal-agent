@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
@@ -323,25 +324,8 @@ func (s *Service) fact(tx *store.Tx, e domain.Event, message string, sig Signal)
 	if err != nil {
 		return "", sig, false, err
 	}
-	key := ""
-	for _, k := range ev.CorrelationKeys {
-		if slices.ContainsFunc(keys, func(c items.Correlation) bool { return c.Key == k }) {
-			key = k
-			break
-		}
-	}
-	sig.Kind, sig.Ref = SigFact, ev.ID
-	sig.Detail = map[string]string{"type": ev.Type, "key": key}
-	if ev.Version != "" && key != "" { // a version of the flow's own subject: a new one starts a new generation (A4)
-		sig.Detail["subject_version"] = ev.Version
-	}
-	if key != "" { // the size of the subject's change as the source measured it (gate small_change)
-		for _, m := range changeMetrics {
-			if v, ok := ev.Metrics[m]; ok {
-				sig.Detail[metricPrefix+m] = strconv.FormatFloat(v, 'f', -1, 64)
-			}
-		}
-	}
+	sig.Kind, sig.Ref, sig.Detail = SigFact, ev.ID, factDetail(ev, keys)
+	key := sig.Detail["key"]
 	if ev.Type == "pr.merged" { // the source fact check (§7.2): only a merge by the owner's account is checked
 		owner := s.o.OwnerOf != nil && s.o.OwnerOf(tx, ev)
 		outcome, p, err := decisions.CheckFact(tx, it.ID, decisions.MergeFact{Subject: key, Version: ev.Version, ByOwner: owner}, s.o.Now())
@@ -353,6 +337,72 @@ func (s *Service) fact(tx *store.Tx, e domain.Event, message string, sig Signal)
 		}
 	}
 	return it.ID, sig, true, nil
+}
+
+// factDetail is the detail of a fact signal for source event ev on a flow with subject keys keys: its type, the subject
+// key it matched and, on a match, the subject's version and the source's measure of its change.
+func factDetail(ev domain.SourceEvent, keys []items.Correlation) map[string]string {
+	key := ""
+	for _, k := range ev.CorrelationKeys {
+		if slices.ContainsFunc(keys, func(c items.Correlation) bool { return c.Key == k }) {
+			key = k
+			break
+		}
+	}
+	d := map[string]string{"type": ev.Type, "key": key}
+	if key == "" {
+		return d
+	}
+	if ev.Version != "" { // a version of the flow's own subject: a new one starts a new generation (A4)
+		d["subject_version"] = ev.Version
+	}
+	for _, m := range changeMetrics { // the size of the subject's change as the source measured it (gate small_change)
+		if v, ok := ev.Metrics[m]; ok {
+			d[metricPrefix+m] = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+	}
+	return d
+}
+
+// seedFacts records on a flow about to start the source events it already holds (§9.4): the events attached to or
+// proposed under the item, and the source event it came from (then: start_flow settles that one as attached after the
+// flow starts). No followmsg.attached carries them to the flow, so without this the first version and measure of the
+// subject would be missed.
+// Like a fact signal without a step: the latest version of the subject, its measure and, on a playbook, the fact types
+// seen; no generation starts, the flow has none before. A later attachment of the same event changes nothing.
+func seedFacts(tx *store.Tx, it domain.Item, subjects []string, sp *Spec) error {
+	keys, err := items.Correlations(tx, it.ID)
+	if err != nil {
+		return err
+	}
+	for _, k := range subjects {
+		keys = append(keys, items.Correlation{Key: strings.TrimSpace(k)})
+	}
+	var also []string
+	if o := it.Origin; o != nil && strings.HasPrefix(o.Source, "source:") && o.Ref != "" {
+		also = []string{o.Ref}
+	}
+	evs, err := runner.Held(tx, it.ID, also)
+	if err != nil {
+		return err
+	}
+	st, playbook := &sp.State, sp.Driver == DriverPlaybook
+	for _, ev := range evs {
+		d := factDetail(ev, keys)
+		if v := d["subject_version"]; v != "" && v != st.Subject {
+			st.Subject, st.Source = v, nil
+		}
+		if !playbook {
+			continue
+		}
+		if typ := d["type"]; typ != "" && !slices.Contains(st.Seen, typ) {
+			st.Seen = append(st.Seen, typ)
+		}
+		if c := sourceChange(d); c != nil {
+			st.Source = c
+		}
+	}
+	return nil
 }
 
 // outcomeOf classifies a turn run's settlement (A7): transient faults are retried, environment faults are not.
