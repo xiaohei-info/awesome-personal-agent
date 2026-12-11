@@ -126,20 +126,25 @@ func TestFlowQueriesUseIndexes(t *testing.T) {
 	}
 }
 
-// spec.flow, spec.turn and spec.result are the flow engine's: item.create drops them and item.update keeps the stored
-// values whatever the caller writes; the rest of the spec is the caller's.
+// spec.flow is the flow engine's on any item, and spec.turn and spec.result on a turn: item.create drops them and
+// item.update keeps the stored values whatever the caller writes; the rest of the spec, and spec.result of other kinds
+// (a routine's result), is the caller's.
 func TestKernelSpecKeysAreKept(t *testing.T) {
 	e := setup(t)
 	id := e.create(t, owner, map[string]any{"spec": map[string]any{"flow": map[string]any{"driver": "coordinator"}, "result": 1, "mine": 2}})
-	if got := string(e.get(t, id).Spec); got != `{"mine":2}` {
-		t.Fatalf("create kept kernel keys: %s", got)
+	if got := string(e.get(t, id).Spec); got != `{"mine":2,"result":1}` {
+		t.Fatalf("create kept spec.flow or dropped a task's own result: %s", got)
 	}
 	e.makeFlow(t, id)
 	e.must(t, owner, "item.update", map[string]any{"id": id, "spec": map[string]any{"flow": map[string]any{"driver": "playbook"}, "turn": 1, "keep": 3}})
 	var s map[string]json.RawMessage
 	_ = json.Unmarshal(e.get(t, id).Spec, &s)
-	if string(s["flow"]) != `{"v":1,"driver":"coordinator","coordinator":"main"}` || s["turn"] != nil || string(s["keep"]) != "3" {
-		t.Fatalf("update changed kernel keys: %s", e.get(t, id).Spec)
+	if string(s["flow"]) != `{"v":1,"driver":"coordinator","coordinator":"main"}` || string(s["turn"]) != "1" || string(s["keep"]) != "3" {
+		t.Fatalf("update changed spec.flow: %s", e.get(t, id).Spec)
+	}
+	turn := e.create(t, owner, map[string]any{"kind": "flow_turn", "spec": map[string]any{"turn": map[string]any{"no": 1}, "result": 1}})
+	if got := string(e.get(t, turn).Spec); got != `{}` {
+		t.Fatalf("create kept a turn's kernel keys: %s", got)
 	}
 	if err := e.st.View(bg, Verify); err != nil {
 		t.Fatal(err)

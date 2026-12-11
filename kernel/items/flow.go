@@ -8,10 +8,16 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// KernelSpecKeys are the keys inside an item's spec that only the flow engine writes (§6.3, W29): spec.flow on a flow
-// item, spec.turn and spec.result on a turn. item.create drops them, item.update keeps the stored values whatever the
-// caller sends, and a pack's kind schema is checked without them (a schema may forbid unknown keys).
-var KernelSpecKeys = []string{"flow", "turn", "result"}
+// KernelSpecKeys are the keys inside an item's spec that only the flow engine writes (§6.3, W29): spec.flow on any
+// item, spec.turn and spec.result on a turn (kind flow_turn; other kinds, such as routines, keep their own spec.result).
+// item.create drops them, item.update keeps the stored values whatever the caller sends, and a pack's kind schema is
+// checked without spec.flow (a schema may forbid unknown keys).
+func KernelSpecKeys(kind domain.Kind) []string {
+	if kind == domain.KindFlowTurn {
+		return []string{"flow", "turn", "result"}
+	}
+	return []string{"flow"}
+}
 
 // activeFlow is the condition of the partial index items_flow_active; a query repeats it verbatim so the planner uses
 // the index.
@@ -78,14 +84,14 @@ func scanOne(tx *store.Tx, dst *string, sql string, args ...any) error {
 	return r.Err()
 }
 
-// withoutKernelKeys returns spec without the flow engine's keys; a spec that is not a JSON object is returned as is.
-func withoutKernelKeys(spec json.RawMessage) json.RawMessage {
+// withoutKernelKeys returns spec without the flow engine's keys for kind; a spec that is not a JSON object is returned as is.
+func withoutKernelKeys(kind domain.Kind, spec json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage
 	if len(bytes.TrimSpace(spec)) == 0 || json.Unmarshal(spec, &m) != nil || m == nil {
 		return spec
 	}
 	found := false
-	for _, k := range KernelSpecKeys {
+	for _, k := range KernelSpecKeys(kind) {
 		if _, ok := m[k]; ok {
 			delete(m, k)
 			found = true
@@ -100,7 +106,7 @@ func withoutKernelKeys(spec json.RawMessage) json.RawMessage {
 
 // keepKernelKeys carries cur's kernel keys into next and drops any the caller wrote that cur does not have, so an
 // edit with a stale or forged spec cannot roll back or forge the flow engine's state (§6.3).
-func keepKernelKeys(cur, next json.RawMessage) (json.RawMessage, error) {
+func keepKernelKeys(kind domain.Kind, cur, next json.RawMessage) (json.RawMessage, error) {
 	var curMap, nextMap map[string]json.RawMessage
 	if len(bytes.TrimSpace(cur)) > 0 {
 		_ = json.Unmarshal(cur, &curMap)
@@ -111,7 +117,7 @@ func keepKernelKeys(cur, next json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 	changed := false
-	for _, k := range KernelSpecKeys {
+	for _, k := range KernelSpecKeys(kind) {
 		cv, inCur := curMap[k]
 		nv, inNext := nextMap[k]
 		switch {
