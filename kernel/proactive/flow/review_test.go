@@ -396,3 +396,54 @@ func TestAnswerStepFailedScanApplies(t *testing.T) {
 	}
 	e.verify()
 }
+
+// Nit (review 2) #3: an owner's note (free text) on flow_idle or flow_budget_exhausted goes on as a choice to go on
+// would: the idle count starts over, the exhausted limit is lifted (turns granted at the turn limit), so the note's
+// turn starts and the same question does not come back at once; the note is carried into that turn.
+func TestDecideHandBackNoteGoesOn(t *testing.T) {
+	past := now.Add(-time.Hour)
+	for _, c := range []struct {
+		name    string
+		code    domain.AskCode
+		params  map[string]string
+		prep    func(*Spec)
+		granted int
+	}{
+		{"idle", domain.AskFlowIdle, map[string]string{"idle": "2"}, func(s *Spec) { s.State.Idle = 2 }, 0},
+		{"turns", domain.AskFlowBudgetExhausted, map[string]string{"limit": "turns"}, func(s *Spec) { s.Budget.MaxTurns = 1 }, MoreTurns},
+		{"rework", domain.AskFlowBudgetExhausted, map[string]string{"limit": "again", "step": StepTurn}, func(s *Spec) { s.State.Again = map[string]int{StepTurn: 4} }, 0},
+		{"deadline", domain.AskFlowBudgetExhausted, map[string]string{"limit": "deadline"}, func(s *Spec) { s.Budget.Deadline = &past }, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sp := handedBack(c.code, c.params)
+			c.prep(&sp)
+			o := Decide(Input{Flow: "f", Now: now, Spec: sp, Phase: domain.PhaseOpen, Signals: answer("", "try the other API")})
+			st := o.Spec.State
+			if !slices.Contains(kinds(o.Actions), ActStartTurn) || slices.Contains(kinds(o.Actions), ActHandBack) || o.Phase != domain.PhaseOpen {
+				t.Fatalf("handed back again instead of a turn: %s %v", o.Phase, kinds(o.Actions))
+			}
+			if st.Idle != 0 || st.GrantedTurns != c.granted || st.Again[StepTurn] != 0 || o.Spec.Budget.Deadline != nil {
+				t.Errorf("idle %d, granted %d, again %d, deadline %v", st.Idle, st.GrantedTurns, st.Again[StepTurn], o.Spec.Budget.Deadline)
+			}
+			if len(st.Decided) != 1 || st.Decided[0].Text != "try the other API" {
+				t.Errorf("the note is not carried: %+v", st.Decided)
+			}
+		})
+	}
+}
+
+// Nit (review 2) #3: the rework limit was handed back while the turn limit is reached too; "change the executor" grants
+// the turns as well, so the new executor runs at once instead of a second hand-back for the turn limit.
+func TestDecideChangeExecutorAtBothLimits(t *testing.T) {
+	sp := handedBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "again", "step": StepTurn})
+	sp.Budget.MaxTurns = 1
+	sp.State.Again = map[string]int{StepTurn: 4}
+	o := Decide(Input{Flow: "f", Now: now, Spec: sp, Phase: domain.PhaseOpen, Signals: answer("change_executor", "rev2")})
+	st := o.Spec.State
+	if !slices.Contains(kinds(o.Actions), ActStartTurn) || slices.Contains(kinds(o.Actions), ActHandBack) || st.Turn == nil || st.Turn.Executor != "rev2" {
+		t.Fatalf("not one answer to go on: %s %v, turn %+v", o.Phase, kinds(o.Actions), st.Turn)
+	}
+	if st.GrantedTurns != MoreTurns || st.Again[StepTurn] != 0 {
+		t.Errorf("granted %d, again %d", st.GrantedTurns, st.Again[StepTurn])
+	}
+}

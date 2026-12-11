@@ -537,12 +537,7 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 			d.s.Coordinator = e
 		}
 		st.Idle = 0
-		if q.Code == domain.AskFlowBudgetExhausted { // the new executor gets turns to run, as "more turns" would
-			if q.Params["limit"] == "turns" {
-				st.GrantedTurns += MoreTurns
-			}
-			d.lift(q)
-		}
+		d.goOn(q) // the new executor gets turns to run, as "more turns" would
 	case "continue", "retry", "accept":
 		st.Idle = 0
 		if q.Code == domain.AskFlowNotConverging {
@@ -555,10 +550,27 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 			return
 		}
 	case "skip":
-	default: // free text: carried into the next turn as the owner's note
+	default: // free text: carried into the next turn as the owner's note, which goes on as a choice to go on would
 		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Text: text, Via: "owner"})
+		if q.Code == domain.AskFlowIdle {
+			st.Idle = 0
+		}
+		d.goOn(q)
 	}
 	st.Wait = nil
+}
+
+// goOn lifts the budget of a flow_budget_exhausted hand-back the owner goes on from without choosing "more turns" (a
+// new executor or a note): N more turns when the turn limit is reached, whichever limit the hand-back named, and the
+// named limit lifted. Otherwise budgetOK would hand the flow back again at once.
+func (d *decider) goOn(q *Pending) {
+	if q.Code != domain.AskFlowBudgetExhausted {
+		return
+	}
+	if st, b := d.st(), d.s.Budget; b.MaxTurns > 0 && st.Turns >= b.MaxTurns+st.GrantedTurns {
+		st.GrantedTurns += MoreTurns
+	}
+	d.lift(q)
 }
 
 // lift lifts the exhausted limit of a flow_budget_exhausted hand-back the owner chose to go on from: the step's rework
