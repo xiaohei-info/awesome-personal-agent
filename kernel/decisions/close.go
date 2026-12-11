@@ -54,19 +54,34 @@ func parseClose(in json.RawMessage) (closeIn, error) {
 	return v, nil
 }
 
-// closeAsk is the question closing by evidence stands for: close (to the target phase) or keep the item open.
-func closeAsk(v closeIn) domain.AskInput {
+// closeAsk is the question closing by evidence stands for: close (to the target phase) or keep the item. Keeping
+// leaves a proposal a proposal and a result awaiting acceptance in review (the question must not accept either on the
+// owner's behalf); an open or waiting item goes on open.
+func closeAsk(v closeIn, from domain.Phase) domain.AskInput {
+	keep := domain.AskOption{ID: "keep", Label: domain.T("不结案，继续", "Keep it open")}
+	if from == domain.PhaseProposed || from == domain.PhaseReview {
+		keep.Next = from
+	}
 	return domain.AskInput{
 		Question: domain.T("按证据结案吗？", "Close this item on the evidence given?") + " " + v.Reason + ": " + strings.Join(v.Evidence, " "),
 		Code:     domain.AskCloseEvidence, Params: map[string]string{"to": string(v.To), "reason": v.Reason, "evidence": strings.Join(v.Evidence, " ")},
 		Options: []domain.AskOption{{ID: "close", Label: domain.T("结案", "Close it"), Next: v.To},
-			{ID: "keep", Label: domain.T("不结案，继续", "Keep it open")}},
+			keep},
 		Recommend: "close", Class: domain.ClassClose,
 	}
 }
 
 func closeSpec() command.Spec {
 	return command.Spec{Name: CmdClose, Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
+		// Moving an item out of proposed or review is "Decide for me" by whatever command (§14.3), as item.transition
+		// judges it: a tier-one Agent cannot take a proposal or a result awaiting acceptance out by closing on evidence.
+		GroupFor: func(tx *store.Tx, _ command.Caller, o authz.Object, _ json.RawMessage) (authz.Group, error) {
+			it, err := items.Get(tx, o.ID)
+			if err == nil && (it.Phase == domain.PhaseProposed || it.Phase == domain.PhaseReview) {
+				return authz.GroupDecide, nil
+			}
+			return authz.GroupOrganize, err
+		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			v, err := parseClose(in)
 			if err != nil {
@@ -98,11 +113,15 @@ func closeSpec() command.Spec {
 			if c.Caller.Level == authz.LevelWeb || c.Caller.Actor.Type == domain.ActorSystem { // the owner decides it as they do it
 				return closeNow(c, v)
 			}
-			r, err := route(c, requestIn{ID: v.ID, Ask: closeAsk(v), Reason: v.Reason}, true)
+			it, err := items.Get(c.Tx, v.ID)
 			if err != nil {
 				return nil, err
 			}
-			req := requestIn{ID: v.ID, Ask: closeAsk(v), Reason: v.Reason}
+			req := requestIn{ID: v.ID, Ask: closeAsk(v, it.Phase), Reason: v.Reason}
+			r, err := route(c, req, true)
+			if err != nil {
+				return nil, err
+			}
 			if r.Routed == RoutedAsked {
 				return askOwner(c, req, r)
 			}

@@ -45,6 +45,55 @@ func TestCloseByEvidenceRoutesAsOwnerClose(t *testing.T) {
 	e.verify(t)
 }
 
+// Review Major #2: leaving proposed or review is "Decide for me" whatever the command (§14.3), so a tier-one Agent
+// cannot close a proposal by evidence; and "keep" on the owner's close question leaves a proposal a proposal and a
+// result awaiting acceptance in review, also after item.revert turns an automatic close back into the question.
+func TestCloseByEvidenceKeepsProposalAndReview(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{"agent_wrk": policy.DefaultCard()})
+	for _, ph := range []domain.Phase{domain.PhaseProposed, domain.PhaseReview} {
+		id := e.item(t, map[string]any{"assignee": "wrk", "phase": ph})
+		in := map[string]any{"id": id, "to": "dropped", "reason": "duplicate", "evidence": []string{"pr:o/r#7"}}
+		if _, err := e.do(worker, CmdClose, "", in); exit(err) != domain.ExitTierClosed {
+			t.Fatalf("a tier-one Agent closed a %s item by evidence: %v", ph, err)
+		}
+		if it := e.get(t, id); it.Phase != ph || it.Ask != nil {
+			t.Fatalf("refused close changed the %s item: %s %+v", ph, it.Phase, it.Ask)
+		}
+	}
+
+	// "Decide for me" open, owner.close left to the owner: the close is asked; keep leaves the phase as it was.
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetAskMe}, map[string]policy.Card{"agent_wrk": policy.DefaultCard().With(policy.GroupDecide)})
+	for _, ph := range []domain.Phase{domain.PhaseProposed, domain.PhaseReview} {
+		id := e.item(t, map[string]any{"assignee": "wrk", "phase": ph})
+		e.must(t, worker, CmdClose, "", map[string]any{"id": id, "to": "dropped", "reason": "duplicate", "evidence": []string{"pr:o/r#7"}})
+		if q := e.get(t, id); q.Phase != domain.PhaseNeedsInput || q.Ask == nil || q.Ask.Code != domain.AskCloseEvidence {
+			t.Fatalf("%s close asked: %s %+v", ph, q.Phase, q.Ask)
+		}
+		e.must(t, owner, "decision.answer", "", map[string]any{"id": id, "choice": "keep"})
+		if got := e.get(t, id).Phase; got != ph {
+			t.Fatalf("keep moved a %s item to %s", ph, got)
+		}
+	}
+
+	// An automatic close of a proposal reverted with item.revert becomes the owner's question; keep leaves it proposed.
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, nil)
+	id := e.item(t, map[string]any{"assignee": "wrk", "phase": "proposed"})
+	e.must(t, worker, CmdClose, "", map[string]any{"id": id, "to": "dropped", "reason": "duplicate", "evidence": []string{"pr:o/r#7"}})
+	if got := e.get(t, id).Phase; got != domain.PhaseDropped {
+		t.Fatalf("automatic close: %s", got)
+	}
+	e.must(t, owner, "item.revert", "", map[string]any{"id": id, "event": e.last(t, id, domain.EvDecisionRouted).Seq})
+	if q := e.get(t, id); q.Phase != domain.PhaseNeedsInput || q.Ask == nil || q.Ask.Code != domain.AskCloseEvidence || q.Ask.Resolution != nil {
+		t.Fatalf("reverted close: %s %+v", q.Phase, q.Ask)
+	}
+	e.must(t, owner, "decision.answer", "", map[string]any{"id": id, "choice": "keep"})
+	if got := e.get(t, id).Phase; got != domain.PhaseProposed {
+		t.Fatalf("keep after revert moved the proposal to %s", got)
+	}
+	e.verify(t)
+}
+
 func TestCloseByEvidenceValidates(t *testing.T) {
 	e := setup(t)
 	id := e.item(t, map[string]any{"assignee": "wrk"})
