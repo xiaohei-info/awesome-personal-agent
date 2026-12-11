@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -151,5 +152,26 @@ func TestTrainQuietWithDeliveryInReviewOrHeld(t *testing.T) {
 	e.boarded(x2)
 	if at, ok := e.timerAt(TrainTimerID(proj)); !ok || !at.Equal(e.now.Add(30*time.Minute)) {
 		t.Fatalf("train timer %v %v, want the quiet window %v", at, ok, e.now.Add(30*time.Minute))
+	}
+}
+
+// M1: a turn started again after a transient run failure, or as a supplementary turn, keeps its step's role and runner.
+func TestPlaybookRetryKeepsRoleAndRunner(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	for _, outcome := range []string{OutcomeTransient, OutcomeExited} {
+		t1 := e.current(x)
+		if err := e.f.Step(bg, x, []Signal{{Kind: SigRunEnded, Ref: t1.ID, Detail: map[string]string{"outcome": outcome}}}); err != nil {
+			t.Fatal(err)
+		}
+		t2 := e.current(x)
+		last := e.sp.starts[len(e.sp.starts)-1]
+		if t2.ID == t1.ID || t2.Role != "implementer" || t2.Runner != "task" || last.Runner != "task" || last.Turn != t2.ID {
+			t.Fatalf("%s: turn %+v started %+v", outcome, t2, last)
+		}
+		if !strings.Contains(e.item(t2.ID).Body, "implementer") {
+			t.Errorf("%s: the brief lost the role:\n%s", outcome, e.item(t2.ID).Body)
+		}
 	}
 }

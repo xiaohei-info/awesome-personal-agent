@@ -514,7 +514,7 @@ func (d *decider) runEnded(sig Signal) {
 		d.control("pause", ByRunStopped) // someone stopped the turn: the flow holds until the owner resumes it
 	case OutcomeTransient:
 		if t.Retries < MaxTransientRetries {
-			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Retries: t.Retries + 1, Supplement: t.Supplement})
+			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Retries: t.Retries + 1, Supplement: t.Supplement})
 			return
 		}
 		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
@@ -522,7 +522,7 @@ func (d *decider) runEnded(sig Signal) {
 		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
 	default: // exited, timeout, turn_ended
 		if !t.Supplement {
-			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Supplement: true})
+			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Supplement: true})
 			return
 		}
 		d.handBack(domain.AskFlowNoReport, map[string]string{"turn": t.ID})
