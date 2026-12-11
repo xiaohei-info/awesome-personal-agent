@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -34,10 +36,11 @@ func (s *Service) Sync(ctx context.Context) error {
 func (s *Service) sync(ctx context.Context) error {
 	for {
 		var (
-			order []string
-			sigs  = map[string][]Signal{}
-			last  int64
-			n     int
+			order  []string
+			sigs   = map[string][]Signal{}
+			trains []string
+			last   int64
+			n      int
 		)
 		if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
 			after, err := cursor(tx)
@@ -55,17 +58,22 @@ func (s *Service) sync(ctx context.Context) error {
 				if en.Tombstone {
 					continue
 				}
-				flow, sig, ok, err := s.signal(tx, en.Event, memo)
+				if p := trainFired(en.Event); p != "" {
+					if !slices.Contains(trains, p) {
+						trains = append(trains, p)
+					}
+					continue
+				}
+				targets, err := s.signals(tx, en.Event, memo)
 				if err != nil {
 					return err
 				}
-				if !ok {
-					continue
+				for _, tg := range targets {
+					if _, seen := sigs[tg.flow]; !seen {
+						order = append(order, tg.flow)
+					}
+					sigs[tg.flow] = append(sigs[tg.flow], tg.sig)
 				}
-				if _, seen := sigs[flow]; !seen {
-					order = append(order, flow)
-				}
-				sigs[flow] = append(sigs[flow], sig)
 			}
 			return nil
 		}); err != nil {
@@ -79,15 +87,19 @@ func (s *Service) sync(ctx context.Context) error {
 				s.fail(err)
 			}
 		}
+		for _, p := range trains {
+			if err := s.Train(ctx, p, true); err != nil && ctx.Err() == nil {
+				s.fail(err)
+			}
+		}
 		if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(`INSERT INTO flow_cursor (id, seq) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq`, last)
 			return err
 		}); err != nil {
 			return err
 		}
-		if n < batch {
-			return nil
-		}
+		// Steps write events of their own (a started unit or release, a flow that ended under its parent or its train):
+		// read on until the log is caught up, so a cascade is decided in one Sync.
 	}
 }
 
@@ -114,6 +126,72 @@ func cursor(tx *store.Tx) (int64, error) {
 		return 0, nil
 	}
 	return seq, nil
+}
+
+type target struct {
+	flow string
+	sig  Signal
+}
+
+// signals maps one live event to the flow signals it carries (§4.3 of the W29 design): the event's own flow, and, when a
+// flow item ends, its parent flow (a unit subflow's outcome, SigSubflow) and the members a release carried (SigTrain).
+func (s *Service) signals(tx *store.Tx, e domain.Event, memo map[string]string) ([]target, error) {
+	var out []target
+	flow, sig, ok, err := s.signal(tx, e, memo)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		out = append(out, target{flow, sig})
+	}
+	switch e.Type { // the phase changes of an item: an answer can end it too (a hand-back's "end")
+	case domain.EvItemPhaseChanged, domain.EvItemUpdated, domain.EvDecisionResolved:
+	default:
+		return out, nil
+	}
+	if !items.Ended(e) {
+		return out, nil
+	}
+	it, err := items.Get(tx, e.Object)
+	if err != nil {
+		return out, ignoreNotFound(err)
+	}
+	sp, isFlow := specOf(it)
+	if !isFlow {
+		return out, nil
+	}
+	if sp.ParentFlow != "" {
+		out = append(out, target{sp.ParentFlow, Signal{Kind: SigSubflow, Ref: it.ID, Ev: e.Seq}})
+	}
+	if sp.Train != nil {
+		for _, m := range sp.Train.Members {
+			out = append(out, target{m, Signal{Kind: SigTrain, Ref: it.ID, Ev: e.Seq, Detail: map[string]string{"phase": string(it.Phase)}}})
+		}
+	}
+	return out, nil
+}
+
+// trainFired is the project whose release train timer fired (flow.timer_fired on the project), else "".
+func trainFired(e domain.Event) string {
+	if e.Type != domain.EvFlowTimerFired {
+		return ""
+	}
+	var p struct {
+		Train string `json:"train"`
+	}
+	_ = json.Unmarshal(e.Payload, &p)
+	return p.Train
+}
+
+// Train recomputes a project's release train as the flow engine: fired when its timer fired, not when the maintenance
+// scan recomputes it.
+func (s *Service) Train(ctx context.Context, project string, fired bool) error {
+	b, err := json.Marshal(trainIn{Project: project, Fired: fired})
+	if err != nil {
+		return err
+	}
+	_, err = s.o.Exec.Do(ctx, command.Request{Identity: system, Command: "flow.train", Input: b, Owner: s.o.Owner})
+	return err
 }
 
 // signal maps one live event to a flow signal (§4.3 of the W29 design).
@@ -246,18 +324,8 @@ func (s *Service) fact(tx *store.Tx, e domain.Event, message string, sig Signal)
 	if err != nil {
 		return "", sig, false, err
 	}
-	key := ""
-	for _, k := range ev.CorrelationKeys {
-		if slices.ContainsFunc(keys, func(c items.Correlation) bool { return c.Key == k }) {
-			key = k
-			break
-		}
-	}
-	sig.Kind, sig.Ref = SigFact, ev.ID
-	sig.Detail = map[string]string{"type": ev.Type, "key": key}
-	if ev.Version != "" && key != "" { // a version of the flow's own subject: a new one starts a new generation (A4)
-		sig.Detail["subject_version"] = ev.Version
-	}
+	sig.Kind, sig.Ref, sig.Detail = SigFact, ev.ID, factDetail(ev, keys)
+	key := sig.Detail["key"]
 	if ev.Type == "pr.merged" { // the source fact check (§7.2): only a merge by the owner's account is checked
 		owner := s.o.OwnerOf != nil && s.o.OwnerOf(tx, ev)
 		outcome, p, err := decisions.CheckFact(tx, it.ID, decisions.MergeFact{Subject: key, Version: ev.Version, ByOwner: owner}, s.o.Now())
@@ -269,6 +337,72 @@ func (s *Service) fact(tx *store.Tx, e domain.Event, message string, sig Signal)
 		}
 	}
 	return it.ID, sig, true, nil
+}
+
+// factDetail is the detail of a fact signal for source event ev on a flow with subject keys keys: its type, the subject
+// key it matched and, on a match, the subject's version and the source's measure of its change.
+func factDetail(ev domain.SourceEvent, keys []items.Correlation) map[string]string {
+	key := ""
+	for _, k := range ev.CorrelationKeys {
+		if slices.ContainsFunc(keys, func(c items.Correlation) bool { return c.Key == k }) {
+			key = k
+			break
+		}
+	}
+	d := map[string]string{"type": ev.Type, "key": key}
+	if key == "" {
+		return d
+	}
+	if ev.Version != "" { // a version of the flow's own subject: a new one starts a new generation (A4)
+		d["subject_version"] = ev.Version
+	}
+	for _, m := range changeMetrics { // the size of the subject's change as the source measured it (gate small_change)
+		if v, ok := ev.Metrics[m]; ok {
+			d[metricPrefix+m] = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+	}
+	return d
+}
+
+// seedFacts records on a flow about to start the source events it already holds (§9.4): the events attached to or
+// proposed under the item, and the source event it came from (then: start_flow settles that one as attached after the
+// flow starts). No followmsg.attached carries them to the flow, so without this the first version and measure of the
+// subject would be missed.
+// Like a fact signal without a step: the latest version of the subject, its measure and, on a playbook, the fact types
+// seen; no generation starts, the flow has none before. A later attachment of the same event changes nothing.
+func seedFacts(tx *store.Tx, it domain.Item, subjects []string, sp *Spec) error {
+	keys, err := items.Correlations(tx, it.ID)
+	if err != nil {
+		return err
+	}
+	for _, k := range subjects {
+		keys = append(keys, items.Correlation{Key: strings.TrimSpace(k)})
+	}
+	var also []string
+	if o := it.Origin; o != nil && strings.HasPrefix(o.Source, "source:") && o.Ref != "" {
+		also = []string{o.Ref}
+	}
+	evs, err := runner.Held(tx, it.ID, also)
+	if err != nil {
+		return err
+	}
+	st, playbook := &sp.State, sp.Driver == DriverPlaybook
+	for _, ev := range evs {
+		d := factDetail(ev, keys)
+		if v := d["subject_version"]; v != "" && v != st.Subject {
+			st.Subject, st.Source = v, nil
+		}
+		if !playbook {
+			continue
+		}
+		if typ := d["type"]; typ != "" && !slices.Contains(st.Seen, typ) {
+			st.Seen = append(st.Seen, typ)
+		}
+		if c := sourceChange(d); c != nil {
+			st.Source = c
+		}
+	}
+	return nil
 }
 
 // outcomeOf classifies a turn run's settlement (A7): transient faults are retried, environment faults are not.
@@ -305,14 +439,26 @@ var transient = map[domain.RunFaultCode]bool{domain.FaultExitNonzero: true, doma
 
 // ---- timer ----
 
-// Owns reports whether c is a flow's wait timer.
+// Owns reports whether c is a flow's wait timer or a project's release train timer.
 func Owns(c clock.Command) bool {
-	return len(c.TimerID) > len(TimerPrefix) && c.TimerID[:len(TimerPrefix)] == TimerPrefix
+	for _, p := range []string{TimerPrefix, TrainPrefix} {
+		if len(c.TimerID) > len(p) && c.TimerID[:len(p)] == p {
+			return true
+		}
+	}
+	return false
 }
 
 // HandleTimer fires a flow's wait timer inside the clock's transaction: it only appends flow.timer_fired with the time
-// it was set for; the next Sync decides (a timer of an earlier wait is stale there and ignored).
+// it was set for; the next Sync decides (a timer of an earlier wait is stale there and ignored). A release train timer
+// appends flow.timer_fired on the project; the next Sync recomputes the train.
 func HandleTimer(tx *store.Tx, c clock.Command) error {
+	if len(c.TimerID) > len(TrainPrefix) && c.TimerID[:len(TrainPrefix)] == TrainPrefix {
+		b, _ := json.Marshal(map[string]string{"train": c.Target, "until": c.Due.UTC().Format(time.RFC3339Nano)})
+		_, err := eventlog.Append(tx, domain.Event{Type: domain.EvFlowTimerFired, Object: c.Target, Actor: system.Actor, Reason: "release train timer",
+			Payload: b, At: c.Due})
+		return err
+	}
 	it, err := items.Get(tx, c.Target)
 	if notFound(err) || (err == nil && !items.ActiveFlow(it)) {
 		return nil

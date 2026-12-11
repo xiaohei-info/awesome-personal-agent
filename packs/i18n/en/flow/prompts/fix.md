@@ -1,0 +1,4 @@
+---
+agent: task
+---
+Step: fix. Fix the open blockers and kernel findings listed in the brief one by one, test, then push. Report advance with change and a summary of how each issue was fixed; do not list the review findings as open again.

@@ -1,0 +1,455 @@
+package packs
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+)
+
+// Playbook is a closed graph of steps the flow engine drives (Appendix C.6a, W29): declarative data checked when the
+// pack loads; no code, no expressions, no change of the graph while a flow runs. A flow keeps a copy of its playbook
+// from the moment it starts (spec.flow.graph), so upgrading the pack does not change flows in progress.
+type Playbook struct {
+	ID       string          `yaml:"id" json:"id"`
+	Roles    map[string]Role `yaml:"roles" json:"roles"`
+	Budget   PlaybookBudget  `yaml:"budget" json:"budget,omitzero"`
+	Requires []string        `yaml:"requires" json:"requires,omitempty"`
+	Steps    []Step          `yaml:"steps" json:"steps"`
+}
+
+// Role is a role of a playbook; DefaultRunner picks the executor when no role mapping names one: task takes the everyday
+// executor, main_session the main executor (§6.17).
+type Role struct {
+	DefaultRunner string `yaml:"default_runner" json:"default_runner"`
+}
+
+// PlaybookBudget are the budget defaults of the playbook's flows; zero keeps the kernel default.
+type PlaybookBudget struct {
+	MaxTurns    int `yaml:"max_turns" json:"max_turns,omitempty"`
+	MaxAgain    int `yaml:"max_again" json:"max_again,omitempty"`
+	MaxIdle     int `yaml:"max_idle" json:"max_idle,omitempty"`
+	MaxParallel int `yaml:"max_parallel" json:"max_parallel,omitempty"`
+}
+
+// Step is one step; exactly one of Role (a turn step), Gate, Wait, Expand and Subflow is set.
+type Step struct {
+	ID          string            `yaml:"id" json:"id"`
+	Role        string            `yaml:"role" json:"role,omitempty"`
+	Brief       string            `yaml:"brief" json:"brief,omitempty"`
+	Runner      string            `yaml:"runner" json:"runner,omitempty"`
+	Effects     []string          `yaml:"effects" json:"effects,omitempty"`
+	Pass        []string          `yaml:"pass" json:"pass,omitempty"`
+	RoleIfSmall string            `yaml:"role_if_small" json:"role_if_small,omitempty"`
+	Gate        string            `yaml:"gate" json:"gate,omitempty"`
+	Wait        string            `yaml:"wait" json:"wait,omitempty"`
+	Expand      *Expand           `yaml:"expand" json:"expand,omitempty"`
+	Subflow     string            `yaml:"subflow" json:"subflow,omitempty"`
+	On          map[string]string `yaml:"on" json:"on,omitempty"`
+}
+
+// Expand starts one unit subflow of playbook Unit per planned unit, at most MaxParallel at a time.
+type Expand struct {
+	Unit        string `yaml:"unit" json:"unit"`
+	MaxParallel int    `yaml:"max_parallel" json:"max_parallel,omitempty"`
+}
+
+// Step kinds.
+const (
+	StepKindTurn    = "turn"
+	StepKindGate    = "gate"
+	StepKindWait    = "wait"
+	StepKindExpand  = "expand"
+	StepKindSubflow = "subflow"
+)
+
+// Pseudo-steps an on target may name: the flow is achieved, or goes to the owner for review. A step whose id is review
+// takes precedence over the pseudo-step of that name; done is reserved. TargetOwnerReview is the default declined way:
+// to the owner for review, whatever the steps are called.
+const (
+	TargetDone        = "done"
+	TargetReview      = "review"
+	TargetOwnerReview = ":review"
+)
+
+// Gates are the closed set of gate predicates the kernel decides (C.6a); fact_seen takes an event type after the colon.
+const (
+	GateSmallChange     = "small_change"
+	GateFindingsClear   = "findings_clear"
+	GateHasVerification = "has_verification"
+	GateFactSeen        = "fact_seen:"
+)
+
+// Wait step values: the release train, a source fact of a type, or a time span.
+const (
+	WaitReleaseTrain = "release_train"
+	WaitFactPrefix   = "fact:"
+	WaitTimePrefix   = "time:"
+)
+
+// Playbook caps (C.6a load check 9) and the static nesting limit of expand and subflow (load check 8).
+const (
+	PlaybookMaxTurns    = 100
+	PlaybookMaxAgain    = 10
+	PlaybookMaxIdle     = 100
+	PlaybookMaxParallel = 8
+	PlaybookMaxNesting  = 3
+	MaxTimeWait         = 30 * 24 * time.Hour
+)
+
+// Runners a role or a step may name.
+const (
+	RunnerTask        = "task"
+	RunnerMainSession = "main_session"
+)
+
+// ValidGate reports whether g is one of the kernel's gate predicates.
+func ValidGate(g string) bool {
+	switch g {
+	case GateSmallChange, GateFindingsClear, GateHasVerification:
+		return true
+	}
+	t, ok := strings.CutPrefix(g, GateFactSeen)
+	return ok && t != ""
+}
+
+// Kind is the step's kind.
+func (s Step) Kind() string {
+	switch {
+	case s.Role != "":
+		return StepKindTurn
+	case s.Gate != "":
+		return StepKindGate
+	case s.Wait != "":
+		return StepKindWait
+	case s.Expand != nil:
+		return StepKindExpand
+	case s.Subflow != "":
+		return StepKindSubflow
+	}
+	return ""
+}
+
+// BriefName is the prompt template of a turn step's brief (the file name with or without .md).
+func (s Step) BriefName() string { return strings.TrimSuffix(s.Brief, ".md") }
+
+// Step returns the step with id and its index.
+func (p *Playbook) Step(id string) (Step, int, bool) {
+	for i, s := range p.Steps {
+		if s.ID == id {
+			return s, i, true
+		}
+	}
+	return Step{}, -1, false
+}
+
+// Next is where a step goes on key (C.6a defaults): advance and a gate's pass go to the next step in the list (done after
+// the last); again and wait stay on the step; declined goes to review; fail without a target is "" (hand back).
+func (p *Playbook) Next(id, key string) string {
+	s, i, ok := p.Step(id)
+	if !ok {
+		return ""
+	}
+	if t, ok := s.On[key]; ok && t != "" {
+		return t
+	}
+	switch key {
+	case "advance", "pass":
+		if i+1 < len(p.Steps) {
+			return p.Steps[i+1].ID
+		}
+		return TargetDone
+	case "again", "wait":
+		return id
+	case "declined":
+		return TargetOwnerReview
+	}
+	return ""
+}
+
+// onKeys are the on keys each step kind takes.
+var onKeys = map[string][]string{
+	StepKindTurn:    {"advance", "again", "wait", "fail", "declined"},
+	StepKindGate:    {"pass", "fail"},
+	StepKindWait:    {"advance"},
+	StepKindExpand:  {"advance"},
+	StepKindSubflow: {"advance", "fail"},
+}
+
+// ParseWaitSpan reads the span of a time:<duration> wait: a Go duration or whole days (3d), at most 30 days.
+func ParseWaitSpan(s string) (time.Duration, error) {
+	var d time.Duration
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		k, err := strconv.Atoi(n)
+		if err != nil {
+			return 0, fmt.Errorf("%q is not a duration", s)
+		}
+		d = time.Duration(k) * 24 * time.Hour
+	} else {
+		var err error
+		if d, err = time.ParseDuration(s); err != nil {
+			return 0, fmt.Errorf("%q is not a duration", s)
+		}
+	}
+	if d <= 0 || d > MaxTimeWait {
+		return 0, fmt.Errorf("%q must be more than zero and at most 30 days", s)
+	}
+	return d, nil
+}
+
+// checkPlaybookModes is load check 7: no mode field anywhere in a playbook (a playbook declares no rule mode; commands
+// and scripts are refused for the whole pack by the forbidden keys).
+func checkPlaybookModes(root *yaml.Node) error {
+	if root == nil || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	top := root.Content[0]
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		if top.Content[i].Value == "playbooks" {
+			return findKey(top.Content[i+1], "mode")
+		}
+	}
+	return nil
+}
+
+func findKey(n *yaml.Node, key string) error {
+	switch n.Kind {
+	case yaml.SequenceNode:
+		for _, c := range n.Content {
+			if err := findKey(c, key); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == key {
+				return fmt.Errorf("playbooks: line %d: field %q is not allowed: a playbook declares no mode, command or script", n.Content[i].Line, key)
+			}
+			if err := findKey(n.Content[i+1], key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkPlaybooks runs the load checks of C.6a on the pack's playbooks (after its prompts are read): 1 unique step ids,
+// 2 on targets exist, 3 every step reachable and done reachable, 4 roles declared, 5 brief templates exist, 6 effects
+// and gates in their enumerations, 8 expand and subflow name existing playbooks without self-reference and nest at
+// most 3 deep, 9 budgets within the kernel caps. Check 7 runs on the raw yaml (checkPlaybookModes).
+func checkPlaybooks(p *Pack) error {
+	byID := map[string]*Playbook{}
+	for i := range p.Playbooks {
+		pb := &p.Playbooks[i]
+		if !packName.MatchString(pb.ID) {
+			return fmt.Errorf("playbooks: id %q must be lowercase letters, digits and dashes", pb.ID)
+		}
+		if byID[pb.ID] != nil {
+			return fmt.Errorf("playbooks: duplicate id %q", pb.ID)
+		}
+		byID[pb.ID] = pb
+	}
+	for i := range p.Playbooks {
+		if err := checkPlaybook(p, &p.Playbooks[i], byID); err != nil {
+			return err
+		}
+	}
+	for _, pb := range p.Playbooks {
+		if _, err := nesting(pb.ID, byID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
+	where := "playbooks." + pb.ID
+	if len(pb.Steps) == 0 {
+		return fmt.Errorf("%s: at least one step is required", where)
+	}
+	for name, r := range pb.Roles {
+		if r.DefaultRunner != RunnerTask && r.DefaultRunner != RunnerMainSession {
+			return fmt.Errorf("%s.roles.%s: default_runner must be task or main_session", where, name)
+		}
+	}
+	b := pb.Budget
+	for _, c := range []struct {
+		name   string
+		v, cap int
+	}{{"max_turns", b.MaxTurns, PlaybookMaxTurns}, {"max_again", b.MaxAgain, PlaybookMaxAgain}, {"max_idle", b.MaxIdle, PlaybookMaxIdle},
+		{"max_parallel", b.MaxParallel, PlaybookMaxParallel}} { // 9
+		if c.v < 0 || c.v > c.cap {
+			return fmt.Errorf("%s.budget.%s must be 0..%d (the kernel cap)", where, c.name, c.cap)
+		}
+	}
+	for _, g := range pb.Requires { // 6
+		if !ValidGate(g) {
+			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, fact_seen:<type>)", where, g)
+		}
+	}
+	ids := map[string]bool{}
+	for _, s := range pb.Steps { // 1
+		if s.ID == "" || s.ID == TargetDone {
+			return fmt.Errorf("%s: step id %q is empty or reserved (done)", where, s.ID)
+		}
+		if ids[s.ID] {
+			return fmt.Errorf("%s: duplicate step id %q", where, s.ID)
+		}
+		ids[s.ID] = true
+	}
+	for _, s := range pb.Steps {
+		if err := checkStep(p, pb, s, ids, byID); err != nil {
+			return fmt.Errorf("%s.steps.%s: %w", where, s.ID, err)
+		}
+	}
+	// 3: every step reachable from the first, and done reachable.
+	seen := map[string]bool{pb.Steps[0].ID: true}
+	queue := []string{pb.Steps[0].ID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		s, _, ok := pb.Step(id)
+		if !ok {
+			continue
+		}
+		for _, k := range onKeys[s.Kind()] {
+			if k == "declined" && len(s.Effects) == 0 { // only a declared effect can be declined
+				continue
+			}
+			if t := pb.Next(id, k); t != "" && !seen[t] {
+				seen[t] = true
+				queue = append(queue, t)
+			}
+		}
+	}
+	for _, s := range pb.Steps {
+		if !seen[s.ID] {
+			return fmt.Errorf("%s: step %q cannot be reached from the first step", where, s.ID)
+		}
+	}
+	if !seen[TargetDone] {
+		return fmt.Errorf("%s: no path reaches done", where)
+	}
+	return nil
+}
+
+func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[string]*Playbook) error {
+	n := 0
+	for _, set := range []bool{s.Role != "", s.Gate != "", s.Wait != "", s.Expand != nil, s.Subflow != ""} {
+		if set {
+			n++
+		}
+	}
+	if n != 1 {
+		return fmt.Errorf("a step is exactly one of role, gate, wait, expand and subflow")
+	}
+	kind := s.Kind()
+	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "") {
+		return fmt.Errorf("brief, runner, effects, pass and role_if_small are only for turn steps")
+	}
+	for k, t := range s.On { // 2
+		if !slices.Contains(onKeys[kind], k) {
+			return fmt.Errorf("on.%s is not an on key of a %s step (%s)", k, kind, strings.Join(onKeys[kind], ", "))
+		}
+		if t != TargetDone && t != TargetReview && !ids[t] {
+			return fmt.Errorf("on.%s: target %q is not a step, done or review", k, t)
+		}
+	}
+	switch kind {
+	case StepKindTurn:
+		for _, r := range []string{s.Role, s.RoleIfSmall} { // 4
+			if _, ok := pb.Roles[r]; r != "" && !ok {
+				return fmt.Errorf("role %q is not declared in roles", r)
+			}
+		}
+		if s.Runner != "" && s.Runner != RunnerTask && s.Runner != RunnerMainSession {
+			return fmt.Errorf("runner must be task or main_session")
+		}
+		if s.Brief == "" {
+			return fmt.Errorf("a turn step needs a brief template")
+		}
+		if _, ok := p.Prompts[s.BriefName()]; !ok { // 5
+			return fmt.Errorf("brief %q not found in prompts/", s.Brief)
+		}
+		for _, e := range s.Effects { // 6
+			if !domain.AskClass(e).Effect() {
+				return fmt.Errorf("effect %q is not one of the 10 effect classes", e)
+			}
+		}
+		for _, g := range s.Pass {
+			if !ValidGate(g) {
+				return fmt.Errorf("pass: %q is not a gate", g)
+			}
+		}
+	case StepKindGate:
+		if !ValidGate(s.Gate) {
+			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, fact_seen:<type>)", s.Gate)
+		}
+	case StepKindWait:
+		switch {
+		case s.Wait == WaitReleaseTrain:
+		case strings.HasPrefix(s.Wait, WaitFactPrefix) && len(s.Wait) > len(WaitFactPrefix):
+		case strings.HasPrefix(s.Wait, WaitTimePrefix):
+			if _, err := ParseWaitSpan(strings.TrimPrefix(s.Wait, WaitTimePrefix)); err != nil {
+				return fmt.Errorf("wait: %w", err)
+			}
+		default:
+			return fmt.Errorf("wait %q must be release_train, fact:<event type> or time:<duration>", s.Wait)
+		}
+	case StepKindExpand:
+		if s.Expand.MaxParallel < 0 || s.Expand.MaxParallel > PlaybookMaxParallel { // 9
+			return fmt.Errorf("expand.max_parallel must be 0..%d (the kernel cap)", PlaybookMaxParallel)
+		}
+		if byID[s.Expand.Unit] == nil { // 8
+			return fmt.Errorf("expand.unit: playbook %q is not in this pack", s.Expand.Unit)
+		}
+	case StepKindSubflow:
+		if byID[s.Subflow] == nil { // 8
+			return fmt.Errorf("subflow: playbook %q is not in this pack", s.Subflow)
+		}
+	}
+	return nil
+}
+
+// nesting is the static depth of a playbook through its expand and subflow steps (load check 8); a playbook that
+// reaches itself is refused.
+func nesting(id string, byID map[string]*Playbook, path []string) (int, error) {
+	if slices.Contains(path, id) {
+		return 0, fmt.Errorf("playbooks.%s: refers to itself through %s", id, strings.Join(append(path, id), " → "))
+	}
+	path = append(path, id)
+	depth := 1
+	for _, s := range byID[id].Steps {
+		ref := s.Subflow
+		if s.Expand != nil {
+			ref = s.Expand.Unit
+		}
+		if ref == "" {
+			continue
+		}
+		d, err := nesting(ref, byID, path)
+		if err != nil {
+			return 0, err
+		}
+		depth = max(depth, d+1)
+	}
+	if depth > PlaybookMaxNesting {
+		return 0, fmt.Errorf("playbooks.%s: expand and subflow nest %d deep, more than %d", id, depth, PlaybookMaxNesting)
+	}
+	return depth, nil
+}
+
+// Playbook returns the pack's playbook with id.
+func (p *Pack) Playbook(id string) (*Playbook, bool) {
+	for i := range p.Playbooks {
+		if p.Playbooks[i].ID == id {
+			return &p.Playbooks[i], true
+		}
+	}
+	return nil, false
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/followmsg"
 	khealth "github.com/xiaohei-info/awesome-personal-agent/kernel/health"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -22,6 +23,7 @@ type prEnv struct {
 	*env
 	fm  *followmsg.Service
 	src domain.Source
+	in  *inbound.Service // the inbound pipeline, wired by setupPRPlaybook
 }
 
 func setupPR(t *testing.T) *prEnv {
@@ -48,17 +50,35 @@ func setupPR(t *testing.T) *prEnv {
 // arrive records a source event as the source runner does and returns it as stored.
 func (p *prEnv) arrive(id, typ, key, version, sender string) domain.SourceEvent {
 	p.t.Helper()
+	return p.arriveWith(domain.SourceEvent{ID: id, Type: typ, Subject: "PR " + key, CorrelationKeys: []string{key}, Version: version,
+		Sender: sender, SenderVerified: sender != ""})
+}
+
+// arriveWith records in (a minute later) as the source runner does, with its metrics as a source program reports
+// them, and returns it as stored.
+func (p *prEnv) arriveWith(in domain.SourceEvent) domain.SourceEvent {
+	p.t.Helper()
 	p.now = p.now.Add(time.Minute)
-	in := domain.SourceEvent{ID: id, Type: typ, Subject: "PR " + key, OccurredAt: p.now, CorrelationKeys: []string{key}, Version: version,
-		Sender: sender, SenderVerified: sender != ""}
+	in.OccurredAt = p.now
 	var out domain.SourceEvent
 	p.update(func(tx *store.Tx) error {
 		if err := runner.AppendInternal(tx, p.src, in); err != nil {
 			return err
 		}
 		evs, err := runner.Events(tx, p.src.ID)
+		if err != nil {
+			return err
+		}
 		out = evs[len(evs)-1]
-		return err
+		if len(in.Metrics) == 0 {
+			return nil
+		}
+		m, _ := json.Marshal(in.Metrics)
+		if _, err := tx.Exec(`UPDATE sources_runner_event SET metrics = ? WHERE id = ?`, string(m), out.ID); err != nil {
+			return err
+		}
+		out.Metrics = in.Metrics
+		return nil
 	})
 	return out
 }
@@ -101,7 +121,7 @@ func (p *prEnv) violations() []khealth.FlowViolation {
 var waitForUpdate = Result{Conclusion: ResWait, Summary: "reviewed; waiting for the author", Progress: Progress{Progressed: true, Actions: []string{"review"}},
 	Wait: &ResultWait{Fact: &FactKey{Type: "pr.updated", Key: "o/r#262"}}}
 
-// Case 1B (§10.3 of the W29 design), baseline E1–E4, on a coordinator flow (playbooks are S5): a PR opened by someone
+// Case 1B (§10.3 of the W29 design), baseline E1–E4, on a coordinator flow (pr-review: case1b_playbook_test.go): a PR opened by someone
 // else starts one flow with no question (E1); a new head commit of the same PR advances the same flow's generation and
 // creates no item (E2); merging someone else's PR is a person-only question, exactly one (E3); a merge by the owner's
 // account without a permit is a violation: the flow is handed back, the health view lists it and it is pushed once

@@ -447,3 +447,17 @@ func TestDecideChangeExecutorAtBothLimits(t *testing.T) {
 		t.Errorf("granted %d, again %d", st.GrantedTurns, st.Again[StepTurn])
 	}
 }
+
+// Nit (review of PR #670): the turn limit was handed back while the step's rework count and the deadline were exceeded
+// too; going on with more turns lifts every limit exceeded now, so the flow runs a turn instead of a second hand-back.
+func TestDecideMoreTurnsLiftsEveryExceededLimit(t *testing.T) {
+	past := now.Add(-time.Hour)
+	sp := handedBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "turns", "turns": "1"})
+	sp.Budget.MaxTurns, sp.Budget.Deadline = 1, &past
+	sp.State.Turns, sp.State.Again = 1, map[string]int{StepTurn: 4}
+	o := Decide(Input{Flow: "f", Now: now, Spec: sp, Phase: domain.PhaseOpen, Signals: answer("more_turns", "")})
+	st := o.Spec.State
+	if !slices.Contains(kinds(o.Actions), ActStartTurn) || slices.Contains(kinds(o.Actions), ActHandBack) || o.Spec.Budget.Deadline != nil || st.Again[StepTurn] != 0 || st.GrantedTurns != MoreTurns {
+		t.Fatalf("not one answer to go on: %s %v, deadline %v, again %v, granted %d", o.Phase, kinds(o.Actions), o.Spec.Budget.Deadline, st.Again, st.GrantedTurns)
+	}
+}

@@ -1,0 +1,94 @@
+package packs
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/xiaohei-info/awesome-personal-agent/packs"
+)
+
+var briefs = map[string]string{
+	"implement": "---\nagent: task\n---\nImplement the change.\n",
+	"review":    "---\nagent: task\n---\nReview the change.\n",
+}
+
+// pbPack is a pack whose playbooks section is body (indented under playbooks:).
+func pbPack(body string) string { return v2Head + "playbooks:\n" + body }
+
+const goodPlaybook = `  - id: deliver
+    roles: {implementer: {default_runner: task}, reviewer: {default_runner: task}}
+    budget: {max_turns: 20, max_again: 3, max_idle: 2}
+    requires: [has_verification]
+    steps:
+      - {id: implement, role: implementer, brief: implement.md, effects: [push_branch], pass: [has_verification], on: {advance: classify}}
+      - {id: classify, gate: small_change, on: {pass: merge, fail: review}}
+      - {id: review, role: reviewer, brief: review, pass: [findings_clear], on: {advance: merge, again: implement}}
+      - {id: merge, role: implementer, brief: implement, effects: [merge_own], on: {advance: train, declined: review}}
+      - {id: train, wait: release_train, on: {advance: done}}
+  - id: plan
+    roles: {planner: {default_runner: main_session}}
+    steps:
+      - {id: plan, role: planner, brief: implement}
+      - {id: units, expand: {unit: unit, max_parallel: 3}}
+      - {id: one, subflow: unit}
+  - id: unit
+    roles: {implementer: {default_runner: task}}
+    steps:
+      - {id: implement, role: implementer, brief: implement, on: {fail: review}}
+`
+
+// A valid playbook loads; each of the nine load checks of Appendix C.6a refuses the whole pack with one case.
+func TestPlaybookLoadChecks(t *testing.T) {
+	if got := validate(t, pbPack(goodPlaybook), briefs); got != "" {
+		t.Fatalf("valid playbooks rejected: %s", got)
+	}
+	one := func(steps string) string {
+		return "  - id: p\n    roles: {r: {default_runner: task}}\n    steps:\n" + steps
+	}
+	cases := []struct{ name, body, want string }{
+		{"1 unique step ids", one("      - {id: a, role: r, brief: review}\n      - {id: a, role: r, brief: review}\n"), "duplicate step id"},
+		{"2 on targets exist", one("      - {id: a, role: r, brief: review, on: {again: nowhere}}\n"), "is not a step, done or review"},
+		{"3 every step reachable", one("      - {id: a, role: r, brief: review, on: {advance: done}}\n      - {id: b, role: r, brief: review}\n"), "cannot be reached"},
+		{"3 declined is a way on only from a step with effects", one("      - {id: a, role: r, brief: review, on: {advance: done, declined: b}}\n      - {id: b, role: r, brief: review}\n"), "cannot be reached"},
+		{"3 done reachable", one("      - {id: a, role: r, brief: review, on: {advance: b}}\n      - {id: b, role: r, brief: review, on: {advance: a}}\n"), "no path reaches done"},
+		{"4 roles declared", one("      - {id: a, role: ghost, brief: review}\n"), "is not declared in roles"},
+		{"5 brief template exists", one("      - {id: a, role: r, brief: missing.md}\n"), "not found in prompts/"},
+		{"6 effects in the enumeration", one("      - {id: a, role: r, brief: review, effects: [launch_rocket]}\n"), "effect classes"},
+		{"6 gates in the enumeration", one("      - {id: a, gate: looks_fine, on: {pass: done, fail: done}}\n"), "is not a gate"},
+		{"7 no mode", one("      - {id: a, role: r, brief: review, mode: auto}\n"), "a playbook declares no mode"},
+		{"7 no command", one("      - {id: a, role: r, brief: review, command: [make]}\n"), "packs carry no commands"},
+		{"8 referenced playbook exists", one("      - {id: a, subflow: elsewhere}\n"), "is not in this pack"},
+		{"8 no self reference", one("      - {id: a, subflow: p}\n"), "refers to itself"},
+		{"9 budget within caps", "  - id: p\n    roles: {r: {default_runner: task}}\n    budget: {max_turns: 101}\n    steps:\n      - {id: a, role: r, brief: review}\n", "kernel cap"},
+		{"9 parallel within caps", "  - id: p\n    steps:\n      - {id: a, expand: {unit: q, max_parallel: 9}}\n  - id: q\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: b, role: r, brief: review}\n", "kernel cap"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := validate(t, pbPack(c.body), briefs); got == "" || !strings.Contains(got, c.want) {
+				t.Errorf("error %q, want it to contain %q", got, c.want)
+			}
+		})
+	}
+	// 8: nesting deeper than 3 is refused.
+	deep := "  - id: a\n    steps: [{id: s, subflow: b}]\n  - id: b\n    steps: [{id: s, subflow: c}]\n  - id: c\n    steps: [{id: s, subflow: d}]\n" +
+		"  - id: d\n    roles: {r: {default_runner: task}}\n    steps: [{id: s, role: r, brief: review}]\n"
+	if got := validate(t, pbPack(deep), briefs); !strings.Contains(got, "nest 4 deep") {
+		t.Errorf("deep nesting: %q", got)
+	}
+}
+
+// The built-in flow pack's playbooks (and their English overlay) pass every load check.
+func TestBuiltinPlaybooksLoad(t *testing.T) {
+	for _, lang := range []string{"zh", "en"} {
+		p, _, err := parsePack(packs.For(lang), "flow", func(json.RawMessage) error { return nil })
+		if err != nil {
+			t.Fatalf("%s: %v", lang, err)
+		}
+		for _, id := range []string{"pr-review", "change-delivery", "plan-units", "unit-delivery", "release"} {
+			if _, ok := p.Playbook(id); !ok {
+				t.Errorf("%s: playbook %s missing", lang, id)
+			}
+		}
+	}
+}

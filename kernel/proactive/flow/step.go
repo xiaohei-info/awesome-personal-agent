@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -87,19 +88,59 @@ func (s *Service) step(c *command.Ctx, id string, sigs []Signal) (Output, error)
 	if err != nil {
 		return Output{}, err
 	}
-	facts, err := s.facts(c.Tx, it, sp, s.o.Exec.ChainLimit(pol))
+	facts, err := s.facts(c.Tx, it, sp, pol, s.o.Exec.ChainLimit(pol))
 	if err != nil {
 		return Output{}, err
 	}
-	auto, err := s.autonomy(c.Tx, it, sp, pol, pv, c.Now())
+	auto, err := s.autonomy(c.Tx, it, sp, facts, pol, pv, c.Now())
 	if err != nil {
 		return Output{}, err
 	}
-	out := Decide(Input{Flow: id, Now: c.Now(), Spec: sp, Phase: it.Phase, Signals: sigs, Facts: facts, Autonomy: auto})
+	in := Input{Flow: id, Now: c.Now(), Spec: sp, Phase: it.Phase, Signals: sigs, Facts: facts, Autonomy: auto}
+	out := Decide(in)
+	// A playbook step's declared effect without a decision: Decisions decides it in this transaction and Decide runs again
+	// with the outcome (granted, asked, or declined by an earlier answer), so the state machine stays pure. Each round
+	// decides one more effect, so the loop ends.
+	for round := 0; ; round++ {
+		i := slices.IndexFunc(out.Actions, func(a Action) bool { return a.Kind == ActPermitReq })
+		if i < 0 {
+			break
+		}
+		if round > len(domain.EffectRows) {
+			return Output{}, fmt.Errorf("flow %s: effects of step %s are not settling", id, out.Spec.State.Step)
+		}
+		req := out.Actions[i]
+		res, err := s.stepPermit(c, it, sp, out.Spec.State, in.Facts, req, pol, pv)
+		if err != nil {
+			return Output{}, err
+		}
+		if res.State == decisions.PermitDenied && res.Permit == "" {
+			in.Facts.Declined = append(in.Facts.Declined, req.Effect)
+		}
+		if err := s.permitFacts(c.Tx, it.ID, c.Now(), &in.Facts); err != nil {
+			return Output{}, err
+		}
+		out = Decide(in)
+	}
 	if !out.Changed {
 		return out, nil
 	}
-	return out, s.apply(c, it, sp, facts, pol, out)
+	return out, s.apply(c, it, sp, in.Facts, pol, out)
+}
+
+// stepPermit decides one effect a playbook step declares (§7.2): the subject is the flow's first subject key (the flow
+// item when it has none), the version the subject's current one, and the permission card the step executor's.
+func (s *Service) stepPermit(c *command.Ctx, it domain.Item, sp Spec, st State, f Facts, req Action, pol policy.Policy, pv int) (decisions.PermitResult, error) {
+	scope, err := s.scope(c.Tx, it, sp, pol, pv, c.Now(), req.Executor)
+	if err != nil {
+		return decisions.PermitResult{}, err
+	}
+	subject := f.Subject
+	if subject == "" {
+		subject = it.ID
+	}
+	return decisions.Permit(c, decisions.PermitRequest{Flow: it.ID, Gen: st.Gen, Effect: req.Effect, Subject: subject, Version: st.Subject,
+		AuthorIsOwner: s.authoredByOwner(c.Tx, it.ID, subject), Policy: pol, Scope: scope})
 }
 
 // apply records one step's actions and the new state (§4.6 of the W29 design). The flow item gets exactly one item
@@ -193,6 +234,15 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 			if err := emitFlow(c, domain.EvFlowViolation, it.ID, "an effect happened without a permit", map[string]any{"subject": a.Params["subject"], "event": a.Event}); err != nil {
 				return err
 			}
+		case ActExpand:
+			if err := s.startUnit(c, it, &out.Spec, a); err != nil {
+				return err
+			}
+		}
+	}
+	if phase.Terminal() { // units still running end with their flow
+		if err := s.dropUnits(c, out.Spec); err != nil {
+			return err
 		}
 	}
 	if b, _ := json.Marshal(out.Spec); len(b) > MaxSpecBytes {
@@ -236,8 +286,15 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 	case after.Phase != it.Phase:
 		typ = domain.EvItemPhaseChanged
 	}
-	_, err = c.Emit(domain.Event{Type: typ, Object: it.ID, Reason: "flow step " + strconv.Itoa(out.Spec.State.Seq), Payload: snap})
-	return err
+	if _, err = c.Emit(domain.Event{Type: typ, Object: it.ID, Reason: "flow step " + strconv.Itoa(out.Spec.State.Seq), Payload: snap}); err != nil {
+		return err
+	}
+	// The release train of the project is recomputed after every step of a playbook flow (a member boarding or leaving,
+	// a delivery flow starting or ending changes it), once the flow's own state is written.
+	if out.Spec.Driver == DriverPlaybook && it.Project != "" {
+		return s.recompute(c, it.Project, false)
+	}
+	return nil
 }
 
 // waitingOn is what a waiting flow waits on (§6.3): its executor for child tasks, the owner for a pause, otherwise an
@@ -249,7 +306,7 @@ func waitingOn(sp Spec) *domain.WaitingOn {
 		return &domain.WaitingOn{Kind: domain.WaitingExternal, Ref: "flow"}
 	case w.Kind == WaitHold:
 		return &domain.WaitingOn{Kind: domain.WaitingHuman, Ref: "owner"}
-	case w.Kind == WaitChildren || w.Kind == WaitCoalesce:
+	case (w.Kind == WaitChildren || w.Kind == WaitCoalesce) && sp.Coordinator != "":
 		return &domain.WaitingOn{Kind: domain.WaitingExecutor, Ref: sp.Coordinator}
 	}
 	return &domain.WaitingOn{Kind: domain.WaitingExternal, Ref: "flow:" + w.Kind}
@@ -333,13 +390,19 @@ func (s *Service) resumeOf(tx *store.Tx, sp Spec, t *Turn) (string, error) {
 func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Facts, pol policy.Policy, a Action) error {
 	st := &sp.State
 	t := st.Turn
-	runner := executors.RunnerMainSession
-	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key}
+	runner := t.Runner
+	if runner == "" { // a coordinator runs as the owner's own Agent
+		runner = executors.RunnerMainSession
+	}
+	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Role: t.Role, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key}
 	brief, delivered, err := s.brief(c.Tx, flow, *sp, facts, pol, t)
 	if err != nil {
 		return err
 	}
 	title := fmt.Sprintf(domain.T("%s · 第 %d 回合", "%s · turn %d"), flow.Title, t.No)
+	if sp.Driver == DriverPlaybook {
+		title += " · " + t.Step
+	}
 	if t.Supplement {
 		title += domain.T("（补交）", " (supplementary)")
 	}
@@ -347,10 +410,7 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	if err != nil {
 		return err
 	}
-	depth, err := items.ChainDepth(c.Tx, flow.ID)
-	if err != nil {
-		return err
-	}
+	depth := sp.Depth
 	turn := domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindFlowTurn, Title: title, Body: brief, Priority: flow.Priority, Project: flow.Project,
 		Assignee: t.Executor, Spec: spec, ItemKernelState: domain.ItemKernelState{ChainDepth: depth}}
 	turn, snap, err := items.Create(c.Tx, turn, flow.ID, c.Now())
@@ -364,7 +424,7 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 		return err
 	}
 	t.ID = turn.ID
-	prompt, err := s.prompt(flow, turn, pol)
+	prompt, err := s.prompt(flow, turn, *sp, t)
 	if err != nil {
 		return err
 	}
@@ -379,7 +439,7 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	}
 	t.Run = started.Run
 	st.Delivered = append(st.Delivered, delivered...)
-	st.Decided = nil
+	st.Decided, st.Gates = nil, nil
 	return emitFlow(c, domain.EvFlowTurnStarted, flow.ID, fmt.Sprintf("turn %d started", t.No), map[string]any{"turn": turn.ID, "no": t.No, "gen": t.Gen,
-		"step": t.Step, "executor": t.Executor, "key": a.Key, "run": started.Run, "launch": started.Launch, "supplement": t.Supplement, "retries": t.Retries})
+		"step": t.Step, "role": t.Role, "executor": t.Executor, "key": a.Key, "run": started.Run, "launch": started.Launch, "supplement": t.Supplement, "retries": t.Retries})
 }

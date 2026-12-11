@@ -13,10 +13,10 @@ const err = (status: number, code: string, why: string) => json(status, { code, 
 
 interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
-function server(opts: { putDenied?: boolean; withInbox?: boolean } = {}) {
-  const projects: P[] = [
+function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean } = {}) {
+  const projects: (P & { allowed_executor_match?: { host?: string }[] })[] = [
     { id: "p_work", name: "acc-work", intro: "工作", tags: ["work"], status: "active", allowed_executors: ["work-host.cli"], repos: [{ remote: "git@h:a/b.git", checkouts: [{ host: "m1", path: "/src/b" }] }] },
-    { id: "p_open", name: "acc-open", status: "active", allowed_executors: null },
+    { id: "p_open", name: "acc-open", status: "active", allowed_executors: null, ...(opts.legacyMatch ? { allowed_executor_match: [{ host: "work-host" }] } : {}) },
     ...(opts.withInbox ? [{ id: "prj_inbox", name: "Inbox", status: "active", system_role: "inbox", allowed_executors: null }] : []),
   ];
   const calls: { method: string; path: string; body?: any; csrf: string | null }[] = [];
@@ -61,6 +61,14 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean } = {}) {
     if (url === "/v1/items?phase=done") {
       return json(200, { items: [{ id: "item_4", phase: "done", version: 1, kind: "task", title: "做完的事", project: "p_work" }], done_at: { item_4: "2030-01-08T02:00:00Z" } });
     }
+    const au = url.match(/^\/v1\/settings\/projects\/([^/]+)\/automation$/);
+    if (au) {
+      const eff = { small_change: { core_paths: [], low_risk_paths: [], max_files: 10, max_lines: 300 }, release_train: { quiet_min: 30, max_wait_hours: 24, runtime_paths: [], playbook: "release" } };
+      if (method === "PUT") return json(200, { ...body, effective: eff });
+      const roles = opts.ownerRole ? { reviewer: "work-host.cli", acceptor: "owner" } : { reviewer: "work-host.cli" };
+      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff });
+    }
+    if (url === "/v1/settings/autonomy") return json(200, { table: [{ row: "merge_own", value: "auto" }, { row: "deploy", value: "auto" }] });
     const a = url.match(/^\/v1\/settings\/projects\/([^/]+)\/allowed-executors$/);
     if (a && method === "PUT") {
       if (opts.putDenied) return err(403, "web_only", "allowed_executors can only be changed by the owner in the Web UI");
@@ -210,6 +218,53 @@ describe("项目页", () => {
     expect(screen.getByText("机器和 Agent 由 Agent 自己报告")).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "保存执行者" }));
     await waitFor(() => expect(s.calls.find((c) => c.method === "PUT")!.body).toEqual({ executors: [], match: [{ host: "work-host" }] }));
+  });
+
+  it("自动推进：角色映射、与全局不同的自治覆盖、小改动规则与发版列车整体 PUT；不在允许名单内的执行者标出且不能保存", async () => {
+    const s = server();
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    expect(within(sec).getByTestId("project-autonomy-merge_own")).toHaveTextContent("全局：自动");
+    await u.selectOptions(within(sec).getByLabelText("加一行覆盖"), "deploy");
+    await u.click(within(sec).getByRole("button", { name: "添加" }));
+    expect(within(sec).getByTestId("project-autonomy-deploy")).toBeInTheDocument();
+    await u.type(within(sec).getByRole("textbox", { name: "核心路径（碰到就评审）" }), "kernel/orders/**{enter}");
+    await u.type(within(sec).getByLabelText("安静多少分钟发车"), "45");
+    await u.click(within(sec).getByRole("button", { name: "＋ 加一个角色" }));
+    const roleInputs = within(sec).getAllByLabelText("角色");
+    await u.type(roleInputs[1], "implementer");
+    await u.selectOptions(within(sec).getAllByLabelText(/执行者/)[1], "other-host.cli");
+    expect(within(sec).getByText("不在项目允许的执行者内")).toBeInTheDocument();
+    expect(within(sec).getByRole("button", { name: "保存自动推进" })).toBeDisabled();
+    await u.selectOptions(within(sec).getAllByLabelText(/执行者/)[1], "work-host.cli");
+    await u.click(within(sec).getByRole("button", { name: "保存自动推进" }));
+    await waitFor(() => expect(within(sec).getByText("已保存")).toBeInTheDocument());
+    const put = s.calls.find((c) => c.method === "PUT" && c.path.endsWith("/automation"))!;
+    expect(put.body).toEqual({
+      autonomy: { merge_own: "owner", deploy: "owner" },
+      role_executor: { reviewer: "work-host.cli", implementer: "work-host.cli" },
+      small_change: { core_paths: ["kernel/orders/**"] },
+      release_train: { quiet_min: 45 },
+    });
+  });
+
+  it("自动推进：本人的执行者在受限项目里也允许，能保存", async () => {
+    const u = userEvent.setup();
+    const s = server({ ownerRole: true });
+    mount(s.impl, "/projects/p_work");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    expect(within(sec).queryByText("不在项目允许的执行者内")).not.toBeInTheDocument();
+    await u.click(within(sec).getByRole("button", { name: "保存自动推进" }));
+    await waitFor(() => expect(within(sec).getByText("已保存")).toBeInTheDocument());
+    expect(s.calls.find((c) => c.method === "PUT" && c.path.endsWith("/automation"))!.body.role_executor).toEqual({ acceptor: "owner", reviewer: "work-host.cli" });
+  });
+
+  it("只有旧的按维度匹配规则的项目：名单外的执行者标出且不能保存", async () => {
+    mount(server({ legacyMatch: true }).impl, "/projects/p_open");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    expect(within(sec).getByText("不在项目允许的执行者内")).toBeInTheDocument();
+    expect(within(sec).getByRole("button", { name: "保存自动推进" })).toBeDisabled();
   });
 
   it("允许的执行者被拒（非 Web）：显示原因，页面状态不变", async () => {

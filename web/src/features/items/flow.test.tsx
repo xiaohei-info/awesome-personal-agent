@@ -98,6 +98,37 @@ describe("流程", () => {
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/permits/pmt_1/revoke" }));
   });
 
+  it("剧本流程列出环节并标出当前环节，展开环节列出单元与依赖", async () => {
+    const pb = {
+      driver: "playbook", playbook: "plan-units", budget: { max_turns: 20, max_again: 3, max_idle: 2, max_parallel: 3 },
+      graph: { steps: [{ id: "plan", role: "planner" }, { id: "units", expand: { unit: "unit-delivery" } }, { id: "accept", role: "acceptor" }] },
+      state: { step: "units", gen: 1, seq: 4, turns: 1, idle: 0, wait: { kind: "units", since: "2026-12-01T09:00:00Z", ref: "units" } },
+    };
+    const f = mk("y", "订单 v2", { spec: { flow: pb }, phase: "waiting" });
+    const view = {
+      id: "y", phase: "waiting", flow: pb, subjects: [], guaranteed: true, permits: [],
+      turns: [{ id: "t1", no: 1, gen: 1, step: "plan", executor: "exe-a", phase: "done", conclusion: "advance", summary: "拆成三个单元", created_at: "2026-12-01T09:00:00Z" }],
+      units: [
+        { id: "u1", title: "表结构", state: "done", item: "u1i", phase: "done" },
+        { id: "u2", title: "接口", deps: ["u1"], state: "running", item: "u2i", phase: "needs_input" },
+        { id: "u3", title: "界面", deps: ["u2"], state: "pending" },
+      ],
+    };
+    mount("/items/y", server([f], view).impl);
+    const card = await screen.findByRole("region", { name: "流程" });
+    expect(within(card).getByText("剧本 plan-units")).toBeInTheDocument();
+    const steps = within(card).getByRole("list", { name: "环节" });
+    const current = within(steps).getAllByRole("listitem").find((li) => li.getAttribute("aria-current") === "step");
+    expect(current?.textContent).toContain("units");
+    expect(within(card).getByText(/在等：单元子流程/)).toBeInTheDocument();
+    const units = within(card).getByRole("list", { name: "单元" });
+    expect(within(units).getByRole("link", { name: "u2" })).toHaveAttribute("href", "/items/u2i");
+    expect(within(units).getByText("依赖 u1")).toBeInTheDocument();
+    expect(within(units).getByText("等你决定")).toBeInTheDocument();
+    expect(within(units).getByText("未开始")).toBeInTheDocument();
+    expect(within(within(card).getByRole("list", { name: "回合" })).getByText("plan")).toBeInTheDocument();
+  });
+
   it("许可按词表说效果、预算行带截止时间，回合链接在页内跳转", async () => {
     const user = userEvent.setup();
     const spec = { ...flowSpec, budget: { ...flowSpec.budget, deadline: "2026-12-05T09:00:00Z" } };

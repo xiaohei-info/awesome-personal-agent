@@ -1,3 +1,66 @@
 name: flow
-version: 1.0.0
-description: 流程推进器的说明模板：协调者回合协议 coordinator-turn（一回合读什么、怎样用 apa flow report 交回合结果、带类别提问、用 apa flow permit 申请效果许可、用 --parent <流程事项> 派活）。不含种类与规则（回合种类 flow_turn 是内核种类），不声明模式、命令或脚本
+version: 1.1.0
+description: 流程推进器的说明模板与内置剧本：协调者回合协议 coordinator-turn、剧本环节回合协议 step-turn 与各环节说明模板；内置剧本 pr-review、change-delivery、plan-units、unit-delivery、release（附录 C.6a）。不含种类与规则（回合种类 flow_turn 是内核种类），不声明模式、命令或脚本
+playbooks:
+  - id: pr-review
+    roles:
+      responder: {default_runner: task}
+      reviewer_light: {default_runner: task}
+      reviewer: {default_runner: task}
+    budget: {max_turns: 20, max_again: 3, max_idle: 2}
+    steps:
+      - {id: ack, role: responder, brief: pr-ack, effects: [notify_external], on: {advance: classify}}
+      - {id: classify, gate: small_change, on: {pass: review_light, fail: review}}
+      - {id: review_light, role: reviewer_light, brief: review, pass: [findings_clear], on: {advance: reply, again: reply}}
+      - {id: review, role: reviewer, brief: review, pass: [findings_clear], on: {advance: reply, again: reply}}
+      - {id: reply, role: responder, brief: pr-reply, effects: [notify_external], on: {advance: route}}
+      - {id: route, gate: findings_clear, on: {pass: merge_ask, fail: await_update}}
+      - {id: await_update, wait: "fact:pr.updated", on: {advance: classify}}
+      - {id: merge_ask, role: responder, brief: pr-merge, effects: [merge_external], on: {advance: done, declined: done}}
+  - id: change-delivery
+    roles:
+      implementer: {default_runner: task}
+      reviewer: {default_runner: task}
+    budget: {max_turns: 20, max_again: 3, max_idle: 2}
+    requires: [has_verification]
+    steps:
+      - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_verification], on: {advance: classify}}
+      - {id: classify, gate: small_change, on: {pass: merge, fail: review}}
+      - {id: review, role: reviewer, brief: review, pass: [findings_clear], on: {advance: merge, again: fix}}
+      - {id: fix, role: implementer, brief: fix, on: {advance: review}}
+      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
+      - {id: train, wait: release_train, on: {advance: done}}
+  - id: plan-units
+    roles:
+      planner: {default_runner: task}
+      acceptor: {default_runner: task}
+      implementer: {default_runner: task}
+    budget: {max_turns: 20, max_again: 3, max_idle: 2, max_parallel: 3}
+    steps:
+      - {id: plan, role: planner, brief: plan}
+      - {id: units, expand: {unit: unit-delivery, max_parallel: 3}}
+      - {id: accept, role: acceptor, brief: accept, pass: [has_verification], on: {advance: merge, again: plan}}
+      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
+      - {id: train, wait: release_train, on: {advance: done}}
+  - id: unit-delivery
+    roles:
+      implementer: {default_runner: task}
+      verifier: {default_runner: task}
+      reviewer: {default_runner: task}
+    budget: {max_turns: 12, max_again: 3, max_idle: 2}
+    requires: [has_verification]
+    steps:
+      - {id: implement, role: implementer, brief: implement, effects: [push_branch], on: {advance: verify}}
+      - {id: verify, role: verifier, brief: verify, pass: [has_verification], on: {advance: review, again: fix}}
+      - {id: review, role: reviewer, brief: review, pass: [findings_clear], on: {advance: done, again: fix}}
+      - {id: fix, role: implementer, brief: fix, on: {advance: verify}}
+  - id: release
+    roles:
+      deployer: {default_runner: task}
+      verifier: {default_runner: task}
+    budget: {max_turns: 10, max_again: 2, max_idle: 2}
+    steps:
+      - {id: deploy, role: deployer, brief: deploy, effects: [deploy], on: {advance: verify}}
+      - {id: verify, role: verifier, brief: release-verify, pass: [has_verification], on: {advance: publish, fail: rollback}}
+      - {id: publish, role: deployer, brief: publish, effects: [release], on: {advance: done}}
+      - {id: rollback, role: deployer, brief: rollback, effects: [deploy], on: {advance: review}}

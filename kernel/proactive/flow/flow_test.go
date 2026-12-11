@@ -30,6 +30,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/rules"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -61,6 +62,12 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 		f.fail = nil
 		return background.StartedTurn{}, err
 	}
+	// The project's allowed executors are checked as the real launch path does (§14.7).
+	if turn, err := items.Get(tx, t.Turn); err == nil && turn.Project != "" {
+		if p, err := projects.Get(tx, turn.Project); err == nil && !p.ExecutorAllowed(domain.ExecutorRef{ID: t.Executor}, "owner") {
+			return background.StartedTurn{}, &background.TurnRefused{Reason: background.RefusedNotAllowed, Detail: t.Executor}
+		}
+	}
 	id := fmt.Sprintf("run_%02d", len(f.runs)+1)
 	run := domain.Run{ID: id, Category: domain.RunBackground, Runner: t.Runner, Launch: "wake", Target: t.Turn, TimeoutSec: 3600}
 	if _, err := proc.Enqueue(tx, proc.Request{Run: run, External: true}, now); err != nil {
@@ -79,6 +86,8 @@ type flowPacks struct{ p *packs.Pack }
 
 func (f flowPacks) Get(name string) (*packs.Pack, bool) { return f.p, name == Pack && f.p != nil }
 
+func (f flowPacks) List() []*packs.Pack { return []*packs.Pack{f.p} }
+
 type env struct {
 	t   *testing.T
 	st  *store.Store
@@ -96,7 +105,7 @@ func setup(t *testing.T) *env {
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module,
 		delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module,
-		attention.Module, executors.Module, delegation.Module, instances.Module, runner.Module, decisions.Module, Module} {
+		attention.Module, executors.Module, delegation.Module, instances.Module, runner.Module, decisions.Module, rules.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

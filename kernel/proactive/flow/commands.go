@@ -86,21 +86,31 @@ func coordinatorOf(pol policy.Policy, c string) string {
 	return c
 }
 
-func (v startIn) spec(pol policy.Policy) (Spec, error) {
-	sp := Spec{V: 1, Until: strings.TrimSpace(v.Until), Cadence: strings.TrimSpace(v.Cadence), Autonomy: v.Autonomy, Origin: v.Origin,
-		Budget: Budget{MaxTurns: DefaultMaxTurns, MaxAgain: DefaultMaxAgain, MaxIdle: DefaultMaxIdle, MaxParallel: DefaultMaxParallel},
-		State:  State{Step: StepTurn, Gen: 1}}
+// spec is spec.flow of a flow to start: a playbook flow pins a copy of the playbook (its pack version) with its budget
+// defaults; a coordinator flow names its coordinator and needs a criterion.
+func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
+	sp := Spec{V: 1, Budget: Budget{MaxTurns: DefaultMaxTurns, MaxAgain: DefaultMaxAgain, MaxIdle: DefaultMaxIdle, MaxParallel: DefaultMaxParallel},
+		State: State{Step: StepTurn, Gen: 1}}
 	switch {
 	case v.Playbook != "" && v.Coordinator != "":
 		return sp, invalid("give either playbook or coordinator, not both")
 	case v.Playbook != "":
-		return sp, conflict("playbook "+v.Playbook+" is not loaded", "start a coordinator flow with --coordinator <executor>")
+		pk, pb, err := s.playbook(v.Playbook)
+		if err != nil {
+			return sp, err
+		}
+		sp = playbookSpec(pk, pb)
+		if strings.TrimSpace(v.Cadence) != "" {
+			return sp, invalid("cadence is only for coordinator flows")
+		}
+	default:
+		sp.Driver, sp.Coordinator = DriverCoordinator, coordinatorOf(pol, v.Coordinator)
+		if sp.Coordinator == "" {
+			return sp, conflict("no coordinator: the main executor is not set", "pick one with --coordinator <executor>, or set the main executor under Settings › Agent")
+		}
 	}
-	sp.Driver, sp.Coordinator = DriverCoordinator, coordinatorOf(pol, v.Coordinator)
-	if sp.Coordinator == "" {
-		return sp, conflict("no coordinator: the main executor is not set", "pick one with --coordinator <executor>, or set the main executor under Settings › Agent")
-	}
-	if sp.Until == "" {
+	sp.Until, sp.Cadence, sp.Autonomy, sp.Origin = strings.TrimSpace(v.Until), strings.TrimSpace(v.Cadence), v.Autonomy, v.Origin
+	if sp.Until == "" && sp.Driver == DriverCoordinator {
 		return sp, invalid("until is required: say what counts as achieved")
 	}
 	if utf8.RuneCountInString(sp.Until) > MaxSummary {
@@ -180,6 +190,9 @@ func (s *Service) start() command.Spec {
 			return authz.GroupOrganize, nil
 		},
 		Actions: func(tx *store.Tx, c command.Caller, o authz.Object, in json.RawMessage) []authz.Action {
+			if v, err := parse(in); err == nil && v.Playbook != "" { // role executors are checked when each turn starts
+				return []authz.Action{authz.ActionUpdateOwn}
+			}
 			return []authz.Action{authz.ActionUpdateOwn, authz.ActionRunnerTask} // the coordinator must be allowed in the project (exit 21)
 		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
@@ -195,7 +208,9 @@ func (s *Service) start() command.Spec {
 			if err != nil {
 				return o, err
 			}
-			o.Executor = coordinatorOf(pol, v.Coordinator)
+			if v.Playbook == "" {
+				o.Executor = coordinatorOf(pol, v.Coordinator)
+			}
 			if it.Project != "" {
 				p, err := projects.Get(tx, it.Project)
 				if err != nil {
@@ -228,7 +243,7 @@ func (s *Service) start() command.Spec {
 			if err != nil {
 				return err
 			}
-			sp, err := v.spec(pol)
+			sp, err := s.spec(v, pol)
 			if err != nil {
 				return err
 			}
@@ -236,6 +251,9 @@ func (s *Service) start() command.Spec {
 				if blank(k) {
 					return invalid("subjects must not be blank")
 				}
+			}
+			if sp.Driver != DriverCoordinator {
+				return nil
 			}
 			if _, ok, err := executors.Get(tx, sp.Coordinator); err != nil {
 				return err
@@ -266,8 +284,16 @@ func (s *Service) start() command.Spec {
 			if v.Origin != "" && c.Caller.Actor.Via != domain.ViaRule && c.Caller.Actor.Type != domain.ActorSystem {
 				v.Origin = "" // only a rule's start_flow marks a flow as rule-started
 			}
-			sp, err := v.spec(pol)
+			sp, err := s.spec(v, pol)
 			if err != nil {
+				return nil, err
+			}
+			sp.Depth = c.ChainDepth
+			cur, err := items.Get(c.Tx, v.Item)
+			if err != nil {
+				return nil, err
+			}
+			if err := seedFacts(c.Tx, cur, v.Subjects, &sp); err != nil {
 				return nil, err
 			}
 			// Revise moves a waiting item to open and drops its own wait timer; the phase change is an event of its own.
@@ -304,7 +330,8 @@ func (s *Service) start() command.Spec {
 				}
 			}
 			if err := emitFlow(c, domain.EvFlowStarted, it.ID, reasonOr(v.Reason, "flow started"), map[string]any{"driver": sp.Driver,
-				"coordinator": sp.Coordinator, "until": sp.Until, "cadence": sp.Cadence, "budget": sp.Budget, "subjects": v.Subjects}); err != nil {
+				"coordinator": sp.Coordinator, "playbook": sp.Playbook, "pack": sp.Pack, "until": sp.Until, "cadence": sp.Cadence, "budget": sp.Budget,
+				"subjects": v.Subjects}); err != nil {
 				return nil, err
 			}
 			return map[string]any{"id": it.ID, "flow": sp}, nil
@@ -645,7 +672,11 @@ func (s *Service) permit() command.Spec {
 			if err != nil {
 				return nil, err
 			}
-			scope, err := s.scope(c.Tx, it, sp, pol, pv, c.Now())
+			who := sp.Coordinator
+			if t := sp.State.Turn; t != nil && t.Executor != "" {
+				who = t.Executor // a playbook turn asks with its own executor's card
+			}
+			scope, err := s.scope(c.Tx, it, sp, pol, pv, c.Now(), who)
 			if err != nil {
 				return nil, err
 			}

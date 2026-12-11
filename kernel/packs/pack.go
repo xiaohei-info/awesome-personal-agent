@@ -36,6 +36,8 @@ type Pack struct {
 	WebhookSchemes []WebhookScheme  `yaml:"webhook_schemes"`
 	WebhookMaps    []WebhookMapping `yaml:"webhook_mappings"`
 	EventRules     []EventRule      `yaml:"event_rules"`
+	// Playbooks are the closed step graphs the flow engine drives (C.6a, W29); data only.
+	Playbooks []Playbook `yaml:"playbooks"`
 
 	Prompts   map[string]Prompt `yaml:"-"` // 键是文件名去掉 .md
 	Views     map[string]View   `yaml:"-"` // 键是文件名去掉 .yaml
@@ -346,6 +348,12 @@ func validatePack(dir string, files map[string][]byte, checkSchema func(json.Raw
 		}
 	}
 
+	var node yaml.Node
+	if err := yaml.Unmarshal(raw, &node); err == nil {
+		if err := checkPlaybookModes(&node); err != nil { // C.6a load check 7
+			return nil, fmt.Errorf("pack.yaml: %w", err)
+		}
+	}
 	var p Pack
 	if err := decodeStrict(raw, &p); err != nil {
 		return nil, fmt.Errorf("pack.yaml: %w", err)
@@ -589,6 +597,9 @@ func finishAll(p *Pack, files map[string][]byte, names []string, checkSchema fun
 				return nil, fmt.Errorf("source_rules.%s.flow: until_template %q not found in prompts/", r.ID, r.Flow.UntilTemplate)
 			}
 		}
+	}
+	if err := checkPlaybooks(p); err != nil {
+		return nil, err
 	}
 	return p, nil
 }

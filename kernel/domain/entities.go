@@ -48,6 +48,79 @@ type Project struct {
 	// Autonomy is the project layer of the autonomy policy (§6.5, §7.2): row → auto or owner, set only by the owner on the
 	// Web (project.automation). Stored in the project's automation column.
 	Autonomy map[string]string `json:"autonomy,omitempty"`
+	// RoleExecutor, SmallChange and ReleaseTrain are the rest of the project's automatic-progression settings (§6.5,
+	// W29): playbook role → executor id (overrides the global mapping), the small-change rule of the gate small_change and
+	// the release train parameters. Set only by the owner on the Web (project.automation), stored in the automation column.
+	RoleExecutor map[string]string `json:"role_executor,omitempty"`
+	SmallChange  *SmallChange      `json:"small_change,omitempty"`
+	ReleaseTrain *ReleaseTrain     `json:"release_train,omitempty"`
+}
+
+// SmallChange is a project's small-change rule (Appendix C.6a gate small_change): touching any core path means review;
+// touching only low-risk paths, or at most MaxFiles files and MaxLines added plus deleted lines, is small. Paths match with
+// ** wildcards, case-sensitive. Zero limits take the defaults.
+type SmallChange struct {
+	CorePaths    []string `json:"core_paths,omitempty"`
+	LowRiskPaths []string `json:"low_risk_paths,omitempty"`
+	MaxFiles     int      `json:"max_files,omitempty"`
+	MaxLines     int      `json:"max_lines,omitempty"`
+}
+
+// ReleaseTrain are a project's release train parameters (§7.3): departure after QuietMin minutes without a delivery flow
+// in flight, or MaxWaitHours after the first member boarded, or at once when a member touches a runtime path; the release
+// runs the playbook Playbook. Zero values take the defaults.
+type ReleaseTrain struct {
+	QuietMin     int      `json:"quiet_min,omitempty"`
+	MaxWaitHours int      `json:"max_wait_hours,omitempty"`
+	RuntimePaths []string `json:"runtime_paths,omitempty"`
+	Playbook     string   `json:"playbook,omitempty"`
+}
+
+// Defaults of the small-change rule and the release train (§6.5).
+const (
+	DefaultSmallMaxFiles = 10
+	DefaultSmallMaxLines = 300
+	DefaultTrainQuietMin = 30
+	DefaultTrainMaxWaitH = 24
+	DefaultTrainPlaybook = "release"
+	MaxAutomationPaths   = 100
+	MaxTrainQuietMin     = 7 * 24 * 60
+	MaxTrainMaxWaitHours = 30 * 24
+	MaxSmallChangeFiles  = 10000
+	MaxSmallChangeLines  = 1000000
+)
+
+// Effective is the rule with its defaults filled in.
+func (s *SmallChange) Effective() SmallChange {
+	var r SmallChange
+	if s != nil {
+		r = *s
+	}
+	if r.MaxFiles == 0 {
+		r.MaxFiles = DefaultSmallMaxFiles
+	}
+	if r.MaxLines == 0 {
+		r.MaxLines = DefaultSmallMaxLines
+	}
+	return r
+}
+
+// Effective is the train with its defaults filled in.
+func (t *ReleaseTrain) Effective() ReleaseTrain {
+	var r ReleaseTrain
+	if t != nil {
+		r = *t
+	}
+	if r.QuietMin == 0 {
+		r.QuietMin = DefaultTrainQuietMin
+	}
+	if r.MaxWaitHours == 0 {
+		r.MaxWaitHours = DefaultTrainMaxWaitH
+	}
+	if r.Playbook == "" {
+		r.Playbook = DefaultTrainPlaybook
+	}
+	return r
 }
 
 // IsInbox 报告该项目是否为内置 Inbox。

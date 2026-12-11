@@ -207,6 +207,13 @@ func TestExecutorRolesAndRetiredAgentSections(t *testing.T) {
 	if version, pol = e.current(); version != 2 || pol.DefaultExecutor != "" || len(pol.RuleExecutor) != 0 {
 		t.Fatalf("clear: v%d %+v", version, pol)
 	}
+	// Role names of the global role_executor have the form a project's mapping requires (lowercase letters, digits, _).
+	put(`{"role_executor":{"Reviewer":"host"}}`, 400)
+	put(`{"role_executor":{"reviewer-light":"host"}}`, 400)
+	put(`{"role_executor":{"reviewer_light":" host "}}`, 200)
+	if version, pol = e.current(); version != 3 || pol.RoleExecutor["reviewer_light"] != "host" {
+		t.Fatalf("role_executor: v%d %+v", version, pol.RoleExecutor)
+	}
 }
 
 // ACT-WEB-01：Web 上配置 web_only 规则生成新版本，事件流有 policy.changed，默认类别仍在。

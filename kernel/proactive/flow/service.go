@@ -21,9 +21,10 @@ type Starter interface {
 	StartTurn(tx *store.Tx, now time.Time, t background.TurnStart) (background.StartedTurn, error)
 }
 
-// PackSource gives the loaded packs (the flow pack's coordinator turn template).
+// PackSource gives the loaded packs (the flow pack's templates, the playbooks and their step briefs).
 type PackSource interface {
 	Get(name string) (*packs.Pack, bool)
+	List() []*packs.Pack
 }
 
 // OwnerAct reports whether a source event was done by the owner's account: a verified sender among the owner's
@@ -118,6 +119,7 @@ type TurnSpec struct {
 	No         int    `json:"no"`
 	Gen        int    `json:"gen"`
 	Step       string `json:"step"`
+	Role       string `json:"role,omitempty"`
 	Executor   string `json:"executor"`
 	Runner     string `json:"runner"`
 	Launch     string `json:"launch,omitempty"`
@@ -140,7 +142,7 @@ func turnOf(it domain.Item) (TurnSpec, *Result, bool) {
 // Register registers the flow commands on the executor.
 func (s *Service) Register() error {
 	for _, sp := range []command.Spec{s.start(), s.report(), s.turnEnded(), s.permit(), s.control("flow.pause", "pause"),
-		s.control("flow.resume", "resume"), s.control("flow.stop", "stop"), s.budget(), s.stepSpec(), s.migrateSpec()} {
+		s.control("flow.resume", "resume"), s.control("flow.stop", "stop"), s.budget(), s.stepSpec(), s.migrateSpec(), s.trainSpec()} {
 		if err := s.o.Exec.Register(sp); err != nil {
 			return err
 		}
