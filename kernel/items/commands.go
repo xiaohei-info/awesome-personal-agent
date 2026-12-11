@@ -1101,6 +1101,16 @@ var revertible = []string{domain.EvItemUpdated, domain.EvItemPhaseChanged, domai
 // opRoutedAutonomy 是 decisions.OpRoutedAutonomy（本包不能 import decisions）。
 const opRoutedAutonomy = "decision.autonomy"
 
+// decidedByAutonomy reports whether e is a decision the autonomy policy settled (decision.routed, op decision.autonomy):
+// the policy decided it, whoever wrote the question, so every row of *Decided for you* is revertible (§7.2), also when
+// the owner on the Web asked it.
+func decidedByAutonomy(e domain.Event) bool {
+	var p struct {
+		Op string `json:"op"`
+	}
+	return e.Type == domain.EvDecisionRouted && json.Unmarshal(e.Payload, &p) == nil && p.Op == opRoutedAutonomy
+}
+
 // leavesPending：离开"建议"（立项或丢弃）与离开"等你决定"（回答）是二档，不论走哪条命令（§14.3）。
 // 离开建议、等你决定或待验收是替本人拍板（"替我拍板"组）：Agent 替本人验收也一样。
 func leavesPending(from, to domain.Phase) bool {
@@ -1133,7 +1143,7 @@ func planRevert(tx *store.Tx, in revertIn) (revertPlan, error) {
 		return rp, domain.NewError(domain.CodeNotFound, "event does not belong to this item", "read the item's timeline")
 	case target.Tombstone || !slices.Contains(revertible, target.Event.Type):
 		return rp, invalid("only item updates, phase changes and decisions can be reverted")
-	case target.Event.Actor.Type != domain.ActorAgent && target.Event.Actor.Type != domain.ActorSystem:
+	case target.Event.Actor.Type != domain.ActorAgent && target.Event.Actor.Type != domain.ActorSystem && !decidedByAutonomy(target.Event):
 		return rp, invalid("only changes made by an agent or the kernel can be reverted")
 	case last == nil || last.Event.Seq != target.Event.Seq:
 		return rp, conflict("later changes exist on this item", "revert the later changes first")

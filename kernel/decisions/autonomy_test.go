@@ -369,3 +369,25 @@ func TestAutonomousProjectFilterPages(t *testing.T) {
 		t.Fatalf("page %+v next %d", page, next)
 	}
 }
+
+// The autonomy policy also settles a question the owner writes on the Web with an automatic class; that row of
+// *Decided for you* is revertible like any other (the policy decided it, not the owner).
+func TestOwnerAskedAutonomyDecisionIsRevertible(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, nil)
+	id := e.item(t, map[string]any{"assignee": "wrk"})
+	if r, err := e.ask(t, owner, id, ask(map[string]any{"class": domain.ClassClose})); err != nil || r.Routed.Routed != RoutedAuto || r.Via != ViaAutonomy {
+		t.Fatalf("routed: %+v %v", r, err)
+	}
+	ev := e.last(t, id, domain.EvDecisionRouted)
+	if list := e.autonomous(t); len(list) != 1 || list[0].State != StateInEffect {
+		t.Fatalf("decided for you: %+v", list)
+	}
+	e.must(t, owner, "item.revert", "", map[string]any{"id": id, "event": ev.Seq})
+	if it := e.get(t, id); it.Phase != domain.PhaseNeedsInput || it.Ask.Resolution != nil || !it.Ask.PersonOnly() {
+		t.Fatalf("reverted into a question for the owner: %+v", it)
+	}
+	if list := e.autonomous(t); len(list) != 1 || list[0].State != StateReverted {
+		t.Fatalf("row marked reverted: %+v", list)
+	}
+}
