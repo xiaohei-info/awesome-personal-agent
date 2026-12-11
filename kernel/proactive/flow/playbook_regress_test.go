@@ -3,11 +3,14 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // prReviewEnv is the Case 2A project with the roles of pr-review mapped too.
@@ -211,4 +214,128 @@ func TestPlanUnitsLongChineseWithinSpecLimit(t *testing.T) {
 	if b := e.item(st.Units[0].Item).Body; !strings.Contains(b, plan.ID) {
 		t.Errorf("a cut unit brief does not point to the planning turn %s:\n%s", plan.ID, b)
 	}
+}
+
+// subflows are the unit subflows started under the flow parent.
+func (e *env) subflows(parent string) []string {
+	var out []string
+	e.update(func(tx *store.Tx) error {
+		all, err := items.List(tx, items.Filter{})
+		for _, it := range all {
+			if sp, ok := specOf(it); ok && sp.ParentFlow == parent {
+				out = append(out, it.ID)
+			}
+		}
+		return err
+	})
+	return out
+}
+
+// askPermit asks for effect from inside the flow's turn in flight, as the turn's executor; the owner decides it.
+func (e *env) askPermit(flow, effect, subject string) {
+	e.t.Helper()
+	var r struct{ State string }
+	_ = json.Unmarshal(e.must(as(e.current(flow).Executor), "flow.permit", map[string]any{"id": flow, "effect": effect, "subject": subject}), &r)
+	if r.State != "asked" {
+		e.t.Fatalf("permit %s: %+v, want asked", effect, r)
+	}
+}
+
+// A permit asked inside the planning turn holds the flow before its expand step: no unit starts before the owner
+// answers; after the answer the planned units start once and the plan is not sent back (no units_invalid, no orphan
+// unit subflows).
+func TestPendingPermitHoldsExpand(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders v2")
+	e.startPlaybook(y, "plan-units")
+	e.askPermit(y, "deploy", "env:staging")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}}})
+	it, st := e.item(y), e.spec(y).State
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["class"] != "deploy" || st.Step != "units" || st.Wait != nil || len(st.Units) != 0 {
+		t.Fatalf("not held before the expand step: %s %+v state %+v", it.Phase, it.Ask, st)
+	}
+	if kids := e.subflows(y); len(kids) != 0 {
+		t.Fatalf("units started before the answer: %v", kids)
+	}
+	e.must(ownerID, "decision.answer", map[string]any{"id": y, "choice": "yes"})
+	e.sync()
+	st = e.spec(y).State
+	if e.item(y).Phase != domain.PhaseWaiting || st.Step != "units" || st.Wait == nil || st.Wait.Kind != WaitUnits || st.Again["plan"] != 0 || slices.ContainsFunc(st.Gates, func(g string) bool { return strings.HasPrefix(g, FindingUnitsInvalid) }) {
+		t.Fatalf("after the answer: %s %+v", e.item(y).Phase, st)
+	}
+	kids := e.subflows(y)
+	if len(kids) != 1 || len(st.Units) != 2 || st.Units[0].Item != kids[0] || st.Units[0].State != UnitRunning || st.Units[1].State != UnitPending {
+		t.Fatalf("units after the answer: %v %+v", kids, st.Units)
+	}
+	e.sync() // replaying starts nothing more
+	if kids := e.subflows(y); len(kids) != 1 {
+		t.Fatalf("units started twice: %v", kids)
+	}
+	e.guaranteed(y)
+	e.verify()
+}
+
+// A permit asked inside the merge turn holds the flow before the release train's station: the train does not depart
+// with it before the owner answers; after the answer it boards once and one release carries it.
+func TestPendingPermitHoldsReleaseTrain(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	e.implemented(x)
+	e.must(ownerID, "decision.answer", map[string]any{"id": x, "choice": "yes"})
+	e.sync()
+	e.askPermit(x, "deploy", "env:prod")
+	e.play(x, "merge", Result{Conclusion: ResAdvance})
+	it, st := e.item(x), e.spec(x).State
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["class"] != "deploy" || st.Step != "train" || st.Wait != nil {
+		t.Fatalf("not held before the station: %s %+v state %+v", it.Phase, it.Ask, st)
+	}
+	e.tick(24 * time.Hour)
+	if rs := e.releases(proj); len(rs) != 0 {
+		t.Fatalf("the train departed before the answer: %v", rs)
+	}
+	e.must(ownerID, "decision.answer", map[string]any{"id": x, "choice": "yes"})
+	e.sync()
+	if w := e.spec(x).State.Wait; e.item(x).Phase != domain.PhaseWaiting || w == nil || w.Kind != WaitTrain || w.Ref != "" {
+		t.Fatalf("not at the station after the answer: %s %+v", e.item(x).Phase, w)
+	}
+	e.tick(30 * time.Minute)
+	rs := e.releases(proj)
+	if len(rs) != 1 || !slices.Equal(e.spec(rs[0]).Train.Members, []string{x}) {
+		t.Fatalf("one release carrying x, got %v", rs)
+	}
+	e.tick(24 * time.Hour)
+	if rs := e.releases(proj); len(rs) != 1 {
+		t.Fatalf("departed twice: %v", rs)
+	}
+	e.guaranteed(x)
+	e.verify()
+}
+
+// A permit asked inside the review turn is the flow's question before the merge step requests its own effect: the
+// merge permit is requested only after the owner answered, then asked as the next question, and the merge turn runs.
+func TestPendingPermitBeforeNextStepEffect(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	e.play(x, "implement", Result{Conclusion: ResAdvance, Change: bigChange, Verification: "ok"})
+	e.askPermit(x, "deploy", "env:staging")
+	e.play(x, "review", Result{Conclusion: ResAdvance})
+	it, st := e.item(x), e.spec(x).State
+	if it.Ask == nil || it.Ask.Params["class"] != "deploy" || st.Step != "merge" || len(st.Pending) != 0 || e.questions(x) != 1 {
+		t.Fatalf("first question: %s %+v state %+v", it.Phase, it.Ask, st)
+	}
+	e.must(ownerID, "decision.answer", map[string]any{"id": x, "choice": "yes"})
+	e.sync()
+	if it := e.item(x); it.Ask == nil || !strings.HasPrefix(it.Ask.Params["class"], "merge_") || e.questions(x) != 2 || e.spec(x).State.Turn != nil {
+		t.Fatalf("merge question after the answer: %s %+v", it.Phase, it.Ask)
+	}
+	e.must(ownerID, "decision.answer", map[string]any{"id": x, "choice": "yes"})
+	e.sync()
+	e.play(x, "merge", Result{Conclusion: ResAdvance})
+	if w := e.spec(x).State.Wait; w == nil || w.Kind != WaitTrain || e.questions(x) != 2 {
+		t.Fatalf("not on the train: %+v, questions %d", w, e.questions(x))
+	}
+	e.guaranteed(x)
+	e.verify()
 }

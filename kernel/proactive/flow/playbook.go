@@ -240,9 +240,15 @@ func (d *decider) enter() {
 			d.move(d.s.Graph.Next(step.ID, key))
 			continue
 		case packs.StepKindWait: // a wait already met, or units sent back for planning, go on in the graph
+			if len(d.st().Pending) > 0 { // a question waits to be put: the wait starts once it is answered
+				return
+			}
 			d.waitStep(step)
 			continue
 		case packs.StepKindExpand, packs.StepKindSubflow:
+			if len(d.st().Pending) > 0 { // a question waits to be put: the units start once it is answered
+				return
+			}
 			d.expand(step)
 			continue
 		case packs.StepKindTurn:
@@ -294,6 +300,9 @@ func (d *decider) effects(step packs.Step) int {
 		case "declined":
 			d.declined()
 			return effectsMoved
+		}
+		if len(d.st().Pending) > 0 { // one question at a time: the effect is requested once the waiting one is answered
+			return effectsWait
 		}
 		d.needPermit = true
 		d.act(Action{Kind: ActPermitReq, Effect: domain.AskClass(e), Executor: d.executor(d.stepRole(step))})
