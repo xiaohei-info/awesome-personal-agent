@@ -146,7 +146,7 @@ func TestTemplateFollowsTheCallersCard(t *testing.T) {
 // 所以这几条不随卡增减。apa guide 列出对应命令。
 func TestTemplateStatesHowPendingIsHandled(t *testing.T) {
 	out := runGuideAs(t, `{"card":{"groups":{"view":{},"organize":{}},"tool":"read"}}`, "--template")
-	for _, want := range []string{"the user said so here, a standing rule of theirs covers it, or the ledger shows a result you can check", "--reason with that basis", "Not sure: ask",
+	for _, want := range []string{"the user said so here or the ledger shows a result you can check", "--reason with that basis", "Not sure: ask (with a class)",
 		`"Only you" entries`, "apa pending told <key>", `"Hand it to you"`, `act="triage"`, "Speak as yourself", "running apa as that run"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("template lacks %q:\n%s", want, out)

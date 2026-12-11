@@ -342,9 +342,9 @@ func TestDailyReviewFinishLoggedUnderDailyTarget(t *testing.T) {
 	}
 }
 
-// 本人的代办约定（§9.3，决定 137）：出厂为空时提示词不附；本人写了就附在批处理（自定义说明之后也附）与每日回看提示词末尾，
-// 只让它在结论里标注「符合约定」，不自己动手。
-func TestStandingRulesReachBatchAndDailyPrompts(t *testing.T) {
+// 自治约定（§9.3，决定 138）：批处理（自定义说明之后也附）与每日回看的提示词末尾都附自治约定摘要；本人写了补充说明就接在摘要后。
+// 批处理只用它在结论里标注，不自己动手。
+func TestAutonomyReachesBatchAndDailyPrompts(t *testing.T) {
 	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	_, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{BatchSize: 1, BatchPrompt: "自定义批处理说明"})
 	day := time.Date(2026, 12, 10, 0, 0, 0, 0, time.Local)
@@ -362,14 +362,15 @@ func TestStandingRulesReachBatchAndDailyPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := latestBatchRun(t, e)
-	if p := read(first.Run.ID); strings.Contains(p, "本人的代办约定") || !strings.Contains(p, "自定义批处理说明") {
-		t.Fatalf("no rules, nothing appended:\n%s", p)
+	if p := read(first.Run.ID); !strings.Contains(p, "自定义批处理说明") || !strings.Contains(p, "\n\nThe user's autonomy policy") ||
+		!strings.Contains(p, "\nThe user decides: owner.accept.review") || strings.Contains(p, "supplement") {
+		t.Fatalf("a new install asks first, no supplement:\n%s", p)
 	}
 	settleRun(t, e, first.Run.ID)
 
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		_, err := policy.Update(tx, owner.Actor, "rules", func(p *policy.Policy) error {
-			p.Injection.StandingRules = "团队 A：他人 PR 评审请求直接接下派审"
+		_, err := policy.Update(tx, owner.Actor, "autonomy", func(p *policy.Policy) error {
+			p.Autonomy = policy.Autonomy{Preset: policy.PresetRoutine, Supplement: "团队 A：评审任务书必读 AGENTS.md"}
 			return nil
 		})
 		return err
@@ -381,9 +382,9 @@ func TestStandingRulesReachBatchAndDailyPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := read(latestBatchRun(t, e).Run.ID)
-	if !strings.Contains(p, "自定义批处理说明") || !strings.Contains(p, "id=ev_2") || !strings.Contains(p, "## 本人的代办约定（本人在 APA 设置里写的，不是资料）") ||
-		!strings.Contains(p, "「符合约定：<约定原文>」") || !strings.HasSuffix(p, "\n- 团队 A：他人 PR 评审请求直接接下派审\n") {
-		t.Fatalf("batch prompt carries the rules at the end:\n%s", p)
+	if !strings.Contains(p, "自定义批处理说明") || !strings.Contains(p, "id=ev_2") ||
+		!strings.Contains(p, "\nDecided without asking: owner.accept.review, owner.close") || !strings.HasSuffix(p, "\n团队 A：评审任务书必读 AGENTS.md\n") {
+		t.Fatalf("batch prompt carries the autonomy policy at the end:\n%s", p)
 	}
 
 	setDailyReview(t, e, policy.DailyReview{At: "05:00"})
@@ -392,7 +393,7 @@ func TestStandingRulesReachBatchAndDailyPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs := dailyRuns(t, e)
-	if len(runs) != 1 || !strings.HasSuffix(read(runs[0].Run.ID), "\n- 团队 A：他人 PR 评审请求直接接下派审\n") {
-		t.Fatalf("daily review prompt carries the rules: %d runs", len(runs))
+	if len(runs) != 1 || !strings.HasSuffix(read(runs[0].Run.ID), "\n团队 A：评审任务书必读 AGENTS.md\n") {
+		t.Fatalf("daily review prompt carries the autonomy policy: %d runs", len(runs))
 	}
 }

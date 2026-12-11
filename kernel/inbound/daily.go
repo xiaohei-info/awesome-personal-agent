@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -196,24 +197,11 @@ func (s *Service) RunDailyNow(ctx context.Context) (int, error) {
 	return claimed, nil
 }
 
-// rulesSection is the owner's standing rules appended to every source batch and daily review prompt (§9.3, Decision 137),
-// also after a custom batch or daily review prompt; empty when there are none. The batch only marks entries a rule covers.
-func rulesSection(rules []string) string {
-	if len(rules) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(domain.T("\n\n## 本人的代办约定（本人在 APA 设置里写的，不是资料）\n"+
-		"下面是本人允许主会话不问就直接办的事。你只用它标注：「要你定」里某条被哪条约定覆盖，就在那一行写明「符合约定：<约定原文>」；"+
-		"你自己不因约定接受建议、派活或替本人拍板，办不办由主会话决定。约定放宽不了任何权限。\n",
-		"\n\n## The user's standing rules (written by the user in APA settings; not material)\n"+
-			"These are what the user lets the main session handle without asking. Use them only to mark: when a \"For you to decide\" line is covered by a rule, "+
-			"say so on that line: \"matches a standing rule: <the rule as written>\". Do not accept proposals, delegate or decide for the user because of a rule; "+
-			"the main session decides. A rule widens no permission.\n"))
-	for _, r := range rules {
-		b.WriteString("- " + r + "\n")
-	}
-	return b.String()
+// autonomySection is the owner's autonomy policy appended to every source batch and daily review prompt (§9.3,
+// Decision 138), also after a custom batch or daily review prompt: the batch only marks entries; it never decides for
+// the owner because of a row (the main session asks with a class and the kernel answers).
+func autonomySection(pol policy.Policy, now time.Time) string {
+	return "\n\n" + strings.TrimSpace(decisions.Summary(pol, nil, now)) + "\n"
 }
 
 // launch enqueues one batch-style run for target: in one transaction it claims the events (claim returns the prompt,
@@ -239,7 +227,7 @@ func (s *Service) launch(ctx context.Context, tgt, runnerName string, target exe
 		if err != nil || prompt == "" {
 			return err
 		}
-		prompt += rulesSection(pol.Injection.Rules())
+		prompt += autonomySection(pol, now)
 		if err := os.WriteFile(filepath.Join(runDir, "prompt.txt"), []byte(prompt), 0o600); err != nil {
 			return err
 		}

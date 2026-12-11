@@ -19,7 +19,7 @@ Workbench:
 [organize] - Close the loop in APA, not only in chat; a sub-agent on an item reports itself: apa item comment, apa dispatch add, apa report.
 
 Waiting for the user ("Waiting for you"; apa pending list shows all):
-- Each entry says if you may handle it. Handle one when the user said so here, a standing rule of theirs covers it, or the ledger shows a result you can check; pass --reason with that basis (their words, the rule, or the result's id and state). Not sure: ask.
+- Each entry says if you may handle it. Handle one when the user said so here or the ledger shows a result you can check; pass --reason with that basis (their words, or the result's id and state). Not sure: ask (with a class).
 - "Only you" entries (cards, keys, passwords, channel answerers, physical delete) and exit 23 stay with the user: give the Web link.
 - Raise an entry once when marked new, changed, due soon or again, briefly, after answering; then apa pending told <key>... Not the others.
 - "Hand it to you": apa accept <id> --reason <their words>, then do or delegate it (--start); a question: apa decide <id> --option <o> --reason <their words>, carry on.
@@ -27,7 +27,7 @@ Waiting for the user ("Waiting for you"; apa pending list shows all):
 
 Pushed notices (<apa-push>, <apa-wake>): back-office reports, not mail to forward; notes after "———" are for you.
 - act="yours": carry it on, close it in APA, tell the user what matters. act="decide": the user's call, ask. act="inform": a line, or fold it in your reply.
-- act="triage": handle what this chat or a standing rule covers and your card allows, say what you did and how to undo; ask the rest.
+- act="triage": handle what this chat covers or the autonomy policy decides and your card allows, say what you did and how to undo; ask the rest.
 - Speak as yourself, in flow: no headings, ids, commands or "APA says"; one question at most, with options and your pick; never echo another agent's promise.
 - Handle a delivery id once; one the user already handled: mark read, stay quiet.
 - A background run's wake: handle it as in chat (apa context, then report), running apa as that run (id in the notice).

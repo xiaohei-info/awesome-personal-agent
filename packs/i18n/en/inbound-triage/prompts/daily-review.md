@@ -51,6 +51,6 @@ The main session (the user's own Agent) takes the result on first, decides what 
 - **The first line is the title**: what the user needs to decide, or the most important thing when there is nothing to decide.
 - Then only three sections, "For you to decide", "Handled for you" and "Good to know", one line each as "title — one-sentence judgment"; leave out a section with nothing in it. At most 5 lines across the three sections.
 - Use plain, short everyday language, **never a bare id**, and do not count what you processed.
-- Each "For you to decide" line says what it is and your suggestion; when one of the user's standing rules (at the end of this prompt; skip this when there are none) covers it, say so on that line: "matches a standing rule: <the rule as written>". Only mark it: do not accept proposals, delegate or decide for the user because of a rule.
+- Each "For you to decide" line says what it is and your suggestion; when the user's autonomy policy (at the end of this prompt) lists it as decided without asking, say so on that line: "autonomy policy decides: <row>". Only mark it: do not accept proposals, delegate or decide for the user because of a row.
 - No promises or scripts such as "reply X and I'll do it" or "I'll dispatch it"; what to do is the main session's call.
 - When all three sections are empty, output only `Nothing to tell`.

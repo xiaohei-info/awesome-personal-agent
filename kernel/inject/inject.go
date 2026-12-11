@@ -36,7 +36,7 @@ const Pack = "injection"
 // 登记的每一处（键）。
 const (
 	Standing      = "standing"
-	StandingRules = "standing-rules" // 本人代办约定的抬头：约定非空时接在常驻说明之后（决定 137）
+	Autonomy      = "autonomy" // 自治约定摘要与补充说明：接在常驻说明之后，也进来源批处理与每日回看的提示词（§11.6 第 9 条，决定 138）
 	Envelope      = "envelope"
 	TurnHint      = "turn"
 	PushNotes     = "push-notes" // 推送开标签的 note：每个承接类别一句，另有唤醒一句
@@ -64,7 +64,7 @@ type Entry struct {
 // Entries 是全部登记；顺序即注入清单的顺序。
 var Entries = []Entry{
 	{ID: Standing, Timings: []string{SessionStart}, Trigger: "session_start", Pack: Pack, File: "templates/standing.md", Custom: true},
-	{ID: StandingRules, Timings: []string{SessionStart}, Trigger: "standing_rules", Pack: Pack, File: "templates/standing-rules.md"},
+	{ID: Autonomy, Timings: []string{SessionStart}, Trigger: "autonomy", Pack: Pack, File: "templates/autonomy.md"},
 	{ID: Envelope, Timings: []string{Turn, Push, RunStart, Resume}, Trigger: "wraps_material", Pack: Pack, File: "templates/envelope.md"},
 	{ID: TurnHint, Timings: []string{Turn}, Trigger: "turn_pending", Pack: Pack, File: "templates/turn.md"},
 	{ID: PushNotes, Timings: []string{Push}, Trigger: "push_note", Pack: Pack, File: "templates/push-notes.md"},
@@ -276,17 +276,50 @@ func holds(tag string, card policy.Card, now time.Time) bool {
 	return true
 }
 
-// StandingRulesText 是接在常驻说明之后的本人代办约定（§11.6 第 9 条，决定 137）：standing-rules 模板的抬头加每条约定一行；
-// 没有约定时为空串，什么都不加。约定是本人在 Web 写的，不是资料，所以不进外壳；内容按行原样给出（经 Defuse，不能伪造外壳）。
-func StandingRulesText(rules []string) string {
-	if len(rules) == 0 {
-		return ""
+// AutonomyRow is one row of the autonomy summary: the row (an autonomy row class), whether it is decided without asking
+// for this reader, and whether the reader's permission card turned an automatic row into the user's.
+type AutonomyRow struct {
+	Row        string
+	Auto       bool
+	CardClosed bool
+}
+
+// AutonomyText is the autonomy policy summary appended after the standing instructions and to batch prompts (§11.6
+// item 9, Decision 138): the autonomy template with the automatic rows, the rows the user decides, the rows the reader's
+// card closes, and the user's supplement. A template line whose placeholder has nothing to show is left out. The policy
+// is the user's own setting, not material, so it is not wrapped; the supplement passes through Defuse.
+func AutonomyText(rows []AutonomyRow, supplement string) string {
+	var auto, owner, card []string
+	for _, r := range rows {
+		switch {
+		case r.CardClosed:
+			card = append(card, r.Row)
+		case r.Auto:
+			auto = append(auto, r.Row)
+		default:
+			owner = append(owner, r.Row)
+		}
 	}
-	lines := make([]string, len(rules))
-	for i, r := range rules {
-		lines[i] = "- " + Defuse(r)
+	vals := map[string]string{"auto": strings.Join(auto, ", "), "owner": strings.Join(owner, ", "), "card": strings.Join(card, ", "),
+		"supplement": Defuse(strings.TrimSpace(supplement))}
+	var b strings.Builder
+	lines := strings.Split(strings.TrimSpace(Template(Autonomy)), "\n")
+	for i, l := range lines {
+		empty := false
+		for k, v := range vals {
+			if strings.Contains(l, "{"+k+"}") && v == "" {
+				empty = true
+			}
+		}
+		if empty {
+			continue
+		}
+		if i+1 < len(lines) && lines[i+1] == "{supplement}" && vals["supplement"] == "" {
+			continue // the supplement's heading goes with it
+		}
+		b.WriteString(fill(l, "auto", vals["auto"], "owner", vals["owner"], "card", vals["card"], "supplement", vals["supplement"]) + "\n")
 	}
-	return "\n" + strings.TrimSpace(fill(Template(StandingRules), "rules", strings.Join(lines, "\n"))) + "\n"
+	return "\n" + b.String()
 }
 
 // ---- 推送 ----
