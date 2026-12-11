@@ -1,8 +1,11 @@
 package packs
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/xiaohei-info/awesome-personal-agent/packs"
 )
 
 var briefs = map[string]string{
@@ -71,5 +74,20 @@ func TestPlaybookLoadChecks(t *testing.T) {
 		"  - id: d\n    roles: {r: {default_runner: task}}\n    steps: [{id: s, role: r, brief: review}]\n"
 	if got := validate(t, pbPack(deep), briefs); !strings.Contains(got, "nest 4 deep") {
 		t.Errorf("deep nesting: %q", got)
+	}
+}
+
+// The built-in flow pack's playbooks (and their English overlay) pass every load check.
+func TestBuiltinPlaybooksLoad(t *testing.T) {
+	for _, lang := range []string{"zh", "en"} {
+		p, _, err := parsePack(packs.For(lang), "flow", func(json.RawMessage) error { return nil })
+		if err != nil {
+			t.Fatalf("%s: %v", lang, err)
+		}
+		for _, id := range []string{"pr-review", "change-delivery", "plan-units", "unit-delivery", "release"} {
+			if _, ok := p.Playbook(id); !ok {
+				t.Errorf("%s: playbook %s missing", lang, id)
+			}
+		}
 	}
 }
