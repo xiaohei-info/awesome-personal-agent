@@ -222,9 +222,13 @@ func (s *Service) answered(tx *store.Tx, e domain.Event, sig Signal) (string, Si
 	if err != nil || !items.IsFlow(it) || it.Ask == nil || it.Ask.Resolution == nil {
 		return "", sig, false, ignoreNotFound(err)
 	}
-	r := it.Ask.Resolution
+	return it.ID, answerSignal(it.Ask.Resolution, sig), true, nil
+}
+
+// answerSignal is SigAnswered carrying an answer on the flow's question.
+func answerSignal(r *domain.Resolution, sig Signal) Signal {
 	sig.Kind, sig.Detail = SigAnswered, map[string]string{"choice": r.Choice, "text": r.Text}
-	return it.ID, sig, true, nil
+	return sig
 }
 
 // fact maps a source event attached to a flow item to SigFact.

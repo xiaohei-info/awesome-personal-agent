@@ -2,6 +2,7 @@ package flow
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -333,4 +334,65 @@ func TestTurnResumesTheSession(t *testing.T) {
 	if want := []string{"sess-run_02", "", "", "", "goal-sess"}; !slices.Equal(got, want) {
 		t.Fatalf("resume = %q, want %q", got, want)
 	}
+}
+
+// Major (review 2) #2: Sync reads the owner's answer but the step applying it fails (a transient fault) and the cursor
+// moves on. The flow is open with its question answered and the state still asked: it has no wake guarantee (Missing
+// reports it), the scan applies the answer once (the granted turns and a new turn), and later Syncs and scans change
+// nothing.
+func TestAnswerStepFailedScanApplies(t *testing.T) {
+	e := setup(t)
+	var faults []error
+	e.f.o.OnError = func(err error) { faults = append(faults, err) }
+	f := e.newItem("x")
+	e.startFlow(f, map[string]any{"budget": map[string]any{"max_turns": 1}})
+	e.sync()
+	e.report(mainAgent, e.turn(f), adv)
+	e.sync()
+	if it := e.item(f); it.Phase != domain.PhaseNeedsInput || it.Ask.Code != domain.AskFlowBudgetExhausted {
+		t.Fatalf("not handed back: %s %+v", it.Phase, it.Ask)
+	}
+	e.must(ownerID, "decision.answer", map[string]any{"id": f, "choice": "more_turns"})
+	e.guaranteed(f) // the answer is past the cursor: Sync will read it
+	e.sp.fail = errors.New("database is locked")
+	e.sync()
+	if len(faults) != 1 {
+		t.Fatalf("the step did not fail once: %v", faults)
+	}
+	it, sp := e.item(f), e.spec(f)
+	if it.Phase != domain.PhaseOpen || sp.State.Asked == nil || it.Ask.Resolution == nil || sp.State.Turn != nil {
+		t.Fatalf("not the state of a failed answer step: %s, asked %+v, turn %+v", it.Phase, sp.State.Asked, sp.State.Turn)
+	}
+	var missing []string
+	e.update(func(tx *store.Tx) (err error) { missing, err = Missing(tx); return })
+	if len(missing) != 1 || missing[0] != f {
+		t.Fatalf("Missing after the cursor passed the answer = %v", missing)
+	}
+	e.sync() // the cursor moved: Sync does not read the answer again
+	if e.spec(f).State.Asked == nil {
+		t.Fatal("a later Sync applied the answer")
+	}
+
+	if err := e.f.Scan(bg); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		sp := e.spec(f)
+		if n := e.count(domain.EvFlowTurnStarted, f); n != 2 || sp.State.Asked != nil || sp.State.GrantedTurns != MoreTurns || sp.State.Turn == nil ||
+			sp.State.Turn.Gen != 2 || e.item(f).Phase != domain.PhaseOpen {
+			t.Fatalf("%s: %d turns, asked %+v, granted %d, turn %+v, phase %s", when, n, sp.State.Asked, sp.State.GrantedTurns, sp.State.Turn, e.item(f).Phase)
+		}
+		e.guaranteed(f)
+	}
+	check("after the scan")
+	e.sync()
+	if err := e.f.Scan(bg); err != nil {
+		t.Fatal(err)
+	}
+	check("after another Sync and scan")
+	if len(faults) != 1 {
+		t.Errorf("faults: %v", faults)
+	}
+	e.verify()
 }

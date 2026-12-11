@@ -53,9 +53,14 @@ type fakeStarter struct {
 	starts   []background.TurnStart
 	runs     []string
 	sessions bool
+	fail     error // returned once by the next start, as a transient fault of the step's write
 }
 
 func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnStart) (background.StartedTurn, error) {
+	if err := f.fail; err != nil {
+		f.fail = nil
+		return background.StartedTurn{}, err
+	}
 	id := fmt.Sprintf("run_%02d", len(f.runs)+1)
 	run := domain.Run{ID: id, Category: domain.RunBackground, Runner: t.Runner, Launch: "wake", Target: t.Turn, TimeoutSec: 3600}
 	if _, err := proc.Enqueue(tx, proc.Request{Run: run, External: true}, now); err != nil {

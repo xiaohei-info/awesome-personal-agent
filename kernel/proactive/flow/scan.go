@@ -7,6 +7,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -20,7 +21,7 @@ func matchPermit(tx *store.Tx, flow, key, version string, now time.Time) (string
 }
 
 // Guarantee reports whether an unfinished flow has its one wake guarantee (§6.14 item 24): an open flow has its turn in
-// flight (the turn item open and its run queued or running); a waiting flow has its timer no later than the wait's
+// flight (the turn item open and its run queued or running), or its question's answer not yet read by Sync; a waiting flow has its timer no later than the wait's
 // limit, or is held by the owner; a needs_input flow has an unanswered question; a review flow waits on the owner. The
 // maintenance scan and the health view use this one function.
 func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
@@ -31,8 +32,11 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 	st := sp.State
 	switch it.Phase {
 	case domain.PhaseOpen:
-		if st.Asked != nil { // answered, the answer not read yet: its decision.resolved wakes the engine (Sync)
-			return it.Ask != nil && it.Ask.Resolution != nil, nil
+		if st.Asked != nil { // answered, the answer not applied: its decision.resolved wakes the engine while Sync has not read it
+			if it.Ask == nil || it.Ask.Resolution == nil {
+				return false, nil
+			}
+			return answerUnread(tx, it.ID)
 		}
 		if st.Turn == nil || st.Turn.ID == "" {
 			return false, nil
@@ -68,41 +72,79 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 	return false, nil
 }
 
+// answerUnread reports whether the flow's newest decision.resolved is past the engine's cursor, so Sync still reads it.
+// Once Sync has read it, an answer still not applied (its step failed and the cursor moved on) is the scan's to replay.
+func answerUnread(tx *store.Tx, flow string) (bool, error) {
+	after, err := cursor(tx)
+	if err != nil {
+		return false, err
+	}
+	l, err := eventlog.LatestOf(tx, []string{flow}, []string{domain.EvDecisionResolved}, domain.EvDecisionResolved)
+	if err != nil {
+		return false, err
+	}
+	return l[flow].Seq > after, nil
+}
+
 // Missing returns the active flows without a wake guarantee (the health view's count, always 0 when all is well).
 func Missing(tx *store.Tx) ([]string, error) {
-	fs, err := items.ActiveFlows(tx)
+	fs, err := missing(tx)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
+	for _, f := range fs {
+		out = append(out, f.ID)
+	}
+	return out, nil
+}
+
+func missing(tx *store.Tx) ([]domain.Item, error) {
+	fs, err := items.ActiveFlows(tx)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Item
 	for _, f := range fs {
 		ok, err := Guarantee(tx, f)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
-			out = append(out, f.ID)
+			out = append(out, f)
 		}
 	}
 	return out, nil
 }
 
+// scanSignal is the signal the scan steps a flow with: a flow whose answer Sync read but did not apply (the flow open,
+// its question answered, the state still asked) gets the answer again from the item's resolution, so the answer
+// decides once; any other flow gets a scan signal.
+func scanSignal(it domain.Item) Signal {
+	sp, _ := specOf(it)
+	if it.Phase == domain.PhaseOpen && sp.State.Asked != nil && it.Ask != nil && it.Ask.Resolution != nil {
+		return answerSignal(it.Ask.Resolution, Signal{})
+	}
+	return Signal{Kind: SigScan}
+}
+
 // Scan is the maintenance scan (§4.8 of the W29 design): at start and every maintenance interval, every active flow
 // without a wake guarantee gets one step with a scan signal, which restores it (start the turn, re-arm the timer, hand
-// back). Kernel restarts do not fail runs; a lost timer comes back here. It holds the Sync lock and catches up with
-// the event log first, so a signal already written (an answer, a report) is decided before the scan judges the flow.
+// back, apply an answer whose step failed). Kernel restarts do not fail runs; a lost timer comes back here. It holds the
+// Sync lock and catches up with the event log first, so a signal already written (an answer, a report) is decided
+// before the scan judges the flow.
 func (s *Service) Scan(ctx context.Context) error {
 	s.syncMu.lock()
 	defer s.syncMu.unlock()
 	if err := s.sync(ctx); err != nil {
 		return err
 	}
-	var missing []string
-	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { missing, err = Missing(tx); return }); err != nil {
+	var fs []domain.Item
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { fs, err = missing(tx); return }); err != nil {
 		return err
 	}
-	for _, f := range missing {
-		if err := s.Step(ctx, f, []Signal{{Kind: SigScan}}); err != nil && ctx.Err() == nil {
+	for _, f := range fs {
+		if err := s.Step(ctx, f.ID, []Signal{scanSignal(f)}); err != nil && ctx.Err() == nil {
 			s.fail(err)
 		}
 	}
