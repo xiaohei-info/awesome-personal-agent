@@ -8,7 +8,10 @@
  * reported its result the kernel answers `{"noop": true}`; when it did not, the flow engine closes the turn and starts
  * one supplementary turn. The tracker only reports; every decision is the kernel's.
  *
- * Known limit: the registry lives in memory. After a plugin restart a pending turn falls back to the turn's time limit.
+ * Known limits: the registry lives in memory; after a plugin restart a pending turn falls back to the turn's time limit.
+ * The wake thread may be shared: a user message on that thread whose answer ends while a flow turn is pending also
+ * ends the turn. The kernel then closes it and starts one supplementary turn (or answers noop if the turn already
+ * reported), so nothing is lost, at the cost of one more turn.
  */
 import { CLI_TIMEOUT_MS, runApa } from "./apa.mjs";
 
@@ -32,6 +35,12 @@ export function createTurnEndTracker({ runApaFn = runApa, config = null, baseEnv
     pending.set(t, { turn: String(turn), delivery: String(delivery || ""), postedAt: Date.now() });
   }
 
+  /** Drops a registration whose post failed or moved to another thread (only if it is still that turn's). */
+  function withdraw(threadId, turn) {
+    const t = String(threadId || "").trim();
+    if (pending.get(t)?.turn === String(turn)) pending.delete(t);
+  }
+
   async function onMessageDidReceive(input) {
     const threadId = String(input?.threadId || "");
     const p = pending.get(threadId);
@@ -45,5 +54,5 @@ export function createTurnEndTracker({ runApaFn = runApa, config = null, baseEnv
     }
   }
 
-  return { posted, onMessageDidReceive, pending };
+  return { posted, withdraw, onMessageDidReceive, pending };
 }

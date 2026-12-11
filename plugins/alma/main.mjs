@@ -53,7 +53,7 @@ export async function activate(context) {
   const usage = createUsageRecorder({ logger });
   const receipts = createReceiptCapturer({ logger, config: pluginConfig });
   const turnEnd = createTurnEndTracker({ logger, config: pluginConfig });
-  const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m), onTurnPosted: turnEnd.posted });
+  const wake = createWakeService({ logger, config: pluginConfig, notify: (m) => context?.ui?.showWarning?.(m), onTurnPosted: turnEnd.posted, onTurnWithdrawn: turnEnd.withdraw });
   const toolbox = createToolbox({
     config: pluginConfig,
     getWakeStatus: () => wake.readiness(),

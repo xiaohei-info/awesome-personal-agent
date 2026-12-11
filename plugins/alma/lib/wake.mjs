@@ -134,7 +134,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
   return { target: "personal-inbound", threadId: typeof body?.threadId === "string" ? body.threadId : "" };
 }
 
-export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAlma, baseEnv = process.env, config = null, notify = null, logger = console, onTurnPosted = null } = {}) {
+export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAlma, baseEnv = process.env, config = null, notify = null, logger = console, onTurnPosted = null, onTurnWithdrawn = null } = {}) {
   const injectedNotices = new Map();
   let stopped = false;
   let loopPromise = null;
@@ -187,11 +187,21 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
     if (!delivery.run) {
       throw new Error(`wake delivery ${delivery.id} carries no run id`);
     }
+    // A flow turn (delivery.turn): the turn-end tracker reports when this thread's answer ends (lib/turn_end.mjs). A
+    // thread known before sending is registered before the post, so an answer that ends before deliverFn returns is
+    // not missed; a failed post withdraws it, and a post that landed on another thread moves it there.
+    const turn = delivery.turn && onTurnPosted ? delivery.turn : "";
+    const known = turn ? wakeChoice(config).threadId : "";
+    if (known) onTurnPosted(known, turn, delivery.id);
     try {
       const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });
-      // A flow turn (delivery.turn): the turn-end tracker reports when this thread's answer ends (lib/turn_end.mjs).
-      if (delivery.turn && onTurnPosted) onTurnPosted(res?.threadId || wakeChoice(config).threadId, delivery.turn, delivery.id);
+      const landed = res?.threadId || known;
+      if (turn && landed !== known) {
+        if (known) onTurnWithdrawn?.(known, turn);
+        if (landed) onTurnPosted(landed, turn, delivery.id);
+      }
     } catch (err) {
+      if (known) onTurnWithdrawn?.(known, turn);
       await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
         body: { version, reason: String(err.message || err).slice(0, 200) },
       }).catch(() => {});

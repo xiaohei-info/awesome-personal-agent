@@ -39,3 +39,30 @@ test("the wake poller registers a flow turn's thread after posting it, and only 
   await wake.handleDelivery({ id: "wake_run_2", class: "wake", run: "run_2", item: "itm_x", version: 1, text: "plain wake" });
   assert.deepEqual(seen, [["th_main", "itm_turn1", "wake_run_1"]]);
 });
+
+test("a flow turn's known thread is registered before the post, withdrawn when the post fails, moved when it lands elsewhere", async () => {
+  const t = createTurnEndTracker({ runApaFn: async () => ({ ok: true }), logger: {} });
+  let during = null;
+  const make = (deliverFn) => createWakeService({
+    config: { wakeMode: "thread", wakeThreadId: "th_main" },
+    baseEnv: { APA_KEY_FILE: "/dev/null" },
+    apaHttpFn: async () => ({ ok: true }),
+    deliverFn,
+    onTurnPosted: t.posted,
+    onTurnWithdrawn: t.withdraw,
+    logger: {},
+  });
+  await make(async () => { during = t.pending.get("th_main")?.turn; return { target: "thread", threadId: "th_main" }; })
+    .handleDelivery({ id: "wake_run_1", class: "wake", run: "run_1", item: "itm_t1", turn: "itm_t1", version: 1, text: "turn" });
+  assert.equal(during, "itm_t1", "registered before deliverFn returned");
+  assert.equal(t.pending.get("th_main")?.turn, "itm_t1");
+  t.pending.clear();
+
+  await assert.rejects(make(async () => { throw new Error("thread gone"); })
+    .handleDelivery({ id: "wake_run_2", class: "wake", run: "run_2", item: "itm_t2", turn: "itm_t2", version: 1, text: "turn" }));
+  assert.equal(t.pending.size, 0, "a failed post leaves nothing registered");
+
+  await make(async () => ({ target: "origin-thread", threadId: "th_origin" }))
+    .handleDelivery({ id: "wake_run_3", class: "wake", run: "run_3", item: "itm_t3", turn: "itm_t3", version: 1, text: "turn" });
+  assert.deepEqual([...t.pending.keys()], ["th_origin"]);
+});

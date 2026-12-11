@@ -46,7 +46,7 @@ export APA_AGENT=alma    # 只是名字，不是凭据：只用来选 <APA_HOME>
 | `lib/dispatch.mjs`、`lib/materials.mjs` | Alma 各派活方式的执行者 id、句柄形状与续接提示；运行资料文件的定向读取。 |
 | `lib/apa.mjs` | 执行 `apa --as <agentName> [--session <threadId>] ...`；命令行没有对应命令的 HTTP 调用（唤醒投递）读同一个钥匙文件 `<APA_HOME>/keys/<agentName>.json`。 |
 | `lib/headless.mjs` | 标记 `alma-headless-run` 为 APA 后台运行建的对话（`${ALMA_CONFIG_DIR:-~/.config/alma}/apa-state/bindings/<threadId>.json`：运行 id、运行目录、工作目录、工具档位，不含任何凭据），用于按档放行工具、限定只读文件工具的目录。 |
-| `lib/turn_end.mjs` | 流程回合在主会话里被唤醒时的回合结束上报：唤醒轮询把带 `turn` 的投递发进某个对话后登记它；这个对话第一次出现最终回答（按 `response.finishReason`，工具调用中途的不算）时调用一次 `apa flow turn-ended <回合>`，内核把没交结果的回合关掉、补交一次。登记只在内存里：插件重启后在途的回合退回到回合时限。 |
+| `lib/turn_end.mjs` | 流程回合在主会话里被唤醒时的回合结束上报：唤醒轮询把带 `turn` 的投递发进某个对话后登记它；这个对话第一次出现最终回答（按 `response.finishReason`，工具调用中途的不算）时调用一次 `apa flow turn-ended <回合>`，内核把没交结果的回合关掉、补交一次。发送前已知的对话在发送前登记（发送失败即撤销）。登记只在内存里：插件重启后在途的回合退回到回合时限。唤醒对话与你共用时，回合在途期间你在这个对话里发的消息一旦答完，也会被当作回合结束；内核会补开一次补交回合（回合已交结果则忽略）。 |
 | `lib/wake.mjs` | 唤醒轮询（用 Alma 的钥匙；投递方式在插件设置里选，见[唤醒投递](#唤醒投递二选一)）。被唤醒的回合用 Alma 自己的钥匙写回。 |
 | `headless/` | 无头运行器 `alma-headless-run` 与 `declaration.json`。 |
 
