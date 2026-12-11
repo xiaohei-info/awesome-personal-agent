@@ -312,11 +312,15 @@ func newPermitID() (string, error) {
 	return "pmt_" + hex.EncodeToString(b[:]), nil
 }
 
+// stampLayout writes every time of decision_permit in UTC with exactly nine fraction digits, so that the stored text
+// sorts and compares as the time does: RFC 3339 with trimmed zeros does not ("…:00Z" sorts after "…:00.1Z").
+const stampLayout = "2006-01-02T15:04:05.000000000Z"
+
 func stamp(t *time.Time) string {
 	if t == nil {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(stampLayout)
 }
 
 func unstamp(s string) *time.Time {

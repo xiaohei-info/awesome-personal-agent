@@ -172,3 +172,53 @@ func TestPermitQueriesUseIndexes(t *testing.T) {
 		}
 	}
 }
+
+// Major (review 2) #1: decision_permit stores its times with a fixed nine-digit fraction, so text order is time order:
+// permits within one second sort newest first next to a decision in that second on every page size, a whole-second
+// since keeps the sub-second permits of that second, and an owner's answer a fraction after since is found.
+func TestPermitTimesCompareWithinASecond(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{"agent_wrk": policy.DefaultCard().With(policy.GroupDecide)})
+	pa := e.project(t, "a")
+	flow := e.item(t, map[string]any{"assignee": "wrk", "project": pa})
+	sec := t0.Add(time.Hour) // a whole second
+	permit := func(id string, at time.Duration) {
+		created := sec.Add(at)
+		exp := created.Add(PermitTTL)
+		e.permitRow(t, PermitRow{ID: id, Flow: flow, Effect: domain.ClassNotifyExternal, Subject: "chat:thread:" + id, Gen: 1, State: PermitGranted,
+			Via: ViaAutonomy, Basis: Basis{Preset: policy.PresetRoutine, Layer: LayerPreset}, CreatedAt: created, DecidedAt: &created, ExpiresAt: &exp})
+	}
+	permit("pmt_000", 0)
+	permit("pmt_123", 123*time.Millisecond)
+	permit("pmt_100", 100*time.Millisecond)
+	e.now = sec.Add(75 * time.Millisecond)
+	id := e.item(t, map[string]any{"assignee": "wrk", "project": pa})
+	e.must(t, owner, "item.update", "", map[string]any{"id": id, "title": "d75"})
+	if r, err := e.ask(t, worker, id, ask(map[string]any{"class": domain.ClassClose})); err != nil || r.Routed.Routed != RoutedAuto {
+		t.Fatalf("routed: %+v %v", r, err)
+	}
+	permit("pmt_050", 50*time.Millisecond)
+	now := sec.Add(time.Second)
+
+	want := "permit:pmt_123:active permit:pmt_100:active decision:d75:active permit:pmt_050:active permit:pmt_000:active"
+	for _, limit := range []int{1, 2, 50} {
+		if got := keys(e.listAll(t, AutonomousFilter{Limit: limit, Now: now})); got != want {
+			t.Errorf("limit %d:\n got %s\nwant %s", limit, got, want)
+		}
+		if got := keys(e.listAll(t, AutonomousFilter{Since: sec, Limit: limit, Now: now})); got != want {
+			t.Errorf("since the whole second, limit %d:\n got %s\nwant %s", limit, got, want)
+		}
+	}
+
+	decided := sec.Add(250 * time.Millisecond)
+	e.permitRow(t, PermitRow{ID: "pmt_own", Flow: flow, Effect: domain.ClassNotifyExternal, Subject: "chat:thread:x", Gen: 1, State: PermitGranted,
+		Via: ViaOwner, CreatedAt: sec, DecidedAt: &decided})
+	var got PermitRow
+	var ok bool
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		got, ok, err = lastAnswer(tx, "chat:thread:x", domain.ClassNotifyExternal, "", sec)
+		return
+	}); err != nil || !ok || got.ID != "pmt_own" {
+		t.Errorf("an answer 250ms after a whole-second since: %+v %v %v", got, ok, err)
+	}
+}
