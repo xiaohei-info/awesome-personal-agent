@@ -97,4 +97,24 @@ describe("流程", () => {
     await user.click(within(card).getByRole("button", { name: "撤回" }));
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/permits/pmt_1/revoke" }));
   });
+
+  it("许可按词表说效果、预算行带截止时间，回合链接在页内跳转", async () => {
+    const user = userEvent.setup();
+    const spec = { ...flowSpec, budget: { ...flowSpec.budget, deadline: "2026-12-05T09:00:00Z" } };
+    const f = mk("f", "回复评审", { spec: { flow: spec }, phase: "waiting" });
+    const view = {
+      id: "f", phase: "waiting", flow: spec, subjects: [], guaranteed: true,
+      turns: [{ id: "t2", no: 2, gen: 2, executor: "exe-a", phase: "done", conclusion: "advance", summary: "评审完成", created_at: "2026-12-01T10:00:00Z" }],
+      permits: [{ id: "pmt_1", effect: "notify_external", subject: "chat:thread:t1", state: "granted", via: "autonomy" }],
+    };
+    const s = server([f, mk("t2", "回复评审 · 第 2 回合", { kind: "flow_turn" })], view);
+    mount("/items/f", s.impl);
+    const card = await screen.findByRole("region", { name: "流程" });
+    expect(within(card).getByText(new RegExp("^截止 .*过了就交回给你$"))).toBeInTheDocument();
+    await user.click(within(card).getByText("效果许可"));
+    expect(within(card).getByText("在正在处理的 PR 与群线程里回复")).toBeInTheDocument();
+    expect(within(card).queryByText("notify_external")).toBeNull();
+    await user.click(within(card).getByRole("link", { name: "第 2 回合" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "回复评审 · 第 2 回合" })).toBeInTheDocument();
+  });
 });

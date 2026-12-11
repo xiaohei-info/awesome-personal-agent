@@ -28,6 +28,7 @@ function server(initial: DecisionItem[], decide?: (id: string, body: any) => Res
     const csrf = (init.headers as Record<string, string> | undefined)?.["X-CSRF-Token"] ?? null;
     calls.push({ method, path: url, body, csrf });
     if (url === "/v1/projects") return json(200, { projects: [] });
+    if (url.startsWith("/v1/executors?")) return json(200, { executors: [{ id: "main", kind: "external-cli", label: "main" }, { id: "rev2", kind: "external-cli", label: "rev2" }], selected: { executor: "main", source: "main" } });
     // The list carries each card's asker (who asks, why): the page does not replay each item (GET /why/{id}).
     if (url === "/v1/items?phase=needs_input")
       return json(200, { items, last_rejections: rejections, askers: Object.fromEntries(items.map((i) => [i.id, { type: "decision.requested", reason: "合并前需要本人确认", actor: {} }])) });
@@ -104,6 +105,21 @@ describe("决策待办页（flow-decision-answer）", () => {
     expect(s.calls.find((c) => c.path === "/v1/items/a/decide")!.body).toEqual({ text: "再等一周" });
     const b = screen.getByText("问题 b").closest("article")!;
     expect(within(b).queryByLabelText("别的想法")).not.toBeInTheDocument();
+  });
+
+  it("流程交回的「换执行者」：点它先选执行者，回答带上执行者 id；别的选项照常只交选项", async () => {
+    const opts = [{ id: "more_turns", label: "再给 5 回合" }, { id: "change_executor", label: "换执行者" }, { id: "end", label: "结束" }];
+    const s = server([item("a", { ask: { code: "flow_budget_exhausted", free_text: true, options: opts } }), item("b")]);
+    mount(s.impl);
+    const card = (await screen.findByText("问题 a")).closest("article")!;
+    await userEvent.click(within(card).getByRole("button", { name: /换执行者/ }));
+    expect(s.calls.some((c) => c.method === "POST")).toBe(false);
+    const confirm = within(card).getByRole("button", { name: "换成它" });
+    expect(confirm).toBeDisabled();
+    await userEvent.selectOptions(await within(card).findByLabelText("换成哪个执行者"), "rev2");
+    await userEvent.click(confirm);
+    await screen.findByText("问题 b");
+    expect(s.calls.find((c) => c.path === "/v1/items/a/decide")!.body).toEqual({ choice: "change_executor", text: "rev2" });
   });
 
   it("谁在问、为什么问：默认展开，取列表带的 asker 显示原因，不逐张读 /why；列表与导航汇总共用一次读取（界面设计 §5.2）", async () => {

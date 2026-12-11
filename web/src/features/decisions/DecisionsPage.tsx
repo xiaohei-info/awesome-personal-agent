@@ -12,6 +12,7 @@ import { useLabel, Val } from "../../app/values";
 import { strings } from "./strings";
 import { useAskSay } from "../../app/notice";
 import { LaunchFacts } from "../../app/declaration";
+import { ExecutorPick } from "../executors/ExecutorPick";
 
 // 等你决定（界面设计 §5.2）：两节——问题（卡片）与待确认（Agent 的启动请求、文档修改，各一行加「去确认」）。
 // 形状对应 GET /v1/items 返回的 domain.Item（只取本页用到的字段）。排序之外的判定（web_only、权限、只认第一次回答）都在服务端；
@@ -109,13 +110,19 @@ function Asker({ id, code, given }: { id: string; code?: string; given?: AskerIn
   );
 }
 
+/** An answer: an option, an option with the owner's note (only where the question takes free text), or free text alone. */
+export type Answer = { choice: string; text?: string } | { text: string };
+
+/** The option of a flow hand-back that changes the flow's executor; its note is the new executor's id (§7.3). */
+const CHANGE_EXECUTOR = "change_executor";
+
 /** 一张问题卡（等你决定页与事项详情共用）：问题、截止、是哪件事、谁在问为什么问、选项、别的想法；答完收成一行回执。 */
 export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inItem, asker }: {
   item: DecisionItem;
   focused?: boolean;
   onFocus?: () => void;
   rejection?: Rejection;
-  onAnswer: (id: string, body: { choice: string } | { text: string }, said: string) => Promise<boolean>;
+  onAnswer: (id: string, body: Answer, said: string) => Promise<boolean>;
   inItem?: boolean;
   /** Who asks and why, when the list or the item already carries it (null: nobody recorded); left out, the card reads the replay. */
   asker?: AskerInfo | null;
@@ -128,10 +135,14 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
   // 只有一个选项、又不能写别的想法：不是决定。新问题在内核侧就构造不出来（§6.14 第 20 条），这里只会是升级前的旧卡，给一个明确的收尾。
   const single = !ask.free_text && (ask.options ?? []).length === 1;
   const [text, setText] = useState("");
+  // A flow hand-back's "change the executor" takes the new executor's id with the choice: the option opens a picker.
+  const pickable = (id: string) => id === CHANGE_EXECUTOR && !!ask.code && ask.free_text === true;
+  const [picking, setPicking] = useState("");
+  const [executor, setExecutor] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
 
-  const answer = async (body: { choice: string } | { text: string }, said: string) => {
+  const answer = async (body: Answer, said: string) => {
     setBusy(true);
     try {
       if (await onAnswer(item.id, body, said)) setDone(said);
@@ -174,13 +185,21 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
           <button disabled={busy} onClick={() => void answer({ choice: ask.options![0].id }, t.ack)}>{t.ack}</button>
         )}
         {!single && (ask.options ?? []).map((o, n) => (
-          <button key={o.id} disabled={busy} onClick={() => void answer({ choice: o.id }, o.label)}>
+          <button key={o.id} disabled={busy} onClick={() => (pickable(o.id) ? setPicking(o.label) : void answer({ choice: o.id }, o.label))}>
             {n < 9 && <kbd aria-hidden="true">{n + 1}</kbd>}
             <MarkdownInline source={o.label} links={false} />
             {ask.recommend === o.id ? t.recommended : ""}
           </button>
         ))}
       </div>
+      {picking && (
+        <div className="actions">
+          <ExecutorPick value={executor} onChange={setExecutor} runner="main_session" label={t.newExecutor} />
+          <button type="button" className="primary" disabled={busy || !executor}
+            onClick={() => void answer({ choice: CHANGE_EXECUTOR, text: executor }, `${picking}${t.colon}${executor}`)}>{t.changeExecutor}</button>
+          <button type="button" disabled={busy} onClick={() => setPicking("")}>{t.cancel}</button>
+        </div>
+      )}
       {ask.free_text && (
         <div className="free">
           <input aria-label={t.otherIdea} placeholder={t.otherIdeaPlaceholder} value={text} onChange={(e) => setText(e.target.value)} />
@@ -201,7 +220,7 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closes
 /** 回答一个问题：失败（含 409：已有人先答）时报原因并返回 false，成功后让导航上的数字重取。 */
 export function useAnswer(onError: (e: unknown) => void) {
   const { api } = useSession();
-  return async (id: string, body: { choice: string } | { text: string }) => {
+  return async (id: string, body: Answer) => {
     try {
       await api.post("/items/" + encodeURIComponent(id) + "/decide", body);
       return true;
@@ -227,7 +246,7 @@ export function DecisionsPage() {
   const list = useRef<HTMLDivElement>(null);
   const post = useAnswer(setError);
   // 答完的卡收成一行回执（本次停留期间保留）；列表随即重读，以服务端为准（含 409：已有人先答）。
-  const answer = async (id: string, body: { choice: string } | { text: string }, said: string) => {
+  const answer = async (id: string, body: Answer, said: string) => {
     setError(null);
     const ok = await post(id, body);
     if (ok) setReceipts((r) => [...r, { id, title: items?.find((i) => i.id === id)?.title ?? id, said }]);

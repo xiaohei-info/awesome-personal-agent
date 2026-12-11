@@ -15,7 +15,7 @@ import { Pick, Val, useLabel } from "../../app/values";
 import { ErrorNote } from "../../app/errors";
 import { EntityPick, ItemPick, useItemTitle, useNamed, useNames } from "../../app/names";
 import { ViewTable, useViews } from "./TypeViews";
-import { QuestionCard, useAnswer, type AskerInfo, type DecisionItem } from "../decisions/DecisionsPage";
+import { QuestionCard, useAnswer, type Answer, type AskerInfo, type DecisionItem } from "../decisions/DecisionsPage";
 import { TraceView, type TraceData } from "../trace/Trace";
 import { useRaw } from "../../app/raw";
 import { useRunning, type RunSnapshot } from "../../app/running";
@@ -480,7 +480,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
   const path = "/items/" + encodeURIComponent(id);
   const ifMatch = { "If-Match": String(item.version) };
 
-  const answer = async (iid: string, body: { choice: string } | { text: string }) => {
+  const answer = async (iid: string, body: Answer) => {
     const ok = await post(iid, body);
     await reload().catch(() => undefined);
     return ok;

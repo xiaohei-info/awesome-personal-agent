@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { ErrorNote } from "../../app/errors";
 import { locale, useT } from "../../app/i18n";
 import { useSession } from "../../app/session";
 import { ConfirmInline, Disclosure, LongText } from "../../app/ui";
+import { Val } from "../../app/values";
 import type { Item } from "./ItemsPage";
 import { strings } from "./strings";
 
@@ -22,7 +24,7 @@ interface FlowSpec {
   coordinator?: string;
   until?: string;
   cadence?: string;
-  budget: { max_turns: number; max_again: number; max_idle: number };
+  budget: { max_turns: number; max_again: number; max_idle: number; deadline?: string };
   state: { gen: number; turns: number; idle: number; again?: Record<string, number>; granted_turns?: number; step: string; wait?: Wait };
 }
 interface TurnView {
@@ -95,6 +97,7 @@ export function FlowCard({ item, onChanged }: { item: Item; onChanged?: () => Pr
       </div>
       <div className="facts">
         {f.until && <p><span className="sub">{t.until}</span> {f.until}</p>}
+        {f.budget.deadline && <p className="sub">{t.deadline(when(f.budget.deadline))}</p>}
         {f.cadence && <p className="sub">{t.cadenceLine(f.cadence, when(view.next_period))}</p>}
         {st.wait && <p className="sub">{t.wait(t.waitKind[st.wait.kind] ?? st.wait.kind, when(st.wait.until))}</p>}
         {view.subjects.length > 0 && <p className="sub">{t.subjects}{view.subjects.join(", ")}</p>}
@@ -109,7 +112,7 @@ export function FlowCard({ item, onChanged }: { item: Item; onChanged?: () => Pr
             {view.turns.map((tv) => (
               <li key={tv.id} className={tv.older || tv.history ? "sub" : undefined}>
                 <div className="actions">
-                  <a href={"/items/" + encodeURIComponent(tv.id)}>{tv.history ? t.history : t.turnNo(tv.no)}</a>
+                  <Link to={"/items/" + encodeURIComponent(tv.id)}>{tv.history ? t.history : t.turnNo(tv.no)}</Link>
                   {tv.supplement && <span className="badge plain">{t.supplement}</span>}
                   {tv.executor && <span className="sub">{tv.executor}</span>}
                   {tv.conclusion && <span className="badge plain">{t.conclusion[tv.conclusion] ?? tv.conclusion}</span>}
@@ -127,7 +130,7 @@ export function FlowCard({ item, onChanged }: { item: Item; onChanged?: () => Pr
           <ul className="stack">
             {view.permits.map((p) => (
               <li key={p.id} className="actions">
-                <span>{p.effect}</span>
+                <span><Val k="askClass" id={p.effect} /></span>
                 <span className="sub">{p.subject}</span>
                 <span className="badge plain">{t.permitState[p.state] ?? p.state}</span>
                 {(p.state === "granted" || p.state === "asked") && (
