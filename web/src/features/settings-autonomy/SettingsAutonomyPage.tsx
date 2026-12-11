@@ -29,6 +29,7 @@ export interface AutonomyDoc {
   policy_version: number;
   table: AutonomyRow[];
   presets: Record<string, Record<string, Value>>;
+  card_closed_agents: string[];
 }
 interface Draft {
   preset: string;
@@ -123,7 +124,8 @@ export function SettingsAutonomyPage() {
                   const r = doc.table.find((x) => x.row === row);
                   const v = valueOf(doc, draft, row);
                   const own = row in draft.rows;
-                  const names = (r?.card_closed_agents ?? []).map((a) => agentName(a));
+                  // 草稿里改成自动的行也提示：被权限卡关掉「替我拍板」的 Agent 与行无关，取顶层列表，不等保存后的表格行。
+                  const names = doc.card_closed_agents.map((a) => agentName(a));
                   return (
                     <li key={row} data-testid={"autonomy-" + row}>
                       <strong>{label("askClass", row)}</strong>

@@ -84,7 +84,10 @@ func autonomyView(tx *store.Tx) (map[string]any, error) {
 	if rows == nil {
 		rows = map[string]string{}
 	}
-	return map[string]any{"preset": a.Preset, "rows": rows, "supplement": a.Supplement, "policy_version": v, "table": table, "presets": presets}, nil
+	// card_closed_agents at the top level serves a row the page switches to automatic before saving (its table row lists
+	// none while it is the owner's).
+	return map[string]any{"preset": a.Preset, "rows": rows, "supplement": a.Supplement, "policy_version": v, "table": table, "presets": presets,
+		"card_closed_agents": closed}, nil
 }
 
 func readAutonomy(st *store.Store) core.Handler {

@@ -24,6 +24,7 @@ function server() {
   const view = () => ({
     ...doc,
     presets,
+    card_closed_agents: ["agt_x"],
     table: ROWS.map((r) => {
       const value = doc.rows[r] ?? (presets as any)[doc.preset][r];
       return { row: r, group: r.startsWith("owner.") ? "decision" : "effect", preset_value: (presets as any)[doc.preset][r], value,
@@ -89,6 +90,19 @@ describe("设置 › 自治约定", () => {
     await waitFor(() => expect(s.puts.at(-1)).toEqual({ preset: "routine", rows: { "owner.close": "owner" }, supplement: "评审任务书必读 AGENTS.md", version: 41 }));
     expect(await screen.findByText("已保存，策略版本 42")).toBeInTheDocument();
     expect(within(screen.getByTestId("autonomy-merge_own")).getByRole("button", { name: "自动", pressed: true })).toBeInTheDocument();
+  });
+
+  it("草稿里改成自动的行（单行或切预设）当场提示被权限卡收紧的 Agent，不等保存", async () => {
+    open(server().impl);
+    const merge = within(await screen.findByTestId("autonomy-merge_own"));
+    expect(merge.queryByText(/对这些 Agent 生效为本人定/)).toBeNull();
+    await userEvent.click(merge.getByRole("button", { name: "自动" }));
+    expect(merge.getByText(/对这些 Agent 生效为本人定：agt_x/)).toBeInTheDocument();
+    const scope = within(screen.getByTestId("autonomy-owner.scope"));
+    expect(scope.queryByText(/对这些 Agent 生效为本人定/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "全自动" }));
+    expect(within(screen.getByTestId("autonomy-owner.accept.result")).getByText(/对这些 Agent 生效为本人定：agt_x/)).toBeInTheDocument();
+    expect(scope.queryByText(/对这些 Agent 生效为本人定/)).toBeNull();
   });
 
   it("补充说明超长不发出", async () => {

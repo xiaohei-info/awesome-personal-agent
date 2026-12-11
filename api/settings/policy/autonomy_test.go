@@ -84,10 +84,16 @@ func TestAutonomyIsOwnerOnly(t *testing.T) {
 	if r := read().Table[0]; strings.Join(r.CardClosedAgents, ",") != "agent_n" {
 		t.Fatalf("card-closed agents: %+v", r)
 	}
-	// 「替我拍板」只对部分项目开放的卡不算关掉：在那些项目里自动的行照样自动定。
+	// 「替我拍板」只对部分项目开放的卡不算关掉：在那些项目里自动的行照样自动定。顶层列表给页面草稿态用（改成自动的行也能提示）。
 	limited := `{"groups":{"view":{},"organize":{},"decide":{}},"decide_projects":["prj_a"],"tool":"read"}`
 	if rec := e.do("PUT", "/v1/settings/agents/agent_p/card", limited, e.web); rec.Code != 200 {
 		t.Fatalf("card: %d %s", rec.Code, rec.Body)
+	}
+	var top struct {
+		CardClosedAgents []string `json:"card_closed_agents"`
+	}
+	if rec := e.do("GET", "/v1/settings/autonomy", "", e.web); json.Unmarshal(rec.Body.Bytes(), &top) != nil || strings.Join(top.CardClosedAgents, ",") != "agent_n" {
+		t.Fatalf("top-level card-closed agents: %s", rec.Body)
 	}
 	if r := read().Table[0]; strings.Join(r.CardClosedAgents, ",") != "agent_n" {
 		t.Fatalf("a project-limited card is not closed: %+v", r)
