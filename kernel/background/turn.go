@@ -95,7 +95,11 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	run := domain.Run{ID: runID, Category: domain.RunBackground, Runner: t.Runner, Launch: policy.LaunchHeadless, Target: t.Turn,
 		Harness: target.Program(), Access: target.Access, Basis: &domain.Basis{PolicyVersion: pv}, ChainDepth: t.Depth, TimeoutSec: timeout}
 	runDir := filepath.Join(s.o.RunsDir, runID)
-	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: t.Prompt, Resume: t.Resume})
+	resume := ""
+	if how.launch != policy.LaunchWake && target.Record.Declaration.Headless != nil && len(target.Record.Declaration.Headless.Resume) > 0 {
+		resume = t.Resume // reused across turns only when the declaration can resume a session (§7.3)
+	}
+	built, err := target.Build(pol, executors.Spec{RunID: runID, RunDir: runDir, Prompt: t.Prompt, Resume: resume})
 	if err != nil {
 		return StartedTurn{}, err
 	}

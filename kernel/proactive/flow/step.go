@@ -306,6 +306,27 @@ func (s *Service) route(c *command.Ctx, a Action) error {
 		FreeText: a.Decision.FreeText, Class: a.Decision.Class}, decisions.Routed{Routed: decisions.RoutedAuto, Class: a.Decision.Class, Choice: a.Route.Choice, Via: via})
 }
 
+// resumeOf is the session a turn resumes when the flow reuses sessions (launch.reuse_session): the previous turn's
+// session when the same executor ran it, else the session a migrated goal left. A retry starts fresh (the session may be
+// what failed).
+func (s *Service) resumeOf(tx *store.Tx, sp Spec, t *Turn) (string, error) {
+	if !sp.Launch.ReuseSession || t.Retries > 0 {
+		return "", nil
+	}
+	if l := sp.State.Last; l != nil && l.Turn != "" {
+		prev, err := items.Get(tx, l.Turn)
+		if err != nil && !notFound(err) {
+			return "", err
+		}
+		if err == nil && prev.Assignee == t.Executor {
+			sid, _, err := background.SessionOf(tx, prev.ID)
+			return sid, err
+		}
+		return "", nil
+	}
+	return sp.Launch.Session, nil
+}
+
 // startTurn creates the turn item under the flow and queues its run (§4.7 of the W29 design).
 func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Facts, pol policy.Policy, a Action) error {
 	st := &sp.State
@@ -345,8 +366,12 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	if err != nil {
 		return err
 	}
+	resume, err := s.resumeOf(c.Tx, *sp, t)
+	if err != nil {
+		return err
+	}
 	started, err := s.o.Starter.StartTurn(c.Tx, c.Now(), background.TurnStart{Flow: flow.ID, Turn: turn.ID, Executor: t.Executor, Runner: runner,
-		Prompt: prompt + "\n\n" + wrapBrief(brief), TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Depth: depth + 1})
+		Prompt: prompt + "\n\n" + wrapBrief(brief), TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Resume: resume, Depth: depth + 1})
 	if err != nil {
 		return err
 	}
