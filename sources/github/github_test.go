@@ -1067,3 +1067,22 @@ func TestPRDetailsFillVersionMetricsAndMerger(t *testing.T) {
 		t.Errorf("detail calls = %d, want one per changed PR (3): %v", calls, api.calls)
 	}
 }
+
+// countingAPI counts the calls made through it.
+type countingAPI struct{ calls int }
+
+func (c *countingAPI) Get(context.Context, string) ([]byte, error) {
+	c.calls++
+	return []byte(`{"head":{"sha":"s"}}`), nil
+}
+
+// Review Nit #4: once the run is cancelled, no more PR detail calls are made; the events go out as the list gave them.
+func TestPRDetailsStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	api := &countingAPI{}
+	evs := prDetails(ctx, api, "o/r", []event{{Type: "pr.updated", CorrelationKeys: []string{"o/r#1"}}, {Type: "pr.merged", CorrelationKeys: []string{"o/r#2"}}})
+	if api.calls != 0 || len(evs) != 2 || evs[0].Version != "" || evs[1].Version != "" {
+		t.Fatalf("calls %d, events %+v", api.calls, evs)
+	}
+}

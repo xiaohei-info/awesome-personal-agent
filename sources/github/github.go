@@ -351,6 +351,9 @@ func prDetails(ctx context.Context, api API, repo string, evs []event) []event {
 		key := ev.CorrelationKeys[0]
 		d, seen := got[key]
 		if !seen {
+			if ctx.Err() != nil { // the run was cancelled: the rest go out as the list gave them
+				break
+			}
 			_, num, _ := strings.Cut(key, "#")
 			if body, err := api.Get(ctx, "/repos/"+repo+"/pulls/"+num); err == nil {
 				var x prDetail
