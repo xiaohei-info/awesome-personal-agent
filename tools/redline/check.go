@@ -88,9 +88,20 @@ func Check(root string) ([]Violation, error) {
 		return nil, err
 	}
 	// 生产代码取时间只经 kernel/clock：api、cli 与 kernel 里不得直接引用 time.Now（含 Since/Until）。
+	// 问题类别（§7.2）的字符串只写在 kernel/domain 的枚举定义里，其余代码引用常量。
 	for _, dir := range []string{"kernel", "api", "cli"} {
 		err := walk(root, dir, func(rel string, data []byte) error {
-			if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, clockDir+"/") {
+			if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+				return nil
+			}
+			if rel != askClassFile {
+				got, err := checkAskClassLiterals(rel, data)
+				if err != nil {
+					return err
+				}
+				vs = append(vs, got...)
+			}
+			if strings.HasPrefix(rel, clockDir+"/") {
 				return nil
 			}
 			got, err := checkTimeNow(rel, data)
@@ -311,6 +322,37 @@ func words(s string) []string {
 }
 
 // checkTimeNow 报告 time.Now / time.Since / time.Until 的任何引用（调用或当作函数值）。
+// askClassFile 是问题类别枚举的定义处（domain.AskClass，§7.2）。
+const askClassFile = "kernel/domain/askclass.go"
+
+// askClassLiterals 是问题类别里不会与别的词撞上的字符串（deploy、release、spend 是常用词，不列入）。
+var askClassLiterals = map[string]bool{
+	"work.fix": true, "work.approach": true, "work.retry": true, "work.nit": true, "work.routine": true,
+	"owner.accept.review": true, "owner.accept.proposal": true, "owner.accept.result": true, "owner.close": true, "owner.scope": true,
+	"owner.tradeoff": true, "push_branch": true, "merge_own": true, "merge_external": true, "notify_external": true,
+	"send_as_owner": true, "config_change": true, "delete_data": true,
+}
+
+// checkAskClassLiterals 找出写死问题类别字符串的字面量：类别新增或改名只改枚举一处（§7.2），其余代码引用常量。
+func checkAskClassLiterals(rel string, data []byte) ([]Violation, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, rel, data, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", rel, err)
+	}
+	var vs []Violation
+	ast.Inspect(f, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if v, err := strconv.Unquote(lit.Value); err == nil && askClassLiterals[v] {
+				vs = append(vs, Violation{"ask-class-literal", rel, fset.Position(lit.Pos()).Line,
+					"问题类别 " + v + " 只写在 " + askClassFile + "，这里引用 domain.AskClass 常量"})
+			}
+		}
+		return true
+	})
+	return vs, nil
+}
+
 func checkTimeNow(rel string, data []byte) ([]Violation, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, rel, data, parser.SkipObjectResolution)
