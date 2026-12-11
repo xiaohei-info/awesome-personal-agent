@@ -189,9 +189,11 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
     }
     // A flow turn (delivery.turn): the turn-end tracker reports when this thread's answer ends (lib/turn_end.mjs). A
     // thread known before sending is registered before the post, so an answer that ends before deliverFn returns is
-    // not missed; a failed post withdraws it, and a post that landed on another thread moves it there.
+    // not missed; a failed post withdraws it, and a post that landed on another thread moves it there. Only thread mode
+    // knows its thread: a wakeThreadId left over from an earlier choice is not where an inbound post goes.
     const turn = delivery.turn && onTurnPosted ? delivery.turn : "";
-    const known = turn ? wakeChoice(config).threadId : "";
+    const wc = wakeChoice(config);
+    const known = turn && wc.mode === "thread" ? wc.threadId : "";
     if (known) onTurnPosted(known, turn, delivery.id);
     try {
       const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });

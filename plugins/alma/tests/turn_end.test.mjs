@@ -66,3 +66,20 @@ test("a flow turn's known thread is registered before the post, withdrawn when t
     .handleDelivery({ id: "wake_run_3", class: "wake", run: "run_3", item: "itm_t3", turn: "itm_t3", version: 1, text: "turn" });
   assert.deepEqual([...t.pending.keys()], ["th_origin"]);
 });
+
+test("in inbound mode a wakeThreadId left from thread mode is not registered before the post, nor after it", async () => {
+  const t = createTurnEndTracker({ runApaFn: async () => ({ ok: true }), logger: {} });
+  let during = null;
+  const wake = createWakeService({
+    config: { wakeMode: "inbound", wakeThreadId: "th_old" },
+    baseEnv: { APA_KEY_FILE: "/dev/null" },
+    apaHttpFn: async () => ({ ok: true }),
+    deliverFn: async () => { during = t.pending.size; return { target: "inbound" }; },
+    onTurnPosted: t.posted,
+    onTurnWithdrawn: t.withdraw,
+    logger: {},
+  });
+  await wake.handleDelivery({ id: "wake_run_1", class: "wake", run: "run_1", item: "itm_t1", turn: "itm_t1", version: 1, text: "turn" });
+  assert.equal(during, 0, "nothing registered on the old thread before the post");
+  assert.equal(t.pending.size, 0, "nothing falls back to the old thread after it");
+});
