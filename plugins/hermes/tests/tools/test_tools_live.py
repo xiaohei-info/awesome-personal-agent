@@ -170,14 +170,14 @@ def test_flow_delegate_recover_delegate_by_mech_then_report_and_disallowed_execu
 
 
 def test_flow_life_renewal_ask_carries_session_question_and_options(hermes, kernel):
-    out = hermes(("apa_ask", {"id": "r1", "question": "Renew?", "option": ["yes=Renew", "no=Let lapse"], "recommend": "yes",
+    out = hermes(("apa_ask", {"id": "r1", "class": "spend", "question": "Renew?", "option": ["yes=Renew", "no=Let lapse"], "recommend": "yes",
                               "deadline": "2030-01-02T15:04:05Z", "default_on_timeout": "no"}, "s1"))
     assert out["results"][0]["exit_code"] == 0
     (req,) = kernel["log"]
     assert req["path"] == "/v1/items/r1/ask" and req["session"] == "s1"
     ask = req["body"]["ask"]
     assert ask["question"] == "Renew?" and ask["options"] == [{"id": "yes", "label": "Renew"}, {"id": "no", "label": "Let lapse"}]
-    assert ask["recommend"] == "yes" and ask["default_on_timeout"] == "no"
+    assert ask["recommend"] == "yes" and "default_on_timeout" not in ask and ask["class"] == "spend"  # not a tool parameter
 
 
 def test_accept_and_dismiss_carry_session(hermes, kernel):

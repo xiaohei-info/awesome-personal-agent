@@ -22,7 +22,7 @@ import { DELEGATE_GUIDANCE, isPreferDelegateEnabled } from "./prefer_delegate.mj
 import { stateDir } from "./headless.mjs";
 
 // Version of the standing instructions this plugin ships; the kernel compares (headless/declaration_test.go).
-export const INSTRUCTION_VERSION = 11;
+export const INSTRUCTION_VERSION = 12;
 export const SETUP_HINT =
   "Issue a key for Alma in APA Web (Settings › Agents) and save it with `apa login --as alma --url <url> --token -` (plugin README, step 1).";
 

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `apa_ask` takes a required `class` (the ask class: `work.*`, `owner.*` or an effect, enumerated in the tool schema). The kernel answers routed `auto` (decided: carry on with the given choice) or `asked` (only the owner answers); a call without a class gets exit 6 `class_required`. Standing instructions version 12 (the autonomy policy summary replaces the owner's standing rules).
 - The declaration names the exporter (`conversation_export`: `alma-apa-export`), and `install.sh` links it into the bin directory next to `alma-headless-run`, so the owner turns the daily review on with one click on the Sources page after confirming the declaration.
 - `export/alma-apa-export`, the daily review exporter: an APA source program that reads Alma's chat store read-only and emits `conversation.window` events (the owner's typed turns and the last answer of each turn, without Alma's wrappers, tool parts and reasoning).
 

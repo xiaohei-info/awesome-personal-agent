@@ -11,7 +11,7 @@ from ..tools import session
 
 
 TIMEOUT_SECS = 2
-INSTRUCTION_VERSION = 11  # version of the standing instructions this plugin ships (kernel compares); tests set it
+INSTRUCTION_VERSION = 12  # version of the standing instructions this plugin ships (kernel compares); tests set it
 
 _keys = {}          # Hermes session id -> session key whose kernel cursor this process continues
 _reinject = set()   # session ids whose next turn must inject the full summary again (after compaction)

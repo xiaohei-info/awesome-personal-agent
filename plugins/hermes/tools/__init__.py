@@ -18,6 +18,8 @@ def _schema(name, desc, props, required):
 _EXIT23 = ("Only works if your permission card allows \"decide for me\" (the owner sets it in Web); every answer is shown to the owner and can be undone. "
            "On exit 23 do not retry: pass the group, settings_url and web_url from the error to the owner, or ask (apa_ask).")
 _REASON = _s("Short reason, recorded in the ledger event.")
+# The ask classes the kernel accepts (domain.AskClass, §7.2); the kernel refuses any other with exit 6.
+ASK_CLASSES = ["work.fix", "work.approach", "work.retry", "work.nit", "work.routine", "owner.accept.review", "owner.accept.proposal", "owner.accept.result", "owner.close", "owner.scope", "owner.tradeoff", "push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend"]
 
 # name -> (description, properties, required, argv builder)
 _CLI_TOOLS = {
@@ -49,15 +51,18 @@ _CLI_TOOLS = {
                     ["kind", "title"],
                     lambda a: ["propose", *_flags(a, "kind", "title", "summary", "body", "priority", "project", "tags",
                                                   "assignee", "reason", "idempotency_key")]),
-    "apa_ask": ("Ask the owner for a decision on an item (apa ask).",
-                {"id": _s("Item id"), "question": _s("The question"),
+    "apa_ask": ("Ask about an item with its class (apa ask). work.* classes are decided at once; owner.* and effect classes follow the user's autonomy policy and your card. It answers routed \"auto\" (decided: carry on with the given choice) or \"asked\" (only the user answers; do not answer it yourself). Exit 6 class_required: pass a class.",
+                {"id": _s("Item id"),
+                 "class": {"type": "string", "enum": ASK_CLASSES,
+                           "description": "Ask class: work.* (decided at once), owner.* or an effect (per the autonomy policy)"},
+                 "question": _s("The question"),
                  "option": {"type": "array", "items": {"type": "string"}, "description": "Options, each 'id=label'"},
                  "next": {"type": "array", "items": {"type": "string"}, "description": "Phase after an option, each 'id=phase'"},
                  "recommend": _s("Recommended option id"), "free_text": {"type": "boolean", "description": "Allow a free-text answer"},
                  "deadline": _s("RFC3339 deadline"),
-                 "resume_note": _s("Note for resuming after the answer"), "reason": _REASON}, ["id", "question"],
-                lambda a: ["ask", _pos(a["id"]), *_flags(a, "question", "option", "next", "recommend", "free_text", "deadline",
-                                                   "resume_note", "reason")]),
+                 "resume_note": _s("Note for resuming after the answer"), "reason": _REASON}, ["id", "class", "question"],
+                lambda a: ["ask", _pos(a["id"]), *_flags(a, "class", "question", "option", "next", "recommend", "free_text",
+                                                   "deadline", "resume_note", "reason")]),
     "apa_executors": ("List the executors the project allows (apa executors).",
                       {"project": _s("Project id")}, [],
                       lambda a: ["executors", *_flags(a, "project")]),

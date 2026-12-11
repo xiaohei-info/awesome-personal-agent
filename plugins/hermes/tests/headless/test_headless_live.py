@@ -124,7 +124,7 @@ def test_flow_bg_main_session_and_resume_headless_run_delegates_asks_and_resumes
     rc, result, _ = run_hermes(
         "You are a background runner. Do these in order, using tools, no questions back: "
         "1) call apa_delegate with parent=P1 assignee=hermes.subagent title=fix. "
-        "2) call apa_ask with id=P1 question='Renew?' option=['yes=Renew','no=Lapse'] resume_note='continue after answer'. "
+        "2) call apa_ask with id=P1 class=spend question='Renew?' option=['yes=Renew','no=Lapse'] resume_note='continue after answer'. "
         "3) finish with one line saying done.")
     # the kernel reads the LAST stdout line for the session id and exit code
     assert rc == 0 and result["type"] == "result" and result["session_id"] and result["exit_code"] == 0
