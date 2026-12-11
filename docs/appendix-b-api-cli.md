@@ -618,6 +618,8 @@ Envelopes of existing types are unchanged, with one exception: in the payload of
 
 ## B.6 Changes in v0.2.0 to existing contracts
 
+Delegations started from headless runs (2026-12-11, main document §6.3, §13.6): additive; no ledger structure change and no migration. **Additive**: items gain the optional kernel-maintained field `origin_run` (in the projection and in event snapshots), set only on delegation child items created while an APA-launched headless run of the creating Agent works on the parent item or one of its ancestors; callers cannot write it. **Behavior change**: results, stops and interruptions of such delegations are no longer pushed, as §13.6 specifies for delegations started by background runs; since run credentials were removed (Decision 122) they had been pushed to the Agent layer. Wake turns are not affected. **Migration**: none; existing items have no `origin_run` and keep their current behavior.
+
 Handling categories on pushes and the owner's standing rules (2026-12-10, main document §7.4, §9.3, §11.6, §14.3, Decision 137): no ledger structure change and no migration.
 
 - **Additive**: wake-route claims of `GET /deliveries/next` carry `act` (`yours`, `triage`, `decide`, `inform`), computed when claimed and not stored; older plugins ignore it. Source handling entries carry `project` for proposals in results recorded from now on; older entries have none. `/settings/injection` gains `standing_rules` (owner-only; empty by default; an old policy document without the key reads as empty and nothing is appended).

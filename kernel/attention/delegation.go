@@ -120,15 +120,22 @@ func conversationSession(session string) string {
 	return s
 }
 
-// originOf 认出委派子事项的发起方与发起会话：建它的那条 delegation.created 的操作者。后台运行发起的返回空（不推）。
+// originOf 认出委派子事项的发起方与发起会话：建它的那条 delegation.created 的操作者。后台运行发起的返回空（不推）：
+// 内核代写的带 Actor.Run；Agent 用自己的钥匙在它的无头运行里建的，子事项快照带 origin_run（委派模块建子事项时按父链判定）。
 func originOf(tx *store.Tx, child string) (from, agent, session string, err error) {
 	es, err := eventlog.Query(tx, eventlog.Filter{Object: child, Type: domain.EvDelegationCreated}, 0, 1)
 	if err != nil || len(es) == 0 {
 		return "", "", "", err
 	}
 	ev := es[0].Event
+	var snap struct {
+		Item struct {
+			OriginRun string `json:"origin_run"`
+		} `json:"item"`
+	}
+	_ = json.Unmarshal(ev.Payload, &snap) // a snapshot without origin_run (older items) leaves it empty
 	switch {
-	case ev.Actor.Run != "":
+	case ev.Actor.Run != "" || snap.Item.OriginRun != "":
 		return "", "", "", nil
 	case ev.Actor.Type == domain.ActorHuman:
 		return fromUser, "", "", nil
