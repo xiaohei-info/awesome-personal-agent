@@ -9,8 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,8 +82,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	kpolicy "github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/followup"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/followup"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/goal"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/guideline"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/stale"
@@ -611,6 +611,12 @@ func (k *kernel) start(ctx context.Context) error {
 	if err := k.eng.Reconcile(ctx); err != nil {
 		slog.Error("rules reconcile", "err", err)
 	}
+	// 目标一次性迁成协调者流程（§16.5，幂等）：已有 spec.flow 的跳过，原安排停用、记录保留。
+	if n, err := k.flow.Migrate(ctx); err != nil {
+		slog.Error("migrate goals to flows", "err", err)
+	} else if n > 0 {
+		slog.Info("goals migrated to flows", "count", n)
+	}
 	if err := k.loadHostFiles(ctx); err != nil {
 		return err
 	}
@@ -775,8 +781,8 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			report("wake receipts", k.wk.Settle(ctx, k.st, k.result)) // 补上重启前漏掉的回执，先于调度器的超时判定
 			report("dispatch", k.disp.Dispatch(ctx))
 			report("dispatch reconcile", k.dsr.Reconcile(ctx)) // 启动时一次、之后每个维护间隔：在跟派活不靠结束事件收尾（§6.17）
-			report("flow sync", k.flow.Sync(ctx))               // 不经命令写下的事件（定时器、运行结算）由维护循环追赶
-			report("flow scan", k.flow.Scan(ctx))               // 唤醒保证：缺了的补上（§6.14 第 24 条）
+			report("flow sync", k.flow.Sync(ctx))              // 不经命令写下的事件（定时器、运行结算）由维护循环追赶
+			report("flow scan", k.flow.Scan(ctx))              // 唤醒保证：缺了的补上（§6.14 第 24 条）
 			report("rules", k.eng.Drain(ctx))
 			report("follow-up", k.fu.Drain(ctx))
 			k.syncHealth(ctx, report)

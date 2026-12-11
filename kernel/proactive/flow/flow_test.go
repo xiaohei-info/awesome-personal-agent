@@ -292,13 +292,11 @@ func (e *env) childDone(by command.Identity, child string) {
 
 func (e *env) guaranteed(flow string) {
 	e.t.Helper()
-	e.update(func(tx *store.Tx) error {
-		missing, err := Missing(tx)
-		if err == nil && len(missing) > 0 {
-			e.t.Errorf("flows without a wake guarantee: %v (flow %s is %s)", missing, flow, e.item(flow).Phase)
-		}
-		return err
-	})
+	var missing []string
+	e.update(func(tx *store.Tx) (err error) { missing, err = Missing(tx); return })
+	if len(missing) > 0 {
+		e.t.Errorf("flows without a wake guarantee: %v (flow %s is %s, %+v)", missing, flow, e.item(flow).Phase, e.spec(flow).State)
+	}
 }
 
 func (e *env) verify() {

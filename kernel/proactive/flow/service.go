@@ -140,7 +140,7 @@ func turnOf(it domain.Item) (TurnSpec, *Result, bool) {
 // Register registers the flow commands on the executor.
 func (s *Service) Register() error {
 	for _, sp := range []command.Spec{s.start(), s.report(), s.turnEnded(), s.permit(), s.control("flow.pause", "pause"),
-		s.control("flow.resume", "resume"), s.control("flow.stop", "stop"), s.budget(), s.stepSpec()} {
+		s.control("flow.resume", "resume"), s.control("flow.stop", "stop"), s.budget(), s.stepSpec(), s.migrateSpec()} {
 		if err := s.o.Exec.Register(sp); err != nil {
 			return err
 		}

@@ -122,6 +122,9 @@ func (s *Service) signal(tx *store.Tx, e domain.Event, memo map[string]string) (
 	case domain.EvFlowStarted:
 		sig.Kind = SigStart
 		return e.Object, sig, true, nil
+	case domain.EvFlowMigrated: // a migrated goal: the guarantee starts its first turn or keeps its wait
+		sig.Kind = SigScan
+		return e.Object, sig, true, nil
 	case domain.EvFlowTurnReported:
 		sig.Kind, sig.Ref = SigReported, str("turn")
 		return e.Object, sig, true, nil
