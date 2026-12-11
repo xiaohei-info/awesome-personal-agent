@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
+import { SessionProvider } from "../../app/session";
 import { feature } from "./index";
+import { Targets } from "./Targets";
 
 // 测试边界替身：按 GET /sources/{id}/targets 与 POST …/targets/{target}/restore|exclude 的契约应答（附录 B.2，W29）。
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -69,5 +71,43 @@ describe("来源 › 子目标（W29）", () => {
     await userEvent.click(within(sec.getByText("oc_old").closest("li")!).getByRole("button", { name: "永久排除" }));
     expect(await screen.findByRole("region", { name: "子目标" })).not.toHaveTextContent("oc_old");
     expect(b.posts).toEqual(["restore oc_gone", "exclude oc_old"]);
+  });
+});
+
+describe("来源 › 子目标：切换来源（W29）", () => {
+  it("换了来源，上一个来源的子目标与展开的确认立刻不显示；上一个来源迟到的应答不覆盖", async () => {
+    sessionStorage.setItem("apa.csrf", "tok-1");
+    let releaseA: (() => void) | undefined;
+    let releaseB: (() => void) | undefined;
+    const row = (source: string, target: string) => ({ source, target, state: "quarantined", status: "gone", since: "2026-12-01T00:00:00Z", probe_after: "2026-12-02T00:00:00Z" });
+    let firstA = true;
+    const f = (async (url: string) => {
+      if (url === "/v1/projects") return json(200, { projects: [] });
+      if (url === "/v1/sources/src_a/targets") {
+        if (firstA) return (firstA = false), json(200, { targets: [row("src_a", "oc_a")] });
+        return new Promise<Response>((r) => (releaseA = () => r(json(200, { targets: [row("src_a", "oc_late")] }))));
+      }
+      if (url === "/v1/sources/src_b/targets") return new Promise<Response>((r) => (releaseB = () => r(json(200, { targets: [row("src_b", "oc_b")] }))));
+      return json(200, {});
+    }) as unknown as typeof fetch;
+    const view = (source: string) => <SessionProvider fetchImpl={withSession(f)}><Targets source={source} /></SessionProvider>;
+    const { rerender } = render(view("src_a"));
+    const a = within(await screen.findByRole("region", { name: "子目标" }));
+    await userEvent.click(a.getByRole("button", { name: "永久排除" }));
+    expect(screen.getByText(/oc_a/)).toBeInTheDocument();
+
+    rerender(view("src_b"));
+    expect(screen.queryByText("oc_a")).toBeNull();
+    expect(screen.queryByRole("region", { name: "子目标" })).toBeNull();
+    releaseB?.();
+    expect(await screen.findByText("oc_b")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "永久排除" })).toHaveLength(1); // the confirmation of src_a is not open on src_b
+
+    rerender(view("src_a"));
+    rerender(view("src_b"));
+    releaseA?.();
+    releaseB?.();
+    expect(await screen.findByText("oc_b")).toBeInTheDocument();
+    expect(screen.queryByText("oc_late")).toBeNull();
   });
 });

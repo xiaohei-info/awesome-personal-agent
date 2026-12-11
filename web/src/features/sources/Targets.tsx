@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "../../app/session";
 import { useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
@@ -26,12 +26,23 @@ export function Targets({ source }: { source: string }) {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [excluding, setExcluding] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
   const base = `/sources/${encodeURIComponent(source)}/targets`;
 
-  const load = useCallback(() => {
-    api.get<{ targets: Target[] }>(base).then((r) => setRows(r.targets ?? []), (e) => setError(e));
-  }, [api, base]);
-  useEffect(load, [load]);
+  // Another source: nothing of the previous one stays on screen (its rows, an open exclude confirmation, its error).
+  useEffect(() => {
+    setRows(null);
+    setExcluding(null);
+    setError(null);
+  }, [base]);
+  useEffect(() => {
+    let live = true; // a late answer for the previous source or read is dropped
+    api.get<{ targets: Target[] }>(base).then((r) => live && setRows(r.targets ?? []), (e) => live && setError(e));
+    return () => {
+      live = false;
+    };
+  }, [api, base, tick]);
+  const load = () => setTick((n) => n + 1);
 
   const act = async (target: string, op: "restore" | "exclude") => {
     if (busy) return;
