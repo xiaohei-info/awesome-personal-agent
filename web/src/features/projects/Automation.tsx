@@ -25,6 +25,8 @@ interface Executor { id: string; label?: string }
 interface Global { table: { row: string; value: Value }[] }
 
 const ROWS: string[] = [...DECISION_ROWS, ...EFFECT_ROWS];
+/** 本人的执行者 id（服务端 Owner），在任何项目都允许。 */
+const OWNER = "owner";
 const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
 
 export function Automation({ p }: { p: Project }) {
@@ -56,7 +58,9 @@ export function Automation({ p }: { p: Project }) {
     api.get<Global>("/settings/autonomy").then((g) => setGlobal(Object.fromEntries(g.table.map((r) => [r.row, r.value]))), () => setGlobal({}));
   }, [api, p.id]);
 
-  const allowed = (id: string) => p.allowed_executors === null || p.allowed_executors.includes(id);
+  // 与服务端 ExecutorAllowed 同口径：不限制（名单为 null 且没有旧的按维度匹配规则）、本人、或名单里的 id。
+  const restricted = p.allowed_executors !== null || (p.allowed_executor_match?.length ?? 0) > 0;
+  const allowed = (id: string) => !restricted || id === OWNER || (p.allowed_executors ?? []).includes(id);
   const bad = roles.filter(([, e]) => e && !allowed(e)).map(([, e]) => e);
   const blankRole = roles.some(([r, e]) => !r.trim() || !e);
 
