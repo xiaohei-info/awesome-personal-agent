@@ -124,9 +124,14 @@ const (
 	// EvRunReattached records an external Agent run reattached to its underlying session (§13.6):
 	// object is the run's target item, payload {run_id, category, from}.
 	EvRunReattached = "run.reattached"
-	EvSourceFailed      = "source.failed"
-	EvImportCompleted   = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
-	EvHealthAlert       = "health.alert"
+	// EvDecisionRouted records a question settled by its ask class without the owner (§7.2, W29): a work-internal class
+	// (resolved_via work) or a row the autonomy policy makes automatic (resolved_via autonomy, listed in Decided for you and
+	// revertible with item.revert). It is an item event: the payload is the item snapshot (before is the pending question)
+	// plus routed {class, choice, via, basis}.
+	EvDecisionRouted  = "decision.routed"
+	EvSourceFailed    = "source.failed"
+	EvImportCompleted = "import.completed" // 只读的历史值：导入已取消（§7.1），不再写入；旧账本里的这类事件照常读出
+	EvHealthAlert     = "health.alert"
 	// EvAuthzSwitched 记权限模型第二版的一次性切换（§16.5）：撤了哪些授权单、清了哪些问题、写了哪一版策略。
 	// 内部事件，不在 B.4 的对外稳定集合里。
 	EvAuthzSwitched = "authz.switched"
@@ -155,6 +160,7 @@ var RegisteredEventTypes = []string{
 	EvAuthLogin, EvAuthLoginLocked, EvAuthPasswordChanged, EvAuthSessionRevoked,
 	EvItemProgressAdded, EvProposalAttached, EvImportCompleted,
 	EvRunStopped, EvRunSteered, EvRunSteerDelivered, EvRunReattached,
+	EvDecisionRouted,
 }
 
 var registered = func() map[string]bool {

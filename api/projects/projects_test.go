@@ -438,3 +438,40 @@ func TestProjectCardsCountItems(t *testing.T) {
 		t.Fatalf("show card: %+v", one)
 	}
 }
+
+// PUT /settings/projects/{id}/automation replaces the project's autonomy overrides as a whole, so the field must be
+// sent: an empty body or an unknown field is 400 and leaves the overrides as they were; {"autonomy": {}} clears them.
+func TestAutomationPutNeedsTheAutonomyField(t *testing.T) {
+	e := setup(t)
+	id := e.create(e.token(auth.Delegate))
+	path := "/v1/settings/projects/" + id + "/automation"
+	rows := func() map[string]string {
+		t.Helper()
+		r := e.web("GET", path, "")
+		var out struct {
+			Autonomy map[string]string `json:"autonomy"`
+		}
+		if r.Code != 200 {
+			t.Fatalf("get: %d %s", r.Code, r.Body)
+		}
+		r.into(&out)
+		return out.Autonomy
+	}
+	if r := e.web("PUT", path, `{"autonomy":{"merge_own":"auto"}}`); r.Code != 200 {
+		t.Fatalf("put: %d %s", r.Code, r.Body)
+	}
+	for _, bad := range []string{`{}`, `{"autonomy":null}`, `{"autonomy":{"merge_own":"owner"},"rows":{}}`, `{"rows":{"merge_own":"owner"}}`} {
+		if r := e.web("PUT", path, bad); r.Code != 400 {
+			t.Fatalf("%s: %d %s", bad, r.Code, r.Body)
+		}
+		if got := rows(); got["merge_own"] != "auto" || len(got) != 1 {
+			t.Fatalf("%s changed the overrides: %v", bad, got)
+		}
+	}
+	if r := e.web("PUT", path, `{"autonomy":{}}`); r.Code != 200 {
+		t.Fatalf("clear: %d %s", r.Code, r.Body)
+	}
+	if got := rows(); len(got) != 0 {
+		t.Fatalf("not cleared: %v", got)
+	}
+}

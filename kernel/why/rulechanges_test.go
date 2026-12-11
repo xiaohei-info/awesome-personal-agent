@@ -100,3 +100,37 @@ func TestRuleChangesListAndReverse(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 自治约定的改动（含升级时的一次迁移）列进规矩改动清单，带前后值，但撤不回：它只有本人在自治约定页改（§7.2、§14.3）。
+func TestAutonomyChangeIsListedButNotRevertible(t *testing.T) {
+	reg := store.NewRegistry()
+	for _, m := range []store.Module{eventlog.Module, policy.Module} {
+		if err := reg.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := store.Open(t.TempDir(), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	owner := domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}
+	var list []RuleChange
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		if _, err := policy.Update(tx, owner, "settings: PUT /settings/autonomy", func(p *policy.Policy) error {
+			p.Autonomy = policy.Autonomy{Preset: policy.PresetRoutine, Rows: map[string]string{"merge_own": "owner"}}
+			return nil
+		}); err != nil {
+			return err
+		}
+		list, err = RuleChanges(tx, "", 0, 10)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Command != PolicyCommand || len(list[0].Sections) != 1 || list[0].Sections[0] != "autonomy" ||
+		list[0].Revert.OK || list[0].Revert.Why != RevertNotPossible {
+		t.Fatalf("autonomy change: %+v", list)
+	}
+}

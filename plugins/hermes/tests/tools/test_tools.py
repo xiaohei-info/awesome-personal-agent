@@ -108,9 +108,9 @@ def test_web_only_refusal_is_returned_untouched_and_not_retried(tools, apa, monk
 
 @pytest.mark.parametrize("tool,args,argv", [
     ("apa_propose", {"kind": "task", "title": "T", "tags": "a,b"}, ["propose", "--kind", "task", "--title", "T", "--tags", "a,b"]),
-    ("apa_ask", {"id": "i", "question": "Q?", "option": ["A=yes", "B=no"], "next": ["A=open"], "free_text": True,
+    ("apa_ask", {"id": "i", "class": "owner.tradeoff", "question": "Q?", "option": ["A=yes", "B=no"], "next": ["A=open"], "free_text": True,
                  "default_on_timeout": "A"},
-     ["ask", "i", "--question", "Q?", "--option", "A=yes", "--option", "B=no", "--next", "A=open", "--free-text"]),
+     ["ask", "i", "--class", "owner.tradeoff", "--question", "Q?", "--option", "A=yes", "--option", "B=no", "--next", "A=open", "--free-text"]),
     ("apa_accept", {"id": "i", "evidence": "ok"}, ["accept", "i"]),
     ("apa_dismiss", {"id": "i", "reason": "dup"}, ["dismiss", "i", "--reason", "dup"]),
     ("apa_item_transition", {"id": "i", "to": "done", "reason": "PR merged"}, ["item", "transition", "i", "--to", "done", "--reason", "PR merged"]),

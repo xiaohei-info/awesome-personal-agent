@@ -61,11 +61,29 @@ func (f *fx) proposal(title string, tags ...string) string {
 	return f.idOf(f.apa(f.OBS, 0, args...))
 }
 
-// ask 用 WRK 为 work-host.cli 的事项写入决策请求。
+// ask 由本人在 Web 为 work-host.cli 的事项写入决策请求（没有类别，不是只限本人回答的，§7.2）：这些用例测的是回答与代答。
+// extra 与 apa ask 同形：--next <选项=阶段>、--deadline <时间>。
 func (f *fx) ask(id string, extra ...string) {
 	f.t.Helper()
-	args := append([]string{"ask", id, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A", "--free-text"}, extra...)
-	f.apa(f.WRK, 0, args...)
+	opts := []map[string]string{{"id": "A", "label": "方案A"}, {"id": "B", "label": "方案B"}}
+	a := map[string]any{"question": "选哪个方案", "recommend": "A", "free_text": true, "options": opts}
+	for i := 0; i+1 < len(extra); i += 2 {
+		switch extra[i] {
+		case "--next":
+			o, ph, _ := strings.Cut(extra[i+1], "=")
+			for _, x := range opts {
+				if x["id"] == o {
+					x["next"] = ph
+				}
+			}
+		case "--deadline":
+			a["deadline"] = extra[i+1]
+		default:
+			f.t.Fatalf("ask: unsupported %s", extra[i])
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"ask": a})
+	f.webOK("POST", "/items/"+id+"/ask", string(body), 200)
 	f.settle(id)
 }
 

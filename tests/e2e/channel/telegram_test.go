@@ -134,7 +134,7 @@ func (f *tg) task(title string, tags ...string) string {
 // ask 用 `apa ask` 提交两个选项和一个推荐的普通决策。
 func (f *tg) ask(id, question string) {
 	f.t.Helper()
-	f.apa(f.WRK, 0, "ask", id, "--question", question, "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
+	f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", question, "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
 }
 
 type tgItem struct {

@@ -1,6 +1,6 @@
 // Package policy 是策略设置分组的 HTTP 路由（附录 B.2，设计 §14.3、§14.4、§11.2）：
 // /settings/policy、/settings/allowlists、/settings/model-endpoints、/settings/access-limits、/settings/judgment、/settings/note-vaults、
-// /settings/source-pipeline、/settings/daily-review、/settings/injection。
+// /settings/source-pipeline、/settings/daily-review、/settings/injection、/settings/autonomy。
 //
 // 路由里没有业务规则：校验、规整、人格长度、新版本与事件全部由内核 kernel/policy.Update 判定。
 // 本层只做两件事：按段的档位判权（3a 改日常看 Agent 档位，3b 只给刚输过口令的 Web 本人，Authorize），
@@ -257,11 +257,9 @@ var dailyReviewSections = []section{
 
 // injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 113）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话
 // 看到的说明，归"Agent 与执行者配置"）与"等你处理"的提醒节奏（临近截止的时间窗、同一件事再提的间隔，归"改日常规则与提醒"）。
-// 节奏 GET 给生效值（没设过是默认 24、24），PUT 的 0 按默认规整。代办约定（决定 137）只有本人能改：它定 Agent 什么时候可以不问就替本人办，
-// Agent 能改就等于自己给自己放权；Agent 的 GET 也不给这一段（它在常驻说明里读到）。
+// 节奏 GET 给生效值（没设过是默认 24、24），PUT 的 0 按默认规整。原来的代办约定已并入自治约定的补充说明（/settings/autonomy，决定 138）。
 var injectionSections = []section{
 	sect("standing_instructions", agents, "/settings/injection", func(p *kpolicy.Policy) *string { return &p.Injection.Standing }),
-	sect("standing_rules", owner, "/settings/injection", func(p *kpolicy.Policy) *string { return &p.Injection.StandingRules }),
 	{key: "pending_reminders", group: rules, page: "/settings/injection",
 		get: func(p *kpolicy.Policy) any {
 			return pendingReminders{DueWindowHours: int(p.Injection.DueWindow() / time.Hour), RepeatHours: int(p.Injection.Repeat() / time.Hour)}
@@ -364,6 +362,8 @@ func Routes(st *store.Store, a *auth.Auth) core.RouteGroup {
 			r.Handle(core.Route{Method: "GET", Path: path, Handler: read(st, path, secs)})
 			r.Handle(core.Route{Method: "PUT", Path: path, Handler: write(st, path, secs)})
 		}
+		r.Handle(core.Route{Method: "GET", Path: "/settings/autonomy", Handler: readAutonomy(st)})
+		r.Handle(core.Route{Method: "PUT", Path: "/settings/autonomy", Handler: writeAutonomy(st)})
 		r.Handle(core.Route{Method: "POST", Path: "/settings/proactive/preview", Handler: proactivePreview(st)})
 		r.Handle(core.Route{Method: "PUT", Path: "/settings/channels/{name}/answerers", Handler: answerers(st)})
 		r.Handle(core.Route{Method: "PUT", Path: "/settings/agents/{agent}/card", Handler: agentCard(st)})

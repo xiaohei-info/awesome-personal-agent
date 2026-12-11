@@ -84,3 +84,26 @@ func TestLaunchAndDisposedLookupsUseIndexes(t *testing.T) {
 		}
 	}
 }
+
+// Reverted reads the revert events of a page of objects through eventlog_event_object, not by scanning every item
+// update through eventlog_event_type (the planner's choice without table statistics when type is indexable).
+func TestRevertedUsesObjectIndex(t *testing.T) {
+	s := open(t)
+	appendAll(t, s,
+		payloadEv("item.updated", "itm_1", `{"op":"update"}`, human),
+		payloadEv("item.updated", "itm_1", `{"op":"revert","reverts":1}`, human),
+	)
+	if err := s.View(ctx, func(tx *store.Tx) error {
+		rev, err := Reverted(tx, []string{"itm_1", "itm_2"})
+		if err != nil || !rev[1] || len(rev) != 1 {
+			t.Errorf("Reverted = %v %v", rev, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := plan(t, s, revertedSQL(2), "itm_1", "itm_2")
+	if !strings.Contains(p, "eventlog_event_object") || strings.Contains(p, "eventlog_event_type") || strings.Contains(p, "SCAN eventlog_event") {
+		t.Errorf("plan: %s\nwant index eventlog_event_object", p)
+	}
+}

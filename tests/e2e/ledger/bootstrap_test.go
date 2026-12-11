@@ -227,8 +227,9 @@ func TestFlowBootstrap(t *testing.T) {
 				t.Errorf("模板缺少声明 %q", want)
 			}
 		}
-		// 约 1000 token（含按权限卡生成的工作台约定）：按 4 字符/token 估，上限 4000 字符。
-		if n := len(tmpl.Stdout); n > 4000 {
+		// 约 1000 token（含按权限卡生成的工作台约定）：按 4 字符/token 估，上限 4000 字符。接在后面的自治约定摘要是本人的设置，不计入（§11.6 第 9 条）。
+		standing, _, _ := strings.Cut(tmpl.Stdout, "\nThe user's autonomy policy")
+		if n := len(standing); n > 4000 {
 			t.Errorf("模板 %d 字符，超过约 1000 token", n)
 		}
 		for name, out := range map[string]string{"guide": guide.Stdout, "template": tmpl.Stdout} {

@@ -562,6 +562,16 @@ func (k *kernel) handleTimer(tx *store.Tx, c clock.Command) error {
 // start 按序做启动时的一次性工作：对齐规则与能力包 → 读主机配置 → 对齐时间轮 → 恢复上次进程遗留的状态。
 // 这里只做快操作；可能调模型的补处理放在后台循环，不挡服务启动。
 func (k *kernel) start(ctx context.Context) error {
+	// 代办约定转自治约定（§16.5，D1）：必须先于其他会写策略的切换——它们一写，新文档就带上默认的「先问我」，已升级的部署就认不出来了。
+	if err := k.st.Update(ctx, func(tx *store.Tx) error {
+		v, done, err := kpolicy.MigrateToAutonomy(tx, domain.Actor{Type: domain.ActorSystem, Principal: "kernel:defaults", Via: domain.ViaClock})
+		if done {
+			slog.Info("standing rules moved into the autonomy policy", "policy_version", v)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
 	if err := switchAuthz(ctx, k.st, clock.Now); err != nil { // 权限模型第二版的一次性切换，幂等（§16.5）
 		return err
 	}

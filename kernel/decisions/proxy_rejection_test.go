@@ -104,9 +104,9 @@ func TestAskNeedsARealChoice(t *testing.T) {
 	e := setup(t)
 	id := e.item(t, map[string]any{"assignee": "wrk"})
 	for name, a := range map[string]map[string]any{
-		"one option":   {"question": "q", "options": []map[string]any{{"id": "A", "label": "a"}}},
-		"no options":   {"question": "q"},
-		"blank option": {"question": "q", "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "B", "label": " "}}},
+		"one option":   {"question": "q", "class": "owner.scope", "options": []map[string]any{{"id": "A", "label": "a"}}},
+		"no options":   {"question": "q", "class": "owner.scope"},
+		"blank option": {"question": "q", "class": "owner.scope", "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "B", "label": " "}}},
 	} {
 		if _, err := e.do(worker, "decision.request", "", map[string]any{"id": id, "ask": a}); exit(err) != domain.ExitUsage {
 			t.Fatalf("%s: want usage error, got %v", name, err)
@@ -116,11 +116,11 @@ func TestAskNeedsARealChoice(t *testing.T) {
 		t.Fatalf("item.update with a single-option ask: %v", err)
 	}
 	// 只有内核身份（及 Web 上的本人）能写问题的类别码。
-	if _, err := e.do(worker, "decision.request", "", map[string]any{"id": id, "ask": map[string]any{"question": "q", "free_text": true, "code": "task_incomplete"}}); exit(err) != domain.ExitUsage {
+	if _, err := e.do(worker, "decision.request", "", map[string]any{"id": id, "ask": map[string]any{"question": "q", "class": "owner.scope", "free_text": true, "code": "task_incomplete"}}); exit(err) != domain.ExitUsage {
 		t.Fatalf("worker wrote ask.code: %v", err)
 	}
 	for _, a := range []map[string]any{
-		{"question": "q", "free_text": true, "options": []map[string]any{{"id": "A", "label": "a"}}},
+		{"question": "q", "class": "owner.scope", "free_text": true, "options": []map[string]any{{"id": "A", "label": "a"}}},
 	} {
 		e.must(t, worker, "decision.request", "", map[string]any{"id": id, "ask": a})
 	}

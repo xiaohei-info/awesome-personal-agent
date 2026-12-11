@@ -256,7 +256,7 @@ func (f *fx) add(project, title, body, tags, assignee string) string {
 func (f *fx) pendingDecision(project, title, tags string) string {
 	f.t.Helper()
 	id := f.add(project, title, "", tags, "work-host.cli")
-	f.apa(f.WRK, 0, "ask", id, "--question", "是否同意付款", "--option", "A=同意付款", "--option", "B=拒绝")
+	f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", "是否同意付款", "--option", "A=同意付款", "--option", "B=拒绝")
 	return id
 }
 

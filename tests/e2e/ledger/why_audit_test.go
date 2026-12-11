@@ -15,7 +15,10 @@ const secretEvidence = "owner: pick option x because the vendor is cheaper" // �
 func decidedItem(t *testing.T, e *baseline.Env, title string) string {
 	t.Helper()
 	id := addTask(t, e, title, "--assignee", "work-host.cli")
-	ok(t, e.Apa(e.WRK, "", "ask", id, "--question", "which vendor?", "--option", "x=Vendor X", "--option", "y=Vendor Y", "--reason", "need the owner's call"), "ask")
+	// 本人在 Web 写的问题（没有类别，不是只限本人回答的，§7.2）：下面由 Agent 代答。
+	if r := e.Web("POST", "/v1/items/"+id+"/ask", `{"ask":{"question":"which vendor?","options":[{"id":"x","label":"Vendor X"},{"id":"y","label":"Vendor Y"}]},"reason":"need the owner's call"}`); r.Code != 200 {
+		t.Fatalf("ask: %d %s", r.Code, r.Body)
+	}
 	ok(t, e.Apa(e.DEL, "", "decide", id, "--option", "x", "--evidence", secretEvidence), "decide")
 	ok(t, e.Apa(e.DEL, "", "item", "transition", id, "--to", "done", "--reason", "vendor chosen"), "done")
 	return id

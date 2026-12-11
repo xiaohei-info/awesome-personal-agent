@@ -294,7 +294,7 @@ func (e *env) pending(tag string, extra map[string]any) (target string) {
 	r := e.runList()[0].Run
 	target = r.Target
 	run := e.agentKey(r)
-	e.must(run, "decision.request", map[string]any{"id": target, "ask": map[string]any{"question": "付款走哪个账户？",
+	e.must(run, "decision.request", map[string]any{"id": target, "ask": map[string]any{"question": "付款走哪个账户？", "class": domain.ClassSpend,
 		"options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}, "resume_note": "已核对完发票，下一步按所选账户付款"}})
 	e.release(r.ID)
 	e.waitResult()
@@ -572,7 +572,7 @@ func TestNotResumableIsSkipped(t *testing.T) {
 	e.must(owner, "item.transition", map[string]any{"id": root, "to": "open", "reason": "go"})
 	r := e.runList()[0].Run
 	run := e.agentKey(r)
-	e.must(run, "decision.request", map[string]any{"id": root, "ask": map[string]any{"question": "q", "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "A2", "label": "other"}}}})
+	e.must(run, "decision.request", map[string]any{"id": root, "ask": map[string]any{"question": "q", "class": domain.ClassTradeoff, "options": []map[string]any{{"id": "A", "label": "a"}, {"id": "A2", "label": "other"}}}})
 	e.release(r.ID)
 	e.waitResult()
 	if out, err := e.svc.Resume(bg, root); err != nil || out != Skipped {
@@ -666,7 +666,7 @@ func TestDelegatedStartRunResumesAfterAnswer(t *testing.T) {
 		t.Fatalf("delegated run basis = %+v", r.Basis)
 	}
 	run := e.agentKey(r)
-	e.must(run, "decision.request", map[string]any{"id": r.Target, "ask": map[string]any{"question": "走哪个方案？",
+	e.must(run, "decision.request", map[string]any{"id": r.Target, "ask": map[string]any{"question": "走哪个方案？", "class": domain.ClassTradeoff,
 		"options": []map[string]any{{"id": "A", "label": "甲"}, {"id": "B", "label": "乙"}}, "resume_note": "按所选方案继续"}})
 	e.release(r.ID)
 	e.waitResult()
@@ -698,7 +698,7 @@ func TestFreeTextAnswerAndMissingDeclaration(t *testing.T) {
 	e.must(owner, "item.transition", map[string]any{"id": root, "to": "open", "reason": "go"})
 	r := e.runList()[0].Run
 	run := e.agentKey(r)
-	e.must(run, "decision.request", map[string]any{"id": root, "ask": map[string]any{"question": "走哪个账户？", "free_text": true, "resume_note": "接着付款"}})
+	e.must(run, "decision.request", map[string]any{"id": root, "ask": map[string]any{"question": "走哪个账户？", "class": domain.ClassSpend, "free_text": true, "resume_note": "接着付款"}})
 	e.release(r.ID)
 	e.waitResult()
 	e.must(owner, "decision.answer", map[string]any{"id": root, "text": "用备用账户"})

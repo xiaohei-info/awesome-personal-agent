@@ -162,3 +162,40 @@ describe("诊断 › 操作记录（Agent 改动、规矩改动并入）", () =>
     expect(screen.queryByRole("list", { name: "操作记录" })).not.toBeInTheDocument();
   });
 });
+
+// 替你定的（?view=autonomy，主文档 §7.2）：读 GET /v1/decisions/autonomous，一行写明类别、定下的选项、事项、依据与状态；
+// 生效中的可撤回（POST /items/{id}/revert {event}），已撤回的不给按钮。
+describe("诊断 › 操作记录 › 替你定的", () => {
+  it("按类别、选项、依据与状态列出；撤回走 item.revert", async () => {
+    const posts: { url: string; body: unknown }[] = [];
+    const impl = (async (url: string, init: RequestInit = {}) => {
+      const u = new URL(url, "http://x");
+      if ((init.method ?? "GET") === "POST") {
+        posts.push({ url: u.pathname, body: JSON.parse(String(init.body)) });
+        return json(200, { ok: true });
+      }
+      if (u.pathname === "/v1/decisions/autonomous") return json(200, { entries: [
+        { seq: 21, at: "2030-01-01T00:00:00Z", kind: "decision", item: "itm_c", title: "旧 PR 的评审", class: "owner.close", choice: "B", label: "关掉",
+          basis: { preset: "routine", layer: "preset", policy_version: 41 }, state: "active" },
+        { seq: 20, at: "2030-01-01T00:00:00Z", kind: "decision", item: "itm_d", title: "部署", class: "deploy", choice: "A", label: "部署",
+          basis: { preset: "routine", layer: "project", policy_version: 40 }, state: "reverted" },
+      ] });
+      if (u.pathname === "/v1/audit/activity") return json(200, { entries: [] });
+      if (u.pathname === "/v1/projects") return json(200, { projects: [] });
+      return json(404, { code: "not_found", why: "no such route", next: "" });
+    }) as unknown as typeof fetch;
+    mount(impl, "/audit?view=autonomy");
+    const r = within(await screen.findByRole("list", { name: "替你定的" }));
+    const first = within(r.getByTestId("autonomous-21"));
+    expect(first.getByText(/凭证据关闭事项 · 定为「关掉」/)).toBeInTheDocument();
+    expect(first.getByRole("link", { name: "旧 PR 的评审" })).toHaveAttribute("href", "/items/itm_c");
+    expect(first.getByText("按预设 · 约定版本 41 · 生效中")).toBeInTheDocument();
+    const second = within(r.getByTestId("autonomous-20"));
+    expect(second.getByText("按项目设置 · 约定版本 40 · 已撤回")).toBeInTheDocument();
+    expect(second.queryByRole("button", { name: "撤回" })).toBeNull();
+    await userEvent.click(first.getByRole("button", { name: "撤回" }));
+    await userEvent.click(first.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(posts).toEqual([{ url: "/v1/items/itm_c/revert", body: { event: 21 } }]));
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+});

@@ -39,6 +39,20 @@ func (e *env) injections() []injectionRow {
 	return out.Injections
 }
 
+// agentToken is a delegate key of the Agent declaration agent (its permission card is keyed by it).
+func (e *env) agentToken(agent string) func(*http.Request) {
+	e.t.Helper()
+	var secret string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, s, err := e.auth.Issue(tx, auth.Spec{Kind: auth.Delegate, AgentID: agent, Harness: "h"})
+		secret = s
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+secret) }
+}
+
 func (e *env) instructions(mod func(*http.Request)) string {
 	e.t.Helper()
 	rec := e.do("GET", "/v1/instructions", "", mod)
@@ -64,7 +78,8 @@ func TestInjectionListMatchesWhatIsRendered(t *testing.T) {
 	}
 	agent := e.token(auth.Delegate, "s1") // 没有归属的钥匙取默认卡
 	st := rows[0]
-	if st.ID != inject.Standing || !st.Can || st.Custom || st.Text != inject.Template(inject.Standing) || st.Length != utf8.RuneCountInString(e.instructions(agent)) {
+	standing, _, _ := strings.Cut(e.instructions(agent), "\nThe user's autonomy policy") // 自治约定摘要是另一处登记，长度各算各的
+	if st.ID != inject.Standing || !st.Can || st.Custom || st.Text != inject.Template(inject.Standing) || st.Length != utf8.RuneCountInString(standing) {
 		t.Fatalf("standing row: %+v", st)
 	}
 	for _, r := range rows {
@@ -88,7 +103,7 @@ func TestInjectionListMatchesWhatIsRendered(t *testing.T) {
 	if !st.Custom || st.Text != "CUSTOM\n[decide] only with decide\n" || st.Builtin != inject.Template(inject.Standing) || st.Version == rows[0].Version {
 		t.Fatalf("custom standing row: %+v", st)
 	}
-	if got := e.instructions(agent); got != "CUSTOM\n" || st.Length != utf8.RuneCountInString(got) {
+	if got, _, _ := strings.Cut(e.instructions(agent), "\nThe user's autonomy policy"); got != "CUSTOM\n" || st.Length != utf8.RuneCountInString(got) {
 		t.Fatalf("agent gets the custom text, rendered for its card: %q (list says %d)", got, st.Length)
 	}
 }
@@ -136,18 +151,20 @@ func TestPendingAndTold(t *testing.T) {
 	}
 }
 
-// 代办约定（决定 137）：出厂为空时常驻说明后面什么都不加；本人写了就接在后面（跟随内置与自定义都接），一条一行。
-func TestInstructionsCarryStandingRules(t *testing.T) {
+// 自治约定（决定 138）：常驻说明后面接自治约定摘要（跟随内置与自定义都接），按调用者的权限卡标出被卡收紧的行；本人写了补充说明就接在最后。
+func TestInstructionsCarryAutonomy(t *testing.T) {
 	e := setup(t)
 	agent := e.token(auth.Delegate, "s1")
-	if got := e.instructions(agent); strings.Contains(got, "standing rules") || !strings.HasSuffix(got, inject.RenderStanding(inject.Template(inject.Standing), policy.DefaultCard(), time.Now())) {
-		t.Fatalf("no rules, nothing appended: %q", got)
+	now := time.Now()
+	if got := e.instructions(agent); !strings.HasPrefix(got, inject.RenderStanding(inject.Template(inject.Standing), policy.DefaultCard(), now)) ||
+		!strings.Contains(got, "\nThe user decides: owner.accept.review") || strings.Contains(got, "supplement") {
+		t.Fatalf("a new install asks first, no supplement: %q", got)
 	}
-	set := func(standing, rules string) {
+	set := func(standing string, a policy.Autonomy) {
 		t.Helper()
 		if err := e.st.Update(bg, func(tx *store.Tx) error {
 			_, err := policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "test", func(p *policy.Policy) error {
-				p.Injection.Standing, p.Injection.StandingRules = standing, rules
+				p.Injection.Standing, p.Autonomy = standing, a
 				return nil
 			})
 			return err
@@ -155,14 +172,34 @@ func TestInstructionsCarryStandingRules(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set("", "团队 A：他人 PR 评审请求直接接下派审\n\n- 周报草稿直接发给我看")
-	want := inject.StandingRulesText([]string{"团队 A：他人 PR 评审请求直接接下派审", "周报草稿直接发给我看"})
-	if got := e.instructions(agent); !strings.HasPrefix(got, "# APA (standing instructions)") || !strings.HasSuffix(got, want) ||
-		!strings.Contains(want, "\n- 周报草稿直接发给我看\n") {
-		t.Fatalf("rules follow the built-in text: %q", got)
+	set("", policy.Autonomy{Preset: policy.PresetRoutine, Supplement: "评审任务书必读 AGENTS.md"})
+	got := e.instructions(agent)
+	if !strings.HasPrefix(got, "# APA (standing instructions)") || !strings.HasSuffix(got, "\n评审任务书必读 AGENTS.md\n") ||
+		!strings.Contains(got, "your card does not allow deciding for the user: owner.accept.review, owner.close") {
+		t.Fatalf("the default card does not open deciding: the automatic rows ask the user, supplement last: %q", got)
 	}
-	set("CUSTOM", "只此一条")
-	if got := e.instructions(agent); got != "CUSTOM\n"+inject.StandingRulesText([]string{"只此一条"}) {
-		t.Fatalf("rules follow a custom text too: %q", got)
+	// A card that opens "Decide for me" only in some projects: the automatic rows are automatic there, not closed.
+	limited := e.agentToken("agent_p")
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "test", func(p *policy.Policy) error {
+			if p.AgentCards == nil {
+				p.AgentCards = map[string]policy.Card{}
+			}
+			c := policy.DefaultCard().With(policy.GroupDecide)
+			c.DecideProjects = []string{"prj_a"}
+			p.AgentCards["agent_p"] = c
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.instructions(limited); strings.Contains(got, "your card does not allow") ||
+		!strings.Contains(got, "only in the projects your card allows deciding for the user (prj_a); elsewhere the user decides: owner.accept.review, owner.close") {
+		t.Fatalf("project-limited card: %q", got)
+	}
+	set("CUSTOM", policy.Autonomy{Preset: policy.PresetFull})
+	if got := e.instructions(agent); !strings.HasPrefix(got, "CUSTOM\n\nThe user's autonomy policy") {
+		t.Fatalf("the summary follows a custom text too: %q", got)
 	}
 }

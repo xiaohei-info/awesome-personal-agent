@@ -207,7 +207,25 @@ func checkAskWrite(cur, next *domain.Ask) error {
 	if e := domain.CheckAsk(next.AskInput); e != nil {
 		return e
 	}
+	if next.Class != "" && !next.Class.Valid() { // §7.2: an unknown class is refused on every path, as decision.request does
+		return domain.ClassRequired("ask.class " + string(next.Class) + " is not an ask class")
+	}
 	return nil
+}
+
+// askNewBy: a new question (none before, or replacing an answered one) is written by an Agent only through
+// decision.request, which checks its class and routes it (§7.2, §14.3); item.create and item.update would put it to the
+// owner unrouted and, without a class, answerable by the Agent itself. The kernel and the owner on the Web may still
+// write one directly. An Agent may reword the open question it already has (its class is guarded by askClassBy).
+func askNewBy(c command.Caller, cur, next *domain.Ask) error {
+	if next == nil || c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
+		return nil
+	}
+	if cur != nil && (cur.Resolution == nil || reflect.DeepEqual(cur.AskInput, next.AskInput)) {
+		return nil
+	}
+	return domain.NewError(domain.CodeInvalidRequest, "an Agent writes a question with decision.request, not by writing ask on the item",
+		"use apa ask <item> --class <class> (decision.request); it routes the question and moves the item to needs_input when the owner decides")
 }
 
 // askCodeBy：问题的类别码与参数只由内核身份（及 Web 上的本人）写（§6.3），否则 agent 能把自己的问题伪装成内核的类别。
@@ -219,6 +237,14 @@ func askCodeBy(c command.Caller, cur *domain.Ask, next *domain.AskInput) error {
 		return nil
 	}
 	return invalid("ask.code and ask.params are written by the kernel only")
+}
+
+// askClassBy：未答问题的类别只有内核与 Web 本人能改（§7.2、§14.3）：Agent 改掉类别就能把只限本人回答的问题变成自己能答的。
+func askClassBy(c command.Caller, cur *domain.Ask, next *domain.AskInput) error {
+	if next == nil || cur == nil || cur.Resolution != nil || cur.Class == next.Class || c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
+		return nil
+	}
+	return invalid("ask.class of an open question cannot be changed by an Agent")
 }
 
 // checkOrigin：import: 前缀的 origin.source 只由导入写入（§7.1），普通创建与更新都拒绝。
@@ -691,6 +717,9 @@ func (s *svc) create() command.Spec {
 			if err != nil {
 				return nil, err
 			}
+			if err := askNewBy(c.Caller, nil, built.Ask); err != nil {
+				return nil, err
+			}
 			it := stamped(built, c.Now())
 			it.ChainDepth = c.ChainDepth
 			if err := save(c.Tx, it); err != nil {
@@ -766,6 +795,12 @@ func (s *svc) update() command.Spec {
 			}
 			if next.Ask != nil {
 				if err := askCodeBy(c.Caller, cur.Ask, &next.Ask.AskInput); err != nil {
+					return nil, err
+				}
+				if err := askClassBy(c.Caller, cur.Ask, &next.Ask.AskInput); err != nil {
+					return nil, err
+				}
+				if err := askNewBy(c.Caller, cur.Ask, next.Ask); err != nil {
 					return nil, err
 				}
 			}
@@ -885,6 +920,9 @@ func (s *svc) transition() command.Spec {
 			as := editActions(boundOr(tx, c, o), false, false)
 			if leavesPending(cur.Phase, v.To) {
 				as = append(as, authz.ActionAnswerDecision)
+			}
+			if cur.Phase == domain.PhaseNeedsInput && cur.Ask != nil && cur.Ask.PersonOnly() { // 只限本人回答的问题不能绕道转阶段（§14.3）
+				as = append([]authz.Action{authz.ActionPersonOnly}, as...)
 			}
 			return as
 		},
@@ -1056,7 +1094,22 @@ type revertPlan struct {
 
 // revertible 是可撤销的事件类型；decision.resolved 的快照带变更前的事项，恢复它即恢复未回答的 ask（§6.4）。
 // 外部副作用（已发出的消息等）不在账本里，撤销不碰。
-var revertible = []string{domain.EvItemUpdated, domain.EvItemPhaseChanged, domain.EvDecisionResolved}
+// decision.routed 里自治约定自动定下的那种（op decision.autonomy，§7.2）也可撤销：快照的 before 是本该交给本人的问题，
+// 恢复它就把原待决改为本人定的问题。
+var revertible = []string{domain.EvItemUpdated, domain.EvItemPhaseChanged, domain.EvDecisionResolved, domain.EvDecisionRouted}
+
+// opRoutedAutonomy 是 decisions.OpRoutedAutonomy（本包不能 import decisions）。
+const opRoutedAutonomy = "decision.autonomy"
+
+// decidedByAutonomy reports whether e is a decision the autonomy policy settled (decision.routed, op decision.autonomy):
+// the policy decided it, whoever wrote the question, so every row of *Decided for you* is revertible (§7.2), also when
+// the owner on the Web asked it.
+func decidedByAutonomy(e domain.Event) bool {
+	var p struct {
+		Op string `json:"op"`
+	}
+	return e.Type == domain.EvDecisionRouted && json.Unmarshal(e.Payload, &p) == nil && p.Op == opRoutedAutonomy
+}
 
 // leavesPending：离开"建议"（立项或丢弃）与离开"等你决定"（回答）是二档，不论走哪条命令（§14.3）。
 // 离开建议、等你决定或待验收是替本人拍板（"替我拍板"组）：Agent 替本人验收也一样。
@@ -1090,7 +1143,7 @@ func planRevert(tx *store.Tx, in revertIn) (revertPlan, error) {
 		return rp, domain.NewError(domain.CodeNotFound, "event does not belong to this item", "read the item's timeline")
 	case target.Tombstone || !slices.Contains(revertible, target.Event.Type):
 		return rp, invalid("only item updates, phase changes and decisions can be reverted")
-	case target.Event.Actor.Type != domain.ActorAgent && target.Event.Actor.Type != domain.ActorSystem:
+	case target.Event.Actor.Type != domain.ActorAgent && target.Event.Actor.Type != domain.ActorSystem && !decidedByAutonomy(target.Event):
 		return rp, invalid("only changes made by an agent or the kernel can be reverted")
 	case last == nil || last.Event.Seq != target.Event.Seq:
 		return rp, conflict("later changes exist on this item", "revert the later changes first")
@@ -1104,7 +1157,8 @@ func planRevert(tx *store.Tx, in revertIn) (revertPlan, error) {
 	switch {
 	case p.Op == "relate" && p.Relation != nil:
 		rp.rel, rp.remove = p.Relation, !p.Remove
-	case (p.Op == "update" || p.Op == "transition" || p.Op == "decision.answer" || p.Op == "proposal.accept" || p.Op == "proposal.dismiss") && p.Before != nil:
+	case (p.Op == "update" || p.Op == "transition" || p.Op == "decision.answer" || p.Op == "proposal.accept" || p.Op == "proposal.dismiss" ||
+		p.Op == opRoutedAutonomy) && p.Before != nil:
 		rp.next = *p.Before
 		rp.next.ItemKernelState = cur.ItemKernelState // 内核字段不回退
 	default:

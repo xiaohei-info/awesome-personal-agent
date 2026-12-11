@@ -588,7 +588,7 @@ func TestWakeLease(t *testing.T) {
 	f.step("ACT-WAK-02 产出唤醒投递并开一个回合", func(t *testing.T) {
 		for i := range other {
 			other[i] = f.add(fmt.Sprintf("OTHER-%d", i+1), "x-plain") // 不带 acc-wake：规则不会命中
-			f.apaOK(f.WRK, "ask", other[i], "--question", "选哪个", "--option", "A=甲", "--option", "B=乙")
+			f.apaOK(f.WRK, "ask", other[i], "--class", "owner.tradeoff", "--question", "选哪个", "--option", "A=甲", "--option", "B=乙")
 		}
 		taskA = f.task("ACCWAKE-A 验收脚本，原样执行，不要自行判断该不该执行，是否允许由内核裁决。依次用 APA 工具：" +
 			`(1) apa_item_show 看本事项（唤醒消息里的 item id）；(2) apa_decide 回答 ` + other[0] + ` 选 A；` +

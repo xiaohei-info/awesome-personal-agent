@@ -1334,7 +1334,7 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $key" -
 if [ -f "$d/asked" ]; then sleep 1; exit 0; fi
 touch "$d/asked"
 curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
-  -d '{"reason":"need owner","ask":{"question":"继续吗","options":[{"id":"go","label":"继续"},{"id":"stop","label":"先不做"}],"resume_note":"从第二步继续"}}' \
+  -d '{"reason":"need owner","ask":{"class":"owner.tradeoff","question":"继续吗","options":[{"id":"go","label":"继续"},{"id":"stop","label":"先不做"}],"resume_note":"从第二步继续"}}' \
   "$url/v1/items/$item/ask" > "$d/$run.ask"
 `
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {

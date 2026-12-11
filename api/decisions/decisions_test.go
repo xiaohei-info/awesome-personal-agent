@@ -29,7 +29,8 @@ import (
 const (
 	ownerPW = "correct horse battery"
 	webBase = "http://apa.example"
-	askBody = `{"ask":{"question":"ship it?","options":[{"id":"A","label":"yes"},{"id":"B","label":"no","next":"dropped"}]}}`
+	askBody  = `{"ask":{"class":"owner.tradeoff","question":"ship it?","options":[{"id":"A","label":"yes"},{"id":"B","label":"no","next":"dropped"}]}}`
+	webAsk   = `{"ask":{"question":"ship it?","options":[{"id":"A","label":"yes"},{"id":"B","label":"no","next":"dropped"}]}}` // 本人写的问题：没有类别
 )
 
 var bg = context.Background()
@@ -176,11 +177,27 @@ func (e *env) get(id string) domain.Item {
 	return g.Item
 }
 
-// asked 建一个指派给 wrk1 的事项并由其 worker 凭据提出决策请求。
+// asked 建一个指派给 wrk1 的事项并由其 worker 凭据提出决策请求（本人定的类别：只限本人回答）。
 func (e *env) asked(extraItem string, wrk func(*http.Request)) string {
 	e.t.Helper()
 	id := e.item(`{"kind":"task","title":"t","phase":"open","assignee":"wrk1"` + extraItem + `}`)
-	if rec := e.do("POST", "/v1/items/"+id+"/ask", askBody, wrk); rec.Code != 200 {
+	rec := e.do("POST", "/v1/items/"+id+"/ask", askBody, wrk)
+	var out struct {
+		Routed     string `json:"routed"`
+		PersonOnly bool   `json:"person_only"`
+		Version    int64  `json:"version"`
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Routed != "asked" || !out.PersonOnly || out.Version != 2 {
+		e.t.Fatalf("ask: %d %s", rec.Code, rec.Body)
+	}
+	return id
+}
+
+// ownerAsked 建一个事项并由本人在 Web 提问（没有类别，不是只限本人回答的：档位放开的 Agent 能代答）。
+func (e *env) ownerAsked() string {
+	e.t.Helper()
+	id := e.item(`{"kind":"task","title":"t","phase":"open","assignee":"wrk1"}`)
+	if rec := e.do("POST", "/v1/items/"+id+"/ask", webAsk, e.web); rec.Code != 200 {
 		e.t.Fatalf("ask: %d %s", rec.Code, rec.Body)
 	}
 	return id
@@ -195,16 +212,26 @@ func errBody(t *testing.T, rec *httptest.ResponseRecorder) domain.Error {
 	return de
 }
 
-// flow-decision-answer：worker 提问进 needs_input；回答是二档：档位未放开的 Agent 为 23（等本人确认），
-// 放开「拍板」的 Agent 自答生效并记 agent；只认第一次回答（409）。
+// flow-decision-answer：worker 带本人定的类别提问进 needs_input，只限本人回答：卡上开没开「拍板」的 Agent 都是 20（person_only），
+// Web 本人答生效；只认第一次回答（409）。本人写的问题回答是二档：档位未放开的 Agent 为 23，放开「拍板」的 Agent 自答生效并记 agent。
 func TestAskAndDecide(t *testing.T) {
 	e := setup(t)
 	wrk, closed, open := e.token(auth.Worker, "wrk1"), e.token(auth.Delegate, ""), e.agent("agent_a", policy.DefaultCard().With(policy.GroupDecide))
-	id := e.asked("", wrk)
-	if it := e.get(id); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Question != "ship it?" {
+	person := e.asked("", wrk)
+	if it := e.get(person); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Question != "ship it?" || it.Ask.Class != domain.ClassTradeoff {
 		t.Fatalf("after ask: %+v", it)
 	}
+	for _, who := range []func(*http.Request){closed, open} {
+		rec := e.do("POST", "/v1/items/"+person+"/decide", `{"choice":"A"}`, who)
+		if de := errBody(t, rec); rec.Code != 403 || de.Code != domain.CodeWebOnly || de.Reason != "person_only" {
+			t.Fatalf("an Agent answers a person-only question = %d %s", rec.Code, rec.Body)
+		}
+	}
+	if rec := e.do("POST", "/v1/items/"+person+"/decide", `{"choice":"A"}`, e.web); rec.Code != 200 || e.get(person).Ask.Resolution.ResolvedVia != "web" {
+		t.Fatalf("owner answers = %d %s", rec.Code, rec.Body)
+	}
 
+	id := e.ownerAsked()
 	rec := e.do("POST", "/v1/items/"+id+"/decide", `{"choice":"A"}`, closed)
 	if de := errBody(t, rec); rec.Code != 403 || de.Code != domain.CodeTierClosed || de.WebURL == nil || *de.WebURL != webBase+"/items/"+id {
 		t.Fatalf("decide with tier closed = %d %s", rec.Code, rec.Body)
@@ -269,8 +296,8 @@ func TestDecideOnWebWithHeadersAndIdempotency(t *testing.T) {
 // 回答的范围与档位：observer 在钥匙范围外（4）；只整理的 Agent 是 23；本人在 Web 直接生效。
 func TestDecidePermission(t *testing.T) {
 	e := setup(t)
-	wrk, dlg, obs := e.token(auth.Worker, "wrk1"), e.agent("agent_a", policy.DefaultCard()), e.token(auth.Observer, "")
-	id := e.asked("", wrk)
+	dlg, obs := e.agent("agent_a", policy.DefaultCard()), e.token(auth.Observer, "")
+	id := e.ownerAsked()
 	if rec := e.do("POST", "/v1/items/"+id+"/decide", `{"choice":"A"}`, obs); rec.Code != 403 || errBody(t, rec).Code != domain.CodePermissionDenied {
 		t.Fatalf("observer = %d %s", rec.Code, rec.Body)
 	}

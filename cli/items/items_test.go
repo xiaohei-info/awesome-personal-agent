@@ -258,13 +258,17 @@ func TestTransitionToWaitingNeedsWaitingOn(t *testing.T) {
 }
 
 // ACT-ITEM-04：needs_input 必须有 ask；带 ask 时进入并保留问题。
+// Agent 不能经 item update 直接写新问题（它走 apa ask 按类别路由，§7.2），本人在 Web 写下的问题照常转 needs_input。
 func TestTransitionToNeedsInputNeedsAsk(t *testing.T) {
 	k := newKernel(t)
 	id := k.openItem()
 	if r := k.apa(auth.Delegate, "item", "transition", id, "--to", "needs_input", "--reason", "q"); r.code == 0 || k.phase(id) != "open" {
 		t.Fatalf("needs_input without ask must fail and keep the phase: %+v", r)
 	}
-	k.ok(auth.Delegate, "item", "update", id, "--ask", `{"question":"which one?","free_text":true}`, "--reason", "need a choice")
+	if r := k.apa(auth.Delegate, "item", "update", id, "--ask", `{"question":"which one?","free_text":true}`, "--reason", "need a choice"); r.code != domain.ExitUsage || k.item(id)["ask"] != nil {
+		t.Fatalf("an Agent writing a new ask on the item must be 2 and leave no ask: %+v", r)
+	}
+	k.own("item.update", map[string]any{"id": id, "ask": map[string]any{"question": "which one?", "free_text": true}, "reason": "need a choice"})
 	k.ok(auth.Delegate, "item", "transition", id, "--to", "needs_input", "--reason", "q")
 	it := k.item(id)
 	if it["phase"] != "needs_input" || it["ask"].(map[string]any)["question"] != "which one?" {

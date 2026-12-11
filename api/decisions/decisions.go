@@ -1,5 +1,5 @@
 // Package decisions 是决策分组的 HTTP 路由（附录 B.2，设计 §7.2、§14.4）：
-// POST /items/{id}/ask|decide|accept|dismiss。
+// POST /items/{id}/ask|decide|accept|dismiss；GET /decisions/autonomous（"替你定的"）。
 //
 // 路由里没有业务规则：写入全部映射到内核命令（decision.request、decision.answer、proposal.accept、proposal.dismiss），
 // 授权（web_only 20、初筛未返回 22、运行身份 4、代答证据）、校验与"只认第一次回答"（6）都由命令管线判定，
@@ -17,10 +17,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	kdecisions "github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 const (
@@ -42,7 +45,44 @@ func Routes(x *command.Executor, webBase string) core.RouteGroup {
 		} {
 			r.Handle(core.Route{Method: "POST", Path: "/items/{id}/" + path, Handler: h.write(cmd)})
 		}
+		r.Handle(core.Route{Method: "GET", Path: "/decisions/autonomous", Handler: h.autonomous})
 	}
+}
+
+// autonomous 是 GET /decisions/autonomous（"替你定的"，§7.2）：自治约定不问就定下的决定的摘要，最新的在前，
+// ?since（RFC 3339）&project&cursor（上一页给的 next_cursor）；正文按需经事项接口取。
+func (h *handlers) autonomous(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
+	q := r.URL.Query()
+	f := kdecisions.AutonomousFilter{Project: q.Get("project")}
+	if v := q.Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return domain.NewError(domain.CodeInvalidRequest, "since must be an RFC 3339 time", "e.g. since=2026-12-01T00:00:00Z")
+		}
+		f.Since = t
+	}
+	if v := q.Get("cursor"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			return domain.NewError(domain.CodeInvalidRequest, "cursor must be the next_cursor of the previous page", "drop it to read from the newest")
+		}
+		f.Before = n
+	}
+	var (
+		list []kdecisions.Autonomous
+		next int64
+	)
+	if err := h.x.Store().View(r.Context(), func(tx *store.Tx) (err error) {
+		list, next, err = kdecisions.ListAutonomous(tx, f)
+		return err
+	}); err != nil {
+		return err
+	}
+	out := map[string]any{"entries": list}
+	if next > 0 {
+		out["next_cursor"] = strconv.FormatInt(next, 10)
+	}
+	return core.WriteJSON(w, http.StatusOK, out)
 }
 
 type handlers struct {
@@ -93,6 +133,9 @@ func (h *handlers) write(cmd string) core.Handler {
 		if err != nil {
 			return err
 		}
-		return core.WriteJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "version": res.Version, "replayed": res.Replayed})
+		out := map[string]any{}
+		_ = json.Unmarshal(res.Value, &out) // ask 的结果带路由（routed、class、choice 等，§7.2）；其余命令只有 id
+		out["id"], out["version"], out["replayed"] = r.PathValue("id"), res.Version, res.Replayed
+		return core.WriteJSON(w, http.StatusOK, out)
 	}
 }

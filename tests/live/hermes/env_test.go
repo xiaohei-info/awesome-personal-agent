@@ -383,7 +383,7 @@ func (f *fx) add(project, title, body, tags, assignee string) string {
 func (f *fx) ask(project, title, tags, question string, opts ...string) string {
 	f.t.Helper()
 	id := f.add(project, title, "", tags, "work-host.cli")
-	args := []string{"ask", id, "--question", question}
+	args := []string{"ask", id, "--class", "owner.tradeoff", "--question", question}
 	for _, o := range opts {
 		args = append(args, "--option", o)
 	}

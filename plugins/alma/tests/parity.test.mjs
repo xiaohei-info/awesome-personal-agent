@@ -47,6 +47,7 @@ test("the toolset is Hermes' toolset: names, parameters, descriptions and argv",
     assert.deepEqual(a.parameters.required, h.parameters.required, name);
     for (const [p, spec] of Object.entries(h.parameters.properties)) {
       assert.equal(a.parameters.properties[p].type, spec.type, `${name}.${p}`);
+      if (!own.has(name)) assert.deepEqual(a.parameters.properties[p].enum, spec.enum, `${name}.${p} enum`);
       if (!own.has(name)) assert.equal(a.parameters.properties[p].description, spec.description, `${name}.${p}`);
     }
     if (!own.has(name) && name !== "apa_list_dir") assert.equal(a.description, h.description, name);

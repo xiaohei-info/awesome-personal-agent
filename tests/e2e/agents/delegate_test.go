@@ -156,10 +156,14 @@ func TestFlowDelegateRecover(t *testing.T) {
 		p8 := f.workItem("DLG8")
 		a, b := f.delegate(p8, "work-host.cli"), f.delegate(p8, "work-host.cli")
 		f.apa(f.WRK, 0, "report", a, "--outcome", "done", "--summary", "第一个完成", "--pr", "https://example.invalid/acc/pr/8")
-		f.apa(f.WRK, 0, "ask", b, "--question", "需要本人决定", "--option", "A=继续", "--option", "B=放弃")
+		f.apa(f.WRK, 0, "ask", b, "--class", "owner.tradeoff", "--question", "需要本人决定", "--option", "A=继续", "--option", "B=放弃")
 		eq(t, "一个 done 一个 needs_input 时的子事项", f.phase(b), "needs_input")
 		eq(t, "一个 done 一个 needs_input 时父事项", f.phase(p8), "waiting")
-		f.apa(f.DEL, 0, "item", "transition", b, "--to", "dropped", "--reason", "不做了")
+		// 只限本人回答的问题（§14.3）：Agent 不能绕道转阶段（20），本人在 Web 放弃它。
+		f.apa(f.DEL, 20, "item", "transition", b, "--to", "dropped", "--reason", "不做了")
+		if r := f.Web("POST", "/v1/items/"+b+"/transition", `{"to":"dropped","reason":"不做了"}`); r.Code != 200 {
+			t.Fatalf("owner drops: %d %s", r.Code, r.Body)
+		}
 		eq(t, "两者都到终态后父事项", f.phase(p8), "review")
 	})
 

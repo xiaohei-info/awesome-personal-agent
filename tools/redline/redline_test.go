@@ -315,3 +315,16 @@ func TestRetiredIdentityVariables(t *testing.T) {
 		}
 	}
 }
+
+// 问题类别的字符串只写在枚举定义处（§7.2）：别处写死字面量失败，测试文件与定义处放行。
+func TestAskClassLiteralsOnlyInDomain(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "kernel/domain/askclass.go", "package domain\nconst ClassMergeOwn = \"merge_own\"\n")
+	write(t, root, "kernel/decisions/route.go", "package decisions\nvar row = \"owner.close\"\n")
+	write(t, root, "api/x/x.go", "package x\nvar ok = \"deploy\"\n")
+	write(t, root, "cli/x/x_test.go", "package x\nvar fine = \"work.fix\"\n")
+	got := rules(t, root)
+	if !has(got, "ask-class-literal kernel/decisions/route.go") || len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+}

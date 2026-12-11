@@ -163,7 +163,7 @@ func TestFlowChainDepth(t *testing.T) {
 
 		// 经 apa ask 并在 Web 回答：不清零。
 		f.mode("summary-only", preamble+`
-$APA ask "$ITEM" --question 选哪个 --option A=甲 --option B=乙 > "$OUT/ask.out" 2>&1; rc ask
+$APA ask "$ITEM" --class owner.tradeoff --question 选哪个 --option A=甲 --option B=乙 > "$OUT/ask.out" 2>&1; rc ask
 `)
 		asked := taskChild("dep-ask")
 		d0 := f.depth(asked)

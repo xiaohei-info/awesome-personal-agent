@@ -93,7 +93,7 @@ func TagBatch(snapshot json.RawMessage, batch string) (json.RawMessage, error) {
 }
 
 var itemEvents = []string{domain.EvItemCreated, domain.EvItemUpdated, domain.EvItemPhaseChanged, domain.EvDecisionRequested, domain.EvDecisionResolved,
-	domain.EvDelegationCreated, domain.EvDelegationReported, domain.EvItemProgressAdded, domain.EvProposalAttached}
+	domain.EvDelegationCreated, domain.EvDelegationReported, domain.EvItemProgressAdded, domain.EvProposalAttached, domain.EvDecisionRouted}
 
 type folded struct {
 	items map[string]domain.Item

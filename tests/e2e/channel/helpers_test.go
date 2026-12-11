@@ -66,7 +66,7 @@ func (f *fx) decision(title string) string {
 	if err := json.Unmarshal([]byte(out), &m); err != nil || m.ID == "" {
 		f.t.Fatalf("没有返回事项 id: %v", err)
 	}
-	f.apa(f.WRK, 0, "ask", m.ID, "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
+	f.apa(f.WRK, 0, "ask", m.ID, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
 	return m.ID
 }
 

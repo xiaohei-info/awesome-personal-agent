@@ -357,7 +357,7 @@ describe("设置的分组（界面设计 §3.1）", () => {
     const sub = await screen.findByRole("navigation", { name: "设置页签" });
     expect(within(sub).getAllByRole("heading").map((h) => h.textContent)).toEqual(["日常", "Agent 与模型", "连接", "数据与安全"]);
     expect(within(sub).getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "通用", "提醒与推送", "Agent", "模型", "来源处理", "给 Agent 的说明", "提醒渠道", "笔记库", "对外接口", "登录与会话", "存储", "永久删除",
+      "通用", "提醒与推送", "Agent", "模型", "自治约定", "来源处理", "给 Agent 的说明", "提醒渠道", "笔记库", "对外接口", "登录与会话", "存储", "永久删除",
     ]);
     expect(within(sub).getByRole("link", { name: "提醒与推送" })).toHaveAttribute("aria-current", "page");
   });

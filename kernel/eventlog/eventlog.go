@@ -373,6 +373,11 @@ type Filter struct {
 	// Types 非空时只取这些类型；Skip 里的类型不取。
 	Types, Skip []string
 	Live        bool
+	// ResolvedVia 只取决定入口为它的事件（如 autonomy："替你定的"，§7.2）。
+	ResolvedVia string
+	// ItemProject keeps only events whose payload item snapshot is in this project ($.item.project of the items
+	// module's payload). It narrows rows another indexed condition (type) has already selected.
+	ItemProject string
 }
 
 // Query 返回序号大于 after、满足 f 的至多 limit 条事件，按序号升序（审计页用）。
@@ -393,10 +398,13 @@ func query(tx *store.Tx, f Filter, cursor string, bound int64, order string, lim
 		return nil, nil
 	}
 	sql, args := "SELECT "+cols+" FROM eventlog_event WHERE "+cursor, []any{bound}
-	for _, c := range []struct{ col, val string }{{"json_extract(actor, '$.principal')", f.Actor}, {"object", f.Object}, {"type", f.Type}, {"grant_id", f.Grant}, {"import_batch", f.Imported}, {"json_extract(NULLIF(basis, ''), '$.tier')", f.Tier}} {
+	for _, c := range []struct{ col, val string }{{"json_extract(actor, '$.principal')", f.Actor}, {"object", f.Object}, {"type", f.Type}, {"grant_id", f.Grant}, {"import_batch", f.Imported}, {"json_extract(NULLIF(basis, ''), '$.tier')", f.Tier}, {"resolved_via", f.ResolvedVia}} {
 		if c.val != "" {
 			sql, args = sql+" AND "+c.col+" = ?", append(args, c.val)
 		}
+	}
+	if f.ItemProject != "" {
+		sql, args = sql+" AND json_valid(payload) AND json_extract(payload, '$.item.project') = ?", append(args, f.ItemProject)
 	}
 	if f.Run != "" {
 		sql += " AND (json_extract(actor, '$.run') = ? OR (json_valid(payload) AND (json_extract(payload, '$.run_id') = ? OR json_extract(payload, '$.dispatch.run') = ?)))"
@@ -465,6 +473,35 @@ func LatestOf(tx *store.Tx, objects, types []string, flag string) (map[string]La
 		return nil
 	}, "SELECT object, MAX(seq), MAX(type = ?) FROM eventlog_event WHERE object IN (?"+strings.Repeat(", ?", len(objects)-1)+") AND type IN (?"+strings.Repeat(", ?", len(types)-1)+")"+live+" GROUP BY object", args...)
 	return out, err
+}
+
+// Reverted returns the sequence numbers that item reverts on objects undid (the reverts field the items module writes
+// into its revert events, §6.4). It reads through eventlog_event_object (revertedSQL).
+func Reverted(tx *store.Tx, objects []string) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if len(objects) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(objects))
+	for i, o := range objects {
+		args[i] = o
+	}
+	err := queryRows(tx, func(r *store.Rows) error {
+		var seq int64
+		if err := r.Scan(&seq); err != nil {
+			return err
+		}
+		out[seq] = true
+		return nil
+	}, revertedSQL(len(objects)), args...)
+	return out, err
+}
+
+// revertedSQL is Reverted's query for n objects. The unary + on type keeps the planner off eventlog_event_type: without
+// table statistics it would otherwise prefer the type index and scan every item update in the log.
+func revertedSQL(n int) string {
+	return "SELECT json_extract(payload, '$.reverts') FROM eventlog_event WHERE object IN (?" + strings.Repeat(", ?", n-1) +
+		") AND +type IN ('item.updated', 'item.phase_changed')" + live + " AND json_valid(payload) AND json_extract(payload, '$.reverts') IS NOT NULL"
 }
 
 // HasType reports whether object has an event of type typ.

@@ -1,3 +1,3 @@
 name: injection
-version: 1.3.0
-description: "All text given to harnesses (unified injection): the standing instructions at session start and the header of the user's standing rules, the material envelope, the handling categories and notes of pushes, agent notes on pushes and wake-ups, and the resume hint; registered by injection timing in kernel/inject and rendered by the kernel"
+version: 1.4.0
+description: "All text given to harnesses (unified injection): the standing instructions at session start and the autonomy policy summary, the material envelope, the handling categories and notes of pushes, agent notes on pushes and wake-ups, and the resume hint; registered by injection timing in kernel/inject and rendered by the kernel"

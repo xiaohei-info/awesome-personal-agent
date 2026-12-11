@@ -27,6 +27,8 @@ export const EXIT23 =
   'Only works if your permission card allows "decide for me" (the owner sets it in Web); every answer is shown to the owner and can be undone. ' +
   "On exit 23 do not retry: pass the group, settings_url and web_url from the error to the owner, or ask (apa_ask).";
 export const REASON = s("Short reason, recorded in the ledger event.");
+/** The ask classes the kernel accepts (domain.AskClass, §7.2); the kernel refuses any other with exit 6. */
+export const ASK_CLASSES = ["work.fix", "work.approach", "work.retry", "work.nit", "work.routine", "owner.accept.review", "owner.accept.proposal", "owner.accept.result", "owner.close", "owner.scope", "owner.tradeoff", "push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend"];
 
 const mentions = (v) => String(v || "").split(",").map((m) => m.trim()).filter(Boolean).flatMap((m) => ["--mention", m]);
 
@@ -54,14 +56,15 @@ export const CLI_TOOLS = {
       tags: s("Comma-separated tags"), assignee: s("Assignee"), reason: REASON, idempotency_key: s("Idempotency key") },
     ["kind", "title"],
     (a) => ["propose", ...flags(a, "kind", "title", "summary", "body", "priority", "project", "tags", "assignee", "reason", "idempotency_key")]],
-  apa_ask: ["Ask the owner for a decision on an item (apa ask).",
-    { id: s("Item id"), question: s("The question"),
+  apa_ask: ["Ask about an item with its class (apa ask). work.* classes are decided at once; owner.* and effect classes follow the user's autonomy policy and your card. It answers routed \"auto\" (decided: carry on with the given choice) or \"asked\" (only the user answers; do not answer it yourself). Exit 6 class_required: pass a class.",
+    { id: s("Item id"), class: { type: "string", enum: ASK_CLASSES, description: "Ask class: work.* (decided at once), owner.* or an effect (per the autonomy policy)" },
+      question: s("The question"),
       option: { type: "array", items: { type: "string" }, description: "Options, each 'id=label'" },
       next: { type: "array", items: { type: "string" }, description: "Phase after an option, each 'id=phase'" },
       recommend: s("Recommended option id"), free_text: flag("Allow a free-text answer"), deadline: s("RFC3339 deadline"),
       resume_note: s("Note for resuming after the answer"), reason: REASON },
-    ["id", "question"],
-    (a) => ["ask", a.id, ...flags(a, "question", "option", "next", "recommend", "free_text", "deadline", "resume_note", "reason")]],
+    ["id", "class", "question"],
+    (a) => ["ask", a.id, ...flags(a, "class", "question", "option", "next", "recommend", "free_text", "deadline", "resume_note", "reason")]],
   apa_executors: ["List the executors the project allows (apa executors).", { project: s("Project id") }, [],
     (a) => ["executors", ...flags(a, "project")]],
   apa_report: ["Report a result on a child item or on this run's target item (apa report). outcome=done needs pr, commit, branch or link, or the kernel refuses it; " +

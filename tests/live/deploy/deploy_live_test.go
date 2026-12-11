@@ -516,7 +516,7 @@ func TestFlowDeployExposure(t *testing.T) {
 		}
 
 		item := f.task("[APA-LIVE-TEST] 渠道不需要公网")
-		f.apa(e.WRK, 0, "ask", item, "--question", "[APA-LIVE-TEST] 选哪个方案？请在 Telegram 点选项 A（验收步骤 ACT-DPL-03）",
+		f.apa(e.WRK, 0, "ask", item, "--class", "owner.tradeoff", "--question", "[APA-LIVE-TEST] 选哪个方案？请在 Telegram 点选项 A（验收步骤 ACT-DPL-03）",
 			"--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
 		db := func() (state, ref string) {
 			d, err := sql.Open("sqlite", "file:"+filepath.Join(e.Home, "ledger.db")+"?mode=ro")

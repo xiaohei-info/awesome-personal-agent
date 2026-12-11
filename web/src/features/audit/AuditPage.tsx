@@ -11,6 +11,7 @@ import { useLabel, Val } from "../../app/values";
 import { EVENT, EVENT_INTERNAL } from "../../app/ids";
 import { near, useWho, What, type TraceEntry } from "../trace/Trace";
 import { ExecutorLink } from "../executors/RunBits";
+import { AutonomousList } from "./Autonomous";
 import { strings } from "./strings";
 
 // 诊断 › 操作记录（界面设计 §9.10，主文档 §15.3）：GET /v1/audit/activity 的一页，最新的在前。
@@ -29,7 +30,7 @@ export interface Activity extends TraceEntry {
 interface Page { entries: Activity[]; before?: number }
 interface Filter { view: string; agent: string; actor: string; object: string; type: string; run: string }
 const EMPTY: Filter = { view: "", agent: "", actor: "", object: "", type: "", run: "" };
-const VIEWS = ["", "agents", "rules", "rejected"];
+const VIEWS = ["", "agents", "rules", "rejected", "autonomy"];
 const PAGE = 50;
 const OWNER = "owner";
 const PROXY_KINDS = new Set(["accepted", "dismissed", "attach_to"]);
@@ -187,7 +188,8 @@ export function AuditPage() {
       setError(e);
     }
   }, [api, key]);
-  useEffect(() => { setDraft(JSON.parse(key)); void load(0); }, [load, key]);
+  const autonomy = applied.view === "autonomy"; // 替你定的：另一份数据（GET /decisions/autonomous），不走操作记录的筛选
+  useEffect(() => { setDraft(JSON.parse(key)); if (!autonomy) void load(0); }, [load, key, autonomy]);
 
   const apply = (f: Filter) => {
     setDone(null);
@@ -219,6 +221,8 @@ export function AuditPage() {
         ))}
       </div>
       {t.viewHint[applied.view || "all"] && <p className="sub">{t.viewHint[applied.view || "all"]}</p>}
+      {autonomy && <AutonomousList />}
+      {!autonomy && (<>
       <form className="panel inline" onSubmit={submit}>
         <label>
           {t.agent}
@@ -275,6 +279,7 @@ export function AuditPage() {
       {rows && !rows.length && <EmptyState title={t.empty} />}
       {rows && rows.length > 0 && <ActivityList rows={rows} label={t.events} onChanged={() => void load(0)} />}
       {rows && before > 0 && <button type="button" onClick={() => void load(before)}>{t.more}</button>}
+      </>)}
     </main>
   );
 }

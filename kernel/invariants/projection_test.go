@@ -28,7 +28,7 @@ func TestProjectionRebuildFromEventsMatchesAllFields(t *testing.T) {
 
 	e.newItem(t, map[string]any{"project": p.ID, "assignee": "owner"})
 	id := e.newItem(t, nil)
-	e.must(t, worker, "decision.request", map[string]any{"id": id, "ask": ask(nil)})
+	e.must(t, worker, "decision.request", map[string]any{"id": id, "ask": ask(map[string]any{"class": domain.ClassTradeoff})})
 	asked := e.get(t, id)
 	if asked.Ask == nil {
 		t.Fatal("decision request not recorded")

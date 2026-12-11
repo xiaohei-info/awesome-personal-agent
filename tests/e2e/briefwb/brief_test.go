@@ -200,7 +200,7 @@ func (f *fx) reminded(id string) int {
 func (f *fx) askItem(mark string) string {
 	f.t.Helper()
 	id := f.addItem("--title", "待决策 "+mark, "--phase", "open", "--assignee", "work-host.cli", "--project", f.Projects["acc-work"])
-	f.apa(f.WRK, 0, "ask", id, "--question", "选哪个方案 "+mark, "--option", "A=方案A", "--option", "B=方案B")
+	f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", "选哪个方案 "+mark, "--option", "A=方案A", "--option", "B=方案B")
 	return id
 }
 

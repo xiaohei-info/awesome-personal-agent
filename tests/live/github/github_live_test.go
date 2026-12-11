@@ -371,7 +371,7 @@ func TestFlowSourceGitHub(t *testing.T) {
 		if p := str(l.item(acceptedItem), "phase"); p != "open" {
 			t.Fatalf("接受后应为 open，实际 %s", p)
 		}
-		r := l.Apa(l.DEL, "", "ask", acceptedItem, "--evidence", "请本人决定", "--question", "这个 Issue 先处理哪部分", "--option", "A=先排查", "--option", "B=先回复", "--next", "A=done", "--recommend", "A", "--free-text")
+		r := l.Apa(l.DEL, "", "ask", acceptedItem, "--evidence", "请本人决定", "--class", "owner.tradeoff", "--question", "这个 Issue 先处理哪部分", "--option", "A=先排查", "--option", "B=先回复", "--next", "A=done", "--recommend", "A", "--free-text")
 		if r.Code != 0 {
 			t.Fatalf("apa ask: %d %s %s", r.Code, r.Stdout, r.Stderr)
 		}

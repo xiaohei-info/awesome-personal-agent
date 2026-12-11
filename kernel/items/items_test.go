@@ -1377,3 +1377,87 @@ func TestEditEventLeavesUnchangedBodyOutOfBefore(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+// An Agent puts a question to the owner only through decision.request (§7.2, §14.3): item.create and item.update must
+// not write a new ask (it would reach the owner unrouted and, without a class, be answerable by the Agent itself), and
+// an unknown ask class is refused on every path (6, class_required). The kernel and the owner on the Web still write
+// asks directly; an Agent may reword the open question it already has.
+func TestAgentCannotWriteANewAskOnTheItem(t *testing.T) {
+	e := setup(t)
+	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupDecide))
+	system := command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:test", Via: domain.ViaClock}, Level: authz.LevelDelegate}
+	q := func(extra map[string]any) map[string]any {
+		a := map[string]any{"question": "which?", "options": []map[string]any{{"id": "a", "label": "A"}, {"id": "b", "label": "B"}}}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return a
+	}
+	refused := func(what string, err error, code int, reason string) {
+		t.Helper()
+		var de *domain.Error
+		if !errors.As(err, &de) || de.ExitCode() != code || de.Reason != reason || (code == domain.ExitUsage && !strings.Contains(de.Why, "decision.request")) {
+			t.Fatalf("%s: want exit %d %q, got %v", what, code, reason, err)
+		}
+	}
+
+	// item.create: no class, or an unknown one, never lands as a needs_input question from an Agent.
+	n := len(e.events(t))
+	_, err := e.do(delegate, "item.create", map[string]any{"kind": "task", "title": "x", "phase": "needs_input", "assignee": "dlg", "ask": q(nil)})
+	refused("agent create needs_input without class", err, domain.ExitUsage, "")
+	_, err = e.do(delegate, "item.create", map[string]any{"kind": "task", "title": "x", "phase": "open", "assignee": "dlg", "ask": q(map[string]any{"class": "owner.tradeoff"})})
+	refused("agent create with a class", err, domain.ExitUsage, "")
+	_, err = e.do(delegate, "item.create", map[string]any{"kind": "task", "title": "x", "phase": "needs_input", "assignee": "dlg", "ask": q(map[string]any{"class": "bogus.class"})})
+	refused("agent create with an unknown class", err, domain.ExitConflict, domain.ReasonClassRequired)
+	_, err = e.do(owner, "item.create", map[string]any{"kind": "task", "title": "x", "phase": "needs_input", "ask": q(map[string]any{"class": "bogus.class"})})
+	refused("owner create with an unknown class", err, domain.ExitConflict, domain.ReasonClassRequired)
+	for _, ev := range e.events(t)[n:] {
+		if ev.Type == domain.EvItemCreated {
+			t.Fatalf("a refused create left an item: %+v", ev)
+		}
+	}
+
+	// item.update: an Agent cannot add an ask, replace an answered one, or set an unknown class; the item is unchanged.
+	id := e.create(t, owner, map[string]any{"phase": "open", "assignee": "dlg"})
+	_, err = e.do(delegate, "item.update", map[string]any{"id": id, "ask": q(nil)})
+	refused("agent adds an ask", err, domain.ExitUsage, "")
+	_, err = e.do(delegate, "item.update", map[string]any{"id": id, "ask": q(map[string]any{"class": "bogus.class"})})
+	refused("agent adds an ask with an unknown class", err, domain.ExitConflict, domain.ReasonClassRequired)
+	if it := e.get(t, id); it.Ask != nil || it.Phase != domain.PhaseOpen {
+		t.Fatalf("refused updates changed the item: %+v", it)
+	}
+	if _, err := e.do(delegate, "item.transition", map[string]any{"id": id, "to": "needs_input", "reason": "ask"}); err == nil {
+		t.Fatal("needs_input without an ask")
+	}
+
+	// The owner on the Web and the kernel write asks directly; an Agent may reword the open question it was given.
+	e.must(t, owner, "item.update", map[string]any{"id": id, "ask": q(nil)})
+	_, err = e.do(owner, "item.update", map[string]any{"id": id, "ask": q(map[string]any{"class": "bogus.class"})})
+	refused("owner sets an unknown class", err, domain.ExitConflict, domain.ReasonClassRequired)
+	e.must(t, delegate, "item.update", map[string]any{"id": id, "ask": q(map[string]any{"question": "which one, exactly?"})})
+	e.must(t, delegate, "item.transition", map[string]any{"id": id, "to": "needs_input", "reason": "ask"})
+	if it := e.get(t, id); it.Phase != domain.PhaseNeedsInput || it.Ask.Question != "which one, exactly?" {
+		t.Fatalf("owner-written question: %+v", it)
+	}
+	sys := e.create(t, system, map[string]any{"phase": "needs_input", "ask": q(nil)})
+	if it := e.get(t, sys); it.Phase != domain.PhaseNeedsInput || it.Ask == nil {
+		t.Fatalf("kernel-written question: %+v", it)
+	}
+
+	// An answered question is not reopened by rewriting it: that is a new question.
+	e.must(t, system, "item.update", map[string]any{"id": sys, "ask": q(map[string]any{"question": "answered?"})})
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, _, _, err := Revise(tx, sys, "decision.answer", e.now, func(it *domain.Item) error {
+			it.Ask.Resolution = &domain.Resolution{Choice: "a", ResolvedVia: "web", AnsweredBy: "owner", ResolvedAt: e.now}
+			it.Phase = domain.PhaseOpen
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.must(t, owner, "item.update", map[string]any{"id": sys, "assignee": "dlg"})
+	_, err = e.do(delegate, "item.update", map[string]any{"id": sys, "ask": q(map[string]any{"question": "a new one"})})
+	refused("agent replaces an answered ask", err, domain.ExitUsage, "")
+	e.verify(t)
+}

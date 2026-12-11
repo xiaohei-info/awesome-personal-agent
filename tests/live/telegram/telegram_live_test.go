@@ -197,7 +197,7 @@ func (f *fx) task(title string, tags ...string) string {
 
 func (f *fx) ask(id, question string) {
 	f.t.Helper()
-	f.apa(f.WRK, 0, "ask", id, "--question", question, "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
+	f.apa(f.WRK, 0, "ask", id, "--class", "owner.tradeoff", "--question", question, "--option", "A=方案A", "--option", "B=方案B", "--recommend", "A")
 }
 
 func (f *fx) item(id string) map[string]any {

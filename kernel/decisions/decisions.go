@@ -20,17 +20,22 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // 决定入口（Resolution.ResolvedVia，§6.3）：web 是本人在 Web；agent 是档位放开的 Agent 替本人答；渠道回答记渠道名。
 // chat（凭本人原话代答）、timeout（超时默认）、grant（授权单）是旧模型的取值，不再产生，只为读旧记录保留。
+// autonomy 是自治约定自动定下的（§7.2，进"替你定的"、可撤回）；work 是工作内类别当场定下的（不进"替你定的"）。
 const (
-	ViaWeb     = "web"
-	ViaAgent   = "agent"
-	ViaChat    = "chat"
-	ViaTimeout = "timeout"
-	ViaGrant   = domain.ResolvedViaGrant
+	ViaWeb      = "web"
+	ViaAgent    = "agent"
+	ViaAutonomy = "autonomy"
+	ViaWork     = "work"
+	ViaChat     = "chat"
+	ViaTimeout  = "timeout"
+	ViaGrant    = domain.ResolvedViaGrant
 )
 
 func invalid(why string) error {
@@ -138,6 +143,9 @@ func request() command.Spec {
 			if err != nil {
 				return err
 			}
+			if v.Ask.Class != "" && !v.Ask.Class.Valid() {
+				return classRequired("ask.class " + string(v.Ask.Class) + " is not an ask class")
+			}
 			switch it.Phase {
 			case domain.PhaseOpen, domain.PhaseWaiting, domain.PhaseReview: // 待验收时也能问：问题比"等你验收"更具体
 			case domain.PhaseNeedsInput:
@@ -149,29 +157,146 @@ func request() command.Spec {
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
-			if (v.Ask.Code != "" || v.Ask.Params != nil) && c.Caller.Actor.Type != domain.ActorSystem && c.Caller.Level != authz.LevelWeb {
+			agent := c.Caller.Actor.Type != domain.ActorSystem && c.Caller.Level != authz.LevelWeb
+			if (v.Ask.Code != "" || v.Ask.Params != nil) && agent {
 				return nil, invalid("ask.code and ask.params are written by the kernel only")
 			}
-			_, it, snap, err := items.Revise(c.Tx, v.ID, "decision.request", c.Now(), func(it *domain.Item) error {
-				it.Ask = &domain.Ask{AskInput: v.Ask}
-				it.Phase, it.WaitingOn = domain.PhaseNeedsInput, nil
-				return nil
-			})
+			if v.Ask.Class == "" {
+				if agent { // 一次切换，不设兼容路径（§7.2）：旧插件不带类别一律 6
+					return nil, classRequired("ask.class is required: every question an Agent writes carries its ask class")
+				}
+				return askOwner(c, v, Routed{Routed: RoutedAsked, Phase: domain.PhaseNeedsInput})
+			}
+			r, err := route(c, v, agent)
 			if err != nil {
 				return nil, err
 			}
-			if err := cancelTimer(c.Tx, it.ID); err != nil {
-				return nil, err
+			if r.Routed == RoutedAsked {
+				return askOwner(c, v, r)
 			}
-			_, err = c.Emit(domain.Event{Type: domain.EvDecisionRequested, Object: it.ID, Reason: reasonOr(v.Reason, "decision requested"), Payload: snap})
-			return ref{it.ID}, err
+			return settleRouted(c, v, r)
 		}}
+}
+
+// classRequired 是缺类别或类别未知（§7.2）：退出码 6，原因 class_required。
+func classRequired(why string) error { return domain.ClassRequired(why) }
+
+// route 按类别判定这道题去哪（§7.2）：读当前策略、事项所在项目的覆盖与调用者所属 Agent 的权限卡；Web 本人与内核不经权限卡这一层。
+func route(c *command.Ctx, v requestIn, agent bool) (Routed, error) {
+	pv, pol, err := policy.Current(c.Tx)
+	if err != nil {
+		return Routed{}, err
+	}
+	it, err := items.Get(c.Tx, v.ID)
+	if err != nil {
+		return Routed{}, err
+	}
+	s := Scope{Project: it.Project, Now: c.Now(), PolicyVersion: pv}
+	if it.Project != "" {
+		p, err := projects.Get(c.Tx, it.Project)
+		var de *domain.Error
+		switch {
+		case err == nil:
+			s.ProjectRows = p.Autonomy
+		case !(errors.As(err, &de) && de.Code == domain.CodeNotFound):
+			return Routed{}, err
+		}
+	}
+	if agent {
+		card := pol.Card(c.Caller.Agent())
+		s.Card = &card
+	}
+	return Route(v.Ask, pol, s), nil
+}
+
+// askResult 是 decision.request 的结果：事项 id 加路由结果（§7.2）。
+type askResult struct {
+	ID string `json:"id"`
+	Routed
+}
+
+// askOwner 把问题交给本人：事项转 needs_input，记 decision.requested。
+func askOwner(c *command.Ctx, v requestIn, r Routed) (any, error) {
+	_, it, snap, err := items.Revise(c.Tx, v.ID, "decision.request", c.Now(), func(it *domain.Item) error {
+		it.Ask = &domain.Ask{AskInput: v.Ask}
+		it.Phase, it.WaitingOn = domain.PhaseNeedsInput, nil
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := cancelTimer(c.Tx, it.ID); err != nil {
+		return nil, err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvDecisionRequested, Object: it.ID, Reason: reasonOr(v.Reason, "decision requested"), Payload: snap})
+	return askResult{ID: it.ID, Routed: r}, err
+}
+
+// Ops of decision.routed snapshots: an automatic row (revertible with item.revert; before is the question as it would
+// have been put to the owner, so reverting turns it into a question for the owner, §7.2) and a work-internal class
+// (the item is unchanged).
+const (
+	OpRoutedAutonomy = "decision.autonomy"
+	OpRoutedWork     = "decision.work"
+)
+
+// settleRouted 落下当场定下的题（§7.2）：工作内类别不改事项；自治约定自动的那一行写下结果（resolved_via: autonomy）并按选项转阶段。
+// 都记一条 decision.routed（载荷是事项快照加 routed）。
+func settleRouted(c *command.Ctx, v requestIn, r Routed) (any, error) {
+	op := OpRoutedWork
+	if r.Via == ViaAutonomy {
+		op = OpRoutedAutonomy
+	}
+	before, it, snap, err := items.Revise(c.Tx, v.ID, op, c.Now(), func(it *domain.Item) error {
+		if r.Via == ViaWork {
+			return nil
+		}
+		next := domain.PhaseOpen
+		for _, o := range v.Ask.Options {
+			if o.ID == r.Choice {
+				next = o.NextPhase()
+			}
+		}
+		res := domain.Resolution{Choice: r.Choice, ResolvedVia: ViaAutonomy, AnsweredBy: ViaAutonomy, ResolvedAt: c.Now()}
+		it.Ask = &domain.Ask{AskInput: v.Ask, Resolution: &res}
+		if next != it.Phase {
+			it.Phase, it.WaitingOn = next, nil
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if r.Via == ViaAutonomy { // before is the question as it would have been put to the owner: reverting asks the owner
+		pending := before
+		pending.Ask, pending.Phase, pending.WaitingOn = &domain.Ask{AskInput: v.Ask}, domain.PhaseNeedsInput, nil
+		if snap, err = items.Snapshot(op, pending, it); err != nil {
+			return nil, err
+		}
+	}
+	var p map[string]json.RawMessage
+	if err := json.Unmarshal(snap, &p); err != nil {
+		return nil, err
+	}
+	if p["routed"], err = json.Marshal(r); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvDecisionRouted, Object: it.ID, Reason: reasonOr(v.Reason, "decided by ask class "+string(r.Class)),
+		Payload: payload, ResolvedVia: r.Via})
+	return askResult{ID: it.ID, Routed: r}, err
 }
 
 // checkAsk 校验决策请求自身：问题、选项、推荐与下一阶段。问题只有本人或档位放开的 Agent 能答，没有超时默认。
 func checkAsk(a domain.AskInput, it domain.Item) error {
 	if e := domain.CheckAsk(a); e != nil { // 问题的最小语义：至少两个真实选项或允许写别的想法（§6.14 第 20 条）
 		return e
+	}
+	if a.Class.Work() && len(a.Options) == 0 { // a work-internal class is always decided by an option, never asked (§7.2)
+		return invalid("a work-internal ask class needs options: it is decided at once with the recommended option, else the first")
 	}
 	ids := map[string]bool{}
 	for _, o := range a.Options {
@@ -203,6 +328,13 @@ func answer() command.Spec {
 		return v, decode(in, &v)
 	}
 	return command.Spec{Name: "decision.answer", Action: authz.ActionAnswerDecision, Group: authz.GroupDecide, Page: "/decisions",
+		// 路由给本人的问题只限本人回答（§14.3）：Agent 一律 20（person_only），先于权限卡判定；Web 本人不要求再输口令。
+		Actions: func(tx *store.Tx, _ command.Caller, o authz.Object, _ json.RawMessage) []authz.Action {
+			if it, err := items.Get(tx, o.ID); err == nil && it.Ask != nil && it.Ask.PersonOnly() {
+				return []authz.Action{authz.ActionPersonOnly, authz.ActionAnswerDecision}
+			}
+			return []authz.Action{authz.ActionAnswerDecision}
+		},
 		GroupFor: func(tx *store.Tx, _ command.Caller, o authz.Object, _ json.RawMessage) (authz.Group, error) {
 			it, err := items.Get(tx, o.ID)
 			if err == nil && it.Ask != nil && it.Ask.Code == domain.AskAgentsMDDrift {

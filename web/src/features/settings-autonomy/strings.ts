@@ -1,0 +1,63 @@
+import type { Dict } from "../../app/i18n";
+import { shared } from "../../app/strings";
+
+// 设置 › 自治约定（§7.2，决定 138）：预设、16 行与补充说明。只决定问不问你，不放宽 Agent 的权限卡。
+const zh = {
+  ...shared.zh,
+  title: "自治约定",
+  lede: "哪些事不问你就定，哪些先问你。不放宽 Agent 的权限卡，定下的都可撤回。",
+  summary: (preset: string) => `当前：${preset}`,
+  preset: { ask_me: "先问我", routine: "常规自动", full: "全自动" } as Record<string, string>,
+  presetTitle: "预设",
+  presetHint: "先选一套，再逐行调整；切换预设会改掉没单独设置的行",
+  groups: { decision: "替我拍板", effect: "对外效果" } as Record<string, string>,
+  value: { auto: "自动", owner: "本人定" } as Record<string, string>,
+  fromPreset: "来自预设",
+  override: "已单独设置",
+  backToPreset: "恢复预设",
+  cardClosed: (names: string) => `对这些 Agent 生效为本人定：${names}（权限卡没开「替我拍板」）`,
+  projects: (n: number) => `${n} 个项目单独设置`,
+  supplementTitle: "补充说明",
+  supplementHint: "做事的要求，原样转给 Agent；不是替你拍板的依据",
+  tooLong: (max: number) => `补充说明最多 ${max} 个字`,
+  diff: (n: number) => `有 ${n} 行会变`,
+  supplementChanged: "补充说明有改动",
+  presetChanges: (rows: string) => `切换预设会改：${rows}`,
+  nothing: "没有改动",
+  save: "保存",
+  saving: "正在保存……",
+  saved: (v: number) => `已保存，策略版本 ${v}`,
+  reset: "放弃改动",
+  listSep: "、",
+};
+
+const en: typeof zh = {
+  ...shared.en,
+  title: "Autonomy policy",
+  lede: "What is settled without asking you, and what asks you first. It never widens an Agent's card; all of it can be reverted.",
+  summary: (preset) => `Now: ${preset}`,
+  preset: { ask_me: "Ask me first", routine: "Routine auto", full: "Full auto" },
+  presetTitle: "Preset",
+  presetHint: "Pick one, then adjust rows; switching the preset changes the rows not set separately",
+  groups: { decision: "Decide for me", effect: "Outward effects" },
+  value: { auto: "Auto", owner: "Ask me" },
+  fromPreset: "From the preset",
+  override: "Set separately",
+  backToPreset: "Back to the preset",
+  cardClosed: (names) => `Asks you for these Agents: ${names} (Decide for me is not allowed on their permission card)`,
+  projects: (n) => `${n} project${n === 1 ? "" : "s"} set it separately`,
+  supplementTitle: "Supplement",
+  supplementHint: "How to do the work, passed on to Agents as written; never a basis for deciding for you",
+  tooLong: (max) => `The supplement takes at most ${max} characters`,
+  diff: (n) => `${n} row${n === 1 ? "" : "s"} will change`,
+  supplementChanged: "The supplement changed",
+  presetChanges: (rows) => `Switching the preset changes: ${rows}`,
+  nothing: "No changes",
+  save: "Save",
+  saving: "Saving…",
+  saved: (v) => `Saved, policy version ${v}`,
+  reset: "Discard changes",
+  listSep: ", ",
+};
+
+export const strings: Dict<typeof zh> = { zh, en };

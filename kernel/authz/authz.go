@@ -47,7 +47,15 @@ const (
 	ActionMoveIntoProject Action = "move_into_project"
 	ActionRuleCreateChild Action = "rule_create_child"
 	ActionRunnerTask      Action = "runner_task"
+	// ActionPersonOnly is attached on top of a command's group (§14.3, W29): only the owner in person passes. Any Agent
+	// gets exit code 20 (reason person_only) whatever its card says; the owner on the Web passes without re-entering the
+	// password (it decides who presses the button, not a configuration change); paired-channel answerers answer through
+	// channel.answer, which does not carry it.
+	ActionPersonOnly Action = "person_only"
 )
+
+// ReasonPersonOnly is the reason of the exit code 20 that ActionPersonOnly gives.
+const ReasonPersonOnly = "person_only"
 
 // Group 是命令所属的组（§14.3）：权限卡上的十组，加只有本人与系统内部。零值无效：每条命令必须登记一组。
 type Group string
@@ -188,6 +196,13 @@ func Decide(p policy.Policy, r Request) Decision {
 	}
 	if r.Action == ActionChannelAnswer {
 		return decideChannel(p, r)
+	}
+	if r.Action == ActionPersonOnly {
+		if r.Level == LevelWeb {
+			return allow
+		}
+		return reject(domain.CodeWebOnly, ReasonPersonOnly, "only the owner answers this, in person; no permission card opens it to an Agent",
+			"give the Web link to the owner and stop; do not retry", pick(r.Page, r.WebURL))
 	}
 	if r.Group == "" {
 		return reject(domain.CodeInvalidRequest, "", "command has no group", "report this as a kernel bug", "")

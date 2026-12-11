@@ -148,7 +148,8 @@ func (e *env) item(extra map[string]any) string {
 
 func (e *env) ask(item string, extra map[string]any) {
 	e.t.Helper()
-	a := map[string]any{"question": "ship it?", "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}
+	a := map[string]any{"question": "ship it?", "options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}},
+		"class": domain.ClassTradeoff} // 本人定的类别：问题交给本人（§7.2）
 	for k, v := range extra {
 		a[k] = v
 	}
@@ -1083,7 +1084,10 @@ func TestAgentAnswerPushesWhatItAnswered(t *testing.T) {
 	e.policy(func(p *policy.Policy) {
 		p.AgentCards = map[string]policy.Card{"ag": policy.DefaultCard().With(policy.GroupDecide)}
 	})
-	id := e.asked(nil)
+	// 本人在 Web 写的问题（没有类别，不是只限本人回答的）：Agent 才能代答（§14.3）。
+	id := e.item(nil)
+	e.do(owner, "decision.request", map[string]any{"id": id, "ask": map[string]any{"question": "ship it?",
+		"options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}})
 	if d := e.claim("channel:chan"); d == nil || d.Class != domain.DeliveryDecision {
 		t.Fatalf("question card first: %+v", d)
 	}

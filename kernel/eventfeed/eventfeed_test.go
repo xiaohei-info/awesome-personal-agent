@@ -219,7 +219,7 @@ func TestTitleFromRealModulePayloads(t *testing.T) {
 	do(owner, "project.update", map[string]any{"id": prj, "name": "项目乙"})
 	id := idOf(t, do(owner, "item.create", map[string]any{"kind": "task", "title": "事项甲", "assignee": "wrk", "phase": "open"}), "id")
 	do(owner, "item.update", map[string]any{"id": id, "title": "事项乙"})
-	do(worker, "decision.request", map[string]any{"id": id, "ask": map[string]any{"question": "ship it?",
+	do(worker, "decision.request", map[string]any{"id": id, "ask": map[string]any{"question": "ship it?", "class": domain.ClassTradeoff,
 		"options": []map[string]any{{"id": "A", "label": "yes"}, {"id": "B", "label": "no"}}}})
 	do(owner, "decision.answer", map[string]any{"id": id, "choice": "A"})
 	do(owner, "item.transition", map[string]any{"id": id, "to": "done", "reason": "shipped"})

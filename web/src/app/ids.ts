@@ -141,7 +141,19 @@ export type RunFault = (typeof RUN_FAULT)[number];
 export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed"] as const;
 export type NoticeCode = (typeof NOTICE_CODE)[number];
 /** Rejection reasons: kernel/domain/errors.go Reason* (the reason of error bodies and rejection records): authorization (design §14.3; reauth_required means a Web session has not re-entered the password for a hard-line command), chain depth (§14.9) and another object on the owner's item (§9.4). */
-export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object"] as const;
+export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object",
+  // 自治约定（§7.2、§14.3，决定 138）：只限本人回答（authz.ReasonPersonOnly）、缺类别（decisions.ReasonClassRequired）、Agent 放宽一行
+  "person_only", "class_required", "autonomy_loosen"] as const;
+/** 问题类别：kernel/domain/askclass.go AskClass（§7.2）。前 5 个是工作内类别，后 16 个是自治约定的行（6 个替我拍板、10 个对外效果）。 */
+export const ASK_CLASS = [
+  "work.fix", "work.approach", "work.retry", "work.nit", "work.routine",
+  "owner.accept.review", "owner.accept.proposal", "owner.accept.result", "owner.close", "owner.scope", "owner.tradeoff",
+  "push_branch", "merge_own", "merge_external", "deploy", "release", "notify_external", "send_as_owner", "config_change", "delete_data", "spend",
+] as const;
+export type AskClass = (typeof ASK_CLASS)[number];
+/** 自治约定的两组行，按面板顺序。 */
+export const DECISION_ROWS = ASK_CLASS.slice(5, 11);
+export const EFFECT_ROWS = ASK_CLASS.slice(11);
 export const REAUTH = "reauth_required";
 /** api/core ReasonCSRFInvalid：手里的 CSRF 令牌过时 */
 export const CSRF_INVALID = "csrf_invalid";
@@ -162,7 +174,7 @@ export const EVENT = [
   "item.created", "item.updated", "item.phase_changed", "item.deadline_passed", "item.progress_added", "proposal.attached", "import.completed",
   "decision.requested", "decision.resolved", "delegation.created", "delegation.reported", "command.rejected",
   "material.revised", "material.revision_proposed", "guideline.activated", "project.updated", "project.allowed_executors_changed",
-  "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished", "run.stopped", "run.steered", "run.steer_delivered", "run.reattached",
+  "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished", "run.stopped", "run.steered", "run.steer_delivered", "run.reattached", "decision.routed",
   "source.failed", "health.alert", "inbound.capture_failed", "auth.login", "auth.login_locked", "auth.password_changed", "auth.session_revoked", "authz.switched", "proposal.batch_handled", "proposal.batch_undone",
 ] as const;
 /** 内部审计事件类型（各模块写入，不在对外清单里；查不到的显示原值） */

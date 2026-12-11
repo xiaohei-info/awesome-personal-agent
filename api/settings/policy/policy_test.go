@@ -22,6 +22,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
 	kpolicy "github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	_ "modernc.org/sqlite"
 )
@@ -43,7 +44,7 @@ type env struct {
 func setup(t *testing.T, extra ...core.RouteGroup) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, kpolicy.Module, command.Module, core.Module, direct.Module, items.Module, executors.Module, instances.Module, proc.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, kpolicy.Module, command.Module, core.Module, direct.Module, items.Module, executors.Module, instances.Module, proc.Module, projects.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
