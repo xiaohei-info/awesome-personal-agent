@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -92,6 +93,30 @@ func TestCloseByEvidenceKeepsProposalAndReview(t *testing.T) {
 		t.Fatalf("keep after revert moved the proposal to %s", got)
 	}
 	e.verify(t)
+}
+
+// Review Nit #1: when the owner answers "close" on the close-by-evidence question (decision.answer, default reason
+// "decision answered"), the closure fingerprint keeps the question's close reason code.
+func TestCloseByEvidenceAnsweredKeepsReasonOnFingerprint(t *testing.T) {
+	e := setup(t)
+	items.RegisterClosures(e.x, func(*store.Tx, string) ([]items.SubjectKey, error) {
+		return []items.SubjectKey{{Domain: "gh", Key: "o/r#7", Version: "sha1"}}, nil
+	})
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetAskMe}, map[string]policy.Card{"agent_wrk": policy.DefaultCard()})
+	id := e.item(t, map[string]any{"assignee": "wrk"})
+	e.must(t, worker, CmdClose, "", map[string]any{"id": id, "to": "dropped", "reason": "superseded", "evidence": []string{"pr:o/r#8"}})
+	e.must(t, owner, "decision.answer", "", map[string]any{"id": id, "choice": "close"})
+	var c items.Closure
+	var ok bool
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		c, ok, err = items.RecentClosure(tx, "gh", "o/r#7", "sha1", t0.Add(-time.Hour))
+		return
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !ok || c.Item != id || c.Outcome != string(domain.PhaseDropped) || c.Reason != "superseded" {
+		t.Fatalf("fingerprint %+v (found %v), want reason superseded", c, ok)
+	}
 }
 
 func TestCloseByEvidenceValidates(t *testing.T) {

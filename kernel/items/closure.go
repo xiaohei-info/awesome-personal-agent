@@ -2,6 +2,7 @@ package items
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,18 +81,25 @@ func RegisterClosures(x *command.Executor, versions SubjectVersions) {
 				}
 				return err
 			}
-			reason := ""
-			for _, r := range CloseReasons {
-				if e.Reason == r {
-					reason = r
-				}
-			}
-			if err := recordClosure(c.Tx, versions, it, reason, c.Now()); err != nil {
+			if err := recordClosure(c.Tx, versions, it, closeReason(e, it), c.Now()); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// closeReason is the close reason code of the event that ended the item: its own reason when that is a code, else,
+// when the owner's answer to a close-by-evidence question ended it (decision.resolved, whose reason defaults to
+// "decision answered"), the reason code the question carries.
+func closeReason(e domain.Event, it domain.Item) string {
+	if slices.Contains(CloseReasons, e.Reason) {
+		return e.Reason
+	}
+	if a := it.Ask; e.Type == domain.EvDecisionResolved && a != nil && a.Code == domain.AskCloseEvidence && slices.Contains(CloseReasons, a.Params["reason"]) {
+		return a.Params["reason"]
+	}
+	return ""
 }
 
 func recordClosure(tx *store.Tx, versions SubjectVersions, it domain.Item, reason string, at time.Time) error {
