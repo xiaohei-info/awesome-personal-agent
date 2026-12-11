@@ -158,7 +158,11 @@ func base(ev domain.Event, command string) RuleChange {
 	return rc
 }
 
-// policyChange：只看改到的 3a 段；前值取 payload.previous 那一版，后值取这一版。没有 3a 段的不进清单。
+// autonomySection 是自治约定的策略段（§7.2）：它不属 3a，但每次改动（含升级时的一次迁移与问题卡上的"以后同类按推荐办"）
+// 都列进清单，只读，撤不回（回自治约定页改）。
+const autonomySection = "autonomy"
+
+// policyChange：只看改到的 3a 段与自治约定；前值取 payload.previous 那一版，后值取这一版。没有 3a 段的不进清单。
 func policyChange(tx *store.Tx, ev domain.Event) (RuleChange, bool, error) {
 	var p struct {
 		Version  int      `json:"version"`
@@ -170,7 +174,7 @@ func policyChange(tx *store.Tx, ev domain.Event) (RuleChange, bool, error) {
 	}
 	var keys []string
 	for _, k := range p.Sections {
-		if slices.Contains(policy.RulesSections, k) {
+		if slices.Contains(policy.RulesSections, k) || k == autonomySection {
 			keys = append(keys, k)
 		}
 	}
@@ -214,6 +218,9 @@ func policyChange(tx *store.Tx, ev domain.Event) (RuleChange, bool, error) {
 		if string(now[k]) != string(after[k]) {
 			rc.Revert = RevertState{Why: RevertSuperseded}
 		}
+	}
+	if slices.Contains(keys, autonomySection) { // 只有本人在自治约定页改：撤回这一路属"改日常规则与提醒"，不能让它改自治约定
+		rc.Revert = RevertState{Why: RevertNotPossible}
 	}
 	return rc, true, nil
 }
