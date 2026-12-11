@@ -225,6 +225,122 @@ func TestOwnerMergeWithPermitUsesIt(t *testing.T) {
 	p.verify()
 }
 
+// pushed are the questions of the flow's decision pushes still live (queued, sent or held for later; superseded ones
+// left out), oldest first.
+func (p *prEnv) pushed(flow string) []string {
+	p.t.Helper()
+	var out []string
+	p.update(func(tx *store.Tx) error {
+		r, err := tx.Query(`SELECT content FROM delivery_delivery WHERE item = ? AND class = ? AND state <> ? UNION ALL
+			SELECT content FROM attention_held WHERE item = ? AND class = ?`, flow, domain.DeliveryDecision, domain.DeliverySuperseded, flow, domain.DeliveryDecision)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		for r.Next() {
+			var raw string
+			if err := r.Scan(&raw); err != nil {
+				return err
+			}
+			var c domain.DeliveryContent
+			_ = json.Unmarshal([]byte(raw), &c)
+			out = append(out, c.Summary)
+		}
+		return r.Err()
+	})
+	return out
+}
+
+// checkViolation asserts the flow is handed back with flow_violation on subject, the health view lists it, and the
+// one live push of the flow is the violation's question (the question it replaced is not pushed again).
+func (p *prEnv) checkViolation(flow, subject string) {
+	p.t.Helper()
+	it := p.item(flow)
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Code != domain.AskFlowViolation || it.Ask.Params["subject"] != subject {
+		p.t.Fatalf("violation question: %s %+v", it.Phase, it.Ask)
+	}
+	if n := p.count(domain.EvFlowViolation, flow); n != 1 {
+		p.t.Fatalf("%d flow.violation events, want 1", n)
+	}
+	if h := p.violations(); len(h) != 1 || h[0].Flow != flow || h[0].Subject != subject {
+		p.t.Fatalf("health violations: %+v", h)
+	}
+	if got := p.pushed(flow); len(got) != 1 || got[0] != handBackQuestion(domain.AskFlowViolation) {
+		p.t.Fatalf("live pushes: %q", got)
+	}
+}
+
+// Review Blocker #1: a merge by the owner's account without a permit while the flow waits on the owner's merge
+// question is a violation that takes the question's place: the health view lists it, the violation is pushed once and
+// the old question is not pushed again. Answering it clears the health row.
+func TestOwnerMergeWhileAskedPreemptsQuestion(t *testing.T) {
+	p := setupPR(t)
+	f := p.open(p.arrive("pr-262-opened", "pr.opened", "o/r#262", "sha1", "alice"))
+	p.must(mainAgent, "flow.permit", map[string]any{"id": f, "effect": "merge_external", "subject": "o/r#262", "subject_version": "sha1"})
+	p.report(mainAgent, p.turn(f), adv)
+	p.sync()
+	if it := p.item(f); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Code != domain.AskFlowDecision {
+		t.Fatalf("merge question: %s %+v", it.Phase, it.Ask)
+	}
+	if got := p.pushed(f); len(got) != 1 {
+		t.Fatalf("merge question pushes: %q", got)
+	}
+
+	p.attach(p.arrive("pr-262-merged", "pr.merged", "o/r#262", "sha1", "me"))
+	p.sync()
+	p.checkViolation(f, "o/r#262")
+	p.sync() // replaying changes nothing
+	p.checkViolation(f, "o/r#262")
+	p.guaranteed(f)
+
+	p.must(ownerID, "decision.answer", map[string]any{"id": f, "choice": "accept"})
+	p.sync()
+	if h := p.violations(); len(h) != 0 {
+		t.Fatalf("health violations after the answer: %+v", h)
+	}
+	p.guaranteed(f)
+	p.verify()
+}
+
+// Review Blocker #1: a merge by the owner's account without a permit while the owner holds the flow is still a
+// violation (the engine's cursor moves past it, so resuming would never see it again): the flow is handed back, the
+// health view lists it and it is pushed once. The owner's answer applies while the flow stays held; resuming goes on.
+func TestOwnerMergeWhilePausedIsViolation(t *testing.T) {
+	p := setupPR(t)
+	f := p.open(p.arrive("pr-263-opened", "pr.opened", "o/r#263", "sha9", "alice"))
+	p.report(mainAgent, p.turn(f), Result{Conclusion: ResWait, Summary: "waiting for the merge", Progress: Progress{Progressed: true},
+		Wait: &ResultWait{Fact: &FactKey{Type: "pr.merged", Key: "o/r#263"}}})
+	p.sync()
+	p.must(ownerID, "flow.pause", map[string]any{"id": f})
+	p.sync()
+	if sp := p.spec(f); sp.State.Wait == nil || sp.State.Wait.Kind != WaitHold {
+		t.Fatalf("paused: %+v", sp.State.Wait)
+	}
+
+	p.attach(p.arrive("pr-263-merged", "pr.merged", "o/r#263", "sha9", "me"))
+	p.sync()
+	p.checkViolation(f, "o/r#263")
+	p.guaranteed(f)
+
+	p.must(ownerID, "decision.answer", map[string]any{"id": f, "choice": "accept"})
+	p.sync()
+	if h := p.violations(); len(h) != 0 {
+		t.Fatalf("health violations after the answer: %+v", h)
+	}
+	if it, sp := p.item(f), p.spec(f); it.Phase != domain.PhaseWaiting || sp.State.Wait == nil || sp.State.Wait.Kind != WaitHold || sp.State.Asked != nil {
+		t.Fatalf("answered while paused: %s %+v", it.Phase, sp.State)
+	}
+	p.guaranteed(f)
+	turns := p.count(domain.EvFlowTurnStarted, f)
+	p.must(ownerID, "flow.resume", map[string]any{"id": f})
+	p.sync()
+	if n := p.count(domain.EvFlowTurnStarted, f); n != turns+1 || p.item(f).Phase != domain.PhaseOpen {
+		t.Fatalf("resumed: %s, turns %d -> %d", p.item(f).Phase, turns, n)
+	}
+	p.guaranteed(f)
+	p.verify()
+}
+
 func (p *prEnv) countItems() int {
 	p.t.Helper()
 	n := 0
