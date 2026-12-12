@@ -167,3 +167,24 @@ test("handleDelivery forwards origin_session, acks with origin thread ref, and p
   assert.equal(deliverCalls, 1);
   assert.deepEqual(acks.map((a) => a.body.external_ref), ["th_orig", "th_orig"]);
 });
+
+test("a refused ack is raised with the kernel's answer and a refused fail is logged, never dropped silently", async () => {
+  const warnings = [];
+  let deliverOk = true;
+  const wake = createWakeService({
+    baseEnv: env,
+    config: { wakeMode: "thread", wakeThreadId: "th_main" },
+    logger: { warn: (m) => warnings.push(m) },
+    apaHttpFn: async () => ({ status: 400, ok: false, body: { code: "invalid_request", message: "version out of range" } }),
+    deliverFn: async () => {
+      if (!deliverOk) throw new Error("thread gone");
+      return { target: "thread", threadId: "th_main" };
+    },
+  });
+  const d = { id: "wake_run_1", version: 1, class: "wake", run: "run_1", text: "<apa-wake run=\"run_1\">\nx\n</apa-wake>" };
+  await assert.rejects(wake.handleDelivery(d), /\/deliveries\/wake_run_1\/ack returned 400: .*version out of range/);
+  deliverOk = false;
+  await assert.rejects(wake.handleDelivery(d), /thread gone/);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /\/deliveries\/wake_run_1\/fail returned 400/);
+});

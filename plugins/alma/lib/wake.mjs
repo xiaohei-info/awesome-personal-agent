@@ -12,7 +12,8 @@
  *      b) `POST /api/personal/inbound` (`source: "apa"`) for `wakeMode: inbound`; Alma's triage model
  *         decides what the main conversation sees, so it may get only a summary.
  *    - Acks (`POST /v1/deliveries/{id}/ack`) on success, or fails (`POST /v1/deliveries/{id}/fail`)
- *      on any error so the kernel retries with backoff.
+ *      on any error so the kernel retries with backoff. A refused ack raises an error (logged by the poll loop)
+ *      and a refused fail is logged; neither is dropped silently.
  *    The kernel-rendered text names the run and the item; the woken turn writes back with Alma's own key
  *    (plugin tools or a terminal `apa`), and the run ends when the item leaves `open`.
  * 4. For run-less notices (reminders, briefs, decisions, delegation results):
@@ -141,6 +142,19 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
   let warnedUnchosen = false;
   const http = (method, apiPath, opts = {}) => apaHttpFn(method, apiPath, { ...opts, config, env: baseEnv });
 
+  // POST /deliveries/{id}/ack or /fail; a refused report throws, so the kernel's answer is never dropped silently.
+  async function report(id, kind, body) {
+    const res = await http("POST", `/deliveries/${encodeURIComponent(id)}/${kind}`, { body });
+    if (!res?.ok) {
+      const detail = typeof res?.body === "string" ? res.body : JSON.stringify(res?.body ?? null);
+      throw new Error(`POST /deliveries/${id}/${kind} returned ${res?.status}: ${String(detail).slice(0, 200)}`);
+    }
+    return res;
+  }
+  // A failure report is best effort beside the error being raised, but its own failure is logged.
+  const reportFail = (id, body) =>
+    report(id, "fail", body).catch((err) => logger.warn?.(`[apa-alma] ${err?.message || err}`));
+
   async function handleDelivery(delivery) {
     const text = String(delivery?.text || "");
     const status = wakeReadiness(baseEnv, config);
@@ -152,9 +166,7 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
         logger.warn?.(`[apa-alma] ${msg}`);
         notify?.(`APA 推送未送达 / APA push not delivered：${m.zh}。${m.how.zh}`);
       }
-      await http("POST", `/deliveries/${encodeURIComponent(delivery?.id)}/fail`, {
-        body: { version: delivery?.version, reason: `wake_mode_unset: ${m.en}`.slice(0, 200) },
-      }).catch(() => {});
+      await reportFail(delivery?.id, { version: delivery?.version, reason: `wake_mode_unset: ${m.en}`.slice(0, 200) });
       throw new Error(msg);
     }
     if (!text.trim()) {
@@ -171,16 +183,12 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
           const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });
           ref = res?.target === "origin-thread" && res?.threadId ? res.threadId : "main-session";
         } catch (err) {
-          await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
-            body: { version, reason: String(err.message || err).slice(0, 200) },
-          }).catch(() => {});
+          await reportFail(delivery.id, { version, reason: String(err.message || err).slice(0, 200) });
           throw err;
         }
         injectedNotices.set(delivery.id, ref);
       }
-      await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/ack`, {
-        body: { version, external_ref: ref },
-      });
+      await report(delivery.id, "ack", { version, external_ref: ref });
       return;
     }
 
@@ -204,14 +212,10 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       }
     } catch (err) {
       if (known) onTurnWithdrawn?.(known, turn);
-      await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/fail`, {
-        body: { version, reason: String(err.message || err).slice(0, 200) },
-      }).catch(() => {});
+      await reportFail(delivery.id, { version, reason: String(err.message || err).slice(0, 200) });
       throw err;
     }
-    await http("POST", `/deliveries/${encodeURIComponent(delivery.id)}/ack`, {
-      body: { version, external_ref: delivery.run },
-    });
+    await report(delivery.id, "ack", { version, external_ref: delivery.run });
   }
 
   async function pollOnce(waitSecs = LONG_POLL_SECS) {
