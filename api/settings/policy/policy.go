@@ -257,17 +257,24 @@ var sourcePipelineSections = []section{
 
 // interestsSections is the policy section interests (§9.3, W30, Decision 140), edited on the Feed page: the discovery
 // switch and the blocked topics. GET gives the effective section (absent reads as discovery on, no topics); PUT replaces
-// it as a whole, with topics trimmed and empty ones dropped.
+// it as a whole, with topics trimmed and empty ones dropped. The section cannot be null and discover is required: a
+// zero value would silently turn discovery off.
 var interestsSections = []section{
 	{key: "interests", group: rules, page: "/feed",
 		get: func(p *kpolicy.Policy) any { return p.InterestSettings() },
 		set: func(p *kpolicy.Policy, raw json.RawMessage) error {
-			var v kpolicy.Interests
+			var v *struct {
+				Discover      *bool    `json:"discover"`
+				BlockedTopics []string `json:"blocked_topics"`
+			}
 			if err := strictDecode(raw, &v); err != nil {
 				return err
 			}
-			v = v.Trimmed()
-			p.Interests = &v
+			if v == nil || v.Discover == nil {
+				return domain.NewError(domain.CodeInvalidRequest, "interests needs discover (true or false)", "send the section in the shape that GET returns")
+			}
+			in := kpolicy.Interests{Discover: *v.Discover, BlockedTopics: v.BlockedTopics}.Trimmed()
+			p.Interests = &in
 			return nil
 		}},
 }

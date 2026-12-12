@@ -39,8 +39,19 @@ func TestInterestsSettings(t *testing.T) {
 	if !got.Interests.Discover || !slices.Equal(got.Interests.BlockedTopics, []string{"crypto prices"}) {
 		t.Fatalf("stored: %+v", got)
 	}
-	if rec := e.do("PUT", "/v1/settings/interests", `{"interests":{"discover":true,"blocked":["x"]}}`, e.web); rec.Code != 400 {
-		t.Fatalf("unknown field: %d %s", rec.Code, rec.Body)
+	// A null section, a missing discover or an unknown field is 400 and changes nothing: a zero value would turn
+	// discovery off.
+	if rec := e.do("PUT", "/v1/settings/interests", `{"interests":{"discover":false,"blocked_topics":["x"]}}`, e.web); rec.Code != 200 {
+		t.Fatalf("PUT discover off: %d %s", rec.Code, rec.Body)
+	}
+	for _, body := range []string{`{"interests":null}`, `{"interests":{"blocked_topics":["y"]}}`, `{"interests":{"discover":null,"blocked_topics":["y"]}}`, `{"interests":{"discover":true,"blocked":["x"]}}`} {
+		if rec := e.do("PUT", "/v1/settings/interests", body, e.web); rec.Code != 400 || errCode(t, rec) != "invalid_request" {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	read()
+	if got.Interests.Discover || !slices.Equal(got.Interests.BlockedTopics, []string{"x"}) {
+		t.Fatalf("a refused PUT changed the interests: %+v", got)
 	}
 
 	var secret string
