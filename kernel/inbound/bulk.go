@@ -12,6 +12,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
@@ -526,7 +527,7 @@ func undoBatch(ctx context.Context, x *command.Executor, st *store.Store, req co
 			}
 			skip := ""
 			switch {
-			case op != "proposal.accept" || last != b.Batch:
+			case (op != "proposal.accept" && op != decisions.OpRoutedAutonomy) || last != b.Batch: // an interest accepted by autonomy (§7.2)
 				skip = SkipChanged
 			case now.After(l.At.Add(UndoWindow)):
 				skip = SkipExpired

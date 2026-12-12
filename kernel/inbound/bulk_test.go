@@ -8,6 +8,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -303,6 +304,35 @@ func TestBatchSelectedShapeAndPermissions(t *testing.T) {
 	e.decideFor()
 	if res, err := Batch(bg, e.x, e.st, command.Request{Identity: delegate, Owner: "owner"}, sel); err != nil || !res[0].OK {
 		t.Fatalf("delegate with the decide tier: %+v %v", res, err)
+	}
+	e.verify()
+}
+
+// §7.2, Decision 140 (review M5): an interest proposal an Agent batch-accepts under Full auto is accepted by the
+// autonomy policy (op decision.autonomy, batch kept); undoing the batch puts it back to proposed like a plain accept.
+func TestBatchUndoInterestAcceptedByAutonomy(t *testing.T) {
+	e := attachEnv(t)
+	e.decideFor()
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error { p.Autonomy.Preset = policy.PresetFull; return nil })
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.do(delegate, "item.create", "", map[string]any{"kind": "interest", "title": "Kids football club"})
+	var made struct{ ID string }
+	if err != nil || json.Unmarshal(r.Value, &made) != nil || e.item(made.ID).Phase != domain.PhaseProposed {
+		t.Fatalf("interest proposal: %v", err)
+	}
+	p := made.ID
+	req := command.Request{Identity: delegate, Owner: "owner"}
+	acc, err := Batch(bg, e.x, e.st, req, BatchRequest{Mode: BatchSelected, Do: "accept", Filter: BatchFilter{IDs: []string{p}}})
+	if err != nil || len(acc) != 1 || !acc[0].OK || e.item(p).Phase != domain.PhaseOpen {
+		t.Fatalf("batch accept by autonomy: %+v %v", acc, err)
+	}
+	out, err := Batch(bg, e.x, e.st, req, BatchRequest{Mode: BatchUndo, Batch: acc[0].Batch})
+	if err != nil || len(out) != 1 || !out[0].OK || e.item(p).Phase != domain.PhaseProposed {
+		t.Fatalf("undoing the batch puts the interest back: %+v %v %s", out, err, e.item(p).Phase)
 	}
 	e.verify()
 }
