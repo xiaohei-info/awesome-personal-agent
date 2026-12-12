@@ -101,14 +101,14 @@ func syncInterestTimer(tx *store.Tx, cur, next domain.Item) error {
 	return err
 }
 
-// interestDecides reports whether a write to an interest is "Decide for me" (§14.3): reviving a dropped one (dismissed
-// or stopped), and setting spec.expires_at later than now + InterestLife. Renewing within that, reviving an expired one
-// and stopping stay "Organize items".
+// interestDecides reports whether a write to an interest is "Decide for me" (§14.3): any move out of dropped (reviving
+// a dismissed or stopped one, by whatever phase), and setting spec.expires_at later than now + InterestLife. Renewing
+// within that, reviving an expired one and stopping stay "Organize items".
 func interestDecides(cur, next domain.Item, now time.Time) bool {
 	if next.Kind != domain.KindInterest {
 		return false
 	}
-	if cur.Phase == domain.PhaseDropped && next.Phase == domain.PhaseOpen {
+	if cur.Phase == domain.PhaseDropped && next.Phase != domain.PhaseDropped {
 		return true
 	}
 	at, ok := InterestExpiry(next)
@@ -129,15 +129,23 @@ func interestGroup(base authz.Group, cur, next domain.Item, now time.Time) authz
 	return base
 }
 
-// acceptByAgent refuses an Agent taking an interest proposal to open with item.transition: accepting an interest is
-// proposal.accept, which follows the autonomy row owner.accept.proposal (§7.2, §14.3).
-func acceptByAgent(c command.Caller, cur domain.Item, to domain.Phase) error {
-	if cur.Kind != domain.KindInterest || cur.Phase != domain.PhaseProposed || to != domain.PhaseOpen ||
-		c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
+// interestByAgent limits an Agent's item.transition of an interest (§6.3, §7.2, §14.3): a proposal leaves proposed
+// only by proposal.accept, which follows the autonomy row owner.accept.proposal, or by being dismissed (to dropped);
+// and done is the expiry Timer's own end (stopping is dropped). Otherwise proposed -> done -> open would accept a
+// proposal without the autonomy row, and dropped -> done -> open would revive a dismissed one as "Organize items".
+func interestByAgent(c command.Caller, cur domain.Item, to domain.Phase) error {
+	if cur.Kind != domain.KindInterest || c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
 		return nil
 	}
-	return domain.NewError(domain.CodeInvalidRequest, "an interest proposal is accepted with proposal.accept, not item.transition",
-		"use apa proposal accept <id>; whether the owner is asked follows the autonomy row owner.accept.proposal")
+	switch {
+	case cur.Phase == domain.PhaseProposed && to != domain.PhaseDropped:
+		return domain.NewError(domain.CodeInvalidRequest, "an interest proposal is accepted with proposal.accept, not item.transition",
+			"use apa proposal accept <id>; whether the owner is asked follows the autonomy row owner.accept.proposal")
+	case to == domain.PhaseDone:
+		return domain.NewError(domain.CodeInvalidRequest, "an interest moves to done only when it expires",
+			"to stop researching an interest, move it to dropped")
+	}
+	return nil
 }
 
 // expireInterest is the interest_expiry Timer (§6.8): an interest that is still open and past spec.expires_at moves to

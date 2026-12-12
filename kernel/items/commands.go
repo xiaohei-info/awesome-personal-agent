@@ -720,12 +720,22 @@ func (s *svc) update() command.Spec {
 		return
 	}
 	return command.Spec{Name: "item.update", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
-		GroupFor: func(tx *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
+		GroupFor: func(tx *store.Tx, c command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
 			cur, next, _, patch, err := plan(tx, in)
-			if _, chosen := patch["preferred_executor"]; chosen {
-				return authz.GroupRules, err // 指定由哪个执行者来做是改日常（§14.3）
+			if err != nil {
+				return authz.GroupOrganize, err
 			}
-			return interestGroup(authz.GroupOrganize, cur, next, s.now()), err
+			g := interestGroup(authz.GroupOrganize, cur, next, s.now())
+			if _, chosen := patch["preferred_executor"]; chosen {
+				// One command is checked against one group: an Agent writing the executor ("Change routines", §14.3)
+				// together with an interest change that is "Decide for me" would pass on either group alone, so the two
+				// are written by separate commands.
+				if g == authz.GroupDecide && c.Actor.Type != domain.ActorSystem && c.Level != authz.LevelWeb {
+					return g, invalid("preferred_executor and a \"Decide for me\" change to an interest are written by separate item.update commands")
+				}
+				return authz.GroupRules, nil // 指定由哪个执行者来做是改日常（§14.3）
+			}
+			return g, nil
 		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			cur, next, _, patch, err := plan(tx, in)
@@ -914,7 +924,7 @@ func (s *svc) transition() command.Spec {
 			if err != nil {
 				return nil, err
 			}
-			if err := acceptByAgent(c.Caller, cur, v.To); err != nil {
+			if err := interestByAgent(c.Caller, cur, v.To); err != nil {
 				return nil, err
 			}
 			next = stamped(interestNext(cur, next, c.Now()), c.Now())

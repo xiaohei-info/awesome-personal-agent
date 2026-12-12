@@ -122,3 +122,67 @@ func TestInterestAcceptance(t *testing.T) {
 		t.Fatal("refused acceptance must not take effect")
 	}
 }
+
+// §7.2, §14.3: an Agent cannot reach open by a second step. A proposal leaves proposed only by proposal.accept or by
+// being dismissed, even with "Decide for me" open (proposed -> done -> open would skip owner.accept.proposal); done is
+// the expiry Timer's end, so an Agent never moves an interest there; and leaving dropped by any phase is "Decide for
+// me" (dropped -> done -> open would revive a dismissed interest as "Organize items").
+func TestInterestNoTwoStepAcceptOrRevival(t *testing.T) {
+	e := setup(t)
+	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupDecide))
+	p := e.create(t, delegate, map[string]any{"kind": "interest", "title": "Go 1.30"})
+	for _, to := range []string{"done", "waiting"} {
+		in := map[string]any{"id": p, "to": to, "reason": "two steps"}
+		if to == "waiting" {
+			in["waiting_on"] = map[string]any{"kind": "external", "ref": "x"}
+		}
+		if _, err := e.do(delegate, "item.transition", in); exit(err) != domain.ExitUsage {
+			t.Fatalf("proposed -> %s by an Agent: want 2, got %v", to, err)
+		}
+	}
+	if e.get(t, p).Phase != domain.PhaseProposed {
+		t.Fatal("the proposal stays proposed")
+	}
+	e.must(t, owner, "item.transition", map[string]any{"id": p, "to": "open", "reason": "accept"})
+	if _, err := e.do(delegate, "item.transition", map[string]any{"id": p, "to": "done", "reason": "finished"}); exit(err) != domain.ExitUsage {
+		t.Fatalf("open -> done by an Agent: want 2, got %v", err)
+	}
+	e.must(t, delegate, "item.transition", map[string]any{"id": p, "to": "dropped", "reason": "stop"})
+
+	e.setTier(t, "agent_dlg", policy.DefaultCard())
+	for _, to := range []string{"done", "waiting"} {
+		in := map[string]any{"id": p, "to": to, "reason": "back"}
+		if to == "waiting" {
+			in["waiting_on"] = map[string]any{"kind": "external", "ref": "x"}
+		}
+		if _, err := e.do(delegate, "item.transition", in); exit(err) != domain.ExitTierClosed {
+			t.Fatalf("dropped -> %s on the default card: want 23, got %v", to, err)
+		}
+	}
+	if e.get(t, p).Phase != domain.PhaseDropped {
+		t.Fatal("the stopped interest stays dropped")
+	}
+	e.verify(t)
+}
+
+// §14.3: writing preferred_executor ("Change routines") does not let an Agent pass a "Decide for me" interest change in
+// the same item.update: the mix is refused and nothing changes; each alone is judged by its own group.
+func TestInterestUpdateWithExecutorKeepsDecide(t *testing.T) {
+	e := setup(t)
+	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupRules))
+	id := e.create(t, owner, map[string]any{"kind": "interest", "title": "Rust 2027"})
+	e.must(t, owner, "item.transition", map[string]any{"id": id, "to": "open", "reason": "accept"})
+	was := e.expiry(t, id)
+	past := t0.Add(InterestLife + 24*time.Hour).Format(time.RFC3339)
+	if _, err := e.do(delegate, "item.update", map[string]any{"id": id, "preferred_executor": "hx", "spec": map[string]any{"expires_at": past}}); exit(err) != domain.ExitUsage {
+		t.Fatalf("executor + renewal past 14 days: want 2, got %v", err)
+	}
+	if got := e.expiry(t, id); !got.Equal(was) || e.get(t, id).PreferredExecutor != "" {
+		t.Fatalf("a refused update changes nothing: %v %q", got, e.get(t, id).PreferredExecutor)
+	}
+	if _, err := e.do(delegate, "item.update", map[string]any{"id": id, "spec": map[string]any{"expires_at": past}}); exit(err) != domain.ExitTierClosed {
+		t.Fatalf("renewal past 14 days alone: want 23, got %v", err)
+	}
+	e.must(t, delegate, "item.update", map[string]any{"id": id, "preferred_executor": "hx"})
+	e.verify(t)
+}
