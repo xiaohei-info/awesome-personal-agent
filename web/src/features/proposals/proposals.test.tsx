@@ -344,6 +344,55 @@ describe("建议合并：展开看来源与依据，一键拆分（§9.3）", ()
   });
 });
 
+describe("兴趣候选的依据（§9.3，W30）", () => {
+  it("卡上可展开依据：按来源计数、写明跨几天、逐条链到原文；依据不当成合并来源", async () => {
+    const cand = prop("i", { kind: "interest", spec: { evidence: ["e1", "e2", "e3"] } } as any);
+    const s = server([cand]);
+    const base = s.impl;
+    const ev = (id: string, at: string) => json(200, { event: { id, source_id: "src_mail_qq", subject: "训练安排 " + id, occurred_at: at } });
+    const impl = (async (url: string, init: RequestInit = {}) => {
+      if (url === "/v1/source-events/e1") return ev("e1", "2030-01-01T09:00:00Z");
+      if (url === "/v1/source-events/e2") return ev("e2", "2030-01-02T09:00:00Z");
+      if (url === "/v1/source-events/e3") return ev("e3", "2030-01-02T10:00:00Z");
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    mount(impl);
+    const card = await screen.findByRole("article", { name: "建议 i" });
+    expect(within(card).queryByText(/合并自/)).toBeNull();
+    await userEvent.click(within(card).getByText("依据 3 条来源消息"));
+    expect(await within(card).findByText("QQ 邮箱 3 条 · 跨 2 天")).toBeInTheDocument();
+    const first = within(card).getByRole("listitem", { name: "训练安排 e1" });
+    expect(within(first).getByRole("link", { name: "原文" })).toHaveAttribute("href", "/sources/events/e1");
+  });
+
+  it("重复的依据 id 只算一次、只读一次；读取中反复展开不重复请求", async () => {
+    const cand = prop("i", { kind: "interest", spec: { evidence: ["e1", "e2", "e2", "e3"] } } as any);
+    const base = server([cand]).impl;
+    const calls: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const impl = (async (url: string, init: RequestInit = {}) => {
+      if (url.startsWith("/v1/source-events/")) {
+        calls.push(url);
+        await held;
+        const id = url.slice("/v1/source-events/".length);
+        return json(200, { event: { id, source_id: "src_mail_qq", subject: "训练安排 " + id, occurred_at: "2030-01-0" + (id === "e1" ? 1 : 2) + "T09:00:00Z" } });
+      }
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    mount(impl);
+    const card = await screen.findByRole("article", { name: "建议 i" });
+    const summary = within(card).getByText("依据 3 条来源消息");
+    await userEvent.click(summary);
+    await userEvent.click(summary);
+    await userEvent.click(summary);
+    release();
+    expect(await within(card).findByText("QQ 邮箱 3 条 · 跨 2 天")).toBeInTheDocument();
+    expect(calls.sort()).toEqual(["/v1/source-events/e1", "/v1/source-events/e2", "/v1/source-events/e3"]);
+    expect(within(card).getAllByRole("listitem")).toHaveLength(3);
+  });
+});
+
 describe("合并建议的归类记录：过程可追溯、可撤销（§9.3）", () => {
   const merged = prop("m", { origin: { source: "src_mail_qq" }, proposal: { low_confidence: false, sources: ["e1", "e2"],
     merges: [{ event: "e2", source: "src_wx", title: "AgentSafe 资产确认", by: "generate", score: 0.81, why: "同一个资产编号 B18630823", batch: "mb_1", item: "f1", at: "2030-01-01T02:00:00Z" }] } as any });

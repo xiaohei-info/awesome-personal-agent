@@ -18,7 +18,7 @@ import { strings } from "./strings";
 // 资讯页（§7.3 "Interests and the feed"，W30，决定 140）。形状对应：GET/POST /v1/instances（pack feed，日程 0 8 * * *）、
 // GET /v1/packs（default_instruction）、GET /v1/items?kind=interest、GET /v1/items?kind=brief&origin_source=instance:<id>
 // （资讯期刊：spec.batch、spec.checked、spec.sections[{interest,title,body,sources}]）、POST /v1/items、PATCH /v1/items/{id}、
-// POST /v1/items/{id}/transition、GET/PUT /v1/settings/interests（屏蔽话题，§9.3）。日程卡与简报卡同一张（执行者控件 runner=task、
+// POST /v1/items/{id}/transition、GET/PUT /v1/settings/interests（发现开关与屏蔽话题，§9.3）、GET /v1/settings/source-pipeline（谁跑发现）。日程卡与简报卡同一张（执行者控件 runner=task、
 // 允许跨机，结果与没出来两个单选同定时安排页），下面固定显示安全提示；资讯通知（feed_notice，§7.4）只在设置 › 提醒与推送改，
 // 这里显示当前选择并链过去。
 // 续期只到「现在 + 14 天」（整理事项）；更长期限与复活已停止的兴趣要本人做（替我拍板），本页由本人操作。
@@ -144,7 +144,7 @@ export function FeedPage() {
           <label>{t.avoid}<input value={avoid} onChange={(e) => setAvoid(e.target.value)} /></label>
           <button type="submit">{t.add}</button>
         </form>
-        <BlockedTopics />
+        <Interests />
       </section>
       <section aria-label={t.articles}>
         <h2>{t.articles}</h2>
@@ -200,24 +200,37 @@ const ROW = "feed_notice";
 
 interface InterestsDoc { version: number; interests: { discover: boolean; blocked_topics: string[] } }
 
-/** 屏蔽话题（policy 段 interests.blocked_topics）：命中的文章照常发布，只是不通知。发现开关原样带回。 */
-function BlockedTopics() {
+/** 发现开关与屏蔽话题（policy 段 interests，§9.3，改日常规则与提醒）：本页唯一的 interests 状态源，一份草稿整段 PUT。
+ * 保存失败时草稿原样保留并显示失败原因；发现由来源处理的执行者运行（GET /settings/source-pipeline）。 */
+function Interests() {
   const { api } = useSession();
   const [doc, setDoc] = useState<InterestsDoc | null>(null);
+  const [error, setError] = useState<unknown>(null);
   useEffect(() => {
-    api.get<InterestsDoc>("/settings/interests").then((d) => setDoc(Array.isArray(d?.interests?.blocked_topics) ? d : null), () => setDoc(null));
+    api.get<InterestsDoc>("/settings/interests").then(setDoc, setError);
   }, [api]);
-  return doc ? <BlockedTopicsCard doc={doc} onSaved={setDoc} /> : null;
+  if (error != null) return <ErrorNote error={error} />;
+  return doc ? <InterestsCard doc={doc} onSaved={setDoc} /> : null;
 }
 
-function BlockedTopicsCard({ doc, onSaved }: { doc: InterestsDoc; onSaved: (d: InterestsDoc) => void }) {
+function InterestsCard({ doc, onSaved }: { doc: InterestsDoc; onSaved: (d: InterestsDoc) => void }) {
   const { api } = useSession();
   const t = useT(strings);
-  const [topics, setTopics, dirty] = useDraft(doc.interests, () => doc.interests.blocked_topics);
-  const save = async () => onSaved(await api.put<InterestsDoc>("/settings/interests", { interests: { ...doc.interests, blocked_topics: topics } }));
+  const [draft, setDraft, dirty] = useDraft(doc.interests, () => doc.interests);
+  const [executor, setExecutor] = useState<string | null>(null);
+  useEffect(() => {
+    api.get<{ source_pipeline: { executor?: string } }>("/settings/source-pipeline").then((r) => setExecutor(r.source_pipeline.executor ?? ""), () => setExecutor(null));
+  }, [api]);
+  const save = async () => onSaved(await api.put<InterestsDoc>("/settings/interests", { interests: draft }));
   return (
-    <Card title={t.blocked} hint={t.blockedHint} onSave={save} dirty={dirty}>
-      <TagInput label={t.blocked} values={topics} onChange={setTopics} placeholder={t.blockedAdd} split={/[,，\n]+/} />
+    <Card title={t.discovery} hint={t.blockedHint} onSave={save} dirty={dirty}>
+      <label>
+        <input type="checkbox" checked={draft.discover} onChange={(e) => setDraft({ ...draft, discover: e.target.checked })} /> {t.discover}
+      </label>
+      <p className="sub">
+        {t.discoverNote} {executor !== null && <Link to="/settings/source-pipeline">{executor ? t.runBy(executor) : t.runByDaily}</Link>}
+      </p>
+      <TagInput label={t.blocked} values={draft.blocked_topics} onChange={(v) => setDraft({ ...draft, blocked_topics: v })} placeholder={t.blockedAdd} split={/[,，\n]+/} />
     </Card>
   );
 }

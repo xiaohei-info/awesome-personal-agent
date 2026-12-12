@@ -437,7 +437,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	kitems.RegisterClosures(x, runner.SubjectVersions) // closure fingerprints read the subject versions of the source events an item holds (§9.3)
 
 	if err := errors.Join(
-		kitems.Register(x, kinds),
+		kitems.RegisterWith(x, kinds, kitems.Options{Evidence: inbound.Evidence}), // discovery candidates' evidence is read the way discovery reads the sources (§9.3)
 		background.Register(x),
 		kdecisions.Register(x),
 		kchannel.Register(x, kchannel.Options{Queue: q}),

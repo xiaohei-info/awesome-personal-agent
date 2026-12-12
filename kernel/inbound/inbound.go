@@ -139,6 +139,8 @@ type Service struct {
 	// batching 串行化队列节拍，避免并发重复取批。
 	batching sync.Mutex
 	blocked  map[string]string // 按目标（批处理、每日回看）上次已告警的拉不起的原因（s.batching 保护）
+	// discovered is the daily start time interest discovery was last checked for (s.batching guards it, §9.3).
+	discovered time.Time
 	// notifying 串行化批处理结论通知的投递与待重试文件清理，避免 SettleBatch 与定时重推并发重复。
 	notifying sync.Mutex
 }

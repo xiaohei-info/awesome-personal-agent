@@ -1,6 +1,7 @@
 package items
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -185,4 +186,31 @@ func TestInterestUpdateWithExecutorKeepsDecide(t *testing.T) {
 	}
 	e.must(t, delegate, "item.update", map[string]any{"id": id, "preferred_executor": "hx"})
 	e.verify(t)
+}
+
+// §6.3, §9.3 (W30): every interest proposal with the title of an open or proposed interest is refused with
+// duplicate_interest and that interest's id (case and spacing do not matter); a discovery candidate's evidence is
+// refused when no evidence check is given; nothing is created on a refusal.
+func TestInterestProposalWriteChecks(t *testing.T) {
+	e := setup(t)
+	first := e.create(t, delegate, map[string]any{"kind": "interest", "title": "Rust 2027"})
+	_, err := e.do(delegate, "item.create", map[string]any{"kind": "interest", "title": " rust   2027 "})
+	var de *domain.Error
+	if !errors.As(err, &de) || exit(err) != domain.ExitConflict || de.Reason != domain.ReasonDuplicateInterest || de.Item != first {
+		t.Fatalf("same title as a proposed interest: %v", err)
+	}
+	_, err = e.do(delegate, "item.create", map[string]any{"kind": "interest", "title": "Rust 2028", "spec": map[string]any{"evidence": []string{"a", "b", "c"}}})
+	if !errors.As(err, &de) || de.Reason != domain.ReasonEvidenceInsufficient {
+		t.Fatalf("evidence without a check: %v", err)
+	}
+	e.must(t, owner, "item.transition", map[string]any{"id": first, "to": "dropped", "reason": "stop"})
+	e.create(t, delegate, map[string]any{"kind": "interest", "title": "Rust 2027"}) // only open and proposed ones count without evidence
+	var n int
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		ins, err := Interests(tx)
+		n = len(ins)
+		return err
+	}); err != nil || n != 2 {
+		t.Fatalf("interests: %d (%v)", n, err)
+	}
 }

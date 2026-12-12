@@ -31,8 +31,13 @@ const zh = {
   interestList: "兴趣列表",
   notices: "资讯通知",
   changeNotices: "在提醒与推送里改",
+  discovery: "发现候选兴趣与屏蔽话题",
+  discover: "从来源里发现反复出现的话题，提为候选兴趣",
+  discoverNote: "话题近 28 天出现 3 次、跨 2 天才提候选，每周至多 2 条。",
+  runBy: (who: string) => `由来源处理的执行者 ${who} 运行`,
+  runByDaily: "由来源处理的执行者（日常执行者）运行",
   blocked: "屏蔽话题",
-  blockedHint: "兴趣或文章的标题含这些话题时，文章照常发在这里，只是不通知你。",
+  blockedHint: "含屏蔽话题的不提为候选；文章照常发在这里，只是不通知你。",
   blockedAdd: "输入话题后回车",
 };
 
@@ -66,8 +71,13 @@ const en: typeof zh = {
   interestList: "Interests",
   notices: "Feed notices",
   changeNotices: "Change in Reminders and push",
+  discovery: "Candidate discovery and blocked topics",
+  discover: "Find topics that keep coming back in the sources and propose them as candidate interests",
+  discoverNote: "A topic needs 3 events on 2 days in 28 days; at most 2 candidates a week.",
+  runBy: (who) => `Run by the source handling executor ${who}`,
+  runByDaily: "Run by the source handling executor (the everyday executor)",
   blocked: "Blocked topics",
-  blockedHint: "When an interest's or an article's title contains one of these topics, the article is still published here, just never notified.",
+  blockedHint: "Blocked topics are never proposed; their articles are still published here, just never notified.",
   blockedAdd: "Type a topic and press Enter",
 };
 

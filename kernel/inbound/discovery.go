@@ -1,0 +1,479 @@
+package inbound
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+)
+
+// Interest discovery (main document §9.3, W30, Decision 140): a second daily target on the source handling line. Once a
+// day at the daily review's start time the kernel counts the qualifying source events of the last 28 days by
+// deterministic keys, read-only and outside any batch transaction; only when some group is newly over the line (3
+// events on 2 days) and the discovery slots are not full does it launch one run of inbound-triage/discover-interests on
+// the source handling executor. The run proposes interests with item.create, whose write checks are in Items
+// (items.checkInterestProposal, with Evidence below). Source batches and their prompts do not change.
+const (
+	// DiscoveryTarget is the run target of interest discovery: its own in-flight marker, beside the source batch and
+	// the daily review, and not counted toward daily_batch_limit.
+	DiscoveryTarget = "interest_discovery"
+	// DiscoveryTemplate is the task template of interest discovery in the built-in inbound-triage pack.
+	DiscoveryTemplate = "discover-interests"
+
+	feedPack        = "feed" // discovery runs only while the feed is on (an enabled instance of this pack)
+	overCount       = 3      // a group is over the line with at least overCount events ...
+	overDays        = 2      // ... on at least overDays distinct days
+	discoveryGroups = 20     // groups in one run, earliest crossing first
+	discoverySample = 3      // sample event ids per group
+)
+
+// reading is how a reader sees source events for discovery: the sources by id, and whether the background reading of
+// trusted senders applies (§14.6: the card's runs_all_messages and the forwarding allowlist, the same judgment as
+// allowlist.RunsFiltered and allowlist.Allowed, which this package cannot import). Discovery and its write checks use
+// this one predicate.
+type reading struct {
+	pol      policy.Policy
+	srcs     map[string]domain.Source
+	filtered bool
+}
+
+func newReading(tx *store.Tx, pol policy.Policy, agent string, background bool) (reading, error) {
+	list, err := registry.List(tx)
+	if err != nil {
+		return reading{}, err
+	}
+	r := reading{pol: pol, srcs: make(map[string]domain.Source, len(list)), filtered: background && !pol.Card(agent).RunsAllMessages}
+	for _, s := range list {
+		r.srcs[s.ID] = s
+	}
+	return r, nil
+}
+
+// qualifies reports whether a handled event (runner.HandledEvent: disposed, not ignored, not a conversation window)
+// counts for discovery at the window [from, until]: it occurred within it, its source still exists, is not
+// remind_only or calendar_only and has no outbound scope none, and it passes the trusted-sender reading.
+func (r reading) qualifies(e runner.HandledEvent, from, until time.Time) bool {
+	src, ok := r.srcs[e.SourceID]
+	switch {
+	case !ok, e.OccurredAt.Before(from), e.OccurredAt.After(until):
+		return false
+	case src.HandlingMode == domain.HandlingRemindOnly, src.HandlingMode == domain.HandlingCalendarOnly:
+		return false
+	case src.Outbound.Local == registry.ScopeNone, src.Outbound.External != nil && *src.Outbound.External == registry.ScopeNone:
+		return false
+	}
+	return !r.filtered || authz.ForwardAllowed(r.pol, e.SourceID, e.Sender, e.SenderVerified)
+}
+
+// Evidence is the evidence check of a discovery candidate (items.Evidence): at least overCount distinct cited events,
+// all qualifying for c's reading within the window before now, on at least overDays distinct days.
+func Evidence(tx *store.Tx, c command.Caller, ids []string, now time.Time) (bool, error) {
+	ids = uniq(ids)
+	if len(ids) < overCount {
+		return false, nil
+	}
+	_, pol, err := policy.Current(tx)
+	if err != nil {
+		return false, err
+	}
+	r, err := newReading(tx, pol, c.Agent(), c.Unattended)
+	if err != nil {
+		return false, err
+	}
+	evs, err := runner.HandledByID(tx, ids)
+	if err != nil || len(evs) != len(ids) {
+		return false, err // a cited id that is not a handled source event does not qualify
+	}
+	from := now.Add(-items.DiscoveryWindow)
+	days := map[string]bool{}
+	for _, e := range evs {
+		if !r.qualifies(e, from, now) {
+			return false, nil
+		}
+		days[localDay(e.OccurredAt)] = true
+	}
+	return len(days) >= overDays, nil
+}
+
+func uniq(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func localDay(t time.Time) string { return t.In(time.Local).Format(time.DateOnly) }
+
+// group is one deterministic group of qualifying events in the current window, in recording order.
+type group struct {
+	key      string
+	evs      []runner.HandledEvent
+	days     int
+	crossing time.Time // when, in the current window, it reached the line
+}
+
+// Group key kinds, most specific first: a group whose events are exactly those of a more specific one is left out.
+var groupKinds = []string{"thread", "list", "subject", "sender", "domain", "source"}
+
+// groupKeys are the keys an event is counted under; each is scoped by the source.
+func groupKeys(e runner.HandledEvent) map[string]string {
+	keys := map[string]string{"source": "source=" + e.SourceID}
+	scoped := func(kind, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			keys[kind] = kind + "=" + e.SourceID + "/" + v
+		}
+	}
+	for _, k := range e.CorrelationKeys { // a conversation, a thread or a calendar series
+		if k = strings.TrimSpace(k); k != "" && keys["thread"] == "" {
+			scoped("thread", k)
+		}
+	}
+	scoped("list", strings.ToLower(e.ListID))
+	scoped("subject", subjectStem(e.Subject))
+	sender := strings.ToLower(strings.TrimSpace(e.Sender))
+	scoped("sender", sender)
+	scoped("domain", senderDomain(sender))
+	return keys
+}
+
+// replyPrefix matches the reply and forward prefixes mail clients put in front of a subject.
+var replyPrefix = regexp.MustCompile(`(?i)^(\s*(re|fw|fwd|aw|wg|回复|答复|转发)\s*[:：])+`)
+
+// subjectStem is the normalized subject a group is keyed by: reply and forward prefixes dropped, case folded, digits
+// and punctuation turned into spaces (so numbered issues of one newsletter fall together); too short a stem is none.
+func subjectStem(s string) string {
+	s = replyPrefix.ReplaceAllString(s, "")
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	stem := strings.Join(strings.Fields(b.String()), " ")
+	if utf8.RuneCountInString(stem) < 4 {
+		return ""
+	}
+	return stem
+}
+
+// senderDomain is the domain of a mail-style sender ("name <a@b>" or "a@b"); empty for other senders.
+func senderDomain(sender string) string {
+	at := strings.LastIndexByte(sender, '@')
+	if at < 0 {
+		return ""
+	}
+	d := sender[at+1:]
+	if end := strings.IndexAny(d, "> "); end >= 0 {
+		d = d[:end]
+	}
+	return d
+}
+
+// over reports whether evs are over the line for the window ending at t: events recorded by t that occurred within
+// [t - window, t] are at least overCount, on at least overDays days.
+func over(evs []runner.HandledEvent, t time.Time) bool {
+	n, days := 0, map[string]bool{}
+	for _, e := range evs {
+		if e.RecordedAt.After(t) || e.OccurredAt.After(t) || e.OccurredAt.Before(t.Add(-items.DiscoveryWindow)) {
+			continue
+		}
+		n++
+		days[localDay(e.OccurredAt)] = true
+	}
+	return n >= overCount && len(days) >= overDays
+}
+
+// newGroups are the groups newly over the line at now, earliest crossing first, at most discoveryGroups. last is the
+// start of the last successful discovery run: a group that was already over the line then was shown to that run, so it
+// is shown again only after it is no longer over the line at a later run's start, or once that run has left the window.
+// evs are the handled events read from the window of last (or of now, without a recent last).
+func newGroups(evs []runner.HandledEvent, r reading, now, last time.Time) []group {
+	from, lastFrom := now.Add(-items.DiscoveryWindow), last.Add(-items.DiscoveryWindow)
+	seen := !last.IsZero() && !last.Before(from)
+	byKey := map[string][]runner.HandledEvent{}
+	kinds := map[string]int{}
+	for _, e := range evs {
+		if !r.qualifies(e, from, now) && !(seen && r.qualifies(e, lastFrom, last)) {
+			continue
+		}
+		for kind, k := range groupKeys(e) {
+			byKey[k] = append(byKey[k], e)
+			kinds[k] = slices.Index(groupKinds, kind)
+		}
+	}
+	var out []group
+	members := map[string]string{} // the event ids of a group already kept, so an identical less specific group is dropped
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int { return cmpInt(kinds[a], kinds[b], strings.Compare(a, b)) })
+	for _, k := range keys {
+		all := byKey[k]
+		var cur []runner.HandledEvent
+		for _, e := range all {
+			if r.qualifies(e, from, now) {
+				cur = append(cur, e)
+			}
+		}
+		if !over(cur, now) || (seen && over(all, last)) {
+			continue
+		}
+		ids := make([]string, len(cur))
+		days := map[string]bool{}
+		for i, e := range cur {
+			ids[i] = e.ID
+			days[localDay(e.OccurredAt)] = true
+		}
+		sig := strings.Join(ids, ",")
+		if _, dup := members[sig]; dup {
+			continue
+		}
+		members[sig] = k
+		g := group{key: k, evs: cur, days: len(days)}
+		for i := range cur {
+			if over(cur[:i+1], cur[i].RecordedAt) {
+				g.crossing = cur[i].RecordedAt
+				break
+			}
+		}
+		if g.crossing.IsZero() { // reached the line only as late events filled earlier days
+			g.crossing = cur[len(cur)-1].RecordedAt
+		}
+		out = append(out, g)
+	}
+	slices.SortStableFunc(out, func(a, b group) int { return cmpInt(a.crossing.Compare(b.crossing), 0, strings.Compare(a.key, b.key)) })
+	return out[:min(len(out), discoveryGroups)]
+}
+
+func cmpInt(a, b, tie int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return tie
+}
+
+// buildDiscoveryPrompt is the template body followed by what the kernel appends: the groups (key, count, days, first
+// and last time, sample ids), every existing interest's title and phase, the blocked topics and the slots left. It
+// carries no event body.
+func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blocked []string, slots int) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(base))
+	b.WriteString(domain.T("\n\n## 新近反复出现的来源主题（仅元信息，请用 `apa source event <id>` 读样本）\n",
+		"\n\n## Topics newly recurring in the sources (metadata only; read samples with `apa source event <id>`)\n"))
+	for i, g := range groups {
+		first, last := g.evs[0].OccurredAt, g.evs[0].OccurredAt
+		for _, e := range g.evs[1:] {
+			if e.OccurredAt.Before(first) {
+				first = e.OccurredAt
+			}
+			if e.OccurredAt.After(last) {
+				last = e.OccurredAt
+			}
+		}
+		fmt.Fprintf(&b, "%d. key=%s | events=%d | days=%d | first=%s | last=%s | samples=%s\n", i+1, g.key, len(g.evs), g.days,
+			first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339), strings.Join(samples(g.evs), ", "))
+	}
+	b.WriteString(domain.T("\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n## Existing interests (do not propose the same title in any phase)\n"))
+	if len(ins) == 0 {
+		b.WriteString("-\n")
+	}
+	for _, in := range ins {
+		fmt.Fprintf(&b, "- %s | phase=%s\n", strings.Join(strings.Fields(in.Title), " "), in.Phase)
+	}
+	b.WriteString(domain.T("\n## 屏蔽话题（永不提议）\n", "\n## Blocked topics (never propose)\n"))
+	if len(blocked) == 0 {
+		b.WriteString("-\n")
+	}
+	for _, t := range blocked {
+		b.WriteString("- " + t + "\n")
+	}
+	fmt.Fprintf(&b, domain.T("\n## 本次名额\n本次最多提议 %d 条兴趣建议。\n", "\n## Slots\nPropose at most %d interests in this run.\n"), slots)
+	return b.String()
+}
+
+// samples are the sample event ids of a group, newest first: the newest event, then the newest one on another local day,
+// then the newest of the rest, up to discoverySample. Citing them is then enough for Evidence (overCount events on
+// overDays days) even when all but one of the group's events fall on the same day.
+func samples(evs []runner.HandledEvent) []string {
+	newest := len(evs) - 1
+	picked := []int{newest}
+	for j := newest - 1; j >= 0; j-- {
+		if localDay(evs[j].OccurredAt) != localDay(evs[newest].OccurredAt) {
+			picked = append(picked, j)
+			break
+		}
+	}
+	for j := newest - 1; j >= 0 && len(picked) < discoverySample; j-- {
+		if !slices.Contains(picked, j) {
+			picked = append(picked, j)
+		}
+	}
+	slices.SortFunc(picked, func(a, b int) int { return b - a })
+	ids := make([]string, len(picked))
+	for i, j := range picked {
+		ids[i] = evs[j].ID
+	}
+	return ids
+}
+
+// tickDiscoveryLocked runs today's discovery check once the daily review's start time has passed (§9.3). The check is
+// made once per start time (s.discovered, in memory: a restart checks once more); a run starts only when the feed and
+// discovery are on, none is in flight or has started since the start time, the slots are not full and some group is
+// newly over the line. The start time is recorded as checked only when the check is done: a run was launched or had
+// started, the slots are full, or no group is newly over the line. While the feed or discovery is off nothing is
+// recorded, so turning them on later the same day still checks; an executor that cannot start is alerted like the
+// batch's, and it and a failed launch are checked again on the next tick. The caller holds s.batching.
+func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
+	now := s.o.Now()
+	var (
+		pol    policy.Policy
+		cut    time.Time
+		ins    []items.Interest
+		slots  int
+		target executors.Target
+		off    bool // the feed or discovery is off: nothing is checked, nothing recorded
+		done   bool // a discovery run has already started since the start time
+		wait   bool // checked again on the next tick: a run is in flight, or the executor cannot start
+	)
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		var err error
+		if _, pol, err = policy.Current(tx); err != nil {
+			return err
+		}
+		if cut = pol.DailyReview.Cut(now); cut.Equal(s.discovered) {
+			return nil
+		}
+		on, err := feedOn(tx)
+		if err != nil {
+			return err
+		}
+		if off = !on || !pol.InterestSettings().Discover; off {
+			return nil
+		}
+		if wait, err = proc.InFlight(tx, DiscoveryTarget); err != nil || wait {
+			return err
+		}
+		n, err := proc.CountTargetSince(tx, DiscoveryTarget, cut)
+		if err != nil {
+			return err
+		}
+		if done = n > 0; done {
+			return nil
+		}
+		id, source := executors.Pick(pol, executors.Selection{Runner: executors.RunnerSourceBatch})
+		if target, err = executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerSourceBatch, Host: s.o.Batch.Host}); err != nil {
+			return err
+		}
+		if wait = target.Reason != ""; wait {
+			return nil
+		}
+		if ins, err = items.Interests(tx); err != nil {
+			return err
+		}
+		slots = items.SlotsLeft(ins, now)
+		return nil
+	}); err != nil {
+		return err
+	}
+	switch {
+	case cut.Equal(s.discovered), off:
+		return nil
+	case wait && target.Reason != "":
+		return s.alertBlocked(ctx, DiscoveryTarget, target.Reason, now)
+	case wait:
+		return nil
+	case done, slots == 0:
+		s.discovered = cut
+		return nil
+	}
+	pr, ok := s.prompt(DiscoveryTemplate)
+	if !ok {
+		return fmt.Errorf("inbound: discovery template %s/%s not loaded", DefaultPack, DiscoveryTemplate)
+	}
+	var groups []group
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		var err error
+		groups, err = discover(tx, pol, target.Key, now)
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(groups) == 0 {
+		s.discovered = cut
+		return nil
+	}
+	prompt := buildDiscoveryPrompt(pr.Body, groups, ins, pol.InterestSettings().BlockedTopics, slots)
+	if err := s.launch(ctx, DiscoveryTarget, executors.RunnerSourceBatch, target, pol, func(tx *store.Tx, runID string) (string, error) {
+		who, err := s.ownerSection(tx, pol.SourcePipeline.OwnerIdentity, nil)
+		return prompt + who, err
+	}); err != nil {
+		return err // not recorded: the next tick checks again
+	}
+	s.discovered = cut
+	return nil
+}
+
+// discover reads the window and returns the groups newly over the line at now for the reading of the executor whose
+// card key is agent (a background run).
+func discover(tx *store.Tx, pol policy.Policy, agent string, now time.Time) ([]group, error) {
+	last, err := lastDiscovery(tx)
+	if err != nil {
+		return nil, err
+	}
+	from := now.Add(-items.DiscoveryWindow)
+	if !last.IsZero() && !last.Before(from) {
+		from = last.Add(-items.DiscoveryWindow)
+	}
+	evs, err := runner.HandledSince(tx, from)
+	if err != nil {
+		return nil, err
+	}
+	r, err := newReading(tx, pol, agent, true)
+	if err != nil {
+		return nil, err
+	}
+	return newGroups(evs, r, now, last), nil
+}
+
+// lastDiscovery is the start of the last successful discovery run, read from the run records; zero without one.
+func lastDiscovery(tx *store.Tx) (time.Time, error) {
+	recs, err := proc.Query(tx, proc.Filter{Target: DiscoveryTarget, States: []domain.RunState{domain.RunSucceeded}, Newest: true, Limit: 1})
+	if err != nil || len(recs) == 0 || recs[0].Run.StartedAt == nil {
+		return time.Time{}, err
+	}
+	return *recs[0].Run.StartedAt, nil
+}
+
+// feedOn reports whether the feed is on: an enabled instance of the feed pack exists.
+func feedOn(tx *store.Tx) (bool, error) {
+	ins, err := instances.List(tx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(ins, func(in instances.Instance) bool { return in.Pack == feedPack && in.Enabled }), nil
+}
