@@ -137,6 +137,8 @@ type Error struct {
 	// Group 与 SettingsURL 只随退出码 23 返回：没开的那一组（组键）与这个 Agent 权限卡的页面（§14.3）。
 	Group       string  `json:"group,omitempty"`
 	SettingsURL *string `json:"settings_url,omitempty"`
+	// Item only comes with duplicate_interest against an open or proposed interest: the interest to renew instead.
+	Item string `json:"item,omitempty"`
 }
 
 // 拒绝的三种口径（Error.Reason，§14.3）：只有本人（hard_line）、权限卡没开（tier_closed）、钥匙范围外；
@@ -152,6 +154,13 @@ const (
 	// object to an item that tracks a different object and has no executor to hand it to; attaching would drop the event's
 	// own action (exit code 6, §9.4).
 	ReasonDistinctObject = "distinct_object"
+	// Write checks of interest proposals (exit code 6, §6.3, §9.3, W30): the discovery slots are full; the title matches
+	// a blocked topic; an interest with the same normalized title exists (Error.Item names it when it is open or
+	// proposed, to renew instead); the cited source events are not 3 qualifying ones on 2 days within the window.
+	ReasonSlotsFull            = "slots_full"
+	ReasonExcludedTopic        = "excluded_topic"
+	ReasonDuplicateInterest    = "duplicate_interest"
+	ReasonEvidenceInsufficient = "evidence_insufficient"
 )
 
 // 旧模型授权单不可用的原因：内核不再产出，只供读旧的拒绝记录。

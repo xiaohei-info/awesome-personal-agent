@@ -270,8 +270,9 @@ func transit(cur domain.Item, in transitionIn) (domain.Item, error) {
 }
 
 type svc struct {
-	kinds *Kinds
-	now   func() time.Time // the command clock: interest grouping compares expiry with now + InterestLife (§14.3)
+	kinds    *Kinds
+	now      func() time.Time // the command clock: interest grouping compares expiry with now + InterestLife (§14.3)
+	evidence Evidence         // whether a discovery candidate's evidence qualifies (§9.3); nil: none does
 }
 
 // check 校验事项自身：字段、项目存在、waiting_on / ask 的形状、阶段不变量（§6.14 第 3 条）、kind 的 spec schema。
@@ -529,8 +530,12 @@ func syncTimer(tx *store.Tx, cur, it domain.Item) error {
 // 范围（§14.2）：以 proposed 新建所有钥匙可；其余写入改自己的事项为 update_own、改他人的为 edit_any_item。
 // 档位（§14.3）：事项写入是一档；按状态变化归档——以非 proposed 新建（立项）、离开 proposed（处理建议）、
 // 离开 needs_input（回答）是二档；改事项的指定 Agent、item.revert 是 3a。assignee 与 project 的写入都过名单校验。
-func Register(x *command.Executor, kinds *Kinds) error {
-	s := &svc{kinds: kinds, now: x.Now}
+func Register(x *command.Executor, kinds *Kinds) error { return RegisterWith(x, kinds, Options{}) }
+
+// RegisterWith is Register with the evidence check of interest discovery (§9.3) given by the module that owns the
+// source events.
+func RegisterWith(x *command.Executor, kinds *Kinds, o Options) error {
+	s := &svc{kinds: kinds, now: x.Now, evidence: o.Evidence}
 	for _, sp := range []command.Spec{s.create(), s.update(), s.transition(), s.relate(), s.revert(), s.progress(), s.promote()} {
 		if err := x.Register(sp); err != nil {
 			return err
@@ -691,6 +696,9 @@ func (s *svc) create() command.Spec {
 			if err := askNewBy(c.Caller, nil, built.Ask); err != nil {
 				return nil, err
 			}
+			if err := s.checkInterestProposal(c.Tx, c.Caller, built, c.Now()); err != nil {
+				return nil, err
+			}
 			it := stamped(interestNext(domain.Item{}, built, c.Now()), c.Now())
 			it.ChainDepth = c.ChainDepth
 			if err := save(c.Tx, it); err != nil {
@@ -790,6 +798,7 @@ func (s *svc) update() command.Spec {
 				if next.Spec, err = keepKernelKeys(cur.Kind, cur.Spec, next.Spec); err != nil {
 					return nil, err
 				}
+				next = keepEvidence(cur, next)
 			}
 			next = stamped(interestNext(cur, next, c.Now()), c.Now())
 			if err := save(c.Tx, next); err != nil {

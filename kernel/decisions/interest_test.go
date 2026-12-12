@@ -2,6 +2,8 @@ package decisions
 
 import (
 	"encoding/json"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,9 +14,12 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
+var interestN atomic.Int64
+
+// interest proposes an interest with a title of its own: two open or proposed interests cannot share one (§6.3).
 func (e *env) interest(t *testing.T) string {
 	t.Helper()
-	b, _ := json.Marshal(map[string]any{"kind": "interest", "title": "Kids football club"})
+	b, _ := json.Marshal(map[string]any{"kind": "interest", "title": fmt.Sprintf("Kids football club %d", interestN.Add(1))})
 	r, err := e.x.Do(bg, command.Request{Identity: delegate, Command: "item.create", Input: b})
 	if err != nil {
 		t.Fatal(err)
