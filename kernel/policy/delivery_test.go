@@ -136,6 +136,32 @@ func TestLookupFallsBackToFactoryThenType(t *testing.T) {
 	}
 }
 
+// A matrix saved before the feed rows existed (v28: task_result:other pushes to the channel, no task_result:feed,
+// task_failed:feed or feed_notice) reads each feed row at its factory value, through Lookup exactly as Filled shows it:
+// a feed edition's chain must not fall past task_result:feed to the saved task_result:other.
+func TestSavedMatrixWithoutFeedRowsLooksUpWhatFilledShows(t *testing.T) {
+	m := FactoryDelivery()
+	for _, k := range []string{RowTaskResult + "feed", RowTaskFailed + "feed", RowFeedNotice} {
+		delete(m.Rows, k)
+	}
+	m.DefaultChannel = "channel:ch-1"
+	m.Rows[RowTaskResult+TaskOther], m.Rows[RowTaskFailed+TaskOther], m.Rows[RowRuleReminder] = toDef, toDef, toDef
+	filled := m.Filled()
+	for row, chain := range map[string][]string{ // the keys attention's taskRow and rowOf give, most specific first
+		RowTaskResult + "feed": {RowInstance + "ins_f", RowTaskResult + "feed", RowTaskResult + TaskOther},
+		RowTaskFailed + "feed": {RowInstanceFail + "ins_f", RowTaskFailed + "feed", RowTaskFailed + TaskOther},
+		RowFeedNotice:          {RowFeedNotice},
+	} {
+		got, ok := m.Lookup("", chain...)
+		if !ok || !reflect.DeepEqual(got, filled.Rows[row]) || !reflect.DeepEqual(got, factory.Rows[row]) {
+			t.Errorf("%s: Lookup = %+v %v, Filled %+v, factory %+v", row, got, ok, filled.Rows[row], factory.Rows[row])
+		}
+	}
+	if got, _ := m.Lookup("", RowInstance+"ins_f", RowTaskResult+"feed", RowTaskResult+TaskOther); !reflect.DeepEqual(got, off) {
+		t.Fatalf("feed edition = %+v, want silent (off, off)", got)
+	}
+}
+
 func TestDeliveryValidation(t *testing.T) {
 	bad := []Delivery{
 		{DefaultChannel: "tg"},

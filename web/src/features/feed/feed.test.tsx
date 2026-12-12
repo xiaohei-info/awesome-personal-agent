@@ -1,9 +1,10 @@
 import { withSession } from "../../app/test-session";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
+import { policyServer } from "../../app/test-policy-server";
 import { feature } from "./index";
 
 // 测试边界替身：按 GET /v1/instances、GET /v1/packs、GET /v1/items?kind=interest、GET /v1/items?kind=brief&phase=done&origin_source=…、
@@ -16,8 +17,16 @@ const interests = [
 const editions = [{ id: "itm_e1", kind: "brief", phase: "done", updated_at: "2030-01-02T08:10:00Z", origin: { source: "instance:ins_f" },
   spec: { batch: ["itm_i1"], checked: ["itm_i1"], sections: [{ interest: "itm_i1", title: "Spring fixtures out", body: "- First match on 3 March", sources: ["https://club.example.org/fixtures", "http://[bad"] }] } }];
 
-function server(on: boolean, posts: unknown[]) {
+function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: typeof fetch) {
+  let topics = ["crypto"];
   return (async (url: string, init?: RequestInit) => {
+    if (url === "/v1/settings/interests" && init?.method === "PUT") {
+      const b = JSON.parse(init.body as string);
+      puts.push(b);
+      topics = b.interests.blocked_topics;
+      return json(200, { version: 3, interests: b.interests });
+    }
+    if (url === "/v1/settings/interests") return json(200, { version: 2, interests: { discover: true, blocked_topics: topics } });
     if (url === "/v1/projects") return json(200, { projects: [] });
     if (url === "/v1/instances" && init?.method === "POST") {
       const b = JSON.parse(init.body as string);
@@ -30,13 +39,14 @@ function server(on: boolean, posts: unknown[]) {
     if (url === `/v1/items?kind=brief&phase=done&origin_source=${encodeURIComponent("instance:ins_f")}`) return json(200, { items: editions });
     if (url.startsWith("/v1/executors?")) return json(200, { executors: [{ id: "hermes-research", kind: "external-cli", harness: "hermes-research", label: "Research" }], selected: { executor: "hermes-research", source: "default" } });
     if (url.startsWith("/v1/agents/")) return json(200, { card: { groups: {}, tool: "read" } });
+    if (policy) return policy(url, init);
     return json(404, { code: "not_found", why: "no such route", next: "" });
   }) as unknown as typeof fetch;
 }
 
-function mount(f: typeof fetch) {
+function mount(f: typeof fetch, at = "/feed") {
   sessionStorage.setItem("apa.csrf", "tok-1");
-  return render(<MemoryRouter initialEntries={["/feed"]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[at]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
 }
 
 beforeEach(() => sessionStorage.clear());
@@ -57,5 +67,35 @@ describe("资讯页", () => {
     expect(screen.getByRole("link", { name: "http://[bad" })).toBeInTheDocument(); // a link that does not parse is shown as written, not a crash
     expect(screen.getByRole("list", { name: /兴趣列表|Interests/ })).toHaveTextContent(/Kids football club/);
     expect(screen.getByRole("link", { name: /去建议页处理|Handle in Proposals/ })).toBeInTheDocument();
+  });
+
+  it("屏蔽话题在本页增删，PUT 整段 interests，发现开关原样带回；带空格的话题不被拆开", async () => {
+    const puts: unknown[] = [];
+    mount(server(true, [], puts));
+    const box = await screen.findByRole("textbox", { name: /屏蔽话题|Blocked topics/ });
+    expect(screen.getByRole("group", { name: /屏蔽话题|Blocked topics/ })).toHaveTextContent("crypto");
+    await userEvent.type(box, "kids football{Enter}");
+    await waitFor(() => expect(puts).toEqual([{ interests: { discover: true, blocked_topics: ["crypto", "kids football"] } }]), { timeout: 3000 });
+  });
+
+  it("日程卡带结果与没出来两个单选；资讯通知只读显示当前选择并链到设置 › 提醒与推送", async () => {
+    const p = policyServer({ instances: [{ id: "ins_f", pack: "feed", params: { schedule: "0 8 * * *" }, enabled: true }] });
+    const { container } = mount(server(true, [], [], p.impl));
+    await waitFor(() => expect(container.querySelector('[data-reminder="instance:ins_f"]')).not.toBeNull());
+    expect(container.querySelector('[data-reminder="instance_failed:ins_f"]')).not.toBeNull();
+    expect(container.querySelector('[data-reminder="feed_notice"]')).toBeNull(); // the only edit location is Settings › Reminders and push
+    const line = await screen.findByLabelText(/资讯通知|Feed notices/);
+    expect(line).toHaveAttribute("data-notice-choice", "off");
+    expect(within(line).getByRole("link")).toHaveAttribute("href", "/settings/notify#reminder-feed_notice");
+  });
+
+  it("从提醒总览带着日程实例行的锚点进来时日程卡展开，直接进来时收着", async () => {
+    const p = policyServer({ instances: [{ id: "ins_f", pack: "feed", params: { schedule: "0 8 * * *" }, enabled: true }] });
+    for (const [at, open] of [["/feed#reminder-instance_failed:ins_f", true], ["/feed#reminder-instance:ins_f", true], ["/feed", false]] as const) {
+      const { container, unmount } = mount(server(true, [], [], p.impl), at);
+      await waitFor(() => expect(container.querySelector('[data-reminder="instance:ins_f"]')).not.toBeNull());
+      expect(container.querySelector("details.panel")!.hasAttribute("open")).toBe(open);
+      unmount();
+    }
   });
 });

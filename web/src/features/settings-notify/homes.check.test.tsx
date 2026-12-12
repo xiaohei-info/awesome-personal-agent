@@ -38,6 +38,7 @@ describe("用当前数据（v28）渲染每个编辑页", () => {
     s.doc.disturb.delivery.rows.source_result ??= { agent: "main", user: "off", else: "next_chat" };
     const overview = v28Overview();
     if (!overview.rows.some((r) => r.key === "source_result")) overview.rows.push({ key: "source_result", produced: true, events: 0, pushed: 0 });
+    overview.rows.push({ key: "feed_notice", produced: true, events: 0, pushed: 0 }); // a feed schedule exists (W30)
     const impl = (async (url: string, init?: RequestInit) => {
       if (url === "/v1/settings/notify/overview") return new Response(JSON.stringify(overview), { status: 200, headers: { "Content-Type": "application/json" } });
       if (url === "/v1/settings/source-pipeline") return new Response(JSON.stringify({ version: 28, source_pipeline: {} }), { status: 200, headers: { "Content-Type": "application/json" } });

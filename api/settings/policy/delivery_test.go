@@ -103,3 +103,26 @@ func TestSavingTheMatrixFreezesLegacyKeys(t *testing.T) {
 		t.Fatalf("matrix must survive a PUT without delivery: %+v", p.Disturb)
 	}
 }
+
+// A matrix saved before a row existed (feed_notice, W30) reads that row as its factory value, as routing does; the
+// stored matrix is not rewritten (§16.5).
+func TestSavedMatrixReadsNewRowsAtFactoryValues(t *testing.T) {
+	e := setup(t)
+	d := e.getDisturb(t)
+	rows := d["delivery"].(map[string]any)["rows"].(map[string]any)
+	delete(rows, kpolicy.RowFeedNotice)
+	rows[kpolicy.RowRuleReminder] = map[string]any{"agent": "off", "user": "default"}
+	if code, body := e.putDisturb(t, d); code != 200 {
+		t.Fatalf("save: %d %s", code, body)
+	}
+	if _, p := e.current(); p.Disturb.Delivery == nil || hasRow(p.Disturb.Delivery.Rows, kpolicy.RowFeedNotice) {
+		t.Fatalf("stored matrix: %+v", p.Disturb.Delivery)
+	}
+	raw, _ := json.Marshal(e.getDisturb(t)["delivery"])
+	var got kpolicy.Delivery
+	if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got.Rows[kpolicy.RowFeedNotice], kpolicy.FactoryDelivery().Rows[kpolicy.RowFeedNotice]) {
+		t.Fatalf("feed_notice = %+v (%v)", got.Rows[kpolicy.RowFeedNotice], err)
+	}
+}
+
+func hasRow(rows map[string]kpolicy.Target, k string) bool { _, ok := rows[k]; return ok }

@@ -4,17 +4,18 @@
 export interface Target { agent: string; user: string; else?: string; by_priority?: Record<string, Target> }
 export interface Delivery { default_channel: string; rows: Record<string, Target> }
 
-export const TASK_TYPES = ["brief", "review", "routine"] as const;
+export const TASK_TYPES = ["brief", "review", "routine", "feed"] as const;
 const TASK_ROWS = [...TASK_TYPES, "other"];
 
-/** 矩阵的六组与各组的固定行（顺序即页面顺序）；按实例覆盖的行另按实例列在 D 组里。 */
-const GROUPS: { id: "A" | "B" | "C" | "D" | "E" | "F"; rows: string[] }[] = [
+/** 矩阵的七组与各组的固定行（顺序即页面顺序）；按实例覆盖的行另按实例列在 D 组里。 */
+const GROUPS: { id: "A" | "B" | "C" | "D" | "E" | "F" | "G"; rows: string[] }[] = [
   { id: "A", rows: ["decision", "agent_answered"] },
   { id: "B", rows: ["scheduled"] },
   { id: "C", rows: ["overdue", "followup", "stale", "rule_reminder"] },
   { id: "D", rows: [...TASK_ROWS.map((t) => "task_result:" + t), ...TASK_ROWS.map((t) => "task_failed:" + t)] },
   { id: "E", rows: ["source_failing", "run_failed", "delegation_result", "health"] },
   { id: "F", rows: ["new_proposals", "source_alert", "source_result"] },
+  { id: "G", rows: ["feed_notice"] },
 ];
 
 /** 这一行（含按优先级的覆盖）有没有用到 route：本人层直接指向它、指向默认渠道而默认渠道是它、或主会话唤醒不了时改送它。 */

@@ -29,6 +29,11 @@ const zh = {
   sources: "来源",
   articleList: "资讯文章",
   interestList: "兴趣列表",
+  notices: "资讯通知",
+  changeNotices: "在提醒与推送里改",
+  blocked: "屏蔽话题",
+  blockedHint: "兴趣或文章的标题含这些话题时，文章照常发在这里，只是不通知你。",
+  blockedAdd: "输入话题后回车",
 };
 
 const en: typeof zh = {
@@ -59,6 +64,11 @@ const en: typeof zh = {
   sources: "Sources",
   articleList: "Feed articles",
   interestList: "Interests",
+  notices: "Feed notices",
+  changeNotices: "Change in Reminders and push",
+  blocked: "Blocked topics",
+  blockedHint: "When an interest's or an article's title contains one of these topics, the article is still published here, just never notified.",
+  blockedAdd: "Type a topic and press Enter",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };

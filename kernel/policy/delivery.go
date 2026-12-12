@@ -54,12 +54,16 @@ const (
 	// RowDelegationResult 是由 APA 拉起的委派有了结果（完成或卡住）：只推给发起方那一层——Agent 发起的走 Agent 层，
 	// 本人发起的走本人层；默认推给 Agent 马上（发起的是主 Agent 时）、推本人默认渠道，唤醒不了时下次对话（§13.6）。
 	RowDelegationResult = "delegation_result"
+	// RowFeedNotice is the optional notice of a feed research batch (W30, §7.4 "Feed notices"): the same factory value
+	// and throttling as rule_reminder, at most one per batch and one per link.
+	RowFeedNotice = "feed_notice"
 	// TaskOther 是 task_result:/task_failed: 后的"其他"：不是由内置定时任务类型产出的简报或任务。
 	TaskOther = "other"
 )
 
 // reminderRows 是旧版本里同走 routes.reminder 的行。
-var reminderRows = []string{RowAgentAnswered, RowOverdue, RowFollowup, RowStale, RowRuleReminder, RowSourceAlert}
+// feed_notice is new (W30) and takes the same value as rule_reminder.
+var reminderRows = []string{RowAgentAnswered, RowOverdue, RowFollowup, RowStale, RowRuleReminder, RowSourceAlert, RowFeedNotice}
 
 // FixedRows 是矩阵的固定行（不含按实例覆盖的行），顺序即设置页的顺序。
 var FixedRows = func() []string {
@@ -70,7 +74,7 @@ var FixedRows = func() []string {
 	for _, t := range append(slices.Clone(TaskTypes), TaskOther) {
 		out = append(out, RowTaskFailed+t)
 	}
-	return append(out, RowSourceFailing, RowRunFailed, RowDelegationResult, RowHealth, RowNewProposals, RowSourceAlert, RowSourceResult)
+	return append(out, RowSourceFailing, RowRunFailed, RowDelegationResult, RowHealth, RowNewProposals, RowSourceAlert, RowSourceResult, RowFeedNotice)
 }()
 
 // Target 是一行的两层去处。Else 只在 Agent 为 main 时有意义：主会话唤醒不了时改送哪（next_chat、default、channel:<id>），
@@ -88,10 +92,12 @@ type Delivery struct {
 	Rows           map[string]Target `json:"rows"`
 }
 
-// Lookup 依次找 keys 里第一条有的行（先在本矩阵，再在出厂值），再按优先级取覆盖；都没有时 ok 为假（只记录，不出投递）。
+// Lookup takes the first of keys that has a row, each key read from this matrix and then from the factory matrix (so a
+// key reads exactly what Filled gives it: a row saved before it existed falls to its factory value, not to a later,
+// broader key), then applies the priority override; when no key has a row, ok is false (recorded only, no delivery).
 func (m Delivery) Lookup(prio domain.Priority, keys ...string) (Target, bool) {
-	for _, rows := range []map[string]Target{m.Rows, factory.Rows} {
-		for _, k := range keys {
+	for _, k := range keys {
+		for _, rows := range []map[string]Target{m.Rows, factory.Rows} {
 			if t, ok := rows[k]; ok {
 				if p, ok := t.ByPriority[string(prio)]; ok && prio != "" {
 					return p, true
@@ -102,6 +108,21 @@ func (m Delivery) Lookup(prio domain.Priority, keys ...string) (Target, bool) {
 		}
 	}
 	return Target{}, false
+}
+
+// Filled is m with every fixed row it lacks taken from the factory matrix, the value Lookup uses for it: a matrix saved
+// before a row existed reads that row's factory value (§16.5, read-time default; nothing is written).
+func (m Delivery) Filled() Delivery {
+	rows := make(map[string]Target, len(factory.Rows))
+	maps.Copy(rows, m.Rows)
+	for _, k := range FixedRows {
+		if _, ok := rows[k]; !ok {
+			if t, ok := factory.Rows[k]; ok {
+				rows[k] = t
+			}
+		}
+	}
+	return Delivery{DefaultChannel: m.DefaultChannel, Rows: rows}
 }
 
 // Matrix 返回生效的投递矩阵：存过就是存的那份，没存过按旧键换算。packs 给出实例 id → 类型，用于换算按实例覆盖的行

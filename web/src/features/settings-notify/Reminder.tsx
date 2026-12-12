@@ -125,7 +125,7 @@ function whereOf(key: string, pack?: string): string {
       return "decision";
     case "instance:":
     case "task_result:":
-      return pack === "routine" ? "schedule" : "today";
+      return pack === "routine" ? "schedule" : pack === "feed" ? "feed" : "today";
     case "source_failing":
       return "sources";
     case "run_failed":
@@ -135,6 +135,8 @@ function whereOf(key: string, pack?: string): string {
       return "status";
     case "new_proposals":
       return "proposals";
+    case "feed_notice":
+      return "feed";
   }
   return "today";
 }
@@ -215,6 +217,7 @@ function Explain({ k, target }: { k: string; target: Target }) {
     health: [r.quietSend, r.noCap],
     new_proposals: [r.quietHeld, r.twoHours],
     source_alert: [r.quietSkip, cap, r.oncePerItem],
+    feed_notice: [r.quietSkip, mergeLine, cap, r.oncePerLink],
     source_result: [r.quietSkip, r.oncePerResult],
   };
   const elseText = (v: string) => (v === "next_chat" ? t.opts.chat_next : v === "default" ? t.pushTo(channels.plain[d.delivery?.default_channel] ?? t.noDefault) : t.pushTo(channels.plain[v] ?? t.goneChannel));

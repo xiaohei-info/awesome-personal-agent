@@ -7,7 +7,7 @@ import { TASK_TYPES, type Delivery, type Target } from "./matrix";
 export type Choice = "phone" | "chat_now" | "chat_next" | "both" | "off";
 
 /** 每类提醒唯一可编辑的页面（§4）。 */
-export type Home = "decide" | "rules" | "schedule" | "sources" | "pipeline" | "agents" | "proposals" | "status";
+export type Home = "decide" | "rules" | "schedule" | "sources" | "pipeline" | "agents" | "proposals" | "status" | "feed";
 export const HOME_PATH: Record<Home, string> = {
   decide: "/settings/notify",
   rules: "/settings/notify",
@@ -17,6 +17,7 @@ export const HOME_PATH: Record<Home, string> = {
   agents: "/settings/agents",
   proposals: "/proposals",
   status: "/health",
+  feed: "/settings/notify",
 };
 
 /** 行种类：固定行就是行键；按实例、按类型的行取前缀。 */
@@ -45,6 +46,7 @@ export const EDITORS: Record<string, Home> = {
   delegation_result: "agents",
   new_proposals: "proposals",
   health: "status",
+  feed_notice: "feed",
 };
 
 export const FOLLOWUP_RULE = "follow-up/clock_rules/follow-up-interval";

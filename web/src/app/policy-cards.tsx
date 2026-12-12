@@ -107,12 +107,12 @@ export function Seg({ label, value, options, onChange, disabled }: {
   );
 }
 
-/** 标签输入：已有的值是可删的标签，回车或逗号添加。 */
-export function TagInput({ label, values, onChange, placeholder }: { label: string; values: string[]; onChange: (v: string[]) => void; placeholder?: string }) {
+/** 标签输入：已有的值是可删的标签，回车或逗号添加。split 是一次输入里的分隔（默认逗号与空白；带空格的值传只按逗号分的）。 */
+export function TagInput({ label, values, onChange, placeholder, split = /[,，\s]+/ }: { label: string; values: string[]; onChange: (v: string[]) => void; placeholder?: string; split?: RegExp }) {
   const t = useT(shared);
   const [text, setText] = useState("");
   const add = () => {
-    const more = text.split(/[,，\s]+/).map((s) => s.trim()).filter((s) => s && !values.includes(s));
+    const more = text.split(split).map((s) => s.trim()).filter((s) => s && !values.includes(s));
     if (more.length) onChange([...values, ...more]);
     setText("");
   };

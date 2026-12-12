@@ -104,6 +104,7 @@ func overview(tx *store.Tx, ps krules.PackSource, staleAfter time.Duration, now 
 		return o, err
 	}
 	custom := slices.ContainsFunc(ins, func(in instances.Instance) bool { return !slices.Contains(kpolicy.TaskTypes, in.Pack) })
+	feed := slices.ContainsFunc(ins, func(in instances.Instance) bool { return in.Pack == "feed" })
 	for _, k := range kpolicy.FixedRows {
 		row := overviewRow{Key: k, RowCount: counts[k]}
 		switch {
@@ -111,6 +112,8 @@ func overview(tx *store.Tx, ps krules.PackSource, staleAfter time.Duration, now 
 			row.Rules, row.Produced = timers, len(timers) > 0
 		case k == kpolicy.RowSourceAlert:
 			row.Rules, row.Produced = alerts, len(alerts) > 0
+		case k == kpolicy.RowFeedNotice: // notices come from research batches of a feed schedule (§7.4)
+			row.Produced = feed
 		case strings.HasSuffix(k, ":"+kpolicy.TaskOther):
 			row.Produced = custom
 		case strings.HasPrefix(k, kpolicy.RowTaskResult), strings.HasPrefix(k, kpolicy.RowTaskFailed):
