@@ -26,6 +26,15 @@ interface Article extends Section { edition: string; at?: string }
 
 const day = (at?: string) => (at ? new Date(at).toLocaleDateString(locale()) : "");
 
+// hostOf is the host a source link is shown by; a link that does not parse is shown as written.
+function hostOf(u: string): string {
+  try {
+    return new URL(u).host || u;
+  } catch {
+    return u;
+  }
+}
+
 export function FeedPage() {
   const { api } = useSession();
   const t = useT(strings);
@@ -142,7 +151,7 @@ export function FeedPage() {
               <p className="meta">{[names[a.interest] ?? a.interest, day(a.at)].filter(Boolean).join(" · ")}</p>
               <LongText source={a.body ?? ""} from={4} />
               {!!a.sources?.length && (
-                <p className="sub">{t.sources}: {a.sources.map((u, n) => <span key={u}>{n > 0 && " · "}<a href={u} target="_blank" rel="noreferrer noopener">{new URL(u, "https://x").host || u}</a></span>)}</p>
+                <p className="sub">{t.sources}: {a.sources.map((u, n) => <span key={u}>{n > 0 && " · "}<a href={u} target="_blank" rel="noreferrer noopener">{hostOf(u)}</a></span>)}</p>
               )}
             </article>
           ))}

@@ -14,7 +14,7 @@ const interests = [
   { id: "itm_i2", kind: "interest", title: "Rust", phase: "proposed" },
 ];
 const editions = [{ id: "itm_e1", kind: "brief", phase: "done", updated_at: "2030-01-02T08:10:00Z", origin: { source: "instance:ins_f" },
-  spec: { batch: ["itm_i1"], checked: ["itm_i1"], sections: [{ interest: "itm_i1", title: "Spring fixtures out", body: "- First match on 3 March", sources: ["https://club.example.org/fixtures"] }] } }];
+  spec: { batch: ["itm_i1"], checked: ["itm_i1"], sections: [{ interest: "itm_i1", title: "Spring fixtures out", body: "- First match on 3 March", sources: ["https://club.example.org/fixtures", "http://[bad"] }] } }];
 
 function server(on: boolean, posts: unknown[]) {
   return (async (url: string, init?: RequestInit) => {
@@ -54,6 +54,7 @@ describe("资讯页", () => {
     expect(await screen.findByRole("note")).toHaveTextContent(/远端执行者|another machine/);
     expect(await screen.findByRole("article", { name: "Spring fixtures out" })).toHaveTextContent(/First match on 3 March/);
     expect(screen.getByRole("link", { name: "club.example.org" })).toHaveAttribute("href", "https://club.example.org/fixtures");
+    expect(screen.getByRole("link", { name: "http://[bad" })).toBeInTheDocument(); // a link that does not parse is shown as written, not a crash
     expect(screen.getByRole("list", { name: /兴趣列表|Interests/ })).toHaveTextContent(/Kids football club/);
     expect(screen.getByRole("link", { name: /去建议页处理|Handle in Proposals/ })).toBeInTheDocument();
   });
