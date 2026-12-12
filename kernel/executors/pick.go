@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -228,15 +229,23 @@ const ReportSchemaFile = "report-schema.json"
 // ReportOf finds the report structure in a run's stdout (§13.6): the whole output as one JSON object, or else the last
 // line that is one, carrying a non-empty string outcome and summary. It returns that object for the caller to decode.
 // Delegation fallbacks and cross-host task runs share it, so both read a report the same way.
-func ReportOf(stdout []byte) (json.RawMessage, bool) {
+func ReportOf(stdout []byte) (json.RawMessage, bool) { return ObjectOf(stdout, "outcome", "summary") }
+
+// ObjectOf finds the JSON object a run returned on stdout: the whole output as one JSON object, or else the last line
+// that is one, carrying a non-empty string under each of keys. Cross-host runs hand back through it (ReportOf for
+// reports; other callers name their own keys).
+func ObjectOf(stdout []byte, keys ...string) (json.RawMessage, bool) {
 	ok := func(b []byte) bool {
 		var v map[string]any
 		if json.Unmarshal(b, &v) != nil {
 			return false
 		}
-		o, _ := v["outcome"].(string)
-		s, _ := v["summary"].(string)
-		return strings.TrimSpace(o) != "" && strings.TrimSpace(s) != ""
+		for _, k := range keys {
+			if s, _ := v[k].(string); strings.TrimSpace(s) == "" {
+				return false
+			}
+		}
+		return true
 	}
 	out := bytes.TrimSpace(stdout)
 	if ok(out) {
@@ -249,6 +258,39 @@ func ReportOf(stdout []byte) (json.RawMessage, bool) {
 		}
 	}
 	return nil, false
+}
+
+// MaxSpooledReport is the most spooled stdout OutputObject reads back from the run directory to look for the object.
+const MaxSpooledReport = 8 << 20
+
+// OutputObject finds the object a finished cross-host run returned (ObjectOf with keys). When the kept tail of stdout has
+// none and its head was spooled to the run directory under runsDir, the full text is read from there, up to
+// MaxSpooledReport, so an object longer than the tail is not lost. failure says why there is none; empty when found.
+func OutputObject(res proc.Result, runsDir string, keys ...string) (raw json.RawMessage, failure string) {
+	id := res.Run.ID
+	raw, ok := ObjectOf(res.Stdout, keys...)
+	if !ok && res.StdoutDropped > 0 && len(res.StdoutFiles) > 0 {
+		if res.StdoutTotal > MaxSpooledReport {
+			return nil, fmt.Sprintf(domain.T("跨机运行的输出共 %d 字节，末段里没有回报结构，超过 %dMiB 不再从落盘的全文里找（输出在运行目录 %s）",
+				"the cross-host run wrote %d bytes of output with no report structure in its tail, and over %dMiB the full text is not searched (output in run directory %s)"),
+				res.StdoutTotal, MaxSpooledReport>>20, id+"/output.txt")
+		}
+		var full []byte
+		for _, f := range res.StdoutFiles {
+			b, err := os.ReadFile(filepath.Join(runsDir, id, f))
+			if err != nil {
+				return nil, domain.T("跨机运行的输出全文读不出来：", "the full output of the cross-host run cannot be read: ") + err.Error()
+			}
+			full = append(full, b...)
+		}
+		raw, ok = ObjectOf(full, keys...)
+	}
+	if !ok {
+		want := strings.Join(keys, domain.T(" 与 ", " and "))
+		return nil, domain.T("跨机运行没有按回报结构返回结果（输出里没有含 "+want+" 的 JSON 对象，输出在运行目录 "+id+"/output.txt）",
+			"the cross-host run returned no report structure (no JSON object with "+want+" in its output; output in run directory "+id+"/output.txt)")
+	}
+	return raw, ""
 }
 
 // CloneRepo returns repo when a remote run's working directory is made from its default branch: the declaration passes
