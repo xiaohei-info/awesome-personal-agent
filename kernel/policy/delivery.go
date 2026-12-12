@@ -92,10 +92,12 @@ type Delivery struct {
 	Rows           map[string]Target `json:"rows"`
 }
 
-// Lookup 依次找 keys 里第一条有的行（先在本矩阵，再在出厂值），再按优先级取覆盖；都没有时 ok 为假（只记录，不出投递）。
+// Lookup takes the first of keys that has a row, each key read from this matrix and then from the factory matrix (so a
+// key reads exactly what Filled gives it: a row saved before it existed falls to its factory value, not to a later,
+// broader key), then applies the priority override; when no key has a row, ok is false (recorded only, no delivery).
 func (m Delivery) Lookup(prio domain.Priority, keys ...string) (Target, bool) {
-	for _, rows := range []map[string]Target{m.Rows, factory.Rows} {
-		for _, k := range keys {
+	for _, k := range keys {
+		for _, rows := range []map[string]Target{m.Rows, factory.Rows} {
 			if t, ok := rows[k]; ok {
 				if p, ok := t.ByPriority[string(prio)]; ok && prio != "" {
 					return p, true
