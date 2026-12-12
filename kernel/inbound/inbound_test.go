@@ -23,6 +23,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/metrics"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/model"
@@ -148,7 +149,7 @@ func newEnv(t *testing.T, configured bool) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module,
-		items.Module, proc.Module, delivery.Module, attention.Module, registry.Module, runner.Module, rules.Module, direct.Module, delegation.Module, executors.Module} {
+		items.Module, proc.Module, delivery.Module, attention.Module, registry.Module, runner.Module, rules.Module, direct.Module, delegation.Module, executors.Module, instances.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +167,7 @@ func newEnv(t *testing.T, configured bool) *env {
 		t.Fatal(err)
 	}
 	kinds := items.NewKinds()
-	for _, err := range []error{projects.Register(e.x), items.Register(e.x, kinds), rules.Register(e.x),
+	for _, err := range []error{projects.Register(e.x), items.RegisterWith(e.x, kinds, items.Options{Evidence: Evidence}), rules.Register(e.x),
 		registry.Register(e.x, registry.Options{Layout: lay, Declared: func(s domain.Source) string { return s.ID }})} {
 		if err != nil {
 			t.Fatal(err)

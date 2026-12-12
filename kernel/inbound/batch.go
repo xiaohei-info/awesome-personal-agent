@@ -259,7 +259,8 @@ func startOfLocalDay(now time.Time) time.Time {
 }
 
 // TickQueue 是来源处理线唯一的定时驱动（§9.3）：先补投上次失败留下的批处理结论通知，
-// 再检查队列条件（立即开关+急件、满 N 条、最早一条等够 T 分钟），满足时在同一事务里取批并把 source_batch 运行入队，同一时刻只跑一批。
+// 再检查队列条件（立即开关+急件、满 N 条、最早一条等够 T 分钟），满足时在同一事务里取批并把 source_batch 运行入队，同一时刻只跑一批；
+// 之后是每日对话回看与兴趣发现两个每日目标。
 func (s *Service) TickQueue(ctx context.Context) error {
 	if s.o.Batch.Queue == nil || s.o.Batch.RunsDir == "" {
 		return nil
@@ -270,7 +271,8 @@ func (s *Service) TickQueue(ctx context.Context) error {
 	notifyErr := s.flushPendingNotifications(ctx)
 	tickErr := s.tickQueueLocked(ctx)
 	dailyErr := s.tickDailyLocked(ctx)
-	return errors.Join(notifyErr, tickErr, dailyErr)
+	discoveryErr := s.tickDiscoveryLocked(ctx)
+	return errors.Join(notifyErr, tickErr, dailyErr, discoveryErr)
 }
 
 func (s *Service) tickQueueLocked(ctx context.Context) error {
