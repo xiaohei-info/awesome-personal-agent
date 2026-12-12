@@ -54,7 +54,18 @@ type fakeStarter struct {
 	starts   []background.TurnStart
 	runs     []string
 	sessions bool
-	fail     error // returned once by the next start, as a transient fault of the step's write
+	fail     error           // returned once by the next start, as a transient fault of the step's write
+	down     map[string]bool // executors that cannot take a turn now (not launchable)
+}
+
+func (f *fakeStarter) TurnRefusal(tx *store.Tx, executor, runner string, p *domain.Project) (*background.TurnRefused, error) {
+	if f.down[executor] {
+		return &background.TurnRefused{Reason: background.RefusedNotLaunchable, Detail: executor}, nil
+	}
+	if p != nil && !p.ExecutorAllowed(domain.ExecutorRef{ID: executor}, "owner") {
+		return &background.TurnRefused{Reason: background.RefusedNotAllowed, Detail: executor}, nil
+	}
+	return nil, nil
 }
 
 func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnStart) (background.StartedTurn, error) {
@@ -62,11 +73,15 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 		f.fail = nil
 		return background.StartedTurn{}, err
 	}
-	// The project's allowed executors are checked as the real launch path does (§14.7).
+	// The executor and the project's allowed executors are checked as the real launch path does (§14.7).
+	var proj *domain.Project
 	if turn, err := items.Get(tx, t.Turn); err == nil && turn.Project != "" {
-		if p, err := projects.Get(tx, turn.Project); err == nil && !p.ExecutorAllowed(domain.ExecutorRef{ID: t.Executor}, "owner") {
-			return background.StartedTurn{}, &background.TurnRefused{Reason: background.RefusedNotAllowed, Detail: t.Executor}
+		if p, err := projects.Get(tx, turn.Project); err == nil {
+			proj = &p
 		}
+	}
+	if refused, _ := f.TurnRefusal(tx, t.Executor, t.Runner, proj); refused != nil {
+		return background.StartedTurn{}, refused
 	}
 	id := fmt.Sprintf("run_%02d", len(f.runs)+1)
 	run := domain.Run{ID: id, Category: domain.RunBackground, Runner: t.Runner, Launch: "wake", Target: t.Turn, TimeoutSec: 3600}

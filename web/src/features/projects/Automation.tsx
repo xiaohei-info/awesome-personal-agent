@@ -12,30 +12,34 @@ import { strings } from "./strings";
 import type { Project } from "./ProjectsPage";
 
 // 项目页 › 自动推进（界面设计 §9.5，主文档 §6.5、§13.6、§14.5，决定 138）：GET/PUT /settings/projects/{id}/automation。
-// 角色 → 执行者（角色从已加载剧本声明的 known_roles 里选，或选"自定义角色…"手填；不在项目允许名单内的执行者标出且不能保存）、与全局不同的自治覆盖、小改动规则、发版列车参数。
+// 角色 → 执行者池（角色从已加载剧本声明的 known_roles 里选，或选"自定义角色…"手填；每个角色是有序的一个或多个执行者，
+// 排前的优先；不在项目允许名单内的执行者标出且不能保存）、与全局不同的自治覆盖、小改动规则、发版列车参数。
+// 池在接口上是一个执行者 id 或 id 列表，只有一个时按单个 id 存取。
 // PUT 整体替换；保存属"只有本人"：会话不新鲜时 api 层先弹口令框再重发。校验与授权都在服务端。
 // Agent 提的草案（§6.5，决定 141）：表单装入草案的值，先列出它相对生效设置改了什么；本人可再改，
 // "确认生效"即带草案 id 的 PUT，"丢弃草案"即 DELETE /projects/{id}/automation-draft?draft=。草案被换掉时确认报冲突并重读。
 type Value = "auto" | "owner";
 interface SmallChange { core_paths?: string[]; low_risk_paths?: string[]; max_files?: number; max_lines?: number }
 interface ReleaseTrain { quiet_min?: number; max_wait_hours?: number; runtime_paths?: string[]; playbook?: string }
+/** A role's executor pool on the wire: one executor id, or the ordered list of them (§6.5). */
+type Pool = string | string[];
 interface Settings {
   autonomy?: Record<string, Value>;
-  role_executor?: Record<string, string>;
+  role_executor?: Record<string, Pool>;
   small_change?: SmallChange | null;
   release_train?: ReleaseTrain | null;
 }
 interface Draft extends Settings { id: string; reason: string; by: string; agent?: string; at: string }
 interface AutomationDoc extends Settings {
   autonomy: Record<string, Value>;
-  role_executor: Record<string, string>;
+  role_executor: Record<string, Pool>;
   effective: { small_change: Required<SmallChange>; release_train: Required<ReleaseTrain> };
   draft?: Draft | null;
   /** 已加载剧本声明的角色（排序去重）；映射里也可以有不在其中的角色（自定义能力包未装时）。 */
   known_roles: string[];
 }
-/** 一行角色映射；custom 时角色名手填，否则从 known_roles 里选。 */
-interface RoleRow { role: string; executor: string; custom: boolean }
+/** 一行角色映射：角色与它按顺位排列的执行者；custom 时角色名手填，否则从 known_roles 里选。 */
+interface RoleRow { role: string; executors: string[]; custom: boolean }
 interface Executor { id: string; label?: string }
 interface Global { table: { row: string; value: Value }[] }
 
@@ -46,6 +50,10 @@ const OWNER = "owner";
 const CUSTOM = ":custom";
 const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
 const shown = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v == null || v === "" ? undefined : String(v));
+/** The executors of a pool in their order. */
+const poolOf = (v?: Pool) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+/** What PUT sends for a pool: the single id for a pool of one (as before pools), else the list. */
+const wire = (es: string[]): Pool => (es.length === 1 ? es[0] : es);
 
 export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?: () => void }) {
   const t = useT(strings).automation;
@@ -68,7 +76,8 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
   const fill = (d: AutomationDoc) => {
     const v: Settings = d.draft ?? d;
     setDoc(d);
-    setRoles(Object.entries(v.role_executor ?? {}).sort().map(([role, executor]) => ({ role, executor, custom: !d.known_roles.includes(role) })));
+    setRoles(Object.entries(v.role_executor ?? {}).sort(([a], [b]) => a.localeCompare(b))
+      .map(([role, pool]) => ({ role, executors: poolOf(pool), custom: !d.known_roles.includes(role) })));
     setRows({ ...(v.autonomy ?? {}) });
     setSmall(v.small_change ?? {});
     setTrain(v.release_train ?? {});
@@ -86,9 +95,12 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
   // 与服务端 ExecutorAllowed 同口径：不限制（名单为 null 且没有旧的按维度匹配规则）、本人、或名单里的 id。
   const restricted = p.allowed_executors !== null || (p.allowed_executor_match?.length ?? 0) > 0;
   const allowed = (id: string) => !restricted || id === OWNER || (p.allowed_executors ?? []).includes(id);
-  const bad = roles.filter((x) => x.executor && !allowed(x.executor)).map((x) => x.executor);
-  const blankRole = roles.some((x) => !x.role.trim() || !x.executor);
+  const bad = [...new Set(roles.flatMap((x) => x.executors.filter((e) => e && !allowed(e))))];
+  const blankRole = roles.some((x) => !x.role.trim() || x.executors.length === 0 || x.executors.some((e) => !e));
   const setRow = (i: number, patch: Partial<RoleRow>) => setRoles(roles.map((y, j) => (j === i ? { ...y, ...patch } : y)));
+  /** Changes the executors of role row i. */
+  const setPool = (i: number, f: (es: string[]) => string[]) => setRow(i, { executors: f(roles[i].executors) });
+  const swap = (es: string[], a: number, b: number) => es.map((x, k) => (k === a ? es[b] : k === b ? es[a] : x));
   const roleName = (r: string) => (t.roleHelp[r] ? `${r} · ${t.roleHelp[r]}` : r);
 
   // 草案在此期间被换掉或去掉（409）：重读，表单换成最新的草案（或生效的设置），页头的草案提示随之同步。
@@ -104,7 +116,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
     try {
       const d = await api.put<AutomationDoc>(`/settings/projects/${encodeURIComponent(p.id)}/automation`, {
         autonomy: rows,
-        role_executor: Object.fromEntries(roles.map((x) => [x.role.trim(), x.executor])),
+        role_executor: Object.fromEntries(roles.map((x) => [x.role.trim(), wire(x.executors)])),
         small_change: small,
         release_train: train,
         ...(doc?.draft ? { draft: doc.draft.id } : {}),
@@ -156,9 +168,11 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
       <fieldset className="panel stack">
         <legend>{t.roles}</legend>
         <p className="sub">{t.rolesHint}</p>
+        <p className="sub">{t.poolHint}</p>
         <ul className="rows">
-          {roles.map(({ role: r, executor: e, custom }, i) => (
-            <li key={i} className="actions">
+          {roles.map(({ role: r, executors: es, custom }, i) => (
+            <li key={i} className="stack" data-testid={"project-role-" + i}>
+              <div className="actions">
               <label>{t.role}{" "}
                 <select value={custom ? CUSTOM : r}
                   onChange={(x) => setRow(i, x.target.value === CUSTOM ? { role: "", custom: true } : { role: x.target.value, custom: false })}>
@@ -171,20 +185,36 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
                 </select>
               </label>
               {custom && <input aria-label={t.customRoleName} value={r} onChange={(x) => setRow(i, { role: x.target.value })} />}
-              <label>{t.executor}{" "}
-                <select value={e} onChange={(x) => setRow(i, { executor: x.target.value })}>
-                  <option value="">{t.pick}</option>
-                  {[...new Set([...executors.map((x) => x.id), ...(e ? [e] : [])])].map((id) => (
-                    <option key={id} value={id}>{executors.find((x) => x.id === id)?.label || id}</option>
-                  ))}
-                </select>
-              </label>
-              {e && !allowed(e) && <span className="badge warn">{t.notAllowed}</span>}
               <button type="button" className="quiet" onClick={() => setRoles(roles.filter((_, j) => j !== i))}>{t.remove}</button>
+              </div>
+              <ol className="rows">
+                {es.map((e, k) => (
+                  <li key={k} className="actions">
+                    <label>{t.priority(k + 1)}{" "}
+                      <select aria-label={`${t.executor} ${r} ${k + 1}`} value={e} onChange={(x) => setPool(i, (p) => p.map((y, n) => (n === k ? x.target.value : y)))}>
+                        <option value="">{t.pick}</option>
+                        {/* 同一角色里已在别的顺位的执行者不再列出。 */}
+                        {[...new Set([...executors.map((x) => x.id), ...(e ? [e] : [])])].filter((id) => id === e || !es.includes(id)).map((id) => (
+                          <option key={id} value={id}>{executors.find((x) => x.id === id)?.label || id}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {e && !allowed(e) && <span className="badge warn">{t.notAllowed}</span>}
+                    {es.length > 1 && (
+                      <>
+                        <button type="button" className="quiet" disabled={k === 0} onClick={() => setPool(i, (p) => swap(p, k, k - 1))}>{t.moveUp}</button>
+                        <button type="button" className="quiet" disabled={k === es.length - 1} onClick={() => setPool(i, (p) => swap(p, k, k + 1))}>{t.moveDown}</button>
+                        <button type="button" className="quiet" onClick={() => setPool(i, (p) => p.filter((_, n) => n !== k))}>{t.remove}</button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ol>
+              <p><button type="button" className="quiet" onClick={() => setPool(i, (p) => [...p, ""])}>{t.addExecutor}</button></p>
             </li>
           ))}
         </ul>
-        <p><button type="button" onClick={() => setRoles([...roles, { role: "", executor: "", custom: false }])}>{t.addRole}</button></p>
+        <p><button type="button" onClick={() => setRoles([...roles, { role: "", executors: [""], custom: false }])}>{t.addRole}</button></p>
       </fieldset>
       <fieldset className="panel stack">
         <legend>{t.autonomy}</legend>
@@ -253,7 +283,8 @@ function DraftChanges({ current, draft }: { current: AutomationDoc; draft: Draft
   const label = useLabel();
   const lines: [string, string | undefined, string | undefined][] = [];
   const keys = (a?: Record<string, unknown> | null, b?: Record<string, unknown> | null) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].sort();
-  for (const r of keys(current.role_executor, draft.role_executor)) lines.push([`${t.role} ${r}`, current.role_executor[r], draft.role_executor?.[r]]);
+  for (const r of keys(current.role_executor, draft.role_executor))
+    lines.push([`${t.role} ${r}`, shown(poolOf(current.role_executor[r])), shown(poolOf(draft.role_executor?.[r]))]);
   const val = (v?: string) => (v ? t.value[v] ?? v : undefined);
   for (const r of keys(current.autonomy, draft.autonomy)) lines.push([label("askClass", r), val(current.autonomy[r]), val(draft.autonomy?.[r])]);
   const fields: [keyof SmallChange | keyof ReleaseTrain, string, "small_change" | "release_train"][] = [

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -89,9 +91,8 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 		}
 	}
 	if sp.Graph != nil {
-		f.Roles = map[string]string{}
-		for role, r := range sp.Graph.Roles {
-			f.Roles[role] = RoleExecutor(pol, proj, role, r.DefaultRunner)
+		if err := s.roleFacts(tx, sp, pol, proj, f); err != nil {
+			return err
 		}
 	}
 	if proj != nil {
@@ -135,19 +136,72 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 	return nil
 }
 
-// RoleExecutor resolves who plays a playbook role (§6.17): the project's role_executor, the global role_executor, then the
-// role's default runner (task: the everyday executor; main_session: the main executor). Empty when none is set.
-func RoleExecutor(pol policy.Policy, p *domain.Project, role, defaultRunner string) string {
-	if p != nil && p.RoleExecutor[role] != "" {
+// RolePool resolves who may play a playbook role (§6.17): the project's role_executor pool, the global role_executor
+// pool, then the role's default runner (task: the everyday executor; main_session: the main executor). Empty when none
+// is set.
+func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) domain.ExecutorPool {
+	if p != nil && len(p.RoleExecutor[role]) > 0 {
 		return p.RoleExecutor[role]
 	}
-	if e := pol.RoleExecutor[role]; e != "" {
-		return e
+	if pool := pol.RoleExecutor[role]; len(pool) > 0 {
+		return pool
 	}
+	e := pol.DefaultExecutor
 	if defaultRunner == executors.RunnerMainSession {
-		return pol.MainExecutor
+		e = pol.MainExecutor
 	}
-	return pol.DefaultExecutor
+	if e == "" {
+		return nil
+	}
+	return domain.ExecutorPool{e}
+}
+
+// roleFacts chooses the executor of each role (Facts.Roles, Facts.Pools). A role the flow maps itself (the owner's
+// "change the executor") or whose pool has one executor is not balanced. Otherwise the executors that cannot take a turn
+// now (Starter.TurnRefusal: not listed, not launchable from the APA host, disabled, not allowed in the project) are passed
+// over, and the rest are ordered by their runs in flight, fewest first, then by their place in the pool.
+func (s *Service) roleFacts(tx *store.Tx, sp Spec, pol policy.Policy, proj *domain.Project, f *Facts) error {
+	f.Roles, f.Pools = map[string]string{}, nil
+	var load map[string]int
+	for role, r := range sp.Graph.Roles {
+		pool := RolePool(pol, proj, role, r.DefaultRunner)
+		if len(pool) > 0 {
+			f.Roles[role] = pool[0]
+		}
+		if len(pool) < 2 || sp.RoleExecutor[role] != "" {
+			continue
+		}
+		runner := r.DefaultRunner
+		if runner == "" {
+			runner = packs.RunnerTask
+		}
+		var avail []string
+		for _, e := range pool {
+			refused, err := s.o.Starter.TurnRefusal(tx, e, runner, proj)
+			if err != nil {
+				return err
+			}
+			if refused == nil {
+				avail = append(avail, e)
+			}
+		}
+		if len(avail) == 0 {
+			continue
+		}
+		if load == nil {
+			var err error
+			if load, err = executors.InFlight(tx); err != nil {
+				return err
+			}
+		}
+		slices.SortStableFunc(avail, func(a, b string) int { return load[a] - load[b] })
+		f.Roles[role] = avail[0]
+		if f.Pools == nil {
+			f.Pools = map[string][]string{}
+		}
+		f.Pools[role] = avail
+	}
+	return nil
 }
 
 // children are the delegated items under the flow and under each of its turns.

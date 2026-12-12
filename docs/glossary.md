@@ -172,6 +172,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 补交回合 | supplementary turn | `supplement: true`; started once when a turn ended without a result |
 | 协调者 | coordinator | the executor that drives a coordinator flow |
 | 角色 / 角色映射 | role / role mapping | `role_executor`, global with project overrides |
+| 执行者池 | executor pool | the ordered executors of one role in `role_executor`; each turn goes to the available one with the fewest runs in flight |
 | 门禁 | gate | `small_change`, `findings_clear`, `has_verification`, `fact_seen:<type>` |
 | 世代 | generation | `state.gen`; new subject version, owner's answer, changed completion criterion |
 | 迟到回报 | late report | a result from an older generation; only goes into the next brief |

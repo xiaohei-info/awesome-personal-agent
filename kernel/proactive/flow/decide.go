@@ -516,13 +516,14 @@ func (d *decider) runEnded(sig Signal) {
 			return // stopped because a new generation began; the guarantee starts the next turn
 		}
 		d.control("pause", ByRunStopped) // someone stopped the turn: the flow holds until the owner resumes it
-	case OutcomeTransient:
-		if t.Retries < MaxTransientRetries {
-			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Retries: t.Retries + 1, Supplement: t.Supplement})
+	case OutcomeTransient, OutcomeFailed:
+		// A role with a pool goes on to its next available executor; a fault of the environment is tried once on each
+		// other executor of the pool, a transient one up to MaxTransientRetries times.
+		next := d.failover(t)
+		if (outcome == OutcomeTransient && t.Retries < MaxTransientRetries) || (next != t.Executor && t.Retries < len(d.in.Facts.Pools[t.Role])-1) {
+			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries + 1, Supplement: t.Supplement})
 			return
 		}
-		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
-	case OutcomeFailed:
 		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
 	default: // exited, timeout, turn_ended
 		if !t.Supplement {
@@ -531,6 +532,17 @@ func (d *decider) runEnded(sig Signal) {
 		}
 		d.handBack(domain.AskFlowNoReport, map[string]string{"turn": t.ID})
 	}
+}
+
+// failover is the executor a failed turn is started again on: the one after it among its role's available executors
+// (Facts.Pools, wrapping around; the first of them when it is no longer among them), else the same executor (no pool,
+// or a role the flow maps itself).
+func (d *decider) failover(t *Turn) string {
+	pool := d.in.Facts.Pools[t.Role]
+	if len(pool) == 0 || d.s.RoleExecutor[t.Role] != "" {
+		return t.Executor
+	}
+	return pool[(slices.Index(pool, t.Executor)+1)%len(pool)]
 }
 
 // answered continues per the owner's answer to the flow's question (A11).

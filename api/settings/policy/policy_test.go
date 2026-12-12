@@ -7,6 +7,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,8 +212,15 @@ func TestExecutorRolesAndRetiredAgentSections(t *testing.T) {
 	put(`{"role_executor":{"Reviewer":"host"}}`, 400)
 	put(`{"role_executor":{"reviewer-light":"host"}}`, 400)
 	put(`{"role_executor":{"reviewer_light":" host "}}`, 200)
-	if version, pol = e.current(); version != 3 || pol.RoleExecutor["reviewer_light"] != "host" {
+	if version, pol = e.current(); version != 3 || !slices.Equal(pol.RoleExecutor["reviewer_light"], domain.ExecutorPool{"host"}) {
 		t.Fatalf("role_executor: v%d %+v", version, pol.RoleExecutor)
+	}
+	// A role takes an ordered pool too; an empty or repeated executor is refused.
+	put(`{"role_executor":{"implementer":["a",""]}}`, 400)
+	put(`{"role_executor":{"implementer":["a"," a"]}}`, 400)
+	put(`{"role_executor":{"implementer":[" a ","b"]}}`, 200)
+	if version, pol = e.current(); version != 4 || !slices.Equal(pol.RoleExecutor["implementer"], domain.ExecutorPool{"a", "b"}) {
+		t.Fatalf("role_executor pool: v%d %+v", version, pol.RoleExecutor)
 	}
 }
 

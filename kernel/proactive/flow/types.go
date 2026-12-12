@@ -455,8 +455,13 @@ type Facts struct {
 	ChainOver bool
 
 	// Playbook flows.
-	// Roles maps each role of the playbook to its executor (project, then global mapping, then the role's default runner).
+	// Roles maps each role of the playbook to the executor chosen for it now: from the project's pool, else the global
+	// pool, else the role's default runner (RolePool), the available executor with the fewest runs in flight, the
+	// earlier one in the pool on a tie; the pool's first executor when none is available (its start is then refused).
 	Roles map[string]string
+	// Pools are, for roles whose pool has more than one executor, the available executors in the order they are chosen:
+	// a turn that failed is started again on the next of them (failover).
+	Pools map[string][]string
 	// Small is the project's small-change rule with its defaults.
 	Small domain.SmallChange
 	// Permits are all permits of the flow; Declined are effects an earlier owner answer declines (no row is written).

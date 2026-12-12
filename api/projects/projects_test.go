@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -496,14 +497,14 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 	e := setup(t)
 	id := e.create(e.token(auth.Delegate))
 	path := "/v1/settings/projects/" + id + "/automation"
-	full := `{"autonomy":{"deploy":"owner"},"role_executor":{"implementer":"exe-a"},` +
+	full := `{"autonomy":{"deploy":"owner"},"role_executor":{"implementer":"exe-a","reviewer":["exe-a","exe-b"]},` +
 		`"small_change":{"core_paths":["kernel/**"],"max_files":5},"release_train":{"quiet_min":45,"runtime_paths":["deploy/**"]}}`
 	if r := e.web("PUT", path, full); r.Code != 200 {
 		t.Fatalf("put: %d %s", r.Code, r.Body)
 	}
 	var got struct {
 		KnownRoles   []string             `json:"known_roles"`
-		RoleExecutor map[string]string    `json:"role_executor"`
+		RoleExecutor map[string]any       `json:"role_executor"`
 		SmallChange  *domain.SmallChange  `json:"small_change"`
 		ReleaseTrain *domain.ReleaseTrain `json:"release_train"`
 		Effective    struct {
@@ -516,7 +517,8 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 	if want := []string{"custom_role", "implementer", "reviewer"}; !slices.Equal(got.KnownRoles, want) {
 		t.Fatalf("known_roles %v, want %v", got.KnownRoles, want)
 	}
-	if got.RoleExecutor["implementer"] != "exe-a" || got.SmallChange.MaxFiles != 5 || got.Effective.SmallChange.MaxLines != 300 ||
+	// A pool of one reads back as the single executor id (as before pools), a longer one as the ordered list.
+	if got.RoleExecutor["implementer"] != "exe-a" || fmt.Sprint(got.RoleExecutor["reviewer"]) != "[exe-a exe-b]" || got.SmallChange.MaxFiles != 5 || got.Effective.SmallChange.MaxLines != 300 ||
 		got.Effective.ReleaseTrain.QuietMin != 45 || got.Effective.ReleaseTrain.MaxWaitHours != 24 || got.Effective.ReleaseTrain.Playbook != "release" {
 		t.Fatalf("automation: %+v", got)
 	}
@@ -526,8 +528,10 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.web("PUT", path, `{"autonomy":{},"role_executor":{"implementer":"exe-a"}}`); r.Code != 403 || r.code() != "executor_not_allowed" {
-		t.Fatalf("a role mapped to an executor the project does not allow: %d %s", r.Code, r.Body)
+	for _, roles := range []string{`{"implementer":"exe-a"}`, `{"implementer":["exe-b","exe-a"]}`} {
+		if r := e.web("PUT", path, `{"autonomy":{},"role_executor":`+roles+`}`); r.Code != 403 || r.code() != "executor_not_allowed" {
+			t.Fatalf("a role pool with an executor the project does not allow %s: %d %s", roles, r.Code, r.Body)
+		}
 	}
 	if r := e.web("PUT", path, `{"autonomy":{},"small_change":{"core_paths":["a/["]}}`); r.Code != 400 {
 		t.Fatalf("bad path pattern: %d %s", r.Code, r.Body)
@@ -540,7 +544,7 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 		t.Fatalf("clear: %d %s", r.Code, r.Body)
 	}
 	var cleared struct {
-		RoleExecutor map[string]string    `json:"role_executor"`
+		RoleExecutor map[string]any       `json:"role_executor"`
 		SmallChange  *domain.SmallChange  `json:"small_change"`
 		ReleaseTrain *domain.ReleaseTrain `json:"release_train"`
 	}
