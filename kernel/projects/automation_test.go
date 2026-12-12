@@ -2,9 +2,14 @@ package projects
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 func draftOf(t *testing.T, r []byte) string {
@@ -39,8 +44,10 @@ func TestAutomationDraftTakesEffectOnlyWhenTheOwnerConfirms(t *testing.T) {
 	}
 
 	// The Agent cannot make it take effect itself; the owner cannot confirm a draft that is no longer pending.
-	if _, err := e.do(t, delegate, "project.automation", map[string]any{"id": id, "autonomy": d.Autonomy, "draft": second}); exit(err) != domain.ExitWebOnly {
-		t.Fatalf("an Agent confirming a draft: %v", err)
+	_, err := e.do(t, delegate, "project.automation", map[string]any{"id": id, "autonomy": d.Autonomy, "draft": second})
+	var de *domain.Error
+	if !errors.As(err, &de) || de.ExitCode() != domain.ExitWebOnly || de.WebURL == nil || *de.WebURL != "/projects/"+id+"#automation" {
+		t.Fatalf("an Agent confirming a draft (refusal must point at the project's Automatic progression section): %+v", err)
 	}
 	if _, err := e.do(t, owner, "project.automation", map[string]any{"id": id, "autonomy": d.Autonomy, "draft": first}); exit(err) != domain.ExitConflict {
 		t.Fatalf("confirming a replaced draft: %v", err)
@@ -83,6 +90,32 @@ func TestAutomationDraftDiscard(t *testing.T) {
 	}
 	if _, err := e.do(t, owner, "project.automation.discard", map[string]any{"id": id, "draft": d}); exit(err) != domain.ExitConflict {
 		t.Fatalf("discarding twice: %v", err)
+	}
+}
+
+// Decide for me limited to some projects covers discarding drafts in exactly those projects (§14.5).
+func TestAutomationDraftDiscardFollowsDecideProjects(t *testing.T) {
+	e := setup(t)
+	in, out := e.create(t, "in"), e.create(t, "out")
+	card := policy.DefaultCard().With(policy.GroupDecide)
+	card.DecideProjects = []string{in}
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error { p.AgentCards["agent_dec"] = card; return nil })
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dec := command.Trusted{Actor: domain.Actor{Type: domain.ActorAgent, Principal: "dec", Via: domain.ViaCLI, Session: "s1"}, Level: authz.LevelDelegate, CredentialAgentID: "agent_dec"}
+	propose := func(p string) string {
+		return draftOf(t, e.must(t, delegate, "project.automation.propose", map[string]any{"id": p, "reason": "r", "autonomy": map[string]string{}}).Value)
+	}
+	dOut := propose(out)
+	if _, err := e.do(t, dec, "project.automation.discard", map[string]any{"id": out, "draft": dOut}); exit(err) != domain.ExitTierClosed {
+		t.Fatalf("discarding outside the limited projects: %v", err)
+	}
+	e.must(t, dec, "project.automation.discard", map[string]any{"id": in, "draft": propose(in)})
+	if e.get(t, in).AutomationDraft != nil || e.get(t, out).AutomationDraft == nil {
+		t.Fatal("only the draft in the allowed project is discarded")
 	}
 }
 

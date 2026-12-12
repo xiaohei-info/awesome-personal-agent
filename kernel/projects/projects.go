@@ -865,6 +865,7 @@ func Register(x *command.Executor) error {
 				}
 				return automationObject(tx, v.ID, v.RoleExecutor)
 			},
+			PageFor: automationPage,
 			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
 				var v automationIn
 				_ = decode(in, &v)
@@ -943,7 +944,12 @@ func Register(x *command.Executor) error {
 		// Discarding the pending draft is answering a proposal, like revision.reject ("Decide for me"); the settings in
 		// effect do not change.
 		{Name: "project.automation.discard", Action: authz.ActionAnswerDecision, Group: authz.GroupDecide, Page: "/projects",
-			Object:  objectOf(func(v discardIn) string { return v.ID }),
+			// Project carries the id so that a card limiting Decide for me to some projects is checked against it.
+			Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+				o, err := objectOf(func(v discardIn) string { return v.ID })(tx, in)
+				o.Project = o.ID
+				return o, err
+			},
 			PageFor: automationPage,
 			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
 				var v discardIn
