@@ -2,6 +2,7 @@ package packs
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,6 +90,10 @@ func TestBuiltinPlaybooksLoad(t *testing.T) {
 			if _, ok := p.Playbook(id); !ok {
 				t.Errorf("%s: playbook %s missing", lang, id)
 			}
+		}
+		want := []string{"acceptor", "deployer", "implementer", "planner", "responder", "reviewer", "reviewer_light", "verifier"}
+		if got := PlaybookRoles([]*Pack{p}); !slices.Equal(got, want) {
+			t.Errorf("%s: roles %v, want %v", lang, got, want)
 		}
 	}
 }

@@ -9,12 +9,14 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 )
 
 // automationRoutes are a project's automatic-progression settings and their draft (W29, §6.5, Appendix B.2):
 //
 //	GET/PUT /settings/projects/{id}/automation   {"autonomy": {"<row>": "auto"|"owner"}, "role_executor"?: {"<role>": "<executor>"},
 //	                                              "small_change"?: {...}, "release_train"?: {...}, "draft"?: "<draft id>"}
+//	                                             (the response adds "effective", "draft" and "known_roles")
 //	PUT    /projects/{id}/automation-draft        the same settings plus "reason": an Agent's proposal, pending the owner
 //	DELETE /projects/{id}/automation-draft?draft=<draft id>
 //
@@ -41,12 +43,17 @@ func (a *api) getAutomation(w http.ResponseWriter, r *http.Request, _ *core.Prin
 	if roles == nil {
 		roles = map[string]string{}
 	}
+	known := []string{}
+	if a.ps != nil {
+		known = kpacks.PlaybookRoles(a.ps.List())
+	}
 	// The effective values (defaults filled in) are given beside what is set, so the page can show the defaults; the
-	// pending draft (null without one) beside both, so the page can show what it would change.
+	// pending draft (null without one) beside both, so the page can show what it would change; the roles the loaded
+	// playbooks declare, so the page can offer them.
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"id": p.ID, "autonomy": rows, "role_executor": roles,
 		"small_change": p.SmallChange, "release_train": p.ReleaseTrain,
 		"effective": map[string]any{"small_change": p.SmallChange.Effective(), "release_train": p.ReleaseTrain.Effective()},
-		"draft":     p.AutomationDraft})
+		"draft":     p.AutomationDraft, "known_roles": known})
 }
 
 // settingsBody decodes the whole settings strictly: autonomy replaces the project's overrides as a whole, so it must be

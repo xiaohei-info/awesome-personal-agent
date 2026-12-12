@@ -118,7 +118,7 @@ func setupWith(t *testing.T, decisions bool) *env {
 	must(st.Update(bg, func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }))
 	cred, err := credentials.Mount(e.x, e.au)
 	must(err)
-	groups := []core.RouteGroup{cred, apiitems.Routes(e.x, st), apifm.Routes(e.x), apidelegation.Routes(e.x), apiprojects.Routes(st, e.x),
+	groups := []core.RouteGroup{cred, apiitems.Routes(e.x, st), apifm.Routes(e.x), apidelegation.Routes(e.x), apiprojects.Routes(st, e.x, nil),
 		settingspolicy.Routes(st, e.au), settingsexec.Routes(st, e.x), settingspurge.Routes(e.x)}
 	if decisions {
 		must(kdecisions.Register(e.x))

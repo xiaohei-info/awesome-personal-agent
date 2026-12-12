@@ -80,7 +80,7 @@ func setup(t *testing.T) *env {
 	if _, err := ld.Load(); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x), Routes(st, x, ld, nil)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: a, Groups: []core.RouteGroup{apiitems.Routes(x, st), apiprojects.Routes(st, x, ld), Routes(st, x, ld, nil)}})
 	if err != nil {
 		t.Fatal(err)
 	}
