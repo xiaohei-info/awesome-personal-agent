@@ -20,6 +20,9 @@ const privateBody = "PRIVATE-BODY-never-sent"
 // next day's batches with their earlier articles and no second notice for a link, and the brief's feed section.
 func TestFeedResearch(t *testing.T) {
 	f := feedkit.Setup(t)
+	// Tomorrow at noon, local time (the days of the feed instance): the batches of the first day and the 20-hour
+	// cooldown both stay within one day, and the second day's batches 25 hours later fall on the next day.
+	f.MoveTo(f.At(1, 12))
 	var inst string
 	var ids []string
 	titles := map[string]string{}
@@ -126,7 +129,7 @@ func TestFeedResearch(t *testing.T) {
 	})
 
 	f.Step("the next day they are due again, with their earlier articles; the same link is not notified twice", func(t *testing.T) {
-		f.Advance(21 * 60 * 60)
+		f.Advance(25 * 60 * 60) // past the cooldown and into the next day (also across a daylight saving change)
 		f.FeedMode("feed", map[string]string{"STUB_HARNESS_FEED_VARIANT": "1"})
 		f.RunOnce(inst)
 		eds := f.Settled(inst, 6)
@@ -162,7 +165,7 @@ func TestFeedResearch(t *testing.T) {
 
 	f.Step("the brief's feed section lists the articles once: the next brief has none of them", func(t *testing.T) {
 		f.FeedMode("brief", nil)
-		brief := feedkit.IDOf(t, f.ApaWant(f.DEL, 0, "instance", "add", "brief", "--param", "schedule="+feedkit.Yearly).Stdout)
+		brief := feedkit.IDOf(t, f.ApaWant(f.DEL, 0, "instance", "add", "brief", "--param", "schedule="+f.Yearly()).Stdout)
 		feedSection := func() []map[string]any {
 			n := len(f.List("kind=brief&phase=done&origin_source=instance:" + brief))
 			f.Advance(120)
@@ -176,9 +179,14 @@ func TestFeedResearch(t *testing.T) {
 				Feed []map[string]any `json:"feed"`
 			}](t, secs[0]).Feed
 		}
+		// The first brief's window starts at its schedule's previous firing: both days' articles, one per interest
+		// and day, the second day's with the links spelled differently.
 		got := feedSection()
-		if len(got) == 0 || len(got) > 20 {
-			t.Fatalf("feed section of the first brief = %d articles", len(got))
+		want := map[string]bool{}
+		for _, id := range ids {
+			for _, variant := range []bool{false, true} {
+				want[fmt.Sprint(stubharness.FeedArticle(titles[id]), []string{stubharness.FeedLink(id, variant)})] = true
+			}
 		}
 		seen := map[string]bool{}
 		for _, a := range got {
@@ -186,7 +194,13 @@ func TestFeedResearch(t *testing.T) {
 			if seen[k] {
 				t.Fatalf("article twice in one brief: %v", a)
 			}
+			if !want[k] {
+				t.Fatalf("feed section article %v is not one this test researched", a)
+			}
 			seen[k] = true
+		}
+		if len(got) != len(want) {
+			t.Fatalf("feed section of the first brief = %d articles, want %d: %v", len(got), len(want), got)
 		}
 		if again := feedSection(); len(again) != 0 {
 			t.Fatalf("the next brief repeats feed articles: %v", again)

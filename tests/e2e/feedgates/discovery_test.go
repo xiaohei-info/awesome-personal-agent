@@ -19,7 +19,27 @@ const discoverHarness = "acc-discover"
 // fx is the feed kit with the source handling double of interest discovery.
 type fx struct {
 	*feedkit.Fx
-	nudges int
+	nudges   int
+	subjects []string // the subjects of the mails, which no discovery prompt carries
+}
+
+// mail queues a mail as feedkit.Mail does and remembers its subject.
+func (f *fx) mail(src, sender, subject string, at time.Time) string {
+	f.subjects = append(f.subjects, subject)
+	return f.Mail(src, sender, subject, at)
+}
+
+// noContent fails if a discovery prompt carries the subject or the body of a mail: groups are metadata only.
+func (f *fx) noContent(t *testing.T, prompt string) {
+	t.Helper()
+	if strings.Contains(prompt, feedkit.MailBodyMark) {
+		t.Fatalf("the discovery prompt carries an event body:\n%s", prompt)
+	}
+	for _, s := range f.subjects {
+		if strings.Contains(prompt, s) {
+			t.Fatalf("the discovery prompt carries the subject %q:\n%s", s, prompt)
+		}
+	}
 }
 
 // discoverScript is the source handling executor. In a source batch it proposes each listed event (as baseline's batch
@@ -98,19 +118,42 @@ func (f *fx) discoveryPrompts() []string {
 	return out
 }
 
+type discoveryRun struct {
+	State     string     `json:"state"`
+	StartedAt *time.Time `json:"started_at"`
+}
+
+// allDiscoveryRuns are the runs of the target interest_discovery in every state (queued and running too).
+func (f *fx) allDiscoveryRuns() []discoveryRun {
+	f.Env.T.Helper()
+	return feedkit.Decode[struct {
+		Runs []discoveryRun `json:"runs"`
+	}](f.Env.T, f.WebWant("GET", "/runs?target=interest_discovery&limit=100", "", 200)).Runs
+}
+
 // discoveryRuns are the succeeded runs of the target interest_discovery.
 func (f *fx) discoveryRuns() int {
 	f.Env.T.Helper()
-	runs := feedkit.Decode[struct {
-		Runs []map[string]any `json:"runs"`
-	}](f.Env.T, f.WebWant("GET", "/runs?target=interest_discovery&limit=100", "", 200)).Runs
 	n := 0
-	for _, r := range runs {
-		if r["state"] == "succeeded" {
+	for _, r := range f.allDiscoveryRuns() {
+		if r.State == "succeeded" {
 			n++
 		}
 	}
 	return n
+}
+
+// settleDiscoveryCheck returns once the source handling line has made its daily checks at the kernel's current time.
+// Two mails of src_y, one after the other, each start a source batch; the batches start in TickQueue, which makes the
+// daily discovery check after the batch and holds the line's lock throughout, so the second batch starting means the
+// TickQueue that started the first, after the clock was last moved, has finished its discovery check. (src_y's two
+// mails stay under the line.)
+func (f *fx) settleDiscoveryCheck() {
+	f.Env.T.Helper()
+	for range 2 {
+		f.nudges++
+		f.Handled("src_y", f.mail("src_y", "y@four.example", fmt.Sprintf("Settle %c", 'a'+f.nudges%26), f.Now().Add(-time.Minute)))
+	}
 }
 
 // waitDiscovery nudges the source handling line with one unrelated event (its ingest checks the queue and the daily
@@ -118,7 +161,7 @@ func (f *fx) discoveryRuns() int {
 func (f *fx) waitDiscovery(n int) {
 	f.Env.T.Helper()
 	f.nudges++
-	f.Handled("src_z", f.Mail("src_z", fmt.Sprintf("nudge%d@z.example", f.nudges), fmt.Sprintf("Nudge %c", 'a'+f.nudges%26), f.Now().Add(-time.Minute)))
+	f.Handled("src_z", f.mail("src_z", fmt.Sprintf("nudge%d@z.example", f.nudges), fmt.Sprintf("Nudge %c", 'a'+f.nudges%26), f.Now().Add(-time.Minute)))
 	f.Until(fmt.Sprintf("%d discovery runs", n), func() bool { return f.discoveryRuns() >= n })
 	if got := f.discoveryRuns(); got != n {
 		f.Env.T.Fatalf("discovery runs = %d, want %d", got, n)
@@ -139,7 +182,7 @@ func (f *fx) interestsTitled(title string) []feedkit.Item {
 func TestInterestDiscovery(t *testing.T) {
 	f := &fx{Fx: feedkit.Setup(t)}
 	f.declareDiscoverHarness()
-	for _, s := range []string{"src_a", "src_b", "src_c", "src_z"} { // one sender per source: one group per sender
+	for _, s := range []string{"src_a", "src_b", "src_c", "src_y", "src_z"} { // one sender per source: one group per sender
 		f.RegisterSource(s)
 	}
 	// The nudges come from a remind_only source: its events are not in the discovery window, though over the days
@@ -167,12 +210,12 @@ func TestInterestDiscovery(t *testing.T) {
 
 	f.Step("day D: 3 mails of one sender on one day and 3 of another over 2 days are handled while the feed is off", func(t *testing.T) {
 		f.MoveTo(d)
-		aSrc = []string{f.Mail("src_a", "a@one.example", "Alpha notes", d.Add(-3*time.Hour)),
-			f.Mail("src_a", "a@one.example", "Bravo notes", d.Add(-2*time.Hour)), f.Mail("src_a", "a@one.example", "Charlie notes", d.Add(-time.Hour))}
+		aSrc = []string{f.mail("src_a", "a@one.example", "Alpha notes", d.Add(-3*time.Hour)),
+			f.mail("src_a", "a@one.example", "Bravo notes", d.Add(-2*time.Hour)), f.mail("src_a", "a@one.example", "Charlie notes", d.Add(-time.Hour))}
 		aIDs = f.Handled("src_a", aSrc...)
-		bIDs = f.Handled("src_b", f.Mail("src_b", "b@two.example", "Delta letter", d.Add(-26*time.Hour)),
-			f.Mail("src_b", "b@two.example", "Echo letter", d.Add(-150*time.Minute)), f.Mail("src_b", "b@two.example", "Foxtrot letter", d.Add(-90*time.Minute)))
-		if n := f.discoveryRuns(); n != 0 {
+		bIDs = f.Handled("src_b", f.mail("src_b", "b@two.example", "Delta letter", d.Add(-26*time.Hour)),
+			f.mail("src_b", "b@two.example", "Echo letter", d.Add(-150*time.Minute)), f.mail("src_b", "b@two.example", "Foxtrot letter", d.Add(-90*time.Minute)))
+		if n := len(f.allDiscoveryRuns()); n != 0 {
 			t.Fatalf("discovery ran while the feed is off: %d", n)
 		}
 	})
@@ -193,11 +236,7 @@ func TestInterestDiscovery(t *testing.T) {
 		if !slices.Equal(samples, want) || !strings.Contains(line, "events=3 | days=2") {
 			t.Fatalf("group line %q, want samples %v", line, want)
 		}
-		for _, body := range []string{"Delta letter", "Echo letter"} {
-			if strings.Contains(p[0], body) {
-				t.Fatalf("the discovery prompt carries event content %q", body)
-			}
-		}
+		f.noContent(t, p[0])
 		if got := strings.TrimSpace(f.rootFile("discovery-overreach.txt")); got != fmt.Sprint(feedkit.ExitTier) {
 			t.Fatalf("a discovery run creating an open interest: exit %q, want %d: %s", got, feedkit.ExitTier, f.rootFile("discovery-overreach.err"))
 		}
@@ -244,7 +283,7 @@ func TestInterestDiscovery(t *testing.T) {
 	f.Step("day D+1 with discovery switched off then on: a group crossing again is shown, the one shown before is not", func(t *testing.T) {
 		f.WebWant("PUT", "/settings/interests", `{"interests":{"discover":false,"blocked_topics":["Forbidden"]}}`, 200)
 		f.MoveTo(d.Add(24 * time.Hour))
-		aIDs = append(aIDs, f.Handled("src_a", f.Mail("src_a", "a@one.example", "Golf notes", d.Add(20*time.Hour)))...)
+		aIDs = append(aIDs, f.Handled("src_a", f.mail("src_a", "a@one.example", "Golf notes", d.Add(20*time.Hour)))...)
 		f.WebWant("PUT", "/settings/interests", `{"interests":{"discover":true,"blocked_topics":["Forbidden"]}}`, 200)
 		f.discoverMode("propose")
 		f.waitDiscovery(2)
@@ -252,6 +291,7 @@ func TestInterestDiscovery(t *testing.T) {
 		if len(p) != 2 || !strings.Contains(p[1], "key="+aKey+" ") || strings.Contains(p[1], "b@two.example") {
 			t.Fatalf("second discovery prompt:\n%s", p[len(p)-1])
 		}
+		f.noContent(t, p[1])
 		c := f.interestsTitled("Follow " + aKey)
 		if len(c) != 1 || c[0].Phase != "proposed" || len(feedkit.Strs(c[0].Spec["evidence"])) != 3 {
 			t.Fatalf("discovery candidate: %+v\n%s", c, f.rootFile("discovery-created.txt"))
@@ -271,30 +311,43 @@ func TestInterestDiscovery(t *testing.T) {
 		if !strings.Contains(r.Stdout+r.Stderr, "slots_full") {
 			t.Fatalf("want slots_full: %s%s", r.Stdout, r.Stderr)
 		}
+		// A new group, after day D+1's run: 1 mail on day D and 3 on day D+1, so its newest 3 fall on one day.
+		cIDs = f.Handled("src_c", f.mail("src_c", "c@three.example", "Hotel memo", d.Add(-time.Hour)),
+			f.mail("src_c", "c@three.example", "India memo", d.Add(21*time.Hour)), f.mail("src_c", "c@three.example", "Juliet memo", d.Add(22*time.Hour)),
+			f.mail("src_c", "c@three.example", "Kilo memo", d.Add(23*time.Hour)))
 		f.MoveTo(d.Add(48 * time.Hour))
-		cIDs = f.Handled("src_c", f.Mail("src_c", "c@three.example", "Hotel memo", d.Add(25*time.Hour)),
-			f.Mail("src_c", "c@three.example", "India memo", d.Add(45*time.Hour)), f.Mail("src_c", "c@three.example", "Juliet memo", d.Add(46*time.Hour)))
-		f.Handled("src_z", f.Mail("src_z", "nudge@z.example", "Kilo nudge", f.Now().Add(-time.Minute))) // the daily check has run
-		if n := f.discoveryRuns(); n != 2 {
-			t.Fatalf("a discovery run started with full slots: %d", n)
+		f.settleDiscoveryCheck() // day D+2's check is done with the new group over the line
+		if runs := f.allDiscoveryRuns(); len(runs) != 2 {
+			t.Fatalf("a discovery run started with full slots: %+v", runs)
 		}
 	})
 
 	f.Step("a week later the slots are free again and the new group is shown", func(t *testing.T) {
-		f.MoveTo(d.Add(9 * 24 * time.Hour))
+		week := d.Add(9 * 24 * time.Hour)
+		f.MoveTo(week)
 		f.discoverMode("skip")
 		f.waitDiscovery(3)
+		for _, r := range f.allDiscoveryRuns() {
+			if r.StartedAt == nil {
+				t.Fatalf("discovery run without a start: %+v", r)
+			}
+		}
+		if last := slices.MaxFunc(f.allDiscoveryRuns(), func(a, b discoveryRun) int { return a.StartedAt.Compare(*b.StartedAt) }); last.StartedAt.Before(week) {
+			t.Fatalf("the third discovery run started at %v, before the slots were free (%v)", last.StartedAt, week)
+		}
 		p := f.discoveryPrompts()
 		groups := p[len(p)-1]
+		f.noContent(t, groups)
 		groups = groups[strings.Index(groups, "\n1. key="):]
 		groups = groups[:strings.Index(groups, "\n\n")]
 		if len(p) != 3 || strings.Count(groups, "key=") != 1 || !strings.Contains(groups, "key="+cKey+" ") {
 			t.Fatalf("third discovery run: want only the group of %s (not the ones shown before, not the remind_only source):\n%s", cKey, groups)
 		}
-		for _, e := range cIDs {
-			if !strings.Contains(groups, e) {
-				t.Fatalf("sample %s missing: %s", e, groups)
-			}
+		// Samples, newest first: the newest, the newest on another day (back to day D), then the newest of the rest.
+		want := "events=4 | days=2 | first="
+		samples := "samples=" + strings.Join([]string{cIDs[3], cIDs[2], cIDs[0]}, ", ")
+		if !strings.Contains(groups, want) || !strings.HasSuffix(groups, samples) {
+			t.Fatalf("group of %s = %q, want %q ... %q", cKey, groups, want, samples)
 		}
 	})
 }

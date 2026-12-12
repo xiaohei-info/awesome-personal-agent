@@ -17,6 +17,8 @@ import (
 // and the next day research starts again.
 func TestFeedFailures(t *testing.T) {
 	f := feedkit.Setup(t)
+	// Tomorrow at noon, local time (the days of the feed instance): "today" holds until the next-day step.
+	f.MoveTo(f.At(1, 12))
 	var inst string
 	var ids []string
 

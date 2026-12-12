@@ -22,8 +22,8 @@ import (
 const (
 	WaitMax = 90 * time.Second // a maintenance tick is one minute; waits that depend on it get one tick and a margin
 	Day     = 24 * 60 * 60     // seconds
-	// Yearly never fires within a test: research batches start by Run once now and by relay only.
-	Yearly = "0 3 1 1 *"
+	// MailBodyMark starts the private body of every event Mail queues: it must never reach a discovery prompt.
+	MailBodyMark = "PRIVATE-MAIL-BODY-"
 )
 
 // Exit codes (Appendix B.1).
@@ -69,6 +69,10 @@ func (f *Fx) At(days, hour int) time.Time {
 	y, m, d := f.Now().Date()
 	return time.Date(y, m, d+days, hour, 0, 0, 0, time.Local)
 }
+
+// Yearly is a schedule that never fires within a test (its next firing is about six months after the kernel's current
+// date, past every clock move a test makes): research batches start by Run once now and by relay only.
+func (f *Fx) Yearly() string { return fmt.Sprintf("0 3 15 %d *", (f.Now().Month()+5)%12+1) }
 
 // MoveTo moves the test clock to t (forward only).
 func (f *Fx) MoveTo(t time.Time) {
@@ -321,7 +325,7 @@ func (f *Fx) FeedMode(mode string, env map[string]string) {
 // FeedOn turns on the feed as the Feed page does (one feed instance), with a schedule that never fires in the test.
 func (f *Fx) FeedOn() string {
 	f.t.Helper()
-	r := f.Web("POST", "/v1/instances", JS(map[string]any{"pack": "feed", "params": map[string]any{"schedule": Yearly}}))
+	r := f.Web("POST", "/v1/instances", JS(map[string]any{"pack": "feed", "params": map[string]any{"schedule": f.Yearly()}}))
 	if r.Code != 200 && r.Code != 201 {
 		f.t.Fatalf("turn on the feed: HTTP %d %s", r.Code, r.Body)
 	}
@@ -518,13 +522,16 @@ func (f *Fx) RegisterSource(id string) {
 		"command": script + " " + q, "schedule": "1s", "timeout": 30, "default_project": f.Projects["acc-open"]}), 201)
 }
 
-// Mail queues one event of src from sender, occurring at at; it returns the event's id at the source.
+// Mail queues one event of src from sender, occurring at at, with the private body MailBodyMark+id (as its summary
+// and its original); it returns the event's id at the source.
 func (f *Fx) Mail(src, sender, subject string, at time.Time) string {
 	f.t.Helper()
 	f.seq++
 	id := fmt.Sprintf("m%03d", f.seq)
+	body := MailBodyMark + id
 	b, _ := json.Marshal(map[string]any{"id": id, "type": "acc.mail", "subject": subject, "sender": sender,
-		"sender_verified": true, "occurred_at": at.UTC().Format(time.RFC3339)})
+		"sender_verified": true, "occurred_at": at.UTC().Format(time.RFC3339), "summary": body,
+		"original": map[string]string{"media_type": "text/plain", "text": body}})
 	q := f.queues[src]
 	tmp := filepath.Join(q, "tmp-"+id)
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {

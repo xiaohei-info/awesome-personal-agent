@@ -17,6 +17,9 @@ import (
 // and a blocked topic publishes the article with no notice.
 func TestFeedNoticeGates(t *testing.T) {
 	f := feedkit.Setup(t)
+	// Tomorrow at noon UTC: the quiet hours below (in UTC) and the daily limit stay within one day.
+	y, m, dd := f.Now().UTC().Date()
+	f.MoveTo(time.Date(y, m, dd+1, 12, 0, 0, 0, time.UTC))
 	var inst, rust, zig string
 	research := func(title string) (string, feedkit.Item) {
 		t.Helper()
@@ -41,7 +44,7 @@ func TestFeedNoticeGates(t *testing.T) {
 	f.Step("quiet hours hold the notices of two batches on the channel", func(t *testing.T) {
 		now := f.Now().UTC()
 		f.NoticesTo("channel:acc-chan", map[string]any{"quiet": map[string]string{
-			"start": now.Add(-time.Hour).Format("15:04"), "end": now.Add(5 * time.Minute).Format("15:04"), "zone": "UTC"}})
+			"start": now.Add(-time.Hour).Format("15:04"), "end": now.Add(30 * time.Minute).Format("15:04"), "zone": "UTC"}})
 		inst = f.FeedOn()
 		rust, _ = research("Rust")
 		zig, _ = research("Zig")
@@ -53,7 +56,7 @@ func TestFeedNoticeGates(t *testing.T) {
 
 	f.Step("stopping an interest withdraws its held notice; the other one goes when quiet hours end", func(t *testing.T) {
 		f.Transition(rust, "dropped", "stop following")
-		f.Advance(10 * 60)
+		f.Advance(35 * 60)
 		var d *feedkit.Delivery
 		f.Until("the held notice is released", func() bool { d = f.Claim(2); return d != nil })
 		if !strings.HasPrefix(d.ID, "feed:") || d.Content.Title != stubharness.FeedArticle("Zig") ||
