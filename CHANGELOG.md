@@ -2,6 +2,20 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.2
+
+Compared with 0.3.1:
+
+### Features
+
+- **Agent-proposed project automation drafts with one-click owner confirmation (#681).** Agents with the *Organize items* card group can now submit a pending automation configuration draft for a project via `apa project automation propose <id> --file <path|-> --reason <text>` (`PUT /projects/{id}/automation-draft`) without changing the active settings. Drafts are validated with the same rules as formal settings (including required `reason` and project-allowed role executors, returning exit code `21` on disallowed executors) and stored under `projects.automation` with no ledger migration. The project page highlights a pending draft, shows who proposed it, why, and the diff against active settings, and lets the owner edit and confirm it with one click (password-verified) or discard it (`DELETE /projects/{id}/automation-draft?draft=<id>`).
+- **Interests lifecycle, Feed research schedule, and Feed page (#679, #680).** Introduces the `interest` item kind with a 14-day lifecycle (accept, expire, renew, revive) kept separate from to-dos, along with the built-in `feed` capability pack (`scheduled-feed` rule, up to 3 interests per batch, 20-hour cooldown, automatic relay with a 3-batch no-progress stop, and a morning-brief `feed` section). Adds the Web Feed page for browsing researched articles and managing interests.
+- **Native web tools enabled for Alma plugin `full`-tier background runs (#678).** Background runs launched under the Alma plugin's `full` tool tier can now use `WebSearch` and `WebFetch` (supporting web-enabled tasks such as Feed research), while `read` stays APA-only and `edit` remains unchanged.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). Reinstall or reload the bundled Alma plugin if you want `full`-tier background runs to use `WebSearch` / `WebFetch`.
+
 ## 0.3.1
 
 Compared with 0.3.0:
