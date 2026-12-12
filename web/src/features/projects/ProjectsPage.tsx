@@ -33,6 +33,8 @@ export interface Project {
   allowed_executor_match?: Match[];
   /** 系统角色标记（如 "inbox"）；外部不可写入（§6.5）。 */
   system_role?: string;
+  /** Agent 提的自动推进草案（§6.5）；只用来提示，内容在自动推进栏读。 */
+  automation_draft?: { id: string } | null;
 }
 
 const isInbox = (p: Project) => p.system_role === "inbox";
@@ -147,6 +149,9 @@ function ProjectDetail() {
       <p className="backbar"><Link to="/projects">{t.back}</Link></p>
       <h1>{p.name} {inbox && <span className="badge">{t.builtin}</span>}</h1>
       {p.intro ? <p className="lede">{p.intro}</p> : inbox && <p className="lede">{t.inboxHint}</p>}
+      {!inbox && p.automation_draft && (
+        <p><span className="badge warn">{t.automation.draftBanner}</span> <Link to="#automation">{t.automation.review}</Link></p>
+      )}
       <GuidelineCard key={p.id} p={p} />
       <ProjectItems id={p.id} />
       <ProjectMaterials project={p.id} />
@@ -155,7 +160,7 @@ function ProjectDetail() {
         <EditForm key={p.id + p.name} p={p} onSaved={setP} />
         {!inbox && <Repos p={p} onChange={setP} />}
         <Executors p={p} onSaved={setP} />
-        {!inbox && <Automation key={p.id + JSON.stringify(p.allowed_executors)} p={p} />}
+        {!inbox && <Automation key={p.id + JSON.stringify(p.allowed_executors)} p={p} onDraftSettled={() => void load().catch(() => undefined)} />}
       </Disclosure>
     </main>
   );
