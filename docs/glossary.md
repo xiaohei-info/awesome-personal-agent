@@ -203,6 +203,29 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 规矩改动清单 / 改动页 | rule-change list / Changes page | "undoable on Changes" |
 | 撤回 | undo (UI) / revert (design prose) | UI "Undo" |
 
+## Interests and the feed (W30, Decision 140)
+
+| 中文 | English | Note |
+|---|---|---|
+| 兴趣 | interest | kind `interest`, a research instruction the owner confirmed; not a profile of the owner |
+| 资讯 / 资讯页 | the feed / *Feed* page | built-in pack `feed`; not an RSS or iCalendar feed, which are sources |
+| 一期资讯 / 资讯期刊 | feed edition | a `brief` item created per research batch |
+| 开启资讯 | Turn on the feed | creates the `feed` instance (daily 08:00) |
+| 研究批 / 分批排空 | research batch / working through in batches | at most 3 due interests per batch |
+| 到期兴趣 | due interest | `open`, not expired, not researched for 20 hours, not in a batch today |
+| 冷却 | cooldown | 20 hours per interest |
+| 接力 | relay | the next batch starts after one settles; stops after 3 batches without progress (`feed_drain_stopped`) |
+| 要点 / 排除项 | focus / avoid | `spec.focus`, `spec.avoid`; sent to the research executor |
+| 到期 / 续期 / 复活 | expire / renew / revive | `interest_expiry` Timer, reason `interest_expired`; renewal up to now + 14 days |
+| 屏蔽话题 | blocked topics | `interests.blocked_topics`: never proposed, never notified |
+| 候选兴趣发现 / 发现批 | interest discovery / discovery run | target `interest_discovery` on the source handling line |
+| 新过线 | newly over the line | a group that reached 3 events on 2 days in the 28-day window after the last discovery run |
+| 发现名额 | discovery slots | 2 in 7 days, 3 pending; `slots_full` |
+| 依据 | evidence | `spec.evidence`; not `proposal.sources` |
+| 资讯通知 | feed notice | matrix row `feed_notice`; one per batch, one per link |
+| 普通 / 时效 | ordinary / time-sensitive | notice priority `ordinary` (low) / `time_sensitive` (normal) |
+| 参考实现 | the reference implementation | how the main document refers to the external product that interests and the feed follow |
+
 ## Executors, delegation, runs
 
 | 中文 | English | Note |
@@ -334,7 +357,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 |---|---|---|
 | 替身 | test double | §8.8, §21.3 |
 | 开发验收 / 本机升级验证 | development acceptance / local upgrade verification | §20.4 |
-| 升级后本机验证清单 | local verification checklist after upgrade | §20.4 L1–L24 |
+| 升级后本机验证清单 | local verification checklist after upgrade | §20.4 L1–L25 |
 | 主文档 / 附录 X / 界面设计 | main document / Appendix X / UI design | cross-references |
 | 本人裁决 / 本人拍板 | owner's ruling / decided by the owner | §21.1 |
 | 档位 (text written before the permission card) | tier | translated as written; the permission card replaced it (Decision 94) |

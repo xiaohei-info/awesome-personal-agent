@@ -201,6 +201,38 @@ conversation_export: {command: hermes-apa-export, name: {zh: Hermes 对话, en: 
 main_session: {}   # not written in the file; the plugin submits wake: true or wake_missing according to whether the wake plugin is actually enabled (plugins/hermes/wake/readiness.py)
 ```
 
+**Executors for feed research** (W30, main document §7.3, Decision 140). Feed research is an ordinary task-type run on the executor picked on the feed card; the kernel does not judge whether that executor can reach the web. A run without web tools reports its interests as `unable`, and the health view shows `feed_research_unable` with the executor id. None of the choices below needs code:
+
+| Executor | How | What else the run can do |
+|---|---|---|
+| Alma | The plugin's `full` level adds the host's built-in web tools `WebSearch` and `WebFetch` to files and terminal (`plugins/alma/lib/headless.mjs`, `TIER_BUILTIN_TOOLS`); MCP, browser sessions and the other tools stay refused at every level. Give the Alma Agent the `full` tool level on its permission card | Everything its card gives, with its own key. The tool level is per Agent, so every background run of that Agent gets the web tools, source batches included when it also handles sources: give source handling to another executor if that matters |
+| Hermes | The Hermes toolset `web` (`web_search`, `web_extract`) is in no level of the plugin's declaration. Write the host configuration declaration below for a separate Hermes profile, confirm it on the Web and pick its executor on the feed card | What that profile's own Agent and permission card give; the everyday `hermes` Agent is unchanged |
+| An executor on another machine | Any registered one; it uses the tools of the harness on its host | Only what it gets: no key, the material in the prompt, the result returned through the report structure (main document §13.6) |
+
+Example research declaration for Hermes (not run yet: `SPIKE-FEED-WEB`, main document §21.3; the toolset name was read from the Hermes source, not from the version the example above was verified on):
+
+```yaml
+harness: hermes-research
+name: {zh: Hermes 资讯研究, en: Hermes research}
+headless:
+  command: ["hermes", "-p", "research", "chat", "--oneshot", "-q", "{prompt}"]
+  output: ["--format", "stream-json"]
+  final_text: "$.text"
+  usage: {file: usage.json, input: "$.input_tokens", output: "$.output_tokens", cache_read: "$.cache_read_tokens", cache_write: "$.cache_write_tokens", model: "$.model"}
+  session:
+    extract: "$.session_id"
+  access:
+    read: ["-t", "apa,web,no_mcp"]
+  no_persona: ["--ignore-rules"]
+  tools:
+    read: [{zh: APA, en: APA}, {zh: 联网检索, en: Web search}]
+  exit_codes: {ok: [0], session_missing: [1, 2]}
+```
+
+- It declares only `read`, so it is never started at another level, and it has no `conversation_export`, so no second conversation source is registered (sessions of APA runs are left out of the daily review anyway).
+- In the `research` profile the APA plugin's Agent name is set to `hermes-research`, and that Agent's key is saved once with `apa login --as hermes-research` (main document §14.2, Decision 122), so the run writes back with its own key under its own permission card; the default card of a new Agent is enough.
+- The run keeps the `apa` toolset because a local task-type run writes its result through the CLI; it can therefore read what its card allows. To keep research away from the ledger entirely, pick an executor on another machine instead.
+
 ## A.3 Headless run details per harness
 
 Commands, structured output, session ids and resume are in A.6; this section covers permission flags, other common flags and exit codes. Apart from the Hermes row, these are research conclusions; items marked "needs field verification" belong to `MEAS-H2-*` at the end of A.6.
