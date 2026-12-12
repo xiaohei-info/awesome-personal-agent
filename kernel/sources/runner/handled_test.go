@@ -10,7 +10,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// handledStore holds n events, one every step back from now, cycling through dispositions and types; every tenth
+// handledStore holds n events, one every step back from now, cycling through the dispositions (digest, ignored,
+// proposed, pending, attached, unjudged, alerted, expired) and types (every seventh a conversation window); every tenth
 // carries a List-Id header.
 func handledStore(t *testing.T, n int, now time.Time, step time.Duration) *store.Store {
 	t.Helper()
@@ -23,7 +24,8 @@ func handledStore(t *testing.T, n int, now time.Time, step time.Duration) *store
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	disp := []domain.Disposition{domain.DispositionDigest, domain.DispositionIgnored, domain.DispositionProposed, domain.DispositionPending, domain.DispositionAttached}
+	disp := []domain.Disposition{domain.DispositionDigest, domain.DispositionIgnored, domain.DispositionProposed, domain.DispositionPending, domain.DispositionAttached,
+		domain.DispositionUnjudged, domain.DispositionAlerted, domain.DispositionExpired}
 	if err := st.Update(bg, func(tx *store.Tx) error {
 		for i := range n { // oldest first, as events are recorded
 			id := fmt.Sprintf("ev_%06d", i)
@@ -61,8 +63,8 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 	want, lists := 0, 0
 	for i := range n {
 		at := now.Add(-time.Duration(n-1-i) * step)
-		d := []string{"digest", "ignored", "proposed", "pending", "attached"}[i%5]
-		if at.Before(from) || d == "ignored" || d == "pending" || i%7 == 6 {
+		d := []string{"digest", "ignored", "proposed", "pending", "attached", "unjudged", "alerted", "expired"}[i%8]
+		if at.Before(from) || d == "ignored" || d == "pending" || d == "unjudged" || d == "expired" || i%7 == 6 {
 			continue
 		}
 		want++
@@ -110,6 +112,41 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 			}
 		}
 		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Events left unjudged (no judge, paused, no outbound scope, a failed batch) or expired from the backlog were never
+// handled: neither the window nor the evidence lookup returns them.
+func TestHandledLeavesOutUnjudgedAndExpired(t *testing.T) {
+	now := time.Date(2026, 12, 12, 5, 0, 0, 0, time.UTC)
+	st := handledStore(t, 8, now, time.Hour) // one event per disposition; ev_000006 (alerted) is a conversation window
+	ids := make([]string, 8)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("ev_%06d", i)
+	}
+	want := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true} // digest, proposed, attached
+	check := func(name string, got []HandledEvent) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: %+v, want %v", name, got, want)
+		}
+		for _, e := range got {
+			if !want[e.ID] {
+				t.Fatalf("%s returned %s", name, e.ID)
+			}
+		}
+	}
+	if err := st.View(bg, func(tx *store.Tx) error {
+		since, err := HandledSince(tx, now.Add(-28*24*time.Hour))
+		if err != nil {
+			return err
+		}
+		check("HandledSince", since)
+		byID, err := HandledByID(tx, ids)
+		check("HandledByID", byID)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -12,8 +12,9 @@ import (
 
 // Handled source events are the ones interest discovery counts (main document §9.3, W30, Decision 140): disposed by
 // the inbound pipeline to anything but ignored, and not conversation windows. An event that is still pending (waiting
-// for the judge or the queue) has not been handled yet, and neither has one whose recording the live reading of the
-// event log skips, so both stay out. The reads return metadata only, never bodies or messages.
+// for the judge or the queue) has not been handled yet, nor has one left unjudged (no judge, paused, no outbound scope,
+// a failed batch) or expired from the backlog, nor one whose recording the live reading of the event log skips, so all
+// of them stay out. The reads return metadata only, never bodies or messages.
 
 // HandledEvent is the metadata of one handled source event.
 type HandledEvent struct {
@@ -36,7 +37,8 @@ const (
 	COALESCE(NULLIF(e.ingested_at, 0), e.occurred_at),
 	COALESCE((SELECT CASE WHEN json_valid(CAST(p.content AS TEXT)) THEN CAST(json_extract(CAST(p.content AS TEXT), '$."List-Id"') AS TEXT) END
 		FROM sources_runner_event_part p WHERE p.event_id = e.id AND p.part = 'headers'), '')`
-	handledWhere = `e.disposition NOT IN ('pending', 'ignored') AND e.type <> '` + domain.ConversationWindow + `'`
+	handledWhere = `e.disposition NOT IN ('` + string(domain.DispositionPending) + `', '` + string(domain.DispositionIgnored) + `', '` +
+		string(domain.DispositionUnjudged) + `', '` + string(domain.DispositionExpired) + `') AND e.type <> '` + domain.ConversationWindow + `'`
 )
 
 // HandledSince returns the handled events that occurred at or after from, in recording order. The window is read as
