@@ -107,7 +107,7 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
     Object.assign(p, body);
     return json(200, p);
   }) as unknown as typeof fetch;
-  return { impl, projects, calls };
+  return { impl, projects, calls, settle };
 }
 
 function mount(fetchImpl: typeof fetch, path = "/projects") {
@@ -306,6 +306,20 @@ describe("项目页", () => {
     expect(within(sec).queryByTestId("project-autonomy-deploy")).not.toBeInTheDocument();
     expect(within(sec).getByRole("button", { name: "保存自动推进" })).toBeEnabled();
     expect(s.calls.some((c) => c.method === "PUT" && c.path.endsWith("/automation"))).toBe(false);
+  });
+
+  it("自动推进草案：草案在此期间被撤走时丢弃得到 409，表单与页头提示随之同步", async () => {
+    const s = server({ draft: true });
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    expect(await screen.findByText("Agent 提了一份自动推进设置，等你确认")).toBeInTheDocument();
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    await within(sec).findByRole("note");
+    s.settle(); // 另一处已确认或丢弃了这份草案
+    await u.click(within(sec).getByRole("button", { name: "丢弃草案" }));
+    await waitFor(() => expect(within(sec).queryByRole("note")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Agent 提了一份自动推进设置，等你确认")).not.toBeInTheDocument());
+    expect(within(sec).queryByTestId("project-autonomy-deploy")).not.toBeInTheDocument();
   });
 
   it("自动推进：本人的执行者在受限项目里也允许，能保存", async () => {

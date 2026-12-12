@@ -83,6 +83,12 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
   const bad = roles.filter(([, e]) => e && !allowed(e)).map(([, e]) => e);
   const blankRole = roles.some(([r, e]) => !r.trim() || !e);
 
+  // 草案在此期间被换掉或去掉（409）：重读，表单换成最新的草案（或生效的设置），页头的草案提示随之同步。
+  const onConflict = (e: unknown) => {
+    if (e instanceof ApiError && e.code === "conflict")
+      load().then((d) => { fill(d); onDraftSettled?.(); }, () => undefined);
+  };
+
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -100,8 +106,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
       if (doc?.draft) onDraftSettled?.();
     } catch (e) {
       setError(e); // 被拒时什么都没存，表单里的值保留
-      // 草案在此期间被换掉或去掉：重读，表单换成最新的草案（或生效的设置）。
-      if (e instanceof ApiError && e.code === "conflict") load().then(fill, () => undefined);
+      onConflict(e);
     } finally {
       setBusy(false);
     }
@@ -118,6 +123,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
       onDraftSettled?.();
     } catch (e) {
       setError(e);
+      onConflict(e);
     } finally {
       setBusy(false);
     }
