@@ -2,6 +2,18 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.5
+
+Compared with 0.3.4:
+
+### Changes
+
+- **Decouple Web 10-minute password re-entry from `GroupAgents` routine settings (#692).** Routine Agent and settings operations under `GroupAgents` (`instance.create`/`update` `params.executor`, `default_executor`, `main_executor`, `rule_executor`, `role_executor`, `main_session_id`, `thinking`, `background_persona`, `daily_review`, and `source_pipeline`) no longer require a fresh 10-minute Web password re-entry (`CodeReauthRequired`), while Agent permission-card boundaries (`tier_closed`) remain enforced. High-risk operations (`GroupOwner`, `GroupPurge`, `GroupConnect`, `GroupOutbound`, `GroupChannels`, session revocation, `executor.*`, `standing_instructions`, `main_session_launch`, `project.repo.add`/`remove`, `project.allowed_executors.set`) and mixed `PUT /settings` requests touching any non-exempt section continue to require 10-minute password re-entry. Also passes `NoWebReauth` in `command.Executor.Allowed` so preflight checks match the execution pipeline.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No plugin or source binary changes.
+
 ## 0.3.4
 
 Compared with 0.3.3:
