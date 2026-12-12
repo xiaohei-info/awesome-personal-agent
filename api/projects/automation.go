@@ -14,7 +14,7 @@ import (
 
 // automationRoutes are a project's automatic-progression settings and their draft (W29, §6.5, Appendix B.2):
 //
-//	GET/PUT /settings/projects/{id}/automation   {"autonomy": {"<row>": "auto"|"owner"}, "role_executor"?: {"<role>": "<executor>"},
+//	GET/PUT /settings/projects/{id}/automation   {"autonomy": {"<row>": "auto"|"owner"}, "role_executor"?: {"<role>": "<executor>"|["<executor>", ...]},
 //	                                              "small_change"?: {...}, "release_train"?: {...}, "draft"?: "<draft id>"}
 //	                                             (the response adds "effective", "draft" and "known_roles")
 //	PUT    /projects/{id}/automation-draft        the same settings plus "reason": an Agent's proposal, pending the owner
@@ -41,7 +41,7 @@ func (a *api) getAutomation(w http.ResponseWriter, r *http.Request, _ *core.Prin
 		rows = map[string]string{}
 	}
 	if roles == nil {
-		roles = map[string]string{}
+		roles = map[string]domain.ExecutorPool{}
 	}
 	known := []string{}
 	if a.ps != nil {
@@ -65,12 +65,12 @@ func settingsBody(r *http.Request, extra string) (map[string]any, error) {
 		return nil, err
 	}
 	var in struct {
-		Autonomy     *map[string]string   `json:"autonomy"`
-		RoleExecutor map[string]string    `json:"role_executor,omitempty"`
-		SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
-		ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
-		Draft        *string              `json:"draft,omitempty"`
-		Reason       *string              `json:"reason,omitempty"`
+		Autonomy     *map[string]string             `json:"autonomy"`
+		RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
+		SmallChange  *domain.SmallChange            `json:"small_change,omitempty"`
+		ReleaseTrain *domain.ReleaseTrain           `json:"release_train,omitempty"`
+		Draft        *string                        `json:"draft,omitempty"`
+		Reason       *string                        `json:"reason,omitempty"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()

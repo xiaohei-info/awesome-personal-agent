@@ -13,12 +13,16 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // Starter queues a turn's run through the one launch path of background runs (background.Service.StartTurn).
 type Starter interface {
 	StartTurn(tx *store.Tx, now time.Time, t background.TurnStart) (background.StartedTurn, error)
+	// TurnRefusal is why an executor could not take a turn of runner in project now, nil when it can (the check
+	// StartTurn makes): a role's pool passes over the executors it refuses.
+	TurnRefusal(tx *store.Tx, pol policy.Policy, executor, runner string, project *domain.Project) (*background.TurnRefused, error)
 }
 
 // PackSource gives the loaded packs (the flow pack's templates, the playbooks and their step briefs).

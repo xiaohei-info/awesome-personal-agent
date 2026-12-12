@@ -471,6 +471,22 @@ func LiveRuns(tx *store.Tx, agent string) ([]domain.Run, error) {
 	return out, nil
 }
 
+// InFlight counts the queued and running Agent runs of each executor (by the executor on the run's snapshot): the load a
+// playbook role's pool is balanced by (§7.3). Runs without an executor on their snapshot are not counted.
+func InFlight(tx *store.Tx) (map[string]int, error) {
+	recs, err := proc.Unfinished(tx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, rec := range recs {
+		if s := rec.Run.AgentSnapshot; s != nil && s.Executor != "" {
+			out[s.Executor]++
+		}
+	}
+	return out, nil
+}
+
 // MainSessionFallback 包住长期钥匙的认证，补上两件只有内核知道的事：
 //   - 钥匙所属的 Agent 此刻有 APA 拉起的在途运行（LiveRuns）时，按后台口径判：Unattended 为真，RunDepth 取这些运行里
 //     最大的链路深度；这时不补主会话（§14.6、决定 108）；

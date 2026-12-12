@@ -72,6 +72,8 @@ type decider struct {
 	preempted bool
 	// needPermit stops the step at a declared effect not decided yet (ActPermitReq): the step decides it and runs again.
 	needPermit bool
+	// revoked are the automatic grants revoked in this step (ActPermitRevoke): the facts still show them granted.
+	revoked map[string]bool
 }
 
 func (d *decider) st() *State { return &d.s.State }
@@ -516,21 +518,46 @@ func (d *decider) runEnded(sig Signal) {
 			return // stopped because a new generation began; the guarantee starts the next turn
 		}
 		d.control("pause", ByRunStopped) // someone stopped the turn: the flow holds until the owner resumes it
-	case OutcomeTransient:
-		if t.Retries < MaxTransientRetries {
-			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Retries: t.Retries + 1, Supplement: t.Supplement})
+	case OutcomeTransient, OutcomeFailed:
+		// A role with a pool goes on to the first executor the turn has not failed on; a fault of the environment is tried
+		// once on each executor of the pool, a transient one at most MaxTransientRetries times in all.
+		tried := append(slices.Clone(t.Tried), t.Executor)
+		next, fresh := d.failover(t, tried)
+		if !(outcome == OutcomeTransient && t.Retries < MaxTransientRetries) && !(outcome == OutcomeFailed && fresh) {
+			d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
 			return
 		}
-		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
-	case OutcomeFailed:
-		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
+		if next != t.Executor && d.playbook() {
+			// Another executor's permission card decides the step's effects again before its turn starts (§7.2).
+			if step, ok := d.step(); ok && d.effects(step, next) != effectsGo {
+				return
+			}
+		}
+		d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries + 1,
+			Supplement: t.Supplement, Tried: tried})
 	default: // exited, timeout, turn_ended
 		if !t.Supplement {
-			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Supplement: true})
+			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Supplement: true, Tried: t.Tried})
 			return
 		}
 		d.handBack(domain.AskFlowNoReport, map[string]string{"turn": t.ID})
 	}
+}
+
+// failover is the executor a failed turn is started again on: the first of its role's available executors (Facts.Pools,
+// in the order they are chosen now) that is not among tried (fresh), else the first of them; the turn's own executor
+// when the role has no pool (one executor, or a role the flow maps itself).
+func (d *decider) failover(t *Turn, tried []string) (next string, fresh bool) {
+	pool := d.in.Facts.Pools[t.Role]
+	for _, e := range pool {
+		if !slices.Contains(tried, e) {
+			return e, true
+		}
+	}
+	if len(pool) > 0 {
+		return pool[0], false
+	}
+	return t.Executor, false
 }
 
 // answered continues per the owner's answer to the flow's question (A11).

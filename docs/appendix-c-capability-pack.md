@@ -198,7 +198,7 @@ playbooks:
 | Field | Meaning |
 |---|---|
 | `id` | Playbook id, unique within the pack |
-| `roles` | Role name → `{default_runner: task \| main_session}`. A role resolves to an executor in this order: the project's `role_executor`, the global `role_executor` (roles settings), then `default_runner` (`task` takes the everyday executor, `main_session` the main executor); the result goes through `executors.Resolve` and the executors allowed for the project as usual (main document §13.6, §14.7) |
+| `roles` | Role name → `{default_runner: task \| main_session}`. A role resolves to an executor pool in this order: the project's `role_executor`, the global `role_executor` (roles settings), then `default_runner` (`task` takes the everyday executor, `main_session` the main executor); every executor goes through `executors.Resolve` and the executors allowed for the project as usual, and a pool of several executors gives each turn to the available one with the fewest runs in flight (main document §7.3, §13.6, §14.7). A pack names roles only; it never names executors |
 | `budget` | Defaults for the flow budget: `max_turns`, `max_again` (per step), `max_idle`, `max_parallel`; a flow may override them at start, only within the kernel caps |
 | `requires` | Gates that must hold for the flow to be accepted as achieved (`done`); any step may end the flow early with `done` when they hold |
 | `steps[]` | Ordered steps; the first is the entry; without `on.advance` a step advances to the next one in the list (after the last one, to `done`) |

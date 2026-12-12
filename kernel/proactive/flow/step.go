@@ -110,6 +110,14 @@ func (s *Service) step(c *command.Ctx, id string, sigs []Signal) (Output, error)
 			return Output{}, fmt.Errorf("flow %s: effects of step %s are not settling", id, out.Spec.State.Step)
 		}
 		req := out.Actions[i]
+		// Grants revoked before the request are revoked first, so the request is decided anew under its executor's card.
+		for _, a := range out.Actions[:i] {
+			if a.Kind == ActPermitRevoke {
+				if err := decisions.RevokeGrant(c, a.Permit); err != nil {
+					return Output{}, err
+				}
+			}
+		}
 		res, err := s.stepPermit(c, it, sp, out.Spec.State, in.Facts, req, pol, pv)
 		if err != nil {
 			return Output{}, err
@@ -228,6 +236,10 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 			}
 		case ActPermitSet:
 			if err := decisions.SettlePermit(c, a.Permit, a.Granted); err != nil {
+				return err
+			}
+		case ActPermitRevoke:
+			if err := decisions.RevokeGrant(c, a.Permit); err != nil {
 				return err
 			}
 		case ActViolation:

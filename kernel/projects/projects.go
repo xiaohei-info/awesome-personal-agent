@@ -118,11 +118,11 @@ const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_e
 // automation is the JSON of the automation column (§6.5): the project's automatic-progression settings and the pending
 // draft (a key added without a ledger structure change; rows without it read no draft).
 type automation struct {
-	Autonomy     map[string]string       `json:"autonomy,omitempty"`
-	RoleExecutor map[string]string       `json:"role_executor,omitempty"`
-	SmallChange  *domain.SmallChange     `json:"small_change,omitempty"`
-	ReleaseTrain *domain.ReleaseTrain    `json:"release_train,omitempty"`
-	Draft        *domain.AutomationDraft `json:"draft,omitempty"`
+	Autonomy     map[string]string              `json:"autonomy,omitempty"`
+	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
+	SmallChange  *domain.SmallChange            `json:"small_change,omitempty"`
+	ReleaseTrain *domain.ReleaseTrain           `json:"release_train,omitempty"`
+	Draft        *domain.AutomationDraft        `json:"draft,omitempty"`
 }
 
 func scan(r *store.Rows) (domain.Project, error) {
@@ -369,10 +369,10 @@ func newID() (string, error) {
 
 // settingsIn are a project's automatic-progression settings as a whole, shared by setting them and proposing a draft.
 type settingsIn struct {
-	Autonomy     map[string]string    `json:"autonomy"`
-	RoleExecutor map[string]string    `json:"role_executor,omitempty"`
-	SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
-	ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
+	Autonomy     map[string]string              `json:"autonomy"`
+	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
+	SmallChange  *domain.SmallChange            `json:"small_change,omitempty"`
+	ReleaseTrain *domain.ReleaseTrain           `json:"release_train,omitempty"`
 }
 
 // automationIn is the input of project.automation. Draft, when given, is the id of the pending draft this write confirms:
@@ -398,23 +398,23 @@ type discardIn struct {
 
 var playbookID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// normalized are the settings as stored: no empty autonomy map, role executors trimmed.
-func (v settingsIn) normalized() (autonomy, roles map[string]string) {
+// normalized are the settings as stored: no empty autonomy map, every executor of the role pools trimmed.
+func (v settingsIn) normalized() (autonomy map[string]string, roles map[string]domain.ExecutorPool) {
 	if len(v.Autonomy) > 0 {
 		autonomy = v.Autonomy
 	}
-	for r, e := range v.RoleExecutor {
+	for r, pool := range v.RoleExecutor {
 		if roles == nil {
-			roles = map[string]string{}
+			roles = map[string]domain.ExecutorPool{}
 		}
-		roles[r] = strings.TrimSpace(e)
+		roles[r] = pool.Normalized()
 	}
 	return autonomy, roles
 }
 
-// automationObject is the authorization object of the commands that carry settings: the project, with the role
-// executors as followers so that each is checked against the project's allowed executors (exit code 21, §14.7).
-func automationObject(tx *store.Tx, id string, roles map[string]string) (authz.Object, error) {
+// automationObject is the authorization object of the commands that carry settings: the project, with every executor
+// of the role pools as followers so that each is checked against the project's allowed executors (exit code 21, §14.7).
+func automationObject(tx *store.Tx, id string, roles map[string]domain.ExecutorPool) (authz.Object, error) {
 	if id == "" {
 		return authz.Object{}, invalid("project id is required")
 	}
@@ -423,8 +423,12 @@ func automationObject(tx *store.Tx, id string, roles map[string]string) (authz.O
 		return authz.Object{}, err
 	}
 	o := authz.Object{ID: id}
-	for _, e := range roles {
-		o.Followers = append(o.Followers, strings.TrimSpace(e))
+	for _, pool := range roles {
+		for _, e := range pool.Normalized() {
+			if e != "" && !slices.Contains(o.Followers, e) {
+				o.Followers = append(o.Followers, e)
+			}
+		}
 	}
 	slices.Sort(o.Followers)
 	if len(o.Followers) > 0 {
@@ -471,9 +475,12 @@ func (v settingsIn) check() error {
 	if err := policy.CheckAutonomyRows("autonomy", v.Autonomy); err != nil {
 		return invalid(err.Error())
 	}
-	for r, e := range v.RoleExecutor {
-		if !policy.RoleName.MatchString(r) || strings.TrimSpace(e) == "" {
+	for r, pool := range v.RoleExecutor {
+		if !policy.RoleName.MatchString(r) {
 			return invalid("role_executor: role " + strconv.Quote(r) + " needs a name (lowercase letters, digits, _) and an executor id")
+		}
+		if why := pool.Normalized().Check(); why != "" {
+			return invalid("role_executor: role " + strconv.Quote(r) + " " + why)
 		}
 	}
 	paths := func(field string, ps []string) error {

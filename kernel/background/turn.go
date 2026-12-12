@@ -48,10 +48,6 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	if err != nil {
 		return StartedTurn{}, err
 	}
-	target, err := executors.Resolve(tx, pol, executors.Want{Executor: t.Executor, Source: executors.SourceExplicit, Runner: t.Runner, Host: s.o.Host})
-	if err != nil {
-		return StartedTurn{}, err
-	}
 	var project *domain.Project
 	if turn.Project != "" {
 		p, err := projects.Get(tx, turn.Project)
@@ -60,18 +56,12 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		}
 		project = &p
 	}
-	if target.Reason == "" && project != nil {
-		ref, err := executors.Ref(tx, target.Entry.ID)
-		if err != nil {
-			return StartedTurn{}, err
-		}
-		if !project.ExecutorAllowed(ref, s.o.Owner) {
-			return StartedTurn{}, &TurnRefused{Reason: RefusedNotAllowed,
-				Detail: domain.T("执行者 "+target.Entry.ID+" 不在项目允许的执行者名单内", "executor "+target.Entry.ID+" is not in the project's allowed executors")}
-		}
+	target, refused, err := s.turnTarget(tx, pol, t.Executor, t.Runner, project)
+	if err != nil {
+		return StartedTurn{}, err
 	}
-	if target.Reason != "" {
-		return StartedTurn{}, &TurnRefused{Reason: RefusedNotLaunchable, Detail: target.Reason}
+	if refused != nil {
+		return StartedTurn{}, refused
 	}
 	var how launchChoice
 	if t.Runner == executors.RunnerMainSession {
@@ -146,6 +136,36 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		s.queued.Store(true)
 	}
 	return StartedTurn{Run: runID, Launch: req.Run.Launch}, nil
+}
+
+// TurnRefusal reports why executor could not run a turn of runner in project now under pol (nil when it can): the same
+// check StartTurn makes before it queues anything. The flow engine reads it, with the policy its step already read, to
+// pass over the executors of a role's pool that cannot take the turn (§7.3).
+func (s *Service) TurnRefusal(tx *store.Tx, pol policy.Policy, executor, runner string, project *domain.Project) (*TurnRefused, error) {
+	_, refused, err := s.turnTarget(tx, pol, executor, runner, project)
+	return refused, err
+}
+
+// turnTarget resolves the executor of a turn (executors.Resolve) and checks it against the project's allowed executors.
+func (s *Service) turnTarget(tx *store.Tx, pol policy.Policy, executor, runner string, project *domain.Project) (executors.Target, *TurnRefused, error) {
+	target, err := executors.Resolve(tx, pol, executors.Want{Executor: executor, Source: executors.SourceExplicit, Runner: runner, Host: s.o.Host})
+	if err != nil {
+		return target, nil, err
+	}
+	if target.Reason == "" && project != nil {
+		ref, err := executors.Ref(tx, target.Entry.ID)
+		if err != nil {
+			return target, nil, err
+		}
+		if !project.ExecutorAllowed(ref, s.o.Owner) {
+			return target, &TurnRefused{Reason: RefusedNotAllowed,
+				Detail: domain.T("执行者 "+target.Entry.ID+" 不在项目允许的执行者名单内", "executor "+target.Entry.ID+" is not in the project's allowed executors")}, nil
+		}
+	}
+	if target.Reason != "" {
+		return target, &TurnRefused{Reason: RefusedNotLaunchable, Detail: target.Reason}, nil
+	}
+	return target, nil, nil
 }
 
 // Reasons a turn was not started (TurnRefused.Reason); the flow engine hands the flow back with flow_step_failed.

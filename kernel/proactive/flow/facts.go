@@ -1,16 +1,19 @@
 package flow
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delegation"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
@@ -66,7 +69,8 @@ func (s *Service) permitFacts(tx *store.Tx, flow string, now time.Time, f *Facts
 	}
 	f.Permits, f.AskedPermits = nil, nil
 	for _, p := range ps {
-		pf := PermitFact{ID: p.ID, Effect: p.Effect, Subject: p.Subject, Version: p.Version, Gen: p.Gen, State: p.State, Live: p.Live(now)}
+		pf := PermitFact{ID: p.ID, Effect: p.Effect, Subject: p.Subject, Version: p.Version, Gen: p.Gen, State: p.State, Live: p.Live(now),
+			Auto: p.Via == decisions.ViaAutonomy}
 		f.Permits = append(f.Permits, pf)
 		if p.State == decisions.PermitAsked {
 			f.AskedPermits = append(f.AskedPermits, pf)
@@ -89,9 +93,8 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 		}
 	}
 	if sp.Graph != nil {
-		f.Roles = map[string]string{}
-		for role, r := range sp.Graph.Roles {
-			f.Roles[role] = RoleExecutor(pol, proj, role, r.DefaultRunner)
+		if err := s.roleFacts(tx, it, sp, pol, proj, f); err != nil {
+			return err
 		}
 	}
 	if proj != nil {
@@ -135,19 +138,86 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 	return nil
 }
 
-// RoleExecutor resolves who plays a playbook role (§6.17): the project's role_executor, the global role_executor, then the
-// role's default runner (task: the everyday executor; main_session: the main executor). Empty when none is set.
-func RoleExecutor(pol policy.Policy, p *domain.Project, role, defaultRunner string) string {
-	if p != nil && p.RoleExecutor[role] != "" {
+// RolePool resolves who may play a playbook role (§6.17): the project's role_executor pool, the global role_executor
+// pool, then the role's default runner (task: the everyday executor; main_session: the main executor). Empty when none
+// is set.
+func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) domain.ExecutorPool {
+	if p != nil && len(p.RoleExecutor[role]) > 0 {
 		return p.RoleExecutor[role]
 	}
-	if e := pol.RoleExecutor[role]; e != "" {
-		return e
+	if pool := pol.RoleExecutor[role]; len(pool) > 0 {
+		return pool
 	}
+	e := pol.DefaultExecutor
 	if defaultRunner == executors.RunnerMainSession {
-		return pol.MainExecutor
+		e = pol.MainExecutor
 	}
-	return pol.DefaultExecutor
+	if e == "" {
+		return nil
+	}
+	return domain.ExecutorPool{e}
+}
+
+// roleFacts chooses the executor of each role (Facts.Roles, Facts.Pools). A role the flow maps itself (the owner's
+// "change the executor") or whose pool has one executor is not balanced. Otherwise the executors that cannot take a turn
+// now (Starter.TurnRefusal: not listed, not launchable from the APA host, disabled, not allowed in the project) are passed
+// over, and the rest are ordered by their runs in flight, fewest first, then by their place in the pool. Facts.Closed
+// marks those whose permission card does not open "Decide for me" for the flow's project now.
+func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, proj *domain.Project, f *Facts) error {
+	f.Roles, f.Pools, f.Closed = map[string]string{}, nil, nil
+	var load map[string]int
+	now := s.o.Now()
+	for role, r := range sp.Graph.Roles {
+		pool := RolePool(pol, proj, role, r.DefaultRunner)
+		if len(pool) > 0 {
+			f.Roles[role] = pool[0]
+		}
+		if len(pool) < 2 || sp.RoleExecutor[role] != "" {
+			continue
+		}
+		runner := r.DefaultRunner
+		if runner == "" {
+			runner = packs.RunnerTask
+		}
+		var avail []string
+		for _, e := range pool {
+			refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, proj)
+			if err != nil {
+				return err
+			}
+			if refused == nil {
+				avail = append(avail, e)
+			}
+		}
+		if len(avail) == 0 {
+			continue
+		}
+		if load == nil {
+			var err error
+			if load, err = executors.InFlight(tx); err != nil {
+				return err
+			}
+		}
+		slices.SortStableFunc(avail, func(a, b string) int { return load[a] - load[b] })
+		f.Roles[role] = avail[0]
+		if f.Pools == nil {
+			f.Pools = map[string][]string{}
+		}
+		f.Pools[role] = avail
+		for _, e := range avail {
+			card, err := cardOf(tx, pol, e)
+			if err != nil {
+				return err
+			}
+			if !authz.DecideOpen(card, it.Project, now) {
+				if f.Closed == nil {
+					f.Closed = map[string]bool{}
+				}
+				f.Closed[e] = true
+			}
+		}
+	}
+	return nil
 }
 
 // children are the delegated items under the flow and under each of its turns.
@@ -219,13 +289,21 @@ func (s *Service) scope(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 		return sc, err
 	}
 	sc.ProjectRows = rows
-	t, err := executors.Resolve(tx, pol, executors.Want{Executor: executor, Source: executors.SourceExplicit, Runner: executors.RunnerMainSession})
+	card, err := cardOf(tx, pol, executor)
 	if err != nil {
 		return sc, err
 	}
-	card := pol.Card(t.Key)
 	sc.Card = &card
 	return sc, nil
+}
+
+// cardOf is the permission card of the declaration executor belongs to (§14.5).
+func cardOf(tx *store.Tx, pol policy.Policy, executor string) (policy.Card, error) {
+	t, err := executors.Resolve(tx, pol, executors.Want{Executor: executor, Source: executors.SourceExplicit, Runner: executors.RunnerMainSession})
+	if err != nil {
+		return policy.Card{}, err
+	}
+	return pol.Card(t.Key), nil
 }
 
 // actor is the executor acting for the flow now: the coordinator; for a playbook flow the executor of the turn in flight,

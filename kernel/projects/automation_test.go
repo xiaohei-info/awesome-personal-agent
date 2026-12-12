@@ -3,6 +3,7 @@ package projects
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -31,7 +32,7 @@ func TestAutomationDraftTakesEffectOnlyWhenTheOwnerConfirms(t *testing.T) {
 	first := draftOf(t, e.must(t, delegate, "project.automation.propose", map[string]any{"id": id, "reason": "first try",
 		"autonomy": map[string]string{"merge_own": "auto"}}).Value)
 	second := draftOf(t, e.must(t, delegate, "project.automation.propose", map[string]any{"id": id, "reason": "match the release flow",
-		"autonomy": map[string]string{"merge_own": "auto", "deploy": "owner"}, "role_executor": map[string]string{"implementer": " exe-a "},
+		"autonomy": map[string]string{"merge_own": "auto", "deploy": "owner"}, "role_executor": map[string]any{"implementer": []string{" exe-a ", "exe-b"}},
 		"release_train": map[string]any{"quiet_min": 45}}).Value)
 	p := e.get(t, id)
 	if p.Autonomy["merge_own"] != "owner" || len(p.Autonomy) != 1 || p.RoleExecutor != nil || p.ReleaseTrain != nil {
@@ -39,7 +40,7 @@ func TestAutomationDraftTakesEffectOnlyWhenTheOwnerConfirms(t *testing.T) {
 	}
 	d := p.AutomationDraft
 	if d == nil || d.ID != second || first == second || d.By != "dlg" || d.Reason != "match the release flow" ||
-		d.RoleExecutor["implementer"] != "exe-a" || d.Autonomy["deploy"] != "owner" || d.ReleaseTrain.QuietMin != 45 || d.At.IsZero() {
+		!slices.Equal(d.RoleExecutor["implementer"], domain.ExecutorPool{"exe-a", "exe-b"}) || d.Autonomy["deploy"] != "owner" || d.ReleaseTrain.QuietMin != 45 || d.At.IsZero() {
 		t.Fatalf("the newer draft does not replace the older one: %+v", d)
 	}
 
@@ -60,7 +61,7 @@ func TestAutomationDraftTakesEffectOnlyWhenTheOwnerConfirms(t *testing.T) {
 	e.must(t, owner, "project.automation", map[string]any{"id": id, "draft": second, "autonomy": map[string]string{"merge_own": "auto"},
 		"role_executor": map[string]string{"implementer": "exe-a"}})
 	p = e.get(t, id)
-	if p.AutomationDraft != nil || p.Autonomy["merge_own"] != "auto" || len(p.Autonomy) != 1 || p.RoleExecutor["implementer"] != "exe-a" || p.ReleaseTrain != nil {
+	if p.AutomationDraft != nil || p.Autonomy["merge_own"] != "auto" || len(p.Autonomy) != 1 || !slices.Equal(p.RoleExecutor["implementer"], domain.ExecutorPool{"exe-a"}) || p.ReleaseTrain != nil {
 		t.Fatalf("confirmed settings: %+v", p)
 	}
 	ev := e.events(t)
@@ -148,11 +149,17 @@ func TestAutomationDraftRejectsInvalidDrafts(t *testing.T) {
 		"bad value":     {with("autonomy", map[string]string{"deploy": "maybe"}), domain.ExitUsage},
 		"bad role":      {with("role_executor", map[string]string{"Impl": "exe-a"}), domain.ExitUsage},
 		"blank exec":    {with("role_executor", map[string]string{"impl": " "}), domain.ExitUsage},
+		"empty pool":    {with("role_executor", map[string]any{"impl": []string{}}), domain.ExitUsage},
+		"blank in pool": {with("role_executor", map[string]any{"impl": []string{"exe-a", " "}}), domain.ExitUsage},
+		"pool repeats":  {with("role_executor", map[string]any{"impl": []string{"exe-a", " exe-a"}}), domain.ExitUsage},
+		"pool shape":    {with("role_executor", map[string]any{"impl": 3}), domain.ExitUsage},
 		"bad path":      {with("small_change", map[string]any{"core_paths": []string{"a/["}}), domain.ExitUsage},
 		"out of range":  {with("release_train", map[string]any{"quiet_min": -1}), domain.ExitUsage},
 		"unknown field": {with("draft", "drf_x"), domain.ExitUsage},
 		"inbox":         {with("id", inbox), domain.ExitUsage},
 		"not allowed":   {map[string]any{"id": limited, "reason": "r", "autonomy": map[string]string{}, "role_executor": map[string]string{"impl": "exe-a"}}, domain.ExitExecutorNotAllowed},
+		"pool member not allowed": {map[string]any{"id": limited, "reason": "r", "autonomy": map[string]string{},
+			"role_executor": map[string]any{"impl": []string{"exe-b", "exe-a"}}}, domain.ExitExecutorNotAllowed},
 	} {
 		if _, err := e.do(t, delegate, "project.automation.propose", c.in); exit(err) != c.exit {
 			t.Errorf("%s: exit %d, want %d (%v)", name, exit(err), c.exit, err)

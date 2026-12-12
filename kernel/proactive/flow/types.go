@@ -212,7 +212,9 @@ type Turn struct {
 	Executor   string `json:"executor"`
 	Retries    int    `json:"retries,omitempty"`
 	Supplement bool   `json:"supplement,omitempty"`
-	Run        string `json:"run,omitempty"`
+	// Tried are the executors earlier runs of this turn failed on (failover skips them, §7.3).
+	Tried []string `json:"tried,omitempty"`
+	Run   string   `json:"run,omitempty"`
 	// Role and Runner are the playbook role of the turn's step and how it runs (task or main_session); a coordinator's
 	// turn runs main_session.
 	Role   string `json:"role,omitempty"`
@@ -401,22 +403,23 @@ type Signal struct {
 type ActionKind string
 
 const (
-	ActStartTurn ActionKind = "start_turn" // create the turn item and queue its run
-	ActCloseTurn ActionKind = "close_turn" // move a turn item to dropped (its run, if any, is stopped by the item ending)
-	ActWait      ActionKind = "wait"       // move to waiting; arm the flow timer when the wait has a limit
-	ActRoute     ActionKind = "route"      // record a decision the class or the autonomy policy settles
-	ActAsk       ActionKind = "ask"        // put a question (decision, permit, hand-back) on the flow item
-	ActHandBack  ActionKind = "hand_back"  // the flow is handed back (an ask with a kernel code); recorded as flow.handed_back
-	ActPause     ActionKind = "pause"      // hold the flow (owner pause, or a violation)
-	ActResume    ActionKind = "resume"     // the owner resumed
-	ActFinish    ActionKind = "finish"     // to review or done; flow.finished
-	ActDrop      ActionKind = "drop"       // to dropped; flow.stopped
-	ActPermitUse ActionKind = "permit_use" // a source fact used a granted permit
-	ActPermitSet ActionKind = "permit_set" // the owner answered a permit question
-	ActViolation ActionKind = "violation"  // an owner effect happened without a permit
-	ActNewGen    ActionKind = "new_gen"    // the generation advanced; Reason says why
-	ActPermitReq ActionKind = "permit_req" // a playbook step needs a decision on one declared effect before its turn
-	ActExpand    ActionKind = "expand"     // start the unit subflow of one unit
+	ActStartTurn    ActionKind = "start_turn"    // create the turn item and queue its run
+	ActCloseTurn    ActionKind = "close_turn"    // move a turn item to dropped (its run, if any, is stopped by the item ending)
+	ActWait         ActionKind = "wait"          // move to waiting; arm the flow timer when the wait has a limit
+	ActRoute        ActionKind = "route"         // record a decision the class or the autonomy policy settles
+	ActAsk          ActionKind = "ask"           // put a question (decision, permit, hand-back) on the flow item
+	ActHandBack     ActionKind = "hand_back"     // the flow is handed back (an ask with a kernel code); recorded as flow.handed_back
+	ActPause        ActionKind = "pause"         // hold the flow (owner pause, or a violation)
+	ActResume       ActionKind = "resume"        // the owner resumed
+	ActFinish       ActionKind = "finish"        // to review or done; flow.finished
+	ActDrop         ActionKind = "drop"          // to dropped; flow.stopped
+	ActPermitUse    ActionKind = "permit_use"    // a source fact used a granted permit
+	ActPermitSet    ActionKind = "permit_set"    // the owner answered a permit question
+	ActViolation    ActionKind = "violation"     // an owner effect happened without a permit
+	ActNewGen       ActionKind = "new_gen"       // the generation advanced; Reason says why
+	ActPermitReq    ActionKind = "permit_req"    // a playbook step needs a decision on one declared effect before its turn
+	ActPermitRevoke ActionKind = "permit_revoke" // an automatic grant does not hold for the executor a turn goes to
+	ActExpand       ActionKind = "expand"        // start the unit subflow of one unit
 )
 
 // Action is one thing a step does. Key is <flow>:<gen>:<seq>:<kind>[:<i>], recorded on the event it writes.
@@ -455,8 +458,16 @@ type Facts struct {
 	ChainOver bool
 
 	// Playbook flows.
-	// Roles maps each role of the playbook to its executor (project, then global mapping, then the role's default runner).
+	// Roles maps each role of the playbook to the executor chosen for it now: from the project's pool, else the global
+	// pool, else the role's default runner (RolePool), the available executor with the fewest runs in flight, the
+	// earlier one in the pool on a tie; the pool's first executor when none is available (its start is then refused).
 	Roles map[string]string
+	// Pools are, for roles whose pool has more than one executor, the available executors in the order they are chosen:
+	// a turn that failed is started again on the first of them it has not failed on (failover).
+	Pools map[string][]string
+	// Closed are the executors of Pools whose permission card does not open "Decide for me" for the flow's project now:
+	// an automatic grant does not hold for a turn of theirs (§7.2).
+	Closed map[string]bool
 	// Small is the project's small-change rule with its defaults.
 	Small domain.SmallChange
 	// Permits are all permits of the flow; Declined are effects an earlier owner answer declines (no row is written).
@@ -493,6 +504,7 @@ type PermitFact struct {
 	Gen     int
 	State   string
 	Live    bool // granted and not expired
+	Auto    bool // granted by the autonomy policy (not by the owner)
 }
 
 // Input is everything Decide reads.
