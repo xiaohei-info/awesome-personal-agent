@@ -479,7 +479,7 @@ func todayCounts(tx *store.Tx, rs *readscope.Reader, now time.Time) (TodayCounts
 		return c, err
 	}
 	for _, it := range its {
-		if it.Kind == domain.KindBrief {
+		if it.Kind == domain.KindBrief || it.Kind == domain.KindInterest { // an expired interest is not work done (§6.3)
 			continue
 		}
 		if at, ok := done[it.ID]; ok {

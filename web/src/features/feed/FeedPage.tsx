@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { ErrorBoundary, LongText, Skeleton, EmptyState } from "../../app/ui";
+import { useSession } from "../../app/session";
+import { PageHead } from "../../app/page";
+import { locale, useT } from "../../app/i18n";
+import { ErrorNote } from "../../app/errors";
+import { useLabel } from "../../app/values";
+import { ScheduleCard } from "../briefs/ScheduleCard";
+import type { Instance } from "../briefs/Routine";
+import { strings } from "./strings";
+
+// 资讯页（§7.3 "Interests and the feed"，W30，决定 140）。形状对应：GET/POST /v1/instances（pack feed，日程 0 8 * * *）、
+// GET /v1/packs（default_instruction）、GET /v1/items?kind=interest、GET /v1/items?kind=brief&origin_source=instance:<id>
+// （资讯期刊：spec.batch、spec.checked、spec.sections[{interest,title,body,sources}]）、POST /v1/items、PATCH /v1/items/{id}、
+// POST /v1/items/{id}/transition。日程卡与简报卡同一张（执行者控件 runner=task、允许跨机），下面固定显示安全提示。
+// 续期只到「现在 + 14 天」（整理事项）；更长期限与复活已停止的兴趣要本人做（替我拍板），本页由本人操作。
+const PACK = "feed";
+const DAILY = "0 8 * * *";
+const LIFE_MS = 14 * 24 * 3600 * 1000;
+
+interface Interest { id: string; title: string; phase: string; spec?: { focus?: string; avoid?: string; expires_at?: string } }
+interface Section { interest: string; title: string; body: string; sources?: string[] }
+interface Edition { id: string; phase: string; created_at?: string; updated_at?: string; spec?: { sections?: Section[] } }
+interface Article extends Section { edition: string; at?: string }
+
+const day = (at?: string) => (at ? new Date(at).toLocaleDateString(locale()) : "");
+
+// hostOf is the host a source link is shown by; a link that does not parse is shown as written.
+function hostOf(u: string): string {
+  try {
+    return new URL(u).host || u;
+  } catch {
+    return u;
+  }
+}
+
+export function FeedPage() {
+  const { api } = useSession();
+  const t = useT(strings);
+  const label = useLabel();
+  const [inst, setInst] = useState<Instance | null | undefined>(undefined);
+  const [fallback, setFallback] = useState("");
+  const [agentReady, setAgentReady] = useState(false);
+  const [interests, setInterests] = useState<Interest[] | null>(null);
+  const [articles, setArticles] = useState<Article[]>([]);
+  const [only, setOnly] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [title, setTitle] = useState("");
+  const [focus, setFocus] = useState("");
+  const [avoid, setAvoid] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [i, p, its] = await Promise.all([
+        api.get<{ instances: Instance[]; agent_ready?: boolean }>("/instances"),
+        api.get<{ packs: { name: string; default_instruction?: string }[] }>("/packs"),
+        api.get<{ items: Interest[] }>("/items?kind=interest"),
+      ]);
+      const feed = i.instances.find((x) => x.pack === PACK) ?? null;
+      setInst(feed);
+      setAgentReady(!!i.agent_ready);
+      setFallback(p.packs.find((x) => x.name === PACK)?.default_instruction ?? "");
+      setInterests(its.items);
+      if (feed) {
+        const eds = await api.get<{ items: Edition[] }>(`/items?kind=brief&phase=done&origin_source=${encodeURIComponent(`instance:${feed.id}`)}`);
+        setArticles(eds.items.flatMap((e) => (e.spec?.sections ?? []).map((s) => ({ ...s, edition: e.id, at: e.updated_at ?? e.created_at })))
+          .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")));
+      }
+      setError(null);
+    } catch (e) {
+      setError(e);
+    }
+  }, [api]);
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (f: () => Promise<unknown>) => {
+    try {
+      await f();
+      await load();
+    } catch (e) {
+      setError(e);
+    }
+  };
+  const turnOn = () => act(() => api.post("/instances", { pack: PACK, params: { schedule: DAILY } }));
+  const renew = (it: Interest) => act(() => api.patch(`/items/${encodeURIComponent(it.id)}`, { spec: { ...it.spec, expires_at: new Date(Date.now() + LIFE_MS - 60000).toISOString().replace(/\.\d+Z$/, "Z") } }));
+  const move = (it: Interest, to: string, reason: string) => act(() => api.post(`/items/${encodeURIComponent(it.id)}/transition`, { to, reason }));
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) return;
+    await act(() => api.post("/items", { kind: "interest", phase: "open", title: title.trim(), spec: { ...(focus.trim() ? { focus: focus.trim() } : {}), ...(avoid.trim() ? { avoid: avoid.trim() } : {}) } }));
+    setTitle(""); setFocus(""); setAvoid("");
+  }
+
+  const names = useMemo(() => Object.fromEntries((interests ?? []).map((i) => [i.id, i.title])), [interests]);
+  if (inst === undefined || !interests) return <main>{error != null ? <ErrorNote error={error} /> : <Skeleton shape="card" label={t.loading} />}</main>;
+  const shown = articles.filter((a) => !only || a.interest === only);
+  const live = [...interests];
+  const order = ["open", "proposed", "done", "dropped"];
+  live.sort((a, b) => order.indexOf(a.phase) - order.indexOf(b.phase) || a.title.localeCompare(b.title));
+
+  return (
+    <main>
+      <PageHead lede={t.lede}>{t.title}</PageHead>
+      {error != null && <ErrorNote error={error} />}
+      {inst ? (
+        <ErrorBoundary>
+          <ScheduleCard i={inst} fallback={fallback} agentReady={agentReady} noProjects onChange={setInst}
+            note={<p className="sub" role="note">{t.safety}</p>} />
+        </ErrorBoundary>
+      ) : (
+        <EmptyState boxed title={t.off} note={<>{t.offNote}<br />{t.safety}</>} action={<button type="button" onClick={() => void turnOn()}>{t.turnOn}</button>} />
+      )}
+      <section aria-label={t.interests}>
+        <h2>{t.interests}</h2>
+        {!live.length && <p className="sub">{t.noInterests}</p>}
+        <ul aria-label={t.interestList} className="rows">
+          {live.map((it) => (
+            <li key={it.id}>
+              <span><Link to={`/items/${encodeURIComponent(it.id)}`}>{it.title}</Link> <span className="sub">· {label("phase", it.phase)}{it.phase === "open" && it.spec?.expires_at ? ` · ${t.expires(day(it.spec.expires_at))}` : ""}</span></span>
+              <span className="actions">
+                {it.phase === "open" && <><button type="button" onClick={() => void renew(it)}>{t.renew}</button> <button type="button" onClick={() => void move(it, "dropped", "stop following")}>{t.stop}</button></>}
+                {(it.phase === "done" || it.phase === "dropped") && <button type="button" onClick={() => void move(it, "open", "follow again")}>{t.revive}</button>}
+                {it.phase === "proposed" && <Link to="/proposals">{t.proposals}</Link>}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <form className="panel" aria-label={t.addInterest} onSubmit={(e) => void add(e)}>
+          <label>{t.topic}<input value={title} onChange={(e) => setTitle(e.target.value)} required /></label>
+          <label>{t.focus}<input value={focus} onChange={(e) => setFocus(e.target.value)} /></label>
+          <label>{t.avoid}<input value={avoid} onChange={(e) => setAvoid(e.target.value)} /></label>
+          <button type="submit">{t.add}</button>
+        </form>
+      </section>
+      <section aria-label={t.articles}>
+        <h2>{t.articles}</h2>
+        {articles.length > 0 && (
+          <label>{t.filterBy}
+            <select value={only} onChange={(e) => setOnly(e.target.value)}>
+              <option value="">{t.allInterests}</option>
+              {[...new Set(articles.map((a) => a.interest))].map((id) => <option key={id} value={id}>{names[id] ?? id}</option>)}
+            </select>
+          </label>
+        )}
+        {!shown.length && <p className="sub">{t.noArticles}</p>}
+        <div aria-label={t.articleList}>
+          {shown.map((a, k) => (
+            <article key={`${a.edition}:${k}`} className="brief-body" aria-label={a.title}>
+              <h3>{a.title}</h3>
+              <p className="meta">{[names[a.interest] ?? a.interest, day(a.at)].filter(Boolean).join(" · ")}</p>
+              <LongText source={a.body ?? ""} from={4} />
+              {!!a.sources?.length && (
+                <p className="sub">{t.sources}: {a.sources.map((u, n) => <span key={u}>{n > 0 && " · "}<a href={u} target="_blank" rel="noreferrer noopener">{hostOf(u)}</a></span>)}</p>
+              )}
+            </article>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}

@@ -154,7 +154,7 @@ func instanceTitle(f *Fired) string {
 	if strings.TrimSpace(p.Title) != "" {
 		return strings.ReplaceAll(p.Title, "{date}", f.Due.In(time.Local).Format("2006-01-02"))
 	}
-	return cmp.Or(map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}[f.Pack].String(), f.Pack) + " " + f.Due.In(scheduleLoc(f)).Format("2006-01-02 15:04")
+	return cmp.Or(map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}, "feed": {"资讯", "Feed"}}[f.Pack].String(), f.Pack) + " " + f.Due.In(scheduleLoc(f)).Format("2006-01-02 15:04")
 }
 
 // scheduleLoc 是实例定时的时区（CRON_TZ），没有时本机时区。

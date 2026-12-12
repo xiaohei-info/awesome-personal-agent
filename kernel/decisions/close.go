@@ -106,6 +106,11 @@ func closeSpec() command.Spec {
 			default:
 				return conflict("closing by evidence applies to proposed, open, waiting or review items", "re-read the item")
 			}
+			// An interest is never done (Decision 140): stopping or ignoring it is dropped, and accepting a proposal is
+			// owner.accept.proposal, which closing by evidence must not stand in for.
+			if it.Kind == domain.KindInterest && v.To == domain.PhaseDone {
+				return invalid("an interest is not completed: stop or ignore it with to: dropped")
+			}
 			return nil
 		},
 		Apply: func(c *command.Ctx) (any, error) {

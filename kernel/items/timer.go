@@ -22,6 +22,8 @@ func HandleTimer(tx *store.Tx, c clock.Command) error {
 	switch {
 	case c.Kind == domain.TimerDue && c.TimerID == dueTimerID(c.Target):
 		return recordDeadlinePassed(tx, c)
+	case c.Kind == domain.TimerDue && c.TimerID == interestTimerID(c.Target):
+		return expireInterest(tx, c)
 	case c.Kind == domain.TimerWaitUntil:
 		return wakeWaiting(tx, c)
 	}

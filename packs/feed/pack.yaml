@@ -1,0 +1,30 @@
+name: feed
+version: 1.0.0
+description: 兴趣与资讯：按日程分批研究启用中的兴趣，结果静默发布为资讯期刊（brief 事项，以所属实例区分）
+kinds:
+  - name: interest
+    title: 兴趣
+    spec_schema:
+      type: object
+      properties:
+        focus: {type: string}
+        avoid: {type: string}
+        expires_at: {type: string}
+        evidence: {type: array, items: {type: string}}
+instance_params:
+  type: object
+  required: [schedule]
+  additionalProperties: false
+  properties:
+    executor: {type: string}
+    schedule: {type: string}
+    instruction: {type: string}
+clock_rules:
+  - id: scheduled-feed
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: brief
+      - action: call_agent
+        prompt: write-feed

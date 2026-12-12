@@ -23,7 +23,7 @@ func TaskID(item string) string { return "task:" + item }
 const fullRunes = 1800
 
 // taskLabel 是写在注入内容开头的任务类别。
-var taskLabel = map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}}
+var taskLabel = map[string]domain.Pair{"brief": {"简报", "Brief"}, "review": {"复盘", "Review"}, "routine": {"例行任务", "Routine"}, "feed": {"资讯", "Feed"}}
 
 // taskDone：例行任务等非简报的定时任务产出转 done 时，矩阵给它配了去处就产出一条投递（一次产出只一次）；没配不产出（只记在 APA）。
 // handled 为真表示已经处理（含已入队），调用方不再按普通事项作废它的投递。

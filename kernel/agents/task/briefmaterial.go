@@ -827,7 +827,7 @@ func activitySection(tx *store.Tx, all []domain.Item, w window, p briefPlan, pna
 	var got []activityEntry
 	add := func(e domain.Event, en activityEntry) {
 		it, ok := byID[e.Object]
-		if !ok || it.Kind == domain.KindBrief || !p.inScope(it) {
+		if !ok || it.Kind == domain.KindBrief || it.Kind == domain.KindInterest || !p.inScope(it) { // interests are not to-dos (§6.3)
 			return
 		}
 		en.Item, en.Title, en.Project, en.At, en.WebURL = it.ID, it.Title, pname(it.Project), p.at(e.At), p.itemURL(it.ID)
@@ -913,7 +913,7 @@ func openItemsSection(tx *store.Tx, all []domain.Item, now time.Time, p briefPla
 	}
 	var sel []domain.Item
 	for _, it := range all {
-		if it.Kind == domain.KindBrief || !p.inScope(it) || !(it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseReview) {
+		if it.Kind == domain.KindBrief || it.Kind == domain.KindInterest || !p.inScope(it) || !(it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting || it.Phase == domain.PhaseNeedsInput || it.Phase == domain.PhaseReview) {
 			continue
 		}
 		sel = append(sel, it)

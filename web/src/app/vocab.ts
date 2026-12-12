@@ -114,7 +114,7 @@ const closeReason: Record<"zh" | "en", Record<string, string>> = {
 const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSay; askCode: AskSay; runFault: FaultSay; notice: NoticeSay; captureSource: string } = {
   phase: { proposed: { label: "建议" }, open: { label: "进行中" }, waiting: { label: "等待中" }, needs_input: { label: "等你决定" }, review: { label: "待验收" }, done: { label: "已完成" }, dropped: { label: "已放弃" } },
   priority: { low: { label: "低" }, normal: { label: "普通" }, high: { label: "高" }, urgent: { label: "紧急" } },
-  itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" }, goal: { label: "目标" }, goal_round: { label: "目标跟进（历史）" }, flow_turn: { label: "流程回合" } },
+  itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" }, goal: { label: "目标" }, goal_round: { label: "目标跟进（历史）" }, flow_turn: { label: "流程回合" }, interest: { label: "兴趣" } },
   waiting: { human: { label: "等某人" }, executor: { label: "等执行者" }, external: { label: "等外部回复" }, time: { label: "等到某个时间" } },
   relation: { relates: { label: "相关" }, parent: { label: "上级" }, blocks: { label: "阻塞" }, derived_from: { label: "由此派生" }, supersedes: { label: "取代" }, basis: { label: "依据" }, output: { label: "产出" }, minutes: { label: "纪要" } },
   projectStatus: { active: { label: "进行中" }, paused: { label: "暂停" }, archived: { label: "已归档" } },
@@ -424,6 +424,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     "guideline-draft": { label: "规范起草" },
     "agents-md": { label: "仓库规范文件" },
     "inbound-triage": { label: "来源消息筛选" },
+    feed: { label: "资讯" },
   },
   rule: {
     "follow-up/follow-up-interval": { label: "到期没进展时跟进" },
@@ -431,6 +432,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     "brief/scheduled-brief": { label: "按时写简报" },
     "review/scheduled-review": { label: "按时写复盘" },
     "routine/scheduled-routine": { label: "按时做例行任务" },
+    "feed/scheduled-feed": { label: "按时研究兴趣、发资讯" },
     "guideline-draft/guideline-check": { label: "项目缺规范时起草一份" },
     "inbound-triage/github-issue": { label: "新 issue 交给模型筛" },
     "inbound-triage/calendar-event": { label: "日历新事件直接提成建议" },
@@ -480,6 +482,10 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     chain_tripped: { say: () => "连锁触发太深，已停下" },
     action_rejected: { say: () => "这一步被授权规则拦下" },
     action_failed: { say: () => "这一步没完成" },
+    feed_drain_stopped: { say: () => "资讯连续 3 批没研究出东西，今天先停，明天照常开始", go: { label: "去资讯页", to: "/feed" } },
+    feed_research_unable: { say: (p) => `执行者 ${p?.executor ?? ""} 研究不了部分兴趣（多半是没有联网检索工具）`, go: { label: "去换执行者", to: "/feed" } },
+    feed_result_invalid: { say: (p) => `这一期资讯的结果不合格，已作废（${p?.detail ?? ""}），这些兴趣下一批再研究` },
+    interests_unchecked: { say: () => "有启用中的兴趣 2 天没研究到", go: { label: "去资讯页", to: "/feed" } },
   },
   runFault: {
     start_failed: { say: () => "执行程序没能启动", next: "检查这个 Agent 的工作目录与设置，修好后再开始" },
@@ -593,7 +599,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
 const en: typeof zh = {
   phase: { proposed: { label: "Proposed" }, open: { label: "Open" }, waiting: { label: "Waiting" }, needs_input: { label: "Needs you" }, review: { label: "To review" }, done: { label: "Done" }, dropped: { label: "Dropped" } },
   priority: { low: { label: "Low" }, normal: { label: "Normal" }, high: { label: "High" }, urgent: { label: "Urgent" } },
-  itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" }, goal: { label: "Goal" }, goal_round: { label: "Goal check-in (history)" }, flow_turn: { label: "Flow turn" } },
+  itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" }, goal: { label: "Goal" }, goal_round: { label: "Goal check-in (history)" }, flow_turn: { label: "Flow turn" }, interest: { label: "Interest" } },
   waiting: { human: { label: "A person" }, executor: { label: "An executor" }, external: { label: "An outside reply" }, time: { label: "A point in time" } },
   relation: { relates: { label: "Related" }, parent: { label: "Parent" }, blocks: { label: "Blocks" }, derived_from: { label: "Derived from" }, supersedes: { label: "Supersedes" }, basis: { label: "Basis" }, output: { label: "Output" }, minutes: { label: "Minutes" } },
   projectStatus: { active: { label: "Active" }, paused: { label: "Paused" }, archived: { label: "Archived" } },
@@ -902,6 +908,7 @@ const en: typeof zh = {
     "guideline-draft": { label: "Guideline drafting" },
     "agents-md": { label: "Repository guideline file" },
     "inbound-triage": { label: "Source message screening" },
+    feed: { label: "Feed" },
   },
   rule: {
     "follow-up/follow-up-interval": { label: "Follow up when nothing moves after the due date" },
@@ -909,6 +916,7 @@ const en: typeof zh = {
     "brief/scheduled-brief": { label: "Write briefs on schedule" },
     "review/scheduled-review": { label: "Write reviews on schedule" },
     "routine/scheduled-routine": { label: "Run routines on schedule" },
+    "feed/scheduled-feed": { label: "Research interests for the feed on schedule" },
     "guideline-draft/guideline-check": { label: "Draft a guideline when a project has none" },
     "inbound-triage/github-issue": { label: "New issues go to the screening model" },
     "inbound-triage/calendar-event": { label: "New calendar events become proposals" },
@@ -958,6 +966,10 @@ const en: typeof zh = {
     chain_tripped: { say: () => "Too many chained triggers; stopped" },
     action_rejected: { say: () => "This step was stopped by an authorization rule" },
     action_failed: { say: () => "This step didn't finish" },
+    feed_drain_stopped: { say: () => "The feed researched nothing in 3 batches in a row; it stops for today and starts again tomorrow", go: { label: "Open the Feed page", to: "/feed" } },
+    feed_research_unable: { say: (p) => `Executor ${p?.executor ?? ""} could not research some interests (most likely it has no web search tools)`, go: { label: "Pick another executor", to: "/feed" } },
+    feed_result_invalid: { say: (p) => `This feed edition's result failed the checks and was dropped (${p?.detail ?? ""}); its interests come up in the next batch` },
+    interests_unchecked: { say: () => "Some open interests have not been researched for 2 days", go: { label: "Open the Feed page", to: "/feed" } },
   },
   runFault: {
     start_failed: { say: () => "The program could not start", next: "Check this Agent's working directory and settings, then start again" },

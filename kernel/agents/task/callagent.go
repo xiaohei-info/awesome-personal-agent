@@ -182,7 +182,18 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 	var digest []string
 	var win *window
 	var raw []RawFile
-	if c.Item != nil && c.Item.Kind == domain.KindBrief {
+	var feed *feedDecl
+	switch {
+	case want(interestsMaterial): // a feed edition (§7.3, W30): the batch and its interests, nothing else of the ledger
+		if c.Instance == nil || !c.Bound || c.Item.Kind != domain.KindBrief {
+			return invalid("the interests material is only for an edition created by a feed schedule")
+		}
+		m, fd, err := s.feedBatch(ctx, c)
+		if err != nil || fd == nil {
+			return err
+		}
+		mats, feed = append(mats, m), fd
+	case c.Item != nil && c.Item.Kind == domain.KindBrief:
 		if want("spot_check") { // 每份简报带抽检条目（§8.10）
 			sc, err := s.spotCheckMaterial(ctx)
 			if err != nil {
@@ -199,6 +210,13 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 		}
 		win = &b.w
 		mats = append(mats, b.mats...)
+		if want(feedBriefMaterial) { // titles and links of feed articles completed in this window (§7.3)
+			fm, err := s.feedSection(ctx, b.w, p)
+			if err != nil {
+				return err
+			}
+			mats = append(mats, fm)
+		}
 		if want("digest") || want("proposals") {
 			// digest 与 proposals 引用的来源事件各带一个按外发范围裁剪的原文文件（§7.3）。
 			dm, files, err := s.briefRaw(ctx, b.digest, b.props, p.loc)
@@ -234,6 +252,7 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 		Files:        raw,
 		Digest:       digest,
 		AlsoMaterial: ip.Output == outputItemAndMaterial,
+		Feed:         feed,
 		Actor:        domain.Actor{Type: domain.ActorAgent, Principal: "rule:" + c.Rule, Via: domain.ViaRule},
 	}
 	switch {

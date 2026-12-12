@@ -356,6 +356,9 @@ type Policy struct {
 	// Autonomy 是自治约定（§7.2，决定 138）：预设、逐行覆盖与补充说明，只有本人在 Web 改。旧文档里的 injection.standing_rules
 	// 不再读写，启动时一次迁进 Autonomy.Supplement（§16.5）。
 	Autonomy Autonomy `json:"autonomy"`
+	// Interests is the policy section interests (§9.3, W30): the discovery switch and the blocked topics. Older documents
+	// lack it and read as discovery on with no blocked topics (InterestSettings); nothing is written for it at start.
+	Interests *Interests `json:"interests,omitempty"`
 	// NoteVaults 是笔记库登记（§6.13、§12.8）：名字在实例内唯一，OpenURL 是"在笔记应用打开"的 URL 模板。
 	// 已存的策略版本没有这个键，读作没有登记，不改写。只在 Web 改。
 	NoteVaults []NoteVault `json:"note_vaults"`

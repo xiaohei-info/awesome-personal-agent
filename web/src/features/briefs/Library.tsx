@@ -31,7 +31,9 @@ export function Library() {
   const [q, setQ] = useSearchParams();
   useEffect(() => {
     Promise.all([api.get<{ items: Brief[] }>("/items?kind=brief"), api.get<{ instances: Instance[] }>("/instances")]).then(([b, i]) => {
-      setBriefs([...b.items].sort((x, y) => (y.created_at ?? "").localeCompare(x.created_at ?? "") || y.id.localeCompare(x.id)));
+      // Feed editions are brief items too, but they live on the Feed page (§7.3, W30).
+      const feeds = new Set(i.instances.filter((x) => x.pack === "feed").map((x) => `instance:${x.id}`));
+      setBriefs(b.items.filter((x) => !feeds.has(x.origin?.source ?? "")).sort((x, y) => (y.created_at ?? "").localeCompare(x.created_at ?? "") || y.id.localeCompare(x.id)));
       setInstances(i.instances);
     }, setError);
   }, [api]);

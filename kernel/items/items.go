@@ -493,3 +493,16 @@ func RemapPreferred(tx *store.Tx, m map[string]string, actor domain.Actor, at ti
 	}
 	return ids, nil
 }
+
+// ByOriginFrom returns the items whose origin.source is source and origin.ref is at least from, in (ref, id) order: it
+// reads one range of items_origin (feed editions carry their firing time as a sortable ref, W30), not every item of
+// the source.
+func ByOriginFrom(tx *store.Tx, source, from string) ([]domain.Item, error) {
+	return query(tx, `WHERE json_extract(data, '$.origin.source') = ? AND json_extract(data, '$.origin.ref') >= ?
+		ORDER BY json_extract(data, '$.origin.ref'), id`, source, from)
+}
+
+// OpenOfKind returns the open items of kind, ordered by id; it reads through items_phase.
+func OpenOfKind(tx *store.Tx, kind domain.Kind) ([]domain.Item, error) {
+	return query(tx, "WHERE phase = ? AND kind = ? ORDER BY id", domain.PhaseOpen, kind)
+}

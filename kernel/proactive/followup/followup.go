@@ -194,8 +194,10 @@ func invalid(why string) error {
 func timerID(item string) string { return timerPrefix + item }
 
 // following 判断事项是否该被跟进：等人、等执行者、等外部。流程事项不在其列：它的等待各有时限，由推进器自己唤醒（§6.14 第 24 条）。
+// Interests are research instructions, not to-dos (§6.3): they are not followed up either.
 func following(it domain.Item) bool {
-	return it.Phase == domain.PhaseWaiting && it.WaitingOn != nil && it.WaitingOn.Kind != domain.WaitingTime && !items.IsFlow(it)
+	return it.Phase == domain.PhaseWaiting && it.WaitingOn != nil && it.WaitingOn.Kind != domain.WaitingTime && !items.IsFlow(it) &&
+		it.Kind != domain.KindInterest
 }
 
 func isNotFound(err error) bool {

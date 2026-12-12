@@ -124,6 +124,11 @@ echo '{"session_id":"sess-cli","outcome":"done"}'
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"type":"result","session_id":"sess-x","exit_code":0}'
 `,
+	// noOutcome that fails after the test has written the ledger: a run that faults once its target is already moved.
+	"noOutcomeFail": `printf started > "$2/started"
+while [ ! -f "$2/go" ]; do sleep 0.05; done
+exit 1
+`,
 }
 
 type env struct {
@@ -139,6 +144,21 @@ type env struct {
 	// now 只给调度器用：测试推进它就能让任务型到点超时（与后台运行同一个时限）。
 	nowMu sync.Mutex
 	now   time.Time
+	// cmd is the clock of commands and of the service (t0 unless a test moves it with at).
+	cmd time.Time
+}
+
+func (e *env) cmdClock() time.Time {
+	e.nowMu.Lock()
+	defer e.nowMu.Unlock()
+	return e.cmd
+}
+
+// at moves the command and service clock (the scheduler's stays where it is).
+func (e *env) at(t time.Time) {
+	e.nowMu.Lock()
+	e.cmd = t
+	e.nowMu.Unlock()
 }
 
 func (e *env) clock() time.Time {
@@ -168,9 +188,9 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e := &env{t: t, st: st, runs: filepath.Join(t.TempDir(), "runs"), dir: t.TempDir(), now: t0,
+	e := &env{t: t, st: st, runs: filepath.Join(t.TempDir(), "runs"), dir: t.TempDir(), now: t0, cmd: t0,
 		done: make(chan proc.Result, 8), errs: make(chan error, 8)}
-	e.x = command.New(st, func() time.Time { return t0 })
+	e.x = command.New(st, e.cmdClock)
 	for _, err := range []error{projects.Register(e.x), items.Register(e.x, items.NewKinds()), executors.Register(e.x, executors.Options{Owner: "owner"}),
 		delegation.Register(e.x, delegation.Options{OnError: func(command.Commit, error) {}}), materials.Register(e.x)} {
 		if err != nil {
@@ -196,6 +216,8 @@ func setup(t *testing.T) *env {
 		"tk/prompts/full.md":                                 {Data: []byte(fullMD)},
 		"tk/prompts/judged.md":                               {Data: []byte(judgeMD)},
 		"background-run/pack.yaml":                           builtin("background-run/pack.yaml"),
+		"feed/pack.yaml":                                     builtin("feed/pack.yaml"),
+		"feed/prompts/write-feed.md":                         builtin("feed/prompts/write-feed.md"),
 		"background-run/prompts/run-task-remote-schedule.md": builtin("background-run/prompts/run-task-remote-schedule.md"),
 	}, Kinds: items.NewKinds()})
 	if rej, err := ld.Load(); err != nil || len(rej) != 0 {
@@ -210,7 +232,7 @@ func setup(t *testing.T) *env {
 		OnResult: func(r proc.Result) { svc.Settle(bg, r); e.done <- r },
 	})
 	t.Cleanup(e.disp.Close)
-	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.disp, RunsDir: e.runs, WebBase: "http://web.example", Host: "this-host", Now: func() time.Time { return t0 },
+	svc, err = New(Options{Store: st, Exec: e.x, Packs: ld, Queue: e.disp, RunsDir: e.runs, WebBase: "http://web.example", Host: "this-host", Now: e.cmdClock,
 		OnError: func(_ string, err error) { e.errs <- err }})
 	if err != nil {
 		t.Fatal(err)

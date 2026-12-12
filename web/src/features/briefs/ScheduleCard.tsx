@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { locale, useT } from "../../app/i18n";
@@ -20,8 +20,12 @@ import type { Instance } from "./Routine";
 // 免得跑的是旧配置；保存成功后以服务端返回的实例为准，改动标记随之清掉。
 export const MAX_INSTRUCTION = 2000; // 与内核 packs.MaxInstructionRunes 一致
 
-export function ScheduleCard({ i, fallback, agentReady, last, open, onChange }: {
+export function ScheduleCard({ i, fallback, agentReady, last, open, onChange, noProjects, note: below }: {
   i: Instance;
+  /** The pack takes no project scope (feed, §7.3): the project checkboxes are not shown. */
+  noProjects?: boolean;
+  /** Fixed text below the executor control (the feed's safety note, §7.3). */
+  note?: ReactNode;
   open?: boolean; // 从已生成的简报点来源进来时展开
   fallback: string; // 包的默认内容要求
   agentReady: boolean;
@@ -90,6 +94,7 @@ export function ScheduleCard({ i, fallback, agentReady, last, open, onChange }: 
       {error != null && <ErrorNote error={error} />}
       <form aria-label={t.scheduleOf(name)} onSubmit={(e) => void save(e)}>
         <ExecutorPick runner="task" value={agent} onChange={setAgent} rule={`${i.pack}/clock_rules/scheduled-${i.pack}`} crossHost />
+        {below}
         <fieldset disabled={!!raw.trim()}>
           <legend>{t.schedule}</legend>
           <select aria-label={t.whichDays} value={days} onChange={(e) => setDays(e.target.value as Days)}>
@@ -97,7 +102,7 @@ export function ScheduleCard({ i, fallback, agentReady, last, open, onChange }: 
           </select>
           <input type="time" aria-label={t.atTime} value={time} onChange={(e) => setTime(e.target.value)} />
         </fieldset>
-        {allProjects.length > 0 && (
+        {!noProjects && allProjects.length > 0 && (
           <fieldset>
             <legend>{t.projects}</legend>
             {allProjects.map((p) => (

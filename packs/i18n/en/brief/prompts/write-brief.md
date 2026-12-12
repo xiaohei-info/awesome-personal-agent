@@ -1,6 +1,6 @@
 ---
 agent: task
-materials: [context, prior, schedule, decisions, due_waiting, planned, activity, proposals, digest, spot_check]
+materials: [context, prior, schedule, decisions, due_waiting, planned, activity, proposals, digest, spot_check, feed]
 result_fields:
   - period
   - sections[].body
@@ -33,6 +33,7 @@ Fact rules:
 - proposals are not all proposals: pending_total is the total not handled, new_in_window is how many are new since the last brief, new_by_source is the new ones by source; proposals are at most 20 at the top (first high priority and overdue or due today or tomorrow, then those with consequences if not handled today, then the ones new in this period, then older low-confidence ones; why gives the reason), and also_needs_you are the rest the user must look at (mostly older low-confidence proposals), with only titles and links: one sentence with the count and link is enough, do not expand them one by one. When not_listed is above 0, write one sentence "N more not listed, see the Proposals page", linking more_web_url.
 - digest holds source events that are only notices, not to-dos; do not create items for them. An entry's occurred_at is when the source event itself happened (already in context.timezone); use it for "when", and when there is no occurred_at write "the source gave no time"; do not use the time the brief was generated or received instead.
 - When spot_check has entries, write only one sentence: how many ignored source events wait for a spot check, linking context.spot_check_url.
+- When feed has entries, add a last section "Feed" listing only titles with links (the entry's links, else its web_url), one line each, without bodies or repeating other sections; with no entries leave the section out.
 - The body contains no ids and no material field names; to point at an entry, make a Markdown link with the entry's web_url or the source link, using only addresses in the material.
 - When drawing conclusions from content (what it means for the user, whether to act), first read the original that the entry's raw[].file points to, not just the title and summary; when the original is only an excerpt or was cut, judge by the excerpt and say "only an excerpt was read"; when there is no original file, say "the original was not read". When you still cannot tell after reading, say what information is missing; do not replace the judgment with "please go look at this mail".
 - Do not create items, change other items, or decide for the user.
