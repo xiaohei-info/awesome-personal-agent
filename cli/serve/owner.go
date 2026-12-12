@@ -11,6 +11,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	sregistry "github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 	srcdecl "github.com/xiaohei-info/awesome-personal-agent/sources"
 )
@@ -37,8 +38,10 @@ type ownerAccounts struct {
 	fetch func(ctx context.Context, s domain.Source) (string, error) // the identity mode, through the outcall invoker
 
 	mu       sync.Mutex
-	ctx      context.Context // set by run; refreshes start only after the loops do
+	ctx      context.Context  // set by run; refreshes start only after the loops do
+	now      func() time.Time // clock.Now unless a test sets it
 	known    map[string]ownerAccount
+	latest   map[string]domain.Source // the newest registration seen per source; refreshes for older ones are dropped
 	inflight map[string]bool
 	wg       sync.WaitGroup
 }
@@ -104,7 +107,8 @@ func (o *ownerAccounts) warm() {
 // onCommit refreshes after a source is registered, changed or enabled, so the next pull already finds the answer.
 func (o *ownerAccounts) onCommit(c command.Commit) {
 	switch c.Command {
-	case sregistry.CmdRegister, sregistry.CmdUpdate, sregistry.CmdRegisterExec, sregistry.CmdUpdateExec, sregistry.CmdSetEnabled:
+	case sregistry.CmdRegister, sregistry.CmdUpdate, sregistry.CmdRegisterExec, sregistry.CmdUpdateExec, sregistry.CmdSetEnabled,
+		runner.CmdTargetExclude: // writes the source's configuration
 		o.mu.Lock()
 		ok := o.ctx != nil
 		if ok {
@@ -122,14 +126,30 @@ func (o *ownerAccounts) account(s domain.Source) string {
 	if !selfIdentity(s) {
 		return ""
 	}
-	key, now := identityKey(s), clock.Now()
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.see(s)
+	return o.lookup(s)
+}
+
+// see records s as the newest registration of its source; an answer for any other registration is not kept.
+// Callers hold o.mu.
+func (o *ownerAccounts) see(s domain.Source) {
+	if o.latest == nil {
+		o.latest = map[string]domain.Source{}
+	}
+	o.latest[s.ID] = s
+}
+
+// lookup returns the known answer for s's registration and starts a refresh when it is missing, outdated or expired
+// and none is in flight for the source. Callers hold o.mu.
+func (o *ownerAccounts) lookup(s domain.Source) string {
+	key := identityKey(s)
 	a, ok := o.known[s.ID]
 	if ok && a.key != key {
 		a, ok = ownerAccount{}, false
 	}
-	if (!ok || !now.Before(a.next)) && o.ctx != nil && !o.inflight[s.ID] {
+	if (!ok || !o.clock().Before(a.next)) && o.ctx != nil && !o.inflight[s.ID] {
 		if o.inflight == nil {
 			o.inflight = map[string]bool{}
 		}
@@ -142,25 +162,31 @@ func (o *ownerAccounts) account(s domain.Source) string {
 
 func (o *ownerAccounts) refresh(ctx context.Context, s domain.Source, key string) {
 	defer o.wg.Done()
-	ctx, cancel := context.WithTimeout(ctx, identityWait)
-	who, err := o.fetch(ctx, s)
+	rctx, cancel := context.WithTimeout(ctx, identityWait)
+	who, err := o.fetch(rctx, s)
 	cancel()
+	if err != nil && ctx.Err() == nil { // a timeout of this refresh is worth a warning; shutting down is not
+		slog.Warn("owner identity", "source", s.ID, "err", err)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	delete(o.inflight, s.ID)
+	if latest := o.latest[s.ID]; identityKey(latest) != key {
+		// The registration changed while the program was asked: the answer belongs to the old one and is dropped;
+		// the newest registration is asked unless it already has an answer (the self-sender route may have got one).
+		o.lookup(latest)
+		return
+	}
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("owner identity", "source", s.ID, "err", err)
-		}
 		a := o.known[s.ID]
 		if a.key != key {
 			a = ownerAccount{key: key}
 		}
-		a.next = clock.Now().Add(identityRetry) // a known answer stays in use through a failed retry
+		a.next = o.clock().Add(identityRetry) // a known answer stays in use through a failed retry
 		o.set(s.ID, a)
 		return
 	}
-	o.set(s.ID, ownerAccount{key: key, sender: who, next: clock.Now().Add(identityTTL)})
+	o.set(s.ID, ownerAccount{key: key, sender: who, next: o.clock().Add(identityTTL)})
 }
 
 // learned records an answer the owner's own identity request (the self-sender route) just got.
@@ -170,7 +196,15 @@ func (o *ownerAccounts) learned(s domain.Source, who string) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.set(s.ID, ownerAccount{key: identityKey(s), sender: who, next: clock.Now().Add(identityTTL)})
+	o.see(s)
+	o.set(s.ID, ownerAccount{key: identityKey(s), sender: who, next: o.clock().Add(identityTTL)})
+}
+
+func (o *ownerAccounts) clock() time.Time {
+	if o.now != nil {
+		return o.now()
+	}
+	return clock.Now()
 }
 
 func (o *ownerAccounts) set(id string, a ownerAccount) {
