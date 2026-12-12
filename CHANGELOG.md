@@ -2,6 +2,19 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.1
+
+Compared with 0.3.0:
+
+### Fixes
+
+- **Wake deliveries use version 1 instead of `2^63-1`, fixing JS precision loss and repeated wakes (#676).** `kernel/wake` now opens wake deliveries with version `1` (instead of `delivery.AllVersions`, `2^63-1`), which double-precision JSON parsers such as JavaScript rounded and caused `POST /v1/deliveries/{id}/ack` to fail with `400` and re-wake every lease. `Queue.Supersede` skips `class=wake` so item changes still never supersede wake deliveries, `Queue.Create` rejects versions above `MaxVersion` (`2^53-1`), and legacy wake rows stored with `2^63-1` are read as version `1` without migrating or rewriting the ledger. The bundled Alma plugin (`plugins/alma/lib/wake.mjs`) now throws on a refused `/ack` (logged by the poll loop) and logs a refused `/fail` instead of dropping them silently.
+- **Owner-identity refresh warnings and registration-change race (#675).** `ownerAccounts.refresh` no longer lets the per-run timeout context shadow the parent context, so failed or timed-out background refreshes log a warning unless the server is stopping; stale refreshes whose source registration changed mid-flight are dropped and re-queried against the newest registration without overwriting self-sender answers; `source.target_exclude` commits now trigger an owner-account refresh.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). Reinstall or reload the bundled Alma plugin to pick up the `/ack` and `/fail` error logging fix.
+
 ## 0.3.0
 
 Compared with 0.2.14:
