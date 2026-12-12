@@ -531,3 +531,60 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 		t.Fatalf("not cleared: %+v", cleared)
 	}
 }
+
+// An Agent proposes the automation settings through PUT /projects/{id}/automation-draft (W29, §6.5): the owner's GET
+// shows the draft beside the unchanged settings, PUT /settings/... with the draft id confirms the (edited) settings, and
+// DELETE ...?draft= discards a draft. Fields of the other route are 400.
+func TestAutomationDraftRoutes(t *testing.T) {
+	e := setup(t)
+	dlg := e.token(auth.Delegate)
+	id := e.create(dlg)
+	settings, draftPath := "/v1/settings/projects/"+id+"/automation", "/v1/projects/"+id+"/automation-draft"
+	type doc struct {
+		Autonomy map[string]string `json:"autonomy"`
+		Draft    *struct {
+			ID       string            `json:"id"`
+			Autonomy map[string]string `json:"autonomy"`
+			Reason   string            `json:"reason"`
+		} `json:"draft"`
+	}
+	read := func() doc {
+		t.Helper()
+		var d doc
+		if r := e.web("GET", settings, ""); r.Code != 200 {
+			t.Fatalf("get: %d %s", r.Code, r.Body)
+		} else {
+			r.into(&d)
+		}
+		return d
+	}
+	if r := e.do(dlg, "PUT", draftPath, `{"autonomy":{"deploy":"owner"},"draft":"drf_x","reason":"r"}`); r.Code != 400 {
+		t.Fatalf("a draft carrying draft: %d %s", r.Code, r.Body)
+	}
+	if r := e.web("PUT", settings, `{"autonomy":{},"reason":"r"}`); r.Code != 400 {
+		t.Fatalf("settings carrying reason: %d %s", r.Code, r.Body)
+	}
+	var put doc
+	if r := e.do(dlg, "PUT", draftPath, `{"autonomy":{"deploy":"owner","merge_own":"auto"},"reason":"keep deploys asked"}`); r.Code != 200 {
+		t.Fatalf("propose: %d %s", r.Code, r.Body)
+	} else {
+		r.into(&put)
+	}
+	got := read()
+	if put.Draft == nil || got.Draft == nil || got.Draft.ID != put.Draft.ID || got.Draft.Reason != "keep deploys asked" || len(got.Autonomy) != 0 {
+		t.Fatalf("draft pending beside unchanged settings: %+v %+v", put, got)
+	}
+	if r := e.web("PUT", settings, `{"autonomy":{"deploy":"owner"},"draft":"`+got.Draft.ID+`"}`); r.Code != 200 {
+		t.Fatalf("confirm: %d %s", r.Code, r.Body)
+	}
+	if got := read(); got.Draft != nil || got.Autonomy["deploy"] != "owner" || len(got.Autonomy) != 1 {
+		t.Fatalf("after confirm: %+v", got)
+	}
+	e.do(dlg, "PUT", draftPath, `{"autonomy":{},"reason":"clear"}`).into(&put)
+	if r := e.web("DELETE", draftPath+"?draft="+put.Draft.ID, ""); r.Code != 200 {
+		t.Fatalf("discard: %d %s", r.Code, r.Body)
+	}
+	if got := read(); got.Draft != nil || got.Autonomy["deploy"] != "owner" {
+		t.Fatalf("after discard: %+v", got)
+	}
+}

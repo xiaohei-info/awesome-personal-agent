@@ -102,6 +102,16 @@ const zh = {
     cannotSave: (ids: string) => `执行者 ${ids} 不在项目允许的执行者内，不能保存`,
     save: "保存自动推进",
     saved: "已保存",
+    draftTitle: "有一份草案等你确认",
+    draftBy: (who: string, at: string) => `${who} 提出 · ${at}`,
+    draftHint: "下面的表单已装入草案，可以再改；确认之前，生效的设置不变。",
+    changes: "草案改动",
+    noChange: "和生效的设置一样",
+    unset: "默认",
+    confirmDraft: "确认生效",
+    discardDraft: "丢弃草案",
+    draftBanner: "Agent 提了一份自动推进设置，等你确认",
+    review: "去看看",
   },
 };
 
@@ -206,6 +216,16 @@ const en: typeof zh = {
     cannotSave: (ids: string) => `Executor ${ids} is not among the project's allowed executors; this cannot be saved`,
     save: "Save automatic progression",
     saved: "Saved",
+    draftTitle: "A draft is waiting for your confirmation",
+    draftBy: (who: string, at: string) => `Proposed by ${who} · ${at}`,
+    draftHint: "The form below holds the draft; you can still change it. Nothing in effect changes until you confirm.",
+    changes: "Draft changes",
+    noChange: "Same as the settings in effect",
+    unset: "default",
+    confirmDraft: "Confirm and apply",
+    discardDraft: "Discard draft",
+    draftBanner: "An Agent proposed automatic progression settings, waiting for your confirmation",
+    review: "Review",
   },
 };
 

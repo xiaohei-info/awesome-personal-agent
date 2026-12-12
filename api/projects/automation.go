@@ -11,16 +11,22 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 )
 
-// automationRoutes are a project's automatic-progression settings (W29, §6.5, Appendix B.2):
+// automationRoutes are a project's automatic-progression settings and their draft (W29, §6.5, Appendix B.2):
 //
 //	GET/PUT /settings/projects/{id}/automation   {"autonomy": {"<row>": "auto"|"owner"}, "role_executor"?: {"<role>": "<executor>"},
-//	                                              "small_change"?: {...}, "release_train"?: {...}}
+//	                                              "small_change"?: {...}, "release_train"?: {...}, "draft"?: "<draft id>"}
+//	PUT    /projects/{id}/automation-draft        the same settings plus "reason": an Agent's proposal, pending the owner
+//	DELETE /projects/{id}/automation-draft?draft=<draft id>
 //
-// Owner-only, reading too (the command project.automation; Web needs a recently entered password to write). PUT
-// replaces the settings as a whole: a field left out is cleared (back to the global mapping and the defaults).
+// The settings are owner-only, reading too (the command project.automation; Web needs a recently entered password to
+// write). PUT replaces the settings as a whole: a field left out is cleared (back to the global mapping and the
+// defaults); with draft it also confirms that pending draft. The draft routes are project.automation.propose ("Organize
+// items") and project.automation.discard ("Decide for me"); a draft never takes effect by itself.
 func (a *api) automationRoutes(r *core.Router) {
 	r.Handle(core.Route{Method: "GET", Path: "/settings/projects/{id}/automation", Handler: core.Gate(a.st, authz.GroupOwner, "/projects", a.getAutomation)})
 	r.Handle(core.Route{Method: "PUT", Path: "/settings/projects/{id}/automation", MaxBody: 64 << 10, Handler: a.setAutomation})
+	r.Handle(core.Route{Method: "PUT", Path: "/projects/{id}/automation-draft", MaxBody: 64 << 10, Handler: readable(a.proposeAutomation)})
+	r.Handle(core.Route{Method: "DELETE", Path: "/projects/{id}/automation-draft", MaxBody: 1, Handler: readable(a.discardAutomation)})
 }
 
 func (a *api) getAutomation(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
@@ -35,38 +41,88 @@ func (a *api) getAutomation(w http.ResponseWriter, r *http.Request, _ *core.Prin
 	if roles == nil {
 		roles = map[string]string{}
 	}
-	// The effective values (defaults filled in) are given beside what is set, so the page can show the defaults.
+	// The effective values (defaults filled in) are given beside what is set, so the page can show the defaults; the
+	// pending draft (null without one) beside both, so the page can show what it would change.
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"id": p.ID, "autonomy": rows, "role_executor": roles,
 		"small_change": p.SmallChange, "release_train": p.ReleaseTrain,
-		"effective": map[string]any{"small_change": p.SmallChange.Effective(), "release_train": p.ReleaseTrain.Effective()}})
+		"effective": map[string]any{"small_change": p.SmallChange.Effective(), "release_train": p.ReleaseTrain.Effective()},
+		"draft":     p.AutomationDraft})
 }
 
-func (a *api) setAutomation(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+// settingsBody decodes the whole settings strictly: autonomy replaces the project's overrides as a whole, so it must be
+// sent; a body without it, or with an unknown field, would otherwise clear every override silently. {"autonomy": {}}
+// clears them on purpose. extra names the one optional field the route adds (draft or reason).
+func settingsBody(r *http.Request, extra string) (map[string]any, error) {
 	var body json.RawMessage
 	if err := core.DecodeJSON(r, &body); err != nil {
-		return err
+		return nil, err
 	}
-	// autonomy replaces the project's overrides as a whole, so it must be sent: a body without it, or with an unknown
-	// field, would otherwise clear every override silently. {"autonomy": {}} clears them on purpose.
 	var in struct {
 		Autonomy     *map[string]string   `json:"autonomy"`
 		RoleExecutor map[string]string    `json:"role_executor,omitempty"`
 		SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
 		ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
+		Draft        *string              `json:"draft,omitempty"`
+		Reason       *string              `json:"reason,omitempty"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || in.Autonomy == nil {
-		return domain.NewError(domain.CodeInvalidRequest, "the body must carry autonomy, with optional role_executor, small_change and release_train, and no other fields",
-			"send every override of the project in autonomy; send {\"autonomy\": {}} to clear them")
+	err := dec.Decode(&in)
+	if err != nil || in.Autonomy == nil || in.Draft != nil && extra != "draft" || in.Reason != nil && extra != "reason" {
+		return nil, domain.NewError(domain.CodeInvalidRequest, "the body must carry autonomy, with optional role_executor, small_change, release_train and "+extra+", and no other fields",
+			"send every override of the project in autonomy; send {\"autonomy\": {}} for none")
 	}
-	raw, err := json.Marshal(map[string]any{"id": r.PathValue("id"), "autonomy": *in.Autonomy, "role_executor": in.RoleExecutor,
-		"small_change": in.SmallChange, "release_train": in.ReleaseTrain})
+	out := map[string]any{"id": r.PathValue("id"), "autonomy": *in.Autonomy, "role_executor": in.RoleExecutor,
+		"small_change": in.SmallChange, "release_train": in.ReleaseTrain}
+	if in.Draft != nil {
+		out["draft"] = *in.Draft
+	}
+	if in.Reason != nil {
+		out["reason"] = *in.Reason
+	}
+	return out, nil
+}
+
+func (a *api) do(r *http.Request, p *core.Principal, cmd string, in map[string]any) error {
+	raw, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}
-	if _, err := a.x.Do(r.Context(), command.Request{Identity: p.Identity, Command: "project.automation", Input: raw}); err != nil {
+	_, err = a.x.Do(r.Context(), command.Request{Identity: p.Identity, Command: cmd, Input: raw, IdemKey: r.Header.Get(IdempotencyHeader), WebURL: p.WebURL})
+	return err
+}
+
+func (a *api) setAutomation(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	in, err := settingsBody(r, "draft")
+	if err != nil {
+		return err
+	}
+	if err := a.do(r, p, "project.automation", in); err != nil {
 		return err
 	}
 	return a.getAutomation(w, r, p)
+}
+
+// proposeAutomation answers with the stored draft.
+func (a *api) proposeAutomation(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	in, err := settingsBody(r, "reason")
+	if err != nil {
+		return err
+	}
+	if err := a.do(r, p, "project.automation.propose", in); err != nil {
+		return err
+	}
+	pr, err := a.view(r, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"id": pr.ID, "draft": pr.AutomationDraft})
+}
+
+func (a *api) discardAutomation(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	id := r.PathValue("id")
+	if err := a.do(r, p, "project.automation.discard", map[string]any{"id": id, "draft": r.URL.Query().Get("draft")}); err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "draft": nil})
 }

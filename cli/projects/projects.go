@@ -1,10 +1,12 @@
-// Package projects 实现 `apa project list/show/create/update/repos`（附录 B.1、设计 §12.1、§14.7）。
+// Package projects 实现 `apa project list/show/create/update/repos/automation propose`（附录 B.1、设计 §6.5、§12.1、§14.7）。
 // 只是内核 /v1/projects 的薄客户端：授权、校验与事件都在内核。
 // allowed_executors 没有成功路径：带上该字段时原样交给内核，由内核按调用者级别返回 20 或 4。
 package projects
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
 	"io"
 	"net/url"
@@ -21,7 +23,8 @@ func init() { client.Register("project", usageText, run) }
 
 const usageText = "usage: apa project list [--cursor <c>] [--full] | show <id> | create --name N [--intro T] [--tag T]... [--status S] | " +
 	"update <id> [--name N] [--intro T] [--tag T]... [--status S] | " +
-	"repos add|remove <id> --remote URL | repos add|remove <id> --path DIR [--host H]"
+	"repos add|remove <id> --remote URL | repos add|remove <id> --path DIR [--host H] | " +
+	"automation propose <id> --file <path|-> --reason <text>"
 
 func usage(why string) error { return domain.NewError(domain.CodeInvalidRequest, why, usageText) }
 
@@ -83,6 +86,8 @@ func run(c *client.Ctx, args []string) error {
 		return call(ctx, c, "PATCH", "/projects/"+url.PathEscape(id), body)
 	case "repos":
 		return repos(ctx, c, rest)
+	case "automation":
+		return automation(ctx, c, rest)
 	}
 	return usage("unknown project subcommand " + sub)
 }
@@ -244,4 +249,40 @@ func repos(ctx context.Context, c *client.Ctx, args []string) error {
 	}
 	body["op"] = op
 	return call(ctx, c, "POST", "/projects/"+url.PathEscape(id)+"/repos", body)
+}
+
+// automation propose submits a draft of the project's whole automatic-progression settings (§6.5): the file is the JSON
+// object of PUT /settings/projects/{id}/automation (autonomy, role_executor, small_change, release_train). It takes effect
+// only when the owner confirms it on the project page; checks and authorization are in the kernel.
+func automation(ctx context.Context, c *client.Ctx, args []string) error {
+	if len(args) < 1 || args[0] != "propose" {
+		return usage("automation needs propose")
+	}
+	id, rest, err := splitID(args[1:])
+	if err != nil {
+		return usage("automation propose needs a project id first")
+	}
+	fs := newFlags()
+	file := fs.String("file", "", "")
+	reason := fs.String("reason", "", "")
+	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 || *file == "" || strings.TrimSpace(*reason) == "" {
+		return usage("automation propose needs --file and --reason")
+	}
+	var raw []byte
+	if *file == "-" {
+		raw, err = io.ReadAll(c.Env.Stdin)
+	} else {
+		raw, err = os.ReadFile(*file)
+	}
+	if err != nil {
+		return usage("cannot read " + *file + ": give a readable file, or - for standard input")
+	}
+	var body map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&body); err != nil || body == nil {
+		return usage("--file must hold one JSON object with autonomy and optional role_executor, small_change, release_train")
+	}
+	body["reason"] = *reason
+	return call(ctx, c, "PUT", "/projects/"+url.PathEscape(id)+"/automation-draft", body)
 }

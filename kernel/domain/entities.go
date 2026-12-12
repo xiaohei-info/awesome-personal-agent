@@ -54,6 +54,24 @@ type Project struct {
 	RoleExecutor map[string]string `json:"role_executor,omitempty"`
 	SmallChange  *SmallChange      `json:"small_change,omitempty"`
 	ReleaseTrain *ReleaseTrain     `json:"release_train,omitempty"`
+	// AutomationDraft is the pending proposal of the whole automatic-progression settings (§6.5): written by
+	// project.automation.propose, it changes nothing in effect until the owner confirms it on the Web through
+	// project.automation; a newer proposal replaces it. Stored in the automation column under draft.
+	AutomationDraft *AutomationDraft `json:"automation_draft,omitempty"`
+}
+
+// AutomationDraft is a proposal of a project's automatic-progression settings as a whole (§6.5), with who proposed it,
+// when and why. ID changes with every proposal, so the owner confirms or discards exactly the draft they saw.
+type AutomationDraft struct {
+	ID           string            `json:"id"`
+	Autonomy     map[string]string `json:"autonomy,omitempty"`
+	RoleExecutor map[string]string `json:"role_executor,omitempty"`
+	SmallChange  *SmallChange      `json:"small_change,omitempty"`
+	ReleaseTrain *ReleaseTrain     `json:"release_train,omitempty"`
+	Reason       string            `json:"reason"`
+	By           string            `json:"by"`              // the proposer's principal
+	Agent        string            `json:"agent,omitempty"` // the proposer's declaration, when an Agent proposed it
+	At           time.Time         `json:"at"`
 }
 
 // SmallChange is a project's small-change rule (Appendix C.6a gate small_change): touching any core path means review;
