@@ -160,7 +160,8 @@ func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) 
 
 // roleFacts chooses the executor of each role (Facts.Roles, Facts.Pools). A role the flow maps itself (the owner's
 // "change the executor") or whose pool has one executor is not balanced. Otherwise the executors that cannot take a turn
-// now (Starter.TurnRefusal: not listed, not launchable from the APA host, disabled, not allowed in the project) are passed
+// now (Starter.TurnRefusal: not listed, not launchable, disabled, not allowed in the project, no checkout or repository
+// where it would run; an executor on another host takes playbook step turns in cross-host mode) are passed
 // over, and the rest are ordered by their runs in flight, fewest first, then by their place in the pool. Facts.Closed
 // marks those whose permission card does not open "Decide for me" for the flow's project now.
 func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, proj *domain.Project, f *Facts) error {
@@ -181,7 +182,7 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 		}
 		var avail []string
 		for _, e := range pool {
-			refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, proj)
+			refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, sp.Launch.CwdMode, proj)
 			if err != nil {
 				return err
 			}

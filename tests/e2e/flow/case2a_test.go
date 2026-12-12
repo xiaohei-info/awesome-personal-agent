@@ -164,7 +164,7 @@ func TestCase2AChangeDelivery(t *testing.T) {
 		x = it.ID
 		f.webOK("POST", "/flows", `{"item":"`+x+`","playbook":"change-delivery"}`, 201)
 		v := f.pbFlow(x)
-		if b := v.Flow.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || v.Flow.Pack != "flow@1.1.0" {
+		if b := v.Flow.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || v.Flow.Pack != "flow@1.2.0" {
 			t.Fatalf("budget %+v pack %s", b, v.Flow.Pack)
 		}
 		f.until("the merge question", func() bool { v = f.pbFlow(x); return v.Phase == "needs_input" })

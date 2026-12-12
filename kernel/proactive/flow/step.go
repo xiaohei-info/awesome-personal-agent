@@ -436,7 +436,7 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 		return err
 	}
 	t.ID = turn.ID
-	prompt, err := s.prompt(flow, turn, *sp, t)
+	local, remote, err := s.prompt(flow, turn, *sp, t)
 	if err != nil {
 		return err
 	}
@@ -444,8 +444,12 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	if err != nil {
 		return err
 	}
-	started, err := s.o.Starter.StartTurn(c.Tx, c.Now(), background.TurnStart{Flow: flow.ID, Turn: turn.ID, Executor: t.Executor, Runner: runner,
-		Prompt: prompt + "\n\n" + wrapBrief(brief), TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Resume: resume, Depth: depth + 1})
+	start := background.TurnStart{Flow: flow.ID, Turn: turn.ID, Executor: t.Executor, Runner: runner, Prompt: local + "\n\n" + wrapBrief(brief),
+		TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Resume: resume, Depth: depth + 1}
+	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in ResultSchema
+		start.RemotePrompt, start.ReportSchema = remote+"\n"+wrapBrief(brief), ResultSchema
+	}
+	started, err := s.o.Starter.StartTurn(c.Tx, c.Now(), start)
 	if err != nil {
 		return err
 	}

@@ -1,13 +1,20 @@
 package background
 
 import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -78,5 +85,103 @@ func TestStartTurnRecordsTheAssignedSessionAtLaunch(t *testing.T) {
 	}
 	if ok {
 		t.Fatalf("a wake turn recorded a session: %q", sid)
+	}
+}
+
+// turnIn creates a turn under flow in project and starts it with ts filled in, as the flow engine does; the refusal of
+// the pool check TurnRefusal and StartTurn are returned side by side.
+func (e *env) turnIn(project string, ts TurnStart) (StartedTurn, *TurnRefused, error) {
+	e.t.Helper()
+	flow := e.newItem("flow", nil, map[string]any{"project": project})
+	var started StartedTurn
+	var startErr error
+	var refused *TurnRefused
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		it, _, err := items.Create(tx, domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindFlowTurn, Title: "turn", Assignee: ts.Executor, Project: project}, flow, e.clock())
+		if err != nil {
+			return err
+		}
+		ts.Flow, ts.Turn = flow, it.ID
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		p, err := projects.Get(tx, project)
+		if err != nil {
+			return err
+		}
+		if refused, err = e.svc.TurnRefusal(tx, pol, ts.Executor, ts.Runner, ts.CwdMode, &p); err != nil {
+			return err
+		}
+		started, startErr = e.svc.StartTurn(tx, e.clock(), ts)
+		return nil
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return started, refused, startErr
+}
+
+// The start check of a turn is the pool's check (§7.3): under cwd_mode project_checkout a headless turn on the APA host
+// needs the project's checkout there and one on another host a repository of the project, while a wake turn runs in the
+// main session and needs neither; a coordinator turn does not cross hosts. A playbook step turn on another host runs in
+// cross-host mode: RemotePrompt, the turn result structure in the run directory, the flow in {item_id}, no local checkout.
+func TestTurnStartCheckMatchesThePoolAndCrossesHosts(t *testing.T) {
+	e := setup(t, 0)
+	e.gate.paused.Store(true)
+	e.declareStartable(map[string]any{"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}"}})
+	e.wakeHarness("hwake")
+	var p struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "P"}).Value, &p)
+	task := TurnStart{Runner: executors.RunnerTask, Prompt: "LOCAL-PROMPT", RemotePrompt: "REMOTE-PROMPT", ReportSchema: json.RawMessage(`{"type":"object"}`), CwdMode: "project_checkout", Depth: 1}
+	with := func(ts TurnStart, executor, runner string) TurnStart {
+		ts.Executor, ts.Runner = executor, runner
+		return ts
+	}
+	for _, c := range []struct {
+		name string
+		ts   TurnStart
+		want string
+	}{
+		{"headless here without a checkout", with(task, "px.quick", executors.RunnerTask), RefusedNoCheckout},
+		{"another host without a repository", with(task, "px.far", executors.RunnerTask), RefusedNoCheckout},
+		{"a wake turn needs no checkout", with(task, "hwake", executors.RunnerMainSession), ""},
+		{"a coordinator does not cross hosts", with(task, "px.far", executors.RunnerMainSession), RefusedNotLaunchable},
+	} {
+		_, refused, err := e.turnIn(p.ID, c.ts)
+		var got *TurnRefused
+		_ = errors.As(err, &got)
+		if c.want == "" && (err != nil || refused != nil) || c.want != "" && (got == nil || got.Reason != c.want || refused == nil || refused.Reason != c.want) {
+			t.Errorf("%s: StartTurn %v, TurnRefusal %+v, want %q from both", c.name, err, refused, c.want)
+		}
+	}
+
+	const repo = "https://git.example/o/r.git"
+	e.must(owner, "project.repo.add", map[string]any{"id": p.ID, "remote": repo})
+	started, refused, err := e.turnIn(p.ID, with(task, "px.far", executors.RunnerTask))
+	if err != nil || refused != nil || !started.Remote {
+		t.Fatalf("cross-host step turn: %+v %v %+v", started, err, refused)
+	}
+	var rec proc.Record
+	var flow string
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		if rec, err = proc.Get(tx, started.Run); err != nil {
+			return err
+		}
+		flow, _, err = items.ParentOf(tx, rec.Run.Target)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	argv := strings.Join(rec.Spec.Command, "\n")
+	runDir := filepath.Join(e.runs, started.Run)
+	if !strings.Contains(argv, "REMOTE-PROMPT") || strings.Contains(argv, "LOCAL-PROMPT") || !slices.Contains(rec.Spec.Command, "--item="+flow) ||
+		!slices.Contains(rec.Spec.Command, "--repo="+repo) || !slices.Contains(rec.Spec.Command, filepath.Join(runDir, executors.ReportSchemaFile)) {
+		t.Fatalf("cross-host argv: %q", rec.Spec.Command)
+	}
+	if b, err := os.ReadFile(filepath.Join(runDir, executors.ReportSchemaFile)); err != nil || string(b) != `{"type":"object"}` {
+		t.Fatalf("report schema file: %s %v", b, err)
+	}
+	if rec.Spec.Dir != runDir || rec.Run.AgentSnapshot == nil || !rec.Run.AgentSnapshot.Remote {
+		t.Fatalf("a cross-host turn runs in its run directory and is marked remote: %s %+v", rec.Spec.Dir, rec.Run.AgentSnapshot)
 	}
 }

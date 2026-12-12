@@ -97,7 +97,7 @@ func Pick(pol policy.Policy, sel Selection) (id, source string) {
 
 // Want 是要拉起谁：Executor 为空表示没选。CrossHost 为真表示这种运行能交给不在 APA 主机上的执行者：调用方有跨机模板，
 // 把要做的事与资料随提示词带过去，按回报结构从输出取结果、由内核代写账本，不发任何钥匙（委派即开工、讨论 @、
-// 定时任务的任务型运行，§13.6）。Host 是 APA 主机名。
+// 定时任务的任务型运行、剧本环节回合，§13.6、§7.3）。Host 是 APA 主机名。
 type Want struct {
 	Executor, Source, Runner, Host string
 	CrossHost                      bool
@@ -179,7 +179,7 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 	case e.Harness == "" || d.Headless == nil:
 		t.Reason = who + " " + t.Name() + domain.T(" 没有已确认的无头运行声明，APA 不知道怎么拉起它", " has no confirmed headless declaration, so APA does not know how to launch it")
 	case t.Remote && !w.CrossHost:
-		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派或定时任务派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation or a schedule's task run")
+		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派、定时任务或剧本环节回合派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation, a schedule's task run or a playbook step turn")
 	default:
 		t.Reason = t.AccessReason(t.Access)
 	}
@@ -233,7 +233,7 @@ func ReportOf(stdout []byte) (json.RawMessage, bool) { return ObjectOf(stdout, "
 
 // ObjectOf finds the JSON object a run returned on stdout: the whole output as one JSON object, or else the last line
 // that is one, carrying a non-empty string under each of keys. Cross-host runs hand back through it (ReportOf for
-// reports; other callers name their own keys).
+// reports, the turn result of a cross-host flow turn with conclusion and summary, §7.3).
 func ObjectOf(stdout []byte, keys ...string) (json.RawMessage, bool) {
 	ok := func(b []byte) bool {
 		var v map[string]any
@@ -368,7 +368,7 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	}
 	b.Snapshot = domain.AgentSnapshot{AgentID: t.Key, AgentName: t.Name(), Executor: t.Entry.ID, DeclarationRev: t.Record.Rev,
 		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking,
-		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom}
+		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom, Remote: t.Remote}
 	return b, nil
 }
 

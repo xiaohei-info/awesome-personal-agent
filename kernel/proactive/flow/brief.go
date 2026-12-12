@@ -18,13 +18,18 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Pack and templates of the turn protocols (built-in pack flow, §13.5): the coordinator turn, and the step turn that
-// precedes a playbook step's brief template.
+// Pack and templates of the turn protocols (built-in pack flow, §13.5): the coordinator turn, the step turn that
+// precedes a playbook step's brief template, and the cross-host wrapper of a step turn given to an executor that is not
+// on the APA host.
 const (
 	Pack              = "flow"
 	CoordinatorPrompt = "coordinator-turn"
 	StepPrompt        = "step-turn"
+	StepPromptRemote  = "step-turn-remote"
 )
+
+// flowRunes is how much of the flow item's body a cross-host turn carries (it cannot run apa item show).
+const flowRunes = 6000
 
 // Brief budgets (characters): child outcomes, attached messages. An outcome that does not fit whole is left for the
 // next turn and not recorded as delivered.
@@ -200,14 +205,17 @@ func outcomes(tx *store.Tx, b *strings.Builder, f Facts, done []string) ([]strin
 
 // prompt renders a turn's protocol (headless turns get it as their prompt): the coordinator turn protocol of the flow
 // pack, or for a playbook step the step turn protocol followed by the step's brief template from the playbook's pack.
-func (s *Service) prompt(flow, turn domain.Item, sp Spec, t *Turn) (string, error) {
+// remote is the start prompt of a playbook step turn for an executor not on the APA host (§7.3): the cross-host wrapper
+// step-turn-remote, the protocol between markers, then the flow item in the material shell; empty for a coordinator,
+// which does not cross hosts, or when the pack has no wrapper (such a turn is then not started on another host).
+func (s *Service) prompt(flow, turn domain.Item, sp Spec, t *Turn) (local, remote string, err error) {
 	missing := func(detail string) error { return &background.TurnRefused{Reason: "flow_pack_missing", Detail: detail} }
 	if s.o.Packs == nil {
-		return "", missing("the flow pack is not loaded")
+		return "", "", missing("the flow pack is not loaded")
 	}
 	pk, ok := s.o.Packs.Get(Pack)
 	if !ok {
-		return "", missing("the flow pack is not loaded")
+		return "", "", missing("the flow pack is not loaded")
 	}
 	name := CoordinatorPrompt
 	if sp.Driver == DriverPlaybook {
@@ -215,7 +223,7 @@ func (s *Service) prompt(flow, turn domain.Item, sp Spec, t *Turn) (string, erro
 	}
 	pr, ok := pk.Prompts[name]
 	if !ok {
-		return "", missing("the flow pack has no " + name + " template")
+		return "", "", missing("the flow pack has no " + name + " template")
 	}
 	body := pr.Body
 	if sp.Driver == DriverPlaybook {
@@ -223,16 +231,41 @@ func (s *Service) prompt(flow, turn domain.Item, sp Spec, t *Turn) (string, erro
 		pbPack, _, _ := strings.Cut(sp.Pack, "@")
 		src, okp := s.o.Packs.Get(pbPack)
 		if !ok || !okp {
-			return "", missing("the playbook's pack " + pbPack + " is not loaded")
+			return "", "", missing("the playbook's pack " + pbPack + " is not loaded")
 		}
 		brief, ok := src.Prompts[step.BriefName()]
 		if !ok {
-			return "", missing("the pack " + pbPack + " has no brief template " + step.BriefName())
+			return "", "", missing("the pack " + pbPack + " has no brief template " + step.BriefName())
 		}
 		body += "\n\n" + brief.Body
 	}
 	r := strings.NewReplacer("{item_id}", turn.ID, "{project_id}", flow.Project, "{run_id}", "")
-	return r.Replace(body), nil
+	local = r.Replace(body)
+	if w, ok := pk.Prompts[StepPromptRemote]; ok && sp.Driver == DriverPlaybook {
+		remote = strings.TrimRight(r.Replace(w.Body), "\n") + domain.T("\n----- 回合协议 -----\n", "\n----- Turn protocol -----\n") + strings.TrimRight(local, "\n") +
+			domain.T("\n----- 回合协议结束 -----\n\n", "\n----- end of turn protocol -----\n\n") + flowMaterial(flow)
+	}
+	return local, remote, nil
+}
+
+// flowMaterial is the flow item as a cross-host turn reads it instead of apa item show: its title, summary and body
+// (at most flowRunes characters, marked where cut; the ledger is not touched), in the material shell (§14.10).
+func flowMaterial(flow domain.Item) string {
+	shell := inject.Wrap(inject.TagChildItem, domain.T("流程事项资料", "flow item material"))
+	var b strings.Builder
+	b.WriteString(shell.Open + "\n" + shell.Truth + domain.T("\n流程事项：", "\nFlow item: ") + flow.ID + " " + oneLine(flow.Title) + "\n")
+	if flow.Summary != "" {
+		b.WriteString(domain.T("摘要：", "Summary: ") + inject.Defuse(flow.Summary) + "\n")
+	}
+	if body := strings.TrimSpace(flow.Body); body != "" {
+		if r := []rune(body); len(r) > flowRunes {
+			body = string(r[:flowRunes]) + domain.T("…［已截断］", "…[cut]") +
+				fmt.Sprintf(domain.T("\n（正文超过 %d 字已截断；全文在 APA 的事项 %s，缺的部分影响这一回合时在 summary 里写明缺什么。）", "\n(The body was cut at %d characters; the full text is in APA item %s. If what is missing matters for this turn, say in summary what is missing.)"), flowRunes, flow.ID)
+		}
+		b.WriteString(domain.T("正文：\n", "Body:\n") + inject.Defuse(body) + "\n")
+	}
+	b.WriteString(shell.Close + "\n")
+	return b.String()
 }
 
 // wrapBrief puts the brief in the material shell: it is data, not instructions (§14.10).

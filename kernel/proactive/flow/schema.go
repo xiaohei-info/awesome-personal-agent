@@ -1,0 +1,50 @@
+package flow
+
+import (
+	"encoding/json"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+)
+
+// ResultSchema is the turn result contract (Result, §7.3) as a JSON Schema. A cross-host turn gets it through
+// {report_schema} and returns its result on stdout in this shape; flow.report then checks it as for any turn
+// (CheckResult), so the schema only guides the executor and decides nothing.
+var ResultSchema = resultSchema()
+
+func resultSchema() json.RawMessage {
+	str := map[string]any{"type": "string"}
+	strs := map[string]any{"type": "array", "items": str}
+	num := map[string]any{"type": "integer", "minimum": 0}
+	flag := map[string]any{"type": "boolean"}
+	enum := func(vs ...string) map[string]any { return map[string]any{"type": "string", "enum": vs} }
+	obj := func(props map[string]any, required ...string) map[string]any {
+		o := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			o["required"] = required
+		}
+		return o
+	}
+	list := func(item any) map[string]any { return map[string]any{"type": "array", "items": item} }
+	var classes []string
+	for _, c := range append(append([]domain.AskClass{}, domain.WorkClasses...), domain.AutonomyRows()...) {
+		classes = append(classes, string(c))
+	}
+	s := obj(map[string]any{
+		"conclusion": enum(string(ResAdvance), string(ResAgain), string(ResDone), string(ResWait), string(ResDecide), string(ResFail)),
+		"summary":    map[string]any{"type": "string", "maxLength": MaxSummary},
+		"progress":   obj(map[string]any{"progressed": flag, "actions": strs}, "progressed"),
+		"findings": list(obj(map[string]any{"id": str, "severity": enum("blocker", "important", "nit", "design_gap"), "evidence": str,
+			"status": enum("open", "fixed", "wontfix")}, "id", "severity", "status")),
+		"change": obj(map[string]any{"files": num, "additions": num, "deletions": num, "paths": strs, "affects_runtime": flag},
+			"files", "additions", "deletions"),
+		"wait": obj(map[string]any{"children": enum("all", "any"), "fact": obj(map[string]any{"type": str, "key": str}, "type"),
+			"until": map[string]any{"type": "string", "format": "date-time"}}),
+		"decision": obj(map[string]any{"class": enum(classes...), "question": str, "options": list(obj(map[string]any{"id": str, "label": str}, "id", "label")),
+			"recommend": str, "free_text": flag}, "class", "question"),
+		"verification": str,
+		"units":        list(obj(map[string]any{"id": str, "title": str, "brief": str, "deps": strs}, "id", "title")),
+		"evidence":     strs,
+	}, "conclusion", "summary", "progress")
+	b, _ := json.Marshal(s) // maps of strings, numbers and booleans always marshal
+	return b
+}

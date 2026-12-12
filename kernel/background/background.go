@@ -614,11 +614,22 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			}
 		}
 	}
+	// A cross-host flow turn has no key: its turn result comes back on stdout and the kernel reports it (§7.3).
+	turnFailure := ""
+	if it.Kind == domain.KindFlowTurn && run.AgentSnapshot != nil && run.Remote && run.State == domain.RunSucceeded && it.Phase == domain.PhaseOpen {
+		if turnFailure = s.turnResult(ctx, run, res); turnFailure == "" {
+			if err := s.o.Store.View(ctx, read); err != nil {
+				return err
+			}
+		}
+	}
 	failure := ""
 	faulted := run.State != domain.RunSucceeded
 	switch {
 	case faulted:
 		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
+	case turnFailure != "":
+		failure = turnFailure
 	case it.Phase == domain.PhaseOpen && !progress:
 		failure = domain.T("运行结束，事项仍是 open，没有回执", "the run ended, the item is still open, and there is no report")
 	}
@@ -723,6 +734,31 @@ func (s *Service) fallback(ctx context.Context, run domain.Run, item string, r m
 	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: "delegate.report",
 		Input: b, Owner: s.o.Owner, IdemKey: "background:fallback:" + run.ID})
 	return err
+}
+
+// turnResult reports the turn result a cross-host flow turn returned on stdout (executors.OutputObject with conclusion and
+// summary), in the kernel's identity with the run's id, through flow.report: the turn result contract is checked there as
+// for a turn on the APA host. It returns why nothing was reported (no result in the output, or one the kernel refused);
+// the turn then ended without a result, and the flow engine starts its supplementary turn (§7.3).
+func (s *Service) turnResult(ctx context.Context, run domain.Run, res proc.Result) string {
+	raw, missing := executors.OutputObject(res, s.o.RunsDir, "conclusion", "summary")
+	if missing != "" {
+		return missing
+	}
+	b, _ := json.Marshal(map[string]any{"id": run.Target, "result": raw, "reason": "cross-host turn run " + run.ID + " returned its result on stdout"})
+	a := system
+	a.OnBehalfOf, a.Run = s.o.Owner, run.ID
+	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: "flow.report",
+		Input: b, Owner: s.o.Owner, IdemKey: "background:turn-result:" + run.ID})
+	var de *domain.Error
+	if errors.As(err, &de) {
+		return domain.T("内核拒收了跨机回合的结果（", "the kernel refused the cross-host turn result (") + de.Error() + domain.T("）", ")")
+	}
+	if err != nil {
+		s.fail(run.ID, err)
+		return domain.T("跨机回合的结果没写进账本：", "the cross-host turn result was not written: ") + err.Error()
+	}
+	return ""
 }
 
 // unreported 以内核身份给没交回结果的委派运行记一条"卡住"回执：发起方经委派结果通知只收到这一条（§7.4）。
