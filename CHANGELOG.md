@@ -2,6 +2,18 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.4
+
+Compared with 0.3.3:
+
+### Features
+
+- **Cross-host execution for playbook step turns (#690).** Task-runner playbook step turns can now be dispatched to executors on other machines (`CrossHost` resolution), while coordinator turns remain on the APA host. Executor availability and checkout/repository checks (`TurnRefusal` and `StartTurn`) share a single decision path, skipping unreachable or incompatible executors across the role's ordered pool and failing over automatically. Cross-host step turns receive a remote prompt with project guidelines, flow subject context, and a JSON Schema (`report-schema.json`) without issuing a key; on completion, the kernel extracts the structured turn result from stdout (or the spooled output file) and records it via `flow.report`. The *Decisions* handback flow also lists cross-host executors when switching executors for task-runner step turns. Built-in `flow` pack bumped from `1.1.0` to `1.2.0` (zh & en).
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No plugin or source binary changes.
+
 ## 0.3.3
 
 Compared with 0.3.2:
