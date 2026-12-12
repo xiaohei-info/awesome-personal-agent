@@ -854,3 +854,22 @@ func TestPrunedRenderHashStillStale(t *testing.T) {
 	}
 	e.noErrors(t)
 }
+
+// A drift snapshot in agentsmd_check must not read as waiting for the owner once the item is decided.
+func TestLastCheckOpenItemOnlyWhileDriftUndecided(t *testing.T) {
+	for _, choice := range []string{ChoiceMerge, ChoiceOverride, ChoiceIgnore} {
+		t.Run(choice, func(t *testing.T) {
+			e := setup(t)
+			e.guideline(t, e.prj, projGuideline)
+			v := e.check(t, observer, edited(e.view(t)))
+			lc := e.view(t).LastCheck
+			if lc == nil || lc.State != StateDrift || lc.OpenItem != v.Item {
+				t.Fatalf("open drift must expose its item: %+v", lc)
+			}
+			e.resolve(t, owner, v.Item, choice)
+			if lc := e.view(t).LastCheck; lc == nil || lc.OpenItem != "" {
+				t.Fatalf("a decided drift must not stay open: %+v", lc)
+			}
+		})
+	}
+}

@@ -13,7 +13,7 @@ const err = (status: number, code: string, why: string) => json(status, { code, 
 
 interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
-function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean } = {}) {
+function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; drift?: "open" | "decided" } = {}) {
   const projects: (P & { allowed_executor_match?: { host?: string }[] })[] = [
     { id: "p_work", name: "acc-work", intro: "工作", tags: ["work"], status: "active", allowed_executors: ["work-host.cli"], repos: [{ remote: "git@h:a/b.git", checkouts: [{ host: "m1", path: "/src/b" }] }] },
     { id: "p_open", name: "acc-open", status: "active", allowed_executors: null, ...(opts.legacyMatch ? { allowed_executor_match: [{ host: "work-host" }] } : {}) },
@@ -26,6 +26,7 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
   if (draft) (projects[0] as P & { automation_draft?: unknown }).automation_draft = { id: draft.id };
   const settle = () => { draft = null; delete (projects[0] as P & { automation_draft?: unknown }).automation_draft; };
   // 规范（api/materials、api/agentsmd）：p_work 有一份生效的规范和一条待确认的修改；仓库检查过且过期。
+  const lastCheck: Record<string, string> = { state: opts.drift ? "drift" : "stale", file_hash: "f", host: "m1", checked_at: "t", ...(opts.drift === "open" ? { open_item: "itm_d" } : {}) };
   const mats: { id: string; project: string; kind: string; title: string; current_rev?: string }[] = [{ id: "mat_g", project: "p_work", kind: "guideline", title: "acc-work 规范", current_rev: "r1" }];
   const impl = (async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -52,7 +53,7 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
       { id: "r2", material: "mat_g", seq: 2, content: "# AGENTS.md\n- 新规矩", actor: { type: "agent", principal: "wrk" }, reason: "补规矩", based_on: "r1", state: "proposed", at: "t" },
     ] });
     if (u.pathname === "/v1/materials/mat_new/revisions") return json(200, { revisions: [] });
-    if (u.pathname === "/v1/agents-md") return json(200, { content: "x", hash: "h", rendered_at: "t", last_check: { state: "stale", file_hash: "f", host: "m1", checked_at: "t" } });
+    if (u.pathname === "/v1/agents-md") return json(200, { content: "x", hash: "h", rendered_at: "t", last_check: lastCheck });
     if (url === "/v1/executors") return json(200, { executors: [{ id: "work-host.cli", kind: "external-cli", host: "work-host" }, { id: "other-host.cli", kind: "external-cli" }] });
     if (url.startsWith("/v1/items?project=")) {
       const id = new URL(url, "http://x").searchParams.get("project");
@@ -373,6 +374,17 @@ describe("项目页", () => {
     // 有待确认的修改时"编辑与修订"展开，就是材料页的详情：diff 与确认按钮，生效仍由服务端判定。
     expect(await card.findByTestId("diff-r2")).toHaveTextContent("新规矩");
     expect(card.getByRole("button", { name: "确认生效" })).toBeInTheDocument();
+  });
+
+  it("规范卡片：被手改只在有未决的手改事项时才指向「等你决定」；已处理的不再催", async () => {
+    const open = mount(server({ drift: "open" }).impl, "/projects/p_work");
+    const l1 = within(await screen.findByRole("list", { name: "各仓库的 AGENTS.md" }));
+    expect(await l1.findByRole("link", { name: "去等你决定里处理" })).toBeInTheDocument();
+    open.unmount();
+    mount(server({ drift: "decided" }).impl, "/projects/p_work");
+    const l2 = within(await screen.findByRole("list", { name: "各仓库的 AGENTS.md" }));
+    expect(await l2.findByText("被手改")).toBeInTheDocument();
+    expect(l2.queryByRole("link", { name: "去等你决定里处理" })).toBeNull();
   });
 
   it("规范卡片：没有规范时可新建（提交即待确认），有仓库时提示怎样导入手写的 AGENTS.md", async () => {

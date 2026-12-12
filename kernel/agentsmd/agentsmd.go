@@ -742,6 +742,9 @@ type LastCheck struct {
 	FileHash  string `json:"file_hash"`
 	Host      string `json:"host"`
 	CheckedAt int64  `json:"checked_at"`
+	// OpenItem is the undecided drift item of the repository, empty when none is open. A stored
+	// "drift" state without it is a decided (merged, overridden, ignored) edit: nothing waits for the owner.
+	OpenItem string `json:"open_item,omitempty"`
 }
 
 // Get 读取仓库的最新渲染与最近一次检查；仓库从未渲染过返回 not_found。
@@ -766,9 +769,22 @@ func (s *Service) Get(ctx context.Context, repo string) (View, error) {
 		defer r.Close()
 		if r.Next() {
 			v.LastCheck = &LastCheck{}
-			return r.Scan(&v.LastCheck.State, &v.LastCheck.FileHash, &v.LastCheck.Host, &v.LastCheck.CheckedAt)
+			if err := r.Scan(&v.LastCheck.State, &v.LastCheck.FileHash, &v.LastCheck.Host, &v.LastCheck.CheckedAt); err != nil {
+				return err
+			}
+		} else {
+			return r.Err()
 		}
-		return r.Err()
+		r.Close()
+		o, err := tx.Query("SELECT item FROM agentsmd_drift WHERE repo = ? AND state = ? ORDER BY item LIMIT 1", repo, driftOpen)
+		if err != nil {
+			return err
+		}
+		defer o.Close()
+		if o.Next() {
+			return o.Scan(&v.LastCheck.OpenItem)
+		}
+		return o.Err()
 	})
 	return v, err
 }
