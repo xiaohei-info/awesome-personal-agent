@@ -56,12 +56,16 @@ func interestRoute(tx *store.Tx, c command.Caller, o authz.Object, now time.Time
 }
 
 // acceptByAutonomy accepts the interest proposal id as decided by the autonomy policy: decision.routed with the
-// proposal as before, so reverting it puts the proposal back.
-func acceptByAutonomy(c *command.Ctx, id, reason string, r Routed) (any, error) {
+// proposal as before, so reverting it puts the proposal back. A batch accept keeps its batch on the snapshot, as an
+// accept the owner makes does.
+func acceptByAutonomy(c *command.Ctx, id, reason, batch string, r Routed) (any, error) {
 	_, it, snap, err := items.Revise(c.Tx, id, OpRoutedAutonomy, c.Now(), func(it *domain.Item) error {
 		it.Phase = domain.PhaseOpen
 		return nil
 	})
+	if err == nil && batch != "" {
+		snap, err = items.TagBatch(snap, batch)
+	}
 	if err != nil {
 		return nil, err
 	}

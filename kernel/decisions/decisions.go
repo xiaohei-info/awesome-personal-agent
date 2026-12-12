@@ -475,13 +475,13 @@ func proposal(name string, to domain.Phase, def string, now func() time.Time) co
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
-			if accept && v.Batch == "" {
+			if accept {
 				r, err := interestRoute(c.Tx, c.Caller, c.Object, c.Now())
 				if err != nil {
 					return nil, err
 				}
 				if r != nil && r.Routed == RoutedAuto {
-					return acceptByAutonomy(c, v.ID, v.Reason, *r)
+					return acceptByAutonomy(c, v.ID, v.Reason, v.Batch, *r)
 				}
 			}
 			_, it, snap, err := items.Revise(c.Tx, v.ID, name, c.Now(), func(it *domain.Item) error {

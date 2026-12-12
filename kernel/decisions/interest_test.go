@@ -84,3 +84,33 @@ func TestInterestProposalConsentGate(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+// §7.2, §14.3: accepting in a batch (the proposals page's batch action) follows the same autonomy row: Full auto records
+// decision.routed with the batch kept, listed in Decided for you, not a plain accept that skips the row.
+func TestInterestBatchAcceptFollowsAutonomy(t *testing.T) {
+	e := setup(t)
+	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupDecide))
+	p := e.interest(t)
+	e.preset(t, policy.PresetAskMe)
+	if _, err := e.do(delegate, "proposal.accept", "", map[string]any{"id": p, "batch": "pb_0123456789ab"}); exit(err) != domain.ExitWebOnly {
+		t.Fatalf("a batch accept under Ask me first: want 20, got %v", err)
+	}
+	e.preset(t, policy.PresetFull)
+	e.must(t, delegate, "proposal.accept", "", map[string]any{"id": p, "batch": "pb_0123456789ab"})
+	ev := e.last(t, p, domain.EvDecisionRouted)
+	var pl struct {
+		Batch  string          `json:"batch"`
+		Routed json.RawMessage `json:"routed"`
+	}
+	if err := json.Unmarshal(ev.Payload, &pl); err != nil || ev.ResolvedVia != ViaAutonomy || pl.Batch != "pb_0123456789ab" || len(pl.Routed) == 0 {
+		t.Fatalf("batch accept by autonomy: %+v %s", ev, ev.Payload)
+	}
+	var rows []Autonomous
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rows, _, err = ListAutonomous(tx, AutonomousFilter{Now: t0}); return }); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Item != p {
+		t.Fatalf("Decided for you: %+v", rows)
+	}
+	e.verify(t)
+}
