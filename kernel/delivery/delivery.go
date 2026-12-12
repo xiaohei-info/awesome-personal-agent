@@ -55,7 +55,17 @@ func AgentReadable(d domain.Delivery) bool {
 }
 
 // AllVersions 传给 Supersede 表示作废该事项的所有未终结投递。
+// It is only an upper bound for Supersede and never a stored version: Create rejects versions above MaxVersion.
 const AllVersions = math.MaxInt64
+
+// MaxVersion is the largest delivery version. Plugins and channel exts receive the version as a JSON number and send it
+// back unchanged in their reports, so it must stay within the integers a double-precision JSON parser (such as
+// JavaScript's) represents exactly, 2^53-1; a larger value comes back rounded and the report is refused.
+const MaxVersion = 1<<53 - 1
+
+// legacyWakeVersion is the version wake deliveries were stored with before they took version 1. Such rows read as
+// version 1 so that plugins can report them (see list); nothing writes this value any more.
+const legacyWakeVersion = math.MaxInt64
 
 // Module 是本模块在存储层登记的迁移。
 var Module = store.Module{Name: "delivery", Migrations: []store.Migration{{
@@ -189,6 +199,9 @@ func (q *Queue) list(tx *store.Tx, where string, args ...any) ([]domain.Delivery
 			}
 		}
 		d.Class, d.State, d.Attempts = domain.DeliveryClass(class), domain.DeliveryState(st), int(attempts)
+		if d.Class == domain.DeliveryWake && d.Version == legacyWakeVersion {
+			d.Version = 1
+		}
 		if err := json.Unmarshal([]byte(content), &d.Content); err != nil {
 			return fmt.Errorf("delivery %s content: %w", d.ID, err)
 		}
@@ -242,8 +255,8 @@ func (q *Queue) Create(tx *store.Tx, d domain.Delivery) (domain.Delivery, bool, 
 		return d, false, invalid("a delivery without an item needs an origin (source_event and rule)")
 	case d.Item != "" && d.Origin != nil:
 		return d, false, invalid("origin is only for deliveries without an item")
-	case d.Version < 1:
-		return d, false, invalid("delivery version must be >= 1")
+	case d.Version < 1 || d.Version > MaxVersion:
+		return d, false, invalid("delivery version must be between 1 and 2^53-1")
 	case d.Content.Title == "":
 		return d, false, invalid("delivery content title is required")
 	}
@@ -460,9 +473,11 @@ const MentionPrefix = "mention:"
 
 // Supersede 作废该事项中版本小于 below 的未终结投递（含退回 Web 未读的：已变化的事项不再展示旧提醒；事项变化的命令在同一事务调用）。
 // 委派结果通知（ResultPrefix）与 @ 的唤醒（MentionPrefix）不作废。
+// Wake deliveries (class wake) are never superseded either: they end with the gateway plugin's report or by moving to
+// Web unread, and the wake run itself ends when its item leaves open or it times out (§13.6).
 func (q *Queue) Supersede(tx *store.Tx, item string, below int64) (int64, error) {
 	return tx.Exec(`UPDATE delivery_delivery SET state = 'superseded', lease_until = 0
-		WHERE item = ? AND version < ? AND state IN ('pending', 'claimed', 'delivered', 'fallback_web') AND id NOT LIKE ? AND id NOT LIKE ?`,
+		WHERE item = ? AND version < ? AND state IN ('pending', 'claimed', 'delivered', 'fallback_web') AND class != 'wake' AND id NOT LIKE ? AND id NOT LIKE ?`,
 		item, below, ResultPrefix+"%", MentionPrefix+"%")
 }
 
