@@ -525,14 +525,18 @@ function MergedSources({ item, onSplit, onUnmerge }: { item: Proposal; onSplit: 
   );
 }
 
-/** 兴趣候选的依据（§9.3，W30）：卡上一个「依据 N 条消息」展开区，点开按来源计数、写明跨几天，逐条列出并链到原文。 */
-function Evidence({ ids }: { ids: string[] }) {
+/** 兴趣候选的依据（§9.3，W30）：卡上一个「依据 N 条消息」展开区，点开按来源计数、写明跨几天，逐条列出并链到原文。
+ * 重复的 id 只算一次；读取中再次展开不重复请求。 */
+function Evidence({ ids: cited }: { ids: string[] }) {
   const t = useT(strings);
   const { api } = useSession();
   const sourceName = useNames("source");
+  const ids = [...new Set(cited)];
   const [rows, setRows] = useState<Ev[] | null>(null);
+  const loading = useRef(false);
   const load = () => {
-    if (rows) return;
+    if (rows || loading.current) return;
+    loading.current = true;
     Promise.all(ids.map((id) => api.get<SourceRead>("/source-events/" + encodeURIComponent(id)).then((r) => r.event, () => ({ id, source_id: "", subject: "", occurred_at: "" }))))
       .then((evs) => setRows(evs.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))));
   };
