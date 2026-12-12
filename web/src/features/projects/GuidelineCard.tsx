@@ -12,7 +12,7 @@ import type { Project } from "./ProjectsPage";
 // 形状对应 GET /materials?project、GET /materials/{id}、GET /materials/{id}/revisions、GET /agents-md?repo、POST /materials。
 // 生效须本人确认、基线冲突、渲染与三态判定都在服务端；本卡只读并如实展示，编辑与确认复用材料页的详情。
 interface Mat { id: string; project: string; kind: string; title: string; location?: string; current_rev?: string }
-interface Check { state: "current" | "stale" | "drift"; host: string; checked_at: string }
+interface Check { state: "current" | "stale" | "drift"; host: string; checked_at: string; open_item?: string }
 type RepoState = { remote: string; check: Check | null };
 
 export function GuidelineCard({ p }: { p: Project }) {
@@ -107,7 +107,8 @@ function RepoLine({ r }: { r: RepoState }) {
       {!c && <span className="badge">{t.neverChecked}</span>}
       {c?.state === "current" && <span className="badge ok">{t.checkState.current}</span>}
       {c?.state === "stale" && <><span className="badge warn">{t.checkState.stale}</span> <span className="sub">{t.staleHint}</span></>}
-      {c?.state === "drift" && <><span className="badge bad">{t.checkState.drift}</span> <Link to="/decisions">{t.driftLink}</Link></>}
+      {c?.state === "drift" && c.open_item && <><span className="badge bad">{t.checkState.drift}</span> <Link to="/decisions">{t.driftLink}</Link></>}
+      {c?.state === "drift" && !c.open_item && <><span className="badge warn">{t.checkState.drift}</span> <span className="sub">{t.driftDecided}</span></>}
       {c && <span className="sub"> · {c.host}</span>}
     </li>
   );
