@@ -38,10 +38,10 @@ type Proactive struct {
 }
 
 // TaskTypes 是产出能注入主会话的定时任务类型（内置包名）。
-var TaskTypes = []string{"brief", "review", "routine"}
+var TaskTypes = []string{"brief", "review", "routine", "feed"}
 
-// TaskPushDefaults：简报与复盘默认注入主会话（本人要在聊天里看到），例行任务默认只记在 APA。
-var TaskPushDefaults = map[string]bool{"brief": true, "review": true, "routine": false}
+// TaskPushDefaults：简报与复盘默认注入主会话（本人要在聊天里看到），例行任务默认只记在 APA；资讯期刊静默发布，默认不注入（W30，§7.3）。
+var TaskPushDefaults = map[string]bool{"brief": true, "review": true, "routine": false, "feed": false}
 
 // PushTask 报告实例 instance（类型 pack）的产出要不要注入主会话：按实例 ?? 按类型 ?? 默认。
 func (p Proactive) PushTask(pack, instance string) bool {

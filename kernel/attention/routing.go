@@ -216,7 +216,8 @@ func taskRow(tx *store.Tx, it domain.Item, failed bool) (row, error) {
 	if err != nil {
 		return row{}, err
 	}
-	r := row{task: &it, floor: failed || it.Kind == domain.KindBrief}
+	// Feed editions are published silently (§7.3, W30): a result the matrix sends nowhere stays only in APA, not as Web unread.
+	r := row{task: &it, floor: failed || it.Kind == domain.KindBrief && !(found && pack == feedPack)}
 	if found {
 		r.pack, r.inst = pack, inst
 		r.keys = append(r.keys, map[bool]string{false: policy.RowInstance, true: policy.RowInstanceFail}[failed]+inst)
@@ -224,7 +225,7 @@ func taskRow(tx *store.Tx, it domain.Item, failed bool) (row, error) {
 	prefix := map[bool]string{false: policy.RowTaskResult, true: policy.RowTaskFailed}[failed]
 	known := found && slices.Contains(policy.TaskTypes, pack)
 	if !failed && it.Kind == domain.KindBrief {
-		known = found && (pack == "brief" || pack == "review") // 简报类产出只归简报、复盘两类，其余归"其他"
+		known = found && (pack == "brief" || pack == "review" || pack == feedPack) // 简报类产出只归简报、复盘、资讯三类，其余归"其他"
 	}
 	if known {
 		r.keys = append(r.keys, prefix+pack)
@@ -234,6 +235,9 @@ func taskRow(tx *store.Tx, it domain.Item, failed bool) (row, error) {
 	}
 	return r, nil
 }
+
+// feedPack is the built-in pack whose editions are brief items published silently (W30).
+const feedPack = "feed"
 
 // layers 是一行解析出的两层路由；空串表示这一层不推。main 层已到主会话时 toMain 为真（定时任务产出据此换正文）。
 type layers struct {

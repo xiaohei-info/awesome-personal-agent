@@ -149,7 +149,9 @@ type Task struct {
 	// a cross-host run cannot hand that back and is not started (remoteRefusal).
 	AlsoMaterial bool
 	// Cwd optionally overrides pr.Meta.Cwd ("project_checkout" or "run_dir").
-	Cwd   string
+	Cwd string
+	// Feed is the batch of a feed edition (feed.go): its result is checked by settleFeed, not the generic judge.
+	Feed  *feedDecl
 	Actor domain.Actor // 触发入口（Via 必填），类型记为 agent
 }
 
@@ -306,7 +308,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	}
 	run := domain.Run{AgentSnapshot: &built.Snapshot, Runner: "task", Launch: "headless", ID: runID, Category: domain.RunTask, Target: itemID, Harness: target.Program(), SessionID: built.SessionID,
 		Access: access, TimeoutSec: int(pol.BackgroundRunTimeout() / time.Second)} // 任务型与 wake 同一来源：策略 background_run_timeout_sec（§13.6）
-	decl := resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut}
+	decl := resultDecl{Fields: pr.Meta.ResultFields, Material: pr.Meta.ResultMaterial, Window: t.Window, Digest: t.Digest, Remote: target.Remote, Cut: cut, Feed: t.Feed}
 	err = s.o.Store.Update(ctx, func(tx *store.Tx) error {
 		it, err := items.Get(tx, itemID)
 		if err != nil {
@@ -592,6 +594,8 @@ type resultDecl struct {
 	// Cut names the material parts a cross-host start prompt cut or left out (section names, messages, source file
 	// names); empty when the material arrived whole.
 	Cut []string `json:"cut,omitempty"`
+	// Feed is the batch of a feed edition: settleFeed checks the result against it (W30).
+	Feed *feedDecl `json:"feed,omitempty"`
 }
 
 // digestHeld is true when the run did not get the digest section whole: even a valid result does not mark the digest
@@ -599,7 +603,7 @@ type resultDecl struct {
 func (d resultDecl) digestHeld() bool { return slices.Contains(d.Cut, digestMaterial) }
 
 func saveResultDecl(tx *store.Tx, runID string, d resultDecl) error {
-	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote {
+	if len(d.Fields) == 0 && !d.Material && d.Window == nil && len(d.Digest) == 0 && !d.Remote && d.Feed == nil {
 		return nil
 	}
 	b, err := json.Marshal(d)
@@ -741,6 +745,9 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		return err
 	}); err != nil {
 		return err
+	}
+	if decl.Feed != nil {
+		return s.settleFeed(ctx, res, it, decl)
 	}
 	faulted := run.State != domain.RunSucceeded
 	var remote *remoteResult // 跨机运行：内核先把回报写进事项，结果是否写全照常按模板声明判定

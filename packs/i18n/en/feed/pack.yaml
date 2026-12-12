@@ -1,0 +1,30 @@
+name: feed
+version: 1.0.0
+description: "Interests and the feed: researches the open interests in batches on a schedule and publishes the results silently as feed editions (brief items, told apart by their instance)"
+kinds:
+  - name: interest
+    title: Interest
+    spec_schema:
+      type: object
+      properties:
+        focus: {type: string}
+        avoid: {type: string}
+        expires_at: {type: string}
+        evidence: {type: array, items: {type: string}}
+instance_params:
+  type: object
+  required: [schedule]
+  additionalProperties: false
+  properties:
+    executor: {type: string}
+    schedule: {type: string}
+    instruction: {type: string}
+clock_rules:
+  - id: scheduled-feed
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: brief
+      - action: call_agent
+        prompt: write-feed

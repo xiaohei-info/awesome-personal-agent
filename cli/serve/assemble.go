@@ -323,8 +323,8 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	startFlow := func(ctx context.Context, c rules.Call) error { return k.flow.Handler()(ctx, c) } // 推进器在后台运行之后建好
 	if k.eng, err = rules.New(rules.Options{Store: st, Exec: x, Packs: ld, Owner: owner,
 		Handlers: map[string]rules.Handler{"call_agent": callAgent, background.Action: startBackground, flow.RuleAction: startFlow}, Reminder: att, OnError: logErr("rules"),
-		Gate: func(ctx context.Context, pack string, do []kpacks.Action, params json.RawMessage) (string, error) {
-			return tk.Gate(ctx, pack, do, params)
+		Gate: func(ctx context.Context, rule string, do []kpacks.Action, f rules.Fired) (string, error) {
+			return tk.Gate(ctx, rule, do, f)
 		}}); err != nil {
 		return nil, err
 	}

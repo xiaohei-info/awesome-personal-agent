@@ -66,6 +66,11 @@ const (
 	NoticeChainTripped      NoticeCode = "chain_tripped"      // 链路深度超过阈值，没有派发
 	NoticeActionRejected    NoticeCode = "action_rejected"    // 动作被授权规则拦下；params.code 是拒绝原因码（domain.Code）
 	NoticeActionFailed      NoticeCode = "action_failed"      // 其余失败；原因只在操作记录里
+	// Feed research (§7.3, W30): health alerts on the feed instance.
+	NoticeFeedDrainStopped   NoticeCode = "feed_drain_stopped"   // relaying stopped for the day after 3 batches without progress
+	NoticeFeedResearchUnable NoticeCode = "feed_research_unable" // a batch reported interests it could not research; params.executor, params.items
+	NoticeFeedResultInvalid  NoticeCode = "feed_result_invalid"  // a batch's result failed the checks and the edition was dropped; params.detail
+	NoticeInterestsUnchecked NoticeCode = "interests_unchecked"  // open interests not researched for 48 hours; params.items
 )
 
 // NotStarted 是带类别码的"动作没能完成"：动作处理器返回它，规则引擎据此记健康告警（§8.7）。

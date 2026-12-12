@@ -84,7 +84,8 @@ type Options struct {
 	Reminder Reminder
 	// Gate 在执行实例驱动的规则前调用：返回非空原因时这次到期整次跳过，只记一条 rule.skipped，不执行任何动作，
 	// 也不补跑（§7.3）。为空时不检查。
-	Gate func(ctx context.Context, pack string, do []packs.Action, params json.RawMessage) (skip string, err error)
+	// f is the firing (instance, pack, params, due).
+	Gate func(ctx context.Context, rule string, do []packs.Action, f Fired) (skip string, err error)
 }
 
 // Reminder 在调用方事务里产出一条提醒；同一 (kind, 事项, due) 只提醒一次。
@@ -324,7 +325,7 @@ func (e *Engine) instance(ctx context.Context, rs []ruleDef, en eventlog.Entry) 
 		t := &trigger{entry: en, instance: &f, object: f.ID, depth: en.Event.ChainDepth,
 			ref: fmt.Sprintf("i%s:%d", f.ID, f.Due.UnixNano())}
 		if e.o.Gate != nil {
-			skip, err := e.o.Gate(ctx, d.Key, d.Do, f.Params)
+			skip, err := e.o.Gate(ctx, d.Key, d.Do, f)
 			if err != nil {
 				return err
 			}

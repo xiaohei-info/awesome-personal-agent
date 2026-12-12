@@ -172,7 +172,7 @@ func TestBriefPackDeclaresWhatC14Lists(t *testing.T) {
 		}
 	}
 	// 周期分得开、写回即回执（§8.4）；事实规则：后续不等于解决、来源覆盖分层、不露 id、只用资料给的链接。
-	for _, k := range []string{"item.title", "写回成功就是回执", "followed_by", "未核实", "以最新的为准", "曾关闭，之后又有动静", "不等于还没结束", "occurred_at", "context.sources", "not_screened", "fetch 为 push", "web_url", "不出现任何 id",
+	for _, k := range []string{"item.title", "写回成功就是回执", "feed 有条目时", "followed_by", "未核实", "以最新的为准", "曾关闭，之后又有动静", "不等于还没结束", "occurred_at", "context.sources", "not_screened", "fetch 为 push", "web_url", "不出现任何 id",
 		"raw[].file", "只读到摘录", "请去看看", "距今多久", "请确认是否关闭", "以最新一条为现状", "以条目自己的", "之后有动静，现状未核实", "建议还没处置", "last_success_at"} {
 		if !strings.Contains(w.Body, k) {
 			t.Fatalf("write-brief lacks %q: %s", k, w.Body)
@@ -184,7 +184,7 @@ func TestBriefPackDeclaresWhatC14Lists(t *testing.T) {
 	if !strings.Contains(w.Body, "title 与 body") || !strings.Contains(w.Body, "project 写项目名") { // 节可以只有 title（附录 C.13）
 		t.Fatalf("write-brief must spell out title (or project) per section: %s", w.Body)
 	}
-	if got := strings.Join(w.Meta.Materials, ","); got != "context,prior,schedule,decisions,due_waiting,planned,activity,proposals,digest,spot_check" {
+	if got := strings.Join(w.Meta.Materials, ","); got != "context,prior,schedule,decisions,due_waiting,planned,activity,proposals,digest,spot_check,feed" { // feed: W30, §7.3
 		t.Fatalf("write-brief materials: %q", got)
 	}
 	v, ok := p.Views["brief"]
