@@ -98,7 +98,7 @@ func wakeRun(tx *store.Tx, runID string) (domain.Run, error) {
 
 // Open 在调用方事务内为一次 launch=wake 的后台运行产出唤醒投递（与写 Run 同一事务，§13.6 拉起流程第 3、4 步）。
 // 运行必须是未结束的 launch=wake 后台运行，否则拒绝，不写任何东西。重复调用幂等：同一投递不重复产出。
-// 投递的版本不随事项变化而作废。租约不在这里开：要等网关插件领取投递时才知道是哪把钥匙（Lease）。
+// 投递的版本固定为 1，且不随事项变化而作废（Supersede 不作废 class wake）。租约不在这里开：要等网关插件领取投递时才知道是哪把钥匙（Lease）。
 func (s *Service) Open(tx *store.Tx, runID string) (domain.Delivery, error) {
 	r, err := wakeRun(tx, runID)
 	if err != nil {
@@ -110,7 +110,7 @@ func (s *Service) Open(tx *store.Tx, runID string) (domain.Delivery, error) {
 		return domain.Delivery{}, err
 	}
 	d, _, err := s.o.Delivery.Create(tx, domain.Delivery{ID: DeliveryID(runID), Item: r.Target, Run: runID,
-		Class: domain.DeliveryWake, Route: delivery.WakeRoute(r.InstanceID()), Version: delivery.AllVersions,
+		Class: domain.DeliveryWake, Route: delivery.WakeRoute(r.InstanceID()), Version: 1,
 		Content: domain.DeliveryContent{Title: it.Title}})
 	return d, err
 }

@@ -400,6 +400,10 @@ func TestOpenProducesWakeDeliveryOnly(t *testing.T) {
 	if d.Class != domain.DeliveryWake || d.Route != delivery.RouteWake || d.Run != runID || d.Item != target || d.State != domain.DeliveryPending {
 		t.Fatalf("delivery: %+v", d)
 	}
+	// The gateway plugin parses the version with a double-precision JSON parser and reports it back as parsed.
+	if d.Version < 1 || d.Version > delivery.MaxVersion {
+		t.Fatalf("wake delivery version %d is not an exact double-precision integer", d.Version)
+	}
 	if b, _ := json.Marshal(d); strings.Contains(string(b), "apa_run_") {
 		t.Fatalf("delivery carries a credential: %s", b)
 	}

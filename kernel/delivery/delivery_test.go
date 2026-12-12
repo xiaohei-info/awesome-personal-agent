@@ -137,6 +137,7 @@ func TestCreateIdempotentAndValidation(t *testing.T) {
 	bad := []domain.Delivery{
 		{Item: "i", Class: domain.DeliveryBrief, Route: ch, Version: 1, Content: domain.DeliveryContent{Title: "t"}},
 		{ID: "x", Item: "i", Class: domain.DeliveryBrief, Route: ch, Version: 0, Content: domain.DeliveryContent{Title: "t"}},
+		{ID: "x", Item: "i", Class: domain.DeliveryBrief, Route: ch, Version: MaxVersion + 1, Content: domain.DeliveryContent{Title: "t"}},
 		{ID: "x", Item: "i", Class: "nope", Route: ch, Version: 1, Content: domain.DeliveryContent{Title: "t"}},
 		{ID: "x", Item: "i", Class: domain.DeliveryBrief, Route: ch, Version: 1},
 	}
@@ -508,6 +509,30 @@ func TestWakeDeliveryCarriesRunID(t *testing.T) {
 	}
 	if d := e.create("c1", "i", ChannelRoute("x"), 1); d.Run != "" {
 		t.Fatalf("channel delivery has run %q", d.Run)
+	}
+}
+
+// Wake deliveries are never superseded by item changes, whatever the bound; other deliveries of the item still are.
+func TestSupersedeSparesWakeDeliveries(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.update(func(tx *store.Tx) error {
+		_, _, err := e.q.Create(tx, domain.Delivery{ID: "wake_run_1", Item: "i", Run: "run_1", Class: domain.DeliveryWake, Route: RouteWake, Version: 1, Content: domain.DeliveryContent{Title: "t"}})
+		return err
+	})
+	e.create("c1", "i", ch, 1)
+	e.update(func(tx *store.Tx) error {
+		for _, below := range []int64{5, AllVersions} {
+			if _, err := e.q.Supersede(tx, "i", below); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+	if d := e.get("wake_run_1"); d.State != domain.DeliveryPending {
+		t.Fatalf("wake delivery superseded: %+v", d)
+	}
+	if d := e.get("c1"); d.State != domain.DeliverySuperseded {
+		t.Fatalf("channel delivery not superseded: %+v", d)
 	}
 }
 

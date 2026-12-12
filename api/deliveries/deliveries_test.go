@@ -776,3 +776,46 @@ func TestNextReturnsOriginSessionOnWakeRoute(t *testing.T) {
 		t.Fatalf("empty origin_session must be omitted: %v", body2)
 	}
 }
+
+// A gateway plugin parses the claimed delivery with a double-precision JSON parser (JavaScript) and reports the version
+// back as parsed. The round trip must land the ack for new wake deliveries and for wake rows stored before the fix with
+// version 2^63-1, so an acknowledged wake is not claimed again when its lease runs out.
+func TestWakeAckSurvivesDoublePrecisionJSON(t *testing.T) {
+	e := setup(t, delivery.Options{})
+	dlg, _ := e.key(auth.Spec{Kind: auth.Delegate})
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO delivery_delivery (id, item, run, class, route, content, version, state, next_attempt_at, created_at)
+			VALUES ('wake_run_old', 'itm_w', 'run_old', 'wake', ?, '{"title":"t"}', 9223372036854775807, 'pending', 0, 0)`, delivery.RouteWake); err != nil {
+			return err
+		}
+		_, _, err := e.q.Create(tx, domain.Delivery{ID: "wake_run_new", Item: "itm_w", Run: "run_new", Class: domain.DeliveryWake,
+			Route: delivery.RouteWake, Version: 1, Content: domain.DeliveryContent{Title: "t"}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"wake_run_old", "wake_run_new"} {
+		rec := e.do("GET", "/v1/deliveries/next", "", dlg)
+		var got struct {
+			ID      string  `json:"id"`
+			Version float64 `json:"version"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.ID != want {
+			t.Fatalf("claim %s: %d %s", want, rec.Code, rec.Body)
+		}
+		if got.Version < 1 || got.Version > delivery.MaxVersion {
+			t.Fatalf("%s: version %v is not an exact double-precision integer", got.ID, got.Version)
+		}
+		body, _ := json.Marshal(map[string]any{"version": got.Version, "external_ref": "run"})
+		if rec := e.do("POST", "/v1/deliveries/"+got.ID+"/ack", string(body), dlg); rec.Code != 200 {
+			t.Fatalf("ack %s: %d %s", got.ID, rec.Code, rec.Body)
+		}
+		if d := e.state(got.ID); d.State != domain.DeliveryDelivered {
+			t.Fatalf("%s after ack: %+v", got.ID, d)
+		}
+	}
+	e.advance(2 * time.Minute) // past the claim lease
+	if rec := e.do("GET", "/v1/deliveries/next", "", dlg); rec.Code != 204 {
+		t.Fatalf("acknowledged wake claimed again: %d %s", rec.Code, rec.Body)
+	}
+}

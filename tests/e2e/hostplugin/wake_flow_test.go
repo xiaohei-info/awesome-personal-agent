@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ func TestFlowWakeLease(t *testing.T) {
 			t.Fatalf("应领到 class=wake、带运行 id 的投递: %+v", d)
 		}
 		lacks(t, "唤醒投递", d.Raw, "apa_run_", "token", "credential")
-		if r := f.APIRaw("POST", "/v1/deliveries/"+d.ID+"/ack", `{"version":9223372036854775807,"external_ref":"`+run1+`"}`, f.DELO); r.Code != 200 {
+		if r := f.APIRaw("POST", "/v1/deliveries/"+d.ID+"/ack", `{"version":`+strconv.FormatFloat(d.Version, 'f', -1, 64)+`,"external_ref":"`+run1+`"}`, f.DELO); r.Code != 200 {
 			t.Errorf("网关插件领取后回报送达: HTTP %d %s", r.Code, r.Body)
 		}
 		time.Sleep(3 * time.Second)

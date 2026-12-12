@@ -117,7 +117,9 @@ type wakeDelivery struct {
 	Item  string `json:"item"`
 	Class string `json:"class"`
 	Run   string `json:"run"`
-	Raw   string `json:"-"`
+	// Version is parsed as a double, as the JavaScript gateway plugin parses it, and is sent back as parsed.
+	Version float64 `json:"version"`
+	Raw     string  `json:"-"`
 }
 
 // gatewayClaim 扮演网关插件：持 token 长轮询领取一条投递，没有返回 nil。
