@@ -237,25 +237,39 @@ func reportOf(res proc.Result, runsDir string) (rep remoteReport, failure string
 
 // remoteResult is what applyRemote did: failure is why the report did not count (empty when it was written), and final
 // is true when retrying would not help: the run returned a report, but it reported blocked, the kernel refused it, or it
-// lacks declared result fields (settle). Only a missing report is retried like a run that wrote nothing back.
+// lacks declared result fields (settle). Only a missing report is retried like a run that wrote nothing back. code is
+// the stable reason of failure (feed editions record it as the detail of feed_result_invalid).
 type remoteResult struct {
 	failure   string
+	code      string
 	final     bool
 	sessionID string
 }
 
+// Stable reasons a cross-host report did not count (remoteResult.code).
+const (
+	remoteMissing = "report_missing"
+	remoteBlocked = "report_blocked"
+	remoteOutcome = "report_outcome"
+	remoteRefused = "report_refused"
+	remoteAsked   = "ask_not_allowed"
+)
+
 // applyRemote writes the report of a cross-host run to its target item, in the kernel's identity (§13.6): spec and the
 // summary for done, then a question moved to needs_input when the run asked one. It returns the item as it is afterwards.
-// Whether the result is complete is judged afterwards by the same declaration as a local run.
-func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Result, it domain.Item) (domain.Item, remoteResult, error) {
+// Whether the result is complete is judged afterwards by the same declaration as a local run. With noAsk (a feed
+// edition, which never asks the owner, §7.3) a report that asks is refused as a whole and nothing is written.
+func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Result, it domain.Item, noAsk bool) (domain.Item, remoteResult, error) {
 	rep, missing := reportOf(res, s.o.RunsDir)
 	switch {
 	case missing != "":
-		return it, remoteResult{failure: missing}, nil
+		return it, remoteResult{failure: missing, code: remoteMissing}, nil
 	case rep.Outcome == "blocked":
-		return it, remoteResult{failure: domain.T("跨机运行报告受阻：", "the cross-host run reported blocked: ") + rep.Summary, final: true, sessionID: rep.SessionID}, nil
+		return it, remoteResult{failure: domain.T("跨机运行报告受阻：", "the cross-host run reported blocked: ") + rep.Summary, code: remoteBlocked, final: true, sessionID: rep.SessionID}, nil
 	case rep.Outcome != "done":
-		return it, remoteResult{failure: domain.T("跨机运行的回报结果是 ", "the cross-host report outcome is ") + fmt.Sprintf("%q", rep.Outcome), final: true, sessionID: rep.SessionID}, nil
+		return it, remoteResult{failure: domain.T("跨机运行的回报结果是 ", "the cross-host report outcome is ") + fmt.Sprintf("%q", rep.Outcome), code: remoteOutcome, final: true, sessionID: rep.SessionID}, nil
+	case noAsk && rep.Ask != nil:
+		return it, remoteResult{failure: domain.T("跨机运行的回报带了问题，这类运行不问本人", "the cross-host report asks a question, which this run may not do"), code: remoteAsked, final: true, sessionID: rep.SessionID}, nil
 	}
 	upd := map[string]any{"id": it.ID, "summary": oneLine(rep.Summary), "reason": "cross-host run " + run.ID + " reported"}
 	if s := bytes.TrimSpace(rep.Spec); len(s) > 0 && !bytes.Equal(s, []byte("null")) {
@@ -284,7 +298,7 @@ func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Resu
 	}
 	var de *domain.Error
 	if errors.As(err, &de) { // the report itself is wrong (spec against the kind's schema, a question with one option): not retried
-		return it, remoteResult{failure: domain.T("跨机运行的回报被内核拒绝（", "the kernel refused the cross-host report (") + de.Error() + domain.T("）", ")"), final: true, sessionID: rep.SessionID}, nil
+		return it, remoteResult{failure: domain.T("跨机运行的回报被内核拒绝（", "the kernel refused the cross-host report (") + de.Error() + domain.T("）", ")"), code: remoteRefused, final: true, sessionID: rep.SessionID}, nil
 	}
 	if err != nil {
 		return it, remoteResult{sessionID: rep.SessionID}, err

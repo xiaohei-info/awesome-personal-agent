@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
@@ -397,5 +398,207 @@ func TestFeedQueriesUseIndexes(t *testing.T) {
 			t.Fatalf("%s\nplan: %s", q, plan)
 		}
 		t.Logf("EXPLAIN QUERY PLAN %s => %s", q, plan)
+	}
+}
+
+// runError is the error the run's run.finished recorded on the edition.
+func (e *env) runError(edition string) string {
+	e.t.Helper()
+	evs := e.agentEvents(edition)
+	if len(evs) == 0 {
+		e.t.Fatalf("%s has no run.finished", edition)
+	}
+	var p struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(evs[len(evs)-1].Payload, &p)
+	return p.Error
+}
+
+func (e *env) lastInvalid(inst, edition, detail string) {
+	e.t.Helper()
+	got := e.alerts(inst, domain.NoticeFeedResultInvalid)
+	if len(got) == 0 {
+		e.t.Fatalf("%s: no feed_result_invalid", detail)
+	}
+	if last := got[len(got)-1]; last["item"] != edition || last["dropped"] != true || last["params"].(map[string]any)["detail"] != detail {
+		e.t.Fatalf("%s: alert %+v", detail, last)
+	}
+}
+
+// §6.14 item 20, §7.3: a feed edition never waits for the owner. A local run that asks a question (here one only the
+// owner answers) or leaves the edition waiting has the edition dropped, the question cleared and feed_result_invalid
+// recorded; its interests come up again in the relayed batch.
+func TestFeedEditionLeftAskingOrWaitingIsDropped(t *testing.T) {
+	e, inst := feedEnv(t)
+	if err := decisions.Register(e.x); err != nil { // the run asks through decision.request, as apa ask does
+		t.Fatal(err)
+	}
+	e.interests(1)
+	e.at(day1)
+	leave := map[string]func(id command.Identity, ed string){
+		"ask_not_allowed": func(id command.Identity, ed string) {
+			e.must(id, "decision.request", map[string]any{"id": ed, "reason": "unsure", "ask": map[string]any{"question": "Which club?",
+				"class": string(domain.ClassScope), "options": []map[string]string{{"id": "a", "label": "A"}, {"id": "b", "label": "B"}}}})
+			if it := e.item(ed); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || !it.Ask.PersonOnly() {
+				t.Fatalf("the run's question: %s %+v", it.Phase, it.Ask)
+			}
+		},
+		"phase_unexpected": func(id command.Identity, ed string) {
+			e.must(id, "item.transition", map[string]any{"id": ed, "to": "waiting", "reason": "later",
+				"waiting_on": map[string]any{"kind": "external", "ref": "a reply"}})
+		},
+	}
+	for _, detail := range []string{"ask_not_allowed", "phase_unexpected"} {
+		_, ed, dir := e.fire(inst)
+		if dir == "" {
+			t.Fatalf("%s: no run", detail)
+		}
+		leave[detail](e.keyFor(dir), ed)
+		if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.waitResult()
+		if it := e.item(ed); it.Phase != domain.PhaseDropped || it.Ask != nil {
+			t.Fatalf("%s: edition %s ask %+v", detail, it.Phase, it.Ask)
+		}
+		e.lastInvalid(inst, ed, detail)
+		if !strings.Contains(e.runError(ed), detail) {
+			t.Fatalf("%s: run error %q", detail, e.runError(ed))
+		}
+	}
+}
+
+// §7.3, §13.6: a cross-host report that asks writes nothing and drops the edition (no needs_input); a report of
+// blocked keeps its own reason on the run and in the alert's detail, drops the edition and relays the next batch.
+func TestFeedOnAnotherMachineReportNotCounted(t *testing.T) {
+	for _, c := range []struct{ name, report, detail, err string }{
+		{"asks", `{"outcome":"done","summary":"s","spec":{"checked":[]},"ask":{"question":"Which?","options":["a","b"]}}`, "ask_not_allowed", ""},
+		{"blocked", `{"outcome":"blocked","summary":"no web tools here"}`, "report_blocked", "no web tools here"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t)
+			e.interests(4)
+			far := e.remote("hr", c.report)
+			inst := e.feedInstance(`{"schedule":"` + feedSchedule + `","executor":"` + far + `"}`)
+			e.at(day1)
+			_, ed, dir := e.fire(inst)
+			if dir == "" {
+				t.Fatal("no run")
+			}
+			e.waitResult()
+			if it := e.item(ed); it.Phase != domain.PhaseDropped || it.Ask != nil {
+				t.Fatalf("edition %s ask %+v", it.Phase, it.Ask)
+			}
+			e.lastInvalid(inst, ed, c.detail)
+			if got := e.runError(ed); got == "" || !strings.Contains(got, c.err) {
+				t.Fatalf("the run keeps the report's reason: %q", got)
+			}
+			if e.relays(inst) != 1 {
+				t.Fatalf("the next batch is relayed: %d", e.relays(inst))
+			}
+		})
+	}
+}
+
+// §7.3: a result that checks nothing and reports nothing unable, or lists an interest as both, is invalid: the edition
+// is dropped with feed_result_invalid instead of settling the batch for the day.
+func TestFeedEmptyOrContradictoryResultIsInvalid(t *testing.T) {
+	e, inst := feedEnv(t)
+	e.interests(1)
+	e.at(day1)
+	for detail, spec := range map[string]func([]string) map[string]any{
+		"result_empty":       func([]string) map[string]any { return map[string]any{"checked": []string{}, "unable": []string{}} },
+		"checked_and_unable": func(b []string) map[string]any { return map[string]any{"checked": b, "unable": b} },
+	} {
+		_, ed, dir := e.fire(inst)
+		if dir == "" {
+			t.Fatalf("%s: the interest is due again after an invalid result", detail)
+		}
+		e.research(ed, dir, spec)
+		if it := e.item(ed); it.Phase != domain.PhaseDropped {
+			t.Fatalf("%s: edition %s", detail, it.Phase)
+		}
+		e.lastInvalid(inst, ed, detail)
+	}
+}
+
+// §7.3: pausing the feed (or deleting its schedule) stops relaying after the batch in flight.
+func TestFeedRelayStopsWhenPaused(t *testing.T) {
+	e, inst := feedEnv(t)
+	e.interests(1)
+	e.at(day1)
+	e.must(owner, "instance.toggle", map[string]any{"id": inst, "enabled": false})
+	if err := e.svc.relay(bg, inst, "run_paused"); err != nil || e.relays(inst) != 0 {
+		t.Fatalf("a paused feed relays: %v %d", err, e.relays(inst))
+	}
+	if err := e.svc.relay(bg, "ins_gone", "run_gone"); err != nil {
+		t.Fatalf("a deleted schedule: %v", err)
+	}
+	e.must(owner, "instance.toggle", map[string]any{"id": inst, "enabled": true})
+	if err := e.svc.relay(bg, inst, "run_on"); err != nil || e.relays(inst) != 1 {
+		t.Fatalf("switched on again it relays: %v %d", err, e.relays(inst))
+	}
+}
+
+// §7.3: interests_unchecked counts a never-researched interest from when it was last written, not from its expiry
+// minus 14 days, skips expired ones, and never counts from before the schedule was switched on.
+func TestFeedUncheckedAlert(t *testing.T) {
+	e := setup(t)
+	e.harness("hx", "noOutcome")
+	e.setDailyExecutor("hx")
+	e.at(day1.Add(-72 * time.Hour))
+	inst := e.feedInstance(`{"schedule":"` + feedSchedule + `"}`)
+	old := e.interests(1)[0] // open for 72 hours, never researched
+	e.at(day1.Add(-time.Hour))
+	var ref struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "interest", "title": "soon", "phase": "open",
+		"spec": map[string]any{"expires_at": day1.Add(48 * time.Hour).Format(time.RFC3339)}}).Value, &ref)
+	_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "interest", "title": "expired", "phase": "open",
+		"spec": map[string]any{"expires_at": day1.Add(-time.Minute).Format(time.RFC3339)}}).Value, &ref)
+	e.at(day1)
+	e.fire(inst)
+	got := e.alerts(inst, domain.NoticeInterestsUnchecked)
+	if len(got) != 1 || got[0]["params"].(map[string]any)["items"] != old {
+		t.Fatalf("interests_unchecked: %+v (want only %s)", got, old)
+	}
+
+	// Switched on an hour ago: nothing is late yet, however long the interests have been open.
+	e2 := setup(t)
+	e2.harness("hx", "noOutcome")
+	e2.setDailyExecutor("hx")
+	e2.at(day1.Add(-72 * time.Hour))
+	e2.interests(1)
+	e2.at(day1.Add(-time.Hour))
+	inst2 := e2.feedInstance(`{"schedule":"` + feedSchedule + `"}`)
+	e2.at(day1)
+	e2.fire(inst2)
+	if got := e2.alerts(inst2, domain.NoticeInterestsUnchecked); len(got) != 0 {
+		t.Fatalf("a feed switched on an hour ago: %+v", got)
+	}
+}
+
+// §7.3: the brief's feed section keeps the newest feedBriefMax articles.
+func TestBriefFeedSectionKeepsNewest(t *testing.T) {
+	e, inst := feedEnv(t)
+	e.interests(1)
+	e.at(day1)
+	_, ed, dir := e.fire(inst)
+	e.research(ed, dir, func(b []string) map[string]any {
+		var secs []map[string]any
+		for i := range feedBriefMax + 5 {
+			secs = append(secs, map[string]any{"interest": b[0], "title": fmt.Sprintf("a%02d", i), "body": "-", "sources": []string{"https://example.org/x"}})
+		}
+		return map[string]any{"checked": b, "sections": secs}
+	})
+	done := e.item(ed).UpdatedAt
+	m, err := e.svc.feedSection(bg, window{Since: done.Add(-time.Hour), Until: done.Add(time.Hour)}, briefPlan{base: "http://web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string][]feedArticle
+	_ = json.Unmarshal([]byte(m.Body), &out)
+	if a := out[feedBriefMaterial]; len(a) != feedBriefMax || a[0].Title != "a05" || a[len(a)-1].Title != fmt.Sprintf("a%02d", feedBriefMax+4) {
+		t.Fatalf("feed section: %d articles, %+v", len(a), a)
 	}
 }

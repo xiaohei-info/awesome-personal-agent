@@ -12,6 +12,7 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -296,18 +297,33 @@ func (s *Service) feedBatch(ctx context.Context, c rules.Call) (Material, *feedD
 	return Material{Name: interestsMaterial, Body: string(b)}, &feedDecl{Instance: inst, Batch: ids}, err
 }
 
-// uncheckedAlert records interests_unchecked for the open interests not researched for feedUnchecked (counted from when
-// they were last researched, else from when they were opened or renewed).
+// uncheckedAlert records interests_unchecked for the open, unexpired interests not researched for feedUnchecked:
+// counted from when they were last researched, else from when they were last written (accepted, renewed, revived), and
+// never from before the schedule was created or last switched on, so turning the feed on does not report at once.
 func (s *Service) uncheckedAlert(ctx context.Context, inst string, v feedView, now time.Time) error {
+	var on time.Time
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		es, err := eventlog.ReadObject(tx, inst)
+		for _, e := range es {
+			if (e.Event.Type == instances.EvCreated || e.Event.Type == instances.EvToggled) && e.Event.At.After(on) {
+				on = e.Event.At
+			}
+		}
+		return err
+	}); err != nil {
+		return err
+	}
 	var late []string
 	for _, it := range v.open {
+		if exp, ok := items.InterestExpiry(it); ok && !now.Before(exp) {
+			continue // expired: its Timer moves it to done
+		}
 		since, ok := v.last[it.ID]
 		if !ok {
-			exp, has := items.InterestExpiry(it)
-			if !has {
-				continue
-			}
-			since = exp.Add(-items.InterestLife)
+			since = it.UpdatedAt
+		}
+		if since.Before(on) {
+			since = on
 		}
 		if now.Sub(since) >= feedUnchecked {
 			late = append(late, it.ID)
@@ -355,6 +371,10 @@ func checkFeed(raw json.RawMessage, batch []string) (feedSpec, string) {
 		return sp, "checked_outside_batch"
 	case !in(sp.Unable):
 		return sp, "unable_outside_batch"
+	case len(batch) > 0 && len(sp.Checked) == 0 && len(sp.Unable) == 0: // a batch that reports nothing is not settled
+		return sp, "result_empty"
+	case slices.ContainsFunc(sp.Checked, func(id string) bool { return slices.Contains(sp.Unable, id) }):
+		return sp, "checked_and_unable"
 	}
 	for _, sec := range sp.Sections {
 		switch {
@@ -389,19 +409,21 @@ func webLink(s string) bool {
 
 // settleFeed settles the run of a feed edition: the result is written (by the run through the CLI, or by the kernel
 // from a cross-host report), then checked against the batch. Valid moves the edition to done; invalid, a missing
-// result and a run fault move it to dropped, so its interests come up again, with feed_result_invalid for a result that
-// came back wrong. Nothing is asked. Then the next batch is relayed.
+// result, a cross-host report that did not count (blocked, no report, refused, or asking), an edition the run left in
+// any other phase (a question, waiting, review) and a run fault move it to dropped with any question cleared, so its
+// interests come up again, with feed_result_invalid for a result that came back wrong. Nothing is asked and nothing
+// stays in "Waiting for you" (§6.14 item 20). Then the next batch is relayed.
 func (s *Service) settleFeed(ctx context.Context, res proc.Result, it domain.Item, decl resultDecl) error {
 	run := res.Run
 	faulted := run.State != domain.RunSucceeded
 	sid := ""
+	var remote remoteResult
 	if decl.Remote && !faulted && it.Phase == domain.PhaseOpen {
-		var r remoteResult
 		var err error
-		if it, r, err = s.applyRemote(ctx, run, res, it); err != nil {
+		if it, remote, err = s.applyRemote(ctx, run, res, it, true); err != nil {
 			return err
 		}
-		sid = r.sessionID
+		sid = remote.sessionID
 	}
 	sm, _ := parseSummary(res.Stdout)
 	_ = os.WriteFile(filepath.Join(s.o.RunsDir, run.ID, "output.txt"), outputFile(res), 0o600)
@@ -413,23 +435,53 @@ func (s *Service) settleFeed(ctx context.Context, res proc.Result, it domain.Ite
 		_, err = s.o.Exec.Do(ctx, command.Request{Identity: system, Command: cmd, Input: b})
 		return err
 	}
+	// drop moves the edition to dropped and clears a question the run left on it.
+	drop := func(reason string) error {
+		if it.Phase != domain.PhaseDropped {
+			if err := do("item.transition", map[string]any{"id": it.ID, "to": domain.PhaseDropped, "reason": reason}); err != nil {
+				return err
+			}
+		}
+		if it.Ask != nil {
+			return do("item.update", map[string]any{"id": it.ID, "ask": nil, "reason": "feed editions ask nothing"})
+		}
+		return nil
+	}
+	invalid := func(detail string) error {
+		if err := drop("feed_result_invalid: " + detail); err != nil {
+			return err
+		}
+		return s.feedAlert(ctx, decl.Feed.Instance, domain.NoticeFeedResultInvalid, map[string]string{"detail": detail}, it.ID, true)
+	}
 	var failure string
 	switch {
 	case faulted:
 		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
-		if it.Phase == domain.PhaseOpen {
-			if err := do("item.transition", map[string]any{"id": it.ID, "to": domain.PhaseDropped, "reason": "feed batch: run " + string(run.State)}); err != nil {
+		if it.Phase != domain.PhaseDone {
+			if err := drop("feed batch: run " + string(run.State)); err != nil {
 				return err
 			}
 		}
-	case it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseDone:
-		sp, invalid := checkFeed(it.Spec, decl.Feed.Batch)
-		if invalid != "" {
-			failure = "feed_result_invalid: " + invalid
-			if err := do("item.transition", map[string]any{"id": it.ID, "to": domain.PhaseDropped, "reason": failure}); err != nil {
-				return err
-			}
-			if err := s.feedAlert(ctx, decl.Feed.Instance, domain.NoticeFeedResultInvalid, map[string]string{"detail": invalid}, it.ID, true); err != nil {
+	case remote.failure != "": // the cross-host report did not count: its own reason is kept on the run
+		failure = remote.failure
+		if err := invalid(remote.code); err != nil {
+			return err
+		}
+	case it.Phase == domain.PhaseDropped: // the run dropped it itself
+	case it.Phase != domain.PhaseOpen && it.Phase != domain.PhaseDone: // a question, waiting or review: never a feed result
+		detail := "phase_unexpected"
+		if it.Phase == domain.PhaseNeedsInput {
+			detail = remoteAsked
+		}
+		failure = "feed_result_invalid: " + detail
+		if err := invalid(detail); err != nil {
+			return err
+		}
+	default:
+		sp, bad := checkFeed(it.Spec, decl.Feed.Batch)
+		if bad != "" {
+			failure = "feed_result_invalid: " + bad
+			if err := invalid(bad); err != nil {
 				return err
 			}
 			break
@@ -467,17 +519,25 @@ func (s *Service) settleFeed(ctx context.Context, res proc.Result, it domain.Ite
 	return s.relay(ctx, decl.Feed.Instance, run.ID)
 }
 
-// relay starts the next batch of instance when one settled: never while a batch is in flight, not when nothing is
-// due, and not after feedStopAfter batches in a row without progress today (feed_drain_stopped, once a day; the next
+// relay starts the next batch of instance when one settled: never while a batch is in flight, not when the schedule is
+// paused or deleted, not when nothing is due, and not after feedStopAfter batches in a row without progress today (feed_drain_stopped, once a day; the next
 // scheduled firing starts again).
 func (s *Service) relay(ctx context.Context, inst, runID string) error {
 	now := s.o.Now()
 	var v feedView
-	stopped := false
+	stopped, paused := false, false
 	err := s.o.Store.View(ctx, func(tx *store.Tx) error {
 		in, err := instances.Get(tx, inst)
-		if err != nil {
+		var de *domain.Error
+		switch {
+		case errors.As(err, &de) && de.Code == domain.CodeNotFound:
+			paused = true // the schedule was deleted
+			return nil
+		case err != nil:
 			return err
+		case !in.Enabled:
+			paused = true // the owner paused the feed: no batch after the one in flight
+			return nil
 		}
 		loc := instanceLoc(in.Params)
 		if v, err = readFeed(tx, inst, "", now, loc); err != nil || v.noProgress() < feedStopAfter {
@@ -490,6 +550,8 @@ func (s *Service) relay(ctx context.Context, inst, runID string) error {
 	switch {
 	case err != nil:
 		return err
+	case paused:
+		return nil
 	case v.noProgress() >= feedStopAfter:
 		if stopped {
 			return nil
@@ -528,7 +590,7 @@ type feedArticle struct {
 	WebURL   string   `json:"web_url,omitempty"`
 }
 
-// feedSection lists the articles of editions completed within the brief's window w, at most feedBriefMax: windows of
+// feedSection lists the articles of editions completed within the brief's window w, the newest feedBriefMax: windows of
 // one brief instance do not overlap, so an article is never in two of its briefs.
 func (s *Service) feedSection(ctx context.Context, w window, p briefPlan) (Material, error) {
 	out := []feedArticle{}
@@ -538,6 +600,7 @@ func (s *Service) feedSection(ctx context.Context, w window, p briefPlan) (Mater
 			return err
 		}
 		titles := map[string]string{}
+		var done []edition
 		for _, in := range ins {
 			if in.Pack != feedPackName {
 				continue
@@ -551,19 +614,22 @@ func (s *Service) feedSection(ctx context.Context, w window, p briefPlan) (Mater
 				if e.item.Phase != domain.PhaseDone || !e.item.UpdatedAt.After(w.Since) || e.item.UpdatedAt.After(w.Until) {
 					continue
 				}
-				for _, sec := range e.spec.Sections {
-					if len(out) == feedBriefMax {
-						return nil
-					}
-					if _, ok := titles[sec.Interest]; !ok {
-						if it, err := items.Get(tx, sec.Interest); err == nil {
-							titles[sec.Interest] = it.Title
-						}
-					}
-					out = append(out, feedArticle{Interest: titles[sec.Interest], Title: sec.Title, Links: sec.Sources, WebURL: p.itemURL(e.item.ID)})
-				}
+				done = append(done, e)
 			}
 		}
+		// The newest feedBriefMax articles: editions by completion, latest last, and the tail kept.
+		slices.SortStableFunc(done, func(a, b edition) int { return a.item.UpdatedAt.Compare(b.item.UpdatedAt) })
+		for _, e := range done {
+			for _, sec := range e.spec.Sections {
+				if _, ok := titles[sec.Interest]; !ok {
+					if it, err := items.Get(tx, sec.Interest); err == nil {
+						titles[sec.Interest] = it.Title
+					}
+				}
+				out = append(out, feedArticle{Interest: titles[sec.Interest], Title: sec.Title, Links: sec.Sources, WebURL: p.itemURL(e.item.ID)})
+			}
+		}
+		out = out[max(0, len(out)-feedBriefMax):]
 		return nil
 	})
 	if err != nil {

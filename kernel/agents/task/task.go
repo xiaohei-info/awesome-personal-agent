@@ -754,7 +754,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if decl.Remote && !faulted && it.Phase == domain.PhaseOpen {
 		var r remoteResult
 		var err error
-		if it, r, err = s.applyRemote(ctx, run, res, it); err != nil {
+		if it, r, err = s.applyRemote(ctx, run, res, it, false); err != nil {
 			return err
 		}
 		remote = &r

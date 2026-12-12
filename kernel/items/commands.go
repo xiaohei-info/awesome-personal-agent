@@ -901,7 +901,10 @@ func (s *svc) transition() command.Spec {
 			if leavesPending(cur.Phase, v.To) {
 				as = append(as, authz.ActionAnswerDecision)
 			}
-			if cur.Phase == domain.PhaseNeedsInput && cur.Ask != nil && cur.Ask.PersonOnly() { // 只限本人回答的问题不能绕道转阶段（§14.3）
+			// 只限本人回答的问题不能绕道转阶段（§14.3）。The kernel itself (not a rule, which an Agent may write) may still
+			// drop such an item without answering it: a feed edition that a run left asking is dropped (§7.3).
+			kernelDrop := c.Actor.Type == domain.ActorSystem && c.Actor.Via != domain.ViaRule && v.To == domain.PhaseDropped
+			if cur.Phase == domain.PhaseNeedsInput && cur.Ask != nil && cur.Ask.PersonOnly() && !kernelDrop {
 				as = append([]authz.Action{authz.ActionPersonOnly}, as...)
 			}
 			return as
