@@ -7,7 +7,7 @@ export const PHASE = ["proposed", "open", "waiting", "needs_input", "review", "d
 /** 优先级：kernel/domain/item.go Priority* */
 export const PRIORITY = ["low", "normal", "high", "urgent"] as const;
 /** 事项类型：kernel/domain/item.go Kind*；routine 来自 packs/routine */
-export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round", "flow_turn"] as const;
+export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round", "flow_turn", "interest"] as const;
 /** 等待对象：kernel/domain/item.go Waiting* */
 export const WAITING = ["human", "executor", "external", "time"] as const;
 /** 事项关系：kernel/domain/item.go Rel* */
@@ -144,7 +144,8 @@ export type AskCode = (typeof ASK_CODE)[number];
 export const RUN_FAULT = ["start_failed", "exec_denied", "exec_not_found", "exit_nonzero", "killed", "timeout", "lost", "interrupted", "unreachable"] as const;
 export type RunFault = (typeof RUN_FAULT)[number];
 /** 动作没能完成的类别码：kernel/domain/notice.go NoticeCode（other_alerts 的 notices，设计 §6.14 第 20 条、§15.2）。 */
-export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed"] as const;
+export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed",
+  "feed_drain_stopped", "feed_research_unable", "feed_result_invalid", "interests_unchecked"] as const;
 export type NoticeCode = (typeof NOTICE_CODE)[number];
 /** Rejection reasons: kernel/domain/errors.go Reason* (the reason of error bodies and rejection records): authorization (design §14.3; reauth_required means a Web session has not re-entered the password for a hard-line command), chain depth (§14.9) and another object on the owner's item (§9.4). */
 export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object",
@@ -203,11 +204,11 @@ export const EVENT_INTERNAL = [
 /** 材料 kind（内置写入策略见 kernel/policy/policy.go Default） */
 export const MATERIAL_KIND = ["minutes", "reference", "worknote", "requirement", "design", "guideline"] as const;
 /** 内置能力包：packs/ 下各目录 */
-export const PACK = ["brief", "review", "routine", "flow", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage"] as const;
+export const PACK = ["brief", "review", "routine", "flow", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "feed"] as const;
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "guideline-draft/guideline-check",
+  "routine/scheduled-routine", "guideline-draft/guideline-check", "feed/scheduled-feed",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
 export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result"] as const;

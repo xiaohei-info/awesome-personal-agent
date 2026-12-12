@@ -185,7 +185,8 @@ function ItemList() {
   const replace = (it: Item) => setItems((l) => l && l.map((x) => (x.id === it.id ? it : x)));
   const done = useCircleDone(t.listWhere, replace);
   // 默认不显示已放弃（删除就是转到已放弃）：没选阶段时先去掉；选了「已放弃」就是切出来看。阶段筛选的选项仍数全部，所以「已放弃」始终可选。
-  const hide = (i: Item) => !f.phase && i.phase === "dropped";
+  // Interests are research instructions, not to-dos (§6.3, W30): the default view leaves them out; choosing the kind shows them.
+  const hide = (i: Item) => (!f.phase && i.phase === "dropped") || (!f.kind && i.kind === "interest");
   // Filtering, sorting and the facet counts go over every item: computed once per change of the list or the
   // filters, not on every render (moving the keyboard cursor or opening the peek re-renders the page).
   const fKey = JSON.stringify(f);
