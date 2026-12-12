@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
-import { policyServer, v28Overview } from "../../app/test-policy-server";
+import { V28, policyServer, v28Overview } from "../../app/test-policy-server";
 
 // 设置 › 提醒与推送（设计 v2 §3.1、§5）：只有全局项与一张只读总览。数据取线上 v28 的形状（test-server 的 V28）。
 function mount(fetchImpl: typeof fetch, at = "/settings/notify") {
@@ -40,6 +40,23 @@ describe("设置 › 提醒与推送：全局项与总览", () => {
     await userEvent.click(group.getByRole("radio", { name: "在对话里马上告诉我" }));
     await waitFor(() => expect(s.puts.at(-1)?.body.disturb.delivery.rows.feed_notice).toEqual({ agent: "main", user: "off" }));
     expect(s.puts.at(-1)!.body.disturb.delivery.rows.rule_reminder).toEqual({ agent: "main", user: "off" });
+  });
+
+  it("总览里资讯日程的两行（结果、没出来）链到资讯页上它的日程卡，而不是定时安排页", async () => {
+    const feed = { id: "ins_f", pack: "feed", params: { schedule: "0 8 * * *" }, enabled: true };
+    const s = policyServer({ v28: true, instances: [...V28.instances, feed] });
+    const overview = v28Overview();
+    overview.rows.push({ key: "instance:ins_f", produced: true, events: 0, pushed: 0 }, { key: "instance_failed:ins_f", produced: true, events: 0, pushed: 0 });
+    mount((async (url: string, init?: RequestInit) =>
+      url === "/v1/settings/notify/overview" ? new Response(JSON.stringify(overview), { status: 200, headers: { "Content-Type": "application/json" } }) : s.impl(url, init)) as unknown as typeof fetch);
+    const o = await screen.findByRole("region", { name: "所有提醒一览" });
+    await waitFor(() => expect(o.querySelector('[data-row="instance:ins_f"]')).not.toBeNull());
+    for (const key of ["instance:ins_f", "instance_failed:ins_f"]) {
+      const link = within(o.querySelector(`[data-row="${key}"]`) as HTMLElement).getByRole("link");
+      expect(link).toHaveAttribute("href", "/feed#reminder-" + key);
+      expect(link).toHaveTextContent("资讯 ›");
+    }
+    expect(within(o.querySelector('[data-row="instance:ins_fe17"]') as HTMLElement).getByRole("link")).toHaveAttribute("href", "/briefs/schedule#reminder-instance:ins_fe17");
   });
 
   it("首屏是暂停所有提醒、默认渠道、安静时段（含临近截止照发）、每天上限；暂停名单与合并窗口收在「更多」；没有矩阵、产生开关、模型判断开关与内核词", async () => {

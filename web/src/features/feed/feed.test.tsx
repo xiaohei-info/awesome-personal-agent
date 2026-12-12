@@ -44,9 +44,9 @@ function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: ty
   }) as unknown as typeof fetch;
 }
 
-function mount(f: typeof fetch) {
+function mount(f: typeof fetch, at = "/feed") {
   sessionStorage.setItem("apa.csrf", "tok-1");
-  return render(<MemoryRouter initialEntries={["/feed"]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[at]}><App features={[feature]} fetchImpl={withSession(f)} /></MemoryRouter>);
 }
 
 beforeEach(() => sessionStorage.clear());
@@ -87,5 +87,15 @@ describe("资讯页", () => {
     const line = await screen.findByLabelText(/资讯通知|Feed notices/);
     expect(line).toHaveAttribute("data-notice-choice", "off");
     expect(within(line).getByRole("link")).toHaveAttribute("href", "/settings/notify#reminder-feed_notice");
+  });
+
+  it("从提醒总览带着日程实例行的锚点进来时日程卡展开，直接进来时收着", async () => {
+    const p = policyServer({ instances: [{ id: "ins_f", pack: "feed", params: { schedule: "0 8 * * *" }, enabled: true }] });
+    for (const [at, open] of [["/feed#reminder-instance_failed:ins_f", true], ["/feed#reminder-instance:ins_f", true], ["/feed", false]] as const) {
+      const { container, unmount } = mount(server(true, [], [], p.impl), at);
+      await waitFor(() => expect(container.querySelector('[data-reminder="instance:ins_f"]')).not.toBeNull());
+      expect(container.querySelector("details.panel")!.hasAttribute("open")).toBe(open);
+      unmount();
+    }
   });
 });

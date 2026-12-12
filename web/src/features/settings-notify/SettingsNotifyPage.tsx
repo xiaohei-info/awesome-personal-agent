@@ -322,9 +322,14 @@ function useRowLabel(): (key: string) => string {
 function OverviewTable() {
   const t = useT(strings);
   const r = useT(rstrings);
-  const { overview, state, channels } = useReminderScope();
+  const { overview, state, channels, instances } = useReminderScope();
   const label = useRowLabel();
   if (!overview) return null;
+  // The feed schedule is not on the Schedules page: its two instance rows are edited on its card on the Feed page.
+  const feedInstance = (key: string) => {
+    const m = /^instance(_failed)?:(.+)$/.exec(key);
+    return !!m && instances.find((i) => i.id === m[2])?.pack === "feed";
+  };
   const m = state.disturb.delivery as Delivery;
   const def = m.default_channel ? channels.plain[m.default_channel] ?? r.goneChannel : r.noDefault;
   const text = (key: string, c: Choice) => {
@@ -343,12 +348,13 @@ function OverviewTable() {
         <tbody>
           {rows.map((x) => {
             const home = EDITORS[kindOf(x.key)];
+            const feed = feedInstance(x.key);
             return (
               <tr key={x.key} className={x.c === "off" || x.c === null ? "sub" : undefined} data-row={x.key}>
                 <td>{label(x.key)}</td>
                 <td>{x.c ? text(x.key, x.c) : r.preview.blocked[x.blocked!]}</td>
                 <td><RowPreview k={x.key} /></td>
-                <td><Link to={HOME_PATH[home] + "#reminder-" + x.key}>{t.homes[home]} ›</Link></td>
+                <td><Link to={(feed ? "/feed" : HOME_PATH[home]) + "#reminder-" + x.key}>{feed ? t.feedPage : t.homes[home]} ›</Link></td>
               </tr>
             );
           })}

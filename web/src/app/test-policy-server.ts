@@ -66,7 +66,7 @@ export function deriveDelivery(d: Record<string, any>, packs: Record<string, str
     source_failing: pushRoute("source_failing"), run_failed: pushRoute("run_failed"), new_proposals: pushRoute("new_proposals"), health: conv(routes.health),
   };
   for (const r of ["agent_answered", "overdue", "followup", "stale", "rule_reminder", "source_alert", "feed_notice"]) rows[r] = from("reminder", conv);
-  for (const t of ["brief", "review", "routine"]) { rows["task_result:" + t] = result(t, pushTask(t)); rows["task_failed:" + t] = failed(pushTask(t)); }
+  for (const t of ["brief", "review", "routine", "feed"]) { rows["task_result:" + t] = result(t, pushTask(t)); rows["task_failed:" + t] = failed(pushTask(t)); }
   for (const [id, on] of Object.entries((pr.instance_push ?? {}) as Record<string, boolean>)) if (packs[id]) { rows["instance:" + id] = result(packs[id], on); rows["instance_failed:" + id] = failed(on); }
   return { default_channel: def, rows };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ErrorBoundary, LongText, Skeleton, EmptyState } from "../../app/ui";
 import { useSession } from "../../app/session";
 import { PageHead } from "../../app/page";
@@ -56,6 +56,8 @@ export function FeedPage() {
   const [title, setTitle] = useState("");
   const [focus, setFocus] = useState("");
   const [avoid, setAvoid] = useState("");
+  // Arriving from the reminders overview on one of the schedule's instance rows opens its card.
+  const fromReminder = /^#reminder-instance(_failed)?:/.test(useLocation().hash);
 
   const load = useCallback(async () => {
     try {
@@ -113,7 +115,7 @@ export function FeedPage() {
       {inst ? (
         <ErrorBoundary>
           <ReminderScope instances={[inst]}>
-            <ScheduleCard i={inst} fallback={fallback} agentReady={agentReady} noProjects onChange={setInst}
+            <ScheduleCard i={inst} fallback={fallback} agentReady={agentReady} open={fromReminder} noProjects onChange={setInst}
               note={<p className="sub" role="note">{t.safety}</p>} />
             <NoticeChoice />
           </ReminderScope>
