@@ -87,6 +87,12 @@ func (g Group) Grave() bool {
 // OnCard 报告组 g 是否是权限卡上的一组（只有本人与系统内部不在卡上）。
 func (g Group) OnCard() bool { return g != "" && g != GroupOwner && g != GroupInternal }
 
+// needsWebReauth reports whether a Web owner session must have entered the password within the reauth window.
+// Grave groups and owner-only actions require it, except routine GroupAgents actions explicitly marked NoWebReauth.
+func needsWebReauth(r Request) bool {
+	return r.Group.Grave() && !(r.NoWebReauth && r.Group == GroupAgents)
+}
+
 // Object 是动作的对象。全部字段来自账本或内核，不来自调用方。
 type Object struct {
 	ID       string
@@ -119,6 +125,9 @@ type Request struct {
 	Object Object
 	// Fresh：Web 会话刚再输过一次口令（后果较大的组与只有本人的事要求，§14.3）。只由内核的会话层给出。
 	Fresh bool
+	// NoWebReauth exempts a routine GroupAgents action from the Web 10-minute password re-entry gate (§14.3).
+	// Agent permission cards (GroupAgents), system callers, and all other grave/owner-only groups are unaffected.
+	NoWebReauth bool
 	// Agent 与 Card：调用者所属的 Agent（内核记录的凭据归属或运行记录）与它的权限卡；没有归属时为默认卡。
 	Agent   string
 	Card    policy.Card
@@ -208,9 +217,9 @@ func Decide(p policy.Policy, r Request) Decision {
 		return reject(domain.CodeInvalidRequest, "", "command has no group", "report this as a kernel bug", "")
 	}
 	web, system := r.Level == LevelWeb, r.Actor.Type == domain.ActorSystem
-	// 1 只有本人与后果较大的组：Web 本人须刚输过口令；规则与时钟做不了；Agent 做只有本人的事一律 20，任何设置都开放不了。
+	// 1 只有本人与后果较大的组：Web 本人须刚输过口令（显式豁免的日常 GroupAgents 配置除外）；规则与时钟做不了；Agent 做只有本人的事一律 20，任何设置都开放不了。
 	switch {
-	case web && r.Group.Grave() && !r.Fresh:
+	case web && needsWebReauth(r) && !r.Fresh:
 		return reject(domain.CodeReauthRequired, domain.ReasonReauthRequired, "this action needs the password entered again",
 			"enter the password again and retry", "")
 	case !web && (r.Group == GroupOwner || system && r.Group.Grave()):

@@ -665,3 +665,23 @@ func TestInboxProtectionsAndResolveOrInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHighRiskProjectCommandsRequireWebReauth(t *testing.T) {
+	e := setup(t)
+	id := e.create(t, "p")
+	staleWeb := command.Trusted{Actor: owner.Actor, Level: authz.LevelWeb, Fresh: false}
+	for _, tc := range []struct {
+		cmd string
+		in  any
+	}{
+		{"project.allowed_executors.set", map[string]any{"id": id, "executors": []string{"exec_1"}}},
+		{"project.repo.add", map[string]any{"id": id, "remote": "https://git.example/a/b"}},
+		{"project.repo.remove", map[string]any{"id": id, "remote": "https://git.example/a/b"}},
+	} {
+		_, err := e.do(t, staleWeb, tc.cmd, tc.in)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeReauthRequired {
+			t.Fatalf("stale web %s: want reauth_required, got %v", tc.cmd, err)
+		}
+	}
+}

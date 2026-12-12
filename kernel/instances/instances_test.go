@@ -38,6 +38,7 @@ instance_params:
   properties:
     schedule: {type: string}
     projects: {type: array, items: {type: string}}
+    executor: {type: string}
 clock_rules:
   - id: scheduled-brief
     type: recur
@@ -404,4 +405,74 @@ func exitOf(err error) int {
 		return de.ExitCode()
 	}
 	return -1
+}
+
+// Switching params.executor on a schedule skips Web 10-minute password re-entry for the owner,
+// while still requiring GroupAgents on an Agent's permission card.
+func TestInstanceExecutorSkipsWebReauthButKeepsAgentCard(t *testing.T) {
+	e := setup(t)
+	staleWeb := command.Trusted{Actor: owner.Actor, Level: authz.LevelWeb, Fresh: false}
+	delegate := command.Trusted{
+		Actor:             domain.Actor{Type: domain.ActorAgent, Principal: "a", Via: domain.ViaCLI},
+		Level:             authz.LevelDelegate,
+		CredentialAgentID: "agent_a",
+	}
+
+	// (a) Web non-Fresh can create and update an instance with params.executor without reauth.
+	res, err := e.do(staleWeb, "instance.create", map[string]any{
+		"pack":   "brief",
+		"params": json.RawMessage(`{"schedule":"24h","executor":"exec_1"}`),
+	})
+	if err != nil {
+		t.Fatalf("stale web instance.create with executor: %v", err)
+	}
+	var out struct{ ID string }
+	_ = json.Unmarshal(res.Value, &out)
+	if _, err := e.do(staleWeb, "instance.update", map[string]any{
+		"id":     out.ID,
+		"params": json.RawMessage(`{"schedule":"24h","executor":"exec_2"}`),
+	}); err != nil {
+		t.Fatalf("stale web instance.update with executor: %v", err)
+	}
+
+	// (c) Agent with GroupRules only (without GroupAgents) is still blocked with tier_closed (agents).
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error {
+			p.AgentCards["agent_a"] = policy.DefaultCard().With(policy.GroupRules)
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cmd string
+		in  any
+	}{
+		{"instance.create", map[string]any{"pack": "brief", "params": json.RawMessage(`{"schedule":"24h","executor":"exec_3"}`)}},
+		{"instance.update", map[string]any{"id": out.ID, "params": json.RawMessage(`{"schedule":"24h","executor":"exec_3"}`)}},
+	} {
+		_, err := e.do(delegate, tc.cmd, tc.in)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeTierClosed || de.Group != string(authz.GroupAgents) {
+			t.Fatalf("agent without GroupAgents on %s: want tier_closed (agents), got %v", tc.cmd, err)
+		}
+	}
+
+	// Opening GroupAgents allows the Agent to switch params.executor.
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "test", func(p *policy.Policy) error {
+			p.AgentCards["agent_a"] = policy.DefaultCard().With(policy.GroupRules, policy.GroupAgents)
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.do(delegate, "instance.update", map[string]any{
+		"id":     out.ID,
+		"params": json.RawMessage(`{"schedule":"24h","executor":"exec_3"}`),
+	}); err != nil {
+		t.Fatalf("agent with GroupAgents on instance.update: %v", err)
+	}
 }

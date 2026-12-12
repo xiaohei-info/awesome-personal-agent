@@ -35,15 +35,21 @@ const maskedKey = "***"
 
 // section 是策略文档的一个顶层段。get 取出用于响应，set 严格解码请求体并替换该段。
 type section struct {
-	key   string
-	group authz.Group // 该段属于哪一组（§14.3）；同一次 PUT 改到的每一组都要开放
-	page  string      // 该段所在的 Web 设置页，拒绝时 web_url 落在这里
-	get   func(*kpolicy.Policy) any
+	key         string
+	group       authz.Group // 该段属于哪一组（§14.3）；同一次 PUT 改到的每一组都要开放
+	noWebReauth bool        // exempt a routine GroupAgents section from the Web 10-minute password re-entry gate (§14.3)
+	page        string      // 该段所在的 Web 设置页，拒绝时 web_url 落在这里
+	get         func(*kpolicy.Policy) any
 	// view 非空时代替 get：响应要读账本里别的数据（在读策略的同一事务里）。
 	view func(*store.Tx, *kpolicy.Policy) (any, error)
 	set  func(*kpolicy.Policy, json.RawMessage) error
 	// setTx 非空时代替 set：写入要读账本里别的数据（在写策略的同一事务里）。
 	setTx func(*store.Tx, *kpolicy.Policy, json.RawMessage) error
+}
+
+func (s section) withoutWebReauth() section {
+	s.noWebReauth = true
+	return s
 }
 
 func strictDecode(raw json.RawMessage, v any) error {
@@ -174,9 +180,9 @@ var (
 	policySections = []section{
 		disturbSection,
 		sect("background_run_timeout_sec", rules, "/settings/agents", func(p *kpolicy.Policy) *int { return &p.BackgroundRunTimeoutSec }),
-		sect("background_persona", agents, "/settings/agents", func(p *kpolicy.Policy) *bool { return &p.BackgroundPersona }),
+		sect("background_persona", agents, "/settings/agents", func(p *kpolicy.Policy) *bool { return &p.BackgroundPersona }).withoutWebReauth(),
 		// 响应里总是补全默认值后的设置，Web 据此显示"当前默认"。
-		{key: "thinking", group: agents, page: "/settings/agents",
+		{key: "thinking", group: agents, noWebReauth: true, page: "/settings/agents",
 			get: func(p *kpolicy.Policy) any { return p.Thinking.Effective() },
 			set: func(p *kpolicy.Policy, raw json.RawMessage) error {
 				var v kpolicy.Thinking
@@ -189,12 +195,12 @@ var (
 		sect("channels", rules, "/settings/channels", func(p *kpolicy.Policy) *map[string]kpolicy.Channel { return &p.Channels }),
 		sect("limits", rules, "/settings/agents", func(p *kpolicy.Policy) *kpolicy.Limits { return &p.Limits }),
 		// 分工与规则固定的执行者（§13.6）：取值是执行者 id，空串表示不选；不在名录里的到拉起时按拉不起报原因。
-		sect("default_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.DefaultExecutor }),
-		sect("main_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainExecutor }),
-		sect("main_session_id", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainSessionID }),
-		sect("rule_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]string { return &p.RuleExecutor }),
+		sect("default_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.DefaultExecutor }).withoutWebReauth(),
+		sect("main_executor", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainExecutor }).withoutWebReauth(),
+		sect("main_session_id", agents, "/executors", func(p *kpolicy.Policy) *string { return &p.MainSessionID }).withoutWebReauth(),
+		sect("rule_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]string { return &p.RuleExecutor }).withoutWebReauth(),
 		// Playbook roles → executor pools (an id or an ordered list, W29, §6.17); a project's role_executor overrides it.
-		sect("role_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]domain.ExecutorPool { return &p.RoleExecutor }),
+		sect("role_executor", agents, "/executors", func(p *kpolicy.Policy) *map[string]domain.ExecutorPool { return &p.RoleExecutor }).withoutWebReauth(),
 		{key: "main_session_launch", group: agents, page: "/settings/agents",
 			get: func(p *kpolicy.Policy) any { return p.MainSessionLaunch },
 			set: func(p *kpolicy.Policy, raw json.RawMessage) error {
@@ -235,7 +241,7 @@ var (
 
 // sourcePipelineSections 是设置 › 来源处理（§9.3，取代原合并设置）：执行者、队列参数与可调的判据、本人身份和处理说明。
 var sourcePipelineSections = []section{
-	{key: "source_pipeline", group: agents, page: "/settings/source-pipeline",
+	{key: "source_pipeline", group: agents, noWebReauth: true, page: "/settings/source-pipeline",
 		get: func(p *kpolicy.Policy) any { return p.SourcePipeline },
 		set: func(p *kpolicy.Policy, raw json.RawMessage) error {
 			var v kpolicy.SourcePipeline
@@ -282,7 +288,7 @@ var interestsSections = []section{
 // dailyReviewSections is the built-in daily conversation review settings route (§9.3, Schedules page):
 // executor, start time (at), pause, and custom prompt (no batch-size cap).
 var dailyReviewSections = []section{
-	sect("daily_review", agents, "/briefs/schedule", func(p *kpolicy.Policy) *kpolicy.DailyReview { return &p.DailyReview }),
+	sect("daily_review", agents, "/briefs/schedule", func(p *kpolicy.Policy) *kpolicy.DailyReview { return &p.DailyReview }).withoutWebReauth(),
 }
 
 // injectionSections 是设置 › 给 Agent 的说明（§11.6，决定 113）：常驻说明的自定义全文（空为跟随内置，改 Agent 每个新会话
@@ -586,8 +592,8 @@ func viewOnly(st *store.Store, r *http.Request, p *core.Principal) error {
 }
 
 // Authorize 判一次不走命令管线的设置读写（§14.3），见 core.Authorize。
-func Authorize(st *store.Store, r *http.Request, p *core.Principal, group authz.Group, page, object string) (*domain.Basis, error) {
-	return core.Authorize(st, r, p, group, page, object)
+func Authorize(st *store.Store, r *http.Request, p *core.Principal, group authz.Group, page, object string, opts ...core.AuthOption) (*domain.Basis, error) {
+	return core.Authorize(st, r, p, group, page, object, opts...)
 }
 
 // visible 返回 secs 里调用者的权限卡开放了的段；一段都没有时按第一段的组拒绝并留痕一次。
@@ -616,7 +622,14 @@ func visible(st *store.Store, r *http.Request, p *core.Principal, secs []section
 }
 
 // authorizeAll 判一组段改到的每一组（去重，按段的顺序），返回第一组的依据；任何一组被拒即整体拒绝。
+// A group skips Web reauth only when every touched section in that group has noWebReauth set.
 func authorizeAll(st *store.Store, r *http.Request, p *core.Principal, secs []section, object string) (*domain.Basis, error) {
+	needsReauth := map[authz.Group]bool{}
+	for _, s := range secs {
+		if !s.noWebReauth {
+			needsReauth[s.group] = true
+		}
+	}
 	var basis *domain.Basis
 	seen := map[authz.Group]bool{}
 	for _, s := range secs {
@@ -624,7 +637,11 @@ func authorizeAll(st *store.Store, r *http.Request, p *core.Principal, secs []se
 			continue
 		}
 		seen[s.group] = true
-		b, err := Authorize(st, r, p, s.group, s.page, object)
+		var opts []core.AuthOption
+		if !needsReauth[s.group] {
+			opts = append(opts, core.WithoutWebReauth())
+		}
+		b, err := Authorize(st, r, p, s.group, s.page, object, opts...)
 		if err != nil {
 			return nil, err
 		}

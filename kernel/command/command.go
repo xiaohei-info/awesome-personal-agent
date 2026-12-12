@@ -240,6 +240,9 @@ type Spec struct {
 	Group authz.Group
 	// GroupFor 非空时取代 Group：按状态变化归组（如离开"建议"是替我拍板）；只据账本与输入得出。
 	GroupFor func(tx *store.Tx, c Caller, o authz.Object, in json.RawMessage) (authz.Group, error)
+	// NoWebReauth exempts a routine GroupAgents command from the Web 10-minute password re-entry gate (§14.3);
+	// Agent permission cards and non-GroupAgents groups are unaffected.
+	NoWebReauth bool
 	// Page 是这个动作所在的 Web 页面（如 /settings/agents），被拒时作为本人直接做这件事的链接返回。
 	Page string
 	// PageFor 非空时取代 Page：按输入或对象给出所在的 Web 页面；只据账本与输入得出。
@@ -386,7 +389,8 @@ func (x *Executor) Allowed(tx *store.Tx, c Caller, name string, input json.RawMe
 	page := resolvePage(spec, tx, obj, input)
 	for _, act := range actions {
 		ar := authz.Request{Actor: c.Actor, Level: c.Level, Action: act, Group: group, Object: obj, Fresh: c.Fresh,
-			Agent: agent, Card: pol.Card(agent), Now: x.now(), Page: page}
+			NoWebReauth: spec.NoWebReauth,
+			Agent:       agent, Card: pol.Card(agent), Now: x.now(), Page: page}
 		if d := authz.Decide(pol, ar); d.Err != nil {
 			return d.Err
 		}
@@ -671,7 +675,8 @@ func (x *Executor) pipeline(tx *store.Tx, spec Spec, req Request, tr *trace) (Re
 	page := resolvePage(spec, tx, obj, req.Input)
 	for _, act := range actions {
 		ar := authz.Request{Actor: caller.Actor, Level: caller.Level, Action: act, Group: group, Object: obj, Fresh: caller.Fresh,
-			Agent: agent, Card: card, Now: now, Owner: req.Owner, WebURL: webURL, Page: page, Channel: channel, Sender: sender}
+			NoWebReauth: spec.NoWebReauth,
+			Agent:       agent, Card: card, Now: now, Owner: req.Owner, WebURL: webURL, Page: page, Channel: channel, Sender: sender}
 		d := authz.Decide(pol, ar)
 		if d.Err == nil {
 			continue
