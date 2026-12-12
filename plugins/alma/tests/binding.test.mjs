@@ -52,20 +52,24 @@ test("checkToolAccess enforces read/edit/full tiers per thread", () => {
     assert.equal(allowed("th_read", "plugin--apa-alma--apa_item_update"), true);
     assert.equal(allowed("th_read", "AttemptCompletion"), true);
     for (const tool of ["Bash", "Write", "Edit", "Task", "Read", "Glob", "Grep", "MultiEdit", "run_script", "send_file",
-      "Skill", "WebFetch", "BrowserOpen", "iab_goto", "ChromeRelayClick", "mcp__fs__read", "plugin--other--tool",
+      "Skill", "WebSearch", "WebFetch", "BrowserOpen", "iab_goto", "ChromeRelayClick", "mcp__fs__read", "plugin--other--tool",
       "apa_item_update", "plugin--apa-alma--apa_declare_headless", "SomeFutureTool"]) {
       assert.equal(allowed("th_read", tool), false, `read tier must refuse ${tool}`);
     }
 
-    // Edit & full add files and terminal, nothing else
+    // Edit adds files and terminal; full additionally allows built-in web tools (WebSearch, WebFetch)
     for (const thread of ["th_edit", "th_full"]) {
       for (const tool of ["Bash", "Write", "Edit", "Read", "Glob", "Grep", "plugin--apa-alma--apa_report"]) {
         assert.equal(allowed(thread, tool), true, `${thread} must allow ${tool}`);
       }
-      for (const tool of ["send_file", "mcp__fs__read", "Task", "Skill", "BrowserOpen", "plugin--other--tool",
-        "plugin--apa-alma--apa_declare_headless"]) {
+      for (const tool of ["send_file", "mcp__fs__read", "Task", "Skill", "BrowserOpen", "ChromeRelayClick",
+        "plugin--other--tool", "plugin--apa-alma--apa_declare_headless"]) {
         assert.equal(allowed(thread, tool), false, `${thread} must refuse ${tool}`);
       }
+    }
+    for (const tool of ["WebSearch", "WebFetch"]) {
+      assert.equal(allowed("th_edit", tool), false, `edit tier must refuse ${tool}`);
+      assert.equal(allowed("th_full", tool), true, `full tier must allow ${tool}`);
     }
 
     // A caller with no thread is refused while any run is bound; an ordinary chat allows all tools

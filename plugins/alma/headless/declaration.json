@@ -27,7 +27,7 @@
     "tools": {
       "read": [{"zh": "APA", "en": "APA"}],
       "edit": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}],
-      "full": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}]
+      "full": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}, {"zh": "联网", "en": "Web"}]
     },
     "tool_notes": {"full": {"zh": "不再逐项问你", "en": "Stops asking you each time"}},
     "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75]},
