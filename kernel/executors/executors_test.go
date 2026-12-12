@@ -959,3 +959,23 @@ func TestKeyActsUnattendedWhileItsAgentHasALiveRun(t *testing.T) {
 		t.Fatalf("after the runs ended the key is attended again: %+v", c)
 	}
 }
+
+func TestExecutorCommandsRequireWebReauth(t *testing.T) {
+	e := setup(t)
+	staleWeb := command.Trusted{Actor: owner.Actor, Level: authz.LevelWeb, Fresh: false}
+	for _, tc := range []struct {
+		cmd string
+		in  any
+	}{
+		{"executor.put", Executor{ID: "me", Kind: KindHuman}},
+		{"executor.remove", map[string]any{"id": "ex1"}},
+		{"executor.disable", map[string]any{"harness": "acme"}},
+		{"executor.enable", map[string]any{"harness": "acme"}},
+	} {
+		_, err := e.do(staleWeb, tc.cmd, tc.in)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeReauthRequired {
+			t.Fatalf("stale web %s: want reauth_required, got %v", tc.cmd, err)
+		}
+	}
+}

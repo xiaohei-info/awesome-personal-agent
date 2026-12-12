@@ -192,3 +192,47 @@ func TestRejectionEventCoversTheThreeReasons(t *testing.T) {
 		t.Fatal("reauth_required is not a rejection")
 	}
 }
+
+// NoWebReauth decouples routine GroupAgents actions from Web 10-minute password re-entry without
+// relaxing Agent permission cards, system callers, or any non-GroupAgents grave/owner-only group.
+func TestNoWebReauthOnlyExemptsRoutineGroupAgents(t *testing.T) {
+	p := policy.Default()
+
+	// Routine GroupAgents: Web non-Fresh passes; Agent without GroupAgents is still rejected with 23;
+	// Agent with GroupAgents passes; system is still rejected with 20 (hard_line).
+	wRoutine := req(LevelWeb, web, ActionChangeSettings, GroupAgents, policy.Card{})
+	wRoutine.NoWebReauth = true
+	if d := Decide(p, wRoutine); d.Err != nil {
+		t.Fatalf("web non-fresh on routine GroupAgents: want allow, got %+v", d.Err)
+	}
+	aClosed := req(LevelDelegate, agent, ActionChangeSettings, GroupAgents, policy.DefaultCard().With(policy.GroupRules))
+	aClosed.NoWebReauth = true
+	if d := Decide(p, aClosed); code(d) != domain.CodeTierClosed || d.ExitCode() != domain.ExitTierClosed || d.Err.Group != string(GroupAgents) {
+		t.Fatalf("agent without GroupAgents on routine GroupAgents: want 23 tier_closed (agents), got %+v", d.Err)
+	}
+	aOpen := req(LevelDelegate, agent, ActionChangeSettings, GroupAgents, open)
+	aOpen.NoWebReauth = true
+	if d := Decide(p, aOpen); d.Err != nil {
+		t.Fatalf("agent with GroupAgents on routine GroupAgents: want allow, got %+v", d.Err)
+	}
+	sRoutine := req(LevelDelegate, system, ActionChangeSettings, GroupAgents, open)
+	sRoutine.NoWebReauth = true
+	if d := Decide(p, sRoutine); code(d) != domain.CodeWebOnly || d.Err.Reason != domain.ReasonHardLine {
+		t.Fatalf("system on routine GroupAgents: want hard_line, got %+v", d.Err)
+	}
+
+	// Default GroupAgents (NoWebReauth=false): Web non-Fresh still requires reauth.
+	wHighRisk := req(LevelWeb, web, ActionChangeSettings, GroupAgents, policy.Card{})
+	if d := Decide(p, wHighRisk); code(d) != domain.CodeReauthRequired || d.ExitCode() != domain.ExitWebOnly {
+		t.Fatalf("web non-fresh on high-risk GroupAgents: want reauth_required, got %+v", d.Err)
+	}
+
+	// Non-GroupAgents grave/owner-only groups can never be exempted even if NoWebReauth is set.
+	for _, g := range []Group{GroupOwner, GroupPurge, GroupConnect, GroupOutbound, GroupChannels} {
+		w := req(LevelWeb, web, ActionChangeSettings, g, policy.Card{})
+		w.NoWebReauth = true
+		if d := Decide(p, w); code(d) != domain.CodeReauthRequired || d.ExitCode() != domain.ExitWebOnly {
+			t.Fatalf("web non-fresh on %s with NoWebReauth: want reauth_required, got %+v", g, d.Err)
+		}
+	}
+}

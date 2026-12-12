@@ -309,7 +309,8 @@ func existing(tx *store.Tx, id string) (authz.Object, error) {
 	return authz.Object{ID: id}, nil
 }
 
-// agentTier：安排的新建与修改是 3a（改日常）；改了参数里的 executor（后台由谁干）是 3b（§14.3）。
+// agentTier：安排的新建与修改是 3a（改日常）；改了参数里的 executor（后台由谁干）归 GroupAgents（§14.3），
+// Agent 侧照常按 GroupAgents 权限卡拦截，Web 本人由 Spec.NoWebReauth 豁免 10 分钟口令重验。
 func agentTier(tx *store.Tx, _ command.Caller, obj authz.Object, raw json.RawMessage) (authz.Group, error) {
 	var change struct {
 		ID     string
@@ -348,7 +349,7 @@ func (s *svc) create() command.Spec {
 	instance := func(id string, v createIn) Instance {
 		return Instance{ID: id, Pack: v.Pack, Project: v.Project, Params: v.Params, Enabled: v.Enabled == nil || *v.Enabled}
 	}
-	return command.Spec{Name: "instance.create", Action: authz.ActionManageSource, Group: authz.GroupRules, GroupFor: agentTier, Page: "/briefs/schedule",
+	return command.Spec{Name: "instance.create", Action: authz.ActionManageSource, Group: authz.GroupRules, GroupFor: agentTier, NoWebReauth: true, Page: "/briefs/schedule",
 		Object: func(_ *store.Tx, raw json.RawMessage) (authz.Object, error) {
 			if _, err := parse(raw); err != nil {
 				return authz.Object{}, err
@@ -400,7 +401,7 @@ func (s *svc) update() command.Spec {
 		}
 		return in, nil
 	}
-	return command.Spec{Name: "instance.update", Action: authz.ActionManageSource, Group: authz.GroupRules, GroupFor: agentTier, Page: "/briefs/schedule",
+	return command.Spec{Name: "instance.update", Action: authz.ActionManageSource, Group: authz.GroupRules, GroupFor: agentTier, NoWebReauth: true, Page: "/briefs/schedule",
 		Object: func(tx *store.Tx, raw json.RawMessage) (authz.Object, error) {
 			v, err := parse(raw)
 			if err != nil {
