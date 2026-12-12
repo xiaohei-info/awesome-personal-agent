@@ -12,6 +12,9 @@
 //	             再用 STUB_HARNESS_APA 指向的 apa 把 {period, sections} 写回提示词里的事项（或 STUB_HARNESS_ITEM）；
 //	             每段资料一节，title 取段名、body 列条目标题，空段写“无”
 //	brief-period 同 brief，但只写回 period（模拟结果字段没写全）
+//	feed         feed research (§7.3): reads the interests material, saves the run's files as brief does, and writes
+//	             {checked, sections, unable, notice} back to the edition; feed-unable puts every interest in unable,
+//	             feed-invalid cites a non-http link (the result check fails); see writeFeed
 //
 // receipt 模式的附加开关（都不设时行为与旧版一致）：
 //
@@ -103,6 +106,13 @@ func Run(args, env []string, dir string, stdout io.Writer) int {
 		return 0
 	case "brief", "brief-period":
 		if err := writeBrief(e, env, args, dir, mode == "brief-period"); err != nil {
+			fmt.Fprintln(os.Stderr, "stub-harness:", err)
+			return 3
+		}
+		summary()
+		return 0
+	case "feed", "feed-unable", "feed-invalid":
+		if err := writeFeed(e, env, args, dir, mode); err != nil {
 			fmt.Fprintln(os.Stderr, "stub-harness:", err)
 			return 3
 		}
