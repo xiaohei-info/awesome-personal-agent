@@ -286,12 +286,17 @@ func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blo
 	b.WriteString(domain.T("\n\n## 新近反复出现的来源主题（仅元信息，请用 `apa source event <id>` 读样本）\n",
 		"\n\n## Topics newly recurring in the sources (metadata only; read samples with `apa source event <id>`)\n"))
 	for i, g := range groups {
-		ids := make([]string, 0, discoverySample)
-		for j := len(g.evs) - 1; j >= 0 && len(ids) < discoverySample; j-- {
-			ids = append(ids, g.evs[j].ID)
+		first, last := g.evs[0].OccurredAt, g.evs[0].OccurredAt
+		for _, e := range g.evs[1:] {
+			if e.OccurredAt.Before(first) {
+				first = e.OccurredAt
+			}
+			if e.OccurredAt.After(last) {
+				last = e.OccurredAt
+			}
 		}
 		fmt.Fprintf(&b, "%d. key=%s | events=%d | days=%d | first=%s | last=%s | samples=%s\n", i+1, g.key, len(g.evs), g.days,
-			g.evs[0].OccurredAt.UTC().Format(time.RFC3339), g.evs[len(g.evs)-1].OccurredAt.UTC().Format(time.RFC3339), strings.Join(ids, ", "))
+			first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339), strings.Join(samples(g.evs), ", "))
 	}
 	b.WriteString(domain.T("\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n## Existing interests (do not propose the same title in any phase)\n"))
 	if len(ins) == 0 {
@@ -311,11 +316,38 @@ func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blo
 	return b.String()
 }
 
+// samples are the sample event ids of a group, newest first: the newest event, then the newest one on another local day,
+// then the newest of the rest, up to discoverySample. Citing them is then enough for Evidence (overCount events on
+// overDays days) even when all but one of the group's events fall on the same day.
+func samples(evs []runner.HandledEvent) []string {
+	newest := len(evs) - 1
+	picked := []int{newest}
+	for j := newest - 1; j >= 0; j-- {
+		if localDay(evs[j].OccurredAt) != localDay(evs[newest].OccurredAt) {
+			picked = append(picked, j)
+			break
+		}
+	}
+	for j := newest - 1; j >= 0 && len(picked) < discoverySample; j-- {
+		if !slices.Contains(picked, j) {
+			picked = append(picked, j)
+		}
+	}
+	slices.SortFunc(picked, func(a, b int) int { return b - a })
+	ids := make([]string, len(picked))
+	for i, j := range picked {
+		ids[i] = evs[j].ID
+	}
+	return ids
+}
+
 // tickDiscoveryLocked runs today's discovery check once the daily review's start time has passed (§9.3). The check is
 // made once per start time (s.discovered, in memory: a restart checks once more); a run starts only when the feed and
 // discovery are on, none is in flight or has started since the start time, the slots are not full and some group is
-// newly over the line. An executor that cannot start is alerted like the batch's and checked again on the next tick.
-// The caller holds s.batching.
+// newly over the line. The start time is recorded as checked only when the check is done: a run was launched or had
+// started, the slots are full, or no group is newly over the line. While the feed or discovery is off nothing is
+// recorded, so turning them on later the same day still checks; an executor that cannot start is alerted like the
+// batch's, and it and a failed launch are checked again on the next tick. The caller holds s.batching.
 func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	now := s.o.Now()
 	var (
@@ -324,6 +356,8 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 		ins    []items.Interest
 		slots  int
 		target executors.Target
+		off    bool // the feed or discovery is off: nothing is checked, nothing recorded
+		done   bool // a discovery run has already started since the start time
 		wait   bool // checked again on the next tick: a run is in flight, or the executor cannot start
 	)
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
@@ -335,14 +369,21 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 			return nil
 		}
 		on, err := feedOn(tx)
-		if err != nil || !on || !pol.InterestSettings().Discover {
+		if err != nil {
 			return err
+		}
+		if off = !on || !pol.InterestSettings().Discover; off {
+			return nil
 		}
 		if wait, err = proc.InFlight(tx, DiscoveryTarget); err != nil || wait {
 			return err
 		}
-		if n, err := proc.CountTargetSince(tx, DiscoveryTarget, cut); err != nil || n > 0 {
+		n, err := proc.CountTargetSince(tx, DiscoveryTarget, cut)
+		if err != nil {
 			return err
+		}
+		if done = n > 0; done {
+			return nil
 		}
 		id, source := executors.Pick(pol, executors.Selection{Runner: executors.RunnerSourceBatch})
 		if target, err = executors.Resolve(tx, pol, executors.Want{Executor: id, Source: source, Runner: executors.RunnerSourceBatch, Host: s.o.Batch.Host}); err != nil {
@@ -359,16 +400,14 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if cut.Equal(s.discovered) {
+	switch {
+	case cut.Equal(s.discovered), off:
 		return nil
-	}
-	if wait {
-		if target.Reason != "" {
-			return s.alertBlocked(ctx, DiscoveryTarget, target.Reason, now)
-		}
+	case wait && target.Reason != "":
+		return s.alertBlocked(ctx, DiscoveryTarget, target.Reason, now)
+	case wait:
 		return nil
-	}
-	if slots == 0 {
+	case done, slots == 0:
 		s.discovered = cut
 		return nil
 	}
@@ -384,15 +423,19 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	s.discovered = cut
 	if len(groups) == 0 {
+		s.discovered = cut
 		return nil
 	}
 	prompt := buildDiscoveryPrompt(pr.Body, groups, ins, pol.InterestSettings().BlockedTopics, slots)
-	return s.launch(ctx, DiscoveryTarget, executors.RunnerSourceBatch, target, pol, func(tx *store.Tx, runID string) (string, error) {
+	if err := s.launch(ctx, DiscoveryTarget, executors.RunnerSourceBatch, target, pol, func(tx *store.Tx, runID string) (string, error) {
 		who, err := s.ownerSection(tx, pol.SourcePipeline.OwnerIdentity, nil)
 		return prompt + who, err
-	})
+	}); err != nil {
+		return err // not recorded: the next tick checks again
+	}
+	s.discovered = cut
+	return nil
 }
 
 // discover reads the window and returns the groups newly over the line at now for the reading of the executor whose

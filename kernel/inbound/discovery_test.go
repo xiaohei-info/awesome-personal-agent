@@ -450,7 +450,8 @@ func latestOf(t *testing.T, d *discEnv, target string) proc.Record {
 }
 
 // Acceptance 16: events from remind-only, calendar-only and outbound-none sources, ignored and still pending ones (a
-// recording the live reading skips is never disposed) and conversation windows do not enter the window.
+// recording the live reading skips is never disposed), unjudged and expired ones, and conversation windows do not enter
+// the window.
 func TestDiscoveryWindowExclusions(t *testing.T) {
 	d := newDiscEnv(t)
 	for _, src := range []string{"src_remind", "src_cal", "src_none"} {
@@ -475,12 +476,14 @@ func TestDiscoveryWindowExclusions(t *testing.T) {
 		d.handled("i"+n, "src_mail", "mail.received", club, "d", d.day.Add(h), domain.DispositionIgnored)
 		d.handled("p"+n, "src_mail", "mail.received", club, "e", d.day.Add(h), domain.DispositionPending)
 		d.handled("w"+n, "src_mail", domain.ConversationWindow, club, "f", d.day.Add(h), domain.DispositionDigest)
+		d.handled("u"+n, "src_mail", "mail.received", club, "h", d.day.Add(h), domain.DispositionUnjudged)
+		d.handled("x"+n, "src_mail", "mail.received", club, "j", d.day.Add(h), domain.DispositionExpired)
 	}
 	d.tickAt(d.day.Add(53 * time.Hour))
 	if runs := d.runs(); len(runs) != 0 {
 		t.Fatalf("excluded events started a run:\n%s", d.prompt(runs[0]))
 	}
-	for _, p := range []string{"r", "c", "n", "i", "p", "w"} { // and they are no evidence either
+	for _, p := range []string{"r", "c", "n", "i", "p", "w", "u", "x"} { // and they are no evidence either
 		if r, _ := refusal(d.propose(discoveryRun, "Topic "+p, p+"1", p+"2", p+"3")); r != domain.ReasonEvidenceInsufficient {
 			t.Fatalf("evidence from %s: %q", p, r)
 		}
@@ -494,7 +497,7 @@ func TestDiscoveryWindowExclusions(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("the ordinary source's events: %d runs", len(runs))
 	}
-	for _, x := range []string{"r1", "c1", "n1", "i1", "p1", "w1"} {
+	for _, x := range []string{"r1", "c1", "n1", "i1", "p1", "w1", "u1", "x1"} {
 		if strings.Contains(d.prompt(runs[0]), x) {
 			t.Fatalf("excluded event %s is in the prompt:\n%s", x, d.prompt(runs[0]))
 		}
@@ -524,5 +527,128 @@ func TestDiscoveryAlertsWhenExecutorCannotStart(t *testing.T) {
 	d.tickAt(d.now.Add(time.Minute))
 	if n := len(d.runs()); n != 1 {
 		t.Fatalf("the executor is back: %d runs", n)
+	}
+}
+
+// sampleLine is the group line of a discovery prompt with its sample ids, first and last time.
+func sampleLine(t *testing.T, p string) (ids []string, first, last string) {
+	t.Helper()
+	for _, line := range strings.Split(p, "\n") {
+		if !strings.Contains(line, "samples=") {
+			continue
+		}
+		for _, f := range strings.Split(line, " | ") {
+			switch k, v, _ := strings.Cut(f, "="); k {
+			case "first":
+				first = v
+			case "last":
+				last = v
+			case "samples":
+				ids = strings.Split(v, ", ")
+			}
+		}
+		return ids, first, last
+	}
+	t.Fatalf("no group line:\n%s", p)
+	return nil, "", ""
+}
+
+// A group over the line with one event on its first day and the rest on its last day is sampled across both days,
+// so citing the samples passes the evidence check; first and last are the group's earliest and latest occurrence,
+// also when an event is recorded after later ones occurred.
+func TestDiscoverySamplesSpanTwoDays(t *testing.T) {
+	d := newDiscEnv(t)
+	d.mail("ev_old", d.day.Add(9*time.Hour))
+	for i, id := range []string{"ev_a", "ev_b", "ev_c", "ev_d"} {
+		d.mail(id, d.day.Add(time.Duration(33+i)*time.Hour))
+	}
+	// Occurred on the first day before the others, recorded last.
+	d.exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+		occurred_at, correlation_keys, sender, sender_verified, ingested_at, disposition) VALUES ('src_mail', 'ev_late', 'ev_late', 'src_mail', 'r', 'mail.received', 'Training schedule', '', '', '', ?, '[]', ?, 1, ?, 'digest')`,
+		d.day.Add(8*time.Hour).UnixNano(), club, d.day.Add(37*time.Hour).UnixNano())
+	d.tickAt(d.day.Add(53 * time.Hour))
+	runs := d.runs()
+	if len(runs) != 1 {
+		t.Fatalf("%d runs", len(runs))
+	}
+	ids, first, last := sampleLine(t, d.prompt(runs[0]))
+	if want := d.day.Add(8 * time.Hour).UTC().Format(time.RFC3339); first != want {
+		t.Fatalf("first = %s, want %s", first, want)
+	}
+	if want := d.day.Add(36 * time.Hour).UTC().Format(time.RFC3339); last != want {
+		t.Fatalf("last = %s, want %s", last, want)
+	}
+	if len(ids) != 3 || ids[0] != "ev_late" || ids[1] != "ev_d" {
+		t.Fatalf("samples %v: the newest recorded, then the newest on another day", ids)
+	}
+	if err := d.propose(discoveryRun, "Kids football club", ids...); err != nil {
+		t.Fatalf("citing the samples: %v", err)
+	}
+
+	// Without the late one: the first day's only event is sampled beside the newest of the last day.
+	d2 := newDiscEnv(t)
+	d2.mail("ev_old", d2.day.Add(9*time.Hour))
+	for i, id := range []string{"ev_a", "ev_b", "ev_c", "ev_d"} {
+		d2.mail(id, d2.day.Add(time.Duration(33+i)*time.Hour))
+	}
+	d2.tickAt(d2.day.Add(53 * time.Hour))
+	ids, _, _ = sampleLine(t, d2.prompt(d2.runs()[0]))
+	if strings.Join(ids, ",") != "ev_d,ev_c,ev_old" {
+		t.Fatalf("samples %v", ids)
+	}
+	if err := d2.propose(discoveryRun, "Kids football club", ids...); err != nil {
+		t.Fatalf("citing the samples: %v", err)
+	}
+}
+
+// Turning the feed or the discovery switch on later on a day whose start time has passed still checks that day.
+func TestDiscoveryTurnedOnTheSameDay(t *testing.T) {
+	for _, off := range []func(d *discEnv){
+		func(d *discEnv) { d.feed(false) },
+		func(d *discEnv) { setPolicy(t, d.env, func(p *policy.Policy) { p.Interests = &policy.Interests{Discover: false} }) },
+	} {
+		d := newDiscEnv(t)
+		d.mail("ev_1", d.day.Add(9*time.Hour))
+		d.mail("ev_2", d.day.Add(33*time.Hour))
+		d.mail("ev_3", d.day.Add(34*time.Hour))
+		off(d)
+		d.tickAt(d.day.Add(53 * time.Hour)) // 05:00 of day 3, off
+		if n := len(d.runs()); n != 0 {
+			t.Fatalf("off: %d runs", n)
+		}
+		d.feed(true)
+		setPolicy(t, d.env, func(p *policy.Policy) { p.Interests = nil })
+		d.tickAt(d.day.Add(55 * time.Hour)) // 07:00 of day 3, on
+		if n := len(d.runs()); n != 1 {
+			t.Fatalf("turned on the same day: %d runs", n)
+		}
+	}
+}
+
+// A launch that fails is not recorded as checked: the next tick the same day launches the run.
+func TestDiscoveryRetriesAFailedLaunch(t *testing.T) {
+	d := newDiscEnv(t)
+	d.mail("ev_1", d.day.Add(9*time.Hour))
+	d.mail("ev_2", d.day.Add(33*time.Hour))
+	d.mail("ev_3", d.day.Add(34*time.Hour))
+	if err := os.RemoveAll(d.runsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.runsDir, nil, 0o600); err != nil { // the run directory cannot be made
+		t.Fatal(err)
+	}
+	d.now = d.day.Add(53 * time.Hour)
+	if err := d.svc.TickQueue(bg); err == nil {
+		t.Fatal("the launch failed, but the tick reports no error")
+	}
+	if n := len(d.runs()); n != 0 {
+		t.Fatalf("failed launch: %d runs", n)
+	}
+	if err := os.Remove(d.runsDir); err != nil {
+		t.Fatal(err)
+	}
+	d.tickAt(d.now.Add(time.Minute))
+	if n := len(d.runs()); n != 1 {
+		t.Fatalf("after the failed launch: %d runs", n)
 	}
 }
