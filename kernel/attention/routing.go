@@ -138,6 +138,8 @@ func rowOf(tx *store.Tx, h held) (row, error) {
 		return one(policy.RowScheduled)
 	case strings.HasPrefix(id, delivery.ResultPrefix):
 		return delegationRow(tx, h.item)
+	case strings.HasPrefix(id, FeedPrefix):
+		return one(policy.RowFeedNotice)
 	case strings.HasPrefix(id, "batch-result:"):
 		return one(policy.RowSourceResult)
 	case strings.HasPrefix(id, "push:proposals:"):

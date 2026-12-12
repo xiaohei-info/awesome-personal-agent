@@ -269,6 +269,11 @@ func (a *Attention) reconcile(tx *store.Tx, pol policy.Policy, id string) error 
 			return err
 		}
 	}
+	if it.Kind == domain.KindInterest && it.Phase.Terminal() { // stopped, expired or dismissed: its unsent notices go (§7.4)
+		if err := a.withdrawFeed(tx, id); err != nil {
+			return err
+		}
+	}
 	ask := it.Ask
 	if ask != nil && ask.Resolution != nil && answeredByPerson(ask.Resolution) {
 		// 本人直接回答的那条投递记 acknowledged，而不是被随后的作废盖成 superseded
@@ -277,7 +282,10 @@ func (a *Attention) reconcile(tx *store.Tx, pol policy.Policy, id string) error 
 		}
 	}
 	if it.Kind == domain.KindBrief && it.Phase == domain.PhaseDone {
-		return a.briefDone(tx, pol, it)
+		if err := a.briefDone(tx, pol, it); err != nil {
+			return err
+		}
+		return a.feedNotice(tx, pol, it) // after briefDone, whose first pass clears the edition's earlier deliveries
 	}
 	if it.Phase == domain.PhaseDone && it.Kind != domain.KindBrief {
 		if handled, err := a.taskDone(tx, pol, it); err != nil || handled {

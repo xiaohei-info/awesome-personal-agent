@@ -1,6 +1,6 @@
 // Package policy 是策略设置分组的 HTTP 路由（附录 B.2，设计 §14.3、§14.4、§11.2）：
 // /settings/policy、/settings/allowlists、/settings/model-endpoints、/settings/access-limits、/settings/judgment、/settings/note-vaults、
-// /settings/source-pipeline、/settings/daily-review、/settings/injection、/settings/autonomy。
+// /settings/source-pipeline、/settings/daily-review、/settings/injection、/settings/interests、/settings/autonomy。
 //
 // 路由里没有业务规则：校验、规整、人格长度、新版本与事件全部由内核 kernel/policy.Update 判定。
 // 本层只做两件事：按段的档位判权（3a 改日常看 Agent 档位，3b 只给刚输过口令的 Web 本人，Authorize），
@@ -71,7 +71,8 @@ func sect[T any](key string, group authz.Group, page string, field func(*kpolicy
 }
 
 // disturbSection 是 disturb 段：请求体缺 daily_cap 时取缺省 20，而不是被当成"不限"。
-// 响应里的 delivery 总是生效的投递矩阵：没保存过时是按旧键换算的结果，delivery_saved 为假（只读字段，PUT 回传时忽略）。
+// 响应里的 delivery 总是生效的投递矩阵：没保存过时是按旧键换算的结果，delivery_saved 为假（只读字段，PUT 回传时忽略）；
+// 保存过的矩阵缺的固定行（保存之后才有的行）按出厂值补上，与选去处时 Lookup 取的值相同。
 // 还没保存过矩阵时，PUT 回传的 delivery 与换算值一字不差就当作没改矩阵（照 GET 的形状改旧键的客户端照旧可用，不写入、不冻结）；
 // 矩阵一经写入，旧键 routes、push.*.route、proactive.task_push 与 instance_push 冻结：PUT 改了它们为 400；
 // PUT 没带 delivery 时沿用已存的矩阵（不会因此退回旧键）。
@@ -81,7 +82,10 @@ var disturbSection = section{
 	view: func(tx *store.Tx, p *kpolicy.Policy) (any, error) {
 		d := p.Disturb
 		saved := d.Delivery != nil
-		if !saved {
+		if saved { // rows added after it was saved read as their factory values, as routing does
+			m := d.Delivery.Filled()
+			d.Delivery = &m
+		} else {
 			packs, err := instancePacks(tx)
 			if err != nil {
 				return nil, err
@@ -251,6 +255,23 @@ var sourcePipelineSections = []section{
 		}},
 }
 
+// interestsSections is the policy section interests (§9.3, W30, Decision 140), edited on the Feed page: the discovery
+// switch and the blocked topics. GET gives the effective section (absent reads as discovery on, no topics); PUT replaces
+// it as a whole, with topics trimmed and empty ones dropped.
+var interestsSections = []section{
+	{key: "interests", group: rules, page: "/feed",
+		get: func(p *kpolicy.Policy) any { return p.InterestSettings() },
+		set: func(p *kpolicy.Policy, raw json.RawMessage) error {
+			var v kpolicy.Interests
+			if err := strictDecode(raw, &v); err != nil {
+				return err
+			}
+			v = v.Trimmed()
+			p.Interests = &v
+			return nil
+		}},
+}
+
 // dailyReviewSections is the built-in daily conversation review settings route (§9.3, Schedules page):
 // executor, start time (at), pause, and custom prompt (no batch-size cap).
 var dailyReviewSections = []section{
@@ -360,6 +381,7 @@ func Routes(st *store.Store, a *auth.Auth) core.RouteGroup {
 			"/settings/source-pipeline": sourcePipelineSections,
 			"/settings/daily-review":    dailyReviewSections,
 			"/settings/injection":       injectionSections,
+			"/settings/interests":       interestsSections,
 		} {
 			r.Handle(core.Route{Method: "GET", Path: path, Handler: read(st, path, secs)})
 			r.Handle(core.Route{Method: "PUT", Path: path, Handler: write(st, path, secs)})
