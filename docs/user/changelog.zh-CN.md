@@ -8,6 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **Web 日常 Agent 设置免 10 分钟口令重验（v0.3.5）。** 在已登录的 Web 会话中，调整 `GroupAgents` 下的日常设置与计划卡执行者（`default_executor`、`main_executor`、`rule_executor`、`role_executor`、`main_session_id`、`thinking`、`background_persona`、`daily_review`、`source_pipeline` 及 `instance.create`/`update` 的 `params.executor`）不再要求每 10 分钟重输一次口令；Agent 权限卡边界保持不变。高危项（`standing_instructions`、`main_session_launch`、`executor.*`、项目仓库与可用执行者范围、会话吊销、本人/渠道/外发/连接/清理组以及混含这些项的批量保存）仍强制要求 10 分钟内输过口令。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.5 一节。
 - **剧本环节回合支持跨主机执行者（v0.3.4）。** 任务型剧本环节回合现可按角色有序执行者池分派到别的机器上的执行者，自动跳过不可用或缺少仓库配置的执行者并在失败时切换，且不向远端签发钥匙；协调者回合仍留在 APA 主机。Web「等你决定」交回页改派执行者时也支持按运行方式列出跨主机执行者。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.4 一节。
 - **兴趣与资讯全链路补齐、剧本角色执行者池与角色下拉选择（v0.3.3）。** 补齐兴趣与资讯 MVP：新增资讯通知（按链接去重、支持静默/上限门控与屏蔽话题、兴趣结束自动撤回未送出通知）与基于来源元信息的批量兴趣发现及写入护栏。项目「自动推进」里的剧本角色改为从已加载剧本角色下拉选择（保留自定义角色），并支持为同一角色配置有序执行者池，按在途数最少自动派发并在失败时自动切换。同时修复 `AGENTS.md` 手改结单后项目页仍提示去「等你决定」的问题。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.3 一节。
 - **项目自动推进草案、兴趣与资讯研究及 Alma `full` 档联网工具（v0.3.2）。** Agent 现可通过 `apa project automation propose` 为项目提交「自动推进」待确认草案；草案不改变当前生效配置，项目页会展示变更对比，方便你修改后一键确认生效或丢弃。同时新增兴趣（`interest`）14 天生命周期、内置 `feed` 资讯研究日程与 Web 资讯页，并为 Alma 插件 `full` 档后台运行放开原生 `WebSearch`/`WebFetch` 联网工具。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.2 一节。
