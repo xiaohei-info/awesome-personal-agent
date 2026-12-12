@@ -38,7 +38,7 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 			t.Errorf("tier %s missing flags or tools", tier)
 		}
 	}
-	if d.Name == nil || d.Name.Zh != "Alma" || d.Name.En != "Alma" || len(h.Tools["edit"]) != 3 || h.ToolNotes["full"].Zh == "" {
+	if d.Name == nil || d.Name.Zh != "Alma" || d.Name.En != "Alma" || len(h.Tools["edit"]) != 3 || len(h.Tools["full"]) != 4 || h.ToolNotes["full"].Zh == "" {
 		t.Fatalf("name/tools for the Agent card: %+v %+v %+v", d.Name, h.Tools, h.ToolNotes)
 	}
 	if !slices.Contains(h.ExitCodes[executors.ExitUnreachable], 75) || !slices.Contains(h.ExitCodes[executors.ExitGone], 4) {

@@ -63,14 +63,17 @@ export const RUN_APA_TOOLS = new Set([
 
 // Alma built-ins every tier keeps: AttemptCompletion only returns the final answer text.
 const ANY_TIER_TOOLS = new Set(["AttemptCompletion"]);
-// `edit` and `full` add files and terminal (Hermes `-t apa,file,terminal,no_mcp`). Everything else (MCP, browser,
-// send_file, Skill, Task, other plugins, ...) stays refused in every tier.
+// `edit` adds files and terminal (Hermes `-t apa,file,terminal,no_mcp`); `full` also adds built-in web tools
+// (`WebSearch`, `WebFetch`) so background runs like Feed research can reach the web without exposing MCP or
+// browser sessions. Everything else (MCP, browser, send_file, Skill, Task, other plugins, ...) stays refused
+// in every tier.
 const FILE_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "EditHashline", "NotebookEdit", "Glob", "Grep"];
 const TERMINAL_TOOLS = ["Bash", "BashOutput", "KillShell", "run_script"];
+const WEB_TOOLS = ["WebSearch", "WebFetch"];
 export const TIER_BUILTIN_TOOLS = {
   read: ANY_TIER_TOOLS,
   edit: new Set([...ANY_TIER_TOOLS, ...FILE_TOOLS, ...TERMINAL_TOOLS]),
-  full: new Set([...ANY_TIER_TOOLS, ...FILE_TOOLS, ...TERMINAL_TOOLS]),
+  full: new Set([...ANY_TIER_TOOLS, ...FILE_TOOLS, ...TERMINAL_TOOLS, ...WEB_TOOLS]),
 };
 
 export class BindingError extends Error {
