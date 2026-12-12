@@ -3,6 +3,7 @@ package stubharness_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -355,5 +356,51 @@ func TestBriefFailsLoudly(t *testing.T) {
 	os.WriteFile(apa, []byte("#!/bin/sh\nexit 9\n"), 0o755)
 	if r := run(t, []string{"STUB_HARNESS_RUN_DIR=" + dir, "STUB_HARNESS_MODE=brief", "STUB_HARNESS_APA=" + apa, "STUB_HARNESS_ITEM=itm_1"}, "x"); r.code == 0 {
 		t.Fatal("apa failure must surface")
+	}
+}
+
+// feedRun runs a feed mode on a material with two interests and returns the spec written back.
+func feedRun(t *testing.T, mode string, env ...string) (int, map[string]any) {
+	t.Helper()
+	dir := t.TempDir()
+	apa, rec := fakeAPA(t, t.TempDir())
+	mat := `{"materials":[{"name":"interests","body":"{\"interests\":[{\"id\":\"itm_a1\",\"title\":\"Rust\",\"earlier\":[]},{\"id\":\"itm_b2\",\"title\":\"Zig\",\"earlier\":[]}],\"blocked_topics\":[]}"}]}`
+	os.WriteFile(filepath.Join(dir, "materials.json"), []byte(mat), 0o600)
+	var out bytes.Buffer
+	code := stubharness.Run([]string{"写回事项 itm_ed01 STUB_MODE=" + mode},
+		append([]string{"PATH=" + os.Getenv("PATH"), "STUB_HARNESS_RUN_DIR=" + dir, "STUB_HARNESS_APA=" + apa}, env...), t.TempDir(), &out)
+	args, _ := os.ReadFile(rec)
+	lines := strings.Split(strings.TrimSpace(string(args)), "\n")
+	spec := map[string]any{}
+	if len(lines) > 4 && strings.Join(lines[:3], " ") == "item update itm_ed01" {
+		json.Unmarshal([]byte(lines[4]), &spec)
+	}
+	return code, spec
+}
+
+// feed checks every interest of the batch with one article and puts the notice on the first; the variant spells the
+// same link differently.
+func TestFeedWritesCheckedSectionsAndOneNotice(t *testing.T) {
+	code, spec := feedRun(t, "feed")
+	secs, _ := spec["sections"].([]any)
+	notice, _ := spec["notice"].(map[string]any)
+	if code != 0 || len(secs) != 2 || fmt.Sprint(spec["checked"]) != "[itm_a1 itm_b2]" || notice["section"] != stubharness.FeedArticle("Rust") ||
+		notice["source"] != stubharness.FeedLink("itm_a1", false) || notice["priority"] != "time_sensitive" {
+		t.Fatalf("code=%d spec=%v", code, spec)
+	}
+	if _, spec := feedRun(t, "feed", "STUB_HARNESS_FEED_VARIANT=1", "STUB_HARNESS_FEED_PRIORITY=ordinary"); spec["notice"].(map[string]any)["source"] != stubharness.FeedLink("itm_a1", true) ||
+		spec["notice"].(map[string]any)["priority"] != "ordinary" {
+		t.Fatalf("variant spec=%v", spec)
+	}
+}
+
+// feed-unable lists every interest as unable; feed-invalid cites a non-http link.
+func TestFeedUnableAndInvalid(t *testing.T) {
+	if code, spec := feedRun(t, "feed-unable"); code != 0 || fmt.Sprint(spec["unable"]) != "[itm_a1 itm_b2]" || fmt.Sprint(spec["checked"]) != "[]" {
+		t.Fatalf("unable: code=%d spec=%v", code, spec)
+	}
+	_, spec := feedRun(t, "feed-invalid")
+	if src := fmt.Sprint(spec["sections"]); !strings.Contains(src, "ftp://") {
+		t.Fatalf("invalid: spec=%v", spec)
 	}
 }

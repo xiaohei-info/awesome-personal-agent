@@ -65,41 +65,10 @@ func def(p *string, v string) {
 
 // writeBrief 读运行目录的资料与原文文件、保存副本，再把 sections 写回事项（periodOnly 时只写 period）。
 func writeBrief(e map[string]string, env, args []string, dir string, periodOnly bool) error {
-	raw, err := os.ReadFile(filepath.Join(dir, "materials.json"))
+	m, err := saveRun(e, dir)
 	if err != nil {
 		return err
 	}
-	var m struct {
-		Materials []struct{ Name, Body string }
-	}
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return fmt.Errorf("materials.json: %w", err)
-	}
-	save := e["STUB_HARNESS_SAVE_DIR"]
-	if save == "" {
-		save = filepath.Join(dir, "stub-harness-saved")
-	}
-	if err := os.MkdirAll(save, 0o755); err != nil {
-		return err
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, f := range files {
-		n := f.Name()
-		if f.IsDir() || n == "prompt.md" || n == "output.txt" || strings.HasPrefix(n, "stub-harness-") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, n))
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(save, n), b, 0o644); err != nil {
-			return err
-		}
-	}
-
 	var sections []map[string]string
 	for _, x := range m.Materials {
 		var segs map[string]json.RawMessage
@@ -133,16 +102,65 @@ func writeBrief(e map[string]string, env, args []string, dir string, periodOnly 
 	if !periodOnly {
 		spec["sections"] = sections
 	}
+	return writeSpec(e, env, args, dir, spec, "stub-harness brief")
+}
+
+// materials is the material file of a run directory (materials.json).
+type materials struct {
+	Materials []struct{ Name, Body string }
+}
+
+// saveRun reads the run directory's materials.json and copies the run's files (materials, instruction, original
+// texts) to STUB_HARNESS_SAVE_DIR (default stub-harness-saved under the run directory), so a test can read them after
+// the run directory is gone.
+func saveRun(e map[string]string, dir string) (materials, error) {
+	var m materials
+	raw, err := os.ReadFile(filepath.Join(dir, "materials.json"))
+	if err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return m, fmt.Errorf("materials.json: %w", err)
+	}
+	save := e["STUB_HARNESS_SAVE_DIR"]
+	if save == "" {
+		save = filepath.Join(dir, "stub-harness-saved")
+	}
+	if err := os.MkdirAll(save, 0o755); err != nil {
+		return m, err
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return m, err
+	}
+	for _, f := range files {
+		n := f.Name()
+		if f.IsDir() || n == "prompt.md" || n == "output.txt" || strings.HasPrefix(n, "stub-harness-") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil {
+			return m, err
+		}
+		if err := os.WriteFile(filepath.Join(save, n), b, 0o644); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
+}
+
+// writeSpec writes spec back to the item named in the prompt (or STUB_HARNESS_ITEM) with STUB_HARNESS_APA.
+func writeSpec(e map[string]string, env, args []string, dir string, spec any, reason string) error {
 	item := e["STUB_HARNESS_ITEM"]
 	if item == "" {
 		item = itemID.FindString(strings.Join(args, " "))
 	}
 	apa := e["STUB_HARNESS_APA"]
 	if item == "" || apa == "" {
-		return fmt.Errorf("brief 需要事项 id（提示词或 STUB_HARNESS_ITEM）与 STUB_HARNESS_APA")
+		return fmt.Errorf("写回需要事项 id（提示词或 STUB_HARNESS_ITEM）与 STUB_HARNESS_APA")
 	}
 	b, _ := json.Marshal(spec)
-	cmd := exec.Command(apa, "item", "update", item, "--spec", string(b), "--reason", "stub-harness brief")
+	cmd := exec.Command(apa, "item", "update", item, "--spec", string(b), "--reason", reason)
 	cmd.Dir, cmd.Env = dir, env
 	if o, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("apa item update: %v\n%s", err, o)

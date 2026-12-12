@@ -7,3 +7,4 @@ inboundrules
 sourcesv2
 search
 flow
+feed
