@@ -222,6 +222,10 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     person_only: { label: "这道题只能你本人回答" },
     class_required: { label: "提问没带类别（插件要升级）" },
     autonomy_loosen: { label: "只有你能放宽自治约定" },
+    slots_full: { label: "候选兴趣的名额满了（每周 2 条，待处理 3 条）" },
+    excluded_topic: { label: "命中了屏蔽话题" },
+    duplicate_interest: { label: "已有同名的兴趣" },
+    evidence_insufficient: { label: "依据不足：要近 28 天里至少 3 条、跨 2 天的来源消息" },
   },
   askClass: {
     "work.fix": { label: "工作内：修正", hint: "做事时的修正，当场定" },
@@ -706,6 +710,10 @@ const en: typeof zh = {
     person_only: { label: "Only you answer this question, in person" },
     class_required: { label: "The question has no class (the plugin needs an upgrade)" },
     autonomy_loosen: { label: "Only you can loosen the autonomy policy" },
+    slots_full: { label: "The candidate interest slots are full (2 a week, 3 waiting)" },
+    excluded_topic: { label: "It matches a blocked topic" },
+    duplicate_interest: { label: "An interest with the same title exists" },
+    evidence_insufficient: { label: "Not enough evidence: 3 source messages on 2 days in the last 28 days" },
   },
   askClass: {
     "work.fix": { label: "Work: fix", hint: "A correction while doing the work; decided at once" },

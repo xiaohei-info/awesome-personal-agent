@@ -150,7 +150,9 @@ export type NoticeCode = (typeof NOTICE_CODE)[number];
 /** Rejection reasons: kernel/domain/errors.go Reason* (the reason of error bodies and rejection records): authorization (design §14.3; reauth_required means a Web session has not re-entered the password for a hard-line command), chain depth (§14.9) and another object on the owner's item (§9.4). */
 export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object",
   // 自治约定（§7.2、§14.3，决定 138）：只限本人回答（authz.ReasonPersonOnly）、缺类别（decisions.ReasonClassRequired）、Agent 放宽一行
-  "person_only", "class_required", "autonomy_loosen"] as const;
+  "person_only", "class_required", "autonomy_loosen",
+  // 兴趣建议的写入校验（§6.3、§9.3，W30）：名额满、命中屏蔽话题、同名兴趣、依据不足
+  "slots_full", "excluded_topic", "duplicate_interest", "evidence_insufficient"] as const;
 /** 问题类别：kernel/domain/askclass.go AskClass（§7.2）。前 5 个是工作内类别，后 16 个是自治约定的行（6 个替我拍板、10 个对外效果）。 */
 export const ASK_CLASS = [
   "work.fix", "work.approach", "work.retry", "work.nit", "work.routine",

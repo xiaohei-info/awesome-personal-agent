@@ -35,6 +35,8 @@ export interface Proposal {
   planned_slot?: string;
   // ext 是事项的扩展字段：来源给出的原值（source_*）与模型抽出的原值（model_*）在这里，用来标"来自来源/模型推断"。
   ext?: Record<string, string>;
+  // 兴趣候选（§9.3，W30）：发现批引用的来源事件 id 在 spec.evidence，不进 proposal.sources。
+  spec?: { evidence?: string[] };
   // 入站流水线写入的建议信息（主文档 §6.3）；agent 直接提出的建议没有 recommend。
   proposal?: { recommend?: "accept" | "attach" | "dismiss"; attach_to?: string; reason?: string; low_confidence: boolean; sources?: string[];
     merges?: Merge[]; absorbed?: Absorbed[]; integrated?: Integrated; similar?: { item: string; score: number }[]; split_from?: string; not_same?: string[]; sweep?: Sweep; urgent?: boolean };
@@ -299,6 +301,7 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, checked, o
       )}
       {p && <Similar p={p} />}
       {p && <MergedSources item={item} onSplit={(event) => act("split", { event })} onUnmerge={(member) => actOn(member, "unmerge", {})} />}
+      {item.kind === "interest" && !!item.spec?.evidence?.length && <Evidence ids={item.spec.evidence} />}
       <RejectionNote rejection={rejection} what="handle" />
       <div className="actions card-actions">
         <button disabled={busy} onClick={() => act("accept", {})}>{t.do.accept}</button>
@@ -515,6 +518,45 @@ function MergedSources({ item, onSplit, onUnmerge }: { item: Proposal; onSplit: 
                 </li>
               );
             })}
+          </ul>
+        </>
+      )}
+    </details>
+  );
+}
+
+/** 兴趣候选的依据（§9.3，W30）：卡上一个「依据 N 条消息」展开区，点开按来源计数、写明跨几天，逐条列出并链到原文。 */
+function Evidence({ ids }: { ids: string[] }) {
+  const t = useT(strings);
+  const { api } = useSession();
+  const sourceName = useNames("source");
+  const [rows, setRows] = useState<Ev[] | null>(null);
+  const load = () => {
+    if (rows) return;
+    Promise.all(ids.map((id) => api.get<SourceRead>("/source-events/" + encodeURIComponent(id)).then((r) => r.event, () => ({ id, source_id: "", subject: "", occurred_at: "" }))))
+      .then((evs) => setRows(evs.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))));
+  };
+  const days = new Set((rows ?? []).filter((ev) => ev.occurred_at).map((ev) => new Date(ev.occurred_at).toDateString())).size;
+  const tally = Object.entries((rows ?? []).reduce<Record<string, number>>((a, ev) => {
+    const n = ev.source_id ? sourceName(ev.source_id) : t.goneSource;
+    return { ...a, [n]: (a[n] ?? 0) + 1 };
+  }, {})).map(([n, k]) => t.partCount(n, k)).join(" · ");
+  return (
+    <details className="merged" onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && load()}>
+      <summary>{t.evidence(ids.length)}</summary>
+      {!rows ? <p role="status">{t.loadingSources}</p> : (
+        <>
+          <p className="sub">{[tally, t.evidenceDays(days)].filter(Boolean).join(" · ")}</p>
+          <ul className="rows">
+            {rows.map((ev) => (
+              <li key={ev.id} className="act-row" aria-label={ev.subject || ev.id} title={ev.id}>
+                <div>
+                  <span>{ev.source_id ? sourceName(ev.source_id) : t.goneSource}{ev.occurred_at ? ` · ${when(ev.occurred_at)}` : ""}</span>
+                  {ev.subject && <span className="sub">{ev.subject}</span>}
+                  <span className="sub"><Link to={"/sources/events/" + encodeURIComponent(ev.id)}>{t.original}</Link></span>
+                </div>
+              </li>
+            ))}
           </ul>
         </>
       )}
