@@ -279,13 +279,27 @@ func revokePermit() command.Spec {
 			if err != nil {
 				return nil, err
 			}
-			now := c.Now()
-			p.State, p.RevokedAt = PermitRevoked, &now
-			if _, err := c.Tx.Exec(`UPDATE decision_permit SET state = ?, revoked_at = ? WHERE id = ?`, p.State, stamp(&now), p.ID); err != nil {
-				return nil, err
-			}
-			return map[string]any{"permit": p.ID, "state": p.State}, emitPermit(c, domain.EvPermitRevoked, p)
+			return map[string]any{"permit": p.ID, "state": PermitRevoked}, revoke(c, p)
 		}}
+}
+
+// RevokeGrant revokes a granted permit the flow engine finds no longer holds (an automatic grant a turn on another
+// executor's permission card is not covered by, §7.2) with its event; a permit in any other state is left as it is.
+func RevokeGrant(c *command.Ctx, id string) error {
+	p, err := GetPermit(c.Tx, id)
+	if err != nil || p.State != PermitGranted {
+		return err
+	}
+	return revoke(c, p)
+}
+
+func revoke(c *command.Ctx, p PermitRow) error {
+	now := c.Now()
+	p.State, p.RevokedAt = PermitRevoked, &now
+	if _, err := c.Tx.Exec(`UPDATE decision_permit SET state = ?, revoked_at = ? WHERE id = ?`, p.State, stamp(&now), p.ID); err != nil {
+		return err
+	}
+	return emitPermit(c, domain.EvPermitRevoked, p)
 }
 
 // openPermit is the flow's permit for the same generation, effect, subject and version that is still asked or granted

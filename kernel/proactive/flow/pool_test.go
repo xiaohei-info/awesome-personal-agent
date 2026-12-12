@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
@@ -11,14 +12,21 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// poolProject is the Case 2A project with the implementer role played by the pool [impl, impl2] (both of the Agent
-// whose card opens "Decide for me").
-func (e *env) poolProject() string {
-	e.must(ownerID, "executor.put", map[string]any{"id": "impl2", "kind": "external-cli"})
+// poolProject is the Case 2A project with the implementer role played by pool (default [impl, impl2]), every executor
+// of the Agent whose card opens "Decide for me".
+func (e *env) poolProject(pool ...string) string {
+	if len(pool) == 0 {
+		pool = []string{"impl", "impl2"}
+	}
+	for _, id := range pool {
+		if id != "impl" {
+			e.must(ownerID, "executor.put", map[string]any{"id": id, "kind": "external-cli"})
+		}
+	}
 	proj := e.deliveryProject()
 	e.must(ownerID, "project.automation", map[string]any{"id": proj,
 		"autonomy":      map[string]string{"merge_own": "owner", "deploy": "owner"},
-		"role_executor": map[string]any{"implementer": []string{"impl", "impl2"}, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+		"role_executor": map[string]any{"implementer": pool, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
 	return proj
 }
 
@@ -109,29 +117,41 @@ func TestRolePoolGlobalFallbackKeepsAllowedExecutors(t *testing.T) {
 	}
 }
 
+// endRun settles the run of flow's turn in flight with outcome and checks the turn is closed.
+func (e *env) endRun(x, outcome string) Turn {
+	e.t.Helper()
+	t1 := e.current(x)
+	if err := e.f.Step(bg, x, []Signal{{Kind: SigRunEnded, Ref: t1.ID, Detail: map[string]string{"outcome": outcome}}}); err != nil {
+		e.t.Fatal(err)
+	}
+	if e.item(t1.ID).Phase != domain.PhaseDropped {
+		e.t.Fatalf("the failed turn %s is left %s", t1.ID, e.item(t1.ID).Phase)
+	}
+	return t1
+}
+
+// startedOn are the executors the flow's turns were started on, in order.
+func (e *env) startedOn() []string {
+	var out []string
+	for _, s := range e.sp.starts {
+		out = append(out, s.Executor)
+	}
+	return out
+}
+
 // A turn whose run failed is started again on the next executor of its role's pool, and the failed turn is closed, so
 // one turn is in flight. A fault of the environment is tried once on each other executor, then handed back; a transient
 // fault goes round the pool within its retries.
 func TestRolePoolFailover(t *testing.T) {
-	end := func(e *env, x, outcome string) Turn {
-		t1 := e.current(x)
-		if err := e.f.Step(bg, x, []Signal{{Kind: SigRunEnded, Ref: t1.ID, Detail: map[string]string{"outcome": outcome}}}); err != nil {
-			t.Fatal(err)
-		}
-		if e.item(t1.ID).Phase != domain.PhaseDropped {
-			t.Fatalf("the failed turn %s is left %s", t1.ID, e.item(t1.ID).Phase)
-		}
-		return t1
-	}
 	t.Run("failed", func(t *testing.T) {
 		e := setup(t)
 		x := e.projectItem(e.poolProject(), "x")
 		e.startPlaybook(x, "change-delivery")
-		end(e, x, OutcomeFailed)
+		e.endRun(x, OutcomeFailed)
 		if got := e.current(x); got.Executor != "impl2" || got.Retries != 1 || got.Role != "implementer" {
 			t.Fatalf("failover turn %+v", got)
 		}
-		end(e, x, OutcomeFailed)
+		e.endRun(x, OutcomeFailed)
 		if it := e.item(x); it.Ask == nil || it.Ask.Code != domain.AskFlowRunFailed || e.spec(x).State.Turn != nil {
 			t.Fatalf("every executor failed but the flow was not handed back: %s %+v", it.Phase, it.Ask)
 		}
@@ -142,15 +162,101 @@ func TestRolePoolFailover(t *testing.T) {
 		e.startPlaybook(x, "change-delivery")
 		var got []string
 		for range MaxTransientRetries {
-			end(e, x, OutcomeTransient)
+			e.endRun(x, OutcomeTransient)
 			got = append(got, e.current(x).Executor)
 		}
 		if fmt.Sprint(got) != "[impl2 impl]" {
 			t.Fatalf("transient retries ran on %v, want [impl2 impl]", got)
 		}
-		end(e, x, OutcomeTransient)
+		e.endRun(x, OutcomeTransient)
 		if it := e.item(x); it.Ask == nil || it.Ask.Code != domain.AskFlowRunFailed {
 			t.Fatalf("retries used up but not handed back: %s %+v", it.Phase, it.Ask)
 		}
 	})
+}
+
+// Failover never runs a turn on an executor it failed on, whatever the pool looks like now (§7.3): an executor that
+// failed and went down at once leaves the turn to the healthy one; when loads reorder the pool between failures the turn
+// goes on to an executor it has not tried, and the flow is handed back once every one failed.
+func TestRolePoolFailoverSkipsTriedExecutors(t *testing.T) {
+	t.Run("failed and down", func(t *testing.T) {
+		e := setup(t)
+		x := e.projectItem(e.poolProject(), "x")
+		e.startPlaybook(x, "change-delivery")
+		e.sp.down = map[string]bool{"impl": true}
+		e.endRun(x, OutcomeFailed)
+		if got := e.current(x); got.Executor != "impl2" || fmt.Sprint(got.Tried) != "[impl]" {
+			t.Fatalf("failover turn %+v, want impl2", got)
+		}
+		e.endRun(x, OutcomeFailed)
+		if it := e.item(x); it.Ask == nil || it.Ask.Code != domain.AskFlowRunFailed {
+			t.Fatalf("every executor failed but the flow was not handed back: %s %+v", it.Phase, it.Ask)
+		}
+	})
+	t.Run("reordered by load", func(t *testing.T) {
+		e := setup(t)
+		x := e.projectItem(e.poolProject("impl", "impl2", "impl3"), "x")
+		e.startPlaybook(x, "change-delivery")
+		e.endRun(x, OutcomeFailed) // impl
+		e.busy("impl2", 2)         // the pool now reads [impl impl3 impl2]
+		e.endRun(x, OutcomeFailed) // impl2
+		e.endRun(x, OutcomeFailed) // impl3
+		if got := fmt.Sprint(e.startedOn()); got != "[impl impl2 impl3]" {
+			t.Fatalf("turns started on %s, want each executor once", got)
+		}
+		if it := e.item(x); it.Ask == nil || it.Ask.Code != domain.AskFlowRunFailed || e.spec(x).State.Turn != nil {
+			t.Fatalf("every executor failed but the flow was not handed back: %s %+v", it.Phase, it.Ask)
+		}
+	})
+}
+
+// A transient fault is retried at most MaxTransientRetries times however long the pool is.
+func TestRolePoolTransientRetriesAreBounded(t *testing.T) {
+	e := setup(t)
+	x := e.projectItem(e.poolProject("impl", "impl2", "impl3", "impl4", "impl5"), "x")
+	e.startPlaybook(x, "change-delivery")
+	for range MaxTransientRetries + 1 {
+		e.endRun(x, OutcomeTransient)
+	}
+	if len(e.sp.starts) != MaxTransientRetries+1 {
+		t.Fatalf("turns started on %v, want %d retries", e.startedOn(), MaxTransientRetries)
+	}
+	if it := e.item(x); it.Ask == nil || it.Ask.Code != domain.AskFlowRunFailed || e.spec(x).State.Turn != nil {
+		t.Fatalf("retries used up but not handed back: %s %+v", it.Phase, it.Ask)
+	}
+}
+
+// Failover to an executor of another Agent never carries an automatic grant across cards (§7.2, §14.5): push_branch,
+// granted by the autonomy policy under the first executor's card, is revoked when the turn goes to an executor whose
+// card does not open "Decide for me", and the effect asks the owner before any turn of the new executor starts. An
+// executor of the same Agent keeps the grant (TestRolePoolFailover).
+func TestRolePoolFailoverAcrossAgentsDecidesEffectsAgain(t *testing.T) {
+	e := setup(t)
+	proj := e.poolProject("impl", "other")
+	e.update(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE executors_entry SET harness = 'agenty' WHERE id = 'other'`)
+		return err
+	})
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	permits := func() []decisions.PermitRow {
+		var ps []decisions.PermitRow
+		e.update(func(tx *store.Tx) (err error) { ps, err = decisions.FlowPermits(tx, x); return })
+		return ps
+	}
+	if ps := permits(); len(ps) != 1 || ps[0].Effect != domain.ClassPushBranch || ps[0].State != decisions.PermitGranted || ps[0].Via != decisions.ViaAutonomy {
+		t.Fatalf("permits before the failure: %+v", ps)
+	}
+	e.endRun(x, OutcomeFailed)
+	it, ps := e.item(x), permits()
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["class"] != string(domain.ClassPushBranch) || e.spec(x).State.Turn != nil || len(e.sp.starts) != 1 {
+		t.Fatalf("the effect was not asked before the turn on other: %s %+v (starts %v)", it.Phase, it.Ask, e.startedOn())
+	}
+	states := map[string]int{}
+	for _, p := range ps {
+		states[p.State]++
+	}
+	if len(ps) != 2 || states[decisions.PermitRevoked] != 1 || states[decisions.PermitAsked] != 1 {
+		t.Fatalf("permits after the failover: %+v", ps)
+	}
 }

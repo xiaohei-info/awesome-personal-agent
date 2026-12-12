@@ -300,7 +300,8 @@ func (d *decider) enter() {
 			if !d.budgetOK() {
 				return
 			}
-			switch d.effects(step) {
+			role := d.stepRole(step)
+			switch d.effects(step, d.executor(role)) {
 			case effectsWait:
 				return
 			case effectsMoved:
@@ -310,7 +311,6 @@ func (d *decider) enter() {
 			if len(st.Pending) > 0 { // a question waits to be put: the turn starts once it is answered
 				return
 			}
-			role := d.stepRole(step)
 			runner := step.Runner
 			if runner == "" {
 				runner = d.s.Graph.Roles[role].DefaultRunner
@@ -331,11 +331,13 @@ const (
 	effectsMoved
 )
 
-// effects is C3 for a playbook step: every effect it declares must be granted in this generation before its turn.
-// Automatic ones are granted at once, the first owner one becomes the flow's question (one at a time), one the owner
-// declined takes the step's declined way. An effect without a decision yet is requested from Decisions (ActPermitReq);
-// the step decides it and runs Decide again with the outcome, so Decide stays pure.
-func (d *decider) effects(step packs.Step) int {
+// effects is C3 for a playbook step whose turn goes to executor: every effect it declares must be granted in this
+// generation before the turn. Automatic ones are granted at once, the first owner one becomes the flow's question (one at
+// a time), one the owner declined takes the step's declined way. An effect without a decision yet is requested from
+// Decisions (ActPermitReq) under executor's permission card; the step decides it and runs Decide again with the outcome,
+// so Decide stays pure. Automatic grants that do not hold for executor are revoked first (uncover).
+func (d *decider) effects(step packs.Step, executor string) int {
+	d.uncover(executor)
 	for _, e := range step.Effects {
 		switch d.permitState(domain.AskClass(e)) {
 		case "granted":
@@ -350,10 +352,29 @@ func (d *decider) effects(step packs.Step) int {
 			return effectsWait
 		}
 		d.needPermit = true
-		d.act(Action{Kind: ActPermitReq, Effect: domain.AskClass(e), Executor: d.executor(d.stepRole(step))})
+		d.act(Action{Kind: ActPermitReq, Effect: domain.AskClass(e), Executor: executor})
 		return effectsWait
 	}
 	return effectsGo
+}
+
+// uncover revokes the flow's live automatic grants when a turn goes to an executor whose permission card does not open
+// "Decide for me" (Facts.Closed, §7.2): the autonomy policy granted them under another executor's card, and the
+// effective row is intersected with the card of the executor doing the work. A declared effect is then decided again
+// under executor's card before its turn (owner rows ask the owner); an effect asked during a turn is asked again.
+func (d *decider) uncover(executor string) {
+	if !d.in.Facts.Closed[executor] {
+		return
+	}
+	for _, p := range d.in.Facts.Permits {
+		if p.Live && p.Auto && !d.revoked[p.ID] {
+			if d.revoked == nil {
+				d.revoked = map[string]bool{}
+			}
+			d.revoked[p.ID] = true
+			d.act(Action{Kind: ActPermitRevoke, Permit: p.ID})
+		}
+	}
 }
 
 // permitState is the state of a declared effect in this generation: granted (live, or just granted by the owner's
@@ -369,7 +390,7 @@ func (d *decider) permitState(e domain.AskClass) string {
 			continue
 		}
 		mine := slices.Contains(st.Permits, p.ID)
-		if p.Gen != st.Gen && !mine {
+		if (p.Gen != st.Gen && !mine) || d.revoked[p.ID] {
 			continue
 		}
 		switch {

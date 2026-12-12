@@ -58,7 +58,7 @@ type fakeStarter struct {
 	down     map[string]bool // executors that cannot take a turn now (not launchable)
 }
 
-func (f *fakeStarter) TurnRefusal(tx *store.Tx, executor, runner string, p *domain.Project) (*background.TurnRefused, error) {
+func (f *fakeStarter) TurnRefusal(tx *store.Tx, _ policy.Policy, executor, runner string, p *domain.Project) (*background.TurnRefused, error) {
 	if f.down[executor] {
 		return &background.TurnRefused{Reason: background.RefusedNotLaunchable, Detail: executor}, nil
 	}
@@ -80,7 +80,7 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 			proj = &p
 		}
 	}
-	if refused, _ := f.TurnRefusal(tx, t.Executor, t.Runner, proj); refused != nil {
+	if refused, _ := f.TurnRefusal(tx, policy.Policy{}, t.Executor, t.Runner, proj); refused != nil {
 		return background.StartedTurn{}, refused
 	}
 	id := fmt.Sprintf("run_%02d", len(f.runs)+1)

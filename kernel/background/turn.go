@@ -138,14 +138,10 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	return StartedTurn{Run: runID, Launch: req.Run.Launch}, nil
 }
 
-// TurnRefusal reports why executor could not run a turn of runner in project now (nil when it can): the same check
-// StartTurn makes before it queues anything. The flow engine reads it to pass over the executors of a role's pool that
-// cannot take the turn (§7.3).
-func (s *Service) TurnRefusal(tx *store.Tx, executor, runner string, project *domain.Project) (*TurnRefused, error) {
-	_, pol, err := policy.Current(tx)
-	if err != nil {
-		return nil, err
-	}
+// TurnRefusal reports why executor could not run a turn of runner in project now under pol (nil when it can): the same
+// check StartTurn makes before it queues anything. The flow engine reads it, with the policy its step already read, to
+// pass over the executors of a role's pool that cannot take the turn (§7.3).
+func (s *Service) TurnRefusal(tx *store.Tx, pol policy.Policy, executor, runner string, project *domain.Project) (*TurnRefused, error) {
 	_, refused, err := s.turnTarget(tx, pol, executor, runner, project)
 	return refused, err
 }
