@@ -389,7 +389,8 @@ func (x *Executor) Allowed(tx *store.Tx, c Caller, name string, input json.RawMe
 	page := resolvePage(spec, tx, obj, input)
 	for _, act := range actions {
 		ar := authz.Request{Actor: c.Actor, Level: c.Level, Action: act, Group: group, Object: obj, Fresh: c.Fresh,
-			Agent: agent, Card: pol.Card(agent), Now: x.now(), Page: page}
+			NoWebReauth: spec.NoWebReauth,
+			Agent:       agent, Card: pol.Card(agent), Now: x.now(), Page: page}
 		if d := authz.Decide(pol, ar); d.Err != nil {
 			return d.Err
 		}

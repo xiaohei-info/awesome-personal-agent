@@ -1004,3 +1004,35 @@ func TestChainLimitFollowsTheSetting(t *testing.T) {
 		t.Fatalf("depth 2 is within the raised setting: %v", err)
 	}
 }
+
+// Allowed 与管线第 2 步使用同一份判定，包括 Spec.NoWebReauth 对 GroupAgents Web 重验的豁免。
+func TestAllowedHonorsNoWebReauth(t *testing.T) {
+	e := setup(t)
+	obj := func(*store.Tx, json.RawMessage) (authz.Object, error) { return authz.Object{ID: "o1"}, nil }
+	apply := func(*Ctx) (any, error) { return nil, nil }
+	for _, tc := range []struct {
+		name        string
+		noWebReauth bool
+	}{
+		{"agent.routine", true},
+		{"agent.sensitive", false},
+	} {
+		if err := e.x.Register(Spec{Name: tc.name, Action: authz.ActionUpdateOwn, Group: authz.GroupAgents, NoWebReauth: tc.noWebReauth, Object: obj, Apply: apply}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	webStale := Caller{Actor: domain.Actor{Type: domain.ActorHuman, Principal: "me", Via: domain.ViaWeb}, Level: authz.LevelWeb, Fresh: false}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		if err := e.x.Allowed(tx, webStale, "agent.routine", nil); err != nil {
+			t.Fatalf("NoWebReauth routine command should be allowed without fresh reauth, got %v", err)
+		}
+		err := e.x.Allowed(tx, webStale, "agent.sensitive", nil)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeReauthRequired {
+			t.Fatalf("non-exempt GroupAgents command should require reauth, got %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
