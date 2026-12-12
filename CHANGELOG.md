@@ -2,6 +2,37 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.0
+
+Compared with 0.2.14:
+
+### W29: moving work forward and deciding when to ask (#668–#673)
+
+- **Autonomy policy and ask classes (#669).** Every `ask` now carries one of 16 structured classes (`work.*` is always automatic; 6 owner-decision classes such as `owner.accept.review`, `owner.close`, `owner.scope`; 10 effect classes such as `push_branch`, `merge_own`, `merge_external`, `deploy`, `release`, `send_as_owner`, `spend`). Whether to ask the owner is decided by the kernel from the autonomy policy — presets *Ask me first* (`ask_me`), *Routine auto* (`routine`) and *Full auto* (`full`), global rows, project overrides (`/settings/projects/{id}/automation`) and flow-level overrides — intersected with the acting Agent's permission card ("Decide for me"). Agents can only tighten flow-level overrides (loosening is exit code 20, `autonomy_loosen`). Questions routed to the owner are person-only (`ActionPersonOnly`: an Agent answer is exit code 20, `person_only`). What was decided automatically is listed under *Decided for you* and is revertible per entry. New Web page *Settings › Autonomy policy* (`/settings/autonomy`). The former standing rules become the policy's free-text supplement; the standing-rules box under *Settings › What Agents are told* and `standing_rules` of `/settings/injection` are removed. Standing instructions version 12.
+- **Flow engine replaces goal follow-up (#670, `BREAKING`).** A deterministic flow engine (`kernel/proactive/flow`) moves any item carrying `spec.flow` forward through turns (`flow_turn`) that report a structured turn result: a coordinator state machine, effect permits (`decision_permit`), exactly one wake guarantee per unfinished flow, one-shot relay with budget and idle stop-loss, and coordinator cadence in `spec.flow.cadence`. It replaces the goal `drive` / `watch` timers and special cases. Delegation results and stop/interrupt notices under an active flow are not pushed; the engine brings them into one next turn. New `apa flow start|show|list|report|turn-ended|permit|pause|resume|stop|budget`, `apa permit revoke`, routes `/flows`, `/turns/{id}/…`, `/permits/{id}/revoke`, source rule exit `then: start_flow`, rule action `start_flow` and condition key `from_owner`. The Goal view is replaced by the Flow view. Bundled Alma and Hermes plugins add `apa_flow_report`, `apa_flow_permit` and `apa_flow_show`; Alma reports the end of a woken flow turn (`turn_end.mjs`).
+- **Playbook-driven flows (#672).** Capability packs can declare `playbooks`: closed step graphs checked at load (turn, gate, wait, expand and subflow steps; gates `small_change`, `findings_clear`, `has_verification`, `fact_seen:<type>`; roles resolved to executors through flow → project → global `role_executor` → default runner). Plans expand into unit-delivery subflows with dependencies and `max_parallel`; a release train batches delivered changes by quiet window and maximum wait. The built-in `flow` pack 1.1.0 ships `pr-review`, `change-delivery`, `plan-units`, `unit-delivery` and `release` (Chinese and English). The Flow view shows steps and units; the project page gains an *Automatic progression* section (role → executor, autonomy overrides, small-change rules, release train).
+- **Source facts and closing by evidence (#671).** Ledger structure version 26: closure fingerprints suppress the same subject version from being raised again for 30 days (`proposal.suppressed`, reason `closed_recently`); source sub-targets (`targets`) are quarantined after repeated failures, re-probed every 24 hours and can be restored or permanently excluded on the Sources page (`GET /sources/{id}/targets`, `POST …/restore|exclude`). The code-hosting source reports PR `version` (head commit), `metrics` (additions, deletions, changed files) and the verified merger; the group-chat source reports per-chat sub-targets. `decisions.CheckFact` flags a merge by the owner's account without a permit as a flow violation, listed in the health view (`GET /health` `flows`). New closing by evidence (`decision.close`, `apa item transition --to done|dropped --reason <code> --evidence <ref>…`), routed by `owner.close`.
+- **Owner identity from `sender.self: identity` sources (#673).** The flow fact check (`ownerAct`) and the inbound condition `from_owner` now also recognize the owner's account that a source declaring `sender.self: identity` verifies in identity mode. The account is cached in memory only and never written to `owner_fields` or model prompts; no ledger structure change.
+
+### Other fixes and improvements
+
+- **Delegations created by background headless runs are not pushed again (#667).** A child delegation created during an APA-launched headless run records `origin_run`, and its result is no longer pushed to the Agent layer.
+- **Source rule switches move back to the Sources page (#665, #666).** Source rules are switched on the Sources page (per source, plus a section for rules spanning several sources) instead of *Settings › Agent › Act for me*; the refusal link for source rules points to `/sources#rule-<key>`.
+
+### Breaking changes
+
+- `apa item promote` / `POST /items/{id}/promote` only change the kind; `--mode`, `--until`, `--every` and the other goal parameters are removed — use `apa flow start` / `POST /flows`. The built-in `goal` pack and the question code `goal_wrap_up` are removed.
+- `apa ask` requires `--class` (missing or unknown class: exit code 6, `class_required`); an Agent writing a new `ask` through `apa item create|update`, `POST /items` or `PATCH /items/{id}` gets exit code 2.
+- `/settings/injection` no longer accepts `standing_rules` (400); use `/settings/autonomy`.
+
+### Upgrade notes
+
+- **Ledger schema upgraded from version 23 to 26** (24: project automation; 25: `flow_cursor`, `items_flow_active`, `decision_permit`; 26: `item_closure`, `source_target`, event `version`). It cannot be downgraded in place — back up `ledger.db` before upgrading; rollback needs both the old binary and the pre-upgrade ledger.
+- On first start an upgraded deployment is migrated once to the *Routine auto* preset (existing standing rules are copied into the autonomy supplement); a new install starts with *Ask me first*. Review *Settings › Autonomy policy* after upgrading.
+- Unfinished goals are migrated once, idempotently, into coordinator flows (`flow.migrate_goal`); a `watch` goal's bound schedule moves into `spec.flow.cadence` and the schedule is disabled.
+- Reinstall the bundled Alma and Hermes plugins (standing instructions version 12, required `class` on `apa_ask`, new flow tools); old plugins do not send ask classes.
+- If you run standalone source programs such as `feishu-source` or `github-source`, rebuild and upgrade them together with `apa` to get sub-target reporting and PR version, metrics and merger.
+
 ## 0.2.14
 
 ### Fixes
