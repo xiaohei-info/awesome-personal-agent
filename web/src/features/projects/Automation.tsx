@@ -49,11 +49,14 @@ const OWNER = "owner";
 /** 下拉里"自定义角色…"的取值；角色名只含小写字母、数字与 _，不会与它重名。 */
 const CUSTOM = ":custom";
 const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
-const shown = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v == null || v === "" ? undefined : String(v));
+/** A value as the draft note shows it; nothing set (absent, empty or an empty list) is undefined, shown as the default. */
+const shown = (v: unknown) => (Array.isArray(v) ? (v.length > 0 ? v.join(", ") : undefined) : v == null || v === "" ? undefined : String(v));
 /** The executors of a pool in their order. */
 const poolOf = (v?: Pool) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 /** What PUT sends for a pool: the single id for a pool of one (as before pools), else the list. */
 const wire = (es: string[]): Pool => (es.length === 1 ? es[0] : es);
+/** At most this many executors per role (kernel domain.MaxExecutorPool); "Add an executor" is not offered beyond. */
+const MAX_POOL = 16;
 
 export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?: () => void }) {
   const t = useT(strings).automation;
@@ -210,7 +213,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
                   </li>
                 ))}
               </ol>
-              <p><button type="button" className="quiet" onClick={() => setPool(i, (p) => [...p, ""])}>{t.addExecutor}</button></p>
+              {es.length < MAX_POOL && <p><button type="button" className="quiet" onClick={() => setPool(i, (p) => [...p, ""])}>{t.addExecutor}</button></p>}
             </li>
           ))}
         </ul>

@@ -13,7 +13,7 @@ const err = (status: number, code: string, why: string) => json(status, { code, 
 
 interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
-function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; draftPool?: boolean; drift?: "open" | "decided"; customRole?: boolean } = {}) {
+function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; draftPool?: boolean; draftRoles?: Record<string, string | string[]>; drift?: "open" | "decided"; customRole?: boolean } = {}) {
   const projects: (P & { allowed_executor_match?: { host?: string }[] })[] = [
     { id: "p_work", name: "acc-work", intro: "工作", tags: ["work"], status: "active", allowed_executors: ["work-host.cli"], repos: [{ remote: "git@h:a/b.git", checkouts: [{ host: "m1", path: "/src/b" }] }] },
     { id: "p_open", name: "acc-open", status: "active", allowed_executors: null, ...(opts.legacyMatch ? { allowed_executor_match: [{ host: "work-host" }] } : {}) },
@@ -21,7 +21,7 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
   ];
   const calls: { method: string; path: string; body?: any; csrf: string | null }[] = [];
   // Agent 提的自动推进草案（api/projects automation-draft）：确认（带 draft 的 PUT）或丢弃后没有了。
-  let draft = opts.draft ? { id: "drf_1", autonomy: { merge_own: "auto", deploy: "owner" }, role_executor: { reviewer: opts.draftPool ? ["work-host.cli", "other-host.cli"] : "work-host.cli" }, release_train: { quiet_min: 45 },
+  let draft = opts.draft ? { id: "drf_1", autonomy: { merge_own: "auto", deploy: "owner" }, role_executor: opts.draftRoles ?? { reviewer: opts.draftPool ? ["work-host.cli", "other-host.cli"] : "work-host.cli" }, release_train: { quiet_min: 45 },
     reason: "部署要先问你", by: "dlg", agent: "agentx", at: "2030-01-08T02:00:00Z" } : null;
   if (draft) (projects[0] as P & { automation_draft?: unknown }).automation_draft = { id: draft.id };
   const settle = () => { draft = null; delete (projects[0] as P & { automation_draft?: unknown }).automation_draft; };
@@ -355,6 +355,26 @@ describe("项目页", () => {
     await u.click(within(sec).getByRole("button", { name: "确认生效" }));
     await waitFor(() => expect(within(sec).getByText("已保存")).toBeInTheDocument());
     expect(s.calls.find((c) => c.method === "PUT" && c.path.endsWith("/automation"))!.body.role_executor).toEqual({ reviewer: ["work-host.cli", "other-host.cli"] });
+  });
+
+  it("自动推进草案：新增或去掉的角色在改动里显示为默认", async () => {
+    mount(server({ draft: true, draftRoles: { implementer: ["work-host.cli", "other-host.cli"] } }).impl, "/projects/p_open");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    const changes = within(within(sec).getByRole("note")).getByRole("list", { name: "草案改动" });
+    expect(within(changes).getByText("角色 implementer").parentElement).toHaveTextContent("默认 → work-host.cli, other-host.cli");
+    expect(within(changes).getByText("角色 reviewer").parentElement).toHaveTextContent("work-host.cli → 默认");
+  });
+
+  it("自动推进：一个角色最多 16 个执行者，满了不再给加", async () => {
+    const u = userEvent.setup();
+    mount(server().impl, "/projects/p_open");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    const role = within(sec).getByTestId("project-role-0");
+    for (let n = 1; n < 16; n++) await u.click(within(role).getByRole("button", { name: "＋ 加一个执行者" }));
+    expect(within(role).getByText("第 16 顺位")).toBeInTheDocument();
+    expect(within(role).queryByRole("button", { name: "＋ 加一个执行者" })).not.toBeInTheDocument();
+    await u.click(within(role).getAllByRole("button", { name: "移除" })[16]);
+    expect(within(role).getByRole("button", { name: "＋ 加一个执行者" })).toBeInTheDocument();
   });
 
   it("自动推进草案：丢弃后表单回到生效的设置，什么都不保存", async () => {
