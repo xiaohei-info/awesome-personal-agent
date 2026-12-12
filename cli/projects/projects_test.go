@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -306,9 +308,50 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 		{"project", "update", "id", "--bogus", "1"},
 		{"project", "repos"}, {"project", "repos", "add"}, {"project", "repos", "add", "id"},
 		{"project", "repos", "add", "id", "--bogus"},
+		{"project", "automation"}, {"project", "automation", "propose", "id"}, {"project", "automation", "propose", "id", "--file", "-"},
 	} {
 		if r := k.apa(dlg, args...); r.code != 2 {
 			t.Errorf("%v: want exit 2, got %+v", args, r)
+		}
+	}
+}
+
+// apa project automation propose sends the file's settings with the reason as a draft (§6.5): the settings in effect do
+// not change, the draft shows on the project, a file that is not one JSON object is a usage error, and the kernel
+// checks the draft (an unknown autonomy row is 2) and the key (an observer is 4).
+func TestAutomationProposeSendsADraft(t *testing.T) {
+	k := newKernel(t)
+	dlg, obs := k.token(auth.Delegate), k.token(auth.Observer)
+	p := k.mustCreate(dlg, "--name", "D")
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		f := filepath.Join(dir, name)
+		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	good := write("good.json", `{"autonomy":{"deploy":"owner"},"release_train":{"quiet_min":45}}`)
+	r := k.apa(dlg, "project", "automation", "propose", p.ID, "--file", good, "--reason", "deploys need you")
+	var out struct {
+		Draft *domain.AutomationDraft `json:"draft"`
+	}
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &out) != nil || out.Draft == nil || out.Draft.Reason != "deploys need you" || out.Draft.ReleaseTrain.QuietMin != 45 {
+		t.Fatalf("propose: %+v", r)
+	}
+	if got := k.apa(obs, "project", "show", p.ID).project(t); got.Autonomy != nil || got.AutomationDraft == nil || got.AutomationDraft.ID != out.Draft.ID {
+		t.Fatalf("the draft must be pending and nothing in effect: %+v", got)
+	}
+	for name, c := range map[string]struct {
+		tok, file string
+		code      int
+	}{
+		"not json":    {dlg, write("bad.json", `[1]`), 2},
+		"unknown row": {dlg, write("row.json", `{"autonomy":{"owner.everything":"auto"}}`), 2},
+		"observer":    {obs, good, 4},
+	} {
+		if r := k.apa(c.tok, "project", "automation", "propose", p.ID, "--file", c.file, "--reason", "r"); r.code != c.code {
+			t.Errorf("%s: want exit %d, got %+v", name, c.code, r)
 		}
 	}
 }

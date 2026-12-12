@@ -13,13 +13,18 @@ const err = (status: number, code: string, why: string) => json(status, { code, 
 
 interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
-function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean } = {}) {
+function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean } = {}) {
   const projects: (P & { allowed_executor_match?: { host?: string }[] })[] = [
     { id: "p_work", name: "acc-work", intro: "工作", tags: ["work"], status: "active", allowed_executors: ["work-host.cli"], repos: [{ remote: "git@h:a/b.git", checkouts: [{ host: "m1", path: "/src/b" }] }] },
     { id: "p_open", name: "acc-open", status: "active", allowed_executors: null, ...(opts.legacyMatch ? { allowed_executor_match: [{ host: "work-host" }] } : {}) },
     ...(opts.withInbox ? [{ id: "prj_inbox", name: "Inbox", status: "active", system_role: "inbox", allowed_executors: null }] : []),
   ];
   const calls: { method: string; path: string; body?: any; csrf: string | null }[] = [];
+  // Agent 提的自动推进草案（api/projects automation-draft）：确认（带 draft 的 PUT）或丢弃后没有了。
+  let draft = opts.draft ? { id: "drf_1", autonomy: { merge_own: "auto", deploy: "owner" }, role_executor: { reviewer: "work-host.cli" }, release_train: { quiet_min: 45 },
+    reason: "部署要先问你", by: "dlg", agent: "agentx", at: "2030-01-08T02:00:00Z" } : null;
+  if (draft) (projects[0] as P & { automation_draft?: unknown }).automation_draft = { id: draft.id };
+  const settle = () => { draft = null; delete (projects[0] as P & { automation_draft?: unknown }).automation_draft; };
   // 规范（api/materials、api/agentsmd）：p_work 有一份生效的规范和一条待确认的修改；仓库检查过且过期。
   const mats: { id: string; project: string; kind: string; title: string; current_rev?: string }[] = [{ id: "mat_g", project: "p_work", kind: "guideline", title: "acc-work 规范", current_rev: "r1" }];
   const impl = (async (url: string, init: RequestInit = {}) => {
@@ -61,12 +66,21 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
     if (url === "/v1/items?phase=done") {
       return json(200, { items: [{ id: "item_4", phase: "done", version: 1, kind: "task", title: "做完的事", project: "p_work" }], done_at: { item_4: "2030-01-08T02:00:00Z" } });
     }
+    if (u.pathname === "/v1/projects/p_work/automation-draft" && method === "DELETE") {
+      if (!draft || u.searchParams.get("draft") !== draft.id) return err(409, "conflict", "not the pending draft");
+      settle();
+      return json(200, { id: "p_work", draft: null });
+    }
     const au = url.match(/^\/v1\/settings\/projects\/([^/]+)\/automation$/);
     if (au) {
       const eff = { small_change: { core_paths: [], low_risk_paths: [], max_files: 10, max_lines: 300 }, release_train: { quiet_min: 30, max_wait_hours: 24, runtime_paths: [], playbook: "release" } };
-      if (method === "PUT") return json(200, { ...body, effective: eff });
+      if (method === "PUT") {
+        if (body.draft) settle();
+        const { draft: _confirmed, ...rest } = body;
+        return json(200, { ...rest, effective: eff, draft: null });
+      }
       const roles = opts.ownerRole ? { reviewer: "work-host.cli", acceptor: "owner" } : { reviewer: "work-host.cli" };
-      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff });
+      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff, draft });
     }
     if (url === "/v1/settings/autonomy") return json(200, { table: [{ row: "merge_own", value: "auto" }, { row: "deploy", value: "auto" }] });
     const a = url.match(/^\/v1\/settings\/projects\/([^/]+)\/allowed-executors$/);
@@ -247,6 +261,51 @@ describe("项目页", () => {
       small_change: { core_paths: ["kernel/orders/**"] },
       release_train: { quiet_min: 45 },
     });
+  });
+
+  it("自动推进草案：页头提示，列出相对生效设置的改动，表单装入草案；改一项后确认生效带草案 id", async () => {
+    const s = server({ draft: true });
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    expect(await screen.findByText("Agent 提了一份自动推进设置，等你确认")).toBeInTheDocument();
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    const note = within(sec).getByRole("note", { name: "有一份草案等你确认" });
+    expect(within(note).getByText("部署要先问你")).toBeInTheDocument();
+    // 改了的：merge_own 问我 → 自动、deploy 默认 → 问我、发车分钟 默认 → 45；reviewer 没变，不列。
+    const changes = within(note).getByRole("list", { name: "草案改动" });
+    expect(within(changes).getAllByRole("listitem")).toHaveLength(3);
+    expect(changes).toHaveTextContent("问我 → 自动");
+    expect(changes).toHaveTextContent("默认 → 45");
+    expect(within(sec).getByTestId("project-autonomy-deploy")).toBeInTheDocument();
+    const quiet = within(sec).getByLabelText("安静多少分钟发车");
+    await u.clear(quiet);
+    await u.type(quiet, "50");
+    await u.click(within(sec).getByRole("button", { name: "确认生效" }));
+    await waitFor(() => expect(within(sec).getByText("已保存")).toBeInTheDocument());
+    const put = s.calls.find((c) => c.method === "PUT" && c.path.endsWith("/automation"))!;
+    expect(put.body).toEqual({
+      autonomy: { merge_own: "auto", deploy: "owner" },
+      role_executor: { reviewer: "work-host.cli" },
+      small_change: {},
+      release_train: { quiet_min: 50 },
+      draft: "drf_1",
+    });
+    expect(within(sec).queryByRole("note")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Agent 提了一份自动推进设置，等你确认")).not.toBeInTheDocument());
+  });
+
+  it("自动推进草案：丢弃后表单回到生效的设置，什么都不保存", async () => {
+    const s = server({ draft: true });
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    await within(sec).findByRole("note");
+    await u.click(within(sec).getByRole("button", { name: "丢弃草案" }));
+    await waitFor(() => expect(within(sec).queryByRole("note")).not.toBeInTheDocument());
+    expect(s.calls.some((c) => c.method === "DELETE" && c.path === "/v1/projects/p_work/automation-draft?draft=drf_1")).toBe(true);
+    expect(within(sec).queryByTestId("project-autonomy-deploy")).not.toBeInTheDocument();
+    expect(within(sec).getByRole("button", { name: "保存自动推进" })).toBeEnabled();
+    expect(s.calls.some((c) => c.method === "PUT" && c.path.endsWith("/automation"))).toBe(false);
   });
 
   it("自动推进：本人的执行者在受限项目里也允许，能保存", async () => {

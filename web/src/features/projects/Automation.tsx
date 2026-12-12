@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSession } from "../../app/session";
-import { useT } from "../../app/i18n";
+import { locale, useT } from "../../app/i18n";
+import { ApiError } from "../../app/api";
 import { ErrorNote } from "../../app/errors";
 import { useLabel } from "../../app/values";
+import { useNames } from "../../app/names";
+import { LongText } from "../../app/ui";
 import { Seg, TagInput } from "../../app/policy-cards";
 import { DECISION_ROWS, EFFECT_ROWS } from "../../app/ids";
 import { strings } from "./strings";
@@ -11,15 +14,23 @@ import type { Project } from "./ProjectsPage";
 // 项目页 › 自动推进（界面设计 §9.5，主文档 §6.5、§13.6、§14.5，决定 138）：GET/PUT /settings/projects/{id}/automation。
 // 角色 → 执行者（不在项目允许名单内的标出且不能保存）、与全局不同的自治覆盖、小改动规则、发版列车参数。
 // PUT 整体替换；保存属"只有本人"：会话不新鲜时 api 层先弹口令框再重发。校验与授权都在服务端。
+// Agent 提的草案（§6.5，决定 141）：表单装入草案的值，先列出它相对生效设置改了什么；本人可再改，
+// "确认生效"即带草案 id 的 PUT，"丢弃草案"即 DELETE /projects/{id}/automation-draft?draft=。草案被换掉时确认报冲突并重读。
 type Value = "auto" | "owner";
 interface SmallChange { core_paths?: string[]; low_risk_paths?: string[]; max_files?: number; max_lines?: number }
 interface ReleaseTrain { quiet_min?: number; max_wait_hours?: number; runtime_paths?: string[]; playbook?: string }
-interface AutomationDoc {
-  autonomy: Record<string, Value>;
-  role_executor: Record<string, string>;
+interface Settings {
+  autonomy?: Record<string, Value>;
+  role_executor?: Record<string, string>;
   small_change?: SmallChange | null;
   release_train?: ReleaseTrain | null;
+}
+interface Draft extends Settings { id: string; reason: string; by: string; agent?: string; at: string }
+interface AutomationDoc extends Settings {
+  autonomy: Record<string, Value>;
+  role_executor: Record<string, string>;
   effective: { small_change: Required<SmallChange>; release_train: Required<ReleaseTrain> };
+  draft?: Draft | null;
 }
 interface Executor { id: string; label?: string }
 interface Global { table: { row: string; value: Value }[] }
@@ -28,8 +39,9 @@ const ROWS: string[] = [...DECISION_ROWS, ...EFFECT_ROWS];
 /** 本人的执行者 id（服务端 Owner），在任何项目都允许。 */
 const OWNER = "owner";
 const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
+const shown = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v == null || v === "" ? undefined : String(v));
 
-export function Automation({ p }: { p: Project }) {
+export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?: () => void }) {
   const t = useT(strings).automation;
   const label = useLabel();
   const { api } = useSession();
@@ -45,18 +57,25 @@ export function Automation({ p }: { p: Project }) {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const names = useNames("agent");
+  // 有草案时表单装入草案的值，否则装入生效的设置。
+  const fill = (d: AutomationDoc) => {
+    const v: Settings = d.draft ?? d;
+    setDoc(d);
+    setRoles(Object.entries(v.role_executor ?? {}).sort());
+    setRows({ ...(v.autonomy ?? {}) });
+    setSmall(v.small_change ?? {});
+    setTrain(v.release_train ?? {});
+  };
+  const load = useCallback(
+    () => api.get<AutomationDoc>(`/settings/projects/${encodeURIComponent(p.id)}/automation`),
+    [api, p.id],
+  );
   useEffect(() => {
-    const path = `/settings/projects/${encodeURIComponent(p.id)}/automation`;
-    api.get<AutomationDoc>(path).then((d) => {
-      setDoc(d);
-      setRoles(Object.entries(d.role_executor ?? {}).sort());
-      setRows({ ...d.autonomy });
-      setSmall(d.small_change ?? {});
-      setTrain(d.release_train ?? {});
-    }, setError);
+    load().then(fill, setError);
     api.get<{ executors: Executor[] }>("/executors").then((r) => setExecutors(r.executors), () => setExecutors([]));
     api.get<Global>("/settings/autonomy").then((g) => setGlobal(Object.fromEntries(g.table.map((r) => [r.row, r.value]))), () => setGlobal({}));
-  }, [api, p.id]);
+  }, [api, load]);
 
   // 与服务端 ExecutorAllowed 同口径：不限制（名单为 null 且没有旧的按维度匹配规则）、本人、或名单里的 id。
   const restricted = p.allowed_executors !== null || (p.allowed_executor_match?.length ?? 0) > 0;
@@ -74,11 +93,31 @@ export function Automation({ p }: { p: Project }) {
         role_executor: Object.fromEntries(roles.map(([r, e]) => [r.trim(), e])),
         small_change: small,
         release_train: train,
+        ...(doc?.draft ? { draft: doc.draft.id } : {}),
       });
       setDoc(d);
       setSaved(true);
+      if (doc?.draft) onDraftSettled?.();
     } catch (e) {
-      setError(e); // 被拒时什么都没存，草稿保留
+      setError(e); // 被拒时什么都没存，表单里的值保留
+      // 草案在此期间被换掉或去掉：重读，表单换成最新的草案（或生效的设置）。
+      if (e instanceof ApiError && e.code === "conflict") load().then(fill, () => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const discard = async () => {
+    if (!doc?.draft) return;
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await api.del(`/projects/${encodeURIComponent(p.id)}/automation-draft?draft=${encodeURIComponent(doc.draft.id)}`);
+      fill(await load());
+      onDraftSettled?.();
+    } catch (e) {
+      setError(e);
     } finally {
       setBusy(false);
     }
@@ -86,10 +125,20 @@ export function Automation({ p }: { p: Project }) {
 
   if (!doc) return error != null ? <section aria-label={t.title}><h2>{t.title}</h2><ErrorNote error={error} /></section> : null;
   const eff = doc.effective;
+  const draft = doc.draft;
   return (
-    <section aria-label={t.title} className="stack">
+    <section id="automation" aria-label={t.title} className="stack">
       <h2>{t.title}</h2>
       <p className="sub">{t.lede}</p>
+      {draft && (
+        <div className="panel stack" role="note" aria-label={t.draftTitle}>
+          <p><span className="badge warn">{t.draftTitle}</span></p>
+          <p className="sub">{t.draftBy(draft.agent ? names(draft.agent) : draft.by, new Date(draft.at).toLocaleString(locale()))}</p>
+          <LongText source={draft.reason} lines={3} />
+          <DraftChanges current={doc} draft={draft} />
+          <p className="sub">{t.draftHint}</p>
+        </div>
+      )}
       <fieldset className="panel stack">
         <legend>{t.roles}</legend>
         <p className="sub">{t.rolesHint}</p>
@@ -164,10 +213,39 @@ export function Automation({ p }: { p: Project }) {
       </fieldset>
       {bad.length > 0 && <p className="sub" role="alert">{t.cannotSave(bad.join(", "))}</p>}
       <div className="actions">
-        <button type="button" className="primary" disabled={busy || bad.length > 0 || blankRole} onClick={() => void save()}>{t.save}</button>
+        <button type="button" className="primary" disabled={busy || bad.length > 0 || blankRole} onClick={() => void save()}>{draft ? t.confirmDraft : t.save}</button>
+        {draft && <button type="button" disabled={busy} onClick={() => void discard()}>{t.discardDraft}</button>}
         {saved && <span className="sub" role="status">{t.saved}</span>}
       </div>
       {error != null && <ErrorNote error={error} />}
     </section>
+  );
+}
+
+/** 草案相对生效设置改了什么：每个变了的角色、自治行与参数一行，前 → 后；没有变化时说一句。 */
+function DraftChanges({ current, draft }: { current: AutomationDoc; draft: Draft }) {
+  const t = useT(strings).automation;
+  const label = useLabel();
+  const lines: [string, string | undefined, string | undefined][] = [];
+  const keys = (a?: Record<string, unknown> | null, b?: Record<string, unknown> | null) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].sort();
+  for (const r of keys(current.role_executor, draft.role_executor)) lines.push([`${t.role} ${r}`, current.role_executor[r], draft.role_executor?.[r]]);
+  const val = (v?: string) => (v ? t.value[v] ?? v : undefined);
+  for (const r of keys(current.autonomy, draft.autonomy)) lines.push([label("askClass", r), val(current.autonomy[r]), val(draft.autonomy?.[r])]);
+  const fields: [keyof SmallChange | keyof ReleaseTrain, string, "small_change" | "release_train"][] = [
+    ["core_paths", t.corePaths, "small_change"], ["low_risk_paths", t.lowRiskPaths, "small_change"], ["max_files", t.maxFiles, "small_change"], ["max_lines", t.maxLines, "small_change"],
+    ["quiet_min", t.quietMin, "release_train"], ["max_wait_hours", t.maxWait, "release_train"], ["runtime_paths", t.runtimePaths, "release_train"], ["playbook", t.playbook, "release_train"],
+  ];
+  for (const [k, name, group] of fields) {
+    const of = (s?: Settings | null) => shown((s?.[group] as Record<string, unknown> | null | undefined)?.[k]);
+    lines.push([name, of(current), of(draft)]);
+  }
+  const changed = lines.filter(([, a, b]) => a !== b);
+  if (changed.length === 0) return <p className="sub">{t.noChange}</p>;
+  return (
+    <ul className="rows" aria-label={t.changes}>
+      {changed.map(([name, a, b]) => (
+        <li key={name}><strong>{name}</strong> <span className="sub">{a ?? t.unset} → {b ?? t.unset}</span></li>
+      ))}
+    </ul>
   );
 }

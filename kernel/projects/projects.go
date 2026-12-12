@@ -115,12 +115,14 @@ func conflict(why string) error {
 // (migrations only add); they are no longer read, and saving a project keeps what they hold (§16.5).
 const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_executor_match, system_role, automation"
 
-// automation is the JSON of the automation column (§6.5): the project's automatic-progression settings.
+// automation is the JSON of the automation column (§6.5): the project's automatic-progression settings and the pending
+// draft (a key added without a ledger structure change; rows without it read no draft).
 type automation struct {
-	Autonomy     map[string]string    `json:"autonomy,omitempty"`
-	RoleExecutor map[string]string    `json:"role_executor,omitempty"`
-	SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
-	ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
+	Autonomy     map[string]string       `json:"autonomy,omitempty"`
+	RoleExecutor map[string]string       `json:"role_executor,omitempty"`
+	SmallChange  *domain.SmallChange     `json:"small_change,omitempty"`
+	ReleaseTrain *domain.ReleaseTrain    `json:"release_train,omitempty"`
+	Draft        *domain.AutomationDraft `json:"draft,omitempty"`
 }
 
 func scan(r *store.Rows) (domain.Project, error) {
@@ -139,7 +141,7 @@ func scan(r *store.Rows) (domain.Project, error) {
 			return p, fmt.Errorf("projects: corrupt row %s: %w", p.ID, err)
 		}
 	}
-	p.Autonomy, p.RoleExecutor, p.SmallChange, p.ReleaseTrain = a.Autonomy, a.RoleExecutor, a.SmallChange, a.ReleaseTrain
+	p.Autonomy, p.RoleExecutor, p.SmallChange, p.ReleaseTrain, p.AutomationDraft = a.Autonomy, a.RoleExecutor, a.SmallChange, a.ReleaseTrain, a.Draft
 	if len(p.AllowedExecutorMatch) == 0 {
 		p.AllowedExecutorMatch = nil
 	}
@@ -236,7 +238,7 @@ func save(tx *store.Tx, p domain.Project, insert bool) error {
 	_, err := tx.Exec(verb+" INTO projects ("+cols+", capture, capture_outbound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"+
 		" COALESCE((SELECT capture FROM projects WHERE id = ?), 0), COALESCE((SELECT capture_outbound FROM projects WHERE id = ?), ''))",
 		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), enc(match), p.SystemRole,
-		enc(automation{Autonomy: p.Autonomy, RoleExecutor: p.RoleExecutor, SmallChange: p.SmallChange, ReleaseTrain: p.ReleaseTrain}), p.ID, p.ID)
+		enc(automation{Autonomy: p.Autonomy, RoleExecutor: p.RoleExecutor, SmallChange: p.SmallChange, ReleaseTrain: p.ReleaseTrain, Draft: p.AutomationDraft}), p.ID, p.ID)
 	return err
 }
 
@@ -365,19 +367,107 @@ func newID() (string, error) {
 	return "prj_" + hex.EncodeToString(b), nil
 }
 
-// automationIn is the input of project.automation: the project's automatic-progression settings as a whole.
-type automationIn struct {
-	ID           string               `json:"id"`
+// settingsIn are a project's automatic-progression settings as a whole, shared by setting them and proposing a draft.
+type settingsIn struct {
 	Autonomy     map[string]string    `json:"autonomy"`
 	RoleExecutor map[string]string    `json:"role_executor,omitempty"`
 	SmallChange  *domain.SmallChange  `json:"small_change,omitempty"`
 	ReleaseTrain *domain.ReleaseTrain `json:"release_train,omitempty"`
 }
 
+// automationIn is the input of project.automation. Draft, when given, is the id of the pending draft this write confirms:
+// the settings written are the body (the owner may have edited the draft), and the draft is cleared.
+type automationIn struct {
+	ID string `json:"id"`
+	settingsIn
+	Draft string `json:"draft,omitempty"`
+}
+
+// proposeIn is the input of project.automation.propose: a draft of the whole settings, with why.
+type proposeIn struct {
+	ID string `json:"id"`
+	settingsIn
+	Reason string `json:"reason"`
+}
+
+// discardIn is the input of project.automation.discard: the draft the caller saw.
+type discardIn struct {
+	ID    string `json:"id"`
+	Draft string `json:"draft"`
+}
+
 var playbookID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+// normalized are the settings as stored: no empty autonomy map, role executors trimmed.
+func (v settingsIn) normalized() (autonomy, roles map[string]string) {
+	if len(v.Autonomy) > 0 {
+		autonomy = v.Autonomy
+	}
+	for r, e := range v.RoleExecutor {
+		if roles == nil {
+			roles = map[string]string{}
+		}
+		roles[r] = strings.TrimSpace(e)
+	}
+	return autonomy, roles
+}
+
+// automationObject is the authorization object of the commands that carry settings: the project, with the role
+// executors as followers so that each is checked against the project's allowed executors (exit code 21, §14.7).
+func automationObject(tx *store.Tx, id string, roles map[string]string) (authz.Object, error) {
+	if id == "" {
+		return authz.Object{}, invalid("project id is required")
+	}
+	p, err := Get(tx, id)
+	if err != nil {
+		return authz.Object{}, err
+	}
+	o := authz.Object{ID: id}
+	for _, e := range roles {
+		o.Followers = append(o.Followers, strings.TrimSpace(e))
+	}
+	slices.Sort(o.Followers)
+	if len(o.Followers) > 0 {
+		o.ProjectInfo = &p
+	}
+	return o, nil
+}
+
+// settingsActions: changing or proposing settings, plus the allowed-executor check of the role executors.
+func settingsActions(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
+	return []authz.Action{authz.ActionChangeSettings, authz.ActionRunnerTask}
+}
+
+// pendingDraft checks that id names the project's pending draft (confirming or discarding exactly what the caller saw).
+func pendingDraft(tx *store.Tx, project, id string) error {
+	if id == "" {
+		return invalid("draft is required: the id of the pending draft")
+	}
+	p, err := Get(tx, project)
+	if err != nil {
+		return err
+	}
+	if p.AutomationDraft == nil || p.AutomationDraft.ID != id {
+		return conflict("draft " + id + " is not the project's pending automation draft (it was replaced, confirmed or discarded)")
+	}
+	return nil
+}
+
+// automationPage is where the owner handles a project's draft: the project page's Automatic progression section.
+func automationPage(_ *store.Tx, o authz.Object, _ json.RawMessage) string {
+	return "/projects/" + o.ID + "#automation"
+}
+
+func newDraftID() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "drf_" + hex.EncodeToString(b), nil
+}
+
 // check validates the settings (§6.5): roles name executor ids, paths are usable patterns, limits within range.
-func (v automationIn) check() error {
+func (v settingsIn) check() error {
 	if err := policy.CheckAutonomyRows("autonomy", v.Autonomy); err != nil {
 		return invalid(err.Error())
 	}
@@ -764,49 +854,105 @@ func Register(x *command.Executor) error {
 		// Agents may do without asking, §14.3). The autonomy rows replace the project's overrides as a whole.
 		// The role executors must be allowed in the project (exit code 21, §14.7): they are checked as the executors of
 		// the command, for every caller.
+		// Carrying draft confirms the pending draft: the body is what takes effect (the owner may have edited it), the
+		// draft is cleared, and a draft that is no longer the pending one is a conflict that changes nothing.
 		{Name: "project.automation", Action: authz.ActionChangeSettings, Group: authz.GroupOwner, Page: "/projects",
-			Actions: func(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
-				return []authz.Action{authz.ActionChangeSettings, authz.ActionRunnerTask}
-			},
+			Actions: settingsActions,
 			Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
-				o, err := objectOf(func(v automationIn) string { return v.ID })(tx, in)
-				if err != nil {
-					return o, err
-				}
 				var v automationIn
-				_ = decode(in, &v)
-				p, err := Get(tx, v.ID)
-				if err != nil {
-					return o, err
+				if err := decode(in, &v); err != nil {
+					return authz.Object{}, err
 				}
-				for _, e := range v.RoleExecutor {
-					o.Followers = append(o.Followers, strings.TrimSpace(e))
-				}
-				slices.Sort(o.Followers)
-				if len(o.Followers) > 0 {
-					o.ProjectInfo = &p
-				}
-				return o, nil
+				return automationObject(tx, v.ID, v.RoleExecutor)
 			},
-			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
+			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
 				var v automationIn
 				_ = decode(in, &v)
-				return v.check()
+				if err := v.check(); err != nil {
+					return err
+				}
+				if v.Draft != "" {
+					return pendingDraft(tx, o.ID, v.Draft)
+				}
+				return nil
 			},
 			Apply: func(c *command.Ctx) (any, error) {
 				var v automationIn
 				_ = decode(c.Input, &v)
-				return edit(c, "automation", func(p *domain.Project) error {
-					p.Autonomy, p.RoleExecutor, p.SmallChange, p.ReleaseTrain = v.Autonomy, nil, v.SmallChange, v.ReleaseTrain
-					if len(p.Autonomy) == 0 {
-						p.Autonomy = nil
+				op := "automation"
+				if v.Draft != "" {
+					op = "automation.confirm"
+				}
+				return edit(c, op, func(p *domain.Project) error {
+					p.Autonomy, p.RoleExecutor = v.normalized()
+					p.SmallChange, p.ReleaseTrain = v.SmallChange, v.ReleaseTrain
+					if v.Draft != "" {
+						p.AutomationDraft = nil
 					}
-					for r, e := range v.RoleExecutor {
-						if p.RoleExecutor == nil {
-							p.RoleExecutor = map[string]string{}
-						}
-						p.RoleExecutor[r] = strings.TrimSpace(e)
-					}
+					return nil
+				})
+			}},
+		// A draft of a project's automatic-progression settings (§6.5): an Agent proposes the whole settings, checked as
+		// strictly as project.automation (role executors allowed in the project, exit code 21), stored as the project's
+		// pending draft and nothing else: what is in effect and flows in flight do not change. A newer draft replaces it.
+		// It is a proposal, like material.commit, so it is "Organize items"; only project.automation makes it take effect.
+		{Name: "project.automation.propose", Action: authz.ActionChangeSettings, Group: authz.GroupOrganize, Page: "/projects",
+			Actions: settingsActions,
+			Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+				var v proposeIn
+				if err := decode(in, &v); err != nil {
+					return authz.Object{}, err
+				}
+				return automationObject(tx, v.ID, v.RoleExecutor)
+			},
+			PageFor: automationPage,
+			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
+				var v proposeIn
+				_ = decode(in, &v)
+				if v.Autonomy == nil {
+					return invalid("autonomy is required: a draft is the whole settings; send {} for no override")
+				}
+				if strings.TrimSpace(v.Reason) == "" {
+					return invalid("reason is required: say why the owner should take this draft")
+				}
+				if p, err := Get(tx, o.ID); err != nil {
+					return err
+				} else if p.IsInbox() {
+					return invalid("inbox project has no automatic progression")
+				}
+				return v.check()
+			},
+			Apply: func(c *command.Ctx) (any, error) {
+				var v proposeIn
+				_ = decode(c.Input, &v)
+				id, err := newDraftID()
+				if err != nil {
+					return nil, err
+				}
+				if _, err := edit(c, "automation.propose", func(p *domain.Project) error {
+					d := &domain.AutomationDraft{ID: id, SmallChange: v.SmallChange, ReleaseTrain: v.ReleaseTrain,
+						Reason: strings.TrimSpace(v.Reason), By: c.Caller.Actor.Principal, Agent: c.Caller.Agent(), At: c.Now().UTC()}
+					d.Autonomy, d.RoleExecutor = v.normalized()
+					p.AutomationDraft = d
+					return nil
+				}); err != nil {
+					return nil, err
+				}
+				return map[string]string{"id": c.Object.ID, "draft": id}, nil
+			}},
+		// Discarding the pending draft is answering a proposal, like revision.reject ("Decide for me"); the settings in
+		// effect do not change.
+		{Name: "project.automation.discard", Action: authz.ActionAnswerDecision, Group: authz.GroupDecide, Page: "/projects",
+			Object:  objectOf(func(v discardIn) string { return v.ID }),
+			PageFor: automationPage,
+			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
+				var v discardIn
+				_ = decode(in, &v)
+				return pendingDraft(tx, o.ID, v.Draft)
+			},
+			Apply: func(c *command.Ctx) (any, error) {
+				return edit(c, "automation.discard", func(p *domain.Project) error {
+					p.AutomationDraft = nil
 					return nil
 				})
 			}},
