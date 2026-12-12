@@ -29,3 +29,22 @@ func TestFromOwnerCondition(t *testing.T) {
 		}
 	}
 }
+
+// The owner's account a source program reports in identity mode (§9.2) counts for from_owner like a declared
+// identifier, with the same verified-sender rule.
+func TestFromOwnerIdentityAccount(t *testing.T) {
+	s := &Service{o: Options{SelfIDs: func(domain.Source) []string { return []string{"octo"} }}}
+	src := domain.Source{ID: "gh"}
+	for _, c := range []struct {
+		ev   domain.SourceEvent
+		want bool
+	}{
+		{domain.SourceEvent{Sender: "octo", SenderVerified: true}, true},
+		{domain.SourceEvent{Sender: "octo"}, false},
+		{domain.SourceEvent{Sender: "bob", SenderVerified: true}, false},
+	} {
+		if got := s.fromOwner(src, c.ev); got != c.want {
+			t.Errorf("%+v: owner %v, want %v", c.ev, got, c.want)
+		}
+	}
+}
