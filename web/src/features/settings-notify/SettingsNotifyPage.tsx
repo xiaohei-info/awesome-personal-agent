@@ -32,6 +32,7 @@ export function SettingsNotifyPage() {
           <Globals />
           <Decisions />
           <AutoRules />
+          <FeedNotices />
           <OverviewTable />
         </WhenReady>
       </ReminderScope>
@@ -94,6 +95,19 @@ function AutoRules() {
       <Reminder row="followup" />
       <Reminder row="stale" />
       {own.map((x) => <Reminder key={x.key} row={x.key} />)}
+    </section>
+  );
+}
+
+/** 「资讯通知」：资讯研究批次的通知（§7.4 "Feed notices"）；没开资讯（总览说没有产生方）时不显示。 */
+function FeedNotices() {
+  const t = useT(strings);
+  const { overview } = useReminderScope();
+  if (!overview?.rows.some((x) => x.key === "feed_notice" && x.produced)) return null;
+  return (
+    <section aria-label={t.feedCard} className="panel stack" id="feed-notices">
+      <h2>{t.feedCard}</h2>
+      <Reminder row="feed_notice" />
     </section>
   );
 }
@@ -288,7 +302,7 @@ function MuteTarget({ scope, id, label, placeholder, onChange }: { scope: string
 // ---- 只读总览 ----
 
 /** 总览里列哪些行：有产生方的；内置类型的类型行不单列（它们的生效值在各自安排卡上）。 */
-const shown = (r: OverviewRow) => r.produced && !/^task_(result|failed):(brief|review|routine)$/.test(r.key);
+const shown = (r: OverviewRow) => r.produced && !/^task_(result|failed):(brief|review|routine|feed)$/.test(r.key);
 
 function useRowLabel(): (key: string) => string {
   const r = useT(rstrings);

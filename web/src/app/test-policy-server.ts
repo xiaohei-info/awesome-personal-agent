@@ -29,6 +29,9 @@ export function initialDoc(): Record<string, any> {
   };
 }
 
+/** 与 kernel/policy.Default() 的 disturb.routes 相同：出厂矩阵按它换算。 */
+const FACTORY = { routes: { decision: "inject", brief: "inject", reminder: "inject", health: "web", wake: "web" } };
+
 /**
  * 与 kernel/policy.DeriveDelivery 同一套换算（测试替身用）：disturb 没有 delivery 时，GET 返回按旧键换算出的矩阵。
  * inject → (next_chat, off)；web → (off, off)；channel:X → (off, X 是默认渠道记 default，否则记 X)。
@@ -62,7 +65,7 @@ export function deriveDelivery(d: Record<string, any>, packs: Record<string, str
     "task_result:other": from("brief", conv), "task_failed:other": failed(false),
     source_failing: pushRoute("source_failing"), run_failed: pushRoute("run_failed"), new_proposals: pushRoute("new_proposals"), health: conv(routes.health),
   };
-  for (const r of ["agent_answered", "overdue", "followup", "stale", "rule_reminder", "source_alert"]) rows[r] = from("reminder", conv);
+  for (const r of ["agent_answered", "overdue", "followup", "stale", "rule_reminder", "source_alert", "feed_notice"]) rows[r] = from("reminder", conv);
   for (const t of ["brief", "review", "routine"]) { rows["task_result:" + t] = result(t, pushTask(t)); rows["task_failed:" + t] = failed(pushTask(t)); }
   for (const [id, on] of Object.entries((pr.instance_push ?? {}) as Record<string, boolean>)) if (packs[id]) { rows["instance:" + id] = result(packs[id], on); rows["instance_failed:" + id] = failed(on); }
   return { default_channel: def, rows };
@@ -174,7 +177,9 @@ export function policyServer(opts: { preview?: Record<string, unknown>; instance
     if (opts.webOnlyDenied) return err(403, "web_only", "settings can only be used by the owner in the Web UI");
     // disturb 照 api/settings/policy 的 disturbSection：总带生效的 delivery 与只读的 delivery_saved。
     const packs = Object.fromEntries(((opts.instances ?? []) as { id: string; pack: string }[]).map((i) => [i.id, i.pack]));
-    const view = (k: string) => (k === "disturb" ? { ...doc.disturb, delivery: doc.disturb.delivery ?? deriveDelivery(doc.disturb, packs), delivery_saved: !!doc.disturb.delivery } : doc[k]);
+    // 保存过的矩阵缺的行（保存之后才有的行）按出厂值补上（kernel/policy.Delivery.Filled）。
+    const filled = (m: { default_channel: string; rows: Record<string, unknown> }) => ({ ...m, rows: { ...deriveDelivery(FACTORY).rows, ...m.rows } });
+    const view = (k: string) => (k === "disturb" ? { ...doc.disturb, delivery: doc.disturb.delivery ? filled(doc.disturb.delivery) : deriveDelivery(doc.disturb, packs), delivery_saved: !!doc.disturb.delivery } : doc[k]);
     const render = () => ({ version, ...Object.fromEntries(keys.map((k) => [k, view(k)])) });
     if (method === "GET") return json(200, render());
     const body = JSON.parse(init.body as string);

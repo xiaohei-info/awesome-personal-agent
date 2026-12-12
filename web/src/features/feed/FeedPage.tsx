@@ -6,14 +6,21 @@ import { PageHead } from "../../app/page";
 import { locale, useT } from "../../app/i18n";
 import { ErrorNote } from "../../app/errors";
 import { useLabel } from "../../app/values";
+import { Card, TagInput, useDraft } from "../../app/policy-cards";
 import { ScheduleCard } from "../briefs/ScheduleCard";
 import type { Instance } from "../briefs/Routine";
+import { ReminderScope, useReminderScope, useScopeReady } from "../settings-notify/Reminder";
+import { current, targetOf } from "../settings-notify/reminders";
+import type { Delivery } from "../settings-notify/matrix";
+import { rstrings } from "../settings-notify/strings";
 import { strings } from "./strings";
 
 // 资讯页（§7.3 "Interests and the feed"，W30，决定 140）。形状对应：GET/POST /v1/instances（pack feed，日程 0 8 * * *）、
 // GET /v1/packs（default_instruction）、GET /v1/items?kind=interest、GET /v1/items?kind=brief&origin_source=instance:<id>
 // （资讯期刊：spec.batch、spec.checked、spec.sections[{interest,title,body,sources}]）、POST /v1/items、PATCH /v1/items/{id}、
-// POST /v1/items/{id}/transition。日程卡与简报卡同一张（执行者控件 runner=task、允许跨机），下面固定显示安全提示。
+// POST /v1/items/{id}/transition、GET/PUT /v1/settings/interests（屏蔽话题，§9.3）。日程卡与简报卡同一张（执行者控件 runner=task、
+// 允许跨机，结果与没出来两个单选同定时安排页），下面固定显示安全提示；资讯通知（feed_notice，§7.4）只在设置 › 提醒与推送改，
+// 这里显示当前选择并链过去。
 // 续期只到「现在 + 14 天」（整理事项）；更长期限与复活已停止的兴趣要本人做（替我拍板），本页由本人操作。
 const PACK = "feed";
 const DAILY = "0 8 * * *";
@@ -105,8 +112,11 @@ export function FeedPage() {
       {error != null && <ErrorNote error={error} />}
       {inst ? (
         <ErrorBoundary>
-          <ScheduleCard i={inst} fallback={fallback} agentReady={agentReady} noProjects onChange={setInst}
-            note={<p className="sub" role="note">{t.safety}</p>} />
+          <ReminderScope instances={[inst]}>
+            <ScheduleCard i={inst} fallback={fallback} agentReady={agentReady} noProjects onChange={setInst}
+              note={<p className="sub" role="note">{t.safety}</p>} />
+            <NoticeChoice />
+          </ReminderScope>
         </ErrorBoundary>
       ) : (
         <EmptyState boxed title={t.off} note={<>{t.offNote}<br />{t.safety}</>} action={<button type="button" onClick={() => void turnOn()}>{t.turnOn}</button>} />
@@ -132,6 +142,7 @@ export function FeedPage() {
           <label>{t.avoid}<input value={avoid} onChange={(e) => setAvoid(e.target.value)} /></label>
           <button type="submit">{t.add}</button>
         </form>
+        <BlockedTopics />
       </section>
       <section aria-label={t.articles}>
         <h2>{t.articles}</h2>
@@ -158,5 +169,53 @@ export function FeedPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+/** 资讯通知现在怎么送（只读）：唯一的编辑位置是设置 › 提醒与推送（§7.4）。取不到设置时不显示。 */
+function NoticeChoice() {
+  return useScopeReady() ? <NoticeChoiceLine /> : null;
+}
+
+function NoticeChoiceLine() {
+  const t = useT(strings);
+  const r = useT(rstrings);
+  const { state, channels } = useReminderScope();
+  const m = state.disturb.delivery as Delivery;
+  const c = current(state, ROW);
+  const user = targetOf(m, ROW, state.packs).user;
+  const def = m.default_channel ? channels.plain[m.default_channel] ?? r.goneChannel : r.noDefault;
+  const ch = user === "default" || user === "off" ? def : channels.plain[user] ?? r.goneChannel;
+  const how = c === "phone" ? r.opts.phone(ch) : c === "both" ? r.opts.both(ch) : c === "off" ? r.opts.off(r.where.feed) : r.opts[c];
+  return (
+    <p className="sub" aria-label={t.notices} data-notice-choice={c}>
+      {t.notices}: {how} · <Link to={"/settings/notify#reminder-" + ROW}>{t.changeNotices} ›</Link>
+    </p>
+  );
+}
+
+const ROW = "feed_notice";
+
+interface InterestsDoc { version: number; interests: { discover: boolean; blocked_topics: string[] } }
+
+/** 屏蔽话题（policy 段 interests.blocked_topics）：命中的文章照常发布，只是不通知。发现开关原样带回。 */
+function BlockedTopics() {
+  const { api } = useSession();
+  const [doc, setDoc] = useState<InterestsDoc | null>(null);
+  useEffect(() => {
+    api.get<InterestsDoc>("/settings/interests").then((d) => setDoc(Array.isArray(d?.interests?.blocked_topics) ? d : null), () => setDoc(null));
+  }, [api]);
+  return doc ? <BlockedTopicsCard doc={doc} onSaved={setDoc} /> : null;
+}
+
+function BlockedTopicsCard({ doc, onSaved }: { doc: InterestsDoc; onSaved: (d: InterestsDoc) => void }) {
+  const { api } = useSession();
+  const t = useT(strings);
+  const [topics, setTopics, dirty] = useDraft(doc.interests, () => doc.interests.blocked_topics);
+  const save = async () => onSaved(await api.put<InterestsDoc>("/settings/interests", { interests: { ...doc.interests, blocked_topics: topics } }));
+  return (
+    <Card title={t.blocked} hint={t.blockedHint} onSave={save} dirty={dirty}>
+      <TagInput label={t.blocked} values={topics} onChange={setTopics} placeholder={t.blockedAdd} split={/[,，\n]+/} />
+    </Card>
   );
 }

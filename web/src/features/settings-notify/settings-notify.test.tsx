@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../app/App";
 import { feature } from "./index";
-import { policyServer } from "../../app/test-policy-server";
+import { policyServer, v28Overview } from "../../app/test-policy-server";
 
 // 设置 › 提醒与推送（设计 v2 §3.1、§5）：只有全局项与一张只读总览。数据取线上 v28 的形状（test-server 的 V28）。
 function mount(fetchImpl: typeof fetch, at = "/settings/notify") {
@@ -28,6 +28,20 @@ const options = (el: HTMLElement) => within(el).getAllByRole("option").map((o) =
 beforeEach(() => sessionStorage.clear());
 
 describe("设置 › 提醒与推送：全局项与总览", () => {
+  it("开了资讯（总览说 feed_notice 有产生方）才有「资讯通知」一节；缺这一行的已存矩阵读出厂值；改选只写这一行的两层去处", async () => {
+    const s = policyServer({ v28: true });
+    const overview = v28Overview();
+    overview.rows.push({ key: "feed_notice", produced: true, events: 2, pushed: 1 });
+    mount((async (url: string, init?: RequestInit) =>
+      url === "/v1/settings/notify/overview" ? new Response(JSON.stringify(overview), { status: 200, headers: { "Content-Type": "application/json" } }) : s.impl(url, init)) as unknown as typeof fetch);
+    const feed = await section("资讯通知");
+    const group = within(feed.getByRole("radiogroup", { name: "资讯里有值得一看的" }));
+    expect(group.getByRole("radio", { name: "下次聊天时告诉我" })).toBeChecked(); // v28's matrix has no such row: it reads the factory value
+    await userEvent.click(group.getByRole("radio", { name: "在对话里马上告诉我" }));
+    await waitFor(() => expect(s.puts.at(-1)?.body.disturb.delivery.rows.feed_notice).toEqual({ agent: "main", user: "off" }));
+    expect(s.puts.at(-1)!.body.disturb.delivery.rows.rule_reminder).toEqual({ agent: "main", user: "off" });
+  });
+
   it("首屏是暂停所有提醒、默认渠道、安静时段（含临近截止照发）、每天上限；暂停名单与合并窗口收在「更多」；没有矩阵、产生开关、模型判断开关与内核词", async () => {
     mount(policyServer({ v28: true }).impl);
     for (const name of ["暂停所有提醒", "默认渠道", "安静时段", "每天最多推几条", "所有提醒一览"]) await section(name);
@@ -81,8 +95,8 @@ describe("设置 › 提醒与推送：全局项与总览", () => {
     await saveIn("默认渠道");
     await waitFor(() => expect(s.puts).toHaveLength(1)); // 下拉一改就存，只存一次
     const body = s.puts[0].body.disturb;
-    expect(body.delivery).toEqual({ ...s.doc.disturb.delivery, default_channel: "channel:slack" });
-    expect(body.delivery.rows).toEqual(policyServer({ v28: true }).doc.disturb.delivery.rows);
+    expect(body.delivery.default_channel).toBe("channel:slack");
+    expect(body.delivery.rows).toMatchObject(policyServer({ v28: true }).doc.disturb.delivery.rows); // stored rows as they were; newer rows at their factory values
     expect(body.routes).toEqual(s.doc.disturb.routes);
   });
 
