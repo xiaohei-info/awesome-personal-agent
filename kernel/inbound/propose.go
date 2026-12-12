@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -415,10 +414,10 @@ func mergeKeyOf(ev domain.SourceEvent) string {
 	if domain.IsCaptureSource(ev.SourceID) || len(ev.Messages) > 0 {
 		return ""
 	}
-	if l := normalizeLink(ev.Link); l != "" {
+	if l := domain.NormalizeLink(ev.Link); l != "" {
 		return "link:" + l
 	}
-	if t := normalizeText(ev.Subject); t != "" {
+	if t := domain.NormalizeText(ev.Subject); t != "" {
 		return titleKey(ev.Subject, ev.Sender)
 	}
 	return ""
@@ -426,22 +425,7 @@ func mergeKeyOf(ev domain.SourceEvent) string {
 
 // titleKey 是不带链接的合并键：规范化后的标题加发送者。
 func titleKey(title, sender string) string {
-	return "title:" + normalizeText(title) + "\x1f" + normalizeText(sender)
-}
-
-func normalizeText(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
-
-// normalizeLink 小写 scheme 与主机、去掉片段与路径末尾的斜杠；解析不了的链接按规范化文本比较。
-func normalizeLink(l string) string {
-	l = strings.TrimSpace(l)
-	u, err := url.Parse(l)
-	if err != nil || u.Host == "" {
-		return normalizeText(l)
-	}
-	u.Scheme, u.Host, u.Fragment = strings.ToLower(u.Scheme), strings.ToLower(u.Host), ""
-	u.Path = strings.TrimRight(u.Path, "/")
-	u.RawPath = ""
-	return u.String()
+	return "title:" + domain.NormalizeText(title) + "\x1f" + domain.NormalizeText(sender)
 }
 
 // planMerge 找合并键命中的事项：7 天内仍在 proposed 的建议（into，取最新的一条）接收合并；
