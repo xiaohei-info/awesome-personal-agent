@@ -114,3 +114,30 @@ func TestInterestBatchAcceptFollowsAutonomy(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+// Decision 140, review B1: an interest is never done, so neither closing by evidence nor a question option can stand
+// in for owner.accept.proposal — under Routine auto with "Decide for me" open, decision.close(to: done) is a usage
+// error (2) for a proposed and an open interest, and a decision.request offering done is refused the same way.
+func TestInterestCannotBeClosedDone(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{"agent_dlg": policy.DefaultCard().With(policy.GroupDecide)})
+	proposed, open := e.interest(t), e.interest(t)
+	e.must(t, owner, "proposal.accept", "", map[string]any{"id": open})
+	for id, ph := range map[string]domain.Phase{proposed: domain.PhaseProposed, open: domain.PhaseOpen} {
+		in := map[string]any{"id": id, "to": "done", "reason": "already_done", "evidence": []string{"pr:o/r#7"}}
+		if _, err := e.do(delegate, CmdClose, "", in); exit(err) != domain.ExitUsage {
+			t.Fatalf("decision.close(to: done) on a %s interest: want 2, got %v", ph, err)
+		}
+		if it := e.get(t, id); it.Phase != ph || it.Ask != nil {
+			t.Fatalf("refused close changed the %s interest: %s %+v", ph, it.Phase, it.Ask)
+		}
+	}
+	a := ask(map[string]any{"options": []map[string]any{{"id": "A", "label": "done", "next": "done"}, {"id": "B", "label": "keep"}}})
+	if _, err := e.do(delegate, "decision.request", "", map[string]any{"id": open, "ask": a}); exit(err) != domain.ExitUsage {
+		t.Fatalf("decision.request offering done on an interest: want 2, got %v", err)
+	}
+	if it := e.get(t, open); it.Phase != domain.PhaseOpen || it.Ask != nil {
+		t.Fatalf("refused request changed the interest: %s %+v", it.Phase, it.Ask)
+	}
+	e.verify(t)
+}

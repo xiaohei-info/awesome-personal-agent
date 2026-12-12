@@ -314,6 +314,9 @@ func checkAsk(a domain.AskInput, it domain.Item) error {
 			if it.Kind == domain.KindDelegation { // 委派进 done 必须带证据（§6.14），决定本身给不出
 				return invalid("a delegation cannot be completed by a decision option")
 			}
+			if it.Kind == domain.KindInterest { // 兴趣没有 done：停止或忽略走 dropped（决定 140）
+				return invalid("an interest cannot be completed by a decision option: stop or ignore it with dropped")
+			}
 		default:
 			return invalid("option next must be open, done or dropped")
 		}
