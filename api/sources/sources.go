@@ -396,8 +396,10 @@ func (a *api) get(w http.ResponseWriter, r *http.Request, p *core.Principal) err
 	return core.WriteJSON(w, http.StatusOK, v)
 }
 
-// selfSender：只对声明了 identity 模式的来源；不落账、不缓存。它会在主机上运行来源程序，是填信任发件人的一步，
-// 属"改日常规则与提醒"（§14.3）。
+// selfSender serves only sources whose declaration says sender.self: identity. The answer is not written to the ledger;
+// the kernel keeps it in memory for the current registration to tell the owner's own acts apart (§9.1). It runs the
+// source program on the host and is a step in filling the trusted senders, under "Change everyday rules and
+// reminders" (§14.3).
 func (a *api) selfSender(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	if !p.Web {
 		if _, err := core.Authorize(a.st, r, p, authz.GroupRules, "/sources/"+r.PathValue("id"), "api:"+r.URL.Path); err != nil {
