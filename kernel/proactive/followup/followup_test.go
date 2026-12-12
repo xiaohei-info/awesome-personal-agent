@@ -554,6 +554,21 @@ func TestWaitingOnTimeIsNotFollowedUp(t *testing.T) {
 	}
 }
 
+// Interests are research instructions, not to-dos (§6.3): a waiting interest is not followed up.
+func TestWaitingInterestIsNotFollowedUp(t *testing.T) {
+	e := setup(t, false)
+	var o struct{ ID string }
+	_ = json.Unmarshal(e.do("item.create", map[string]any{"title": "Kids football club", "kind": "interest", "phase": "open"}), &o)
+	e.do("item.transition", map[string]any{"id": o.ID, "to": "waiting", "reason": "paused", "waiting_on": map[string]string{"kind": "human", "ref": "the club"}})
+	e.advance(first)
+	if err := e.svc.Drain(bg); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.reminders(o.ID)) != 0 || e.pending() != 0 {
+		t.Fatal("a waiting interest is followed up")
+	}
+}
+
 func TestOptionValidation(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("missing deps accepted")
