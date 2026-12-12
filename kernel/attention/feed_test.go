@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -177,5 +178,52 @@ func TestFeedNoticeNotCreatedOnBlockedTopic(t *testing.T) {
 	e.edition(e.interest("Gardening"), "Roses", "https://example.org/r", "time_sensitive")
 	if got := e.drain("channel:chan"); len(got) != 1 {
 		t.Fatalf("an unblocked topic must still notify: %+v", got)
+	}
+}
+
+// A delivery matrix saved before the feed rows existed (task_result:other pushes to the channel, no task_result:feed)
+// still publishes a feed edition silently: the edition reads task_result:feed's factory value, not task_result:other.
+func TestFeedEditionSilentUnderMatrixSavedBeforeFeedRows(t *testing.T) {
+	e := feedEnv(t)
+	e.policy(func(p *policy.Policy) {
+		m := policy.FactoryDelivery()
+		for _, k := range []string{policy.RowTaskResult + "feed", policy.RowTaskFailed + "feed", policy.RowFeedNotice} {
+			delete(m.Rows, k)
+		}
+		m.DefaultChannel = "channel:chan"
+		m.Rows[policy.RowTaskResult+policy.TaskOther] = policy.Target{Agent: policy.AgentOff, User: policy.UserDefault}
+		p.Disturb.Delivery = &m
+	})
+	ed := e.edition(e.interest("Rust"), "Rust 2.0", "https://example.org/rust", "time_sensitive")
+	all := append(append(e.drain("channel:chan"), e.unread()...), e.injectable()...)
+	for _, d := range all {
+		if strings.HasPrefix(d.ID, delivery.BriefID(ed)) { // also its @agent copy
+			t.Fatalf("feed edition delivered: %+v", d)
+		}
+	}
+}
+
+// An interest leaving open for any phase, not only a terminal one (here open -> review), withdraws its notices held in
+// quiet hours, as feedNotice creates none for it then; reopening it does not bring them back.
+func TestFeedNoticeWithdrawnWhenInterestLeavesOpen(t *testing.T) {
+	e := feedEnv(t)
+	e.policy(quiet(e.now.Add(-time.Hour), e.now.Add(2*time.Minute)))
+	in := e.interest("Rust")
+	e.edition(in, "Rust 2.0", "https://example.org/rust", "time_sensitive")
+	e.do(owner, "item.transition", map[string]any{"id": in, "to": "review", "reason": "check the interest"})
+	if e.phase(in) != domain.PhaseReview {
+		t.Fatalf("interest phase = %s", e.phase(in))
+	}
+	e.advance(3 * time.Minute)
+	if got := e.drain("channel:chan"); len(got) != 0 {
+		t.Fatalf("a notice of an interest in review was sent: %+v", got)
+	}
+	if u := e.unread(); len(u) != 0 {
+		t.Fatalf("withdrawn notice left as Web unread: %+v", u)
+	}
+	e.do(owner, "item.transition", map[string]any{"id": in, "to": "open", "reason": "keep following"})
+	e.advance(time.Minute)
+	if got := e.drain("channel:chan"); len(got) != 0 {
+		t.Fatalf("a withdrawn notice came back when the interest reopened: %+v", got)
 	}
 }

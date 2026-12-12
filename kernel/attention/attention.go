@@ -269,7 +269,7 @@ func (a *Attention) reconcile(tx *store.Tx, pol policy.Policy, id string) error 
 			return err
 		}
 	}
-	if it.Kind == domain.KindInterest && it.Phase.Terminal() { // stopped, expired or dismissed: its unsent notices go (§7.4)
+	if it.Kind == domain.KindInterest && it.Phase != domain.PhaseOpen { // left open (stopped, expired, dismissed, paused): its unsent notices go (§7.4)
 		if err := a.withdrawFeed(tx, id); err != nil {
 			return err
 		}
