@@ -410,7 +410,8 @@ func webLink(s string) bool {
 // settleFeed settles the run of a feed edition: the result is written (by the run through the CLI, or by the kernel
 // from a cross-host report), then checked against the batch. Valid moves the edition to done; invalid, a missing
 // result, a cross-host report that did not count (blocked, no report, refused, or asking), an edition the run left in
-// any other phase (a question, waiting, review) and a run fault move it to dropped with any question cleared, so its
+// any other phase (a question, waiting, review) and a run fault move it to dropped with any question cleared (an edition
+// the run already moved to done before faulting is checked instead), so its
 // interests come up again, with feed_result_invalid for a result that came back wrong. Nothing is asked and nothing
 // stays in "Waiting for you" (§6.14 item 20). Then the next batch is relayed.
 func (s *Service) settleFeed(ctx context.Context, res proc.Result, it domain.Item, decl resultDecl) error {
@@ -459,6 +460,10 @@ func (s *Service) settleFeed(ctx context.Context, res proc.Result, it domain.Ite
 		failure = domain.T("运行"+string(run.State)+"：", "run "+string(run.State)+": ") + res.Reason
 		if it.Phase != domain.PhaseDone {
 			if err := drop("feed batch: run " + string(run.State)); err != nil {
+				return err
+			}
+		} else if _, bad := checkFeed(it.Spec, decl.Feed.Batch); bad != "" { // moved to done before the fault: still checked
+			if err := invalid(bad); err != nil {
 				return err
 			}
 		}

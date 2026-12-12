@@ -124,6 +124,11 @@ echo '{"session_id":"sess-cli","outcome":"done"}'
 while [ ! -f "$2/go" ]; do sleep 0.05; done
 echo '{"type":"result","session_id":"sess-x","exit_code":0}'
 `,
+	// noOutcome that fails after the test has written the ledger: a run that faults once its target is already moved.
+	"noOutcomeFail": `printf started > "$2/started"
+while [ ! -f "$2/go" ]; do sleep 0.05; done
+exit 1
+`,
 }
 
 type env struct {

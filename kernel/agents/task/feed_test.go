@@ -602,3 +602,47 @@ func TestBriefFeedSectionKeepsNewest(t *testing.T) {
 		t.Fatalf("feed section: %d articles, %+v", len(a), a)
 	}
 }
+
+// §7.3 (review minor): a run that moved its edition to done itself and then faulted still has the result checked;
+// an invalid one drops the edition with feed_result_invalid, a valid one keeps it done.
+func TestFeedFaultedAfterDoneStillChecked(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		spec   func([]string) map[string]any
+		phase  domain.Phase
+		detail string
+	}{
+		{"invalid", func(b []string) map[string]any { return map[string]any{"checked": append(b, "itm_other")} }, domain.PhaseDropped, "checked_outside_batch"},
+		{"valid", checkedAll, domain.PhaseDone, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t)
+			e.harness("hx", "noOutcomeFail")
+			e.setDailyExecutor("hx")
+			inst := e.feedInstance(`{"schedule":"` + feedSchedule + `"}`)
+			e.interests(1)
+			e.at(day1)
+			_, ed, dir := e.fire(inst)
+			if dir == "" {
+				t.Fatal("no run")
+			}
+			id := e.keyFor(dir)
+			e.must(id, "item.update", map[string]any{"id": ed, "spec": c.spec(e.batch(ed)), "reason": "research"})
+			e.must(id, "item.transition", map[string]any{"id": ed, "to": "done", "reason": "researched", "evidence": "run result"})
+			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if r := e.waitResult(); r.Run.State == domain.RunSucceeded {
+				t.Fatalf("the run should fault: %s", r.Run.State)
+			}
+			if it := e.item(ed); it.Phase != c.phase {
+				t.Fatalf("edition %s, want %s", it.Phase, c.phase)
+			}
+			if c.detail != "" {
+				e.lastInvalid(inst, ed, c.detail)
+			} else if got := e.alerts(inst, domain.NoticeFeedResultInvalid); len(got) != 0 {
+				t.Fatalf("a valid result raised feed_result_invalid: %+v", got)
+			}
+		})
+	}
+}
