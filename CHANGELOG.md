@@ -2,6 +2,24 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.3
+
+Compared with 0.3.2:
+
+### Features
+
+- **Feed notifications, link deduplication, withdrawal, blocked topics, and source-driven interest discovery (#682, #683, #688).** Completes the Interests & Feed MVP: adds the `feed_notice` delivery-matrix row with link-based deduplication, quiet-hours/daily-cap/mute gating, blocked-topic suppression (`GET/PUT /settings/interests`), and automatic withdrawal of unsent notices when an interest expires, stops, or is rejected; adds batch interest discovery over handled source-event metadata (28-day window, no bodies read) with write guardrails on `item.create`; registers full end-to-end Feed and Feed-gate suites in CI (`smoke` and `full`).
+- **Ordered executor pools for playbook roles (#687).** `role_executor` in global policy and project *Automatic progression* settings (and drafts) now accepts either a single executor ID or an ordered list of up to 16 executors while keeping single-executor storage byte-compatible. Each flow step filters out unavailable executors, picks the one with the fewest in-flight runs (breaking ties by pool order), and fails over across the pool on run failures. The project page supports adding, reordering, and removing multiple executors per role.
+- **Playbook role dropdown in project *Automatic progression* (#685).** Replaces the free-text role input with a dropdown populated from loaded playbooks (`known_roles` in `GET/PUT /settings/projects/{id}/automation`) with one-line role descriptions, while keeping a custom-role option.
+
+### Fixes
+
+- **Project guideline card clears stale pending prompt after resolution (#686).** Once an `AGENTS.md` manual-edit decision item is closed, the project page no longer prompts to check *Pending*.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No plugin or source binary changes.
+
 ## 0.3.2
 
 Compared with 0.3.1:
