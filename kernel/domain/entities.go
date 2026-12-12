@@ -449,6 +449,9 @@ type AgentSnapshot struct {
 	// 回读不到或声明没有回读命令时为空，界面退回上面两个生效值或"执行者自带"。
 	ReportedModel    string `json:"reported_model,omitempty"`
 	ReportedThinking string `json:"reported_thinking,omitempty"`
+	// Remote is true when the executor was not on the APA host at launch (§13.6): the run got no key and hands back
+	// through the report structure on its stdout, which the kernel writes back.
+	Remote bool `json:"remote,omitempty"`
 }
 
 // Model 是这次运行的模型与出处：执行者回报的实际值优先，其次是拉起时的生效值。

@@ -535,7 +535,7 @@ type Picked struct {
 type listIn struct {
 	Project string `json:"project"`
 	// Runner 非空时给出选择预览（selected）并逐个标出不能用于这种运行的原因；Rule、Schedule、Item 是预览用的选择。
-	// CrossHost 表示预览的是能跨机的运行（委派、定时任务的任务型），可用不在本机的执行者（Want.CrossHost）。
+	// CrossHost 表示预览的是能跨机的运行（委派、定时任务的任务型、剧本环节回合），可用不在本机的执行者（Want.CrossHost）。
 	Runner    string `json:"runner"`
 	Rule      string `json:"rule"`
 	Schedule  string `json:"schedule"`

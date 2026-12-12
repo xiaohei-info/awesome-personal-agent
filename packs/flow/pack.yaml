@@ -1,6 +1,6 @@
 name: flow
-version: 1.1.0
-description: 流程推进器的说明模板与内置剧本：协调者回合协议 coordinator-turn、剧本环节回合协议 step-turn 与各环节说明模板；内置剧本 pr-review、change-delivery、plan-units、unit-delivery、release（附录 C.6a）。不含种类与规则（回合种类 flow_turn 是内核种类），不声明模式、命令或脚本
+version: 1.2.0
+description: 流程推进器的说明模板与内置剧本：协调者回合协议 coordinator-turn、剧本环节回合协议 step-turn、交给别的机器上的执行者时包住环节回合的 step-turn-remote 与各环节说明模板；内置剧本 pr-review、change-delivery、plan-units、unit-delivery、release（附录 C.6a）。不含种类与规则（回合种类 flow_turn 是内核种类），不声明模式、命令或脚本
 playbooks:
   - id: pr-review
     roles:

@@ -137,6 +137,9 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
   const [text, setText] = useState("");
   // A flow hand-back's "change the executor" takes the new executor's id with the choice: the option opens a picker.
   const pickable = (id: string) => id === CHANGE_EXECUTOR && !!ask.code && ask.free_text === true;
+  // A playbook flow's hand-back carries how its step's turn runs (params.runner); a task-type step turn can go to an
+  // executor on another machine (§7.3). A coordinator's hand-back carries none: its turns run in the main session here.
+  const stepTask = ask.params?.runner === "task";
   const [picking, setPicking] = useState("");
   const [executor, setExecutor] = useState("");
   const [busy, setBusy] = useState(false);
@@ -194,7 +197,7 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
       </div>
       {picking && (
         <div className="actions">
-          <ExecutorPick value={executor} onChange={setExecutor} runner="main_session" label={t.newExecutor} />
+          <ExecutorPick value={executor} onChange={setExecutor} runner={stepTask ? "task" : "main_session"} crossHost={stepTask} label={t.newExecutor} />
           <button type="button" className="primary" disabled={busy || !executor}
             onClick={() => void answer({ choice: CHANGE_EXECUTOR, text: executor }, `${picking}${t.colon}${executor}`)}>{t.changeExecutor}</button>
           <button type="button" disabled={busy} onClick={() => setPicking("")}>{t.cancel}</button>

@@ -122,6 +122,21 @@ describe("决策待办页（flow-decision-answer）", () => {
     expect(s.calls.find((c) => c.path === "/v1/items/a/decide")!.body).toEqual({ choice: "change_executor", text: "rev2" });
   });
 
+  it("剧本环节回合的交回：「换执行者」按这一回合的运行方式选人，任务型可选不在本机的执行者；协调者流程照旧主会话", async () => {
+    const opts = [{ id: "retry", label: "再试一回合" }, { id: "change_executor", label: "换执行者" }, { id: "end", label: "结束" }];
+    const s = server([item("a", { ask: { code: "flow_step_failed", params: { reason: "executor_unavailable", runner: "task" }, free_text: true, options: opts } }),
+      item("b", { ask: { code: "flow_idle", free_text: true, options: opts } })]);
+    mount(s.impl);
+    for (const id of ["a", "b"]) {
+      const card = (await screen.findByText("问题 " + id)).closest("article")!;
+      await userEvent.click(within(card).getByRole("button", { name: /换执行者/ }));
+      await within(card).findByLabelText("换成哪个执行者");
+    }
+    const reads = s.calls.filter((c) => c.path.startsWith("/v1/executors?")).map((c) => new URLSearchParams(c.path.split("?")[1]));
+    expect(reads.some((q) => q.get("runner") === "task" && q.get("cross_host") === "true")).toBe(true);
+    expect(reads.some((q) => q.get("runner") === "main_session" && !q.has("cross_host"))).toBe(true);
+  });
+
   it("谁在问、为什么问：默认展开，取列表带的 asker 显示原因，不逐张读 /why；列表与导航汇总共用一次读取（界面设计 §5.2）", async () => {
     const s = server([item("a"), item("b")]);
     mount(s.impl);

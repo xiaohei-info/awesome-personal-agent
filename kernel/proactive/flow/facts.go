@@ -158,62 +158,75 @@ func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) 
 	return domain.ExecutorPool{e}
 }
 
-// roleFacts chooses the executor of each role (Facts.Roles, Facts.Pools). A role the flow maps itself (the owner's
-// "change the executor") or whose pool has one executor is not balanced. Otherwise the executors that cannot take a turn
-// now (Starter.TurnRefusal: not listed, not launchable from the APA host, disabled, not allowed in the project) are passed
-// over, and the rest are ordered by their runs in flight, fewest first, then by their place in the pool. Facts.Closed
-// marks those whose permission card does not open "Decide for me" for the flow's project now.
+// roleFacts chooses the executor of each role under each runner its turn steps run with (Facts.Roles, Facts.Pools;
+// runnerOf: a step may run its role with another runner than the role's default). A role the flow maps itself (the
+// owner's "change the executor") or whose pool has one executor is not balanced. Otherwise the executors that cannot take
+// a turn of that runner now (Starter.TurnRefusal, the check StartTurn makes: not listed, not launchable, disabled, not
+// allowed in the project, no checkout or repository where it would run; an executor on another host takes task turns
+// only, in cross-host mode) are passed over, and the rest are ordered by their runs in flight, fewest first, then by
+// their place in the pool. Facts.Closed marks those whose permission card does not open "Decide for me" for the flow's
+// project now.
 func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, proj *domain.Project, f *Facts) error {
-	f.Roles, f.Pools, f.Closed = map[string]string{}, nil, nil
+	f.Roles, f.Pools, f.Closed = map[RoleRun]string{}, nil, nil
 	var load map[string]int
 	now := s.o.Now()
 	for role, r := range sp.Graph.Roles {
 		pool := RolePool(pol, proj, role, r.DefaultRunner)
-		if len(pool) > 0 {
-			f.Roles[role] = pool[0]
-		}
-		if len(pool) < 2 || sp.RoleExecutor[role] != "" {
-			continue
-		}
-		runner := r.DefaultRunner
-		if runner == "" {
-			runner = packs.RunnerTask
-		}
-		var avail []string
-		for _, e := range pool {
-			refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, proj)
-			if err != nil {
-				return err
-			}
-			if refused == nil {
-				avail = append(avail, e)
-			}
-		}
-		if len(avail) == 0 {
-			continue
-		}
-		if load == nil {
-			var err error
-			if load, err = executors.InFlight(tx); err != nil {
-				return err
-			}
-		}
-		slices.SortStableFunc(avail, func(a, b string) int { return load[a] - load[b] })
-		f.Roles[role] = avail[0]
-		if f.Pools == nil {
-			f.Pools = map[string][]string{}
-		}
-		f.Pools[role] = avail
-		for _, e := range avail {
-			card, err := cardOf(tx, pol, e)
-			if err != nil {
-				return err
-			}
-			if !authz.DecideOpen(card, it.Project, now) {
-				if f.Closed == nil {
-					f.Closed = map[string]bool{}
+		runners := []string{runnerOf(sp.Graph, packs.Step{}, role)}
+		for _, st := range sp.Graph.Steps {
+			if st.Kind() == packs.StepKindTurn && (st.Role == role || st.RoleIfSmall == role) {
+				if run := runnerOf(sp.Graph, st, role); !slices.Contains(runners, run) {
+					runners = append(runners, run)
 				}
-				f.Closed[e] = true
+			}
+		}
+		for _, runner := range runners {
+			rr := RoleRun{role, runner}
+			if len(pool) > 0 {
+				f.Roles[rr] = pool[0]
+			}
+			if len(pool) < 2 || sp.RoleExecutor[role] != "" {
+				continue
+			}
+			var avail []string
+			for _, e := range pool {
+				refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, sp.Launch.CwdMode, proj)
+				if err != nil {
+					return err
+				}
+				if refused == nil {
+					avail = append(avail, e)
+				}
+			}
+			if len(avail) == 0 {
+				continue
+			}
+			if load == nil {
+				var err error
+				if load, err = executors.InFlight(tx); err != nil {
+					return err
+				}
+			}
+			slices.SortStableFunc(avail, func(a, b string) int { return load[a] - load[b] })
+			f.Roles[rr] = avail[0]
+			if f.Pools == nil {
+				f.Pools = map[RoleRun][]string{}
+			}
+			f.Pools[rr] = avail
+			for _, e := range avail {
+				if f.Closed[e] {
+					continue
+				}
+				card, err := cardOf(tx, pol, e)
+				if err != nil {
+					return err
+				}
+				if !authz.DecideOpen(card, it.Project, now) {
+					if f.Closed == nil {
+						f.Closed = map[string]bool{}
+					}
+					f.Closed[e] = true
+				}
 			}
 		}
 	}
@@ -320,7 +333,7 @@ func actor(sp Spec, f Facts) string {
 			if e := sp.RoleExecutor[step.Role]; e != "" {
 				return e
 			}
-			return f.Roles[step.Role]
+			return f.Roles[RoleRun{step.Role, runnerOf(sp.Graph, step, step.Role)}]
 		}
 	}
 	return ""

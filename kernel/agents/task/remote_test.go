@@ -228,10 +228,10 @@ func TestTaskRunOutsideProjectAllowedExecutorsDoesNotStart(t *testing.T) {
 	}
 }
 
-// The report is looked for in the spooled full output only up to maxSpooledReport, so a runaway output cannot exhaust
+// The report is looked for in the spooled full output only up to executors.MaxSpooledReport, so a runaway output cannot exhaust
 // memory; over it the run says why there is no report.
 func TestRemoteReportIsNotSearchedInAHugeSpool(t *testing.T) {
-	res := proc.Result{Run: domain.Run{ID: "run_x"}, Stdout: []byte("tail without a report"), StdoutDropped: 1, StdoutTotal: maxSpooledReport + 1, StdoutFiles: []string{"stdout-001.txt"}}
+	res := proc.Result{Run: domain.Run{ID: "run_x"}, Stdout: []byte("tail without a report"), StdoutDropped: 1, StdoutTotal: executors.MaxSpooledReport + 1, StdoutFiles: []string{"stdout-001.txt"}}
 	if _, failure := reportOf(res, t.TempDir()); !strings.Contains(failure, "MiB") {
 		t.Fatalf("failure: %q", failure)
 	}

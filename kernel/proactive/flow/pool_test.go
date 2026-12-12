@@ -46,7 +46,8 @@ func (e *env) busy(executor string, n int) {
 
 // A role's pool (§7.3): the turn goes to the available executor with the fewest runs in flight, the earlier one in the
 // pool on a tie; an executor that cannot take a turn is passed over before any turn item is made; when none can, the
-// pool's first executor is refused as a single executor would be (flow_step_failed).
+// pool's first executor is refused as a single executor would be (flow_step_failed, with the runner of the step's turn
+// so "change the executor" offers who can take it).
 func TestRolePoolPicksTheLeastLoadedAvailableExecutor(t *testing.T) {
 	for name, c := range map[string]struct {
 		load map[string]int
@@ -83,7 +84,7 @@ func TestRolePoolPicksTheLeastLoadedAvailableExecutor(t *testing.T) {
 			})
 			if c.want == "" {
 				it := e.item(x)
-				if it.Ask == nil || it.Ask.Code != domain.AskFlowStepFailed || it.Ask.Params["reason"] != "executor_unavailable" || len(e.sp.starts) != 0 {
+				if it.Ask == nil || it.Ask.Code != domain.AskFlowStepFailed || it.Ask.Params["reason"] != "executor_unavailable" || it.Ask.Params["runner"] != "task" || len(e.sp.starts) != 0 {
 					t.Fatalf("not handed back: %s %+v", it.Phase, it.Ask)
 				}
 				return

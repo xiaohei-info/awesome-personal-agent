@@ -13,8 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -40,9 +38,6 @@ const (
 // marked where it stands; the files stay whole in the run directory and the ledger is not touched (§6.14). The prompt is
 // one argument of the start command, so the whole of it stays well under the per-argument limit of the host.
 const remoteBudget = 64 << 10
-
-// maxSpooledReport is the most spooled stdout reportOf reads back from the run directory to look for a report.
-const maxSpooledReport = 8 << 20
 
 // digestMaterial is the material section of a brief listing the "digest" source events. A cross-host run that did not
 // get it whole does not mark them digested (settle): the next brief lists them again.
@@ -206,29 +201,15 @@ type remoteReport struct {
 	} `json:"ask"`
 }
 
-// reportOf takes the report from the output of a cross-host run (executors.ReportOf). When the kept tail of stdout has none
-// and its head was spooled to the run directory, the full text is read from there, up to maxSpooledReport, so a report
-// longer than the tail is not lost. failure says why there is no report; empty when there is one.
+// reportOf takes the report from the output of a cross-host run (executors.OutputObject, which also searches the spooled
+// full stdout when the kept tail has none). failure says why there is no report; empty when there is one.
 func reportOf(res proc.Result, runsDir string) (rep remoteReport, failure string) {
-	id := res.Run.ID
-	raw, ok := executors.ReportOf(res.Stdout)
-	if !ok && res.StdoutDropped > 0 && len(res.StdoutFiles) > 0 {
-		if res.StdoutTotal > maxSpooledReport {
-			return rep, fmt.Sprintf(domain.T("跨机运行的输出共 %d 字节，末段里没有回报结构，超过 %dMiB 不再从落盘的全文里找（输出在运行目录 %s）",
-				"the cross-host run wrote %d bytes of output with no report structure in its tail, and over %dMiB the full text is not searched (output in run directory %s)"),
-				res.StdoutTotal, maxSpooledReport>>20, id+"/output.txt")
-		}
-		var full []byte
-		for _, f := range res.StdoutFiles {
-			b, err := os.ReadFile(filepath.Join(runsDir, id, f))
-			if err != nil {
-				return rep, domain.T("跨机运行的输出全文读不出来：", "the full output of the cross-host run cannot be read: ") + err.Error()
-			}
-			full = append(full, b...)
-		}
-		raw, ok = executors.ReportOf(full)
+	raw, failure := executors.OutputObject(res, runsDir, "outcome", "summary")
+	if failure != "" {
+		return rep, failure
 	}
-	if !ok || json.Unmarshal(raw, &rep) != nil {
+	if json.Unmarshal(raw, &rep) != nil {
+		id := res.Run.ID
 		return remoteReport{}, domain.T("跨机运行没有按回报结构返回结果（输出里没有含 outcome 与 summary 的 JSON 对象，输出在运行目录 "+id+"/output.txt）",
 			"the cross-host run returned no report structure (no JSON object with outcome and summary in its output; output in run directory "+id+"/output.txt)")
 	}

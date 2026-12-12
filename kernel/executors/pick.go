@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -96,7 +97,7 @@ func Pick(pol policy.Policy, sel Selection) (id, source string) {
 
 // Want 是要拉起谁：Executor 为空表示没选。CrossHost 为真表示这种运行能交给不在 APA 主机上的执行者：调用方有跨机模板，
 // 把要做的事与资料随提示词带过去，按回报结构从输出取结果、由内核代写账本，不发任何钥匙（委派即开工、讨论 @、
-// 定时任务的任务型运行，§13.6）。Host 是 APA 主机名。
+// 定时任务的任务型运行、剧本环节回合，§13.6、§7.3）。Host 是 APA 主机名。
 type Want struct {
 	Executor, Source, Runner, Host string
 	CrossHost                      bool
@@ -178,7 +179,7 @@ func Resolve(tx *store.Tx, pol policy.Policy, w Want) (t Target, err error) {
 	case e.Harness == "" || d.Headless == nil:
 		t.Reason = who + " " + t.Name() + domain.T(" 没有已确认的无头运行声明，APA 不知道怎么拉起它", " has no confirmed headless declaration, so APA does not know how to launch it")
 	case t.Remote && !w.CrossHost:
-		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派或定时任务派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation or a schedule's task run")
+		t.Reason = who + " " + t.Name() + domain.T(" 不在 APA 主机上（"+e.Host+"），读不到账本，只能经委派、定时任务或剧本环节回合派活", " is not on the APA host ("+e.Host+"), cannot read the ledger, and can only take work by delegation, a schedule's task run or a playbook step turn")
 	default:
 		t.Reason = t.AccessReason(t.Access)
 	}
@@ -228,15 +229,23 @@ const ReportSchemaFile = "report-schema.json"
 // ReportOf finds the report structure in a run's stdout (§13.6): the whole output as one JSON object, or else the last
 // line that is one, carrying a non-empty string outcome and summary. It returns that object for the caller to decode.
 // Delegation fallbacks and cross-host task runs share it, so both read a report the same way.
-func ReportOf(stdout []byte) (json.RawMessage, bool) {
+func ReportOf(stdout []byte) (json.RawMessage, bool) { return ObjectOf(stdout, "outcome", "summary") }
+
+// ObjectOf finds the JSON object a run returned on stdout: the whole output as one JSON object, or else the last line
+// that is one, carrying a non-empty string under each of keys. Cross-host runs hand back through it (ReportOf for
+// reports, the turn result of a cross-host flow turn with conclusion and summary, §7.3).
+func ObjectOf(stdout []byte, keys ...string) (json.RawMessage, bool) {
 	ok := func(b []byte) bool {
 		var v map[string]any
 		if json.Unmarshal(b, &v) != nil {
 			return false
 		}
-		o, _ := v["outcome"].(string)
-		s, _ := v["summary"].(string)
-		return strings.TrimSpace(o) != "" && strings.TrimSpace(s) != ""
+		for _, k := range keys {
+			if s, _ := v[k].(string); strings.TrimSpace(s) == "" {
+				return false
+			}
+		}
+		return true
 	}
 	out := bytes.TrimSpace(stdout)
 	if ok(out) {
@@ -249,6 +258,39 @@ func ReportOf(stdout []byte) (json.RawMessage, bool) {
 		}
 	}
 	return nil, false
+}
+
+// MaxSpooledReport is the most spooled stdout OutputObject reads back from the run directory to look for the object.
+const MaxSpooledReport = 8 << 20
+
+// OutputObject finds the object a finished cross-host run returned (ObjectOf with keys). When the kept tail of stdout has
+// none and its head was spooled to the run directory under runsDir, the full text is read from there, up to
+// MaxSpooledReport, so an object longer than the tail is not lost. failure says why there is none; empty when found.
+func OutputObject(res proc.Result, runsDir string, keys ...string) (raw json.RawMessage, failure string) {
+	id := res.Run.ID
+	raw, ok := ObjectOf(res.Stdout, keys...)
+	if !ok && res.StdoutDropped > 0 && len(res.StdoutFiles) > 0 {
+		if res.StdoutTotal > MaxSpooledReport {
+			return nil, fmt.Sprintf(domain.T("跨机运行的输出共 %d 字节，末段里没有回报结构，超过 %dMiB 不再从落盘的全文里找（输出在运行目录 %s）",
+				"the cross-host run wrote %d bytes of output with no report structure in its tail, and over %dMiB the full text is not searched (output in run directory %s)"),
+				res.StdoutTotal, MaxSpooledReport>>20, id+"/output.txt")
+		}
+		var full []byte
+		for _, f := range res.StdoutFiles {
+			b, err := os.ReadFile(filepath.Join(runsDir, id, f))
+			if err != nil {
+				return nil, domain.T("跨机运行的输出全文读不出来：", "the full output of the cross-host run cannot be read: ") + err.Error()
+			}
+			full = append(full, b...)
+		}
+		raw, ok = ObjectOf(full, keys...)
+	}
+	if !ok {
+		want := strings.Join(keys, domain.T(" 与 ", " and "))
+		return nil, domain.T("跨机运行没有按回报结构返回结果（输出里没有含 "+want+" 的 JSON 对象，输出在运行目录 "+id+"/output.txt）",
+			"the cross-host run returned no report structure (no JSON object with "+want+" in its output; output in run directory "+id+"/output.txt)")
+	}
+	return raw, ""
 }
 
 // CloneRepo returns repo when a remote run's working directory is made from its default branch: the declaration passes
@@ -326,7 +368,7 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	}
 	b.Snapshot = domain.AgentSnapshot{AgentID: t.Key, AgentName: t.Name(), Executor: t.Entry.ID, DeclarationRev: t.Record.Rev,
 		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking,
-		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom}
+		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom, Remote: t.Remote}
 	return b, nil
 }
 

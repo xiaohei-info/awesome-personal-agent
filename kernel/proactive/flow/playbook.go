@@ -36,13 +36,24 @@ func (d *decider) step() (packs.Step, bool) {
 	return s, ok
 }
 
-// executor is who plays a role: the flow's own mapping, then the project's and global mappings with the role's default
-// runner (resolved into the facts).
-func (d *decider) executor(role string) string {
+// executor is who plays a role in a turn of runner: the flow's own mapping, then the project's and global mappings with
+// the role's default runner, among those that can take a turn of runner (resolved into the facts).
+func (d *decider) executor(role, runner string) string {
 	if e := d.s.RoleExecutor[role]; e != "" {
 		return e
 	}
-	return d.in.Facts.Roles[role]
+	return d.in.Facts.Roles[RoleRun{role, runner}]
+}
+
+// runnerOf is how a turn of step s played by role runs: the step's runner, else the role's default runner, else task.
+func runnerOf(g *packs.Playbook, s packs.Step, role string) string {
+	if s.Runner != "" {
+		return s.Runner
+	}
+	if r := g.Roles[role].DefaultRunner; r != "" {
+		return r
+	}
+	return packs.RunnerTask
 }
 
 // stepRole is the role that does a turn step now: role_if_small when the change is small.
@@ -301,7 +312,8 @@ func (d *decider) enter() {
 				return
 			}
 			role := d.stepRole(step)
-			switch d.effects(step, d.executor(role)) {
+			runner := runnerOf(d.s.Graph, step, role)
+			switch d.effects(step, d.executor(role, runner)) {
 			case effectsWait:
 				return
 			case effectsMoved:
@@ -311,14 +323,7 @@ func (d *decider) enter() {
 			if len(st.Pending) > 0 { // a question waits to be put: the turn starts once it is answered
 				return
 			}
-			runner := step.Runner
-			if runner == "" {
-				runner = d.s.Graph.Roles[role].DefaultRunner
-			}
-			if runner == "" {
-				runner = packs.RunnerTask
-			}
-			d.startTurn(Turn{No: st.Turns + 1, Gen: st.Gen, Step: step.ID, Role: role, Runner: runner, Executor: d.executor(role)})
+			d.startTurn(Turn{No: st.Turns + 1, Gen: st.Gen, Step: step.ID, Role: role, Runner: runner, Executor: d.executor(role, runner)})
 			return
 		}
 	}

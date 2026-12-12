@@ -1,0 +1,418 @@
+package flow
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/config"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
+)
+
+// farScript plays an executor on another machine: it records its arguments in the run directory and, by its profile,
+// returns a turn result on stdout (ok), prints no result (mute), or cannot be reached (down, exit 75).
+const farScript = `d="$2"; printf '%s\n' "$@" > "$d/argv"
+prev=""; mode=""
+for a in "$@"; do [ "$prev" = "--profile" ] && mode="$a"; prev="$a"; done
+case "$mode" in
+down) exit 75;;
+mute) echo "worked, forgot the result"; exit 0;;
+esac
+echo "some log line"
+printf '%s\n' '{"conclusion":"advance","summary":"implemented on another host","progress":{"progressed":true,"actions":["edit"]},"verification":"go test ./... ok","change":{"files":1,"additions":3,"deletions":1,"paths":["README.md"]}}'
+`
+
+// live is the real launch path of turns: background.Service over a proc dispatcher running farScript. Queued runs start
+// only in settle, one step at a time, so the engine never sees a run end while it is still stepping.
+type live struct {
+	runs, script string
+	done         chan proc.Result
+	disp         *proc.Dispatcher
+	open         atomic.Bool
+}
+
+// Dispatch starts queued runs only while settle lets them (background.Queue).
+func (l *live) Dispatch(ctx context.Context) error {
+	if !l.open.Load() {
+		return nil
+	}
+	return l.disp.Dispatch(ctx)
+}
+
+// setupCrossHost is the flow env with the real launch path of turns on the APA host h.
+func setupCrossHost(t *testing.T) (*env, *live) {
+	t.Helper()
+	l := &live{runs: filepath.Join(t.TempDir(), "runs"), done: make(chan proc.Result, 16)}
+	e := setupWith(t, func(e *env) Starter {
+		var svc *background.Service
+		disp := proc.New(e.st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1, RunRetryBackoff: []time.Duration{time.Millisecond}}, proc.Options{
+			CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted,
+			OnResult:  func(r proc.Result) { svc.Settle(bg, r); l.done <- r },
+			OnStarted: func(r domain.Run) { svc.Started(r) },
+		})
+		t.Cleanup(disp.Close)
+		l.disp = disp
+		ld := packs.New(packs.Options{Builtin: rootpacks.FS, Kinds: items.NewKinds()})
+		if _, err := ld.Load(); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if svc, err = background.New(background.Options{Store: e.st, Exec: e.x, Packs: ld, Queue: l, RunsDir: l.runs, Owner: "owner", Host: "h", Stop: disp,
+			Now: func() time.Time { return e.now }, OnError: func(_ string, err error) { t.Errorf("background: %v", err) }}); err != nil {
+			t.Fatal(err)
+		}
+		svc.Attach(e.x)
+		return svc
+	})
+	l.script = filepath.Join(t.TempDir(), "far.sh")
+	if err := os.WriteFile(l.script, []byte(farScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return e, l
+}
+
+// declareFar registers the declaration px (its card opens "Decide for me") with executors on other hosts: px.a
+// (profile ok on host a), px.b (ok, host b), px.down (unreachable, host c), px.mute (no result, host d), and px.here on
+// the APA host.
+func (l *live) declareFar(e *env) {
+	e.t.Helper()
+	script := l.script
+	far := func(id, profile, host string) map[string]any {
+		return map[string]any{"id": id, "kind": "remote-agent", "host": host, "handle": map[string]string{"profile": profile}}
+	}
+	e.must(ownerID, "executor.register", map[string]any{"harness": "px",
+		"executor_args": map[string]any{"profile": []string{"--profile", "{profile}"}},
+		"headless": map[string]any{"command": []string{"sh", script, "{prompt}", "{run_dir}"}, "session": map[string]any{"extract": "$.session_id"}, "access": map[string]any{"read": []string{}},
+			"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}", "--checkout={checkout}"},
+			"exit_codes":  map[string]any{"unreachable": []int{75}}},
+		"executors": []map[string]any{far("px.a", "ok", "a"), far("px.b", "ok", "b"), far("px.down", "down", "c"), far("px.mute", "mute", "d"),
+			{"id": "px.here", "kind": "external-cli", "handle": map[string]string{"profile": "ok"}}}})
+	e.update(func(tx *store.Tx) error {
+		_, err := policy.Update(tx, ownerID.Actor, "test", func(p *policy.Policy) error {
+			p.AgentCards["px"] = policy.DefaultCard().With(policy.GroupDecide)
+			return nil
+		})
+		return err
+	})
+}
+
+// settle starts the queued turn run, waits for it to settle and lets the engine take its signals.
+func (l *live) settle(e *env) proc.Result {
+	e.t.Helper()
+	l.open.Store(true)
+	if err := l.disp.Dispatch(bg); err != nil {
+		e.t.Fatal(err)
+	}
+	select {
+	case r := <-l.done:
+		l.open.Store(false)
+		e.sync()
+		return r
+	case <-time.After(10 * time.Second):
+		e.t.Fatal("no turn run settled")
+	}
+	return proc.Result{}
+}
+
+// argv is what the executor's command got for run.
+func (l *live) argv(t *testing.T, run string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(l.runs, run, "argv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// crossHostProject is a delivery project whose implementer role is played by pool, with a repository, and the
+// executors of declareFar.
+func (e *env) crossHostProject(l *live, pool ...string) (string, string) {
+	proj := e.deliveryProject()
+	l.declareFar(e)
+	const repo = "https://git.example/o/ledger.git"
+	e.must(ownerID, "project.repo.add", map[string]any{"id": proj, "remote": repo})
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
+		"role_executor": map[string]any{"implementer": pool, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+	return proj, repo
+}
+
+// A playbook step turn goes to an executor on another host (§7.3, §13.6): the turn runs in cross-host mode (the
+// cross-host wrapper with the protocol, the flow item's body and the brief; remote_args with the flow item and the
+// project's repository; the turn result structure in the run directory; no key), its result comes back on stdout and
+// the kernel reports it with the run's id, so the flow moves on as for a turn on the APA host.
+func TestCrossHostTurnRunsAndReportsThroughStdout(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, repo := e.crossHostProject(l, "px.a")
+	x := e.projectItem(proj, "x")
+	e.must(ownerID, "item.update", map[string]any{"id": x, "body": "FLOW-BODY: change the README"})
+	e.startPlaybook(x, "change-delivery")
+	t1 := e.current(x)
+	res := l.settle(e)
+
+	argv := l.argv(t, res.Run.ID)
+	joined := strings.Join(argv, "\n")
+	for _, want := range []string{"--item=" + x, "--repo=" + repo, "--checkout=", "--schema"} {
+		if !slices.Contains(argv, want) && !strings.Contains(joined, want) {
+			t.Fatalf("argv lacks %q: %q", want, argv)
+		}
+	}
+	for _, want := range []string{"这台机器上没有 APA", "----- 回合协议 -----", "FLOW-BODY: change the README", "流程 " + x} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("the cross-host prompt lacks %q", want)
+		}
+	}
+	if schema, err := os.ReadFile(filepath.Join(l.runs, res.Run.ID, executors.ReportSchemaFile)); err != nil || string(schema) != string(ResultSchema) {
+		t.Fatalf("turn result structure in the run directory: %s %v", schema, err)
+	}
+	if s := res.Run.AgentSnapshot; s == nil || !s.Remote || s.Executor != "px.a" {
+		t.Fatalf("run snapshot: %+v", s)
+	}
+
+	turn := e.item(t1.ID)
+	_, r, _ := turnOf(turn)
+	if turn.Phase != domain.PhaseDone || r == nil || r.Conclusion != ResAdvance || r.Verification == "" {
+		t.Fatalf("the stdout result was not reported: %s %+v", turn.Phase, r)
+	}
+	var by domain.Actor
+	e.update(func(tx *store.Tx) error {
+		ev := e.events(tx, domain.EvFlowTurnReported, x)
+		if len(ev) != 1 {
+			t.Fatalf("flow.turn_reported events: %d", len(ev))
+		}
+		by = ev[0].Actor
+		return nil
+	})
+	if by.Type != domain.ActorSystem || by.Run != res.Run.ID {
+		t.Fatalf("the kernel reports for the run: %+v", by)
+	}
+	st := e.spec(x).State
+	if st.Last == nil || st.Last.Turn != t1.ID || st.Last.Conclusion != ResAdvance || st.Step == "implement" {
+		t.Fatalf("the flow did not move on from the reported turn: %+v", st)
+	}
+}
+
+// A cross-host turn that cannot be reached is passed on to the next executor of the pool on another host (a transient
+// fault, §7.3); one whose output carries no turn result ended without one and gets its supplementary turn, with the
+// reason on the run.
+func TestCrossHostTurnFailover(t *testing.T) {
+	t.Run("unreachable goes on to the next host", func(t *testing.T) {
+		e, l := setupCrossHost(t)
+		proj, _ := e.crossHostProject(l, "px.down", "px.b")
+		x := e.projectItem(proj, "x")
+		e.startPlaybook(x, "change-delivery")
+		if got := e.current(x).Executor; got != "px.down" {
+			t.Fatalf("first turn on %s", got)
+		}
+		first := l.settle(e)
+		if first.Run.Fault == nil || first.Run.Fault.Code != domain.FaultUnreachable {
+			t.Fatalf("the down host: %s %+v", first.Run.State, first.Run.Fault)
+		}
+		t2 := e.current(x)
+		if t2.Executor != "px.b" || t2.Retries != 1 || !slices.Equal(t2.Tried, []string{"px.down"}) {
+			t.Fatalf("failover turn %+v", t2)
+		}
+		l.settle(e)
+		if _, r, _ := turnOf(e.item(t2.ID)); r == nil || r.Conclusion != ResAdvance {
+			t.Fatalf("the failover turn on px.b did not report: %+v", r)
+		}
+	})
+	t.Run("no result in the output", func(t *testing.T) {
+		e, l := setupCrossHost(t)
+		proj, _ := e.crossHostProject(l, "px.mute")
+		x := e.projectItem(proj, "x")
+		e.startPlaybook(x, "change-delivery")
+		t1 := e.current(x)
+		l.settle(e)
+		var fin map[string]any
+		e.update(func(tx *store.Tx) error {
+			ev := e.events(tx, domain.EvRunFinished, t1.ID)
+			if len(ev) != 1 {
+				t.Fatalf("run.finished on the turn: %d", len(ev))
+			}
+			return json.Unmarshal(ev[0].Payload, &fin)
+		})
+		if msg, _ := fin["error"].(string); !strings.Contains(msg, "conclusion") {
+			t.Fatalf("the run does not say why the turn has no result: %v", fin)
+		}
+		if t2 := e.current(x); !t2.Supplement || t2.ID == t1.ID {
+			t.Fatalf("no supplementary turn: %+v", t2)
+		}
+	})
+}
+
+// The executors of a pool on other hosts pass the same start check as on the APA host (§7.3, §14.7): one the project
+// does not allow, or (under cwd_mode project_checkout) one for which the project has no repository, is passed over
+// before any turn is made; a coordinator turn does not cross hosts.
+func TestCrossHostTurnStartCheck(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.a", "px.b")
+	e.must(ownerID, "project.allowed_executors.set", map[string]any{"id": proj, "executors": []string{"px.b", "rev", "planner", "ops", "impl", "main"}})
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	if got := e.current(x).Executor; got != "px.b" {
+		t.Fatalf("turn on %s, want px.b (px.a is not allowed in the project)", got)
+	}
+
+	var p struct{ ID string }
+	_ = json.Unmarshal(e.must(ownerID, "project.create", map[string]any{"name": "no-repo"}), &p)
+	var pr domain.Project
+	e.update(func(tx *store.Tx) (err error) { pr, err = projects.Get(tx, p.ID); return })
+	starter := e.f.o.Starter
+	e.update(func(tx *store.Tx) error {
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		for _, c := range []struct{ executor, runner, cwd, want string }{
+			{"px.a", executors.RunnerTask, "project_checkout", background.RefusedNoCheckout},
+			{"px.a", executors.RunnerTask, "", ""},
+			{"px.a", executors.RunnerMainSession, "", background.RefusedNotLaunchable},
+			{"px.here", executors.RunnerTask, "project_checkout", background.RefusedNoCheckout},
+		} {
+			r, err := starter.TurnRefusal(tx, pol, c.executor, c.runner, c.cwd, &pr)
+			if err != nil {
+				return err
+			}
+			if got := ""; r != nil && r.Reason != c.want || r == nil && c.want != "" {
+				if r != nil {
+					got = r.Reason
+				}
+				t.Errorf("%s %s cwd=%q: refused %q, want %q", c.executor, c.runner, c.cwd, got, c.want)
+			}
+		}
+		return nil
+	})
+}
+
+// A failover from an executor on another host to one of another Agent whose card does not open "Decide for me" revokes
+// the automatic grant and asks the owner before the new executor's turn starts, as on the APA host (§7.2, §14.5).
+func TestCrossHostFailoverAcrossAgentsDecidesEffectsAgain(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.down", "py.e") // py.e: another Agent, default card
+	e.must(ownerID, "executor.register", map[string]any{"harness": "py",
+		"headless":  map[string]any{"command": []string{"true", "{prompt}", "{run_dir}"}, "session": map[string]any{"extract": "$.session_id"}, "access": map[string]any{"read": []string{}}},
+		"executors": []map[string]any{{"id": "py.e", "kind": "remote-agent", "host": "e"}}})
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	l.settle(e)
+	it := e.item(x)
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["class"] != string(domain.ClassPushBranch) || e.spec(x).State.Turn != nil {
+		t.Fatalf("the effect was not asked before the turn on py.e: %s %+v", it.Phase, it.Ask)
+	}
+	var ps []decisions.PermitRow
+	e.update(func(tx *store.Tx) (err error) { ps, err = decisions.FlowPermits(tx, x); return })
+	revoked := slices.ContainsFunc(ps, func(p decisions.PermitRow) bool { return p.State == decisions.PermitRevoked })
+	if !revoked {
+		t.Fatalf("the grant under px's card was not revoked: %+v", ps)
+	}
+}
+
+// events are the events of type on object.
+func (e *env) events(tx *store.Tx, typ, object string) []domain.Event {
+	e.t.Helper()
+	es, err := eventlog.Query(tx, eventlog.Filter{Type: typ, Object: object}, 0, 1000)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out := make([]domain.Event, len(es))
+	for i, x := range es {
+		out[i] = x.Event
+	}
+	return out
+}
+
+// A role is chosen with the runner its step's turn runs with, the runner StartTurn checks (§7.3): a step that runs its
+// task role in main_session passes over the executor on another host, and a step that runs its main_session role as a
+// task may go to one. With the role's default runner the first would pick px.a, whose start StartTurn then refuses,
+// and the second would leave px.a out.
+func TestRoleChoiceFollowsTheStepRunner(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.a")
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "role_executor": map[string]any{"worker": []string{"px.a", "px.here"}, "lead": []string{"px.here", "px.a"}}})
+	e.busy("px.here", 1)
+	x := e.projectItem(proj, "x")
+	g := &packs.Playbook{ID: "g", Roles: map[string]packs.Role{"worker": {DefaultRunner: "task"}, "lead": {DefaultRunner: "main_session"}},
+		Steps: []packs.Step{
+			{ID: "local", Role: "worker", Runner: "main_session", Brief: "b", On: map[string]string{"advance": "far"}},
+			{ID: "far", Role: "lead", Runner: "task", Brief: "b"},
+		}}
+	for _, c := range []struct{ step, runner, want string }{{"local", "main_session", "px.here"}, {"far", "task", "px.a"}} {
+		sp := Spec{V: 1, Driver: DriverPlaybook, Playbook: "g", Pack: "p@1", Graph: g, Budget: Budget{MaxTurns: 20}, State: State{Step: c.step, Gen: 1, Seq: 1}}
+		e.update(func(tx *store.Tx) error {
+			_, pol, err := policy.Current(tx)
+			if err != nil {
+				return err
+			}
+			it, err := items.Get(tx, x)
+			if err != nil {
+				return err
+			}
+			f, err := e.f.facts(tx, it, sp, pol, 10)
+			if err != nil {
+				return err
+			}
+			out := Decide(Input{Flow: x, Now: e.now, Spec: sp, Phase: domain.PhaseOpen, Signals: []Signal{{Kind: SigScan}}, Facts: f})
+			i := slices.IndexFunc(out.Actions, func(a Action) bool { return a.Kind == ActStartTurn })
+			if i < 0 {
+				t.Fatalf("step %s: no turn started: %+v", c.step, out.Actions)
+			}
+			tn := out.Actions[i].Turn
+			if tn.Runner != c.runner || tn.Executor != c.want {
+				t.Fatalf("step %s: turn %s on %s, want %s on %s", c.step, tn.Runner, tn.Executor, c.runner, c.want)
+			}
+			refused, err := e.f.o.Starter.TurnRefusal(tx, pol, tn.Executor, tn.Runner, sp.Launch.CwdMode, nil)
+			if err != nil || refused != nil {
+				t.Fatalf("step %s: StartTurn would refuse the chosen %s: %+v %v", c.step, tn.Executor, refused, err)
+			}
+			return nil
+		})
+	}
+}
+
+// A cross-host turn cannot read the flow item, so its brief carries the flow's subject keys and the subject's current
+// version (Appendix C.7): a step brief such as pr-ack reads the PR from them.
+func TestCrossHostTurnCarriesTheSubject(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.a")
+	x := e.projectItem(proj, "x")
+	e.must(ownerID, "flow.start", map[string]any{"item": x, "playbook": "change-delivery", "subjects": []string{"o/r#7", "chat:thread:t1"}})
+	e.sync()
+	res := l.settle(e)
+	if joined := strings.Join(l.argv(t, res.Run.ID), "\n"); !strings.Contains(joined, "流程主体键：chat:thread:t1, o/r#7") {
+		t.Fatalf("the cross-host prompt lacks the subject keys: %s", joined)
+	}
+	sp := e.spec(x)
+	sp.State.Subject = "sha2"
+	fi := e.item(x)
+	e.update(func(tx *store.Tx) error {
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		b, _, err := e.f.brief(tx, fi, sp, Facts{}, pol, &Turn{No: 2, Gen: 1, Step: "implement", Role: "implementer", Executor: "px.a"})
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(b, "（当前版本 sha2）") {
+			t.Fatalf("the brief lacks the subject's version: %s", b)
+		}
+		return nil
+	})
+}

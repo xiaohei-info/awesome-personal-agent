@@ -58,7 +58,7 @@ type fakeStarter struct {
 	down     map[string]bool // executors that cannot take a turn now (not launchable)
 }
 
-func (f *fakeStarter) TurnRefusal(tx *store.Tx, _ policy.Policy, executor, runner string, p *domain.Project) (*background.TurnRefused, error) {
+func (f *fakeStarter) TurnRefusal(tx *store.Tx, _ policy.Policy, executor, runner, _ string, p *domain.Project) (*background.TurnRefused, error) {
 	if f.down[executor] {
 		return &background.TurnRefused{Reason: background.RefusedNotLaunchable, Detail: executor}, nil
 	}
@@ -80,7 +80,7 @@ func (f *fakeStarter) StartTurn(tx *store.Tx, now time.Time, t background.TurnSt
 			proj = &p
 		}
 	}
-	if refused, _ := f.TurnRefusal(tx, policy.Policy{}, t.Executor, t.Runner, proj); refused != nil {
+	if refused, _ := f.TurnRefusal(tx, policy.Policy{}, t.Executor, t.Runner, t.CwdMode, proj); refused != nil {
 		return background.StartedTurn{}, refused
 	}
 	id := fmt.Sprintf("run_%02d", len(f.runs)+1)
@@ -115,7 +115,10 @@ type env struct {
 	now time.Time
 }
 
-func setup(t *testing.T) *env {
+func setup(t *testing.T) *env { t.Helper(); return setupWith(t, nil) }
+
+// setupWith is setup with the Starter live makes (nil: the fake starter), made once the stores and commands are there.
+func setupWith(t *testing.T, live func(*env) Starter) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module,
@@ -143,7 +146,11 @@ func setup(t *testing.T) *env {
 	if !ok {
 		t.Fatal("flow pack not loaded")
 	}
-	if e.f, err = New(Options{Store: st, Exec: e.x, Starter: e.sp, Packs: flowPacks{pk}, Owner: "owner", Now: now,
+	var starter Starter = e.sp
+	if live != nil {
+		starter = live(e)
+	}
+	if e.f, err = New(Options{Store: st, Exec: e.x, Starter: starter, Packs: flowPacks{pk}, Owner: "owner", Now: now,
 		OnError: func(err error) { t.Errorf("flow: %v", err) }}); err != nil {
 		t.Fatal(err)
 	}

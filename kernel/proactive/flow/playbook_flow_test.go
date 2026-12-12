@@ -165,7 +165,7 @@ func TestCase2AChangeDelivery(t *testing.T) {
 	x := e.projectItem(proj, "fix the double charge")
 	e.startPlaybook(x, "change-delivery")
 	sp := e.spec(x)
-	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.1.0" || sp.Graph == nil {
+	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.2.0" || sp.Graph == nil {
 		t.Fatalf("budget or pin: %+v %s", b, sp.Pack)
 	}
 	t1 := e.current(x)
