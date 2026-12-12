@@ -99,6 +99,9 @@ type Options struct {
 	Owner string
 	// OwnerIDs lists the owner's accounts and names declared on a source (§9.3); may be nil.
 	OwnerIDs policy.SourceOwnerIDs
+	// SelfIDs lists the owner's accounts a source program reports in identity mode (§9.2). They only tell the owner's own
+	// acts apart (from_owner) and never go into prompts; may be nil.
+	SelfIDs func(domain.Source) []string
 	// OnError 接收提交后自动处理失败的错误（OnCommit 回调没有返回值）；可为空。
 	OnError func(error)
 	// Intercept 是跟进消息归属（§9.4）；可为空。
@@ -491,9 +494,14 @@ func (s *Service) match(src domain.Source, ev domain.SourceEvent) (*matched, err
 }
 
 // fromOwner reports whether the event's sender is the owner (§9.1, §9.3): a verified sender among the owner's identifiers
-// declared on its source. An unknown or unverified sender is never the owner.
+// declared on its source or the owner's account its program reports in identity mode. An unknown or unverified sender
+// is never the owner.
 func (s *Service) fromOwner(src domain.Source, ev domain.SourceEvent) bool {
-	return ev.SenderVerified && ev.Sender != "" && s.o.OwnerIDs != nil && slices.Contains(s.o.OwnerIDs(src), ev.Sender)
+	if !ev.SenderVerified || ev.Sender == "" {
+		return false
+	}
+	return s.o.OwnerIDs != nil && slices.Contains(s.o.OwnerIDs(src), ev.Sender) ||
+		s.o.SelfIDs != nil && slices.Contains(s.o.SelfIDs(src), ev.Sender)
 }
 
 // matchFlat：每个键的值是标量（相等）或标量列表（成员），全部满足才命中。

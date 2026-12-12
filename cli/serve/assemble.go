@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -136,17 +135,8 @@ func declaredName(s domain.Source, lang string) string {
 	return d.NameFor(s.Config, lang)
 }
 
-// ownerAct reports whether a source event was done by the owner's account: a verified sender among the owner's
-// identifiers on its registration (§9.1, §9.3). The flow engine's fact check and source rules' from_owner read it.
-func ownerAct(tx *store.Tx, ev domain.SourceEvent) bool {
-	if !ev.SenderVerified || ev.Sender == "" {
-		return false
-	}
-	src, err := sregistry.Get(tx, ev.SourceID)
-	return err == nil && slices.Contains(ownerIDs(src), ev.Sender)
-}
-
-// ownerIDs are the owner's accounts and names on a registration, taken only from the config fields its declaration lists.
+// ownerIDs are the owner's accounts and names on a registration, taken only from the config fields its declaration
+// lists. They go into prompts; the account identity mode reports does not (ownerAccounts).
 func ownerIDs(s domain.Source) []string {
 	d, ok := srcdecl.Find(sourceDecls, string(s.Type), s.Command, s.SourceKind)
 	if !ok {
@@ -225,6 +215,7 @@ type kernel struct {
 	agm    *agentsmd.Service
 	agmWG  sync.WaitGroup  // 事件触发的 AGENTS.md 检测；测试收尾时等它们结束
 	ids    identityFetcher // 来源 identity 模式（§9.2）
+	owners ownerAccounts   // the owner's account per source from identity mode, for telling the owner's own acts apart
 	wk     *wake.Service
 	flow   *flow.Service
 	send   *kchannel.Sender // 渠道发送器：内置渠道连接领取投递并经外呼调用器发送（§2.2）
@@ -295,7 +286,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 	rejudge := inbound.DefaultRejudge
 	rejudge.Window = cfg.UnjudgedRejudgeWindow
-	if k.in, err = inbound.New(inbound.Options{Store: st, Exec: x, Packs: ld, Judge: judge, Owner: owner, OwnerIDs: ownerIDs,
+	if k.in, err = inbound.New(inbound.Options{Store: st, Exec: x, Packs: ld, Judge: judge, Owner: owner, OwnerIDs: ownerIDs, SelfIDs: k.owners.selfIDs,
 		StartFlow: func(ctx context.Context, ev domain.SourceEvent, project, rule string, p kpacks.FlowParams) (string, error) {
 			return k.flow.StartForEvent(ctx, ev, project, rule, p)
 		},
@@ -385,6 +376,8 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.dsr = &delegation.Reconciler{Store: st, Probe: k.disp.Probe, Every: cfg.DispatchCheckInterval, Now: clock.Now}
 	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
+	k.owners.st, k.owners.fetch = st, k.ids.Fetch
+	x.OnCommit(k.owners.onCommit) // a registration changed or enabled: ask its program again before the next pull
 	host, herr := os.Hostname()
 	if herr != nil {
 		host = "localhost"
@@ -436,7 +429,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.rs.Attach(x) // 回答与续接 Run 入队同一事务（§13.6）；事件规则随后命中时看到在途运行而跳过
 	bg.Attach(x)   // 委派即开工（apa delegate --start）：建子事项与 Run 入队同一事务（§7.5）
 	// 流程推进器（§7.3，W29）：回合经后台运行的同一启动拼装入队；提交后只唤醒它的工作协程，由它逐流程推进。
-	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: ownerAct,
+	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: k.owners.ownerAct,
 		OnError: func(err error) { slog.Error("flow engine", "err", err) }}); err != nil {
 		return nil, err
 	}
@@ -521,7 +514,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 			return zh, declaredName(s, "en"), zh != ""
 		},
 		Sender:     senderInfo(ld),
-		SelfSender: k.ids.Fetch,
+		SelfSender: k.owners.selfSender,
 		CanFetch: func(s domain.Source) bool {
 			d, ok := srcdecl.Find(sourceDecls, string(s.Type), s.Command, s.SourceKind)
 			return ok && d.FetchesAttachments()
@@ -720,6 +713,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			slog.Error(what, "err", err)
 		}
 	}
+	k.owners.run(ctx) // ask identity mode before the first pulls are handled
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -783,6 +777,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			report("rules", k.eng.Drain(ctx))
 			report("follow-up", k.fu.Drain(ctx))
 			k.syncHealth(ctx, report)
+			k.owners.warm() // expired or failed identity answers are asked again
 		}
 		maintain()
 		tk := time.NewTicker(maintainInterval)
@@ -821,6 +816,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 	}()
 	return func() {
 		wg.Wait()
+		k.owners.wait()
 		k.disp.Close()
 		k.wh.Wait()
 	}
