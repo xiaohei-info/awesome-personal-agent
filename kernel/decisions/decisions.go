@@ -85,8 +85,8 @@ type ref struct {
 // 档位（§14.3）：提交决策请求是一档；回答、接受、丢弃是二档，AGENTS.md 漂移问题的回答是 3a（改以后同步写进仓库的内容）。
 // observer 得到 4（范围外）。
 func Register(x *command.Executor) error {
-	for _, sp := range []command.Spec{request(), answer(), proposal("proposal.accept", domain.PhaseOpen, "proposal accepted"),
-		proposal("proposal.dismiss", domain.PhaseDropped, "proposal dismissed"), revokePermit(), closeSpec()} {
+	for _, sp := range []command.Spec{request(), answer(), proposal("proposal.accept", domain.PhaseOpen, "proposal accepted", x.Now),
+		proposal("proposal.dismiss", domain.PhaseDropped, "proposal dismissed", x.Now), revokePermit(), closeSpec()} {
 		if err := x.Register(sp); err != nil {
 			return err
 		}
@@ -434,12 +434,23 @@ func settle(tx *store.Tx, v answerIn, res domain.Resolution) (settled, error) {
 
 // ---- proposal.accept / proposal.dismiss ----
 
-func proposal(name string, to domain.Phase, def string) command.Spec {
+func proposal(name string, to domain.Phase, def string, now func() time.Time) command.Spec {
 	parse := func(in json.RawMessage) (proposalIn, error) {
 		var v proposalIn
 		return v, decode(in, &v)
 	}
+	accept := to == domain.PhaseOpen
 	return command.Spec{Name: name, Action: authz.ActionAnswerDecision, Group: authz.GroupDecide, Page: "/proposals",
+		// An Agent accepting an interest follows the autonomy row owner.accept.proposal (interest.go): a row that asks the
+		// owner leaves the proposal to the owner in person.
+		Actions: func(tx *store.Tx, c command.Caller, o authz.Object, _ json.RawMessage) []authz.Action {
+			if accept {
+				if r, err := interestRoute(tx, c, o, now()); err == nil && r != nil && r.Routed == RoutedAsked {
+					return []authz.Action{authz.ActionPersonOnly, authz.ActionAnswerDecision}
+				}
+			}
+			return []authz.Action{authz.ActionAnswerDecision}
+		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			v, err := parse(in)
 			if err != nil {
@@ -464,6 +475,15 @@ func proposal(name string, to domain.Phase, def string) command.Spec {
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
+			if accept && v.Batch == "" {
+				r, err := interestRoute(c.Tx, c.Caller, c.Object, c.Now())
+				if err != nil {
+					return nil, err
+				}
+				if r != nil && r.Routed == RoutedAuto {
+					return acceptByAutonomy(c, v.ID, v.Reason, *r)
+				}
+			}
 			_, it, snap, err := items.Revise(c.Tx, v.ID, name, c.Now(), func(it *domain.Item) error {
 				it.Phase = to
 				return nil

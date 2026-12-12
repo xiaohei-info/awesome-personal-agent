@@ -217,6 +217,9 @@ func TodayItemsAfter(tx *store.Tx, now time.Time, staleAfter time.Duration) (Tod
 		return l, err
 	}
 	for _, it := range all {
+		if it.Kind == domain.KindInterest { // a research instruction, not a to-do (§6.3)
+			continue
+		}
 		if it.PlannedFor != "" && it.PlannedFor <= today && active(it) {
 			l.Planned = append(l.Planned, it)
 		}

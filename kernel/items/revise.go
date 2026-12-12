@@ -21,6 +21,7 @@ func Revise(tx *store.Tx, id, op string, at time.Time, f func(*domain.Item) erro
 	if err = f(&after); err != nil {
 		return
 	}
+	after = interestNext(before, after, at)
 	if err = checkAskWrite(before.Ask, after.Ask); err != nil {
 		return
 	}

@@ -269,7 +269,10 @@ func transit(cur domain.Item, in transitionIn) (domain.Item, error) {
 	return next, nil
 }
 
-type svc struct{ kinds *Kinds }
+type svc struct {
+	kinds *Kinds
+	now   func() time.Time // the command clock: interest grouping compares expiry with now + InterestLife (§14.3)
+}
 
 // check 校验事项自身：字段、项目存在、waiting_on / ask 的形状、阶段不变量（§6.14 第 3 条）、kind 的 spec schema。
 func (s *svc) check(tx *store.Tx, it domain.Item) error {
@@ -503,6 +506,9 @@ func syncTimer(tx *store.Tx, cur, it domain.Item) error {
 	if err := syncDueTimer(tx, cur, it); err != nil {
 		return err
 	}
+	if err := syncInterestTimer(tx, cur, it); err != nil {
+		return err
+	}
 	id := waitTimerID(it.ID)
 	if err := clock.Cancel(tx, id); err != nil && !isNotFound(err) {
 		return err
@@ -524,7 +530,7 @@ func syncTimer(tx *store.Tx, cur, it domain.Item) error {
 // 档位（§14.3）：事项写入是一档；按状态变化归档——以非 proposed 新建（立项）、离开 proposed（处理建议）、
 // 离开 needs_input（回答）是二档；改事项的指定 Agent、item.revert 是 3a。assignee 与 project 的写入都过名单校验。
 func Register(x *command.Executor, kinds *Kinds) error {
-	s := &svc{kinds: kinds}
+	s := &svc{kinds: kinds, now: x.Now}
 	for _, sp := range []command.Spec{s.create(), s.update(), s.transition(), s.relate(), s.revert(), s.progress(), s.promote()} {
 		if err := x.Register(sp); err != nil {
 			return err
@@ -535,7 +541,7 @@ func Register(x *command.Executor, kinds *Kinds) error {
 
 // isSystemItemKind 报告该事项类型是否为系统级周期/简报事项（不强制归入 Inbox）。
 func isSystemItemKind(k domain.Kind) bool {
-	return k == domain.KindBrief || k == "routine"
+	return k == domain.KindBrief || k == "routine" || k == domain.KindInterest
 }
 
 // defaultProject 为未指定项目的非系统事项兜底归入内置 Inbox；未初始化 Inbox（如隔离单测）时保持原样。
@@ -621,7 +627,7 @@ func (s *svc) create() command.Spec {
 		GroupFor: func(_ *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
 			v, err := parse(in)
 			if v.phase() == domain.PhaseProposed {
-				return authz.GroupOrganize, err
+				return interestGroup(authz.GroupOrganize, domain.Item{}, v.item(""), s.now()), err
 			}
 			return authz.GroupDecide, err
 		},
@@ -685,7 +691,7 @@ func (s *svc) create() command.Spec {
 			if err := askNewBy(c.Caller, nil, built.Ask); err != nil {
 				return nil, err
 			}
-			it := stamped(built, c.Now())
+			it := stamped(interestNext(domain.Item{}, built, c.Now()), c.Now())
 			it.ChainDepth = c.ChainDepth
 			if err := save(c.Tx, it); err != nil {
 				return nil, err
@@ -715,11 +721,11 @@ func (s *svc) update() command.Spec {
 	}
 	return command.Spec{Name: "item.update", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
 		GroupFor: func(tx *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
-			_, _, _, patch, err := plan(tx, in)
+			cur, next, _, patch, err := plan(tx, in)
 			if _, chosen := patch["preferred_executor"]; chosen {
 				return authz.GroupRules, err // 指定由哪个执行者来做是改日常（§14.3）
 			}
-			return authz.GroupOrganize, err
+			return interestGroup(authz.GroupOrganize, cur, next, s.now()), err
 		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			cur, next, _, patch, err := plan(tx, in)
@@ -775,7 +781,7 @@ func (s *svc) update() command.Spec {
 					return nil, err
 				}
 			}
-			next = stamped(next, c.Now())
+			next = stamped(interestNext(cur, next, c.Now()), c.Now())
 			if err := save(c.Tx, next); err != nil {
 				return nil, err
 			}
@@ -866,11 +872,11 @@ func (s *svc) transition() command.Spec {
 	}
 	return command.Spec{Name: "item.transition", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
 		GroupFor: func(tx *store.Tx, _ command.Caller, _ authz.Object, in json.RawMessage) (authz.Group, error) {
-			cur, _, v, err := plan(tx, in)
+			cur, next, v, err := plan(tx, in)
 			if leavesPending(cur.Phase, v.To) {
 				return authz.GroupDecide, err
 			}
-			return authz.GroupOrganize, err
+			return interestGroup(authz.GroupOrganize, cur, next, s.now()), err
 		},
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			cur, next, _, err := plan(tx, in)
@@ -908,7 +914,10 @@ func (s *svc) transition() command.Spec {
 			if err != nil {
 				return nil, err
 			}
-			next = stamped(next, c.Now())
+			if err := acceptByAgent(c.Caller, cur, v.To); err != nil {
+				return nil, err
+			}
+			next = stamped(interestNext(cur, next, c.Now()), c.Now())
 			if err := save(c.Tx, next); err != nil {
 				return nil, err
 			}
@@ -1184,7 +1193,7 @@ func (s *svc) revert() command.Spec {
 			if err != nil {
 				return nil, err
 			}
-			rp.next = stamped(rp.next, c.Now())
+			rp.next = stamped(interestNext(rp.cur, rp.next, c.Now()), c.Now())
 			if err = save(c.Tx, rp.next); err == nil {
 				if rp.rel != nil {
 					err = setRelation(c.Tx, *rp.rel, rp.remove)
