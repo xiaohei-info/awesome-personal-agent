@@ -53,6 +53,23 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			line(domain.T("这是流程 %s 的单元 %s。", "This is unit %s of flow %s."), sp.Unit, sp.ParentFlow)
 		}
 	}
+	keys, err := items.Correlations(tx, flow.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	var subjects []string
+	for _, k := range keys {
+		if k := oneLine(k.Key); !slices.Contains(subjects, k) {
+			subjects = append(subjects, k)
+		}
+	}
+	if len(subjects) > 0 { // the flow's subject keys (a PR, a thread), so a turn that cannot read the flow item has them
+		version := ""
+		if st.Subject != "" {
+			version = fmt.Sprintf(domain.T("（当前版本 %s）", " (current version %s)"), oneLine(st.Subject))
+		}
+		line(domain.T("流程主体键：%s%s", "Subject keys of the flow: %s%s"), strings.Join(subjects, ", "), version)
+	}
 	if sp.Until != "" {
 		line(domain.T("达成标准：%s", "Achieved when: %s"), sp.Until)
 	}

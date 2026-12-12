@@ -39,7 +39,7 @@ func pbInFlight(step, role string) Spec {
 	return s
 }
 
-var roles = map[string]string{"impl": "x-impl", "rev": "x-rev", "light": "x-light"}
+var roles = map[RoleRun]string{{"impl", "task"}: "x-impl", {"rev", "task"}: "x-rev", {"light", "main_session"}: "x-light"}
 
 func granted(effect domain.AskClass) []PermitFact {
 	return []PermitFact{{ID: "p1", Effect: effect, Gen: 1, State: "granted", Live: true}}

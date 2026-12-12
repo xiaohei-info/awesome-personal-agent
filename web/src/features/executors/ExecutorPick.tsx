@@ -24,7 +24,7 @@ export type Runner = "task" | "main_session" | "source_batch" | "daily_review";
 /** 执行者的显示名：有标签用标签；与 Agent 同名的那一个（声明没列执行者时内核建的）用 Agent 的名字。 */
 export const executorName = (e: Pick<Executor, "id" | "label" | "agent" | "harness">) => e.label || (e.id === e.harness && e.agent) || e.id;
 
-/** 一种运行的执行者列表与选择预览；rule 是规则键（预览「跟随规则」），crossHost 表示这种运行能跨机（委派、定时任务，可用不在本机的执行者）。 */
+/** 一种运行的执行者列表与选择预览；rule 是规则键（预览「跟随规则」），crossHost 表示这种运行能跨机（委派、定时任务或剧本环节回合，可用不在本机的执行者）。 */
 export function useExecutors(runner: Runner, rule = "", crossHost = false) {
   const { api } = useSession();
   const [view, setView] = useState<ExecutorView | null>(null);

@@ -337,3 +337,82 @@ func (e *env) events(tx *store.Tx, typ, object string) []domain.Event {
 	}
 	return out
 }
+
+// A role is chosen with the runner its step's turn runs with, the runner StartTurn checks (§7.3): a step that runs its
+// task role in main_session passes over the executor on another host, and a step that runs its main_session role as a
+// task may go to one. With the role's default runner the first would pick px.a, whose start StartTurn then refuses,
+// and the second would leave px.a out.
+func TestRoleChoiceFollowsTheStepRunner(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.a")
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "role_executor": map[string]any{"worker": []string{"px.a", "px.here"}, "lead": []string{"px.here", "px.a"}}})
+	e.busy("px.here", 1)
+	x := e.projectItem(proj, "x")
+	g := &packs.Playbook{ID: "g", Roles: map[string]packs.Role{"worker": {DefaultRunner: "task"}, "lead": {DefaultRunner: "main_session"}},
+		Steps: []packs.Step{
+			{ID: "local", Role: "worker", Runner: "main_session", Brief: "b", On: map[string]string{"advance": "far"}},
+			{ID: "far", Role: "lead", Runner: "task", Brief: "b"},
+		}}
+	for _, c := range []struct{ step, runner, want string }{{"local", "main_session", "px.here"}, {"far", "task", "px.a"}} {
+		sp := Spec{V: 1, Driver: DriverPlaybook, Playbook: "g", Pack: "p@1", Graph: g, Budget: Budget{MaxTurns: 20}, State: State{Step: c.step, Gen: 1, Seq: 1}}
+		e.update(func(tx *store.Tx) error {
+			_, pol, err := policy.Current(tx)
+			if err != nil {
+				return err
+			}
+			it, err := items.Get(tx, x)
+			if err != nil {
+				return err
+			}
+			f, err := e.f.facts(tx, it, sp, pol, 10)
+			if err != nil {
+				return err
+			}
+			out := Decide(Input{Flow: x, Now: e.now, Spec: sp, Phase: domain.PhaseOpen, Signals: []Signal{{Kind: SigScan}}, Facts: f})
+			i := slices.IndexFunc(out.Actions, func(a Action) bool { return a.Kind == ActStartTurn })
+			if i < 0 {
+				t.Fatalf("step %s: no turn started: %+v", c.step, out.Actions)
+			}
+			tn := out.Actions[i].Turn
+			if tn.Runner != c.runner || tn.Executor != c.want {
+				t.Fatalf("step %s: turn %s on %s, want %s on %s", c.step, tn.Runner, tn.Executor, c.runner, c.want)
+			}
+			refused, err := e.f.o.Starter.TurnRefusal(tx, pol, tn.Executor, tn.Runner, sp.Launch.CwdMode, nil)
+			if err != nil || refused != nil {
+				t.Fatalf("step %s: StartTurn would refuse the chosen %s: %+v %v", c.step, tn.Executor, refused, err)
+			}
+			return nil
+		})
+	}
+}
+
+// A cross-host turn cannot read the flow item, so its brief carries the flow's subject keys and the subject's current
+// version (Appendix C.7): a step brief such as pr-ack reads the PR from them.
+func TestCrossHostTurnCarriesTheSubject(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.a")
+	x := e.projectItem(proj, "x")
+	e.must(ownerID, "flow.start", map[string]any{"item": x, "playbook": "change-delivery", "subjects": []string{"o/r#7", "chat:thread:t1"}})
+	e.sync()
+	res := l.settle(e)
+	if joined := strings.Join(l.argv(t, res.Run.ID), "\n"); !strings.Contains(joined, "流程主体键：chat:thread:t1, o/r#7") {
+		t.Fatalf("the cross-host prompt lacks the subject keys: %s", joined)
+	}
+	sp := e.spec(x)
+	sp.State.Subject = "sha2"
+	fi := e.item(x)
+	e.update(func(tx *store.Tx) error {
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		b, _, err := e.f.brief(tx, fi, sp, Facts{}, pol, &Turn{No: 2, Gen: 1, Step: "implement", Role: "implementer", Executor: "px.a"})
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(b, "（当前版本 sha2）") {
+			t.Fatalf("the brief lacks the subject's version: %s", b)
+		}
+		return nil
+	})
+}

@@ -110,10 +110,13 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		if guide != nil {
 			files[agentsmd.GuideFile] = guide
 		}
-		files[executors.ReportSchemaFile] = t.ReportSchema
+		if len(t.ReportSchema) > 0 { // {report_schema} names the file only when it is written
+			files[executors.ReportSchemaFile] = t.ReportSchema
+			bs.ReportSchema = true
+		}
 		// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory its side
 		// prepares, as turns on the APA host share the project's checkout.
-		bs.ReportSchema, bs.Item, bs.Repo, bs.Checkout = true, t.Flow, repo, checkout
+		bs.Item, bs.Repo, bs.Checkout = t.Flow, repo, checkout
 	}
 	files["prompt.md"] = []byte(prompt)
 	bs.Prompt = prompt

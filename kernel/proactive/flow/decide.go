@@ -544,11 +544,11 @@ func (d *decider) runEnded(sig Signal) {
 	}
 }
 
-// failover is the executor a failed turn is started again on: the first of its role's available executors (Facts.Pools,
-// in the order they are chosen now) that is not among tried (fresh), else the first of them; the turn's own executor
-// when the role has no pool (one executor, or a role the flow maps itself).
+// failover is the executor a failed turn is started again on: the first of its role's available executors for its
+// runner (Facts.Pools, in the order they are chosen now) that is not among tried (fresh), else the first of them; the
+// turn's own executor when the role has no pool (one executor, or a role the flow maps itself).
 func (d *decider) failover(t *Turn, tried []string) (next string, fresh bool) {
-	pool := d.in.Facts.Pools[t.Role]
+	pool := d.in.Facts.Pools[RoleRun{t.Role, t.Runner}]
 	for _, e := range pool {
 		if !slices.Contains(tried, e) {
 			return e, true
@@ -814,6 +814,11 @@ func (d *decider) startTurn(t Turn) {
 
 // handBack hands the flow back to the owner with a kernel code (person-only, §6.2 of the W29 design).
 func (d *decider) handBack(code domain.AskCode, params map[string]string) {
+	if d.playbook() { // runner: how the current step's turn runs, so "change the executor" offers who can take it
+		if step, ok := d.step(); ok && step.Kind() == packs.StepKindTurn {
+			params["runner"] = runnerOf(d.s.Graph, step, d.stepRole(step))
+		}
+	}
 	d.ask(handBackPending(code, params))
 }
 

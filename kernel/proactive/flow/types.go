@@ -444,6 +444,11 @@ type Action struct {
 
 // ---- decision input and output ----
 
+// RoleRun is a playbook role played under a runner (how its step's turn runs, runnerOf). Which executors of a role's pool
+// can take a turn depends on the runner (an executor on another host takes task turns only), and a step may run its
+// role with another runner than the role's default, so the choice is made per role and runner, as StartTurn checks it.
+type RoleRun struct{ Role, Runner string }
+
 // Facts are what one step reads from the ledger for one flow (in flow.step's transaction).
 type Facts struct {
 	// Turn is the current turn item (state.turn.id), nil when there is none.
@@ -458,13 +463,14 @@ type Facts struct {
 	ChainOver bool
 
 	// Playbook flows.
-	// Roles maps each role of the playbook to the executor chosen for it now: from the project's pool, else the global
-	// pool, else the role's default runner (RolePool), the available executor with the fewest runs in flight, the
-	// earlier one in the pool on a tie; the pool's first executor when none is available (its start is then refused).
-	Roles map[string]string
-	// Pools are, for roles whose pool has more than one executor, the available executors in the order they are chosen:
-	// a turn that failed is started again on the first of them it has not failed on (failover).
-	Pools map[string][]string
+	// Roles maps each role of the playbook, under each runner its turn steps run with (RoleRun), to the executor chosen
+	// for it now: from the project's pool, else the global pool, else the role's default runner (RolePool), the
+	// available executor with the fewest runs in flight, the earlier one in the pool on a tie; the pool's first executor
+	// when none is available (its start is then refused).
+	Roles map[RoleRun]string
+	// Pools are, for roles whose pool has more than one executor, the available executors under each runner in the
+	// order they are chosen: a turn that failed is started again on the first of them it has not failed on (failover).
+	Pools map[RoleRun][]string
 	// Closed are the executors of Pools whose permission card does not open "Decide for me" for the flow's project now:
 	// an automatic grant does not hold for a turn of theirs (§7.2).
 	Closed map[string]bool
