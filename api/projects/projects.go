@@ -22,6 +22,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	km "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	kp "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -34,11 +35,18 @@ const allowedExecutorsField = "allowed_executors"
 type api struct {
 	st *store.Store
 	x  *command.Executor
+	ps PackSource
+}
+
+// PackSource lists the loaded packs (kernel/packs.Loader); the automation settings read the roles their playbooks
+// declare. Nil lists none.
+type PackSource interface {
+	List() []*kpacks.Pack
 }
 
 // Routes 返回项目路由分组；x 须已由 kernel/projects.Register 登记命令。经 core.Deps.Groups 挂载。
-func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
-	a := &api{st, x}
+func Routes(st *store.Store, x *command.Executor, ps PackSource) core.RouteGroup {
+	a := &api{st, x, ps}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/projects", Handler: readable(a.list)})
 		r.Handle(core.Route{Method: "POST", Path: "/projects", Handler: a.create})

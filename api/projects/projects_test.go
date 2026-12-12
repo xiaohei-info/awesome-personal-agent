@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	kitems "github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	km "github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	kp "github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
@@ -26,6 +28,16 @@ import (
 )
 
 const ownerPW = "correct horse battery"
+
+// loadedPacks stands in for the pack loader: two packs whose playbooks declare overlapping roles.
+type loadedPacks []*kpacks.Pack
+
+func (l loadedPacks) List() []*kpacks.Pack { return l }
+
+var testPacks = loadedPacks{
+	{Name: "a", Playbooks: []kpacks.Playbook{{ID: "x", Roles: map[string]kpacks.Role{"reviewer": {}, "implementer": {}}}}},
+	{Name: "b", Playbooks: []kpacks.Playbook{{ID: "y", Roles: map[string]kpacks.Role{"implementer": {}, "custom_role": {}}}}},
+}
 
 type env struct {
 	t   *testing.T
@@ -58,7 +70,7 @@ func setup(t *testing.T) *env {
 	if err := st.Update(context.Background(), func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{Routes(st, x), apiitems.Routes(x, st)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{Routes(st, x, testPacks), apiitems.Routes(x, st)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +489,8 @@ func TestAutomationPutNeedsTheAutonomyField(t *testing.T) {
 }
 
 // PUT /settings/projects/{id}/automation also takes the role mapping, the small-change rule and the release train
-// (W29, §6.5): GET gives them with the defaults filled in under effective; an executor the project does not allow is
+// (W29, §6.5): GET gives them with the defaults filled in under effective and the loaded playbooks' roles under
+// known_roles; an executor the project does not allow is
 // exit code 21 (403) and changes nothing; a bad path pattern is 400; a field left out is cleared.
 func TestAutomationPlaybookSettings(t *testing.T) {
 	e := setup(t)
@@ -489,6 +502,7 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 		t.Fatalf("put: %d %s", r.Code, r.Body)
 	}
 	var got struct {
+		KnownRoles   []string             `json:"known_roles"`
 		RoleExecutor map[string]string    `json:"role_executor"`
 		SmallChange  *domain.SmallChange  `json:"small_change"`
 		ReleaseTrain *domain.ReleaseTrain `json:"release_train"`
@@ -498,6 +512,10 @@ func TestAutomationPlaybookSettings(t *testing.T) {
 		} `json:"effective"`
 	}
 	e.web("GET", path, "").into(&got)
+	// known_roles: the roles the loaded playbooks declare, deduplicated and sorted, for the page to offer.
+	if want := []string{"custom_role", "implementer", "reviewer"}; !slices.Equal(got.KnownRoles, want) {
+		t.Fatalf("known_roles %v, want %v", got.KnownRoles, want)
+	}
 	if got.RoleExecutor["implementer"] != "exe-a" || got.SmallChange.MaxFiles != 5 || got.Effective.SmallChange.MaxLines != 300 ||
 		got.Effective.ReleaseTrain.QuietMin != 45 || got.Effective.ReleaseTrain.MaxWaitHours != 24 || got.Effective.ReleaseTrain.Playbook != "release" {
 		t.Fatalf("automation: %+v", got)

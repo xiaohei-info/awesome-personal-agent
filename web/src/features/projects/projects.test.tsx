@@ -13,7 +13,7 @@ const err = (status: number, code: string, why: string) => json(status, { code, 
 
 interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
-function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; drift?: "open" | "decided" } = {}) {
+function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; drift?: "open" | "decided"; customRole?: boolean } = {}) {
   const projects: (P & { allowed_executor_match?: { host?: string }[] })[] = [
     { id: "p_work", name: "acc-work", intro: "工作", tags: ["work"], status: "active", allowed_executors: ["work-host.cli"], repos: [{ remote: "git@h:a/b.git", checkouts: [{ host: "m1", path: "/src/b" }] }] },
     { id: "p_open", name: "acc-open", status: "active", allowed_executors: null, ...(opts.legacyMatch ? { allowed_executor_match: [{ host: "work-host" }] } : {}) },
@@ -74,14 +74,16 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
     }
     const au = url.match(/^\/v1\/settings\/projects\/([^/]+)\/automation$/);
     if (au) {
+      // 内置 flow 包剧本声明的角色（api/projects 的 known_roles：排序去重）。
+      const known_roles = ["acceptor", "deployer", "implementer", "planner", "responder", "reviewer", "reviewer_light", "verifier"];
       const eff = { small_change: { core_paths: [], low_risk_paths: [], max_files: 10, max_lines: 300 }, release_train: { quiet_min: 30, max_wait_hours: 24, runtime_paths: [], playbook: "release" } };
       if (method === "PUT") {
         if (body.draft) settle();
         const { draft: _confirmed, ...rest } = body;
-        return json(200, { ...rest, effective: eff, draft: null });
+        return json(200, { ...rest, effective: eff, draft: null, known_roles });
       }
-      const roles = opts.ownerRole ? { reviewer: "work-host.cli", acceptor: "owner" } : { reviewer: "work-host.cli" };
-      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff, draft });
+      const roles = { reviewer: "work-host.cli", ...(opts.ownerRole ? { acceptor: "owner" } : {}), ...(opts.customRole ? { legacy_role: "work-host.cli" } : {}) };
+      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff, draft, known_roles });
     }
     if (url === "/v1/settings/autonomy") return json(200, { table: [{ row: "merge_own", value: "auto" }, { row: "deploy", value: "auto" }] });
     const a = url.match(/^\/v1\/settings\/projects\/([^/]+)\/allowed-executors$/);
@@ -247,8 +249,7 @@ describe("项目页", () => {
     await u.type(within(sec).getByRole("textbox", { name: "核心路径（碰到就评审）" }), "kernel/orders/**{enter}");
     await u.type(within(sec).getByLabelText("安静多少分钟发车"), "45");
     await u.click(within(sec).getByRole("button", { name: "＋ 加一个角色" }));
-    const roleInputs = within(sec).getAllByLabelText("角色");
-    await u.type(roleInputs[1], "implementer");
+    await u.selectOptions(within(sec).getAllByLabelText(/^角色/)[1], "implementer");
     await u.selectOptions(within(sec).getAllByLabelText(/执行者/)[1], "other-host.cli");
     expect(within(sec).getByText("不在项目允许的执行者内")).toBeInTheDocument();
     expect(within(sec).getByRole("button", { name: "保存自动推进" })).toBeDisabled();
@@ -262,6 +263,29 @@ describe("项目页", () => {
       small_change: { core_paths: ["kernel/orders/**"] },
       release_train: { quiet_min: 45 },
     });
+  });
+
+  it("自动推进：角色从剧本角色下拉里选（带说明，别行已用的不列）；自定义角色手填，已存的未知角色照常显示与保存", async () => {
+    const s = server({ customRole: true });
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    const sec = await screen.findByRole("region", { name: "自动推进" });
+    // 已存的 legacy_role 不在 known_roles 里：下拉停在"自定义角色…"，文本框里是它的名字。
+    const [legacy] = within(sec).getAllByLabelText(/^角色/) as HTMLSelectElement[];
+    expect(legacy).toHaveValue(":custom");
+    expect(within(sec).getByRole("textbox", { name: "自定义角色名" })).toHaveValue("legacy_role");
+    await u.click(within(sec).getByRole("button", { name: "＋ 加一个角色" }));
+    const added = within(sec).getAllByLabelText(/^角色/)[2];
+    expect(within(added).getByRole("option", { name: "responder · 对外回话/发评" })).toBeInTheDocument();
+    expect(within(added).queryByRole("option", { name: "reviewer · 重评审" })).not.toBeInTheDocument();
+    expect(within(sec).getByRole("button", { name: "保存自动推进" })).toBeDisabled();
+    await u.selectOptions(added, "自定义角色…");
+    await u.type(within(sec).getAllByRole("textbox", { name: "自定义角色名" })[1], "triage_bot");
+    await u.selectOptions(within(sec).getAllByLabelText(/执行者/)[2], "work-host.cli");
+    await u.click(within(sec).getByRole("button", { name: "保存自动推进" }));
+    await waitFor(() => expect(within(sec).getByText("已保存")).toBeInTheDocument());
+    expect(s.calls.find((c) => c.method === "PUT" && c.path.endsWith("/automation"))!.body.role_executor)
+      .toEqual({ legacy_role: "work-host.cli", reviewer: "work-host.cli", triage_bot: "work-host.cli" });
   });
 
   it("自动推进草案：页头提示，列出相对生效设置的改动，表单装入草案；改一项后确认生效带草案 id", async () => {

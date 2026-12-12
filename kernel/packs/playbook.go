@@ -453,3 +453,19 @@ func (p *Pack) Playbook(id string) (*Playbook, bool) {
 	}
 	return nil, false
 }
+
+// PlaybookRoles is the sorted set of role names the playbooks of ps declare: the roles a role_executor mapping can name
+// (§6.17). A mapping may still name a role no loaded pack declares (a pack not yet installed); this only lists the
+// known ones.
+func PlaybookRoles(ps []*Pack) []string {
+	out := []string{}
+	for _, p := range ps {
+		for _, pb := range p.Playbooks {
+			for r := range pb.Roles {
+				out = append(out, r)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
