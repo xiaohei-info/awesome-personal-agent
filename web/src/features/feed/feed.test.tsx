@@ -17,15 +17,16 @@ const interests = [
 const editions = [{ id: "itm_e1", kind: "brief", phase: "done", updated_at: "2030-01-02T08:10:00Z", origin: { source: "instance:ins_f" },
   spec: { batch: ["itm_i1"], checked: ["itm_i1"], sections: [{ interest: "itm_i1", title: "Spring fixtures out", body: "- First match on 3 March", sources: ["https://club.example.org/fixtures", "http://[bad"] }] } }];
 
-function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: typeof fetch, failPut = false, patches: unknown[] = []) {
+function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: typeof fetch, failPut = false, patches: unknown[] = [], failPatch = false, deleted = "") {
   let setting = { discover: true, blocked_topics: ["crypto"] };
-  const live = interests.map((i) => ({ ...i, spec: { ...i.spec } }));
+  const live = interests.filter((i) => i.id !== deleted).map((i) => ({ ...i, spec: { ...i.spec } }));
   return (async (url: string, init?: RequestInit) => {
     const itemMatch = /^\/v1\/items\/([^/]+)(\/transition)?$/.exec(url);
     if (itemMatch && init?.method === "PATCH") {
       const id = decodeURIComponent(itemMatch[1]);
       const b = JSON.parse(init.body as string);
       patches.push({ id, ...b });
+      if (failPatch) return json(409, { code: "version_conflict", why: "the interest changed", next: "reload" });
       const it = live.find((i) => i.id === id);
       if (it) it.spec = { ...it.spec, ...b.spec };
       return json(200, { item: it });
@@ -160,6 +161,27 @@ describe("资讯页", () => {
     await userEvent.type(within(article2).getByRole("textbox"), "second note");
     await userEvent.click(within(article2).getByRole("button", { name: /提交|Submit/ }));
     await waitFor(() => expect(patches[1]).toEqual({ id: "itm_i1", spec: { focus: "fixtures", expires_at: "2030-01-15T08:00:00Z", avoid: "too many schedule changes\nsecond note" } }));
+  });
+
+  it("「少来这类」提交失败时表单与已输入的内容保留，提交成功后才关闭并清空", async () => {
+    const patches: unknown[] = [];
+    mount(server(true, [], [], undefined, false, patches, true));
+    const article = await screen.findByRole("article", { name: "Spring fixtures out" });
+    await userEvent.click(within(article).getByRole("button", { name: /少来这类|Less of this/ }));
+    await userEvent.type(within(article).getByRole("textbox"), "keep my words");
+    await userEvent.click(within(article).getByRole("button", { name: /提交|Submit/ }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    const form = await screen.findByRole("form", { name: /少来这类|Less of this/ });
+    expect(within(form).getByRole("textbox")).toHaveValue("keep my words");
+    expect(within(form).getByRole("button", { name: /提交|Submit/ })).toBeEnabled();
+  });
+
+  it("对应的兴趣已被删除时，只隐藏依赖兴趣的两项，仍可去讨论", async () => {
+    mount(server(true, [], [], undefined, false, [], false, "itm_i1"));
+    const article = await screen.findByRole("article", { name: "Spring fixtures out" });
+    expect(within(article).queryByRole("button", { name: /少来这类|Less of this/ })).toBeNull();
+    expect(within(article).queryByRole("button", { name: /停止这个兴趣|Stop this interest/ })).toBeNull();
+    expect(within(article).getByRole("link", { name: /去讨论|Go to discussion/ })).toHaveAttribute("href", "/items/itm_e1#discussion");
   });
 
   it("文章下的「停止这个兴趣」把该兴趣转为 dropped；已停止的不再显示这个按钮", async () => {

@@ -26,7 +26,7 @@ const PACK = "feed";
 const DAILY = "0 8 * * *";
 const LIFE_MS = 14 * 24 * 3600 * 1000;
 
-interface Interest { id: string; title: string; phase: string; spec?: { focus?: string; avoid?: string; expires_at?: string } }
+interface Interest { id: string; title: string; phase: string; version?: number; spec?: { focus?: string; avoid?: string; expires_at?: string } }
 interface Section { interest: string; title: string; body: string; sources?: string[] }
 interface Edition { id: string; phase: string; created_at?: string; updated_at?: string; spec?: { sections?: Section[] } }
 interface Article extends Section { edition: string; at?: string }
@@ -83,22 +83,27 @@ export function FeedPage() {
   }, [api]);
   useEffect(() => { void load(); }, [load]);
 
-  const act = async (f: () => Promise<unknown>) => {
+  // act runs one write and reloads; it resolves to whether the write went through, so a caller keeps what the reader typed on failure.
+  const act = async (f: () => Promise<unknown>): Promise<boolean> => {
     try {
       await f();
       await load();
+      return true;
     } catch (e) {
       setError(e);
+      return false;
     }
   };
+  // The version the interest was read at, so a write over a stale read is refused instead of overwriting a newer edit.
+  const ifMatch = (it: Interest) => (it.version === undefined ? undefined : { "If-Match": String(it.version) });
   const turnOn = () => act(() => api.post("/instances", { pack: PACK, params: { schedule: DAILY } }));
   const renew = (it: Interest) => act(() => api.patch(`/items/${encodeURIComponent(it.id)}`, { spec: { ...it.spec, expires_at: new Date(Date.now() + LIFE_MS - 60000).toISOString().replace(/\.\d+Z$/, "Z") } }));
-  const move = (it: Interest, to: string, reason: string) => act(() => api.post(`/items/${encodeURIComponent(it.id)}/transition`, { to, reason }));
+  const move = (it: Interest, to: string, reason: string) => act(() => api.post(`/items/${encodeURIComponent(it.id)}/transition`, { to, reason }, ifMatch(it)));
   // Appends the reader's note to the interest's existing avoid list (never overwrites it) so a line read in an
   // article can narrow what that interest's research looks for next time.
   const appendAvoid = (it: Interest, note: string) => act(() => {
     const cur = (it.spec?.avoid ?? "").trim();
-    return api.patch(`/items/${encodeURIComponent(it.id)}`, { spec: { ...it.spec, avoid: cur ? cur + "\n" + note : note } });
+    return api.patch(`/items/${encodeURIComponent(it.id)}`, { spec: { ...it.spec, avoid: cur ? cur + "\n" + note : note } }, ifMatch(it));
   });
   async function add(e: FormEvent) {
     e.preventDefault();
@@ -173,7 +178,7 @@ export function FeedPage() {
               {!!a.sources?.length && (
                 <p className="sub">{t.sources}: {a.sources.map((u, n) => <span key={u}>{n > 0 && " · "}<a href={u} target="_blank" rel="noreferrer noopener">{hostOf(u)}</a></span>)}</p>
               )}
-              <ArticleFeedback a={a} it={interestById[a.interest]} onAvoid={appendAvoid} onStop={(it) => void move(it, "dropped", "feedback: stop following")} />
+              <ArticleFeedback a={a} it={interestById[a.interest]} onAvoid={appendAvoid} onStop={(it) => move(it, "dropped", "feedback: stop following")} />
             </article>
           ))}
         </div>
@@ -204,31 +209,42 @@ function NoticeChoiceLine() {
   );
 }
 
-/** 资讯页每篇文章的就地反馈：少来这类（追加进该兴趣的 spec.avoid，不丢已有内容）、停止这个兴趣（转 dropped，仅 open 时可按）、
- * 去讨论（跳到该期刊事项的讨论视图，复用 Discussion.tsx 的 #discussion 锚点）。找不到对应兴趣（已被删）时不显示。 */
-function ArticleFeedback({ a, it, onAvoid, onStop }: { a: Article; it?: Interest; onAvoid: (it: Interest, note: string) => void; onStop: (it: Interest) => void }) {
+/** 资讯页每篇文章的就地反馈：少来这类（追加进该兴趣的 spec.avoid，不丢已有内容；提交成功才关表单，失败保留输入）、
+ * 停止这个兴趣（转 dropped，仅 open 时可按）、去讨论（跳到该期刊事项的讨论视图，复用 Discussion.tsx 的 #discussion 锚点）。
+ * 提交中禁用按钮防连点；找不到对应兴趣（已被删）时只隐藏依赖兴趣的两项，去讨论只依赖期刊事项，照常显示。 */
+function ArticleFeedback({ a, it, onAvoid, onStop }: { a: Article; it?: Interest; onAvoid: (it: Interest, note: string) => Promise<boolean>; onStop: (it: Interest) => Promise<boolean> }) {
   const t = useT(strings);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  if (!it) return null;
-  if (open) {
+  const [busy, setBusy] = useState(false);
+  const run = async (f: () => Promise<boolean>) => {
+    setBusy(true);
+    try {
+      return await f();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (open && it) {
     return (
-      <form className="actions" aria-label={t.lessOfThis} onSubmit={(e) => {
+      <form className="actions" aria-label={t.lessOfThis} aria-busy={busy} onSubmit={async (e) => {
         e.preventDefault();
-        if (!text.trim()) return;
-        onAvoid(it, text.trim());
-        setOpen(false); setText("");
+        if (busy || !text.trim()) return;
+        if (await run(() => onAvoid(it, text.trim()))) {
+          setOpen(false);
+          setText("");
+        }
       }}>
         <label>{t.lessOfThisHint}<input value={text} onChange={(e) => setText(e.target.value)} autoFocus /></label>
-        <button type="submit">{t.sendFeedback}</button>
-        <button type="button" onClick={() => { setOpen(false); setText(""); }}>{t.cancel}</button>
+        <button type="submit" disabled={busy}>{t.sendFeedback}</button>
+        <button type="button" disabled={busy} onClick={() => { setOpen(false); setText(""); }}>{t.cancel}</button>
       </form>
     );
   }
   return (
     <p className="actions">
-      <button type="button" onClick={() => setOpen(true)}>{t.lessOfThis}</button>
-      {it.phase === "open" && <button type="button" onClick={() => onStop(it)}>{t.stopInterest}</button>}
+      {it && <button type="button" disabled={busy} onClick={() => setOpen(true)}>{t.lessOfThis}</button>}
+      {it?.phase === "open" && <button type="button" disabled={busy} onClick={() => void run(() => onStop(it))}>{t.stopInterest}</button>}
       <Link to={`/items/${encodeURIComponent(a.edition)}#discussion`}>{t.goToDiscussion}</Link>
     </p>
   );
