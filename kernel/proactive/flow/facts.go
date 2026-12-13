@@ -352,14 +352,37 @@ func (s *Service) autonomy(tx *store.Tx, it domain.Item, sp Spec, f Facts, pol p
 	return out, nil
 }
 
-// authoredByOwner reports whether the subject was opened by the owner's account: a source event attached to the flow
-// or that started it, carrying the subject key, whose verified sender is the owner. Unknown counts as not the owner.
+// authoredByOwner reports whether the subject is the owner's own change (§7.2). Two things count, unknown being not the
+// owner: a source event attached to the flow or that started it, carrying the subject key, whose verified sender is the
+// owner; or, when the subject is the flow item itself (the flow has no external subject), the pull request the flow's
+// own turn opened under a push_branch permit it was granted. A flow that holds a pull-request event opened by anyone
+// else, or by an unknown sender, never gets the second reading: the source event is the authority there.
 func (s *Service) authoredByOwner(tx *store.Tx, flow, subject string) bool {
-	if s.o.OwnerOf == nil {
+	foreign := false
+	for _, ev := range s.sourceEvents(tx, flow) {
+		if !strings.HasSuffix(ev.Type, ".opened") {
+			continue
+		}
+		if s.o.OwnerOf == nil || !s.o.OwnerOf(tx, ev) {
+			foreign = true
+			continue
+		}
+		if hasKey(ev, subject) {
+			return true
+		}
+	}
+	return subject == flow && !foreign && s.pushedOwnBranch(tx, flow)
+}
+
+// pushedOwnBranch reports whether the flow was granted push_branch for itself as the subject and that grant was not
+// revoked or declined: its implement turn opened the pull request, so the flow authored it.
+func (s *Service) pushedOwnBranch(tx *store.Tx, flow string) bool {
+	ps, err := decisions.FlowPermits(tx, flow)
+	if err != nil {
 		return false
 	}
-	for _, ev := range s.sourceEvents(tx, flow) {
-		if strings.HasSuffix(ev.Type, ".opened") && hasKey(ev, subject) && s.o.OwnerOf(tx, ev) {
+	for _, p := range ps {
+		if p.Effect == domain.ClassPushBranch && p.Subject == flow && (p.State == decisions.PermitGranted || p.State == decisions.PermitUsed) {
 			return true
 		}
 	}
