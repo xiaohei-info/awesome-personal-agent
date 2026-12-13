@@ -94,6 +94,12 @@ export function FeedPage() {
   const turnOn = () => act(() => api.post("/instances", { pack: PACK, params: { schedule: DAILY } }));
   const renew = (it: Interest) => act(() => api.patch(`/items/${encodeURIComponent(it.id)}`, { spec: { ...it.spec, expires_at: new Date(Date.now() + LIFE_MS - 60000).toISOString().replace(/\.\d+Z$/, "Z") } }));
   const move = (it: Interest, to: string, reason: string) => act(() => api.post(`/items/${encodeURIComponent(it.id)}/transition`, { to, reason }));
+  // Appends the reader's note to the interest's existing avoid list (never overwrites it) so a line read in an
+  // article can narrow what that interest's research looks for next time.
+  const appendAvoid = (it: Interest, note: string) => act(() => {
+    const cur = (it.spec?.avoid ?? "").trim();
+    return api.patch(`/items/${encodeURIComponent(it.id)}`, { spec: { ...it.spec, avoid: cur ? cur + "\n" + note : note } });
+  });
   async function add(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
@@ -102,6 +108,7 @@ export function FeedPage() {
   }
 
   const names = useMemo(() => Object.fromEntries((interests ?? []).map((i) => [i.id, i.title])), [interests]);
+  const interestById = useMemo(() => Object.fromEntries((interests ?? []).map((i) => [i.id, i])), [interests]);
   if (inst === undefined || !interests) return <main>{error != null ? <ErrorNote error={error} /> : <Skeleton shape="card" label={t.loading} />}</main>;
   const shown = articles.filter((a) => !only || a.interest === only);
   const live = [...interests];
@@ -166,6 +173,7 @@ export function FeedPage() {
               {!!a.sources?.length && (
                 <p className="sub">{t.sources}: {a.sources.map((u, n) => <span key={u}>{n > 0 && " · "}<a href={u} target="_blank" rel="noreferrer noopener">{hostOf(u)}</a></span>)}</p>
               )}
+              <ArticleFeedback a={a} it={interestById[a.interest]} onAvoid={appendAvoid} onStop={(it) => void move(it, "dropped", "feedback: stop following")} />
             </article>
           ))}
         </div>
@@ -192,6 +200,36 @@ function NoticeChoiceLine() {
   return (
     <p className="sub" aria-label={t.notices} data-notice-choice={c}>
       {t.notices}: {how} · <Link to={"/settings/notify#reminder-" + ROW}>{t.changeNotices} ›</Link>
+    </p>
+  );
+}
+
+/** 资讯页每篇文章的就地反馈：少来这类（追加进该兴趣的 spec.avoid，不丢已有内容）、停止这个兴趣（转 dropped，仅 open 时可按）、
+ * 去讨论（跳到该期刊事项的讨论视图，复用 Discussion.tsx 的 #discussion 锚点）。找不到对应兴趣（已被删）时不显示。 */
+function ArticleFeedback({ a, it, onAvoid, onStop }: { a: Article; it?: Interest; onAvoid: (it: Interest, note: string) => void; onStop: (it: Interest) => void }) {
+  const t = useT(strings);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  if (!it) return null;
+  if (open) {
+    return (
+      <form className="actions" aria-label={t.lessOfThis} onSubmit={(e) => {
+        e.preventDefault();
+        if (!text.trim()) return;
+        onAvoid(it, text.trim());
+        setOpen(false); setText("");
+      }}>
+        <label>{t.lessOfThisHint}<input value={text} onChange={(e) => setText(e.target.value)} autoFocus /></label>
+        <button type="submit">{t.sendFeedback}</button>
+        <button type="button" onClick={() => { setOpen(false); setText(""); }}>{t.cancel}</button>
+      </form>
+    );
+  }
+  return (
+    <p className="actions">
+      <button type="button" onClick={() => setOpen(true)}>{t.lessOfThis}</button>
+      {it.phase === "open" && <button type="button" onClick={() => onStop(it)}>{t.stopInterest}</button>}
+      <Link to={`/items/${encodeURIComponent(a.edition)}#discussion`}>{t.goToDiscussion}</Link>
     </p>
   );
 }

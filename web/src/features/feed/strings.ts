@@ -39,6 +39,11 @@ const zh = {
   blocked: "屏蔽话题",
   blockedHint: "含屏蔽话题的不提为候选；文章照常发在这里，只是不通知你。",
   blockedAdd: "输入话题后回车",
+  lessOfThis: "少来这类",
+  lessOfThisHint: "想少看到这类文章，写一句理由",
+  sendFeedback: "提交",
+  stopInterest: "停止这个兴趣",
+  goToDiscussion: "去讨论",
 };
 
 const en: typeof zh = {
@@ -79,6 +84,11 @@ const en: typeof zh = {
   blocked: "Blocked topics",
   blockedHint: "Blocked topics are never proposed; their articles are still published here, just never notified.",
   blockedAdd: "Type a topic and press Enter",
+  lessOfThis: "Less of this",
+  lessOfThisHint: "A line on why you want less of this",
+  sendFeedback: "Submit",
+  stopInterest: "Stop this interest",
+  goToDiscussion: "Go to discussion",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };

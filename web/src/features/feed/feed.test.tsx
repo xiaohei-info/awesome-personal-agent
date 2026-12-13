@@ -17,9 +17,28 @@ const interests = [
 const editions = [{ id: "itm_e1", kind: "brief", phase: "done", updated_at: "2030-01-02T08:10:00Z", origin: { source: "instance:ins_f" },
   spec: { batch: ["itm_i1"], checked: ["itm_i1"], sections: [{ interest: "itm_i1", title: "Spring fixtures out", body: "- First match on 3 March", sources: ["https://club.example.org/fixtures", "http://[bad"] }] } }];
 
-function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: typeof fetch, failPut = false) {
+function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: typeof fetch, failPut = false, patches: unknown[] = []) {
   let setting = { discover: true, blocked_topics: ["crypto"] };
+  const live = interests.map((i) => ({ ...i, spec: { ...i.spec } }));
   return (async (url: string, init?: RequestInit) => {
+    const itemMatch = /^\/v1\/items\/([^/]+)(\/transition)?$/.exec(url);
+    if (itemMatch && init?.method === "PATCH") {
+      const id = decodeURIComponent(itemMatch[1]);
+      const b = JSON.parse(init.body as string);
+      patches.push({ id, ...b });
+      const it = live.find((i) => i.id === id);
+      if (it) it.spec = { ...it.spec, ...b.spec };
+      return json(200, { item: it });
+    }
+    if (itemMatch?.[2] && init?.method === "POST") {
+      const id = decodeURIComponent(itemMatch[1]);
+      const b = JSON.parse(init.body as string);
+      patches.push({ id, transition: b });
+      const it = live.find((i) => i.id === id);
+      if (it) it.phase = b.to;
+      return json(200, { item: it });
+    }
+    if (url === "/v1/items?kind=interest") return json(200, { items: live });
     if (url === "/v1/settings/interests" && init?.method === "PUT") {
       const b = JSON.parse(init.body as string);
       puts.push(b);
@@ -37,7 +56,6 @@ function server(on: boolean, posts: unknown[], puts: unknown[] = [], policy?: ty
     }
     if (url === "/v1/instances") return json(200, { instances: on || posts.length ? [{ id: "ins_f", pack: "feed", params: { schedule: "0 8 * * *" }, enabled: true }] : [], agent_ready: true });
     if (url === "/v1/packs") return json(200, { packs: [{ name: "feed", instance_params: {}, default_instruction: "Write short articles." }] });
-    if (url === "/v1/items?kind=interest") return json(200, { items: interests });
     if (url === `/v1/items?kind=brief&phase=done&origin_source=${encodeURIComponent("instance:ins_f")}`) return json(200, { items: editions });
     if (url.startsWith("/v1/executors?")) return json(200, { executors: [{ id: "hermes-research", kind: "external-cli", harness: "hermes-research", label: "Research" }], selected: { executor: "hermes-research", source: "default" } });
     if (url.startsWith("/v1/agents/")) return json(200, { card: { groups: {}, tool: "read" } });
@@ -125,5 +143,38 @@ describe("资讯页", () => {
       expect(container.querySelector("details.panel")!.hasAttribute("open")).toBe(open);
       unmount();
     }
+  });
+
+  it("文章下的「少来这类」把反馈追加进该兴趣的 spec.avoid，保留已有内容；再试一次接着追加而不是覆盖", async () => {
+    const patches: unknown[] = [];
+    mount(server(true, [], [], undefined, false, patches));
+    const article = await screen.findByRole("article", { name: "Spring fixtures out" });
+    await userEvent.click(within(article).getByRole("button", { name: /少来这类|Less of this/ }));
+    await userEvent.type(within(article).getByRole("textbox"), "too many schedule changes");
+    await userEvent.click(within(article).getByRole("button", { name: /提交|Submit/ }));
+    await waitFor(() => expect(patches).toEqual([{ id: "itm_i1", spec: { focus: "fixtures", expires_at: "2030-01-15T08:00:00Z", avoid: "too many schedule changes" } }]));
+
+    // A second note appends after the first, not overwriting it.
+    const article2 = await screen.findByRole("article", { name: "Spring fixtures out" });
+    await userEvent.click(within(article2).getByRole("button", { name: /少来这类|Less of this/ }));
+    await userEvent.type(within(article2).getByRole("textbox"), "second note");
+    await userEvent.click(within(article2).getByRole("button", { name: /提交|Submit/ }));
+    await waitFor(() => expect(patches[1]).toEqual({ id: "itm_i1", spec: { focus: "fixtures", expires_at: "2030-01-15T08:00:00Z", avoid: "too many schedule changes\nsecond note" } }));
+  });
+
+  it("文章下的「停止这个兴趣」把该兴趣转为 dropped；已停止的不再显示这个按钮", async () => {
+    const patches: unknown[] = [];
+    mount(server(true, [], [], undefined, false, patches));
+    const article = await screen.findByRole("article", { name: "Spring fixtures out" });
+    await userEvent.click(within(article).getByRole("button", { name: /停止这个兴趣|Stop this interest/ }));
+    await waitFor(() => expect(patches).toEqual([{ id: "itm_i1", transition: { to: "dropped", reason: "feedback: stop following" } }]));
+    const after = await screen.findByRole("article", { name: "Spring fixtures out" });
+    expect(within(after).queryByRole("button", { name: /停止这个兴趣|Stop this interest/ })).toBeNull();
+  });
+
+  it("文章下的「去讨论」链到该期刊事项的讨论视图", async () => {
+    mount(server(true, []));
+    const article = await screen.findByRole("article", { name: "Spring fixtures out" });
+    expect(within(article).getByRole("link", { name: /去讨论|Go to discussion/ })).toHaveAttribute("href", "/items/itm_e1#discussion");
   });
 });
