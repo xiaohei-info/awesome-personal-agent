@@ -47,14 +47,22 @@ func (e *env) feedInstance(params string) string {
 	return ref.ID
 }
 
-// interests creates n open interests whose body and evidence must never reach the run.
+// interests creates n open interests whose body and evidence must never reach the run. The evidence is written into the
+// stored spec after creation (as an accepted discovery candidate carries it): creating an open interest with evidence
+// goes through the discovery write checks, which a made-up event id would not pass.
 func (e *env) interests(n int) []string {
 	e.t.Helper()
 	var ids []string
 	for i := range n {
 		var ref struct{ ID string }
 		_ = json.Unmarshal(e.must(owner, "item.create", map[string]any{"kind": "interest", "title": fmt.Sprintf("topic %d", i), "phase": "open",
-			"body": secretBody, "spec": map[string]any{"focus": "news", "avoid": "rumours", "evidence": []string{secretEvt}}}).Value, &ref)
+			"body": secretBody, "spec": map[string]any{"focus": "news", "avoid": "rumours"}}).Value, &ref)
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET data = json_set(data, '$.spec.evidence', json(?)) WHERE id = ?`, `["`+secretEvt+`"]`, ref.ID)
+			return err
+		}); err != nil {
+			e.t.Fatal(err)
+		}
 		ids = append(ids, ref.ID)
 	}
 	return ids

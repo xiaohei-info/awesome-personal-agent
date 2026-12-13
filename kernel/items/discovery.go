@@ -13,7 +13,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Write checks of interest proposals (main document §6.3, §9.3, W30, Decision 140). Every interest proposal is refused
+// Write checks of interest proposals (main document §6.3, §9.3, W30, Decision 140). They apply to an interest created in
+// the phase proposed and to one created directly in the phase open. Every such interest is refused
 // when an open or proposed interest has the same normalized title, with that interest's id so the caller renews it
 // instead. A discovery candidate (an interest proposal that carries spec.evidence) also goes through the slots, the
 // blocked topics, the same title in any phase and its evidence. A refusal is exit code 6 with a stable reason, and
@@ -131,9 +132,11 @@ func refused(reason, why, next string) *domain.Error {
 	return e
 }
 
-// checkInterestProposal runs the write checks on it, an interest proposal about to be created by c at now.
+// checkInterestProposal runs the write checks on it, an interest about to be created by c at now in the phase proposed
+// or, for a direct creation by the main session ("Decide for me" open, apa item add --phase open), open. An interest
+// created in any other phase is not checked.
 func (s *svc) checkInterestProposal(tx *store.Tx, c command.Caller, it domain.Item, now time.Time) error {
-	if it.Kind != domain.KindInterest || it.Phase != domain.PhaseProposed {
+	if it.Kind != domain.KindInterest || (it.Phase != domain.PhaseProposed && it.Phase != domain.PhaseOpen) {
 		return nil
 	}
 	live, err := Interests(tx, domain.PhaseOpen, domain.PhaseProposed)

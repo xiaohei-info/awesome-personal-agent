@@ -214,3 +214,25 @@ func TestInterestProposalWriteChecks(t *testing.T) {
 		t.Fatalf("interests: %d (%v)", n, err)
 	}
 }
+
+// §6.3 (W30): the write checks also apply to an interest created directly in the phase open (apa item add --phase open):
+// the same title as an open or proposed interest is refused with duplicate_interest and that interest's id, evidence is
+// checked like a proposal's, and a title nobody has is created.
+func TestInterestCreatedOpenGoesThroughWriteChecks(t *testing.T) {
+	e := setup(t)
+	open := e.create(t, owner, map[string]any{"kind": "interest", "phase": "open", "title": "Rust 2027"})
+	var de *domain.Error
+	for name, in := range map[string]map[string]any{
+		"open twin":     {"kind": "interest", "phase": "open", "title": " rust  2027 "},
+		"proposed twin": {"kind": "interest", "title": "RUST 2027"},
+	} {
+		if _, err := e.do(owner, "item.create", in); !errors.As(err, &de) || exit(err) != domain.ExitConflict || de.Reason != domain.ReasonDuplicateInterest || de.Item != open {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := e.do(owner, "item.create", map[string]any{"kind": "interest", "phase": "open", "title": "Rust 2028",
+		"spec": map[string]any{"evidence": []string{"a", "b", "c"}}}); !errors.As(err, &de) || de.Reason != domain.ReasonEvidenceInsufficient {
+		t.Fatalf("evidence without a check: %v", err)
+	}
+	e.create(t, owner, map[string]any{"kind": "interest", "phase": "open", "title": "Go 1.30", "spec": map[string]any{"focus": "release notes"}})
+}
