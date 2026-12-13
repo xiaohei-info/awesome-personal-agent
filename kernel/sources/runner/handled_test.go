@@ -100,7 +100,7 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 			sql  string
 			args []any
 		}{
-			"HandledSince": {`SELECT ` + handledCols + ` FROM sources_runner_event e WHERE e.seq >= ? AND e.occurred_at >= ? AND ` + handledWhere + ` ORDER BY e.seq`, []any{int64(1), from.UnixNano()}},
+			"HandledSince": {`SELECT ` + handledCols + ` FROM sources_runner_event e WHERE e.seq >= ? AND e.occurred_at >= ? AND ` + handledCounted + ` ORDER BY e.seq`, []any{int64(1), from.UnixNano()}},
 			"HandledByID":  {`SELECT ` + handledCols + ` FROM sources_runner_event e WHERE e.id IN (?, ?) AND ` + handledWhere, []any{"ev_000001", "ev_000002"}},
 			"seqSince":     {`SELECT seq, COALESCE(NULLIF(ingested_at, 0), occurred_at) FROM sources_runner_event WHERE seq >= ? ORDER BY seq LIMIT 1`, []any{int64(5)}},
 		} {
@@ -118,7 +118,8 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 }
 
 // Events left unjudged (no judge, paused, no outbound scope, a failed batch) or expired from the backlog were never
-// handled: neither the window nor the evidence lookup returns them.
+// handled: neither the window nor the evidence lookup returns them. A disposed conversation.window (ev_000006,
+// alerted) is excluded from the counting window (HandledSince) but is a valid evidence citation (HandledByID).
 func TestHandledLeavesOutUnjudgedAndExpired(t *testing.T) {
 	now := time.Date(2026, 12, 12, 5, 0, 0, 0, time.UTC)
 	st := handledStore(t, 8, now, time.Hour) // one event per disposition; ev_000006 (alerted) is a conversation window
@@ -126,8 +127,9 @@ func TestHandledLeavesOutUnjudgedAndExpired(t *testing.T) {
 	for i := range ids {
 		ids[i] = fmt.Sprintf("ev_%06d", i)
 	}
-	want := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true} // digest, proposed, attached
-	check := func(name string, got []HandledEvent) {
+	wantSince := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true}                    // digest, proposed, attached
+	wantByID := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true, "ev_000006": true} // + alerted conversation.window
+	check := func(name string, got []HandledEvent, want map[string]bool) {
 		t.Helper()
 		if len(got) != len(want) {
 			t.Fatalf("%s: %+v, want %v", name, got, want)
@@ -143,10 +145,46 @@ func TestHandledLeavesOutUnjudgedAndExpired(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		check("HandledSince", since)
+		check("HandledSince", since, wantSince)
 		byID, err := HandledByID(tx, ids)
-		check("HandledByID", byID)
+		check("HandledByID", byID, wantByID)
 		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A row of the retired event type conversation.delta (Decision 133: no longer written, but old ledgers may still
+// carry it) never qualifies, for counting or as evidence, unlike an ordinary disposed conversation.window.
+func TestHandledExcludesLegacyConversationDelta(t *testing.T) {
+	now := time.Date(2026, 12, 12, 5, 0, 0, 0, time.UTC)
+	st := handledStore(t, 1, now, time.Hour)
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+			occurred_at, correlation_keys, sender, sender_verified, ingested_at, disposition) VALUES ('d', 'ev_delta', 'ev_delta', 'src', 'r', 'conversation.delta', 'subject', '', 'BODY', '', ?, '[]', 'a@b.example', 1, ?, 'digest')`,
+			now.UnixNano(), now.UnixNano())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.View(bg, func(tx *store.Tx) error {
+		since, err := HandledSince(tx, now.Add(-time.Hour))
+		if err != nil {
+			return err
+		}
+		for _, e := range since {
+			if e.ID == "ev_delta" {
+				t.Fatalf("HandledSince counted a retired conversation.delta row: %+v", e)
+			}
+		}
+		byID, err := HandledByID(tx, []string{"ev_delta"})
+		if err != nil {
+			return err
+		}
+		if len(byID) != 0 {
+			t.Fatalf("HandledByID accepted a retired conversation.delta row as evidence: %+v", byID)
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

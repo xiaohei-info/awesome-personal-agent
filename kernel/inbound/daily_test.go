@@ -179,6 +179,44 @@ func TestDailyReviewRunsOncePerDayWithoutBatchCap(t *testing.T) {
 	}
 }
 
+// The daily review prompt also carries the existing interests (any phase), the blocked topics and the discovery
+// slots left, the same interestContextSection the discovery prompt carries (§9.3): it lets the Agent avoid proposing
+// a cross-day interest candidate that already exists or is blocked, and respect the shared discovery slots.
+func TestDailyReviewPromptCarriesInterestContext(t *testing.T) {
+	e := setupUnifiedJudgeEnv(t, nil, "", "")
+	_, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{})
+	setDailyReview(t, e, policy.DailyReview{At: "05:00"})
+	e.must("item.create", map[string]any{"kind": "interest", "phase": "open", "title": "Kids football club"})
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := policy.Update(tx, owner.Actor, "interests", func(p *policy.Policy) error {
+			p.Interests = &policy.Interests{Discover: true, BlockedTopics: []string{"Crypto"}}
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.Local)
+	e.now = day.Add(6 * time.Hour)
+	enqueueEvent(t, e, "win_1", runner.LevelDaily, "text", day.Add(-time.Hour))
+	if err := e.svc.TickQueue(bg); err != nil {
+		t.Fatal(err)
+	}
+	runs := dailyRuns(t, e)
+	if len(runs) != 1 {
+		t.Fatalf("one daily run expected, got %d", len(runs))
+	}
+	p, err := os.ReadFile(filepath.Join(runsDir, runs[0].Run.ID, "prompt.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"已有的兴趣", "Kids football club", "屏蔽话题", "Crypto", "本次名额", "本次最多提议"} {
+		if !strings.Contains(string(p), want) {
+			t.Fatalf("daily review prompt lacks %q:\n%s", want, p)
+		}
+	}
+}
+
 // Custom prompt overrides the built-in template body while preserving the kernel's scope and pagination note.
 func TestDailyReviewCustomPrompt(t *testing.T) {
 	e := setupUnifiedJudgeEnv(t, nil, "", "")

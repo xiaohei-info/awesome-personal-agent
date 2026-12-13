@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -47,15 +48,18 @@ func (s *Service) prompt(name string) (packs.Prompt, bool) {
 }
 
 // buildDailyPrompt assembles the daily review prompt: the owner's custom text or the built-in template body, plus the
-// fixed scope note telling the Agent how many windows are waiting and how to paginate them via CLI. It never embeds
-// conversation text or dumps a long event list (§9.3).
-func buildDailyPrompt(base string, count int, cut time.Time) string {
+// fixed scope note telling the Agent how many windows are waiting and how to paginate them via CLI, then the same
+// interestContextSection (kernel/inbound/discovery.go) the discovery prompt carries: existing interests in any phase,
+// blocked topics and the discovery slots left, so a cross-day candidate the review notices does not duplicate one
+// (§9.3). It never embeds conversation text or dumps a long event list.
+func buildDailyPrompt(base string, count int, cut time.Time, ins []items.Interest, blocked []string, slots int) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
 	fmt.Fprintf(&b, domain.T(
 		"\n\n## 本次回看范围\n共有 %d 个待回看对话窗口（截止 %s）。请调用 `apa source daily-queue`（或 `apa_source_daily_queue`）按页拉取全部窗口（每次翻页带 `--after <next_after>`，直到不再返回 `next_after`）；逐个用 `apa source event <事件 id> --part messages` 读原文并立即落账，全部处理完后合并输出一次结论。\n",
 		"\n\n## Scope of this review\n%d conversation windows are queued for this review (cut-off %s). Paginate through all of them with `apa source daily-queue` (or `apa_source_daily_queue`, passing `--after <next_after>` until `next_after` is absent); read each window with `apa source event <id> --part messages`, record its outcome right away, and write one consolidated summary after all pages are done.\n",
 	), count, cut.In(time.Local).Format(time.RFC3339))
+	b.WriteString(interestContextSection(ins, blocked, slots))
 	return b.String()
 }
 
@@ -119,8 +123,22 @@ func (s *Service) tickDailyLocked(ctx context.Context) error {
 		if err != nil {
 			return "", err
 		}
-		return buildDailyPrompt(strings.TrimSpace(base)+who, n, cut), nil
+		ins, blocked, slots, err := interestContext(tx, pol, now)
+		if err != nil {
+			return "", err
+		}
+		return buildDailyPrompt(strings.TrimSpace(base)+who, n, cut, ins, blocked, slots), nil
 	})
+}
+
+// interestContext reads what buildDailyPrompt and buildDiscoveryPrompt need to append to their own prompts: every
+// existing interest, the blocked topics and the discovery slots left at now, in the same transaction that claims the
+// run's events.
+func interestContext(tx *store.Tx, pol policy.Policy, now time.Time) (ins []items.Interest, blocked []string, slots int, err error) {
+	if ins, err = items.Interests(tx); err != nil {
+		return nil, nil, 0, err
+	}
+	return ins, pol.InterestSettings().BlockedTopics, items.SlotsLeft(ins, now), nil
 }
 
 // RunDailyNow starts one daily conversation review immediately for all queued conversation windows up to now (§9.3).
@@ -187,7 +205,11 @@ func (s *Service) RunDailyNow(ctx context.Context) (int, error) {
 		if err != nil {
 			return "", err
 		}
-		return buildDailyPrompt(strings.TrimSpace(base)+who, n, now), nil
+		ins, blocked, slots, err := interestContext(tx, pol, now)
+		if err != nil {
+			return "", err
+		}
+		return buildDailyPrompt(strings.TrimSpace(base)+who, n, now, ins, blocked, slots), nil
 	}); err != nil {
 		return 0, err
 	}

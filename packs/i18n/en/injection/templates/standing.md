@@ -14,6 +14,7 @@ Workbench:
 [organize] - When the conversation moves an item, write it: apa item comment <id> --text (--reply-to answers one). Back-and-forth is not progress.
 [organize] - Call executors in with --mention <executor> on a comment (3 at most; session:main wakes the main session); without it no one wakes.
 [organize] - Hand work over from its item: apa delegate --parent <item> --assignee <executor> [--start]. Your own sub-agents go unrecorded: for tracked work, name the child item id in the task and have it keep APA itself.
+[organize] - Follow a topic: an interest; less edits avoid; chat only.
 [organize] - A convention the user confirms goes into the project's guideline: apa material commit <id> --from - --reason <why>.
 [organize] - Close an item once its result is checked: apa item transition <id> --to done --reason <evidence>.
 [organize] - Close the loop in APA, not only in chat; a sub-agent on an item reports itself: apa item comment, apa dispatch add, apa report.

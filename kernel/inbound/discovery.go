@@ -10,7 +10,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -43,31 +42,29 @@ const (
 	discoverySample = 3      // sample event ids per group
 )
 
-// reading is how a reader sees source events for discovery: the sources by id, and whether the background reading of
-// trusted senders applies (§14.6: the card's runs_all_messages and the forwarding allowlist, the same judgment as
-// allowlist.RunsFiltered and allowlist.Allowed, which this package cannot import). Discovery and its write checks use
-// this one predicate.
+// reading is how a reader sees source events for discovery: the sources by id. Discovery deliberately does not apply
+// the §14.6 forwarding allowlist here (Decision 140): that allowlist governs messages relayed to the owner on someone
+// else's behalf, not metadata and sample ids a background run that already reads these sources is shown; whether a
+// source's events are read at all is still governed by its handling mode and outbound scope below. Discovery and its
+// write checks use this one predicate.
 type reading struct {
-	pol      policy.Policy
-	srcs     map[string]domain.Source
-	filtered bool
+	srcs map[string]domain.Source
 }
 
-func newReading(tx *store.Tx, pol policy.Policy, agent string, background bool) (reading, error) {
+func newReading(tx *store.Tx) (reading, error) {
 	list, err := registry.List(tx)
 	if err != nil {
 		return reading{}, err
 	}
-	r := reading{pol: pol, srcs: make(map[string]domain.Source, len(list)), filtered: background && !pol.Card(agent).RunsAllMessages}
+	r := reading{srcs: make(map[string]domain.Source, len(list))}
 	for _, s := range list {
 		r.srcs[s.ID] = s
 	}
 	return r, nil
 }
 
-// qualifies reports whether a handled event (runner.HandledEvent: disposed, not ignored, not a conversation window)
-// counts for discovery at the window [from, until]: it occurred within it, its source still exists, is not
-// remind_only or calendar_only and has no outbound scope none, and it passes the trusted-sender reading.
+// qualifies reports whether a handled event (runner.HandledEvent) counts for discovery at the window [from, until]:
+// it occurred within it, its source still exists, is not remind_only or calendar_only and has no outbound scope none.
 func (r reading) qualifies(e runner.HandledEvent, from, until time.Time) bool {
 	src, ok := r.srcs[e.SourceID]
 	switch {
@@ -78,21 +75,18 @@ func (r reading) qualifies(e runner.HandledEvent, from, until time.Time) bool {
 	case src.Outbound.Local == registry.ScopeNone, src.Outbound.External != nil && *src.Outbound.External == registry.ScopeNone:
 		return false
 	}
-	return !r.filtered || authz.ForwardAllowed(r.pol, e.SourceID, e.Sender, e.SenderVerified)
+	return true
 }
 
 // Evidence is the evidence check of a discovery candidate (items.Evidence): at least overCount distinct cited events,
 // all qualifying for c's reading within the window before now, on at least overDays distinct days.
 func Evidence(tx *store.Tx, c command.Caller, ids []string, now time.Time) (bool, error) {
+	_ = c // kept for the Evidence signature (items.Evidence); discovery's reading no longer varies by caller
 	ids = uniq(ids)
 	if len(ids) < overCount {
 		return false, nil
 	}
-	_, pol, err := policy.Current(tx)
-	if err != nil {
-		return false, err
-	}
-	r, err := newReading(tx, pol, c.Agent(), c.Unattended)
+	r, err := newReading(tx)
 	if err != nil {
 		return false, err
 	}
@@ -278,8 +272,7 @@ func cmpInt(a, b, tie int) int {
 }
 
 // buildDiscoveryPrompt is the template body followed by what the kernel appends: the groups (key, count, days, first
-// and last time, sample ids), every existing interest's title and phase, the blocked topics and the slots left. It
-// carries no event body.
+// and last time, sample ids), then the interestContextSection. It carries no event body.
 func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blocked []string, slots int) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
@@ -298,7 +291,16 @@ func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blo
 		fmt.Fprintf(&b, "%d. key=%s | events=%d | days=%d | first=%s | last=%s | samples=%s\n", i+1, g.key, len(g.evs), g.days,
 			first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339), strings.Join(samples(g.evs), ", "))
 	}
-	b.WriteString(domain.T("\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n## Existing interests (do not propose the same title in any phase)\n"))
+	b.WriteString(interestContextSection(ins, blocked, slots))
+	return b.String()
+}
+
+// interestContextSection is the existing-interests, blocked-topics and slots-left block shared by the discovery
+// prompt and the daily conversation review prompt (§9.3): it lets either Agent avoid proposing an interest that
+// already exists in any phase or is blocked, and respect the shared discovery slots, without carrying any item body.
+func interestContextSection(ins []items.Interest, blocked []string, slots int) string {
+	var b strings.Builder
+	b.WriteString(domain.T("\n\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n\n## Existing interests (do not propose the same title in any phase)\n"))
 	if len(ins) == 0 {
 		b.WriteString("-\n")
 	}
@@ -418,7 +420,7 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	var groups []group
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
 		var err error
-		groups, err = discover(tx, pol, target.Key, now)
+		groups, err = discover(tx, now)
 		return err
 	}); err != nil {
 		return err
@@ -438,9 +440,8 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	return nil
 }
 
-// discover reads the window and returns the groups newly over the line at now for the reading of the executor whose
-// card key is agent (a background run).
-func discover(tx *store.Tx, pol policy.Policy, agent string, now time.Time) ([]group, error) {
+// discover reads the window and returns the groups newly over the line at now.
+func discover(tx *store.Tx, now time.Time) ([]group, error) {
 	last, err := lastDiscovery(tx)
 	if err != nil {
 		return nil, err
@@ -453,7 +454,7 @@ func discover(tx *store.Tx, pol policy.Policy, agent string, now time.Time) ([]g
 	if err != nil {
 		return nil, err
 	}
-	r, err := newReading(tx, pol, agent, true)
+	r, err := newReading(tx)
 	if err != nil {
 		return nil, err
 	}

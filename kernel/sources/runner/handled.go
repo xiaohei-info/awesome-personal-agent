@@ -10,11 +10,18 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Handled source events are the ones interest discovery counts (main document §9.3, W30, Decision 140): disposed by
-// the inbound pipeline to anything but ignored, and not conversation windows. An event that is still pending (waiting
-// for the judge or the queue) has not been handled yet, nor has one left unjudged (no judge, paused, no outbound scope,
-// a failed batch) or expired from the backlog, nor one whose recording the live reading of the event log skips, so all
-// of them stay out. The reads return metadata only, never bodies or messages.
+// Handled source events are the ones interest discovery counts and the ones its evidence check reads (main document
+// §9.3, W30, Decision 133, 140): disposed by the inbound pipeline to anything but ignored. An event that is still
+// pending (waiting for the judge or the queue) has not been handled yet, nor has one left unjudged (no judge, paused,
+// no outbound scope, a failed batch) or expired from the backlog, nor one whose recording the live reading of the
+// event log skips, so all of them stay out. The reads return metadata only, never bodies or messages.
+//
+// HandledSince (the counting window new discovery groups are read from) also excludes conversation.window, reviewed
+// separately by the daily review, and the retired conversation.delta type (Decision 133: no new event carries it, but
+// old rows kept as data still can). HandledByID (the evidence check an interest's spec.evidence is read through)
+// excludes only the retired conversation.delta type, so a disposed conversation.window may be cited as evidence: the
+// daily review proposes interest candidates from topics that recur across days in conversations the same way
+// discovery proposes them from recurring source events (§9.3 "Daily review of conversations").
 
 // HandledEvent is the metadata of one handled source event.
 type HandledEvent struct {
@@ -37,8 +44,17 @@ const (
 	COALESCE(NULLIF(e.ingested_at, 0), e.occurred_at),
 	COALESCE((SELECT CASE WHEN json_valid(CAST(p.content AS TEXT)) THEN CAST(json_extract(CAST(p.content AS TEXT), '$."List-Id"') AS TEXT) END
 		FROM sources_runner_event_part p WHERE p.event_id = e.id AND p.part = 'headers'), '')`
-	handledWhere = `e.disposition NOT IN ('` + string(domain.DispositionPending) + `', '` + string(domain.DispositionIgnored) + `', '` +
-		string(domain.DispositionUnjudged) + `', '` + string(domain.DispositionExpired) + `') AND e.type <> '` + domain.ConversationWindow + `'`
+	handledDisposed = `e.disposition NOT IN ('` + string(domain.DispositionPending) + `', '` + string(domain.DispositionIgnored) + `', '` +
+		string(domain.DispositionUnjudged) + `', '` + string(domain.DispositionExpired) + `')`
+	// legacyConversationDelta is the retired event type conversation.delta (Decision 133): old ledgers may still carry
+	// rows of it; it never qualifies, for counting or as evidence.
+	legacyConversationDelta = `conversation.delta`
+	// handledWhere is HandledByID's predicate (the evidence check): disposed, excluding only the retired type. A
+	// disposed conversation.window is a valid citation.
+	handledWhere = handledDisposed + ` AND e.type <> '` + legacyConversationDelta + `'`
+	// handledCounted is HandledSince's predicate (the discovery counting window): disposed, excluding both
+	// conversation.window (reviewed by the daily review, not counted toward discovery) and the retired type.
+	handledCounted = handledDisposed + ` AND e.type NOT IN ('` + domain.ConversationWindow + `', '` + legacyConversationDelta + `')`
 )
 
 // HandledSince returns the handled events that occurred at or after from, in recording order. The window is read as
@@ -49,7 +65,7 @@ func HandledSince(tx *store.Tx, from time.Time) ([]HandledEvent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return queryHandled(tx, `WHERE e.seq >= ? AND e.occurred_at >= ? AND `+handledWhere+` ORDER BY e.seq`, floor, from.UnixNano())
+	return queryHandled(tx, `WHERE e.seq >= ? AND e.occurred_at >= ? AND `+handledCounted+` ORDER BY e.seq`, floor, from.UnixNano())
 }
 
 // HandledByID returns those of ids that are handled events, in no particular order; the others are left out.

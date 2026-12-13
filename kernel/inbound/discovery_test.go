@@ -335,12 +335,16 @@ func TestDiscoveryWriteChecks(t *testing.T) {
 		}
 		d.now = at
 	}
-	// An untrusted sender does not pass the background reading of the discovery run.
-	d.handled("ev_x1", "src_other", "mail.received", "stranger@x.example", "s", d.day.Add(9*time.Hour), domain.DispositionDigest)
-	d.handled("ev_x2", "src_other", "mail.received", "stranger@x.example", "s", d.day.Add(33*time.Hour), domain.DispositionDigest)
-	d.handled("ev_x3", "src_other", "mail.received", "stranger@x.example", "s", d.day.Add(34*time.Hour), domain.DispositionDigest)
-	if r, _ := refusal(d.propose(discoveryRun, "Stranger", "ev_x1", "ev_x2", "ev_x3")); r != domain.ReasonEvidenceInsufficient {
-		t.Fatalf("untrusted sender: %q", r)
+	// Discovery does not apply the forwarding allowlist (Decision 140): an untrusted sender's events still qualify
+	// as evidence as long as the source itself is read (not remind_only, calendar_only or outbound none). A fresh
+	// env keeps this candidate from eating into the slots the rest of this test depends on.
+	dx := newDiscEnv(t)
+	dx.now = dx.day.Add(40 * time.Hour)
+	dx.handled("ev_x1", "src_other", "mail.received", "stranger@x.example", "s", dx.day.Add(9*time.Hour), domain.DispositionDigest)
+	dx.handled("ev_x2", "src_other", "mail.received", "stranger@x.example", "s", dx.day.Add(33*time.Hour), domain.DispositionDigest)
+	dx.handled("ev_x3", "src_other", "mail.received", "stranger@x.example", "s", dx.day.Add(34*time.Hour), domain.DispositionDigest)
+	if err := dx.propose(discoveryRun, "Stranger", "ev_x1", "ev_x2", "ev_x3"); err != nil {
+		t.Fatalf("untrusted sender: %v", err)
 	}
 
 	// Slots: two candidates in 7 days fill them.
@@ -483,10 +487,15 @@ func TestDiscoveryWindowExclusions(t *testing.T) {
 	if runs := d.runs(); len(runs) != 0 {
 		t.Fatalf("excluded events started a run:\n%s", d.prompt(runs[0]))
 	}
-	for _, p := range []string{"r", "c", "n", "i", "p", "w", "u", "x"} { // and they are no evidence either
+	for _, p := range []string{"r", "c", "n", "i", "p", "u", "x"} { // and they are no evidence either
 		if r, _ := refusal(d.propose(discoveryRun, "Topic "+p, p+"1", p+"2", p+"3")); r != domain.ReasonEvidenceInsufficient {
 			t.Fatalf("evidence from %s: %q", p, r)
 		}
+	}
+	// Unlike the counting window, a disposed conversation.window (w1-w3, from the ordinary src_mail) is a valid
+	// evidence citation: the daily review proposes interest candidates from recurring conversations the same way.
+	if err := d.propose(discoveryRun, "Topic w", "w1", "w2", "w3"); err != nil {
+		t.Fatalf("conversation.window as evidence: %v", err)
 	}
 	// The same pattern handled from an ordinary source does count, and only it is shown.
 	for i, h := range at {
