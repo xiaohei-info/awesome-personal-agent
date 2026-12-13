@@ -6,6 +6,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -108,5 +109,49 @@ func TestManualPermitOfUnknownSubjectStaysMergeExternal(t *testing.T) {
 	}
 	if r := ask("merge_own", "o/r#77"); r.Effect != domain.ClassMergeExternal {
 		t.Fatalf("unknown external subject: %+v", r)
+	}
+}
+
+// A turn that asks for push_branch by hand and then merge_own for the flow itself is tightened: only the step engine's
+// own grant (no turn) counts as the flow having opened the pull request.
+func TestManualPushBranchPermitDoesNotMakeMergeOwn(t *testing.T) {
+	e := setup(t)
+	f := e.newItem("ship it")
+	e.startFlow(f, nil)
+	e.sync()
+	ask := func(effect, subject string) decisions.PermitResult {
+		var r decisions.PermitResult
+		_ = json.Unmarshal(e.must(mainAgent, "flow.permit", map[string]any{"id": f, "effect": effect, "subject": subject}), &r)
+		return r
+	}
+	if r := ask("push_branch", f); r.State != decisions.PermitGranted {
+		t.Fatalf("push_branch: %+v", r)
+	}
+	if r := ask("merge_own", f); r.Effect != domain.ClassMergeExternal {
+		t.Fatalf("manual push_branch then merge_own on the flow itself: %+v", r)
+	}
+}
+
+// A flow that carries an external correlation key has an external subject: even the step engine's push_branch grant
+// does not make the flow its own subject.
+func TestFlowWithExternalKeyStaysMergeExternal(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner"},
+		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev"},
+		"small_change":  map[string]any{"core_paths": []string{"kernel/orders/**", "kernel/risk/**"}}})
+	x := e.projectItem(proj, "fix the double charge")
+	e.startPlaybook(x, "change-delivery")
+	e.update(func(tx *store.Tx) error {
+		_, _, err := items.RelateKey(tx, x, items.Correlation{Key: "o/r#9"}, e.now)
+		return err
+	})
+	e.play(x, "implement", Result{Conclusion: ResAdvance, Change: bigChange, Verification: "go test ./kernel/orders/... ok", Evidence: []string{"pr:o/r#7"}})
+	e.play(x, "review", Result{Conclusion: ResAdvance})
+	ps := e.permits(x)
+	if _, ok := permitOf(ps, domain.ClassMergeOwn); ok {
+		t.Fatalf("merge_own was not tightened: %+v", ps)
+	}
+	if _, ok := permitOf(ps, domain.ClassMergeExternal); !ok {
+		t.Fatalf("no merge_external permit: %+v", ps)
 	}
 }

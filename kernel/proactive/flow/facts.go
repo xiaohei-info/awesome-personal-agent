@@ -371,18 +371,23 @@ func (s *Service) authoredByOwner(tx *store.Tx, flow, subject string) bool {
 			return true
 		}
 	}
-	return subject == flow && !foreign && s.pushedOwnBranch(tx, flow)
+	if subject != flow || foreign {
+		return false
+	}
+	keys, err := items.Correlations(tx, flow)
+	return err == nil && len(keys) == 0 && s.pushedOwnBranch(tx, flow)
 }
 
-// pushedOwnBranch reports whether the flow was granted push_branch for itself as the subject and that grant was not
-// revoked or declined: its implement turn opened the pull request, so the flow authored it.
+// pushedOwnBranch reports whether the flow's playbook step engine (stepPermit, Turn empty) was granted push_branch for
+// the flow itself and that grant was not revoked or declined: its implement turn opened the pull request, so the flow
+// authored it. A permit a turn asked for by hand through flow.permit carries the turn and is not trusted.
 func (s *Service) pushedOwnBranch(tx *store.Tx, flow string) bool {
 	ps, err := decisions.FlowPermits(tx, flow)
 	if err != nil {
 		return false
 	}
 	for _, p := range ps {
-		if p.Effect == domain.ClassPushBranch && p.Subject == flow && (p.State == decisions.PermitGranted || p.State == decisions.PermitUsed) {
+		if p.Effect == domain.ClassPushBranch && p.Subject == flow && p.Turn == "" && (p.State == decisions.PermitGranted || p.State == decisions.PermitUsed) {
 			return true
 		}
 	}
