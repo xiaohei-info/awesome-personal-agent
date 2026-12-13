@@ -34,16 +34,19 @@ func resultSchema() json.RawMessage {
 		"summary":    map[string]any{"type": "string", "maxLength": MaxSummary},
 		"progress":   obj(map[string]any{"progressed": flag, "actions": strs}, "progressed"),
 		"findings": list(obj(map[string]any{"id": str, "severity": enum("blocker", "important", "nit", "design_gap"), "evidence": str,
-			"status": enum("open", "fixed", "wontfix")}, "id", "severity", "status")),
+			"status": enum("open", "fixed", "wontfix"), "pre_existing": flag}, "id", "severity", "status")),
 		"change": obj(map[string]any{"files": num, "additions": num, "deletions": num, "paths": strs, "affects_runtime": flag},
 			"files", "additions", "deletions"),
 		"wait": obj(map[string]any{"children": enum("all", "any"), "fact": obj(map[string]any{"type": str, "key": str}, "type"),
 			"until": map[string]any{"type": "string", "format": "date-time"}}),
 		"decision": obj(map[string]any{"class": enum(classes...), "question": str, "options": list(obj(map[string]any{"id": str, "label": str}, "id", "label")),
 			"recommend": str, "free_text": flag}, "class", "question"),
-		"verification": str,
-		"units":        list(obj(map[string]any{"id": str, "title": str, "brief": str, "deps": strs}, "id", "title")),
-		"evidence":     strs,
+		"verification":    str,
+		"units":           list(obj(map[string]any{"id": str, "title": str, "brief": str, "deps": strs}, "id", "title")),
+		"evidence":        strs,
+		"reviewed_commit": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{7,40}$"},
+		"assumptions":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxAssumptionRunes}, "maxItems": MaxAssumptions},
+		"rollback":        map[string]any{"type": "string", "maxLength": MaxRollbackRunes},
 	}, "conclusion", "summary", "progress")
 	b, _ := json.Marshal(s) // maps of strings, numbers and booleans always marshal
 	return b

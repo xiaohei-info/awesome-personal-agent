@@ -69,6 +69,11 @@ const (
 	MaxSpecBytes   = 16 << 10
 	MaxResultBytes = 64 << 10
 	MaxSummary     = 4000
+	// Delivery note (Result.Assumptions, Result.Rollback) and what of it the state and the briefs keep.
+	MaxAssumptions     = 20
+	MaxAssumptionRunes = 500
+	MaxRollbackRunes   = 1000
+	HandoffRunes       = 800
 )
 
 // Budget is spec.flow.budget. Zero MaxIdle never hands back on idle turns (coordinator flows with a cadence only).
@@ -168,20 +173,36 @@ type State struct {
 	// of open blockers (gate findings_clear), the source fact types attached in this generation (gate fact_seen), the
 	// gates that failed for the current work (carried into the next brief), the units a planning turn reported and the
 	// units of the expand or subflow step in progress.
-	Change    *Change      `json:"change,omitempty"`
-	Source    *Change      `json:"source_change,omitempty"`
-	Review    *ReviewState `json:"review,omitempty"`
-	Seen      []string     `json:"seen,omitempty"`
-	Gates     []string     `json:"gates,omitempty"`
-	Planned   []Unit       `json:"planned,omitempty"`
-	PlannedBy string       `json:"planned_by,omitempty"`
-	Units     []UnitState  `json:"units,omitempty"`
+	Change *Change      `json:"change,omitempty"`
+	Source *Change      `json:"source_change,omitempty"`
+	Review *ReviewState `json:"review,omitempty"`
+	// Handoff is what the latest delivering turn reported for the review that follows: its commit, assumptions and
+	// rollback plan (clipped), carried into the review and verify briefs.
+	Handoff   *Handoff    `json:"handoff,omitempty"`
+	Seen      []string    `json:"seen,omitempty"`
+	Gates     []string    `json:"gates,omitempty"`
+	Planned   []Unit      `json:"planned,omitempty"`
+	PlannedBy string      `json:"planned_by,omitempty"`
+	Units     []UnitState `json:"units,omitempty"`
 }
 
-// ReviewState is the count of open blockers with evidence in the latest review of a generation.
+// ReviewState is the latest review of a playbook flow: the count of open blockers with evidence of a generation, and
+// the baseline a second round starts from. Round counts the reviews across generations; ReviewedCommit is the commit
+// the latest review looked at (empty when unknown) and ReviewedTurn the turn that reviewed it.
 type ReviewState struct {
-	Gen  int `json:"gen"`
-	Open int `json:"open"`
+	Gen            int    `json:"gen"`
+	Open           int    `json:"open"`
+	Round          int    `json:"round,omitempty"`
+	ReviewedCommit string `json:"reviewed_commit,omitempty"`
+	ReviewedTurn   string `json:"reviewed_turn,omitempty"`
+}
+
+// Handoff is the delivery note the kernel carries from a delivering turn to the reviews after it. Assumptions and
+// Rollback are clipped to HandoffRunes so spec.flow stays small; the turn's result keeps them whole.
+type Handoff struct {
+	Commit      string   `json:"commit,omitempty"`
+	Assumptions []string `json:"assumptions,omitempty"`
+	Rollback    string   `json:"rollback,omitempty"`
 }
 
 // Unit states of an expand or subflow step.
@@ -294,6 +315,10 @@ type Last struct {
 	At         time.Time  `json:"at"`
 	Gen        int        `json:"gen,omitempty"`
 	Verified   bool       `json:"verified,omitempty"` // the turn reported a verification (gate has_verification)
+	// HasAssumptions and HasRollback: the turn reported usable assumptions and a rollback plan (gates has_assumptions,
+	// has_rollback).
+	HasAssumptions bool `json:"has_assumptions,omitempty"`
+	HasRollback    bool `json:"has_rollback,omitempty"`
 }
 
 // ---- turn result (flow.report) ----
@@ -310,6 +335,12 @@ type Result struct {
 	Verification string      `json:"verification,omitempty"`
 	Units        []Unit      `json:"units,omitempty"`
 	Evidence     []string    `json:"evidence,omitempty"`
+	// ReviewedCommit is the commit a review looked at (7 to 40 hex characters); the next review round starts from it.
+	ReviewedCommit string `json:"reviewed_commit,omitempty"`
+	// Assumptions and Rollback are the delivery note of a turn that changes something (gates has_assumptions,
+	// has_rollback): the assumptions the work rests on and how to take the change back.
+	Assumptions []string `json:"assumptions,omitempty"`
+	Rollback    string   `json:"rollback,omitempty"`
 }
 
 // Finding is one review finding.
@@ -318,6 +349,8 @@ type Finding struct {
 	Severity string `json:"severity"` // blocker | important | nit | design_gap
 	Evidence string `json:"evidence,omitempty"`
 	Status   string `json:"status"` // open | fixed | wontfix
+	// PreExisting marks a defect that was already on the base branch: it is recorded but never blocks this change.
+	PreExisting bool `json:"pre_existing,omitempty"`
 }
 
 // Change is what a turn changed.

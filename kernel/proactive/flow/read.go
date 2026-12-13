@@ -21,9 +21,12 @@ type TurnView struct {
 	Conclusion Conclusion   `json:"conclusion,omitempty"`
 	Summary    string       `json:"summary,omitempty"`
 	Evidence   []string     `json:"evidence,omitempty"`
-	Supplement bool         `json:"supplement,omitempty"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
+	// Assumptions and Rollback are the delivery note the turn reported (for acceptance).
+	Assumptions []string  `json:"assumptions,omitempty"`
+	Rollback    string    `json:"rollback,omitempty"`
+	Supplement  bool      `json:"supplement,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	// Older is true for a turn of an earlier generation (for reference only); History for a migrated goal round.
 	Older   bool `json:"older,omitempty"`
 	History bool `json:"history,omitempty"`
@@ -97,6 +100,7 @@ func Show(tx *store.Tx, id string) (View, error) {
 				CreatedAt: k.CreatedAt, UpdatedAt: k.UpdatedAt, Older: ts.Gen < sp.State.Gen}
 			if res != nil {
 				tv.Conclusion, tv.Summary, tv.Evidence = res.Conclusion, firstLine(res.Summary), res.Evidence
+				tv.Assumptions, tv.Rollback = res.Assumptions, res.Rollback
 			}
 			v.Turns = append(v.Turns, tv)
 		case domain.KindGoalRound:

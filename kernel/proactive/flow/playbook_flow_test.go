@@ -82,6 +82,9 @@ func (e *env) play(flow, step string, r Result) Turn {
 	if !r.Progress.Progressed {
 		r.Progress = Progress{Progressed: true, Actions: []string{step}}
 	}
+	if step == "implement" && r.Conclusion == ResAdvance && r.Assumptions == nil { // the delivery note the implement step requires
+		r.Assumptions, r.Rollback = []string{"the base branch is green"}, "revert the merge commit"
+	}
 	// The executor reports from inside its turn's run, as a background caller does: its commands carry the run's chain
 	// depth plus one (§14.9).
 	who := as(t.Executor).(command.Trusted)
@@ -165,7 +168,7 @@ func TestCase2AChangeDelivery(t *testing.T) {
 	x := e.projectItem(proj, "fix the double charge")
 	e.startPlaybook(x, "change-delivery")
 	sp := e.spec(x)
-	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.2.0" || sp.Graph == nil {
+	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.3.0" || sp.Graph == nil {
 		t.Fatalf("budget or pin: %+v %s", b, sp.Pack)
 	}
 	t1 := e.current(x)

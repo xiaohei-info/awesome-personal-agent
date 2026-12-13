@@ -174,7 +174,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 角色 / 角色映射 | role / role mapping | `role_executor`, global with project overrides |
 | 执行者池 | executor pool | the ordered executors of one role in `role_executor`; each turn goes to the available one with the fewest runs in flight |
 | 跨机回合 | cross-host turn | a playbook step turn on an executor not on the APA host: no key, the flow's material in the start prompt, the turn result returned on stdout and reported by the kernel |
-| 门禁 | gate | `small_change`, `findings_clear`, `has_verification`, `fact_seen:<type>` |
+| 门禁 | gate | `small_change`, `findings_clear`, `has_verification`, `has_assumptions`, `has_rollback`, `fact_seen:<type>` |
 | 世代 | generation | `state.gen`; new subject version, owner's answer, changed completion criterion |
 | 迟到回报 | late report | a result from an older generation; only goes into the next brief |
 | 阻塞指纹 | blocker fingerprint | `<step>/<finding id>`; reopened after closing → `flow_not_converging` |

@@ -36,7 +36,7 @@ down) exit 75;;
 mute) echo "worked, forgot the result"; exit 0;;
 esac
 echo "some log line"
-printf '%s\n' '{"conclusion":"advance","summary":"implemented on another host","progress":{"progressed":true,"actions":["edit"]},"verification":"go test ./... ok","change":{"files":1,"additions":3,"deletions":1,"paths":["README.md"]}}'
+printf '%s\n' '{"conclusion":"advance","summary":"implemented on another host","progress":{"progressed":true,"actions":["edit"]},"verification":"go test ./... ok","assumptions":["the base branch is green"],"rollback":"revert the merge commit","change":{"files":1,"additions":3,"deletions":1,"paths":["README.md"]}}'
 `
 
 // live is the real launch path of turns: background.Service over a proc dispatcher running farScript. Queued runs start

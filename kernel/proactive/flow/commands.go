@@ -481,6 +481,20 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 	if utf8.RuneCountInString(r.Summary) > MaxSummary {
 		return r, bad("summary is longer than 4000 characters")
 	}
+	if r.ReviewedCommit != "" && !IsCommit(r.ReviewedCommit) {
+		return r, bad("reviewed_commit must be 7 to 40 hexadecimal characters")
+	}
+	if len(r.Assumptions) > MaxAssumptions {
+		return r, bad("at most 20 assumptions")
+	}
+	for _, a := range r.Assumptions {
+		if blank(a) || utf8.RuneCountInString(a) > MaxAssumptionRunes {
+			return r, bad("every assumption needs text of at most 500 characters")
+		}
+	}
+	if utf8.RuneCountInString(r.Rollback) > MaxRollbackRunes {
+		return r, bad("rollback is longer than 1000 characters")
+	}
 	ids := map[string]bool{}
 	for _, f := range r.Findings {
 		if blank(f.ID) || ids[f.ID] {

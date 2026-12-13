@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
@@ -14,6 +15,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/followmsg"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -53,6 +56,17 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			line(domain.T("这是流程 %s 的单元 %s。", "This is unit %s of flow %s."), sp.Unit, sp.ParentFlow)
 		}
 	}
+	var step packs.Step
+	if sp.Driver == DriverPlaybook && sp.Graph != nil {
+		step, _, _ = sp.Graph.Step(t.Step)
+		focus, err := focusText(tx, flow.Project, step.FocusMaterials)
+		if err != nil {
+			return "", nil, err
+		}
+		if focus != "" {
+			line("%s", focus)
+		}
+	}
 	keys, err := items.Correlations(tx, flow.ID)
 	if err != nil {
 		return "", nil, err
@@ -86,6 +100,31 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			if _, res, _ := turnOf(prev); res != nil {
 				line(domain.T("\n上一回合（%s）结论 %s：", "\nPrevious turn (%s) concluded %s:"), prev.ID, res.Conclusion)
 				line("%s", clip(res.Summary, lastRunes))
+			}
+		}
+	}
+	if sp.Driver == DriverPlaybook {
+		if b := sp.Budget.MaxAgain; b > 0 && st.Again[st.Step] >= b {
+			line(domain.T("\n末轮返工预警：本环节返工已用 %d/%d，再返工一次即交回本人。这一回合先重估方案：把改动拆小，或说明为什么现在的做法走不通，不要只做小修小补。",
+				"\nLast rework round: rework of this step is at %d/%d, one more hands the flow back to the owner. Re-estimate the approach in this turn: split the change smaller, or say why the current approach cannot work; do not patch around the edges."), st.Again[st.Step], b)
+		}
+		if rv := st.Review; rv != nil && rv.Round >= 1 && slices.Contains(step.Pass, packs.GateFindingsClear) {
+			if rv.ReviewedCommit != "" {
+				line(domain.T("\n这是第 %d 轮复审，增量基线：上一轮已审到 %s（回合 %s）。先看 git diff %s..HEAD，只复核这之后的改动和上一轮的未关问题；若该提交已不可达（rebase 过），在 summary 里注明并回退到全量 diff。",
+					"\nThis is review round %d, with an incremental baseline: the previous round reviewed up to %s (turn %s). Read git diff %s..HEAD first and review only what changed since, plus the findings left open; if that commit is no longer reachable (rebased), say so in the summary and fall back to the full diff."),
+					rv.Round+1, rv.ReviewedCommit, rv.ReviewedTurn, rv.ReviewedCommit)
+			} else {
+				line(domain.T("\n这是第 %d 轮复审，没有记录上一轮审到哪个提交：先对照上一回合的 summary 与未关问题，只聚焦它们和之后的改动，再看全量 diff。",
+					"\nThis is review round %d and no reviewed commit is recorded: start from the previous turn's summary and the open findings, focus on them and on what changed since, then read the full diff."), rv.Round+1)
+			}
+		}
+		if h := st.Handoff; h != nil && (len(h.Assumptions) > 0 || h.Rollback != "") && slices.Contains([]string{"review", "verify"}, step.BriefName()) {
+			line("%s", domain.T("\n交付方报告的假设与回滚方案（核对它们是否成立，不成立记为问题）：", "\nAssumptions and rollback plan the delivering turn reported (check they hold; record those that do not as findings):"))
+			for _, a := range h.Assumptions {
+				line("- %s: %s", domain.T("假设", "assumption"), oneLine(a))
+			}
+			if h.Rollback != "" {
+				line("- %s: %s", domain.T("回滚", "rollback"), oneLine(h.Rollback))
 			}
 		}
 	}
@@ -175,6 +214,51 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 		b.WriteString("\n" + sum + "\n")
 	}
 	return b.String(), delivered, nil
+}
+
+// Focus text bounds: a turn's focus material is a few lines that steer the step, never the whole document.
+const (
+	focusLines = 15
+	focusRunes = 1500
+)
+
+// focusText is the current text of the project's newest owned material of each kind a step names, cut to at most 15
+// non-empty lines and 1500 characters in total (a cut is marked), made safe as material (§14.10). The ledger text is
+// not touched.
+func focusText(tx *store.Tx, project string, kinds []string) (string, error) {
+	var parts []string
+	lines, runes, cut := 0, 0, false
+	for _, k := range kinds {
+		if project == "" {
+			break
+		}
+		_, v, ok, err := materials.LatestOwned(tx, project, k)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			continue
+		}
+		for _, l := range strings.Split(v.Content, "\n") {
+			l = strings.TrimRight(l, " \t\r")
+			if strings.TrimSpace(l) == "" {
+				continue
+			}
+			if lines >= focusLines || runes+utf8.RuneCountInString(l) > focusRunes {
+				cut = true
+				break
+			}
+			parts, lines, runes = append(parts, l), lines+1, runes+utf8.RuneCountInString(l)
+		}
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	out := domain.T("复审焦点（项目材料，只取前几行）：\n", "Review focus (project material, first lines only):\n") + inject.Defuse(strings.Join(parts, "\n"))
+	if cut {
+		out += domain.T("\n（超过 15 行或 1500 字的部分已省略。）", "\n(Lines past 15, or 1500 characters, are left out.)")
+	}
+	return out, nil
 }
 
 // outcomes writes the child outcomes not delivered yet, whole ones only, within the budget.

@@ -208,7 +208,8 @@ func (d *decider) reported(sig Signal) {
 	}
 	res := f.Result
 	st.Turn = nil
-	st.Last = &Last{Conclusion: res.Conclusion, Turn: t.ID, At: d.in.Now, Gen: st.Gen, Verified: strings.TrimSpace(res.Verification) != ""}
+	st.Last = &Last{Conclusion: res.Conclusion, Turn: t.ID, At: d.in.Now, Gen: st.Gen, Verified: strings.TrimSpace(res.Verification) != "",
+		HasAssumptions: usableAssumptions(res.Assumptions), HasRollback: usableRollback(res.Rollback)}
 	if d.paused() { // A1
 		return
 	}
@@ -253,7 +254,7 @@ func (d *decider) fingerprints(step string, findings []Finding) []string {
 	}
 	open := map[string]bool{}
 	for _, f := range findings {
-		if f.Severity == "blocker" && strings.TrimSpace(f.Evidence) != "" && f.Status == "open" {
+		if isBlockingFinding(f) {
 			open[step+"/"+f.ID] = true
 		}
 	}
@@ -625,6 +626,10 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 	case "more_turns":
 		st.GrantedTurns += MoreTurns
 		d.lift(q)
+	case "replan": // the owner re-estimated: the note goes into the next brief and the step's rework count starts over
+		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Choice: choice, Text: text, Via: "owner"})
+		st.Idle = 0
+		d.goOn(q)
 	case "change_executor": // the executor id is the answer's note (a hand-back allows free text, so a choice may carry it)
 		if e := strings.TrimSpace(text); e != "" && !d.playbook() {
 			d.s.Coordinator = e
@@ -637,6 +642,9 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 			}
 		}
 		st.Idle = 0
+		if q.Code == domain.AskFlowNotConverging {
+			st.Fingerprints = nil
+		}
 		d.goOn(q) // the new executor gets turns to run, as "more turns" would
 	case "continue", "retry", "accept":
 		st.Idle = 0
@@ -790,7 +798,7 @@ func (d *decider) budgetOK() bool {
 	case b.Deadline != nil && !d.in.Now.Before(*b.Deadline):
 		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "deadline"})
 	case b.MaxAgain > 0 && st.Again[st.Step] > b.MaxAgain:
-		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "again", "step": st.Step})
+		d.handBack(domain.AskFlowBudgetExhausted, againParams(st.Step, st.Again[st.Step], b.MaxAgain))
 	case b.MaxIdle > 0 && st.Idle >= b.MaxIdle:
 		d.handBack(domain.AskFlowIdle, map[string]string{"idle": strconv.Itoa(st.Idle)})
 	case d.in.Facts.ChainOver:
@@ -823,7 +831,7 @@ func (d *decider) handBack(code domain.AskCode, params map[string]string) {
 }
 
 func handBackPending(code domain.AskCode, params map[string]string) Pending {
-	return Pending{Origin: FromHandBack, Code: code, Question: handBackQuestion(code), Options: handBackOptions(code), FreeText: true, Params: params}
+	return Pending{Origin: FromHandBack, Code: code, Question: handBackQuestion(code, params), Options: handBackOptions(code, params), FreeText: true, Params: params}
 }
 
 // ask puts a question on the flow, or queues it behind the one already asked (C5).
@@ -848,9 +856,13 @@ func (d *decider) putAsk(p Pending) {
 	d.act(Action{Kind: kind, Ask: &pp})
 }
 
-func handBackQuestion(code domain.AskCode) string {
+func handBackQuestion(code domain.AskCode, params map[string]string) string {
 	switch code {
 	case domain.AskFlowBudgetExhausted:
+		if params["limit"] == "again" {
+			return domain.T("这一步的返工次数用完了。同一步反复返工多半是计划或拆分有问题：重估方案或拆小改动，还是再给几回合？",
+				"The rework limit of this step is used up. Repeated rework usually means the plan or the split is wrong: re-plan or split the change smaller, or grant more turns?")
+		}
 		return domain.T("这个流程的预算用完了，怎么继续？", "This flow used up its budget. How should it go on?")
 	case domain.AskFlowIdle:
 		return domain.T("这个流程连续几回合没有进展，怎么办？", "This flow made no progress for several turns. What now?")
@@ -868,16 +880,20 @@ func handBackQuestion(code domain.AskCode) string {
 	return domain.T("流程的这一步做不下去，怎么办？", "This flow cannot go on with this step. What now?")
 }
 
-func handBackOptions(code domain.AskCode) []domain.AskOption {
+func handBackOptions(code domain.AskCode, params map[string]string) []domain.AskOption {
 	end := domain.AskOption{ID: "end", Label: domain.T("结束这个流程", "End the flow"), Next: domain.PhaseDropped}
 	change := domain.AskOption{ID: "change_executor", Label: domain.T("换执行者（在说明里写执行者 id）", "Change the executor (write its id as text)")}
 	switch code {
 	case domain.AskFlowBudgetExhausted:
+		if params["limit"] == "again" {
+			return []domain.AskOption{{ID: "replan", Label: domain.T("重估方案或拆小改动（在说明里写新的做法）", "Re-plan or split the change smaller (write the new approach as text)")},
+				{ID: "more_turns", Label: domain.T("再给 5 回合", "Grant 5 more turns")}, change, end}
+		}
 		return []domain.AskOption{{ID: "more_turns", Label: domain.T("再给 5 回合", "Grant 5 more turns")}, change, end}
 	case domain.AskFlowIdle:
 		return []domain.AskOption{{ID: "continue", Label: domain.T("继续", "Go on")}, change, end}
 	case domain.AskFlowNotConverging:
-		return []domain.AskOption{{ID: "continue", Label: domain.T("继续修", "Keep fixing")}, end}
+		return []domain.AskOption{{ID: "continue", Label: domain.T("继续修", "Keep fixing")}, change, end}
 	case domain.AskFlowWaitTimeout:
 		return []domain.AskOption{{ID: "wait_again", Label: domain.T("再等同样长", "Wait as long again")},
 			{ID: "skip", Label: domain.T("不等了，接着做", "Stop waiting and go on")}, end}

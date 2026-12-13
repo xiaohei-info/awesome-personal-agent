@@ -285,7 +285,7 @@ func (p *prEnv) checkViolation(flow, subject string) {
 	if h := p.violations(); len(h) != 1 || h[0].Flow != flow || h[0].Subject != subject {
 		p.t.Fatalf("health violations: %+v", h)
 	}
-	if got := p.pushed(flow); len(got) != 1 || got[0] != handBackQuestion(domain.AskFlowViolation) {
+	if got := p.pushed(flow); len(got) != 1 || got[0] != handBackQuestion(domain.AskFlowViolation, nil) {
 		p.t.Fatalf("live pushes: %q", got)
 	}
 }

@@ -51,6 +51,9 @@ type Step struct {
 	Expand      *Expand           `yaml:"expand" json:"expand,omitempty"`
 	Subflow     string            `yaml:"subflow" json:"subflow,omitempty"`
 	On          map[string]string `yaml:"on" json:"on,omitempty"`
+	// FocusMaterials are material kinds the pack declares: the kernel puts the project's current text of each, cut to a
+	// few lines, at the top of the step's brief (turn steps only).
+	FocusMaterials []string `yaml:"focus_materials" json:"focus_materials,omitempty"`
 }
 
 // Expand starts one unit subflow of playbook Unit per planned unit, at most MaxParallel at a time.
@@ -82,6 +85,8 @@ const (
 	GateSmallChange     = "small_change"
 	GateFindingsClear   = "findings_clear"
 	GateHasVerification = "has_verification"
+	GateHasAssumptions  = "has_assumptions"
+	GateHasRollback     = "has_rollback"
 	GateFactSeen        = "fact_seen:"
 )
 
@@ -111,7 +116,7 @@ const (
 // ValidGate reports whether g is one of the kernel's gate predicates.
 func ValidGate(g string) bool {
 	switch g {
-	case GateSmallChange, GateFindingsClear, GateHasVerification:
+	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback:
 		return true
 	}
 	t, ok := strings.CutPrefix(g, GateFactSeen)
@@ -289,7 +294,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 	}
 	for _, g := range pb.Requires { // 6
 		if !ValidGate(g) {
-			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, fact_seen:<type>)", where, g)
+			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>)", where, g)
 		}
 	}
 	ids := map[string]bool{}
@@ -349,8 +354,8 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[stri
 		return fmt.Errorf("a step is exactly one of role, gate, wait, expand and subflow")
 	}
 	kind := s.Kind()
-	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "") {
-		return fmt.Errorf("brief, runner, effects, pass and role_if_small are only for turn steps")
+	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "" || len(s.FocusMaterials) > 0) {
+		return fmt.Errorf("brief, runner, effects, pass, role_if_small and focus_materials are only for turn steps")
 	}
 	for k, t := range s.On { // 2
 		if !slices.Contains(onKeys[kind], k) {
@@ -386,9 +391,17 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[stri
 				return fmt.Errorf("pass: %q is not a gate", g)
 			}
 		}
+		for i, k := range s.FocusMaterials {
+			if !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == k }) {
+				return fmt.Errorf("focus_materials: %q is not a material kind this pack declares in material_kinds", k)
+			}
+			if slices.Contains(s.FocusMaterials[:i], k) {
+				return fmt.Errorf("focus_materials: %q is listed twice", k)
+			}
+		}
 	case StepKindGate:
 		if !ValidGate(s.Gate) {
-			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, fact_seen:<type>)", s.Gate)
+			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>)", s.Gate)
 		}
 	case StepKindWait:
 		switch {

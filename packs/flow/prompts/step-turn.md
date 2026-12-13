@@ -11,3 +11,4 @@ agent: task
 3. 结束前必须交回合结果：apa flow report {item_id} --file -，从标准输入给一个 JSON：conclusion（advance：本环节做完；again：本环节的事要返工；done：整个流程的达成标准已满足，附 verification；wait：等子任务、来源事实或时刻；decide：待决；fail：做不下去）、summary（第一行一句话结论）、progress（{progressed, actions}），按环节说明给 findings、change、verification、units、evidence。
 4. 评审发现沿用上一轮的问题 id；阻塞问题必须带 evidence。改动报 change：files、additions、deletions、paths（改动的文件路径）、affects_runtime（是否影响运行中的系统）。
 5. 结束回合即结束本次运行：等后台进程或 CI 用前台等待；没交结果的回合会被补交一次，仍没交就交回本人。
+6. 回合结果里的 findings 可以带 pre_existing: true，标记主干上本来就有的历史缺陷：记录在案，内核自动豁免，不阻塞当前改动。

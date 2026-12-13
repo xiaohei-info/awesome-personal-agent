@@ -946,3 +946,22 @@ func lowerHex(s string) bool {
 	}
 	return true
 }
+
+// LatestOwned returns the current text of the newest owned material of a kind in a project (the one whose current
+// revision is the most recent), through the (project, kind) index; ok is false when there is none.
+func LatestOwned(tx *store.Tx, project, kind string) (m Material, v Revision, ok bool, err error) {
+	ms, err := queryMaterials(tx, "WHERE project = ? AND kind = ? AND current_rev != '' AND location = '' AND form != ?", project, kind, FormLink)
+	if err != nil {
+		return m, v, false, err
+	}
+	for _, c := range ms {
+		rev, err := GetRevision(tx, c.CurrentRev)
+		if err != nil {
+			return m, v, false, err
+		}
+		if !ok || rev.At.After(v.At) {
+			m, v, ok = c, rev, true
+		}
+	}
+	return m, v, ok, nil
+}

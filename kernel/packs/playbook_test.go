@@ -57,6 +57,8 @@ func TestPlaybookLoadChecks(t *testing.T) {
 		{"5 brief template exists", one("      - {id: a, role: r, brief: missing.md}\n"), "not found in prompts/"},
 		{"6 effects in the enumeration", one("      - {id: a, role: r, brief: review, effects: [launch_rocket]}\n"), "effect classes"},
 		{"6 gates in the enumeration", one("      - {id: a, gate: looks_fine, on: {pass: done, fail: done}}\n"), "is not a gate"},
+		{"6 focus_materials names a kind the pack declares", one("      - {id: a, role: r, brief: review, focus_materials: [ghost]}\n"), "this pack declares in material_kinds"},
+		{"6 focus_materials only on turn steps", one("      - {id: a, gate: small_change, focus_materials: [ghost], on: {pass: done, fail: done}}\n"), "only for turn steps"},
 		{"7 no mode", one("      - {id: a, role: r, brief: review, mode: auto}\n"), "a playbook declares no mode"},
 		{"7 no command", one("      - {id: a, role: r, brief: review, command: [make]}\n"), "packs carry no commands"},
 		{"8 referenced playbook exists", one("      - {id: a, subflow: elsewhere}\n"), "is not in this pack"},
@@ -91,9 +93,24 @@ func TestBuiltinPlaybooksLoad(t *testing.T) {
 				t.Errorf("%s: playbook %s missing", lang, id)
 			}
 		}
+		if !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == "review_focus" && m.WritePolicy == "proposed" }) {
+			t.Errorf("%s: material kind review_focus is not declared", lang)
+		}
+		if s, _, _ := mustPlaybook(t, p, "change-delivery").Step("implement"); !slices.Contains(s.Pass, GateHasAssumptions) || !slices.Contains(s.Pass, GateHasRollback) {
+			t.Errorf("%s: change-delivery.implement lacks the delivery note gates: %v", lang, s.Pass)
+		}
 		want := []string{"acceptor", "deployer", "implementer", "planner", "responder", "reviewer", "reviewer_light", "verifier"}
 		if got := PlaybookRoles([]*Pack{p}); !slices.Equal(got, want) {
 			t.Errorf("%s: roles %v, want %v", lang, got, want)
 		}
 	}
+}
+
+func mustPlaybook(t *testing.T, p *Pack, id string) *Playbook {
+	t.Helper()
+	pb, ok := p.Playbook(id)
+	if !ok {
+		t.Fatalf("playbook %s missing", id)
+	}
+	return pb
 }

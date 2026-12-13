@@ -174,8 +174,8 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 				if a.Turn.Runner != "" { // a playbook step turn: "change the executor" offers who can take a turn of this runner
 					params["runner"] = a.Turn.Runner
 				}
-				st.Asked = &Pending{Origin: FromHandBack, Code: domain.AskFlowStepFailed, Question: handBackQuestion(domain.AskFlowStepFailed),
-					Options: handBackOptions(domain.AskFlowStepFailed), FreeText: true, Params: params}
+				st.Asked = &Pending{Origin: FromHandBack, Code: domain.AskFlowStepFailed, Question: handBackQuestion(domain.AskFlowStepFailed, params),
+					Options: handBackOptions(domain.AskFlowStepFailed, params), FreeText: true, Params: params}
 				phase, newAsk = domain.PhaseNeedsInput, true
 				if err := emitFlow(c, domain.EvFlowHandedBack, it.ID, "turn not started: "+ref.Reason, map[string]any{"code": domain.AskFlowStepFailed, "params": st.Asked.Params}); err != nil {
 					return err

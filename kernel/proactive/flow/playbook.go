@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -105,20 +106,129 @@ func (d *decider) gate(g string, res *Result) bool {
 			return strings.TrimSpace(res.Verification) != ""
 		}
 		return st.Last != nil && st.Last.Gen == st.Gen && st.Last.Verified
+	case g == packs.GateHasAssumptions:
+		if res != nil {
+			return usableAssumptions(res.Assumptions)
+		}
+		return st.Last != nil && st.Last.Gen == st.Gen && st.Last.HasAssumptions
+	case g == packs.GateHasRollback:
+		if res != nil {
+			return usableRollback(res.Rollback)
+		}
+		return st.Last != nil && st.Last.Gen == st.Gen && st.Last.HasRollback
 	case strings.HasPrefix(g, packs.GateFactSeen):
 		return slices.Contains(st.Seen, strings.TrimPrefix(g, packs.GateFactSeen))
 	}
 	return false
 }
 
+// isBlockingFinding is the one predicate of a finding that blocks the change: an open blocker with evidence that the
+// base branch did not already have. The gate findings_clear and the not-converging fingerprints both use it, so a
+// pre-existing defect never counts in either.
+func isBlockingFinding(f Finding) bool {
+	return !f.PreExisting && f.Severity == "blocker" && f.Status == "open" && strings.TrimSpace(f.Evidence) != ""
+}
+
 func openBlockers(fs []Finding) int {
 	n := 0
 	for _, f := range fs {
-		if f.Severity == "blocker" && f.Status == "open" && strings.TrimSpace(f.Evidence) != "" {
+		if isBlockingFinding(f) {
 			n++
 		}
 	}
 	return n
+}
+
+// placeholders are the words that stand for "nothing" in a delivery note; the gates has_assumptions and has_rollback
+// do not take them as content.
+var placeholders = []string{"none", "n/a", "na", "nil", "null", "tbd", "todo", "no", "-", "无", "没有", "暂无", "略", "同上", "待定", "无需回滚", "不需要"}
+
+func placeholder(s string) bool {
+	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), ".。!！ \t"))
+	return slices.Contains(placeholders, s)
+}
+
+// usableAssumptions is the gate has_assumptions: at least one assumption of 4 or more characters that is not a
+// placeholder.
+func usableAssumptions(as []string) bool {
+	return slices.ContainsFunc(as, func(a string) bool {
+		return utf8.RuneCountInString(strings.TrimSpace(a)) >= 4 && !placeholder(a)
+	})
+}
+
+// usableRollback is the gate has_rollback: 8 or more characters besides white space, not a placeholder.
+func usableRollback(r string) bool {
+	n := 0
+	for _, c := range r {
+		if !unicode.IsSpace(c) {
+			n++
+		}
+	}
+	return n >= 8 && !placeholder(r)
+}
+
+// commitOf is the first commit:<hex> of a result's evidence ("" when there is none).
+func commitOf(evidence []string) string {
+	for _, e := range evidence {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(e), "commit:"); ok && IsCommit(strings.TrimSpace(c)) {
+			return strings.TrimSpace(c)
+		}
+	}
+	return ""
+}
+
+// IsCommit reports whether s is 7 to 40 hexadecimal characters.
+func IsCommit(s string) bool {
+	if len(s) < 7 || len(s) > 40 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// clipNote keeps what of a delivery note fits HandoffRunes (whole assumptions only, the rollback cut).
+func clipNote(as []string, rollback string) (kept []string, rb string) {
+	left := HandoffRunes
+	for _, a := range as {
+		a = strings.TrimSpace(a)
+		if n := utf8.RuneCountInString(a); a != "" && n <= left {
+			kept, left = append(kept, a), left-n
+		}
+	}
+	return kept, clip(rollback, HandoffRunes)
+}
+
+// reviewed is the review state after a review turn: the round counts on, and the commit it looked at is the turn's own
+// reviewed_commit, else the subject's version when that is a commit, else a commit in the turn's evidence, else the
+// commit the delivering turn reported, else the one the previous round had.
+func (d *decider) reviewed(t *Turn, res *Result) *ReviewState {
+	st := d.st()
+	rs := ReviewState{Gen: st.Gen, Open: openBlockers(res.Findings), ReviewedTurn: t.ID, Round: 1}
+	var prev, handoff string
+	if p := st.Review; p != nil {
+		prev, rs.Round = p.ReviewedCommit, p.Round+1
+	}
+	if h := st.Handoff; h != nil {
+		handoff = h.Commit
+	}
+	for _, c := range []string{res.ReviewedCommit, subjectCommit(st.Subject), commitOf(res.Evidence), handoff, prev} {
+		if c != "" {
+			rs.ReviewedCommit = c
+			break
+		}
+	}
+	return &rs
+}
+
+func subjectCommit(v string) string {
+	if v = strings.TrimSpace(v); IsCommit(v) {
+		return v
+	}
+	return ""
 }
 
 // failed returns the gates of gs that do not hold.
@@ -205,8 +315,29 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 	if res.Change != nil {
 		st.Change = res.Change
 	}
-	if len(res.Findings) > 0 || slices.Contains(step.Pass, packs.GateFindingsClear) {
-		st.Review = &ReviewState{Gen: st.Gen, Open: openBlockers(res.Findings)}
+	switch {
+	case slices.Contains(step.Pass, packs.GateFindingsClear):
+		st.Review = d.reviewed(t, res)
+	case len(res.Findings) > 0:
+		rs := ReviewState{}
+		if st.Review != nil {
+			rs = *st.Review
+		}
+		rs.Gen, rs.Open = st.Gen, openBlockers(res.Findings)
+		st.Review = &rs
+	}
+	if c, as, rb := commitOf(res.Evidence), res.Assumptions, res.Rollback; c != "" || len(as) > 0 || strings.TrimSpace(rb) != "" {
+		h := Handoff{}
+		if st.Handoff != nil {
+			h = *st.Handoff
+		}
+		if c != "" {
+			h.Commit = c
+		}
+		if len(as) > 0 || strings.TrimSpace(rb) != "" {
+			h.Assumptions, h.Rollback = clipNote(as, rb)
+		}
+		st.Handoff = &h
 	}
 	if len(res.Units) > 0 { // units that cannot run are planned again at once: they are never kept in spec.flow
 		if why := checkUnits(res.Units); why != "" {
@@ -256,8 +387,13 @@ func (d *decider) rework(step string, findings []string) {
 	st.Gates = findings
 	d.move(d.s.Graph.Next(step, "again"))
 	if b := d.s.Budget.MaxAgain; b > 0 && st.Again[step] > b && !d.phase.Terminal() && d.phase != domain.PhaseReview {
-		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "again", "step": step})
+		d.handBack(domain.AskFlowBudgetExhausted, againParams(step, st.Again[step], b))
 	}
+}
+
+// againParams are the parameters of the hand-back for a step whose rework limit is used up.
+func againParams(step string, count, max int) map[string]string {
+	return map[string]string{"limit": "again", "step": step, "count": strconv.Itoa(count), "max": strconv.Itoa(max)}
 }
 
 // pbWake continues a playbook flow whose wait is over: a wait step goes on to its next step; a turn that waited goes where

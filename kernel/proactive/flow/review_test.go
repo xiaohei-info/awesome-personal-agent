@@ -22,7 +22,7 @@ import (
 func handedBack(code domain.AskCode, params map[string]string) Spec {
 	s := base()
 	s.State.Turns = 1
-	s.State.Asked = &Pending{Origin: FromHandBack, Code: code, Options: handBackOptions(code), FreeText: true, Params: params}
+	s.State.Asked = &Pending{Origin: FromHandBack, Code: code, Options: handBackOptions(code, params), FreeText: true, Params: params}
 	return s
 }
 
