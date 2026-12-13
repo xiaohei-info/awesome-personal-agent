@@ -598,7 +598,7 @@ Consumers deduplicate by ledger and `seq`, and persist the `next` from the respo
 - The exit-code-23 reasons `grant_required`, `import_source_mismatch` and `import_limit_exceeded` are produced only for `import.apply`; import is cancelled (main document §7.1), so the kernel no longer produces them, and the values are kept as read-only historical values that appear only in old rejection records.
 - A failed attachment fetch (the source program reports an error, times out, or exceeds the output limit) returns 502, exit code 1, with `code` `fetch_failed`; `why` is taken from the last line of the source program's stderr; the attachment list is unchanged (main document §7.6).
 - When a source event is rejected for exceeding the per-event limit, the reason shown in "Rejected events" is `event_too_large`, with the actual byte count.
-- **W30**: when `item.create` makes an interest proposal that fails the write checks of interest discovery (main document §9.3), 409 is returned (exit code 6) with `reason` `slots_full`, `excluded_topic`, `duplicate_interest` or `evidence_insufficient`; for `duplicate_interest` against an `open` or `proposed` interest the body also carries `item`, the id of the interest to renew instead. Nothing is created.
+- **W30**: when `item.create` makes an interest proposal (or an interest directly in the phase `open`) that fails the write checks of interest discovery (main document §9.3), 409 is returned (exit code 6) with `reason` `slots_full`, `excluded_topic`, `duplicate_interest` or `evidence_insufficient`; for `duplicate_interest` against an `open` or `proposed` interest the body also carries `item`, the id of the interest to renew instead. Nothing is created.
 
 ## B.4 Standard event types
 
@@ -673,6 +673,14 @@ Interests and the feed (W30, 2026-12-12, main document §6.3, §6.8, §7.3, §7.
 - **Permission grouping**: for kind `interest`, `item.transition` from `dropped` to `open` and an `item.update` or `item.create` that sets `spec.expires_at` later than now + 14 days move to "Decide for me" (B.1); other kinds are unchanged.
 - **Rollback**: an older binary ignores the new keys and reads interest items as items of an unregistered kind; no snapshot is needed for it.
 - **What callers need to change**: nothing. Plugins and source programs are unchanged; an executor that should research needs web tools at its Agent's tool level (Appendix A.2 "Executors for feed research").
+
+Interest capture and the daily review's candidate interests (2026-12-13, main document §6.3, §9.3, §11.6, Appendix C.14):
+
+- **Ledger structure**: unchanged; no migration.
+- **Additive**: nothing new in the API or CLI. The built-in `inbound-triage` goes 1.4.0 → 1.5.0 (the `daily-review` prompt adds the fifth category "possible interest" and its command `apa propose --kind interest`, in both languages) and `injection` 1.4.0 → 1.5.0 (`standing.md` tells the main session to keep a topic the owner wants to follow as an interest). The instruction version (`GET /instructions`, `apa guide --template`) goes 12 → 13, so plugins prompt an update.
+- **Behavior changes**: the write checks of interest proposals (`duplicate_interest` against `open` and `proposed` interests, and the discovery checks when `spec.evidence` is carried) also apply to `item.create` of an interest directly in the phase `open`; before, only the phase `proposed` was checked. The evidence check now also accepts a `conversation.window` claimed by a daily review run while it is `pending` or after the review ignored it, and still refuses one the pipeline ignored before queueing (an APA run's own session) and the retired `conversation.delta`. Stored interests and events are not rewritten.
+- **Rollback**: an older binary checks only proposals and refuses claimed windows as evidence; nothing needs to be undone.
+- **What callers need to change**: nothing. Plugins update their standing instructions when they see version 13. An Agent that renews or narrows an interest passes the whole `spec` (`item.update` replaces it): read it with `apa item show` and merge first.
 
 Known playbook roles (2026-12-12, main document §6.17, Appendix C.6a):
 

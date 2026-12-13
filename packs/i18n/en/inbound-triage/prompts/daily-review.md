@@ -23,6 +23,7 @@ Commands are written as the `apa` command line. Without a terminal, use the APA 
 - `apa item update <item or proposal id> --reason "<why>" [--title --summary --project --priority --deadline --planned-for --planned-slot]`
 - `apa item transition <item id> --to done --reason "<basis: quote the conversation>"`
 - `apa dismiss <proposal id> --reason "<basis: quote the conversation>"`
+- `apa propose --kind interest --title "<a public, searchable topic name>" --body "<why the user would care, may be private>" --spec '{"evidence":["<window event id>","<window event id>","<window event id>"]}' --reason "<basis>"`: the fifth category "Possible interest" uses it, not `apa source propose`
 
 Output of a single command that is too large is cut: read conversations and item lookups in separate calls, one window at a time; when you hit a cut, read again in smaller pieces.
 

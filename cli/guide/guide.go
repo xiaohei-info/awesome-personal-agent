@@ -100,11 +100,14 @@ Finding things: the ledger is the user's work context. Read it in steps; every r
   it run apa agents sync on the PR branch and commit the rendered file.
 
 Interests: when the user, in chat, wants a topic kept up with (not a to-do), search first (apa search); the same title open or
-  proposed is refused (exit 6, duplicate_interest) with that interest's id — renew it instead (apa item update <id> --spec
-  '{"expires_at":...}', at most 14 days out). No match: with "decide for me" open, apa item add --kind interest --phase open;
-  otherwise apa propose --kind interest. --title is the public search term sent to the research executor; private context goes
-  in --body, never sent. "less of this"/"stop following" about an interest appends their words to its spec.avoid (apa item
-  update --spec) or moves it to dropped. Acceptance starts a 14-day expiry.
+  proposed is refused (exit 6, duplicate_interest, also for apa item add --phase open) with that interest's id — renew it
+  instead (apa item update <id> --spec '{...,"expires_at":...}', at most 14 days out). --spec replaces the whole spec: run
+  apa item show <id> first, copy the existing spec (focus, avoid, expires_at), change only what you mean to, and pass the
+  merged object, or the old focus and avoid are lost. No match: with "decide for me" open, apa item add --kind interest
+  --phase open; otherwise apa propose --kind interest. --title is the public search term sent to the research executor;
+  private context goes in --body, never sent. "less of this"/"stop following" about an interest appends their words to its
+  spec.avoid (apa item show, then apa item update --spec with the merged spec) or moves it to dropped. Acceptance starts a
+  14-day expiry.
 Phases: proposed, open, waiting, needs_input (a question for the user), review (done, waiting for the user's acceptance:
   accepted -> done, sent back -> open with the user's notes), done, dropped. When the last delegated child ends, its parent
   moves to review for the user to wrap up.
