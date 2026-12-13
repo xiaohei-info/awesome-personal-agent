@@ -26,7 +26,7 @@ func init() {
 var bg = context.Background()
 
 const (
-	flowUsage = "apa flow start <item> --coordinator <executor> --until <criterion> [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--reason <r>]" +
+	flowUsage = "apa flow start <item> --coordinator <executor> --until <criterion> [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>]... [--reason <r>]" +
 		" | show <id> | list [--project <id>] [--phase <phase>] | report <turn> --file <result file or -> | turn-ended <turn>" +
 		" | permit <flow> --effect <effect> --subject <correlation key> [--version <subject version>] | pause <id> [--reason <r>] | resume <id> [--reason <r>]" +
 		" | stop <id> [--reason <r>] | budget <id> --add-turns <n>"
@@ -145,7 +145,7 @@ func flowCmd(c *client.Ctx, args []string) error {
 
 func start(c *client.Ctx, args []string) error {
 	var coordinator, playbook, until, cadence, reason string
-	var budgets, rows, subjects kv
+	var budgets, rows, subjects, roles kv
 	item, err := parse("start", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&coordinator, "coordinator", "", "")
 		fs.StringVar(&playbook, "playbook", "", "")
@@ -155,6 +155,7 @@ func start(c *client.Ctx, args []string) error {
 		fs.Var(&budgets, "budget", "")
 		fs.Var(&rows, "autonomy", "")
 		fs.Var(&subjects, "subject", "")
+		fs.Var(&roles, "role", "")
 	})
 	if err != nil {
 		return err
@@ -201,6 +202,20 @@ func start(c *client.Ctx, args []string) error {
 	}
 	if len(subjects) > 0 {
 		body["subjects"] = []string(subjects)
+	}
+	if len(roles) > 0 {
+		m := map[string]string{}
+		for _, p := range roles {
+			role, executor, ok := strings.Cut(p, "=")
+			if role, executor = strings.TrimSpace(role), strings.TrimSpace(executor); !ok || role == "" || executor == "" {
+				return usage("--role takes <role>=<executor>, both non-empty (got " + strconv.Quote(p) + ")")
+			}
+			if _, dup := m[role]; dup {
+				return usage("--role " + role + " is given twice")
+			}
+			m[role] = executor
+		}
+		body["role_executor"] = m
 	}
 	return post(c, "/flows", body)
 }

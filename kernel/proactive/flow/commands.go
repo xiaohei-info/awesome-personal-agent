@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -62,8 +64,24 @@ type startIn struct {
 	Subjects    []string          `json:"subjects,omitempty"`
 	Cadence     string            `json:"cadence,omitempty"`
 	Launch      *Launch           `json:"launch,omitempty"`
-	Origin      string            `json:"origin,omitempty"` // rule: set by the start_flow action only
-	Reason      string            `json:"reason,omitempty"`
+	// RoleExecutor maps playbook roles to executors for this flow only (spec.flow.role_executor): it takes precedence
+	// over the project and global mappings; a role not named here keeps resolving from them.
+	RoleExecutor map[string]string `json:"role_executor,omitempty"`
+	Origin       string            `json:"origin,omitempty"` // rule: set by the start_flow action only
+	Reason       string            `json:"reason,omitempty"`
+}
+
+// roleExecutorIDs are the executors of a start's role_executor, trimmed, each once, in order: the executors checked
+// against the project's allowed executors (exit code 21, §14.7).
+func roleExecutorIDs(m map[string]string) []string {
+	var ids []string
+	for _, e := range m {
+		if e = strings.TrimSpace(e); e != "" && !slices.Contains(ids, e) {
+			ids = append(ids, e)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 type budgetIn struct {
@@ -107,6 +125,21 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 		sp.Driver, sp.Coordinator = DriverCoordinator, coordinatorOf(pol, v.Coordinator)
 		if sp.Coordinator == "" {
 			return sp, conflict("no coordinator: the main executor is not set", "pick one with --coordinator <executor>, or set the main executor under Settings › Agent")
+		}
+	}
+	if len(v.RoleExecutor) > 0 {
+		if sp.Driver != DriverPlaybook {
+			return sp, invalid("role_executor is only for playbook flows")
+		}
+		sp.RoleExecutor = map[string]string{}
+		for role, e := range v.RoleExecutor {
+			if _, ok := sp.Graph.Roles[role]; !ok {
+				return sp, invalid("role_executor: " + strconv.Quote(role) + " is not a role of playbook " + sp.Playbook + " (roles: " + strings.Join(slices.Sorted(maps.Keys(sp.Graph.Roles)), ", ") + ")")
+			}
+			if blank(e) {
+				return sp, invalid("role_executor: role " + strconv.Quote(role) + " needs an executor id")
+			}
+			sp.RoleExecutor[role] = strings.TrimSpace(e)
 		}
 	}
 	sp.Until, sp.Cadence, sp.Autonomy, sp.Origin = strings.TrimSpace(v.Until), strings.TrimSpace(v.Cadence), v.Autonomy, v.Origin
@@ -190,7 +223,7 @@ func (s *Service) start() command.Spec {
 			return authz.GroupOrganize, nil
 		},
 		Actions: func(tx *store.Tx, c command.Caller, o authz.Object, in json.RawMessage) []authz.Action {
-			if v, err := parse(in); err == nil && v.Playbook != "" { // role executors are checked when each turn starts
+			if v, err := parse(in); err == nil && v.Playbook != "" && len(v.RoleExecutor) == 0 { // the pools' executors are checked when each turn starts
 				return []authz.Action{authz.ActionUpdateOwn}
 			}
 			return []authz.Action{authz.ActionUpdateOwn, authz.ActionRunnerTask} // the coordinator must be allowed in the project (exit 21)
@@ -210,6 +243,8 @@ func (s *Service) start() command.Spec {
 			}
 			if v.Playbook == "" {
 				o.Executor = coordinatorOf(pol, v.Coordinator)
+			} else {
+				o.Followers = roleExecutorIDs(v.RoleExecutor) // the flow's own role executors are checked like a coordinator
 			}
 			if it.Project != "" {
 				p, err := projects.Get(tx, it.Project)
@@ -250,6 +285,13 @@ func (s *Service) start() command.Spec {
 			for _, k := range v.Subjects {
 				if blank(k) {
 					return invalid("subjects must not be blank")
+				}
+			}
+			for _, e := range roleExecutorIDs(sp.RoleExecutor) {
+				if _, ok, err := executors.Get(tx, e); err != nil {
+					return err
+				} else if !ok {
+					return conflict("role_executor: executor "+e+" is not in the executor list", "pick one from apa executors")
 				}
 			}
 			if sp.Driver != DriverCoordinator {
