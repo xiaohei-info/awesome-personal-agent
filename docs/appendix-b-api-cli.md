@@ -682,6 +682,14 @@ Interest capture and the daily review's candidate interests (2026-12-13, main do
 - **Rollback**: an older binary checks only proposals and refuses claimed windows as evidence; nothing needs to be undone.
 - **What callers need to change**: nothing. Plugins update their standing instructions when they see version 13. An Agent that renews or narrows an interest passes the whole `spec` (`item.update` replaces it): read it with `apa item show` and merge first.
 
+One place for interest discovery (2026-12-13, main document §6.3, §9.3, Decision 144, Appendix C.14):
+
+- **Ledger structure**: unchanged; no migration, no new table or column.
+- **Additive**: nothing in the API or CLI. The built-in `inbound-triage` goes 1.5.0 → 1.6.0: the `daily-review` prompt drops the fifth category "possible interest" and `apa propose --kind interest` (both languages), and the `discover-interests` prompt covers the conversation windows too, tells a to-do from a topic worth following, and has a run with nothing to propose output only `无需告知` / `Nothing to tell`.
+- **Behavior changes**: the daily review prompt no longer ends with the existing interests, the blocked topics and the slots left. Interest discovery's window is 14 days (it was 28) and counts the conversation windows the daily review has claimed (`pending` while the run holds them, ignored by the review, or disposed) together with the external events; the counting window and the evidence check are now one reading, so a window that counts can be cited and the reverse. The `conversation.delta` rows, `unjudged` and `expired` events and an APA run's own windows stay out. A conversation window is grouped by its session title only. A discovery run that created no interest candidate since it started no longer delivers its result to the main session. Stored interests and events are not rewritten; an interest or evidence written earlier is unchanged.
+- **Rollback**: an older binary reads the 28-day window without conversation windows and its daily review prompt asks for interests again; nothing needs to be undone.
+- **What callers need to change**: nothing. A custom daily review prompt (`daily_review.prompt`) that still has the "possible interest" paragraph keeps asking for interests it can no longer cite the context for: remove that paragraph.
+
 Known playbook roles (2026-12-12, main document §6.17, Appendix C.6a):
 
 - **Ledger structure**: unchanged; no migration.

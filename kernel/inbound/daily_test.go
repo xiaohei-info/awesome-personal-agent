@@ -179,10 +179,10 @@ func TestDailyReviewRunsOncePerDayWithoutBatchCap(t *testing.T) {
 	}
 }
 
-// The daily review prompt also carries the existing interests (any phase), the blocked topics and the discovery
-// slots left, the same interestContextSection the discovery prompt carries (§9.3): it lets the Agent avoid proposing
-// a cross-day interest candidate that already exists or is blocked, and respect the shared discovery slots.
-func TestDailyReviewPromptCarriesInterestContext(t *testing.T) {
+// The daily review only audits the ledger against the conversations: its prompt carries neither the interest
+// context (existing interests, blocked topics, slots) nor the possible-interest category; interest discovery owns
+// those (§9.3).
+func TestDailyReviewPromptCarriesNoInterestContext(t *testing.T) {
 	e := setupUnifiedJudgeEnv(t, nil, "", "")
 	_, runsDir := registerBatchAgent(t, e, policy.SourcePipeline{})
 	setDailyReview(t, e, policy.DailyReview{At: "05:00"})
@@ -210,9 +210,12 @@ func TestDailyReviewPromptCarriesInterestContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"已有的兴趣", "Kids football club", "屏蔽话题", "Crypto", "本次名额", "本次最多提议"} {
-		if !strings.Contains(string(p), want) {
-			t.Fatalf("daily review prompt lacks %q:\n%s", want, p)
+	if !strings.Contains(string(p), "本次回看范围") {
+		t.Fatalf("daily review prompt lacks its scope note:\n%s", p)
+	}
+	for _, not := range []string{"已有的兴趣", "Kids football club", "屏蔽话题", "Crypto", "本次名额", "kind interest", "可能的兴趣"} {
+		if strings.Contains(string(p), not) {
+			t.Fatalf("daily review prompt carries %q:\n%s", not, p)
 		}
 	}
 }

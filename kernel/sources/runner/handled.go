@@ -11,20 +11,19 @@ import (
 )
 
 // Handled source events are the ones interest discovery counts and the ones its evidence check reads (main document
-// §9.3, W30, Decision 133, 140): disposed by the inbound pipeline to anything but ignored. An event that is still
+// §9.3, W30, Decision 140, 141): disposed by the inbound pipeline to anything but ignored. An event that is still
 // pending (waiting for the judge or the queue) has not been handled yet, nor has one left unjudged (no judge, paused,
 // no outbound scope, a failed batch) or expired from the backlog, nor one whose recording the live reading of the
 // event log skips, so all of them stay out. The reads return metadata only, never bodies or messages.
 //
-// HandledSince (the counting window new discovery groups are read from) also excludes conversation.window, reviewed
-// separately by the daily review, and the retired conversation.delta type (Decision 133: no new event carries it, but
-// old rows kept as data still can). HandledByID (the evidence check an interest's spec.evidence is read through)
-// excludes only the retired conversation.delta type, so a disposed conversation.window may be cited as evidence: the
-// daily review proposes interest candidates from topics that recur across days in conversations the same way
-// discovery proposes them from recurring source events (§9.3 "Daily review of conversations"). The review proposes
-// while it still holds the windows, so a window the daily queue claimed also counts while it is still pending or once
-// the review has ignored it (nothing to do); a window the pipeline ignored before queueing (an APA run's own session,
-// inbound.OwnRunReason) was never queued and never counts.
+// One predicate serves both reads (HandledSince, the counting window new discovery groups are read from, and
+// HandledByID, the evidence check an interest's spec.evidence is read through), so counting and citing agree. It
+// covers the external source events and the conversation windows the daily review has claimed: discovery is the one
+// place interests are found in both, and the daily review only audits the ledger. A window counts once disposed to
+// anything but ignored, and also while the daily queue's run holds it pending or after the review ignored it (nothing
+// to do): the review reads the windows before discovery does. It excludes the retired conversation.delta type
+// (Decision 133: no new event carries it, but old rows kept as data still can) and a window the pipeline ignored
+// before queueing (an APA run's own session, inbound.OwnRunReason), which was never queued.
 
 // HandledEvent is the metadata of one handled source event.
 type HandledEvent struct {
@@ -52,14 +51,11 @@ const (
 	// legacyConversationDelta is the retired event type conversation.delta (Decision 133): old ledgers may still carry
 	// rows of it; it never qualifies, for counting or as evidence.
 	legacyConversationDelta = `conversation.delta`
-	// handledWhere is HandledByID's predicate (the evidence check): disposed, excluding only the retired type, plus a
-	// conversation.window claimed by a daily review run that is still pending or was ignored by the review. Windows
-	// the pipeline ignored before queueing (queue_level empty) stay out.
+	// handledWhere is the predicate of both reads: disposed, plus a conversation.window claimed by a daily review run
+	// that is still pending or was ignored by the review, excluding the retired type. Windows the pipeline ignored
+	// before queueing (queue_level empty) stay out.
 	handledWhere = `((` + handledDisposed + `) OR (e.type = '` + domain.ConversationWindow + `' AND e.disposition IN ('` +
 		string(domain.DispositionPending) + `', '` + string(domain.DispositionIgnored) + `') AND e.queue_level = '` + LevelDaily + `' AND e.queue_run <> '')) AND e.type <> '` + legacyConversationDelta + `'`
-	// handledCounted is HandledSince's predicate (the discovery counting window): disposed, excluding both
-	// conversation.window (reviewed by the daily review, not counted toward discovery) and the retired type.
-	handledCounted = handledDisposed + ` AND e.type NOT IN ('` + domain.ConversationWindow + `', '` + legacyConversationDelta + `')`
 )
 
 // HandledSince returns the handled events that occurred at or after from, in recording order. The window is read as
@@ -70,7 +66,7 @@ func HandledSince(tx *store.Tx, from time.Time) ([]HandledEvent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return queryHandled(tx, `WHERE e.seq >= ? AND e.occurred_at >= ? AND `+handledCounted+` ORDER BY e.seq`, floor, from.UnixNano())
+	return queryHandled(tx, `WHERE e.seq >= ? AND e.occurred_at >= ? AND `+handledWhere+` ORDER BY e.seq`, floor, from.UnixNano())
 }
 
 // HandledByID returns those of ids that are handled events, in no particular order; the others are left out.

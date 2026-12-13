@@ -1,6 +1,7 @@
 package inbound
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -614,7 +615,9 @@ func TestDiscoverySamplesSpanTwoDays(t *testing.T) {
 func TestDiscoveryTurnedOnTheSameDay(t *testing.T) {
 	for _, off := range []func(d *discEnv){
 		func(d *discEnv) { d.feed(false) },
-		func(d *discEnv) { setPolicy(t, d.env, func(p *policy.Policy) { p.Interests = &policy.Interests{Discover: false} }) },
+		func(d *discEnv) {
+			setPolicy(t, d.env, func(p *policy.Policy) { p.Interests = &policy.Interests{Discover: false} })
+		},
 	} {
 		d := newDiscEnv(t)
 		d.mail("ev_1", d.day.Add(9*time.Hour))
@@ -659,5 +662,100 @@ func TestDiscoveryRetriesAFailedLaunch(t *testing.T) {
 	d.tickAt(d.now.Add(time.Minute))
 	if n := len(d.runs()); n != 1 {
 		t.Fatalf("after the failed launch: %d runs", n)
+	}
+}
+
+// window records a conversation.window from the source src, as the daily queue leaves it: level and run say whether the
+// daily review's run claimed it.
+func (d *discEnv) window(id, src, subject string, at time.Time, disposition domain.Disposition, level, run string) {
+	d.exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+		occurred_at, correlation_keys, sender, sender_verified, ingested_at, disposition, queue_level, queue_run) VALUES (?, ?, ?, ?, 'r', ?, ?, '', 'SECRET-BODY', '', ?, '[]', '', 1, ?, ?, ?, ?)`,
+		src, id, id, src, domain.ConversationWindow, subject, at.UnixNano(), at.UnixNano(), string(disposition), level, run)
+}
+
+// Interest discovery reads the external source events and the conversation windows the daily review has claimed in one
+// window of 14 days (§9.3): a topic recurring in conversations over two days starts a run next to a mail group, a
+// window group is keyed by its session title only (never the whole source), and the prompt carries no conversation
+// text. Windows the pipeline ignored before queueing (an APA run's own session), still-unclaimed ones, the retired
+// conversation.delta type and windows older than 14 days stay out.
+func TestDiscoveryScansExternalAndConversationWindows(t *testing.T) {
+	d := newDiscEnv(t)
+	d.must(registry.CmdRegisterExec, map[string]any{"id": "src_chat", "type": "script", "source_type": "conversation", "command": "/bin/true", "schedule": "1h", "timeout": 30})
+	d.mail("ev_1", d.day.Add(9*time.Hour))
+	d.mail("ev_2", d.day.Add(20*time.Hour))
+	d.mail("ev_3", d.day.Add(24*time.Hour+time.Hour))
+	hours := []time.Duration{10 * time.Hour, 21 * time.Hour, 24*time.Hour + 2*time.Hour}
+	for i, h := range hours {
+		n := string(rune('1' + i))
+		d.window("w"+n, "src_chat", "Rust async runtimes", d.day.Add(h), domain.DispositionPending, runner.LevelDaily, "run_daily") // claimed, held by the review
+		d.window("o"+n, "src_chat", "Own run session", d.day.Add(h), domain.DispositionIgnored, "", "")                             // APA's own run, ignored before queueing
+		d.window("q"+n, "src_chat", "Not yet claimed", d.day.Add(h), domain.DispositionPending, runner.LevelDaily, "")              // still waiting in the daily queue
+		d.handled("d"+n, "src_chat", "conversation.delta", "", "Retired capture type", d.day.Add(h), domain.DispositionDigest)
+		d.window("old"+n, "src_chat", "Fifteen days ago", d.day.Add(h-15*24*time.Hour), domain.DispositionAttached, runner.LevelDaily, "run_old")
+	}
+	d.tickAt(d.day.Add(24*time.Hour + 5*time.Hour))
+	runs := d.runs()
+	if len(runs) != 1 {
+		t.Fatalf("one discovery run expected: %d", len(runs))
+	}
+	p := d.prompt(runs[0])
+	for _, want := range []string{"src_mail/", "ev_1", "subject=src_chat/rust async runtimes", "w1", "w2", "w3"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	for _, not := range []string{"source=src_chat", "sender=src_chat", "own run session", "not yet claimed", "retired capture type", "fifteen days ago", "o1", "q1", "d1", "old1", "SECRET-BODY"} {
+		if strings.Contains(strings.ToLower(p), strings.ToLower(not)) {
+			t.Fatalf("prompt carries %q:\n%s", not, p)
+		}
+	}
+	// A window cited as evidence counts the same way the counting window does.
+	if err := d.propose(discoveryRun, "Rust async runtimes", "w1", "w2", "w3"); err != nil {
+		t.Fatalf("claimed windows as evidence: %v", err)
+	}
+	if r, _ := refusal(d.propose(discoveryRun, "Own session", "o1", "o2", "o3")); r != domain.ReasonEvidenceInsufficient {
+		t.Fatalf("an APA run's own windows as evidence: %q", r)
+	}
+}
+
+// A discovery run that proposed no interest ends silently: nothing goes to the main session. One that proposed a
+// candidate reports like any batch (§9.3).
+func TestDiscoveryRunWithoutProposalIsSilent(t *testing.T) {
+	var notified []string
+	for _, tc := range []struct {
+		name    string
+		propose bool
+	}{{"nothing proposed", false}, {"candidate proposed", true}} {
+		d := newDiscEnv(t)
+		d.svc.o.Batch.Notify = func(_ context.Context, run domain.Run, summary string) error {
+			notified = append(notified, run.Target)
+			return nil
+		}
+		notified = nil
+		d.mail("ev_1", d.day.Add(9*time.Hour))
+		d.mail("ev_2", d.day.Add(20*time.Hour))
+		d.mail("ev_3", d.day.Add(24*time.Hour+time.Hour))
+		d.tickAt(d.day.Add(24*time.Hour + 5*time.Hour))
+		runs := d.runs()
+		if len(runs) != 1 {
+			t.Fatalf("%s: %d runs", tc.name, len(runs))
+		}
+		d.exec(`UPDATE outcall_run SET state = 'running', started_at = enqueued_at WHERE id = ?`, runs[0].Run.ID)
+		if tc.propose {
+			if err := d.propose(discoveryRun, "Kids football club", "ev_1", "ev_2", "ev_3"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := d.st.Update(bg, func(tx *store.Tx) error { return proc.Settle(tx, runs[0].Run.ID, domain.RunSucceeded, nil, "", d.now) }); err != nil {
+			t.Fatal(err)
+		}
+		var rec proc.Record
+		if err := d.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, runs[0].Run.ID); return }); err != nil {
+			t.Fatal(err)
+		}
+		d.svc.SettleBatch(bg, proc.Result{Run: rec.Run, Stdout: []byte("No interest proposed.")})
+		if got := len(notified) == 1; got != tc.propose {
+			t.Fatalf("%s: notified %v", tc.name, notified)
+		}
 	}
 }

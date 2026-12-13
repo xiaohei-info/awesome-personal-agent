@@ -25,7 +25,7 @@ const (
 	DiscoveryPerWeek = 2                   // discovery candidates created in the last DiscoveryWeek
 	DiscoveryPending = 3                   // discovery candidates still proposed
 	DiscoveryWeek    = 7 * 24 * time.Hour  // the rolling week of DiscoveryPerWeek
-	DiscoveryWindow  = 28 * 24 * time.Hour // the window evidence and recurring groups are read from
+	DiscoveryWindow  = 14 * 24 * time.Hour // the window evidence and recurring groups are read from
 )
 
 // Evidence reports whether the source events ids cited by a discovery candidate qualify (main document §9.3): at least

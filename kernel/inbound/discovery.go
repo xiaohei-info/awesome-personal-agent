@@ -22,9 +22,10 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Interest discovery (main document §9.3, W30, Decision 140): a second daily target on the source handling line. Once a
-// day at the daily review's start time the kernel counts the qualifying source events of the last 28 days by
-// deterministic keys, read-only and outside any batch transaction; only when some group is newly over the line (3
+// Interest discovery (main document §9.3, W30, Decisions 140, 141): a second daily target on the source handling line,
+// and the one place interests are found in both the external sources and the conversations. Once a day at the daily
+// review's start time the kernel counts the qualifying source events and the conversation windows the daily review has
+// claimed over the last 14 days by deterministic keys, read-only and outside any batch transaction; only when some group is newly over the line (3
 // events on 2 days) and the discovery slots are not full does it launch one run of inbound-triage/discover-interests on
 // the source handling executor. The run proposes interests with item.create, whose write checks are in Items
 // (items.checkInterestProposal, with Evidence below). Source batches and their prompts do not change.
@@ -131,6 +132,14 @@ var groupKinds = []string{"thread", "list", "subject", "sender", "domain", "sour
 // groupKeys are the keys an event is counted under; each is scoped by the source.
 func groupKeys(e runner.HandledEvent) map[string]string {
 	keys := map[string]string{"source": "source=" + e.SourceID}
+	if e.Type == domain.ConversationWindow {
+		// A window's sender is the owner and its source carries every session, so only the session's title is a topic.
+		keys = map[string]string{}
+		if stem := subjectStem(e.Subject); stem != "" {
+			keys["subject"] = "subject=" + e.SourceID + "/" + stem
+		}
+		return keys
+	}
 	scoped := func(kind, v string) {
 		if v = strings.TrimSpace(v); v != "" {
 			keys[kind] = kind + "=" + e.SourceID + "/" + v
@@ -272,7 +281,7 @@ func cmpInt(a, b, tie int) int {
 }
 
 // buildDiscoveryPrompt is the template body followed by what the kernel appends: the groups (key, count, days, first
-// and last time, sample ids), then the interestContextSection. It carries no event body.
+// and last time, sample ids), then the interestContextSection. It carries no event body and no conversation text.
 func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blocked []string, slots int) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
@@ -295,9 +304,9 @@ func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blo
 	return b.String()
 }
 
-// interestContextSection is the existing-interests, blocked-topics and slots-left block shared by the discovery
-// prompt and the daily conversation review prompt (§9.3): it lets either Agent avoid proposing an interest that
-// already exists in any phase or is blocked, and respect the shared discovery slots, without carrying any item body.
+// interestContextSection is the existing-interests, blocked-topics and slots-left block of the discovery prompt (§9.3):
+// it lets the Agent avoid proposing an interest that already exists in any phase or is blocked, and respect the
+// discovery slots, without carrying any item body.
 func interestContextSection(ins []items.Interest, blocked []string, slots int) string {
 	var b strings.Builder
 	b.WriteString(domain.T("\n\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n\n## Existing interests (do not propose the same title in any phase)\n"))
@@ -459,6 +468,19 @@ func discover(tx *store.Tx, now time.Time) ([]group, error) {
 		return nil, err
 	}
 	return newGroups(evs, r, now, last), nil
+}
+
+// discoveryProposed reports whether the discovery run created an interest candidate since it started. A run without a
+// start time is reported as having proposed, so its result is never swallowed on a guess.
+func discoveryProposed(tx *store.Tx, run domain.Run) (bool, error) {
+	if run.StartedAt == nil {
+		return true, nil
+	}
+	ins, err := items.Interests(tx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(ins, func(in items.Interest) bool { return in.Candidate && !in.CreatedAt.Before(*run.StartedAt) }), nil
 }
 
 // lastDiscovery is the start of the last successful discovery run, read from the run records; zero without one.

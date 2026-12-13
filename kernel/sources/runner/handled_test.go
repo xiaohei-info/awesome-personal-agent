@@ -59,12 +59,12 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 	now := time.Date(2026, 12, 12, 5, 0, 0, 0, time.UTC)
 	const n, step = 20000, 7 * time.Minute // about 97 days of events
 	st := handledStore(t, n, now, step)
-	from := now.Add(-28 * 24 * time.Hour)
+	from := now.Add(-14 * 24 * time.Hour)
 	want, lists := 0, 0
 	for i := range n {
 		at := now.Add(-time.Duration(n-1-i) * step)
 		d := []string{"digest", "ignored", "proposed", "pending", "attached", "unjudged", "alerted", "expired"}[i%8]
-		if at.Before(from) || d == "ignored" || d == "pending" || d == "unjudged" || d == "expired" || i%7 == 6 {
+		if at.Before(from) || d == "ignored" || d == "pending" || d == "unjudged" || d == "expired" {
 			continue
 		}
 		want++
@@ -80,7 +80,7 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 	took := time.Since(start)
 	gotLists := 0
 	for _, e := range got {
-		if e.OccurredAt.Before(from) || e.Type == domain.ConversationWindow || len(e.CorrelationKeys) != 1 {
+		if e.OccurredAt.Before(from) || len(e.CorrelationKeys) != 1 {
 			t.Fatalf("event outside the reading: %+v", e)
 		}
 		if e.ListID != "" {
@@ -100,7 +100,7 @@ func TestHandledSinceReadsTheWindowByKeyRange(t *testing.T) {
 			sql  string
 			args []any
 		}{
-			"HandledSince": {`SELECT ` + handledCols + ` FROM sources_runner_event e WHERE e.seq >= ? AND e.occurred_at >= ? AND ` + handledCounted + ` ORDER BY e.seq`, []any{int64(1), from.UnixNano()}},
+			"HandledSince": {`SELECT ` + handledCols + ` FROM sources_runner_event e WHERE e.seq >= ? AND e.occurred_at >= ? AND ` + handledWhere + ` ORDER BY e.seq`, []any{int64(1), from.UnixNano()}},
 			"HandledByID":  {`SELECT ` + handledCols + ` FROM sources_runner_event e WHERE e.id IN (?, ?) AND ` + handledWhere, []any{"ev_000001", "ev_000002"}},
 			"seqSince":     {`SELECT seq, COALESCE(NULLIF(ingested_at, 0), occurred_at) FROM sources_runner_event WHERE seq >= ? ORDER BY seq LIMIT 1`, []any{int64(5)}},
 		} {
@@ -127,8 +127,7 @@ func TestHandledLeavesOutUnjudgedAndExpired(t *testing.T) {
 	for i := range ids {
 		ids[i] = fmt.Sprintf("ev_%06d", i)
 	}
-	wantSince := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true}                    // digest, proposed, attached
-	wantByID := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true, "ev_000006": true} // + alerted conversation.window
+	want := map[string]bool{"ev_000000": true, "ev_000002": true, "ev_000004": true, "ev_000006": true} // digest, proposed, attached, alerted conversation.window
 	check := func(name string, got []HandledEvent, want map[string]bool) {
 		t.Helper()
 		if len(got) != len(want) {
@@ -141,14 +140,70 @@ func TestHandledLeavesOutUnjudgedAndExpired(t *testing.T) {
 		}
 	}
 	if err := st.View(bg, func(tx *store.Tx) error {
-		since, err := HandledSince(tx, now.Add(-28*24*time.Hour))
+		since, err := HandledSince(tx, now.Add(-14*24*time.Hour))
 		if err != nil {
 			return err
 		}
-		check("HandledSince", since, wantSince)
+		check("HandledSince", since, want)
 		byID, err := HandledByID(tx, ids)
-		check("HandledByID", byID, wantByID)
+		check("HandledByID", byID, want)
 		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Interest discovery counts and cites the conversation windows the daily review holds (§9.3): one claimed by a daily
+// run counts while pending or once the review ignored it, and a disposed one counts; an unclaimed one in the queue and
+// one the pipeline ignored before queueing (an APA run's own session) never count. Both reads agree.
+func TestHandledCountsClaimedConversationWindows(t *testing.T) {
+	now := time.Date(2026, 12, 12, 5, 0, 0, 0, time.UTC)
+	st := handledStore(t, 1, now, time.Hour)
+	if err := st.Update(bg, func(tx *store.Tx) error {
+		for _, w := range []struct{ id, disp, level, run string }{
+			{"w_claimed_pending", "pending", LevelDaily, "run_1"},
+			{"w_claimed_ignored", "ignored", LevelDaily, "run_1"},
+			{"w_disposed", "attached", LevelDaily, "run_1"},
+			{"w_unclaimed", "pending", LevelDaily, ""},
+			{"w_own_run", "ignored", "", ""},
+			{"w_unjudged", "unjudged", "", ""},
+		} {
+			if _, err := tx.Exec(`INSERT INTO sources_runner_event (dedupe_domain, event_id, id, source_id, run_id, type, subject, summary, detail, link,
+				occurred_at, correlation_keys, sender, sender_verified, ingested_at, disposition, queue_level, queue_run) VALUES ('d', ?, ?, 'src', 'r', ?, 'topic', '', 'BODY', '', ?, '[]', '', 1, ?, ?, ?, ?)`,
+				w.id, w.id, domain.ConversationWindow, now.UnixNano(), now.UnixNano(), w.disp, w.level, w.run); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"w_claimed_pending": true, "w_claimed_ignored": true, "w_disposed": true}
+	ids := []string{"w_claimed_pending", "w_claimed_ignored", "w_disposed", "w_unclaimed", "w_own_run", "w_unjudged"}
+	if err := st.View(bg, func(tx *store.Tx) error {
+		since, err := HandledSince(tx, now.Add(-time.Hour))
+		if err != nil {
+			return err
+		}
+		byID, err := HandledByID(tx, ids)
+		if err != nil {
+			return err
+		}
+		for name, got := range map[string][]HandledEvent{"HandledSince": since, "HandledByID": byID} {
+			n := 0
+			for _, e := range got {
+				if strings.HasPrefix(e.ID, "w_") {
+					n++
+					if !want[e.ID] {
+						t.Errorf("%s returned %s", name, e.ID)
+					}
+				}
+			}
+			if n != len(want) {
+				t.Errorf("%s returned %d windows, want %d", name, n, len(want))
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

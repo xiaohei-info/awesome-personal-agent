@@ -423,6 +423,7 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		hasHL       bool
 		summary     string
 		pendingPath string
+		notify      bool // the run's result goes to the main session
 	)
 	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
 		_, pol, err := policy.Current(tx)
@@ -458,7 +459,14 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		}); err != nil {
 			return err
 		}
-		if ok && s.o.Batch.Notify != nil {
+		notify = ok && s.o.Batch.Notify != nil
+		if notify && res.Run.Target == DiscoveryTarget {
+			// A discovery run that proposed nothing ends silently: no empty report goes to the main session (§9.3).
+			if notify, err = discoveryProposed(tx, res.Run); err != nil {
+				return err
+			}
+		}
+		if notify {
 			summary = strings.TrimSpace(extractBatchSummary(hl, hasHL, res.Stdout))
 			if summary == "" {
 				summary = domain.T(EmptyBatchOutputNotice, EmptyBatchOutputNoticeEn)
@@ -479,7 +487,7 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		}
 		return
 	}
-	if ok && s.o.Batch.Notify != nil {
+	if notify {
 		if err := s.deliverBatchNotification(ctx, res.Run, summary, pendingPath); err != nil && s.o.OnError != nil {
 			s.o.OnError(fmt.Errorf("inbound: notify batch %s: %w", res.Run.ID, err))
 		}

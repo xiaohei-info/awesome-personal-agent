@@ -221,7 +221,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 到期 / 续期 / 复活 | expire / renew / revive | `interest_expiry` Timer, reason `interest_expired`; renewal up to now + 14 days |
 | 屏蔽话题 | blocked topics | `interests.blocked_topics`: never proposed, never notified |
 | 候选兴趣发现 / 发现批 | interest discovery / discovery run | target `interest_discovery` on the source handling line |
-| 新过线 | newly over the line | a group that reached 3 events on 2 days in the 28-day window after the last discovery run |
+| 新过线 | newly over the line | a group that reached 3 events on 2 days in the 14-day window after the last discovery run |
 | 发现名额 | discovery slots | 2 in 7 days, 3 pending; `slots_full` |
 | 依据 | evidence | `spec.evidence`; not `proposal.sources` |
 | 资讯通知 | feed notice | matrix row `feed_notice`; one per batch, one per link |
