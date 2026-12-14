@@ -221,11 +221,11 @@ async function openAt(at: string) {
 }
 
 describe("导航：入口、页签与旧地址（界面设计 §3.1）", () => {
-  it("三组十个入口，设置与诊断在底部；默认落到今天", async () => {
+  it("三组十一个入口，设置与诊断在底部；默认落到今天", async () => {
     const nav = await openAt("/");
     expect(within(nav).getAllByRole("heading").map((h) => h.textContent)).toEqual(["处理", "工作", "自动化"]);
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "今天", "等你决定", "建议", "事项", "项目", "正在跑", "消息来源", "定时安排", "执行者", "用量", "设置", "诊断",
+      "今天", "等你决定", "建议", "事项", "项目", "流程", "正在跑", "消息来源", "定时安排", "执行者", "用量", "设置", "诊断",
     ]);
     expect(await screen.findByRole("heading", { name: "今天 页面" })).toBeInTheDocument();
   });
@@ -236,6 +236,7 @@ describe("导航：入口、页签与旧地址（界面设计 §3.1）", () => {
     ["/decisions", "等你决定", "等你决定"], ["/proposals", "建议", "建议"],
     ["/items", "事项", "事项"], ["/items/itm_1", "事项", "事项"], ["/pack-views", "事项", "事项"],
     ["/projects", "项目", "项目"], ["/materials", "项目", "材料"],
+    ["/flows", "流程", "流程"], ["/flows/flw_1", "流程", "流程"],
     ["/agent-changes", "诊断", "操作记录"], ["/rule-changes", "诊断", "操作记录"], ["/runs", "诊断", "运行记录"], ["/runs/run_1", "诊断", "运行记录"],
     ["/running", "正在跑", "正在跑"], ["/executors/ex_1", "执行者", "执行者"],
     ["/sources", "消息来源", "来源"], ["/spot-check", "消息来源", "抽查"], ["/judgment", "消息来源", "筛选门槛"],
@@ -287,7 +288,7 @@ describe("导航：入口、页签与旧地址（界面设计 §3.1）", () => {
       const more = within(nav).getByRole("button", { name: "更多" });
       await userEvent.click(more);
       const sheet = screen.getByRole("dialog", { name: "全部页面" });
-      expect(within(sheet).getAllByRole("link").map((a) => a.textContent)).toEqual(["项目", "正在跑", "消息来源", "定时安排", "执行者", "用量", "设置", "诊断"]);
+      expect(within(sheet).getAllByRole("link").map((a) => a.textContent)).toEqual(["项目", "流程", "正在跑", "消息来源", "定时安排", "执行者", "用量", "设置", "诊断"]);
       expect(within(sheet).getAllByRole("link")[0]).toHaveFocus();
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

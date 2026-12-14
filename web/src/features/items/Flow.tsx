@@ -106,9 +106,10 @@ export function FlowCard({ item, onChanged }: { item: Item; onChanged?: () => Pr
         <span className="badge">{t.title}</span>
         {f.coordinator && <span>{t.coordinatorTag(f.coordinator)}</span>}
         {f.playbook && <span>{t.playbookTag(f.playbook)}</span>}
-        <span className="sub">{t.gen(st.gen)}</span>
+        {st.gen > 1 && <span className="sub">{t.gen(st.gen)}</span>}
         <span className="sub">{t.budget(`${st.turns}/${f.budget.max_turns + (st.granted_turns ?? 0)}`, `${st.again?.[st.step] ?? 0}/${f.budget.max_again}`,
           `${st.idle}/${f.budget.max_idle === 0 ? t.noLimit : f.budget.max_idle}`)}</span>
+        <Link className="btn" to={"/flows/" + encodeURIComponent(view.id)}>{t.openDetail}</Link>
       </div>
       <div className="facts">
         {f.until && <p><span className="sub">{t.until}</span> {f.until}</p>}

@@ -1,93 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Disclosure, EmptyState, LongText, MarkdownInline, Skeleton } from "../../app/ui";
 import { PageHead } from "../../app/page";
 import { useT } from "../../app/i18n";
-import { useSession } from "../../app/session";
 import { useRunning, since, type Active, type SteerRecord } from "../../app/running";
+import { useRunLiveness, type RunLiveness } from "../../app/liveness";
 import { ExecutorLink, ModelLine, SteerRun, StopRun } from "../executors/RunBits";
 import { near } from "../trace/Trace";
 import { useOriginText } from "../runs/RunsPage";
 import { strings } from "./strings";
 
-export interface RunLiveness {
-  state: "fresh" | "stale" | "pending" | "unsupported" | "unreachable";
-  last_activity_at?: string;
-  last_action?: string;
-  probed_at?: string;
-  silent?: boolean;
-}
-
-interface LivenessReport {
-  silent_after_sec: number;
-  runs: Record<string, RunLiveness>;
-}
-
-const LIVENESS_POLL_MS = 60_000;
-const MAX_LIVENESS_IDS = 50;
-
-// Polls GET /v1/runs/liveness for running APA runs every 60s while visible, guarded against overlap.
-// Ids returning unsupported are remembered and not queried again; request failures degrade silently.
-function useRunLiveness(active: Active[] | null): Record<string, RunLiveness> {
-  const { api } = useSession();
-  const [map, setMap] = useState<Record<string, RunLiveness>>({});
-  const unsupportedRef = useRef<Set<string>>(new Set());
-  const inFlightRef = useRef(false);
-
-  const runningIds = (active ?? [])
-    .filter((a) => a.state === "running" && a.run?.id)
-    .map((a) => a.run!.id);
-  const key = runningIds.join(",");
-
-  useEffect(() => {
-    const ids = key ? key.split(",") : [];
-    const currentSet = new Set(ids);
-    setMap((prev) => {
-      let changed = false;
-      const next: Record<string, RunLiveness> = {};
-      for (const [k, v] of Object.entries(prev)) {
-        if (currentSet.has(k)) next[k] = v;
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-    if (ids.length === 0) return;
-
-    let cancelled = false;
-    const poll = async () => {
-      if (cancelled || inFlightRef.current || document.visibilityState === "hidden") return;
-      const ask = ids.filter((id) => !unsupportedRef.current.has(id)).slice(0, MAX_LIVENESS_IDS);
-      if (ask.length === 0) return;
-      inFlightRef.current = true;
-      try {
-        const res = await api.get<LivenessReport>("/runs/liveness?ids=" + ask.map(encodeURIComponent).join(","));
-        if (cancelled || !res?.runs) return;
-        for (const [id, v] of Object.entries(res.runs)) {
-          if (v.state === "unsupported") unsupportedRef.current.add(id);
-        }
-        setMap((prev) => ({ ...prev, ...res.runs }));
-      } catch {
-        // Liveness is best-effort; never turn Running into an error page.
-      } finally {
-        inFlightRef.current = false;
-      }
-    };
-
-    void poll();
-    const timer = setInterval(() => void poll(), LIVENESS_POLL_MS);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void poll();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [api, key]);
-
-  return map;
-}
+export type { RunLiveness };
 
 // 正在跑（界面设计 §9.15）：GET /v1/runs/active 的现状，外壳随事件重取（app/running.tsx）。每行：哪个执行者、在做哪件事（点进讨论）、
 // 谁发起、跑了多久、在哪台机器、这次的模型与思考档；有活性声明的执行者另按需取最近活动与动作摘要，静默超阈值时以朱砂色提醒；
@@ -95,7 +18,8 @@ function useRunLiveness(active: Active[] | null): Record<string, RunLiveness> {
 export function RunningPage() {
   const t = useT(strings);
   const { active } = useRunning();
-  const liveness = useRunLiveness(active);
+  const runningIds = (active ?? []).filter((a) => a.state === "running" && a.run?.id).map((a) => a.run!.id);
+  const { runs: liveness } = useRunLiveness(runningIds);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const i = setInterval(() => setNow(Date.now()), 30000); // 只刷新"已跑多久"这几个字，不重取数据

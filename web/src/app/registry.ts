@@ -12,6 +12,7 @@ export const SECTIONS = {
   proposals: { title: { zh: "建议", en: "Proposals" } },
   items: { title: { zh: "事项", en: "Items" } },
   projects: { title: { zh: "项目", en: "Projects" } },
+  flows: { title: { zh: "流程", en: "Flows" } },
   running: { title: { zh: "正在跑", en: "Running" } },
   sources: { title: { zh: "消息来源", en: "Sources" } },
   automation: { title: { zh: "定时安排", en: "Schedules" } },
@@ -25,7 +26,7 @@ export type SectionId = keyof typeof SECTIONS;
 /** 入口分组，按此顺序显示；"设置"与"诊断"不在组里，固定在导航底部（诊断是排障区，字色弱化）。 */
 export const NAV: { group: Text; sections: SectionId[] }[] = [
   { group: { zh: "处理", en: "Act" }, sections: ["today", "decisions", "proposals"] },
-  { group: { zh: "工作", en: "Work" }, sections: ["items", "projects", "running"] },
+  { group: { zh: "工作", en: "Work" }, sections: ["items", "projects", "flows", "running"] },
   { group: { zh: "自动化", en: "Automate" }, sections: ["sources", "automation", "executors", "usage"] },
 ];
 export const SETTINGS: SectionId = "settings";
@@ -59,8 +60,8 @@ export interface Feature {
    * 取不到或为 0 不显示。
    */
   count?: (api: ApiClient) => Promise<number>;
-  /** 入口上的数字：decide 是红色（等你本人，不做就卡住），proposals 是灰色，都取自注意力汇总；running 是灰色的在跑与排队数（app/running.tsx）。 */
-  badge?: "decide" | "proposals" | "running";
+  /** 入口上的数字：decide 是红色（等你本人，不做就卡住），proposals 是灰色，都取自注意力汇总；running / flows 是灰色的活跃数。 */
+  badge?: "decide" | "proposals" | "running" | "flows";
   /** 设置首页上这一项的当前值摘要（如「每天最多 20 条」）；取不到时不显示。 */
   summary?: (api: ApiClient, lang: Lang) => Promise<string>;
   element: ReactNode;

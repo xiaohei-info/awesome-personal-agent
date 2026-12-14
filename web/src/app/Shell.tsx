@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-r
 import { BackBar, COUNTS_EVENT } from "./page";
 import { AttentionProvider, useAttention } from "./attention";
 import { LEDGER_EVENT, RunningProvider, useRunning } from "./running";
+import { FlowsProvider, useFlows } from "./flows";
 import { DIAG, MOBILE, SETTINGS, SETTINGS_HOME, buildNav, featureAt, settingsGroups, type Entry, type Feature, type NavModel } from "./registry";
 import { SettingsHome } from "./SettingsHome";
 import { useLang, useT } from "./i18n";
@@ -36,7 +37,9 @@ export function Shell(props: { features: Feature[] }) {
   return (
     <AttentionProvider api={api} lang={lang}>
       <RunningProvider api={api}>
-        <ShellBody {...props} />
+        <FlowsProvider api={api}>
+          <ShellBody {...props} />
+        </FlowsProvider>
       </RunningProvider>
     </AttentionProvider>
   );
@@ -58,6 +61,7 @@ function ShellBody({ features: all }: { features: Feature[] }) {
   const [help, setHelp] = useState(false);
   const attention = useAttention();
   const { active: running } = useRunning();
+  const { topLevelCount: flowCount } = useFlows();
   const status = attention?.status ?? null;
   useHashLanding(pathname, hash);
   useLeaveGuard(t.leaveUnsaved);
@@ -115,6 +119,7 @@ function ShellBody({ features: all }: { features: Feature[] }) {
   const badgeOf = (fs: Feature[]): { n: number; quiet: boolean } => {
     const b = fs.find((f) => f.badge)?.badge;
     if (b === "running") return { n: running?.length ?? 0, quiet: true };
+    if (b === "flows") return { n: flowCount, quiet: true };
     if (!b || !attention) return { n: 0, quiet: true };
     return b === "decide" ? { n: attention.decide, quiet: false } : { n: attention.proposals, quiet: true };
   };

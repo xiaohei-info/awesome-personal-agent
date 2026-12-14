@@ -83,17 +83,18 @@ describe("流程", () => {
     const s = server([f], view);
     mount("/items/f", s.impl);
     const card = await screen.findByRole("region", { name: "流程" });
-    expect(within(card).getByText("回合 3/20 · 返工 1/3 · 连续空转 1/2")).toBeInTheDocument();
+    expect(within(card).getByText("回合 3/20 · 返工 1/3 · 连续无进展 1/2")).toBeInTheDocument();
     expect(within(card).getByText(/在等：子任务/)).toBeInTheDocument();
-    expect(within(card).getByText("旧世代（仅供参考）")).toBeInTheDocument();
+    expect(within(card).getByText("早前记录（仅供参考）")).toBeInTheDocument();
     expect(within(card).getByText("评审完成")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "打开流程详情" })).toHaveAttribute("href", "/flows/f");
     expect(screen.queryByRole("button", { name: "开流程推进" })).toBeNull();
 
     await user.click(within(card).getByRole("button", { name: "暂停" }));
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/flows/f/pause" }));
     await user.click(within(card).getByRole("button", { name: "再给 5 回合" }));
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/flows/f/budget", body: { add_turns: 5 } }));
-    await user.click(within(card).getByText("效果许可"));
+    await user.click(within(card).getByText("对外动作的批准"));
     await user.click(within(card).getByRole("button", { name: "撤回" }));
     await waitFor(() => expect(s.calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/permits/pmt_1/revoke" }));
   });
@@ -120,12 +121,12 @@ describe("流程", () => {
     const steps = within(card).getByRole("list", { name: "环节" });
     const current = within(steps).getAllByRole("listitem").find((li) => li.getAttribute("aria-current") === "step");
     expect(current?.textContent).toContain("units");
-    expect(within(card).getByText(/在等：单元子流程/)).toBeInTheDocument();
+    expect(within(card).getByText(/在等：子单元完成/)).toBeInTheDocument();
     const units = within(card).getByRole("list", { name: "单元" });
     expect(within(units).getByRole("link", { name: "u2" })).toHaveAttribute("href", "/items/u2i");
     expect(within(units).getByText("依赖 u1")).toBeInTheDocument();
     expect(within(units).getByText("等你决定")).toBeInTheDocument();
-    expect(within(units).getByText("未开始")).toBeInTheDocument();
+    expect(within(units).getByText("待开始")).toBeInTheDocument();
     expect(within(within(card).getByRole("list", { name: "回合" })).getByText("plan")).toBeInTheDocument();
   });
 
@@ -142,7 +143,7 @@ describe("流程", () => {
     mount("/items/f", s.impl);
     const card = await screen.findByRole("region", { name: "流程" });
     expect(within(card).getByText(new RegExp("^截止 .*过了就交回给你$"))).toBeInTheDocument();
-    await user.click(within(card).getByText("效果许可"));
+    await user.click(within(card).getByText("对外动作的批准"));
     expect(within(card).getByText("在正在处理的 PR 与群线程里回复")).toBeInTheDocument();
     expect(within(card).queryByText("notify_external")).toBeNull();
     await user.click(within(card).getByRole("link", { name: "第 2 回合" }));
