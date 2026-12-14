@@ -2,6 +2,25 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.6
+
+Compared with 0.3.5:
+
+### Features
+
+- **Built-in review evaluation & replay pack (`packs/review-eval`) (#699).** Adds the default-disabled biweekly `review-eval` pack (`0 10 1,15 * *`, silent delivery by default) that aggregates review accuracy, rework/handback, and `incident`/`review-miss` signals from existing ledger tables with zero schema migration, skips runs with zero token cost when no new review events occurred, and drafts `review_focus` / `review_eval` material proposals plus project automation drafts without creating new items. Also adds read-only pre-change replay evaluation (`POST /review-eval/replay` and `apa review-eval replay`) and Web schedule/project guidance.
+- **Review kernel hardening (#695).** Enhances playbook review convergence and delivery gates: adds `pre_existing` finding exemption, incremental review baseline from round 2 onward, rework re-planning, `has_assumptions`/`has_rollback` delivery-note gates on `implement`, and `review_focus` material injection during review turns.
+- **Per-flow role executor override on `flow.start` (#694).** `apa flow start` and `POST /flows` now accept per-role executor overrides (`role_executor` / `--role <role>=<executor>`) for a single flow without changing global or project automation settings.
+- **Interests & Feed loop completion and 14-day unified discovery (#696, #698).** Closes four Interests & Feed gaps: main-session chat interest capture (standing instructions bumped to version 13), removal of the forward-allowlist gate on source-driven interest discovery, Web Feed page feedback actions, and unified 14-day interest discovery scanning both external sources and conversation windows with silent zero-output runs while returning daily review to pure missed-todo checks.
+
+### Fixes
+
+- **Preserve `merge_own` for flow-authored PRs (#697).** Self-initiated flows that open their own PR via a playbook `push_branch` step (with no external correlation keys) no longer misclassify `merge_own` as `merge_external`.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). Standing instructions bumped to version 13 (`plugins/alma` and `plugins/hermes` updated); run `deploy/launchd/update.sh` (or reinstall plugins) to pick up the updated plugin instructions.
+
 ## 0.3.5
 
 Compared with 0.3.4:
