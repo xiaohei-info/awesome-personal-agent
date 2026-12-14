@@ -460,6 +460,10 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	t.Run = started.Run
 	st.Delivered = append(st.Delivered, delivered...)
 	st.Decided, st.Gates = nil, nil
-	return emitFlow(c, domain.EvFlowTurnStarted, flow.ID, fmt.Sprintf("turn %d started", t.No), map[string]any{"turn": turn.ID, "no": t.No, "gen": t.Gen,
-		"step": t.Step, "role": t.Role, "executor": t.Executor, "key": a.Key, "run": started.Run, "launch": started.Launch, "supplement": t.Supplement, "retries": t.Retries})
+	payload := map[string]any{"turn": turn.ID, "no": t.No, "gen": t.Gen, "step": t.Step, "role": t.Role, "executor": t.Executor, "key": a.Key,
+		"run": started.Run, "launch": started.Launch, "supplement": t.Supplement, "retries": t.Retries}
+	if t.Cause != "" {
+		payload["cause"] = t.Cause
+	}
+	return emitFlow(c, domain.EvFlowTurnStarted, flow.ID, fmt.Sprintf("turn %d started", t.No), payload)
 }

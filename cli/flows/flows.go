@@ -1,5 +1,5 @@
 // Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|report|turn-ended|permit|
-// pause|resume|stop|budget and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
+// pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
 // routes; every rule (person-only 20, the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
 package flows
 
@@ -29,7 +29,7 @@ const (
 	flowUsage = "apa flow start <item> --coordinator <executor> --until <criterion> [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>]... [--reason <r>]" +
 		" | show <id> | list [--project <id>] [--phase <phase>] | report <turn> --file <result file or -> | turn-ended <turn>" +
 		" | permit <flow> --effect <effect> --subject <correlation key> [--version <subject version>] | pause <id> [--reason <r>] | resume <id> [--reason <r>]" +
-		" | stop <id> [--reason <r>] | budget <id> --add-turns <n>"
+		" | stop <id> [--reason <r>] | budget <id> --add-turns <n> | failover <id> [--turn <turn>] [--reason <r>]"
 	permitUsage = "apa permit revoke <id>"
 )
 
@@ -129,6 +129,23 @@ func flowCmd(c *client.Ctx, args []string) error {
 			body["reason"] = reason
 		}
 		return post(c, "/flows/"+url.PathEscape(id)+"/"+sub, body)
+	case "failover":
+		var turn, reason string
+		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			fs.StringVar(&turn, "turn", "", "")
+			fs.StringVar(&reason, "reason", "", "")
+		})
+		if err != nil {
+			return err
+		}
+		body := map[string]any{}
+		if turn != "" {
+			body["turn"] = turn
+		}
+		if reason != "" {
+			body["reason"] = reason
+		}
+		return post(c, "/flows/"+url.PathEscape(id)+"/failover", body)
 	case "budget":
 		var n int
 		id, err := parse(sub, args, func(fs *flag.FlagSet) { fs.IntVar(&n, "add-turns", 0, "") })

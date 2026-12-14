@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -858,5 +859,95 @@ func (s *Service) budget() command.Spec {
 			}
 			return map[string]any{"id": it.ID, "granted_turns": granted}, emitFlow(c, domain.EvFlowUpdated, it.ID, reasonOr(v.Reason, "more turns"),
 				map[string]any{"field": "budget", "add_turns": v.AddTurns})
+		}}
+}
+
+// ---- flow.failover ----
+
+type failoverIn struct {
+	ID     string `json:"id"`
+	Turn   string `json:"turn,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ReasonNoAlternate refuses flow.failover when the turn's role has no available executor it has not run on.
+const ReasonNoAlternate = "no_alternate_executor"
+
+// failoverRefusal is why the turn in flight of a flow cannot be switched to another executor now (exit code 6): only a
+// running playbook flow switches, and only its current turn (turn empty: whichever is current).
+func failoverRefusal(it domain.Item, sp Spec, turn string) error {
+	t := sp.State.Turn
+	switch {
+	case !items.ActiveFlow(it):
+		return conflict(it.ID+" is not an active flow", "read it with apa flow show")
+	case sp.Driver != DriverPlaybook || sp.Graph == nil:
+		return conflict("only a playbook flow switches the executor of a turn", "stop the turn and resume the flow")
+	case sp.State.Wait != nil && sp.State.Wait.Kind == WaitHold:
+		return conflict("the flow is paused", "resume it on the Web")
+	case t == nil:
+		return conflict("the flow has no turn in flight", "read it with apa flow show")
+	case turn != "" && turn != t.ID:
+		return conflict(turn+" is not the flow's turn in flight", "read the current turn with apa flow show")
+	}
+	return nil
+}
+
+// failover is flow.failover (§7.3): the turn in flight is run again on the next executor of its role's pool it has not
+// run on. The command only records flow.updated (field executor); the flow engine closes the turn, which stops its run,
+// and starts it again in one step. It is a control like pause and stop ("Organize items"): the owner or a coordinator
+// may switch.
+func (s *Service) failover() command.Spec {
+	parse := func(in json.RawMessage) (failoverIn, error) {
+		var v failoverIn
+		return v, decode(in, &v)
+	}
+	// pick checks the flow and gives its turn in flight and the executor it would go to.
+	pick := func(tx *store.Tx, v failoverIn) (*Turn, string, error) {
+		it, err := items.Get(tx, v.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		sp, _ := specOf(it)
+		if err := failoverRefusal(it, sp, v.Turn); err != nil {
+			return nil, "", err
+		}
+		to, err := s.failoverTo(tx, it, sp)
+		if err != nil {
+			return nil, "", err
+		}
+		t := sp.State.Turn
+		if to == "" {
+			e := domain.NewError(domain.CodeConflict, fmt.Sprintf("role %s (%s) has no available executor the turn has not run on (tried %s)",
+				t.Role, t.Runner, strings.Join(append(slices.Clone(t.Tried), t.Executor), ", ")), "add an executor to the role's pool, or wait for the turn")
+			e.Reason = ReasonNoAlternate
+			return nil, "", e
+		}
+		return t, to, nil
+	}
+	return command.Spec{Name: "flow.failover", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, KeepVersion: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, _, err := itemObject(tx, v.ID)
+			return o, err
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			_, _, err = pick(tx, v)
+			return err
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			t, to, err := pick(c.Tx, v)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": v.ID, "turn": t.ID, "to": to}, emitFlow(c, domain.EvFlowUpdated, v.ID, reasonOr(v.Reason, "switch executor"),
+				map[string]any{"field": "executor", "op": "failover", "turn": t.ID, "from": t.Executor, "to": to})
 		}}
 }

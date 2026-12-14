@@ -47,6 +47,15 @@ type View struct {
 	Guaranteed bool                  `json:"guaranteed"`
 	// Units are the units of the expand or subflow step in progress (playbook flows), with the phase of each subflow.
 	Units []UnitView `json:"units"`
+	// Failover is who flow.failover would run the turn in flight on now; absent when it cannot switch.
+	Failover *FailoverView `json:"failover,omitempty"`
+}
+
+// FailoverView is the executor a switch of the turn in flight goes to, with the turn's role and runner.
+type FailoverView struct {
+	To     string `json:"to"`
+	Role   string `json:"role"`
+	Runner string `json:"runner"`
 }
 
 // UnitView is one unit in the flow view: its dependencies, state and subflow.
@@ -56,7 +65,7 @@ type UnitView struct {
 }
 
 // Show reads one flow; not_found when the item is not a flow.
-func Show(tx *store.Tx, id string) (View, error) {
+func (s *Service) Show(tx *store.Tx, id string) (View, error) {
 	it, err := items.Get(tx, id)
 	if err != nil {
 		return View{}, err
@@ -114,8 +123,19 @@ func Show(tx *store.Tx, id string) (View, error) {
 	if v.Permits == nil {
 		v.Permits = []decisions.PermitRow{}
 	}
-	v.Guaranteed, err = Guarantee(tx, it)
-	return v, err
+	if v.Guaranteed, err = Guarantee(tx, it); err != nil {
+		return v, err
+	}
+	if failoverRefusal(it, sp, "") == nil {
+		to, err := s.failoverTo(tx, it, sp)
+		if err != nil {
+			return v, err
+		}
+		if to != "" {
+			v.Failover = &FailoverView{To: to, Role: sp.State.Turn.Role, Runner: sp.State.Turn.Runner}
+		}
+	}
+	return v, nil
 }
 
 // Summary is one row of GET /flows.

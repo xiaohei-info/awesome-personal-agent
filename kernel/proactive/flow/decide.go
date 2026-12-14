@@ -148,9 +148,12 @@ func (d *decider) signal(sig Signal) {
 		d.timer(sig)
 	case SigAnswered:
 		d.answered(sig)
-	case SigOwnerEdit: // A12: a new criterion starts a generation; a turn in flight finishes and its conclusion is kept
-		if sig.Detail["field"] == "until" {
+	case SigOwnerEdit:
+		switch sig.Detail["field"] {
+		case "until": // A12: a new criterion starts a generation; a turn in flight finishes and its conclusion is kept
 			d.newGen("until")
+		case "executor":
+			d.switchExecutor(sig)
 		}
 	case SigSubflow, SigTrain:
 		// A13, A14: units and the release train belong to playbook flows (S5); a coordinator flow has neither.
@@ -550,15 +553,51 @@ func (d *decider) runEnded(sig Signal) {
 // turn's own executor when the role has no pool (one executor, or a role the flow maps itself).
 func (d *decider) failover(t *Turn, tried []string) (next string, fresh bool) {
 	pool := d.in.Facts.Pools[RoleRun{t.Role, t.Runner}]
-	for _, e := range pool {
-		if !slices.Contains(tried, e) {
-			return e, true
-		}
+	if e, ok := pickFailover(pool, tried); ok {
+		return e, true
 	}
 	if len(pool) > 0 {
 		return pool[0], false
 	}
 	return t.Executor, false
+}
+
+// pickFailover is the first executor of an available pool that is not among tried. Decide, flow.failover and the flow
+// view share it, so the executor a switch is offered on is the one it runs on.
+func pickFailover(pool, tried []string) (string, bool) {
+	for _, e := range pool {
+		if !slices.Contains(tried, e) {
+			return e, true
+		}
+	}
+	return "", false
+}
+
+// switchExecutor applies flow.failover (§7.3): the turn in flight is closed (its run is stopped with it) and run again,
+// with the same number, on the next executor of its role's pool it has not run on, in this step, so one turn stays in
+// flight. It uses no turn budget and no transient retry. A turn that reported, settled or moved on since the command is
+// left alone, as is a role with no executor left.
+func (d *decider) switchExecutor(sig Signal) {
+	st := d.st()
+	t := st.Turn
+	if t == nil || t.ID != sig.Ref || t.Gen < st.Gen || !d.playbook() {
+		return
+	}
+	if f := d.in.Facts.Turn; f != nil && f.ID == t.ID && f.Result != nil {
+		return // the result is in; its report signal decides
+	}
+	tried := append(slices.Clone(t.Tried), t.Executor)
+	next, fresh := d.failover(t, tried)
+	if !fresh {
+		return
+	}
+	d.closeTurn("failover")
+	// Another executor's permission card decides the step's effects again before its turn starts (§7.2).
+	if step, ok := d.step(); ok && d.effects(step, next) != effectsGo {
+		return
+	}
+	d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries,
+		Supplement: t.Supplement, Tried: tried, Cause: CauseSwitched})
 }
 
 // answered continues per the owner's answer to the flow's question (A11).
@@ -811,7 +850,7 @@ func (d *decider) budgetOK() bool {
 
 func (d *decider) startTurn(t Turn) {
 	st := d.st()
-	if !t.Supplement && t.Retries == 0 {
+	if !t.Supplement && t.Retries == 0 && len(t.Tried) == 0 { // a turn run again on another executor is the same turn
 		st.Turns++
 	}
 	st.Turn, st.Wait = &t, nil

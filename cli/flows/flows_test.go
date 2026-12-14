@@ -55,3 +55,25 @@ func TestStartRoleFlagRejectsBadForms(t *testing.T) {
 		t.Errorf("duplicate role: exit %d, sent %v", code, body)
 	}
 }
+
+// flow failover posts to /flows/{id}/failover with the optional turn and reason.
+func TestFailoverPostsTurn(t *testing.T) {
+	var path string
+	var body map[string]any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.Method + " " + r.URL.Path
+		b, _ := io.ReadAll(r.Body)
+		body = map[string]any{}
+		_ = json.Unmarshal(b, &body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(ts.Close)
+	vars := map[string]string{"APA_HOME": clienttest.Home(t, ts.URL, "tok")}
+	var out, errb bytes.Buffer
+	env := client.Env{Getenv: func(s string) string { return vars[s] }, UserHome: t.TempDir(),
+		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, HTTP: http.DefaultClient}
+	code := client.Main([]string{"--session", "s1", "flow", "failover", "itm_1", "--turn", "itm_t1"}, env)
+	if code != 0 || path != "POST /v1/flows/itm_1/failover" || body["turn"] != "itm_t1" || len(body) != 1 {
+		t.Fatalf("exit %d, %s %v (%s)", code, path, body, errb.String())
+	}
+}

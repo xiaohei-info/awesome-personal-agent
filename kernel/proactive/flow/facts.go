@@ -82,15 +82,9 @@ func (s *Service) permitFacts(tx *store.Tx, flow string, now time.Time, f *Facts
 // playbookFacts reads what a playbook flow's step needs: the executor of each role, the project's small-change rule, the
 // flow's subject, the phases of its unit subflows and of the release a train member rides.
 func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, f *Facts) error {
-	var proj *domain.Project
-	if it.Project != "" {
-		p, err := projects.Get(tx, it.Project)
-		if err != nil && !notFound(err) {
-			return err
-		}
-		if err == nil {
-			proj = &p
-		}
+	proj, err := projectOf(tx, it)
+	if err != nil {
+		return err
 	}
 	if sp.Graph != nil {
 		if err := s.roleFacts(tx, it, sp, pol, proj, f); err != nil {
@@ -136,6 +130,44 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 		f.Release = &ph
 	}
 	return nil
+}
+
+// projectOf is the flow's project, nil when it has none or the project is gone.
+func projectOf(tx *store.Tx, it domain.Item) (*domain.Project, error) {
+	if it.Project == "" {
+		return nil, nil
+	}
+	p, err := projects.Get(tx, it.Project)
+	if notFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// failoverTo is the executor flow.failover would run the playbook turn in flight on now: the first available executor of
+// its role's pool (Facts.Pools, read as a step reads them) that the turn has not run on; "" when there is none.
+func (s *Service) failoverTo(tx *store.Tx, it domain.Item, sp Spec) (string, error) {
+	t := sp.State.Turn
+	if t == nil || sp.Graph == nil {
+		return "", nil
+	}
+	_, pol, err := policy.Current(tx)
+	if err != nil {
+		return "", err
+	}
+	proj, err := projectOf(tx, it)
+	if err != nil {
+		return "", err
+	}
+	var f Facts
+	if err := s.roleFacts(tx, it, sp, pol, proj, &f); err != nil {
+		return "", err
+	}
+	to, _ := pickFailover(f.Pools[RoleRun{t.Role, t.Runner}], append(slices.Clone(t.Tried), t.Executor))
+	return to, nil
 }
 
 // RolePool resolves who may play a playbook role (§6.17): the project's role_executor pool, the global role_executor

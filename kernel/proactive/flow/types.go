@@ -240,7 +240,12 @@ type Turn struct {
 	// turn runs main_session.
 	Role   string `json:"role,omitempty"`
 	Runner string `json:"runner,omitempty"`
+	// Cause is why the turn was started again on another executor by hand (CauseSwitched); empty otherwise.
+	Cause string `json:"cause,omitempty"`
 }
+
+// CauseSwitched is Turn.Cause of a turn flow.failover started again on another executor.
+const CauseSwitched = "owner_failover"
 
 // Wait kinds.
 const (

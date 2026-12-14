@@ -1,8 +1,8 @@
 // Package flows is the HTTP group of flows (Appendix B.2, design §7.3, W29): POST/GET /flows, GET /flows/{id},
-// POST /flows/{id}/permits|pause|resume|stop|budget, POST /turns/{id}/result|ended, POST /permits/{id}/revoke.
+// POST /flows/{id}/permits|pause|resume|stop|budget|failover, POST /turns/{id}/result|ended, POST /permits/{id}/revoke.
 //
 // No business rule lives here: writes map to the kernel commands flow.start, flow.permit, flow.pause, flow.resume,
-// flow.stop, flow.budget, flow.report, flow.turn_ended and permit.revoke; authorization (person-only 20, turn executor
+// flow.stop, flow.budget, flow.failover, flow.report, flow.turn_ended and permit.revoke; authorization (person-only 20, turn executor
 // 4, allowed executors 21, card 23), validation and idempotency are the command pipeline's. Reads go through the flow
 // engine's read functions (observers may read). The body field version of a permit is passed as subject_version:
 // version is a kernel-maintained input key.
@@ -24,9 +24,9 @@ import (
 // IdempotencyHeader carries an idempotency key.
 const IdempotencyHeader = "Idempotency-Key"
 
-// Routes returns the flows group. x must have the flow, decisions and items commands registered.
-func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
-	h := &handlers{st: st, x: x}
+// Routes returns the flows group. x must have the flow, decisions and items commands registered; fl reads the flows.
+func Routes(st *store.Store, x *command.Executor, fl *flow.Service) core.RouteGroup {
+	h := &handlers{st: st, x: x, fl: fl}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "POST", Path: "/flows", Handler: h.write("flow.start", "", http.StatusCreated, nil)})
 		r.Handle(core.Route{Method: "GET", Path: "/flows", Handler: h.list})
@@ -36,6 +36,7 @@ func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/resume", Handler: h.write("flow.resume", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/stop", Handler: h.write("flow.stop", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/budget", Handler: h.write("flow.budget", "id", http.StatusOK, nil)})
+		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/failover", Handler: h.write("flow.failover", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/turns/{id}/result", MaxBody: flow.MaxResultBytes + 1024, Handler: h.write("flow.report", "id", http.StatusOK, asResult)})
 		r.Handle(core.Route{Method: "POST", Path: "/turns/{id}/ended", Handler: h.write("flow.turn_ended", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/permits/{id}/revoke", Handler: h.write("permit.revoke", "id", http.StatusOK, nil)})
@@ -45,11 +46,12 @@ func Routes(st *store.Store, x *command.Executor) core.RouteGroup {
 type handlers struct {
 	st *store.Store
 	x  *command.Executor
+	fl *flow.Service
 }
 
 func (h *handlers) show(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var v flow.View
-	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) { v, err = flow.Show(tx, r.PathValue("id")); return }); err != nil {
+	if err := h.st.View(r.Context(), func(tx *store.Tx) (err error) { v, err = h.fl.Show(tx, r.PathValue("id")); return }); err != nil {
 		return err
 	}
 	return core.WriteJSON(w, http.StatusOK, v)

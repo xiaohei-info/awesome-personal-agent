@@ -227,7 +227,7 @@ func (s *Service) signal(tx *store.Tx, e domain.Event, memo map[string]string) (
 		sig.Kind, sig.Detail = SigControl, map[string]string{"op": str("op")}
 		return e.Object, sig, true, nil
 	case domain.EvFlowUpdated:
-		sig.Kind, sig.Detail = SigOwnerEdit, map[string]string{"field": str("field")}
+		sig.Kind, sig.Ref, sig.Detail = SigOwnerEdit, str("turn"), map[string]string{"field": str("field")}
 		return e.Object, sig, true, nil
 	case domain.EvRunFinished, domain.EvRunStopped:
 		it, err := items.Get(tx, e.Object)
