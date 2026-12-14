@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { ErrorNote } from "../../app/errors";
 import { flowRelated } from "../../app/flows";
-import { useLang, useT } from "../../app/i18n";
+import { locale, useLang, useT } from "../../app/i18n";
 import { useRunLiveness, type RunLiveness } from "../../app/liveness";
 import { useNames } from "../../app/names";
 import { LEDGER_EVENT } from "../../app/running";
@@ -31,16 +31,40 @@ export function FlowDetailPage() {
   const [showPendingUnits, setShowPendingUnits] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const loadingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeIdRef = useRef(id);
+  activeIdRef.current = id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
-    if (!id || loadingRef.current) return;
+    if (!id) return;
+    if (loadingRef.current) {
+      dirtyRef.current = true;
+      return;
+    }
     loadingRef.current = true;
     try {
-      const next = await api.get<FlowView>("/flows/" + encodeURIComponent(id));
-      setView(next);
-      setErr(null);
-    } catch (e) {
-      setErr(e);
+      do {
+        dirtyRef.current = false;
+        const targetId = activeIdRef.current;
+        if (!targetId) break;
+        try {
+          const next = await api.get<FlowView>("/flows/" + encodeURIComponent(targetId));
+          if (mountedRef.current && activeIdRef.current === targetId) {
+            setView(next);
+            setErr(null);
+          }
+        } catch (e) {
+          if (mountedRef.current && activeIdRef.current === targetId) setErr(e);
+        }
+      } while (dirtyRef.current && mountedRef.current);
     } finally {
       loadingRef.current = false;
     }
@@ -90,15 +114,16 @@ export function FlowDetailPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
-  // Gather active run IDs (top-level flow + all running unit subflows) for one shared liveness probe (#705).
+  // Gather running run IDs (top-level flow + running unit subflows) for one shared liveness probe (#705).
+  // Queued runs return unsupported from /runs/liveness and must not be probed until running (B1).
   const activeRunIds = useMemo(() => {
     if (!view) return [];
     const ids: string[] = [];
-    if (view.current_run?.id && (view.current_run.state === "running" || view.current_run.state === "queued")) {
+    if (view.current_run?.id && view.current_run.state === "running") {
       ids.push(view.current_run.id);
     }
     for (const u of view.units ?? []) {
-      if (u.run?.id && (u.run.state === "running" || u.run.state === "queued")) {
+      if (u.run?.id && u.run.state === "running") {
         ids.push(u.run.id);
       }
     }
@@ -107,17 +132,20 @@ export function FlowDetailPage() {
 
   const { runs: liveness, silentAfterSec } = useRunLiveness(activeRunIds);
 
-  // Auto-select the most urgent running unit when units exist and the user hasn't picked one yet.
+  // Auto-select the most urgent started unit (must have an item) when units exist and the user hasn't picked one yet.
   const selectedUnit = useMemo<UnitView | null>(() => {
     if (!view || view.units.length === 0) return null;
+    const started = view.units.filter((u) => Boolean(u.item));
+    if (started.length === 0) return null;
     if (selectedUnitId) {
-      return view.units.find((u) => u.id === selectedUnitId) ?? null;
+      const picked = started.find((u) => u.id === selectedUnitId);
+      if (picked) return picked;
     }
-    const silentUnit = view.units.find((u) => u.run?.id && liveness[u.run.id]?.silent);
+    const silentUnit = started.find((u) => u.run?.id && liveness[u.run.id]?.silent);
     if (silentUnit) return silentUnit;
-    const needsUnit = view.units.find((u) => u.state === "running" && (u.phase === "needs_input" || u.phase === "review"));
+    const needsUnit = started.find((u) => u.state === "running" && (u.phase === "needs_input" || u.phase === "review"));
     if (needsUnit) return needsUnit;
-    const runningUnit = view.units.find((u) => u.state === "running");
+    const runningUnit = started.find((u) => u.state === "running");
     if (runningUnit) return runningUnit;
     return null;
   }, [view, selectedUnitId, liveness]);
@@ -152,11 +180,13 @@ export function FlowDetailPage() {
   const hasAlert = silentUnitCount > 0 || flowSilent || !view.guaranteed || view.phase === "needs_input";
 
   const onSelectUnit = (u: UnitView) => {
+    if (!u.item) return;
     setSelectedUnitId(u.id);
     if (typeof window !== "undefined" && window.matchMedia?.("(max-width: 960px)").matches) {
       setDrawerOpen(true);
     }
   };
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(locale()) : "");
 
   return (
     <main>
@@ -183,6 +213,22 @@ export function FlowDetailPage() {
         {view.subjects.length > 0 && (
           <span className="sub">
             {t.tracking} {view.subjects.join("、")}
+          </span>
+        )}
+        {f.until && (
+          <span className="sub">
+            {t.untilLabel}：{f.until}
+          </span>
+        )}
+        {f.cadence && (
+          <span className="sub">
+            {t.cadenceLabel} {f.cadence}
+            {view.next_period ? ` · ${t.nextPeriodLabel} ${when(view.next_period)}` : ""}
+          </span>
+        )}
+        {f.budget.deadline && (
+          <span className="sub">
+            {t.deadlineLabel} {when(f.budget.deadline)}
           </span>
         )}
       </div>
@@ -471,7 +517,9 @@ function TimelineNode({
           <div className="flow-node-head">
             <b>{stepName}</b>
             <span className="sub">
-              {t.expandHead(units.length)} · {entry.status === "done" ? t.expandDone : t.expandRunning}（{t.expandHint}）
+              {t.expandHead(units.length)} · {entry.status === "done" ? t.expandDone : t.expandRunning}（
+              <span className="flow-hint-desktop">{t.expandHint}</span>
+              <span className="flow-hint-mobile">{t.expandHintMobile}</span>）
             </span>
           </div>
           <div className="flow-card-box">
@@ -492,64 +540,74 @@ function TimelineNode({
                 const uSilent = Boolean(uLive?.silent);
                 const miniSteps = computeUnitSteps(u);
                 const uNeeds = u.state === "running" && (u.phase === "needs_input" || u.phase === "review");
+                const selectable = Boolean(u.item);
+                const body = (
+                  <>
+                    <div className="flow-unit-top">
+                      <span className="flow-unit-name">
+                        <StatusIcon status={statusOf(u.phase ?? (u.state === "done" ? "done" : u.state === "running" ? "open" : "waiting"))} />
+                        <span>{u.id} {u.title}</span>
+                      </span>
+                      {miniSteps.length > 0 && u.state === "running" ? (
+                        <span className="flow-mini-steps">
+                          {miniSteps.map((ms, i) => (
+                            <span key={ms.id}>
+                              {i > 0 ? " → " : ""}
+                              <span className={ms.status === "done" ? "done" : ms.status === "current" ? (uSilent ? "current" : "current-ok") : ""}>
+                                {ms.status === "done" ? "✓" : ms.status === "current" ? "●" : "○"}{t.steps[ms.id] ?? ms.id}
+                              </span>
+                            </span>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className={"badge " + (uNeeds ? "bad" : u.state === "done" ? "ok" : "plain")}>
+                          {uNeeds ? t.permitState.asked : (t.unitState[u.state] ?? u.state)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flow-unit-tags">
+                      {u.state === "running" && (u.rework ?? 0) > 0 && (
+                        <span className="badge warn plain">{t.unitRework(u.rework!, u.max_rework || 3)}</span>
+                      )}
+                      {(u.open_blockers ?? 0) > 0 && (
+                        <span className="badge bad plain">{t.unitBlockers(u.open_blockers!)}</span>
+                      )}
+                      {uSilent && (
+                        <span className="badge bad plain">
+                          ⚠ {u.executor ? `${executorName(u.executor)} · ` : ""}
+                          {t.silentShort(elapsed(uLive?.last_activity_at ?? u.run?.started_at, now, lang))}
+                        </span>
+                      )}
+                      {uNeeds && u.ask?.question && (
+                        <span className="sub line-1">{u.ask.question}</span>
+                      )}
+                      {u.state === "done" && (
+                        <span className="sub">
+                          ✓ {t.unitTurns(u.turns ?? 0)} · {t.unitNoBlockers}
+                          {u.commit ? ` · ${u.commit.slice(0, 8)}` : ""}
+                        </span>
+                      )}
+                      {u.state === "pending" && (u.deps?.length ?? 0) > 0 && (
+                        <span className="sub">{t.unitDeps(u.deps!.join(", "))}</span>
+                      )}
+                    </div>
+                  </>
+                );
                 return (
                   <li
                     key={u.id}
                     className="flow-unit-item"
-                    data-selected={selectedUnitId === u.id ? "true" : undefined}
+                    data-selected={selectable && selectedUnitId === u.id ? "true" : undefined}
                     data-silent={uSilent ? "true" : undefined}
                   >
-                    <button type="button" className="flow-unit-btn" onClick={() => onSelectUnit(u)}>
-                      <div className="flow-unit-top">
-                        <span className="flow-unit-name">
-                          <StatusIcon status={statusOf(u.phase ?? (u.state === "done" ? "done" : u.state === "running" ? "open" : "waiting"))} />
-                          <span>{u.id} {u.title}</span>
-                        </span>
-                        {miniSteps.length > 0 && u.state === "running" ? (
-                          <span className="flow-mini-steps">
-                            {miniSteps.map((ms, i) => (
-                              <span key={ms.id}>
-                                {i > 0 ? " → " : ""}
-                                <span className={ms.status === "done" ? "done" : ms.status === "current" ? (uSilent ? "current" : "current-ok") : ""}>
-                                  {ms.status === "done" ? "✓" : ms.status === "current" ? "●" : "○"}{t.steps[ms.id] ?? ms.id}
-                                </span>
-                              </span>
-                            ))}
-                          </span>
-                        ) : (
-                          <span className={"badge " + (uNeeds ? "bad" : u.state === "done" ? "ok" : "plain")}>
-                            {uNeeds ? t.permitState.asked : (t.unitState[u.state] ?? u.state)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flow-unit-tags">
-                        {u.state === "running" && (u.rework ?? 0) > 0 && (
-                          <span className="badge warn plain">{t.unitRework(u.rework!, u.max_rework || 3)}</span>
-                        )}
-                        {(u.open_blockers ?? 0) > 0 && (
-                          <span className="badge bad plain">{t.unitBlockers(u.open_blockers!)}</span>
-                        )}
-                        {uSilent && (
-                          <span className="badge bad plain">
-                            ⚠ {u.executor ? `${executorName(u.executor)} · ` : ""}
-                            {t.silentShort(elapsed(uLive?.last_activity_at ?? u.run?.started_at, now, lang))}
-                          </span>
-                        )}
-                        {uNeeds && u.ask?.question && (
-                          <span className="sub line-1">{u.ask.question}</span>
-                        )}
-                        {u.state === "done" && (
-                          <span className="sub">
-                            ✓ {t.unitTurns(u.turns ?? 0)} · {t.unitNoBlockers}
-                            {u.commit ? ` · ${u.commit.slice(0, 8)}` : ""}
-                          </span>
-                        )}
-                        {u.state === "pending" && (u.deps?.length ?? 0) > 0 && (
-                          <span className="sub">{t.unitDeps(u.deps!.join(", "))}</span>
-                        )}
-                      </div>
-                    </button>
+                    {selectable ? (
+                      <button type="button" className="flow-unit-btn" onClick={() => onSelectUnit(u)}>
+                        {body}
+                      </button>
+                    ) : (
+                      <div className="flow-unit-btn flow-unit-static">{body}</div>
+                    )}
                   </li>
                 );
               })}

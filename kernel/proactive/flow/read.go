@@ -148,7 +148,7 @@ func (s *Service) Show(tx *store.Tx, id string) (View, error) {
 		return v, err
 	}
 	var reviewedTurnID string
-	if sp.State.Review != nil && sp.State.Review.Open > 0 {
+	if sp.State.Review != nil && sp.State.Review.Gen == sp.State.Gen && sp.State.Review.Open > 0 {
 		reviewedTurnID = sp.State.Review.ReviewedTurn
 	}
 	for _, k := range kids {
@@ -227,7 +227,7 @@ func (s *Service) unitView(tx *store.Tx, u UnitState) (UnitView, error) {
 	}
 	uv.Turns = usp.State.Turns
 	uv.MaxTurns = usp.Budget.MaxTurns + usp.State.GrantedTurns
-	uv.Rework = totalAgain(usp.State.Again, usp.State.Step)
+	uv.Rework = maxAgain(usp.State.Again, usp.State.Step)
 	uv.MaxRework = usp.Budget.MaxAgain
 	uv.Idle = usp.State.Idle
 	uv.MaxIdle = usp.Budget.MaxIdle
@@ -322,18 +322,20 @@ func blockingFindings(fs []Finding) []Finding {
 	return out
 }
 
-func totalAgain(again map[string]int, step string) int {
+func maxAgain(again map[string]int, step string) int {
 	if len(again) == 0 {
 		return 0
 	}
 	if n := again[step]; n > 0 {
 		return n
 	}
-	total := 0
+	best := 0
 	for _, n := range again {
-		total += n
+		if n > best {
+			best = n
+		}
 	}
-	return total
+	return best
 }
 
 // UnitsSummary counts the units of an expand step in a flow list summary.
@@ -417,9 +419,13 @@ func List(tx *store.Tx, project string, phase domain.Phase) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Only running runs are exposed in active_runs for liveness probing: queued runs return unsupported
+	// and must not be prematurely cached as unsupported by clients.
 	runByID := make(map[string]domain.Run, len(unfinished))
 	for _, rec := range unfinished {
-		runByID[rec.Run.ID] = rec.Run
+		if rec.Run.State == domain.RunRunning {
+			runByID[rec.Run.ID] = rec.Run
+		}
 	}
 	out := []Summary{}
 	for _, it := range fs {

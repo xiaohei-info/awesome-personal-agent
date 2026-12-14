@@ -54,6 +54,14 @@ func Correlations(tx *store.Tx, item string) ([]Correlation, error) {
 	return out, r.Err()
 }
 
+func correlationsManySQL(n int) string {
+	qs := make([]string, n)
+	for i := range qs {
+		qs[i] = "?"
+	}
+	return `SELECT item, key FROM item_correlation WHERE item IN (` + strings.Join(qs, ",") + `) ORDER BY item, domain, key`
+}
+
 // CorrelationsMany returns the correlation keys for each item id in one indexed query over item_correlation's PK.
 func CorrelationsMany(tx *store.Tx, itemIDs []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(itemIDs))
@@ -61,12 +69,10 @@ func CorrelationsMany(tx *store.Tx, itemIDs []string) (map[string][]string, erro
 		return out, nil
 	}
 	args := make([]any, len(itemIDs))
-	qs := make([]string, len(itemIDs))
 	for i, id := range itemIDs {
 		args[i] = id
-		qs[i] = "?"
 	}
-	r, err := tx.Query(`SELECT item, key FROM item_correlation WHERE item IN (`+strings.Join(qs, ",")+`) ORDER BY item, domain, key`, args...)
+	r, err := tx.Query(correlationsManySQL(len(itemIDs)), args...)
 	if err != nil {
 		return nil, err
 	}

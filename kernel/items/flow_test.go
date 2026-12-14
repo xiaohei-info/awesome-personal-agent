@@ -124,6 +124,24 @@ func TestFlowQueriesUseIndexes(t *testing.T) {
 			t.Errorf("active flows (%s) do not read items_flow_active:\n%s", name, p)
 		}
 	}
+	a := e.create(t, owner, map[string]any{"title": "a"})
+	b := e.create(t, owner, map[string]any{"title": "b"})
+	e.must(t, owner, "item.relate", map[string]any{"from": a, "key": "pr:101"})
+	e.must(t, owner, "item.relate", map[string]any{"from": b, "key": "pr:102"})
+	var got map[string][]string
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		got, err = CorrelationsMany(tx, []string{a, b})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got[a]) != 1 || got[a][0] != "pr:101" || len(got[b]) != 1 || got[b][0] != "pr:102" {
+		t.Fatalf("CorrelationsMany = %v, want pr:101 and pr:102", got)
+	}
+	plan = e.explain(t, correlationsManySQL(2), a, b)
+	if strings.Contains(plan, "SCAN") || strings.Contains(plan, "TEMP B-TREE") {
+		t.Errorf("CorrelationsMany plan should use PK seek without SCAN/TEMP B-TREE:\n%s", plan)
+	}
 }
 
 // spec.flow is the flow engine's on any item, and spec.turn and spec.result on a turn: item.create drops them and

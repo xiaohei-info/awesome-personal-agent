@@ -33,7 +33,7 @@ function makeSummaryList(): FlowSummary[] {
       risk: "normal",
       guaranteed: true,
       units: { total: 4, done: 1, running: 1, needs_owner: 1, pending: 1 },
-      active_runs: [{ run: "run_u3", turn: "trn_u3", unit: "u3", unit_title: "通知渠道", step: "fix", executor: "exe-gem", started_at: "2026-12-14T09:59:00Z" }],
+      active_runs: [{ run: "run_u3", turn: "trn_u3", unit: "u3", unit_title: "通知渠道", step: "fix", executor: "exe-b", started_at: "2026-12-14T09:59:00Z" }],
       created_at: "2026-12-14T08:16:00Z",
       updated_at: NOW,
     },
@@ -76,8 +76,8 @@ function makeSummaryList(): FlowSummary[] {
     },
     {
       id: "flw_norm",
-      title: "星座调度器改造",
-      project: "prj_tw",
+      title: "定时任务调度改造",
+      project: "prj_beta",
       phase: "waiting",
       driver: "playbook",
       playbook: "change-delivery",
@@ -135,7 +135,7 @@ function makeDetailView(): FlowView {
         no: 1,
         gen: 1,
         step: "plan",
-        executor: "exe-dev",
+        executor: "exe-a",
         phase: "done",
         conclusion: "advance",
         summary: "拆成 4 个独立单元",
@@ -175,18 +175,36 @@ function makeDetailView(): FlowView {
           { id: "B1", severity: "blocker", status: "open", evidence: "并发探针未限制上限" },
           { id: "B2", severity: "blocker", status: "open", evidence: "外部密钥过滤 last_action" },
         ],
-        executor: "exe-gem",
+        executor: "exe-b",
         turn_id: "trn_u3",
         turn_no: 2,
         run: {
           id: "run_u3",
           state: "running",
           started_at: "2026-12-14T09:59:00Z",
-          model: "gemini-4-neon",
+          model: "model-x",
           thinking: "medium",
           steerable: true,
         },
-        failover: { to: "exe-dev", role: "implementer", runner: "task" },
+        failover: { to: "exe-a", role: "implementer", runner: "task" },
+      },
+      {
+        id: "u4",
+        title: "状态同步",
+        state: "running",
+        item: "flw_u4",
+        phase: "open",
+        step: "implement",
+        steps: ["implement", "verify", "review", "fix"],
+        turns: 1,
+        max_turns: 12,
+        executor: "exe-a",
+        turn_id: "trn_u4",
+        turn_no: 1,
+        run: {
+          id: "run_u4_queued",
+          state: "queued",
+        },
       },
       { id: "u5", title: "前端总览页", deps: ["u3"], state: "pending" },
       { id: "u6", title: "移动端抽屉", deps: ["u3"], state: "pending" },
@@ -219,22 +237,22 @@ function fakeServer(flowsRef: { list: FlowSummary[] }, detailRef: { view: FlowVi
       return json(200, {
         projects: [
           { id: "prj_apa", name: "APA" },
-          { id: "prj_tw", name: "天问" },
+          { id: "prj_beta", name: "示例项目" },
         ],
       });
     }
     if (url === "/v1/executors") {
       return json(200, {
         executors: [
-          { id: "exe-gem", label: "daily-dev-gemini" },
-          { id: "exe-dev", label: "daily-dev" },
+          { id: "exe-b", label: "worker-b" },
+          { id: "exe-a", label: "worker-a" },
         ],
       });
     }
     if (url === "/v1/runs/active") return json(200, { runs: [] });
     if (url === "/v1/flows/flw_u3/failover" && method === "POST") {
       flowsRef.list = flowsRef.list.map((f) => (f.id === "flw_multi" ? { ...f, active_runs: [] } : f));
-      return json(200, { id: "flw_u3", turn: "trn_u3", to: "exe-dev" });
+      return json(200, { id: "flw_u3", turn: "trn_u3", to: "exe-a" });
     }
     if (url === "/v1/runs/run_u3/steer" && method === "POST") {
       return json(200, { delivered: true });
@@ -275,26 +293,25 @@ describe("流程总览与详情页（#706）", () => {
 
     mount("/flows", srv.impl);
 
-    // Top-level flows only (subflow flw_u3 is hidden); sidebar count is 3.
-    expect(await screen.findByText("Flow 总览与详情页多单元交付")).toBeInTheDocument();
+    // Wait for liveness to settle so flw_multi lands in "卡住或出错" before asserting (avoids remount race, B2).
+    const stuckSection = await screen.findByRole("region", { name: "卡住或出错" });
+    expect(within(stuckSection).getByText("Flow 总览与详情页多单元交付")).toBeInTheDocument();
+    expect(within(stuckSection).getByText(/u3 修复/)).toBeInTheDocument();
+    expect(stuckSection.querySelector('.flow-strip[data-tone="bad"]')).not.toBeNull();
     expect(screen.queryByText("u3 通知渠道")).toBeNull();
     const nav = screen.getByRole("navigation", { name: "主导航" });
     expect(within(nav).getByRole("link", { name: /流程/ })).toHaveTextContent("流程3");
 
-    // Silent liveness alert promotes flw_multi into "卡住或出错".
-    const stuckSection = await screen.findByRole("region", { name: "卡住或出错" });
-    expect(within(stuckSection).getByText("Flow 总览与详情页多单元交付")).toBeInTheDocument();
-    expect(within(stuckSection).getByText(/u3 修复/)).toBeInTheDocument();
-
     const needsSection = screen.getByRole("region", { name: "等你" });
     expect(within(needsSection).getByText("合并 PR #695")).toBeInTheDocument();
+    expect(needsSection.querySelector('.flow-strip[data-tone="warn"]')).not.toBeNull();
 
     const normalSection = screen.getByRole("region", { name: "正常推进" });
-    expect(within(normalSection).getByText("星座调度器改造")).toBeInTheDocument();
+    expect(within(normalSection).getByText("定时任务调度改造")).toBeInTheDocument();
 
-    // Filter by project APA -> 天问 card disappears.
+    // Filter by project APA -> 示例项目 card disappears.
     await user.selectOptions(screen.getByLabelText("按项目筛选"), "prj_apa");
-    expect(screen.queryByText("星座调度器改造")).toBeNull();
+    expect(screen.queryByText("定时任务调度改造")).toBeNull();
     expect(screen.getByText("Flow 总览与详情页多单元交付")).toBeInTheDocument();
 
     // Enter detail page and come back: project filter stays selected.
@@ -303,9 +320,10 @@ describe("流程总览与详情页（#706）", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Flow 总览与详情页多单元交付" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: /返回流程列表/ }));
-    expect(await screen.findByText("Flow 总览与详情页多单元交付")).toBeInTheDocument();
+    const returnedStuck = await screen.findByRole("region", { name: "卡住或出错" });
+    expect(within(returnedStuck).getByText("Flow 总览与详情页多单元交付")).toBeInTheDocument();
     expect((screen.getByLabelText("按项目筛选") as HTMLSelectElement).value).toBe("prj_apa");
-    expect(screen.queryByText("星座调度器改造")).toBeNull();
+    expect(screen.queryByText("定时任务调度改造")).toBeNull();
     scrollSpy.mockRestore();
   });
 
@@ -330,10 +348,20 @@ describe("流程总览与详情页（#706）", () => {
     expect(screen.getByText(/改动不算小（28 个文件 \+1420\/-86）/)).toBeInTheDocument();
     expect(screen.getByText(/已跳过：改动超出单步直出范围/)).toBeInTheDocument();
 
-    // Pending units (u5, u6) are collapsed by default and can expand.
+    // Pending units (u5, u6) are collapsed by default and can expand; unstarted units are not selectable (N8).
     expect(screen.getByText(/u5 前端总览页、u6 移动端抽屉 待开始/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "展开其余 2 个待开始单元" }));
-    expect(screen.getByText("u5 前端总览页")).toBeInTheDocument();
+    const u5Text = screen.getByText("u5 前端总览页");
+    expect(u5Text).toBeInTheDocument();
+    expect(u5Text.closest("button")).toBeNull();
+    expect(u5Text.closest("li")?.getAttribute("data-selected")).toBeNull();
+
+    // Liveness probes only running runs (run_u3), never queued runs (run_u4_queued) (B1).
+    await waitFor(() =>
+      expect(srv.calls.some((c) => c.method === "GET" && c.url.startsWith("/v1/runs/liveness"))).toBe(true),
+    );
+    const livenessCalls = srv.calls.filter((c) => c.method === "GET" && c.url.startsWith("/v1/runs/liveness"));
+    expect(livenessCalls.every((c) => c.url.includes("run_u3") && !c.url.includes("run_u4_queued"))).toBe(true);
 
     // Inline unit progress & liveness alert & zero kernel jargon.
     expect(screen.getByText("返工 1/3")).toBeInTheDocument();
@@ -352,7 +380,7 @@ describe("流程总览与详情页（#706）", () => {
     expect(await screen.findByText("已送达当前回合")).toBeInTheDocument();
 
     // Manual failover on the unit subflow (#704).
-    await user.click(screen.getByRole("button", { name: "换到 daily-dev 重跑" }));
+    await user.click(screen.getByRole("button", { name: "换到 worker-a 重跑" }));
     await waitFor(() =>
       expect(srv.calls.some((c) => c.method === "POST" && c.url === "/v1/flows/flw_u3/failover")).toBe(true),
     );
@@ -389,7 +417,7 @@ describe("流程总览与详情页（#706）", () => {
 
     await user.click(screen.getByRole("button", { name: /操作与状态/ }));
     const dialog = screen.getByRole("dialog", { name: "操作与状态" });
-    expect(within(dialog).getByRole("button", { name: "换到 daily-dev 重跑" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "换到 worker-a 重跑" })).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "操作与状态" })).toBeNull();

@@ -25,15 +25,32 @@ const Ctx = createContext<FlowsCtx>({
 export function FlowsProvider({ api, children }: { api: ApiClient; children: ReactNode }) {
   const [flows, setFlows] = useState<FlowSummary[] | null>(null);
   const inFlight = useRef(false);
+  const dirty = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const reload = useCallback(async () => {
-    if (inFlight.current) return;
+    if (inFlight.current) {
+      dirty.current = true;
+      return;
+    }
     inFlight.current = true;
     try {
-      const res = await api.get<{ flows?: FlowSummary[] }>("/flows");
-      setFlows(Array.isArray(res?.flows) ? res.flows : []);
-    } catch {
-      setFlows((prev) => prev ?? []);
+      do {
+        dirty.current = false;
+        try {
+          const res = await api.get<{ flows?: FlowSummary[] }>("/flows");
+          if (mounted.current) setFlows(Array.isArray(res?.flows) ? res.flows : []);
+        } catch {
+          if (mounted.current) setFlows((prev) => prev ?? []);
+        }
+      } while (dirty.current && mounted.current);
     } finally {
       inFlight.current = false;
     }

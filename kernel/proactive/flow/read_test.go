@@ -1,10 +1,10 @@
 package flow
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -122,40 +122,128 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 		t.Fatalf("normal current_run mismatch: %+v", nv.CurrentRun)
 	}
 
-	// Verify risk becomes stuck when a flow has a hand-back failure ask.
-	if got := classifyRisk(domain.Item{Phase: domain.PhaseNeedsInput, Ask: &domain.Ask{AskInput: domain.AskInput{Code: domain.AskFlowRunFailed}}}, true, false, nil); got != RiskStuck {
-		t.Fatalf("fault ask risk = %q, want %q", got, RiskStuck)
+	// Queued runs must be excluded from active_runs so liveness probing never blacklists them as unsupported (B1).
+	queuedRunID := e.spec(normal).State.Turn.Run
+	e.update(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE outcall_run SET state = 'queued', started_at = 0 WHERE id = ?`, queuedRunID)
+		return err
+	})
+	e.update(func(tx *store.Tx) (err error) {
+		list, err = List(tx, "", "")
+		return err
+	})
+	for _, s := range list {
+		if s.ID == normal && len(s.ActiveRuns) != 0 {
+			t.Fatalf("queued run should not appear in active_runs: %+v", s.ActiveRuns)
+		}
 	}
-	if got := classifyRisk(domain.Item{Phase: domain.PhaseNeedsInput, Ask: &domain.Ask{AskInput: domain.AskInput{Code: domain.AskFlowDecision}}}, true, false, nil); got != RiskNeedsYou {
-		t.Fatalf("decision ask risk = %q, want %q", got, RiskNeedsYou)
+	e.update(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?`, e.now.UnixNano(), queuedRunID)
+		return err
+	})
+
+	// maxAgain returns the max rework across steps, not the sum across steps (N2).
+	if got := maxAgain(map[string]int{"review": 2, "verify": 1}, "fix"); got != 2 {
+		t.Fatalf("maxAgain(multi-step) = %d, want 2", got)
 	}
-	if got := classifyRisk(domain.Item{Phase: domain.PhaseReview}, true, false, nil); got != RiskNeedsYou {
-		t.Fatalf("review risk = %q, want %q", got, RiskNeedsYou)
+	if got := maxAgain(map[string]int{"review": 2, "fix": 1}, "fix"); got != 1 {
+		t.Fatalf("maxAgain(current step) = %d, want 1", got)
+	}
+
+	// Show top-level Blockers must ignore stale Review from an earlier generation (N3).
+	reviewFlow := e.projectItem(proj, "Top-level review flow")
+	e.startPlaybook(reviewFlow, "unit-delivery")
+	e.play(reviewFlow, "implement", Result{Conclusion: ResAdvance})
+	e.play(reviewFlow, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(reviewFlow, "review", Result{
+		Conclusion: ResAgain,
+		Summary:    "needs fix",
+		Findings:   []Finding{{ID: "R1", Severity: "blocker", Status: "open", Evidence: "nil deref"}},
+	})
+	if rv := e.show(reviewFlow); len(rv.Blockers) != 1 || rv.Blockers[0].ID != "R1" {
+		t.Fatalf("current-gen top-level blockers = %+v, want [R1]", rv.Blockers)
+	}
+	e.update(func(tx *store.Tx) error {
+		_, _, _, err := items.Revise(tx, reviewFlow, "test.bump_gen", e.now, func(it *domain.Item) error {
+			sp, _ := specOf(*it)
+			sp.State.Gen++
+			var err error
+			it.Spec, err = withSpec(it.Spec, "flow", sp)
+			return err
+		})
+		return err
+	})
+	if rv := e.show(reviewFlow); len(rv.Blockers) != 0 {
+		t.Fatalf("older-gen top-level blockers should be empty, got %+v", rv.Blockers)
+	}
+
+	// End-to-end List risk bucketing: decision ask -> needs_you, fault ask -> stuck, review -> needs_you,
+	// unit needs_owner -> parent needs_you, unguaranteed -> stuck (N10).
+	needAsk := e.projectItem(proj, "Decision ask flow")
+	e.startPlaybook(needAsk, "change-delivery")
+	e.update(func(tx *store.Tx) error {
+		_, _, _, err := items.Revise(tx, needAsk, "test.ask", e.now, func(it *domain.Item) error {
+			it.Phase = domain.PhaseNeedsInput
+			it.Ask = &domain.Ask{AskInput: domain.AskInput{Code: domain.AskFlowDecision, Question: "Proceed?", FreeText: true}}
+			return nil
+		})
+		return err
+	})
+
+	faultFlow := e.projectItem(proj, "Fault ask flow")
+	e.startPlaybook(faultFlow, "change-delivery")
+	e.update(func(tx *store.Tx) error {
+		_, _, _, err := items.Revise(tx, faultFlow, "test.fault", e.now, func(it *domain.Item) error {
+			it.Phase = domain.PhaseNeedsInput
+			it.Ask = &domain.Ask{AskInput: domain.AskInput{Code: domain.AskFlowRunFailed, Question: "Run crashed", FreeText: true}}
+			return nil
+		})
+		return err
+	})
+
+	reviewPhaseFlow := e.projectItem(proj, "Owner review flow")
+	e.startPlaybook(reviewPhaseFlow, "change-delivery")
+	e.update(func(tx *store.Tx) error {
+		_, _, _, err := items.Revise(tx, reviewPhaseFlow, "test.review", e.now, func(it *domain.Item) error {
+			it.Phase = domain.PhaseReview
+			return nil
+		})
+		return err
+	})
+
+	// Put u2 in PhaseReview -> parent multi-unit flow should classify as needs_you with units.needs_owner == 1.
+	e.update(func(tx *store.Tx) error {
+		_, _, _, err := items.Revise(tx, u2Item, "test.unit_review", e.now, func(it *domain.Item) error {
+			it.Phase = domain.PhaseReview
+			return nil
+		})
+		return err
+	})
+
+	e.update(func(tx *store.Tx) (err error) {
+		list, err = List(tx, proj, "")
+		return err
+	})
+	byID = map[string]Summary{}
+	for _, s := range list {
+		byID[s.ID] = s
+	}
+	if byID[normal].Risk != RiskNormal {
+		t.Fatalf("normal risk = %q, want %q", byID[normal].Risk, RiskNormal)
+	}
+	if byID[needAsk].Risk != RiskNeedsYou || byID[needAsk].AskCode != domain.AskFlowDecision {
+		t.Fatalf("needAsk summary = %+v, want risk=needs_you ask_code=flow_decision", byID[needAsk])
+	}
+	if byID[faultFlow].Risk != RiskStuck || byID[faultFlow].AskCode != domain.AskFlowRunFailed {
+		t.Fatalf("faultFlow summary = %+v, want risk=stuck ask_code=flow_run_failed", byID[faultFlow])
+	}
+	if byID[reviewPhaseFlow].Risk != RiskNeedsYou {
+		t.Fatalf("reviewPhaseFlow risk = %q, want %q", byID[reviewPhaseFlow].Risk, RiskNeedsYou)
+	}
+	if byID[multi].Risk != RiskNeedsYou || byID[multi].Units == nil || byID[multi].Units.NeedsOwner != 1 {
+		t.Fatalf("multi risk with unit in review = %+v, want needs_you with needs_owner=1", byID[multi])
 	}
 	if got := classifyRisk(domain.Item{Phase: domain.PhaseOpen}, false, false, nil); got != RiskStuck {
 		t.Fatalf("unguaranteed risk = %q, want %q", got, RiskStuck)
 	}
-
-	// Verify CorrelationsMany hits primary key index without full table scan or temp B-tree.
-	e.update(func(tx *store.Tx) error {
-		r, err := tx.Query(`EXPLAIN QUERY PLAN SELECT item, key FROM item_correlation WHERE item IN (?, ?) ORDER BY item, domain, key`, normal, multi)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-		var plans []string
-		for r.Next() {
-			var id, parent, notused int64
-			var detail string
-			if err := r.Scan(&id, &parent, &notused, &detail); err != nil {
-				return err
-			}
-			plans = append(plans, detail)
-		}
-		joined := strings.Join(plans, " | ")
-		if strings.Contains(joined, "SCAN") || strings.Contains(joined, "TEMP B-TREE") {
-			t.Fatalf("CorrelationsMany query plan should use PK seek without SCAN/TEMP B-TREE: %s", joined)
-		}
-		return r.Err()
-	})
 }

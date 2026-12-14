@@ -521,7 +521,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           )}
           {item.phase !== "proposed" && <PhaseActions key={"p" + item.version} item={item} onSubmit={(b) => act(() => api.post(path + "/transition", b, ifMatch))} />}
 
-          {isFlow(item) && <ErrorBoundary resetKey={item.version}><FlowCard item={item} onChanged={reload} /></ErrorBoundary>}
+          {isFlow(item) && <ErrorBoundary resetKey={item.version}><FlowCard item={item} /></ErrorBoundary>}
 
           {/* 正文：编辑时用编辑框替换正文，不并排两份 */}
           {editing ? (

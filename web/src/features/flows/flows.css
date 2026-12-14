@@ -462,6 +462,8 @@
   color: var(--ink);
 }
 .flow-unit-btn:active { transform: none !important; }
+.flow-unit-static { cursor: default; }
+.flow-hint-mobile { display: none; }
 .flow-unit-top {
   display: flex;
   flex-wrap: wrap;
@@ -700,6 +702,12 @@
 }
 
 @media (max-width: 960px) {
+  .flow-hint-desktop {
+    display: none;
+  }
+  .flow-hint-mobile {
+    display: inline;
+  }
   .flow-split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -724,6 +732,19 @@
 @media (max-width: 820px) {
   .flow-stepper-box {
     padding: var(--sp-2) var(--sp-3);
+  }
+  .flow-stepper {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 4px 5px;
+  }
+  .flow-step-item {
+    gap: 4px;
+  }
+  .flow-step-pill {
+    padding: 3px 9px;
+    font-size: 12px;
+    line-height: 18px;
   }
   .flow-step-legend {
     display: none;

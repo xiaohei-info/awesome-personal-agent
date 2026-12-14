@@ -366,7 +366,7 @@ function FlowOverviewCard({ flow, risk, liveness, now, lang, projectLabel, playb
           </button>
         </div>
       ) : risk === "needs_you" ? (
-        <div className="flow-strip" data-tone="bad">
+        <div className="flow-strip" data-tone="warn">
           <span className="flow-strip-text line-1">
             ⚑{" "}
             {flow.phase === "review"
