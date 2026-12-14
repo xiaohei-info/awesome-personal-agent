@@ -231,12 +231,18 @@ func (h Headless) CheckArgv(handle, sessionID string) []string {
 	return out
 }
 
-// InspectSpec 是这次运行的回读命令与字段路径；声明没有 inspect 时为 nil。
+// InspectSpec is the expanded inspect command and $.field paths for this run; nil if headless.inspect is not declared.
 func (h Headless) InspectSpec(d Declaration, e Entry, runID, sessionID string) *domain.RunInspect {
 	if h.Inspect == nil {
 		return nil
 	}
-	return &domain.RunInspect{Command: h.Inspect.argv(d, e, runID, sessionID), Model: h.Inspect.Model, Thinking: h.Inspect.Thinking}
+	return &domain.RunInspect{
+		Command:        h.Inspect.argv(d, e, runID, sessionID),
+		Model:          h.Inspect.Model,
+		Thinking:       h.Inspect.Thinking,
+		LastActivityAt: h.Inspect.LastActivityAt,
+		LastAction:     h.Inspect.LastAction,
+	}
 }
 
 func (c *Cancel) keys() []string {

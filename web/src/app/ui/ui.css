@@ -418,8 +418,10 @@ label.switch { display: inline-flex; align-items: center; gap: 6px; font-size: 1
 .hand-over { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 4px 0; }
 .steer-badge { margin: 4px 0 0 26px; }
 .steer-badge.bad, .steer-note.bad { color: var(--seal); }
-/* 正在跑：元信息一行（截断），递话折起只露条数与最新一条首行 */
+/* 正在跑：元信息一行（截断），递话折起只露条数与最新一条首行；静默超阈值时以朱砂色提醒 */
 .running-row .run-meta > .model-line { display: inline; }
+.running-row .run-silent { display: block; color: var(--seal); font-weight: 600; font-size: 13px; }
+.running-row[data-silent="true"] { border-left: 3px solid var(--seal); background: color-mix(in oklch, var(--seal-soft) 35%, transparent); }
 .steers-disc { margin-top: 2px; }
 details.steers-disc > summary:not(.group-head) { min-width: 0; min-height: 28px; }
 .steers-disc > summary > .line-1 { flex: 1 1 0; }

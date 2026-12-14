@@ -548,3 +548,97 @@ func TestReattachRunRoute(t *testing.T) {
 		t.Fatalf("run.reattached written %d times: %v", n, err)
 	}
 }
+
+type livenessStub struct {
+	report background.LivenessReport
+	gotIDs []string
+}
+
+func (l *livenessStub) Query(_ context.Context, ids []string) (background.LivenessReport, error) {
+	l.gotIDs = ids
+	runs := make(map[string]background.Liveness, len(ids))
+	for _, id := range ids {
+		if v, ok := l.report.Runs[id]; ok {
+			runs[id] = v
+		} else {
+			runs[id] = background.Liveness{State: background.LivenessUnsupported}
+		}
+	}
+	return background.LivenessReport{SilentAfterSec: l.report.SilentAfterSec, Runs: runs}, nil
+}
+
+func TestLivenessRoute(t *testing.T) {
+	e := setup(t)
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	act := now.Add(-20 * time.Minute)
+	stub := &livenessStub{
+		report: background.LivenessReport{
+			SilentAfterSec: 900,
+			Runs: map[string]background.Liveness{
+				"run_a": {State: background.LivenessFresh, ActivityAt: &act, Action: "bash (running): go test ./...", ProbedAt: &now, Silent: true},
+			},
+		},
+	}
+	srv, err := core.New(core.Deps{Store: e.st, Auth: e.auth, Groups: []core.RouteGroup{Routes(e.st, e.x, nil, nil, stub)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(path string, mod func(*http.Request)) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		if mod != nil {
+			mod(req)
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Web owner gets full liveness including last_action; duplicate ids deduplicated.
+	rec := do("/v1/runs/liveness?ids=run_a,run_b,run_a", e.web)
+	if rec.Code != 200 {
+		t.Fatalf("GET /runs/liveness: %d %s", rec.Code, rec.Body)
+	}
+	var got background.LivenessReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SilentAfterSec != 900 || got.Runs["run_a"].State != background.LivenessFresh || !got.Runs["run_a"].Silent ||
+		got.Runs["run_a"].Action != "bash (running): go test ./..." || got.Runs["run_b"].State != background.LivenessUnsupported {
+		t.Fatalf("unexpected liveness body: %+v", got)
+	}
+
+	// External observer key (envelope level, §14.14) must not receive last_action.
+	var extSecret string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, secret, err := e.auth.Issue(tx, auth.Spec{Kind: auth.Observer, Audience: auth.AudienceExternal})
+		extSecret = secret
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	extAuth := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+extSecret) }
+	rec = do("/v1/runs/liveness?ids=run_a", extAuth)
+	if rec.Code != 200 {
+		t.Fatalf("external observer: %d %s", rec.Code, rec.Body)
+	}
+	got = background.LivenessReport{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if got.Runs["run_a"].Action != "" || got.Runs["run_a"].State != background.LivenessFresh {
+		t.Fatalf("external key must omit last_action: %+v", got.Runs["run_a"])
+	}
+
+	// ext / webhook credentials cannot read runs/liveness.
+	if rec := do("/v1/runs/liveness?ids=run_a", e.token(auth.Ext)); rec.Code != 403 {
+		t.Fatalf("ext credential got %d, want 403", rec.Code)
+	}
+
+	// Over 50 ids returns 400.
+	many := make([]string, 51)
+	for i := range many {
+		many[i] = "r" + string(rune('a'+i%26)) + "_" + strings.Repeat("x", i/26)
+	}
+	if rec := do("/v1/runs/liveness?ids="+strings.Join(many, ","), e.web); rec.Code != 400 {
+		t.Fatalf("51 ids got %d, want 400", rec.Code)
+	}
+}

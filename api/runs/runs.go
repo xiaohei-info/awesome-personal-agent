@@ -29,8 +29,9 @@ import (
 )
 
 const (
-	defaultLimit = 100
-	maxLimit     = 500
+	defaultLimit    = 100
+	maxLimit        = 500
+	maxLivenessIDs  = 50
 )
 
 // Stopper 是外呼调用器的运行控制（proc.Dispatcher.Stop 与 Reattach）。
@@ -44,12 +45,21 @@ type Steerer interface {
 	SteerNow(ctx context.Context, run, comment string, queued bool) (background.Delivery, error)
 }
 
+// LivenessQuerier queries on-demand run liveness (background.LivenessCache.Query).
+type LivenessQuerier interface {
+	Query(ctx context.Context, ids []string) (background.LivenessReport, error)
+}
+
 // Routes 返回运行记录路由分组，交给 core.Deps.Groups。x 执行 run.stop、run.steer、run.reattach 的授权与留痕，stop 在命令提交后真正停下或重新接管运行，steer 在命令提交后递出那段话。
-func Routes(st *store.Store, x *command.Executor, stop Stopper, steer Steerer) core.RouteGroup {
+func Routes(st *store.Store, x *command.Executor, stop Stopper, steer Steerer, live ...LivenessQuerier) core.RouteGroup {
 	h := &handlers{st: st, x: x, stop: stop, steer: steer}
+	if len(live) > 0 {
+		h.live = live[0]
+	}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/runs", Handler: h.list})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/active", Handler: h.active})
+		r.Handle(core.Route{Method: "GET", Path: "/runs/liveness", Handler: h.liveness})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}", Handler: h.get})
 		r.Handle(core.Route{Method: "GET", Path: "/runs/{id}/trace", Handler: h.trace})
 		r.Handle(core.Route{Method: "POST", Path: "/runs/{id}/stop", MaxBody: 1 << 10, Handler: h.stopRun})
@@ -63,6 +73,7 @@ type handlers struct {
 	x     *command.Executor
 	stop  Stopper
 	steer Steerer
+	live  LivenessQuerier
 }
 
 // level：外部钥匙只给信封（§14.14），运行轨迹的行里有进展正文。
@@ -86,6 +97,56 @@ func (h *handlers) active(w http.ResponseWriter, r *http.Request, p *core.Princi
 		return err
 	}
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"runs": out})
+}
+
+// liveness probes on-demand activity for up to 50 running Agent runs (memory only, no ledger writes).
+// External keys (envelope level, §14.14) do not receive last_action because it may contain command lines.
+func (h *handlers) liveness(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var (
+		ids  []string
+		seen = map[string]bool{}
+	)
+	for _, raw := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) > maxLivenessIDs {
+		return invalid("too many run ids", "pass at most "+strconv.Itoa(maxLivenessIDs)+" comma-separated ids")
+	}
+	if err := h.st.View(r.Context(), func(tx *store.Tx) error { return authorize(tx, p) }); err != nil {
+		return err
+	}
+	var (
+		report background.LivenessReport
+		err    error
+	)
+	if h.live != nil {
+		report, err = h.live.Query(r.Context(), ids)
+	} else {
+		report = background.LivenessReport{
+			SilentAfterSec: policy.DefaultRunSilentAfterSec,
+			Runs:           make(map[string]background.Liveness, len(ids)),
+		}
+		for _, id := range ids {
+			report.Runs[id] = background.Liveness{State: background.LivenessUnsupported}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if p.Caller.External() {
+		for id, v := range report.Runs {
+			if v.Action != "" {
+				v.Action = ""
+				report.Runs[id] = v
+			}
+		}
+	}
+	return core.WriteJSON(w, http.StatusOK, report)
 }
 
 // trace 是一次运行的轨迹：运行记录、为哪件事跑、谁发起，以及这次运行写下的每一行。规矩改动的前值后值只给 Web 本人。

@@ -384,12 +384,14 @@ type RunExits struct {
 	NotStarted  []int `json:"not_started,omitempty"`
 }
 
-// RunInspect 是回读这次运行实际模型与思考档的命令（声明的 headless.inspect，已展开）：stdout 是一个 JSON 对象，
-// Model、Thinking 是其中的 $.字段 路径（附录 A.2）。
+// RunInspect is the command to inspect a running run (declared headless.inspect, expanded): stdout is a JSON object,
+// and Model, Thinking, LastActivityAt, LastAction are $.field paths in it (Appendix A.2).
 type RunInspect struct {
-	Command  []string `json:"command"`
-	Model    string   `json:"model,omitempty"`
-	Thinking string   `json:"thinking,omitempty"`
+	Command        []string `json:"command"`
+	Model          string   `json:"model,omitempty"`
+	Thinking       string   `json:"thinking,omitempty"`
+	LastActivityAt string   `json:"last_activity_at,omitempty"`
+	LastAction     string   `json:"last_action,omitempty"`
 }
 
 type Run struct {

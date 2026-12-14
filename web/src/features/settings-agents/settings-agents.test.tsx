@@ -444,6 +444,38 @@ describe("设置 › Agent › 所有 Agent 共用 › Agent 后台运行时限"
   });
 });
 
+describe("设置 › Agent › 所有 Agent 共用 › 运行无新活动提醒", () => {
+  it("默认 15 分钟；可改为 20 分钟并保存为秒；超范围在本地拦截不发请求；恢复默认立即保存", async () => {
+    const s = server({ live: [hermes(1, "active")] });
+    mount(s.impl, "/settings/agents");
+    const card = await screen.findByRole("region", { name: "运行无新活动提醒" });
+    expect(card).toHaveTextContent("只提醒不停止，保存后立即生效");
+    expect(card).not.toHaveTextContent(/liveness|outcall|silent_after_sec|proc/);
+    const input = within(card).getByRole("spinbutton");
+    expect(input).toHaveValue(15);
+    expect(within(card).getByText("默认")).toBeInTheDocument();
+
+    // 改为 20 分钟并保存 → PUT /v1/settings/policy { run_silent_after_sec: 1200 }
+    await userEvent.clear(input);
+    await userEvent.type(input, "20");
+    act(() => input.blur());
+    await waitFor(() => expect(writes(s, "/settings/policy")).toContainEqual({ method: "PUT", url: "/v1/settings/policy", body: { run_silent_after_sec: 1200 } }));
+
+    // 超出范围（3 分钟）不发请求并显示错误
+    const countBefore = writes(s, "/settings/policy").length;
+    await userEvent.clear(input);
+    await userEvent.type(input, "3");
+    act(() => input.blur());
+    expect(await within(card).findByText(/没保存：请填写 5 到 240 之间的数字/)).toBeInTheDocument();
+    expect(writes(s, "/settings/policy")).toHaveLength(countBefore);
+
+    // 恢复默认按钮（data-save）直接回到 15 分钟并保存 900 秒
+    await userEvent.click(within(card).getByRole("button", { name: "恢复默认" }));
+    expect(input).toHaveValue(15);
+    await waitFor(() => expect(writes(s, "/settings/policy")).toContainEqual({ method: "PUT", url: "/v1/settings/policy", body: { run_silent_after_sec: 900 } }));
+  });
+});
+
 describe("设置 › Agent › 所有 Agent 共用 › Agent 后台运行的人格和记忆", () => {
   it("默认关；本人勾选保存后只写 background_persona", async () => {
     const s = server({ live: [hermes(1, "active")] });

@@ -105,14 +105,17 @@ func TestRawLimitDefaultsAndBounds(t *testing.T) {
 }
 
 func TestLoadV020Keys(t *testing.T) {
+	if Default().RunSilentAfter != 15*time.Minute {
+		t.Fatalf("default RunSilentAfter = %v, want 15m", Default().RunSilentAfter)
+	}
 	p := filepath.Join(t.TempDir(), "config.yaml")
-	os.WriteFile(p, []byte("backlog_release_per_day: 0\njudgment_retention_days: 0\ndelegation_stall_after: 6h\n"), 0o600)
+	os.WriteFile(p, []byte("backlog_release_per_day: 0\njudgment_retention_days: 0\ndelegation_stall_after: 6h\nrun_silent_after: 30m\n"), 0o600)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 0 表示不限 / 不清理。
-	if c.BacklogReleasePerDay != 0 || c.JudgmentRetention != 0 || c.DelegationStallAfter != 6*time.Hour {
+	if c.BacklogReleasePerDay != 0 || c.JudgmentRetention != 0 || c.DelegationStallAfter != 6*time.Hour || c.RunSilentAfter != 30*time.Minute {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -192,6 +195,10 @@ func TestLoadRejectsBadConfig(t *testing.T) {
 		"negative retain":  "judgment_retention_days: -1\n",
 		"stall no unit":    "delegation_stall_after: 24\n",
 		"zero stall":       "delegation_stall_after: 0s\n",
+		"silent no unit":   "run_silent_after: 15\n",
+		"silent too low":   "run_silent_after: 4m\n",
+		"silent too high":  "run_silent_after: 5h\n",
+		"silent zero":      "run_silent_after: 0s\n",
 		"event zero":       "max_source_event_mb: 0\n",
 		"event over 64":    "max_source_event_mb: 65\nmax_source_output_mb: 128\n",
 		"event ge output":  "max_source_event_mb: 8\nmax_source_output_mb: 8\n",

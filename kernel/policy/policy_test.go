@@ -663,6 +663,44 @@ func TestBackgroundRunTimeoutDefaultAndBounds(t *testing.T) {
 	}
 }
 
+func TestRunSilentAfterDefaultFallbackAndBounds(t *testing.T) {
+	if DefaultRunSilentAfterSec != 15*60 {
+		t.Fatalf("DefaultRunSilentAfterSec = %d, want 900", DefaultRunSilentAfterSec)
+	}
+	// Legacy policy document without run_silent_after_sec decodes as 0 and uses fallback (or 15m default).
+	p, err := decode(`{"disturb":{"routes":{"decision":"inject"},"merge_window_sec":0}}`)
+	if err != nil || p.RunSilentAfterSec != 0 {
+		t.Fatalf("legacy decode: %d (err=%v)", p.RunSilentAfterSec, err)
+	}
+	if got := p.RunSilentAfter(0); got != 15*time.Minute {
+		t.Fatalf("fallback 0 -> %v, want 15m", got)
+	}
+	if got := p.RunSilentAfter(25 * time.Minute); got != 25*time.Minute {
+		t.Fatalf("config fallback 25m -> %v, want 25m", got)
+	}
+	for _, okSec := range []int{0, MinRunSilentAfterSec, 15 * 60, 30 * 60, MaxRunSilentAfterSec} {
+		q := Default()
+		q.RunSilentAfterSec = okSec
+		got, err := normalize(q)
+		if err != nil {
+			t.Errorf("sec %d rejected: %v", okSec, err)
+		}
+		if got.RunSilentAfterSec != okSec {
+			t.Errorf("sec %d normalized to %d", okSec, got.RunSilentAfterSec)
+		}
+		if okSec > 0 && got.RunSilentAfter(25*time.Minute) != time.Duration(okSec)*time.Second {
+			t.Errorf("policy override %d ignored", okSec)
+		}
+	}
+	for _, badSec := range []int{-1, 1, MinRunSilentAfterSec - 1, MaxRunSilentAfterSec + 1} {
+		q := Default()
+		q.RunSilentAfterSec = badSec
+		if _, err := normalize(q); err == nil {
+			t.Errorf("sec %d must be rejected", badSec)
+		}
+	}
+}
+
 // The daily review settings (§9.3): the start time is HH:MM and the prompt is bounded; Cut is the latest start at or
 // before now, in local time; legacy stored policy documents with max_batch decode cleanly and drop it.
 func TestDailyReviewSettings(t *testing.T) {

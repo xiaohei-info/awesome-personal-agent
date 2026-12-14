@@ -13,9 +13,10 @@ const started = new Date(Date.now() - 65 * 60000).toISOString();
 const run = { id: "run_1", category: "background", state: "running", target: "itm_1", executor: "team", agent_id: "paseo", agent_name: "团队执行者",
   configured_model: "opus", model_from: "executor", configured_thinking: "high", thinking_from: "once", started_at: started, permission_cap: "edit" };
 
-function server(steerable = false) {
+function server(steerable = false, liveness?: Record<string, unknown>) {
   const posts: string[] = [];
   const steers: unknown[] = [];
+  const livenessCalls: string[] = [];
   let active: unknown[] = [
     { run: { ...run, steerable }, item: { id: "itm_1", title: "整理诊断页" }, executor: "team", label: "团队执行者", host: "mbp", origin: { kind: "mention" }, state: "running", since: started,
       ...(steerable && { steers: [{ at: started, who: { kind: "owner" }, text: "先看日志", item: "itm_0", comment: "itm_0.p000002", state: "delivered" }] }) },
@@ -24,6 +25,11 @@ function server(steerable = false) {
   const impl = (async (url: string, init: RequestInit = {}) => {
     if (url === "/v1/projects") return json(200, { projects: [] });
     if (url === "/v1/runs/active") return json(200, { runs: active });
+    if (url.startsWith("/v1/runs/liveness?")) {
+      livenessCalls.push(url);
+      if (liveness === undefined) return json(200, { silent_after_sec: 900, runs: { run_1: { state: "unsupported" } } });
+      return json(200, { silent_after_sec: 900, runs: liveness });
+    }
     if ((init.method ?? "GET") === "POST" && url === "/v1/runs/run_1/stop") {
       posts.push(url);
       active = active.slice(1);
@@ -39,7 +45,7 @@ function server(steerable = false) {
     if (url.startsWith("/v1/usage")) return json(200, { rows: [{ part: "agent", agent: "团队执行者", requests: 2, input_tokens: 1000, output_tokens: 234 }] });
     return json(404, { code: "not_found", why: "no route", next: "x" });
   }) as unknown as typeof fetch;
-  return { impl, posts, steers };
+  return { impl, posts, steers, livenessCalls };
 }
 
 function mount(f: typeof fetch, at: string) {
@@ -111,5 +117,43 @@ describe("执行者详情（/executors/<id>）", () => {
     const recent = within(screen.getByRole("region", { name: "最近的运行" }));
     expect((await recent.findAllByRole("link"))[0]).toHaveAttribute("href", "/runs/run_0");
     await waitFor(() => expect(screen.getByText("1,234")).toBeInTheDocument());
+  });
+});
+
+describe("运行活性与静默提醒（§13.6、界面设计 §9.15）", () => {
+  it("有活性声明时展示最近活动与动作摘要；超阈值以朱砂色提醒且不自动停止", async () => {
+    const activityAt = new Date(Date.now() - 25 * 60000).toISOString();
+    const s = server(true, {
+      run_1: { state: "fresh", last_activity_at: activityAt, last_action: "bash (running): go test ./...", silent: true },
+    });
+    mount(s.impl, "/running");
+    const list = within(await screen.findByRole("list", { name: "正在跑的运行" }));
+    const banner = await list.findByRole("status");
+    expect(banner).toHaveTextContent("已 25m 没有新活动（最近动作可能是长命令）");
+    expect(list.getByText(/最近活动 25m 前 · bash \(running\): go test \.\/\.\.\./)).toBeInTheDocument();
+    expect(list.getByRole("button", { name: "追加要求" })).toBeVisible();
+    expect(list.getByRole("button", { name: "停止" })).toBeVisible();
+    expect(s.posts).toEqual([]);
+  });
+
+  it("探不到活性（unreachable）时行内给柔和提示，页面不报错", async () => {
+    const s = server(false, {
+      run_1: { state: "unreachable" },
+    });
+    mount(s.impl, "/running");
+    const list = within(await screen.findByRole("list", { name: "正在跑的运行" }));
+    expect(await list.findByText("暂时读不到活动状态")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("声明不支持活性（unsupported）时不展示额外文案，切回前台不再重复问", async () => {
+    const s = server(false);
+    mount(s.impl, "/running");
+    const list = within(await screen.findByRole("list", { name: "正在跑的运行" }));
+    await waitFor(() => expect(s.livenessCalls).toHaveLength(1));
+    expect(list.queryByText(/最近活动|暂时读不到活动状态|没有新活动/)).toBeNull();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.livenessCalls).toHaveLength(1);
   });
 });

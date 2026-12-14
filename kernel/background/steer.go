@@ -239,9 +239,21 @@ type Inspector interface {
 // inspectRetry 是回读的重试间隔：刚拉起时执行者那边的会话可能还没登记好（按运行 id 找不到）。
 var inspectRetry = []time.Duration{3 * time.Second, 10 * time.Second, 30 * time.Second, 60 * time.Second}
 
-// readBack 回读这次运行实际用的模型与思考档并记到运行上（出处"执行者回报"，§13.6）。声明没有回读命令时什么都不做；
+// readBack 回读这次运行实际用的模型与思考档并记到运行上（出处"执行者回报"，§13.6）。声明没有模型/思考档回读时什么都不做；
 // 重试用完仍取不到就作罢，界面照旧显示拉起时的生效值或"执行者自带"。回读不判运行成败。
 func (s *Service) readBack(run string) {
+	var hasModelInspect bool
+	if err := s.o.Store.View(context.Background(), func(tx *store.Tx) error {
+		rec, err := proc.Get(tx, run)
+		if err != nil {
+			return err
+		}
+		in := rec.Spec.Inspect
+		hasModelInspect = in != nil && len(in.Command) > 0 && (in.Model != "" || in.Thinking != "")
+		return nil
+	}); err != nil || !hasModelInspect {
+		return
+	}
 	for _, wait := range inspectRetry {
 		time.Sleep(wait)
 		model, thinking, err := s.o.Inspect.Inspect(context.Background(), run)

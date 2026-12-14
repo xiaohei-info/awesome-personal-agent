@@ -6,7 +6,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const err = (status: number, code: string, why: string) => json(status, { code, why, next: "fix it; nothing was saved" });
 
 export const SECTIONS: Record<string, string[]> = {
-  "/v1/settings/policy": ["disturb", "background_run_timeout_sec", "background_persona", "thinking", "channels", "default_executor", "main_executor", "main_session_id", "rule_executor", "main_session_launch"],
+  "/v1/settings/policy": ["disturb", "background_run_timeout_sec", "run_silent_after_sec", "background_persona", "thinking", "channels", "default_executor", "main_executor", "main_session_id", "rule_executor", "main_session_launch"],
   "/v1/settings/allowlists": ["forward_allowlist", "channel_answerers"],
   "/v1/settings/access-limits": ["agent_cards"],
 };
@@ -15,6 +15,7 @@ export function initialDoc(): Record<string, any> {
   return {
     disturb: { routes: { decision: "inject", health: "web" }, merge_window_sec: 1800, quiet_exempt: true, daily_cap: 20, mutes: [] },
     background_run_timeout_sec: 14400,
+    run_silent_after_sec: 900,
     background_persona: false,
     thinking: { background: "medium" },
     channels: {},

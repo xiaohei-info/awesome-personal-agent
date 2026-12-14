@@ -613,3 +613,36 @@ func TestBackgroundRunTimeoutSettingRoute(t *testing.T) {
 		t.Fatalf("timeout after rejected PUT = %d", got.Timeout)
 	}
 }
+
+func TestRunSilentAfterSettingRoute(t *testing.T) {
+	e := setup(t)
+	var got struct {
+		Silent int `json:"run_silent_after_sec"`
+	}
+	rec := e.do("GET", routes[0], "", e.web)
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Silent != kpolicy.DefaultRunSilentAfterSec {
+		t.Fatalf("default silent = %d (%d %s)", got.Silent, rec.Code, rec.Body)
+	}
+	// Update to 10 minutes (600s).
+	if rec := e.do("PUT", routes[0], `{"run_silent_after_sec":600}`, e.web); rec.Code != 200 {
+		t.Fatalf("PUT 600: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do("GET", routes[0], "", e.web)
+	if json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Silent != 600 {
+		t.Fatalf("updated silent = %d", got.Silent)
+	}
+	// Reset to 0 falls back to default (900s).
+	if rec := e.do("PUT", routes[0], `{"run_silent_after_sec":0}`, e.web); rec.Code != 200 {
+		t.Fatalf("PUT 0: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do("GET", routes[0], "", e.web)
+	if json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Silent != kpolicy.DefaultRunSilentAfterSec {
+		t.Fatalf("reset silent = %d, want %d", got.Silent, kpolicy.DefaultRunSilentAfterSec)
+	}
+	// Out-of-range rejected with 400.
+	for _, bad := range []string{"-1", "60", "299", "14401"} {
+		if rec := e.do("PUT", routes[0], `{"run_silent_after_sec":`+bad+`}`, e.web); rec.Code != 400 {
+			t.Fatalf("bad silent %s: got %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+}

@@ -22,6 +22,9 @@ const zh = {
   steers: "追加的要求",
   steerCount: (n: number) => `追加要求 ${n} 条`,
   steerState: { queued: "排队中，开始后递", sending: "正在递", delivered: "已递到", failed: "没递到" } as Record<string, string>,
+  lastActivity: (ago: string) => (ago === "0m" ? "最近活动 刚刚" : `最近活动 ${ago} 前`),
+  silentBanner: (ago: string) => `已 ${ago} 没有新活动（最近动作可能是长命令）`,
+  livenessUnavailable: "暂时读不到活动状态",
 };
 const en: typeof zh = {
   ...common.en,
@@ -43,5 +46,8 @@ const en: typeof zh = {
   steers: "Added instructions",
   steerCount: (n: number) => (n === 1 ? "1 added instruction" : `${n} added instructions`),
   steerState: { queued: "queued; handed over once it starts", sending: "handing over", delivered: "arrived", failed: "did not arrive" },
+  lastActivity: (ago: string) => (ago === "0m" ? "Last activity just now" : `Last activity ${ago} ago`),
+  silentBanner: (ago: string) => `No new activity for ${ago} (the last action may be a long command)`,
+  livenessUnavailable: "Can't read activity right now",
 };
 export const strings: Dict<typeof zh> = { zh, en };

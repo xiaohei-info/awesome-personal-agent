@@ -381,11 +381,28 @@ func setJudge(p *kpolicy.Policy, raw json.RawMessage) error {
 	return nil
 }
 
-// Routes 返回策略设置路由分组，交给 core.Deps.Groups。a 用于删除自写程序渠道时吊销它的密钥。
-func Routes(st *store.Store, a *auth.Auth) core.RouteGroup {
+// Routes 返回策略设置路由分组，交给 core.Deps.Groups。a 用于删除自写程序渠道时吊销它的密钥；
+// 可选的 runSilentAfter 是 config.yaml 里的静默提醒初值（策略未覆盖时回退到它，默认 15 分钟）。
+func Routes(st *store.Store, a *auth.Auth, runSilentAfter ...time.Duration) core.RouteGroup {
+	var silentFallback time.Duration
+	if len(runSilentAfter) > 0 {
+		silentFallback = runSilentAfter[0]
+	}
+	polSecs := append(append([]section(nil), policySections...), section{
+		key: "run_silent_after_sec", group: rules, page: "/settings/agents",
+		get: func(p *kpolicy.Policy) any { return int(p.RunSilentAfter(silentFallback) / time.Second) },
+		set: func(p *kpolicy.Policy, raw json.RawMessage) error {
+			var v int
+			if err := strictDecode(raw, &v); err != nil {
+				return err
+			}
+			p.RunSilentAfterSec = v
+			return nil
+		},
+	})
 	return func(r *core.Router) {
 		for path, secs := range map[string][]section{
-			"/settings/policy":          policySections,
+			"/settings/policy":          polSecs,
 			"/settings/allowlists":      allowlistSections,
 			"/settings/model-endpoints": modelEndpointSections,
 			"/settings/access-limits":   accessLimitSections,

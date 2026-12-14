@@ -10,6 +10,7 @@ import { Onboard } from "./OnboardForm";
 import { AutoAct } from "./AutoAct";
 import { AudienceChoice, SourceScopeTable, useSources, type Scopes } from "../key-scopes/KeyScopes";
 import { RunTimeoutCard } from "./RunTimeout";
+import { RunSilentCard } from "./RunSilent";
 import { BackgroundPersonaCard } from "./BackgroundPersona";
 import { ThinkingCard } from "./Thinking";
 import { PolicyPage, usePolicyDocs } from "../../app/policy-cards";
@@ -79,6 +80,7 @@ function AgentList() {
           <AutoAct pol={pol} save={save} />
           <h2>{t.common}</h2>
           <RunTimeoutCard doc={pol} save={save} />
+          <RunSilentCard doc={pol} save={save} />
           <BackgroundPersonaCard doc={pol} save={save} />
           <ThinkingCard doc={pol} save={save} />
           {data && <Other data={data} list={list} reload={load} onError={setError} secret={secret} onSecret={setSecret} />}

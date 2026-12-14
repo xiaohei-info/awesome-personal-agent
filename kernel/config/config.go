@@ -46,6 +46,8 @@ type Config struct {
 	JudgmentRetention time.Duration
 	// DelegationStallAfter 是委派给执行者的事项多久没有回执就进健康视图（§15.2）。
 	DelegationStallAfter time.Duration
+	// RunSilentAfter is the fallback silence threshold for highlighting possibly stuck runs when policy does not override it (§13.6).
+	RunSilentAfter time.Duration
 	// RunRetryBackoff 是执行者暂时连不上（声明的 exit_codes.unreachable）时的逐次退避：第 n 次连不上后等第 n 项再试，
 	// 用完仍连不上记 interrupted（§7.7、§13.6）。表长即次数上限。
 	RunRetryBackoff []time.Duration
@@ -82,6 +84,7 @@ func Default() Config {
 		BacklogReleasePerDay:   40,
 		JudgmentRetention:      180 * day,
 		DelegationStallAfter:   day,
+		RunSilentAfter:         15 * time.Minute,
 		DispatchCheckInterval:  5 * time.Minute,
 		RunRetryBackoff: []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute,
 			5 * time.Minute, 5 * time.Minute, 5 * time.Minute},
@@ -261,6 +264,15 @@ func apply(c *Config, seen map[string]bool, raw string) error {
 		return err
 	case "delegation_stall_after":
 		return duration(k, v, &c.DelegationStallAfter)
+	case "run_silent_after":
+		var d time.Duration
+		if err := duration(k, v, &d); err != nil {
+			return err
+		}
+		if d < 5*time.Minute || d > 4*time.Hour {
+			return fmt.Errorf("%s must be between 5m and 4h: %q", k, v)
+		}
+		c.RunSilentAfter = d
 	case "dispatch_check_interval":
 		return duration(k, v, &c.DispatchCheckInterval)
 	case "chain_depth_threshold":

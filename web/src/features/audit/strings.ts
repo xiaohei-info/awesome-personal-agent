@@ -93,6 +93,7 @@ const zh = {
     forward_allowlist: "信任的发件人",
     judgment: "自动处理与抽检",
     models_paused: "模型开关",
+    run_silent_after_sec: "运行无新活动提醒",
   } as Record<string, string>,
 };
 
@@ -187,6 +188,7 @@ const en: typeof zh = {
     forward_allowlist: "Trusted senders",
     judgment: "Auto-handling and spot checks",
     models_paused: "Models on/off",
+    run_silent_after_sec: "Run silence warning",
   },
 };
 

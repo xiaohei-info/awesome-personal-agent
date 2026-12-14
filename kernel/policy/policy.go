@@ -260,6 +260,12 @@ const (
 	DefaultBackgroundRunTimeoutSec = 4 * 60 * 60
 	MinBackgroundRunTimeoutSec     = 15 * 60
 	MaxBackgroundRunTimeoutSec     = 24 * 60 * 60
+	// Run silence warning threshold (§13.6): how long a running Agent run may report no new activity
+	// before the Web highlights it (warning only, never auto-stopped). 0 in Policy means unset
+	// and falls back to config.yaml's run_silent_after (default 15 minutes).
+	DefaultRunSilentAfterSec = 15 * 60
+	MinRunSilentAfterSec     = 5 * 60
+	MaxRunSilentAfterSec     = 4 * 60 * 60
 )
 
 // EffectiveLocality 是端点位置的实际取值：未声明按 external（§14.14）。
@@ -365,6 +371,8 @@ type Policy struct {
 	NoteVaults []NoteVault `json:"note_vaults"`
 	// BackgroundRunTimeoutSec 是所有后台运行的统一时限（秒）；旧策略版本没有此键，读作 DefaultBackgroundRunTimeoutSec（4 小时）。
 	BackgroundRunTimeoutSec int `json:"background_run_timeout_sec,omitempty"`
+	// RunSilentAfterSec is the silence warning threshold in seconds; 0 means unset (fall back to config.yaml run_silent_after, default 15m).
+	RunSilentAfterSec int `json:"run_silent_after_sec,omitempty"`
 	// BackgroundPersona 为真时后台运行带上 Agent 平时的人格、记忆与常驻说明；默认关，关着时拉起命令追加声明的
 	// headless.no_persona 标志（§13.6）。旧策略版本没有此键，读作关。
 	BackgroundPersona bool `json:"background_persona"`
@@ -392,6 +400,18 @@ func (t Thinking) Effective() Thinking {
 // BackgroundRunTimeout 返回生效的后台运行时限；未设置时取 DefaultBackgroundRunTimeoutSec（4 小时）。
 func (p Policy) BackgroundRunTimeout() time.Duration {
 	return time.Duration(cmp.Or(p.BackgroundRunTimeoutSec, DefaultBackgroundRunTimeoutSec)) * time.Second
+}
+
+// RunSilentAfter returns the effective silence threshold: the policy override when set,
+// otherwise the run configuration fallback (defaulting to DefaultRunSilentAfterSec).
+func (p Policy) RunSilentAfter(fallback time.Duration) time.Duration {
+	if p.RunSilentAfterSec > 0 {
+		return time.Duration(p.RunSilentAfterSec) * time.Second
+	}
+	if fallback > 0 {
+		return fallback
+	}
+	return time.Duration(DefaultRunSilentAfterSec) * time.Second
 }
 
 // NoteVault 是一个已登记的笔记库。OpenURL 的占位符 {vault}（库名）与 {path}（库内相对路径）渲染时各自做 URL 编码；
@@ -556,6 +576,9 @@ func normalize(p Policy) (Policy, error) {
 	}
 	if p.BackgroundRunTimeoutSec < MinBackgroundRunTimeoutSec || p.BackgroundRunTimeoutSec > MaxBackgroundRunTimeoutSec {
 		return p, invalid("background_run_timeout_sec %d: use %d to %d (0.25h to 24h)", p.BackgroundRunTimeoutSec, MinBackgroundRunTimeoutSec, MaxBackgroundRunTimeoutSec)
+	}
+	if p.RunSilentAfterSec != 0 && (p.RunSilentAfterSec < MinRunSilentAfterSec || p.RunSilentAfterSec > MaxRunSilentAfterSec) {
+		return p, invalid("run_silent_after_sec %d: use %d to %d (5m to 4h), or 0 for the default", p.RunSilentAfterSec, MinRunSilentAfterSec, MaxRunSilentAfterSec)
 	}
 	if e := p.Thinking.Background; !oneOf(e, "", ThinkingOff, "low", "medium", "high") {
 		return p, invalid("thinking %q: use off, low, medium or high", e)
@@ -1006,7 +1029,7 @@ func StoredRaw(tx *store.Tx, keys ...string) (map[string]json.RawMessage, error)
 
 // RulesSections 是策略里属于"改日常规则与提醒"的顶层段（§14.3）：权限卡开放这一组的 Agent 可改，规矩改动清单列出并可撤回。
 // 其余段属别的组或只有本人。设置路由的段表与它一致（api/settings/policy）。
-var RulesSections = []string{"background_run_timeout_sec", "channels", "disturb", "forward_allowlist", "judgment", "limits", "models_paused"}
+var RulesSections = []string{"background_run_timeout_sec", "channels", "disturb", "forward_allowlist", "judgment", "limits", "models_paused", "run_silent_after_sec"}
 
 // At 读第 v 版策略（存储原文，不按模型暂停改写）；没有这一版返回 not_found。
 func At(tx *store.Tx, v int) (Policy, error) {

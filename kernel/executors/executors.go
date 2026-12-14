@@ -403,11 +403,14 @@ type Cancel struct {
 	ExecutorArgs []string `json:"executor_args,omitempty"`
 }
 
-// Inspect 是回读命令：命令与执行者参数同 Cancel，另有 stdout 里模型与思考档的字段路径（至少一项）。
+// Inspect is the readback/probe command: command and executor args like Cancel, plus $.field paths in stdout JSON
+// for model, thinking, last_activity_at, and optional last_action (at least one of model, thinking, last_activity_at).
 type Inspect struct {
 	Cancel
-	Model    string `json:"model,omitempty"`
-	Thinking string `json:"thinking,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Thinking       string `json:"thinking,omitempty"`
+	LastActivityAt string `json:"last_activity_at,omitempty"`
+	LastAction     string `json:"last_action,omitempty"`
 }
 
 // Declaration 是 `apa declare` 提交或主机配置文件登记的整份声明。
@@ -742,8 +745,13 @@ func (h *Headless) validate() error {
 				return err
 			}
 		}
-		if i.Model == "" && i.Thinking == "" || i.Model != "" && !validJSONPath(i.Model) || i.Thinking != "" && !validJSONPath(i.Thinking) {
-			return invalid("headless.inspect needs model and/or thinking as $.field paths")
+		if i.Model == "" && i.Thinking == "" && i.LastActivityAt == "" {
+			return invalid("headless.inspect needs at least one of model, thinking, last_activity_at as $.field paths")
+		}
+		for _, p := range []string{i.Model, i.Thinking, i.LastActivityAt, i.LastAction} {
+			if p != "" && !validJSONPath(p) {
+				return invalid("headless.inspect paths must be $.field paths")
+			}
 		}
 	}
 	for _, a := range h.RemoteArgs {

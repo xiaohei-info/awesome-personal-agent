@@ -446,8 +446,17 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"inspect without paths": mod(func(d *Declaration) {
 			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}}
 		}),
+		"inspect only last_action": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}, LastAction: "$.LastAction"}
+		}),
 		"inspect bad path": mod(func(d *Declaration) {
 			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}, Model: "Model"}
+		}),
+		"inspect bad liveness path": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}, LastActivityAt: "UpdatedAt"}
+		}),
+		"inspect bad action path": mod(func(d *Declaration) {
+			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{run_id}"}}, LastActivityAt: "$.UpdatedAt", LastAction: "Action"}
 		}),
 		"inspect bad placeholder": mod(func(d *Declaration) {
 			d.Headless.Inspect = &Inspect{Cancel: Cancel{Command: []string{"ls", "{prompt}"}}, Model: "$.Model"}
