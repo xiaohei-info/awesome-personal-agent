@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { EmptyState, ErrorBoundary, FilterTags, LongText, MarkdownInline, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
+import { ConfirmDialog, EmptyState, ErrorBoundary, FilterTags, LongText, MarkdownInline, PeekPanel, SelectionBar, Skeleton, usePeek } from "../../app/ui";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PageReminder, ProposalsMin } from "../settings-notify/Reminder";
 import { ApiError, type ApiClient } from "../../app/api";
@@ -158,10 +158,58 @@ function ProposalTime({ item, onSaved }: { item: Proposal; onSaved: () => Promis
   );
 }
 
+/** 单条接受前的排期确认：回显建议已有的截止、计划日期与时段，可改可不填；有改动时先 PATCH（带 If-Match，与就地改时间同一口径）再接受，PATCH 失败留在框里不接受。 */
+function AcceptDialog({ item, project, onCancel, onAccept }: { item: Proposal; project: string; onCancel: () => void; onAccept: () => Promise<void> }) {
+  const t = useT(strings);
+  const { api } = useSession();
+  const { utc_offset: offset } = useHostClock(api);
+  const [f, setF] = useState(() => timeForm(item, offset));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const v = slotValue(f.date, f);
+  const submit = async () => {
+    if (busy || v.bad) return;
+    setBusy(true);
+    setErr(null);
+    const was = timeForm(item, offset);
+    const body: Record<string, unknown> = {};
+    const deadline = f.dueDate ? deadlineValue(f.dueDate, f.dueTimed ? f.dueTime : null, offset) : null;
+    if (f.dueDate !== was.dueDate || f.dueTimed !== was.dueTimed || (f.dueTimed && f.dueTime !== was.dueTime)) body.deadline = deadline;
+    if (f.date !== was.date) body.planned_for = f.date || null;
+    if (f.date && (f.date !== was.date || v.slot !== (item.planned_slot ?? null))) body.planned_slot = v.slot; // 清日期时内核一起清时段
+    try {
+      if (Object.keys(body).length) await api.patch("/items/" + encodeURIComponent(item.id), { ...body, reason: t.timeReason }, item.version ? { "If-Match": String(item.version) } : undefined);
+    } catch (e) {
+      setErr(e);
+      setBusy(false);
+      return;
+    }
+    await onAccept();
+  };
+  return (
+    <ConfirmDialog role="dialog" title={t.acceptDialogTitle(item.title)} action={t.confirmAcceptOne} onCancel={() => !busy && onCancel()} onConfirm={() => void submit()}>
+      <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <p className="sub">{t.acceptDialogWhy}</p>
+        <p className="meta">{t.targetProjectField} {project}</p>
+        <fieldset disabled={busy}>
+          <legend>{t.due}</legend>
+          <label>{t.due} <input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} /></label>
+          {f.dueDate && <label><input type="checkbox" checked={f.dueTimed} onChange={(e) => setF({ ...f, dueTimed: e.target.checked })} /> {t.dueTimed}</label>}
+          {f.dueDate && f.dueTimed && <label>{t.dueTime} <input type="time" step={60} value={f.dueTime} onChange={(e) => setF({ ...f, dueTime: e.target.value })} /></label>}
+        </fieldset>
+        <label>{t.plannedDay} <input type="date" disabled={busy} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+        <SlotFields date={f.date} timed={f.timed} start={f.start} end={f.end} bad={v.bad} onChange={(p) => setF({ ...f, ...p })} />
+        {err != null && <ErrorNote error={err} />}
+      </form>
+    </ConfirmDialog>
+  );
+}
+
 function Card({ item, failure, rejection, candidates, onAct, onSaved, checked, onCheck, onPeek }: { item: Proposal; failure?: unknown; rejection?: Rejection; candidates: () => Promise<Proposal[]>; onAct: (id: string, action: Action, body: object) => Promise<void>; onSaved: () => Promise<void>; checked?: boolean; onCheck?: (on: boolean) => void; onPeek?: () => void }) {
   const t = useT(strings);
   const narrow = useNarrow();
   const [mode, setMode] = useState<"dismiss" | "attach" | "project" | null>(null);
+  const [accepting, setAccepting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [targets, setTargets] = useState<Proposal[] | null>(null);
@@ -303,8 +351,9 @@ function Card({ item, failure, rejection, candidates, onAct, onSaved, checked, o
       {p && <MergedSources item={item} onSplit={(event) => act("split", { event })} onUnmerge={(member) => actOn(member, "unmerge", {})} />}
       {item.kind === "interest" && !!item.spec?.evidence?.length && <Evidence ids={item.spec.evidence} />}
       <RejectionNote rejection={rejection} what="handle" />
+      {accepting && <AcceptDialog item={item} project={targetProjectName} onCancel={() => setAccepting(false)} onAccept={async () => { setAccepting(false); await act("accept", {}); }} />}
       <div className="actions card-actions">
-        <button disabled={busy} onClick={() => act("accept", {})}>{t.do.accept}</button>
+        <button disabled={busy} onClick={() => setAccepting(true)}>{t.do.accept}</button>
         <button disabled={busy} onClick={() => setMode(mode === "dismiss" ? null : "dismiss")}>{t.do.dismiss}</button>
         {narrow ? (
           <span className="row-more" ref={moreWrapRef}>

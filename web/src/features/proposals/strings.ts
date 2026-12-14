@@ -158,6 +158,9 @@ const zh = {
   editTime: "改时间",
   saveTime: "保存时间",
   timeSaved: "时间已保存",
+  acceptDialogTitle: (title: string) => `接受「${title}」`,
+  acceptDialogWhy: "接受前确认排期；不填日期也可以直接接受。",
+  confirmAcceptOne: "确认接受",
 };
 
 const en: typeof zh = {
@@ -317,6 +320,9 @@ const en: typeof zh = {
   editTime: "Edit times",
   saveTime: "Save times",
   timeSaved: "Times saved",
+  acceptDialogTitle: (title) => `Accept "${title}"`,
+  acceptDialogWhy: "Confirm the schedule before accepting; you can accept without a date.",
+  confirmAcceptOne: "Confirm accept",
 };
 
 export const strings: Dict<typeof zh> = { zh, en };

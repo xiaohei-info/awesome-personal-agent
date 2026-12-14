@@ -109,10 +109,51 @@ describe("建议流页（flow-proposal-triage）", () => {
     mount(s.impl);
     const card = (await screen.findByText("建议 a")).closest("article")!;
     await userEvent.click(within(card).getByRole("button", { name: "接受" }));
+    await userEvent.click(within(card).getByRole("button", { name: "确认接受" }));
     await screen.findByText("建议 b");
     expect(screen.queryByText("建议 a")).not.toBeInTheDocument();
     const w = s.calls.find((c) => c.method === "POST" && c.path === "/v1/items/a/accept")!;
     expect(w.csrf).toBe("tok-1");
+  });
+
+  it("点接受先弹排期框：回显已有排期；填日期后先 PATCH（If-Match）再接受；取消不接受", async () => {
+    const s = server([prop("a", { version: 3, planned_for: "2026-12-03" }), prop("b")]);
+    mount(s.impl);
+    const card = (await screen.findByText("建议 a")).closest("article")!;
+    await userEvent.click(within(card).getByRole("button", { name: "接受" }));
+    const dlg = within(card).getByRole("dialog");
+    expect(within(dlg).getByLabelText("计划日期")).toHaveValue("2026-12-03");
+    await userEvent.click(within(dlg).getByRole("button", { name: "取消" }));
+    expect(within(card).queryByRole("dialog")).not.toBeInTheDocument();
+    expect(s.calls.some((c) => c.path.endsWith("/accept") || c.method === "PATCH")).toBe(false);
+
+    await userEvent.click(within(card).getByRole("button", { name: "接受" }));
+    const date = within(within(card).getByRole("dialog")).getByLabelText("计划日期");
+    await userEvent.clear(date);
+    await userEvent.type(date, "2026-12-09");
+    await userEvent.click(within(card).getByRole("button", { name: "确认接受" }));
+    await waitFor(() => expect(screen.queryByText("建议 a")).not.toBeInTheDocument());
+    const i = s.calls.findIndex((c) => c.method === "PATCH");
+    expect(s.calls[i]).toMatchObject({ path: "/v1/items/a", ifMatch: "3", body: { planned_for: "2026-12-09" } });
+    expect(s.calls.findIndex((c) => c.path === "/v1/items/a/accept")).toBeGreaterThan(i);
+  });
+
+  it("接受弹窗里不填排期直接确认：只接受不 PATCH；PATCH 失败则留在框里不接受", async () => {
+    const s = server([prop("a", { version: 1 }), prop("b", { version: 1 })], (url, body) => (url === "/v1/items/b" && body ? json(409, { code: "conflict", why: "stale version", next: "x" }) : undefined));
+    mount(s.impl);
+    const b = (await screen.findByText("建议 b")).closest("article")!;
+    await userEvent.click(within(b).getByRole("button", { name: "接受" }));
+    await userEvent.type(within(b).getByLabelText("计划日期"), "2026-12-09");
+    await userEvent.click(within(b).getByRole("button", { name: "确认接受" }));
+    expect(await within(b).findByText(/内容已被改动（stale version）/)).toBeInTheDocument();
+    expect(within(b).getByRole("dialog")).toBeInTheDocument();
+    expect(s.calls.some((c) => c.path === "/v1/items/b/accept")).toBe(false);
+
+    const a = screen.getByText("建议 a").closest("article")!;
+    await userEvent.click(within(a).getByRole("button", { name: "接受" }));
+    await userEvent.click(within(a).getByRole("button", { name: "确认接受" }));
+    await waitFor(() => expect(s.calls.some((c) => c.path === "/v1/items/a/accept")).toBe(true));
+    expect(s.calls.some((c) => c.method === "PATCH" && c.path === "/v1/items/a")).toBe(false);
   });
 
   it("单条操作失败：提示出现在这张卡片里并获得焦点（403/404/409），确认框还在、可以重试", async () => {
@@ -142,6 +183,7 @@ describe("建议流页（flow-proposal-triage）", () => {
     mount(s.impl);
     const card = (await screen.findByText("建议 a")).closest("article")!;
     await userEvent.click(within(card).getByRole("button", { name: "接受" }));
+    await userEvent.click(within(card).getByRole("button", { name: "确认接受" }));
     await waitFor(() => expect(screen.queryByText("建议 a")).not.toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent("already handled");
   });
@@ -175,6 +217,7 @@ describe("建议流页（flow-proposal-triage）", () => {
     mount(s.impl);
     const card = (await screen.findByText("建议 a")).closest("article")!;
     await userEvent.click(within(card).getByRole("button", { name: "接受" }));
+    await userEvent.click(within(card).getByRole("button", { name: "确认接受" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("not a pending proposal");
     expect(s.calls.filter((c) => c.path === "/v1/items?phase=proposed").length).toBeGreaterThan(1);
   });
@@ -933,6 +976,7 @@ describe("整合出来的那条能看到从哪几条合来（§9.3）", () => {
     await userEvent.selectOptions(pick, "prj_apa");
     await waitFor(() => expect(patches).toEqual([{ path: "/v1/items/p1", body: { project: "prj_apa", reason: "在建议页调整归属项目" }, ifMatch: "3" }]));
     await userEvent.click(within(card).getByRole("button", { name: "接受" }));
+    await userEvent.click(within(card).getByRole("button", { name: "确认接受" }));
     expect(await screen.findByText("建议都处理完了")).toBeInTheDocument();
   });
 });
