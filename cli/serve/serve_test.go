@@ -832,14 +832,14 @@ echo '{"cursor":"c1"}'
 		}
 		return fmt.Sprint(n)
 	}
-	if got := countPacks(); got != "map[brief:2 review:1 routine:1]" {
-		t.Fatalf("instances = %s, want the two defaults plus the two created here", got)
+	if got := countPacks(); got != "map[brief:2 review:1 review-eval:1 routine:1]" {
+		t.Fatalf("instances = %s, want the three defaults plus the two created here", got)
 	}
 	stop()
 
 	addr, stop = start(t, home)
 	s = webLogin(t, addr)
-	if got := countPacks(); got != "map[brief:2 review:1 routine:1]" { // 默认安排只建一次
+	if got := countPacks(); got != "map[brief:2 review:1 review-eval:1 routine:1]" { // 默认安排只建一次
 		t.Fatalf("instances after restart = %s", got)
 	}
 	if code, body := s.do("GET", "/sources/src_host", ""); code != 200 || !strings.Contains(body, script) {

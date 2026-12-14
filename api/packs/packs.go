@@ -11,6 +11,7 @@
 package packs
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/task"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
@@ -35,16 +37,22 @@ type Packs interface {
 	Source(name string) (kp.Source, bool)
 }
 
+// Replayer launches a read-only review-eval replay check (task.Service satisfies it); nil leaves the route answering 409.
+type Replayer interface {
+	Replay(ctx context.Context, in task.ReplayIn) (task.ReplayOut, error)
+}
+
 type api struct {
 	st   *store.Store
 	x    *command.Executor
 	ps   Packs
 	host string // APA 主机名：实例预览判执行者在不在本机
+	rp   Replayer
 }
 
 // Routes 返回路由分组；x 须已登记 instances 与 rules 命令。经 core.Deps.Groups 挂载。
-func Routes(st *store.Store, x *command.Executor, ps Packs, host string) core.RouteGroup {
-	a := &api{st, x, ps, host}
+func Routes(st *store.Store, x *command.Executor, ps Packs, host string, rp Replayer) core.RouteGroup {
+	a := &api{st, x, ps, host, rp}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "GET", Path: "/packs", Handler: readable(a.packs)})
 		r.Handle(core.Route{Method: "GET", Path: "/packs/{pack}/prompts/{name}", Handler: readable(a.prompt)})
@@ -52,6 +60,7 @@ func Routes(st *store.Store, x *command.Executor, ps Packs, host string) core.Ro
 		r.Handle(core.Route{Method: "POST", Path: "/instances", Handler: a.createInstance})
 		r.Handle(core.Route{Method: "PATCH", Path: "/instances/{id}", Handler: a.patchInstance})
 		r.Handle(core.Route{Method: "POST", Path: "/instances/{id}/run", Handler: a.runInstance})
+		r.Handle(core.Route{Method: "POST", Path: "/review-eval/replay", Handler: a.replay})
 		r.Handle(core.Route{Method: "GET", Path: "/rules", Handler: readable(a.listRules)})
 		r.Handle(core.Route{Method: "PATCH", Path: "/rules/{id}/mode", Handler: a.setMode})
 	}
@@ -272,6 +281,31 @@ func (a *api) runInstance(w http.ResponseWriter, r *http.Request, p *core.Princi
 		return err
 	}
 	return a.reply(w, r, http.StatusAccepted, id)
+}
+
+// replay launches one read-only replay check of review changes (POST /review-eval/replay): same tier as instance.run
+// (Change everyday rules and reminders). Body {project, executor?, limit?, clean?}; the run writes only the one-time brief item.
+func (a *api) replay(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	if _, err := core.Authorize(a.st, r, p, authz.GroupRules, "/briefs/schedule", "review_eval_replay"); err != nil {
+		return err
+	}
+	if a.rp == nil {
+		return domain.NewError(domain.CodeConflict, "the task runner is not attached", "check service configuration")
+	}
+	var in struct {
+		Project  string `json:"project"`
+		Executor string `json:"executor"`
+		Limit    int    `json:"limit"`
+		Clean    int    `json:"clean"`
+	}
+	if err := core.DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	out, err := a.rp.Replay(r.Context(), task.ReplayIn{Project: in.Project, Executor: in.Executor, Limit: in.Limit, Clean: in.Clean})
+	if err != nil {
+		return err
+	}
+	return core.WriteJSON(w, http.StatusAccepted, out)
 }
 
 // reply 把命令结果指向的实例读回并渲染。

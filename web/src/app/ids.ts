@@ -206,11 +206,11 @@ export const EVENT_INTERNAL = [
 /** 材料 kind（内置写入策略见 kernel/policy/policy.go Default） */
 export const MATERIAL_KIND = ["minutes", "reference", "worknote", "requirement", "design", "guideline"] as const;
 /** 内置能力包：packs/ 下各目录 */
-export const PACK = ["brief", "review", "routine", "flow", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "feed"] as const;
+export const PACK = ["brief", "review", "routine", "flow", "follow-up", "decision-card", "background-run", "guideline-draft", "agents-md", "inbound-triage", "feed", "review-eval"] as const;
 /** 内置规则，按 包名/规则 id：packs/<包名>/pack.yaml */
 export const BUILTIN_RULE = [
   "follow-up/follow-up-interval", "follow-up/stale-check", "brief/scheduled-brief", "review/scheduled-review",
-  "routine/scheduled-routine", "guideline-draft/guideline-check", "feed/scheduled-feed",
+  "routine/scheduled-routine", "guideline-draft/guideline-check", "feed/scheduled-feed", "review-eval/scheduled-review-eval",
 ] as const;
 /** 视图字段（附录 C.8，packs/<包名>/views） */
 export const VIEW_FIELD = ["title", "project", "created_at", "updated_at", "phase", "summary", "tag", "tags", "deadline", "planned_for", "priority", "spec.period", "spec.result"] as const;

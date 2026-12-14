@@ -51,6 +51,8 @@ func wants(declared []string) func(string) bool {
 type window struct {
 	Since time.Time `json:"since"`
 	Until time.Time `json:"until"`
+	// LastSeq is the event-log cursor of a review-eval brief (revieweval.go); other briefs leave it zero.
+	LastSeq int64 `json:"last_seq,omitempty"`
 }
 
 // briefPlan 是一份简报取材所需的实例信息。时区以实例定时的 CRON_TZ 为准，没有时取本机时区（与调度器解释 cron 同源）；
@@ -471,7 +473,7 @@ func contextSection(tx *store.Tx, srcs []domain.Source, p briefPlan, w window, n
 		}
 		cov = append(cov, c)
 	}
-	ctx := map[string]any{"now": p.at(now), "timezone": zoneName(p.loc, now), "window": window{p.at(w.Since), p.at(w.Until)},
+	ctx := map[string]any{"now": p.at(now), "timezone": zoneName(p.loc, now), "window": window{Since: p.at(w.Since), Until: p.at(w.Until)},
 		"period_start": p.at(p.first), "projects": scoped, "sources": cov}
 	_, off := now.In(p.loc).Zone()
 	if _, host := now.In(time.Local).Zone(); off != host {
@@ -951,6 +953,9 @@ func (s *Service) keepWindow(ctx context.Context, it domain.Item, w window) (dom
 	}
 	m["since"], _ = json.Marshal(w.Since)
 	m["until"], _ = json.Marshal(w.Until)
+	if w.LastSeq > 0 {
+		m["last_seq"], _ = json.Marshal(w.LastSeq)
+	}
 	spec, _ := json.Marshal(m)
 	in, _ := json.Marshal(map[string]any{"id": it.ID, "spec": json.RawMessage(spec), "reason": "brief window kept"})
 	if _, err := s.o.Exec.Do(ctx, command.Request{Identity: system, Command: "item.update", Input: in}); err != nil {

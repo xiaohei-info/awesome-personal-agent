@@ -320,6 +320,24 @@ func TestSeedDefaultsOnce(t *testing.T) {
 		}
 	})
 
+	// A default seeded Disabled is visible but off, has no timer, and a second start leaves it as it is (the owner may enable it).
+	t.Run("disabled default", func(t *testing.T) {
+		e := newEnv(t, "")
+		ds := []instances.Default{{Pack: "review-eval", Params: json.RawMessage(`{"schedule":"0 10 1,15 * *"}`), Disabled: true}}
+		for range 2 {
+			if err := instances.Seed(bg, e.x, e.st, e.ld, "owner", ds); err != nil {
+				t.Fatal(err)
+			}
+		}
+		l := list(e)
+		if len(l) != 1 || l[0].Pack != "review-eval" || l[0].Enabled {
+			t.Fatalf("instances = %+v", l)
+		}
+		if n, err := e.timers(); n != 0 {
+			t.Fatalf("timers = %d %v", n, err)
+		}
+	})
+
 	t.Run("upgrade with an own brief", func(t *testing.T) {
 		e := newEnv(t, "")
 		if _, err := e.do("instance.create", map[string]any{"pack": "brief", "params": json.RawMessage(`{"schedule":"0 7 * * *"}`)}); err != nil {

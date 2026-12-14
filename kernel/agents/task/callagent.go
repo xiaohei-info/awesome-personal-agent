@@ -210,6 +210,25 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 		}
 		win = &b.w
 		mats = append(mats, b.mats...)
+		if want(reviewEvalMaterial) && c.Instance != nil { // the aggregate since the previous valid brief; its cursor goes into this brief's spec
+			var d reviewEvalData
+			if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+				cur, err := reviewEvalCursor(tx, c.Instance.ID, fields)
+				if err != nil {
+					return err
+				}
+				d, err = reviewEvalScan(tx, cur, reviewEvalScope(c.Instance.Params))
+				return err
+			}); err != nil {
+				return err
+			}
+			body, err := json.Marshal(d)
+			if err != nil {
+				return err
+			}
+			mats = append(mats, Material{Name: reviewEvalMaterial, Body: string(body)})
+			win.LastSeq = d.LastSeq
+		}
 		if want(feedBriefMaterial) { // titles and links of feed articles completed in this window (§7.3)
 			fm, err := s.feedSection(ctx, b.w, p)
 			if err != nil {
@@ -235,7 +254,7 @@ func (s *Service) callTask(ctx context.Context, c rules.Call, pack, tmpl string)
 			digest = append(digest, d.Event)
 		}
 		if c.Bound {
-			if _, err := c.Do("item.update", map[string]any{"id": c.Item.ID, "spec": b.w, "reason": "rule " + c.Rule + ": brief window"}); err != nil {
+			if _, err := c.Do("item.update", map[string]any{"id": c.Item.ID, "spec": win, "reason": "rule " + c.Rule + ": brief window"}); err != nil {
 				return err
 			}
 		}

@@ -40,6 +40,7 @@ func TestFactoryDeliveryIsTheDesignedFactoryColumn(t *testing.T) {
 		RowTaskFailed + "brief": mainElse(AgentNextChat), RowTaskFailed + "review": mainElse(AgentNextChat),
 		RowTaskFailed + "routine": nextChat, RowTaskFailed + TaskOther: nextChat,
 		RowTaskResult + "feed": off, RowTaskFailed + "feed": nextChat, // W30: feed editions are published silently
+		RowTaskResult + "review-eval": nextChat, RowTaskFailed + "review-eval": nextChat, // review evaluation: not pushed to the main session
 		RowHealth: off, RowSourceResult: mainElse(AgentNextChat),
 		RowDelegationResult: {Agent: AgentMain, User: UserDefault, Else: AgentNextChat},
 	})}
@@ -70,6 +71,7 @@ func TestDeriveOnlineShapeIsTheMigrationColumn(t *testing.T) {
 		RowTaskFailed + "brief": mainElse(UserDefault), RowTaskFailed + "review": mainElse(UserDefault),
 		RowTaskFailed + "routine": toDef, RowTaskFailed + TaskOther: toDef,
 		RowTaskResult + "feed": off, RowTaskFailed + "feed": toDef,
+		RowTaskResult + "review-eval": nextChat, RowTaskFailed + "review-eval": toDef,
 		RowHealth: off, RowSourceResult: mainElse(AgentNextChat),
 		RowDelegationResult: {Agent: AgentMain, User: UserDefault, Else: AgentNextChat},
 	})}

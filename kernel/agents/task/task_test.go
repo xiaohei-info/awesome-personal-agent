@@ -217,6 +217,9 @@ func setup(t *testing.T) *env {
 		"tk/prompts/judged.md":                               {Data: []byte(judgeMD)},
 		"background-run/pack.yaml":                           builtin("background-run/pack.yaml"),
 		"feed/pack.yaml":                                     builtin("feed/pack.yaml"),
+		"review-eval/pack.yaml":                              builtin("review-eval/pack.yaml"),
+		"review-eval/prompts/write-review-eval.md":           builtin("review-eval/prompts/write-review-eval.md"),
+		"review-eval/prompts/replay-eval.md":                 builtin("review-eval/prompts/replay-eval.md"),
 		"feed/prompts/write-feed.md":                         builtin("feed/prompts/write-feed.md"),
 		"background-run/prompts/run-task-remote-schedule.md": builtin("background-run/prompts/run-task-remote-schedule.md"),
 	}, Kinds: items.NewKinds()})

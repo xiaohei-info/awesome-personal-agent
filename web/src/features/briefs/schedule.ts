@@ -13,6 +13,14 @@ export function toCron(days: Days, time: string, zone: string): string {
 
 const SIMPLE = /^(?:CRON_TZ=(\S+) )?(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/;
 
+const BIWEEKLY = /^(?:CRON_TZ=(\S+) )?0 10 1,15 \* \*$/;
+
+/** 评审评测复盘的默认双周节拍（每月 1、15 日 10:00）；读回时区，非该写法返回 null。 */
+export function parseBiweekly(s: string): { zone: string } | null {
+  const m = BIWEEKLY.exec(s.trim());
+  return m ? { zone: m[1] ?? "" } : null;
+}
+
 /** 读回本页生成的那种写法，以及开箱默认安排那种不带时区（按 APA 主机时区）的写法，此时 zone 为空；写法更复杂时返回 null。 */
 export function parseCron(s: string): { days: Days; time: string; zone: string } | null {
   const m = SIMPLE.exec(s.trim());

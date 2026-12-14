@@ -22,6 +22,7 @@ import (
 func init() {
 	client.Register("pack", packUsage, runPack)
 	client.Register("instance", instanceUsage, runInstance)
+	client.Register("review-eval", reviewEvalUsage, runReviewEval)
 }
 
 func usage(why, next string) error { return domain.NewError(domain.CodeInvalidRequest, why, next) }
@@ -30,6 +31,30 @@ const (
 	packUsage     = "usage: apa pack list | validate <dir>"
 	instanceUsage = "usage: apa instance list | add <pack> --param k=v [--param k=v]... [--project P] [--disabled] | update <id> --param k=v [--param k=v]... | enable <id> | disable <id>"
 )
+
+const reviewEvalUsage = "usage: apa review-eval replay --project <id> [--executor <id>] [--limit 5] [--clean 3]"
+
+// runReviewEval is `apa review-eval replay`: a thin client of POST /review-eval/replay, a read-only replay check
+// that writes only one one-time brief item (main document §7.3).
+func runReviewEval(c *client.Ctx, args []string) error {
+	if len(args) == 0 || args[0] != "replay" {
+		return usage("unknown or missing review-eval subcommand", reviewEvalUsage)
+	}
+	fs := flag.NewFlagSet("review-eval replay", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	project := fs.String("project", "", "")
+	executor := fs.String("executor", "", "")
+	limit := fs.Int("limit", 5, "")
+	clean := fs.Int("clean", 3, "")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *project == "" {
+		return usage("replay needs --project and takes no other arguments", reviewEvalUsage)
+	}
+	body := map[string]any{"project": *project, "limit": *limit, "clean": *clean}
+	if *executor != "" {
+		body["executor"] = *executor
+	}
+	return call(c, "POST", "/review-eval/replay", body)
+}
 
 func runPack(c *client.Ctx, args []string) error {
 	if len(args) == 0 {

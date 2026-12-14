@@ -23,7 +23,7 @@ import type { Brief } from "./BriefBody";
 // 简报与复盘开箱各有一个默认安排（§7.3），每个实例一张卡；例行任务由本人自己建。
 interface Pack { name: string; default_instruction?: string }
 
-const BRIEF_PACKS = ["brief", "review"]; // 产出 brief 事项的内置包
+const BRIEF_PACKS = ["brief", "review", "review-eval"]; // 产出 brief 事项的内置包
 const ROUTINE = "routine"; // 例行任务：结果也进本页（§13.5）
 
 /** 已有安排时「再安排一个」收起；一个都没有时直接展开表单。 */

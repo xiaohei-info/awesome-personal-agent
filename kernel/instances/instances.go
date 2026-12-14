@@ -298,7 +298,6 @@ func Register(x *command.Executor, p Packs) error {
 	return nil
 }
 
-
 func existing(tx *store.Tx, id string) (authz.Object, error) {
 	if id == "" {
 		return authz.Object{}, invalid("instance id is required")
@@ -519,6 +518,8 @@ func (s *svc) run() command.Spec {
 type Default struct {
 	Pack   string
 	Params json.RawMessage
+	// Disabled seeds the instance visible but off; the owner switches it on (applied once, never overwritten).
+	Disabled bool
 }
 
 // Seed 在启动时补建默认安排：某个包从没有过 instance.created 记录（本人自己建过、或已经补建过都算）时才建，
@@ -548,7 +549,11 @@ func Seed(ctx context.Context, x *command.Executor, st *store.Store, p Packs, ow
 		if _, ok := p.Get(d.Pack); !ok || seen[d.Pack] {
 			continue
 		}
-		raw, err := json.Marshal(map[string]any{"pack": d.Pack, "params": d.Params})
+		in := map[string]any{"pack": d.Pack, "params": d.Params}
+		if d.Disabled {
+			in["enabled"] = false
+		}
+		raw, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}

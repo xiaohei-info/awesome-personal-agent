@@ -1,0 +1,22 @@
+name: review-eval
+version: 1.0.0
+description: "Review evaluation and retrospective, twice a month - sums up review false positives, acceptance and misses and writes a brief item; only proposes revisions of review_focus and review_eval (to be confirmed) and project automation drafts, and never creates items"
+material_kinds:
+  - {name: review_eval, title: Review evaluation set, write_policy: proposed}
+instance_params:
+  type: object
+  required: [schedule]
+  properties:
+    executor: {type: string}
+    schedule: {type: string}
+    projects: {type: array, items: {type: string}}
+    instruction: {type: string}
+clock_rules:
+  - id: scheduled-review-eval
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: brief
+      - action: call_agent
+        prompt: write-review-eval

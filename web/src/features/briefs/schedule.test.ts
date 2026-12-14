@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCron, toCron } from "./schedule";
+import { parseBiweekly, parseCron, toCron } from "./schedule";
 
 describe("简报定时的生成与读回", () => {
   it("哪几天 + 几点 → 带时区的 5 段 cron，读回得到同样的选择", () => {
@@ -16,5 +16,14 @@ describe("简报定时的生成与读回", () => {
 
   it("更复杂的写法不读回", () => {
     for (const s of ["CRON_TZ=UTC */5 * * * *", "CRON_TZ=UTC 0 8 1 * *", "24h", "CRON_TZ=UTC 0 25 * * *"]) expect(parseCron(s)).toBeNull();
+  });
+});
+
+describe("评审评测复盘的双周节拍", () => {
+  it("识别每月 1、15 日 10:00，带或不带时区；不当作普通 cron 读回", () => {
+    expect(parseBiweekly("0 10 1,15 * *")).toEqual({ zone: "" });
+    expect(parseBiweekly("CRON_TZ=UTC 0 10 1,15 * *")).toEqual({ zone: "UTC" });
+    expect(parseBiweekly("0 10 1 * *")).toBeNull();
+    expect(parseCron("0 10 1,15 * *")).toBeNull();
   });
 });

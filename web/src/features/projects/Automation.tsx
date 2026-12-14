@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useSession } from "../../app/session";
 import { locale, useT } from "../../app/i18n";
 import { ApiError } from "../../app/api";
@@ -73,6 +74,8 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** 保存了评审相关配置、而评审评测复盘安排仍关着时，它的实例 id：只提示，从不代本人开启。 */
+  const [evalHint, setEvalHint] = useState("");
 
   const names = useNames("agent");
   // 有草案时表单装入草案的值，否则装入生效的设置。
@@ -116,6 +119,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
     setBusy(true);
     setError(null);
     setSaved(false);
+    setEvalHint("");
     try {
       const d = await api.put<AutomationDoc>(`/settings/projects/${encodeURIComponent(p.id)}/automation`, {
         autonomy: rows,
@@ -126,6 +130,15 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
       });
       setDoc(d);
       setSaved(true);
+      const touchesReview = roles.some((x) => ["reviewer", "reviewer_light"].includes(x.role.trim())) ||
+        Object.values(small).some((v) => v != null && (!Array.isArray(v) || v.length > 0)) ||
+        Object.values(train).some((v) => v != null && (!Array.isArray(v) || v.length > 0));
+      if (touchesReview) {
+        api.get<{ instances: { id: string; pack: string; enabled: boolean }[] }>("/instances").then(
+          (r) => setEvalHint(r.instances.find((i) => i.pack === "review-eval" && !i.enabled)?.id ?? ""),
+          () => undefined,
+        );
+      }
       if (doc?.draft) onDraftSettled?.();
     } catch (e) {
       setError(e); // 被拒时什么都没存，表单里的值保留
@@ -275,6 +288,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
         {draft && <button type="button" disabled={busy} onClick={() => void discard()}>{t.discardDraft}</button>}
         {saved && <span className="sub" role="status">{t.saved}</span>}
       </div>
+      {saved && evalHint && <p className="sub" role="note">{t.evalHint} <Link to="/briefs/schedule" state={{ open: evalHint }}>{t.evalHintLink}</Link></p>}
       {error != null && <ErrorNote error={error} />}
     </section>
   );

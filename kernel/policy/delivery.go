@@ -252,7 +252,7 @@ func DeriveDelivery(d Disturb, packs map[string]string) Delivery {
 }
 
 // briefPack：产出是简报类事项的定时任务类型（简报、复盘）；其余（例行任务、自建类型）的产出是普通事项。
-func briefPack(pack string) bool { return pack == "brief" || pack == "review" }
+func briefPack(pack string) bool { return pack == "brief" || pack == "review" || pack == "review-eval" }
 
 // mostUsedChannel 是旧键里出现最多的渠道路由；没有渠道时为空。
 func mostUsedChannel(d Disturb) string {

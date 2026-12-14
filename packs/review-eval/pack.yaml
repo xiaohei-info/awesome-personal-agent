@@ -1,0 +1,22 @@
+name: review-eval
+version: 1.0.0
+description: 评审评测与复盘：每半个月汇总评审的误报、采纳与漏网，写回 brief 事项；只提 review_focus 与 review_eval 的待确认修订和项目自动推进草案，不建事项
+material_kinds:
+  - {name: review_eval, title: 评审评测集, write_policy: proposed}
+instance_params:
+  type: object
+  required: [schedule]
+  properties:
+    executor: {type: string}
+    schedule: {type: string}
+    projects: {type: array, items: {type: string}}
+    instruction: {type: string}
+clock_rules:
+  - id: scheduled-review-eval
+    type: recur
+    schedule: "{instance.schedule}"
+    do:
+      - action: create_item
+        kind: brief
+      - action: call_agent
+        prompt: write-review-eval

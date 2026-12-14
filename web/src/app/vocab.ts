@@ -429,6 +429,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     "agents-md": { label: "仓库规范文件" },
     "inbound-triage": { label: "来源消息筛选" },
     feed: { label: "资讯" },
+    "review-eval": { label: "评审评测复盘" },
   },
   rule: {
     "follow-up/follow-up-interval": { label: "到期没进展时跟进" },
@@ -437,6 +438,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     "review/scheduled-review": { label: "按时写复盘" },
     "routine/scheduled-routine": { label: "按时做例行任务" },
     "feed/scheduled-feed": { label: "按时研究兴趣、发资讯" },
+    "review-eval/scheduled-review-eval": { label: "按时复盘评审与回滚" },
     "guideline-draft/guideline-check": { label: "项目缺规范时起草一份" },
     "inbound-triage/github-issue": { label: "新 issue 交给模型筛" },
     "inbound-triage/calendar-event": { label: "日历新事件直接提成建议" },
@@ -917,6 +919,7 @@ const en: typeof zh = {
     "agents-md": { label: "Repository guideline file" },
     "inbound-triage": { label: "Source message screening" },
     feed: { label: "Feed" },
+    "review-eval": { label: "Review Eval" },
   },
   rule: {
     "follow-up/follow-up-interval": { label: "Follow up when nothing moves after the due date" },
@@ -925,6 +928,7 @@ const en: typeof zh = {
     "review/scheduled-review": { label: "Write reviews on schedule" },
     "routine/scheduled-routine": { label: "Run routines on schedule" },
     "feed/scheduled-feed": { label: "Research interests for the feed on schedule" },
+    "review-eval/scheduled-review-eval": { label: "Review the review process on schedule" },
     "guideline-draft/guideline-check": { label: "Draft a guideline when a project has none" },
     "inbound-triage/github-issue": { label: "New issues go to the screening model" },
     "inbound-triage/calendar-event": { label: "New calendar events become proposals" },

@@ -69,6 +69,15 @@ func (s *Service) Gate(ctx context.Context, rule string, do []packs.Action, f ru
 			return domain.T(SkipNoDueInterest, SkipNoDueInterestEn), err
 		}
 	}
+	if slices.Contains(pk.Prompts[prompt].Meta.Materials, reviewEvalMaterial) { // review evaluation: nothing new reviewed or rolled back, no brief and no run
+		var has bool
+		if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+			has, err = reviewEvalHasData(tx, f.ID, f.Params, pk.Prompts[prompt].Meta.ResultFields)
+			return
+		}); err != nil || !has {
+			return domain.T(SkipNoReviewEvalData, SkipNoReviewEvalDataEn), err
+		}
+	}
 	var p instParams
 	if json.Unmarshal(params, &p) == nil && p.Mode == modeCreateItem {
 		return "", nil

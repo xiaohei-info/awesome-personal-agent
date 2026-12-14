@@ -6,7 +6,7 @@ import { ErrorNote } from "../../app/errors";
 import { useNamed } from "../../app/names";
 import { useLabel } from "../../app/values";
 import { useRaw } from "../../app/raw";
-import { DAYS, browserZone, parseCron, toCron, type Days } from "./schedule";
+import { DAYS, browserZone, parseBiweekly, parseCron, toCron, type Days } from "./schedule";
 import { ExecutorPick } from "../executors/ExecutorPick";
 import { InstanceReminders } from "../settings-notify/Reminder";
 import { strings } from "./strings";
@@ -140,6 +140,8 @@ export function When({ schedule }: { schedule?: string }) {
   const t = useT(strings);
   const showRaw = useRaw();
   if (!schedule) return <>—</>;
+  const bw = parseBiweekly(schedule);
+  if (bw) return <>{t.biweekly}{bw.zone && bw.zone !== browserZone() ? t.zone(bw.zone) : ""}</>;
   const p = parseCron(schedule);
   if (!p) return showRaw ? <code>{schedule}</code> : <>{t.customSchedule}</>;
   return <>{t.days[p.days]} {p.time}{p.zone && p.zone !== browserZone() ? t.zone(p.zone) : ""}</>;

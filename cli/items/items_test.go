@@ -95,7 +95,7 @@ func newKernel(t *testing.T) *kernel {
 	if err := inbound.RegisterAttach(k.x); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: k.auth, Groups: []core.RouteGroup{apiitems.Routes(k.x, st), apipacks.Routes(st, k.x, ld, "this-host"), apifm.Routes(k.x), apiwhy.Routes(st)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: k.auth, Groups: []core.RouteGroup{apiitems.Routes(k.x, st), apipacks.Routes(st, k.x, ld, "this-host", nil), apifm.Routes(k.x), apiwhy.Routes(st)}})
 	if err != nil {
 		t.Fatal(err)
 	}
