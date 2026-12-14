@@ -2,6 +2,18 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.7
+
+Compared with 0.3.6:
+
+### Features
+
+- **Schedule confirmation dialog when accepting a proposal (#701).** Clicking *Accept* on an individual proposal in the Web UI now opens a schedule confirmation dialog showing the target project and existing deadline/planned date/time slot. Any schedule edits are saved via `PATCH /items/{id}` (with `If-Match`) before accepting; accepting without a date, cancelling, batch accept/undo, and in-card time editing remain supported.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No standing instructions change.
+
 ## 0.3.6
 
 Compared with 0.3.5:
