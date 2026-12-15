@@ -8,6 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **流程总览页与详情可读性改造、运行活性静默提醒、手动换执行者重跑与 NUL 字节参数清理（v0.3.8）。** 新增 Web 流程总览页并改造流程详情页可读性（含子单元内联进度与移动端底部抽屉），上线运行活性按需探测、静默卡死只告警不强杀及 Web 静默阈值设置，并支持在流程层手动换执行者重跑（`apa flow failover` 及 Web 按钮，将卡住的环节切到角色池中未试过的下一个执行者）。同时修复展开执行者参数与 steer 文本含 NUL 字节（`\x00`）导致 `fork/exec` 报 `EINVAL` 的问题。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.8 一节。
 - **建议页接受单条建议时弹出排期确认框（v0.3.7）。** 在 Web 建议页点击单条建议的「接受」时，现在会弹出排期确认框，展示归属项目及已有截止时间/计划日期/时段，支持先调整排期并保存再接受，也支持不填日期直接接受或取消；批量接受/撤销与卡片内改时间保持不变。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.7 一节。
 - **内置评审评测复盘与回放抽检、评审内核硬约束、单次流程按角色覆盖执行者及兴趣发现闭环（v0.3.6）。** 新增默认可见、默认关闭的内置评审评测复盘包 `packs/review-eval`（默认双周 `0 10 1,15 * *`、静默投递、无新评审事件零 Token 跳过、严格零新表）与变更前只读回放抽检（`apa review-eval replay`）；增强评审内核硬约束（`pre_existing` 豁免、二轮起增量基线、返工重估、`implement` 假设/回滚交付说明门禁与 `review_focus` 焦点注入）。`apa flow start` 支持按角色临时覆盖执行者（`--role`），并修复自建流程自开 PR 误把 `merge_own` 收紧为 `merge_external` 的问题。同时补齐兴趣发现与资讯闭环（对话记兴趣、资讯页反馈、来源发现去白名单，以及统一扫描 14 天外部来源与对话窗口且零产出静默，让每日回看回归纯待办查漏）。无账本结构变更，常驻指令升至版本 13；详见 `CHANGELOG.md` 的 0.3.6 一节。
 - **Web 日常 Agent 设置免 10 分钟口令重验（v0.3.5）。** 在已登录的 Web 会话中，调整 `GroupAgents` 下的日常设置与计划卡执行者（`default_executor`、`main_executor`、`rule_executor`、`role_executor`、`main_session_id`、`thinking`、`background_persona`、`daily_review`、`source_pipeline` 及 `instance.create`/`update` 的 `params.executor`）不再要求每 10 分钟重输一次口令；Agent 权限卡边界保持不变。高危项（`standing_instructions`、`main_session_launch`、`executor.*`、项目仓库与可用执行者范围、会话吊销、本人/渠道/外发/连接/清理组以及混含这些项的批量保存）仍强制要求 10 分钟内输过口令。无账本结构变更；详见 `CHANGELOG.md` 的 0.3.5 一节。

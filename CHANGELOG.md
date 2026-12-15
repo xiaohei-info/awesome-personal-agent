@@ -2,6 +2,24 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.8
+
+Compared with 0.3.7:
+
+### Features
+
+- **Flows overview page & flow detail readability overhaul (#709).** Adds a dedicated Flows overview page and redesigns the flow detail view with inline sub-unit progress, step readability improvements, a mobile bottom drawer, and integrated controls for manual executor failover (#707) and run liveness alerts (#708). Extends `GET /v1/flows` and `GET /v1/flows/{id}` read models with batch correlation lookups and zero schema changes.
+- **On-demand run liveness probing, silence alerts & Web threshold settings (#708).** Adds optional `last_activity_at` and `last_action` paths to `headless.inspect`, short-cached on-demand liveness probing (`ProbeLiveness`), non-destructive silent stall alerts (warn without force-killing), and configurable silence thresholds in Web Settings.
+- **Manual executor failover for in-flight flow turns (#707).** Adds `POST /flows/{id}/failover` and `apa flow failover <flow> [--turn <turn>] [--reason <r>]` so the owner or coordinator Agent can re-run a stuck or held playbook turn on the next untried executor in its role pool, and exposes available `failover` metadata on `GET /flows/{id}`.
+
+### Fixes
+
+- **Strip NUL bytes from expanded executor argv and steer text (#711).** Strips `\x00` bytes in `kernel/executors.Expand` and `kernel/outcall/proc.Dispatcher.Steer` so historical text containing `\u0000` cannot cause POSIX `fork/exec` `EINVAL` deadlocks. (Thanks `@mkjason`!)
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No standing instructions change.
+
 ## 0.3.7
 
 Compared with 0.3.6:
