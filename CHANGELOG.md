@@ -2,6 +2,18 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.9
+
+Compared with 0.3.8:
+
+### Features
+
+- **Tiered priority scheduling for `role_executor` pools (#710, #713).** A role's executor pool can now be written as priority tiers (for example `[["primary-fast"], "fallback-a", "fallback-b"]`). Within a tier a turn still goes to the available executor with the fewest runs in flight; across tiers priority is strict, so a lower tier takes turns only when no executor above can, when a failed turn fails over, or on manual `flow failover`. A single id or a flat list is still one tier and is stored unchanged. The Web project automation page edits tiers ("First choice" / "Fallback N").
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No standing instructions change. Before rolling back to an older binary, flatten tiered pools (an older binary cannot read a list of lists; see appendix B.6).
+
 ## 0.3.8
 
 Compared with 0.3.7:
