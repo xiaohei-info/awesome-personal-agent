@@ -17,7 +17,7 @@
 ## A.7.3 推送（wake）投递方式必须由用户显式选择
 - **现象**：推送只剩一句摘要，超时时只有空标题，或主会话收不到。
 - **根因**：宿主自己的外来消息分拣会先过小模型，判成通知时主会话收不到正文，wake 的后续动作丢失。
-- **插件**：三选一：直推主会话（推荐）、走宿主分拣、关闭。默认留占位；未选择时声明与健康检查提示、启动告警、首次推送失败并说明原因，不静默选一个。委派结果回原会话是另一个可选开关，默认关闭（A.7.10）。
+- **插件**：三选一：直推主会话（推荐）、走宿主分拣、关闭。默认留占位；未选择时声明与健康检查提示、启动告警、首次推送失败并说明原因，不静默选一个。通知回原会话由 APA 内核投递矩阵按类控制，插件不设专用开关（A.7.10）。
 - **格式**：推送正文是内核渲染好的一个闭合块（提醒、决策、简报与健康告警是 `<apa-push kind="…">`…`</apa-push>`，唤醒是 `<apa-wake run="…" item="…">`…`</apa-wake>`，决定 134），插件整段原样注入，不拆、不改、不加前缀。
 - **现成**：Alma `plugins/alma/lib/wake.mjs`（`wakeMode`、`WAKE_MODES`、`WAKE_THREAD_PLACEHOLDER`）。Hermes `plugins/hermes/wake`。
 
@@ -61,6 +61,6 @@
 ## A.7.10 通知回原会话：内核按类控制，插件只在目标已不存在时降级
 - **现象**：在旁支会话里发起的流程或委派，决定卡或结果回到了主会话，脱离上下文；或开了回原会话后，因原会话一时忙而把同一件事的通知散落到主会话，或同一条投递了两次。
 - **根因**：发起写入上不带会话标识时，内核只能指向主会话的 wake 路由；若插件对任何错误都降级，原会话只是一时忙，通知也会被挪到主会话。
-- **插件**：发起写入（`apa flow start`、`apa delegate`、`apa dispatch add`/`attach`、带 `--mention` 的评论）都用 `--session` 传当前会话标识，不经环境变量传。插件不设专用开关：哪类通知回原会话由内核投递矩阵（`disturb.delivery.rows.<行>.session`，默认主会话）统一控制。领取到的投递带非空 `origin_session` 时一律先投 `origin_session`；只有目标永久不存在（如 404/410 或宿主拒绝）或校验不通过时才带 warning 降级回默认 wake 目标；瞬时失败（409 忙、5xx、网络错误或超时）调用 `POST /deliveries/{id}/fail` 交内核退避重试。拼进 URL 或路径前校验 `origin_session`（拒绝空值、`.`、`..`、`/`、`\`、控制字符，其余做 URL 编码）。`ack` 的 `external_ref` 记实际收到的会话；进程内保存「投递 id → `external_ref`」，`ack` 丢失时不重复投递。契约细节见英文版 §A.1「Standard plugin configuration and delivery parameters」。
-- **现成**：Alma `plugins/alma/lib/wake.mjs`（`isSafeThreadId`、`deliverToAlma`、`postToThread`、`injectedNotices`）。Hermes `plugins/hermes/wake/__init__.py`（`_is_safe_session`、`_inject`、`handle_notice`、`_injected`），会话标识取自 `plugins/hermes/tools/session.py`（`current_session_key`）。两个插件均已按上述规则收紧。
+- **插件**：发起写入（`apa_flow_start` / `apa flow start`、`apa_propose` / `apa_source_propose`、`apa_delegate`、`apa_dispatch` `attach`、带 `--mention` 的评论）都用 `--session` 传当前会话标识（Hermes 用 gateway `HERMES_SESSION_KEY`），不经环境变量传。插件不设专用开关：哪类通知回原会话由内核投递矩阵（`disturb.delivery.rows.<行>.session`，默认主会话）统一控制。领取到的投递带非空 `origin_session` 时一律先投 `origin_session`；只有目标永久不存在（如 404/410 或宿主拒绝）或校验不通过时才带 warning 降级回默认 wake 目标；瞬时失败（409 忙、5xx、网络错误或超时）调用 `POST /deliveries/{id}/fail` 交内核退避重试。拼进 URL 或路径前校验 `origin_session`（拒绝空值、`.`、`..`、`/`、`\`、控制字符，其余做 URL 编码）。`ack` 的 `external_ref` 记实际收到的会话；进程内保存「投递 id → `external_ref`」，`ack` 丢失时不重复投递。契约细节见英文版 §A.1「Standard plugin configuration and delivery parameters」。
+- **现成**：Alma `plugins/alma/lib/tool_defs.mjs`（`apa_flow_start`）、`plugins/alma/lib/wake.mjs`（`isSafeThreadId`、`deliverToAlma`、`postToThread`、`injectedNotices`）。Hermes `plugins/hermes/tools/__init__.py`（`apa_flow_start` 与所有发起写入工具统一用 `_origin_session` / `current_session_key`）、`plugins/hermes/wake/__init__.py`（`_is_safe_session`、按 `MEAS-HOST-INJECT-UNKNOWN` 拦截非 gateway 键回退、`_inject`、`handle_notice`、`_injected`）。两个插件均已按上述规则收紧。
 - **活跃流程管辖下**（W29，尚未实现；主文档 §7.4、§13.6）：子事项自身或父链上有未结束的流程时，内核根本不入队 `delegation:` 投递，插件没有可路由的东西；结果由推进器带进下一回合说明，只唤醒协调者一次。已启动委派与流程自身回合运行的停止、中断通知同理。插件不得从事件或讨论流里自行拼出这类通知，否则同一个结果会唤醒会话两次。流程外的委派照上面的规则办。

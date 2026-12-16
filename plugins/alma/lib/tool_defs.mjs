@@ -44,6 +44,21 @@ const mentions = (v) => String(v || "").split(",").map((m) => m.trim()).filter(B
 
 // name -> [description, properties, required, argv builder]
 export const CLI_TOOLS = {
+  apa_flow_start: ["Start a flow on an item (apa flow start): give either playbook (<pack>/<id> or unique id) or coordinator " +
+    "(an executor from apa executors; requires until). Carries the calling conversation as --session so flow notifications " +
+    "can route back when configured. Exit 21 = executor not allowed in this project; exit 20 = autonomy cannot be loosened.",
+    { item: s("Item id to turn into a flow"),
+      playbook: s("Playbook id (<pack>/<id> or unique id; mutually exclusive with coordinator)"),
+      coordinator: s("Coordinator executor id from apa executors (mutually exclusive with playbook; requires until)"),
+      until: s("Completion criterion (required for coordinator, optional for playbook)"),
+      budget: { type: "array", items: { type: "string" }, description: "Budget entries, each 'key=value' (max_turns, max_again, max_idle, max_parallel, deadline, turn_timeout_sec)" },
+      autonomy: { type: "array", items: { type: "string" }, description: "Flow-level autonomy tightenings, each '<row>=owner'" },
+      subject: { type: "array", items: { type: "string" }, description: "Correlation keys to register on the item (e.g. owner/repo#12)" },
+      cadence: s("Schedule expression for a recurring coordinator flow"),
+      role: { type: "array", items: { type: "string" }, description: "Playbook role overrides, each '<role>=<executor>'" },
+      reason: REASON },
+    ["item"],
+    (a) => ["flow", "start", a.item, ...flags(a, "playbook", "coordinator", "until", "budget", "autonomy", "subject", "cadence", "role", "reason")]],
   apa_flow_show: ["Read a flow (apa flow show): driver, phase, generation, budget use, what it waits for, turn summaries and permits. Read-only.",
     { id: s("Flow item id") }, ["id"], (a) => ["flow", "show", a.id]],
   apa_flow_permit: ["Ask for a permit before an outward effect in a flow turn (apa flow permit). Do the effect only on state granted; " +

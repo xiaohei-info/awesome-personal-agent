@@ -291,6 +291,14 @@ def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, ke
     assert [k for _, k in ctx.injected] == [SESSION]
     assert kernel.reports == [("ack", "decision:bad:1", {"version": 1, "external_ref": "main-session"})]
 
+    # Non-gateway transcript session_id (missing agent: prefix) falls back up front instead of being silently dropped by Hermes.
+    kernel.reports.clear()
+    ctx.injected.clear()
+    kernel.notice(did="decision:raw:1", cls="decision", origin_session="20261216_120000_abcdef")
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert [k for _, k in ctx.injected] == [SESSION]
+    assert kernel.reports == [("ack", "decision:raw:1", {"version": 1, "external_ref": "main-session"})]
+
     # Transient error on origin session fails the delivery for kernel retry instead of falling back.
     class BusyCtx(Ctx):
         def inject_message(self, content, role="user", *, session_key=None, origin=None):

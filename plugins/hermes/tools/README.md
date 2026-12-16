@@ -20,8 +20,8 @@ Every `apa` child gets a minimal environment, never the gateway's (which carries
 apa takes an id (or a search query) as the first argument after the command and knows no `--`, so a positional value
 that starts with `-` would pass for a flag: the tools refuse it before running apa.
 
-Registers toolset `apa`: `apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`,
-`apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_dispatch`, `apa_item_history`, and the read-tier set `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`. Every CLI tool runs `apa --as <agent> --session <Hermes session_id>`,
+Registers toolset `apa`: `apa_flow_start`, `apa_flow_show`, `apa_flow_permit`, `apa_flow_report`, `apa_propose`, `apa_ask`, `apa_decide`, `apa_accept`, `apa_dismiss`, `apa_executors`, `apa_delegate`, `apa_report`,
+`apa_attach`, `apa_proposals_apply`, `apa_item_comment`, `apa_dispatch`, `apa_item_history`, `apa_item_transition`, `apa_reminder_list`, `apa_reminder_read`, query/source tools, and the read-tier set `apa_read_file`, `apa_list_dir`, `apa_item_update`, `apa_material_commit`. Every CLI tool runs `apa --as <agent> --session <id>` (originating writes — `apa_flow_start`, `apa_propose`, `apa_source_propose`, `apa_delegate`, `apa_dispatch` `attach`, `apa_item_comment` with `mention` — use the gateway `HERMES_SESSION_KEY` during interactive gateway turns so wake notifications can route back; other calls use the Hermes `session_id`),
 so the ledger audits to the Agent's key and the session. The result is `{exit_code, ok, stdout, stderr}` with the kernel's verdict untouched
 (exit 20 hard line, 21 executor not allowed, 23 tier closed, ... are the model's cue to stop; nothing is retried or faked).
 

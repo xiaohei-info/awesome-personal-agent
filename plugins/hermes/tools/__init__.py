@@ -26,6 +26,22 @@ EFFECTS = ["push_branch", "merge_own", "merge_external", "deploy", "release", "n
 
 # name -> (description, properties, required, argv builder)
 _CLI_TOOLS = {
+    "apa_flow_start": ("Start a flow on an item (apa flow start): give either playbook (<pack>/<id> or unique id) or coordinator "
+                       "(an executor from apa executors; requires until). Carries the calling conversation as --session so flow notifications "
+                       "can route back when configured. Exit 21 = executor not allowed in this project; exit 20 = autonomy cannot be loosened.",
+                       {"item": _s("Item id to turn into a flow"),
+                        "playbook": _s("Playbook id (<pack>/<id> or unique id; mutually exclusive with coordinator)"),
+                        "coordinator": _s("Coordinator executor id from apa executors (mutually exclusive with playbook; requires until)"),
+                        "until": _s("Completion criterion (required for coordinator, optional for playbook)"),
+                        "budget": {"type": "array", "items": {"type": "string"}, "description": "Budget entries, each 'key=value' (max_turns, max_again, max_idle, max_parallel, deadline, turn_timeout_sec)"},
+                        "autonomy": {"type": "array", "items": {"type": "string"}, "description": "Flow-level autonomy tightenings, each '<row>=owner'"},
+                        "subject": {"type": "array", "items": {"type": "string"}, "description": "Correlation keys to register on the item (e.g. owner/repo#12)"},
+                        "cadence": _s("Schedule expression for a recurring coordinator flow"),
+                        "role": {"type": "array", "items": {"type": "string"}, "description": "Playbook role overrides, each '<role>=<executor>'"},
+                        "reason": _REASON},
+                       ["item"],
+                       lambda a: ["flow", "start", _pos(a["item"]),
+                                  *_flags(a, "playbook", "coordinator", "until", "budget", "autonomy", "subject", "cadence", "role", "reason")]),
     "apa_flow_show": ("Read a flow (apa flow show): driver, phase, generation, budget use, what it waits for, turn summaries and permits. Read-only.",
                       {"id": _s("Flow item id")}, ["id"], lambda a: ["flow", "show", _pos(a["id"])]),
     "apa_flow_permit": ("Ask for a permit before an outward effect in a flow turn (apa flow permit). Do the effect only on state granted; "
@@ -195,21 +211,25 @@ def _flags(args, *names):
     return out
 
 
+# CLI tools that write an originating event (flow.started / item.created) the kernel reads for origin_session.
+_ORIGIN_TOOLS = frozenset({"apa_flow_start", "apa_propose", "apa_source_propose"})
+
+
 def _origin_session(session_id):
-    """Session recorded on a delegation: the Hermes gateway session_key during an interactive gateway turn
+    """Session recorded on an originating write: the Hermes gateway session_key during an interactive gateway turn
     (so wake can route back via ctx.inject_message(session_key=...)), else the tool's session_id."""
     if session.is_headless(session_id):
         return session_id
     return session.current_session_key() or session_id
 
 
-def _cli_handler(build, use_origin=False):
+def _cli_handler(build, use_origin=None):
     def handle(args, session_id=None, **_):
         try:
             argv = build(args)
         except ValueError as e:
             return json.dumps({"ok": False, "error": str(e)})
-        sid = _origin_session(session_id) if (use_origin and args.get("mention")) else session_id
+        sid = _origin_session(session_id) if (use_origin and use_origin(args)) else session_id
         return json.dumps(cli.call(argv, sid))
     return handle
 
@@ -383,8 +403,14 @@ def register(ctx):
                       schema=_schema("apa_flow_report", desc, {
                           "turn": _s("Turn item id"), "result": {"type": "object", "description": "The turn result"}}, ["turn", "result"]))
     for name, (desc, props, req, build) in _CLI_TOOLS.items():
+        if name in _ORIGIN_TOOLS:
+            use_origin = lambda _a: True  # noqa: E731
+        elif name == "apa_item_comment":
+            use_origin = lambda a: bool(a.get("mention"))  # noqa: E731
+        else:
+            use_origin = None
         ctx.register_tool(name=name, toolset=TOOLSET, schema=_schema(name, desc, props, req),
-                          handler=_cli_handler(build, use_origin=(name == "apa_item_comment")), description=desc)
+                          handler=_cli_handler(build, use_origin=use_origin), description=desc)
     desc = ("Handle proposals in bulk on the owner's behalf (apa proposals apply): recommended=true takes each proposal's recommendation "
             "(narrow with source or project), or actions lists one disposal per proposal ('item 3 dismiss, the rest as recommended' = list the rest explicitly). "
             "The result is per proposal; tell the owner each outcome. " + _EXIT23)

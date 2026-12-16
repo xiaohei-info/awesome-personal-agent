@@ -6,7 +6,6 @@ package attention
 // 不自己判静默、不自己选路由。
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -110,8 +109,9 @@ type row struct {
 	floor      bool
 	pack       string       // 定时任务类型（推主会话时内容换成正文）；不是定时任务产出时为空
 	task       *domain.Item // 定时任务的产出事项
-	inst       string
-	originItem string // 合并摘要时所有成员共用的来源事项（空则取投递自身的 Item）
+	inst          string
+	originSession string // byTargets 已解析的来源会话（为 originKnown 时复用，避免重复查库）
+	originKnown   bool
 	// from 非空时只用发起方那一层（委派结果）：fromUser 只看本人层，fromAgent 只看 Agent 层；
 	// fromAgent 不是主 Agent 时 main 不唤醒主会话，按该行的 Else 走。
 	from, fromAgent string
@@ -342,7 +342,9 @@ func (a *Attention) emitWith(tx *store.Tx, pol policy.Policy, r row, prio domain
 			g.ID += AgentSuffix
 		}
 		if l.toOrigin {
-			if g.OriginSession, err = originSessionOf(tx, pol, cmp.Or(r.originItem, d.Item)); err != nil {
+			if r.originKnown {
+				g.OriginSession = r.originSession
+			} else if g.OriginSession, err = originSessionOf(tx, pol, d.Item); err != nil {
 				return false, err
 			}
 		}
@@ -420,7 +422,7 @@ func originSessionOf(tx *store.Tx, pol policy.Policy, item string) (string, erro
 	if err != nil || main == "" {
 		return "", err
 	}
-	return originSessionForMain(tx, main, item, 8)
+	return originSessionForMain(tx, main, item, items.MaxFlowHops)
 }
 
 func originSessionForMain(tx *store.Tx, main, item string, hops int) (string, error) {

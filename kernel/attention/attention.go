@@ -524,7 +524,9 @@ type held struct {
 	exempt    bool // 豁免静默
 	mergeable bool
 	release   time.Time
-	origin    *domain.DeliveryOrigin // 没有事项的提醒（规则 alert 出口）的出处；有事项时为空
+	origin        *domain.DeliveryOrigin // 没有事项的提醒（规则 alert 出口）的出处；有事项时为空
+	originSession string                 // byTargets 已解析的来源会话（复用，避免 emitWith 重复查库）
+	originKnown   bool
 }
 
 // offer 决定一条提醒现在投还是先拦住：按它所在行的节流属性，静默只拦送往外部渠道的层；
@@ -732,6 +734,7 @@ func (a *Attention) byTargets(tx *store.Tx, pol policy.Policy, hs []held) ([][]h
 			if origin, err = originSessionOf(tx, pol, h.item); err != nil {
 				return nil, err
 			}
+			h.originSession, h.originKnown = origin, true
 		}
 		k := l.user + "|" + l.agent + "|" + origin
 		if _, ok := groups[k]; !ok {
@@ -819,9 +822,10 @@ func (a *Attention) deliverWith(tx *store.Tx, pol policy.Policy, hs []held, allo
 	if err != nil {
 		return err
 	}
+	r.originSession, r.originKnown = hs[0].originSession, hs[0].originKnown
 	if len(hs) > 1 {
 		t = delivery.Target{} // 摘要不属于任何事项，成员已逐个对照过静音
-		r.task, r.floor, r.originItem = nil, true, hs[0].item
+		r.task, r.floor = nil, true
 	}
 	if _, err := a.emitWith(tx, pol, r, hs[0].priority, d, t, allow); err != nil {
 		return err

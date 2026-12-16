@@ -83,6 +83,10 @@ export function switchOf(key: string): Switch | undefined {
 /** 告警类不给"下次聊天时告诉我"（设计 §3.2：不适用的选项不显示）。 */
 export const isAlert = (key: string) => ["instance_failed:", "task_failed:", "source_failing", "run_failed", "health"].includes(kindOf(key));
 
+/** 能解析出发起对话的行（对应单个事项/委派/流程的通知）；系统告警、定时产出、整批汇总等没有单一发起对话，不显示该勾选项。 */
+export const hasOriginSession = (key: string) =>
+  ["decision", "agent_answered", "overdue", "followup", "rule_reminder", "run_failed", "delegation_result"].includes(kindOf(key));
+
 export interface PushRule { on: boolean; route?: string; min?: number }
 export const PUSH_CATS = ["source_failing", "template_failed", "run_failed", "new_proposals"] as const;
 /** 与 kernel/policy.PushDefaults 一致。 */
@@ -153,14 +157,21 @@ export function targetFor(c: Choice, old: Target): Target {
   }
 }
 
-/** 切换同一行在"马上对话"时的会话去向：origin 优先发回发起它的对话，main 恢复默认（省略 session 字段）。 */
+/** 切换同一行在"马上对话"时的会话去向：origin 优先发回发起它的对话，main 恢复默认（省略 session 字段），同步写进 by_priority 里 agent 为 main 的覆盖。 */
 export function applySession(s: State, key: string, session: "main" | "origin"): Change {
   const d = s.disturb;
   const m = d.delivery as Delivery;
   const old = targetOf(m, key, s.packs);
   if (old.agent !== "main") return {};
-  const { session: _prev, ...base } = old;
-  const nextRow: Target = session === "origin" ? { ...base, session: "origin" } : base;
+  const set = (t: Target): Target => {
+    if (t.agent !== "main") return t;
+    const { session: _prev, ...base } = t;
+    return session === "origin" ? { ...base, session: "origin" } : base;
+  };
+  const nextRow: Target = set(old);
+  if (old.by_priority) {
+    nextRow.by_priority = Object.fromEntries(Object.entries(old.by_priority).map(([p, v]) => [p, set(v)]));
+  }
   const rows = { ...m.rows, [key]: nextRow };
   if (JSON.stringify(rows) === JSON.stringify(m.rows)) return {};
   const { delivery_saved: _s, delivery: _d, ...body } = d;

@@ -1,15 +1,17 @@
 package attention
 
 import (
+	"encoding/json"
 	"fmt"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
@@ -646,14 +648,16 @@ func TestOriginSessionRoutingAcrossCategories(t *testing.T) {
 		t.Fatalf("other-agent flow must omit origin_session: got %+v", got)
 	}
 
-	// Ordinary item created by main Agent resolves from item.created for decision and run_failed.
-	it1 := e.item(map[string]any{"title": "plain item"})
-	// Replace item.created actor with main Agent + session to simulate an interactive main-Agent creation.
-	e.update(func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE eventlog_event SET actor = ?, basis = ? WHERE object = ? AND type = ?`,
-			`{"type":"agent","principal":"hx","via":"cli","session":"th_item_7~4"}`, `{"agent":"hx"}`, it1, domain.EvItemCreated)
-		return err
-	})
+	// Ordinary item created by main Agent (via normal item.create command) resolves from item.created for decision and run_failed.
+	mainCaller := command.Trusted{
+		Actor:             domain.Actor{Type: domain.ActorAgent, Principal: "hx", Harness: "hx", Via: domain.ViaCLI, Session: "th_item_7~4", OnBehalfOf: "owner"},
+		Level:             authz.LevelDelegate,
+		CredentialHarness: "hx",
+	}
+	var created struct{ ID string }
+	_ = json.Unmarshal(e.do(mainCaller, "item.create", map[string]any{"title": "plain item", "kind": "task", "phase": "proposed", "assignee": "wrk"}), &created)
+	it1 := created.ID
+	e.do(owner, "item.transition", map[string]any{"id": it1, "to": "open", "reason": "accept"})
 	e.ask(it1, nil)
 	if got := e.claim(delivery.RouteWake); got == nil || got.Item != it1 || got.OriginSession != "th_item_7" {
 		t.Fatalf("plain item decision origin_session: got %+v", got)

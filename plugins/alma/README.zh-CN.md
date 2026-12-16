@@ -185,6 +185,7 @@ Hermes 插件的工具加上 `apa_declare_headless`，共 35 个，名称、参�
 | `apa_executors` | `executors` | 只读 | 可用 |
 | `apa_propose` | `propose` | 写入 | 可用 |
 | `apa_ask` | `ask` | 写入 | 可用 |
+| `apa_flow_start` | `flow start` | 写入 | 可用 |
 | `apa_flow_show` | `flow show` | 只读 | 可用 |
 | `apa_flow_permit` | `flow permit` | 写入 | 可用 |
 | `apa_flow_report` | `flow report <回合> --file -`（结果走标准输入） | 写入 | 可用 |

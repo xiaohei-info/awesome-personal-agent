@@ -5,7 +5,7 @@ import { useSession } from "../../app/session";
 import { useLabel } from "../../app/values";
 import { CHANNEL_PREFIX } from "../../app/vocab";
 import type { Delivery, Target } from "./matrix";
-import { apply, applySession, choiceOf, choicesFor, current, kindOf, push, switchOf, targetOf, type Choice, type State } from "./reminders";
+import { apply, applySession, choiceOf, choicesFor, current, hasOriginSession, kindOf, push, switchOf, targetOf, type Choice, type State } from "./reminders";
 import { rstrings } from "./strings";
 import { Disclosure, SaveState, useAutoSave } from "../../app/ui";
 
@@ -232,7 +232,7 @@ function Explain({ k, target }: { k: string; target: Target }) {
   };
   const elseText = (v: string) => (v === "next_chat" ? t.opts.chat_next : v === "default" ? t.pushTo(channels.plain[d.delivery?.default_channel] ?? t.noDefault) : t.pushTo(channels.plain[v] ?? t.goneChannel));
   const out = [...(lines[kindOf(k)] ?? []).filter(Boolean)];
-  if (target.agent === "main" && target.session === "origin") out.push(r.sessionOrigin);
+  if (hasOriginSession(k) && target.agent === "main" && target.session === "origin") out.push(r.sessionOrigin);
   if (target.agent === "main") out.push(target.else ? r.chatElse(elseText(target.else)) : r.chatFallback);
   if (target.agent === "next_chat") out.push(r.nextChatNote);
   const prios = Object.keys(target.by_priority ?? {}).length;
@@ -320,7 +320,7 @@ function ReminderRow({ row: key, label, pack, children }: { row: string; label?:
           </label>
         ))}
       </fieldset>
-      {(cur === "chat_now" || cur === "both") && (
+      {hasOriginSession(key) && (cur === "chat_now" || cur === "both") && (
         <label className="sub">
           <input type="checkbox" checked={target.session === "origin"} disabled={busy} onChange={(e) => void pickSession(e.target.checked ? "origin" : "main")} />{" "}
           {t.preferOrigin}

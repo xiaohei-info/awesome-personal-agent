@@ -74,15 +74,39 @@ describe("选一项写哪些字段", () => {
     expect(apply(s, "run_failed", "off").disturb!.push.run_failed).toEqual({ on: false, route: "channel:old" });
   });
 
-  it("原对话路由偏好：开启写 session: origin，取消省略 session；切到非马上对话时清除 session", () => {
+  it("原对话路由偏好：开启写 session: origin，取消省略 session，并同步 by_priority 里 agent=main 的覆盖；切到非马上对话时清除 session", () => {
     const s = v28();
+    s.disturb.delivery.rows.decision = {
+      agent: "main",
+      user: "default",
+      by_priority: {
+        urgent: { agent: "main", user: "default" },
+        low: { agent: "off", user: "default" },
+      },
+    };
     const on = applySession(s, "decision", "origin").disturb!;
-    expect(on.delivery.rows.decision).toEqual({ agent: "main", user: "default", session: "origin" });
+    expect(on.delivery.rows.decision).toEqual({
+      agent: "main",
+      user: "default",
+      session: "origin",
+      by_priority: {
+        urgent: { agent: "main", user: "default", session: "origin" },
+        low: { agent: "off", user: "default" },
+      },
+    });
     s.disturb = on;
-    expect(apply(s, "decision", "chat_now").disturb!.delivery.rows.decision).toEqual({ agent: "main", user: "off", session: "origin" });
-    expect(apply(s, "decision", "phone").disturb!.delivery.rows.decision).toEqual({ agent: "off", user: "default" });
+    expect(apply(s, "decision", "chat_now").disturb!.delivery.rows.decision).toMatchObject({ agent: "main", user: "off", session: "origin" });
+    expect(apply(s, "decision", "phone").disturb!.delivery.rows.decision).toMatchObject({ agent: "off", user: "default" });
+    expect(apply(s, "decision", "phone").disturb!.delivery.rows.decision).not.toHaveProperty("session");
     const off = applySession(s, "decision", "main").disturb!;
-    expect(off.delivery.rows.decision).toEqual({ agent: "main", user: "default" });
+    expect(off.delivery.rows.decision).toEqual({
+      agent: "main",
+      user: "default",
+      by_priority: {
+        urgent: { agent: "main", user: "default" },
+        low: { agent: "off", user: "default" },
+      },
+    });
     expect(applySession(s, "source_failing", "origin")).toEqual({}); // 非马上对话行不写 session
   });
 });

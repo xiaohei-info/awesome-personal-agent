@@ -66,7 +66,7 @@ def test_registers_the_apa_tools(tools):
     assert set(tools) == {"apa_read_file", "apa_list_dir", "apa_item_update", "apa_material_commit", "apa_propose", "apa_ask", "apa_decide", "apa_accept", "apa_dismiss", "apa_executors", "apa_delegate",
                           "apa_report", "apa_dispatch", "apa_item_history", "apa_attach", "apa_proposals_apply", "apa_item_comment",
                           "apa_item_list", "apa_item_show", "apa_item_thread", "apa_project_list", "apa_project_show", "apa_material_list", "apa_material_show", "apa_source_event", "apa_source_daily_queue", "apa_search", "apa_source_propose", "apa_source_ignore", "apa_source_attach", "apa_source_remind",
-                          "apa_item_transition", "apa_reminder_list", "apa_reminder_read", "apa_flow_report", "apa_flow_permit", "apa_flow_show"}
+                          "apa_item_transition", "apa_reminder_list", "apa_reminder_read", "apa_flow_start", "apa_flow_report", "apa_flow_permit", "apa_flow_show"}
 
 
 def test_flow_report_sends_the_result_on_stdin(tools, apa):
@@ -393,8 +393,9 @@ def test_chat_dispose_refusal_exit_23_is_exposed_not_retried(tools, apa, monkeyp
 
 
 def test_delegation_tools_record_gateway_session_key_when_present(tools, apa, monkeypatch):
-    """Inside a Hermes gateway turn, delegations carry HERMES_SESSION_KEY (the routable conversation key) as --session
-    instead of the ephemeral transcript session_id; non-mention comments and headless runs keep session_id."""
+    """Inside a Hermes gateway turn, all originating writes (flow start, delegate, dispatch attach, @mention comment,
+    propose, source propose) carry HERMES_SESSION_KEY (the routable conversation key) as --session instead of the
+    ephemeral transcript session_id; non-mention comments and headless runs keep session_id."""
     import sys
     import types
 
@@ -406,6 +407,9 @@ def test_delegation_tools_record_gateway_session_key_when_present(tools, apa, mo
     monkeypatch.setitem(sys.modules, "gateway", gw)
     monkeypatch.setitem(sys.modules, "gateway.session_context", sc)
 
+    tools["apa_flow_start"]({"item": "itm_f1", "playbook": "core/change-delivery", "role": ["coder=dev"], "budget": ["max_turns=10"]}, session_id="sess_tx_1")
+    tools["apa_propose"]({"kind": "task", "title": "new task"}, session_id="sess_tx_1")
+    tools["apa_source_propose"]({"id": "sev_1"}, session_id="sess_tx_1")
     tools["apa_delegate"]({"parent": "a", "assignee": "dev", "start": True}, session_id="sess_tx_1")
     tools["apa_dispatch"]({"action": "attach", "dispatch": "dsp_1", "parent": "a"}, session_id="sess_tx_1")
     tools["apa_item_comment"]({"id": "a", "text": "please check", "mention": "dev"}, session_id="sess_tx_1")
@@ -414,12 +418,19 @@ def test_delegation_tools_record_gateway_session_key_when_present(tools, apa, mo
     # Headless oneshot runs keep session_id rather than taking a gateway key.
     env_vals["HERMES_SESSION_SOURCE"] = "oneshot"
     tools["apa_delegate"]({"parent": "a", "assignee": "dev", "start": True}, session_id="sess_headless")
+    tools["apa_flow_start"]({"item": "itm_f2", "coordinator": "dev", "until": "done"}, session_id="sess_headless")
 
-    got = [(c["argv"][0], c["session"]) for c in calls(apa)]
+    all_calls = calls(apa)
+    assert all_calls[0]["argv"] == ["flow", "start", "itm_f1", "--playbook", "core/change-delivery", "--budget", "max_turns=10", "--role", "coder=dev"]
+    got = [(c["argv"][0], c["session"]) for c in all_calls]
     assert got == [
+        ("flow", "agent:main:feishu:dm:ou_42"),
+        ("propose", "agent:main:feishu:dm:ou_42"),
+        ("source", "agent:main:feishu:dm:ou_42"),
         ("delegate", "agent:main:feishu:dm:ou_42"),
         ("dispatch", "agent:main:feishu:dm:ou_42"),
         ("item", "agent:main:feishu:dm:ou_42"),
         ("item", "sess_tx_1"),
         ("delegate", "sess_headless"),
+        ("flow", "sess_headless"),
     ]

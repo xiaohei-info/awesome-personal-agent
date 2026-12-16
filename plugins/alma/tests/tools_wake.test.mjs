@@ -81,6 +81,21 @@ test("toolbox propagates context.threadId via tool.willExecute and cancels block
     const res = JSON.parse(await defs.apa_executors.execute(allowOut.args, { threadId: "" }));
     assert.equal(res.ok, true);
     assert.equal(seen[0].threadId, "th_r");
+
+    // apa_flow_start propagates the calling thread as --session and maps all flow start flags
+    const flowOut = {};
+    await toolbox.onToolWillExecute({
+      tool: "plugin--apa-alma--apa_flow_start",
+      args: { item: "itm_1", playbook: "core/change-delivery", role: ["coder=dev"], budget: ["max_turns=10"], subject: ["owner/repo#7"], reason: "start" },
+      context: { threadId: "th_chat_42" },
+    }, flowOut);
+    assert.notEqual(flowOut.cancel, true);
+    const flowRes = JSON.parse(await defs.apa_flow_start.execute(flowOut.args, { threadId: "" }));
+    assert.equal(flowRes.ok, true);
+    assert.deepEqual(seen[1], {
+      args: ["flow", "start", "itm_1", "--playbook", "core/change-delivery", "--budget", "max_turns=10", "--subject", "owner/repo#7", "--role", "coder=dev", "--reason", "start"],
+      threadId: "th_chat_42",
+    });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

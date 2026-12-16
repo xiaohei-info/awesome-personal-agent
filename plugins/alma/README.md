@@ -192,6 +192,7 @@ The Hermes plugins' tools plus `apa_declare_headless` (35), with the same names,
 | `apa_executors` | `executors` | read | yes |
 | `apa_propose` | `propose` | write | yes |
 | `apa_ask` | `ask` | write | yes |
+| `apa_flow_start` | `flow start` | write | yes |
 | `apa_flow_show` | `flow show` | read | yes |
 | `apa_flow_permit` | `flow permit` | write | yes |
 | `apa_flow_report` | `flow report <turn> --file -` (result on stdin) | write | yes |

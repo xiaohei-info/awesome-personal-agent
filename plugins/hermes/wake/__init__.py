@@ -94,6 +94,10 @@ def _inject(ctx, content, session_key, origin_session=""):
     if origin and origin != session_key:
         if not _is_safe_session(origin):
             log.warning("apa-wake: invalid origin session %r, falling back to %s", origin, session_key)
+        elif session_key.startswith("agent:") and not origin.startswith("agent:"):
+            # Hermes' gateway injector returns True synchronously for unknown session_keys and drops them
+            # asynchronously (§21.3 MEAS-HOST-INJECT-UNKNOWN), so reject non-gateway transcript ids up front.
+            log.warning("apa-wake: non-gateway origin session %r, falling back to %s", origin, session_key)
         elif ctx.inject_message(content, session_key=origin):
             return origin
         else:

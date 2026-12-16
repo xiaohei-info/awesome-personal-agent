@@ -107,7 +107,7 @@ func TestFlowQueriesUseIndexes(t *testing.T) {
 		WHERE up.depth < ?2)
 	SELECT i.id FROM up JOIN items i ON i.id = up.id
 	WHERE json_extract(i.data, '$.spec.flow.driver') IS NOT NULL AND i.phase NOT IN ('done', 'dropped')
-	ORDER BY up.depth LIMIT 1`, "x", flowHops)
+	ORDER BY up.depth LIMIT 1`, "x", MaxFlowHops)
 	for _, bad := range []string{"SCAN items", "SCAN item_relations", "SCAN r", "SCAN i "} {
 		if strings.Contains(plan+" ", bad) {
 			t.Errorf("ActiveFlowAncestor plan has %q:\n%s", bad, plan)

@@ -23,9 +23,9 @@ func KernelSpecKeys(kind domain.Kind) []string {
 // the index.
 const activeFlow = `json_extract(data, '$.spec.flow.driver') IS NOT NULL AND phase NOT IN ('done', 'dropped')`
 
-// flowHops bounds the walk up the parent chain in ActiveFlowAncestor. It is larger than the chain depth limit plus
-// the subflow nesting (3); parent relations cannot form cycles, this only guards bad data.
-const flowHops = 16
+// MaxFlowHops bounds walks up the flow/parent chain (ActiveFlowAncestor, originSessionOf). It is larger than the
+// chain depth limit plus the subflow nesting (3); parent relations cannot form cycles, this only guards bad data.
+const MaxFlowHops = 16
 
 // ActiveFlowAncestor returns id itself or the nearest item up its parent chain that is an active flow (it has
 // spec.flow and is not done or dropped) (§6.14 item 27, W29). It reads only structure, no identity: Delivery,
@@ -39,7 +39,7 @@ func ActiveFlowAncestor(tx *store.Tx, id string) (flow string, ok bool, err erro
 		WHERE up.depth < ?2)
 	SELECT i.id FROM up JOIN items i ON i.id = up.id
 	WHERE json_extract(i.data, '$.spec.flow.driver') IS NOT NULL AND i.phase NOT IN ('done', 'dropped')
-	ORDER BY up.depth LIMIT 1`, id, flowHops)
+	ORDER BY up.depth LIMIT 1`, id, MaxFlowHops)
 	return flow, flow != "", err
 }
 
