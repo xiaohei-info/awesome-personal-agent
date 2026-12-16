@@ -2,6 +2,26 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.10
+
+Compared with 0.3.9:
+
+### Features
+
+- **Every wakeable notice can go back to the chat that started it (#715, #717).** "Send back to the originating chat first" is now one shared routing option on every notification category that can wake the main Agent (Web: *Settings › Reminders & push* and *Settings › Agent*), instead of a delegation-only switch in the host plugins. The kernel resolves the originating session in one place from the object's starting event (latest `flow.started`, walking up to the parent flow for system-started sub-flows → `delegation.created` → `item.created`); background runs are excluded and fall back to the main session. Stored as an optional `session: "origin"` on a `disturb.delivery` target with `agent: "main"`; omitted means the main session, so existing policies are unchanged. Both the Alma and Hermes plugins now deliver any notice that carries an `origin_session` to that chat, fall back to the default wake target only when it is permanently gone or invalid, and leave transient errors (busy, 5xx, network) to the kernel's retry. Both plugins gain `apa_flow_start`, which records the calling chat as the flow's session. (Thanks `@mkjason` for the proposal.)
+
+### Fixes
+
+- **Flow timeline marks unfinished turns (#716).** A turn that failed or was superseded by an executor failover (`phase: dropped`) now shows a status badge ("Dropped" / 「未完成」), its elapsed time and a short hint instead of an empty card, and is visually muted. (Thanks `@mkjason`!)
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). No standing instructions change.
+- **If you had turned on the old plugin switch** `routeDelegationToOrigin` (Alma) or `route_delegation_to_origin` (Hermes), delegation results go back to the main session after upgrading: the kernel cannot read plugin config, so nothing migrates automatically. Tick "Send back to the originating chat first" on *Settings › Agent › When a delegation has a result* (and on any other category you want). The old key left in plugin config is ignored.
+- **Which chat counts as "originating" for a flow:** the latest `flow.started` decides. If you restart a flow yourself from the Web, that start has no chat, so its notices go to the main session; earlier Agent starts are not consulted.
+- Upgrade the kernel and the host plugins together, and roll them back together: an older kernel fills `origin_session` for every delegation result and a new plugin delivers wherever it is set. Restart the host (Alma / Hermes gateway) after updating the plugin.
+- Known limitation: on Hermes, a gateway key that no longer exists is accepted by the host and dropped silently, so the plugin cannot detect it (see `MEAS-HOST-INJECT-UNKNOWN`).
+
 ## 0.3.9
 
 Compared with 0.3.8:
