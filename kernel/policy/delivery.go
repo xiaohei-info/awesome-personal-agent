@@ -30,6 +30,12 @@ const (
 	UserDefault = "default" // disturb.delivery.default_channel
 )
 
+// 会话路由（Agent 为 main 时）：空（或 main）固定唤醒主会话（默认）；origin 优先发回对象的发起会话，不可用时回落主会话。
+const (
+	SessionMain   = "main"
+	SessionOrigin = "origin"
+)
+
 // 行键。task_result、task_failed 后接定时任务类型（TaskTypes）或 other（不出自内置类型的简报与任务）；
 // 按实例覆盖的行是 instance:<实例 id>（结果）与 instance_failed:<实例 id>（没出来）。
 const (
@@ -78,11 +84,13 @@ var FixedRows = func() []string {
 }()
 
 // Target 是一行的两层去处。Else 只在 Agent 为 main 时有意义：主会话唤醒不了时改送哪（next_chat、default、channel:<id>），
-// 空表示落 Web 未读。ByPriority 按事项优先级覆盖整行（承接旧的「类别:优先级」路由），不再嵌套。
+// 空表示落 Web 未读。Session 只在 Agent 为 main 时有意义：空（或 main）固定发到主会话，origin 优先发回对象的发起会话
+// （没有来源会话或不可用时回落主会话）。ByPriority 按事项优先级覆盖整行（承接旧的「类别:优先级」路由），不再嵌套。
 type Target struct {
 	Agent      string            `json:"agent"`
 	User       string            `json:"user"`
 	Else       string            `json:"else,omitempty"`
+	Session    string            `json:"session,omitempty"`
 	ByPriority map[string]Target `json:"by_priority,omitempty"`
 }
 
@@ -301,7 +309,7 @@ func userValue(v string) bool {
 	return v == UserOff || v == UserDefault || v == "wake" || ok && strings.TrimSpace(id) != ""
 }
 
-func (t Target) check(k string, nested bool) error {
+func (t *Target) check(k string, nested bool) error {
 	if !oneOf(t.Agent, AgentOff, AgentMain, AgentNextChat) {
 		return invalid("disturb delivery row %q: agent %q, use off, main or next_chat", k, t.Agent)
 	}
@@ -311,8 +319,22 @@ func (t Target) check(k string, nested bool) error {
 	if t.Else != "" && (t.Agent != AgentMain || t.Else != AgentNextChat && (t.Else == UserOff || !userValue(t.Else))) {
 		return invalid("disturb delivery row %q: else %q is only for agent main and must be next_chat, default or channel:<id>", k, t.Else)
 	}
+	if t.Session != "" {
+		if t.Agent != AgentMain {
+			return invalid("disturb delivery row %q: session %q is only for agent main", k, t.Session)
+		}
+		if !oneOf(t.Session, SessionMain, SessionOrigin) {
+			return invalid("disturb delivery row %q: session %q, use main or origin", k, t.Session)
+		}
+		if t.Session == SessionMain {
+			t.Session = ""
+		}
+	}
 	if nested && len(t.ByPriority) > 0 {
 		return invalid("disturb delivery row %q: by_priority cannot nest", k)
+	}
+	if len(t.ByPriority) > 0 {
+		t.ByPriority = maps.Clone(t.ByPriority)
 	}
 	for p, bt := range t.ByPriority {
 		if !domain.Priority(p).Valid() {
@@ -321,6 +343,7 @@ func (t Target) check(k string, nested bool) error {
 		if err := bt.check(k+":"+p, true); err != nil {
 			return err
 		}
+		t.ByPriority[p] = bt
 	}
 	return nil
 }
@@ -338,9 +361,11 @@ func (m *Delivery) check() error {
 		if !validRowKey(k) {
 			return invalid("disturb delivery row %q: unknown row", k)
 		}
-		if err := m.Rows[k].check(k, false); err != nil {
+		t := m.Rows[k]
+		if err := t.check(k, false); err != nil {
 			return err
 		}
+		m.Rows[k] = t
 	}
 	return nil
 }

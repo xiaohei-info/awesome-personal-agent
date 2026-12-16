@@ -727,7 +727,13 @@ func (a *Attention) byTargets(tx *store.Tx, pol policy.Policy, hs []held) ([][]h
 		if err != nil {
 			return nil, err
 		}
-		k := l.user + "|" + l.agent
+		origin := ""
+		if l.toOrigin {
+			if origin, err = originSessionOf(tx, pol, h.item); err != nil {
+				return nil, err
+			}
+		}
+		k := l.user + "|" + l.agent + "|" + origin
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
@@ -815,7 +821,7 @@ func (a *Attention) deliverWith(tx *store.Tx, pol policy.Policy, hs []held, allo
 	}
 	if len(hs) > 1 {
 		t = delivery.Target{} // 摘要不属于任何事项，成员已逐个对照过静音
-		r.task, r.floor = nil, true
+		r.task, r.floor, r.originItem = nil, true, hs[0].item
 	}
 	if _, err := a.emitWith(tx, pol, r, hs[0].priority, d, t, allow); err != nil {
 		return err

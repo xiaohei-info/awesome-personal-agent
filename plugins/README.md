@@ -24,10 +24,10 @@ Use the host's naming style; keep the meaning and the default.
 |---|---|---|---|
 | Agent name | `agentName` / `agent` | Harness name | Every call is `apa --as <name> …`; key file `<APA_HOME>/keys/<name>.json`, no fallback to the default login, no credential in settings |
 | CLI path | `apaBin` / `apa_bin` | `apa` on `PATH` | Minimal child environment; keyed HTTP calls never follow redirects |
-| Session on writes | from the current turn | — | `--session <conversation id>` on `apa delegate`, `apa dispatch add`/`attach`, `--mention` comments; never via environment variables. The kernel strips a `~<cursor>` suffix |
+| Session on writes | from the current turn | — | `--session <conversation id>` on originating writes (`apa flow start`, `apa delegate`, `apa dispatch add`/`attach`, `--mention` comments); never via environment variables. The kernel strips a `~<cursor>` suffix |
 | Wake mode | `wakeMode` / (`session_key` + `allow_gateway_injection`) | Placeholder, not a valid choice | Explicit owner choice: main session, host triage, or off; unchosen fails loudly (§A.7.3) |
-| Default wake target | `wakeThreadId` / `session_key` | Placeholder / empty | Where every wake and notice goes unless routed back to origin |
-| Route results to origin | `routeDelegationToOrigin` / `route_delegation_to_origin` | **`false`** | Only for deliveries with non-empty `origin_session`. Fall back to the default target only when the origin is gone (e.g. 404) or invalid; on 409/5xx/timeouts call `POST /deliveries/{id}/fail`. Reject `.`, `..`, `/` in `origin_session` and URL-encode it. `ack` `external_ref` = the conversation that received it (§A.1, §A.7.10) |
+| Default wake target | `wakeThreadId` / `session_key` | Placeholder / empty | Where every wake and notice goes unless `origin_session` is set |
+| Routing to `origin_session` | Controlled by kernel (`disturb.delivery`) | — | No per-plugin switch. Whenever a claimed delivery carries non-empty `origin_session`, deliver there first; fall back to the default target only when gone (e.g. 404/410) or invalid; on 409/5xx/timeouts call `POST /deliveries/{id}/fail`. Reject `.`, `..`, `/`, `\` and control characters in `origin_session` and URL-encode it. `ack` `external_ref` = the conversation that received it (§A.1, §A.7.10) |
 | Delegation preference | `preferDelegate` | `false` | Prompt hint only; never intercept tools or rewrite commands (§A.7.4) |
 | Exporter | `plugins/<harness>/export` | — | Owner's words only; skip headless, scheduled, one-shot and sub-agent sessions; fail closed; `Session-Id` header (§A.7.1) |
 | Headless marker | per plugin (`apa-state/headless`, `apa-state/bindings`) | — | Mark sessions the headless wrapper started so capture and export skip them (§A.2, §A.5) |

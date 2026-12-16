@@ -80,20 +80,24 @@ def text(d):
     return t
 
 
-def _inject(ctx, content, session_key, origin_session="", route_to_origin=None):
-    """Inject into session_key by default; when route_delegation_to_origin is enabled and origin_session
-    is present and distinct from session_key, try origin_session first and fall back to session_key with
-    a warning if unavailable. Returns the session key that accepted the injection, or raises WakeError."""
+def _is_safe_session(s):
+    if not s or s in (".", ".."):
+        return False
+    return not any(c in ("/", "\\") or ord(c) < 32 or ord(c) == 127 for c in s)
+
+
+def _inject(ctx, content, session_key, origin_session=""):
+    """Inject into origin_session first when provided by the kernel and distinct from session_key,
+    falling back to session_key with a warning if invalid or refused; transient exceptions propagate
+    so the kernel retries with backoff. Returns the session key that accepted the injection."""
     origin = (origin_session or "").strip()
-    if route_to_origin is None:
-        route_to_origin = readiness.route_delegation_to_origin()
-    if route_to_origin and origin and origin != session_key:
-        try:
-            if ctx.inject_message(content, session_key=origin):
-                return origin
+    if origin and origin != session_key:
+        if not _is_safe_session(origin):
+            log.warning("apa-wake: invalid origin session %r, falling back to %s", origin, session_key)
+        elif ctx.inject_message(content, session_key=origin):
+            return origin
+        else:
             log.warning("apa-wake: origin session %s refused injection, falling back to %s", origin, session_key)
-        except Exception as e:  # noqa: BLE001 - fall back to configured main session when origin fails
-            log.warning("apa-wake: origin session %s failed (%s), falling back to %s", origin, e, session_key)
     if not ctx.inject_message(content, session_key=session_key):
         raise WakeError("Hermes refused the injection (allow_gateway_injection, live gateway, session key)")
     return session_key

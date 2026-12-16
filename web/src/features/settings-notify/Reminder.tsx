@@ -5,7 +5,7 @@ import { useSession } from "../../app/session";
 import { useLabel } from "../../app/values";
 import { CHANNEL_PREFIX } from "../../app/vocab";
 import type { Delivery, Target } from "./matrix";
-import { apply, choiceOf, choicesFor, current, kindOf, push, switchOf, targetOf, type Choice, type State } from "./reminders";
+import { apply, applySession, choiceOf, choicesFor, current, kindOf, push, switchOf, targetOf, type Choice, type State } from "./reminders";
 import { rstrings } from "./strings";
 import { Disclosure, SaveState, useAutoSave } from "../../app/ui";
 
@@ -52,6 +52,8 @@ interface Scope {
   instances: Instance[];
   /** 选了某一项：写 disturb 与（需要时）规则模式。 */
   choose: (key: string, c: Choice) => Promise<void>;
+  /** 切换该类通知在马上对话时的会话去向（默认对话 / 优先发回原对话）。 */
+  chooseSession: (key: string, session: "main" | "origin") => Promise<void>;
   /** 只改 disturb 里的几个字段（数字参数、到点提醒的折叠设置），其余原样带回。 */
   putDisturb: (fields: Record<string, unknown>) => Promise<number>;
 }
@@ -115,7 +117,15 @@ export function ReminderScope({ children, instances: given, onSaved }: { childre
     }
     loadOverview();
   };
-  return <Ctx.Provider value={{ doc, state, channels, overview, instances, choose, putDisturb }}>{children}</Ctx.Provider>;
+  const chooseSession = async (key: string, session: "main" | "origin") => {
+    const ch = applySession(state, key, session);
+    if (ch.disturb) {
+      setDoc(await api.put<Doc>("/settings/policy", { disturb: ch.disturb }));
+      onSaved?.();
+    }
+    loadOverview();
+  };
+  return <Ctx.Provider value={{ doc, state, channels, overview, instances, choose, chooseSession, putDisturb }}>{children}</Ctx.Provider>;
 }
 
 /** 选"不提醒"时在哪里还能看到。 */
@@ -222,6 +232,7 @@ function Explain({ k, target }: { k: string; target: Target }) {
   };
   const elseText = (v: string) => (v === "next_chat" ? t.opts.chat_next : v === "default" ? t.pushTo(channels.plain[d.delivery?.default_channel] ?? t.noDefault) : t.pushTo(channels.plain[v] ?? t.goneChannel));
   const out = [...(lines[kindOf(k)] ?? []).filter(Boolean)];
+  if (target.agent === "main" && target.session === "origin") out.push(r.sessionOrigin);
   if (target.agent === "main") out.push(target.else ? r.chatElse(elseText(target.else)) : r.chatFallback);
   if (target.agent === "next_chat") out.push(r.nextChatNote);
   const prios = Object.keys(target.by_priority ?? {}).length;
@@ -243,7 +254,7 @@ export function Reminder(props: { row: string; label?: string; pack?: string; ch
 function ReminderRow({ row: key, label, pack, children }: { row: string; label?: string; pack?: string; children?: ReactNode }) {
   const t = useT(rstrings);
   const scope = useReminderScope();
-  const { state, channels, choose } = scope;
+  const { state, channels, choose, chooseSession } = scope;
   const preview = usePreview(key);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -285,6 +296,18 @@ function ReminderRow({ row: key, label, pack, children }: { row: string; label?:
       setBusy(false);
     }
   };
+  const pickSession = async (session: "main" | "origin") => {
+    setBusy(true);
+    setNote({ ok: true, text: t.saving });
+    try {
+      await chooseSession(key, session);
+      setNote({ ok: true, text: t.saved });
+    } catch (e) {
+      setNote({ ok: false, text: msg(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
   const noPhone = !m.default_channel && target.user === "off";
   return (
     <div ref={ref} id={id} role="group" aria-label={title} data-reminder={key} className={"stack reminder" + (loc.hash === "#" + id ? " target" : "")}>
@@ -297,6 +320,12 @@ function ReminderRow({ row: key, label, pack, children }: { row: string; label?:
           </label>
         ))}
       </fieldset>
+      {(cur === "chat_now" || cur === "both") && (
+        <label className="sub">
+          <input type="checkbox" checked={target.session === "origin"} disabled={busy} onChange={(e) => void pickSession(e.target.checked ? "origin" : "main")} />{" "}
+          {t.preferOrigin}
+        </label>
+      )}
       {noPhone && <p className="sub">{t.phoneNeedsDefault}</p>}
       <p className="sub">{t.effect[key] ?? t.effect[kindOf(key)] ?? ""}</p>
       {trial && sw?.kind === "rule" && (

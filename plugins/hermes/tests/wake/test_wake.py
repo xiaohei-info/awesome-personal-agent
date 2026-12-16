@@ -244,25 +244,24 @@ def test_notice_with_lost_ack_is_not_injected_twice(wake, kernel):
     assert [r[0] for r in kernel.reports] == ["ack", "ack"]
 
 
-def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, kernel, monkeypatch):
-    """By default origin_session is ignored and notices go to the configured session_key; when
-    route_delegation_to_origin is enabled, origin_session is tried first with fallback and lost-ack dedup."""
+def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, kernel):
+    """Notices without origin_session go to session_key; notices carrying origin_session route there first
+    with fallback on refused/invalid sessions, retry propagation on transient errors, and lost-ack dedup."""
     origin = "agent:main:feishu:dm:ou_99"
-    # Default (off): delivers to configured SESSION even when origin_session is present.
-    kernel.notice(did="delegation:c0:1", origin_session=origin)
+    # Without origin_session: delivers to configured SESSION.
+    kernel.notice(did="delegation:c0:1")
     ctx = Ctx()
     wake.poll_once(ctx, SESSION, wait=0)
     assert ctx.injected == [(notice_text("delegation:c0:1", "reminder", NOTICE_TITLE, NOTICE_LINE), SESSION)]
     assert kernel.reports == [("ack", "delegation:c0:1", {"version": 1, "external_ref": "main-session"})]
 
-    # Opt-in enabled: routes to origin_session first.
-    monkeypatch.setattr(wake.readiness, "route_delegation_to_origin", lambda: True)
+    # With origin_session (any notice class, e.g. decision): routes to origin_session first.
     kernel.reports.clear()
     ctx.injected.clear()
-    kernel.notice(did="delegation:c1:1", origin_session=origin)
+    kernel.notice(did="decision:f1:1", cls="decision", origin_session=origin)
     wake.poll_once(ctx, SESSION, wait=0)
-    assert ctx.injected == [(notice_text("delegation:c1:1", "reminder", NOTICE_TITLE, NOTICE_LINE), origin)]
-    assert kernel.reports == [("ack", "delegation:c1:1", {"version": 1, "external_ref": origin})]
+    assert ctx.injected == [(notice_text("decision:f1:1", "decision", NOTICE_TITLE, NOTICE_LINE), origin)]
+    assert kernel.reports == [("ack", "decision:f1:1", {"version": 1, "external_ref": origin})]
 
     # Origin session equal to configured main session injects once and acks as main-session.
     kernel.reports.clear()
@@ -272,7 +271,7 @@ def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, ke
     assert len(ctx.injected) == 1 and ctx.injected[0][1] == SESSION
     assert kernel.reports == [("ack", "delegation:c2:2", {"version": 1, "external_ref": "main-session"})]
 
-    # When origin session refuses injection, fall back to configured main session.
+    # When origin session refuses injection or is unsafe, fall back to configured main session.
     class FallbackCtx(Ctx):
         def inject_message(self, content, role="user", *, session_key=None, origin=None):
             self.injected.append((content, session_key))
@@ -284,6 +283,27 @@ def test_origin_session_routes_notice_to_origin_with_fallback_and_dedup(wake, ke
     wake.poll_once(fb, SESSION, wait=0)
     assert [k for _, k in fb.injected] == ["agent:main:feishu:dm:gone", SESSION]
     assert kernel.reports == [("ack", "delegation:c3:3", {"version": 1, "external_ref": "main-session"})]
+
+    kernel.reports.clear()
+    ctx.injected.clear()
+    kernel.notice(did="decision:bad:1", cls="decision", origin_session="../bad")
+    wake.poll_once(ctx, SESSION, wait=0)
+    assert [k for _, k in ctx.injected] == [SESSION]
+    assert kernel.reports == [("ack", "decision:bad:1", {"version": 1, "external_ref": "main-session"})]
+
+    # Transient error on origin session fails the delivery for kernel retry instead of falling back.
+    class BusyCtx(Ctx):
+        def inject_message(self, content, role="user", *, session_key=None, origin=None):
+            self.injected.append((content, session_key))
+            raise TimeoutError("gateway busy")
+
+    kernel.reports.clear()
+    busy = BusyCtx()
+    kernel.notice(did="decision:busy:1", cls="decision", origin_session=origin)
+    with pytest.raises(TimeoutError, match="gateway busy"):
+        wake.poll_once(busy, SESSION, wait=0)
+    assert [k for _, k in busy.injected] == [origin]
+    assert kernel.reports[0][0] == "fail" and kernel.reports[0][1] == "decision:busy:1"
 
     # Lost ack for an origin-routed notice re-acks with the origin session ref without double-injecting.
     kernel.reports.clear()

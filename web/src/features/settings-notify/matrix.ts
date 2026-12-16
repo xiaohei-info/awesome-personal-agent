@@ -1,7 +1,7 @@
 // 投递矩阵（§7.4、附录 B.2 disturb.delivery）的形状；各行在各自的页面上改（reminders.ts 的 EDITORS），
 // 提醒渠道卡只用这里的 rowsUsing 显示"推到这里的有"。行键与内核 kernel/policy/delivery.go 的 FixedRows 一致。
 
-export interface Target { agent: string; user: string; else?: string; by_priority?: Record<string, Target> }
+export interface Target { agent: string; user: string; else?: string; session?: string; by_priority?: Record<string, Target> }
 export interface Delivery { default_channel: string; rows: Record<string, Target> }
 
 export const TASK_TYPES = ["brief", "review", "routine", "feed"] as const;

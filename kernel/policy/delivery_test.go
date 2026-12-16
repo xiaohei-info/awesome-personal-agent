@@ -173,6 +173,9 @@ func TestDeliveryValidation(t *testing.T) {
 		{Rows: map[string]Target{RowDecision: {Agent: AgentOff, User: "inject"}}},
 		{Rows: map[string]Target{RowDecision: {Agent: AgentNextChat, User: UserOff, Else: UserDefault}}},
 		{Rows: map[string]Target{RowDecision: {Agent: AgentMain, User: UserOff, Else: UserOff}}},
+		{Rows: map[string]Target{RowDecision: {Agent: AgentNextChat, User: UserOff, Session: SessionOrigin}}},
+		{Rows: map[string]Target{RowDecision: {Agent: AgentOff, User: UserDefault, Session: SessionOrigin}}},
+		{Rows: map[string]Target{RowDecision: {Agent: AgentMain, User: UserOff, Session: "other"}}},
 		{Rows: map[string]Target{RowDecision: {Agent: AgentOff, User: UserOff, ByPriority: map[string]Target{"x": off}}}},
 		{Rows: map[string]Target{RowDecision: {Agent: AgentOff, User: UserOff, ByPriority: map[string]Target{"low": {Agent: AgentOff, User: UserOff, ByPriority: map[string]Target{"low": off}}}}}},
 	}
@@ -183,12 +186,20 @@ func TestDeliveryValidation(t *testing.T) {
 			t.Errorf("case %d: %+v accepted", i, m)
 		}
 	}
-	good := Delivery{DefaultChannel: "channel:a", Rows: map[string]Target{RowDecision: {Agent: AgentMain, User: "channel:b", Else: AgentNextChat},
-		RowInstanceFail + "i1": toDef, RowStale: {Agent: AgentOff, User: "wake", ByPriority: map[string]Target{"low": nextChat}}}}
+	good := Delivery{DefaultChannel: "channel:a", Rows: map[string]Target{
+		RowDecision:          {Agent: AgentMain, User: "channel:b", Else: AgentNextChat, Session: SessionOrigin},
+		RowDelegationResult:  {Agent: AgentMain, User: UserOff, Session: SessionMain},
+		RowInstanceFail + "i1": toDef,
+		RowStale:             {Agent: AgentOff, User: "wake", ByPriority: map[string]Target{"low": nextChat}},
+	}}
 	p := Default()
 	p.Disturb.Delivery = &good
-	if _, err := normalize(p); err != nil {
+	norm, err := normalize(p)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if norm.Disturb.Delivery.Rows[RowDecision].Session != SessionOrigin || norm.Disturb.Delivery.Rows[RowDelegationResult].Session != "" {
+		t.Fatalf("session normalization = %+v", norm.Disturb.Delivery.Rows)
 	}
 }
 

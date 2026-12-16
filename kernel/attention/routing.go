@@ -6,8 +6,10 @@ package attention
 // 不自己判静默、不自己选路由。
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
@@ -104,14 +106,15 @@ func quietRoutes(tx *store.Tx, pol policy.Policy, h held) (channel, nonChannel b
 
 // row 是一条提醒在矩阵里的位置：按 keys 依次找行；floor 为真时两层都不推仍留一条 Web 未读，为假时只记在 APA。
 type row struct {
-	keys  []string
-	floor bool
-	pack  string       // 定时任务类型（推主会话时内容换成正文）；不是定时任务产出时为空
-	task  *domain.Item // 定时任务的产出事项
-	inst  string
+	keys       []string
+	floor      bool
+	pack       string       // 定时任务类型（推主会话时内容换成正文）；不是定时任务产出时为空
+	task       *domain.Item // 定时任务的产出事项
+	inst       string
+	originItem string // 合并摘要时所有成员共用的来源事项（空则取投递自身的 Item）
 	// from 非空时只用发起方那一层（委派结果）：fromUser 只看本人层，fromAgent 只看 Agent 层；
 	// fromAgent 不是主 Agent 时 main 不唤醒主会话，按该行的 Else 走。
-	from, fromAgent, fromSession string
+	from, fromAgent string
 }
 
 // templateKinds 是模板型运行的事项：失败归"没出来"（与健康推送的判定一致）。
@@ -199,7 +202,7 @@ func Act(tx *store.Tx, d domain.Delivery) (string, error) {
 	if run := strings.HasPrefix(id, "push:run:"); run || strings.HasPrefix(id, delivery.ResultPrefix) {
 		from := r.from
 		if run {
-			if from, _, _, err = originOf(tx, d.Item); err != nil {
+			if from, _, err = originOf(tx, d.Item); err != nil {
 				return "", err
 			}
 		}
@@ -241,10 +244,12 @@ func taskRow(tx *store.Tx, it domain.Item, failed bool) (row, error) {
 // feedPack is the built-in pack whose editions are brief items published silently (W30).
 const feedPack = "feed"
 
-// layers 是一行解析出的两层路由；空串表示这一层不推。main 层已到主会话时 toMain 为真（定时任务产出据此换正文）。
+// layers 是一行解析出的两层路由；空串表示这一层不推。main 层已到主会话时 toMain 为真（定时任务产出据此换正文），
+// 该行开启 session: origin 时 toOrigin 为真（发射时解析对象的发起会话填进 origin_session）。
 type layers struct {
 	user, agent string
 	toMain      bool
+	toOrigin    bool
 }
 
 // resolve 把 r 所在行的两层目标解析成路由。主会话唤醒不了时 Agent 层改走 Else（空即 Web 未读）；
@@ -294,7 +299,7 @@ func resolve(tx *store.Tx, pol policy.Policy, r row, prio domain.Priority) (laye
 		}
 		switch {
 		case blocked == "":
-			l.agent, l.toMain = route, true
+			l.agent, l.toMain, l.toOrigin = route, true, t.Session == policy.SessionOrigin
 		case t.Else != "":
 			l.agent = user(t.Else)
 		case l.user == "":
@@ -336,8 +341,10 @@ func (a *Attention) emitWith(tx *store.Tx, pol policy.Policy, r row, prio domain
 		if l.user != "" {
 			g.ID += AgentSuffix
 		}
-		if l.toMain && r.fromSession != "" {
-			g.OriginSession = r.fromSession
+		if l.toOrigin {
+			if g.OriginSession, err = originSessionOf(tx, pol, cmp.Or(r.originItem, d.Item)); err != nil {
+				return false, err
+			}
 		}
 		if l.toMain && r.task != nil { // 定时任务的产出进主会话：内容换成带类别的正文
 			g.Content = TaskContent(*r.task, r.pack, a.o.WebURL(r.task.ID))
@@ -388,4 +395,98 @@ func (a *Attention) alreadyAsked(tx *store.Tx, d domain.Delivery) (bool, error) 
 		}
 	}
 	return true, nil
+}
+
+// conversationSession strips the "~<uint64>" cursor suffix plugins append after compaction or restart,
+// matching kernel/context so the returned id names the originating conversation itself.
+func conversationSession(session string) string {
+	s := strings.TrimSpace(session)
+	if i := strings.LastIndexByte(s, '~'); i > 0 {
+		if _, err := strconv.ParseUint(s[i+1:], 10, 64); err == nil {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+// originSessionOf resolves the originating conversation session of an item for wake deliveries whose matrix
+// row enables session: "origin". Precedence: latest flow.started (walking parent_flow for unit subflows) >
+// delegation.created > item.created. Only interactive main-Agent sessions pass; any ~<cursor> suffix is stripped.
+func originSessionOf(tx *store.Tx, pol policy.Policy, item string) (string, error) {
+	if item == "" || item == DigestItem || item == ScheduleItem {
+		return "", nil
+	}
+	main, err := executors.MainAgent(tx, pol)
+	if err != nil || main == "" {
+		return "", err
+	}
+	return originSessionForMain(tx, main, item, 8)
+}
+
+func originSessionForMain(tx *store.Tx, main, item string, hops int) (string, error) {
+	if item == "" || hops <= 0 {
+		return "", nil
+	}
+	es, err := eventlog.QueryBefore(tx, eventlog.Filter{
+		Object: item,
+		Types:  []string{domain.EvFlowStarted, domain.EvDelegationCreated, domain.EvItemCreated},
+	}, 0, 50)
+	if err != nil || len(es) == 0 {
+		return "", err
+	}
+	var flowEv, dlgEv, itemEv *domain.Event
+	for i := range es {
+		e := &es[i].Event
+		switch e.Type {
+		case domain.EvFlowStarted:
+			if flowEv == nil { // descending by seq: first seen is latest
+				flowEv = e
+			}
+		case domain.EvDelegationCreated:
+			if dlgEv == nil {
+				dlgEv = e
+			}
+		case domain.EvItemCreated:
+			if itemEv == nil {
+				itemEv = e
+			}
+		}
+	}
+	switch {
+	case flowEv != nil:
+		if s := mainAgentSession(*flowEv, main); s != "" {
+			return s, nil
+		}
+		var p struct {
+			ParentFlow string `json:"parent_flow"`
+		}
+		if json.Unmarshal(flowEv.Payload, &p) == nil && p.ParentFlow != "" && p.ParentFlow != item {
+			return originSessionForMain(tx, main, p.ParentFlow, hops-1)
+		}
+		return "", nil
+	case dlgEv != nil:
+		var snap struct {
+			Item struct {
+				OriginRun string `json:"origin_run"`
+			} `json:"item"`
+		}
+		_ = json.Unmarshal(dlgEv.Payload, &snap)
+		if snap.Item.OriginRun != "" {
+			return "", nil
+		}
+		return mainAgentSession(*dlgEv, main), nil
+	case itemEv != nil:
+		return mainAgentSession(*itemEv, main), nil
+	}
+	return "", nil
+}
+
+func mainAgentSession(ev domain.Event, main string) string {
+	if ev.Actor.Type != domain.ActorAgent || ev.Actor.Run != "" {
+		return ""
+	}
+	if ev.Basis == nil || policy.AgentKey(ev.Basis.Agent) != main {
+		return ""
+	}
+	return conversationSession(ev.Actor.Session)
 }

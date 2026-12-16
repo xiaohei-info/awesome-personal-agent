@@ -136,14 +136,14 @@ export function current(s: State, key: string): Choice {
   return choiceOf(targetOf(s.disturb.delivery as Delivery, key, s.packs));
 }
 
-/** 选项要写的去处：保留按优先级的覆盖与"对话收不到时"的退路（不显示，原样回传）。 */
+/** 选项要写的去处：保留按优先级的覆盖与"对话收不到时"的退路和原对话偏好（不显示时原样回传）。 */
 export function targetFor(c: Choice, old: Target): Target {
   const keep = old.by_priority ? { by_priority: old.by_priority } : {};
   switch (c) {
     case "phone":
       return { agent: "off", user: old.user !== "off" ? old.user : "default", ...keep };
     case "chat_now":
-      return { agent: "main", user: "off", ...(old.agent === "main" && old.else ? { else: old.else } : {}), ...keep };
+      return { agent: "main", user: "off", ...(old.agent === "main" && old.else ? { else: old.else } : {}), ...(old.agent === "main" && old.session ? { session: old.session } : {}), ...keep };
     case "chat_next":
       return { agent: "next_chat", user: "off", ...keep };
     case "both":
@@ -151,6 +151,20 @@ export function targetFor(c: Choice, old: Target): Target {
     case "off":
       return { agent: "off", user: "off", ...keep };
   }
+}
+
+/** 切换同一行在"马上对话"时的会话去向：origin 优先发回发起它的对话，main 恢复默认（省略 session 字段）。 */
+export function applySession(s: State, key: string, session: "main" | "origin"): Change {
+  const d = s.disturb;
+  const m = d.delivery as Delivery;
+  const old = targetOf(m, key, s.packs);
+  if (old.agent !== "main") return {};
+  const { session: _prev, ...base } = old;
+  const nextRow: Target = session === "origin" ? { ...base, session: "origin" } : base;
+  const rows = { ...m.rows, [key]: nextRow };
+  if (JSON.stringify(rows) === JSON.stringify(m.rows)) return {};
+  const { delivery_saved: _s, delivery: _d, ...body } = d;
+  return { disturb: { ...body, delivery: { ...m, rows } } };
 }
 
 /** 选了 c 之后要写的东西：disturb 段（整段，已保存的原样带回）与可选的规则模式。 */

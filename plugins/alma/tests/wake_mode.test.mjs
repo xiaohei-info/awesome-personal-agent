@@ -66,7 +66,7 @@ test("first wake while unchosen fails the delivery with the reason and warns the
   assert.match(posted[0].body.reason, /^wake_mode_unset/);
 });
 
-test("origin_session defaults to configured wake route and routes to origin thread when routeDelegationToOrigin is enabled", async () => {
+test("origin_session routes to the originating thread with 404/invalid fallback and transient retry propagation", async () => {
   const calls = [];
   const warnings = [];
   const logger = { warn: (m) => warnings.push(m) };
@@ -75,21 +75,16 @@ test("origin_session defaults to configured wake route and routes to origin thre
     return { ok: true, json: async () => ({ threadId: "th_in" }) };
   };
 
-  // Default (routeDelegationToOrigin unset / false) stays on the configured wakeThreadId / inbound.
+  // Without origin_session: stays on the configured wakeThreadId / inbound.
   assert.deepEqual(
-    await deliverToAlma("done 0", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: okFetch, originSession: "th_orig", logger }),
+    await deliverToAlma("done 0", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: okFetch, logger }),
     { target: "thread", threadId: "th_main" },
   );
   assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_main/send");
-  assert.equal(
-    (await deliverToAlma("done 0b", { env, config: { wakeMode: "inbound", routeDelegationToOrigin: false }, fetchFn: okFetch, originSession: "th_orig", logger })).target,
-    "personal-inbound",
-  );
-  assert.equal(calls.at(-1).url, "http://alma.test/api/personal/inbound");
 
-  // When enabled, distinct origin_session in thread mode hits the originating thread directly.
+  // With distinct origin_session in thread mode: hits the originating thread directly.
   assert.deepEqual(
-    await deliverToAlma("done 1", { env, config: { wakeMode: "thread", wakeThreadId: "th_main", routeDelegationToOrigin: true }, fetchFn: okFetch, originSession: "th_orig", logger }),
+    await deliverToAlma("done 1", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: okFetch, originSession: "th_orig", logger }),
     { target: "origin-thread", threadId: "th_orig" },
   );
   assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_orig/send");
@@ -97,20 +92,20 @@ test("origin_session defaults to configured wake route and routes to origin thre
   // Same origin_session as wakeThreadId sends once to wakeThreadId.
   const before = calls.length;
   assert.deepEqual(
-    await deliverToAlma("done 2", { env, config: { wakeMode: "thread", wakeThreadId: "th_main", routeDelegationToOrigin: true }, fetchFn: okFetch, originSession: "th_main", logger }),
+    await deliverToAlma("done 2", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: okFetch, originSession: "th_main", logger }),
     { target: "thread", threadId: "th_main" },
   );
   assert.equal(calls.length, before + 1);
   assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_main/send");
 
-  // Origin thread works in inbound mode too when enabled.
+  // Origin thread works in inbound mode too.
   assert.deepEqual(
-    await deliverToAlma("done 3", { env, config: { wakeMode: "inbound", routeDelegationToOrigin: true }, fetchFn: okFetch, originSession: "th_orig", logger }),
+    await deliverToAlma("done 3", { env, config: { wakeMode: "inbound" }, fetchFn: okFetch, originSession: "th_orig", logger }),
     { target: "origin-thread", threadId: "th_orig" },
   );
   assert.equal(calls.at(-1).url, "http://alma.test/api/threads/th_orig/send");
 
-  // When the originating thread is unavailable (e.g. deleted / 404), fall back to configured thread or inbound with a warning.
+  // Permanently gone (404) or unsafe origin_session (.., /) falls back to configured wake route with a warning.
   const goneCalls = [];
   const goneFetch = async (url, init) => {
     goneCalls.push({ url, body: JSON.parse(init.body) });
@@ -118,7 +113,7 @@ test("origin_session defaults to configured wake route and routes to origin thre
     return { ok: true, json: async () => ({ threadId: "th_in" }) };
   };
   assert.deepEqual(
-    await deliverToAlma("done 4", { env, config: { wakeMode: "thread", wakeThreadId: "th_main", routeDelegationToOrigin: true }, fetchFn: goneFetch, originSession: "th_gone", logger }),
+    await deliverToAlma("done 4", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: goneFetch, originSession: "th_gone", logger }),
     { target: "thread", threadId: "th_main" },
   );
   assert.deepEqual(goneCalls.map((c) => c.url), [
@@ -126,15 +121,26 @@ test("origin_session defaults to configured wake route and routes to origin thre
     "http://alma.test/api/threads/th_main/send",
   ]);
   assert.equal(
-    (await deliverToAlma("done 5", { env, config: { wakeMode: "inbound", routeDelegationToOrigin: true }, fetchFn: goneFetch, originSession: "th_gone", logger })).target,
+    (await deliverToAlma("done 5", { env, config: { wakeMode: "inbound" }, fetchFn: goneFetch, originSession: "th_gone", logger })).target,
     "personal-inbound",
   );
   assert.equal(goneCalls.at(-1).url, "http://alma.test/api/personal/inbound");
-  assert.equal(warnings.length, 2);
+  assert.deepEqual(
+    await deliverToAlma("done 6", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: okFetch, originSession: "../escape", logger }),
+    { target: "thread", threadId: "th_main" },
+  );
+  assert.equal(warnings.length, 3);
 
-  // Unchosen mode still refuses even when origin_session and routeDelegationToOrigin are set.
+  // Transient error (409 busy / 500) must propagate for kernel retry instead of falling back.
+  const busyFetch = async () => ({ ok: false, status: 409, text: async () => "thread busy" });
   await assert.rejects(
-    deliverToAlma("x", { env, config: { wakeMode: "choose", routeDelegationToOrigin: true }, fetchFn: async () => assert.fail("no request"), originSession: "th_orig", logger }),
+    deliverToAlma("done 7", { env, config: { wakeMode: "thread", wakeThreadId: "th_main" }, fetchFn: busyFetch, originSession: "th_orig", logger }),
+    /\(409\)/,
+  );
+
+  // Unchosen mode still refuses even when origin_session is set.
+  await assert.rejects(
+    deliverToAlma("x", { env, config: { wakeMode: "choose" }, fetchFn: async () => assert.fail("no request"), originSession: "th_orig", logger }),
     /choose thread or inbound/,
   );
 });

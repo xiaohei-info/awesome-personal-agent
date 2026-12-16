@@ -333,9 +333,11 @@ function OverviewTable() {
   const m = state.disturb.delivery as Delivery;
   const def = m.default_channel ? channels.plain[m.default_channel] ?? r.goneChannel : r.noDefault;
   const text = (key: string, c: Choice) => {
-    const u = targetOf(m, key, state.packs).user;
+    const tgt = targetOf(m, key, state.packs);
+    const u = tgt.user;
     const ch = u === "default" || u === "off" ? def : channels.plain[u] ?? r.goneChannel;
-    return c === "phone" ? r.opts.phone(ch) : c === "both" ? r.opts.both(ch) : c === "off" ? t.overviewOff : r.opts[c];
+    const base = c === "phone" ? r.opts.phone(ch) : c === "both" ? r.opts.both(ch) : c === "off" ? t.overviewOff : r.opts[c];
+    return (c === "chat_now" || c === "both") && tgt.session === "origin" ? `${base} · ${r.originTag}` : base;
   };
   const rows = overview.rows.filter(shown).map((x) => ({ ...x, c: x.blocked ? null : current(state, x.key) }));
   rows.sort((a, b) => Number(a.c === "off" || a.c === null) - Number(b.c === "off" || b.c === null)); // 不提醒的排在最后

@@ -309,8 +309,9 @@ type Delivery struct {
 	Suppressed string `json:"suppressed,omitempty"`
 	// Origin 只在没有事项（Item 为空）时出现：规则 alert 出口的提醒记触发它的来源事件与规则（§6.9）。
 	Origin *DeliveryOrigin `json:"origin,omitempty"`
-	// OriginSession is the originating conversation session id (from delegation.created actor.session) for
-	// Agent-layer delegation result deliveries on the wake route, so plugins can route back to the originating conversation (§6.9, §13.6).
+	// OriginSession is the originating conversation session id resolved from the object's originating event
+	// (flow.started, delegation.created, or item.created) for wake-routed Agent-layer deliveries whose matrix row
+	// opts into session: "origin", so plugins can route back to the originating conversation (§6.9, §7.4).
 	OriginSession string    `json:"origin_session,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 }

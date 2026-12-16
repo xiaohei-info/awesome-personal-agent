@@ -471,9 +471,10 @@ func TestRunStoppedNotifiesOnce(t *testing.T) {
 	}
 }
 
-// Delegation result notifications carry the originating conversation session (origin_session) when started
-// from the main Agent's session (stripping any ~<cursor> suffix), and omit it when there is no session,
-// when started by another Agent, or when started by the owner.
+// Delegation result notifications default to the main session (empty origin_session); when delegation_result sets
+// session: "origin", wake deliveries carry the normalized originating conversation session when started from the
+// main Agent's session (stripping any ~<cursor> suffix), and omit it when there is no session, when started by
+// another Agent, or when started by the owner.
 func TestDelegationResultCarriesOriginSession(t *testing.T) {
 	e := setup(t)
 	e.mainSession()
@@ -508,21 +509,33 @@ func TestDelegationResultCarriesOriginSession(t *testing.T) {
 	}
 	mainBasis := &domain.Basis{Agent: "hx"}
 
+	// 0. Default policy (session unset): wake delivery stays on main session (origin_session empty).
+	c0 := createStarted(mainActor("th_default_ignored~1"), mainBasis, "run_0")
+	reportDone(c0)
+	if got0 := e.claim(delivery.RouteWake); got0 == nil || got0.Item != c0 || got0.OriginSession != "" {
+		t.Fatalf("default session policy must omit origin_session: got %+v", got0)
+	}
+
+	// Enable session: "origin" on delegation_result.
+	e.policy(func(p *policy.Policy) {
+		m := policy.FactoryDelivery()
+		r := m.Rows[policy.RowDelegationResult]
+		r.Session = policy.SessionOrigin
+		m.Rows[policy.RowDelegationResult] = r
+		p.Disturb.Delivery = &m
+	})
+
 	// 1. Main Agent with session (including cursor suffix): wake delivery carries normalized origin_session.
 	c1 := createStarted(mainActor("th_orig_42~1700000001"), mainBasis, "run_1")
 	reportDone(c1)
-	var got1 *domain.Delivery
-	e.update(func(tx *store.Tx) (err error) { got1, err = e.q.Claim(tx, delivery.RouteWake); return })
-	if got1 == nil || got1.Item != c1 || got1.OriginSession != "th_orig_42" {
+	if got1 := e.claim(delivery.RouteWake); got1 == nil || got1.Item != c1 || got1.OriginSession != "th_orig_42" {
 		t.Fatalf("main agent with session: got %+v", got1)
 	}
 
 	// 2. Main Agent without session (e.g. terminal CLI): wake delivery omits origin_session.
 	c2 := createStarted(mainActor(""), mainBasis, "run_2")
 	reportDone(c2)
-	var got2 *domain.Delivery
-	e.update(func(tx *store.Tx) (err error) { got2, err = e.q.Claim(tx, delivery.RouteWake); return })
-	if got2 == nil || got2.Item != c2 || got2.OriginSession != "" {
+	if got2 := e.claim(delivery.RouteWake); got2 == nil || got2.Item != c2 || got2.OriginSession != "" {
 		t.Fatalf("main agent without session: got %+v", got2)
 	}
 
@@ -543,9 +556,7 @@ func TestDelegationResultCarriesOriginSession(t *testing.T) {
 		return err
 	})
 	e.update(e.a.Sync)
-	var got4 *domain.Delivery
-	e.update(func(tx *store.Tx) (err error) { got4, err = e.q.Claim(tx, delivery.RouteWake); return })
-	if got4 == nil || got4.Item != c4 || got4.OriginSession != "th_orig_stop" {
+	if got4 := e.claim(delivery.RouteWake); got4 == nil || got4.Item != c4 || got4.OriginSession != "th_orig_stop" {
 		t.Fatalf("stopped delegation: got %+v", got4)
 	}
 
@@ -561,6 +572,98 @@ func TestDelegationResultCarriesOriginSession(t *testing.T) {
 	}
 	if found5 == nil || found5.OriginSession != "" {
 		t.Fatalf("owner-started delegation: unread = %+v", found5)
+	}
+}
+
+// Unified origin_session routing across wakeable notification categories:
+// - default (session unset) leaves origin_session empty (zero behavior change)
+// - with session: "origin", flow decisions resolve from flow.started (precedence over item.created, inheriting parent_flow
+//   for unit subflows, guarded by main Agent and interactive actor), ordinary items from item.created, and other wakeable
+//   categories (e.g. run_failed) use the exact same resolution.
+func TestOriginSessionRoutingAcrossCategories(t *testing.T) {
+	e := setup(t)
+	e.mainSession()
+
+	mainActor := func(sess string) domain.Actor {
+		return domain.Actor{Type: domain.ActorAgent, Principal: "hx", Via: domain.ViaCLI, Session: sess}
+	}
+	mainBasis := &domain.Basis{Agent: "hx"}
+	appendEv := func(ev domain.Event) {
+		e.update(func(tx *store.Tx) error {
+			ev.At = e.now
+			_, err := eventlog.Append(tx, ev)
+			return err
+		})
+	}
+	setRow := func(rowKey, session string) {
+		e.policy(func(p *policy.Policy) {
+			m := policy.FactoryDelivery()
+			if p.Disturb.Delivery != nil {
+				m = *p.Disturb.Delivery
+			}
+			m.Rows[rowKey] = policy.Target{Agent: policy.AgentMain, User: policy.UserOff, Session: session}
+			p.Disturb.Delivery = &m
+		})
+	}
+
+	// 1. Flow decision with default session (main): origin_session stays empty.
+	setRow(policy.RowDecision, "")
+	f0 := e.item(map[string]any{"title": "flow default"})
+	appendEv(domain.Event{Type: domain.EvFlowStarted, Object: f0, Actor: mainActor("th_f0~1"), Basis: mainBasis, Payload: []byte(`{"driver":"playbook"}`)})
+	e.ask(f0, nil)
+	if got := e.claim(delivery.RouteWake); got == nil || got.Item != f0 || got.OriginSession != "" {
+		t.Fatalf("default decision must omit origin_session: %+v", got)
+	}
+
+	// 2. Enable session: "origin" on decision & run_failed.
+	setRow(policy.RowDecision, policy.SessionOrigin)
+	setRow(policy.RowRunFailed, policy.SessionOrigin)
+
+	// Flow started by main Agent takes flow.started over earlier item.created and strips ~cursor.
+	f1 := e.item(map[string]any{"title": "flow origin"})
+	appendEv(domain.Event{Type: domain.EvFlowStarted, Object: f1, Actor: mainActor("th_flow_1~99"), Basis: mainBasis, Payload: []byte(`{"driver":"playbook"}`)})
+	e.ask(f1, nil)
+	if got := e.claim(delivery.RouteWake); got == nil || got.Item != f1 || got.OriginSession != "th_flow_1" {
+		t.Fatalf("flow decision origin_session: got %+v", got)
+	}
+
+	// Unit subflow (system-started with parent_flow) inherits parent flow's originating session.
+	u1 := e.item(map[string]any{"title": "unit subflow"})
+	appendEv(domain.Event{Type: domain.EvFlowStarted, Object: u1, Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:flow", Via: domain.ViaClock},
+		Payload: []byte(`{"driver":"playbook","parent_flow":"` + f1 + `"}`)})
+	e.ask(u1, nil)
+	if got := e.claim(delivery.RouteWake); got == nil || got.Item != u1 || got.OriginSession != "th_flow_1" {
+		t.Fatalf("unit subflow decision must inherit parent flow origin_session: got %+v", got)
+	}
+
+	// Flow started by another Agent or owner never carries origin_session (main-Agent guard).
+	fOther := e.item(map[string]any{"title": "flow other agent"})
+	appendEv(domain.Event{Type: domain.EvFlowStarted, Object: fOther,
+		Actor: domain.Actor{Type: domain.ActorAgent, Principal: "other", Via: domain.ViaCLI, Session: "th_other"},
+		Basis: &domain.Basis{Agent: "agt_other"}, Payload: []byte(`{"driver":"playbook"}`)})
+	e.ask(fOther, nil)
+	if got := e.claim(delivery.RouteWake); got == nil || got.Item != fOther || got.OriginSession != "" {
+		t.Fatalf("other-agent flow must omit origin_session: got %+v", got)
+	}
+
+	// Ordinary item created by main Agent resolves from item.created for decision and run_failed.
+	it1 := e.item(map[string]any{"title": "plain item"})
+	// Replace item.created actor with main Agent + session to simulate an interactive main-Agent creation.
+	e.update(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE eventlog_event SET actor = ?, basis = ? WHERE object = ? AND type = ?`,
+			`{"type":"agent","principal":"hx","via":"cli","session":"th_item_7~4"}`, `{"agent":"hx"}`, it1, domain.EvItemCreated)
+		return err
+	})
+	e.ask(it1, nil)
+	if got := e.claim(delivery.RouteWake); got == nil || got.Item != it1 || got.OriginSession != "th_item_7" {
+		t.Fatalf("plain item decision origin_session: got %+v", got)
+	}
+	e.update(func(tx *store.Tx) error {
+		return e.a.Notify(tx, Notice{ID: "push:run:" + it1 + ":1", Item: it1, Class: domain.DeliveryHealth, Priority: domain.PriorityNormal,
+			Content: domain.DeliveryContent{Title: "run failed"}})
+	})
+	if got := e.claim(delivery.RouteWake); got == nil || got.Item != it1 || got.OriginSession != "th_item_7" {
+		t.Fatalf("run_failed origin_session: got %+v", got)
 	}
 }
 

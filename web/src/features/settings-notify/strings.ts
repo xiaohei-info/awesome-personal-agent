@@ -248,6 +248,8 @@ const rzh = {
   noDefault: "还没设默认渠道",
   goneChannel: "已删除的渠道",
   phoneNeedsDefault: "先在设置 › 提醒与推送选默认渠道",
+  preferOrigin: "优先发回发起它的对话（找不到原对话时发到默认对话）",
+  originTag: "优先发回原对话",
   where: {
     decision: "「等你决定」",
     today: "今天页",
@@ -315,6 +317,7 @@ const rzh = {
     oncePerLink: "同一链接只提醒一次",
     chatFallback: "对话收不到时先放在今天页",
     chatElse: (v: string) => `对话收不到时改为：${v}`,
+    sessionOrigin: "优先发回发起它的对话，找不到原对话时改发到默认对话",
     nextChatNote: "一直没聊天，也会先放在今天页",
     byPrio: (n: number) => `另有 ${n} 个优先级单独设，原样保留`,
     globals: "渠道推送遵守安静时段和上限，其他去处照常",
@@ -373,6 +376,8 @@ const ren: typeof rzh = {
   noDefault: "no default channel yet",
   goneChannel: "a removed channel",
   phoneNeedsDefault: "Pick a default channel under Settings › Reminders first",
+  preferOrigin: "Send back to the originating chat first (falls back to the default chat if unavailable)",
+  originTag: "originating chat first",
   where: { decision: "For you to decide", today: "Today", schedule: "Schedules", sources: "Sources", runs: "Runs", status: "Status", proposals: "Proposals", feed: "Feed" },
   effect: {
     decision: "Phone: it rings once per new question. Off: it waits in For you to decide.",
@@ -431,6 +436,7 @@ const ren: typeof rzh = {
     oncePerLink: "Once per link",
     chatFallback: "If the chat can't take it, it stays on Today",
     chatElse: (v) => `If the chat can't take it: ${v}`,
+    sessionOrigin: "Sent back to the originating chat first; falls back to the default chat if unavailable",
     nextChatNote: "Also kept on Today until you chat",
     byPrio: (n) => `${n} per-priority override${n === 1 ? "" : "s"} kept as is`,
     globals: "Channel pushes follow quiet hours and the daily limit; other destinations stay available, and pauses are under Settings › Reminders",

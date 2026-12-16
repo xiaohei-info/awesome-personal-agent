@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { V28 } from "../../app/test-policy-server";
-import { apply, choicesFor, current, type State } from "./reminders";
+import { apply, applySession, choicesFor, current, type State } from "./reminders";
 
 // 单选与存储字段的对应（设计 v2 §3.2、§6.2）：读出当前项、选一项写哪些字段；存储形状不变，未显示的字段（else、by_priority、类型行）原样保留。
 const v28 = (): State => ({
@@ -72,6 +72,18 @@ describe("选一项写哪些字段", () => {
     s.disturb.push = { run_failed: { on: true, route: "channel:old" } };
     expect(apply(s, "overdue", "chat_next").disturb!.delivery.rows.overdue).toEqual({ agent: "next_chat", user: "off", by_priority: { high: { agent: "off", user: "default" } } });
     expect(apply(s, "run_failed", "off").disturb!.push.run_failed).toEqual({ on: false, route: "channel:old" });
+  });
+
+  it("原对话路由偏好：开启写 session: origin，取消省略 session；切到非马上对话时清除 session", () => {
+    const s = v28();
+    const on = applySession(s, "decision", "origin").disturb!;
+    expect(on.delivery.rows.decision).toEqual({ agent: "main", user: "default", session: "origin" });
+    s.disturb = on;
+    expect(apply(s, "decision", "chat_now").disturb!.delivery.rows.decision).toEqual({ agent: "main", user: "off", session: "origin" });
+    expect(apply(s, "decision", "phone").disturb!.delivery.rows.decision).toEqual({ agent: "off", user: "default" });
+    const off = applySession(s, "decision", "main").disturb!;
+    expect(off.delivery.rows.decision).toEqual({ agent: "main", user: "default" });
+    expect(applySession(s, "source_failing", "origin")).toEqual({}); // 非马上对话行不写 session
   });
 });
 

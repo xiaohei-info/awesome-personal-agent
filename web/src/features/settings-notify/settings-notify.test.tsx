@@ -42,6 +42,21 @@ describe("设置 › 提醒与推送：全局项与总览", () => {
     expect(s.puts.at(-1)!.body.disturb.delivery.rows.rule_reminder).toEqual({ agent: "main", user: "off" });
   });
 
+  it("在对话里马上通知时可勾选「优先发回发起它的对话」，默认关闭；勾选写 session: origin 并在总览标出，取消恢复默认", async () => {
+    const s = policyServer({ v28: true });
+    mount(s.impl);
+    const decide = await section("有事要你拍板时怎么告诉你");
+    const row = within(decide.getByRole("group", { name: "有问题等你决定时" }));
+    const box = row.getByRole("checkbox", { name: "优先发回发起它的对话（找不到原对话时发到默认对话）" });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await waitFor(() => expect(s.puts.at(-1)?.body.disturb.delivery.rows.decision).toEqual({ agent: "main", user: "default", session: "origin" }));
+    const o = await screen.findByRole("region", { name: "所有提醒一览" });
+    await waitFor(() => expect(o.querySelector('[data-row="decision"]')).toHaveTextContent("手机和对话都发（iPhone） · 优先发回原对话"));
+    await userEvent.click(box);
+    await waitFor(() => expect(s.puts.at(-1)?.body.disturb.delivery.rows.decision).toEqual({ agent: "main", user: "default" }));
+  });
+
   it("总览里资讯日程的两行（结果、没出来）链到资讯页上它的日程卡，而不是定时安排页", async () => {
     const feed = { id: "ins_f", pack: "feed", params: { schedule: "0 8 * * *" }, enabled: true };
     const s = policyServer({ v28: true, instances: [...V28.instances, feed] });
