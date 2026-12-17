@@ -14,7 +14,7 @@ Compared with 0.3.12:
 ### Upgrade notes
 
 - No ledger schema change (remains version 26), no migration. A flow planned before the upgrade keeps working; the integration branch applies to flows that reach their expand step afterwards.
-- Rollback: an older binary ignores `{base_branch}`; units it starts are cut from the default branch as before.
+- Rollback: finish or complete every `plan-units` flow and unit subflow started under flow pack 1.4.0 before going back; an older binary cannot find the 1.4.0 templates and hands such a flow back (`flow_pack_missing`). See appendix B.6.
 
 ## 0.3.12
 
