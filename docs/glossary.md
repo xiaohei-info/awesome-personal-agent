@@ -210,7 +210,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 
 | 中文 | English | Note |
 |---|---|---|
-| 兴趣 | interest | kind `interest`, a research instruction the owner confirmed; not a profile of the owner |
+| 兴趣 | interest | kind `interest`, a research instruction naming a topic area the owner follows (discovered ones start at once and expire unless re-mentioned); not a profile of the owner |
 | 资讯 / 资讯页 | the feed / *Feed* page | built-in pack `feed`; not an RSS or iCalendar feed, which are sources |
 | 一期资讯 / 资讯期刊 | feed edition | a `brief` item created per research batch |
 | 开启资讯 | Turn on the feed | creates the `feed` instance (daily 08:00) |
@@ -223,7 +223,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 屏蔽话题 | blocked topics | `interests.blocked_topics`: never proposed, never notified |
 | 候选兴趣发现 / 发现批 | interest discovery / discovery run | target `interest_discovery` on the source handling line |
 | 新过线 | newly over the line | an external-source group that reached 3 events on 2 days in the 14-day window after the last discovery run (conversation windows are not grouped) |
-| 发现名额 | discovery slots | 2 in 7 days, 3 pending; `slots_full` |
+| 发现名额 | discovery slots | 2 created in 7 days; `slots_full` |
 | 依据 | evidence | `spec.evidence`; not `proposal.sources` |
 | 资讯通知 | feed notice | matrix row `feed_notice`; one per batch, one per link |
 | 普通 / 时效 | ordinary / time-sensitive | notice priority `ordinary` (low) / `time_sensitive` (normal) |
