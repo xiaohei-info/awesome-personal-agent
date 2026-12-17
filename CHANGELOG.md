@@ -2,6 +2,20 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.13
+
+Compared with 0.3.12:
+
+### Changes
+
+- **A playbook flow with units delivers through an integration branch (#724).** A flow with an expand step gets an integration branch `apa/<flow>-integration`. Unit turns start from it (`{base_branch}` in `remote_args`; empty means the default branch), the unit-delivery pack gains an `integrate` step (a conflict goes back to `fix`), and the plan-units final merge brings the integration branch into the default branch. The flow pack goes from 1.3.0 to 1.4.0.
+- **Paseo adapter scripts ship with APA (#723).** `plugins/paseo` carries `paseo-apa` (launch / await / cancel / prepare), the usage helper, `install.sh` and a declaration template. `await` reads the result from the daemon; `--apa-base` starts a new worktree from the flow's integration branch, and an existing remote `apa/<item>` is always the starting point.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26), no migration. A flow planned before the upgrade keeps working; the integration branch applies to flows that reach their expand step afterwards.
+- Rollback: finish or complete every `plan-units` flow and unit subflow started under flow pack 1.4.0 before going back; an older binary cannot find the 1.4.0 templates and hands such a flow back (`flow_pack_missing`). See appendix B.6.
+
 ## 0.3.12
 
 Compared with 0.3.11:
