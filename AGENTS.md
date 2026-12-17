@@ -1,4 +1,4 @@
-<!-- apa:managed rev=rev_4c7a583466a4da46 hash=7786064e02419c02286d1c608e6a7e5e08673ca40064127f96a97f6b68fd549f -->
+<!-- apa:managed rev=rev_99e925dc9a80d62d hash=5c83803d4545153ab6ba794f97e81716c67c28e29ae15c9ae2eed5f5323d963c -->
 <!-- apa:notice 本文件由 APA 渲染，不要手改；请修改项目规范 -->
 
 # AGENTS.md
