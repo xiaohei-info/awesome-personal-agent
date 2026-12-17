@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -480,7 +481,6 @@ func TestDiscoveryWindowExclusions(t *testing.T) {
 		d.handled("n"+n, "src_none", "mail.received", club, "c", d.day.Add(h), domain.DispositionDigest)
 		d.handled("i"+n, "src_mail", "mail.received", club, "d", d.day.Add(h), domain.DispositionIgnored)
 		d.handled("p"+n, "src_mail", "mail.received", club, "e", d.day.Add(h), domain.DispositionPending)
-		d.handled("w"+n, "src_mail", domain.ConversationWindow, club, "f", d.day.Add(h), domain.DispositionDigest)
 		d.handled("u"+n, "src_mail", "mail.received", club, "h", d.day.Add(h), domain.DispositionUnjudged)
 		d.handled("x"+n, "src_mail", "mail.received", club, "j", d.day.Add(h), domain.DispositionExpired)
 	}
@@ -488,13 +488,15 @@ func TestDiscoveryWindowExclusions(t *testing.T) {
 	if runs := d.runs(); len(runs) != 0 {
 		t.Fatalf("excluded events started a run:\n%s", d.prompt(runs[0]))
 	}
+	for i, h := range at { // a disposed conversation.window from the ordinary src_mail counts: it is listed, not grouped
+		d.handled("w"+string(rune('1'+i)), "src_mail", domain.ConversationWindow, club, "f", d.day.Add(h), domain.DispositionDigest)
+	}
 	for _, p := range []string{"r", "c", "n", "i", "p", "u", "x"} { // and they are no evidence either
 		if r, _ := refusal(d.propose(discoveryRun, "Topic "+p, p+"1", p+"2", p+"3")); r != domain.ReasonEvidenceInsufficient {
 			t.Fatalf("evidence from %s: %q", p, r)
 		}
 	}
-	// Unlike the counting window, a disposed conversation.window (w1-w3, from the ordinary src_mail) is a valid
-	// evidence citation: the daily review proposes interest candidates from recurring conversations the same way.
+	// A disposed conversation.window (w1-w3, from the ordinary src_mail) is a valid evidence citation.
 	if err := d.propose(discoveryRun, "Topic w", "w1", "w2", "w3"); err != nil {
 		t.Fatalf("conversation.window as evidence: %v", err)
 	}
@@ -507,8 +509,8 @@ func TestDiscoveryWindowExclusions(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("the ordinary source's events: %d runs", len(runs))
 	}
-	for _, x := range []string{"r1", "c1", "n1", "i1", "p1", "w1", "u1", "x1"} {
-		if strings.Contains(d.prompt(runs[0]), x) {
+	for _, x := range []string{"r1", "c1", "n1", "i1", "p1", "u1", "x1"} {
+		if regexp.MustCompile(`\b` + x + `\b`).MatchString(d.prompt(runs[0])) { // not inside a random item id
 			t.Fatalf("excluded event %s is in the prompt:\n%s", x, d.prompt(runs[0]))
 		}
 	}
@@ -674,9 +676,8 @@ func (d *discEnv) window(id, src, subject string, at time.Time, disposition doma
 }
 
 // Interest discovery reads the external source events and the conversation windows the daily review has claimed in one
-// window of 14 days (§9.3): a topic recurring in conversations over two days starts a run next to a mail group, a
-// window group is keyed by its session title only (never the whole source), and the prompt carries no conversation
-// text. Windows the pipeline ignored before queueing (an APA run's own session), still-unclaimed ones, the retired
+// window of 14 days (§9.3): the windows are listed (id, time, session title) next to a mail group and are not grouped,
+// and the prompt carries no conversation text. Windows the pipeline ignored before queueing (an APA run's own session), still-unclaimed ones, the retired
 // conversation.delta type and windows older than 14 days stay out.
 func TestDiscoveryScansExternalAndConversationWindows(t *testing.T) {
 	d := newDiscEnv(t)
@@ -699,18 +700,18 @@ func TestDiscoveryScansExternalAndConversationWindows(t *testing.T) {
 		t.Fatalf("one discovery run expected: %d", len(runs))
 	}
 	p := d.prompt(runs[0])
-	for _, want := range []string{"src_mail/", "ev_1", "subject=src_chat/rust async runtimes", "w1", "w2", "w3"} {
+	for _, want := range []string{"src_mail/", "ev_1", "w1 |", "w2 |", "w3 |", "Rust async runtimes"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, p)
 		}
 	}
-	for _, not := range []string{"source=src_chat", "sender=src_chat", "own run session", "not yet claimed", "retired capture type", "fifteen days ago", "o1", "q1", "d1", "old1", "SECRET-BODY"} {
+	for _, not := range []string{"src_chat/", "own run session", "not yet claimed", "retired capture type", "fifteen days ago", "o1", "q1", "d1", "old1", "SECRET-BODY"} {
 		if strings.Contains(strings.ToLower(p), strings.ToLower(not)) {
 			t.Fatalf("prompt carries %q:\n%s", not, p)
 		}
 	}
-	// A window cited as evidence counts the same way the counting window does.
-	if err := d.propose(discoveryRun, "Rust async runtimes", "w1", "w2", "w3"); err != nil {
+	// A window cited as evidence qualifies by itself: a conversation needs no recurrence line.
+	if err := d.propose(discoveryRun, "Rust async runtimes", "w1"); err != nil {
 		t.Fatalf("claimed windows as evidence: %v", err)
 	}
 	if r, _ := refusal(d.propose(discoveryRun, "Own session", "o1", "o2", "o3")); r != domain.ReasonEvidenceInsufficient {
@@ -757,5 +758,67 @@ func TestDiscoveryRunWithoutProposalIsSilent(t *testing.T) {
 		if got := len(notified) == 1; got != tc.propose {
 			t.Fatalf("%s: notified %v", tc.name, notified)
 		}
+	}
+}
+
+// Conversation windows need no recurrence line (§9.3, Decision 147): one window on one day starts the run, the prompt
+// lists the windows of the last 14 days (id, time, session title, no text) and the existing interests with what may be
+// done with them (renew an open one, revive one that expired within 14 days, nothing otherwise) and the time to renew
+// to; a full set of slots still starts the run (renewals need no slot) and a later day without a new window starts none.
+func TestDiscoveryListsWindowsAndRenewableInterests(t *testing.T) {
+	d := newDiscEnv(t)
+	d.must(registry.CmdRegisterExec, map[string]any{"id": "src_chat", "type": "script", "source_type": "conversation", "command": "/bin/true", "schedule": "1h", "timeout": 30})
+	now := d.day.Add(24*time.Hour + 5*time.Hour)
+	ago := func(days int) string {
+		return now.Add(-time.Duration(days) * 24 * time.Hour).UTC().Format(time.RFC3339)
+	}
+	mk := func(title, phase, expires string) string {
+		var r struct{ ID string }
+		_ = json.Unmarshal(d.must("item.create", map[string]any{"kind": "interest", "phase": phase, "title": title,
+			"spec": map[string]any{"focus": "ecosystem news", "expires_at": expires}}), &r)
+		return r.ID
+	}
+	open := mk("Open topic", "open", now.Add(24*time.Hour).UTC().Format(time.RFC3339))
+	recent := mk("Recently expired topic", "done", ago(3))
+	old := mk("Long expired topic", "done", ago(30))
+	d.window("w_old", "src_chat", "Fifteen days ago", d.day.Add(-15*24*time.Hour), domain.DispositionAttached, runner.LevelDaily, "run_old") // recorded first: seq follows recording time
+	d.window("w1", "src_chat", "Agent ecosystem chat", d.day.Add(10*time.Hour), domain.DispositionPending, runner.LevelDaily, "run_daily")
+	d.tickAt(now)
+	runs := d.runs()
+	if len(runs) != 1 {
+		t.Fatalf("one window on one day starts a run: %d", len(runs))
+	}
+	p := d.prompt(runs[0])
+	for _, want := range []string{"w1 | ", "Agent ecosystem chat",
+		open + " | Open topic | phase=open | expires_at=" + now.Add(24*time.Hour).UTC().Format(time.RFC3339) + " | can=renew | focus=ecosystem news",
+		recent + " | Recently expired topic | phase=done | expires_at=" + ago(3) + " | can=revive",
+		old + " | Long expired topic | phase=done | expires_at=" + ago(30) + " | can=none",
+		now.Add(items.InterestLife).UTC().Format(time.RFC3339)} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	for _, not := range []string{"Fifteen days ago", "SECRET-BODY"} {
+		if strings.Contains(p, not) {
+			t.Fatalf("prompt carries %q:\n%s", not, p)
+		}
+	}
+	d.succeed(runs[0])
+
+	// Nothing new since that run: the next day checks and starts none.
+	d.tickAt(now.Add(24 * time.Hour))
+	if got := len(d.runs()); got != 1 {
+		t.Fatalf("no new window: %d runs", got)
+	}
+	// A new window starts the next one, with the slots full (2 candidates this week).
+	for i, title := range []string{"Topic A", "Topic B"} {
+		if err := d.propose(discoveryRun, title, "w1"); err != nil {
+			t.Fatalf("candidate %d: %v", i, err)
+		}
+	}
+	d.window("w2", "src_chat", "Another chat", now.Add(25*time.Hour), domain.DispositionPending, runner.LevelDaily, "run_daily")
+	d.tickAt(now.Add(48 * time.Hour))
+	if got := len(d.runs()); got != 2 {
+		t.Fatalf("a new window with full slots still starts a run (renewals need no slot): %d runs", got)
 	}
 }

@@ -28,9 +28,10 @@ const (
 	DiscoveryWindow  = 14 * 24 * time.Hour // the window evidence and recurring groups are read from
 )
 
-// Evidence reports whether the source events ids cited by a discovery candidate qualify (main document §9.3): at least
-// 3 qualifying events on at least 2 days within DiscoveryWindow before now, read the way caller reads them. It is given
-// by the module that owns the source events; without it no evidence qualifies.
+// Evidence reports whether the source events ids cited by a discovery candidate qualify (main document §9.3): all of them
+// qualifying within DiscoveryWindow before now, read the way caller reads them, and either at least one a conversation
+// window or at least 3 on at least 2 days. It is given by the module that owns the source events; without it no
+// evidence qualifies.
 type Evidence func(tx *store.Tx, c command.Caller, ids []string, now time.Time) (bool, error)
 
 // Options configures RegisterWith.
@@ -44,6 +45,10 @@ type Interest struct {
 	Title     string
 	Phase     domain.Phase
 	CreatedAt time.Time
+	// ExpiresAt is spec.expires_at (zero when absent) and Focus is spec.focus: interest discovery shows them so an
+	// Agent can renew or revive an interest a conversation mentions again.
+	ExpiresAt time.Time
+	Focus     string
 	// Candidate is true for a discovery candidate: it carries spec.evidence.
 	Candidate bool
 }
@@ -62,7 +67,8 @@ func Interests(tx *store.Tx, phases ...domain.Phase) ([]Interest, error) {
 		args = append(args, string(domain.KindInterest))
 	}
 	r, err := tx.Query(`SELECT id, phase, COALESCE(json_extract(data, '$.title'), ''), created_at,
-		COALESCE(json_array_length(data, '$.spec.evidence'), 0) FROM items WHERE `+where, args...)
+		COALESCE(json_array_length(data, '$.spec.evidence'), 0), COALESCE(json_extract(data, '$.spec.expires_at'), ''),
+		COALESCE(json_extract(data, '$.spec.focus'), '') FROM items WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +79,12 @@ func Interests(tx *store.Tx, phases ...domain.Phase) ([]Interest, error) {
 			in       Interest
 			phase    string
 			at, nEvd int64
+			expires  string
 		)
-		if err := r.Scan(&in.ID, &phase, &in.Title, &at, &nEvd); err != nil {
+		if err := r.Scan(&in.ID, &phase, &in.Title, &at, &nEvd, &expires, &in.Focus); err != nil {
 			return nil, err
 		}
+		in.ExpiresAt, _ = time.Parse(time.RFC3339, expires) // absent or malformed: zero
 		in.Phase, in.CreatedAt, in.Candidate = domain.Phase(phase), time.Unix(0, at).UTC(), nEvd > 0
 		out = append(out, in)
 	}
@@ -181,7 +189,7 @@ func (s *svc) checkInterestProposal(tx *store.Tx, c command.Caller, it domain.It
 		}
 	}
 	if !ok {
-		return refused(domain.ReasonEvidenceInsufficient, "the evidence is not 3 qualifying source events on 2 days within the last 28 days", "cite the sample events of a group listed in the discovery prompt")
+		return refused(domain.ReasonEvidenceInsufficient, "the evidence is neither a qualifying conversation window nor 3 qualifying source events on 2 days within the last 14 days", "cite events listed in the discovery prompt")
 	}
 	return nil
 }

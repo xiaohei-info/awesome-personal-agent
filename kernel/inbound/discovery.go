@@ -22,12 +22,15 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// Interest discovery (main document §9.3, W30, Decisions 140, 141): a second daily target on the source handling line,
-// and the one place interests are found in both the external sources and the conversations. Once a day at the daily
-// review's start time the kernel counts the qualifying source events and the conversation windows the daily review has
-// claimed over the last 14 days by deterministic keys, read-only and outside any batch transaction; only when some group is newly over the line (3
-// events on 2 days) and the discovery slots are not full does it launch one run of inbound-triage/discover-interests on
-// the source handling executor. The run proposes interests with item.create, whose write checks are in Items
+// Interest discovery (main document §9.3, W30, Decisions 140, 144, 147): a second daily target on the source handling
+// line, and the one place interests are found in both the external sources and the conversations. Once a day at the
+// daily review's start time the kernel reads, read-only and outside any batch transaction, the qualifying source events
+// and the conversation windows the daily review has claimed over the last 14 days. External events are counted by
+// deterministic keys; the run starts when some group is newly over the line (3 events on 2 days) and the discovery
+// slots are not full. Conversation windows are not counted: the run starts when a window was recorded since the last
+// successful run, and the Agent reads the windows of the last 14 days itself, clusters them by topic, renews or revives
+// an interest they mention again, and proposes new ones. The run is one run of inbound-triage/discover-interests on the
+// source handling executor. It proposes interests with item.create, whose write checks are in Items
 // (items.checkInterestProposal, with Evidence below). Source batches and their prompts do not change.
 const (
 	// DiscoveryTarget is the run target of interest discovery: its own in-flight marker, beside the source batch and
@@ -36,11 +39,12 @@ const (
 	// DiscoveryTemplate is the task template of interest discovery in the built-in inbound-triage pack.
 	DiscoveryTemplate = "discover-interests"
 
-	feedPack        = "feed" // discovery runs only while the feed is on (an enabled instance of this pack)
-	overCount       = 3      // a group is over the line with at least overCount events ...
-	overDays        = 2      // ... on at least overDays distinct days
-	discoveryGroups = 20     // groups in one run, earliest crossing first
-	discoverySample = 3      // sample event ids per group
+	feedPack         = "feed" // discovery runs only while the feed is on (an enabled instance of this pack)
+	overCount        = 3      // a group is over the line with at least overCount events ...
+	overDays         = 2      // ... on at least overDays distinct days
+	discoveryGroups  = 20     // groups in one run, earliest crossing first
+	discoverySample  = 3      // sample event ids per group
+	discoveryWindows = 60     // conversation windows listed in one run, newest first
 )
 
 // reading is how a reader sees source events for discovery: the sources by id. Discovery deliberately does not apply
@@ -79,12 +83,13 @@ func (r reading) qualifies(e runner.HandledEvent, from, until time.Time) bool {
 	return true
 }
 
-// Evidence is the evidence check of a discovery candidate (items.Evidence): at least overCount distinct cited events,
-// all qualifying for c's reading within the window before now, on at least overDays distinct days.
+// Evidence is the evidence check of a discovery candidate (items.Evidence): every cited event qualifies within the
+// window before now, and the citation holds at least one conversation window (the owner's own conversations need no
+// recurrence line) or at least overCount distinct events on at least overDays distinct days.
 func Evidence(tx *store.Tx, c command.Caller, ids []string, now time.Time) (bool, error) {
 	_ = c // kept for the Evidence signature (items.Evidence); discovery's reading no longer varies by caller
 	ids = uniq(ids)
-	if len(ids) < overCount {
+	if len(ids) == 0 {
 		return false, nil
 	}
 	r, err := newReading(tx)
@@ -96,14 +101,15 @@ func Evidence(tx *store.Tx, c command.Caller, ids []string, now time.Time) (bool
 		return false, err // a cited id that is not a handled source event does not qualify
 	}
 	from := now.Add(-items.DiscoveryWindow)
-	days := map[string]bool{}
+	days, window := map[string]bool{}, false
 	for _, e := range evs {
 		if !r.qualifies(e, from, now) {
 			return false, nil
 		}
 		days[localDay(e.OccurredAt)] = true
+		window = window || e.Type == domain.ConversationWindow
 	}
-	return len(days) >= overDays, nil
+	return window || (len(ids) >= overCount && len(days) >= overDays), nil
 }
 
 func uniq(ids []string) []string {
@@ -131,15 +137,10 @@ var groupKinds = []string{"thread", "list", "subject", "sender", "domain", "sour
 
 // groupKeys are the keys an event is counted under; each is scoped by the source.
 func groupKeys(e runner.HandledEvent) map[string]string {
-	keys := map[string]string{"source": "source=" + e.SourceID}
 	if e.Type == domain.ConversationWindow {
-		// A window's sender is the owner and its source carries every session, so only the session's title is a topic.
-		keys = map[string]string{}
-		if stem := subjectStem(e.Subject); stem != "" {
-			keys["subject"] = "subject=" + e.SourceID + "/" + stem
-		}
-		return keys
+		return nil // windows are not counted: the Agent clusters them by topic itself (recentWindows)
 	}
+	keys := map[string]string{"source": "source=" + e.SourceID}
 	scoped := func(kind, v string) {
 		if v = strings.TrimSpace(v); v != "" {
 			keys[kind] = kind + "=" + e.SourceID + "/" + v
@@ -280,14 +281,26 @@ func cmpInt(a, b, tie int) int {
 	return tie
 }
 
-// buildDiscoveryPrompt is the template body followed by what the kernel appends: the groups (key, count, days, first
-// and last time, sample ids), then the interestContextSection. It carries no event body and no conversation text.
-func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blocked []string, slots int) string {
+// discoveryInput is what one discovery run is shown: the external groups newly over the line, the conversation windows
+// of the last 14 days (metadata only, newest first), and whether a window was recorded since the last successful run.
+type discoveryInput struct {
+	groups  []group
+	windows []runner.HandledEvent
+	fresh   bool
+}
+
+// buildDiscoveryPrompt is the template body followed by what the kernel appends: the external groups (key, count, days,
+// first and last time, sample ids), the conversation windows (id, time, session title), then the
+// interestContextSection. It carries no event body and no conversation text.
+func buildDiscoveryPrompt(base string, in discoveryInput, ins []items.Interest, blocked []string, slots int, now time.Time) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(base))
 	b.WriteString(domain.T("\n\n## 新近反复出现的来源主题（仅元信息，请用 `apa source event <id>` 读样本）\n",
 		"\n\n## Topics newly recurring in the sources (metadata only; read samples with `apa source event <id>`)\n"))
-	for i, g := range groups {
+	if len(in.groups) == 0 {
+		b.WriteString("-\n")
+	}
+	for i, g := range in.groups {
 		first, last := g.evs[0].OccurredAt, g.evs[0].OccurredAt
 		for _, e := range g.evs[1:] {
 			if e.OccurredAt.Before(first) {
@@ -300,22 +313,52 @@ func buildDiscoveryPrompt(base string, groups []group, ins []items.Interest, blo
 		fmt.Fprintf(&b, "%d. key=%s | events=%d | days=%d | first=%s | last=%s | samples=%s\n", i+1, g.key, len(g.evs), g.days,
 			first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339), strings.Join(samples(g.evs), ", "))
 	}
-	b.WriteString(interestContextSection(ins, blocked, slots))
+	b.WriteString(domain.T("\n## 近 14 天的会话窗口（id | 时间 | 会话标题，新的在前；用 `apa source event <id> --part messages` 读内容）\n",
+		"\n## Conversation windows of the last 14 days (id | time | session title, newest first; read with `apa source event <id> --part messages`)\n"))
+	if len(in.windows) == 0 {
+		b.WriteString("-\n")
+	}
+	for _, e := range in.windows {
+		title := strings.Join(strings.Fields(e.Subject), " ")
+		if title == "" {
+			title = "-"
+		}
+		fmt.Fprintf(&b, "- %s | %s | %s\n", e.ID, e.OccurredAt.UTC().Format(time.RFC3339), title)
+	}
+	b.WriteString(interestContextSection(ins, blocked, slots, now))
 	return b.String()
 }
 
 // interestContextSection is the existing-interests, blocked-topics and slots-left block of the discovery prompt (§9.3):
-// it lets the Agent avoid proposing an interest that already exists in any phase or is blocked, and respect the
-// discovery slots, without carrying any item body.
-func interestContextSection(ins []items.Interest, blocked []string, slots int) string {
+// it lets the Agent avoid proposing an interest that already exists in any phase or is blocked, respect the discovery
+// slots, and renew or revive an interest a conversation mentions again, without carrying any item body. can says what
+// the Agent may do with an interest: renew an open one, revive one that expired within the discovery window, nothing
+// otherwise (proposed, dismissed, stopped, or expired longer ago).
+func interestContextSection(ins []items.Interest, blocked []string, slots int, now time.Time) string {
 	var b strings.Builder
-	b.WriteString(domain.T("\n\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n\n## Existing interests (do not propose the same title in any phase)\n"))
+	b.WriteString(domain.T("\n## 已有的兴趣（任何阶段都不要再提同名的）\n", "\n## Existing interests (do not propose the same title in any phase)\n"))
 	if len(ins) == 0 {
 		b.WriteString("-\n")
 	}
 	for _, in := range ins {
-		fmt.Fprintf(&b, "- %s | phase=%s\n", strings.Join(strings.Fields(in.Title), " "), in.Phase)
+		can := "none"
+		switch {
+		case in.Phase == domain.PhaseOpen:
+			can = "renew"
+		case in.Phase == domain.PhaseDone && !in.ExpiresAt.IsZero() && !in.ExpiresAt.Before(now.Add(-items.DiscoveryWindow)):
+			can = "revive"
+		}
+		expires := "-"
+		if !in.ExpiresAt.IsZero() {
+			expires = in.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		focus := []rune(strings.Join(strings.Fields(in.Focus), " "))
+		if len(focus) > 160 { // keeps the prompt short; the Agent reads the whole interest with apa item show
+			focus = append(focus[:160], '…')
+		}
+		fmt.Fprintf(&b, "- %s | %s | phase=%s | expires_at=%s | can=%s | focus=%s\n", in.ID, strings.Join(strings.Fields(in.Title), " "), in.Phase, expires, can, string(focus))
 	}
+	fmt.Fprintf(&b, domain.T("\n## 续期到\n%s\n", "\n## Renew to\n%s\n"), now.Add(items.InterestLife).UTC().Format(time.RFC3339))
 	b.WriteString(domain.T("\n## 屏蔽话题（永不提议）\n", "\n## Blocked topics (never propose)\n"))
 	if len(blocked) == 0 {
 		b.WriteString("-\n")
@@ -418,7 +461,7 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 		return s.alertBlocked(ctx, DiscoveryTarget, target.Reason, now)
 	case wait:
 		return nil
-	case done, slots == 0:
+	case done:
 		s.discovered = cut
 		return nil
 	}
@@ -426,19 +469,22 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("inbound: discovery template %s/%s not loaded", DefaultPack, DiscoveryTemplate)
 	}
-	var groups []group
+	var in discoveryInput
 	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
 		var err error
-		groups, err = discover(tx, now)
+		in, err = discover(tx, now)
 		return err
 	}); err != nil {
 		return err
 	}
-	if len(groups) == 0 {
+	if slots == 0 {
+		in.groups = nil // a source group is only worth a run when there is a slot to propose it in
+	}
+	if len(in.groups) == 0 && !in.fresh {
 		s.discovered = cut
 		return nil
 	}
-	prompt := buildDiscoveryPrompt(pr.Body, groups, ins, pol.InterestSettings().BlockedTopics, slots)
+	prompt := buildDiscoveryPrompt(pr.Body, in, ins, pol.InterestSettings().BlockedTopics, slots, now)
 	if err := s.launch(ctx, DiscoveryTarget, executors.RunnerSourceBatch, target, pol, func(tx *store.Tx, runID string) (string, error) {
 		who, err := s.ownerSection(tx, pol.SourcePipeline.OwnerIdentity, nil)
 		return prompt + who, err
@@ -449,11 +495,13 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 	return nil
 }
 
-// discover reads the window and returns the groups newly over the line at now.
-func discover(tx *store.Tx, now time.Time) ([]group, error) {
+// discover reads the window and returns what the run is shown at now: the external groups newly over the line and the
+// conversation windows of the last 14 days. fresh is true when a window was recorded since the last successful run (or
+// there has been none): the run is then worth starting for renewals and new topics even when no group is over the line.
+func discover(tx *store.Tx, now time.Time) (discoveryInput, error) {
 	last, err := lastDiscovery(tx)
 	if err != nil {
-		return nil, err
+		return discoveryInput{}, err
 	}
 	from := now.Add(-items.DiscoveryWindow)
 	if !last.IsZero() && !last.Before(from) {
@@ -461,13 +509,29 @@ func discover(tx *store.Tx, now time.Time) ([]group, error) {
 	}
 	evs, err := runner.HandledSince(tx, from)
 	if err != nil {
-		return nil, err
+		return discoveryInput{}, err
 	}
 	r, err := newReading(tx)
 	if err != nil {
-		return nil, err
+		return discoveryInput{}, err
 	}
-	return newGroups(evs, r, now, last), nil
+	in := discoveryInput{groups: newGroups(evs, r, now, last)}
+	in.windows, in.fresh = recentWindows(evs, r, now, last)
+	return in, nil
+}
+
+// recentWindows are the qualifying conversation windows that occurred within the window before now, newest first, at
+// most discoveryWindows; fresh is true when one was recorded after last (or last is zero).
+func recentWindows(evs []runner.HandledEvent, r reading, now, last time.Time) (out []runner.HandledEvent, fresh bool) {
+	from := now.Add(-items.DiscoveryWindow)
+	for _, e := range evs {
+		if e.Type == domain.ConversationWindow && r.qualifies(e, from, now) {
+			out = append(out, e)
+			fresh = fresh || last.IsZero() || e.RecordedAt.After(last)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b runner.HandledEvent) int { return b.OccurredAt.Compare(a.OccurredAt) })
+	return out[:min(len(out), discoveryWindows)], fresh
 }
 
 // discoveryProposed reports whether the discovery run created an interest candidate since it started. A run without a
