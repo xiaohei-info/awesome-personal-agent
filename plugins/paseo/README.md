@@ -21,7 +21,7 @@ APA starts the scripts with a minimal environment (`PATH`, `HOME`, …). If `pas
 
 ## Configure
 
-**Settings file** `~/.config/paseo-apa/config.json` (all keys optional; `PASEO_APA_CONFIG` names another file for manual runs; environment variables of the APA service never reach the scripts, so settings live here):
+**Settings file** `~/.config/paseo-apa/config.json` (all keys optional; `PASEO_APA_CONFIG` names another file for manual runs; environment variables of the APA service never reach the scripts, so settings live here; a file that is not valid JSON fails the call with exit 1 and the parse error):
 
 ```json
 {
@@ -35,7 +35,7 @@ APA starts the scripts with a minimal environment (`PATH`, `HOME`, …). If `pas
 | Key | Meaning | Default |
 |---|---|---|
 | `paseo` | The Paseo executable. A wrapper that passes unknown arguments through works too (for instance one that expands `--profile` from a profile list; then declare `profile` instead of `provider` in `executor_args`). | `paseo` on `PATH` |
-| `remote_cwd` | Working directory per `--host` value, for a remote run that has no project repository (see below). | none: paseo's own default |
+| `remote_cwd` | Working directory per `--host` value, for a remote run that has no project repository (see below). Set it for every remote host that runs such work. | none: `paseo run` starts in the directory of the calling process, which is a path of this machine and usually does not exist on a remote one |
 | `usage_remotes` | ssh aliases of remote machines to ask for usage when this machine has no record of the run. | none |
 | `hermes_home` | Where Hermes keeps `profiles/<name>/state.db`, to count Hermes-backed agents. Read on the machine that ran the agent. | `~/.hermes` |
 
@@ -48,8 +48,8 @@ APA starts the scripts with a minimal environment (`PATH`, `HOME`, …). If `pas
 ## What the scripts do
 
 - **`launch <run_dir> <run_id> run …`** starts `paseo run` (the declaration's `--label apa_run=<run_id>` is how every other command finds the agent), then writes `usage.json`. If `paseo run` breaks while the agent keeps running (a steer interrupting the stream, a daemon hiccup), it checks the agent and carries on as `await` instead of reporting a failure.
-- **`await <run_id> [--host H]`** finds the agent by label and waits for it. **The result is read from the daemon**: after the agent has finished, `await` prints `{"agentId": …}` and the agent's last message (`paseo logs --filter text --tail 1`), the report object when that message contains one. It reads no local report file, so a run that finished while APA was down, or one APA lost track of in a restart, is collected the same as one that is still running. An agent that is still running is waited for, reconnecting on interrupted waits; steering a run does not end the wait early.
-- **`cancel <run_id> [--host H]`** stops every agent carrying the label.
+- **`await <run_id> [--host H]`** finds the agent by label and waits for it. **The result is read from the daemon**: after the agent has finished, `await` prints `{"agentId": …}` and the agent's last reply (the last `assistant_message` of `paseo logs --filter text`), the report object when that reply contains one. If the last message is the user's own input, so the agent stopped without answering it, `await` exits 1. It reads no local report file, so a run that finished while APA was down, or one APA lost track of in a restart, is collected the same as one that is still running. An agent that is still running is waited for, reconnecting on interrupted waits; steering a run, or the agent waiting on a permission, does not end the wait early. When several agents carry the label (a repeated launch), the one that is running is used, else one that is not closed, the newest first.
+- **`cancel <run_id> [--host H]`** stops every agent carrying the label, also when stopping one of them fails (the failure is the exit code).
 - **`prepare [--host H] --apa-repo URL --apa-item ID`** makes (and prints) the working directory a launch would use on that machine; to warm a machine up or check it.
 
 **Working directory** of a launch, first match: an explicit `--cwd`; the project's checkout for that machine (`--apa-checkout`); a per-item git worktree `~/.apa/workspaces/worktrees/<owner>/<repo>/<item>` on branch `apa/<item>` off the remote's default branch, from a cached clone `~/.apa/workspaces/repos/<owner>/<repo>` (`--apa-repo` and `--apa-item`; only git runs, over ssh with the host name as alias for a remote daemon; a relaunch reuses the worktree); otherwise `remote_cwd` for that host. The `--apa-*` flags come from the declaration's `remote_args` and are never passed to paseo. Clone URLs and item ids that git or ssh could read as options are refused.

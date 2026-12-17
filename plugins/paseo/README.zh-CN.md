@@ -21,7 +21,7 @@ APA 以最小环境（`PATH`、`HOME` 等）启动脚本。若该 `PATH` 里没�
 
 ## 配置
 
-**设置文件** `~/.config/paseo-apa/config.json`（键都可选；手动运行时 `PASEO_APA_CONFIG` 可指向别的文件；APA 服务的环境变量到不了脚本，所以设置只放这里）：
+**设置文件** `~/.config/paseo-apa/config.json`（键都可选；手动运行时 `PASEO_APA_CONFIG` 可指向别的文件；APA 服务的环境变量到不了脚本，所以设置只放这里；文件不是合法 JSON 时调用以 1 退出并给出解析错误）：
 
 ```json
 {
@@ -35,7 +35,7 @@ APA 以最小环境（`PATH`、`HOME` 等）启动脚本。若该 `PATH` 里没�
 | 键 | 含义 | 默认 |
 |---|---|---|
 | `paseo` | Paseo 可执行文件；把未知参数原样透传的包装器也可以（例如按 profile 列表展开 `--profile` 的包装器；此时在 `executor_args` 里声明 `profile` 而不是 `provider`）。 | `PATH` 上的 `paseo` |
-| `remote_cwd` | 按 `--host` 取值给出的工作目录，用于没有项目仓库的远程运行（见下）。 | 无：用 paseo 自己的默认 |
+| `remote_cwd` | 按 `--host` 取值给出的工作目录，用于没有项目仓库的远程运行（见下）。每个跑这类活的远程主机都要配。 | 无：`paseo run` 在调用进程的当前目录启动，那是本机的路径，远程机器上通常没有 |
 | `usage_remotes` | 本机查不到该运行的记录时，去问用量的远程机器 ssh 别名。 | 无 |
 | `hermes_home` | Hermes 存放 `profiles/<name>/state.db` 的目录，用于统计 Hermes 后端的 agent；在跑 agent 的那台机器上读。 | `~/.hermes` |
 
@@ -48,8 +48,8 @@ APA 以最小环境（`PATH`、`HOME` 等）启动脚本。若该 `PATH` 里没�
 ## 脚本做什么
 
 - **`launch <run_dir> <run_id> run …`** 启动 `paseo run`（声明里的 `--label apa_run=<run_id>` 是其他命令找回 agent 的依据），再写 `usage.json`。`paseo run` 中途断了而 agent 还在跑（追加请求打断了流、守护进程抖动）时，先查 agent，转成 `await` 继续，不报失败。
-- **`await <run_id> [--host H]`** 按标签找到 agent 并等待。**结果从守护进程读**：agent 结束后，`await` 打印 `{"agentId": …}` 和最后一条消息（`paseo logs --filter text --tail 1`），消息里含报告对象时打印报告对象。它不读任何本地报告文件，所以 APA 停机期间跑完的运行、APA 重启后丢了跟踪的运行，与仍在跑的运行一样被接上并取回结果。仍在运行的 agent 继续等，等待被打断就重连；追加请求不会让等待提前结束。
-- **`cancel <run_id> [--host H]`** 停掉带该标签的全部 agent。
+- **`await <run_id> [--host H]`** 按标签找到 agent 并等待。**结果从守护进程读**：agent 结束后，`await` 打印 `{"agentId": …}` 和 agent 最后一次回复（`paseo logs --filter text` 里最后一条 `assistant_message`），回复里含报告对象时打印报告对象。最后一条消息是用户的输入、即 agent 没回复就停了时，`await` 以 1 退出。它不读任何本地报告文件，所以 APA 停机期间跑完的运行、APA 重启后丢了跟踪的运行，与仍在跑的运行一样被接上并取回结果。仍在运行的 agent 继续等，等待被打断就重连；追加请求、agent 等待授权都不会让等待提前结束。同一标签下有多个 agent（重复拉起）时，取在跑的，否则取未关闭的，同档取最新的。
+- **`cancel <run_id> [--host H]`** 停掉带该标签的全部 agent；其中一个停失败时其余照停，失败体现在退出码上。
 - **`prepare [--host H] --apa-repo URL --apa-item ID`** 准备并打印一次启动会用的工作目录；用来预热一台机器或检查它。
 
 **启动的工作目录**，取第一个命中的：显式 `--cwd`；项目为该机器登记的检出（`--apa-checkout`）；按事项建的 git worktree `~/.apa/workspaces/worktrees/<owner>/<repo>/<item>`，分支 `apa/<item>`，从远端默认分支切出，缓存克隆在 `~/.apa/workspaces/repos/<owner>/<repo>`（`--apa-repo` 与 `--apa-item`；只跑 git，远程守护进程以主机名为别名经 ssh；重新启动沿用已有 worktree）；否则取该主机的 `remote_cwd`。`--apa-*` 参数来自声明的 `remote_args`，不会传给 paseo。git 或 ssh 可能当作选项的克隆地址与事项 id 会被拒绝。

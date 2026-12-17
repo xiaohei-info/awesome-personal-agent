@@ -43,7 +43,7 @@ from urllib.parse import urlparse
 
 USAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'paseo-apa-usage')  # optional: no file, no usage.json
 CONFIG = os.path.expanduser(os.environ.get('PASEO_APA_CONFIG') or '~/.config/paseo-apa/config.json')
-RUNS = os.path.expanduser('~/.apa/runs')
+RUNS = os.path.join(os.environ.get('APA_HOME') or os.path.expanduser('~/.apa'), 'runs')  # APA passes APA_HOME on when it is set
 UNREACHABLE, GONE, NOT_STARTED = 75, 4, 3
 # paseo CLI error codes that mean "the daemon is not answering right now" (paseo 0.17, `{"error": {"code": ...}}` on stderr)
 TRANSIENT = ('DAEMON_UNREACHABLE', 'DAEMON_CONNECTION_LOST', 'DAEMON_NOT_READY', 'DAEMON_NOT_RUNNING', 'DAEMON_REPLACED',
@@ -57,13 +57,17 @@ WAIT_HEALTHY_SECONDS = 10.0  # a wait lasting at least this long resets rapid fa
 
 def config():
     """The settings file (module doc); empty when there is none. APA starts this script with a minimal environment
-    (PATH, HOME, ...), so settings live in the file, not in variables."""
+    (PATH, HOME, ...), so settings live in the file, not in variables. A file that cannot be read fails the call (exit 1)."""
     try:
         with open(CONFIG, encoding='utf-8') as f:
             c = json.load(f)
-        return c if isinstance(c, dict) else {}
-    except (OSError, ValueError):
+        if not isinstance(c, dict):
+            raise ValueError('not a JSON object')
+        return c
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        sys.exit(f'paseo-apa: cannot read settings {CONFIG}: {e}')
 
 
 def paseo_bin():
@@ -389,15 +393,18 @@ def launch(run_dir, run_id, args):
 def find(run_id, host):
     _, out, _ = paseo(['ls', '-g', '-a', '--label', f'apa_run={run_id}', '--json'], host)
     agents = json_of(out)
-    return sorted(agents, key=lambda a: a.get('created', ''))[0] if agents else None
+    # The run's agent: one that is running, else one not closed, else the newest. (`created` is a relative time such as
+    # "3 minutes ago" in paseo 0.21, only `createdAt` sorts.)
+    return max(agents, key=lambda a: (is_active(a), a.get('status') != 'closed', a.get('createdAt') or ''), default=None)
 
 
-def last_text(agent_id, host):
-    rc, out, err = paseo(['logs', agent_id, '--filter', 'text', '--tail', '1', '--json'], host)
+def last_message(agent_id, host):
+    """The last user or assistant message of the agent ({} when there is none); `--filter text` also returns reasoning."""
+    rc, out, err = paseo(['logs', agent_id, '--filter', 'text', '--tail', '30', '--json'], host)
     if rc != 0:
         raise Unreachable(last_line(err) or 'paseo logs failed')
-    items = json_of(out).get('items') or []
-    return items[-1].get('text', '') if items else ''
+    messages = [i for i in json_of(out).get('items') or [] if i.get('type') in ('assistant_message', 'user_message')]
+    return messages[-1] if messages else {}
 
 
 def await_(run_id, host):
@@ -405,6 +412,9 @@ def await_(run_id, host):
     if a is None:
         print(f'paseo-apa: no agent labelled apa_run={run_id}', file=sys.stderr)
         return NOT_STARTED
+    if a.get('status') == 'error':  # may be the brief error of a steer turn race (see the loop below)
+        time.sleep(STEER_GRACE)
+        a = find(run_id, host) or a
     if a.get('status') == 'closed':
         print(f'paseo-apa: agent {a["id"]} is closed (its process is gone)', file=sys.stderr)
         return GONE
@@ -436,15 +446,19 @@ def await_(run_id, host):
                 if rapid_failures >= WAIT_MAX_RAPID_FAILURES:
                     raise Unreachable(f'wait failed {rapid_failures} times while agent {a["id"]} is still {a.get("status")}: {summary}')
                 print(f'paseo-apa: wait interrupted ({summary}) while agent {a["id"]} is still {a.get("status")}; reconnecting', file=sys.stderr)
-                time.sleep(backoff)
-                backoff = min(backoff * 2, 10.0)
             else:
-                # wait returned 0 on a turn boundary while a steered/follow-up turn is still active; keep waiting.
-                rapid_failures, backoff = 0, 1.0
-                time.sleep(0.5)
-    text = last_text(a['id'], host)
+                # wait returned 0 while the agent is still active: a turn boundary of a steered/follow-up turn, or a
+                # permission request (paseo reports it as a result). Keep waiting, at the same pace, never as a failure.
+                rapid_failures = 0
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 10.0)
+    message = last_message(a['id'], host)
+    text = message.get('text', '')
     result = report_of(text)
     print(json.dumps({'agentId': a['id']}))
+    if message.get('type') == 'user_message':
+        print(f'paseo-apa: agent {a["id"]} stopped without answering its last input', file=sys.stderr)
+        return 1
     if text:
         print(result)
     if a.get('status') == 'error' and result == text:
@@ -457,7 +471,8 @@ def cancel(run_id, host):
     _, out, _ = paseo(['ls', '-g', '--label', f'apa_run={run_id}', '-q'], host)
     rc = 0
     for agent_id in out.split():
-        rc = rc or paseo(['stop', agent_id], host)[0]
+        r = paseo(['stop', agent_id], host)[0]  # every agent is stopped, whatever the others returned
+        rc = rc or r
     return rc
 
 
@@ -517,11 +532,24 @@ def selftest():
                 raise v
             return v
         return run
-    ls = lambda status: (0, json.dumps([{'id': 'a1', 'status': status, 'created': 'x'}]), '')
-    logs = lambda text: (0, json.dumps({'items': [{'text': text}]}), '')
+    # one row as paseo 0.21 lists it: `created` is relative text, `createdAt` the timestamp
+    row = lambda id, status, at: {'id': id, 'status': status, 'created': '3 minutes ago', 'createdAt': at}
+    ls = lambda status: (0, json.dumps([row('a1', status, '2026-12-17T11:00:00Z')]), '')
+    item = lambda type, text: {'type': type, 'text': text}
+    logs = lambda text: (0, json.dumps({'items': [item('reasoning', 'r'), item('assistant_message', text), item('reasoning', 'r')]}), '')
+    # find(): the agent that is running wins over a newer idle one and a closed one; otherwise the newest not closed, else the newest
+    old_closed, new_idle, mid_run = row('c', 'closed', '2026-12-17T12:00:00Z'), row('i', 'idle', '2026-12-17T11:30:00Z'), row('r', 'running', '2026-12-17T11:00:00Z')
+    new_run = row('n', 'running', '2026-12-17T12:00:00Z')
+    for agents, want in (([mid_run, new_idle, old_closed], 'r'), ([old_closed, new_idle], 'i'), ([old_closed], 'c'),
+                         ([mid_run, new_run, new_idle], 'n'), ([row('x', 'closed', '2026-12-17T10:00:00Z'), old_closed], 'c')):
+        real_paseo, paseo = paseo, fake({'ls': (0, json.dumps(agents), '')})
+        got = find('run_x', None)['id']
+        paseo = real_paseo
+        assert got == want, (agents, got, want)
     assert error_summary('{\n  "error": {\n    "code": "OUTPUT_SCHEMA_FAILED",\n    "message": "A foreground turn is already active"\n  }\n}\n') == 'OUTPUT_SCHEMA_FAILED: A foreground turn is already active'
     assert error_summary('line1\nplain error\n') == 'plain error'
-    sleep, time.sleep = time.sleep, lambda s: None
+    sleeps = []
+    sleep, time.sleep = time.sleep, sleeps.append
     try:
         cases = [
             ({'ls': (0, '[]', '')}, NOT_STARTED),
@@ -531,6 +559,14 @@ def selftest():
             ({'ls': [ls('running'), ls('idle')], 'wait': (0, '', ''), 'logs': logs('ok')}, 0),
             ({'ls': ls('running'), 'wait': Unreachable('lost')}, UNREACHABLE),
             ({'ls': ls('idle'), 'logs': (0, '', '')}, UNREACHABLE),
+            # The agent stopped without answering its last input: the result is not the user's message, a failure.
+            ({'ls': ls('idle'), 'logs': (0, json.dumps({'items': [item('assistant_message', 'old'), item('user_message', 'hello?')]}), '')}, 1),
+            # The last message is the reply even when reasoning follows it.
+            ({'ls': ls('idle'), 'logs': (0, json.dumps({'items': [item('user_message', 'q'), item('assistant_message', 'a'), item('reasoning', 'r')]}), '')}, 0),
+            # An error status at the start that recovers (steer race) is not a failure.
+            ({'ls': [ls('error'), ls('running'), ls('idle')], 'wait': (0, '', ''), 'logs': logs('ok')}, 0),
+            # The agent waits on a permission: wait returns 0 each time while it is still running; backs off, no failure.
+            ({'ls': [ls('running'), ls('running'), ls('running'), ls('idle')], 'wait': (0, '', ''), 'logs': logs('ok')}, 0),
             ({'ls': Unreachable('timeout')}, UNREACHABLE),
             # Steer interrupts wait (rc=1) while agent stays running -> smoothly reconnects until idle.
             ({'ls': [ls('running'), ls('running'), ls('idle')],
@@ -555,6 +591,20 @@ def selftest():
             except Unreachable:
                 got = UNREACHABLE
             assert got == want, (table, got, want)
+        # a permission wait returns 0 at once: the pauses grow 1s, 2s, ... instead of a request every half second
+        sleeps.clear()
+        paseo = fake({'ls': [ls('running')] * 3 + [ls('idle')], 'wait': (0, '', ''), 'logs': logs('ok')})
+        assert await_('run_x', None) == 0 and sleeps == [1.0, 2.0], sleeps
+
+        # cancel() stops every agent of the run, also after the first stop failed, and reports that failure
+        stopped = []
+        def stop_all(args, host=None, timeout=QUERY_TIMEOUT):
+            if args[0] == 'ls':
+                return 0, 'a1\na2\na3\n', ''
+            stopped.append(args[1])
+            return (1 if args[1] == 'a1' else 0), '', ''
+        paseo = stop_all
+        assert cancel('run_x', None) == 1 and stopped == ['a1', 'a2', 'a3'], stopped
 
         # launch() hands off to await_() when `paseo run` exits 1 while the agent is still running.
         orig_run, orig_usage = subprocess.run, usage
@@ -708,6 +758,13 @@ def selftest_workspace():
         with open(CONFIG, 'w') as f:
             json.dump({'remote_cwd': {'far:1': '/srv/far'}}, f)
         assert workdir('far:1', [], {}, none) == '/srv/far' and workdir('near:1', [], {}, none) is None
+        with open(CONFIG, 'w') as f:  # a settings file that cannot be parsed is an error, not "no settings"
+            f.write('{"remote_cwd": ')
+        try:
+            config()
+            raise AssertionError('broken settings must fail')
+        except SystemExit as e:
+            assert 'cannot read settings' in str(e)
     globals()['CONFIG'] = cfg
     for host in ('far:1', None):  # a remote daemon and this machine get the same worktree
         assert workdir(host, [], {'repo': 'git@h:o/r', 'item': 'itm_1'}, fake_git({'dirs': set(), 'calls': []})).endswith(wt)
