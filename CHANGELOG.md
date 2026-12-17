@@ -2,6 +2,19 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.12
+
+Compared with 0.3.11:
+
+### Fixes
+
+- **A unit of a playbook flow gets its whole description (#721).** The briefs a planning turn reports for its units were squeezed into a shared 5 KB budget of the flow's state and cut to about 280 characters each, so an executor on another machine worked from half a task. The flow's state now keeps only each unit's id, title and dependencies plus the planning turn; the unit item's body is the unit's whole brief from the planning turn's result, and a cross-host turn of a unit carries that body whole (the 6000-character cut stays for the body of other flows).
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26), no migration. A `brief` left in a stored flow state is ignored. Unit items created by earlier versions keep the cut body; `tools/unitbriefs/unitbriefs.sql` lists them read-only, with the whole brief, so you can restore them after reviewing the list. A flow planned before the upgrade has no planning turn recorded: units it starts afterwards start with an empty body.
+- Rollback: an older binary reads a unit without `brief` as one with an empty brief; only units it starts itself are affected.
+
 ## 0.3.11
 
 Compared with 0.3.10:
