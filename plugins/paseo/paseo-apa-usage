@@ -21,9 +21,13 @@ def config():
     try:
         with open(CONFIG, encoding='utf-8') as f:
             c = json.load(f)
-        return c if isinstance(c, dict) else {}
-    except (OSError, ValueError):
+        if not isinstance(c, dict):
+            raise ValueError('not a JSON object')
+        return c
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        sys.exit(f'paseo-apa-usage: cannot read settings {CONFIG}: {e}')  # not a bare "no settings": say what is wrong
 
 
 def pi_usage(path):
@@ -137,9 +141,11 @@ def selftest():
         agent('a', 'r1', 'pi', {'nativeHandle': f'{d}/s.jsonl'})
         agent('b', 'r2', 'hermes-reviewer', {'sessionId': 's'})
         agent('c', 'r3', 'codex', {})
+        sleep, time.sleep = time.sleep, lambda s: None  # hermes_usage waits for token counts to settle
         assert collect('r1', d, d) == {'input': 2, 'output': 4, 'cache_read': 6, 'cache_write': 8, 'model': 'm-a'}
         assert collect('r2', d, d) == {'input': 11, 'output': 21, 'cache_read': 31, 'cache_write': 41, 'model': 'm-b'}
         assert collect('r3', d, d) is None and collect('none', d, d) is None
+        time.sleep = sleep
     seen = []
     def fake(argv, **kw):
         seen.append(argv[-2])
