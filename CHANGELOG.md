@@ -2,6 +2,20 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.3.11
+
+Compared with 0.3.10:
+
+### Features
+
+- **Interest discovery reads your conversations by topic area, starts interests at once and renews them (#719, Decisions 147 and 148).** Conversation windows no longer need the same session title three times over two days: the discovery run lists the conversation windows of the last 14 days (metadata only; the Agent reads them locally) and clusters them by **topic area**, not by product or version (product and version names go into `spec.focus`). A new area is created directly as an `open` interest and researched from the next feed run, with no proposal to accept; the run's report tells you in one sentence per new interest, and one you do not want simply expires after 14 days (at most 2 new interests a week). An existing interest the conversations mention again is renewed to now + 14 days (or revived if it expired within the last 14 days) without asking, with the window ids in the ledger reason; existing interests that are too narrow are merged into the wider area. The discovery prompt is now `source_pipeline.discovery_prompt`, shown and editable in *Settings › Source handling* like the batch prompt.
+
+### Upgrade notes
+
+- No ledger schema change (remains version 26). The built-in `inbound-triage` pack moves to 1.8.0.
+- Behavior change: interests found by discovery are no longer left `proposed` for approval, and the "3 still proposed" limit is gone. Interest proposals already `proposed` before the upgrade stay as they are and are accepted or dismissed as before.
+- Rollback: an older binary goes back to grouping windows by title; interests created, renewed or merged in the meantime stay as they are.
+
 ## 0.3.10
 
 Compared with 0.3.9:
