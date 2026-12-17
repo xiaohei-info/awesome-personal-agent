@@ -1,5 +1,5 @@
 name: flow
-version: 1.3.0
+version: 1.4.0
 description: "Templates and built-in playbooks of the flow engine: the coordinator turn protocol coordinator-turn, the playbook step turn protocol step-turn, its cross-host wrapper step-turn-remote for executors on other machines, and the step briefs; the built-in playbooks pr-review, change-delivery, plan-units, unit-delivery and release (Appendix C.6a). No kinds and no rules (the turn kind flow_turn is a kernel kind); declares no mode, commands or scripts"
 material_kinds:
   - {name: review_focus, title: Review focus, write_policy: proposed}
@@ -42,19 +42,20 @@ playbooks:
       - {id: plan, role: planner, brief: plan}
       - {id: units, expand: {unit: unit-delivery, max_parallel: 3}}
       - {id: accept, role: acceptor, brief: accept, pass: [has_verification], on: {advance: merge, again: plan}}
-      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
+      - {id: merge, role: implementer, brief: merge-units, effects: [merge_own], on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: unit-delivery
     roles:
       implementer: {default_runner: task}
       verifier: {default_runner: task}
       reviewer: {default_runner: task}
-    budget: {max_turns: 12, max_again: 3, max_idle: 2}
+    budget: {max_turns: 16, max_again: 3, max_idle: 2}
     requires: [has_verification]
     steps:
       - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_assumptions, has_rollback], on: {advance: verify}}
       - {id: verify, role: verifier, brief: verify, pass: [has_verification], on: {advance: review, again: fix}}
-      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], pass: [findings_clear], on: {advance: done, again: fix}}
+      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], pass: [findings_clear], on: {advance: integrate, again: fix}}
+      - {id: integrate, role: implementer, brief: integrate, effects: [push_branch], on: {advance: done, again: fix}}
       - {id: fix, role: implementer, brief: fix, on: {advance: verify}}
   - id: release
     roles:

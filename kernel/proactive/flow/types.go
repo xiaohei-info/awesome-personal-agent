@@ -106,6 +106,11 @@ type Spec struct {
 	Budget      Budget            `json:"budget"`
 	Autonomy    map[string]string `json:"autonomy,omitempty"`
 	Launch      Launch            `json:"launch,omitzero"`
+	// Integration is the branch the units of a flow with an expand step are delivered through (§7.3): fixed when the flow
+	// starts, named after the flow item (IntegrationBranch). A unit subflow carries its flow's: its turns start from it
+	// ({base_branch}) and its integrate step merges into it. Empty for flows started before it existed and for flows
+	// without units.
+	Integration string `json:"integration,omitempty"`
 	// Origin is rule when a rule started the flow, unit for a unit subflow and train for a release the train started:
 	// reaching done does not wait for the owner's acceptance.
 	Origin     string `json:"origin,omitempty"`

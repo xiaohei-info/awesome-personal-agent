@@ -14,6 +14,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -168,7 +169,7 @@ func TestCase2AChangeDelivery(t *testing.T) {
 	x := e.projectItem(proj, "fix the double charge")
 	e.startPlaybook(x, "change-delivery")
 	sp := e.spec(x)
-	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.3.0" || sp.Graph == nil {
+	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.4.0" || sp.Graph == nil {
 		t.Fatalf("budget or pin: %+v %s", b, sp.Pack)
 	}
 	t1 := e.current(x)
@@ -453,6 +454,10 @@ func TestCase2BPlanUnits(t *testing.T) {
 	e.play(u1.Item, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u1.Item, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u1.Item, "review", Result{Conclusion: ResAdvance})
+	if p := e.item(u1.Item).Phase; p == domain.PhaseDone || unit("u2").State != UnitPending {
+		t.Fatalf("u1 is done (%s) or u2 started before u1 was merged into the integration branch", p)
+	}
+	e.play(u1.Item, "integrate", Result{Conclusion: ResAdvance})
 	if p := e.item(u1.Item).Phase; p != domain.PhaseDone {
 		t.Fatalf("u1 phase %s", p)
 	}
@@ -476,6 +481,7 @@ func TestCase2BPlanUnits(t *testing.T) {
 	e.play(u2.Item, "implement", Result{Conclusion: ResAdvance})
 	e.play(u2.Item, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u2.Item, "review", Result{Conclusion: ResAdvance})
+	e.play(u2.Item, "integrate", Result{Conclusion: ResAdvance})
 	// The owner ends u3: every unit has an outcome; the acceptance turn summarizes them.
 	e.must(ownerID, "decision.answer", map[string]any{"id": u3.Item, "choice": "end"})
 	e.sync()
@@ -501,6 +507,263 @@ func TestCase2BPlanUnits(t *testing.T) {
 		e.guaranteed(id)
 	}
 	e.verify()
+}
+
+// Units start from the flow's integration branch, which holds the upstream units already merged; the flow's own turns
+// keep starting from the default branch. A unit delivered on its own (no flow, no integration branch) has none.
+func TestUnitsStartFromIntegrationBranch(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders v2")
+	e.startPlaybook(y, "plan-units")
+	want := IntegrationBranch(y)
+	if got := e.spec(y).Integration; got != want {
+		t.Fatalf("flow integration = %q, want %q", got, want)
+	}
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}}})
+	baseOf := func(item string) string {
+		for _, s := range slices.Backward(e.sp.starts) {
+			if s.Flow == item {
+				return s.Base
+			}
+		}
+		t.Fatalf("no turn started for %s", item)
+		return ""
+	}
+	var u1, u2 string
+	for _, u := range e.spec(y).State.Units {
+		if u.ID == "u1" {
+			u1 = u.Item
+		}
+	}
+	if b := baseOf(u1); b != want {
+		t.Fatalf("u1 turn base = %q, want %q", b, want)
+	}
+	if b := baseOf(y); b != "" {
+		t.Fatalf("the flow's own planning turn has base %q, want the default branch", b)
+	}
+	if brief := e.item(e.current(u1).ID).Body; !strings.Contains(brief, want) {
+		t.Fatalf("unit brief does not name the integration branch:\n%s", brief)
+	}
+	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u1, "review", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance})
+	for _, u := range e.spec(y).State.Units {
+		if u.ID == "u2" {
+			u2 = u.Item
+		}
+	}
+	if u2 == "" || baseOf(u2) != want {
+		t.Fatalf("u2 (item %q) did not start from %q after u1 was integrated", u2, want)
+	}
+	if sp := e.spec(u2); sp.Integration != want {
+		t.Fatalf("u2 carries integration %q", sp.Integration)
+	}
+	// A conflict while integrating sends the unit back to fix; it goes through verify and review again.
+	e.play(u2, "implement", Result{Conclusion: ResAdvance})
+	e.play(u2, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u2, "review", Result{Conclusion: ResAdvance})
+	e.play(u2, "integrate", Result{Conclusion: ResAgain, Summary: "conflict in api/orders.go"})
+	if c := e.current(u2); c.Step != "fix" {
+		t.Fatalf("after a merge conflict the unit is on %q, want fix", c.Step)
+	}
+	if p := e.item(u2).Phase; p == domain.PhaseDone {
+		t.Fatal("a unit with a merge conflict is done")
+	}
+	// A standalone unit-delivery flow has no integration branch and no base.
+	z := e.projectItem(proj, "one unit")
+	e.startPlaybook(z, "unit-delivery")
+	if e.spec(z).Integration != "" || baseOf(z) != "" {
+		t.Fatalf("standalone unit flow: integration %q base %q", e.spec(z).Integration, baseOf(z))
+	}
+}
+
+// A unit of a flow with an integration branch is done only once merged into it: a turn that reports done on the way goes
+// on along the graph, so the downstream unit does not start on an upstream unit that is not in the branch. The same holds
+// for the flow itself after its units: an acceptance reported done still goes through the merge into the default branch.
+func TestIntegrationFlowsDoNotEndBeforeTheMerge(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders v2")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}}})
+	var u1, u2 string
+	itemOf := func(id string) string {
+		for _, u := range e.spec(y).State.Units {
+			if u.ID == id {
+				return u.Item
+			}
+		}
+		return ""
+	}
+	u1 = itemOf("u1")
+	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u1, "verify", Result{Conclusion: ResDone, Verification: "ok"})
+	if c := e.current(u1); c.Step != "review" || e.item(u1).Phase == domain.PhaseDone || itemOf("u2") != "" {
+		t.Fatalf("verify reported done: unit on %q (phase %s), u2 item %q", c.Step, e.item(u1).Phase, itemOf("u2"))
+	}
+	e.play(u1, "review", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResDone, Verification: "ok"})
+	if e.item(u1).Phase != domain.PhaseDone {
+		t.Fatalf("u1 phase %s after integrate", e.item(u1).Phase)
+	}
+	if u2 = itemOf("u2"); u2 == "" {
+		t.Fatal("u2 did not start once u1 was integrated")
+	}
+	e.play(u2, "implement", Result{Conclusion: ResAdvance})
+	e.play(u2, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u2, "review", Result{Conclusion: ResAdvance})
+	e.play(u2, "integrate", Result{Conclusion: ResAdvance})
+	e.play(y, "accept", Result{Conclusion: ResDone, Verification: "integration ok"})
+	if e.item(y).Phase == domain.PhaseDone || e.spec(y).State.Turn == nil && e.item(y).Ask == nil {
+		t.Fatalf("accept reported done: flow phase %s, state %+v", e.item(y).Phase, e.spec(y).State)
+	}
+}
+
+// With merge_own automatic, the final merge of an integration branch is the flow's own change (its units pushed the
+// branch under their own push_branch grants): it is granted without asking the owner (§7.2, Decision 149).
+func TestIntegrationMergeIntoDefaultBranchIsMergeOwn(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner"},
+		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev"}})
+	y := e.projectItem(proj, "orders v2")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}}})
+	u1 := e.spec(y).State.Units[0].Item
+	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u1, "review", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance})
+	e.play(y, "accept", Result{Conclusion: ResAdvance, Verification: "integration ok"})
+	if c := e.current(y); c.Step != "merge" {
+		t.Fatalf("flow on %q, want merge", c.Step)
+	}
+	if n := e.questions(y); n != 0 {
+		t.Fatalf("questions on the flow = %d, want 0: merge_own is automatic", n)
+	}
+	ps := e.permits(y)
+	if p, ok := permitOf(ps, domain.ClassMergeOwn); !ok || p.State != decisions.PermitGranted || p.Via != decisions.ViaAutonomy {
+		t.Fatalf("merge_own permit: %+v", ps)
+	}
+	if _, ok := permitOf(ps, domain.ClassMergeExternal); ok {
+		t.Fatalf("merge_own was tightened to merge_external: %+v", ps)
+	}
+}
+
+// holdEvent attaches a source event of the given type, sender and correlation key to an item, as a rule's proposal would.
+func (e *env) holdEvent(item, id, typ, sender, key string) {
+	e.t.Helper()
+	src := domain.Source{ID: "src_code"}
+	e.update(func(tx *store.Tx) error {
+		if err := runner.AppendInternal(tx, src, domain.SourceEvent{ID: id, Type: typ, Subject: id, OccurredAt: e.now,
+			Sender: sender, SenderVerified: true, CorrelationKeys: []string{key}}); err != nil {
+			return err
+		}
+		evs, err := runner.Events(tx, src.ID)
+		if err != nil || len(evs) == 0 {
+			e.t.Fatalf("source events: %v %d", err, len(evs))
+		}
+		return runner.SetDisposition(tx, evs[len(evs)-1].ID, domain.DispositionProposed, item, "")
+	})
+}
+
+func (e *env) relate(item, key string) {
+	e.t.Helper()
+	e.update(func(tx *store.Tx) error {
+		_, _, err := items.RelateKey(tx, item, items.Correlation{Key: key}, e.now)
+		return err
+	})
+}
+
+// finishUnit plays a unit through its subflow to the merge into the integration branch.
+func (e *env) finishUnit(unit string) {
+	e.t.Helper()
+	e.play(unit, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(unit, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(unit, "review", Result{Conclusion: ResAdvance})
+	e.play(unit, "integrate", Result{Conclusion: ResAdvance})
+}
+
+func (e *env) unitItem(flow, id string) string {
+	e.t.Helper()
+	for _, u := range e.spec(flow).State.Units {
+		if u.ID == id {
+			return u.Item
+		}
+	}
+	e.t.Fatalf("flow %s has no unit %s", flow, id)
+	return ""
+}
+
+// The integration branch carries every unit's change, so the negative facts of §7.2 (an external key, a pull-request
+// event the owner did not open) on any unit the flow ever started keep the final merge merge_external, whichever of the
+// two readings the flow itself would satisfy: the flow holding the owner's own opened event with the subject key (the
+// first), or its units' push_branch grants (the second). A unit replaced by a new plan after it was merged still counts.
+// The clean runs are the control: the merge stays merge_own.
+func TestIntegrationMergeWithForeignUnitStaysMergeExternal(t *testing.T) {
+	foreignPR := func(e *env, unit string) { e.holdEvent(unit, "pr-9-opened", "pr.opened", "alice", "o/r#9") }
+	externalKey := func(e *env, unit string) { e.relate(unit, "o/r#9") }
+	clean := func(*env, string) {}
+	ownerHeld := func(e *env, flow string) { // the first reading: the owner's own issue, registered as the subject
+		e.holdEvent(flow, "issue-5-opened", "issue.opened", "me", "o/r#5")
+		e.relate(flow, "o/r#5")
+	}
+	none := func(*env, string) {}
+	cases := []struct {
+		name   string
+		parent func(e *env, flow string)
+		mark   func(e *env, unit string)
+		replan bool // the marked unit is the one of the first plan, replaced by a clean unit after accept said again
+		want   domain.AskClass
+	}{
+		{"clean units, second reading", none, clean, false, domain.ClassMergeOwn},
+		{"clean units, first reading", ownerHeld, clean, false, domain.ClassMergeOwn},
+		{"external key, second reading", none, externalKey, false, domain.ClassMergeExternal},
+		{"foreign event, second reading", none, foreignPR, false, domain.ClassMergeExternal},
+		{"external key, first reading", ownerHeld, externalKey, false, domain.ClassMergeExternal},
+		{"foreign event, first reading", ownerHeld, foreignPR, false, domain.ClassMergeExternal},
+		{"replaced unit with foreign event, second reading", none, foreignPR, true, domain.ClassMergeExternal},
+		{"replaced unit with external key, first reading", ownerHeld, externalKey, true, domain.ClassMergeExternal},
+		{"replaced clean unit", none, clean, true, domain.ClassMergeOwn},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, proj := deliveryEnv(t)
+			e.f.o.OwnerOf = func(_ *store.Tx, ev domain.SourceEvent) bool { return ev.SenderVerified && ev.Sender == "me" }
+			e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner"},
+				"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev"}})
+			y := e.projectItem(proj, "orders v2")
+			c.parent(e, y)
+			e.startPlaybook(y, "plan-units")
+			e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "first plan"}, {ID: "u2", Title: "clean unit"}}})
+			u1, u2 := e.unitItem(y, "u1"), e.unitItem(y, "u2")
+			c.mark(e, u1)
+			e.finishUnit(u1)
+			e.finishUnit(u2)
+			if c.replan {
+				e.play(y, "accept", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
+				e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u3", Title: "clean replacement"}}})
+				if us := e.spec(y).State.Units; len(us) != 1 || us[0].ID != "u3" {
+					t.Fatalf("units after the new plan: %+v", us)
+				}
+				e.finishUnit(e.unitItem(y, "u3"))
+			}
+			e.play(y, "accept", Result{Conclusion: ResAdvance, Verification: "integration ok"})
+			ps := e.permits(y)
+			other := domain.ClassMergeExternal
+			if c.want == domain.ClassMergeExternal {
+				other = domain.ClassMergeOwn
+			}
+			if _, ok := permitOf(ps, c.want); !ok {
+				t.Fatalf("no %s permit: %+v", c.want, ps)
+			}
+			if _, ok := permitOf(ps, other); ok {
+				t.Fatalf("%s permit present, want only %s: %+v", other, c.want, ps)
+			}
+			if n := e.questions(y); (c.want == domain.ClassMergeOwn) != (n == 0) {
+				t.Fatalf("questions on the flow = %d with %s", n, c.want)
+			}
+		})
+	}
 }
 
 // Case 2B row 2: planned units that form a cycle send the plan back (rework, kernel finding units_invalid).

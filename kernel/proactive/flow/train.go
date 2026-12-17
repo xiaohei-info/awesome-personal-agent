@@ -87,6 +87,11 @@ func createFlow(c *command.Ctx, it domain.Item, parent string, sp Spec, reason s
 
 // ---- units ----
 
+// IntegrationBranch names the branch the units of a flow are delivered through: each unit starts from it and merges
+// into it, and the flow's last merge brings it into the default branch (§7.3). It is not the flow's own working
+// branch (apa/<flow>): git cannot keep both a branch and a namespace of that name.
+func IntegrationBranch(flow string) string { return "apa/" + flow + "-integration" }
+
 // startUnit starts the unit subflow of one unit of the flow's expand or subflow step (§7.3): a child item of the flow
 // in its project, its playbook taken from the same pack (a new flow pins the pack version it starts with).
 func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action) error {
@@ -109,6 +114,9 @@ func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action
 	child := playbookSpec(pk, pb)
 	child.Origin, child.ParentFlow, child.Unit = OriginUnit, flow.ID, u.ID
 	child.Autonomy = sp.Autonomy
+	if step.Expand != nil {
+		child.Integration = sp.Integration
+	}
 	child.RoleExecutor = sp.RoleExecutor
 	title, body := flow.Title, flow.Body
 	if step.Kind() != packs.StepKindSubflow {

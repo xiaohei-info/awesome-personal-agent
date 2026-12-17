@@ -128,7 +128,7 @@ func (e *env) turnIn(project string, ts TurnStart) (StartedTurn, *TurnRefused, e
 func TestTurnStartCheckMatchesThePoolAndCrossesHosts(t *testing.T) {
 	e := setup(t, 0)
 	e.gate.paused.Store(true)
-	e.declareStartable(map[string]any{"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}"}})
+	e.declareStartable(map[string]any{"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}", "--base={base_branch}"}})
 	e.wakeHarness("hwake")
 	var p struct{ ID string }
 	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "P"}).Value, &p)
@@ -175,7 +175,7 @@ func TestTurnStartCheckMatchesThePoolAndCrossesHosts(t *testing.T) {
 	argv := strings.Join(rec.Spec.Command, "\n")
 	runDir := filepath.Join(e.runs, started.Run)
 	if !strings.Contains(argv, "REMOTE-PROMPT") || strings.Contains(argv, "LOCAL-PROMPT") || !slices.Contains(rec.Spec.Command, "--item="+flow) ||
-		!slices.Contains(rec.Spec.Command, "--repo="+repo) || !slices.Contains(rec.Spec.Command, filepath.Join(runDir, executors.ReportSchemaFile)) {
+		!slices.Contains(rec.Spec.Command, "--repo="+repo) || !slices.Contains(rec.Spec.Command, "--base=") || !slices.Contains(rec.Spec.Command, filepath.Join(runDir, executors.ReportSchemaFile)) {
 		t.Fatalf("cross-host argv: %q", rec.Spec.Command)
 	}
 	if b, err := os.ReadFile(filepath.Join(runDir, executors.ReportSchemaFile)); err != nil || string(b) != `{"type":"object"}` {
@@ -183,5 +183,30 @@ func TestTurnStartCheckMatchesThePoolAndCrossesHosts(t *testing.T) {
 	}
 	if rec.Spec.Dir != runDir || rec.Run.AgentSnapshot == nil || !rec.Run.AgentSnapshot.Remote {
 		t.Fatalf("a cross-host turn runs in its run directory and is marked remote: %s %+v", rec.Spec.Dir, rec.Run.AgentSnapshot)
+	}
+
+	// A unit's turn names the branch its working directory starts from; run_dir mode has no repository, so none.
+	base := with(task, "px.far", executors.RunnerTask)
+	base.Base = "apa/itm_flow-integration"
+	started, _, err = e.turnIn(p.ID, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, started.Run); return }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rec.Spec.Command, "--base=apa/itm_flow-integration") {
+		t.Fatalf("base branch not passed on: %q", rec.Spec.Command)
+	}
+	base.CwdMode = "run_dir"
+	started, _, err = e.turnIn(p.ID, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, started.Run); return }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(rec.Spec.Command, "--base=") {
+		t.Fatalf("base branch passed under run_dir: %q", rec.Spec.Command)
 	}
 }

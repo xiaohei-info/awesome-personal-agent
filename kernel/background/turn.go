@@ -33,6 +33,7 @@ type TurnStart struct {
 	TimeoutSec   int    // 0: the policy's background run time limit; otherwise at most that
 	CwdMode      string // project_checkout | run_dir (empty: the project's checkout when there is one)
 	Resume       string // a session of the same executor to resume (headless only)
+	Base         string // the branch a remote executor's working directory starts from ({base_branch}); empty: the default branch
 	Depth        int
 }
 
@@ -97,9 +98,10 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	prompt, files := t.Prompt, map[string][]byte{}
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Resume: resume}
 	if target.Remote { // the executor works on its own machine: the run directory is only where APA prepares and collects
-		var repo, checkout string
+		var repo, checkout, base string
 		if t.CwdMode != "run_dir" {
 			repo, checkout = projects.RemoteRepo(project, target.Entry.Host)
+			base = t.Base
 		}
 		note, guide := agentsmd.RemoteNote(tx, turn.Project, target.CloneRepo(repo, checkout), runDir)
 		prompt = t.RemotePrompt
@@ -116,7 +118,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		}
 		// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory its side
 		// prepares, as turns on the APA host share the project's checkout.
-		bs.Item, bs.Repo, bs.Checkout = t.Flow, repo, checkout
+		bs.Item, bs.Repo, bs.Checkout, bs.Base = t.Flow, repo, checkout, base
 	}
 	files["prompt.md"] = []byte(prompt)
 	bs.Prompt = prompt

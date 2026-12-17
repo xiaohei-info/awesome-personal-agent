@@ -101,6 +101,7 @@ func TestCase2BMergeDeclinedGoesToReview(t *testing.T) {
 	e.play(u, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u, "review", Result{Conclusion: ResAdvance})
+	e.play(u, "integrate", Result{Conclusion: ResAdvance})
 	e.play(y, "accept", Result{Conclusion: ResAdvance, Verification: "integration ok"})
 	if it := e.item(y); it.Ask == nil || e.spec(y).State.Step != "merge" {
 		t.Fatalf("merge question: %s %+v", it.Phase, e.spec(y).State)

@@ -676,12 +676,13 @@ var (
 	// 内核不经命令模板交任何身份或凭据（§14.2）。
 	// remote_args also takes {item_id} (the item the run works on), {repo} (the project's repository remote) and {checkout}
 	// (the checkout the project registers for the executor's host), so the executor's side can prepare a working
-	// directory on its own machine (§13.6); each expands to empty when absent.
+	// directory on its own machine (§13.6); each expands to empty when absent. {base_branch} is the branch a unit's working
+	// directory starts from (the flow's integration branch, §7.3); empty means the repository's default branch.
 	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
 	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	probePlaceholders  = map[string]bool{CheckHandle: true, "{session_id}": true}
-	remotePlaceholders = map[string]bool{"{report_schema}": true, "{item_id}": true, "{repo}": true, "{checkout}": true}
+	remotePlaceholders = map[string]bool{"{report_schema}": true, "{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true}
 	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
 )
 

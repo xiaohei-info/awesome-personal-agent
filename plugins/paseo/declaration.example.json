@@ -74,7 +74,8 @@
       "{report_schema}",
       "--apa-item={item_id}",
       "--apa-repo={repo}",
-      "--apa-checkout={checkout}"
+      "--apa-checkout={checkout}",
+      "--apa-base={base_branch}"
     ],
     "cancel": {
       "command": [

@@ -346,7 +346,11 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 		}
 		st.Planned, st.PlannedBy, st.PlanTurn = plannedUnits(res.Units), t.Step, t.ID
 	}
-	switch res.Conclusion {
+	conclusion := res.Conclusion
+	if conclusion == ResDone && d.mergeRequired() {
+		conclusion = ResAdvance // not done before the work is merged: go on along the graph
+	}
+	switch conclusion {
 	case ResAdvance:
 		if bad := d.failed(step.Pass, res); len(bad) > 0 { // a failed pass gate counts as rework, with a kernel finding
 			d.rework(t.Step, gateFindings(bad))
@@ -369,6 +373,13 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 	case ResFail:
 		d.move(pb.Next(t.Step, "fail"))
 	}
+}
+
+// mergeRequired reports whether a flow may not end early: a unit subflow of a flow with an integration branch is done
+// only once merged into it, and that flow itself, once units were delivered, only once the integration branch is merged
+// into the default branch (§7.3, Decision 149). A turn that reports done there goes on along the graph instead.
+func (d *decider) mergeRequired() bool {
+	return d.s.Integration != "" && (d.s.Origin == OriginUnit || len(d.st().Units) > 0)
 }
 
 func gateFindings(gs []string) []string {

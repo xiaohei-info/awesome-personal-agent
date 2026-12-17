@@ -19,6 +19,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -119,6 +120,9 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 			return sp, err
 		}
 		sp = playbookSpec(pk, pb)
+		if slices.ContainsFunc(sp.Graph.Steps, func(st packs.Step) bool { return st.Expand != nil }) {
+			sp.Integration = IntegrationBranch(v.Item)
+		}
 		if strings.TrimSpace(v.Cadence) != "" {
 			return sp, invalid("cadence is only for coordinator flows")
 		}
@@ -742,7 +746,7 @@ func (s *Service) permit() command.Spec {
 				turn = sp.State.Turn.ID
 			}
 			return decisions.Permit(c, decisions.PermitRequest{Flow: it.ID, Turn: turn, Gen: sp.State.Gen, Effect: v.Effect, Subject: strings.TrimSpace(v.Subject),
-				Version: v.Version, AuthorIsOwner: s.authoredByOwner(c.Tx, it.ID, v.Subject), Policy: pol, Scope: scope})
+				Version: v.Version, AuthorIsOwner: s.authoredByOwner(c.Tx, it.ID, sp, v.Subject), Policy: pol, Scope: scope})
 		}}
 }
 

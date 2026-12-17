@@ -56,6 +56,14 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 		if sp.ParentFlow != "" {
 			line(domain.T("这是流程 %s 的单元 %s。", "This is unit %s of flow %s."), sp.Unit, sp.ParentFlow)
 		}
+		switch {
+		case sp.Integration != "" && sp.Origin == OriginUnit:
+			line(domain.T("集成分支：%s。本单元的工作分支从它拉出（上游单元已合入它），评审通过后合回它；合入后单元才算完成，下游单元从它开工。单元 PR 的目标分支与评审基线都是它，不是默认分支。",
+				"Integration branch: %s. This unit's working branch starts from it (finished upstream units are already merged into it) and merges back into it after review; the unit is done once merged, and downstream units start from it. The unit's pull request targets it and review is against it, not the default branch."), sp.Integration)
+		case sp.Integration != "":
+			line(domain.T("集成分支：%s。各单元从它开工、合回它；验收在它上面做，最后的合入把它合进默认分支。",
+				"Integration branch: %s. Units start from it and merge back into it; acceptance is done on it and the final merge brings it into the default branch."), sp.Integration)
+		}
 	}
 	var step packs.Step
 	if sp.Driver == DriverPlaybook && sp.Graph != nil {

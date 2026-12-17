@@ -48,6 +48,7 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 		Verification: "go test ./kernel/proactive/flow/...",
 	})
 	e.play(u1Item, "review", Result{Conclusion: ResAdvance})
+	e.play(u1Item, "integrate", Result{Conclusion: ResAdvance})
 
 	u2Item := e.spec(multi).State.Units[1].Item
 	if u2Item == "" {
@@ -109,7 +110,7 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 		t.Fatalf("u1 view = %+v, want done with commit 4f56d262", v.Units[0])
 	}
 	u2v := v.Units[1]
-	if u2v.Step != "fix" || len(u2v.Steps) != 4 || u2v.Rework != 1 || u2v.OpenBlockers != 1 || len(u2v.Blockers) != 1 || u2v.Blockers[0].ID != "B1" {
+	if u2v.Step != "fix" || len(u2v.Steps) != 5 || u2v.Rework != 1 || u2v.OpenBlockers != 1 || len(u2v.Blockers) != 1 || u2v.Blockers[0].ID != "B1" {
 		t.Fatalf("u2 inline progress mismatch: %+v", u2v)
 	}
 	if u2v.Run == nil || u2v.Run.ID != e.spec(u2Item).State.Turn.Run {

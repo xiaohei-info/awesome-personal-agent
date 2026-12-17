@@ -394,8 +394,25 @@ func (s *Service) autonomy(tx *store.Tx, it domain.Item, sp Spec, f Facts, pol p
 // owner: a source event attached to the flow or that started it, carrying the subject key, whose verified sender is the
 // owner; or, when the subject is the flow item itself (the flow has no external subject), the pull request the flow's
 // own turn opened under a push_branch permit it was granted. A flow that holds a pull-request event opened by anyone
-// else, or by an unknown sender, never gets the second reading: the source event is the authority there.
-func (s *Service) authoredByOwner(tx *store.Tx, flow, subject string) bool {
+// else, or by an unknown sender, never gets the second reading: the source event is the authority there. For a flow
+// with an integration branch the branch holds the changes of every unit it ever started, so the two negative facts on
+// a unit (a key registered for it, a pull-request event not opened by the owner) are read before either reading and
+// rule both out; the flow's own negative facts keep their place in each reading.
+func (s *Service) authoredByOwner(tx *store.Tx, flow string, sp Spec, subject string) bool {
+	units, err := unitItems(tx, flow, sp)
+	if err != nil {
+		return false
+	}
+	for _, u := range units {
+		if keys, err := items.Correlations(tx, u); err != nil || len(keys) != 0 {
+			return false
+		}
+		for _, ev := range s.sourceEvents(tx, u) {
+			if strings.HasSuffix(ev.Type, ".opened") && (s.o.OwnerOf == nil || !s.o.OwnerOf(tx, ev)) {
+				return false
+			}
+		}
+	}
 	foreign := false
 	for _, ev := range s.sourceEvents(tx, flow) {
 		if !strings.HasSuffix(ev.Type, ".opened") {
@@ -413,20 +430,45 @@ func (s *Service) authoredByOwner(tx *store.Tx, flow, subject string) bool {
 		return false
 	}
 	keys, err := items.Correlations(tx, flow)
-	return err == nil && len(keys) == 0 && s.pushedOwnBranch(tx, flow)
+	return err == nil && len(keys) == 0 && s.pushedOwnBranch(tx, flow, units)
+}
+
+// unitItems are the unit subflows a flow with an integration branch (plan-units) ever started: the integration branch
+// carries the changes of all of them, so a unit replaced by a new plan, already merged into the branch, still counts.
+// They are read off the ledger (children of the flow whose spec names it as parent_flow), not off State.Units, which
+// holds only the current plan.
+func unitItems(tx *store.Tx, flow string, sp Spec) ([]string, error) {
+	if sp.Integration == "" || sp.Origin == OriginUnit {
+		return nil, nil
+	}
+	kids, err := items.Children(tx, flow)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, k := range kids {
+		if ks, ok := specOf(k); ok && ks.Origin == OriginUnit && ks.ParentFlow == flow {
+			out = append(out, k.ID)
+		}
+	}
+	return out, nil
 }
 
 // pushedOwnBranch reports whether the flow's playbook step engine (stepPermit, Turn empty) was granted push_branch for
 // the flow itself and that grant was not revoked or declined: its implement turn opened the pull request, so the flow
-// authored it. A permit a turn asked for by hand through flow.permit carries the turn and is not trusted.
-func (s *Service) pushedOwnBranch(tx *store.Tx, flow string) bool {
-	ps, err := decisions.FlowPermits(tx, flow)
-	if err != nil {
-		return false
-	}
-	for _, p := range ps {
-		if p.Effect == domain.ClassPushBranch && p.Subject == flow && p.Turn == "" && (p.State == decisions.PermitGranted || p.State == decisions.PermitUsed) {
-			return true
+// authored it. A flow with an integration branch (plan-units) has no push step of its own: its unit subflows pushed the
+// branch the final merge brings into the default branch, so their step grants count the same way. A permit a turn
+// asked for by hand through flow.permit carries the turn and is not trusted.
+func (s *Service) pushedOwnBranch(tx *store.Tx, flow string, units []string) bool {
+	for _, sub := range append([]string{flow}, units...) {
+		ps, err := decisions.FlowPermits(tx, sub)
+		if err != nil {
+			return false
+		}
+		for _, p := range ps {
+			if p.Effect == domain.ClassPushBranch && p.Subject == sub && p.Turn == "" && (p.State == decisions.PermitGranted || p.State == decisions.PermitUsed) {
+				return true
+			}
 		}
 	}
 	return false

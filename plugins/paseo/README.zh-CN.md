@@ -52,7 +52,7 @@ APA 以最小环境（`PATH`、`HOME` 等）启动脚本。若该 `PATH` 里没�
 - **`cancel <run_id> [--host H]`** 停掉带该标签的全部 agent；其中一个停失败时其余照停，失败体现在退出码上。
 - **`prepare [--host H] --apa-repo URL --apa-item ID`** 准备并打印一次启动会用的工作目录；用来预热一台机器或检查它。
 
-**启动的工作目录**，取第一个命中的：显式 `--cwd`；项目为该机器登记的检出（`--apa-checkout`）；按事项建的 git worktree `~/.apa/workspaces/worktrees/<owner>/<repo>/<item>`，分支 `apa/<item>`，从远端默认分支切出，缓存克隆在 `~/.apa/workspaces/repos/<owner>/<repo>`（`--apa-repo` 与 `--apa-item`；只跑 git，远程守护进程以主机名为别名经 ssh；重新启动沿用已有 worktree）；否则取该主机的 `remote_cwd`。`--apa-*` 参数来自声明的 `remote_args`，不会传给 paseo。git 或 ssh 可能当作选项的克隆地址与事项 id 会被拒绝。
+**启动的工作目录**，取第一个命中的：显式 `--cwd`；项目为该机器登记的检出（`--apa-checkout`）；按事项建的 git worktree `~/.apa/workspaces/worktrees/<owner>/<repo>/<item>`，分支 `apa/<item>`，从远端默认分支切出（流程的单元由 APA 经 `--apa-base` 传来集成分支，远端有该分支时改从它切出；远端已有 `apa/<item>` 本身时，新建的 worktree 接着它继续，别的机器推上去的工作不丢），缓存克隆在 `~/.apa/workspaces/repos/<owner>/<repo>`（`--apa-repo` 与 `--apa-item`；只跑 git，远程守护进程以主机名为别名经 ssh；重新启动沿用已有 worktree）；否则取该主机的 `remote_cwd`。`--apa-*` 参数来自声明的 `remote_args`，不会传给 paseo。git 或 ssh 可能当作选项的克隆地址与事项 id 会被拒绝。
 
 **退出码**（声明的 `exit_codes`；其余原样来自 paseo，视为真失败）：`75` 守护进程连不上、超时或无输出，APA 退避重试，不因此判失败或取消运行；`4` agent 还在列表里但进程已没有，读不到时间线；`3` 没有 agent 带该标签，启动没到达守护进程，APA 重新启动。
 
