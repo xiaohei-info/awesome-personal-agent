@@ -23,6 +23,7 @@ export interface SourcePipeline {
   urgent_prompt?: string;
   owner_identity?: string;
   batch_prompt?: string;
+  discovery_prompt?: string;
   thread_window_minutes?: number;
 }
 
@@ -35,6 +36,7 @@ const MAX_PROMPT = 12000;
 const JUDGE_PACK = "/packs/inbound-triage/prompts/triage-screen";
 const URGENT_PACK = "/packs/inbound-triage/prompts/triage-urgent";
 const BATCH_PACK = "/packs/inbound-triage/prompts/source-batch";
+const DISCOVERY_PACK = "/packs/inbound-triage/prompts/discover-interests";
 
 type SavePipeline = (fields: Partial<SourcePipeline>) => Promise<number>;
 type PipelineDoc = { version: number; source_pipeline: SourcePipeline };
@@ -102,6 +104,14 @@ export function SettingsSourcePipelinePage() {
             packPath={BATCH_PACK}
             field="body"
             onSave={(text) => save({ batch_prompt: text })}
+          />
+          <PromptCard
+            title={t.discoveryPromptTitle}
+            hint={t.discoveryPromptHint}
+            value={sp.discovery_prompt ?? ""}
+            packPath={DISCOVERY_PACK}
+            field="body"
+            onSave={(text) => save({ discovery_prompt: text })}
           />
           <details className="panel">
             <summary>{t.advanced}</summary>

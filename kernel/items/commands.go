@@ -699,7 +699,7 @@ func (s *svc) create() command.Spec {
 			if err := s.checkInterestProposal(c.Tx, c.Caller, built, c.Now()); err != nil {
 				return nil, err
 			}
-			it := stamped(interestNext(domain.Item{}, built, c.Now()), c.Now())
+			it := stamped(interestNext(domain.Item{}, openCandidate(built, c.Now()), c.Now()), c.Now())
 			it.ChainDepth = c.ChainDepth
 			if err := save(c.Tx, it); err != nil {
 				return nil, err

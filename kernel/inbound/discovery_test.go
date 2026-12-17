@@ -138,6 +138,23 @@ func (d *discEnv) propose(who command.Trusted, title string, evidence ...string)
 	return err
 }
 
+// The owner's discovery prompt (source_pipeline.discovery_prompt) replaces the template body; the kernel's sections stay.
+func TestDiscoveryPromptFollowsSetting(t *testing.T) {
+	d := newDiscEnv(t)
+	setPolicy(t, d.env, func(p *policy.Policy) { p.SourcePipeline.DiscoveryPrompt = "  OWNER-DISCOVERY-RULES  " })
+	d.mail("ev_1", d.day.Add(9*time.Hour))
+	d.mail("ev_2", d.day.Add(33*time.Hour))
+	d.mail("ev_3", d.day.Add(34*time.Hour))
+	d.tickAt(d.day.Add(53 * time.Hour))
+	runs := d.runs()
+	if len(runs) != 1 {
+		t.Fatalf("one discovery run expected: %d", len(runs))
+	}
+	if p := d.prompt(runs[0]); !strings.HasPrefix(strings.TrimSpace(p), "OWNER-DISCOVERY-RULES") || !strings.Contains(p, "key=") {
+		t.Fatalf("prompt:\n%s", p)
+	}
+}
+
 func refusal(err error) (reason, item string) {
 	var de *domain.Error
 	if !errors.As(err, &de) || de.Code != domain.CodeConflict {
@@ -164,7 +181,7 @@ func TestDiscoveryFindsCrossDayRecurrence(t *testing.T) {
 		t.Fatalf("one discovery run on the source handling line expected: %+v", runs)
 	}
 	p := d.prompt(runs[0])
-	for _, want := range []string{"key=", "src_mail/", "events=3", "days=2", "ev_1", "ev_2", "ev_3", "Propose at most 2|本次最多提议 2"} {
+	for _, want := range []string{"key=", "src_mail/", "events=3", "days=2", "ev_1", "ev_2", "ev_3", "Create at most 2 interests|本次最多新建 2 条兴趣"} {
 		if !containsAny(p, strings.Split(want, "|")) {
 			t.Fatalf("prompt lacks %q:\n%s", want, p)
 		}
@@ -187,8 +204,11 @@ func TestDiscoveryFindsCrossDayRecurrence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(its) != 1 || its[0].Phase != domain.PhaseProposed || its[0].Proposal != nil && len(its[0].Proposal.Sources) > 0 {
-		t.Fatalf("the candidate is a plain interest proposal, its evidence not a proposal source: %+v", its)
+	if len(its) != 1 || its[0].Phase != domain.PhaseOpen || its[0].Proposal != nil {
+		t.Fatalf("the candidate is created open, with no proposal to accept: %+v", its)
+	}
+	if at, ok := items.InterestExpiry(its[0]); !ok || !at.Equal(d.now.Add(items.InterestLife)) {
+		t.Fatalf("the candidate expires %v, want now + 14 days", at)
 	}
 	var sp struct{ Evidence []string }
 	_ = json.Unmarshal(its[0].Spec, &sp)
@@ -374,30 +394,6 @@ func TestDiscoveryWriteChecks(t *testing.T) {
 	d.tickAt(d.day.Add(53 * time.Hour)) // a group is over the line, but the slots are full: no discovery run today
 	if runs := d.runs(); len(runs) != 0 {
 		t.Fatalf("slots full: %d runs", len(runs))
-	}
-}
-
-// Three candidates still proposed fill the slots whatever the week.
-func TestDiscoveryPendingSlots(t *testing.T) {
-	d := newDiscEnv(t)
-	d.mail("ev_1", d.day.Add(9*time.Hour))
-	d.mail("ev_2", d.day.Add(33*time.Hour))
-	d.mail("ev_3", d.day.Add(34*time.Hour))
-	ev := []string{"ev_1", "ev_2", "ev_3"}
-	for i, at := range []time.Duration{40 * time.Hour, 40*time.Hour + time.Minute, 9*24*time.Hour + 40*time.Hour} {
-		d.now = d.day.Add(at)
-		if i == 2 {
-			d.mail("ev_4", d.now.Add(-26*time.Hour))
-			d.mail("ev_5", d.now.Add(-2*time.Hour))
-			d.mail("ev_6", d.now.Add(-time.Hour))
-			ev = []string{"ev_4", "ev_5", "ev_6"}
-		}
-		if err := d.propose(discoveryRun, "Topic "+string(rune('A'+i)), ev...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if r, _ := refusal(d.propose(discoveryRun, "Topic Z", ev...)); r != domain.ReasonSlotsFull {
-		t.Fatalf("3 still proposed: %q", r)
 	}
 }
 

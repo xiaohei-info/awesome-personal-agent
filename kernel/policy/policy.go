@@ -129,6 +129,9 @@ type SourcePipeline struct {
 	UrgentPrompt  string `json:"urgent_prompt,omitempty"`
 	OwnerIdentity string `json:"owner_identity,omitempty"`
 	BatchPrompt   string `json:"batch_prompt,omitempty"`
+	// DiscoveryPrompt replaces the body of the built-in discover-interests template (interest discovery, §9.3) as a
+	// whole; empty follows the built-in template. The kernel's appended sections (windows, interests, slots) stay.
+	DiscoveryPrompt string `json:"discovery_prompt,omitempty"`
 	// ThreadWindowMinutes 是同一会话合并处置的回看时长（§9.3）：处理一批时，同一会话里这段时间内排队或只口头提醒过、
 	// 还没落成事项的批次一并交给处理 Agent。0 取默认。
 	ThreadWindowMinutes int `json:"thread_window_minutes,omitempty"`
@@ -752,6 +755,9 @@ func normalizeSourcePipeline(sp *SourcePipeline) error {
 	}
 	if len([]rune(sp.BatchPrompt)) > MaxPipelinePrompt {
 		return invalid("source_pipeline batch_prompt exceeds %d characters", MaxPipelinePrompt)
+	}
+	if len([]rune(sp.DiscoveryPrompt)) > MaxPipelinePrompt {
+		return invalid("source_pipeline discovery_prompt exceeds %d characters", MaxPipelinePrompt)
 	}
 	return nil
 }

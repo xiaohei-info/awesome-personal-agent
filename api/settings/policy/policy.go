@@ -256,6 +256,7 @@ var sourcePipelineSections = []section{
 			v.UrgentPrompt = strings.TrimSpace(v.UrgentPrompt)
 			v.OwnerIdentity = strings.TrimSpace(v.OwnerIdentity)
 			v.BatchPrompt = strings.TrimSpace(v.BatchPrompt)
+			v.DiscoveryPrompt = strings.TrimSpace(v.DiscoveryPrompt)
 			p.SourcePipeline = v
 			return nil
 		}},

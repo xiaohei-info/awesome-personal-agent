@@ -102,24 +102,24 @@ describe("资讯页", () => {
   it("发现开关与屏蔽话题是同一份 interests：先关发现再加话题，第二次 PUT 带着关掉的开关；写明由来源处理的执行者运行", async () => {
     const puts: unknown[] = [];
     mount(server(true, [], puts));
-    const box = await screen.findByRole("checkbox", { name: /发现反复出现的话题|keep coming back/ });
+    const box = await screen.findByRole("checkbox", { name: /你关心的主题领域|topic areas you care about/ });
     expect(box).toBeChecked();
     expect(screen.getByRole("link", { name: /triage-bot/ })).toHaveAttribute("href", "/settings/source-pipeline");
     await userEvent.click(box);
     await waitFor(() => expect(puts).toEqual([{ interests: { discover: false, blocked_topics: ["crypto"] } }]));
     await userEvent.type(screen.getByRole("textbox", { name: /屏蔽话题|Blocked topics/ }), "kids football{Enter}");
     await waitFor(() => expect(puts[1]).toEqual({ interests: { discover: false, blocked_topics: ["crypto", "kids football"] } }), { timeout: 3000 });
-    expect(screen.getByRole("checkbox", { name: /发现反复出现的话题|keep coming back/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /你关心的主题领域|topic areas you care about/ })).not.toBeChecked();
   });
 
   it("保存 interests 失败时显示没保存上，草稿里的开关与话题原样保留", async () => {
     const puts: unknown[] = [];
     mount(server(true, [], puts, undefined, true));
-    const box = await screen.findByRole("checkbox", { name: /发现反复出现的话题|keep coming back/ });
+    const box = await screen.findByRole("checkbox", { name: /你关心的主题领域|topic areas you care about/ });
     await userEvent.type(screen.getByRole("textbox", { name: /屏蔽话题|Blocked topics/ }), "kids football{Enter}");
     await userEvent.click(box);
     await waitFor(() => expect(puts.length).toBeGreaterThan(0));
-    const card = screen.getByRole("region", { name: /发现候选兴趣与屏蔽话题|Candidate discovery and blocked topics/ });
+    const card = screen.getByRole("region", { name: /自动发现兴趣与屏蔽话题|Automatic discovery and blocked topics/ });
     await waitFor(() => expect(card.querySelector('[data-state="failed"]')).not.toBeNull(), { timeout: 3000 });
     expect(box).not.toBeChecked();
     expect(within(card).getByRole("group", { name: /屏蔽话题|Blocked topics/ })).toHaveTextContent(/crypto.*kids football/);

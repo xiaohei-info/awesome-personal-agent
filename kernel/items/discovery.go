@@ -23,7 +23,6 @@ import (
 // Discovery slots and window (kernel constants, not settings).
 const (
 	DiscoveryPerWeek = 2                   // discovery candidates created in the last DiscoveryWeek
-	DiscoveryPending = 3                   // discovery candidates still proposed
 	DiscoveryWeek    = 7 * 24 * time.Hour  // the rolling week of DiscoveryPerWeek
 	DiscoveryWindow  = 14 * 24 * time.Hour // the window evidence and recurring groups are read from
 )
@@ -96,21 +95,27 @@ func Interests(tx *store.Tx, phases ...domain.Phase) ([]Interest, error) {
 }
 
 // SlotsLeft is how many discovery candidates may still be created at now: fewer than DiscoveryPerWeek in the last
-// DiscoveryWeek and fewer than DiscoveryPending still proposed. 0 means the slots are full.
+// DiscoveryWeek. 0 means the slots are full.
 func SlotsLeft(ins []Interest, now time.Time) int {
-	week, pending := 0, 0
+	week := 0
 	for _, in := range ins {
-		if !in.Candidate {
-			continue
-		}
-		if !in.CreatedAt.Before(now.Add(-DiscoveryWeek)) {
+		if in.Candidate && !in.CreatedAt.Before(now.Add(-DiscoveryWeek)) {
 			week++
 		}
-		if in.Phase == domain.PhaseProposed {
-			pending++
-		}
 	}
-	return max(0, min(DiscoveryPerWeek-week, DiscoveryPending-pending))
+	return max(0, DiscoveryPerWeek-week)
+}
+
+// openCandidate is it, a discovery candidate that passed the write checks, stored as an open interest researched from
+// the next feed run: the owner is told afterwards and lets it expire if it is not wanted (Decision 148). Its expiry is
+// the kernel's, now + InterestLife, whatever the proposal carried. Anything else is returned unchanged.
+func openCandidate(it domain.Item, now time.Time) domain.Item {
+	if it.Kind != domain.KindInterest || it.Phase != domain.PhaseProposed || len(evidenceOf(it.Spec)) == 0 {
+		return it
+	}
+	it.Phase = domain.PhaseOpen
+	it.Spec = withExpiry(it.Spec, now.Add(InterestLife))
+	return it
 }
 
 // NormalizeTopic is the form titles and blocked topics are compared in: case-folded, whitespace collapsed.
@@ -168,7 +173,7 @@ func (s *svc) checkInterestProposal(tx *store.Tx, c command.Caller, it domain.It
 		return err
 	}
 	if SlotsLeft(ins, now) == 0 {
-		return refused(domain.ReasonSlotsFull, "the discovery slots are full (2 candidates in 7 days, or 3 still proposed)", "propose no more interests from discovery for now")
+		return refused(domain.ReasonSlotsFull, "the discovery slots are full (2 candidates in 7 days)", "start no more interests from discovery for now")
 	}
 	_, pol, err := policy.Current(tx)
 	if err != nil {

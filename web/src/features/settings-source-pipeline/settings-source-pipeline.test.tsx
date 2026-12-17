@@ -36,6 +36,7 @@ function server(sp: Record<string, unknown> = {}) {
     if (url === "/v1/packs/inbound-triage/prompts/triage-screen") return json(200, { body: "题面", criteria: "内置判断标准\n" });
     if (url === "/v1/packs/inbound-triage/prompts/triage-urgent") return json(200, { body: "急件题面", criteria: "内置急件标准\n" });
     if (url === "/v1/packs/inbound-triage/prompts/source-batch") return json(200, { body: "内置批处理说明" });
+    if (url === "/v1/packs/inbound-triage/prompts/discover-interests") return json(200, { body: "内置兴趣发现说明" });
     if (url === "/v1/settings/source-pipeline" && method === "GET") return json(200, doc);
     if (url === "/v1/settings/source-pipeline" && method === "PUT") {
       const body = JSON.parse(init.body as string);
@@ -138,6 +139,17 @@ describe("设置 › 来源处理", () => {
     await blur();
     await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.owner_identity).toBe("昵称阿江"));
     expect(s.puts.at(-1)?.body.source_pipeline.judge_prompt).toBeUndefined();
+  });
+
+  it("兴趣发现的说明框填着内置全文，改后存进 discovery_prompt", async () => {
+    const s = server();
+    open(s.impl);
+    const box = await screen.findByRole("textbox", { name: "给兴趣发现 Agent 的说明" });
+    expect(box).toHaveValue("内置兴趣发现说明");
+    await userEvent.clear(box);
+    await userEvent.type(box, "只按领域归纳");
+    await blur();
+    await waitFor(() => expect(s.puts.at(-1)?.body.source_pipeline.discovery_prompt).toBe("只按领域归纳"));
   });
 
   it("提示词框填着生效的全文，写明跟随内置还是自定义；自定义时「恢复跟随内置」当场存空串，保存与内置相同的内容按没改过存", async () => {

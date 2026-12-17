@@ -1,6 +1,7 @@
 package inbound
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -366,7 +367,7 @@ func interestContextSection(ins []items.Interest, blocked []string, slots int, n
 	for _, t := range blocked {
 		b.WriteString("- " + t + "\n")
 	}
-	fmt.Fprintf(&b, domain.T("\n## 本次名额\n本次最多提议 %d 条兴趣建议。\n", "\n## Slots\nPropose at most %d interests in this run.\n"), slots)
+	fmt.Fprintf(&b, domain.T("\n## 本次名额\n本次最多新建 %d 条兴趣。\n", "\n## Slots\nCreate at most %d interests in this run.\n"), slots)
 	return b.String()
 }
 
@@ -484,7 +485,8 @@ func (s *Service) tickDiscoveryLocked(ctx context.Context) error {
 		s.discovered = cut
 		return nil
 	}
-	prompt := buildDiscoveryPrompt(pr.Body, in, ins, pol.InterestSettings().BlockedTopics, slots, now)
+	base := cmp.Or(strings.TrimSpace(pol.SourcePipeline.DiscoveryPrompt), pr.Body)
+	prompt := buildDiscoveryPrompt(base, in, ins, pol.InterestSettings().BlockedTopics, slots, now)
 	if err := s.launch(ctx, DiscoveryTarget, executors.RunnerSourceBatch, target, pol, func(tx *store.Tx, runID string) (string, error) {
 		who, err := s.ownerSection(tx, pol.SourcePipeline.OwnerIdentity, nil)
 		return prompt + who, err

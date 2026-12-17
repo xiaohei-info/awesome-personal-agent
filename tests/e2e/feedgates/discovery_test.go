@@ -272,11 +272,11 @@ func TestInterestDiscovery(t *testing.T) {
 		}
 		id := feedkit.IDOf(t, f.ApaWant(f.DEL, 0, "propose", "--kind", "interest", "--title", "Two letters", "--spec", ev(bIDs)).Stdout)
 		it := f.Show(id)
-		if it.Phase != "proposed" || !slices.Equal(feedkit.Strs(it.Spec["evidence"]), bIDs) {
-			t.Fatalf("candidate: %s evidence %v", it.Phase, it.Spec["evidence"])
+		if it.Phase != "open" || it.Proposal != nil || !slices.Equal(feedkit.Strs(it.Spec["evidence"]), bIDs) {
+			t.Fatalf("candidate: %s evidence %v proposal %v: want an open interest with no proposal to accept", it.Phase, it.Spec["evidence"], it.Proposal)
 		}
-		if src := fmt.Sprint(it.Proposal["sources"]); slices.ContainsFunc(bIDs, func(e string) bool { return strings.Contains(src, e) }) {
-			t.Fatalf("evidence went into proposal.sources: %v", it.Proposal)
+		if _, ok := it.Spec["expires_at"].(string); !ok {
+			t.Fatalf("candidate has no expiry: %v", it.Spec)
 		}
 	})
 
@@ -293,7 +293,7 @@ func TestInterestDiscovery(t *testing.T) {
 		}
 		f.noContent(t, p[1])
 		c := f.interestsTitled("Follow " + aKey)
-		if len(c) != 1 || c[0].Phase != "proposed" || len(feedkit.Strs(c[0].Spec["evidence"])) != 3 {
+		if len(c) != 1 || c[0].Phase != "open" || len(feedkit.Strs(c[0].Spec["evidence"])) != 3 {
 			t.Fatalf("discovery candidate: %+v\n%s", c, f.rootFile("discovery-created.txt"))
 		}
 		for _, e := range feedkit.Strs(c[0].Spec["evidence"]) {
@@ -301,8 +301,8 @@ func TestInterestDiscovery(t *testing.T) {
 				t.Fatalf("evidence %s is not an event of the group %v", e, aIDs)
 			}
 		}
-		if body := f.WebWant("GET", "/items?phase=proposed&limit=500", "", 200); !strings.Contains(body, c[0].ID) {
-			t.Fatalf("the candidate is not on the proposals page")
+		if body := f.WebWant("GET", "/items?phase=proposed&limit=500", "", 200); strings.Contains(body, c[0].ID) {
+			t.Fatalf("the candidate waits on the proposals page: it is created open")
 		}
 	})
 
