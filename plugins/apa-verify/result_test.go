@@ -8,15 +8,15 @@ import (
 )
 
 func TestSignatureIgnoresTimesPathsHexAndNumbers(t *testing.T) {
-	a := signature("ci", []string{"test", "lint"}, "/home/a/w1/pkg/x.go:12: error at 2026-12-18T10:00:01Z in 0xdeadbeef (took 3.1s)")
+	a := signature("ci", []string{"test", "lint"}, "/srv/a/w1/pkg/x.go:12: error at 2026-12-18T10:00:01Z in 0xdeadbeef (took 3.1s)")
 	b := signature("ci", []string{"lint", "test", "test"}, "/srv/b/w2/pkg/x.go:40: error at 2026-12-19T11:22:33Z in 0xcafef00d (took 9.7s)")
 	if a != b || len(a) != 8 {
 		t.Fatalf("same failure must keep its signature: %s vs %s", a, b)
 	}
 	for name, other := range map[string]string{
-		"other case":  signature("ci", []string{"test"}, "/home/a/w1/pkg/x.go:12: error at 2026-12-18T10:00:01Z in 0xdeadbeef (took 3.1s)"),
-		"other error": signature("ci", []string{"test", "lint"}, "/home/a/w1/pkg/y.go:12: error at 2026-12-18T10:00:01Z"),
-		"other check": signature("run", []string{"test", "lint"}, "/home/a/w1/pkg/x.go:12: error at 2026-12-18T10:00:01Z in 0xdeadbeef (took 3.1s)"),
+		"other case":  signature("ci", []string{"test"}, "/srv/a/w1/pkg/x.go:12: error at 2026-12-18T10:00:01Z in 0xdeadbeef (took 3.1s)"),
+		"other error": signature("ci", []string{"test", "lint"}, "/srv/a/w1/pkg/y.go:12: error at 2026-12-18T10:00:01Z"),
+		"other check": signature("run", []string{"test", "lint"}, "/srv/a/w1/pkg/x.go:12: error at 2026-12-18T10:00:01Z in 0xdeadbeef (took 3.1s)"),
 	} {
 		if other == a {
 			t.Errorf("%s must change the signature", name)
