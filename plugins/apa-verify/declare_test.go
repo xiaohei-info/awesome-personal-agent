@@ -50,7 +50,7 @@ func TestDeclarationsPassTheKernelCheck(t *testing.T) {
 
 func TestDeclareRefusesBadProfiles(t *testing.T) {
 	for name, p := range map[string]string{
-		"unknown subcommand": `{"harness": "x", "executor": "x", "label": "x", "args": ["merge"]}`,
+		"unknown subcommand": `{"harness": "x", "executor": "x", "label": "x", "args": ["worktree"]}`,
 		"unknown flag":       `{"harness": "x", "executor": "x", "label": "x", "args": ["ci", "--nope"]}`,
 		"input in args":      `{"harness": "x", "executor": "x", "label": "x", "args": ["ci", "--input", "/tmp/i.json"]}`,
 		"bad harness":        `{"harness": "X Y", "executor": "x", "label": "x", "args": ["ci"]}`,
