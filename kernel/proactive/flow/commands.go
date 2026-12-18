@@ -472,8 +472,19 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		e.Reason = "result_invalid"
 		return e
 	}
-	if len(raw) > MaxResultBytes {
-		return Result{}, bad("larger than 64 KB")
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil {
+		return Result{}, bad("must be a JSON object")
+	}
+	if _, old := top["units"]; old {
+		return Result{}, bad("units is replaced by plan: report {\"plan\": {\"units\": [...]}}")
+	}
+	plan := len(top["plan"])
+	if plan > MaxAttachBytes {
+		return Result{}, bad("plan is larger than 2 MB")
+	}
+	if len(raw)-plan > MaxResultBytes {
+		return Result{}, bad("larger than 64 KB besides the plan")
 	}
 	var r Result
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -486,6 +497,9 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 	}
 	if utf8.RuneCountInString(r.Summary) > MaxSummary {
 		return r, bad("summary is longer than 4000 characters")
+	}
+	if p := r.Plan; p != nil && (p.Blob != "" || p.Digest != "" || p.Bytes != 0 || len(p.Units) == 0) {
+		return r, bad("plan needs units, and only units")
 	}
 	if r.ReviewedCommit != "" && !IsCommit(r.ReviewedCommit) {
 		return r, bad("reviewed_commit must be 7 to 40 hexadecimal characters")
@@ -587,6 +601,9 @@ func (s *Service) report() command.Spec {
 					return nil, err
 				}
 				return map[string]any{"id": cur.ID, "late": true}, nil
+			}
+			if err := s.storePlan(res.Plan); err != nil {
+				return nil, err
 			}
 			_, it, snap, err := items.Revise(c.Tx, v.ID, "flow.report", c.Now(), func(it *domain.Item) error {
 				it.Spec, err = withSpec(it.Spec, "result", res)

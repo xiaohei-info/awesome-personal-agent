@@ -185,7 +185,7 @@ export const EVENT = [
   "material.revised", "material.revision_proposed", "guideline.activated", "project.updated", "project.allowed_executors_changed",
   "rule.mode_changed", "allowlist.changed", "policy.changed", "grant.issued", "grant.revoked", "agent.configured", "agent.queued", "run.started", "run.finished", "run.stopped", "run.steered", "run.steer_delivered", "run.reattached", "decision.routed",
   "flow.started", "flow.turn_started", "flow.turn_reported", "flow.turn_ended", "flow.waiting", "flow.handed_back", "flow.violation", "flow.finished",
-  "flow.paused", "flow.resumed", "flow.stopped", "flow.updated", "flow.timer_fired", "flow.migrated",
+  "flow.paused", "flow.resumed", "flow.stopped", "flow.updated", "flow.timer_fired", "flow.migrated", "flow.plan_set",
   "permit.granted", "permit.asked", "permit.denied", "permit.used", "permit.revoked",
   "source.target_quarantined", "source.target_restored", "proposal.suppressed",
   "source.failed", "health.alert", "inbound.capture_failed", "auth.login", "auth.login_locked", "auth.password_changed", "auth.session_revoked", "authz.switched", "proposal.batch_handled", "proposal.batch_undone",

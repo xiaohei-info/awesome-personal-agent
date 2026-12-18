@@ -85,9 +85,19 @@ type FailoverView struct {
 	Runner string `json:"runner"`
 }
 
+// UnitRow is one unit as the flow views list it: its dependencies, its item and its state (pending, running, done,
+// dropped or skipped).
+type UnitRow struct {
+	ID    string   `json:"id"`
+	Title string   `json:"title"`
+	Deps  []string `json:"deps,omitempty"`
+	Item  string   `json:"item,omitempty"`
+	State string   `json:"state"`
+}
+
 // UnitView is one unit in the flow view: its dependencies, state, subflow phase and inline progress.
 type UnitView struct {
-	UnitState
+	UnitRow
 	Phase        domain.Phase    `json:"phase,omitempty"`
 	Step         string          `json:"step,omitempty"`
 	Steps        []string        `json:"steps,omitempty"`
@@ -126,7 +136,11 @@ func (s *Service) Show(tx *store.Tx, id string) (View, error) {
 		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt,
 		Flow: sp, Subjects: []string{}, Turns: []TurnView{}, Ask: it.Ask, Units: []UnitView{},
 	}
-	for _, u := range sp.State.Units {
+	rows, err := unitRows(tx, it.ID, sp)
+	if err != nil {
+		return v, err
+	}
+	for _, u := range rows {
 		uv, err := s.unitView(tx, u)
 		if err != nil {
 			return v, err
@@ -199,9 +213,34 @@ func (s *Service) Show(tx *store.Tx, id string) (View, error) {
 	return v, nil
 }
 
-func (s *Service) unitView(tx *store.Tx, u UnitState) (UnitView, error) {
-	uv := UnitView{UnitState: u}
-	if u.Item == "" {
+// unitRows are the units of a flow's plan, in submission order, or the child of the subflow step it waits on.
+func unitRows(tx *store.Tx, flow string, sp Spec) ([]UnitRow, error) {
+	if w := sp.State.Wait; w != nil && w.Kind == WaitUnits && len(w.Children) > 0 {
+		state := UnitRunning
+		if c, err := items.Get(tx, w.Children[0]); err == nil && c.Phase.Terminal() {
+			state = map[bool]string{true: UnitDone, false: UnitDropped}[c.Phase == domain.PhaseDone]
+		} else if err != nil && !notFound(err) {
+			return nil, err
+		}
+		return []UnitRow{{ID: w.Ref, Title: w.Ref, Item: w.Children[0], State: state}}, nil
+	}
+	if p := sp.State.Plan; p == nil || p.Rev == 0 {
+		return nil, nil
+	}
+	fs, err := unitFacts(tx, flow)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnitRow, len(fs))
+	for i, u := range fs {
+		out[i] = UnitRow{ID: u.ID, Title: u.Title, Deps: u.Deps, Item: u.Item, State: u.State}
+	}
+	return out, nil
+}
+
+func (s *Service) unitView(tx *store.Tx, u UnitRow) (UnitView, error) {
+	uv := UnitView{UnitRow: u}
+	if u.State == UnitPending || u.Item == "" {
 		return uv, nil
 	}
 	ui, err := items.Get(tx, u.Item)
@@ -479,10 +518,19 @@ func List(tx *store.Tx, project string, phase domain.Phase) ([]Summary, error) {
 			}
 		}
 		unitStuck := false
-		if len(sp.State.Units) > 0 {
-			us := &UnitsSummary{Total: len(sp.State.Units)}
-			for _, u := range sp.State.Units {
-				switch u.State {
+		if p := sp.State.Plan; p != nil && p.Rev > 0 {
+			units, err := items.UnitsOf(tx, it.ID)
+			if err != nil {
+				return nil, err
+			}
+			us := &UnitsSummary{}
+			for _, ui := range units {
+				spec, ok := unitSpecOf(ui)
+				if !ok {
+					continue
+				}
+				us.Total++
+				switch state, _ := unitState(ui, spec); state {
 				case UnitDone:
 					us.Done++
 				case UnitPending:
@@ -490,31 +538,23 @@ func List(tx *store.Tx, project string, phase domain.Phase) ([]Summary, error) {
 				case UnitDropped, UnitSkipped:
 					us.Dropped++
 				case UnitRunning:
-					ui, ok := byID[u.Item]
-					if !ok && u.Item != "" {
-						if got, err := items.Get(tx, u.Item); err == nil {
-							ui, ok = got, true
-						}
-					}
-					if ok && (ui.Phase == domain.PhaseNeedsInput || ui.Phase == domain.PhaseReview) {
+					if ui.Phase == domain.PhaseNeedsInput || ui.Phase == domain.PhaseReview {
 						us.NeedsOwner++
 					} else {
 						us.Running++
 					}
-					if ok {
-						if ug, err := Guarantee(tx, ui); err == nil && !ug {
-							unitStuck = true
-						}
-						if ui.Phase == domain.PhaseNeedsInput && isStuckAsk(ui.Ask) {
-							unitStuck = true
-						}
-						if usp, has := specOf(ui); has && usp.State.Turn != nil && usp.State.Turn.Run != "" {
-							if r, live := runByID[usp.State.Turn.Run]; live {
-								s.ActiveRuns = append(s.ActiveRuns, ActiveRunRef{
-									Run: r.ID, Turn: usp.State.Turn.ID, Unit: u.ID, UnitTitle: u.Title,
-									Step: usp.State.Turn.Step, Executor: usp.State.Turn.Executor, StartedAt: r.StartedAt,
-								})
-							}
+					if ug, err := Guarantee(tx, ui); err == nil && !ug {
+						unitStuck = true
+					}
+					if ui.Phase == domain.PhaseNeedsInput && isStuckAsk(ui.Ask) {
+						unitStuck = true
+					}
+					if usp, has := specOf(ui); has && usp.State.Turn != nil && usp.State.Turn.Run != "" {
+						if r, live := runByID[usp.State.Turn.Run]; live {
+							s.ActiveRuns = append(s.ActiveRuns, ActiveRunRef{
+								Run: r.ID, Turn: usp.State.Turn.ID, Unit: spec.ID, UnitTitle: ui.Title,
+								Step: usp.State.Turn.Step, Executor: usp.State.Turn.Executor, StartedAt: r.StartedAt,
+							})
 						}
 					}
 				}

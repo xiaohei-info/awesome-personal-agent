@@ -247,59 +247,67 @@ func TestDecidePlaybook(t *testing.T) {
 					t.Errorf("step %s seen %v", o.Spec.State.Step, o.Spec.State.Seen)
 				}
 			}},
-		{name: "expand: invalid units send the planning step back", phase: domain.PhaseOpen,
+		{name: "expand: a draft that no longer holds sends the planning step back", phase: domain.PhaseOpen,
 			spec: func() Spec {
 				s := pbSpec("units")
-				s.State.Planned, s.State.PlannedBy = []Unit{{ID: "a", Deps: []string{"zz"}}}, "fix"
+				s.State.Plan = &PlanState{Draft: &PlanDraft{Blob: "b", Turn: "t0", Step: "fix", Units: 1}}
 				return s
 			}(),
-			facts: pbFacts(Facts{}), sigs: []Signal{{Kind: SigScan}},
+			facts: pbFacts(Facts{Draft: []PlanUnit{{ID: "a", Title: "a", Deps: []string{"zz"}}}}), sigs: []Signal{{Kind: SigScan}},
 			check: func(t *testing.T, o Output) {
 				st := o.Spec.State
-				if st.Again["fix"] != 1 || st.Turn == nil || st.Turn.Step != "fix" || len(st.Gates) != 1 || !strings.HasPrefix(st.Gates[0], FindingUnitsInvalid) {
+				if st.Again["fix"] != 1 || st.Turn == nil || st.Turn.Step != "fix" || len(st.Gates) != 1 || !strings.HasPrefix(st.Gates[0], FindingPlanInvalid+"dep a") || hasKind(o, ActMaterialize) {
 					t.Errorf("again %v turn %+v gates %v", st.Again, st.Turn, st.Gates)
 				}
 			}},
-		{name: "A13: expand starts ready units up to max_parallel, dependents wait", phase: domain.PhaseOpen,
+		{name: "A13: expand materializes the draft and starts ready units by weight up to max_parallel", phase: domain.PhaseOpen,
 			spec: func() Spec {
 				s := pbSpec("units")
-				s.State.Planned = []Unit{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d", Deps: []string{"a"}}}
+				s.State.Plan = &PlanState{Draft: &PlanDraft{Blob: "b", Digest: "d", Turn: "t0", Step: "fix", Units: 4}}
 				return s
 			}(),
-			facts: pbFacts(Facts{}), sigs: []Signal{{Kind: SigScan}},
+			facts: pbFacts(Facts{Draft: []PlanUnit{{ID: "a", Title: "a"}, {ID: "b", Title: "b"}, {ID: "c", Title: "c", Deps: []string{"b"}}, {ID: "d", Title: "d", Deps: []string{"c"}}}}),
+			sigs:  []Signal{{Kind: SigScan}},
 			check: func(t *testing.T, o Output) {
 				var started []string
+				var laid []LaidUnit
 				for _, a := range o.Actions {
-					if a.Kind == ActExpand {
+					switch a.Kind {
+					case ActExpand:
 						started = append(started, a.Unit)
+					case ActMaterialize:
+						laid = a.Units
 					}
 				}
-				if !slices.Equal(started, []string{"a", "b"}) || o.Phase != domain.PhaseWaiting || o.Spec.State.Wait.Kind != WaitUnits {
+				if len(laid) != 4 || laid[1].Weight != 2 || laid[3].Depth != 2 || o.Spec.State.Plan.Rev != 1 || o.Spec.State.Plan.Draft != nil {
+					t.Errorf("laid %+v plan %+v", laid, o.Spec.State.Plan)
+				}
+				if !slices.Equal(started, []string{"b", "a"}) || o.Phase != domain.PhaseWaiting || o.Spec.State.Wait.Kind != WaitUnits {
 					t.Errorf("started %v phase %s", started, o.Phase)
 				}
 			}},
 		{name: "A13: a dropped unit skips its dependents; the others go on", phase: domain.PhaseWaiting,
 			spec: func() Spec {
 				s := pbSpec("units")
+				s.State.Plan = &PlanState{Rev: 1}
 				s.State.Wait = &WaitState{Kind: WaitUnits, Since: now, Ref: "units"}
-				s.State.Units = []UnitState{{ID: "a", Item: "ia", State: UnitRunning}, {ID: "d", Deps: []string{"a"}, State: UnitPending}, {ID: "b", Item: "ib", State: UnitRunning}}
 				return s
 			}(),
-			facts: pbFacts(Facts{Units: map[string]domain.Phase{"ia": domain.PhaseDropped, "ib": domain.PhaseNeedsInput}}), sigs: []Signal{{Kind: SigSubflow, Ref: "ia"}},
+			facts: pbFacts(Facts{Units: []UnitFact{{ID: "a", Item: "ia", State: UnitDropped, Seq: 1}, {ID: "d", Item: "id", Deps: []string{"a"}, State: UnitPending, Seq: 2},
+				{ID: "b", Item: "ib", State: UnitRunning, Seq: 3}}}), sigs: []Signal{{Kind: SigSubflow, Ref: "ia"}},
 			check: func(t *testing.T, o Output) {
-				st := o.Spec.State
-				if st.Units[0].State != UnitDropped || st.Units[1].State != UnitSkipped || st.Units[2].State != UnitRunning || o.Phase != domain.PhaseWaiting || hasKind(o, ActExpand) {
-					t.Errorf("units %+v phase %s", st.Units, o.Phase)
+				if !slices.ContainsFunc(o.Actions, func(a Action) bool { return a.Kind == ActSkip && a.Unit == "d" }) || o.Phase != domain.PhaseWaiting || hasKind(o, ActExpand) {
+					t.Errorf("actions %+v phase %s", o.Actions, o.Phase)
 				}
 			}},
 		{name: "A13: every unit has an outcome: join and go on to the next step", phase: domain.PhaseWaiting,
 			spec: func() Spec {
 				s := pbSpec("units")
+				s.State.Plan = &PlanState{Rev: 1}
 				s.State.Wait = &WaitState{Kind: WaitUnits, Since: now, Ref: "units"}
-				s.State.Units = []UnitState{{ID: "a", Item: "ia", State: UnitRunning}, {ID: "b", Item: "ib", State: UnitDone}}
 				return s
 			}(),
-			facts: pbFacts(Facts{Units: map[string]domain.Phase{"ia": domain.PhaseDone, "ib": domain.PhaseDone}}), sigs: []Signal{{Kind: SigSubflow, Ref: "ia"}},
+			facts: pbFacts(Facts{Units: []UnitFact{{ID: "a", Item: "ia", State: UnitDone}, {ID: "b", Item: "ib", State: UnitSkipped}}}), sigs: []Signal{{Kind: SigSubflow, Ref: "ia"}},
 			check: func(t *testing.T, o Output) {
 				st := o.Spec.State
 				if st.Step != "one" || st.Wait == nil || st.Wait.Ref != "one" || !hasKind(o, ActExpand) {
@@ -309,11 +317,10 @@ func TestDecidePlaybook(t *testing.T) {
 		{name: "A13: a subflow that did not get done takes the fail way", phase: domain.PhaseWaiting,
 			spec: func() Spec {
 				s := pbSpec("one")
-				s.State.Wait = &WaitState{Kind: WaitUnits, Since: now, Ref: "one"}
-				s.State.Units = []UnitState{{ID: "one", Item: "i1", State: UnitRunning}}
+				s.State.Wait = &WaitState{Kind: WaitUnits, Since: now, Ref: "one", Children: []string{"i1"}}
 				return s
 			}(),
-			facts: pbFacts(Facts{Units: map[string]domain.Phase{"i1": domain.PhaseDropped}}), sigs: []Signal{{Kind: SigSubflow, Ref: "i1"}},
+			facts: func() Facts { ph := domain.PhaseDropped; return pbFacts(Facts{Subflow: &ph}) }(), sigs: []Signal{{Kind: SigSubflow, Ref: "i1"}},
 			check: func(t *testing.T, o Output) {
 				if q := o.Spec.State.Asked; q == nil || q.Code != domain.AskFlowStepFailed {
 					t.Errorf("asked %+v", q)

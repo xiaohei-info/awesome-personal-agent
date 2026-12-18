@@ -74,6 +74,8 @@ type decider struct {
 	needPermit bool
 	// revoked are the automatic grants revoked in this step (ActPermitRevoke): the facts still show them granted.
 	revoked map[string]bool
+	// draft is the plan a turn reported in this step: the facts do not hold it as the draft yet.
+	draft []PlanUnit
 }
 
 func (d *decider) st() *State { return &d.s.State }

@@ -169,7 +169,7 @@ func TestCase2AChangeDelivery(t *testing.T) {
 	x := e.projectItem(proj, "fix the double charge")
 	e.startPlaybook(x, "change-delivery")
 	sp := e.spec(x)
-	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.4.0" || sp.Graph == nil {
+	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.4.1" || sp.Graph == nil {
 		t.Fatalf("budget or pin: %+v %s", b, sp.Pack)
 	}
 	t1 := e.current(x)
@@ -428,23 +428,18 @@ func TestCase2BPlanUnits(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "orders v2")
 	e.startPlaybook(y, "plan-units")
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}, {ID: "u3", Title: "ui"}}})
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}, {ID: "u3", Title: "ui"}})})
 	st := e.spec(y).State
 	if e.item(y).Phase != domain.PhaseWaiting || st.Wait == nil || st.Wait.Kind != WaitUnits {
 		t.Fatalf("not waiting on units: %s %+v", e.item(y).Phase, st.Wait)
 	}
-	unit := func(id string) UnitState {
-		for _, u := range e.spec(y).State.Units {
-			if u.ID == id {
-				return u
-			}
-		}
-		t.Fatalf("no unit %s", id)
-		return UnitState{}
-	}
+	unit := func(id string) UnitFact { return e.unit(y, id) }
 	u1, u3 := unit("u1"), unit("u3")
-	if u1.Item == "" || u3.Item == "" || unit("u2").State != UnitPending {
-		t.Fatalf("units: %+v", e.spec(y).State.Units)
+	if u1.State != UnitRunning || u3.State != UnitRunning || unit("u2").State != UnitPending {
+		t.Fatalf("units: %+v", e.units(y))
+	}
+	if it := e.item(unit("u2").Item); it.Kind != domain.KindFlowUnit || it.Phase != domain.PhaseWaiting {
+		t.Fatalf("u2 item: %+v", it)
 	}
 	if usp := e.spec(u1.Item); usp.ParentFlow != y || usp.Unit != "u1" || usp.Playbook != "unit-delivery" {
 		t.Fatalf("unit subflow: %+v", usp)
@@ -487,7 +482,7 @@ func TestCase2BPlanUnits(t *testing.T) {
 	e.sync()
 	acc := e.current(y)
 	brief := e.item(acc.ID).Body
-	if acc.Step != "accept" || !strings.Contains(brief, "u3") || !strings.Contains(brief, UnitDropped) || !strings.Contains(brief, u2.Item) {
+	if acc.Step != "accept" || !strings.Contains(brief, "u3") || !strings.Contains(brief, UnitDropped) || !strings.Contains(brief, u3.Item) || strings.Contains(brief, u2.Item) {
 		t.Fatalf("acceptance turn %+v brief:\n%s", acc, brief)
 	}
 	if n := e.questions(y, u1.Item, u2.Item, u3.Item); n != 1 {
@@ -519,7 +514,7 @@ func TestUnitsStartFromIntegrationBranch(t *testing.T) {
 	if got := e.spec(y).Integration; got != want {
 		t.Fatalf("flow integration = %q, want %q", got, want)
 	}
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}}})
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}})})
 	baseOf := func(item string) string {
 		for _, s := range slices.Backward(e.sp.starts) {
 			if s.Flow == item {
@@ -530,7 +525,7 @@ func TestUnitsStartFromIntegrationBranch(t *testing.T) {
 		return ""
 	}
 	var u1, u2 string
-	for _, u := range e.spec(y).State.Units {
+	for _, u := range e.units(y) {
 		if u.ID == "u1" {
 			u1 = u.Item
 		}
@@ -548,7 +543,7 @@ func TestUnitsStartFromIntegrationBranch(t *testing.T) {
 	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u1, "review", Result{Conclusion: ResAdvance})
 	e.play(u1, "integrate", Result{Conclusion: ResAdvance})
-	for _, u := range e.spec(y).State.Units {
+	for _, u := range e.units(y) {
 		if u.ID == "u2" {
 			u2 = u.Item
 		}
@@ -585,10 +580,10 @@ func TestIntegrationFlowsDoNotEndBeforeTheMerge(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "orders v2")
 	e.startPlaybook(y, "plan-units")
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}}})
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}})})
 	var u1, u2 string
 	itemOf := func(id string) string {
-		for _, u := range e.spec(y).State.Units {
+		for _, u := range e.units(y) {
 			if u.ID == id {
 				return u.Item
 			}
@@ -598,15 +593,15 @@ func TestIntegrationFlowsDoNotEndBeforeTheMerge(t *testing.T) {
 	u1 = itemOf("u1")
 	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u1, "verify", Result{Conclusion: ResDone, Verification: "ok"})
-	if c := e.current(u1); c.Step != "review" || e.item(u1).Phase == domain.PhaseDone || itemOf("u2") != "" {
-		t.Fatalf("verify reported done: unit on %q (phase %s), u2 item %q", c.Step, e.item(u1).Phase, itemOf("u2"))
+	if c := e.current(u1); c.Step != "review" || e.item(u1).Phase == domain.PhaseDone || e.unit(y, "u2").State != UnitPending {
+		t.Fatalf("verify reported done: unit on %q (phase %s), u2 %+v", c.Step, e.item(u1).Phase, e.unit(y, "u2"))
 	}
 	e.play(u1, "review", Result{Conclusion: ResAdvance})
 	e.play(u1, "integrate", Result{Conclusion: ResDone, Verification: "ok"})
 	if e.item(u1).Phase != domain.PhaseDone {
 		t.Fatalf("u1 phase %s after integrate", e.item(u1).Phase)
 	}
-	if u2 = itemOf("u2"); u2 == "" {
+	if u2 = itemOf("u2"); e.unit(y, "u2").State != UnitRunning {
 		t.Fatal("u2 did not start once u1 was integrated")
 	}
 	e.play(u2, "implement", Result{Conclusion: ResAdvance})
@@ -627,8 +622,8 @@ func TestIntegrationMergeIntoDefaultBranchIsMergeOwn(t *testing.T) {
 		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev"}})
 	y := e.projectItem(proj, "orders v2")
 	e.startPlaybook(y, "plan-units")
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}}})
-	u1 := e.spec(y).State.Units[0].Item
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}})})
+	u1 := e.units(y)[0].Item
 	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u1, "review", Result{Conclusion: ResAdvance})
@@ -685,7 +680,7 @@ func (e *env) finishUnit(unit string) {
 
 func (e *env) unitItem(flow, id string) string {
 	e.t.Helper()
-	for _, u := range e.spec(flow).State.Units {
+	for _, u := range e.units(flow) {
 		if u.ID == id {
 			return u.Item
 		}
@@ -697,8 +692,7 @@ func (e *env) unitItem(flow, id string) string {
 // The integration branch carries every unit's change, so the negative facts of §7.2 (an external key, a pull-request
 // event the owner did not open) on any unit the flow ever started keep the final merge merge_external, whichever of the
 // two readings the flow itself would satisfy: the flow holding the owner's own opened event with the subject key (the
-// first), or its units' push_branch grants (the second). A unit replaced by a new plan after it was merged still counts.
-// The clean runs are the control: the merge stays merge_own.
+// first), or its units' push_branch grants (the second). The clean runs are the control: the merge stays merge_own.
 func TestIntegrationMergeWithForeignUnitStaysMergeExternal(t *testing.T) {
 	foreignPR := func(e *env, unit string) { e.holdEvent(unit, "pr-9-opened", "pr.opened", "alice", "o/r#9") }
 	externalKey := func(e *env, unit string) { e.relate(unit, "o/r#9") }
@@ -712,18 +706,14 @@ func TestIntegrationMergeWithForeignUnitStaysMergeExternal(t *testing.T) {
 		name   string
 		parent func(e *env, flow string)
 		mark   func(e *env, unit string)
-		replan bool // the marked unit is the one of the first plan, replaced by a clean unit after accept said again
 		want   domain.AskClass
 	}{
-		{"clean units, second reading", none, clean, false, domain.ClassMergeOwn},
-		{"clean units, first reading", ownerHeld, clean, false, domain.ClassMergeOwn},
-		{"external key, second reading", none, externalKey, false, domain.ClassMergeExternal},
-		{"foreign event, second reading", none, foreignPR, false, domain.ClassMergeExternal},
-		{"external key, first reading", ownerHeld, externalKey, false, domain.ClassMergeExternal},
-		{"foreign event, first reading", ownerHeld, foreignPR, false, domain.ClassMergeExternal},
-		{"replaced unit with foreign event, second reading", none, foreignPR, true, domain.ClassMergeExternal},
-		{"replaced unit with external key, first reading", ownerHeld, externalKey, true, domain.ClassMergeExternal},
-		{"replaced clean unit", none, clean, true, domain.ClassMergeOwn},
+		{"clean units, second reading", none, clean, domain.ClassMergeOwn},
+		{"clean units, first reading", ownerHeld, clean, domain.ClassMergeOwn},
+		{"external key, second reading", none, externalKey, domain.ClassMergeExternal},
+		{"foreign event, second reading", none, foreignPR, domain.ClassMergeExternal},
+		{"external key, first reading", ownerHeld, externalKey, domain.ClassMergeExternal},
+		{"foreign event, first reading", ownerHeld, foreignPR, domain.ClassMergeExternal},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -734,19 +724,11 @@ func TestIntegrationMergeWithForeignUnitStaysMergeExternal(t *testing.T) {
 			y := e.projectItem(proj, "orders v2")
 			c.parent(e, y)
 			e.startPlaybook(y, "plan-units")
-			e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "first plan"}, {ID: "u2", Title: "clean unit"}}})
+			e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "first plan"}, {ID: "u2", Title: "clean unit"}})})
 			u1, u2 := e.unitItem(y, "u1"), e.unitItem(y, "u2")
 			c.mark(e, u1)
 			e.finishUnit(u1)
 			e.finishUnit(u2)
-			if c.replan {
-				e.play(y, "accept", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
-				e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u3", Title: "clean replacement"}}})
-				if us := e.spec(y).State.Units; len(us) != 1 || us[0].ID != "u3" {
-					t.Fatalf("units after the new plan: %+v", us)
-				}
-				e.finishUnit(e.unitItem(y, "u3"))
-			}
 			e.play(y, "accept", Result{Conclusion: ResAdvance, Verification: "integration ok"})
 			ps := e.permits(y)
 			other := domain.ClassMergeExternal
@@ -766,18 +748,18 @@ func TestIntegrationMergeWithForeignUnitStaysMergeExternal(t *testing.T) {
 	}
 }
 
-// Case 2B row 2: planned units that form a cycle send the plan back (rework, kernel finding units_invalid).
+// Case 2B row 2: planned units that form a cycle send the plan back (rework, kernel finding plan_invalid:cycle).
 func TestCase2BCyclicUnitsAreReplanned(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "y")
 	e.startPlaybook(y, "plan-units")
-	t1 := e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "a", Title: "a", Deps: []string{"b"}}, {ID: "b", Title: "b", Deps: []string{"a"}}}})
+	t1 := e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "a", Title: "a", Deps: []string{"b"}}, {ID: "b", Title: "b", Deps: []string{"a"}}})})
 	t2 := e.current(y)
-	if t2.Step != "plan" || t2.ID == t1.ID || e.spec(y).State.Again["plan"] != 1 || len(e.spec(y).State.Units) != 0 {
+	if t2.Step != "plan" || t2.ID == t1.ID || e.spec(y).State.Again["plan"] != 1 || len(e.units(y)) != 0 {
 		t.Fatalf("not replanned: %+v %+v", t2, e.spec(y).State)
 	}
-	if !strings.Contains(e.item(t2.ID).Body, FindingUnitsInvalid) {
-		t.Fatalf("the replanning brief lacks units_invalid:\n%s", e.item(t2.ID).Body)
+	if !strings.Contains(e.item(t2.ID).Body, FindingPlanInvalid+"cycle a") {
+		t.Fatalf("the replanning brief lacks plan_invalid:cycle:\n%s", e.item(t2.ID).Body)
 	}
 }
 

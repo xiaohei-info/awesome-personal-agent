@@ -66,10 +66,20 @@ func Ended(e domain.Event) bool {
 // ChainDepth 返回事项最近一条事件的链路深度，供命令管线之外写事件的模块沿用（§14.9）。
 func ChainDepth(tx *store.Tx, id string) (int, error) { return lastDepth(tx, id) }
 
+// CreateBlocked is Create for a plan unit (§7.3): the new item gets a blocks relation from each of upstream (existing
+// items), carried in the same event payload so the fold rebuilds them.
+func CreateBlocked(tx *store.Tx, it domain.Item, parent string, upstream []string, at time.Time) (domain.Item, json.RawMessage, error) {
+	return create(tx, it, parent, upstream, at)
+}
+
 // Create 是其他模块（任务委派）新建事项的入口：分配 id、校验阶段进入约束与事项自身、落投影，
 // parent 非空时同时建 parent 关系（子 → 父）。返回的快照可直接作事件 payload（折叠按它重建投影，含关系）。
 // 事件与乐观版本由调用方负责：对新对象用 command.Bump。at 是调用方那条事件的时间。
 func Create(tx *store.Tx, it domain.Item, parent string, at time.Time) (domain.Item, json.RawMessage, error) {
+	return create(tx, it, parent, nil, at)
+}
+
+func create(tx *store.Tx, it domain.Item, parent string, upstream []string, at time.Time) (domain.Item, json.RawMessage, error) {
 	id, err := newID()
 	if err != nil {
 		return it, nil, err
@@ -100,7 +110,15 @@ func Create(tx *store.Tx, it domain.Item, parent string, at time.Time) (domain.I
 			return it, nil, err
 		}
 	}
-	snap, err := marshalPayload(payload{Op: "create", Item: it, Relation: rel})
+	var blocks []domain.Relation
+	for _, up := range upstream {
+		b := domain.Relation{Type: domain.RelBlocks, From: up, To: id}
+		if err := setRelation(tx, b, false); err != nil {
+			return it, nil, err
+		}
+		blocks = append(blocks, b)
+	}
+	snap, err := marshalPayload(payload{Op: "create", Item: it, Relation: rel, Relations: blocks})
 	return it, snap, err
 }
 

@@ -96,8 +96,8 @@ func TestCase2BMergeDeclinedGoesToReview(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "y")
 	e.startPlaybook(y, "plan-units")
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}}})
-	u := e.spec(y).State.Units[0].Item
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}})})
+	u := e.units(y)[0].Item
 	e.play(u, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u, "review", Result{Conclusion: ResAdvance})
@@ -192,58 +192,36 @@ func TestPlaybookRetryKeepsRoleAndRunner(t *testing.T) {
 	}
 }
 
-// M2: 20 planned units with long titles and long briefs in Chinese: spec.flow stays within its limit and does not grow
-// with the briefs, and each unit item's body is its whole brief, whatever the other units planned.
+// M2: 20 planned units with long titles and long briefs in Chinese: spec.flow keeps only the plan's revision, and each
+// unit item's body is its whole brief, whatever the other units planned.
 func TestPlanUnitsLongBriefsWhole(t *testing.T) {
-	plan := func(brief string) (Spec, []string, []string) {
-		e, proj := deliveryEnv(t)
-		y := e.projectItem(proj, "orders v3")
-		e.startPlaybook(y, "plan-units")
-		us := make([]Unit, MaxUnits)
-		briefs := make([]string, MaxUnits)
-		for i := range us {
-			briefs[i] = fmt.Sprintf("%02d：", i) + brief
-			us[i] = Unit{ID: fmt.Sprintf("u%02d", i), Title: strings.Repeat("订单结算模块重构", 12), Brief: briefs[i]}
-		}
-		e.play(y, "plan", Result{Conclusion: ResAdvance, Units: us})
-		it, sp := e.item(y), e.spec(y)
-		if st := sp.State; it.Phase != domain.PhaseWaiting || st.Wait == nil || st.Wait.Kind != WaitUnits || len(st.Units) != MaxUnits {
-			t.Fatalf("units did not start: %s %+v", it.Phase, st.Wait)
-		}
-		var raw struct {
-			Flow json.RawMessage `json:"flow"`
-		}
-		if err := json.Unmarshal(it.Spec, &raw); err != nil || len(raw.Flow) > MaxSpecBytes {
-			t.Fatalf("spec.flow is %d bytes (%v)", len(raw.Flow), err)
-		}
-		var bodies []string
-		for _, u := range sp.State.Units {
-			if u.Item != "" {
-				bodies = append(bodies, e.item(u.Item).Body)
-			}
-		}
-		return sp, briefs, bodies
-	}
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders v3")
+	e.startPlaybook(y, "plan-units")
 	long := strings.Repeat("把结算拆成独立步骤并补齐对账与回滚的测试。", 40) // ~2.5 KB each, ~50 KB in all
-	sp, briefs, bodies := plan(long)
-	if len(bodies) == 0 {
-		t.Fatal("no unit started")
+	us := make([]PlanUnit, 20)
+	for i := range us {
+		us[i] = PlanUnit{ID: fmt.Sprintf("u%02d", i), Title: strings.Repeat("订单结算模块重构", 12), Brief: fmt.Sprintf("%02d：", i) + long}
 	}
-	for i, b := range bodies {
-		if b != briefs[i] {
-			t.Errorf("unit %d body is not its whole brief (%d of %d bytes)", i, len(b), len(briefs[i]))
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan(us)})
+	it, sp := e.item(y), e.spec(y)
+	if st := sp.State; it.Phase != domain.PhaseWaiting || st.Wait == nil || st.Wait.Kind != WaitUnits || st.Plan == nil || st.Plan.Rev != 1 || st.Plan.Draft != nil {
+		t.Fatalf("units did not start: %s %+v %+v", it.Phase, st.Wait, st.Plan)
+	}
+	var raw struct {
+		Flow json.RawMessage `json:"flow"`
+	}
+	if err := json.Unmarshal(it.Spec, &raw); err != nil || len(raw.Flow) > 4<<10 || strings.Contains(string(raw.Flow), "u00") {
+		t.Fatalf("spec.flow holds the plan: %d bytes (%v)", len(raw.Flow), err)
+	}
+	units := e.units(y)
+	if len(units) != len(us) {
+		t.Fatalf("%d units, want %d", len(units), len(us))
+	}
+	for i, u := range units {
+		if b := e.item(u.Item).Body; b != us[i].Brief {
+			t.Errorf("unit %s body is not its whole brief (%d of %d bytes)", u.ID, len(b), len(us[i].Brief))
 		}
-	}
-	short, _, _ := plan("短")
-	units := func(s Spec) string {
-		for i := range s.State.Units {
-			s.State.Units[i].Item = "" // item ids differ between the two flows
-		}
-		b, _ := json.Marshal(s.State.Units)
-		return string(b)
-	}
-	if a, b := units(sp), units(short); a != b {
-		t.Errorf("the units in spec.flow change with the briefs:\n%s\n%s", a, b)
 	}
 }
 
@@ -273,16 +251,16 @@ func (e *env) askPermit(flow, effect, subject string) {
 }
 
 // A permit asked inside the planning turn holds the flow before its expand step: no unit starts before the owner
-// answers; after the answer the planned units start once and the plan is not sent back (no units_invalid, no orphan
+// answers; after the answer the planned units start once and the plan is not sent back (no plan_invalid, no orphan
 // unit subflows).
 func TestPendingPermitHoldsExpand(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "orders v2")
 	e.startPlaybook(y, "plan-units")
 	e.askPermit(y, "deploy", "env:staging")
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}}})
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}})})
 	it, st := e.item(y), e.spec(y).State
-	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["class"] != "deploy" || st.Step != "units" || st.Wait != nil || len(st.Units) != 0 {
+	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Params["class"] != "deploy" || st.Step != "units" || st.Wait != nil || len(e.units(y)) != 0 {
 		t.Fatalf("not held before the expand step: %s %+v state %+v", it.Phase, it.Ask, st)
 	}
 	if kids := e.subflows(y); len(kids) != 0 {
@@ -291,12 +269,12 @@ func TestPendingPermitHoldsExpand(t *testing.T) {
 	e.must(ownerID, "decision.answer", map[string]any{"id": y, "choice": "yes"})
 	e.sync()
 	st = e.spec(y).State
-	if e.item(y).Phase != domain.PhaseWaiting || st.Step != "units" || st.Wait == nil || st.Wait.Kind != WaitUnits || st.Again["plan"] != 0 || slices.ContainsFunc(st.Gates, func(g string) bool { return strings.HasPrefix(g, FindingUnitsInvalid) }) {
+	if e.item(y).Phase != domain.PhaseWaiting || st.Step != "units" || st.Wait == nil || st.Wait.Kind != WaitUnits || st.Again["plan"] != 0 || slices.ContainsFunc(st.Gates, func(g string) bool { return strings.HasPrefix(g, FindingPlanInvalid) }) {
 		t.Fatalf("after the answer: %s %+v", e.item(y).Phase, st)
 	}
-	kids := e.subflows(y)
-	if len(kids) != 1 || len(st.Units) != 2 || st.Units[0].Item != kids[0] || st.Units[0].State != UnitRunning || st.Units[1].State != UnitPending {
-		t.Fatalf("units after the answer: %v %+v", kids, st.Units)
+	kids, units := e.subflows(y), e.units(y)
+	if len(kids) != 1 || len(units) != 2 || units[0].Item != kids[0] || units[0].State != UnitRunning || units[1].State != UnitPending {
+		t.Fatalf("units after the answer: %v %+v", kids, units)
 	}
 	e.sync() // replaying starts nothing more
 	if kids := e.subflows(y); len(kids) != 1 {
