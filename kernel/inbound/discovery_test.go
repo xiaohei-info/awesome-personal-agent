@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -816,5 +817,82 @@ func TestDiscoveryListsWindowsAndRenewableInterests(t *testing.T) {
 	d.tickAt(now.Add(48 * time.Hour))
 	if got := len(d.runs()); got != 2 {
 		t.Fatalf("a new window with full slots still starts a run (renewals need no slot): %d runs", got)
+	}
+}
+
+// recentWindows (§9.3, Decision 150) includes every qualifying window recorded since the last successful discovery run
+// (even beyond discoveryWindows or with an older occurrence time), topped up with the newest earlier windows up to
+// discoveryWindows; without a prior run it returns the newest discoveryWindows.
+func TestRecentWindowsSinceLastAndTopUp(t *testing.T) {
+	now := time.Date(2026, 12, 18, 5, 0, 0, 0, time.Local)
+	last := now.Add(-24 * time.Hour)
+	r := reading{srcs: map[string]domain.Source{"src_chat": {ID: "src_chat"}}}
+	mk := func(id string, occurred, recorded time.Time) runner.HandledEvent {
+		return runner.HandledEvent{ID: id, SourceID: "src_chat", Type: domain.ConversationWindow, OccurredAt: occurred, RecordedAt: recorded}
+	}
+
+	// First run (last is zero): capped at discoveryWindows, newest first.
+	var firstEvs []runner.HandledEvent
+	for i := range discoveryWindows + 30 {
+		at := now.Add(-time.Duration(discoveryWindows+30-i) * time.Minute)
+		firstEvs = append(firstEvs, mk(fmt.Sprintf("f_%03d", i), at, at))
+	}
+	got, fresh := recentWindows(firstEvs, r, now, time.Time{})
+	if !fresh || len(got) != discoveryWindows || got[0].ID != fmt.Sprintf("f_%03d", discoveryWindows+29) || got[len(got)-1].ID != "f_030" {
+		t.Fatalf("first run: fresh=%v len=%d first=%s last=%s", fresh, len(got), got[0].ID, got[len(got)-1].ID)
+	}
+
+	// Normal run: 70 new since last (including one delayed window with an older OccurredAt) + 200 earlier -> 200 total,
+	// keeping all 70 new (including the delayed one) plus the newest 130 earlier, ordered newest first.
+	var mixEvs []runner.HandledEvent
+	for i := range 200 {
+		at := last.Add(-time.Duration(200-i) * time.Minute)
+		mixEvs = append(mixEvs, mk(fmt.Sprintf("e_%03d", i), at, at))
+	}
+	for i := range 69 {
+		at := last.Add(time.Duration(i+1) * time.Minute)
+		mixEvs = append(mixEvs, mk(fmt.Sprintf("n_%03d", i), at, at))
+	}
+	delayedAt := last.Add(-48 * time.Hour)
+	mixEvs = append(mixEvs, mk("n_delayed", delayedAt, last.Add(2*time.Hour)))
+	got, fresh = recentWindows(mixEvs, r, now, last)
+	if !fresh || len(got) != discoveryWindows {
+		t.Fatalf("mixed run: fresh=%v len=%d, want true/%d", fresh, len(got), discoveryWindows)
+	}
+	if got[0].ID != "n_068" || got[len(got)-1].ID != "n_delayed" {
+		t.Fatalf("mixed run order: first=%s last=%s", got[0].ID, got[len(got)-1].ID)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].OccurredAt.After(got[i-1].OccurredAt) {
+			t.Fatalf("not sorted newest first at %d: %s after %s", i, got[i].ID, got[i-1].ID)
+		}
+	}
+	seenIDs := map[string]bool{}
+	for _, e := range got {
+		seenIDs[e.ID] = true
+	}
+	if !seenIDs["n_delayed"] || !seenIDs["e_070"] || seenIDs["e_069"] {
+		t.Fatalf("top-up boundary wrong: delayed=%v e_070=%v e_069=%v", seenIDs["n_delayed"], seenIDs["e_070"], seenIDs["e_069"])
+	}
+
+	// Busy day: more than discoveryWindows new windows since last -> all new included, no earlier windows added.
+	var busyEvs []runner.HandledEvent
+	for i := range 30 {
+		at := last.Add(-time.Duration(30-i) * time.Minute)
+		busyEvs = append(busyEvs, mk(fmt.Sprintf("be_%03d", i), at, at))
+	}
+	for i := range discoveryWindows + 20 {
+		at := last.Add(time.Duration(i+1) * time.Minute)
+		busyEvs = append(busyEvs, mk(fmt.Sprintf("bn_%03d", i), at, at))
+	}
+	got, fresh = recentWindows(busyEvs, r, now, last)
+	if !fresh || len(got) != discoveryWindows+20 || got[0].ID != fmt.Sprintf("bn_%03d", discoveryWindows+19) || got[len(got)-1].ID != "bn_000" {
+		t.Fatalf("busy day: fresh=%v len=%d first=%s last=%s", fresh, len(got), got[0].ID, got[len(got)-1].ID)
+	}
+
+	// Quiet day: no windows recorded after last -> fresh is false, earlier windows still returned up to cap.
+	got, fresh = recentWindows(busyEvs[:30], r, now, last)
+	if fresh || len(got) != 30 {
+		t.Fatalf("quiet day: fresh=%v len=%d, want false/30", fresh, len(got))
 	}
 }

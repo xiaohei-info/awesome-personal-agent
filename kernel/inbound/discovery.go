@@ -45,7 +45,7 @@ const (
 	overDays         = 2      // ... on at least overDays distinct days
 	discoveryGroups  = 20     // groups in one run, earliest crossing first
 	discoverySample  = 3      // sample event ids per group
-	discoveryWindows = 60     // conversation windows listed in one run, newest first
+	discoveryWindows = 200    // conversation windows target in one run, newest first (all windows since the last run are always included)
 )
 
 // reading is how a reader sees source events for discovery: the sources by id. Discovery deliberately does not apply
@@ -522,18 +522,35 @@ func discover(tx *store.Tx, now time.Time) (discoveryInput, error) {
 	return in, nil
 }
 
-// recentWindows are the qualifying conversation windows that occurred within the window before now, newest first, at
-// most discoveryWindows; fresh is true when one was recorded after last (or last is zero).
+// recentWindows are the qualifying conversation windows that occurred within the window before now, newest first:
+// every window recorded after last is always included (so none is skipped), topped up with the newest earlier ones
+// up to discoveryWindows in total (or the newest discoveryWindows when last is zero). fresh is true when a window
+// was recorded after last (or there is at least one qualifying window when last is zero).
 func recentWindows(evs []runner.HandledEvent, r reading, now, last time.Time) (out []runner.HandledEvent, fresh bool) {
 	from := now.Add(-items.DiscoveryWindow)
+	var since, earlier []runner.HandledEvent
 	for _, e := range evs {
-		if e.Type == domain.ConversationWindow && r.qualifies(e, from, now) {
-			out = append(out, e)
-			fresh = fresh || last.IsZero() || e.RecordedAt.After(last)
+		if e.Type != domain.ConversationWindow || !r.qualifies(e, from, now) {
+			continue
+		}
+		if !last.IsZero() && e.RecordedAt.After(last) {
+			since = append(since, e)
+		} else {
+			earlier = append(earlier, e)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b runner.HandledEvent) int { return b.OccurredAt.Compare(a.OccurredAt) })
-	return out[:min(len(out), discoveryWindows)], fresh
+	byNewest := func(a, b runner.HandledEvent) int { return b.OccurredAt.Compare(a.OccurredAt) }
+	if last.IsZero() {
+		slices.SortStableFunc(earlier, byNewest)
+		return earlier[:min(len(earlier), discoveryWindows)], len(earlier) > 0
+	}
+	out = append(out, since...)
+	if need := discoveryWindows - len(out); need > 0 && len(earlier) > 0 {
+		slices.SortStableFunc(earlier, byNewest)
+		out = append(out, earlier[:min(len(earlier), need)]...)
+	}
+	slices.SortStableFunc(out, byNewest)
+	return out, len(since) > 0
 }
 
 // discoveryProposed reports whether the discovery run created an interest candidate since it started. A run without a
