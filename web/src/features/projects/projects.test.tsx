@@ -13,7 +13,7 @@ const err = (status: number, code: string, why: string) => json(status, { code, 
 
 interface P { id: string; name: string; intro?: string; tags?: string[]; status: string; system_role?: string; repos?: { remote: string; checkouts?: { host: string; path: string }[] }[]; allowed_executors: string[] | null }
 
-function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; draftPool?: boolean; draftRoles?: Record<string, string | (string | string[])[]>; drift?: "open" | "decided"; customRole?: boolean } = {}) {
+function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: boolean; ownerRole?: boolean; draft?: boolean; draftPool?: boolean; draftRoles?: Record<string, string | (string | string[])[]>; drift?: "open" | "decided"; customRole?: boolean; presets?: { id: string; title: string; role_executor: Record<string, string[]>; note?: string }[] } = {}) {
   const projects: (P & { allowed_executor_match?: { host?: string }[] })[] = [
     { id: "p_work", name: "acc-work", intro: "工作", tags: ["work"], status: "active", allowed_executors: ["work-host.cli"], repos: [{ remote: "git@h:a/b.git", checkouts: [{ host: "m1", path: "/src/b" }] }] },
     { id: "p_open", name: "acc-open", status: "active", allowed_executors: null, ...(opts.legacyMatch ? { allowed_executor_match: [{ host: "work-host" }] } : {}) },
@@ -21,7 +21,17 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
   ];
   const calls: { method: string; path: string; body?: any; csrf: string | null }[] = [];
   // Agent 提的自动推进草案（api/projects automation-draft）：确认（带 draft 的 PUT）或丢弃后没有了。
-  let draft = opts.draft ? { id: "drf_1", autonomy: { merge_own: "auto", deploy: "owner" }, role_executor: opts.draftRoles ?? { reviewer: opts.draftPool ? ["work-host.cli", "other-host.cli"] : "work-host.cli" }, release_train: { quiet_min: 45 },
+  let draft: {
+    id: string;
+    autonomy: Record<string, string>;
+    role_executor: Record<string, string | (string | string[])[]>;
+    small_change?: unknown;
+    release_train?: unknown;
+    reason: string;
+    by: string;
+    agent?: string;
+    at: string;
+  } | null = opts.draft ? { id: "drf_1", autonomy: { merge_own: "auto", deploy: "owner" }, role_executor: opts.draftRoles ?? { reviewer: opts.draftPool ? ["work-host.cli", "other-host.cli"] : "work-host.cli" }, release_train: { quiet_min: 45 },
     reason: "部署要先问你", by: "dlg", agent: "agentx", at: "2030-01-08T02:00:00Z" } : null;
   if (draft) (projects[0] as P & { automation_draft?: unknown }).automation_draft = { id: draft.id };
   const settle = () => { draft = null; delete (projects[0] as P & { automation_draft?: unknown }).automation_draft; };
@@ -67,6 +77,21 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
     if (url === "/v1/items?phase=done") {
       return json(200, { items: [{ id: "item_4", phase: "done", version: 1, kind: "task", title: "做完的事", project: "p_work" }], done_at: { item_4: "2030-01-08T02:00:00Z" } });
     }
+    if (u.pathname === "/v1/projects/p_work/automation-draft" && method === "PUT") {
+      const next = {
+        id: "drf_preset",
+        autonomy: body.autonomy ?? {},
+        role_executor: body.role_executor ?? {},
+        small_change: body.small_change ?? null,
+        release_train: body.release_train ?? null,
+        reason: body.reason ?? "",
+        by: "owner",
+        at: "2030-01-08T03:00:00Z",
+      };
+      draft = next;
+      (projects[0] as P & { automation_draft?: unknown }).automation_draft = { id: next.id };
+      return json(200, { id: "p_work", draft: next });
+    }
     if (u.pathname === "/v1/projects/p_work/automation-draft" && method === "DELETE") {
       if (!draft || u.searchParams.get("draft") !== draft.id) return err(409, "conflict", "not the pending draft");
       settle();
@@ -83,7 +108,7 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
         return json(200, { ...rest, effective: eff, draft: null, known_roles });
       }
       const roles = { reviewer: "work-host.cli", ...(opts.ownerRole ? { acceptor: "owner" } : {}), ...(opts.customRole ? { legacy_role: "work-host.cli" } : {}) };
-      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff, draft, known_roles });
+      return json(200, { autonomy: { merge_own: "owner" }, role_executor: roles, small_change: null, release_train: null, effective: eff, draft, known_roles, automation_presets: opts.presets ?? [] });
     }
     if (url === "/v1/settings/autonomy") return json(200, { table: [{ row: "merge_own", value: "auto" }, { row: "deploy", value: "auto" }] });
     const a = url.match(/^\/v1\/settings\/projects\/([^/]+)\/allowed-executors$/);
@@ -534,5 +559,40 @@ describe("项目页", () => {
     await u.click(screen.getByText("项目设置：名称、执行者"));
     expect(screen.getByText(/内置 Inbox 始终保持活跃/)).toBeInTheDocument();
     expect(screen.queryByLabelText("状态")).not.toBeInTheDocument();
+  });
+
+  it("自动推进：从能力包预设一键填入角色池，走待确认草案路径且不绕过确认", async () => {
+    const s = server({
+      presets: [
+        {
+          id: "verify-ci",
+          title: "托管仓：CI 核验与确定性合并",
+          role_executor: { verifier: ["work-host.cli"], integrator: ["work-host.cli"] },
+          note: "合并执行者的权限卡需开「替我拍板」，才能无人值守集成",
+        },
+      ],
+    });
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    const auto = within(await screen.findByRole("region", { name: "自动推进" }));
+
+    await u.selectOptions(auto.getByRole("combobox", { name: "从预设填入" }), "verify-ci");
+    expect(auto.getByText(/权限卡需开「替我拍板」/)).toBeInTheDocument();
+
+    await u.click(auto.getByRole("button", { name: "填入为待确认草案" }));
+
+    // 必须走 PUT /v1/projects/{id}/automation-draft，不能直接写 /settings/projects/{id}/automation
+    await waitFor(() => expect(s.calls.some((c) => c.method === "PUT" && c.path === "/v1/projects/p_work/automation-draft")).toBe(true));
+    expect(s.calls.some((c) => c.method === "PUT" && c.path === "/v1/settings/projects/p_work/automation")).toBe(false);
+    const propose = s.calls.find((c) => c.method === "PUT" && c.path === "/v1/projects/p_work/automation-draft")!;
+    expect(propose.body.role_executor).toMatchObject({ reviewer: "work-host.cli", verifier: "work-host.cli", integrator: "work-host.cli" });
+    expect(propose.body.reason).toContain("托管仓：CI 核验与确定性合并");
+
+    // 草案已出现，需本人点「确认生效」才会写设置
+    expect(await auto.findByRole("note", { name: "有一份草案等你确认" })).toBeInTheDocument();
+    await u.click(auto.getByRole("button", { name: "确认生效" }));
+    await waitFor(() => expect(s.calls.some((c) => c.method === "PUT" && c.path === "/v1/settings/projects/p_work/automation")).toBe(true));
+    const confirm = s.calls.find((c) => c.method === "PUT" && c.path === "/v1/settings/projects/p_work/automation")!;
+    expect(confirm.body.draft).toBe("drf_preset");
   });
 });

@@ -138,6 +138,11 @@ const zh = {
     discardDraft: "丢弃草案",
     draftBanner: "Agent 提了一份自动推进设置，等你确认",
     review: "去看看",
+    presets: "从预设填入",
+    pickPreset: "选一个能力包预设…",
+    presetPropose: "填入为待确认草案",
+    presetReason: (title: string) => `从预设「${title}」填入`,
+    presetHint: "先写入待确认草案，确认后才生效。",
   },
 };
 
@@ -277,6 +282,11 @@ const en: typeof zh = {
     discardDraft: "Discard draft",
     draftBanner: "An Agent proposed automatic progression settings, waiting for your confirmation",
     review: "Review",
+    presets: "Fill from preset",
+    pickPreset: "Pick a pack preset…",
+    presetPropose: "Fill as pending draft",
+    presetReason: (title: string) => `Filled from preset "${title}"`,
+    presetHint: "Submits a pending draft; nothing takes effect until you confirm.",
   },
 };
 

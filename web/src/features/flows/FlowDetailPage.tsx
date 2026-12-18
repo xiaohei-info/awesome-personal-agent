@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { ErrorNote } from "../../app/errors";
 import { flowRelated } from "../../app/flows";
 import { locale, useLang, useT } from "../../app/i18n";
@@ -10,6 +10,8 @@ import { useSession } from "../../app/session";
 import { Disclosure, EmptyState, LongText, Skeleton, StatusIcon, statusOf } from "../../app/ui";
 import { FlowControlPanel } from "./FlowControlPanel";
 import { getSavedOverviewSearch, UnitProgressBar } from "./FlowsOverviewPage";
+import { ObligationList } from "./ObligationList";
+import { PlanList } from "./PlanList";
 import { buildTimeline, computeStepStates, computeUnitSteps, elapsed, type TimelineEntry } from "./steps";
 import { strings } from "./strings";
 import type { FlowView, UnitView } from "./types";
@@ -17,6 +19,7 @@ import "./flows.css";
 
 export function FlowDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const t = useT(strings);
   const lang = useLang();
   const { api } = useSession();
@@ -178,6 +181,22 @@ export function FlowDetailPage() {
   const silentUnitCount = view.units.filter((u) => u.run?.id && liveness[u.run.id]?.silent).length;
   const flowSilent = Boolean(view.current_run?.id && liveness[view.current_run.id]?.silent);
   const hasAlert = silentUnitCount > 0 || flowSilent || !view.guaranteed || view.phase === "needs_input";
+  const hasPlanTab = Boolean(
+    f.graph?.steps.some((s) => Boolean(s.expand)) || f.state.plan || view.units.length > 0 || searchParams.get("tab") === "plan",
+  );
+  const activeTab = hasPlanTab && searchParams.get("tab") === "plan" ? "plan" : "activity";
+  const setTab = (tab: "activity" | "plan") => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (tab === "plan") next.set("tab", "plan");
+      else {
+        next.delete("tab");
+        next.delete("peek");
+      }
+      return next;
+    }, { replace: true });
+  };
+  const ended = view.phase === "done" || view.phase === "dropped";
 
   const onSelectUnit = (u: UnitView) => {
     if (!u.item) return;
@@ -268,51 +287,72 @@ export function FlowDetailPage() {
         </div>
       )}
 
-      {/* Desktop 2-column split / Mobile single column */}
-      <div className="flow-split">
-        <section className="flow-main" aria-label={t.timelineTitle}>
-          <div className="flow-timeline-head">
-            <h2>{t.timelineTitle}</h2>
-            <span className="sub">{t.timelineSub}</span>
-          </div>
+      {/* Activity / Plan tabs for flows with a plan */}
+      {hasPlanTab && (
+        <div className="flows-pills flow-detail-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={activeTab === "activity"} onClick={() => setTab("activity")}>
+            {t.tabActivity}
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === "plan"} onClick={() => setTab("plan")}>
+            {t.tabPlan}
+          </button>
+        </div>
+      )}
 
-          {timeline.length === 0 ? (
-            <EmptyState title={t.noTurns} />
-          ) : (
-            <ol className="flow-timeline">
-              {timeline.map((entry, idx) => (
-                <TimelineNode
-                  key={entry.key}
-                  index={idx + 1}
-                  entry={entry}
-                  view={view}
-                  liveness={liveness}
-                  now={now}
-                  lang={lang}
-                  executorName={executorName}
-                  selectedUnitId={selectedUnit?.id ?? null}
-                  onSelectUnit={onSelectUnit}
-                  showPendingUnits={showPendingUnits}
-                  onTogglePending={() => setShowPendingUnits((v) => !v)}
-                  hasAlert={hasAlert}
-                />
-              ))}
-            </ol>
-          )}
-        </section>
+      {activeTab === "plan" ? (
+        <PlanList
+          flowId={view.id}
+          ended={ended}
+          refreshKey={`${view.updated_at ?? ""}:${f.state.plan?.rev ?? 0}`}
+          onChanged={load}
+        />
+      ) : (
+        /* Desktop 2-column split / Mobile single column */
+        <div className="flow-split">
+          <section className="flow-main" aria-label={t.timelineTitle}>
+            <div className="flow-timeline-head">
+              <h2>{t.timelineTitle}</h2>
+              <span className="sub">{t.timelineSub}</span>
+            </div>
 
-        {/* Desktop sticky right control panel */}
-        <aside className="flow-side">
-          <FlowControlPanel
-            view={view}
-            selectedUnit={selectedUnit}
-            liveness={liveness}
-            silentAfterSec={silentAfterSec}
-            now={now}
-            onChanged={load}
-          />
-        </aside>
-      </div>
+            {timeline.length === 0 ? (
+              <EmptyState title={t.noTurns} />
+            ) : (
+              <ol className="flow-timeline">
+                {timeline.map((entry, idx) => (
+                  <TimelineNode
+                    key={entry.key}
+                    index={idx + 1}
+                    entry={entry}
+                    view={view}
+                    liveness={liveness}
+                    now={now}
+                    lang={lang}
+                    executorName={executorName}
+                    selectedUnitId={selectedUnit?.id ?? null}
+                    onSelectUnit={onSelectUnit}
+                    showPendingUnits={showPendingUnits}
+                    onTogglePending={() => setShowPendingUnits((v) => !v)}
+                    hasAlert={hasAlert}
+                  />
+                ))}
+              </ol>
+            )}
+          </section>
+
+          {/* Desktop sticky right control panel */}
+          <aside className="flow-side">
+            <FlowControlPanel
+              view={view}
+              selectedUnit={selectedUnit}
+              liveness={liveness}
+              silentAfterSec={silentAfterSec}
+              now={now}
+              onChanged={load}
+            />
+          </aside>
+        </div>
+      )}
 
       {/* Mobile sticky trigger for the bottom drawer */}
       <div className="flow-mobile-trigger">
@@ -419,7 +459,7 @@ function TimelineNode({
                 </span>
               )}
             </div>
-            {((tv.assumptions?.length ?? 0) > 0 || tv.rollback || tv.verification || (tv.evidence?.length ?? 0) > 0) && (
+            {(((tv.assumptions?.length ?? 0) > 0 || tv.rollback || tv.verification || (tv.evidence?.length ?? 0) > 0) || !tv.history) && (
               <div className="flow-note-row">
                 {(tv.assumptions?.length ?? 0) > 0 && (
                   <Disclosure summary={<span className="badge plain">{t.assumptionsBtn(tv.assumptions!.length)}</span>}>
@@ -447,6 +487,11 @@ function TimelineNode({
                         <li key={i}><code>{ev}</code></li>
                       ))}
                     </ul>
+                  </Disclosure>
+                )}
+                {!tv.history && (
+                  <Disclosure lazy summary={<span className="badge plain">{t.obligationsBtn}</span>}>
+                    <ObligationList turnId={tv.id} />
                   </Disclosure>
                 )}
               </div>

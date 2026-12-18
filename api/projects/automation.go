@@ -44,16 +44,19 @@ func (a *api) getAutomation(w http.ResponseWriter, r *http.Request, _ *core.Prin
 		roles = map[string]domain.ExecutorPool{}
 	}
 	known := []string{}
+	presets := []kpacks.AutomationPreset{}
 	if a.ps != nil {
-		known = kpacks.PlaybookRoles(a.ps.List())
+		list := a.ps.List()
+		known = kpacks.PlaybookRoles(list)
+		presets = kpacks.AutomationPresets(list)
 	}
 	// The effective values (defaults filled in) are given beside what is set, so the page can show the defaults; the
 	// pending draft (null without one) beside both, so the page can show what it would change; the roles the loaded
-	// playbooks declare, so the page can offer them.
+	// playbooks declare, so the page can offer them; the pure-data presets packs declare, for "Fill from preset".
 	return core.WriteJSON(w, http.StatusOK, map[string]any{"id": p.ID, "autonomy": rows, "role_executor": roles,
 		"small_change": p.SmallChange, "release_train": p.ReleaseTrain,
 		"effective": map[string]any{"small_change": p.SmallChange.Effective(), "release_train": p.ReleaseTrain.Effective()},
-		"draft":     p.AutomationDraft, "known_roles": known})
+		"draft":     p.AutomationDraft, "known_roles": known, "automation_presets": presets})
 }
 
 // settingsBody decodes the whole settings strictly: autonomy replaces the project's overrides as a whole, so it must be

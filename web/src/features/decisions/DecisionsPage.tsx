@@ -116,6 +116,13 @@ export type Answer = { choice: string; text?: string } | { text: string };
 /** The option of a flow hand-back that changes the flow's executor; its note is the new executor's id (§7.3). */
 const CHANGE_EXECUTOR = "change_executor";
 
+/** Resolves an apa://blob/<hash> reference (such as flow_plan_change's delta_blob) to its HTTP download route. */
+function deltaBlobHref(ref?: string): string | null {
+  if (!ref?.startsWith("apa://blob/")) return null;
+  const hash = ref.slice("apa://blob/".length);
+  return hash ? "/v1/blobs/" + encodeURIComponent(hash) : null;
+}
+
 /** 一张问题卡（等你决定页与事项详情共用）：问题、截止、是哪件事、谁在问为什么问、选项、别的想法；答完收成一行回执。 */
 export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inItem, asker }: {
   item: DecisionItem;
@@ -132,8 +139,17 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
   const askSay = useAskSay();
   const ask = item.ask!;
   const said = askSay(ask); // 内核问题按类别码说人话；没有类别码照原文
+  const isPlanChange = ask.code === "flow_plan_change";
+  const deltaHref = isPlanChange ? deltaBlobHref(ask.params?.delta_blob) : null;
+  const options = ask.options ?? [];
+  const optionLabel = (o: AskOption) => {
+    if (!isPlanChange) return o.label;
+    if (o.id === "apply") return t.planApply;
+    if (o.id === "decline" || o.id === "reject") return t.planReject;
+    return o.label;
+  };
   // 只有一个选项、又不能写别的想法：不是决定。新问题在内核侧就构造不出来（§6.14 第 20 条），这里只会是升级前的旧卡，给一个明确的收尾。
-  const single = !ask.free_text && (ask.options ?? []).length === 1;
+  const single = !ask.free_text && options.length === 1;
   const [text, setText] = useState("");
   // A flow hand-back's "change the executor" takes the new executor's id with the choice: the option opens a picker.
   const pickable = (id: string) => id === CHANGE_EXECUTOR && !!ask.code && ask.free_text === true;
@@ -180,20 +196,46 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
         {item.priority && item.priority !== "normal" && <span className="dot"><Val k="priority" id={item.priority} /></span>}
       </p>
       <Asker id={item.id} code={ask.code} given={asker} />
+      {isPlanChange && (
+        <div className="panel stack" aria-label={t.planChangeOps}>
+          <div className="actions">
+            <span className="badge warn">{t.onlyYou}</span>
+            {ask.params?.base_rev && ask.params?.rev && (
+              <span className="sub">{t.planChangeRev(ask.params.base_rev, ask.params.rev)}</span>
+            )}
+            {ask.params?.by && <span className="sub">{t.planChangeBy(ask.params.by)}</span>}
+          </div>
+          {ask.params?.ops && (
+            <p className="sub">
+              {t.planChangeOps}: <code>{ask.params.ops}</code>
+            </p>
+          )}
+          <div className="actions">
+            {deltaHref && (
+              <a href={deltaHref} target="_blank" rel="noopener noreferrer">{t.planChangeDelta}</a>
+            )}
+            <Link to={"/flows/" + encodeURIComponent(item.id) + "?tab=plan"}>{t.planChangeOpenPlan}</Link>
+          </div>
+        </div>
+      )}
       <RejectionNote rejection={rejection} what="answer" item={item.id} />
       {single && <p className="sub">{t.ackWhy}</p>}
       {/* 选项一律同等样式：不替本人暗示选哪个 */}
       <div role="group" aria-label={t.options} className="options">
         {single && (
-          <button disabled={busy} onClick={() => void answer({ choice: ask.options![0].id }, t.ack)}>{t.ack}</button>
+          <button disabled={busy} onClick={() => void answer({ choice: options[0].id }, t.ack)}>{t.ack}</button>
         )}
-        {!single && (ask.options ?? []).map((o, n) => (
-          <button key={o.id} disabled={busy} onClick={() => (pickable(o.id) ? setPicking(o.label) : void answer({ choice: o.id }, o.label))}>
-            {n < 9 && <kbd aria-hidden="true">{n + 1}</kbd>}
-            <MarkdownInline source={o.label} links={false} />
-            {ask.recommend === o.id ? t.recommended : ""}
-          </button>
-        ))}
+        {!single && options.map((o, n) => {
+          const shown = optionLabel(o);
+          const payload = (): Answer => (isPlanChange && ask.free_text && text.trim() ? { choice: o.id, text: text.trim() } : { choice: o.id });
+          return (
+            <button key={o.id} disabled={busy} onClick={() => (pickable(o.id) ? setPicking(shown) : void answer(payload(), shown))}>
+              {n < 9 && <kbd aria-hidden="true">{n + 1}</kbd>}
+              <MarkdownInline source={shown} links={false} />
+              {ask.recommend === o.id ? t.recommended : ""}
+            </button>
+          );
+        })}
       </div>
       {picking && (
         <div className="actions">
@@ -205,7 +247,12 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
       )}
       {ask.free_text && (
         <div className="free">
-          <input aria-label={t.otherIdea} placeholder={t.otherIdeaPlaceholder} value={text} onChange={(e) => setText(e.target.value)} />
+          <input
+            aria-label={t.otherIdea}
+            placeholder={isPlanChange ? t.planNotePlaceholder : t.otherIdeaPlaceholder}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
           <button className="primary" disabled={busy || !text.trim()} onClick={() => void answer({ text: text.trim() }, text.trim())}>
             {t.submitIdea}
           </button>
