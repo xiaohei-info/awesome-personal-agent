@@ -21,7 +21,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -151,7 +151,7 @@ func (s *svc) check(tx *store.Tx, in Instance) error {
 	if err := json.Unmarshal(in.Params, &v); err != nil {
 		return invalid("params is not valid JSON")
 	}
-	if err := items.ValidateAgainst(p.InstanceParams, v); err != nil {
+	if err := jsonschema.Validate(p.InstanceParams, v, "params"); err != nil {
 		return invalid("params do not match instance_params of pack " + in.Pack + ": " + err.Error())
 	}
 	if _, _, err := plan(in, time.Time{}); err != nil {
