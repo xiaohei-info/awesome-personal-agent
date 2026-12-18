@@ -46,6 +46,7 @@ func unreachable(format string, a ...any) error {
 }
 
 const usage = `usage: apa-verify <ci|run|probe|merged|merge> --input <turn-input.json> [--run-dir <dir>] [flags]
+       apa-verify worktree [--item <id>] [--repo <remote>] [--checkout <dir>] [--base <branch>] [--worktrees-dir <dir>] -- <program> [args...]
        apa-verify declare [--config <file>] [--bin <path>] [--submit [--apa <apa>] [--as <agent>]]`
 
 func main() {
@@ -53,9 +54,16 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runIO(args, os.Stdin, stdout, stderr)
+}
+
+func runIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return exitUsage
+	}
+	if args[0] == "worktree" {
+		return runWorktree(args[1:], stdin, stdout, stderr)
 	}
 	var err error
 	if args[0] == "declare" {
@@ -231,13 +239,15 @@ func (in Input) budget(limit time.Duration) time.Duration {
 // branch is the work branch of the turn's flow item (workspace convention, Appendix A.2).
 func (in Input) branch() string { return "apa/" + in.Item }
 
-func pluginDir() string {
+func apaHome() string {
 	home := os.Getenv("APA_HOME")
 	if home == "" {
 		h, _ := os.UserHomeDir()
 		home = filepath.Join(h, ".apa")
 	}
-	return filepath.Join(home, "plugins", "apa-verify")
+	return home
 }
+
+func pluginDir() string { return filepath.Join(apaHome(), "plugins", "apa-verify") }
 
 func logsDir() string { return filepath.Join(pluginDir(), "logs") }

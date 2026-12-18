@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -27,6 +31,32 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	case "sleep":
 		time.Sleep(time.Minute)
+	case "wt-echo":
+		wd, _ := os.Getwd()
+		in, _ := io.ReadAll(os.Stdin)
+		b, _ := json.Marshal(map[string]any{"cwd": wd, "args": os.Args[1:], "stdin": string(in)})
+		fmt.Println(string(b))
+		if s := os.Getenv("APA_VERIFY_STDERR"); s != "" {
+			fmt.Fprintln(os.Stderr, s)
+		}
+		code, _ := strconv.Atoi(os.Getenv("APA_VERIFY_EXIT"))
+		os.Exit(code)
+	case "wt-hold":
+		wd, _ := os.Getwd()
+		fmt.Printf("READY %s\n", wd)
+		_, _ = io.ReadAll(os.Stdin)
+		fmt.Println("DONE")
+		os.Exit(0)
+	case "wt-sig":
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)
+		fmt.Println("READY")
+		s := <-ch
+		fmt.Printf("CAUGHT %s\n", s)
+		os.Exit(99)
+	case "wt-wrap":
+		os.Setenv("APA_VERIFY_HELPER", os.Getenv("APA_VERIFY_CHILD_HELPER"))
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	}
 }
 
