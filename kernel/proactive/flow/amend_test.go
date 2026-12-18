@@ -6,9 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/integrity"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // T-AMEND: a revision is checked whole against the plan as it would be; each op has its rule, and only fix units and
@@ -54,6 +58,7 @@ func TestCheckDelta(t *testing.T) {
 		{"interface closure", []PlanOp{scopeUnit(PlanUnit{ID: "s1", Title: "s", Inputs: []string{"db"}})}, PlanRules{}, "plan_invalid:" + integrity.CodeInputUnproduced, true},
 		{"an input from an upstream", []PlanOp{scopeUnit(PlanUnit{ID: "s1", Title: "s", Inputs: []string{"api"}, Deps: []string{"done"}})}, PlanRules{}, "", true},
 		{"scopes of units that may run together", []PlanOp{scopeUnit(PlanUnit{ID: "s1", Title: "s", Scope: []string{"docs"}})}, PlanRules{}, "plan_invalid:" + integrity.CodeScopeOverlap, true},
+		{"a repo the project does not have", []PlanOp{scopeUnit(PlanUnit{ID: "s1", Title: "s", Repo: "github.com/elsewhere/x"})}, PlanRules{}, "plan_invalid:repo s1", true},
 		{"the repo is resolved before scopes compare", []PlanOp{scopeUnit(PlanUnit{ID: "s1", Title: "s", Repo: "https://github.com/o/a.git", Scope: []string{"docs/api/v2"}})},
 			PlanRules{}, "plan_invalid:" + integrity.CodeScopeOverlap, true},
 		{"the contract schema", []PlanOp{scopeUnit(PlanUnit{ID: "s1", Title: "s", Contract: json.RawMessage(`{"goal":"x"}`)})}, contract, "plan_invalid:contract s1", true},
@@ -253,4 +258,179 @@ func reasonOf(err error) string {
 		return de.Reason
 	}
 	return ""
+}
+
+// B-1: new units are created upstream first, whatever order the batch lists them in, so a new unit's dependency on
+// another new unit is its blocks relation (none from an empty id) and it waits for it. B-3: a repo the project does not
+// have is refused, not resolved to the first one.
+func TestAmendNewUnitsUpstreamFirst(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "reverse order")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "root"}})})
+	scope := func(id string, deps ...string) map[string]any {
+		return map[string]any{"op": OpAddUnit, "id": id, "title": id, "purpose": PurposeScope, "deps": deps}
+	}
+	if _, err := e.do(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "id": "ux", "title": "x",
+		"purpose": PurposeScope, "repo": "github.com/elsewhere/not-in-project"}}}); reasonOf(err) != ReasonAmendInvalid || !strings.Contains(err.Error(), "plan_invalid:repo") {
+		t.Fatalf("a repo the project does not have: %v", err)
+	}
+	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{scope("u4", "u3"), scope("u3")}})
+	e.sync()
+	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 2, "ops": []any{scope("u6"), scope("u5"), map[string]any{"op": OpAddDep, "from": "u5", "to": "u6"}}})
+	e.sync()
+	for down, up := range map[string]string{"u4": "u3", "u6": "u5"} {
+		if d, u := e.unit(y, down), e.unit(y, up); !slices.Equal(d.Deps, []string{up}) || d.State != UnitPending || u.State != UnitRunning {
+			t.Fatalf("%s after %s: %+v, %+v", down, up, d, u)
+		}
+	}
+	var empty int64
+	e.update(func(tx *store.Tx) error {
+		r, err := tx.Query(`SELECT count(*) FROM item_relations WHERE from_id = '' OR to_id = ''`)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		r.Next()
+		return r.Scan(&empty)
+	})
+	if empty != 0 {
+		t.Fatalf("%d relations with an empty end", empty)
+	}
+	e.guaranteed(y)
+	e.verify()
+}
+
+// B-2: abandoning a skipped unit with satisfies_dependents records it abandoned, so a unit that depends on it starts.
+func TestAbandonSkippedUnit(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "abandon skipped")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "u1", Held: true}, {ID: "u2", Title: "u2", Deps: []string{"u1"}},
+		{ID: "u3", Title: "u3"}})})
+	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAbandon, "unit": "u1"}}})
+	e.sync()
+	if u2 := e.unit(y, "u2"); u2.State != UnitSkipped {
+		t.Fatalf("u2 %+v, want skipped", u2)
+	}
+	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 2, "ops": []any{map[string]any{"op": OpAbandon, "unit": "u2", "satisfies_dependents": true},
+		map[string]any{"op": OpAddUnit, "id": "u4", "title": "u4", "purpose": PurposeScope, "deps": []string{"u2"}}}})
+	e.sync()
+	u2, u4 := e.unit(y, "u2"), e.unit(y, "u4")
+	if spec, _ := unitSpecOf(e.item(u2.Item)); u2.State != UnitDropped || !u2.Satisfies || spec.Dropped != DroppedAbandoned || u4.State != UnitRunning {
+		t.Fatalf("u2 %+v (spec %+v), u4 %+v", u2, spec, u4)
+	}
+	e.verify()
+}
+
+// B-5: replaying a revision whose dependency is already there still applies the ops after it and records
+// flow.plan_amended.
+func TestApplyDeltaReplayedDep(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "replayed dep")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "u1"}, {ID: "u2", Title: "u2", Deps: []string{"u1"}}})})
+	dep := PlanOp{Op: OpAddDep, From: "u3", To: "u2"}
+	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{
+		map[string]any{"op": OpAddUnit, "id": "u3", "title": "u3", "purpose": PurposeScope}, dep}})
+	e.sync()
+	after := e.units(y)
+	if err := e.x.Register(command.Spec{Name: "test.apply_delta", Action: authz.ActionEditAnyItem, Group: authz.GroupOrganize,
+		Object: func(*store.Tx, json.RawMessage) (authz.Object, error) { return authz.Object{ID: y}, nil },
+		Apply: func(c *command.Ctx) (any, error) {
+			it, err := items.Get(c.Tx, y)
+			if err != nil {
+				return nil, err
+			}
+			sp, _ := specOf(it)
+			a := Action{Kind: ActAmend, Ops: []PlanOp{dep, {Op: OpHold, Unit: "u2", PlanUnit: PlanUnit{Held: true}}}, After: after,
+				Params: map[string]string{"via": ViaOwner, "by": "owner"}}
+			return nil, e.f.applyDelta(c, it, sp, a, nil, &unitIndex{flow: y})
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	e.must(ownerID, "test.apply_delta", map[string]any{})
+	if !e.unit(y, "u2").Held || e.count(domain.EvFlowPlanAmended, y) != 2 {
+		t.Fatalf("u2 %+v, flow.plan_amended %d", e.unit(y, "u2"), e.count(domain.EvFlowPlanAmended, y))
+	}
+}
+
+// B-4: a turn's revision with a fix and a scope change waits for the owner; apply checks the fix against the findings
+// open when the revision was checked, though the turn closed them since. B-6c: a turn concluding done does not end the
+// flow over a revision waiting for the owner.
+func TestDeltaWaitingForOwner(t *testing.T) {
+	fx := PlanOp{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix F1"}, Purpose: PurposeFix, FixOf: []string{"review/F1"}}
+	sc := PlanOp{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "sc", Title: "more"}, Purpose: PurposeScope}
+	units := []UnitFact{{ID: "a", Title: "a", State: UnitDone, Seq: 1}}
+	for _, conclusion := range []Conclusion{ResAdvance, ResDone} {
+		s := pbInFlight("fix", "impl")
+		s.Integration = ""
+		s.State.Plan = &PlanState{Rev: 1}
+		s.State.Fingerprints = map[string]Fingerprint{"review/F1": {Open: true}}
+		f, sigs := pbReport(Result{Conclusion: conclusion, Summary: "s", Verification: "ok", Progress: Progress{Progressed: true},
+			PlanDelta: &PlanDelta{BaseRev: 1, Blob: "apa://blob/d", Reason: "fix and more"}}, Facts{Units: units})
+		f.Turn.Delta = []PlanOp{fx, sc}
+		o := Decide(Input{Flow: "f", Now: now, Spec: s, Phase: domain.PhaseOpen, Signals: sigs, Facts: f})
+		if q := o.Spec.State.Asked; o.Phase != domain.PhaseNeedsInput || q == nil || q.Code != domain.AskFlowPlanChange ||
+			!slices.Equal(o.Spec.State.Plan.Change.Open, []string{"review/F1"}) || o.Spec.State.Fingerprints["review/F1"].Open {
+			t.Fatalf("%s: phase %s asked %+v plan %+v", conclusion, o.Phase, q, o.Spec.State.Plan)
+		}
+		o = Decide(Input{Flow: "f", Now: now, Spec: o.Spec, Phase: domain.PhaseNeedsInput, Facts: pbFacts(Facts{Units: units, Change: []PlanOp{fx, sc}}),
+			Signals: []Signal{{Kind: SigAnswered, Ev: 99, Detail: map[string]string{"choice": ChoiceApply}}}})
+		if i := slices.IndexFunc(o.Actions, func(a Action) bool { return a.Kind == ActAmend }); i < 0 || o.Actions[i].Params["via"] != ViaOwner ||
+			o.Spec.State.Plan.Rev != 2 || len(o.Spec.State.Decided) != 0 {
+			t.Fatalf("%s apply: actions %v plan %+v decided %+v", conclusion, kinds(o.Actions), o.Spec.State.Plan, o.Spec.State.Decided)
+		}
+	}
+}
+
+// B-6a: a revision waiting for the owner whose question was never put (the step that took it failed) leaves the flow
+// without a wake guarantee though its units run; the scan asks it.
+func TestPlanChangeGuarantee(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "missed step")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "running"}})})
+	e.must(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "id": "u2", "title": "u2", "purpose": PurposeScope}}})
+	e.update(func(tx *store.Tx) error { // Sync moved past the revision without stepping the flow
+		head, err := eventlog.Head(tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE flow_cursor SET seq = ?`, head)
+		return err
+	})
+	var missing []string
+	e.update(func(tx *store.Tx) (err error) { missing, err = Missing(tx); return })
+	if !slices.Contains(missing, y) {
+		t.Fatalf("a revision not asked counts as guaranteed: missing %v", missing)
+	}
+	if err := e.f.Scan(bg); err != nil {
+		t.Fatal(err)
+	}
+	if it := e.item(y); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Code != domain.AskFlowPlanChange {
+		t.Fatalf("after the scan: %s %+v", it.Phase, it.Ask)
+	}
+	e.guaranteed(y)
+}
+
+// B-6b: once the flow is past its expand step (acceptance, merge, the owner's review), nothing would start the units a
+// revision adds: flow.amend is refused.
+func TestAmendPastExpand(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "past expand")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "only"}})})
+	e.must(ownerID, "flow.stop", map[string]any{"id": e.unit(y, "u1").Item})
+	e.sync()
+	if st := e.spec(y).State; st.Step != "accept" {
+		t.Fatalf("step %s", st.Step)
+	}
+	if _, err := e.do(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{
+		map[string]any{"op": OpAddUnit, "id": "u2", "title": "late", "purpose": PurposeScope}}}); exitOf(err) != domain.ExitConflict {
+		t.Fatalf("a revision past the expand step: %v", err)
+	}
+	if len(e.units(y)) != 1 || e.spec(y).State.Plan.Rev != 1 {
+		t.Fatalf("units %+v plan %+v", e.units(y), e.spec(y).State.Plan)
+	}
 }

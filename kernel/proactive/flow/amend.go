@@ -103,9 +103,13 @@ func (r PlanRules) check(units []UnitFact, fresh []PlanUnit) []string {
 }
 
 // factOf is a reported unit as a pending unit fact, its repo resolved to the project's (omitted: the first): the
-// integrity checks compare repos, so the projection never sees the unit as written.
+// integrity checks compare repos, so the projection never sees the unit as written. A repo the project does not have
+// stays as written, for the structural check to refuse.
 func factOf(u PlanUnit, repos []string) UnitFact {
-	repo, _ := unitRepo(u.Repo, repos)
+	repo, ok := unitRepo(u.Repo, repos)
+	if !ok {
+		repo = u.Repo
+	}
 	return UnitFact{ID: u.ID, Title: u.Title, State: UnitPending, Held: u.Held, Deps: u.Deps, Repo: repo, Inputs: u.Inputs, Outputs: u.Outputs,
 		Scope: u.Scope, Claims: u.Claims}
 }
@@ -325,11 +329,25 @@ func (d *decider) takeDelta(t *Turn, pd *PlanDelta, open map[string]bool) bool {
 		return false
 	}
 	if scope {
-		st.Plan.Change = &PlanChange{Blob: pd.Blob, BaseRev: pd.BaseRev, By: t.Executor, Ops: opsSummary(ops)}
+		st.Plan.Change = &PlanChange{Blob: pd.Blob, BaseRev: pd.BaseRev, By: t.Executor, Ops: opsSummary(ops), Open: fixedOpen(ops, open)}
 		return true
 	}
 	d.amend(ops, after, ViaWork, t.Executor, pd.Blob, "")
 	return true
+}
+
+// fixedOpen are the open blocking findings the fix units of ops fix: a revision waiting for the owner keeps them, so
+// the owner's apply checks it against the findings it was checked against, not the ones the turn closed since.
+func fixedOpen(ops []PlanOp, open map[string]bool) []string {
+	var out []string
+	for _, op := range ops {
+		for _, f := range op.FixOf {
+			if open[f] && !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
 }
 
 // amend applies a checked revision: the plan's revision goes up by one, the units this step sees are the ones after it.
@@ -344,11 +362,7 @@ func (d *decider) amend(ops []PlanOp, after []UnitFact, via, by, blob, decision 
 // askPlanChange puts the revision waiting for the owner as the flow's question, once (the guarantee calls it).
 func (d *decider) askPlanChange() {
 	st := d.st()
-	if st.Plan == nil || st.Plan.Change == nil {
-		return
-	}
-	asked := func(p Pending) bool { return p.Code == domain.AskFlowPlanChange }
-	if st.Asked != nil && asked(*st.Asked) || slices.ContainsFunc(st.Pending, asked) {
+	if !planChangeUnasked(*st) {
 		return
 	}
 	ch := st.Plan.Change
@@ -356,6 +370,15 @@ func (d *decider) askPlanChange() {
 	d.ask(Pending{Origin: FromPlan, Code: domain.AskFlowPlanChange, Params: params, FreeText: true,
 		Question: domain.T("这次计划修订改了流程的业务范围，要应用吗？", "This plan revision changes the flow's scope. Apply it?"),
 		Options:  []domain.AskOption{{ID: ChoiceApply, Label: domain.T("应用", "Apply")}, {ID: ChoiceDecline, Label: domain.T("不应用", "Do not apply")}}})
+}
+
+// planChangeUnasked reports whether a revision waits for the owner and its question is neither asked nor queued.
+func planChangeUnasked(st State) bool {
+	if st.Plan == nil || st.Plan.Change == nil {
+		return false
+	}
+	asked := func(p Pending) bool { return p.Code == domain.AskFlowPlanChange }
+	return !(st.Asked != nil && asked(*st.Asked)) && !slices.ContainsFunc(st.Pending, asked)
 }
 
 // planChangeAnswered applies the owner's answer to flow_plan_change: apply checks the revision again against the plan
@@ -368,9 +391,17 @@ func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) 
 	st.Plan.Change = nil
 	mark := MarkPlanDeclined
 	if choice == ChoiceApply && ch != nil {
-		after, bad, _ := checkDelta(d.in.Facts.Change, d.units(), d.in.Facts.Repos, d.openFindings(), d.in.Facts.Rules)
+		open := d.openFindings()
+		for _, f := range ch.Open {
+			open[f] = true
+		}
+		after, bad, _ := checkDelta(d.in.Facts.Change, d.units(), d.in.Facts.Repos, open, d.in.Facts.Rules)
 		if ch.BaseRev == st.Plan.Rev && len(d.in.Facts.Change) > 0 && len(bad) == 0 {
-			d.amend(d.in.Facts.Change, after, ViaOwner, ch.By, ch.Blob, strconv.FormatInt(ev, 10))
+			decision := ""
+			if ev > 0 {
+				decision = strconv.FormatInt(ev, 10)
+			}
+			d.amend(d.in.Facts.Change, after, ViaOwner, ch.By, ch.Blob, decision)
 			mark = ""
 		} else {
 			mark = MarkPlanStale
@@ -453,14 +484,20 @@ func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action
 	rev := sp.State.Plan.Rev
 	// shortcut: only the new units get their weight and depth; earlier units keep theirs, so the order they start in
 	// does not count the units a revision added below them. Update every unit when that order matters.
-	laid := layout(planOf(a.After), repos)
+	plain := planOf(a.After)
+	laid := layout(plain, repos)
+	order, cyc := topoOrder(plain) // upstream first, so a new unit's new dependencies exist when it is created
+	if cyc != "" {
+		return fmt.Errorf("flow %s: revised plan has a cycle at %s", flow.ID, cyc)
+	}
 	adds := map[string]PlanOp{}
 	for _, op := range a.Ops {
 		if op.Op == OpAddUnit {
 			adds[op.ID] = op
 		}
 	}
-	for _, u := range laid {
+	for _, i := range order {
+		u := laid[i]
 		op, ok := adds[u.ID]
 		if !ok || x.ids[u.ID] != "" {
 			continue
@@ -478,8 +515,11 @@ func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action
 				continue
 			}
 			payload, added, err := items.Relate(c.Tx, x.ids[op.From], x.ids[op.To], domain.RelBlocks, c.Now())
-			if err != nil || !added {
+			if err != nil {
 				return err
+			}
+			if !added { // already there (a replayed step)
+				continue
 			}
 			if _, err := command.Bump(c.Tx, x.ids[op.From]); err != nil {
 				return err
@@ -533,6 +573,21 @@ type amendIn struct {
 	Reason  string   `json:"reason,omitempty"`
 }
 
+// pastExpand reports whether a playbook flow's step comes after its expand step: the graph does not lead it back there
+// unless a turn sends it back.
+func pastExpand(sp Spec) bool {
+	if sp.Graph == nil {
+		return false
+	}
+	x, ok := sp.Graph.ExpandStep()
+	if !ok {
+		return false
+	}
+	_, i, _ := sp.Graph.Step(x.ID)
+	_, j, ok := sp.Graph.Step(sp.State.Step)
+	return ok && j > i
+}
+
 func amendRefused(reason, why, next string) error {
 	e := domain.NewError(domain.CodeConflict, why, next)
 	e.Reason = reason
@@ -555,6 +610,7 @@ func (s *Service) amend() command.Spec {
 		after []UnitFact
 		repos []string
 		scope bool
+		open  map[string]bool
 	}
 	prepare := func(tx *store.Tx, v amendIn) (prepared, error) {
 		var p prepared
@@ -574,6 +630,10 @@ func (s *Service) amend() command.Spec {
 			return p, conflict(v.ID+" is not an active flow", "read it with apa flow show")
 		case sp.State.Plan == nil || sp.State.Plan.Rev == 0:
 			return p, conflict("the flow has no materialized plan", "a plan is revised once its expand step has started")
+		case it.Phase == domain.PhaseReview || pastExpand(sp):
+			// Nothing would start the units it adds: the flow does not come back to its expand step by itself.
+			return p, conflict("the flow is past its expand step ("+sp.State.Step+", "+string(it.Phase)+")",
+				"revise the plan once the flow is back at its expand step or a step before it")
 		case v.BaseRev != sp.State.Plan.Rev || sp.State.Plan.Change != nil:
 			return p, amendRefused(ReasonPlanRevChanged, fmt.Sprintf("base_rev is %d, the plan is at revision %d or has a revision waiting for the owner", v.BaseRev, sp.State.Plan.Rev),
 				"read the plan again and revise it against its current revision")
@@ -605,7 +665,7 @@ func (s *Service) amend() command.Spec {
 		if len(bad) > 0 {
 			return p, amendRefused(ReasonAmendInvalid, "the revision does not hold: "+strings.Join(bad[:min(len(bad), 10)], "; "), "fix the ops and submit the whole batch again")
 		}
-		p.it, p.sp, p.after, p.scope = it, sp, after, scope
+		p.it, p.sp, p.after, p.scope, p.open = it, sp, after, scope, open
 		return p, nil
 	}
 	return command.Spec{Name: "flow.amend", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Unbounded: true,
@@ -645,7 +705,7 @@ func (s *Service) amend() command.Spec {
 			case c.Caller.Level == authz.LevelWeb:
 				via = ViaOwner
 			case p.scope: // changes the scope and the owner did not submit it: the owner decides (Q2 = B)
-				sp.State.Plan.Change = &PlanChange{Blob: d.Blob, BaseRev: v.BaseRev, By: by, Ops: opsSummary(v.Ops)}
+				sp.State.Plan.Change = &PlanChange{Blob: d.Blob, BaseRev: v.BaseRev, By: by, Ops: opsSummary(v.Ops), Open: fixedOpen(v.Ops, p.open)}
 				out["routed"], out["question"] = "asked", p.it.ID
 			}
 			if sp.State.Plan.Change == nil {

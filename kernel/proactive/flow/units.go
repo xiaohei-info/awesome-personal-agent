@@ -217,7 +217,9 @@ func (s *Service) materialize(c *command.Ctx, flow domain.Item, sp Spec, a Actio
 func (s *Service) createUnit(c *command.Ctx, flow domain.Item, depth int, base UnitSpec, u LaidUnit, x *unitIndex) error {
 	ups := make([]string, len(u.Deps))
 	for k, dep := range u.Deps {
-		ups[k] = x.ids[dep]
+		if ups[k] = x.ids[dep]; ups[k] == "" {
+			return fmt.Errorf("flow %s: unit %s depends on %s, which is not created yet", flow.ID, u.ID, dep)
+		}
 	}
 	base.Flow, base.ID, base.Repo, base.Inputs, base.Outputs, base.Scope = flow.ID, u.ID, u.Repo, u.Inputs, u.Outputs, u.Scope
 	base.Claims, base.Contract, base.Held, base.Seq, base.Weight, base.Depth = u.Claims, u.Contract, u.Held, u.Seq, u.Weight, u.Depth
@@ -324,14 +326,21 @@ func (s *Service) startSubflow(c *command.Ctx, flow domain.Item, sp *Spec, step 
 }
 
 // dropUnit ends a unit item that has not ended, with why in spec.unit.dropped (and satisfies, for an abandoned unit); a
-// turn it has in flight is closed (its run stops because its item ended).
+// turn it has in flight is closed (its run stops because its item ended). A skipped unit (dropped already) that a
+// revision abandons only gets spec.unit.dropped abandoned and satisfies.
 func (s *Service) dropUnit(c *command.Ctx, id, why string, satisfies bool, reason string) error {
 	ui, err := items.Get(c.Tx, id)
 	if notFound(err) {
 		return nil
 	}
-	if err != nil || ui.Phase.Terminal() {
+	if err != nil {
 		return err
+	}
+	if ui.Phase.Terminal() {
+		if us, ok := unitSpecOf(ui); ok && why == DroppedAbandoned && ui.Phase == domain.PhaseDropped && us.Dropped == DroppedUpstream {
+			return s.abandonSkipped(c, id, satisfies, reason)
+		}
+		return nil
 	}
 	if usp, ok := specOf(ui); ok && usp.State.Turn != nil && usp.State.Turn.ID != "" {
 		if err := s.closeTurn(c, usp.State.Turn.ID, "flow_ended"); err != nil {
@@ -356,6 +365,26 @@ func (s *Service) dropUnit(c *command.Ctx, id, why string, satisfies bool, reaso
 		return err
 	}
 	_, err = c.Emit(domain.Event{Type: domain.EvItemPhaseChanged, Object: id, Reason: reason, Payload: snap})
+	return err
+}
+
+// abandonSkipped marks a skipped unit abandoned (spec.unit.dropped abandoned, satisfies): with satisfies its dependents
+// start as if it were done.
+func (s *Service) abandonSkipped(c *command.Ctx, id string, satisfies bool, reason string) error {
+	_, _, snap, err := items.Revise(c.Tx, id, "flow.unit_dropped", c.Now(), func(x *domain.Item) error {
+		us, _ := unitSpecOf(*x)
+		us.Dropped, us.Satisfies = DroppedAbandoned, satisfies
+		var err error
+		x.Spec, err = withSpec(x.Spec, "unit", us)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, id); err != nil {
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: id, Reason: reason, Payload: snap})
 	return err
 }
 

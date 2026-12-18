@@ -369,6 +369,9 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 		if res.PlanDelta != nil && !d.takeDelta(t, res.PlanDelta, open) {
 			return
 		}
+		if st.Plan != nil && st.Plan.Change != nil {
+			return
+		}
 		if len(proposed) > 0 {
 			d.setWait(&WaitState{Kind: WaitMaterial, Since: d.in.Now, Ref: proposed[0].Material, Materials: proposed, Turn: t.ID})
 			d.checkMaterial()
@@ -381,6 +384,9 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 		return
 	}
 	if res.PlanDelta != nil && !d.takeDelta(t, res.PlanDelta, open) { // so is a revision that cannot apply
+		return
+	}
+	if st.Plan != nil && st.Plan.Change != nil { // the revision waits for the owner: the answer takes the flow on (to its expand step)
 		return
 	}
 	d.pbConclude(t.ID, step, res)

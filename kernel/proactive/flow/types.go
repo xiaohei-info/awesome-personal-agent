@@ -263,12 +263,14 @@ type PlanState struct {
 }
 
 // PlanChange is a plan revision that changes the flow's scope, submitted by someone other than the owner: its ops in a
-// blob, the revision it was made against, who submitted it and a summary of its ops (§7.3, Q2 = B).
+// blob, the revision it was made against, who submitted it, a summary of its ops and the open blocking findings its
+// fix units fix as they were when it was checked (§7.3, Q2 = B).
 type PlanChange struct {
-	Blob    string `json:"blob"`
-	BaseRev int    `json:"base_rev"`
-	By      string `json:"by,omitempty"`
-	Ops     string `json:"ops"`
+	Blob    string   `json:"blob"`
+	BaseRev int      `json:"base_rev"`
+	By      string   `json:"by,omitempty"`
+	Ops     string   `json:"ops"`
+	Open    []string `json:"open,omitempty"`
 }
 
 // PlanDraft is a reported plan not yet materialized: its blob, digest and unit count, and the turn and step that
