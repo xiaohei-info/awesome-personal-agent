@@ -251,6 +251,9 @@ func TestCrossHostTurnFailover(t *testing.T) {
 		if msg, _ := fin["error"].(string); !strings.Contains(msg, "conclusion") {
 			t.Fatalf("the run does not say why the turn has no result: %v", fin)
 		}
+		if fin["fault"] != nil {
+			t.Fatalf("cross-host LLM run without report:stdout must not set a fault: %v", fin["fault"])
+		}
 		if t2 := e.current(x); !t2.Supplement || t2.ID == t1.ID {
 			t.Fatalf("no supplementary turn: %+v", t2)
 		}
@@ -428,4 +431,136 @@ func TestFlowMaterialCutsFlowBodyNotUnitBody(t *testing.T) {
 	if m := flowMaterial(it, Spec{Origin: OriginUnit}); !strings.Contains(m, body) || strings.Contains(m, "已截断") {
 		t.Errorf("a unit body was cut (%d characters in the material)", len([]rune(m)))
 	}
+}
+
+// Local executors declaring headless.report: stdout report turn results from stdout without a session or key;
+// when they exit 0 with no valid result (or one refused by flow.report), settlement records fault no_result,
+// which fails over in the pool or hands back flow_run_failed without starting a supplementary turn (§11.5).
+func TestStdoutReportTurnSettlementAndNoResult(t *testing.T) {
+	register := func(e *env, l *live, harness, execID, scriptBody string) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), harness+".sh")
+		if err := os.WriteFile(path, []byte(scriptBody), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		e.must(ownerID, "executor.register", map[string]any{
+			"harness": harness,
+			"headless": map[string]any{
+				"command": []string{"sh", path, "{run_dir}", "--item={item_id}", "--repo={repo}", "--checkout={checkout}"},
+				"report":  executors.ReportStdout,
+				"access":  map[string]any{"read": []string{}},
+			},
+			"executors": []map[string]any{{"id": execID, "kind": "external-cli"}},
+		})
+		e.update(func(tx *store.Tx) error {
+			_, err := policy.Update(tx, ownerID.Actor, "test", func(p *policy.Policy) error {
+				p.AgentCards[harness] = policy.DefaultCard().With(policy.GroupDecide)
+				return nil
+			})
+			return err
+		})
+	}
+	setupProj := func(e *env, checkout string, pool ...string) string {
+		e.t.Helper()
+		proj := e.deliveryProject()
+		e.must(ownerID, "project.repo.add", map[string]any{"id": proj, "remote": "https://git.example/o/r.git"})
+		e.must(ownerID, "project.checkout.set", map[string]any{"id": proj, "remote": "https://git.example/o/r.git", "host": "h", "path": checkout})
+		e.must(ownerID, "project.automation", map[string]any{"id": proj,
+			"autonomy":      map[string]string{"merge_own": "owner", "deploy": "owner"},
+			"role_executor": map[string]any{"implementer": pool, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+		return proj
+	}
+
+	t.Run("local stdout report succeeds", func(t *testing.T) {
+		e, l := setupCrossHost(t)
+		co := t.TempDir()
+		proj := setupProj(e, co, "det.ok")
+		register(e, l, "det-ok", "det.ok", `printf '%s\n' "$@" > "$1/argv"
+printf '%s\n' '{"conclusion":"advance","summary":"checked","progress":{"progressed":true,"actions":["edit"]},"verification":"ci=pass","assumptions":["the base branch is green"],"rollback":"revert the merge commit","change":{"files":1,"additions":1,"deletions":0,"paths":["a.go"]}}'`)
+		x := e.projectItem(proj, "x")
+		e.startPlaybook(x, "change-delivery")
+		t1 := e.current(x)
+		res := l.settle(e)
+
+		if res.Run.AgentSnapshot == nil || res.Run.AgentSnapshot.Report != executors.ReportStdout || res.Run.AgentSnapshot.Remote {
+			t.Fatalf("snapshot = %+v", res.Run.AgentSnapshot)
+		}
+		argv := l.argv(t, res.Run.ID)
+		if !slices.Contains(argv, "--item="+x) || !slices.Contains(argv, "--repo=https://git.example/o/r.git") || !slices.Contains(argv, "--checkout="+co) {
+			t.Fatalf("local command placeholders not filled: %q", argv)
+		}
+		turn := e.item(t1.ID)
+		_, r, _ := turnOf(turn)
+		if turn.Phase != domain.PhaseDone || r == nil || r.Conclusion != ResAdvance {
+			t.Fatalf("turn not reported: %s %+v", turn.Phase, r)
+		}
+		if st := e.spec(x).State; st.Step == "implement" {
+			t.Fatalf("flow did not advance: %+v", st)
+		}
+	})
+
+	t.Run("missing result records no_result and never starts supplementary turn", func(t *testing.T) {
+		e, l := setupCrossHost(t)
+		proj := setupProj(e, t.TempDir(), "det.mute")
+		register(e, l, "det-mute", "det.mute", `echo "no json here"; exit 0`)
+		x := e.projectItem(proj, "x")
+		e.startPlaybook(x, "change-delivery")
+		t1 := e.current(x)
+		l.settle(e)
+
+		var fin struct {
+			State string        `json:"state"`
+			Fault *domain.Fault `json:"fault"`
+		}
+		e.update(func(tx *store.Tx) error {
+			ev := e.events(tx, domain.EvRunFinished, t1.ID)
+			if len(ev) != 1 {
+				t.Fatalf("run.finished count = %d", len(ev))
+			}
+			return json.Unmarshal(ev[0].Payload, &fin)
+		})
+		if fin.State != "failed" || fin.Fault == nil || fin.Fault.Code != domain.FaultNoResult {
+			t.Fatalf("run.finished = %+v, want failed with fault no_result", fin)
+		}
+		it := e.item(x)
+		if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Code != domain.AskFlowRunFailed {
+			t.Fatalf("flow should hand back flow_run_failed, not start supplement: phase=%s ask=%+v", it.Phase, it.Ask)
+		}
+		if e.spec(x).State.Turn != nil {
+			t.Fatalf("unexpected supplementary turn started: %+v", e.spec(x).State.Turn)
+		}
+	})
+
+	t.Run("refused result records no_result and fails over in pool without supplement", func(t *testing.T) {
+		e, l := setupCrossHost(t)
+		proj := setupProj(e, t.TempDir(), "det.bad", "det.good")
+		register(e, l, "det-bad", "det.bad", `printf '%s\n' '{"conclusion":"not_a_conclusion","summary":"bad"}'`)
+		register(e, l, "det-good", "det.good", `printf '%s\n' '{"conclusion":"advance","summary":"ok","progress":{"progressed":true,"actions":["edit"]},"verification":"ci=pass","assumptions":["the base branch is green"],"rollback":"revert the merge commit","change":{"files":1,"additions":1,"deletions":0,"paths":["a.go"]}}'`)
+		x := e.projectItem(proj, "x")
+		e.startPlaybook(x, "change-delivery")
+		t1 := e.current(x)
+		l.settle(e)
+
+		var fin struct {
+			Fault *domain.Fault `json:"fault"`
+		}
+		e.update(func(tx *store.Tx) error {
+			ev := e.events(tx, domain.EvRunFinished, t1.ID)
+			if len(ev) != 1 {
+				t.Fatalf("run.finished count = %d", len(ev))
+			}
+			return json.Unmarshal(ev[0].Payload, &fin)
+		})
+		if fin.Fault == nil || fin.Fault.Code != domain.FaultNoResult {
+			t.Fatalf("refused stdout result fault = %+v, want no_result", fin.Fault)
+		}
+		t2 := e.current(x)
+		if t2.Executor != "det.good" || t2.Supplement || !slices.Equal(triedIDs(t2.Tried), []string{"det.bad"}) {
+			t.Fatalf("expected pool failover (not supplement) to det.good, got %+v", t2)
+		}
+		l.settle(e)
+		if st := e.spec(x).State; st.Step == "implement" {
+			t.Fatalf("failover executor did not advance flow: %+v", st)
+		}
+	})
 }

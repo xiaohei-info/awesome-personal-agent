@@ -141,7 +141,7 @@ export const ASK_CODE = [
 ] as const;
 export type AskCode = (typeof ASK_CODE)[number];
 /** 运行故障的类别码：kernel/domain/notice.go RunFaultCode（Run.fault，设计 §6.11）。运行故障是事件，不是问题。 */
-export const RUN_FAULT = ["start_failed", "exec_denied", "exec_not_found", "exit_nonzero", "killed", "timeout", "lost", "interrupted", "unreachable", "capacity"] as const;
+export const RUN_FAULT = ["start_failed", "exec_denied", "exec_not_found", "exit_nonzero", "killed", "timeout", "lost", "interrupted", "unreachable", "capacity", "no_result"] as const;
 export type RunFault = (typeof RUN_FAULT)[number];
 /** 动作没能完成的类别码：kernel/domain/notice.go NoticeCode（other_alerts 的 notices，设计 §6.14 第 20 条、§15.2）。 */
 export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refused", "model_unset", "models_paused", "outbound_blocked", "chain_tripped", "action_rejected", "action_failed",

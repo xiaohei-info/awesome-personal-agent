@@ -63,6 +63,7 @@ func TestCloneRepo(t *testing.T) {
 		want     string
 	}{
 		{"repo passed on", target("--repo={repo}"), "", repo},
+		{"repo passed in command", Target{Record: Record{Declaration: Declaration{Headless: &Headless{Command: []string{"prog", "--repo={repo}"}}}}}, "", repo},
 		{"registered checkout wins", target("--repo={repo}"), "/srv/app", ""},
 		{"repo not passed on", target("--item={item_id}"), "", ""},
 		{"no headless declaration", Target{}, "", ""},

@@ -303,7 +303,7 @@ func (s *Service) start(ctx context.Context, c rules.Call) error {
 	if m := t.Record.Declaration.MainSession; m != nil {
 		ms = *m
 	}
-	workDir, noCheckout := projects.WorkDir(sp.cwd, f.project, s.o.Host)
+	workDir, noCheckout := projects.WorkDir(sp.cwd, f.project, "", s.o.Host)
 	var how launchChoice
 	if sp.runner == "main_session" {
 		how = launchOf(f.pol, c.Rule, t.Key, &ms)
@@ -618,13 +618,16 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			}
 		}
 	}
-	// A cross-host flow turn has no key: its turn result comes back on stdout and the kernel reports it (§7.3).
+	// A cross-host flow turn or one whose declaration reports on stdout hands its turn result back on stdout (§7.3, §11.5).
+	stdoutReport := run.AgentSnapshot != nil && run.AgentSnapshot.Report == executors.ReportStdout
 	turnFailure := ""
-	if it.Kind == domain.KindFlowTurn && run.AgentSnapshot != nil && run.Remote && run.State == domain.RunSucceeded && it.Phase == domain.PhaseOpen {
+	if it.Kind == domain.KindFlowTurn && run.AgentSnapshot != nil && (run.Remote || stdoutReport) && run.State == domain.RunSucceeded && it.Phase == domain.PhaseOpen {
 		if turnFailure = s.turnResult(ctx, run, res); turnFailure == "" {
 			if err := s.o.Store.View(ctx, read); err != nil {
 				return err
 			}
+		} else if stdoutReport {
+			run.Fault = &domain.Fault{Code: domain.FaultNoResult}
 		}
 	}
 	failure := ""
@@ -741,27 +744,27 @@ func (s *Service) fallback(ctx context.Context, run domain.Run, item string, r m
 	return err
 }
 
-// turnResult reports the turn result a cross-host flow turn returned on stdout (executors.OutputObject with conclusion and
-// summary), in the kernel's identity with the run's id, through flow.report: the turn result contract is checked there as
-// for a turn on the APA host. It returns why nothing was reported (no result in the output, or one the kernel refused);
-// the turn then ended without a result, and the flow engine starts its supplementary turn (§7.3).
+// turnResult reports the turn result a cross-host or stdout-reporting flow turn returned on stdout
+// (executors.OutputObject with conclusion and summary), in the kernel's identity with the run's id, through
+// flow.report: the turn result contract is checked there as for any turn. It returns why nothing was reported (no
+// result in the output, or one the kernel refused).
 func (s *Service) turnResult(ctx context.Context, run domain.Run, res proc.Result) string {
 	raw, missing := executors.OutputObject(res, s.o.RunsDir, "conclusion", "summary")
 	if missing != "" {
 		return missing
 	}
-	b, _ := json.Marshal(map[string]any{"id": run.Target, "result": raw, "reason": "cross-host turn run " + run.ID + " returned its result on stdout"})
+	b, _ := json.Marshal(map[string]any{"id": run.Target, "result": raw, "reason": "turn run " + run.ID + " returned its result on stdout"})
 	a := system
 	a.OnBehalfOf, a.Run = s.o.Owner, run.ID
 	_, err := s.o.Exec.Do(ctx, command.Request{Identity: command.Trusted{Actor: a, Level: authz.LevelDelegate}, Command: "flow.report",
 		Input: b, Owner: s.o.Owner, IdemKey: "background:turn-result:" + run.ID})
 	var de *domain.Error
 	if errors.As(err, &de) {
-		return domain.T("内核拒收了跨机回合的结果（", "the kernel refused the cross-host turn result (") + de.Error() + domain.T("）", ")")
+		return domain.T("内核拒收了回合的结果（", "the kernel refused the turn result (") + de.Error() + domain.T("）", ")")
 	}
 	if err != nil {
 		s.fail(run.ID, err)
-		return domain.T("跨机回合的结果没写进账本：", "the cross-host turn result was not written: ") + err.Error()
+		return domain.T("回合的结果没写进账本：", "the turn result was not written: ") + err.Error()
 	}
 	return ""
 }

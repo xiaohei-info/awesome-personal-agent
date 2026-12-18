@@ -685,3 +685,52 @@ func TestHighRiskProjectCommandsRequireWebReauth(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkDirAndRemoteRepoByRepo(t *testing.T) {
+	p := &domain.Project{
+		ID: "prj_multi",
+		Repos: []domain.Repo{
+			{Remote: "https://git.example/org/alpha.git", Checkouts: []domain.Checkout{{Host: "local", Path: "/work/alpha"}}},
+			{Remote: "https://git.example/org/beta.git", Checkouts: []domain.Checkout{{Host: "local", Path: "/work/beta"}, {Host: "far", Path: "/srv/beta"}}},
+			{Remote: "https://git.example/org/gamma.git"},
+		},
+	}
+
+	// Empty repo preserves first-repo / first-checkout behavior.
+	if dir, refuse := WorkDir("project_checkout", p, "", "local"); dir != "/work/alpha" || refuse != "" {
+		t.Fatalf("WorkDir empty repo: dir=%q refuse=%q", dir, refuse)
+	}
+	if dir, refuse := WorkDir("run_dir", p, "org/beta", "local"); dir != "" || refuse != "" {
+		t.Fatalf("WorkDir run_dir: dir=%q refuse=%q", dir, refuse)
+	}
+	if remote, co := RemoteRepo(p, "", "far"); remote != "https://git.example/org/beta.git" || co != "/srv/beta" {
+		t.Fatalf("RemoteRepo empty repo on far: %q %q", remote, co)
+	}
+	if remote, co := RemoteRepo(p, "", "other"); remote != "https://git.example/org/alpha.git" || co != "" {
+		t.Fatalf("RemoteRepo empty repo fallback: %q %q", remote, co)
+	}
+
+	// Non-empty repo matches via SameRepo (SSH, shorthand, HTTPS).
+	if dir, refuse := WorkDir("project_checkout", p, "git@git.example:org/beta.git", "local"); dir != "/work/beta" || refuse != "" {
+		t.Fatalf("WorkDir beta via ssh: dir=%q refuse=%q", dir, refuse)
+	}
+	if dir, refuse := WorkDir("project_checkout", p, "org/gamma", "local"); dir != "" || refuse == "" {
+		t.Fatalf("WorkDir gamma without local checkout must refuse: dir=%q refuse=%q", dir, refuse)
+	}
+	if dir, refuse := WorkDir("project_checkout", p, "org/unknown", "local"); dir != "" || refuse == "" {
+		t.Fatalf("WorkDir unknown repo must refuse: dir=%q refuse=%q", dir, refuse)
+	}
+
+	if remote, co := RemoteRepo(p, "org/beta", "far"); remote != "https://git.example/org/beta.git" || co != "/srv/beta" {
+		t.Fatalf("RemoteRepo beta on far: %q %q", remote, co)
+	}
+	if remote, co := RemoteRepo(p, "git@git.example:org/beta.git", "local"); remote != "https://git.example/org/beta.git" || co != "/work/beta" {
+		t.Fatalf("RemoteRepo beta on local: %q %q", remote, co)
+	}
+	if remote, co := RemoteRepo(p, "org/gamma", "far"); remote != "https://git.example/org/gamma.git" || co != "" {
+		t.Fatalf("RemoteRepo gamma without checkout: %q %q", remote, co)
+	}
+	if remote, co := RemoteRepo(p, "org/unknown", "local"); remote != "" || co != "" {
+		t.Fatalf("RemoteRepo unknown repo must be empty: %q %q", remote, co)
+	}
+}

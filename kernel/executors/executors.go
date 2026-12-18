@@ -70,11 +70,17 @@ type Session struct {
 	Extract string   `json:"extract,omitempty"`
 }
 
+// ReportStdout is the headless.report value for an executor whose turn result comes from stdout alone (§11.5).
+const ReportStdout = "stdout"
+
 // Headless 是无头运行声明（A.2）。Command 是命令模板，只作数据保存。
 type Headless struct {
 	Command   []string            `json:"command"`
 	Output    []string            `json:"output,omitempty"`
 	FinalText string              `json:"final_text,omitempty"`
+	// Report, when set to ReportStdout ("stdout"), declares that flow turn results are taken only from stdout
+	// (session may be omitted; missing or refused results record no_result instead of starting a supplementary turn).
+	Report    string              `json:"report,omitempty"`
 	Usage     *UsageSource        `json:"usage,omitempty"`
 	Session   Session             `json:"session"`
 	Resume    []string            `json:"resume,omitempty"`
@@ -784,17 +790,16 @@ func (e Executor) validate() error {
 }
 
 var (
-	// 命令模板的占位符：{report_schema} 是内核写进运行目录的回报结构（JSON Schema）的路径，{run_id} 是这次运行的 id。
-	// 内核不经命令模板交任何身份或凭据（§14.2）。
-	// remote_args also takes {item_id} (the item the run works on), {repo} (the project's repository remote) and {checkout}
-	// (the checkout the project registers for the executor's host), so the executor's side can prepare a working
-	// directory on its own machine (§13.6); each expands to empty when absent. {base_branch} is the branch a unit's working
-	// directory starts from (the flow's integration branch, §7.3); empty means the repository's default branch.
-	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, ExecutorArgsMarker: true}
+	// 命令模板的占位符：{report_schema} 是内核写进运行目录的回报结构（JSON Schema）的路径，{turn_input} 是回合结构化输入文件
+	// turn-input.json 的路径，{run_id} 是这次运行的 id；内核不经命令模板交任何身份或凭据（§14.2）。
+	// {item_id} (the item the run works on), {repo} (the project's repository remote), {checkout} (the checkout on the
+	// executor's host) and {base_branch} (the branch a unit's working directory starts from; empty means the default
+	// branch) are available in both headless.command and remote_args (§11.5, §13.6); each expands to empty when absent.
+	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, "{turn_input}": true, "{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
 	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	probePlaceholders  = map[string]bool{CheckHandle: true, "{session_id}": true}
-	remotePlaceholders = map[string]bool{"{report_schema}": true, "{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true}
+	remotePlaceholders = map[string]bool{"{report_schema}": true, "{turn_input}": true, "{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true}
 	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
 )
 
@@ -875,8 +880,20 @@ func (h *Headless) validate() error {
 			return err
 		}
 	}
-	if (len(h.Session.Assign) > 0) == (h.Session.Extract != "") {
+	if h.Report != "" && h.Report != ReportStdout {
+		return invalid("headless.report must be %q when set", ReportStdout)
+	}
+	hasAssign, hasExtract := len(h.Session.Assign) > 0, h.Session.Extract != ""
+	switch {
+	case hasAssign && hasExtract:
 		return invalid("headless.session needs exactly one of assign and extract")
+	case !hasAssign && !hasExtract:
+		if h.Report != ReportStdout {
+			return invalid("headless.session needs exactly one of assign and extract")
+		}
+		if len(h.Resume) > 0 {
+			return invalid("headless.resume cannot be declared when headless.session is omitted")
+		}
 	}
 	if h.FinalText != "" && !validJSONPath(h.FinalText) {
 		return invalid("headless.final_text must be a $.field path")

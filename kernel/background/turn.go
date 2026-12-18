@@ -30,10 +30,12 @@ type TurnStart struct {
 	// run directory for {report_schema}. The turn result comes back on stdout and the kernel reports it (turnResult).
 	RemotePrompt string
 	ReportSchema json.RawMessage
-	TimeoutSec   int    // 0: the policy's background run time limit; otherwise at most that
-	CwdMode      string // project_checkout | run_dir (empty: the project's checkout when there is one)
-	Resume       string // a session of the same executor to resume (headless only)
-	Base         string // the branch a remote executor's working directory starts from ({base_branch}); empty: the default branch
+	TimeoutSec   int             // 0: the policy's background run time limit; otherwise at most that
+	CwdMode      string          // project_checkout | run_dir (empty: the project's checkout when there is one)
+	Resume       string          // a session of the same executor to resume (headless only)
+	Repo         string          // repository remote for multi-repo projects (empty: project's first repository)
+	Base         string          // the branch a working directory starts from ({base_branch}); empty: the default branch
+	TurnInput    json.RawMessage // structured turn input written to turn-input.json ({turn_input}) when non-empty
 	Depth        int
 }
 
@@ -69,7 +71,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		}
 		project = &p
 	}
-	target, how, refused, err := s.turnTarget(tx, pol, t.Executor, t.Runner, t.CwdMode, project)
+	target, how, refused, err := s.turnTarget(tx, pol, t.Executor, t.Runner, t.CwdMode, t.Repo, project)
 	if err != nil {
 		return StartedTurn{}, err
 	}
@@ -96,13 +98,22 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		resume = t.Resume // reused across turns only when the declaration can resume a session (§7.3)
 	}
 	prompt, files := t.Prompt, map[string][]byte{}
-	bs := executors.Spec{RunID: runID, RunDir: runDir, Resume: resume}
+	execHost := s.o.Host
+	if target.Remote {
+		execHost = target.Entry.Host
+	}
+	var repo, checkout, base string
+	if t.CwdMode != "run_dir" {
+		repo, checkout = projects.RemoteRepo(project, t.Repo, execHost)
+		base = t.Base
+	}
+	// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory prepared for it.
+	bs := executors.Spec{RunID: runID, RunDir: runDir, Resume: resume, Item: t.Flow, Repo: repo, Checkout: checkout, Base: base}
+	if len(t.TurnInput) > 0 {
+		files[executors.TurnInputFile] = t.TurnInput
+		bs.TurnInput = true
+	}
 	if target.Remote { // the executor works on its own machine: the run directory is only where APA prepares and collects
-		var repo, checkout, base string
-		if t.CwdMode != "run_dir" {
-			repo, checkout = projects.RemoteRepo(project, target.Entry.Host)
-			base = t.Base
-		}
 		note, guide := agentsmd.RemoteNote(tx, turn.Project, target.CloneRepo(repo, checkout), runDir)
 		prompt = t.RemotePrompt
 		if note != "" {
@@ -116,9 +127,6 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 			files[executors.ReportSchemaFile] = t.ReportSchema
 			bs.ReportSchema = true
 		}
-		// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory its side
-		// prepares, as turns on the APA host share the project's checkout.
-		bs.Item, bs.Repo, bs.Checkout, bs.Base = t.Flow, repo, checkout, base
 	}
 	files["prompt.md"] = []byte(prompt)
 	bs.Prompt = prompt
@@ -133,7 +141,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	} else {
 		dir := runDir
 		if t.CwdMode != "run_dir" && !target.Remote {
-			if wd, _ := projects.WorkDir("project_checkout", project, s.o.Host); wd != "" {
+			if wd, _ := projects.WorkDir("project_checkout", project, t.Repo, s.o.Host); wd != "" {
 				dir = wd // a missing checkout under project_checkout was refused by turnTarget
 			}
 		}
@@ -175,7 +183,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 // can): the same check StartTurn makes before it queues anything. The flow engine reads it, with the policy its step
 // already read, to pass over the executors of a role's pool that cannot take the turn (§7.3).
 func (s *Service) TurnRefusal(tx *store.Tx, pol policy.Policy, executor, runner, cwdMode string, project *domain.Project) (*TurnRefused, error) {
-	_, _, refused, err := s.turnTarget(tx, pol, executor, runner, cwdMode, project)
+	_, _, refused, err := s.turnTarget(tx, pol, executor, runner, cwdMode, "", project)
 	return refused, err
 }
 
@@ -184,7 +192,7 @@ func (s *Service) TurnRefusal(tx *store.Tx, pol policy.Policy, executor, runner,
 // runs: the project's checkout on the APA host, or for an executor on another host a repository or a checkout registered
 // for that host. Only playbook step turns (runner task) cross hosts: a coordinator works through apa (delegating,
 // permits, the ledger) as the owner's own Agent, which an executor elsewhere cannot.
-func (s *Service) turnTarget(tx *store.Tx, pol policy.Policy, executor, runner, cwdMode string, project *domain.Project) (target executors.Target, how launchChoice, refused *TurnRefused, err error) {
+func (s *Service) turnTarget(tx *store.Tx, pol policy.Policy, executor, runner, cwdMode, repo string, project *domain.Project) (target executors.Target, how launchChoice, refused *TurnRefused, err error) {
 	target, err = executors.Resolve(tx, pol, executors.Want{Executor: executor, Source: executors.SourceExplicit, Runner: runner, Host: s.o.Host,
 		CrossHost: runner == executors.RunnerTask})
 	if err != nil {
@@ -215,11 +223,11 @@ func (s *Service) turnTarget(tx *store.Tx, pol policy.Policy, executor, runner, 
 	}
 	if cwdMode == "project_checkout" && how.launch != policy.LaunchWake {
 		if target.Remote {
-			if repo, checkout := projects.RemoteRepo(project, target.Entry.Host); repo == "" && checkout == "" {
+			if r, checkout := projects.RemoteRepo(project, repo, target.Entry.Host); r == "" && checkout == "" {
 				return target, how, &TurnRefused{Reason: RefusedNoCheckout, Detail: domain.T("项目没有登记仓库，执行者 "+target.Entry.ID+" 在 "+target.Entry.Host+" 上准备不了工作目录",
 					"the project registers no repository, so executor "+target.Entry.ID+" cannot prepare a working directory on "+target.Entry.Host)}, nil
 			}
-		} else if _, why := projects.WorkDir(cwdMode, project, s.o.Host); why != "" {
+		} else if _, why := projects.WorkDir(cwdMode, project, repo, s.o.Host); why != "" {
 			return target, how, &TurnRefused{Reason: RefusedNoCheckout, Detail: why}, nil
 		}
 	}
