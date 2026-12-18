@@ -687,9 +687,8 @@ func finishAll(p *Pack, files map[string][]byte, names []string, checkSchema fun
 	return p, nil
 }
 
-// checkReminderRule 校验提醒类规则的专属字段（C.4、C.11）。
-// checkPresets checks automation_presets: unique ids, a title, and pools of executor ids for roles the pack's playbooks
-// declare.
+// checkPresets checks automation_presets: unique ids, a title, and pools of distinct executor ids for roles the pack's
+// playbooks declare.
 func checkPresets(p *Pack) error {
 	roles := PlaybookRoles([]*Pack{p})
 	seen := map[string]bool{}
@@ -709,11 +708,15 @@ func checkPresets(p *Pack) error {
 			if len(pool) == 0 || slices.ContainsFunc(pool, func(id string) bool { return id == "" || hasSpaceOrControl(id) }) {
 				return fmt.Errorf("%s.role_executor.%s: a non-empty list of executor ids is required", where, role)
 			}
+			if len(slices.Compact(slices.Sorted(slices.Values(pool)))) != len(pool) {
+				return fmt.Errorf("%s.role_executor.%s: executor ids must be unique within the pool", where, role)
+			}
 		}
 	}
 	return nil
 }
 
+// checkReminderRule 校验提醒类规则的专属字段（C.4、C.11）。
 func checkReminderRule(r ClockRule) error {
 	where := "clock_rules." + r.ID
 	reminder := r.Type == "follow_up" || r.Type == "stale"

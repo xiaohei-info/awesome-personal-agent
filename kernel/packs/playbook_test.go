@@ -68,6 +68,8 @@ func TestPlaybookLoadChecks(t *testing.T) {
 		{"8 no self reference", one("      - {id: a, subflow: p}\n"), "refers to itself"},
 		{"9 budget within caps", "  - id: p\n    roles: {r: {default_runner: task}}\n    budget: {max_turns: 101}\n    steps:\n      - {id: a, role: r, brief: review}\n", "kernel cap"},
 		{"15 plan_ready only with an expand step", one("      - {id: a, role: r, brief: review, pass: [plan_ready]}\n"), "only for a playbook with an expand step"},
+		{"15 plan_ready gate only with an expand step", one("      - {id: a, gate: plan_ready, on: {pass: done, fail: done}}\n"), "only for a playbook with an expand step"},
+		{"15 plan_ready requires only with an expand step", "  - id: p\n    roles: {r: {default_runner: task}}\n    requires: [plan_ready]\n    steps:\n      - {id: a, role: r, brief: review}\n", "only for a playbook with an expand step"},
 		{"9 parallel within caps", "  - id: p\n    steps:\n      - {id: a, expand: {unit: q, max_parallel: 9}}\n  - id: q\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: b, role: r, brief: review}\n", "kernel cap"},
 	}
 	for _, c := range cases {
@@ -191,6 +193,7 @@ func TestAutomationPresets(t *testing.T) {
 		{"unknown role", "  - {id: ci, title: CI, role_executor: {ghost: [x]}}\n", "is not declared by a playbook"},
 		{"empty pool", "  - {id: ci, title: CI, role_executor: {reviewer: []}}\n", "non-empty list"},
 		{"no title", "  - {id: ci, role_executor: {reviewer: [x]}}\n", "title and role_executor"},
+		{"duplicate executor", "  - {id: ci, title: CI, role_executor: {reviewer: [x, y, x]}}\n", "unique within the pool"},
 		{"duplicate id", "  - {id: ci, title: A, role_executor: {reviewer: [x]}}\n  - {id: ci, title: B, role_executor: {reviewer: [x]}}\n", "must be unique"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

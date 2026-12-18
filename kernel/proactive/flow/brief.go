@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,6 +44,9 @@ const (
 	outcomeRunes   = 1200
 	lastRunes      = 2000
 	briefUnits     = 50 // units not done listed in a brief; the rest are counted
+	draftBudget    = 20000
+	draftBriefs    = 400
+	draftContracts = 1000
 )
 
 // brief assembles a turn's brief deterministically, without a model (§7.3, Appendix C.7). It is the turn item's body:
@@ -56,6 +61,11 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 		line(domain.T("剧本 %s，环节 %s，角色 %s。", "Playbook %s, step %s, role %s."), sp.Playbook, t.Step, t.Role)
 		if sp.ParentFlow != "" {
 			line(domain.T("这是流程 %s 的单元 %s。", "This is unit %s of flow %s."), sp.Unit, sp.ParentFlow)
+		}
+		if us, ok := unitSpecOf(flow); ok { // the unit's own contract and generic fields, whole: a cross-host turn has no other way to them
+			line("%s", domain.T("本单元的范围与契约（规划回合原样写下的）：", "This unit's scope and contract (as the planning turn wrote them):"))
+			b.WriteString(unitFields("  ", PlanUnit{ID: us.ID, Repo: us.Repo, Inputs: us.Inputs, Outputs: us.Outputs, Scope: us.Scope,
+				Claims: us.Claims, Contract: us.Contract}, us.FixOf, 0))
 		}
 		switch {
 		case sp.Integration != "" && sp.Origin == OriginUnit:
@@ -199,6 +209,8 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 		if err := handlesText(tx, &b, sp.Budget, units, t.Handles); err != nil {
 			return "", nil, err
 		}
+	} else if p != nil && p.Draft != nil { // reviewed and confirmed before it is laid out: the units live only in the blob
+		draftText(&b, *p.Draft, s.planUnits(p.Draft.Blob))
 	}
 	if sp.Train != nil {
 		line(domain.T("\n这一班发版的成员（%s）：%s", "\nMembers of this release (%s): %s"), sp.Train.Reason, strings.Join(sp.Train.Members, ", "))
@@ -249,6 +261,70 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 		b.WriteString("\n" + sum + "\n")
 	}
 	return b.String(), delivered, nil
+}
+
+// draftText lists a plan draft not laid out yet: each unit with its brief and contract cut short, within draftBudget
+// characters; the units that do not fit are counted.
+func draftText(b *strings.Builder, d PlanDraft, units []PlanUnit) {
+	fmt.Fprintf(b, domain.T("\n计划草稿（回合 %s 在环节 %s 交的，还没有展开成单元），%d 个单元：\n", "\nPlan draft (reported by turn %s at step %s, not laid out as units yet), %d units:\n"),
+		d.Turn, d.Step, d.Units)
+	if len(units) == 0 {
+		b.WriteString(domain.T("- 草稿内容读不出来\n", "- the draft cannot be read\n"))
+		return
+	}
+	left := draftBudget
+	for i, u := range units {
+		entry := fmt.Sprintf("- %s「%s」\n", oneLine(u.ID), oneLine(u.Title))
+		if len(u.Deps) > 0 {
+			entry += "  deps: " + oneLine(strings.Join(u.Deps, ", ")) + "\n"
+		}
+		if u.Brief != "" {
+			entry += "  brief: " + clip(oneLine(u.Brief), draftBriefs) + "\n"
+		}
+		entry += unitFields("  ", u, nil, draftContracts)
+		if n := utf8.RuneCountInString(entry); n > left {
+			fmt.Fprintf(b, domain.T("- 另有 %d 个单元没有列出（超过说明的篇幅）\n", "- %d more units are not listed (past the brief's length)\n"), len(units)-i)
+			return
+		} else {
+			left -= n
+		}
+		b.WriteString(entry)
+	}
+}
+
+// unitFields renders a unit's generic fields and its contract as the planning turn wrote them, one per line after
+// indent, made safe as material (§14.10). The contract is compacted and cut at contractRunes characters (0: whole).
+func unitFields(indent string, u PlanUnit, fixOf []string, contractRunes int) string {
+	var b strings.Builder
+	list := func(name string, vs []string) {
+		if len(vs) > 0 {
+			b.WriteString(indent + name + ": " + oneLine(strings.Join(vs, ", ")) + "\n")
+		}
+	}
+	if u.Repo != "" {
+		b.WriteString(indent + "repo: " + oneLine(u.Repo) + "\n")
+	}
+	list("scope", u.Scope)
+	list("inputs", u.Inputs)
+	list("outputs", u.Outputs)
+	claims := make([]string, len(u.Claims))
+	for i, c := range u.Claims {
+		claims[i] = c.Kind + ":" + c.ID
+	}
+	list("claims", claims)
+	list("fix_of", fixOf)
+	if c := bytes.TrimSpace(u.Contract); len(c) > 0 {
+		var compact bytes.Buffer
+		if json.Compact(&compact, c) == nil {
+			c = compact.Bytes()
+		}
+		text := string(c)
+		if contractRunes > 0 {
+			text = clip(text, contractRunes)
+		}
+		b.WriteString(indent + "contract: " + inject.Defuse(text) + "\n")
+	}
+	return b.String()
 }
 
 // Focus text bounds: a turn's focus material is a few lines that steer the step, never the whole document.
