@@ -721,3 +721,41 @@ playbooks:
 		})
 	}
 }
+
+// Load checks 10 and 13 for an expand step (§7.3): one per playbook, a contract kind with a schema, checks that parse
+// and read only the plan and the pack's material kinds; a material kind's schema stays in the kernel subset.
+func TestExpandContractAndChecks(t *testing.T) {
+	head := v2Head + `material_kinds:
+  - {name: unit_contract, write_policy: direct, schema: {type: object, required: [objective], properties: {objective: {type: string}, command: {type: string}}}}
+  - {name: acceptance_doc, write_policy: direct}
+playbooks:
+`
+	pb := func(expand string) string {
+		return "  - id: p\n    steps:\n      - {id: units, expand: {unit: q, " + expand + "}}\n" +
+			"  - id: q\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: b, role: r, brief: review}\n"
+	}
+	good := pb(`contract: unit_contract, checks: ["covers(acceptance_doc:$.flows[].id, plan:$.units[].claims[kind=flow].id)", "unique(plan:$.units[].outputs[])"]`)
+	if got := validate(t, head+good, briefs); got != "" {
+		t.Fatalf("valid expand rejected: %s", got)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"10 contract kind without a schema", pb("contract: acceptance_doc"), "with a schema"},
+		{"10 contract kind not declared", pb("contract: ghost"), "with a schema"},
+		{"10 one expand step", "  - id: p\n    steps:\n      - {id: a, expand: {unit: q}}\n      - {id: b, expand: {unit: q}}\n" +
+			"  - id: q\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: b, role: r, brief: review}\n", "at most one expand step"},
+		{"13 not a predicate", pb(`checks: ["exists(plan:$.units[].id)"]`), "expand.checks"},
+		{"13 path into contract", pb(`checks: ["unique(plan:$.units[].contract)"]`), "contract"},
+		{"13 undeclared source", pb(`checks: ["unique(design_doc:$.ids[])"]`), "undeclared source"},
+		{"13 unit source on a parent step", pb(`checks: ["unique(unit:$.outputs[])"]`), "unit playbooks"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := validate(t, head+c.body, briefs); got == "" || !strings.Contains(got, c.want) {
+				t.Errorf("error %q, want it to contain %q", got, c.want)
+			}
+		})
+	}
+	bad := v2Head + "material_kinds:\n  - {name: k, write_policy: direct, schema: {type: object, pattern: x}}\n"
+	if got := validate(t, bad, briefs); !strings.Contains(got, "material_kinds.k.schema") {
+		t.Errorf("schema outside the subset: %q", got)
+	}
+}

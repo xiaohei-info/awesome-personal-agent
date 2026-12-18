@@ -79,6 +79,8 @@ type decider struct {
 	revoked map[string]bool
 	// draft is the plan a turn reported in this step: the facts do not hold it as the draft yet.
 	draft []PlanUnit
+	// amended are the plan's units after a revision applied in this step: the facts still show them before it.
+	amended []UnitFact
 }
 
 func (d *decider) st() *State { return &d.s.State }
@@ -230,12 +232,16 @@ func (d *decider) reported(sig Signal) {
 	} else {
 		st.Idle++
 	}
+	var open map[string]bool
+	if res.PlanDelta != nil { // a fix unit fixes a finding open before this turn's findings count (§7.3)
+		open = d.openFindings()
+	}
 	if fps := d.fingerprints(t.Step, res.Findings); len(fps) > 0 {
 		d.handBack(domain.AskFlowNotConverging, map[string]string{"fingerprints": strings.Join(fps, ",")})
 		return
 	}
 	if d.playbook() {
-		d.pbReported(t, res)
+		d.pbReported(t, res, open)
 		return
 	}
 	switch res.Conclusion {
@@ -694,6 +700,10 @@ func (d *decider) answered(sig Signal) {
 	}
 	st.Asked = nil
 	choice, text := sig.Detail["choice"], sig.Detail["text"]
+	if q.Code == domain.AskFlowPlanChange {
+		d.planChangeAnswered(q, choice, text, sig.Ev)
+		return
+	}
 	d.newGen("answered")
 	d.phase = domain.PhaseOpen
 	if q.Origin != FromHandBack {
@@ -838,6 +848,7 @@ func (d *decider) guarantee() {
 	if d.paused() || d.phase == domain.PhaseReview {
 		return
 	}
+	d.askPlanChange()
 	// C5: permits asked during the turn become the flow's question once the turn is over; one question at a time.
 	if !d.inFlight() {
 		for _, p := range d.in.Facts.AskedPermits {

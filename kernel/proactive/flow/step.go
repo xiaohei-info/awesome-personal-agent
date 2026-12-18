@@ -257,6 +257,10 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 			if err := s.materialize(c, it, out.Spec, a, units); err != nil {
 				return err
 			}
+		case ActAmend:
+			if err := s.applyDelta(c, it, out.Spec, a, facts.Repos, units); err != nil {
+				return err
+			}
 		case ActExpand:
 			if err := s.startUnit(c, it, &out.Spec, a, units); err != nil {
 				return err

@@ -253,6 +253,12 @@ func (s *Service) signal(tx *store.Tx, e domain.Event, memo map[string]string) (
 	case domain.EvFlowUpdated:
 		sig.Kind, sig.Ref, sig.Detail = SigOwnerEdit, str("turn"), map[string]string{"field": str("field")}
 		return e.Object, sig, true, nil
+	case domain.EvFlowPlanAmended: // flow.amend applied a revision: the expand step starts what is ready now
+		if e.Actor.Principal == Principal {
+			return "", sig, false, nil // the engine's own revision, applied in its step
+		}
+		sig.Kind = SigScan
+		return e.Object, sig, true, nil
 	case domain.EvRunFinished, domain.EvRunStopped:
 		it, err := items.Get(tx, e.Object)
 		if err != nil || it.Kind != domain.KindFlowTurn {

@@ -49,3 +49,4 @@ __pycache__/
 .venv/
 
 # 本地构建产物
+/plugins/apa-verify/apa-verify

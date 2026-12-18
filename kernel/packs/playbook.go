@@ -86,10 +86,24 @@ type EachObligation struct {
 	As   string `yaml:"as" json:"as"`
 }
 
-// Expand starts one unit subflow of playbook Unit per planned unit, at most MaxParallel at a time.
+// Expand starts one unit subflow of playbook Unit per planned unit, at most MaxParallel at a time. Contract names a
+// material kind of the pack with a schema: every unit's contract is checked against it. Checks are the integrity
+// predicates (unique, refs, covers) the plan must hold when it is reported, materialized and amended (§7.3).
 type Expand struct {
-	Unit        string `yaml:"unit" json:"unit"`
-	MaxParallel int    `yaml:"max_parallel" json:"max_parallel,omitempty"`
+	Unit        string   `yaml:"unit" json:"unit"`
+	MaxParallel int      `yaml:"max_parallel" json:"max_parallel,omitempty"`
+	Contract    string   `yaml:"contract" json:"contract,omitempty"`
+	Checks      []string `yaml:"checks" json:"checks,omitempty"`
+}
+
+// ExpandStep is the playbook's expand step (load check 10: at most one).
+func (p *Playbook) ExpandStep() (Step, bool) {
+	for _, s := range p.Steps {
+		if s.Expand != nil {
+			return s, true
+		}
+	}
+	return Step{}, false
 }
 
 // Step kinds.
@@ -395,10 +409,16 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook, oblScope in
 			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, fact_seen:<type>, artifact_valid:<kind>)", where, g)
 		}
 	}
+	expands := 0
 	ids := map[string]bool{}
 	produced := map[string]bool{}
 	oblSteps := map[string]bool{}
 	for _, s := range pb.Steps { // 1
+		if s.Expand != nil {
+			if expands++; expands > 1 { // 10
+				return fmt.Errorf("%s: at most one expand step", where)
+			}
+		}
 		if s.ID == "" || s.ID == TargetDone {
 			return fmt.Errorf("%s: step id %q is empty or reserved (done)", where, s.ID)
 		}
@@ -593,6 +613,22 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 		}
 		if byID[s.Expand.Unit] == nil { // 8
 			return fmt.Errorf("expand.unit: playbook %q is not in this pack", s.Expand.Unit)
+		}
+		if c := s.Expand.Contract; c != "" && !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == c && m.Schema != nil }) { // 10
+			return fmt.Errorf("expand.contract: %q is not a material kind this pack declares with a schema", c)
+		}
+		scope := integrity.Scope{AllowPlan: true, MaterialKinds: map[string]bool{}}
+		for _, m := range p.MaterialKinds {
+			scope.MaterialKinds[m.Name] = true
+		}
+		for _, raw := range s.Expand.Checks { // 13
+			pred, err := integrity.ParsePredicate(raw)
+			if err == nil {
+				err = integrity.ValidatePredicate(pred, scope)
+			}
+			if err != nil {
+				return fmt.Errorf("expand.checks: %w", err)
+			}
 		}
 	case StepKindSubflow:
 		if byID[s.Subflow] == nil { // 8

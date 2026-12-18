@@ -277,11 +277,24 @@ type Handoff struct {
 	Rollback    string   `json:"rollback,omitempty"`
 }
 
-// PlanState is spec.flow.state.plan (§7.3): the plan's revision (0 until it is materialized) and the draft a planning
-// turn reported, kept in a blob until the expand step materializes it.
+// PlanState is spec.flow.state.plan (§7.3): the plan's revision (0 until it is materialized), the draft a planning
+// turn reported, kept in a blob until the expand step materializes it, and a revision that changes the flow's scope
+// waiting for the owner (flow_plan_change).
 type PlanState struct {
-	Rev   int        `json:"rev"`
-	Draft *PlanDraft `json:"draft,omitempty"`
+	Rev    int         `json:"rev"`
+	Draft  *PlanDraft  `json:"draft,omitempty"`
+	Change *PlanChange `json:"change,omitempty"`
+}
+
+// PlanChange is a plan revision that changes the flow's scope, submitted by someone other than the owner: its ops in a
+// blob, the revision it was made against, who submitted it, a summary of its ops and the open blocking findings its
+// fix units fix as they were when it was checked (§7.3, Q2 = B).
+type PlanChange struct {
+	Blob    string   `json:"blob"`
+	BaseRev int      `json:"base_rev"`
+	By      string   `json:"by,omitempty"`
+	Ops     string   `json:"ops"`
+	Open    []string `json:"open,omitempty"`
 }
 
 // PlanDraft is a reported plan not yet materialized: its blob, digest and unit count, and the turn and step that
@@ -307,6 +320,7 @@ const (
 const (
 	DroppedUpstream  = "upstream_not_done"
 	DroppedFlowEnded = "flow_ended"
+	DroppedAbandoned = "abandoned" // a plan revision abandoned it (abandon_unit)
 )
 
 // UnitSpec is spec.unit of a plan unit (kind flow_unit), written by the flow engine only (§7.3). Its title is the
@@ -320,7 +334,6 @@ type UnitSpec struct {
 	Outputs  []string        `json:"outputs,omitempty"`
 	Scope    []string        `json:"scope,omitempty"`
 	Claims   []Claim         `json:"claims,omitempty"`
-	FixOf    []string        `json:"fix_of,omitempty"`
 	Contract json.RawMessage `json:"contract,omitempty"`
 	Held     bool            `json:"held,omitempty"`
 	Seq      int             `json:"seq"`
@@ -328,6 +341,10 @@ type UnitSpec struct {
 	Weight   int             `json:"weight"`
 	Depth    int             `json:"depth"`
 	Dropped  string          `json:"dropped,omitempty"`
+	// FixOf are the blocking findings a fix unit fixes; Satisfies, on an abandoned unit, lets the units that depend on it
+	// start as if it were done.
+	FixOf     []string `json:"fix_of,omitempty"`
+	Satisfies bool     `json:"satisfies,omitempty"`
 }
 
 // Claim is one acceptance item a unit claims (kind flow, action, requirement or registry).
@@ -461,6 +478,7 @@ const (
 	FromDecision = "decision"  // a turn concluded decide and the class asks the owner
 	FromPermit   = "permit"    // flow permit returned asked
 	FromHandBack = "hand_back" // the kernel hands the flow back
+	FromPlan     = "plan"      // a plan revision that changes the flow's scope waits for the owner (flow_plan_change)
 )
 
 // Pending is a question for the owner on the flow item.
@@ -524,6 +542,8 @@ type Result struct {
 	// Artifacts are structured artifacts submitted by a turn (G3, §7.3): up to MaxArtifacts items, each carrying kind
 	// and either content or revision on input; flow.report validates and commits them, keeping metadata and blob ref.
 	Artifacts []Artifact `json:"artifacts,omitempty"`
+	// PlanDelta is a revision of the flow's plan (§7.3): its ops kept in a blob by flow.report.
+	PlanDelta *PlanDelta `json:"plan_delta,omitempty"`
 	// Obligations are per-obligation answers submitted by a turn (N3, §7.3): counted against MaxAttachBytes;
 	// flow.report validates unknown ids, stores raw answers in a blob (ObligationsBlob), clears Obligations, and
 	// writes the deterministic ObligationsVerdict.
@@ -664,6 +684,30 @@ type ObligationsVerdict struct {
 	Examples []string `json:"examples,omitempty"`
 }
 
+// PlanDelta is a plan revision: the revision it is made against, its ops (at most MaxDeltaOps) and why. In a turn result,
+// once recorded, the ops are in a blob (Blob, Digest, Bytes in their place).
+type PlanDelta struct {
+	BaseRev int      `json:"base_rev"`
+	Ops     []PlanOp `json:"ops,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	Blob    string   `json:"blob,omitempty"`
+	Digest  string   `json:"digest,omitempty"`
+	Bytes   int      `json:"bytes,omitempty"`
+}
+
+// PlanOp is one op of a plan revision (§7.3), a closed set: add_unit (the unit's fields, purpose fix or scope, fix_of
+// for a fix), add_dep (from, to), abandon_unit (unit, satisfies_dependents) and hold_unit (unit, held).
+type PlanOp struct {
+	Op string `json:"op"`
+	PlanUnit
+	Purpose   string   `json:"purpose,omitempty"`
+	FixOf     []string `json:"fix_of,omitempty"`
+	From      string   `json:"from,omitempty"`
+	To        string   `json:"to,omitempty"`
+	Unit      string   `json:"unit,omitempty"`
+	Satisfies bool     `json:"satisfies_dependents,omitempty"`
+}
+
 // ---- signals ----
 
 // SignalKind is what happened to a flow.
@@ -729,6 +773,7 @@ const (
 	ActMaterialize  ActionKind = "materialize"   // create the plan's units and their dependencies (flow.plan_set)
 	ActExpand       ActionKind = "expand"        // start one unit (its subflow), or the child of a subflow step
 	ActSkip         ActionKind = "skip"          // drop a unit that will not run: a unit it depends on did not get done
+	ActAmend        ActionKind = "amend"         // apply a plan revision (flow.plan_amended)
 )
 
 // Action is one thing a step does. Key is <flow>:<gen>:<seq>:<kind>[:<i>], recorded on the event it writes.
@@ -751,6 +796,9 @@ type Action struct {
 	Unit     string            `json:"unit,omitempty"`     // expand, skip: the unit id
 	// Units are what materialize creates (laid out: seq, weight, depth); not kept anywhere, the blob holds the plan.
 	Units []LaidUnit `json:"-"`
+	// Ops and After are what amend applies: the revision's ops and the plan's units once applied.
+	Ops   []PlanOp   `json:"-"`
+	After []UnitFact `json:"-"`
 }
 
 // ---- decision input and output ----
@@ -810,6 +858,10 @@ type Facts struct {
 	Release   *domain.Phase
 	Materials map[string]MaterialFact
 	WaitTurn  *Result
+	// Rules are what a plan is checked against besides its structure (read when a plan or a revision is to be checked);
+	// Change the ops of the revision waiting for the owner (state.plan.change).
+	Rules  PlanRules
+	Change []PlanOp
 }
 
 // MaterialFact is the current ledger state of an awaited artifact revision (WaitMaterial, G3).
@@ -826,11 +878,18 @@ type UnitFact struct {
 	Item   string
 	Title  string
 	State  string
+	Phase  domain.Phase
 	Parked bool
 	Held   bool
 	Seq    int
 	Weight int
 	Deps   []string
+	// The generic fields the integrity checks read (§7.3); Satisfies on an abandoned unit.
+	Repo                   string
+	Inputs, Outputs, Scope []string
+	Claims                 []Claim
+	FixOf                  []string
+	Satisfies              bool
 }
 
 // TurnFact is the current turn item.
@@ -838,8 +897,10 @@ type TurnFact struct {
 	ID     string
 	Phase  domain.Phase
 	Result *Result
-	// Plan is the result's plan read from its blob (nil when the result has none; empty when the blob is missing).
-	Plan []PlanUnit
+	// Plan is the result's plan read from its blob (nil when the result has none; empty when the blob is missing);
+	// Delta the ops of its plan revision, read the same way.
+	Plan  []PlanUnit
+	Delta []PlanOp
 }
 
 // Child is one child task: a delegated item under the flow or one of its turns.
