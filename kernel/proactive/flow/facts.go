@@ -41,6 +41,9 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 			if res != nil && res.Plan != nil {
 				f.Turn.Plan = s.planUnits(res.Plan.Blob)
 			}
+			if res != nil && res.PlanDelta != nil && res.PlanDelta.Blob != "" {
+				f.Turn.Delta = s.deltaOps(res.PlanDelta.Blob)
+			}
 		}
 	}
 	var err error
@@ -118,6 +121,15 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 		}
 	} else if p != nil && p.Draft != nil {
 		f.Draft = s.planUnits(p.Draft.Blob)
+	}
+	if p := sp.State.Plan; p != nil && p.Change != nil {
+		f.Change = s.deltaOps(p.Change.Blob)
+	}
+	// The rules read materials: only when a plan or a revision is to be checked in this step.
+	if t := f.Turn; t != nil && (t.Plan != nil || t.Delta != nil) || f.Draft != nil || f.Change != nil {
+		if f.Rules, err = s.planRules(tx, it, sp); err != nil {
+			return err
+		}
 	}
 	if w := sp.State.Wait; w != nil && w.Kind == WaitUnits && len(w.Children) > 0 {
 		ph := domain.PhaseDropped // a child that vanished counts as dropped

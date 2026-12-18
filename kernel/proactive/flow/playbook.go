@@ -312,7 +312,7 @@ func sourceChange(detail map[string]string) *Change {
 }
 
 // pbReported applies a turn conclusion of a playbook flow (table B, playbook column).
-func (d *decider) pbReported(t *Turn, res *Result) {
+func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 	st, pb := d.st(), d.s.Graph
 	step, _, _ := pb.Step(t.Step)
 	if res.Change != nil {
@@ -366,6 +366,9 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 		if res.Plan != nil && !d.takePlan(t, res.Plan) {
 			return
 		}
+		if res.PlanDelta != nil && !d.takeDelta(t, res.PlanDelta, open) {
+			return
+		}
 		if len(proposed) > 0 {
 			d.setWait(&WaitState{Kind: WaitMaterial, Since: d.in.Now, Ref: proposed[0].Material, Materials: proposed, Turn: t.ID})
 			d.checkMaterial()
@@ -375,6 +378,9 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 		return
 	}
 	if res.Plan != nil && !d.takePlan(t, res.Plan) { // a plan that cannot run is planned again at once
+		return
+	}
+	if res.PlanDelta != nil && !d.takeDelta(t, res.PlanDelta, open) { // so is a revision that cannot apply
 		return
 	}
 	d.pbConclude(t.ID, step, res)

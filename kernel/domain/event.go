@@ -147,6 +147,9 @@ const (
 	EvFlowMigrated     = "flow.migrated"
 	// EvFlowPlanSet records a plan materialized as plan units (§7.3): payload rev, units, edges, blob, digest.
 	EvFlowPlanSet = "flow.plan_set"
+	// EvFlowPlanAmended records a plan revision (§7.3): payload rev, base_rev, via (owner | work), by, ops (summary),
+	// delta_blob, decision (the flow_plan_change question answered, when the owner applied one).
+	EvFlowPlanAmended = "flow.plan_amended"
 	// Effect permits (§7.2, W29): the object is the flow item; payload permit, effect, subject, version, via.
 	EvPermitGranted = "permit.granted"
 	EvPermitAsked   = "permit.asked"
@@ -193,7 +196,7 @@ var RegisteredEventTypes = []string{
 	EvRunStopped, EvRunSteered, EvRunSteerDelivered, EvRunReattached,
 	EvFlowStarted, EvFlowTurnStarted, EvFlowTurnReported, EvFlowTurnEnded, EvFlowWaiting, EvFlowHandedBack, EvFlowViolation,
 	EvFlowFinished, EvFlowPaused, EvFlowResumed, EvFlowStopped, EvFlowUpdated, EvFlowTimerFired, EvFlowMigrated,
-	EvFlowPlanSet,
+	EvFlowPlanSet, EvFlowPlanAmended,
 	EvDecisionRouted,
 	EvPermitGranted, EvPermitAsked, EvPermitDenied, EvPermitUsed, EvPermitRevoked,
 	EvSourceTargetQuarantined, EvSourceTargetRestored, EvProposalSuppressed,

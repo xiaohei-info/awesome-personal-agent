@@ -1,0 +1,676 @@
+package flow
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/integrity"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+)
+
+// Plan revisions (N1, §7.3): a materialized plan changes only by appending and abandoning, in batches checked whole.
+// add_unit, add_dep, abandon_unit and hold_unit are the only ops; done units never change. A batch made only of fixes
+// (fix units for open blocking findings, and dependencies from them to parked units) applies at once; a batch that
+// changes the flow's scope applies at once when the owner submits it, otherwise it becomes the person-only question
+// flow_plan_change and applies only when the owner answers apply (Q2 = B). Revisions never read the autonomy policy
+// and are never recorded as decided for the owner.
+
+// Plan revision ops and add_unit purposes.
+const (
+	OpAddUnit    = "add_unit"
+	OpAddDep     = "add_dep"
+	OpAbandon    = "abandon_unit"
+	OpHold       = "hold_unit"
+	PurposeFix   = "fix"
+	PurposeScope = "scope"
+	MaxDeltaOps  = 50
+	// MaxDeltaReason is the rune limit of a revision's reason.
+	MaxDeltaReason = 500
+)
+
+// How a revision was applied (flow.plan_amended via).
+const (
+	ViaOwner = "owner"
+	ViaWork  = "work"
+)
+
+// Exit-code-6 reasons of flow.amend and the brief marks of a revision the owner did not apply.
+const (
+	ReasonPlanRevChanged = "plan_rev_changed"
+	ReasonAmendInvalid   = "amend_invalid"
+	ChoiceApply          = "apply"
+	ChoiceDecline        = "decline"
+	MarkPlanStale        = "plan_stale"
+	MarkPlanDeclined     = "plan_declined"
+)
+
+// Codes of plan_invalid findings a revision adds.
+const (
+	planOp       = "op"
+	planFix      = "fix_of"
+	planContract = "contract"
+	planRev      = ReasonPlanRevChanged
+)
+
+// PlanRules are what a plan is checked against besides its structure (§7.3): the schema of the expand step's contract
+// kind, the step's integrity checks and the material documents they read (by kind).
+type PlanRules struct {
+	Contract map[string]any
+	Checks   []integrity.Predicate
+	Sources  map[string]any
+}
+
+// check runs the contract schema on the units fresh brings (a new plan, or the units a revision adds) and the closed
+// integrity checks (closure, scopes, the step's predicates) on units, the plan as it would be. At most maxPlanFinding.
+func (r PlanRules) check(units []UnitFact, fresh []PlanUnit) []string {
+	var out []string
+	if r.Contract != nil {
+		for _, u := range fresh {
+			var v any
+			if len(u.Contract) > 0 && json.Unmarshal(u.Contract, &v) != nil {
+				out = append(out, planFinding(planContract, u.ID, "the contract is not JSON"))
+			} else if err := jsonschema.Validate(r.Contract, v, "contract"); err != nil {
+				out = append(out, planFinding(planContract, u.ID, err.Error()))
+			}
+			if len(out) >= maxPlanFinding {
+				return out
+			}
+		}
+	}
+	for _, v := range integrity.CheckPlan(n2(units), r.Checks, r.Sources) {
+		if len(out) >= maxPlanFinding {
+			break
+		}
+		detail := v.Detail
+		if v.Check != "" {
+			detail = v.Check + ": " + detail
+		}
+		out = append(out, planFinding(v.Code, v.Unit, detail))
+	}
+	return out
+}
+
+// factOf is a reported unit as a pending unit fact, its repo resolved to the project's (omitted: the first): the
+// integrity checks compare repos, so the projection never sees the unit as written.
+func factOf(u PlanUnit, repos []string) UnitFact {
+	repo, _ := unitRepo(u.Repo, repos)
+	return UnitFact{ID: u.ID, Title: u.Title, State: UnitPending, Held: u.Held, Deps: u.Deps, Repo: repo, Inputs: u.Inputs, Outputs: u.Outputs,
+		Scope: u.Scope, Claims: u.Claims}
+}
+
+// planOf is units as a plan, for the structural check.
+func planOf(units []UnitFact) []PlanUnit {
+	out := make([]PlanUnit, len(units))
+	for i, u := range units {
+		out[i] = PlanUnit{ID: u.ID, Title: u.Title, Repo: u.Repo, Deps: u.Deps, Inputs: u.Inputs, Outputs: u.Outputs, Scope: u.Scope, Claims: u.Claims, Held: u.Held}
+	}
+	return out
+}
+
+// n2 projects units for the integrity checks. A running unit is running whatever its phase (open, waiting, parked,
+// needs_input); a dropped unit is abandoned (satisfying its dependents only when abandoned so), a skipped one skipped.
+func n2(units []UnitFact) []integrity.Unit {
+	out := make([]integrity.Unit, len(units))
+	for i, u := range units {
+		st := integrity.StatusAbandoned
+		switch u.State {
+		case UnitPending:
+			st = integrity.StatusPending
+		case UnitRunning:
+			st = integrity.StatusRunning
+		case UnitDone:
+			st = integrity.StatusDone
+		case UnitSkipped:
+			st = integrity.StatusSkipped
+		}
+		cs := make([]integrity.Claim, len(u.Claims))
+		for k, c := range u.Claims {
+			cs[k] = integrity.Claim{Kind: c.Kind, ID: c.ID}
+		}
+		out[i] = integrity.Unit{ID: u.ID, Repo: u.Repo, Deps: u.Deps, Inputs: u.Inputs, Outputs: u.Outputs, Scope: u.Scope, Claims: cs, FixOf: u.FixOf,
+			Status: st, Satisfies: u.Satisfies}
+	}
+	return out
+}
+
+// checkOps checks a revision's shape (exit code 6 on a command, result_invalid on a turn result): at most MaxDeltaOps
+// known ops, a reason of at most MaxDeltaReason runes, required when there is no op.
+func checkOps(ops []PlanOp, reason string) string {
+	switch {
+	case len(ops) > MaxDeltaOps:
+		return fmt.Sprintf("at most %d ops", MaxDeltaOps)
+	case utf8.RuneCountInString(reason) > MaxDeltaReason:
+		return fmt.Sprintf("reason is longer than %d characters", MaxDeltaReason)
+	case len(ops) == 0 && blank(reason):
+		return "a revision without ops needs a reason"
+	}
+	for _, op := range ops {
+		if !slices.Contains([]string{OpAddUnit, OpAddDep, OpAbandon, OpHold}, op.Op) {
+			return "op " + strconv.Quote(op.Op) + " is not add_unit, add_dep, abandon_unit or hold_unit"
+		}
+	}
+	return ""
+}
+
+// checkDelta applies a revision's ops to the plan's units in memory and checks the result whole: each op's own rule,
+// then the plan's structure and its integrity rules. open are the flow's open blocking findings (what a fix unit may
+// fix). It returns the units as they would be, the findings (none when the revision holds) and whether it changes the
+// flow's scope (anything but fix units and dependencies from them to parked units).
+func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]bool, rules PlanRules) (after []UnitFact, bad []string, scope bool) {
+	add := func(code, unit, detail string) { bad = append(bad, planFinding(code, unit, detail)) }
+	after = slices.Clone(units)
+	at := make(map[string]int, len(units))
+	seq := 0
+	for i, u := range units {
+		at[u.ID] = i
+		seq = max(seq, u.Seq)
+	}
+	existing := func(id string) (int, bool) { i, ok := at[id]; return i, ok && i < len(units) }
+	fixes := map[string]bool{} // fix units this revision adds
+	var fresh []PlanUnit
+	for _, op := range ops {
+		switch op.Op {
+		case OpAddUnit:
+			switch op.Purpose {
+			case PurposeFix:
+				fixes[op.ID] = true
+				if len(op.FixOf) == 0 {
+					add(planFix, op.ID, "a fix unit names the open blocking findings it fixes in fix_of")
+				}
+				for _, f := range op.FixOf {
+					if !open[f] {
+						add(planFix, op.ID, strconv.Quote(f)+" is not an open blocking finding of the flow")
+					}
+				}
+			case PurposeScope:
+				scope = true
+				if len(op.FixOf) > 0 {
+					add(planFix, op.ID, "only a fix unit has fix_of")
+				}
+			default:
+				add(planOp, op.ID, "purpose must be fix or scope")
+			}
+			seq++
+			f := factOf(op.PlanUnit, repos)
+			f.Seq, f.FixOf = seq, op.FixOf
+			if _, dup := at[op.ID]; !dup {
+				at[op.ID] = len(after)
+			}
+			after = append(after, f)
+			fresh = append(fresh, op.PlanUnit)
+		case OpAddDep:
+			j, ok := at[op.To]
+			_, from := at[op.From]
+			switch {
+			case !ok || !from:
+				add(planDep, op.To, "add_dep names a unit the plan does not have")
+			case after[j].State == UnitDone:
+				add(planDep, op.To, "a done unit takes no new dependency")
+			case slices.Contains(after[j].Deps, op.From):
+				add(planDep, op.To, "already depends on "+strconv.Quote(op.From))
+			default:
+				after[j].Deps = append(slices.Clone(after[j].Deps), op.From)
+			}
+			if !(fixes[op.From] && ok && after[j].Parked) {
+				scope = true
+			}
+		case OpAbandon:
+			scope = true
+			j, ok := existing(op.Unit)
+			switch {
+			case !ok:
+				add(planOp, op.Unit, "abandon_unit names a unit the plan does not have")
+			case after[j].State == UnitPending, after[j].State == UnitSkipped, after[j].State == UnitRunning && after[j].Phase == domain.PhaseNeedsInput:
+				after[j].State, after[j].Satisfies = UnitDropped, op.Satisfies
+			default:
+				add(planOp, op.Unit, "only a pending, skipped or handed-back unit is abandoned; the owner stops a running one first")
+			}
+		case OpHold:
+			scope = true
+			j, ok := existing(op.Unit)
+			if !ok || after[j].State != UnitPending {
+				add(planOp, op.Unit, "only a pending unit is held or released")
+			} else {
+				after[j].Held = op.Held
+			}
+		default:
+			add(planOp, "-", "op must be add_unit, add_dep, abandon_unit or hold_unit")
+		}
+		if len(bad) >= maxPlanFinding {
+			return after, bad[:maxPlanFinding], scope
+		}
+	}
+	if len(bad) > 0 {
+		return after, bad, scope
+	}
+	if bad = checkPlan(planOf(after), repos); len(bad) > 0 {
+		return after, bad, scope
+	}
+	return after, rules.check(after, fresh), scope
+}
+
+// opsSummary is a short summary of a revision's ops, for the question and the event.
+func opsSummary(ops []PlanOp) string {
+	parts := make([]string, 0, len(ops))
+	for _, op := range ops {
+		switch op.Op {
+		case OpAddUnit:
+			parts = append(parts, op.Op+":"+op.ID+"("+op.Purpose+")")
+		case OpAddDep:
+			parts = append(parts, op.Op+":"+op.From+">"+op.To)
+		case OpHold:
+			parts = append(parts, op.Op+":"+op.Unit+"="+strconv.FormatBool(op.Held))
+		default:
+			parts = append(parts, op.Op+":"+op.Unit)
+		}
+	}
+	return clipJSON(strings.Join(parts, ", "), 500)
+}
+
+// ---- the flow engine's side (pure) ----
+
+// openFindings are the flow's open blocking findings (fingerprint keys <step>/<finding id>): what a fix unit may fix.
+func (d *decider) openFindings() map[string]bool {
+	out := map[string]bool{}
+	for k, f := range d.st().Fingerprints {
+		if f.Open {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// units are the plan's units as this step sees them: as read, or as a revision applied in this step left them.
+func (d *decider) units() []UnitFact {
+	if d.amended != nil {
+		return slices.Clone(d.amended)
+	}
+	return slices.Clone(d.in.Facts.Units)
+}
+
+// takeDelta takes the plan revision a turn reported (open: the flow's open blocking findings before this turn's
+// findings counted): a fix-only revision applies at once (via work); one that changes the scope waits for the owner
+// (state.plan.change, asked by the guarantee). A revision that cannot apply sends the step back; ok is false then.
+func (d *decider) takeDelta(t *Turn, pd *PlanDelta, open map[string]bool) bool {
+	st := d.st()
+	ops := d.in.Facts.Turn.Delta
+	switch {
+	case !d.planned():
+		d.rework(t.Step, []string{planFinding(planMissing, "", "the flow has no plan to revise")})
+		return false
+	case pd.BaseRev != st.Plan.Rev || st.Plan.Change != nil:
+		d.rework(t.Step, []string{planFinding(planRev, "", fmt.Sprintf("base_rev is %d, the plan is at revision %d or has a revision waiting for the owner; revise it again", pd.BaseRev, st.Plan.Rev))})
+		return false
+	case pd.Blob == "":
+		return true // no ops: nothing to apply
+	case len(ops) == 0:
+		d.rework(t.Step, []string{planFinding(planMissing, "", "the revision's blob could not be read; report it again")})
+		return false
+	}
+	after, bad, scope := checkDelta(ops, d.units(), d.in.Facts.Repos, open, d.in.Facts.Rules)
+	if len(bad) > 0 {
+		d.rework(t.Step, bad)
+		return false
+	}
+	if scope {
+		st.Plan.Change = &PlanChange{Blob: pd.Blob, BaseRev: pd.BaseRev, By: t.Executor, Ops: opsSummary(ops)}
+		return true
+	}
+	d.amend(ops, after, ViaWork, t.Executor, pd.Blob, "")
+	return true
+}
+
+// amend applies a checked revision: the plan's revision goes up by one, the units this step sees are the ones after it.
+func (d *decider) amend(ops []PlanOp, after []UnitFact, via, by, blob, decision string) {
+	p := d.st().Plan
+	p.Rev++
+	d.amended = after
+	d.act(Action{Kind: ActAmend, Ops: ops, After: after, Params: map[string]string{"via": via, "by": by, "blob": blob,
+		"base_rev": strconv.Itoa(p.Rev - 1), "decision": decision}})
+}
+
+// askPlanChange puts the revision waiting for the owner as the flow's question, once (the guarantee calls it).
+func (d *decider) askPlanChange() {
+	st := d.st()
+	if st.Plan == nil || st.Plan.Change == nil {
+		return
+	}
+	asked := func(p Pending) bool { return p.Code == domain.AskFlowPlanChange }
+	if st.Asked != nil && asked(*st.Asked) || slices.ContainsFunc(st.Pending, asked) {
+		return
+	}
+	ch := st.Plan.Change
+	params := map[string]string{"rev": strconv.Itoa(ch.BaseRev + 1), "base_rev": strconv.Itoa(ch.BaseRev), "by": ch.By, "ops": ch.Ops, "delta_blob": ch.Blob}
+	d.ask(Pending{Origin: FromPlan, Code: domain.AskFlowPlanChange, Params: params, FreeText: true,
+		Question: domain.T("这次计划修订改了流程的业务范围，要应用吗？", "This plan revision changes the flow's scope. Apply it?"),
+		Options:  []domain.AskOption{{ID: ChoiceApply, Label: domain.T("应用", "Apply")}, {ID: ChoiceDecline, Label: domain.T("不应用", "Do not apply")}}})
+}
+
+// planChangeAnswered applies the owner's answer to flow_plan_change: apply checks the revision again against the plan
+// as it is now and applies it (via owner) or, when it no longer holds, leaves plan_stale for the next brief; any other
+// answer applies nothing and leaves plan_declined with the owner's note. Either way the flow goes back to its expand
+// step, which starts what is ready and joins again; the generation does not change.
+func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) {
+	st := d.st()
+	ch := st.Plan.Change
+	st.Plan.Change = nil
+	mark := MarkPlanDeclined
+	if choice == ChoiceApply && ch != nil {
+		after, bad, _ := checkDelta(d.in.Facts.Change, d.units(), d.in.Facts.Repos, d.openFindings(), d.in.Facts.Rules)
+		if ch.BaseRev == st.Plan.Rev && len(d.in.Facts.Change) > 0 && len(bad) == 0 {
+			d.amend(d.in.Facts.Change, after, ViaOwner, ch.By, ch.Blob, strconv.FormatInt(ev, 10))
+			mark = ""
+		} else {
+			mark = MarkPlanStale
+		}
+	}
+	if mark != "" {
+		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Choice: mark, Text: text, Via: "owner"})
+	}
+	d.phase = domain.PhaseOpen
+	if step, ok := d.s.Graph.ExpandStep(); ok && st.Step != step.ID {
+		st.Step, st.Wait = step.ID, nil
+	} else if st.Wait != nil {
+		d.phase = domain.PhaseWaiting
+	}
+}
+
+// ---- the ledger's side ----
+
+// planRules reads what the flow's plan is checked against: the contract kind's schema from the loaded pack and the
+// newest owned material of each kind the expand step's checks read, decoded (JSON, YAML, or the front matter of a
+// document; a material that does not decode is left out and its checks report source_missing).
+func (s *Service) planRules(tx *store.Tx, it domain.Item, sp Spec) (PlanRules, error) {
+	var r PlanRules
+	if sp.Graph == nil {
+		return r, nil
+	}
+	step, ok := sp.Graph.ExpandStep()
+	if !ok {
+		return r, nil
+	}
+	if k := step.Expand.Contract; k != "" && s.o.Packs != nil {
+		name, _, _ := strings.Cut(sp.Pack, "@")
+		for _, p := range s.o.Packs.List() {
+			if p.Name != name {
+				continue
+			}
+			for _, m := range p.MaterialKinds {
+				if m.Name == k {
+					r.Contract = m.Schema
+				}
+			}
+		}
+	}
+	for _, raw := range step.Expand.Checks {
+		pred, err := integrity.ParsePredicate(raw)
+		if err != nil { // checked when the pack loaded
+			continue
+		}
+		r.Checks = append(r.Checks, pred)
+		for _, p := range []integrity.Path{pred.Left, pred.Right} {
+			k := p.Source
+			if k == "" || k == integrity.SourcePlan || k == integrity.SourceThis || k == integrity.SourceUnit || r.Sources[k] != nil || it.Project == "" {
+				continue
+			}
+			_, v, ok, err := materials.LatestOwned(tx, it.Project, k)
+			if err != nil {
+				return r, err
+			}
+			var doc any
+			// yaml reads JSON too, and only the first document of a front-matter file.
+			if ok && yaml.Unmarshal([]byte(v.Content), &doc) == nil && doc != nil {
+				if r.Sources == nil {
+					r.Sources = map[string]any{}
+				}
+				r.Sources[k] = doc
+			}
+		}
+	}
+	return r, nil
+}
+
+// applyDelta writes a checked revision (a.Ops, a.After) on the plan of flow, whose spec already holds the new revision:
+// new units are created like materialized ones (spec.unit rev the new revision, fix_of), dependencies into existing
+// units added as blocks relations, abandoned units dropped (spec.unit.dropped abandoned, satisfies), held ones revised;
+// flow.plan_amended follows.
+func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action, repos []string, x *unitIndex) error {
+	if err := x.load(c.Tx); err != nil {
+		return err
+	}
+	rev := sp.State.Plan.Rev
+	// shortcut: only the new units get their weight and depth; earlier units keep theirs, so the order they start in
+	// does not count the units a revision added below them. Update every unit when that order matters.
+	laid := layout(planOf(a.After), repos)
+	adds := map[string]PlanOp{}
+	for _, op := range a.Ops {
+		if op.Op == OpAddUnit {
+			adds[op.ID] = op
+		}
+	}
+	for _, u := range laid {
+		op, ok := adds[u.ID]
+		if !ok || x.ids[u.ID] != "" {
+			continue
+		}
+		u.Brief, u.Contract = op.Brief, op.Contract
+		if err := s.createUnit(c, flow, sp.Depth, UnitSpec{Rev: rev, FixOf: op.FixOf}, u, x); err != nil {
+			return err
+		}
+	}
+	reason := "plan revision " + strconv.Itoa(rev) + " of flow " + flow.ID
+	for _, op := range a.Ops {
+		switch op.Op {
+		case OpAddDep:
+			if _, isNew := adds[op.To]; isNew { // created with it
+				continue
+			}
+			payload, added, err := items.Relate(c.Tx, x.ids[op.From], x.ids[op.To], domain.RelBlocks, c.Now())
+			if err != nil || !added {
+				return err
+			}
+			if _, err := command.Bump(c.Tx, x.ids[op.From]); err != nil {
+				return err
+			}
+			if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: x.ids[op.From], Reason: reason, Payload: payload}); err != nil {
+				return err
+			}
+		case OpAbandon:
+			if err := s.dropUnit(c, x.ids[op.Unit], DroppedAbandoned, op.Satisfies, "unit abandoned: "+reason); err != nil {
+				return err
+			}
+		case OpHold:
+			if err := s.holdUnit(c, x.ids[op.Unit], op.Held, reason); err != nil {
+				return err
+			}
+		}
+	}
+	payload := map[string]any{"rev": rev, "base_rev": rev - 1, "via": a.Params["via"], "by": a.Params["by"], "ops": opsSummary(a.Ops),
+		"delta_blob": a.Params["blob"]}
+	if v := a.Params["decision"]; v != "" {
+		payload["decision"] = v
+	}
+	return emitFlow(c, domain.EvFlowPlanAmended, flow.ID, fmt.Sprintf("plan revised to %d (%s)", rev, a.Params["via"]), payload)
+}
+
+// holdUnit sets spec.unit.held of a pending unit.
+func (s *Service) holdUnit(c *command.Ctx, id string, held bool, reason string) error {
+	_, _, snap, err := items.Revise(c.Tx, id, "flow.unit_held", c.Now(), func(x *domain.Item) error {
+		us, _ := unitSpecOf(*x)
+		us.Held = held
+		var err error
+		x.Spec, err = withSpec(x.Spec, "unit", us)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, id); err != nil {
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: id, Reason: reason, Payload: snap})
+	return err
+}
+
+// ---- flow.amend ----
+
+type amendIn struct {
+	ID      string   `json:"id"`
+	BaseRev int      `json:"base_rev"`
+	Ops     []PlanOp `json:"ops"`
+	Reason  string   `json:"reason,omitempty"`
+}
+
+func amendRefused(reason, why, next string) error {
+	e := domain.NewError(domain.CodeConflict, why, next)
+	e.Reason = reason
+	return e
+}
+
+// amend is flow.amend (§7.3): a revision of a flow's materialized plan, checked whole against the plan as it is. The
+// owner's revision, and a fix-only one, apply in the command (flow.plan_amended); a revision that changes the scope,
+// from anyone else, waits for the owner (state.plan.change, the question flow_plan_change) and the command returns
+// {routed: asked, question: <flow>}. "Organize items".
+func (s *Service) amend() command.Spec {
+	parse := func(in json.RawMessage) (amendIn, error) {
+		var v amendIn
+		return v, decode(in, &v)
+	}
+	// prepare checks the revision against the flow in tx and gives what applying it needs.
+	type prepared struct {
+		it    domain.Item
+		sp    Spec
+		after []UnitFact
+		repos []string
+		scope bool
+	}
+	prepare := func(tx *store.Tx, v amendIn) (prepared, error) {
+		var p prepared
+		if len(v.Ops) == 0 {
+			return p, invalid("ops are required")
+		}
+		if why := checkOps(v.Ops, v.Reason); why != "" {
+			return p, invalid(why)
+		}
+		it, err := items.Get(tx, v.ID)
+		if err != nil {
+			return p, err
+		}
+		sp, ok := specOf(it)
+		switch {
+		case !items.ActiveFlow(it) || !ok:
+			return p, conflict(v.ID+" is not an active flow", "read it with apa flow show")
+		case sp.State.Plan == nil || sp.State.Plan.Rev == 0:
+			return p, conflict("the flow has no materialized plan", "a plan is revised once its expand step has started")
+		case v.BaseRev != sp.State.Plan.Rev || sp.State.Plan.Change != nil:
+			return p, amendRefused(ReasonPlanRevChanged, fmt.Sprintf("base_rev is %d, the plan is at revision %d or has a revision waiting for the owner", v.BaseRev, sp.State.Plan.Rev),
+				"read the plan again and revise it against its current revision")
+		}
+		units, err := unitFacts(tx, it.ID)
+		if err != nil {
+			return p, err
+		}
+		proj, err := projectOf(tx, it)
+		if err != nil {
+			return p, err
+		}
+		if proj != nil {
+			for _, r := range proj.Repos {
+				p.repos = append(p.repos, r.Remote)
+			}
+		}
+		rules, err := s.planRules(tx, it, sp)
+		if err != nil {
+			return p, err
+		}
+		open := map[string]bool{}
+		for k, f := range sp.State.Fingerprints {
+			if f.Open {
+				open[k] = true
+			}
+		}
+		after, bad, scope := checkDelta(v.Ops, units, p.repos, open, rules)
+		if len(bad) > 0 {
+			return p, amendRefused(ReasonAmendInvalid, "the revision does not hold: "+strings.Join(bad[:min(len(bad), 10)], "; "), "fix the ops and submit the whole batch again")
+		}
+		p.it, p.sp, p.after, p.scope = it, sp, after, scope
+		return p, nil
+	}
+	return command.Spec{Name: "flow.amend", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize, Unbounded: true,
+		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
+			v, err := parse(in)
+			if err != nil {
+				return authz.Object{}, err
+			}
+			o, _, err := itemObject(tx, v.ID)
+			return o, err
+		},
+		Validate: func(tx *store.Tx, _ authz.Object, in json.RawMessage) error {
+			if len(in) > MaxAttachBytes {
+				return invalid("the revision is larger than 2 MB")
+			}
+			v, err := parse(in)
+			if err != nil {
+				return err
+			}
+			_, err = prepare(tx, v)
+			return err
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			v, _ := parse(c.Input)
+			p, err := prepare(c.Tx, v)
+			if err != nil {
+				return nil, err
+			}
+			by := c.Caller.Actor.Principal
+			d := PlanDelta{Ops: v.Ops}
+			if err := s.storeDelta(&d); err != nil {
+				return nil, err
+			}
+			sp := p.sp
+			via, out := ViaWork, map[string]any{"id": p.it.ID}
+			switch {
+			case c.Caller.Level == authz.LevelWeb:
+				via = ViaOwner
+			case p.scope: // changes the scope and the owner did not submit it: the owner decides (Q2 = B)
+				sp.State.Plan.Change = &PlanChange{Blob: d.Blob, BaseRev: v.BaseRev, By: by, Ops: opsSummary(v.Ops)}
+				out["routed"], out["question"] = "asked", p.it.ID
+			}
+			if sp.State.Plan.Change == nil {
+				sp.State.Plan.Rev++
+				out["rev"], out["via"] = sp.State.Plan.Rev, via
+				a := Action{Kind: ActAmend, Ops: v.Ops, After: p.after, Params: map[string]string{"via": via, "by": by, "blob": d.Blob}}
+				if err := s.applyDelta(c, p.it, sp, a, p.repos, &unitIndex{flow: p.it.ID}); err != nil {
+					return nil, err
+				}
+			}
+			_, it, snap, err := items.Revise(c.Tx, p.it.ID, "flow.amend", c.Now(), func(x *domain.Item) error {
+				var err error
+				x.Spec, err = withSpec(x.Spec, "flow", sp)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: reasonOr(v.Reason, "plan revision"), Payload: snap}); err != nil {
+				return nil, err
+			}
+			if sp.State.Plan.Change != nil {
+				return out, emitFlow(c, domain.EvFlowUpdated, it.ID, reasonOr(v.Reason, "plan revision for the owner"),
+					map[string]any{"field": "plan", "base_rev": v.BaseRev, "ops": sp.State.Plan.Change.Ops})
+			}
+			return out, nil
+		}}
+}

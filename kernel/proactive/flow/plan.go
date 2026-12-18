@@ -259,7 +259,7 @@ func (d *decider) takePlan(t *Turn, ref *Plan) bool {
 		d.rework(t.Step, []string{planFinding(planMissing, "", "the plan's blob could not be read; report the plan again")})
 		return false
 	}
-	if bad := checkPlan(units, d.in.Facts.Repos); len(bad) > 0 {
+	if bad := d.checkDraft(units); len(bad) > 0 {
 		d.rework(t.Step, bad)
 		return false
 	}
@@ -277,7 +277,7 @@ func (d *decider) expand(step packs.Step) {
 		return
 	}
 	st := d.st()
-	units := slices.Clone(d.in.Facts.Units) // progressUnits marks skips on its copy: the facts stay as read
+	units := d.units() // progressUnits marks skips on its copy: the facts stay as read
 	if !d.planned() {
 		draft := d.draft
 		if draft == nil {
@@ -288,7 +288,7 @@ func (d *decider) expand(step packs.Step) {
 			d.rework(by, []string{planFinding(planMissing, "", "the flow has no plan to expand: report one")})
 			return
 		}
-		if bad := checkPlan(draft, d.in.Facts.Repos); len(bad) > 0 {
+		if bad := d.checkDraft(draft); len(bad) > 0 {
 			st.Plan = nil
 			d.rework(by, bad)
 			return
@@ -305,6 +305,18 @@ func (d *decider) expand(step packs.Step) {
 		d.setWait(&WaitState{Kind: WaitUnits, Since: d.in.Now, Ref: step.ID})
 	}
 	d.progressUnits(step, units)
+}
+
+// checkDraft checks a plan not materialized yet: its structure, then its contracts and integrity rules (§7.3).
+func (d *decider) checkDraft(us []PlanUnit) []string {
+	if bad := checkPlan(us, d.in.Facts.Repos); len(bad) > 0 {
+		return bad
+	}
+	facts := make([]UnitFact, len(us))
+	for i, u := range us {
+		facts[i] = factOf(u, d.in.Facts.Repos)
+	}
+	return d.in.Facts.Rules.check(facts, us)
 }
 
 // planner is the step whose plan the expand step runs: the draft's, else the step before the expand step.
@@ -324,6 +336,9 @@ func (d *decider) progressUnits(step packs.Step, units []UnitFact) {
 	state := make(map[string]string, len(units))
 	for _, u := range units {
 		state[u.ID] = u.State
+		if u.State == UnitDropped && u.Satisfies { // abandoned so that its dependents go on as if it were done
+			state[u.ID] = UnitDone
+		}
 	}
 	for changed := true; changed; { // a unit whose dependency was dropped or skipped is skipped
 		changed = false

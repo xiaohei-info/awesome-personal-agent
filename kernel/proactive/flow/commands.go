@@ -479,7 +479,7 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 	if _, old := top["units"]; old {
 		return Result{}, bad("units is replaced by plan: report {\"plan\": {\"units\": [...]}}")
 	}
-	attach := len(top["plan"])
+	attach := len(top["plan"]) + len(top["plan_delta"])
 	if rawArts := bytes.TrimSpace(top["artifacts"]); len(rawArts) > 0 && !bytes.Equal(rawArts, []byte("null")) {
 		var arts []map[string]json.RawMessage
 		if json.Unmarshal(rawArts, &arts) == nil {
@@ -489,7 +489,7 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		}
 	}
 	if attach > MaxAttachBytes {
-		return Result{}, bad("attachments (plan and artifacts content) are larger than 2 MB")
+		return Result{}, bad("attachments (plan, plan_delta and artifacts content) are larger than 2 MB")
 	}
 	if len(raw)-attach > MaxResultBytes {
 		return Result{}, bad("larger than 64 KB besides attachments")
@@ -524,6 +524,14 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		hasContent, hasRev := a.Content != "", !blank(a.Revision)
 		if hasContent == hasRev {
 			return r, bad("artifact " + a.Kind + ": give either content or revision, not both")
+		}
+	}
+	if p := r.PlanDelta; p != nil {
+		if p.Blob != "" || p.Digest != "" || p.Bytes != 0 {
+			return r, bad("plan_delta needs base_rev, ops and reason only")
+		}
+		if why := checkOps(p.Ops, p.Reason); why != "" {
+			return r, bad("plan_delta: " + why)
 		}
 	}
 	if r.ReviewedCommit != "" && !IsCommit(r.ReviewedCommit) {
@@ -628,6 +636,9 @@ func (s *Service) report() command.Spec {
 				return map[string]any{"id": cur.ID, "late": true}, nil
 			}
 			if err := s.storePlan(res.Plan); err != nil {
+				return nil, err
+			}
+			if err := s.storeDelta(res.PlanDelta); err != nil {
 				return nil, err
 			}
 			repArts, err := s.processArtifacts(c, cur, ts, &res)
