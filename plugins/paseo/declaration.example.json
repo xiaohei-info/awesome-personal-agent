@@ -123,24 +123,13 @@
     "exit_output": {
       "capacity": [
         "rate_limit_error",
-        "rate_limit",
         "RateLimitError",
-        "rate limit",
-        "Rate limit",
-        "Too Many Requests",
-        "too many requests",
-        "HTTP 429",
-        "status 429",
-        "Error code: 429",
         "insufficient_quota",
-        "quota exceeded",
-        "Quota exceeded",
         "RESOURCE_EXHAUSTED",
         "overloaded_error",
-        "Overloaded",
-        "usage limit",
-        "Usage limit",
-        "hit your limit"
+        "HTTP 429",
+        "429 Too Many Requests",
+        "Error code: 429"
       ]
     },
     "capacity_reset": {

@@ -223,6 +223,10 @@ func (c CapacityReset) parse(data []byte, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// maxCapacityResetHorizon bounds parsed capacity reset times: values at/before now or more than 30 days ahead
+// (e.g. millisecond timestamps misread as seconds or huge after_sec values that overflow time.Duration) are rejected.
+const maxCapacityResetHorizon = 30 * 24 * time.Hour
+
 func (c CapacityReset) from(data []byte, now time.Time) (time.Time, bool) {
 	b := bytes.TrimSpace(data)
 	if len(b) == 0 || b[0] != '{' {
@@ -232,24 +236,33 @@ func (c CapacityReset) from(data []byte, now time.Time) (time.Time, bool) {
 	if json.Unmarshal(b, &obj) != nil || (c.Event != "" && obj["type"] != c.Event) {
 		return time.Time{}, false
 	}
+	maxAt := now.Add(maxCapacityResetHorizon)
 	if c.At != "" {
 		if v, ok := jsonValue(obj, c.At); ok {
 			switch x := v.(type) {
 			case string:
 				if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(x)); err == nil && !t.IsZero() {
-					return t.UTC(), true
+					u := t.UTC()
+					if u.After(now) && !u.After(maxAt) {
+						return u, true
+					}
 				}
 			case float64:
-				if !math.IsNaN(x) && !math.IsInf(x, 0) && x > 0 {
-					return time.Unix(int64(x), 0).UTC(), true
+				if !math.IsNaN(x) && !math.IsInf(x, 0) && x >= float64(now.Unix()) && x <= float64(maxAt.Unix()) {
+					u := time.Unix(int64(x), 0).UTC()
+					if u.After(now) && !u.After(maxAt) {
+						return u, true
+					}
 				}
 			}
 		}
 	}
 	if c.AfterSec != "" {
 		if v, ok := jsonValue(obj, c.AfterSec); ok {
-			if n, ok := v.(float64); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0 {
-				return now.Add(time.Duration(n * float64(time.Second))).UTC(), true
+			if n, ok := v.(float64); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0 && n <= maxCapacityResetHorizon.Seconds() {
+				if d := time.Duration(n * float64(time.Second)); d > 0 {
+					return now.Add(d).UTC(), true
+				}
 			}
 		}
 	}
@@ -297,10 +310,11 @@ func (l Label) valid() bool { return strings.TrimSpace(l.Zh) != "" && strings.Tr
 // exit_codes 里内核据以重试与判中断的语义键（附录 A.2）：unreachable 用于拉起与续等命令，gone、not_started 只用于续等命令，
 // capacity 在结算处与可选的 exit_output.capacity 一起用于识别配额/限流故障（§7.3 G5）。
 const (
-	ExitUnreachable = "unreachable" // 执行者那边暂时连不上（守护进程不可达、超时、空输出）
-	ExitGone        = "gone"        // 这次运行起的会话已不在（进程没了）
-	ExitNotStarted  = "not_started" // 找不到这次运行起的会话（没起来）
-	ExitCapacity    = "capacity"    // 执行者遇到配额或限流
+	ExitUnreachable    = "unreachable"     // 执行者那边暂时连不上（守护进程不可达、超时、空输出）
+	ExitGone           = "gone"            // 这次运行起的会话已不在（进程没了）
+	ExitNotStarted     = "not_started"     // 找不到这次运行起的会话（没起来）
+	ExitSessionMissing = "session_missing" // 续接的会话已不在或参数与原会话不符
+	ExitCapacity       = "capacity"        // 执行者遇到配额或限流
 )
 
 // RetryAfter extracts the declared quota/rate-limit reset time from stdout or stderr using headless.capacity_reset

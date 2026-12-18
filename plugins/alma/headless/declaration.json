@@ -33,7 +33,7 @@
     "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75], "capacity": [1]},
     "exit_output": {
       "session_missing": ["Thread not found", "session_missing"],
-      "capacity": ["rate_limit_error", "rate_limit", "RateLimitError", "rate limit", "Rate limit", "Too Many Requests", "too many requests", "HTTP 429", "status 429", "Error code: 429", "insufficient_quota", "quota exceeded", "Quota exceeded", "RESOURCE_EXHAUSTED", "overloaded_error", "Overloaded", "usage limit", "Usage limit", "hit your limit"]
+      "capacity": ["rate_limit_error", "RateLimitError", "insufficient_quota", "RESOURCE_EXHAUSTED", "overloaded_error", "HTTP 429", "429 Too Many Requests", "Error code: 429"]
     },
     "capacity_reset": {"at": "$.retry_after", "after_sec": "$.retry_after_sec"}
   },

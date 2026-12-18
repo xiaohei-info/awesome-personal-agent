@@ -333,3 +333,111 @@ func testSimplePlaybook() *packs.Playbook {
 		},
 	}
 }
+
+// Regression (P0-1): capacity wait wake -> exited -> supplement exited -> flow_no_report -> owner retry -> capacity
+// must clear capacity state on non-capacity exit and newGen, keep st.Turns/Turn.No accurate (no budget bypass),
+// and start a fresh 12h/300s window on a later capacity fault.
+func TestCapacityClearedOnNonCapacityExitAndTurnBudgetPreserved(t *testing.T) {
+	t0 := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	sp := Spec{
+		V: 1, Driver: DriverCoordinator, Coordinator: "c1",
+		Budget: Budget{MaxTurns: 2, MaxAgain: 3, MaxIdle: 3},
+		State: State{
+			Step:  StepTurn,
+			Gen:   1,
+			Turns: 1,
+			Turn:  &Turn{ID: "t1", No: 1, Gen: 1, Step: StepTurn, Executor: "c1"},
+		},
+	}
+
+	// 1. t1 hits capacity -> enters 300s WaitTime; slot refunded while waiting so wake counts uniformly.
+	o1 := Decide(Input{
+		Flow: "f1", Now: t0, Spec: sp, Phase: domain.PhaseOpen,
+		Signals: []Signal{{Kind: SigRunEnded, Ref: "t1", Detail: map[string]string{"outcome": OutcomeCapacity}}},
+	})
+	if o1.Phase != domain.PhaseWaiting || o1.Spec.State.CapacitySince == nil || o1.Spec.State.CapacityWaits != 1 {
+		t.Fatalf("after capacity: phase=%s since=%v waits=%d", o1.Phase, o1.Spec.State.CapacitySince, o1.Spec.State.CapacityWaits)
+	}
+	wakeAt := *o1.Spec.State.Wait.Until
+
+	// 2. Timer fires -> wakes and resumes turn 1 (No=1, Turns=1).
+	o2 := Decide(Input{
+		Flow: "f1", Now: wakeAt, Spec: o1.Spec, Phase: o1.Phase,
+		Signals: []Signal{{Kind: SigTimer, Detail: map[string]string{"until": wakeAt.UTC().Format(time.RFC3339Nano)}}},
+	})
+	if o2.Phase != domain.PhaseOpen || o2.Spec.State.Turn == nil || o2.Spec.State.Turns != 1 || o2.Spec.State.Turn.No != 1 {
+		t.Fatalf("after wake: phase=%s turn=%+v turns=%d", o2.Phase, o2.Spec.State.Turn, o2.Spec.State.Turns)
+	}
+	o2.Spec.State.Turn.ID = "t2"
+
+	// 3. Resumed turn exits without report -> clears CapacitySince/CapacityWaits and starts supplement turn.
+	o3 := Decide(Input{
+		Flow: "f1", Now: wakeAt.Add(10 * time.Second), Spec: o2.Spec, Phase: o2.Phase,
+		Signals: []Signal{{Kind: SigRunEnded, Ref: "t2", Detail: map[string]string{"outcome": "exited"}}},
+	})
+	if o3.Spec.State.CapacitySince != nil || o3.Spec.State.CapacityWaits != 0 {
+		t.Fatalf("non-capacity exit must clear capacity state: since=%v waits=%d", o3.Spec.State.CapacitySince, o3.Spec.State.CapacityWaits)
+	}
+	if o3.Spec.State.Turn == nil || !o3.Spec.State.Turn.Supplement || o3.Spec.State.Turns != 1 {
+		t.Fatalf("expected supplement turn: turn=%+v turns=%d", o3.Spec.State.Turn, o3.Spec.State.Turns)
+	}
+	o3.Spec.State.Turn.ID = "t2_supp"
+
+	// 4. Supplement turn also exits -> hands back flow_no_report.
+	o4 := Decide(Input{
+		Flow: "f1", Now: wakeAt.Add(20 * time.Second), Spec: o3.Spec, Phase: o3.Phase,
+		Signals: []Signal{{Kind: SigRunEnded, Ref: "t2_supp", Detail: map[string]string{"outcome": "exited"}}},
+	})
+	if o4.Phase != domain.PhaseNeedsInput || askCode(o4) != domain.AskFlowNoReport || o4.Spec.State.Turns != 1 {
+		t.Fatalf("after supplement exit: phase=%s asked=%+v turns=%d", o4.Phase, o4.Spec.State.Asked, o4.Spec.State.Turns)
+	}
+
+	// 4b. Verify MaxTurns=1 is enforced (no turn budget bypass) when owner answers retry on flow_no_report.
+	capped := o4.Spec
+	capped.Budget.MaxTurns = 1
+	oCap := Decide(Input{
+		Flow: "f1", Now: t0.Add(13 * time.Hour), Spec: capped, Phase: o4.Phase,
+		Signals: []Signal{{Kind: SigAnswered, Detail: map[string]string{"choice": "retry"}}},
+	})
+	if oCap.Phase != domain.PhaseNeedsInput || askCode(oCap) != domain.AskFlowBudgetExhausted {
+		t.Fatalf("MaxTurns=1 retry must hit budget_exhausted, got phase=%s asked=%+v turns=%d",
+			oCap.Phase, oCap.Spec.State.Asked, oCap.Spec.State.Turns)
+	}
+
+	// 5. With MaxTurns=2, owner answers retry 13h later -> counts turn 2 (No=2, Turns=2).
+	later := t0.Add(13 * time.Hour)
+	o5 := Decide(Input{
+		Flow: "f1", Now: later, Spec: o4.Spec, Phase: o4.Phase,
+		Signals: []Signal{{Kind: SigAnswered, Detail: map[string]string{"choice": "retry"}}},
+	})
+	if o5.Phase != domain.PhaseOpen || o5.Spec.State.Turn == nil || o5.Spec.State.Turns != 2 || o5.Spec.State.Turn.No != 2 {
+		t.Fatalf("after retry: phase=%s turn=%+v turns=%d", o5.Phase, o5.Spec.State.Turn, o5.Spec.State.Turns)
+	}
+	o5.Spec.State.Turn.ID = "t3"
+
+	// 6. New turn hits capacity at t0+13h+1m -> must NOT trip 12h breaker; starts fresh 300s backoff window.
+	capAgain := later.Add(time.Minute)
+	o6 := Decide(Input{
+		Flow: "f1", Now: capAgain, Spec: o5.Spec, Phase: o5.Phase,
+		Signals: []Signal{{Kind: SigRunEnded, Ref: "t3", Detail: map[string]string{"outcome": OutcomeCapacity}}},
+	})
+	if o6.Phase != domain.PhaseWaiting || o6.Spec.State.Wait == nil || o6.Spec.State.Wait.Kind != WaitTime {
+		t.Fatalf("subsequent capacity must wait, not trip 12h breaker: phase=%s asked=%+v wait=%+v",
+			o6.Phase, o6.Spec.State.Asked, o6.Spec.State.Wait)
+	}
+	if o6.Spec.State.CapacitySince == nil || !o6.Spec.State.CapacitySince.Equal(capAgain) || o6.Spec.State.CapacityWaits != 1 {
+		t.Fatalf("expected fresh capacity window: since=%v waits=%d", o6.Spec.State.CapacitySince, o6.Spec.State.CapacityWaits)
+	}
+	if got := o6.Spec.State.Wait.Until.Sub(capAgain); got != CapacityBackoffInit {
+		t.Fatalf("fresh backoff = %v, want %v", got, CapacityBackoffInit)
+	}
+
+	// 7. newGen (owner edit on until) also clears capacity state.
+	oEdit := Decide(Input{
+		Flow: "f1", Now: capAgain.Add(time.Second), Spec: o6.Spec, Phase: o6.Phase,
+		Signals: []Signal{{Kind: SigOwnerEdit, Detail: map[string]string{"field": "until"}}},
+	})
+	if oEdit.Spec.State.CapacitySince != nil || oEdit.Spec.State.CapacityWaits != 0 {
+		t.Fatalf("newGen must clear capacity state: since=%v waits=%d", oEdit.Spec.State.CapacitySince, oEdit.Spec.State.CapacityWaits)
+	}
+}

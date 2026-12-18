@@ -44,7 +44,9 @@ func TestExampleDeclarationIsAcceptedByKernel(t *testing.T) {
 			t.Errorf("exit_codes.%s: %v", key, h.ExitCodes[key])
 		}
 	}
-	if !h.Means(executors.ExitCapacity, 1, nil, []byte("429 Too Many Requests")) || h.Means(executors.ExitCapacity, 1, nil, []byte("syntax error")) {
+	if !h.Means(executors.ExitCapacity, 1, nil, []byte("429 Too Many Requests")) ||
+		h.Means(executors.ExitCapacity, 1, nil, []byte("syntax error")) ||
+		h.Means(executors.ExitCapacity, 1, []byte("rate limit discussion in transcript"), nil) {
 		t.Fatalf("capacity matching failed: %v", h.ExitOutput)
 	}
 }

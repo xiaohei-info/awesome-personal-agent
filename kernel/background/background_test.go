@@ -1422,14 +1422,14 @@ func TestSettleCapacityFault(t *testing.T) {
 			"command":        []string{"sh", script, "{prompt}"},
 			"session":        map[string]any{"extract": "$.sid"},
 			"access":         map[string]any{"read": []string{}, "edit": []string{}},
-			"exit_codes":     map[string][]int{executors.ExitCapacity: {1}},
-			"exit_output":    map[string][]string{executors.ExitCapacity: {"rate_limit"}},
+			"exit_codes":     map[string][]int{executors.ExitSessionMissing: {1}, executors.ExitCapacity: {1}},
+			"exit_output":    map[string][]string{executors.ExitSessionMissing: {"No session found matching"}, executors.ExitCapacity: {"rate_limit_error"}},
 			"capacity_reset": map[string]any{"after_sec": "$.retry_after_sec"},
 		},
 		"executors": []map[string]any{{"id": "cap.cli", "kind": executors.KindExternalCLI}},
 	})
 
-	enqueueFailed := func(target string, exitCode int) domain.Run {
+	enqueueSettled := func(target string, state domain.RunState, exitCode int, reason string) domain.Run {
 		var run domain.Run
 		if err := e.st.Update(bg, func(tx *store.Tx) error {
 			var err error
@@ -1444,7 +1444,7 @@ func TestSettleCapacityFault(t *testing.T) {
 			if _, err := tx.Exec(`UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?`, now.UnixNano(), run.ID); err != nil {
 				return err
 			}
-			if err := proc.Settle(tx, run.ID, domain.RunFailed, &exitCode, "exit status 1", now); err != nil {
+			if err := proc.Settle(tx, run.ID, state, &exitCode, reason, now); err != nil {
 				return err
 			}
 			_, err = tx.Exec(`INSERT INTO background_run (run_id, item, target, session_id) VALUES (?, ?, ?, '')`, run.ID, target, target)
@@ -1459,24 +1459,26 @@ func TestSettleCapacityFault(t *testing.T) {
 		return rec.Run
 	}
 
-	finishedFault := func(target, runID string) *domain.Fault {
+	finishedPayload := func(target, runID string) (fault *domain.Fault, sessionID string) {
 		for _, ev := range e.ofType(domain.EvRunFinished) {
 			if ev.Object != target {
 				continue
 			}
 			var p struct {
-				RunID string        `json:"run_id"`
-				Fault *domain.Fault `json:"fault"`
+				RunID     string        `json:"run_id"`
+				SessionID string        `json:"session_id"`
+				Fault     *domain.Fault `json:"fault"`
 			}
 			if json.Unmarshal(ev.Payload, &p) == nil && p.RunID == runID {
-				return p.Fault
+				return p.Fault, p.SessionID
 			}
 		}
 		t.Fatalf("no run.finished for %s/%s", target, runID)
-		return nil
+		return nil, ""
 	}
 
-	// 1. Flow turn run hitting capacity with retry_after_sec: records FaultCapacity{retry_after}, proc row stays exit_nonzero.
+	// 1. Flow turn run hitting capacity with retry_after_sec: records FaultCapacity{retry_after}, proc row stays exit_nonzero,
+	// and non-delegation run must NOT extract or write session via hl.Session.Extract (P0-2).
 	var turnID string
 	if err := e.st.Update(bg, func(tx *store.Tx) error {
 		it, _, err := items.Create(tx, domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindFlowTurn, Title: "t1", Priority: domain.PriorityNormal}, "", now)
@@ -1485,43 +1487,86 @@ func TestSettleCapacityFault(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r1 := enqueueFailed(turnID, 1)
+	r1 := enqueueSettled(turnID, domain.RunFailed, 1, "exit status 1")
 	if r1.Fault == nil || r1.Fault.Code != domain.FaultExitNonzero {
 		t.Fatalf("proc fault before settle = %+v, want exit_nonzero", r1.Fault)
 	}
-	e.svc.Settle(bg, proc.Result{Run: r1, Stdout: []byte(`{"error":"rate_limit","retry_after_sec":180}`), Reason: "exit status 1"})
-	f1 := finishedFault(turnID, r1.ID)
+	e.svc.Settle(bg, proc.Result{Run: r1, Stdout: []byte(`{"sid":"s_flow_turn","error":"rate_limit_error","retry_after_sec":180}`), Reason: "exit status 1"})
+	f1, sid1 := finishedPayload(turnID, r1.ID)
 	wantAt := now.Add(180 * time.Second).Format(time.RFC3339)
 	if f1 == nil || f1.Code != domain.FaultCapacity || f1.Params["retry_after"] != wantAt {
 		t.Fatalf("flow_turn capacity fault = %+v, want capacity retry_after=%s", f1, wantAt)
 	}
-	// Verify proc row itself is untouched (proc.FaultOf stays exit_nonzero).
+	if sid1 != "" {
+		t.Fatalf("non-delegation flow_turn must not extract session via declaration, got %q", sid1)
+	}
+	// Verify proc row itself is untouched (exit_nonzero, empty session_id) and background_run.session_id stays empty.
 	var rec1 proc.Record
-	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec1, err = proc.Get(tx, r1.ID); return }); err != nil {
+	var bgSid1 string
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		var err error
+		if rec1, err = proc.Get(tx, r1.ID); err != nil {
+			return err
+		}
+		bgSid1, _, err = SessionOf(tx, turnID)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if rec1.Run.Fault == nil || rec1.Run.Fault.Code != domain.FaultExitNonzero {
-		t.Fatalf("proc row must keep exit_nonzero, got %+v", rec1.Run.Fault)
+	if rec1.Run.Fault == nil || rec1.Run.Fault.Code != domain.FaultExitNonzero || rec1.Run.SessionID != "" || bgSid1 != "" {
+		t.Fatalf("proc/background row changed unexpectedly: fault=%+v procSid=%q bgSid=%q", rec1.Run.Fault, rec1.Run.SessionID, bgSid1)
 	}
 
-	// 2. Non-flow background run hitting capacity without retry_after: records FaultCapacity (no retry_after), no retry, phase unchanged.
+	// 2. Non-flow background run hitting capacity without retry_after: records FaultCapacity (no retry_after), no retry,
+	// phase unchanged, and no declaration session extraction.
 	bgItem := e.newItem("bg-cap", nil, nil)
-	r2 := enqueueFailed(bgItem, 1)
-	e.svc.Settle(bg, proc.Result{Run: r2, Stderr: []byte("Error: rate_limit reached"), Reason: "exit status 1"})
-	f2 := finishedFault(bgItem, r2.ID)
+	r2 := enqueueSettled(bgItem, domain.RunFailed, 1, "exit status 1")
+	e.svc.Settle(bg, proc.Result{Run: r2, Stdout: []byte(`{"sid":"s_bg_cap"}`), Stderr: []byte("Error: rate_limit_error"), Reason: "exit status 1"})
+	f2, sid2 := finishedPayload(bgItem, r2.ID)
 	if f2 == nil || f2.Code != domain.FaultCapacity || len(f2.Params) != 0 {
 		t.Fatalf("non-flow capacity fault = %+v, want capacity without params", f2)
+	}
+	if sid2 != "" {
+		t.Fatalf("non-delegation background run must not extract session via declaration, got %q", sid2)
 	}
 	if it := e.item(bgItem); it.Phase != domain.PhaseProposed || it.Ask != nil {
 		t.Fatalf("non-flow capacity run must leave item phase unchanged without ask: %+v", it)
 	}
 
-	// 3. Non-matching output stays exit_nonzero.
+	// 3. Non-matching output stays exit_nonzero; session_missing takes precedence over capacity on shared exit code 1.
 	otherItem := e.newItem("bg-other", nil, nil)
-	r3 := enqueueFailed(otherItem, 1)
+	r3 := enqueueSettled(otherItem, domain.RunFailed, 1, "exit status 1")
 	e.svc.Settle(bg, proc.Result{Run: r3, Stderr: []byte("syntax error"), Reason: "exit status 1"})
-	f3 := finishedFault(otherItem, r3.ID)
+	f3, _ := finishedPayload(otherItem, r3.ID)
 	if f3 == nil || f3.Code != domain.FaultExitNonzero {
 		t.Fatalf("non-capacity fault = %+v, want exit_nonzero", f3)
+	}
+	missItem := e.newItem("bg-miss", nil, nil)
+	r4 := enqueueSettled(missItem, domain.RunFailed, 1, "exit status 1")
+	e.svc.Settle(bg, proc.Result{Run: r4, Stdout: []byte("rate_limit_error"), Stderr: []byte("Error: No session found matching 'x'"), Reason: "exit status 1"})
+	f4, _ := finishedPayload(missItem, r4.ID)
+	if f4 == nil || f4.Code != domain.FaultExitNonzero {
+		t.Fatalf("session_missing must not be classified as capacity, got %+v", f4)
+	}
+
+	// 4. Succeeding non-delegation run with custom session.extract path in stdout does not write session_id (P0-2).
+	okItem := e.newItem("bg-ok", nil, nil)
+	r5 := enqueueSettled(okItem, domain.RunSucceeded, 0, "")
+	e.svc.Settle(bg, proc.Result{Run: r5, Stdout: []byte(`{"sid":"s_non_deleg_ok"}`)})
+	_, sid5 := finishedPayload(okItem, r5.ID)
+	var rec5 proc.Record
+	var bgSid5 string
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		var err error
+		if rec5, err = proc.Get(tx, r5.ID); err != nil {
+			return err
+		}
+		bgSid5, _, err = SessionOf(tx, okItem)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sid5 != "" || rec5.Run.SessionID != "" || bgSid5 != "" {
+		t.Fatalf("non-delegation run must not persist extracted session: event=%q proc=%q bg=%q", sid5, rec5.Run.SessionID, bgSid5)
 	}
 }

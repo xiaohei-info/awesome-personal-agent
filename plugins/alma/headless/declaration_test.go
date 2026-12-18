@@ -44,7 +44,9 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	if !slices.Contains(h.ExitCodes[executors.ExitUnreachable], 75) || !slices.Contains(h.ExitCodes[executors.ExitGone], 4) || !slices.Contains(h.ExitCodes[executors.ExitCapacity], 1) {
 		t.Fatalf("unexpected exit codes: %v", h.ExitCodes)
 	}
-	if !h.Means(executors.ExitCapacity, 1, nil, []byte("HTTP 429 Too Many Requests")) || h.Means(executors.ExitCapacity, 1, nil, []byte("Error: model timeout")) {
+	if !h.Means(executors.ExitCapacity, 1, nil, []byte("HTTP 429 Too Many Requests")) ||
+		h.Means(executors.ExitCapacity, 1, nil, []byte("Error: model timeout")) ||
+		h.Means(executors.ExitCapacity, 1, []byte("discussed rate limit and quota exceeded"), nil) {
 		t.Fatalf("capacity matching failed: %v", h.ExitOutput[executors.ExitCapacity])
 	}
 

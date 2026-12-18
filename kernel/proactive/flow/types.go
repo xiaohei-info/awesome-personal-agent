@@ -198,8 +198,8 @@ type State struct {
 	PlannedBy string      `json:"planned_by,omitempty"`
 	PlanTurn  string      `json:"plan_turn,omitempty"`
 	Units     []UnitState `json:"units,omitempty"`
-	// CapacitySince records when the current consecutive capacity outage started (G5, §7.3); cleared when a turn
-	// reports or the owner recovers from a capacity hand-back. CapacityWaits counts backoff waits without retry_after.
+	// CapacitySince records when the current consecutive capacity outage started (G5, §7.3); cleared on any non-capacity
+	// turn ending, turn report, new generation, or stop. CapacityWaits counts backoff waits without retry_after.
 	CapacitySince *time.Time `json:"capacity_since,omitempty"`
 	CapacityWaits int        `json:"capacity_waits,omitempty"`
 }

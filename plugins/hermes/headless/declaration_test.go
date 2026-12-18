@@ -51,7 +51,9 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 		}
 	}
 	if !slices.Contains(h.ExitCodes[executors.ExitCapacity], 1) || !h.Means(executors.ExitCapacity, 1, nil, []byte("Error code: 429 rate_limit_error")) ||
-		h.Means(executors.ExitCapacity, 1, nil, []byte("Error: storage_unavailable")) {
+		h.Means(executors.ExitCapacity, 1, nil, []byte("Error: storage_unavailable")) ||
+		h.Means(executors.ExitCapacity, 1, nil, []byte("Error: No session found matching 'local-0f3a'")) ||
+		h.Means(executors.ExitCapacity, 1, []byte("we discussed rate limit and overloaded servers"), nil) {
 		t.Fatalf("unexpected capacity declaration: %v %v", h.ExitCodes, h.ExitOutput)
 	}
 	// The file states no wake: the plugin fills main_session from apa-wake's readiness, never a launch choice.

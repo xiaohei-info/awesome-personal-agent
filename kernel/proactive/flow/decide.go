@@ -96,6 +96,7 @@ func (d *decider) newGen(why string) {
 	st := d.st()
 	st.Gen++
 	st.Delivered, st.Permits, st.Seen = nil, nil, nil
+	st.CapacitySince, st.CapacityWaits = nil, 0
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {
 			delete(st.Fingerprints, k)
@@ -113,6 +114,7 @@ func (d *decider) ended() {
 		d.closeTurn("flow_ended")
 	}
 	st.Wait, st.Asked, st.Pending = nil, nil, nil
+	st.CapacitySince, st.CapacityWaits = nil, 0
 	d.act(Action{Kind: ActDrop, Reason: "item_" + string(d.phase)})
 }
 
@@ -515,6 +517,9 @@ func (d *decider) runEnded(sig Signal) {
 		reason = "run_failed"
 	}
 	d.closeTurn(reason)
+	if outcome != OutcomeCapacity {
+		st.CapacitySince, st.CapacityWaits = nil, 0
+	}
 	if d.paused() {
 		return
 	}
@@ -614,6 +619,10 @@ func (d *decider) capacityEnded(t *Turn, retryAfterRaw string) {
 	}
 	if until.After(limit) {
 		until = limit
+	}
+	// Refund the unfinished turn's slot before waiting so budgetOK and startTurn count uniformly on wake.
+	if st.Turns > 0 {
+		st.Turns--
 	}
 	d.setWait(&WaitState{Kind: WaitTime, Since: d.in.Now, Until: at(until)})
 }
@@ -780,9 +789,6 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 		}
 		d.goOn(q)
 	}
-	if q.Code == domain.AskFlowRunFailed {
-		st.CapacitySince, st.CapacityWaits = nil, 0
-	}
 	st.Wait = nil
 }
 
@@ -905,11 +911,8 @@ func (d *decider) pendingPermit(id string) bool {
 // budgetOK is C2: before a new turn, the budgets and the chain depth.
 func (d *decider) budgetOK() bool {
 	st, b := d.st(), d.s.Budget
-	// A turn waking from a capacity wait retries the unfinished turn that already accounted for its slot in st.Turns.
-	overTurns := b.MaxTurns > 0 && ((st.CapacitySince == nil && st.Turns >= b.MaxTurns+st.GrantedTurns) ||
-		(st.CapacitySince != nil && st.Turns > b.MaxTurns+st.GrantedTurns))
 	switch {
-	case overTurns:
+	case b.MaxTurns > 0 && st.Turns >= b.MaxTurns+st.GrantedTurns:
 		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "turns", "turns": strconv.Itoa(st.Turns)})
 	case b.Deadline != nil && !d.in.Now.Before(*b.Deadline):
 		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "deadline"})
@@ -927,7 +930,7 @@ func (d *decider) budgetOK() bool {
 
 func (d *decider) startTurn(t Turn) {
 	st := d.st()
-	if !t.Supplement && t.Retries == 0 && len(t.Tried) == 0 && (st.CapacitySince == nil || st.Turns == 0) { // a turn run again on another executor or after a capacity wait is the same turn
+	if !t.Supplement && t.Retries == 0 && len(t.Tried) == 0 { // a turn run again on another executor is the same turn
 		st.Turns++
 	}
 	if t.No == 0 {

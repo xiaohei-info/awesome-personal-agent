@@ -1078,4 +1078,34 @@ func TestCapacityDeclarationAndRetryAfter(t *testing.T) {
 	if _, ok := (Headless{}).RetryAfter(stdout, stderr, now); ok {
 		t.Fatal("nil capacity_reset must return false")
 	}
+
+	// P1-5: extreme/out-of-range after_sec and at values are rejected before int64/time.Duration conversion.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"after_sec 1e10", `{"type":"error","retry_after_sec":1e10}`},
+		{"after_sec 1e300", `{"type":"error","retry_after_sec":1e300}`},
+		{"after_sec negative", `{"type":"error","retry_after_sec":-10}`},
+		{"after_sec sub-ns", `{"type":"error","retry_after_sec":1e-12}`},
+		{"after_sec over 30d", fmt.Sprintf(`{"type":"error","retry_after_sec":%d}`, 30*86400+1)},
+		{"at millisecond epoch", `{"type":"error","reset":{"at":1788000000000}}`},
+		{"at 1e300", `{"type":"error","reset":{"at":1e300}}`},
+		{"at unix in past", fmt.Sprintf(`{"type":"error","reset":{"at":%d}}`, now.Add(-time.Minute).Unix())},
+		{"at unix equals now", fmt.Sprintf(`{"type":"error","reset":{"at":%d}}`, now.Unix())},
+		{"at unix over 30d", fmt.Sprintf(`{"type":"error","reset":{"at":%d}}`, now.Add(31*24*time.Hour).Unix())},
+		{"at rfc3339 in past", `{"type":"error","reset":{"at":"2026-12-18T09:59:00Z"}}`},
+		{"at rfc3339 over 30d", `{"type":"error","reset":{"at":"2027-02-01T00:00:00Z"}}`},
+	} {
+		if got, ok := h.RetryAfter([]byte(tc.raw), nil, now); ok {
+			t.Errorf("%s: expected rejected, got %v", tc.name, got)
+		}
+	}
+	// Exact 30-day upper bound is accepted, and invalid at falls back to valid after_sec on the same object.
+	if got, ok := h.RetryAfter([]byte(fmt.Sprintf(`{"type":"error","retry_after_sec":%d}`, 30*86400)), nil, now); !ok || !got.Equal(now.Add(30*24*time.Hour)) {
+		t.Fatalf("30d boundary: got %v (%v)", got, ok)
+	}
+	if got, ok := h.RetryAfter([]byte(`{"type":"error","reset":{"at":1788000000000},"retry_after_sec":90}`), nil, now); !ok || !got.Equal(now.Add(90*time.Second)) {
+		t.Fatalf("invalid at should fall back to after_sec: got %v (%v)", got, ok)
+	}
 }

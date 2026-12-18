@@ -573,13 +573,14 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		resulted bool // 这次运行期间有过"完成"或"卡住"的回执
 		progress bool // 这次运行期间交过"进展"回执：事项保持 open 是它自己的选择，不是没交回
 		hl       executors.Headless
+		capHL    executors.Headless // only for settleFault; non-delegation runs keep hl empty so session extraction is unchanged
 	)
 	read := func(tx *store.Tx) (err error) {
 		reported, resulted, progress = false, false, false
 		if it, err = items.Get(tx, run.Target); err != nil {
 			return err
 		}
-		if hl, _, err = executors.RunHeadless(tx, run); err != nil {
+		if capHL, _, err = executors.RunHeadless(tx, run); err != nil {
 			return err
 		}
 		if _, started, err = delegation.ByRun(tx, run.ID); err != nil || !started {
@@ -596,6 +597,9 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			reported = reported || (mine && !synthetic)
 			progress = progress || (mine && r.Outcome == delegation.OutcomeProgress)
 			resulted = resulted || (mine && (r.Outcome == delegation.OutcomeDone || r.Outcome == delegation.OutcomeBlocked))
+		}
+		if err == nil {
+			hl = capHL
 		}
 		return err
 	}
@@ -653,7 +657,7 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if sid == "" {
 		sid = executors.ExtractSession(hl.Session.Extract, res.Stdout)
 	}
-	fault := settleFault(run, hl, res.Stdout, res.Stderr, s.o.Now())
+	fault := settleFault(run, capHL, res.Stdout, res.Stderr, s.o.Now())
 	if err := s.record(ctx, run, it.ID, sid, failure, fault, started && len(hl.Resume) > 0); err != nil {
 		return err
 	}
@@ -808,6 +812,7 @@ func faultOf(r domain.Run) *domain.Fault {
 func settleFault(run domain.Run, hl executors.Headless, stdout, stderr []byte, now time.Time) *domain.Fault {
 	f := faultOf(run)
 	if f != nil && f.Code == domain.FaultExitNonzero && run.ExitCode != nil &&
+		!hl.Means(executors.ExitSessionMissing, *run.ExitCode, stdout, stderr) &&
 		hl.Means(executors.ExitCapacity, *run.ExitCode, stdout, stderr) {
 		out := &domain.Fault{Code: domain.FaultCapacity}
 		if until, ok := hl.RetryAfter(stdout, stderr, now); ok {
