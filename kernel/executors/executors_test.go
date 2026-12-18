@@ -419,7 +419,12 @@ func TestInvalidDeclarationsAreRejectedAndStoreNothing(t *testing.T) {
 		"nothing declared":    Declaration{Harness: "acme"},
 		"empty command":       mod(func(d *Declaration) { d.Headless.Command = nil }),
 		"unknown placeholder": mod(func(d *Declaration) { d.Headless.Command = []string{"acme", "{token}"} }),
-		"repo outside remote": mod(func(d *Declaration) { d.Headless.Command = []string{"acme", "--repo={repo}"} }),
+		"bad report mode":     mod(func(d *Declaration) { d.Headless.Report = "file" }),
+		"stdout omitted session with resume": mod(func(d *Declaration) {
+			d.Headless.Report = ReportStdout
+			d.Headless.Session = Session{}
+			d.Headless.Resume = []string{"--resume", "{session_id}"}
+		}),
 		"both session modes":  mod(func(d *Declaration) { d.Headless.Session.Assign = []string{"--sid"} }),
 		"no session mode":     mod(func(d *Declaration) { d.Headless.Session = Session{} }),
 		"no access tier":      mod(func(d *Declaration) { d.Headless.Access = nil }),
@@ -1107,5 +1112,61 @@ func TestCapacityDeclarationAndRetryAfter(t *testing.T) {
 	}
 	if got, ok := h.RetryAfter([]byte(`{"type":"error","reset":{"at":1788000000000},"retry_after_sec":90}`), nil, now); !ok || !got.Equal(now.Add(90*time.Second)) {
 		t.Fatalf("invalid at should fall back to after_sec: got %v (%v)", got, ok)
+	}
+}
+
+func TestStdoutReportDeclarationAndPlaceholders(t *testing.T) {
+	raw := []byte(`{
+		"harness": "verify-ci",
+		"headless": {
+			"command": ["apa-verify", "ci", "--item={item_id}", "--repo={repo}", "--checkout={checkout}", "--base={base_branch}", "--input={turn_input}", "--run-dir={run_dir}"],
+			"report": "stdout",
+			"access": {"read": []},
+			"remote_args": ["--remote-input={turn_input}"]
+		},
+		"executors": [{"id": "verify-ci", "kind": "external-cli", "label": "CI"}]
+	}`)
+	d, err := ParseDeclaration(raw)
+	if err != nil {
+		t.Fatalf("ParseDeclaration(report: stdout, no session): %v", err)
+	}
+	target := Target{
+		Entry:  Entry{Executor: d.Executors[0]},
+		Record: Record{Harness: d.Harness, Rev: 1, State: StateActive, Declaration: d},
+		Key:    d.Harness, Access: "read", Source: SourceExplicit, Runner: RunnerTask, Remote: true,
+	}
+	b, err := target.Build(policy.Default(), Spec{
+		RunID: "run_1", RunDir: "/tmp/runs/run_1",
+		Item: "itm_u1", Repo: "https://git.example/o/r.git", Checkout: "/work/r", Base: "apa/itm_f-integration",
+		TurnInput: true,
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	want := []string{
+		"apa-verify", "ci",
+		"--item=itm_u1", "--repo=https://git.example/o/r.git", "--checkout=/work/r",
+		"--base=apa/itm_f-integration", "--input=/tmp/runs/run_1/turn-input.json", "--run-dir=/tmp/runs/run_1",
+		"--remote-input=/tmp/runs/run_1/turn-input.json",
+	}
+	if !slices.Equal(b.Command, want) {
+		t.Fatalf("Command = %q, want %q", b.Command, want)
+	}
+	if b.SessionID != "" || b.Resumed {
+		t.Fatalf("omitted session must leave SessionID empty: %q resumed=%v", b.SessionID, b.Resumed)
+	}
+	if b.Snapshot.Report != ReportStdout {
+		t.Fatalf("Snapshot.Report = %q, want %q", b.Snapshot.Report, ReportStdout)
+	}
+
+	// Absent values expand to empty string.
+	bEmpty, err := target.Build(policy.Default(), Spec{RunID: "run_2", RunDir: "/tmp/runs/run_2"})
+	if err != nil {
+		t.Fatalf("Build empty: %v", err)
+	}
+	for _, wantArg := range []string{"--item=", "--repo=", "--checkout=", "--base=", "--input=", "--remote-input="} {
+		if !slices.Contains(bEmpty.Command, wantArg) {
+			t.Fatalf("empty placeholder expansion missing %q in %q", wantArg, bEmpty.Command)
+		}
 	}
 }

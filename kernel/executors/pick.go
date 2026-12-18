@@ -201,15 +201,15 @@ func (t Target) AccessReason(request string) string {
 }
 
 // Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话。
-// ReportSchema 为真表示调用方在运行目录写了回报结构文件（委派即开工、跨机的任务型），{report_schema} 才展开为它的路径，否则为空。
-// Item, Repo, Checkout and Base only fill {item_id}, {repo}, {checkout} and {base_branch} in remote_args: an executor
-// that is not on the APA host prepares its working directory from them on its own machine (§13.6). Base is the branch
-// the directory starts from; empty means the repository's default branch.
+// ReportSchema / TurnInput 为真表示调用方在运行目录写了对应文件，{report_schema} / {turn_input} 才展开为它的路径，否则为空。
+// Item, Repo, Checkout and Base fill {item_id}, {repo}, {checkout} and {base_branch} in both headless.command and
+// remote_args (§11.5, §13.6); each expands to empty when absent. Base is the branch the directory starts from; empty
+// means the repository's default branch.
 type Spec struct {
 	RunID, RunDir, Prompt, Resume string
 	Item, Repo, Checkout, Base    string
 	Once                          map[string]string
-	ReportSchema                  bool
+	ReportSchema, TurnInput       bool
 }
 
 // Built 是拼好的命令与运行记录要写的字段。
@@ -226,6 +226,9 @@ type Built struct {
 
 // ReportSchemaFile 是内核写进运行目录的回报结构文件名（{report_schema}）。
 const ReportSchemaFile = "report-schema.json"
+
+// TurnInputFile is the structured turn input file written in the run directory ({turn_input}, §11.5).
+const TurnInputFile = "turn-input.json"
 
 // ReportOf finds the report structure in a run's stdout (§13.6): the whole output as one JSON object, or else the last
 // line that is one, carrying a non-empty string outcome and summary. It returns that object for the caller to decode.
@@ -298,7 +301,8 @@ func OutputObject(res proc.Result, runsDir string, keys ...string) (raw json.Raw
 // {repo} on to the executor and no fixed checkout takes precedence. Otherwise empty.
 func (t Target) CloneRepo(repo, checkout string) string {
 	h := t.Record.Declaration.Headless
-	if checkout == "" && h != nil && slices.ContainsFunc(h.RemoteArgs, func(a string) bool { return strings.Contains(a, "{repo}") }) {
+	hasRepo := func(a string) bool { return strings.Contains(a, "{repo}") }
+	if checkout == "" && h != nil && (slices.ContainsFunc(h.RemoteArgs, hasRepo) || slices.ContainsFunc(h.Command, hasRepo)) {
 		return repo
 	}
 	return ""
@@ -322,11 +326,16 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 		return Built{}, err
 	}
 	resumed := s.Resume != "" && len(hl.Resume) > 0
-	schema := ""
+	schema, turnInput := "", ""
 	if s.ReportSchema && s.RunDir != "" {
 		schema = filepath.Join(s.RunDir, ReportSchemaFile)
 	}
-	vals := map[string]string{"{prompt}": s.Prompt, "{run_dir}": s.RunDir, "{run_id}": s.RunID, "{report_schema}": schema}
+	if s.TurnInput && s.RunDir != "" {
+		turnInput = filepath.Join(s.RunDir, TurnInputFile)
+	}
+	vals := map[string]string{"{prompt}": s.Prompt, "{run_dir}": s.RunDir, "{run_id}": s.RunID,
+		"{report_schema}": schema, "{turn_input}": turnInput,
+		"{item_id}": s.Item, "{repo}": s.Repo, "{checkout}": s.Checkout, "{base_branch}": s.Base}
 	argv := Expand(hl.Command, vals, l.Args)
 	if !pol.BackgroundPersona {
 		argv = append(argv, hl.NoPersona...)
@@ -343,7 +352,7 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	}
 	argv = append(argv, hl.Access[t.Access]...)
 	if t.Remote {
-		remote := map[string]string{"{report_schema}": schema, "{item_id}": s.Item, "{repo}": s.Repo, "{checkout}": s.Checkout, "{base_branch}": s.Base}
+		remote := map[string]string{"{report_schema}": schema, "{turn_input}": turnInput, "{item_id}": s.Item, "{repo}": s.Repo, "{checkout}": s.Checkout, "{base_branch}": s.Base}
 		argv = append(argv, Expand(hl.RemoteArgs, remote, nil)...)
 	}
 	b := Built{Effective: l.Effective}
@@ -369,7 +378,7 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	}
 	b.Snapshot = domain.AgentSnapshot{AgentID: t.Key, AgentName: t.Name(), Executor: t.Entry.ID, DeclarationRev: t.Record.Rev,
 		SelectionSource: t.Source, PermissionCap: t.Access, ConfiguredModel: l.Model, ConfiguredThinking: l.Thinking,
-		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom, Remote: t.Remote}
+		ModelFrom: l.ModelFrom, ThinkingFrom: l.ThinkingFrom, Remote: t.Remote, Report: hl.Report}
 	return b, nil
 }
 

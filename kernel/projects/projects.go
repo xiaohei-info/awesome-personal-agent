@@ -244,26 +244,54 @@ func save(tx *store.Tx, p domain.Project, insert bool) error {
 
 // ---- 运行的工作目录（附录 C.7 的 cwd） ----
 
-// WorkDir 是运行 cwd 取值的唯一解析，任务型与后台运行共用。cwd=project_checkout 时返回项目在 host 上的检出路径，
-// 没有时 refuse 给出不拉起的原因；其他取值 dir 为空，运行在自己的运行目录。
-func WorkDir(cwd string, p *domain.Project, host string) (dir, refuse string) {
+// WorkDir 是运行 cwd 取值的唯一解析，任务型与后台运行共用。cwd=project_checkout 时返回项目在 host 上的检出路径
+// （repo 非空时按 SameRepo 匹配该仓，为空时取首仓），没有时 refuse 给出不拉起的原因；其他取值 dir 为空，运行在自己的运行目录。
+func WorkDir(cwd string, p *domain.Project, repo, host string) (dir, refuse string) {
 	if cwd != "project_checkout" {
 		return "", ""
 	}
 	if p != nil {
-		if c := p.LocalCheckout(host); c != nil {
-			return c.Path, ""
+		if repo == "" {
+			if c := p.LocalCheckout(host); c != nil {
+				return c.Path, ""
+			}
+		} else {
+			for _, r := range p.Repos {
+				if !SameRepo(r.Remote, repo) {
+					continue
+				}
+				for _, c := range r.Checkouts {
+					if c.Host == host {
+						return c.Path, ""
+					}
+				}
+				break
+			}
+			return "", domain.T("项目仓库 "+repo+" 在本机（"+host+"）没有可用的检出目录", "repository "+repo+" has no usable checkout on this host ("+host+")")
 		}
 	}
 	return "", domain.T("项目在本机（"+host+"）没有可用的检出目录", "the project has no usable checkout on this host ("+host+")")
 }
 
-// RemoteRepo is where a project's code is for an executor that is not on the APA host (§13.6): the checkout the project
-// registers for host (the executor's machine) with its repository's remote, otherwise the remote of the project's first
-// repository and no checkout, leaving the executor's side to prepare a working directory. Both are empty without a
-// project or repository.
-func RemoteRepo(p *domain.Project, host string) (remote, checkout string) {
+// RemoteRepo resolves the repository remote and checkout path on host for a project (§13.6): when repo is non-empty,
+// it matches that repository via SameRepo (returning empty if the project does not register it); when repo is empty,
+// it returns the first repository with a checkout on host, otherwise the project's first repository with no checkout.
+func RemoteRepo(p *domain.Project, repo, host string) (remote, checkout string) {
 	if p == nil || len(p.Repos) == 0 {
+		return "", ""
+	}
+	if repo != "" {
+		for _, r := range p.Repos {
+			if !SameRepo(r.Remote, repo) {
+				continue
+			}
+			for _, c := range r.Checkouts {
+				if c.Host == host {
+					return r.Remote, c.Path
+				}
+			}
+			return r.Remote, ""
+		}
 		return "", ""
 	}
 	for _, r := range p.Repos {

@@ -231,7 +231,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	out := Outcome{Item: t.Target}
 	access := target.Access
 	cwd := cmp.Or(t.Cwd, pr.Meta.Cwd)
-	workDir, noCheckout := projects.WorkDir(cwd, project, s.o.Host)
+	workDir, noCheckout := projects.WorkDir(cwd, project, "", s.o.Host)
 	if target.Remote { // 执行者在自己的机器上干活：本机有没有检出与它无关，运行目录只是 APA 备料与收输出的地方
 		workDir, noCheckout = "", ""
 	}
@@ -277,7 +277,7 @@ func (s *Service) Launch(ctx context.Context, t Task) (Outcome, error) {
 	var cut []string
 	var repo, checkout string // the executor prepares its working directory itself; the repo only when the template works in the project
 	if target.Remote && cwd == "project_checkout" {
-		repo, checkout = projects.RemoteRepo(project, target.Entry.Host)
+		repo, checkout = projects.RemoteRepo(project, "", target.Entry.Host)
 	}
 	prompt := renderPrompt(pr.Body, itemID, runID, t.Project, matPath, instrPath)
 	if target.Remote { // 跨机：读不了运行目录，说明与资料随提示词带过去，回报走结构化输出（remote.go）

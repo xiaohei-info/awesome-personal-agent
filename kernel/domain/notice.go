@@ -44,6 +44,9 @@ const (
 	FaultInterrupted RunFaultCode = "interrupted" // 执行者的进程没了（主机或 APA 重启、执行者那边的会话已关闭）
 	FaultUnreachable RunFaultCode = "unreachable" // 执行者那边一直连不上，按设置的退避重试用完
 	FaultCapacity    RunFaultCode = "capacity"    // 执行者遇到配额或限流；params.retry_after（可选 RFC3339）
+	// FaultNoResult is recorded when a run whose declaration reports on stdout exited 0 without a valid result or with
+	// a result refused by the kernel (§6.11, §11.5); it is not transient and does not start a supplementary turn.
+	FaultNoResult RunFaultCode = "no_result"
 )
 
 // Fault 是运行失败的类别码与参数；参数只含机制值（退出码、时限），不含输出与环境。

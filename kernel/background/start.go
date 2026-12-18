@@ -134,7 +134,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	}
 	runDir := filepath.Join(s.o.RunsDir, runID)
 	dir := runDir
-	if wd, _ := projects.WorkDir("project_checkout", project, s.o.Host); wd != "" && !remote {
+	if wd, _ := projects.WorkDir("project_checkout", project, "", s.o.Host); wd != "" && !remote {
 		dir = wd
 	}
 	tmpl := startPrompt
@@ -151,7 +151,7 @@ func (s *Service) startIn(c *command.Ctx, childID string, once map[string]string
 	}
 	var repo, checkout string
 	if remote { // the executor prepares a per-item working directory on its own machine (remote_args)
-		repo, checkout = projects.RemoteRepo(project, entry.Host)
+		repo, checkout = projects.RemoteRepo(project, "", entry.Host)
 	}
 	materials, guide := startMaterials(tx, child, parentID, runDir, t.CloneRepo(repo, checkout), remote)
 	prompt := renderPrompt(pr.Body, child.ID, runID, child.Project) + materials

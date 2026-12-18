@@ -210,3 +210,136 @@ func TestTurnStartCheckMatchesThePoolAndCrossesHosts(t *testing.T) {
 		t.Fatalf("base branch passed under run_dir: %q", rec.Spec.Command)
 	}
 }
+
+func TestStartTurnFillsPlaceholdersRepoAndTurnInput(t *testing.T) {
+	e := setup(t, 0)
+	e.gate.paused.Store(true)
+	// Local deterministic executor (report: stdout, no session, placeholders in headless.command).
+	e.must(owner, "executor.register", map[string]any{
+		"harness": "det",
+		"headless": map[string]any{
+			"command": []string{"apa-verify", "ci", "--item={item_id}", "--repo={repo}", "--checkout={checkout}", "--base={base_branch}", "--input={turn_input}"},
+			"report":  executors.ReportStdout,
+			"access":  map[string]any{"read": []string{}},
+		},
+		"executors": []map[string]any{{"id": "det.ci", "kind": "external-cli"}},
+	})
+	// Cross-host executor with {turn_input} in remote_args.
+	e.declareStartable(map[string]any{
+		"remote_args": []string{"--schema", "{report_schema}", "--input={turn_input}", "--item={item_id}", "--repo={repo}", "--checkout={checkout}", "--base={base_branch}"},
+	})
+
+	var p struct{ ID string }
+	_ = json.Unmarshal(e.must(owner, "project.create", map[string]any{"name": "Multi"}).Value, &p)
+	const repoA = "https://git.example/o/alpha.git"
+	const repoB = "https://git.example/o/beta.git"
+	const repoC = "https://git.example/o/gamma.git"
+	e.must(owner, "project.repo.add", map[string]any{"id": p.ID, "remote": repoA})
+	e.must(owner, "project.repo.add", map[string]any{"id": p.ID, "remote": repoB})
+	e.must(owner, "project.repo.add", map[string]any{"id": p.ID, "remote": repoC})
+	e.must(owner, "project.checkout.set", map[string]any{"id": p.ID, "remote": repoA, "host": "h", "path": "/work/alpha"})
+	e.must(owner, "project.checkout.set", map[string]any{"id": p.ID, "remote": repoB, "host": "h", "path": "/work/beta"})
+	e.must(owner, "project.checkout.set", map[string]any{"id": p.ID, "remote": repoB, "host": "far", "path": "/srv/beta"})
+
+	turnInput := json.RawMessage(`{"v":1,"step":"verify","repo":"https://git.example/o/beta.git"}`)
+
+	// Local turn targeting repoB (matched via SSH URL / SameRepo).
+	started, _, err := e.turnIn(p.ID, TurnStart{
+		Executor: "det.ci", Runner: executors.RunnerTask, Prompt: "unused",
+		CwdMode: "project_checkout", Repo: "git@git.example:o/beta.git", Base: "apa/itm_root-integration",
+		TurnInput: turnInput, Depth: 1,
+	})
+	if err != nil || started.Remote {
+		t.Fatalf("local deterministic turn: %+v %v", started, err)
+	}
+	var rec proc.Record
+	var flow string
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		if rec, err = proc.Get(tx, started.Run); err != nil {
+			return err
+		}
+		flow, _, err = items.ParentOf(tx, rec.Run.Target)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runDir := filepath.Join(e.runs, started.Run)
+	wantInput := filepath.Join(runDir, executors.TurnInputFile)
+	if rec.Spec.Dir != "/work/beta" {
+		t.Fatalf("local Dir = %q, want /work/beta", rec.Spec.Dir)
+	}
+	for _, arg := range []string{"--item=" + flow, "--repo=" + repoB, "--checkout=/work/beta", "--base=apa/itm_root-integration", "--input=" + wantInput} {
+		if !slices.Contains(rec.Spec.Command, arg) {
+			t.Fatalf("local command missing %q: %q", arg, rec.Spec.Command)
+		}
+	}
+	if b, err := os.ReadFile(wantInput); err != nil || string(b) != string(turnInput) {
+		t.Fatalf("turn-input.json = %q (%v), want %q", b, err, turnInput)
+	}
+	if rec.Run.AgentSnapshot == nil || rec.Run.AgentSnapshot.Report != executors.ReportStdout || rec.Run.AgentSnapshot.Remote {
+		t.Fatalf("local snapshot = %+v", rec.Run.AgentSnapshot)
+	}
+	if rec.Run.SessionID != "" {
+		t.Fatalf("sessionless stdout executor recorded session %q", rec.Run.SessionID)
+	}
+
+	// Local turn targeting repoC (no checkout on host h) under project_checkout must refuse.
+	if _, _, err := e.turnIn(p.ID, TurnStart{
+		Executor: "det.ci", Runner: executors.RunnerTask, Prompt: "unused",
+		CwdMode: "project_checkout", Repo: repoC, Depth: 1,
+	}); err == nil {
+		t.Fatal("expected refusal when target repo has no local checkout")
+	} else {
+		var tr *TurnRefused
+		if !errors.As(err, &tr) || tr.Reason != RefusedNoCheckout {
+			t.Fatalf("got %v, want %s", err, RefusedNoCheckout)
+		}
+	}
+
+	// Cross-host turn targeting repoB gets remote checkout and turn-input.json.
+	started, _, err = e.turnIn(p.ID, TurnStart{
+		Executor: "px.far", Runner: executors.RunnerTask, Prompt: "LOCAL", RemotePrompt: "REMOTE",
+		ReportSchema: json.RawMessage(`{"type":"object"}`), CwdMode: "project_checkout",
+		Repo: "o/beta", Base: "apa/itm_root-integration", TurnInput: turnInput, Depth: 1,
+	})
+	if err != nil || !started.Remote {
+		t.Fatalf("remote turn: %+v %v", started, err)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) {
+		if rec, err = proc.Get(tx, started.Run); err != nil {
+			return err
+		}
+		flow, _, err = items.ParentOf(tx, rec.Run.Target)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runDir = filepath.Join(e.runs, started.Run)
+	wantInput = filepath.Join(runDir, executors.TurnInputFile)
+	for _, arg := range []string{"--item=" + flow, "--repo=" + repoB, "--checkout=/srv/beta", "--base=apa/itm_root-integration", "--input=" + wantInput} {
+		if !slices.Contains(rec.Spec.Command, arg) {
+			t.Fatalf("remote command missing %q: %q", arg, rec.Spec.Command)
+		}
+	}
+	if b, err := os.ReadFile(wantInput); err != nil || string(b) != string(turnInput) {
+		t.Fatalf("remote turn-input.json = %q (%v), want %q", b, err, turnInput)
+	}
+
+	// Under run_dir, repo/checkout/base expand to empty while turn-input.json is still written.
+	started, _, err = e.turnIn(p.ID, TurnStart{
+		Executor: "det.ci", Runner: executors.RunnerTask, Prompt: "unused",
+		CwdMode: "run_dir", Repo: repoB, Base: "apa/itm_root-integration", TurnInput: turnInput, Depth: 1,
+	})
+	if err != nil {
+		t.Fatalf("run_dir turn: %v", err)
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, started.Run); return }); err != nil {
+		t.Fatal(err)
+	}
+	runDir = filepath.Join(e.runs, started.Run)
+	for _, arg := range []string{"--repo=", "--checkout=", "--base=", "--input=" + filepath.Join(runDir, executors.TurnInputFile)} {
+		if !slices.Contains(rec.Spec.Command, arg) {
+			t.Fatalf("run_dir command missing %q: %q", arg, rec.Spec.Command)
+		}
+	}
+}
