@@ -47,7 +47,7 @@ const (
 // brief assembles a turn's brief deterministically, without a model (§7.3, Appendix C.7). It is the turn item's body:
 // a wake turn in the main session reads it with apa item show; a headless turn gets it after the protocol template.
 // delivered are the child outcome keys it carried whole.
-func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, pol policy.Policy, t *Turn, obligations []DerivedObligation) (string, []string, error) {
+func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, pol policy.Policy, t *Turn, obligations []DerivedObligation, oblRef *ObligationsRef) (string, []string, error) {
 	st := sp.State
 	var b strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -158,7 +158,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	if len(st.Gates) > 0 {
 		line(domain.T("\n内核发现（上一次没有过的门禁或不能执行的计划）：%s", "\nKernel findings (gates that did not hold, or a plan that cannot run): %s"), strings.Join(st.Gates, "; "))
 	}
-	if obTxt := formatObligationsBrief(obligations); obTxt != "" {
+	if obTxt := formatObligationsBrief(obligations, oblRef); obTxt != "" {
 		line("%s", obTxt)
 	}
 	if c := st.Change; c != nil && sp.Driver == DriverPlaybook {

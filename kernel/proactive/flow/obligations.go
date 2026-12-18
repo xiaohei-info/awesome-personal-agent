@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -43,34 +44,116 @@ type TurnObligationsView struct {
 	Verdict     *ObligationsVerdict `json:"verdict,omitempty"`
 }
 
+// maxObligationIssueRunes caps one single-line derivation issue or verdict example summary.
+const maxObligationIssueRunes = 200
+
+// derivedObligations holds the output of deriveObligations before persisting to a blob and ObligationsRef.
+type derivedObligations struct {
+	Items      []DerivedObligation
+	Truncated  int
+	Unresolved []string
+	Invalid    []string
+}
+
+// isUnsafeControlRune reports whether r is a control (Cc), line/paragraph separator (Zl/Zp),
+// or format (Cf) character forbidden in obligation locators, derived ids, and single-line summaries.
+func isUnsafeControlRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || unicode.Is(unicode.Cf, r)
+}
+
+// safeObligationLine normalizes s into bounded, single-line, shell-defused text free of control,
+// format, and line/paragraph separator characters.
+func safeObligationLine(s string, maxRunes int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	lastSpace := false
+	for _, r := range strings.TrimSpace(s) {
+		if isUnsafeControlRune(r) || unicode.IsSpace(r) {
+			if !lastSpace {
+				b.WriteByte(' ')
+				lastSpace = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		lastSpace = false
+	}
+	out := inject.Defuse(strings.TrimSpace(b.String()))
+	if maxRunes > 0 {
+		out = clip(out, maxRunes)
+	}
+	return out
+}
+
+// invalidDerivedObligationID validates an each-derived obligation id: at most MaxDerivedObligationIDBytes bytes,
+// and free of whitespace, control, format, and line/paragraph separator characters.
+func invalidDerivedObligationID(id string) string {
+	if !utf8.ValidString(id) {
+		return "invalid UTF-8"
+	}
+	if len(id) > MaxDerivedObligationIDBytes {
+		return fmt.Sprintf("exceeds %d bytes", MaxDerivedObligationIDBytes)
+	}
+	for _, r := range id {
+		if isUnsafeControlRune(r) {
+			return "contains control/format character"
+		}
+		if unicode.IsSpace(r) {
+			return "contains whitespace"
+		}
+	}
+	return ""
+}
+
+func formatInvalidDerivedObligation(path, as, rawVal, reason string) string {
+	snippet := rawVal
+	if rs := []rune(snippet); len(rs) > 48 {
+		snippet = string(rs[:48]) + "…"
+	}
+	quoted := strconv.QuoteToGraphic(snippet)
+	return safeObligationLine(fmt.Sprintf("%s (as %s): %s (%s)", path, as, quoted, reason), maxObligationIssueRunes)
+}
+
 // deriveObligations deterministically derives the turn's obligations in static -> each order, deduplicated by id
-// and capped at MaxObligations (N3, §3.6). declared is false when the step declares no obligations.
-func (s *Service) deriveObligations(tx *store.Tx, flow domain.Item, sp Spec, step packs.Step) ([]DerivedObligation, bool, error) {
+// and capped at MaxObligations (N3, §3.6). Unresolved sources/paths and invalid derived ids are recorded on the
+// result instead of being silently dropped; truncated unique items past MaxObligations are counted.
+// declared is false when the step declares no obligations.
+func (s *Service) deriveObligations(tx *store.Tx, flow domain.Item, sp Spec, step packs.Step) (derivedObligations, bool, error) {
 	if sp.Driver != DriverPlaybook || step.Obligations == nil {
-		return nil, false, nil
+		return derivedObligations{}, false, nil
 	}
 	ob := step.Obligations
-	out := make([]DerivedObligation, 0, len(ob.Static))
+	res := derivedObligations{
+		Items: make([]DerivedObligation, 0, len(ob.Static)),
+	}
 	seen := map[string]bool{}
-	add := func(d DerivedObligation) bool {
+	add := func(d DerivedObligation) {
 		if seen[d.ID] {
-			return true
-		}
-		if len(out) >= MaxObligations {
-			return false
+			return
 		}
 		seen[d.ID] = true
-		out = append(out, d)
-		return true
+		if len(res.Items) >= MaxObligations {
+			res.Truncated++
+			return
+		}
+		res.Items = append(res.Items, d)
+	}
+	addUnresolved := func(msg string) {
+		if len(res.Unresolved) < MaxVerdictExamples {
+			res.Unresolved = append(res.Unresolved, safeObligationLine(msg, maxObligationIssueRunes))
+		}
+	}
+	addInvalid := func(msg string) {
+		if len(res.Invalid) < MaxVerdictExamples {
+			res.Invalid = append(res.Invalid, safeObligationLine(msg, maxObligationIssueRunes))
+		}
 	}
 
 	for _, st := range ob.Static {
-		if !add(DerivedObligation{ID: st.ID, Text: st.Text, Category: "static"}) {
-			return out, true, nil
-		}
+		add(DerivedObligation{ID: st.ID, Text: st.Text, Category: "static"})
 	}
 	if len(ob.Each) == 0 {
-		return out, true, nil
+		return res, true, nil
 	}
 
 	var pk *packs.Pack
@@ -79,71 +162,83 @@ func (s *Service) deriveObligations(tx *store.Tx, flow domain.Item, sp Spec, ste
 		pk, _ = s.o.Packs.Get(pbPack)
 	}
 	sources := map[string]any{}
+	sourceErrs := map[string]string{}
 	loaded := map[string]bool{}
 
 	for _, e := range ob.Each {
 		p, err := integrity.ParsePath(e.Path)
 		if err != nil {
+			addUnresolved(fmt.Sprintf("%s: parse path: %v", e.Path, err))
 			continue
 		}
 		if !loaded[p.Source] {
 			loaded[p.Source] = true
-			doc, ok, err := s.resolveObligationSource(tx, flow, sp, pk, p.Source)
+			doc, reason, err := s.resolveObligationSource(tx, flow, sp, pk, p.Source)
 			if err != nil {
-				return nil, false, err
+				return derivedObligations{}, false, err
 			}
-			if ok {
+			if reason != "" {
+				sourceErrs[p.Source] = reason
+			} else {
 				sources[p.Source] = doc
 			}
 		}
-		if _, ok := sources[p.Source]; !ok {
+		if reason := sourceErrs[p.Source]; reason != "" {
+			addUnresolved(fmt.Sprintf("%s: %s", e.Path, reason))
 			continue
 		}
 		vals, vs := integrity.EvalPath(p, sources)
 		if len(vs) > 0 {
+			addUnresolved(fmt.Sprintf("%s: %s", e.Path, vs[0].String()))
 			continue
 		}
 		for _, v := range vals {
-			v = strings.TrimSpace(v)
 			if v == "" {
 				continue
 			}
-			if !add(DerivedObligation{ID: e.As + ":" + v, Category: e.As, Source: e.Path}) {
-				return out, true, nil
+			id := e.As + ":" + v
+			if reason := invalidDerivedObligationID(id); reason != "" {
+				addInvalid(formatInvalidDerivedObligation(e.Path, e.As, v, reason))
+				continue
 			}
+			add(DerivedObligation{ID: id, Category: e.As, Source: e.Path})
 		}
 	}
-	return out, true, nil
+	return res, true, nil
 }
 
 // resolveObligationSource resolves source ("unit", "plan", or a same-pack material kind) for each-path derivation.
-func (s *Service) resolveObligationSource(tx *store.Tx, flow domain.Item, sp Spec, pk *packs.Pack, source string) (any, bool, error) {
+// An empty reason indicates success.
+func (s *Service) resolveObligationSource(tx *store.Tx, flow domain.Item, sp Spec, pk *packs.Pack, source string) (any, string, error) {
 	switch source {
 	case integrity.SourceUnit:
 		us, ok := unitSpecOf(flow)
 		if !ok {
-			return nil, false, nil
+			return nil, "unit spec not found on flow", nil
 		}
-		return integrity.UnitDocument(unitSpecToIntegrity(flow, us)), true, nil
+		return integrity.UnitDocument(unitSpecToIntegrity(flow, us)), "", nil
 	case integrity.SourcePlan:
-		units, err := s.planIntegrityUnits(tx, flow.ID, sp)
+		units, reason, err := s.planIntegrityUnits(tx, flow.ID, sp)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
-		return integrity.PlanDocument(units), true, nil
+		if reason != "" {
+			return nil, reason, nil
+		}
+		return integrity.PlanDocument(units), "", nil
 	default:
-		if pk == nil {
-			return nil, false, nil
-		}
 		return resolveCheckSource(tx, flow, sp, pk, source, nil)
 	}
 }
 
-func (s *Service) planIntegrityUnits(tx *store.Tx, flowID string, sp Spec) ([]integrity.Unit, error) {
-	if sp.State.Plan != nil && sp.State.Plan.Rev > 0 {
+func (s *Service) planIntegrityUnits(tx *store.Tx, flowID string, sp Spec) ([]integrity.Unit, string, error) {
+	if sp.State.Plan == nil {
+		return nil, "plan not found on flow", nil
+	}
+	if sp.State.Plan.Rev > 0 {
 		us, err := items.UnitsOf(tx, flowID)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		out := make([]integrity.Unit, 0, len(us))
 		for _, it := range us {
@@ -153,10 +248,13 @@ func (s *Service) planIntegrityUnits(tx *store.Tx, flowID string, sp Spec) ([]in
 			}
 			out = append(out, unitSpecToIntegrity(it, spec))
 		}
-		return out, nil
+		return out, "", nil
 	}
-	if sp.State.Plan != nil && sp.State.Plan.Draft != nil {
-		draft := s.planUnits(sp.State.Plan.Draft.Blob)
+	if sp.State.Plan.Draft != nil {
+		draft, reason := s.readDraftPlanUnits(sp.State.Plan.Draft.Blob)
+		if reason != "" {
+			return nil, reason, nil
+		}
 		out := make([]integrity.Unit, len(draft))
 		for i, u := range draft {
 			out[i] = integrity.Unit{
@@ -169,9 +267,28 @@ func (s *Service) planIntegrityUnits(tx *store.Tx, flowID string, sp Spec) ([]in
 				Status:  integrity.StatusPending,
 			}
 		}
-		return out, nil
+		return out, "", nil
 	}
-	return nil, nil
+	return nil, "plan not found on flow", nil
+}
+
+func (s *Service) readDraftPlanUnits(ref string) ([]PlanUnit, string) {
+	if s.o.Blobs == "" {
+		return nil, "plan draft blob directory is not configured"
+	}
+	h, err := blobs.ParseRef(ref)
+	if err != nil {
+		return nil, fmt.Sprintf("plan draft blob ref invalid: %v", err)
+	}
+	got, err := blobs.Get(s.o.Blobs, h)
+	if err != nil {
+		return nil, fmt.Sprintf("plan draft blob unreadable: %v", err)
+	}
+	var p Plan
+	if err := json.Unmarshal(got.Content, &p); err != nil {
+		return nil, fmt.Sprintf("plan draft blob parse failed: %v", err)
+	}
+	return p.Units, ""
 }
 
 func unitSpecToIntegrity(it domain.Item, us UnitSpec) integrity.Unit {
@@ -213,7 +330,8 @@ func toIntegrityClaims(in []Claim) []integrity.Claim {
 }
 
 // storeObligations persists derived obligations in a content-addressed blob and returns spec.turn.obligations.
-func (s *Service) storeObligations(derived []DerivedObligation) (*ObligationsRef, error) {
+func (s *Service) storeObligations(res derivedObligations) (*ObligationsRef, error) {
+	derived := res.Items
 	if derived == nil {
 		derived = []DerivedObligation{}
 	}
@@ -221,18 +339,24 @@ func (s *Service) storeObligations(derived []DerivedObligation) (*ObligationsRef
 	if err != nil {
 		return nil, err
 	}
+	var ref *ObligationsRef
 	if s.o.Blobs == "" {
 		if len(derived) > 0 {
 			return nil, conflict("obligations cannot be stored: the blob directory is not set", "configure the blob directory and retry")
 		}
 		sum := sha256.Sum256(b)
-		return &ObligationsRef{Count: 0, Digest: hex.EncodeToString(sum[:])}, nil
+		ref = &ObligationsRef{Count: 0, Digest: hex.EncodeToString(sum[:])}
+	} else {
+		put, err := blobs.Put(s.o.Blobs, b)
+		if err != nil {
+			return nil, err
+		}
+		ref = &ObligationsRef{Blob: put.Ref, Count: len(derived), Digest: put.Hash}
 	}
-	put, err := blobs.Put(s.o.Blobs, b)
-	if err != nil {
-		return nil, err
-	}
-	return &ObligationsRef{Blob: put.Ref, Count: len(derived), Digest: put.Hash}, nil
+	ref.Truncated = res.Truncated
+	ref.Unresolved = res.Unresolved
+	ref.Invalid = res.Invalid
+	return ref, nil
 }
 
 func (s *Service) loadDerivedObligations(ref *ObligationsRef) ([]DerivedObligation, error) {
@@ -280,14 +404,20 @@ func (s *Service) loadObligationAnswers(ref *ObligationsBlobRef) ([]ObligationAn
 }
 
 // validObligationLocator validates a pass answer's locator: <word>:<value>, at most MaxLocatorRunes (300) characters,
-// single line, without enumerating prefixes (N3, §3.6).
+// strictly single-line with no control, format, or line/paragraph separator characters, without enumerating prefixes
+// (N3, §3.6). The value part must contain at least one non-whitespace, non-control character.
 func validObligationLocator(raw string) bool {
 	s := strings.TrimSpace(raw)
-	if s == "" || strings.ContainsAny(s, "\r\n") || utf8.RuneCountInString(s) > MaxLocatorRunes {
+	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxLocatorRunes {
 		return false
 	}
+	for _, r := range s {
+		if isUnsafeControlRune(r) {
+			return false
+		}
+	}
 	word, val, ok := strings.Cut(s, ":")
-	if !ok || word == "" || strings.TrimSpace(val) == "" {
+	if !ok || word == "" {
 		return false
 	}
 	for i, r := range word {
@@ -299,7 +429,12 @@ func validObligationLocator(raw string) bool {
 			return false
 		}
 	}
-	return true
+	for _, r := range val {
+		if !unicode.IsSpace(r) && !isUnsafeControlRune(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func obligationUnknownError(unknown []string) error {
@@ -354,13 +489,21 @@ func (s *Service) processObligations(ts TurnSpec, res *Result) (*reportedObligat
 	}
 
 	var (
-		verdict                    ObligationsVerdict
-		passCnt, failCnt, naCnt    int
+		verdict                 ObligationsVerdict
+		passCnt, failCnt, naCnt int
 	)
 	addEx := func(ex string) {
 		if len(verdict.Examples) < MaxVerdictExamples {
-			verdict.Examples = append(verdict.Examples, ex)
+			verdict.Examples = append(verdict.Examples, safeObligationLine(ex, maxObligationIssueRunes))
 		}
+	}
+	for _, u := range ts.Obligations.Unresolved {
+		verdict.Invalid++
+		addEx("unresolved:" + u)
+	}
+	for _, inv := range ts.Obligations.Invalid {
+		verdict.Invalid++
+		addEx("invalid_derived:" + inv)
 	}
 	for _, obl := range derived {
 		ans, ok := byID[obl.ID]
@@ -417,46 +560,69 @@ func (s *Service) processObligations(ts TurnSpec, res *Result) (*reportedObligat
 	}, nil
 }
 
-// formatObligationsBrief renders the turn's derived obligations for the turn brief (N3, §3.6):
+// formatObligationsBrief renders the turn's derived obligations and derivation notices for the turn brief (N3, §3.6):
 // up to BriefObligationGroupAbove (200) items are listed one per line with text; above 200 items, all ids are
 // grouped compactly by category and the brief directs the reader to `apa flow obligations` for full details.
-func formatObligationsBrief(derived []DerivedObligation) string {
-	if len(derived) == 0 {
+// Truncation, unresolved sources/paths and invalid derived ids are rendered as safe single-line notices.
+func formatObligationsBrief(derived []DerivedObligation, ref *ObligationsRef) string {
+	hasNotices := ref != nil && (ref.Truncated > 0 || len(ref.Unresolved) > 0 || len(ref.Invalid) > 0)
+	if len(derived) == 0 && !hasNotices {
 		return ""
 	}
 	var b strings.Builder
-	if len(derived) <= BriefObligationGroupAbove {
+	switch {
+	case len(derived) == 0:
+		b.WriteByte('\n')
+	case len(derived) <= BriefObligationGroupAbove:
 		fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，须在结果 obligations[] 中逐条应答；全文可用 apa flow obligations 查看）：\n",
 			"\nObligations for this turn (%d items; answer each in obligations[]; full list: apa flow obligations):\n"), len(derived))
 		for _, d := range derived {
-			id := inject.Defuse(d.ID)
+			id := safeObligationLine(d.ID, MaxDerivedObligationIDBytes)
 			if d.Text != "" {
-				fmt.Fprintf(&b, "- %s (%s): %s\n", id, d.Category, oneLine(d.Text))
+				fmt.Fprintf(&b, "- %s (%s): %s\n", id, d.Category, safeObligationLine(d.Text, 0))
 			} else {
 				fmt.Fprintf(&b, "- %s (%s)\n", id, d.Category)
 			}
 		}
-		return strings.TrimRight(b.String(), "\n")
-	}
-	// > 200: group by category in first-seen order and list all ids compactly.
-	fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，超过 %d 条按类别分组压缩；全文可用 apa flow obligations 查看）：\n",
-		"\nObligations for this turn (%d items, grouped by category over %d; full list: apa flow obligations):\n"),
-		len(derived), BriefObligationGroupAbove)
-	var cats []string
-	byCat := map[string][]string{}
-	for _, d := range derived {
-		cat := d.Category
-		if cat == "" {
-			cat = "static"
+	default:
+		// > 200: group by category in first-seen order and list all ids compactly.
+		fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，超过 %d 条按类别分组压缩；全文可用 apa flow obligations 查看）：\n",
+			"\nObligations for this turn (%d items, grouped by category over %d; full list: apa flow obligations):\n"),
+			len(derived), BriefObligationGroupAbove)
+		var cats []string
+		byCat := map[string][]string{}
+		for _, d := range derived {
+			cat := d.Category
+			if cat == "" {
+				cat = "static"
+			}
+			if _, exists := byCat[cat]; !exists {
+				cats = append(cats, cat)
+			}
+			byCat[cat] = append(byCat[cat], safeObligationLine(d.ID, MaxDerivedObligationIDBytes))
 		}
-		if _, exists := byCat[cat]; !exists {
-			cats = append(cats, cat)
+		for _, cat := range cats {
+			ids := byCat[cat]
+			fmt.Fprintf(&b, "- %s (%d): %s\n", cat, len(ids), strings.Join(ids, ", "))
 		}
-		byCat[cat] = append(byCat[cat], inject.Defuse(d.ID))
 	}
-	for _, cat := range cats {
-		ids := byCat[cat]
-		fmt.Fprintf(&b, "- %s (%d): %s\n", cat, len(ids), strings.Join(ids, ", "))
+	if ref != nil && ref.Truncated > 0 {
+		fmt.Fprintf(&b, domain.T("注意：派生义务超过上限 %d 条，已截断 %d 条。\n",
+			"Note: derived obligations exceeded the %d cap; truncated %d items.\n"), MaxObligations, ref.Truncated)
+	}
+	if ref != nil && len(ref.Unresolved) > 0 {
+		b.WriteString(domain.T("派生义务存在未解析的数据源/路径（将导致 obligations_met 不通过）：\n",
+			"Obligation derivation had unresolved sources/paths (obligations_met will fail):\n"))
+		for _, u := range ref.Unresolved {
+			fmt.Fprintf(&b, "- %s\n", safeObligationLine(u, maxObligationIssueRunes))
+		}
+	}
+	if ref != nil && len(ref.Invalid) > 0 {
+		b.WriteString(domain.T("派生义务存在非法 ID（将导致 obligations_met 不通过）：\n",
+			"Obligation derivation had invalid ids (obligations_met will fail):\n"))
+		for _, inv := range ref.Invalid {
+			fmt.Fprintf(&b, "- %s\n", safeObligationLine(inv, maxObligationIssueRunes))
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -471,7 +637,11 @@ func formatObligationsVerdictFinding(v *ObligationsVerdict) string {
 	detail := fmt.Sprintf("missing=%d, failed=%d, invalid=%d", v.Missing, v.Failed, v.Invalid)
 	if len(v.Examples) > 0 {
 		n := min(len(v.Examples), 5)
-		detail += ": " + clip(strings.Join(v.Examples[:n], ", "), 240)
+		safe := make([]string, n)
+		for i := range n {
+			safe[i] = safeObligationLine(v.Examples[i], maxObligationIssueRunes)
+		}
+		detail += ": " + clip(strings.Join(safe, ", "), 240)
 	}
 	return base + " (" + detail + ")"
 }

@@ -519,6 +519,99 @@ playbooks:
     steps:
       - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad id", text: "ok"}]}}
 `, "non-empty without whitespace"},
+		{"14 static id NBSP", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad\u00a0id", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id U+2028", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad\u2028id", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id vertical tab", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad\vid", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id form feed", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad\fid", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id NUL", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad\0id", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id format char", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad\u200bid", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 pass obligations_met without obligations", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, pass: [obligations_met]}
+`, "obligations_met requires this step to declare obligations"},
+		{"14 gate obligations_met with no obligations step", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft}
+      - {id: g, gate: obligations_met, on: {pass: done, fail: a}}
+`, "gate obligations_met requires a preceding step declaring obligations"},
+		{"14 gate obligations_met before only obligations step", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: g, gate: obligations_met, on: {pass: done, fail: a}}
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "x", text: "ok"}]}, on: {advance: done}}
+`, "gate obligations_met requires a preceding step declaring obligations"},
+		{"14 requires obligations_met with no obligations step", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    requires: [obligations_met]
+    steps:
+      - {id: a, role: r, brief: draft}
+`, "requires: obligations_met requires at least one step"},
 		{"14 static id over 64 bytes", `name: p
 version: 1.0.0
 description: d

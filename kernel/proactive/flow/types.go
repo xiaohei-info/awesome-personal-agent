@@ -85,11 +85,12 @@ const (
 	// MaxArtifacts caps the structured artifacts submitted in one turn result (G3, §7.3).
 	MaxArtifacts = 8
 	// Obligation bounds (N3, §3.6, §7.3).
-	MaxObligations            = 2000
-	BriefObligationGroupAbove = 200
-	MaxLocatorRunes           = 300
-	MinNANoteRunes            = 8
-	MaxVerdictExamples        = 20
+	MaxObligations              = 2000
+	BriefObligationGroupAbove   = 200
+	MaxDerivedObligationIDBytes = 200
+	MaxLocatorRunes             = 300
+	MinNANoteRunes              = 8
+	MaxVerdictExamples          = 20
 )
 
 // Obligation answer statuses (N3, §7.3).
@@ -627,11 +628,15 @@ type DerivedObligation struct {
 	Source   string `json:"source,omitempty"`
 }
 
-// ObligationsRef is spec.turn.obligations: reference to the content-addressed blob holding []DerivedObligation.
+// ObligationsRef is spec.turn.obligations: reference to the content-addressed blob holding []DerivedObligation,
+// plus derivation metadata (truncation count, unresolved sources/paths, and invalid derived ids).
 type ObligationsRef struct {
-	Blob   string `json:"blob"`
-	Count  int    `json:"count"`
-	Digest string `json:"digest"`
+	Blob       string   `json:"blob"`
+	Count      int      `json:"count"`
+	Digest     string   `json:"digest"`
+	Truncated  int      `json:"truncated,omitempty"`
+	Unresolved []string `json:"unresolved,omitempty"`
+	Invalid    []string `json:"invalid,omitempty"`
 }
 
 // ObligationAnswer is one obligation answer submitted in Result.Obligations (N3, §7.3).

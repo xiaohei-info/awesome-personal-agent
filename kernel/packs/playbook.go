@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -395,6 +397,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook, oblScope in
 	}
 	ids := map[string]bool{}
 	produced := map[string]bool{}
+	oblSteps := map[string]bool{}
 	for _, s := range pb.Steps { // 1
 		if s.ID == "" || s.ID == TargetDone {
 			return fmt.Errorf("%s: step id %q is empty or reserved (done)", where, s.ID)
@@ -406,15 +409,51 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook, oblScope in
 		for _, k := range s.Produces {
 			produced[k] = true
 		}
+		if s.Obligations != nil {
+			oblSteps[s.ID] = true
+		}
 	}
 	for _, s := range pb.Steps {
 		if err := checkStep(p, pb, s, ids, produced, byID, oblScope); err != nil {
 			return fmt.Errorf("%s.steps.%s: %w", where, s.ID, err)
 		}
 	}
-	for _, g := range pb.Requires { // 11
+	for _, g := range pb.Requires { // 11, 14
 		if k, ok := strings.CutPrefix(g, GateArtifactValid); ok && !produced[k] {
 			return fmt.Errorf("%s.requires: artifact_valid:%s is not produced by any step of this playbook", where, k)
+		}
+		if g == GateObligationsMet && len(oblSteps) == 0 {
+			return fmt.Errorf("%s.requires: obligations_met requires at least one step of this playbook to declare obligations", where)
+		}
+	}
+	// 14: a gate step checking obligations_met must be preceded by a step declaring obligations.
+	if slices.ContainsFunc(pb.Steps, func(s Step) bool { return s.Kind() == StepKindGate && s.Gate == GateObligationsMet }) {
+		reachedFromObl := map[string]bool{}
+		var q []string
+		for id := range oblSteps {
+			q = append(q, id)
+		}
+		for len(q) > 0 {
+			id := q[0]
+			q = q[1:]
+			s, _, ok := pb.Step(id)
+			if !ok {
+				continue
+			}
+			for _, k := range onKeys[s.Kind()] {
+				if k == "declined" && len(s.Effects) == 0 {
+					continue
+				}
+				if t := pb.Next(id, k); t != "" && !reachedFromObl[t] {
+					reachedFromObl[t] = true
+					q = append(q, t)
+				}
+			}
+		}
+		for _, s := range pb.Steps {
+			if s.Kind() == StepKindGate && s.Gate == GateObligationsMet && !reachedFromObl[s.ID] {
+				return fmt.Errorf("%s.steps.%s: gate obligations_met requires a preceding step declaring obligations", where, s.ID)
+			}
 		}
 	}
 	// 3: every step reachable from the first, and done reachable.
@@ -498,6 +537,9 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 			if k, ok := strings.CutPrefix(g, GateArtifactValid); ok && !produced[k] { // 11
 				return fmt.Errorf("pass: artifact_valid:%s is not produced by any step of this playbook", k)
 			}
+			if g == GateObligationsMet && s.Obligations == nil { // 14
+				return fmt.Errorf("pass: obligations_met requires this step to declare obligations")
+			}
 		}
 		for i, k := range s.FocusMaterials {
 			if !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == k }) {
@@ -567,8 +609,8 @@ func checkObligations(ob *Obligations, scope integrity.Scope) error {
 	}
 	seen := map[string]bool{}
 	for _, st := range ob.Static {
-		if st.ID == "" || strings.TrimSpace(st.ID) != st.ID || strings.ContainsAny(st.ID, " \t\r\n") {
-			return fmt.Errorf("obligations.static: id %q must be non-empty without whitespace", st.ID)
+		if st.ID == "" || hasSpaceOrControl(st.ID) {
+			return fmt.Errorf("obligations.static: id %q must be non-empty without whitespace or control characters", st.ID)
 		}
 		if len(st.ID) > MaxObligationIDBytes {
 			return fmt.Errorf("obligations.static: id %q exceeds %d bytes", st.ID, MaxObligationIDBytes)
@@ -594,6 +636,18 @@ func checkObligations(ob *Obligations, scope integrity.Scope) error {
 		}
 	}
 	return nil
+}
+
+func hasSpaceOrControl(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) || unicode.Is(unicode.Cf, r) {
+			return true
+		}
+	}
+	return false
 }
 
 func validObligationAs(s string) bool {
