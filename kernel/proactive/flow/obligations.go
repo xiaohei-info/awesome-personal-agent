@@ -678,6 +678,9 @@ func (s *Service) TurnObligations(tx *store.Tx, turnID string) (TurnObligationsV
 		} else if len(res.Obligations) > 0 {
 			v.Answers = res.Obligations
 		}
+		for i := range v.Answers { // a locator is checked trimmed (validObligationLocator) and shown the same way
+			v.Answers[i].Locator = strings.TrimSpace(v.Answers[i].Locator)
+		}
 	}
 	return v, nil
 }
