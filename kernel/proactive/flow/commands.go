@@ -479,12 +479,20 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 	if _, old := top["units"]; old {
 		return Result{}, bad("units is replaced by plan: report {\"plan\": {\"units\": [...]}}")
 	}
-	plan := len(top["plan"])
-	if plan > MaxAttachBytes {
-		return Result{}, bad("plan is larger than 2 MB")
+	attach := len(top["plan"])
+	if rawArts := bytes.TrimSpace(top["artifacts"]); len(rawArts) > 0 && !bytes.Equal(rawArts, []byte("null")) {
+		var arts []map[string]json.RawMessage
+		if json.Unmarshal(rawArts, &arts) == nil {
+			for _, a := range arts {
+				attach += len(a["content"])
+			}
+		}
 	}
-	if len(raw)-plan > MaxResultBytes {
-		return Result{}, bad("larger than 64 KB besides the plan")
+	if attach > MaxAttachBytes {
+		return Result{}, bad("attachments (plan and artifacts content) are larger than 2 MB")
+	}
+	if len(raw)-attach > MaxResultBytes {
+		return Result{}, bad("larger than 64 KB besides attachments")
 	}
 	var r Result
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -500,6 +508,23 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 	}
 	if p := r.Plan; p != nil && (p.Blob != "" || p.Digest != "" || p.Bytes != 0 || len(p.Units) == 0) {
 		return r, bad("plan needs units, and only units")
+	}
+	if len(r.Artifacts) > MaxArtifacts {
+		return r, bad("at most 8 artifacts")
+	}
+	artKinds := map[string]bool{}
+	for _, a := range r.Artifacts {
+		if blank(a.Kind) || artKinds[a.Kind] {
+			return r, bad("every artifact needs a unique kind")
+		}
+		artKinds[a.Kind] = true
+		if a.Material != "" || a.State != "" || a.Valid || a.Error != "" || a.Blob != "" || a.Digest != "" || a.Bytes != 0 {
+			return r, bad("artifact " + a.Kind + ": give only kind and either content or revision")
+		}
+		hasContent, hasRev := a.Content != "", !blank(a.Revision)
+		if hasContent == hasRev {
+			return r, bad("artifact " + a.Kind + ": give either content or revision, not both")
+		}
 	}
 	if r.ReviewedCommit != "" && !IsCommit(r.ReviewedCommit) {
 		return r, bad("reviewed_commit must be 7 to 40 hexadecimal characters")
@@ -605,6 +630,10 @@ func (s *Service) report() command.Spec {
 			if err := s.storePlan(res.Plan); err != nil {
 				return nil, err
 			}
+			repArts, err := s.processArtifacts(c, cur, ts, &res)
+			if err != nil {
+				return nil, err
+			}
 			_, it, snap, err := items.Revise(c.Tx, v.ID, "flow.report", c.Now(), func(it *domain.Item) error {
 				it.Spec, err = withSpec(it.Spec, "result", res)
 				it.Phase, it.WaitingOn = domain.PhaseDone, nil
@@ -618,9 +647,12 @@ func (s *Service) report() command.Spec {
 				Evidence: strings.Join(res.Evidence, " "), Payload: snap}); err != nil {
 				return nil, err
 			}
+			evPayload := map[string]any{"turn": it.ID, "no": ts.No, "gen": ts.Gen, "conclusion": res.Conclusion}
+			if len(repArts) > 0 {
+				evPayload["artifacts"] = repArts
+			}
 			return map[string]any{"id": it.ID, "flow": ts.Flow, "conclusion": res.Conclusion},
-				emitFlow(c, domain.EvFlowTurnReported, ts.Flow, "turn "+it.ID+" reported "+string(res.Conclusion),
-					map[string]any{"turn": it.ID, "no": ts.No, "gen": ts.Gen, "conclusion": res.Conclusion})
+				emitFlow(c, domain.EvFlowTurnReported, ts.Flow, "turn "+it.ID+" reported "+string(res.Conclusion), evPayload)
 		}}
 }
 

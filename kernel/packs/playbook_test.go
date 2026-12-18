@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/packs"
 )
 
@@ -146,4 +148,253 @@ func mustPlaybook(t *testing.T, p *Pack, id string) *Playbook {
 		t.Fatalf("playbook %s missing", id)
 	}
 	return pb
+}
+
+func TestArtifactMaterialKindsAndLoadChecks(t *testing.T) {
+	checkSchema := func(raw json.RawMessage) error {
+		_, err := jsonschema.Parse(raw)
+		return err
+	}
+	load := func(yamlBody string) (*Pack, error) {
+		fs := fstest.MapFS{
+			"p/pack.yaml":         {Data: []byte(yamlBody)},
+			"p/prompts/draft.md":  {Data: []byte("---\nagent: task\n---\ndraft")},
+			"p/prompts/report.md": {Data: []byte("---\nagent: task\n---\nreport")},
+		}
+		p, _, err := parsePack(fs, "p", checkSchema)
+		return p, err
+	}
+
+	validYAML := `name: p
+version: 1.0.0
+description: artifacts test
+material_kinds:
+  - name: design_source
+    write_policy: direct
+  - name: design_doc
+    write_policy: direct
+    format: front_matter
+    schema:
+      type: object
+      required: [problem, command]
+      properties:
+        problem: {type: string}
+        command: {type: string}
+        registries:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+    checks:
+      - unique($.registries[].id)
+  - name: acceptance_doc
+    write_policy: proposed
+    format: json
+    schema:
+      type: object
+      properties:
+        flows:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              id: {type: string}
+    checks:
+      - unique($.flows[].id)
+  - name: acceptance_report
+    write_policy: direct
+    format: json
+    schema:
+      type: object
+      properties:
+        flows:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+    checks:
+      - refs($.flows[].id, acceptance_doc:$.flows[].id)
+      - covers(acceptance_doc:$.flows[].id, $.flows[].id)
+playbooks:
+  - id: deliver
+    roles: {planner: {default_runner: task}}
+    steps:
+      - {id: design, role: planner, brief: draft, focus_materials: [design_source], produces: [design_doc], pass: ["artifact_valid:design_doc"]}
+      - {id: accept, role: planner, brief: draft, produces: [acceptance_doc], pass: ["artifact_valid:acceptance_doc"]}
+      - {id: verify, role: planner, brief: report, produces: [acceptance_report], pass: ["artifact_valid:acceptance_report"]}
+      - {id: check, gate: "artifact_valid:acceptance_report", on: {pass: done, fail: verify}}
+`
+	if _, err := load(validYAML); err != nil {
+		t.Fatalf("valid artifact pack failed to load: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"reserved material kind this", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: this, write_policy: direct}
+`, "reserved"},
+		{"reserved material kind plan", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: plan, write_policy: direct}
+`, "reserved"},
+		{"reserved material kind unit", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: unit, write_policy: direct}
+`, "reserved"},
+		{"duplicate material kind", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct}
+  - {name: doc, write_policy: proposed}
+`, "duplicate"},
+		{"12 invalid format", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: xml}
+`, "format"},
+		{"12 schema outside subset", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - name: doc
+    write_policy: direct
+    format: json
+    schema: {type: string, pattern: "^[a-z]+$"}
+`, "invalid JSON Schema"},
+		{"12 checks without format", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - name: doc
+    write_policy: direct
+    checks: ["unique($.ids[])"]
+`, "format"},
+		{"13 checks undeclared source", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - name: doc
+    write_policy: direct
+    format: json
+    checks: ["refs($.ids[], ghost:$.ids[])"]
+`, "undeclared source"},
+		{"13 checks disallow plan source", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - name: doc
+    write_policy: direct
+    format: json
+    checks: ["refs($.ids[], plan:$.units[].id)"]
+`, "plan"},
+		{"13 checks disallow unit source", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - name: doc
+    write_policy: direct
+    format: json
+    checks: ["refs($.ids[], unit:$.outputs[])"]
+`, "unit"},
+		{"11 produces only on turn step", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json, schema: {type: object}}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: g, gate: small_change, produces: [doc], on: {pass: done, fail: done}}
+`, "only for turn steps"},
+		{"11 produces requires schema", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, produces: [doc]}
+`, "must declare a schema"},
+		{"11 produces requires format", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, schema: {type: object}}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, produces: [doc]}
+`, "must declare a format"},
+		{"11 produces listed twice", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json, schema: {type: object}}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, produces: [doc, doc]}
+`, "listed twice"},
+		{"11 artifact_valid in pass must be produced", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json, schema: {type: object}}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, pass: ["artifact_valid:doc"]}
+`, "not produced by any step"},
+		{"11 artifact_valid in gate must be produced", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json, schema: {type: object}}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, gate: "artifact_valid:doc", on: {pass: done, fail: done}}
+`, "not produced by any step"},
+		{"11 artifact_valid in requires must be produced", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json, schema: {type: object}}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    requires: ["artifact_valid:doc"]
+    steps:
+      - {id: a, role: r, brief: draft}
+`, "not produced by any step"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := load(tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err %v, want substring %q", err, tc.want)
+			}
+		})
+	}
 }

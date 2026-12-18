@@ -21,6 +21,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/integrity"
 )
 
 // Pack 是一个已通过全部校验的能力包。
@@ -53,11 +54,33 @@ type Kind struct {
 	SpecSchema map[string]any `yaml:"spec_schema"`
 }
 
-// MaterialKind 扩展材料 kind；WritePolicy 是默认写入策略 direct 或 proposed（§12.4）。
+// Structured material formats declared by material_kinds[].format (§6.6, C.2).
+const (
+	FormatJSON        = "json"
+	FormatYAML        = "yaml"
+	FormatFrontMatter = "front_matter"
+)
+
+// MaterialKind extends material kinds (§6.6, C.2): WritePolicy is the default write policy (direct or proposed);
+// optional Format (json, yaml, front_matter), Schema (JSON Schema subset) and Checks (N2 integrity predicates)
+// declare a structured artifact kind validated on submission.
 type MaterialKind struct {
-	Name        string `yaml:"name"`
-	Title       string `yaml:"title"`
-	WritePolicy string `yaml:"write_policy"`
+	Name        string         `yaml:"name" json:"name"`
+	Title       string         `yaml:"title" json:"title,omitempty"`
+	WritePolicy string         `yaml:"write_policy" json:"write_policy"`
+	Format      string         `yaml:"format,omitempty" json:"format,omitempty"`
+	Schema      map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
+	Checks      []string       `yaml:"checks,omitempty" json:"checks,omitempty"`
+}
+
+// MaterialKind returns the pack's material kind declaration with name.
+func (p *Pack) MaterialKind(name string) (MaterialKind, bool) {
+	for _, m := range p.MaterialKinds {
+		if m.Name == name {
+			return m, true
+		}
+	}
+	return MaterialKind{}, false
 }
 
 // Action 是规则里的一个枚举动作，键值平铺；action 键是动作名。
@@ -251,7 +274,7 @@ var (
 		"category": true, "judgment": true, "bands": true, "outbound": true, "capture_outbound": true,
 		"disturb": true, "daily_cap": true}
 	// 这些键的值是用户自定义的 JSON Schema，里面的属性名不受上面的限制。
-	schemaKeys = map[string]bool{"spec_schema": true, "instance_params": true, "output_schema": true}
+	schemaKeys = map[string]bool{"spec_schema": true, "instance_params": true, "output_schema": true, "schema": true}
 
 	scriptSuffixes = []string{".sh", ".bash", ".py", ".js", ".rb", ".pl", ".exe", ".bat", ".ps1"}
 
@@ -494,9 +517,43 @@ func finishAll(p *Pack, files map[string][]byte, names []string, checkSchema fun
 			}
 		}
 	}
+	matKinds := map[string]bool{}
 	for _, m := range p.MaterialKinds {
 		if m.Name == "" || (m.WritePolicy != "direct" && m.WritePolicy != "proposed") {
 			return nil, fmt.Errorf("material_kinds: %q needs a name and write_policy direct|proposed", m.Name)
+		}
+		// Built-in integrity path sources cannot be shadowed by a material kind (N2 / WU4 hand-off).
+		if m.Name == integrity.SourceThis || m.Name == integrity.SourcePlan || m.Name == integrity.SourceUnit {
+			return nil, fmt.Errorf("material_kinds: %q is reserved for integrity path sources (this, plan, unit)", m.Name)
+		}
+		if matKinds[m.Name] {
+			return nil, fmt.Errorf("material_kinds: duplicate kind %q", m.Name)
+		}
+		matKinds[m.Name] = true
+		switch m.Format {
+		case "", FormatJSON, FormatYAML, FormatFrontMatter:
+		default:
+			return nil, fmt.Errorf("material_kinds.%s: format %q must be json, yaml or front_matter", m.Name, m.Format)
+		}
+		if m.Schema != nil {
+			if err := schema("material_kinds."+m.Name+".schema", m.Schema); err != nil {
+				return nil, err
+			}
+		}
+		if len(m.Checks) > 0 && m.Format == "" {
+			return nil, fmt.Errorf("material_kinds.%s: format (json, yaml or front_matter) is required when checks are declared", m.Name)
+		}
+	}
+	matScope := integrity.Scope{AllowThis: true, MaterialKinds: matKinds}
+	for _, m := range p.MaterialKinds {
+		for _, raw := range m.Checks {
+			pred, err := integrity.ParsePredicate(raw)
+			if err != nil {
+				return nil, fmt.Errorf("material_kinds.%s.checks: %w", m.Name, err)
+			}
+			if err := integrity.ValidatePredicate(pred, matScope); err != nil {
+				return nil, fmt.Errorf("material_kinds.%s.checks: %w", m.Name, err)
+			}
 		}
 	}
 	if p.InstanceParams != nil {

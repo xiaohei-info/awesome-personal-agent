@@ -82,6 +82,8 @@ const (
 	MaxAssumptionRunes = 500
 	MaxRollbackRunes   = 1000
 	HandoffRunes       = 800
+	// MaxArtifacts caps the structured artifacts submitted in one turn result (G3, §7.3).
+	MaxArtifacts = 8
 )
 
 // Budget is spec.flow.budget. Zero MaxIdle never hands back on idle turns (coordinator flows with a cadence only).
@@ -202,6 +204,16 @@ type State struct {
 	// Actors are the executors that started a turn of each role in this flow (G4, §7.3), each listed once, at most
 	// MaxActors per role: a role's distinct_from excludes them across the flow tree.
 	Actors map[string][]string `json:"actors,omitempty"`
+	// Artifacts are the validated artifacts submitted in the current generation, keyed by material kind (G3, §7.3).
+	// Cleared when a new generation starts; artifact_valid:<kind> requires an entry here in state current.
+	Artifacts map[string]ArtifactState `json:"artifacts,omitempty"`
+}
+
+// ArtifactState records one validated artifact submitted in the current generation (G3, §7.3).
+type ArtifactState struct {
+	Material string `json:"material"`
+	Revision string `json:"revision"`
+	State    string `json:"state"` // current | proposed
 }
 
 // MaxActors caps the executors State.Actors keeps per role.
@@ -388,17 +400,29 @@ const (
 	// WaitUpstream is a unit parked on a defect it reported in an upstream unit (ref is the parent flow): it does not
 	// count against the parallel limit of its flow's expand step.
 	WaitUpstream = "upstream"
+	// WaitMaterial waits for proposed artifact revisions committed by a turn to be confirmed or rejected by the owner
+	// (G3, §7.3); governed by the kernel, with no timeout.
+	WaitMaterial = "material"
 )
+
+// MaterialWait is one proposed artifact revision a WaitMaterial wait is waiting on (G3, §7.3).
+type MaterialWait struct {
+	Kind     string `json:"kind"`
+	Material string `json:"material"`
+	Revision string `json:"revision"`
+}
 
 // WaitState is spec.flow.state.wait.
 type WaitState struct {
-	Kind     string     `json:"kind"`
-	Since    time.Time  `json:"since"`
-	Until    *time.Time `json:"until,omitempty"`
-	Children []string   `json:"children,omitempty"` // snapshot of the child tasks unfinished when the wait began
-	Mode     string     `json:"mode,omitempty"`     // all | any
-	Fact     *FactKey   `json:"fact,omitempty"`
-	Ref      string     `json:"ref,omitempty"`
+	Kind      string         `json:"kind"`
+	Since     time.Time      `json:"since"`
+	Until     *time.Time     `json:"until,omitempty"`
+	Children  []string       `json:"children,omitempty"` // snapshot of the child tasks unfinished when the wait began
+	Mode      string         `json:"mode,omitempty"`     // all | any
+	Fact      *FactKey       `json:"fact,omitempty"`
+	Ref       string         `json:"ref,omitempty"`
+	Materials []MaterialWait `json:"materials,omitempty"` // WaitMaterial: proposed artifact revisions awaited
+	Turn      string         `json:"turn,omitempty"`      // WaitMaterial: the turn whose conclusion resumes on confirm
 }
 
 // FactKey names an awaited source fact: its event type and, optionally, a correlation key.
@@ -471,8 +495,11 @@ type Result struct {
 	Verification string      `json:"verification,omitempty"`
 	// Plan is the plan a planning turn reports (§7.3): the units as reported, kept in a blob by flow.report, the result
 	// holding its reference, digest and size.
-	Plan     *Plan    `json:"plan,omitempty"`
-	Evidence []string `json:"evidence,omitempty"`
+	Plan *Plan `json:"plan,omitempty"`
+	// Artifacts are structured artifacts submitted by a turn (G3, §7.3): up to MaxArtifacts items, each carrying kind
+	// and either content or revision on input; flow.report validates and commits them, keeping metadata and blob ref.
+	Artifacts []Artifact `json:"artifacts,omitempty"`
+	Evidence  []string   `json:"evidence,omitempty"`
 	// ReviewedCommit is the commit a review looked at (7 to 40 hex characters); the next review round starts from it.
 	ReviewedCommit string `json:"reviewed_commit,omitempty"`
 	// Assumptions and Rollback are the delivery note of a turn that changes something (gates has_assumptions,
@@ -546,6 +573,22 @@ type PlanUnit struct {
 	Held     bool            `json:"held,omitempty"`
 }
 
+// Artifact is one structured artifact in Result.Artifacts (G3, §7.3). On input, a turn gives Kind and either Content
+// or Revision; flow.report validates (parse -> schema -> checks), commits Content as a revision of the flow's output
+// material of that kind, strips Content (keeping Blob/Digest/Bytes), and fills Material, Revision, State, Valid, Error.
+type Artifact struct {
+	Kind     string `json:"kind"`
+	Content  string `json:"content,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Material string `json:"material,omitempty"`
+	State    string `json:"state,omitempty"`
+	Valid    bool   `json:"valid,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Blob     string `json:"blob,omitempty"`
+	Digest   string `json:"digest,omitempty"`
+	Bytes    int    `json:"bytes,omitempty"`
+}
+
 // ---- signals ----
 
 // SignalKind is what happened to a flow.
@@ -562,6 +605,7 @@ const (
 	SigFact      SignalKind = "fact"       // a source event attached to the flow; Detail type, key, subject_version, owner_merge, permit, event
 	SigSubflow   SignalKind = "subflow"    // a unit or subflow child ended (playbooks, S5)
 	SigTrain     SignalKind = "train"      // the release the flow rode ended (playbooks, S5)
+	SigMaterial  SignalKind = "material"   // a proposed artifact revision was confirmed, rebased or rejected (G3)
 	SigOwnerEdit SignalKind = "owner_edit" // the owner changed until, the budget or overrides; Detail field
 	SigControl   SignalKind = "control"    // Detail op: pause | resume | stop
 	SigScan      SignalKind = "scan"       // the maintenance scan found no wake guarantee
@@ -682,12 +726,22 @@ type Facts struct {
 	// Units are the plan's units (items.UnitsOf) with their dependencies; Repos the repositories of the flow's project
 	// (a unit's repo is one of them); Draft the plan not yet materialized (read from its blob while the plan's revision
 	// is 0). Subflow is the phase of the child of the subflow step in progress; Release the phase of the release a train
-	// member rides.
-	Units   []UnitFact
-	Repos   []string
-	Draft   []PlanUnit
-	Subflow *domain.Phase
-	Release *domain.Phase
+	// member rides. Materials are the current ledger states of proposed artifact revisions awaited by WaitMaterial (keyed
+	// by revision id), and WaitTurn is the result of the turn that entered WaitMaterial.
+	Units     []UnitFact
+	Repos     []string
+	Draft     []PlanUnit
+	Subflow   *domain.Phase
+	Release   *domain.Phase
+	Materials map[string]MaterialFact
+	WaitTurn  *Result
+}
+
+// MaterialFact is the current ledger state of an awaited artifact revision (WaitMaterial, G3).
+type MaterialFact struct {
+	Revision  string
+	State     string // current | proposed | rebased | rejected | missing
+	RebasedTo string // when State == "rebased": the new proposed revision id
 }
 
 // UnitFact is one plan unit as a step reads it: its state derived from the unit item (pending: not started; running:

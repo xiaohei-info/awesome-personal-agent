@@ -69,7 +69,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	var step packs.Step
 	if sp.Driver == DriverPlaybook && sp.Graph != nil {
 		step, _, _ = sp.Graph.Step(t.Step)
-		focus, err := focusText(tx, flow.Project, step.FocusMaterials)
+		focus, err := focusText(tx, flow, sp, step.FocusMaterials)
 		if err != nil {
 			return "", nil, err
 		}
@@ -251,39 +251,54 @@ const (
 	focusRunes = 1500
 )
 
-// focusText is the current text of the project's newest owned material of each kind a step names, cut to at most 15
-// non-empty lines and 1500 characters in total (a cut is marked), made safe as material (§14.10). The ledger text is
-// not touched.
-func focusText(tx *store.Tx, project string, kinds []string) (string, error) {
+// focusText resolves each kind in kinds in G3 order (§3.4: root basis materials, then flow/parent outputs, then
+// project LatestOwned), lists every resolved material's id (for apa material show <id> --full) and includes excerpts
+// cut to at most 15 non-empty lines and 1500 characters in total (a cut is marked), made safe as material (§14.10).
+// The ledger text is not touched.
+func focusText(tx *store.Tx, flow domain.Item, sp Spec, kinds []string) (string, error) {
 	var parts []string
 	lines, runes, cut := 0, 0, false
+	seen := map[string]bool{}
 	for _, k := range kinds {
-		if project == "" {
-			break
-		}
-		_, v, ok, err := materials.LatestOwned(tx, project, k)
+		ms, err := resolveFocusMaterials(tx, flow, sp, k)
 		if err != nil {
 			return "", err
 		}
-		if !ok {
-			continue
-		}
-		for _, l := range strings.Split(v.Content, "\n") {
-			l = strings.TrimRight(l, " \t\r")
-			if strings.TrimSpace(l) == "" {
+		for _, fm := range ms {
+			m := fm.Material
+			if seen[m.ID] {
 				continue
 			}
-			if lines >= focusLines || runes+utf8.RuneCountInString(l) > focusRunes {
-				cut = true
-				break
+			seen[m.ID] = true
+			head := fmt.Sprintf("- %s (%s · %s", m.ID, m.Kind, oneLine(m.Title))
+			switch m.Form {
+			case materials.FormHosted:
+				head += ", hosted: " + oneLine(m.Location)
+			case materials.FormLink:
+				head += ", link: " + oneLine(m.Link)
 			}
-			parts, lines, runes = append(parts, l), lines+1, runes+utf8.RuneCountInString(l)
+			head += ")"
+			parts = append(parts, head)
+			if fm.Content == "" {
+				continue
+			}
+			for _, l := range strings.Split(fm.Content, "\n") {
+				l = strings.TrimRight(l, " \t\r")
+				if strings.TrimSpace(l) == "" {
+					continue
+				}
+				if lines >= focusLines || runes+utf8.RuneCountInString(l) > focusRunes {
+					cut = true
+					break
+				}
+				parts, lines, runes = append(parts, inject.Defuse(l)), lines+1, runes+utf8.RuneCountInString(l)
+			}
 		}
 	}
 	if len(parts) == 0 {
 		return "", nil
 	}
-	out := domain.T("复审焦点（项目材料，只取前几行）：\n", "Review focus (project material, first lines only):\n") + inject.Defuse(strings.Join(parts, "\n"))
+	out := domain.T("参考材料（只放摘录，全文用 apa material show <id> --full 查看）：\n", "Focus materials (excerpts only; read full text with apa material show <id> --full):\n") + strings.Join(parts, "\n")
 	if cut {
 		out += domain.T("\n（超过 15 行或 1500 字的部分已省略。）", "\n(Lines past 15, or 1500 characters, are left out.)")
 	}

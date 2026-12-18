@@ -20,7 +20,7 @@ Built-in packs ship with the release and are read-only. A pack with the same nam
 |---|---|---|
 | `name`, `version`, `description` | Yes | Pack name, version, description |
 | `kinds[]` | No | Registers kinds and the JSON Schema of their spec |
-| `material_kinds[]` | No | Extends material kinds and gives a default write policy (`direct` or `proposed`); the policy the owner sets per kind on the Web takes precedence, then the one the pack declares, then the overall default on the Web. Both owned-material submissions and hosted-material registrations accept these kinds |
+| `material_kinds[]` | No | Extends material kinds and gives a default write policy (`direct` or `proposed`); the policy the owner sets per kind on the Web takes precedence, then the one the pack declares, then the overall default on the Web. Optional `format` (`json`, `yaml`, `front_matter`), `schema` (the kernel's JSON Schema subset; property names inside `schema` are exempt from forbidden-key checks) and `checks[]` (N2 closed predicates over `this` and declared material kinds of the same pack; requires `format`) declare structured artifact kinds validated on submission. Material kind names must be unique and may not be `this`, `plan` or `unit` (reserved built-in integrity path sources). Both owned-material submissions and hosted-material registrations accept these kinds |
 | `instance_params` | No | JSON Schema of the instance parameters. A string parameter named `instruction` is the task instruction the owner writes for the task type, delivered at run time through the placeholder `instruction_path` (C.7) |
 | `clock_rules[]` | No | Clock rules |
 | `source_rules[]` | No | Source-to-item rules |
@@ -211,7 +211,7 @@ A flow names its playbook as `<pack>/<id>`, or by its id when exactly one loaded
 
 | Kind | Key | Behavior |
 |---|---|---|
-| Turn step | `role` (with `brief`, optional `runner`, `effects`, `pass`, `role_if_small`, `focus_materials`) | Starts one turn of the role's executor with the brief; `effects` are judged before the turn starts (allowed by the autonomy policy, or a question to the owner, one at a time); `pass` gates are checked when the turn reports `advance`; `role_if_small: <role>` switches to another role when `small_change` holds; `focus_materials: [<kind>]` names material kinds the same pack declares in `material_kinds`: the kernel puts the project's newest owned material of each kind at the top of the brief, cut to 15 non-empty lines and 1500 characters in total (a cut is marked; the ledger text is not changed) |
+| Turn step | `role` (with `brief`, optional `runner`, `effects`, `pass`, `role_if_small`, `focus_materials`, `produces`) | Starts one turn of the role's executor with the brief; `effects` are judged before the turn starts (allowed by the autonomy policy, or a question to the owner, one at a time); `pass` gates are checked when the turn reports `advance`; `role_if_small: <role>` switches to another role when `small_change` holds; `produces: [<kind>]` names structured material kinds (with `format` and `schema` in `material_kinds`) that turns of this step may submit via `artifacts[]` (G3); `focus_materials: [<kind>]` names material kinds the same pack declares in `material_kinds`, resolved in order (1) all `basis`-related materials on the root flow item (owned, hosted or link), (2) `output` materials on the flow and its parent chain, (3) the project's newest owned material (`LatestOwned`), listing every material id (for `apa material show <id> --full`) and clipping excerpts to 15 non-empty lines and 1500 characters in total (a cut is marked; the ledger text is not changed) |
 | Gate step | `gate: <gate>` | Starts no turn; goes to `on.pass` or `on.fail` |
 | Wait step | `wait: release_train \| fact:<event type> \| time:<duration>` | Waits for the release train, a source fact attached to the flow (default limit 7 days) or a time |
 | Expand step | `expand: {unit: <playbook>, max_parallel: N}` | Takes the `plan` of the previous planning turn and starts one unit subflow per unit in dependency order, at most `max_parallel` at a time (default 3, cap 8); joins when every unit has an outcome |
@@ -229,6 +229,7 @@ A flow names its playbook as `<pack>/<id>`, or by its id when exactly one loaded
 | `has_assumptions` | `assumptions` of the turn being checked; as a gate step, of the latest turn in the current generation | At least one assumption of 4 or more characters that is not a placeholder (`none`, `n/a`, `tbd`, and the like) | False |
 | `has_rollback` | `rollback` of the turn being checked; as a gate step, of the latest turn in the current generation | 8 or more characters besides white space, not a placeholder | False |
 | `fact_seen:<type>` | Facts attached to the flow in the current generation | A fact of that event type exists | False |
+| `artifact_valid:<kind>` | Validated artifacts submitted in the current generation (`state.artifacts[kind]`) | An artifact of `<kind>` passed parse, schema and checks and has an effective (`current`) revision in the current generation | False |
 
 The small-change rule is a quality gate, not a security boundary: paths come from the executor's report. The security boundary is the effect permit and the source fact check of merges (main document §7.2).
 
@@ -245,6 +246,9 @@ The small-change rule is a quality gate, not a security boundary: paths come fro
 | 7 | No `mode` field, command or script anywhere in a playbook |
 | 8 | Playbooks named by `expand` and `subflow` exist; static nesting depth ≤ 3; no playbook refers to itself |
 | 9 | Budgets within the kernel caps: `max_turns` ≤ 100, `max_again` ≤ 10, `max_parallel` ≤ 8 |
+| 11 | `produces` appears only on turn steps; each listed kind is declared once in `material_kinds` with both `schema` and `format`; every `artifact_valid:<kind>` gate (`pass`, `gate`, `requires`) names a kind produced by some step of the same playbook |
+| 12 | Every `material_kinds[].format` is empty, `json`, `yaml` or `front_matter`; every `material_kinds[].schema` is within the JSON Schema subset; `checks` requires `format`; `material_kinds` names are unique and never `this`, `plan` or `unit` |
+| 13 | Every predicate in `material_kinds[].checks` parses under the closed path grammar (at most one selector per segment, no entry into `contract`) and references only `this` or material kinds declared in the same pack (`plan` and `unit` are forbidden there) |
 | 15 | Each `distinct_from` role is another role of the playbook itself, of a playbook it reaches through `expand` or `subflow`, or of a playbook that reaches it; listed once |
 
 **Pinned version**: a flow records the pack and version of its playbook when it starts (`spec.flow.pack`) and keeps a copy of the playbook (`spec.flow.graph`); upgrading the pack does not change flows in progress, and new flows (including unit subflows started later) use the new version.

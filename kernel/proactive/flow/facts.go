@@ -13,6 +13,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -135,6 +136,50 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 			return err
 		}
 		f.Release = &ph
+	}
+	if err := readMaterialFacts(tx, sp, f); err != nil {
+		return err
+	}
+	return nil
+}
+
+// readMaterialFacts populates Facts.Materials for WaitMaterial revisions (and for proposed artifacts on a turn that
+// just reported) and loads Facts.WaitTurn when a WaitMaterial wait is active.
+func readMaterialFacts(tx *store.Tx, sp Spec, f *Facts) error {
+	var revs []MaterialWait
+	if w := sp.State.Wait; w != nil && w.Kind == WaitMaterial {
+		revs = append(revs, w.Materials...)
+		if w.Turn != "" && (f.Turn == nil || f.Turn.ID != w.Turn) {
+			ti, err := items.Get(tx, w.Turn)
+			if err != nil && !notFound(err) {
+				return err
+			}
+			if err == nil {
+				_, res, _ := turnOf(ti)
+				f.WaitTurn = res
+			}
+		}
+	}
+	if f.Turn != nil && f.Turn.Result != nil {
+		for _, a := range f.Turn.Result.Artifacts {
+			if a.Valid && a.State == materials.StateProposed && a.Revision != "" {
+				revs = append(revs, MaterialWait{Kind: a.Kind, Material: a.Material, Revision: a.Revision})
+			}
+		}
+	}
+	if len(revs) == 0 {
+		return nil
+	}
+	f.Materials = make(map[string]MaterialFact, len(revs))
+	for _, mw := range revs {
+		if _, seen := f.Materials[mw.Revision]; seen {
+			continue
+		}
+		mf, err := materialFact(tx, mw.Material, mw.Revision)
+		if err != nil {
+			return err
+		}
+		f.Materials[mw.Revision] = mf
 	}
 	return nil
 }

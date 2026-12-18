@@ -15,6 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -133,8 +134,9 @@ type target struct {
 	sig  Signal
 }
 
-// signals maps one live event to the flow signals it carries (§4.3 of the W29 design): the event's own flow, and, when a
-// flow item ends, its parent flow (a unit subflow's outcome, SigSubflow) and the members a release carried (SigTrain).
+// signals maps one live event to the flow signals it carries (§4.3 of the W29 design): the event's own flow, flows
+// waiting on a material revision (SigMaterial), and, when a flow item ends, its parent flow (a unit subflow's outcome,
+// SigSubflow) and the members a release carried (SigTrain).
 func (s *Service) signals(tx *store.Tx, e domain.Event, memo map[string]string) ([]target, error) {
 	var out []target
 	flow, sig, ok, err := s.signal(tx, e, memo)
@@ -144,7 +146,29 @@ func (s *Service) signals(tx *store.Tx, e domain.Event, memo map[string]string) 
 	if ok {
 		out = append(out, target{flow, sig})
 	}
-	switch e.Type { // the phase changes of an item: an answer can end it too (a hand-back's "end")
+	switch e.Type {
+	case domain.EvMaterialRevised, materials.EvRevisionRejected, domain.EvMaterialRevisionProposed:
+		flows, err := items.RelatedFrom(tx, e.Object, domain.RelOutput)
+		if err != nil {
+			return nil, err
+		}
+		for _, fid := range flows {
+			it, err := items.Get(tx, fid)
+			if err != nil {
+				if notFound(err) {
+					continue
+				}
+				return nil, err
+			}
+			sp, ok := specOf(it)
+			if !ok || !items.ActiveFlow(it) || sp.State.Wait == nil || sp.State.Wait.Kind != WaitMaterial {
+				continue
+			}
+			if slices.ContainsFunc(sp.State.Wait.Materials, func(m MaterialWait) bool { return m.Material == e.Object }) {
+				out = append(out, target{fid, Signal{Kind: SigMaterial, Ref: e.Object, Ev: e.Seq}})
+			}
+		}
+		return out, nil
 	case domain.EvItemPhaseChanged, domain.EvItemUpdated, domain.EvDecisionResolved:
 	default:
 		return out, nil

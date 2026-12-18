@@ -161,7 +161,7 @@ func TestNormalizeLocationCanonicalForms(t *testing.T) {
 func TestMaterialFormIsInferredForRowsFromBeforeSchema8(t *testing.T) {
 	e := setup(t)
 	// 升级前的行：form 为空。读取时按原规则推定，且不改写已有行。
-	e.must(t, worker, "", "material.commit", commitIn{Project: e.prj, Kind: "minutes", Title: "旧自有", Content: "x", Reason: "r"})
+	e.must(t, worker, "", "material.commit", CommitIn{Project: e.prj, Kind: "minutes", Title: "旧自有", Content: "x", Reason: "r"})
 	err := e.st.Update(bg, func(tx *store.Tx) error {
 		if _, err := tx.Exec("UPDATE materials SET form = ''"); err != nil {
 			return err
