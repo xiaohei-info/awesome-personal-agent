@@ -33,6 +33,15 @@ const (
 	LimitFixesPerUnit        = "fixes_per_unit"
 )
 
+// anchorsText is a finding's anchors on one line of a brief, each defused like any text a turn reported.
+func anchorsText(as []string) string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = oneLine(a)
+	}
+	return strings.Join(out, " | ")
+}
+
 // findingID is a finding's fingerprint id: its id, or for an upstream defect dfx- and the first 16 hexadecimal digits
 // of sha256(upstream "\n" anchors sorted, one per line), so the same defect keeps its fingerprint across rounds.
 func findingID(f Finding) string {
@@ -317,7 +326,7 @@ func handlesText(tx *store.Tx, b *strings.Builder, budget Budget, units []UnitFa
 			}
 			line(domain.T("- 指纹 %s/%s：单元 %s（报告 %s）认为缺陷在单元 %s。锚点：%s。证据：%s",
 				"- fingerprint %s/%s: unit %s (report %s) finds the defect in unit %s. Anchors: %s. Evidence: %s"),
-				ts.Step, findingID(f), h.Unit, h.Report, f.Upstream, strings.Join(f.Anchors, " | "), oneLine(f.Evidence))
+				ts.Step, findingID(f), h.Unit, h.Report, f.Upstream, anchorsText(f.Anchors), oneLine(f.Evidence))
 		}
 	}
 	live, used := 0, 0

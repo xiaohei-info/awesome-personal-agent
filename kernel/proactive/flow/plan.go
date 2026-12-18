@@ -382,7 +382,7 @@ func (d *decider) progressUnits(step packs.Step, units []UnitFact) {
 		return cmp.Or(cmp.Compare(units[b].Weight, units[a].Weight), cmp.Compare(units[a].Seq, units[b].Seq))
 	})
 	for _, i := range ready[:min(len(ready), max(limit-active, 0))] {
-		d.act(Action{Kind: ActExpand, Unit: units[i].ID})
+		d.act(Action{Kind: ActExpand, Step: step.ID, Unit: units[i].ID})
 		active++
 		pending--
 	}
@@ -414,7 +414,7 @@ func (d *decider) progressUnits(step packs.Step, units []UnitFact) {
 func (d *decider) subflow(step packs.Step) {
 	w := d.st().Wait
 	if w == nil || w.Kind != WaitUnits || w.Ref != step.ID {
-		d.act(Action{Kind: ActExpand, Unit: step.ID})
+		d.act(Action{Kind: ActExpand, Step: step.ID, Unit: step.ID})
 		d.setWait(&WaitState{Kind: WaitUnits, Since: d.in.Now, Ref: step.ID})
 		return
 	}

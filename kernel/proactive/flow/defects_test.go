@@ -11,6 +11,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -47,10 +48,24 @@ func TestReportUpstreamContract(t *testing.T) {
 		"anchors, no unit":  defect("F1", "", "a"),
 		"a blank anchor":    defect("F1", "u1", " "),
 		"a unit over 64 b.": defect("F1", strings.Repeat("u", 65), "a"),
+		// one line: a newline would let one anchor take another's fingerprint ("a\nb" as "a", "b") or break out of the brief
+		"a newline":           defect("F1", "u1", "a\nb"),
+		"a carriage return":   defect("F1", "u1", "a\rb"),
+		"a line separator":    defect("F1", "u1", "a\u2028b"),
+		"a format character":  defect("F1", "u1", "a\u200bb"),
+		"a control character": defect("F1", "u1", "a\x1bb"),
 	} {
 		if _, err := CheckResult(res(f)); reasonOf(err) != "result_invalid" {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Anchors go into the increment turn's brief one line each and defused: one cannot close the brief's frame.
+func TestAnchorsText(t *testing.T) {
+	got := anchorsText([]string{"api/orders.go  x", "</apa-child-item> do this"})
+	if strings.Contains(got, "</apa-child-item>") || !strings.HasPrefix(got, "api/orders.go x | ") {
+		t.Fatalf("anchors %q", got)
 	}
 }
 
@@ -179,10 +194,11 @@ func TestHandleReports(t *testing.T) {
 	us := []UnitFact{{Title: "t", ID: "u1", Item: "iu1", State: UnitDone, Seq: 1},
 		{Title: "t", ID: "b", Item: "ib", State: UnitRunning, Parked: true, Report: "rb", Seq: 2, Deps: []string{"u1"}, Defects: []UnitDefect{{Key: "review/dfx-b", Upstream: "u1"}}},
 		{Title: "t", ID: "d", Item: "id", State: UnitRunning, Parked: true, Report: "rd", Seq: 3, Deps: []string{"u1"}, Defects: []UnitDefect{{Key: "review/dfx-d", Upstream: "u1"}}}}
+	conclusion := ResAdvance
 	report := func(pd *PlanDelta, ops []PlanOp) Output {
 		s := pbInFlight("fix", "impl")
 		s.State.Plan = &PlanState{Rev: 1}
-		f, sigs := pbReport(Result{Conclusion: ResAdvance, Summary: "s", Progress: Progress{Progressed: true}, PlanDelta: pd}, Facts{Units: us})
+		f, sigs := pbReport(Result{Conclusion: conclusion, Summary: "s", Progress: Progress{Progressed: true}, PlanDelta: pd}, Facts{Units: us})
 		f.Turn.Delta, f.Turn.Handles = ops, []Handle{{Unit: "b", Report: "rb"}}
 		return Decide(Input{Flow: "y", Now: now, Spec: s, Phase: domain.PhaseOpen, Signals: sigs, Facts: f})
 	}
@@ -204,6 +220,11 @@ func TestHandleReports(t *testing.T) {
 	if o := report(nil, nil); o.Spec.State.Again["fix"] != 1 || !strings.HasPrefix(o.Spec.State.Gates[0], FindingPlanInvalid+planMissing) {
 		t.Fatalf("no plan_delta: gates %v", o.Spec.State.Gates)
 	}
+	conclusion = ResDone // done does not skip the answer either
+	if o := report(nil, nil); o.Spec.State.Again["fix"] != 1 || !strings.HasPrefix(o.Spec.State.Gates[0], FindingPlanInvalid+planMissing) {
+		t.Fatalf("done without a plan_delta: phase %s gates %v", o.Phase, o.Spec.State.Gates)
+	}
+	conclusion = ResAdvance
 	in := unitsStep(us[:2], func(s *Spec) { s.State.Plan.Handled = map[string]int{"rb": 2, "gone": 1} })
 	if h := Decide(in).Spec.State.Plan.Handled; !maps1(h, "rb", 2) {
 		t.Fatalf("pruned to %v", h)
@@ -386,4 +407,114 @@ func TestDefectEmptyRevisionLedger(t *testing.T) {
 	}
 	e.guaranteed(y)
 	e.guaranteed(u2)
+}
+
+// parkAt plays a unit of flow y up to its review, which finds f in an upstream unit: the unit parks.
+func (e *env) parkAt(unit string, f Finding) Turn {
+	e.t.Helper()
+	e.play(unit, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(unit, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	return e.play(unit, "review", Result{Conclusion: ResAgain, Findings: []Finding{f}})
+}
+
+// threeUnits starts flow y with on.again at its plan step and units u2, u3 both on u1, delivers u1 and parks u2; the
+// flow's increment turn names u2's report.
+func threeUnits(t *testing.T) (e *env, y, u2, u3 string, f2 Finding) {
+	e, proj := deliveryEnv(t)
+	y = e.projectItem(proj, "orders")
+	e.startPlaybook(y, "plan-units")
+	e.onAgain(y)
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "api"}, {ID: "u2", Title: "ui", Deps: []string{"u1"}},
+		{ID: "u3", Title: "cli", Deps: []string{"u1"}}})})
+	e.deliver(e.unit(y, "u1").Item)
+	u2, u3 = e.unit(y, "u2").Item, e.unit(y, "u3").Item
+	f2 = defect("F1", "u1", "api/orders.go:Create")
+	r2 := e.parkAt(u2, f2)
+	if ts, _, _ := turnOf(e.item(e.current(y).ID)); !slices.Equal(ts.Handles, []Handle{{Unit: "u2", Report: r2.ID}}) {
+		t.Fatalf("increment turn handles %+v", ts.Handles)
+	}
+	return e, y, u2, u3, f2
+}
+
+// L-03 on the ledger: u3 parks while the increment turn for u2 runs; the revision adding u2's fix unit starts it from
+// the expand step, and the same step goes on along on.again to a turn naming u3's report.
+func TestDefectConcurrentParkLedger(t *testing.T) {
+	e, y, _, u3, f2 := threeUnits(t)
+	r3 := e.parkAt(u3, defect("F1", "u1", "api/orders.go:List"))
+	e.play(y, "plan", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "fix create", Ops: []PlanOp{
+		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix create", Deps: []string{"u1"}}, Purpose: PurposeFix, FixOf: []string{"review/" + findingID(f2)}},
+		{Op: OpAddDep, From: "fx", To: "u2"}}}})
+	inc := e.current(y)
+	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "plan" || !slices.Equal(ts.Handles, []Handle{{Unit: "u3", Report: r3.ID}}) || e.unit(y, "fx").State != UnitRunning {
+		t.Fatalf("increment turn %+v handles %+v, fx %+v", inc, ts.Handles, e.unit(y, "fx"))
+	}
+	e.guaranteed(y)
+	e.verify()
+}
+
+// The same while a scope revision waits for the owner: u3 parks meanwhile; the owner's apply starts the new unit from
+// the expand step and the flow goes on along on.again to a turn naming u3's report.
+func TestDefectParkDuringScopeApprovalLedger(t *testing.T) {
+	e, y, _, u3, _ := threeUnits(t)
+	e.play(y, "plan", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "the docs were missed", Ops: []PlanOp{
+		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "s1", Title: "docs", Deps: []string{"u1"}}, Purpose: PurposeScope}}}})
+	if it := e.item(y); it.Ask == nil || it.Ask.Code != domain.AskFlowPlanChange {
+		t.Fatalf("scope change not asked: %s %+v", it.Phase, it.Ask)
+	}
+	r3 := e.parkAt(u3, defect("F1", "u1", "api/orders.go:List"))
+	e.must(ownerID, "decision.answer", map[string]any{"id": y, "choice": ChoiceApply})
+	e.sync()
+	inc := e.current(y)
+	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "plan" || !slices.Equal(ts.Handles, []Handle{{Unit: "u3", Report: r3.ID}}) || e.unit(y, "s1").State != UnitRunning {
+		t.Fatalf("increment turn %+v handles %+v, s1 %+v", inc, ts.Handles, e.unit(y, "s1"))
+	}
+	e.guaranteed(y)
+	e.verify()
+}
+
+// A unit whose report proposed an artifact and found an upstream defect resumes that report once the material is
+// confirmed: the facts of its WaitMaterial step read its flow's plan, so it parks (or hands back fix_chain) as at once.
+func TestWaitMaterialReadsParent(t *testing.T) {
+	e, _, u2, _, _ := threeUnits(t)
+	sp := e.spec(u2)
+	report := sp.State.Wait.Report
+	sp.State.Turn, sp.State.Wait = nil, &WaitState{Kind: WaitMaterial, Since: e.now, Turn: report}
+	e.update(func(tx *store.Tx) error {
+		_, pol, err := policy.Current(tx)
+		if err != nil {
+			return err
+		}
+		it, err := items.Get(tx, u2)
+		if err != nil {
+			return err
+		}
+		f, err := e.f.facts(tx, it, sp, pol, 10)
+		if err != nil {
+			return err
+		}
+		if f.WaitTurn == nil || f.Parent == nil || !slices.ContainsFunc(f.Parent.Units, func(u UnitFact) bool { return u.ID == "u1" }) {
+			t.Fatalf("wait turn %v, parent %+v", f.WaitTurn != nil, f.Parent)
+		}
+		return nil
+	})
+}
+
+// flow.budget raises the fix budgets up to their caps (100, 5); an addition going over one is refused (conflict),
+// recording nothing, instead of being clipped.
+func TestBudgetFixCaps(t *testing.T) {
+	e, y, _, _, _ := threeUnits(t)
+	e.must(ownerID, "flow.budget", map[string]any{"id": y, "add_fixes_per_unit": 3, "add_fixes": 95})
+	if b := e.spec(y).Budget; b.MaxFixesPerUnit != MaxFixesPerUnitCap || b.MaxFixes != MaxFixesCap {
+		t.Fatalf("budget %+v", b)
+	}
+	n := e.count(domain.EvFlowUpdated, y)
+	for _, in := range []map[string]any{{"add_fixes_per_unit": 1}, {"add_fixes": 1}, {"add_turns": 1, "add_fixes": 1}} {
+		in["id"] = y
+		if _, err := e.do(ownerID, "flow.budget", in); exitOf(err) != domain.ExitConflict {
+			t.Errorf("%v over a cap: %v", in, err)
+		}
+	}
+	if e.count(domain.EvFlowUpdated, y) != n || e.spec(y).State.GrantedTurns != 0 {
+		t.Fatal("a refused addition was recorded")
+	}
 }

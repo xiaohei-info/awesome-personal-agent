@@ -29,12 +29,21 @@ func resultSchema() json.RawMessage {
 	for _, c := range append(append([]domain.AskClass{}, domain.WorkClasses...), domain.AutonomyRows()...) {
 		classes = append(classes, string(c))
 	}
+	unit := map[string]any{"id": str, "title": str, "brief": str, "repo": str, "deps": strs, "inputs": strs, "outputs": strs, "scope": strs,
+		"claims": list(obj(map[string]any{"kind": str, "id": str}, "kind", "id")), "contract": map[string]any{"type": "object"}, "held": flag}
+	op := map[string]any{"op": enum(OpAddUnit, OpAddDep, OpAbandon, OpHold), "purpose": enum(PurposeFix, PurposeScope), "fix_of": strs,
+		"from": str, "to": str, "unit": str, "satisfies_dependents": flag}
+	for k, v := range unit {
+		op[k] = v
+	}
 	s := obj(map[string]any{
 		"conclusion": enum(string(ResAdvance), string(ResAgain), string(ResDone), string(ResWait), string(ResDecide), string(ResFail)),
 		"summary":    map[string]any{"type": "string", "maxLength": MaxSummary},
 		"progress":   obj(map[string]any{"progressed": flag, "actions": strs}, "progressed"),
 		"findings": list(obj(map[string]any{"id": str, "severity": enum("blocker", "important", "nit", "design_gap"), "evidence": str,
-			"status": enum("open", "fixed", "wontfix"), "pre_existing": flag}, "id", "severity", "status")),
+			"status": enum("open", "fixed", "wontfix"), "pre_existing": flag, "upstream": map[string]any{"type": "string", "maxLength": maxUnitIDBytes},
+			"anchors": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxAnchors, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxAnchorRunes}}},
+			"id", "severity", "status")),
 		"change": obj(map[string]any{"files": num, "additions": num, "deletions": num, "paths": strs, "affects_runtime": flag},
 			"files", "additions", "deletions"),
 		"wait": obj(map[string]any{"children": enum("all", "any"), "fact": obj(map[string]any{"type": str, "key": str}, "type"),
@@ -42,9 +51,9 @@ func resultSchema() json.RawMessage {
 		"decision": obj(map[string]any{"class": enum(classes...), "question": str, "options": list(obj(map[string]any{"id": str, "label": str}, "id", "label")),
 			"recommend": str, "free_text": flag}, "class", "question"),
 		"verification": str,
-		"plan": obj(map[string]any{"units": list(obj(map[string]any{"id": str, "title": str, "brief": str, "repo": str, "deps": strs,
-			"inputs": strs, "outputs": strs, "scope": strs, "claims": list(obj(map[string]any{"kind": str, "id": str}, "kind", "id")),
-			"contract": map[string]any{"type": "object"}, "held": flag}, "id", "title"))}, "units"),
+		"plan":         obj(map[string]any{"units": list(obj(unit, "id", "title"))}, "units"),
+		"plan_delta": obj(map[string]any{"base_rev": num, "ops": map[string]any{"type": "array", "maxItems": MaxDeltaOps, "items": obj(op, "op")},
+			"reason": map[string]any{"type": "string", "maxLength": MaxDeltaReason}}, "base_rev"),
 		"artifacts": map[string]any{"type": "array", "maxItems": MaxArtifacts, "items": obj(map[string]any{
 			"kind": str, "content": str, "revision": str}, "kind")},
 		"obligations": map[string]any{"type": "array", "maxItems": MaxObligations, "items": obj(map[string]any{

@@ -350,7 +350,7 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 		}
 		st.Handoff = &h
 	}
-	if len(d.in.Facts.Turn.Handles) > 0 && res.PlanDelta == nil && res.Conclusion == ResAdvance { // G2: an increment turn answers its handles
+	if len(d.in.Facts.Turn.Handles) > 0 && res.PlanDelta == nil && (res.Conclusion == ResAdvance || res.Conclusion == ResDone) { // G2: an increment turn answers its handles
 		d.rework(t.Step, []string{planFinding(planMissing, "", "this turn names parked units' reports: report a plan_delta (empty, with a reason, when nothing changes)")})
 		return
 	}

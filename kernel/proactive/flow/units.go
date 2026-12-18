@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -260,12 +261,16 @@ func (s *Service) createUnit(c *command.Ctx, flow domain.Item, depth int, base U
 // the same pack, its flow's integration branch, autonomy overrides and role mapping) and opens; flow.started follows.
 // The child of a subflow step is a new child item instead (startSubflow).
 func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action, x *unitIndex) error {
-	step, _, ok := sp.Graph.Step(sp.State.Step)
+	sid := cmp.Or(a.Step, sp.State.Step)
+	step, _, ok := sp.Graph.Step(sid)
 	if !ok {
-		return fmt.Errorf("flow %s: unit %s of step %s is not planned", flow.ID, a.Unit, sp.State.Step)
+		return fmt.Errorf("flow %s: unit %s of step %s is not planned", flow.ID, a.Unit, sid)
 	}
 	if step.Kind() == packs.StepKindSubflow {
 		return s.startSubflow(c, flow, sp, step)
+	}
+	if step.Expand == nil {
+		return fmt.Errorf("flow %s: unit %s: step %s is not an expand step", flow.ID, a.Unit, sid)
 	}
 	id, err := x.item(c.Tx, a.Unit)
 	if err != nil {

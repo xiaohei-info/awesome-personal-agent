@@ -858,6 +858,8 @@ type Action struct {
 	Effect   domain.AskClass   `json:"effect,omitempty"`   // permit_req: the declared effect
 	Executor string            `json:"executor,omitempty"` // permit_req: the step's executor, whose permission card counts
 	Unit     string            `json:"unit,omitempty"`     // expand, skip: the unit id
+	// Step is the expand or subflow step an expand starts from: the same decision may move the flow on (to again) after it.
+	Step string `json:"step,omitempty"`
 	// Units are what materialize creates (laid out: seq, weight, depth); not kept anywhere, the blob holds the plan.
 	Units []LaidUnit `json:"-"`
 	// Ops and After are what amend applies: the revision's ops and the plan's units once applied.

@@ -587,8 +587,8 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 			return r, bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
 		}
 		for _, a := range f.Anchors {
-			if blank(a) || utf8.RuneCountInString(a) > MaxAnchorRunes {
-				return r, bad("finding " + f.ID + ": every anchor needs text of at most 200 characters")
+			if blank(a) || utf8.RuneCountInString(a) > MaxAnchorRunes || strings.IndexFunc(a, isUnsafeControlRune) >= 0 {
+				return r, bad("finding " + f.ID + ": every anchor needs one line of text of at most 200 characters")
 			}
 		}
 	}
@@ -922,6 +922,21 @@ type budgetAddIn struct {
 	AddFixesPerUnit int `json:"add_fixes_per_unit,omitempty"`
 }
 
+// liveUnits are the plan units of flow that count toward the default fix budget: not fix units, not dropped or skipped.
+func liveUnits(tx *store.Tx, flow string) (int, error) {
+	units, err := unitFacts(tx, flow)
+	if err != nil {
+		return 0, err
+	}
+	live := 0
+	for _, u := range units {
+		if len(u.FixOf) == 0 && u.State != UnitDropped && u.State != UnitSkipped {
+			live++
+		}
+	}
+	return live, nil
+}
+
 // budget is flow.budget: the owner grants more turns, or raises the fix budgets (person-only); the generation does not
 // change.
 func (s *Service) budget() command.Spec {
@@ -963,20 +978,31 @@ func (s *Service) budget() command.Spec {
 			if !items.ActiveFlow(it) {
 				return conflict(v.ID+" is not an active flow", "read it with apa flow show")
 			}
+			// over a cap is refused, not clipped: a clipped addition would record a raise that did not happen
+			sp, _ := specOf(it)
+			if v.AddFixes > 0 {
+				live, err := liveUnits(tx, v.ID)
+				if err != nil {
+					return err
+				}
+				if cur := sp.Budget.fixesMax(live); cur+v.AddFixes > MaxFixesCap {
+					return conflict(fmt.Sprintf("max_fixes is %d; adding %d goes over the cap of %d", cur, v.AddFixes, MaxFixesCap),
+						fmt.Sprintf("add at most %d", MaxFixesCap-cur))
+				}
+			}
+			if cur := sp.Budget.fixesPerUnitMax(); v.AddFixesPerUnit > 0 && cur+v.AddFixesPerUnit > MaxFixesPerUnitCap {
+				return conflict(fmt.Sprintf("max_fixes_per_unit is %d; adding %d goes over the cap of %d", cur, v.AddFixesPerUnit, MaxFixesPerUnitCap),
+					fmt.Sprintf("add at most %d", MaxFixesPerUnitCap-cur))
+			}
 			return nil
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
 			live := 0
 			if v.AddFixes > 0 {
-				units, err := unitFacts(c.Tx, v.ID)
-				if err != nil {
+				var err error
+				if live, err = liveUnits(c.Tx, v.ID); err != nil {
 					return nil, err
-				}
-				for _, u := range units {
-					if len(u.FixOf) == 0 && u.State != UnitDropped && u.State != UnitSkipped {
-						live++
-					}
 				}
 			}
 			var b Budget
@@ -985,10 +1011,10 @@ func (s *Service) budget() command.Spec {
 				sp, _ := specOf(*it)
 				sp.State.GrantedTurns += v.AddTurns
 				if v.AddFixes > 0 {
-					sp.Budget.MaxFixes = min(sp.Budget.fixesMax(live)+v.AddFixes, MaxFixesCap)
+					sp.Budget.MaxFixes = sp.Budget.fixesMax(live) + v.AddFixes // under the cap: Validate checked it
 				}
 				if v.AddFixesPerUnit > 0 {
-					sp.Budget.MaxFixesPerUnit = min(sp.Budget.fixesPerUnitMax()+v.AddFixesPerUnit, MaxFixesPerUnitCap)
+					sp.Budget.MaxFixesPerUnit = sp.Budget.fixesPerUnitMax() + v.AddFixesPerUnit
 				}
 				granted, b = sp.State.GrantedTurns, sp.Budget
 				var err error
