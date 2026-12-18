@@ -931,6 +931,9 @@ func (d *decider) budgetOK() bool {
 }
 
 func (d *decider) startTurn(t Turn) {
+	if d.separated(t.Role, t.Executor) {
+		return
+	}
 	st := d.st()
 	if !t.Supplement && t.Retries == 0 && len(t.Tried) == 0 { // a turn run again on another executor is the same turn
 		st.Turns++

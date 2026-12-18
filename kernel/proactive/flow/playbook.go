@@ -32,6 +32,19 @@ func (d *decider) executor(role, runner string) string {
 	return d.in.Facts.Roles[RoleRun{role, runner}]
 }
 
+// separated hands the flow back with flow_step_failed{separation_unavailable} when a turn of role would go to executor
+// although it played a role this one is distinct_from in the flow tree, or no executor is left after those are taken out
+// of the role's pool (G4, Facts.Excluded). Every way a turn starts passes through it: the step's choice, the flow's own
+// mapping and the owner's "change the executor", failover and capacity switches.
+func (d *decider) separated(role, executor string) bool {
+	ex := d.in.Facts.Excluded[role]
+	if len(ex) == 0 || (executor != "" && !slices.Contains(ex, executor)) {
+		return false
+	}
+	d.handBack(domain.AskFlowStepFailed, map[string]string{"reason": ReasonSeparationUnavailable, "role": role, "excluded": strings.Join(ex, ",")})
+	return true
+}
+
 // runnerOf is how a turn of step s played by role runs: the step's runner, else the role's default runner, else task.
 func runnerOf(g *packs.Playbook, s packs.Step, role string) string {
 	if s.Runner != "" {
@@ -442,6 +455,9 @@ func (d *decider) enter() {
 			}
 			role := d.stepRole(step)
 			runner := runnerOf(d.s.Graph, step, role)
+			if d.separated(role, d.executor(role, runner)) {
+				return
+			}
 			switch d.effects(step, d.executor(role, runner)) {
 			case effectsWait:
 				return

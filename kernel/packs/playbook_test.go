@@ -81,6 +81,39 @@ func TestPlaybookLoadChecks(t *testing.T) {
 	}
 }
 
+// Load check 15: distinct_from names another role of the playbook's static nesting tree (itself, a playbook it nests,
+// a playbook that nests it), once; a sibling's role is outside the tree.
+func TestPlaybookDistinctFrom(t *testing.T) {
+	tree := func(reviewer string) string {
+		return "  - id: parent\n    roles: {planner: {default_runner: task}}\n    steps:\n      - {id: plan, role: planner, brief: review}\n" +
+			"      - {id: units, expand: {unit: unit}}\n" +
+			"  - id: unit\n    roles: {implementer: {default_runner: task}, reviewer: {default_runner: task, distinct_from: " + reviewer + "}}\n" +
+			"    steps:\n      - {id: a, role: implementer, brief: implement}\n      - {id: b, role: reviewer, brief: review}\n" +
+			"  - id: sibling\n    roles: {auditor: {default_runner: task}}\n    steps:\n      - {id: a, role: auditor, brief: review}\n"
+	}
+	if got := validate(t, pbPack(tree("[implementer, planner]")), briefs); got != "" {
+		t.Fatalf("own and parent roles rejected: %s", got)
+	}
+	parentNames := "  - id: parent\n    roles: {planner: {default_runner: task, distinct_from: [implementer]}}\n    steps:\n" +
+		"      - {id: units, expand: {unit: unit}}\n  - id: unit\n    roles: {implementer: {default_runner: task}}\n" +
+		"    steps:\n      - {id: a, role: implementer, brief: implement}\n"
+	if got := validate(t, pbPack(parentNames), briefs); got != "" {
+		t.Fatalf("a nested playbook's role rejected: %s", got)
+	}
+	for _, c := range []struct{ name, list, want string }{
+		{"sibling role", "[auditor]", "is not declared by this playbook"},
+		{"unknown role", "[ghost]", "is not declared by this playbook"},
+		{"itself", "[reviewer]", "not distinct from itself"},
+		{"listed twice", "[implementer, implementer]", "listed twice"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := validate(t, pbPack(tree(c.list)), briefs); !strings.Contains(got, c.want) {
+				t.Errorf("error %q, want it to contain %q", got, c.want)
+			}
+		})
+	}
+}
+
 // The built-in flow pack's playbooks (and their English overlay) pass every load check.
 func TestBuiltinPlaybooksLoad(t *testing.T) {
 	for _, lang := range []string{"zh", "en"} {

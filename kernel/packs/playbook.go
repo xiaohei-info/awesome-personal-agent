@@ -24,9 +24,11 @@ type Playbook struct {
 }
 
 // Role is a role of a playbook; DefaultRunner picks the executor when no role mapping names one: task takes the everyday
-// executor, main_session the main executor (§6.17).
+// executor, main_session the main executor (§6.17). DistinctFrom are roles whose executors may not play this one in the
+// same flow tree (separation of duties, §7.3): roles of this playbook or of a playbook in its static nesting tree.
 type Role struct {
-	DefaultRunner string `yaml:"default_runner" json:"default_runner"`
+	DefaultRunner string   `yaml:"default_runner" json:"default_runner"`
+	DistinctFrom  []string `yaml:"distinct_from" json:"distinct_from,omitempty"`
 }
 
 // PlaybookBudget are the budget defaults of the playbook's flows; zero keeps the kernel default.
@@ -246,7 +248,8 @@ func findKey(n *yaml.Node, key string) error {
 // checkPlaybooks runs the load checks of C.6a on the pack's playbooks (after its prompts are read): 1 unique step ids,
 // 2 on targets exist, 3 every step reachable and done reachable, 4 roles declared, 5 brief templates exist, 6 effects
 // and gates in their enumerations, 8 expand and subflow name existing playbooks without self-reference and nest at
-// most 3 deep, 9 budgets within the kernel caps. Check 7 runs on the raw yaml (checkPlaybookModes).
+// most 3 deep, 9 budgets within the kernel caps, 15 distinct_from names roles of the static nesting tree. Check 7 runs on
+// the raw yaml (checkPlaybookModes).
 func checkPlaybooks(p *Pack) error {
 	byID := map[string]*Playbook{}
 	for i := range p.Playbooks {
@@ -267,6 +270,48 @@ func checkPlaybooks(p *Pack) error {
 	for _, pb := range p.Playbooks {
 		if _, err := nesting(pb.ID, byID, nil); err != nil {
 			return err
+		}
+	}
+	return checkDistinct(p, byID)
+}
+
+// checkDistinct is load check 15 for distinct_from: each listed role is another role, listed once, declared by the
+// playbook itself, a playbook it reaches through expand or subflow, or a playbook that reaches it (run after check 8,
+// so the references are acyclic).
+func checkDistinct(p *Pack, byID map[string]*Playbook) error {
+	refs := func(pb *Playbook) []string {
+		var out []string
+		for _, s := range pb.Steps {
+			if s.Expand != nil {
+				out = append(out, s.Expand.Unit)
+			} else if s.Subflow != "" {
+				out = append(out, s.Subflow)
+			}
+		}
+		return out
+	}
+	// reach reports whether from reaches to through expand and subflow (depth ≤ 3 by check 8).
+	var reach func(from, to string) bool
+	reach = func(from, to string) bool {
+		return slices.ContainsFunc(refs(byID[from]), func(r string) bool { return r == to || reach(r, to) })
+	}
+	for _, pb := range p.Playbooks {
+		for name, r := range pb.Roles {
+			for i, d := range r.DistinctFrom {
+				where := "playbooks." + pb.ID + ".roles." + name + ".distinct_from"
+				if d == name {
+					return fmt.Errorf("%s: a role is not distinct from itself", where)
+				}
+				if slices.Contains(r.DistinctFrom[:i], d) {
+					return fmt.Errorf("%s: %q is listed twice", where, d)
+				}
+				if !slices.ContainsFunc(p.Playbooks, func(o Playbook) bool {
+					_, ok := o.Roles[d]
+					return ok && (o.ID == pb.ID || reach(pb.ID, o.ID) || reach(o.ID, pb.ID))
+				}) {
+					return fmt.Errorf("%s: role %q is not declared by this playbook or one it nests with through expand or subflow", where, d)
+				}
+			}
 		}
 	}
 	return nil
