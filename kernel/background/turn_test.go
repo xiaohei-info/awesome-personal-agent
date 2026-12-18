@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
@@ -247,7 +248,7 @@ func TestStartTurnFillsPlaceholdersRepoAndTurnInput(t *testing.T) {
 	started, _, err := e.turnIn(p.ID, TurnStart{
 		Executor: "det.ci", Runner: executors.RunnerTask, Prompt: "unused",
 		CwdMode: "project_checkout", Repo: "git@git.example:o/beta.git", Base: "apa/itm_root-integration",
-		TurnInput: turnInput, Depth: 1,
+		TurnInput: turnInput, TimeoutSec: 600, Depth: 1,
 	})
 	if err != nil || started.Remote {
 		t.Fatalf("local deterministic turn: %+v %v", started, err)
@@ -273,8 +274,19 @@ func TestStartTurnFillsPlaceholdersRepoAndTurnInput(t *testing.T) {
 			t.Fatalf("local command missing %q: %q", arg, rec.Spec.Command)
 		}
 	}
-	if b, err := os.ReadFile(wantInput); err != nil || string(b) != string(turnInput) {
-		t.Fatalf("turn-input.json = %q (%v), want %q", b, err, turnInput)
+	// turn-input.json keeps the caller's fields and carries what the run resolved, the same as the placeholders.
+	readInput := func(path string) map[string]any {
+		t.Helper()
+		var m map[string]any
+		if b, err := os.ReadFile(path); err != nil || json.Unmarshal(b, &m) != nil {
+			t.Fatalf("turn-input.json %s = %q (%v)", path, b, err)
+		}
+		return m
+	}
+	deadline := e.clock().Add(600 * time.Second).UTC().Format(time.RFC3339)
+	if m := readInput(wantInput); m["v"] != 1.0 || m["step"] != "verify" || m["repo"] != repoB || m["checkout"] != "/work/beta" ||
+		m["base_branch"] != "apa/itm_root-integration" || m["deadline"] != deadline {
+		t.Fatalf("local turn-input.json = %v, deadline want %s", m, deadline)
 	}
 	if rec.Run.AgentSnapshot == nil || rec.Run.AgentSnapshot.Report != executors.ReportStdout || rec.Run.AgentSnapshot.Remote {
 		t.Fatalf("local snapshot = %+v", rec.Run.AgentSnapshot)
@@ -321,8 +333,8 @@ func TestStartTurnFillsPlaceholdersRepoAndTurnInput(t *testing.T) {
 			t.Fatalf("remote command missing %q: %q", arg, rec.Spec.Command)
 		}
 	}
-	if b, err := os.ReadFile(wantInput); err != nil || string(b) != string(turnInput) {
-		t.Fatalf("remote turn-input.json = %q (%v), want %q", b, err, turnInput)
+	if m := readInput(wantInput); m["step"] != "verify" || m["repo"] != repoB || m["checkout"] != "/srv/beta" || m["base_branch"] != "apa/itm_root-integration" {
+		t.Fatalf("remote turn-input.json = %v", m)
 	}
 
 	// Under run_dir, repo/checkout/base expand to empty while turn-input.json is still written.
@@ -341,5 +353,8 @@ func TestStartTurnFillsPlaceholdersRepoAndTurnInput(t *testing.T) {
 		if !slices.Contains(rec.Spec.Command, arg) {
 			t.Fatalf("run_dir command missing %q: %q", arg, rec.Spec.Command)
 		}
+	}
+	if m := readInput(filepath.Join(runDir, executors.TurnInputFile)); m["repo"] != "" || m["checkout"] != "" || m["base_branch"] != "" {
+		t.Fatalf("run_dir turn-input.json = %v", m)
 	}
 }
