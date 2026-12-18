@@ -48,8 +48,11 @@ func declaration(bin string, p Profile) (map[string]any, error) {
 		head, tail = p.Args[:i], p.Args[i+1:]
 	}
 	fs, _, _ := flagsFor(p.Args[0])
-	if err := fs.Parse(head[1:]); err != nil || fs.NArg() > 0 {
+	if err := fs.Parse(head[1:]); err != nil {
 		return nil, usageErr("profile %s: %v (script arguments go after --)", p.Harness, err)
+	}
+	if fs.NArg() > 0 {
+		return nil, usageErr("profile %s: unexpected argument %q (script arguments go after --)", p.Harness, fs.Arg(0))
 	}
 	var bad error
 	fs.Visit(func(f *flag.Flag) {

@@ -134,7 +134,7 @@ func pending(in Input, summary string, cs []Check) Result {
 	if prev, ok := in.Results[in.Step]; ok && prev.Conclusion == "wait" {
 		for _, e := range prev.Evidence {
 			if v, ok := strings.CutPrefix(e, pendingMark); ok {
-				if k, err := strconv.Atoi(v); err == nil {
+				if k, err := strconv.Atoi(v); err == nil && k > 0 {
 					n = k + 1
 				}
 			}

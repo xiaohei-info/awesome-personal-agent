@@ -62,18 +62,12 @@ func mirror(repo string) (dir string, unlock func(), err error) {
 		return "", nil, err
 	}
 	dir = filepath.Join(root, name+".git")
-	lock, err := os.OpenFile(dir+".lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
+	if unlock, err = lockFile(dir + ".lock"); err != nil {
 		return "", nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		lock.Close()
-		return "", nil, err
-	}
-	unlock = func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); lock.Close() }
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
 		_ = os.RemoveAll(dir)
-		err = fetchErr(exec.Command("git", "clone", "--quiet", "--bare", repo, dir).CombinedOutput())
+		err = fetchErr(cloneCmd(repo, dir).CombinedOutput())
 	} else {
 		_, err = git(dir, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*")
 		if err != nil {
@@ -88,6 +82,25 @@ func mirror(repo string) (dir string, unlock func(), err error) {
 }
 
 var reNetwork = regexp.MustCompile(`(?i)could not resolve|connection (refused|reset|timed out)|timed out|network is unreachable|unable to access|early eof`)
+
+func cloneCmd(repo, dir string) *exec.Cmd {
+	cmd := exec.Command("git", "clone", "--quiet", "--bare", "--", repo, dir)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	return cmd
+}
+
+// lockFile takes an exclusive flock on path, waiting for it.
+func lockFile(path string) (unlock func(), err error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); lock.Close() }, nil
+}
 
 // fetchErr classifies a failed clone or fetch: network trouble is unreachable, anything else cannot be verified.
 func fetchErr(out []byte, err error) error {

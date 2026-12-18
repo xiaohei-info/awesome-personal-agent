@@ -335,7 +335,7 @@ func runCI(in Input, o *opts) (Result, error) {
 			return false, err
 		}
 		state, considered = summarize(st.checks, required, now().Sub(st.headAt) > o.noneAfter)
-		return state == "pending" || state == "pass" && st.mergePending, nil
+		return !st.conflict && (state == "pending" || state == "pass" && st.mergePending), nil
 	})
 	if err != nil {
 		return Result{}, err
@@ -360,7 +360,7 @@ func runCI(in Input, o *opts) (Result, error) {
 		findings = append(findings, finding("ci:"+signature("ci", names, first), strings.Join(lines, "\n")))
 	}
 	if st.conflict {
-		findings = append(findings, finding("conflict:"+signature("conflict", []string{base}, st.baseSHA),
+		findings = append(findings, finding("conflict:"+signature("conflict", []string{base, st.baseSHA}, ""),
 			fmt.Sprintf("%s conflicts with %s at %s: rebase it onto %s", branch, base, short(st.baseSHA), base)))
 	}
 	switch {

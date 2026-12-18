@@ -90,6 +90,9 @@ func check(cmd string, args []string, stdout io.Writer) error {
 		return usageErr("%v", err)
 	}
 	o.extra = fs.Args()
+	if fs.Lookup("poll") != nil && o.poll <= 0 {
+		return usageErr("--poll must be positive")
+	}
 	in, err := readInput(o.input)
 	if err != nil {
 		return err

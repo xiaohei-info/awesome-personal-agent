@@ -41,6 +41,10 @@ func TestPendingBacksOffFromThePreviousWait(t *testing.T) {
 	if r := pending(in, "pending", nil); !r.Wait.Until.Equal(t0.Add(60 * time.Second)) {
 		t.Fatalf("a result other than wait restarts the backoff: %v", r.Wait.Until)
 	}
+	in.Results["verify"] = PrevResult{Conclusion: "wait", Evidence: []string{pendingMark + "-1"}}
+	if r := pending(in, "pending", nil); !r.Wait.Until.Equal(t0.Add(60 * time.Second)) {
+		t.Fatalf("a bad count restarts the backoff: %v", r.Wait.Until)
+	}
 }
 
 func TestDeadlineCapsTheBudget(t *testing.T) {

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -89,6 +91,63 @@ func TestRunTakesTheNewerOfLocalAndRemote(t *testing.T) {
 	head, _, err := workHead(clone, "apa/itm_u")
 	if err != nil || head != newer {
 		t.Fatalf("head = %s (%v), want the remote %s", head, err, newer)
+	}
+}
+
+func TestRunTakesTheLaterOfDivergedLocalAndRemote(t *testing.T) {
+	for _, remoteLater := range []bool{true, false} {
+		isolate(t)
+		origin, clone := newRepo(t)
+		other := filepath.Join(t.TempDir(), "other")
+		sh(t, "/", "clone", "-q", origin, other)
+		sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+		t.Setenv("GIT_COMMITTER_DATE", "2026-12-01T10:00:00Z")
+		local := commit(t, clone, "a.txt", "local\n", "local")
+		date := "2026-12-01T09:00:00Z"
+		if remoteLater {
+			date = "2026-12-01T11:00:00Z"
+		}
+		t.Setenv("GIT_COMMITTER_DATE", date)
+		sh(t, other, "checkout", "-q", "-b", "apa/itm_u")
+		remote := commit(t, other, "a.txt", "rebased\n", "rebased") // a fix rebased and force-pushed from another host
+		sh(t, other, "push", "-q", "-f", "origin", "apa/itm_u")
+		want := map[bool]string{true: remote, false: local}[remoteLater]
+		if head, note, err := workHead(clone, "apa/itm_u"); err != nil || head != want || !strings.Contains(note, "diverged") {
+			t.Fatalf("remote later %v: head = %s (%v, %q), want %s", remoteLater, head, err, note, want)
+		}
+	}
+}
+
+// Parallel units run against one checkout; preparing and removing their worktrees must not trip over each other.
+func TestRunWorktreesOfParallelUnits(t *testing.T) {
+	input, head := scriptCase(t)
+	in, err := readInput(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				_, got, _, done, err := workdir(in, true)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got != head {
+					errs <- fmt.Errorf("head %s, want %s", got, head)
+				}
+				done()
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
 	}
 }
 

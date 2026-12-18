@@ -19,6 +19,7 @@ type platform struct {
 	required  []string
 	pulls     bool
 	mergeable any // true, false or nil
+	baseSHA   string
 	status    int // forced status for every request, 0 = normal
 	header    http.Header
 	tokens    []string
@@ -64,7 +65,7 @@ func (p *platform) serve(t *testing.T) string {
 			if p.mergeable == false {
 				state = "dirty"
 			}
-			v = map[string]any{"mergeable": p.mergeable, "mergeable_state": state, "base": map[string]any{"sha": "feedface00"}}
+			v = map[string]any{"mergeable": p.mergeable, "mergeable_state": state, "base": map[string]any{"sha": p.baseSHA}}
 		default:
 			http.NotFound(w, r)
 			return
@@ -177,6 +178,19 @@ func TestCIMergeConflict(t *testing.T) {
 	if r.Conclusion != "again" || len(r.Findings) != 1 || !strings.HasPrefix(r.Findings[0].ID, "conflict:") {
 		t.Fatalf("conflict: %+v", r)
 	}
+	p.baseSHA = "1111111111111111111111111111111111111111"
+	if id := ciRun(t, api).last(t).Findings[0].ID; id == r.Findings[0].ID {
+		t.Errorf("a conflict with another base head gives a new id: %s", id)
+	}
+
+	p.runs = nil // no checks yet: a conflict still ends the polling at once
+	start := time.Now()
+	r = runCLI("ci", "--input", ciInput(t), "--api-url", api, "--block", "1m", "--poll", "10ms").last(t)
+	if time.Since(start) > 5*time.Second || r.Conclusion != "again" || len(r.Findings) != 1 || !strings.HasPrefix(r.Findings[0].ID, "conflict:") {
+		t.Fatalf("conflict without checks: %+v after %s", r, time.Since(start))
+	}
+	p.runs = []map[string]any{checkRun("test", "completed", "success", "")}
+
 	p.mergeable = nil
 	if r := ciRun(t, api).last(t); r.Conclusion != "wait" {
 		t.Fatalf("mergeability still computed is pending: %+v", r)
@@ -200,6 +214,9 @@ func TestCIExitCodes(t *testing.T) {
 		t.Fatalf("5xx: exit %d stdout %q", c.code, c.out)
 	}
 	p.status = 0
+	if c := runCLI("ci", "--input", ciInput(t), "--api-url", api, "--poll", "0"); c.code != exitUsage {
+		t.Fatalf("--poll 0: exit %d", c.code)
+	}
 	in := writeInput(t, map[string]any{"item": "itm_missing", "repo": "https://github.com/o/r", "base_branch": "main"})
 	if c := runCLI("ci", "--input", in, "--api-url", api); c.code != exitUsage || c.out != "" {
 		t.Fatalf("missing branch cannot be verified: exit %d", c.code)
