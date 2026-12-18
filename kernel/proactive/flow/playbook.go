@@ -121,6 +121,9 @@ func (d *decider) gate(g string, res *Result) bool {
 			return res.ObligationsVerdict != nil && res.ObligationsVerdict.Met
 		}
 		return st.Obligations != nil && st.Obligations.Gen == st.Gen && st.Obligations.Met
+	case g == packs.GatePlanReady: // a reported plan was checked when taken (takePlan), before any gate
+		p := st.Plan
+		return p != nil && (p.Rev > 0 || p.Draft != nil)
 	case strings.HasPrefix(g, packs.GateFactSeen):
 		return slices.Contains(st.Seen, strings.TrimPrefix(g, packs.GateFactSeen))
 	case strings.HasPrefix(g, packs.GateArtifactValid):

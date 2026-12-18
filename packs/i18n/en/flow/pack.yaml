@@ -1,8 +1,115 @@
 name: flow
-version: 1.4.1
-description: "Templates and built-in playbooks of the flow engine: the coordinator turn protocol coordinator-turn, the playbook step turn protocol step-turn, its cross-host wrapper step-turn-remote for executors on other machines, and the step briefs; the built-in playbooks pr-review, change-delivery, plan-units, unit-delivery and release (Appendix C.6a). No kinds and no rules (the turn kind flow_turn is a kernel kind); declares no mode, commands or scripts"
+version: 2.0.0
+description: "Templates and built-in playbooks of the flow engine: the coordinator turn protocol coordinator-turn, the playbook step turn protocol step-turn, its cross-host wrapper step-turn-remote for executors on other machines, and the step briefs; the built-in playbooks pr-review, change-delivery, design-plan, doc-plan, plan-units, unit-delivery and release (Appendix C.6a); the artifact kinds design_source, design_doc, acceptance_doc, unit_contract and acceptance_report and the review focus review_focus; role pool presets in automation_presets. No item kinds and no rules (the turn kind flow_turn and the unit kind flow_unit are kernel kinds); declares no mode, commands or scripts"
 material_kinds:
   - {name: review_focus, title: Review focus, write_policy: proposed}
+  - {name: design_source, title: Final design source, write_policy: direct}
+  - name: design_doc
+    title: Design document
+    write_policy: direct
+    format: front_matter
+    schema:
+      type: object
+      required: [problem, non_goals, modules, contracts, registries, compat]
+      properties:
+        problem: {type: string}
+        non_goals: {type: array, items: {type: string}}
+        modules: {type: array, minItems: 1, items: {type: string}}
+        contracts: {type: array, items: {type: string}}
+        registries:
+          type: array
+          items:
+            type: object
+            required: [id, path]
+            properties:
+              id: {type: string, maxLength: 64}
+              path: {type: string}
+        compat: {type: array, items: {type: string}}
+    checks:
+      - unique($.modules[])
+      - unique($.contracts[])
+      - unique($.registries[].id)
+  - name: acceptance_doc
+    title: Acceptance document
+    write_policy: direct
+    format: json
+    schema:
+      type: object
+      required: [flows, requirements]
+      properties:
+        flows:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [id, actions]
+            properties:
+              id: {type: string, maxLength: 64}
+              actions:
+                type: array
+                items:
+                  type: object
+                  required: [id, kind, requirement_ids]
+                  properties:
+                    id: {type: string, maxLength: 64}
+                    kind: {type: string, enum: [business, step]}
+                    requirement_ids: {type: array, items: {type: string}}
+        requirements:
+          type: array
+          items:
+            type: object
+            required: [id, class, reason]
+            properties:
+              id: {type: string, maxLength: 64}
+              class: {type: string, enum: [action, technical, out_of_scope, deferred]}
+              reason: {type: string}
+    checks:
+      - unique($.flows[].id)
+      - unique($.flows[].actions[].id)
+      - unique($.requirements[].id)
+      - refs($.flows[].actions[].requirement_ids[], $.requirements[class=action].id)
+      - covers($.requirements[class=action].id, $.flows[].actions[].requirement_ids[])
+  - name: unit_contract
+    title: Unit contract
+    write_policy: direct
+    format: json
+    schema:
+      type: object
+      required: [objective, source_of_truth, non_goals, verification_notes]
+      properties:
+        objective: {type: string}
+        source_of_truth: {type: array, items: {type: string}}
+        non_goals: {type: array, items: {type: string}}
+        verification_notes: {type: string}
+  - name: acceptance_report
+    title: Acceptance report
+    write_policy: direct
+    format: json
+    schema:
+      type: object
+      required: [flows]
+      properties:
+        flows:
+          type: array
+          items:
+            type: object
+            required: [id, status, evidence]
+            properties:
+              id: {type: string}
+              status: {type: string, enum: [pass, fail]}
+              evidence: {type: string}
+    checks:
+      - refs($.flows[].id, acceptance_doc:$.flows[].id)
+      - covers(acceptance_doc:$.flows[].id, $.flows[].id)
+automation_presets:
+  - id: verify-ci
+    title: "Hosted repository: CI check and deterministic merge"
+    role_executor: {verifier: [verify-ci], integrator: [merge-git]}
+    note: The merge executor's permission card needs "Decide for me" open to integrate unattended
+  - id: verify-local
+    title: "Internal repository: local check and deterministic merge"
+    role_executor: {verifier: [verify-local], integrator: [merge-git]}
+    note: The merge executor's permission card needs "Decide for me" open to integrate unattended
 playbooks:
   - id: pr-review
     roles:
@@ -32,31 +139,134 @@ playbooks:
       - {id: fix, role: implementer, brief: fix, on: {advance: review}}
       - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
+  - id: design-plan
+    roles:
+      planner: {default_runner: task}
+      plan_reviewer: {default_runner: task, distinct_from: [planner]}
+      acceptor: {default_runner: task, distinct_from: [planner, implementer]}
+      integrator: {default_runner: task}
+    budget: {max_turns: 100, max_again: 10, max_idle: 6, max_parallel: 4}
+    steps:
+      - {id: design, role: planner, brief: design, produces: [design_doc], pass: ["artifact_valid:design_doc"]}
+      - id: design_review
+        role: plan_reviewer
+        brief: design-review
+        focus_materials: [design_doc]
+        obligations:
+          static: &six
+            - {id: "dimension:authority", text: "Authoritative inputs and source references: every conclusion traces to an authoritative source, cited accurately"}
+            - {id: "dimension:structure", text: "Structure, schema, dependency and completeness: the structure is consistent, dependencies have no gaps, nothing is missing"}
+            - {id: "dimension:execution", text: "Executable commands and fail-closed verification: the verification can be followed as written and stops on failure instead of letting it pass"}
+            - {id: "dimension:ownership", text: "Ownership, boundaries and unique write paths: each kind of data has one writer and module boundaries are clear"}
+            - {id: "dimension:evidence", text: "Artifact lineage and evidence traceability: every artifact and conclusion traces to evidence"}
+            - {id: "dimension:regression", text: "Prior blocker regression and changed-scope review: earlier blockers did not come back and nothing outside the changed scope was affected"}
+        pass: [obligations_met, findings_clear]
+        on: {again: design}
+      - {id: acceptance, role: planner, brief: acceptance, produces: [acceptance_doc], focus_materials: [design_doc], pass: ["artifact_valid:acceptance_doc"]}
+      - {id: decompose, role: planner, brief: decompose, focus_materials: [design_doc, acceptance_doc], pass: [plan_ready]}
+      - id: plan_review
+        role: plan_reviewer
+        brief: plan-review
+        focus_materials: [design_doc, acceptance_doc]
+        obligations: {static: *six, each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
+        pass: [obligations_met, findings_clear, plan_ready]
+        on: {again: decompose}
+      - {id: confirm, role: planner, brief: confirm, focus_materials: [design_doc, acceptance_doc], on: {again: decompose}}
+      - id: units
+        expand:
+          unit: unit-delivery
+          contract: unit_contract
+          max_parallel: 4
+          checks: &claims
+            - refs(plan:$.units[].claims[kind=flow].id, acceptance_doc:$.flows[].id)
+            - covers(acceptance_doc:$.flows[].id, plan:$.units[].claims[kind=flow].id)
+            - covers(acceptance_doc:$.flows[].actions[kind=business].id, plan:$.units[].claims[kind=action].id)
+            - refs(plan:$.units[].claims[kind=requirement].id, acceptance_doc:$.requirements[class=technical].id)
+            - covers(acceptance_doc:$.requirements[class=technical].id, plan:$.units[].claims[kind=requirement].id)
+            - refs(plan:$.units[].claims[kind=registry].id, design_doc:$.registries[].id)
+        on: {again: increment, advance: final_accept}
+      - id: final_accept
+        role: acceptor
+        brief: final-accept
+        produces: [acceptance_report]
+        focus_materials: [acceptance_doc]
+        obligations: {each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
+        pass: ["artifact_valid:acceptance_report", obligations_met]
+        on: {advance: merge, again: increment}
+      - {id: increment, role: planner, brief: increment, focus_materials: [acceptance_doc, acceptance_report], on: {advance: units}}
+      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
+      - {id: train, wait: release_train, on: {advance: done}}
+  - id: doc-plan
+    roles:
+      planner: {default_runner: task}
+      plan_reviewer: {default_runner: task, distinct_from: [planner]}
+      acceptor: {default_runner: task, distinct_from: [planner, implementer]}
+      integrator: {default_runner: task}
+    budget: {max_turns: 100, max_again: 10, max_idle: 6, max_parallel: 4}
+    steps:
+      - {id: intake, role: planner, brief: design-intake, focus_materials: [design_source], produces: [design_doc], pass: ["artifact_valid:design_doc"]}
+      - {id: acceptance, role: planner, brief: acceptance, produces: [acceptance_doc], focus_materials: [design_doc, design_source], pass: ["artifact_valid:acceptance_doc"]}
+      - {id: decompose, role: planner, brief: decompose, focus_materials: [design_doc, acceptance_doc], pass: [plan_ready]}
+      - id: plan_review
+        role: plan_reviewer
+        brief: plan-review
+        focus_materials: [design_doc, acceptance_doc]
+        obligations: {static: *six, each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
+        pass: [obligations_met, findings_clear, plan_ready]
+        on: {again: decompose}
+      - {id: confirm, role: planner, brief: confirm, focus_materials: [design_doc, acceptance_doc], on: {again: decompose}}
+      - id: units
+        expand: {unit: unit-delivery, contract: unit_contract, max_parallel: 4, checks: *claims}
+        on: {again: increment, advance: final_accept}
+      - id: final_accept
+        role: acceptor
+        brief: final-accept
+        produces: [acceptance_report]
+        focus_materials: [acceptance_doc]
+        obligations: {each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
+        pass: ["artifact_valid:acceptance_report", obligations_met]
+        on: {advance: merge, again: increment}
+      - {id: increment, role: planner, brief: increment, focus_materials: [acceptance_doc, acceptance_report], on: {advance: units}}
+      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
+      - {id: train, wait: release_train, on: {advance: done}}
   - id: plan-units
     roles:
       planner: {default_runner: task}
-      acceptor: {default_runner: task}
-      implementer: {default_runner: task}
-    budget: {max_turns: 20, max_again: 3, max_idle: 2, max_parallel: 3}
+      acceptor: {default_runner: task, distinct_from: [planner, implementer]}
+      integrator: {default_runner: task}
+    budget: {max_turns: 40, max_again: 5, max_idle: 6, max_parallel: 3}
     steps:
-      - {id: plan, role: planner, brief: plan}
-      - {id: units, expand: {unit: unit-delivery, max_parallel: 3}}
-      - {id: accept, role: acceptor, brief: accept, pass: [has_verification], on: {advance: merge, again: plan}}
-      - {id: merge, role: implementer, brief: merge-units, effects: [merge_own], on: {advance: train}}
+      - {id: plan, role: planner, brief: plan, pass: [plan_ready]}
+      - {id: units, expand: {unit: unit-delivery, contract: unit_contract, max_parallel: 3}, on: {again: increment, advance: accept}}
+      - {id: accept, role: acceptor, brief: accept, pass: [has_verification], on: {advance: merge, again: increment}}
+      - {id: increment, role: planner, brief: increment, on: {advance: units}}
+      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: unit-delivery
     roles:
       implementer: {default_runner: task}
       verifier: {default_runner: task}
-      reviewer: {default_runner: task}
-    budget: {max_turns: 16, max_again: 3, max_idle: 2}
+      reviewer: {default_runner: task, distinct_from: [implementer, planner]}
+      integrator: {default_runner: task}
+    budget: {max_turns: 40, max_again: 5, max_idle: 8}
     requires: [has_verification]
     steps:
-      - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_assumptions, has_rollback], on: {advance: verify}}
-      - {id: verify, role: verifier, brief: verify, pass: [has_verification], on: {advance: review, again: fix}}
-      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], pass: [findings_clear], on: {advance: integrate, again: fix}}
-      - {id: integrate, role: implementer, brief: integrate, effects: [push_branch], on: {advance: done, again: fix}}
-      - {id: fix, role: implementer, brief: fix, on: {advance: verify}}
+      - id: implement
+        role: implementer
+        brief: implement
+        effects: [push_branch]
+        obligations: {each: [{path: "unit:$.claims[kind=flow].id", as: acceptance}, {path: "unit:$.outputs[]", as: interface}, {path: "unit:$.fix_of[]", as: defect}]}
+        pass: [obligations_met, has_assumptions, has_rollback]
+      - {id: verify, role: verifier, brief: verify, pass: [has_verification], on: {again: fix}}
+      - id: review
+        role: reviewer
+        brief: review
+        focus_materials: [review_focus]
+        obligations: {static: *six, each: [{path: "unit:$.claims[kind=flow].id", as: acceptance}]}
+        pass: [obligations_met, findings_clear]
+        on: {again: fix}
+      - {id: integrate, role: integrator, brief: integrate, effects: [push_branch], pass: [has_verification], on: {advance: done, again: fix}}
+      - {id: fix, role: implementer, brief: fix, effects: [push_branch], on: {advance: verify}}
   - id: release
     roles:
       deployer: {default_runner: task}

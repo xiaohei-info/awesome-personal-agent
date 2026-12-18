@@ -713,5 +713,16 @@ func exitOf(err error) int {
 	return -1
 }
 
-// plan is a turn result's plan of units.
-func plan(us []PlanUnit) *Plan { return &Plan{Units: us} }
+// plan is a turn result's plan of units; a unit without a contract gets testContract (the built-in expand steps check
+// every unit's contract against unit_contract).
+func plan(us []PlanUnit) *Plan {
+	for i := range us {
+		if us[i].Contract == nil {
+			us[i].Contract = testContract
+		}
+	}
+	return &Plan{Units: us}
+}
+
+// testContract fits the built-in unit_contract schema.
+var testContract = json.RawMessage(`{"objective":"o","source_of_truth":[],"non_goals":[],"verification_notes":"v"}`)

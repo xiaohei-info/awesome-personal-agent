@@ -6,11 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -301,42 +298,13 @@ func TestFixOfParkedDefects(t *testing.T) {
 	}
 }
 
-// onAgain points the pinned plan-units graph of flow at an increment turn (its plan step): the built-in pack declares
-// none yet (WU13).
-func (e *env) onAgain(flow string) {
-	e.t.Helper()
-	if err := e.x.Register(command.Spec{Name: "test.on_again", Action: authz.ActionEditAnyItem, Group: authz.GroupOrganize,
-		Object: func(*store.Tx, json.RawMessage) (authz.Object, error) { return authz.Object{ID: flow}, nil },
-		Apply: func(c *command.Ctx) (any, error) {
-			_, it, snap, err := items.Revise(c.Tx, flow, "test", c.Now(), func(x *domain.Item) error {
-				sp, _ := specOf(*x)
-				for i, s := range sp.Graph.Steps {
-					if s.Kind() == packs.StepKindExpand {
-						sp.Graph.Steps[i].On = map[string]string{"again": "plan"}
-					}
-				}
-				var err error
-				x.Spec, err = withSpec(x.Spec, "flow", sp)
-				return err
-			})
-			if err != nil {
-				return nil, err
-			}
-			_, err = c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: "test", Payload: snap})
-			return nil, err
-		}}); err != nil {
-		e.t.Fatal(err)
-	}
-	e.must(ownerID, "test.on_again", map[string]any{})
-}
-
 // deliver plays a unit through unit-delivery to done.
 func (e *env) deliver(unit string) {
 	e.t.Helper()
 	e.play(unit, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(unit, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(unit, "review", Result{Conclusion: ResAdvance})
-	e.play(unit, "integrate", Result{Conclusion: ResAdvance})
+	e.play(unit, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 }
 
 // On the ledger: u2's review finds a defect in u1; u2 parks and its flow's increment turn names it, adds a fix unit
@@ -346,7 +314,6 @@ func TestDefectFeedbackLedger(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "orders")
 	e.startPlaybook(y, "plan-units")
-	e.onAgain(y)
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "api"}, {ID: "u2", Title: "ui", Deps: []string{"u1"}}})})
 	e.deliver(e.unit(y, "u1").Item)
 	u2 := e.unit(y, "u2").Item
@@ -363,13 +330,13 @@ func TestDefectFeedbackLedger(t *testing.T) {
 		t.Fatalf("u2 not parked: %s %+v", e.item(u2).Phase, w)
 	}
 	inc := e.current(y)
-	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "plan" || !slices.Equal(ts.Handles, []Handle{{Unit: "u2", Report: report.ID}}) ||
+	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "increment" || !slices.Equal(ts.Handles, []Handle{{Unit: "u2", Report: report.ID}}) ||
 		!strings.Contains(e.item(inc.ID).Body, key) {
 		t.Fatalf("increment turn %+v handles %+v", inc, ts.Handles)
 	}
 	e.guaranteed(y)
-	e.play(y, "plan", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "fix the api", Ops: []PlanOp{
-		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix create", Deps: []string{"u1"}}, Purpose: PurposeFix, FixOf: []string{key}},
+	e.play(y, "increment", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "fix the api", Ops: []PlanOp{
+		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix create", Deps: []string{"u1"}, Contract: testContract}, Purpose: PurposeFix, FixOf: []string{key}},
 		{Op: OpAddDep, From: "fx", To: "u2"}}}})
 	sp, fx := e.spec(y), e.unit(y, "fx")
 	if us, _ := unitSpecOf(e.item(fx.Item)); sp.State.Plan.Rev != 2 || sp.State.Plan.Handled[report.ID] != 2 || us.FixFor != "u1" || fx.State != UnitRunning ||
@@ -391,14 +358,13 @@ func TestDefectEmptyRevisionLedger(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	y := e.projectItem(proj, "orders")
 	e.startPlaybook(y, "plan-units")
-	e.onAgain(y)
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "api"}, {ID: "u2", Title: "ui", Deps: []string{"u1"}}})})
 	e.deliver(e.unit(y, "u1").Item)
 	u2 := e.unit(y, "u2").Item
 	e.play(u2, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u2, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u2, "review", Result{Conclusion: ResAgain, Findings: []Finding{defect("F1", "u1", "api/orders.go")}})
-	e.play(y, "plan", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "the api is right"}})
+	e.play(y, "increment", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "the api is right"}})
 	if t2 := e.current(u2); t2.Step != "fix" || !strings.Contains(e.item(t2.ID).Body, FindingUpstreamUnchanged+"2 the api is right") {
 		t.Fatalf("u2: %+v\n%s", t2, e.item(t2.ID).Body)
 	}
@@ -423,7 +389,6 @@ func threeUnits(t *testing.T) (e *env, y, u2, u3 string, f2 Finding) {
 	e, proj := deliveryEnv(t)
 	y = e.projectItem(proj, "orders")
 	e.startPlaybook(y, "plan-units")
-	e.onAgain(y)
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "api"}, {ID: "u2", Title: "ui", Deps: []string{"u1"}},
 		{ID: "u3", Title: "cli", Deps: []string{"u1"}}})})
 	e.deliver(e.unit(y, "u1").Item)
@@ -441,11 +406,11 @@ func threeUnits(t *testing.T) (e *env, y, u2, u3 string, f2 Finding) {
 func TestDefectConcurrentParkLedger(t *testing.T) {
 	e, y, _, u3, f2 := threeUnits(t)
 	r3 := e.parkAt(u3, defect("F1", "u1", "api/orders.go:List"))
-	e.play(y, "plan", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "fix create", Ops: []PlanOp{
-		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix create", Deps: []string{"u1"}}, Purpose: PurposeFix, FixOf: []string{"review/" + findingID(f2)}},
+	e.play(y, "increment", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "fix create", Ops: []PlanOp{
+		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix create", Deps: []string{"u1"}, Contract: testContract}, Purpose: PurposeFix, FixOf: []string{"review/" + findingID(f2)}},
 		{Op: OpAddDep, From: "fx", To: "u2"}}}})
 	inc := e.current(y)
-	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "plan" || !slices.Equal(ts.Handles, []Handle{{Unit: "u3", Report: r3.ID}}) || e.unit(y, "fx").State != UnitRunning {
+	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "increment" || !slices.Equal(ts.Handles, []Handle{{Unit: "u3", Report: r3.ID}}) || e.unit(y, "fx").State != UnitRunning {
 		t.Fatalf("increment turn %+v handles %+v, fx %+v", inc, ts.Handles, e.unit(y, "fx"))
 	}
 	e.guaranteed(y)
@@ -456,8 +421,8 @@ func TestDefectConcurrentParkLedger(t *testing.T) {
 // the expand step and the flow goes on along on.again to a turn naming u3's report.
 func TestDefectParkDuringScopeApprovalLedger(t *testing.T) {
 	e, y, _, u3, _ := threeUnits(t)
-	e.play(y, "plan", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "the docs were missed", Ops: []PlanOp{
-		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "s1", Title: "docs", Deps: []string{"u1"}}, Purpose: PurposeScope}}}})
+	e.play(y, "increment", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "the docs were missed", Ops: []PlanOp{
+		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "s1", Title: "docs", Deps: []string{"u1"}, Contract: testContract}, Purpose: PurposeScope}}}})
 	if it := e.item(y); it.Ask == nil || it.Ask.Code != domain.AskFlowPlanChange {
 		t.Fatalf("scope change not asked: %s %+v", it.Phase, it.Ask)
 	}
@@ -465,7 +430,7 @@ func TestDefectParkDuringScopeApprovalLedger(t *testing.T) {
 	e.must(ownerID, "decision.answer", map[string]any{"id": y, "choice": ChoiceApply})
 	e.sync()
 	inc := e.current(y)
-	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "plan" || !slices.Equal(ts.Handles, []Handle{{Unit: "u3", Report: r3.ID}}) || e.unit(y, "s1").State != UnitRunning {
+	if ts, _, _ := turnOf(e.item(inc.ID)); inc.Step != "increment" || !slices.Equal(ts.Handles, []Handle{{Unit: "u3", Report: r3.ID}}) || e.unit(y, "s1").State != UnitRunning {
 		t.Fatalf("increment turn %+v handles %+v, s1 %+v", inc, ts.Handles, e.unit(y, "s1"))
 	}
 	e.guaranteed(y)

@@ -17,7 +17,7 @@ func TestPlanViews(t *testing.T) {
 	e.startPlaybook(y, "plan-units")
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}})})
 	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "reason": "the ui was missed", "ops": []any{
-		map[string]any{"op": OpAddUnit, "id": "u3", "title": "ui", "brief": "the ui", "purpose": PurposeScope, "held": true, "contract": map[string]any{"screens": 2}},
+		map[string]any{"op": OpAddUnit, "id": "u3", "title": "ui", "brief": "the ui", "purpose": PurposeScope, "held": true, "contract": map[string]any{"objective": "ui", "source_of_truth": []string{}, "non_goals": []string{}, "verification_notes": "v"}},
 		map[string]any{"op": OpAddDep, "from": "u2", "to": "u3"}}})
 	e.sync()
 
@@ -70,7 +70,7 @@ func TestPlanViews(t *testing.T) {
 		revs, _, err = e.f.PlanRevisions(tx, y, "", 0)
 		return err
 	})
-	if !slices.Equal(u2.Dependents, []string{"u3"}) || u2.Progress != nil || u3.ID != "u3" || u3.Body != "the ui" || string(u3.Contract) != `{"screens":2}` || u3.Rev != 2 {
+	if !slices.Equal(u2.Dependents, []string{"u3"}) || u2.Progress != nil || u3.ID != "u3" || u3.Body != "the ui" || string(u3.Contract) != `{"non_goals":[],"objective":"ui","source_of_truth":[],"verification_notes":"v"}` || u3.Rev != 2 {
 		t.Fatalf("units: u2 %+v u3 %+v", u2, u3)
 	}
 	if len(revs) != 2 || revs[0].Type != domain.EvFlowPlanSet || revs[1].Type != domain.EvFlowPlanAmended || revs[1].By == "" {
