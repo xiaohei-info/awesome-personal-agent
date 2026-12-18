@@ -7,7 +7,7 @@ export const PHASE = ["proposed", "open", "waiting", "needs_input", "review", "d
 /** 优先级：kernel/domain/item.go Priority* */
 export const PRIORITY = ["low", "normal", "high", "urgent"] as const;
 /** 事项类型：kernel/domain/item.go Kind*；routine 来自 packs/routine */
-export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round", "flow_turn", "interest"] as const;
+export const ITEM_KIND = ["task", "note", "commitment", "decision", "delegation", "brief", "routine", "goal", "goal_round", "flow_turn", "flow_unit", "interest"] as const;
 /** 等待对象：kernel/domain/item.go Waiting* */
 export const WAITING = ["human", "executor", "external", "time"] as const;
 /** 事项关系：kernel/domain/item.go Rel* */
@@ -148,7 +148,7 @@ export const NOTICE_CODE = ["task_refused", "background_refused", "resume_refuse
   "feed_drain_stopped", "feed_research_unable", "feed_result_invalid", "interests_unchecked"] as const;
 export type NoticeCode = (typeof NOTICE_CODE)[number];
 /** Rejection reasons: kernel/domain/errors.go Reason* (the reason of error bodies and rejection records): authorization (design §14.3; reauth_required means a Web session has not re-entered the password for a hard-line command), chain depth (§14.9) and another object on the owner's item (§9.4). */
-export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object",
+export const REJECT_REASON = ["hard_line", "reauth_required", "tier_closed", "out_of_scope", "chain_depth_exceeded", "distinct_object", "engine_owned",
   // 自治约定（§7.2、§14.3，决定 138）：只限本人回答（authz.ReasonPersonOnly）、缺类别（decisions.ReasonClassRequired）、Agent 放宽一行
   "person_only", "class_required", "autonomy_loosen",
   // 兴趣建议的写入校验（§6.3、§9.3，W30）：名额满、命中屏蔽话题、同名兴趣、依据不足

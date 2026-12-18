@@ -114,7 +114,7 @@ const closeReason: Record<"zh" | "en", Record<string, string>> = {
 const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSay; askCode: AskSay; runFault: FaultSay; notice: NoticeSay; captureSource: string } = {
   phase: { proposed: { label: "建议" }, open: { label: "进行中" }, waiting: { label: "等待中" }, needs_input: { label: "等你决定" }, review: { label: "待验收" }, done: { label: "已完成" }, dropped: { label: "已放弃" } },
   priority: { low: { label: "低" }, normal: { label: "普通" }, high: { label: "高" }, urgent: { label: "紧急" } },
-  itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" }, goal: { label: "目标" }, goal_round: { label: "目标跟进（历史）" }, flow_turn: { label: "流程回合" }, interest: { label: "兴趣" } },
+  itemKind: { task: { label: "任务" }, note: { label: "笔记" }, commitment: { label: "承诺" }, decision: { label: "决策" }, delegation: { label: "委派" }, brief: { label: "简报" }, routine: { label: "例行任务" }, goal: { label: "目标" }, goal_round: { label: "目标跟进（历史）" }, flow_turn: { label: "流程回合" }, flow_unit: { label: "计划单元" }, interest: { label: "兴趣" } },
   waiting: { human: { label: "等某人" }, executor: { label: "等执行者" }, external: { label: "等外部回复" }, time: { label: "等到某个时间" } },
   relation: { relates: { label: "相关" }, parent: { label: "上级" }, blocks: { label: "阻塞" }, derived_from: { label: "由此派生" }, supersedes: { label: "取代" }, basis: { label: "依据" }, output: { label: "产出" }, minutes: { label: "纪要" } },
   projectStatus: { active: { label: "进行中" }, paused: { label: "暂停" }, archived: { label: "已归档" } },
@@ -219,6 +219,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     out_of_scope: { label: "超出它的钥匙能碰的范围" },
     chain_depth_exceeded: { label: "连锁触发超过了设置的层数" },
     distinct_object: { label: "这是另一件事，挂到旧事项下会没人处理，要另建建议" },
+    engine_owned: { label: "流程回合与计划单元由流程自己推进，不能直接建或改，要经流程操作" },
     person_only: { label: "这道题只能你本人回答" },
     class_required: { label: "提问没带类别（插件要升级）" },
     autonomy_loosen: { label: "只有你能放宽自治约定" },
@@ -605,7 +606,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
 const en: typeof zh = {
   phase: { proposed: { label: "Proposed" }, open: { label: "Open" }, waiting: { label: "Waiting" }, needs_input: { label: "Needs you" }, review: { label: "To review" }, done: { label: "Done" }, dropped: { label: "Dropped" } },
   priority: { low: { label: "Low" }, normal: { label: "Normal" }, high: { label: "High" }, urgent: { label: "Urgent" } },
-  itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" }, goal: { label: "Goal" }, goal_round: { label: "Goal check-in (history)" }, flow_turn: { label: "Flow turn" }, interest: { label: "Interest" } },
+  itemKind: { task: { label: "Task" }, note: { label: "Note" }, commitment: { label: "Commitment" }, decision: { label: "Decision" }, delegation: { label: "Delegation" }, brief: { label: "Brief" }, routine: { label: "Routine" }, goal: { label: "Goal" }, goal_round: { label: "Goal check-in (history)" }, flow_turn: { label: "Flow turn" }, flow_unit: { label: "Plan unit" }, interest: { label: "Interest" } },
   waiting: { human: { label: "A person" }, executor: { label: "An executor" }, external: { label: "An outside reply" }, time: { label: "A point in time" } },
   relation: { relates: { label: "Related" }, parent: { label: "Parent" }, blocks: { label: "Blocks" }, derived_from: { label: "Derived from" }, supersedes: { label: "Supersedes" }, basis: { label: "Basis" }, output: { label: "Output" }, minutes: { label: "Minutes" } },
   projectStatus: { active: { label: "Active" }, paused: { label: "Paused" }, archived: { label: "Archived" } },
@@ -709,6 +710,7 @@ const en: typeof zh = {
     out_of_scope: { label: "Outside what its key can reach" },
     chain_depth_exceeded: { label: "Chained triggers went past the set depth" },
     distinct_object: { label: "This is another object; attached to the old item nobody would act on it, so it needs its own proposal" },
+    engine_owned: { label: "Flow turns and plan units are moved by their flow; change them through the flow instead" },
     person_only: { label: "Only you answer this question, in person" },
     class_required: { label: "The question has no class (the plugin needs an upgrade)" },
     autonomy_loosen: { label: "Only you can loosen the autonomy policy" },
