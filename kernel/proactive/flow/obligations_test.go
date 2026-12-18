@@ -479,9 +479,18 @@ func TestObligationsDerivationOrderDedupCapAndSources(t *testing.T) {
 		Conclusion: ResAdvance,
 		Obligations: []ObligationAnswer{
 			{ID: "unit_item:u1", Status: ObligationPass, Locator: "check:plan-ok"},
-			{ID: "unit_item:u2", Status: ObligationPass, Locator: "check:plan-ok"},
+			{ID: "unit_item:u2", Status: ObligationPass, Locator: " check:plan-ok \n"},
 		},
 	})
+	// The view shows a locator trimmed, as it was checked.
+	_ = e.st.View(context.Background(), func(tx *store.Tx) error {
+		var err error
+		prView, err = e.f.TurnObligations(tx, reviewTurnID)
+		return err
+	})
+	if len(prView.Answers) != 2 || prView.Answers[1].Locator != "check:plan-ok" || prView.Verdict == nil || !prView.Verdict.Met {
+		t.Fatalf("plan_review answers = %+v verdict %+v", prView.Answers, prView.Verdict)
+	}
 	// Now expand materialized u1 & u2 and started u1! Attach fix_of to u1 directly in test to verify unit:$.fix_of[] too.
 	var u1ItemID, u2ItemID string
 	_ = e.st.View(context.Background(), func(tx *store.Tx) error {

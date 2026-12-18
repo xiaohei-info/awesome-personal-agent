@@ -1,5 +1,5 @@
-// Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|report|turn-ended|permit|
-// pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
+// Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|units|amend|obligations|
+// report|turn-ended|permit|pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
 // routes; every rule (person-only 20, the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
 package flows
 
@@ -27,9 +27,11 @@ var bg = context.Background()
 
 const (
 	flowUsage = "apa flow start <item> --coordinator <executor> --until <criterion> [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>]... [--reason <r>]" +
-		" | show <id> | list [--project <id>] [--phase <phase>] | report <turn> --file <result file or -> | turn-ended <turn>" +
+		" | show <id> | list [--project <id>] [--phase <phase>] | units <flow> [--state <state>] [--repo <repo>] [--limit <n>] [--cursor <c>]" +
+		" | amend <flow> --base-rev <n> [--ops <file or ->] [--abandon <unit>]... [--hold <unit>]... [--release <unit>]... [--add-dep <from>:<to>]... [--reason <r>]" +
+		" | obligations <turn> | report <turn> --file <result file or -> [--plan <file>] [--plan-delta <file>] [--artifact <kind>=<file>]... [--artifact-rev <kind>=<revision>]... [--obligations <file>] | turn-ended <turn>" +
 		" | permit <flow> --effect <effect> --subject <correlation key> [--version <subject version>] | pause <id> [--reason <r>] | resume <id> [--reason <r>]" +
-		" | stop <id> [--reason <r>] | budget <id> --add-turns <n> | failover <id> [--turn <turn>] [--reason <r>]"
+		" | stop <id> [--reason <r>] | budget <id> [--add-turns <n>] [--add-fixes <n>] [--add-fixes-per-unit <n>] | failover <id> [--turn <turn>] [--reason <r>]"
 	permitUsage = "apa permit revoke <id>"
 )
 
@@ -92,6 +94,40 @@ func flowCmd(c *client.Ctx, args []string) error {
 			p += "?" + q.Encode()
 		}
 		return get(c, p)
+	case "units":
+		var state, repo, cursor string
+		var limit int
+		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			fs.StringVar(&state, "state", "", "")
+			fs.StringVar(&repo, "repo", "", "")
+			fs.StringVar(&cursor, "cursor", "", "")
+			fs.IntVar(&limit, "limit", 0, "")
+		})
+		if err != nil {
+			return err
+		}
+		q := url.Values{}
+		for k, v := range map[string]string{"state": state, "repo": repo, "cursor": cursor} {
+			if v != "" {
+				q.Set(k, v)
+			}
+		}
+		if limit != 0 {
+			q.Set("limit", strconv.Itoa(limit))
+		}
+		p := "/flows/" + url.PathEscape(id) + "/plan"
+		if len(q) > 0 {
+			p += "?" + q.Encode()
+		}
+		return get(c, p)
+	case "amend":
+		return amend(c, args)
+	case "obligations":
+		id, err := parse(sub, args, nil)
+		if err != nil {
+			return err
+		}
+		return get(c, "/turns/"+url.PathEscape(id)+"/obligations")
 	case "report":
 		return report(c, args)
 	case "turn-ended":
@@ -147,15 +183,28 @@ func flowCmd(c *client.Ctx, args []string) error {
 		}
 		return post(c, "/flows/"+url.PathEscape(id)+"/failover", body)
 	case "budget":
-		var n int
-		id, err := parse(sub, args, func(fs *flag.FlagSet) { fs.IntVar(&n, "add-turns", 0, "") })
+		adds := map[string]*int{"add_turns": new(int), "add_fixes": new(int), "add_fixes_per_unit": new(int)}
+		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			for k, p := range adds {
+				fs.IntVar(p, strings.ReplaceAll(k, "_", "-"), 0, "")
+			}
+		})
 		if err != nil {
 			return err
 		}
-		if n < 1 {
-			return usage("--add-turns must be 1 or more")
+		body := map[string]any{}
+		for k, p := range adds {
+			if *p < 0 {
+				return usage("--" + strings.ReplaceAll(k, "_", "-") + " must be 1 or more")
+			}
+			if *p > 0 {
+				body[k] = *p
+			}
 		}
-		return post(c, "/flows/"+url.PathEscape(id)+"/budget", map[string]any{"add_turns": n})
+		if len(body) == 0 {
+			return usage("give --add-turns, --add-fixes or --add-fixes-per-unit")
+		}
+		return post(c, "/flows/"+url.PathEscape(id)+"/budget", body)
 	}
 	return usage("unknown flow subcommand " + sub)
 }
@@ -237,27 +286,170 @@ func start(c *client.Ctx, args []string) error {
 	return post(c, "/flows", body)
 }
 
+// opList collects plan revision ops from several flags in the order they are given.
+type opList struct {
+	ops  *[]map[string]any
+	make func(string) (map[string]any, error)
+}
+
+func (o opList) String() string { return "" }
+func (o opList) Set(v string) error {
+	op, err := o.make(strings.TrimSpace(v))
+	if err == nil {
+		*o.ops = append(*o.ops, op)
+	}
+	return err
+}
+
+// amend builds a flow.amend batch: the ops of --ops first, then the shortcut flags in the order given.
+func amend(c *client.Ctx, args []string) error {
+	var file, reason string
+	baseRev := -1
+	var ops []map[string]any
+	unitOp := func(op string, extra map[string]any) func(string) (map[string]any, error) {
+		return func(u string) (map[string]any, error) {
+			if u == "" {
+				return nil, usage("--" + op + " takes a unit id")
+			}
+			m := map[string]any{"unit": u}
+			for k, v := range extra {
+				m[k] = v
+			}
+			return m, nil
+		}
+	}
+	id, err := parse("amend", args, func(fs *flag.FlagSet) {
+		fs.IntVar(&baseRev, "base-rev", -1, "")
+		fs.StringVar(&file, "ops", "", "")
+		fs.StringVar(&reason, "reason", "", "")
+		fs.Var(opList{&ops, unitOp("abandon", map[string]any{"op": "abandon_unit"})}, "abandon", "")
+		fs.Var(opList{&ops, unitOp("hold", map[string]any{"op": "hold_unit", "held": true})}, "hold", "")
+		fs.Var(opList{&ops, unitOp("release", map[string]any{"op": "hold_unit", "held": false})}, "release", "")
+		fs.Var(opList{&ops, func(v string) (map[string]any, error) {
+			from, to, ok := strings.Cut(v, ":")
+			if from, to = strings.TrimSpace(from), strings.TrimSpace(to); !ok || from == "" || to == "" {
+				return nil, usage("--add-dep takes <from>:<to> (to comes to depend on from)")
+			}
+			return map[string]any{"op": "add_dep", "from": from, "to": to}, nil
+		}}, "add-dep", "")
+	})
+	if err != nil {
+		return err
+	}
+	if baseRev < 0 {
+		return usage("--base-rev is required (the plan revision read with apa flow units)")
+	}
+	if file != "" {
+		var fileOps []map[string]any
+		if err := readJSON(c, file, &fileOps); err != nil {
+			return usage("--ops must be a JSON array of ops: " + err.Error())
+		}
+		ops = append(fileOps, ops...)
+	}
+	if len(ops) == 0 {
+		return usage("give --ops or at least one of --abandon, --hold, --release, --add-dep")
+	}
+	body := map[string]any{"base_rev": baseRev, "ops": ops}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	return post(c, "/flows/"+url.PathEscape(id)+"/amend", body)
+}
+
+// readJSON decodes a JSON file (- reads standard input) into v.
+func readJSON(c *client.Ctx, file string, v any) error {
+	data, err := readFile(c, file)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+func readFile(c *client.Ctx, file string) ([]byte, error) {
+	if file == "-" {
+		return io.ReadAll(c.Env.Stdin)
+	}
+	return os.ReadFile(file)
+}
+
+// report writes a turn result: --file, with the attachments the other flags give merged in (each only where the result
+// file does not carry the same field).
 func report(c *client.Ctx, args []string) error {
-	var file string
-	id, err := parse("report", args, func(fs *flag.FlagSet) { fs.StringVar(&file, "file", "", "") })
+	var file, planFile, deltaFile, obligationsFile string
+	var artifacts, revisions kv
+	id, err := parse("report", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&file, "file", "", "")
+		fs.StringVar(&planFile, "plan", "", "")
+		fs.StringVar(&deltaFile, "plan-delta", "", "")
+		fs.StringVar(&obligationsFile, "obligations", "", "")
+		fs.Var(&artifacts, "artifact", "")
+		fs.Var(&revisions, "artifact-rev", "")
+	})
 	if err != nil {
 		return err
 	}
 	if file == "" {
 		return usage("--file is required (a JSON turn result; - reads standard input)")
 	}
-	var data []byte
-	if file == "-" {
-		data, err = io.ReadAll(c.Env.Stdin)
-	} else {
-		data, err = os.ReadFile(file)
+	stdin := 0
+	for _, f := range append([]string{file, planFile, deltaFile, obligationsFile}, artifacts...) {
+		if f == "-" || strings.HasSuffix(f, "=-") {
+			stdin++
+		}
 	}
+	if stdin > 1 {
+		return usage("only one of the files can be - (standard input)")
+	}
+	data, err := readFile(c, file)
 	if err != nil {
 		return usage("cannot read the result: " + err.Error())
 	}
 	var res map[string]any
 	if err := json.Unmarshal(data, &res); err != nil || res == nil {
 		return usage("the result must be one JSON object")
+	}
+	set := func(field, flagName string, v any) error {
+		if _, ok := res[field]; ok {
+			return usage("the result file already has " + field + "; drop it or --" + flagName)
+		}
+		res[field] = v
+		return nil
+	}
+	for _, a := range []struct{ field, flag, file string }{{"plan", "plan", planFile}, {"plan_delta", "plan-delta", deltaFile}, {"obligations", "obligations", obligationsFile}} {
+		if a.file == "" {
+			continue
+		}
+		var v any
+		if err := readJSON(c, a.file, &v); err != nil {
+			return usage("--" + a.flag + " must be a JSON file: " + err.Error())
+		}
+		if err := set(a.field, a.flag, v); err != nil {
+			return err
+		}
+	}
+	var arts []map[string]any
+	for _, a := range artifacts {
+		kind, f, ok := strings.Cut(a, "=")
+		if !ok || kind == "" || f == "" {
+			return usage("--artifact takes <kind>=<file>")
+		}
+		data, err := readFile(c, f)
+		if err != nil {
+			return usage("cannot read the artifact " + kind + ": " + err.Error())
+		}
+		arts = append(arts, map[string]any{"kind": kind, "content": string(data)})
+	}
+	for _, a := range revisions {
+		kind, rev, ok := strings.Cut(a, "=")
+		if !ok || kind == "" || rev == "" {
+			return usage("--artifact-rev takes <kind>=<revision>")
+		}
+		arts = append(arts, map[string]any{"kind": kind, "revision": rev})
+	}
+	if len(arts) > 0 {
+		if err := set("artifacts", "artifact", arts); err != nil {
+			return err
+		}
 	}
 	return post(c, "/turns/"+url.PathEscape(id)+"/result", res)
 }
