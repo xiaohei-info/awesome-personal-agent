@@ -666,6 +666,9 @@ type Facts struct {
 	// Excluded are, for roles with distinct_from, the executors that played one of those roles in the flow tree (the root
 	// flow and its unit flows), sorted: Roles and Pools leave them out, and a turn of the role never goes to one (G4).
 	Excluded map[string][]string
+	// Emptied are the roles with a pool that Excluded left without an executor: a turn of theirs with no executor is
+	// handed back as separation_unavailable, while a role with no pool at all fails as an unmapped role does.
+	Emptied map[string]bool
 	// Closed are the executors of Pools whose permission card does not open "Decide for me" for the flow's project now:
 	// an automatic grant does not hold for a turn of theirs (§7.2).
 	Closed map[string]bool

@@ -5,7 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // distinct declares distinct_from on a role of a built-in playbook for this env's flows (the pack is loaded per env).
@@ -128,5 +130,83 @@ func TestAddActorDedupesAndCaps(t *testing.T) {
 	st.addActor("r2", "")
 	if len(st.Actors) != 1 || len(st.Actors["r"]) != MaxActors || st.Actors["r"][0] != "e0" {
 		t.Fatalf("actors %v", st.Actors)
+	}
+}
+
+// A pool of several executors that distinct_from narrows to one is still balanced (Facts.Closed): the fix turn goes to
+// the implementer left, an executor of another Agent whose card does not open "Decide for me", and the automatic
+// push_branch grant made under the first implementer's card is revoked before it starts (§7.2).
+func TestSeparationNarrowedPoolRevokesAutomaticGrants(t *testing.T) {
+	e := setup(t)
+	e.distinct("change-delivery", "implementer", "reviewer")
+	e.must(ownerID, "executor.put", map[string]any{"id": "other", "kind": "external-cli"})
+	proj := e.deliveryProject()
+	e.update(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE executors_entry SET harness = 'agenty' WHERE id = 'other'`)
+		return err
+	})
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
+		"role_executor": map[string]any{"implementer": []string{"impl", "other"}, "reviewer": "impl", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	e.play(x, "implement", Result{Conclusion: ResAdvance, Change: bigChange, Verification: "ok"})
+	e.play(x, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
+	if got := e.current(x); got.Step != "fix" || got.Executor != "other" {
+		t.Fatalf("fix turn %+v, want it on other (impl reviewed)", got)
+	}
+	if p, ok := permitOf(e.permits(x), domain.ClassPushBranch); !ok || p.State != decisions.PermitRevoked {
+		t.Fatalf("push_branch granted under impl's card still holds for other: %+v", p)
+	}
+}
+
+// In parallel units the reviewer pool [rev, x] narrows to [rev] while x reviews u1, because x took over u2's
+// implementation: a fault of x's review, a capacity limit, a transient fault and a switch by hand each move the turn to
+// rev. The same holds when the reviewer plays the review through role_if_small.
+func TestSeparationNarrowedPoolStillFailsOver(t *testing.T) {
+	for _, small := range []bool{false, true} {
+		for _, how := range []string{OutcomeFailed, OutcomeCapacity, OutcomeTransient, "flow.failover"} {
+			t.Run(fmt.Sprintf("%s role_if_small=%v", how, small), func(t *testing.T) {
+				e := setup(t)
+				e.distinct("unit-delivery", "reviewer", "implementer")
+				if small {
+					pk, _ := e.f.o.Packs.Get(Pack)
+					pb, _ := pk.Playbook("unit-delivery")
+					pb.Roles["lead"] = pb.Roles["verifier"]
+					for i := range pb.Steps {
+						if pb.Steps[i].ID == "review" {
+							pb.Steps[i].Role, pb.Steps[i].RoleIfSmall = "lead", "reviewer"
+						}
+					}
+				}
+				e.must(ownerID, "executor.put", map[string]any{"id": "x", "kind": "external-cli"})
+				proj := e.deliveryProject()
+				e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
+					"role_executor": map[string]any{"implementer": []string{"impl", "x"}, "reviewer": []string{"rev", "x"}, "lead": "ops",
+						"planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+				e.busy("rev", 1) // x reviews u1
+				y := e.projectItem(proj, "y")
+				e.startPlaybook(y, "plan-units")
+				e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api"}}})
+				u1, u2 := e.unitItem(y, "u1"), e.unitItem(y, "u2")
+				e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+				e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+				if got := e.current(u1); got.Step != "review" || got.Role != "reviewer" || got.Executor != "x" {
+					t.Fatalf("u1 review %+v, want the reviewer x", got)
+				}
+				e.endRun(u2, OutcomeFailed)
+				if got := e.current(u2); got.Executor != "x" {
+					t.Fatalf("u2 implement %+v, want it moved to x", got)
+				}
+				if how == "flow.failover" {
+					e.must(ownerID, "flow.failover", map[string]any{"id": u1})
+					e.sync()
+				} else {
+					e.endRun(u1, how)
+				}
+				if got := e.current(u1); got.Step != "review" || got.Executor != "rev" {
+					t.Fatalf("u1 review after %s: %+v (item %+v), want it moved to rev", how, got, e.item(u1).Ask)
+				}
+			})
+		}
 	}
 }

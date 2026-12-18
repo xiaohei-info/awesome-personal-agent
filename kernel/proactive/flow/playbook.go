@@ -38,7 +38,7 @@ func (d *decider) executor(role, runner string) string {
 // mapping and the owner's "change the executor", failover and capacity switches.
 func (d *decider) separated(role, executor string) bool {
 	ex := d.in.Facts.Excluded[role]
-	if len(ex) == 0 || (executor != "" && !slices.Contains(ex, executor)) {
+	if (executor == "" && !d.in.Facts.Emptied[role]) || (executor != "" && !slices.Contains(ex, executor)) {
 		return false
 	}
 	d.handBack(domain.AskFlowStepFailed, map[string]string{"reason": ReasonSeparationUnavailable, "role": role, "excluded": strings.Join(ex, ",")})

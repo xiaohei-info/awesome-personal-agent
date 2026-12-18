@@ -209,9 +209,11 @@ func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) 
 //
 // Separation of duties (G4): the executors that played a role the role is distinct_from anywhere in the flow tree
 // (Facts.Excluded) are taken out of its pool first, so the choice, failover, capacity switches and flow.failover never
-// offer them; a role mapped by the flow, or with one executor, is checked when its turn starts (decider.separated).
+// offer them; a role mapped by the flow, or with one executor, is checked when its turn starts (decider.separated). A
+// pool of several executors that distinct_from narrows to one is still balanced (Pools, Closed), and one it empties is
+// marked in Facts.Emptied.
 func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, proj *domain.Project, f *Facts) error {
-	f.Roles, f.Pools, f.Closed = map[RoleRun]string{}, nil, nil
+	f.Roles, f.Pools, f.Closed, f.Emptied = map[RoleRun]string{}, nil, nil, nil
 	var err error
 	if f.Excluded, err = separation(tx, it, sp); err != nil {
 		return err
@@ -219,7 +221,14 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 	var load map[string]int
 	now := s.o.Now()
 	for role, r := range sp.Graph.Roles {
-		pool := without(RolePool(pol, proj, role, r.DefaultRunner), f.Excluded[role])
+		raw := RolePool(pol, proj, role, r.DefaultRunner)
+		pool, size := without(raw, f.Excluded[role]), len(raw.Executors())
+		if size > 0 && len(pool) == 0 {
+			if f.Emptied == nil {
+				f.Emptied = map[string]bool{}
+			}
+			f.Emptied[role] = true
+		}
 		runners := []string{runnerOf(sp.Graph, packs.Step{}, role)}
 		for _, st := range sp.Graph.Steps {
 			if st.Kind() == packs.StepKindTurn && (st.Role == role || st.RoleIfSmall == role) {
@@ -234,7 +243,7 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 			if len(all) > 0 {
 				f.Roles[rr] = all[0]
 			}
-			if len(all) < 2 || sp.RoleExecutor[role] != "" {
+			if len(all) == 0 || size < 2 || sp.RoleExecutor[role] != "" {
 				continue
 			}
 			var avail []string
