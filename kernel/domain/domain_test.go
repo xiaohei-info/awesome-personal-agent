@@ -155,7 +155,7 @@ guideline.activated project.updated project.allowed_executors_changed rule.mode_
 policy.changed grant.issued grant.revoked agent.configured agent.queued run.started run.finished source.failed health.alert
 auth.login auth.login_locked auth.password_changed auth.session_revoked item.progress_added proposal.attached import.completed run.stopped run.steered run.steer_delivered run.reattached
 flow.started flow.turn_started flow.turn_reported flow.turn_ended flow.waiting flow.handed_back flow.violation flow.finished
-flow.paused flow.resumed flow.stopped flow.updated flow.timer_fired flow.migrated flow.plan_set decision.routed
+flow.paused flow.resumed flow.stopped flow.updated flow.timer_fired flow.migrated flow.plan_set flow.plan_amended decision.routed
 permit.granted permit.asked permit.denied permit.used permit.revoked
 source.target_quarantined source.target_restored proposal.suppressed`)
 	if strings.Join(RegisteredEventTypes, " ") != strings.Join(want, " ") {

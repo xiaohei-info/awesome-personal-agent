@@ -1,7 +1,8 @@
 package domain
 
 // Question codes of the flow engine (Ask.Code, §6.3, §7.3, W29). The flow engine hands a flow back to the owner with
-// one of the first eight; flow_decision is a pending decision or an effect the autonomy policy leaves to the owner
+// one of the first eight; flow_plan_change asks whether to apply a plan revision that changes a flow's scope (params
+// rev, base_rev, by, ops, delta_blob; options apply and decline); flow_decision is a pending decision or an effect the autonomy policy leaves to the owner
 // (params class, subject, version). All of them are person-only (Ask.PersonOnly). web/src/app/ids.ts ASK_CODE mirrors them.
 const (
 	AskFlowBudgetExhausted AskCode = "flow_budget_exhausted" // params.limit (turns, again, deadline), params.step
@@ -13,13 +14,14 @@ const (
 	AskFlowViolation       AskCode = "flow_violation"        // params.subject, params.event: an effect happened without a permit
 	AskFlowStepFailed      AskCode = "flow_step_failed"      // params.reason (turn_failed, executor_not_allowed, chain_depth_exceeded, …)
 	AskFlowDecision        AskCode = "flow_decision"         // params.class, params.subject, params.version
+	AskFlowPlanChange      AskCode = "flow_plan_change"      // params.rev, base_rev, by, ops, delta_blob
 )
 
 // Flow reports whether c is a question code of the flow engine.
 func (c AskCode) Flow() bool {
 	switch c {
 	case AskFlowBudgetExhausted, AskFlowIdle, AskFlowNotConverging, AskFlowWaitTimeout, AskFlowNoReport, AskFlowRunFailed,
-		AskFlowViolation, AskFlowStepFailed, AskFlowDecision:
+		AskFlowViolation, AskFlowStepFailed, AskFlowDecision, AskFlowPlanChange:
 		return true
 	}
 	return false

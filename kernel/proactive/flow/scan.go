@@ -21,6 +21,10 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 		return true, nil
 	}
 	st := sp.State
+	// A revision waiting for the owner whose question the step that took it did not put (it failed): a step asks it.
+	if (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting && (st.Wait == nil || st.Wait.Kind != WaitHold)) && planChangeUnasked(st) {
+		return false, nil
+	}
 	switch it.Phase {
 	case domain.PhaseOpen:
 		if st.Asked != nil { // answered, the answer not applied: its decision.resolved wakes the engine while Sync has not read it
@@ -170,12 +174,17 @@ func missing(tx *store.Tx) ([]domain.Item, error) {
 // scanSignal is the signal the scan steps a flow with: a flow whose answer Sync read but did not apply (the flow open,
 // its question answered, the state still asked) gets the answer again from the item's resolution, so the answer
 // decides once; any other flow gets a scan signal.
-func scanSignal(it domain.Item) Signal {
+// The answer's signal carries its decision.resolved event, as when Sync reads it.
+func scanSignal(tx *store.Tx, it domain.Item) (Signal, error) {
 	sp, _ := specOf(it)
 	if it.Phase == domain.PhaseOpen && sp.State.Asked != nil && it.Ask != nil && it.Ask.Resolution != nil {
-		return answerSignal(it.Ask.Resolution, Signal{})
+		l, err := eventlog.LatestOf(tx, []string{it.ID}, []string{domain.EvDecisionResolved}, domain.EvDecisionResolved)
+		if err != nil {
+			return Signal{}, err
+		}
+		return answerSignal(it.Ask.Resolution, Signal{Ev: l[it.ID].Seq}), nil
 	}
-	return Signal{Kind: SigScan}
+	return Signal{Kind: SigScan}, nil
 }
 
 // Scan is the maintenance scan (§4.8 of the W29 design): at start and every maintenance interval, every active flow
@@ -190,11 +199,24 @@ func (s *Service) Scan(ctx context.Context) error {
 		return err
 	}
 	var fs []domain.Item
-	if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) { fs, err = missing(tx); return }); err != nil {
+	var sigs []Signal
+	if err := s.o.Store.View(ctx, func(tx *store.Tx) error {
+		var err error
+		if fs, err = missing(tx); err != nil {
+			return err
+		}
+		sigs = make([]Signal, len(fs))
+		for i, f := range fs {
+			if sigs[i], err = scanSignal(tx, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	for _, f := range fs {
-		if err := s.Step(ctx, f.ID, []Signal{scanSignal(f)}); err != nil && ctx.Err() == nil {
+	for i, f := range fs {
+		if err := s.Step(ctx, f.ID, []Signal{sigs[i]}); err != nil && ctx.Err() == nil {
 			s.fail(err)
 		}
 	}

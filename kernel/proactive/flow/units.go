@@ -65,7 +65,9 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 		}
 		state, parked := unitState(it, spec)
 		at[it.ID] = len(out)
-		out = append(out, UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Parked: parked, Held: spec.Held, Seq: spec.Seq, Weight: spec.Weight})
+		out = append(out, UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
+			Weight: spec.Weight, Repo: spec.Repo, Inputs: spec.Inputs, Outputs: spec.Outputs, Scope: spec.Scope, Claims: spec.Claims, FixOf: spec.FixOf,
+			Satisfies: spec.Satisfies})
 	}
 	for _, e := range edges {
 		down, ok1 := at[e.To]
@@ -78,42 +80,71 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 	return out, nil
 }
 
-// planUnits reads the units of a plan from its blob; nil when it cannot be read.
-func (s *Service) planUnits(ref string) []PlanUnit {
+// readBlob decodes the JSON blob ref into v; false when it cannot be read.
+func (s *Service) readBlob(ref string, v any) bool {
 	h, err := blobs.ParseRef(ref)
 	if err != nil || s.o.Blobs == "" {
-		return nil
+		return false
 	}
 	got, err := blobs.Get(s.o.Blobs, h)
-	if err != nil {
-		return nil
-	}
+	return err == nil && json.Unmarshal(got.Content, v) == nil
+}
+
+// planUnits reads the units of a plan from its blob; nil when it cannot be read.
+func (s *Service) planUnits(ref string) []PlanUnit {
 	var p Plan
-	if json.Unmarshal(got.Content, &p) != nil {
+	if !s.readBlob(ref, &p) {
 		return nil
 	}
 	return p.Units
 }
 
-// storePlan keeps the plan of a turn result in a blob and leaves its reference, digest and size in the result (§7.3).
-// A blob written for a transaction that does not commit stays as an orphan file of at most MaxAttachBytes: it is not
-// in the ledger, and the same plan reported again reuses it (content-addressed).
+// deltaOps reads the ops of a plan revision from its blob; nil when it cannot be read.
+func (s *Service) deltaOps(ref string) []PlanOp {
+	var p PlanDelta
+	if !s.readBlob(ref, &p) {
+		return nil
+	}
+	return p.Ops
+}
+
+// putBlob keeps v as a JSON blob (§7.3). A blob written for a transaction that does not commit stays as an orphan file
+// of at most MaxAttachBytes: it is not in the ledger, and the same content stored again reuses it (content-addressed).
+func (s *Service) putBlob(v any) (blobs.PutResult, int, error) {
+	if s.o.Blobs == "" {
+		return blobs.PutResult{}, 0, conflict("plans cannot be stored: the blob directory is not set", "report the result without a plan or plan_delta")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return blobs.PutResult{}, 0, err
+	}
+	put, err := blobs.Put(s.o.Blobs, b)
+	return put, len(b), err
+}
+
+// storePlan keeps the plan of a turn result in a blob and leaves its reference, digest and size in the result.
 func (s *Service) storePlan(p *Plan) error {
 	if p == nil {
 		return nil
 	}
-	if s.o.Blobs == "" {
-		return conflict("plans cannot be stored: the blob directory is not set", "report the result without a plan")
-	}
-	b, err := json.Marshal(Plan{Units: p.Units})
+	put, n, err := s.putBlob(Plan{Units: p.Units})
 	if err != nil {
 		return err
 	}
-	put, err := blobs.Put(s.o.Blobs, b)
+	*p = Plan{Blob: put.Ref, Digest: put.Hash, Bytes: n}
+	return nil
+}
+
+// storeDelta keeps the ops of a plan revision in a blob and leaves its reference, digest and size in their place.
+func (s *Service) storeDelta(p *PlanDelta) error {
+	if p == nil || len(p.Ops) == 0 {
+		return nil
+	}
+	put, n, err := s.putBlob(PlanDelta{Ops: p.Ops})
 	if err != nil {
 		return err
 	}
-	*p = Plan{Blob: put.Ref, Digest: put.Hash, Bytes: len(b)}
+	p.Ops, p.Blob, p.Digest, p.Bytes = nil, put.Ref, put.Hash, n
 	return nil
 }
 
@@ -173,32 +204,44 @@ func (s *Service) materialize(c *command.Ctx, flow domain.Item, sp Spec, a Actio
 		if x.ids[u.ID] != "" {
 			continue
 		}
-		ups := make([]string, len(u.Deps))
-		for k, dep := range u.Deps {
-			ups[k] = x.ids[dep]
-		}
-		spec, err := withSpec(nil, "unit", UnitSpec{Flow: flow.ID, ID: u.ID, Repo: u.Repo, Inputs: u.Inputs, Outputs: u.Outputs, Scope: u.Scope,
-			Claims: u.Claims, Contract: u.Contract, Held: u.Held, Seq: u.Seq, Rev: 1, Weight: u.Weight, Depth: u.Depth})
-		if err != nil {
+		if err := s.createUnit(c, flow, sp.Depth, UnitSpec{Rev: 1}, u, x); err != nil {
 			return err
 		}
-		it, snap, err := items.CreateBlocked(c.Tx, domain.Item{Phase: domain.PhaseWaiting, Kind: domain.KindFlowUnit, Title: u.Title,
-			Body: strings.TrimSpace(u.Brief), Priority: flow.Priority, Project: flow.Project, Spec: spec,
-			WaitingOn:       &domain.WaitingOn{Kind: domain.WaitingExternal, Ref: flow.ID},
-			ItemKernelState: domain.ItemKernelState{ChainDepth: sp.Depth}}, flow.ID, ups, c.Now())
-		if err != nil {
-			return err
-		}
-		if _, err := command.Bump(c.Tx, it.ID); err != nil {
-			return err
-		}
-		if _, err := c.Emit(domain.Event{Type: domain.EvItemCreated, Object: it.ID, Reason: "unit " + u.ID + " of flow " + flow.ID, Payload: snap}); err != nil {
-			return err
-		}
-		x.ids[u.ID] = it.ID
 	}
 	return emitFlow(c, domain.EvFlowPlanSet, flow.ID, fmt.Sprintf("plan set: %d units", len(a.Units)),
 		map[string]any{"rev": 1, "units": len(a.Units), "edges": edges, "blob": a.Params["blob"], "digest": a.Params["digest"]})
+}
+
+// createUnit creates one laid-out unit (kind flow_unit, waiting on its flow) with blocks relations from the units it
+// depends on (already in x), spec.unit from base (rev, fix_of) and the unit, and records it in x.
+func (s *Service) createUnit(c *command.Ctx, flow domain.Item, depth int, base UnitSpec, u LaidUnit, x *unitIndex) error {
+	ups := make([]string, len(u.Deps))
+	for k, dep := range u.Deps {
+		if ups[k] = x.ids[dep]; ups[k] == "" {
+			return fmt.Errorf("flow %s: unit %s depends on %s, which is not created yet", flow.ID, u.ID, dep)
+		}
+	}
+	base.Flow, base.ID, base.Repo, base.Inputs, base.Outputs, base.Scope = flow.ID, u.ID, u.Repo, u.Inputs, u.Outputs, u.Scope
+	base.Claims, base.Contract, base.Held, base.Seq, base.Weight, base.Depth = u.Claims, u.Contract, u.Held, u.Seq, u.Weight, u.Depth
+	spec, err := withSpec(nil, "unit", base)
+	if err != nil {
+		return err
+	}
+	it, snap, err := items.CreateBlocked(c.Tx, domain.Item{Phase: domain.PhaseWaiting, Kind: domain.KindFlowUnit, Title: u.Title,
+		Body: strings.TrimSpace(u.Brief), Priority: flow.Priority, Project: flow.Project, Spec: spec,
+		WaitingOn:       &domain.WaitingOn{Kind: domain.WaitingExternal, Ref: flow.ID},
+		ItemKernelState: domain.ItemKernelState{ChainDepth: depth}}, flow.ID, ups, c.Now())
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, it.ID); err != nil {
+		return err
+	}
+	if _, err := c.Emit(domain.Event{Type: domain.EvItemCreated, Object: it.ID, Reason: "unit " + u.ID + " of flow " + flow.ID, Payload: snap}); err != nil {
+		return err
+	}
+	x.ids[u.ID] = it.ID
+	return nil
 }
 
 // startUnit starts one unit of the flow's expand step: the unit item gets spec.flow (a subflow of the unit playbook from
@@ -282,15 +325,22 @@ func (s *Service) startSubflow(c *command.Ctx, flow domain.Item, sp *Spec, step 
 	return nil
 }
 
-// dropUnit ends a unit item that has not ended, with why in spec.unit.dropped; a turn it has in flight is closed (its
-// run stops because its item ended).
-func (s *Service) dropUnit(c *command.Ctx, id, why, reason string) error {
+// dropUnit ends a unit item that has not ended, with why in spec.unit.dropped (and satisfies, for an abandoned unit); a
+// turn it has in flight is closed (its run stops because its item ended). A skipped unit (dropped already) that a
+// revision abandons only gets spec.unit.dropped abandoned and satisfies.
+func (s *Service) dropUnit(c *command.Ctx, id, why string, satisfies bool, reason string) error {
 	ui, err := items.Get(c.Tx, id)
 	if notFound(err) {
 		return nil
 	}
-	if err != nil || ui.Phase.Terminal() {
+	if err != nil {
 		return err
+	}
+	if ui.Phase.Terminal() {
+		if us, ok := unitSpecOf(ui); ok && why == DroppedAbandoned && ui.Phase == domain.PhaseDropped && us.Dropped == DroppedUpstream {
+			return s.abandonSkipped(c, id, satisfies, reason)
+		}
+		return nil
 	}
 	if usp, ok := specOf(ui); ok && usp.State.Turn != nil && usp.State.Turn.ID != "" {
 		if err := s.closeTurn(c, usp.State.Turn.ID, "flow_ended"); err != nil {
@@ -299,7 +349,7 @@ func (s *Service) dropUnit(c *command.Ctx, id, why, reason string) error {
 	}
 	_, _, snap, err := items.Revise(c.Tx, id, "flow.unit_dropped", c.Now(), func(x *domain.Item) error {
 		if us, ok := unitSpecOf(*x); ok {
-			us.Dropped = why
+			us.Dropped, us.Satisfies = why, satisfies
 			var err error
 			if x.Spec, err = withSpec(x.Spec, "unit", us); err != nil {
 				return err
@@ -318,20 +368,40 @@ func (s *Service) dropUnit(c *command.Ctx, id, why, reason string) error {
 	return err
 }
 
+// abandonSkipped marks a skipped unit abandoned (spec.unit.dropped abandoned, satisfies): with satisfies its dependents
+// start as if it were done.
+func (s *Service) abandonSkipped(c *command.Ctx, id string, satisfies bool, reason string) error {
+	_, _, snap, err := items.Revise(c.Tx, id, "flow.unit_dropped", c.Now(), func(x *domain.Item) error {
+		us, _ := unitSpecOf(*x)
+		us.Dropped, us.Satisfies = DroppedAbandoned, satisfies
+		var err error
+		x.Spec, err = withSpec(x.Spec, "unit", us)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := command.Bump(c.Tx, id); err != nil {
+		return err
+	}
+	_, err = c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: id, Reason: reason, Payload: snap})
+	return err
+}
+
 // skipUnit drops a pending unit a unit it depends on did not get done for.
 func (s *Service) skipUnit(c *command.Ctx, a Action, x *unitIndex) error {
 	id, err := x.item(c.Tx, a.Unit)
 	if err != nil {
 		return err
 	}
-	return s.dropUnit(c, id, DroppedUpstream, "unit skipped: a unit it depends on did not get done")
+	return s.dropUnit(c, id, DroppedUpstream, false, "unit skipped: a unit it depends on did not get done")
 }
 
 // dropUnits ends what a flow started when it ends: every plan unit not ended yet, and the child of the subflow step it
 // waited on (before is the flow's state before the step that ended it).
 func (s *Service) dropUnits(c *command.Ctx, flow string, before, after Spec) error {
 	if w := before.State.Wait; w != nil && w.Kind == WaitUnits && len(w.Children) > 0 {
-		if err := s.dropUnit(c, w.Children[0], "", "subflow dropped: its flow ended"); err != nil {
+		if err := s.dropUnit(c, w.Children[0], "", false, "subflow dropped: its flow ended"); err != nil {
 			return err
 		}
 	}
@@ -344,7 +414,7 @@ func (s *Service) dropUnits(c *command.Ctx, flow string, before, after Spec) err
 	}
 	for _, u := range us {
 		if !u.Phase.Terminal() {
-			if err := s.dropUnit(c, u.ID, DroppedFlowEnded, "unit dropped: its flow ended"); err != nil {
+			if err := s.dropUnit(c, u.ID, DroppedFlowEnded, false, "unit dropped: its flow ended"); err != nil {
 				return err
 			}
 		}
