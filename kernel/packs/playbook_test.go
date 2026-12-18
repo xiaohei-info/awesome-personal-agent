@@ -423,3 +423,208 @@ source_rules:
 		})
 	}
 }
+
+func TestObligationsLoadChecks(t *testing.T) {
+	load := func(packYAML string) (*Pack, error) {
+		fsys := fstest.MapFS{
+			"p/pack.yaml":        {Data: []byte(packYAML)},
+			"p/prompts/draft.md": {Data: []byte("---\nagent: task\n---\nbody\n")},
+		}
+		p, _, err := parsePack(fsys, "p", func(raw json.RawMessage) error {
+			_, err := jsonschema.Parse(raw)
+			return err
+		})
+		return p, err
+	}
+
+	valid := `name: p
+version: 1.0.0
+description: obligations test pack
+material_kinds:
+  - {name: acceptance_doc, write_policy: direct, format: json, schema: {type: object}}
+playbooks:
+  - id: parent
+    roles: {planner: {default_runner: task}}
+    requires: [obligations_met]
+    steps:
+      - id: review
+        role: planner
+        brief: draft
+        obligations:
+          static:
+            - {id: "dimension:authority", text: "Check authority"}
+          each:
+            - {path: "acceptance_doc:$.flows[].id", as: flow}
+            - {path: "plan:$.units[].id", as: unit_item}
+        pass: [obligations_met]
+      - {id: check_gate, gate: obligations_met, on: {pass: units, fail: review}}
+      - {id: units, expand: {unit: unit-pb, max_parallel: 2}}
+  - id: unit-pb
+    roles: {impl: {default_runner: task}}
+    steps:
+      - id: implement
+        role: impl
+        brief: draft
+        obligations:
+          each:
+            - {path: "unit:$.claims[kind=flow].id", as: acceptance}
+            - {path: "unit:$.outputs[]", as: interface}
+            - {path: "unit:$.fix_of[]", as: defect}
+            - {path: "acceptance_doc:$.flows[].id", as: flow}
+        pass: [obligations_met]
+`
+	if _, err := load(valid); err != nil {
+		t.Fatalf("valid obligations pack rejected: %v", err)
+	}
+
+	longID := strings.Repeat("a", MaxObligationIDBytes+1)
+	cases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"14 obligations on gate step", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, gate: obligations_met, obligations: {static: [{id: x, text: y}]}, on: {pass: done, fail: done}}
+`, "only for turn steps"},
+		{"14 empty obligations", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {}}
+`, "at least one static or each"},
+		{"14 static id empty", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id whitespace", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "bad id", text: "ok"}]}}
+`, "non-empty without whitespace"},
+		{"14 static id over 64 bytes", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "` + longID + `", text: "ok"}]}}
+`, "exceeds 64 bytes"},
+		{"14 duplicate static id", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "dup", text: "one"}, {id: "dup", text: "two"}]}}
+`, "duplicate id"},
+		{"14 static text empty", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {static: [{id: "ok", text: "   "}]}}
+`, "non-empty text"},
+		{"14 each invalid as", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "doc:$.a[]", as: "bad:cat"}]}}
+`, "obligations.each: as"},
+		{"13 each path enters contract", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: parent
+    steps: [{id: u, expand: {unit: unit-pb}}]
+  - id: unit-pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "unit:$.contract.objective", as: obj}]}}
+`, "contract"},
+		{"13 each path uses this source", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "$.flows[].id", as: flow}]}}
+`, `source "this" is not allowed`},
+		{"13 plan source outside parent flow", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "plan:$.units[].id", as: u}]}}
+`, `source "plan" is only allowed`},
+		{"13 unit source outside unit playbook", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: parent
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "unit:$.outputs[]", as: iface}]}}
+      - {id: u, expand: {unit: unit-pb}}
+  - id: unit-pb
+    roles: {r: {default_runner: task}}
+    steps: [{id: b, role: r, brief: draft}]
+`, `source "unit" is only allowed`},
+		{"13 undeclared material source", `name: p
+version: 1.0.0
+description: d
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "missing_doc:$.flows[].id", as: flow}]}}
+`, `undeclared source "missing_doc"`},
+		{"13 multi-selector segment rejected", `name: p
+version: 1.0.0
+description: d
+material_kinds:
+  - {name: doc, write_policy: direct, format: json}
+playbooks:
+  - id: pb
+    roles: {r: {default_runner: task}}
+    steps:
+      - {id: a, role: r, brief: draft, obligations: {each: [{path: "doc:$.items[a=1][b=2].id", as: item}]}}
+`, "at most one selector"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := load(tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

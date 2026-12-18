@@ -100,7 +100,7 @@ func (d *decider) closeTurn(reason string) {
 func (d *decider) newGen(why string) {
 	st := d.st()
 	st.Gen++
-	st.Delivered, st.Permits, st.Seen, st.Artifacts = nil, nil, nil, nil
+	st.Delivered, st.Permits, st.Seen, st.Artifacts, st.Obligations = nil, nil, nil, nil, nil
 	st.CapacitySince, st.CapacityWaits = nil, 0
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {

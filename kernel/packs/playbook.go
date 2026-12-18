@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/integrity"
 )
 
 // Playbook is a closed graph of steps the flow engine drives (Appendix C.6a, W29): declarative data checked when the
@@ -59,6 +60,28 @@ type Step struct {
 	// Produces are structured material kinds (declared in material_kinds with schema and format) this turn step
 	// produces as artifacts (G3, turn steps only).
 	Produces []string `yaml:"produces" json:"produces,omitempty"`
+	// Obligations declares static and path-derived obligations evaluated when a turn of this step starts (N3, turn
+	// steps only).
+	Obligations *Obligations `yaml:"obligations,omitempty" json:"obligations,omitempty"`
+}
+
+// Obligations is a turn step's obligation declaration (N3, Appendix C.6a): static entries listed verbatim, followed by
+// each entries whose closed N2 paths derive one <as>:<value> obligation per extracted scalar.
+type Obligations struct {
+	Static []StaticObligation `yaml:"static,omitempty" json:"static,omitempty"`
+	Each   []EachObligation   `yaml:"each,omitempty" json:"each,omitempty"`
+}
+
+// StaticObligation is one fixed obligation on a turn step.
+type StaticObligation struct {
+	ID   string `yaml:"id" json:"id"`
+	Text string `yaml:"text" json:"text"`
+}
+
+// EachObligation derives one obligation (<as>:<value>) for each scalar extracted by Path.
+type EachObligation struct {
+	Path string `yaml:"path" json:"path"`
+	As   string `yaml:"as" json:"as"`
 }
 
 // Expand starts one unit subflow of playbook Unit per planned unit, at most MaxParallel at a time.
@@ -93,9 +116,13 @@ const (
 	GateHasVerification = "has_verification"
 	GateHasAssumptions  = "has_assumptions"
 	GateHasRollback     = "has_rollback"
+	GateObligationsMet  = "obligations_met"
 	GateFactSeen        = "fact_seen:"
 	GateArtifactValid   = "artifact_valid:"
 )
+
+// MaxObligationIDBytes caps static obligation ids and each[].as categories at pack load time (C.6a load check 14).
+const MaxObligationIDBytes = 64
 
 // Wait step values: the release train, a source fact of a type, or a time span.
 const (
@@ -123,7 +150,7 @@ const (
 // ValidGate reports whether g is one of the kernel's gate predicates.
 func ValidGate(g string) bool {
 	switch g {
-	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback:
+	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback, GateObligationsMet:
 		return true
 	}
 	if t, ok := strings.CutPrefix(g, GateFactSeen); ok {
@@ -258,10 +285,12 @@ func findKey(n *yaml.Node, key string) error {
 // checkPlaybooks runs the load checks of C.6a on the pack's playbooks (after its prompts are read): 1 unique step ids,
 // 2 on targets exist, 3 every step reachable and done reachable, 4 roles declared, 5 brief templates exist, 6 effects
 // and gates in their enumerations, 8 expand and subflow name existing playbooks without self-reference and nest at
-// most 3 deep, 9 budgets within the kernel caps, 15 distinct_from names roles of the static nesting tree. Check 7 runs on
-// the raw yaml (checkPlaybookModes).
+// most 3 deep, 9 budgets within the kernel caps, 11 artifacts produced, 13 path grammar and source scoping, 14
+// obligations on turn steps with valid static ids, 15 distinct_from names roles of the static nesting tree. Check 7
+// runs on the raw yaml (checkPlaybookModes).
 func checkPlaybooks(p *Pack) error {
 	byID := map[string]*Playbook{}
+	unitPlaybooks := map[string]bool{}
 	for i := range p.Playbooks {
 		pb := &p.Playbooks[i]
 		if !packName.MatchString(pb.ID) {
@@ -271,9 +300,21 @@ func checkPlaybooks(p *Pack) error {
 			return fmt.Errorf("playbooks: duplicate id %q", pb.ID)
 		}
 		byID[pb.ID] = pb
+		for _, s := range pb.Steps {
+			if s.Expand != nil && s.Expand.Unit != "" {
+				unitPlaybooks[s.Expand.Unit] = true
+			}
+		}
+	}
+	matKinds := map[string]bool{}
+	for _, m := range p.MaterialKinds {
+		matKinds[m.Name] = true
 	}
 	for i := range p.Playbooks {
-		if err := checkPlaybook(p, &p.Playbooks[i], byID); err != nil {
+		pb := &p.Playbooks[i]
+		hasExpand := slices.ContainsFunc(pb.Steps, func(s Step) bool { return s.Expand != nil })
+		oblScope := integrity.Scope{AllowPlan: hasExpand, AllowUnit: unitPlaybooks[pb.ID], MaterialKinds: matKinds}
+		if err := checkPlaybook(p, pb, byID, oblScope); err != nil {
 			return err
 		}
 	}
@@ -327,7 +368,7 @@ func checkDistinct(p *Pack, byID map[string]*Playbook) error {
 	return nil
 }
 
-func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
+func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook, oblScope integrity.Scope) error {
 	where := "playbooks." + pb.ID
 	if len(pb.Steps) == 0 {
 		return fmt.Errorf("%s: at least one step is required", where)
@@ -349,7 +390,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 	}
 	for _, g := range pb.Requires { // 6
 		if !ValidGate(g) {
-			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>, artifact_valid:<kind>)", where, g)
+			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, fact_seen:<type>, artifact_valid:<kind>)", where, g)
 		}
 	}
 	ids := map[string]bool{}
@@ -367,7 +408,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 		}
 	}
 	for _, s := range pb.Steps {
-		if err := checkStep(p, pb, s, ids, produced, byID); err != nil {
+		if err := checkStep(p, pb, s, ids, produced, byID, oblScope); err != nil {
 			return fmt.Errorf("%s.steps.%s: %w", where, s.ID, err)
 		}
 	}
@@ -407,7 +448,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 	return nil
 }
 
-func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byID map[string]*Playbook) error {
+func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byID map[string]*Playbook, oblScope integrity.Scope) error {
 	n := 0
 	for _, set := range []bool{s.Role != "", s.Gate != "", s.Wait != "", s.Expand != nil, s.Subflow != ""} {
 		if set {
@@ -418,8 +459,8 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 		return fmt.Errorf("a step is exactly one of role, gate, wait, expand and subflow")
 	}
 	kind := s.Kind()
-	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "" || len(s.FocusMaterials) > 0 || len(s.Produces) > 0) {
-		return fmt.Errorf("brief, runner, effects, pass, role_if_small, focus_materials and produces are only for turn steps")
+	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "" || len(s.FocusMaterials) > 0 || len(s.Produces) > 0 || s.Obligations != nil) {
+		return fmt.Errorf("brief, runner, effects, pass, role_if_small, focus_materials, produces and obligations are only for turn steps")
 	}
 	for k, t := range s.On { // 2
 		if !slices.Contains(onKeys[kind], k) {
@@ -481,9 +522,14 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 				return fmt.Errorf("produces: material kind %q must declare a format (json, yaml or front_matter)", k)
 			}
 		}
+		if s.Obligations != nil { // 13, 14
+			if err := checkObligations(s.Obligations, oblScope); err != nil {
+				return err
+			}
+		}
 	case StepKindGate:
 		if !ValidGate(s.Gate) {
-			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>, artifact_valid:<kind>)", s.Gate)
+			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, fact_seen:<type>, artifact_valid:<kind>)", s.Gate)
 		}
 		if k, ok := strings.CutPrefix(s.Gate, GateArtifactValid); ok && !produced[k] { // 11
 			return fmt.Errorf("gate: artifact_valid:%s is not produced by any step of this playbook", k)
@@ -512,6 +558,59 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 		}
 	}
 	return nil
+}
+
+// checkObligations runs load checks 13 and 14 on a turn step's obligations declaration.
+func checkObligations(ob *Obligations, scope integrity.Scope) error {
+	if len(ob.Static) == 0 && len(ob.Each) == 0 {
+		return fmt.Errorf("obligations: at least one static or each entry is required")
+	}
+	seen := map[string]bool{}
+	for _, st := range ob.Static {
+		if st.ID == "" || strings.TrimSpace(st.ID) != st.ID || strings.ContainsAny(st.ID, " \t\r\n") {
+			return fmt.Errorf("obligations.static: id %q must be non-empty without whitespace", st.ID)
+		}
+		if len(st.ID) > MaxObligationIDBytes {
+			return fmt.Errorf("obligations.static: id %q exceeds %d bytes", st.ID, MaxObligationIDBytes)
+		}
+		if seen[st.ID] {
+			return fmt.Errorf("obligations.static: duplicate id %q", st.ID)
+		}
+		seen[st.ID] = true
+		if strings.TrimSpace(st.Text) == "" {
+			return fmt.Errorf("obligations.static: %q needs non-empty text", st.ID)
+		}
+	}
+	for _, e := range ob.Each {
+		if !validObligationAs(e.As) {
+			return fmt.Errorf("obligations.each: as %q must be 1..%d ASCII letters, digits, _ or - (starting with a letter or digit)", e.As, MaxObligationIDBytes)
+		}
+		p, err := integrity.ParsePath(e.Path)
+		if err != nil {
+			return fmt.Errorf("obligations.each: %w", err)
+		}
+		if err := integrity.ValidatePath(p, scope); err != nil {
+			return fmt.Errorf("obligations.each: %w", err)
+		}
+	}
+	return nil
+}
+
+func validObligationAs(s string) bool {
+	if len(s) == 0 || len(s) > MaxObligationIDBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !alnum {
+			return false
+		}
+		if i > 0 && !alnum && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // nesting is the static depth of a playbook through its expand and subflow steps (load check 8); a playbook that
