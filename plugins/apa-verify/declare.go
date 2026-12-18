@@ -40,8 +40,8 @@ func declaration(bin string, p Profile) (map[string]any, error) {
 	if !reHarness.MatchString(p.Harness) || p.Executor == "" || p.Label == "" || len(p.Args) == 0 {
 		return nil, usageErr("profile %q needs harness (lowercase letters, digits, -), executor, label and args", p.Harness)
 	}
-	if !slices.Contains([]string{"ci", "run", "probe", "merged"}, p.Args[0]) {
-		return nil, usageErr("profile %s: %q is not a verifying subcommand (ci, run, probe, merged)", p.Harness, p.Args[0])
+	if !slices.Contains([]string{"ci", "run", "probe", "merged", "merge"}, p.Args[0]) {
+		return nil, usageErr("profile %s: %q is not a verifying subcommand (ci, run, probe, merged, merge)", p.Harness, p.Args[0])
 	}
 	head, tail := p.Args, []string(nil)
 	if i := slices.Index(p.Args, "--"); i >= 0 {

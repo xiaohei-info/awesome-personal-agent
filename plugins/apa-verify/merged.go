@@ -30,19 +30,19 @@ func mergePairs(in Input) ([]mergePair, error) {
 			dst = in.BaseBranch
 		}
 		if repo == "" || in.Item == "" {
-			return nil, usageErr("merged needs the unit's repo and item in the turn input")
+			return nil, usageErr("a unit turn needs the unit's repo and item in the turn input")
 		}
 		return []mergePair{{repo, in.branch(), dst}}, nil
 	}
 	if in.Integration == "" {
-		return nil, usageErr("merged on a flow turn needs integration in the turn input")
+		return nil, usageErr("a flow turn needs integration in the turn input")
 	}
 	repos := in.Repos
 	if len(repos) == 0 && in.Repo != "" {
 		repos = []string{in.Repo}
 	}
 	if len(repos) == 0 {
-		return nil, usageErr("merged needs repos in the turn input")
+		return nil, usageErr("a flow turn needs repos in the turn input")
 	}
 	var ps []mergePair
 	for _, r := range repos {
@@ -69,16 +69,22 @@ func mirror(repo string) (dir string, unlock func(), err error) {
 		_ = os.RemoveAll(dir)
 		err = fetchErr(cloneCmd(repo, dir).CombinedOutput())
 	} else {
-		_, err = git(dir, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*")
-		if err != nil {
-			err = fetchErr([]byte(err.Error()), err)
-		}
+		err = refresh(dir)
 	}
 	if err != nil {
 		unlock()
 		return "", nil, err
 	}
 	return dir, unlock, nil
+}
+
+// refresh fetches the mirror's branches from the repository again.
+func refresh(dir string) error {
+	_, err := git(dir, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*")
+	if err != nil {
+		return fetchErr([]byte(err.Error()), err)
+	}
+	return nil
 }
 
 var reNetwork = regexp.MustCompile(`(?i)could not resolve|connection (refused|reset|timed out)|timed out|network is unreachable|unable to access|early eof`)
@@ -114,12 +120,9 @@ func fetchErr(out []byte, err error) error {
 	return usageErr("fetch: %s", msg)
 }
 
-// mergedBy reports how src is in dst ("ancestor" or "trailer") and the commit that shows it; how is empty when not.
-func mergedBy(dir, srcSHA, src, dst string) (how, commit string, err error) {
-	dstSHA, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+dst+"^{commit}")
-	if dstSHA == "" {
-		return "", "", usageErr("target branch %s not found", dst)
-	}
+// mergedBy reports how src is in dst at dstSHA ("ancestor" or "trailer") and the commit that shows it; how is empty
+// when not.
+func mergedBy(dir, srcSHA, src, dst, dstSHA string) (how, commit string, err error) {
 	if srcSHA != "" {
 		cmd := exec.Command("git", "-C", dir, "merge-base", "--is-ancestor", srcSHA, dstSHA)
 		err := cmd.Run()
@@ -178,33 +181,50 @@ func runMerged(in Input, o *opts) (Result, error) {
 	return pass("merged", "merged in all repositories", checks), nil
 }
 
+// pairView is a pair as the mirror shows it: the resolved target branch, both heads and how the source is merged.
+type pairView struct{ dst, srcSHA, dstSHA, how, commit string }
+
+func viewPair(dir string, p mergePair) (pairView, error) {
+	v := pairView{dst: p.dst}
+	if v.dst == "" {
+		ref, err := git(dir, "symbolic-ref", "--short", "HEAD")
+		if err != nil {
+			return v, usageErr("default branch of %s: %v", p.repo, err)
+		}
+		v.dst = ref
+	}
+	v.srcSHA, _ = git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+p.src+"^{commit}")
+	v.dstSHA, _ = git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+v.dst+"^{commit}")
+	if v.dstSHA == "" {
+		return v, usageErr("target branch %s not found in %s", v.dst, p.repo)
+	}
+	var err error
+	if v.how, v.commit, err = mergedBy(dir, v.srcSHA, p.src, v.dst, v.dstSHA); err != nil {
+		return v, err
+	}
+	if v.how == "" && v.srcSHA == "" {
+		return v, usageErr("branch %s not found in %s and no squash of it in %s", p.src, p.repo, v.dst)
+	}
+	return v, nil
+}
+
+func (v pairView) check(p mergePair) Check {
+	c := Check{Name: p.repo + " " + p.src + "→" + v.dst, Head: v.srcSHA, State: "pending"}
+	if v.how != "" {
+		c.State, c.Note = "pass", "how="+v.how+" commit="+v.commit
+	}
+	return c
+}
+
 func mergedCheck(p mergePair) (Check, error) {
 	dir, unlock, err := mirror(p.repo)
 	if err != nil {
 		return Check{}, err
 	}
 	defer unlock()
-	dst := p.dst
-	if dst == "" {
-		ref, err := git(dir, "symbolic-ref", "--short", "HEAD")
-		if err != nil {
-			return Check{}, usageErr("default branch of %s: %v", p.repo, err)
-		}
-		dst = ref
-	}
-	srcSHA, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+p.src+"^{commit}")
-	how, commit, err := mergedBy(dir, srcSHA, p.src, dst)
+	v, err := viewPair(dir, p)
 	if err != nil {
 		return Check{}, err
 	}
-	c := Check{Name: p.repo + " " + p.src + "→" + dst, Head: srcSHA}
-	switch {
-	case how != "":
-		c.State, c.Note = "pass", "how="+how+" commit="+commit
-	case srcSHA == "":
-		return Check{}, usageErr("branch %s not found in %s and no squash of it in %s", p.src, p.repo, dst)
-	default:
-		c.State = "pending"
-	}
-	return c, nil
+	return v.check(p), nil
 }

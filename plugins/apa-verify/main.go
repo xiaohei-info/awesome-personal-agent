@@ -45,7 +45,7 @@ func unreachable(format string, a ...any) error {
 	return &exitError{code: exitUnreachable, msg: fmt.Sprintf(format, a...)}
 }
 
-const usage = `usage: apa-verify <ci|run|probe|merged> --input <turn-input.json> [--run-dir <dir>] [flags]
+const usage = `usage: apa-verify <ci|run|probe|merged|merge> --input <turn-input.json> [--run-dir <dir>] [flags]
        apa-verify declare [--config <file>] [--bin <path>] [--submit [--apa <apa>] [--as <agent>]]`
 
 func main() {
@@ -108,6 +108,8 @@ func check(cmd string, args []string, stdout io.Writer) error {
 		res, err = runProbe(in, o)
 	case "merged":
 		res, err = runMerged(in, o)
+	case "merge":
+		res, err = runMerge(in, o)
 	}
 	if err != nil {
 		return err
@@ -132,6 +134,7 @@ type opts struct {
 	timeout                time.Duration
 	url                    string
 	expectStatus           int
+	strategy, via          string
 	extra                  []string // arguments after --, passed to the script
 }
 
@@ -166,6 +169,10 @@ func flagsFor(cmd string) (*flag.FlagSet, *opts, error) {
 		fs.IntVar(&o.expectStatus, "expect-status", 0, "expected status code (default any 2xx)")
 	case "merged":
 		polling()
+	case "merge":
+		polling()
+		fs.StringVar(&o.strategy, "strategy", "merge", "merge | ff-only | squash (squash writes the APA-Merged-* trailers)")
+		fs.StringVar(&o.via, "flow-via", "git", "how a flow turn merges: git (push directly) | pr (through a pull request); unit turns always use git")
 	default:
 		return nil, nil, usageErr("unknown subcommand %q\n%s", cmd, usage)
 	}
@@ -190,8 +197,9 @@ type Input struct {
 
 // PrevResult is the latest result of a step in this generation, as the kernel copies it into the turn input.
 type PrevResult struct {
-	Conclusion string   `json:"conclusion"`
-	Evidence   []string `json:"evidence"`
+	Conclusion   string   `json:"conclusion"`
+	Verification string   `json:"verification"`
+	Evidence     []string `json:"evidence"`
 }
 
 func readInput(path string) (Input, error) {
