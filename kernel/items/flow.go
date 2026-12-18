@@ -58,6 +58,11 @@ func UnitsOf(tx *store.Tx, flow string) ([]domain.Item, error) {
 
 const unitsOfWhere = `WHERE id IN (SELECT from_id FROM item_relations WHERE to_id = ? AND type = ?) AND kind = ? ORDER BY id`
 
+// TurnsOf returns the turns of flow (its flow_turn children), ordered by id: the same statement as UnitsOf.
+func TurnsOf(tx *store.Tx, flow string) ([]domain.Item, error) {
+	return query(tx, unitsOfWhere, flow, domain.RelParent, domain.KindFlowTurn)
+}
+
 const unitEdgesSQL = `SELECT b.from_id, b.to_id FROM item_relations p JOIN item_relations b INDEXED BY item_relations_to ON b.to_id = p.from_id AND b.type = ?
 	WHERE p.to_id = ? AND p.type = ?`
 

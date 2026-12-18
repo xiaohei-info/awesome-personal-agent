@@ -30,13 +30,15 @@ type TurnStart struct {
 	// run directory for {report_schema}. The turn result comes back on stdout and the kernel reports it (turnResult).
 	RemotePrompt string
 	ReportSchema json.RawMessage
-	TimeoutSec   int             // 0: the policy's background run time limit; otherwise at most that
-	CwdMode      string          // project_checkout | run_dir (empty: the project's checkout when there is one)
-	Resume       string          // a session of the same executor to resume (headless only)
-	Repo         string          // repository remote for multi-repo projects (empty: project's first repository)
-	Base         string          // the branch a working directory starts from ({base_branch}); empty: the default branch
-	TurnInput    json.RawMessage // structured turn input written to turn-input.json ({turn_input}) when non-empty
-	Depth        int
+	TimeoutSec   int    // 0: the policy's background run time limit; otherwise at most that
+	CwdMode      string // project_checkout | run_dir (empty: the project's checkout when there is one)
+	Resume       string // a session of the same executor to resume (headless only)
+	Repo         string // repository remote for multi-repo projects (empty: project's first repository)
+	Base         string // the branch a working directory starts from ({base_branch}); empty: the default branch
+	// TurnInput is the structured turn input (a JSON object) written to turn-input.json ({turn_input}) when non-empty;
+	// StartTurn sets its deadline, repo, checkout and base_branch to what the run resolves, the same as the placeholders.
+	TurnInput json.RawMessage
+	Depth     int
 }
 
 // StartedTurn is what StartTurn queued. Remote is true when the turn runs on an executor that is not on the APA host.
@@ -110,7 +112,11 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory prepared for it.
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Resume: resume, Item: t.Flow, Repo: repo, Checkout: checkout, Base: base}
 	if len(t.TurnInput) > 0 {
-		files[executors.TurnInputFile] = t.TurnInput
+		in, err := runTurnInput(t.TurnInput, now.Add(time.Duration(timeout)*time.Second), repo, checkout, base)
+		if err != nil {
+			return StartedTurn{}, err
+		}
+		files[executors.TurnInputFile] = in
 		bs.TurnInput = true
 	}
 	if target.Remote { // the executor works on its own machine: the run directory is only where APA prepares and collects
@@ -245,3 +251,16 @@ const (
 type TurnRefused struct{ Reason, Detail string }
 
 func (e *TurnRefused) Error() string { return "turn not started: " + e.Reason + ": " + e.Detail }
+
+// runTurnInput is in with the values the run resolved: the deadline (launch time plus the run's time limit) and the
+// repository, checkout and base branch the placeholders expand to.
+func runTurnInput(in json.RawMessage, deadline time.Time, repo, checkout, base string) ([]byte, error) {
+	var m map[string]json.RawMessage // the rest is kept verbatim
+	if err := json.Unmarshal(in, &m); err != nil {
+		return nil, fmt.Errorf("background: turn input: %w", err)
+	}
+	for k, v := range map[string]string{"deadline": deadline.UTC().Format(time.RFC3339), "repo": repo, "checkout": checkout, "base_branch": base} {
+		m[k], _ = json.Marshal(v)
+	}
+	return json.Marshal(m)
+}

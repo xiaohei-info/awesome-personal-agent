@@ -468,6 +468,9 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	if sp.Origin == OriginUnit {
 		start.Base = sp.Integration // the flow's own turns start from the default branch
 	}
+	if start.TurnInput, start.Repo, err = turnInput(c.Tx, flow, *sp, turn.ID, t); err != nil {
+		return err
+	}
 	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in ResultSchema
 		start.RemotePrompt, start.ReportSchema = remote+"\n"+wrapBrief(brief), ResultSchema
 	}
