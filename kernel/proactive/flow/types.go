@@ -11,6 +11,7 @@
 package flow
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 
@@ -54,6 +55,12 @@ const (
 	MaxTransientRetries = 2
 	// MoreTurns is what answering "more turns" on a budget hand-back grants.
 	MoreTurns = 5
+	// Capacity wait bounds (G5, §7.3): margin added to the earliest retry_after, exponential backoff when no executor
+	// reports a reset time (300s -> 600s -> 1200s -> 1800s), and the 12-hour cumulative breaker from capacity_since.
+	CapacityWaitMargin  = 60 * time.Second
+	CapacityBackoffInit = 300 * time.Second
+	CapacityBackoffMax  = 1800 * time.Second
+	CapacityMaxWait     = 12 * time.Hour
 )
 
 // Wait limits of waits the kernel does not govern (§6.14 item 24, §7.3).
@@ -191,6 +198,10 @@ type State struct {
 	PlannedBy string      `json:"planned_by,omitempty"`
 	PlanTurn  string      `json:"plan_turn,omitempty"`
 	Units     []UnitState `json:"units,omitempty"`
+	// CapacitySince records when the current consecutive capacity outage started (G5, §7.3); cleared on any non-capacity
+	// turn ending, turn report, new generation, or stop. CapacityWaits counts backoff waits without retry_after.
+	CapacitySince *time.Time `json:"capacity_since,omitempty"`
+	CapacityWaits int        `json:"capacity_waits,omitempty"`
 }
 
 // ReviewState is the latest review of a playbook flow: the count of open blockers with evidence of a generation, and
@@ -230,6 +241,59 @@ type UnitState struct {
 	State string   `json:"state"`
 }
 
+// TriedEntry records one executor a turn already tried and failed on (§7.3). RetryAfter is populated when it failed
+// with a capacity fault and declared a reset time (G5). JSON accepts both legacy string entries ("exec") and objects
+// ({"executor":"exec","retry_after":"..."}); entries without RetryAfter marshal as strings for backward compatibility.
+type TriedEntry struct {
+	Executor   string     `json:"executor"`
+	RetryAfter *time.Time `json:"retry_after,omitempty"`
+}
+
+func (e TriedEntry) MarshalJSON() ([]byte, error) {
+	if e.RetryAfter == nil {
+		return json.Marshal(e.Executor)
+	}
+	u := e.RetryAfter.UTC()
+	return json.Marshal(struct {
+		Executor   string     `json:"executor"`
+		RetryAfter *time.Time `json:"retry_after,omitempty"`
+	}{Executor: e.Executor, RetryAfter: &u})
+}
+
+func (e *TriedEntry) UnmarshalJSON(data []byte) error {
+	b := bytes.TrimSpace(data)
+	if len(b) > 0 && b[0] == '"' {
+		var id string
+		if err := json.Unmarshal(b, &id); err != nil {
+			return err
+		}
+		*e = TriedEntry{Executor: id}
+		return nil
+	}
+	var obj struct {
+		Executor   string     `json:"executor"`
+		RetryAfter *time.Time `json:"retry_after,omitempty"`
+	}
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return err
+	}
+	if obj.RetryAfter != nil {
+		u := obj.RetryAfter.UTC()
+		obj.RetryAfter = &u
+	}
+	*e = TriedEntry{Executor: obj.Executor, RetryAfter: obj.RetryAfter}
+	return nil
+}
+
+// triedIDs extracts executor ids from a turn's Tried slice.
+func triedIDs(tried []TriedEntry) []string {
+	out := make([]string, len(tried))
+	for i, tr := range tried {
+		out[i] = tr.Executor
+	}
+	return out
+}
+
 // Turn is the current turn.
 type Turn struct {
 	ID         string `json:"id"`
@@ -239,9 +303,9 @@ type Turn struct {
 	Executor   string `json:"executor"`
 	Retries    int    `json:"retries,omitempty"`
 	Supplement bool   `json:"supplement,omitempty"`
-	// Tried are the executors earlier runs of this turn failed on (failover skips them, §7.3).
-	Tried []string `json:"tried,omitempty"`
-	Run   string   `json:"run,omitempty"`
+	// Tried are the executors earlier runs of this turn failed on (failover skips them, §7.3), with optional capacity retry_after (G5).
+	Tried []TriedEntry `json:"tried,omitempty"`
+	Run   string       `json:"run,omitempty"`
 	// Role and Runner are the playbook role of the turn's step and how it runs (task or main_session); a coordinator's
 	// turn runs main_session.
 	Role   string `json:"role,omitempty"`
@@ -431,6 +495,7 @@ const (
 	OutcomeFailed    = "failed"
 	OutcomeTimeout   = "timeout"
 	OutcomeStopped   = "stopped"
+	OutcomeCapacity  = "capacity"
 )
 
 // Signal is one signal for one flow. Field names avoid the kernel-maintained input keys (it travels in flow.step's input).

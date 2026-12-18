@@ -225,7 +225,7 @@ func TestCrossHostTurnFailover(t *testing.T) {
 			t.Fatalf("the down host: %s %+v", first.Run.State, first.Run.Fault)
 		}
 		t2 := e.current(x)
-		if t2.Executor != "px.b" || t2.Retries != 1 || !slices.Equal(t2.Tried, []string{"px.down"}) {
+		if t2.Executor != "px.b" || t2.Retries != 1 || !slices.Equal(triedIDs(t2.Tried), []string{"px.down"}) {
 			t.Fatalf("failover turn %+v", t2)
 		}
 		l.settle(e)

@@ -43,6 +43,7 @@ const (
 	// 下面两个只出现在 interrupted 终态上（§6.11）：不是执行者做失败了，事项不动，发起方收到一条"被中断"。
 	FaultInterrupted RunFaultCode = "interrupted" // 执行者的进程没了（主机或 APA 重启、执行者那边的会话已关闭）
 	FaultUnreachable RunFaultCode = "unreachable" // 执行者那边一直连不上，按设置的退避重试用完
+	FaultCapacity    RunFaultCode = "capacity"    // 执行者遇到配额或限流；params.retry_after（可选 RFC3339）
 )
 
 // Fault 是运行失败的类别码与参数；参数只含机制值（退出码、时限），不含输出与环境。

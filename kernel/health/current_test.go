@@ -288,3 +288,36 @@ func TestPendingRowsClearWhenTheWorkIsResolved(t *testing.T) {
 		t.Fatalf("a trip clears once the main session handled the item: %+v", v.ChainTrips)
 	}
 }
+
+// G5: when background.settle classifies a non-zero exit as FaultCapacity on run.finished (without altering
+// kernel/outcall/proc), the health view surfaces FaultCapacity with retry_after in Outcall.Failures.
+func TestHealthOutcallReadsCapacityFaultFromRunFinished(t *testing.T) {
+	e := setup(t)
+	var itemID string
+	e.update(func(tx *store.Tx) error {
+		it, _, err := items.Create(tx, domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindTask, Title: "cap", Priority: domain.PriorityNormal}, "", t0)
+		itemID = it.ID
+		return err
+	})
+	r := e.enqueue(domain.RunBackground, itemID, t0)
+	one := 1
+	e.update(func(tx *store.Tx) error {
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running' WHERE id = ?", r.ID); err != nil {
+			return err
+		}
+		return proc.Settle(tx, r.ID, domain.RunFailed, &one, "exit status 1", t0)
+	})
+	resetAt := t0.Add(10 * time.Minute).UTC().Format(time.RFC3339)
+	e.event(domain.EvRunFinished, itemID, "background failed", map[string]any{
+		"run_id": r.ID, "category": "background", "state": "failed",
+		"fault": &domain.Fault{Code: domain.FaultCapacity, Params: map[string]string{"retry_after": resetAt}},
+	})
+	v := e.collect(nil)
+	if len(v.Outcall.Failures) != 1 {
+		t.Fatalf("failures = %+v", v.Outcall.Failures)
+	}
+	f := v.Outcall.Failures[0].Fault
+	if f == nil || f.Code != domain.FaultCapacity || f.Params["retry_after"] != resetAt {
+		t.Fatalf("health failure fault = %+v, want capacity retry_after=%s", f, resetAt)
+	}
+}

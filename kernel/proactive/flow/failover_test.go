@@ -40,7 +40,7 @@ func TestManualFailoverRunsTheTurnOnTheNextExecutor(t *testing.T) {
 			e.sync()
 			t2 := e.current(x)
 			sp := e.spec(x)
-			if t2.ID == t1.ID || t2.Executor != "impl2" || t2.No != t1.No || fmt.Sprint(t2.Tried) != "[impl]" || t2.Cause != CauseSwitched ||
+			if t2.ID == t1.ID || t2.Executor != "impl2" || t2.No != t1.No || fmt.Sprint(triedIDs(t2.Tried)) != "[impl]" || t2.Cause != CauseSwitched ||
 				sp.State.Turns != 1 || e.item(t1.ID).Phase != domain.PhaseDropped || e.item(x).Phase != domain.PhaseOpen || fmt.Sprint(e.startedOn()) != "[impl impl2]" {
 				t.Fatalf("after the switch: turn %+v, turns %d, old turn %s, flow %s, starts %v", t2, sp.State.Turns, e.item(t1.ID).Phase, e.item(x).Phase, e.startedOn())
 			}

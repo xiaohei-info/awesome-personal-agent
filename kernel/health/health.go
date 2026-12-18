@@ -326,10 +326,40 @@ func outcall(tx *store.Tx, now time.Time) (Outcall, error) {
 		if r.Run.State == domain.RunTimeout {
 			out.Timeouts = append(out.Timeouts, r.Run)
 		} else {
-			out.Failures = append(out.Failures, r.Run)
+			run := r.Run
+			if run.Category == domain.RunBackground && run.Target != "" && run.Fault != nil && run.Fault.Code == domain.FaultExitNonzero {
+				if f, err := finishedFault(tx, run.Target, run.ID); err != nil {
+					return Outcall{}, err
+				} else if f != nil {
+					run.Fault = f
+				}
+			}
+			out.Failures = append(out.Failures, run)
 		}
 	}
 	return out, nil
+}
+
+// finishedFault reads the fault recorded on run.finished for a settled background run (e.g. capacity classified at
+// settlement without modifying kernel/outcall/proc, §7.3 G5). Uses the eventlog object index with no JSON SQL filter.
+func finishedFault(tx *store.Tx, target, runID string) (*domain.Fault, error) {
+	es, err := eventlog.QueryBefore(tx, eventlog.Filter{Object: target, Type: domain.EvRunFinished}, 0, 10)
+	if err != nil {
+		return nil, err
+	}
+	for _, en := range es {
+		if en.Tombstone {
+			continue
+		}
+		var p struct {
+			RunID string        `json:"run_id"`
+			Fault *domain.Fault `json:"fault"`
+		}
+		if json.Unmarshal(en.Event.Payload, &p) == nil && p.RunID == runID && p.Fault != nil {
+			return p.Fault, nil
+		}
+	}
+	return nil, nil
 }
 
 // settledRun 报告失败或超时的运行 r 已没有要本人处理的：目标事项已完成或放弃，或同一父事项下的委派子单在 r 之后

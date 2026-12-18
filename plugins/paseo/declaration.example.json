@@ -115,7 +115,26 @@
       ],
       "not_started": [
         3
+      ],
+      "capacity": [
+        1
       ]
+    },
+    "exit_output": {
+      "capacity": [
+        "rate_limit_error",
+        "RateLimitError",
+        "insufficient_quota",
+        "RESOURCE_EXHAUSTED",
+        "overloaded_error",
+        "HTTP 429",
+        "429 Too Many Requests",
+        "Error code: 429"
+      ]
+    },
+    "capacity_reset": {
+      "at": "$.retry_after",
+      "after_sec": "$.retry_after_sec"
     },
     "steer": {
       "command": [

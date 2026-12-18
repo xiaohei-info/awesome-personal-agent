@@ -41,8 +41,13 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 	if d.Name == nil || d.Name.Zh != "Alma" || d.Name.En != "Alma" || len(h.Tools["edit"]) != 3 || len(h.Tools["full"]) != 4 || h.ToolNotes["full"].Zh == "" {
 		t.Fatalf("name/tools for the Agent card: %+v %+v %+v", d.Name, h.Tools, h.ToolNotes)
 	}
-	if !slices.Contains(h.ExitCodes[executors.ExitUnreachable], 75) || !slices.Contains(h.ExitCodes[executors.ExitGone], 4) {
+	if !slices.Contains(h.ExitCodes[executors.ExitUnreachable], 75) || !slices.Contains(h.ExitCodes[executors.ExitGone], 4) || !slices.Contains(h.ExitCodes[executors.ExitCapacity], 1) {
 		t.Fatalf("unexpected exit codes: %v", h.ExitCodes)
+	}
+	if !h.Means(executors.ExitCapacity, 1, nil, []byte("HTTP 429 Too Many Requests")) ||
+		h.Means(executors.ExitCapacity, 1, nil, []byte("Error: model timeout")) ||
+		h.Means(executors.ExitCapacity, 1, []byte("discussed rate limit and quota exceeded"), nil) {
+		t.Fatalf("capacity matching failed: %v", h.ExitOutput[executors.ExitCapacity])
 	}
 
 	cases := map[string]struct {

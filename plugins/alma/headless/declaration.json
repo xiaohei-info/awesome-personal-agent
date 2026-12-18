@@ -30,8 +30,12 @@
       "full": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}, {"zh": "联网", "en": "Web"}]
     },
     "tool_notes": {"full": {"zh": "不再逐项问你", "en": "Stops asking you each time"}},
-    "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75]},
-    "exit_output": {"session_missing": ["Thread not found", "session_missing"]}
+    "exit_codes": {"ok": [0], "session_missing": [2], "gone": [4], "unreachable": [75], "capacity": [1]},
+    "exit_output": {
+      "session_missing": ["Thread not found", "session_missing"],
+      "capacity": ["rate_limit_error", "RateLimitError", "insufficient_quota", "RESOURCE_EXHAUSTED", "overloaded_error", "HTTP 429", "429 Too Many Requests", "Error code: 429"]
+    },
+    "capacity_reset": {"at": "$.retry_after", "after_sec": "$.retry_after_sec"}
   },
   "main_session": {},
   "conversation_export": {"command": "alma-apa-export", "name": {"zh": "Alma 对话", "en": "Alma conversations"}}

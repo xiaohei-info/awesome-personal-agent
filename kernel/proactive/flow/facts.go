@@ -166,7 +166,7 @@ func (s *Service) failoverTo(tx *store.Tx, it domain.Item, sp Spec) (string, err
 	if err := s.roleFacts(tx, it, sp, pol, proj, &f); err != nil {
 		return "", err
 	}
-	to, _ := pickFailover(f.Pools[RoleRun{t.Role, t.Runner}], append(slices.Clone(t.Tried), t.Executor))
+	to, _ := pickFailover(f.Pools[RoleRun{t.Role, t.Runner}], append(triedIDs(t.Tried), t.Executor))
 	return to, nil
 }
 

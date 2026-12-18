@@ -39,9 +39,14 @@ func TestExampleDeclarationIsAcceptedByKernel(t *testing.T) {
 	if d.Harness != "paseo" || h.Await == nil || h.Cancel == nil || h.Session.Extract != "$.agentId" || h.Usage == nil || h.Usage.File != "usage.json" {
 		t.Fatalf("unexpected declaration: %+v", d)
 	}
-	for _, key := range []string{"unreachable", "gone", "not_started"} {
+	for _, key := range []string{"unreachable", "gone", "not_started", executors.ExitCapacity} {
 		if len(h.ExitCodes[key]) != 1 {
 			t.Errorf("exit_codes.%s: %v", key, h.ExitCodes[key])
 		}
+	}
+	if !h.Means(executors.ExitCapacity, 1, nil, []byte("429 Too Many Requests")) ||
+		h.Means(executors.ExitCapacity, 1, nil, []byte("syntax error")) ||
+		h.Means(executors.ExitCapacity, 1, []byte("rate limit discussion in transcript"), nil) {
+		t.Fatalf("capacity matching failed: %v", h.ExitOutput)
 	}
 }
