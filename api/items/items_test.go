@@ -1004,14 +1004,27 @@ func TestCloseByEvidenceResponseCarriesRouting(t *testing.T) {
 func TestListLeavesPlanUnitsOut(t *testing.T) {
 	e := setup(t)
 	flow := e.create(e.web, `{"kind":"task","title":"flow"}`).ID
-	var unit string
-	if err := e.st.Update(bg, func(tx *store.Tx) error {
-		it, _, err := kitems.Create(tx, domain.Item{Kind: domain.KindFlowUnit, Phase: domain.PhaseOpen, Title: "u"}, flow, time.Now())
-		unit = it.ID
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	unitIn := func(phase domain.Phase) string {
+		var id string
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			it := domain.Item{Kind: domain.KindFlowUnit, Phase: phase, Title: "u"}
+			if phase == domain.PhaseNeedsInput {
+				it.Ask = &domain.Ask{AskInput: domain.AskInput{Question: "q?", FreeText: true}}
+			}
+			it, snap, err := kitems.Create(tx, it, flow, time.Now())
+			id = it.ID
+			if err == nil {
+				_, err = eventlog.Append(tx, domain.Event{Type: domain.EvItemCreated, Object: id, Actor: domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, Payload: snap, At: time.Now()})
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
+	unit := unitIn(domain.PhaseOpen)
+	asking, review := unitIn(domain.PhaseNeedsInput), unitIn(domain.PhaseReview)
+	unitIn(domain.PhaseDone)
 	list := func(q string) (ids []string) {
 		var l struct{ Items []domain.Item }
 		_ = json.Unmarshal(e.do("GET", "/v1/items"+q, "", e.web).Body.Bytes(), &l)
@@ -1023,7 +1036,22 @@ func TestListLeavesPlanUnitsOut(t *testing.T) {
 	if got := list(""); len(got) != 1 || got[0] != flow {
 		t.Errorf("GET /items = %v, want only the flow", got)
 	}
-	if got := list("?kind=flow_unit"); len(got) != 1 || got[0] != unit {
+	if got := list("?kind=flow_unit&phase=open"); len(got) != 1 || got[0] != unit {
 		t.Errorf("GET /items?kind=flow_unit = %v, want the unit", got)
+	}
+	// The question and review lists are not browsing: a unit waiting on the owner is on them (Web inbox, apa inbox).
+	if got := list("?phase=needs_input"); len(got) != 1 || got[0] != asking {
+		t.Errorf("GET /items?phase=needs_input = %v, want the asking unit", got)
+	}
+	if got := list("?phase=review"); len(got) != 1 || got[0] != review {
+		t.Errorf("GET /items?phase=review = %v, want the unit in review", got)
+	}
+	// A finished unit is its flow's work, not the owner's: the Today line does not count it.
+	var today struct {
+		Counts TodayCounts `json:"counts"`
+	}
+	_ = json.Unmarshal(e.do("GET", "/v1/today", "", e.web).Body.Bytes(), &today)
+	if today.Counts.DoneToday != 0 || today.Counts.DoneWeek != 0 {
+		t.Errorf("today counts = %+v, want no done plan unit", today.Counts)
 	}
 }

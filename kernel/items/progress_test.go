@@ -374,3 +374,42 @@ func TestDailyAtRules(t *testing.T) {
 	}
 	e.verify(t)
 }
+
+// A plan unit is shown on its flow's page: Today lists it only as a question waiting on the owner (§7.1).
+func TestTodayListsPlanUnitsOnlyAsPending(t *testing.T) {
+	e := setup(t)
+	flow := e.create(t, owner, map[string]any{"title": "flow"})
+	past := e.now.Add(-48 * time.Hour)
+	unit := func(phase domain.Phase) string {
+		var id string
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			it := domain.Item{Kind: domain.KindFlowUnit, Phase: phase, Title: "u", PlannedFor: day(e, 0), Deadline: &past, Priority: domain.PriorityUrgent}
+			if phase == domain.PhaseNeedsInput {
+				it.Ask = &domain.Ask{AskInput: domain.AskInput{Question: "q?", FreeText: true}}
+			}
+			it, _, err := Create(tx, it, flow, e.now)
+			id = it.ID
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	unit(domain.PhaseOpen)
+	asking := unit(domain.PhaseNeedsInput)
+	e.now = e.now.Add(StaleAfter + time.Hour)
+	var l TodayList
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { l, err = TodayItems(tx, e.now); return }); err != nil {
+		t.Fatal(err)
+	}
+	for name, g := range map[string][]domain.Item{"planned": l.Planned, "due": l.Due, "overdue": l.Overdue, "high_priority": l.HighPriority, "stale": l.Stale} {
+		for _, it := range g {
+			if it.Kind == domain.KindFlowUnit {
+				t.Errorf("%s lists plan unit %s", name, it.ID)
+			}
+		}
+	}
+	if len(l.Pending) != 1 || l.Pending[0].ID != asking {
+		t.Errorf("pending = %v, want the asking unit", l.Pending)
+	}
+}

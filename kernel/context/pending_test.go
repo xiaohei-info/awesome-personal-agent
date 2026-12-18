@@ -2,6 +2,7 @@ package kcontext
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/delivery"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -253,5 +256,41 @@ func TestPendingIncludesReview(t *testing.T) {
 	r = e.build(t, Request{Session: "main", Pending: src})
 	if p, _ := rowOf(r, PendingReview+":"+id); !p.Proxy.OK || !strings.Contains(r.Inject(), "可替办：apa item transition "+id+" --to done") {
 		t.Fatalf("decide open: %+v\n%s", p.Proxy, r.Inject())
+	}
+}
+
+// A plan unit is its flow's, not a change for the session to read: an incremental read leaves units out of Items,
+// and a unit waiting on the owner still reaches the session as a pending question (§7.1).
+func TestDeltaLeavesPlanUnitsOutButKeepsTheirQuestions(t *testing.T) {
+	e := setup(t)
+	src := e.sources(t)
+	flow := e.item(t, map[string]any{"title": "flow"})
+	e.build(t, Request{Session: "main", Pending: src})
+	unit := func(phase domain.Phase) string {
+		var id string
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			it := domain.Item{Kind: domain.KindFlowUnit, Phase: phase, Title: "u"}
+			if phase == domain.PhaseNeedsInput {
+				it.Ask = &domain.Ask{AskInput: domain.AskInput{Question: "q?", FreeText: true}}
+			}
+			it, snap, err := items.Create(tx, it, flow, time.Now())
+			if err != nil {
+				return err
+			}
+			id = it.ID
+			_, err = eventlog.Append(tx, domain.Event{Type: domain.EvItemCreated, Object: id, Actor: owner.Actor, Payload: snap, At: time.Now()})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	open, asking := unit(domain.PhaseOpen), unit(domain.PhaseNeedsInput)
+	r := e.build(t, Request{Session: "main", Pending: src})
+	if got := ids(r); slices.Contains(got, open) || slices.Contains(got, asking) {
+		t.Errorf("delta carries plan units: %v", got)
+	}
+	if _, ok := rowOf(r, "question:"+asking); !ok {
+		t.Errorf("the asking unit is not pending: %v", rowKeys(r))
 	}
 }

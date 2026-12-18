@@ -179,10 +179,13 @@ func nowOf(tx *store.Tx, n *nowCounts, states []krules.State, staleAfter time.Du
 		return err
 	}
 	for _, it := range all {
-		switch it.Phase {
-		case domain.PhaseNeedsInput:
+		if it.Phase == domain.PhaseNeedsInput {
 			n.DecisionsPending++
-		case domain.PhaseWaiting:
+		}
+		if it.Kind == domain.KindFlowUnit { // a plan unit counts only as a question; the rest is its flow's (§7.1)
+			continue
+		}
+		if it.Phase == domain.PhaseWaiting {
 			n.Waiting++
 		}
 		if it.Phase != domain.PhaseOpen && it.Phase != domain.PhaseWaiting {

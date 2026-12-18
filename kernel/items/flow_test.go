@@ -216,7 +216,7 @@ func TestCreateRefusesInternalKinds(t *testing.T) {
 func TestPlanUnitPhaseAndSpecAreEngineOwned(t *testing.T) {
 	e := setup(t)
 	flow := e.create(t, owner, map[string]any{"title": "flow"})
-	unit := e.internal(t, domain.KindFlowUnit, flow, domain.PhaseWaiting, `{"unit":{"id":"u1"},"mine":1}`)
+	unit := e.internal(t, domain.KindFlowUnit, flow, domain.PhaseWaiting, `{"unit":{"id":"u1","step":"a"},"mine":1}`)
 	for name, try := range map[string]func() error{
 		"transition": func() error {
 			_, err := e.do(owner, "item.transition", map[string]any{"id": unit, "to": "dropped", "reason": "r"})
@@ -224,6 +224,10 @@ func TestPlanUnitPhaseAndSpecAreEngineOwned(t *testing.T) {
 		},
 		"update spec.unit": func() error {
 			_, err := e.do(owner, "item.update", map[string]any{"id": unit, "spec": map[string]any{"unit": map[string]any{"id": "u2"}}})
+			return err
+		},
+		"update spec.unit to null": func() error {
+			_, err := e.do(owner, "item.update", map[string]any{"id": unit, "spec": json.RawMessage(`{"unit":null}`)})
 			return err
 		},
 		"promote": func() error {
@@ -238,7 +242,9 @@ func TestPlanUnitPhaseAndSpecAreEngineOwned(t *testing.T) {
 		}
 	}
 	e.must(t, owner, "item.update", map[string]any{"id": unit, "title": "renamed", "spec": map[string]any{"mine": 2}})
-	if got := e.get(t, unit); got.Title != "renamed" || string(got.Spec) != `{"mine":2,"unit":{"id":"u1"}}` || got.Phase != domain.PhaseWaiting {
+	// Writing the same unit back with its keys in another order and other spacing is not a change.
+	e.must(t, owner, "item.update", map[string]any{"id": unit, "spec": json.RawMessage(`{"mine":2, "unit":{"step":"a", "id":"u1"}}`)})
+	if got := e.get(t, unit); got.Title != "renamed" || got.Phase != domain.PhaseWaiting {
 		t.Fatalf("unit after update: %q %s %s", got.Title, got.Spec, got.Phase)
 	}
 	e.verify(t)

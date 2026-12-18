@@ -295,7 +295,8 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 			}
 			return res, err
 		}
-		if !inScope(it.Project) {
+		// A plan unit is not an Agent's change to read: its question reaches the session as pending (§7.1).
+		if !inScope(it.Project) || it.Kind == domain.KindFlowUnit {
 			continue
 		}
 		if after == 0 {

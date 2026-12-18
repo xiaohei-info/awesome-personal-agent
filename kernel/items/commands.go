@@ -777,7 +777,7 @@ func (s *svc) update() command.Spec {
 			}
 			// A spec without unit keeps the stored one (keepKernelKeys); writing a different one is refused.
 			if nv, wrote := specKey(next.Spec, "unit"); wrote && cur.Kind == domain.KindFlowUnit {
-				if cv, _ := specKey(cur.Spec, "unit"); cv != nv {
+				if cv, _ := specKey(cur.Spec, "unit"); !reflect.DeepEqual(cv, nv) {
 					return unitOwned()
 				}
 			}
@@ -831,15 +831,15 @@ func unitOwned() error {
 	return engineOwned("a plan unit's phase and spec.unit are written by the flow engine only", "change the plan with apa flow amend, or stop the flow with apa flow stop")
 }
 
-// specKey returns the value of key in spec, compacted, and whether spec has it.
-func specKey(spec json.RawMessage, key string) (string, bool) {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(spec, &m) != nil || m[key] == nil {
-		return "", false
+// specKey returns the decoded value of key in spec, and whether spec has it (an explicit null counts). Decoded values
+// compare by meaning: key order and spacing do not make a different unit.
+func specKey(spec json.RawMessage, key string) (any, bool) {
+	var m map[string]any
+	if json.Unmarshal(spec, &m) != nil {
+		return nil, false
 	}
-	var b bytes.Buffer
-	_ = json.Compact(&b, m[key])
-	return b.String(), true
+	v, ok := m[key]
+	return v, ok
 }
 
 // checkFollows：有父事项的委派子事项跟随所属事项的项目，不能单独移走，否则即可绕过允许的执行者名单（§7.5）。

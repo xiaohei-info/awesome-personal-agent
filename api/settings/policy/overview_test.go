@@ -59,6 +59,10 @@ func TestOverviewRowsCountsAndProducers(t *testing.T) {
 			{ID: "itm_q", Kind: "task", Title: "q", Phase: domain.PhaseNeedsInput, Ask: &domain.Ask{AskInput: domain.AskInput{Question: "?", FreeText: true}}},
 			{ID: "itm_w", Kind: "task", Title: "w", Phase: domain.PhaseWaiting, WaitingOn: &domain.WaitingOn{Kind: "external", Ref: "x"}},
 			{ID: "itm_d", Kind: "task", Title: "d", Phase: domain.PhaseOpen, Deadline: &past},
+			// Plan units count only as questions; waiting, deadlines and staleness are their flow's.
+			{ID: "itm_uq", Kind: domain.KindFlowUnit, Title: "uq", Phase: domain.PhaseNeedsInput, Ask: &domain.Ask{AskInput: domain.AskInput{Question: "?", FreeText: true}}},
+			{ID: "itm_uw", Kind: domain.KindFlowUnit, Title: "uw", Phase: domain.PhaseWaiting, WaitingOn: &domain.WaitingOn{Kind: "external", Ref: "x"}, Deadline: &past},
+			{ID: "itm_uo", Kind: domain.KindFlowUnit, Title: "uo", Phase: domain.PhaseOpen, Deadline: &past},
 		} {
 			if _, _, err := items.Create(tx, it, "", now); err != nil {
 				return err
@@ -118,7 +122,7 @@ func TestOverviewRowsCountsAndProducers(t *testing.T) {
 	if got["instance:ins_r"].Blocked != "rule_off" || got["instance:ins_b"].Blocked != "" {
 		t.Errorf("blocked: review %q brief %q", got["instance:ins_r"].Blocked, got["instance:ins_b"].Blocked)
 	}
-	if n := o.Now; n.DecisionsPending != 1 || n.Waiting != 1 || n.Deadlines != 1 || n.Overdue != 1 || n.StaleNow != 0 || n.StaleFrom == nil || !n.StaleFrom.Equal(now.Add(14*24*time.Hour)) {
+	if n := o.Now; n.DecisionsPending != 2 || n.Waiting != 1 || n.Deadlines != 1 || n.Overdue != 1 || n.StaleNow != 0 || n.StaleFrom == nil || !n.StaleFrom.Equal(now.Add(14*24*time.Hour)) {
 		t.Errorf("now = %+v", n)
 	}
 	a := o.SourceAlert

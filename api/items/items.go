@@ -95,7 +95,9 @@ func (h *handlers) list(w http.ResponseWriter, r *http.Request, p *core.Principa
 	}
 	q := r.URL.Query()
 	f := kitems.Filter{Phase: domain.Phase(q.Get("phase")), Kind: domain.Kind(q.Get("kind")),
-		Project: q.Get("project"), Assignee: q.Get("assignee"), OriginSource: q.Get("origin_source"), OriginRef: q.Get("origin_ref"), Browse: true}
+		Project: q.Get("project"), Assignee: q.Get("assignee"), OriginSource: q.Get("origin_source"), OriginRef: q.Get("origin_ref")}
+	// A browsing read leaves plan units out; the question and review lists keep them, they wait on the owner (§7.1).
+	f.Browse = f.Phase != domain.PhaseNeedsInput && f.Phase != domain.PhaseReview
 	sq := search.ItemQuery{Tag: q.Get("tag"), PlannedFor: q.Get("planned_for"), Sort: q.Get("sort"), From: q.Get("from"), To: q.Get("to")}
 	page, err := pageOf(q)
 	if err != nil {
@@ -479,7 +481,8 @@ func todayCounts(tx *store.Tx, rs *readscope.Reader, now time.Time) (TodayCounts
 		return c, err
 	}
 	for _, it := range its {
-		if it.Kind == domain.KindBrief || it.Kind == domain.KindInterest { // an expired interest is not work done (§6.3)
+		// an expired interest is not work done (§6.3); kernel-internal items are not on the Today lists either
+		if it.Kind == domain.KindBrief || it.Kind == domain.KindInterest || kitems.Internal(it.Kind) {
 			continue
 		}
 		if at, ok := done[it.ID]; ok {
