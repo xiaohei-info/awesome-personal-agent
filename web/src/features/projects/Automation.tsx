@@ -31,6 +31,12 @@ interface Settings {
   release_train?: ReleaseTrain | null;
 }
 interface Draft extends Settings { id: string; reason: string; by: string; agent?: string; at: string }
+interface AutomationPreset {
+  id: string;
+  title: string;
+  role_executor: Record<string, string[]>;
+  note?: string;
+}
 interface AutomationDoc extends Settings {
   autonomy: Record<string, Value>;
   role_executor: Record<string, Pool>;
@@ -38,6 +44,8 @@ interface AutomationDoc extends Settings {
   draft?: Draft | null;
   /** 已加载剧本声明的角色（排序去重）；映射里也可以有不在其中的角色（自定义能力包未装时）。 */
   known_roles: string[];
+  /** Pure-data presets declared by loaded packs for one-click draft prefill (via project.automation.propose). */
+  automation_presets?: AutomationPreset[];
 }
 /** 一行角色映射：角色与它按档排列的执行者（第一档首选，其后各档是备用）；custom 时角色名手填，否则从 known_roles 里选。 */
 interface RoleRow { role: string; tiers: string[][]; custom: boolean }
@@ -74,6 +82,7 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
   const [executors, setExecutors] = useState<Executor[]>([]);
   const [global, setGlobal] = useState<Record<string, Value>>({});
   const [addRow, setAddRow] = useState("");
+  const [presetKey, setPresetKey] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -170,6 +179,45 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
     }
   };
 
+  const presets = doc?.automation_presets ?? [];
+  const selectedPreset = presets.find((pr) => pr.id === presetKey) ?? null;
+  const presetBad = selectedPreset
+    ? [...new Set(Object.values(selectedPreset.role_executor ?? {}).flat().filter((e) => e && !allowed(e)))]
+    : [];
+
+  // Fill from preset: submits a pending draft through PUT /projects/{id}/automation-draft (project.automation.propose),
+  // never bypassing owner confirmation.
+  const applyPreset = async () => {
+    if (!selectedPreset || presetBad.length > 0) return;
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const mergedRoles: Record<string, Pool> = Object.fromEntries(
+        roles
+          .filter((x) => x.role.trim() && x.tiers.flat().length > 0 && x.tiers.flat().every(Boolean))
+          .map((x) => [x.role.trim(), wire(x.tiers)]),
+      );
+      for (const [role, pool] of Object.entries(selectedPreset.role_executor ?? {})) {
+        if (pool.length > 0) mergedRoles[role] = wire([pool]);
+      }
+      await api.put(`/projects/${encodeURIComponent(p.id)}/automation-draft`, {
+        autonomy: rows,
+        role_executor: mergedRoles,
+        small_change: small,
+        release_train: train,
+        reason: t.presetReason(selectedPreset.title),
+      });
+      fill(await load());
+      setPresetKey("");
+      onDraftSettled?.();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!doc) return error != null ? <section aria-label={t.title}><h2>{t.title}</h2><ErrorNote error={error} /></section> : null;
   const eff = doc.effective;
   const draft = doc.draft;
@@ -185,6 +233,41 @@ export function Automation({ p, onDraftSettled }: { p: Project; onDraftSettled?:
           <DraftChanges current={doc} draft={draft} />
           <p className="sub">{t.draftHint}</p>
         </div>
+      )}
+      {presets.length > 0 && (
+        <fieldset className="panel stack">
+          <legend>{t.presets}</legend>
+          <p className="sub">{t.presetHint}</p>
+          <div className="actions">
+            <select aria-label={t.presets} value={presetKey} onChange={(e) => setPresetKey(e.target.value)}>
+              <option value="">{t.pickPreset}</option>
+              {presets.map((pr) => (
+                <option key={pr.id} value={pr.id}>
+                  {pr.title}
+                </option>
+              ))}
+            </select>
+            <button type="button" disabled={busy || !selectedPreset || presetBad.length > 0} onClick={() => void applyPreset()}>
+              {t.presetPropose}
+            </button>
+          </div>
+          {selectedPreset && (
+            <div className="stack">
+              {Object.keys(selectedPreset.role_executor ?? {}).length > 0 && (
+                <ul className="rows">
+                  {Object.entries(selectedPreset.role_executor ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([role, pool]) => (
+                    <li key={role}>
+                      <strong>{roleName(role)}</strong>{" "}
+                      <span className="sub">{shownPool(pool)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {selectedPreset.note && <p className="sub" role="note">{selectedPreset.note}</p>}
+              {presetBad.length > 0 && <p className="sub" role="alert">{t.cannotSave(presetBad.join(", "))}</p>}
+            </div>
+          )}
+        </fieldset>
       )}
       <fieldset className="panel stack">
         <legend>{t.roles}</legend>

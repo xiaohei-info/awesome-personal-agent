@@ -770,3 +770,28 @@ func PlaybookRoles(ps []*Pack) []string {
 	slices.Sort(out)
 	return slices.Compact(out)
 }
+
+// AutomationPresets returns the automation presets declared by ps, sorted by pack name and preset id.
+func AutomationPresets(ps []*Pack) []AutomationPreset {
+	type tagged struct {
+		pack   string
+		preset AutomationPreset
+	}
+	var all []tagged
+	for _, p := range ps {
+		for _, pr := range p.AutomationPresets {
+			all = append(all, tagged{pack: p.Name, preset: pr})
+		}
+	}
+	slices.SortFunc(all, func(a, b tagged) int {
+		if a.pack != b.pack {
+			return strings.Compare(a.pack, b.pack)
+		}
+		return strings.Compare(a.preset.ID, b.preset.ID)
+	})
+	out := make([]AutomationPreset, len(all))
+	for i, x := range all {
+		out[i] = x.preset
+	}
+	return out
+}

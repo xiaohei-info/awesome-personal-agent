@@ -33,11 +33,12 @@ export function usePeek() {
 /** 列表行的 DOM：data-item 标记同一件事，用来把焦点还回去。 */
 export const rowEl = (id: string) => document.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
 
-export function PeekPanel({ id, ids, href, title, onOpen, onClose, children }: {
+export function PeekPanel({ id, ids, href, title, className, onOpen, onClose, children }: {
   id: string;
   ids: string[];
-  href: string;
+  href?: string;
   title: string;
+  className?: string;
   onOpen: (id: string) => void;
   onClose: () => void;
   children: ReactNode;
@@ -66,12 +67,12 @@ export function PeekPanel({ id, ids, href, title, onOpen, onClose, children }: {
     }
   };
   return (
-    <aside ref={box} className="peek" tabIndex={-1} aria-label={t.peekOf(title)} onKeyDown={onKey}>
+    <aside ref={box} className={["peek", className].filter(Boolean).join(" ")} tabIndex={-1} aria-label={t.peekOf(title)} onKeyDown={onKey}>
       <header>
         <span className="grow">{at >= 0 && t.position(at + 1, ids.length)}</span>
         <button type="button" aria-label={t.prev} data-tip={t.prev + " K"} disabled={at <= 0} onClick={() => go(-1)}><Up /></button>
         <button type="button" aria-label={t.next} data-tip={t.next + " J"} disabled={at < 0 || at >= ids.length - 1} onClick={() => go(1)}><Down /></button>
-        <Link to={href} aria-label={t.openFull} data-tip={t.openFull}><External /></Link>
+        {href && <Link to={href} aria-label={t.openFull} data-tip={t.openFull}><External /></Link>}
         <button type="button" aria-label={t.close} data-tip={t.close + " Esc"} onClick={onClose}><Close /></button>
       </header>
       <div className="peek-body"><ErrorBoundary resetKey={id}>{children}</ErrorBoundary></div>

@@ -25,6 +25,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
+	rootpacks "github.com/xiaohei-info/awesome-personal-agent/packs"
 	_ "modernc.org/sqlite"
 )
 
@@ -47,7 +48,9 @@ type env struct {
 	srv *core.Server
 }
 
-func setup(t *testing.T) *env {
+func setup(t *testing.T) *env { return setupWithPacks(t, testPacks) }
+
+func setupWithPacks(t *testing.T, ps PackSource) *env {
 	t.Helper()
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, kp.Module, core.Module, clock.Module, kitems.Module, km.Module, registry.Module, runner.Module} {
@@ -71,7 +74,7 @@ func setup(t *testing.T) *env {
 	if err := st.Update(context.Background(), func(tx *store.Tx) error { return core.SetOwnerPassword(tx, ownerPW) }); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{Routes(st, x, testPacks), apiitems.Routes(x, st)}})
+	srv, err := core.New(core.Deps{Store: st, Auth: au, Groups: []core.RouteGroup{Routes(st, x, ps), apiitems.Routes(x, st)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,5 +611,46 @@ func TestAutomationDraftRoutes(t *testing.T) {
 	}
 	if got := read(); got.Draft != nil || got.Autonomy["deploy"] != "owner" {
 		t.Fatalf("after discard: %+v", got)
+	}
+}
+
+// GET /settings/projects/{id}/automation returns the built-in flow@2.0.0 automation_presets ({id, title, role_executor, note})
+// and keeps the route owner-only (Agents still get 403 hard_line).
+func TestAutomationPresetsAndAuth(t *testing.T) {
+	ld := kpacks.New(kpacks.Options{Builtin: rootpacks.FS, Kinds: kitems.NewKinds()})
+	if rej, err := ld.Load(); err != nil || len(rej) > 0 {
+		t.Fatalf("load builtin packs: rej=%v err=%v", rej, err)
+	}
+	e := setupWithPacks(t, ld)
+	id := e.create(e.token(auth.Delegate))
+	path := "/v1/settings/projects/" + id + "/automation"
+
+	for _, kind := range []auth.Kind{auth.Observer, auth.Worker, auth.Delegate} {
+		r := e.do(e.token(kind), "GET", path, "")
+		var body struct {
+			Code   string `json:"code"`
+			Reason string `json:"reason"`
+		}
+		r.into(&body)
+		if r.Code != 403 || body.Code != "web_only" || body.Reason != "hard_line" {
+			t.Fatalf("%s GET automation: %d %s", kind, r.Code, r.Body)
+		}
+	}
+
+	r := e.web("GET", path, "")
+	if r.Code != 200 {
+		t.Fatalf("owner GET automation: %d %s", r.Code, r.Body)
+	}
+	var got struct {
+		Presets []kpacks.AutomationPreset `json:"automation_presets"`
+	}
+	r.into(&got)
+	if len(got.Presets) != 2 || got.Presets[0].ID != "verify-ci" || got.Presets[1].ID != "verify-local" {
+		t.Fatalf("presets = %+v", got.Presets)
+	}
+	for _, pr := range got.Presets {
+		if pr.Title == "" || pr.Note == "" || len(pr.RoleExecutor["verifier"]) != 1 || !slices.Equal(pr.RoleExecutor["integrator"], []string{"merge-git"}) {
+			t.Fatalf("unexpected preset shape: %+v", pr)
+		}
 	}
 }

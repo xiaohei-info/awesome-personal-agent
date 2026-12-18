@@ -157,6 +157,9 @@ func TestBuiltinPlaybooksLoad(t *testing.T) {
 		if len(p.AutomationPresets) == 0 {
 			t.Errorf("%s: no automation presets", lang)
 		}
+		if got := AutomationPresets([]*Pack{p}); len(got) != 2 || got[0].ID != "verify-ci" || got[1].ID != "verify-local" {
+			t.Errorf("%s: AutomationPresets = %+v", lang, got)
+		}
 		// Only the texts are translated: blank them and the overlay equals the original.
 		for i := range p.MaterialKinds {
 			p.MaterialKinds[i].Title = ""

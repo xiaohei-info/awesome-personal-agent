@@ -8,6 +8,7 @@ import { isMaterialId } from "../../app/relations";
 import { AttachedMessages } from "../attached-messages";
 import { BriefBody } from "../briefs/BriefBody";
 import { FlowCard, isFlow } from "./Flow";
+import { ObligationList } from "../flows/ObligationList";
 import { ProgressForm } from "../today/ProgressForm";
 import { locale, useT } from "../../app/i18n";
 import { strings } from "./strings";
@@ -522,6 +523,7 @@ export function ItemDetail({ embedded }: { embedded?: string } = {}) {
           {item.phase !== "proposed" && <PhaseActions key={"p" + item.version} item={item} onSubmit={(b) => act(() => api.post(path + "/transition", b, ifMatch))} />}
 
           {isFlow(item) && <ErrorBoundary resetKey={item.version}><FlowCard item={item} /></ErrorBoundary>}
+          {item.kind === "flow_turn" && <ErrorBoundary resetKey={item.version}><ObligationList turnId={item.id} hideWhenEmpty /></ErrorBoundary>}
 
           {/* 正文：编辑时用编辑框替换正文，不并排两份 */}
           {editing ? (

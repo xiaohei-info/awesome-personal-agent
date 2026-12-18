@@ -127,7 +127,15 @@ export interface FlowSpec {
   cadence?: string;
   graph?: { id?: string; steps: FlowStepDef[] };
   train?: { project: string; members: string[]; reason: string };
-  budget: { max_turns: number; max_again: number; max_idle: number; max_parallel?: number; deadline?: string };
+  budget: {
+    max_turns: number;
+    max_again: number;
+    max_idle: number;
+    max_parallel?: number;
+    max_fixes?: number;
+    max_fixes_per_unit?: number;
+    deadline?: string;
+  };
   state: {
     step: string;
     gen: number;
@@ -141,6 +149,7 @@ export interface FlowSpec {
     source_change?: FlowChange;
     review?: { gen: number; open: number; round?: number; reviewed_commit?: string; reviewed_turn?: string };
     asked?: { origin?: string; code?: string; class?: string; question?: string; permit?: string };
+    plan?: { rev: number; draft?: PlanDraft; change?: PlanChange };
     capacity_since?: string;
   };
 }
@@ -227,4 +236,160 @@ export interface FlowView {
   blockers?: Finding[];
   units: UnitView[];
   failover?: FailoverView;
+}
+
+// Plan read model & revision types (GET /flows/{id}/plan, /plan/units/{unit}, /plan/revisions, POST /flows/{id}/amend).
+
+export interface PlanDraft {
+  blob: string;
+  digest: string;
+  turn: string;
+  step: string;
+  units: number;
+}
+
+export interface PlanChange {
+  blob: string;
+  base_rev: number;
+  by?: string;
+  ops: string;
+  reason?: string;
+}
+
+export interface PlanRow {
+  id: string;
+  item: string;
+  title: string;
+  state: string;
+  phase: string;
+  depth: number;
+  seq: number;
+  weight: number;
+  repo?: string;
+  deps?: string[];
+  fix_of?: string[];
+  fix_for?: string;
+  held?: boolean;
+  parked?: boolean;
+}
+
+export interface FixesUse {
+  used: number;
+  max: number;
+}
+
+export interface PlanView {
+  flow: string;
+  rev: number;
+  draft?: PlanDraft;
+  change?: PlanChange;
+  counts: Record<string, number>;
+  fixes: FixesUse;
+  total: number;
+  units: PlanRow[];
+  next_cursor?: string;
+}
+
+export interface Claim {
+  kind: string;
+  id: string;
+}
+
+export interface PlanUnitView extends PlanRow {
+  body: string;
+  contract?: unknown;
+  inputs?: string[];
+  outputs?: string[];
+  scope?: string[];
+  claims?: Claim[];
+  rev: number;
+  satisfies?: boolean;
+  dropped?: string;
+  dependents?: string[];
+  progress?: UnitView;
+}
+
+export interface PlanRevision {
+  seq: number;
+  at: string;
+  type: string;
+  by: string;
+  reason?: string;
+  payload: {
+    rev?: number;
+    base_rev?: number;
+    via?: string;
+    by?: string;
+    ops?: string;
+    units?: number;
+    edges?: number;
+    delta_blob?: string;
+    decision?: number;
+    reason?: string;
+    handled?: string[];
+  };
+}
+
+export type PlanOp =
+  | {
+      op: "add_unit";
+      id: string;
+      title: string;
+      brief: string;
+      purpose: "scope" | "fix";
+      repo?: string;
+      deps?: string[];
+      inputs?: string[];
+      outputs?: string[];
+      scope?: string[];
+      claims?: Claim[];
+      contract?: Record<string, unknown>;
+      held?: boolean;
+      fix_of?: string[];
+    }
+  | { op: "add_dep"; from: string; to: string }
+  | { op: "abandon_unit"; unit: string; satisfies_dependents?: boolean }
+  | { op: "hold_unit"; unit: string; held: boolean };
+
+// Turn obligations read model (GET /turns/{id}/obligations).
+
+export interface DerivedObligation {
+  id: string;
+  text?: string;
+  category: string;
+  source?: string;
+}
+
+export interface ObligationsRef {
+  blob: string;
+  count: number;
+  digest: string;
+  truncated?: number;
+  unresolved?: string[];
+  invalid?: string[];
+}
+
+export interface ObligationAnswer {
+  id: string;
+  status: "pass" | "fail" | "na";
+  locator?: string;
+  note?: string;
+}
+
+export interface ObligationsVerdict {
+  met: boolean;
+  missing: number;
+  failed: number;
+  invalid: number;
+  examples?: string[];
+}
+
+export interface TurnObligationsView {
+  turn: string;
+  flow: string;
+  step: string;
+  ref?: ObligationsRef;
+  obligations: DerivedObligation[];
+  answers?: ObligationAnswer[];
+  verdict?: ObligationsVerdict;
 }

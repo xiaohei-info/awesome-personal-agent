@@ -40,13 +40,15 @@ type PlanRow struct {
 	Repo   string       `json:"repo,omitempty"`
 	Deps   []string     `json:"deps,omitempty"`
 	FixOf  []string     `json:"fix_of,omitempty"`
+	FixFor string       `json:"fix_for,omitempty"`
 	Held   bool         `json:"held,omitempty"`
 	Parked bool         `json:"parked,omitempty"`
 }
 
-// FixesUse is the fix budget use of a plan: its fix units (fix_of set, dropped ones included).
+// FixesUse is the fix budget use of a plan: its fix units (fix_of set, dropped ones included) and the plan-wide cap.
 type FixesUse struct {
 	Used int `json:"used"`
+	Max  int `json:"max"`
 }
 
 // PlanView is GET /flows/{id}/plan: the plan's revision, a draft not yet materialized, a revision waiting for the owner,
@@ -115,7 +117,7 @@ func planRows(tx *store.Tx, flow string) ([]PlanRow, error) {
 	out := make([]PlanRow, len(facts))
 	for i, u := range facts {
 		out[i] = PlanRow{ID: u.ID, Item: u.Item, Title: u.Title, State: u.State, Phase: u.Phase, Depth: laid[i].Depth, Seq: u.Seq,
-			Weight: laid[i].Weight, Repo: u.Repo, Deps: u.Deps, FixOf: u.FixOf, Held: u.Held, Parked: u.Parked}
+			Weight: laid[i].Weight, Repo: u.Repo, Deps: u.Deps, FixOf: u.FixOf, FixFor: u.FixFor, Held: u.Held, Parked: u.Parked}
 	}
 	return out, nil
 }
@@ -149,7 +151,7 @@ func (s *Service) PlanView(tx *store.Tx, id string, f PlanFilter) (PlanView, err
 	if err != nil {
 		return PlanView{}, err
 	}
-	v := PlanView{Flow: id, Counts: map[string]int{}, Units: []PlanRow{}}
+	v := PlanView{Flow: id, Counts: map[string]int{}, Fixes: FixesUse{Max: sp.Budget.fixesMax(0)}, Units: []PlanRow{}}
 	if p := sp.State.Plan; p != nil {
 		v.Rev, v.Draft, v.Change = p.Rev, p.Draft, p.Change
 	}
@@ -166,10 +168,13 @@ func (s *Service) PlanView(tx *store.Tx, id string, f PlanFilter) (PlanView, err
 		}
 		return a.Seq - b.Seq
 	})
+	live := 0
 	for _, r := range rows {
 		v.Counts[r.State]++
 		if len(r.FixOf) > 0 {
 			v.Fixes.Used++
+		} else if r.State != UnitDropped && r.State != UnitSkipped {
+			live++
 		}
 		if (f.State != "" && r.State != f.State) || (f.Repo != "" && r.Repo != f.Repo) {
 			continue
@@ -185,6 +190,7 @@ func (s *Service) PlanView(tx *store.Tx, id string, f PlanFilter) (PlanView, err
 		}
 		v.Units = append(v.Units, r)
 	}
+	v.Fixes.Max = sp.Budget.fixesMax(live)
 	return v, nil
 }
 
