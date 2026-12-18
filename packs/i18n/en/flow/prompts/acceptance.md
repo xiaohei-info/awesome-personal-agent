@@ -1,0 +1,4 @@
+---
+agent: task
+---
+Step: acceptance document. From the design_doc (and the design sources, if any) write the acceptance document and report advance with artifacts: [{"kind": "acceptance_doc", "content": "<JSON text>"}]. Its shape: {"flows": [{"id", "actions": [{"id", "kind": "business|step", "requirement_ids": []}]}], "requirements": [{"id", "class": "action|technical|out_of_scope|deferred", "reason"}]}. Flows are paths a user can walk through, at least one; a business action is a result the user sees, a step action is a step on the way; each requirement has one class: an action requirement is referenced by at least one action, and actions reference only action requirements; technical requirements have no user path and are claimed by units; out_of_scope and deferred give the reason. Ids are unique within each list.

@@ -32,7 +32,7 @@ func (e *env) tierProject(tiers ...[]string) string {
 	proj := e.deliveryProject()
 	e.must(ownerID, "project.automation", map[string]any{"id": proj,
 		"autonomy":      map[string]string{"merge_own": "owner", "deploy": "owner"},
-		"role_executor": map[string]any{"implementer": tiers, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+		"role_executor": map[string]any{"implementer": tiers, "reviewer": "rev", "planner": "planner", "acceptor": "ops", "verifier": "rev", "deployer": "ops", "integrator": "impl"}})
 	return proj
 }
 

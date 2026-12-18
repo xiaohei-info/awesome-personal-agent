@@ -125,7 +125,8 @@ const (
 )
 
 // Gates are the closed set of gate predicates the kernel decides (C.6a); fact_seen takes an event type after the
-// colon, and artifact_valid takes a material kind produced by a step of the playbook.
+// colon, and artifact_valid takes a material kind produced by a step of the playbook; plan_ready holds once the flow has
+// a checked plan draft or a materialized plan (only in a playbook with an expand step).
 const (
 	GateSmallChange     = "small_change"
 	GateFindingsClear   = "findings_clear"
@@ -133,6 +134,7 @@ const (
 	GateHasAssumptions  = "has_assumptions"
 	GateHasRollback     = "has_rollback"
 	GateObligationsMet  = "obligations_met"
+	GatePlanReady       = "plan_ready"
 	GateFactSeen        = "fact_seen:"
 	GateArtifactValid   = "artifact_valid:"
 )
@@ -166,7 +168,7 @@ const (
 // ValidGate reports whether g is one of the kernel's gate predicates.
 func ValidGate(g string) bool {
 	switch g {
-	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback, GateObligationsMet:
+	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback, GateObligationsMet, GatePlanReady:
 		return true
 	}
 	if t, ok := strings.CutPrefix(g, GateFactSeen); ok {
@@ -302,7 +304,8 @@ func findKey(n *yaml.Node, key string) error {
 // 2 on targets exist, 3 every step reachable and done reachable, 4 roles declared, 5 brief templates exist, 6 effects
 // and gates in their enumerations, 8 expand and subflow name existing playbooks without self-reference and nest at
 // most 3 deep, 9 budgets within the kernel caps, 11 artifacts produced, 13 path grammar and source scoping, 14
-// obligations on turn steps with valid static ids, 15 distinct_from names roles of the static nesting tree. Check 7
+// obligations on turn steps with valid static ids, 15 distinct_from names roles of the static nesting tree and
+// plan_ready is only in a playbook with an expand step. Check 7
 // runs on the raw yaml (checkPlaybookModes).
 func checkPlaybooks(p *Pack) error {
 	byID := map[string]*Playbook{}
@@ -406,7 +409,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook, oblScope in
 	}
 	for _, g := range pb.Requires { // 6
 		if !ValidGate(g) {
-			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, fact_seen:<type>, artifact_valid:<kind>)", where, g)
+			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, plan_ready, fact_seen:<type>, artifact_valid:<kind>)", where, g)
 		}
 	}
 	expands := 0
@@ -437,6 +440,12 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook, oblScope in
 		if err := checkStep(p, pb, s, ids, produced, byID, oblScope); err != nil {
 			return fmt.Errorf("%s.steps.%s: %w", where, s.ID, err)
 		}
+		if !oblScope.AllowPlan && (s.Gate == GatePlanReady || slices.Contains(s.Pass, GatePlanReady)) { // 15
+			return fmt.Errorf("%s.steps.%s: plan_ready is only for a playbook with an expand step", where, s.ID)
+		}
+	}
+	if !oblScope.AllowPlan && slices.Contains(pb.Requires, GatePlanReady) { // 15
+		return fmt.Errorf("%s.requires: plan_ready is only for a playbook with an expand step", where)
 	}
 	for _, g := range pb.Requires { // 11, 14
 		if k, ok := strings.CutPrefix(g, GateArtifactValid); ok && !produced[k] {
@@ -591,7 +600,7 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 		}
 	case StepKindGate:
 		if !ValidGate(s.Gate) {
-			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, fact_seen:<type>, artifact_valid:<kind>)", s.Gate)
+			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, obligations_met, plan_ready, fact_seen:<type>, artifact_valid:<kind>)", s.Gate)
 		}
 		if k, ok := strings.CutPrefix(s.Gate, GateArtifactValid); ok && !produced[k] { // 11
 			return fmt.Errorf("gate: artifact_valid:%s is not produced by any step of this playbook", k)

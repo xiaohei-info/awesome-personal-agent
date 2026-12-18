@@ -2,6 +2,7 @@ package packs
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +67,7 @@ func TestPlaybookLoadChecks(t *testing.T) {
 		{"8 referenced playbook exists", one("      - {id: a, subflow: elsewhere}\n"), "is not in this pack"},
 		{"8 no self reference", one("      - {id: a, subflow: p}\n"), "refers to itself"},
 		{"9 budget within caps", "  - id: p\n    roles: {r: {default_runner: task}}\n    budget: {max_turns: 101}\n    steps:\n      - {id: a, role: r, brief: review}\n", "kernel cap"},
+		{"15 plan_ready only with an expand step", one("      - {id: a, role: r, brief: review, pass: [plan_ready]}\n"), "only for a playbook with an expand step"},
 		{"9 parallel within caps", "  - id: p\n    steps:\n      - {id: a, expand: {unit: q, max_parallel: 9}}\n  - id: q\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: b, role: r, brief: review}\n", "kernel cap"},
 	}
 	for _, c := range cases {
@@ -116,14 +118,16 @@ func TestPlaybookDistinctFrom(t *testing.T) {
 	}
 }
 
-// The built-in flow pack's playbooks (and their English overlay) pass every load check.
+// The built-in flow pack's playbooks (and their English overlay) pass every load check, and the English overlay differs
+// from the original only in its texts.
 func TestBuiltinPlaybooksLoad(t *testing.T) {
+	var zh *Pack
 	for _, lang := range []string{"zh", "en"} {
-		p, _, err := parsePack(packs.For(lang), "flow", func(json.RawMessage) error { return nil })
+		p, _, err := parsePack(packs.For(lang), "flow", func(raw json.RawMessage) error { _, err := jsonschema.Parse(raw); return err })
 		if err != nil {
 			t.Fatalf("%s: %v", lang, err)
 		}
-		for _, id := range []string{"pr-review", "change-delivery", "plan-units", "unit-delivery", "release"} {
+		for _, id := range []string{"pr-review", "change-delivery", "design-plan", "doc-plan", "plan-units", "unit-delivery", "release"} {
 			if _, ok := p.Playbook(id); !ok {
 				t.Errorf("%s: playbook %s missing", lang, id)
 			}
@@ -131,13 +135,69 @@ func TestBuiltinPlaybooksLoad(t *testing.T) {
 		if !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == "review_focus" && m.WritePolicy == "proposed" }) {
 			t.Errorf("%s: material kind review_focus is not declared", lang)
 		}
+		for _, k := range []string{"design_doc", "acceptance_doc", "unit_contract", "acceptance_report"} {
+			if m, ok := p.MaterialKind(k); !ok || m.Schema == nil || m.Format == "" {
+				t.Errorf("%s: artifact kind %s lacks a format and schema", lang, k)
+			}
+		}
 		if s, _, _ := mustPlaybook(t, p, "change-delivery").Step("implement"); !slices.Contains(s.Pass, GateHasAssumptions) || !slices.Contains(s.Pass, GateHasRollback) {
 			t.Errorf("%s: change-delivery.implement lacks the delivery note gates: %v", lang, s.Pass)
 		}
-		want := []string{"acceptor", "deployer", "implementer", "planner", "responder", "reviewer", "reviewer_light", "verifier"}
+		// doc-plan is design-plan with intake in place of design and design_review, written out step by step.
+		dp, dc := mustPlaybook(t, p, "design-plan"), mustPlaybook(t, p, "doc-plan")
+		if !reflect.DeepEqual(dp.Steps[3:], dc.Steps[2:]) || !reflect.DeepEqual(dp.Roles, dc.Roles) {
+			t.Errorf("%s: doc-plan differs from design-plan from decompose on", lang)
+		}
+		want := []string{"acceptor", "deployer", "implementer", "integrator", "plan_reviewer", "planner", "responder", "reviewer", "reviewer_light", "verifier"}
 		if got := PlaybookRoles([]*Pack{p}); !slices.Equal(got, want) {
 			t.Errorf("%s: roles %v, want %v", lang, got, want)
 		}
+		if len(p.AutomationPresets) == 0 {
+			t.Errorf("%s: no automation presets", lang)
+		}
+		// Only the texts are translated: blank them and the overlay equals the original.
+		for i := range p.MaterialKinds {
+			p.MaterialKinds[i].Title = ""
+		}
+		for i := range p.AutomationPresets {
+			p.AutomationPresets[i].Title, p.AutomationPresets[i].Note = "", ""
+		}
+		for _, pb := range p.Playbooks {
+			for _, s := range pb.Steps {
+				if s.Obligations != nil {
+					st := slices.Clone(s.Obligations.Static) // static lists are shared through yaml aliases
+					for j := range st {
+						st[j].Text = ""
+					}
+					s.Obligations.Static = st
+				}
+			}
+		}
+		if zh == nil {
+			zh = p
+		} else if !reflect.DeepEqual(zh.MaterialKinds, p.MaterialKinds) || !reflect.DeepEqual(zh.Playbooks, p.Playbooks) || !reflect.DeepEqual(zh.AutomationPresets, p.AutomationPresets) {
+			t.Errorf("the english flow pack differs from the original beyond its texts")
+		}
+	}
+}
+
+// automation_presets name roles of the pack's playbooks with non-empty executor pools.
+func TestAutomationPresets(t *testing.T) {
+	pack := func(presets string) string { return pbPack(goodPlaybook) + "automation_presets:\n" + presets }
+	if got := validate(t, pack("  - {id: ci, title: CI, role_executor: {reviewer: [verify-ci]}, note: hint}\n"), briefs); got != "" {
+		t.Fatalf("valid preset rejected: %s", got)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"unknown role", "  - {id: ci, title: CI, role_executor: {ghost: [x]}}\n", "is not declared by a playbook"},
+		{"empty pool", "  - {id: ci, title: CI, role_executor: {reviewer: []}}\n", "non-empty list"},
+		{"no title", "  - {id: ci, role_executor: {reviewer: [x]}}\n", "title and role_executor"},
+		{"duplicate id", "  - {id: ci, title: A, role_executor: {reviewer: [x]}}\n  - {id: ci, title: B, role_executor: {reviewer: [x]}}\n", "must be unique"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := validate(t, pack(c.body), briefs); !strings.Contains(got, c.want) {
+				t.Errorf("error %q, want it to contain %q", got, c.want)
+			}
+		})
 	}
 }
 

@@ -176,14 +176,14 @@ func TestAmendLedger(t *testing.T) {
 	e.startPlaybook(y, "plan-units")
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}})})
 	add := func(id string) map[string]any {
-		return map[string]any{"op": OpAddUnit, "id": id, "title": id, "brief": "the " + id, "purpose": PurposeScope, "deps": []string{"u1"}}
+		return map[string]any{"op": OpAddUnit, "contract": testContract, "id": id, "title": id, "brief": "the " + id, "purpose": PurposeScope, "deps": []string{"u1"}}
 	}
 	var out struct {
 		Routed, Question string
 		Rev              int
 		Via              string
 	}
-	_ = json.Unmarshal(e.must(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "id": "u3", "title": "ui",
+	_ = json.Unmarshal(e.must(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "contract": testContract, "id": "u3", "title": "ui",
 		"brief": "the ui", "purpose": PurposeScope}}, "reason": "the ui was missed"}), &out)
 	e.sync()
 	it := e.item(y)
@@ -269,9 +269,9 @@ func TestAmendNewUnitsUpstreamFirst(t *testing.T) {
 	e.startPlaybook(y, "plan-units")
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "root"}})})
 	scope := func(id string, deps ...string) map[string]any {
-		return map[string]any{"op": OpAddUnit, "id": id, "title": id, "purpose": PurposeScope, "deps": deps}
+		return map[string]any{"op": OpAddUnit, "contract": testContract, "id": id, "title": id, "purpose": PurposeScope, "deps": deps}
 	}
-	if _, err := e.do(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "id": "ux", "title": "x",
+	if _, err := e.do(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "contract": testContract, "id": "ux", "title": "x",
 		"purpose": PurposeScope, "repo": "github.com/elsewhere/not-in-project"}}}); reasonOf(err) != ReasonAmendInvalid || !strings.Contains(err.Error(), "plan_invalid:repo") {
 		t.Fatalf("a repo the project does not have: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestAbandonSkippedUnit(t *testing.T) {
 		t.Fatalf("u2 %+v, want skipped", u2)
 	}
 	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 2, "ops": []any{map[string]any{"op": OpAbandon, "unit": "u2", "satisfies_dependents": true},
-		map[string]any{"op": OpAddUnit, "id": "u4", "title": "u4", "purpose": PurposeScope, "deps": []string{"u2"}}}})
+		map[string]any{"op": OpAddUnit, "contract": testContract, "id": "u4", "title": "u4", "purpose": PurposeScope, "deps": []string{"u2"}}}})
 	e.sync()
 	u2, u4 := e.unit(y, "u2"), e.unit(y, "u4")
 	if spec, _ := unitSpecOf(e.item(u2.Item)); u2.State != UnitDropped || !u2.Satisfies || spec.Dropped != DroppedAbandoned || u4.State != UnitRunning {
@@ -332,7 +332,7 @@ func TestApplyDeltaReplayedDep(t *testing.T) {
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "u1"}, {ID: "u2", Title: "u2", Deps: []string{"u1"}}})})
 	dep := PlanOp{Op: OpAddDep, From: "u3", To: "u2"}
 	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{
-		map[string]any{"op": OpAddUnit, "id": "u3", "title": "u3", "purpose": PurposeScope}, dep}})
+		map[string]any{"op": OpAddUnit, "contract": testContract, "id": "u3", "title": "u3", "purpose": PurposeScope}, dep}})
 	e.sync()
 	after := e.units(y)
 	if err := e.x.Register(command.Spec{Name: "test.apply_delta", Action: authz.ActionEditAnyItem, Group: authz.GroupOrganize,
@@ -391,7 +391,7 @@ func TestPlanChangeGuarantee(t *testing.T) {
 	y := e.projectItem(proj, "missed step")
 	e.startPlaybook(y, "plan-units")
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "running"}})})
-	e.must(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "id": "u2", "title": "u2", "purpose": PurposeScope}}})
+	e.must(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{map[string]any{"op": OpAddUnit, "contract": testContract, "id": "u2", "title": "u2", "purpose": PurposeScope}}})
 	e.update(func(tx *store.Tx) error { // Sync moved past the revision without stepping the flow
 		head, err := eventlog.Head(tx)
 		if err != nil {
@@ -427,7 +427,7 @@ func TestAmendPastExpand(t *testing.T) {
 		t.Fatalf("step %s", st.Step)
 	}
 	if _, err := e.do(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{
-		map[string]any{"op": OpAddUnit, "id": "u2", "title": "late", "purpose": PurposeScope}}}); exitOf(err) != domain.ExitConflict {
+		map[string]any{"op": OpAddUnit, "contract": testContract, "id": "u2", "title": "late", "purpose": PurposeScope}}}); exitOf(err) != domain.ExitConflict {
 		t.Fatalf("a revision past the expand step: %v", err)
 	}
 	if len(e.units(y)) != 1 || e.spec(y).State.Plan.Rev != 1 {

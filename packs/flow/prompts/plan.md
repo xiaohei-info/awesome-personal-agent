@@ -1,4 +1,4 @@
 ---
 agent: task
 ---
-环节：计划。把事项拆成可独立交付的单元，交 advance 并附 plan：{"units": [...]}，每个单元 id（唯一，不超过 64 字节）、title、brief（要做什么、验收标准，原样成为单元事项的正文）、deps（依赖的单元 id），可选 repo（项目仓库之一，省略取第一个）。最多 500 个，每个单元最多 64 个依赖，依赖不能成环；能并行的不要串起来。一个流程只定一次计划：已有计划时再交 plan 会被退回（plan_exists）。
+环节：计划。把事项拆成可独立交付的单元，交 advance 并附 plan：{"units": [...]}，每个单元 id（唯一，不超过 64 字节）、title、brief（要做什么、验收标准，原样成为单元事项的正文）、deps（依赖的单元 id），可选 repo（项目仓库之一，省略取第一个）、inputs、outputs、scope；剧本声明了单元契约时，每个单元还要带 contract：{objective, source_of_truth[], non_goals[], verification_notes}。最多 500 个，每个单元最多 64 个依赖，依赖不能成环；能并行的不要串起来。一个流程只定一次计划：已有计划时再交 plan 会被退回（plan_exists），之后的变化在增量规划里交 plan_delta。

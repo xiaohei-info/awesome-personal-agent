@@ -163,7 +163,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 流程 / 流程事项 | flow / flow item | any item that carries `spec.flow`; not "workflow" (no workflow engine, main document §2.2) |
 | 推进器 | the flow engine | `kernel/proactive/flow`, part of Proactive; replaces goal follow-up |
 | 驱动方式 剧本驱动 / 协调者驱动 | driver: playbook-driven / coordinator-driven | `driver: playbook` / `driver: coordinator` |
-| 剧本 | playbook | pack field `playbooks`; built-in `pr-review`, `change-delivery`, `plan-units`, `unit-delivery`, `release` |
+| 剧本 | playbook | pack field `playbooks`; built-in `pr-review`, `change-delivery`, `design-plan`, `doc-plan`, `plan-units`, `unit-delivery`, `release` |
 | 环节 | step | turn step, gate step, wait step, expand step, subflow step |
 | 回合 | turn | kind `flow_turn`, a child item of the flow |
 | 回合结论 | turn conclusion | `advance`, `again`, `done`, `wait`, `decide`, `fail` |

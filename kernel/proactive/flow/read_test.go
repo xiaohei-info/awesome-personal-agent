@@ -48,7 +48,7 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 		Verification: "go test ./kernel/proactive/flow/...",
 	})
 	e.play(u1Item, "review", Result{Conclusion: ResAdvance})
-	e.play(u1Item, "integrate", Result{Conclusion: ResAdvance})
+	e.play(u1Item, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 
 	u2Item := e.units(multi)[1].Item
 	if u2Item == "" {
@@ -153,9 +153,8 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 
 	// Show top-level Blockers must ignore stale Review from an earlier generation (N3).
 	reviewFlow := e.projectItem(proj, "Top-level review flow")
-	e.startPlaybook(reviewFlow, "unit-delivery")
-	e.play(reviewFlow, "implement", Result{Conclusion: ResAdvance})
-	e.play(reviewFlow, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.startPlaybook(reviewFlow, "change-delivery")
+	e.play(reviewFlow, "implement", Result{Conclusion: ResAdvance, Change: bigChange, Verification: "ok"})
 	e.play(reviewFlow, "review", Result{
 		Conclusion: ResAgain,
 		Summary:    "needs fix",

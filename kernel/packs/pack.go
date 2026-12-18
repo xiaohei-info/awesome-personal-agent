@@ -39,6 +39,8 @@ type Pack struct {
 	EventRules     []EventRule      `yaml:"event_rules"`
 	// Playbooks are the closed step graphs the flow engine drives (C.6a, W29); data only.
 	Playbooks []Playbook `yaml:"playbooks"`
+	// AutomationPresets are role pools a project page may prefill (C.2); data only, applied by nothing in the kernel.
+	AutomationPresets []AutomationPreset `yaml:"automation_presets"`
 
 	Prompts   map[string]Prompt `yaml:"-"` // 键是文件名去掉 .md
 	Views     map[string]View   `yaml:"-"` // 键是文件名去掉 .yaml
@@ -71,6 +73,16 @@ type MaterialKind struct {
 	Format      string         `yaml:"format,omitempty" json:"format,omitempty"`
 	Schema      map[string]any `yaml:"schema,omitempty" json:"schema,omitempty"`
 	Checks      []string       `yaml:"checks,omitempty" json:"checks,omitempty"`
+}
+
+// AutomationPreset is a named set of role pools for the playbooks of the pack (C.2): a form on the Web may prefill a
+// project's role_executor with it, written as a draft through project.automation.propose for the owner to confirm.
+// Note is a hint shown with it (for example a permission card the mapped executor needs).
+type AutomationPreset struct {
+	ID           string              `yaml:"id" json:"id"`
+	Title        string              `yaml:"title" json:"title"`
+	RoleExecutor map[string][]string `yaml:"role_executor" json:"role_executor"`
+	Note         string              `yaml:"note,omitempty" json:"note,omitempty"`
 }
 
 // MaterialKind returns the pack's material kind declaration with name.
@@ -669,10 +681,39 @@ func finishAll(p *Pack, files map[string][]byte, names []string, checkSchema fun
 	if err := checkPlaybooks(p); err != nil {
 		return nil, err
 	}
+	if err := checkPresets(p); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
 // checkReminderRule 校验提醒类规则的专属字段（C.4、C.11）。
+// checkPresets checks automation_presets: unique ids, a title, and pools of executor ids for roles the pack's playbooks
+// declare.
+func checkPresets(p *Pack) error {
+	roles := PlaybookRoles([]*Pack{p})
+	seen := map[string]bool{}
+	for _, ps := range p.AutomationPresets {
+		where := "automation_presets." + ps.ID
+		if !packName.MatchString(ps.ID) || seen[ps.ID] {
+			return fmt.Errorf("automation_presets: id %q must be unique lowercase letters, digits and dashes", ps.ID)
+		}
+		seen[ps.ID] = true
+		if strings.TrimSpace(ps.Title) == "" || len(ps.RoleExecutor) == 0 {
+			return fmt.Errorf("%s: title and role_executor are required", where)
+		}
+		for role, pool := range ps.RoleExecutor {
+			if !slices.Contains(roles, role) {
+				return fmt.Errorf("%s.role_executor: role %q is not declared by a playbook of this pack", where, role)
+			}
+			if len(pool) == 0 || slices.ContainsFunc(pool, func(id string) bool { return id == "" || hasSpaceOrControl(id) }) {
+				return fmt.Errorf("%s.role_executor.%s: a non-empty list of executor ids is required", where, role)
+			}
+		}
+	}
+	return nil
+}
+
 func checkReminderRule(r ClockRule) error {
 	where := "clock_rules." + r.ID
 	reminder := r.Type == "follow_up" || r.Type == "stale"

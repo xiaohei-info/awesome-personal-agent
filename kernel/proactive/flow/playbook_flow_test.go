@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -43,7 +44,7 @@ func (e *env) deliveryProject() string {
 	_ = json.Unmarshal(e.must(ownerID, "project.create", map[string]any{"name": "ledger-app"}), &p)
 	e.must(ownerID, "project.automation", map[string]any{"id": p.ID,
 		"autonomy":      map[string]string{"merge_own": "owner", "deploy": "owner"},
-		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"},
+		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "ops", "verifier": "rev", "deployer": "ops", "integrator": "impl"},
 		"small_change":  map[string]any{"core_paths": []string{"kernel/orders/**", "kernel/risk/**"}}})
 	return p.ID
 }
@@ -85,6 +86,18 @@ func (e *env) play(flow, step string, r Result) Turn {
 	}
 	if step == "implement" && r.Conclusion == ResAdvance && r.Assumptions == nil { // the delivery note the implement step requires
 		r.Assumptions, r.Rollback = []string{"the base branch is green"}, "revert the merge commit"
+	}
+	// On the built-in pack, answer the turn's derived obligations when the test gives none (gate obligations_met).
+	if r.Conclusion == ResAdvance && r.Obligations == nil && strings.HasPrefix(e.spec(flow).Pack, Pack+"@") {
+		if err := e.st.View(context.Background(), func(tx *store.Tx) error {
+			v, err := e.f.TurnObligations(tx, t.ID)
+			for _, o := range v.Obligations {
+				r.Obligations = append(r.Obligations, ObligationAnswer{ID: o.ID, Status: ObligationPass, Locator: "test:" + step})
+			}
+			return err
+		}); err != nil {
+			e.t.Fatal(err)
+		}
 	}
 	// The executor reports from inside its turn's run, as a background caller does: its commands carry the run's chain
 	// depth plus one (§14.9).
@@ -169,7 +182,7 @@ func TestCase2AChangeDelivery(t *testing.T) {
 	x := e.projectItem(proj, "fix the double charge")
 	e.startPlaybook(x, "change-delivery")
 	sp := e.spec(x)
-	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@1.4.1" || sp.Graph == nil {
+	if b := sp.Budget; b.MaxTurns != 20 || b.MaxAgain != 3 || b.MaxIdle != 2 || b.MaxParallel != 3 || sp.Pack != "flow@2.0.0" || sp.Graph == nil {
 		t.Fatalf("budget or pin: %+v %s", b, sp.Pack)
 	}
 	t1 := e.current(x)
@@ -452,7 +465,7 @@ func TestCase2BPlanUnits(t *testing.T) {
 	if p := e.item(u1.Item).Phase; p == domain.PhaseDone || unit("u2").State != UnitPending {
 		t.Fatalf("u1 is done (%s) or u2 started before u1 was merged into the integration branch", p)
 	}
-	e.play(u1.Item, "integrate", Result{Conclusion: ResAdvance})
+	e.play(u1.Item, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 	if p := e.item(u1.Item).Phase; p != domain.PhaseDone {
 		t.Fatalf("u1 phase %s", p)
 	}
@@ -476,7 +489,7 @@ func TestCase2BPlanUnits(t *testing.T) {
 	e.play(u2.Item, "implement", Result{Conclusion: ResAdvance})
 	e.play(u2.Item, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u2.Item, "review", Result{Conclusion: ResAdvance})
-	e.play(u2.Item, "integrate", Result{Conclusion: ResAdvance})
+	e.play(u2.Item, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 	// The owner ends u3: every unit has an outcome; the acceptance turn summarizes them.
 	e.must(ownerID, "decision.answer", map[string]any{"id": u3.Item, "choice": "end"})
 	e.sync()
@@ -494,7 +507,7 @@ func TestCase2BPlanUnits(t *testing.T) {
 	}
 	e.must(ownerID, "decision.answer", map[string]any{"id": y, "choice": "yes"})
 	e.sync()
-	e.play(y, "merge", Result{Conclusion: ResAdvance})
+	e.play(y, "merge", Result{Conclusion: ResAdvance, Verification: "merged"})
 	if w := e.spec(y).State.Wait; w == nil || w.Kind != WaitTrain {
 		t.Fatalf("not on the train: %+v", w)
 	}
@@ -542,7 +555,7 @@ func TestUnitsStartFromIntegrationBranch(t *testing.T) {
 	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u1, "review", Result{Conclusion: ResAdvance})
-	e.play(u1, "integrate", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 	for _, u := range e.units(y) {
 		if u.ID == "u2" {
 			u2 = u.Item
@@ -607,7 +620,7 @@ func TestIntegrationFlowsDoNotEndBeforeTheMerge(t *testing.T) {
 	e.play(u2, "implement", Result{Conclusion: ResAdvance})
 	e.play(u2, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u2, "review", Result{Conclusion: ResAdvance})
-	e.play(u2, "integrate", Result{Conclusion: ResAdvance})
+	e.play(u2, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 	e.play(y, "accept", Result{Conclusion: ResDone, Verification: "integration ok"})
 	if e.item(y).Phase == domain.PhaseDone || e.spec(y).State.Turn == nil && e.item(y).Ask == nil {
 		t.Fatalf("accept reported done: flow phase %s, state %+v", e.item(y).Phase, e.spec(y).State)
@@ -619,7 +632,7 @@ func TestIntegrationFlowsDoNotEndBeforeTheMerge(t *testing.T) {
 func TestIntegrationMergeIntoDefaultBranchIsMergeOwn(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner"},
-		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev"}})
+		"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "ops", "verifier": "rev", "integrator": "impl"}})
 	y := e.projectItem(proj, "orders v2")
 	e.startPlaybook(y, "plan-units")
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}})})
@@ -627,7 +640,7 @@ func TestIntegrationMergeIntoDefaultBranchIsMergeOwn(t *testing.T) {
 	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(u1, "review", Result{Conclusion: ResAdvance})
-	e.play(u1, "integrate", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 	e.play(y, "accept", Result{Conclusion: ResAdvance, Verification: "integration ok"})
 	if c := e.current(y); c.Step != "merge" {
 		t.Fatalf("flow on %q, want merge", c.Step)
@@ -675,7 +688,7 @@ func (e *env) finishUnit(unit string) {
 	e.play(unit, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(unit, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
 	e.play(unit, "review", Result{Conclusion: ResAdvance})
-	e.play(unit, "integrate", Result{Conclusion: ResAdvance})
+	e.play(unit, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
 }
 
 func (e *env) unitItem(flow, id string) string {
@@ -720,7 +733,7 @@ func TestIntegrationMergeWithForeignUnitStaysMergeExternal(t *testing.T) {
 			e, proj := deliveryEnv(t)
 			e.f.o.OwnerOf = func(_ *store.Tx, ev domain.SourceEvent) bool { return ev.SenderVerified && ev.Sender == "me" }
 			e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner"},
-				"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev"}})
+				"role_executor": map[string]string{"implementer": "impl", "reviewer": "rev", "planner": "planner", "acceptor": "ops", "verifier": "rev", "integrator": "impl"}})
 			y := e.projectItem(proj, "orders v2")
 			c.parent(e, y)
 			e.startPlaybook(y, "plan-units")

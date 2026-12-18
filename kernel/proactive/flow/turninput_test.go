@@ -48,7 +48,7 @@ func TestTurnInput(t *testing.T) {
 		t.Fatalf("planning turn: repo %q input %s", start.Repo, start.TurnInput)
 	}
 	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{
-		{ID: "u1", Title: "schema", Repo: repoB, Outputs: []string{"orders.schema"}, Scope: []string{"db.orders"}, Contract: json.RawMessage(`{"tables":["orders"]}`)},
+		{ID: "u1", Title: "schema", Repo: repoB, Outputs: []string{"orders.schema"}, Scope: []string{"db.orders"}, Contract: json.RawMessage(`{"objective":"orders table","source_of_truth":[],"non_goals":[],"verification_notes":"v"}`)},
 		{ID: "u2", Title: "api", Repo: repoA},
 		{ID: "u3", Title: "ui", Repo: repoC},
 		{ID: "u4", Title: "docs", Repo: repoB},
