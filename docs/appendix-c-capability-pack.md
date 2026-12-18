@@ -43,6 +43,8 @@ kinds:
 
 Registration means validation; unregistered kinds are stored and read as they are.
 
+Every JSON Schema in a pack (`spec_schema`, `instance_params`) is limited to one subset, checked at load: `type`, `enum`, `required`, `properties`, boolean `additionalProperties`, `items`, `minimum`, `maximum`, `minItems`, `maxItems`, `maxLength` (counted in characters), and the annotations `$schema`, `title`, `description`. Any other keyword (such as `pattern`, `$ref`, `oneOf`) makes the pack fail to load. A violation is reported as `{path, keyword, reason}`, for example `spec.tags[1]`, `maxLength`.
+
 ## C.4 clock_rules
 
 | Field | Meaning |

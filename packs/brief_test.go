@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	kpacks "github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/packs"
 )
@@ -30,7 +31,7 @@ func TestBuiltinBriefScheduleDaysBounds(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"schedule":"24h","schedule_days":`+days+`}`), &v); err != nil {
 			t.Fatal(err)
 		}
-		return items.ValidateAgainst(p.InstanceParams, v)
+		return jsonschema.Validate(p.InstanceParams, v, "params")
 	}
 	for _, bad := range []string{"0", "15", "-1", `"3"`} {
 		if check(bad) == nil {
