@@ -1,0 +1,210 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+)
+
+// The merged subcommand checks, read-only, that the source branch head is in the target branch of every repository
+// of the turn: by ancestry, or by the squash trailers APA-Merged-Branch and APA-Merged-Head. A unit turn checks
+// apa/<item> → the integration branch; a parent flow turn checks the integration branch → each repository's default
+// branch. Not merged yet is pending: the step waits for the merge.
+
+type mergePair struct{ repo, src, dst string }
+
+func mergePairs(in Input) ([]mergePair, error) {
+	if in.Unit != nil {
+		repo := in.Unit.Repo
+		if repo == "" {
+			repo = in.Repo
+		}
+		dst := in.Integration
+		if dst == "" {
+			dst = in.BaseBranch
+		}
+		if repo == "" || in.Item == "" {
+			return nil, usageErr("merged needs the unit's repo and item in the turn input")
+		}
+		return []mergePair{{repo, in.branch(), dst}}, nil
+	}
+	if in.Integration == "" {
+		return nil, usageErr("merged on a flow turn needs integration in the turn input")
+	}
+	repos := in.Repos
+	if len(repos) == 0 && in.Repo != "" {
+		repos = []string{in.Repo}
+	}
+	if len(repos) == 0 {
+		return nil, usageErr("merged needs repos in the turn input")
+	}
+	var ps []mergePair
+	for _, r := range repos {
+		ps = append(ps, mergePair{r, in.Integration, ""}) // "" = the default branch
+	}
+	return ps, nil
+}
+
+var reKeyUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// mirror returns an up-to-date bare mirror of repo's branches under the plugin directory, locked while in use.
+func mirror(repo string) (dir string, unlock func(), err error) {
+	sum := sha256.Sum256([]byte(repo))
+	name := reKeyUnsafe.ReplaceAllString(strings.TrimSuffix(filepath.Base(repo), ".git"), "_") + "-" + hex.EncodeToString(sum[:])[:8]
+	root := filepath.Join(pluginDir(), "mirrors")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", nil, err
+	}
+	dir = filepath.Join(root, name+".git")
+	if unlock, err = lockFile(dir + ".lock"); err != nil {
+		return "", nil, err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		_ = os.RemoveAll(dir)
+		err = fetchErr(cloneCmd(repo, dir).CombinedOutput())
+	} else {
+		_, err = git(dir, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*")
+		if err != nil {
+			err = fetchErr([]byte(err.Error()), err)
+		}
+	}
+	if err != nil {
+		unlock()
+		return "", nil, err
+	}
+	return dir, unlock, nil
+}
+
+var reNetwork = regexp.MustCompile(`(?i)could not resolve|connection (refused|reset|timed out)|timed out|network is unreachable|unable to access|early eof`)
+
+func cloneCmd(repo, dir string) *exec.Cmd {
+	cmd := exec.Command("git", "clone", "--quiet", "--bare", "--", repo, dir)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	return cmd
+}
+
+// lockFile takes an exclusive flock on path, waiting for it.
+func lockFile(path string) (unlock func(), err error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); lock.Close() }, nil
+}
+
+// fetchErr classifies a failed clone or fetch: network trouble is unreachable, anything else cannot be verified.
+func fetchErr(out []byte, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := clip(strings.TrimSpace(string(out)), 500)
+	if reNetwork.MatchString(msg) {
+		return unreachable("fetch: %s", msg)
+	}
+	return usageErr("fetch: %s", msg)
+}
+
+// mergedBy reports how src is in dst ("ancestor" or "trailer") and the commit that shows it; how is empty when not.
+func mergedBy(dir, srcSHA, src, dst string) (how, commit string, err error) {
+	dstSHA, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+dst+"^{commit}")
+	if dstSHA == "" {
+		return "", "", usageErr("target branch %s not found", dst)
+	}
+	if srcSHA != "" {
+		cmd := exec.Command("git", "-C", dir, "merge-base", "--is-ancestor", srcSHA, dstSHA)
+		err := cmd.Run()
+		var ee *exec.ExitError
+		switch {
+		case err == nil:
+			return "ancestor", dstSHA, nil
+		case !errors.As(err, &ee) || ee.ExitCode() != 1:
+			return "", "", usageErr("merge-base %s %s: %v", src, dst, err)
+		}
+	}
+	grep := "APA-Merged-Head: " + srcSHA
+	if srcSHA == "" { // the source branch is gone: any squash of it counts
+		grep = "APA-Merged-Branch: " + src
+	}
+	out, err := git(dir, "log", "-F", "--grep="+grep, "--format=%H%x1f%(trailers:key=APA-Merged-Branch,valueonly)%x1f%(trailers:key=APA-Merged-Head,valueonly)%x1e", dstSHA)
+	if err != nil {
+		return "", "", usageErr("%v", err)
+	}
+	for _, rec := range strings.Split(out, "\x1e") {
+		f := strings.Split(strings.TrimSpace(rec), "\x1f")
+		if len(f) == 3 && strings.TrimSpace(f[1]) == src && (srcSHA == "" || strings.TrimSpace(f[2]) == srcSHA) {
+			return "trailer", f[0], nil
+		}
+	}
+	return "", "", nil
+}
+
+func runMerged(in Input, o *opts) (Result, error) {
+	pairs, err := mergePairs(in)
+	if err != nil {
+		return Result{}, err
+	}
+	var checks []Check
+	err = poll(in.budget(o.block), o.poll, func() (bool, error) {
+		checks = checks[:0]
+		waiting := false
+		for _, p := range pairs {
+			c, err := mergedCheck(p)
+			if err != nil {
+				return false, err
+			}
+			waiting = waiting || c.State == "pending"
+			checks = append(checks, c)
+		}
+		return waiting, nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	for _, c := range checks {
+		if c.State == "pending" {
+			return pending(in, "not merged yet: "+c.Name, checks), nil
+		}
+	}
+	return pass("merged", "merged in all repositories", checks), nil
+}
+
+func mergedCheck(p mergePair) (Check, error) {
+	dir, unlock, err := mirror(p.repo)
+	if err != nil {
+		return Check{}, err
+	}
+	defer unlock()
+	dst := p.dst
+	if dst == "" {
+		ref, err := git(dir, "symbolic-ref", "--short", "HEAD")
+		if err != nil {
+			return Check{}, usageErr("default branch of %s: %v", p.repo, err)
+		}
+		dst = ref
+	}
+	srcSHA, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+p.src+"^{commit}")
+	how, commit, err := mergedBy(dir, srcSHA, p.src, dst)
+	if err != nil {
+		return Check{}, err
+	}
+	c := Check{Name: p.repo + " " + p.src + "→" + dst, Head: srcSHA}
+	switch {
+	case how != "":
+		c.State, c.Note = "pass", "how="+how+" commit="+commit
+	case srcSHA == "":
+		return Check{}, usageErr("branch %s not found in %s and no squash of it in %s", p.src, p.repo, dst)
+	default:
+		c.State = "pending"
+	}
+	return c, nil
+}

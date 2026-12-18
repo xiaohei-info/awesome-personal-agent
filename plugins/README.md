@@ -10,6 +10,7 @@ This directory holds the plugins that connect APA to agent harnesses. A plugin i
 | [`hermes/`](hermes/README.md) | Hermes | Full plugin (first harness): the same capabilities through Hermes hooks and the gateway |
 | [`herdr/`](herdr/README.md) | herdr terminals | Executor wrappers only: launch, await, cancel, steer and usage for runs in herdr terminals; no session plugin |
 | [`paseo/`](paseo/README.md) | Paseo agent manager | Executor wrappers only: launch, await (finds the run by label and reads the result from the daemon, so it survives an APA restart), cancel and usage for runs on local or remote Paseo daemons; a reference implementation of the external-agent-manager declaration |
+| [`apa-verify/`](apa-verify/README.md) | None (deterministic executor) | Not a harness plugin: one program that flow steps run through ordinary declarations with `headless.report: stdout` to check CI (`ci`), run a check script (`run`), probe a service (`probe`) or confirm a merge (`merged`), returning pass, fail or pending as a turn result; `declare` writes the declarations |
 
 ## Where to start
 
