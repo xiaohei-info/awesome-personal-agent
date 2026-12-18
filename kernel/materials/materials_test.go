@@ -41,8 +41,8 @@ func (e *env) setTier(t *testing.T, agent string, tier policy.Card) {
 // pending 由本人建一份材料，再由档位只整理的 worker 改一次：改已有材料留待确认，返回那条待确认修订。
 func (e *env) pending(t *testing.T, kind string) (base, rev Result) {
 	t.Helper()
-	base = e.must(t, owner, "", "material.commit", commitIn{Project: e.prj, Kind: kind, Title: "方案", Content: "v1", Reason: "初版"})
-	rev = e.must(t, worker, "", "material.commit", commitIn{ID: base.Material, Content: "v2", Reason: "改", BasedOn: base.Revision})
+	base = e.must(t, owner, "", "material.commit", CommitIn{Project: e.prj, Kind: kind, Title: "方案", Content: "v1", Reason: "初版"})
+	rev = e.must(t, worker, "", "material.commit", CommitIn{ID: base.Material, Content: "v2", Reason: "改", BasedOn: base.Revision})
 	return base, rev
 }
 
@@ -157,7 +157,7 @@ func (e *env) show(t *testing.T, id, rev string) (Material, Revision) {
 }
 
 func (e *env) newNote(t *testing.T, content string) Result {
-	return e.must(t, worker, "", "material.commit", commitIn{Project: e.prj, Kind: "minutes", Title: "周会", Content: content, Reason: "周会"})
+	return e.must(t, worker, "", "material.commit", CommitIn{Project: e.prj, Kind: "minutes", Title: "周会", Content: content, Reason: "周会"})
 }
 
 // flow-material-owned / ACT-MAT-01：纪要类直接生效，actor 为 agent，事件流有 material.revised。
@@ -179,11 +179,11 @@ func TestDirectKindBecomesCurrentWithAgentActor(t *testing.T) {
 // ACT-MAT-02：新建材料直接生效；档位只整理的 Agent 改已有材料进入确认，不成为 current。
 func TestProposedKindQueuesForConfirmation(t *testing.T) {
 	e := setup(t)
-	first := e.must(t, worker, "", "material.commit", commitIn{Project: e.prj, Kind: "design", Title: "方案", Content: "v1", Reason: "初版"})
+	first := e.must(t, worker, "", "material.commit", CommitIn{Project: e.prj, Kind: "design", Title: "方案", Content: "v1", Reason: "初版"})
 	if first.State != StateCurrent {
 		t.Fatalf("new material: state %s", first.State)
 	}
-	r := e.must(t, worker, "", "material.commit", commitIn{ID: first.Material, Content: "v2", Reason: "改", BasedOn: first.Revision})
+	r := e.must(t, worker, "", "material.commit", CommitIn{ID: first.Material, Content: "v2", Reason: "改", BasedOn: first.Revision})
 	if r.State != StateProposed {
 		t.Fatalf("edit: state %s", r.State)
 	}
@@ -200,7 +200,7 @@ func TestProposedKindQueuesForConfirmation(t *testing.T) {
 	}
 	// 放开二档后，同一个 Agent 的改动直接生效。
 	e.setTier(t, "agent_wrk", policy.DefaultCard().With(policy.GroupDecide))
-	if d := e.must(t, worker, "", "material.commit", commitIn{ID: first.Material, Content: "v3", Reason: "再改", BasedOn: first.Revision}); d.State != StateCurrent {
+	if d := e.must(t, worker, "", "material.commit", CommitIn{ID: first.Material, Content: "v3", Reason: "再改", BasedOn: first.Revision}); d.State != StateCurrent {
 		t.Fatalf("edit with decide tier: state %s", d.State)
 	}
 }
@@ -218,7 +218,7 @@ func TestConfirmSupersedesPreviousAndRejectKeepsContent(t *testing.T) {
 	if old.State != StateSuperseded || old.Content != "v1" {
 		t.Fatalf("old %+v", old)
 	}
-	c := e.must(t, worker, "", "material.commit", commitIn{ID: a.Material, Content: "v3", Reason: "再改", BasedOn: b.Revision})
+	c := e.must(t, worker, "", "material.commit", CommitIn{ID: a.Material, Content: "v3", Reason: "再改", BasedOn: b.Revision})
 	e.must(t, owner, "", "revision.reject", rejectIn{ID: c.Revision, Reason: "不对"})
 	m, _ = e.show(t, a.Material, "")
 	_, rej := e.show(t, a.Material, c.Revision)
@@ -238,8 +238,8 @@ func TestRevisionsAreAppendOnlyWithProvenanceAndDiff(t *testing.T) {
 	e := setup(t)
 	r1 := e.newNote(t, "a\nb\nc")
 	e.setTier(t, "agent_wrk", policy.DefaultCard().With(policy.GroupDecide))
-	r2 := e.must(t, worker, "", "material.commit", commitIn{ID: r1.Material, Content: "a\nB\nc", Reason: "二", BasedOn: r1.Revision})
-	r3 := e.must(t, worker, "", "material.commit", commitIn{ID: r1.Material, Content: "a\nB\nc\nd", Reason: "三", BasedOn: r2.Revision})
+	r2 := e.must(t, worker, "", "material.commit", CommitIn{ID: r1.Material, Content: "a\nB\nc", Reason: "二", BasedOn: r1.Revision})
+	r3 := e.must(t, worker, "", "material.commit", CommitIn{ID: r1.Material, Content: "a\nB\nc\nd", Reason: "三", BasedOn: r2.Revision})
 	var h []Revision
 	e.view(t, func(tx *store.Tx) (err error) { h, err = History(tx, r1.Material); return })
 	if len(h) != 3 || h[0].Content != "a\nb\nc" || h[1].BasedOn != r1.Revision || h[2].BasedOn != r2.Revision || h[2].Reason != "三" || h[1].Actor.Principal != "wrk" {
@@ -267,8 +267,8 @@ func TestDirectBaselineMismatchConflicts(t *testing.T) {
 	e := setup(t)
 	r1 := e.newNote(t, "v1")
 	e.setTier(t, "agent_wrk", policy.DefaultCard().With(policy.GroupDecide))
-	e.must(t, worker, "", "material.commit", commitIn{ID: r1.Material, Content: "v2", Reason: "一", BasedOn: r1.Revision})
-	_, err := e.do(worker, "", "material.commit", commitIn{ID: r1.Material, Content: "v2'", Reason: "二", BasedOn: r1.Revision})
+	e.must(t, worker, "", "material.commit", CommitIn{ID: r1.Material, Content: "v2", Reason: "一", BasedOn: r1.Revision})
+	_, err := e.do(worker, "", "material.commit", CommitIn{ID: r1.Material, Content: "v2'", Reason: "二", BasedOn: r1.Revision})
 	code(t, err, domain.CodeConflict)
 	if de := err.(*domain.Error); de.ExitCode() != domain.ExitConflict {
 		t.Fatalf("exit %d", de.ExitCode())
@@ -287,9 +287,9 @@ func TestDirectBaselineMismatchConflicts(t *testing.T) {
 // ACT-MAT-06：旧 based_on 的 proposed 修订可入队，确认时提示基线变化，可选仍然采用或基于当前重提。
 func TestProposedStaleBaselineNeedsExplicitChoice(t *testing.T) {
 	e := setup(t)
-	a := e.must(t, worker, "", "material.commit", commitIn{Project: e.prj, Kind: "design", Title: "方案", Content: "v1", Reason: "初版"})
-	stale := e.must(t, worker, "", "material.commit", commitIn{ID: a.Material, Content: "mine", Reason: "旧基线", BasedOn: a.Revision})
-	fresh := e.must(t, worker, "", "material.commit", commitIn{ID: a.Material, Content: "theirs", Reason: "另一份", BasedOn: a.Revision})
+	a := e.must(t, worker, "", "material.commit", CommitIn{Project: e.prj, Kind: "design", Title: "方案", Content: "v1", Reason: "初版"})
+	stale := e.must(t, worker, "", "material.commit", CommitIn{ID: a.Material, Content: "mine", Reason: "旧基线", BasedOn: a.Revision})
+	fresh := e.must(t, worker, "", "material.commit", CommitIn{ID: a.Material, Content: "theirs", Reason: "另一份", BasedOn: a.Revision})
 	e.must(t, owner, "", "revision.confirm", confirmIn{ID: fresh.Revision}) // 当前变为 fresh，stale 的基线过期
 
 	var p []Pending
@@ -313,7 +313,7 @@ func TestProposedStaleBaselineNeedsExplicitChoice(t *testing.T) {
 		t.Fatalf("rebased %+v old %+v", nv, old)
 	}
 	// 仍然采用：把基线过期的提议直接生效。
-	late := e.must(t, worker, "", "material.commit", commitIn{ID: a.Material, Content: "late", Reason: "旧", BasedOn: a.Revision})
+	late := e.must(t, worker, "", "material.commit", CommitIn{ID: a.Material, Content: "late", Reason: "旧", BasedOn: a.Revision})
 	adopt := e.must(t, owner, "", "revision.confirm", confirmIn{ID: late.Revision, OnStale: OnStaleAdopt})
 	if _, cur := e.show(t, a.Material, ""); adopt.State != StateCurrent || cur.Content != "late" {
 		t.Fatalf("adopt %+v %+v", adopt, cur)
@@ -325,7 +325,7 @@ func TestRevertIsWebOnlyAndAppendsRevision(t *testing.T) {
 	e := setup(t)
 	r1 := e.newNote(t, "原文")
 	e.setTier(t, "agent_wrk", policy.DefaultCard().With(policy.GroupDecide))
-	r2 := e.must(t, worker, "", "material.commit", commitIn{ID: r1.Material, Content: "被 agent 改坏", Reason: "改", BasedOn: r1.Revision})
+	r2 := e.must(t, worker, "", "material.commit", CommitIn{ID: r1.Material, Content: "被 agent 改坏", Reason: "改", BasedOn: r1.Revision})
 	in := revertIn{ID: r1.Material, To: r1.Revision, Reason: "回退"}
 	_, err := e.do(delegate, "", "material.revert", in)
 	code(t, err, domain.CodeTierClosed)
@@ -350,9 +350,9 @@ func TestRevertIsWebOnlyAndAppendsRevision(t *testing.T) {
 func TestObserverCannotCommit(t *testing.T) {
 	e := setup(t)
 	r := e.newNote(t, "v1")
-	_, err := e.do(observer, "", "material.commit", commitIn{ID: r.Material, Content: "x", Reason: "x", BasedOn: r.Revision})
+	_, err := e.do(observer, "", "material.commit", CommitIn{ID: r.Material, Content: "x", Reason: "x", BasedOn: r.Revision})
 	code(t, err, domain.CodePermissionDenied)
-	_, err = e.do(observer, "", "material.commit", commitIn{Project: e.prj, Kind: "minutes", Title: "t", Content: "x", Reason: "x"})
+	_, err = e.do(observer, "", "material.commit", CommitIn{Project: e.prj, Kind: "minutes", Title: "t", Content: "x", Reason: "x"})
 	code(t, err, domain.CodePermissionDenied)
 	var ms []Material
 	e.view(t, func(tx *store.Tx) (err error) { ms, err = List(tx, ""); return })
@@ -365,7 +365,7 @@ func TestObserverCannotCommit(t *testing.T) {
 // worker 在钥匙范围外；Web 确认后生效并记 guideline.activated；放开 3a 的 Agent 也能确认。
 func TestGuidelineActivationIsWebOnly(t *testing.T) {
 	e := setup(t)
-	r := e.must(t, delegate, "", "material.commit", commitIn{Project: e.prj, Kind: KindGuideline, Title: "规范", Content: "## 处理规则\n先问", Reason: "初版"})
+	r := e.must(t, delegate, "", "material.commit", CommitIn{Project: e.prj, Kind: KindGuideline, Title: "规范", Content: "## 处理规则\n先问", Reason: "初版"})
 	if r.State != StateProposed {
 		t.Fatalf("state %s", r.State)
 	}
@@ -391,7 +391,7 @@ func TestGuidelineActivationIsWebOnly(t *testing.T) {
 		t.Fatal("no guideline.activated event")
 	}
 	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupDecide, policy.GroupRules))
-	r2 := e.must(t, delegate, "", "material.commit", commitIn{ID: r.Material, Content: "## 处理规则\n先问再做", Reason: "改", BasedOn: r.Revision})
+	r2 := e.must(t, delegate, "", "material.commit", CommitIn{ID: r.Material, Content: "## 处理规则\n先问再做", Reason: "改", BasedOn: r.Revision})
 	if r2.State != StateProposed {
 		t.Fatalf("guideline edit: state %s", r2.State)
 	}
@@ -426,7 +426,7 @@ func TestHostedMaterialCannotBeCommitted(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.do(worker, "", "material.commit", commitIn{ID: "mat_hosted", Content: "x", Reason: "x"})
+	_, err := e.do(worker, "", "material.commit", CommitIn{ID: "mat_hosted", Content: "x", Reason: "x"})
 	code(t, err, domain.CodeConflict)
 	if !strings.Contains(err.Error(), "docs/design.md") {
 		t.Fatalf("no path hint: %v", err)
@@ -435,15 +435,15 @@ func TestHostedMaterialCannotBeCommitted(t *testing.T) {
 
 func TestCommitValidation(t *testing.T) {
 	e := setup(t)
-	ok := commitIn{Project: e.prj, Kind: "minutes", Title: "t", Content: "c", Reason: "r"}
-	for name, mod := range map[string]func(*commitIn){
-		"no reason":       func(c *commitIn) { c.Reason = " " },
-		"no content":      func(c *commitIn) { c.Content = "" },
-		"unknown kind":    func(c *commitIn) { c.Kind = "memo" },
-		"no title":        func(c *commitIn) { c.Title = "" },
-		"no project":      func(c *commitIn) { c.Project = "" },
-		"unknown project": func(c *commitIn) { c.Project = "prj_nope" },
-		"base on new":     func(c *commitIn) { c.BasedOn = "rev_x" },
+	ok := CommitIn{Project: e.prj, Kind: "minutes", Title: "t", Content: "c", Reason: "r"}
+	for name, mod := range map[string]func(*CommitIn){
+		"no reason":       func(c *CommitIn) { c.Reason = " " },
+		"no content":      func(c *CommitIn) { c.Content = "" },
+		"unknown kind":    func(c *CommitIn) { c.Kind = "memo" },
+		"no title":        func(c *CommitIn) { c.Title = "" },
+		"no project":      func(c *CommitIn) { c.Project = "" },
+		"unknown project": func(c *CommitIn) { c.Project = "prj_nope" },
+		"base on new":     func(c *CommitIn) { c.BasedOn = "rev_x" },
 	} {
 		c := ok
 		mod(&c)
@@ -452,12 +452,12 @@ func TestCommitValidation(t *testing.T) {
 		}
 	}
 	r := e.must(t, worker, "", "material.commit", ok)
-	if _, err := e.do(worker, "", "material.commit", commitIn{ID: "mat_nope", Content: "c", Reason: "r"}); err == nil {
+	if _, err := e.do(worker, "", "material.commit", CommitIn{ID: "mat_nope", Content: "c", Reason: "r"}); err == nil {
 		t.Error("unknown material accepted")
 	} else {
 		code(t, err, domain.CodeNotFound)
 	}
-	if _, err := e.do(worker, "", "material.commit", commitIn{ID: r.Material, Kind: "design", Content: "c", Reason: "r", BasedOn: r.Revision}); err == nil {
+	if _, err := e.do(worker, "", "material.commit", CommitIn{ID: r.Material, Kind: "design", Content: "c", Reason: "r", BasedOn: r.Revision}); err == nil {
 		t.Error("kind change accepted")
 	}
 	// 能力包扩展的 kind。
@@ -467,14 +467,14 @@ func TestCommitValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 能力包声明的 kind：新建材料直接生效（§12.4）。
-	if r, err := e2.do(worker, "", "material.commit", commitIn{Project: e2.prj, Kind: "retro", Title: "t", Content: "c", Reason: "r"}); err != nil || r.State != StateCurrent {
+	if r, err := e2.do(worker, "", "material.commit", CommitIn{Project: e2.prj, Kind: "retro", Title: "t", Content: "c", Reason: "r"}); err != nil || r.State != StateCurrent {
 		t.Errorf("extended kind: state %q err %v", r.State, err)
 	}
 }
 
 func TestOneGuidelinePerScopeAndGlobalGuideline(t *testing.T) {
 	e := setup(t)
-	g := commitIn{Project: e.prj, Kind: KindGuideline, Title: "规范", Content: "x", Reason: "r"}
+	g := CommitIn{Project: e.prj, Kind: KindGuideline, Title: "规范", Content: "x", Reason: "r"}
 	e.must(t, worker, "", "material.commit", g)
 	_, err := e.do(worker, "", "material.commit", g)
 	code(t, err, domain.CodeConflict)
@@ -489,7 +489,7 @@ func TestOneGuidelinePerScopeAndGlobalGuideline(t *testing.T) {
 func TestListFiltersByProject(t *testing.T) {
 	e := setup(t)
 	e.newNote(t, "x")
-	e.must(t, worker, "", "material.commit", commitIn{Kind: KindGuideline, Title: "全局", Content: "x", Reason: "r"})
+	e.must(t, worker, "", "material.commit", CommitIn{Kind: KindGuideline, Title: "全局", Content: "x", Reason: "r"})
 	var in, all []Material
 	e.view(t, func(tx *store.Tx) (err error) {
 		if in, err = List(tx, e.prj); err != nil {
@@ -538,7 +538,7 @@ func TestDiffEdges(t *testing.T) {
 // 幂等：同一幂等键重放不重复写入修订。
 func TestCommitIdempotentReplay(t *testing.T) {
 	e := setup(t)
-	b, _ := json.Marshal(commitIn{Project: e.prj, Kind: "minutes", Title: "t", Content: "c", Reason: "r"})
+	b, _ := json.Marshal(CommitIn{Project: e.prj, Kind: "minutes", Title: "t", Content: "c", Reason: "r"})
 	req := command.Request{Identity: worker, Command: "material.commit", Input: b, IdemKey: "k1", Owner: "owner"}
 	r1, err := e.x.Do(bg, req)
 	if err != nil {
@@ -587,7 +587,7 @@ func TestRevisionCommandFailures(t *testing.T) {
 	_, err := e.do(owner, "", "revision.reject", rejectIn{ID: a.Revision})
 	code(t, err, domain.CodeConflict)
 	// proposed 的 based_on 必须是本材料的修订。
-	_, err = e.do(worker, "", "material.commit", commitIn{ID: a.Material, Content: "x", Reason: "r", BasedOn: other.Revision})
+	_, err = e.do(worker, "", "material.commit", CommitIn{ID: a.Material, Content: "x", Reason: "r", BasedOn: other.Revision})
 	code(t, err, domain.CodeInvalidRequest)
 	if got := orNone(""); got != "(none)" {
 		t.Fatal(got)
@@ -627,4 +627,68 @@ type retroPack struct{}
 
 func (retroPack) MaterialKinds() map[string]string {
 	return map[string]string{"retro": policy.WriteProposed}
+}
+
+// TestCommitTx verifies the in-transaction commit helper exposed for flow artifacts (G3):
+// new owned material commits direct, updates follow the caller's write policy, and system callers
+// honor PackDefault.
+func TestCommitTx(t *testing.T) {
+	e := setup(t)
+	e.x = command.New(e.st, nil)
+	if err := RegisterWith(e.x, retroPack{}); err != nil {
+		t.Fatal(err)
+	}
+	type callIn struct {
+		In CommitIn `json:"in"`
+	}
+	if err := e.x.Register(command.Spec{
+		Name: "test.commit_tx", Action: authz.ActionReviseMaterial, Group: authz.GroupOrganize, KeepVersion: true,
+		Object: func(tx *store.Tx, _ json.RawMessage) (authz.Object, error) {
+			return authz.Object{Project: e.prj}, nil
+		},
+		Apply: func(c *command.Ctx) (any, error) {
+			var v callIn
+			if err := decode(c.Input, &v); err != nil {
+				return nil, err
+			}
+			v.In.PackDefault = policy.WriteProposed
+			return CommitTx(c, retroPack{}, v.In)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(id command.Identity, in CommitIn) Result {
+		t.Helper()
+		b, _ := json.Marshal(callIn{In: in})
+		res, err := e.x.Do(context.Background(), command.Request{Identity: id, Command: "test.commit_tx", Input: b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out Result
+		if err := json.Unmarshal(res.Value, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// New material by agent commits direct.
+	r1 := run(worker, CommitIn{Project: e.prj, Kind: "retro", Title: "r1", Content: "v1", Reason: "init"})
+	if r1.State != StateCurrent {
+		t.Fatalf("new material state = %s, want current", r1.State)
+	}
+	// Update by agent (without decide open) becomes proposed.
+	r2 := run(worker, CommitIn{ID: r1.Material, Content: "v2", Reason: "revise", BasedOn: r1.Revision})
+	if r2.State != StateProposed {
+		t.Fatalf("agent update state = %s, want proposed", r2.State)
+	}
+	// Update by owner commits direct.
+	r3 := run(owner, CommitIn{ID: r1.Material, Content: "v3", Reason: "owner edit", BasedOn: r1.Revision})
+	if r3.State != StateCurrent {
+		t.Fatalf("owner update state = %s, want current", r3.State)
+	}
+	// Update by system respects PackDefault (proposed).
+	sysID := command.Trusted{Actor: domain.Actor{Type: domain.ActorSystem, Principal: "kernel:test", Via: domain.ViaClock}, Level: authz.LevelDelegate}
+	r4 := run(sysID, CommitIn{ID: r1.Material, Content: "v4", Reason: "sys edit", BasedOn: r3.Revision})
+	if r4.State != StateProposed {
+		t.Fatalf("system update with PackDefault=proposed: state = %s, want proposed", r4.State)
+	}
 }

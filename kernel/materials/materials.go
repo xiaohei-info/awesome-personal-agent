@@ -482,15 +482,17 @@ func promote(c *command.Ctx, m Material, v Revision, reason string, extra map[st
 
 // ---- 命令 ----
 
-type commitIn struct {
-	ID      string   `json:"id"` // 空：新建材料
-	Project string   `json:"project"`
-	Kind    string   `json:"kind"`
-	Title   string   `json:"title"`
-	Tags    []string `json:"tags"`
-	Content string   `json:"content"`
-	Reason  string   `json:"reason"`
-	BasedOn string   `json:"based_on"` // 提交时看到的当前修订；新材料为空
+// CommitIn is the input to CommitTx and material.commit.
+type CommitIn struct {
+	ID          string   `json:"id"` // 空：新建材料
+	Project     string   `json:"project"`
+	Kind        string   `json:"kind"`
+	Title       string   `json:"title"`
+	Tags        []string `json:"tags"`
+	Content     string   `json:"content"`
+	Reason      string   `json:"reason"`
+	BasedOn     string   `json:"based_on"` // 提交时看到的当前修订；新材料为空
+	PackDefault string   `json:"-"`        // 可选：能力包为该 kind 声明的默认写入策略；为空时从 src 取
 }
 
 type confirmIn struct {
@@ -574,11 +576,122 @@ func hostedConflict(m Material) error {
 		"change it through a pull request in that repository")
 }
 
+func validateCommit(tx *store.Tx, src PackSource, v CommitIn) error {
+	if blank(v.Reason) {
+		return invalid("reason is required")
+	}
+	if v.Content == "" {
+		return invalid("content is required")
+	}
+	if v.ID != "" {
+		m, err := Get(tx, v.ID)
+		if err != nil {
+			return err
+		}
+		if m.Location != "" {
+			return hostedConflict(m)
+		}
+		if m.Form == FormLink {
+			return conflict("material is a link and has no revisions: "+m.Link, "edit it with material.update")
+		}
+		if (v.Kind != "" && v.Kind != m.Kind) || (v.Project != "" && v.Project != m.Project) {
+			return invalid("kind and project of an existing material cannot change")
+		}
+		return nil
+	}
+	if !slices.Contains(Kinds(src), v.Kind) {
+		return invalid("unknown material kind " + v.Kind)
+	}
+	if blank(v.Title) {
+		return invalid("title is required")
+	}
+	if v.BasedOn != "" {
+		return invalid("a new material has no base revision")
+	}
+	if v.Project == "" && v.Kind != KindGuideline {
+		return invalid("only a guideline can be global; project is required")
+	}
+	if v.Project != "" {
+		if _, err := projects.Get(tx, v.Project); err != nil {
+			return err
+		}
+	}
+	if v.Kind == KindGuideline {
+		if ms, err := queryMaterials(tx, "WHERE kind = ? AND project = ?", KindGuideline, v.Project); err != nil {
+			return err
+		} else if len(ms) > 0 {
+			return conflict("this scope already has a guideline: "+ms[0].ID, "commit a new revision to the existing guideline")
+		}
+	}
+	return nil
+}
+
+// CommitTx commits an owned material revision inside the caller's command transaction (§6.6, G3), applying the same
+// validation, write policy (direct or proposed) and event emission as material.commit.
+func CommitTx(c *command.Ctx, src PackSource, in CommitIn) (Result, error) {
+	if err := validateCommit(c.Tx, src, in); err != nil {
+		return Result{}, err
+	}
+	var m Material
+	if in.ID == "" {
+		id, err := newID("mat_")
+		if err != nil {
+			return Result{}, err
+		}
+		m = Material{ID: id, Project: in.Project, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Tags: in.Tags, Form: FormOwned}
+		if err := insertMaterial(c.Tx, m); err != nil {
+			return Result{}, err
+		}
+	} else {
+		var err error
+		if m, err = Get(c.Tx, in.ID); err != nil {
+			return Result{}, err
+		}
+	}
+	pv, pol, err := policy.Current(c.Tx)
+	if err != nil {
+		return Result{}, err
+	}
+	packDef := in.PackDefault
+	if packDef == "" {
+		packDef = packKinds(src)[m.Kind]
+	}
+	mode := writeMode(c, pol, m, in.ID == "", packDef)
+	extra := map[string]any{"write_policy": mode, "policy_version": pv}
+	if mode == policy.WriteDirect {
+		if in.BasedOn != m.CurrentRev {
+			return Result{}, conflict("material is at revision "+orNone(m.CurrentRev)+", not "+orNone(in.BasedOn),
+				"re-read the current revision and commit again on top of it")
+		}
+		v, err := addRevision(c, m.ID, in.Content, in.Reason, in.BasedOn, StateSuperseded)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := promote(c, m, v, in.Reason, extra); err != nil {
+			return Result{}, err
+		}
+		return Result{m.ID, v.ID, StateCurrent}, nil
+	}
+	if in.BasedOn != "" {
+		if base, err := GetRevision(c.Tx, in.BasedOn); err != nil || base.Material != m.ID {
+			return Result{}, invalid("based_on is not a revision of this material")
+		}
+	}
+	v, err := addRevision(c, m.ID, in.Content, in.Reason, in.BasedOn, StateProposed)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := c.Emit(domain.Event{Type: domain.EvMaterialRevisionProposed, Object: m.ID, Reason: in.Reason, Payload: snapshot(m, v, extra)}); err != nil {
+		return Result{}, err
+	}
+	return Result{m.ID, v.ID, StateProposed}, nil
+}
+
 func commit(src PackSource) command.Spec {
 	return command.Spec{
 		Name: "material.commit", Action: authz.ActionReviseMaterial, Group: authz.GroupOrganize,
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
-			var v commitIn
+			var v CommitIn
 			if err := decode(in, &v); err != nil {
 				return authz.Object{}, err
 			}
@@ -589,109 +702,18 @@ func commit(src PackSource) command.Spec {
 			return objectOf(m), err
 		},
 		Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
-			var v commitIn
+			var v CommitIn
 			if err := decode(in, &v); err != nil {
 				return err
 			}
-			if blank(v.Reason) {
-				return invalid("reason is required")
-			}
-			if v.Content == "" {
-				return invalid("content is required")
-			}
-			if v.ID != "" {
-				m, err := Get(tx, v.ID)
-				if err != nil {
-					return err
-				}
-				if m.Location != "" {
-					return hostedConflict(m)
-				}
-				if (v.Kind != "" && v.Kind != m.Kind) || (v.Project != "" && v.Project != m.Project) {
-					return invalid("kind and project of an existing material cannot change")
-				}
-				return nil
-			}
-			if !slices.Contains(Kinds(src), v.Kind) {
-				return invalid("unknown material kind " + v.Kind)
-			}
-			if blank(v.Title) {
-				return invalid("title is required")
-			}
-			if v.BasedOn != "" {
-				return invalid("a new material has no base revision")
-			}
-			if v.Project == "" && v.Kind != KindGuideline {
-				return invalid("only a guideline can be global; project is required")
-			}
-			if v.Project != "" {
-				if _, err := projects.Get(tx, v.Project); err != nil {
-					return err
-				}
-			}
-			if v.Kind == KindGuideline {
-				if ms, err := queryMaterials(tx, "WHERE kind = ? AND project = ?", KindGuideline, v.Project); err != nil {
-					return err
-				} else if len(ms) > 0 {
-					return conflict("this scope already has a guideline: "+ms[0].ID, "commit a new revision to the existing guideline")
-				}
-			}
-			return nil
+			return validateCommit(tx, src, v)
 		},
 		Apply: func(c *command.Ctx) (any, error) {
-			var in commitIn
+			var in CommitIn
 			if err := decode(c.Input, &in); err != nil {
 				return nil, err
 			}
-			var m Material
-			if in.ID == "" {
-				id, err := newID("mat_")
-				if err != nil {
-					return nil, err
-				}
-				m = Material{ID: id, Project: in.Project, Kind: in.Kind, Title: strings.TrimSpace(in.Title), Tags: in.Tags, Form: FormOwned}
-				if err := insertMaterial(c.Tx, m); err != nil {
-					return nil, err
-				}
-			} else {
-				var err error
-				if m, err = Get(c.Tx, in.ID); err != nil {
-					return nil, err
-				}
-			}
-			pv, pol, err := policy.Current(c.Tx)
-			if err != nil {
-				return nil, err
-			}
-			mode := writeMode(c, pol, m, in.ID == "", packKinds(src)[m.Kind])
-			extra := map[string]any{"write_policy": mode, "policy_version": pv}
-			if mode == policy.WriteDirect {
-				if in.BasedOn != m.CurrentRev {
-					return nil, conflict("material is at revision "+orNone(m.CurrentRev)+", not "+orNone(in.BasedOn),
-						"re-read the current revision and commit again on top of it")
-				}
-				v, err := addRevision(c, m.ID, in.Content, in.Reason, in.BasedOn, StateSuperseded)
-				if err != nil {
-					return nil, err
-				}
-				if err := promote(c, m, v, in.Reason, extra); err != nil {
-					return nil, err
-				}
-				return Result{m.ID, v.ID, StateCurrent}, nil
-			}
-			if in.BasedOn != "" {
-				if base, err := GetRevision(c.Tx, in.BasedOn); err != nil || base.Material != m.ID {
-					return nil, invalid("based_on is not a revision of this material")
-				}
-			}
-			v, err := addRevision(c, m.ID, in.Content, in.Reason, in.BasedOn, StateProposed)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := c.Emit(domain.Event{Type: domain.EvMaterialRevisionProposed, Object: m.ID, Reason: in.Reason, Payload: snapshot(m, v, extra)}); err != nil {
-				return nil, err
-			}
-			return Result{m.ID, v.ID, StateProposed}, nil
+			return CommitTx(c, src, in)
 		},
 	}
 }

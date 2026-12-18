@@ -56,6 +56,9 @@ func normal(s Spec) Spec {
 	if len(s.State.Again) == 0 {
 		s.State.Again = nil
 	}
+	if len(s.State.Artifacts) == 0 {
+		s.State.Artifacts = nil
+	}
 	s.State.Seq = 0
 	return s
 }
@@ -97,7 +100,7 @@ func (d *decider) closeTurn(reason string) {
 func (d *decider) newGen(why string) {
 	st := d.st()
 	st.Gen++
-	st.Delivered, st.Permits, st.Seen = nil, nil, nil
+	st.Delivered, st.Permits, st.Seen, st.Artifacts = nil, nil, nil, nil
 	st.CapacitySince, st.CapacityWaits = nil, 0
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {
@@ -159,8 +162,8 @@ func (d *decider) signal(sig Signal) {
 		case "executor":
 			d.switchExecutor(sig)
 		}
-	case SigSubflow, SigTrain:
-		// A13, A14: units and the release train belong to playbook flows (S5); a coordinator flow has neither.
+	case SigSubflow, SigTrain, SigMaterial:
+		// A13, A14, G3: units, the release train and material waits are evaluated level-triggered in guarantee().
 	case SigStart, SigScan:
 		// the wake guarantee below does the work
 	}
@@ -884,6 +887,8 @@ func (d *decider) guarantee() {
 				}
 			case WaitTrain:
 				d.checkTrain()
+			case WaitMaterial:
+				d.checkMaterial()
 			}
 			if d.phase != domain.PhaseWaiting {
 				d.guarantee()

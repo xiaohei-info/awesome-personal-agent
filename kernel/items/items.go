@@ -331,6 +331,42 @@ func Relations(tx *store.Tx, id string) ([]domain.Relation, error) {
 	return allRelations(tx, "WHERE from_id = ? OR to_id = ? ", id, id)
 }
 
+// RelatedTo returns the target ids related from from by typ, ordered by to_id (primary-key prefix lookup).
+func RelatedTo(tx *store.Tx, from, typ string) ([]string, error) {
+	r, err := tx.Query("SELECT to_id FROM item_relations WHERE type = ? AND from_id = ? ORDER BY to_id", typ, from)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var out []string
+	for r.Next() {
+		var id string
+		if err := r.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, r.Err()
+}
+
+// RelatedFrom returns the source ids pointing to to by typ, ordered by from_id (item_relations_to lookup).
+func RelatedFrom(tx *store.Tx, to, typ string) ([]string, error) {
+	r, err := tx.Query("SELECT from_id FROM item_relations INDEXED BY item_relations_to WHERE to_id = ? AND type = ? ORDER BY from_id", to, typ)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var out []string
+	for r.Next() {
+		var id string
+		if err := r.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, r.Err()
+}
+
 func hasRelation(tx *store.Tx, x domain.Relation) (bool, error) {
 	rs, err := allRelations(tx, "WHERE type = ? AND from_id = ? AND to_id = ? ", x.Type, x.From, x.To)
 	return len(rs) > 0, err

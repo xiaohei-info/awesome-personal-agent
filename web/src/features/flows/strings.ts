@@ -178,6 +178,7 @@ const zh = {
     hold: "已由你暂停",
     train: "发版队列",
     units: "子单元完成",
+    material: "材料修订确认",
   } as Record<string, string>,
   // Right control panel & mobile drawer
   nowLabel: "现在",
@@ -412,6 +413,7 @@ const en: typeof zh = {
     hold: "paused by you",
     train: "release train",
     units: "unit subflows",
+    material: "material revision confirmation",
   } as Record<string, string>,
   nowLabel: "Now",
   viewingUnit: (id: string) => `Now · Unit ${id}`,

@@ -107,3 +107,39 @@ func TestRevertedUsesObjectIndex(t *testing.T) {
 		t.Errorf("plan: %s\nwant index eventlog_event_object", p)
 	}
 }
+
+// MaterialRevisionOutcome resolves revised, rejected and rebased outcomes through eventlog_event_object in reverse
+// seq order without temp sorting or scanning eventlog_event_type.
+func TestMaterialRevisionOutcomeUsesObjectIndex(t *testing.T) {
+	s := open(t)
+	appendAll(t, s,
+		payloadEv(domain.EvMaterialRevisionProposed, "mat_1", `{"revision":{"id":"rev_1"}}`, human),
+		payloadEv(domain.EvMaterialRevised, "mat_1", `{"revision":{"id":"rev_1"}}`, human),
+		payloadEv(domain.EvMaterialRevisionProposed, "mat_1", `{"revision":{"id":"rev_2"}}`, human),
+		payloadEv("material.revision_rejected", "mat_1", `{"revision":{"id":"rev_2"}}`, human),
+		payloadEv(domain.EvMaterialRevisionProposed, "mat_1", `{"revision":{"id":"rev_3"}}`, human),
+		payloadEv(domain.EvMaterialRevisionProposed, "mat_1", `{"revision":{"id":"rev_4"},"rebased_from":"rev_3"}`, human),
+	)
+	if err := s.View(ctx, func(tx *store.Tx) error {
+		if typ, rev, ok, err := MaterialRevisionOutcome(tx, "mat_1", "rev_1"); err != nil || !ok || typ != domain.EvMaterialRevised || rev != "rev_1" {
+			t.Errorf("rev_1 = %q %q %v %v", typ, rev, ok, err)
+		}
+		if typ, rev, ok, err := MaterialRevisionOutcome(tx, "mat_1", "rev_2"); err != nil || !ok || typ != "material.revision_rejected" || rev != "rev_2" {
+			t.Errorf("rev_2 = %q %q %v %v", typ, rev, ok, err)
+		}
+		if typ, rev, ok, err := MaterialRevisionOutcome(tx, "mat_1", "rev_3"); err != nil || !ok || typ != domain.EvMaterialRevisionProposed || rev != "rev_4" {
+			t.Errorf("rev_3 = %q %q %v %v", typ, rev, ok, err)
+		}
+		// Plain proposed event (no rebased_from) is not an outcome for rev_4.
+		if typ, rev, ok, err := MaterialRevisionOutcome(tx, "mat_1", "rev_4"); err != nil || ok {
+			t.Errorf("rev_4 = %q %q %v %v, want not found", typ, rev, ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := plan(t, s, materialRevisionOutcomeSQL, "mat_1", "rev_1", "rev_1")
+	if !strings.Contains(p, "eventlog_event_object") || strings.Contains(p, "eventlog_event_type") || strings.Contains(p, "SCAN eventlog_event") || strings.Contains(p, "TEMP B-TREE") {
+		t.Errorf("plan: %s\nwant reverse scan on eventlog_event_object without temp B-tree", p)
+	}
+}

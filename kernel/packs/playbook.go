@@ -53,9 +53,12 @@ type Step struct {
 	Expand      *Expand           `yaml:"expand" json:"expand,omitempty"`
 	Subflow     string            `yaml:"subflow" json:"subflow,omitempty"`
 	On          map[string]string `yaml:"on" json:"on,omitempty"`
-	// FocusMaterials are material kinds the pack declares: the kernel puts the project's current text of each, cut to a
-	// few lines, at the top of the step's brief (turn steps only).
+	// FocusMaterials are material kinds the pack declares: the kernel puts excerpts (and ids) of each at the top of
+	// the step's brief (turn steps only): root basis materials, then flow/parent outputs, then project latest owned.
 	FocusMaterials []string `yaml:"focus_materials" json:"focus_materials,omitempty"`
+	// Produces are structured material kinds (declared in material_kinds with schema and format) this turn step
+	// produces as artifacts (G3, turn steps only).
+	Produces []string `yaml:"produces" json:"produces,omitempty"`
 }
 
 // Expand starts one unit subflow of playbook Unit per planned unit, at most MaxParallel at a time.
@@ -82,7 +85,8 @@ const (
 	TargetOwnerReview = ":review"
 )
 
-// Gates are the closed set of gate predicates the kernel decides (C.6a); fact_seen takes an event type after the colon.
+// Gates are the closed set of gate predicates the kernel decides (C.6a); fact_seen takes an event type after the
+// colon, and artifact_valid takes a material kind produced by a step of the playbook.
 const (
 	GateSmallChange     = "small_change"
 	GateFindingsClear   = "findings_clear"
@@ -90,6 +94,7 @@ const (
 	GateHasAssumptions  = "has_assumptions"
 	GateHasRollback     = "has_rollback"
 	GateFactSeen        = "fact_seen:"
+	GateArtifactValid   = "artifact_valid:"
 )
 
 // Wait step values: the release train, a source fact of a type, or a time span.
@@ -121,8 +126,13 @@ func ValidGate(g string) bool {
 	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback:
 		return true
 	}
-	t, ok := strings.CutPrefix(g, GateFactSeen)
-	return ok && t != ""
+	if t, ok := strings.CutPrefix(g, GateFactSeen); ok {
+		return t != ""
+	}
+	if k, ok := strings.CutPrefix(g, GateArtifactValid); ok {
+		return k != ""
+	}
+	return false
 }
 
 // Kind is the step's kind.
@@ -339,10 +349,11 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 	}
 	for _, g := range pb.Requires { // 6
 		if !ValidGate(g) {
-			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>)", where, g)
+			return fmt.Errorf("%s.requires: %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>, artifact_valid:<kind>)", where, g)
 		}
 	}
 	ids := map[string]bool{}
+	produced := map[string]bool{}
 	for _, s := range pb.Steps { // 1
 		if s.ID == "" || s.ID == TargetDone {
 			return fmt.Errorf("%s: step id %q is empty or reserved (done)", where, s.ID)
@@ -351,10 +362,18 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 			return fmt.Errorf("%s: duplicate step id %q", where, s.ID)
 		}
 		ids[s.ID] = true
+		for _, k := range s.Produces {
+			produced[k] = true
+		}
 	}
 	for _, s := range pb.Steps {
-		if err := checkStep(p, pb, s, ids, byID); err != nil {
+		if err := checkStep(p, pb, s, ids, produced, byID); err != nil {
 			return fmt.Errorf("%s.steps.%s: %w", where, s.ID, err)
+		}
+	}
+	for _, g := range pb.Requires { // 11
+		if k, ok := strings.CutPrefix(g, GateArtifactValid); ok && !produced[k] {
+			return fmt.Errorf("%s.requires: artifact_valid:%s is not produced by any step of this playbook", where, k)
 		}
 	}
 	// 3: every step reachable from the first, and done reachable.
@@ -388,7 +407,7 @@ func checkPlaybook(p *Pack, pb *Playbook, byID map[string]*Playbook) error {
 	return nil
 }
 
-func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[string]*Playbook) error {
+func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byID map[string]*Playbook) error {
 	n := 0
 	for _, set := range []bool{s.Role != "", s.Gate != "", s.Wait != "", s.Expand != nil, s.Subflow != ""} {
 		if set {
@@ -399,8 +418,8 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[stri
 		return fmt.Errorf("a step is exactly one of role, gate, wait, expand and subflow")
 	}
 	kind := s.Kind()
-	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "" || len(s.FocusMaterials) > 0) {
-		return fmt.Errorf("brief, runner, effects, pass, role_if_small and focus_materials are only for turn steps")
+	if kind != StepKindTurn && (s.Brief != "" || s.Runner != "" || len(s.Effects) > 0 || len(s.Pass) > 0 || s.RoleIfSmall != "" || len(s.FocusMaterials) > 0 || len(s.Produces) > 0) {
+		return fmt.Errorf("brief, runner, effects, pass, role_if_small, focus_materials and produces are only for turn steps")
 	}
 	for k, t := range s.On { // 2
 		if !slices.Contains(onKeys[kind], k) {
@@ -435,6 +454,9 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[stri
 			if !ValidGate(g) {
 				return fmt.Errorf("pass: %q is not a gate", g)
 			}
+			if k, ok := strings.CutPrefix(g, GateArtifactValid); ok && !produced[k] { // 11
+				return fmt.Errorf("pass: artifact_valid:%s is not produced by any step of this playbook", k)
+			}
 		}
 		for i, k := range s.FocusMaterials {
 			if !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == k }) {
@@ -444,9 +466,27 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids map[string]bool, byID map[stri
 				return fmt.Errorf("focus_materials: %q is listed twice", k)
 			}
 		}
+		for i, k := range s.Produces { // 11
+			mk, ok := p.MaterialKind(k)
+			if !ok {
+				return fmt.Errorf("produces: %q is not a material kind this pack declares in material_kinds", k)
+			}
+			if slices.Contains(s.Produces[:i], k) {
+				return fmt.Errorf("produces: %q is listed twice", k)
+			}
+			if mk.Schema == nil {
+				return fmt.Errorf("produces: material kind %q must declare a schema", k)
+			}
+			if mk.Format == "" {
+				return fmt.Errorf("produces: material kind %q must declare a format (json, yaml or front_matter)", k)
+			}
+		}
 	case StepKindGate:
 		if !ValidGate(s.Gate) {
-			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>)", s.Gate)
+			return fmt.Errorf("gate %q is not a gate (small_change, findings_clear, has_verification, has_assumptions, has_rollback, fact_seen:<type>, artifact_valid:<kind>)", s.Gate)
+		}
+		if k, ok := strings.CutPrefix(s.Gate, GateArtifactValid); ok && !produced[k] { // 11
+			return fmt.Errorf("gate: artifact_valid:%s is not produced by any step of this playbook", k)
 		}
 	case StepKindWait:
 		switch {

@@ -45,6 +45,8 @@ func resultSchema() json.RawMessage {
 		"plan": obj(map[string]any{"units": list(obj(map[string]any{"id": str, "title": str, "brief": str, "repo": str, "deps": strs,
 			"inputs": strs, "outputs": strs, "scope": strs, "claims": list(obj(map[string]any{"kind": str, "id": str}, "kind", "id")),
 			"contract": map[string]any{"type": "object"}, "held": flag}, "id", "title"))}, "units"),
+		"artifacts": map[string]any{"type": "array", "maxItems": MaxArtifacts, "items": obj(map[string]any{
+			"kind": str, "content": str, "revision": str}, "kind")},
 		"evidence":        strs,
 		"reviewed_commit": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{7,40}$"},
 		"assumptions":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxAssumptionRunes}, "maxItems": MaxAssumptions},

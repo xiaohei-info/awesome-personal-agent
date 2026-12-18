@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 )
 
@@ -117,6 +118,9 @@ func (d *decider) gate(g string, res *Result) bool {
 		return st.Last != nil && st.Last.Gen == st.Gen && st.Last.HasRollback
 	case strings.HasPrefix(g, packs.GateFactSeen):
 		return slices.Contains(st.Seen, strings.TrimPrefix(g, packs.GateFactSeen))
+	case strings.HasPrefix(g, packs.GateArtifactValid):
+		a, ok := st.Artifacts[strings.TrimPrefix(g, packs.GateArtifactValid)]
+		return ok && a.State == materials.StateCurrent
 	}
 	return false
 }
@@ -338,9 +342,46 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 		}
 		st.Handoff = &h
 	}
+	if len(res.Artifacts) > 0 {
+		var bad []string
+		var proposed []MaterialWait
+		for _, a := range res.Artifacts {
+			if !a.Valid {
+				bad = append(bad, artifactInvalidFinding(a.Kind, a.Error))
+			}
+		}
+		if len(bad) > 0 {
+			d.rework(t.Step, bad)
+			return
+		}
+		if st.Artifacts == nil {
+			st.Artifacts = map[string]ArtifactState{}
+		}
+		for _, a := range res.Artifacts {
+			st.Artifacts[a.Kind] = ArtifactState{Material: a.Material, Revision: a.Revision, State: a.State}
+			if a.State == materials.StateProposed {
+				proposed = append(proposed, MaterialWait{Kind: a.Kind, Material: a.Material, Revision: a.Revision})
+			}
+		}
+		if res.Plan != nil && !d.takePlan(t, res.Plan) {
+			return
+		}
+		if len(proposed) > 0 {
+			d.setWait(&WaitState{Kind: WaitMaterial, Since: d.in.Now, Ref: proposed[0].Material, Materials: proposed, Turn: t.ID})
+			d.checkMaterial()
+			return
+		}
+		d.pbConclude(t.ID, step, res)
+		return
+	}
 	if res.Plan != nil && !d.takePlan(t, res.Plan) { // a plan that cannot run is planned again at once
 		return
 	}
+	d.pbConclude(t.ID, step, res)
+}
+
+func (d *decider) pbConclude(turnID string, step packs.Step, res *Result) {
+	st, pb := d.st(), d.s.Graph
 	conclusion := res.Conclusion
 	if conclusion == ResDone && d.mergeRequired() {
 		conclusion = ResAdvance // not done before the work is merged: go on along the graph
@@ -348,26 +389,123 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 	switch conclusion {
 	case ResAdvance:
 		if bad := d.failed(step.Pass, res); len(bad) > 0 { // a failed pass gate counts as rework, with a kernel finding
-			d.rework(t.Step, gateFindings(bad))
+			d.rework(step.ID, gateFindings(bad))
 			return
 		}
 		st.Gates = nil
-		d.move(pb.Next(t.Step, "advance"))
+		d.move(pb.Next(step.ID, "advance"))
 	case ResAgain:
-		d.rework(t.Step, nil)
+		d.rework(step.ID, nil)
 	case ResDone:
 		if bad := d.failed(d.s.Requires, res); len(bad) > 0 {
-			d.rework(t.Step, gateFindings(bad))
+			d.rework(step.ID, gateFindings(bad))
 			return
 		}
 		d.finish()
 	case ResWait:
 		d.wait(res.Wait)
 	case ResDecide:
-		d.route(t.ID, res.Decision)
+		d.route(turnID, res.Decision)
 	case ResFail:
-		d.move(pb.Next(t.Step, "fail"))
+		d.move(pb.Next(step.ID, "fail"))
 	}
+}
+
+// checkMaterial continues a playbook flow waiting on proposed artifact revisions once every awaited revision settles
+// (G3, §3.4): a rebased revision updates the wait in place; any rejected or missing revision reworks the step with
+// artifact_rejected:<kind>; once every awaited revision is confirmed (current), state.artifacts is promoted to current
+// and the turn's conclusion and pass gates are evaluated.
+func (d *decider) checkMaterial() {
+	st := d.st()
+	w := st.Wait
+	if w == nil || w.Kind != WaitMaterial || d.inFlight() {
+		return
+	}
+	if len(w.Materials) == 0 {
+		d.resume()
+		return
+	}
+	var rejected []string
+	allCurrent := true
+	for i := range w.Materials {
+		mw := &w.Materials[i]
+		mf, ok := d.in.Facts.Materials[mw.Revision]
+		if !ok {
+			allCurrent = false
+			continue
+		}
+		switch mf.State {
+		case materials.StateCurrent:
+			if mf.RebasedTo != "" {
+				mw.Revision = mf.RebasedTo
+			}
+			if st.Artifacts == nil {
+				st.Artifacts = map[string]ArtifactState{}
+			}
+			st.Artifacts[mw.Kind] = ArtifactState{Material: mw.Material, Revision: mw.Revision, State: materials.StateCurrent}
+		case materials.StateProposed:
+			allCurrent = false
+		case materialStateRebased:
+			if mf.RebasedTo != "" {
+				mw.Revision = mf.RebasedTo
+				if st.Artifacts != nil {
+					if a, has := st.Artifacts[mw.Kind]; has {
+						a.Revision = mf.RebasedTo
+						st.Artifacts[mw.Kind] = a
+					}
+				}
+			}
+			allCurrent = false
+		default: // rejected or missing
+			rejected = append(rejected, FindingArtifactRejected+mw.Kind)
+		}
+	}
+	if len(rejected) > 0 {
+		stepID := st.Step
+		for _, mw := range w.Materials {
+			if st.Artifacts != nil {
+				if a, has := st.Artifacts[mw.Kind]; has && a.State != materials.StateCurrent {
+					delete(st.Artifacts, mw.Kind)
+				}
+			}
+		}
+		d.resume()
+		d.rework(stepID, rejected)
+		return
+	}
+	if !allCurrent {
+		return
+	}
+	turnID := w.Turn
+	d.resume()
+	if !d.playbook() {
+		return
+	}
+	step, ok := d.step()
+	if !ok {
+		return
+	}
+	res := d.waitTurnResult(turnID)
+	if res == nil {
+		if bad := d.failed(step.Pass, nil); len(bad) > 0 {
+			d.rework(step.ID, gateFindings(bad))
+			return
+		}
+		st.Gates = nil
+		d.move(d.s.Graph.Next(step.ID, "advance"))
+		return
+	}
+	d.pbConclude(turnID, step, res)
+}
+
+func (d *decider) waitTurnResult(turnID string) *Result {
+	if d.in.Facts.WaitTurn != nil {
+		return d.in.Facts.WaitTurn
+	}
+	if f := d.in.Facts.Turn; f != nil && f.ID == turnID {
+		return f.Result
+	}
+	return nil
 }
 
 // mergeRequired reports whether a flow may not end early: a unit subflow of a flow with an integration branch is done

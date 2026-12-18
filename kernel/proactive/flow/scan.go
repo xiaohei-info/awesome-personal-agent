@@ -51,6 +51,8 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 			return unitsGuaranteed(tx, it.ID, st)
 		case w.Kind == WaitTrain:
 			return trainGuaranteed(tx, it.Project, w.Ref)
+		case w.Kind == WaitMaterial:
+			return materialGuaranteed(tx, w)
 		case w.Until == nil:
 			return false, nil
 		}
