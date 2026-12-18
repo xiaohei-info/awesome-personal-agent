@@ -125,8 +125,12 @@ func TestProgressUnits(t *testing.T) {
 	pending := func(id string, seq, weight int, deps ...string) UnitFact {
 		return UnitFact{ID: id, Item: "i" + id, State: UnitPending, Seq: seq, Weight: weight, Deps: deps}
 	}
-	running := func(id string, parked bool) UnitFact {
-		return UnitFact{ID: id, Item: "i" + id, State: UnitRunning, Parked: parked}
+	running := func(id string, parked bool) UnitFact { // a parked unit's report is handled (G2): it waits for its fix
+		u := UnitFact{ID: id, Item: "i" + id, State: UnitRunning, Parked: parked}
+		if parked {
+			u.Report = "r-" + id
+		}
+		return u
 	}
 	cases := []struct {
 		name    string
@@ -161,7 +165,7 @@ func TestProgressUnits(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			in := unitsStep(c.units, nil)
+			in := unitsStep(c.units, func(s *Spec) { s.State.Plan.Handled = map[string]int{"r-a": 1, "r-b": 1} })
 			o := Decide(in)
 			if got := started(o); !slices.Equal(got, c.started) {
 				t.Errorf("started %v, want %v", got, c.started)

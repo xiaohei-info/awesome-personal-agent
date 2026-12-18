@@ -170,8 +170,9 @@ func checkOps(ops []PlanOp, reason string) string {
 
 // checkDelta applies a revision's ops to the plan's units in memory and checks the result whole: each op's own rule,
 // then the plan's structure and its integrity rules. open are the flow's open blocking findings (what a fix unit may
-// fix). It returns the units as they would be, the findings (none when the revision holds) and whether it changes the
-// flow's scope (anything but fix units and dependencies from them to parked units).
+// fix; besides them, the upstream defects parked units reported, G2). It returns the units as they would be (a fix unit
+// with fix_for, the unit its parked defects are in), the findings (none when the revision holds) and whether it changes
+// the flow's scope (anything but fix units and dependencies from them to parked units).
 func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]bool, rules PlanRules) (after []UnitFact, bad []string, scope bool) {
 	add := func(code, unit, detail string) { bad = append(bad, planFinding(code, unit, detail)) }
 	after = slices.Clone(units)
@@ -182,11 +183,18 @@ func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]
 		seq = max(seq, u.Seq)
 	}
 	existing := func(id string) (int, bool) { i, ok := at[id]; return i, ok && i < len(units) }
+	parked := map[string]string{} // the defects parked units reported -> the suspected unit (G2)
+	for _, u := range units {
+		for _, df := range u.Defects {
+			parked[df.Key] = df.Upstream
+		}
+	}
 	fixes := map[string]bool{} // fix units this revision adds
 	var fresh []PlanUnit
 	for _, op := range ops {
 		switch op.Op {
 		case OpAddUnit:
+			fixFor := ""
 			switch op.Purpose {
 			case PurposeFix:
 				fixes[op.ID] = true
@@ -194,8 +202,14 @@ func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]
 					add(planFix, op.ID, "a fix unit names the open blocking findings it fixes in fix_of")
 				}
 				for _, f := range op.FixOf {
-					if !open[f] {
+					up, isDefect := parked[f]
+					switch {
+					case !open[f] && !isDefect:
 						add(planFix, op.ID, strconv.Quote(f)+" is not an open blocking finding of the flow")
+					case isDefect && fixFor != "" && up != fixFor:
+						add(planFix, op.ID, "a fix unit fixes upstream defects of one unit: "+strconv.Quote(fixFor)+" and "+strconv.Quote(up))
+					case isDefect:
+						fixFor = up
 					}
 				}
 			case PurposeScope:
@@ -208,7 +222,7 @@ func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]
 			}
 			seq++
 			f := factOf(op.PlanUnit, repos)
-			f.Seq, f.FixOf = seq, op.FixOf
+			f.Seq, f.FixOf, f.FixFor = seq, op.FixOf, fixFor
 			if _, dup := at[op.ID]; !dup {
 				at[op.ID] = len(after)
 			}
@@ -306,10 +320,12 @@ func (d *decider) units() []UnitFact {
 
 // takeDelta takes the plan revision a turn reported (open: the flow's open blocking findings before this turn's
 // findings counted): a fix-only revision applies at once (via work); one that changes the scope waits for the owner
-// (state.plan.change, asked by the guarantee). A revision that cannot apply sends the step back; ok is false then.
+// (state.plan.change, asked by the guarantee). A revision that cannot apply sends the step back; one over a fix budget
+// hands the flow back (flow_budget_exhausted); ok is false then. A revision of a turn naming parked reports (handles)
+// handles them when it applies, an empty one too (G2).
 func (d *decider) takeDelta(t *Turn, pd *PlanDelta, open map[string]bool) bool {
 	st := d.st()
-	ops := d.in.Facts.Turn.Delta
+	ops, handles := d.in.Facts.Turn.Delta, d.in.Facts.Turn.Handles
 	switch {
 	case !d.planned():
 		d.rework(t.Step, []string{planFinding(planMissing, "", "the flow has no plan to revise")})
@@ -317,6 +333,9 @@ func (d *decider) takeDelta(t *Turn, pd *PlanDelta, open map[string]bool) bool {
 	case pd.BaseRev != st.Plan.Rev || st.Plan.Change != nil:
 		d.rework(t.Step, []string{planFinding(planRev, "", fmt.Sprintf("base_rev is %d, the plan is at revision %d or has a revision waiting for the owner; revise it again", pd.BaseRev, st.Plan.Rev))})
 		return false
+	case pd.Blob == "" && len(handles) > 0: // no ops: the revision only handles the turn's parked reports
+		d.amend(nil, d.units(), ViaWork, t.Executor, "", pd.Reason, handles, "")
+		return true
 	case pd.Blob == "":
 		return true // no ops: nothing to apply
 	case len(ops) == 0:
@@ -328,12 +347,28 @@ func (d *decider) takeDelta(t *Turn, pd *PlanDelta, open map[string]bool) bool {
 		d.rework(t.Step, bad)
 		return false
 	}
+	if over := overBudget(after, added(ops), d.s.Budget); over != nil {
+		d.handBack(domain.AskFlowBudgetExhausted, over)
+		return false
+	}
 	if scope {
-		st.Plan.Change = &PlanChange{Blob: pd.Blob, BaseRev: pd.BaseRev, By: t.Executor, Ops: opsSummary(ops), Open: fixedOpen(ops, open)}
+		st.Plan.Change = &PlanChange{Blob: pd.Blob, BaseRev: pd.BaseRev, By: t.Executor, Ops: opsSummary(ops), Open: fixedOpen(ops, open),
+			Reason: pd.Reason, Handles: handles}
 		return true
 	}
-	d.amend(ops, after, ViaWork, t.Executor, pd.Blob, "")
+	d.amend(ops, after, ViaWork, t.Executor, pd.Blob, pd.Reason, handles, "")
 	return true
+}
+
+// added are the units a revision adds.
+func added(ops []PlanOp) map[string]bool {
+	out := map[string]bool{}
+	for _, op := range ops {
+		if op.Op == OpAddUnit {
+			out[op.ID] = true
+		}
+	}
+	return out
 }
 
 // fixedOpen are the open blocking findings the fix units of ops fix: a revision waiting for the owner keeps them, so
@@ -350,13 +385,24 @@ func fixedOpen(ops []PlanOp, open map[string]bool) []string {
 	return out
 }
 
-// amend applies a checked revision: the plan's revision goes up by one, the units this step sees are the ones after it.
-func (d *decider) amend(ops []PlanOp, after []UnitFact, via, by, blob, decision string) {
+// amend applies a checked revision: the plan's revision goes up by one, the units this step sees are the ones after it,
+// and the parked reports the revision's turn named are handled by it (G2).
+func (d *decider) amend(ops []PlanOp, after []UnitFact, via, by, blob, reason string, handles []Handle, decision string) {
 	p := d.st().Plan
 	p.Rev++
+	var named []string
+	for _, h := range handles {
+		if p.Handled == nil {
+			p.Handled = map[string]int{}
+		}
+		p.Handled[h.Report] = p.Rev
+		if u, ok := unitByID(after, h.Unit); ok {
+			named = append(named, u.Item)
+		}
+	}
 	d.amended = after
 	d.act(Action{Kind: ActAmend, Ops: ops, After: after, Params: map[string]string{"via": via, "by": by, "blob": blob,
-		"base_rev": strconv.Itoa(p.Rev - 1), "decision": decision}})
+		"base_rev": strconv.Itoa(p.Rev - 1), "decision": decision, "reason": reason, "handled": strings.Join(named, ",")}})
 }
 
 // askPlanChange puts the revision waiting for the owner as the flow's question, once (the guarantee calls it).
@@ -396,12 +442,13 @@ func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) 
 			open[f] = true
 		}
 		after, bad, _ := checkDelta(d.in.Facts.Change, d.units(), d.in.Facts.Repos, open, d.in.Facts.Rules)
-		if ch.BaseRev == st.Plan.Rev && len(d.in.Facts.Change) > 0 && len(bad) == 0 {
+		over := overBudget(after, added(d.in.Facts.Change), d.s.Budget)
+		if ch.BaseRev == st.Plan.Rev && len(d.in.Facts.Change) > 0 && len(bad) == 0 && over == nil {
 			decision := ""
 			if ev > 0 {
 				decision = strconv.FormatInt(ev, 10)
 			}
-			d.amend(d.in.Facts.Change, after, ViaOwner, ch.By, ch.Blob, decision)
+			d.amend(d.in.Facts.Change, after, ViaOwner, ch.By, ch.Blob, ch.Reason, ch.Handles, decision)
 			mark = ""
 		} else {
 			mark = MarkPlanStale
@@ -503,7 +550,11 @@ func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action
 			continue
 		}
 		u.Brief, u.Contract = op.Brief, op.Contract
-		if err := s.createUnit(c, flow, sp.Depth, UnitSpec{Rev: rev, FixOf: op.FixOf}, u, x); err != nil {
+		fixFor := ""
+		if f, ok := unitByID(a.After, u.ID); ok {
+			fixFor = f.FixFor
+		}
+		if err := s.createUnit(c, flow, sp.Depth, UnitSpec{Rev: rev, FixOf: op.FixOf, FixFor: fixFor}, u, x); err != nil {
 			return err
 		}
 	}
@@ -541,6 +592,12 @@ func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action
 		"delta_blob": a.Params["blob"]}
 	if v := a.Params["decision"]; v != "" {
 		payload["decision"] = v
+	}
+	if v := a.Params["reason"]; v != "" {
+		payload["reason"] = v
+	}
+	if v := a.Params["handled"]; v != "" { // the parked units whose reports this revision handled (G2): each gets SigUpstream
+		payload["handled"] = strings.Split(v, ",")
 	}
 	return emitFlow(c, domain.EvFlowPlanAmended, flow.ID, fmt.Sprintf("plan revised to %d (%s)", rev, a.Params["via"]), payload)
 }
@@ -665,6 +722,10 @@ func (s *Service) amend() command.Spec {
 		if len(bad) > 0 {
 			return p, amendRefused(ReasonAmendInvalid, "the revision does not hold: "+strings.Join(bad[:min(len(bad), 10)], "; "), "fix the ops and submit the whole batch again")
 		}
+		if over := overBudget(after, added(v.Ops), sp.Budget); over != nil {
+			return p, amendRefused(ReasonAmendInvalid, fmt.Sprintf("the revision is over the fix budget (%s: %s of %s)", over["limit"], over["used"], over["max"]),
+				"raise the fix budget with flow.budget, or add fewer fix units")
+		}
 		p.it, p.sp, p.after, p.scope, p.open = it, sp, after, scope, open
 		return p, nil
 	}
@@ -705,13 +766,13 @@ func (s *Service) amend() command.Spec {
 			case c.Caller.Level == authz.LevelWeb:
 				via = ViaOwner
 			case p.scope: // changes the scope and the owner did not submit it: the owner decides (Q2 = B)
-				sp.State.Plan.Change = &PlanChange{Blob: d.Blob, BaseRev: v.BaseRev, By: by, Ops: opsSummary(v.Ops), Open: fixedOpen(v.Ops, p.open)}
+				sp.State.Plan.Change = &PlanChange{Blob: d.Blob, BaseRev: v.BaseRev, By: by, Ops: opsSummary(v.Ops), Open: fixedOpen(v.Ops, p.open), Reason: v.Reason}
 				out["routed"], out["question"] = "asked", p.it.ID
 			}
 			if sp.State.Plan.Change == nil {
 				sp.State.Plan.Rev++
 				out["rev"], out["via"] = sp.State.Plan.Rev, via
-				a := Action{Kind: ActAmend, Ops: v.Ops, After: p.after, Params: map[string]string{"via": via, "by": by, "blob": d.Blob}}
+				a := Action{Kind: ActAmend, Ops: v.Ops, After: p.after, Params: map[string]string{"via": via, "by": by, "blob": d.Blob, "reason": v.Reason}}
 				if err := s.applyDelta(c, p.it, sp, a, p.repos, &unitIndex{flow: p.it.ID}); err != nil {
 					return nil, err
 				}

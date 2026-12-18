@@ -754,6 +754,17 @@ playbooks:
 			}
 		})
 	}
+	// 10: an expand step's on.again leads to the increment turn that handles parked upstream defects (G2).
+	again := func(to, step string) string {
+		return "  - id: p\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: units, expand: {unit: q}, on: {again: " + to + ", advance: done}}\n" +
+			"      - " + step + "\n  - id: q\n    roles: {r: {default_runner: task}}\n    steps:\n      - {id: b, role: r, brief: review}\n"
+	}
+	if got := validate(t, head+again("inc", "{id: inc, role: r, brief: review, on: {advance: units}}"), briefs); got != "" {
+		t.Errorf("on.again to a turn step rejected: %s", got)
+	}
+	if got := validate(t, head+again("g", "{id: g, gate: small_change, on: {pass: units, fail: units}}"), briefs); !strings.Contains(got, "must be a turn step") {
+		t.Errorf("on.again to a gate: %q", got)
+	}
 	bad := v2Head + "material_kinds:\n  - {name: k, write_policy: direct, schema: {type: object, pattern: x}}\n"
 	if got := validate(t, bad, briefs); !strings.Contains(got, "material_kinds.k.schema") {
 		t.Errorf("schema outside the subset: %q", got)

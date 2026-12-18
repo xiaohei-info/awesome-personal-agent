@@ -45,6 +45,14 @@ func unitState(it domain.Item, us UnitSpec) (state string, parked bool) {
 	return UnitRunning, sp.State.Wait != nil && sp.State.Wait.Kind == WaitUpstream
 }
 
+// parkedOn is the wait of a unit parked on an upstream defect (G2), nil when it is not parked.
+func parkedOn(it domain.Item) *WaitState {
+	if sp, ok := specOf(it); ok && !it.Phase.Terminal() && sp.State.Wait != nil && sp.State.Wait.Kind == WaitUpstream {
+		return sp.State.Wait
+	}
+	return nil
+}
+
 // unitFacts reads the plan units of a flow and their dependencies in two statements (items.UnitsOf, items.UnitEdges),
 // in submission order.
 func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
@@ -65,9 +73,13 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 		}
 		state, parked := unitState(it, spec)
 		at[it.ID] = len(out)
-		out = append(out, UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
+		u := UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
 			Weight: spec.Weight, Repo: spec.Repo, Inputs: spec.Inputs, Outputs: spec.Outputs, Scope: spec.Scope, Claims: spec.Claims, FixOf: spec.FixOf,
-			Satisfies: spec.Satisfies})
+			Satisfies: spec.Satisfies, FixFor: spec.FixFor}
+		if w := parkedOn(it); parked && w != nil {
+			u.Report, u.Defects = w.Report, w.Defects
+		}
+		out = append(out, u)
 	}
 	for _, e := range edges {
 		down, ok1 := at[e.To]

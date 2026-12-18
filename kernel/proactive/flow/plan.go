@@ -330,8 +330,10 @@ func (d *decider) planner(step packs.Step) string {
 
 // progressUnits skips pending units a dependency of which did not get done, starts ready units (pending, not held,
 // every dependency done) by weight, then submission order, up to the step's parallel limit (parked units do not count
-// against it), and joins: no unit pending or running, the step goes on; nothing running and nothing able to start,
-// the flow is handed back (flow_step_failed, units_held).
+// against it), and joins: no unit pending or running, the step goes on; a parked report no revision handled yet, the
+// step goes along its on.again to an increment turn (G2; without one the flow is handed back, upstream_defect); nothing
+// running, nothing able to start and no parked unit about to wake, the flow is handed back (flow_step_failed,
+// units_held).
 func (d *decider) progressUnits(step packs.Step, units []UnitFact) {
 	state := make(map[string]string, len(units))
 	for _, u := range units {
@@ -355,12 +357,18 @@ func (d *decider) progressUnits(step packs.Step, units []UnitFact) {
 		limit = step.Expand.MaxParallel
 	}
 	limit = min(max(limit, 1), MaxParallelCap)
-	active, parked, pending := 0, 0, 0
+	active, parked, pending, unhandled := 0, 0, 0, 0
+	waking := false // a parked unit whose report is handled and whose dependencies all ended wakes by itself
 	var ready []int
 	for i, u := range units {
 		switch {
 		case u.State == UnitRunning && u.Parked:
 			parked++
+			if !d.handled(u.Report) {
+				unhandled++
+			} else if !slices.ContainsFunc(u.Deps, func(dep string) bool { return state[dep] == UnitPending || state[dep] == UnitRunning }) {
+				waking = true
+			}
 		case u.State == UnitRunning:
 			active++
 		case u.State == UnitPending:
@@ -382,7 +390,14 @@ func (d *decider) progressUnits(step packs.Step, units []UnitFact) {
 	case active+parked+pending == 0:
 		d.resume()
 		d.move(d.s.Graph.Next(step.ID, "advance"))
-	case active+parked == 0:
+	case unhandled > 0:
+		d.resume()
+		if to, ok := step.On["again"]; ok {
+			d.move(to)
+			return
+		}
+		d.handBack(domain.AskFlowStepFailed, map[string]string{"reason": ReasonUpstreamDefect, "step": step.ID})
+	case active == 0 && !waking:
 		var held []string
 		for _, u := range units {
 			if u.State == UnitPending && u.Held {

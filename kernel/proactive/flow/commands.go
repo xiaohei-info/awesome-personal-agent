@@ -93,6 +93,9 @@ type budgetIn struct {
 	MaxParallel    *int       `json:"max_parallel,omitempty"`
 	Deadline       *time.Time `json:"deadline,omitempty"`
 	TurnTimeoutSec *int       `json:"turn_timeout_sec,omitempty"`
+	// MaxFixes and MaxFixesPerUnit override the fix budgets (G2); 0 keeps the default.
+	MaxFixes        *int `json:"max_fixes,omitempty"`
+	MaxFixesPerUnit *int `json:"max_fixes_per_unit,omitempty"`
 }
 
 // notFlows are kinds the kernel already moves itself: a delegation follows its parent, a brief its pack, a turn and a
@@ -173,7 +176,8 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 		}
 		for _, e := range []error{set(&sp.Budget.MaxTurns, b.MaxTurns, 1, MaxTurnsCap, "max_turns"), set(&sp.Budget.MaxAgain, b.MaxAgain, 0, MaxAgainCap, "max_again"),
 			set(&sp.Budget.MaxIdle, b.MaxIdle, 0, MaxTurnsCap, "max_idle"), set(&sp.Budget.MaxParallel, b.MaxParallel, 1, MaxParallelCap, "max_parallel"),
-			set(&sp.Budget.TurnTimeoutSec, b.TurnTimeoutSec, 0, 1<<30, "turn_timeout_sec")} {
+			set(&sp.Budget.TurnTimeoutSec, b.TurnTimeoutSec, 0, 1<<30, "turn_timeout_sec"), set(&sp.Budget.MaxFixes, b.MaxFixes, 0, MaxFixesCap, "max_fixes"),
+			set(&sp.Budget.MaxFixesPerUnit, b.MaxFixesPerUnit, 0, MaxFixesPerUnitCap, "max_fixes_per_unit")} {
 			if e != nil {
 				return sp, e
 			}
@@ -465,13 +469,16 @@ func checkTurnCaller(tx *store.Tx, c command.Caller, turn domain.Item) error {
 	return notTurnExecutor()
 }
 
+// resultInvalid refuses a turn result (exit code 6, result_invalid); the turn stays open.
+func resultInvalid(why string) error {
+	e := domain.NewError(domain.CodeConflict, "turn result: "+why, "fix the result and report it again; the turn stays open")
+	e.Reason = "result_invalid"
+	return e
+}
+
 // CheckResult validates a turn result against the contract (§7.3): exit code 6 on anything invalid or missing.
 func CheckResult(raw json.RawMessage) (Result, error) {
-	bad := func(why string) error {
-		e := domain.NewError(domain.CodeConflict, "turn result: "+why, "fix the result and report it again; the turn stays open")
-		e.Reason = "result_invalid"
-		return e
-	}
+	bad := resultInvalid
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
 		return Result{}, bad("must be a JSON object")
@@ -573,6 +580,17 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		if !slices.Contains([]string{"blocker", "important", "nit", "design_gap"}, f.Severity) || !slices.Contains([]string{"open", "fixed", "wontfix"}, f.Status) {
 			return r, bad("finding " + f.ID + ": severity or status is not in the enumeration")
 		}
+		if f.Upstream == "" && len(f.Anchors) == 0 {
+			continue
+		}
+		if blank(f.Upstream) || len(f.Upstream) > maxUnitIDBytes || len(f.Anchors) == 0 || len(f.Anchors) > MaxAnchors {
+			return r, bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
+		}
+		for _, a := range f.Anchors {
+			if blank(a) || utf8.RuneCountInString(a) > MaxAnchorRunes {
+				return r, bad("finding " + f.ID + ": every anchor needs text of at most 200 characters")
+			}
+		}
 	}
 	switch r.Conclusion {
 	case ResAdvance, ResAgain, ResFail:
@@ -630,8 +648,11 @@ func (s *Service) report() command.Spec {
 			if err != nil {
 				return err
 			}
-			_, err = CheckResult(v.Result)
-			return err
+			res, err := CheckResult(v.Result)
+			if err != nil {
+				return err
+			}
+			return checkUpstreams(tx, v.ID, res)
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
@@ -837,9 +858,8 @@ func (s *Service) permit() command.Spec {
 // ---- flow.pause, flow.resume, flow.stop, flow.budget ----
 
 type controlIn struct {
-	ID       string `json:"id"`
-	Reason   string `json:"reason,omitempty"`
-	AddTurns int    `json:"add_turns,omitempty"`
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
 }
 
 var controlEvents = map[string]string{"pause": domain.EvFlowPaused, "resume": domain.EvFlowResumed, "stop": domain.EvFlowStopped}
@@ -893,10 +913,20 @@ func (s *Service) control(name, op string) command.Spec {
 	return sp
 }
 
-// budget is flow.budget: the owner grants more turns (person-only); the generation does not change.
+type budgetAddIn struct {
+	ID       string `json:"id"`
+	Reason   string `json:"reason,omitempty"`
+	AddTurns int    `json:"add_turns,omitempty"`
+	// AddFixes and AddFixesPerUnit raise the fix budgets (G2) from their effective values, up to the kernel caps.
+	AddFixes        int `json:"add_fixes,omitempty"`
+	AddFixesPerUnit int `json:"add_fixes_per_unit,omitempty"`
+}
+
+// budget is flow.budget: the owner grants more turns, or raises the fix budgets (person-only); the generation does not
+// change.
 func (s *Service) budget() command.Spec {
-	parse := func(in json.RawMessage) (controlIn, error) {
-		var v controlIn
+	parse := func(in json.RawMessage) (budgetAddIn, error) {
+		var v budgetAddIn
 		return v, decode(in, &v)
 	}
 	return command.Spec{Name: "flow.budget", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
@@ -916,8 +946,15 @@ func (s *Service) budget() command.Spec {
 			if err != nil {
 				return err
 			}
-			if v.AddTurns < 1 || v.AddTurns > MaxTurnsCap {
+			switch {
+			case v.AddTurns < 0 || v.AddTurns > MaxTurnsCap:
 				return invalid("add_turns must be 1..100")
+			case v.AddFixes < 0 || v.AddFixes > MaxFixesCap:
+				return invalid("add_fixes must be 1..100")
+			case v.AddFixesPerUnit < 0 || v.AddFixesPerUnit > MaxFixesPerUnitCap:
+				return invalid("add_fixes_per_unit must be 1..5")
+			case v.AddTurns+v.AddFixes+v.AddFixesPerUnit == 0:
+				return invalid("give add_turns, add_fixes or add_fixes_per_unit")
 			}
 			it, err := items.Get(tx, v.ID)
 			if err != nil {
@@ -930,11 +967,30 @@ func (s *Service) budget() command.Spec {
 		},
 		Apply: func(c *command.Ctx) (any, error) {
 			v, _ := parse(c.Input)
+			live := 0
+			if v.AddFixes > 0 {
+				units, err := unitFacts(c.Tx, v.ID)
+				if err != nil {
+					return nil, err
+				}
+				for _, u := range units {
+					if len(u.FixOf) == 0 && u.State != UnitDropped && u.State != UnitSkipped {
+						live++
+					}
+				}
+			}
+			var b Budget
 			var granted int
 			_, it, snap, err := items.Revise(c.Tx, v.ID, "flow.budget", c.Now(), func(it *domain.Item) error {
 				sp, _ := specOf(*it)
 				sp.State.GrantedTurns += v.AddTurns
-				granted = sp.State.GrantedTurns
+				if v.AddFixes > 0 {
+					sp.Budget.MaxFixes = min(sp.Budget.fixesMax(live)+v.AddFixes, MaxFixesCap)
+				}
+				if v.AddFixesPerUnit > 0 {
+					sp.Budget.MaxFixesPerUnit = min(sp.Budget.fixesPerUnitMax()+v.AddFixesPerUnit, MaxFixesPerUnitCap)
+				}
+				granted, b = sp.State.GrantedTurns, sp.Budget
 				var err error
 				it.Spec, err = withSpec(it.Spec, "flow", sp)
 				return err
@@ -945,8 +1001,18 @@ func (s *Service) budget() command.Spec {
 			if _, err := c.Emit(domain.Event{Type: domain.EvItemUpdated, Object: it.ID, Reason: "flow budget", Payload: snap}); err != nil {
 				return nil, err
 			}
-			return map[string]any{"id": it.ID, "granted_turns": granted}, emitFlow(c, domain.EvFlowUpdated, it.ID, reasonOr(v.Reason, "more turns"),
-				map[string]any{"field": "budget", "add_turns": v.AddTurns})
+			payload := map[string]any{"field": "budget"}
+			out := map[string]any{"id": it.ID, "granted_turns": granted}
+			if v.AddTurns > 0 {
+				payload["add_turns"] = v.AddTurns
+			}
+			if v.AddFixes > 0 {
+				payload["add_fixes"], out["max_fixes"] = v.AddFixes, b.MaxFixes
+			}
+			if v.AddFixesPerUnit > 0 {
+				payload["add_fixes_per_unit"], out["max_fixes_per_unit"] = v.AddFixesPerUnit, b.MaxFixesPerUnit
+			}
+			return out, emitFlow(c, domain.EvFlowUpdated, it.ID, reasonOr(v.Reason, "budget raised"), payload)
 		}}
 }
 
