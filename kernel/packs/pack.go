@@ -274,7 +274,8 @@ var (
 		"category": true, "judgment": true, "bands": true, "outbound": true, "capture_outbound": true,
 		"disturb": true, "daily_cap": true}
 	// 这些键的值是用户自定义的 JSON Schema，里面的属性名不受上面的限制。
-	schemaKeys = map[string]bool{"spec_schema": true, "instance_params": true, "output_schema": true, "schema": true}
+	// material_kinds[].schema is exempted by exact YAML path in scan so arbitrary schema keys under match/when are still scanned.
+	schemaKeys = map[string]bool{"spec_schema": true, "instance_params": true, "output_schema": true}
 
 	scriptSuffixes = []string{".sh", ".bash", ".py", ".js", ".rb", ".pl", ".exe", ".bat", ".ps1"}
 
@@ -407,7 +408,7 @@ func decodeStrict(data []byte, out any) error {
 	if err := yaml.Unmarshal(data, &node); err != nil {
 		return err
 	}
-	if err := scan(&node, false); err != nil {
+	if err := scan(&node, false, nil); err != nil {
 		return err
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -418,11 +419,18 @@ func decodeStrict(data []byte, out any) error {
 	return nil
 }
 
-func scan(n *yaml.Node, inSchema bool) error {
+func scan(n *yaml.Node, inSchema bool, path []string) error {
 	switch n.Kind {
-	case yaml.DocumentNode, yaml.SequenceNode:
+	case yaml.DocumentNode:
 		for _, c := range n.Content {
-			if err := scan(c, inSchema); err != nil {
+			if err := scan(c, inSchema, path); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		next := append(path, "[]")
+		for _, c := range n.Content {
+			if err := scan(c, inSchema, next); err != nil {
 				return err
 			}
 		}
@@ -432,7 +440,9 @@ func scan(n *yaml.Node, inSchema bool) error {
 			if !inSchema && forbiddenKeys[k.Value] {
 				return fmt.Errorf("line %d: field %q is not allowed: packs carry no commands, scripts or policy", k.Line, k.Value)
 			}
-			if err := scan(val, inSchema || schemaKeys[k.Value]); err != nil {
+			next := append(path, k.Value)
+			isMaterialSchema := len(next) == 3 && next[0] == "material_kinds" && next[1] == "[]" && next[2] == "schema"
+			if err := scan(val, inSchema || schemaKeys[k.Value] || isMaterialSchema, next); err != nil {
 				return err
 			}
 		}

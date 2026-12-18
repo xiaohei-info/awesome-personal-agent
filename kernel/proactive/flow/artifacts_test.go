@@ -520,6 +520,56 @@ func TestWaitMaterialConfirmRejectRebaseAndScan(t *testing.T) {
 			t.Fatalf("confirming second revision did not advance: phase=%s step=%s", e.item(f).Phase, sp2.State.Step)
 		}
 	})
+
+	// Case 6: Regression for >500 historical material events — a confirmed revision later superseded by another commit
+	// must still be classified as confirmed (not misclassified as artifact_rejected) when recovered via Scan.
+	t.Run("scan recovers confirmed superseded revision after 500+ history events", func(t *testing.T) {
+		f, matID, _ := startWithExistingOutput("long history flow")
+		// Seed 520 prior material.revised events on matID in one transaction so the awaited revision sits past offset 500
+		// while keeping the test sub-second.
+		e.update(func(tx *store.Tx) error {
+			for i := range 520 {
+				payload := fmt.Sprintf(`{"material":{"id":%q},"revision":{"id":"rev_hist_%03d"}}`, matID, i)
+				if _, err := eventlog.Append(tx, domain.Event{
+					Type:    domain.EvMaterialRevised,
+					Object:  matID,
+					Actor:   ownerID.Actor,
+					Reason:  fmt.Sprintf("history %d", i),
+					Payload: json.RawMessage(payload),
+					At:      e.now,
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		e.sync()
+
+		// Turn proposes goodV2 -> enters WaitMaterial.
+		e.play(f, "design", Result{Conclusion: ResAdvance, Artifacts: []Artifact{{Kind: "design_doc", Content: goodV2}}})
+		propRev := e.spec(f).State.Wait.Materials[0].Revision
+
+		// Owner confirms propRev, then immediately commits goodV3 so propRev becomes StateSuperseded.
+		e.must(ownerID, "revision.confirm", map[string]any{"id": propRev, "reason": "approved"})
+		e.must(ownerID, "material.commit", map[string]any{
+			"id": matID, "content": goodV3, "reason": "follow-up edit", "based_on": propRev,
+		})
+		// Advance flow_cursor past both events so Scan must recover from ledger state via materialFact.
+		e.update(func(tx *store.Tx) error {
+			head, err := eventlog.Head(tx)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`INSERT INTO flow_cursor (id, seq) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq`, head)
+			return err
+		})
+		if err := e.f.Scan(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if sp := e.spec(f); sp.State.Step != "accept" || e.item(f).Phase != domain.PhaseOpen {
+			t.Fatalf("Scan misclassified confirmed superseded revision after >500 events: phase=%s step=%s wait=%+v", e.item(f).Phase, sp.State.Step, sp.State.Wait)
+		}
+	})
 }
 
 func (e *env) view(fn func(*store.Tx) error) {

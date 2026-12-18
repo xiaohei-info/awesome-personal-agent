@@ -512,6 +512,34 @@ func HasType(tx *store.Tx, object, typ string) (bool, error) {
 	return n > 0, err
 }
 
+// materialRevisionOutcomeSQL finds the newest non-tombstone outcome event for a material revision (confirmed via
+// material.revised, rejected via material.revision_rejected, or rebased via material.revision_proposed with
+// rebased_from = rev). The unary + on type keeps the planner on eventlog_event_object(object, seq) in reverse order
+// without scanning eventlog_event_type or transferring full revision payloads into Go.
+const materialRevisionOutcomeSQL = `SELECT type, COALESCE(json_extract(payload, '$.revision.id'), '') FROM eventlog_event
+WHERE object = ? AND tombstone = 0
+  AND +type IN ('material.revised', 'material.revision_rejected', 'material.revision_proposed')
+  AND json_valid(payload)
+  AND (
+    (+type IN ('material.revised', 'material.revision_rejected') AND json_extract(payload, '$.revision.id') = ?)
+    OR (+type = 'material.revision_proposed' AND json_extract(payload, '$.rebased_from') = ?)
+  )
+ORDER BY seq DESC LIMIT 1`
+
+// MaterialRevisionOutcome returns the event type and target revision id of the newest outcome event for revision rev
+// of material: material.revised (confirmed), material.revision_rejected (rejected), or material.revision_proposed
+// (rebased, where targetRev is the newly proposed revision id). ok is false when no outcome event exists.
+func MaterialRevisionOutcome(tx *store.Tx, material, rev string) (typ, targetRev string, ok bool, err error) {
+	if material == "" || rev == "" {
+		return "", "", false, nil
+	}
+	err = queryRows(tx, func(r *store.Rows) error {
+		ok = true
+		return r.Scan(&typ, &targetRev)
+	}, materialRevisionOutcomeSQL, material, rev, rev)
+	return typ, targetRev, ok, err
+}
+
 // Head 返回当前最大序号，空日志为 0。
 func Head(tx *store.Tx) (int64, error) {
 	var head int64

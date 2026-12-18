@@ -696,74 +696,52 @@ func materialFact(tx *store.Tx, matID, revID string) (MaterialFact, error) {
 	case materials.StateProposed:
 		return MaterialFact{Revision: revID, State: materials.StateProposed}, nil
 	}
-	// Superseded: classify via the material's revision events (index eventlog_event_object).
+	// Superseded: look up the awaited revision's outcome event via eventlog_event_object (newest first, no 500-event
+	// truncation and no full payload transfer into Go), following any rebase chain.
 	if matID == "" {
 		matID = v.Material
 	}
-	es, err := eventlog.Query(tx, eventlog.Filter{
-		Object: matID,
-		Types:  []string{domain.EvMaterialRevised, materials.EvRevisionRejected, domain.EvMaterialRevisionProposed},
-	}, 0, 500)
-	if err != nil {
-		return MaterialFact{}, err
-	}
-	revised := map[string]bool{}
-	rebasedTo := map[string]string{}
-	for _, en := range es {
-		if en.Tombstone {
-			continue
-		}
-		var p struct {
-			Revision struct {
-				ID string `json:"id"`
-			} `json:"revision"`
-			RebasedFrom string `json:"rebased_from"`
-		}
-		if json.Unmarshal(en.Event.Payload, &p) != nil {
-			continue
-		}
-		switch en.Event.Type {
-		case domain.EvMaterialRevised:
-			if p.Revision.ID != "" {
-				revised[p.Revision.ID] = true
-			}
-		case domain.EvMaterialRevisionProposed:
-			if p.RebasedFrom != "" && p.Revision.ID != "" {
-				rebasedTo[p.RebasedFrom] = p.Revision.ID
-			}
-		}
-	}
-	// Follow any rebase chain (bounded to guard against bad data).
+	seen := map[string]bool{revID: true}
 	cur := revID
-	for range 50 {
-		next, ok := rebasedTo[cur]
-		if !ok || next == cur {
-			break
-		}
-		cur = next
-	}
-	if cur != revID {
-		rv, err := materials.GetRevision(tx, cur)
+	for hop := 0; hop <= 50; hop++ {
+		typ, nextRev, ok, err := eventlog.MaterialRevisionOutcome(tx, matID, cur)
 		if err != nil {
-			if notFound(err) {
-				return MaterialFact{Revision: revID, State: materialStateMissing}, nil
-			}
 			return MaterialFact{}, err
 		}
-		switch rv.State {
-		case materials.StateProposed:
-			return MaterialFact{Revision: revID, State: materialStateRebased, RebasedTo: cur}, nil
-		case materials.StateCurrent:
-			return MaterialFact{Revision: revID, State: materials.StateCurrent, RebasedTo: cur}, nil
-		default:
-			if revised[cur] {
-				return MaterialFact{Revision: revID, State: materials.StateCurrent, RebasedTo: cur}, nil
-			}
+		if !ok {
 			return MaterialFact{Revision: revID, State: materialStateRejected}, nil
 		}
-	}
-	if revised[revID] {
-		return MaterialFact{Revision: revID, State: materials.StateCurrent}, nil
+		switch typ {
+		case domain.EvMaterialRevised:
+			fact := MaterialFact{Revision: revID, State: materials.StateCurrent}
+			if cur != revID {
+				fact.RebasedTo = cur
+			}
+			return fact, nil
+		case materials.EvRevisionRejected:
+			return MaterialFact{Revision: revID, State: materialStateRejected}, nil
+		case domain.EvMaterialRevisionProposed:
+			if hop == 50 || nextRev == "" || seen[nextRev] {
+				return MaterialFact{Revision: revID, State: materialStateRejected}, nil
+			}
+			seen[nextRev] = true
+			cur = nextRev
+			rv, err := materials.GetRevision(tx, cur)
+			if err != nil {
+				if notFound(err) {
+					return MaterialFact{Revision: revID, State: materialStateMissing}, nil
+				}
+				return MaterialFact{}, err
+			}
+			switch rv.State {
+			case materials.StateProposed:
+				return MaterialFact{Revision: revID, State: materialStateRebased, RebasedTo: cur}, nil
+			case materials.StateCurrent:
+				return MaterialFact{Revision: revID, State: materials.StateCurrent, RebasedTo: cur}, nil
+			}
+		default:
+			return MaterialFact{Revision: revID, State: materialStateRejected}, nil
+		}
 	}
 	return MaterialFact{Revision: revID, State: materialStateRejected}, nil
 }

@@ -389,6 +389,31 @@ playbooks:
     steps:
       - {id: a, role: r, brief: draft}
 `, "not produced by any step"},
+		{"schema exemption does not apply under event_rules.when", `name: p
+version: 1.0.0
+description: d
+event_rules:
+  - id: r1
+    when:
+      schema:
+        command: bad
+    mode: observe
+    do:
+      - {action: add_tag, tag: t}
+`, `field "command" is not allowed`},
+		{"schema exemption does not apply under source_rules.match", `name: p
+version: 1.0.0
+description: d
+source_rules:
+  - id: r1
+    match:
+      schema:
+        exec: bad
+    kind: task
+    project_by: default
+    then: proposed
+    mode: observe
+`, `field "exec" is not allowed`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
