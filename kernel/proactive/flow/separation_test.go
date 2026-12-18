@@ -107,7 +107,7 @@ func TestSeparationAcrossTheFlowTree(t *testing.T) {
 	e.distinct("unit-delivery", "reviewer", "implementer", "planner")
 	y := e.projectItem(e.reviewProject([]string{"planner", "impl", "rev"}), "y")
 	e.startPlaybook(y, "plan-units")
-	e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}}})
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}})})
 	u1 := e.unitItem(y, "u1")
 	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
@@ -186,7 +186,7 @@ func TestSeparationNarrowedPoolStillFailsOver(t *testing.T) {
 				e.busy("rev", 1) // x reviews u1
 				y := e.projectItem(proj, "y")
 				e.startPlaybook(y, "plan-units")
-				e.play(y, "plan", Result{Conclusion: ResAdvance, Units: []Unit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api"}}})
+				e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api"}})})
 				u1, u2 := e.unitItem(y, "u1"), e.unitItem(y, "u2")
 				e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
 				e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})

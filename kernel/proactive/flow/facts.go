@@ -385,8 +385,9 @@ func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, err
 		}
 	}
 	add(root, rsp)
-	// shortcut: reads every child of each tree flow (turns included) on each step; read items.UnitsOf once units are
-	// flow_unit items (the plan ledger).
+	// Children, not items.UnitsOf: a subflow step's child flow is a task item, not a flow_unit, and belongs to the tree.
+	// shortcut: reads every child of each tree flow (turns included) on each step; add a kind-filtered read of flow_unit
+	// and subflow children if this shows up in step latency.
 	level := []string{root}
 	for range packs.PlaybookMaxNesting {
 		var next []string
