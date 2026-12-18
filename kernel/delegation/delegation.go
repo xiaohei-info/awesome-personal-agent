@@ -349,7 +349,7 @@ func (o Options) createChild(c *command.Ctx, v createIn) (created, error) {
 // flowGoverned reports whether an item's phase belongs to the flow engine (§6.14 item 25): an active flow item, or a
 // turn of one.
 func flowGoverned(it domain.Item) bool {
-	return it.Kind == domain.KindFlowTurn && !it.Phase.Terminal() || items.ActiveFlow(it)
+	return items.EngineOwned(it)
 }
 
 // originHops bounds the walk up the parent chain in originRun; parent relations cannot form cycles, this only guards bad data.

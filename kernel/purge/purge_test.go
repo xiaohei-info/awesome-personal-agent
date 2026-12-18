@@ -338,3 +338,92 @@ func TestPurgeIgnoresMalformedBlobRefText(t *testing.T) {
 		t.Fatalf("result %v", res)
 	}
 }
+
+// internal creates a kernel-internal item under parent the way the flow engine does (Create, one event, one version).
+func (e *env) internal(t *testing.T, kind domain.Kind, parent, spec string) string {
+	t.Helper()
+	var id string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		it, snap, err := items.Create(tx, domain.Item{Kind: kind, Phase: domain.PhaseOpen, Title: marker, Spec: json.RawMessage(spec)}, parent, time.Now())
+		if err != nil {
+			return err
+		}
+		id = it.ID
+		if _, err := command.Bump(tx, id); err != nil {
+			return err
+		}
+		_, err = eventlog.Append(tx, domain.Event{Type: domain.EvItemCreated, Object: id, Actor: owner.Actor, Payload: snap, At: it.CreatedAt})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// T-KIND: purging a flow takes the kernel-internal items below it (its units, its turns, a unit's turns) with their
+// judgment records, events and index rows; an ordinary child stays. A blob only those items referenced is removed; one
+// an ordinary item still references is kept.
+func TestPurgeCascadesInternalSubtree(t *testing.T) {
+	e := setup(t)
+	only, shared := e.putBlob(t, "only"), e.putBlob(t, "shared")
+	flow := e.must(t, owner, "item.create", map[string]any{"title": "flow", "kind": "task"})["id"].(string)
+	unit := e.internal(t, domain.KindFlowUnit, flow, `{"unit":{"brief":"`+blobs.Ref(only)+`"}}`)
+	turn := e.internal(t, domain.KindFlowTurn, unit, `{"result":{"evidence":["`+blobs.Ref(shared)+`"]}}`)
+	child := e.must(t, owner, "item.create", map[string]any{"title": "child", "kind": "task", "body": blobs.Ref(shared)})["id"].(string)
+	e.must(t, owner, "item.relate", map[string]any{"from": child, "to": flow, "type": "parent"})
+	p := 0.9
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		return record.Put(tx, record.Record{ID: "jd_turn", Use: "followup_defer", Template: "t@h", Subject: turn, Fingerprint: "f",
+			Band: record.Band{Low: .1, High: .6}, DecidedBy: record.DecidedClassifier, Answer: "yes", CreatedAt: time.Now(),
+			Levels: []record.Level{{Backend: record.BackendClassifier, PYes: &p, Outcome: record.OutcomeDecided}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := search.Search(bg, e.st, search.Query{Text: marker}, nil); err != nil { // index the units and turns
+		t.Fatal(err)
+	}
+
+	res := e.must(t, owner, Command, map[string]any{"object": flow})
+	if got := res["blobs_removed"]; len(got.([]any)) != 1 || got.([]any)[0] != only {
+		t.Errorf("blobs_removed = %v, want [%s]", got, only)
+	}
+	if got := res["blobs_retained"]; len(got.([]any)) != 1 || got.([]any)[0] != shared {
+		t.Errorf("blobs_retained = %v, want [%s]", got, shared)
+	}
+	if e.blobFile(only) || !e.blobFile(shared) {
+		t.Errorf("blob files: only=%v shared=%v", e.blobFile(only), e.blobFile(shared))
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		for _, id := range []string{flow, unit, turn} {
+			if _, err := items.Get(tx, id); exit(err) != domain.ExitNotFound {
+				t.Errorf("%s survived purge: %v", id, err)
+			}
+		}
+		if _, err := items.Get(tx, child); err != nil {
+			t.Errorf("ordinary child purged: %v", err)
+		}
+		if left, _, err := record.List(tx, record.Filter{}); err != nil || len(left) != 0 {
+			t.Errorf("judgment records left: %+v %v", left, err)
+		}
+		var n int64
+		r, err := tx.Query("SELECT COUNT(*) FROM search_doc WHERE object IN (?, ?, ?)", flow, unit, turn)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		if r.Next() {
+			err = r.Scan(&n)
+		}
+		if err != nil || n != 0 {
+			t.Errorf("index rows left: %d %v", n, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range e.events(t) {
+		if (en.Event.Object == unit || en.Event.Object == turn) && !en.Tombstone {
+			t.Errorf("event of %s not tombstoned: %+v", en.Event.Object, en.Event)
+		}
+	}
+}

@@ -165,7 +165,7 @@ func (a *api) list(w http.ResponseWriter, r *http.Request, p *core.Principal) er
 		if ps, err = kp.List(tx); err != nil {
 			return err
 		}
-		its, err := kitems.List(tx, kitems.Filter{})
+		its, err := kitems.List(tx, kitems.Filter{Browse: true})
 		if err == nil {
 			its, _, err = readscope.New(tx, p.Caller).Items(its)
 		}
@@ -195,7 +195,7 @@ func (a *api) get(w http.ResponseWriter, r *http.Request, p *core.Principal) err
 		if out.Project, err = kp.Get(tx, r.PathValue("id")); err != nil {
 			return err
 		}
-		its, err := kitems.List(tx, kitems.Filter{Project: out.Project.ID})
+		its, err := kitems.List(tx, kitems.Filter{Project: out.Project.ID, Browse: true})
 		if err != nil {
 			return err
 		}

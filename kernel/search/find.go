@@ -60,6 +60,9 @@ type Query struct {
 	Cursor         string // 上一页给的 NextCursor
 	// Record 为真时把这次检索计入零命中统计（只有 GET /search 的第一页计）。
 	Record bool
+	// browse is set by Find: search results are a browsing surface and leave plan units out unless Kind asks for them
+	// (§7.1). Rank leaves it unset; the item list it orders applies its own filter.
+	browse bool
 }
 
 // Hit 是一条结果。MatchedIn 是命中的字段（title、tags、summary、progress、body），Coverage 是查询词命中了几个。
@@ -227,6 +230,7 @@ func Find(tx *store.Tx, q Query, gate Gate) (Result, error) {
 		}
 		offset = n
 	}
+	q.browse = true
 	cs, terms, single, err := candidates(tx, q, gate)
 	if err != nil {
 		return Result{}, err
@@ -404,6 +408,9 @@ func query(tx *store.Tx, q Query, types []string, terms []term) ([]*cand, error)
 		if v != "" {
 			where, args = append(where, col+" = ?"), append(args, v)
 		}
+	}
+	if q.browse && q.Kind == "" {
+		where, args = append(where, "NOT (d.type = ? AND d.kind = ?)"), append(args, TypeItem, string(domain.KindFlowUnit))
 	}
 	for _, t := range q.Tags {
 		where, args = append(where, "EXISTS (SELECT 1 FROM json_each(d.tags) WHERE value = ?)"), append(args, t)

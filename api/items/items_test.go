@@ -999,3 +999,31 @@ func TestCloseByEvidenceResponseCarriesRouting(t *testing.T) {
 		t.Fatalf("owner close = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// Q1 = A: GET /items is a browsing surface: plan units are listed only when kind=flow_unit asks for them.
+func TestListLeavesPlanUnitsOut(t *testing.T) {
+	e := setup(t)
+	flow := e.create(e.web, `{"kind":"task","title":"flow"}`).ID
+	var unit string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		it, _, err := kitems.Create(tx, domain.Item{Kind: domain.KindFlowUnit, Phase: domain.PhaseOpen, Title: "u"}, flow, time.Now())
+		unit = it.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list := func(q string) (ids []string) {
+		var l struct{ Items []domain.Item }
+		_ = json.Unmarshal(e.do("GET", "/v1/items"+q, "", e.web).Body.Bytes(), &l)
+		for _, it := range l.Items {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}
+	if got := list(""); len(got) != 1 || got[0] != flow {
+		t.Errorf("GET /items = %v, want only the flow", got)
+	}
+	if got := list("?kind=flow_unit"); len(got) != 1 || got[0] != unit {
+		t.Errorf("GET /items?kind=flow_unit = %v, want the unit", got)
+	}
+}

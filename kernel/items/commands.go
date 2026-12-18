@@ -665,6 +665,9 @@ func (s *svc) create() command.Spec {
 			if err != nil {
 				return err
 			}
+			if Internal(it.Kind) {
+				return engineOwned("a "+string(it.Kind)+" item is created by the flow engine only", "turns and plan units are made by a running flow (apa flow start)")
+			}
 			if err := checkOrigin(it.Origin); err != nil {
 				return err
 			}
@@ -772,6 +775,12 @@ func (s *svc) update() command.Spec {
 					return err
 				}
 			}
+			// A spec without unit keeps the stored one (keepKernelKeys); writing a different one is refused.
+			if nv, wrote := specKey(next.Spec, "unit"); wrote && cur.Kind == domain.KindFlowUnit {
+				if cv, _ := specKey(cur.Spec, "unit"); cv != nv {
+					return unitOwned()
+				}
+			}
 			if err := checkAskWrite(cur.Ask, next.Ask); err != nil {
 				return err
 			}
@@ -815,6 +824,22 @@ func (s *svc) update() command.Spec {
 			}
 			return ref{next.ID}, follow(c, next) // 写了 project 就让后代对齐，同值重存也补齐早先没跟过去的
 		}}
+}
+
+// unitOwned refuses a write of a plan unit's phase or spec.unit: only the flow engine writes them (§6.3, §7.3).
+func unitOwned() error {
+	return engineOwned("a plan unit's phase and spec.unit are written by the flow engine only", "change the plan with apa flow amend, or stop the flow with apa flow stop")
+}
+
+// specKey returns the value of key in spec, compacted, and whether spec has it.
+func specKey(spec json.RawMessage, key string) (string, bool) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(spec, &m) != nil || m[key] == nil {
+		return "", false
+	}
+	var b bytes.Buffer
+	_ = json.Compact(&b, m[key])
+	return b.String(), true
 }
 
 // checkFollows：有父事项的委派子事项跟随所属事项的项目，不能单独移走，否则即可绕过允许的执行者名单（§7.5）。
@@ -922,6 +947,9 @@ func (s *svc) transition() command.Spec {
 			cur, next, v, err := plan(tx, in)
 			if err != nil {
 				return err
+			}
+			if cur.Kind == domain.KindFlowUnit {
+				return unitOwned()
 			}
 			if cur.Phase == v.To {
 				return invalid("item is already in phase " + string(v.To))

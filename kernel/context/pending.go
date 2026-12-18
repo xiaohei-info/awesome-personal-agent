@@ -98,7 +98,7 @@ type Sources struct {
 // PendingNow 列出现在等本人处理的全部事项，按截止先后（没有截止的按出现先后排在后面）。只读。
 func PendingNow(tx *store.Tx, src Sources) ([]Pending, error) {
 	var out []Pending
-	all, err := items.InPhases(tx, domain.PhaseProposed, domain.PhaseNeedsInput, domain.PhaseReview)
+	all, err := items.InPhases(tx, false, domain.PhaseProposed, domain.PhaseNeedsInput, domain.PhaseReview)
 	if err != nil {
 		return nil, err
 	}
