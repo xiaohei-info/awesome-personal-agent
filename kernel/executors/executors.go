@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -105,6 +106,9 @@ type Headless struct {
 	ExitCodes  map[string][]int `json:"exit_codes,omitempty"`
 	// ExitOutput 收窄 exit_codes 的同名语义：声明后，还要求 stdout 或 stderr 含其中任一片段（附录 A.2）。
 	ExitOutput map[string][]string `json:"exit_output,omitempty"`
+	// CapacityReset declares where to extract a quota/rate-limit reset time from a failed run's stdout or stderr
+	// (Appendix A.2, §7.3 G5). Used only when exit_codes.capacity (and optional exit_output.capacity) matches.
+	CapacityReset *CapacityReset `json:"capacity_reset,omitempty"`
 	// Tools 与 ToolNotes 只供界面展示每一档给 Agent 的工具（附录 A.2），内核不解释。
 	Tools     map[string][]Label `json:"tools,omitempty"`
 	ToolNotes map[string]Label   `json:"tool_notes,omitempty"`
@@ -183,21 +187,102 @@ func (s UsageSource) validate() error {
 	return nil
 }
 
-// jsonCount 取 $.a.b 路径上的非负整数。
-func jsonCount(obj map[string]any, path string) (int64, bool) {
+// CapacityReset declares how to extract a quota or rate-limit reset time from stdout or stderr (Appendix A.2, §7.3 G5).
+// Event, when non-empty, limits matching JSON objects to those with type == Event.
+// At is a $.field path yielding an RFC3339 timestamp string or positive Unix seconds; AfterSec is a $.field path
+// yielding a positive number of seconds from now. At least one of At or AfterSec is required.
+type CapacityReset struct {
+	Event    string `json:"event,omitempty"`
+	At       string `json:"at,omitempty"`
+	AfterSec string `json:"after_sec,omitempty"`
+}
+
+func (c CapacityReset) validate() error {
+	if c.At == "" && c.AfterSec == "" {
+		return invalid("headless.capacity_reset needs at least one of at or after_sec as $.field paths")
+	}
+	if c.At != "" && !validJSONPath(c.At) {
+		return invalid("headless.capacity_reset.at must be a $.field path")
+	}
+	if c.AfterSec != "" && !validJSONPath(c.AfterSec) {
+		return invalid("headless.capacity_reset.after_sec must be a $.field path")
+	}
+	return nil
+}
+
+func (c CapacityReset) parse(data []byte, now time.Time) (time.Time, bool) {
+	if t, ok := c.from(data, now); ok {
+		return t, true
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		if t, ok := c.from(lines[i], now); ok {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (c CapacityReset) from(data []byte, now time.Time) (time.Time, bool) {
+	b := bytes.TrimSpace(data)
+	if len(b) == 0 || b[0] != '{' {
+		return time.Time{}, false
+	}
+	var obj map[string]any
+	if json.Unmarshal(b, &obj) != nil || (c.Event != "" && obj["type"] != c.Event) {
+		return time.Time{}, false
+	}
+	if c.At != "" {
+		if v, ok := jsonValue(obj, c.At); ok {
+			switch x := v.(type) {
+			case string:
+				if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(x)); err == nil && !t.IsZero() {
+					return t.UTC(), true
+				}
+			case float64:
+				if !math.IsNaN(x) && !math.IsInf(x, 0) && x > 0 {
+					return time.Unix(int64(x), 0).UTC(), true
+				}
+			}
+		}
+	}
+	if c.AfterSec != "" {
+		if v, ok := jsonValue(obj, c.AfterSec); ok {
+			if n, ok := v.(float64); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0 {
+				return now.Add(time.Duration(n * float64(time.Second))).UTC(), true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+// jsonValue walks a $.a.b path in obj and returns the raw JSON value.
+func jsonValue(obj map[string]any, path string) (any, bool) {
 	rest, ok := strings.CutPrefix(path, "$.")
 	if !ok {
-		return 0, false
+		return nil, false
 	}
 	var cur any = obj
 	for _, seg := range strings.Split(rest, ".") {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return 0, false
+		m, isMap := cur.(map[string]any)
+		if !isMap {
+			return nil, false
 		}
-		cur = m[seg]
+		cur, ok = m[seg]
+		if !ok {
+			return nil, false
+		}
 	}
-	n, ok := cur.(float64)
+	return cur, true
+}
+
+// jsonCount 取 $.a.b 路径上的非负整数。
+func jsonCount(obj map[string]any, path string) (int64, bool) {
+	v, ok := jsonValue(obj, path)
+	if !ok {
+		return 0, false
+	}
+	n, ok := v.(float64)
 	return int64(n), ok && n >= 0
 }
 
@@ -209,13 +294,26 @@ type Label struct {
 
 func (l Label) valid() bool { return strings.TrimSpace(l.Zh) != "" && strings.TrimSpace(l.En) != "" }
 
-// exit_codes 里内核据以重试与判中断的语义键（附录 A.2）：unreachable 用于拉起与续等命令，gone、not_started 只用于续等命令。
-// 只按退出码判定，不看 exit_output。
+// exit_codes 里内核据以重试与判中断的语义键（附录 A.2）：unreachable 用于拉起与续等命令，gone、not_started 只用于续等命令，
+// capacity 在结算处与可选的 exit_output.capacity 一起用于识别配额/限流故障（§7.3 G5）。
 const (
 	ExitUnreachable = "unreachable" // 执行者那边暂时连不上（守护进程不可达、超时、空输出）
 	ExitGone        = "gone"        // 这次运行起的会话已不在（进程没了）
 	ExitNotStarted  = "not_started" // 找不到这次运行起的会话（没起来）
+	ExitCapacity    = "capacity"    // 执行者遇到配额或限流
 )
+
+// RetryAfter extracts the declared quota/rate-limit reset time from stdout or stderr using headless.capacity_reset
+// (Appendix A.2, §7.3 G5). Returns false when capacity_reset is unset or no valid reset time is present.
+func (h Headless) RetryAfter(stdout, stderr []byte, now time.Time) (time.Time, bool) {
+	if h.CapacityReset == nil {
+		return time.Time{}, false
+	}
+	if t, ok := h.CapacityReset.parse(stdout, now); ok {
+		return t, true
+	}
+	return h.CapacityReset.parse(stderr, now)
+}
 
 // Means 判断一次运行的退出是否符合声明里 key 的语义：退出码在 exit_codes[key] 里，
 // 且声明了 exit_output[key] 时 stdout 或 stderr 含其中任一片段（区分分享同一退出码的失败）。
@@ -809,6 +907,14 @@ func (h *Headless) validate() error {
 		}
 		if len(marks) == 0 || slices.Contains(marks, "") {
 			return invalid("headless.exit_output.%s must list non-empty strings", key)
+		}
+	}
+	if h.CapacityReset != nil {
+		if len(h.ExitCodes[ExitCapacity]) == 0 {
+			return invalid("headless.capacity_reset needs exit_codes.%s", ExitCapacity)
+		}
+		if err := h.CapacityReset.validate(); err != nil {
+			return err
 		}
 	}
 	return nil

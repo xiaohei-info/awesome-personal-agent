@@ -1403,3 +1403,125 @@ func (e *env) agentKey(t *testing.T, runID string) command.Identity {
 	}
 	return executors.MainSessionFallback{Identity: command.Bearer{Auth: au, Secret: secret}}
 }
+
+// G5: background.settle classifies capacity faults via Headless.Means + Headless.RetryAfter and records
+// FaultCapacity{retry_after} on run.finished without modifying kernel/outcall/proc. Applies to flow_turn and
+// non-flow background runs alike; non-flow runs do not retry.
+func TestSettleCapacityFault(t *testing.T) {
+	e := setup(t, 0)
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	e.now.Store(now.UnixNano())
+
+	script := filepath.Join(e.dir, "cap.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.must(owner, "executor.register", map[string]any{
+		"harness": "cap",
+		"headless": map[string]any{
+			"command":        []string{"sh", script, "{prompt}"},
+			"session":        map[string]any{"extract": "$.sid"},
+			"access":         map[string]any{"read": []string{}, "edit": []string{}},
+			"exit_codes":     map[string][]int{executors.ExitCapacity: {1}},
+			"exit_output":    map[string][]string{executors.ExitCapacity: {"rate_limit"}},
+			"capacity_reset": map[string]any{"after_sec": "$.retry_after_sec"},
+		},
+		"executors": []map[string]any{{"id": "cap.cli", "kind": executors.KindExternalCLI}},
+	})
+
+	enqueueFailed := func(target string, exitCode int) domain.Run {
+		var run domain.Run
+		if err := e.st.Update(bg, func(tx *store.Tx) error {
+			var err error
+			run, err = proc.Enqueue(tx, proc.Request{
+				Run: domain.Run{Category: domain.RunBackground, Runner: executors.RunnerTask, Launch: policy.LaunchHeadless,
+					Target: target, Harness: "cap", Access: "edit", TimeoutSec: 60},
+				Spec: proc.Spec{Command: []string{"sh", script}, Dir: e.dir},
+			}, now)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?`, now.UnixNano(), run.ID); err != nil {
+				return err
+			}
+			if err := proc.Settle(tx, run.ID, domain.RunFailed, &exitCode, "exit status 1", now); err != nil {
+				return err
+			}
+			_, err = tx.Exec(`INSERT INTO background_run (run_id, item, target, session_id) VALUES (?, ?, ?, '')`, run.ID, target, target)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var rec proc.Record
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, run.ID); return }); err != nil {
+			t.Fatal(err)
+		}
+		return rec.Run
+	}
+
+	finishedFault := func(target, runID string) *domain.Fault {
+		for _, ev := range e.ofType(domain.EvRunFinished) {
+			if ev.Object != target {
+				continue
+			}
+			var p struct {
+				RunID string        `json:"run_id"`
+				Fault *domain.Fault `json:"fault"`
+			}
+			if json.Unmarshal(ev.Payload, &p) == nil && p.RunID == runID {
+				return p.Fault
+			}
+		}
+		t.Fatalf("no run.finished for %s/%s", target, runID)
+		return nil
+	}
+
+	// 1. Flow turn run hitting capacity with retry_after_sec: records FaultCapacity{retry_after}, proc row stays exit_nonzero.
+	var turnID string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		it, _, err := items.Create(tx, domain.Item{Phase: domain.PhaseOpen, Kind: domain.KindFlowTurn, Title: "t1", Priority: domain.PriorityNormal}, "", now)
+		turnID = it.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r1 := enqueueFailed(turnID, 1)
+	if r1.Fault == nil || r1.Fault.Code != domain.FaultExitNonzero {
+		t.Fatalf("proc fault before settle = %+v, want exit_nonzero", r1.Fault)
+	}
+	e.svc.Settle(bg, proc.Result{Run: r1, Stdout: []byte(`{"error":"rate_limit","retry_after_sec":180}`), Reason: "exit status 1"})
+	f1 := finishedFault(turnID, r1.ID)
+	wantAt := now.Add(180 * time.Second).Format(time.RFC3339)
+	if f1 == nil || f1.Code != domain.FaultCapacity || f1.Params["retry_after"] != wantAt {
+		t.Fatalf("flow_turn capacity fault = %+v, want capacity retry_after=%s", f1, wantAt)
+	}
+	// Verify proc row itself is untouched (proc.FaultOf stays exit_nonzero).
+	var rec1 proc.Record
+	if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec1, err = proc.Get(tx, r1.ID); return }); err != nil {
+		t.Fatal(err)
+	}
+	if rec1.Run.Fault == nil || rec1.Run.Fault.Code != domain.FaultExitNonzero {
+		t.Fatalf("proc row must keep exit_nonzero, got %+v", rec1.Run.Fault)
+	}
+
+	// 2. Non-flow background run hitting capacity without retry_after: records FaultCapacity (no retry_after), no retry, phase unchanged.
+	bgItem := e.newItem("bg-cap", nil, nil)
+	r2 := enqueueFailed(bgItem, 1)
+	e.svc.Settle(bg, proc.Result{Run: r2, Stderr: []byte("Error: rate_limit reached"), Reason: "exit status 1"})
+	f2 := finishedFault(bgItem, r2.ID)
+	if f2 == nil || f2.Code != domain.FaultCapacity || len(f2.Params) != 0 {
+		t.Fatalf("non-flow capacity fault = %+v, want capacity without params", f2)
+	}
+	if it := e.item(bgItem); it.Phase != domain.PhaseProposed || it.Ask != nil {
+		t.Fatalf("non-flow capacity run must leave item phase unchanged without ask: %+v", it)
+	}
+
+	// 3. Non-matching output stays exit_nonzero.
+	otherItem := e.newItem("bg-other", nil, nil)
+	r3 := enqueueFailed(otherItem, 1)
+	e.svc.Settle(bg, proc.Result{Run: r3, Stderr: []byte("syntax error"), Reason: "exit status 1"})
+	f3 := finishedFault(otherItem, r3.ID)
+	if f3 == nil || f3.Code != domain.FaultExitNonzero {
+		t.Fatalf("non-capacity fault = %+v, want exit_nonzero", f3)
+	}
+}

@@ -988,3 +988,94 @@ func TestExecutorCommandsRequireWebReauth(t *testing.T) {
 		}
 	}
 }
+
+func TestCapacityDeclarationAndRetryAfter(t *testing.T) {
+	base := func(extra map[string]any) []byte {
+		h := map[string]any{
+			"command": []string{"agent", "{prompt}"},
+			"session": map[string]any{"extract": "$.sid"},
+			"access":  map[string]any{"read": []string{}},
+		}
+		for k, v := range extra {
+			h[k] = v
+		}
+		b, _ := json.Marshal(map[string]any{"harness": "cap", "headless": h})
+		return b
+	}
+
+	// Valid declarations.
+	for _, tc := range []struct {
+		name  string
+		extra map[string]any
+	}{
+		{"exit code only", map[string]any{"exit_codes": map[string][]int{ExitCapacity: {76}}}},
+		{"exit code + output + at/after_sec", map[string]any{
+			"exit_codes":     map[string][]int{ExitCapacity: {1}},
+			"exit_output":    map[string][]string{ExitCapacity: {"rate_limit"}},
+			"capacity_reset": map[string]any{"event": "error", "at": "$.reset_at", "after_sec": "$.retry_after_sec"},
+		}},
+	} {
+		if _, err := ParseDeclaration(base(tc.extra)); err != nil {
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+		}
+	}
+
+	// Invalid capacity_reset declarations.
+	for _, tc := range []struct {
+		name  string
+		extra map[string]any
+	}{
+		{"missing exit_codes.capacity", map[string]any{"capacity_reset": map[string]any{"after_sec": "$.retry_after_sec"}}},
+		{"neither at nor after_sec", map[string]any{"exit_codes": map[string][]int{ExitCapacity: {1}}, "capacity_reset": map[string]any{"event": "error"}}},
+		{"bad at path", map[string]any{"exit_codes": map[string][]int{ExitCapacity: {1}}, "capacity_reset": map[string]any{"at": "reset_at"}}},
+		{"bad after_sec path", map[string]any{"exit_codes": map[string][]int{ExitCapacity: {1}}, "capacity_reset": map[string]any{"after_sec": "$.a..b"}}},
+	} {
+		if _, err := ParseDeclaration(base(tc.extra)); err == nil {
+			t.Errorf("%s: expected error, got nil", tc.name)
+		}
+	}
+
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	wantAt := time.Date(2026, 12, 18, 10, 15, 0, 0, time.UTC)
+
+	h := Headless{
+		ExitCodes:     map[string][]int{ExitCapacity: {1, 76}},
+		ExitOutput:    map[string][]string{ExitCapacity: {"rate_limit", "429"}},
+		CapacityReset: &CapacityReset{Event: "error", At: "$.reset.at", AfterSec: "$.retry_after_sec"},
+	}
+	if !h.Means(ExitCapacity, 1, nil, []byte("HTTP 429 rate_limit")) {
+		t.Fatal("Means should match code + stderr mark")
+	}
+	if h.Means(ExitCapacity, 1, []byte("normal failure"), nil) {
+		t.Fatal("Means should reject non-matching output")
+	}
+	if h.Means(ExitCapacity, 2, []byte("rate_limit"), nil) {
+		t.Fatal("Means should reject non-matching code")
+	}
+
+	// JSONL on stdout: respects event filter and takes the last matching line.
+	stdout := []byte("{\"type\":\"info\",\"retry_after_sec\":10}\n{\"type\":\"error\",\"reset\":{\"at\":\"2026-12-18T10:15:00Z\"}}\n")
+	if got, ok := h.RetryAfter(stdout, nil, now); !ok || !got.Equal(wantAt) {
+		t.Fatalf("at RFC3339: got %v (%v), want %v", got, ok, wantAt)
+	}
+	// Unix epoch seconds in `at`.
+	unixOut := []byte(fmt.Sprintf(`{"type":"error","reset":{"at":%d}}`, wantAt.Unix()))
+	if got, ok := h.RetryAfter(unixOut, nil, now); !ok || !got.Equal(wantAt) {
+		t.Fatalf("at unix: got %v (%v), want %v", got, ok, wantAt)
+	}
+	// Falls back to stderr and after_sec when stdout has no match.
+	stderr := []byte("warning\n{\"type\":\"error\",\"retry_after_sec\":120}\n")
+	if got, ok := h.RetryAfter([]byte("not json"), stderr, now); !ok || !got.Equal(now.Add(120*time.Second)) {
+		t.Fatalf("after_sec on stderr: got %v (%v), want %v", got, ok, now.Add(120*time.Second))
+	}
+	// Non-positive after_sec or missing event returns false.
+	if _, ok := h.RetryAfter([]byte(`{"type":"error","retry_after_sec":0}`), nil, now); ok {
+		t.Fatal("zero after_sec must not match")
+	}
+	if _, ok := h.RetryAfter([]byte(`{"type":"other","retry_after_sec":60}`), nil, now); ok {
+		t.Fatal("non-matching event must not match")
+	}
+	if _, ok := (Headless{}).RetryAfter(stdout, stderr, now); ok {
+		t.Fatal("nil capacity_reset must return false")
+	}
+}

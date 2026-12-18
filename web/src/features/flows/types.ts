@@ -112,7 +112,7 @@ export interface FlowTurnState {
   run?: string;
   role?: string;
   runner?: string;
-  tried?: string[];
+  tried?: (string | { executor: string; retry_after?: string })[];
   cause?: string;
 }
 
@@ -141,6 +141,7 @@ export interface FlowSpec {
     source_change?: FlowChange;
     review?: { gen: number; open: number; round?: number; reviewed_commit?: string; reviewed_turn?: string };
     asked?: { origin?: string; code?: string; class?: string; question?: string; permit?: string };
+    capacity_since?: string;
   };
 }
 

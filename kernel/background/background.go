@@ -579,6 +579,9 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 		if it, err = items.Get(tx, run.Target); err != nil {
 			return err
 		}
+		if hl, _, err = executors.RunHeadless(tx, run); err != nil {
+			return err
+		}
 		if _, started, err = delegation.ByRun(tx, run.ID); err != nil || !started {
 			return err
 		}
@@ -593,9 +596,6 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 			reported = reported || (mine && !synthetic)
 			progress = progress || (mine && r.Outcome == delegation.OutcomeProgress)
 			resulted = resulted || (mine && (r.Outcome == delegation.OutcomeDone || r.Outcome == delegation.OutcomeBlocked))
-		}
-		if err == nil {
-			hl, _, err = executors.RunHeadless(tx, run)
 		}
 		return err
 	}
@@ -653,7 +653,8 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	if sid == "" {
 		sid = executors.ExtractSession(hl.Session.Extract, res.Stdout)
 	}
-	if err := s.record(ctx, run, it.ID, sid, failure, started && len(hl.Resume) > 0); err != nil {
+	fault := settleFault(run, hl, res.Stdout, res.Stderr, s.o.Now())
+	if err := s.record(ctx, run, it.ID, sid, failure, fault, started && len(hl.Resume) > 0); err != nil {
 		return err
 	}
 	if run.State == domain.RunInterrupted {
@@ -801,7 +802,23 @@ func faultOf(r domain.Run) *domain.Fault {
 	return proc.FaultOf(r.State, r.ExitCode, "", r.TimeoutSec)
 }
 
-func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID, failure string, resumable bool) error {
+// settleFault classifies a settled background run's fault: when exit_codes.capacity (and optional exit_output.capacity)
+// matches a non-zero exit, it records FaultCapacity (with optional retry_after from headless.capacity_reset) in place of
+// exit_nonzero without changing kernel/outcall/proc (§7.3 G5).
+func settleFault(run domain.Run, hl executors.Headless, stdout, stderr []byte, now time.Time) *domain.Fault {
+	f := faultOf(run)
+	if f != nil && f.Code == domain.FaultExitNonzero && run.ExitCode != nil &&
+		hl.Means(executors.ExitCapacity, *run.ExitCode, stdout, stderr) {
+		out := &domain.Fault{Code: domain.FaultCapacity}
+		if until, ok := hl.RetryAfter(stdout, stderr, now); ok {
+			out.Params = map[string]string{"retry_after": until.UTC().Format(time.RFC3339)}
+		}
+		return out
+	}
+	return f
+}
+
+func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID, failure string, fault *domain.Fault, resumable bool) error {
 	if sessionID == "" {
 		sessionID = run.SessionID
 	}
@@ -813,7 +830,7 @@ func (s *Service) record(ctx context.Context, run domain.Run, itemID, sessionID,
 		state = string(run.State)
 	}
 	body, err := json.Marshal(map[string]any{"run_id": run.ID, "category": "background", "runner": run.Runner, "state": state,
-		"session_id": sessionID, "error": failure, "recorded": failure == "", "fault": faultOf(run)})
+		"session_id": sessionID, "error": failure, "recorded": failure == "", "fault": fault})
 	if err != nil {
 		return err
 	}

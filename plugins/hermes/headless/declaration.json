@@ -21,8 +21,12 @@
       "full": [{"zh": "APA", "en": "APA"}, {"zh": "文件", "en": "Files"}, {"zh": "终端", "en": "Terminal"}]
     },
     "tool_notes": {"full": {"zh": "不再逐项问你", "en": "Stops asking you each time"}},
-    "exit_codes": {"ok": [0], "session_missing": [1, 2], "gone": [4]},
-    "exit_output": {"session_missing": ["No session found matching", "Resume retains gateway session policy"]}
+    "exit_codes": {"ok": [0], "session_missing": [1, 2], "gone": [4], "capacity": [1]},
+    "exit_output": {
+      "session_missing": ["No session found matching", "Resume retains gateway session policy"],
+      "capacity": ["rate_limit_error", "rate_limit", "RateLimitError", "rate limit", "Rate limit", "Too Many Requests", "too many requests", "HTTP 429", "status 429", "Error code: 429", "insufficient_quota", "quota exceeded", "Quota exceeded", "RESOURCE_EXHAUSTED", "overloaded_error", "Overloaded", "usage limit", "Usage limit", "hit your limit"]
+    },
+    "capacity_reset": {"at": "$.retry_after", "after_sec": "$.retry_after_sec"}
   },
   "main_session": {},
   "conversation_export": {"command": "hermes-apa-export", "name": {"zh": "Hermes 对话", "en": "Hermes conversations"}}

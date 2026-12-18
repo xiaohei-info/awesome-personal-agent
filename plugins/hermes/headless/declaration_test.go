@@ -50,6 +50,10 @@ func TestDeclarationIsAcceptedByKernel(t *testing.T) {
 			t.Errorf("%s: session_missing = %v, want %v", name, got, c.want)
 		}
 	}
+	if !slices.Contains(h.ExitCodes[executors.ExitCapacity], 1) || !h.Means(executors.ExitCapacity, 1, nil, []byte("Error code: 429 rate_limit_error")) ||
+		h.Means(executors.ExitCapacity, 1, nil, []byte("Error: storage_unavailable")) {
+		t.Fatalf("unexpected capacity declaration: %v %v", h.ExitCodes, h.ExitOutput)
+	}
 	// The file states no wake: the plugin fills main_session from apa-wake's readiness, never a launch choice.
 	if d.MainSession == nil || d.MainSession.CanWake() || d.MainSession.Launch != "" {
 		t.Fatalf("main_session must declare no wake and no launch choice: %+v", d.MainSession)

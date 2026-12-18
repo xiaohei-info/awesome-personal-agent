@@ -922,7 +922,7 @@ func (s *Service) failover() command.Spec {
 		t := sp.State.Turn
 		if to == "" {
 			e := domain.NewError(domain.CodeConflict, fmt.Sprintf("role %s (%s) has no available executor the turn has not run on (tried %s)",
-				t.Role, t.Runner, strings.Join(append(slices.Clone(t.Tried), t.Executor), ", ")), "add an executor to the role's pool, or wait for the turn")
+				t.Role, t.Runner, strings.Join(append(triedIDs(t.Tried), t.Executor), ", ")), "add an executor to the role's pool, or wait for the turn")
 			e.Reason = ReasonNoAlternate
 			return nil, "", e
 		}

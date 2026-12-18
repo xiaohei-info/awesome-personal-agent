@@ -235,7 +235,11 @@ func (s *Service) signal(tx *store.Tx, e domain.Event, memo map[string]string) (
 			return "", sig, false, ignoreNotFound(err)
 		}
 		ts, _, _ := turnOf(it)
-		sig.Kind, sig.Ref, sig.Detail = SigRunEnded, it.ID, map[string]string{"outcome": outcomeOf(e)}
+		detail := map[string]string{"outcome": outcomeOf(e)}
+		if ra := retryAfterOf(e); ra != "" {
+			detail["retry_after"] = ra
+		}
+		sig.Kind, sig.Ref, sig.Detail = SigRunEnded, it.ID, detail
 		return ts.Flow, sig, ts.Flow != "", nil
 	case domain.EvDelegationReported:
 		var p struct {
@@ -423,6 +427,9 @@ func outcomeOf(e domain.Event) string {
 	case string(domain.RunStopped):
 		return OutcomeStopped
 	}
+	if p.Fault != nil && p.Fault.Code == domain.FaultCapacity {
+		return OutcomeCapacity
+	}
 	if p.Fault != nil && transient[p.Fault.Code] {
 		return OutcomeTransient
 	}
@@ -430,6 +437,20 @@ func outcomeOf(e domain.Event) string {
 		return OutcomeExited
 	}
 	return OutcomeFailed
+}
+
+// retryAfterOf extracts the optional RFC3339 reset time carried by a capacity fault on run.finished (G5).
+func retryAfterOf(e domain.Event) string {
+	if e.Type == domain.EvRunStopped {
+		return ""
+	}
+	var p struct {
+		Fault *domain.Fault `json:"fault"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil || p.Fault == nil || p.Fault.Code != domain.FaultCapacity {
+		return ""
+	}
+	return p.Fault.Params["retry_after"]
 }
 
 // transient are run faults worth another try: the run started and then exited non-zero, was killed, lost or cut off.

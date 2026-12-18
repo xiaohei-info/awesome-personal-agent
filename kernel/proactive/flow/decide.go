@@ -176,6 +176,7 @@ func (d *decider) control(op, by string) {
 			d.closeTurn("stopped")
 		}
 		st.Wait, st.Asked, st.Pending = nil, nil, nil
+		st.CapacitySince, st.CapacityWaits = nil, 0
 		d.phase = domain.PhaseDropped
 		d.act(Action{Kind: ActDrop, Reason: by})
 	case "pause":
@@ -211,6 +212,7 @@ func (d *decider) reported(sig Signal) {
 	}
 	res := f.Result
 	st.Turn = nil
+	st.CapacitySince, st.CapacityWaits = nil, 0
 	st.Last = &Last{Conclusion: res.Conclusion, Turn: t.ID, At: d.in.Now, Gen: st.Gen, Verified: strings.TrimSpace(res.Verification) != "",
 		HasAssumptions: usableAssumptions(res.Assumptions), HasRollback: usableRollback(res.Rollback)}
 	if d.paused() { // A1
@@ -509,11 +511,17 @@ func (d *decider) runEnded(sig Signal) {
 		outcome = string(SigTurnEnded)
 	}
 	reason := "no_report"
-	if outcome == OutcomeFailed || outcome == OutcomeTransient {
+	if outcome == OutcomeFailed || outcome == OutcomeTransient || outcome == OutcomeCapacity {
 		reason = "run_failed"
 	}
 	d.closeTurn(reason)
 	if d.paused() {
+		return
+	}
+	// G5: capacity faults are handled before other outcomes — failover across the G4-filtered pool without consuming
+	// transient retries, then WaitTime until earliest retry_after + 60s (or 300s..1800s backoff), bounded by 12h.
+	if outcome == OutcomeCapacity {
+		d.capacityEnded(t, sig.Detail["retry_after"])
 		return
 	}
 	switch outcome {
@@ -525,7 +533,7 @@ func (d *decider) runEnded(sig Signal) {
 	case OutcomeTransient, OutcomeFailed:
 		// A role with a pool goes on to the first executor the turn has not failed on; a fault of the environment is tried
 		// once on each executor of the pool, a transient one at most MaxTransientRetries times in all.
-		tried := append(slices.Clone(t.Tried), t.Executor)
+		tried := append(slices.Clone(t.Tried), TriedEntry{Executor: t.Executor})
 		next, fresh := d.failover(t, tried)
 		if !(outcome == OutcomeTransient && t.Retries < MaxTransientRetries) && !(outcome == OutcomeFailed && fresh) {
 			d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": outcome})
@@ -548,12 +556,75 @@ func (d *decider) runEnded(sig Signal) {
 	}
 }
 
+// capacityEnded handles OutcomeCapacity (G5, §7.3): record tried[].retry_after, switch to an untried executor in the
+// role's pool (through d.failover, which applies the G4 separation filter) without consuming a transient retry; once
+// the pool is exhausted, wait via WaitTime until earliest retry_after + 60s or exponential backoff (300s..1800s), and
+// hand back flow_run_failed{fault: capacity} after 12 hours from state.capacity_since.
+func (d *decider) capacityEnded(t *Turn, retryAfterRaw string) {
+	st := d.st()
+	var ra *time.Time
+	if retryAfterRaw != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, retryAfterRaw); err == nil && !parsed.IsZero() {
+			ra = at(parsed)
+		}
+	}
+	tried := append(slices.Clone(t.Tried), TriedEntry{Executor: t.Executor, RetryAfter: ra})
+	if st.CapacitySince == nil {
+		st.CapacitySince = at(d.in.Now)
+	}
+	next, fresh := d.failover(t, tried)
+	if fresh {
+		if next != t.Executor && d.playbook() {
+			if step, ok := d.step(); ok && d.effects(step, next) != effectsGo {
+				return
+			}
+		}
+		d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries,
+			Supplement: t.Supplement, Tried: tried})
+		return
+	}
+	limit := st.CapacitySince.Add(CapacityMaxWait)
+	if !d.in.Now.Before(limit) {
+		d.handBack(domain.AskFlowRunFailed, map[string]string{"turn": t.ID, "fault": OutcomeCapacity})
+		return
+	}
+	var until time.Time
+	for _, tr := range tried {
+		if tr.RetryAfter == nil {
+			continue
+		}
+		cand := tr.RetryAfter.Add(CapacityWaitMargin)
+		if !cand.After(d.in.Now) {
+			continue
+		}
+		if until.IsZero() || cand.Before(until) {
+			until = cand
+		}
+	}
+	if until.IsZero() {
+		backoff := CapacityBackoffInit
+		for i := 0; i < st.CapacityWaits && backoff < CapacityBackoffMax; i++ {
+			backoff *= 2
+		}
+		if backoff > CapacityBackoffMax {
+			backoff = CapacityBackoffMax
+		}
+		st.CapacityWaits++
+		until = d.in.Now.Add(backoff)
+	}
+	if until.After(limit) {
+		until = limit
+	}
+	d.setWait(&WaitState{Kind: WaitTime, Since: d.in.Now, Until: at(until)})
+}
+
 // failover is the executor a failed turn is started again on: the first of its role's available executors for its
-// runner (Facts.Pools, in the order they are chosen now) that is not among tried (fresh), else the first of them; the
-// turn's own executor when the role has no pool (one executor, or a role the flow maps itself).
-func (d *decider) failover(t *Turn, tried []string) (next string, fresh bool) {
+// runner (Facts.Pools, already ordered by priority/load and the shared hook for G4 distinct_from filtering) that is
+// not among tried (fresh), else the first of them; the turn's own executor when the role has no pool (one executor,
+// or a role the flow maps itself).
+func (d *decider) failover(t *Turn, tried []TriedEntry) (next string, fresh bool) {
 	pool := d.in.Facts.Pools[RoleRun{t.Role, t.Runner}]
-	if e, ok := pickFailover(pool, tried); ok {
+	if e, ok := pickFailover(pool, triedIDs(tried)); ok {
 		return e, true
 	}
 	if len(pool) > 0 {
@@ -586,7 +657,7 @@ func (d *decider) switchExecutor(sig Signal) {
 	if f := d.in.Facts.Turn; f != nil && f.ID == t.ID && f.Result != nil {
 		return // the result is in; its report signal decides
 	}
-	tried := append(slices.Clone(t.Tried), t.Executor)
+	tried := append(slices.Clone(t.Tried), TriedEntry{Executor: t.Executor})
 	next, fresh := d.failover(t, tried)
 	if !fresh {
 		return
@@ -709,6 +780,9 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 		}
 		d.goOn(q)
 	}
+	if q.Code == domain.AskFlowRunFailed {
+		st.CapacitySince, st.CapacityWaits = nil, 0
+	}
 	st.Wait = nil
 }
 
@@ -791,7 +865,7 @@ func (d *decider) guarantee() {
 			return
 		}
 		if !d.inFlight() && d.budgetOK() {
-			d.startTurn(Turn{No: st.Turns + 1, Gen: st.Gen, Step: st.Step, Executor: d.s.Coordinator})
+			d.startTurn(Turn{Gen: st.Gen, Step: st.Step, Executor: d.s.Coordinator})
 		}
 	case domain.PhaseWaiting: // C4: a wait the kernel does not govern always has its timer
 		if w := st.Wait; d.playbook() && w != nil {
@@ -831,8 +905,11 @@ func (d *decider) pendingPermit(id string) bool {
 // budgetOK is C2: before a new turn, the budgets and the chain depth.
 func (d *decider) budgetOK() bool {
 	st, b := d.st(), d.s.Budget
+	// A turn waking from a capacity wait retries the unfinished turn that already accounted for its slot in st.Turns.
+	overTurns := b.MaxTurns > 0 && ((st.CapacitySince == nil && st.Turns >= b.MaxTurns+st.GrantedTurns) ||
+		(st.CapacitySince != nil && st.Turns > b.MaxTurns+st.GrantedTurns))
 	switch {
-	case b.MaxTurns > 0 && st.Turns >= b.MaxTurns+st.GrantedTurns:
+	case overTurns:
 		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "turns", "turns": strconv.Itoa(st.Turns)})
 	case b.Deadline != nil && !d.in.Now.Before(*b.Deadline):
 		d.handBack(domain.AskFlowBudgetExhausted, map[string]string{"limit": "deadline"})
@@ -850,8 +927,11 @@ func (d *decider) budgetOK() bool {
 
 func (d *decider) startTurn(t Turn) {
 	st := d.st()
-	if !t.Supplement && t.Retries == 0 && len(t.Tried) == 0 { // a turn run again on another executor is the same turn
+	if !t.Supplement && t.Retries == 0 && len(t.Tried) == 0 && (st.CapacitySince == nil || st.Turns == 0) { // a turn run again on another executor or after a capacity wait is the same turn
 		st.Turns++
+	}
+	if t.No == 0 {
+		t.No = st.Turns
 	}
 	st.Turn, st.Wait = &t, nil
 	d.phase = domain.PhaseOpen

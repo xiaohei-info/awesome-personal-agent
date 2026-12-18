@@ -470,7 +470,7 @@ func (d *decider) enter() {
 			if len(st.Pending) > 0 { // a question waits to be put: the turn starts once it is answered
 				return
 			}
-			d.startTurn(Turn{No: st.Turns + 1, Gen: st.Gen, Step: step.ID, Role: role, Runner: runner, Executor: d.executor(role, runner)})
+			d.startTurn(Turn{Gen: st.Gen, Step: step.ID, Role: role, Runner: runner, Executor: d.executor(role, runner)})
 			return
 		}
 	}

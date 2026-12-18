@@ -242,7 +242,7 @@ func TestRolePoolFailoverSkipsTriedExecutors(t *testing.T) {
 		e.startPlaybook(x, "change-delivery")
 		e.sp.down = map[string]bool{"impl": true}
 		e.endRun(x, OutcomeFailed)
-		if got := e.current(x); got.Executor != "impl2" || fmt.Sprint(got.Tried) != "[impl]" {
+		if got := e.current(x); got.Executor != "impl2" || fmt.Sprint(triedIDs(got.Tried)) != "[impl]" {
 			t.Fatalf("failover turn %+v, want impl2", got)
 		}
 		e.endRun(x, OutcomeFailed)

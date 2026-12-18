@@ -503,6 +503,7 @@ const zh: Vocab & { channelRoute: (name: string) => string; doctorCode: DoctorSa
     lost: { say: () => "APA 重启时它正在运行，已中断", next: "需要的话重新开始" },
     interrupted: { say: () => "执行者的进程没了（主机或 APA 重启，或执行者那边的会话已关闭），运行被中断", next: "事项保持原样；已做的部分以执行者那边为准，需要的话重跑或改派" },
     unreachable: { say: () => "执行者那边一直连不上，重试用完后记为被中断", next: "确认执行者的守护进程在跑，再重跑或改派" },
+    capacity: { say: (p) => (p?.retry_after ? `执行者遇到配额或限流（预计 ${p.retry_after} 恢复）` : "执行者遇到配额或限流"), next: "等待配额恢复后再开始，或改派给其他执行者" },
   },
   doctorCode: {
     ok: () => "连通，鉴权通过，示例请求得到了回答",
@@ -993,6 +994,7 @@ const en: typeof zh = {
     lost: { say: () => "It was running when APA restarted and got cut off", next: "Start it again if you still need it" },
     interrupted: { say: () => "The executor's process went away (the host or APA restarted, or the session was closed), so the run was interrupted", next: "The item is unchanged; check what the executor already did, then rerun or reassign if needed" },
     unreachable: { say: () => "The executor could not be reached; after the retries ran out the run was marked interrupted", next: "Make sure the executor's daemon is running, then rerun or reassign" },
+    capacity: { say: (p) => (p?.retry_after ? `The executor hit a quota or rate limit (resets at ${p.retry_after})` : "The executor hit a quota or rate limit"), next: "Wait for the quota to reset, or reassign to another executor" },
   },
   doctorCode: {
     ok: () => "Reachable, authenticated, and the sample request was answered",
