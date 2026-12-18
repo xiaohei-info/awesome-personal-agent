@@ -35,3 +35,20 @@ func TestFlowPlanRoutesReachTheFlowEngine(t *testing.T) {
 		}
 	}
 }
+
+// Ext and webhook credentials serve other purposes and cannot read flows, plans, revisions or obligations.
+func TestFlowReadRoutesRefuseExtAndWebhookCredentials(t *testing.T) {
+	k := assembled(t)
+	for name, spec := range map[string]auth.Spec{
+		"ext":     {Kind: auth.Ext, Scope: "export"},
+		"webhook": {Kind: auth.Webhook, Scope: "src_x"},
+	} {
+		key := issue(t, k, spec)
+		for _, path := range []string{"/v1/flows", "/v1/flows/itm_none", "/v1/flows/itm_none/plan",
+			"/v1/flows/itm_none/plan/units/u1", "/v1/flows/itm_none/plan/revisions", "/v1/turns/itm_none/obligations"} {
+			if code, body := getAs(k, key, path); code != 403 || !strings.Contains(body, "permission_denied") {
+				t.Errorf("%s GET %s: %d %s", name, path, code, body)
+			}
+		}
+	}
+}

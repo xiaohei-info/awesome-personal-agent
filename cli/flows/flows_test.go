@@ -112,6 +112,11 @@ func TestUnitsAndObligationsRead(t *testing.T) {
 		req != "GET /v1/flows/itm_1/plan?cursor=1.2&limit=50&repo=r&state=pending" {
 		t.Fatalf("units: exit %d, %s", code, req)
 	}
+	for _, n := range []string{"0", "-1"} {
+		if code, req, _ := run(t, "units", "itm_1", "--limit", n); code != 2 || req != "" {
+			t.Errorf("--limit %s: exit %d, sent %s", n, code, req)
+		}
+	}
 	if code, req, _ := run(t, "obligations", "itm_t1"); code != 0 || req != "GET /v1/turns/itm_t1/obligations" {
 		t.Fatalf("obligations: exit %d, %s", code, req)
 	}
@@ -152,6 +157,14 @@ func TestReportMergesAttachments(t *testing.T) {
 			t.Errorf("%v: exit %d, sent %s", args, code, req)
 		}
 	}
+	// Only the file part of --artifact is checked for -: a result file whose path ends in =- is a plain file.
+	odd := filepath.Join(t.TempDir(), "r=-")
+	if err := os.WriteFile(odd, []byte(`{"conclusion":"advance","summary":"s"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, body := run(t, "report", "itm_t1", "--file", odd, "--artifact", "notes=-"); code != 0 || body["artifacts"] == nil {
+		t.Fatalf("file ending in =- with an artifact from stdin: exit %d, %v", code, body)
+	}
 }
 
 // flow budget: each given addition is a key of the body; none is a usage error.
@@ -165,5 +178,10 @@ func TestBudgetAdditions(t *testing.T) {
 	}
 	if code, req, _ := run(t, "budget", "itm_1"); code != 2 || req != "" {
 		t.Fatalf("no addition: exit %d, sent %s", code, req)
+	}
+	for _, args := range [][]string{{"--add-fixes", "0"}, {"--add-turns", "3", "--add-fixes-per-unit", "0"}, {"--add-turns", "-1"}} {
+		if code, req, _ := run(t, append([]string{"budget", "itm_1"}, args...)...); code != 2 || req != "" {
+			t.Errorf("%v: exit %d, sent %s", args, code, req)
+		}
 	}
 }

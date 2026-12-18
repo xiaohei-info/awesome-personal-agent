@@ -141,7 +141,7 @@ func (s *Service) PlanView(tx *store.Tx, id string, f PlanFilter) (PlanView, err
 	}
 	var after [2]int // depth, seq of the last row of the previous page
 	if f.Cursor != "" {
-		if _, err := fmt.Sscanf(f.Cursor, "%d.%d", &after[0], &after[1]); err != nil || f.Cursor != fmt.Sprintf("%d.%d", after[0], after[1]) {
+		if _, err := fmt.Sscanf(f.Cursor, "%d.%d", &after[0], &after[1]); err != nil || after[0] < 0 || after[1] < 0 || f.Cursor != fmt.Sprintf("%d.%d", after[0], after[1]) {
 			return PlanView{}, invalid("cursor must be the next_cursor of the previous page")
 		}
 	}
@@ -214,7 +214,7 @@ func (s *Service) PlanUnit(tx *store.Tx, id, unit string) (PlanUnitView, error) 
 	us, _ := unitSpecOf(it)
 	v.Body, v.Contract, v.Inputs, v.Outputs, v.Scope, v.Claims = it.Body, us.Contract, us.Inputs, us.Outputs, us.Scope, us.Claims
 	v.Rev, v.Satisfies, v.Dropped = us.Rev, us.Satisfies, us.Dropped
-	if v.State != UnitPending {
+	if _, started := specOf(it); started { // a unit dropped or skipped before it started has no flow to show
 		uv, err := s.unitView(tx, UnitRow{ID: v.ID, Title: v.Title, Deps: v.Deps, Item: v.Item, State: v.State})
 		if err != nil {
 			return v, err

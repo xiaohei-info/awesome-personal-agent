@@ -44,6 +44,13 @@ type kv []string
 func (k *kv) String() string     { return strings.Join(*k, ",") }
 func (k *kv) Set(v string) error { *k = append(*k, v); return nil }
 
+// given returns the flags set on the command line of a parsed fs.
+func given(fs *flag.FlagSet) map[string]bool {
+	m := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { m[f.Name] = true })
+	return m
+}
+
 // parse takes the first positional argument as the id and the rest as flags.
 func parse(name string, args []string, define func(*flag.FlagSet)) (string, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -97,7 +104,9 @@ func flowCmd(c *client.Ctx, args []string) error {
 	case "units":
 		var state, repo, cursor string
 		var limit int
+		var fset *flag.FlagSet
 		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			fset = fs
 			fs.StringVar(&state, "state", "", "")
 			fs.StringVar(&repo, "repo", "", "")
 			fs.StringVar(&cursor, "cursor", "", "")
@@ -112,7 +121,10 @@ func flowCmd(c *client.Ctx, args []string) error {
 				q.Set(k, v)
 			}
 		}
-		if limit != 0 {
+		if given(fset)["limit"] {
+			if limit < 1 {
+				return usage("--limit must be 1 or more")
+			}
 			q.Set("limit", strconv.Itoa(limit))
 		}
 		p := "/flows/" + url.PathEscape(id) + "/plan"
@@ -184,7 +196,9 @@ func flowCmd(c *client.Ctx, args []string) error {
 		return post(c, "/flows/"+url.PathEscape(id)+"/failover", body)
 	case "budget":
 		adds := map[string]*int{"add_turns": new(int), "add_fixes": new(int), "add_fixes_per_unit": new(int)}
+		var fset *flag.FlagSet
 		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			fset = fs
 			for k, p := range adds {
 				fs.IntVar(p, strings.ReplaceAll(k, "_", "-"), 0, "")
 			}
@@ -192,14 +206,16 @@ func flowCmd(c *client.Ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		body := map[string]any{}
+		body, set := map[string]any{}, given(fset)
 		for k, p := range adds {
-			if *p < 0 {
-				return usage("--" + strings.ReplaceAll(k, "_", "-") + " must be 1 or more")
+			name := strings.ReplaceAll(k, "_", "-")
+			if !set[name] {
+				continue
 			}
-			if *p > 0 {
-				body[k] = *p
+			if *p < 1 {
+				return usage("--" + name + " must be 1 or more")
 			}
+			body[k] = *p
 		}
 		if len(body) == 0 {
 			return usage("give --add-turns, --add-fixes or --add-fixes-per-unit")
@@ -391,9 +407,14 @@ func report(c *client.Ctx, args []string) error {
 	if file == "" {
 		return usage("--file is required (a JSON turn result; - reads standard input)")
 	}
+	files := []string{file, planFile, deltaFile, obligationsFile}
+	for _, a := range artifacts {
+		_, f, _ := strings.Cut(a, "=")
+		files = append(files, f)
+	}
 	stdin := 0
-	for _, f := range append([]string{file, planFile, deltaFile, obligationsFile}, artifacts...) {
-		if f == "-" || strings.HasSuffix(f, "=-") {
+	for _, f := range files {
+		if f == "-" {
 			stdin++
 		}
 	}

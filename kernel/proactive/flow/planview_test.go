@@ -78,9 +78,13 @@ func TestPlanViews(t *testing.T) {
 	}
 
 	for name, f := range map[string]func(tx *store.Tx) error{
-		"bad state":   func(tx *store.Tx) error { _, err := e.f.PlanView(tx, y, PlanFilter{State: "parked"}); return err },
-		"bad cursor":  func(tx *store.Tx) error { _, err := e.f.PlanView(tx, y, PlanFilter{Cursor: "x"}); return err },
-		"over limit":  func(tx *store.Tx) error { _, err := e.f.PlanView(tx, y, PlanFilter{Limit: MaxPlanPage + 1}); return err },
+		"bad state":  func(tx *store.Tx) error { _, err := e.f.PlanView(tx, y, PlanFilter{State: "parked"}); return err },
+		"bad cursor": func(tx *store.Tx) error { _, err := e.f.PlanView(tx, y, PlanFilter{Cursor: "x"}); return err },
+		"neg cursor": func(tx *store.Tx) error { _, err := e.f.PlanView(tx, y, PlanFilter{Cursor: "-1.0"}); return err },
+		"over limit": func(tx *store.Tx) error {
+			_, err := e.f.PlanView(tx, y, PlanFilter{Limit: MaxPlanPage + 1})
+			return err
+		},
 		"no unit":     func(tx *store.Tx) error { _, err := e.f.PlanUnit(tx, y, "u9"); return err },
 		"not a flow":  func(tx *store.Tx) error { _, err := e.f.PlanView(tx, u2.Item, PlanFilter{State: ""}); return err },
 		"bad rev cur": func(tx *store.Tx) error { _, _, err := e.f.PlanRevisions(tx, y, "-1", 0); return err },
@@ -95,5 +99,14 @@ func TestPlanViews(t *testing.T) {
 			}
 			return nil
 		})
+	}
+
+	// A unit abandoned before it started has no flow of its own: its detail carries no progress.
+	e.must(ownerID, "flow.amend", map[string]any{"id": y, "base_rev": 2, "reason": "the ui moves out", "ops": []any{
+		map[string]any{"op": OpAbandon, "unit": "u3"}}})
+	e.sync()
+	read(func(tx *store.Tx) (err error) { u3, err = e.f.PlanUnit(tx, y, "u3"); return })
+	if u3.State != UnitDropped || u3.Progress != nil {
+		t.Fatalf("u3 abandoned before start: state %s progress %+v", u3.State, u3.Progress)
 	}
 }

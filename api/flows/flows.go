@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/xiaohei-info/awesome-personal-agent/api/core"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
@@ -32,19 +33,19 @@ func Routes(st *store.Store, x *command.Executor, fl *flow.Service) core.RouteGr
 	h := &handlers{st: st, x: x, fl: fl}
 	return func(r *core.Router) {
 		r.Handle(core.Route{Method: "POST", Path: "/flows", Handler: h.write("flow.start", "", http.StatusCreated, nil)})
-		r.Handle(core.Route{Method: "GET", Path: "/flows", Handler: h.list})
-		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}", Handler: h.show})
+		r.Handle(core.Route{Method: "GET", Path: "/flows", Handler: readable(h.list)})
+		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}", Handler: readable(h.show)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/permits", Handler: h.write("flow.permit", "id", http.StatusOK, renameVersion)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/pause", Handler: h.write("flow.pause", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/resume", Handler: h.write("flow.resume", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/stop", Handler: h.write("flow.stop", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/budget", Handler: h.write("flow.budget", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/failover", Handler: h.write("flow.failover", "id", http.StatusOK, nil)})
-		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan", Handler: h.plan})
-		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan/units/{unit}", Handler: h.planUnit})
-		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan/revisions", Handler: h.planRevisions})
+		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan", Handler: readable(h.plan)})
+		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan/units/{unit}", Handler: readable(h.planUnit)})
+		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan/revisions", Handler: readable(h.planRevisions)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/amend", MaxBody: flow.MaxAttachBytes + 1024, Handler: h.write("flow.amend", "id", http.StatusOK, nil)})
-		r.Handle(core.Route{Method: "GET", Path: "/turns/{id}/obligations", Handler: h.obligations})
+		r.Handle(core.Route{Method: "GET", Path: "/turns/{id}/obligations", Handler: readable(h.obligations)})
 		r.Handle(core.Route{Method: "POST", Path: "/turns/{id}/result", MaxBody: flow.MaxResultBytes + flow.MaxAttachBytes + 1024, Handler: h.write("flow.report", "id", http.StatusOK, asResult)})
 		r.Handle(core.Route{Method: "POST", Path: "/turns/{id}/ended", Handler: h.write("flow.turn_ended", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/permits/{id}/revoke", Handler: h.write("permit.revoke", "id", http.StatusOK, nil)})
@@ -55,6 +56,16 @@ type handlers struct {
 	st *store.Store
 	x  *command.Executor
 	fl *flow.Service
+}
+
+// readable refuses ext and webhook credentials: they serve other purposes and cannot read the ledger (as the other read routes).
+func readable(h core.Handler) core.Handler {
+	return func(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+		if p.Caller.Kind == auth.Ext || p.Caller.Kind == auth.Webhook {
+			return domain.NewError(domain.CodePermissionDenied, "credential kind cannot read the ledger", "use an owner or agent credential")
+		}
+		return h(w, r, p)
+	}
 }
 
 func (h *handlers) show(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
