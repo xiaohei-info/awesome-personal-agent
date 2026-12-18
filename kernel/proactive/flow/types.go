@@ -84,6 +84,20 @@ const (
 	HandoffRunes       = 800
 	// MaxArtifacts caps the structured artifacts submitted in one turn result (G3, §7.3).
 	MaxArtifacts = 8
+	// Obligation bounds (N3, §3.6, §7.3).
+	MaxObligations              = 2000
+	BriefObligationGroupAbove   = 200
+	MaxDerivedObligationIDBytes = 200
+	MaxLocatorRunes             = 300
+	MinNANoteRunes              = 8
+	MaxVerdictExamples          = 20
+)
+
+// Obligation answer statuses (N3, §7.3).
+const (
+	ObligationPass = "pass"
+	ObligationFail = "fail"
+	ObligationNA   = "na"
 )
 
 // Budget is spec.flow.budget. Zero MaxIdle never hands back on idle turns (coordinator flows with a cadence only).
@@ -207,6 +221,16 @@ type State struct {
 	// Artifacts are the validated artifacts submitted in the current generation, keyed by material kind (G3, §7.3).
 	// Cleared when a new generation starts; artifact_valid:<kind> requires an entry here in state current.
 	Artifacts map[string]ArtifactState `json:"artifacts,omitempty"`
+	// Obligations is the latest obligation verdict of the current generation (N3, §7.3), used when obligations_met
+	// is evaluated on a gate step; cleared when a new generation starts.
+	Obligations *ObligationsState `json:"obligations,omitempty"`
+}
+
+// ObligationsState records the latest turn with obligations in the current generation (N3, §7.3).
+type ObligationsState struct {
+	Gen  int    `json:"gen"`
+	Turn string `json:"turn"`
+	Met  bool   `json:"met"`
 }
 
 // ArtifactState records one validated artifact submitted in the current generation (G3, §7.3).
@@ -520,7 +544,13 @@ type Result struct {
 	Artifacts []Artifact `json:"artifacts,omitempty"`
 	// PlanDelta is a revision of the flow's plan (§7.3): its ops kept in a blob by flow.report.
 	PlanDelta *PlanDelta `json:"plan_delta,omitempty"`
-	Evidence  []string   `json:"evidence,omitempty"`
+	// Obligations are per-obligation answers submitted by a turn (N3, §7.3): counted against MaxAttachBytes;
+	// flow.report validates unknown ids, stores raw answers in a blob (ObligationsBlob), clears Obligations, and
+	// writes the deterministic ObligationsVerdict.
+	Obligations        []ObligationAnswer  `json:"obligations,omitempty"`
+	ObligationsBlob    *ObligationsBlobRef `json:"obligations_blob,omitempty"`
+	ObligationsVerdict *ObligationsVerdict `json:"obligations_verdict,omitempty"`
+	Evidence           []string            `json:"evidence,omitempty"`
 	// ReviewedCommit is the commit a review looked at (7 to 40 hex characters); the next review round starts from it.
 	ReviewedCommit string `json:"reviewed_commit,omitempty"`
 	// Assumptions and Rollback are the delivery note of a turn that changes something (gates has_assumptions,
@@ -608,6 +638,50 @@ type Artifact struct {
 	Blob     string `json:"blob,omitempty"`
 	Digest   string `json:"digest,omitempty"`
 	Bytes    int    `json:"bytes,omitempty"`
+}
+
+// DerivedObligation is one obligation derived when a turn starts and stored in the turn's obligations blob (N3, §7.3).
+type DerivedObligation struct {
+	ID       string `json:"id"`
+	Text     string `json:"text,omitempty"`
+	Category string `json:"category"`
+	Source   string `json:"source,omitempty"`
+}
+
+// ObligationsRef is spec.turn.obligations: reference to the content-addressed blob holding []DerivedObligation,
+// plus derivation metadata (truncation count, unresolved sources/paths, and invalid derived ids).
+type ObligationsRef struct {
+	Blob       string   `json:"blob"`
+	Count      int      `json:"count"`
+	Digest     string   `json:"digest"`
+	Truncated  int      `json:"truncated,omitempty"`
+	Unresolved []string `json:"unresolved,omitempty"`
+	Invalid    []string `json:"invalid,omitempty"`
+}
+
+// ObligationAnswer is one obligation answer submitted in Result.Obligations (N3, §7.3).
+type ObligationAnswer struct {
+	ID      string `json:"id"`
+	Status  string `json:"status"` // pass | fail | na
+	Locator string `json:"locator,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// ObligationsBlobRef is spec.result.obligations_blob: blob reference holding the raw submitted []ObligationAnswer.
+type ObligationsBlobRef struct {
+	Blob   string `json:"blob"`
+	Digest string `json:"digest"`
+	Bytes  int    `json:"bytes"`
+}
+
+// ObligationsVerdict is spec.result.obligations_verdict: deterministic verdict computed by flow.report (N3, §7.3).
+// Gate obligations_met reads Met from this verdict.
+type ObligationsVerdict struct {
+	Met      bool     `json:"met"`
+	Missing  int      `json:"missing"`
+	Failed   int      `json:"failed"`
+	Invalid  int      `json:"invalid"`
+	Examples []string `json:"examples,omitempty"`
 }
 
 // PlanDelta is a plan revision: the revision it is made against, its ops (at most MaxDeltaOps) and why. In a turn result,

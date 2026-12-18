@@ -116,6 +116,11 @@ func (d *decider) gate(g string, res *Result) bool {
 			return usableRollback(res.Rollback)
 		}
 		return st.Last != nil && st.Last.Gen == st.Gen && st.Last.HasRollback
+	case g == packs.GateObligationsMet:
+		if res != nil {
+			return res.ObligationsVerdict != nil && res.ObligationsVerdict.Met
+		}
+		return st.Obligations != nil && st.Obligations.Gen == st.Gen && st.Obligations.Met
 	case strings.HasPrefix(g, packs.GateFactSeen):
 		return slices.Contains(st.Seen, strings.TrimPrefix(g, packs.GateFactSeen))
 	case strings.HasPrefix(g, packs.GateArtifactValid):
@@ -318,6 +323,9 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 	if res.Change != nil {
 		st.Change = res.Change
 	}
+	if res.ObligationsVerdict != nil {
+		st.Obligations = &ObligationsState{Gen: st.Gen, Turn: t.ID, Met: res.ObligationsVerdict.Met}
+	}
 	switch {
 	case slices.Contains(step.Pass, packs.GateFindingsClear):
 		st.Review = d.reviewed(t, res)
@@ -401,7 +409,7 @@ func (d *decider) pbConclude(turnID string, step packs.Step, res *Result) {
 	switch conclusion {
 	case ResAdvance:
 		if bad := d.failed(step.Pass, res); len(bad) > 0 { // a failed pass gate counts as rework, with a kernel finding
-			d.rework(step.ID, gateFindings(bad))
+			d.rework(step.ID, gateFindings(bad, res))
 			return
 		}
 		st.Gates = nil
@@ -410,7 +418,7 @@ func (d *decider) pbConclude(turnID string, step packs.Step, res *Result) {
 		d.rework(step.ID, nil)
 	case ResDone:
 		if bad := d.failed(d.s.Requires, res); len(bad) > 0 {
-			d.rework(step.ID, gateFindings(bad))
+			d.rework(step.ID, gateFindings(bad, res))
 			return
 		}
 		d.finish()
@@ -500,7 +508,7 @@ func (d *decider) checkMaterial() {
 	res := d.waitTurnResult(turnID)
 	if res == nil {
 		if bad := d.failed(step.Pass, nil); len(bad) > 0 {
-			d.rework(step.ID, gateFindings(bad))
+			d.rework(step.ID, gateFindings(bad, nil))
 			return
 		}
 		st.Gates = nil
@@ -527,9 +535,13 @@ func (d *decider) mergeRequired() bool {
 	return d.s.Integration != "" && (d.s.Origin == OriginUnit || d.planned())
 }
 
-func gateFindings(gs []string) []string {
+func gateFindings(gs []string, res *Result) []string {
 	out := make([]string, len(gs))
 	for i, g := range gs {
+		if g == packs.GateObligationsMet && res != nil && res.ObligationsVerdict != nil {
+			out[i] = formatObligationsVerdictFinding(res.ObligationsVerdict)
+			continue
+		}
 		out[i] = FindingGatePrefix + g
 	}
 	return out

@@ -479,7 +479,7 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 	if _, old := top["units"]; old {
 		return Result{}, bad("units is replaced by plan: report {\"plan\": {\"units\": [...]}}")
 	}
-	attach := len(top["plan"]) + len(top["plan_delta"])
+	attach := len(top["plan"]) + len(top["plan_delta"]) + len(top["obligations"])
 	if rawArts := bytes.TrimSpace(top["artifacts"]); len(rawArts) > 0 && !bytes.Equal(rawArts, []byte("null")) {
 		var arts []map[string]json.RawMessage
 		if json.Unmarshal(rawArts, &arts) == nil {
@@ -489,7 +489,7 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		}
 	}
 	if attach > MaxAttachBytes {
-		return Result{}, bad("attachments (plan, plan_delta and artifacts content) are larger than 2 MB")
+		return Result{}, bad("attachments (plan, plan_delta, artifacts content and obligations) are larger than 2 MB")
 	}
 	if len(raw)-attach > MaxResultBytes {
 		return Result{}, bad("larger than 64 KB besides attachments")
@@ -524,6 +524,22 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		hasContent, hasRev := a.Content != "", !blank(a.Revision)
 		if hasContent == hasRev {
 			return r, bad("artifact " + a.Kind + ": give either content or revision, not both")
+		}
+	}
+	if r.ObligationsBlob != nil || r.ObligationsVerdict != nil {
+		return r, bad("obligations_blob and obligations_verdict are set by the kernel")
+	}
+	if len(r.Obligations) > MaxObligations {
+		return r, bad(fmt.Sprintf("at most %d obligation answers", MaxObligations))
+	}
+	oblIDs := make(map[string]bool, len(r.Obligations))
+	for _, o := range r.Obligations {
+		if blank(o.ID) || oblIDs[o.ID] {
+			return r, bad("every obligation answer needs a unique id")
+		}
+		oblIDs[o.ID] = true
+		if o.Status != ObligationPass && o.Status != ObligationFail && o.Status != ObligationNA {
+			return r, bad("obligation " + o.ID + ": status must be pass, fail or na")
 		}
 	}
 	if p := r.PlanDelta; p != nil {
@@ -635,6 +651,10 @@ func (s *Service) report() command.Spec {
 				}
 				return map[string]any{"id": cur.ID, "late": true}, nil
 			}
+			repObl, err := s.processObligations(ts, &res)
+			if err != nil {
+				return nil, err
+			}
 			if err := s.storePlan(res.Plan); err != nil {
 				return nil, err
 			}
@@ -661,6 +681,9 @@ func (s *Service) report() command.Spec {
 			evPayload := map[string]any{"turn": it.ID, "no": ts.No, "gen": ts.Gen, "conclusion": res.Conclusion}
 			if len(repArts) > 0 {
 				evPayload["artifacts"] = repArts
+			}
+			if repObl != nil {
+				evPayload["obligations"] = repObl
 			}
 			return map[string]any{"id": it.ID, "flow": ts.Flow, "conclusion": res.Conclusion},
 				emitFlow(c, domain.EvFlowTurnReported, ts.Flow, "turn "+it.ID+" reported "+string(res.Conclusion), evPayload)

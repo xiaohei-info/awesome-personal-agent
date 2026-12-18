@@ -259,10 +259,10 @@ func (s *Service) processArtifacts(c *command.Ctx, cur domain.Item, ts TurnSpec,
 	}
 	sp, isFlow := specOf(flowItem)
 	var (
-		step   packs.Step
-		hasSt  bool
-		pk     *packs.Pack
-		hasPk  bool
+		step  packs.Step
+		hasSt bool
+		pk    *packs.Pack
+		hasPk bool
 	)
 	if isFlow && sp.Driver == DriverPlaybook && sp.Graph != nil {
 		step, _, hasSt = sp.Graph.Step(ts.Step)
@@ -404,11 +404,11 @@ func (s *Service) processArtifacts(c *command.Ctx, cur domain.Item, ts TurnSpec,
 					if _, loaded := sources[src]; loaded {
 						continue
 					}
-					srcDoc, ok, err := resolveCheckSource(c.Tx, flowItem, sp, pk, src, parsedBatch)
+					srcDoc, reason, err := resolveCheckSource(c.Tx, flowItem, sp, pk, src, parsedBatch)
 					if err != nil {
 						return nil, err
 					}
-					if ok {
+					if reason == "" {
 						sources[src] = srcDoc
 					}
 				}
@@ -509,42 +509,45 @@ func formatViolations(vs []integrity.Violation) string {
 }
 
 // resolveCheckSource finds and parses a referenced material kind for N2 checks: current batch first, then flow/parent
-// chain output, then root flow basis, then project latest owned.
-func resolveCheckSource(tx *store.Tx, flow domain.Item, sp Spec, pk *packs.Pack, kind string, batch map[string]any) (any, bool, error) {
+// chain output, then root flow basis, then project latest owned. An empty reason indicates success.
+func resolveCheckSource(tx *store.Tx, flow domain.Item, sp Spec, pk *packs.Pack, kind string, batch map[string]any) (any, string, error) {
 	if doc, ok := batch[kind]; ok {
-		return doc, true, nil
+		return doc, "", nil
+	}
+	if pk == nil {
+		return nil, fmt.Sprintf("pack not loaded for source %q", kind), nil
 	}
 	mk, ok := pk.MaterialKind(kind)
 	if !ok || mk.Format == "" {
-		return nil, false, nil
+		return nil, fmt.Sprintf("material kind %q has no structured format", kind), nil
 	}
 	chain, err := flowChain(tx, flow, sp)
 	if err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
 	// 1. Flow and parent chain outputs (nearest flow first, effective current revision).
 	for _, id := range chain {
 		m, err := outputMaterialOf(tx, id, kind)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		if m != nil && m.CurrentRev != "" {
 			v, err := materials.GetRevision(tx, m.CurrentRev)
 			if err != nil {
-				return nil, false, err
+				return nil, "", err
 			}
 			doc, err := parseArtifactContent(mk.Format, v.Content)
 			if err != nil {
-				return nil, false, nil
+				return nil, fmt.Sprintf("material %q parse failed: %v", kind, err), nil
 			}
-			return doc, true, nil
+			return doc, "", nil
 		}
 	}
 	// 2. Root flow basis materials (owned, effective current revision).
 	rootID := chain[len(chain)-1]
 	basisIDs, err := items.RelatedTo(tx, rootID, domain.RelBasis)
 	if err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
 	for _, id := range basisIDs {
 		m, err := materials.Get(tx, id)
@@ -552,35 +555,35 @@ func resolveCheckSource(tx *store.Tx, flow domain.Item, sp Spec, pk *packs.Pack,
 			continue
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		if m.Kind == kind && m.Form == materials.FormOwned && m.CurrentRev != "" {
 			v, err := materials.GetRevision(tx, m.CurrentRev)
 			if err != nil {
-				return nil, false, err
+				return nil, "", err
 			}
 			doc, err := parseArtifactContent(mk.Format, v.Content)
 			if err != nil {
-				return nil, false, nil
+				return nil, fmt.Sprintf("material %q parse failed: %v", kind, err), nil
 			}
-			return doc, true, nil
+			return doc, "", nil
 		}
 	}
 	// 3. Project's latest owned material of that kind.
 	if flow.Project != "" {
 		_, v, found, err := materials.LatestOwned(tx, flow.Project, kind)
 		if err != nil {
-			return nil, false, err
+			return nil, "", err
 		}
 		if found {
 			doc, err := parseArtifactContent(mk.Format, v.Content)
 			if err != nil {
-				return nil, false, nil
+				return nil, fmt.Sprintf("material %q parse failed: %v", kind, err), nil
 			}
-			return doc, true, nil
+			return doc, "", nil
 		}
 	}
-	return nil, false, nil
+	return nil, fmt.Sprintf("material %q not found", kind), nil
 }
 
 // focusMaterial is one resolved material for a step's focus_materials brief section.

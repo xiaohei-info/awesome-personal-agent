@@ -206,7 +206,7 @@ func TestBriefCarriesReviewHardening(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		b, _, err := e.f.brief(tx, fi, sp, Facts{}, pol, &Turn{No: 3, Gen: 1, Step: "review", Role: "reviewer", Executor: "px.a"})
+		b, _, err := e.f.brief(tx, fi, sp, Facts{}, pol, &Turn{No: 3, Gen: 1, Step: "review", Role: "reviewer", Executor: "px.a"}, nil, nil)
 		if err != nil {
 			return err
 		}

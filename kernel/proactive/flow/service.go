@@ -121,17 +121,18 @@ func withSpec(raw json.RawMessage, key string, v any) (json.RawMessage, error) {
 
 // TurnSpec is spec.turn of a turn item (written by the flow engine).
 type TurnSpec struct {
-	Flow       string `json:"flow"`
-	No         int    `json:"no"`
-	Gen        int    `json:"gen"`
-	Step       string `json:"step"`
-	Role       string `json:"role,omitempty"`
-	Executor   string `json:"executor"`
-	Runner     string `json:"runner"`
-	Launch     string `json:"launch,omitempty"`
-	Supplement bool   `json:"supplement,omitempty"`
-	Retries    int    `json:"retries,omitempty"`
-	Key        string `json:"key"`
+	Flow        string          `json:"flow"`
+	No          int             `json:"no"`
+	Gen         int             `json:"gen"`
+	Step        string          `json:"step"`
+	Role        string          `json:"role,omitempty"`
+	Executor    string          `json:"executor"`
+	Runner      string          `json:"runner"`
+	Launch      string          `json:"launch,omitempty"`
+	Supplement  bool            `json:"supplement,omitempty"`
+	Retries     int             `json:"retries,omitempty"`
+	Key         string          `json:"key"`
+	Obligations *ObligationsRef `json:"obligations,omitempty"`
 }
 
 func turnOf(it domain.Item) (TurnSpec, *Result, bool) {

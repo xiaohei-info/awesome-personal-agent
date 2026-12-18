@@ -425,8 +425,28 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	if runner == "" { // a coordinator runs as the owner's own Agent
 		runner = executors.RunnerMainSession
 	}
-	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Role: t.Role, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key}
-	brief, delivered, err := s.brief(c.Tx, flow, *sp, facts, pol, t)
+	var (
+		derived derivedObligations
+		oblRef  *ObligationsRef
+	)
+	if sp.Driver == DriverPlaybook && sp.Graph != nil {
+		if step, _, ok := sp.Graph.Step(t.Step); ok {
+			var hasObl bool
+			var err error
+			derived, hasObl, err = s.deriveObligations(c.Tx, flow, *sp, step)
+			if err != nil {
+				return err
+			}
+			if hasObl {
+				oblRef, err = s.storeObligations(derived)
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Role: t.Role, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key, Obligations: oblRef}
+	brief, delivered, err := s.brief(c.Tx, flow, *sp, facts, pol, t, derived.Items, oblRef)
 	if err != nil {
 		return err
 	}
