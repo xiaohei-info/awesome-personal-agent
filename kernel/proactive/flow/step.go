@@ -181,7 +181,9 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 				if err := emitFlow(c, domain.EvFlowHandedBack, it.ID, "turn not started: "+ref.Reason, map[string]any{"code": domain.AskFlowStepFailed, "params": st.Asked.Params}); err != nil {
 					return err
 				}
+				continue
 			}
+			st.addActor(a.Turn.Role, a.Turn.Executor)
 		case ActCloseTurn:
 			if err := s.closeTurn(c, a.Close, a.Reason); err != nil {
 				return err

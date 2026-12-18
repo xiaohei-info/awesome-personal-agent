@@ -13,6 +13,7 @@ package flow
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
@@ -198,7 +199,28 @@ type State struct {
 	// turn ending, turn report, new generation, or stop. CapacityWaits counts backoff waits without retry_after.
 	CapacitySince *time.Time `json:"capacity_since,omitempty"`
 	CapacityWaits int        `json:"capacity_waits,omitempty"`
+	// Actors are the executors that started a turn of each role in this flow (G4, §7.3), each listed once, at most
+	// MaxActors per role: a role's distinct_from excludes them across the flow tree.
+	Actors map[string][]string `json:"actors,omitempty"`
 }
+
+// MaxActors caps the executors State.Actors keeps per role.
+const MaxActors = 50
+
+// addActor records that executor started a turn of role (G4): once per role, the first MaxActors kept.
+func (st *State) addActor(role, executor string) {
+	if role == "" || executor == "" || slices.Contains(st.Actors[role], executor) || len(st.Actors[role]) >= MaxActors {
+		return
+	}
+	if st.Actors == nil {
+		st.Actors = map[string][]string{}
+	}
+	st.Actors[role] = append(st.Actors[role], executor)
+}
+
+// ReasonSeparationUnavailable is the flow_step_failed reason when every executor that could play a role played one of
+// the roles it is distinct from in the flow tree (G4, §7.3).
+const ReasonSeparationUnavailable = "separation_unavailable"
 
 // ReviewState is the latest review of a playbook flow: the count of open blockers with evidence of a generation, and
 // the baseline a second round starts from. Round counts the reviews across generations; ReviewedCommit is the commit
@@ -641,6 +663,12 @@ type Facts struct {
 	// Pools are, for roles whose pool has more than one executor, the available executors under each runner in the
 	// order they are chosen (tier by tier, each tier by runs in flight): a turn that failed is started again on the first of them it has not failed on (failover).
 	Pools map[RoleRun][]string
+	// Excluded are, for roles with distinct_from, the executors that played one of those roles in the flow tree (the root
+	// flow and its unit flows), sorted: Roles and Pools leave them out, and a turn of the role never goes to one (G4).
+	Excluded map[string][]string
+	// Emptied are the roles with a pool that Excluded left without an executor: a turn of theirs with no executor is
+	// handed back as separation_unavailable, while a role with no pool at all fails as an unmapped role does.
+	Emptied map[string]bool
 	// Closed are the executors of Pools whose permission card does not open "Decide for me" for the flow's project now:
 	// an automatic grant does not hold for a turn of theirs (§7.2).
 	Closed map[string]bool

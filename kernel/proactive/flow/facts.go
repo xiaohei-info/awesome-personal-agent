@@ -206,12 +206,29 @@ func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) 
 // their runs in flight, fewest first, then by their place in the tier: a lower tier is chosen only when no executor of
 // a higher one can take the turn, or by failover. Facts.Closed marks those whose permission card does not open "Decide for me" for the flow's
 // project now.
+//
+// Separation of duties (G4): the executors that played a role the role is distinct_from anywhere in the flow tree
+// (Facts.Excluded) are taken out of its pool first, so the choice, failover, capacity switches and flow.failover never
+// offer them; a role mapped by the flow, or with one executor, is checked when its turn starts (decider.separated). A
+// pool of several executors that distinct_from narrows to one is still balanced (Pools, Closed), and one it empties is
+// marked in Facts.Emptied.
 func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy, proj *domain.Project, f *Facts) error {
-	f.Roles, f.Pools, f.Closed = map[RoleRun]string{}, nil, nil
+	f.Roles, f.Pools, f.Closed, f.Emptied = map[RoleRun]string{}, nil, nil, nil
+	var err error
+	if f.Excluded, err = separation(tx, it, sp); err != nil {
+		return err
+	}
 	var load map[string]int
 	now := s.o.Now()
 	for role, r := range sp.Graph.Roles {
-		pool := RolePool(pol, proj, role, r.DefaultRunner)
+		raw := RolePool(pol, proj, role, r.DefaultRunner)
+		pool, size := without(raw, f.Excluded[role]), len(raw.Executors())
+		if size > 0 && len(pool) == 0 {
+			if f.Emptied == nil {
+				f.Emptied = map[string]bool{}
+			}
+			f.Emptied[role] = true
+		}
 		runners := []string{runnerOf(sp.Graph, packs.Step{}, role)}
 		for _, st := range sp.Graph.Steps {
 			if st.Kind() == packs.StepKindTurn && (st.Role == role || st.RoleIfSmall == role) {
@@ -226,7 +243,7 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 			if len(all) > 0 {
 				f.Roles[rr] = all[0]
 			}
-			if len(all) < 2 || sp.RoleExecutor[role] != "" {
+			if len(all) == 0 || size < 2 || sp.RoleExecutor[role] != "" {
 				continue
 			}
 			var avail []string
@@ -276,6 +293,121 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 		}
 	}
 	return nil
+}
+
+// without is pool less the executors in ex, empty tiers dropped.
+func without(pool domain.ExecutorPool, ex []string) domain.ExecutorPool {
+	if len(ex) == 0 {
+		return pool
+	}
+	var out domain.ExecutorPool
+	for _, tier := range pool {
+		var in []string
+		for _, e := range tier {
+			if !slices.Contains(ex, e) {
+				in = append(in, e)
+			}
+		}
+		if len(in) > 0 {
+			out = append(out, in)
+		}
+	}
+	return out
+}
+
+// separation is Facts.Excluded (G4, §7.3): for each role of the flow's playbook with distinct_from, the executors that
+// started a turn of one of those roles in the flow tree, sorted. Nil when no role declares distinct_from.
+func separation(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, error) {
+	distinct := false
+	for _, r := range sp.Graph.Roles {
+		distinct = distinct || len(r.DistinctFrom) > 0
+	}
+	if !distinct {
+		return nil, nil
+	}
+	actors, err := treeActors(tx, it, sp)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string][]string
+	for role, r := range sp.Graph.Roles {
+		var ex []string
+		for _, d := range r.DistinctFrom {
+			for _, e := range actors[d] {
+				if !slices.Contains(ex, e) {
+					ex = append(ex, e)
+				}
+			}
+		}
+		if len(ex) > 0 {
+			slices.Sort(ex)
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[role] = ex
+		}
+	}
+	return out, nil
+}
+
+// treeActors are the executors of each role across the flow tree: the root flow, reached up parent_flow, and the unit
+// flows below it (at most the static nesting depth). The flow being stepped is read from sp, the others from the ledger.
+func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, error) {
+	root, rsp := it.ID, sp
+	for range packs.PlaybookMaxNesting {
+		if rsp.ParentFlow == "" {
+			break
+		}
+		p, err := items.Get(tx, rsp.ParentFlow)
+		if notFound(err) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		ps, ok := specOf(p)
+		if !ok {
+			break
+		}
+		root, rsp = p.ID, ps
+	}
+	out := map[string][]string{}
+	add := func(id string, fs Spec) {
+		if id == it.ID {
+			fs = sp
+		}
+		for role, es := range fs.State.Actors {
+			for _, e := range es {
+				if !slices.Contains(out[role], e) {
+					out[role] = append(out[role], e)
+				}
+			}
+		}
+	}
+	add(root, rsp)
+	// Children, not items.UnitsOf: a subflow step's child flow is a task item, not a flow_unit, and belongs to the tree.
+	// shortcut: reads every child of each tree flow (turns included) on each step; add a kind-filtered read of flow_unit
+	// and subflow children if this shows up in step latency.
+	level := []string{root}
+	for range packs.PlaybookMaxNesting {
+		var next []string
+		for _, id := range level {
+			kids, err := items.Children(tx, id)
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range kids {
+				if ks, ok := specOf(k); ok && ks.Origin == OriginUnit && ks.ParentFlow == id {
+					add(k.ID, ks)
+					next = append(next, k.ID)
+				}
+			}
+		}
+		if level = next; len(level) == 0 {
+			break
+		}
+	}
+	return out, nil
 }
 
 // children are the delegated items under the flow and under each of its turns.

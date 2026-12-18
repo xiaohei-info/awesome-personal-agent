@@ -200,7 +200,7 @@ playbooks:
 | Field | Meaning |
 |---|---|
 | `id` | Playbook id, unique within the pack |
-| `roles` | Role name → `{default_runner: task \| main_session}`. A role resolves to an executor pool in this order: the project's `role_executor`, the global `role_executor` (roles settings), then `default_runner` (`task` takes the everyday executor, `main_session` the main executor); every executor goes through `executors.Resolve` and the executors allowed for the project as usual, and a pool of several executors gives each turn to the first priority tier with an available executor, within it to the one with the fewest runs in flight (main document §7.3, §13.6, §14.7). A pack names roles only; it never names executors |
+| `roles` | Role name → `{default_runner: task \| main_session}`. A role resolves to an executor pool in this order: the project's `role_executor`, the global `role_executor` (roles settings), then `default_runner` (`task` takes the everyday executor, `main_session` the main executor); every executor goes through `executors.Resolve` and the executors allowed for the project as usual, and a pool of several executors gives each turn to the first priority tier with an available executor, within it to the one with the fewest runs in flight (main document §7.3, §13.6, §14.7). A pack names roles only; it never names executors. Optional `distinct_from: [role]` (separation of duties): the executors that played one of the listed roles in the same flow tree never play this one (main document §7.3); the listed roles are other roles of this playbook or of a playbook in its static nesting tree (load check 15) |
 | `budget` | Defaults for the flow budget: `max_turns`, `max_again` (per step), `max_idle`, `max_parallel`; a flow may override them at start, only within the kernel caps |
 | `requires` | Gates that must hold for the flow to be accepted as achieved (`done`); any step may end the flow early with `done` when they hold, except in a flow with an integration branch (main document §7.3): a unit subflow of such a flow, and the flow itself once its units were delivered, are not done before the merge, so a `done` turn there counts as `advance` (the pass gates of the step apply and the graph goes on; the flow is done only at the end of the graph) |
 | `steps[]` | Ordered steps; the first is the entry; without `on.advance` a step advances to the next one in the list (after the last one, to `done`) |
@@ -245,6 +245,7 @@ The small-change rule is a quality gate, not a security boundary: paths come fro
 | 7 | No `mode` field, command or script anywhere in a playbook |
 | 8 | Playbooks named by `expand` and `subflow` exist; static nesting depth ≤ 3; no playbook refers to itself |
 | 9 | Budgets within the kernel caps: `max_turns` ≤ 100, `max_again` ≤ 10, `max_parallel` ≤ 8 |
+| 15 | Each `distinct_from` role is another role of the playbook itself, of a playbook it reaches through `expand` or `subflow`, or of a playbook that reaches it; listed once |
 
 **Pinned version**: a flow records the pack and version of its playbook when it starts (`spec.flow.pack`) and keeps a copy of the playbook (`spec.flow.graph`); upgrading the pack does not change flows in progress, and new flows (including unit subflows started later) use the new version.
 
