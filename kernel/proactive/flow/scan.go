@@ -57,6 +57,8 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 			return trainGuaranteed(tx, it.Project, w.Ref)
 		case w.Kind == WaitMaterial:
 			return materialGuaranteed(tx, w)
+		case w.Kind == WaitUpstream:
+			return upstreamGuaranteed(tx, it.ID, w)
 		case w.Until == nil:
 			return false, nil
 		}
@@ -73,9 +75,10 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 	return false, nil
 }
 
-// unitsGuaranteed: a flow waiting on units has at least one running unit that is not parked, and every such unit's
-// subflow is still active (each has its own wake guarantee); a unit that ended but is not yet read wakes the flow at the
-// next step. A subflow step waits on its child flow the same way.
+// unitsGuaranteed: a flow waiting on units has at least one running unit that is not parked, every such unit's subflow
+// is still active (each has its own wake guarantee) and no unit is parked on a report the flow has not handled (the flow
+// owes it an increment turn, G2); a unit that ended but is not yet read wakes the flow at the next step. A subflow step
+// waits on its child flow the same way.
 func unitsGuaranteed(tx *store.Tx, flow string, st State) (bool, error) {
 	if w := st.Wait; len(w.Children) > 0 {
 		c, err := items.Get(tx, w.Children[0])
@@ -95,6 +98,9 @@ func unitsGuaranteed(tx *store.Tx, flow string, st State) (bool, error) {
 			continue
 		}
 		state, parked := unitState(u, spec)
+		if w := parkedOn(u); parked && w != nil && (st.Plan == nil || st.Plan.Handled[w.Report] == 0) {
+			return false, nil
+		}
 		if state != UnitRunning || parked {
 			continue
 		}
@@ -104,6 +110,33 @@ func unitsGuaranteed(tx *store.Tx, flow string, st State) (bool, error) {
 		active++
 	}
 	return active > 0, nil
+}
+
+// upstreamGuaranteed: a unit parked on an upstream defect (G2) is woken by its flow, active, while the flow has not
+// handled its report (the flow's own guarantee covers the increment turn), then by the end of a unit it directly depends
+// on that has not ended. Once both hold it wakes at its next step: without one, the scan steps it.
+func upstreamGuaranteed(tx *store.Tx, unit string, w *WaitState) (bool, error) {
+	p, err := items.Get(tx, w.Ref)
+	if err != nil || !items.ActiveFlow(p) {
+		return false, ignoreNotFound(err)
+	}
+	if psp, _ := specOf(p); psp.State.Plan == nil || psp.State.Plan.Handled[w.Report] == 0 {
+		return true, nil
+	}
+	ups, err := items.RelatedFrom(tx, unit, domain.RelBlocks)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ups {
+		u, err := items.Get(tx, id)
+		if err != nil && !notFound(err) {
+			return false, err
+		}
+		if err == nil && !u.Phase.Terminal() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // trainGuaranteed: a member riding a release is woken by the release (an active flow with its own guarantee); a member

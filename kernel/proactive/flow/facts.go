@@ -36,8 +36,8 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 			return f, err
 		}
 		if err == nil {
-			_, res, _ := turnOf(ti)
-			f.Turn = &TurnFact{ID: ti.ID, Phase: ti.Phase, Result: res}
+			ts, res, _ := turnOf(ti)
+			f.Turn = &TurnFact{ID: ti.ID, Phase: ti.Phase, Result: res, Handles: ts.Handles}
 			if res != nil && res.Plan != nil {
 				f.Turn.Plan = s.planUnits(res.Plan.Blob)
 			}
@@ -151,6 +151,15 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 	}
 	if err := readMaterialFacts(tx, sp, f); err != nil {
 		return err
+	}
+	// A unit reporting an upstream defect (now, or in the turn a material confirmation resumes), or parked on one, reads
+	// its flow's plan (G2).
+	reports := f.Turn != nil && f.Turn.Result != nil && len(upstreamDefects("", f.Turn.Result.Findings)) > 0 ||
+		f.WaitTurn != nil && len(upstreamDefects("", f.WaitTurn.Findings)) > 0
+	if w := sp.State.Wait; sp.Origin == OriginUnit && it.Kind == domain.KindFlowUnit && (reports || w != nil && w.Kind == WaitUpstream) {
+		if f.Parent, err = s.parentFacts(tx, sp); err != nil {
+			return err
+		}
 	}
 	return nil
 }

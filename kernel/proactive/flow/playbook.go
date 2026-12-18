@@ -350,6 +350,10 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 		}
 		st.Handoff = &h
 	}
+	if len(d.in.Facts.Turn.Handles) > 0 && res.PlanDelta == nil && (res.Conclusion == ResAdvance || res.Conclusion == ResDone) { // G2: an increment turn answers its handles
+		d.rework(t.Step, []string{planFinding(planMissing, "", "this turn names parked units' reports: report a plan_delta (empty, with a reason, when nothing changes)")})
+		return
+	}
 	if len(res.Artifacts) > 0 {
 		var bad []string
 		var proposed []MaterialWait
@@ -415,6 +419,9 @@ func (d *decider) pbConclude(turnID string, step packs.Step, res *Result) {
 		st.Gates = nil
 		d.move(pb.Next(step.ID, "advance"))
 	case ResAgain:
+		if d.park(turnID, step.ID, res) { // an upstream defect parks the unit instead (G2)
+			return
+		}
 		d.rework(step.ID, nil)
 	case ResDone:
 		if bad := d.failed(d.s.Requires, res); len(bad) > 0 {

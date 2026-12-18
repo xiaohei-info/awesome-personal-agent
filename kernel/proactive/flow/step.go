@@ -445,7 +445,9 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 			}
 		}
 	}
-	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Role: t.Role, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key, Obligations: oblRef}
+	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Role: t.Role, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key, Obligations: oblRef,
+		Handles: a.Turn.Handles}
+	t.Handles = a.Turn.Handles
 	brief, delivered, err := s.brief(c.Tx, flow, *sp, facts, pol, t, derived.Items, oblRef)
 	if err != nil {
 		return err

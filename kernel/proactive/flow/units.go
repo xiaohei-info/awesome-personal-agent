@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -45,6 +46,14 @@ func unitState(it domain.Item, us UnitSpec) (state string, parked bool) {
 	return UnitRunning, sp.State.Wait != nil && sp.State.Wait.Kind == WaitUpstream
 }
 
+// parkedOn is the wait of a unit parked on an upstream defect (G2), nil when it is not parked.
+func parkedOn(it domain.Item) *WaitState {
+	if sp, ok := specOf(it); ok && !it.Phase.Terminal() && sp.State.Wait != nil && sp.State.Wait.Kind == WaitUpstream {
+		return sp.State.Wait
+	}
+	return nil
+}
+
 // unitFacts reads the plan units of a flow and their dependencies in two statements (items.UnitsOf, items.UnitEdges),
 // in submission order.
 func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
@@ -65,9 +74,13 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 		}
 		state, parked := unitState(it, spec)
 		at[it.ID] = len(out)
-		out = append(out, UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
+		u := UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
 			Weight: spec.Weight, Repo: spec.Repo, Inputs: spec.Inputs, Outputs: spec.Outputs, Scope: spec.Scope, Claims: spec.Claims, FixOf: spec.FixOf,
-			Satisfies: spec.Satisfies})
+			Satisfies: spec.Satisfies, FixFor: spec.FixFor}
+		if w := parkedOn(it); parked && w != nil {
+			u.Report, u.Defects = w.Report, w.Defects
+		}
+		out = append(out, u)
 	}
 	for _, e := range edges {
 		down, ok1 := at[e.To]
@@ -248,12 +261,16 @@ func (s *Service) createUnit(c *command.Ctx, flow domain.Item, depth int, base U
 // the same pack, its flow's integration branch, autonomy overrides and role mapping) and opens; flow.started follows.
 // The child of a subflow step is a new child item instead (startSubflow).
 func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action, x *unitIndex) error {
-	step, _, ok := sp.Graph.Step(sp.State.Step)
+	sid := cmp.Or(a.Step, sp.State.Step)
+	step, _, ok := sp.Graph.Step(sid)
 	if !ok {
-		return fmt.Errorf("flow %s: unit %s of step %s is not planned", flow.ID, a.Unit, sp.State.Step)
+		return fmt.Errorf("flow %s: unit %s of step %s is not planned", flow.ID, a.Unit, sid)
 	}
 	if step.Kind() == packs.StepKindSubflow {
 		return s.startSubflow(c, flow, sp, step)
+	}
+	if step.Expand == nil {
+		return fmt.Errorf("flow %s: unit %s: step %s is not an expand step", flow.ID, a.Unit, sid)
 	}
 	id, err := x.item(c.Tx, a.Unit)
 	if err != nil {

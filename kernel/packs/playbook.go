@@ -237,7 +237,7 @@ var onKeys = map[string][]string{
 	StepKindTurn:    {"advance", "again", "wait", "fail", "declined"},
 	StepKindGate:    {"pass", "fail"},
 	StepKindWait:    {"advance"},
-	StepKindExpand:  {"advance"},
+	StepKindExpand:  {"advance", "again"},
 	StepKindSubflow: {"advance", "fail"},
 }
 
@@ -616,6 +616,11 @@ func checkStep(p *Pack, pb *Playbook, s Step, ids, produced map[string]bool, byI
 		}
 		if c := s.Expand.Contract; c != "" && !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == c && m.Schema != nil }) { // 10
 			return fmt.Errorf("expand.contract: %q is not a material kind this pack declares with a schema", c)
+		}
+		if t, ok := s.On["again"]; ok { // 10: parked defects go to an increment turn (G2)
+			if ts, _, found := pb.Step(t); !found || ts.Kind() != StepKindTurn {
+				return fmt.Errorf("on.again: %q must be a turn step (the increment turn that handles parked defects)", t)
+			}
 		}
 		scope := integrity.Scope{AllowPlan: true, MaterialKinds: map[string]bool{}}
 		for _, m := range p.MaterialKinds {

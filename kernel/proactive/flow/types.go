@@ -100,6 +100,18 @@ const (
 	ObligationNA   = "na"
 )
 
+// Defect feedback bounds (G2, §7.3): the fix budgets (default and kernel cap), the anchors of an upstream defect, and
+// the parked reports one increment turn names (handles).
+const (
+	DefaultMinFixes        = 5
+	MaxFixesCap            = 100
+	DefaultMaxFixesPerUnit = 2
+	MaxFixesPerUnitCap     = 5
+	MaxAnchors             = 10
+	MaxAnchorRunes         = 200
+	MaxHandles             = 50
+)
+
 // Budget is spec.flow.budget. Zero MaxIdle never hands back on idle turns (coordinator flows with a cadence only).
 type Budget struct {
 	MaxTurns       int        `json:"max_turns"`
@@ -108,6 +120,27 @@ type Budget struct {
 	MaxParallel    int        `json:"max_parallel"`
 	Deadline       *time.Time `json:"deadline,omitempty"`
 	TurnTimeoutSec int        `json:"turn_timeout_sec,omitempty"`
+	// MaxFixes and MaxFixesPerUnit bound the fix units of a plan (G2): in all (fix_of set) and per suspected unit
+	// (fix_for). 0 takes the default (fixesMax, fixesPerUnitMax).
+	MaxFixes        int `json:"max_fixes,omitempty"`
+	MaxFixesPerUnit int `json:"max_fixes_per_unit,omitempty"`
+}
+
+// fixesMax is the plan-wide fix budget: max_fixes, else max(5, ceil(15% of the live units that are not fixes)), at
+// most MaxFixesCap.
+func (b Budget) fixesMax(live int) int {
+	if b.MaxFixes > 0 {
+		return min(b.MaxFixes, MaxFixesCap)
+	}
+	return min(max(DefaultMinFixes, (15*live+99)/100), MaxFixesCap)
+}
+
+// fixesPerUnitMax is the fix budget of one suspected unit: max_fixes_per_unit, else 2, at most MaxFixesPerUnitCap.
+func (b Budget) fixesPerUnitMax() int {
+	if b.MaxFixesPerUnit > 0 {
+		return min(b.MaxFixesPerUnit, MaxFixesPerUnitCap)
+	}
+	return DefaultMaxFixesPerUnit
 }
 
 // Launch holds the coordinator turn options.
@@ -284,6 +317,15 @@ type PlanState struct {
 	Rev    int         `json:"rev"`
 	Draft  *PlanDraft  `json:"draft,omitempty"`
 	Change *PlanChange `json:"change,omitempty"`
+	// Handled are the parked reports a revision named (G2): report turn id -> the revision that handled it. An entry
+	// goes once its unit is no longer parked on that report.
+	Handled map[string]int `json:"handled,omitempty"`
+}
+
+// Handle is one parked report an increment turn names (spec.turn.handles, G2): the parked unit and its report turn.
+type Handle struct {
+	Unit   string `json:"unit"`
+	Report string `json:"report"`
 }
 
 // PlanChange is a plan revision that changes the flow's scope, submitted by someone other than the owner: its ops in a
@@ -295,6 +337,10 @@ type PlanChange struct {
 	By      string   `json:"by,omitempty"`
 	Ops     string   `json:"ops"`
 	Open    []string `json:"open,omitempty"`
+	// Reason and Handles are the revision's reason and the parked reports of the turn that submitted it (G2): applied,
+	// the revision handles them.
+	Reason  string   `json:"reason,omitempty"`
+	Handles []Handle `json:"handles,omitempty"`
 }
 
 // PlanDraft is a reported plan not yet materialized: its blob, digest and unit count, and the turn and step that
@@ -345,6 +391,8 @@ type UnitSpec struct {
 	// start as if it were done.
 	FixOf     []string `json:"fix_of,omitempty"`
 	Satisfies bool     `json:"satisfies,omitempty"`
+	// FixFor is the suspected unit whose upstream defects a fix unit fixes (G2): the per-unit fix budget counts it.
+	FixFor string `json:"fix_for,omitempty"`
 }
 
 // Claim is one acceptance item a unit claims (kind flow, action, requirement or registry).
@@ -424,6 +472,8 @@ type Turn struct {
 	Runner string `json:"runner,omitempty"`
 	// Cause is why the turn was started again on another executor by hand (CauseSwitched); empty otherwise.
 	Cause string `json:"cause,omitempty"`
+	// Handles are the parked reports the turn names (G2), kept on the turn item (spec.turn.handles), not in the state.
+	Handles []Handle `json:"-"`
 }
 
 // CauseSwitched is Turn.Cause of a turn flow.failover started again on another executor.
@@ -465,6 +515,15 @@ type WaitState struct {
 	Ref       string         `json:"ref,omitempty"`
 	Materials []MaterialWait `json:"materials,omitempty"` // WaitMaterial: proposed artifact revisions awaited
 	Turn      string         `json:"turn,omitempty"`      // WaitMaterial: the turn whose conclusion resumes on confirm
+	Report    string         `json:"report,omitempty"`    // WaitUpstream: the turn whose report parked the unit
+	Defects   []UnitDefect   `json:"defects,omitempty"`   // WaitUpstream: the upstream defects it reported
+}
+
+// UnitDefect is one upstream defect a parked unit reported (G2): its fingerprint key <step>/dfx-<hash> and the suspected
+// unit.
+type UnitDefect struct {
+	Key      string `json:"key"`
+	Upstream string `json:"upstream"`
 }
 
 // FactKey names an awaited source fact: its event type and, optionally, a correlation key.
@@ -567,6 +626,10 @@ type Finding struct {
 	Status   string `json:"status"` // open | fixed | wontfix
 	// PreExisting marks a defect that was already on the base branch: it is recorded but never blocks this change.
 	PreExisting bool `json:"pre_existing,omitempty"`
+	// Upstream names a done upstream unit of the reporting unit the defect is in, and Anchors (1 to 10) locate it (G2):
+	// its fingerprint is dfx-<hash of both> instead of the finding id.
+	Upstream string   `json:"upstream,omitempty"`
+	Anchors  []string `json:"anchors,omitempty"`
 }
 
 // Change is what a turn changed.
@@ -725,6 +788,7 @@ const (
 	SigSubflow   SignalKind = "subflow"    // a unit or subflow child ended (playbooks, S5)
 	SigTrain     SignalKind = "train"      // the release the flow rode ended (playbooks, S5)
 	SigMaterial  SignalKind = "material"   // a proposed artifact revision was confirmed, rebased or rejected (G3)
+	SigUpstream  SignalKind = "upstream"   // a revision handled the parked unit's report, or one of its upstream units ended (G2)
 	SigOwnerEdit SignalKind = "owner_edit" // the owner changed until, the budget or overrides; Detail field
 	SigControl   SignalKind = "control"    // Detail op: pause | resume | stop
 	SigScan      SignalKind = "scan"       // the maintenance scan found no wake guarantee
@@ -794,6 +858,8 @@ type Action struct {
 	Effect   domain.AskClass   `json:"effect,omitempty"`   // permit_req: the declared effect
 	Executor string            `json:"executor,omitempty"` // permit_req: the step's executor, whose permission card counts
 	Unit     string            `json:"unit,omitempty"`     // expand, skip: the unit id
+	// Step is the expand or subflow step an expand starts from: the same decision may move the flow on (to again) after it.
+	Step string `json:"step,omitempty"`
 	// Units are what materialize creates (laid out: seq, weight, depth); not kept anywhere, the blob holds the plan.
 	Units []LaidUnit `json:"-"`
 	// Ops and After are what amend applies: the revision's ops and the plan's units once applied.
@@ -862,6 +928,16 @@ type Facts struct {
 	// Change the ops of the revision waiting for the owner (state.plan.change).
 	Rules  PlanRules
 	Change []PlanOp
+	// Parent is what a unit reads of its flow while it reports or is parked on an upstream defect (G2).
+	Parent *ParentFact
+}
+
+// ParentFact is what a unit reads of its flow (G2): the flow's plan units, the parked reports its revisions handled,
+// and, when the revision that handled this unit's report added no fix for it, that revision's reason.
+type ParentFact struct {
+	Units   []UnitFact
+	Handled map[string]int
+	Note    string
 }
 
 // MaterialFact is the current ledger state of an awaited artifact revision (WaitMaterial, G3).
@@ -890,6 +966,10 @@ type UnitFact struct {
 	Claims                 []Claim
 	FixOf                  []string
 	Satisfies              bool
+	FixFor                 string
+	// Report and Defects: the report a parked unit is parked on and the defects it named (G2).
+	Report  string
+	Defects []UnitDefect
 }
 
 // TurnFact is the current turn item.
@@ -898,9 +978,10 @@ type TurnFact struct {
 	Phase  domain.Phase
 	Result *Result
 	// Plan is the result's plan read from its blob (nil when the result has none; empty when the blob is missing);
-	// Delta the ops of its plan revision, read the same way.
-	Plan  []PlanUnit
-	Delta []PlanOp
+	// Delta the ops of its plan revision, read the same way; Handles the parked reports the turn names (G2).
+	Plan    []PlanUnit
+	Delta   []PlanOp
+	Handles []Handle
 }
 
 // Child is one child task: a delegated item under the flow or one of its turns.

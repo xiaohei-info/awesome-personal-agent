@@ -133,6 +133,8 @@ type TurnSpec struct {
 	Retries     int             `json:"retries,omitempty"`
 	Key         string          `json:"key"`
 	Obligations *ObligationsRef `json:"obligations,omitempty"`
+	// Handles are the parked reports an increment turn names (G2): a revision it reports handles them.
+	Handles []Handle `json:"handles,omitempty"`
 }
 
 func turnOf(it domain.Item) (TurnSpec, *Result, bool) {

@@ -136,7 +136,9 @@ type target struct {
 
 // signals maps one live event to the flow signals it carries (§4.3 of the W29 design): the event's own flow, flows
 // waiting on a material revision (SigMaterial), and, when a flow item ends, its parent flow (a unit subflow's outcome,
-// SigSubflow) and the members a release carried (SigTrain).
+// SigSubflow) and the members a release carried (SigTrain). Defect feedback (G2) adds three: a unit parking on an
+// upstream defect wakes its flow (SigSubflow); a revision that handled parked reports wakes those units, and a unit
+// that ends wakes the units parked directly below it (SigUpstream).
 func (s *Service) signals(tx *store.Tx, e domain.Event, memo map[string]string) ([]target, error) {
 	var out []target
 	flow, sig, ok, err := s.signal(tx, e, memo)
@@ -169,6 +171,23 @@ func (s *Service) signals(tx *store.Tx, e domain.Event, memo map[string]string) 
 			}
 		}
 		return out, nil
+	case domain.EvFlowWaiting:
+		var p struct {
+			Wait WaitState `json:"wait"`
+		}
+		if json.Unmarshal(e.Payload, &p) == nil && p.Wait.Kind == WaitUpstream && p.Wait.Ref != "" {
+			out = append(out, target{p.Wait.Ref, Signal{Kind: SigSubflow, Ref: e.Object, Ev: e.Seq}})
+		}
+		return out, nil
+	case domain.EvFlowPlanAmended:
+		var p struct {
+			Handled []string `json:"handled"`
+		}
+		_ = json.Unmarshal(e.Payload, &p)
+		for _, u := range p.Handled {
+			out = append(out, target{u, Signal{Kind: SigUpstream, Ref: e.Object, Ev: e.Seq}})
+		}
+		return out, nil
 	case domain.EvItemPhaseChanged, domain.EvItemUpdated, domain.EvDecisionResolved:
 	default:
 		return out, nil
@@ -179,6 +198,21 @@ func (s *Service) signals(tx *store.Tx, e domain.Event, memo map[string]string) 
 	it, err := items.Get(tx, e.Object)
 	if err != nil {
 		return out, ignoreNotFound(err)
+	}
+	if it.Kind == domain.KindFlowUnit { // started or not: the units parked directly below it may wake
+		down, err := items.RelatedTo(tx, it.ID, domain.RelBlocks)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range down {
+			di, err := items.Get(tx, id)
+			if err != nil && !notFound(err) {
+				return nil, err
+			}
+			if err == nil && parkedOn(di) != nil {
+				out = append(out, target{id, Signal{Kind: SigUpstream, Ref: it.ID, Ev: e.Seq}})
+			}
+		}
 	}
 	sp, isFlow := specOf(it)
 	if !isFlow {

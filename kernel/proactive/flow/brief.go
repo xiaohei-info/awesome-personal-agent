@@ -196,6 +196,9 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			}
 			line("- %s「%s」%s%s %s", u.ID, oneLine(u.Title), what, deps, u.Item)
 		}
+		if err := handlesText(tx, &b, sp.Budget, units, t.Handles); err != nil {
+			return "", nil, err
+		}
 	}
 	if sp.Train != nil {
 		line(domain.T("\n这一班发版的成员（%s）：%s", "\nMembers of this release (%s): %s"), sp.Train.Reason, strings.Join(sp.Train.Members, ", "))

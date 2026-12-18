@@ -29,6 +29,7 @@ func Decide(in Input) Output {
 	if d.phase.Terminal() { // A0: the flow ended (by the owner, an answer or the engine): nothing stays in flight
 		d.ended()
 	} else {
+		d.pruneHandled()
 		for _, sig := range in.Signals {
 			if d.phase.Terminal() {
 				break
@@ -164,8 +165,8 @@ func (d *decider) signal(sig Signal) {
 		case "executor":
 			d.switchExecutor(sig)
 		}
-	case SigSubflow, SigTrain, SigMaterial:
-		// A13, A14, G3: units, the release train and material waits are evaluated level-triggered in guarantee().
+	case SigSubflow, SigTrain, SigMaterial, SigUpstream:
+		// A13, A14, G3, G2: units, the release train, material and upstream waits are evaluated level-triggered in guarantee().
 	case SigStart, SigScan:
 		// the wake guarantee below does the work
 	}
@@ -273,7 +274,7 @@ func (d *decider) fingerprints(step string, findings []Finding) []string {
 	open := map[string]bool{}
 	for _, f := range findings {
 		if isBlockingFinding(f) {
-			open[step+"/"+f.ID] = true
+			open[step+"/"+findingID(f)] = true
 		}
 	}
 	var again []string
@@ -900,6 +901,8 @@ func (d *decider) guarantee() {
 				d.checkTrain()
 			case WaitMaterial:
 				d.checkMaterial()
+			case WaitUpstream:
+				d.checkUpstream()
 			}
 			if d.phase != domain.PhaseWaiting {
 				d.guarantee()
@@ -957,6 +960,9 @@ func (d *decider) startTurn(t Turn) {
 	if t.No == 0 {
 		t.No = st.Turns
 	}
+	if t.Handles == nil { // an increment turn names the parked reports not handled yet (G2)
+		t.Handles = d.unhandled()
+	}
 	st.Turn, st.Wait = &t, nil
 	d.phase = domain.PhaseOpen
 	tc := t
@@ -1002,6 +1008,10 @@ func (d *decider) putAsk(p Pending) {
 func handBackQuestion(code domain.AskCode, params map[string]string) string {
 	switch code {
 	case domain.AskFlowBudgetExhausted:
+		if l := params["limit"]; l == LimitFixes || l == LimitFixesPerUnit {
+			return domain.T("修复单元的预算用完了：先追加修复预算（flow.budget），再试一回合，或结束这个流程。",
+				"The fix budget is used up: raise it first (flow.budget), then try another turn, or end the flow.")
+		}
 		if params["limit"] == "again" {
 			return domain.T("这一步的返工次数用完了。同一步反复返工多半是计划或拆分有问题：重估方案或拆小改动，还是再给几回合？",
 				"The rework limit of this step is used up. Repeated rework usually means the plan or the split is wrong: re-plan or split the change smaller, or grant more turns?")
@@ -1028,6 +1038,9 @@ func handBackOptions(code domain.AskCode, params map[string]string) []domain.Ask
 	change := domain.AskOption{ID: "change_executor", Label: domain.T("换执行者（在说明里写执行者 id）", "Change the executor (write its id as text)")}
 	switch code {
 	case domain.AskFlowBudgetExhausted:
+		if l := params["limit"]; l == LimitFixes || l == LimitFixesPerUnit {
+			break // the owner raises the fix budget with flow.budget, then tries again
+		}
 		if params["limit"] == "again" {
 			return []domain.AskOption{{ID: "replan", Label: domain.T("重估方案或拆小改动（在说明里写新的做法）", "Re-plan or split the change smaller (write the new approach as text)")},
 				{ID: "more_turns", Label: domain.T("再给 5 回合", "Grant 5 more turns")}, change, end}
