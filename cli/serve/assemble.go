@@ -610,6 +610,12 @@ func (k *kernel) start(ctx context.Context) error {
 	} else if n > 0 {
 		slog.Info("goals migrated to flows", "count", n)
 	}
+	// 活跃流程的列表形态计划一次性迁进计划账本（§16.5，幂等）：没有旧字段的跳过。
+	if n, err := k.flow.MigratePlans(ctx); err != nil {
+		slog.Error("migrate flow plans to the plan ledger", "err", err)
+	} else if n > 0 {
+		slog.Info("flow plans migrated to the plan ledger", "count", n)
+	}
 	if err := k.loadHostFiles(ctx); err != nil {
 		return err
 	}
