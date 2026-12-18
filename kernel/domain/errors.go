@@ -154,6 +154,9 @@ const (
 	// object to an item that tracks a different object and has no executor to hand it to; attaching would drop the event's
 	// own action (exit code 6, §9.4).
 	ReasonDistinctObject = "distinct_object"
+	// ReasonEngineOwned: the write would create a kernel-internal item (flow_turn, flow_unit) or change what only the
+	// flow engine writes on one (a unit's phase or spec.unit) (exit code 6, §6.3).
+	ReasonEngineOwned = "engine_owned"
 	// Write checks of interest proposals (exit code 6, §6.3, §9.3, W30): the discovery slots are full; the title matches
 	// a blocked topic; an interest with the same normalized title exists (Error.Item names it when it is open or
 	// proposed, to renew instead); the cited source events are not 3 qualifying ones on 2 days within the window.

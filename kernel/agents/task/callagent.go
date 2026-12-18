@@ -110,7 +110,7 @@ func (s *Service) ledgerSnapshot(ctx context.Context) (string, error) {
 				secs = append(secs, projectSection{ID: p.ID, Name: p.Name})
 			}
 		}
-		all, err := items.List(tx, items.Filter{})
+		all, err := items.List(tx, items.Filter{Browse: true})
 		if err != nil {
 			return err
 		}

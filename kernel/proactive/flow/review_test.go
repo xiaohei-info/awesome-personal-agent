@@ -247,6 +247,21 @@ func TestFlowStartPhases(t *testing.T) {
 	e.verify()
 }
 
+// T-KIND: a plan unit is moved by its flow; flow.start on one is refused like on a turn.
+func TestFlowStartRefusesPlanUnit(t *testing.T) {
+	e := setup(t)
+	parent := e.newItem("parent")
+	var unit string
+	e.update(func(tx *store.Tx) error {
+		it, _, err := items.Create(tx, domain.Item{Kind: domain.KindFlowUnit, Phase: domain.PhaseOpen, Title: "u"}, parent, e.now)
+		unit = it.ID
+		return err
+	})
+	if _, err := e.do(ownerID, "flow.start", map[string]any{"item": unit, "coordinator": "main", "until": "u"}); exitOf(err) != domain.ExitUsage {
+		t.Fatalf("flow.start on a plan unit: %v", err)
+	}
+}
+
 // Nit #10: a turn that asked a permit and concluded wait ends the step on the permit question: the wait is not armed
 // (no flow.waiting, no timer set and dropped in the same step).
 func TestAskedPermitWithWaitArmsNoTimer(t *testing.T) {

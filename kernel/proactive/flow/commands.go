@@ -95,8 +95,9 @@ type budgetIn struct {
 	TurnTimeoutSec *int       `json:"turn_timeout_sec,omitempty"`
 }
 
-// notFlows are kinds the kernel already moves itself: a delegation follows its parent, a brief its pack, a turn its flow.
-var notFlows = map[domain.Kind]bool{domain.KindDelegation: true, domain.KindBrief: true, domain.KindFlowTurn: true, domain.KindGoalRound: true}
+// notFlows are kinds the kernel already moves itself: a delegation follows its parent, a brief its pack, a turn and a
+// plan unit their flow.
+var notFlows = map[domain.Kind]bool{domain.KindDelegation: true, domain.KindBrief: true, domain.KindFlowTurn: true, domain.KindFlowUnit: true, domain.KindGoalRound: true}
 
 // coordinatorOf resolves the coordinator executor: empty or "main" is the main executor (§6.17).
 func coordinatorOf(pol policy.Policy, c string) string {

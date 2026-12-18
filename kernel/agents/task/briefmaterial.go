@@ -319,7 +319,7 @@ func (s *Service) briefLedger(ctx context.Context, c rules.Call, p briefPlan) (o
 	want := p.want
 	seg := map[string]any{}
 	err = s.o.Store.View(ctx, func(tx *store.Tx) error {
-		all, err := items.List(tx, items.Filter{})
+		all, err := items.List(tx, items.Filter{Browse: true})
 		if err != nil {
 			return err
 		}

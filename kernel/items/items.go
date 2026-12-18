@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,7 +250,14 @@ type Filter struct {
 	// OriginSource、OriginRef 精确匹配 origin.source 与 origin.ref；可只给前者（§7.1）。
 	OriginSource string
 	OriginRef    string
+	// Browse is the reading of a browsing surface (item list, project page, workbench, brief, an Agent's item list):
+	// plan units (flow_unit) are left out unless Kind asks for them; they are shown on their flow's page (§7.1). The
+	// zero Filter reads every item: questions, reminders, counts and index rebuilds must see units.
+	Browse bool
 }
+
+// browseCond leaves plan units out of a browsing read.
+const browseCond = "kind <> '" + string(domain.KindFlowUnit) + "'"
 
 // List 按 id 排序返回命中的事项。
 func List(tx *store.Tx, f Filter) ([]domain.Item, error) {
@@ -269,6 +277,9 @@ func List(tx *store.Tx, f Filter) ([]domain.Item, error) {
 			args = append(args, c.val)
 		}
 	}
+	if f.Browse && f.Kind == "" {
+		conds = append(conds, browseCond)
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = "WHERE " + strings.Join(conds, " AND ") + " "
@@ -277,7 +288,8 @@ func List(tx *store.Tx, f Filter) ([]domain.Item, error) {
 }
 
 // InPhases returns the items in any of phases, ordered by id like List; it reads through items_phase, not the whole table.
-func InPhases(tx *store.Tx, phases ...domain.Phase) ([]domain.Item, error) {
+// browse is Filter.Browse: a browsing surface leaves plan units out.
+func InPhases(tx *store.Tx, browse bool, phases ...domain.Phase) ([]domain.Item, error) {
 	if len(phases) == 0 {
 		return nil, nil
 	}
@@ -285,7 +297,11 @@ func InPhases(tx *store.Tx, phases ...domain.Phase) ([]domain.Item, error) {
 	for i, p := range phases {
 		args[i] = string(p)
 	}
-	return query(tx, "WHERE phase IN (?"+strings.Repeat(", ?", len(phases)-1)+") ORDER BY id", args...)
+	where := "WHERE phase IN (?" + strings.Repeat(", ?", len(phases)-1) + ") "
+	if browse {
+		where += "AND " + browseCond + " "
+	}
+	return query(tx, where+"ORDER BY id", args...)
 }
 
 // ByOriginSource 返回 origin.source 为 source 的事项，新建在前，至多 50 条（委派历史按例行任务实例取同一序列，§6.17）。
@@ -377,27 +393,67 @@ func setRelation(tx *store.Tx, x domain.Relation, remove bool) error {
 	return err
 }
 
-// Purge 物理删除事项投影及其关系边（设计 §6.15）；事项不存在返回 not_found。
-// 事件内容的墓碑与删除事件由 kernel/purge 在同一事务内完成。
-func Purge(tx *store.Tx, id string) error {
-	n, err := tx.Exec(`DELETE FROM items WHERE id = ?`, id)
-	if err != nil {
-		return err
+// Purge 物理删除事项投影及其关系边（设计 §6.15），返回事项数据里引用过的 blob 引用串（apa://blob/<hash>，已去重）；
+// 事项不存在返回 not_found。事件内容的墓碑、删除事件与 blob 清理由 kernel/purge 在同一事务内完成。
+func Purge(tx *store.Tx, id string) ([]string, error) {
+	var data string
+	if err := scanOne(tx, &data, `SELECT data FROM items WHERE id = ?`, id); err != nil {
+		return nil, err
 	}
-	if n == 0 {
-		return notFound(id)
+	if data == "" {
+		return nil, notFound(id)
+	}
+	if _, err := tx.Exec(`DELETE FROM items WHERE id = ?`, id); err != nil {
+		return nil, err
 	}
 	for _, t := range []string{"item_progress", "item_correlation"} {
-		if _, err = tx.Exec(`DELETE FROM `+t+` WHERE item = ?`, id); err != nil {
-			return err
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE item = ?`, id); err != nil {
+			return nil, err
 		}
 	}
-	if _, err = tx.Exec(`DELETE FROM item_relations WHERE from_id = ? OR to_id = ?`, id, id); err != nil {
-		return err
+	if _, err := tx.Exec(`DELETE FROM item_relations WHERE from_id = ? OR to_id = ?`, id, id); err != nil {
+		return nil, err
 	}
 	// 物理删除同时清掉旧的导入对照（只读的历史数据，§7.1）。
-	_, err = tx.Exec(`DELETE FROM item_import_map WHERE object_id = ?`, id)
-	return err
+	if _, err := tx.Exec(`DELETE FROM item_import_map WHERE object_id = ?`, id); err != nil {
+		return nil, err
+	}
+	return blobRefs(data), nil
+}
+
+// blobRef is kernel/blobs.RefPrefix; this package does not depend on blobs, the reference form is a stable convention.
+const blobRef = "apa://blob/"
+
+// blobRefs returns the distinct apa://blob/<64 lower-case hex> references in s.
+func blobRefs(s string) []string {
+	var refs []string
+	for rest := s; ; rest = rest[len(blobRef):] {
+		i := strings.Index(rest, blobRef)
+		if i < 0 || len(rest)-i < len(blobRef)+64 {
+			return refs
+		}
+		rest = rest[i:]
+		if ref := rest[:len(blobRef)+64]; lowerHex(ref[len(blobRef):]) && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+}
+
+func lowerHex(s string) bool {
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// BlobReferenced reports whether some item's data still references ref (apa://blob/<hash>). It scans the items table
+// and is read only when purging (§6.15).
+func BlobReferenced(tx *store.Tx, ref string) (bool, error) {
+	var hit string
+	err := scanOne(tx, &hit, `SELECT id FROM items WHERE instr(data, ?) > 0 LIMIT 1`, ref)
+	return hit != "", err
 }
 
 // DoneAt 返回已完成事项进入已完成的时刻：最近一次转入 done 的事件时刻（§7.1，"已完成"按完成那天算）。

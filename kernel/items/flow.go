@@ -3,20 +3,83 @@ package items
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
 // KernelSpecKeys are the keys inside an item's spec that only the flow engine writes (§6.3, W29): spec.flow on any
-// item, spec.turn and spec.result on a turn (kind flow_turn; other kinds, such as routines, keep their own spec.result).
-// item.create drops them, item.update keeps the stored values whatever the caller sends, and a pack's kind schema is
-// checked without spec.flow (a schema may forbid unknown keys).
+// item, spec.turn and spec.result on a turn (kind flow_turn; other kinds, such as routines, keep their own spec.result),
+// spec.unit on a plan unit (kind flow_unit). item.create drops them, item.update keeps the stored values whatever the
+// caller sends (a changed spec.unit is refused, engine_owned), and a pack's kind schema is checked without them (a
+// schema may forbid unknown keys).
 func KernelSpecKeys(kind domain.Kind) []string {
-	if kind == domain.KindFlowTurn {
+	switch kind {
+	case domain.KindFlowTurn:
 		return []string{"flow", "turn", "result"}
+	case domain.KindFlowUnit:
+		return []string{"flow", "unit"}
 	}
 	return []string{"flow"}
+}
+
+// InternalKinds are the kernel-internal kinds (§6.3): only the flow engine creates them (item.create refuses them,
+// engine_owned), and they go with their flow when it is purged.
+var InternalKinds = []domain.Kind{domain.KindFlowTurn, domain.KindFlowUnit}
+
+// Internal reports whether k is one of InternalKinds.
+func Internal(k domain.Kind) bool { return slices.Contains(InternalKinds, k) }
+
+// EngineOwned reports whether the flow engine owns its phase: an active flow, or an unfinished kernel-internal item.
+func EngineOwned(it domain.Item) bool {
+	return ActiveFlow(it) || Internal(it.Kind) && !it.Phase.Terminal()
+}
+
+func engineOwned(why, next string) error {
+	e := domain.NewError(domain.CodeConflict, why, next)
+	e.Reason = domain.ReasonEngineOwned
+	return e
+}
+
+const internalSubtreeSQL = `WITH RECURSIVE sub(id, depth) AS (
+	SELECT ?1, 0
+	UNION
+	SELECT r.from_id, sub.depth + 1 FROM sub JOIN item_relations r INDEXED BY item_relations_to ON r.to_id = sub.id AND r.type = 'parent'
+		JOIN items i ON i.id = r.from_id
+	WHERE i.kind IN (?2, ?3) AND sub.depth < ?4)
+SELECT id FROM sub WHERE depth > 0`
+
+// UnitsOf returns the plan units of flow (its flow_unit children), ordered by id: one statement through
+// item_relations_to and the items primary key.
+func UnitsOf(tx *store.Tx, flow string) ([]domain.Item, error) {
+	return query(tx, unitsOfWhere, flow, domain.RelParent, domain.KindFlowUnit)
+}
+
+const unitsOfWhere = `WHERE id IN (SELECT from_id FROM item_relations WHERE to_id = ? AND type = ?) AND kind = ? ORDER BY id`
+
+// InternalSubtree returns the kernel-internal items below id (units, turns, a unit's turns), reached down parent
+// relations through internal items only: an ordinary child and what is below it is not included (§6.15). One recursive
+// statement through item_relations_to and the items primary key.
+func InternalSubtree(tx *store.Tx, id string) ([]string, error) {
+	r, err := tx.Query(internalSubtreeSQL, id, InternalKinds[0], InternalKinds[1], MaxFlowHops)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var out []string
+	seen := map[string]bool{}
+	for r.Next() {
+		var c string
+		if err := r.Scan(&c); err != nil {
+			return nil, err
+		}
+		if !seen[c] { // an item reached on two paths (bad data: two parents) is listed once
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out, r.Err()
 }
 
 // activeFlow is the condition of the partial index items_flow_active; a query repeats it verbatim so the planner uses

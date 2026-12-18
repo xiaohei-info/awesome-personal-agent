@@ -1,7 +1,8 @@
 // Package purge 是物理删除（设计 §6.15）：本人在 Web 上彻底删除一个事项或材料的内容。
 // purge.object 在一个事务内删除对象的投影与正文，把该对象全部 Event 的内容字段替换为墓碑
 // （序号、类型、对象 id、时间、actor 保留，所以序号与订阅游标不受影响），另记一条删除事件；
-// 正文引用的 blob 在没有其他材料引用时才删除，有引用的保留。墓碑不计入 Event 统计（统计方读到 Tombstone 即跳过）。
+// 删除事项时连同它下面的内核内部事项（计划单元、回合）一起删，普通子事项不动。
+// 正文或事项数据引用的 blob 在没有其他材料、来源事件或事项引用时才删除，有引用的保留。墓碑不计入 Event 统计（统计方读到 Tombstone 即跳过）。
 //
 // 授权是 change_settings：只有 Web 上的本人可执行，delegate 得到退出码 20，其余级别被拒绝。
 // 本包不写自己的表，也不直写其他模块的数据：投影、正文、委派记录和 blob 文件的删除分别由 items、materials、delegation、blobs 提供入口，
@@ -98,6 +99,7 @@ func apply(c *command.Ctx, blobDir string, v in) (any, error) {
 		kind    string
 		refs    []string // 删除对象带走的 blob 引用（apa://blob/<hash>）
 		deleted []string // 一并删除的来源事件 id
+		sub     []string // 一并删除的内核内部事项（单元、回合）
 	)
 	_, err := items.Get(c.Tx, id)
 	switch {
@@ -108,15 +110,23 @@ func apply(c *command.Ctx, blobDir string, v in) (any, error) {
 				return nil, err
 			}
 		}
-		if err := items.Purge(c.Tx, id); err != nil {
+		// The kernel-internal items below it (plan units, turns, a unit's turns) go with it; ordinary children stay (§6.15).
+		if sub, err = items.InternalSubtree(c.Tx, id); err != nil {
 			return nil, err
 		}
-		if err := delegation.Purge(c.Tx, id); err != nil {
-			return nil, err
-		}
-		// 判断记录只含结构化摘要，但指向被删对象的一并删除（§6.16）。
-		if _, err := record.DeleteBySubject(c.Tx, id); err != nil {
-			return nil, err
+		for _, it := range append([]string{id}, sub...) {
+			rs, err := items.Purge(c.Tx, it)
+			if err != nil {
+				return nil, err
+			}
+			refs = append(refs, rs...)
+			if err := delegation.Purge(c.Tx, it); err != nil {
+				return nil, err
+			}
+			// 判断记录只含结构化摘要，但指向被删对象的一并删除（§6.16）。
+			if _, err := record.DeleteBySubject(c.Tx, it); err != nil {
+				return nil, err
+			}
 		}
 	case isNotFound(err):
 		if v.WithSourceEvents {
@@ -151,7 +161,7 @@ func apply(c *command.Ctx, blobDir string, v in) (any, error) {
 			return nil, err
 		}
 	}
-	tomb := append([]string{id}, deleted...) // 来源事件对象时 id 重复一次，墓碑化幂等
+	tomb := slices.Concat([]string{id}, sub, deleted) // 来源事件对象时 id 重复一次，墓碑化幂等
 
 	n, err := eventlog.Tombstone(c.Tx, tomb...)
 	if err != nil {
@@ -176,6 +186,9 @@ func apply(c *command.Ctx, blobDir string, v in) (any, error) {
 		used, err := materials.BlobReferenced(c.Tx, ref)
 		if err == nil && !used {
 			used, err = runner.BlobReferenced(c.Tx, h)
+		}
+		if err == nil && !used {
+			used, err = items.BlobReferenced(c.Tx, ref)
 		}
 		if err != nil {
 			return nil, err

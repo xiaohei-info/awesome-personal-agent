@@ -660,3 +660,35 @@ func TestIgnoredSourceEventsLeaveTheIndex(t *testing.T) {
 }
 
 func sorted(s ...string) []string { slices.Sort(s); return s }
+
+// Q1 = A: search results are a browsing surface and leave plan units out unless the kind is asked for; Rank, which
+// orders an item list that applies its own filter, still returns them.
+func TestSearchLeavesPlanUnitsOut(t *testing.T) {
+	e := setup(t)
+	flow := e.item(t, e.prj, "open", "迁移计划", "")
+	var unit string
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		it, snap, err := items.Create(tx, domain.Item{Kind: domain.KindFlowUnit, Phase: domain.PhaseOpen, Title: "迁移计划 单元", Project: e.prj}, flow, e.now)
+		if err != nil {
+			return err
+		}
+		unit = it.ID
+		if _, err := command.Bump(tx, unit); err != nil {
+			return err
+		}
+		_, err = eventlog.Append(tx, domain.Event{Type: domain.EvItemCreated, Object: unit, Actor: owner.Actor, Payload: snap, At: e.now})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(e.search(t, Query{Text: "迁移计划"})); !reflect.DeepEqual(got, []string{flow}) {
+		t.Errorf("search = %v, want only the flow", got)
+	}
+	if got := ids(e.search(t, Query{Text: "迁移计划", Kind: string(domain.KindFlowUnit)})); !reflect.DeepEqual(got, []string{unit}) {
+		t.Errorf("search kind=flow_unit = %v, want the unit", got)
+	}
+	ranked, err := Rank(bg, e.st, "迁移计划", nil)
+	if err != nil || !slices.Contains(ranked, unit) {
+		t.Errorf("Rank = %v %v, want the unit included", ranked, err)
+	}
+}

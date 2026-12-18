@@ -23,9 +23,9 @@ type promoteIn struct {
 }
 
 // notPromotable are kinds that already carry their own kernel behavior: a delegation follows its parent, a brief is
-// written by its pack, a turn by its flow, a goal round is history, and a goal is already one.
+// written by its pack, a turn and a plan unit by their flow, a goal round is history, and a goal is already one.
 var notPromotable = map[domain.Kind]bool{domain.KindGoal: true, domain.KindDelegation: true, domain.KindBrief: true, domain.KindGoalRound: true,
-	domain.KindFlowTurn: true}
+	domain.KindFlowTurn: true, domain.KindFlowUnit: true}
 
 // promote is item.promote: it turns an existing item into a goal in place (§6.3, §7.1). Title, body, spec, project,
 // relations, progress and history stay; only the kind becomes goal (and the deadline when given). The phase does not

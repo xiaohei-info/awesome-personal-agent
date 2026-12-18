@@ -25,6 +25,9 @@ const (
 	// executor writes only its result (spec.result, through flow.report); spec.turn is written by the flow engine. It is a
 	// kernel kind like delegation: no pack registers a schema for it.
 	KindFlowTurn Kind = "flow_turn"
+	// KindFlowUnit is one unit of a flow's plan (§6.3, §7.3): a child of the flow item created only by the flow engine,
+	// which alone writes its phase and spec.unit. Browsing surfaces leave it out; it is shown on its flow's page.
+	KindFlowUnit Kind = "flow_unit"
 	// KindInterest is a research instruction the owner confirmed (§6.3, W30, Decision 140), registered by the built-in
 	// pack feed. It lives 14 days after acceptance (spec.expires_at, the interest_expiry Timer) and is not a to-do.
 	KindInterest Kind = "interest"

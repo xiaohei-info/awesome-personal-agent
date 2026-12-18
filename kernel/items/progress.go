@@ -220,6 +220,12 @@ func TodayItemsAfter(tx *store.Tx, now time.Time, staleAfter time.Duration) (Tod
 		if it.Kind == domain.KindInterest { // a research instruction, not a to-do (§6.3)
 			continue
 		}
+		if it.Kind == domain.KindFlowUnit { // a plan unit is shown on its flow's page; only its question reaches Today (§7.1)
+			if it.Phase == domain.PhaseNeedsInput {
+				l.Pending = append(l.Pending, it)
+			}
+			continue
+		}
 		if it.PlannedFor != "" && it.PlannedFor <= today && active(it) {
 			l.Planned = append(l.Planned, it)
 		}

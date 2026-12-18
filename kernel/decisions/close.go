@@ -96,7 +96,7 @@ func closeSpec() command.Spec {
 			if err != nil {
 				return err
 			}
-			if items.ActiveFlow(it) || it.Kind == domain.KindFlowTurn && !it.Phase.Terminal() {
+			if items.EngineOwned(it) {
 				e := domain.NewError(domain.CodeConflict, "a flow and its turns are moved by the flow engine", "report the turn result, or stop the flow")
 				e.Reason = ReasonFlowOwned
 				return e

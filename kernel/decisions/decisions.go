@@ -148,7 +148,7 @@ func request() command.Spec {
 			}
 			// A flow item and its turns take only work-internal classes: their phase belongs to the flow engine, other
 			// questions go through the turn result (conclusion decide) (§6.14 item 25, §7.2).
-			if (items.ActiveFlow(it) || it.Kind == domain.KindFlowTurn && !it.Phase.Terminal()) && !v.Ask.Class.Work() {
+			if items.EngineOwned(it) && !v.Ask.Class.Work() {
 				e := domain.NewError(domain.CodeConflict, "questions on a flow or its turn take only work-internal classes", "report conclusion=decide with the decision in the turn result (apa flow report)")
 				e.Reason = ReasonFlowOwned
 				return e

@@ -116,7 +116,7 @@ func overview(tx *store.Tx, req Request, pol policy.Policy) ([]OverviewGroup, er
 		return nil
 	}
 	// Every group lists unfinished items only, besides the hand-backs: read just those, not the whole history.
-	all, err := items.InPhases(tx, unfinished...)
+	all, err := items.InPhases(tx, true, unfinished...)
 	if err != nil {
 		return nil, err
 	}

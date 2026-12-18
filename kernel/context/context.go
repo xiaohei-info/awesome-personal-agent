@@ -295,7 +295,8 @@ func Build(tx *store.Tx, req Request) (Result, error) {
 			}
 			return res, err
 		}
-		if !inScope(it.Project) {
+		// A plan unit is not an Agent's change to read: its question reaches the session as pending (§7.1).
+		if !inScope(it.Project) || it.Kind == domain.KindFlowUnit {
 			continue
 		}
 		if after == 0 {
@@ -487,7 +488,7 @@ func itemTargets(tx *store.Tx, req Request) ([]domain.Item, error) {
 	if req.Reader.Principal == "" {
 		return nil, nil
 	}
-	mine, err := items.List(tx, items.Filter{Assignee: req.Reader.Principal})
+	mine, err := items.List(tx, items.Filter{Assignee: req.Reader.Principal, Browse: true})
 	if err != nil {
 		return nil, err
 	}
@@ -696,7 +697,7 @@ func changes(tx *store.Tx, after, head int64, project string, types []string) (i
 // their latest one, plus which of them ever had a message attached. It is what changes from 0 gives after the settled
 // filter, reading only these items' events instead of the whole log.
 func current(tx *store.Tx, inScope func(project string) bool) (ids []string, attached map[string]bool, err error) {
-	open, err := items.InPhases(tx, unfinished...)
+	open, err := items.InPhases(tx, true, unfinished...)
 	if err != nil {
 		return nil, nil, err
 	}
