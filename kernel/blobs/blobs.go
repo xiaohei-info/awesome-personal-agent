@@ -132,6 +132,14 @@ func Register(x *command.Executor, dir string) error {
 // 没有被任何命令引用的 blob 只是一个孤立文件，不影响账本。
 func Put(dir string, content []byte) (PutResult, error) { return put(dir, content) }
 
+// Get reads a blob by its hash, with the same integrity check as blob.get; a missing blob is not_found.
+func Get(dir, hash string) (GetResult, error) {
+	if !validHash(hash) {
+		return GetResult{}, invalid("hash must be 64 lowercase hex characters")
+	}
+	return get(dir, hash)
+}
+
 func put(dir string, content []byte) (PutResult, error) {
 	sum := sha256.Sum256(content)
 	h := hex.EncodeToString(sum[:])

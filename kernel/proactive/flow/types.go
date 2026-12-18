@@ -183,21 +183,17 @@ type State struct {
 	// Playbook flows: the latest change a turn reported (gate small_change, the release train), the change the source
 	// reports for the subject's current version (its metrics; gate small_change), the latest review count
 	// of open blockers (gate findings_clear), the source fact types attached in this generation (gate fact_seen), the
-	// gates that failed for the current work (carried into the next brief), the units a planning turn reported (ids,
-	// titles and dependencies; the briefs stay in the result of the planning turn PlanTurn, the unit items get them
-	// whole) and the units of the expand or subflow step in progress.
+	// gates that failed for the current work (carried into the next brief) and the flow's plan (its units are ledger
+	// items, kind flow_unit, read with items.UnitsOf).
 	Change *Change      `json:"change,omitempty"`
 	Source *Change      `json:"source_change,omitempty"`
 	Review *ReviewState `json:"review,omitempty"`
 	// Handoff is what the latest delivering turn reported for the review that follows: its commit, assumptions and
 	// rollback plan (clipped), carried into the review and verify briefs.
-	Handoff   *Handoff    `json:"handoff,omitempty"`
-	Seen      []string    `json:"seen,omitempty"`
-	Gates     []string    `json:"gates,omitempty"`
-	Planned   []Unit      `json:"planned,omitempty"`
-	PlannedBy string      `json:"planned_by,omitempty"`
-	PlanTurn  string      `json:"plan_turn,omitempty"`
-	Units     []UnitState `json:"units,omitempty"`
+	Handoff *Handoff   `json:"handoff,omitempty"`
+	Seen    []string   `json:"seen,omitempty"`
+	Gates   []string   `json:"gates,omitempty"`
+	Plan    *PlanState `json:"plan,omitempty"`
 	// CapacitySince records when the current consecutive capacity outage started (G5, §7.3); cleared on any non-capacity
 	// turn ending, turn report, new generation, or stop. CapacityWaits counts backoff waits without retry_after.
 	CapacitySince *time.Time `json:"capacity_since,omitempty"`
@@ -223,7 +219,24 @@ type Handoff struct {
 	Rollback    string   `json:"rollback,omitempty"`
 }
 
-// Unit states of an expand or subflow step.
+// PlanState is spec.flow.state.plan (§7.3): the plan's revision (0 until it is materialized) and the draft a planning
+// turn reported, kept in a blob until the expand step materializes it.
+type PlanState struct {
+	Rev   int        `json:"rev"`
+	Draft *PlanDraft `json:"draft,omitempty"`
+}
+
+// PlanDraft is a reported plan not yet materialized: its blob, digest and unit count, and the turn and step that
+// reported it (a plan that no longer holds when the expand step checks it again sends that step back).
+type PlanDraft struct {
+	Blob   string `json:"blob"`
+	Digest string `json:"digest"`
+	Turn   string `json:"turn"`
+	Step   string `json:"step"`
+	Units  int    `json:"units"`
+}
+
+// Unit states of an expand or subflow step, derived from the unit items (UnitFact.State).
 const (
 	UnitPending = "pending"
 	UnitRunning = "running"
@@ -232,13 +245,36 @@ const (
 	UnitSkipped = "skipped" // a unit it depends on did not get done
 )
 
-// UnitState is one unit of an expand or subflow step: its subflow item once started.
-type UnitState struct {
-	ID    string   `json:"id"`
-	Title string   `json:"title"`
-	Deps  []string `json:"deps,omitempty"`
-	Item  string   `json:"item,omitempty"`
-	State string   `json:"state"`
+// Why a unit was dropped by the flow engine (spec.unit.dropped).
+const (
+	DroppedUpstream  = "upstream_not_done"
+	DroppedFlowEnded = "flow_ended"
+)
+
+// UnitSpec is spec.unit of a plan unit (kind flow_unit), written by the flow engine only (§7.3). Its title is the
+// item's title and its brief the item's body. The kernel reads only the generic top-level fields; contract is kept as
+// the planning turn wrote it and never read by field name.
+type UnitSpec struct {
+	Flow     string          `json:"flow"`
+	ID       string          `json:"id"`
+	Repo     string          `json:"repo,omitempty"`
+	Inputs   []string        `json:"inputs,omitempty"`
+	Outputs  []string        `json:"outputs,omitempty"`
+	Scope    []string        `json:"scope,omitempty"`
+	Claims   []Claim         `json:"claims,omitempty"`
+	Contract json.RawMessage `json:"contract,omitempty"`
+	Held     bool            `json:"held,omitempty"`
+	Seq      int             `json:"seq"`
+	Rev      int             `json:"rev"`
+	Weight   int             `json:"weight"`
+	Depth    int             `json:"depth"`
+	Dropped  string          `json:"dropped,omitempty"`
+}
+
+// Claim is one acceptance item a unit claims (kind flow, action, requirement or registry).
+type Claim struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 
 // TriedEntry records one executor a turn already tried and failed on (§7.3). RetryAfter is populated when it failed
@@ -326,7 +362,10 @@ const (
 	WaitCoalesce = "coalesce"
 	WaitHold     = "hold"
 	WaitTrain    = "train" // at the release train's station (ref empty) or riding a release (ref is the release flow)
-	WaitUnits    = "units" // the unit subflows of an expand or subflow step (ref is the step)
+	WaitUnits    = "units" // the units of an expand step, or the child of a subflow step (ref is the step; children the child)
+	// WaitUpstream is a unit parked on a defect it reported in an upstream unit (ref is the parent flow): it does not
+	// count against the parallel limit of its flow's expand step.
+	WaitUpstream = "upstream"
 )
 
 // WaitState is spec.flow.state.wait.
@@ -408,8 +447,10 @@ type Result struct {
 	Decision     *Decision   `json:"decision,omitempty"`
 	Progress     Progress    `json:"progress"`
 	Verification string      `json:"verification,omitempty"`
-	Units        []Unit      `json:"units,omitempty"`
-	Evidence     []string    `json:"evidence,omitempty"`
+	// Plan is the plan a planning turn reports (§7.3): the units as reported, kept in a blob by flow.report, the result
+	// holding its reference, digest and size.
+	Plan     *Plan    `json:"plan,omitempty"`
+	Evidence []string `json:"evidence,omitempty"`
 	// ReviewedCommit is the commit a review looked at (7 to 40 hex characters); the next review round starts from it.
 	ReviewedCommit string `json:"reviewed_commit,omitempty"`
 	// Assumptions and Rollback are the delivery note of a turn that changes something (gates has_assumptions,
@@ -459,12 +500,28 @@ type Progress struct {
 	Actions    []string `json:"actions,omitempty"`
 }
 
-// Unit is one planned unit (playbook planning steps, S5).
-type Unit struct {
-	ID    string   `json:"id"`
-	Title string   `json:"title"`
-	Brief string   `json:"brief,omitempty"`
-	Deps  []string `json:"deps,omitempty"`
+// Plan is the plan of a turn result: Units as reported; once recorded, Blob (apa://blob/<hash>), Digest and Bytes in
+// their place.
+type Plan struct {
+	Units  []PlanUnit `json:"units,omitempty"`
+	Blob   string     `json:"blob,omitempty"`
+	Digest string     `json:"digest,omitempty"`
+	Bytes  int        `json:"bytes,omitempty"`
+}
+
+// PlanUnit is one unit as a planning turn reports it. Deps are units it depends on (blocks relations from them).
+type PlanUnit struct {
+	ID       string          `json:"id"`
+	Title    string          `json:"title"`
+	Brief    string          `json:"brief,omitempty"`
+	Repo     string          `json:"repo,omitempty"`
+	Deps     []string        `json:"deps,omitempty"`
+	Inputs   []string        `json:"inputs,omitempty"`
+	Outputs  []string        `json:"outputs,omitempty"`
+	Scope    []string        `json:"scope,omitempty"`
+	Claims   []Claim         `json:"claims,omitempty"`
+	Contract json.RawMessage `json:"contract,omitempty"`
+	Held     bool            `json:"held,omitempty"`
 }
 
 // ---- signals ----
@@ -481,7 +538,7 @@ const (
 	SigAnswered  SignalKind = "answered"   // the flow's question was answered; Detail choice, text
 	SigTimer     SignalKind = "timer"      // the flow's timer fired; Detail until
 	SigFact      SignalKind = "fact"       // a source event attached to the flow; Detail type, key, subject_version, owner_merge, permit, event
-	SigSubflow   SignalKind = "subflow"    // a unit subflow ended (playbooks, S5)
+	SigSubflow   SignalKind = "subflow"    // a unit or subflow child ended (playbooks, S5)
 	SigTrain     SignalKind = "train"      // the release the flow rode ended (playbooks, S5)
 	SigOwnerEdit SignalKind = "owner_edit" // the owner changed until, the budget or overrides; Detail field
 	SigControl   SignalKind = "control"    // Detail op: pause | resume | stop
@@ -528,7 +585,9 @@ const (
 	ActNewGen       ActionKind = "new_gen"       // the generation advanced; Reason says why
 	ActPermitReq    ActionKind = "permit_req"    // a playbook step needs a decision on one declared effect before its turn
 	ActPermitRevoke ActionKind = "permit_revoke" // an automatic grant does not hold for the executor a turn goes to
-	ActExpand       ActionKind = "expand"        // start the unit subflow of one unit
+	ActMaterialize  ActionKind = "materialize"   // create the plan's units and their dependencies (flow.plan_set)
+	ActExpand       ActionKind = "expand"        // start one unit (its subflow), or the child of a subflow step
+	ActSkip         ActionKind = "skip"          // drop a unit that will not run: a unit it depends on did not get done
 )
 
 // Action is one thing a step does. Key is <flow>:<gen>:<seq>:<kind>[:<i>], recorded on the event it writes.
@@ -548,7 +607,9 @@ type Action struct {
 	Params   map[string]string `json:"params,omitempty"`
 	Effect   domain.AskClass   `json:"effect,omitempty"`   // permit_req: the declared effect
 	Executor string            `json:"executor,omitempty"` // permit_req: the step's executor, whose permission card counts
-	Unit     string            `json:"unit,omitempty"`     // expand: the unit id
+	Unit     string            `json:"unit,omitempty"`     // expand, skip: the unit id
+	// Units are what materialize creates (laid out: seq, weight, depth); not kept anywhere, the blob holds the plan.
+	Units []LaidUnit `json:"-"`
 }
 
 // ---- decision input and output ----
@@ -590,9 +651,29 @@ type Facts struct {
 	Declined []domain.AskClass
 	// Subject is the flow's first subject key: the subject of the effects its steps declare.
 	Subject string
-	// Units are the phases of the unit subflow items; Release is the phase of the release a train member rides.
-	Units   map[string]domain.Phase
+	// Units are the plan's units (items.UnitsOf) with their dependencies; Repos the repositories of the flow's project
+	// (a unit's repo is one of them); Draft the plan not yet materialized (read from its blob while the plan's revision
+	// is 0). Subflow is the phase of the child of the subflow step in progress; Release the phase of the release a train
+	// member rides.
+	Units   []UnitFact
+	Repos   []string
+	Draft   []PlanUnit
+	Subflow *domain.Phase
 	Release *domain.Phase
+}
+
+// UnitFact is one plan unit as a step reads it: its state derived from the unit item (pending: not started; running:
+// started and not ended, Parked when it waits on an upstream defect), its layout and the units it depends on.
+type UnitFact struct {
+	ID     string
+	Item   string
+	Title  string
+	State  string
+	Parked bool
+	Held   bool
+	Seq    int
+	Weight int
+	Deps   []string
 }
 
 // TurnFact is the current turn item.
@@ -600,6 +681,8 @@ type TurnFact struct {
 	ID     string
 	Phase  domain.Phase
 	Result *Result
+	// Plan is the result's plan read from its blob (nil when the result has none; empty when the blob is missing).
+	Plan []PlanUnit
 }
 
 // Child is one child task: a delegated item under the flow or one of its turns.

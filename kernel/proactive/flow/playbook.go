@@ -16,20 +16,6 @@ import (
 // waits for the release train, a fact or a time; an expand step runs one unit subflow per planned unit in dependency
 // order and joins when every unit has an outcome; a subflow step runs one child flow.
 
-// Kernel bounds of planned units (W29 design §7.3).
-const (
-	MaxUnits = 20
-	// maxEnter bounds the steps one Decide walks through (gates chain into steps); a graph that loops through gates
-	// only is handed back rather than spinning.
-	maxEnter = 32
-)
-
-// Kernel findings put into the next brief when work is sent back (§7.3): a failed gate, or planned units that cannot run.
-const (
-	FindingGatePrefix   = "gate:"
-	FindingUnitsInvalid = "units_invalid"
-)
-
 func (d *decider) playbook() bool { return d.s.Driver == DriverPlaybook && d.s.Graph != nil }
 
 func (d *decider) step() (packs.Step, bool) {
@@ -339,12 +325,8 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 		}
 		st.Handoff = &h
 	}
-	if len(res.Units) > 0 { // units that cannot run are planned again at once: they are never kept in spec.flow
-		if why := checkUnits(res.Units); why != "" {
-			d.rework(t.Step, []string{FindingUnitsInvalid + ": " + why})
-			return
-		}
-		st.Planned, st.PlannedBy, st.PlanTurn = plannedUnits(res.Units), t.Step, t.ID
+	if res.Plan != nil && !d.takePlan(t, res.Plan) { // a plan that cannot run is planned again at once
+		return
 	}
 	conclusion := res.Conclusion
 	if conclusion == ResDone && d.mergeRequired() {
@@ -379,7 +361,7 @@ func (d *decider) pbReported(t *Turn, res *Result) {
 // only once merged into it, and that flow itself, once units were delivered, only once the integration branch is merged
 // into the default branch (§7.3, Decision 149). A turn that reports done there goes on along the graph instead.
 func (d *decider) mergeRequired() bool {
-	return d.s.Integration != "" && (d.s.Origin == OriginUnit || len(d.st().Units) > 0)
+	return d.s.Integration != "" && (d.s.Origin == OriginUnit || d.planned())
 }
 
 func gateFindings(gs []string) []string {
@@ -592,56 +574,6 @@ func (d *decider) waitStep(step packs.Step) {
 	}
 }
 
-// expand starts the units of an expand step (the planned units) or a subflow step (one unit), then progresses them.
-// Planned units that cannot run (none, more than 20, duplicate ids, unknown or cyclic dependencies) send the planning
-// step back with the kernel finding units_invalid.
-func (d *decider) expand(step packs.Step) {
-	st := d.st()
-	if w := st.Wait; w != nil && w.Kind == WaitUnits && w.Ref == step.ID {
-		d.progressUnits(step)
-		return
-	}
-	var units []Unit
-	if step.Kind() == packs.StepKindSubflow {
-		units = []Unit{{ID: step.ID, Title: step.ID}}
-	} else {
-		units = st.Planned
-		if why := checkUnits(units); why != "" {
-			by := st.PlannedBy
-			if by == "" {
-				_, i, _ := d.s.Graph.Step(step.ID)
-				by = d.s.Graph.Steps[max(i-1, 0)].ID
-			}
-			d.rework(by, []string{FindingUnitsInvalid + ": " + why})
-			return
-		}
-	}
-	st.Units = make([]UnitState, len(units))
-	for i, u := range units {
-		st.Units[i] = UnitState{ID: u.ID, Title: u.Title, Deps: u.Deps, State: UnitPending}
-	}
-	st.Planned, st.PlannedBy = nil, ""
-	d.setWait(&WaitState{Kind: WaitUnits, Since: d.in.Now, Ref: step.ID})
-	d.progressUnits(step)
-}
-
-// Bounds of planned units kept in the flow's state, so spec.flow stays within MaxSpecBytes whatever a planning turn
-// reports (§7.3): ids and dependencies are checked (checkUnits), each title is cut to unitTitleBytes of JSON-encoded
-// text. Briefs are not kept: the planning turn's result holds them whole and each unit item gets its own (startUnit).
-const (
-	maxUnitIDBytes    = 64
-	maxUnitGraphBytes = 2 << 10 // all unit ids and dependencies
-	unitTitleBytes    = 240
-)
-
-func plannedUnits(us []Unit) []Unit {
-	out := make([]Unit, len(us))
-	for i, u := range us {
-		out[i] = Unit{ID: u.ID, Title: clipJSON(strings.TrimSpace(u.Title), unitTitleBytes), Deps: u.Deps}
-	}
-	return out
-}
-
 // clipJSON cuts s at a rune boundary so that its JSON-encoded text (without quotes) takes at most n bytes; a cut text
 // ends with an ellipsis within the limit.
 func clipJSON(s string, n int) string {
@@ -680,125 +612,6 @@ func runeJSONLen(r rune) int {
 		return 6
 	}
 	return utf8.RuneLen(r)
-}
-
-// checkUnits is the static check of planned units (§7.3): 1..20 units, unique ids of at most 64 bytes, dependencies on
-// other units listed once, ids and dependencies within 2 KB together, no cycle.
-func checkUnits(us []Unit) string {
-	if len(us) == 0 || len(us) > MaxUnits {
-		return "1 to 20 units are needed"
-	}
-	ids, size := map[string]bool{}, 0
-	for _, u := range us {
-		if strings.TrimSpace(u.ID) == "" || ids[u.ID] {
-			return "every unit needs a unique id"
-		}
-		if len(u.ID) > maxUnitIDBytes {
-			return "unit ids are at most 64 bytes"
-		}
-		ids[u.ID] = true
-		size += len(u.ID)
-	}
-	deps := map[string][]string{}
-	for _, u := range us {
-		for i, dep := range u.Deps {
-			if !ids[dep] || dep == u.ID {
-				return "unit " + u.ID + " depends on " + strconv.Quote(dep) + ", which is not another unit"
-			}
-			if slices.Contains(u.Deps[:i], dep) {
-				return "unit " + u.ID + " lists " + strconv.Quote(dep) + " twice"
-			}
-			size += len(dep)
-		}
-		deps[u.ID] = u.Deps
-	}
-	if size > maxUnitGraphBytes {
-		return "the unit ids and dependencies are too long (at most 2 KB together)"
-	}
-	state := map[string]int{} // 1 visiting, 2 done
-	var cyclic func(id string) bool
-	cyclic = func(id string) bool {
-		switch state[id] {
-		case 1:
-			return true
-		case 2:
-			return false
-		}
-		state[id] = 1
-		for _, dep := range deps[id] {
-			if cyclic(dep) {
-				return true
-			}
-		}
-		state[id] = 2
-		return false
-	}
-	for _, u := range us {
-		if cyclic(u.ID) {
-			return "the dependencies form a cycle"
-		}
-	}
-	return ""
-}
-
-// progressUnits reads the outcomes of running units, skips units whose dependencies did not get done, starts ready units
-// up to the step's parallel limit, and joins when every unit has an outcome: an expand step goes on to its next step
-// (the next brief summarizes the units), a subflow step goes on when its child is done and takes its fail way otherwise.
-func (d *decider) progressUnits(step packs.Step) {
-	st := d.st()
-	state := map[string]string{}
-	for i := range st.Units {
-		u := &st.Units[i]
-		if u.State == UnitRunning && u.Item != "" {
-			switch ph, ok := d.in.Facts.Units[u.Item]; {
-			case ok && ph == domain.PhaseDone:
-				u.State = UnitDone
-			case ok && ph == domain.PhaseDropped:
-				u.State = UnitDropped
-			}
-		}
-		state[u.ID] = u.State
-	}
-	for changed := true; changed; { // a unit whose dependency was dropped or skipped is skipped
-		changed = false
-		for i := range st.Units {
-			u := &st.Units[i]
-			if u.State == UnitPending && slices.ContainsFunc(u.Deps, func(dep string) bool { return state[dep] == UnitDropped || state[dep] == UnitSkipped }) {
-				u.State, state[u.ID], changed = UnitSkipped, UnitSkipped, true
-			}
-		}
-	}
-	limit := d.s.Budget.MaxParallel
-	if step.Expand != nil && step.Expand.MaxParallel > 0 {
-		limit = step.Expand.MaxParallel
-	}
-	limit = min(max(limit, 1), MaxParallelCap)
-	running := 0
-	for _, u := range st.Units {
-		if u.State == UnitRunning {
-			running++
-		}
-	}
-	for i := range st.Units {
-		u := &st.Units[i]
-		if running >= limit {
-			break
-		}
-		if u.State == UnitPending && !slices.ContainsFunc(u.Deps, func(dep string) bool { return state[dep] != UnitDone }) {
-			u.State, state[u.ID] = UnitRunning, UnitRunning
-			running++
-			d.act(Action{Kind: ActExpand, Unit: u.ID})
-		}
-	}
-	if running > 0 || slices.ContainsFunc(st.Units, func(u UnitState) bool { return u.State == UnitPending }) {
-		return
-	}
-	d.resume()
-	key := "advance"
-	if step.Kind() == packs.StepKindSubflow && (len(st.Units) == 0 || st.Units[0].State != UnitDone) {
-		key = "fail"
-	}
-	d.move(d.s.Graph.Next(step.ID, key))
 }
 
 // checkTrain continues a member riding a release once the release ended: achieved, the member goes on; ended by the

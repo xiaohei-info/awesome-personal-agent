@@ -27,15 +27,15 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 	e.play(multi, "plan", Result{
 		Conclusion: ResAdvance,
 		Summary:    "split into three units",
-		Units: []Unit{
+		Plan: plan([]PlanUnit{
 			{ID: "u1", Title: "Schema"},
 			{ID: "u2", Title: "API", Deps: []string{"u1"}},
 			{ID: "u3", Title: "UI", Deps: []string{"u2"}},
-		},
+		}),
 	})
 
 	// Finish u1 so u2 starts; u3 stays pending.
-	u1Item := e.spec(multi).State.Units[0].Item
+	u1Item := e.units(multi)[0].Item
 	if u1Item == "" {
 		t.Fatal("u1 subflow did not start")
 	}
@@ -50,7 +50,7 @@ func TestListSummaryAndUnitInlineProgress(t *testing.T) {
 	e.play(u1Item, "review", Result{Conclusion: ResAdvance})
 	e.play(u1Item, "integrate", Result{Conclusion: ResAdvance})
 
-	u2Item := e.spec(multi).State.Units[1].Item
+	u2Item := e.units(multi)[1].Item
 	if u2Item == "" {
 		t.Fatal("u2 subflow did not start after u1 completed")
 	}

@@ -150,7 +150,7 @@ func setupWith(t *testing.T, live func(*env) Starter) *env {
 	if live != nil {
 		starter = live(e)
 	}
-	if e.f, err = New(Options{Store: st, Exec: e.x, Starter: starter, Packs: flowPacks{pk}, Owner: "owner", Now: now,
+	if e.f, err = New(Options{Store: st, Exec: e.x, Starter: starter, Packs: flowPacks{pk}, Owner: "owner", Now: now, Blobs: t.TempDir(),
 		OnError: func(err error) { t.Errorf("flow: %v", err) }}); err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +249,26 @@ func (e *env) spec(id string) Spec {
 		e.t.Fatalf("%s is not a flow", id)
 	}
 	return sp
+}
+
+// units reads the plan units of a flow from the ledger, in submission order.
+func (e *env) units(flow string) []UnitFact {
+	e.t.Helper()
+	var us []UnitFact
+	e.update(func(tx *store.Tx) (err error) { us, err = unitFacts(tx, flow); return })
+	return us
+}
+
+// unit is the unit id of a flow's plan (fails when there is none).
+func (e *env) unit(flow, id string) UnitFact {
+	e.t.Helper()
+	for _, u := range e.units(flow) {
+		if u.ID == id {
+			return u
+		}
+	}
+	e.t.Fatalf("flow %s has no unit %s: %+v", flow, id, e.units(flow))
+	return UnitFact{}
 }
 
 func (e *env) count(typ, object string) int {
@@ -692,3 +712,6 @@ func exitOf(err error) int {
 	}
 	return -1
 }
+
+// plan is a turn result's plan of units.
+func plan(us []PlanUnit) *Plan { return &Plan{Units: us} }

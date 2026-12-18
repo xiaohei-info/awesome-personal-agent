@@ -37,6 +37,9 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 		if err == nil {
 			_, res, _ := turnOf(ti)
 			f.Turn = &TurnFact{ID: ti.ID, Phase: ti.Phase, Result: res}
+			if res != nil && res.Plan != nil {
+				f.Turn.Plan = s.planUnits(res.Plan.Blob)
+			}
 		}
 	}
 	var err error
@@ -103,22 +106,26 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 	if len(keys) > 0 {
 		f.Subject = keys[0].Key
 	}
-	for _, u := range sp.State.Units {
-		if u.Item == "" {
-			continue
+	if proj != nil {
+		for _, r := range proj.Repos {
+			f.Repos = append(f.Repos, r.Remote)
 		}
-		ui, err := items.Get(tx, u.Item)
-		if err != nil && !notFound(err) {
+	}
+	if p := sp.State.Plan; p != nil && p.Rev > 0 {
+		if f.Units, err = unitFacts(tx, it.ID); err != nil {
 			return err
 		}
-		if f.Units == nil {
-			f.Units = map[string]domain.Phase{}
+	} else if p != nil && p.Draft != nil {
+		f.Draft = s.planUnits(p.Draft.Blob)
+	}
+	if w := sp.State.Wait; w != nil && w.Kind == WaitUnits && len(w.Children) > 0 {
+		ph := domain.PhaseDropped // a child that vanished counts as dropped
+		if c, err := items.Get(tx, w.Children[0]); err == nil {
+			ph = c.Phase
+		} else if !notFound(err) {
+			return err
 		}
-		if err != nil { // a unit item that vanished counts as dropped
-			f.Units[u.Item] = domain.PhaseDropped
-			continue
-		}
-		f.Units[u.Item] = ui.Phase
+		f.Subflow = &ph
 	}
 	if w := sp.State.Wait; w != nil && w.Kind == WaitTrain && w.Ref != "" {
 		ph := domain.PhaseDropped
@@ -433,22 +440,20 @@ func (s *Service) authoredByOwner(tx *store.Tx, flow string, sp Spec, subject st
 	return err == nil && len(keys) == 0 && s.pushedOwnBranch(tx, flow, units)
 }
 
-// unitItems are the unit subflows a flow with an integration branch (plan-units) ever started: the integration branch
-// carries the changes of all of them, so a unit replaced by a new plan, already merged into the branch, still counts.
-// They are read off the ledger (children of the flow whose spec names it as parent_flow), not off State.Units, which
-// holds only the current plan.
+// unitItems are the units a flow with an integration branch ever started (items.UnitsOf, those with spec.flow): the
+// integration branch carries the changes of all of them, whatever their outcome.
 func unitItems(tx *store.Tx, flow string, sp Spec) ([]string, error) {
 	if sp.Integration == "" || sp.Origin == OriginUnit {
 		return nil, nil
 	}
-	kids, err := items.Children(tx, flow)
+	us, err := items.UnitsOf(tx, flow)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, k := range kids {
-		if ks, ok := specOf(k); ok && ks.Origin == OriginUnit && ks.ParentFlow == flow {
-			out = append(out, k.ID)
+	for _, u := range us {
+		if items.IsFlow(u) {
+			out = append(out, u.ID)
 		}
 	}
 	return out, nil

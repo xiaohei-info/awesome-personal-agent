@@ -157,6 +157,7 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 	st := &out.Spec.State
 	phase := out.Phase
 	newAsk := false
+	units := &unitIndex{flow: it.ID}
 	for _, a := range out.Actions {
 		switch a.Kind {
 		case ActStartTurn:
@@ -250,14 +251,22 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 			if err := emitFlow(c, domain.EvFlowViolation, it.ID, "an effect happened without a permit", map[string]any{"subject": a.Params["subject"], "event": a.Event}); err != nil {
 				return err
 			}
+		case ActMaterialize:
+			if err := s.materialize(c, it, out.Spec, a, units); err != nil {
+				return err
+			}
 		case ActExpand:
-			if err := s.startUnit(c, it, &out.Spec, a); err != nil {
+			if err := s.startUnit(c, it, &out.Spec, a, units); err != nil {
+				return err
+			}
+		case ActSkip:
+			if err := s.skipUnit(c, a, units); err != nil {
 				return err
 			}
 		}
 	}
-	if phase.Terminal() { // units still running end with their flow
-		if err := s.dropUnits(c, out.Spec); err != nil {
+	if phase.Terminal() { // units not ended end with their flow
+		if err := s.dropUnits(c, it.ID, before, out.Spec); err != nil {
 			return err
 		}
 	}

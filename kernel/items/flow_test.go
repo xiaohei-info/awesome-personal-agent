@@ -337,12 +337,13 @@ func TestInternalSubtree(t *testing.T) {
 	}
 }
 
-// V2: the unit and subtree reads go through item_relations_to and the items primary key, without a scan or a temp b-tree.
+// V2: the unit, dependency and subtree reads go through item_relations_to and the items primary key, without a scan or a temp b-tree.
 func TestUnitQueriesUseIndexes(t *testing.T) {
 	e := setup(t)
 	for name, plan := range map[string]string{
 		"UnitsOf":         e.explain(t, "SELECT data FROM items "+unitsOfWhere, "f", domain.RelParent, domain.KindFlowUnit),
 		"InternalSubtree": e.explain(t, internalSubtreeSQL, "f", InternalKinds[0], InternalKinds[1], MaxFlowHops),
+		"UnitEdges":       e.explain(t, unitEdgesSQL, domain.RelBlocks, "f", domain.RelParent),
 	} {
 		for _, bad := range []string{"SCAN items", "SCAN item_relations", "SCAN r", "SCAN i ", "TEMP B-TREE"} {
 			if strings.Contains(plan+" ", bad) {

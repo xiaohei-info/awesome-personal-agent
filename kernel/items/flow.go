@@ -58,6 +58,28 @@ func UnitsOf(tx *store.Tx, flow string) ([]domain.Item, error) {
 
 const unitsOfWhere = `WHERE id IN (SELECT from_id FROM item_relations WHERE to_id = ? AND type = ?) AND kind = ? ORDER BY id`
 
+const unitEdgesSQL = `SELECT b.from_id, b.to_id FROM item_relations p JOIN item_relations b INDEXED BY item_relations_to ON b.to_id = p.from_id AND b.type = ?
+	WHERE p.to_id = ? AND p.type = ?`
+
+// UnitEdges returns the blocks relations into the children of flow (upstream unit to downstream unit): one statement
+// through item_relations_to only.
+func UnitEdges(tx *store.Tx, flow string) ([]domain.Relation, error) {
+	r, err := tx.Query(unitEdgesSQL, domain.RelBlocks, flow, domain.RelParent)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	var out []domain.Relation
+	for r.Next() {
+		x := domain.Relation{Type: domain.RelBlocks}
+		if err := r.Scan(&x.From, &x.To); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, r.Err()
+}
+
 // InternalSubtree returns the kernel-internal items below id (units, turns, a unit's turns), reached down parent
 // relations through internal items only: an ordinary child and what is below it is not included (§6.15). One recursive
 // statement through item_relations_to and the items primary key.

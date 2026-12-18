@@ -429,7 +429,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.rs.Attach(x) // 回答与续接 Run 入队同一事务（§13.6）；事件规则随后命中时看到在途运行而跳过
 	bg.Attach(x)   // 委派即开工（apa delegate --start）：建子事项与 Run 入队同一事务（§7.5）
 	// 流程推进器（§7.3，W29）：回合经后台运行的同一启动拼装入队；提交后只唤醒它的工作协程，由它逐流程推进。
-	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: k.owners.ownerAct,
+	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: k.owners.ownerAct, Blobs: l.Blobs,
 		OnError: func(err error) { slog.Error("flow engine", "err", err) }}); err != nil {
 		return nil, err
 	}

@@ -48,7 +48,7 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 		case w.Kind == WaitHold:
 			return true, nil
 		case w.Kind == WaitUnits:
-			return unitsGuaranteed(tx, st)
+			return unitsGuaranteed(tx, it.ID, st)
 		case w.Kind == WaitTrain:
 			return trainGuaranteed(tx, it.Project, w.Ref)
 		case w.Until == nil:
@@ -67,21 +67,37 @@ func Guarantee(tx *store.Tx, it domain.Item) (bool, error) {
 	return false, nil
 }
 
-// unitsGuaranteed: a flow waiting on units has at least one running unit and every running unit's subflow is still
-// active (each has its own wake guarantee); a unit that ended but is not yet read wakes the flow at the next step.
-func unitsGuaranteed(tx *store.Tx, st State) (bool, error) {
-	running := 0
-	for _, u := range st.Units {
-		if u.State != UnitRunning {
-			continue
-		}
-		running++
-		ui, err := items.Get(tx, u.Item)
-		if err != nil || !items.ActiveFlow(ui) {
+// unitsGuaranteed: a flow waiting on units has at least one running unit that is not parked, and every such unit's
+// subflow is still active (each has its own wake guarantee); a unit that ended but is not yet read wakes the flow at the
+// next step. A subflow step waits on its child flow the same way.
+func unitsGuaranteed(tx *store.Tx, flow string, st State) (bool, error) {
+	if w := st.Wait; len(w.Children) > 0 {
+		c, err := items.Get(tx, w.Children[0])
+		if err != nil {
 			return false, ignoreNotFound(err)
 		}
+		return items.ActiveFlow(c), nil
 	}
-	return running > 0, nil
+	us, err := items.UnitsOf(tx, flow)
+	if err != nil {
+		return false, err
+	}
+	active := 0
+	for _, u := range us {
+		spec, ok := unitSpecOf(u)
+		if !ok {
+			continue
+		}
+		state, parked := unitState(u, spec)
+		if state != UnitRunning || parked {
+			continue
+		}
+		if !items.ActiveFlow(u) {
+			return false, nil
+		}
+		active++
+	}
+	return active > 0, nil
 }
 
 // trainGuaranteed: a member riding a release is woken by the release (an active flow with its own guarantee); a member

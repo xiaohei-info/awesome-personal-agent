@@ -18,10 +18,12 @@ type payload struct {
 	Before   *domain.Item     `json:"before,omitempty"`
 	Item     domain.Item      `json:"item"`
 	Relation *domain.Relation `json:"relation,omitempty"`
-	Progress *domain.Progress `json:"progress,omitempty"` // item.progress 追加的那一条
-	Key      *Correlation     `json:"key,omitempty"`      // 关联键登记或移除（§9.4）
-	Remove   bool             `json:"remove,omitempty"`   // 关系或关联键变更：为真是删
-	Reverts  int64            `json:"reverts,omitempty"`
+	// Relations are further relations an event adds with its item (a plan unit created with its dependencies).
+	Relations []domain.Relation `json:"relations,omitempty"`
+	Progress  *domain.Progress  `json:"progress,omitempty"` // item.progress 追加的那一条
+	Key       *Correlation      `json:"key,omitempty"`      // 关联键登记或移除（§9.4）
+	Remove    bool              `json:"remove,omitempty"`   // 关系或关联键变更：为真是删
+	Reverts   int64             `json:"reverts,omitempty"`
 	// Precision 为 day 表示导入的变更只知道日期（§7.1）。
 	Precision string   `json:"precision,omitempty"`
 	To        string   `json:"to,omitempty"`       // proposal.attach：并入的目标事项
@@ -159,6 +161,9 @@ func fold(tx *store.Tx) (folded, error) {
 				} else {
 					f.rels[*p.Relation] = true
 				}
+			}
+			for _, r := range p.Relations {
+				f.rels[r] = true
 			}
 		}
 	}

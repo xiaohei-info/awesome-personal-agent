@@ -41,6 +41,7 @@ const (
 	outcomesBudget = 6000
 	outcomeRunes   = 1200
 	lastRunes      = 2000
+	briefUnits     = 50 // units not done listed in a brief; the rest are counted
 )
 
 // brief assembles a turn's brief deterministically, without a model (§7.3, Appendix C.7). It is the turn item's body:
@@ -160,9 +161,28 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	if c := st.Change; c != nil && sp.Driver == DriverPlaybook {
 		line(domain.T("\n最近报告的改动：%d 个文件，+%d/-%d 行。", "\nLatest reported change: %d files, +%d/-%d lines."), c.Files, c.Additions, c.Deletions)
 	}
-	if len(st.Units) > 0 {
-		line("%s", domain.T("\n单元的结局：", "\nUnit outcomes:"))
-		for _, u := range st.Units {
+	if p := st.Plan; p != nil && p.Rev > 0 {
+		units, err := unitFacts(tx, flow.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		count := map[string]int{}
+		for _, u := range units {
+			count[u.State]++
+		}
+		line(domain.T("\n计划第 %d 版，%d 个单元：完成 %d，进行中 %d，待启动 %d，放弃 %d，因依赖未执行 %d（全部单元见 apa flow show %s）。",
+			"\nPlan revision %d, %d units: %d done, %d running, %d pending, %d dropped, %d not run because a dependency did not get done (all units: apa flow show %s)."),
+			p.Rev, len(units), count[UnitDone], count[UnitRunning], count[UnitPending], count[UnitDropped], count[UnitSkipped], flow.ID)
+		listed := 0
+		for _, u := range units {
+			if u.State == UnitDone {
+				continue
+			}
+			if listed == briefUnits {
+				line(domain.T("- 另有 %d 个未完成的单元没有列出", "- %d more units not done are not listed"), len(units)-count[UnitDone]-listed)
+				break
+			}
+			listed++
 			deps := ""
 			if len(u.Deps) > 0 {
 				deps = domain.T("，依赖 ", ", depends on ") + strings.Join(u.Deps, ", ")

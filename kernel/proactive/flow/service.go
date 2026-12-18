@@ -43,6 +43,8 @@ type Options struct {
 	Packs   PackSource
 	Owner   string
 	OwnerOf OwnerAct
+	// Blobs is the content-addressed blob directory where turn results keep their plans (§7.3).
+	Blobs   string
 	Now     func() time.Time
 	OnError func(error)
 }
