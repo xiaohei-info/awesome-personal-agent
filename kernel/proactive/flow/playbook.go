@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,11 +142,12 @@ func (d *decider) gate(g string, res *Result) bool {
 	return false
 }
 
-// isBlockingFinding is the one predicate of a finding that blocks the change: an open blocker with evidence that the
-// base branch did not already have. The gate findings_clear and the not-converging fingerprints both use it, so a
+// isBlockingFinding is the one predicate of a finding that blocks the change: an open blocker the base branch did not
+// already have. flow.report refuses such a finding without evidence (checkResult), so an open blocker never passes the
+// gate by leaving its evidence out. The gate findings_clear and the not-converging fingerprints both use it, so a
 // pre-existing defect never counts in either.
 func isBlockingFinding(f Finding) bool {
-	return !f.PreExisting && f.Severity == "blocker" && f.Status == "open" && strings.TrimSpace(f.Evidence) != ""
+	return !f.PreExisting && f.Severity == "blocker" && f.Status == "open"
 }
 
 func openBlockers(fs []Finding) int {
@@ -570,11 +572,32 @@ func gateFindings(gs []string, res *Result) []string {
 func (d *decider) rework(step string, findings []string) {
 	st := d.st()
 	st.Again[step]++
-	st.Gates = findings
+	st.Gates = clipGates(findings)
 	d.move(d.s.Graph.Next(step, "again"))
 	if b := d.s.Budget.MaxAgain; b > 0 && st.Again[step] > b && !d.phase.Terminal() && d.phase != domain.PhaseReview {
 		d.handBack(domain.AskFlowBudgetExhausted, againParams(step, st.Again[step], b))
 	}
+}
+
+// Bounds of the kernel findings the state carries into the next brief (state.gates): a plan with many invalid units
+// would otherwise push spec.flow past MaxSpecBytes and stop the flow. The step's checks report the rest again.
+const (
+	gatesBytes   = 4 << 10
+	gateMaxBytes = 400
+)
+
+// clipGates keeps the kernel findings that fit gatesBytes, each cut at gateMaxBytes, and counts the rest.
+func clipGates(fs []string) []string {
+	var out []string
+	left := gatesBytes
+	for i, f := range fs {
+		f = clipJSON(f, gateMaxBytes)
+		if len(f) > left {
+			return append(out, fmt.Sprintf("+%d more kernel findings", len(fs)-i))
+		}
+		out, left = append(out, f), left-len(f)
+	}
+	return out
 }
 
 // againParams are the parameters of the hand-back for a step whose rework limit is used up.

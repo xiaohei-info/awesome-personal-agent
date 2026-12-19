@@ -495,10 +495,15 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 		return err
 	}
 	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in ResultSchema
-		start.RemotePrompt, start.ReportSchema = remote+"\n"+wrapBrief(brief), ResultSchema
-		if briefDoc.hasRemoteFiles() {
-			start.RemoteFiles = briefDoc.remoteFiles()
-			start.RemotePromptFor = func(runDir string) string { return remote + "\n" + wrapBrief(briefDoc.remote(runDir)) }
+		start.ReportSchema = ResultSchema
+		spec := *sp
+		start.RemoteFor = func(runDir string) (string, map[string][]byte, error) {
+			doc := briefDoc
+			var err error
+			if doc.companions, err = s.companions(c.Tx, flow, spec, facts, t, derived.Items, oblRef); err != nil {
+				return "", nil, err
+			}
+			return remote + "\n" + wrapBrief(doc.remote(runDir)), doc.remoteFiles(), nil
 		}
 	}
 	started, err := s.o.Starter.StartTurn(c.Tx, c.Now(), start)

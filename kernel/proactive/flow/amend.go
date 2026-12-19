@@ -8,15 +8,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/integrity"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
@@ -429,7 +427,8 @@ func planChangeUnasked(st State) bool {
 
 // planChangeAnswered applies the owner's answer to flow_plan_change: apply checks the revision again against the plan
 // as it is now and applies it (via owner) or, when it no longer holds, leaves plan_stale for the next brief; any other
-// answer applies nothing and leaves plan_declined with the owner's note. Either way the flow goes back to its expand
+// answer applies nothing and leaves plan_declined with the owner's note. A revision not applied still handles the parked
+// reports it named, at the plan's current revision. Either way the flow goes back to its expand
 // step, which starts what is ready and joins again; the generation does not change.
 func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) {
 	st := d.st()
@@ -456,6 +455,16 @@ func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) 
 	}
 	if mark != "" {
 		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Choice: mark, Text: text, Via: "owner"})
+		// The parked reports the revision named are answered all the same, at the revision in force: the parked units go
+		// on (upstream_unchanged) instead of the flow naming them again in a loop of declined revisions.
+		if ch != nil && len(ch.Handles) > 0 {
+			if st.Plan.Handled == nil {
+				st.Plan.Handled = map[string]int{}
+			}
+			for _, h := range ch.Handles {
+				st.Plan.Handled[h.Report] = st.Plan.Rev
+			}
+		}
 	}
 	d.phase = domain.PhaseOpen
 	if step, ok := d.s.Graph.ExpandStep(); ok && st.Step != step.ID {
@@ -468,8 +477,10 @@ func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) 
 // ---- the ledger's side ----
 
 // planRules reads what the flow's plan is checked against: the contract kind's schema from the loaded pack and the
-// newest owned material of each kind the expand step's checks read, decoded (JSON, YAML, or the front matter of a
-// document; a material that does not decode is left out and its checks report source_missing).
+// material of each kind the expand step's checks read, resolved and decoded as artifact checks resolve them
+// (resolveCheckSource: the flow's own outputs first, then its basis, then the project's newest; JSON, YAML or the
+// front matter of a document), so the flow reads its own documents, not another flow's in the same project. A
+// material that does not resolve is left out and its checks report source_missing.
 func (s *Service) planRules(tx *store.Tx, it domain.Item, sp Spec) (PlanRules, error) {
 	var r PlanRules
 	if sp.Graph == nil {
@@ -479,17 +490,14 @@ func (s *Service) planRules(tx *store.Tx, it domain.Item, sp Spec) (PlanRules, e
 	if !ok {
 		return r, nil
 	}
-	if k := step.Expand.Contract; k != "" && s.o.Packs != nil {
+	var pk *packs.Pack
+	if s.o.Packs != nil {
 		name, _, _ := strings.Cut(sp.Pack, "@")
-		for _, p := range s.o.Packs.List() {
-			if p.Name != name {
-				continue
-			}
-			for _, m := range p.MaterialKinds {
-				if m.Name == k {
-					r.Contract = m.Schema
-				}
-			}
+		pk, _ = s.o.Packs.Get(name)
+	}
+	if k := step.Expand.Contract; k != "" && pk != nil {
+		if m, ok := pk.MaterialKind(k); ok {
+			r.Contract = m.Schema
 		}
 	}
 	for _, raw := range step.Expand.Checks {
@@ -500,16 +508,14 @@ func (s *Service) planRules(tx *store.Tx, it domain.Item, sp Spec) (PlanRules, e
 		r.Checks = append(r.Checks, pred)
 		for _, p := range []integrity.Path{pred.Left, pred.Right} {
 			k := p.Source
-			if k == "" || k == integrity.SourcePlan || k == integrity.SourceThis || k == integrity.SourceUnit || r.Sources[k] != nil || it.Project == "" {
+			if k == "" || k == integrity.SourcePlan || k == integrity.SourceThis || k == integrity.SourceUnit || r.Sources[k] != nil {
 				continue
 			}
-			_, v, ok, err := materials.LatestOwned(tx, it.Project, k)
+			doc, reason, err := resolveCheckSource(tx, it, sp, pk, k, nil)
 			if err != nil {
 				return r, err
 			}
-			var doc any
-			// yaml reads JSON too, and only the first document of a front-matter file.
-			if ok && yaml.Unmarshal([]byte(v.Content), &doc) == nil && doc != nil {
+			if reason == "" && doc != nil {
 				if r.Sources == nil {
 					r.Sources = map[string]any{}
 				}

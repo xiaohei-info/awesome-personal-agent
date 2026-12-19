@@ -443,10 +443,13 @@ func TestCrossHostTurnCarriesTheSubject(t *testing.T) {
 func TestFlowMaterialCutsFlowBodyNotUnitBody(t *testing.T) {
 	body := strings.Repeat("把结算拆成独立步骤。", 1000) + "TAIL-MARK" // 9000+ characters
 	it := domain.Item{ID: "itm_x", Title: "t", Body: body}
-	if m := flowMaterial(it, Spec{}); strings.Contains(m, "TAIL-MARK") || !strings.Contains(m, "已截断") {
-		t.Errorf("a long flow body was not cut:\n%.200s", m)
+	if m := flowMaterial(it, Spec{}, false); strings.Contains(m, "TAIL-MARK") || !strings.Contains(m, "已截断") || strings.Contains(m, "apa item show") {
+		t.Errorf("a long flow body was not cut, or the cross-host notice points at apa:\n%.200s", m)
 	}
-	if m := flowMaterial(it, Spec{Origin: OriginUnit}); !strings.Contains(m, body) || strings.Contains(m, "已截断") {
+	if m := flowMaterial(it, Spec{}, true); strings.Contains(m, "TAIL-MARK") || !strings.Contains(m, "apa item show itm_x") {
+		t.Errorf("a local turn's cut notice does not point at the full text:\n%.200s", m)
+	}
+	if m := flowMaterial(it, Spec{Origin: OriginUnit}, false); !strings.Contains(m, body) || strings.Contains(m, "已截断") {
 		t.Errorf("a unit body was cut (%d characters in the material)", len([]rune(m)))
 	}
 }

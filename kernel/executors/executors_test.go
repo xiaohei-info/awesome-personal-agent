@@ -1119,10 +1119,10 @@ func TestStdoutReportDeclarationAndPlaceholders(t *testing.T) {
 	raw := []byte(`{
 		"harness": "verify-ci",
 		"headless": {
-			"command": ["apa-verify", "ci", "--item={item_id}", "--repo={repo}", "--checkout={checkout}", "--base={base_branch}", "--input={turn_input}", "--run-dir={run_dir}"],
+			"command": ["apa-verify", "ci", "--item={item_id}", "--repo={repo}", "--checkout={checkout}", "--base={base_branch}", "--input={turn_input}", "--run-dir={run_dir}", "--prompt={prompt_file}"],
 			"report": "stdout",
 			"access": {"read": []},
-			"remote_args": ["--remote-input={turn_input}"]
+			"remote_args": ["--remote-input={turn_input}", "--remote-prompt={prompt_file}"]
 		},
 		"executors": [{"id": "verify-ci", "kind": "external-cli", "label": "CI"}]
 	}`)
@@ -1138,7 +1138,7 @@ func TestStdoutReportDeclarationAndPlaceholders(t *testing.T) {
 	b, err := target.Build(policy.Default(), Spec{
 		RunID: "run_1", RunDir: "/tmp/runs/run_1",
 		Item: "itm_u1", Repo: "https://git.example/o/r.git", Checkout: "/work/r", Base: "apa/itm_f-integration",
-		TurnInput: true,
+		TurnInput: true, PromptFile: true,
 	})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -1146,8 +1146,8 @@ func TestStdoutReportDeclarationAndPlaceholders(t *testing.T) {
 	want := []string{
 		"apa-verify", "ci",
 		"--item=itm_u1", "--repo=https://git.example/o/r.git", "--checkout=/work/r",
-		"--base=apa/itm_f-integration", "--input=/tmp/runs/run_1/turn-input.json", "--run-dir=/tmp/runs/run_1",
-		"--remote-input=/tmp/runs/run_1/turn-input.json",
+		"--base=apa/itm_f-integration", "--input=/tmp/runs/run_1/turn-input.json", "--run-dir=/tmp/runs/run_1", "--prompt=/tmp/runs/run_1/prompt.md",
+		"--remote-input=/tmp/runs/run_1/turn-input.json", "--remote-prompt=/tmp/runs/run_1/prompt.md",
 	}
 	if !slices.Equal(b.Command, want) {
 		t.Fatalf("Command = %q, want %q", b.Command, want)
@@ -1164,9 +1164,44 @@ func TestStdoutReportDeclarationAndPlaceholders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build empty: %v", err)
 	}
-	for _, wantArg := range []string{"--item=", "--repo=", "--checkout=", "--base=", "--input=", "--remote-input="} {
+	for _, wantArg := range []string{"--item=", "--repo=", "--checkout=", "--base=", "--input=", "--prompt=", "--remote-input=", "--remote-prompt="} {
 		if !slices.Contains(bEmpty.Command, wantArg) {
 			t.Fatalf("empty placeholder expansion missing %q in %q", wantArg, bEmpty.Command)
 		}
+	}
+}
+
+// A command naming both {prompt_file} and a whole {prompt} element carries the prompt once: a run with a prompt file
+// (a flow turn) gets only the path, so argv stays short whatever the prompt's size; any other run gets it inline with
+// the file flag empty. A {prompt} inside a longer element is not dropped, and a command without {prompt_file} keeps it.
+func TestPromptTravelsOnceWithPromptFile(t *testing.T) {
+	build := func(cmd []string, s Spec) []string {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{"harness": "w", "headless": map[string]any{"command": cmd, "access": map[string]any{"read": []string{}},
+			"session": map[string]any{"extract": "$.id"}},
+			"executors": []map[string]any{{"id": "w.a", "kind": "external-cli"}}})
+		d, err := ParseDeclaration(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := Target{Entry: Entry{Executor: d.Executors[0]}, Record: Record{Harness: d.Harness, Rev: 1, State: StateActive, Declaration: d},
+			Key: d.Harness, Access: "read", Runner: RunnerTask}.Build(policy.Default(), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Command
+	}
+	big := strings.Repeat("x", 200<<10)
+	both := []string{"wrap", "launch", "--apa-prompt-file={prompt_file}", "{prompt}"}
+	turn := build(both, Spec{RunID: "run_1", RunDir: "/tmp/runs/run_1", Prompt: big, PromptFile: true})
+	if want := []string{"wrap", "launch", "--apa-prompt-file=/tmp/runs/run_1/prompt.md"}; !slices.Equal(turn, want) {
+		t.Fatalf("flow turn argv = %.200q, want %q", turn, want)
+	}
+	other := build(both, Spec{RunID: "run_2", RunDir: "/tmp/runs/run_2", Prompt: "do it"})
+	if want := []string{"wrap", "launch", "--apa-prompt-file=", "do it"}; !slices.Equal(other, want) {
+		t.Fatalf("run without a prompt file argv = %q, want %q", other, want)
+	}
+	if got := build([]string{"wrap", "--p={prompt}", "{prompt}"}, Spec{RunID: "run_3", RunDir: "/tmp/r", Prompt: "p", PromptFile: true}); !slices.Equal(got, []string{"wrap", "--p=p", "p"}) {
+		t.Fatalf("a command without {prompt_file} must keep {prompt}: %q", got)
 	}
 }

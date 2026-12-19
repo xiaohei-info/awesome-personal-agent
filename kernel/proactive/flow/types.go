@@ -252,10 +252,11 @@ type State struct {
 	// MaxActors per role: a role's distinct_from excludes them across the flow tree.
 	Actors map[string][]string `json:"actors,omitempty"`
 	// Artifacts are the validated artifacts submitted in the current generation, keyed by material kind (G3, §7.3).
-	// Cleared when a new generation starts; artifact_valid:<kind> requires an entry here in state current.
+	// A new generation keeps the confirmed (current) ones only; artifact_valid:<kind> requires an entry here in state
+	// current.
 	Artifacts map[string]ArtifactState `json:"artifacts,omitempty"`
 	// Obligations is the latest obligation verdict of the current generation (N3, §7.3), used when obligations_met
-	// is evaluated on a gate step; cleared when a new generation starts.
+	// is evaluated on a gate step; a new generation keeps a met verdict (restamped) and drops an unmet one.
 	Obligations *ObligationsState `json:"obligations,omitempty"`
 }
 
@@ -456,11 +457,11 @@ func triedIDs(tried []TriedEntry) []string {
 
 // Turn is the current turn.
 type Turn struct {
-	ID         string `json:"id"`
-	No         int    `json:"no"`
-	Gen        int    `json:"gen"`
-	Step       string `json:"step"`
-	Executor   string `json:"executor"`
+	ID               string `json:"id"`
+	No               int    `json:"no"`
+	Gen              int    `json:"gen"`
+	Step             string `json:"step"`
+	Executor         string `json:"executor"`
 	Retries          int    `json:"retries,omitempty"`
 	Supplement       bool   `json:"supplement,omitempty"`
 	SupplementReason string `json:"supplement_reason,omitempty"`
@@ -979,6 +980,9 @@ type TurnFact struct {
 	ID     string
 	Phase  domain.Phase
 	Result *Result
+	// Live is true while the turn item is open and its run is queued or running: a turn in flight that is not live has
+	// lost the signal that would settle it.
+	Live bool
 	// Plan is the result's plan read from its blob (nil when the result has none; empty when the blob is missing);
 	// Delta the ops of its plan revision, read the same way; Handles the parked reports the turn names (G2).
 	Plan    []PlanUnit

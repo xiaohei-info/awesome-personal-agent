@@ -67,9 +67,11 @@ type planDraftDoc struct {
 // briefDoc holds a rendered turn brief split around its focus_materials and plan_draft sections so local turns carry
 // bounded excerpts with apa commands while cross-host turns point directly at the full companion files under runDir.
 type briefDoc struct {
+	flow               string
 	before, mid, after string
 	focus              []focusMaterial
 	planDraft          *planDraftDoc
+	companions         []companion // cross-host turns only (Service.companions)
 }
 
 func (d briefDoc) render(focus, draft string) string {
@@ -85,6 +87,23 @@ func (d briefDoc) render(focus, draft string) string {
 	return b.String()
 }
 
+// Pointers to full texts in a brief (engineering norms M2): the brief is rendered once, and where it points at the
+// full list a local turn reads it with apa while a cross-host turn, which has no APA, reads its companion file.
+// fillPointers puts in the one for the turn's host.
+const (
+	ptrAllUnits    = "\x00all_units\x00"
+	ptrObligations = "\x00all_obligations\x00"
+)
+
+func fillPointers(s, flow string, remote bool) string {
+	if remote {
+		return strings.NewReplacer(
+			ptrAllUnits, domain.T("配套文件 ", "the companion file ")+planUnitsFileName,
+			ptrObligations, domain.T("配套文件 ", "the companion file ")+obligationsFileName).Replace(s)
+	}
+	return strings.NewReplacer(ptrAllUnits, "apa flow show "+flow, ptrObligations, "apa flow obligations").Replace(s)
+}
+
 func (d briefDoc) local() string {
 	var draft string
 	if d.planDraft != nil {
@@ -92,7 +111,7 @@ func (d briefDoc) local() string {
 		draftText(&b, d.planDraft.draft, d.planDraft.units, "", 0)
 		draft = b.String()
 	}
-	return d.render(focusTextLocal(d.focus), draft)
+	return fillPointers(d.render(focusTextLocal(d.focus), draft), d.flow, false)
 }
 
 func (d briefDoc) remote(runDir string) string {
@@ -106,7 +125,7 @@ func (d briefDoc) remote(runDir string) string {
 		draftText(&b, d.planDraft.draft, d.planDraft.units, path, len(d.planDraft.raw))
 		draft = b.String()
 	}
-	return d.render(focusTextRemote(d.focus, runDir), draft)
+	return fillPointers(d.render(focusTextRemote(d.focus, runDir), draft), d.flow, true) + companionText(d.companions, runDir)
 }
 
 func focusFileRel(id string) string {
@@ -117,26 +136,19 @@ func planDraftFileRel() string {
 	return filepath.Join(remoteMaterialsDir, planDraftFileName)
 }
 
-func (d briefDoc) hasRemoteFiles() bool {
-	return len(d.focus) > 0 || (d.planDraft != nil && len(d.planDraft.raw) > 0)
-}
-
+// remoteFiles are the files a cross-host turn gets under runDir: the focus materials, the plan draft and the companions.
 func (d briefDoc) remoteFiles() map[string][]byte {
-	var out map[string][]byte
+	out := map[string][]byte{}
 	for _, fm := range d.focus {
-		if fm.Content == "" {
-			continue
+		if fm.Content != "" {
+			out[focusFileRel(fm.Material.ID)] = []byte(fm.Content)
 		}
-		if out == nil {
-			out = map[string][]byte{}
-		}
-		out[focusFileRel(fm.Material.ID)] = []byte(fm.Content)
 	}
 	if d.planDraft != nil && len(d.planDraft.raw) > 0 {
-		if out == nil {
-			out = map[string][]byte{}
-		}
 		out[planDraftFileRel()] = d.planDraft.raw
+	}
+	for _, c := range d.companions {
+		out[companionRel(c.name)] = c.body
 	}
 	return out
 }
@@ -236,13 +248,15 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 				"\nLast rework round: rework of this step is at %d/%d, one more hands the flow back to the owner. Re-estimate the approach in this turn: split the change smaller, or say why the current approach cannot work; do not patch around the edges."), st.Again[st.Step], b)
 		}
 		if rv := st.Review; rv != nil && rv.Round >= 1 && slices.Contains(step.Pass, packs.GateFindingsClear) {
+			// How to read the change since the baseline is the step's brief template's to say (a code review reads the
+			// diff from that commit); the kernel names the round and the baseline only.
 			if rv.ReviewedCommit != "" {
-				line(domain.T("\n这是第 %d 轮复审，增量基线：上一轮已审到 %s（回合 %s）。先看 git diff %s..HEAD，只复核这之后的改动和上一轮的未关问题；若该提交已不可达（rebase 过），在 summary 里注明并回退到全量 diff。",
-					"\nThis is review round %d, with an incremental baseline: the previous round reviewed up to %s (turn %s). Read git diff %s..HEAD first and review only what changed since, plus the findings left open; if that commit is no longer reachable (rebased), say so in the summary and fall back to the full diff."),
-					rv.Round+1, rv.ReviewedCommit, rv.ReviewedTurn, rv.ReviewedCommit)
+				line(domain.T("\n这是第 %d 轮复审，增量基线：上一轮已审到 %s（回合 %s）。只复核这之后的改动和上一轮的未关问题；基线已不可达时在 summary 里注明并整体复审。",
+					"\nThis is review round %d, with an incremental baseline: the previous round reviewed up to %s (turn %s). Review only what changed since, plus the findings left open; if the baseline is no longer reachable, say so in the summary and review the whole again."),
+					rv.Round+1, rv.ReviewedCommit, rv.ReviewedTurn)
 			} else {
-				line(domain.T("\n这是第 %d 轮复审，没有记录上一轮审到哪个提交：先对照上一回合的 summary 与未关问题，只聚焦它们和之后的改动，再看全量 diff。",
-					"\nThis is review round %d and no reviewed commit is recorded: start from the previous turn's summary and the open findings, focus on them and on what changed since, then read the full diff."), rv.Round+1)
+				line(domain.T("\n这是第 %d 轮复审，没有记录上一轮审到哪里：先对照上一回合的 summary 与未关问题，只聚焦它们和之后的改动，再整体复审。",
+					"\nThis is review round %d and no baseline is recorded: start from the previous turn's summary and the open findings, focus on them and on what changed since, then review the whole again."), rv.Round+1)
 			}
 		}
 		if h := st.Handoff; h != nil && (len(h.Assumptions) > 0 || h.Rollback != "") && slices.Contains([]string{"review", "verify"}, step.BriefName()) {
@@ -294,9 +308,9 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 		for _, u := range units {
 			count[u.State]++
 		}
-		line(domain.T("\n计划第 %d 版，%d 个单元：完成 %d，进行中 %d，待启动 %d，放弃 %d，因依赖未执行 %d（全部单元见 apa flow show %s）。",
-			"\nPlan revision %d, %d units: %d done, %d running, %d pending, %d dropped, %d not run because a dependency did not get done (all units: apa flow show %s)."),
-			p.Rev, len(units), count[UnitDone], count[UnitRunning], count[UnitPending], count[UnitDropped], count[UnitSkipped], flow.ID)
+		line(domain.T("\n计划第 %d 版，%d 个单元：完成 %d，进行中 %d，待启动 %d，放弃 %d，因依赖未执行 %d（全部单元见 %s）。",
+			"\nPlan revision %d, %d units: %d done, %d running, %d pending, %d dropped, %d not run because a dependency did not get done (all units: %s)."),
+			p.Rev, len(units), count[UnitDone], count[UnitRunning], count[UnitPending], count[UnitDropped], count[UnitSkipped], ptrAllUnits)
 		listed := 0
 		for _, u := range units {
 			if u.State == UnitDone {
@@ -378,7 +392,7 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 	if sum := decisions.Summary(pol, card, s.o.Now()); sum != "" {
 		b.WriteString("\n" + sum + "\n")
 	}
-	return briefDoc{before: before, mid: mid, after: b.String(), focus: focus, planDraft: planDraft}, delivered, nil
+	return briefDoc{flow: flow.ID, before: before, mid: mid, after: b.String(), focus: focus, planDraft: planDraft}, delivered, nil
 }
 
 // draftText lists a plan draft not laid out yet: each unit with its brief and contract cut short, within draftBudget
@@ -639,17 +653,25 @@ func (s *Service) prompt(flow, turn domain.Item, sp Spec, t *Turn) (local, remot
 	}
 	r := strings.NewReplacer("{item_id}", turn.ID, "{project_id}", flow.Project, "{run_id}", "")
 	local = r.Replace(body)
-	if w, ok := pk.Prompts[StepPromptRemote]; ok && sp.Driver == DriverPlaybook {
-		remote = strings.TrimRight(r.Replace(w.Body), "\n") + domain.T("\n----- 回合协议 -----\n", "\n----- Turn protocol -----\n") + strings.TrimRight(local, "\n") +
-			domain.T("\n----- 回合协议结束 -----\n\n", "\n----- end of turn protocol -----\n\n") + flowMaterial(flow, sp)
+	if sp.Driver != DriverPlaybook {
+		return local, "", nil
+	}
+	// Step templates are host-neutral (no ledger-reading apa commands, redline crosshost-ledger-read): both a local and a
+	// cross-host step turn read the flow item from the same flow item material section after the protocol.
+	protocol := strings.TrimRight(local, "\n")
+	local = protocol + "\n\n" + flowMaterial(flow, sp, true)
+	if w, ok := pk.Prompts[StepPromptRemote]; ok {
+		remote = strings.TrimRight(r.Replace(w.Body), "\n") + domain.T("\n----- 回合协议 -----\n", "\n----- Turn protocol -----\n") + protocol +
+			domain.T("\n----- 回合协议结束 -----\n\n", "\n----- end of turn protocol -----\n\n") + flowMaterial(flow, sp, false)
 	}
 	return local, remote, nil
 }
 
-// flowMaterial is the flow item as a cross-host turn reads it instead of apa item show: its title, summary and body, in
-// the material shell (§14.10). The body is cut at flowRunes characters and marked where cut (the ledger is not touched),
-// except a unit's, which is the unit's whole brief (bounded by the planning turn's result) and goes whole.
-func flowMaterial(flow domain.Item, sp Spec) string {
+// flowMaterial is the flow item as a step turn reads it: its title, summary and body, in the material shell (§14.10).
+// The body is cut at flowRunes characters and marked where cut (the ledger is not touched), except a unit's, which is
+// the unit's whole brief (bounded by the planning turn's result) and goes whole. Where cut, a local turn (onHost) is
+// pointed at apa item show; a cross-host turn, which cannot call apa, is told to name what is missing.
+func flowMaterial(flow domain.Item, sp Spec, onHost bool) string {
 	shell := inject.Wrap(inject.TagChildItem, domain.T("流程事项资料", "flow item material"))
 	var b strings.Builder
 	b.WriteString(shell.Open + "\n" + shell.Truth + domain.T("\n流程事项：", "\nFlow item: ") + flow.ID + " " + oneLine(flow.Title) + "\n")
@@ -658,8 +680,12 @@ func flowMaterial(flow domain.Item, sp Spec) string {
 	}
 	if body := strings.TrimSpace(flow.Body); body != "" {
 		if r := []rune(body); len(r) > flowRunes && sp.Origin != OriginUnit {
-			body = string(r[:flowRunes]) + domain.T("…［已截断］", "…[cut]") +
-				fmt.Sprintf(domain.T("\n（正文超过 %d 字已截断；全文在 APA 的事项 %s，缺的部分影响这一回合时在 summary 里写明缺什么。）", "\n(The body was cut at %d characters; the full text is in APA item %s. If what is missing matters for this turn, say in summary what is missing.)"), flowRunes, flow.ID)
+			body = string(r[:flowRunes]) + domain.T("…［已截断］", "…[cut]")
+			if onHost {
+				body += fmt.Sprintf(domain.T("\n（正文超过 %d 字已截断；全文用 apa item show %s 查看。）", "\n(The body was cut at %d characters; read the full text with apa item show %s.)"), flowRunes, flow.ID)
+			} else {
+				body += fmt.Sprintf(domain.T("\n（正文超过 %d 字已截断；全文在 APA 的事项 %s，缺的部分影响这一回合时在 summary 里写明缺什么。）", "\n(The body was cut at %d characters; the full text is in APA item %s. If what is missing matters for this turn, say in summary what is missing.)"), flowRunes, flow.ID)
+			}
 		}
 		b.WriteString(domain.T("正文：\n", "Body:\n") + inject.Defuse(body) + "\n")
 	}

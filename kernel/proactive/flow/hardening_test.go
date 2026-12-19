@@ -210,10 +210,13 @@ func TestBriefCarriesReviewHardening(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, want := range []string{"git diff abc1234..HEAD", "the cache is warm", "revert the merge", "focus line 0", "focus line 14", "3/3"} {
+		for _, want := range []string{"abc1234（回合 t0）", "the cache is warm", "revert the merge", "focus line 0", "focus line 14", "3/3"} {
 			if !strings.Contains(b, want) {
 				t.Errorf("the brief lacks %q:\n%s", want, b)
 			}
+		}
+		if strings.Contains(b, "git") { // how to read the change since the baseline is the step template's to say
+			t.Errorf("the kernel brief names a tool:\n%s", b)
 		}
 		if strings.Contains(b, "focus line 15") {
 			t.Errorf("the focus text is not cut at 15 lines:\n%s", b)
