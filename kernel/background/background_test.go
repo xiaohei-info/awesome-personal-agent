@@ -829,13 +829,19 @@ func TestRecoveredRunGoesToNeedsInput(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	restarted := proc.New(e.st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{})
+	settle := func(r proc.Result) { e.svc.Settle(bg, r) }
+	restarted := proc.New(e.st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1}, proc.Options{OnResult: settle})
 	defer restarted.Close()
 	failed, alive, err := restarted.Recover(bg)
 	if err != nil || len(alive) != 0 || len(failed) != 1 || failed[0].State != domain.RunInterrupted {
 		t.Fatalf("recover: %+v %+v %v", failed, alive, err)
 	}
-	e.svc.Recovered(bg, failed)
+	restarted.Replay()
+	// Killed again after run.finished but before the hand-back was marked: the next replay records nothing twice.
+	settle(proc.Result{Run: failed[0], Reason: "no live process after restart", Replayed: true})
+	if n := len(e.ofType(domain.EvRunFinished)); n != 1 {
+		t.Fatalf("run.finished = %d, want 1", n)
+	}
 	if it := e.item(id); it.Phase != domain.PhaseOpen || it.Ask != nil || failed[0].Fault == nil || failed[0].Fault.Code != domain.FaultInterrupted {
 		t.Fatalf("item = %+v fault = %+v", it, failed[0].Fault)
 	}

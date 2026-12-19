@@ -532,13 +532,6 @@ func (s *Service) fail(runID string, err error) {
 	}
 }
 
-// Recovered 处理内核重启时无存活进程、已被 proc.Dispatcher.Recover 按失败落账的运行（§13.6）。
-func (s *Service) Recovered(ctx context.Context, failed []domain.Run) {
-	for _, r := range failed {
-		s.Settle(ctx, proc.Result{Run: r, Reason: "no live process after restart"})
-	}
-}
-
 // sessionOf 取 stdout 末段结构化摘要里的会话 id；没有摘要返回空。
 func sessionOf(stdout []byte) string {
 	lines := strings.Split(strings.TrimRight(string(stdout), "\r\n \t"), "\n")
@@ -605,6 +598,21 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}
 	if err := s.o.Store.View(ctx, read); err != nil {
 		return err
+	}
+	if res.Replayed { // handed back again after a restart: the steps before run.finished are guarded by the item's state and reports
+		var done bool
+		if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+			done, err = eventlog.RunRecorded(tx, it.ID, domain.EvRunFinished, run.ID)
+			return err
+		}); err != nil {
+			return err
+		}
+		if done && run.State == domain.RunInterrupted {
+			return s.interruptedNote(ctx, run, it) // once per run (its idempotency key)
+		}
+		if done {
+			return nil
+		}
 	}
 	// 回报的兜底：运行窗口里没有回执（执行者不在本机、没有钥匙）时，按回报结构从 stdout 取一次（§13.6）。
 	if started && run.State == domain.RunSucceeded && !reported && (it.Phase == domain.PhaseOpen || it.Phase == domain.PhaseWaiting) {

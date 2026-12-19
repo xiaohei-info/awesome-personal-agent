@@ -5,8 +5,7 @@
 // after the point's commit or losing its reply; the kernel is started again on the same ledger and the delivery must
 // end exactly as without the fault, with every invariant holding on the way.
 //
-// Each of the 21 combinations runs APA_CRASH_COUNT times (default 1; the release workflow runs 20); the combinations
-// listed as known failures run only with APA_CRASH_STRICT=1:
+// Each of the 21 combinations runs APA_CRASH_COUNT times (default 1; the release workflow runs 20):
 //
 //	npm --prefix web ci && npm --prefix web run build
 //	APA_CRASH_COUNT=20 go test -tags e2e -count=1 -parallel 4 -timeout 120m ./tests/crash/flow/...
@@ -23,8 +22,8 @@ import (
 	deliveryflow "github.com/xiaohei-info/awesome-personal-agent/tests/e2e/delivery_flow"
 )
 
-// The drill's settings, read before baseline.Run clears the APA_ variables of the environment.
-var crashCount, crashStrict = os.Getenv("APA_CRASH_COUNT"), os.Getenv("APA_CRASH_STRICT") == "1"
+// The drill's setting, read before baseline.Run clears the APA_ variables of the environment.
+var crashCount = os.Getenv("APA_CRASH_COUNT")
 
 // TestMain removes the binaries baseline built when the test process ends.
 func TestMain(m *testing.M) { os.Exit(baseline.Run(m)) }
@@ -41,22 +40,12 @@ func count(t *testing.T) int {
 	return n
 }
 
-// knownFailing are the combinations characterized as real bugs in docs/known-failures.md. They are skipped unless
-// APA_CRASH_STRICT=1, so every other combination still guards the kernel.
-var knownFailing = map[string]string{
-	"settle-capacity/before": "docs/known-failures.md entry 24: a run settled by the outcall invoker but not recorded by background is lost after a restart",
-}
-
 func TestFlowCrashDrill(t *testing.T) {
 	n := count(t)
-	strict := crashStrict
 	for _, p := range deliveryflow.DrillPoints {
 		for _, f := range deliveryflow.DrillFaults {
 			for i := 1; i <= n; i++ {
 				t.Run(fmt.Sprintf("%s/%s/%d", p.Name, f, i), func(t *testing.T) {
-					if why, known := knownFailing[p.Name+"/"+f]; known && !strict {
-						t.Skip(why)
-					}
 					t.Parallel()
 					r := deliveryflow.DrillRig(t, "APA_TEST_COMMIT_FAULT="+p.Rule+",at="+f)
 					y, got := deliveryflow.Drill(r)

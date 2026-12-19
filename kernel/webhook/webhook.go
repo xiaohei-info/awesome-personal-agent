@@ -639,6 +639,8 @@ func (s *Service) Handle(ctx context.Context, res proc.Result) error {
 		exit = *run.ExitCode
 	}
 	switch {
+	case res.Replayed: // handed back after a restart without its output: transform the delivery again
+		return s.settleRetry(ctx, g, "transform output lost in a restart")
 	case run.State == domain.RunSucceeded:
 		if res.Overflow {
 			return s.settle(ctx, g, StateFailed, "script output exceeds max_source_output_mb", 0)

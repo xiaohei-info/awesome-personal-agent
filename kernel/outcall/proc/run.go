@@ -108,6 +108,14 @@ CREATE INDEX outcall_run_category ON outcall_run(category, seq);`,
 	// window arrives so that APA's own sessions are left out. Index only; sessions are filled in as runs settle.
 	Version: 4, Ledger: 21, Name: "ledger-v21-run-session",
 	SQL: `CREATE INDEX outcall_run_session ON outcall_run(session_id) WHERE session_id <> '';`,
+}, {
+	// Ledger structure version 27 (crash safety, §13.6): acked = 0 marks a terminal run whose result has not been handed
+	// back to the calling modules yet. Settle clears it in the settling transaction, Dispatcher.Deliver sets it once
+	// OnResult has returned, and Recover hands the runs still at 0 back again after a restart. Existing rows read as
+	// handed back, so an upgrade replays no history.
+	Version: 5, Ledger: 27, Name: "ledger-v27-run-acked",
+	SQL: `ALTER TABLE outcall_run ADD COLUMN acked INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX outcall_run_unacked ON outcall_run(seq) WHERE acked = 0;`,
 }}}
 
 // Spec 是子进程的统一契约："命令 + stdin JSON → 退出码 + stdout"。
@@ -614,8 +622,14 @@ func Settle(tx *store.Tx, id string, state domain.RunState, exit *int, reason st
 	if exit != nil {
 		ec = int64(*exit)
 	}
-	_, err = tx.Exec("UPDATE outcall_run SET state = ?, exit_code = ?, finished_at = ?, reason = ?, pgid = 0 WHERE id = ?",
+	_, err = tx.Exec("UPDATE outcall_run SET state = ?, exit_code = ?, finished_at = ?, reason = ?, pgid = 0, acked = 0 WHERE id = ?",
 		string(state), ec, now.UnixNano(), reason, id)
+	return err
+}
+
+// ack marks a settled run's result as handed back (Dispatcher.Deliver); Recover no longer hands it back after a restart.
+func ack(tx *store.Tx, id string) error {
+	_, err := tx.Exec("UPDATE outcall_run SET acked = 1 WHERE id = ? AND acked = 0", id)
 	return err
 }
 
@@ -648,7 +662,7 @@ func Reopen(tx *store.Tx, id string, now time.Time) (Record, error) {
 		}
 		timeout = elapsed + timeout
 	}
-	if _, err := tx.Exec("UPDATE outcall_run SET state = 'running', exit_code = NULL, finished_at = 0, reason = '', pgid = 0, timeout = ? WHERE id = ?",
+	if _, err := tx.Exec("UPDATE outcall_run SET state = 'running', exit_code = NULL, finished_at = 0, reason = '', pgid = 0, acked = 1, timeout = ? WHERE id = ?",
 		timeout, id); err != nil {
 		return Record{}, err
 	}

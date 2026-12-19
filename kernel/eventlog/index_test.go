@@ -164,3 +164,32 @@ func TestPlanRevisionsUseAnIndex(t *testing.T) {
 		t.Errorf("plan: %s\nwant an index search only", p)
 	}
 }
+
+// RunRecorded finds a run's end on its object, by the run that wrote it or the run_id it names, unless a later
+// run.reattached of that run supersedes it; it reads through eventlog_event_object.
+func TestRunRecorded(t *testing.T) {
+	s := open(t)
+	byRun := domain.Actor{Type: domain.ActorAgent, Principal: "a", Via: domain.ViaCLI, Run: "run_a"}
+	appendAll(t, s,
+		payloadEv("run.finished", "itm_1", `{}`, byRun),
+		payloadEv("run.finished", "itm_2", `{"run_id":"run_b"}`, human),
+		payloadEv("run.finished", "itm_3", `{"run_id":"run_c"}`, human),
+		payloadEv("run.reattached", "itm_3", `{"run_id":"run_c"}`, human),
+	)
+	if err := s.View(ctx, func(tx *store.Tx) error {
+		for _, c := range []struct {
+			object, run string
+			want        bool
+		}{{"itm_1", "run_a", true}, {"itm_2", "run_b", true}, {"itm_3", "run_c", false}, {"itm_2", "run_a", false}} {
+			if got, err := RunRecorded(tx, c.object, "run.finished", c.run); err != nil || got != c.want {
+				t.Errorf("RunRecorded(%s, %s) = %v %v, want %v", c.object, c.run, got, err, c.want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p := plan(t, s, runRecordedSQL, "itm_1", "run.finished", "run.reattached", "run_a", "run_a"); !strings.Contains(p, "eventlog_event_object") {
+		t.Fatalf("plan: %s", p)
+	}
+}

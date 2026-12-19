@@ -868,6 +868,13 @@ type idemRow struct {
 	version           int64
 }
 
+// Recorded reports whether principal already ran command with the idempotency key key: a caller handed the same result
+// again after a restart checks it when it can no longer rebuild the same input.
+func Recorded(tx *store.Tx, principal, command, key string) (bool, error) {
+	_, ok, err := loadIdem(tx, principal, command, key)
+	return ok, err
+}
+
 func loadIdem(tx *store.Tx, principal, command, key string) (idemRow, bool, error) {
 	r, err := tx.Query("SELECT input_hash, result, version FROM command_idem WHERE principal = ? AND command = ? AND key = ?", principal, command, key)
 	if err != nil {

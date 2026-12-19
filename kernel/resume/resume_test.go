@@ -425,7 +425,8 @@ func TestSessionGoneFallsBackToNewSession(t *testing.T) {
 	if out, err := e.svc.Resume(bg, id); err != nil || out != Resumed {
 		t.Fatalf("outcome=%s err=%v", out, err)
 	}
-	if res := e.waitResult(); res.Run.State != domain.RunFailed {
+	res := e.waitResult()
+	if res.Run.State != domain.RunFailed {
 		t.Fatalf("the resume run = %+v", res.Run)
 	}
 	rs := e.runList()
@@ -450,6 +451,11 @@ func TestSessionGoneFallsBackToNewSession(t *testing.T) {
 	}
 	e.release(fresh.ID)
 	e.waitResult()
+	// Handed back again after a restart (Replayed): the fallback already ran, so no second event and no third session.
+	res.Replayed = true
+	if !e.svc.Settle(bg, res) || len(e.ofType(EvSessionLost)) != 1 || len(e.runList()) != 3 {
+		t.Fatalf("replay: session lost events = %d, runs = %d", len(e.ofType(EvSessionLost)), len(e.runList()))
+	}
 }
 
 // 其他失败（同一退出码但输出不含声明的片段，如模型端点不可达）不当作会话失效、不重试：按后台运行的收尾处理。

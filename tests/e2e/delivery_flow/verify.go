@@ -50,7 +50,9 @@ type buildError struct {
 	err error
 }
 
-func (b *buildError) Error() string { return "go build ./plugins/apa-verify: " + b.err.Error() + "\n" + b.out }
+func (b *buildError) Error() string {
+	return "go build ./plugins/apa-verify: " + b.err.Error() + "\n" + b.out
+}
 
 // Profile is one apa-verify declaration profile (plugins/apa-verify declare).
 type Profile struct {

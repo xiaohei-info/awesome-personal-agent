@@ -425,7 +425,14 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		pendingPath string
 		notify      bool // the run's result goes to the main session
 	)
+	replayed := false // handed back again after a restart and already recorded: nothing to redo
 	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
+		if res.Replayed {
+			var err error
+			if replayed, err = eventlog.RunRecorded(tx, cmp.Or(res.Run.Target, BatchTarget), domain.EvRunFinished, res.Run.ID); err != nil || replayed {
+				return err
+			}
+		}
 		_, pol, err := policy.Current(tx)
 		if err != nil {
 			return err
@@ -447,6 +454,7 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		}
 		payload, _ := json.Marshal(map[string]any{
 			"run":      res.Run.ID,
+			"run_id":   res.Run.ID,
 			"category": res.Run.Category,
 			"state":    res.Run.State,
 			"done":     len(fin.Done),
@@ -459,7 +467,9 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		}); err != nil {
 			return err
 		}
-		notify = ok && s.o.Batch.Notify != nil
+		// A replayed run's stdout is read back from its run dir; when nothing came back the summary cannot be told, so
+		// nothing is sent rather than the empty-output notice.
+		notify = ok && s.o.Batch.Notify != nil && !(res.Replayed && len(res.Stdout) == 0)
 		if notify && res.Run.Target == DiscoveryTarget {
 			// A discovery run that proposed nothing ends silently: no empty report goes to the main session (§9.3).
 			if notify, err = discoveryProposed(tx, res.Run); err != nil {

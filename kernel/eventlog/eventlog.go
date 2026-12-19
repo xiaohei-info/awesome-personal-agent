@@ -504,6 +504,19 @@ func revertedSQL(n int) string {
 		") AND +type IN ('item.updated', 'item.phase_changed')" + live + " AND json_valid(payload) AND json_extract(payload, '$.reverts') IS NOT NULL"
 }
 
+// RunRecorded reports whether object has an event of type typ for run (written by it, actor.run, or naming it, payload
+// run_id) that no later run.reattached of that run supersedes. A module handed a run's result again after a restart
+// (proc.Result.Replayed) checks with it whether it already recorded that end. The unary + on type keeps the planner on
+// eventlog_event_object.
+func RunRecorded(tx *store.Tx, object, typ, run string) (bool, error) {
+	var last string
+	err := queryRows(tx, func(r *store.Rows) error { return r.Scan(&last) }, runRecordedSQL, object, typ, domain.EvRunReattached, run, run)
+	return last == typ, err
+}
+
+const runRecordedSQL = `SELECT type FROM eventlog_event WHERE object = ? AND +type IN (?, ?)
+AND (json_extract(actor, '$.run') = ? OR (json_valid(payload) AND json_extract(payload, '$.run_id') = ?)) ORDER BY seq DESC LIMIT 1`
+
 // HasType reports whether object has an event of type typ.
 func HasType(tx *store.Tx, object, typ string) (bool, error) {
 	var n int64
