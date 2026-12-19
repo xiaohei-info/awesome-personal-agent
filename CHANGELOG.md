@@ -2,6 +2,19 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.4
+
+Compared with 0.4.3:
+
+### Changes
+
+- **Integration branch auto-create & empty-repo guard (`plugins/apa-verify`)**: `merged` and `merge` automatically create and push `apa/<flow>-integration` from the default branch with idempotent race-retry when missing; empty repositories fail with a clear diagnostic.
+- **Concurrent workspace safety (`plugins/apa-verify`, `plugins/paseo`)**: raised `apa-verify` worktree cap from 32 to 128, protected dirty and unmerged worktrees during GC, synced reused worktrees with remote; added per-repo locking (`flock` / portable lockdir), clean `fetch + reset --hard` reuse on remote rebase, and idle pruning to `paseo-apa`.
+- **Rework convergence & multi-round review memory (`kernel/proactive/flow`)**: scoped fingerprint closure to the same step (`step+"/"`) so `fix` turns no longer close `review`/`verify` findings; added code-step incremental diff hints, required an open evidenced blocker for review `again`, marked declined plan revisions handled, and preserved verified artifacts/obligations across generations.
+- **Cross-host companion bundle, `{prompt_file}`, and offline zero-key validator (`kernel/proactive/flow`, `kernel/executors`, `cli/flows`, `plugins/paseo`)**: synced `plan-units.json`, `obligations.json`, `prior-findings.json`, `report-schema.json`, and non-secret `validation-context.json` into `runDir/materials/`; added `{prompt_file}` placeholder and >64KB prompt offloading in `paseo-apa` to stay well under Linux 128KB `MAX_ARG_STRLEN`; added stateless offline `apa flow validate-turn` reporting all errors in one batch; hardened `report_of` backward JSON extraction and error classification.
+- **Contract alignment, role scoping, wait idle, and budget recovery (`kernel/proactive/flow`, `packs/flow`, `plugins/apa-verify`)**: aligned `planRules` with `resolveCheckSource`, added `findings_clear` to `final_accept` and `refs` validation to `action` claims, required evidence on open blockers, synced prompts with schemas; scoped unit-delivery reviewer separation to unit/ancestors; stopped counting `wait` conclusions toward `st.Idle`; added `SigScan` orphaned-turn recovery, `MaxSpecBytes` gate-finding caps, `more_fixes` option on fix-budget exhaustion, base short SHA in conflict IDs, CI pagination, `workHead` unpushed detection, and optional `unit.scope` diff checks.
+- **Postmortem norms & CI gates (`docs/`, `tools/redline`, `AGENTS.md`)**: added M2/M3/M4 engineering norms, restored G7 real-machine acceptance as a hard release gate, added `crosshost-ledger-read` redline rule, 500-unit/2000-obligation/200KB scale test, zero-key real `paseo-apa` cross-host test, prompt-shape validator test, and partial-fix rework test.
+
 ## 0.4.3
 
 Compared with 0.4.2:
