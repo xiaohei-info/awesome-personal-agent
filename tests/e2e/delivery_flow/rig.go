@@ -78,11 +78,11 @@ type Question struct {
 // Rig is one isolated APA with a delivery project whose roles are played by the test.
 type Rig struct {
 	*baseline.Env
-	Dir     string
-	Key     string // the Agent key of Harness
+	Dir string
+	Key string // the Agent key of Harness
 	// Keys are the Agent keys of executors of other declarations (executor id → key): the player reports their turns
 	// with them.
-	Keys map[string]string
+	Keys    map[string]string
 	Project string
 	// Scenario is what the executors play by default.
 	Scenario Scenario
@@ -107,12 +107,12 @@ type Rig struct {
 	gates     map[string]chan struct{}
 	newBin    string
 	attempts  map[string]int
-	playing  map[string]int // parent flow → unit turns being played now
-	peak     map[string]int
-	flows    map[string]flow.Spec
-	played   []Turn
-	errs     []string
-	srv      *httptest.Server
+	playing   map[string]int // parent flow → unit turns being played now
+	peak      map[string]int
+	flows     map[string]flow.Spec
+	played    []Turn
+	errs      []string
+	srv       *httptest.Server
 }
 
 var (
@@ -122,9 +122,9 @@ var (
 
 // Options tune NewRig.
 type Options struct {
-	Config  string            // extra config.yaml lines
-	Roles   map[string]string // overrides of Roles (role → executor id, which must be declared in Executors)
-	Extra   []string          // more executor ids of Harness
+	Config   string            // extra config.yaml lines
+	Roles    map[string]string // overrides of Roles (role → executor id, which must be declared in Executors)
+	Extra    []string          // more executor ids of Harness
 	Args     []string          // more arguments of the executors' command template (e.g. "--repo={repo}")
 	ServeEnv []string          // environment of the first apa serve (the crash drill's commit fault)
 	Packs    map[string]string // data packs to install before serving: "<pack>/<file>" → content
