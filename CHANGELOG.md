@@ -2,6 +2,15 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.2
+
+Compared with 0.4.1:
+
+### Changes
+
+- **Cross-host `focus_materials` delivery and artifact reporting (#757).** Cross-host playbook turns (which run without the `apa` CLI or credentials, §13.6) now receive every resolved `focus_materials` document in full as companion files under `runDir/materials/<id>.md` instead of 15-line / 1500-character excerpts, keeping large design documents (200KB+) out of argv and pointing directly at the readable files without instructing the remote executor to call `apa material show` (local turns keep bounded excerpts + `apa material show`). `plugins/paseo/paseo-apa` streams `materials/*` and `guideline.md` to `~/.apa/runs/<run_id>/` in one SSH call (pruning directories older than 7 days), rewrites only synced paths in launch args, and recognizes Flow turn results (`conclusion` + `summary`) in `report_of()` so multi-line JSON and large structured artifacts round-trip cleanly through spooled stdout.
+- **Flow tree actor query optimization (#756).** Filters child kinds and skips redundant graph decodes in `treeActors`.
+
 ## 0.4.1
 
 Compared with 0.4.0:
