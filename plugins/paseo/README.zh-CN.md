@@ -47,7 +47,7 @@ APA 以最小环境（`PATH`、`HOME` 等）启动脚本。若该 `PATH` 里没�
 
 ## 脚本做什么
 
-- **`launch <run_dir> <run_id> run …`** 启动 `paseo run`（声明里的 `--label apa_run=<run_id>` 是其他命令找回 agent 的依据），再写 `usage.json`。`paseo run` 中途断了而 agent 还在跑（追加请求打断了流、守护进程抖动）时，先查 agent，转成 `await` 继续，不报失败。
+- **`launch <run_dir> <run_id> run …`** 启动 `paseo run`（声明里的 `--label apa_run=<run_id>` 是其他命令找回 agent 的依据），再写 `usage.json`。针对远端主机（`--host`），若 `<run_dir>` 中包含只读随行文件（`materials/*` 或 `guideline.md`），会经单次 ssh 流式同步到远端 `~/.apa/runs/<run_id>/`（自动清理超过 7 天的旧目录）并改写提示词中的路径，使远端执行者无需 APA 密钥即可直接读大文档全文。`paseo run` 中途断了而 agent 还在跑（追加请求打断了流、守护进程抖动）时，先查 agent，转成 `await` 继续，不报失败。
 - **`await <run_id> [--host H]`** 按标签找到 agent 并等待。**结果从守护进程读**：agent 结束后，`await` 打印 `{"agentId": …}` 和 agent 最后一次回复（`paseo logs --filter text` 里最后一条 `assistant_message`），回复里含报告对象时打印报告对象。最后一条消息是用户的输入、即 agent 没回复就停了时，`await` 以 1 退出。它不读任何本地报告文件，所以 APA 停机期间跑完的运行、APA 重启后丢了跟踪的运行，与仍在跑的运行一样被接上并取回结果。仍在运行的 agent 继续等，等待被打断就重连；追加请求、agent 等待授权都不会让等待提前结束。同一标签下有多个 agent（重复拉起）时，取在跑的，否则取未关闭的，同档取最新的。
 - **`cancel <run_id> [--host H]`** 停掉带该标签的全部 agent；其中一个停失败时其余照停，失败体现在退出码上。
 - **`prepare [--host H] --apa-repo URL --apa-item ID`** 准备并打印一次启动会用的工作目录；用来预热一台机器或检查它。

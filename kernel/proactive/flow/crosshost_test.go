@@ -18,6 +18,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
@@ -563,4 +564,153 @@ printf '%s\n' '{"conclusion":"advance","summary":"checked","progress":{"progress
 			t.Fatalf("failover executor did not advance flow: %+v", st)
 		}
 	})
+}
+
+// A cross-host playbook turn whose step declares focus_materials delivers the full text of each material as a file
+// under runDir/materials/<id>.md (never bloating argv and never telling the remote executor to call apa material show),
+// while a local turn keeps bounded excerpts + apa material show. A large structured artifact (>64KB, past the kept
+// stdout tail) returned on stdout is recovered from spooled stdout, committed to the ledger, and advances the flow.
+func TestCrossHostFocusMaterialsAndLargeArtifactReport(t *testing.T) {
+	e, l := setupCrossHost(t)
+	if err := materials.RegisterWith(e.x, packMaterialSource{e.f.o.Packs}); err != nil {
+		t.Fatal(err)
+	}
+	proj := e.deliveryProject()
+	const repo = "https://git.example/o/ledger.git"
+	e.must(ownerID, "project.repo.add", map[string]any{"id": proj, "remote": repo})
+	e.must(ownerID, "project.checkout.set", map[string]any{"id": proj, "remote": repo, "host": "h", "path": t.TempDir()})
+
+	// Large (>80KB) design_doc payload written to a file that the fake remote executor prints on stdout,
+	// exercising spooled stdout recovery (>64KB tailLimit) through turnResult -> flow.report -> processArtifacts.
+	largeDoc := "---\nproblem: \"large design\"\nnon_goals: []\nmodules: [core, engine]\ncontracts: [c1]\nregistries:\n  - id: r1\n    path: internal/reg.go\ncompat: []\n---\n" +
+		strings.Repeat("excerpt from full design source line.\n", 2200) + "ARTIFACT-TAIL-MARK\n"
+	reportJSON, err := json.Marshal(map[string]any{
+		"conclusion": "advance",
+		"summary":    "ingested full design source",
+		"progress":   map[string]any{"progressed": true, "actions": []string{"read_file"}},
+		"artifacts":  []map[string]any{{"kind": "design_doc", "content": largeDoc}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	if err := os.WriteFile(reportPath, append(reportJSON, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(t.TempDir(), "intake.sh")
+	script := `printf '%s\n' "$@" > "$2/argv"
+echo "remote log line"
+cat "` + reportPath + `"
+`
+	if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.must(ownerID, "executor.register", map[string]any{
+		"harness": "px",
+		"headless": map[string]any{
+			"command":     []string{"sh", scriptPath, "{prompt}", "{run_dir}"},
+			"session":     map[string]any{"extract": "$.session_id"},
+			"access":      map[string]any{"read": []string{}},
+			"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}"},
+		},
+		"executors": []map[string]any{
+			{"id": "px.far", "kind": "remote-agent", "host": "a"},
+			{"id": "px.here", "kind": "external-cli"},
+		},
+	})
+	e.must(ownerID, "project.automation", map[string]any{
+		"id": proj,
+		"role_executor": map[string]any{
+			"planner":       "px.far",
+			"plan_reviewer": "rev",
+			"acceptor":      "rev",
+			"integrator":    "ops",
+		},
+	})
+
+	// 210KB+ design_source material linked as basis.
+	bigSource := "SOURCE-HEAD\n" + strings.Repeat("架构细则与边界约定正文内容。", 5500) + "\nSOURCE-TAIL\n"
+	var mat struct{ Material string }
+	_ = json.Unmarshal(e.must(ownerID, "material.commit", map[string]any{
+		"project": proj, "kind": "design_source", "title": "Large Design v3.4",
+		"content": bigSource, "reason": "seed large design source",
+	}), &mat)
+
+	x := e.projectItem(proj, "feiji-intake")
+	e.must(ownerID, "item.relate", map[string]any{"from": x, "to": mat.Material, "type": domain.RelBasis})
+	e.startPlaybook(x, "doc-plan")
+	res := l.settle(e)
+
+	// 1. Cross-host run received full material file on disk and clean path in prompt (no apa material show, no full text in argv).
+	matFile := filepath.Join(l.runs, res.Run.ID, remoteMaterialsDir, mat.Material+".md")
+	gotMat, err := os.ReadFile(matFile)
+	if err != nil {
+		t.Fatalf("remote focus material file missing: %v", err)
+	}
+	if string(gotMat) != bigSource {
+		t.Fatalf("remote focus material length = %d, want %d", len(gotMat), len(bigSource))
+	}
+	prompt, err := os.ReadFile(filepath.Join(l.runs, res.Run.ID, "prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := string(prompt)
+	if !strings.Contains(ps, matFile) {
+		t.Fatalf("cross-host prompt missing material file path %q", matFile)
+	}
+	if strings.Contains(ps, "参考材料（只放摘录") || strings.Contains(ps, "Focus materials (excerpts only") {
+		t.Fatalf("cross-host prompt must not carry local excerpt header")
+	}
+	if strings.Contains(ps, "SOURCE-TAIL") {
+		t.Fatalf("cross-host prompt must not inline 210KB source into argv")
+	}
+	if len(ps) > 32<<10 {
+		t.Fatalf("cross-host prompt unexpectedly large: %d bytes", len(ps))
+	}
+
+	// 2. Large (>80KB) design_doc returned via spooled stdout was committed and advanced the flow to acceptance.
+	if st := e.spec(x).State; st.Step != "acceptance" {
+		t.Fatalf("flow step = %q, want acceptance (gates=%v)", st.Step, st.Gates)
+	}
+	var savedDoc string
+	e.update(func(tx *store.Tx) error {
+		m, err := outputMaterialOf(tx, x, "design_doc")
+		if err != nil || m == nil {
+			t.Fatalf("output design_doc missing: %v %v", m, err)
+		}
+		v, err := materials.GetRevision(tx, m.CurrentRev)
+		if err != nil {
+			return err
+		}
+		savedDoc = v.Content
+		return nil
+	})
+	if savedDoc != largeDoc {
+		t.Fatalf("committed design_doc length = %d, want %d", len(savedDoc), len(largeDoc))
+	}
+
+	// 3. Local turn keeps excerpt + apa material show and does not write runDir/materials.
+	e.must(ownerID, "project.automation", map[string]any{
+		"id": proj,
+		"role_executor": map[string]any{
+			"planner":       "px.here",
+			"plan_reviewer": "rev",
+			"acceptor":      "rev",
+			"integrator":    "ops",
+		},
+	})
+	xLocal := e.projectItem(proj, "feiji-local")
+	e.must(ownerID, "item.relate", map[string]any{"from": xLocal, "to": mat.Material, "type": domain.RelBasis})
+	e.startPlaybook(xLocal, "doc-plan")
+	resLocal := l.settle(e)
+	if _, err := os.Stat(filepath.Join(l.runs, resLocal.Run.ID, remoteMaterialsDir)); !os.IsNotExist(err) {
+		t.Fatalf("local turn should not write %s dir: %v", remoteMaterialsDir, err)
+	}
+	localPrompt, err := os.ReadFile(filepath.Join(l.runs, resLocal.Run.ID, "prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(localPrompt), "apa material show <id> --full") || !strings.Contains(string(localPrompt), "SOURCE-HEAD") || strings.Contains(string(localPrompt), "SOURCE-TAIL") {
+		t.Fatalf("local turn should keep bounded excerpt + apa material show")
+	}
 }
