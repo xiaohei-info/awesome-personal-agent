@@ -478,7 +478,7 @@ func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, err
 
 // children are the delegated items under the flow and under each of its turns.
 func children(tx *store.Tx, flow string) ([]Child, error) {
-	kids, err := items.Children(tx, flow)
+	kids, err := items.ChildrenOfKinds(tx, flow, domain.KindDelegation, domain.KindFlowTurn)
 	if err != nil {
 		return nil, err
 	}

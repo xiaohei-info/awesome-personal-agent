@@ -157,7 +157,7 @@ func (s *Service) apply(c *command.Ctx, it domain.Item, before Spec, facts Facts
 	st := &out.Spec.State
 	phase := out.Phase
 	newAsk := false
-	units := &unitIndex{flow: it.ID}
+	units := newUnitIndex(it.ID, facts.Units)
 	for _, a := range out.Actions {
 		switch a.Kind {
 		case ActStartTurn:
