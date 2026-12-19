@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -419,33 +420,56 @@ func separation(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, err
 	return out, nil
 }
 
+type actorLite struct {
+	Origin     string `json:"origin,omitempty"`
+	ParentFlow string `json:"parent_flow,omitempty"`
+	State      struct {
+		Actors map[string][]string `json:"actors,omitempty"`
+	} `json:"state"`
+}
+
+func actorLiteOf(it domain.Item) (actorLite, bool) {
+	if len(it.Spec) == 0 {
+		return actorLite{}, false
+	}
+	var w struct {
+		Flow *actorLite `json:"flow"`
+	}
+	if json.Unmarshal(it.Spec, &w) != nil || w.Flow == nil {
+		return actorLite{}, false
+	}
+	return *w.Flow, true
+}
+
 // treeActors are the executors of each role across the flow tree: the root flow, reached up parent_flow, and the unit
 // flows below it (at most the static nesting depth). The flow being stepped is read from sp, the others from the ledger.
 func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, error) {
-	root, rsp := it.ID, sp
+	root := it.ID
+	rootActors := sp.State.Actors
+	parent := sp.ParentFlow
 	for range packs.PlaybookMaxNesting {
-		if rsp.ParentFlow == "" {
+		if parent == "" {
 			break
 		}
-		p, err := items.Get(tx, rsp.ParentFlow)
+		p, err := items.Get(tx, parent)
 		if notFound(err) {
 			break
 		}
 		if err != nil {
 			return nil, err
 		}
-		ps, ok := specOf(p)
+		ps, ok := actorLiteOf(p)
 		if !ok {
 			break
 		}
-		root, rsp = p.ID, ps
+		root, rootActors, parent = p.ID, ps.State.Actors, ps.ParentFlow
 	}
 	out := map[string][]string{}
-	add := func(id string, fs Spec) {
+	add := func(id string, actors map[string][]string) {
 		if id == it.ID {
-			fs = sp
+			actors = sp.State.Actors
 		}
-		for role, es := range fs.State.Actors {
+		for role, es := range actors {
 			for _, e := range es {
 				if !slices.Contains(out[role], e) {
 					out[role] = append(out[role], e)
@@ -453,21 +477,19 @@ func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, err
 			}
 		}
 	}
-	add(root, rsp)
-	// Children, not items.UnitsOf: a subflow step's child flow is a task item, not a flow_unit, and belongs to the tree.
-	// shortcut: reads every child of each tree flow (turns included) on each step; add a kind-filtered read of flow_unit
-	// and subflow children if this shows up in step latency.
+	add(root, rootActors)
+	// Kind-filtered read skips flow_turn and delegation children; actorLiteOf avoids decoding spec.flow.graph.
 	level := []string{root}
 	for range packs.PlaybookMaxNesting {
 		var next []string
 		for _, id := range level {
-			kids, err := items.Children(tx, id)
+			kids, err := items.ChildrenOfKinds(tx, id, domain.KindFlowUnit, domain.KindTask)
 			if err != nil {
 				return nil, err
 			}
 			for _, k := range kids {
-				if ks, ok := specOf(k); ok && ks.Origin == OriginUnit && ks.ParentFlow == id {
-					add(k.ID, ks)
+				if ks, ok := actorLiteOf(k); ok && ks.Origin == OriginUnit && ks.ParentFlow == id {
+					add(k.ID, ks.State.Actors)
 					next = append(next, k.ID)
 				}
 			}
