@@ -29,7 +29,8 @@ func TestFindingID(t *testing.T) {
 	}
 }
 
-// flow.report: an upstream defect names its unit and 1 to 10 anchors of at most 200 characters.
+// flow.report: an upstream defect names its unit and 1 to 10 anchors of at most 200 characters; a plain finding may
+// also carry 1 to 10 valid anchors as location references while keeping its own finding id.
 func TestReportUpstreamContract(t *testing.T) {
 	res := func(f Finding) json.RawMessage {
 		b, _ := json.Marshal(Result{Conclusion: ResAgain, Summary: "s", Findings: []Finding{f}})
@@ -38,15 +39,22 @@ func TestReportUpstreamContract(t *testing.T) {
 	if _, err := CheckResult(res(defect("F1", "u1", "api/orders.go"))); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := CheckResult(res(defect("F1", "", "plan:wp1", "design_doc:§3.1"))); err != nil {
+		t.Fatalf("plain finding with standalone anchors should be accepted: %v", err)
+	}
 	for name, f := range map[string]Finding{
-		"no anchor":         defect("F1", "u1"),
-		"eleven anchors":    defect("F1", "u1", strings.Split("a b c d e f g h i j k", " ")...),
-		"a long anchor":     defect("F1", "u1", strings.Repeat("x", MaxAnchorRunes+1)),
-		"anchors, no unit":  defect("F1", "", "a"),
-		"a blank anchor":    defect("F1", "u1", " "),
-		"a unit over 64 b.": defect("F1", strings.Repeat("u", 65), "a"),
+		"no anchor":                defect("F1", "u1"),
+		"eleven anchors":           defect("F1", "u1", strings.Split("a b c d e f g h i j k", " ")...),
+		"plain eleven anchors":     defect("F1", "", strings.Split("a b c d e f g h i j k", " ")...),
+		"a long anchor":            defect("F1", "u1", strings.Repeat("x", MaxAnchorRunes+1)),
+		"plain long anchor":        defect("F1", "", strings.Repeat("x", MaxAnchorRunes+1)),
+		"blank unit with anchors":  defect("F1", "   ", "a"),
+		"a blank anchor":           defect("F1", "u1", " "),
+		"plain blank anchor":       defect("F1", "", " "),
+		"a unit over 64 b.":        defect("F1", strings.Repeat("u", 65), "a"),
 		// one line: a newline would let one anchor take another's fingerprint ("a\nb" as "a", "b") or break out of the brief
 		"a newline":           defect("F1", "u1", "a\nb"),
+		"plain newline":       defect("F1", "", "a\nb"),
 		"a carriage return":   defect("F1", "u1", "a\rb"),
 		"a line separator":    defect("F1", "u1", "a\u2028b"),
 		"a format character":  defect("F1", "u1", "a\u200bb"),

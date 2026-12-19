@@ -563,10 +563,11 @@ func (d *decider) runEnded(sig Signal) {
 			}
 		}
 		d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries + 1,
-			Supplement: t.Supplement, Tried: tried})
+			Supplement: t.Supplement, SupplementReason: t.SupplementReason, Tried: tried})
 	default: // exited, timeout, turn_ended
 		if !t.Supplement {
-			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner, Supplement: true, Tried: t.Tried})
+			d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: t.Executor, Role: t.Role, Runner: t.Runner,
+				Supplement: true, SupplementReason: clip(sig.Detail["error"], supplementReasonRunes), Tried: t.Tried})
 			return
 		}
 		d.handBack(domain.AskFlowNoReport, map[string]string{"turn": t.ID})
@@ -597,7 +598,7 @@ func (d *decider) capacityEnded(t *Turn, retryAfterRaw string) {
 			}
 		}
 		d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries,
-			Supplement: t.Supplement, Tried: tried})
+			Supplement: t.Supplement, SupplementReason: t.SupplementReason, Tried: tried})
 		return
 	}
 	limit := st.CapacitySince.Add(CapacityMaxWait)
@@ -689,7 +690,7 @@ func (d *decider) switchExecutor(sig Signal) {
 		return
 	}
 	d.startTurn(Turn{No: t.No, Gen: st.Gen, Step: t.Step, Executor: next, Role: t.Role, Runner: t.Runner, Retries: t.Retries,
-		Supplement: t.Supplement, Tried: tried, Cause: CauseSwitched})
+		Supplement: t.Supplement, SupplementReason: t.SupplementReason, Tried: tried, Cause: CauseSwitched})
 }
 
 // answered continues per the owner's answer to the flow's question (A11).

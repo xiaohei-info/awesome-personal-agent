@@ -303,6 +303,9 @@ func (s *Service) signal(tx *store.Tx, e domain.Event, memo map[string]string) (
 		if ra := retryAfterOf(e); ra != "" {
 			detail["retry_after"] = ra
 		}
+		if reason := runErrorOf(e); reason != "" {
+			detail["error"] = reason
+		}
 		sig.Kind, sig.Ref, sig.Detail = SigRunEnded, it.ID, detail
 		return ts.Flow, sig, ts.Flow != "", nil
 	case domain.EvDelegationReported:
@@ -515,6 +518,20 @@ func retryAfterOf(e domain.Event) string {
 		return ""
 	}
 	return p.Fault.Params["retry_after"]
+}
+
+// runErrorOf extracts the failure or refusal detail recorded on run.finished (e.g. why flow.report refused a result).
+func runErrorOf(e domain.Event) string {
+	if e.Type == domain.EvRunStopped {
+		return ""
+	}
+	var p struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(e.Payload, &p) != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Error)
 }
 
 // transient are run faults worth another try: the run started and then exited non-zero, was killed, lost or cut off.

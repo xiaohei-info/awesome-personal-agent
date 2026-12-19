@@ -496,7 +496,7 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	}
 	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in ResultSchema
 		start.RemotePrompt, start.ReportSchema = remote+"\n"+wrapBrief(brief), ResultSchema
-		if len(briefDoc.focus) > 0 {
+		if briefDoc.hasRemoteFiles() {
 			start.RemoteFiles = briefDoc.remoteFiles()
 			start.RemotePromptFor = func(runDir string) string { return remote + "\n" + wrapBrief(briefDoc.remote(runDir)) }
 		}
