@@ -674,7 +674,7 @@ def selftest():
             globals()['config'] = lambda: {'remote_cwd': {'h1:6767': '/srv/h1', 'h2': '/srv/h2'}}
             assert workdir('h1:6767', [], {}) == '/srv/h1'
             assert workdir('h2:6767', [], {}) == '/srv/h2'
-            assert workdir('h3:6767', [], {}, home=lambda a: f'/home/{a}') == '/home/h3'
+            assert workdir('h3:6767', [], {}, home=lambda a: f'/srv/{a}') == '/srv/h3'
             assert workdir(None, [], {}) is None
             try:
                 workdir('h3:6767', [], {}, home=lambda a: (_ for _ in ()).throw(PrepFailed('no home')))
@@ -859,11 +859,11 @@ def selftest_workspace():
     cfg = CONFIG
     with tempfile.TemporaryDirectory() as d:  # remote_cwd comes from the config file; a host it does not list falls back to its remote home
         globals()['CONFIG'] = os.path.join(d, 'config.json')
-        assert workdir('far:1', [], {}, none, home=lambda a: f'/home/{a}') == '/home/far'
+        assert workdir('far:1', [], {}, none, home=lambda a: f'/srv/{a}') == '/srv/far'
         with open(CONFIG, 'w') as f:
             json.dump({'remote_cwd': {'far:1': '/srv/far'}}, f)
         assert workdir('far:1', [], {}, none, home=lambda a: f'/home/{a}') == '/srv/far'
-        assert workdir('near:1', [], {}, none, home=lambda a: f'/home/{a}') == '/home/near'
+        assert workdir('near:1', [], {}, none, home=lambda a: f'/srv/{a}') == '/srv/near'
         with open(CONFIG, 'w') as f:  # a settings file that cannot be parsed is an error, not "no settings"
             f.write('{"remote_cwd": ')
         try:
