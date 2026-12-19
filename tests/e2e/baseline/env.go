@@ -68,6 +68,7 @@ type Env struct {
 	proc     *Proc
 	srvDone  chan struct{}
 	logs     *syncBuf
+	authMu   sync.RWMutex
 	session  string // Web 会话 cookie 值
 	csrf     string
 	ownerURL string // OwnerApa 的本机转发层
@@ -337,8 +338,9 @@ func (e *Env) OwnerApa(stdin string, args ...string) Result {
 			direct(r)
 			r.Host = target.Host
 			r.Header.Del("Authorization")
-			r.Header.Set("Cookie", "apa_session="+e.session)
-			r.Header.Set("X-CSRF-Token", e.csrf)
+			sess, csrf := e.webAuth()
+			r.Header.Set("Cookie", "apa_session="+sess)
+			r.Header.Set("X-CSRF-Token", csrf)
 		}
 		srv := httptest.NewServer(p)
 		e.T.Cleanup(srv.Close)
@@ -506,9 +508,15 @@ func (e *Env) StopKernel() {
 	e.srv = nil
 }
 
+func (e *Env) webAuth() (session, csrf string) {
+	e.authMu.RLock()
+	defer e.authMu.RUnlock()
+	return e.session, e.csrf
+}
+
 func (e *Env) do(method, path, body string, hdr map[string]string) Resp {
 	e.T.Helper()
-	r, err := e.tryDo(method, path, body, hdr)
+	r, err := e.doHTTP(method, path, body, hdr, true)
 	if err != nil {
 		e.fatal("%s %s: %v", method, path, err)
 	}
@@ -516,6 +524,10 @@ func (e *Env) do(method, path, body string, hdr map[string]string) Resp {
 }
 
 func (e *Env) tryDo(method, path, body string, hdr map[string]string) (Resp, error) {
+	return e.doHTTP(method, path, body, hdr, false)
+}
+
+func (e *Env) doHTTP(method, path, body string, hdr map[string]string, captureSession bool) (Resp, error) {
 	req, err := http.NewRequest(method, e.URL+path, strings.NewReader(body))
 	if err != nil {
 		return Resp{}, err
@@ -532,10 +544,21 @@ func (e *Env) tryDo(method, path, body string, hdr map[string]string) (Resp, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
-	if cs := resp.Cookies(); len(cs) > 0 {
-		for _, c := range cs {
-			if c.Name == "apa_session" {
-				e.session = c.Value
+	if captureSession {
+		if cs := resp.Cookies(); len(cs) > 0 {
+			for _, c := range cs {
+				if c.Name == "apa_session" {
+					var out struct {
+						CSRF string `json:"csrf_token"`
+					}
+					_ = json.Unmarshal(b, &out)
+					e.authMu.Lock()
+					e.session = c.Value
+					if out.CSRF != "" {
+						e.csrf = out.CSRF
+					}
+					e.authMu.Unlock()
+				}
 			}
 		}
 	}
@@ -545,7 +568,8 @@ func (e *Env) tryDo(method, path, body string, hdr map[string]string) (Resp, err
 // TryWeb is an owner request on the Web (session cookie and CSRF, plus hdr) that returns a transport error instead of
 // failing the test: the kernel may be gone (the crash drill). Safe from any goroutine.
 func (e *Env) TryWeb(method, path, body string, hdr map[string]string) (Resp, error) {
-	h := map[string]string{"Cookie": "apa_session=" + e.session, "X-CSRF-Token": e.csrf}
+	sess, csrf := e.webAuth()
+	h := map[string]string{"Cookie": "apa_session=" + sess, "X-CSRF-Token": csrf}
 	for k, v := range hdr {
 		h[k] = v
 	}
@@ -570,10 +594,10 @@ func (e *Env) webLogin() {
 	var out struct {
 		CSRF string `json:"csrf_token"`
 	}
-	if r.Code != 200 || json.Unmarshal([]byte(r.Body), &out) != nil || out.CSRF == "" || e.session == "" {
+	sess, csrf := e.webAuth()
+	if r.Code != 200 || json.Unmarshal([]byte(r.Body), &out) != nil || out.CSRF == "" || sess == "" || csrf == "" {
 		e.fatal("Web 登录失败: %d %s", r.Code, r.Body)
 	}
-	e.csrf = out.CSRF
 }
 
 // Reauth 再输一次口令（POST /v1/auth/reauth）：3b 动作要求会话刚验过口令，测试时钟推进后用它续上，与页面的弹框同一路由。
@@ -587,21 +611,22 @@ func (e *Env) Reauth() {
 // WebRaw 发一次 Web 请求；session 为 true 时带会话 Cookie 与 CSRF 头（本人在 Web 上操作）。
 func (e *Env) WebRaw(method, path, body string, session bool) Resp {
 	e.T.Helper()
-	hdr := map[string]string{}
-	if session {
-		hdr["Cookie"] = "apa_session=" + e.session
-		hdr["X-CSRF-Token"] = e.csrf
+	if !session {
+		r, err := e.doHTTP(method, path, body, nil, false)
+		if err != nil {
+			e.fatal("%s %s: %v", method, path, err)
+		}
+		return r
 	}
-	saved := e.session
+	sess, csrf := e.webAuth()
+	hdr := map[string]string{"Cookie": "apa_session=" + sess, "X-CSRF-Token": csrf}
 	r := e.do(method, path, body, hdr)
 	// 与页面一致：3b 动作遇到"须再输口令"就再输一次口令后重试一次。
-	if session && r.Code == 403 && strings.Contains(r.Body, `"`+reauthRequired+`"`) && path != "/v1/auth/reauth" {
+	if r.Code == 403 && strings.Contains(r.Body, `"`+reauthRequired+`"`) && path != "/v1/auth/reauth" {
 		e.Reauth()
-		hdr["Cookie"], hdr["X-CSRF-Token"] = "apa_session="+e.session, e.csrf
+		sess, csrf = e.webAuth()
+		hdr["Cookie"], hdr["X-CSRF-Token"] = "apa_session="+sess, csrf
 		r = e.do(method, path, body, hdr)
-	}
-	if !session {
-		e.session = saved // 未登录的探测请求不改变已有会话
 	}
 	return r
 }
@@ -612,7 +637,8 @@ func (e *Env) Web(method, path, body string) Resp { return e.WebRaw(method, path
 // WebWith 同 Web，另带请求头（如页面发批量时带的 Idempotency-Key）。
 func (e *Env) WebWith(method, path, body string, extra map[string]string) Resp {
 	e.T.Helper()
-	hdr := map[string]string{"Cookie": "apa_session=" + e.session, "X-CSRF-Token": e.csrf}
+	sess, csrf := e.webAuth()
+	hdr := map[string]string{"Cookie": "apa_session=" + sess, "X-CSRF-Token": csrf}
 	for k, v := range extra {
 		hdr[k] = v
 	}
