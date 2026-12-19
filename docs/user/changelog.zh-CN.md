@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **Flow 2.0 评审锚点校验、补交回合拒收原因透传与跨机完整计划草稿（v0.4.3）。** 普通评审问题现可独立附带 1–10 条单行 `anchors` 定位而不再要求填 `upstream`；上一回合结果被内核拒收或缺失时，补交回合的回合说明会自动携带具体拒收原因方便对症修正；跨机评审超长计划草稿（超过回合说明篇幅）时，完整计划 JSON 会随行写入 `materials/plan-draft.json` 并在提示词中给出路径，避免漏审截断单元。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.3 一节。
+
 - **Flow 2.0 跨机回合参考材料完整下发与产物回报修复（v0.4.2）。** 跨机剧本回合（远端无 `apa` CLI 与密钥）不再把 `focus_materials` 截断为 15 行/1500 字，改为把参考材料全文写入随行文件并由 `paseo-apa` 经单次 SSH 同步到远端可读路径（支持 200KB+ 大设计稿、不占命令行参数长度、不误提示敲 `apa`），同时修复 `paseo-apa` 对 Flow 回合结果 JSON 的提取并优化流程树执行者查询性能。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.2 一节。
 
 - **Flow 2.0 启动体验完善与远端工作目录安全回退（v0.4.1）。** `apa flow start --role` 现已支持多执行者池（逗号分隔或重复传参）以及顺手绑定 `expand`/`subflow` 子剧本角色（如启动 `doc-plan` 时一并绑定 `unit-delivery` 角色），`apa flow start --help` 补齐 `--playbook` 与池语法，预算参数超限报错明确提示合法区间 `[min, max]`；`paseo-apa` 在漏配 `remote_cwd` 时通过 `ssh <host> pwd` 安全回退到远端家目录（探测失败则明确报错），不再把本机路径传给远端。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.1 一节。
