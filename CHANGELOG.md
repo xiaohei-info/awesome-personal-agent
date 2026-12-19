@@ -2,6 +2,17 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.3
+
+Compared with 0.4.2:
+
+### Changes
+
+- **Flow 2.0 plain finding anchors, supplementary turn refusal pass-through, and cross-host full plan drafts (#759).**
+  - `flow.report` (`CheckResult`) now accepts 1–10 valid single-line `anchors` on plain findings (without `upstream`) as location references while keeping `upstream` defects strictly requiring both `upstream` and 1–10 `anchors`.
+  - When a turn run ends without a valid result (including kernel refusal by `flow.report`), the error recorded on `run.finished` is now passed into the supplementary turn brief (`supplement_reason`) so the executor knows what to fix instead of repeating the same error.
+  - Cross-host turns with an unmaterialized plan draft (e.g. `plan_review` over large multi-unit plans truncated past `draftBudget`) now receive the full plan JSON as a companion file under `runDir/materials/plan-draft.json` and its readable path in the prompt.
+
 ## 0.4.2
 
 Compared with 0.4.1:

@@ -8,6 +8,8 @@ The first public release. Compared with 0.1.1 it covers language (English by def
 
 ### Latest changes
 
+- **Flow 2.0 finding anchors, supplementary turn refusal reasons, and cross-host full plan drafts (v0.4.3).** Plain review findings may now include 1–10 single-line `anchors` without naming an `upstream` unit; supplementary turns now carry the kernel's refusal or missing-result reason from the previous run so executors can fix the exact issue; and cross-host turns reviewing large unmaterialized plan drafts now receive the complete plan JSON in `materials/plan-draft.json` alongside the prompt. No schema change; see the 0.4.3 section of `CHANGELOG.md`.
+
 - **Cross-host `focus_materials` delivery and Flow performance polish (v0.4.2).** Cross-host playbook turns now receive full `focus_materials` documents (including 200KB+ design docs) as companion files synced to the remote host instead of 1500-character excerpts, without requiring the `apa` CLI or credentials on remote machines, and `paseo-apa` cleanly extracts Flow turn JSON results on reconnect/await. Also speeds up Flow tree actor queries. No schema change; see the 0.4.2 section of `CHANGELOG.md`.
 
 - **Flow 2.0 start polish and remote working-directory fallback (v0.4.1).** `apa flow start --role` now accepts multi-executor pools (comma-separated or repeated flags) and child-playbook roles (such as `unit-delivery` roles when starting `doc-plan`), `apa flow start --help` lists `--playbook`, out-of-range budget errors show the allowed `[min, max]` bounds, and `paseo-apa` safely falls back to the remote home directory (or fails fast) when `remote_cwd` is omitted instead of sending this machine's path. No schema change; see the 0.4.1 section of `CHANGELOG.md`.
