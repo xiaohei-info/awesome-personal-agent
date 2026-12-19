@@ -68,17 +68,46 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 	out := make([]UnitFact, 0, len(us))
 	at := make(map[string]int, len(us)) // item id -> index in out
 	for _, it := range us {
-		spec, ok := unitSpecOf(it)
-		if !ok {
+		if it.Kind != domain.KindFlowUnit || len(bytes.TrimSpace(it.Spec)) == 0 {
 			continue
 		}
-		state, parked := unitState(it, spec)
+		var w struct {
+			Unit *UnitSpec `json:"unit"`
+			Flow *struct {
+				Driver string `json:"driver"`
+				State  struct {
+					Wait *WaitState `json:"wait"`
+				} `json:"state"`
+			} `json:"flow"`
+		}
+		if json.Unmarshal(it.Spec, &w) != nil || w.Unit == nil {
+			continue
+		}
+		spec := *w.Unit
+		var state string
+		var parked bool
+		var wait *WaitState
+		switch {
+		case it.Phase == domain.PhaseDone:
+			state = UnitDone
+		case it.Phase == domain.PhaseDropped && spec.Dropped == DroppedUpstream:
+			state = UnitSkipped
+		case it.Phase == domain.PhaseDropped:
+			state = UnitDropped
+		case w.Flow == nil || w.Flow.Driver == "":
+			state = UnitPending
+		default:
+			state = UnitRunning
+			if w.Flow.State.Wait != nil && w.Flow.State.Wait.Kind == WaitUpstream {
+				parked, wait = true, w.Flow.State.Wait
+			}
+		}
 		at[it.ID] = len(out)
 		u := UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
 			Weight: spec.Weight, Repo: spec.Repo, Inputs: spec.Inputs, Outputs: spec.Outputs, Scope: spec.Scope, Claims: spec.Claims, FixOf: spec.FixOf,
 			Satisfies: spec.Satisfies, FixFor: spec.FixFor}
-		if w := parkedOn(it); parked && w != nil {
-			u.Report, u.Defects = w.Report, w.Defects
+		if wait != nil {
+			u.Report, u.Defects = wait.Report, wait.Defects
 		}
 		out = append(out, u)
 	}
@@ -161,10 +190,22 @@ func (s *Service) storeDelta(p *PlanDelta) error {
 	return nil
 }
 
-// unitIndex maps the unit ids of a flow's plan to their items, read once per step when a unit is started or skipped.
+// unitIndex maps the unit ids of a flow's plan to their items, seeded from facts.Units when already loaded in the same
+// transaction so starting or skipping a unit does not scan all plan units a second time.
 type unitIndex struct {
 	flow string
 	ids  map[string]string
+}
+
+func newUnitIndex(flow string, facts []UnitFact) *unitIndex {
+	x := &unitIndex{flow: flow}
+	if len(facts) > 0 {
+		x.ids = make(map[string]string, len(facts))
+		for _, u := range facts {
+			x.ids[u.ID] = u.Item
+		}
+	}
+	return x
 }
 
 func (x *unitIndex) load(tx *store.Tx) error {

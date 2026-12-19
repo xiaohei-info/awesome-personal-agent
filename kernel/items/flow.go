@@ -63,6 +63,13 @@ func TurnsOf(tx *store.Tx, flow string) ([]domain.Item, error) {
 	return query(tx, unitsOfWhere, flow, domain.RelParent, domain.KindFlowTurn)
 }
 
+const childrenOfTwoKindsWhere = `WHERE id IN (SELECT from_id FROM item_relations WHERE to_id = ? AND type = ?) AND kind IN (?, ?) ORDER BY id`
+
+// ChildrenOfKinds returns the direct children of parent whose kind is a or b, ordered by id.
+func ChildrenOfKinds(tx *store.Tx, parent string, a, b domain.Kind) ([]domain.Item, error) {
+	return query(tx, childrenOfTwoKindsWhere, parent, domain.RelParent, a, b)
+}
+
 const unitEdgesSQL = `SELECT b.from_id, b.to_id FROM item_relations p JOIN item_relations b INDEXED BY item_relations_to ON b.to_id = p.from_id AND b.type = ?
 	WHERE p.to_id = ? AND p.type = ?`
 
