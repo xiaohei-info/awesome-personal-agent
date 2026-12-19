@@ -28,7 +28,7 @@ The playbooks name roles; a project maps each role to executors. Besides the rol
    Each action (CI check, local check, merge) is its own declaration with a fixed command. Confirm each one on the Web under Settings › Agents; the command is shown in full when you confirm.
 2. On the project page, add the executors (for example `verify-ci` and `merge-git`) to the project's allowed executors.
 3. In the project's automatic progression, map `verifier` to the CI or local check executor and `integrator` to the merge executor. "Fill from preset" can prefill the role pools from the pack; it writes a pending draft that you confirm.
-4. If merges should happen without asking you each time, open "Decide for me" on the merge Agent's permission card (it can be limited to projects). Otherwise every push and merge is asked.
+4. If pushes and merges should happen without asking you each time, two things must both hold: your autonomy policy (*Settings › Autonomy policy*, or the project's override) sets the rows `push_branch` and `merge_own` to automatic (a new install starts at *Ask me first*, which asks for both), and the permission card of the Agent whose executor does the step has "Decide for me" open (it can be limited to projects). In `unit-delivery` the `implement` and `fix` steps push as the `implementer`, `integrate` pushes as the `integrator`, and the final `merge` merges as the `integrator`, so each of those executors' cards counts. Otherwise every push and merge is asked.
 
 Optionally, prefix your LLM executors' declarations with the `apa-verify worktree` wrapper so every unit works in its own worktree and branch `apa/<item>` instead of the project's checkout; the plugin README shows the prefix.
 
@@ -72,14 +72,14 @@ A plan only grows or shrinks by revisions; done units never change. You can revi
 apa flow amend <flow> --base-rev <n> --hold <unit> --add-dep <upstream>:<downstream> --reason "wait for the schema change"
 ```
 
-Your revisions apply at once. When an Agent's revision changes the scope (anything besides fixing a reported defect), it does not apply: you get a **plan change** question with the operations and a link to the full delta, and you choose Apply or Do not apply. Fix-only revisions apply automatically within the fix budgets.
+Revisions you submit from the Plan tab on the Web apply at once. `apa flow amend` uses an API key rather than your Web login, so a scope-changing revision from the CLI is handled like an Agent's: it is asked of you as a plan change question, which you answer on the Web. When an Agent's revision changes the scope (anything besides fixing a reported defect), it does not apply: you get a **plan change** question with the operations and a link to the full delta, and you choose Apply or Do not apply. Fix-only revisions apply automatically within the fix budgets.
 
 ## What you are asked
 
 - **Confirm the plan** after the plan review (`design-plan`, `doc-plan`): the confirm step asks you to start on the plan or send it back, unless your autonomy policy settles accepting proposals (row `owner.accept.proposal`).
 - **Plan changes** that alter the scope, as above.
-- **Merges and pushes**, unless the merge executor's card has "Decide for me" open.
-- **Hand-backs**: the fix budget is used up (raise it with `apa flow budget <flow> --add-fixes <n>`, or on the Web), the same defect came back after a fix (not converging), a fix unit itself reported an upstream defect (fixes are not chained), no executor can play a role without breaking separation of duties, or a turn kept failing.
+- **Pushes and merges**, unless your autonomy policy sets `push_branch` and `merge_own` to automatic *and* the card of the Agent doing the step has "Decide for me" open (see step 4 of the setup above).
+- **Hand-backs**: the fix budget is used up (raising it is person-only: only a Web login session can add to it, through `POST /flows/{id}/budget` with `add_fixes` or `add_fixes_per_unit`, and the flow page itself offers only *+5 turns*; `apa flow budget` uses an API key and is refused with exit code 20, `person_only`; to avoid it, start the flow with higher budgets, `--budget max_fixes=<n>` and `--budget max_fixes_per_unit=<n>`), the same defect came back after a fix (not converging), a fix unit itself reported an upstream defect (fixes are not chained), no executor can play a role without breaking separation of duties, or a turn kept failing.
 
 ## Defects found upstream
 
