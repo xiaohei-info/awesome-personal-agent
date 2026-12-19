@@ -979,9 +979,9 @@ def selftest_workspace():
             with tarfile.open(fileobj=io.BytesIO(payload), mode='r') as tf:
                 seen['members'] = sorted(tf.getnames())
                 seen['mat'] = tf.extractfile('materials/mat_1.md').read().decode('utf-8')
-            return 0, '/home/remote/.apa/runs/run_1\n', ''
+            return 0, '/home/u/.apa/runs/run_1\n', ''
         rdir, entries = sync_run_files('far', rd, 'run_1', fake_ssh)
-        assert rdir == '/home/remote/.apa/runs/run_1' and entries == ('guideline.md', 'materials')
+        assert rdir == '/home/u/.apa/runs/run_1' and entries == ('guideline.md', 'materials')
         assert seen['members'] == ['guideline.md', 'materials/mat_1.md'] and seen['mat'] == 'DESIGN-BODY'
         assert '-mtime +7' in seen['cmd']
         rewritten = rewrite_remote_paths(
@@ -989,8 +989,8 @@ def selftest_workspace():
              f'read {os.path.join(rd, "materials", "mat_1.md")} and {os.path.join(rd, "guideline.md")}'],
             rd, rdir, entries)
         assert rewritten[2] == os.path.join(rd, 'report-schema.json')  # local schema path untouched
-        assert '/home/remote/.apa/runs/run_1/materials/mat_1.md' in rewritten[3]
-        assert '/home/remote/.apa/runs/run_1/guideline.md' in rewritten[3]
+        assert '/home/u/.apa/runs/run_1/materials/mat_1.md' in rewritten[3]
+        assert '/home/u/.apa/runs/run_1/guideline.md' in rewritten[3]
         try:
             sync_run_files('far', rd, 'run_1', lambda a, c, p: (255, '', 'ssh: connect failed'))
             raise AssertionError('ssh 255 must raise Unreachable')
