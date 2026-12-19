@@ -189,18 +189,25 @@ func flagsFor(cmd string) (*flag.FlagSet, *opts, error) {
 
 // Input is turn-input.json v1 (blueprint §4.3); only the fields this plugin reads.
 type Input struct {
-	V           int                    `json:"v"`
-	Flow        string                 `json:"flow"`
-	Item        string                 `json:"item"`
-	Step        string                 `json:"step"`
-	Deadline    *time.Time             `json:"deadline"`
-	Repo        string                 `json:"repo"`
-	Checkout    string                 `json:"checkout"`
-	BaseBranch  string                 `json:"base_branch"`
-	Integration string                 `json:"integration"`
-	Repos       []string               `json:"repos"`
-	Unit        *struct{ Repo string } `json:"unit"`
-	Results     map[string]PrevResult  `json:"results"`
+	V           int                   `json:"v"`
+	Flow        string                `json:"flow"`
+	Item        string                `json:"item"`
+	Step        string                `json:"step"`
+	Deadline    *time.Time            `json:"deadline"`
+	Repo        string                `json:"repo"`
+	Checkout    string                `json:"checkout"`
+	BaseBranch  string                `json:"base_branch"`
+	Integration string                `json:"integration"`
+	Repos       []string              `json:"repos"`
+	Unit        *InputUnit            `json:"unit"`
+	Results     map[string]PrevResult `json:"results"`
+}
+
+// InputUnit is the unit a unit turn delivers. Scope holds the unit's hierarchical scope keys ('/'-separated path
+// prefixes, no wildcards); when present, run checks that the work branch changes nothing outside them.
+type InputUnit struct {
+	Repo  string   `json:"repo"`
+	Scope []string `json:"scope"`
 }
 
 // PrevResult is the latest result of a step in this generation, as the kernel copies it into the turn input.

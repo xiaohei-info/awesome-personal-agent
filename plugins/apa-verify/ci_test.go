@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -49,9 +52,9 @@ func (p *platform) serve(t *testing.T) string {
 		case path == "/repos/o/r/branches/apa/itm_root-integration":
 			v = map[string]any{"protection": map[string]any{"required_status_checks": map[string]any{"contexts": p.required}}}
 		case path == "/repos/o/r/commits/"+head+"/check-runs":
-			v = map[string]any{"check_runs": p.runs}
+			v = map[string]any{"check_runs": page(r, p.runs), "total_count": len(p.runs)}
 		case path == "/repos/o/r/commits/"+head+"/status":
-			v = map[string]any{"statuses": p.statuses}
+			v = map[string]any{"statuses": page(r, p.statuses), "total_count": len(p.statuses)}
 		case path == "/repos/o/r/pulls":
 			if q := r.URL.Query(); q.Get("head") != "o:apa/itm_u" || q.Get("base") != "apa/itm_root-integration" {
 				t.Errorf("pull query %v", q)
@@ -76,6 +79,15 @@ func (p *platform) serve(t *testing.T) string {
 	tokenFor = func(string) string { return "tok" }
 	t.Cleanup(func() { tokenFor = func(string) string { return "" } })
 	return srv.URL
+}
+
+// page answers one page of a list as the API does: per_page entries (30 when not asked) of page (1 when not asked).
+func page(r *http.Request, all []map[string]any) []map[string]any {
+	size, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	n, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, n = cmp.Or(size, 30), cmp.Or(n, 1)
+	lo, hi := min((n-1)*size, len(all)), min(n*size, len(all))
+	return append([]map[string]any{}, all[lo:hi]...)
 }
 
 func checkRun(name, status, conclusion, title string) map[string]any {
@@ -128,6 +140,30 @@ func TestCIPassFailAndPending(t *testing.T) {
 	r = ciRun(t, api).last(t)
 	if r.Conclusion != "wait" || r.Wait == nil || r.Progress.Progressed {
 		t.Fatalf("pending: %+v", r)
+	}
+}
+
+// A failing check or status beyond the first page still fails CI.
+func TestCIReadsEveryPage(t *testing.T) {
+	isolate(t)
+	p := &platform{headAt: time.Now()}
+	api := p.serve(t)
+	for i := range 2*perPage + 5 {
+		p.runs = append(p.runs, checkRun(fmt.Sprintf("job-%03d", i), "completed", "success", ""))
+		p.statuses = append(p.statuses, map[string]any{"context": fmt.Sprintf("status-%03d", i), "state": "success"})
+	}
+	if r := ciRun(t, api).last(t); r.Conclusion != "advance" {
+		t.Fatalf("all pass: %+v", r)
+	}
+	p.runs[2*perPage+3] = checkRun("job-late", "completed", "failure", "boom")
+	r := ciRun(t, api).last(t)
+	if r.Conclusion != "again" || !strings.Contains(r.Findings[0].Evidence, "job-late: boom") {
+		t.Fatalf("a failing check run on page 3: %+v", r)
+	}
+	p.runs[2*perPage+3] = checkRun("job-late", "completed", "success", "")
+	p.statuses[perPage+1] = map[string]any{"context": "status-late", "state": "failure", "description": "red"}
+	if r := ciRun(t, api).last(t); r.Conclusion != "again" || !strings.Contains(r.Findings[0].Evidence, "status-late: red") {
+		t.Fatalf("a failing status on page 2: %+v", r)
 	}
 }
 

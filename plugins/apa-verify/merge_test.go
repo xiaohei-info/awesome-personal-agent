@@ -116,7 +116,7 @@ func TestMergeConflictIsNotResolved(t *testing.T) {
 	before := sh(t, origin, "rev-parse", integ)
 	for _, strategy := range []string{"merge", "squash"} {
 		r := mergeRun(t, unitTurn(origin), "--strategy", strategy).last(t)
-		if r.Conclusion != "again" || len(r.Findings) != 1 || r.Findings[0].ID != "conflict:"+signature("conflict", []string{"README"}, "") ||
+		if r.Conclusion != "again" || len(r.Findings) != 1 || r.Findings[0].ID != conflictID([]string{"README"}, before) ||
 			!strings.Contains(r.Findings[0].Evidence, "README") || !r.Progress.Progressed {
 			t.Fatalf("%s conflict: %+v", strategy, r)
 		}
@@ -129,6 +129,29 @@ func TestMergeConflictIsNotResolved(t *testing.T) {
 		t.Fatal("a conflict pushed something")
 	}
 	noTmpLeft(t)
+
+	// the same hot file conflicting again once the integration branch moved is a new conflict, not a recurrence
+	commit(t, clone, "other.txt", "another unit\n", "another unit lands")
+	sh(t, clone, "push", "-q", "origin", integ)
+	moved := sh(t, origin, "rev-parse", integ)
+	r = mergeRun(t, unitTurn(origin)).last(t)
+	if r.Conclusion != "again" || r.Findings[0].ID != conflictID([]string{"README"}, moved) || r.Findings[0].ID == conflictID([]string{"README"}, before) {
+		t.Fatalf("conflict on a new integration base: %+v", r)
+	}
+}
+
+func TestMergeCreatesTheMissingIntegrationBranch(t *testing.T) {
+	isolate(t)
+	origin, clone := newRepo(t)
+	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+	unitHead := commit(t, clone, "u.txt", "u\n", "unit")
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u") // the first unit of the flow: no integration branch yet
+	r := mergeRun(t, unitTurn(origin)).last(t)
+	if r.Conclusion != "advance" || !strings.Contains(r.Verification, "@"+unitHead) {
+		t.Fatalf("merge into a created integration branch: %+v", r)
+	}
+	sh(t, origin, "merge-base", "--is-ancestor", "main", integ)
+	sh(t, origin, "merge-base", "--is-ancestor", unitHead, integ)
 }
 
 func TestMergeNonFastForwardRetry(t *testing.T) {
@@ -293,7 +316,7 @@ func TestMergeViaPullRequestReusesPendsAndConflicts(t *testing.T) {
 	sh(t, clone, "push", "-q", "origin", "other:main")
 	h.state, h.mergeable, h.calls = "DIRTY", "CONFLICTING", nil
 	r := mergeRun(t, in, "--flow-via", "pr").last(t)
-	if r.Conclusion != "again" || r.Findings[0].ID != "conflict:"+signature("conflict", []string{"README"}, "") || slices.Contains(h.calls, "pr merge") {
+	if r.Conclusion != "again" || r.Findings[0].ID != conflictID([]string{"README"}, sh(t, h.origin, "rev-parse", "main")) || slices.Contains(h.calls, "pr merge") {
 		t.Fatalf("conflict: %+v", r)
 	}
 	noTmpLeft(t)

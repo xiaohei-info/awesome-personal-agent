@@ -106,6 +106,26 @@ func (h hostAPI) get(path string, v any) (found bool, err error) {
 	}
 }
 
+const (
+	perPage  = 100 // the API's largest page
+	maxPages = 50  // 5000 entries per commit: a bound against a platform that never returns a short page
+)
+
+// pages reads every page of the list at path: page decodes one page with get and returns how many entries it held;
+// a page shorter than perPage is the last. A missing list is an empty one.
+func (h hostAPI) pages(path string, page func(get func(any) error) (int, error)) error {
+	for n := 1; n <= maxPages; n++ {
+		got, err := page(func(v any) error {
+			_, err := h.get(fmt.Sprintf("%s?per_page=%d&page=%d", path, perPage, n), v)
+			return err
+		})
+		if err != nil || got < perPage {
+			return err
+		}
+	}
+	return usageErr("GET %s: more than %d pages", path, maxPages)
+}
+
 func retryAfter(h http.Header) int {
 	if s, err := strconv.Atoi(h.Get("Retry-After")); err == nil && s > 0 {
 		return s
@@ -217,47 +237,58 @@ func readCI(h hostAPI, r remote, branch, base string, required *[]string, requir
 		}
 		*required = append([]string{}, bb.Protection.RequiredStatusChecks.Contexts...)
 	}
-	var runs struct {
-		CheckRuns []struct {
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			HTMLURL    string `json:"html_url"`
-			Output     struct {
-				Title   string `json:"title"`
-				Summary string `json:"summary"`
-			} `json:"output"`
-		} `json:"check_runs"`
-	}
-	// shortcut: reads the first 100 check runs only; page when a repository reports more checks per commit.
-	if _, err := h.get(repo+"/commits/"+st.head+"/check-runs?per_page=100", &runs); err != nil {
-		return st, err
-	}
 	st.firstErr = map[string]string{}
-	for _, c := range runs.CheckRuns {
-		s := checkRunState(c.Status, c.Conclusion)
-		st.checks = append(st.checks, Check{Name: c.Name, State: s, Head: st.head, Note: c.HTMLURL})
-		if s == "fail" {
-			st.firstErr[c.Name] = firstLine(c.Output.Title + "\n" + c.Output.Summary)
+	err = h.pages(repo+"/commits/"+st.head+"/check-runs", func(get func(any) error) (int, error) {
+		var runs struct {
+			CheckRuns []struct {
+				Name       string `json:"name"`
+				Status     string `json:"status"`
+				Conclusion string `json:"conclusion"`
+				HTMLURL    string `json:"html_url"`
+				Output     struct {
+					Title   string `json:"title"`
+					Summary string `json:"summary"`
+				} `json:"output"`
+			} `json:"check_runs"`
 		}
-	}
-	var combined struct {
-		Statuses []struct {
-			Context     string `json:"context"`
-			State       string `json:"state"`
-			Description string `json:"description"`
-			TargetURL   string `json:"target_url"`
-		} `json:"statuses"`
-	}
-	if _, err := h.get(repo+"/commits/"+st.head+"/status", &combined); err != nil {
+		if err := get(&runs); err != nil {
+			return 0, err
+		}
+		for _, c := range runs.CheckRuns {
+			s := checkRunState(c.Status, c.Conclusion)
+			st.checks = append(st.checks, Check{Name: c.Name, State: s, Head: st.head, Note: c.HTMLURL})
+			if s == "fail" {
+				st.firstErr[c.Name] = firstLine(c.Output.Title + "\n" + c.Output.Summary)
+			}
+		}
+		return len(runs.CheckRuns), nil
+	})
+	if err != nil {
 		return st, err
 	}
-	for _, s := range combined.Statuses {
-		state := statusState(s.State)
-		st.checks = append(st.checks, Check{Name: s.Context, State: state, Head: st.head, Note: s.TargetURL})
-		if state == "fail" {
-			st.firstErr[s.Context] = firstLine(s.Description)
+	err = h.pages(repo+"/commits/"+st.head+"/status", func(get func(any) error) (int, error) {
+		var combined struct {
+			Statuses []struct {
+				Context     string `json:"context"`
+				State       string `json:"state"`
+				Description string `json:"description"`
+				TargetURL   string `json:"target_url"`
+			} `json:"statuses"`
 		}
+		if err := get(&combined); err != nil {
+			return 0, err
+		}
+		for _, s := range combined.Statuses {
+			state := statusState(s.State)
+			st.checks = append(st.checks, Check{Name: s.Context, State: state, Head: st.head, Note: s.TargetURL})
+			if state == "fail" {
+				st.firstErr[s.Context] = firstLine(s.Description)
+			}
+		}
+		return len(combined.Statuses), nil
+	})
+	if err != nil {
+		return st, err
 	}
 	var pulls []struct {
 		Number int `json:"number"`

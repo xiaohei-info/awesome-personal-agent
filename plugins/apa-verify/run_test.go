@@ -11,12 +11,13 @@ import (
 	"testing"
 )
 
-// scriptCase sets up a checkout whose work branch apa/itm_u has one commit beyond main, not pushed.
+// scriptCase sets up a checkout whose work branch apa/itm_u has one commit beyond main, pushed.
 func scriptCase(t *testing.T) (input, head string) {
 	isolate(t)
 	_, clone := newRepo(t)
 	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
 	head = commit(t, clone, "work.txt", "unit work\n", "work")
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
 	sh(t, clone, "checkout", "-q", "main")
 	return writeInput(t, map[string]any{"item": "itm_u", "step": "verify", "checkout": clone}), head
 }
@@ -94,27 +95,89 @@ func TestRunTakesTheNewerOfLocalAndRemote(t *testing.T) {
 	}
 }
 
-func TestRunTakesTheLaterOfDivergedLocalAndRemote(t *testing.T) {
-	for _, remoteLater := range []bool{true, false} {
+// Commit dates never decide: a diverged branch takes the remote even when the local commit claims to be later.
+func TestRunTakesTheRemoteOfDivergedLocalAndRemote(t *testing.T) {
+	for _, localLater := range []bool{true, false} {
 		isolate(t)
 		origin, clone := newRepo(t)
 		other := filepath.Join(t.TempDir(), "other")
 		sh(t, "/", "clone", "-q", origin, other)
 		sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+		t.Setenv("GIT_COMMITTER_DATE", map[bool]string{true: "2099-01-01T00:00:00Z", false: "2000-01-01T00:00:00Z"}[localLater])
+		commit(t, clone, "a.txt", "local\n", "local")
 		t.Setenv("GIT_COMMITTER_DATE", "2026-12-01T10:00:00Z")
-		local := commit(t, clone, "a.txt", "local\n", "local")
-		date := "2026-12-01T09:00:00Z"
-		if remoteLater {
-			date = "2026-12-01T11:00:00Z"
-		}
-		t.Setenv("GIT_COMMITTER_DATE", date)
 		sh(t, other, "checkout", "-q", "-b", "apa/itm_u")
 		remote := commit(t, other, "a.txt", "rebased\n", "rebased") // a fix rebased and force-pushed from another host
 		sh(t, other, "push", "-q", "-f", "origin", "apa/itm_u")
-		want := map[bool]string{true: remote, false: local}[remoteLater]
-		if head, note, err := workHead(clone, "apa/itm_u"); err != nil || head != want || !strings.Contains(note, "diverged") {
-			t.Fatalf("remote later %v: head = %s (%v, %q), want %s", remoteLater, head, err, note, want)
+		if head, note, err := workHead(clone, "apa/itm_u"); err != nil || head != remote || !strings.Contains(note, "diverged") {
+			t.Fatalf("local later %v: head = %s (%v, %q), want the remote %s", localLater, head, err, note, remote)
 		}
+	}
+}
+
+// Work only in the local checkout is never verified: CI and merge read the remote and would not see it.
+func TestRunRefusesUnpushedWork(t *testing.T) {
+	isolate(t)
+	_, clone := newRepo(t)
+	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+	local := commit(t, clone, "work.txt", "unit work\n", "work")
+	input := writeInput(t, map[string]any{"item": "itm_u", "step": "verify", "checkout": clone})
+	r := runHelper(t, "pass", input).last(t)
+	if r.Conclusion != "again" || len(r.Findings) != 1 || r.Findings[0].ID != "unpushed:"+local[:8] {
+		t.Fatalf("never pushed: %+v", r)
+	}
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
+	ahead := commit(t, clone, "more.txt", "more\n", "more")
+	if r := runHelper(t, "pass", input).last(t); r.Conclusion != "again" || r.Findings[0].ID != "unpushed:"+ahead[:8] {
+		t.Fatalf("local ahead of the remote: %+v", r)
+	}
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
+	if r := runHelper(t, "pass", input).last(t); r.Conclusion != "advance" || !strings.HasSuffix(r.Verification, "@"+ahead) {
+		t.Fatalf("pushed: %+v", r)
+	}
+
+	// a repository without an origin remote has nothing to push to: its local branch is verified
+	sh(t, clone, "remote", "remove", "origin")
+	if r := runHelper(t, "pass", input).last(t); r.Conclusion != "advance" || !strings.HasSuffix(r.Verification, "@"+ahead) {
+		t.Fatalf("local-only repository: %+v", r)
+	}
+}
+
+func TestRunChecksTheUnitScope(t *testing.T) {
+	isolate(t)
+	_, clone := newRepo(t)
+	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+	if err := os.MkdirAll(filepath.Join(clone, "svc", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, clone, "svc/api/h.go", "package api\n", "in scope")
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
+	// No integration branch yet: the flow's first unit is verified before any merge creates it (engineering norms M4:
+	// the fixture does not do production's job), so the scope is checked against the default branch it will start from.
+	in := map[string]any{"item": "itm_u", "step": "verify", "checkout": clone, "integration": "apa/itm_root-integration",
+		"unit": map[string]any{"id": "u", "scope": []string{"svc/api", "docs/api.md"}}}
+	if r := runHelper(t, "pass", writeInput(t, in)).last(t); r.Conclusion != "advance" {
+		t.Fatalf("within scope: %+v", r)
+	}
+	commit(t, clone, "README", "touched\n", "out of scope")
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
+	r := runHelper(t, "pass", writeInput(t, in)).last(t)
+	if r.Conclusion != "again" || r.Findings[0].ID != "scope:"+signature("scope", []string{"README"}, "") || !strings.Contains(r.Findings[0].Evidence, "README") {
+		t.Fatalf("outside scope: %+v", r)
+	}
+	delete(in, "unit") // no scope wired: no check
+	if r := runHelper(t, "pass", writeInput(t, in)).last(t); r.Conclusion != "advance" {
+		t.Fatalf("without scope: %+v", r)
+	}
+	// Once the integration branch exists, the scope is checked against it: work merged there is not the unit's.
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u:apa/itm_root-integration")
+	in["unit"] = map[string]any{"id": "u", "scope": []string{"svc/api", "docs/api.md"}}
+	if r := runHelper(t, "pass", writeInput(t, in)).last(t); r.Conclusion != "advance" {
+		t.Fatalf("against the existing integration branch: %+v", r)
+	}
+	in["unit"], in["integration"] = map[string]any{"scope": []string{"svc"}}, "release/missing"
+	if c := runHelper(t, "pass", writeInput(t, in)); c.code != exitUsage {
+		t.Fatalf("scope against a missing base that is not an integration branch cannot be verified: exit %d", c.code)
 	}
 }
 

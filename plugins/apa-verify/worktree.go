@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -26,12 +27,13 @@ import (
 // program in the current working directory unchanged. Otherwise it prepares or reuses
 // <worktrees-dir>/<repo-key>/<item> on branch apa/<item>, holds a per-worktree flock while the program runs, forwards
 // stdio and signals, and returns the child's exact exit code. On every non-empty start it reclaims unlocked worktrees
-// of the same repository that have been idle for over 24 hours or exceed the 32-worktree cap (oldest first).
+// of the same repository that have been idle for over 24 hours or exceed the worktree cap (oldest first), never one
+// holding uncommitted changes, untracked files or commits no other branch has.
 
-const (
-	worktreeMaxIdle  = 24 * time.Hour
-	worktreeMaxCount = 32
-)
+const worktreeMaxIdle = 24 * time.Hour
+
+// worktreeMaxCount is the worktrees kept per repository: room for a flow of many units running at once; tests lower it.
+var worktreeMaxCount = 128
 
 var (
 	reWorktreeItem       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -253,11 +255,15 @@ func tryLockWorktree(repoDir, item string) (unlock func(), locked bool, err erro
 // ensureWorktree reuses wtDir when it is already a valid worktree of commonDir, or creates it on branch apa/<item>.
 // Caller must hold both the worktree lock and the repository checkout lock.
 func ensureWorktree(checkout, commonDir, wtDir, item, base string) error {
+	branch := "apa/" + item
 	if _, err := os.Stat(wtDir); err == nil {
 		if wtCommon, err := git(wtDir, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
 			if wtCommon != commonDir {
 				return usageErr("existing worktree %q belongs to another repository (%s)", wtDir, wtCommon)
 			}
+			// Tolerate fetch failures (e.g. local-only repositories without an origin remote).
+			_, _ = git(checkout, "fetch", "--quiet", "origin")
+			syncWorktree(wtDir, branch)
 			return nil
 		}
 		// Broken leftover directory from an interrupted creation: clear and recreate.
@@ -265,10 +271,8 @@ func ensureWorktree(checkout, commonDir, wtDir, item, base string) error {
 	}
 
 	_, _ = git(checkout, "worktree", "prune")
-	// Tolerate fetch failures (e.g. local-only repositories without an origin remote).
 	_, _ = git(checkout, "fetch", "--quiet", "origin")
 
-	branch := "apa/" + item
 	if hasCommitRef(checkout, "refs/heads/"+branch) {
 		_, err := git(checkout, "worktree", "add", "--quiet", wtDir, branch)
 		return err
@@ -285,6 +289,32 @@ func ensureWorktree(checkout, commonDir, wtDir, item, base string) error {
 	addArgs = append(addArgs, "-b", branch, wtDir, start)
 	_, err = git(checkout, addArgs...)
 	return err
+}
+
+// syncWorktree fast-forwards a reused worktree to the fetched origin/<branch> when the remote moved ahead (work pushed
+// from another host), so it does not run on a stale head. Anything that could lose work — another branch checked out,
+// uncommitted or untracked files, local commits the remote lacks — leaves the worktree as it is.
+func syncWorktree(wtDir, branch string) {
+	remote := "refs/remotes/origin/" + branch
+	if cur, _ := git(wtDir, "symbolic-ref", "-q", "HEAD"); cur != "refs/heads/"+branch || !hasCommitRef(wtDir, remote) {
+		return
+	}
+	if dirty, err := git(wtDir, "status", "--porcelain"); err != nil || dirty != "" {
+		return
+	}
+	if _, err := git(wtDir, "merge-base", "--is-ancestor", "HEAD", remote); err == nil {
+		_, _ = git(wtDir, "merge", "--quiet", "--ff-only", remote)
+	}
+}
+
+// worktreeHoldsWork reports whether removing the worktree at wtPath could lose work: uncommitted changes, untracked
+// files, or a head no other local or origin branch contains. An unreadable worktree counts as holding work.
+func worktreeHoldsWork(checkout, wtPath, branch string) bool {
+	if dirty, err := git(wtPath, "status", "--porcelain"); err != nil || dirty != "" {
+		return true
+	}
+	head, err := git(wtPath, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	return err != nil || !branchPushedOrMerged(checkout, branch, head)
 }
 
 func hasCommitRef(dir, ref string) bool {
@@ -316,7 +346,10 @@ func worktreeStartPoint(checkout, branch, base string) (ref string, track bool, 
 			return r, false, nil
 		}
 	}
-	return "", false, usageErr("cannot resolve a start commit in %s", checkout)
+	if c, _ := git(checkout, "rev-list", "-n", "1", "--all"); c == "" {
+		return "", false, usageErr("repository %s is empty (no commits, so no default branch to start from): push an initial commit to its default branch first", checkout)
+	}
+	return "", false, usageErr("cannot resolve a start commit in %s: no %s, origin/HEAD, main or master, and HEAD is unborn", checkout, cmp.Or(base, "base branch"))
 }
 
 func touchWorktree(wtDir string) {
@@ -325,7 +358,7 @@ func touchWorktree(wtDir string) {
 }
 
 // gcWorktrees reclaims unlocked worktrees in repoDir: first those idle over 24 hours, then the least-recently-used
-// ones until at most 32 remain (skipping currentItem and any locked worktree).
+// ones until at most worktreeMaxCount remain (skipping currentItem, any locked worktree and any holding work).
 // Caller must hold the repository checkout lock.
 func gcWorktrees(checkout, repoDir, currentItem string) {
 	entries, err := os.ReadDir(repoDir)
@@ -359,6 +392,10 @@ func gcWorktrees(checkout, repoDir, currentItem string) {
 		}
 		unlock, locked, err := tryLockWorktree(repoDir, c.name)
 		if err != nil || !locked {
+			return false
+		}
+		if worktreeHoldsWork(checkout, c.path, "apa/"+c.name) {
+			unlock()
 			return false
 		}
 		removeWorktree(checkout, c.path, "apa/"+c.name)
