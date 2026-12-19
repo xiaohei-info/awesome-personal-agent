@@ -26,7 +26,7 @@ func init() {
 var bg = context.Background()
 
 const (
-	flowUsage = "apa flow start <item> --coordinator <executor> --until <criterion> [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>]... [--reason <r>]" +
+	flowUsage = "apa flow start <item> (--playbook <id> | --coordinator <executor> --until <criterion>) [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>[,<executor>...]]... [--reason <r>]" +
 		" | show <id> | list [--project <id>] [--phase <phase>] | units <flow> [--state <state>] [--repo <repo>] [--limit <n>] [--cursor <c>]" +
 		" | amend <flow> --base-rev <n> [--ops <file or ->] [--abandon <unit>]... [--hold <unit>]... [--release <unit>]... [--add-dep <from>:<to>]... [--reason <r>]" +
 		" | obligations <turn> | report <turn> --file <result file or -> [--plan <file>] [--plan-delta <file>] [--artifact <kind>=<file>]... [--artifact-rev <kind>=<revision>]... [--obligations <file>] | turn-ended <turn>" +
@@ -286,16 +286,32 @@ func start(c *client.Ctx, args []string) error {
 		body["subjects"] = []string(subjects)
 	}
 	if len(roles) > 0 {
-		m := map[string]string{}
+		pools := map[string][]string{}
 		for _, p := range roles {
-			role, executor, ok := strings.Cut(p, "=")
-			if role, executor = strings.TrimSpace(role), strings.TrimSpace(executor); !ok || role == "" || executor == "" {
-				return usage("--role takes <role>=<executor>, both non-empty (got " + strconv.Quote(p) + ")")
+			role, raw, ok := strings.Cut(p, "=")
+			if role, raw = strings.TrimSpace(role), strings.TrimSpace(raw); !ok || role == "" || raw == "" {
+				return usage("--role takes <role>=<executor>[,<executor>...], both non-empty (got " + strconv.Quote(p) + ")")
 			}
-			if _, dup := m[role]; dup {
-				return usage("--role " + role + " is given twice")
+			for _, part := range strings.Split(raw, ",") {
+				executor := strings.TrimSpace(part)
+				if executor == "" {
+					return usage("--role " + role + " has an empty executor (got " + strconv.Quote(p) + ")")
+				}
+				for _, seen := range pools[role] {
+					if seen == executor {
+						return usage("--role " + role + " lists executor " + executor + " twice")
+					}
+				}
+				pools[role] = append(pools[role], executor)
 			}
-			m[role] = executor
+		}
+		m := map[string]any{}
+		for role, pool := range pools {
+			if len(pool) == 1 {
+				m[role] = pool[0]
+			} else {
+				m[role] = pool
+			}
 		}
 		body["role_executor"] = m
 	}

@@ -43,7 +43,7 @@ Settings (all optional): the JSON file ~/.config/paseo-apa/config.json ($PASEO_A
 APA starts this program with a minimal environment (PATH, HOME, ...), so settings live in the file, not in variables:
   {"paseo": "<paseo executable, default `paseo` on PATH; a wrapper that passes unknown arguments through works too>",
    "remote_cwd": {"<host:port>": "<working directory on that machine>"}}
-remote_cwd is step 4 above for a --host that has no project repository; hosts left out start where paseo starts.
+remote_cwd is step 4 above for a --host that has no project repository; hosts left out fall back to their remote home directory via ssh (never sending this machine's cwd).
 """
 import json, os, posixpath, re, subprocess, sys, tempfile, time
 from urllib.parse import urlparse
@@ -84,6 +84,30 @@ def paseo_bin():
 def remote_cwd():
     """Working directory on each remote daemon (the agent runs there, not in APA's run dir): config `remote_cwd`."""
     return config().get('remote_cwd') or {}
+
+
+def remote_cwd_for(host):
+    """Configured remote_cwd for host (matching either full host:port or host without port)."""
+    if not host:
+        return None
+    m = remote_cwd()
+    return m.get(host) or m.get(host.split(':', 1)[0])
+
+
+def remote_home(alias):
+    """Fallback working directory on a remote host when remote_cwd is omitted: the remote user's home directory via ssh."""
+    try:
+        p = subprocess.run(SSH + [alias, 'pwd'], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise Unreachable(f'ssh {alias} pwd timed out')
+    if p.returncode == 255:
+        raise Unreachable(f'ssh {alias}: {last_line(p.stderr) or "connection failed"}')
+    if p.returncode != 0:
+        raise PrepFailed(f'remote home lookup failed on {alias}: {last_line(p.stderr) or "exit " + str(p.returncode)}')
+    home = last_line(p.stdout)
+    if not home or not (home.startswith('/') or re.match(r'^[A-Za-z]:[\\/]', home)):
+        raise PrepFailed(f'remote home lookup on {alias} returned unexpected path {home!r}')
+    return home
 
 
 # per-item workspaces on a remote machine, relative to its home (an ssh session starts there on every OS)
@@ -366,7 +390,7 @@ def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=No
     return found
 
 
-def workdir(host, args, flags, git=None):
+def workdir(host, args, flags, git=None, home=None):
     """The --cwd to add for a run on host (None: this machine), or None to add nothing (see the module doc for the order)."""
     if '--cwd' in args or any(a.startswith('--cwd=') for a in args):
         return None
@@ -375,7 +399,16 @@ def workdir(host, args, flags, git=None):
     alias = ssh_alias(host)
     if flags.get('repo') and flags.get('item') and (alias or host is None):
         return prepare(alias, flags['repo'], flags['item'], git, base_branch=flags.get('base'))
-    return remote_cwd().get(host)
+    if not host:
+        return None
+    if cwd := remote_cwd_for(host):
+        return cwd
+    if not alias:
+        raise PrepFailed(f'remote host {host!r} has no remote_cwd in {CONFIG} and is not a valid ssh alias')
+    try:
+        return (home or remote_home)(alias)
+    except PrepFailed as e:
+        raise PrepFailed(f'remote host {host!r} has no remote_cwd in {CONFIG} ({e}); add "{host}": "<dir>" to remote_cwd')
 
 
 def launch(run_dir, run_id, args):
@@ -635,7 +668,28 @@ def selftest():
         paseo = stop_all
         assert cancel('run_x', None) == 1 and stopped == ['a1', 'a2', 'a3'], stopped
 
-        # launch() hands off to await_() when `paseo run` exits 1 while the agent is still running.
+        # workdir() for a remote host: exact remote_cwd -> host-only remote_cwd -> ssh home fallback -> PrepFailed (never None).
+        orig_cfg = config
+        try:
+            globals()['config'] = lambda: {'remote_cwd': {'h1:6767': '/srv/h1', 'h2': '/srv/h2'}}
+            assert workdir('h1:6767', [], {}) == '/srv/h1'
+            assert workdir('h2:6767', [], {}) == '/srv/h2'
+            assert workdir('h3:6767', [], {}, home=lambda a: f'/srv/{a}') == '/srv/h3'
+            assert workdir(None, [], {}) is None
+            try:
+                workdir('h3:6767', [], {}, home=lambda a: (_ for _ in ()).throw(PrepFailed('no home')))
+                raise AssertionError('missing remote_cwd with failed home lookup must raise PrepFailed')
+            except PrepFailed as e:
+                assert 'remote_cwd' in str(e) and 'h3:6767' in str(e), str(e)
+            try:
+                workdir('-bad:6767', [], {})
+                raise AssertionError('invalid ssh alias without remote_cwd must raise PrepFailed')
+            except PrepFailed as e:
+                assert 'remote_cwd' in str(e), str(e)
+        finally:
+            globals()['config'] = orig_cfg
+
+                # launch() hands off to await_() when `paseo run` exits 1 while the agent is still running.
         orig_run, orig_usage = subprocess.run, usage
         try:
             subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(
@@ -803,12 +857,13 @@ def selftest_workspace():
     assert workdir(None, ['--cwd=/x'], {'repo': 'git@h:o/r', 'item': 'i'}, none) is None
     assert workdir('far:1', [], {'checkout': '/srv/r', 'repo': 'git@h:o/r', 'item': 'i'}, none) == '/srv/r'
     cfg = CONFIG
-    with tempfile.TemporaryDirectory() as d:  # remote_cwd comes from the config file; a host it does not list gets nothing
+    with tempfile.TemporaryDirectory() as d:  # remote_cwd comes from the config file; a host it does not list falls back to its remote home
         globals()['CONFIG'] = os.path.join(d, 'config.json')
-        assert workdir('far:1', [], {}, none) is None
+        assert workdir('far:1', [], {}, none, home=lambda a: f'/srv/{a}') == '/srv/far'
         with open(CONFIG, 'w') as f:
             json.dump({'remote_cwd': {'far:1': '/srv/far'}}, f)
-        assert workdir('far:1', [], {}, none) == '/srv/far' and workdir('near:1', [], {}, none) is None
+        assert workdir('far:1', [], {}, none, home=lambda a: f'/home/{a}') == '/srv/far'
+        assert workdir('near:1', [], {}, none, home=lambda a: f'/srv/{a}') == '/srv/near'
         with open(CONFIG, 'w') as f:  # a settings file that cannot be parsed is an error, not "no settings"
             f.write('{"remote_cwd": ')
         try:

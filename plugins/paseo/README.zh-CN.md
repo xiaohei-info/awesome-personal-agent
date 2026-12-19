@@ -35,7 +35,7 @@ APA 以最小环境（`PATH`、`HOME` 等）启动脚本。若该 `PATH` 里没�
 | 键 | 含义 | 默认 |
 |---|---|---|
 | `paseo` | Paseo 可执行文件；把未知参数原样透传的包装器也可以（例如按 profile 列表展开 `--profile` 的包装器；此时在 `executor_args` 里声明 `profile` 而不是 `provider`）。 | `PATH` 上的 `paseo` |
-| `remote_cwd` | 按 `--host` 取值给出的工作目录，用于没有项目仓库的远程运行（见下）。每个跑这类活的远程主机都要配。 | 无：`paseo run` 在调用进程的当前目录启动，那是本机的路径，远程机器上通常没有 |
+| `remote_cwd` | 按 `--host` 取值给出的工作目录，用于没有项目仓库的远程运行（见下）。每个跑这类活的远程主机都要配。 | 无：通过 `ssh <host> pwd` 安全回退到远端家目录（探测失败时明确报错，不把本机目录发给远端） |
 | `usage_remotes` | 本机查不到该运行的记录时，去问用量的远程机器 ssh 别名。 | 无 |
 | `hermes_home` | Hermes 存放 `profiles/<name>/state.db` 的目录，用于统计 Hermes 后端的 agent；在跑 agent 的那台机器上读。 | `~/.hermes` |
 

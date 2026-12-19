@@ -771,9 +771,9 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 		} else if e != "" { // a playbook flow: the current step's role is played by the new executor in this flow
 			if step, ok := d.step(); ok && step.Role != "" {
 				if d.s.RoleExecutor == nil {
-					d.s.RoleExecutor = map[string]string{}
+					d.s.RoleExecutor = map[string]domain.ExecutorPool{}
 				}
-				d.s.RoleExecutor[d.stepRole(step)] = e
+				d.s.RoleExecutor[d.stepRole(step)] = domain.ExecutorPool{{e}}
 			}
 		}
 		st.Idle = 0

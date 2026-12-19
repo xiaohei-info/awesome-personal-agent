@@ -178,7 +178,7 @@ type Spec struct {
 	Graph *packs.Playbook `json:"graph,omitempty"`
 	// RoleExecutor is the flow's own role mapping: the owner's "change the executor" answer on a playbook flow writes the
 	// step's role here; it takes precedence over the project and global mappings.
-	RoleExecutor map[string]string `json:"role_executor,omitempty"`
+	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
 	// Train lists the members of a release the release train started (§7.3).
 	Train *TrainSpec `json:"train,omitempty"`
 	// Depth is the chain depth the flow started at (§14.9): every turn runs at Depth+1 whatever its reports wrote on the
