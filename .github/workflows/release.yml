@@ -46,10 +46,33 @@ jobs:
       - run: python3 -m pip install pytest  # hermes 插件契约测试
       - run: go test -tags e2e -count=1 -timeout 40m $(.github/e2e/pkgs.sh ${{ matrix.group }})
 
+  # Flow release gates G2 and G3 (blueprint §8.4): the V1 crash drill, every fault combination 20 times (combinations
+  # listed in docs/known-failures.md are skipped), and the V2 scale benchmark at full size with its timing targets.
+  flow-gates:
+    if: inputs.tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build  # the drill runs the real apa serve, which embeds web/dist/index.html
+      - run: sudo apt-get install -y sqlite3
+      - run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - run: APA_SCALE_FULL=1 go test -count=1 -run 'TestScaleV2$' -v ./kernel/proactive/flow/
+      - run: APA_CRASH_COUNT=20 go test -tags e2e -count=1 -parallel 4 -timeout 110m ./tests/crash/flow/...
+
   release:
     # 推 tag：e2e 通过才打包发布；手动不填 tag：e2e 通过后只演练打包；手动填 tag：跳过 e2e 补包。
-    needs: e2e-full
-    if: ${{ !cancelled() && (needs.e2e-full.result == 'success' || (needs.e2e-full.result == 'skipped' && inputs.tag != '')) }}
+    needs: [e2e-full, flow-gates]
+    if: ${{ !cancelled() && (needs.e2e-full.result == 'success' && needs.flow-gates.result == 'success' || (needs.e2e-full.result == 'skipped' && inputs.tag != '')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
