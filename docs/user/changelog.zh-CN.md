@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **Flow 2.0 跨机回合参考材料完整下发与产物回报修复（v0.4.2）。** 跨机剧本回合（远端无 `apa` CLI 与密钥）不再把 `focus_materials` 截断为 15 行/1500 字，改为把参考材料全文写入随行文件并由 `paseo-apa` 经单次 SSH 同步到远端可读路径（支持 200KB+ 大设计稿、不占命令行参数长度、不误提示敲 `apa`），同时修复 `paseo-apa` 对 Flow 回合结果 JSON 的提取并优化流程树执行者查询性能。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.2 一节。
+
 - **Flow 2.0 启动体验完善与远端工作目录安全回退（v0.4.1）。** `apa flow start --role` 现已支持多执行者池（逗号分隔或重复传参）以及顺手绑定 `expand`/`subflow` 子剧本角色（如启动 `doc-plan` 时一并绑定 `unit-delivery` 角色），`apa flow start --help` 补齐 `--playbook` 与池语法，预算参数超限报错明确提示合法区间 `[min, max]`；`paseo-apa` 在漏配 `remote_cwd` 时通过 `ssh <host> pwd` 安全回退到远端家目录（探测失败则明确报错），不再把本机路径传给远端。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.1 一节。
 - **Flow 2.0 交付引擎、内置 `flow` 2.0.0 能力包、确定性验证插件与崩溃重放修复（v0.4.0）。** 剧本流程的计划改为账本内 `flow_unit` 事项与依赖边（单流程最多 500 单元），只允许通过追加与放弃做受控修订：你在 Web「计划」页签提交的修订立即生效，仅含缺陷修复的修订在预算内自动生效，Agent 改范围的修订以 `flow_plan_change` 问题卡交你拍板。新增缺陷回流与增量回合、带封闭完整性校验的结构化产物、由内核逐条判定的义务门禁（`obligations_met`）、角色职责分离（`distinct_from`）、容量故障切池与退避等待、确定性 stdout 执行者及 `plugins/apa-verify` 参考插件（CI/本地检查、合并与工作树锁），内置 `flow` 能力包升至 2.0.0（新增 `design-plan`、`doc-plan` 与项目页预设填入），并补齐 Web 计划页签与 `apa flow units` / `amend` / `obligations` 命令。同步优化兴趣发现会话窗口覆盖（上次运行以来全量并往前补齐至 200），并修复外呼落终态与交回结果之间崩溃时重启重放（账本结构升至版本 27）。升级启动时自动迁移在途旧列表计划（升级前需无进行中的规划回合）；如需回退到 v0.3.13，须恢复升级前账本备份。详见 `CHANGELOG.md` 的 0.4.0 一节。
 - **剧本流程的单元走集成分支交付，Paseo 适配脚本随发行包提供（v0.3.13）。** 带单元的流程现在有一条集成分支 `apa/<flow>-integration`：每个单元从它切出，评审后合回它，验收后由流程把它合进默认分支。通过 Paseo 运行执行者的适配脚本收进 `plugins/paseo`。无结构变更；见 `CHANGELOG.md` 的 0.3.13 一节。
