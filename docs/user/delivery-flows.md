@@ -1,0 +1,96 @@
+Chinese version: [简体中文](delivery-flows.zh-CN.md)
+
+# Delivery flows
+
+A delivery flow takes a requirement from design to merged code: APA splits it into units, runs each unit through implement → verify → review → integrate, and asks you only for the decisions that are yours. This page covers the built-in `flow` pack 2.0.0. How the flow engine works is in the design document (§7.3); here is only how to use it.
+
+## Pick a playbook
+
+| Playbook (Web name) | Use it when | What it does |
+|---|---|---|
+| `design-plan` (Design to delivery) | You start from a requirement and want the flow to write the design too | design → design review → acceptance document → decompose → plan review → you confirm → units → final acceptance → merge → release train |
+| `doc-plan` (Delivery from a design) | You already have a finalized design document | An `intake` step excerpts your document into the structured design, then the same as `design-plan` from the acceptance document on. There is no design review: your document is taken as decided |
+| `plan-units` (Plan & units) | The change is small and needs no design or acceptance document | plan → units → accept → merge → release train |
+
+Each unit runs `unit-delivery`. Reviewers are always different executors from the planner and the implementer (separation of duties); if a role has no executor left that satisfies this, the flow hands back to you.
+
+## Before the first flow: executors
+
+The playbooks name roles; a project maps each role to executors. Besides the roles your Agents already play (`planner`, `plan_reviewer`, `implementer`, `reviewer`, `acceptor`), two roles are best played by the deterministic executor `apa-verify`, which runs checks and merges without a model:
+
+1. Build and declare it on the APA host (see [`plugins/apa-verify`](../../plugins/apa-verify/README.md) for the profile file):
+
+   ```sh
+   go build -o ~/.local/bin/apa-verify ./plugins/apa-verify
+   apa-verify declare --submit
+   ```
+
+   Each action (CI check, local check, merge) is its own declaration with a fixed command. Confirm each one on the Web under Settings › Agents; the command is shown in full when you confirm.
+2. On the project page, add the executors (for example `verify-ci` and `merge-git`) to the project's allowed executors.
+3. In the project's automatic progression, map `verifier` to the CI or local check executor and `integrator` to the merge executor. "Fill from preset" can prefill the role pools from the pack; it writes a pending draft that you confirm.
+4. If merges should happen without asking you each time, open "Decide for me" on the merge Agent's permission card (it can be limited to projects). Otherwise every push and merge is asked.
+
+Optionally, prefix your LLM executors' declarations with the `apa-verify worktree` wrapper so every unit works in its own worktree and branch `apa/<item>` instead of the project's checkout; the plugin README shows the prefix.
+
+## Start a flow
+
+Create an item for the requirement in its project, then start the flow on it:
+
+```sh
+apa item add --kind task --title "Payment retries" --project <project> --phase open
+apa flow start <item> --playbook design-plan
+```
+
+`--role <role>=<executor>` overrides a role mapping for this flow only; `--budget max_fixes=<n>` and `--budget max_fixes_per_unit=<n>` set the fix budgets (defaults: 5 or 15% of the units, whichever is larger; 2 per unit).
+
+### From a finalized design (`doc-plan`)
+
+Register the document as a `design_source` material and relate it to the item as its basis, then start `doc-plan`. Several documents can be related; owned, repository-hosted and link materials all work:
+
+```sh
+apa material commit --from design.md --reason "finalized design" --kind design_source --title "Payment retries design" --project <project>
+# or, for a document in a registered repository:
+apa material add --repo <repo> --path docs/payment-retries.md --kind design_source
+apa item relate <item> --to <material> --type basis
+apa flow start <item> --playbook doc-plan
+```
+
+The `intake` turn reads each related document in full and only excerpts it; it does not rewrite the design. With no related `design_source`, the turn fails and the flow hands back.
+
+## Follow the plan
+
+On the flow's page, the **Plan** tab lists the units by depth with their state, repository and markers (Fix, Held, Parked), the fix budget used, and a collapsible revision history. Click a unit for its brief, contract, upstream and downstream units. The same from the CLI:
+
+```sh
+apa flow units <flow> [--state running] [--repo <repo>]
+apa flow obligations <turn>      # what a review turn had to answer, and its verdict
+```
+
+A plan only grows or shrinks by revisions; done units never change. You can revise it from the drawer (abandon, hold, release, add a dependency, add units, submitted together as one batch) or from the CLI:
+
+```sh
+apa flow amend <flow> --base-rev <n> --hold <unit> --add-dep <upstream>:<downstream> --reason "wait for the schema change"
+```
+
+Your revisions apply at once. When an Agent's revision changes the scope (anything besides fixing a reported defect), it does not apply: you get a **plan change** question with the operations and a link to the full delta, and you choose Apply or Do not apply. Fix-only revisions apply automatically within the fix budgets.
+
+## What you are asked
+
+- **Confirm the plan** after the plan review (`design-plan`, `doc-plan`): the confirm step asks you to start on the plan or send it back, unless your autonomy policy settles accepting proposals (row `owner.accept.proposal`).
+- **Plan changes** that alter the scope, as above.
+- **Merges and pushes**, unless the merge executor's card has "Decide for me" open.
+- **Hand-backs**: the fix budget is used up (raise it with `apa flow budget <flow> --add-fixes <n>`, or on the Web), the same defect came back after a fix (not converging), a fix unit itself reported an upstream defect (fixes are not chained), no executor can play a role without breaking separation of duties, or a turn kept failing.
+
+## Defects found upstream
+
+When a unit's review finds that the cause is in a unit it depends on, the unit is **parked** instead of reworked: it stops taking a parallel slot and waits. The parent flow's planner adds a fix unit for the upstream defect in its next increment turn, and the parked unit resumes once the fix is done. Fix units are counted against the fix budgets; the same defect returning after its fix is handed to you instead of fixed again.
+
+## Quotas and rate limits
+
+When an executor reports a quota or rate limit, the turn moves to another executor of the role's pool; when none is left, the flow waits until the reported reset time (or backs off up to 30 minutes) and tries again. After 12 hours in all it hands the flow back to you.
+
+## Upgrading existing flows
+
+The first start after upgrading converts the plans of flows in progress once (`flow.migrate_plan`): their units become plan units and their dependencies plan edges; nothing else changes. Upgrade when no planning turn is running, since a planning turn's old-format result is refused afterwards.
+
+Going back to v0.3.13 after this upgrade needs the ledger backup taken before upgrading: the old binary cannot read the converted flows, nor the newer ledger structure. Before taking the backup check free disk space (`df -h`) and keep only the latest one or two backups, deleting old ones first. The steps are in [upgrade.md](upgrade.md).

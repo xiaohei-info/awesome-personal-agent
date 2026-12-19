@@ -175,7 +175,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 执行者池 | executor pool | the executors of one role in `role_executor`, in priority tiers; each turn goes to the first tier with an available executor, within it to the one with the fewest runs in flight |
 | 档 / 备用档 | priority tier / fallback tier | one level of an executor pool; a lower tier takes turns only when no executor above can, or by failover |
 | 跨机回合 | cross-host turn | a playbook step turn on an executor not on the APA host: no key, the flow's material in the start prompt, the turn result returned on stdout and reported by the kernel |
-| 门禁 | gate | `small_change`, `findings_clear`, `has_verification`, `has_assumptions`, `has_rollback`, `fact_seen:<type>` |
+| 门禁 | gate | `small_change`, `findings_clear`, `has_verification`, `has_assumptions`, `has_rollback`, `fact_seen:<type>`, `artifact_valid:<kind>`, `obligations_met`, `plan_ready` |
 | 世代 | generation | `state.gen`; new subject version, owner's answer, changed completion criterion |
 | 迟到回报 | late report | a result from an older generation; only goes into the next brief |
 | 阻塞指纹 | blocker fingerprint | `<step>/<finding id>`; reopened after closing → `flow_not_converging` |
@@ -205,6 +205,35 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 内核键 | kernel keys | `spec.flow`, `spec.turn`, `spec.result` |
 | 规矩改动清单 / 改动页 | rule-change list / Changes page | "undoable on Changes" |
 | 撤回 | undo (UI) / revert (design prose) | UI "Undo" |
+
+## Flow delivery: plans, artifacts and deterministic executors (W31, Decisions 151–157)
+
+| 中文 | English | Note |
+|---|---|---|
+| 设计到交付 / 按设计稿交付 / 拆单元交付 | Design to delivery / Delivery from a design / Plan & units | Web names of the playbooks `design-plan`, `doc-plan`, `plan-units` |
+| 计划 (页签) / 计划账本 | Plan (tab) / plan ledger | a flow's units as items of kind `flow_unit` with `blocks` relations; `spec.flow.state.plan` |
+| 单元 (计划单元) | plan unit | kind `flow_unit`, kernel-internal, made only by the flow engine; left out of browsing lists, not "subtask" |
+| 第 n 版 | Rev n | `plan.rev`, the plan's revision |
+| 计划修订 / 修订历史 | plan revision / Revision history | `flow.amend`, `plan_delta`, event `flow.plan_amended` |
+| 只增与放弃 | append and abandon | the closed revision ops `add_unit`, `add_dep`, `abandon_unit`, `hold_unit`; no reopening or editing |
+| 放弃单元 / 搁置 / 解除搁置 | Abandon unit / Hold / Release | `abandon_unit` (optionally "Satisfy dependents"), `hold_unit` with `held: true` / `false` |
+| 待提交修订 | Staged revision | operations collected on the Plan tab and submitted as one `flow.amend` |
+| 改范围修订 | scope revision | a revision that is not only fixes; asked of the owner with `flow_plan_change` (options Apply / Do not apply) |
+| 已停放 / 停放报告 | Parked / parked report | a unit waiting on `upstream` after reporting an upstream defect; not counted against `max_parallel` |
+| 缺陷回流 | defect feedback | a finding with `upstream` and `anchors`; the parent flow's `increment` turn handles it |
+| 修复单元 / 修复指纹 | fix unit / fix fingerprint | `add_unit` with `purpose: fix` and `fix_of[]`; fix chain depth is 1 |
+| 修复预算 | Fix budget | `max_fixes`, `max_fixes_per_unit` |
+| 产物 | artifact | a structured material a turn step `produces`; gate `artifact_valid:<kind>` |
+| 设计稿 (定稿) | design source | material kind `design_source`, related to the flow with `basis`; the input of `doc-plan` |
+| 完整性校验 | integrity checks | the closed predicates `unique`, `refs`, `covers`, interface closure, non-overlapping `scope` |
+| 义务清单 / 义务 | Obligations / obligation | `obligations{static, each}` of a turn step; gate `obligations_met` |
+| 职责分离 | separation of duties | role key `distinct_from` |
+| 确定性执行者 | deterministic executor | a headless executor without a model whose declaration sets `headless.report: stdout`; reference `plugins/apa-verify` |
+| 无结果 | no result | run fault `no_result` |
+| 容量故障 | capacity fault | run fault `capacity` (quota or rate limit), `exit_codes.capacity`, `capacity_reset` |
+| 集成分支 | integration branch | `apa/<flow>-integration` (Decision 149) |
+| 工作树包装器 | worktree wrapper | `apa-verify worktree`, one worktree and branch `apa/<item>` per flow item |
+| 从预设填入 | Fill from preset | pack `automation_presets[]`, written as a pending draft |
 
 ## Interests and the feed (W30, Decision 140)
 
