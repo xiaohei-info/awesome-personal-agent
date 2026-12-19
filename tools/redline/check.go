@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -153,6 +155,11 @@ func Check(root string) ([]Violation, error) {
 			return nil, err
 		}
 	}
+	got, err = checkFlowStepPrompts(root)
+	if err != nil {
+		return nil, err
+	}
+	vs = append(vs, got...)
 	// 插件只搬运内核渲染好的文字（§11.6，决定 113）：把文字放进会话的插件模块（常驻说明、每轮注入、推送）里不写给人或 Agent 看的句子。
 	err = walk(root, "plugins", func(rel string, data []byte) error {
 		if !strings.HasSuffix(rel, ".py") || strings.Contains(rel, "/tests/") || !injectingModule(rel) {
@@ -453,6 +460,76 @@ func checkBaselineTestMain(root string) ([]Violation, error) {
 		}
 	}
 	return vs, err
+}
+
+// ledgerRead 匹配读账本的 apa 命令与同名工具：apa item / material / project / flow 的读子命令，以及 apa context、
+// apa search、apa why、apa pending。写回类子命令（item update、material commit、flow report 等）由跨机模板改写成
+// 返回的 JSON，离线无状态的 apa flow validate-turn 不读账本，都不在其列。
+var ledgerRead = regexp.MustCompile(`\bapa[ _](?:` +
+	`item[ _](?:show|list|thread|body|messages)|material[ _](?:show|get|list)|project[ _](?:show|list|repos)|` +
+	`flow[ _](?:show|list|obligations|units|budget)|context|search|why|pending)\b`)
+
+// stepTurnPrompt 是环节回合协议：跨机回合把它与环节说明原样包进 step-turn-remote（kernel/proactive/flow.Service.prompt）。
+const stepTurnPrompt = "step-turn"
+
+// checkFlowStepPrompts：跨机零钥匙（工程规范 M2）。会发给别的机器上执行者的模板——各包 prompts/ 下名字含 remote 的
+// 跨机模板、声明了剧本的包里的环节回合协议 step-turn 与剧本环节引用的环节说明——不得写读账本的 apa 命令：跨机回合
+// 那台机器上没有 APA，资料一律经回合说明与随行文件给到。协调者回合 coordinator-turn 不跨机，不在其列。
+func checkFlowStepPrompts(root string) ([]Violation, error) {
+	targets := map[string]bool{} // 相对仓库根的模板路径
+	err := walk(root, "packs", func(rel string, data []byte) error {
+		dir, base := filepath.ToSlash(filepath.Dir(rel)), filepath.Base(rel)
+		switch {
+		case filepath.Base(dir) == "prompts" && strings.HasSuffix(base, ".md") && strings.Contains(base, "remote"):
+			targets[rel] = true
+		case base == "pack.yaml":
+			var pk struct {
+				Playbooks []struct {
+					Steps []struct {
+						Brief string `yaml:"brief"`
+					} `yaml:"steps"`
+				} `yaml:"playbooks"`
+			}
+			if err := yaml.Unmarshal(data, &pk); err != nil {
+				return fmt.Errorf("parse %s: %w", rel, err)
+			}
+			if len(pk.Playbooks) == 0 {
+				return nil
+			}
+			names := []string{stepTurnPrompt}
+			for _, pb := range pk.Playbooks {
+				for _, s := range pb.Steps {
+					if s.Brief != "" {
+						names = append(names, strings.TrimSuffix(s.Brief, ".md"))
+					}
+				}
+			}
+			for _, n := range names {
+				p := dir + "/prompts/" + n + ".md"
+				if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+					targets[p] = true
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var vs []Violation
+	for rel := range targets {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, err
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if m := ledgerRead.FindString(line); m != "" {
+				vs = append(vs, Violation{"crosshost-ledger-read", rel, i + 1,
+					m + "：跨机回合没有 APA 钥匙，环节模板不写读账本的 apa 命令，资料经回合说明与随行文件给到（工程规范 M2）"})
+			}
+		}
+	}
+	return vs, nil
 }
 
 // injectingModule 报告插件文件是否是把文字放进会话的模块入口：plugins/<harness>/{core,inject,wake}/ 下的 .py，

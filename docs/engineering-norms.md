@@ -50,3 +50,32 @@ These rules keep the design simple and open to change. Apply them when you add a
 - **Reuse before building.** Look first for an existing module, library or tool in this repository and in the ecosystem; do not reinvent a wheel. Write down why when you build your own (see also the dependency rules in `AGENTS.md`).
 - **Separate what changes from what does not.** Name the stable core (invariants, contracts, the ledger model) and the parts that vary (sources, channels, harnesses, packs, policies). Put the varying parts behind declarative data or plug-ins; keep the stable core free of their names and details.
 - **Find where complexity lands and contain it.** For each feature, identify where the system's complexity concentrates (state machines, permission checks, scheduling, format conversion), and handle it in one place with a clear interface. Do not spread it as repeated special cases across callers, and do not hide it behind a layer that only forwards.
+
+## 6. Flow and cross-host delivery: postmortem measures (2026-12-19, owner-approved)
+
+These rules come from the Flow 2.0 postmortem. M2, M3 and M4 are binding; M1 and M5 are trial review checklist items. `solution-design.md` §20.4 lists the release gates that enforce them.
+
+### M2. Cross-host zero-key is a fixed check axis
+
+An executor on another host has no APA key and cannot read the ledger. Every flow change is checked against that, not only against a turn on the APA host.
+
+- **Red line.** Cross-host templates (`packs/**/prompts/*remote*.md`), the step-turn protocol of a pack that declares playbooks, and every step brief a playbook references must not name a ledger-reading `apa` command or its tool form: `apa item show|list|thread|body|messages`, `apa material show|get|list`, `apa project show|list|repos`, `apa flow show|list|obligations|units|budget`, `apa context`, `apa search`, `apa why`, `apa pending`. The stateless, offline `apa flow validate-turn` is allowed. Templates point at the sections and companion files of the turn; where a full text lives elsewhere, the kernel renders the pointer for the turn's host. Enforced by `tools/redline` (rule `crosshost-ledger-read`).
+- **Target-scale unit test.** A cross-host turn at 500 units, 2000 obligations and a 200 KB focus material keeps every argv element under 128 KiB and writes every companion file whole (`plan-units.json`, `obligations.json`, `prior-findings.json`, `report-schema.json`, `validation-context.json` and the focus material), with `spec.flow` within `MaxSpecBytes` (`kernel/proactive/flow/crosshost_scale_test.go`).
+- **Change scope includes the plugins.** A change to a flow or workspace convention (file names, placeholders, branch names, what a turn reads where) lists `plugins/*` in its scope and changes them in the same change. One convention has one implementation: a wrapper reuses the kernel's rule instead of keeping a second copy of it.
+
+### M3. Review findings are disposed of before implementation starts
+
+Every finding ID of a design or plan review is marked in a disposition ledger as **fixed**, **moved to WU-n** or **won't fix (owner confirmed)** before implementation starts. An unmarked finding blocks the start; "won't fix" without the owner's confirmation is not a disposition.
+
+### M4. Test doubles must not be stronger than the real executors
+
+- Cross-host end-to-end tests run the real wrapper code (`paseo-apa`) with zero APA keys or tokens: no `APA_URL`, no `APA_TOKEN`, no key file, and a stub `apa` that fails the test if called.
+- Example outputs in prompts, and recorded outputs of real models, pass the real validator (`ValidateOffline` and the pack schemas), not a looser copy of it.
+- Fixtures do not do production's job. A test does not pre-create what production must create (an integration branch, a worktree, a companion file); it starts from the state production starts from. Invariant assertions are written independently and do not call the predicate under test.
+- Rework tests cover a partial fix: some blockers fixed, the remaining blocker reported again, and what the flow does then.
+- A test that asserts a hard limit (a size, a count, a cap) is paired with a test at the target scale the limit is meant to allow.
+
+### Trial review checklist (M1, M5)
+
+- **M1. Equivalence matrix with evidence.** A change that claims "behaves the same as before" (a refactor, a new launch path, local versus cross-host) brings a matrix whose every row cites the runtime invariant it keeps and its evidence as `file:function` or a test name, plus a section for the implicit guarantees the platform gave before (environment, keys, working directory, argv limits, file visibility).
+- **M5. Field acceptance and target-load sizing before large flows.** Before a large flow (many units, long material, several hosts) runs on real work, its sizes are checked against the limits at the expected load, and the path is accepted once on a real machine at a smaller scale.
