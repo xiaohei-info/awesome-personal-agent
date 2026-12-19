@@ -566,6 +566,7 @@ func TestOutputOverTailIsSpooledWhole(t *testing.T) {
 	if res := h.next(); string(res.Stdout) != "hi\n" || res.StdoutFiles != nil {
 		t.Fatalf("%+v", res)
 	}
+	h.d.Close() // the segment copy goes once the result is handed back
 	if ents, _ := os.ReadDir(small); len(ents) != 0 {
 		t.Fatalf("a short output leaves no segment files: %v", ents)
 	}
@@ -743,7 +744,7 @@ func TestTailCountsDroppedHead(t *testing.T) {
 	tl := tail{limit: 4}
 	tl.Write([]byte("abc"))
 	tl.Write([]byte("defg"))
-	if total, dropped, files, _ := tl.finish(); string(tl.bytes()) != "defg" || total != 7 || dropped != 3 || files != nil {
+	if total, dropped, files, _, _ := tl.finish(); string(tl.bytes()) != "defg" || total != 7 || dropped != 3 || files != nil {
 		t.Fatalf("%q %d %d %v", tl.bytes(), total, dropped, files)
 	}
 }
@@ -1303,5 +1304,101 @@ func TestReattachResumesAndPreventsDoubleAttach(t *testing.T) {
 	}
 	if _, err := os.Stat(c3); err == nil {
 		t.Fatal("not_started on reattach must not invoke cancel")
+	}
+}
+
+// The kernel dies between settling a run and handing its result back (known failure 24): after the restart Recover finds
+// it and Replay hands it back once, marked Replayed, with the output its run dir kept; then it counts as handed back, the
+// copies are gone, and the next restart replays nothing. A run handed back normally is never replayed.
+func TestReplayHandsBackSettledRunOnce(t *testing.T) {
+	home := t.TempDir()
+	st1 := openStore(t, home)
+	h1 := &harness{t: t, st: st1, results: make(chan Result, 16)}
+	h1.d = h1.dispatcher(st1, 1, 1, Options{})
+	normalDir, crashDir := t.TempDir(), t.TempDir()
+	normal := h1.enqueueSpec(Spec{Command: []string{"/bin/sh", "-c", "echo out; echo err >&2; exit 3"}, RunDir: normalDir})
+	h1.dispatch()
+	if res := h1.next(); res.Run.ID != normal.ID || res.Replayed || string(res.Stderr) != "err\n" {
+		t.Fatalf("%+v", res)
+	}
+	h1.d.Close()
+	if ents, _ := os.ReadDir(normalDir); len(ents) != 0 {
+		t.Fatalf("output copies left after the hand-back: %v", ents)
+	}
+	crashed := h1.enqueueSpec(Spec{Command: []string{"/bin/true"}, RunDir: crashDir})
+	if err := st1.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec("UPDATE outcall_run SET state = 'running', started_at = ? WHERE id = ?", time.Now().UnixNano(), crashed.ID); err != nil {
+			return err
+		}
+		zero := 0
+		return Settle(tx, crashed.ID, domain.RunSucceeded, &zero, "", time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(crashDir, SegmentName(1)), []byte("summary\n"), 0o600)
+	os.WriteFile(filepath.Join(crashDir, stderrSpool), []byte("boom\n"), 0o600)
+	st1.Close()
+
+	restart := func() *harness {
+		st := openStore(t, home)
+		h := &harness{t: t, st: st, results: make(chan Result, 16)}
+		h.d = h.dispatcher(st, 1, 1, Options{})
+		if failed, alive, err := h.d.Recover(ctx); err != nil || len(failed)+len(alive) != 0 {
+			t.Fatalf("%v %v %v", failed, alive, err)
+		}
+		h.d.Replay()
+		return h
+	}
+	h2 := restart()
+	if len(h2.results) != 1 {
+		t.Fatalf("replayed %d results, want 1", len(h2.results))
+	}
+	res := <-h2.results
+	if res.Run.ID != crashed.ID || !res.Replayed || res.Run.State != domain.RunSucceeded || string(res.Stdout) != "summary\n" ||
+		string(res.Stderr) != "boom\n" || res.StdoutTotal != 8 || res.StdoutFiles != nil {
+		t.Fatalf("%+v", res)
+	}
+	if ents, _ := os.ReadDir(crashDir); len(ents) != 0 {
+		t.Fatalf("output copies left after the replay: %v", ents)
+	}
+	h2.d.Close()
+	h2.st.Close()
+	if h3 := restart(); len(h3.results) != 0 {
+		t.Fatalf("replayed again: %+v", <-h3.results)
+	}
+}
+
+// An upgrade to ledger structure version 27 reads every run settled before it as handed back: nothing old is replayed.
+func TestUpgradeReplaysNoHistory(t *testing.T) {
+	home := t.TempDir()
+	reg := store.NewRegistry()
+	if err := reg.Register(store.Module{Name: Module.Name, Migrations: Module.Migrations[:4]}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.Open(home, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Update(ctx, func(tx *store.Tx) error {
+		r, err := Enqueue(tx, Request{Run: domain.Run{Category: domain.RunTask, Target: "it", TimeoutSec: 30},
+			Spec: Spec{Command: []string{"/bin/true"}}}, time.Now())
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec("UPDATE outcall_run SET state = 'succeeded', finished_at = ? WHERE id = ?", time.Now().UnixNano(), r.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st := openStore(t, home)
+	h := &harness{t: t, st: st, results: make(chan Result, 4)}
+	h.d = h.dispatcher(st, 1, 1, Options{})
+	if _, _, err := h.d.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.d.Replay()
+	if len(h.results) != 0 {
+		t.Fatalf("an old run was replayed: %+v", <-h.results)
 	}
 }

@@ -736,6 +736,41 @@ echo '{"id":"x-1","type":"t","subject":"s","occurred_at":"2026-03-01T00:00:00Z"}
 	}
 }
 
+// A transform handed back again after a restart (Replayed, no output) goes back to received to be transformed again,
+// never ingested as empty; once the delivery is processed, the same replay changes nothing.
+func TestReplayedTransformResult(t *testing.T) {
+	e := newEnv(t, nil)
+	e.register("src_hook", m{"scheme": "hmac", "transform": m{"command": e.script("ok.sh", `cat >/dev/null
+echo '{"id":"x-1","type":"t","subject":"s","occurred_at":"2026-03-01T00:00:00Z"}'
+`)}})
+	if err := e.st.Update(bg, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO webhook_ingest (id, source_id, delivery_key, received_at, state, signed, gen, run_id, events, reason, headers, body, body_size, purged)
+			VALUES ('ing_mid','src_hook','d-mid',?,?,1,1,'run_mid',0,'','{}',?,7,0)`, t0.UnixNano(), StateTransforming, []byte(`{"a":1}`))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replay := proc.Result{Run: domain.Run{ID: "run_mid", Category: domain.RunTransform, Target: "ing_mid", State: domain.RunSucceeded}, Replayed: true}
+	if err := e.svc.Handle(bg, replay); err != nil {
+		t.Fatal(err)
+	}
+	if g := e.ingests()[0]; g.State != StateReceived || len(e.events("src_hook")) != 0 {
+		t.Fatalf("after the replay: %+v", g)
+	}
+	if err := e.svc.Process(bg); err != nil {
+		t.Fatal(err)
+	}
+	e.waitRun()
+	e.svc.Wait()
+	e.noErr()
+	if err := e.svc.Handle(bg, replay); err != nil {
+		t.Fatal(err)
+	}
+	if g := e.ingests()[0]; g.State != StateProcessed || len(e.events("src_hook")) != 1 {
+		t.Fatalf("after the transform: %+v", g)
+	}
+}
+
 // 并发接收：每个已回 2xx 的记录最终都被处理，不会因处理循环的收尾竞争停在 received。
 func TestConcurrentReceiveLeavesNothingUnprocessed(t *testing.T) {
 	e := newEnv(t, func(o *Options) { o.RatePerMin = 1 << 20 })

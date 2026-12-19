@@ -460,6 +460,26 @@ func TestStdoutSummaryFallback(t *testing.T) {
 	}
 }
 
+// The kernel died after the run was recorded but before the hand-back was marked: the result handed back again after the
+// restart (Replayed) records no second run.finished and leaves the item as it is.
+func TestReplayedResultIsNotRecordedTwice(t *testing.T) {
+	e := setup(t)
+	e.harness("hx", "summary")
+	out, err := e.svc.Launch(bg, e.task("hx", "brief"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := e.waitResult()
+	res.Replayed, res.Stdout = true, nil
+	e.svc.Settle(bg, res)
+	if n := len(e.eventsOfType(domain.EvRunFinished)); n != 1 {
+		t.Fatalf("run.finished = %d, want 1", n)
+	}
+	if it := e.item(out.Item); it.Phase != domain.PhaseDone {
+		t.Fatalf("phase %s", it.Phase)
+	}
+}
+
 // 执行者输出 200KB：运行目录里分段文件按序拼接是全文（正文开头在），output.txt 是末段、首尾写明截断与全文位置，
 // 末段里的摘要照常兜底判定。
 func TestLongOutputIsKeptWholeAndTheTailSaysSo(t *testing.T) {

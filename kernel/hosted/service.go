@@ -332,8 +332,8 @@ func (s *Service) OnResult(res proc.Result) {
 		s.opt.OnError(id, err)
 		return
 	}
-	if res.Run.Fingerprint != fingerprint(e) {
-		return // 登记已被修正，这次读的是旧路径
+	if res.Run.Fingerprint != fingerprint(e) || res.Replayed {
+		return // 登记已被修正，这次读的是旧路径；或是重启后再交回、没有输出的结果，缓存在本进程，下次照常再读
 	}
 	out, parsed := lastJSON(res.Stdout)
 	exit := -1

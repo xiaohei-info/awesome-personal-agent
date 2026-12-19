@@ -552,16 +552,34 @@ func (s *Service) settle(ctx context.Context, res proc.Result) (bool, error) {
 	if !lost || mode != string(Resumed) {
 		return false, nil
 	}
+	relaunched := false
 	body, _ := json.Marshal(map[string]any{"run_id": run.ID, "session_id": run.SessionID})
 	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
+		if res.Replayed { // handed back again after a restart: neither the event nor the new session twice
+			noted, err := eventlog.RunRecorded(tx, item, EvSessionLost, run.ID)
+			if err != nil || noted {
+				relaunched, err = resumedAfter(tx, item, run.ID)
+				return err
+			}
+		}
 		_, err := eventlog.Append(tx, domain.Event{Type: EvSessionLost, Object: item, Actor: system, Basis: run.Basis,
 			Reason: "session is gone, continue in a new session", Payload: body, ChainDepth: run.ChainDepth, At: s.o.Now()})
 		return err
-	}); err != nil {
+	}); err != nil || relaunched {
 		return true, err
 	}
 	_, err := s.resume(ctx, item, true)
 	return true, err
+}
+
+// resumedAfter reports whether item has a resume run started after run.
+func resumedAfter(tx *store.Tx, item, run string) (bool, error) {
+	r, err := tx.Query(`SELECT 1 FROM resume_run WHERE item = ? AND rowid > (SELECT rowid FROM resume_run WHERE run_id = ?) LIMIT 1`, item, run)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	return r.Next(), r.Err()
 }
 
 func newRunID() (string, error) {

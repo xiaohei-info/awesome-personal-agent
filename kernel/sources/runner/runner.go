@@ -574,6 +574,15 @@ func (r *Runner) Handle(ctx context.Context, res proc.Result) error {
 	if run.Category != domain.RunSource || strings.HasPrefix(run.Target, IdentityPrefix) || strings.HasPrefix(run.Target, FetchPrefix) {
 		return nil
 	}
+	if res.Replayed { // handed back again after a restart: the output is gone, so a result already recorded stays as it is
+		var done bool
+		if err := r.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+			done, err = command.Recorded(tx, system.Actor.Principal, CmdRunResult, run.ID)
+			return err
+		}); err != nil || done {
+			return err
+		}
+	}
 	in := resultIn{SourceID: run.Target, RunID: run.ID, FinishedAt: r.o.Now()}
 	if run.FinishedAt != nil {
 		in.FinishedAt = *run.FinishedAt
@@ -587,6 +596,8 @@ func (r *Runner) Handle(ctx context.Context, res proc.Result) error {
 		p := parse(res.Stdout, r.maxEvent())
 		in.Events, in.Rejects = p.events, p.rejects
 		switch {
+		case res.Replayed: // 重启后再交回的结果没有输出：游标不动，下次照常再拉
+			in.Class, in.Reason = clsTransient, "output lost in a restart; cursor held"
 		case res.Overflow: // 末行不是真正的末行，哪怕它长得像游标也不认
 			in.Class, in.Reason = clsTransient, "output exceeds max_source_output_mb; events before the limit were kept, cursor held"
 		case !p.cursorOK:

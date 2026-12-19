@@ -225,7 +225,6 @@ type kernel struct {
 
 	drainDue  atomic.Bool   // 本轮时钟排了规则或跟进的待办
 	drain     chan struct{} // 唤醒后台循环：待办要调模型，不能占着时钟循环
-	failed    []domain.Run  // 上次进程遗留、已按失败落账的运行，由后台循环交给各模块
 	policyVer int           // 时钟循环上次看到的策略版本（policyChanged）
 }
 
@@ -361,7 +360,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 		k.in.SettleBatch(ctx, res)
 		hs.OnResult(res)
 		if res.Run.Launch == kpolicy.LaunchWake { // 超时、失败等不经命令提交的终态：立即释放租约
-			if err := k.wk.Settle(ctx, st, k.result); err != nil {
+			if err := k.wk.Settle(ctx, st, k.disp.Deliver); err != nil {
 				slog.Error("wake lease release", "run", res.Run.ID, "err", err)
 			}
 		}
@@ -687,11 +686,10 @@ func (k *kernel) start(ctx context.Context) error {
 	if err := k.st.Update(ctx, k.stale.Sync); err != nil {
 		return err
 	}
-	failed, alive, err := k.disp.Recover(ctx)
+	_, alive, err := k.disp.Recover(ctx)
 	if err != nil {
 		return err
 	}
-	k.failed = failed
 	for _, r := range alive { // 调度器接管：等进程组结束后记被中断（proc.Dispatcher.Recover）
 		slog.Warn("run still alive after restart", "run", r.ID)
 	}
@@ -756,9 +754,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 	}()
 	go func() {
 		defer wg.Done()
-		for _, r := range k.failed { // 重启对账时已落账的（被中断、超时）：照常收尾，发起方各收到一条
-			k.result(proc.Result{Run: r, Reason: "no live process after restart"})
-		}
+		k.disp.Replay() // 已落终态、结果没交回的运行（上次崩溃留下的与重启对账刚落账的）：交回一次，各模块跳过已记下的
 		report("inbound batch recover", k.in.RecoverBatches(ctx))
 		report("webhook recover", k.wh.Recover(ctx))
 		// 清理单独计时：启动时一次，之后每天 04:10；出错只记日志，不影响下面的维护循环。
@@ -778,7 +774,7 @@ func (k *kernel) runLoops(ctx context.Context) (stopped func()) {
 			report("inbound rejudge", k.in.Rejudge(ctx)) // 模型恢复后重判积压、到期的转 expired（§9.3）
 			report("inbound queue", k.in.TickQueue(ctx)) // 来源处理线唯一的定时驱动：立即与攒批（§9.3）
 			report("webhook", k.wh.Process(ctx))
-			report("wake receipts", k.wk.Settle(ctx, k.st, k.result)) // 补上重启前漏掉的回执，先于调度器的超时判定
+			report("wake receipts", k.wk.Settle(ctx, k.st, k.disp.Deliver)) // 补上重启前漏掉的回执，先于调度器的超时判定
 			report("dispatch", k.disp.Dispatch(ctx))
 			report("dispatch reconcile", k.dsr.Reconcile(ctx)) // 启动时一次、之后每个维护间隔：在跟派活不靠结束事件收尾（§6.17）
 			report("flow sync", k.flow.Sync(ctx))              // 不经命令写下的事件（定时器、运行结算）由维护循环追赶

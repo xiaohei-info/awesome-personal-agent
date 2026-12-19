@@ -246,6 +246,42 @@ func TestNormalPullAdvancesCursorAndPassesContract(t *testing.T) {
 	}
 }
 
+// A pull handed back again after a restart (Replayed, no output): one already recorded stays as it was; one not yet
+// recorded is a transient failure that holds the cursor, so the next pull fetches its events again.
+func TestReplayedPullResult(t *testing.T) {
+	e := setup(t, defaults())
+	e.register("src_a", e.script("a.sh", goodEvents), nil)
+	if err := e.r.Sync(bg); err != nil {
+		t.Fatal(err)
+	}
+	e.tick(1)
+	var run domain.Run
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		recs, err := proc.List(tx)
+		for _, r := range recs {
+			if r.Run.Category == domain.RunSource {
+				run = r.Run
+			}
+		}
+		return err
+	}); err != nil || run.ID == "" {
+		t.Fatalf("no pull run: %v", err)
+	}
+	if err := e.r.Handle(bg, proc.Result{Run: run, Replayed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s, st := e.source("src_a"); s.Cursor != "c1" || st.ConsecutiveFailures != 0 || len(e.events("src_a")) != 2 {
+		t.Fatalf("a recorded pull changed: cursor=%q stats=%+v", s.Cursor, st)
+	}
+	run.ID = "run_lost"
+	if err := e.r.Handle(bg, proc.Result{Run: run, Replayed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s, st := e.source("src_a"); s.Cursor != "c1" || st.ConsecutiveFailures != 1 {
+		t.Fatalf("a lost pull must hold the cursor as a transient failure: cursor=%q stats=%+v", s.Cursor, st)
+	}
+}
+
 // ACT-SRC-03：同一事件 id 重复、两个来源共用去重域，都只留一条。
 func TestDedupeByDomainAndEventID(t *testing.T) {
 	e := setup(t, defaults())

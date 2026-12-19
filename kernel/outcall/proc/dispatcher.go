@@ -55,6 +55,12 @@ type Result struct {
 	// StdoutFiles 是 stdout 全文在运行目录里的分段文件名（有丢掉的开头且有运行目录时才有）；StdoutSpoolErr 是落盘失败的原因。
 	StdoutFiles    []string
 	StdoutSpoolErr string
+	// Replayed is true when Replay hands the result back after a restart: an earlier hand-back may have been recorded in
+	// whole or in part (consumers skip what they already recorded), and Stdout and Stderr are only what the run dir kept
+	// (empty for runs without one).
+	Replayed bool
+	// spooled are the run-dir copies of the output that stay only until the result is handed back (Deliver).
+	spooled []string
 }
 
 // Options 是调度器的依赖与扩展点；零值字段取默认。
@@ -67,7 +73,7 @@ type Options struct {
 	// Limits 在每次选取时、同一事务里给出两个队列当前的额度（如取策略的 limits，§14.9），改了下一次选取即按新值；
 	// nil 时用 config 的两个额度。调低不打断在跑的运行，只是在跑数降到额度以下之前不再拉起新的。
 	Limits func(*store.Tx) (long, short int, err error)
-	// OnResult 在终态提交后被调用（可并发）。
+	// OnResult 在终态提交后被调用（可并发），经 Deliver：返回后才记为已交回；没交回就崩溃的，重启后由 Replay 再交一次。
 	OnResult func(Result)
 	// OnStarted 在一次运行的进程拉起、进程组落账之后被调用（另起 goroutine，含重启后的续等）：调用模块据它递出排队时存下的话（§13.6）。
 	OnStarted func(domain.Run)
@@ -90,8 +96,9 @@ type Dispatcher struct {
 	wg     sync.WaitGroup
 	mu     sync.Mutex // 串行化选取，保证不超额
 
-	smu  sync.Mutex
-	live map[string]*watch // 本进程正在跑的运行：停止时通知它的 exec
+	smu    sync.Mutex
+	live   map[string]*watch // 本进程正在跑的运行：停止时通知它的 exec
+	replay []Record          // Recover 找到的已落终态、未交回的运行，由 Replay 交回
 }
 
 // watch 是一次在跑运行的停止信号：stop 关闭即请求停下（why 是落账原因），done 在终态落账、交回调用模块之后关闭。
@@ -131,8 +138,9 @@ func New(st *store.Store, cfg config.Config, opt Options) *Dispatcher {
 //     期间运行者用运行凭据的回执照常有效；它继续占额度。
 //
 // queued 的 Run 不动，随后 Dispatch 会重新执行。外部 Run 的进程不在本机，内核重启与它无关，不在此判定。
+// 已落终态而结果没交回的运行（上次在落账与交回之间崩溃，以及这里刚落账的）记下，由 Replay 交回。
 func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []domain.Run, err error) {
-	var gone, resume, adopt []Record
+	var gone, resume, adopt, replay []Record
 	err = d.st.Update(ctx, func(tx *store.Tx) error {
 		failed, alive, gone, resume, adopt = nil, nil, nil, nil, nil
 		recs, err := query(tx, "WHERE state = 'running' AND queue != ? ORDER BY seq", string(QueueExternal))
@@ -185,11 +193,15 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 			failed = append(failed, got.Run)
 			gone = append(gone, rec)
 		}
-		return nil
+		replay, err = query(tx, "WHERE acked = 0 ORDER BY seq")
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	d.smu.Lock()
+	d.replay = replay
+	d.smu.Unlock()
 	for _, rec := range gone {
 		d.cancelRemote(rec) // 进程没了，执行者在别处起的会话可能还在
 	}
@@ -202,6 +214,84 @@ func (d *Dispatcher) Recover(ctx context.Context) (failed []domain.Run, alive []
 		go d.adopt(rec)
 	}
 	return failed, alive, nil
+}
+
+// Replay hands back, once, the results Recover found settled but not handed back, with Result.Replayed set and the
+// output read back from the run dir. Call it after Recover, once the calling modules are ready.
+func (d *Dispatcher) Replay() {
+	d.smu.Lock()
+	recs := d.replay
+	d.replay = nil
+	d.smu.Unlock()
+	for _, rec := range recs {
+		res := readBack(rec.Spec.RunDir)
+		res.Run, res.Reason, res.Replayed = rec.Run, rec.Reason, true
+		d.Deliver(res)
+	}
+}
+
+// Deliver hands a result to OnResult and, for a settled run, then marks it handed back and removes its run-dir output
+// copies. Whoever settles a run (Settle) hands its result back through here, so a crash in between is replayed.
+func (d *Dispatcher) Deliver(res Result) {
+	if d.opt.OnResult != nil {
+		d.opt.OnResult(res)
+	}
+	if !res.Run.State.Terminal() { // the notice of a run that could not be settled or was detached
+		return
+	}
+	// A failed ack only hands the result back once more after the next restart; consumers skip what they recorded.
+	if d.st.Update(context.Background(), func(tx *store.Tx) error { return ack(tx, res.Run.ID) }) != nil {
+		return
+	}
+	for _, p := range res.spooled {
+		os.Remove(p)
+	}
+}
+
+// stderrSpool is the run-dir copy of a run's stderr tail, kept until the result is handed back (Deliver).
+const stderrSpool = "stderr.tail.txt"
+
+// readBack reads a run's output back from its run dir for Replay: the stdout segments (the tail, and the full-text
+// files when the head was dropped) and the stderr tail. The run dir is writable by the Agent, so only regular files
+// are read and links are not followed.
+func readBack(dir string) (res Result) {
+	if dir == "" {
+		return res
+	}
+	open := func(name string) *os.File {
+		path := filepath.Join(dir, name)
+		if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		f, _ := os.Open(path)
+		return f
+	}
+	out := &tail{limit: tailLimit}
+	var segs []string
+	for n := 1; ; n++ {
+		f := open(SegmentName(n))
+		if f == nil {
+			break
+		}
+		io.Copy(out, f)
+		f.Close()
+		segs = append(segs, SegmentName(n))
+	}
+	res.Stdout, res.StdoutTotal, res.StdoutDropped = out.bytes(), out.total, out.dropped
+	if out.dropped > 0 {
+		res.StdoutFiles = segs
+	} else {
+		for _, s := range segs {
+			res.spooled = append(res.spooled, filepath.Join(dir, s))
+		}
+	}
+	if f := open(stderrSpool); f != nil {
+		errb := &tail{limit: tailLimit}
+		io.Copy(errb, f)
+		f.Close()
+		res.Stderr, res.spooled = errb.bytes(), append(res.spooled, filepath.Join(dir, stderrSpool))
+	}
+	return res
 }
 
 // resumeStagger 是重启后几条续等依次开始的间隔；adoptPoll 是接管的本机进程组多久看一次还在不在。
@@ -234,9 +324,7 @@ func (d *Dispatcher) adopt(rec Record) {
 	}); err != nil {
 		return
 	}
-	if d.opt.OnResult != nil {
-		d.opt.OnResult(res)
-	}
+	d.Deliver(res)
 	if d.ctx.Err() == nil {
 		d.Dispatch(context.Background())
 	}
@@ -329,10 +417,8 @@ func (d *Dispatcher) expire(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if d.opt.OnResult != nil {
-		for _, res := range done {
-			d.opt.OnResult(res)
-		}
+	for _, res := range done {
+		d.Deliver(res)
 	}
 	return nil
 }
@@ -477,8 +563,8 @@ func (d *Dispatcher) run(rec Record, resumed, noRelaunch bool, w *watch, delay t
 		if err := d.st.Update(context.Background(), func(tx *store.Tx) error {
 			_, err := tx.Exec("UPDATE outcall_run SET pgid = 0 WHERE id = ?", rec.Run.ID)
 			return err
-		}); err != nil && d.opt.OnResult != nil {
-			d.opt.OnResult(Result{Run: rec.Run, Reason: fmt.Sprintf("detach run: %v", err)})
+		}); err != nil {
+			d.Deliver(Result{Run: rec.Run, Reason: fmt.Sprintf("detach run: %v", err)})
 		}
 		return
 	}
@@ -492,7 +578,11 @@ func (d *Dispatcher) run(rec Record, resumed, noRelaunch bool, w *watch, delay t
 		res.Stdout, res.Overflow = out.result()
 		res.Stderr = errb.bytes()
 		if t, ok := out.(*tail); ok {
-			res.StdoutTotal, res.StdoutDropped, res.StdoutFiles, res.StdoutSpoolErr = t.finish()
+			res.StdoutTotal, res.StdoutDropped, res.StdoutFiles, res.spooled, res.StdoutSpoolErr = t.finish()
+		}
+		// shortcut: a failed write only leaves a replay after a crash without the stderr tail.
+		if p := filepath.Join(rec.Spec.RunDir, stderrSpool); rec.Spec.RunDir != "" && len(res.Stderr) > 0 && os.WriteFile(p, res.Stderr, 0o600) == nil {
+			res.spooled = append(res.spooled, p)
 		}
 	}
 	// 落账不能被关停取消，否则 Run 会卡在 running。
@@ -507,9 +597,7 @@ func (d *Dispatcher) run(rec Record, resumed, noRelaunch bool, w *watch, delay t
 	if err != nil {
 		res.Run, res.Reason = rec.Run, fmt.Sprintf("settle run: %v", err)
 	}
-	if d.opt.OnResult != nil {
-		d.opt.OnResult(res)
-	}
+	d.Deliver(res)
 	if d.ctx.Err() == nil {
 		d.Dispatch(context.Background()) // 额度释放，补位；失败时下次入队或恢复会再试
 	}
@@ -771,9 +859,7 @@ func (d *Dispatcher) Stop(ctx context.Context, id, why string) (domain.Run, erro
 			res.Reason += "; " + msg
 		}
 	}
-	if d.opt.OnResult != nil {
-		d.opt.OnResult(*res)
-	}
+	d.Deliver(*res)
 	if d.ctx.Err() == nil {
 		d.Dispatch(context.Background()) // 额度释放，补位
 	}
@@ -981,8 +1067,9 @@ func (t *tail) spool(p []byte) {
 	}
 }
 
-// finish 关掉分段文件；没有丢掉开头时末段就是全文，分段文件删掉，运行目录里不留两份。
-func (t *tail) finish() (total, dropped int64, files []string, spoolErr string) {
+// finish 关掉分段文件。没有丢掉开头时末段就是全文，分段文件作为 temp 交回，结果交回（Deliver）后删掉，运行目录里不留两份；
+// 在那之前崩溃的，Replay 从它们读回 stdout。
+func (t *tail) finish() (total, dropped int64, files, temp []string, spoolErr string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.seg != nil {
@@ -993,14 +1080,14 @@ func (t *tail) finish() (total, dropped int64, files []string, spoolErr string) 
 	}
 	if t.dropped == 0 {
 		for _, n := range t.segs {
-			os.Remove(filepath.Join(t.dir, n))
+			temp = append(temp, filepath.Join(t.dir, n))
 		}
-		return t.total, 0, nil, ""
+		return t.total, 0, nil, temp, ""
 	}
 	if t.spoolErr != nil {
 		spoolErr = t.spoolErr.Error()
 	}
-	return t.total, t.dropped, append([]string(nil), t.segs...), spoolErr
+	return t.total, t.dropped, append([]string(nil), t.segs...), nil, spoolErr
 }
 
 func (t *tail) bytes() []byte {

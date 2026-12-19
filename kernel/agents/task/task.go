@@ -746,6 +746,21 @@ func (s *Service) settle(ctx context.Context, res proc.Result) error {
 	}); err != nil {
 		return err
 	}
+	if res.Replayed { // handed back again after a restart: run.finished is recorded last, so only the relay after it is redone
+		var done bool
+		if err := s.o.Store.View(ctx, func(tx *store.Tx) (err error) {
+			done, err = eventlog.RunRecorded(tx, it.ID, domain.EvRunFinished, run.ID)
+			return err
+		}); err != nil {
+			return err
+		}
+		if done && decl.Feed != nil {
+			return s.relay(ctx, decl.Feed.Instance, run.ID)
+		}
+		if done {
+			return nil
+		}
+	}
 	if decl.Feed != nil {
 		return s.settleFeed(ctx, res, it, decl)
 	}

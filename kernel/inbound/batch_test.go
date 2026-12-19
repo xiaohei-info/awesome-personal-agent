@@ -174,6 +174,20 @@ func TestBatchTriggersSingleFlightAndMetadataOnlyPrompt(t *testing.T) {
 	if len(notified) != 1 || !strings.Contains(notified[0], "处理了 2 条") {
 		t.Fatalf("unexpected notify: %+v", notified)
 	}
+	// Handed back again after a restart (Replayed): recorded already, so neither run.finished nor the notice twice.
+	e.svc.SettleBatch(bg, proc.Result{Run: run1.Run, Replayed: true})
+	var finished int64
+	if err := e.st.View(bg, func(tx *store.Tx) error {
+		r, err := tx.Query(`SELECT COUNT(*) FROM eventlog_event WHERE type = ?`, domain.EvRunFinished)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		r.Next()
+		return r.Scan(&finished)
+	}); err != nil || finished != 1 || len(notified) != 1 {
+		t.Fatalf("replay recorded again: run.finished=%d notified=%d err=%v", finished, len(notified), err)
+	}
 
 	// 5) 放完剩余的，测试等够 T 分钟触发 + 空输出兜底
 	e2 := setupUnifiedJudgeEnv(t, nil, "", "")
