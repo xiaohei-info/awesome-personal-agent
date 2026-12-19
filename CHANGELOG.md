@@ -2,6 +2,15 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.1
+
+Compared with 0.4.0:
+
+### Changes
+
+- **Flow 2.0 start usability and multi-executor role pools (#754).** `apa flow start --role` now accepts multi-executor pools (comma-separated or repeated `--role` flags) and roles declared by child playbooks reachable via `expand`/`subflow` (such as `unit-delivery` under `doc-plan`); `Spec.RoleExecutor` uses `ExecutorPool` (backward-compatible with single-string JSON) so flow-level pools participate in load balancing, G4 separation filtering, and failover. `apa flow start --help` documents `--playbook` and pool syntax, and out-of-range budget fields now report their valid `[lo, hi]` bounds.
+- **Paseo remote working-directory fallback (#754).** `plugins/paseo/paseo-apa` matches `remote_cwd` by `host:port` or host name, falls back to the remote user's home directory via `ssh <host> pwd` when `remote_cwd` is omitted, and fails fast with a clear workspace error if lookup fails instead of forwarding the local host's directory.
+
 ## 0.4.0
 
 Compared with 0.3.13:
