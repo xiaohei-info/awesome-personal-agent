@@ -331,9 +331,11 @@ func Relations(tx *store.Tx, id string) ([]domain.Relation, error) {
 	return allRelations(tx, "WHERE from_id = ? OR to_id = ? ", id, id)
 }
 
+const relatedToSQL = "SELECT to_id FROM item_relations WHERE type = ? AND from_id = ? ORDER BY to_id"
+
 // RelatedTo returns the target ids related from from by typ, ordered by to_id (primary-key prefix lookup).
 func RelatedTo(tx *store.Tx, from, typ string) ([]string, error) {
-	r, err := tx.Query("SELECT to_id FROM item_relations WHERE type = ? AND from_id = ? ORDER BY to_id", typ, from)
+	r, err := tx.Query(relatedToSQL, typ, from)
 	if err != nil {
 		return nil, err
 	}

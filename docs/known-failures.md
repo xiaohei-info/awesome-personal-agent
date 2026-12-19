@@ -59,6 +59,7 @@ When the test process ends abnormally, baseline relies on a watcher process to c
 | `tests/e2e/judgment` `TestFlowJudgmentRecord/ACT-JRC-06`, `ACT-JRC-21`; `tests/e2e/outbound` `TestOutboundScope/ACT-OBD-14` (see entry 21) | Flaky assertion (timing-dependent) | No | Not fixed |
 | `tests/e2e/agents` `TestFlowDelegateRecover/ACT-DLG-03`; `tests/e2e/workbench` `TestFlowWebWorkbench/ACT-WBN-16` (see entry 22) | Environment problem (reproduces only on local macOS; main fails the same way) | No | Not fixed |
 | `tests/e2e/webhook` `TestFlowWebhook/ACT-HOOK-09`; `tests/e2e/agents` `TestFlowDelegateRecover/ACT-DLG-06` (see entry 23) | To be characterized (the base fails the same way) | No | Not fixed |
+| `tests/crash/flow` `TestFlowCrashDrill/settle-capacity/before` (see entry 24) | Real bug (found by the V1 crash drill) | Yes for the flow 2.0 gate G2; skipped unless `APA_CRASH_STRICT=1` | Not fixed |
 
 ## Details
 
@@ -254,6 +255,14 @@ This entry was not among the original five: because ACT-WBN-03 before it kept fa
 - **Characterization**: Unrelated to the commit under test; cause not investigated. The former appeared after the diagnosis batch merged the dispatch change (`item-agent-toggle`); the latter is a live-machine gate that requires Hermes installed locally and is skipped in CI.
 - **Blocks release**: No (the smoke and full groups in CI are judged on Linux runners; the former needs confirming there).
 - **Handling**: Not fixed. The owner of the diagnosis batch checks the former; the latter is checked against the current local version of Hermes for the live-machine gate.
+
+### 24. A run settled by the outcall invoker but not recorded by background is lost after a restart
+
+- **Reproduce**: `APA_CRASH_STRICT=1 APA_CRASH_COUNT=3 go test -tags e2e -count=1 -run 'TestFlowCrashDrill/settle-capacity/before' ./tests/crash/flow/`; intermittent (on 2026-12-19, 1 of 3 runs): it fails when the run's process has already exited when the kernel is killed.
+- **Symptom**: `did not see within 1m30s: the plan materialized and u1 held`; the unit flow stays `open` at `implement` with its turn `open` (turn 1) and nothing in flight, and no new run, wait or question follows.
+- **Characterization**: Real bug. When a background run's process ends, the outcall invoker settles it (`proc.Settle`: `outcall_run` to a terminal state) in one transaction, then background records the end (`background.record`: `run.finished`, the delegation record) in another. The fault kills the kernel between the two. On restart `proc.Dispatcher.Recover` only reconciles runs still `running`, so this run is never handed to `background.Settle` again: no `run.finished`, so the flow engine never gets the run's end signal, and the turn waits for a run that is gone (§6.14 item 24, one wake guarantee per unfinished flow, does not hold). Any background run can hit it, not only capacity: the drill reaches it at the capacity settlement because that is a fault point.
+- **Blocks release**: Yes for the flow 2.0 release gate G2 (V1, blueprint §8.4); the owner decides whether it is fixed before that release. The default runs (PR CI, release workflow) skip this one combination and still run the other 20.
+- **Handling**: Not fixed. Suggestion: at startup, also hand to background the runs settled in `outcall_run` whose end background has not recorded (no `run.finished` for the run id; the `background_run` row can carry a finished mark so the check is an index lookup), or record the run's end in the same transaction as `proc.Settle`.
 
 ## Maintenance conventions
 

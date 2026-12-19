@@ -234,18 +234,52 @@ func (s *Store) run(ctx context.Context, readOnly bool, fn func(*Tx) error) (err
 			err = rbErr
 		}
 	}()
+	var decide func() faultAt
+	if !readOnly {
+		decide = commitFault(ctx, &Tx{c: s.c})
+	}
 	if err = fn(&Tx{c: s.c, readOnly: readOnly}); err != nil {
 		return err
 	}
 	if readOnly {
 		return nil
 	}
+	at := faultNone
+	if decide != nil {
+		at = decide()
+	}
+	if at == faultBefore {
+		kill()
+	}
 	if err = s.c.execScript("COMMIT"); err != nil {
 		return err
 	}
 	committed = true
-	return nil
+	return afterCommit(at)
 }
+
+type commandKey struct{}
+
+// WithCommand labels ctx with the name of the command whose write transactions run under it (command.Executor.Do).
+// Only the crash drill's commit fault of the test build reads it.
+func WithCommand(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, commandKey{}, name)
+}
+
+func commandOf(ctx context.Context) string {
+	name, _ := ctx.Value(commandKey{}).(string)
+	return name
+}
+
+// faultAt is where the test build's commit fault strikes a transaction; the release build never arms one.
+type faultAt int
+
+const (
+	faultNone faultAt = iota
+	faultBefore
+	faultAfter
+	faultLost
+)
 
 // Backup 在线导出账本到 dest（§16.2）：分块拷贝，块间释放写锁，运行中的写事务不被长时间阻塞。
 // 先写 dest+".tmp" 再原子改名，失败时不会留下半个备份覆盖旧备份。

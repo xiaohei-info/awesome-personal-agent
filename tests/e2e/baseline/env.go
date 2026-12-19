@@ -57,6 +57,10 @@ type Env struct {
 	// 档位为「连日常规矩也替我改」的钥匙，已交付流程里由 Agent 做的二档、3a 动作照常生效；3b 仍只在 Web。
 	DELO, AgentID string
 
+	// ServeEnv is extra environment of the next apa serve (e.g. the crash drill's commit fault, which only the test
+	// build reads); StartKernelAgain uses whatever it holds then.
+	ServeEnv []string
+
 	Projects map[string]string  // 项目名 → 项目 id
 	Cls      *modelstub.ClsStub // CLS_STUB（判断端点，内核唯一的模型端点）
 
@@ -445,6 +449,7 @@ func (e *Env) startServe(port string) {
 	if e.ToolBin != "" { // 来源程序继承内核的 PATH：把工具替身目录放在最前
 		e.srv.Env = append(e.srv.Env, "PATH="+e.ToolBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
+	e.srv.Env = append(e.srv.Env, e.ServeEnv...)
 	e.srv.Stdout, e.srv.Stderr = e.logs, e.logs
 	p, err := startProc(e.srv) // 由 New 注册的 StopKernel 收掉，见 startProc
 	if err != nil {
@@ -479,6 +484,19 @@ func (e *Env) ServePID() int {
 	return e.srv.Process.Pid
 }
 
+// Alive reports whether apa serve is still running (it ends on its own when a test-build commit fault kills it).
+func (e *Env) Alive() bool {
+	if e.srv == nil {
+		return false
+	}
+	select {
+	case <-e.srvDone:
+		return false
+	default:
+		return true
+	}
+}
+
 // StopKernel 停止 apa serve（可重复调用）。
 func (e *Env) StopKernel() {
 	if e.srv == nil || e.srv.Process == nil {
@@ -490,9 +508,17 @@ func (e *Env) StopKernel() {
 
 func (e *Env) do(method, path, body string, hdr map[string]string) Resp {
 	e.T.Helper()
+	r, err := e.tryDo(method, path, body, hdr)
+	if err != nil {
+		e.fatal("%s %s: %v", method, path, err)
+	}
+	return r
+}
+
+func (e *Env) tryDo(method, path, body string, hdr map[string]string) (Resp, error) {
 	req, err := http.NewRequest(method, e.URL+path, strings.NewReader(body))
 	if err != nil {
-		e.fatal("%v", err)
+		return Resp{}, err
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -502,7 +528,7 @@ func (e *Env) do(method, path, body string, hdr map[string]string) Resp {
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		e.fatal("%s %s: %v", method, path, err)
+		return Resp{}, err
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
@@ -513,7 +539,26 @@ func (e *Env) do(method, path, body string, hdr map[string]string) Resp {
 			}
 		}
 	}
-	return Resp{resp.StatusCode, string(b)}
+	return Resp{resp.StatusCode, string(b)}, nil
+}
+
+// TryWeb is an owner request on the Web (session cookie and CSRF, plus hdr) that returns a transport error instead of
+// failing the test: the kernel may be gone (the crash drill). Safe from any goroutine.
+func (e *Env) TryWeb(method, path, body string, hdr map[string]string) (Resp, error) {
+	h := map[string]string{"Cookie": "apa_session=" + e.session, "X-CSRF-Token": e.csrf}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	return e.tryDo(method, path, body, h)
+}
+
+// TryAPI is a Bearer request (plus hdr) that returns a transport error instead of failing the test.
+func (e *Env) TryAPI(method, path, body, token string, hdr map[string]string) (Resp, error) {
+	h := map[string]string{"Authorization": "Bearer " + token}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	return e.tryDo(method, path, body, h)
 }
 
 // WebLogin 以口令重新登录 Web（测试时钟推进数日后原会话已过期）。

@@ -545,6 +545,7 @@ func (x *Executor) Do(ctx context.Context, req Request) (Result, error) {
 		commit Commit
 		tr     trace
 	)
+	ctx = store.WithCommand(ctx, req.Command)
 	err := x.st.Update(ctx, func(tx *store.Tx) error {
 		var err error
 		res, commit, err = x.pipeline(tx, spec, req, &tr)

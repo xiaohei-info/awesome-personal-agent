@@ -143,3 +143,24 @@ func TestMaterialRevisionOutcomeUsesObjectIndex(t *testing.T) {
 		t.Errorf("plan: %s\nwant reverse scan on eventlog_event_object without temp B-tree", p)
 	}
 }
+
+// V2 (blueprint §8.2): a flow's plan revisions (QueryBefore by object and type, newest first) are an index search,
+// without scanning the log or sorting in a temporary B-tree. Without table statistics SQLite picks eventlog_event_type
+// (type, seq) here rather than the object index the blueprint names; the type is rare (one event per revision).
+func TestPlanRevisionsUseAnIndex(t *testing.T) {
+	s := open(t)
+	appendAll(t, s, payloadEv(domain.EvFlowPlanAmended, "itm_f", `{"rev":2}`, human), payloadEv(domain.EvFlowPlanAmended, "itm_g", `{"rev":2}`, human))
+	if err := s.View(ctx, func(tx *store.Tx) error {
+		es, err := QueryBefore(tx, Filter{Object: "itm_f", Type: domain.EvFlowPlanAmended}, 0, 10)
+		if err != nil || len(es) != 1 {
+			t.Errorf("QueryBefore = %d %v", len(es), err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := plan(t, s, "SELECT "+cols+" FROM eventlog_event WHERE seq < ? AND object = ? AND type = ? ORDER BY seq DESC LIMIT ?", int64(1<<62), "itm_f", domain.EvFlowPlanAmended, 10)
+	if !strings.HasPrefix(p, "SEARCH eventlog_event USING") || strings.Contains(p, "SCAN eventlog_event") || strings.Contains(p, "TEMP B-TREE") {
+		t.Errorf("plan: %s\nwant an index search only", p)
+	}
+}
