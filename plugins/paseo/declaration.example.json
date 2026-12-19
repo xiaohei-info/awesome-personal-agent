@@ -60,6 +60,7 @@
       "APA {run_id}",
       "--label",
       "apa_run={run_id}",
+      "--apa-prompt-file={prompt_file}",
       "{prompt}"
     ],
     "final_text": "$.summary",
