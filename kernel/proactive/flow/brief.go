@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -49,10 +50,56 @@ const (
 	draftContracts = 1000
 )
 
+// remoteMaterialsDir is the subdirectory under runDir where a cross-host turn's focus materials are written in full.
+const remoteMaterialsDir = "materials"
+
+// briefDoc holds a rendered turn brief split around its focus_materials section so local turns carry bounded excerpts
+// with apa material show while cross-host turns point directly at the full material files written under runDir.
+type briefDoc struct {
+	before, after string
+	focus         []focusMaterial
+}
+
+func (d briefDoc) render(focus string) string {
+	if focus == "" {
+		return d.before + d.after
+	}
+	return d.before + focus + "\n" + d.after
+}
+
+func (d briefDoc) local() string               { return d.render(focusTextLocal(d.focus)) }
+func (d briefDoc) remote(runDir string) string { return d.render(focusTextRemote(d.focus, runDir)) }
+
+func focusFileRel(id string) string {
+	return filepath.Join(remoteMaterialsDir, filepath.Base(id)+".md")
+}
+
+func (d briefDoc) remoteFiles() map[string][]byte {
+	var out map[string][]byte
+	for _, fm := range d.focus {
+		if fm.Content == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string][]byte{}
+		}
+		out[focusFileRel(fm.Material.ID)] = []byte(fm.Content)
+	}
+	return out
+}
+
 // brief assembles a turn's brief deterministically, without a model (§7.3, Appendix C.7). It is the turn item's body:
 // a wake turn in the main session reads it with apa item show; a headless turn gets it after the protocol template.
 // delivered are the child outcome keys it carried whole.
 func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, pol policy.Policy, t *Turn, obligations []DerivedObligation, oblRef *ObligationsRef) (string, []string, error) {
+	doc, delivered, err := s.buildBrief(tx, flow, sp, facts, pol, t, obligations, oblRef)
+	if err != nil {
+		return "", nil, err
+	}
+	return doc.local(), delivered, nil
+}
+
+func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, pol policy.Policy, t *Turn, obligations []DerivedObligation, oblRef *ObligationsRef) (briefDoc, []string, error) {
 	st := sp.State
 	var b strings.Builder
 	line := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -76,20 +123,21 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 				"Integration branch: %s. Units start from it and merge back into it; acceptance is done on it and the final merge brings it into the default branch."), sp.Integration)
 		}
 	}
+	before := b.String()
+	b.Reset()
 	var step packs.Step
+	var focus []focusMaterial
 	if sp.Driver == DriverPlaybook && sp.Graph != nil {
 		step, _, _ = sp.Graph.Step(t.Step)
-		focus, err := focusText(tx, flow, sp, step.FocusMaterials)
+		var err error
+		focus, err = collectFocusMaterials(tx, flow, sp, step.FocusMaterials)
 		if err != nil {
-			return "", nil, err
-		}
-		if focus != "" {
-			line("%s", focus)
+			return briefDoc{}, nil, err
 		}
 	}
 	keys, err := items.Correlations(tx, flow.ID)
 	if err != nil {
-		return "", nil, err
+		return briefDoc{}, nil, err
 	}
 	var subjects []string
 	for _, k := range keys {
@@ -177,7 +225,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	if p := st.Plan; p != nil && p.Rev > 0 {
 		units, err := unitFacts(tx, flow.ID)
 		if err != nil {
-			return "", nil, err
+			return briefDoc{}, nil, err
 		}
 		count := map[string]int{}
 		for _, u := range units {
@@ -207,7 +255,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			line("- %s「%s」%s%s %s", u.ID, oneLine(u.Title), what, deps, u.Item)
 		}
 		if err := handlesText(tx, &b, sp.Budget, units, t.Handles); err != nil {
-			return "", nil, err
+			return briefDoc{}, nil, err
 		}
 	} else if p != nil && p.Draft != nil { // reviewed and confirmed before it is laid out: the units live only in the blob
 		draftText(&b, *p.Draft, s.planUnits(p.Draft.Blob))
@@ -217,7 +265,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	}
 	delivered, err := outcomes(tx, &b, facts, st.Delivered)
 	if err != nil {
-		return "", nil, err
+		return briefDoc{}, nil, err
 	}
 	if len(st.Decided) > 0 {
 		line("%s", domain.T("\n已定下的事：", "\nDecided:"))
@@ -240,7 +288,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			line("%s\n%s", domain.T("\n本世代的效果许可：", "\nEffect permits of this generation:"), strings.Join(lines, "\n"))
 		}
 	} else {
-		return "", nil, err
+		return briefDoc{}, nil, err
 	}
 	keep := func(ev domain.SourceEvent) bool {
 		return authz.ForwardAllowed(pol, ev.SourceID, ev.Sender, ev.SenderVerified)
@@ -250,7 +298,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 			b.WriteString("\n" + txt)
 		}
 	} else {
-		return "", nil, err
+		return briefDoc{}, nil, err
 	}
 	var card *policy.Card
 	if tg, err := executors.Resolve(tx, pol, executors.Want{Executor: t.Executor, Source: executors.SourceExplicit, Runner: executors.RunnerMainSession}); err == nil {
@@ -260,7 +308,7 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	if sum := decisions.Summary(pol, card, s.o.Now()); sum != "" {
 		b.WriteString("\n" + sum + "\n")
 	}
-	return b.String(), delivered, nil
+	return briefDoc{before: before, after: b.String(), focus: focus}, delivered, nil
 }
 
 // draftText lists a plan draft not laid out yet: each unit with its brief and contract cut short, within draftBudget
@@ -333,58 +381,105 @@ const (
 	focusRunes = 1500
 )
 
-// focusText resolves each kind in kinds in G3 order (§3.4: root basis materials, then flow/parent outputs, then
-// project LatestOwned), lists every resolved material's id (for apa material show <id> --full) and includes excerpts
-// cut to at most 15 non-empty lines and 1500 characters in total (a cut is marked), made safe as material (§14.10).
-// The ledger text is not touched.
+// focusText resolves focus materials in G3 order and formats bounded local excerpts (§3.4, §14.10).
 func focusText(tx *store.Tx, flow domain.Item, sp Spec, kinds []string) (string, error) {
-	var parts []string
-	lines, runes, cut := 0, 0, false
+	fms, err := collectFocusMaterials(tx, flow, sp, kinds)
+	if err != nil {
+		return "", err
+	}
+	return focusTextLocal(fms), nil
+}
+
+// collectFocusMaterials resolves each kind in kinds in G3 order (§3.4: root basis materials, then flow/parent outputs,
+// then project LatestOwned) and deduplicates by material id.
+func collectFocusMaterials(tx *store.Tx, flow domain.Item, sp Spec, kinds []string) ([]focusMaterial, error) {
+	var out []focusMaterial
 	seen := map[string]bool{}
 	for _, k := range kinds {
 		ms, err := resolveFocusMaterials(tx, flow, sp, k)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		for _, fm := range ms {
-			m := fm.Material
-			if seen[m.ID] {
+			if seen[fm.Material.ID] {
 				continue
 			}
-			seen[m.ID] = true
-			head := fmt.Sprintf("- %s (%s · %s", m.ID, m.Kind, oneLine(m.Title))
-			switch m.Form {
-			case materials.FormHosted:
-				head += ", hosted: " + oneLine(m.Location)
-			case materials.FormLink:
-				head += ", link: " + oneLine(m.Link)
-			}
-			head += ")"
-			parts = append(parts, head)
-			if fm.Content == "" {
+			seen[fm.Material.ID] = true
+			out = append(out, fm)
+		}
+	}
+	return out, nil
+}
+
+// focusTextLocal formats focus materials for a local turn: every resolved material's id (for apa material show <id>
+// --full) and excerpts cut to at most 15 non-empty lines and 1500 characters in total (a cut is marked), made safe as
+// material (§14.10). The ledger text is not touched.
+func focusTextLocal(fms []focusMaterial) string {
+	var parts []string
+	lines, runes, cut := 0, 0, false
+	for _, fm := range fms {
+		m := fm.Material
+		head := fmt.Sprintf("- %s (%s · %s", m.ID, m.Kind, oneLine(m.Title))
+		switch m.Form {
+		case materials.FormHosted:
+			head += ", hosted: " + oneLine(m.Location)
+		case materials.FormLink:
+			head += ", link: " + oneLine(m.Link)
+		}
+		head += ")"
+		parts = append(parts, head)
+		if fm.Content == "" {
+			continue
+		}
+		for _, l := range strings.Split(fm.Content, "\n") {
+			l = strings.TrimRight(l, " \t\r")
+			if strings.TrimSpace(l) == "" {
 				continue
 			}
-			for _, l := range strings.Split(fm.Content, "\n") {
-				l = strings.TrimRight(l, " \t\r")
-				if strings.TrimSpace(l) == "" {
-					continue
-				}
-				if lines >= focusLines || runes+utf8.RuneCountInString(l) > focusRunes {
-					cut = true
-					break
-				}
-				parts, lines, runes = append(parts, inject.Defuse(l)), lines+1, runes+utf8.RuneCountInString(l)
+			if lines >= focusLines || runes+utf8.RuneCountInString(l) > focusRunes {
+				cut = true
+				break
 			}
+			parts, lines, runes = append(parts, inject.Defuse(l)), lines+1, runes+utf8.RuneCountInString(l)
 		}
 	}
 	if len(parts) == 0 {
-		return "", nil
+		return ""
 	}
 	out := domain.T("参考材料（只放摘录，全文用 apa material show <id> --full 查看）：\n", "Focus materials (excerpts only; read full text with apa material show <id> --full):\n") + strings.Join(parts, "\n")
 	if cut {
 		out += domain.T("\n（超过 15 行或 1500 字的部分已省略。）", "\n(Lines past 15, or 1500 characters, are left out.)")
 	}
-	return out, nil
+	return out
+}
+
+// focusTextRemote formats focus materials for a cross-host turn (§13.6): full texts are written into runDir/materials
+// (synced to the remote host by the executor wrapper) instead of inlined into argv, and the prompt points directly at
+// each readable file without asking the remote executor to call apa.
+func focusTextRemote(fms []focusMaterial, runDir string) string {
+	if len(fms) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, fm := range fms {
+		m := fm.Material
+		head := fmt.Sprintf("- %s (%s · %s", m.ID, m.Kind, oneLine(m.Title))
+		switch m.Form {
+		case materials.FormHosted:
+			head += ", hosted: " + oneLine(m.Location)
+		case materials.FormLink:
+			head += ", link: " + oneLine(m.Link)
+		}
+		if fm.Content != "" {
+			path := filepath.Join(runDir, focusFileRel(m.ID))
+			head += fmt.Sprintf(domain.T(", 全文 %d 字节): %s", ", %d bytes in full): %s"), len(fm.Content), path)
+		} else {
+			head += ")"
+		}
+		parts = append(parts, head)
+	}
+	return domain.T("参考材料（全文已存为以下文件，直接读取对应文件，不要调用 apa 命令）：\n",
+		"Focus materials (full text saved in the files below; read those files directly, do not call apa):\n") + strings.Join(parts, "\n")
 }
 
 // outcomes writes the child outcomes not delivered yet, whole ones only, within the budget.

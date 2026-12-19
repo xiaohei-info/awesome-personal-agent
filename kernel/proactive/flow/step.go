@@ -448,10 +448,11 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	ts := TurnSpec{Flow: flow.ID, No: t.No, Gen: t.Gen, Step: t.Step, Role: t.Role, Executor: t.Executor, Runner: runner, Supplement: t.Supplement, Retries: t.Retries, Key: a.Key, Obligations: oblRef,
 		Handles: a.Turn.Handles}
 	t.Handles = a.Turn.Handles
-	brief, delivered, err := s.brief(c.Tx, flow, *sp, facts, pol, t, derived.Items, oblRef)
+	briefDoc, delivered, err := s.buildBrief(c.Tx, flow, *sp, facts, pol, t, derived.Items, oblRef)
 	if err != nil {
 		return err
 	}
+	brief := briefDoc.local()
 	title := fmt.Sprintf(domain.T("%s · 第 %d 回合", "%s · turn %d"), flow.Title, t.No)
 	if sp.Driver == DriverPlaybook {
 		title += " · " + t.Step
@@ -495,6 +496,10 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	}
 	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in ResultSchema
 		start.RemotePrompt, start.ReportSchema = remote+"\n"+wrapBrief(brief), ResultSchema
+		if len(briefDoc.focus) > 0 {
+			start.RemoteFiles = briefDoc.remoteFiles()
+			start.RemotePromptFor = func(runDir string) string { return remote + "\n" + wrapBrief(briefDoc.remote(runDir)) }
+		}
 	}
 	started, err := s.o.Starter.StartTurn(c.Tx, c.Now(), start)
 	if err != nil {

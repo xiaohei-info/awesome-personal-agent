@@ -45,7 +45,7 @@ APA starts this program with a minimal environment (PATH, HOME, ...), so setting
    "remote_cwd": {"<host:port>": "<working directory on that machine>"}}
 remote_cwd is step 4 above for a --host that has no project repository; hosts left out fall back to their remote home directory via ssh (never sending this machine's cwd).
 """
-import json, os, posixpath, re, subprocess, sys, tempfile, time
+import io, json, os, posixpath, re, subprocess, sys, tarfile, tempfile, time
 from urllib.parse import urlparse
 
 USAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'paseo-apa-usage')  # optional: no file, no usage.json
@@ -201,7 +201,7 @@ def report_of(text):
     """The agent's last message as APA expects it: a report object when it contains one, else the raw text."""
     try:
         v = json.loads(text[text.index('{'):text.rindex('}') + 1])
-        if isinstance(v, dict) and 'outcome' in v:
+        if isinstance(v, dict) and ('outcome' in v or ('conclusion' in v and 'summary' in v)):
             return json.dumps(v, ensure_ascii=False)
     except ValueError:
         pass
@@ -411,11 +411,100 @@ def workdir(host, args, flags, git=None, home=None):
         raise PrepFailed(f'remote host {host!r} has no remote_cwd in {CONFIG} ({e}); add "{host}": "<dir>" to remote_cwd')
 
 
+REMOTE_RUNS = '.apa/runs'
+SYNC_TIMEOUT = 120
+SYNC_ENTRIES = ('guideline.md', 'materials')
+
+
+def collect_run_files(run_dir):
+    """Read-only companion files in run_dir that a remote executor needs to read directly (guideline.md and
+    materials/*). Returns (entries_present, [(arcname, full_path), ...])."""
+    if not run_dir or not os.path.isdir(run_dir):
+        return (), []
+    entries, files = [], []
+    guide = os.path.join(run_dir, 'guideline.md')
+    if os.path.isfile(guide):
+        entries.append('guideline.md')
+        files.append(('guideline.md', guide))
+    mats = os.path.join(run_dir, 'materials')
+    if os.path.isdir(mats):
+        mat_files = []
+        for name in sorted(os.listdir(mats)):
+            p = os.path.join(mats, name)
+            if os.path.isfile(p):
+                mat_files.append((posixpath.join('materials', name), p))
+        if mat_files:
+            entries.append('materials')
+            files.extend(mat_files)
+    return tuple(entries), files
+
+
+def sync_run_files(alias, run_dir, run_id, run_ssh=None):
+    """Stream companion files (guideline.md, materials/*) from run_dir to ~/.apa/runs/<run_id> on alias in one ssh
+    call, pruning directories older than 7 days. Returns (remote_run_dir, entries) or (None, ()) when there is nothing
+    to sync."""
+    entries, files = collect_run_files(run_dir)
+    if not files:
+        return None, ()
+    if not alias:
+        raise PrepFailed(f'cannot sync run files for {run_id}: remote host is not a valid ssh alias')
+    if not SAFE_NAME.match(run_id):
+        raise PrepFailed(f'cannot sync run files for invalid run_id {run_id!r}')
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w') as tf:
+        for arcname, full in files:
+            tf.add(full, arcname=arcname, recursive=False)
+    payload = buf.getvalue()
+    remote_cmd = (
+        f'd="$HOME/{REMOTE_RUNS}/{run_id}"; '
+        f'find "$HOME/{REMOTE_RUNS}" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {{}} + 2>/dev/null || true; '
+        f'mkdir -p "$d" && tar -xf - -C "$d" && cd "$d" && pwd'
+    )
+    if run_ssh is None:
+        try:
+            p = subprocess.run(SSH + [alias, remote_cmd], input=payload, capture_output=True, timeout=SYNC_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise Unreachable(f'ssh {alias} syncing run files timed out after {SYNC_TIMEOUT}s')
+        rc, out, err = p.returncode, p.stdout.decode('utf-8', 'replace'), p.stderr.decode('utf-8', 'replace')
+    else:
+        rc, out, err = run_ssh(alias, remote_cmd, payload)
+    if rc == 255:
+        raise Unreachable(f'ssh {alias}: {last_line(err) or "connection failed"}')
+    if rc != 0:
+        raise PrepFailed(f'syncing run files to {alias} failed: {last_line(err) or "exit " + str(rc)}')
+    remote_dir = last_line(out)
+    if not remote_dir or not (remote_dir.startswith('/') or re.match(r'^[A-Za-z]:[\\/]', remote_dir)):
+        raise PrepFailed(f'syncing run files to {alias} returned unexpected path {remote_dir!r}')
+    return remote_dir, entries
+
+
+def rewrite_remote_paths(args, run_dir, remote_dir, entries):
+    """Rewrite references to synced companion files in launch args from the local run_dir to remote_dir, leaving
+    local-only paths such as --output-schema <run_dir>/report-schema.json untouched."""
+    if not remote_dir or not entries:
+        return args
+    pairs = []
+    if 'guideline.md' in entries:
+        pairs.append((os.path.join(run_dir, 'guideline.md'), posixpath.join(remote_dir, 'guideline.md')))
+    if 'materials' in entries:
+        pairs.append((os.path.join(run_dir, 'materials') + os.sep, posixpath.join(remote_dir, 'materials') + '/'))
+    out = []
+    for a in args:
+        for old, new in pairs:
+            if old in a:
+                a = a.replace(old, new)
+        out.append(a)
+    return out
+
+
 def launch(run_dir, run_id, args):
     args, flags = take_apa_flags(args)
     host = host_of(args)
     try:
         cwd = workdir(host, args, flags)
+        if host:
+            remote_dir, entries = sync_run_files(ssh_alias(host), run_dir, run_id)
+            args = rewrite_remote_paths(args, run_dir, remote_dir, entries)
     except PrepFailed as e:
         print(f'paseo-apa: workspace: {e}', file=sys.stderr)
         return 1
@@ -578,6 +667,7 @@ def selftest():
     assert transient(1, '', '{"error": {"code": "DAEMON_REQUEST_TIMEOUT"}}')
     assert not transient(1, '', '{"error": {"code": "AGENT_NOT_FOUND"}}')
     assert report_of('done: {"outcome":"done","summary":"s"}') == '{"outcome": "done", "summary": "s"}'
+    assert report_of('prefix\n{\n  "conclusion": "advance",\n  "summary": "ok",\n  "artifacts": [{"kind": "design_doc", "content": "x"}]\n}\n') == '{"conclusion": "advance", "summary": "ok", "artifacts": [{"kind": "design_doc", "content": "x"}]}'
     assert report_of('just text') == 'just text'
     try:
         json_of('')
@@ -874,6 +964,43 @@ def selftest_workspace():
     globals()['CONFIG'] = cfg
     for host in ('far:1', None):  # a remote daemon and this machine get the same worktree
         assert workdir(host, [], {'repo': 'git@h:o/r', 'item': 'itm_1'}, fake_git({'dirs': set(), 'calls': []})).endswith(wt)
+
+    # sync_run_files + rewrite_remote_paths: skip when empty, stream tar for materials/ + guideline.md, rewrite only synced paths
+    with tempfile.TemporaryDirectory() as rd:
+        assert sync_run_files('far', rd, 'run_1', lambda *a: (_ for _ in ()).throw(AssertionError('no ssh expected'))) == (None, ())
+        os.makedirs(os.path.join(rd, 'materials'))
+        with open(os.path.join(rd, 'guideline.md'), 'w', encoding='utf-8') as f:
+            f.write('GUIDE')
+        with open(os.path.join(rd, 'materials', 'mat_1.md'), 'w', encoding='utf-8') as f:
+            f.write('DESIGN-BODY')
+        seen = {}
+        def fake_ssh(alias, cmd, payload):
+            seen['alias'], seen['cmd'] = alias, cmd
+            with tarfile.open(fileobj=io.BytesIO(payload), mode='r') as tf:
+                seen['members'] = sorted(tf.getnames())
+                seen['mat'] = tf.extractfile('materials/mat_1.md').read().decode('utf-8')
+            return 0, '/home/u/.apa/runs/run_1\n', ''
+        rdir, entries = sync_run_files('far', rd, 'run_1', fake_ssh)
+        assert rdir == '/home/u/.apa/runs/run_1' and entries == ('guideline.md', 'materials')
+        assert seen['members'] == ['guideline.md', 'materials/mat_1.md'] and seen['mat'] == 'DESIGN-BODY'
+        assert '-mtime +7' in seen['cmd']
+        rewritten = rewrite_remote_paths(
+            ['run', '--output-schema', os.path.join(rd, 'report-schema.json'),
+             f'read {os.path.join(rd, "materials", "mat_1.md")} and {os.path.join(rd, "guideline.md")}'],
+            rd, rdir, entries)
+        assert rewritten[2] == os.path.join(rd, 'report-schema.json')  # local schema path untouched
+        assert '/home/u/.apa/runs/run_1/materials/mat_1.md' in rewritten[3]
+        assert '/home/u/.apa/runs/run_1/guideline.md' in rewritten[3]
+        try:
+            sync_run_files('far', rd, 'run_1', lambda a, c, p: (255, '', 'ssh: connect failed'))
+            raise AssertionError('ssh 255 must raise Unreachable')
+        except Unreachable:
+            pass
+        try:
+            sync_run_files('far', rd, 'run_1', lambda a, c, p: (1, '', 'tar: failed'))
+            raise AssertionError('ssh rc=1 must raise PrepFailed')
+        except PrepFailed:
+            pass
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
