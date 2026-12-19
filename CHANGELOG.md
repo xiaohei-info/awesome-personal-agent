@@ -2,6 +2,31 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.0
+
+Compared with 0.3.13:
+
+### Changes
+
+- **Flow 2.0: plan ledger and controlled append-and-abandon revisions (#730, #735, #738, #742).** A flow's plan is now ledger data: units are kernel-internal `flow_unit` items under the flow with `blocks` dependencies, materialized in one transaction (up to 500 units, 64 dependencies per unit, 4,000 edges total) and scheduled by readiness, weight and submission order within `max_parallel`. Browsing reads leave out internal kinds while full reads keep them, and purge cascades subtrees. Plans change only through append-and-abandon batches (`add_unit`, `add_dep`, `abandon_unit`, `hold_unit`) via `flow.amend` or a turn's `plan_delta`; completed units are immutable. Owner revisions from the Web Plan tab apply at once, fix-only revisions apply automatically within fix budgets, and scope-changing Agent revisions become person-only `flow_plan_change` question cards. Replaces the list-form plan state and removes `tools/unitbriefs/`.
+- **Flow 2.0: defect feedback loop (#744).** Supports unit parking, two-way signals, increment turns naming open defect reports, `handled` tracking, single wake guarantee per flow, fix chain depth 1, and two-tier fix budgets (`max_fixes` and `max_fixes_per_unit`).
+- **Flow 2.0: structured artifacts, closed integrity checks and obligation gates (#729, #734, #737, #740).** Material kinds may declare `format`, `schema` (`kernel/jsonschema` subset with `minItems`/`maxItems`/`maxLength`), and closed `checks` (`unique`, `refs`, `covers`, interface closure and non-overlapping unit scopes); `produces` commits artifacts inside `flow.report` with `material` wait support and `basis`-first retrieval. Turn steps may declare `obligations` (static and derived from plan/unit/materials paths) answered per item (`pass`/`fail`/`na`) and judged by the kernel for the `obligations_met` gate.
+- **Flow 2.0: separation of duties and capacity-fault handling (#732, #733).** Roles may declare `distinct_from` to enforce separation of duties across executors. Declarations gain `exit_codes.capacity`, `exit_output.capacity` and `capacity_reset`: settlement records `capacity` faults with optional `retry_after`, and flows fail over across the role pool before waiting until reset or backing off (5–30 minutes, up to 12 hours).
+- **Flow 2.0: deterministic executors and `apa-verify` reference plugin (#731, #736, #739, #741, #743).** Adds `headless.report: stdout` (`no_result` fault on empty exit 0), `{turn_input}` (`turn-input.json` v1), and per-repository placeholders (`{item_id}`, `{repo}`, `{checkout}`, `{base_branch}`). Ships `plugins/apa-verify` providing deterministic `ci`, `run`, `probe`, `merged`, `declare`, `merge` (git and PR modes, conflict/drift sent back to `fix`), and the `worktree` wrapper with locks and startup recovery.
+- **Flow 2.0: built-in `flow` pack 2.0.0, API/CLI, Web console and release gates (#745, #746, #747, #748, #750).** Upgrades the built-in `flow` pack to 2.0.0 with `design-plan` and `doc-plan` playbooks, 5 artifact kinds (`design_source`, `design_doc`, `acceptance_doc`, `unit_contract`, `acceptance_report`), updated `plan-units`/`unit-delivery` (adding `integrator`), and `automation_presets`. Adds plan/unit/revision/amend/obligation HTTP routes and CLI (`apa flow units`, `apa flow amend`, `apa flow obligations`), the Web Plan tab, read-only turn obligations, `flow_plan_change` question cards, project preset fill-in, V1 crash drills, V2 scale benchmarks, V3 E2E-1..14, and Decisions 151–157 documentation.
+- **Interest discovery conversation window completeness (#728).** Discovery now includes every conversation window since the last run and pads backwards to 200 windows (Decision 150).
+
+### Fixes
+
+- **Replay outcall hand-back after crash (#749).** Adds `outcall_run.acked` (ledger schema version 27): if APA crashes between recording a run's terminal state and handing its result back to the caller, restart replays the hand-back so runs and flow turns are not stranded.
+
+### Upgrade notes
+
+- **Ledger schema version 26 -> 27** (`outcall_run.acked`). Automatic forward migration on start.
+- **One-time plan ledger migration (`flow.migrate_plan`).** On first start, active flows still holding list-form plans are converted in one transaction per flow into `flow_unit` items and `blocks` relations. **Deploy precondition**: ensure no planning turn is in flight when upgrading.
+- **Role mapping.** Map `integrator` (and `plan_reviewer` if using `design-plan`/`doc-plan`) in project `role_executor`, or they fall back to each role's `default_runner`.
+- **Rollback.** Going back to v0.3.13 requires restoring the pre-upgrade ledger backup: an older binary refuses schema version 27 and cannot read flows converted by `flow.migrate_plan`. Before taking a backup, check disk space (`df -h`) and keep only the latest one or two backups under `~/.apa/backup/`. See [appendix B.6](docs/appendix-b-api-cli.md#b6-breaking-changes-and-migrations).
+
 ## 0.3.13
 
 Compared with 0.3.12:
