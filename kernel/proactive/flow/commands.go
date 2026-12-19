@@ -70,8 +70,8 @@ type startIn struct {
 	// pools for this flow only (spec.flow.role_executor): it takes precedence over the project and global mappings; a
 	// role not named here keeps resolving from them.
 	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
-	Origin       string            `json:"origin,omitempty"` // rule: set by the start_flow action only
-	Reason       string            `json:"reason,omitempty"`
+	Origin       string                         `json:"origin,omitempty"` // rule: set by the start_flow action only
+	Reason       string                         `json:"reason,omitempty"`
 }
 
 // roleExecutorIDs are the executors of a start's role_executor, trimmed, each once, in order: the executors checked
@@ -519,15 +519,34 @@ func resultInvalid(why string) error {
 	return e
 }
 
-// CheckResult validates a turn result against the contract (§7.3): exit code 6 on anything invalid or missing.
+// CheckResult validates a turn result against the contract (§7.3): exit code 6 on anything invalid or missing (the
+// first problem checkResult finds).
 func CheckResult(raw json.RawMessage) (Result, error) {
-	bad := resultInvalid
+	r, errs := checkResult(raw)
+	if len(errs) > 0 {
+		return r, errs[0]
+	}
+	return r, nil
+}
+
+// checkResult validates a turn result against the contract (§7.3) and returns every problem it finds, in order: none
+// past decodeResult's when the result cannot be read at all.
+func checkResult(raw json.RawMessage) (Result, []error) {
+	r, err := decodeResult(raw)
+	if err != nil {
+		return r, []error{err}
+	}
+	return r, checkFields(r)
+}
+
+// decodeResult reads a turn result: one JSON object of known fields within the size limits.
+func decodeResult(raw json.RawMessage) (Result, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
-		return Result{}, bad("must be a JSON object")
+		return Result{}, resultInvalid("must be a JSON object")
 	}
 	if _, old := top["units"]; old {
-		return Result{}, bad("units is replaced by plan: report {\"plan\": {\"units\": [...]}}")
+		return Result{}, resultInvalid("units is replaced by plan: report {\"plan\": {\"units\": [...]}}")
 	}
 	attach := len(top["plan"]) + len(top["plan_delta"]) + len(top["obligations"])
 	if rawArts := bytes.TrimSpace(top["artifacts"]); len(rawArts) > 0 && !bytes.Equal(rawArts, []byte("null")) {
@@ -539,132 +558,174 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		}
 	}
 	if attach > MaxAttachBytes {
-		return Result{}, bad("attachments (plan, plan_delta, artifacts content and obligations) are larger than 2 MB")
+		return Result{}, resultInvalid("attachments (plan, plan_delta, artifacts content and obligations) are larger than 2 MB")
 	}
 	if len(raw)-attach > MaxResultBytes {
-		return Result{}, bad("larger than 64 KB besides attachments")
+		return Result{}, resultInvalid("larger than 64 KB besides attachments")
 	}
 	var r Result
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil {
-		return r, bad(err.Error())
+		return r, resultInvalid(err.Error())
 	}
+	return r, nil
+}
+
+// checkFields checks the fields of a decoded turn result against the contract and returns every problem it finds.
+// flow.report (through checkResult) and the offline check (ValidateOffline) share it.
+func checkFields(r Result) []error {
+	var errs []error
+	bad := func(why string) { errs = append(errs, resultInvalid(why)) }
 	if blank(r.Summary) {
-		return r, bad("summary is required")
+		bad("summary is required")
 	}
 	if utf8.RuneCountInString(r.Summary) > MaxSummary {
-		return r, bad("summary is longer than 4000 characters")
+		bad("summary is longer than 4000 characters")
 	}
 	if p := r.Plan; p != nil && (p.Blob != "" || p.Digest != "" || p.Bytes != 0 || len(p.Units) == 0) {
-		return r, bad("plan needs units, and only units")
+		bad("plan needs units, and only units")
 	}
 	if len(r.Artifacts) > MaxArtifacts {
-		return r, bad("at most 8 artifacts")
+		bad("at most 8 artifacts")
 	}
 	artKinds := map[string]bool{}
 	for _, a := range r.Artifacts {
 		if blank(a.Kind) || artKinds[a.Kind] {
-			return r, bad("every artifact needs a unique kind")
+			bad("every artifact needs a unique kind")
 		}
 		artKinds[a.Kind] = true
 		if a.Material != "" || a.State != "" || a.Valid || a.Error != "" || a.Blob != "" || a.Digest != "" || a.Bytes != 0 {
-			return r, bad("artifact " + a.Kind + ": give only kind and either content or revision")
+			bad("artifact " + a.Kind + ": give only kind and either content or revision")
 		}
-		hasContent, hasRev := a.Content != "", !blank(a.Revision)
-		if hasContent == hasRev {
-			return r, bad("artifact " + a.Kind + ": give either content or revision, not both")
+		if hasContent, hasRev := a.Content != "", !blank(a.Revision); hasContent == hasRev {
+			bad("artifact " + a.Kind + ": give either content or revision, not both")
 		}
 	}
 	if r.ObligationsBlob != nil || r.ObligationsVerdict != nil {
-		return r, bad("obligations_blob and obligations_verdict are set by the kernel")
+		bad("obligations_blob and obligations_verdict are set by the kernel")
 	}
 	if len(r.Obligations) > MaxObligations {
-		return r, bad(fmt.Sprintf("at most %d obligation answers", MaxObligations))
+		bad(fmt.Sprintf("at most %d obligation answers", MaxObligations))
 	}
 	oblIDs := make(map[string]bool, len(r.Obligations))
 	for _, o := range r.Obligations {
 		if blank(o.ID) || oblIDs[o.ID] {
-			return r, bad("every obligation answer needs a unique id")
+			bad("every obligation answer needs a unique id")
 		}
 		oblIDs[o.ID] = true
 		if o.Status != ObligationPass && o.Status != ObligationFail && o.Status != ObligationNA {
-			return r, bad("obligation " + o.ID + ": status must be pass, fail or na")
+			bad("obligation " + o.ID + ": status must be pass, fail or na")
 		}
 	}
 	if p := r.PlanDelta; p != nil {
 		if p.Blob != "" || p.Digest != "" || p.Bytes != 0 {
-			return r, bad("plan_delta needs base_rev, ops and reason only")
+			bad("plan_delta needs base_rev, ops and reason only")
 		}
 		if why := checkOps(p.Ops, p.Reason); why != "" {
-			return r, bad("plan_delta: " + why)
+			bad("plan_delta: " + why)
 		}
 	}
 	if r.ReviewedCommit != "" && !IsCommit(r.ReviewedCommit) {
-		return r, bad("reviewed_commit must be 7 to 40 hexadecimal characters")
+		bad("reviewed_commit must be 7 to 40 hexadecimal characters")
 	}
 	if len(r.Assumptions) > MaxAssumptions {
-		return r, bad("at most 20 assumptions")
+		bad("at most 20 assumptions")
 	}
-	for _, a := range r.Assumptions {
-		if blank(a) || utf8.RuneCountInString(a) > MaxAssumptionRunes {
-			return r, bad("every assumption needs text of at most 500 characters")
-		}
+	if slices.ContainsFunc(r.Assumptions, func(a string) bool { return blank(a) || utf8.RuneCountInString(a) > MaxAssumptionRunes }) {
+		bad("every assumption needs text of at most 500 characters")
 	}
 	if utf8.RuneCountInString(r.Rollback) > MaxRollbackRunes {
-		return r, bad("rollback is longer than 1000 characters")
+		bad("rollback is longer than 1000 characters")
 	}
 	ids := map[string]bool{}
 	for _, f := range r.Findings {
 		if blank(f.ID) || ids[f.ID] {
-			return r, bad("every finding needs a unique id")
+			bad("every finding needs a unique id")
 		}
 		ids[f.ID] = true
 		if !slices.Contains([]string{"blocker", "important", "nit", "design_gap"}, f.Severity) || !slices.Contains([]string{"open", "fixed", "wontfix"}, f.Status) {
-			return r, bad("finding " + f.ID + ": severity or status is not in the enumeration")
+			bad("finding " + f.ID + ": severity or status is not in the enumeration")
+		}
+		if f.Severity == "blocker" && f.Status == "open" && !f.PreExisting && blank(f.Evidence) {
+			bad("finding " + f.ID + ": an open blocker needs evidence (where and why it breaks); without it, report the finding as important")
 		}
 		if f.Upstream != "" {
 			if blank(f.Upstream) || len(f.Upstream) > maxUnitIDBytes || len(f.Anchors) == 0 || len(f.Anchors) > MaxAnchors {
-				return r, bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
+				bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
 			}
 		} else if len(f.Anchors) > MaxAnchors {
-			return r, bad(fmt.Sprintf("finding %s: at most %d anchors", f.ID, MaxAnchors))
+			bad(fmt.Sprintf("finding %s: at most %d anchors", f.ID, MaxAnchors))
 		}
-		for _, a := range f.Anchors {
-			if blank(a) || utf8.RuneCountInString(a) > MaxAnchorRunes || strings.IndexFunc(a, isUnsafeControlRune) >= 0 {
-				return r, bad("finding " + f.ID + ": every anchor needs one line of text of at most 200 characters")
-			}
+		if slices.ContainsFunc(f.Anchors, func(a string) bool {
+			return blank(a) || utf8.RuneCountInString(a) > MaxAnchorRunes || strings.IndexFunc(a, isUnsafeControlRune) >= 0
+		}) {
+			bad("finding " + f.ID + ": every anchor needs one line of text of at most 200 characters")
 		}
 	}
 	switch r.Conclusion {
 	case ResAdvance, ResAgain, ResFail:
 	case ResDone:
 		if blank(r.Verification) {
-			return r, bad("done needs verification")
+			bad("done needs verification")
 		}
 	case ResWait:
 		w := r.Wait
 		if w == nil || (w.Children == "" && w.Fact == nil && w.Until == nil) {
-			return r, bad("wait needs children, fact or until")
+			bad("wait needs children, fact or until")
+			break
 		}
 		if w.Children != "" && w.Children != "all" && w.Children != "any" {
-			return r, bad("wait.children must be all or any")
+			bad("wait.children must be all or any")
 		}
 		if w.Fact != nil && blank(w.Fact.Type) {
-			return r, bad("wait.fact needs a type")
+			bad("wait.fact needs a type")
 		}
 	case ResDecide:
 		d := r.Decision
 		if d == nil || !d.Class.Valid() {
-			return r, bad("decide needs a decision with a valid class")
+			bad("decide needs a decision with a valid class")
+			break
 		}
 		if err := domain.CheckAsk(domain.AskInput{Question: d.Question, Options: d.Options, FreeText: d.FreeText, Class: d.Class}); err != nil {
-			return r, err
+			errs = append(errs, err)
 		}
 	default:
-		return r, bad("conclusion must be advance, again, done, wait, decide or fail")
+		bad("conclusion must be advance, again, done, wait, decide or fail")
 	}
-	return r, nil
+	return errs
+}
+
+// checkStepResult checks a turn result against the rules of its playbook step that flow.report enforces (§7.3): a
+// review step (pass gate findings_clear) that sends the work back names at least one open blocker with evidence, so a
+// round of nits alone never starts a fix-and-review loop.
+func checkStepResult(pass []string, r Result) []error {
+	if r.Conclusion == ResAgain && slices.Contains(pass, packs.GateFindingsClear) && openBlockers(r.Findings) == 0 {
+		return []error{resultInvalid("again on a review step needs at least one open blocker with evidence; conclude advance when only nits or important findings remain")}
+	}
+	return nil
+}
+
+// checkTurnStep runs checkStepResult with the step of turn's flow (nothing for a coordinator turn).
+func checkTurnStep(tx *store.Tx, turn string, r Result) error {
+	ti, err := items.Get(tx, turn)
+	if err != nil {
+		return err
+	}
+	ts, _, _ := turnOf(ti)
+	fi, err := items.Get(tx, ts.Flow)
+	if err != nil {
+		return err
+	}
+	sp, ok := specOf(fi)
+	if !ok || sp.Graph == nil {
+		return nil
+	}
+	step, _, _ := sp.Graph.Step(ts.Step)
+	if errs := checkStepResult(step.Pass, r); len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
 }
 
 func (s *Service) report() command.Spec {
@@ -694,6 +755,9 @@ func (s *Service) report() command.Spec {
 			}
 			res, err := CheckResult(v.Result)
 			if err != nil {
+				return err
+			}
+			if err := checkTurnStep(tx, v.ID, res); err != nil {
 				return err
 			}
 			return checkUpstreams(tx, v.ID, res)

@@ -90,7 +90,7 @@ func TestE2E03CIVerify(t *testing.T) {
 	const repo = "https://example.invalid/acc/ci-repo.git"
 	r.WebOK("POST", "/projects/"+r.Project+"/repos", `{"op":"add_remote","remote":"`+repo+`"}`, 200)
 	ci := &ciStub{unitOf: map[string]string{}, version: map[string]int{},
-		script: map[string][]string{"u01": {"A"}, "u02": {"A", "A"}, "u03": {"A", "B"}, "u04": {"pending"}}}
+		script: map[string][]string{"u01": {"A"}, "u02": {"A", "B", "A"}, "u03": {"A", "B"}, "u04": {"pending"}}}
 	api := httptest.NewServer(ci)
 	t.Cleanup(api.Close)
 	r.DeclareVerify(Profile{Harness: "apa-verify-ci", Executor: "verify-ci", Label: "CI check", Args: []string{"ci", "--api-url", api.URL, "--block", "0s", "--poll", "10ms"}})
@@ -153,7 +153,7 @@ func TestE2E03CIVerify(t *testing.T) {
 	switch {
 	case c1 != "again advance" || len(f1) != 1 || !strings.HasPrefix(f1[0], "ci:"):
 		t.Fatalf("u01 verify %s %v", c1, f1)
-	case c2 != "again again again advance" || len(f2) != 3 || f2[0] != f2[1] || f2[1] != f2[2] || f2[0] != f1[0]:
+	case c2 != "again again again again advance" || len(f2) != 4 || f2[0] != f1[0] || f2[1] == f2[0] || f2[2] != f2[0] || f2[3] != f2[0]:
 		t.Fatalf("u02 verify %s %v (the same failure keeps its id)", c2, f2)
 	case c3 != "again again advance" || len(f3) != 2 || f3[0] == f3[1]:
 		t.Fatalf("u03 verify %s %v (a new failure gets a new id)", c3, f3)

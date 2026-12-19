@@ -356,8 +356,8 @@ func TestApplyDeltaReplayedDep(t *testing.T) {
 }
 
 // B-4: a turn's revision with a fix and a scope change waits for the owner; apply checks the fix against the findings
-// open when the revision was checked, though the turn closed them since. B-6c: a turn concluding done does not end the
-// flow over a revision waiting for the owner.
+// open when the revision was checked (the fix turn leaves the review's fingerprints to the next review). B-6c: a turn
+// concluding done does not end the flow over a revision waiting for the owner.
 func TestDeltaWaitingForOwner(t *testing.T) {
 	fx := PlanOp{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "fx", Title: "fix F1"}, Purpose: PurposeFix, FixOf: []string{"review/F1"}}
 	sc := PlanOp{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "sc", Title: "more"}, Purpose: PurposeScope}
@@ -372,7 +372,7 @@ func TestDeltaWaitingForOwner(t *testing.T) {
 		f.Turn.Delta = []PlanOp{fx, sc}
 		o := Decide(Input{Flow: "f", Now: now, Spec: s, Phase: domain.PhaseOpen, Signals: sigs, Facts: f})
 		if q := o.Spec.State.Asked; o.Phase != domain.PhaseNeedsInput || q == nil || q.Code != domain.AskFlowPlanChange ||
-			!slices.Equal(o.Spec.State.Plan.Change.Open, []string{"review/F1"}) || o.Spec.State.Fingerprints["review/F1"].Open {
+			!slices.Equal(o.Spec.State.Plan.Change.Open, []string{"review/F1"}) || !o.Spec.State.Fingerprints["review/F1"].Open {
 			t.Fatalf("%s: phase %s asked %+v plan %+v", conclusion, o.Phase, q, o.Spec.State.Plan)
 		}
 		o = Decide(Input{Flow: "f", Now: now, Spec: o.Spec, Phase: domain.PhaseNeedsInput, Facts: pbFacts(Facts{Units: units, Change: []PlanOp{fx, sc}}),

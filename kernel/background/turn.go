@@ -30,12 +30,11 @@ type TurnStart struct {
 	// there is no APA there and carries the flow's material; ReportSchema is the turn result structure, written to the
 	// run directory for {report_schema}. The turn result comes back on stdout and the kernel reports it (turnResult).
 	RemotePrompt string
-	// RemotePromptFor, when set, builds the cross-host start prompt once StartTurn knows runDir (replacing RemotePrompt),
-	// so the prompt can name the exact paths of files written into runDir.
-	RemotePromptFor func(runDir string) string
-	// RemoteFiles are extra files written into runDir for a cross-host turn (relative paths under runDir, e.g.
-	// materials/<id>.md), keeping large focus materials out of command arguments.
-	RemoteFiles  map[string][]byte
+	// RemoteFor, when set, builds the cross-host start prompt and the extra files written into runDir (relative paths
+	// under runDir, e.g. materials/<id>.md) once StartTurn knows runDir and that the executor is on another host
+	// (replacing RemotePrompt): the prompt names the exact paths of the files, and large materials stay out of command
+	// arguments. It runs in the caller's transaction, and only for a cross-host turn.
+	RemoteFor    func(runDir string) (prompt string, files map[string][]byte, err error)
 	ReportSchema json.RawMessage
 	TimeoutSec   int    // 0: the policy's background run time limit; otherwise at most that
 	CwdMode      string // project_checkout | run_dir (empty: the project's checkout when there is one)
@@ -87,7 +86,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	if refused != nil {
 		return StartedTurn{}, refused
 	}
-	if target.Remote && t.RemotePrompt == "" && t.RemotePromptFor == nil { // the flow pack has no cross-host wrapper
+	if target.Remote && t.RemotePrompt == "" && t.RemoteFor == nil { // the flow pack has no cross-host wrapper
 		return StartedTurn{}, &TurnRefused{Reason: RefusedNotLaunchable, Detail: domain.T("执行者 "+target.Entry.ID+" 不在 APA 主机上，回合没有跨机说明模板",
 			"executor "+target.Entry.ID+" is not on the APA host and the turn has no cross-host template")}
 	}
@@ -129,8 +128,11 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	if target.Remote { // the executor works on its own machine: the run directory is only where APA prepares and collects
 		note, guide := agentsmd.RemoteNote(tx, turn.Project, target.CloneRepo(repo, checkout), runDir)
 		prompt = t.RemotePrompt
-		if t.RemotePromptFor != nil {
-			prompt = t.RemotePromptFor(runDir)
+		var extra map[string][]byte
+		if t.RemoteFor != nil {
+			if prompt, extra, err = t.RemoteFor(runDir); err != nil {
+				return StartedTurn{}, err
+			}
 		}
 		if note != "" {
 			shell := inject.Wrap(inject.TagChildItem, domain.T("项目规范", "project guideline"))
@@ -139,7 +141,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		if guide != nil {
 			files[agentsmd.GuideFile] = guide
 		}
-		for rel, body := range t.RemoteFiles {
+		for rel, body := range extra {
 			clean := filepath.Clean(rel)
 			if clean == "." || clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 				return StartedTurn{}, fmt.Errorf("background: invalid remote file path %q", rel)
@@ -151,8 +153,8 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 			bs.ReportSchema = true
 		}
 	}
-	files["prompt.md"] = []byte(prompt)
-	bs.Prompt = prompt
+	files[executors.PromptFileName] = []byte(prompt)
+	bs.Prompt, bs.PromptFile = prompt, true
 	built, err := target.Build(pol, bs)
 	if err != nil {
 		return StartedTurn{}, err

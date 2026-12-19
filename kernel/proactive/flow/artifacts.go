@@ -368,59 +368,15 @@ func (s *Service) processArtifacts(c *command.Ctx, cur domain.Item, ts TurnSpec,
 			a.Material = mat.ID
 		}
 
-		// 1. Parse
-		doc, err := parseArtifactContent(mk.Format, content)
+		doc, why, err := checkArtifact(mk, a.Kind, content, func(src string) (any, string, error) {
+			return resolveCheckSource(c.Tx, flowItem, sp, pk, src, parsedBatch)
+		})
 		if err != nil {
-			fail("parse: " + err.Error())
-			continue
+			return nil, err
 		}
-		// 2. Schema
-		schema, err := parseMaterialSchema(mk.Schema)
-		if err != nil {
-			fail("schema: " + err.Error())
+		if why != "" {
+			fail(why)
 			continue
-		}
-		if err := jsonschema.Validate(schema, doc, a.Kind); err != nil {
-			fail("schema: " + err.Error())
-			continue
-		}
-		// 3. Checks (N2 predicates)
-		if len(mk.Checks) > 0 {
-			preds := make([]integrity.Predicate, len(mk.Checks))
-			sources := map[string]any{integrity.SourceThis: doc, a.Kind: doc}
-			var checkErr string
-			for j, rawPred := range mk.Checks {
-				pred, err := integrity.ParsePredicate(rawPred)
-				if err != nil {
-					checkErr = err.Error()
-					break
-				}
-				preds[j] = pred
-				for _, path := range []integrity.Path{pred.Left, pred.Right} {
-					src := path.Source
-					if src == "" || src == integrity.SourceThis || src == a.Kind {
-						continue
-					}
-					if _, loaded := sources[src]; loaded {
-						continue
-					}
-					srcDoc, reason, err := resolveCheckSource(c.Tx, flowItem, sp, pk, src, parsedBatch)
-					if err != nil {
-						return nil, err
-					}
-					if reason == "" {
-						sources[src] = srcDoc
-					}
-				}
-			}
-			if checkErr != "" {
-				fail("checks: " + checkErr)
-				continue
-			}
-			if vs := integrity.EvalPredicates(preds, sources); len(vs) > 0 {
-				fail("checks: " + formatViolations(vs))
-				continue
-			}
 		}
 
 		p.valid = true
@@ -482,6 +438,49 @@ func (s *Service) processArtifacts(c *command.Ctx, cur domain.Item, ts TurnSpec,
 		summary[i] = reportedArtifact{Kind: a.Kind, Material: a.Material, Revision: a.Revision, Valid: a.Valid}
 	}
 	return summary, nil
+}
+
+// checkArtifact is an artifact's own validation (G3, §3.4): parse in its kind's format, the kind's schema, then the
+// kind's checks, reading the other kinds they name through resolve (an empty reason: found; a source not found is left
+// out, and the checks that read it fail). why is the failure, empty when the artifact holds; err is a read error.
+// flow.report and the offline check (ValidateOffline) share it.
+func checkArtifact(mk packs.MaterialKind, kind, content string, resolve func(kind string) (any, string, error)) (doc any, why string, err error) {
+	doc, perr := parseArtifactContent(mk.Format, content)
+	if perr != nil {
+		return nil, "parse: " + perr.Error(), nil
+	}
+	schema, serr := parseMaterialSchema(mk.Schema)
+	if serr != nil {
+		return nil, "schema: " + serr.Error(), nil
+	}
+	if verr := jsonschema.Validate(schema, doc, kind); verr != nil {
+		return nil, "schema: " + verr.Error(), nil
+	}
+	preds := make([]integrity.Predicate, len(mk.Checks))
+	sources := map[string]any{integrity.SourceThis: doc, kind: doc}
+	for j, raw := range mk.Checks {
+		pred, perr := integrity.ParsePredicate(raw)
+		if perr != nil {
+			return nil, "checks: " + perr.Error(), nil
+		}
+		preds[j] = pred
+		for _, path := range []integrity.Path{pred.Left, pred.Right} {
+			if _, loaded := sources[path.Source]; path.Source == "" || loaded {
+				continue
+			}
+			d, reason, err := resolve(path.Source)
+			if err != nil {
+				return nil, "", err
+			}
+			if reason == "" {
+				sources[path.Source] = d
+			}
+		}
+	}
+	if vs := integrity.EvalPredicates(preds, sources); len(vs) > 0 {
+		return nil, "checks: " + formatViolations(vs), nil
+	}
+	return doc, "", nil
 }
 
 func artifactTitle(flow domain.Item, mk packs.MaterialKind) string {

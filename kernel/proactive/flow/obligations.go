@@ -469,69 +469,14 @@ func (s *Service) processObligations(ts TurnSpec, res *Result) (*reportedObligat
 	if err != nil {
 		return nil, err
 	}
-	derivedSet := make(map[string]bool, len(derived))
-	for _, d := range derived {
-		derivedSet[d.ID] = true
+	ids := make([]string, len(derived))
+	for i, d := range derived {
+		ids[i] = d.ID
 	}
-	var unknown []string
-	for _, ans := range res.Obligations {
-		if !derivedSet[ans.ID] {
-			unknown = append(unknown, ans.ID)
-		}
-	}
-	if len(unknown) > 0 {
+	if unknown := unknownObligations(ids, res.Obligations); len(unknown) > 0 {
 		return nil, obligationUnknownError(unknown)
 	}
-
-	byID := make(map[string]ObligationAnswer, len(res.Obligations))
-	for _, ans := range res.Obligations {
-		byID[ans.ID] = ans
-	}
-
-	var (
-		verdict                 ObligationsVerdict
-		passCnt, failCnt, naCnt int
-	)
-	addEx := func(ex string) {
-		if len(verdict.Examples) < MaxVerdictExamples {
-			verdict.Examples = append(verdict.Examples, safeObligationLine(ex, maxObligationIssueRunes))
-		}
-	}
-	for _, u := range ts.Obligations.Unresolved {
-		verdict.Invalid++
-		addEx("unresolved:" + u)
-	}
-	for _, inv := range ts.Obligations.Invalid {
-		verdict.Invalid++
-		addEx("invalid_derived:" + inv)
-	}
-	for _, obl := range derived {
-		ans, ok := byID[obl.ID]
-		if !ok {
-			verdict.Missing++
-			addEx("missing:" + obl.ID)
-			continue
-		}
-		switch ans.Status {
-		case ObligationPass:
-			passCnt++
-			if !validObligationLocator(ans.Locator) {
-				verdict.Invalid++
-				addEx("invalid:" + obl.ID + " (locator)")
-			}
-		case ObligationFail:
-			failCnt++
-			verdict.Failed++
-			addEx("failed:" + obl.ID)
-		case ObligationNA:
-			naCnt++
-			if utf8.RuneCountInString(strings.TrimSpace(ans.Note)) < MinNANoteRunes {
-				verdict.Invalid++
-				addEx("invalid:" + obl.ID + " (note)")
-			}
-		}
-	}
-	verdict.Met = verdict.Missing == 0 && verdict.Failed == 0 && verdict.Invalid == 0
+	verdict, counts := obligationsVerdict(ids, ts.Obligations, res.Obligations)
 
 	if len(res.Obligations) > 0 {
 		rawBytes, err := json.Marshal(res.Obligations)
@@ -551,18 +496,84 @@ func (s *Service) processObligations(ts TurnSpec, res *Result) (*reportedObligat
 		res.Obligations = nil
 	}
 	res.ObligationsVerdict = &verdict
-	return &reportedObligations{
-		Total: len(derived),
-		Pass:  passCnt,
-		Fail:  failCnt,
-		NA:    naCnt,
-		Met:   verdict.Met,
-	}, nil
+	return &counts, nil
+}
+
+// unknownObligations are the answered ids that were not derived for the turn.
+func unknownObligations(derived []string, answers []ObligationAnswer) []string {
+	known := make(map[string]bool, len(derived))
+	for _, id := range derived {
+		known[id] = true
+	}
+	var out []string
+	for _, a := range answers {
+		if !known[a.ID] {
+			out = append(out, a.ID)
+		}
+	}
+	return out
+}
+
+// obligationsVerdict is the deterministic verdict of answers against the derived obligation ids and the derivation
+// issues of ref (N3, §3.6): every obligation answered, none fail, every pass with a valid locator and every na with a
+// note of MinNANoteRunes or more; with the counts flow.turn_reported carries. flow.report and ValidateOffline share it.
+func obligationsVerdict(derived []string, ref *ObligationsRef, answers []ObligationAnswer) (ObligationsVerdict, reportedObligations) {
+	var verdict ObligationsVerdict
+	counts := reportedObligations{Total: len(derived)}
+	addEx := func(ex string) {
+		if len(verdict.Examples) < MaxVerdictExamples {
+			verdict.Examples = append(verdict.Examples, safeObligationLine(ex, maxObligationIssueRunes))
+		}
+	}
+	if ref != nil {
+		for _, u := range ref.Unresolved {
+			verdict.Invalid++
+			addEx("unresolved:" + u)
+		}
+		for _, inv := range ref.Invalid {
+			verdict.Invalid++
+			addEx("invalid_derived:" + inv)
+		}
+	}
+	byID := make(map[string]ObligationAnswer, len(answers))
+	for _, a := range answers {
+		byID[a.ID] = a
+	}
+	for _, id := range derived {
+		ans, ok := byID[id]
+		if !ok {
+			verdict.Missing++
+			addEx("missing:" + id)
+			continue
+		}
+		switch ans.Status {
+		case ObligationPass:
+			counts.Pass++
+			if !validObligationLocator(ans.Locator) {
+				verdict.Invalid++
+				addEx("invalid:" + id + " (locator)")
+			}
+		case ObligationFail:
+			counts.Fail++
+			verdict.Failed++
+			addEx("failed:" + id)
+		case ObligationNA:
+			counts.NA++
+			if utf8.RuneCountInString(strings.TrimSpace(ans.Note)) < MinNANoteRunes {
+				verdict.Invalid++
+				addEx("invalid:" + id + " (note)")
+			}
+		}
+	}
+	verdict.Met = verdict.Missing == 0 && verdict.Failed == 0 && verdict.Invalid == 0
+	counts.Met = verdict.Met
+	return verdict, counts
 }
 
 // formatObligationsBrief renders the turn's derived obligations and derivation notices for the turn brief (N3, §3.6):
 // up to BriefObligationGroupAbove (200) items are listed one per line with text; above 200 items, all ids are
-// grouped compactly by category and the brief directs the reader to `apa flow obligations` for full details.
+// grouped compactly by category and the brief points at the full list (ptrObligations: `apa flow obligations` on the
+// APA host, the obligations.json companion file across hosts).
 // Truncation, unresolved sources/paths and invalid derived ids are rendered as safe single-line notices.
 func formatObligationsBrief(derived []DerivedObligation, ref *ObligationsRef) string {
 	hasNotices := ref != nil && (ref.Truncated > 0 || len(ref.Unresolved) > 0 || len(ref.Invalid) > 0)
@@ -574,8 +585,8 @@ func formatObligationsBrief(derived []DerivedObligation, ref *ObligationsRef) st
 	case len(derived) == 0:
 		b.WriteByte('\n')
 	case len(derived) <= BriefObligationGroupAbove:
-		fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，须在结果 obligations[] 中逐条应答；全文可用 apa flow obligations 查看）：\n",
-			"\nObligations for this turn (%d items; answer each in obligations[]; full list: apa flow obligations):\n"), len(derived))
+		fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，须在结果 obligations[] 中逐条应答；全文见 %s）：\n",
+			"\nObligations for this turn (%d items; answer each in obligations[]; full list: %s):\n"), len(derived), ptrObligations)
 		for _, d := range derived {
 			id := safeObligationLine(d.ID, MaxDerivedObligationIDBytes)
 			if d.Text != "" {
@@ -586,9 +597,9 @@ func formatObligationsBrief(derived []DerivedObligation, ref *ObligationsRef) st
 		}
 	default:
 		// > 200: group by category in first-seen order and list all ids compactly.
-		fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，超过 %d 条按类别分组压缩；全文可用 apa flow obligations 查看）：\n",
-			"\nObligations for this turn (%d items, grouped by category over %d; full list: apa flow obligations):\n"),
-			len(derived), BriefObligationGroupAbove)
+		fmt.Fprintf(&b, domain.T("\n本回合义务清单（共 %d 条，超过 %d 条按类别分组压缩；全文见 %s）：\n",
+			"\nObligations for this turn (%d items, grouped by category over %d; full list: %s):\n"),
+			len(derived), BriefObligationGroupAbove, ptrObligations)
 		var cats []string
 		byCat := map[string][]string{}
 		for _, d := range derived {

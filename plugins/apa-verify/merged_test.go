@@ -84,6 +84,51 @@ func TestMergedFlowTurnChecksEveryRepository(t *testing.T) {
 	}
 }
 
+func TestIsIntegrationBranch(t *testing.T) {
+	for b, want := range map[string]bool{"apa/itm_root-integration": true, "apa/-integration": false, "main": false,
+		"apa/itm_u": false, "feature/x-integration": false} {
+		if isIntegrationBranch(b) != want {
+			t.Errorf("%s: want %v", b, want)
+		}
+	}
+}
+
+// Another worker creating the integration branch between our fetch and push loses us the push, not the merge.
+func TestCreateIntegrationLosesTheRace(t *testing.T) {
+	isolate(t)
+	origin, clone := newRepo(t)
+	dir, unlock, err := mirror(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	sh(t, clone, "checkout", "-q", "-b", "apa/itm_root-integration")
+	theirs := commit(t, clone, "i.txt", "first unit\n", "the other worker's integration")
+	sh(t, clone, "push", "-q", "origin", "apa/itm_root-integration")
+	got, err := createIntegration(dir, origin, "apa/itm_root-integration")
+	if err != nil || got != theirs || sh(t, origin, "rev-parse", "apa/itm_root-integration") != theirs {
+		t.Fatalf("got %s (%v), want the concurrently created %s", got, err, theirs)
+	}
+	sh(t, clone, "push", "-q", "origin", "--delete", "apa/itm_root-integration")
+	if err := refresh(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := createIntegration(dir, origin, "apa/itm_root-integration"); err != nil || got != sh(t, origin, "rev-parse", "main") {
+		t.Fatalf("created from the default branch: %s %v", got, err)
+	}
+}
+
+func TestMergedEmptyRepository(t *testing.T) {
+	isolate(t)
+	origin := t.TempDir() + "/empty.git"
+	sh(t, "/", "init", "-q", "--bare", "-b", "main", origin)
+	for _, in := range []map[string]any{unitTurn(origin), {"item": "itm_root", "integration": integ, "repos": []string{origin}}} {
+		if c := mergedRun(t, in); c.code != exitUsage || !strings.Contains(c.err, "is empty") {
+			t.Fatalf("empty repository: exit %d %q", c.code, c.err)
+		}
+	}
+}
+
 func TestMergedCannotVerifyMissingObjects(t *testing.T) {
 	isolate(t)
 	origin, _ := newRepo(t)

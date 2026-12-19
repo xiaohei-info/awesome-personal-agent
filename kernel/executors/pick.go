@@ -202,6 +202,10 @@ func (t Target) AccessReason(request string) string {
 
 // Spec 是一次拉起的运行参数：Once 是单次覆盖（只能取声明列出的值）；Resume 非空时按声明的 resume 接着这个会话。
 // ReportSchema / TurnInput 为真表示调用方在运行目录写了对应文件，{report_schema} / {turn_input} 才展开为它的路径，否则为空。
+// PromptFile is true when the caller wrote the start prompt to PromptFileName in the run directory (flow turns):
+// {prompt_file} then expands to its path, so a long prompt need not travel in argv; otherwise it expands to empty.
+// A headless.command that names {prompt_file} and also has a whole {prompt} element gets the prompt once: by file for a
+// run that has one (the {prompt} element is left out), inline for any other run ({prompt_file} empty).
 // Item, Repo, Checkout and Base fill {item_id}, {repo}, {checkout} and {base_branch} in both headless.command and
 // remote_args (§11.5, §13.6); each expands to empty when absent. Base is the branch the directory starts from; empty
 // means the repository's default branch.
@@ -210,6 +214,7 @@ type Spec struct {
 	Item, Repo, Checkout, Base    string
 	Once                          map[string]string
 	ReportSchema, TurnInput       bool
+	PromptFile                    bool
 }
 
 // Built 是拼好的命令与运行记录要写的字段。
@@ -229,6 +234,9 @@ const ReportSchemaFile = "report-schema.json"
 
 // TurnInputFile is the structured turn input file written in the run directory ({turn_input}, §11.5).
 const TurnInputFile = "turn-input.json"
+
+// PromptFileName is the start prompt a flow turn's run directory holds ({prompt_file}).
+const PromptFileName = "prompt.md"
 
 // ReportOf finds the report structure in a run's stdout (§13.6): the whole output as one JSON object, or else the last
 // line that is one, carrying a non-empty string outcome and summary. It returns that object for the caller to decode.
@@ -326,17 +334,24 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 		return Built{}, err
 	}
 	resumed := s.Resume != "" && len(hl.Resume) > 0
-	schema, turnInput := "", ""
+	schema, turnInput, promptFile := "", "", ""
 	if s.ReportSchema && s.RunDir != "" {
 		schema = filepath.Join(s.RunDir, ReportSchemaFile)
 	}
 	if s.TurnInput && s.RunDir != "" {
 		turnInput = filepath.Join(s.RunDir, TurnInputFile)
 	}
-	vals := map[string]string{"{prompt}": s.Prompt, "{run_dir}": s.RunDir, "{run_id}": s.RunID,
+	if s.PromptFile && s.RunDir != "" {
+		promptFile = filepath.Join(s.RunDir, PromptFileName)
+	}
+	vals := map[string]string{"{prompt}": s.Prompt, "{prompt_file}": promptFile, "{run_dir}": s.RunDir, "{run_id}": s.RunID,
 		"{report_schema}": schema, "{turn_input}": turnInput,
 		"{item_id}": s.Item, "{repo}": s.Repo, "{checkout}": s.Checkout, "{base_branch}": s.Base}
-	argv := Expand(hl.Command, vals, l.Args)
+	cmd := hl.Command
+	if promptFile != "" && slices.ContainsFunc(cmd, func(a string) bool { return strings.Contains(a, "{prompt_file}") }) {
+		cmd = slices.DeleteFunc(slices.Clone(cmd), func(a string) bool { return a == "{prompt}" }) // the prompt travels by file only
+	}
+	argv := Expand(cmd, vals, l.Args)
 	if !pol.BackgroundPersona {
 		argv = append(argv, hl.NoPersona...)
 	}
@@ -352,7 +367,8 @@ func (t Target) Build(pol policy.Policy, s Spec) (Built, error) {
 	}
 	argv = append(argv, hl.Access[t.Access]...)
 	if t.Remote {
-		remote := map[string]string{"{report_schema}": schema, "{turn_input}": turnInput, "{item_id}": s.Item, "{repo}": s.Repo, "{checkout}": s.Checkout, "{base_branch}": s.Base}
+		remote := map[string]string{"{report_schema}": schema, "{turn_input}": turnInput, "{prompt_file}": promptFile, "{item_id}": s.Item, "{repo}": s.Repo,
+			"{checkout}": s.Checkout, "{base_branch}": s.Base}
 		argv = append(argv, Expand(hl.RemoteArgs, remote, nil)...)
 	}
 	b := Built{Effective: l.Effective}

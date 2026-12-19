@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,46 +36,103 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// workHead resolves the head of the work branch in checkout: the remote copy is fetched first (failures only noted),
-// and of the local and remote branches the one that contains the other wins, so unpushed local commits and commits
-// pushed from another host are both seen; when they diverged (a fix rebased and force-pushed from another host) the
-// later committed one wins, the remote on a tie.
+var reNoRemoteRef = regexp.MustCompile(`(?i)couldn't find remote ref`)
+
+// unpushedError is a work branch with commits only in the local checkout: verifying them would pass a head that CI and
+// merge, which read the remote, never see.
+type unpushedError struct{ branch, local, remote string }
+
+func (e *unpushedError) Error() string {
+	if e.remote == "" {
+		return e.branch + " is at " + short(e.local) + " locally and not on origin: push it before verifying"
+	}
+	return e.branch + " is at " + short(e.local) + " locally, ahead of origin at " + short(e.remote) + ": push it before verifying"
+}
+
+// workHead resolves the head of the work branch in checkout as the remote has it, freshly fetched, since that is what
+// CI checks and merge merges. Commit order decides, never commit dates: a local branch behind the remote takes the
+// remote; a local branch with commits the remote lacks is an unpushedError; diverged branches (a fix rebased and
+// force-pushed from another host) take the remote. A repository without an origin remote verifies its local branch.
 func workHead(checkout, branch string) (sha, note string, err error) {
+	local, _ := git(checkout, "rev-parse", "--verify", "-q", "refs/heads/"+branch+"^{commit}")
+	if _, err := git(checkout, "remote", "get-url", "origin"); err != nil {
+		if local == "" {
+			return "", "", usageErr("branch %s not found in %s", branch, checkout)
+		}
+		return local, "no origin remote: verified the local branch", nil
+	}
 	remoteRef := "refs/remotes/origin/" + branch
 	if _, err := git(checkout, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":"+remoteRef); err != nil {
-		note = "fetch skipped: " + clip(firstLine(err.Error()), 200)
+		msg := clip(err.Error(), 500)
+		switch {
+		case reNetwork.MatchString(msg):
+			return "", "", unreachable("fetch %s: %s", branch, msg)
+		case !reNoRemoteRef.MatchString(msg):
+			return "", "", usageErr("fetch %s: %s", branch, msg)
+		}
+		_, _ = git(checkout, "update-ref", "-d", remoteRef) // gone from the remote: a stale copy must not count
 	}
-	local, _ := git(checkout, "rev-parse", "--verify", "-q", "refs/heads/"+branch+"^{commit}")
 	remote, _ := git(checkout, "rev-parse", "--verify", "-q", remoteRef+"^{commit}")
 	switch {
 	case local == "" && remote == "":
-		return "", note, usageErr("branch %s not found in %s", branch, checkout)
-	case remote == "" || local == remote:
-		return local, note, nil
-	case local == "":
-		return remote, note, nil
+		return "", "", usageErr("branch %s not found in %s", branch, checkout)
+	case remote == "":
+		return "", "", &unpushedError{branch, local, ""}
+	case local == "" || local == remote:
+		return remote, "", nil
 	}
 	if _, err := git(checkout, "merge-base", "--is-ancestor", local, remote); err == nil {
-		return remote, note, nil
+		return remote, "", nil
 	}
 	if _, err := git(checkout, "merge-base", "--is-ancestor", remote, local); err == nil {
-		return local, note, nil
+		return "", "", &unpushedError{branch, local, remote}
 	}
-	lt, err := git(checkout, "show", "-s", "--format=%ct", local)
+	return remote, "local and remote " + branch + " diverged, took the remote (local-only commits are not verified)", nil
+}
+
+// outOfScope lists the files the work head changes since it left base that lie outside every scope key (a key covers
+// itself and everything below it). base is fetched first; a base that cannot be resolved cannot be verified.
+func outOfScope(checkout, base, head string, scope []string) ([]string, error) {
+	if base == "" {
+		return nil, usageErr("the unit has a scope but the turn input names no base_branch or integration to diff against")
+	}
+	unlock, err := lockCheckout(checkout)
 	if err != nil {
-		return "", note, err
+		return nil, err
 	}
-	rt, err := git(checkout, "show", "-s", "--format=%ct", remote)
+	_, _ = git(checkout, "fetch", "--quiet", "origin", "+refs/heads/"+base+":refs/remotes/origin/"+base)
+	unlock()
+	ref := ""
+	for _, r := range []string{"refs/remotes/origin/" + base, "refs/heads/" + base} {
+		if hasCommitRef(checkout, r) {
+			ref = r
+			break
+		}
+	}
+	if ref == "" && isIntegrationBranch(base) {
+		// Before the flow's first merge there is no integration branch: merge creates it from the default branch
+		// (createIntegration), so that is what the unit's work left from.
+		if r, _, err := worktreeStartPoint(checkout, "", ""); err == nil && r != "HEAD" {
+			ref = r
+		}
+	}
+	if ref == "" {
+		return nil, usageErr("base branch %s not found in %s for the scope check", base, checkout)
+	}
+	out, err := git(checkout, "diff", "--name-only", "--no-renames", ref+"..."+head)
 	if err != nil {
-		return "", note, err
+		return nil, usageErr("%v", err)
 	}
-	l, _ := strconv.ParseInt(lt, 10, 64)
-	r, _ := strconv.ParseInt(rt, 10, 64)
-	note = strings.TrimPrefix(note+"; ", "; ") + "local and remote " + branch + " diverged"
-	if r >= l {
-		return remote, note + ", took the remote", nil
+	var outside []string
+	for _, f := range strings.Split(out, "\n") {
+		if f != "" && !slices.ContainsFunc(scope, func(k string) bool {
+			k = strings.Trim(k, "/")
+			return f == k || strings.HasPrefix(f, k+"/")
+		}) {
+			outside = append(outside, f)
+		}
 	}
-	return local, note + ", took the local", nil
+	return outside, nil
 }
 
 // tmpRoot holds the detached worktrees of run; a residue is a directory whose process is gone.
@@ -123,7 +183,8 @@ func workdir(in Input, needCheckout bool) (dir, head, note string, done func(), 
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		var ee *exitError
-		if !errors.As(err, &ee) {
+		var up *unpushedError
+		if !errors.As(err, &ee) && !errors.As(err, &up) {
 			err = usageErr("%v", err)
 		}
 		return "", "", "", nil, err
@@ -171,10 +232,26 @@ func runScript(in Input, o *opts, label string) (Result, error) {
 		return Result{}, usageErr("--sandbox must be host, or container with --image")
 	}
 	dir, head, note, done, err := workdir(in, label == "run")
+	if up := (*unpushedError)(nil); errors.As(err, &up) {
+		c := Check{Name: o.script, State: "fail", Head: up.local, Note: "not on origin"}
+		return fail(label+" "+o.script+" not run: "+up.Error(), []Check{c},
+			[]Finding{finding("unpushed:"+up.local[:min(len(up.local), 8)], up.Error())}), nil
+	}
 	if err != nil {
 		return Result{}, err
 	}
 	defer done()
+	if in.Unit != nil && len(in.Unit.Scope) > 0 && head != "" {
+		outside, err := outOfScope(in.Checkout, cmp.Or(in.BaseBranch, in.Integration), head, in.Unit.Scope)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(outside) > 0 {
+			c := Check{Name: "scope", State: "fail", Head: head, Note: strconv.Itoa(len(outside)) + " files outside " + strings.Join(in.Unit.Scope, ", ")}
+			return fail(label+" "+o.script+" not run: the work changes files outside the unit's scope", []Check{c},
+				[]Finding{finding("scope:"+signature("scope", outside, ""), "outside the scope "+strings.Join(in.Unit.Scope, ", ")+":\n"+strings.Join(outside, "\n"))}), nil
+		}
+	}
 	argv := append([]string{o.script}, o.extra...)
 	container := ""
 	if o.sandbox == "container" {

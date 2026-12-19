@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,8 @@ import (
 // The merged subcommand checks, read-only, that the source branch head is in the target branch of every repository
 // of the turn: by ancestry, or by the squash trailers APA-Merged-Branch and APA-Merged-Head. A unit turn checks
 // apa/<item> → the integration branch; a parent flow turn checks the integration branch → each repository's default
-// branch. Not merged yet is pending: the step waits for the merge.
+// branch. Not merged yet is pending: the step waits for the merge. The one write: an integration branch the repository
+// does not have yet is created from its default branch head (createIntegration), so the first unit can merge into it.
 
 type mergePair struct{ repo, src, dst string }
 
@@ -195,10 +197,18 @@ func viewPair(dir string, p mergePair) (pairView, error) {
 	}
 	v.srcSHA, _ = git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+p.src+"^{commit}")
 	v.dstSHA, _ = git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+v.dst+"^{commit}")
-	if v.dstSHA == "" {
+	var err error
+	if v.dstSHA == "" && isIntegrationBranch(v.dst) {
+		if v.dstSHA, err = createIntegration(dir, p.repo, v.dst); err != nil {
+			return v, err
+		}
+	}
+	switch {
+	case v.dstSHA == "" && p.dst == "":
+		return v, usageErr("repository %s is empty (its default branch %s has no commits)", p.repo, v.dst)
+	case v.dstSHA == "":
 		return v, usageErr("target branch %s not found in %s", v.dst, p.repo)
 	}
-	var err error
 	if v.how, v.commit, err = mergedBy(dir, v.srcSHA, p.src, v.dst, v.dstSHA); err != nil {
 		return v, err
 	}
@@ -206,6 +216,42 @@ func viewPair(dir string, p mergePair) (pairView, error) {
 		return v, usageErr("branch %s not found in %s and no squash of it in %s", p.src, p.repo, v.dst)
 	}
 	return v, nil
+}
+
+// isIntegrationBranch reports whether branch is a flow's integration branch, apa/<flow>-integration (the kernel's
+// IntegrationBranch).
+func isIntegrationBranch(branch string) bool {
+	flow, ok := strings.CutPrefix(branch, "apa/")
+	return ok && strings.HasSuffix(flow, "-integration") && len(flow) > len("-integration")
+}
+
+// createIntegration creates the integration branch on the repository from its default branch head, the first time a
+// unit of the flow reaches it, and returns its head. A push lost to another worker creating it concurrently is fine:
+// the branch is fetched and must exist now.
+func createIntegration(dir, repo, branch string) (string, error) {
+	def, err := git(dir, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return "", usageErr("default branch of %s: %v", repo, err)
+	}
+	sha, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+def+"^{commit}")
+	if sha == "" {
+		return "", usageErr("repository %s is empty (its default branch %s has no commits): push an initial commit before creating %s", repo, def, branch)
+	}
+	_, pushErr := git(dir, "push", "--quiet", "origin", sha+":refs/heads/"+branch)
+	if pushErr != nil && reNetwork.MatchString(pushErr.Error()) {
+		return "", unreachable("create %s in %s: %s", branch, repo, clip(pushErr.Error(), 500))
+	}
+	// pushed or lost the race to another worker: either way the branch is fetched and must exist now (the mirror maps
+	// the repository's refs/heads/* onto its own refs/heads/*)
+	_, fetchErr := git(dir, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":refs/heads/"+branch)
+	if got, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+branch+"^{commit}"); fetchErr == nil && got != "" {
+		return got, nil
+	}
+	cause := pushErr
+	if cause == nil {
+		cause = fetchErr
+	}
+	return "", usageErr("create %s in %s: %s", branch, repo, clip(fmt.Sprint(cause), 500))
 }
 
 func (v pairView) check(p mergePair) Check {

@@ -223,8 +223,8 @@ func TestWorktreePathTraversalAndValidation(t *testing.T) {
 
 	// NUL byte in repo, missing command, repo without checkout.
 	for name, args := range map[string][]string{
-		"nul in repo":          {"--item", "itm_ok", "--repo", "a\x00b", "--checkout", clone, "--worktrees-dir", wtRoot, "--", exe},
-		"missing command":      {"--item", "itm_ok", "--checkout", clone, "--worktrees-dir", wtRoot},
+		"nul in repo":           {"--item", "itm_ok", "--repo", "a\x00b", "--checkout", clone, "--worktrees-dir", wtRoot, "--", exe},
+		"missing command":       {"--item", "itm_ok", "--checkout", clone, "--worktrees-dir", wtRoot},
 		"repo without checkout": {"--item", "itm_ok", "--repo", "https://example.invalid/o/r.git", "--worktrees-dir", wtRoot, "--", exe},
 	} {
 		if c := runWT(nil, args...); c.code != exitUsage {
@@ -458,8 +458,8 @@ func TestWorktreeGCIdle24Hours(t *testing.T) {
 		t.Errorf("pushed local branch apa/itm_pushed should be deleted")
 	}
 
-	if _, err := os.Stat(unpushedDir); !os.IsNotExist(err) {
-		t.Errorf("idle unpushed worktree directory should be removed, stat err=%v", err)
+	if _, err := os.Stat(unpushedDir); err != nil {
+		t.Errorf("idle worktree with unpushed commits must be kept: %v", err)
 	}
 	if !hasCommitRef(clone, "refs/heads/apa/itm_unpushed") {
 		t.Errorf("unpushed local branch apa/itm_unpushed must be preserved")
@@ -473,7 +473,12 @@ func TestWorktreeGCIdle24Hours(t *testing.T) {
 	}
 }
 
-func TestWorktreeGCMax32LRU(t *testing.T) {
+func TestWorktreeGCMaxCountLRU(t *testing.T) {
+	if worktreeMaxCount < 128 {
+		t.Fatalf("worktreeMaxCount %d: a flow runs up to 128 units at once", worktreeMaxCount)
+	}
+	defer func(n int) { worktreeMaxCount = n }(worktreeMaxCount)
+	worktreeMaxCount = 32 // the same LRU rule at a size the test can build quickly
 	isolate(t)
 	origin, clone := newRepo(t)
 	wtRoot := filepath.Join(t.TempDir(), "wt")
@@ -542,6 +547,93 @@ func TestWorktreeGCMax32LRU(t *testing.T) {
 		if !slices.Contains(kept, want) {
 			t.Errorf("expected %s to remain", want)
 		}
+	}
+}
+
+// GC never removes uncommitted changes or untracked files, however idle or over the cap the worktree is.
+func TestWorktreeGCSkipsWorktreesHoldingWork(t *testing.T) {
+	isolate(t)
+	origin, clone := newRepo(t)
+	wtRoot := filepath.Join(t.TempDir(), "wt")
+	makeWT := func(item string) string {
+		c := runWT(nil, "--item", item, "--repo", origin, "--checkout", clone, "--worktrees-dir", wtRoot, "--", "pwd")
+		if c.code != 0 {
+			t.Fatalf("create %s exit %d: %s", item, c.code, c.err)
+		}
+		return strings.TrimSpace(c.out)
+	}
+	dirty, untracked, clean := makeWT("itm_dirty"), makeWT("itm_untracked"), makeWT("itm_clean")
+	if err := os.WriteFile(filepath.Join(dirty, "README"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(untracked, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	for _, d := range []string{dirty, untracked, clean} {
+		if err := os.Chtimes(d, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeWT("itm_trigger")
+	for _, d := range []string{dirty, untracked} {
+		if _, err := os.Stat(d); err != nil {
+			t.Errorf("%s holds work and must be kept: %v", filepath.Base(d), err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dirty, "README")); string(b) != "edited\n" {
+		t.Errorf("uncommitted change lost: %q", b)
+	}
+	if _, err := os.Stat(clean); !os.IsNotExist(err) {
+		t.Errorf("idle clean worktree should be removed: %v", err)
+	}
+}
+
+// A reused worktree is fast-forwarded to work pushed from another host, unless that could lose local work.
+func TestWorktreeReuseSyncsWithRemote(t *testing.T) {
+	isolate(t)
+	origin, clone := newRepo(t)
+	wtRoot := filepath.Join(t.TempDir(), "wt")
+	wt := func() string {
+		c := runWT(nil, "--item", "itm_s", "--repo", origin, "--checkout", clone, "--worktrees-dir", wtRoot, "--", "git", "rev-parse", "HEAD")
+		if c.code != 0 {
+			t.Fatalf("exit %d: %s", c.code, c.err)
+		}
+		return strings.TrimSpace(c.out)
+	}
+	wt()
+	other := filepath.Join(t.TempDir(), "other")
+	sh(t, "/", "clone", "-q", origin, other)
+	sh(t, other, "checkout", "-q", "-b", "apa/itm_s")
+	pushed := commit(t, other, "s.txt", "from another host\n", "remote work")
+	sh(t, other, "push", "-q", "origin", "apa/itm_s")
+	if h := wt(); h != pushed {
+		t.Fatalf("reused head %s, want the pushed %s", h, pushed)
+	}
+
+	wtDir := strings.TrimSpace(runWT(nil, "--item", "itm_s", "--repo", origin, "--checkout", clone, "--worktrees-dir", wtRoot, "--", "pwd").out)
+	if err := os.WriteFile(filepath.Join(wtDir, "s.txt"), []byte("local edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, other, "t.txt", "more\n", "more remote work")
+	sh(t, other, "push", "-q", "origin", "apa/itm_s")
+	if h := wt(); h != pushed {
+		t.Fatalf("a dirty worktree must not move: head %s, want %s", h, pushed)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wtDir, "s.txt")); string(b) != "local edit\n" {
+		t.Fatalf("local edit lost: %q", b)
+	}
+}
+
+func TestWorktreeEmptyRepository(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	origin, clone := filepath.Join(root, "origin.git"), filepath.Join(root, "clone")
+	sh(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	sh(t, root, "clone", "-q", origin, clone)
+	c := runWT(nil, "--item", "itm_e", "--repo", origin, "--checkout", clone, "--worktrees-dir", filepath.Join(root, "wt"), "--", "pwd")
+	if c.code != exitUsage || !strings.Contains(c.err, "is empty") {
+		t.Fatalf("empty repository: exit %d %q", c.code, c.err)
 	}
 }
 

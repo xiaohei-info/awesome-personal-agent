@@ -639,6 +639,7 @@ func TestArtifactBatchAtomicity(t *testing.T) {
 //  1. Root flow's basis materials of that kind (ALL listed, including owned + hosted + link, inherited by units);
 //  2. Flow & parent chain outputs of that kind (beats project LatestOwned);
 //  3. Project LatestOwned fallback;
+//
 // Plus clipping to 15 non-empty lines / 1500 runes while listing every resolved material id.
 func TestFocusMaterialsBasisPriorityAndClipping(t *testing.T) {
 	e, proj := setupArtifactEnv(t)
@@ -790,16 +791,17 @@ func TestFocusMaterialsBasisPriorityAndClipping(t *testing.T) {
 	})
 }
 
-// New generation clears State.Artifacts so artifact_valid:<kind> requires an effective revision in the current gen.
-func TestArtifactValidClearedOnNewGen(t *testing.T) {
+// A new generation keeps confirmed artifacts and drops ones still waiting for the owner.
+func TestArtifactValidKeptOnNewGen(t *testing.T) {
 	s := pbSpec("design")
 	s.Graph.Steps = []packs.Step{
 		{ID: "design", Role: "r", Brief: "b", Produces: []string{"design_doc"}, Pass: []string{packs.GateArtifactValid + "design_doc"}},
 	}
 	s.State.Artifacts = map[string]ArtifactState{
-		"design_doc": {Material: "mat_1", Revision: "rev_1", State: materials.StateCurrent},
+		"design_doc":     {Material: "mat_1", Revision: "rev_1", State: materials.StateCurrent},
+		"acceptance_doc": {Material: "mat_2", Revision: "rev_2", State: materials.StateProposed},
 	}
-	// Editing "until" starts a new generation, clearing state.artifacts.
+	// Editing "until" starts a new generation.
 	o := Decide(Input{
 		Flow:    "f",
 		Now:     now,
@@ -808,7 +810,7 @@ func TestArtifactValidClearedOnNewGen(t *testing.T) {
 		Facts:   pbFacts(Facts{}),
 		Signals: []Signal{{Kind: SigOwnerEdit, Detail: map[string]string{"field": "until"}}},
 	})
-	if o.Spec.State.Gen != 2 || len(o.Spec.State.Artifacts) != 0 {
-		t.Fatalf("newGen should clear state.artifacts: gen=%d artifacts=%+v", o.Spec.State.Gen, o.Spec.State.Artifacts)
+	if a := o.Spec.State.Artifacts; o.Spec.State.Gen != 2 || len(a) != 1 || a["design_doc"].Revision != "rev_1" {
+		t.Fatalf("newGen should keep only confirmed artifacts: gen=%d artifacts=%+v", o.Spec.State.Gen, a)
 	}
 }

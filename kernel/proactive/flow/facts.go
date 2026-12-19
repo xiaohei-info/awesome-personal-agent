@@ -15,6 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -39,6 +40,11 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 		if err == nil {
 			ts, res, _ := turnOf(ti)
 			f.Turn = &TurnFact{ID: ti.ID, Phase: ti.Phase, Result: res, Handles: ts.Handles}
+			if ti.Phase == domain.PhaseOpen {
+				if f.Turn.Live, err = proc.InFlight(tx, ti.ID); err != nil {
+					return f, err
+				}
+			}
 			if res != nil && res.Plan != nil {
 				f.Turn.Plan = s.planUnits(res.Plan.Blob)
 			}
@@ -441,11 +447,23 @@ func actorLiteOf(it domain.Item) (actorLite, bool) {
 	return *w.Flow, true
 }
 
-// treeActors are the executors of each role across the flow tree: the root flow, reached up parent_flow, and the unit
-// flows below it (at most the static nesting depth). The flow being stepped is read from sp, the others from the ledger.
+// treeActors are the executors of each role that bind a turn of the flow being stepped (G4): the flow itself, its line
+// up to the root flow (parent_flow) and the unit flows below it (each at most the static nesting depth). Sibling units
+// do not count, so separation holds per unit there: an executor that implemented one unit may review another, but not
+// its own; a turn of the root flow (final acceptance) counts every unit. The flow being stepped is read from sp, the
+// others from the ledger.
 func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, error) {
-	root := it.ID
-	rootActors := sp.State.Actors
+	out := map[string][]string{}
+	add := func(actors map[string][]string) {
+		for role, es := range actors {
+			for _, e := range es {
+				if !slices.Contains(out[role], e) {
+					out[role] = append(out[role], e)
+				}
+			}
+		}
+	}
+	add(sp.State.Actors)
 	parent := sp.ParentFlow
 	for range packs.PlaybookMaxNesting {
 		if parent == "" {
@@ -462,24 +480,11 @@ func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, err
 		if !ok {
 			break
 		}
-		root, rootActors, parent = p.ID, ps.State.Actors, ps.ParentFlow
+		add(ps.State.Actors)
+		parent = ps.ParentFlow
 	}
-	out := map[string][]string{}
-	add := func(id string, actors map[string][]string) {
-		if id == it.ID {
-			actors = sp.State.Actors
-		}
-		for role, es := range actors {
-			for _, e := range es {
-				if !slices.Contains(out[role], e) {
-					out[role] = append(out[role], e)
-				}
-			}
-		}
-	}
-	add(root, rootActors)
 	// Kind-filtered read skips flow_turn and delegation children; actorLiteOf avoids decoding spec.flow.graph.
-	level := []string{root}
+	level := []string{it.ID}
 	for range packs.PlaybookMaxNesting {
 		var next []string
 		for _, id := range level {
@@ -489,7 +494,7 @@ func treeActors(tx *store.Tx, it domain.Item, sp Spec) (map[string][]string, err
 			}
 			for _, k := range kids {
 				if ks, ok := actorLiteOf(k); ok && ks.Origin == OriginUnit && ks.ParentFlow == id {
-					add(k.ID, ks.State.Actors)
+					add(ks.State.Actors)
 					next = append(next, k.ID)
 				}
 			}

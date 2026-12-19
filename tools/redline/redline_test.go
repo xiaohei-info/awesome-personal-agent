@@ -328,3 +328,39 @@ func TestAskClassLiteralsOnlyInDomain(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// 跨机零钥匙（工程规范 M2）：跨机模板、剧本包的 step-turn 与剧本环节引用的环节说明不得写读账本的 apa 命令；
+// 写回类子命令与离线的 apa flow validate-turn 放行；协调者回合与没被剧本引用的模板不扫。
+func TestCrossHostPromptsReadNoLedger(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "packs/f/pack.yaml", "name: f\nplaybooks:\n  - id: p\n    steps:\n      - {id: a, brief: design}\n      - {id: b, brief: review.md}\n      - {id: w, wait: release_train}\n")
+	write(t, root, "packs/f/prompts/step-turn.md", "回合说明（也在 apa item show {item_id} 的正文里）\n")
+	write(t, root, "packs/f/prompts/design.md", "ok\n读 apa_material_get 的结果\n")
+	write(t, root, "packs/f/prompts/review.md", "跑 `apa flow validate-turn --context c --report r`；交 apa flow report {item_id} --file -\n")
+	write(t, root, "packs/f/prompts/coordinator-turn.md", "用 apa item show <flow> 与 apa search 看背景\n")
+	write(t, root, "packs/f/prompts/step-turn-remote.md", "不要 apa context，也不要 apa flow show\n")
+	write(t, root, "packs/g/prompts/run-remote.md", "写回 spec（apa item update --spec）；提交材料（apa material commit）\n")
+	write(t, root, "packs/h/pack.yaml", "name: h\n")
+	write(t, root, "packs/h/prompts/step-turn.md", "apa why <id>\n")
+	got := rules(t, root)
+	for _, f := range []string{"packs/f/prompts/step-turn.md", "packs/f/prompts/design.md", "packs/f/prompts/step-turn-remote.md"} {
+		if !has(got, "crosshost-ledger-read "+f) {
+			t.Errorf("%s not caught: %v", f, got)
+		}
+	}
+	for _, f := range []string{"packs/f/prompts/review.md", "packs/f/prompts/coordinator-turn.md", "packs/g/prompts/run-remote.md", "packs/h/prompts/step-turn.md"} {
+		if has(got, "crosshost-ledger-read "+f) {
+			t.Errorf("%s must not be flagged: %v", f, got)
+		}
+	}
+	vs, _ := Check(root)
+	n := 0
+	for _, v := range vs {
+		if v.File == "packs/f/prompts/step-turn-remote.md" {
+			n++
+		}
+	}
+	if n != 1 { // apa context 与 apa flow show 同在第 1 行，按行报一条
+		t.Errorf("step-turn-remote: %d violations, want 1 per line", n)
+	}
+}

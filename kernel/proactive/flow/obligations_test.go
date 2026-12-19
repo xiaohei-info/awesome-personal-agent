@@ -327,17 +327,22 @@ func TestFormatObligationsBrief(t *testing.T) {
 			Category: "static",
 		})
 	}
-	b200 := formatObligationsBrief(exact200, nil)
+	b200 := fillPointers(formatObligationsBrief(exact200, nil), "itm_f", false)
 	if !strings.Contains(b200, "apa flow obligations") || !strings.Contains(b200, "detail-000") || !strings.Contains(b200, "item:199") {
 		t.Fatalf("200-item brief missing expected full details: %q", b200[:min(len(b200), 300)])
 	}
 
-	// 201 items across two categories: compressed by category, all IDs present, text omitted, cites apa flow obligations,
-	// and renders explicit truncation notice when ref.Truncated > 0.
+	// 201 items across two categories: compressed by category, all IDs present, text omitted, cites apa flow obligations
+	// on the APA host and the obligations.json companion file across hosts (no apa there), and renders explicit
+	// truncation notice when ref.Truncated > 0.
 	over := append(exact200, DerivedObligation{ID: "flow:F-201", Category: "flow"})
-	bOver := formatObligationsBrief(over, &ObligationsRef{Count: len(over), Truncated: 17})
+	raw := formatObligationsBrief(over, &ObligationsRef{Count: len(over), Truncated: 17})
+	bOver := fillPointers(raw, "itm_f", false)
 	if !strings.Contains(bOver, "apa flow obligations") {
 		t.Fatalf("compressed brief must cite apa flow obligations: %q", bOver[:min(len(bOver), 200)])
+	}
+	if far := fillPointers(raw, "itm_f", true); strings.Contains(far, "apa ") || !strings.Contains(far, obligationsFileName) || strings.ContainsRune(far, 0) {
+		t.Fatalf("a cross-host brief must point at %s, not apa: %q", obligationsFileName, far[:min(len(far), 200)])
 	}
 	if !strings.Contains(bOver, "- static (200):") || !strings.Contains(bOver, "- flow (1): flow:F-201") {
 		t.Fatalf("compressed brief missing category grouping: %q", bOver[:min(len(bOver), 400)])
@@ -816,7 +821,7 @@ func TestObligationsReportVerdictUnknownAndGate(t *testing.T) {
 	}
 }
 
-func TestObligationsNewGenClearsState(t *testing.T) {
+func TestObligationsNewGenKeepsMetVerdict(t *testing.T) {
 	t.Parallel()
 	sp := Spec{
 		V: 1, Driver: DriverPlaybook, Playbook: "p",
@@ -842,11 +847,18 @@ func TestObligationsNewGenClearsState(t *testing.T) {
 		Signals: []Signal{{Kind: SigOwnerEdit, Detail: map[string]string{"field": "until"}}},
 		Facts:   Facts{Roles: map[RoleRun]string{{"r", packs.RunnerTask}: "exec1"}},
 	})
-	if out.Spec.State.Gen != 2 || out.Spec.State.Obligations != nil {
-		t.Fatalf("newGen must clear State.Obligations: gen=%d obl=%+v", out.Spec.State.Gen, out.Spec.State.Obligations)
+	if o := out.Spec.State.Obligations; out.Spec.State.Gen != 2 || o == nil || o.Gen != 2 || !o.Met {
+		t.Fatalf("newGen must carry a met verdict into the new generation: gen=%d obl=%+v", out.Spec.State.Gen, o)
 	}
-	if out.Spec.State.Step != "a" {
-		t.Fatalf("after newGen cleared Obligations, gate obligations_met must evaluate false -> fail to a, got step=%s", out.Spec.State.Step)
+	if out.Phase != domain.PhaseDone && out.Phase != domain.PhaseReview {
+		t.Fatalf("the kept verdict must still pass obligations_met, got step=%s phase=%s", out.Spec.State.Step, out.Phase)
+	}
+	sp.State.Obligations.Met = false
+	out = Decide(Input{Flow: "f1", Now: t0, Spec: sp, Phase: domain.PhaseOpen,
+		Signals: []Signal{{Kind: SigOwnerEdit, Detail: map[string]string{"field": "until"}}},
+		Facts:   Facts{Roles: map[RoleRun]string{{"r", packs.RunnerTask}: "exec1"}}})
+	if out.Spec.State.Obligations != nil || out.Spec.State.Step != "a" {
+		t.Fatalf("an unmet verdict must not carry over: obl=%+v step=%s", out.Spec.State.Obligations, out.Spec.State.Step)
 	}
 }
 

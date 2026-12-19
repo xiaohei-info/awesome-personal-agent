@@ -145,9 +145,14 @@ func TestE2E05FixChainAndNotConverging(t *testing.T) {
 	r := NewRig(t, Options{})
 	r.Scenario = fanOut(2)
 	d := defectOn("u01", "api/orders.go:Create")
+	other := flow.Finding{ID: "F-local", Severity: "blocker", Status: "open", Evidence: "u02 misses a nil check"}
 	r.Play = func(tn Turn) *Reply {
 		switch {
-		case tn.Unit == "u02" && tn.Step == "review" && tn.Attempt <= 2: // the same defect again after its fix
+		case tn.Unit == "u02" && tn.Step == "review" && tn.Attempt == 1:
+			return again(tn, d)
+		case tn.Unit == "u02" && tn.Step == "review" && tn.Attempt == 2: // closes d in the same step
+			return again(tn, other)
+		case tn.Unit == "u02" && tn.Step == "review" && tn.Attempt == 3: // d returns after being closed -> not converging
 			return again(tn, d)
 		case tn.Unit == "fx-u02" && tn.Step == "review" && tn.Attempt == 1:
 			return again(tn, defectOn("u01", "api/orders.go:Update"))

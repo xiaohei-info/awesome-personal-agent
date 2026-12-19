@@ -1,6 +1,7 @@
 // Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|units|amend|obligations|
-// report|turn-ended|permit|pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
+// report|validate-turn|turn-ended|permit|pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
 // routes; every rule (person-only 20, the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
+// validate-turn alone calls no route: it runs the kernel's pure offline check of a turn result (flow.ValidateOffline).
 package flows
 
 import (
@@ -16,6 +17,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/cli/client"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
 )
 
 func init() {
@@ -29,7 +31,8 @@ const (
 	flowUsage = "apa flow start <item> (--playbook <id> | --coordinator <executor> --until <criterion>) [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>[,<executor>...]]... [--reason <r>]" +
 		" | show <id> | list [--project <id>] [--phase <phase>] | units <flow> [--state <state>] [--repo <repo>] [--limit <n>] [--cursor <c>]" +
 		" | amend <flow> --base-rev <n> [--ops <file or ->] [--abandon <unit>]... [--hold <unit>]... [--release <unit>]... [--add-dep <from>:<to>]... [--reason <r>]" +
-		" | obligations <turn> | report <turn> --file <result file or -> [--plan <file>] [--plan-delta <file>] [--artifact <kind>=<file>]... [--artifact-rev <kind>=<revision>]... [--obligations <file>] | turn-ended <turn>" +
+		" | obligations <turn> | report <turn> --file <result file or -> [--plan <file>] [--plan-delta <file>] [--artifact <kind>=<file>]... [--artifact-rev <kind>=<revision>]... [--obligations <file>]" +
+		" | validate-turn --context <validation context file> [--report <result file or ->] | turn-ended <turn>" +
 		" | permit <flow> --effect <effect> --subject <correlation key> [--version <subject version>] | pause <id> [--reason <r>] | resume <id> [--reason <r>]" +
 		" | stop <id> [--reason <r>] | budget <id> [--add-turns <n>] [--add-fixes <n>] [--add-fixes-per-unit <n>] | failover <id> [--turn <turn>] [--reason <r>]"
 	permitUsage = "apa permit revoke <id>"
@@ -142,6 +145,8 @@ func flowCmd(c *client.Ctx, args []string) error {
 		return get(c, "/turns/"+url.PathEscape(id)+"/obligations")
 	case "report":
 		return report(c, args)
+	case "validate-turn":
+		return validateTurn(c, args)
 	case "turn-ended":
 		id, err := parse(sub, args, nil)
 		if err != nil {
@@ -489,6 +494,38 @@ func report(c *client.Ctx, args []string) error {
 		}
 	}
 	return post(c, "/turns/"+url.PathEscape(id)+"/result", res)
+}
+
+// validateTurn checks a turn result against a cross-host turn's validation context (materials/validation-context.json)
+// with the kernel's own checks (flow.ValidateOffline), offline: no request, no key and no configuration are used. It
+// prints {"valid", "errors"} with every problem found and exits 1 when there is one.
+func validateTurn(c *client.Ctx, args []string) error {
+	fs := flag.NewFlagSet("validate-turn", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	ctxFile := fs.String("context", "", "")
+	reportFile := fs.String("report", "-", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *ctxFile == "" {
+		return usage("flow validate-turn needs --context <validation-context.json> (and --report <result file>, or the result on standard input)")
+	}
+	if *ctxFile == "-" && *reportFile == "-" {
+		return usage("only one of --context and --report can be - (standard input)")
+	}
+	var vc flow.OfflineValidationContext
+	if err := readJSON(c, *ctxFile, &vc); err != nil {
+		return usage("--context must be a validation context JSON file: " + err.Error())
+	}
+	raw, err := readFile(c, *reportFile)
+	if err != nil {
+		return usage("cannot read the result: " + err.Error())
+	}
+	errs := flow.ValidateOffline(vc, raw)
+	if err := c.Print(map[string]any{"valid": len(errs) == 0, "errors": append([]string{}, errs...)}); err != nil {
+		return err
+	}
+	if len(errs) > 0 {
+		return client.ExitStatus(1)
+	}
+	return nil
 }
 
 func permitCmd(c *client.Ctx, args []string) error {

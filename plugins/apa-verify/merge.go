@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,7 +18,7 @@ import (
 // git or, with --flow-via pr, through a pull request on the code hosting platform. Per repository: fetch → already
 // merged (ancestry or APA-Merged-* trailers, as merged checks) is a pass, so a repeated turn skips what the last one
 // merged → a head other than the one the verify step checked is head_moved → merge in a temporary detached worktree of
-// the mirror → a conflict is conflict:<sig8> of the conflicting paths, never resolved here → push; a non-fast-forward
+// the mirror → a conflict is conflict:<sig8> of the conflicting paths and the target head, never resolved here → push; a non-fast-forward
 // push is fetched and redone once, then pending → check the target as merged does. The first repository that does not
 // pass ends the run; the ones before it stay merged and are skipped next time.
 
@@ -201,7 +202,7 @@ func mergeOnce(dir, strategy string, p mergePair, v pairView, push bool) (commit
 			return "", nil, false, usageErr("%v", err)
 		}
 		paths := strings.Split(out, "\n")
-		f := finding("conflict:"+signature("conflict", paths, ""),
+		f := finding(conflictID(paths, v.dstSHA),
 			fmt.Sprintf("merging %s into %s at %s conflicts in:\n%s\nrebase %s onto %s and resolve them",
 				p.src, v.dst, short(v.dstSHA), strings.Join(paths, "\n"), p.src, v.dst))
 		return "", &f, false, nil
@@ -226,6 +227,13 @@ func mergeOnce(dir, strategy string, p mergePair, v pairView, push bool) (commit
 		return "", nil, false, usageErr("push %s: %s", p.repo, clip(msg, 500))
 	}
 	return commit, nil, false, nil
+}
+
+// conflictID is the finding id of a merge conflicting in paths on the target head base: the base's short SHA is part of
+// the signature, so the same hot files conflicting again on a newer integration head are a new conflict, not a
+// recurrence that trips the flow's fingerprint breaker.
+func conflictID(paths []string, base string) string {
+	return "conflict:" + signature("conflict", append(slices.Clone(paths), "base@"+base[:min(len(base), 8)]), "")
 }
 
 // ghRun runs the code hosting platform's official CLI (Appendix D) and returns its stdout; tests replace it.

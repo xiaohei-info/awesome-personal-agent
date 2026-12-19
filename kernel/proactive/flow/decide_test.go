@@ -561,7 +561,7 @@ func TestDecide(t *testing.T) {
 func settled(o Output, f Facts) Facts {
 	f.Turn = nil
 	if t := o.Spec.State.Turn; t != nil {
-		f.Turn = &TurnFact{ID: t.ID, Phase: domain.PhaseOpen}
+		f.Turn = &TurnFact{ID: t.ID, Phase: domain.PhaseOpen, Live: true}
 	}
 	if w := o.Spec.State.Wait; w != nil && w.Until != nil {
 		f.TimerAt = w.Until
@@ -572,8 +572,25 @@ func settled(o Output, f Facts) Facts {
 // A turn is never started while one is in flight, whatever the signals.
 func TestDecideNeverTwoTurns(t *testing.T) {
 	sigs := []Signal{{Kind: SigStart}, {Kind: SigScan}, {Kind: SigChild, Ref: "c1"}, {Kind: SigTimer}, {Kind: SigFact, Detail: map[string]string{"type": "x"}}}
-	o := Decide(Input{Flow: "f", Now: now, Spec: inFlight(), Phase: domain.PhaseOpen, Signals: sigs, Facts: Facts{Turn: &TurnFact{ID: "t1", Phase: domain.PhaseOpen}}})
+	o := Decide(Input{Flow: "f", Now: now, Spec: inFlight(), Phase: domain.PhaseOpen, Signals: sigs, Facts: Facts{Turn: &TurnFact{ID: "t1", Phase: domain.PhaseOpen, Live: true}}})
 	if slices.Contains(kinds(o.Actions), ActStartTurn) {
 		t.Fatalf("a second turn started: %v", kinds(o.Actions))
+	}
+}
+
+// The scan settles a turn in flight whose settling signal was lost: a reported one on its result, one whose run is
+// gone as a run that ended without a result (a supplementary turn), never a live one.
+func TestScanSettlesOrphanedTurn(t *testing.T) {
+	scan := []Signal{{Kind: SigScan}}
+	res := &Result{Conclusion: ResDone, Summary: "s", Verification: "ok", Progress: Progress{Progressed: true}}
+	o := Decide(Input{Flow: "f", Now: now, Spec: inFlight(), Phase: domain.PhaseOpen, Signals: scan,
+		Facts: Facts{Turn: &TurnFact{ID: "t1", Phase: domain.PhaseDone, Result: res}}})
+	if o.Spec.State.Turn != nil || (o.Phase != domain.PhaseReview && o.Phase != domain.PhaseDone) {
+		t.Fatalf("a reported orphan was not decided: phase %s turn %+v", o.Phase, o.Spec.State.Turn)
+	}
+	o = Decide(Input{Flow: "f", Now: now, Spec: inFlight(), Phase: domain.PhaseOpen, Signals: scan,
+		Facts: Facts{Turn: &TurnFact{ID: "t1", Phase: domain.PhaseOpen}}})
+	if tn := o.Spec.State.Turn; !slices.Contains(kinds(o.Actions), ActCloseTurn) || tn == nil || !tn.Supplement {
+		t.Fatalf("a turn whose run is gone did not get a supplementary turn: %v %+v", kinds(o.Actions), tn)
 	}
 }

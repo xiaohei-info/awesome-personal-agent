@@ -29,7 +29,16 @@ remote_args ({item_id}, {repo}, {checkout}, {base_branch}) and are never passed 
                                                              (the flow's integration branch, set for the units of a flow), it
                                                              starts from origin/<that branch> when that exists, else from the
                                                              default branch
+     git work on one repository is serialized per machine (a lock under ~/.apa/workspaces/locks: flock here, flock or a
+     mkdir lock over ssh). A reused worktree with no uncommitted changes and no commits the remote never had is reset to
+     origin/apa/<item> (so a rebased branch is followed); one with local work is only fast-forwarded. Other worktrees of
+     the repository that are clean, fully pushed and unused for IDLE_DAYS are removed (their branches are kept).
   4. otherwise REMOTE_CWD (runs without a project repository; on this machine the caller's directory is kept).
+
+Prompt: `--apa-prompt-file=<path>` (e.g. {run_dir}/prompt.md) reads it from that file instead of `{prompt}`, which keeps
+APA's own argv short. A prompt over PROMPT_INLINE_MAX bytes (Linux limits one argument to 128 KiB) is written to
+<run_dir>/prompt.md (for --host: ~/.apa/runs/<run_id>/prompt.md there, its paths rewritten) and paseo gets a short
+prompt that tells the agent to read it. guideline.md, report-schema.json and materials/** are copied there for --host.
 
 Exit codes (the declaration's headless.exit_codes):
   75 unreachable  the daemon could not be reached, timed out or returned nothing; APA retries with backoff,
@@ -37,6 +46,10 @@ Exit codes (the declaration's headless.exit_codes):
    4 gone         the agent exists but its process is gone (status closed): its timeline cannot be read any more
                   (`paseo logs` on a closed pi agent times out), so whatever it did is only on the item and in git
    3 not_started  no agent carries the label: the launch never reached the daemon; APA launches again
+   2 config       paseo rejected the launch for a reason a retry cannot fix (invalid option, unknown provider or model,
+                  authentication, a bad --cwd): a real failure, never retried as unreachable or capacity
+   1              a provider limit (the error names it, for exit_output.capacity), an agent that ended in error, or
+                  another failure
 Anything else is passed through from paseo and APA treats it as a real failure.
 
 Settings (all optional): the JSON file ~/.config/paseo-apa/config.json ($PASEO_APA_CONFIG names another one), read on each call.
@@ -45,13 +58,13 @@ APA starts this program with a minimal environment (PATH, HOME, ...), so setting
    "remote_cwd": {"<host:port>": "<working directory on that machine>"}}
 remote_cwd is step 4 above for a --host that has no project repository; hosts left out fall back to their remote home directory via ssh (never sending this machine's cwd).
 """
-import io, json, os, posixpath, re, subprocess, sys, tarfile, tempfile, time
+import contextlib, fcntl, io, json, os, posixpath, re, select, shutil, subprocess, sys, tarfile, tempfile, time
 from urllib.parse import urlparse
 
 USAGE = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'paseo-apa-usage')  # optional: no file, no usage.json
 CONFIG = os.path.expanduser(os.environ.get('PASEO_APA_CONFIG') or '~/.config/paseo-apa/config.json')
 RUNS = os.path.join(os.environ.get('APA_HOME') or os.path.expanduser('~/.apa'), 'runs')  # APA passes APA_HOME on when it is set
-UNREACHABLE, GONE, NOT_STARTED = 75, 4, 3
+UNREACHABLE, GONE, NOT_STARTED, CONFIG_ERROR = 75, 4, 3, 2
 # paseo CLI error codes that mean "the daemon is not answering right now" (paseo 0.17, `{"error": {"code": ...}}` on stderr)
 TRANSIENT = ('DAEMON_UNREACHABLE', 'DAEMON_CONNECTION_LOST', 'DAEMON_NOT_READY', 'DAEMON_NOT_RUNNING', 'DAEMON_REPLACED',
              'DAEMON_REQUEST_TIMEOUT', 'HUB_DAEMON_CONNECTION_LOST', 'HUB_DAEMON_CONNECTION_TIMEOUT', 'HUB_AGENT_RUNTIME_TIMEOUT',
@@ -60,6 +73,18 @@ QUERY_TIMEOUT = 120  # one ls/logs call; `wait` and `run` have no limit of their
 STEER_GRACE = 2.0  # brief grace to re-check if a steer turn race transitions back to running
 WAIT_MAX_RAPID_FAILURES = 5  # consecutive rapid wait failures while agent is still running -> exit 75 (APA retries)
 WAIT_HEALTHY_SECONDS = 10.0  # a wait lasting at least this long resets rapid failure backoff
+# paseo CLI error codes for a launch that no retry can fix (paseo 0.21: validation before the agent is created)
+CONFIG_CODES = ('INVALID_OPTIONS', 'INVALID_CWD', 'INVALID_OUTPUT_SCHEMA', 'INVALID_THINKING_OPTION', 'INVALID_LABEL',
+                'INVALID_ENV', 'INVALID_TIMEOUT', 'INVALID_PROMPT', 'MISSING_PROMPT', 'MISSING_PROVIDER', 'MISSING_ARGUMENT',
+                'REMOVED_LAUNCH_OPTION', 'WORKSPACE_NOT_FOUND', 'UNSUPPORTED_HOST', 'DAEMON_UPDATE_REQUIRED')
+# the same, said in the message of an agent that could not be created (AGENT_CREATE_FAILED) or by the CLI's option parser
+CONFIG_TEXT = re.compile(r'\bunknown (option|provider|model|command)\b|\bunsupported (provider|model)\b'
+                         r'|\b(provider|model)\b[^\n]{0,80}\b(not found|not available|not supported|is invalid)\b'
+                         r'|\binvalid (api.?key|provider|model)\b|\bauthenticat|\bunauthori[sz]ed\b|\bpermission denied\b'
+                         r'|\bno such file or directory\b|\bnot a directory\b|\btoo many arguments\b|\bmissing required argument\b', re.I)
+# a provider's rate limit or quota (the declaration's exit_output.capacity matches the same errors on exit 1)
+CAPACITY_TEXT = re.compile(r'rate.?limit|too many requests|\b429\b|insufficient_quota|resource_exhausted|overloaded|quota exceeded', re.I)
+PROMPT_INLINE_MAX = 64 * 1024  # bytes of one prompt argument; Linux refuses a single argument over 128 KiB (MAX_ARG_STRLEN)
 
 
 def config():
@@ -122,7 +147,21 @@ SCP_URL = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9_][A-Za-z0-9._-]*:
 # git errors that a later attempt can get past (network trouble, a lock held by another launch): exit 75, APA retries
 GIT_TRANSIENT = re.compile(r"could not resolve host|connection reset|failed to connect|send failure|recv failure|network is (down|unreachable)"
                            r"|unable to create '[^']*\.lock'|timed out", re.I)
-APA_FLAGS = ('--apa-item', '--apa-repo', '--apa-checkout', '--apa-base')
+APA_FLAGS = ('--apa-item', '--apa-repo', '--apa-checkout', '--apa-base', '--apa-prompt-file')
+LOCK_WAIT = GIT_TIMEOUT  # how long a launch waits for another one's git work on the same repository
+IDLE_DAYS = 7  # a clean, fully pushed worktree whose HEAD has not moved for this long is removed
+# Holds ~/.apa/workspaces/locks/<slug>.lock on a remote machine for as long as ssh keeps stdin open, and says `locked`
+# once it does: flock where there is one (Linux), else a lock directory (macOS) that a waiter takes over when the pid
+# recorded in it is gone, or when no pid appears in it for 30s (its holder died between mkdir and writing it).
+REMOTE_LOCK = (
+    'l="$HOME/' + WORKSPACES + '/locks/{slug}.lock"; mkdir -p "${{l%/*}}" || exit 1; '
+    'if command -v flock >/dev/null 2>&1; then exec 9>"$l"; flock 9 || exit 1; echo locked; exec cat >/dev/null; fi; '
+    'd="$l.d"; n=0; '
+    'until mkdir "$d" 2>/dev/null; do '
+    'p=$(cat "$d/pid" 2>/dev/null); if [ -n "$p" ]; then n=0; else n=$((n+1)); fi; '
+    'if {{ [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; }} || [ "$n" -ge 30 ]; then rm -rf "$d"; n=0; continue; fi; '
+    'sleep 1; done; '
+    'trap \'rm -rf "$d"\' EXIT; trap \'exit 1\' HUP INT TERM PIPE; echo $$ >"$d/pid"; echo locked; cat >/dev/null')
 
 
 class Unreachable(Exception):
@@ -154,9 +193,8 @@ def last_line(s):
     return lines[-1].strip() if lines else ''
 
 
-def error_summary(s):
-    """One-line error summary from stderr: extracts code/message from a trailing JSON error object so
-    multi-line Paseo JSON errors do not collapse to a bare '}'."""
+def error_fields(s):
+    """(code, message) of the trailing JSON error object paseo prints on stderr (multi-line too), else ('', '')."""
     raw = s.strip()
     if raw.endswith('}'):
         starts = [0] if raw.startswith('{') else []
@@ -169,20 +207,36 @@ def error_summary(s):
             if not isinstance(obj, dict):
                 continue
             err = obj.get('error')
-            if isinstance(err, dict):
-                code = str(err.get('code') or '').strip()
-                msg = str(err.get('message') or '').strip()
-                text = f'{code}: {msg}' if code and msg else (msg or code)
-                if text:
-                    return ' '.join(text.split())
-            elif isinstance(err, str) and err.strip():
-                return ' '.join(err.split())
-            code = str(obj.get('code') or '').strip()
-            msg = str(obj.get('message') or '').strip()
-            text = f'{code}: {msg}' if code and msg else (msg or code)
-            if text:
-                return ' '.join(text.split())
-    return last_line(s)
+            for src in ((err,) if isinstance(err, dict) else ()) + (obj,):
+                code, msg = (' '.join(str(src.get(k) or '').split()) for k in ('code', 'message'))
+                if code or msg:
+                    return code, msg
+            if isinstance(err, str) and err.strip():
+                return '', ' '.join(err.split())
+    return '', ''
+
+
+def error_summary(s):
+    """One-line error summary from stderr, so a multi-line Paseo JSON error does not collapse to a bare '}'."""
+    code, msg = error_fields(s)
+    return (f'{code}: {msg}' if code and msg else (msg or code)) or last_line(s)
+
+
+def classify(rc, out, err):
+    """What a failed `paseo run` means: 'config' (no retry can fix it), 'unreachable' (the daemon), 'capacity'
+    (a provider limit) or None (anything else; the agent may still be running)."""
+    if rc == 0:
+        return None
+    code, msg = error_fields(err)
+    if code in CONFIG_CODES:
+        return 'config'
+    if transient(rc, out, err):
+        return 'unreachable'
+    if CAPACITY_TEXT.search(err):
+        return 'capacity'
+    if code in ('', 'AGENT_CREATE_FAILED') and CONFIG_TEXT.search(msg or err):
+        return 'config'
+    return None
 
 
 def is_active(agent):
@@ -198,14 +252,21 @@ def json_of(text):
 
 
 def report_of(text):
-    """The agent's last message as APA expects it: a report object when it contains one, else the raw text."""
-    try:
-        v = json.loads(text[text.index('{'):text.rindex('}') + 1])
-        if isinstance(v, dict) and ('outcome' in v or ('conclusion' in v and 'summary' in v)):
-            return json.dumps(v, ensure_ascii=False)
-    except ValueError:
-        pass
-    return text
+    """The agent's last message as APA expects it: the last complete report object in it (an outer one wins over a
+    report-shaped object nested in it), whatever surrounds it (prose, markdown fences, earlier JSON or stray braces);
+    else text itself, the same object, so `report_of(t) is t` tells that it holds no report."""
+    is_report = lambda v: isinstance(v, dict) and ('outcome' in v or ('conclusion' in v and 'summary' in v))
+    decode, best, best_end = json.JSONDecoder().raw_decode, None, -1
+    i = text.rfind('{', 0, text.rfind('}') + 1)  # working backwards from the last '}'
+    while i >= 0:
+        try:
+            v, end = decode(text, i)
+        except ValueError:
+            v, end = None, -1
+        if is_report(v) and (best is None or end >= best_end):  # the last report, or one that encloses it
+            best, best_end = v, end
+        i = text.rfind('{', 0, i)
+    return text if best is None else json.dumps(best, ensure_ascii=False)
 
 
 def usage(run_dir, run_id):
@@ -287,18 +348,121 @@ def run_git(alias, args, timeout=GIT_TIMEOUT):
     return p.returncode, p.stdout, p.stderr
 
 
-def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=None):
+def is_clean(git, path):
+    """No uncommitted changes in the worktree at path, untracked files included."""
+    rc, out, _ = git(['-C', path, 'status', '--porcelain'])
+    return rc == 0 and not out.strip()
+
+
+def unpushed(git, path, branch):
+    """Whether HEAD at path has commits the remote never had: on none of its branches and never a tip of origin/<branch>
+    (its reflog here), so commits that were pushed and then rebased away on the remote do not count as local work."""
+    rc, out, _ = git(['-C', path, 'log', '-g', '-n', '100', '--format=%H', f'refs/remotes/origin/{branch}'])
+    tips = sorted({l.strip() for l in out.splitlines() if re.fullmatch(r'[0-9a-f]{40,64}', l.strip())}) if rc == 0 else []
+    rc, out, _ = git(['-C', path, 'rev-list', '--count', 'HEAD', '--not', '--remotes=origin'] + tips)
+    count = last_line(out)
+    return rc != 0 or not count.isdigit() or int(count) > 0
+
+
+def remove_idle(git, slug, item, now=None):
+    """Remove the repository's worktrees other than item's that are clean, fully pushed (unpushed) and whose HEAD reflog
+    (catch_up records each use) has not moved for IDLE_DAYS. `git worktree remove` keeps their branches, so a later
+    launch checks them out again, and refuses one with changes. Best effort: what fails is left for the next launch."""
+    base, root = f'{WORKSPACES}/repos/{slug}', f'{WORKSPACES}/worktrees/{slug}'
+    cutoff = (now or time.time()) - IDLE_DAYS * 86400
+    try:
+        rc, out, _ = git(['-C', base, 'worktree', 'list', '--porcelain'])
+        for path in (l[len('worktree '):].strip() for l in out.splitlines() if rc == 0 and l.startswith('worktree ')):
+            name = path.rsplit('/', 1)[-1]
+            wt = f'{root}/{name}'
+            if name == item or not SAFE_NAME.match(name) or not path.lower().endswith('/' + wt.lower()):
+                continue  # the item being prepared, the cache itself, or not one of ours
+            rc_used, used, _ = git(['-C', wt, 'log', '-g', '-1', '--date=unix', '--format=%gd', 'HEAD'])
+            m = re.search(r'@\{(\d+)\}', used)
+            if rc_used != 0 or not m or int(m.group(1)) > cutoff:
+                continue
+            if is_clean(git, wt) and not unpushed(git, wt, f'apa/{name}'):
+                git(['-C', base, 'worktree', 'remove', posixpath.relpath(wt, base)])
+    except Unreachable:
+        pass
+
+
+@contextlib.contextmanager
+def held(argv, what, wait=LOCK_WAIT, env=None):
+    """Run argv (a command that takes a lock, prints `locked` and keeps it until its stdin closes) and hold the lock for
+    the with block. Unreachable when ssh cannot connect or the lock stays taken for wait seconds; a command that cannot
+    run there at all (no POSIX shell) leaves the block unlocked, with a warning, as before locking existed."""
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    try:
+        deadline, buf = time.monotonic() + wait, b''
+        while b'locked\n' not in b'\n' + buf:  # a login banner may come first
+            if not select.select([p.stdout], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                p.kill()  # a waiter that later gets the lock dies on its closed pipe and so lets it go
+                raise Unreachable(f'{what} is still locked by another launch after {wait}s')
+            chunk = os.read(p.stdout.fileno(), 4096)
+            if not chunk:
+                rc, err = p.wait(), p.stderr.read().decode('utf-8', 'replace')
+                if rc == 255:
+                    raise Unreachable(f'{what}: {last_line(err) or "connection failed"}')
+                print(f'paseo-apa: {what}: cannot take the lock ({last_line(err) or "exit " + str(rc)}); going on without it', file=sys.stderr)
+                break
+            buf += chunk
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            p.stdin.close()
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+@contextlib.contextmanager
+def repo_lock(alias, slug, wait=LOCK_WAIT):
+    """Serialize git work on one repository cache (clone, fetch, worktrees) across launches on one machine: flock on
+    ~/.apa/workspaces/locks/<slug>.lock here (alias None), REMOTE_LOCK over ssh."""
+    if alias:
+        with held(SSH + [alias, REMOTE_LOCK.format(slug=slug)], f'the workspace lock of {slug} on {alias}', wait):
+            yield
+        return
+    path = os.path.join(os.path.expanduser('~'), WORKSPACES, 'locks', slug + '.lock')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'a') as f:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise Unreachable(f'the workspace lock {path} is still held by another launch after {wait}s')
+                time.sleep(0.5)
+        yield  # closing the file releases the lock
+
+
+def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=None, lock=None, now=None):
     """Make sure ~/.apa/workspaces has a fresh cache of url and a worktree for item on alias (None: this machine);
     return its absolute path. A new worktree starts from origin/<base_branch> (a unit of a flow starts from the flow's
     integration branch) when that branch exists on the remote, else from the remote's default branch; when the remote already
     has the item's own branch apa/<item>, it continues from that instead of either. A worktree that already exists, or one
-    made again from a local apa/<item>, is fast-forwarded to origin/apa/<item> when the remote has it; when it cannot be,
-    PrepFailed."""
+    made again from a local apa/<item>, follows origin/apa/<item> when the remote has it (catch_up); when it cannot,
+    PrepFailed. All of it runs under the repository's lock (repo_lock; git and lock stand for the machine, so a test that
+    injects git gets no lock unless it injects one too), and ends by removing idle worktrees of the repository."""
+    lock = lock or (repo_lock if git is None else lambda *a: contextlib.nullcontext())
     git = git or (lambda args: run_git(alias, args))
     where = alias or 'this machine'
     slug = repo_slug(url)
     if slug is None or not SAFE_NAME.match(item):
         raise PrepFailed(f'cannot make a workspace for repo {url!r} and item {item!r}: register the project repository as a full clone URL')
+    with lock(alias, slug):
+        found = make_worktree(git, url, slug, item, base_branch, where, wait, poll)
+        remove_idle(git, slug, item, now)
+    return found
+
+
+def make_worktree(git, url, slug, item, base_branch, where, wait, poll):
+    """prepare's work under the repository's lock: the cache, then the item's worktree; returns its absolute path."""
     base = f'{WORKSPACES}/repos/{slug}'
     wt = f'{WORKSPACES}/worktrees/{slug}/{item}'
 
@@ -330,7 +494,7 @@ def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=No
             fail(f'git clone {url}', rc, err)
         return rc == 0
 
-    ref = default_branch()
+    ref, cloned = default_branch(), False
     if ref is None:
         cloned = toplevel(base) is None and clone()
         deadline = time.monotonic() + wait
@@ -342,10 +506,14 @@ def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=No
             rc, _, err = git(['-C', base, 'remote', 'set-head', 'origin', '--auto'])
             if (ref := default_branch()) is not None:
                 break
+            rc_heads, heads, _ = git(['-C', base, 'ls-remote', '--heads', 'origin'])
+            if rc_heads == 0 and not heads.strip():
+                raise PrepFailed(f'the repository {url} has no commits yet, so there is no branch to start a worktree from'
+                                 f' on {where}: push a first commit to it')
             if cloned or time.monotonic() > deadline:
                 fail(f'finding the default branch of {url} in ~/{base} (remove that directory if it is a broken clone)', rc, err)
             time.sleep(poll)
-    else:
+    if not cloned:  # a cache made earlier, or by another launch, may lag behind the remote
         for n in range(3):  # another launch on this machine may be fetching too and hold a ref lock
             rc, _, err = git(['-C', base, 'fetch', '--quiet', '--prune', 'origin'])
             if rc == 0:
@@ -358,12 +526,22 @@ def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=No
 
     def catch_up(path):
         """The remote's apa/<item> is the item's work: a copy left here by an earlier turn (the item moved to another machine
-        and back) is brought up to it, and a copy that cannot be fast-forwarded (diverged, or uncommitted changes in the way)
-        fails the launch rather than run on stale code."""
+        and back) is brought up to it. A copy without local work is reset to it, so a branch rebased elsewhere is followed;
+        one with uncommitted changes or commits the remote never had is only fast-forwarded, and when that cannot be done
+        the launch fails rather than run on stale code or lose that work. Either way its HEAD reflog records the use
+        (remove_idle reads it)."""
         if pushed:
-            rc, _, err = git(['-C', path, 'merge', '--quiet', '--ff-only', f'origin/{branch}'])
-            if rc != 0:
-                raise PrepFailed(f'~/{path} on {where} cannot be fast-forwarded to origin/{branch}: {last_line(err) or "exit " + str(rc)}')
+            target = f'origin/{branch}'
+            if is_clean(git, path) and not unpushed(git, path, branch):
+                rc, _, err = git(['-C', path, 'reset', '--quiet', '--hard', target])
+                if rc != 0:
+                    fail(f'git reset --hard {target} in ~/{path}', rc, err)
+            else:
+                rc, _, err = git(['-C', path, 'merge', '--quiet', '--ff-only', target])
+                if rc != 0:
+                    raise PrepFailed(f'~/{path} on {where} has uncommitted changes or unpushed commits and cannot be fast-forwarded'
+                                     f' to {target}: {last_line(err) or "exit " + str(rc)}')
+        git(['-C', path, 'update-ref', '-m', 'apa: prepare', 'HEAD', 'HEAD'])
 
     found = toplevel(wt)
     if found:  # a relaunch or a rerun of this item: keep whatever work is there
@@ -413,38 +591,40 @@ def workdir(host, args, flags, git=None, home=None):
 
 REMOTE_RUNS = '.apa/runs'
 SYNC_TIMEOUT = 120
-SYNC_ENTRIES = ('guideline.md', 'materials')
+COMPANIONS = ('guideline.md', 'report-schema.json')  # files at the top of a run dir a remote agent reads; and materials/**
+BOOTSTRAP = ('Your full instructions are in the file {path} ({size} bytes, too long to pass on the command line). Read the '
+             'whole file now, in several reads if one read is limited, and carry out those instructions exactly as if they '
+             'were this message, including the form of your final answer.')
 
 
 def collect_run_files(run_dir):
-    """Read-only companion files in run_dir that a remote executor needs to read directly (guideline.md and
-    materials/*). Returns (entries_present, [(arcname, full_path), ...])."""
+    """Read-only companion files in run_dir that a remote executor needs to read directly: COMPANIONS and every regular
+    file under materials/, subdirectories included (symlinks are left out). Returns (entries_present, [(arcname, full_path), ...])."""
     if not run_dir or not os.path.isdir(run_dir):
         return (), []
-    entries, files = [], []
-    guide = os.path.join(run_dir, 'guideline.md')
-    if os.path.isfile(guide):
-        entries.append('guideline.md')
-        files.append(('guideline.md', guide))
+    regular = lambda p: os.path.isfile(p) and not os.path.islink(p)
+    entries = [name for name in COMPANIONS if regular(os.path.join(run_dir, name))]
+    files = [(name, os.path.join(run_dir, name)) for name in entries]
     mats = os.path.join(run_dir, 'materials')
-    if os.path.isdir(mats):
-        mat_files = []
-        for name in sorted(os.listdir(mats)):
-            p = os.path.join(mats, name)
-            if os.path.isfile(p):
-                mat_files.append((posixpath.join('materials', name), p))
-        if mat_files:
-            entries.append('materials')
-            files.extend(mat_files)
+    mat_files = []
+    for root, dirs, names in os.walk(mats):
+        dirs.sort()
+        for name in sorted(names):
+            p = os.path.join(root, name)
+            if regular(p):
+                mat_files.append((posixpath.join('materials', *os.path.relpath(p, mats).split(os.sep)), p))
+    if mat_files:
+        entries.append('materials')
+        files.extend(mat_files)
     return tuple(entries), files
 
 
-def sync_run_files(alias, run_dir, run_id, run_ssh=None):
-    """Stream companion files (guideline.md, materials/*) from run_dir to ~/.apa/runs/<run_id> on alias in one ssh
-    call, pruning directories older than 7 days. Returns (remote_run_dir, entries) or (None, ()) when there is nothing
-    to sync."""
+def sync_run_files(alias, run_dir, run_id, run_ssh=None, extra=()):
+    """Stream companion files (collect_run_files) from run_dir, and extra [(arcname, bytes)], to ~/.apa/runs/<run_id> on
+    alias in one ssh call, pruning directories older than 7 days. Returns (remote_run_dir, entries of run_dir) or
+    (None, ()) when there is nothing to sync."""
     entries, files = collect_run_files(run_dir)
-    if not files:
+    if not files and not extra:
         return None, ()
     if not alias:
         raise PrepFailed(f'cannot sync run files for {run_id}: remote host is not a valid ssh alias')
@@ -454,6 +634,10 @@ def sync_run_files(alias, run_dir, run_id, run_ssh=None):
     with tarfile.open(fileobj=buf, mode='w') as tf:
         for arcname, full in files:
             tf.add(full, arcname=arcname, recursive=False)
+        for arcname, data in extra:
+            info = tarfile.TarInfo(arcname)
+            info.size, info.mode, info.mtime = len(data), 0o600, int(time.time())
+            tf.addfile(info, io.BytesIO(data))
     payload = buf.getvalue()
     remote_cmd = (
         f'd="$HOME/{REMOTE_RUNS}/{run_id}"; '
@@ -479,32 +663,82 @@ def sync_run_files(alias, run_dir, run_id, run_ssh=None):
 
 
 def rewrite_remote_paths(args, run_dir, remote_dir, entries):
-    """Rewrite references to synced companion files in launch args from the local run_dir to remote_dir, leaving
-    local-only paths such as --output-schema <run_dir>/report-schema.json untouched."""
+    """Rewrite references to synced companion files in launch args (the prompt) from the local run_dir to remote_dir,
+    leaving the value of --output-schema untouched: paseo reads that schema file on this machine."""
     if not remote_dir or not entries:
         return args
-    pairs = []
-    if 'guideline.md' in entries:
-        pairs.append((os.path.join(run_dir, 'guideline.md'), posixpath.join(remote_dir, 'guideline.md')))
+    pairs = [(os.path.join(run_dir, name), posixpath.join(remote_dir, name)) for name in COMPANIONS if name in entries]
     if 'materials' in entries:
         pairs.append((os.path.join(run_dir, 'materials') + os.sep, posixpath.join(remote_dir, 'materials') + '/'))
     out = []
-    for a in args:
-        for old, new in pairs:
-            if old in a:
+    for i, a in enumerate(args):
+        if not (a.startswith('--output-schema=') or i > 0 and args[i - 1] == '--output-schema'):
+            for old, new in pairs:
                 a = a.replace(old, new)
         out.append(a)
     return out
+
+
+def prompt_arg(args, prompt_file):
+    """(args, index of the prompt in them, or None when it need not be found). With --apa-prompt-file the prompt is read
+    from that file and added as the last argument (an APA that still passed the same prompt inline as the last
+    argument has it replaced, not doubled); otherwise, also when the flag is empty (a run that is not a flow turn), it
+    is the longest argument, when that is over PROMPT_INLINE_MAX bytes."""
+    if prompt_file:
+        try:
+            with open(prompt_file, encoding='utf-8') as f:
+                text = f.read().replace('\x00', '')  # as APA strips NUL from {prompt}: no argv may carry one
+        except (OSError, UnicodeDecodeError) as e:
+            raise PrepFailed(f'cannot read the prompt file {prompt_file}: {e}')
+        if not text.strip():
+            raise PrepFailed(f'the prompt file {prompt_file} is empty')
+        if args and args[-1] == text:
+            args = args[:-1]
+        return args + [text], len(args)
+    size, at = max(((len(os.fsencode(a)), i) for i, a in enumerate(args)), default=(0, None))
+    return args, (at if size > PROMPT_INLINE_MAX else None)
+
+
+def offload_prompt(prompt, run_dir, run_id, alias=None, run_ssh=None):
+    """Put a prompt too long for one argument where the agent can read it, <run_dir>/prompt.md here (alias None) or
+    ~/.apa/runs/<run_id>/prompt.md on alias, and return the short prompt (BOOTSTRAP) that sends the agent there."""
+    data = os.fsencode(prompt)
+    if alias is None:
+        path = os.path.join(run_dir, 'prompt.md')
+        try:
+            with open(path, 'rb') as f:
+                same = f.read() == data  # APA wrote it already
+        except OSError:
+            same = False
+        if not same:
+            os.makedirs(run_dir, exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(data)
+    else:
+        path = posixpath.join(sync_run_files(alias, None, run_id, run_ssh, extra=[('prompt.md', data)])[0], 'prompt.md')
+    return BOOTSTRAP.format(path=path, size=len(data))
+
+
+def run_status(out):
+    """The status in `paseo run --json` output ({"agentId", "status", ...}), '' when it has none."""
+    try:
+        v = json.JSONDecoder().raw_decode(out, out.index('{'))[0]
+    except ValueError:
+        return ''
+    return str(v.get('status') or '') if isinstance(v, dict) else ''
 
 
 def launch(run_dir, run_id, args):
     args, flags = take_apa_flags(args)
     host = host_of(args)
     try:
+        args, at = prompt_arg(args, flags.get('prompt-file'))
         cwd = workdir(host, args, flags)
         if host:
             remote_dir, entries = sync_run_files(ssh_alias(host), run_dir, run_id)
             args = rewrite_remote_paths(args, run_dir, remote_dir, entries)
+        if at is not None and len(os.fsencode(args[at])) > PROMPT_INLINE_MAX:
+            args[at] = offload_prompt(args[at], run_dir, run_id, ssh_alias(host) if host else None)
     except PrepFailed as e:
         print(f'paseo-apa: workspace: {e}', file=sys.stderr)
         return 1
@@ -514,11 +748,21 @@ def launch(run_dir, run_id, args):
                        env=dict(os.environ, PASEO_APPLY_SYSTEM_PROMPT='1'))  # read only by a profile-expanding wrapper; plain paseo ignores it
     sys.stdout.write(p.stdout)
     sys.stderr.write(p.stderr)
-    rc = p.returncode
-    if transient(rc, p.stdout, p.stderr) or rc == 0 and '{' not in p.stdout:
+    rc, kind = p.returncode, classify(p.returncode, p.stdout, p.stderr)
+    if kind == 'config':  # paseo refused before an agent was made: probing for one or retrying cannot help
+        print(f'paseo-apa: launch rejected, a retry will not fix it: {error_summary(p.stderr) or "exit " + str(rc)}', file=sys.stderr)
+        rc = CONFIG_ERROR
+    elif kind == 'unreachable' or rc == 0 and '{' not in p.stdout:
         # The agent may well be running on the daemon: APA switches to `await`, which finds it by label.
         print(f'paseo-apa: daemon unreachable during launch: {error_summary(p.stderr) or "no output"}', file=sys.stderr)
         rc = UNREACHABLE
+    elif kind == 'capacity':  # exit 1 with the provider's error on stderr: the declaration's exit_output.capacity
+        print(f'paseo-apa: launch hit a provider limit: {error_summary(p.stderr)}', file=sys.stderr)
+        rc = 1
+    elif rc == 0 and run_status(p.stdout) == 'error':
+        # `paseo run` exits 0 when the agent ended in error: never a success; await_ reads its answer and its error.
+        print('paseo-apa: the agent ended in error during launch; reading its result', file=sys.stderr)
+        rc = await_(run_id, host)
     elif rc != 0:
         # Mid-run steer or stream disruption can break `paseo run` while the agent keeps running on the daemon.
         # Probe the agent before judging failure; if it is still active, hand off smoothly to `await_`.
@@ -535,6 +779,9 @@ def launch(run_dir, run_id, args):
         elif a is not None and a.get('status') == 'idle' and 'WAIT_FAILED' in p.stderr:
             print(f'paseo-apa: wait broke as agent {a["id"]} became idle; collecting result', file=sys.stderr)
             rc = await_(run_id, host)
+        elif a is not None and a.get('status') == 'error':
+            print(f'paseo-apa: launch failed, agent {a["id"]} ended in error: '
+                  f'{error_reason(a["id"], host) or error_summary(p.stderr) or "exit " + str(rc)}', file=sys.stderr)
         elif p.stderr.strip().endswith('}'):
             print(f'paseo-apa: launch failed: {error_summary(p.stderr)}', file=sys.stderr)
     usage(run_dir, run_id)
@@ -606,16 +853,33 @@ def await_(run_id, host):
     message = last_message(a['id'], host)
     text = message.get('text', '')
     result = report_of(text)
+    # an agent in error is never a quiet success: its error goes to stderr (a provider limit there is capacity on exit 1)
+    reason = (error_reason(a['id'], host) or 'no error message in its timeline') if a.get('status') == 'error' else ''
     print(json.dumps({'agentId': a['id']}))
     if message.get('type') == 'user_message':
-        print(f'paseo-apa: agent {a["id"]} stopped without answering its last input', file=sys.stderr)
+        print(f'paseo-apa: agent {a["id"]} stopped without answering its last input' + (f': {reason}' if reason else ''), file=sys.stderr)
         return 1
     if text:
         print(result)
-    if a.get('status') == 'error' and result == text:
-        print(f'paseo-apa: agent {a["id"]} ended in error', file=sys.stderr)
+    if reason and result is text:  # no report to stand for the run
+        print(f'paseo-apa: agent {a["id"]} ended in error: {reason}', file=sys.stderr)
         return 1
+    if reason:
+        print(f'paseo-apa: agent {a["id"]} ended in error after its report, which stands: {reason}', file=sys.stderr)
     return 0
+
+
+def error_reason(agent_id, host):
+    """The last error in the agent's timeline (a provider's 429, an authentication failure, ...); '' when there is none
+    or it cannot be read."""
+    try:
+        rc, out, _ = paseo(['logs', agent_id, '--filter', 'errors', '--tail', '5', '--json'], host)
+        items = json_of(out).get('items') if rc == 0 else None
+    except (Unreachable, AttributeError):
+        return ''
+    errors = [' '.join(str(i.get('message') or '').split()) for i in items or [] if isinstance(i, dict)]
+    errors = [e for e in errors if e]
+    return errors[-1][:1000] if errors else ''
 
 
 def cancel(run_id, host):
@@ -669,6 +933,31 @@ def selftest():
     assert report_of('done: {"outcome":"done","summary":"s"}') == '{"outcome": "done", "summary": "s"}'
     assert report_of('prefix\n{\n  "conclusion": "advance",\n  "summary": "ok",\n  "artifacts": [{"kind": "design_doc", "content": "x"}]\n}\n') == '{"conclusion": "advance", "summary": "ok", "artifacts": [{"kind": "design_doc", "content": "x"}]}'
     assert report_of('just text') == 'just text'
+    # the last complete report wins, whatever surrounds it: fences, trailing prose, earlier JSON, stray braces
+    r = '{"outcome": "done", "summary": "final"}'
+    for text in (f'```json\n{r}\n```\nthat is all {{', f'log {{"outcome": "early", "summary": "x"}} then {{oops}}\n{r} trailing }} text',
+                 f'set {{a}} and {{"k": 1}} then {r}', f'{r}\n\n```\n}}\n```'):
+        assert report_of(text) == r, (text, report_of(text))
+    nested = '{"conclusion": "advance", "summary": "s", "artifacts": [{"kind": "review", "conclusion": "x", "summary": "inner"}]}'
+    assert report_of(f'here:\n{nested}\nend') == nested  # the outer report, not the report-shaped artifact inside it
+    assert report_of('{"a": 1} {broken: } }') == '{"a": 1} {broken: } }' and report_of('') == ''
+    t = 'no report {here}'
+    assert report_of(t) is t and report_of(r) is not r  # `is` tells whether a report was found (await_)
+    # launch failures: deterministic configuration errors never pass for the daemon being away or a provider limit
+    js = lambda code, msg: json.dumps({'error': {'code': code, 'message': msg}}, indent=2)
+    for rc, err, want in ((1, js('INVALID_OPTIONS', '--worktree and --workspace cannot be combined'), 'config'),
+                          (1, js('INVALID_CWD', 'no such directory'), 'config'),
+                          (1, js('AGENT_CREATE_FAILED', 'Failed to create agent: Unknown provider: nope'), 'config'),
+                          (1, js('AGENT_CREATE_FAILED', 'Failed to create agent: model gpt-x is not available for codex'), 'config'),
+                          (1, js('AGENT_CREATE_FAILED', 'Failed to create agent: 401 Unauthorized'), 'config'),
+                          (1, "error: unknown option '--bogus'\n", 'config'),
+                          (1, js('AGENT_CREATE_FAILED', 'Failed to create agent: 429 Too Many Requests'), 'capacity'),
+                          (1, js('OUTPUT_SCHEMA_FAILED', 'rate_limit_error: slow down'), 'capacity'),
+                          (1, js('DAEMON_UNREACHABLE', 'connect ECONNREFUSED'), 'unreachable'), (1, '', 'unreachable'),
+                          (1, js('INVALID_OPTIONS', 'DAEMON_NOT_READY is not an option'), 'config'),
+                          (1, js('OUTPUT_SCHEMA_FAILED', 'A foreground turn is already active'), None),
+                          (1, js('WAIT_FAILED', 'authentication of the stream expired'), None), (0, '', None)):
+        assert classify(rc, '', err) == want, (err, classify(rc, '', err), want)
     try:
         json_of('')
         raise AssertionError('empty answer must be unreachable')
@@ -677,7 +966,8 @@ def selftest():
 
     def fake(table):
         def run(args, host=None, timeout=QUERY_TIMEOUT):
-            v = table[args[0]]
+            key = 'errors' if args[0] == 'logs' and 'errors' in args else args[0]  # error_reason reads `logs --filter errors`
+            v = table.get(key, (0, '{"items": []}', '')) if key == 'errors' else table[key]
             if isinstance(v, list):
                 v = v.pop(0) if len(v) > 1 else v[0]
             if isinstance(v, Exception):
@@ -789,13 +1079,57 @@ def selftest():
                           'wait': (0, '', ''),
                           'logs': logs('{"outcome":"done","summary":"handoff-ok"}')})
             assert launch('/tmp', 'run_x', ['run', '--json', 'hi']) == 0
+
+            # a configuration error is reported as such (exit 2) without probing the daemon for an agent
+            subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(
+                a[0], 1, '', '{\n  "error": {\n    "code": "AGENT_CREATE_FAILED",\n    "message": "Failed to create agent: Unknown provider: nope"\n  }\n}\n')
+            paseo = lambda *a, **kw: (_ for _ in ()).throw(AssertionError('no probe expected'))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert launch('/tmp', 'run_x', ['run', '--json', 'hi']) == CONFIG_ERROR
+            assert 'a retry will not fix it' in err.getvalue() and 'Unknown provider' in err.getvalue(), err.getvalue()
+            # a provider limit is exit 1 with the provider's error on stderr (capacity), also without a probe
+            subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(
+                a[0], 3, '', '{"error": {"code": "AGENT_CREATE_FAILED", "message": "429 Too Many Requests"}}')
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert launch('/tmp', 'run_x', ['run', '--json', 'hi']) == 1
+
+            # `paseo run` exits 0 for an agent that ended in error: never a success, its error goes to stderr
+            subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, '{\n  "agentId": "a1",\n  "status": "error"\n}\n', '')
+            errors = (0, json.dumps({'items': [{'type': 'error', 'message': 'Error code: 429 - rate_limit_error'}]}), '')
+            for text, want in (('partial work, no report', 1), ('{"outcome": "done", "summary": "s"}', 0)):
+                paseo = fake({'ls': ls('error'), 'logs': logs(text), 'errors': errors})
+                err, out = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                    assert launch('/tmp', 'run_x', ['run', '--json', 'hi']) == want, text
+                assert 'rate_limit_error' in err.getvalue(), err.getvalue()
+            # ... and the same when `paseo run` fails while the agent is in error: the agent's own error is surfaced
+            subprocess.run = lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, '', 'stream closed\n')
+            paseo = fake({'ls': ls('error'), 'errors': errors})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert launch('/tmp', 'run_x', ['run', '--json', 'hi']) == 1
+            assert 'ended in error: Error code: 429' in err.getvalue(), err.getvalue()
         finally:
             subprocess.run = orig_run
             globals()['usage'] = orig_usage
+
+        # await_ of an agent that ended in error: exit 1 with its error unless its last message is a report
+        for text, want in (('', 1), ('half done', 1), ('{"outcome": "done", "summary": "s"}', 0)):
+            paseo = fake({'ls': ls('error'), 'logs': logs(text),
+                          'errors': (0, json.dumps({'items': [{'type': 'error', 'message': 'Invalid API key'}]}), '')})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                assert await_('run_x', None) == want, text
+            assert 'Invalid API key' in err.getvalue(), err.getvalue()
+        paseo = fake({'ls': ls('error'), 'logs': logs('x'), 'errors': Unreachable('logs timed out')})
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            assert await_('run_x', None) == 1  # an error that cannot be read is still a failure, not unreachable
     finally:
         time.sleep = sleep
     paseo = real
     selftest_workspace()
+    selftest_launch_files()
     print('selftest ok')
     return 0
 
@@ -838,8 +1172,23 @@ def selftest_workspace():
                     return 128, '', "fatal: '...' already exists"
                 state['dirs'].add(posixpath.normpath(posixpath.join(args[1], args[-2])))  # <path> <commit-ish> last
                 return 0, '', ''
+            if 'ls-remote' in args:  # the remote's branches: none for a repository without commits
+                return 0, '' if state.get('empty') else 'f00\trefs/heads/main\n', ''
+            if 'status' in args:
+                return 0, state.get('dirty', {}).get(args[1], ''), ''
+            if '--format=%H' in args:  # reflog of origin/apa/<item>: its former tips
+                return 0, state.get('tips', ''), ''
+            if 'rev-list' in args:
+                return 0, f'{state.get("ahead", {}).get(args[1], 0)}\n', ''
+            if '--format=%gd' in args:  # when HEAD last moved (catch_up records each use)
+                return 0, f'HEAD@{{{state.get("used", {}).get(args[1], int(time.time()))}}}\n', ''
+            if args[2:4] == ['worktree', 'list']:
+                return 0, ''.join(f'worktree /home/u/{d}\nHEAD f00\n\n' for d in sorted(state['dirs'])), ''
+            if args[2:4] == ['worktree', 'remove']:
+                state['dirs'].discard(posixpath.normpath(posixpath.join(args[1], args[4])))
+                return 0, '', ''
             if 'symbolic-ref' in args:
-                ok = args[1] in state['dirs'] and args[1] not in state.get('cloning', ())
+                ok = args[1] in state['dirs'] and args[1] not in state.get('cloning', ()) and not state.get('empty')
                 return (0, state.get('head', 'origin/main') + '\n', '') if ok else (128, '', 'fatal: ref')
             if 'set-head' in args and state.get('cloning'):
                 state['cloning'].discard(args[1])  # the other launch's clone finishes meanwhile
@@ -888,16 +1237,68 @@ def selftest_workspace():
     outlived = {'dirs': {base}, 'branches': {'apa/itm_1'}, 'calls': []}  # the branch outlived its worktree
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(outlived)) == '/home/u/' + wt
     assert f'-C {base} worktree add --quiet ../../../worktrees/o/r/itm_1 apa/itm_1' in outlived['calls'], outlived['calls']
-    # the item came back to a machine that has an older copy: the remote's apa/<item> wins, and a copy that cannot follow fails the launch
-    ff = f'-C {wt} merge --quiet --ff-only origin/apa/itm_1'
-    stale = {'dirs': {base, wt}, 'calls': [], 'remote_branches': {'apa/itm_1'}}  # the worktree is still there
+    # the item came back to a machine that has an older copy: the remote's apa/<item> wins. A copy without local work is
+    # reset to it (also when the remote rebased it); one with uncommitted changes or unpushed commits is only fast-forwarded,
+    # and when it cannot be the launch fails, its work untouched
+    ff, reset = f'-C {wt} merge --quiet --ff-only origin/apa/itm_1', f'-C {wt} reset --quiet --hard origin/apa/itm_1'
+    used = f'-C {wt} update-ref -m apa: prepare HEAD HEAD'
+    stale = {'dirs': {base, wt}, 'calls': [], 'remote_branches': {'apa/itm_1'}, 'tips': 'a' * 40 + '\n' + 'b' * 40 + '\n'}
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(stale)) == '/home/u/' + wt
-    assert ff in stale['calls'] and not any('worktree add' in c for c in stale['calls']), stale['calls']
-    raises(PrepFailed, 'git@h:o/r.git', 'itm_1', fake_git({**stale, 'calls': [], 'fail': 'merge', 'err': 'fatal: Not possible to fast-forward, aborting.'}))
+    assert reset in stale['calls'] and ff not in stale['calls'] and used in stale['calls'], stale['calls']
+    assert not any('worktree add' in c for c in stale['calls']), stale['calls']
+    # commits that were once a tip of origin/apa/<item> (rebased away since) are not local work
+    assert f'-C {wt} rev-list --count HEAD --not --remotes=origin {"a" * 40} {"b" * 40}' in stale['calls'], stale['calls']
+    raises(PrepFailed, 'git@h:o/r.git', 'itm_1', fake_git({**stale, 'calls': [], 'fail': 'reset', 'err': 'fatal: bad object'}))
+    for local_work in ({'dirty': {wt: ' M src/a.go\n'}}, {'dirty': {wt: '?? notes.md\n'}}, {'ahead': {wt: 2}}):
+        kept = {**stale, 'calls': [], **local_work}
+        assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(kept)) == '/home/u/' + wt
+        assert ff in kept['calls'] and reset not in kept['calls'], kept['calls']
+        try:
+            prepare('far', 'git@h:o/r.git', 'itm_1', fake_git({**kept, 'calls': [], 'fail': 'merge', 'err': 'fatal: Not possible to fast-forward, aborting.'}))
+            raise AssertionError('a copy with local work that cannot fast-forward must fail')
+        except PrepFailed as e:
+            assert 'uncommitted changes or unpushed commits' in str(e), str(e)
     rebuilt = {'dirs': {base}, 'branches': {'apa/itm_1'}, 'calls': [], 'remote_branches': {'apa/itm_1'}}  # only the local branch is left
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(rebuilt)) == '/home/u/' + wt
-    assert f'-C {base} worktree add --quiet ../../../worktrees/o/r/itm_1 apa/itm_1' in rebuilt['calls'] and ff in rebuilt['calls'], rebuilt['calls']
-    raises(PrepFailed, 'git@h:o/r.git', 'itm_1', fake_git({**rebuilt, 'dirs': {base}, 'calls': [], 'fail': 'merge'}))
+    assert f'-C {base} worktree add --quiet ../../../worktrees/o/r/itm_1 apa/itm_1' in rebuilt['calls'] and reset in rebuilt['calls'], rebuilt['calls']
+    raises(PrepFailed, 'git@h:o/r.git', 'itm_1', fake_git({**rebuilt, 'dirs': {base}, 'calls': [], 'fail': 'merge', 'ahead': {wt: 1}}))
+
+    # an empty repository (no commits, so no default branch) fails at once with a message that says so, not after the wait
+    for empty in ({'dirs': set(), 'calls': [], 'empty': True}, {'dirs': {base}, 'calls': [], 'empty': True}):
+        try:
+            prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(empty), wait=0, poll=0)
+            raise AssertionError('an empty repository must fail')
+        except PrepFailed as e:
+            assert 'has no commits yet' in str(e), str(e)
+
+    # idle worktrees of the repository: removed when clean, fully pushed and unused for IDLE_DAYS; never the item's own,
+    # one with local work, or one used lately
+    now = time.time()
+    wts = {n: f'.apa/workspaces/worktrees/o/r/{n}' for n in ('itm_1', 'old', 'dirty', 'ahead', 'recent')}
+    old = int(now) - (IDLE_DAYS + 1) * 86400
+    idle = {'dirs': {base, *wts.values()}, 'calls': [],
+            'used': {wts['itm_1']: old, wts['old']: old, wts['dirty']: old, wts['ahead']: old, wts['recent']: int(now) - 3600},
+            'dirty': {wts['dirty']: ' M x\n'}, 'ahead': {wts['ahead']: 1}}
+    assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(idle), now=now) == '/home/u/' + wt
+    removed = [c for c in idle['calls'] if 'worktree remove' in c]
+    assert removed == [f'-C {base} worktree remove ../../../worktrees/o/r/old'], removed
+    # removal is best effort: a machine that stops answering midway does not fail the launch
+    def flaky(args):
+        if 'worktree' in args and 'list' in args:
+            raise Unreachable('ssh dropped')
+        return fake_git({**idle, 'calls': []})(args)
+    assert prepare('far', 'git@h:o/r.git', 'itm_1', flaky, now=now) == '/home/u/' + wt
+
+    # everything prepare does to the repository happens under its lock
+    events = []
+    @contextlib.contextmanager
+    def recording(alias, slug):
+        events.append(('lock', alias, slug))
+        yield
+        events.append(('unlock',))
+    locked = {'dirs': set(), 'calls': events}
+    assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(locked), lock=recording) == '/home/u/' + wt
+    assert events[0] == ('lock', 'far', 'o/r') and events[-1] == ('unlock',) and len(events) > 4, events
     race = {'dirs': {base}, 'calls': [], 'add_race': True}
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(race)) == '/home/u/' + wt
     raises(PrepFailed, 'git@h:o/r.git', 'itm_1', fake_git({'dirs': set(), 'calls': [], 'fail': 'clone'}))
@@ -924,7 +1325,7 @@ def selftest_workspace():
 
     racing = {'dirs': {base}, 'cloning': {base}, 'calls': [], 'fail': 'clone'}  # another launch is cloning it
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(racing), poll=0) == '/home/u/' + wt
-    assert not any('fetch' in c for c in racing['calls'])
+    assert any('fetch' in c for c in racing['calls'])  # a cache another launch made is fetched like any other
     # the other launch's clone fails: clone it here at once rather than wait out the deadline
     vanish = {'dirs': {base}, 'cloning': {base}, 'vanish': True, 'calls': []}
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(vanish), wait=3600, poll=0) == '/home/u/' + wt
@@ -1001,6 +1402,140 @@ def selftest_workspace():
             raise AssertionError('ssh rc=1 must raise PrepFailed')
         except PrepFailed:
             pass
+
+
+def selftest_launch_files():
+    """Companion files, prompts too long for one argument, and the repository locks (run for real: sh, flock, mkdir)."""
+    with tempfile.TemporaryDirectory() as rd:
+        # report-schema.json and nested materials are synced; symlinks are not; --output-schema stays on this machine
+        os.makedirs(os.path.join(rd, 'materials', 'sub'))
+        for name, body in (('report-schema.json', '{}'), ('materials/a.md', 'A'), ('materials/sub/b.json', 'B'), ('prompt.md', 'P')):
+            with open(os.path.join(rd, name), 'w', encoding='utf-8') as f:
+                f.write(body)
+        os.symlink('/etc/hosts', os.path.join(rd, 'materials', 'link'))
+        entries, files = collect_run_files(rd)
+        assert entries == ('report-schema.json', 'materials'), entries
+        assert [a for a, _ in files] == ['report-schema.json', 'materials/a.md', 'materials/sub/b.json'], files
+        schema, remote = os.path.join(rd, 'report-schema.json'), '/home/u/.apa/runs/run_1'
+        out = rewrite_remote_paths(['run', '--output-schema', schema, f'--output-schema={schema}',
+                                    f'schema {schema}, read {os.path.join(rd, "materials", "sub", "b.json")}'], rd, remote, entries)
+        assert out[2] == schema and out[3] == f'--output-schema={schema}', out
+        assert out[4] == f'schema {remote}/report-schema.json, read {remote}/materials/sub/b.json', out
+
+        # --apa-prompt-file: the prompt comes from the file (NUL stripped, as APA does for {prompt}) as the last argument
+        assert take_apa_flags(['run', '--apa-prompt-file=/r/prompt.md', 'x']) == (['run', 'x'], {'prompt-file': '/r/prompt.md'})
+        pf = os.path.join(rd, 'p.md')
+        with open(pf, 'w', encoding='utf-8') as f:
+            f.write('do\x00 it')
+        assert prompt_arg(['run', '--json'], pf) == (['run', '--json', 'do it'], 2)
+        assert prompt_arg(['run', '--json', 'do it'], pf) == (['run', '--json', 'do it'], 2)  # passed inline too: not doubled
+        # an empty flag (a run that is not a flow turn, {prompt_file} empty) keeps the inline {prompt}
+        assert take_apa_flags(['run', '--apa-prompt-file=', 'x']) == (['run', 'x'], {})
+        assert prompt_arg(['run', 'x'], None) == (['run', 'x'], None)
+        for bad in (os.path.join(rd, 'missing.md'), os.path.join(rd, 'materials', 'sub')):
+            try:
+                prompt_arg(['run'], bad)
+                raise AssertionError('an unreadable prompt file must fail the launch')
+            except PrepFailed:
+                pass
+        big = 'é' * (PROMPT_INLINE_MAX // 2 + 1)  # over the limit in UTF-8 bytes, not in characters
+        assert prompt_arg(['run', '--title', 't', big], None) == (['run', '--title', 't', big], 3)
+        assert prompt_arg(['run', 'short'], None) == (['run', 'short'], None)
+
+        # here: the prompt goes to <run_dir>/prompt.md and the agent is told to read it
+        short = offload_prompt(big, rd, 'run_1')
+        with open(os.path.join(rd, 'prompt.md'), encoding='utf-8') as f:
+            assert f.read() == big
+        assert os.path.join(rd, 'prompt.md') in short and len(os.fsencode(short)) < 1024, short
+
+        # for --host the whole launch: companions synced, the prompt's paths rewritten, then the prompt itself synced and
+        # replaced by the short one; paseo never gets more than PROMPT_INLINE_MAX bytes in one argument
+        pf = os.path.join(rd, 'long.md')
+        with open(pf, 'w', encoding='utf-8') as f:
+            f.write(f'read {os.path.join(rd, "materials", "a.md")}\n' + 'x' * PROMPT_INLINE_MAX)
+        seen = {'tars': []}
+        def run(argv, **kw):
+            if argv[0] == 'ssh':
+                with tarfile.open(fileobj=io.BytesIO(kw['input']), mode='r') as tf:
+                    seen['tars'].append({m.name: tf.extractfile(m).read() for m in tf.getmembers()})
+                return subprocess.CompletedProcess(argv, 0, b'/home/u/.apa/runs/run_1\n', b'')
+            seen['paseo'] = argv
+            return subprocess.CompletedProcess(argv, 0, '{"agentId": "a1", "status": "idle"}', '')
+        orig = subprocess.run, config, usage
+        try:
+            subprocess.run = run
+            globals().update(config=lambda: {'remote_cwd': {'far:1': '/srv/far'}}, usage=lambda d, r: None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert launch(rd, 'run_1', ['run', '--json', '--host', 'far:1', '--output-schema', schema, f'--apa-prompt-file={pf}']) == 0
+        finally:
+            subprocess.run, cfg, use = orig
+            globals().update(config=cfg, usage=use)
+        argv = seen['paseo']
+        assert max(len(os.fsencode(a)) for a in argv) < PROMPT_INLINE_MAX, [len(a) for a in argv]
+        assert argv[-3:] == [BOOTSTRAP.format(path=f'{remote}/prompt.md', size=len(f'read {remote}/materials/a.md\n') + PROMPT_INLINE_MAX),
+                             '--cwd', '/srv/far'], argv[-3:]
+        assert argv[argv.index('--output-schema') + 1] == schema, argv
+        companions, prompt = seen['tars']
+        assert sorted(companions) == ['materials/a.md', 'materials/sub/b.json', 'report-schema.json'], sorted(companions)
+        assert list(prompt) == ['prompt.md'] and prompt['prompt.md'].startswith(f'read {remote}/materials/a.md\n'.encode())
+
+    # repo_lock here: a second launch waits for the first and gives up (exit 75) when it is not let in
+    home = os.environ.get('HOME')
+    with tempfile.TemporaryDirectory() as h:
+        os.environ['HOME'] = h
+        try:
+            with repo_lock(None, 'o/r'):
+                assert os.path.exists(os.path.join(h, WORKSPACES, 'locks', 'o', 'r.lock'))
+                try:
+                    with repo_lock(None, 'o/r', wait=0):
+                        raise AssertionError('the lock must be exclusive')
+                    raise AssertionError('a held lock must time out')
+                except Unreachable:
+                    pass
+                with repo_lock(None, 'o/other', wait=0):  # another repository is not held up
+                    pass
+            with repo_lock(None, 'o/r', wait=0):  # released with the first
+                pass
+        finally:
+            os.environ['HOME'] = home
+
+        # REMOTE_LOCK run by sh as ssh would: with flock when there is one, and with only POSIX tools (the mkdir lock,
+        # macOS); a lock directory left by a dead process is taken over
+        tools = os.path.join(h, 'bin')
+        os.makedirs(tools)
+        for tool in ('mkdir', 'cat', 'rm', 'sleep'):
+            os.symlink(shutil.which(tool), os.path.join(tools, tool))
+        script = ['/bin/sh', '-c', REMOTE_LOCK.format(slug='o/r')]
+        for path in ([os.environ.get('PATH', '/usr/bin:/bin')] if shutil.which('flock') else []) + [tools]:
+            env = {'HOME': h, 'PATH': path}
+            with held(script, 'lock', 10, env):
+                try:
+                    with held(script, 'lock', 1.5, env):
+                        raise AssertionError('the remote lock must be exclusive')
+                except Unreachable:
+                    pass
+            with held(script, 'lock', 10, env):  # released when the holder's stdin closed
+                pass
+        dead = subprocess.Popen(['true'])
+        dead.wait()
+        os.makedirs(os.path.join(h, WORKSPACES, 'locks', 'o', 'r.lock.d'))
+        with open(os.path.join(h, WORKSPACES, 'locks', 'o', 'r.lock.d', 'pid'), 'w') as f:
+            f.write(f'{dead.pid}\n')
+        with held(script, 'lock', 10, {'HOME': h, 'PATH': tools}):
+            pass
+        assert not os.path.exists(os.path.join(h, WORKSPACES, 'locks', 'o', 'r.lock.d'))  # removed on release
+    # ssh that cannot connect is unreachable; a machine without a POSIX shell goes on without the lock
+    try:
+        with held(['/bin/sh', '-c', 'echo "ssh: connect to host far port 22: Connection refused" >&2; exit 255'], 'lock', 5):
+            raise AssertionError('ssh 255 must not enter the block')
+    except Unreachable as e:
+        assert 'Connection refused' in str(e), str(e)
+    entered = []
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        with held(['/bin/sh', '-c', 'echo "\'l\' is not recognized" >&2; exit 1'], 'lock', 5):
+            entered.append(True)
+    assert entered and 'going on without it' in err.getvalue(), err.getvalue()
+
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))

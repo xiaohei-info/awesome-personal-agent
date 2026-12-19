@@ -214,8 +214,8 @@ func TestCase2AChangeDelivery(t *testing.T) {
 		t.Fatalf("fingerprint review/F1 not open: %+v", e.spec(x).State.Fingerprints)
 	}
 	e.play(x, "fix", Result{Conclusion: ResAdvance, Change: bigChange})
-	if fp := e.spec(x).State.Fingerprints["review/F1"]; fp.Open || !fp.Closed {
-		t.Fatalf("the fix did not close review/F1: %+v", fp)
+	if fp := e.spec(x).State.Fingerprints["review/F1"]; !fp.Open || fp.Closed {
+		t.Fatalf("the fix closed review/F1; only the next review does: %+v", fp)
 	}
 	t4 := e.current(x)
 	if t4.Step != "review" || !strings.Contains(e.item(t4.ID).Body, "review/F1") {
@@ -330,13 +330,21 @@ func TestCase2ASmallChangeAndRuntimeDeparture(t *testing.T) {
 	}
 }
 
-// Case 2A row 8: the review lists F1 open again after the fix closed it: not converging, exactly one question.
+// Case 2A row 8: a review lists F1 open again after an earlier review closed it: not converging, exactly one question.
+// A review that still lists F1 right after the fix is not that: only the review step closes its own fingerprints.
 func TestCase2ANotConverging(t *testing.T) {
 	e, proj := deliveryEnv(t)
 	x := e.projectItem(proj, "x")
 	e.startPlaybook(x, "change-delivery")
 	e.play(x, "implement", Result{Conclusion: ResAdvance, Change: bigChange, Verification: "ok"})
 	e.play(x, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
+	e.play(x, "fix", Result{Conclusion: ResAdvance})
+	e.play(x, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
+	if it := e.item(x); it.Ask != nil {
+		t.Fatalf("F1 still open after the fix was handed back: %+v", it.Ask)
+	}
+	e.play(x, "fix", Result{Conclusion: ResAdvance})
+	e.play(x, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F2")}})
 	e.play(x, "fix", Result{Conclusion: ResAdvance})
 	e.play(x, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
 	it := e.item(x)
@@ -476,9 +484,11 @@ func TestCase2BPlanUnits(t *testing.T) {
 	// u3 does not converge: its own question, none on the parent.
 	e.play(u3.Item, "implement", Result{Conclusion: ResAdvance})
 	e.play(u3.Item, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
-	e.play(u3.Item, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
-	e.play(u3.Item, "fix", Result{Conclusion: ResAdvance})
-	e.play(u3.Item, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	for _, id := range []string{"F1", "F2"} { // the second review closes F1
+		e.play(u3.Item, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker(id)}})
+		e.play(u3.Item, "fix", Result{Conclusion: ResAdvance})
+		e.play(u3.Item, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	}
 	e.play(u3.Item, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
 	if it := e.item(u3.Item); it.Ask == nil || it.Ask.Code != domain.AskFlowNotConverging {
 		t.Fatalf("u3 not handed back: %s %+v", it.Phase, it.Ask)

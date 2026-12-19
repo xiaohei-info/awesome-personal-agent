@@ -2,6 +2,7 @@ package flow
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/clock"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/materials"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 )
 
@@ -103,7 +105,18 @@ func (d *decider) closeTurn(reason string) {
 func (d *decider) newGen(why string) {
 	st := d.st()
 	st.Gen++
-	st.Delivered, st.Permits, st.Seen, st.Artifacts, st.Obligations = nil, nil, nil, nil, nil
+	st.Delivered, st.Permits, st.Seen = nil, nil, nil
+	// What was already verified stays: a confirmed artifact and a met obligation verdict carry into the new generation;
+	// an artifact still waiting for the owner, or an unmet verdict, does not.
+	maps.DeleteFunc(st.Artifacts, func(_ string, a ArtifactState) bool { return a.State != materials.StateCurrent })
+	if len(st.Artifacts) == 0 {
+		st.Artifacts = nil
+	}
+	if o := st.Obligations; o != nil && o.Met {
+		o.Gen = st.Gen
+	} else {
+		st.Obligations = nil
+	}
 	st.CapacitySince, st.CapacityWaits = nil, 0
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {
@@ -139,6 +152,8 @@ func (d *decider) signal(sig Signal) {
 	case SigRunEnded, SigTurnEnded:
 		d.runEnded(sig)
 		return
+	case SigScan:
+		d.orphaned()
 	}
 	if d.paused() { // A1: while paused, child outcomes and facts are only recorded (they are read again on resume)
 		switch sig.Kind {
@@ -228,9 +243,10 @@ func (d *decider) reported(sig Signal) {
 	if d.paused() { // A1
 		return
 	}
-	if res.Progress.Progressed {
+	switch {
+	case res.Progress.Progressed:
 		st.Idle = 0
-	} else {
+	case res.Conclusion != ResWait: // waiting on an outside condition (pending checks, a fact, a time) is not idling
 		st.Idle++
 	}
 	var open map[string]bool
@@ -263,9 +279,9 @@ func (d *decider) reported(sig Signal) {
 	}
 }
 
-// fingerprints updates the blocker fingerprints and returns the ones reported open again after being closed. A completed
-// turn that does not list an open fingerprint as open closes it, whatever its step: a fix turn does not list the
-// review's findings, which counts as one fix (W29 design §4.4).
+// fingerprints updates the blocker fingerprints and returns the ones reported open again after being closed. Only a
+// completed turn of the same step closes a fingerprint, by not listing it open: a fix turn never lists the review's
+// findings, and closing them there would make the next review that still sees one a false "not converging".
 func (d *decider) fingerprints(step string, findings []Finding) []string {
 	st := d.st()
 	if st.Fingerprints == nil {
@@ -287,7 +303,7 @@ func (d *decider) fingerprints(step string, findings []Finding) []string {
 		st.Fingerprints[k] = fp
 	}
 	for k, fp := range st.Fingerprints {
-		if fp.Open && !open[k] {
+		if fp.Open && !open[k] && strings.HasPrefix(k, step+"/") {
 			fp.Open, fp.Closed = false, true
 			st.Fingerprints[k] = fp
 		}
@@ -574,6 +590,23 @@ func (d *decider) runEnded(sig Signal) {
 	}
 }
 
+// orphaned settles a turn in flight whose settling signal was lost (the maintenance scan found the flow without a wake
+// guarantee, so a step failed after Sync read the signal): a turn that reported is decided on its result, one whose
+// run is gone is handled as a run that ended without a result. A live turn is left alone.
+func (d *decider) orphaned() {
+	t := d.st().Turn
+	if t == nil {
+		return
+	}
+	f := d.in.Facts.Turn
+	switch {
+	case f != nil && f.ID == t.ID && f.Result != nil:
+		d.reported(Signal{Kind: SigReported, Ref: t.ID})
+	case f == nil || f.ID != t.ID || !f.Live:
+		d.runEnded(Signal{Kind: SigRunEnded, Ref: t.ID, Detail: map[string]string{"outcome": OutcomeExited, "error": "the turn's run is gone"}})
+	}
+}
+
 // capacityEnded handles OutcomeCapacity (G5, §7.3): record tried[].retry_after, switch to an untried executor in the
 // role's pool (through d.failover, which applies the G4 separation filter) without consuming a transient retry; once
 // the pool is exhausted, wait via WaitTime until earliest retry_after + 60s or exponential backoff (300s..1800s), and
@@ -633,8 +666,9 @@ func (d *decider) capacityEnded(t *Turn, retryAfterRaw string) {
 	if until.After(limit) {
 		until = limit
 	}
-	// Refund the unfinished turn's slot before waiting so budgetOK and startTurn count uniformly on wake.
-	if st.Turns > 0 {
+	// Refund the unfinished turn's slot before waiting so budgetOK and startTurn count uniformly on wake. Only a turn
+	// that took a slot is refunded: a supplementary turn or a retry ran on the slot of the turn before it.
+	if st.Turns > 0 && !t.Supplement && t.Retries == 0 {
 		st.Turns--
 	}
 	d.setWait(&WaitState{Kind: WaitTime, Since: d.in.Now, Until: at(until)})
@@ -762,6 +796,9 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 	case "more_turns":
 		st.GrantedTurns += MoreTurns
 		d.lift(q)
+	case ChoiceMoreFixes: // the owner raises the fix budget the hand-back named; the step's turn proposes its fixes again
+		d.raiseFixes(q.Params)
+		st.Idle = 0
 	case "replan": // the owner re-estimated: the note goes into the next brief and the step's rework count starts over
 		st.Decided = append(st.Decided, Decided{Code: q.Code, Question: q.Question, Choice: choice, Text: text, Via: "owner"})
 		st.Idle = 0
@@ -820,6 +857,37 @@ func (d *decider) goOn(q *Pending) {
 		st.GrantedTurns += MoreTurns
 	}
 	d.lift(q)
+}
+
+// ChoiceMoreFixes is the answer to a fix-budget hand-back that raises the named budget (MoreFixes more fix units in all,
+// or one more for the suspected unit), up to the kernel caps, as flow.budget would.
+const (
+	ChoiceMoreFixes = "more_fixes"
+	MoreFixes       = 5
+)
+
+// raiseFixes applies ChoiceMoreFixes to the budget a fix-budget hand-back named (its params limit and max).
+func (d *decider) raiseFixes(p map[string]string) {
+	b := &d.s.Budget
+	cur, _ := strconv.Atoi(p["max"])
+	switch p["limit"] {
+	case LimitFixes:
+		b.MaxFixes = min(max(cur, b.MaxFixes)+MoreFixes, MaxFixesCap)
+	case LimitFixesPerUnit:
+		b.MaxFixesPerUnit = min(max(cur, b.fixesPerUnitMax())+1, MaxFixesPerUnitCap)
+	}
+}
+
+// fixesRaisable reports whether the fix budget a hand-back named is still below its kernel cap.
+func fixesRaisable(p map[string]string) bool {
+	cur, _ := strconv.Atoi(p["max"])
+	switch p["limit"] {
+	case LimitFixes:
+		return cur < MaxFixesCap
+	case LimitFixesPerUnit:
+		return cur < MaxFixesPerUnitCap
+	}
+	return false
 }
 
 // lift lifts the exhausted limits of a flow_budget_exhausted hand-back the owner chose to go on from: the named step's
@@ -1010,8 +1078,8 @@ func handBackQuestion(code domain.AskCode, params map[string]string) string {
 	switch code {
 	case domain.AskFlowBudgetExhausted:
 		if l := params["limit"]; l == LimitFixes || l == LimitFixesPerUnit {
-			return domain.T("修复单元的预算用完了：先追加修复预算（flow.budget），再试一回合，或结束这个流程。",
-				"The fix budget is used up: raise it first (flow.budget), then try another turn, or end the flow.")
+			return domain.T("修复单元的预算用完了：追加修复预算后重试，再试一回合（提出更少的修复单元），或结束这个流程。",
+				"The fix budget is used up: raise it and try again, try another turn (proposing fewer fix units), or end the flow.")
 		}
 		if params["limit"] == "again" {
 			return domain.T("这一步的返工次数用完了。同一步反复返工多半是计划或拆分有问题：重估方案或拆小改动，还是再给几回合？",
@@ -1040,7 +1108,11 @@ func handBackOptions(code domain.AskCode, params map[string]string) []domain.Ask
 	switch code {
 	case domain.AskFlowBudgetExhausted:
 		if l := params["limit"]; l == LimitFixes || l == LimitFixesPerUnit {
-			break // the owner raises the fix budget with flow.budget, then tries again
+			if fixesRaisable(params) {
+				return []domain.AskOption{{ID: ChoiceMoreFixes, Label: domain.T("追加修复预算并重试", "Raise the fix budget and try again")},
+					{ID: "retry", Label: domain.T("再试一回合", "Try another turn")}, change, end}
+			}
+			break // at the kernel cap: another turn must propose fewer fix units
 		}
 		if params["limit"] == "again" {
 			return []domain.AskOption{{ID: "replan", Label: domain.T("重估方案或拆小改动（在说明里写新的做法）", "Re-plan or split the change smaller (write the new approach as text)")},

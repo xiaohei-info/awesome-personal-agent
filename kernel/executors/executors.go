@@ -75,16 +75,16 @@ const ReportStdout = "stdout"
 
 // Headless 是无头运行声明（A.2）。Command 是命令模板，只作数据保存。
 type Headless struct {
-	Command   []string            `json:"command"`
-	Output    []string            `json:"output,omitempty"`
-	FinalText string              `json:"final_text,omitempty"`
+	Command   []string `json:"command"`
+	Output    []string `json:"output,omitempty"`
+	FinalText string   `json:"final_text,omitempty"`
 	// Report, when set to ReportStdout ("stdout"), declares that flow turn results are taken only from stdout
 	// (session may be omitted; missing or refused results record no_result instead of starting a supplementary turn).
-	Report    string              `json:"report,omitempty"`
-	Usage     *UsageSource        `json:"usage,omitempty"`
-	Session   Session             `json:"session"`
-	Resume    []string            `json:"resume,omitempty"`
-	Access    map[string][]string `json:"access"`
+	Report  string              `json:"report,omitempty"`
+	Usage   *UsageSource        `json:"usage,omitempty"`
+	Session Session             `json:"session"`
+	Resume  []string            `json:"resume,omitempty"`
+	Access  map[string][]string `json:"access"`
 	// NoPersona 是本人没开"后台运行带人格和记忆"时追加的标志（附录 A.2）；未声明表示这个宿主不区分。
 	NoPersona []string `json:"no_persona,omitempty"`
 	// Effort 是带思考强度的标志，其中的 {effort} 换成设置里的"后台 Agent 运行"一项；未声明表示这个宿主不区分。
@@ -795,12 +795,15 @@ var (
 	// {item_id} (the item the run works on), {repo} (the project's repository remote), {checkout} (the checkout on the
 	// executor's host) and {base_branch} (the branch a unit's working directory starts from; empty means the default
 	// branch) are available in both headless.command and remote_args (§11.5, §13.6); each expands to empty when absent.
-	placeholders       = map[string]bool{"{prompt}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, "{turn_input}": true, "{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true, ExecutorArgsMarker: true}
+	// {prompt_file} is the path of the start prompt (prompt.md) a flow turn's run directory holds, in both as well.
+	placeholders = map[string]bool{"{prompt}": true, "{prompt_file}": true, "{run_dir}": true, "{run_id}": true, "{report_schema}": true, "{turn_input}": true,
+		"{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true, ExecutorArgsMarker: true}
 	cancelPlaceholders = map[string]bool{"{run_id}": true, "{session_id}": true}
 	steerPlaceholders  = map[string]bool{"{run_id}": true, "{session_id}": true, SteerText: true}
 	probePlaceholders  = map[string]bool{CheckHandle: true, "{session_id}": true}
-	remotePlaceholders = map[string]bool{"{report_schema}": true, "{turn_input}": true, "{item_id}": true, "{repo}": true, "{checkout}": true, "{base_branch}": true}
-	accessTiers        = map[string]bool{"read": true, "edit": true, "full": true}
+	remotePlaceholders = map[string]bool{"{report_schema}": true, "{turn_input}": true, "{prompt_file}": true, "{item_id}": true, "{repo}": true, "{checkout}": true,
+		"{base_branch}": true}
+	accessTiers = map[string]bool{"read": true, "edit": true, "full": true}
 )
 
 func (h *Headless) validate() error {

@@ -180,6 +180,7 @@ playbooks:
           checks: &claims
             - refs(plan:$.units[].claims[kind=flow].id, acceptance_doc:$.flows[].id)
             - covers(acceptance_doc:$.flows[].id, plan:$.units[].claims[kind=flow].id)
+            - refs(plan:$.units[].claims[kind=action].id, acceptance_doc:$.flows[].actions[].id)
             - covers(acceptance_doc:$.flows[].actions[kind=business].id, plan:$.units[].claims[kind=action].id)
             - refs(plan:$.units[].claims[kind=requirement].id, acceptance_doc:$.requirements[class=technical].id)
             - covers(acceptance_doc:$.requirements[class=technical].id, plan:$.units[].claims[kind=requirement].id)
@@ -191,7 +192,7 @@ playbooks:
         produces: [acceptance_report]
         focus_materials: [acceptance_doc]
         obligations: {each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
-        pass: ["artifact_valid:acceptance_report", obligations_met]
+        pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear]
         on: {advance: merge, again: increment}
       - {id: increment, role: planner, brief: increment, focus_materials: [acceptance_doc, acceptance_report], on: {advance: units}}
       - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
@@ -224,7 +225,7 @@ playbooks:
         produces: [acceptance_report]
         focus_materials: [acceptance_doc]
         obligations: {each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
-        pass: ["artifact_valid:acceptance_report", obligations_met]
+        pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear]
         on: {advance: merge, again: increment}
       - {id: increment, role: planner, brief: increment, focus_materials: [acceptance_doc, acceptance_report], on: {advance: units}}
       - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
