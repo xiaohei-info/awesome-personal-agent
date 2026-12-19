@@ -467,8 +467,9 @@ func (s *Service) SettleBatch(ctx context.Context, res proc.Result) {
 		}); err != nil {
 			return err
 		}
-		// A replayed run's stdout is gone (batch runs have no run dir): its summary cannot be told, so nothing is sent.
-		notify = ok && s.o.Batch.Notify != nil && !res.Replayed
+		// A replayed run's stdout is read back from its run dir; when nothing came back the summary cannot be told, so
+		// nothing is sent rather than the empty-output notice.
+		notify = ok && s.o.Batch.Notify != nil && !(res.Replayed && len(res.Stdout) == 0)
 		if notify && res.Run.Target == DiscoveryTarget {
 			// A discovery run that proposed nothing ends silently: no empty report goes to the main session (§9.3).
 			if notify, err = discoveryProposed(tx, res.Run); err != nil {

@@ -225,7 +225,13 @@ func TestBatchTriggersSingleFlightAndMetadataOnlyPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rImm.Run.State = domain.RunSucceeded
-	e3.svc.SettleBatch(bg, proc.Result{Run: rImm.Run})
+	// Handed back for the first time after a restart (Replayed, not recorded yet): the stdout read back is reported.
+	var replayedMsg string
+	e3.svc.o.Batch.Notify = func(_ context.Context, _ domain.Run, s string) error { replayedMsg = s; return nil }
+	e3.svc.SettleBatch(bg, proc.Result{Run: rImm.Run, Replayed: true, Stdout: []byte("replayed summary")})
+	if replayedMsg != "replayed summary" {
+		t.Fatalf("a replayed run with its stdout read back must be reported, got %q", replayedMsg)
+	}
 	enqueueEvent(t, e3, "ev_imm2", runner.LevelUrgent, "body", e3.now)
 	if err := e3.svc.TickQueue(bg); err != nil || q3.dispatched != 1 {
 		t.Fatalf("daily_batch_limit=1 should stop second batch today: err=%v dispatched=%d", err, q3.dispatched)

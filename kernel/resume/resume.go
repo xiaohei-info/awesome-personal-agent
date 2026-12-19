@@ -557,7 +557,10 @@ func (s *Service) settle(ctx context.Context, res proc.Result) (bool, error) {
 	if err := s.o.Store.Update(ctx, func(tx *store.Tx) error {
 		if res.Replayed { // handed back again after a restart: neither the event nor the new session twice
 			noted, err := eventlog.RunRecorded(tx, item, EvSessionLost, run.ID)
-			if err != nil || noted {
+			if err != nil {
+				return err
+			}
+			if noted {
 				relaunched, err = resumedAfter(tx, item, run.ID)
 				return err
 			}
