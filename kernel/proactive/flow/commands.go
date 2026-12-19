@@ -623,11 +623,12 @@ func CheckResult(raw json.RawMessage) (Result, error) {
 		if !slices.Contains([]string{"blocker", "important", "nit", "design_gap"}, f.Severity) || !slices.Contains([]string{"open", "fixed", "wontfix"}, f.Status) {
 			return r, bad("finding " + f.ID + ": severity or status is not in the enumeration")
 		}
-		if f.Upstream == "" && len(f.Anchors) == 0 {
-			continue
-		}
-		if blank(f.Upstream) || len(f.Upstream) > maxUnitIDBytes || len(f.Anchors) == 0 || len(f.Anchors) > MaxAnchors {
-			return r, bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
+		if f.Upstream != "" {
+			if blank(f.Upstream) || len(f.Upstream) > maxUnitIDBytes || len(f.Anchors) == 0 || len(f.Anchors) > MaxAnchors {
+				return r, bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
+			}
+		} else if len(f.Anchors) > MaxAnchors {
+			return r, bad(fmt.Sprintf("finding %s: at most %d anchors", f.ID, MaxAnchors))
 		}
 		for _, a := range f.Anchors {
 			if blank(a) || utf8.RuneCountInString(a) > MaxAnchorRunes || strings.IndexFunc(a, isUnsafeControlRune) >= 0 {

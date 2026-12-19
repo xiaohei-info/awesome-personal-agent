@@ -41,37 +41,84 @@ const flowRunes = 6000
 // Brief budgets (characters): child outcomes, attached messages. An outcome that does not fit whole is left for the
 // next turn and not recorded as delivered.
 const (
-	outcomesBudget = 6000
-	outcomeRunes   = 1200
-	lastRunes      = 2000
-	briefUnits     = 50 // units not done listed in a brief; the rest are counted
-	draftBudget    = 20000
-	draftBriefs    = 400
-	draftContracts = 1000
+	outcomesBudget        = 6000
+	outcomeRunes          = 1200
+	lastRunes             = 2000
+	supplementReasonRunes = 1000
+	briefUnits            = 50 // units not done listed in a brief; the rest are counted
+	draftBudget           = 20000
+	draftBriefs           = 400
+	draftContracts        = 1000
 )
 
-// remoteMaterialsDir is the subdirectory under runDir where a cross-host turn's focus materials are written in full.
-const remoteMaterialsDir = "materials"
+// remoteMaterialsDir is the subdirectory under runDir where a cross-host turn's companion files (focus materials and
+// full plan draft) are written in full.
+const (
+	remoteMaterialsDir = "materials"
+	planDraftFileName  = "plan-draft.json"
+)
 
-// briefDoc holds a rendered turn brief split around its focus_materials section so local turns carry bounded excerpts
-// with apa material show while cross-host turns point directly at the full material files written under runDir.
+type planDraftDoc struct {
+	draft PlanDraft
+	units []PlanUnit
+	raw   []byte
+}
+
+// briefDoc holds a rendered turn brief split around its focus_materials and plan_draft sections so local turns carry
+// bounded excerpts with apa commands while cross-host turns point directly at the full companion files under runDir.
 type briefDoc struct {
-	before, after string
-	focus         []focusMaterial
+	before, mid, after string
+	focus              []focusMaterial
+	planDraft          *planDraftDoc
 }
 
-func (d briefDoc) render(focus string) string {
-	if focus == "" {
-		return d.before + d.after
+func (d briefDoc) render(focus, draft string) string {
+	var b strings.Builder
+	b.WriteString(d.before)
+	if focus != "" {
+		b.WriteString(focus)
+		b.WriteByte('\n')
 	}
-	return d.before + focus + "\n" + d.after
+	b.WriteString(d.mid)
+	b.WriteString(draft)
+	b.WriteString(d.after)
+	return b.String()
 }
 
-func (d briefDoc) local() string               { return d.render(focusTextLocal(d.focus)) }
-func (d briefDoc) remote(runDir string) string { return d.render(focusTextRemote(d.focus, runDir)) }
+func (d briefDoc) local() string {
+	var draft string
+	if d.planDraft != nil {
+		var b strings.Builder
+		draftText(&b, d.planDraft.draft, d.planDraft.units, "", 0)
+		draft = b.String()
+	}
+	return d.render(focusTextLocal(d.focus), draft)
+}
+
+func (d briefDoc) remote(runDir string) string {
+	var draft string
+	if d.planDraft != nil {
+		var b strings.Builder
+		path := ""
+		if len(d.planDraft.raw) > 0 {
+			path = filepath.Join(runDir, planDraftFileRel())
+		}
+		draftText(&b, d.planDraft.draft, d.planDraft.units, path, len(d.planDraft.raw))
+		draft = b.String()
+	}
+	return d.render(focusTextRemote(d.focus, runDir), draft)
+}
 
 func focusFileRel(id string) string {
 	return filepath.Join(remoteMaterialsDir, filepath.Base(id)+".md")
+}
+
+func planDraftFileRel() string {
+	return filepath.Join(remoteMaterialsDir, planDraftFileName)
+}
+
+func (d briefDoc) hasRemoteFiles() bool {
+	return len(d.focus) > 0 || (d.planDraft != nil && len(d.planDraft.raw) > 0)
 }
 
 func (d briefDoc) remoteFiles() map[string][]byte {
@@ -84,6 +131,12 @@ func (d briefDoc) remoteFiles() map[string][]byte {
 			out = map[string][]byte{}
 		}
 		out[focusFileRel(fm.Material.ID)] = []byte(fm.Content)
+	}
+	if d.planDraft != nil && len(d.planDraft.raw) > 0 {
+		if out == nil {
+			out = map[string][]byte{}
+		}
+		out[planDraftFileRel()] = d.planDraft.raw
 	}
 	return out
 }
@@ -159,7 +212,13 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 		line(domain.T("节奏：%s（交 advance 表示本期做完，等下一期）", "Cadence: %s (advance means this period is done; the flow waits for the next)"), sp.Cadence)
 	}
 	if t.Supplement {
-		line("%s", domain.T("上一回合结束时没有交结果：这是补交回合，做完必须交结果。", "The previous turn ended without a result: this is the supplementary turn; report a result."))
+		if t.SupplementReason != "" {
+			line(domain.T("上一回合结束时没有交结果（原因：%s）：这是补交回合，请针对上述原因修正后交结果。",
+				"The previous turn ended without a result (reason: %s): this is the supplementary turn; fix the issue above and report a result."),
+				oneLine(t.SupplementReason))
+		} else {
+			line("%s", domain.T("上一回合结束时没有交结果：这是补交回合，做完必须交结果。", "The previous turn ended without a result: this is the supplementary turn; report a result."))
+		}
 	}
 	line(domain.T("预算：回合 %d/%d，本环节返工 %d/%d，连续空转 %d/%d。", "Budget: turns %d/%d, rework %d/%d, idle turns %d/%d."),
 		st.Turns, sp.Budget.MaxTurns+st.GrantedTurns, st.Again[st.Step], sp.Budget.MaxAgain, st.Idle, sp.Budget.MaxIdle)
@@ -222,6 +281,10 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 	if c := st.Change; c != nil && sp.Driver == DriverPlaybook {
 		line(domain.T("\n最近报告的改动：%d 个文件，+%d/-%d 行。", "\nLatest reported change: %d files, +%d/-%d lines."), c.Files, c.Additions, c.Deletions)
 	}
+	var (
+		mid       string
+		planDraft *planDraftDoc
+	)
 	if p := st.Plan; p != nil && p.Rev > 0 {
 		units, err := unitFacts(tx, flow.ID)
 		if err != nil {
@@ -258,7 +321,14 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 			return briefDoc{}, nil, err
 		}
 	} else if p != nil && p.Draft != nil { // reviewed and confirmed before it is laid out: the units live only in the blob
-		draftText(&b, *p.Draft, s.planUnits(p.Draft.Blob))
+		mid = b.String()
+		b.Reset()
+		units := s.planUnits(p.Draft.Blob)
+		var raw []byte
+		if len(units) > 0 {
+			raw, _ = json.MarshalIndent(Plan{Units: units}, "", "  ")
+		}
+		planDraft = &planDraftDoc{draft: *p.Draft, units: units, raw: raw}
 	}
 	if sp.Train != nil {
 		line(domain.T("\n这一班发版的成员（%s）：%s", "\nMembers of this release (%s): %s"), sp.Train.Reason, strings.Join(sp.Train.Members, ", "))
@@ -308,17 +378,23 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 	if sum := decisions.Summary(pol, card, s.o.Now()); sum != "" {
 		b.WriteString("\n" + sum + "\n")
 	}
-	return briefDoc{before: before, after: b.String(), focus: focus}, delivered, nil
+	return briefDoc{before: before, mid: mid, after: b.String(), focus: focus, planDraft: planDraft}, delivered, nil
 }
 
 // draftText lists a plan draft not laid out yet: each unit with its brief and contract cut short, within draftBudget
-// characters; the units that do not fit are counted.
-func draftText(b *strings.Builder, d PlanDraft, units []PlanUnit) {
+// characters; the units that do not fit are counted. When remotePath is set (cross-host turn), it points directly at
+// the full plan-draft.json companion file under runDir so remote reviewers never miss truncated units or fields.
+func draftText(b *strings.Builder, d PlanDraft, units []PlanUnit, remotePath string, remoteBytes int) {
 	fmt.Fprintf(b, domain.T("\n计划草稿（回合 %s 在环节 %s 交的，还没有展开成单元），%d 个单元：\n", "\nPlan draft (reported by turn %s at step %s, not laid out as units yet), %d units:\n"),
 		d.Turn, d.Step, d.Units)
 	if len(units) == 0 {
 		b.WriteString(domain.T("- 草稿内容读不出来\n", "- the draft cannot be read\n"))
 		return
+	}
+	if remotePath != "" {
+		fmt.Fprintf(b, domain.T("完整计划草稿（含全部 %d 个单元完整内容，共 %d 字节）已存为以下文件，直接读取该文件，不要调用 apa 命令：%s\n",
+			"Full plan draft (all %d units in full, %d bytes) saved in the file below; read it directly, do not call apa: %s\n"),
+			len(units), remoteBytes, remotePath)
 	}
 	left := draftBudget
 	for i, u := range units {

@@ -3,6 +3,7 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,7 @@ for a in "$@"; do [ "$prev" = "--profile" ] && mode="$a"; prev="$a"; done
 case "$mode" in
 down) exit 75;;
 mute) echo "worked, forgot the result"; exit 0;;
+bad) printf '%s\n' '{"conclusion":"again","summary":"bad","progress":{"progressed":false},"findings":[{"id":"F1","severity":"blocker","status":"open","evidence":"e","upstream":"wp00-unit"}]}'; exit 0;;
 esac
 echo "some log line"
 printf '%s\n' '{"conclusion":"advance","summary":"implemented on another host","progress":{"progressed":true,"actions":["edit"]},"verification":"go test ./... ok","assumptions":["the base branch is green"],"rollback":"revert the merge commit","change":{"files":1,"additions":3,"deletions":1,"paths":["README.md"]}}'
@@ -103,7 +105,7 @@ func (l *live) declareFar(e *env) {
 		"headless": map[string]any{"command": []string{"sh", script, "{prompt}", "{run_dir}"}, "session": map[string]any{"extract": "$.session_id"}, "access": map[string]any{"read": []string{}},
 			"remote_args": []string{"--schema", "{report_schema}", "--item={item_id}", "--repo={repo}", "--checkout={checkout}"},
 			"exit_codes":  map[string]any{"unreachable": []int{75}}},
-		"executors": []map[string]any{far("px.a", "ok", "a"), far("px.b", "ok", "b"), far("px.down", "down", "c"), far("px.mute", "mute", "d"),
+		"executors": []map[string]any{far("px.a", "ok", "a"), far("px.b", "ok", "b"), far("px.down", "down", "c"), far("px.mute", "mute", "d"), far("px.bad", "bad", "e"),
 			{"id": "px.here", "kind": "external-cli", "handle": map[string]string{"profile": "ok"}}}})
 	e.update(func(tx *store.Tx) error {
 		_, err := policy.Update(tx, ownerID.Actor, "test", func(p *policy.Policy) error {
@@ -255,8 +257,23 @@ func TestCrossHostTurnFailover(t *testing.T) {
 		if fin["fault"] != nil {
 			t.Fatalf("cross-host LLM run without report:stdout must not set a fault: %v", fin["fault"])
 		}
-		if t2 := e.current(x); !t2.Supplement || t2.ID == t1.ID {
+		t2 := e.current(x)
+		if !t2.Supplement || t2.ID == t1.ID {
 			t.Fatalf("no supplementary turn: %+v", t2)
+		}
+		if !strings.Contains(t2.SupplementReason, "conclusion") {
+			t.Fatalf("supplementary turn missing rejection reason: %q", t2.SupplementReason)
+		}
+		if body := e.item(t2.ID).Body; !strings.Contains(body, "conclusion") {
+			t.Fatalf("supplementary turn brief missing rejection reason: %s", body)
+		}
+		res2 := l.settle(e)
+		prompt2, err := os.ReadFile(filepath.Join(l.runs, res2.Run.ID, "prompt.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(prompt2), "conclusion") {
+			t.Fatalf("supplementary cross-host prompt missing rejection reason")
 		}
 	})
 }
@@ -712,5 +729,89 @@ cat "` + reportPath + `"
 	}
 	if !strings.Contains(string(localPrompt), "apa material show <id> --full") || !strings.Contains(string(localPrompt), "SOURCE-HEAD") || strings.Contains(string(localPrompt), "SOURCE-TAIL") {
 		t.Fatalf("local turn should keep bounded excerpt + apa material show")
+	}
+}
+
+// Cross-host turns with an unmaterialized plan draft (e.g. plan_review over a large 40-unit plan) receive the full
+// plan JSON under runDir/materials/plan-draft.json and its path in prompt.md, even when the inline brief summary is
+// truncated past draftBudget.
+func TestCrossHostPlanDraftCompanionFile(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.bad")
+
+	// Build a 40-unit draft exceeding draftBudget (20,000 runes) so the inline brief truncates trailing units.
+	units := make([]PlanUnit, 40)
+	for i := range units {
+		units[i] = PlanUnit{
+			ID:       fmt.Sprintf("wp%02d-unit", i),
+			Title:    fmt.Sprintf("Work package %02d", i),
+			Brief:    fmt.Sprintf("MARKER-%02d ", i) + strings.Repeat("detail ", 120),
+			Scope:    []string{fmt.Sprintf("internal/wp%02d", i)},
+			Outputs:  []string{fmt.Sprintf("out_%02d", i)},
+			Contract: json.RawMessage(`{"objective":"deliver unit"}`),
+		}
+	}
+	put, _, err := e.f.putBlob(Plan{Units: units})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Settle turn 1 with a kernel refusal (upstream without anchors) so turn 1's supplementary turn renders both the
+	// refusal reason AND the cross-host plan-draft companion file.
+	x := e.projectItem(proj, "refusal-and-draft")
+	e.startPlaybook(x, "change-delivery")
+	e.update(func(tx *store.Tx) error {
+		it, err := items.Get(tx, x)
+		if err != nil {
+			return err
+		}
+		sp, _ := specOf(it)
+		sp.State.Plan = &PlanState{Draft: &PlanDraft{
+			Blob:  put.Ref,
+			Units: len(units),
+			Turn:  "itm_prev",
+			Step:  "decompose",
+		}}
+		_, _, _, err = items.Revise(tx, x, "attach draft", e.now, func(it *domain.Item) error {
+			var err error
+			it.Spec, err = withSpec(it.Spec, "flow", sp)
+			return err
+		})
+		return err
+	})
+	l.settle(e) // turn 1 refused by flow.report -> starts supplementary turn 2
+
+	t2 := e.current(x)
+	if !t2.Supplement || !strings.Contains(t2.SupplementReason, "an upstream defect names the unit") {
+		t.Fatalf("expected supplement turn with refusal reason, got %+v", t2)
+	}
+	res2 := l.settle(e)
+	runDir := filepath.Join(l.runs, res2.Run.ID)
+	promptBytes, err := os.ReadFile(filepath.Join(runDir, "prompt.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := string(promptBytes)
+	draftPath := filepath.Join(runDir, planDraftFileRel())
+	if !strings.Contains(prompt, "an upstream defect names the unit") {
+		t.Fatalf("supplementary prompt missing kernel refusal reason")
+	}
+	if !strings.Contains(prompt, draftPath) {
+		t.Fatalf("cross-host prompt missing plan-draft.json path %s", draftPath)
+	}
+	// Verify the inline brief was truncated while the companion file contains all 40 units intact.
+	if strings.Contains(prompt, "wp39-unit") {
+		t.Fatalf("expected inline brief to truncate trailing unit wp39-unit")
+	}
+	rawDraft, err := os.ReadFile(draftPath)
+	if err != nil {
+		t.Fatalf("read companion plan-draft.json: %v", err)
+	}
+	var gotPlan Plan
+	if err := json.Unmarshal(rawDraft, &gotPlan); err != nil {
+		t.Fatalf("unmarshal companion plan-draft.json: %v", err)
+	}
+	if len(gotPlan.Units) != 40 || gotPlan.Units[39].ID != "wp39-unit" || !strings.Contains(gotPlan.Units[39].Brief, "MARKER-39") {
+		t.Fatalf("companion plan-draft.json incomplete: count=%d last=%+v", len(gotPlan.Units), gotPlan.Units[len(gotPlan.Units)-1])
 	}
 }

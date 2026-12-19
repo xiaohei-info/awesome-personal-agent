@@ -461,8 +461,9 @@ type Turn struct {
 	Gen        int    `json:"gen"`
 	Step       string `json:"step"`
 	Executor   string `json:"executor"`
-	Retries    int    `json:"retries,omitempty"`
-	Supplement bool   `json:"supplement,omitempty"`
+	Retries          int    `json:"retries,omitempty"`
+	Supplement       bool   `json:"supplement,omitempty"`
+	SupplementReason string `json:"supplement_reason,omitempty"`
 	// Tried are the executors earlier runs of this turn failed on (failover skips them, §7.3), with optional capacity retry_after (G5).
 	Tried []TriedEntry `json:"tried,omitempty"`
 	Run   string       `json:"run,omitempty"`
@@ -626,8 +627,9 @@ type Finding struct {
 	Status   string `json:"status"` // open | fixed | wontfix
 	// PreExisting marks a defect that was already on the base branch: it is recorded but never blocks this change.
 	PreExisting bool `json:"pre_existing,omitempty"`
-	// Upstream names a done upstream unit of the reporting unit the defect is in, and Anchors (1 to 10) locate it (G2):
-	// its fingerprint is dfx-<hash of both> instead of the finding id.
+	// Upstream names a done upstream unit of the reporting unit the defect is in (G2), and requires 1 to 10 Anchors:
+	// its fingerprint is dfx-<hash of both> instead of the finding id. A plain finding (empty Upstream) may also carry
+	// 1 to 10 Anchors as location references while keeping its finding id.
 	Upstream string   `json:"upstream,omitempty"`
 	Anchors  []string `json:"anchors,omitempty"`
 }
