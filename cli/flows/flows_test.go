@@ -34,27 +34,39 @@ func apa(t *testing.T, args ...string) (code int, body map[string]any) {
 	return client.Main(append([]string{"--session", "s1", "flow", "start"}, args...), env), body
 }
 
-// --role is repeatable and becomes role_executor of POST /flows; without it the body carries none.
+// --role is repeatable and accepts comma-separated executor pools; without it the body carries none.
 func TestStartRoleFlagBuildsRoleExecutor(t *testing.T) {
 	code, body := apa(t, "itm_1", "--playbook", "change-delivery", "--role", "implementer=team-a@host1", "--role", " reviewer = team-b ")
 	roles, _ := body["role_executor"].(map[string]any)
 	if code != 0 || len(roles) != 2 || roles["implementer"] != "team-a@host1" || roles["reviewer"] != "team-b" {
 		t.Fatalf("exit %d, body %v", code, body)
 	}
+	// Comma-separated and repeated flags for the same role merge into an ordered executor pool.
+	code, body = apa(t, "itm_1", "--playbook", "doc-plan",
+		"--role", "implementer=team-a@h1, team-b@h2",
+		"--role", "implementer=team-c@h3",
+		"--role", "reviewer=rev-a,rev-b")
+	roles, _ = body["role_executor"].(map[string]any)
+	implPool, _ := roles["implementer"].([]any)
+	revPool, _ := roles["reviewer"].([]any)
+	if code != 0 || len(implPool) != 3 || implPool[0] != "team-a@h1" || implPool[1] != "team-b@h2" || implPool[2] != "team-c@h3" ||
+		len(revPool) != 2 || revPool[0] != "rev-a" || revPool[1] != "rev-b" {
+		t.Fatalf("pool exit %d, body %v", code, body)
+	}
 	if code, body := apa(t, "itm_1", "--playbook", "change-delivery"); code != 0 || body["role_executor"] != nil {
 		t.Fatalf("no --role: exit %d, body %v", code, body)
 	}
 }
 
-// A malformed --role is a usage error (exit 2) and nothing is sent.
+// A malformed --role (missing '=', empty executor, or duplicate executor in one role) is a usage error (exit 2).
 func TestStartRoleFlagRejectsBadForms(t *testing.T) {
-	for _, role := range []string{"implementer", "=team-a", "implementer=", " = "} {
+	for _, role := range []string{"implementer", "=team-a", "implementer=", " = ", "a=x,", "a=,x", "a=x,,y", "a=x,x"} {
 		if code, body := apa(t, "itm_1", "--playbook", "p", "--role", role); code != 2 || body != nil {
 			t.Errorf("--role %q: exit %d, sent %v", role, code, body)
 		}
 	}
-	if code, body := apa(t, "itm_1", "--playbook", "p", "--role", "a=x", "--role", "a=y"); code != 2 || body != nil {
-		t.Errorf("duplicate role: exit %d, sent %v", code, body)
+	if code, body := apa(t, "itm_1", "--playbook", "p", "--role", "a=x", "--role", "a=x"); code != 2 || body != nil {
+		t.Errorf("duplicate executor across flags: exit %d, sent %v", code, body)
 	}
 }
 

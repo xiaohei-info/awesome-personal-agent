@@ -358,7 +358,7 @@ func TestDecidePlaybook(t *testing.T) {
 			}(),
 			facts: pbFacts(Facts{}), sigs: answer("change_executor", "x-new"),
 			check: func(t *testing.T, o Output) {
-				if o.Spec.RoleExecutor["rev"] != "x-new" || o.Spec.State.Turn == nil || o.Spec.State.Turn.Executor != "x-new" {
+				if ex := o.Spec.RoleExecutor["rev"].Executors(); len(ex) != 1 || ex[0] != "x-new" || o.Spec.State.Turn == nil || o.Spec.State.Turn.Executor != "x-new" {
 					t.Errorf("roles %v turn %+v", o.Spec.RoleExecutor, o.Spec.State.Turn)
 				}
 			}},

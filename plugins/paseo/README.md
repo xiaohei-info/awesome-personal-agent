@@ -35,7 +35,7 @@ APA starts the scripts with a minimal environment (`PATH`, `HOME`, …). If `pas
 | Key | Meaning | Default |
 |---|---|---|
 | `paseo` | The Paseo executable. A wrapper that passes unknown arguments through works too (for instance one that expands `--profile` from a profile list; then declare `profile` instead of `provider` in `executor_args`). | `paseo` on `PATH` |
-| `remote_cwd` | Working directory per `--host` value, for a remote run that has no project repository (see below). Set it for every remote host that runs such work. | none: `paseo run` starts in the directory of the calling process, which is a path of this machine and usually does not exist on a remote one |
+| `remote_cwd` | Working directory per `--host` value, for a remote run that has no project repository (see below). Set it for every remote host that runs such work. | none: falls back to the remote user's home directory via `ssh <host> pwd` (fails fast if unreachable/unconfigured instead of passing this machine's directory) |
 | `usage_remotes` | ssh aliases of remote machines to ask for usage when this machine has no record of the run. | none |
 | `hermes_home` | Where Hermes keeps `profiles/<name>/state.db`, to count Hermes-backed agents. Read on the machine that ran the agent. | `~/.hermes` |
 

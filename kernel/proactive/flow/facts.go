@@ -287,7 +287,10 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 	var load map[string]int
 	now := s.o.Now()
 	for role, r := range sp.Graph.Roles {
-		raw := RolePool(pol, proj, role, r.DefaultRunner)
+		raw := sp.RoleExecutor[role]
+		if len(raw) == 0 {
+			raw = RolePool(pol, proj, role, r.DefaultRunner)
+		}
 		pool, size := without(raw, f.Excluded[role]), len(raw.Executors())
 		if size > 0 && len(pool) == 0 {
 			if f.Emptied == nil {
@@ -309,7 +312,7 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 			if len(all) > 0 {
 				f.Roles[rr] = all[0]
 			}
-			if len(all) == 0 || size < 2 || sp.RoleExecutor[role] != "" {
+			if len(all) == 0 || size < 2 {
 				continue
 			}
 			var avail []string
@@ -573,10 +576,12 @@ func actor(sp Spec, f Facts) string {
 	}
 	if sp.Graph != nil {
 		if step, _, ok := sp.Graph.Step(sp.State.Step); ok && step.Role != "" {
-			if e := sp.RoleExecutor[step.Role]; e != "" {
+			if e := f.Roles[RoleRun{step.Role, runnerOf(sp.Graph, step, step.Role)}]; e != "" {
 				return e
 			}
-			return f.Roles[RoleRun{step.Role, runnerOf(sp.Graph, step, step.Role)}]
+			if ex := sp.RoleExecutor[step.Role].Executors(); len(ex) > 0 {
+				return ex[0]
+			}
 		}
 	}
 	return ""

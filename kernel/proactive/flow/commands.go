@@ -66,24 +66,65 @@ type startIn struct {
 	Subjects    []string          `json:"subjects,omitempty"`
 	Cadence     string            `json:"cadence,omitempty"`
 	Launch      *Launch           `json:"launch,omitempty"`
-	// RoleExecutor maps playbook roles to executors for this flow only (spec.flow.role_executor): it takes precedence
-	// over the project and global mappings; a role not named here keeps resolving from them.
-	RoleExecutor map[string]string `json:"role_executor,omitempty"`
+	// RoleExecutor maps playbook roles (including roles of child playbooks reachable via expand/subflow) to executor
+	// pools for this flow only (spec.flow.role_executor): it takes precedence over the project and global mappings; a
+	// role not named here keeps resolving from them.
+	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
 	Origin       string            `json:"origin,omitempty"` // rule: set by the start_flow action only
 	Reason       string            `json:"reason,omitempty"`
 }
 
 // roleExecutorIDs are the executors of a start's role_executor, trimmed, each once, in order: the executors checked
 // against the project's allowed executors (exit code 21, §14.7).
-func roleExecutorIDs(m map[string]string) []string {
+func roleExecutorIDs(m map[string]domain.ExecutorPool) []string {
 	var ids []string
-	for _, e := range m {
-		if e = strings.TrimSpace(e); e != "" && !slices.Contains(ids, e) {
-			ids = append(ids, e)
+	for _, pool := range m {
+		for _, e := range pool.Executors() {
+			if e = strings.TrimSpace(e); e != "" && !slices.Contains(ids, e) {
+				ids = append(ids, e)
+			}
 		}
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// reachableRoles returns the roles declared by root and any child playbook in the same pack reachable through expand
+// or subflow steps, so flow.start can bind child-playbook roles (e.g. unit-delivery) in one command.
+func (s *Service) reachableRoles(packRef string, root *packs.Playbook) map[string]bool {
+	roles := map[string]bool{}
+	if root == nil {
+		return roles
+	}
+	pbPack, _, _ := strings.Cut(packRef, "@")
+	seen := map[string]bool{root.ID: true}
+	var walk func(*packs.Playbook)
+	walk = func(pb *packs.Playbook) {
+		for r := range pb.Roles {
+			roles[r] = true
+		}
+		if pbPack == "" {
+			return
+		}
+		for _, st := range pb.Steps {
+			for _, ref := range []string{st.Subflow, func() string {
+				if st.Expand != nil {
+					return st.Expand.Unit
+				}
+				return ""
+			}()} {
+				if ref == "" || seen[ref] {
+					continue
+				}
+				seen[ref] = true
+				if _, child, err := s.playbook(pbPack + "/" + ref); err == nil && child != nil {
+					walk(child)
+				}
+			}
+		}
+	}
+	walk(root)
+	return roles
 }
 
 type budgetIn struct {
@@ -140,15 +181,17 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 		if sp.Driver != DriverPlaybook {
 			return sp, invalid("role_executor is only for playbook flows")
 		}
-		sp.RoleExecutor = map[string]string{}
-		for role, e := range v.RoleExecutor {
-			if _, ok := sp.Graph.Roles[role]; !ok {
-				return sp, invalid("role_executor: " + strconv.Quote(role) + " is not a role of playbook " + sp.Playbook + " (roles: " + strings.Join(slices.Sorted(maps.Keys(sp.Graph.Roles)), ", ") + ")")
+		allowed := s.reachableRoles(sp.Pack, sp.Graph)
+		sp.RoleExecutor = map[string]domain.ExecutorPool{}
+		for role, pool := range v.RoleExecutor {
+			if !allowed[role] {
+				return sp, invalid("role_executor: " + strconv.Quote(role) + " is not a role of playbook " + sp.Playbook + " (roles: " + strings.Join(slices.Sorted(maps.Keys(allowed)), ", ") + ")")
 			}
-			if blank(e) {
-				return sp, invalid("role_executor: role " + strconv.Quote(role) + " needs an executor id")
+			norm := pool.Normalized()
+			if why := norm.Check(); why != "" {
+				return sp, invalid("role_executor: role " + strconv.Quote(role) + " " + why)
 			}
-			sp.RoleExecutor[role] = strings.TrimSpace(e)
+			sp.RoleExecutor[role] = norm
 		}
 	}
 	sp.Until, sp.Cadence, sp.Autonomy, sp.Origin = strings.TrimSpace(v.Until), strings.TrimSpace(v.Cadence), v.Autonomy, v.Origin
@@ -169,7 +212,7 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 				return nil
 			}
 			if *p < lo || *p > hi {
-				return invalid("budget." + name + " is out of range")
+				return invalid(fmt.Sprintf("budget.%s (%d) is out of range [%d, %d]", name, *p, lo, hi))
 			}
 			*dst = *p
 			return nil
