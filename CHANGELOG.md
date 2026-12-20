@@ -2,6 +2,16 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.5
+
+Compared with 0.4.4:
+
+### Changes
+
+- **Narrowed `person_only` boundary to five irreversible red lines (`kernel/domain`, `kernel/decisions`, `kernel/proactive/flow`, `web`, `docs`)**: `Ask.PersonOnly()` now locks only `spend`, `delete_data`, `send_as_owner`, `merge_external`, and `flow_violation` to the owner in person (exit 20); all other decision classes (including `owner.scope`, `owner.tradeoff`, `owner.accept.*`, `owner.close`, and non-red-line effects) and operational Flow hand-backs (`flow_run_failed`, `flow_step_failed`, `flow_wait_timeout`, `flow_no_report`, `flow_budget_exhausted`, `flow_idle`, `flow_not_converging`, `flow_plan_change`) are now governed by the Agent's "Decide for me" (`GroupDecide`) permission card (exit 23 when closed, recorded as `resolved_via: agent` and revertible when open).
+- **Flow operational controls via permission card (`kernel/proactive/flow`)**: `flow.resume` and `flow.budget` moved from `ActionPersonOnly` to `GroupDecide` so authorized Agents can resume paused flows and top up turn/fix budgets without requiring manual Web clicks.
+- **Web UI alignment (`web/src/features/decisions`)**: removed the hardcoded "Only you can do this" badge on `flow_plan_change` cards so UI badges match kernel policy.
+
 ## 0.4.4
 
 Compared with 0.4.3:
