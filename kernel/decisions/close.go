@@ -14,7 +14,7 @@ import (
 
 // CmdClose is closing an item by evidence (§7.1, W29): a move to done or dropped that carries evidence references and a
 // close reason code, routed as the ask class owner.close (§7.2). Automatic means it is applied (resolved_via autonomy,
-// listed in Decided for you and revertible with item.revert); owner means a person-only question whose "close" option
+// listed in Decided for you and revertible with item.revert); owner means a question (answered by the owner or an Agent with "Decide for me") whose "close" option
 // moves the item. The owner on the Web closes directly.
 const CmdClose = "decision.close"
 

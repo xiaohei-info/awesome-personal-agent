@@ -190,8 +190,8 @@ func TestAmendLedger(t *testing.T) {
 	if out.Routed != "asked" || out.Question != y || it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Code != domain.AskFlowPlanChange || len(e.units(y)) != 2 {
 		t.Fatalf("scope change by an Agent: answered %+v, flow %s ask %+v", out, it.Phase, it.Ask)
 	}
-	if _, err := e.do(command.Trusted{Actor: mainAgent.Actor, Level: mainAgent.Level}, "decision.answer", map[string]any{"id": y, "choice": ChoiceApply}); exitOf(err) != domain.ExitWebOnly {
-		t.Fatalf("an Agent answers flow_plan_change: %v", err)
+	if _, err := e.do(command.Trusted{Actor: mainAgent.Actor, Level: mainAgent.Level}, "decision.answer", map[string]any{"id": y, "choice": ChoiceApply}); exitOf(err) != domain.ExitTierClosed {
+		t.Fatalf("an Agent without decide answers flow_plan_change: %v", err)
 	}
 	if _, err := e.do(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "ops": []any{add("u9")}}); reasonOf(err) != ReasonPlanRevChanged {
 		t.Fatalf("a revision while one waits for the owner: %v", err)

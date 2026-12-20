@@ -1,6 +1,6 @@
 // Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|units|amend|obligations|
 // report|validate-turn|turn-ended|permit|pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
-// routes; every rule (person-only 20, the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
+// routes; every rule (the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
 // validate-turn alone calls no route: it runs the kernel's pure offline check of a turn result (flow.ValidateOffline).
 package flows
 

@@ -972,8 +972,9 @@ type controlIn struct {
 
 var controlEvents = map[string]string{"pause": domain.EvFlowPaused, "resume": domain.EvFlowResumed, "stop": domain.EvFlowStopped}
 
-// control records the owner's (or a delegate's) control of a flow; the flow engine applies it as a signal. Resume is
-// person-only (§7.3): only the owner takes a flow back out of hold.
+// control records the owner's (or a delegate's) control of a flow; the flow engine applies it as a signal. Pause and
+// stop are "Organize items"; resume is "Decide for me" (§7.3, Decision 159): the owner, or an Agent whose card opens it,
+// takes a flow back out of hold.
 func (s *Service) control(name, op string) command.Spec {
 	parse := func(in json.RawMessage) (controlIn, error) {
 		var v controlIn
@@ -1014,9 +1015,7 @@ func (s *Service) control(name, op string) command.Spec {
 			return map[string]any{"id": v.ID, "op": op}, emitFlow(c, controlEvents[op], v.ID, reasonOr(v.Reason, op), map[string]any{"op": op})
 		}}
 	if op == "resume" {
-		sp.Actions = func(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
-			return []authz.Action{authz.ActionPersonOnly, authz.ActionUpdateOwn}
-		}
+		sp.Group = authz.GroupDecide
 	}
 	return sp
 }
@@ -1045,17 +1044,14 @@ func liveUnits(tx *store.Tx, flow string) (int, error) {
 	return live, nil
 }
 
-// budget is flow.budget: the owner grants more turns, or raises the fix budgets (person-only); the generation does not
-// change.
+// budget is flow.budget: the owner, or an Agent whose card opens "Decide for me" (Decision 159), grants more turns or
+// raises the fix budgets; the generation does not change.
 func (s *Service) budget() command.Spec {
 	parse := func(in json.RawMessage) (budgetAddIn, error) {
 		var v budgetAddIn
 		return v, decode(in, &v)
 	}
-	return command.Spec{Name: "flow.budget", Action: authz.ActionUpdateOwn, Group: authz.GroupOrganize,
-		Actions: func(*store.Tx, command.Caller, authz.Object, json.RawMessage) []authz.Action {
-			return []authz.Action{authz.ActionPersonOnly, authz.ActionUpdateOwn}
-		},
+	return command.Spec{Name: "flow.budget", Action: authz.ActionUpdateOwn, Group: authz.GroupDecide,
 		Object: func(tx *store.Tx, in json.RawMessage) (authz.Object, error) {
 			v, err := parse(in)
 			if err != nil {

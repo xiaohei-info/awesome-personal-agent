@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/direct"
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inbound"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
@@ -170,7 +169,7 @@ func TestCase1BPlaybookSourceFacts(t *testing.T) {
 	if n := p.questions(f); n != 1 {
 		t.Fatalf("row 5: %d questions, want 1", n)
 	}
-	if _, err := p.do(command.Trusted{Actor: mainAgent.Actor, Level: mainAgent.Level}, "decision.answer", map[string]any{"id": f, "choice": "yes"}); exitOf(err) != domain.ExitWebOnly {
+	if _, err := p.do(mainAgent, "decision.answer", map[string]any{"id": f, "choice": "yes"}); exitOf(err) != domain.ExitWebOnly {
 		t.Fatalf("row 5: an Agent answered the merge question: %v", err)
 	}
 

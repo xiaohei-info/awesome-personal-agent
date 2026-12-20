@@ -1038,7 +1038,8 @@ func (d *decider) startTurn(t Turn) {
 	d.act(Action{Kind: ActStartTurn, Turn: &tc})
 }
 
-// handBack hands the flow back to the owner with a kernel code (person-only, §6.2 of the W29 design).
+// handBack hands the flow back to the owner with a kernel code (§6.2 of the W29 design); only flow_violation is
+// person-only (Decision 159).
 func (d *decider) handBack(code domain.AskCode, params map[string]string) {
 	if d.playbook() { // runner: how the current step's turn runs, so "change the executor" offers who can take it
 		if step, ok := d.step(); ok && step.Kind() == packs.StepKindTurn {

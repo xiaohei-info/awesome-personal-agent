@@ -27,7 +27,7 @@ func TestFlowBgGuards(t *testing.T) {
 
 	f.step("ACT-BGG-01 运行者不能代答", func(t *testing.T) {
 		f.mode("summary-only", preamble+`
-$APA ask "$ITEM" --class owner.tradeoff --question 选哪个 --option A=甲 --option B=乙 > /dev/null 2>&1; rc ask
+$APA ask "$ITEM" --class spend --question 选哪个 --option A=甲 --option B=乙 > /dev/null 2>&1; rc ask
 $APA decide "$ITEM" --option A --evidence x > "$OUT/decide.out" 2>&1; rc decide
 $APA accept "$ITEM" --evidence x > "$OUT/accept.out" 2>&1; rc accept
 $APA dismiss "$ITEM" --reason x --evidence x > "$OUT/dismiss.out" 2>&1; rc dismiss
@@ -35,7 +35,7 @@ $APA dismiss "$ITEM" --reason x --evidence x > "$OUT/dismiss.out" 2>&1; rc dismi
 		id := f.task("bgg-01", "acc-work", "acc-main")
 		f.settled(id, 1)
 		eq(t, "运行者自己 ask（对照，应成功）", f.outFile("ask.rc"), "0")
-		// 带本人定的类别提的问题只限本人回答（§14.3，W29）：apa decide 不论档位都是 20（person_only）。
+		// 带红线类别提的问题只限本人回答（§14.3，决定 159）：apa decide 不论档位都是 20（person_only）。
 		// accept、dismiss：运行凭据随所属 Agent 的档位；这次运行不归属放开了档位的 Agent，目标事项在范围内、档位未放开，得 23。
 		eq(t, "apa decide 退出码", f.outFile("decide.rc"), "20")
 		if out := f.outFile("decide.out"); !strings.Contains(out, "person_only") {

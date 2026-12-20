@@ -77,7 +77,7 @@ func TestCheckTighten(t *testing.T) {
 	}
 }
 
-// Route：工作内类别恒自动（推荐项，没有就第一项）；行按生效值自动或交本人（只限本人回答）；没有选项的问题定不了，交本人。
+// Route：工作内类别恒自动（推荐项，没有就第一项）；行按生效值自动或交本人（红线类只限本人回答，决定 159）；没有选项的问题定不了，交本人。
 func TestRoute(t *testing.T) {
 	closed := policy.DefaultCard()
 	open := policy.DefaultCard().With(policy.GroupDecide)
@@ -97,12 +97,14 @@ func TestRoute(t *testing.T) {
 			Routed{Routed: RoutedAuto, Class: domain.ClassWorkNit, Choice: "A", Via: ViaWork}},
 		{"an automatic row is decided", domain.AskInput{Class: domain.ClassClose, Options: opts, Recommend: "B"}, routine, &open,
 			Routed{Routed: RoutedAuto, Class: domain.ClassClose, Choice: "B", Via: ViaAutonomy}},
-		{"an owner row is asked, person-only", domain.AskInput{Class: domain.ClassTradeoff, Options: opts}, routine, &open,
-			Routed{Routed: RoutedAsked, Class: domain.ClassTradeoff, Phase: domain.PhaseNeedsInput, PersonOnly: true}},
+		{"an owner row is asked, not person-only", domain.AskInput{Class: domain.ClassTradeoff, Options: opts}, routine, &open,
+			Routed{Routed: RoutedAsked, Class: domain.ClassTradeoff, Phase: domain.PhaseNeedsInput}},
+		{"a red-line row is asked, person-only", domain.AskInput{Class: domain.ClassSpend, Options: opts}, routine, &open,
+			Routed{Routed: RoutedAsked, Class: domain.ClassSpend, Phase: domain.PhaseNeedsInput, PersonOnly: true}},
 		{"the card closes an automatic row", domain.AskInput{Class: domain.ClassClose, Options: opts}, routine, &closed,
-			Routed{Routed: RoutedAsked, Class: domain.ClassClose, Phase: domain.PhaseNeedsInput, PersonOnly: true}},
+			Routed{Routed: RoutedAsked, Class: domain.ClassClose, Phase: domain.PhaseNeedsInput}},
 		{"free text only cannot be decided", domain.AskInput{Class: domain.ClassClose, FreeText: true}, routine, &open,
-			Routed{Routed: RoutedAsked, Class: domain.ClassClose, Phase: domain.PhaseNeedsInput, PersonOnly: true}},
+			Routed{Routed: RoutedAsked, Class: domain.ClassClose, Phase: domain.PhaseNeedsInput}},
 	} {
 		got := Route(c.a, c.pol, Scope{Card: c.card})
 		got.Basis = nil
@@ -208,7 +210,7 @@ func TestAutonomyRowIsDecidedAndRevertible(t *testing.T) {
 	}
 	e.must(t, owner, "item.revert", "", map[string]any{"id": id, "event": ev.Seq})
 	back := e.get(t, id)
-	if back.Phase != domain.PhaseNeedsInput || back.Ask == nil || back.Ask.Resolution != nil || !back.Ask.PersonOnly() {
+	if back.Phase != domain.PhaseNeedsInput || back.Ask == nil || back.Ask.Resolution != nil {
 		t.Fatalf("reverted into a question for the owner: %+v", back)
 	}
 	if list := e.autonomous(t); len(list) != 1 || list[0].State != StateReverted {
@@ -217,39 +219,67 @@ func TestAutonomyRowIsDecidedAndRevertible(t *testing.T) {
 	e.verify(t)
 }
 
-// 交给本人的问题只限本人回答（§14.3）：卡上开了「替我拍板」的 Agent 答也是 20（person_only），也不能绕道转阶段或改掉类别；
-// Web 本人没刚输过口令也能答。卡上没开「替我拍板」时自动的行降为本人定。
+// 红线类问题只限本人回答（§14.3，决定 159）：卡上开了「替我拍板」的 Agent 答也是 20（person_only），也不能绕道转阶段或改掉类别；
+// Web 本人没刚输过口令也能答。
 func TestPersonOnlyQuestion(t *testing.T) {
 	e := setup(t)
 	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{
 		"agent_dlg": policy.DefaultCard().With(policy.GroupDecide, policy.GroupOrganize),
 	})
-	id := e.item(t, map[string]any{"assignee": "wrk"})
-	r, err := e.ask(t, worker, id, ask(map[string]any{"class": domain.ClassClose}))
-	if err != nil || r.Routed.Routed != RoutedAsked || !r.PersonOnly || r.Phase != domain.PhaseNeedsInput || r.Basis == nil || !r.Basis.CardClosed {
-		t.Fatalf("the worker's card does not open deciding: %+v %v", r, err)
-	}
-	for _, try := range []struct {
-		cmd string
-		in  map[string]any
-	}{
-		{"decision.answer", map[string]any{"id": id, "choice": "A"}},
-		{"item.transition", map[string]any{"id": id, "to": "done", "reason": "x"}},
-	} {
-		_, err := e.do(delegate, try.cmd, "", try.in)
-		var de *domain.Error
-		if !errors.As(err, &de) || de.ExitCode() != domain.ExitWebOnly || de.Reason != authz.ReasonPersonOnly {
-			t.Fatalf("%s by an Agent with decide open: %v", try.cmd, err)
+	for _, class := range domain.RedLines {
+		id := e.item(t, map[string]any{"assignee": "wrk"})
+		r, err := e.ask(t, worker, id, ask(map[string]any{"class": class}))
+		if err != nil || r.Routed.Routed != RoutedAsked || !r.PersonOnly || r.Phase != domain.PhaseNeedsInput {
+			t.Fatalf("%s is asked, person-only: %+v %v", class, r, err)
+		}
+		for _, try := range []struct {
+			cmd string
+			in  map[string]any
+		}{
+			{"decision.answer", map[string]any{"id": id, "choice": "A"}},
+			{"item.transition", map[string]any{"id": id, "to": "done", "reason": "x"}},
+		} {
+			_, err := e.do(delegate, try.cmd, "", try.in)
+			var de *domain.Error
+			if !errors.As(err, &de) || de.ExitCode() != domain.ExitWebOnly || de.Reason != authz.ReasonPersonOnly {
+				t.Fatalf("%s: %s by an Agent with decide open: %v", class, try.cmd, err)
+			}
+		}
+		if _, err := e.do(delegate, "item.update", "", map[string]any{"id": id, "ask": ask(map[string]any{"class": domain.ClassScope})}); exit(err) != domain.ExitUsage {
+			t.Fatalf("%s: an Agent cannot change the class away: %v", class, err)
+		}
+		stale := owner
+		stale.Fresh = false
+		e.must(t, stale, "decision.answer", "", map[string]any{"id": id, "choice": "A"})
+		if it := e.get(t, id); it.Phase != domain.PhaseOpen || it.Ask.Resolution == nil || it.Ask.Resolution.ResolvedVia != ViaWeb {
+			t.Fatalf("%s: answered on the Web: %+v", class, it)
 		}
 	}
-	if _, err := e.do(delegate, "item.update", "", map[string]any{"id": id, "ask": ask(map[string]any{"class": domain.ClassWorkFix})}); exit(err) != domain.ExitUsage {
-		t.Fatalf("an Agent cannot change the class away: %v", err)
-	}
-	stale := owner
-	stale.Fresh = false
-	e.must(t, stale, "decision.answer", "", map[string]any{"id": id, "choice": "A"})
-	if it := e.get(t, id); it.Phase != domain.PhaseOpen || it.Ask.Resolution == nil || it.Ask.Resolution.ResolvedVia != ViaWeb {
-		t.Fatalf("answered on the Web: %+v", it)
+}
+
+// 非红线的问题交给本人后，由权限卡决定 Agent 能否代答（决定 159）：没开「替我拍板」为 23（tier_closed）；开了能答，记 resolved_via: agent。
+// 卡上没开「替我拍板」时自动的行降为本人定。
+func TestOwnerQuestionAnsweredByDecideCard(t *testing.T) {
+	e := setup(t)
+	e.setAutonomy(t, policy.Autonomy{Preset: policy.PresetRoutine}, map[string]policy.Card{
+		"agent_dlg": policy.DefaultCard().With(policy.GroupDecide, policy.GroupOrganize),
+	})
+	for _, class := range []domain.AskClass{domain.ClassClose, domain.ClassScope, domain.ClassMergeOwn} {
+		id := e.item(t, map[string]any{"assignee": "wrk"})
+		r, err := e.ask(t, worker, id, ask(map[string]any{"class": class}))
+		if err != nil || r.Routed.Routed != RoutedAsked || r.PersonOnly || r.Phase != domain.PhaseNeedsInput {
+			t.Fatalf("%s is asked, not person-only: %+v %v", class, r, err)
+		}
+		if class == domain.ClassClose && (r.Basis == nil || !r.Basis.CardClosed) {
+			t.Fatalf("the worker's card does not open deciding: %+v", r)
+		}
+		if _, err := e.do(worker, "decision.answer", "", map[string]any{"id": id, "choice": "A"}); exit(err) != domain.ExitTierClosed {
+			t.Fatalf("%s: an Agent without decide: %v", class, err)
+		}
+		e.must(t, delegate, "decision.answer", "", map[string]any{"id": id, "choice": "A"})
+		if it := e.get(t, id); it.Phase != domain.PhaseOpen || it.Ask.Resolution == nil || it.Ask.Resolution.ResolvedVia != ViaAgent {
+			t.Fatalf("%s: answered by the Agent: %+v", class, it)
+		}
 	}
 }
 
@@ -384,7 +414,7 @@ func TestOwnerAskedAutonomyDecisionIsRevertible(t *testing.T) {
 		t.Fatalf("decided for you: %+v", list)
 	}
 	e.must(t, owner, "item.revert", "", map[string]any{"id": id, "event": ev.Seq})
-	if it := e.get(t, id); it.Phase != domain.PhaseNeedsInput || it.Ask.Resolution != nil || !it.Ask.PersonOnly() {
+	if it := e.get(t, id); it.Phase != domain.PhaseNeedsInput || it.Ask.Resolution != nil {
 		t.Fatalf("reverted into a question for the owner: %+v", it)
 	}
 	if list := e.autonomous(t); len(list) != 1 || list[0].State != StateReverted {

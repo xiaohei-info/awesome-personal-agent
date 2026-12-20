@@ -84,7 +84,16 @@ func ClassRequired(why string) *Error {
 	return e
 }
 
-// PersonOnly reports whether the unresolved question a is answered only by the owner in person (§14.3): its class is a
-// row of the autonomy policy, so it was routed to the owner. An Agent cannot answer it even with "Decide for me" open.
-// Questions the flow engine puts to the owner (ask codes flow_*) are person-only as well.
-func (a Ask) PersonOnly() bool { return a.Resolution == nil && (a.Class.Row() || a.Code.Flow()) }
+// RedLines are the high-risk, irreversible classes (§14.3, Decision 159): a question of one of them is person-only.
+var RedLines = []AskClass{ClassSpend, ClassDeleteData, ClassSendAsOwner, ClassMergeExternal}
+
+// RedLine reports whether c is a red-line class.
+func (c AskClass) RedLine() bool { return in(c, RedLines) }
+
+// PersonOnly reports whether the unresolved question a is answered only by the owner in person (§14.3, Decision 159):
+// its class is a red line, or it is the flow engine's flow_violation hand-back. An Agent cannot answer it even with
+// "Decide for me" open. Every other question routed to the owner is answered on the owner's behalf only by an Agent
+// whose card opens "Decide for me" (exit code 23 otherwise).
+func (a Ask) PersonOnly() bool {
+	return a.Resolution == nil && (a.Class.RedLine() || a.Code == AskFlowViolation)
+}

@@ -131,7 +131,7 @@ export type DoctorCode = (typeof DOCTOR_CODE)[number];
 export const ASK_CODE = [
   "task_incomplete", "task_refused", "background_incomplete", "background_refused", "resume_refused", "rule_action_failed",
   "source_auth_failed", "guideline_no_executor", "agentsmd_drift", "hosted_missing", "followup_rounds_used",
-  // 流程推进器交回本人与本人定的待决（kernel/domain/flow.go，W29），只限本人回答
+  // 流程推进器交回本人与本人定的待决（kernel/domain/flow.go，W29）；只有 flow_violation 与红线类别的 flow_decision 只限本人回答（决定 159）
   "flow_budget_exhausted", "flow_idle", "flow_not_converging", "flow_wait_timeout", "flow_no_report", "flow_run_failed", "flow_violation",
   "flow_step_failed", "flow_decision", "flow_plan_change",
   // 按证据结案、自治约定留给本人定（owner.close，W29）

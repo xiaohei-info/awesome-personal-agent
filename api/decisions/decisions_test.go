@@ -177,17 +177,23 @@ func (e *env) get(id string) domain.Item {
 	return g.Item
 }
 
-// asked 建一个指派给 wrk1 的事项并由其 worker 凭据提出决策请求（本人定的类别：只限本人回答）。
+// asked 建一个指派给 wrk1 的事项并由其 worker 凭据提出决策请求（本人定的类别，不是红线：开了「拍板」的 Agent 能代答，决定 159）。
 func (e *env) asked(extraItem string, wrk func(*http.Request)) string {
 	e.t.Helper()
+	return e.askedWith(extraItem, askBody, false, wrk)
+}
+
+// askedWith 同 asked，问题体与是否只限本人回答由调用方给。
+func (e *env) askedWith(extraItem, body string, personOnly bool, wrk func(*http.Request)) string {
+	e.t.Helper()
 	id := e.item(`{"kind":"task","title":"t","phase":"open","assignee":"wrk1"` + extraItem + `}`)
-	rec := e.do("POST", "/v1/items/"+id+"/ask", askBody, wrk)
+	rec := e.do("POST", "/v1/items/"+id+"/ask", body, wrk)
 	var out struct {
 		Routed     string `json:"routed"`
 		PersonOnly bool   `json:"person_only"`
 		Version    int64  `json:"version"`
 	}
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Routed != "asked" || !out.PersonOnly || out.Version != 2 {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Routed != "asked" || out.PersonOnly != personOnly || out.Version != 2 {
 		e.t.Fatalf("ask: %d %s", rec.Code, rec.Body)
 	}
 	return id
@@ -212,13 +218,13 @@ func errBody(t *testing.T, rec *httptest.ResponseRecorder) domain.Error {
 	return de
 }
 
-// flow-decision-answer：worker 带本人定的类别提问进 needs_input，只限本人回答：卡上开没开「拍板」的 Agent 都是 20（person_only），
-// Web 本人答生效；只认第一次回答（409）。本人写的问题回答是二档：档位未放开的 Agent 为 23，放开「拍板」的 Agent 自答生效并记 agent。
+// flow-decision-answer：worker 带红线类别提问进 needs_input，只限本人回答：卡上开没开「拍板」的 Agent 都是 20（person_only），
+// Web 本人答生效；只认第一次回答（409）。非红线类别与本人写的问题回答是二档：档位未放开的 Agent 为 23，放开「拍板」的 Agent 自答生效并记 agent（决定 159）。
 func TestAskAndDecide(t *testing.T) {
 	e := setup(t)
 	wrk, closed, open := e.token(auth.Worker, "wrk1"), e.token(auth.Delegate, ""), e.agent("agent_a", policy.DefaultCard().With(policy.GroupDecide))
-	person := e.asked("", wrk)
-	if it := e.get(person); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Question != "ship it?" || it.Ask.Class != domain.ClassTradeoff {
+	person := e.askedWith("", strings.Replace(askBody, "owner.tradeoff", "spend", 1), true, wrk)
+	if it := e.get(person); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Question != "ship it?" || it.Ask.Class != domain.ClassSpend {
 		t.Fatalf("after ask: %+v", it)
 	}
 	for _, who := range []func(*http.Request){closed, open} {
@@ -229,6 +235,14 @@ func TestAskAndDecide(t *testing.T) {
 	}
 	if rec := e.do("POST", "/v1/items/"+person+"/decide", `{"choice":"A"}`, e.web); rec.Code != 200 || e.get(person).Ask.Resolution.ResolvedVia != "web" {
 		t.Fatalf("owner answers = %d %s", rec.Code, rec.Body)
+	}
+
+	tradeoff := e.asked("", wrk)
+	if rec := e.do("POST", "/v1/items/"+tradeoff+"/decide", `{"choice":"A"}`, closed); rec.Code != 403 || errBody(t, rec).Code != domain.CodeTierClosed {
+		t.Fatalf("an Agent without decide answers owner.tradeoff = %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/v1/items/"+tradeoff+"/decide", `{"choice":"A"}`, open); rec.Code != 200 || e.get(tradeoff).Ask.Resolution.ResolvedVia != kdec.ViaAgent {
+		t.Fatalf("an Agent with decide answers owner.tradeoff = %d %s", rec.Code, rec.Body)
 	}
 
 	id := e.ownerAsked()

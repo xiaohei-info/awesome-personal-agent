@@ -118,7 +118,7 @@ const (
 )
 
 // Routed is the answer to an ask with a class: decided at once (work-internal, or a row the policy makes automatic) or
-// put to the owner as a person-only question.
+// put to the owner as a question, person-only when its class is a red line (§14.3).
 type Routed struct {
 	Routed     string          `json:"routed"`
 	Class      domain.AskClass `json:"class"`
@@ -145,7 +145,7 @@ func Route(a domain.AskInput, pol policy.Policy, s Scope) Routed {
 		if v == policy.AutonomyAuto && choice != "" {
 			return Routed{Routed: RoutedAuto, Class: a.Class, Choice: choice, Via: ViaAutonomy, Basis: &b}
 		}
-		return Routed{Routed: RoutedAsked, Class: a.Class, Phase: domain.PhaseNeedsInput, PersonOnly: true, Basis: &b}
+		return Routed{Routed: RoutedAsked, Class: a.Class, Phase: domain.PhaseNeedsInput, PersonOnly: a.Class.RedLine(), Basis: &b}
 	}
 	return Routed{Routed: RoutedAsked, Class: a.Class, Phase: domain.PhaseNeedsInput}
 }

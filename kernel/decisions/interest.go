@@ -16,15 +16,17 @@ import (
 
 // Accepting an interest proposal (§6.3, §7.2, §14.3, W30, Decision 140) is "Decide for me" like any proposal, and
 // whether an Agent may do it follows the autonomy row owner.accept.proposal intersected with its card: with the group
-// closed the pipeline refuses it (exit code 23); open, an owner row leaves the proposal to the owner (person-only, exit
-// code 20) and an automatic row accepts it as decided by the autonomy policy (resolved_via autonomy, listed in
-// *Decided for you* and revertible with item.revert).
+// closed the pipeline refuses it (exit code 23); open, an automatic row accepts it as decided by the autonomy policy
+// (resolved_via autonomy, listed in *Decided for you* and revertible with item.revert), and an owner row lets the Agent
+// accept it on the owner's behalf like any proposal (resolved_via agent, revertible; owner.accept.proposal is not a red
+// line, Decision 159).
 
 // acceptChoice is the choice recorded when the autonomy policy accepts an interest proposal.
 const acceptChoice = "accept"
 
-// interestRoute is how an Agent's proposal.accept of the interest o is routed; nil when the rule does not apply (not an
-// interest, the owner on the Web, the kernel, or "Decide for me" not open for the project, which the pipeline refuses).
+// interestRoute is the automatic route of an Agent's proposal.accept of the interest o; nil when the rule does not apply
+// (not an interest, the owner on the Web, the kernel, "Decide for me" not open for the project, which the pipeline
+// refuses, or an owner row, which leaves an ordinary accept on the owner's behalf).
 func interestRoute(tx *store.Tx, c command.Caller, o authz.Object, now time.Time) (*Routed, error) {
 	if o.Kind != string(domain.KindInterest) || c.Actor.Type == domain.ActorSystem || c.Level == authz.LevelWeb {
 		return nil, nil
@@ -52,7 +54,7 @@ func interestRoute(tx *store.Tx, c command.Caller, o authz.Object, now time.Time
 	if v == policy.AutonomyAuto {
 		return &Routed{Routed: RoutedAuto, Class: domain.ClassAcceptProposal, Choice: acceptChoice, Via: ViaAutonomy, Basis: &b}, nil
 	}
-	return &Routed{Routed: RoutedAsked, Class: domain.ClassAcceptProposal, PersonOnly: true, Basis: &b}, nil
+	return nil, nil
 }
 
 // acceptByAutonomy accepts the interest proposal id as decided by the autonomy policy: decision.routed with the

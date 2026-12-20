@@ -435,7 +435,7 @@ func (e *env) lastInvalid(inst, edition, detail string) {
 }
 
 // §6.14 item 20, §7.3: a feed edition never waits for the owner. A local run that asks a question (here one only the
-// owner answers) or leaves the edition waiting has the edition dropped, the question cleared and feed_result_invalid
+// owner answers, a red-line class) or leaves the edition waiting has the edition dropped, the question cleared and feed_result_invalid
 // recorded; its interests come up again in the relayed batch.
 func TestFeedEditionLeftAskingOrWaitingIsDropped(t *testing.T) {
 	e, inst := feedEnv(t)
@@ -447,7 +447,7 @@ func TestFeedEditionLeftAskingOrWaitingIsDropped(t *testing.T) {
 	leave := map[string]func(id command.Identity, ed string){
 		"ask_not_allowed": func(id command.Identity, ed string) {
 			e.must(id, "decision.request", map[string]any{"id": ed, "reason": "unsure", "ask": map[string]any{"question": "Which club?",
-				"class": string(domain.ClassScope), "options": []map[string]string{{"id": "a", "label": "A"}, {"id": "b", "label": "B"}}}})
+				"class": string(domain.ClassSpend), "options": []map[string]string{{"id": "a", "label": "A"}, {"id": "b", "label": "B"}}}})
 			if it := e.item(ed); it.Phase != domain.PhaseNeedsInput || it.Ask == nil || !it.Ask.PersonOnly() {
 				t.Fatalf("the run's question: %s %+v", it.Phase, it.Ask)
 			}

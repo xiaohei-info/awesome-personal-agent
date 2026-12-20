@@ -233,8 +233,8 @@ func TestCase2AChangeDelivery(t *testing.T) {
 	if c := domain.AskClass(it.Ask.Params["class"]); c != domain.ClassMergeOwn && c != domain.ClassMergeExternal {
 		t.Fatalf("merge question class %s", c)
 	}
-	if _, err := e.do(as("impl"), "decision.answer", map[string]any{"id": x, "choice": "yes"}); exitOf(err) != domain.ExitWebOnly {
-		t.Fatalf("an Agent answered the merge question: %v", err)
+	if _, err := e.do(as("impl"), "decision.answer", map[string]any{"id": x, "choice": "yes"}); exitOf(err) != domain.ExitTierClosed {
+		t.Fatalf("an Agent without decide answered the merge_own question: %v", err)
 	}
 	e.must(ownerID, "decision.answer", map[string]any{"id": x, "choice": "yes"})
 	e.sync()

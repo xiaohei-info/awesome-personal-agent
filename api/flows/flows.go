@@ -3,7 +3,7 @@
 // GET /turns/{id}/obligations, POST /turns/{id}/result|ended, POST /permits/{id}/revoke.
 //
 // No business rule lives here: writes map to the kernel commands flow.start, flow.permit, flow.pause, flow.resume,
-// flow.stop, flow.budget, flow.failover, flow.amend, flow.report, flow.turn_ended and permit.revoke; authorization (person-only 20, turn executor
+// flow.stop, flow.budget, flow.failover, flow.amend, flow.report, flow.turn_ended and permit.revoke; authorization (turn executor
 // 4, allowed executors 21, card 23), validation and idempotency are the command pipeline's. Reads go through the flow
 // engine's read functions (observers may read). The body field version of a permit is passed as subject_version:
 // version is a kernel-maintained input key.

@@ -40,8 +40,9 @@ func (e *env) preset(t *testing.T, preset string) {
 }
 
 // §7.2, §14.3 (W30, Decision 140): an Agent accepting an interest proposal gets 23 on the default card; with
-// "Decide for me" open, Ask me first and Routine auto leave it to the owner in person (20); Full auto accepts it as
-// decided by the autonomy policy, listed in Decided for you, with the 14-day expiry; reverting puts the proposal back.
+// "Decide for me" open, Ask me first and Routine auto let it accept on the owner's behalf (resolved_via agent; the row is
+// not a red line, Decision 159); Full auto accepts it as decided by the autonomy policy, listed in Decided for you, with
+// the 14-day expiry; reverting puts the proposal back.
 func TestInterestProposalConsentGate(t *testing.T) {
 	e := setup(t)
 	e.setTier(t, "agent_dlg", policy.DefaultCard())
@@ -52,11 +53,10 @@ func TestInterestProposalConsentGate(t *testing.T) {
 	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupDecide))
 	for _, preset := range []string{policy.PresetAskMe, policy.PresetRoutine} {
 		e.preset(t, preset)
-		if _, err := e.do(delegate, "proposal.accept", "", map[string]any{"id": p}); exit(err) != domain.ExitWebOnly {
-			t.Fatalf("%s: want 20 (person only), got %v", preset, err)
-		}
-		if e.get(t, p).Phase != domain.PhaseProposed {
-			t.Fatalf("%s: the proposal stays with the owner", preset)
+		q := e.interest(t)
+		e.must(t, delegate, "proposal.accept", "", map[string]any{"id": q})
+		if ev := e.last(t, q, domain.EvItemPhaseChanged); e.get(t, q).Phase != domain.PhaseOpen || ev.ResolvedVia != ViaAgent {
+			t.Fatalf("%s: accepted on the owner's behalf: %+v", preset, ev)
 		}
 	}
 	e.preset(t, policy.PresetFull)
@@ -96,10 +96,6 @@ func TestInterestBatchAcceptFollowsAutonomy(t *testing.T) {
 	e := setup(t)
 	e.setTier(t, "agent_dlg", policy.DefaultCard().With(policy.GroupDecide))
 	p := e.interest(t)
-	e.preset(t, policy.PresetAskMe)
-	if _, err := e.do(delegate, "proposal.accept", "", map[string]any{"id": p, "batch": "pb_0123456789ab"}); exit(err) != domain.ExitWebOnly {
-		t.Fatalf("a batch accept under Ask me first: want 20, got %v", err)
-	}
 	e.preset(t, policy.PresetFull)
 	e.must(t, delegate, "proposal.accept", "", map[string]any{"id": p, "batch": "pb_0123456789ab"})
 	ev := e.last(t, p, domain.EvDecisionRouted)

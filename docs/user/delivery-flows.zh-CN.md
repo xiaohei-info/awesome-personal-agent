@@ -79,7 +79,7 @@ apa flow amend <流程> --base-rev <n> --hold <单元> --add-dep <上游>:<下�
 - **确认计划**：计划评审之后（`design-plan`、`doc-plan`），确认环节问你按计划开工还是退回重拆，除非你的自治约定把接受提议（行 `owner.accept.proposal`）设成自动。
 - **改范围的计划修订**，见上。
 - **推送与合并**，除非自治约定把 `push_branch` 与 `merge_own` 设成自动，**并且**执行该步的 Agent 的权限卡开了「替我拍板」（见上文准备工作第 4 步）。
-- **交回**：修复预算用完（追加修复预算只有本人能做：只能由 Web 登录会话经 `POST /flows/{id}/budget` 带 `add_fixes` 或 `add_fixes_per_unit` 追加，流程页本身只提供「再给 5 回合」；`apa flow budget` 用 API 密钥，会以退出码 20（`person_only`）被拒；想避免，就在开流程时用 `--budget max_fixes=<n>`、`--budget max_fixes_per_unit=<n>` 预先设高）、同一缺陷修过又复现（不收敛）、修复单元自己又报上游缺陷（修复不连环）、没有执行者能在职责分离下担任某个角色、回合反复失败。
+- **交回**：修复预算用完（追加修复预算经 `POST /flows/{id}/budget` 带 `add_fixes` 或 `add_fixes_per_unit`，或用 `apa flow budget`；Agent 的权限卡要开「替我拍板」，否则退出码 23；流程页本身只提供「再给 5 回合」；想避免，就在开流程时用 `--budget max_fixes=<n>`、`--budget max_fixes_per_unit=<n>` 预先设高）、同一缺陷修过又复现（不收敛）、修复单元自己又报上游缺陷（修复不连环）、没有执行者能在职责分离下担任某个角色、回合反复失败。
 
 ## 上游缺陷
 
