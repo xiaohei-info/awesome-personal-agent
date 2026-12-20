@@ -252,7 +252,7 @@ describe("内核问题的类别码与旧格式", () => {
     await userEvent.click(within(card).getByRole("button", { name: "我知道了" }));
     await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ choice: "continue" }));
   });
-  it("flow_plan_change：标明仅限本人、展示操作摘要与 delta 链接，支持应用/不应用并附说明", async () => {
+  it("flow_plan_change：不标仅限本人（决定 159），展示操作摘要与 delta 链接，支持应用/不应用并附说明", async () => {
     const s = server([
       item("flw_chg", {
         ask: {
@@ -274,7 +274,7 @@ describe("内核问题的类别码与旧格式", () => {
     mount(s.impl);
     const card = await screen.findByRole("article", { name: "事项 flw_chg" });
     expect(within(card).getByRole("heading", { name: /这次计划修订改了流程的业务范围（add_unit:u4\(scope\)）/ })).toBeInTheDocument();
-    expect(within(card).getByText("只有你能做")).toBeInTheDocument();
+    expect(within(card).queryByText("只有你能做")).toBeNull();
     expect(within(card).getByText("第 2 版 → 第 3 版")).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: "查看完整变更" })).toHaveAttribute("href", "/v1/blobs/0123456789abcdef");
     expect(within(card).getByRole("link", { name: "查看计划" })).toHaveAttribute("href", "/flows/flw_chg?tab=plan");

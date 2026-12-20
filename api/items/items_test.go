@@ -970,7 +970,7 @@ func TestCloseByEvidenceResponseCarriesRouting(t *testing.T) {
 	asked := e.create(e.web, `{"kind":"task","title":"a","phase":"open"}`)
 	rec := e.do("POST", "/v1/items/"+asked.ID+"/transition", body, wrk)
 	var r routedResp
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &r) != nil || r.Routed != "asked" || r.Class != "owner.close" || r.Phase != "needs_input" || !r.PersonOnly {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &r) != nil || r.Routed != "asked" || r.Class != "owner.close" || r.Phase != "needs_input" || r.PersonOnly {
 		t.Fatalf("asked close = %d %s", rec.Code, rec.Body)
 	}
 

@@ -26,18 +26,19 @@ func TestCloseByEvidenceRoutesAsOwnerClose(t *testing.T) {
 		t.Fatalf("decided for you: %+v", list)
 	}
 
-	// The worker's card no longer opens "Decide for me": the same close asks the owner, person-only.
+	// The worker's card no longer opens "Decide for me": the same close asks the owner. owner.close is not a red line
+	// (Decision 159): an Agent answers it only with "Decide for me" open (23 otherwise).
 	e.setTier(t, "agent_wrk", policy.DefaultCard())
 	asked := e.item(t, map[string]any{"assignee": "wrk"})
 	in["id"] = asked
 	e.must(t, worker, CmdClose, "", in)
 	q := e.get(t, asked)
-	if q.Phase != domain.PhaseNeedsInput || q.Ask == nil || q.Ask.Code != domain.AskCloseEvidence || !q.Ask.PersonOnly() ||
+	if q.Phase != domain.PhaseNeedsInput || q.Ask == nil || q.Ask.Code != domain.AskCloseEvidence || q.Ask.PersonOnly() ||
 		q.Ask.Params["reason"] != "already_done" || q.Ask.Params["evidence"] != "pr:o/r#7 commit:abc123" {
 		t.Fatalf("close asked: %s %+v", q.Phase, q.Ask)
 	}
-	if _, err := e.do(delegate, "decision.answer", "", map[string]any{"id": asked, "choice": "close"}); exit(err) != domain.ExitWebOnly {
-		t.Fatalf("an Agent answered a close question: %v", err)
+	if _, err := e.do(worker, "decision.answer", "", map[string]any{"id": asked, "choice": "close"}); exit(err) != domain.ExitTierClosed {
+		t.Fatalf("an Agent without decide answered a close question: %v", err)
 	}
 	e.must(t, owner, "decision.answer", "", map[string]any{"id": asked, "choice": "close"})
 	if got := e.get(t, asked).Phase; got != domain.PhaseDone {

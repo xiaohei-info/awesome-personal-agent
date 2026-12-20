@@ -192,7 +192,7 @@ func errOf(t *testing.T, r result) domain.Error {
 func (w *world) asked(extra, wrk string) string {
 	w.t.Helper()
 	id := w.item(`{"kind":"task","title":"t","phase":"open","assignee":"wrk1"` + extra + `}`)
-	r := w.apa(wrk, "ask", id, "--class", "owner.tradeoff", "--question", "ship it?", "--option", "A=yes", "--option", "B=no", "--next", "B=dropped", "--recommend", "A")
+	r := w.apa(wrk, "ask", id, "--class", "spend", "--question", "ship it?", "--option", "A=yes", "--option", "B=no", "--next", "B=dropped", "--recommend", "A")
 	if r.code != 0 || !strings.Contains(r.out, `"routed":"asked"`) || !strings.Contains(r.out, `"person_only":true`) {
 		w.t.Fatalf("ask: %+v", r)
 	}
@@ -220,7 +220,7 @@ func TestAskDecideAndFirstAnswerWins(t *testing.T) {
 	if r := w.apa(wrk, "ask", id, "--class", "owner.scope", "--question", "again?", "--free-text"); r.code != 6 {
 		t.Fatalf("second ask want 6: %+v", r)
 	}
-	// 只限本人回答：卡上开了「拍板」的 Agent 答也是 20。
+	// 红线类别只限本人回答：卡上开了「拍板」的 Agent 答也是 20（决定 159）。
 	if r := w.apa(dlg, "decide", id, "--option", "A"); r.code != 20 || errOf(t, r).Reason != "person_only" {
 		t.Fatalf("person-only question want 20: %+v", r)
 	}
@@ -228,6 +228,15 @@ func TestAskDecideAndFirstAnswerWins(t *testing.T) {
 	other := w.item(`{"kind":"task","title":"o","phase":"open","assignee":"wrk1"}`)
 	if r := w.apa(wrk, "ask", other, "--question", "q", "--option", "A=a", "--option", "B=b"); r.code != 6 || errOf(t, r).Reason != "class_required" {
 		t.Fatalf("no class want 6: %+v", r)
+	}
+	// 非红线的本人类别：apa ask 答 person_only 为假，开了「拍板」的 Agent 能代答（决定 159）。
+	scope := w.item(`{"kind":"task","title":"s","phase":"open","assignee":"wrk1"}`)
+	if r := w.apa(wrk, "ask", scope, "--class", "owner.scope", "--question", "q", "--option", "A=a", "--option", "B=b"); r.code != 0 ||
+		!strings.Contains(r.out, `"routed":"asked"`) || strings.Contains(r.out, `"person_only"`) {
+		t.Fatalf("owner.scope ask: %+v", r)
+	}
+	if r := w.apa(dlg, "decide", scope, "--option", "A"); r.code != 0 || w.get(scope).Ask.Resolution.ResolvedVia != kdec.ViaAgent {
+		t.Fatalf("owner.scope answered by an Agent with decide: %+v", r)
 	}
 	if r := w.apa(wrk, "ask", other, "--class", "work.fix", "--question", "q", "--option", "A=a", "--option", "B=b", "--recommend", "B"); r.code != 0 ||
 		!strings.Contains(r.out, `"routed":"auto"`) || !strings.Contains(r.out, `"choice":"B"`) || w.get(other).Phase != domain.PhaseOpen {

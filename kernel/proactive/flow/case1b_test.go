@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/followmsg"
 	khealth "github.com/xiaohei-info/awesome-personal-agent/kernel/health"
@@ -185,7 +184,7 @@ func TestCase1BSourceFacts(t *testing.T) {
 	if n := p.questions(f); n != 1 {
 		t.Fatalf("E3: %d questions, want 1", n)
 	}
-	if _, err := p.do(command.Trusted{Actor: mainAgent.Actor, Level: mainAgent.Level}, "decision.answer", map[string]any{"id": f, "choice": "yes"}); exitOf(err) != domain.ExitWebOnly {
+	if _, err := p.do(mainAgent, "decision.answer", map[string]any{"id": f, "choice": "yes"}); exitOf(err) != domain.ExitWebOnly {
 		t.Fatalf("E3: an Agent answered the merge question: %v", err)
 	}
 
@@ -287,6 +286,10 @@ func (p *prEnv) checkViolation(flow, subject string) {
 	}
 	if got := p.pushed(flow); len(got) != 1 || got[0] != handBackQuestion(domain.AskFlowViolation, nil) {
 		p.t.Fatalf("live pushes: %q", got)
+	}
+	// flow_violation is a red line (Decision 159): even an Agent with "Decide for me" open gets 20.
+	if _, err := p.do(mainAgent, "decision.answer", map[string]any{"id": flow, "choice": "accept"}); exitOf(err) != domain.ExitWebOnly {
+		p.t.Fatalf("an Agent with decide answered a violation: %v", err)
 	}
 }
 

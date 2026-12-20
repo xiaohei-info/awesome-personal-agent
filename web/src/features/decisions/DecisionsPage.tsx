@@ -199,7 +199,6 @@ export function QuestionCard({ item, focused, onFocus, rejection, onAnswer, inIt
       {isPlanChange && (
         <div className="panel stack" aria-label={t.planChangeOps}>
           <div className="actions">
-            <span className="badge warn">{t.onlyYou}</span>
             {ask.params?.base_rev && ask.params?.rev && (
               <span className="sub">{t.planChangeRev(ask.params.base_rev, ask.params.rev)}</span>
             )}

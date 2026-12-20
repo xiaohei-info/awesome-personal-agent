@@ -72,9 +72,9 @@ func TestFlowDecisionAnswer(t *testing.T) {
 
 	// 2026-11-20 改写（裁决 2：二档全开含回答问题）：档位放开的 Agent 替本人回答，记成 Agent 自己做的，可在 Agent 改动里按次撤回。
 	k.step("ACT-DEC-03 档位放开的 Agent 代答，可见且可按次撤回", func(t *testing.T) {
-		// Agent 带本人定的类别提的问题只限本人回答（§14.3）：档位放开的 Agent 也是 20（person_only）。
+		// Agent 带红线类别提的问题只限本人回答（§14.3，决定 159）：档位放开的 Agent 也是 20（person_only）。
 		person := workItem("dec-3p")
-		k.expect("ask", k.Apa(k.WRK, "", "ask", person, "--class", "owner.tradeoff", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B"), 0)
+		k.expect("ask", k.Apa(k.WRK, "", "ask", person, "--class", "spend", "--question", "选哪个方案", "--option", "A=方案A", "--option", "B=方案B"), 0)
 		if r := k.Apa(k.DEL, "", "decide", person, "--option", "B"); r.Code != 20 || !strings.Contains(r.Stdout+r.Stderr, "person_only") {
 			t.Errorf("只限本人回答的问题被 Agent 答了: %d %s%s", r.Code, r.Stdout, r.Stderr)
 		}

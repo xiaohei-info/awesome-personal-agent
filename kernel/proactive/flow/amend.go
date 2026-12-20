@@ -21,8 +21,8 @@ import (
 // Plan revisions (N1, §7.3): a materialized plan changes only by appending and abandoning, in batches checked whole.
 // add_unit, add_dep, abandon_unit and hold_unit are the only ops; done units never change. A batch made only of fixes
 // (fix units for open blocking findings, and dependencies from them to parked units) applies at once; a batch that
-// changes the flow's scope applies at once when the owner submits it, otherwise it becomes the person-only question
-// flow_plan_change and applies only when the owner answers apply (Q2 = B). Revisions never read the autonomy policy
+// changes the flow's scope applies at once when the owner submits it, otherwise it becomes the question flow_plan_change
+// and applies only when it is answered apply, by the owner or an Agent with "Decide for me" (Q2 = B, Decision 159). Revisions never read the autonomy policy
 // and are never recorded as decided for the owner.
 
 // Plan revision ops and add_unit purposes.

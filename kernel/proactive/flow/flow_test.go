@@ -578,12 +578,33 @@ func TestReportChecks(t *testing.T) {
 	if e.item(t1).Phase != domain.PhaseOpen {
 		t.Fatal("an invalid result closed the turn")
 	}
-	if _, err := e.do(mainAgent, "flow.resume", map[string]any{"id": f}); exitOf(err) == 0 {
-		t.Fatal("an agent resumed a flow")
+}
+
+// flow.resume and flow.budget are "Decide for me" (Decision 159): an Agent without it gets 23; one with it resumes a
+// held flow and grants turns on the owner's behalf.
+func TestResumeAndBudgetFollowDecideCard(t *testing.T) {
+	e := setup(t)
+	f := e.newItem("x")
+	e.startFlow(f, nil)
+	e.sync()
+	e.must(mainAgent, "flow.pause", map[string]any{"id": f})
+	e.sync()
+	for _, c := range []struct {
+		cmd string
+		in  map[string]any
+	}{{"flow.resume", map[string]any{"id": f}}, {"flow.budget", map[string]any{"id": f, "add_turns": 2}}} {
+		if _, err := e.do(stranger, c.cmd, c.in); exitOf(err) != domain.ExitTierClosed {
+			t.Fatalf("%s by an Agent without decide: %v", c.cmd, err)
+		}
+		e.must(mainAgent, c.cmd, c.in)
+	}
+	e.sync()
+	if sp := e.spec(f); sp.State.GrantedTurns != 2 || sp.State.Wait != nil && sp.State.Wait.Kind == WaitHold {
+		t.Fatalf("resumed with 2 more turns: %+v", sp.State)
 	}
 }
 
-// A wake turn that ends without a result gets one supplementary turn, then the flow is handed back (person-only).
+// A wake turn that ends without a result gets one supplementary turn, then the flow is handed back.
 func TestTurnEndedSupplementThenHandBack(t *testing.T) {
 	e := setup(t)
 	f := e.newItem("x")
@@ -605,10 +626,14 @@ func TestTurnEndedSupplementThenHandBack(t *testing.T) {
 	if it.Phase != domain.PhaseNeedsInput || it.Ask == nil || it.Ask.Code != domain.AskFlowNoReport {
 		t.Fatalf("not handed back: %s %+v", it.Phase, it.Ask)
 	}
-	if _, err := e.do(command.Trusted{Actor: mainAgent.Actor, Level: authz.LevelDelegate}, "decision.answer", map[string]any{"id": f, "choice": "retry"}); exitOf(err) != domain.ExitWebOnly {
-		t.Fatalf("an agent answered a hand-back: %v", err)
+	// Not a red line (Decision 159): an Agent without "Decide for me" gets 23; one with it answers on the owner's behalf.
+	if _, err := e.do(stranger, "decision.answer", map[string]any{"id": f, "choice": "retry"}); exitOf(err) != domain.ExitTierClosed {
+		t.Fatalf("an agent without decide answered a hand-back: %v", err)
 	}
-	e.must(ownerID, "decision.answer", map[string]any{"id": f, "choice": "retry"})
+	e.must(mainAgent, "decision.answer", map[string]any{"id": f, "choice": "retry"})
+	if r := e.item(f).Ask.Resolution; r == nil || r.ResolvedVia != "agent" {
+		t.Fatalf("answered by the Agent: %+v", r)
+	}
 	e.sync()
 	if e.item(f).Phase != domain.PhaseOpen || e.spec(f).State.Gen != 2 {
 		t.Fatalf("answer did not resume: %s gen %d", e.item(f).Phase, e.spec(f).State.Gen)

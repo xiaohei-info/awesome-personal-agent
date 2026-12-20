@@ -3,7 +3,8 @@ package domain
 // Question codes of the flow engine (Ask.Code, §6.3, §7.3, W29). The flow engine hands a flow back to the owner with
 // one of the first eight; flow_plan_change asks whether to apply a plan revision that changes a flow's scope (params
 // rev, base_rev, by, ops, delta_blob; options apply and decline); flow_decision is a pending decision or an effect the autonomy policy leaves to the owner
-// (params class, subject, version). All of them are person-only (Ask.PersonOnly). web/src/app/ids.ts ASK_CODE mirrors them.
+// (params class, subject, version). Only flow_violation, and a flow_decision of a red-line class, are person-only
+// (Ask.PersonOnly); the others are answered by the owner or an Agent with "Decide for me". web/src/app/ids.ts ASK_CODE mirrors them.
 const (
 	AskFlowBudgetExhausted AskCode = "flow_budget_exhausted" // params.limit (turns, again, deadline), params.step
 	AskFlowIdle            AskCode = "flow_idle"             // params.idle: turns in a row without progress
