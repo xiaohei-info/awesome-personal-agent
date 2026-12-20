@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **收窄「只限本人」红线边界与 Flow 运维权限卡放开（v0.4.5）。** `Ask.PersonOnly()` 仅保留五类高危不可逆红线（`spend`、`delete_data`、`send_as_owner`、`merge_external`、`flow_violation`）锁死本人网页确认；其余决策类（含 `owner.scope`、`owner.tradeoff` 等）、Flow 纯运维退回、`flow_plan_change` 以及 `flow.resume` / `flow.budget` 全部改走权限卡「替我拍板」（持卡 Agent 可代答/续预算/恢复流程并支持按次撤回，未开卡返回退出码 23）；前端同步移除 `flow_plan_change` 的硬编码「只有你能做」徽章。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.5 一节。
+
 - **Flow 2.0 大规模多单元并发与跨机零密钥全链路加固（v0.4.4）。** 自动从默认分支创建缺失的集成分支并支持并发竞争重试；加固 `paseo-apa` 与 `apa-verify` 的按仓加锁、脏工作区保护、干净复用与空闲清理；修复跨环节指纹误关导致的返工假不收敛；跨机自动随行同步完整单元/义务/历史阻塞与非涉密校验上下文，支持 `{prompt_file}` 与超长提示词落盘避开 128KB 参数上限，新增零密钥离线校验命令 `apa flow validate-turn`；对齐契约与提示词、将单元评审隔离收口到单元级、`wait` 态不再计入空转、补齐悬空回合兜底与修复预算一键追加，并同步补全跨机红线与 500 单元规模单测。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.4 一节。
 
 - **Flow 2.0 评审锚点校验、补交回合拒收原因透传与跨机完整计划草稿（v0.4.3）。** 普通评审问题现可独立附带 1–10 条单行 `anchors` 定位而不再要求填 `upstream`；上一回合结果被内核拒收或缺失时，补交回合的回合说明会自动携带具体拒收原因方便对症修正；跨机评审超长计划草稿（超过回合说明篇幅）时，完整计划 JSON 会随行写入 `materials/plan-draft.json` 并在提示词中给出路径，避免漏审截断单元。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.3 一节。
