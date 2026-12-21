@@ -2,6 +2,16 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.6
+
+Compared with 0.4.5:
+
+### Changes
+
+- **Entrypoint-derived obligations and placeholder-debt gate `stubs_clear` (`kernel/proactive/flow`, `kernel/packs`, `packs/flow`)**: findings can be marked as stubs and flow state tracks the latest report of each placeholder debt; the `stubs_clear` gate sums the flow and its finished units and returns an incremental turn while any stub is open (fix units cite `stub:<id>` in `fix_of` without owner confirmation, also via `flow.amend`). `flow.report` validates stub finding shape and caps them at 32 per flow. Acceptance/design docs and reports accept optional `entrypoints`; plan review and final acceptance derive `entrypoint:<id>` obligations plus static `runtime:entrypoints` and `runtime:stubs` obligations; final acceptance and merge pass `stubs_clear`, and `change-delivery`, `design-plan`, `doc-plan` and `plan-units` require it so `done` cannot bypass the gate. Reviewers and final acceptance record unregistered placeholders as ordinary evidenced open blockers; only implementers register stubs. Flows already running keep their pinned playbook graph.
+- **Two standard clauses in the rendered project norms (`kernel/agentsmd`)**: no unwired placeholders, and a real end-to-end assembly smoke command must be provided.
+- **Cross-host test fixture race fix (`kernel/proactive/flow`)**: the start gate of the cross-host tests now uses the scheduler quota, so a turn handed to another executor inside the pool is no longer finished early.
+
 ## 0.4.5
 
 Compared with 0.4.4:
