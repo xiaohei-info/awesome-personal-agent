@@ -231,3 +231,25 @@ func TestAcceptanceReportCoversEntrypoints(t *testing.T) {
 		}
 	}
 }
+
+// flow.amend takes the same fixable set as the engine (openFixable): while the flow is at its units step, a fix unit
+// whose fix_of names an open stub debt of a done unit (stub:<id>) applies at once.
+func TestAmendFixesStubDebt(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders")
+	e.startPlaybook(y, "plan-units")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "api"}, {ID: "u2", Title: "ui", Deps: []string{"u1"}}})})
+	u1 := e.unit(y, "u1").Item
+	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange, Findings: []Finding{stub("wire", "open")}})
+	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u1, "review", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
+	if st := e.spec(y).State; st.Step != "units" {
+		t.Fatalf("the flow left its units step: %s", st.Step)
+	}
+	e.must(mainAgent, "flow.amend", map[string]any{"id": y, "base_rev": 1, "reason": "wire the api", "ops": []any{map[string]any{"op": OpAddUnit,
+		"contract": testContract, "id": "wire", "title": "wire the api", "deps": []string{"u1"}, "purpose": PurposeFix, "fix_of": []string{FixOfStubPrefix + "wire"}}}})
+	if sp := e.spec(y); sp.State.Plan.Rev != 2 || sp.State.Plan.Change != nil || e.unit(y, "wire").Item == "" {
+		t.Fatalf("the stub fix unit did not apply at once: %+v", sp.State.Plan)
+	}
+}

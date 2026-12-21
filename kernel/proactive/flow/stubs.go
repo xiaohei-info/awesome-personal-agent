@@ -28,9 +28,14 @@ func (d *decider) recordStubs(res *Result) {
 }
 
 // openStubs are the stub debts open at their latest report across the flow, its done units and res (a turn just
-// reported, not yet recorded), each id with where it was last reported open (a unit id, "" for the flow itself). At
-// the same instant an open report wins.
+// reported, not yet recorded), each id with where it was last reported open (a unit id, "" for the flow itself).
 func (d *decider) openStubs(res *Result) map[string]string {
+	return openStubsOf(d.st().Stubs, d.units(), res, d.in.Now.UnixMilli())
+}
+
+// openStubsOf is openStubs over the flow's own stub debts, its units and res reported at now (unix milliseconds). At the
+// same instant an open report wins.
+func openStubsOf(flow map[string]StubDebt, units []UnitFact, res *Result, now int64) map[string]string {
 	type latest struct {
 		StubDebt
 		where string
@@ -43,8 +48,8 @@ func (d *decider) openStubs(res *Result) map[string]string {
 			}
 		}
 	}
-	put("", d.st().Stubs)
-	for _, u := range d.units() {
+	put("", flow)
+	for _, u := range units {
 		if u.State == UnitDone {
 			put(u.ID, u.Stubs)
 		}
@@ -52,7 +57,7 @@ func (d *decider) openStubs(res *Result) map[string]string {
 	if res != nil {
 		for _, f := range res.Findings {
 			if f.Stub {
-				put("", map[string]StubDebt{f.ID: {Open: f.Status != "fixed", At: d.in.Now.UnixMilli()}})
+				put("", map[string]StubDebt{f.ID: {Open: f.Status != "fixed", At: now}})
 			}
 		}
 	}

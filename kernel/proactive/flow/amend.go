@@ -297,16 +297,19 @@ func opsSummary(ops []PlanOp) string {
 
 // ---- the flow engine's side (pure) ----
 
-// openFindings are the flow's open blocking findings (fingerprint keys <step>/<finding id>) and its open stub debts
-// (stub:<id>): what a fix unit may fix.
-func (d *decider) openFindings() map[string]bool {
+// openFindings are what a fix unit of the flow may fix (openFixable).
+func (d *decider) openFindings() map[string]bool { return openFixable(d.st(), d.units()) }
+
+// openFixable are the flow's open blocking findings (fingerprint keys <step>/<finding id>) and the open stub debts of
+// the flow and its done units (stub:<id>): what a fix unit may name in fix_of, for the engine and flow.amend alike.
+func openFixable(st *State, units []UnitFact) map[string]bool {
 	out := map[string]bool{}
-	for k, f := range d.st().Fingerprints {
+	for k, f := range st.Fingerprints {
 		if f.Open {
 			out[k] = true
 		}
 	}
-	for id := range d.openStubs(nil) {
+	for id := range openStubsOf(st.Stubs, units, nil, 0) {
 		out[FixOfStubPrefix+id] = true
 	}
 	return out
@@ -722,12 +725,7 @@ func (s *Service) amend() command.Spec {
 		if err != nil {
 			return p, err
 		}
-		open := map[string]bool{}
-		for k, f := range sp.State.Fingerprints {
-			if f.Open {
-				open[k] = true
-			}
-		}
+		open := openFixable(&sp.State, units)
 		after, bad, scope := checkDelta(v.Ops, units, p.repos, open, rules)
 		if len(bad) > 0 {
 			return p, amendRefused(ReasonAmendInvalid, "the revision does not hold: "+strings.Join(bad[:min(len(bad), 10)], "; "), "fix the ops and submit the whole batch again")
