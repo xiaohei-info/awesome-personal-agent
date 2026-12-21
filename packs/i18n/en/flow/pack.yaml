@@ -160,7 +160,7 @@ playbooks:
       implementer: {default_runner: task}
       reviewer: {default_runner: task}
     budget: {max_turns: 20, max_again: 3, max_idle: 2}
-    requires: [has_verification]
+    requires: [has_verification, stubs_clear]
     steps:
       - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_verification, has_assumptions, has_rollback, stubs_clear], on: {advance: classify}}
       - {id: classify, gate: small_change, on: {pass: merge, fail: review}}
@@ -175,6 +175,7 @@ playbooks:
       acceptor: {default_runner: task, distinct_from: [planner, implementer]}
       integrator: {default_runner: task}
     budget: {max_turns: 100, max_again: 10, max_idle: 6, max_parallel: 4}
+    requires: [stubs_clear]
     steps:
       - {id: design, role: planner, brief: design, produces: [design_doc], pass: ["artifact_valid:design_doc"]}
       - id: design_review
@@ -240,6 +241,7 @@ playbooks:
       acceptor: {default_runner: task, distinct_from: [planner, implementer]}
       integrator: {default_runner: task}
     budget: {max_turns: 100, max_again: 10, max_idle: 6, max_parallel: 4}
+    requires: [stubs_clear]
     steps:
       - {id: intake, role: planner, brief: design-intake, focus_materials: [design_source], produces: [design_doc], pass: ["artifact_valid:design_doc"]}
       - {id: acceptance, role: planner, brief: acceptance, produces: [acceptance_doc], focus_materials: [design_doc, design_source], pass: ["artifact_valid:acceptance_doc"]}
@@ -276,6 +278,7 @@ playbooks:
       acceptor: {default_runner: task, distinct_from: [planner, implementer]}
       integrator: {default_runner: task}
     budget: {max_turns: 40, max_again: 5, max_idle: 6, max_parallel: 3}
+    requires: [stubs_clear]
     steps:
       - {id: plan, role: planner, brief: plan, pass: [plan_ready]}
       - {id: units, expand: {unit: unit-delivery, contract: unit_contract, max_parallel: 3}, on: {again: increment, advance: accept}}

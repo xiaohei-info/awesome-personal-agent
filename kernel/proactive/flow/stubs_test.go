@@ -253,3 +253,15 @@ func TestAmendFixesStubDebt(t *testing.T) {
 		t.Fatalf("the stub fix unit did not apply at once: %+v", sp.State.Plan)
 	}
 }
+
+// change-delivery has no integration branch, so done ends it at once: the flow's requires carry stubs_clear, and a done
+// with an open stub debt is reworked like a failed pass gate instead of ending the flow.
+func TestStubDebtBlocksDone(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders")
+	e.startPlaybook(y, "change-delivery")
+	e.play(y, "implement", Result{Conclusion: ResDone, Change: smallChange, Verification: "ok", Findings: []Finding{stub("wire", "open")}})
+	if tn := e.current(y); e.item(y).Phase == domain.PhaseDone || tn.Step != "implement" || !strings.Contains(e.item(tn.ID).Body, FixOfStubPrefix+"wire") {
+		t.Fatalf("done with an open stub debt ended the flow: phase %s", e.item(y).Phase)
+	}
+}
