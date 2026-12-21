@@ -130,6 +130,8 @@ func (d *decider) gate(g string, res *Result) bool {
 			return res.ObligationsVerdict != nil && res.ObligationsVerdict.Met
 		}
 		return st.Obligations != nil && st.Obligations.Gen == st.Gen && st.Obligations.Met
+	case g == packs.GateStubsClear:
+		return len(d.openStubs(res)) == 0
 	case g == packs.GatePlanReady: // a reported plan was checked when taken (takePlan), before any gate
 		p := st.Plan
 		return p != nil && (p.Rev > 0 || p.Draft != nil)
@@ -333,6 +335,7 @@ func sourceChange(detail map[string]string) *Change {
 func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 	st, pb := d.st(), d.s.Graph
 	step, _, _ := pb.Step(t.Step)
+	d.recordStubs(res)
 	if res.Change != nil {
 		st.Change = res.Change
 	}
@@ -426,7 +429,7 @@ func (d *decider) pbConclude(turnID string, step packs.Step, res *Result) {
 	switch conclusion {
 	case ResAdvance:
 		if bad := d.failed(step.Pass, res); len(bad) > 0 { // a failed pass gate counts as rework, with a kernel finding
-			d.rework(step.ID, gateFindings(bad, res))
+			d.rework(step.ID, d.gateFindings(bad, res))
 			return
 		}
 		st.Gates = nil
@@ -438,7 +441,7 @@ func (d *decider) pbConclude(turnID string, step packs.Step, res *Result) {
 		d.rework(step.ID, nil)
 	case ResDone:
 		if bad := d.failed(d.s.Requires, res); len(bad) > 0 {
-			d.rework(step.ID, gateFindings(bad, res))
+			d.rework(step.ID, d.gateFindings(bad, res))
 			return
 		}
 		d.finish()
@@ -528,7 +531,7 @@ func (d *decider) checkMaterial() {
 	res := d.waitTurnResult(turnID)
 	if res == nil {
 		if bad := d.failed(step.Pass, nil); len(bad) > 0 {
-			d.rework(step.ID, gateFindings(bad, nil))
+			d.rework(step.ID, d.gateFindings(bad, nil))
 			return
 		}
 		st.Gates = nil
@@ -555,11 +558,15 @@ func (d *decider) mergeRequired() bool {
 	return d.s.Integration != "" && (d.s.Origin == OriginUnit || d.planned())
 }
 
-func gateFindings(gs []string, res *Result) []string {
+func (d *decider) gateFindings(gs []string, res *Result) []string {
 	out := make([]string, len(gs))
 	for i, g := range gs {
 		if g == packs.GateObligationsMet && res != nil && res.ObligationsVerdict != nil {
 			out[i] = formatObligationsVerdictFinding(res.ObligationsVerdict)
+			continue
+		}
+		if g == packs.GateStubsClear {
+			out[i] = stubsFinding(d.openStubs(res))
 			continue
 		}
 		out[i] = FindingGatePrefix + g

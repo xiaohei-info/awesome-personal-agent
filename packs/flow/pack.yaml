@@ -25,10 +25,12 @@ material_kinds:
               id: {type: string, maxLength: 64}
               path: {type: string}
         compat: {type: array, items: {type: string}}
+        entrypoints: {type: array, items: {type: string, maxLength: 64}}
     checks:
       - unique($.modules[])
       - unique($.contracts[])
       - unique($.registries[].id)
+      - unique($.entrypoints[])
   - name: acceptance_doc
     title: 验收文档
     write_policy: direct
@@ -63,12 +65,25 @@ material_kinds:
               id: {type: string, maxLength: 64}
               class: {type: string, enum: [action, technical, out_of_scope, deferred]}
               reason: {type: string}
+        entrypoints:
+          type: array
+          items:
+            type: object
+            required: [id, start, wiring, boundaries]
+            properties:
+              id: {type: string, maxLength: 64}
+              start: {type: string}
+              wiring: {type: array, minItems: 1, items: {type: string}}
+              boundaries: {type: array, minItems: 1, items: {type: string}}
+              smoke: {type: string}
     checks:
       - unique($.flows[].id)
       - unique($.flows[].actions[].id)
       - unique($.requirements[].id)
       - refs($.flows[].actions[].requirement_ids[], $.requirements[class=action].id)
       - covers($.requirements[class=action].id, $.flows[].actions[].requirement_ids[])
+      - unique($.entrypoints[].id)
+      - covers(design_doc:$.entrypoints[], $.entrypoints[].id)
   - name: unit_contract
     title: 单元契约
     write_policy: direct
@@ -98,9 +113,23 @@ material_kinds:
               id: {type: string}
               status: {type: string, enum: [pass, fail]}
               evidence: {type: string}
+        entrypoints:
+          type: array
+          items:
+            type: object
+            required: [id, status, start, doubles, evidence]
+            properties:
+              id: {type: string}
+              status: {type: string, enum: [pass, fail]}
+              start: {type: string}
+              doubles: {type: array, items: {type: string}}
+              evidence: {type: string}
     checks:
       - refs($.flows[].id, acceptance_doc:$.flows[].id)
       - covers(acceptance_doc:$.flows[].id, $.flows[].id)
+      - unique($.entrypoints[].id)
+      - refs($.entrypoints[].id, acceptance_doc:$.entrypoints[].id)
+      - covers(acceptance_doc:$.entrypoints[].id, $.entrypoints[].id)
 automation_presets:
   - id: verify-ci
     title: 托管仓：CI 核验与确定性合并
@@ -131,13 +160,13 @@ playbooks:
       implementer: {default_runner: task}
       reviewer: {default_runner: task}
     budget: {max_turns: 20, max_again: 3, max_idle: 2}
-    requires: [has_verification]
+    requires: [has_verification, stubs_clear]
     steps:
-      - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_verification, has_assumptions, has_rollback], on: {advance: classify}}
+      - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_verification, has_assumptions, has_rollback, stubs_clear], on: {advance: classify}}
       - {id: classify, gate: small_change, on: {pass: merge, fail: review}}
-      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], pass: [findings_clear], on: {advance: merge, again: fix}}
+      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], pass: [findings_clear, stubs_clear], on: {advance: merge, again: fix}}
       - {id: fix, role: implementer, brief: fix, on: {advance: review}}
-      - {id: merge, role: implementer, brief: merge, effects: [merge_own], on: {advance: train}}
+      - {id: merge, role: implementer, brief: merge, effects: [merge_own], pass: [stubs_clear], on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: design-plan
     roles:
@@ -146,6 +175,7 @@ playbooks:
       acceptor: {default_runner: task, distinct_from: [planner, implementer]}
       integrator: {default_runner: task}
     budget: {max_turns: 100, max_again: 10, max_idle: 6, max_parallel: 4}
+    requires: [stubs_clear]
     steps:
       - {id: design, role: planner, brief: design, produces: [design_doc], pass: ["artifact_valid:design_doc"]}
       - id: design_review
@@ -153,13 +183,13 @@ playbooks:
         brief: design-review
         focus_materials: [design_doc]
         obligations:
-          static: &six
-            - {id: "dimension:authority", text: 权威输入与来源引用：结论都能追到权威来源，引用准确}
-            - {id: "dimension:structure", text: 结构、schema、依赖与完整性：结构自洽，依赖无缺口，没有遗漏的部分}
-            - {id: "dimension:execution", text: 可执行的命令与失败即停的验证：验证可以照做，失败时会停下而不是放过}
-            - {id: "dimension:ownership", text: 归属、边界与唯一写入路径：每类数据只有一个写入方，模块边界清楚}
-            - {id: "dimension:evidence", text: 产物来历与证据可追溯：每个产物与结论都能追到证据}
-            - {id: "dimension:regression", text: 先前阻塞问题的回归与改动范围复核：旧的阻塞问题没有复发，改动范围之外没有被波及}
+          static:
+            - &authority {id: "dimension:authority", text: 权威输入与来源引用：结论都能追到权威来源，引用准确}
+            - &structure {id: "dimension:structure", text: 结构、schema、依赖与完整性：结构自洽，依赖无缺口，没有遗漏的部分}
+            - &execution {id: "dimension:execution", text: 可执行的命令与失败即停的验证：验证可以照做，失败时会停下而不是放过}
+            - &ownership {id: "dimension:ownership", text: 归属、边界与唯一写入路径：每类数据只有一个写入方，模块边界清楚}
+            - &evidence {id: "dimension:evidence", text: 产物来历与证据可追溯：每个产物与结论都能追到证据}
+            - &regression {id: "dimension:regression", text: 先前阻塞问题的回归与改动范围复核：旧的阻塞问题没有复发，改动范围之外没有被波及}
         pass: [obligations_met, findings_clear]
         on: {again: design}
       - {id: acceptance, role: planner, brief: acceptance, produces: [acceptance_doc], focus_materials: [design_doc], pass: ["artifact_valid:acceptance_doc"]}
@@ -168,7 +198,10 @@ playbooks:
         role: plan_reviewer
         brief: plan-review
         focus_materials: [design_doc, acceptance_doc]
-        obligations: {static: *six, each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
+        obligations:
+          static: [*authority, *structure, *execution, *ownership, *evidence, *regression,
+            &entrypoints {id: "runtime:entrypoints", text: 运行入口：改动的每个真实运行入口（服务进程、CLI、前端页面等）都在 acceptance_doc 的 entrypoints 里声明，并由一个组装单元以 entrypoint 认领；改动没有运行入口时答 na 并写明理由}]
+          each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
         pass: [obligations_met, findings_clear, plan_ready]
         on: {again: decompose}
       - {id: confirm, role: planner, brief: confirm, focus_materials: [design_doc, acceptance_doc], on: {again: decompose}}
@@ -185,17 +218,21 @@ playbooks:
             - refs(plan:$.units[].claims[kind=requirement].id, acceptance_doc:$.requirements[class=technical].id)
             - covers(acceptance_doc:$.requirements[class=technical].id, plan:$.units[].claims[kind=requirement].id)
             - refs(plan:$.units[].claims[kind=registry].id, design_doc:$.registries[].id)
+            - refs(plan:$.units[].claims[kind=entrypoint].id, acceptance_doc:$.entrypoints[].id)
+            - covers(acceptance_doc:$.entrypoints[].id, plan:$.units[].claims[kind=entrypoint].id)
         on: {again: increment, advance: final_accept}
       - id: final_accept
         role: acceptor
         brief: final-accept
         produces: [acceptance_report]
         focus_materials: [acceptance_doc]
-        obligations: {each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
-        pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear]
+        obligations:
+          static: [&stubs {id: "runtime:stubs", text: 占位债：生产主路径上没有未登记为占位债的占位或未接线实现（评审与终验发现的记为带证据的 open blocker 打回，不标 stub）}]
+          each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
+        pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear, stubs_clear]
         on: {advance: merge, again: increment}
       - {id: increment, role: planner, brief: increment, focus_materials: [acceptance_doc, acceptance_report], on: {advance: units}}
-      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
+      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification, stubs_clear], on: {advance: train, again: increment}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: doc-plan
     roles:
@@ -204,6 +241,7 @@ playbooks:
       acceptor: {default_runner: task, distinct_from: [planner, implementer]}
       integrator: {default_runner: task}
     budget: {max_turns: 100, max_again: 10, max_idle: 6, max_parallel: 4}
+    requires: [stubs_clear]
     steps:
       - {id: intake, role: planner, brief: design-intake, focus_materials: [design_source], produces: [design_doc], pass: ["artifact_valid:design_doc"]}
       - {id: acceptance, role: planner, brief: acceptance, produces: [acceptance_doc], focus_materials: [design_doc, design_source], pass: ["artifact_valid:acceptance_doc"]}
@@ -212,7 +250,9 @@ playbooks:
         role: plan_reviewer
         brief: plan-review
         focus_materials: [design_doc, acceptance_doc]
-        obligations: {static: *six, each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
+        obligations:
+          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *entrypoints]
+          each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
         pass: [obligations_met, findings_clear, plan_ready]
         on: {again: decompose}
       - {id: confirm, role: planner, brief: confirm, focus_materials: [design_doc, acceptance_doc], on: {again: decompose}}
@@ -224,11 +264,13 @@ playbooks:
         brief: final-accept
         produces: [acceptance_report]
         focus_materials: [acceptance_doc]
-        obligations: {each: [{path: "acceptance_doc:$.flows[].id", as: flow}]}
-        pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear]
+        obligations:
+          static: [*stubs]
+          each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
+        pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear, stubs_clear]
         on: {advance: merge, again: increment}
       - {id: increment, role: planner, brief: increment, focus_materials: [acceptance_doc, acceptance_report], on: {advance: units}}
-      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
+      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification, stubs_clear], on: {advance: train, again: increment}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: plan-units
     roles:
@@ -236,12 +278,13 @@ playbooks:
       acceptor: {default_runner: task, distinct_from: [planner, implementer]}
       integrator: {default_runner: task}
     budget: {max_turns: 40, max_again: 5, max_idle: 6, max_parallel: 3}
+    requires: [stubs_clear]
     steps:
       - {id: plan, role: planner, brief: plan, pass: [plan_ready]}
       - {id: units, expand: {unit: unit-delivery, contract: unit_contract, max_parallel: 3}, on: {again: increment, advance: accept}}
-      - {id: accept, role: acceptor, brief: accept, pass: [has_verification], on: {advance: merge, again: increment}}
+      - {id: accept, role: acceptor, brief: accept, pass: [has_verification, stubs_clear], on: {advance: merge, again: increment}}
       - {id: increment, role: planner, brief: increment, on: {advance: units}}
-      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification], on: {advance: train, again: increment}}
+      - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification, stubs_clear], on: {advance: train, again: increment}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: unit-delivery
     roles:
@@ -263,7 +306,9 @@ playbooks:
         role: reviewer
         brief: review
         focus_materials: [review_focus]
-        obligations: {static: *six, each: [{path: "unit:$.claims[kind=flow].id", as: acceptance}]}
+        obligations:
+          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *stubs]
+          each: [{path: "unit:$.claims[kind=flow].id", as: acceptance}]
         pass: [obligations_met, findings_clear]
         on: {again: fix}
       - {id: integrate, role: integrator, brief: integrate, effects: [push_branch], pass: [has_verification], on: {advance: done, again: fix}}

@@ -112,6 +112,25 @@ const (
 	MaxHandles             = 50
 )
 
+// Stub debt bounds (§7.3): the stub debts one flow keeps (a report past it is refused, so none goes unrecorded) and
+// the bytes of a stub debt's id.
+const (
+	MaxStubs       = 32
+	MaxStubIDBytes = 64
+)
+
+// FixOfStubPrefix marks a fix unit's fix_of entry that wires an open stub debt (stub:<id>) instead of a blocking
+// finding or a parked upstream defect.
+const FixOfStubPrefix = "stub:"
+
+// StubDebt is the latest report of one stub debt in a flow (§7.3): a temporary placeholder or unwired implementation
+// on a production path, reported as a finding with stub: true. It stays open until a turn reports it fixed; At (unix
+// milliseconds) orders the reports of the flow and its units.
+type StubDebt struct {
+	Open bool  `json:"open,omitempty"`
+	At   int64 `json:"at"`
+}
+
 // Budget is spec.flow.budget. Zero MaxIdle never hands back on idle turns (coordinator flows with a cadence only).
 type Budget struct {
 	MaxTurns       int        `json:"max_turns"`
@@ -258,6 +277,9 @@ type State struct {
 	// Obligations is the latest obligation verdict of the current generation (N3, §7.3), used when obligations_met
 	// is evaluated on a gate step; a new generation keeps a met verdict (restamped) and drops an unmet one.
 	Obligations *ObligationsState `json:"obligations,omitempty"`
+	// Stubs are the stub debts this flow's turns reported, by finding id (§7.3): the gate stubs_clear reads them with
+	// those of the flow's done units. A new generation keeps them: the code they mark is still there.
+	Stubs map[string]StubDebt `json:"stubs,omitempty"`
 }
 
 // ObligationsState records the latest turn with obligations in the current generation (N3, §7.3).
@@ -633,6 +655,10 @@ type Finding struct {
 	// 1 to 10 Anchors as location references while keeping its finding id.
 	Upstream string   `json:"upstream,omitempty"`
 	Anchors  []string `json:"anchors,omitempty"`
+	// Stub marks a stub debt (§7.3): a temporary placeholder or unwired implementation left on a production path, with
+	// 1 to 10 Anchors. Open until a turn of the flow or of a unit that gets done reports the same id fixed; the gate
+	// stubs_clear refuses the final acceptance and the merge while one is open.
+	Stub bool `json:"stub,omitempty"`
 }
 
 // Change is what a turn changed.
@@ -973,6 +999,8 @@ type UnitFact struct {
 	// Report and Defects: the report a parked unit is parked on and the defects it named (G2).
 	Report  string
 	Defects []UnitDefect
+	// Stubs are the stub debts the unit's subflow recorded (its state.stubs).
+	Stubs map[string]StubDebt
 }
 
 // TurnFact is the current turn item.

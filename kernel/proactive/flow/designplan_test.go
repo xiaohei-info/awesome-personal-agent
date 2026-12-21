@@ -56,9 +56,9 @@ func TestDesignPlanPlaybook(t *testing.T) {
 	}
 	hasPlan("plan_review", e.item(e.current(y).ID).Body)
 	pr := e.play(y, "plan_review", Result{Conclusion: ResAdvance})
-	e.view(func(tx *store.Tx) error { // the six dimensions, then one obligation per acceptance flow
+	e.view(func(tx *store.Tx) error { // the six dimensions and runtime:entrypoints, then one obligation per acceptance flow
 		v, err := e.f.TurnObligations(tx, pr.ID)
-		if n := len(v.Obligations); err == nil && (n != 7 || v.Obligations[6].ID != "flow:place" || v.Verdict == nil || !v.Verdict.Met) {
+		if n := len(v.Obligations); err == nil && (n != 8 || v.Obligations[6].ID != "runtime:entrypoints" || v.Obligations[7].ID != "flow:place" || v.Verdict == nil || !v.Verdict.Met) {
 			t.Fatalf("plan review obligations %+v verdict %+v", v.Obligations, v.Verdict)
 		}
 		return err

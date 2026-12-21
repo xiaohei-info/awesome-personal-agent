@@ -76,7 +76,8 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 			Flow *struct {
 				Driver string `json:"driver"`
 				State  struct {
-					Wait *WaitState `json:"wait"`
+					Wait  *WaitState          `json:"wait"`
+					Stubs map[string]StubDebt `json:"stubs"`
 				} `json:"state"`
 			} `json:"flow"`
 		}
@@ -106,6 +107,9 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 		u := UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
 			Weight: spec.Weight, Repo: spec.Repo, Inputs: spec.Inputs, Outputs: spec.Outputs, Scope: spec.Scope, Claims: spec.Claims, FixOf: spec.FixOf,
 			Satisfies: spec.Satisfies, FixFor: spec.FixFor}
+		if w.Flow != nil {
+			u.Stubs = w.Flow.State.Stubs
+		}
 		if wait != nil {
 			u.Report, u.Defects = wait.Report, wait.Defects
 		}
