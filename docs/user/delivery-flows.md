@@ -87,7 +87,7 @@ When a unit's review finds that the cause is in a unit it depends on, the unit i
 
 ## Runtime entry points and placeholders
 
-When a change has real runtime entry points (a service, a CLI, a web page), the acceptance document declares each with how it really starts, the production dependencies it must be wired to and the boundaries the final acceptance must cross; one unit of the plan claims it and does the wiring, the plan review checks the dependency chain is closed, and the final acceptance starts the assembled process from that entry point (running the repository's smoke command first), doubling only the outside world. A placeholder a unit has to leave for a later unit is registered as stub debt; while any is open the final acceptance and the merge do not pass, and the planner adds a unit to wire it.
+When a change has real runtime entry points (a service, a CLI, a web page), the acceptance document declares each with how it really starts, the production dependencies it must be wired to and the boundaries the final acceptance must cross; one unit of the plan claims it and does the wiring, the plan review checks the dependency chain is closed, and the final acceptance starts the assembled process from that entry point (running the repository's smoke command first), doubling only the outside world. A placeholder a unit has to leave for a later unit is registered as stub debt; while any is open the final acceptance and the merge do not pass, and the planner adds a unit to wire it. A placeholder a review or the final acceptance finds unregistered is sent back as an ordinary blocking finding.
 
 ## Quotas and rate limits
 

@@ -227,7 +227,7 @@ playbooks:
         produces: [acceptance_report]
         focus_materials: [acceptance_doc]
         obligations:
-          static: [&stubs {id: "runtime:stubs", text: 占位债：生产主路径上没有未登记的占位或未接线实现（发现即作为 stub 发现登记）}]
+          static: [&stubs {id: "runtime:stubs", text: 占位债：生产主路径上没有未登记为占位债的占位或未接线实现（评审与终验发现的记为带证据的 open blocker 打回，不标 stub）}]
           each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
         pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear, stubs_clear]
         on: {advance: merge, again: increment}

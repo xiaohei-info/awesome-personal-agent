@@ -265,3 +265,46 @@ func TestStubDebtBlocksDone(t *testing.T) {
 		t.Fatalf("done with an open stub debt ended the flow: phase %s", e.item(y).Phase)
 	}
 }
+
+// An unregistered placeholder a reviewer or the final acceptance finds is a plain open blocker (no stub: true): the unit
+// review sends the unit to fix and passes once it is fixed; the final acceptance goes to the increment turn, whose fix
+// unit names the finding (final_accept/<id>), and passes once the placeholder is wired.
+func TestUnregisteredPlaceholderIsBlocker(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner"},
+		"role_executor": map[string]string{"planner": "planner", "plan_reviewer": "rev", "acceptor": "ops", "implementer": "impl",
+			"verifier": "rev", "reviewer": "rev", "integrator": "ops"}})
+	y := e.projectItem(proj, "orders v3")
+	e.startPlaybook(y, "design-plan")
+	e.play(y, "design", Result{Conclusion: ResAdvance, Artifacts: []Artifact{{Kind: "design_doc", Content: "---\nproblem: p\nnon_goals: []\nmodules: [orders]\ncontracts: []\nregistries: []\ncompat: []\n---\n# Design\n"}}})
+	e.play(y, "design_review", Result{Conclusion: ResAdvance})
+	e.play(y, "acceptance", Result{Conclusion: ResAdvance, Artifacts: []Artifact{{Kind: "acceptance_doc",
+		Content: `{"flows":[{"id":"place","actions":[{"id":"submit","kind":"step","requirement_ids":[]}]}],"requirements":[]}`}}})
+	e.play(y, "decompose", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "api", Claims: []Claim{{Kind: "flow", ID: "place"}}, Contract: testContract}})})
+	e.play(y, "plan_review", Result{Conclusion: ResAdvance})
+	e.play(y, "confirm", Result{Conclusion: ResAdvance})
+
+	placeholder := func(status string) Finding {
+		return Finding{ID: "hardcoded-store", Severity: "blocker", Status: status, Evidence: "main.go wires a fixed in-memory store"}
+	}
+	u1 := e.unit(y, "u1").Item
+	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u1, "review", Result{Conclusion: ResAgain, Findings: []Finding{placeholder("open")}})
+	e.play(u1, "fix", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u1, "review", Result{Conclusion: ResAdvance, Findings: []Finding{placeholder("fixed")}})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
+
+	report := `{"flows":[{"id":"place","status":"pass","evidence":"placed an order"}]}`
+	e.play(y, "final_accept", Result{Conclusion: ResAgain, Findings: []Finding{placeholder("open")}})
+	e.play(y, "increment", Result{Conclusion: ResAdvance, PlanDelta: &PlanDelta{BaseRev: 1, Reason: "wire the store", Ops: []PlanOp{
+		{Op: OpAddUnit, PlanUnit: PlanUnit{ID: "wire", Title: "wire the store", Deps: []string{"u1"}, Contract: testContract}, Purpose: PurposeFix,
+			FixOf: []string{"final_accept/hardcoded-store"}}}}})
+	e.deliver(e.unit(y, "wire").Item)
+	e.play(y, "final_accept", Result{Conclusion: ResAdvance, Verification: "walked through", Findings: []Finding{placeholder("fixed")},
+		Artifacts: []Artifact{{Kind: "acceptance_report", Content: report}}})
+	if st := e.spec(y).State; st.Step != "merge" || len(st.Stubs) != 0 {
+		t.Fatalf("the wired flow did not pass the acceptance: step %s gates %v stubs %v\n%s", st.Step, st.Gates, st.Stubs, e.item(e.current(y).ID).Body)
+	}
+}

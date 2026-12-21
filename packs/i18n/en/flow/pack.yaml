@@ -227,7 +227,7 @@ playbooks:
         produces: [acceptance_report]
         focus_materials: [acceptance_doc]
         obligations:
-          static: [&stubs {id: "runtime:stubs", text: "Stub debt: no unregistered placeholder or unwired implementation is left on a production path (one found is registered as a stub finding)"}]
+          static: [&stubs {id: "runtime:stubs", text: "Stub debt: no placeholder or unwired implementation is left on a production path unless registered as stub debt (one a review or acceptance finds is an open blocker with evidence that sends the work back, not marked stub)"}]
           each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
         pass: ["artifact_valid:acceptance_report", obligations_met, findings_clear, stubs_clear]
         on: {advance: merge, again: increment}
