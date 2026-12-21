@@ -42,8 +42,12 @@ const headerPrefix = "<!-- apa:"
 // 模板占位符（附录 C.9），渲染时恰好各替换一次。
 var placeholders = []string{"managed_header", "global_summary", "project_sections", "design_doc_index", "fixed_guidance"}
 
-var fixedGuidance = domain.Pair{"## 协作约定\n\n设计文档随代码改，走分支与 PR；需求、纪要等项目材料经 `apa context` 查阅。",
-	"## Working agreements\n\nDesign docs change with the code, through branches and PRs; read project materials such as requirements and notes with `apa context`."}
+var fixedGuidance = domain.Pair{"## 协作约定\n\n设计文档随代码改，走分支与 PR；需求、纪要等项目材料经 `apa context` 查阅。\n\n" +
+	"- 生产主路径上不保留未接线的占位或空壳实现；暂时绕不开的，在交付流程里登记为占位债（stub），接好之前不能终验与合入。\n" +
+	"- 仓库提供一条真实组装进程冒烟命令（从真实入口启动组装好的进程，只替身外部世界），写进规范的验证方法，交 CI 与本地核验。",
+	"## Working agreements\n\nDesign docs change with the code, through branches and PRs; read project materials such as requirements and notes with `apa context`.\n\n" +
+		"- Production paths keep no unwired placeholder or empty-shell implementation; one that cannot be avoided for now is registered as stub debt in the delivery flow and blocks final acceptance and merge until it is wired.\n" +
+		"- The repository provides one real-assembly smoke command (it starts the assembled process from its real entry point, with only the outside world doubled), named in the guideline's verification method and run by CI and locally."}
 
 // Module 是本模块在存储层登记的迁移。
 //   - agentsmd_render：渲染记录，(仓库, hash) 唯一；seq 最大的是最新渲染，规范改回旧内容时旧记录重新成为最新。
