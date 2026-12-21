@@ -66,8 +66,16 @@ func setupCrossHost(t *testing.T) (*env, *live) {
 	e := setupWith(t, func(e *env) Starter {
 		var svc *background.Service
 		disp := proc.New(e.st, config.Config{MaxSubprocesses: 4, MaxShortSubprocesses: 1, RunRetryBackoff: []time.Duration{time.Millisecond}}, proc.Options{
+			Limits: func(*store.Tx) (int, int, error) {
+				if l.open.Load() {
+					return 4, 1, nil
+				}
+				return 0, 0, nil
+			},
 			CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted,
-			OnResult:  func(r proc.Result) { svc.Settle(bg, r); l.done <- r },
+			// Close the gate before settling so a failover turn queued by Settle cannot start until the next l.settle (the
+			// dispatcher also dispatches by itself when a run ends, so the gate is its quota, see Limits).
+			OnResult:  func(r proc.Result) { l.open.Store(false); svc.Settle(bg, r); l.done <- r },
 			OnStarted: func(r domain.Run) { svc.Started(r) },
 		})
 		t.Cleanup(disp.Close)
