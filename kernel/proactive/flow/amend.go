@@ -297,13 +297,17 @@ func opsSummary(ops []PlanOp) string {
 
 // ---- the flow engine's side (pure) ----
 
-// openFindings are the flow's open blocking findings (fingerprint keys <step>/<finding id>): what a fix unit may fix.
+// openFindings are the flow's open blocking findings (fingerprint keys <step>/<finding id>) and its open stub debts
+// (stub:<id>): what a fix unit may fix.
 func (d *decider) openFindings() map[string]bool {
 	out := map[string]bool{}
 	for k, f := range d.st().Fingerprints {
 		if f.Open {
 			out[k] = true
 		}
+	}
+	for id := range d.openStubs(nil) {
+		out[FixOfStubPrefix+id] = true
 	}
 	return out
 }

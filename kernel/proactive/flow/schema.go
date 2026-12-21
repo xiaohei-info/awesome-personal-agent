@@ -41,7 +41,7 @@ func resultSchema() json.RawMessage {
 		"summary":    map[string]any{"type": "string", "maxLength": MaxSummary},
 		"progress":   obj(map[string]any{"progressed": flag, "actions": strs}, "progressed"),
 		"findings": list(obj(map[string]any{"id": str, "severity": enum("blocker", "important", "nit", "design_gap"), "evidence": str,
-			"status": enum("open", "fixed", "wontfix"), "pre_existing": flag, "upstream": map[string]any{"type": "string", "maxLength": maxUnitIDBytes},
+			"status": enum("open", "fixed", "wontfix"), "pre_existing": flag, "stub": flag, "upstream": map[string]any{"type": "string", "maxLength": maxUnitIDBytes},
 			"anchors": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxAnchors, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxAnchorRunes}}},
 			"id", "severity", "status")),
 		"change": obj(map[string]any{"files": num, "additions": num, "deletions": num, "paths": strs, "affects_runtime": flag},

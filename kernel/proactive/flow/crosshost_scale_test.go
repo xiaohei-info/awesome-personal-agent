@@ -58,7 +58,7 @@ type queuedOnly struct{}
 func (queuedOnly) Dispatch(context.Context) error { return nil }
 
 // A doc-plan flow at target scale reaches final acceptance on an executor of the shipped paseo declaration on another
-// host: 2000 acceptance flows (MaxObligations obligations), a materialized plan of 500 units (MaxPlanUnits), an
+// host: 1999 acceptance flows (with runtime:stubs, MaxObligations obligations), a materialized plan of 500 units (MaxPlanUnits), an
 // acceptance_doc of more than 200 KB as the focus material. The queued command keeps every argument under 128 KB (the prompt travels by
 // --apa-prompt-file), runDir/materials holds every companion file whole, the prompt names no ledger-reading apa
 // command, and spec.flow stays within MaxSpecBytes.
@@ -117,7 +117,7 @@ func TestCrossHostTurnAtTargetScale(t *testing.T) {
 		Flows        []accFlow           `json:"flows"`
 		Requirements []map[string]string `json:"requirements"`
 	}
-	flowIDs := make([]string, MaxObligations)
+	flowIDs := make([]string, MaxObligations-1) // final_accept's static runtime:stubs takes the last obligation
 	for i := range flowIDs {
 		flowIDs[i] = fmt.Sprintf("f%04d", i)
 		acc.Flows = append(acc.Flows, accFlow{ID: flowIDs[i], Actions: []action{{ID: fmt.Sprintf("a%04d", i), Kind: "step", Reqs: []string{}}}})
@@ -241,12 +241,12 @@ func TestCrossHostTurnAtTargetScale(t *testing.T) {
 	}
 	var pu planUnitsJSON
 	read(planUnitsFileName, &pu)
-	if len(pu.Units) != MaxPlanUnits || len(pu.Units[0].Claims) != MaxObligations || !strings.Contains(pu.Units[MaxPlanUnits-1].Brief, "BRIEF-499") {
+	if len(pu.Units) != MaxPlanUnits || len(pu.Units[0].Claims) != MaxObligations-1 || !strings.Contains(pu.Units[MaxPlanUnits-1].Brief, "BRIEF-499") {
 		t.Errorf("plan-units.json: %d units, u000 with %d claims", len(pu.Units), len(pu.Units[0].Claims))
 	}
 	var od obligationsDoc
 	read(obligationsFileName, &od)
-	if od.Count != MaxObligations || len(od.Obligations) != MaxObligations || od.Truncated != 0 || od.Obligations[MaxObligations-1].ID != "flow:f1999" {
+	if od.Count != MaxObligations || len(od.Obligations) != MaxObligations || od.Truncated != 0 || od.Obligations[MaxObligations-1].ID != "flow:f1998" {
 		t.Errorf("obligations.json: count %d, %d listed, truncated %d", od.Count, len(od.Obligations), od.Truncated)
 	}
 	if b := read(priorFindingsFileName, nil); !strings.Contains(string(b), "CONFIRM-SUMMARY-TAIL") {

@@ -85,6 +85,10 @@ Revisions you submit from the Plan tab on the Web apply at once. `apa flow amend
 
 When a unit's review finds that the cause is in a unit it depends on, the unit is **parked** instead of reworked: it stops taking a parallel slot and waits. The parent flow's planner adds a fix unit for the upstream defect in its next increment turn, and the parked unit resumes once the fix is done. Fix units are counted against the fix budgets; the same defect returning after its fix is handed to you instead of fixed again.
 
+## Runtime entry points and placeholders
+
+When a change has real runtime entry points (a service, a CLI, a web page), the acceptance document declares each with how it really starts, the production dependencies it must be wired to and the boundaries the final acceptance must cross; one unit of the plan claims it and does the wiring, the plan review checks the dependency chain is closed, and the final acceptance starts the assembled process from that entry point (running the repository's smoke command first), doubling only the outside world. A placeholder a unit has to leave for a later unit is registered as stub debt; while any is open the final acceptance and the merge do not pass, and the planner adds a unit to wire it.
+
 ## Quotas and rate limits
 
 When an executor reports a quota or rate limit, the turn moves to another executor of the role's pool; when none is left, the flow waits until the reported reset time (or backs off up to 30 minutes) and tries again. After 12 hours in all it hands the flow back to you.

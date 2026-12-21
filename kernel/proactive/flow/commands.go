@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -650,6 +651,9 @@ func checkFields(r Result) []error {
 		if f.Severity == "blocker" && f.Status == "open" && !f.PreExisting && blank(f.Evidence) {
 			bad("finding " + f.ID + ": an open blocker needs evidence (where and why it breaks); without it, report the finding as important")
 		}
+		if f.Stub && (f.Upstream != "" || len(f.ID) > MaxStubIDBytes || strings.IndexFunc(f.ID, func(r rune) bool { return unicode.IsSpace(r) || isUnsafeControlRune(r) }) >= 0 || len(f.Anchors) == 0) {
+			bad(fmt.Sprintf("finding %s: a stub debt has an id of at most %d bytes without white space, 1 to 10 anchors and no upstream", f.ID, MaxStubIDBytes))
+		}
 		if f.Upstream != "" {
 			if blank(f.Upstream) || len(f.Upstream) > maxUnitIDBytes || len(f.Anchors) == 0 || len(f.Anchors) > MaxAnchors {
 				bad("finding " + f.ID + ": an upstream defect names the unit (upstream) and 1 to 10 anchors")
@@ -724,6 +728,15 @@ func checkTurnStep(tx *store.Tx, turn string, r Result) error {
 	step, _, _ := sp.Graph.Step(ts.Step)
 	if errs := checkStepResult(step.Pass, r); len(errs) > 0 {
 		return errs[0]
+	}
+	n := len(sp.State.Stubs)
+	for _, f := range r.Findings {
+		if _, known := sp.State.Stubs[f.ID]; f.Stub && !known {
+			n++
+		}
+	}
+	if n > MaxStubs { // refused rather than dropped: an unrecorded stub debt would pass stubs_clear
+		return resultInvalid(fmt.Sprintf("findings: the flow would keep %d stub debts, at most %d; wire some of them before registering more", n, MaxStubs))
 	}
 	return nil
 }

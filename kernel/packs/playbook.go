@@ -126,7 +126,8 @@ const (
 
 // Gates are the closed set of gate predicates the kernel decides (C.6a); fact_seen takes an event type after the
 // colon, and artifact_valid takes a material kind produced by a step of the playbook; plan_ready holds once the flow has
-// a checked plan draft or a materialized plan (only in a playbook with an expand step).
+// a checked plan draft or a materialized plan (only in a playbook with an expand step); stubs_clear holds when no stub
+// debt (a finding reported with stub: true and not fixed since) is open in the flow or its done units.
 const (
 	GateSmallChange     = "small_change"
 	GateFindingsClear   = "findings_clear"
@@ -135,6 +136,7 @@ const (
 	GateHasRollback     = "has_rollback"
 	GateObligationsMet  = "obligations_met"
 	GatePlanReady       = "plan_ready"
+	GateStubsClear      = "stubs_clear"
 	GateFactSeen        = "fact_seen:"
 	GateArtifactValid   = "artifact_valid:"
 )
@@ -168,7 +170,7 @@ const (
 // ValidGate reports whether g is one of the kernel's gate predicates.
 func ValidGate(g string) bool {
 	switch g {
-	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback, GateObligationsMet, GatePlanReady:
+	case GateSmallChange, GateFindingsClear, GateHasVerification, GateHasAssumptions, GateHasRollback, GateObligationsMet, GatePlanReady, GateStubsClear:
 		return true
 	}
 	if t, ok := strings.CutPrefix(g, GateFactSeen); ok {
