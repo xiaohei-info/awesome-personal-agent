@@ -2,6 +2,24 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.7
+
+Compared with 0.4.6:
+
+### Changes
+
+- **Base branch of a flow, `apa flow start --base <branch>` (`kernel/proactive/flow`, `api/flows`, `cli/flows`, `packs/flow`, `plugins/apa-verify`, `plugins/paseo`) (#768)**: a flow can run on a branch other than the repository's default one (`base` in `POST /flows`, kept as `spec.flow.base`). Work starts from it, the integration branch `apa/<flow>-integration` is created from it, and the final merge goes into it, never into the default branch; the scope and CI checks and the flow prompts follow it. The project must have exactly one repository; a branch that does not exist on the remote, or a remote that cannot be read, refuses the start (exit code 6). Such a flow does not board the release train. Without `--base` flows behave as before.
+
+### Upgrade notes
+
+- **Flows with a base branch need `apa-verify` upgraded together with the main program.** It is built and installed apart from `apa`. An older `apa-verify` refuses the turns of such a flow (`turn-input.json` `v: 2`, exit code 2) and merges nothing, so the step fails. Flows without a base branch are not affected.
+- **Rollback**: end flows that have a base branch before going back to an older version; an older binary would merge them into the default branch.
+- No ledger structure change and no migration.
+
+### Verification
+
+- Real-machine acceptance of flow playbooks (gate G7, [docs/solution-design.md](docs/solution-design.md) §20.4) has not been run for this release: a flow with `--base` has been covered by automated tests only, not by a run with real executors.
+
 ## 0.4.6
 
 Compared with 0.4.5:
