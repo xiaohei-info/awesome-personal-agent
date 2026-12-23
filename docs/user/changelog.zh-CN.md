@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **流程可指定基线分支（v0.4.7）。** `apa flow start --base <分支>` 让流程跑在仓库默认分支以外的分支上（例如个人分支）：从它开工、合回它，不会合进默认分支，也不接着发版。分支要已经在远端存在，项目要恰好登记一个仓库。不填 `--base` 时行为不变。带基线分支的流程要求 `apa-verify` 与主程序一起升级；旧版会拒绝执行这类回合，不做任何合并。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.7 一节。
+
 - **运行入口派生义务与占位债门禁（v0.4.6）。** 交付流程现按验收/设计文档里写明的真实入口派生义务，把未接线的占位登记为占位债，`stubs_clear` 门禁未过不能结束；项目规范固定段新增两条标准条款（禁止未接线占位、提供真实组装冒烟命令）。同时修复跨机测试夹具的竞态。在途流程沿用钉住的剧本，不受新门禁约束。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.6 一节。
 
 - **收窄「只限本人」红线边界与 Flow 运维权限卡放开（v0.4.5）。** `Ask.PersonOnly()` 仅保留五类高危不可逆红线（`spend`、`delete_data`、`send_as_owner`、`merge_external`、`flow_violation`）锁死本人网页确认；其余决策类（含 `owner.scope`、`owner.tradeoff` 等）、Flow 纯运维退回、`flow_plan_change` 以及 `flow.resume` / `flow.budget` 全部改走权限卡「替我拍板」（持卡 Agent 可代答/续预算/恢复流程并支持按次撤回，未开卡返回退出码 23）；前端同步移除 `flow_plan_change` 的硬编码「只有你能做」徽章。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.5 一节。

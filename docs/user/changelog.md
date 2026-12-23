@@ -8,6 +8,8 @@ The first public release. Compared with 0.1.1 it covers language (English by def
 
 ### Latest changes
 
+- **Run a flow on a chosen base branch (v0.4.7).** `apa flow start --base <branch>` runs a flow on a branch other than the repository's default one, such as a personal branch: work starts from it and is merged back into it, never into the default branch, and no release follows. The branch must already exist on the remote, and the project must have exactly one repository. Without `--base` nothing changes. Flows with a base branch need `apa-verify` upgraded together with the main program; an older one refuses their turns and merges nothing. No schema change; see the 0.4.7 section of `CHANGELOG.md`.
+
 - **Entrypoint-derived obligations and placeholder-debt gate (v0.4.6).** Delivery flows now derive obligations from the real entrypoints named in acceptance/design docs, track unwired placeholders as stub debts, and refuse to finish until the `stubs_clear` gate passes; the project norms gain two standard clauses (no unwired placeholders, provide a real assembly smoke command). Also fixes a race in the cross-host test fixture. Running flows keep their pinned playbook. No schema change; see the 0.4.6 section of `CHANGELOG.md`.
 
 - **Narrowed `person_only` red lines & permission-card Flow controls (v0.4.5).** Only five high-risk irreversible actions (`spend`, `delete_data`, `send_as_owner`, `merge_external`, and `flow_violation`) remain locked to the owner in person; all other decision classes, operational Flow hand-backs, `flow_plan_change`, `flow.resume`, and `flow.budget` now follow the Agent's "Decide for me" permission card (revertible when answered by an Agent). No schema change; see the 0.4.5 section of `CHANGELOG.md`.
