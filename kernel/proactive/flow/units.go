@@ -354,7 +354,7 @@ func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action
 }
 
 // unitFlow is spec.flow of a unit or subflow child of flow: the playbook ref of the same pack (a new flow pins the
-// pack version it starts with), the flow's autonomy overrides, role mapping and chain depth.
+// pack version it starts with), the flow's autonomy overrides, role mapping, base branch and chain depth.
 func (s *Service) unitFlow(flow domain.Item, sp Spec, ref, unit string) (Spec, error) {
 	pbPack, _, _ := strings.Cut(sp.Pack, "@")
 	pk, pb, err := s.playbook(pbPack + "/" + ref)
@@ -363,7 +363,7 @@ func (s *Service) unitFlow(flow domain.Item, sp Spec, ref, unit string) (Spec, e
 	}
 	child := playbookSpec(pk, pb)
 	child.Origin, child.ParentFlow, child.Unit = OriginUnit, flow.ID, unit
-	child.Autonomy, child.RoleExecutor = sp.Autonomy, sp.RoleExecutor
+	child.Autonomy, child.RoleExecutor, child.Base = sp.Autonomy, sp.RoleExecutor, sp.Base
 	child.Depth = sp.Depth // a unit runs in its flow's chain
 	return child, nil
 }

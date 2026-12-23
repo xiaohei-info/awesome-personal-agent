@@ -338,9 +338,9 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	}
 
 	// 调度器的结果要回到 runner、webhook、task，而它们又要调度器：先建调度器，闭包里再取。
-	var agmFetch agentsFetcher
+	var reader repoReader
 	k.result = func(res proc.Result) {
-		if agmFetch.deliver(res) || k.ids.deliver(res) { // AGENTS.md 读取与 identity 模式的结果交给等待者，不属于其他模块
+		if reader.deliver(res) || k.ids.deliver(res) { // AGENTS.md 读取、查分支与 identity 模式的结果交给等待者，不属于其他模块
 			return
 		}
 		ctx := context.Background() // 关停时也要把终态落账
@@ -373,7 +373,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.disp = proc.New(st, cfg, proc.Options{CheckAgent: executors.CheckRun, CheckStarted: executors.CheckStarted, Limits: limits, OnResult: k.result,
 		OnStarted: func(r domain.Run) { bg.Started(r) }}) // bg 在调度器之后建好，运行在 Recover 或 Dispatch 之后才会拉起
 	k.dsr = &delegation.Reconciler{Store: st, Probe: k.disp.Probe, Every: cfg.DispatchCheckInterval, Now: clock.Now}
-	agmFetch.st, agmFetch.disp, agmFetch.reader = st, k.disp, hostedReader
+	reader.st, reader.disp, reader.reader = st, k.disp, hostedReader
 	k.ids.st, k.ids.disp, k.ids.rn = st, k.disp, k.rn
 	k.owners.st, k.owners.fetch = st, k.ids.Fetch
 	x.OnCommit(k.owners.onCommit) // a registration changed or enabled: ask its program again before the next pull
@@ -428,7 +428,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	k.rs.Attach(x) // 回答与续接 Run 入队同一事务（§13.6）；事件规则随后命中时看到在途运行而跳过
 	bg.Attach(x)   // 委派即开工（apa delegate --start）：建子事项与 Run 入队同一事务（§7.5）
 	// 流程推进器（§7.3，W29）：回合经后台运行的同一启动拼装入队；提交后只唤醒它的工作协程，由它逐流程推进。
-	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: k.owners.ownerAct, Blobs: l.Blobs,
+	if k.flow, err = flow.New(flow.Options{Store: st, Exec: x, Starter: bg, Packs: ld, Owner: owner, OwnerOf: k.owners.ownerAct, Blobs: l.Blobs, Branch: reader.Branch,
 		OnError: func(err error) { slog.Error("flow engine", "err", err) }}); err != nil {
 		return nil, err
 	}
@@ -495,7 +495,7 @@ func assemble(st *store.Store, l config.Layout, cfg config.Config, apiURL string
 	if !ok || agm.Templates["agents"] == "" {
 		return nil, errors.New("serve: agents-md pack has no render template")
 	}
-	agmSvc, err := agentsmd.New(x, agentsmd.Options{Template: agm.Templates["agents"], Fetch: agmFetch.Fetch, OnError: logErr("agents-md render")})
+	agmSvc, err := agentsmd.New(x, agentsmd.Options{Template: agm.Templates["agents"], Fetch: reader.Fetch, OnError: logErr("agents-md render")})
 	if err != nil {
 		return nil, err
 	}

@@ -345,3 +345,36 @@ func TestMergeViaPullRequestPlatformErrors(t *testing.T) {
 		}
 	}
 }
+
+// A flow with a base branch: its first unit creates the integration branch from the base, its last merge goes into the
+// base, and the default branch is never touched.
+func TestMergeWithAFlowBaseBranch(t *testing.T) {
+	isolate(t)
+	origin, clone := newRepo(t)
+	main := sh(t, origin, "rev-parse", "main")
+	sh(t, clone, "checkout", "-q", "-b", "feature/x")
+	base := commit(t, clone, "x.txt", "x\n", "work on the base branch")
+	sh(t, clone, "push", "-q", "origin", "feature/x")
+	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+	unitHead := commit(t, clone, "u.txt", "u\n", "unit")
+	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
+
+	unit := unitTurn(origin)
+	unit["flow_base"], unit["base_branch"] = "feature/x", "feature/x"
+	if r := mergeRun(t, unit).last(t); r.Conclusion != "advance" {
+		t.Fatalf("unit: %+v", r)
+	}
+	sh(t, origin, "merge-base", "--is-ancestor", base, integ)
+
+	flow := map[string]any{"item": "itm_root", "step": "merge", "integration": integ, "flow_base": "feature/x", "repos": []string{origin}}
+	if r := mergedRun(t, flow).last(t); r.Conclusion != "wait" {
+		t.Fatalf("not in the base yet: %+v", r)
+	}
+	if r := mergeRun(t, flow).last(t); r.Conclusion != "advance" {
+		t.Fatalf("flow: %+v", r)
+	}
+	sh(t, origin, "merge-base", "--is-ancestor", unitHead, "feature/x")
+	if got := sh(t, origin, "rev-parse", "main"); got != main {
+		t.Fatalf("the default branch moved to %s", got)
+	}
+}

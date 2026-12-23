@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -184,9 +185,14 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 			line(domain.T("集成分支：%s。本单元的工作分支从它拉出（上游单元已合入它），评审通过后合回它；合入后单元才算完成，下游单元从它开工。单元 PR 的目标分支与评审基线都是它，不是默认分支。",
 				"Integration branch: %s. This unit's working branch starts from it (finished upstream units are already merged into it) and merges back into it after review; the unit is done once merged, and downstream units start from it. The unit's pull request targets it and review is against it, not the default branch."), sp.Integration)
 		case sp.Integration != "":
-			line(domain.T("集成分支：%s。各单元从它开工、合回它；验收在它上面做，最后的合入把它合进默认分支。",
-				"Integration branch: %s. Units start from it and merge back into it; acceptance is done on it and the final merge brings it into the default branch."), sp.Integration)
+			line(domain.T("集成分支：%s。各单元从它开工、合回它；验收在它上面做，最后的合入把它合进%s。",
+				"Integration branch: %s. Units start from it and merge back into it; acceptance is done on it and the final merge brings it into %s."), sp.Integration,
+				cmp.Or(sp.Base, domain.T("默认分支", "the default branch")))
 		}
+	}
+	if sp.Base != "" {
+		line(domain.T("基线分支：%s（不是仓库默认分支）。集成分支从它建出；没有集成分支时，工作分支从它拉出，PR 的目标分支与评审基线都是它。本流程的改动最终只合进它。",
+			"Base branch: %s (not the repository's default branch). The integration branch is created from it; without an integration branch, the working branch starts from it and the pull request and the review are against it. This flow's changes are merged into it only."), sp.Base)
 	}
 	before := b.String()
 	b.Reset()

@@ -487,9 +487,9 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 		return err
 	}
 	start := background.TurnStart{Flow: flow.ID, Turn: turn.ID, Executor: t.Executor, Runner: runner, Prompt: local + "\n\n" + wrapBrief(brief),
-		TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Resume: resume, Depth: depth + 1}
-	if sp.Origin == OriginUnit {
-		start.Base = sp.Integration // the flow's own turns start from the default branch
+		TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Resume: resume, Depth: depth + 1, FlowBase: sp.Base}
+	if start.Base, err = turnBase(c.Tx, *sp); err != nil {
+		return err
 	}
 	if start.TurnInput, start.Repo, err = turnInput(c.Tx, flow, *sp, turn.ID, t); err != nil {
 		return err

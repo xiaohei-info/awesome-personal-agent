@@ -181,3 +181,18 @@ func TestCloneURL(t *testing.T) {
 		}
 	}
 }
+
+func TestFindsBranch(t *testing.T) {
+	f := newFixture(t)
+	sh(t, f.checkout, "push", "-q", "origin", "HEAD:refs/heads/feature/x")
+	for _, c := range []struct {
+		branch string
+		code   int
+		def    any
+	}{{"main", ExitOK, true}, {"feature/x", ExitOK, nil}, {"feature/*", ExitPathMissing, nil}, {"x", ExitPathMissing, nil}} {
+		code, m := call(t, req(Config{Repo: f.remote, Branch: c.branch}))
+		if code != c.code || m["default"] != c.def || code == ExitOK && m["commit"] != f.commit {
+			t.Errorf("%s: code=%d out=%v", c.branch, code, m)
+		}
+	}
+}

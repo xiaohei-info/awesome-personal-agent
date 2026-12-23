@@ -27,6 +27,7 @@ type TurnInput struct {
 	Role        string                     `json:"role"`
 	Gen         int                        `json:"gen"`
 	Integration string                     `json:"integration"`
+	FlowBase    string                     `json:"flow_base"` // Spec.Base; empty is the default branch
 	Repos       []string                   `json:"repos"`
 	Unit        *TurnInputUnit             `json:"unit,omitempty"`
 	Results     map[string]TurnInputResult `json:"results"`
@@ -51,7 +52,7 @@ type TurnInputResult struct {
 // turnInput assembles turn-input.json of turn t of flow, and the repository the turn works in (TurnStart.Repo): a unit's
 // own repository for a unit turn, empty (the project's first repository) for the flow's own turns.
 func turnInput(tx *store.Tx, flow domain.Item, sp Spec, turn string, t *Turn) (json.RawMessage, string, error) {
-	in := TurnInput{V: 1, Flow: flow.ID, Item: flow.ID, Turn: turn, Step: t.Step, Role: t.Role, Gen: t.Gen, Integration: sp.Integration, Repos: []string{}}
+	in := TurnInput{V: 1, Flow: flow.ID, Item: flow.ID, Turn: turn, Step: t.Step, Role: t.Role, Gen: t.Gen, Integration: sp.Integration, FlowBase: sp.Base, Repos: []string{}}
 	if sp.ParentFlow != "" {
 		in.Flow = sp.ParentFlow
 	}

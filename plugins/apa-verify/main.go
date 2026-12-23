@@ -198,6 +198,7 @@ type Input struct {
 	Checkout    string                `json:"checkout"`
 	BaseBranch  string                `json:"base_branch"`
 	Integration string                `json:"integration"`
+	FlowBase    string                `json:"flow_base"` // the flow's base branch; empty is the repository's default branch
 	Repos       []string              `json:"repos"`
 	Unit        *InputUnit            `json:"unit"`
 	Results     map[string]PrevResult `json:"results"`

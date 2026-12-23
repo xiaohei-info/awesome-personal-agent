@@ -14,8 +14,8 @@ import (
 )
 
 // The merge subcommand merges deterministically (blueprint §4.5, L-05). A unit turn merges apa/<item> into the
-// integration branch with git; a flow turn merges the integration branch into each repository's default branch, with
-// git or, with --flow-via pr, through a pull request on the code hosting platform. Per repository: fetch → already
+// integration branch with git; a flow turn merges the integration branch into the flow's base branch, with git
+// or, with --flow-via pr, through a pull request on the code hosting platform. Per repository: fetch → already
 // merged (ancestry or APA-Merged-* trailers, as merged checks) is a pass, so a repeated turn skips what the last one
 // merged → a head other than the one the verify step checked is head_moved → merge in a temporary detached worktree of
 // the mirror → a conflict is conflict:<sig8> of the conflicting paths and the target head, never resolved here → push; a non-fast-forward

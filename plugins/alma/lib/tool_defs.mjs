@@ -55,10 +55,11 @@ export const CLI_TOOLS = {
       autonomy: { type: "array", items: { type: "string" }, description: "Flow-level autonomy tightenings, each '<row>=owner'" },
       subject: { type: "array", items: { type: "string" }, description: "Correlation keys to register on the item (e.g. owner/repo#12)" },
       cadence: s("Schedule expression for a recurring coordinator flow"),
+      base: s("Existing branch the flow starts from and merges into (single-repository projects; default: the repository's default branch)"),
       role: { type: "array", items: { type: "string" }, description: "Playbook role overrides, each '<role>=<executor>'" },
       reason: REASON },
     ["item"],
-    (a) => ["flow", "start", a.item, ...flags(a, "playbook", "coordinator", "until", "budget", "autonomy", "subject", "cadence", "role", "reason")]],
+    (a) => ["flow", "start", a.item, ...flags(a, "playbook", "coordinator", "until", "budget", "autonomy", "subject", "cadence", "base", "role", "reason")]],
   apa_flow_show: ["Read a flow (apa flow show): driver, phase, generation, budget use, what it waits for, turn summaries and permits. Read-only.",
     { id: s("Flow item id") }, ["id"], (a) => ["flow", "show", a.id]],
   apa_flow_permit: ["Ask for a permit before an outward effect in a flow turn (apa flow permit). Do the effect only on state granted; " +
