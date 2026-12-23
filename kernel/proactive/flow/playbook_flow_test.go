@@ -15,6 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -836,4 +837,65 @@ func TestTrainQueryPlan(t *testing.T) {
 		return err
 	})
 	_ = eventlog.Head
+}
+
+// A flow started with a base branch: every turn of the flow and its units reads that one value, and since the integration
+// branch exists only after the first unit merged, units start from the base until then.
+func TestFlowBaseBranch(t *testing.T) {
+	e, proj := deliveryEnv(t)
+	y := e.projectItem(proj, "orders v2")
+	e.must(ownerID, "flow.start", map[string]any{"item": y, "playbook": "plan-units", "base": "feature/x"})
+	e.sync()
+	last := func(item string) (base, flowBase string) {
+		for _, s := range slices.Backward(e.sp.starts) {
+			if s.Flow == item {
+				var in TurnInput
+				if err := json.Unmarshal(s.TurnInput, &in); err != nil {
+					t.Fatal(err)
+				}
+				if in.V != 2 { // an apa-verify that does not know flow_base refuses the input
+					t.Fatalf("turn input version %d with a base branch, want 2", in.V)
+				}
+				return s.Base, in.FlowBase
+			}
+		}
+		t.Fatalf("no turn started for %s", item)
+		return "", ""
+	}
+	check := func(item, base string) {
+		t.Helper()
+		if b, fb := last(item); b != base || fb != "feature/x" {
+			t.Fatalf("turn of %s: base %q, flow base %q; want %q, feature/x", item, b, fb, base)
+		}
+		if brief := e.item(e.current(item).ID).Body; !strings.Contains(brief, "feature/x") {
+			t.Fatalf("the brief does not name the base branch:\n%s", brief)
+		}
+	}
+	unit := func(id string) string {
+		for _, u := range e.units(y) {
+			if u.ID == id {
+				return u.Item
+			}
+		}
+		return ""
+	}
+	check(y, "feature/x")
+	e.play(y, "plan", Result{Conclusion: ResAdvance, Plan: plan([]PlanUnit{{ID: "u1", Title: "schema"}, {ID: "u2", Title: "api", Deps: []string{"u1"}}})})
+	u1 := unit("u1")
+	check(u1, "feature/x")
+	e.play(u1, "implement", Result{Conclusion: ResAdvance, Change: smallChange})
+	e.play(u1, "verify", Result{Conclusion: ResAdvance, Verification: "ok"})
+	e.play(u1, "review", Result{Conclusion: ResAdvance})
+	e.play(u1, "integrate", Result{Conclusion: ResAdvance, Verification: "merged"})
+	check(unit("u2"), IntegrationBranch(y))
+}
+
+// A release deploys the default branch: a change merged into another base branch does not board the train.
+func TestFlowWithABaseBranchSkipsTheReleaseTrain(t *testing.T) {
+	d := &decider{s: Spec{Base: "feature/x", Graph: &packs.Playbook{Steps: []packs.Step{{ID: "train", Wait: packs.WaitReleaseTrain, On: map[string]string{"advance": "done"}}}}}}
+	d.s.State.Step = "train"
+	d.waitStep(d.s.Graph.Steps[0])
+	if d.st().Wait != nil || d.phase != domain.PhaseDone && d.phase != domain.PhaseReview {
+		t.Fatalf("phase %s, wait %+v", d.phase, d.st().Wait)
+	}
 }

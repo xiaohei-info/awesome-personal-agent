@@ -88,7 +88,7 @@ func createFlow(c *command.Ctx, it domain.Item, parent string, sp Spec, reason s
 // ---- units ----
 
 // IntegrationBranch names the branch the units of a flow are delivered through: each unit starts from it and merges
-// into it, and the flow's last merge brings it into the default branch (§7.3). It is not the flow's own working
+// into it, and the flow's last merge brings it into the flow's base branch (§7.3). It is not the flow's own working
 // branch (apa/<flow>): git cannot keep both a branch and a namespace of that name.
 func IntegrationBranch(flow string) string { return "apa/" + flow + "-integration" }
 

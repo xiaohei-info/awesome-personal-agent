@@ -43,6 +43,8 @@ apa flow start <item> --playbook design-plan
 
 `--role <role>=<executor>` overrides a role mapping for this flow only; `--budget max_fixes=<n>` and `--budget max_fixes_per_unit=<n>` set the fix budgets (defaults: 5 or 15% of the units, whichever is larger; 2 per unit).
 
+`--base <branch>` runs the flow on a branch other than the repository's default one, such as a personal branch: work starts from it and is merged back into it, never into the default branch, and no release follows. The branch must already exist on the remote, and the project must have exactly one repository.
+
 ### From a finalized design (`doc-plan`)
 
 Register the document as a `design_source` material and relate it to the item as its basis, then start `doc-plan`. Several documents can be related; owned, repository-hosted and link materials all work:

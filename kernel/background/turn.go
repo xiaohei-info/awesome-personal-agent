@@ -41,6 +41,7 @@ type TurnStart struct {
 	Resume       string // a session of the same executor to resume (headless only)
 	Repo         string // repository remote for multi-repo projects (empty: project's first repository)
 	Base         string // the branch a working directory starts from ({base_branch}); empty: the default branch
+	FlowBase     string // the flow's base branch when it is not the default branch
 	// TurnInput is the structured turn input (a JSON object) written to turn-input.json ({turn_input}) when non-empty;
 	// StartTurn sets its deadline, repo, checkout and base_branch to what the run resolves, the same as the placeholders.
 	TurnInput json.RawMessage
@@ -126,7 +127,11 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 		bs.TurnInput = true
 	}
 	if target.Remote { // the executor works on its own machine: the run directory is only where APA prepares and collects
-		note, guide := agentsmd.RemoteNote(tx, turn.Project, target.CloneRepo(repo, checkout), runDir)
+		clone := target.CloneRepo(repo, checkout)
+		if t.FlowBase != "" { // what is known of AGENTS.md is the default branch's (§12.5): carry the body instead of a pointer
+			clone = ""
+		}
+		note, guide := agentsmd.RemoteNote(tx, turn.Project, clone, runDir)
 		prompt = t.RemotePrompt
 		var extra map[string][]byte
 		if t.RemoteFor != nil {

@@ -105,7 +105,7 @@ func TestCreateIntegrationLosesTheRace(t *testing.T) {
 	sh(t, clone, "checkout", "-q", "-b", "apa/itm_root-integration")
 	theirs := commit(t, clone, "i.txt", "first unit\n", "the other worker's integration")
 	sh(t, clone, "push", "-q", "origin", "apa/itm_root-integration")
-	got, err := createIntegration(dir, origin, "apa/itm_root-integration")
+	got, err := createIntegration(dir, origin, "apa/itm_root-integration", "")
 	if err != nil || got != theirs || sh(t, origin, "rev-parse", "apa/itm_root-integration") != theirs {
 		t.Fatalf("got %s (%v), want the concurrently created %s", got, err, theirs)
 	}
@@ -113,7 +113,7 @@ func TestCreateIntegrationLosesTheRace(t *testing.T) {
 	if err := refresh(dir); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := createIntegration(dir, origin, "apa/itm_root-integration"); err != nil || got != sh(t, origin, "rev-parse", "main") {
+	if got, err := createIntegration(dir, origin, "apa/itm_root-integration", ""); err != nil || got != sh(t, origin, "rev-parse", "main") {
 		t.Fatalf("created from the default branch: %s %v", got, err)
 	}
 }

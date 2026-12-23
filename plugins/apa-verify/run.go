@@ -92,7 +92,7 @@ func workHead(checkout, branch string) (sha, note string, err error) {
 
 // outOfScope lists the files the work head changes since it left base that lie outside every scope key (a key covers
 // itself and everything below it). base is fetched first; a base that cannot be resolved cannot be verified.
-func outOfScope(checkout, base, head string, scope []string) ([]string, error) {
+func outOfScope(checkout, base, flowBase, head string, scope []string) ([]string, error) {
 	if base == "" {
 		return nil, usageErr("the unit has a scope but the turn input names no base_branch or integration to diff against")
 	}
@@ -110,9 +110,9 @@ func outOfScope(checkout, base, head string, scope []string) ([]string, error) {
 		}
 	}
 	if ref == "" && isIntegrationBranch(base) {
-		// Before the flow's first merge there is no integration branch: merge creates it from the default branch
-		// (createIntegration), so that is what the unit's work left from.
-		if r, _, err := worktreeStartPoint(checkout, "", ""); err == nil && r != "HEAD" {
+		// Before the flow's first merge there is no integration branch: merge creates it from the flow's base
+		// branch (createIntegration), so that is what the unit's work left from.
+		if r, _, err := worktreeStartPoint(checkout, "", flowBase); err == nil && r != "HEAD" {
 			ref = r
 		}
 	}
@@ -242,7 +242,7 @@ func runScript(in Input, o *opts, label string) (Result, error) {
 	}
 	defer done()
 	if in.Unit != nil && len(in.Unit.Scope) > 0 && head != "" {
-		outside, err := outOfScope(in.Checkout, cmp.Or(in.BaseBranch, in.Integration), head, in.Unit.Scope)
+		outside, err := outOfScope(in.Checkout, cmp.Or(in.BaseBranch, in.Integration), in.FlowBase, head, in.Unit.Scope)
 		if err != nil {
 			return Result{}, err
 		}

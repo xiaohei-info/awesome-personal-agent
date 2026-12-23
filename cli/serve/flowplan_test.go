@@ -1,11 +1,15 @@
 package serve
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 )
 
 // The flow plan routes are wired to the flow engine's read models and flow.amend: an id that is not a flow or a turn is
@@ -50,5 +54,46 @@ func TestFlowReadRoutesRefuseExtAndWebhookCredentials(t *testing.T) {
 				t.Errorf("%s GET %s: %d %s", name, path, code, body)
 			}
 		}
+	}
+}
+
+// The base branch of POST /flows is looked up by the reader before the flow starts: a missing branch refuses the start,
+// the default branch is the same as none, any other is kept in spec.flow.base.
+func TestFlowStartChecksTheBaseBranch(t *testing.T) {
+	for _, c := range []struct {
+		name, reader string
+		exit, code   int
+		want         string
+	}{
+		{"missing", `{"error":{"code":"branch_not_found","message":"gone"}}`, 3, 409, "does not exist"},
+		{"default", `{"commit":"abc","branch":"feature/x","default":true}`, 0, 201, ""},
+		{"other", `{"commit":"abc","branch":"feature/x"}`, 0, 201, "feature/x"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stdinLog := fakeReader(t, c.reader, c.exit)
+			k := agentsKernel(t)
+			key := issue(t, k, auth.Spec{Kind: auth.Delegate, Audience: auth.AudienceInternal})
+			var ps struct{ Projects []struct{ ID, Name string } }
+			_, list := getAs(k, key, "/v1/projects")
+			_ = json.Unmarshal([]byte(list), &ps)
+			i := slices.IndexFunc(ps.Projects, func(p struct{ ID, Name string }) bool { return p.Name == "widgets" })
+			if i < 0 {
+				t.Fatalf("no project: %s", list)
+			}
+			var it struct{ ID string }
+			_ = json.Unmarshal(k.do(t, command.Chain{}, "item.create", map[string]any{"kind": "task", "title": "t", "phase": "open", "project": ps.Projects[i].ID}), &it)
+			req := httptest.NewRequest("POST", "/v1/flows", strings.NewReader(`{"item":"`+it.ID+`","playbook":"change-delivery","base":"feature/x"}`))
+			req.Header.Set("Authorization", "Bearer "+key)
+			rec := httptest.NewRecorder()
+			k.srv.Handler().ServeHTTP(rec, req)
+			var out struct{ Flow struct{ Base string } }
+			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+			if rec.Code != c.code || c.code == 201 && out.Flow.Base != c.want || c.code != 201 && !strings.Contains(rec.Body.String(), c.want) {
+				t.Fatalf("%d %s", rec.Code, rec.Body.String())
+			}
+			if in, _ := os.ReadFile(stdinLog); !strings.Contains(string(in), `"branch":"feature/x"`) || !strings.Contains(string(in), agmRepo) {
+				t.Fatalf("reader input: %s", in)
+			}
+		})
 	}
 }

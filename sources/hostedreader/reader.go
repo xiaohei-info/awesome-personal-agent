@@ -1,6 +1,7 @@
 // Package hostedreader 是托管文档只读读取器（设计 §12.3）：
 // 按 Source 执行契约（stdin JSON → 退出码 + stdout）读取仓库默认分支上的文件内容。
 // 有本机检出时读检出的默认分支提交（不读工作区），否则读远程，都读不到时返回明确失败。
+// 输入带 branch 时只查远程有没有这条分支、是不是默认分支，不读文件（流程的基线分支，设计 §7.3）。
 // 凭据由 git 自身配置持有，读取器与内核都不读取凭据。
 package hostedreader
 
@@ -23,7 +24,7 @@ const (
 	ExitOK          = 0
 	ExitUnreadable  = 1 // 临时失败：检出与远程都读不到，调用方显示"暂不可读"
 	ExitBadConfig   = 2 // 输入或配置不合法
-	ExitPathMissing = 3 // 永久失败：默认分支上已没有该路径，调用方生成 needs_input 修正登记
+	ExitPathMissing = 3 // 永久失败：默认分支上已没有该路径（调用方生成 needs_input 修正登记），或远程没有所查的分支
 )
 
 // 失败码，随 stdout 的 error 对象返回。
@@ -31,6 +32,7 @@ const (
 	CodeUnreadable  = "unreadable"
 	CodeBadConfig   = "bad_config"
 	CodePathMissing = "path_not_found"
+	CodeNoBranch    = "branch_not_found"
 )
 
 // Input 是 stdin 的 Source 契约输入；config 里是读取参数。
@@ -40,20 +42,22 @@ type Input struct {
 	Config   Config `json:"config"`
 }
 
-// Config 读取参数。Checkout 是 APA 主机上的本机检出路径，可空。
+// Config 读取参数。Checkout 是 APA 主机上的本机检出路径，可空；Branch 非空时只查分支，其余两项不用。
 type Config struct {
 	Repo     string `json:"repo"`
 	Path     string `json:"path"`
 	Checkout string `json:"checkout,omitempty"`
+	Branch   string `json:"branch,omitempty"`
 }
 
-// Output 是成功时 stdout 的唯一一行 JSON。Origin 为 checkout 或 remote。
+// Output 是成功时 stdout 的唯一一行 JSON。Origin 为 checkout 或 remote；Default 只在查分支时有意义。
 type Output struct {
 	Commit  string `json:"commit"`
 	Branch  string `json:"branch"`
 	Path    string `json:"path"`
 	Origin  string `json:"origin"`
 	Content string `json:"content"`
+	Default bool   `json:"default,omitempty"`
 }
 
 type failure struct {
@@ -97,6 +101,9 @@ func read(ctx context.Context, stdin io.Reader) (*Output, error) {
 		return nil, badConfig("stdin 不是合法的 JSON: %v", err)
 	}
 	cfg := in.Config
+	if cfg.Branch != "" {
+		return findBranch(ctx, cfg)
+	}
 	if err := validate(cfg); err != nil {
 		return nil, err
 	}
@@ -117,10 +124,43 @@ func read(ctx context.Context, stdin io.Reader) (*Output, error) {
 	return out, err
 }
 
-func validate(c Config) error {
-	switch {
-	case c.Repo == "" || strings.HasPrefix(c.Repo, "-"):
+// findBranch 问远程有没有这条分支。ls-remote 的模式是通配，所以按引用全名逐行比对。
+func findBranch(ctx context.Context, c Config) (*Output, error) {
+	if err := validateRepo(c); err != nil {
+		return nil, err
+	}
+	want := "refs/heads/" + c.Branch
+	refs, err := (git{}).run(ctx, "ls-remote", "--symref", "--", cloneURL(c.Repo), "HEAD", want)
+	if err != nil {
+		return nil, unreadable("远程不可读: %v", err)
+	}
+	out := Output{Branch: c.Branch, Origin: "remote"}
+	for _, l := range strings.Split(string(refs), "\n") { // "<sha>\t<ref>"；默认分支另有一行 "ref: <ref>\tHEAD"
+		switch v, name, _ := strings.Cut(l, "\t"); {
+		case name == want:
+			out.Commit = v
+		case name == "HEAD" && v == "ref: "+want:
+			out.Default = true
+		}
+	}
+	if out.Commit == "" {
+		return nil, &readErr{ExitPathMissing, CodeNoBranch, "远程没有分支 " + c.Branch}
+	}
+	return &out, nil
+}
+
+func validateRepo(c Config) error {
+	if c.Repo == "" || strings.HasPrefix(c.Repo, "-") {
 		return badConfig("config.repo 为空或不合法")
+	}
+	return nil
+}
+
+func validate(c Config) error {
+	if err := validateRepo(c); err != nil {
+		return err
+	}
+	switch {
 	case c.Path == "" || path.IsAbs(c.Path) || strings.HasPrefix(path.Clean(c.Path), ".."):
 		return badConfig("config.path 必须是仓库内相对路径")
 	}

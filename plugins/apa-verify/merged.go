@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,11 +16,13 @@ import (
 
 // The merged subcommand checks, read-only, that the source branch head is in the target branch of every repository
 // of the turn: by ancestry, or by the squash trailers APA-Merged-Branch and APA-Merged-Head. A unit turn checks
-// apa/<item> → the integration branch; a parent flow turn checks the integration branch → each repository's default
-// branch. Not merged yet is pending: the step waits for the merge. The one write: an integration branch the repository
-// does not have yet is created from its default branch head (createIntegration), so the first unit can merge into it.
+// apa/<item> → the integration branch; a parent flow turn checks the integration branch → the flow's base branch
+// (flow_base, else each repository's default branch). Not merged yet is pending: the step waits for the merge. The one
+// write: an integration branch the repository does not have yet is created from the base branch head (createIntegration),
+// so the first unit can merge into it.
 
-type mergePair struct{ repo, src, dst string }
+// mergePair is one merge to check or do; base is the flow's base branch, and an empty dst or base is the default branch.
+type mergePair struct{ repo, src, dst, base string }
 
 func mergePairs(in Input) ([]mergePair, error) {
 	if in.Unit != nil {
@@ -27,14 +30,11 @@ func mergePairs(in Input) ([]mergePair, error) {
 		if repo == "" {
 			repo = in.Repo
 		}
-		dst := in.Integration
-		if dst == "" {
-			dst = in.BaseBranch
-		}
+		dst := cmp.Or(in.Integration, in.BaseBranch, in.FlowBase)
 		if repo == "" || in.Item == "" {
 			return nil, usageErr("a unit turn needs the unit's repo and item in the turn input")
 		}
-		return []mergePair{{repo, in.branch(), dst}}, nil
+		return []mergePair{{repo, in.branch(), dst, in.FlowBase}}, nil
 	}
 	if in.Integration == "" {
 		return nil, usageErr("a flow turn needs integration in the turn input")
@@ -48,7 +48,7 @@ func mergePairs(in Input) ([]mergePair, error) {
 	}
 	var ps []mergePair
 	for _, r := range repos {
-		ps = append(ps, mergePair{r, in.Integration, ""}) // "" = the default branch
+		ps = append(ps, mergePair{r, in.Integration, in.FlowBase, in.FlowBase})
 	}
 	return ps, nil
 }
@@ -199,7 +199,7 @@ func viewPair(dir string, p mergePair) (pairView, error) {
 	v.dstSHA, _ = git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+v.dst+"^{commit}")
 	var err error
 	if v.dstSHA == "" && isIntegrationBranch(v.dst) {
-		if v.dstSHA, err = createIntegration(dir, p.repo, v.dst); err != nil {
+		if v.dstSHA, err = createIntegration(dir, p.repo, v.dst, p.base); err != nil {
 			return v, err
 		}
 	}
@@ -225,17 +225,23 @@ func isIntegrationBranch(branch string) bool {
 	return ok && strings.HasSuffix(flow, "-integration") && len(flow) > len("-integration")
 }
 
-// createIntegration creates the integration branch on the repository from its default branch head, the first time a
-// unit of the flow reaches it, and returns its head. A push lost to another worker creating it concurrently is fine:
-// the branch is fetched and must exist now.
-func createIntegration(dir, repo, branch string) (string, error) {
-	def, err := git(dir, "symbolic-ref", "--short", "HEAD")
-	if err != nil {
-		return "", usageErr("default branch of %s: %v", repo, err)
+// createIntegration creates the integration branch on the repository from the head of the flow's base branch (empty: the
+// default branch), the first time a unit of the flow reaches it, and returns its head. A push lost to another worker
+// creating it concurrently is fine: the branch is fetched and must exist now.
+func createIntegration(dir, repo, branch, base string) (string, error) {
+	from := base
+	if from == "" {
+		var err error
+		if from, err = git(dir, "symbolic-ref", "--short", "HEAD"); err != nil {
+			return "", usageErr("default branch of %s: %v", repo, err)
+		}
 	}
-	sha, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+def+"^{commit}")
-	if sha == "" {
-		return "", usageErr("repository %s is empty (its default branch %s has no commits): push an initial commit before creating %s", repo, def, branch)
+	sha, _ := git(dir, "rev-parse", "--verify", "-q", "refs/heads/"+from+"^{commit}")
+	switch {
+	case sha == "" && base != "":
+		return "", usageErr("base branch %s not found in %s: cannot create %s", base, repo, branch)
+	case sha == "":
+		return "", usageErr("repository %s is empty (its default branch %s has no commits): push an initial commit before creating %s", repo, from, branch)
 	}
 	_, pushErr := git(dir, "push", "--quiet", "origin", sha+":refs/heads/"+branch)
 	if pushErr != nil && reNetwork.MatchString(pushErr.Error()) {

@@ -553,7 +553,7 @@ func (d *decider) waitTurnResult(turnID string) *Result {
 
 // mergeRequired reports whether a flow may not end early: a unit subflow of a flow with an integration branch is done
 // only once merged into it, and that flow itself, once units were delivered, only once the integration branch is merged
-// into the default branch (§7.3, Decision 149). A turn that reports done there goes on along the graph instead.
+// into the base branch (§7.3, Decision 149). A turn that reports done there goes on along the graph instead.
 func (d *decider) mergeRequired() bool {
 	return d.s.Integration != "" && (d.s.Origin == OriginUnit || d.planned())
 }
@@ -785,6 +785,8 @@ func (d *decider) declined() {
 func (d *decider) waitStep(step packs.Step) {
 	now := d.in.Now
 	switch w := step.Wait; {
+	case w == packs.WaitReleaseTrain && d.s.Base != "": // a release deploys the default branch, which does not hold this change
+		d.move(d.s.Graph.Next(step.ID, "advance"))
 	case w == packs.WaitReleaseTrain:
 		d.setWait(&WaitState{Kind: WaitTrain, Since: now})
 	case strings.HasPrefix(w, packs.WaitFactPrefix):

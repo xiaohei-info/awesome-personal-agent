@@ -94,6 +94,9 @@ func isolate(t *testing.T) {
 func writeInput(t *testing.T, in map[string]any) string {
 	t.Helper()
 	in["v"] = 1
+	if in["flow_base"] != nil { // as the kernel writes it
+		in["v"] = 2
+	}
 	b, _ := json.Marshal(in)
 	p := filepath.Join(t.TempDir(), "turn-input.json")
 	if err := os.WriteFile(p, b, 0o600); err != nil {

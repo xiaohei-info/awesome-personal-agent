@@ -67,6 +67,7 @@ type startIn struct {
 	Subjects    []string          `json:"subjects,omitempty"`
 	Cadence     string            `json:"cadence,omitempty"`
 	Launch      *Launch           `json:"launch,omitempty"`
+	Base        string            `json:"base,omitempty"` // as ResolveBase returned it: the caller checked that it exists
 	// RoleExecutor maps playbook roles (including roles of child playbooks reachable via expand/subflow) to executor
 	// pools for this flow only (spec.flow.role_executor): it takes precedence over the project and global mappings; a
 	// role not named here keeps resolving from them.
@@ -196,6 +197,7 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 		}
 	}
 	sp.Until, sp.Cadence, sp.Autonomy, sp.Origin = strings.TrimSpace(v.Until), strings.TrimSpace(v.Cadence), v.Autonomy, v.Origin
+	sp.Base = v.Base
 	if sp.Until == "" && sp.Driver == DriverCoordinator {
 		return sp, invalid("until is required: say what counts as achieved")
 	}

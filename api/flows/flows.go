@@ -32,7 +32,7 @@ const IdempotencyHeader = "Idempotency-Key"
 func Routes(st *store.Store, x *command.Executor, fl *flow.Service) core.RouteGroup {
 	h := &handlers{st: st, x: x, fl: fl}
 	return func(r *core.Router) {
-		r.Handle(core.Route{Method: "POST", Path: "/flows", Handler: h.write("flow.start", "", http.StatusCreated, nil)})
+		r.Handle(core.Route{Method: "POST", Path: "/flows", Handler: h.start})
 		r.Handle(core.Route{Method: "GET", Path: "/flows", Handler: readable(h.list)})
 		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}", Handler: readable(h.show)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/permits", Handler: h.write("flow.permit", "id", http.StatusOK, renameVersion)})
@@ -197,21 +197,55 @@ func (h *handlers) write(cmd, idField string, status int, shape func(map[string]
 			}
 			body[idField], _ = json.Marshal(r.PathValue("id"))
 		}
-		in, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		res, err := h.x.Do(context.WithoutCancel(r.Context()), command.Request{Identity: p.Identity, Command: cmd, Input: in,
-			IdemKey: r.Header.Get(IdempotencyHeader), WebURL: p.WebURL})
-		if err != nil {
-			return err
-		}
-		if res.Replayed {
-			status = http.StatusOK
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, err = w.Write(res.Value)
+		return h.do(w, r, p, cmd, status, body)
+	}
+}
+
+// start is flow.start with its base branch looked up first (flow.ResolveBase): a command cannot, it runs in a transaction.
+func (h *handlers) start(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	var body map[string]json.RawMessage
+	if err := core.DecodeJSON(r, &body); err != nil {
 		return err
 	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	var in struct{ Item, Base string }
+	if json.Unmarshal(raw, &in) == nil && in.Base != "" { // a malformed body is the command's to refuse
+		if err := h.st.View(r.Context(), func(tx *store.Tx) error { return h.x.Allowed(tx, p.Caller, "flow.start", raw) }); err != nil {
+			return err
+		}
+		base, err := h.fl.ResolveBase(r.Context(), in.Item, in.Base)
+		if err != nil {
+			return err
+		}
+		for k := range body { // the command reads keys in any case
+			if strings.EqualFold(k, "base") {
+				delete(body, k)
+			}
+		}
+		body["base"], _ = json.Marshal(base)
+	}
+	return h.do(w, r, p, "flow.start", http.StatusCreated, body)
+}
+
+// do runs a command on body and writes its result.
+func (h *handlers) do(w http.ResponseWriter, r *http.Request, p *core.Principal, cmd string, status int, body map[string]json.RawMessage) error {
+	in, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	res, err := h.x.Do(context.WithoutCancel(r.Context()), command.Request{Identity: p.Identity, Command: cmd, Input: in,
+		IdemKey: r.Header.Get(IdempotencyHeader), WebURL: p.WebURL})
+	if err != nil {
+		return err
+	}
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, err = w.Write(res.Value)
+	return err
 }

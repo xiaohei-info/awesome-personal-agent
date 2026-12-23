@@ -34,6 +34,16 @@ func apa(t *testing.T, args ...string) (code int, body map[string]any) {
 	return client.Main(append([]string{"--session", "s1", "flow", "start"}, args...), env), body
 }
 
+// --base goes to the body as given; without it the body carries none.
+func TestStartBaseFlag(t *testing.T) {
+	if code, body := apa(t, "itm_1", "--playbook", "change-delivery", "--base", "feature/x"); code != 0 || body["base"] != "feature/x" {
+		t.Fatalf("exit %d, body %v", code, body)
+	}
+	if _, body := apa(t, "itm_1", "--playbook", "change-delivery"); body["base"] != nil {
+		t.Fatalf("no --base: body %v", body)
+	}
+}
+
 // --role is repeatable and accepts comma-separated executor pools; without it the body carries none.
 func TestStartRoleFlagBuildsRoleExecutor(t *testing.T) {
 	code, body := apa(t, "itm_1", "--playbook", "change-delivery", "--role", "implementer=team-a@host1", "--role", " reviewer = team-b ")

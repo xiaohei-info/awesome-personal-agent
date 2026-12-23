@@ -28,7 +28,7 @@ func init() {
 var bg = context.Background()
 
 const (
-	flowUsage = "apa flow start <item> (--playbook <id> | --coordinator <executor> --until <criterion>) [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--role <role>=<executor>[,<executor>...]]... [--reason <r>]" +
+	flowUsage = "apa flow start <item> (--playbook <id> | --coordinator <executor> --until <criterion>) [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--base <branch>] [--role <role>=<executor>[,<executor>...]]... [--reason <r>]" +
 		" | show <id> | list [--project <id>] [--phase <phase>] | units <flow> [--state <state>] [--repo <repo>] [--limit <n>] [--cursor <c>]" +
 		" | amend <flow> --base-rev <n> [--ops <file or ->] [--abandon <unit>]... [--hold <unit>]... [--release <unit>]... [--add-dep <from>:<to>]... [--reason <r>]" +
 		" | obligations <turn> | report <turn> --file <result file or -> [--plan <file>] [--plan-delta <file>] [--artifact <kind>=<file>]... [--artifact-rev <kind>=<revision>]... [--obligations <file>]" +
@@ -231,13 +231,14 @@ func flowCmd(c *client.Ctx, args []string) error {
 }
 
 func start(c *client.Ctx, args []string) error {
-	var coordinator, playbook, until, cadence, reason string
+	var coordinator, playbook, until, cadence, base, reason string
 	var budgets, rows, subjects, roles kv
 	item, err := parse("start", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&coordinator, "coordinator", "", "")
 		fs.StringVar(&playbook, "playbook", "", "")
 		fs.StringVar(&until, "until", "", "")
 		fs.StringVar(&cadence, "cadence", "", "")
+		fs.StringVar(&base, "base", "", "")
 		fs.StringVar(&reason, "reason", "", "")
 		fs.Var(&budgets, "budget", "")
 		fs.Var(&rows, "autonomy", "")
@@ -248,7 +249,7 @@ func start(c *client.Ctx, args []string) error {
 		return err
 	}
 	body := map[string]any{"item": item}
-	for k, v := range map[string]string{"coordinator": coordinator, "playbook": playbook, "until": until, "cadence": cadence, "reason": reason} {
+	for k, v := range map[string]string{"coordinator": coordinator, "playbook": playbook, "until": until, "cadence": cadence, "base": base, "reason": reason} {
 		if v != "" {
 			body[k] = v
 		}
