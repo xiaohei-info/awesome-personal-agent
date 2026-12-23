@@ -853,6 +853,9 @@ func TestFlowBaseBranch(t *testing.T) {
 				if err := json.Unmarshal(s.TurnInput, &in); err != nil {
 					t.Fatal(err)
 				}
+				if in.V != 2 { // an apa-verify that does not know flow_base refuses the input
+					t.Fatalf("turn input version %d with a base branch, want 2", in.V)
+				}
 				return s.Base, in.FlowBase
 			}
 		}

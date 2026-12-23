@@ -272,3 +272,17 @@ func TestParseRemote(t *testing.T) {
 		t.Error("a local path has no owner")
 	}
 }
+
+// The first units of a flow with a base branch start from that branch, but their pull requests target the integration
+// branch: ci reads the pull request (the platform checks the query) and the required checks there.
+func TestCIOfAUnitStartedFromTheFlowBase(t *testing.T) {
+	isolate(t)
+	p := &platform{headAt: time.Now(), required: []string{"test"}, pulls: true, mergeable: false, baseSHA: "abc"}
+	p.runs = []map[string]any{checkRun("test", "completed", "success", ""), checkRun("optional", "completed", "failure", "")}
+	in := writeInput(t, map[string]any{"item": "itm_u", "step": "verify", "repo": "git@github.com:o/r.git", "base_branch": "feature/x",
+		"flow_base": "feature/x", "integration": "apa/itm_root-integration", "unit": map[string]any{"id": "u", "repo": "git@github.com:o/r.git"}})
+	r := runCLI("ci", "--required-only", "--input", in, "--api-url", p.serve(t), "--block", "0").last(t)
+	if r.Conclusion != "again" || len(r.Findings) != 1 || !strings.HasPrefix(r.Findings[0].ID, "conflict:") {
+		t.Fatalf("want only the conflict with the integration branch: %+v", r)
+	}
+}

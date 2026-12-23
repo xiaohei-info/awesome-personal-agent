@@ -344,6 +344,9 @@ func runCI(in Input, o *opts) (Result, error) {
 	}
 	h := newHostAPI(r, o.apiURL)
 	branch, base := in.branch(), cmp.Or(in.BaseBranch, in.FlowBase)
+	if in.Unit != nil && in.Integration != "" { // a unit's pull request targets it, also while units start from the flow's base
+		base = in.Integration
+	}
 	if base == "" {
 		var info struct {
 			DefaultBranch string `json:"default_branch"`

@@ -351,11 +351,13 @@ func TestMergeViaPullRequestPlatformErrors(t *testing.T) {
 func TestMergeWithAFlowBaseBranch(t *testing.T) {
 	isolate(t)
 	origin, clone := newRepo(t)
-	main := sh(t, origin, "rev-parse", "main")
 	sh(t, clone, "checkout", "-q", "-b", "feature/x")
 	base := commit(t, clone, "x.txt", "x\n", "work on the base branch")
 	sh(t, clone, "push", "-q", "origin", "feature/x")
-	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u")
+	sh(t, clone, "checkout", "-q", "main")
+	main := commit(t, clone, "m.txt", "m\n", "only on the default branch")
+	sh(t, clone, "push", "-q", "origin", "main")
+	sh(t, clone, "checkout", "-q", "-b", "apa/itm_u", "feature/x")
 	unitHead := commit(t, clone, "u.txt", "u\n", "unit")
 	sh(t, clone, "push", "-q", "origin", "apa/itm_u")
 
@@ -365,6 +367,9 @@ func TestMergeWithAFlowBaseBranch(t *testing.T) {
 		t.Fatalf("unit: %+v", r)
 	}
 	sh(t, origin, "merge-base", "--is-ancestor", base, integ)
+	if in := sh(t, origin, "branch", "--contains", main, "--format=%(refname:short)"); in != "main" {
+		t.Fatalf("the default branch's own commit is in %q", in)
+	}
 
 	flow := map[string]any{"item": "itm_root", "step": "merge", "integration": integ, "flow_base": "feature/x", "repos": []string{origin}}
 	if r := mergedRun(t, flow).last(t); r.Conclusion != "wait" {

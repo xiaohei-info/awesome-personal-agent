@@ -187,7 +187,7 @@ func flagsFor(cmd string) (*flag.FlagSet, *opts, error) {
 	return fs, o, nil
 }
 
-// Input is turn-input.json v1 (blueprint §4.3); only the fields this plugin reads.
+// Input is turn-input.json (blueprint §4.3), v1 or v2 (flow_base is set); only the fields this plugin reads.
 type Input struct {
 	V           int                   `json:"v"`
 	Flow        string                `json:"flow"`
@@ -230,8 +230,8 @@ func readInput(path string) (Input, error) {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return in, usageErr("turn input: %v", err)
 	}
-	if in.V != 1 {
-		return in, usageErr("turn input version %d is not supported (want 1)", in.V)
+	if in.V != 1 && in.V != 2 {
+		return in, usageErr("turn input version %d is not supported (want 1 or 2)", in.V)
 	}
 	return in, nil
 }
