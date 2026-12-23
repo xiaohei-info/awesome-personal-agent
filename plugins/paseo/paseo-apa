@@ -463,6 +463,8 @@ def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=No
 
 def make_worktree(git, url, slug, item, base_branch, where, wait, poll):
     """prepare's work under the repository's lock: the cache, then the item's worktree; returns its absolute path."""
+    if base_branch and (not SAFE_REF.match(base_branch) or '..' in base_branch):  # never start from another branch instead
+        raise PrepFailed(f'the base branch {base_branch!r} is not a name this wrapper passes to git')
     base = f'{WORKSPACES}/repos/{slug}'
     wt = f'{WORKSPACES}/worktrees/{slug}/{item}'
 
@@ -550,7 +552,7 @@ def make_worktree(git, url, slug, item, base_branch, where, wait, poll):
     rel = posixpath.relpath(wt, base)  # git -C base resolves the new worktree's path from there
     if pushed:
         ref = f'origin/{branch}'  # the item's own branch was pushed (another machine, a lost cache): continue from it
-    elif base_branch and SAFE_REF.match(base_branch) and '..' not in base_branch and \
+    elif base_branch and \
             git(['-C', base, 'show-ref', '--verify', '--quiet', f'refs/remotes/origin/{base_branch}'])[0] == 0:
         ref = f'origin/{base_branch}'
     git(['-C', base, 'worktree', 'prune'])
@@ -1218,6 +1220,11 @@ def selftest_workspace():
     nobase = {'dirs': {base}, 'calls': []}  # the branch does not exist yet, or none is asked for: the default branch as before
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(nobase), base_branch='apa/itm_0-integration') == '/home/u/' + wt
     assert f'-C {base} worktree add --quiet -b apa/itm_1 ../../../worktrees/o/r/itm_1 origin/main' in nobase['calls'], nobase['calls']
+    try:
+        prepare('far', 'git@h:o/r.git', 'itm_1', fake_git({'dirs': {base}, 'calls': []}), base_branch='fix#1')
+        raise AssertionError('a base branch the wrapper cannot pass on must fail, not fall back to the default branch')
+    except PrepFailed as e:
+        assert 'fix#1' in str(e), str(e)
     pushed = {'dirs': {base}, 'calls': [], 'remote_branches': {'apa/itm_1', 'apa/itm_0-integration'}}  # the unit's own branch is on the remote
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(pushed), base_branch='apa/itm_0-integration') == '/home/u/' + wt
     assert f'-C {base} worktree add --quiet -b apa/itm_1 ../../../worktrees/o/r/itm_1 origin/apa/itm_1' in pushed['calls'], pushed['calls']
