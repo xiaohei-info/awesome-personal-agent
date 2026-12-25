@@ -64,6 +64,7 @@ var state = map[string][]string{
 	"instance.toggle":              {"instance.toggled"},
 	"instance.update":              {"instance.updated"},
 	"rule.set_mode":                {domain.EvRuleModeChanged},
+	"project.notify_session.set":   {domain.EvProjectUpdated},
 }
 
 // RuleChanges 列出 before（0 不限）之前最近的至多 limit 条 3a 改动，最新的在前；agent 非空时只列该 Agent 做的。
@@ -283,7 +284,7 @@ func previousSnapshot(tx *store.Tx, ev domain.Event) (json.RawMessage, error) {
 	switch ev.Type {
 	case "instance.created", "instance.updated", "instance.toggled":
 		family = []string{"instance.created", "instance.updated", "instance.toggled"}
-	case "source.renamed", domain.EvRuleModeChanged:
+	case "source.renamed", domain.EvRuleModeChanged, domain.EvProjectUpdated:
 		return nil, nil // 载荷自己带前值（previous / from）
 	}
 	es, err := eventlog.ReadObject(tx, ev.Object)
@@ -342,6 +343,8 @@ func inverse(rc RuleChange, ev domain.Event) (json.RawMessage, error) {
 		in = map[string]any{"id": id, "name": after["previous"]}
 	case "rule.set_mode":
 		in = map[string]any{"rule": after["rule"], "mode": after["from"]}
+	case "project.notify_session.set":
+		in = map[string]any{"id": id, "session": after["previous"]}
 	}
 	return json.Marshal(in)
 }

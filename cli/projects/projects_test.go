@@ -308,6 +308,7 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 		{"project", "update", "id", "--bogus", "1"},
 		{"project", "repos"}, {"project", "repos", "add"}, {"project", "repos", "add", "id"},
 		{"project", "repos", "add", "id", "--bogus"},
+		{"project", "notify-session", "id"}, {"project", "notify-session", "id", "--set", "th_1", "--clear"},
 		{"project", "automation"}, {"project", "automation", "propose", "id"}, {"project", "automation", "propose", "id", "--file", "-"},
 	} {
 		if r := k.apa(dlg, args...); r.code != 2 {
@@ -378,4 +379,36 @@ func rawPatch(t *testing.T, url, token, body string) int {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode
+}
+
+// apa project notify-session sets and clears the project's conversation for wake notices (§7.4); show returns it.
+func TestNotifySessionSetAndClear(t *testing.T) {
+	k := newKernel(t)
+	dlg := k.token(auth.Delegate)
+	id := k.mustCreate(dlg, "--name", "Trade").ID
+	if r := k.apa(dlg, "project", "notify-session", id, "--set", "th_1"); r.code != domain.ExitTierClosed {
+		t.Fatalf("without the reminder group: %+v", r)
+	}
+	var secret string
+	if err := k.st.Update(context.Background(), func(tx *store.Tx) (err error) {
+		if _, secret, err = k.au.Issue(tx, auth.Spec{Kind: auth.Delegate, Harness: "hx", AgentID: "agent_r"}); err != nil {
+			return err
+		}
+		_, err = policy.Update(tx, domain.Actor{Type: domain.ActorHuman, Principal: "owner", Via: domain.ViaWeb}, "test", func(p *policy.Policy) error {
+			p.AgentCards = map[string]policy.Card{"agent_r": policy.DefaultCard().With(policy.GroupRules)}
+			return nil
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := k.apa(secret, "project", "notify-session", id, "--set", "th_1"); r.code != 0 || r.project(t).NotifySession != "th_1" {
+		t.Fatalf("set: %+v", r)
+	}
+	if r := k.apa(dlg, "project", "show", id); r.project(t).NotifySession != "th_1" {
+		t.Fatalf("show: %+v", r)
+	}
+	if r := k.apa(secret, "project", "notify-session", id, "--clear"); r.code != 0 || r.project(t).NotifySession != "" {
+		t.Fatalf("clear: %+v", r)
+	}
 }

@@ -119,6 +119,13 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
       (p as P & { allowed_executor_match?: unknown }).allowed_executor_match = body.match;
       return json(200, { id: p.id, allowed_executors: p.allowed_executors, match: body.match });
     }
+    const n = url.match(/^\/v1\/projects\/([^/]+)\/notify-session$/);
+    if (n && method === "PUT") {
+      if (/\s/.test(body.session)) return err(400, "invalid_request", "session: use at most 128 visible ASCII characters without spaces");
+      const p = projects.find((x) => x.id === n[1])! as P & { notify_session?: string };
+      p.notify_session = body.session || undefined;
+      return json(200, { ...p });
+    }
     const m = url.match(/^\/v1\/projects\/([^/]+)(\/repos)?$/);
     if (!m) return err(404, "not_found", "no such route");
     const p = projects.find((x) => x.id === m[1]);
@@ -190,6 +197,25 @@ describe("项目页", () => {
     expect(patch.body).toMatchObject({ name: "acc-work2", status: "paused" });
     expect(patch.body).not.toHaveProperty("allowed_executors");
     expect(s.projects[0].status).toBe("paused");
+  });
+
+  it("收件会话：单独保存与清空，服务端拒绝时显示原因", async () => {
+    const s = server();
+    const u = userEvent.setup();
+    mount(s.impl, "/projects/p_work");
+    const save = async (v: string) => {
+      const input = await screen.findByLabelText("收件会话", { selector: "input" });
+      await u.clear(input);
+      if (v) await u.type(input, v);
+      await u.click(screen.getByRole("button", { name: "保存收件会话" }));
+    };
+    const puts = () => s.calls.filter((c) => c.path === "/v1/projects/p_work/notify-session").map((c) => c.body);
+    await save(" th_trader ");
+    await waitFor(() => expect((s.projects[0] as { notify_session?: string }).notify_session).toBe("th_trader"));
+    await save("two words");
+    expect(await screen.findByRole("alert")).toHaveTextContent("without spaces");
+    await save("");
+    await waitFor(() => expect(puts()).toEqual([{ session: "th_trader" }, { session: "two words" }, { session: "" }]));
   });
 
   it("记下待办默认开启、没有开关，保存项目不发 capture；项目页不再逐个选聊天内容的外发范围，在「设置 › 模型」里选（§14.14）", async () => {
@@ -556,7 +582,7 @@ describe("项目页", () => {
     mount(s.impl, "/projects/prj_inbox");
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(/Inbox.*内置/);
     expect(screen.queryByRole("region", { name: "仓库" })).not.toBeInTheDocument();
-    await u.click(screen.getByText("项目设置：名称、执行者"));
+    await u.click(screen.getByText("项目设置：名称、收件会话、执行者"));
     expect(screen.getByText(/内置 Inbox 始终保持活跃/)).toBeInTheDocument();
     expect(screen.queryByLabelText("状态")).not.toBeInTheDocument();
   });

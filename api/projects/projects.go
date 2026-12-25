@@ -2,6 +2,7 @@
 //
 //	GET/POST /projects        GET/PATCH /projects/{id}     （读取带项目卡片：各阶段条数与最近活动）
 //	POST /projects/{id}/repos
+//	PUT /projects/{id}/notify-session
 //	GET /projects/resolve?path&host[&project]
 //
 // 路由只做传输：解码、把请求交给内核命令（授权、校验、事件都在 kernel/projects 与命令管线）、渲染结果。
@@ -54,6 +55,7 @@ func Routes(st *store.Store, x *command.Executor, ps PackSource) core.RouteGroup
 		r.Handle(core.Route{Method: "GET", Path: "/projects/{id}", Handler: readable(a.get)})
 		r.Handle(core.Route{Method: "PATCH", Path: "/projects/{id}", Handler: a.patch})
 		r.Handle(core.Route{Method: "POST", Path: "/projects/{id}/repos", Handler: a.repos})
+		r.Handle(core.Route{Method: "PUT", Path: "/projects/{id}/notify-session", Handler: a.notifySession})
 		a.automationRoutes(r)
 	}
 }
@@ -246,6 +248,20 @@ func (a *api) patch(w http.ResponseWriter, r *http.Request, p *core.Principal) e
 	}
 	in["id"], _ = json.Marshal(id)
 	res, err := a.run(r, p, "project.update", in)
+	if err != nil {
+		return err
+	}
+	return a.reply(w, r, http.StatusOK, res)
+}
+
+// notifySession sets the conversation that gets the project's wake notices (§7.4): {"session": "<id>"}, "" for the main one.
+func (a *api) notifySession(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	in, err := body(r)
+	if err != nil {
+		return err
+	}
+	in["id"], _ = json.Marshal(r.PathValue("id"))
+	res, err := a.run(r, p, "project.notify_session.set", in)
 	if err != nil {
 		return err
 	}

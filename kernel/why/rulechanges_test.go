@@ -87,6 +87,15 @@ func TestRuleChangesListAndReverse(t *testing.T) {
 		if len(p.ForwardAllowlist) != 0 {
 			t.Fatalf("allowlist not restored: %v", p.ForwardAllowlist)
 		}
+		b := *rules
+		b.Command = "project.notify_session.set"
+		seq, err := eventlog.Append(tx, domain.Event{Type: domain.EvProjectUpdated, Object: "prj", Actor: agent, Basis: &b, Payload: json.RawMessage(`{"previous":"th_0"}`), At: at})
+		if err != nil {
+			return err
+		}
+		if _, rv, err := ReverseOf(tx, seq); err != nil || rv == nil || rv.Command != b.Command || string(rv.Input) != `{"id":"prj","session":"th_0"}` {
+			t.Fatalf("notify session reversal: %+v %v", rv, err)
+		}
 		// 之后又改过：再撤回就会盖掉后来的改动。
 		if _, err := eventlog.Append(tx, domain.Event{Type: "instance.toggled", Object: "ins", Actor: agent, Payload: tog(false), At: at}); err != nil {
 			return err

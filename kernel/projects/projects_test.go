@@ -734,3 +734,29 @@ func TestWorkDirAndRemoteRepoByRepo(t *testing.T) {
 		t.Fatalf("RemoteRepo unknown repo must be empty: %q %q", remote, co)
 	}
 }
+
+func TestNotifySession(t *testing.T) {
+	e := setup(t)
+	id := e.create(t, "P")
+	const cmd = "project.notify_session.set"
+	if _, err := e.do(t, delegate, cmd, map[string]any{"id": id, "session": "th_1"}); exit(err) != domain.ExitTierClosed {
+		t.Fatalf("an Agent without the reminder group: %v", err)
+	}
+	for _, in := range []map[string]any{{"id": id}, {"id": id, "session": "two words"}} {
+		if _, err := e.do(t, owner, cmd, in); exit(err) != domain.ExitUsage {
+			t.Fatalf("%v: %v", in, err)
+		}
+	}
+	e.must(t, owner, cmd, map[string]any{"id": id, "session": " th_1 "})
+	e.must(t, owner, "project.automation", map[string]any{"id": id, "autonomy": map[string]string{"merge_own": "auto"}})
+	if p := e.get(t, id); p.NotifySession != "th_1" || p.Autonomy["merge_own"] != "auto" {
+		t.Fatalf("other settings must keep it: %+v", p)
+	}
+	e.must(t, owner, cmd, map[string]any{"id": id, "session": ""})
+	if p := e.get(t, id); p.NotifySession != "" {
+		t.Fatalf("not cleared: %+v", p)
+	}
+	if err := e.st.View(bg, Verify); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -116,13 +116,16 @@ func conflict(why string) error {
 const cols = "id, name, intro, tags, status, repos, allowed_executors, allowed_executor_match, system_role, automation"
 
 // automation is the JSON of the automation column (§6.5): the project's automatic-progression settings and the pending
-// draft (a key added without a ledger structure change; rows without it read no draft).
+// draft (a key added without a ledger structure change; rows without it read no draft). NotifySession is kept here for the
+// same reason, though it is not an automation setting: no structure change, so an older binary still opens the ledger.
 type automation struct {
 	Autonomy     map[string]string              `json:"autonomy,omitempty"`
 	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
 	SmallChange  *domain.SmallChange            `json:"small_change,omitempty"`
 	ReleaseTrain *domain.ReleaseTrain           `json:"release_train,omitempty"`
 	Draft        *domain.AutomationDraft        `json:"draft,omitempty"`
+
+	NotifySession string `json:"notify_session,omitempty"`
 }
 
 func scan(r *store.Rows) (domain.Project, error) {
@@ -142,6 +145,7 @@ func scan(r *store.Rows) (domain.Project, error) {
 		}
 	}
 	p.Autonomy, p.RoleExecutor, p.SmallChange, p.ReleaseTrain, p.AutomationDraft = a.Autonomy, a.RoleExecutor, a.SmallChange, a.ReleaseTrain, a.Draft
+	p.NotifySession = a.NotifySession
 	if len(p.AllowedExecutorMatch) == 0 {
 		p.AllowedExecutorMatch = nil
 	}
@@ -238,7 +242,8 @@ func save(tx *store.Tx, p domain.Project, insert bool) error {
 	_, err := tx.Exec(verb+" INTO projects ("+cols+", capture, capture_outbound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"+
 		" COALESCE((SELECT capture FROM projects WHERE id = ?), 0), COALESCE((SELECT capture_outbound FROM projects WHERE id = ?), ''))",
 		p.ID, p.Name, p.Intro, enc(p.Tags), string(p.Status), enc(p.Repos), enc(p.AllowedExecutors), enc(match), p.SystemRole,
-		enc(automation{Autonomy: p.Autonomy, RoleExecutor: p.RoleExecutor, SmallChange: p.SmallChange, ReleaseTrain: p.ReleaseTrain, Draft: p.AutomationDraft}), p.ID, p.ID)
+		enc(automation{Autonomy: p.Autonomy, RoleExecutor: p.RoleExecutor, SmallChange: p.SmallChange, ReleaseTrain: p.ReleaseTrain, Draft: p.AutomationDraft,
+			NotifySession: p.NotifySession}), p.ID, p.ID)
 	return err
 }
 
@@ -585,6 +590,11 @@ type executorsIn struct {
 	Match []domain.ExecutorMatch `json:"match"`
 }
 
+type notifySessionIn struct {
+	ID      string  `json:"id"`
+	Session *string `json:"session"` // required; "" goes back to the main conversation
+}
+
 func orEmpty(m []domain.ExecutorMatch) []domain.ExecutorMatch {
 	if m == nil {
 		return []domain.ExecutorMatch{}
@@ -881,6 +891,39 @@ func Register(x *command.Executor) error {
 				}
 				payload, _ := json.Marshal(map[string]any{"before": before, "after": next, "match_before": orEmpty(matchBefore), "match_after": orEmpty(match)})
 				if _, err := c.Emit(domain.Event{Type: domain.EvProjectAllowedExecutorsChanged, Object: p.ID, Payload: payload}); err != nil {
+					return nil, err
+				}
+				return ref{p.ID}, nil
+			}},
+		// Where the project's wake notices go (§7.4): a reminder setting like the delivery matrix, so the same group.
+		// The event carries the previous value, so the change can be undone from the rule change list (§14.3).
+		{Name: "project.notify_session.set", Action: authz.ActionChangeSettings, Group: authz.GroupRules, Page: "/projects",
+			Object: objectOf(func(v notifySessionIn) string { return v.ID }),
+			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
+				var v notifySessionIn
+				_ = decode(in, &v)
+				if v.Session == nil {
+					return invalid("session is required: a conversation id, or \"\" for the main conversation")
+				}
+				if !policy.ValidSession(strings.TrimSpace(*v.Session)) {
+					return invalid("session: use at most 128 visible ASCII characters without spaces")
+				}
+				return nil
+			},
+			Apply: func(c *command.Ctx) (any, error) {
+				var v notifySessionIn
+				_ = decode(c.Input, &v)
+				p, err := Get(c.Tx, c.Object.ID)
+				if err != nil {
+					return nil, err
+				}
+				previous := p.NotifySession
+				p.NotifySession = strings.TrimSpace(*v.Session)
+				if err := save(c.Tx, p, false); err != nil {
+					return nil, err
+				}
+				payload, _ := json.Marshal(map[string]any{"op": "notify_session", "project": p, "previous": previous})
+				if _, err := c.Emit(domain.Event{Type: domain.EvProjectUpdated, Object: p.ID, Payload: payload}); err != nil {
 					return nil, err
 				}
 				return ref{p.ID}, nil
