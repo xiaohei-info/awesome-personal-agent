@@ -17,7 +17,7 @@ const zh = {
   status: "状态",
   saveProject: "保存项目",
   notifySession: "收件会话",
-  notifySessionHint: "填对话 ID，这个项目的通知就直接进那个对话；留空进默认对话。",
+  notifySessionHint: "填对话 ID，这个项目的通知就直接进那个对话，不进默认对话；留空进默认对话。设了「优先发回发起它的对话」的几类通知，仍先回原对话。",
   saveNotifySession: "保存收件会话",
   repos: "仓库",
   remote: "远程地址",
