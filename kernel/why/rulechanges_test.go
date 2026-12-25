@@ -89,12 +89,22 @@ func TestRuleChangesListAndReverse(t *testing.T) {
 		}
 		b := *rules
 		b.Command = "project.notify_session.set"
-		seq, err := eventlog.Append(tx, domain.Event{Type: domain.EvProjectUpdated, Object: "prj", Actor: agent, Basis: &b, Payload: json.RawMessage(`{"previous":"th_0"}`), At: at})
+		seq, err := eventlog.Append(tx, domain.Event{Type: domain.EvProjectUpdated, Object: "prj", Actor: agent, Basis: &b, Payload: json.RawMessage(`{"op":"notify_session","previous":"th_0"}`), At: at})
 		if err != nil {
 			return err
 		}
+		edit := func(op string) {
+			if _, err := eventlog.Append(tx, domain.Event{Type: domain.EvProjectUpdated, Object: "prj", Actor: agent, Payload: json.RawMessage(`{"op":"` + op + `"}`), At: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		edit("update") // another field of the project: undoing the session does not touch it
 		if _, rv, err := ReverseOf(tx, seq); err != nil || rv == nil || rv.Command != b.Command || string(rv.Input) != `{"id":"prj","session":"th_0"}` {
 			t.Fatalf("notify session reversal: %+v %v", rv, err)
+		}
+		edit("notify_session")
+		if rc, rv, err := ReverseOf(tx, seq); err != nil || rv != nil || rc.Revert.Why != RevertSuperseded {
+			t.Fatalf("notify session changed again: %+v %+v %v", rc, rv, err)
 		}
 		// 之后又改过：再撤回就会盖掉后来的改动。
 		if _, err := eventlog.Append(tx, domain.Event{Type: "instance.toggled", Object: "ins", Actor: agent, Payload: tog(false), At: at}); err != nil {

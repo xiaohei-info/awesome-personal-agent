@@ -271,11 +271,21 @@ func laterOn(tx *store.Tx, ev domain.Event, types []string) (bool, error) {
 		return false, err
 	}
 	for _, e := range es {
-		if e.Event.Seq > ev.Seq && slices.Contains(types, e.Event.Type) {
+		if e.Event.Seq > ev.Seq && slices.Contains(types, e.Event.Type) &&
+			(ev.Type != domain.EvProjectUpdated || projectOp(e.Event) == projectOp(ev)) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// projectOp is which part of the project a project.updated event changed; the type alone covers every field.
+func projectOp(ev domain.Event) string {
+	var p struct {
+		Op string `json:"op"`
+	}
+	_ = json.Unmarshal(ev.Payload, &p)
+	return p.Op
 }
 
 // previousSnapshot：同一对象上 ev 之前最近一条与 ev 同族（同为来源快照或实例快照）的事件载荷，作为前值。
