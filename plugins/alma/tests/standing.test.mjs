@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { activate } from "../main.mjs";
 import { DELEGATE_GUIDANCE } from "../lib/prefer_delegate.mjs";
-import { BEGIN, END, applyBlock, createStanding, editBlock, userMdPath } from "../lib/standing.mjs";
+import { BEGIN, END, TERMINAL_GUIDANCE, applyBlock, createStanding, editBlock, userMdPath } from "../lib/standing.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../lib/standing.mjs", import.meta.url));
 const quiet = { info() {}, warn() {} };
@@ -52,6 +52,7 @@ test("sync creates USER.md, is idempotent across restarts and follows the templa
   assert.equal(await make("guide v1").sync(), true);
   const first = fs.readFileSync(file, "utf8");
   assert.match(first, /guide v1\nYour card:/);
+  assert.ok(first.includes(TERMINAL_GUIDANCE));
   const inode = fs.statSync(file).ino;
 
   assert.equal(await make("guide v1").sync(), true); // "restart": nothing is written

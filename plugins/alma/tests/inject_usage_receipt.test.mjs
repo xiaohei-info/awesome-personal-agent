@@ -6,6 +6,7 @@ import test from "node:test";
 import { createUsageRecorder } from "../lib/usage.mjs";
 import { createInjector } from "../lib/inject.mjs";
 import { createReceiptCapturer } from "../lib/receipt.mjs";
+import { TERMINAL_GUIDANCE } from "../lib/standing.mjs";
 import { bindThread } from "../lib/headless.mjs";
 import { executor, resumeHint } from "../lib/dispatch.mjs";
 
@@ -25,7 +26,7 @@ test("injector prepends the standing instructions once per thread and adds --in-
   const context = () => calls.filter((c) => c.args[0] === "context");
   const msgOut1 = {};
   await injector.onMessageWillSend({ threadId: "th_1", content: "hello" }, msgOut1);
-  assert.equal(msgOut1.content, "[APA GUIDE v8]\n\n[APA DELTA]\n\nhello");
+  assert.equal(msgOut1.content, `[APA GUIDE v8]\n\n${TERMINAL_GUIDANCE}\n\n[APA DELTA]\n\nhello`);
   assert.ok(context()[0].args.includes("--in-flight"));
   assert.ok(calls.every((c) => c.threadId === "th_1"));
 

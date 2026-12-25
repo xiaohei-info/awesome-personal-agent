@@ -17,9 +17,10 @@
  *    The kernel-rendered text names the run and the item; the woken turn writes back with Alma's own key
  *    (plugin tools or a terminal `apa`), and the run ends when the item leaves `open`.
  * 4. For run-less notices (reminders, briefs, decisions, delegation results):
- *    - When the delivery carries `origin_session` (enabled per notification category in APA settings), tries
- *      `POST /api/threads/<origin_session>/send` first, falling back to the configured wake route with a
- *      warning only when the thread is permanently gone (404/410) or invalid; transient errors fail back to
+ *    - When the delivery carries `origin_session` (the conversation the kernel chose: the originating chat or the
+ *      project's notify session), tries `POST /api/threads/<origin_session>/send` first, falling back to the
+ *      configured wake route only when the thread is permanently gone (404/410) or invalid, and telling the
+ *      owner so (Alma warning, not only the log); transient errors fail back to
  *      the kernel for retry. Without `origin_session`, delivers to the configured `wakeMode` (`wakeThreadId`
  *      or `personal/inbound`).
  *    - Deduplicates by delivery id within the process so a lost ack never double-injects.
@@ -96,7 +97,7 @@ async function postToThread(apiBase, threadId, text, fetchFn) {
   return { target: "thread", threadId };
 }
 
-export async function deliverToAlma(text, { env = process.env, config = null, fetchFn = fetch, originSession = "", logger = console } = {}) {
+export async function deliverToAlma(text, { env = process.env, config = null, fetchFn = fetch, originSession = "", logger = console, notify = null } = {}) {
   const apiBase = String(env.ALMA_API_URL || "http://127.0.0.1:23001").replace(/\/+$/, "");
   const { mode, threadId, threadOk } = wakeChoice(config);
   const origin = String(originSession || "").trim();
@@ -111,8 +112,10 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
   // When the kernel specifies an origin_session distinct from wakeThreadId, deliver there first.
   // Only invalid ids or permanently missing threads (404/410) fall back to the default wake route;
   // transient errors (409 busy, 5xx, network errors) propagate so the kernel retries with backoff.
+  let gone = false;
   if (origin && (mode !== "thread" || origin !== threadId)) {
     if (!isSafeThreadId(origin)) {
+      gone = true;
       logger.warn?.(`[apa-alma] invalid origin_session ${JSON.stringify(origin)}, falling back to configured wake route (${mode})`);
     } else {
       try {
@@ -120,6 +123,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
         return { ...res, target: "origin-thread" };
       } catch (err) {
         if (err?.status === 404 || err?.status === 410) {
+          gone = true;
           logger.warn?.(`[apa-alma] origin thread ${origin} gone (${err.status}), falling back to configured wake route (${mode}): ${err?.message || err}`);
         } else {
           throw err;
@@ -128,10 +132,16 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
     }
   }
 
-  if (mode === "thread") {
-    return postToThread(apiBase, threadId, text, fetchFn);
+  const res = mode === "thread" ? await postToThread(apiBase, threadId, text, fetchFn) : await postToInbound(apiBase, text, fetchFn);
+  if (gone) {
+    notify?.(
+      `APA 通知要送的对话 ${origin} 已不存在，这条改发到了默认对话。如果它是某个项目的「收件会话」，请到 APA 的项目设置里改掉。 / The chat ${origin} an APA notice was meant for no longer exists; the notice went to the default chat. If it is a project's notice chat, change it in that project's settings in APA.`,
+    );
   }
+  return res;
+}
 
+async function postToInbound(apiBase, text, fetchFn) {
   // Alma Personal Agent inbound API (same endpoint as `alma personal inbound --source apa`); Alma triages it first.
   const resp = await fetchFn(`${apiBase}/api/personal/inbound`, {
     method: "POST",
@@ -196,7 +206,7 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
       let ref = injectedNotices.get(delivery.id);
       if (!ref) {
         try {
-          const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });
+          const res = await deliverFn(text, { env: baseEnv, config, originSession, logger, notify });
           ref = res?.target === "origin-thread" && res?.threadId ? res.threadId : "main-session";
         } catch (err) {
           await reportFail(delivery.id, { version, reason: String(err.message || err).slice(0, 200) });
@@ -220,7 +230,7 @@ export function createWakeService({ apaHttpFn = apaHttp, deliverFn = deliverToAl
     const known = turn && wc.mode === "thread" ? wc.threadId : "";
     if (known) onTurnPosted(known, turn, delivery.id);
     try {
-      const res = await deliverFn(text, { env: baseEnv, config, originSession, logger });
+      const res = await deliverFn(text, { env: baseEnv, config, originSession, logger, notify });
       const landed = res?.threadId || known;
       if (turn && landed !== known) {
         if (known) onTurnWithdrawn?.(known, turn);
