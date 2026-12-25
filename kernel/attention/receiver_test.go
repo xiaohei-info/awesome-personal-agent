@@ -8,6 +8,7 @@ import (
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/eventlog"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -170,6 +171,25 @@ func TestScheduledRemindersSplitByReceiver(t *testing.T) {
 	none(t, e.wakes(), "over the daily message limit")
 	e.to(local("2026-11-24", "09:00"))
 	e.wantSessions("held to the next workday", "th_trader")
+}
+
+// The stale reminder lists items of every project in one text and hangs on whichever sorts first: that item decides nothing.
+func TestStaleReminderGoesToTheMainConversation(t *testing.T) {
+	e := setup(t)
+	e.mainSession()
+	trade := e.item(map[string]any{"title": "one", "project": e.notifyProject("trade", "th_trader")})
+	e.item(map[string]any{"title": "two", "project": e.notifyProject("plain", "")})
+	for _, session := range []string{"", policy.SessionOrigin} {
+		e.everyRow(session, policy.RowStale)
+		e.update(func(tx *store.Tx) error {
+			anchor, err := items.Get(tx, trade)
+			if err != nil {
+				return err
+			}
+			return e.a.RemindGroup(tx, anchor, "stale:"+session, "2 items", "one, two", "/today#stale")
+		})
+		e.wantSessions("stale items of two projects, session "+session, "")
+	}
 }
 
 func TestBatchResultNeedsTheWholeBatchInOneSession(t *testing.T) {

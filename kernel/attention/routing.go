@@ -25,6 +25,9 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
+// stalePrefix starts the delivery id of the stale-item reminder (RemindGroup with a "stale:" key).
+const stalePrefix = "remind:stale:"
+
 // AgentSuffix 是两层都推时 Agent 层那条投递的 id 后缀；只推一层时 id 不带后缀。
 const AgentSuffix = delivery.AgentSuffix
 
@@ -138,7 +141,7 @@ func rowOf(tx *store.Tx, h held) (row, error) {
 		return one(policy.RowOverdue)
 	case strings.HasPrefix(id, "remind:followup:"):
 		return one(policy.RowFollowup)
-	case strings.HasPrefix(id, "remind:stale:"):
+	case strings.HasPrefix(id, stalePrefix):
 		return one(policy.RowStale)
 	case strings.HasPrefix(id, "remind:"):
 		return one(policy.RowRuleReminder)
@@ -418,7 +421,7 @@ func conversationSession(session string) string {
 // conversation (rows with session: "origin") > the notify session of h's project > the main conversation. An originating
 // session that was only assumed from the main session setting does not prove where the call came from, so it ranks last.
 func receiver(tx *store.Tx, pol policy.Policy, l layers, h held) (string, error) {
-	if !l.toMain {
+	if !l.toMain || strings.HasPrefix(h.id, stalePrefix) { // stale: one text across all projects, so its anchor item decides nothing
 		return "", nil
 	}
 	origin, assumed := "", false
