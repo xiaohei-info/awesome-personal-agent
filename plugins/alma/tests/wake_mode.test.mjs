@@ -201,11 +201,16 @@ test("a notice whose conversation is gone goes to the default one and the owner 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /th_gone.*收件会话.*notice chat/);
 
+  await wake.handleDelivery({ ...d, id: "del_bad", origin_session: "a/b" });
+  assert.deepEqual(sent.slice(2), ["th_main"]);
+  assert.match(warnings[1], /a\/b 的 ID 无效.*not a valid chat ID/);
+  assert.doesNotMatch(warnings[1], /已不存在|no longer exists/);
+
   status = 503;
   await assert.rejects(wake.handleDelivery({ ...d, id: "del_2" }), /503/);
-  assert.deepEqual(sent.slice(2), ["th_gone"], "not sent to the default conversation");
+  assert.deepEqual(sent.slice(3), ["th_gone"], "not sent to the default conversation");
   assert.equal(reports.at(-1)[0], "fail");
-  assert.equal(warnings.length, 1);
+  assert.equal(warnings.length, 2);
 });
 
 test("a refused ack is raised with the kernel's answer and a refused fail is logged, never dropped silently", async () => {

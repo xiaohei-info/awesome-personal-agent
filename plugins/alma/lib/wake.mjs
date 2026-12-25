@@ -112,10 +112,10 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
   // When the kernel specifies an origin_session distinct from wakeThreadId, deliver there first.
   // Only invalid ids or permanently missing threads (404/410) fall back to the default wake route;
   // transient errors (409 busy, 5xx, network errors) propagate so the kernel retries with backoff.
-  let gone = false;
+  let gone = null; // why the target cannot be used, for the owner: [zh, en]
   if (origin && (mode !== "thread" || origin !== threadId)) {
     if (!isSafeThreadId(origin)) {
-      gone = true;
+      gone = ["的 ID 无效", "is not a valid chat ID"];
       logger.warn?.(`[apa-alma] invalid origin_session ${JSON.stringify(origin)}, falling back to configured wake route (${mode})`);
     } else {
       try {
@@ -123,7 +123,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
         return { ...res, target: "origin-thread" };
       } catch (err) {
         if (err?.status === 404 || err?.status === 410) {
-          gone = true;
+          gone = ["已不存在", "no longer exists"];
           logger.warn?.(`[apa-alma] origin thread ${origin} gone (${err.status}), falling back to configured wake route (${mode}): ${err?.message || err}`);
         } else {
           throw err;
@@ -135,7 +135,7 @@ export async function deliverToAlma(text, { env = process.env, config = null, fe
   const res = mode === "thread" ? await postToThread(apiBase, threadId, text, fetchFn) : await postToInbound(apiBase, text, fetchFn);
   if (gone) {
     notify?.(
-      `APA 通知要送的对话 ${origin} 已不存在，这条改发到了默认对话。如果它是某个项目的「收件会话」，请到 APA 的项目设置里改掉。 / The chat ${origin} an APA notice was meant for no longer exists; the notice went to the default chat. If it is a project's notice chat, change it in that project's settings in APA.`,
+      `APA 通知要送的对话 ${origin} ${gone[0]}，这条改发到了默认对话。如果它是某个项目的「收件会话」，请到 APA 的项目设置里改掉。 / The chat ${origin} an APA notice was meant for ${gone[1]}; the notice went to the default chat. If it is a project's notice chat, change it in that project's settings in APA.`,
     );
   }
   return res;
