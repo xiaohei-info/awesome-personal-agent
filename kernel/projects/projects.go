@@ -898,6 +898,7 @@ func Register(x *command.Executor) error {
 		// Where the project's wake notices go (§7.4): a reminder setting like the delivery matrix, so the same group.
 		// The event carries the previous value, so the change can be undone from the rule change list (§14.3).
 		{Name: "project.notify_session.set", Action: authz.ActionChangeSettings, Group: authz.GroupRules, Page: "/projects",
+			PageFor: func(_ *store.Tx, o authz.Object, _ json.RawMessage) string { return "/projects/" + o.ID },
 			Object: objectOf(func(v notifySessionIn) string { return v.ID }),
 			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
 				var v notifySessionIn
@@ -919,6 +920,9 @@ func Register(x *command.Executor) error {
 				}
 				previous := p.NotifySession
 				p.NotifySession = strings.TrimSpace(*v.Session)
+				if p.NotifySession == previous { // 未变不记事件（幂等）
+					return ref{p.ID}, nil
+				}
 				if err := save(c.Tx, p, false); err != nil {
 					return nil, err
 				}
