@@ -59,6 +59,9 @@ type Project struct {
 	// project.automation.propose, it changes nothing in effect until the owner confirms it on the Web through
 	// project.automation; a newer proposal replaces it. Stored in the automation column under draft.
 	AutomationDraft *AutomationDraft `json:"automation_draft,omitempty"`
+	// NotifySession is the conversation that gets this project's wake notices instead of the main one (§6.5, §7.4); empty
+	// is the main conversation. Set by project.notify_session.set, stored in the automation column under notify_session.
+	NotifySession string `json:"notify_session,omitempty"`
 }
 
 // AutomationDraft is a proposal of a project's automatic-progression settings as a whole (§6.5), with who proposed it,
@@ -309,9 +312,8 @@ type Delivery struct {
 	Suppressed string `json:"suppressed,omitempty"`
 	// Origin 只在没有事项（Item 为空）时出现：规则 alert 出口的提醒记触发它的来源事件与规则（§6.9）。
 	Origin *DeliveryOrigin `json:"origin,omitempty"`
-	// OriginSession is the originating conversation session id resolved from the object's originating event
-	// (flow.started, delegation.created, or item.created) for wake-routed Agent-layer deliveries whose matrix row
-	// opts into session: "origin", so plugins can route back to the originating conversation (§6.9, §7.4).
+	// OriginSession is the conversation a wake-routed Agent-layer delivery goes to when it is not the main one: the
+	// originating conversation (matrix rows with session: "origin") or the project's notify session (§6.9, §7.4).
 	OriginSession string    `json:"origin_session,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 }

@@ -292,6 +292,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 启动拼装 | launch assembly | `executors.Resolve`, `Target.Build` |
 | 运行快照 | run snapshot | |
 | 主会话 | main session | |
+| 收件会话 | notify session | Web label "Notice chat"; the project field `notify_session` (main document §6.5) |
 | 会话 / 私聊 / 多人会话 | session (chat) / direct chat / group chat | `sessionKind` |
 | 会话身份 | session identity | |
 

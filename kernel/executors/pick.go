@@ -589,7 +589,7 @@ func (f MainSessionFallback) Authenticate(tx *store.Tx) (command.Caller, error) 
 	}
 	main, err := MainAgent(tx, pol)
 	if err == nil && main != "" && policy.AgentKey(c.Agent()) == main {
-		c.Actor.Session = pol.MainSessionID
+		c.Actor.Session, c.Actor.SessionAssumed = pol.MainSessionID, true
 	}
 	return c, err
 }

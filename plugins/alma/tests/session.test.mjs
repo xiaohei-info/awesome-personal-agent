@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createInjector, INSTRUCTION_VERSION, latestCompaction } from "../lib/inject.mjs";
+import { TERMINAL_GUIDANCE } from "../lib/standing.mjs";
 
 function sandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "apa-alma-session-"));
@@ -54,7 +55,7 @@ test("a restart pulls the full workbench on a new cursor and does not repeat the
   const { env } = sandbox(t);
   const a = processOf(env);
   const first = await a.send();
-  assert.equal(first.text, "[APA GUIDE]\n\n[APA CTX]\n\nhi");
+  assert.equal(first.text, `[APA GUIDE]\n\n${TERMINAL_GUIDANCE}\n\n[APA CTX]\n\nhi`);
   assert.match(first.key, /^th_1~\d+$/);
   assert.deepEqual([first.instruction, first.inFlight, first.check], [String(INSTRUCTION_VERSION), true, true]);
   assert.ok(!first.text.includes("agents check output"));

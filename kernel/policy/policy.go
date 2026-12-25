@@ -673,7 +673,7 @@ func normalize(p Policy) (Policy, error) {
 	p.DefaultExecutor, p.MainExecutor = strings.TrimSpace(p.DefaultExecutor), strings.TrimSpace(p.MainExecutor)
 	// 会话 ID 走请求头、随委派记录存（上限与 dispatch 的 session 相同）。
 	p.MainSessionID = strings.TrimSpace(p.MainSessionID)
-	if len(p.MainSessionID) > 128 || strings.IndexFunc(p.MainSessionID, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
+	if !ValidSession(p.MainSessionID) {
 		return p, invalid("main_session_id: use at most 128 visible ASCII characters without spaces")
 	}
 	for k, v := range p.RuleExecutor {
@@ -1192,4 +1192,9 @@ func UpdateWith(tx *store.Tx, actor domain.Actor, basis *domain.Basis, reason st
 		}
 	}
 	return version, nil
+}
+
+// ValidSession reports whether s may be stored as a session id: at most 128 visible ASCII characters without spaces.
+func ValidSession(s string) bool {
+	return len(s) <= 128 && strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r > '~' }) < 0
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/instances"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/registry"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ var useClockNow bool
 func setup(t *testing.T) *env {
 	t.Helper()
 	reg := store.NewRegistry()
-	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module, Module, executors.Module, delegation.Module, instances.Module} {
+	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module, delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, runner.Module, direct.Module, background.Module, channel.Module, Module, executors.Module, delegation.Module, instances.Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

@@ -734,3 +734,36 @@ func TestWorkDirAndRemoteRepoByRepo(t *testing.T) {
 		t.Fatalf("RemoteRepo unknown repo must be empty: %q %q", remote, co)
 	}
 }
+
+func TestNotifySession(t *testing.T) {
+	e := setup(t)
+	id := e.create(t, "P")
+	const cmd = "project.notify_session.set"
+	_, err := e.do(t, delegate, cmd, map[string]any{"id": id, "session": "th_1"})
+	var de *domain.Error
+	if !errors.As(err, &de) || de.ExitCode() != domain.ExitTierClosed || de.WebURL == nil || *de.WebURL != "/projects/"+id {
+		t.Fatalf("an Agent without the reminder group is sent to the project page: %v", err)
+	}
+	for _, in := range []map[string]any{{"id": id}, {"id": id, "session": "two words"}} {
+		if _, err := e.do(t, owner, cmd, in); exit(err) != domain.ExitUsage {
+			t.Fatalf("%v: %v", in, err)
+		}
+	}
+	e.must(t, owner, cmd, map[string]any{"id": id, "session": " th_1 "})
+	before := len(e.events(t))
+	e.must(t, owner, cmd, map[string]any{"id": id, "session": "th_1"})
+	if n := len(e.events(t)); n != before {
+		t.Fatalf("an unchanged value recorded %d events", n-before)
+	}
+	e.must(t, owner, "project.automation", map[string]any{"id": id, "autonomy": map[string]string{"merge_own": "auto"}})
+	if p := e.get(t, id); p.NotifySession != "th_1" || p.Autonomy["merge_own"] != "auto" {
+		t.Fatalf("other settings must keep it: %+v", p)
+	}
+	e.must(t, owner, cmd, map[string]any{"id": id, "session": ""})
+	if p := e.get(t, id); p.NotifySession != "" {
+		t.Fatalf("not cleared: %+v", p)
+	}
+	if err := e.st.View(bg, Verify); err != nil {
+		t.Fatal(err)
+	}
+}

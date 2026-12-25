@@ -297,7 +297,7 @@ func (a *Attention) schedDup(tx *store.Tx, p SchedPoint, window time.Duration) (
 }
 
 // releaseScheduled 是到点提醒这一行的成批放行（flush 已按共享流水线判过渠道层静默）：到了每日件数或条数上限的
-// 攒到下一个工作日的工作开始时间；其余合成一条投递，按矩阵 scheduled 行的去处入队（日上限与暂停由投递队列判）。
+// 攒到下一个工作日的工作开始时间；其余每个收件会话合成一条投递，按矩阵 scheduled 行的去处入队（日上限与暂停由投递队列判）。
 // 被静音的事项各自只留 Web 未读，不进合并消息。
 func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held, now time.Time) error {
 	if len(due) == 0 {
@@ -353,11 +353,14 @@ func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held
 		return err
 	}
 	sched := row{keys: []string{policy.RowScheduled}, floor: true}
-	var batch []held
+	l, err := resolve(tx, pol, sched, "")
+	if err != nil {
+		return err
+	}
+	l.toOrigin = false // a combined message has no single originating conversation; it goes by project (§7.4)
+	var order []string
+	groups := map[string][]held{} // receiving conversation → its members
 	for _, h := range due[:room] {
-		if _, err := tx.Exec(`DELETE FROM attention_held WHERE id = ?`, h.id); err != nil {
-			return err
-		}
 		t, err := a.target(tx, held{item: h.item})
 		if err != nil {
 			return err
@@ -367,12 +370,42 @@ func (a *Attention) releaseScheduled(tx *store.Tx, pol policy.Policy, due []held
 				Version: h.version, Content: h.content}, t); err != nil {
 				return err
 			}
+			if _, err := tx.Exec(`DELETE FROM attention_held WHERE id = ?`, h.id); err != nil {
+				return err
+			}
 			continue
 		}
-		batch = append(batch, h)
+		to, err := receiver(tx, pol, l, h)
+		if err != nil {
+			return err
+		}
+		if _, ok := groups[to]; !ok {
+			order = append(order, to)
+		}
+		groups[to] = append(groups[to], h)
 	}
-	if len(batch) == 0 {
-		return nil
+	for i, session := range order {
+		if s.MaxBatches > 0 && batches+int64(i) >= int64(s.MaxBatches) { // each conversation's message counts
+			if err := hold(groups[session], a.nextWorkStart(s, now)); err != nil {
+				return err
+			}
+			continue
+		}
+		sched.session, sched.sessionKnown = session, true
+		if err := a.emitScheduled(tx, pol, sched, groups[session], now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emitScheduled writes one combined delivery for batch, whose members share a receiving conversation.
+func (a *Attention) emitScheduled(tx *store.Tx, pol policy.Policy, sched row, batch []held, now time.Time) error {
+	at := func(h held) time.Time { _, _, t, _ := parseKey(h.id); return t }
+	for _, h := range batch {
+		if _, err := tx.Exec(`DELETE FROM attention_held WHERE id = ?`, h.id); err != nil {
+			return err
+		}
 	}
 	keys := make([]string, len(batch))
 	lines := make([]string, len(batch))

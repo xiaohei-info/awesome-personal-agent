@@ -17,6 +17,12 @@ import { DELEGATE_GUIDANCE, isPreferDelegateEnabled } from "./prefer_delegate.mj
 export const BEGIN = "<!-- apa-alma:begin -->";
 export const END = "<!-- apa-alma:end -->";
 const NOTE = "<!-- Managed by the APA plugin: edits between these markers are overwritten. -->";
+/**
+ * How the model's own terminal calls name their chat. Alma sets ALMA_THREAD_ID for the commands of a chat; the kernel
+ * takes a session only from `--session`, and a call without one counts as the main conversation (Appendix A.1).
+ */
+export const TERMINAL_GUIDANCE =
+  '- In a chat (not an APA background run), name the chat on every terminal `apa` call, before the command name: `apa --session "$ALMA_THREAD_ID" <command>`. What you start can then report back to this chat.';
 // A marker counts only as a whole line, so prose that mentions it is never taken for a block.
 const BLOCK_RE = /^<!-- apa-alma:begin -->[ \t]*\r?\n[\s\S]*?^<!-- apa-alma:end -->[ \t]*(?:\r?\n|$)/gm;
 const MARKER_RE = /^<!-- apa-alma:(?:begin|end) -->[ \t]*\r?$/gm;
@@ -112,8 +118,8 @@ export function createStanding({ runApaFn = runApa, baseEnv = process.env, confi
       const res = await runApaFn(["guide", "--template"], { timeoutMs, config, baseEnv });
       // Kernel unreachable or key refused: keep the block we have instead of writing the fallback over it.
       if (res.ok && CARD_RE.test(res.stdout || "") && enabled()) {
-        const extra = isPreferDelegateEnabled(config) ? `\n\n${DELEGATE_GUIDANCE}` : "";
-        if (applyBlock(file, res.stdout + extra) === "refused") {
+        const extra = isPreferDelegateEnabled(config) ? `\n${DELEGATE_GUIDANCE}` : "";
+        if (applyBlock(file, `${res.stdout}\n\n${TERMINAL_GUIDANCE}${extra}`) === "refused") {
           logger.warn?.(`[apa-alma] ${file}: unpaired apa-alma markers, left untouched`);
           return false;
         }

@@ -17,7 +17,7 @@ import { ErrorNote } from "../../app/errors";
 import { GuidelineCard } from "./GuidelineCard";
 import { Automation } from "./Automation";
 
-// 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、
+// 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、PUT /v1/projects/{id}/notify-session、
 // GET /v1/executors、PUT /v1/settings/projects/{id}/allowed-executors（附录 B.2；body 带 executors 与 match）。
 // 校验、授权、事件都在服务端；本页只搬运输入并显示服务端的错误原因。
 interface Repo { remote: string; checkouts?: { host: string; path: string }[] }
@@ -35,6 +35,8 @@ export interface Project {
   system_role?: string;
   /** Agent 提的自动推进草案（§6.5）；只用来提示，内容在自动推进栏读。 */
   automation_draft?: { id: string } | null;
+  /** 收件会话：这个项目的通知送到哪个对话；空为默认对话（§7.4）。 */
+  notify_session?: string;
 }
 
 const isInbox = (p: Project) => p.system_role === "inbox";
@@ -158,6 +160,7 @@ function ProjectDetail() {
       {/* 进项目是来看事的：名称、仓库、执行者这些设置低频，收在页底，仍是它们唯一的编辑处。 */}
       <Disclosure summary={<h2>{inbox ? t.inboxSettings : t.settings}</h2>} persistKey="project.settings">
         <EditForm key={p.id + p.name} p={p} onSaved={setP} />
+        <NotifySession key={p.id + "/" + (p.notify_session ?? "")} p={p} onSaved={setP} />
         {!inbox && <Repos p={p} onChange={setP} />}
         <Executors p={p} onSaved={setP} />
         {!inbox && <Automation key={p.id + JSON.stringify(p.allowed_executors)} p={p} onDraftSettled={() => void load().catch(() => undefined)} />}
@@ -210,6 +213,26 @@ function EditForm({ p, onSaved }: { p: Project; onSaved: (p: Project) => void })
         </label>
       )}
       <button type="submit">{t.saveProject}</button>
+      {error != null && <ErrorNote error={error} />}
+    </form>
+  );
+}
+
+/** 收件会话（§7.4）：单独的命令与权限组（改日常规则与提醒），所以不并进项目属性表单。 */
+function NotifySession({ p, onSaved }: { p: Project; onSaved: (p: Project) => void }) {
+  const t = useT(strings);
+  const { api } = useSession();
+  const { error, run } = useAct();
+  const [session, setSession] = useState(p.notify_session ?? "");
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    return run(async () => onSaved(await api.put<Project>(`/projects/${p.id}/notify-session`, { session: session.trim() })));
+  };
+  return (
+    <form className="panel" onSubmit={save} aria-label={t.notifySession}>
+      <label>{t.notifySession} <input value={session} onChange={(e) => setSession(e.target.value)} maxLength={128} autoComplete="off" spellCheck={false} aria-describedby="notify-session-hint" /></label>
+      <p className="sub" id="notify-session-hint">{t.notifySessionHint}</p>
+      <button type="submit">{t.saveNotifySession}</button>
       {error != null && <ErrorNote error={error} />}
     </form>
   );

@@ -20,6 +20,7 @@ import path from "node:path";
 import { INJECT_TIMEOUT_MS, runApa } from "./apa.mjs";
 import { DELEGATE_GUIDANCE, isPreferDelegateEnabled } from "./prefer_delegate.mjs";
 import { stateDir } from "./headless.mjs";
+import { TERMINAL_GUIDANCE } from "./standing.mjs";
 
 // Version of the standing instructions this plugin ships; the kernel compares (headless/declaration_test.go).
 export const INSTRUCTION_VERSION = 13;
@@ -143,7 +144,7 @@ export function createInjector({ runApaFn = runApa, timeoutMs = INJECT_TIMEOUT_M
         const inline = [];
         if (isPreferDelegateEnabled(config)) inline.push(DELEGATE_GUIDANCE);
         const guide = problem ? "" : await fetchGuide(threadId);
-        if (guide) inline.push(guide);
+        if (guide) inline.push(guide, TERMINAL_GUIDANCE);
         if (inline.length) state.standing = true;
         blocks.push(...inline);
       }

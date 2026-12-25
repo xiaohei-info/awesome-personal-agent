@@ -174,6 +174,45 @@ test("handleDelivery forwards origin_session, acks with origin thread ref, and p
   assert.deepEqual(acks.map((a) => a.body.external_ref), ["th_orig", "th_orig"]);
 });
 
+test("a notice whose conversation is gone goes to the default one and the owner is told; a transient failure is only retried", async () => {
+  const warnings = [];
+  const reports = [];
+  const sent = [];
+  let status = 410;
+  const wake = createWakeService({
+    baseEnv: env,
+    config: { wakeMode: "thread", wakeThreadId: "th_main" },
+    logger: { warn() {} },
+    notify: (m) => warnings.push(m),
+    apaHttpFn: async (_method, p, opts) => (reports.push([p.split("/").at(-1), opts?.body?.external_ref]), { status: 200, ok: true, body: {} }),
+    deliverFn: (text, opts) =>
+      deliverToAlma(text, {
+        ...opts,
+        fetchFn: async (url) => {
+          sent.push(url.split("/").at(-2));
+          return url.includes("/th_gone/") ? { ok: false, status, text: async () => "no" } : { ok: true };
+        },
+      }),
+  });
+  const d = { version: 1, class: "reminder", origin_session: "th_gone", text: "x" };
+  await wake.handleDelivery({ ...d, id: "del_1" });
+  assert.deepEqual(sent, ["th_gone", "th_main"]);
+  assert.deepEqual(reports, [["ack", "main-session"]]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /th_gone.*收件会话.*notice chat/);
+
+  await wake.handleDelivery({ ...d, id: "del_bad", origin_session: "a/b" });
+  assert.deepEqual(sent.slice(2), ["th_main"]);
+  assert.match(warnings[1], /a\/b 的 ID 无效.*not a valid chat ID/);
+  assert.doesNotMatch(warnings[1], /已不存在|no longer exists/);
+
+  status = 503;
+  await assert.rejects(wake.handleDelivery({ ...d, id: "del_2" }), /503/);
+  assert.deepEqual(sent.slice(3), ["th_gone"], "not sent to the default conversation");
+  assert.equal(reports.at(-1)[0], "fail");
+  assert.equal(warnings.length, 2);
+});
+
 test("a refused ack is raised with the kernel's answer and a refused fail is logged, never dropped silently", async () => {
   const warnings = [];
   let deliverOk = true;

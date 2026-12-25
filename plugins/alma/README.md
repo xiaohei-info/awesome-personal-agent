@@ -92,6 +92,7 @@ Alma does not let plugins change the system prompt, but it puts `~/.config/alma/
 - Only the marker lines and what is between them are written; the rest of the file stays byte for byte. A new block is appended at the end, so your frontmatter stays first. A missing USER.md is created. Do not edit inside the block: it is overwritten.
 - It is compared at startup and with every message, and rewritten (atomically, keeping the file mode and a symlink) only when the text differs, so a new APA version or template arrives by itself.
 - It is written only when the kernel accepted the key. An unreachable kernel or a refused key keeps the block that is there.
+- After the kernel's text the plugin adds one line of its own: in a chat, terminal calls name the chat with `apa --session "$ALMA_THREAD_ID" …` (Alma sets that variable for a chat's commands). A call without it is recorded as the main conversation.
 - If the markers do not pair up, the file is not touched and the plugin logs a warning.
 - While the block is there, no message repeats the instructions. When it cannot be written, they are prepended to the thread's first message once; which threads had them is recorded under `${ALMA_CONFIG_DIR:-~/.config/alma}/apa-state/threads/`, so a restart does not repeat them.
 - USER.md reaches every Alma conversation, group chats included.
@@ -124,7 +125,7 @@ wakeMode: thread
 wakeThreadId: <main thread ID>     # placeholder "<主会话线程ID>" until you replace it
 ```
 
-The settings apply without restarting Alma, but the poller starts only if Alma's key file (step 1) was there when the plugin loaded. By default all reminders go to the configured `wakeMode` (`wakeThreadId` or `inbound`). When a notification category is configured in APA settings to prefer the originating chat, claimed deliveries carry `origin_session` and the poller sends to `POST /api/threads/<origin_session>/send` first, falling back to the configured wake route with a warning if that thread is gone (404/410) or invalid. A wake turn needs no extra credential: its text names the run and the item, and the turn writes back with Alma's own key; the run ends when the item leaves `open`.
+The settings apply without restarting Alma, but the poller starts only if Alma's key file (step 1) was there when the plugin loaded. By default all reminders go to the configured `wakeMode` (`wakeThreadId` or `inbound`). When a notification category is configured in APA settings to prefer the originating chat, or the project has a notice chat (project settings in APA), claimed deliveries carry `origin_session` and the poller sends to `POST /api/threads/<origin_session>/send` first. If that thread is gone (404/410) or invalid, the notice goes to the configured wake route and Alma shows a warning; other failures are retried. A wake turn needs no extra credential: its text names the run and the item, and the turn writes back with Alma's own key; the run ends when the item leaves `open`.
 
 ### Daily review export
 

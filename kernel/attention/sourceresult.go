@@ -15,8 +15,10 @@ const (
 	NothingToTellEn = "Nothing to tell"
 )
 
+const batchResultPrefix = "batch-result:"
+
 // BatchResultID 是来源处理线批处理结论的投递 id（§9.3）：按运行 id 唯一，同一次运行只投一次。
-func BatchResultID(runID string) string { return "batch-result:" + runID }
+func BatchResultID(runID string) string { return batchResultPrefix + runID }
 
 // SourceResult 把一段来源批处理结论作为知会送出去（§9.3）：按投递矩阵 `source_result` 行路由（默认推给 Agent 马上），
 // 受静默约束、不合并（每次批处理一条）。首个非空行作标题；整段只写 NothingToTell 时不投递；

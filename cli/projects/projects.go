@@ -1,4 +1,4 @@
-// Package projects 实现 `apa project list/show/create/update/repos/automation propose`（附录 B.1、设计 §6.5、§12.1、§14.7）。
+// Package projects 实现 `apa project list/show/create/update/repos/notify-session/automation propose`（附录 B.1、设计 §6.5、§12.1、§14.7）。
 // 只是内核 /v1/projects 的薄客户端：授权、校验与事件都在内核。
 // allowed_executors 没有成功路径：带上该字段时原样交给内核，由内核按调用者级别返回 20 或 4。
 package projects
@@ -24,6 +24,7 @@ func init() { client.Register("project", usageText, run) }
 const usageText = "usage: apa project list [--cursor <c>] [--full] | show <id> | create --name N [--intro T] [--tag T]... [--status S] | " +
 	"update <id> [--name N] [--intro T] [--tag T]... [--status S] | " +
 	"repos add|remove <id> --remote URL | repos add|remove <id> --path DIR [--host H] | " +
+	"notify-session <id> --set <session>|--clear | " +
 	"automation propose <id> --file <path|-> --reason <text>"
 
 func usage(why string) error { return domain.NewError(domain.CodeInvalidRequest, why, usageText) }
@@ -86,6 +87,8 @@ func run(c *client.Ctx, args []string) error {
 		return call(ctx, c, "PATCH", "/projects/"+url.PathEscape(id), body)
 	case "repos":
 		return repos(ctx, c, rest)
+	case "notify-session":
+		return notifySession(ctx, c, rest)
 	case "automation":
 		return automation(ctx, c, rest)
 	}
@@ -249,6 +252,21 @@ func repos(ctx context.Context, c *client.Ctx, args []string) error {
 	}
 	body["op"] = op
 	return call(ctx, c, "POST", "/projects/"+url.PathEscape(id)+"/repos", body)
+}
+
+// notifySession sets the conversation that gets the project's wake notices (§7.4), or clears it (the main conversation).
+func notifySession(ctx context.Context, c *client.Ctx, args []string) error {
+	id, rest, err := splitID(args)
+	if err != nil {
+		return usage("notify-session needs a project id first")
+	}
+	fs := newFlags()
+	set := fs.String("set", "", "")
+	clearIt := fs.Bool("clear", false, "")
+	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 || (*set == "") != *clearIt {
+		return usage("notify-session needs exactly one of --set <session> and --clear")
+	}
+	return call(ctx, c, "PUT", "/projects/"+url.PathEscape(id)+"/notify-session", map[string]any{"session": *set})
 }
 
 // automation propose submits a draft of the project's whole automatic-progression settings (§6.5): the file is the JSON

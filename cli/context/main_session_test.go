@@ -87,10 +87,10 @@ func TestMainSessionFallbackAndKeyHarness(t *testing.T) {
 		}
 		return a
 	}
-	if a := actor(); a.Session != "main-thread" || a.Harness != "mine" {
+	if a := actor(); a.Session != "main-thread" || !a.SessionAssumed || a.Harness != "mine" {
 		t.Fatalf("fallback actor: %+v", a)
 	}
-	if a := actor("--session", "chat"); a.Session != "chat" || a.Harness != "mine" {
+	if a := actor("--session", "chat"); a.Session != "chat" || a.SessionAssumed || a.Harness != "mine" {
 		t.Fatalf("explicit session wins, key harness wins: %+v", a)
 	}
 }

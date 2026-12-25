@@ -40,6 +40,9 @@ type Actor struct {
 	Via       Via       `json:"via"`
 	Harness   string    `json:"harness,omitempty"`
 	Session   string    `json:"session,omitempty"`
+	// SessionAssumed: the request named no session and Session was filled in from the main session setting (§13.6). It is
+	// good for attribution, but does not prove which conversation the request came from (§7.4).
+	SessionAssumed bool `json:"session_assumed,omitempty"`
 	// SessionKind 是旧模型里接入方自报的会话类型；新事件不写，只为解码旧事件保留。
 	SessionKind string `json:"session_kind,omitempty"`
 	Run         string `json:"run,omitempty"`
