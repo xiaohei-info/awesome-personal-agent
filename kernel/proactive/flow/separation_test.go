@@ -27,7 +27,7 @@ func (e *env) distinct(playbook, role string, from ...string) {
 func (e *env) reviewProject(pool any) string {
 	proj := e.deliveryProject()
 	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
-		"role_executor": map[string]any{"implementer": "impl", "reviewer": pool, "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"},
+		"role_executor": map[string]any{"implementer": "impl", "reviewer": pool, "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops", "integrator": "impl"},
 		"small_change":  map[string]any{"core_paths": []string{"kernel/orders/**"}}})
 	return proj
 }
@@ -182,7 +182,7 @@ func TestSeparationNarrowedPoolStillFailsOver(t *testing.T) {
 				proj := e.deliveryProject()
 				e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
 					"role_executor": map[string]any{"implementer": []string{"impl", "x"}, "reviewer": []string{"rev", "x"}, "lead": "ops",
-						"planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+						"planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops", "integrator": "impl"}})
 				e.busy("rev", 1) // x reviews u1
 				y := e.projectItem(proj, "y")
 				e.startPlaybook(y, "plan-units")

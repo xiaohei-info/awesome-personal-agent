@@ -160,7 +160,7 @@ func (e *env) crossHostProject(l *live, pool ...string) (string, string) {
 	const repo = "https://git.example/o/ledger.git"
 	e.must(ownerID, "project.repo.add", map[string]any{"id": proj, "remote": repo})
 	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"merge_own": "owner", "deploy": "owner"},
-		"role_executor": map[string]any{"implementer": pool, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+		"role_executor": map[string]any{"implementer": pool, "reviewer": pool, "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
 	return proj, repo
 }
 
@@ -292,7 +292,7 @@ func TestCrossHostTurnFailover(t *testing.T) {
 func TestCrossHostTurnStartCheck(t *testing.T) {
 	e, l := setupCrossHost(t)
 	proj, _ := e.crossHostProject(l, "px.a", "px.b")
-	e.must(ownerID, "project.allowed_executors.set", map[string]any{"id": proj, "executors": []string{"px.b", "rev", "planner", "ops", "impl", "main"}})
+	e.must(ownerID, "project.allowed_executors.set", map[string]any{"id": proj, "executors": []string{"px.b", "planner", "ops", "impl", "main"}})
 	x := e.projectItem(proj, "x")
 	e.startPlaybook(x, "change-delivery")
 	if got := e.current(x).Executor; got != "px.b" {
@@ -496,7 +496,7 @@ func TestStdoutReportTurnSettlementAndNoResult(t *testing.T) {
 		e.must(ownerID, "project.checkout.set", map[string]any{"id": proj, "remote": "https://git.example/o/r.git", "host": "h", "path": checkout})
 		e.must(ownerID, "project.automation", map[string]any{"id": proj,
 			"autonomy":      map[string]string{"merge_own": "owner", "deploy": "owner"},
-			"role_executor": map[string]any{"implementer": pool, "reviewer": "rev", "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
+			"role_executor": map[string]any{"implementer": pool, "reviewer": pool, "planner": "planner", "acceptor": "planner", "verifier": "rev", "deployer": "ops"}})
 		return proj
 	}
 
@@ -650,9 +650,12 @@ cat "` + reportPath + `"
 		"id": proj,
 		"role_executor": map[string]any{
 			"planner":       "px.far",
-			"plan_reviewer": "rev",
-			"acceptor":      "rev",
-			"integrator":    "ops",
+			"plan_reviewer": "px.here",
+			"acceptor":      "px.here",
+			"integrator":    "px.here",
+			"implementer":   "px.here",
+			"verifier":      "px.here",
+			"reviewer":      "px.here",
 		},
 	})
 
@@ -722,9 +725,12 @@ cat "` + reportPath + `"
 		"id": proj,
 		"role_executor": map[string]any{
 			"planner":       "px.here",
-			"plan_reviewer": "rev",
-			"acceptor":      "rev",
-			"integrator":    "ops",
+			"plan_reviewer": "px.here",
+			"acceptor":      "px.here",
+			"integrator":    "px.here",
+			"implementer":   "px.here",
+			"verifier":      "px.here",
+			"reviewer":      "px.here",
 		},
 	})
 	xLocal := e.projectItem(proj, "feiji-local")

@@ -25,8 +25,8 @@ func (d *decider) step() (packs.Step, bool) {
 	return s, ok
 }
 
-// executor is who plays a role in a turn of runner: the flow's own mapping, then the project's and global mappings with
-// the role's default runner, among those that can take a turn of runner (resolved into the facts).
+// executor is who plays a role in a turn of runner: the flow's own mapping, then the project's and global mappings (for a
+// flow started without StrictRoles also the role's default runner), among those that can take a turn of runner (resolved into the facts).
 func (d *decider) executor(role, runner string) string {
 	if pool := d.s.RoleExecutor[role]; len(pool) > 0 {
 		if ex := pool.Executors(); len(ex) == 1 {
@@ -666,6 +666,10 @@ func (d *decider) enter() {
 			role := d.stepRole(step)
 			runner := runnerOf(d.s.Graph, step, role)
 			if d.separated(role, d.executor(role, runner)) {
+				return
+			}
+			if d.s.StrictRoles && d.executor(role, runner) == "" { // mapped at the start, and the mapping was removed since; or a release
+				d.handBack(domain.AskFlowStepFailed, map[string]string{"reason": ReasonRoleUnbound, "role": role})
 				return
 			}
 			switch d.effects(step, d.executor(role, runner)) {

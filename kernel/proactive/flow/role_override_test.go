@@ -61,7 +61,6 @@ func TestStartRoleExecutorRefusals(t *testing.T) {
 	}
 }
 
-
 // flow.start role_executor accepts multi-executor pools and balances/fails over across them just like project pools.
 func TestStartRoleExecutorPoolAndFailover(t *testing.T) {
 	e := setup(t)
@@ -98,9 +97,10 @@ func TestStartRoleExecutorAcceptsChildPlaybookRoles(t *testing.T) {
 		"item":     x,
 		"playbook": "doc-plan",
 		"role_executor": map[string]any{
-			"planner":     "planner",
-			"implementer": []string{"impl"},
-			"reviewer":    "rev",
+			"planner":       "planner",
+			"plan_reviewer": "rev",
+			"implementer":   []string{"impl"},
+			"reviewer":      "rev",
 		},
 	})
 	sp := e.spec(x)

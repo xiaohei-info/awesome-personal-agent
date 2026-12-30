@@ -102,7 +102,7 @@ func TestDocPlanIntake(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.must(ownerID, "project.automation", map[string]any{"id": proj, "role_executor": map[string]string{"planner": "planner",
-		"plan_reviewer": "rev", "acceptor": "ops", "integrator": "ops"}})
+		"plan_reviewer": "rev", "acceptor": "ops", "integrator": "ops", "implementer": "impl", "verifier": "rev", "reviewer": "rev2"}})
 
 	bare := e.projectItem(proj, "no sources")
 	e.startPlaybook(bare, "doc-plan")

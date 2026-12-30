@@ -787,12 +787,13 @@ func TestCase2BCyclicUnitsAreReplanned(t *testing.T) {
 	}
 }
 
-// A role executor not allowed in the project: the turn is not started and the flow is handed back (executor_not_allowed).
+// A role executor the project stops allowing after the start: the turn is not started and the flow is handed back (executor_not_allowed).
 func TestPlaybookRoleExecutorNotAllowed(t *testing.T) {
 	e, proj := deliveryEnv(t)
-	e.must(ownerID, "project.allowed_executors.set", map[string]any{"id": proj, "executors": []string{"rev"}})
 	x := e.projectItem(proj, "x")
-	e.startPlaybook(x, "change-delivery")
+	e.must(ownerID, "flow.start", map[string]any{"item": x, "playbook": "change-delivery"})
+	e.must(ownerID, "project.allowed_executors.set", map[string]any{"id": proj, "executors": []string{"rev"}})
+	e.sync()
 	it := e.item(x)
 	if it.Ask == nil || it.Ask.Code != domain.AskFlowStepFailed || it.Ask.Params["reason"] != "executor_not_allowed" {
 		t.Fatalf("not handed back: %s %+v", it.Phase, it.Ask)

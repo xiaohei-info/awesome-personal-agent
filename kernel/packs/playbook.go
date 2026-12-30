@@ -26,8 +26,8 @@ type Playbook struct {
 	Steps    []Step          `yaml:"steps" json:"steps"`
 }
 
-// Role is a role of a playbook; DefaultRunner picks the executor when no role mapping names one: task takes the everyday
-// executor, main_session the main executor (§6.17). DistinctFrom are roles whose executors may not play this one in the
+// Role is a role of a playbook; DefaultRunner is how its turns run unless a step names a runner; it does not choose the
+// executor, a role mapping does (Decision 163, §7.3). DistinctFrom are roles whose executors may not play this one in the
 // same flow tree (separation of duties, §7.3): roles of this playbook or of a playbook in its static nesting tree.
 type Role struct {
 	DefaultRunner string   `yaml:"default_runner" json:"default_runner"`
