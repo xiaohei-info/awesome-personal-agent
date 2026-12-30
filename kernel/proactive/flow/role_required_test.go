@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,10 @@ func TestStartRequiresEveryRole(t *testing.T) {
 				}
 				return
 			}
+			var de *domain.Error
+			if !errors.As(err, &de) || (de.Reason == ReasonRoleUnbound) != (c.down == "") { // role_unbound only for a missing mapping
+				t.Fatalf("reason of %v", err)
+			}
 			if exitOf(err) != domain.ExitConflict || started || !strings.HasSuffix(strings.SplitN(err.Error(), "its roles; ", 2)[1], c.want) {
 				t.Fatalf("started %v, err %v, want %q", started, err, c.want)
 			}
@@ -133,6 +138,9 @@ func TestReleaseRoleUnmapped(t *testing.T) {
 		ask := e.item(rs[0]).Ask
 		if unbound := ask != nil && ask.Params["reason"] == ReasonRoleUnbound && ask.Params["role"] == "deployer"; unbound == old || e.spec(rs[0]).StrictRoles == old {
 			t.Fatalf("member started before %v: strict %v, ask %+v", old, e.spec(rs[0]).StrictRoles, ask)
+		}
+		if old && !slices.Contains(e.startedOn(), "main") { // the old fallback still runs the release
+			t.Fatalf("release of an old flow did not run: %+v, started on %v", ask, e.startedOn())
 		}
 	}
 }
