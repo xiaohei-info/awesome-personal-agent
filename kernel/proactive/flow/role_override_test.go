@@ -98,7 +98,8 @@ func TestStartRoleExecutorAcceptsChildPlaybookRoles(t *testing.T) {
 		"item":     x,
 		"playbook": "doc-plan",
 		"role_executor": map[string]any{
-			"planner":     "planner",
+			"planner":       "planner",
+			"plan_reviewer": "rev",
 			"implementer": []string{"impl"},
 			"reviewer":    "rev",
 		},

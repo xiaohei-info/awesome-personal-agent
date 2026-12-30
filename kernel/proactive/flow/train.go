@@ -230,12 +230,15 @@ func (s *Service) depart(c *command.Ctx, p domain.Project, cfg domain.ReleaseTra
 	}
 	ids := make([]string, len(members))
 	var body strings.Builder
+	strict := true // a release with a member started before Decision 163 keeps the old fallback, so that flow is not held up
 	for i, m := range members {
 		ids[i] = m.ID
+		msp, _ := specOf(m)
+		strict = strict && msp.StrictRoles
 		fmt.Fprintf(&body, "- %s %s\n", m.ID, oneLine(m.Title))
 	}
 	sp := playbookSpec(pk, pb)
-	sp.Origin, sp.Train = OriginTrain, &TrainSpec{Project: p.ID, Members: ids, Reason: reason}
+	sp.Origin, sp.StrictRoles, sp.Train = OriginTrain, strict, &TrainSpec{Project: p.ID, Members: ids, Reason: reason}
 	sp.Until = domain.T("这一班的改动已部署到运行环境并通过验证", "The changes of this release are deployed and verified")
 	title := fmt.Sprintf(domain.T("发版 %s：%d 项改动", "Release %s: %d changes"), p.Name, len(ids))
 	r, err := createFlow(c, domain.Item{Phase: domain.PhaseOpen, Kind: "task", Title: title, Body: body.String(), Project: p.ID}, "", sp,

@@ -58,7 +58,8 @@ func TestFlowReadRoutesRefuseExtAndWebhookCredentials(t *testing.T) {
 }
 
 // The base branch of POST /flows is looked up by the reader before the flow starts: a missing branch refuses the start,
-// the default branch is the same as none, any other is kept in spec.flow.base.
+// the default branch is the same as none, any other is kept in spec.flow.base. A start with unmapped roles is a 409
+// that names them.
 func TestFlowStartChecksTheBaseBranch(t *testing.T) {
 	for _, c := range []struct {
 		name, reader string
@@ -68,6 +69,7 @@ func TestFlowStartChecksTheBaseBranch(t *testing.T) {
 		{"missing", `{"error":{"code":"branch_not_found","message":"gone"}}`, 3, 409, "does not exist"},
 		{"default", `{"commit":"abc","branch":"feature/x","default":true}`, 0, 201, ""},
 		{"other", `{"commit":"abc","branch":"feature/x"}`, 0, 201, "feature/x"},
+		{"unmapped", `{"commit":"abc","branch":"feature/x"}`, 0, 409, "no executor is configured for: implementer, reviewer"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			stdinLog := fakeReader(t, c.reader, c.exit)
@@ -79,6 +81,13 @@ func TestFlowStartChecksTheBaseBranch(t *testing.T) {
 			i := slices.IndexFunc(ps.Projects, func(p struct{ ID, Name string }) bool { return p.Name == "widgets" })
 			if i < 0 {
 				t.Fatalf("no project: %s", list)
+			}
+			if c.name != "unmapped" { // every role of the playbook needs an executor that can run
+				k.do(t, command.Chain{}, "executor.register", map[string]any{"harness": "hx", "headless": map[string]any{
+					"command": []string{"true", "{prompt}"}, "session": map[string]any{"extract": "$.session_id"}, "access": map[string]any{"read": []string{}}},
+					"executors": []map[string]any{{"id": "hx.a", "kind": "external-cli"}}})
+				k.do(t, command.Chain{}, "project.automation", map[string]any{"id": ps.Projects[i].ID,
+					"role_executor": map[string]string{"implementer": "hx.a", "reviewer": "hx.a"}})
 			}
 			var it struct{ ID string }
 			_ = json.Unmarshal(k.do(t, command.Chain{}, "item.create", map[string]any{"kind": "task", "title": "t", "phase": "open", "project": ps.Projects[i].ID}), &it)

@@ -202,6 +202,10 @@ type Spec struct {
 	// RoleExecutor is the flow's own role mapping: the owner's "change the executor" answer on a playbook flow writes the
 	// step's role here; it takes precedence over the project and global mappings.
 	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
+	// StrictRoles is set on every playbook flow started since Decision 163 and carried by its subflows: a role mapped
+	// nowhere hands the flow back (ReasonRoleUnbound). A flow started before has it false and keeps falling back to the
+	// role's default runner.
+	StrictRoles bool `json:"strict_roles,omitempty"`
 	// Train lists the members of a release the release train started (§7.3).
 	Train *TrainSpec `json:"train,omitempty"`
 	// Depth is the chain depth the flow started at (§14.9): every turn runs at Depth+1 whatever its reports wrote on the
@@ -317,6 +321,10 @@ func (st *State) addActor(role, executor string) {
 // ReasonSeparationUnavailable is the flow_step_failed reason when every executor that could play a role played one of
 // the roles it is distinct from in the flow tree (G4, §7.3).
 const ReasonSeparationUnavailable = "separation_unavailable"
+
+// ReasonRoleUnbound refuses flow.start, and is the flow_step_failed reason later in the flow, when no mapping (the
+// flow's, the project's, the global one) names an executor for a role (Decision 163, §7.3).
+const ReasonRoleUnbound = "role_unbound"
 
 // ReviewState is the latest review of a playbook flow: the count of open blockers with evidence of a generation, and
 // the baseline a second round starts from. Round counts the reviews across generations; ReviewedCommit is the commit

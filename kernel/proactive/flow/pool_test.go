@@ -72,12 +72,13 @@ func TestRolePoolPicksTheLeastLoadedAvailableExecutor(t *testing.T) {
 			for ex, n := range c.load {
 				e.busy(ex, n)
 			}
-			e.sp.down = map[string]bool{}
+			x := e.projectItem(proj, "x")
+			e.must(ownerID, "flow.start", map[string]any{"item": x, "playbook": "change-delivery"})
+			e.sp.down = map[string]bool{} // after the start, which refuses a role none of whose executors can run
 			for _, ex := range c.down {
 				e.sp.down[ex] = true
 			}
-			x := e.projectItem(proj, "x")
-			e.startPlaybook(x, "change-delivery")
+			e.sync()
 			turns := 0
 			e.update(func(tx *store.Tx) error {
 				kids, err := items.Children(tx, x)

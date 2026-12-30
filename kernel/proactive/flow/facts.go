@@ -250,16 +250,21 @@ func (s *Service) failoverTo(tx *store.Tx, it domain.Item, sp Spec) (string, err
 	return to, nil
 }
 
-// RolePool resolves who may play a playbook role (§6.17): the project's role_executor pool, the global role_executor
-// pool, then the role's default runner (task: the everyday executor; main_session: the main executor). Empty when none
-// is set.
-func RolePool(pol policy.Policy, p *domain.Project, role, defaultRunner string) domain.ExecutorPool {
+// RolePool resolves who may play a playbook role of the flow sp (§6.17): the flow's own role_executor pool, the
+// project's, then the global one. Empty when none names the role.
+func RolePool(sp Spec, pol policy.Policy, p *domain.Project, role string) domain.ExecutorPool {
+	if pool := sp.RoleExecutor[role]; len(pool) > 0 {
+		return pool
+	}
 	if p != nil && len(p.RoleExecutor[role]) > 0 {
 		return p.RoleExecutor[role]
 	}
-	if pool := pol.RoleExecutor[role]; len(pool) > 0 {
-		return pool
-	}
+	return pol.RoleExecutor[role]
+}
+
+// defaultPool is who plays an unmapped role in a flow started before roles had to be mapped (Spec.StrictRoles false):
+// the role's default runner (task: the everyday executor; main_session: the main executor).
+func defaultPool(pol policy.Policy, defaultRunner string) domain.ExecutorPool {
 	e := pol.DefaultExecutor
 	if defaultRunner == executors.RunnerMainSession {
 		e = pol.MainExecutor
@@ -294,9 +299,9 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 	var load map[string]int
 	now := s.o.Now()
 	for role, r := range sp.Graph.Roles {
-		raw := sp.RoleExecutor[role]
-		if len(raw) == 0 {
-			raw = RolePool(pol, proj, role, r.DefaultRunner)
+		raw := RolePool(sp, pol, proj, role)
+		if len(raw) == 0 && !sp.StrictRoles {
+			raw = defaultPool(pol, r.DefaultRunner)
 		}
 		pool, size := without(raw, f.Excluded[role]), len(raw.Executors())
 		if size > 0 && len(pool) == 0 {
@@ -305,15 +310,7 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 			}
 			f.Emptied[role] = true
 		}
-		runners := []string{runnerOf(sp.Graph, packs.Step{}, role)}
-		for _, st := range sp.Graph.Steps {
-			if st.Kind() == packs.StepKindTurn && (st.Role == role || st.RoleIfSmall == role) {
-				if run := runnerOf(sp.Graph, st, role); !slices.Contains(runners, run) {
-					runners = append(runners, run)
-				}
-			}
-		}
-		for _, runner := range runners {
+		for _, runner := range roleRunners(sp.Graph, role) {
 			rr := RoleRun{role, runner}
 			all := pool.Executors()
 			if len(all) > 0 {
@@ -369,6 +366,19 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 		}
 	}
 	return nil
+}
+
+// roleRunners is how the turns role plays in g run: its default runner and the runners its turn steps name.
+func roleRunners(g *packs.Playbook, role string) []string {
+	runners := []string{runnerOf(g, packs.Step{}, role)}
+	for _, st := range g.Steps {
+		if st.Kind() == packs.StepKindTurn && (st.Role == role || st.RoleIfSmall == role) {
+			if run := runnerOf(g, st, role); !slices.Contains(runners, run) {
+				runners = append(runners, run)
+			}
+		}
+	}
+	return runners
 }
 
 // without is pool less the executors in ex, empty tiers dropped.

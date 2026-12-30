@@ -343,8 +343,8 @@ type Policy struct {
 	MainSessionID string            `json:"main_session_id,omitempty"`
 	RuleExecutor  map[string]string `json:"rule_executor,omitempty"`
 	// RoleExecutor maps playbook roles to executor pools (§6.17, W29): an executor id, a list of them, or priority tiers. A
-	// project's role_executor overrides it, and a role mapped nowhere takes its default_runner (task: the everyday
-	// executor, main_session: the main executor).
+	// project's role_executor overrides it, and a playbook with a role mapped nowhere does not start
+	// (Decision 163, §7.3).
 	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
 	// DefaultHarness、DefaultAgentID、MainAgentID、RuleAgent 是按 Agent 卡选人的旧字段：已取消（2026-11-28），只读，
 	// 只在执行者统一切换时换算成上面三项后清空（§16.5）；v0.2.0 之后第一个版本去掉读兼容。

@@ -30,7 +30,7 @@ func invalid(why string) error {
 	return domain.NewError(domain.CodeInvalidRequest, why, "fix the request and retry")
 }
 
-func conflict(why, next string) error { return domain.NewError(domain.CodeConflict, why, next) }
+func conflict(why, next string) *domain.Error { return domain.NewError(domain.CodeConflict, why, next) }
 
 func decode(in json.RawMessage, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(in))
@@ -70,7 +70,7 @@ type startIn struct {
 	Base        string            `json:"base,omitempty"` // as ResolveBase returned it: the caller checked that it exists
 	// RoleExecutor maps playbook roles (including roles of child playbooks reachable via expand/subflow) to executor
 	// pools for this flow only (spec.flow.role_executor): it takes precedence over the project and global mappings; a
-	// role not named here keeps resolving from them.
+	// role not named here resolves from them, and one mapped nowhere refuses the start (checkRoles).
 	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
 	Origin       string                         `json:"origin,omitempty"` // rule: set by the start_flow action only
 	Reason       string                         `json:"reason,omitempty"`
@@ -91,42 +91,85 @@ func roleExecutorIDs(m map[string]domain.ExecutorPool) []string {
 	return ids
 }
 
-// reachableRoles returns the roles declared by root and any child playbook in the same pack reachable through expand
-// or subflow steps, so flow.start can bind child-playbook roles (e.g. unit-delivery) in one command.
-func (s *Service) reachableRoles(packRef string, root *packs.Playbook) map[string]bool {
-	roles := map[string]bool{}
-	if root == nil {
-		return roles
-	}
+// reachable returns root and the child playbooks of the same pack reachable through expand or subflow steps: the
+// playbooks one start runs, whose roles flow.start can bind (e.g. unit-delivery) and requires to be mapped.
+func (s *Service) reachable(packRef string, root *packs.Playbook) ([]*packs.Playbook, error) {
 	pbPack, _, _ := strings.Cut(packRef, "@")
-	seen := map[string]bool{root.ID: true}
-	var walk func(*packs.Playbook)
-	walk = func(pb *packs.Playbook) {
-		for r := range pb.Roles {
-			roles[r] = true
+	all := []*packs.Playbook{root}
+	for i := 0; i < len(all); i++ {
+		for _, st := range all[i].Steps {
+			ref := st.Subflow
+			if st.Expand != nil {
+				ref = st.Expand.Unit
+			}
+			if ref == "" || slices.ContainsFunc(all, func(p *packs.Playbook) bool { return p.ID == ref }) {
+				continue
+			}
+			_, child, err := s.playbook(pbPack + "/" + ref)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, child)
 		}
-		if pbPack == "" {
-			return
+	}
+	return all, nil
+}
+
+// checkRoles refuses the start of a playbook flow unless every role of its playbook and of the playbooks it runs as
+// units or subflows is mapped to an executor that can take the role's turns (Decision 163, §7.3): the same check each
+// turn's start makes, so a flow never starts on an executor nobody chose. One error names every role at fault.
+func (s *Service) checkRoles(tx *store.Tx, sp Spec, pol policy.Policy, proj *domain.Project) error {
+	pbs, err := s.reachable(sp.Pack, sp.Graph)
+	if err != nil {
+		return err
+	}
+	missing, broken := map[string]bool{}, map[string]string{}
+	for i, pb := range pbs {
+		cwd := ""
+		if i == 0 { // units and subflows do not take the flow's launch options
+			cwd = sp.Launch.CwdMode
 		}
-		for _, st := range pb.Steps {
-			for _, ref := range []string{st.Subflow, func() string {
-				if st.Expand != nil {
-					return st.Expand.Unit
+		for role := range pb.Roles {
+			pool := RolePool(sp, pol, proj, role).Executors()
+			if len(pool) == 0 {
+				missing[role] = true
+				continue
+			}
+			for _, runner := range roleRunners(pb, role) {
+				var why []string
+				for _, e := range pool {
+					refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, cwd, proj)
+					if err != nil {
+						return err
+					}
+					if refused == nil {
+						why = nil
+						break
+					}
+					why = append(why, refused.Detail)
 				}
-				return ""
-			}()} {
-				if ref == "" || seen[ref] {
-					continue
-				}
-				seen[ref] = true
-				if _, child, err := s.playbook(pbPack + "/" + ref); err == nil && child != nil {
-					walk(child)
+				if len(why) > 0 {
+					broken[role] = strings.Join(why, "; ")
 				}
 			}
 		}
 	}
-	walk(root)
-	return roles
+	if len(missing)+len(broken) == 0 {
+		return nil
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "no executor is configured for: "+strings.Join(slices.Sorted(maps.Keys(missing)), ", "))
+	}
+	for _, role := range slices.Sorted(maps.Keys(broken)) {
+		parts = append(parts, "no executor of role "+role+" can run ("+broken[role]+")")
+	}
+	e := conflict("playbook "+sp.Playbook+" needs a working executor for each of its roles; "+strings.Join(parts, "; "),
+		"bind each role with --role <role>=<executor> (role_executor in POST /flows), or map it in the project's or the global role_executor settings; executors: apa executors")
+	if len(missing) > 0 {
+		e.Reason = ReasonRoleUnbound
+	}
+	return e
 }
 
 type budgetIn struct {
@@ -167,6 +210,7 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 			return sp, err
 		}
 		sp = playbookSpec(pk, pb)
+		sp.StrictRoles = true
 		if slices.ContainsFunc(sp.Graph.Steps, func(st packs.Step) bool { return st.Expand != nil }) {
 			sp.Integration = IntegrationBranch(v.Item)
 		}
@@ -183,7 +227,16 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 		if sp.Driver != DriverPlaybook {
 			return sp, invalid("role_executor is only for playbook flows")
 		}
-		allowed := s.reachableRoles(sp.Pack, sp.Graph)
+		pbs, err := s.reachable(sp.Pack, sp.Graph)
+		if err != nil {
+			return sp, err
+		}
+		allowed := map[string]bool{}
+		for _, pb := range pbs {
+			for role := range pb.Roles {
+				allowed[role] = true
+			}
+		}
 		sp.RoleExecutor = map[string]domain.ExecutorPool{}
 		for role, pool := range v.RoleExecutor {
 			if !allowed[role] {
@@ -279,7 +332,7 @@ func (s *Service) start() command.Spec {
 			return authz.GroupOrganize, nil
 		},
 		Actions: func(tx *store.Tx, c command.Caller, o authz.Object, in json.RawMessage) []authz.Action {
-			if v, err := parse(in); err == nil && v.Playbook != "" && len(v.RoleExecutor) == 0 { // the pools' executors are checked when each turn starts
+			if v, err := parse(in); err == nil && v.Playbook != "" && len(v.RoleExecutor) == 0 { // Validate checks the pools' executors (checkRoles)
 				return []authz.Action{authz.ActionUpdateOwn}
 			}
 			return []authz.Action{authz.ActionUpdateOwn, authz.ActionRunnerTask} // the coordinator must be allowed in the project (exit 21)
@@ -351,7 +404,11 @@ func (s *Service) start() command.Spec {
 				}
 			}
 			if sp.Driver != DriverCoordinator {
-				return nil
+				proj, err := projectOf(tx, it)
+				if err != nil {
+					return err
+				}
+				return s.checkRoles(tx, sp, pol, proj)
 			}
 			if _, ok, err := executors.Get(tx, sp.Coordinator); err != nil {
 				return err
