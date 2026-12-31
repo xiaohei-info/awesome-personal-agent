@@ -2,6 +2,31 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.8
+
+Compared with 0.4.7:
+
+### Changes
+
+- **A playbook flow starts only with an executor configured for every role (`kernel/proactive/flow`) (#773, Decision 163, breaking)**: `apa flow start --playbook`, `POST /flows` and rules that start a flow are refused (exit code 6) while a role of the playbook, or of a playbook it runs as unit or subflow, has no executor mapped by `--role`, the project or the global settings, or none that can run. One error names every such role. Unmapped roles no longer fall back silently to the everyday or main executor. A mapping removed later hands the flow back (`role_unbound`).
+- **Acceptance evidence is bound to a commit (`packs/flow`, `plugins/apa-verify`) (#774)**: the verification, acceptance and review briefs ask for each check as `<check>=pass@<commit>`. Besides the `verify` step, `apa-verify merge` now compares the branch head with the commit named by the `accept` and `final_accept` steps and, when the turn has a single repository, with the review's `reviewed_commit`; a branch that changed afterwards is stopped with `head_moved`. A result that names no commit is not compared, as before.
+- **The verifier is never the implementer (`packs/flow`) (#774)**: in `unit-delivery` the `verifier` role is `distinct_from` the implementer; with no other executor the flow is handed back to the owner (`separation_unavailable`).
+- **Project-level verification guide (`packs/flow`) (#774)**: a project material of the new kind `verify_guide` tells the verification and acceptance turns how the project is verified. It is optional.
+- **Notify session of a project (`kernel/attention`, `kernel/projects`, `api/projects`, `cli/projects`, `web`, `plugins/alma`) (#770, Decision 162)**: a project can name the conversation that receives its wake notices, in the project settings on the Web, with `apa project notify-session <id> --set <session>|--clear`, or with `PUT /projects/{id}/notify-session`. Without it, notices go where they went before. The Alma plugin warns when that conversation no longer exists.
+
+### Upgrade notes
+
+- **Map every playbook role before starting new flows**, in the project's or the global role settings, or with `--role` for one flow. Rules that start flows cannot pass `--role`; until their roles are mapped, a source event of such a rule stays pending. Projects that deliver through the release train also map `deployer` and `verifier` of the release playbook.
+- **Map `verifier` to an executor other than the implementer's.**
+- **Upgrade `apa-verify` together with the main program.** It is built and installed apart from `apa`; an older one ignores the new commit comparisons.
+- Flows already running keep their pinned playbook and the former executor fallback to their end; the new briefs and the new `apa-verify` apply from their next turn on.
+- **Rollback**: an older binary falls back to the default executors again and leaves `verify_guide` materials unread. It ignores a project's notify session and drops it the next time it saves that project.
+- No ledger structure change and no migration.
+
+### Verification
+
+- Real-machine acceptance of flow playbooks (gate G7, [docs/solution-design.md](docs/solution-design.md) §20.4) has not been run for this release: the flow changes have been covered by automated tests only, not by a run with real executors.
+
 ## 0.4.7
 
 Compared with 0.4.6:
