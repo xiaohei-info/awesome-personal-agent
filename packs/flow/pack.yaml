@@ -1,8 +1,9 @@
 name: flow
 version: 2.0.0
-description: 流程推进器的说明模板与内置剧本：协调者回合协议 coordinator-turn、剧本环节回合协议 step-turn、交给别的机器上的执行者时包住环节回合的 step-turn-remote 与各环节说明模板；内置剧本 pr-review、change-delivery、design-plan、doc-plan、plan-units、unit-delivery、release（附录 C.6a）；产物种类 design_source、design_doc、acceptance_doc、unit_contract、acceptance_report 与复审焦点 review_focus；角色池预设 automation_presets。不含事项种类与规则（回合种类 flow_turn、单元种类 flow_unit 是内核种类），不声明模式、命令或脚本
+description: 流程推进器的说明模板与内置剧本：协调者回合协议 coordinator-turn、剧本环节回合协议 step-turn、交给别的机器上的执行者时包住环节回合的 step-turn-remote 与各环节说明模板；内置剧本 pr-review、change-delivery、design-plan、doc-plan、plan-units、unit-delivery、release（附录 C.6a）；产物种类 design_source、design_doc、acceptance_doc、unit_contract、acceptance_report，复审焦点 review_focus 与项目级验证指引 verify_guide；角色池预设 automation_presets。不含事项种类与规则（回合种类 flow_turn、单元种类 flow_unit 是内核种类），不声明模式、命令或脚本
 material_kinds:
   - {name: review_focus, title: 复审焦点, write_policy: proposed}
+  - {name: verify_guide, title: 验证指引, write_policy: proposed}
   - {name: design_source, title: 定稿设计稿, write_policy: direct}
   - name: design_doc
     title: 设计文档
@@ -225,7 +226,7 @@ playbooks:
         role: acceptor
         brief: final-accept
         produces: [acceptance_report]
-        focus_materials: [acceptance_doc]
+        focus_materials: [verify_guide, acceptance_doc]
         obligations:
           static: [&stubs {id: "runtime:stubs", text: 占位债：生产主路径上没有未登记为占位债的占位或未接线实现（评审与终验发现的记为带证据的 open blocker 打回，不标 stub）}]
           each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
@@ -263,7 +264,7 @@ playbooks:
         role: acceptor
         brief: final-accept
         produces: [acceptance_report]
-        focus_materials: [acceptance_doc]
+        focus_materials: [verify_guide, acceptance_doc]
         obligations:
           static: [*stubs]
           each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
@@ -282,14 +283,14 @@ playbooks:
     steps:
       - {id: plan, role: planner, brief: plan, pass: [plan_ready]}
       - {id: units, expand: {unit: unit-delivery, contract: unit_contract, max_parallel: 3}, on: {again: increment, advance: accept}}
-      - {id: accept, role: acceptor, brief: accept, pass: [has_verification, stubs_clear], on: {advance: merge, again: increment}}
+      - {id: accept, role: acceptor, brief: accept, focus_materials: [verify_guide], pass: [has_verification, stubs_clear], on: {advance: merge, again: increment}}
       - {id: increment, role: planner, brief: increment, on: {advance: units}}
       - {id: merge, role: integrator, brief: merge-units, effects: [merge_own], pass: [has_verification, stubs_clear], on: {advance: train, again: increment}}
       - {id: train, wait: release_train, on: {advance: done}}
   - id: unit-delivery
     roles:
       implementer: {default_runner: task}
-      verifier: {default_runner: task}
+      verifier: {default_runner: task, distinct_from: [implementer]}
       reviewer: {default_runner: task, distinct_from: [implementer, planner]}
       integrator: {default_runner: task}
     budget: {max_turns: 40, max_again: 5, max_idle: 8}
@@ -301,7 +302,7 @@ playbooks:
         effects: [push_branch]
         obligations: {each: [{path: "unit:$.claims[kind=flow].id", as: acceptance}, {path: "unit:$.outputs[]", as: interface}, {path: "unit:$.fix_of[]", as: defect}]}
         pass: [obligations_met, has_assumptions, has_rollback]
-      - {id: verify, role: verifier, brief: verify, pass: [has_verification], on: {again: fix}}
+      - {id: verify, role: verifier, brief: verify, focus_materials: [verify_guide], pass: [has_verification], on: {again: fix}}
       - id: review
         role: reviewer
         brief: review
@@ -320,6 +321,6 @@ playbooks:
     budget: {max_turns: 10, max_again: 2, max_idle: 2}
     steps:
       - {id: deploy, role: deployer, brief: deploy, effects: [deploy], on: {advance: verify}}
-      - {id: verify, role: verifier, brief: release-verify, pass: [has_verification], on: {advance: publish, fail: rollback}}
+      - {id: verify, role: verifier, brief: release-verify, focus_materials: [verify_guide], pass: [has_verification], on: {advance: publish, fail: rollback}}
       - {id: publish, role: deployer, brief: publish, effects: [release], on: {advance: done}}
       - {id: rollback, role: deployer, brief: rollback, effects: [deploy], on: {advance: review}}

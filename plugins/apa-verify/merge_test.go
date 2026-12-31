@@ -99,8 +99,46 @@ func TestMergeHeadMoved(t *testing.T) {
 		t.Fatal("nothing is merged when the head moved")
 	}
 	in["results"] = map[string]any{"verify": map[string]any{"verification": "run:scripts/check.sh=pass@" + moved}}
+	// a verified head does not make up for a review of an older commit
+	in["results"].(map[string]any)["review"] = map[string]any{"conclusion": "advance", "reviewed_commit": verified[:7]}
+	if r := mergeRun(t, in).last(t); r.Conclusion != "again" || len(r.Findings) != 1 || r.Findings[0].ID != "head_moved:"+moved[:8] || !strings.Contains(r.Findings[0].Evidence, "review looked at "+verified[:7]) {
+		t.Fatalf("the reviewed commit is not the head: %+v", r)
+	}
+	in["results"].(map[string]any)["review"] = map[string]any{"conclusion": "advance", "reviewed_commit": strings.ToUpper(moved[:7])}
 	if r := mergeRun(t, in).last(t); r.Conclusion != "advance" {
-		t.Fatalf("the verified head merges: %+v", r)
+		t.Fatalf("the verified and reviewed head merges: %+v", r)
+	}
+}
+
+// A flow turn holds the integration branch to the head its acceptance step names, per repository.
+func TestMergeFlowTurnHeadMovedAfterAcceptance(t *testing.T) {
+	for _, step := range []string{"accept", "final_accept"} {
+		t.Run(step, func(t *testing.T) {
+			isolate(t)
+			originA, cloneA := newRepo(t)
+			originB, cloneB := newRepo(t)
+			var heads []string
+			for i, c := range []string{cloneA, cloneB} {
+				sh(t, c, "checkout", "-q", "-b", integ)
+				heads = append(heads, commit(t, c, "i.txt", strings.Repeat("i", i+1)+"\n", "integration"))
+				sh(t, c, "push", "-q", "origin", integ)
+			}
+			moved := commit(t, cloneB, "late.txt", "late\n", "late commit")
+			sh(t, cloneB, "push", "-q", "origin", integ)
+			accepted := func(b string) map[string]any {
+				return map[string]any{"item": "itm_root", "step": "merge", "integration": integ, "repos": []string{originA, originB},
+					"results": map[string]any{step: map[string]any{"verification": "e2e " + originA + "=pass@" + heads[0] + "; e2e " + originB + "=pass@" + b},
+						// names no repository: not compared when there are several
+						"review": map[string]any{"reviewed_commit": "abc1234"}}}
+			}
+			r := mergeRun(t, accepted(heads[1])).last(t)
+			if r.Conclusion != "again" || len(r.Findings) != 1 || r.Findings[0].ID != "head_moved:"+moved[:8] {
+				t.Fatalf("head moved after acceptance: %+v", r)
+			}
+			if r := mergeRun(t, accepted(moved)).last(t); r.Conclusion != "advance" {
+				t.Fatalf("the accepted heads merge: %+v", r)
+			}
+		})
 	}
 }
 

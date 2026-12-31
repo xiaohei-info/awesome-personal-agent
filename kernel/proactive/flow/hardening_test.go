@@ -13,11 +13,11 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
 
-// focusKinds is the pack source of the review_focus material kind the flow pack declares.
+// focusKinds is the pack source of the project-level material kinds the flow pack declares.
 type focusKinds struct{}
 
 func (focusKinds) MaterialKinds() map[string]string {
-	return map[string]string{"review_focus": "proposed"}
+	return map[string]string{"review_focus": "proposed", "verify_guide": "proposed"}
 }
 
 // Review hardening of the playbook flow: pre-existing findings, the second-round baseline, the delivery note gates and
@@ -226,4 +226,34 @@ func TestBriefCarriesReviewHardening(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// The project's verify_guide reaches the acceptance turn's brief on its own; a project without one briefs as before.
+func TestVerifyGuideReachesTheAcceptanceBrief(t *testing.T) {
+	e := setup(t)
+	proj := e.deliveryProject()
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "plan-units")
+	brief := func() (b string) {
+		fi, sp := e.item(x), e.spec(x)
+		e.update(func(tx *store.Tx) error {
+			_, pol, err := policy.Current(tx)
+			if err != nil {
+				return err
+			}
+			b, _, err = e.f.brief(tx, fi, sp, Facts{}, pol, &Turn{No: 3, Gen: 1, Step: "accept", Role: "acceptor", Executor: "planner"}, nil, nil)
+			return err
+		})
+		return b
+	}
+	if b := brief(); b == "" || strings.Contains(b, "参考材料") {
+		t.Errorf("a brief without a verify_guide:\n%s", b)
+	}
+	if err := materials.RegisterWith(e.x, focusKinds{}); err != nil {
+		t.Fatal(err)
+	}
+	e.must(ownerID, "material.commit", map[string]any{"project": proj, "kind": "verify_guide", "title": "guide", "content": "run make smoke first", "reason": "test"})
+	if b := brief(); !strings.Contains(b, "verify_guide") || !strings.Contains(b, "run make smoke first") {
+		t.Errorf("the brief lacks the verify_guide:\n%s", b)
+	}
 }

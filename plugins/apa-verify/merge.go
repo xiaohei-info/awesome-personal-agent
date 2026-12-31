@@ -17,7 +17,7 @@ import (
 // integration branch with git; a flow turn merges the integration branch into the flow's base branch, with git
 // or, with --flow-via pr, through a pull request on the code hosting platform. Per repository: fetch → already
 // merged (ancestry or APA-Merged-* trailers, as merged checks) is a pass, so a repeated turn skips what the last one
-// merged → a head other than the one the verify step checked is head_moved → merge in a temporary detached worktree of
+// merged → a head other than the one verified, accepted or reviewed is head_moved → merge in a temporary detached worktree of
 // the mirror → a conflict is conflict:<sig8> of the conflicting paths and the target head, never resolved here → push; a non-fast-forward
 // push is fetched and redone once, then pending → check the target as merged does. The first repository that does not
 // pass ends the run; the ones before it stay merged and are skipped next time.
@@ -50,7 +50,7 @@ func runMerge(in Input, o *opts) (Result, error) {
 	}
 	var checks []Check
 	for _, p := range pairs {
-		heads := verifiedHeads(in, p.repo, len(pairs) == 1)
+		heads := headsOf(in, p.repo, len(pairs) == 1)
 		var c Check
 		var f *Finding
 		if viaPR {
@@ -72,34 +72,46 @@ func runMerge(in Input, o *opts) (Result, error) {
 	return pass("merge", "merged in all repositories", checks), nil
 }
 
-// verifiedHeads are the heads the verify step's verification names ("<label>:<check>=<state>@<head>"): the parts
-// naming repo, or every part when the turn has a single repository. Empty means nothing to compare with.
-func verifiedHeads(in Input, repo string, single bool) []string {
-	var heads []string
-	for _, part := range strings.Split(in.Results["verify"].Verification, ";") {
-		if m := reVerifiedHead.FindStringSubmatch(part); m != nil && (single || strings.Contains(part, repo)) {
-			heads = append(heads, m[1])
+// checkedHeads are the heads the earlier steps of the flow recorded; an empty list means nothing to compare with.
+type checkedHeads struct{ verified, reviewed []string }
+
+// headsOf reads the heads the verify and acceptance steps' verification names ("<label>:<check>=<state>@<head>"): the
+// parts naming repo, or every part when the turn has a single repository. A review's reviewed_commit names no
+// repository, so it counts for a single one only.
+func headsOf(in Input, repo string, single bool) checkedHeads {
+	var c checkedHeads
+	for _, step := range []string{"verify", "accept", "final_accept"} {
+		for _, part := range strings.Split(in.Results[step].Verification, ";") {
+			if m := reVerifiedHead.FindStringSubmatch(part); m != nil && (single || strings.Contains(part, repo)) {
+				c.verified = append(c.verified, m[1])
+			}
 		}
 	}
-	return heads
+	if r := in.Results["review"].ReviewedCommit; r != "" && single {
+		c.reviewed = []string{strings.ToLower(r)}
+	}
+	return c
 }
 
-// headMoved is the head_moved finding when the source head is none of the verified heads.
-func headMoved(p mergePair, srcSHA string, heads []string) *Finding {
-	if len(heads) == 0 || srcSHA == "" {
+// headMoved is the head_moved finding when the source head is none of the verified heads, or not the reviewed one.
+func headMoved(p mergePair, srcSHA string, c checkedHeads) *Finding {
+	if srcSHA == "" {
 		return nil
 	}
-	for _, h := range heads {
-		if strings.HasPrefix(srcSHA, h) {
-			return nil
+	for _, by := range []struct {
+		did   string
+		heads []string
+	}{{"verification checked", c.verified}, {"review looked at", c.reviewed}} {
+		if len(by.heads) > 0 && !slices.ContainsFunc(by.heads, func(h string) bool { return strings.HasPrefix(srcSHA, h) }) {
+			f := finding("head_moved:"+srcSHA[:8], fmt.Sprintf("%s is at %s but %s %s: verify and review it again",
+				p.src, short(srcSHA), by.did, strings.Join(by.heads, ", ")))
+			return &f
 		}
 	}
-	f := finding("head_moved:"+srcSHA[:8], fmt.Sprintf("%s is at %s but verify checked %s: verify and review it again",
-		p.src, short(srcSHA), strings.Join(heads, ", ")))
-	return &f
+	return nil
 }
 
-func mergeGit(strategy string, p mergePair, heads []string) (Check, *Finding, error) {
+func mergeGit(strategy string, p mergePair, heads checkedHeads) (Check, *Finding, error) {
 	dir, unlock, err := mirror(p.repo)
 	if err != nil {
 		return Check{}, nil, err
@@ -316,7 +328,7 @@ func openPR(slug, src, dst string) (pullRequest, error) {
 // mergePR merges a flow turn's pair through a pull request: reused or opened, merged with the strategy once the
 // platform reports it mergeable with the required checks passed, then waited for until the target contains it.
 // Pending polls within --block; a conflict on the platform is located by a local trial merge for its paths.
-func mergePR(in Input, o *opts, p mergePair, heads []string) (Check, *Finding, error) {
+func mergePR(in Input, o *opts, p mergePair, heads checkedHeads) (Check, *Finding, error) {
 	r, err := parseRemote(p.repo)
 	if err != nil {
 		return Check{}, nil, err
