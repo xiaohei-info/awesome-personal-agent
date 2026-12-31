@@ -213,9 +213,10 @@ type InputUnit struct {
 
 // PrevResult is the latest result of a step in this generation, as the kernel copies it into the turn input.
 type PrevResult struct {
-	Conclusion   string   `json:"conclusion"`
-	Verification string   `json:"verification"`
-	Evidence     []string `json:"evidence"`
+	Conclusion     string   `json:"conclusion"`
+	Verification   string   `json:"verification"`
+	Evidence       []string `json:"evidence"`
+	ReviewedCommit string   `json:"reviewed_commit"`
 }
 
 func readInput(path string) (Input, error) {

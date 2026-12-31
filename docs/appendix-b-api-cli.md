@@ -691,6 +691,14 @@ Envelopes of existing types are unchanged, with one exception: in the payload of
 
 ## B.6 Changes in v0.2.0 to existing contracts
 
+Flow acceptance evidence (2026-12-31; Appendix A.2, C.14): no ledger structure change and no migration.
+
+- **Additive**: the material kind `verify_guide` of the built-in `flow` pack (project-level, write policy `proposed`), a focus material of the steps `verify` (`unit-delivery`, `release`), `accept` and `final_accept`.
+- **Behavior changes**: in `unit-delivery` the `verifier` is `distinct_from` the implementer; with no other executor the flow is handed back with `separation_unavailable`. `apa-verify merge` also reports `head_moved` when the source head is not the one the `accept` or `final_accept` step named in `verification`, or not the `reviewed_commit` of the `review` step (single repository); a result naming no commit is not compared, as before.
+- **Existing flows**: flows already running keep their pinned playbook; the briefs and `apa-verify` apply to them from their next turn on.
+- **What callers need to change**: map `verifier` to an executor other than the implementer's. `apa-verify` is built and installed apart from `apa`; an older one ignores the new comparisons.
+- **Rollback**: nothing to undo; an older binary does not know the kind `verify_guide` and leaves existing materials of it unread.
+
 Playbook roles must be mapped (2026-12-30, Decision 163; main document §6.17, §7.3): no ledger structure change (the version stays 27) and no migration.
 
 - **Additive**: `spec.flow.strict_roles`; the reason `role_unbound` on the refusal of `flow.start` and on `flow_step_failed` (with `role`).

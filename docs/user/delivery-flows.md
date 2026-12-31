@@ -12,7 +12,9 @@ A delivery flow takes a requirement from design to merged code: APA splits it in
 | `doc-plan` (Delivery from a design) | You already have a finalized design document | An `intake` step excerpts your document into the structured design, then the same as `design-plan` from the acceptance document on. There is no design review: your document is taken as decided |
 | `plan-units` (Plan & units) | The change is small and needs no design or acceptance document | plan → units → accept → merge → release train |
 
-Each unit runs `unit-delivery`. Reviewers are always different executors from the planner and the implementer (separation of duties); if a role has no executor left that satisfies this, the flow hands back to you.
+Each unit runs `unit-delivery`. Reviewers are always different executors from the planner and the implementer, and the verifier is never the implementer (separation of duties); if a role has no executor left that satisfies this, the flow hands back to you.
+
+To tell every verification and acceptance turn how your project is verified (commands, environment, what to look at), keep a project material of the kind `verify_guide` (*Verification guide*); it is optional.
 
 ## Before the first flow: executors
 

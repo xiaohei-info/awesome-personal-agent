@@ -2,6 +2,7 @@ package packs
 
 import (
 	"encoding/json"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -134,8 +135,26 @@ func TestBuiltinPlaybooksLoad(t *testing.T) {
 				t.Errorf("%s: playbook %s missing", lang, id)
 			}
 		}
-		if !slices.ContainsFunc(p.MaterialKinds, func(m MaterialKind) bool { return m.Name == "review_focus" && m.WritePolicy == "proposed" }) {
-			t.Errorf("%s: material kind review_focus is not declared", lang)
+		for _, k := range []string{"review_focus", "verify_guide"} {
+			if m, ok := p.MaterialKind(k); !ok || m.WritePolicy != "proposed" {
+				t.Errorf("%s: material kind %s is not declared", lang, k)
+			}
+		}
+		for pb, step := range map[string]string{"unit-delivery": "verify", "release": "verify", "plan-units": "accept", "design-plan": "final_accept", "doc-plan": "final_accept"} {
+			if s, _, _ := mustPlaybook(t, p, pb).Step(step); !slices.Contains(s.FocusMaterials, "verify_guide") {
+				t.Errorf("%s: %s.%s does not carry the project's verify_guide: %v", lang, pb, step, s.FocusMaterials)
+			}
+		}
+		// apa-verify merge reads the checked head from this form
+		for _, name := range []string{"verify", "accept", "final-accept", "release-verify", "review"} {
+			if b, err := fs.ReadFile(packs.For(lang), "flow/prompts/"+name+".md"); err != nil || !strings.Contains(string(b), "=pass@<commit>`") {
+				t.Errorf("%s: the brief %s does not bind the verification to a commit (%v)", lang, name, err)
+			}
+		}
+		for _, role := range []string{"verifier", "reviewer"} {
+			if r := mustPlaybook(t, p, "unit-delivery").Roles[role]; !slices.Contains(r.DistinctFrom, "implementer") {
+				t.Errorf("%s: unit-delivery.%s may be played by the implementer", lang, role)
+			}
 		}
 		for _, k := range []string{"design_doc", "acceptance_doc", "unit_contract", "acceptance_report"} {
 			if m, ok := p.MaterialKind(k); !ok || m.Schema == nil || m.Format == "" {
