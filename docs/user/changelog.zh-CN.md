@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **项目规范贯通流程全部环节，评审同时拦过度设计与过度拆解（v0.4.11）。** 有项目的流程每个回合说明现都附带一行硬约束指针，指向项目规范（本机给 `apa material show <id> --full` 与修订号，跨机指随行规范章节）及仓库根目录的 `AGENTS.md`，只给指针不抄正文。新增 `dimension:norms` 义务，覆盖设计评审、两套剧本的计划评审、单元评审与变更评审；`runtime:entrypoints` 保留每个入口都有单元认领并接线，去掉单建组装单元的要求；中英文流程提示词同步补齐反过度设计、反空壳组装单元与反厚重测试脚手架约束。`change-delivery` 的评审现也校验 `obligations_met`。在途流程沿用启动时钉住的剧本，新提示词从下一回合生效。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.11 一节。
+
 - **流程运行中可动态调整角色执行者、模型与思考档，并支持按单元难度分档（v0.4.10）。** 新增 `apa flow roles <flow> --role/--model/--thinking <角色>=<值>` 与 `POST /flows/{id}/roles`，可在流程运行中动态调整各角色的执行者、模型与思考档；改动会原子同步到主流程及所有未结束单元，自下一回合生效且不打断在途回合，并在写入前校验职责分离与执行者声明能力。计划单元新增 `complexity` 难度标记（`light` / `standard` / `heavy`，可用 `apa flow amend --complexity <单元>=<难度>` 修正），角色配置支持 `<角色>@<难度>` 键实现按难易分档派模。`apa flow show` 与网页流程详情/计划页同步展示各角色档位与单元难度。远端用于 `validate-turn` 的 `apa` 请一并升级。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.10 一节。
 
 - **多仓按仓配置默认基线与跨机内网仓支持、严格结构化输出兼容及 Paseo 真实错误透传（v0.4.9）。** 项目仓库现支持按仓配置默认基线分支（`apa project repos update` / Web 项目设置），流程启动自动按仓取用并支持 `--base <repo>=<branch>` 按仓覆盖；宿主机连不上内网远端仓时不再拦截启动，改由有网的执行端准备工作目录时核对，且 `paseo-apa` 与 `apa-verify` 在基线分支不存在时直接失败、不再静默回落默认分支。同时三份回报结构收敛到各家严格模式的公共子集，修复 `invalid_json_schema` 报错，`paseo-apa` 优先透传 `paseo wait --json` 真实错误。升级时请一并更新 `paseo-apa`、`apa-verify`（以及远端供 `validate-turn` 使用的 `apa`）。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.9 一节。
