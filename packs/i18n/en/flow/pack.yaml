@@ -165,7 +165,7 @@ playbooks:
     steps:
       - {id: implement, role: implementer, brief: implement, effects: [push_branch], pass: [has_verification, has_assumptions, has_rollback, stubs_clear], on: {advance: classify}}
       - {id: classify, gate: small_change, on: {pass: merge, fail: review}}
-      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], pass: [findings_clear, stubs_clear], on: {advance: merge, again: fix}}
+      - {id: review, role: reviewer, brief: review, focus_materials: [review_focus], obligations: {static: [&norms {id: "dimension:norms", text: "Project guideline and least sufficient change: the architecture boundaries, dependency directions, prohibitions and the test and operations rules of the project guideline and the repository's AGENTS.md are kept; the root cause is solved, with no surplus abstraction, reinvented part, old and new path side by side or excess defensive code, and tests and isolation weigh no more than the risk they guard against"}]}, pass: [obligations_met, findings_clear, stubs_clear], on: {advance: merge, again: fix}}
       - {id: fix, role: implementer, brief: fix, on: {advance: review}}
       - {id: merge, role: implementer, brief: merge, effects: [merge_own], pass: [stubs_clear], on: {advance: train}}
       - {id: train, wait: release_train, on: {advance: done}}
@@ -191,6 +191,7 @@ playbooks:
             - &ownership {id: "dimension:ownership", text: "Ownership, boundaries and unique write paths: each kind of data has one writer and module boundaries are clear"}
             - &evidence {id: "dimension:evidence", text: "Artifact lineage and evidence traceability: every artifact and conclusion traces to evidence"}
             - &regression {id: "dimension:regression", text: "Prior blocker regression and changed-scope review: earlier blockers did not come back and nothing outside the changed scope was affected"}
+            - *norms
         pass: [obligations_met, findings_clear]
         on: {again: design}
       - {id: acceptance, role: planner, brief: acceptance, produces: [acceptance_doc], focus_materials: [design_doc], pass: ["artifact_valid:acceptance_doc"]}
@@ -200,8 +201,8 @@ playbooks:
         brief: plan-review
         focus_materials: [design_doc, acceptance_doc]
         obligations:
-          static: [*authority, *structure, *execution, *ownership, *evidence, *regression,
-            &entrypoints {id: "runtime:entrypoints", text: "Runtime entry points: every real runtime entry point of the change (service process, CLI, web page and so on) is declared in acceptance_doc entrypoints and claimed by one assembly unit as entrypoint; answer na with the reason when the change has none"}]
+          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *norms,
+            &entrypoints {id: "runtime:entrypoints", text: "Runtime entry points: every real runtime entry point of the change (service process, CLI, web page and so on) is declared in acceptance_doc entrypoints and claimed as entrypoint by a unit that wires it (the business unit that owns it, or one closing unit for several entry points; no separate assembly unit is required); answer na with the reason when the change has none"}]
           each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
         pass: [obligations_met, findings_clear, plan_ready]
         on: {again: decompose}
@@ -252,7 +253,7 @@ playbooks:
         brief: plan-review
         focus_materials: [design_doc, acceptance_doc]
         obligations:
-          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *entrypoints]
+          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *norms, *entrypoints]
           each: [{path: "acceptance_doc:$.flows[].id", as: flow}, {path: "acceptance_doc:$.entrypoints[].id", as: entrypoint}]
         pass: [obligations_met, findings_clear, plan_ready]
         on: {again: decompose}
@@ -308,7 +309,7 @@ playbooks:
         brief: review
         focus_materials: [review_focus]
         obligations:
-          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *stubs]
+          static: [*authority, *structure, *execution, *ownership, *evidence, *regression, *norms, *stubs]
           each: [{path: "unit:$.claims[kind=flow].id", as: acceptance}]
         pass: [obligations_met, findings_clear]
         on: {again: fix}

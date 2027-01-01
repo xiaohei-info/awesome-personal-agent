@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/agents/direct"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/attention"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/auth"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
@@ -123,7 +124,7 @@ func setupWith(t *testing.T, live func(*env) Starter) *env {
 	reg := store.NewRegistry()
 	for _, m := range []store.Module{eventlog.Module, auth.Module, policy.Module, command.Module, projects.Module, clock.Module, items.Module,
 		delivery.Module, kcontext.Module, materials.Module, proc.Module, registry.Module, direct.Module, background.Module, channel.Module,
-		attention.Module, executors.Module, delegation.Module, instances.Module, runner.Module, decisions.Module, rules.Module, Module} {
+		attention.Module, executors.Module, delegation.Module, instances.Module, runner.Module, decisions.Module, rules.Module, agentsmd.Module, Module} {
 		if err := reg.Register(m); err != nil {
 			t.Fatal(err)
 		}

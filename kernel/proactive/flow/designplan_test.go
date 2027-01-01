@@ -11,7 +11,7 @@ import (
 )
 
 // The built-in design-plan playbook (flow 2.0.0) on the ledger: the design and acceptance artifacts pass their schemas
-// and checks, the reviews answer the six dimensions and the per-flow obligations, the plan's claims hold the expand
+// and checks, the reviews answer the seven dimensions and the per-flow obligations, the plan's claims hold the expand
 // checks, the plan draft is in the plan_review and confirm briefs, confirm asks the owner, a unit's turns carry its scope
 // and contract, a unit goes through unit-delivery, final acceptance reports every flow, and the integrator merges.
 func TestDesignPlanPlaybook(t *testing.T) {
@@ -56,9 +56,9 @@ func TestDesignPlanPlaybook(t *testing.T) {
 	}
 	hasPlan("plan_review", e.item(e.current(y).ID).Body)
 	pr := e.play(y, "plan_review", Result{Conclusion: ResAdvance})
-	e.view(func(tx *store.Tx) error { // the six dimensions and runtime:entrypoints, then one obligation per acceptance flow
+	e.view(func(tx *store.Tx) error { // the seven dimensions and runtime:entrypoints, then one obligation per acceptance flow
 		v, err := e.f.TurnObligations(tx, pr.ID)
-		if n := len(v.Obligations); err == nil && (n != 8 || v.Obligations[6].ID != "runtime:entrypoints" || v.Obligations[7].ID != "flow:place" || v.Verdict == nil || !v.Verdict.Met) {
+		if n := len(v.Obligations); err == nil && (n != 9 || v.Obligations[6].ID != "dimension:norms" || v.Obligations[7].ID != "runtime:entrypoints" || v.Obligations[8].ID != "flow:place" || v.Verdict == nil || !v.Verdict.Met) {
 			t.Fatalf("plan review obligations %+v verdict %+v", v.Obligations, v.Verdict)
 		}
 		return err
