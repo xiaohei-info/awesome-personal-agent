@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -72,27 +70,9 @@ type startIn struct {
 	// returned them, looked up. A repository not named takes its own base branch, unchecked when no caller looked it up.
 	Base  string            `json:"base,omitempty"`
 	Bases map[string]string `json:"bases,omitempty"`
-	// RoleExecutor maps playbook roles (including roles of child playbooks reachable via expand/subflow) to executor
-	// pools for this flow only (spec.flow.role_executor): it takes precedence over the project and global mappings; a
-	// role not named here resolves from them, and one mapped nowhere refuses the start (checkRoles).
-	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
-	Origin       string                         `json:"origin,omitempty"` // rule: set by the start_flow action only
-	Reason       string                         `json:"reason,omitempty"`
-}
-
-// roleExecutorIDs are the executors of a start's role_executor, trimmed, each once, in order: the executors checked
-// against the project's allowed executors (exit code 21, §14.7).
-func roleExecutorIDs(m map[string]domain.ExecutorPool) []string {
-	var ids []string
-	for _, pool := range m {
-		for _, e := range pool.Executors() {
-			if e = strings.TrimSpace(e); e != "" && !slices.Contains(ids, e) {
-				ids = append(ids, e)
-			}
-		}
-	}
-	slices.Sort(ids)
-	return ids
+	roleSettings
+	Origin string `json:"origin,omitempty"` // rule: set by the start_flow action only
+	Reason string `json:"reason,omitempty"`
 }
 
 // reachable returns root and the child playbooks of the same pack reachable through expand or subflow steps: the
@@ -117,63 +97,6 @@ func (s *Service) reachable(packRef string, root *packs.Playbook) ([]*packs.Play
 		}
 	}
 	return all, nil
-}
-
-// checkRoles refuses the start of a playbook flow unless every role of its playbook and of the playbooks it runs as
-// units or subflows is mapped to an executor that can take the role's turns (Decision 163, §7.3): the same check each
-// turn's start makes, so a flow never starts on an executor nobody chose. One error names every role at fault.
-func (s *Service) checkRoles(tx *store.Tx, sp Spec, pol policy.Policy, proj *domain.Project) error {
-	pbs, err := s.reachable(sp.Pack, sp.Graph)
-	if err != nil {
-		return err
-	}
-	missing, broken := map[string]bool{}, map[string]string{}
-	for i, pb := range pbs {
-		cwd := ""
-		if i == 0 { // units and subflows do not take the flow's launch options
-			cwd = sp.Launch.CwdMode
-		}
-		for role := range pb.Roles {
-			pool := RolePool(sp, pol, proj, role).Executors()
-			if len(pool) == 0 {
-				missing[role] = true
-				continue
-			}
-			for _, runner := range roleRunners(pb, role) {
-				var why []string
-				for _, e := range pool {
-					refused, err := s.o.Starter.TurnRefusal(tx, pol, e, runner, cwd, proj)
-					if err != nil {
-						return err
-					}
-					if refused == nil {
-						why = nil
-						break
-					}
-					why = append(why, refused.Detail)
-				}
-				if len(why) > 0 {
-					broken[role] = strings.Join(why, "; ")
-				}
-			}
-		}
-	}
-	if len(missing)+len(broken) == 0 {
-		return nil
-	}
-	var parts []string
-	if len(missing) > 0 {
-		parts = append(parts, "no executor is configured for: "+strings.Join(slices.Sorted(maps.Keys(missing)), ", "))
-	}
-	for _, role := range slices.Sorted(maps.Keys(broken)) {
-		parts = append(parts, "no executor of role "+role+" can run ("+broken[role]+")")
-	}
-	e := conflict("playbook "+sp.Playbook+" needs a working executor for each of its roles; "+strings.Join(parts, "; "),
-		"bind each role with --role <role>=<executor> (role_executor in POST /flows), or map it in the project's or the global role_executor settings; executors: apa executors")
-	if len(missing) > 0 {
-		e.Reason = ReasonRoleUnbound
-	}
-	return e
 }
 
 type budgetIn struct {
@@ -227,32 +150,10 @@ func (s *Service) spec(v startIn, pol policy.Policy, proj *domain.Project) (Spec
 			return sp, conflict("no coordinator: the main executor is not set", "pick one with --coordinator <executor>, or set the main executor under Settings › Agent")
 		}
 	}
-	if len(v.RoleExecutor) > 0 {
-		if sp.Driver != DriverPlaybook {
-			return sp, invalid("role_executor is only for playbook flows")
-		}
-		pbs, err := s.reachable(sp.Pack, sp.Graph)
-		if err != nil {
-			return sp, err
-		}
-		allowed := map[string]bool{}
-		for _, pb := range pbs {
-			for role := range pb.Roles {
-				allowed[role] = true
-			}
-		}
-		sp.RoleExecutor = map[string]domain.ExecutorPool{}
-		for role, pool := range v.RoleExecutor {
-			if !allowed[role] {
-				return sp, invalid("role_executor: " + strconv.Quote(role) + " is not a role of playbook " + sp.Playbook + " (roles: " + strings.Join(slices.Sorted(maps.Keys(allowed)), ", ") + ")")
-			}
-			norm := pool.Normalized()
-			if why := norm.Check(); why != "" {
-				return sp, invalid("role_executor: role " + strconv.Quote(role) + " " + why)
-			}
-			sp.RoleExecutor[role] = norm
-		}
+	if err := s.checkRoleKeys(sp, v.roleSettings); err != nil {
+		return sp, err
 	}
+	sp.setRoles(v.roleSettings)
 	sp.Until, sp.Cadence, sp.Autonomy, sp.Origin = strings.TrimSpace(v.Until), strings.TrimSpace(v.Cadence), v.Autonomy, v.Origin
 	var repos []domain.Repo
 	if proj != nil {
@@ -412,15 +313,11 @@ func (s *Service) start() command.Spec {
 					return invalid("subjects must not be blank")
 				}
 			}
-			for _, e := range roleExecutorIDs(sp.RoleExecutor) {
-				if _, ok, err := executors.Get(tx, e); err != nil {
-					return err
-				} else if !ok {
-					return conflict("role_executor: executor "+e+" is not in the executor list", "pick one from apa executors")
-				}
+			if err := checkListed(tx, sp.RoleExecutor); err != nil {
+				return err
 			}
 			if sp.Driver != DriverCoordinator {
-				return s.checkRoles(tx, sp, pol, proj)
+				return s.checkRoles(tx, sp, pol, proj, nil)
 			}
 			if _, ok, err := executors.Get(tx, sp.Coordinator); err != nil {
 				return err

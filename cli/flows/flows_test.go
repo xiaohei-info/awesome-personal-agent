@@ -156,10 +156,10 @@ func TestUnitsAndObligationsRead(t *testing.T) {
 // flow amend: the ops of --ops first, then the shortcut flags in the order given, as one batch.
 func TestAmendBuildsOneBatch(t *testing.T) {
 	ops := file(t, `[{"op":"add_unit","id":"u9","title":"t","purpose":"scope"}]`)
-	code, req, body := run(t, "amend", "itm_1", "--base-rev", "3", "--ops", ops, "--hold", "u2", "--add-dep", "u1:u3", "--abandon", "u4", "--release", "u5", "--reason", "r")
+	code, req, body := run(t, "amend", "itm_1", "--base-rev", "3", "--ops", ops, "--hold", "u2", "--add-dep", "u1:u3", "--abandon", "u4", "--release", "u5", "--complexity", "u6=light", "--reason", "r")
 	got, _ := json.Marshal(body["ops"])
 	want := `[{"id":"u9","op":"add_unit","purpose":"scope","title":"t"},{"held":true,"op":"hold_unit","unit":"u2"},{"from":"u1","op":"add_dep","to":"u3"},` +
-		`{"op":"abandon_unit","unit":"u4"},{"held":false,"op":"hold_unit","unit":"u5"}]`
+		`{"op":"abandon_unit","unit":"u4"},{"held":false,"op":"hold_unit","unit":"u5"},{"complexity":"light","op":"set_complexity","unit":"u6"}]`
 	if code != 0 || req != "POST /v1/flows/itm_1/amend" || body["base_rev"] != float64(3) || body["reason"] != "r" || string(got) != want {
 		t.Fatalf("exit %d, %s %v", code, req, body)
 	}
@@ -212,6 +212,26 @@ func TestBudgetAdditions(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--add-fixes", "0"}, {"--add-turns", "3", "--add-fixes-per-unit", "0"}, {"--add-turns", "-1"}} {
 		if code, req, _ := run(t, append([]string{"budget", "itm_1"}, args...)...); code != 2 || req != "" {
+			t.Errorf("%v: exit %d, sent %s", args, code, req)
+		}
+	}
+}
+
+// flow roles (and flow start) turn --role, --model and --thinking into role_executor and role_override; an empty value
+// removes a setting in flow roles and is a usage error in flow start.
+func TestRoleSettingsFlags(t *testing.T) {
+	code, req, body := run(t, "roles", "itm_1", "--role", "implementer@light=a@h1,b", "--model", "implementer=m1", "--thinking", "implementer=low", "--thinking", "reviewer=", "--role", "verifier=", "--reason", "r")
+	got, _ := json.Marshal(body)
+	want := `{"reason":"r","role_executor":{"implementer@light":["a@h1","b"],"verifier":""},"role_override":{"implementer":{"model":"m1","thinking":"low"},"reviewer":{"thinking":""}}}`
+	if code != 0 || req != "POST /v1/flows/itm_1/roles" || string(got) != want {
+		t.Fatalf("exit %d, %s %s", code, req, got)
+	}
+	if code, body := apa(t, "itm_1", "--playbook", "p", "--thinking", "implementer=low"); code != 0 || body["role_override"] == nil || body["role_executor"] != nil {
+		t.Fatalf("start: exit %d, %v", code, body)
+	}
+	for _, args := range [][]string{{"roles", "itm_1"}, {"roles", "itm_1", "--model", "m1"}, {"roles", "itm_1", "--role", "a=,x"}, {"roles", "itm_1", "--role", "a=x", "--role", "a="},
+		{"roles", "itm_1", "--thinking", "a=x", "--thinking", "a=y"}, {"start", "itm_1", "--playbook", "p", "--model", "a="}} {
+		if code, req, _ := run(t, args...); code != 2 || req != "" {
 			t.Errorf("%v: exit %d, sent %s", args, code, req)
 		}
 	}

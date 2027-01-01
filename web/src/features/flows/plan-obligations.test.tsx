@@ -67,7 +67,7 @@ function makePlanRows(): PlanRow[] {
     { id: "u1", item: "itm_u1", title: "数据表迁移", state: "done", phase: "done", depth: 0, seq: 1, weight: 2, repo: "repo-api" },
     { id: "u2", item: "itm_u2", title: "订单接口", state: "running", phase: "waiting", depth: 1, seq: 2, weight: 1, repo: "repo-api", deps: ["u1"], parked: true },
     { id: "fx1", item: "itm_fx1", title: "修复迁移索引", state: "running", phase: "open", depth: 1, seq: 3, weight: 1, repo: "repo-api", deps: ["u1"], fix_of: ["review/dfx-1234"], fix_for: "u1" },
-    { id: "u3", item: "itm_u3", title: "管理端页面", state: "pending", phase: "waiting", depth: 2, seq: 4, weight: 0, repo: "repo-web", deps: ["u2"], held: true },
+    { id: "u3", item: "itm_u3", title: "管理端页面", state: "pending", phase: "waiting", depth: 2, seq: 4, weight: 0, repo: "repo-web", deps: ["u2"], held: true, complexity: "heavy" },
   ];
 }
 
@@ -271,6 +271,7 @@ describe("Flow 2.0 计划页签与回合义务只读展示（WU16）", () => {
 
     const d2 = screen.getByRole("region", { name: "第 2 层 · 1 个单元" });
     expect(within(d2).getByText("已搁置")).toBeInTheDocument();
+    expect(within(d2).getByText("难度：重")).toBeInTheDocument();
     expect(within(d2).getByText("repo-web")).toBeInTheDocument();
 
     // 按状态与仓筛选调用带查询参数的 GET /v1/flows/{id}/plan

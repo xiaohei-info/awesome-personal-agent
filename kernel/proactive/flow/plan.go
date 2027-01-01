@@ -52,6 +52,7 @@ const (
 	planRepo      = "repo"
 	planClaim     = "claim"
 	planMissing   = "missing"
+	planLevel     = "complexity"
 )
 
 func planFinding(code, unit, detail string) string {
@@ -112,6 +113,9 @@ func checkPlan(us []PlanUnit, repos []string) []string {
 		}
 		edges += len(u.Deps)
 		if _, ok := unitRepo(u.Repo, repos); !ok && !add(planRepo, u.ID, strconv.Quote(u.Repo)+" is not a repository of the project") {
+			return out
+		}
+		if !validComplexity(u.Complexity) && !add(planLevel, u.ID, strconv.Quote(u.Complexity)+" is not "+strings.Join(Complexities, ", ")) {
 			return out
 		}
 		for _, c := range u.Claims {

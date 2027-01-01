@@ -215,7 +215,9 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 单元 (计划单元) | plan unit | kind `flow_unit`, kernel-internal, made only by the flow engine; left out of browsing lists, not "subtask" |
 | 第 n 版 | Rev n | `plan.rev`, the plan's revision |
 | 计划修订 / 修订历史 | plan revision / Revision history | `flow.amend`, `plan_delta`, event `flow.plan_amended` |
-| 只增与放弃 | append and abandon | the closed revision ops `add_unit`, `add_dep`, `abandon_unit`, `hold_unit`; no reopening or editing |
+| 只增与放弃 | append and abandon | the closed revision ops `add_unit`, `add_dep`, `abandon_unit`, `hold_unit`, `set_complexity`; no reopening or editing |
+| 难度（轻 / 中 / 重） | complexity (light / standard / heavy) | `complexity` of a plan unit; picks the unit's role settings |
+| 角色设置 | role settings | a flow's `role_executor` and `role_override`, keyed by role or `<role>@<complexity>`; `flow.roles` |
 | 放弃单元 / 搁置 / 解除搁置 | Abandon unit / Hold / Release | `abandon_unit` (optionally "Satisfy dependents"), `hold_unit` with `held: true` / `false` |
 | 待提交修订 | Staged revision | operations collected on the Plan tab and submitted as one `flow.amend` |
 | 改范围修订 | scope revision | a revision that is not only fixes; asked of the owner with `flow_plan_change` (options Apply / Do not apply) |

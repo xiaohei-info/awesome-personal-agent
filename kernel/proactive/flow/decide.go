@@ -811,7 +811,7 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 				if d.s.RoleExecutor == nil {
 					d.s.RoleExecutor = map[string]domain.ExecutorPool{}
 				}
-				d.s.RoleExecutor[d.stepRole(step)] = domain.ExecutorPool{{e}}
+				d.s.RoleExecutor[d.s.ownKey(d.stepRole(step))] = domain.ExecutorPool{{e}}
 			}
 		}
 		st.Idle = 0

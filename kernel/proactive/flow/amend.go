@@ -19,8 +19,9 @@ import (
 )
 
 // Plan revisions (N1, §7.3): a materialized plan changes only by appending and abandoning, in batches checked whole.
-// add_unit, add_dep, abandon_unit and hold_unit are the only ops; done units never change. A batch made only of fixes
-// (fix units for open blocking findings, and dependencies from them to parked units) applies at once; a batch that
+// add_unit, add_dep, abandon_unit, hold_unit and set_complexity are the only ops; done units never change. A batch made
+// only of fixes (fix units for open blocking findings, and dependencies from them to parked units) and of complexities
+// (which role settings a unit's turns take, not what is delivered) applies at once; a batch that
 // changes the flow's scope applies at once when the owner submits it, otherwise it becomes the question flow_plan_change
 // and applies only when it is answered apply, by the owner or an Agent with "Decide for me" (Q2 = B, Decision 159). Revisions never read the autonomy policy
 // and are never recorded as decided for the owner.
@@ -31,6 +32,7 @@ const (
 	OpAddDep     = "add_dep"
 	OpAbandon    = "abandon_unit"
 	OpHold       = "hold_unit"
+	OpComplexity = "set_complexity"
 	PurposeFix   = "fix"
 	PurposeScope = "scope"
 	MaxDeltaOps  = 50
@@ -109,14 +111,15 @@ func factOf(u PlanUnit, repos []string) UnitFact {
 		repo = u.Repo
 	}
 	return UnitFact{ID: u.ID, Title: u.Title, State: UnitPending, Held: u.Held, Deps: u.Deps, Repo: repo, Inputs: u.Inputs, Outputs: u.Outputs,
-		Scope: u.Scope, Claims: u.Claims}
+		Scope: u.Scope, Claims: u.Claims, Complexity: u.Complexity}
 }
 
 // planOf is units as a plan, for the structural check.
 func planOf(units []UnitFact) []PlanUnit {
 	out := make([]PlanUnit, len(units))
 	for i, u := range units {
-		out[i] = PlanUnit{ID: u.ID, Title: u.Title, Repo: u.Repo, Deps: u.Deps, Inputs: u.Inputs, Outputs: u.Outputs, Scope: u.Scope, Claims: u.Claims, Held: u.Held}
+		out[i] = PlanUnit{ID: u.ID, Title: u.Title, Repo: u.Repo, Deps: u.Deps, Inputs: u.Inputs, Outputs: u.Outputs, Scope: u.Scope, Claims: u.Claims, Held: u.Held,
+			Complexity: u.Complexity}
 	}
 	return out
 }
@@ -159,8 +162,8 @@ func checkOps(ops []PlanOp, reason string) string {
 		return "a revision without ops needs a reason"
 	}
 	for _, op := range ops {
-		if !slices.Contains([]string{OpAddUnit, OpAddDep, OpAbandon, OpHold}, op.Op) {
-			return "op " + strconv.Quote(op.Op) + " is not add_unit, add_dep, abandon_unit or hold_unit"
+		if !slices.Contains([]string{OpAddUnit, OpAddDep, OpAbandon, OpHold, OpComplexity}, op.Op) {
+			return "op " + strconv.Quote(op.Op) + " is not add_unit, add_dep, abandon_unit, hold_unit or set_complexity"
 		}
 	}
 	return ""
@@ -170,7 +173,7 @@ func checkOps(ops []PlanOp, reason string) string {
 // then the plan's structure and its integrity rules. open are the flow's open blocking findings (what a fix unit may
 // fix; besides them, the upstream defects parked units reported, G2). It returns the units as they would be (a fix unit
 // with fix_for, the unit its parked defects are in), the findings (none when the revision holds) and whether it changes
-// the flow's scope (anything but fix units and dependencies from them to parked units).
+// the flow's scope (anything but fix units, dependencies from them to parked units, and complexities).
 func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]bool, rules PlanRules) (after []UnitFact, bad []string, scope bool) {
 	add := func(code, unit, detail string) { bad = append(bad, planFinding(code, unit, detail)) }
 	after = slices.Clone(units)
@@ -261,8 +264,15 @@ func checkDelta(ops []PlanOp, units []UnitFact, repos []string, open map[string]
 			} else {
 				after[j].Held = op.Held
 			}
+		case OpComplexity:
+			j, ok := existing(op.Unit)
+			if !ok || after[j].State != UnitPending && after[j].State != UnitRunning {
+				add(planOp, op.Unit, "only a pending or running unit takes a complexity")
+			} else {
+				after[j].Complexity = op.Complexity // checked with the plan
+			}
 		default:
-			add(planOp, "-", "op must be add_unit, add_dep, abandon_unit or hold_unit")
+			add(planOp, "-", "op must be add_unit, add_dep, abandon_unit, hold_unit or set_complexity")
 		}
 		if len(bad) >= maxPlanFinding {
 			return after, bad[:maxPlanFinding], scope
@@ -288,6 +298,8 @@ func opsSummary(ops []PlanOp) string {
 			parts = append(parts, op.Op+":"+op.From+">"+op.To)
 		case OpHold:
 			parts = append(parts, op.Op+":"+op.Unit+"="+strconv.FormatBool(op.Held))
+		case OpComplexity:
+			parts = append(parts, op.Op+":"+op.Unit+"="+op.Complexity)
 		default:
 			parts = append(parts, op.Op+":"+op.Unit)
 		}
@@ -555,7 +567,7 @@ func (s *Service) planRules(tx *store.Tx, it domain.Item, sp Spec) (PlanRules, e
 
 // applyDelta writes a checked revision (a.Ops, a.After) on the plan of flow, whose spec already holds the new revision:
 // new units are created like materialized ones (spec.unit rev the new revision, fix_of), dependencies into existing
-// units added as blocks relations, abandoned units dropped (spec.unit.dropped abandoned, satisfies), held ones revised;
+// units added as blocks relations, abandoned units dropped (spec.unit.dropped abandoned, satisfies), held ones and complexities revised;
 // flow.plan_amended follows.
 func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action, repos []string, x *unitIndex) error {
 	if err := x.load(c.Tx); err != nil {
@@ -616,7 +628,11 @@ func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action
 				return err
 			}
 		case OpHold:
-			if err := s.holdUnit(c, x.ids[op.Unit], op.Held, reason); err != nil {
+			if err := s.reviseUnit(c, x.ids[op.Unit], "flow.unit_held", reason, func(us *UnitSpec) { us.Held = op.Held }); err != nil {
+				return err
+			}
+		case OpComplexity:
+			if err := s.reviseUnit(c, x.ids[op.Unit], "flow.unit_complexity", reason, func(us *UnitSpec) { us.Complexity = op.Complexity }); err != nil {
 				return err
 			}
 		}
@@ -635,13 +651,20 @@ func (s *Service) applyDelta(c *command.Ctx, flow domain.Item, sp Spec, a Action
 	return emitFlow(c, domain.EvFlowPlanAmended, flow.ID, fmt.Sprintf("plan revised to %d (%s)", rev, a.Params["via"]), payload)
 }
 
-// holdUnit sets spec.unit.held of a pending unit.
-func (s *Service) holdUnit(c *command.Ctx, id string, held bool, reason string) error {
-	_, _, snap, err := items.Revise(c.Tx, id, "flow.unit_held", c.Now(), func(x *domain.Item) error {
+// reviseUnit changes spec.unit of a unit that has not ended; the flow of a running one follows its complexity, which its
+// next turn reads.
+func (s *Service) reviseUnit(c *command.Ctx, id, op, reason string, set func(*UnitSpec)) error {
+	_, _, snap, err := items.Revise(c.Tx, id, op, c.Now(), func(x *domain.Item) error {
 		us, _ := unitSpecOf(*x)
-		us.Held = held
+		set(&us)
 		var err error
-		x.Spec, err = withSpec(x.Spec, "unit", us)
+		if x.Spec, err = withSpec(x.Spec, "unit", us); err != nil {
+			return err
+		}
+		if sp, ok := specOf(*x); ok && sp.Complexity != us.Complexity {
+			sp.Complexity = us.Complexity
+			x.Spec, err = withSpec(x.Spec, "flow", sp)
+		}
 		return err
 	})
 	if err != nil {

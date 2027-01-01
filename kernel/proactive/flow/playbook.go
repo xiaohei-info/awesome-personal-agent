@@ -28,7 +28,7 @@ func (d *decider) step() (packs.Step, bool) {
 // executor is who plays a role in a turn of runner: the flow's own mapping, then the project's and global mappings (for a
 // flow started without StrictRoles also the role's default runner), among those that can take a turn of runner (resolved into the facts).
 func (d *decider) executor(role, runner string) string {
-	if pool := d.s.RoleExecutor[role]; len(pool) > 0 {
+	if pool := d.s.RoleExecutor[d.s.ownKey(role)]; len(pool) > 0 {
 		if ex := pool.Executors(); len(ex) == 1 {
 			return ex[0]
 		}

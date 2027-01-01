@@ -8,6 +8,7 @@ import { useNames } from "../../app/names";
 import { LEDGER_EVENT } from "../../app/running";
 import { useSession } from "../../app/session";
 import { Disclosure, EmptyState, LongText, Skeleton, StatusIcon, statusOf } from "../../app/ui";
+import { modelName } from "../executors/RunBits";
 import { FlowControlPanel } from "./FlowControlPanel";
 import { getSavedOverviewSearch, UnitProgressBar } from "./FlowsOverviewPage";
 import { ObligationList } from "./ObligationList";
@@ -251,6 +252,23 @@ export function FlowDetailPage() {
           </span>
         )}
       </div>
+
+      {(view.roles?.length ?? 0) > 0 && (
+        <Disclosure className="flow-roles" summary={t.rolesTitle}>
+          <ul className="sub-list">
+            {view.roles!.map((r) => (
+              <li key={`${r.role}@${r.complexity ?? ""}`}>
+                <code>{r.role}</code>
+                {r.complexity && <> <span className="badge plain">{t.complexity[r.complexity] ?? r.complexity}</span></>}
+                {" "}
+                {[r.executor ?? []].flat(2).map(executorName).join("、") || t.roleUnbound}
+                {r.model && ` · ${modelName(r.model)}`}
+                {r.thinking && ` · ${t.thinkingLabel} ${r.thinking}`}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
 
       {/* 4-state horizontal step bar with arrows */}
       {stepStates.length > 0 && (

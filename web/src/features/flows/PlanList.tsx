@@ -436,6 +436,7 @@ export function PlanList({ flowId, ended, refreshKey, onChanged }: {
                                   {u.fix_for ? tp.fixForTag(u.fix_for) : tp.fixTag}
                                 </span>
                               )}
+                              {u.complexity && <span className="badge plain">{t.complexity[u.complexity] ?? u.complexity}</span>}
                               {u.held && <span className="badge plain">{tp.heldTag}</span>}
                               {u.parked && <span className="badge warn">{tp.parkedTag}</span>}
                             </div>
@@ -542,6 +543,7 @@ function UnitDetailDrawer({ unit, err, canAmend, depCandidates, onSelectUnit, on
               {unit.fix_for ? tp.fixForTag(unit.fix_for) : tp.fixTag}
             </span>
           )}
+          {unit.complexity && <span className="badge plain">{t.complexity[unit.complexity] ?? unit.complexity}</span>}
           {unit.held && <span className="badge plain">{tp.heldTag}</span>}
           {unit.parked && <span className="badge warn">{tp.parkedTag}</span>}
           {unit.dropped && <span className="badge plain">{tp.droppedBy[unit.dropped] ?? unit.dropped}</span>}

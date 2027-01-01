@@ -191,7 +191,7 @@ func checkDeltaOffline(ctx OfflineValidationContext, d *PlanDelta) []string {
 			if !slices.Contains(known, op.From) || !slices.Contains(known, op.To) {
 				out = append(out, planFinding(planDep, op.To, "add_dep names a unit the plan does not have"))
 			}
-		case OpAbandon, OpHold:
+		case OpAbandon, OpHold, OpComplexity:
 			if !slices.Contains(ctx.UnitIDs, op.Unit) {
 				out = append(out, planFinding(planOp, op.Unit, op.Op+" names a unit the plan does not have"))
 			}

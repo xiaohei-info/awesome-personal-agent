@@ -76,6 +76,8 @@ type View struct {
 	Units []UnitView `json:"units"`
 	// Failover is who flow.failover would run the turn in flight on now; absent when it cannot switch.
 	Failover *FailoverView `json:"failover,omitempty"`
+	// Roles are who plays each role now, with its model and thinking level (playbook flows).
+	Roles []RoleView `json:"roles,omitempty"`
 }
 
 // FailoverView is the executor a switch of the turn in flight goes to, with the turn's role and runner.
@@ -135,6 +137,9 @@ func (s *Service) Show(tx *store.Tx, id string) (View, error) {
 		ID: it.ID, Title: it.Title, Project: it.Project, Phase: it.Phase,
 		CreatedAt: it.CreatedAt, UpdatedAt: it.UpdatedAt,
 		Flow: sp, Subjects: []string{}, Turns: []TurnView{}, Ask: it.Ask, Units: []UnitView{},
+	}
+	if v.Roles, err = s.roleViews(tx, it, sp); err != nil {
+		return v, err
 	}
 	rows, err := unitRows(tx, it.ID, sp)
 	if err != nil {

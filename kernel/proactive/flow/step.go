@@ -488,6 +488,8 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	}
 	start := background.TurnStart{Flow: flow.ID, Turn: turn.ID, Executor: t.Executor, Runner: runner, Prompt: local + "\n\n" + wrapBrief(brief),
 		TimeoutSec: sp.Budget.TurnTimeoutSec, CwdMode: sp.Launch.CwdMode, Resume: resume, Depth: depth + 1, FlowBase: sp.BaseOf}
+	o := sp.override(t.Role)
+	start.Model, start.Thinking = o.Model, o.Thinking
 	if start.TurnInput, start.Repo, err = turnInput(c.Tx, flow, *sp, facts.Repos, turn.ID, t); err != nil {
 		return err
 	}
