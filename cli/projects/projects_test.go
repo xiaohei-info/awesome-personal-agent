@@ -239,6 +239,9 @@ func TestReposAuthorizationByCredentialLevel(t *testing.T) {
 		}
 	}
 	k.owner("project.repo.add", map[string]string{"id": p.ID, "remote": remote})
+	if r := k.apa(dlg, "project", "repos", "update", p.ID, "--remote", remote, "--base", "feature/x"); r.code != 23 {
+		t.Fatalf("a repository's base branch needs the agents group, as the remote does: %+v", r)
+	}
 	// worker 写本机检出。
 	r := k.apa(wrk, "project", "repos", "add", p.ID, "--remote", remote, "--host", "box1", "--path", "/src/r")
 	if r.code != 0 {
@@ -307,6 +310,8 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 		{"project", "create"}, {"project", "update"}, {"project", "update", "id"},
 		{"project", "update", "id", "--bogus", "1"},
 		{"project", "repos"}, {"project", "repos", "add"}, {"project", "repos", "add", "id"},
+		{"project", "repos", "update", "id", "--remote", "u"}, {"project", "repos", "update", "id", "--base", "b"},
+		{"project", "repos", "remove", "id", "--remote", "u", "--base", "b"}, {"project", "repos", "add", "id", "--path", "/p", "--base", "b"},
 		{"project", "repos", "add", "id", "--bogus"},
 		{"project", "notify-session", "id"}, {"project", "notify-session", "id", "--set", "th_1", "--clear"},
 		{"project", "automation"}, {"project", "automation", "propose", "id"}, {"project", "automation", "propose", "id", "--file", "-"},

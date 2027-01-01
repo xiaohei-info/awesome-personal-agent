@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -844,6 +845,7 @@ func TestTrainQueryPlan(t *testing.T) {
 // branch exists only after the first unit merged, units start from the base until then.
 func TestFlowBaseBranch(t *testing.T) {
 	e, proj := deliveryEnv(t)
+	e.must(ownerID, "project.repo.add", map[string]any{"id": proj, "remote": "https://git.example/o/app.git"})
 	y := e.projectItem(proj, "orders v2")
 	e.must(ownerID, "flow.start", map[string]any{"item": y, "playbook": "plan-units", "base": "feature/x"})
 	e.sync()
@@ -857,7 +859,7 @@ func TestFlowBaseBranch(t *testing.T) {
 				if in.V != 2 { // an apa-verify that does not know flow_base refuses the input
 					t.Fatalf("turn input version %d with a base branch, want 2", in.V)
 				}
-				return s.Base, in.FlowBase
+				return cmp.Or(s.Base, s.FlowBase(s.Repo)), in.FlowBase // as StartTurn resolves it
 			}
 		}
 		t.Fatalf("no turn started for %s", item)

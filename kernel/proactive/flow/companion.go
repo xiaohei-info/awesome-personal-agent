@@ -227,7 +227,8 @@ func priorFindings(tx *store.Tx, sp Spec) (*priorFindingsDoc, error) {
 // (resolved as flow.report resolves them), the derived obligation ids, the project's repositories and the plan's units.
 func (s *Service) validationContext(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, t *Turn, derived []DerivedObligation, ref *ObligationsRef, unitIDs []string) (OfflineValidationContext, error) {
 	vc := OfflineValidationContext{V: ValidationContextVersion, Flow: flow.ID, Turn: t.ID, Step: t.Step, Requires: sp.Requires,
-		ReportSchema: s.reportSchema(sp), Repos: facts.Repos, UnitIDs: unitIDs}
+		ReportSchema: s.reportSchema(sp), Repos: facts.Repos, UnitIDs: unitIDs,
+		Integration: sp.Integration, FlowBases: sp.basesOf(facts.Repos)}
 	vc.DecisionClasses = append(append([]domain.AskClass{}, domain.WorkClasses...), domain.AutonomyRows()...)
 	if p := sp.State.Plan; p != nil {
 		vc.PlanRev = p.Rev

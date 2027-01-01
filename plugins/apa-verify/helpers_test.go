@@ -97,6 +97,9 @@ func writeInput(t *testing.T, in map[string]any) string {
 	if in["flow_base"] != nil { // as the kernel writes it
 		in["v"] = 2
 	}
+	if in["flow_bases"] != nil {
+		in["v"] = 3
+	}
 	b, _ := json.Marshal(in)
 	p := filepath.Join(t.TempDir(), "turn-input.json")
 	if err := os.WriteFile(p, b, 0o600); err != nil {

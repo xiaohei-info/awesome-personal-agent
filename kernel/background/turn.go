@@ -1,6 +1,7 @@
 package background
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -40,8 +41,10 @@ type TurnStart struct {
 	CwdMode      string // project_checkout | run_dir (empty: the project's checkout when there is one)
 	Resume       string // a session of the same executor to resume (headless only)
 	Repo         string // repository remote for multi-repo projects (empty: project's first repository)
-	Base         string // the branch a working directory starts from ({base_branch}); empty: the default branch
-	FlowBase     string // the flow's base branch when it is not the default branch
+	Base         string // the branch a working directory starts from ({base_branch}) when it is not the flow's base branch (FlowBase)
+	// FlowBase is the flow's base branch in a repository, empty for its default branch; nil: the default branch. It is a
+	// function because the repository of a turn that names none depends on the executor's host.
+	FlowBase func(repo string) string
 	// TurnInput is the structured turn input (a JSON object) written to turn-input.json ({turn_input}) when non-empty;
 	// StartTurn sets its deadline, repo, checkout and base_branch to what the run resolves, the same as the placeholders.
 	TurnInput json.RawMessage
@@ -111,10 +114,13 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	if target.Remote {
 		execHost = target.Entry.Host
 	}
-	var repo, checkout, base string
+	var repo, checkout, flowBase, base string
 	if t.CwdMode != "run_dir" {
 		repo, checkout = projects.RemoteRepo(project, t.Repo, execHost)
-		base = t.Base
+		if t.FlowBase != nil {
+			flowBase = t.FlowBase(repo)
+		}
+		base = cmp.Or(t.Base, flowBase)
 	}
 	// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory prepared for it.
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Resume: resume, Item: t.Flow, Repo: repo, Checkout: checkout, Base: base}
@@ -128,7 +134,7 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	}
 	if target.Remote { // the executor works on its own machine: the run directory is only where APA prepares and collects
 		clone := target.CloneRepo(repo, checkout)
-		if t.FlowBase != "" { // what is known of AGENTS.md is the default branch's (§12.5): carry the body instead of a pointer
+		if flowBase != "" { // what is known of AGENTS.md is the default branch's (§12.5): carry the body instead of a pointer
 			clone = ""
 		}
 		note, guide := agentsmd.RemoteNote(tx, turn.Project, clone, runDir)

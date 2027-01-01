@@ -39,9 +39,13 @@ type OfflineValidationContext struct {
 	Obligations []string `json:"obligations"`
 	// Repos are the project's repositories (a unit's repo is one of them); PlanRev the plan's revision (0: none yet)
 	// and UnitIDs its units, what a plan_delta is made against.
-	Repos   []string `json:"repos,omitempty"`
-	PlanRev int      `json:"plan_rev"`
-	UnitIDs []string `json:"unit_ids,omitempty"`
+	Repos []string `json:"repos,omitempty"`
+	// Integration is the flow's integration branch and FlowBases its base branch in each of Repos (empty: the default
+	// branch), absent when it is the default branch everywhere: for the turn to read, the checks do not use them.
+	Integration string            `json:"integration,omitempty"`
+	FlowBases   map[string]string `json:"flow_bases,omitempty"`
+	PlanRev     int               `json:"plan_rev"`
+	UnitIDs     []string          `json:"unit_ids,omitempty"`
 	// DecisionClasses are the classes a decide conclusion may carry.
 	DecisionClasses []domain.AskClass `json:"decision_classes"`
 }

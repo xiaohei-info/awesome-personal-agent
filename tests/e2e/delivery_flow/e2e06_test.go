@@ -4,6 +4,9 @@ package deliveryflow
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -88,6 +91,71 @@ func TestE2E06TwoReposCrossHost(t *testing.T) {
 	for _, u := range []string{"u01", "u02"} {
 		if got := r.stepResults(r.Unit(y, u), "implement"); len(got) != 1 || got[0].Conclusion != flow.ResAdvance {
 			t.Fatalf("%s's cross-host implement: %+v", u, got)
+		}
+	}
+	r.CheckLedger()
+}
+
+// E2E-6 with base branches (main document §7.3, Decision 164), on real git with apa-verify merge as the integrator: one
+// repository has its base branch in the project, the start names the other's. Each unit starts from its own repository's
+// base branch, each integration branch is made from it, and the final merge goes into it; neither main moves.
+func TestE2E06BaseBranchByRepository(t *testing.T) {
+	bin := t.TempDir() // the kernel looks the branches up with the real reader, found on PATH
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "hosted-reader"), "./sources/hostedreader/cmd/hosted-reader")
+	build.Dir = filepath.Join("..", "..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build hosted-reader: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := NewRig(t, Options{Args: []string{"--base={base_branch}"}})
+	a, b := twoRepos(r)
+	bases := map[string]string{a: "feature/a", b: "temp/b"}
+	mains, heads := map[string]string{}, map[string]string{}
+	for remote, base := range bases {
+		mains[remote] = Head(remote, "main")
+		h, err := Commit(remote, base, "main", map[string]string{"base.txt": base + "\n"}, false)
+		if err != nil {
+			t.Fatalf("%v %s", err, h)
+		}
+		heads[remote] = h
+	}
+	r.WebOK("POST", "/projects/"+r.Project+"/repos", `{"op":"update_remote","remote":"`+a+`","base":"feature/a"}`, 200)
+	r.DeclareVerify(Profile{Harness: "apa-merge", Executor: "merge-git", Label: "Deterministic merge", Args: []string{"merge", "--strategy", "merge", "--flow-via", "git"}})
+	roles := map[string]string{}
+	for k, v := range Roles {
+		roles[k] = v
+	}
+	roles["integrator"] = "merge-git"
+	r.Automation(roles)
+	repo := map[string]string{"u01": a, "u02": b}
+	r.Play = func(tn Turn) *Reply {
+		res := r.Scenario.Default(tn)
+		if remote := repo[tn.Unit]; tn.Step == "verify" {
+			res.Verification = "ci:test=pass@" + Head(remote, "apa/"+tn.Flow)
+		} else if tn.Step == "implement" {
+			if !strings.Contains(tn.Args, "--base="+bases[remote]) {
+				r.fail("%s starts with %q, want base %s", tn.Unit, tn.Args, bases[remote])
+			}
+			if out, err := Commit(remote, "apa/"+tn.Flow, bases[remote], map[string]string{tn.Unit + ".txt": "x\n"}, false); err != nil {
+				r.fail("%s: %v %s", tn.Unit, err, out)
+			}
+		}
+		return &Reply{Result: res}
+	}
+	y := r.Start("orders on two base branches", "plan-units", map[string]any{"bases": map[string]string{b: "temp/b"}})
+	r.Phase(y, "review") // not at the release train station: a release deploys the default branches
+
+	for unit, remote := range repo {
+		dir := strings.TrimPrefix(remote, "file://")
+		for _, commit := range []string{heads[remote], Head(remote, "apa/"+r.Unit(y, unit))} {
+			for _, branch := range []string{flow.IntegrationBranch(y), bases[remote]} {
+				if out, err := GitTry(dir, "merge-base", "--is-ancestor", commit, branch); err != nil {
+					t.Errorf("%s: %s is not in %s: %s", remote, commit, branch, out)
+				}
+			}
+		}
+		if got := Head(remote, "main"); got != mains[remote] {
+			t.Errorf("%s: main moved to %s", remote, got)
 		}
 	}
 	r.CheckLedger()

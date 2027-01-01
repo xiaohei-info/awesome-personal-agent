@@ -26,9 +26,11 @@ remote_args ({item_id}, {repo}, {checkout}, {base_branch}) and are never passed 
                                                              already exists (relaunch, rerun, or the item came back to this
                                                              machine) or is made again from a local apa/<item> is fast-forwarded
                                                              to it, and the launch fails when that cannot be done; else, with --apa-base
-                                                             (the flow's integration branch, set for the units of a flow), it
-                                                             starts from origin/<that branch> when that exists, else from the
-                                                             default branch
+                                                             (the flow's base or integration branch), it starts from
+                                                             origin/<that branch>, and the launch fails when the remote does not
+                                                             have it. Only the integration branch of the turn
+                                                             (<run_dir>/turn-input.json) may not exist yet: then it starts from
+                                                             the flow's base branch, or without one from the default branch
      git work on one repository is serialized per machine (a lock under ~/.apa/workspaces/locks: flock here, flock or a
      mkdir lock over ssh). A reused worktree with no uncommitted changes and no commits the remote never had is reset to
      origin/apa/<item> (so a rebased branch is followed); one with local work is only fast-forwarded. Other worktrees of
@@ -446,11 +448,13 @@ def repo_lock(alias, slug, wait=LOCK_WAIT):
         yield  # closing the file releases the lock
 
 
-def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=None, lock=None, now=None):
+def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=None, lock=None, now=None, flow_base=None):
     """Make sure ~/.apa/workspaces has a fresh cache of url and a worktree for item on alias (None: this machine);
-    return its absolute path. A new worktree starts from origin/<base_branch> (a unit of a flow starts from the flow's
-    integration branch) when that branch exists on the remote, else from the remote's default branch; when the remote already
-    has the item's own branch apa/<item>, it continues from that instead of either. A worktree that already exists, or one
+    return its absolute path. A new worktree starts from origin/<base_branch>, or without one from the remote's
+    default branch; a base_branch the remote does not have is PrepFailed, never the default branch instead. flow_base (not
+    None) says that base_branch is the flow's integration branch, which the first merged unit creates: until it exists the
+    worktree starts from flow_base, '' being the default branch. When the remote already has the item's own branch
+    apa/<item>, it continues from that instead of any of them. A worktree that already exists, or one
     made again from a local apa/<item>, follows origin/apa/<item> when the remote has it (catch_up); when it cannot,
     PrepFailed. All of it runs under the repository's lock (repo_lock; git and lock stand for the machine, so a test that
     injects git gets no lock unless it injects one too), and ends by removing idle worktrees of the repository."""
@@ -461,15 +465,16 @@ def prepare(alias, url, item, git=None, wait=GIT_TIMEOUT, poll=5, base_branch=No
     if slug is None or not SAFE_NAME.match(item):
         raise PrepFailed(f'cannot make a workspace for repo {url!r} and item {item!r}: register the project repository as a full clone URL')
     with lock(alias, slug):
-        found = make_worktree(git, url, slug, item, base_branch, where, wait, poll)
+        found = make_worktree(git, url, slug, item, base_branch, flow_base, where, wait, poll)
         remove_idle(git, slug, item, now)
     return found
 
 
-def make_worktree(git, url, slug, item, base_branch, where, wait, poll):
+def make_worktree(git, url, slug, item, base_branch, flow_base, where, wait, poll):
     """prepare's work under the repository's lock: the cache, then the item's worktree; returns its absolute path."""
-    if base_branch and (not SAFE_REF.match(base_branch) or '..' in base_branch):  # never start from another branch instead
-        raise PrepFailed(f'the base branch {base_branch!r} is not a name this wrapper passes to git')
+    for b in filter(None, (base_branch, flow_base)):
+        if not SAFE_REF.match(b) or '..' in b:  # never start from another branch instead
+            raise PrepFailed(f'the base branch {b!r} is not a name this wrapper passes to git')
     base = f'{WORKSPACES}/repos/{slug}'
     wt = f'{WORKSPACES}/worktrees/{slug}/{item}'
 
@@ -555,13 +560,20 @@ def make_worktree(git, url, slug, item, base_branch, where, wait, poll):
         catch_up(wt)
         return found
     rel = posixpath.relpath(wt, base)  # git -C base resolves the new worktree's path from there
+    has = lambda r: git(['-C', base, 'show-ref', '--verify', '--quiet', r])[0] == 0
+    local = has(f'refs/heads/{branch}')
     if pushed:
         ref = f'origin/{branch}'  # the item's own branch was pushed (another machine, a lost cache): continue from it
-    elif base_branch and \
-            git(['-C', base, 'show-ref', '--verify', '--quiet', f'refs/remotes/origin/{base_branch}'])[0] == 0:
-        ref = f'origin/{base_branch}'
+    elif base_branch and not local:
+        start = base_branch
+        if flow_base is not None and not has(f'refs/remotes/origin/{start}'):
+            start = flow_base  # the integration branch is not created yet
+        if start:
+            if not has(f'refs/remotes/origin/{start}'):
+                raise PrepFailed(f'the base branch {start} does not exist in {url} (looked up on {where}): push it, or name an existing one')
+            ref = f'origin/{start}'
     git(['-C', base, 'worktree', 'prune'])
-    if git(['-C', base, 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'])[0] == 0:
+    if local:
         # the branch outlived its worktree: check it out again, keeping its commits
         rc, _, err = git(['-C', base, 'worktree', 'add', '--quiet', rel, branch])
     else:
@@ -575,15 +587,29 @@ def make_worktree(git, url, slug, item, base_branch, where, wait, poll):
     return found
 
 
-def workdir(host, args, flags, git=None, home=None):
-    """The --cwd to add for a run on host (None: this machine), or None to add nothing (see the module doc for the order)."""
+def integration_base(run_dir, base):
+    """prepare's flow_base for a launch with --apa-base base: the flow's base branch ('' for the default one) when base is
+    the integration branch of the turn, by the turn-input.json APA wrote to run_dir; None when it is any other branch."""
+    try:
+        with open(os.path.join(run_dir, 'turn-input.json'), encoding='utf-8') as f:
+            turn = json.load(f)
+    except FileNotFoundError:  # not a flow turn
+        return None
+    except (OSError, ValueError) as e:
+        raise PrepFailed(f'cannot read the turn input in {run_dir}: {e}')
+    return (turn.get('flow_base') or '') if base and turn.get('integration') == base else None
+
+
+def workdir(host, args, flags, git=None, home=None, flow_base=None):
+    """The --cwd to add for a run on host (None: this machine), or None to add nothing (see the module doc for the order).
+    flow_base is prepare's."""
     if '--cwd' in args or any(a.startswith('--cwd=') for a in args):
         return None
     if flags.get('checkout'):
         return flags['checkout']
     alias = ssh_alias(host)
     if flags.get('repo') and flags.get('item') and (alias or host is None):
-        return prepare(alias, flags['repo'], flags['item'], git, base_branch=flags.get('base'))
+        return prepare(alias, flags['repo'], flags['item'], git, base_branch=flags.get('base'), flow_base=flow_base)
     if not host:
         return None
     if cwd := remote_cwd_for(host):
@@ -740,7 +766,7 @@ def launch(run_dir, run_id, args):
     host = host_of(args)
     try:
         args, at = prompt_arg(args, flags.get('prompt-file'))
-        cwd = workdir(host, args, flags)
+        cwd = workdir(host, args, flags, flow_base=integration_base(run_dir, flags.get('base')))
         if host:
             remote_dir, entries = sync_run_files(ssh_alias(host), run_dir, run_id)
             args = rewrite_remote_paths(args, run_dir, remote_dir, entries)
@@ -1253,9 +1279,30 @@ def selftest_workspace():
     based = {'dirs': {base}, 'calls': [], 'remote_branches': {'apa/itm_0-integration'}}  # a unit starts from the integration branch
     assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(based), base_branch='apa/itm_0-integration') == '/home/u/' + wt
     assert f'-C {base} worktree add --quiet -b apa/itm_1 ../../../worktrees/o/r/itm_1 origin/apa/itm_0-integration' in based['calls'], based['calls']
-    nobase = {'dirs': {base}, 'calls': []}  # the branch does not exist yet, or none is asked for: the default branch as before
-    assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(nobase), base_branch='apa/itm_0-integration') == '/home/u/' + wt
-    assert f'-C {base} worktree add --quiet -b apa/itm_1 ../../../worktrees/o/r/itm_1 origin/main' in nobase['calls'], nobase['calls']
+    # the integration branch does not exist yet: the flow's base branch, the default branch for a flow without one
+    for flow_base, start in (('', 'main'), ('feature/x', 'feature/x')):
+        nobase = {'dirs': {base}, 'calls': [], 'remote_branches': {'feature/x'}}
+        assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(nobase), base_branch='apa/itm_0-integration', flow_base=flow_base) == '/home/u/' + wt
+        assert f'-C {base} worktree add --quiet -b apa/itm_1 ../../../worktrees/o/r/itm_1 origin/{start}' in nobase['calls'], nobase['calls']
+    # any other base branch the remote does not have fails the launch: never the default branch instead
+    for missing, flow_base in (('feature/gone', None), ('apa/itm_9-integration', None), ('apa/itm_0-integration', 'feature/gone')):
+        gone = {'dirs': {base}, 'calls': []}
+        try:
+            prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(gone), base_branch=missing, flow_base=flow_base)
+            raise AssertionError(f'{missing} must fail')
+        except PrepFailed as e:
+            assert (flow_base or missing) + ' does not exist' in str(e), str(e)
+        assert not any('worktree add' in c for c in gone['calls']), gone['calls']
+    # work already begun here goes on, whatever became of the base branch since
+    for kept in ({'dirs': {base, wt}, 'calls': []}, {'dirs': {base}, 'branches': {'apa/itm_1'}, 'calls': []}):
+        assert prepare('far', 'git@h:o/r.git', 'itm_1', fake_git(kept), base_branch='feature/gone') == '/home/u/' + wt
+    with tempfile.TemporaryDirectory() as d:
+        assert integration_base(d, 'feature/x') is None  # not a flow turn
+        for turn, want in (({'integration': 'apa/itm_0-integration', 'flow_base': 'feature/x'}, 'feature/x'), ({'integration': 'apa/itm_0-integration'}, ''),
+                           ({'integration': '', 'flow_base': 'feature/x'}, None)):
+            with open(os.path.join(d, 'turn-input.json'), 'w') as f:
+                json.dump(turn, f)
+            assert integration_base(d, 'apa/itm_0-integration') == want and integration_base(d, 'feature/x') is None
     try:
         prepare('far', 'git@h:o/r.git', 'itm_1', fake_git({'dirs': {base}, 'calls': []}), base_branch='fix#1')
         raise AssertionError('a base branch the wrapper cannot pass on must fail, not fall back to the default branch')

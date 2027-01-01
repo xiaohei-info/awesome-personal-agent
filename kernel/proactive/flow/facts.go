@@ -70,6 +70,11 @@ func (s *Service) facts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Policy
 	var err2 error
 	if sp.Driver == DriverPlaybook {
 		err2 = s.playbookFacts(tx, it, sp, pol, &f)
+	} else if len(sp.Bases) > 0 { // the turn's brief and input list the base branch of each repository
+		var proj *domain.Project
+		if proj, err2 = projectOf(tx, it); proj != nil {
+			f.Repos = remotesOf(proj)
+		}
 	}
 	return f, err2
 }
@@ -118,9 +123,7 @@ func (s *Service) playbookFacts(tx *store.Tx, it domain.Item, sp Spec, pol polic
 		f.Subject = keys[0].Key
 	}
 	if proj != nil {
-		for _, r := range proj.Repos {
-			f.Repos = append(f.Repos, r.Remote)
-		}
+		f.Repos = remotesOf(proj)
 	}
 	if p := sp.State.Plan; p != nil && p.Rev > 0 {
 		if f.Units, err = unitFacts(tx, it.ID); err != nil {
@@ -225,6 +228,15 @@ func projectOf(tx *store.Tx, it domain.Item) (*domain.Project, error) {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// remotesOf are the registered remotes of the project's repositories, in order.
+func remotesOf(p *domain.Project) []string {
+	var out []string
+	for _, r := range p.Repos {
+		out = append(out, r.Remote)
+	}
+	return out
 }
 
 // failoverTo is the executor flow.failover would run the playbook turn in flight on now: the first available executor of

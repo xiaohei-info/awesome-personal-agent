@@ -767,3 +767,45 @@ func TestNotifySession(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A repository's base branch (§6.5): set when it is registered or later, cleared with "", kept by changes to checkouts,
+// unchanged writes no event, and the events fold to it.
+func TestRepoBaseBranch(t *testing.T) {
+	e := setup(t)
+	id := e.create(t, "P")
+	const a, b = "https://git.example/o/a.git", "https://git.example/o/b.git"
+	e.must(t, owner, "project.repo.add", map[string]any{"id": id, "remote": a, "base": "feature/a"})
+	e.must(t, owner, "project.repo.add", map[string]any{"id": id, "remote": b})
+	e.must(t, owner, "project.repo.update", map[string]any{"id": id, "remote": "git@git.example:o/b.git", "base": "temp/b"})
+	e.must(t, owner, "project.checkout.set", map[string]any{"id": id, "remote": b, "host": "h", "path": "/src/b"})
+	if rs := e.get(t, id).Repos; rs[0].Base != "feature/a" || rs[1].Base != "temp/b" || len(rs[1].Checkouts) != 1 {
+		t.Fatalf("repos %+v", rs)
+	}
+	n := len(e.events(t))
+	e.must(t, owner, "project.repo.update", map[string]any{"id": id, "remote": b, "base": "temp/b"})
+	if got := len(e.events(t)); got != n {
+		t.Fatalf("an unchanged base branch wrote %d events", got-n)
+	}
+	e.must(t, owner, "project.repo.update", map[string]any{"id": id, "remote": a, "base": ""})
+	if got := e.get(t, id).Repos[0].Base; got != "" {
+		t.Fatalf("base branch not cleared: %q", got)
+	}
+	for _, c := range []struct {
+		cmd  string
+		in   map[string]any
+		code int
+	}{
+		{"project.repo.update", map[string]any{"id": id, "remote": a}, domain.ExitUsage},
+		{"project.repo.update", map[string]any{"id": id, "remote": a, "base": "a b"}, domain.ExitUsage},
+		{"project.repo.update", map[string]any{"id": id, "remote": "https://git.example/o/c.git", "base": "x"}, domain.ExitNotFound},
+		{"project.repo.add", map[string]any{"id": id, "remote": "https://git.example/o/c.git", "base": "-x"}, domain.ExitUsage},
+		{"project.repo.remove", map[string]any{"id": id, "remote": a, "base": "x"}, domain.ExitUsage},
+	} {
+		if _, err := e.do(t, owner, c.cmd, c.in); exit(err) != c.code {
+			t.Errorf("%s %v: %v, want exit code %d", c.cmd, c.in, err, c.code)
+		}
+	}
+	if err := e.st.View(bg, func(tx *store.Tx) error { return Verify(tx) }); err != nil {
+		t.Fatal(err)
+	}
+}

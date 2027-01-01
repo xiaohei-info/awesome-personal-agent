@@ -201,7 +201,9 @@ func (h *handlers) write(cmd, idField string, status int, shape func(map[string]
 	}
 }
 
-// start is flow.start with its base branch looked up first (flow.ResolveBase): a command cannot, it runs in a transaction.
+// start is flow.start with its base branches looked up first (flow.ResolveBases), those named and those the project's
+// repositories set: a command cannot, it runs in a transaction. A start the caller may not make, or a malformed body, is
+// the command's to refuse.
 func (h *handlers) start(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var body map[string]json.RawMessage
 	if err := core.DecodeJSON(r, &body); err != nil {
@@ -211,21 +213,24 @@ func (h *handlers) start(w http.ResponseWriter, r *http.Request, p *core.Princip
 	if err != nil {
 		return err
 	}
-	var in struct{ Item, Base string }
-	if json.Unmarshal(raw, &in) == nil && in.Base != "" { // a malformed body is the command's to refuse
-		if err := h.st.View(r.Context(), func(tx *store.Tx) error { return h.x.Allowed(tx, p.Caller, "flow.start", raw) }); err != nil {
-			return err
-		}
-		base, err := h.fl.ResolveBase(r.Context(), in.Item, in.Base)
+	var in struct {
+		Item, Base string
+		Bases      map[string]string
+	}
+	if json.Unmarshal(raw, &in) == nil &&
+		h.st.View(r.Context(), func(tx *store.Tx) error { return h.x.Allowed(tx, p.Caller, "flow.start", raw) }) == nil {
+		bases, err := h.fl.ResolveBases(r.Context(), in.Item, in.Base, in.Bases)
 		if err != nil {
 			return err
 		}
-		for k := range body { // the command reads keys in any case
-			if strings.EqualFold(k, "base") {
-				delete(body, k)
+		if len(bases) > 0 {
+			for k := range body { // the command reads keys in any case
+				if strings.EqualFold(k, "base") || strings.EqualFold(k, "bases") {
+					delete(body, k)
+				}
 			}
+			body["bases"], _ = json.Marshal(bases)
 		}
-		body["base"], _ = json.Marshal(base)
 	}
 	return h.do(w, r, p, "flow.start", http.StatusCreated, body)
 }
