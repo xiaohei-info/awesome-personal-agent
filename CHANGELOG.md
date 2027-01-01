@@ -6,6 +6,10 @@ All notable changes to APA are recorded here. Detailed, user-facing notes for ea
 
 Compared with 0.4.8:
 
+### Changes
+
+- **Per-repository base branch for multi-repo and unreachable-remote flows (`kernel/projects`, `kernel/proactive/flow`, `api/projects`, `api/flows`, `cli/projects`, `cli/flows`, `plugins/paseo`, `plugins/apa-verify`, `web`) (#778, Decision 164)**: project repositories can now declare a default base branch (`repos[].base`, updated via `apa project repos update` or Web project settings), and flows resolve each repo's base branch automatically with optional per-repo override (`--base <repo>=<branch>`; single-repo projects keep `--base <branch>`). Turn inputs (`flow_base` / v3 `flow_bases`), briefs, and validation contexts resolve per repo, and the integration branch is emitted only after the first unit in that repo lands. When the APA host cannot reach an intranet/remote repository, flow start no longer blocks up front and defers the branch check to the executor preparing the worktree; `paseo-apa` and `apa-verify` now fail fast when the requested base branch is missing instead of silently falling back to the default branch.
+
 ### Fixes
 
 - **Structured output schemas narrowed to the strict-mode subset (`kernel/jsonschema`, `kernel/proactive/flow`, `kernel/background`, `kernel/agents/task`, `packs`) (#776)**: the three outbound report schemas (flow turns, delegated tasks, cross-host tasks) now close every object, list every property in `required`, represent inapplicable fields as `null`, and omit schema constraints not universally accepted in strict mode (still enforced by the kernel). A unit's `contract` is inlined when the playbook declares a strict-compatible schema, and otherwise carried as JSON text and decoded back by the kernel. Omitted fields and object-form `contract`/`spec` inputs remain accepted for compatibility.
@@ -13,7 +17,7 @@ Compared with 0.4.8:
 
 ### Upgrade notes
 
-- **Upgrade `paseo-apa` together with the main program.** It is installed separately from `apa`.
+- **Upgrade `paseo-apa` and `apa-verify` together with the main program.** Both are installed separately from `apa` and enforce the new per-repo base branch checks (`turn-input.json` v3 `flow_bases`, fail-fast on missing base branch).
 - **Remote hosts running `apa flow validate-turn` should also upgrade `apa`** so they accept JSON-text `contract` values.
 - No ledger schema change.
 

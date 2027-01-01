@@ -8,7 +8,7 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
-- **严格结构化输出兼容与 Paseo 真实错误透传（v0.4.9）。** 流程回合、委派与跨机任务三份回报结构收敛到各家严格模式的公共子集（对象封闭、属性全列 `required`、不适用取 `null`，开放的 `contract`/`spec` 以 JSON 文本承载并由内核还原），修复严格结构化输出执行者在回合开始前报 `invalid_json_schema` 的问题。`paseo-apa` 优先读取 `paseo wait --json` 返回的真实错误并提炼成单行，首回合即失败时不再被吞掉或误判为守护进程不可达。升级时请一并更新 `paseo-apa`（以及远端供 `validate-turn` 使用的 `apa`）。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.9 一节。
+- **多仓按仓配置默认基线与跨机内网仓支持、严格结构化输出兼容及 Paseo 真实错误透传（v0.4.9）。** 项目仓库现支持按仓配置默认基线分支（`apa project repos update` / Web 项目设置），流程启动自动按仓取用并支持 `--base <repo>=<branch>` 按仓覆盖；宿主机连不上内网远端仓时不再拦截启动，改由有网的执行端准备工作目录时核对，且 `paseo-apa` 与 `apa-verify` 在基线分支不存在时直接失败、不再静默回落默认分支。同时三份回报结构收敛到各家严格模式的公共子集，修复 `invalid_json_schema` 报错，`paseo-apa` 优先透传 `paseo wait --json` 真实错误。升级时请一并更新 `paseo-apa`、`apa-verify`（以及远端供 `validate-turn` 使用的 `apa`）。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.9 一节。
 
 - **流程每个角色都要配执行者、验收证据绑定提交、项目可设收件会话（v0.4.8）。** 剧本流程有角色没配好能用的执行者时不再启动：报错列出缺的角色，不会改用日常执行者；请在「项目设置 › 自动推进」、全局或用 `--role` 配好。验证、验收与评审现在都写明检查的是哪个提交，分支在这之后又变了，`apa-verify` 会拒绝合入。验证者一定不是实现者本人。项目可以放一份「验证指引」（`verify_guide`），每个验证与验收回合都会读；还可以指定由哪个对话接收本项目的通知（`apa project notify-session`）。`apa-verify` 要与主程序一起升级；在途流程沿用钉住的剧本。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.8 一节。
 
