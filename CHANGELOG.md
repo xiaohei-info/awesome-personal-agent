@@ -2,6 +2,23 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.11
+
+Compared with 0.4.10:
+
+### Changes
+
+- **Propagate project norms across all flow stages and block over-engineering / over-decomposition in reviews (`kernel/proactive/flow`, `packs`, `docs`) (#781, Decision 166)**:
+  - Every flow turn brief in a project now carries a one-line hard constraint pointing at the project guideline (local turns cite `apa material show <id> --full` and revision; cross-host turns point to the attached Project guideline section) plus the target repository's `AGENTS.md` (pointer only, without copying full text; falls back to `AGENTS.md` when no project guideline is registered).
+  - Added the `dimension:norms` obligation to `design_review`, both playbooks' `plan_review`, `unit-delivery.review`, and `change-delivery.review` (`packs/flow/pack.yaml` and English variant), and refined `runtime:entrypoints` to require every entrypoint to be owned and wired without forcing a separate assembly unit.
+  - Updated bilingual flow prompts (`step-turn`, `step-turn-remote`, `design`, `design-review`, `acceptance`, `decompose`, `plan`, `plan-review`, `implement`, `review`) to enforce project norms and guard against over-engineering, empty assembly units, and heavy test scaffolding.
+
+### Upgrade notes
+
+- `change-delivery` `review` turns now enforce `obligations_met` (an `advance` verdict without answering `dimension:norms` triggers rework).
+- Running flows keep their pinned playbook and do not gain new obligations mid-flight; updated prompts apply from the next turn onward.
+- No ledger schema change.
+
 ## 0.4.10
 
 Compared with 0.4.9:
