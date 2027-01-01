@@ -233,6 +233,11 @@
   color: var(--ink-2);
 }
 
+.flow-roles {
+  margin: 0 0 var(--sp-4);
+  font-size: 13px;
+}
+
 .flow-stepper-box {
   display: flex;
   flex-wrap: wrap;

@@ -204,6 +204,10 @@ type Spec struct {
 	// RoleExecutor is the flow's own role mapping: the owner's "change the executor" answer on a playbook flow writes the
 	// step's role here; it takes precedence over the project and global mappings.
 	RoleExecutor map[string]domain.ExecutorPool `json:"role_executor,omitempty"`
+	// RoleOverride is the model and thinking level of the roles' turns. Its keys, and RoleExecutor's, are a role or
+	// <role>@<complexity>; Complexity is that of the unit a unit flow delivers (roles.go).
+	RoleOverride map[string]RoleOverride `json:"role_override,omitempty"`
+	Complexity   string                  `json:"complexity,omitempty"`
 	// StrictRoles is set on every playbook flow started since Decision 163 and carried by its subflows: a role mapped
 	// nowhere hands the flow back (ReasonRoleUnbound). A flow started before has it false and keeps falling back to the
 	// role's default runner.
@@ -430,6 +434,8 @@ type UnitSpec struct {
 	Satisfies bool     `json:"satisfies,omitempty"`
 	// FixFor is the suspected unit whose upstream defects a fix unit fixes (G2): the per-unit fix budget counts it.
 	FixFor string `json:"fix_for,omitempty"`
+	// Complexity (Complexities, empty: none given) picks the role settings of the unit's turns (Spec.RoleExecutor).
+	Complexity string `json:"complexity,omitempty"`
 }
 
 // Claim is one acceptance item a unit claims (kind flow, action, requirement or registry).
@@ -728,6 +734,8 @@ type PlanUnit struct {
 	Claims   []Claim         `json:"claims,omitempty"`
 	Contract json.RawMessage `json:"contract,omitempty"`
 	Held     bool            `json:"held,omitempty"`
+	// Complexity is light, standard or heavy, empty when not given.
+	Complexity string `json:"complexity,omitempty"`
 }
 
 // Artifact is one structured artifact in Result.Artifacts (G3, §7.3). On input, a turn gives Kind and either Content
@@ -802,7 +810,8 @@ type PlanDelta struct {
 }
 
 // PlanOp is one op of a plan revision (§7.3), a closed set: add_unit (the unit's fields, purpose fix or scope, fix_of
-// for a fix), add_dep (from, to), abandon_unit (unit, satisfies_dependents) and hold_unit (unit, held).
+// for a fix), add_dep (from, to), abandon_unit (unit, satisfies_dependents), hold_unit (unit, held) and set_complexity
+// (unit, complexity).
 type PlanOp struct {
 	Op string `json:"op"`
 	PlanUnit
@@ -1010,6 +1019,7 @@ type UnitFact struct {
 	FixOf                  []string
 	Satisfies              bool
 	FixFor                 string
+	Complexity             string
 	// Report and Defects: the report a parked unit is parked on and the defects it named (G2).
 	Report  string
 	Defects []UnitDefect

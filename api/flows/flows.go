@@ -1,9 +1,9 @@
 // Package flows is the HTTP group of flows (Appendix B.2, design §7.3, W29): POST/GET /flows, GET /flows/{id},
-// GET /flows/{id}/plan, /plan/units/{unit}, /plan/revisions, POST /flows/{id}/permits|pause|resume|stop|budget|failover|amend,
+// GET /flows/{id}/plan, /plan/units/{unit}, /plan/revisions, POST /flows/{id}/permits|pause|resume|stop|budget|failover|roles|amend,
 // GET /turns/{id}/obligations, POST /turns/{id}/result|ended, POST /permits/{id}/revoke.
 //
 // No business rule lives here: writes map to the kernel commands flow.start, flow.permit, flow.pause, flow.resume,
-// flow.stop, flow.budget, flow.failover, flow.amend, flow.report, flow.turn_ended and permit.revoke; authorization (turn executor
+// flow.stop, flow.budget, flow.failover, flow.roles, flow.amend, flow.report, flow.turn_ended and permit.revoke; authorization (turn executor
 // 4, allowed executors 21, card 23), validation and idempotency are the command pipeline's. Reads go through the flow
 // engine's read functions (observers may read). The body field version of a permit is passed as subject_version:
 // version is a kernel-maintained input key.
@@ -41,6 +41,7 @@ func Routes(st *store.Store, x *command.Executor, fl *flow.Service) core.RouteGr
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/stop", Handler: h.write("flow.stop", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/budget", Handler: h.write("flow.budget", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/failover", Handler: h.write("flow.failover", "id", http.StatusOK, nil)})
+		r.Handle(core.Route{Method: "POST", Path: "/flows/{id}/roles", Handler: h.write("flow.roles", "id", http.StatusOK, nil)})
 		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan", Handler: readable(h.plan)})
 		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan/units/{unit}", Handler: readable(h.planUnit)})
 		r.Handle(core.Route{Method: "GET", Path: "/flows/{id}/plan/revisions", Handler: readable(h.planRevisions)})

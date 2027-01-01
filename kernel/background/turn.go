@@ -48,7 +48,10 @@ type TurnStart struct {
 	// TurnInput is the structured turn input (a JSON object) written to turn-input.json ({turn_input}) when non-empty;
 	// StartTurn sets its deadline, repo, checkout and base_branch to what the run resolves, the same as the placeholders.
 	TurnInput json.RawMessage
-	Depth     int
+	// Model and Thinking are what the flow sets for the turn's role; empty, or not offered by the executor's declaration
+	// (checked when set, it may have changed since), is the executor's own default.
+	Model, Thinking string
+	Depth           int
 }
 
 // StartedTurn is what StartTurn queued. Remote is true when the turn runs on an executor that is not on the APA host.
@@ -124,6 +127,9 @@ func (s *Service) StartTurn(tx *store.Tx, now time.Time, t TurnStart) (StartedTu
 	}
 	// {item_id} is the flow, not the turn: the turns of one flow on one machine share the working directory prepared for it.
 	bs := executors.Spec{RunID: runID, RunDir: runDir, Resume: resume, Item: t.Flow, Repo: repo, Checkout: checkout, Base: base}
+	if how.launch != policy.LaunchWake { // a wake turn runs in a session that is already there
+		bs.Once, _ = executors.ByRole(target.Record.Declaration.Overrides, t.Model, t.Thinking)
+	}
 	if len(t.TurnInput) > 0 {
 		in, err := runTurnInput(t.TurnInput, now.Add(time.Duration(timeout)*time.Second), repo, checkout, base)
 		if err != nil {

@@ -30,8 +30,8 @@ func ResultSchema(contract map[string]any) json.RawMessage {
 		classes = append(classes, string(c))
 	}
 	unit := map[string]any{"id": str, "title": str, "brief": str, "repo": str, "deps": strs, "inputs": strs, "outputs": strs, "scope": strs,
-		"claims": list(obj(map[string]any{"kind": str, "id": str}, "kind", "id")), "contract": jsonschema.AsOutput(contract), "held": flag}
-	op := map[string]any{"op": enum(OpAddUnit, OpAddDep, OpAbandon, OpHold), "purpose": enum(PurposeFix, PurposeScope), "fix_of": strs,
+		"claims": list(obj(map[string]any{"kind": str, "id": str}, "kind", "id")), "contract": jsonschema.AsOutput(contract), "held": flag, "complexity": enum(Complexities...)}
+	op := map[string]any{"op": enum(OpAddUnit, OpAddDep, OpAbandon, OpHold, OpComplexity), "purpose": enum(PurposeFix, PurposeScope), "fix_of": strs,
 		"from": str, "to": str, "unit": str, "satisfies_dependents": flag}
 	for k, v := range unit {
 		op[k] = v

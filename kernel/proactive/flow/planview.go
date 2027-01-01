@@ -43,6 +43,8 @@ type PlanRow struct {
 	FixFor string       `json:"fix_for,omitempty"`
 	Held   bool         `json:"held,omitempty"`
 	Parked bool         `json:"parked,omitempty"`
+	// Complexity picks the role settings of the unit's turns.
+	Complexity string `json:"complexity,omitempty"`
 }
 
 // FixesUse is the fix budget use of a plan: its fix units (fix_of set, dropped ones included) and the plan-wide cap.
@@ -117,7 +119,7 @@ func planRows(tx *store.Tx, flow string) ([]PlanRow, error) {
 	out := make([]PlanRow, len(facts))
 	for i, u := range facts {
 		out[i] = PlanRow{ID: u.ID, Item: u.Item, Title: u.Title, State: u.State, Phase: u.Phase, Depth: laid[i].Depth, Seq: u.Seq,
-			Weight: laid[i].Weight, Repo: u.Repo, Deps: u.Deps, FixOf: u.FixOf, FixFor: u.FixFor, Held: u.Held, Parked: u.Parked}
+			Weight: laid[i].Weight, Repo: u.Repo, Deps: u.Deps, FixOf: u.FixOf, FixFor: u.FixFor, Held: u.Held, Parked: u.Parked, Complexity: u.Complexity}
 	}
 	return out, nil
 }

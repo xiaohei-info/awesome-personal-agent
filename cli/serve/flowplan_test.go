@@ -29,6 +29,7 @@ func TestFlowPlanRoutesReachTheFlowEngine(t *testing.T) {
 		{"GET", "/v1/turns/itm_none/obligations", "", 404, "itm_none"},
 		{"POST", "/v1/flows/itm_none/amend", `{"id":"itm_x","base_rev":1,"ops":[]}`, 400, "comes from the URL"},
 		{"POST", "/v1/flows/itm_none/amend", `{"base_rev":1,"ops":[{"op":"hold_unit","unit":"u1","held":true}]}`, 404, "itm_none"},
+		{"POST", "/v1/flows/itm_none/roles", `{"role_override":{"implementer":{"thinking":"low"}}}`, 404, "itm_none"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
 		req.Header.Set("Authorization", "Bearer "+key)

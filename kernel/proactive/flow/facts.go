@@ -262,10 +262,10 @@ func (s *Service) failoverTo(tx *store.Tx, it domain.Item, sp Spec) (string, err
 	return to, nil
 }
 
-// RolePool resolves who may play a playbook role of the flow sp (§6.17): the flow's own role_executor pool, the
+// RolePool resolves who may play a playbook role of the flow sp (§6.17): the flow's own role_executor pool (ownKey), the
 // project's, then the global one. Empty when none names the role.
 func RolePool(sp Spec, pol policy.Policy, p *domain.Project, role string) domain.ExecutorPool {
-	if pool := sp.RoleExecutor[role]; len(pool) > 0 {
+	if pool := sp.RoleExecutor[sp.ownKey(role)]; len(pool) > 0 {
 		return pool
 	}
 	if p != nil && len(p.RoleExecutor[role]) > 0 {
@@ -289,7 +289,8 @@ func defaultPool(pol policy.Policy, defaultRunner string) domain.ExecutorPool {
 
 // roleFacts chooses the executor of each role under each runner its turn steps run with (Facts.Roles, Facts.Pools;
 // runnerOf: a step may run its role with another runner than the role's default). A role the flow maps itself (the
-// owner's "change the executor") or whose pool has one executor is not balanced. Otherwise the executors that cannot take
+// owner's "change the executor") or whose pool has one executor is not balanced, unless the turn in flight runs on an
+// executor the role no longer has. Otherwise the executors that cannot take
 // a turn of that runner now (Starter.TurnRefusal, the check StartTurn makes: not listed, not launchable, disabled, not
 // allowed in the project, no checkout or repository where it would run; an executor on another host takes task turns
 // only, in cross-host mode) are passed over, and the rest are ordered by their priority tier, then within a tier by
@@ -310,11 +311,11 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 	}
 	var load map[string]int
 	now := s.o.Now()
-	for role, r := range sp.Graph.Roles {
-		raw := RolePool(sp, pol, proj, role)
-		if len(raw) == 0 && !sp.StrictRoles {
-			raw = defaultPool(pol, r.DefaultRunner)
-		}
+	for role := range sp.Graph.Roles {
+		raw := poolOf(sp, pol, proj, sp.Graph, role)
+		// A turn in flight on an executor its role no longer has (flow.roles) can be run again on the one that took over.
+		t := sp.State.Turn
+		moved := t != nil && t.Role == role && !slices.Contains(raw.Executors(), t.Executor)
 		pool, size := without(raw, f.Excluded[role]), len(raw.Executors())
 		if size > 0 && len(pool) == 0 {
 			if f.Emptied == nil {
@@ -328,7 +329,7 @@ func (s *Service) roleFacts(tx *store.Tx, it domain.Item, sp Spec, pol policy.Po
 			if len(all) > 0 {
 				f.Roles[rr] = all[0]
 			}
-			if len(all) == 0 || size < 2 {
+			if len(all) == 0 || size < 2 && !moved {
 				continue
 			}
 			var avail []string
@@ -628,7 +629,7 @@ func actor(sp Spec, f Facts) string {
 			if e := f.Roles[RoleRun{step.Role, runnerOf(sp.Graph, step, step.Role)}]; e != "" {
 				return e
 			}
-			if ex := sp.RoleExecutor[step.Role].Executors(); len(ex) > 0 {
+			if ex := sp.RoleExecutor[sp.ownKey(step.Role)].Executors(); len(ex) > 0 {
 				return ex[0]
 			}
 		}

@@ -218,6 +218,16 @@ export interface UnitView {
   updated_at?: string;
 }
 
+/** Who plays a role now and with what; complexity: in the units of that complexity. */
+export interface RoleView {
+  role: string;
+  complexity?: string;
+  /** An executor id, a list of them (one priority tier), or a list of tiers. */
+  executor?: string | (string | string[])[];
+  model?: string;
+  thinking?: string;
+}
+
 export interface FlowView {
   id: string;
   title: string;
@@ -236,6 +246,7 @@ export interface FlowView {
   blockers?: Finding[];
   units: UnitView[];
   failover?: FailoverView;
+  roles?: RoleView[];
 }
 
 // Plan read model & revision types (GET /flows/{id}/plan, /plan/units/{unit}, /plan/revisions, POST /flows/{id}/amend).
@@ -271,6 +282,7 @@ export interface PlanRow {
   fix_for?: string;
   held?: boolean;
   parked?: boolean;
+  complexity?: string;
 }
 
 export interface FixesUse {

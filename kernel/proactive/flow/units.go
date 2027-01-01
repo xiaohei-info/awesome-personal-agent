@@ -106,7 +106,7 @@ func unitFacts(tx *store.Tx, flow string) ([]UnitFact, error) {
 		at[it.ID] = len(out)
 		u := UnitFact{ID: spec.ID, Item: it.ID, Title: it.Title, State: state, Phase: it.Phase, Parked: parked, Held: spec.Held, Seq: spec.Seq,
 			Weight: spec.Weight, Repo: spec.Repo, Inputs: spec.Inputs, Outputs: spec.Outputs, Scope: spec.Scope, Claims: spec.Claims, FixOf: spec.FixOf,
-			Satisfies: spec.Satisfies, FixFor: spec.FixFor}
+			Satisfies: spec.Satisfies, FixFor: spec.FixFor, Complexity: spec.Complexity}
 		if w.Flow != nil {
 			u.Stubs = w.Flow.State.Stubs
 		}
@@ -281,6 +281,7 @@ func (s *Service) createUnit(c *command.Ctx, flow domain.Item, depth int, base U
 	}
 	base.Flow, base.ID, base.Repo, base.Inputs, base.Outputs, base.Scope = flow.ID, u.ID, u.Repo, u.Inputs, u.Outputs, u.Scope
 	base.Claims, base.Contract, base.Held, base.Seq, base.Weight, base.Depth = u.Claims, u.Contract, u.Held, u.Seq, u.Weight, u.Depth
+	base.Complexity = u.Complexity
 	spec, err := withSpec(nil, "unit", base)
 	if err != nil {
 		return err
@@ -333,6 +334,9 @@ func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action
 		return err
 	}
 	child.Integration = sp.Integration
+	if us, ok := unitSpecOf(ui); ok {
+		child.Complexity = us.Complexity
+	}
 	child.Until = strings.TrimSpace(ui.Title)
 	_, it, snap, err := items.Revise(c.Tx, id, "flow.unit_started", c.Now(), func(x *domain.Item) error {
 		var err error
@@ -354,7 +358,7 @@ func (s *Service) startUnit(c *command.Ctx, flow domain.Item, sp *Spec, a Action
 }
 
 // unitFlow is spec.flow of a unit or subflow child of flow: the playbook ref of the same pack (a new flow pins the
-// pack version it starts with), the flow's autonomy overrides, role mapping and StrictRoles, base branches and chain depth.
+// pack version it starts with), the flow's autonomy overrides, role settings and StrictRoles, base branches and chain depth.
 func (s *Service) unitFlow(flow domain.Item, sp Spec, ref, unit string) (Spec, error) {
 	pbPack, _, _ := strings.Cut(sp.Pack, "@")
 	pk, pb, err := s.playbook(pbPack + "/" + ref)
@@ -363,7 +367,8 @@ func (s *Service) unitFlow(flow domain.Item, sp Spec, ref, unit string) (Spec, e
 	}
 	child := playbookSpec(pk, pb)
 	child.Origin, child.ParentFlow, child.Unit = OriginUnit, flow.ID, unit
-	child.Autonomy, child.RoleExecutor, child.StrictRoles, child.Base, child.Bases = sp.Autonomy, sp.RoleExecutor, sp.StrictRoles, sp.Base, sp.Bases
+	child.Autonomy, child.StrictRoles, child.Base, child.Bases = sp.Autonomy, sp.StrictRoles, sp.Base, sp.Bases
+	child.RoleExecutor, child.RoleOverride, child.Complexity = sp.RoleExecutor, sp.RoleOverride, sp.Complexity
 	child.Depth = sp.Depth // a unit runs in its flow's chain
 	return child, nil
 }

@@ -45,6 +45,22 @@ apa flow start <事项> --playbook design-plan
 
 剧本的每个角色（包括它拆单元时用的单元剧本的角色）都要有执行者：在项目里配（「项目设置 › 自动推进」）、全局配，或在这里用 `--role` 指定。缺一个就拒绝启动，报错列出缺的角色，不会改用日常执行者。`--role <角色>=<执行者>` 只对这个流程指定角色的执行者，优先于项目配置；`--budget max_fixes=<n>`、`--budget max_fixes_per_unit=<n>` 设修复预算（默认：5 与单元数的 15% 取大者；每个单元 2 个）。
 
+`--model <角色>=<模型>`、`--thinking <角色>=<档位>` 设这个流程里某个角色用的模型和思考档，取值以 `apa executors` 为该角色的执行者列出的为准。想在简单单元上少花钱，就在角色后面加上单元难度：拆解环节会给每个单元标 `light`、`standard` 或 `heavy`，没有为该难度单独设置的单元用角色本身的设置：
+
+```sh
+apa flow start <事项> --playbook design-plan \
+  --role implementer=<执行者> --thinking implementer=high \
+  --thinking implementer@light=low --role reviewer@light=<更省的执行者>
+```
+
+这些都能在流程运行中修改。流程和各单元的下一个回合起用新设置，正在跑的回合不会被停下；值留空表示取消这项设置：
+
+```sh
+apa flow roles <流程> --role verifier=<执行者> --thinking reviewer=low --thinking implementer@light=
+apa flow amend <流程> --base-rev <n> --complexity <单元>=light   # 更正单元的难度
+apa flow show <流程>                                             # roles：各角色现在由谁担任
+```
+
 `--base <分支>` 让流程跑在仓库默认分支以外的分支上（例如个人分支）：从它开工、合回它，不会合进默认分支，也不接着发版。分支要已经在远端存在。
 
 项目有多个仓库时要写明仓库：`--base <仓库>=<分支>`，每个仓库写一次（写 `owner/repo` 即可）。想让每个流程都用同样的分支，就在项目里设一次（「项目 › 仓库 › 基线分支」，或 `apa project repos update <项目> --remote <地址> --base <分支>`）；之后 `--base` 只为这一个流程覆盖它，`--base <仓库>=` 回到默认分支。APA 所在的机器连不上某个仓库（例如内网仓）时，流程照常启动，由执行者核对分支：分支不存在则该回合失败，不会改从默认分支开工。

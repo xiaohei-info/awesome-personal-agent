@@ -1,5 +1,5 @@
 // Package flows is apa's flow commands (Appendix B.1, design §7.3, W29): flow start|show|list|units|amend|obligations|
-// report|validate-turn|turn-ended|permit|pause|resume|stop|budget|failover and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
+// report|validate-turn|turn-ended|permit|pause|resume|stop|budget|failover|roles and permit revoke. It only maps arguments onto the /v1/flows, /v1/turns and /v1/permits
 // routes; every rule (the turn's executor 4, allowed executors 21, result contract 6) is the kernel's.
 // validate-turn alone calls no route: it runs the kernel's pure offline check of a turn result (flow.ValidateOffline).
 package flows
@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,13 +29,15 @@ func init() {
 var bg = context.Background()
 
 const (
-	flowUsage = "apa flow start <item> (--playbook <id> | --coordinator <executor> --until <criterion>) [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--base <branch>|<repo>=<branch>]... [--role <role>=<executor>[,<executor>...]]... [--reason <r>]" +
+	flowUsage = "apa flow start <item> (--playbook <id> | --coordinator <executor> --until <criterion>) [--budget <key=value>]... [--autonomy <row>=owner]... [--subject <correlation key>]... [--cadence <schedule>] [--base <branch>|<repo>=<branch>]... " + roleUsage + " [--reason <r>]" +
 		" | show <id> | list [--project <id>] [--phase <phase>] | units <flow> [--state <state>] [--repo <repo>] [--limit <n>] [--cursor <c>]" +
-		" | amend <flow> --base-rev <n> [--ops <file or ->] [--abandon <unit>]... [--hold <unit>]... [--release <unit>]... [--add-dep <from>:<to>]... [--reason <r>]" +
+		" | amend <flow> --base-rev <n> [--ops <file or ->] [--abandon <unit>]... [--hold <unit>]... [--release <unit>]... [--add-dep <from>:<to>]... [--complexity <unit>=light|standard|heavy]... [--reason <r>]" +
 		" | obligations <turn> | report <turn> --file <result file or -> [--plan <file>] [--plan-delta <file>] [--artifact <kind>=<file>]... [--artifact-rev <kind>=<revision>]... [--obligations <file>]" +
 		" | validate-turn --context <validation context file> [--report <result file or ->] | turn-ended <turn>" +
 		" | permit <flow> --effect <effect> --subject <correlation key> [--version <subject version>] | pause <id> [--reason <r>] | resume <id> [--reason <r>]" +
-		" | stop <id> [--reason <r>] | budget <id> [--add-turns <n>] [--add-fixes <n>] [--add-fixes-per-unit <n>] | failover <id> [--turn <turn>] [--reason <r>]"
+		" | stop <id> [--reason <r>] | budget <id> [--add-turns <n>] [--add-fixes <n>] [--add-fixes-per-unit <n>] | failover <id> [--turn <turn>] [--reason <r>]" +
+		" | roles <id> " + roleUsage + " [--reason <r>] (an empty value removes a setting; <role>@light, @standard or @heavy: units of that complexity)"
+	roleUsage   = "[--role <role>=<executor>[,<executor>...]]... [--model <role>=<model>]... [--thinking <role>=<level>]..."
 	permitUsage = "apa permit revoke <id>"
 )
 
@@ -199,6 +202,27 @@ func flowCmd(c *client.Ctx, args []string) error {
 			body["reason"] = reason
 		}
 		return post(c, "/flows/"+url.PathEscape(id)+"/failover", body)
+	case "roles":
+		var set roleFlags
+		var reason string
+		id, err := parse(sub, args, func(fs *flag.FlagSet) {
+			set.define(fs)
+			fs.StringVar(&reason, "reason", "", "")
+		})
+		if err != nil {
+			return err
+		}
+		body := map[string]any{}
+		if err := set.into(body, true); err != nil {
+			return err
+		}
+		if len(body) == 0 {
+			return usage("give --role, --model or --thinking")
+		}
+		if reason != "" {
+			body["reason"] = reason
+		}
+		return post(c, "/flows/"+url.PathEscape(id)+"/roles", body)
 	case "budget":
 		adds := map[string]*int{"add_turns": new(int), "add_fixes": new(int), "add_fixes_per_unit": new(int)}
 		var fset *flag.FlagSet
@@ -232,7 +256,8 @@ func flowCmd(c *client.Ctx, args []string) error {
 
 func start(c *client.Ctx, args []string) error {
 	var coordinator, playbook, until, cadence, reason string
-	var budgets, rows, subjects, roles, bases kv
+	var budgets, rows, subjects, bases kv
+	var roles roleFlags
 	item, err := parse("start", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&coordinator, "coordinator", "", "")
 		fs.StringVar(&playbook, "playbook", "", "")
@@ -243,7 +268,7 @@ func start(c *client.Ctx, args []string) error {
 		fs.Var(&budgets, "budget", "")
 		fs.Var(&rows, "autonomy", "")
 		fs.Var(&subjects, "subject", "")
-		fs.Var(&roles, "role", "")
+		roles.define(fs)
 	})
 	if err != nil {
 		return err
@@ -304,26 +329,48 @@ func start(c *client.Ctx, args []string) error {
 	if len(subjects) > 0 {
 		body["subjects"] = []string(subjects)
 	}
-	if len(roles) > 0 {
-		pools := map[string][]string{}
-		for _, p := range roles {
-			role, raw, ok := strings.Cut(p, "=")
-			if role, raw = strings.TrimSpace(role), strings.TrimSpace(raw); !ok || role == "" || raw == "" {
-				return usage("--role takes <role>=<executor>[,<executor>...], both non-empty (got " + strconv.Quote(p) + ")")
-			}
-			for _, part := range strings.Split(raw, ",") {
-				executor := strings.TrimSpace(part)
-				if executor == "" {
-					return usage("--role " + role + " has an empty executor (got " + strconv.Quote(p) + ")")
-				}
-				for _, seen := range pools[role] {
-					if seen == executor {
-						return usage("--role " + role + " lists executor " + executor + " twice")
-					}
-				}
-				pools[role] = append(pools[role], executor)
-			}
+	if err := roles.into(body, false); err != nil {
+		return err
+	}
+	return post(c, "/flows", body)
+}
+
+// roleFlags are the role settings of flow start and flow roles: --role, --model and --thinking, each <role>=<value>.
+type roleFlags struct{ roles, models, thinking kv }
+
+func (f *roleFlags) define(fs *flag.FlagSet) {
+	fs.Var(&f.roles, "role", "")
+	fs.Var(&f.models, "model", "")
+	fs.Var(&f.thinking, "thinking", "")
+}
+
+// into adds role_executor and role_override to body; remove allows an empty value, which removes the setting.
+func (f *roleFlags) into(body map[string]any, remove bool) error {
+	split := func(name, form, p string) (role, value string, err error) {
+		role, value, ok := strings.Cut(p, "=")
+		if role, value = strings.TrimSpace(role), strings.TrimSpace(value); !ok || role == "" || value == "" && !remove {
+			return "", "", usage("--" + name + " takes <role>=" + form + ", both non-empty (got " + strconv.Quote(p) + ")")
 		}
+		return role, value, nil
+	}
+	pools := map[string][]string{}
+	for _, p := range f.roles {
+		role, raw, err := split("role", "<executor>[,<executor>...]", p)
+		if err != nil {
+			return err
+		}
+		for _, part := range strings.Split(raw, ",") {
+			executor := strings.TrimSpace(part)
+			if executor == "" && (raw != "" || len(pools[role]) > 0) {
+				return usage("--role " + role + " has an empty executor (got " + strconv.Quote(p) + ")")
+			}
+			if slices.Contains(pools[role], executor) {
+				return usage("--role " + role + " lists executor " + executor + " twice")
+			}
+			pools[role] = append(pools[role], executor)
+		}
+	}
+	if len(pools) > 0 {
 		m := map[string]any{}
 		for role, pool := range pools {
 			if len(pool) == 1 {
@@ -334,7 +381,29 @@ func start(c *client.Ctx, args []string) error {
 		}
 		body["role_executor"] = m
 	}
-	return post(c, "/flows", body)
+	overrides := map[string]map[string]string{}
+	for _, o := range []struct {
+		name string
+		vals kv
+	}{{"model", f.models}, {"thinking", f.thinking}} {
+		for _, p := range o.vals {
+			role, v, err := split(o.name, "<"+o.name+">", p)
+			if err != nil {
+				return err
+			}
+			if overrides[role] == nil {
+				overrides[role] = map[string]string{}
+			}
+			if _, dup := overrides[role][o.name]; dup {
+				return usage("--" + o.name + " is given twice for " + role)
+			}
+			overrides[role][o.name] = v
+		}
+	}
+	if len(overrides) > 0 {
+		body["role_override"] = overrides
+	}
+	return nil
 }
 
 // opList collects plan revision ops from several flags in the order they are given.
@@ -383,6 +452,13 @@ func amend(c *client.Ctx, args []string) error {
 			}
 			return map[string]any{"op": "add_dep", "from": from, "to": to}, nil
 		}}, "add-dep", "")
+		fs.Var(opList{&ops, func(v string) (map[string]any, error) {
+			unit, level, ok := strings.Cut(v, "=")
+			if unit = strings.TrimSpace(unit); !ok || unit == "" {
+				return nil, usage("--complexity takes <unit>=light|standard|heavy (empty: none)")
+			}
+			return map[string]any{"op": "set_complexity", "unit": unit, "complexity": strings.TrimSpace(level)}, nil
+		}}, "complexity", "")
 	})
 	if err != nil {
 		return err
@@ -398,7 +474,7 @@ func amend(c *client.Ctx, args []string) error {
 		ops = append(fileOps, ops...)
 	}
 	if len(ops) == 0 {
-		return usage("give --ops or at least one of --abandon, --hold, --release, --add-dep")
+		return usage("give --ops or at least one of --abandon, --hold, --release, --add-dep, --complexity")
 	}
 	body := map[string]any{"base_rev": baseRev, "ops": ops}
 	if reason != "" {

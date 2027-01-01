@@ -45,6 +45,22 @@ apa flow start <item> --playbook design-plan
 
 Every role of the playbook, and of the unit playbook it runs, needs an executor: mapped in the project (*Project settings › Automatic progression*), globally, or here with `--role`. If one is missing the start is refused and the error lists the missing roles; nothing falls back to the everyday executor. `--role <role>=<executor>` maps a role for this flow only, ahead of the project; `--budget max_fixes=<n>` and `--budget max_fixes_per_unit=<n>` set the fix budgets (defaults: 5 or 15% of the units, whichever is larger; 2 per unit).
 
+`--model <role>=<model>` and `--thinking <role>=<level>` set what a role's turns run with in this flow; the values are the ones `apa executors` lists for the role's executors. To spend less on easy units, add the unit complexity to the role: the decompose step rates each unit `light`, `standard` or `heavy`, and a unit without settings for its complexity uses the role's own:
+
+```sh
+apa flow start <item> --playbook design-plan \
+  --role implementer=<executor> --thinking implementer=high \
+  --thinking implementer@light=low --role reviewer@light=<cheaper executor>
+```
+
+All of this can be changed while the flow runs. The next turn of the flow and of its units uses the new settings; the turn in flight is not stopped. An empty value removes a setting:
+
+```sh
+apa flow roles <flow> --role verifier=<executor> --thinking reviewer=low --thinking implementer@light=
+apa flow amend <flow> --base-rev <n> --complexity <unit>=light   # correct a unit's rating
+apa flow show <flow>                                             # "roles": who plays each role now
+```
+
 `--base <branch>` runs the flow on a branch other than the repository's default one, such as a personal branch: work starts from it and is merged back into it, never into the default branch, and no release follows. The branch must already exist on the remote.
 
 When the project has several repositories, name the repository: `--base <repo>=<branch>`, once for each (`owner/repo` is enough). To use the same branches for every flow, set them once in the project (*Project › Repositories › Base branch*, or `apa project repos update <project> --remote <url> --base <branch>`); `--base` then overrides them for one flow, and `--base <repo>=` goes back to the default branch. If the machine APA runs on cannot reach a repository, such as one on an internal network, the flow starts anyway and the executor checks the branch: when it is missing the turn fails, and work never starts from the default branch instead.

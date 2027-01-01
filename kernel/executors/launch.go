@@ -95,6 +95,28 @@ func (d Declaration) CheckOverrides(values map[string]string) error {
 	return nil
 }
 
+// ByRole turns a model and a thinking level into values of the overridable parameters ov gives those roles, whatever a
+// declaration calls them, so one setting fits executors of any declaration. What ov does not offer is left out of values
+// and named in missing.
+func ByRole(ov map[string]Override, model, thinking string) (values map[string]string, missing []string) {
+	values = map[string]string{}
+	for _, w := range [][2]string{{RoleModel, model}, {RoleThinking, thinking}} {
+		if w[1] == "" {
+			continue
+		}
+		found := false
+		for key, o := range ov {
+			if o.Role == w[0] && slices.Contains(o.Choices, w[1]) {
+				values[key], found = w[1], true
+			}
+		}
+		if !found {
+			missing = append(missing, w[0]+" "+w[1])
+		}
+	}
+	return values, missing
+}
+
 // Launch 是一次拉起里与执行者有关的参数：执行者参数、生效的覆盖参数，以及据角色认出的模型与思考档。
 type Launch struct {
 	Args      []string          // 追加到命令后的执行者参数与覆盖参数
@@ -107,7 +129,7 @@ type Launch struct {
 
 // 生效值的出处（运行快照的 model_from、thinking_from，附录 A.2）。
 const (
-	FromOnce     = "once"     // 单次委派的覆盖
+	FromOnce     = "once"     // 单次委派的覆盖，或流程给角色定的
 	FromExecutor = "executor" // 本人给执行者定的默认
 	FromSettings = "settings" // 设置里的"后台 Agent 运行"思考档（执行者没有思考档覆盖时追加）
 	FromOwn      = "own"      // 什么都没传：沿用执行者自带的默认（如 profile 里定的）

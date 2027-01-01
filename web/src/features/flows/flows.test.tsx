@@ -406,6 +406,21 @@ describe("流程总览与详情页（#706）", () => {
     });
   });
 
+  it("详情页列出各角色当前的执行者、模型与思考档，按难度另设的单列一行", async () => {
+    const view: FlowView = { ...makeDetailView(), roles: [
+      { role: "implementer", executor: ["exe-a", "exe-b"], model: "claude-opus-5-5", thinking: "high" },
+      { role: "implementer", complexity: "light", executor: "exe-b", thinking: "low" },
+      { role: "reviewer" },
+    ] };
+    mount("/flows/flw_multi", fakeServer({ list: makeSummaryList() }, { view }).impl);
+    const roles = (await screen.findByText("角色与执行者")).closest("details")!;
+    await waitFor(() => expect(within(roles).getAllByRole("listitem", { hidden: true }).map((li) => li.textContent)).toEqual([
+      "implementer worker-a、worker-b · Claude Opus 5.5 · 思考 high",
+      "implementer 难度：轻 worker-b · 思考 low",
+      "reviewer 未配置执行者",
+    ]));
+  });
+
   it("移动端点击底部操作按钮或单元打开底部抽屉，按 Esc 关闭", async () => {
     const user = userEvent.setup();
     const flowsRef = { list: makeSummaryList() };
