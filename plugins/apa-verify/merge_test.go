@@ -421,3 +421,34 @@ func TestMergeWithAFlowBaseBranch(t *testing.T) {
 		t.Fatalf("the default branch moved to %s", got)
 	}
 }
+
+// A flow over several repositories merges into each one's own base branch (turn-input.json v3); a repository without an
+// entry is refused before anything is merged, never taken to the default branch.
+func TestMergeWithBasesByRepository(t *testing.T) {
+	isolate(t)
+	heads, bases, repos := map[string]string{}, map[string]string{}, []string{}
+	for i, base := range []string{"feature/x", ""} {
+		origin, clone := newRepo(t)
+		if base != "" {
+			sh(t, clone, "push", "-q", "origin", "main:refs/heads/"+base)
+		}
+		sh(t, clone, "checkout", "-q", "-b", integ)
+		heads[origin] = commit(t, clone, "u.txt", "u\n", "unit "+string(rune('a'+i)))
+		sh(t, clone, "push", "-q", "origin", integ)
+		bases[origin], repos = base, append(repos, origin)
+	}
+	flow := map[string]any{"item": "itm_root", "step": "merge", "integration": integ, "flow_base": "", "repos": repos, "flow_bases": map[string]string{repos[0]: "feature/x"}}
+	if r := mergeRun(t, flow); r.code != exitUsage {
+		t.Fatalf("a repository without an entry: exit %d", r.code)
+	}
+	before := sh(t, repos[0], "rev-parse", "main")
+	flow["flow_bases"] = bases
+	if r := mergeRun(t, flow).last(t); r.Conclusion != "advance" {
+		t.Fatalf("flow: %+v", r)
+	}
+	sh(t, repos[0], "merge-base", "--is-ancestor", heads[repos[0]], "feature/x")
+	sh(t, repos[1], "merge-base", "--is-ancestor", heads[repos[1]], "main")
+	if got := sh(t, repos[0], "rev-parse", "main"); got != before {
+		t.Fatalf("the default branch of a repository with a base branch moved to %s", got)
+	}
+}

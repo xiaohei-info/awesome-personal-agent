@@ -69,6 +69,9 @@ func TestFlowStartChecksTheBaseBranch(t *testing.T) {
 		{"missing", `{"error":{"code":"branch_not_found","message":"gone"}}`, 3, 409, "does not exist"},
 		{"default", `{"commit":"abc","branch":"feature/x","default":true}`, 0, 201, ""},
 		{"other", `{"commit":"abc","branch":"feature/x"}`, 0, 201, "feature/x"},
+		{"unreadable", `{"error":{"code":"unreadable","message":"could not resolve host"}}`, 1, 201, "feature/x"}, // the executor checks it
+		{"bad config", `{"error":{"code":"bad_config","message":"config.repo"}}`, 2, 409, "config.repo"},
+		{"project default", `{"error":{"code":"branch_not_found","message":"gone"}}`, 3, 409, "does not exist"},
 		{"unmapped", `{"commit":"abc","branch":"feature/x"}`, 0, 409, "no executor is configured for: implementer, reviewer"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -91,7 +94,12 @@ func TestFlowStartChecksTheBaseBranch(t *testing.T) {
 			}
 			var it struct{ ID string }
 			_ = json.Unmarshal(k.do(t, command.Chain{}, "item.create", map[string]any{"kind": "task", "title": "t", "phase": "open", "project": ps.Projects[i].ID}), &it)
-			req := httptest.NewRequest("POST", "/v1/flows", strings.NewReader(`{"item":"`+it.ID+`","playbook":"change-delivery","base":"feature/x"}`))
+			base := `,"base":"feature/x"`
+			if c.name == "project default" { // the start names none: the repository's own is looked up the same way
+				k.do(t, command.Chain{}, "project.repo.update", map[string]any{"id": ps.Projects[i].ID, "remote": agmRepo, "base": "feature/x"})
+				base = ""
+			}
+			req := httptest.NewRequest("POST", "/v1/flows", strings.NewReader(`{"item":"`+it.ID+`","playbook":"change-delivery"`+base+`}`))
 			req.Header.Set("Authorization", "Bearer "+key)
 			rec := httptest.NewRecorder()
 			k.srv.Handler().ServeHTTP(rec, req)

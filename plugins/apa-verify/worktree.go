@@ -47,7 +47,7 @@ func runWorktree(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&item, "item", "", "flow item id ({item_id}); empty runs the command in the current directory")
 	fs.StringVar(&repo, "repo", "", "repository remote ({repo})")
 	fs.StringVar(&checkout, "checkout", "", "local repository checkout ({checkout})")
-	fs.StringVar(&base, "base", "", "base branch for a new worktree ({base_branch}); empty uses the default branch")
+	fs.StringVar(&base, "base", "", "base branch for a new worktree ({base_branch}), which must exist unless it is a flow's integration branch; empty uses the default branch")
 	fs.StringVar(&worktreesDir, "worktrees-dir", "", "worktrees root directory (default <APA_HOME>/worktrees)")
 
 	failErr := func(err error) int {
@@ -323,7 +323,9 @@ func hasCommitRef(dir, ref string) bool {
 }
 
 // worktreeStartPoint picks the start commit for a new apa/<item> branch:
-// remote apa/<item> (continuing pushed work) → origin/<base> / local <base> → origin/HEAD → main/master → HEAD.
+// remote apa/<item> (continuing pushed work) → origin/<base> / local <base> → origin/HEAD → main/master → HEAD. A base
+// that does not exist is an error, never another branch instead, unless it is an integration branch: the kernel names
+// that one before the first unit merged creates it, and only when the flow's base is the default branch.
 func worktreeStartPoint(checkout, branch, base string) (ref string, track bool, err error) {
 	if r := "refs/remotes/origin/" + branch; hasCommitRef(checkout, r) {
 		return r, true, nil
@@ -333,6 +335,9 @@ func worktreeStartPoint(checkout, branch, base string) (ref string, track bool, 
 			if hasCommitRef(checkout, r) {
 				return r, false, nil
 			}
+		}
+		if !isIntegrationBranch(base) {
+			return "", false, usageErr("base branch %s not found in %s", base, checkout)
 		}
 	}
 	if r, err := git(checkout, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && hasCommitRef(checkout, r) {

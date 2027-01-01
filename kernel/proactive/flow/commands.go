@@ -68,7 +68,10 @@ type startIn struct {
 	Subjects    []string          `json:"subjects,omitempty"`
 	Cadence     string            `json:"cadence,omitempty"`
 	Launch      *Launch           `json:"launch,omitempty"`
-	Base        string            `json:"base,omitempty"` // as ResolveBase returned it: the caller checked that it exists
+	// Base and Bases are the base branches named for the flow (chooseBases); POST /flows sends Bases as ResolveBases
+	// returned them, looked up. A repository not named takes its own base branch, unchecked when no caller looked it up.
+	Base  string            `json:"base,omitempty"`
+	Bases map[string]string `json:"bases,omitempty"`
 	// RoleExecutor maps playbook roles (including roles of child playbooks reachable via expand/subflow) to executor
 	// pools for this flow only (spec.flow.role_executor): it takes precedence over the project and global mappings; a
 	// role not named here resolves from them, and one mapped nowhere refuses the start (checkRoles).
@@ -198,8 +201,8 @@ func coordinatorOf(pol policy.Policy, c string) string {
 }
 
 // spec is spec.flow of a flow to start: a playbook flow pins a copy of the playbook (its pack version) with its budget
-// defaults; a coordinator flow names its coordinator and needs a criterion.
-func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
+// defaults; a coordinator flow names its coordinator and needs a criterion. proj is the item's project, nil without one.
+func (s *Service) spec(v startIn, pol policy.Policy, proj *domain.Project) (Spec, error) {
 	sp := Spec{V: 1, Budget: Budget{MaxTurns: DefaultMaxTurns, MaxAgain: DefaultMaxAgain, MaxIdle: DefaultMaxIdle, MaxParallel: DefaultMaxParallel},
 		State: State{Step: StepTurn, Gen: 1}}
 	switch {
@@ -251,7 +254,15 @@ func (s *Service) spec(v startIn, pol policy.Policy) (Spec, error) {
 		}
 	}
 	sp.Until, sp.Cadence, sp.Autonomy, sp.Origin = strings.TrimSpace(v.Until), strings.TrimSpace(v.Cadence), v.Autonomy, v.Origin
-	sp.Base = v.Base
+	var repos []domain.Repo
+	if proj != nil {
+		repos = proj.Repos
+	}
+	bases, err := chooseBases(repos, v.Base, v.Bases)
+	if err != nil {
+		return sp, err
+	}
+	sp.setBases(repos, bases)
 	if sp.Until == "" && sp.Driver == DriverCoordinator {
 		return sp, invalid("until is required: say what counts as achieved")
 	}
@@ -388,7 +399,11 @@ func (s *Service) start() command.Spec {
 			if err != nil {
 				return err
 			}
-			sp, err := s.spec(v, pol)
+			proj, err := projectOf(tx, it)
+			if err != nil {
+				return err
+			}
+			sp, err := s.spec(v, pol, proj)
 			if err != nil {
 				return err
 			}
@@ -405,10 +420,6 @@ func (s *Service) start() command.Spec {
 				}
 			}
 			if sp.Driver != DriverCoordinator {
-				proj, err := projectOf(tx, it)
-				if err != nil {
-					return err
-				}
 				return s.checkRoles(tx, sp, pol, proj)
 			}
 			if _, ok, err := executors.Get(tx, sp.Coordinator); err != nil {
@@ -440,15 +451,19 @@ func (s *Service) start() command.Spec {
 			if v.Origin != "" && c.Caller.Actor.Via != domain.ViaRule && c.Caller.Actor.Type != domain.ActorSystem {
 				v.Origin = "" // only a rule's start_flow marks a flow as rule-started
 			}
-			sp, err := s.spec(v, pol)
-			if err != nil {
-				return nil, err
-			}
-			sp.Depth = c.ChainDepth
 			cur, err := items.Get(c.Tx, v.Item)
 			if err != nil {
 				return nil, err
 			}
+			proj, err := projectOf(c.Tx, cur)
+			if err != nil {
+				return nil, err
+			}
+			sp, err := s.spec(v, pol, proj)
+			if err != nil {
+				return nil, err
+			}
+			sp.Depth = c.ChainDepth
 			if err := seedFacts(c.Tx, cur, v.Subjects, &sp); err != nil {
 				return nil, err
 			}

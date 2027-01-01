@@ -17,7 +17,7 @@ import (
 // The merged subcommand checks, read-only, that the source branch head is in the target branch of every repository
 // of the turn: by ancestry, or by the squash trailers APA-Merged-Branch and APA-Merged-Head. A unit turn checks
 // apa/<item> → the integration branch; a parent flow turn checks the integration branch → the flow's base branch
-// (flow_base, else each repository's default branch). Not merged yet is pending: the step waits for the merge. The one
+// there (flow_bases or flow_base, else the repository's default branch). Not merged yet is pending: the step waits for the merge. The one
 // write: an integration branch the repository does not have yet is created from the base branch head (createIntegration),
 // so the first unit can merge into it.
 
@@ -48,7 +48,14 @@ func mergePairs(in Input) ([]mergePair, error) {
 	}
 	var ps []mergePair
 	for _, r := range repos {
-		ps = append(ps, mergePair{r, in.Integration, in.FlowBase, in.FlowBase})
+		base := in.FlowBase
+		if in.V == 3 {
+			var ok bool
+			if base, ok = in.FlowBases[r]; !ok {
+				return nil, usageErr("flow_bases in the turn input has no entry for %s", r)
+			}
+		}
+		ps = append(ps, mergePair{r, in.Integration, base, base})
 	}
 	return ps, nil
 }

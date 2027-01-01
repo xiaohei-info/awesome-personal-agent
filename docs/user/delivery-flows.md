@@ -45,7 +45,9 @@ apa flow start <item> --playbook design-plan
 
 Every role of the playbook, and of the unit playbook it runs, needs an executor: mapped in the project (*Project settings › Automatic progression*), globally, or here with `--role`. If one is missing the start is refused and the error lists the missing roles; nothing falls back to the everyday executor. `--role <role>=<executor>` maps a role for this flow only, ahead of the project; `--budget max_fixes=<n>` and `--budget max_fixes_per_unit=<n>` set the fix budgets (defaults: 5 or 15% of the units, whichever is larger; 2 per unit).
 
-`--base <branch>` runs the flow on a branch other than the repository's default one, such as a personal branch: work starts from it and is merged back into it, never into the default branch, and no release follows. The branch must already exist on the remote, and the project must have exactly one repository.
+`--base <branch>` runs the flow on a branch other than the repository's default one, such as a personal branch: work starts from it and is merged back into it, never into the default branch, and no release follows. The branch must already exist on the remote.
+
+When the project has several repositories, name the repository: `--base <repo>=<branch>`, once for each (`owner/repo` is enough). To use the same branches for every flow, set them once in the project (*Project › Repositories › Base branch*, or `apa project repos update <project> --remote <url> --base <branch>`); `--base` then overrides them for one flow, and `--base <repo>=` goes back to the default branch. If the machine APA runs on cannot reach a repository, such as one on an internal network, the flow starts anyway and the executor checks the branch: when it is missing the turn fails, and work never starts from the default branch instead.
 
 ### From a finalized design (`doc-plan`)
 

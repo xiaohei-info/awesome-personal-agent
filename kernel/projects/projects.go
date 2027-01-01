@@ -576,6 +576,12 @@ type repoIn struct {
 	Remote string `json:"remote"`
 }
 
+// repoBaseIn is the input of project.repo.add (base optional) and project.repo.update (base required, "" clears it).
+type repoBaseIn struct {
+	repoIn
+	Base *string `json:"base"`
+}
+
 type checkoutIn struct {
 	ID     string `json:"id"`
 	Remote string `json:"remote"`
@@ -625,6 +631,13 @@ func validTags(ts []string) error {
 func validRemote(s string) error {
 	if s == "" || strings.ContainsAny(s, " \t\r\n") {
 		return invalid("remote must be a non-empty address without whitespace")
+	}
+	return nil
+}
+
+func validBase(b *string) error {
+	if b != nil && *b != "" && !domain.ValidBranch(*b) {
+		return invalid("base: " + strconv.Quote(*b) + " is not a branch name")
 	}
 	return nil
 }
@@ -790,19 +803,22 @@ func Register(x *command.Executor) error {
 				})
 			}},
 		{Name: "project.repo.add", Action: authz.ActionManageProject, Group: authz.GroupAgents, Page: "/projects",
-			Object: objectOf(func(v repoIn) string { return v.ID }),
+			Object: objectOf(func(v repoBaseIn) string { return v.ID }),
 			Validate: func(tx *store.Tx, o authz.Object, in json.RawMessage) error {
-				var v repoIn
+				var v repoBaseIn
 				_ = decode(in, &v)
 				if p, err := Get(tx, o.ID); err != nil {
 					return err
 				} else if p.IsInbox() {
 					return invalid("inbox project cannot bind repositories or checkouts")
 				}
+				if err := validBase(v.Base); err != nil {
+					return err
+				}
 				return validRemote(v.Remote)
 			},
 			Apply: func(c *command.Ctx) (any, error) {
-				var v repoIn
+				var v repoBaseIn
 				_ = decode(c.Input, &v)
 				if owner, err := repoOwner(c.Tx, v.Remote); err != nil {
 					return nil, err
@@ -810,7 +826,41 @@ func Register(x *command.Executor) error {
 					return nil, conflict("remote is already registered in project " + owner)
 				}
 				return edit(c, "repo.add", func(p *domain.Project) error {
-					p.Repos = append(p.Repos, domain.Repo{Remote: v.Remote})
+					r := domain.Repo{Remote: v.Remote}
+					if v.Base != nil {
+						r.Base = *v.Base
+					}
+					p.Repos = append(p.Repos, r)
+					return nil
+				})
+			}},
+		// The base branch of a registered repository: flows started from then on take it; flows in progress keep theirs.
+		{Name: "project.repo.update", Action: authz.ActionManageProject, Group: authz.GroupAgents, Page: "/projects",
+			Object: objectOf(func(v repoBaseIn) string { return v.ID }),
+			Validate: func(_ *store.Tx, _ authz.Object, in json.RawMessage) error {
+				var v repoBaseIn
+				_ = decode(in, &v)
+				if v.Base == nil {
+					return invalid("base is required: a branch name, or \"\" for the repository's default branch")
+				}
+				return validBase(v.Base)
+			},
+			Apply: func(c *command.Ctx) (any, error) {
+				var v repoBaseIn
+				_ = decode(c.Input, &v)
+				p, err := Get(c.Tx, c.Object.ID)
+				if err != nil {
+					return nil, err
+				}
+				i := repoIndex(&p, v.Remote)
+				if i < 0 {
+					return nil, domain.NewError(domain.CodeNotFound, "remote is not registered in this project", "list the project's repos")
+				}
+				if p.Repos[i].Base == *v.Base { // unchanged: no event
+					return ref{p.ID}, nil
+				}
+				return edit(c, "repo.update", func(p *domain.Project) error {
+					p.Repos[i].Base = *v.Base
 					return nil
 				})
 			}},

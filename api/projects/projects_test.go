@@ -322,6 +322,18 @@ func TestReposWorkerEditsCheckoutsOwnerEditsRemotes(t *testing.T) {
 	if r := e.web("POST", path, `{"op":"add_remote","remote":"`+remote+`"}`); r.Code != 409 {
 		t.Fatalf("duplicate remote: %d %s", r.Code, r.Body)
 	}
+	// 基线分支与远程地址同组；空串清除
+	for _, base := range []string{"feature/x", ""} {
+		body := `{"op":"update_remote","remote":"` + remote + `","base":"` + base + `"}`
+		if r := e.do(dlg, "POST", path, body); r.Code != 403 || r.code() != "tier_closed" {
+			t.Fatalf("delegate update_remote: %d %s", r.Code, r.Body)
+		}
+		var p domain.Project
+		r := e.web("POST", path, body)
+		if r.into(&p); r.Code != 200 || p.Repos[0].Base != base {
+			t.Fatalf("web update_remote %q: %d %s", base, r.Code, r.Body)
+		}
+	}
 	// worker 可增改本机检出
 	co := `{"op":"set_checkout","remote":"` + remote + `","host":"mac","path":"/src/app"}`
 	r := e.do(wrk, "POST", path, co)

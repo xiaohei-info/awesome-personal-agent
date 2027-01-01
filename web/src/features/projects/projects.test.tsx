@@ -133,6 +133,7 @@ function server(opts: { putDenied?: boolean; withInbox?: boolean; legacyMatch?: 
     if (method === "GET") return json(200, p);
     if (m[2]) {
       if (body.op === "add_remote") p.repos = [...(p.repos ?? []), { remote: body.remote }];
+      if (body.op === "update_remote") p.repos = p.repos!.map((r) => (r.remote === body.remote ? { ...r, base: body.base || undefined } : r));
       if (body.op === "remove_remote") p.repos = (p.repos ?? []).filter((r) => r.remote !== body.remote);
       if (body.op === "set_checkout") p.repos!.find((r) => r.remote === body.remote)!.checkouts = [{ host: body.host, path: body.path }];
       if (body.op === "remove_checkout") p.repos!.find((r) => r.remote === body.remote)!.checkouts = [];
@@ -247,6 +248,13 @@ describe("项目页", () => {
     await u.type(within(repo).getByLabelText("路径"), "/src/d");
     await u.click(within(repo).getByRole("button", { name: "设置检出" }));
     expect(await repos().findByText("m2:/src/d")).toBeInTheDocument();
+    const base = within(repo).getByLabelText("基线分支");
+    await u.type(base, " temp/b ");
+    await u.click(within(repo).getByRole("button", { name: "保存基线分支" }));
+    await u.clear(base);
+    await u.click(within(repo).getByRole("button", { name: "保存基线分支" }));
+    await waitFor(() => expect(s.calls.filter((c) => c.body?.op === "update_remote").map((c) => c.body)).toEqual(
+      ["temp/b", ""].map((b) => ({ op: "update_remote", remote: "git@h:c/d.git", base: b }))));
     await u.click(within(repos().getByText("git@h:a/b.git").closest("li")!).getByRole("button", { name: "删除仓库" }));
     await waitFor(() => expect(repos().queryByText("git@h:a/b.git")).not.toBeInTheDocument());
   });

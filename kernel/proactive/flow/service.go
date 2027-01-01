@@ -44,7 +44,8 @@ type Options struct {
 	Owner   string
 	OwnerOf OwnerAct
 	// Branch looks a branch up in a repository's remote (§7.3, the base branch of a flow): it runs a program, so it is
-	// called outside transactions only. Nil refuses a base branch.
+	// called outside transactions only. An error wrapping ErrRemoteUnreadable leaves the check to the executor. Required by
+	// ResolveBases only.
 	Branch func(ctx context.Context, repo, branch string) (exists, isDefault bool, err error)
 	// Blobs is the content-addressed blob directory where turn results keep their plans (§7.3).
 	Blobs   string
