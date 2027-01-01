@@ -16,6 +16,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -648,5 +649,16 @@ func TestStartMaterialsDefuseTitlesAndSummary(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q:\n%s", want, text)
 		}
+	}
+}
+
+// reportSchema is handed to structured outputs: it stays within what the vendors' strict modes share.
+func TestReportSchemaIsAStrictOutputSchema(t *testing.T) {
+	var s map[string]any
+	if err := json.Unmarshal(reportSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	if err := jsonschema.CheckOutput(s); err != nil {
+		t.Fatal(err)
 	}
 }

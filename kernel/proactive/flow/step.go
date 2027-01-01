@@ -494,8 +494,8 @@ func (s *Service) startTurn(c *command.Ctx, flow domain.Item, sp *Spec, facts Fa
 	if start.TurnInput, start.Repo, err = turnInput(c.Tx, flow, *sp, turn.ID, t); err != nil {
 		return err
 	}
-	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in ResultSchema
-		start.ReportSchema = ResultSchema
+	if remote != "" { // the same turn for an executor on another host: its result comes back on stdout in the report schema
+		start.ReportSchema = s.reportSchema(*sp)
 		spec := *sp
 		start.RemoteFor = func(runDir string) (string, map[string][]byte, error) {
 			doc := briefDoc

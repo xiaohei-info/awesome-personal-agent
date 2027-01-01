@@ -24,6 +24,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -40,10 +41,13 @@ const (
 )
 
 // reportSchema 是回报结构（JSON Schema）：声明以 {report_schema} 把它交给支持结构化输出的执行者，
-// 运行结束时内核按它从 stdout 兜底回执（Settle）。
-var reportSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["progress","done","blocked"]},` +
-	`"summary":{"type":"string"},"pr":{"type":"string"},"commit":{"type":"string"},"branch":{"type":"string"},"link":{"type":"string"},"file":{"type":"string"}},` +
-	`"required":["outcome","summary"]}`)
+// 运行结束时内核按它从 stdout 兜底回执（Settle）。没有的证据字段取 null（jsonschema.Object）。
+var reportSchema = func() json.RawMessage {
+	str := map[string]any{"type": "string"}
+	b, _ := json.Marshal(jsonschema.Object(map[string]any{"outcome": map[string]any{"type": "string", "enum": []string{"progress", "done", "blocked"}},
+		"summary": str, "pr": str, "commit": str, "branch": str, "link": str, "file": str}, "outcome", "summary")) // maps of strings always marshal
+	return b
+}()
 
 // Attach 把委派即开工接到命令模型上：delegate.create 带 start 时同事务复核并入队，提交后拉起进程；
 // 并接上事项结束即停运行（ended.go）。

@@ -691,6 +691,13 @@ Envelopes of existing types are unchanged, with one exception: in the payload of
 
 ## B.6 Changes in v0.2.0 to existing contracts
 
+Report structures as strict output schemas (2027-01-01; main document §7.3, §13.6): no ledger structure change and no migration.
+
+- **Behavior changes**: `report-schema.json` in the run directory (delegation, cross-host task-type runs, cross-host flow turns) is accepted as it is by the strict modes of structured outputs: every property is `required`, one that does not apply is `null`, every object is closed, and number, item-count and pattern bounds are left to the kernel's checks. In a flow turn a plan unit's `contract` has the shape the playbook declares in `expand.contract`, or is JSON text; in a cross-host task-type run `spec` is JSON text. `flow.report`, `apa flow validate-turn` and the reports read from stdout take `null` as not given and JSON text as the object it holds.
+- **Existing flows and callers**: nothing to change; a result that leaves fields out, or gives `contract` or `spec` as an object, is read as before. An executor that checks its own output against the schema now has to give every field.
+- **What callers need to change**: a remote `apa` used for `apa flow validate-turn` has to be upgraded to check a `contract` given as JSON text. `plugins/paseo` is installed apart from `apa`; the new `paseo-apa` reports the error a failed turn ended with.
+- **Rollback**: nothing to undo; the ledger holds the same data. An older binary writes the former schema again.
+
 Flow acceptance evidence (2026-12-31; Appendix A.2, C.14): no ledger structure change and no migration.
 
 - **Additive**: the material kind `verify_guide` of the built-in `flow` pack (project-level, write policy `proposed`), a focus material of the steps `verify` (`unit-delivery`, `release`), `accept` and `final_accept`.

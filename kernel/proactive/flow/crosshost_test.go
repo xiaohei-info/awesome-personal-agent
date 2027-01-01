@@ -189,7 +189,7 @@ func TestCrossHostTurnRunsAndReportsThroughStdout(t *testing.T) {
 			t.Fatalf("the cross-host prompt lacks %q", want)
 		}
 	}
-	if schema, err := os.ReadFile(filepath.Join(l.runs, res.Run.ID, executors.ReportSchemaFile)); err != nil || string(schema) != string(ResultSchema) {
+	if schema, err := os.ReadFile(filepath.Join(l.runs, res.Run.ID, executors.ReportSchemaFile)); err != nil || string(schema) != string(ResultSchema(nil)) {
 		t.Fatalf("turn result structure in the run directory: %s %v", schema, err)
 	}
 	if s := res.Run.AgentSnapshot; s == nil || !s.Remote || s.Executor != "px.a" {

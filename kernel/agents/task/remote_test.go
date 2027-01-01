@@ -11,6 +11,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -41,7 +42,7 @@ APA_REPORT
 // the kernel writes the reported spec and summary back and closes the item; the digest counts only then.
 func TestRemoteScheduleRunReportsThroughTheKernel(t *testing.T) {
 	e := setup(t)
-	far := e.remote("hr", `{"outcome":"done","summary":"Quiet day.\nNothing urgent.","spec":{"period":"2026-03-01 08:30","sections":[{"title":"Today","body":"- nothing urgent"}]}}`)
+	far := e.remote("hr", `{"outcome":"done","summary":"Quiet day.\nNothing urgent.","ask":null,"session_id":null,"spec":"{\"period\":\"2026-03-01 08:30\",\"sections\":[{\"title\":\"Today\",\"body\":\"- nothing urgent\"}]}"}`)
 	if err := e.st.View(bg, func(tx *store.Tx) error {
 		tg, err := ReadyFor(tx, "", far, "this-host")
 		if err == nil && (tg.Reason != "" || !tg.Remote) {
@@ -234,5 +235,16 @@ func TestRemoteReportIsNotSearchedInAHugeSpool(t *testing.T) {
 	res := proc.Result{Run: domain.Run{ID: "run_x"}, Stdout: []byte("tail without a report"), StdoutDropped: 1, StdoutTotal: executors.MaxSpooledReport + 1, StdoutFiles: []string{"stdout-001.txt"}}
 	if _, failure := reportOf(res, t.TempDir()); !strings.Contains(failure, "MiB") {
 		t.Fatalf("failure: %q", failure)
+	}
+}
+
+// remoteSchema is handed to structured outputs: it stays within what the vendors' strict modes share.
+func TestRemoteSchemaIsAStrictOutputSchema(t *testing.T) {
+	var s map[string]any
+	if err := json.Unmarshal(remoteSchema, &s); err != nil {
+		t.Fatal(err)
+	}
+	if err := jsonschema.CheckOutput(s); err != nil {
+		t.Fatal(err)
 	}
 }
