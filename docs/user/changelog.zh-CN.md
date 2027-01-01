@@ -8,6 +8,8 @@ English version: [English](changelog.md)
 
 ### 最新变化
 
+- **流程运行中可动态调整角色执行者、模型与思考档，并支持按单元难度分档（v0.4.10）。** 新增 `apa flow roles <flow> --role/--model/--thinking <角色>=<值>` 与 `POST /flows/{id}/roles`，可在流程运行中动态调整各角色的执行者、模型与思考档；改动会原子同步到主流程及所有未结束单元，自下一回合生效且不打断在途回合，并在写入前校验职责分离与执行者声明能力。计划单元新增 `complexity` 难度标记（`light` / `standard` / `heavy`，可用 `apa flow amend --complexity <单元>=<难度>` 修正），角色配置支持 `<角色>@<难度>` 键实现按难易分档派模。`apa flow show` 与网页流程详情/计划页同步展示各角色档位与单元难度。远端用于 `validate-turn` 的 `apa` 请一并升级。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.10 一节。
+
 - **多仓按仓配置默认基线与跨机内网仓支持、严格结构化输出兼容及 Paseo 真实错误透传（v0.4.9）。** 项目仓库现支持按仓配置默认基线分支（`apa project repos update` / Web 项目设置），流程启动自动按仓取用并支持 `--base <repo>=<branch>` 按仓覆盖；宿主机连不上内网远端仓时不再拦截启动，改由有网的执行端准备工作目录时核对，且 `paseo-apa` 与 `apa-verify` 在基线分支不存在时直接失败、不再静默回落默认分支。同时三份回报结构收敛到各家严格模式的公共子集，修复 `invalid_json_schema` 报错，`paseo-apa` 优先透传 `paseo wait --json` 真实错误。升级时请一并更新 `paseo-apa`、`apa-verify`（以及远端供 `validate-turn` 使用的 `apa`）。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.9 一节。
 
 - **流程每个角色都要配执行者、验收证据绑定提交、项目可设收件会话（v0.4.8）。** 剧本流程有角色没配好能用的执行者时不再启动：报错列出缺的角色，不会改用日常执行者；请在「项目设置 › 自动推进」、全局或用 `--role` 配好。验证、验收与评审现在都写明检查的是哪个提交，分支在这之后又变了，`apa-verify` 会拒绝合入。验证者一定不是实现者本人。项目可以放一份「验证指引」（`verify_guide`），每个验证与验收回合都会读；还可以指定由哪个对话接收本项目的通知（`apa project notify-session`）。`apa-verify` 要与主程序一起升级；在途流程沿用钉住的剧本。无账本结构变更；详见 `CHANGELOG.md` 的 0.4.8 一节。

@@ -2,6 +2,23 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.10
+
+Compared with 0.4.9:
+
+### Changes
+
+- **Live role executor, model, and thinking overrides & per-complexity tiering for flows (`kernel/executors`, `kernel/proactive/flow`, `api/flows`, `cli/flows`, `packs`, `web`) (#779, Decision 165)**:
+  - `spec.flow` now supports `role_override` (per-role `model` and `thinking`) alongside `role_executor`, mapped generically through each executor's declared overridable parameters without provider-specific hardcoding.
+  - Added `apa flow roles <flow> --role/--model/--thinking <role>=<value>` and `POST /flows/{id}/roles` to adjust role executors, models, and thinking levels while a flow is running. Updates apply atomically to the parent flow and all unfinished units from the next turn onward without interrupting in-flight turns (failover/retry also picks up the updated executor), emit a `flow.updated` event, and validate separation-of-duties (`distinct_from`), allowed executors, and executor capability declarations before writing.
+  - Delivery plan units can now carry a `complexity` tier (`light`, `standard`, `heavy`), editable via `apa flow amend --complexity <unit>=<tier>`. Role settings support `<role>@<complexity>` keys (e.g. `--thinking implementer@light=medium`) with fallback to the base role setting.
+  - `apa flow show` and the Web flow detail and plan views now display per-role executor/model/thinking overrides and unit complexity tiers.
+
+### Upgrade notes
+
+- **Remote hosts running `apa flow validate-turn` should also upgrade `apa`** so they accept the new unit `complexity` field in plan reports.
+- No ledger schema change.
+
 ## 0.4.9
 
 Compared with 0.4.8:
