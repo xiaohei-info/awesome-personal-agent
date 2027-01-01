@@ -789,7 +789,7 @@ func (d *decider) declined() {
 func (d *decider) waitStep(step packs.Step) {
 	now := d.in.Now
 	switch w := step.Wait; {
-	case w == packs.WaitReleaseTrain && d.s.Base != "": // a release deploys the default branch, which does not hold this change
+	case w == packs.WaitReleaseTrain && d.s.hasBase(): // a release deploys the default branches, which do not hold this change, or not all of it
 		d.move(d.s.Graph.Next(step.ID, "advance"))
 	case w == packs.WaitReleaseTrain:
 		d.setWait(&WaitState{Kind: WaitTrain, Since: now})

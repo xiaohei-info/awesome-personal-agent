@@ -158,6 +158,16 @@ func TestWorktreeCreateReuseAndBaseBranch(t *testing.T) {
 		t.Fatalf("default base head %s != main %s", h, mainHead)
 	}
 
+	// A base branch that does not exist is an error, not the default branch; an integration branch may not exist yet.
+	c = runWT(nil, "--item", "itm_u3", "--repo", origin, "--checkout", clone, "--base", "feature/gone", "--worktrees-dir", wtRoot, "--", "pwd")
+	if c.code != exitUsage || !strings.Contains(c.err, "feature/gone") {
+		t.Fatalf("missing base: exit %d: %s", c.code, c.err)
+	}
+	c = runWT(nil, "--item", "itm_u3", "--repo", origin, "--checkout", clone, "--base", "apa/itm_new-integration", "--worktrees-dir", wtRoot, "--", "pwd")
+	if c.code != 0 || sh(t, strings.TrimSpace(c.out), "rev-parse", "HEAD") != mainHead {
+		t.Fatalf("integration branch not created yet: exit %d: %s", c.code, c.err)
+	}
+
 	// 4. Local-only repository (no origin remote) works without fetch error.
 	localRepo := filepath.Join(t.TempDir(), "local")
 	if err := os.MkdirAll(localRepo, 0o755); err != nil {

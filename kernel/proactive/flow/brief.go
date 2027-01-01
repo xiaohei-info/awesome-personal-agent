@@ -165,6 +165,14 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 	return doc.local(), delivered, nil
 }
 
+// finalTarget names where the final merge of a flow with an integration branch goes.
+func finalTarget(sp Spec) string {
+	if len(sp.Bases) > 0 {
+		return domain.T("各仓的基线分支（见下）", "the base branch of each repository (below)")
+	}
+	return cmp.Or(sp.Base, domain.T("默认分支", "the default branch"))
+}
+
 func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, pol policy.Policy, t *Turn, obligations []DerivedObligation, oblRef *ObligationsRef) (briefDoc, []string, error) {
 	st := sp.State
 	var b strings.Builder
@@ -187,12 +195,19 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 		case sp.Integration != "":
 			line(domain.T("集成分支：%s。各单元从它开工、合回它；验收在它上面做，最后的合入把它合进%s。",
 				"Integration branch: %s. Units start from it and merge back into it; acceptance is done on it and the final merge brings it into %s."), sp.Integration,
-				cmp.Or(sp.Base, domain.T("默认分支", "the default branch")))
+				finalTarget(sp))
 		}
 	}
-	if sp.Base != "" {
+	us, _ := unitSpecOf(flow)
+	if base := sp.BaseOf(us.Repo); base != "" {
 		line(domain.T("基线分支：%s（不是仓库默认分支）。集成分支从它建出；没有集成分支时，工作分支从它拉出，PR 的目标分支与评审基线都是它。本流程的改动最终只合进它。",
-			"Base branch: %s (not the repository's default branch). The integration branch is created from it; without an integration branch, the working branch starts from it and the pull request and the review are against it. This flow's changes are merged into it only."), sp.Base)
+			"Base branch: %s (not the repository's default branch). The integration branch is created from it; without an integration branch, the working branch starts from it and the pull request and the review are against it. This flow's changes are merged into it only."), base)
+	} else if us.Repo == "" && len(sp.Bases) > 0 { // a turn of the flow itself, over several repositories
+		line("%s", domain.T("各仓的基线分支（集成分支按仓从它建出、最终合回它；没有集成分支时，该仓的工作分支从它拉出，PR 的目标分支与评审基线都是它；改动只合进各仓列出的分支）：",
+			"Base branch of each repository (the repository's integration branch is created from it and finally merged into it; without an integration branch, the repository's working branch starts from it and the pull request and the review are against it; changes are merged into the listed branch only):"))
+		for _, r := range facts.Repos {
+			line("- %s: %s", oneLine(r), cmp.Or(sp.BaseOf(r), domain.T("默认分支", "the default branch")))
+		}
 	}
 	before := b.String()
 	b.Reset()

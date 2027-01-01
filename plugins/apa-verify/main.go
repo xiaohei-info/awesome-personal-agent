@@ -187,7 +187,8 @@ func flagsFor(cmd string) (*flag.FlagSet, *opts, error) {
 	return fs, o, nil
 }
 
-// Input is turn-input.json (blueprint §4.3), v1 or v2 (flow_base is set); only the fields this plugin reads.
+// Input is turn-input.json (blueprint §4.3), v1, v2 (flow_base is set) or v3 (flow_bases is); only the fields this plugin
+// reads.
 type Input struct {
 	V           int                   `json:"v"`
 	Flow        string                `json:"flow"`
@@ -198,7 +199,8 @@ type Input struct {
 	Checkout    string                `json:"checkout"`
 	BaseBranch  string                `json:"base_branch"`
 	Integration string                `json:"integration"`
-	FlowBase    string                `json:"flow_base"` // the flow's base branch; empty is the repository's default branch
+	FlowBase    string                `json:"flow_base"`  // the flow's base branch; empty is the repository's default branch
+	FlowBases   map[string]string     `json:"flow_bases"` // v3: the flow's base branch by repository, instead of flow_base
 	Repos       []string              `json:"repos"`
 	Unit        *InputUnit            `json:"unit"`
 	Results     map[string]PrevResult `json:"results"`
@@ -231,8 +233,8 @@ func readInput(path string) (Input, error) {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return in, usageErr("turn input: %v", err)
 	}
-	if in.V != 1 && in.V != 2 {
-		return in, usageErr("turn input version %d is not supported (want 1 or 2)", in.V)
+	if in.V < 1 || in.V > 3 {
+		return in, usageErr("turn input version %d is not supported (want 1 to 3)", in.V)
 	}
 	return in, nil
 }

@@ -28,7 +28,10 @@ type Checkout struct {
 
 // Repo 是项目的普通列表项，不是独立实体。
 type Repo struct {
-	Remote    string     `json:"remote"`
+	Remote string `json:"remote"`
+	// Base is the branch flows of the project start from and merge into in this repository (§6.5, §7.3) unless the start
+	// names another; empty is the repository's default branch.
+	Base      string     `json:"base,omitempty"`
 	Checkouts []Checkout `json:"checkouts,omitempty"`
 }
 

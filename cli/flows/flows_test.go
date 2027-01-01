@@ -39,8 +39,17 @@ func TestStartBaseFlag(t *testing.T) {
 	if code, body := apa(t, "itm_1", "--playbook", "change-delivery", "--base", "feature/x"); code != 0 || body["base"] != "feature/x" {
 		t.Fatalf("exit %d, body %v", code, body)
 	}
-	if _, body := apa(t, "itm_1", "--playbook", "change-delivery"); body["base"] != nil {
+	if _, body := apa(t, "itm_1", "--playbook", "change-delivery"); body["base"] != nil || body["bases"] != nil {
 		t.Fatalf("no --base: body %v", body)
+	}
+	code, body := apa(t, "itm_1", "--playbook", "change-delivery", "--base", "o/server=feature/x", "--base", "git@h:o/web.git=temp/a=b")
+	if bases, _ := body["bases"].(map[string]any); code != 0 || len(bases) != 2 || bases["o/server"] != "feature/x" || bases["git@h:o/web.git"] != "temp/a=b" || body["base"] != nil {
+		t.Fatalf("by repository: exit %d, body %v", code, body)
+	}
+	for _, bad := range [][]string{{"--base", "x", "--base", "y"}, {"--base", "o/r=x", "--base", "y"}, {"--base", "o/r=x", "--base", "o/r=y"}, {"--base", "=x"}} {
+		if code, _ := apa(t, append([]string{"itm_1", "--playbook", "change-delivery"}, bad...)...); code != 2 {
+			t.Fatalf("%v: exit %d, want 2", bad, code)
+		}
 	}
 }
 

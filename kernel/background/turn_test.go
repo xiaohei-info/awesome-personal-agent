@@ -337,6 +337,23 @@ func TestStartTurnFillsPlaceholdersRepoAndTurnInput(t *testing.T) {
 		t.Fatalf("remote turn-input.json = %v", m)
 	}
 
+	// Without a branch of its own the turn starts from the flow's base branch in the repository it resolved to: for a turn
+	// that names none, the first one with a checkout on the executor's host.
+	flowBases := func(repo string) string { return map[string]string{repoA: "feature/a", repoB: "feature/b"}[repo] }
+	for executor, want := range map[string]string{"det.ci": "feature/a", "px.far": "feature/b"} {
+		started, _, err = e.turnIn(p.ID, TurnStart{Executor: executor, Runner: executors.RunnerTask, Prompt: "LOCAL", RemotePrompt: "REMOTE",
+			CwdMode: "project_checkout", FlowBase: flowBases, TurnInput: turnInput, Depth: 1})
+		if err != nil {
+			t.Fatalf("%s: %v", executor, err)
+		}
+		if err := e.st.View(bg, func(tx *store.Tx) (err error) { rec, err = proc.Get(tx, started.Run); return }); err != nil {
+			t.Fatal(err)
+		}
+		if m := readInput(filepath.Join(e.runs, started.Run, executors.TurnInputFile)); m["base_branch"] != want || !slices.Contains(rec.Spec.Command, "--base="+want) {
+			t.Fatalf("%s: base_branch %v, want %s; %q", executor, m["base_branch"], want, rec.Spec.Command)
+		}
+	}
+
 	// Under run_dir, repo/checkout/base expand to empty while turn-input.json is still written.
 	started, _, err = e.turnIn(p.ID, TurnStart{
 		Executor: "det.ci", Runner: executors.RunnerTask, Prompt: "unused",

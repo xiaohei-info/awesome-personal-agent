@@ -20,7 +20,8 @@ import { Automation } from "./Automation";
 // 形状对应 GET/POST /v1/projects、GET/PATCH /v1/projects/{id}、POST /v1/projects/{id}/repos、PUT /v1/projects/{id}/notify-session、
 // GET /v1/executors、PUT /v1/settings/projects/{id}/allowed-executors（附录 B.2；body 带 executors 与 match）。
 // 校验、授权、事件都在服务端；本页只搬运输入并显示服务端的错误原因。
-interface Repo { remote: string; checkouts?: { host: string; path: string }[] }
+/** base：流程在这个仓库的基线分支；空为仓库默认分支（§6.5、§7.3）。 */
+interface Repo { remote: string; base?: string; checkouts?: { host: string; path: string }[] }
 export interface Project {
   id: string;
   name: string;
@@ -266,10 +267,15 @@ function RepoRow({ r, op }: { r: Repo; op: (b: Record<string, string>) => Promis
   const t = useT(strings);
   const [host, setHost] = useState("");
   const [path, setPath] = useState("");
+  const [base, setBase] = useState(r.base ?? "");
   return (
     <li>
       <code>{r.remote}</code>
       <button className="danger" onClick={() => op({ op: "remove_remote", remote: r.remote })}>{t.removeRepo}</button>
+      <div className="actions">
+        <label>{t.repoBase} <input value={base} onChange={(e) => setBase(e.target.value)} placeholder={t.repoBaseDefault} autoComplete="off" spellCheck={false} /></label>
+        <button onClick={() => op({ op: "update_remote", remote: r.remote, base: base.trim() })}>{t.saveRepoBase}</button>
+      </div>
       {!!r.checkouts?.length && (
         <ul className="plain">
           {r.checkouts.map((c) => (

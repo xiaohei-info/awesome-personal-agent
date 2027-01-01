@@ -23,7 +23,8 @@ func init() { client.Register("project", usageText, run) }
 
 const usageText = "usage: apa project list [--cursor <c>] [--full] | show <id> | create --name N [--intro T] [--tag T]... [--status S] | " +
 	"update <id> [--name N] [--intro T] [--tag T]... [--status S] | " +
-	"repos add|remove <id> --remote URL | repos add|remove <id> --path DIR [--host H] | " +
+	"repos add <id> --remote URL [--base BRANCH] | repos update <id> --remote URL --base BRANCH (\"\" for the default branch) | repos remove <id> --remote URL | " +
+	"repos add|remove <id> --path DIR [--host H] | " +
 	"notify-session <id> --set <session>|--clear | " +
 	"automation propose <id> --file <path|-> --reason <text>"
 
@@ -213,9 +214,10 @@ func fields(args []string, create bool) (map[string]any, error) {
 }
 
 // repos：给了 --path 就是本机检出（worker 可写），否则是远程地址（需要 delegate）。谁能做由内核判定。
+// --base is the repository's base branch for the project's flows (§6.5): optional with add, what update sets.
 func repos(ctx context.Context, c *client.Ctx, args []string) error {
-	if len(args) < 1 || (args[0] != "add" && args[0] != "remove") {
-		return usage("repos needs add or remove")
+	if len(args) < 1 || (args[0] != "add" && args[0] != "update" && args[0] != "remove") {
+		return usage("repos needs add, update or remove")
 	}
 	verb := args[0]
 	id, rest, err := splitID(args[1:])
@@ -226,10 +228,16 @@ func repos(ctx context.Context, c *client.Ctx, args []string) error {
 	remote := fs.String("remote", "", "")
 	host := fs.String("host", "", "")
 	path := fs.String("path", "", "")
+	body := map[string]any{}
+	fs.Func("base", "", func(v string) error { body["base"] = v; return nil })
 	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
 		return usage("invalid arguments for repos")
 	}
-	body := map[string]any{}
+	if _, base := body["base"]; verb == "update" && (!base || *remote == "" || *path != "") {
+		return usage("repos update needs --remote and --base")
+	} else if base && (verb == "remove" || *path != "") {
+		return usage("--base goes with repos add --remote or repos update")
+	}
 	var op string
 	switch {
 	case *path != "":
@@ -246,7 +254,7 @@ func repos(ctx context.Context, c *client.Ctx, args []string) error {
 		op = map[string]string{"add": "set_checkout", "remove": "remove_checkout"}[verb]
 	case *remote != "":
 		body["remote"] = *remote
-		op = map[string]string{"add": "add_remote", "remove": "remove_remote"}[verb]
+		op = map[string]string{"add": "add_remote", "update": "update_remote", "remove": "remove_remote"}[verb]
 	default:
 		return usage("repos needs --remote or --path")
 	}

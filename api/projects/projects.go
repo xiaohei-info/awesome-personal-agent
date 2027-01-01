@@ -286,11 +286,14 @@ type repoReq struct {
 	Remote string `json:"remote"`
 	Host   string `json:"host"`
 	Path   string `json:"path"`
+	// Base is the repository's base branch for add_remote and update_remote; "" clears it.
+	Base *string `json:"base"`
 }
 
 // repoOps 把 op 映射到内核命令；谁能调用由命令的授权动作决定（远程地址 delegate，本机检出 worker）。
 var repoOps = map[string]string{
 	"add_remote":      "project.repo.add",
+	"update_remote":   "project.repo.update",
 	"remove_remote":   "project.repo.remove",
 	"set_checkout":    "project.checkout.set",
 	"remove_checkout": "project.checkout.remove",
@@ -303,13 +306,16 @@ func (a *api) repos(w http.ResponseWriter, r *http.Request, p *core.Principal) e
 	}
 	cmd, ok := repoOps[req.Op]
 	if !ok {
-		return invalid("op must be one of add_remote, remove_remote, set_checkout, remove_checkout", "fix op and retry")
+		return invalid("op must be one of add_remote, update_remote, remove_remote, set_checkout, remove_checkout", "fix op and retry")
 	}
 	in := map[string]json.RawMessage{}
 	for k, v := range map[string]string{"id": r.PathValue("id"), "remote": req.Remote, "host": req.Host, "path": req.Path} {
 		if v != "" {
 			in[k], _ = json.Marshal(v)
 		}
+	}
+	if req.Base != nil {
+		in["base"], _ = json.Marshal(*req.Base)
 	}
 	res, err := a.run(r, p, cmd, in)
 	if err != nil {

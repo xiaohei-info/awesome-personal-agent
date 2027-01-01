@@ -15,6 +15,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/command"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/proactive/flow"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/sources/runner"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
 )
@@ -28,7 +29,11 @@ const (
 	branchTarget = "branch:"
 )
 
-const agentsFetchTimeout = 30 // 秒，与托管文档读取同一默认值
+const (
+	agentsFetchTimeout = 30 // 秒，与托管文档读取同一默认值
+	// 秒。查分支只是一次 ls-remote；内网仓在这台机器上常是连接挂住，多仓逐个查，要落在命令行 60 秒的请求时限内。
+	branchLookupTimeout = 10
+)
 
 // repoReader 经外呼调用器拉起只读读取器，同步等结果：读仓库默认分支根目录的 AGENTS.md（Fetch），查一条分支（Branch）。
 type repoReader struct {
@@ -56,24 +61,28 @@ func (f *repoReader) deliver(res proc.Result) bool {
 }
 
 func (f *repoReader) Fetch(ctx context.Context, repo string) (string, bool, error) {
-	res, err := f.read(ctx, agentsTarget+repo, map[string]string{"repo": repo, "path": agentsmd.FileName})
+	res, err := f.read(ctx, agentsTarget+repo, map[string]string{"repo": repo, "path": agentsmd.FileName}, agentsFetchTimeout)
 	if err != nil {
 		return "", false, err
 	}
 	return readerContent(res)
 }
 
-// Branch 查仓库的远程有没有 branch，以及它是不是默认分支（流程的基线分支，§7.3）。
+// Branch 查仓库的远程有没有 branch，以及它是不是默认分支（流程的基线分支，§7.3）。本机读不到远程（读取器退出码 1：网络、
+// 鉴权；或超时）时错误带 flow.ErrRemoteUnreadable：有没有这条分支并不知道。
 func (f *repoReader) Branch(ctx context.Context, repo, branch string) (exists, isDefault bool, err error) {
-	res, err := f.read(ctx, branchTarget+repo, map[string]string{"repo": repo, "branch": branch})
+	res, err := f.read(ctx, branchTarget+repo, map[string]string{"repo": repo, "branch": branch}, branchLookupTimeout)
 	if err != nil {
 		return false, false, err
 	}
 	out, exists, err := readerOutput(res)
+	if code := res.Run.ExitCode; err != nil && (res.Run.State == domain.RunTimeout || code != nil && *code == 1) {
+		err = fmt.Errorf("%w: %w", flow.ErrRemoteUnreadable, err)
+	}
 	return exists, out.Default, err
 }
 
-func (f *repoReader) read(ctx context.Context, target string, config map[string]string) (proc.Result, error) {
+func (f *repoReader) read(ctx context.Context, target string, config map[string]string, timeoutSec int) (proc.Result, error) {
 	f.one.Lock()
 	defer f.one.Unlock()
 	ch := make(chan proc.Result, 1)
@@ -85,7 +94,7 @@ func (f *repoReader) read(ctx context.Context, target string, config map[string]
 	stdin, _ := json.Marshal(map[string]any{"source_id": target, "config": config})
 	err := f.st.Update(ctx, func(tx *store.Tx) error {
 		_, err := proc.Enqueue(tx, proc.Request{
-			Run:  domain.Run{Category: domain.RunReader, Target: target, TimeoutSec: agentsFetchTimeout},
+			Run:  domain.Run{Category: domain.RunReader, Target: target, TimeoutSec: timeoutSec},
 			Spec: proc.Spec{Command: f.reader, Stdin: stdin},
 		}, clock.Now())
 		return err

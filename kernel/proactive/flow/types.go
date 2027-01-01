@@ -189,8 +189,10 @@ type Spec struct {
 	Integration string `json:"integration,omitempty"`
 	// Base is the flow's base branch (§7.3), fixed when the flow starts and carried by its subflows: work starts from it,
 	// the integration branch is created from it and the final merge goes into it. Empty is the repository's default branch
-	// (ResolveBase stores the default branch as empty too).
-	Base string `json:"base,omitempty"`
+	// (ResolveBases stores the default branch as empty too). It is the value of a project with one repository; Bases is
+	// that of a project with several, by registered remote, without those on their default branch. Read both with BaseOf.
+	Base  string            `json:"base,omitempty"`
+	Bases map[string]string `json:"bases,omitempty"`
 	// Origin is rule when a rule started the flow, unit for a unit subflow and train for a release the train started:
 	// reaching done does not wait for the owner's acceptance.
 	Origin     string `json:"origin,omitempty"`

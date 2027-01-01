@@ -17,21 +17,25 @@ const (
 
 // TurnInput is turn-input.json, the structured input of a turn written to its run directory ({turn_input}). The flow
 // engine fills what the flow knows; background.StartTurn adds deadline, repo, checkout and base_branch, the values the
-// run resolves (the same as the placeholders). V is 1, or 2 when FlowBase is set: a program that does not know the field
-// must refuse the input, not merge into the default branch.
+// run resolves (the same as the placeholders). V is 1, 2 when FlowBase is set, or 3 when FlowBases is: a program that does
+// not know the field must refuse the input, not merge into the default branch.
 type TurnInput struct {
-	V           int                        `json:"v"`
-	Flow        string                     `json:"flow"` // the root of the turn: the parent flow of a unit, else the flow itself
-	Item        string                     `json:"item"` // the flow item the turn belongs to ({item_id})
-	Turn        string                     `json:"turn"`
-	Step        string                     `json:"step"`
-	Role        string                     `json:"role"`
-	Gen         int                        `json:"gen"`
-	Integration string                     `json:"integration"`
-	FlowBase    string                     `json:"flow_base"` // Spec.Base; empty is the default branch
-	Repos       []string                   `json:"repos"`
-	Unit        *TurnInputUnit             `json:"unit,omitempty"`
-	Results     map[string]TurnInputResult `json:"results"`
+	V           int    `json:"v"`
+	Flow        string `json:"flow"` // the root of the turn: the parent flow of a unit, else the flow itself
+	Item        string `json:"item"` // the flow item the turn belongs to ({item_id})
+	Turn        string `json:"turn"`
+	Step        string `json:"step"`
+	Role        string `json:"role"`
+	Gen         int    `json:"gen"`
+	Integration string `json:"integration"`
+	// FlowBase is the flow's base branch: in the unit's repository for a unit turn, in the project's only one otherwise;
+	// empty is the default branch. FlowBases replaces it in the flow's own turns when the project has several repositories:
+	// one entry for each of Repos and of the project's repositories, empty for the default branch.
+	FlowBase  string                     `json:"flow_base"`
+	FlowBases map[string]string          `json:"flow_bases,omitempty"`
+	Repos     []string                   `json:"repos"`
+	Unit      *TurnInputUnit             `json:"unit,omitempty"`
+	Results   map[string]TurnInputResult `json:"results"`
 }
 
 // TurnInputUnit is the generic top-level fields of the unit a unit turn delivers; its contract is not passed on.
@@ -51,12 +55,10 @@ type TurnInputResult struct {
 }
 
 // turnInput assembles turn-input.json of turn t of flow, and the repository the turn works in (TurnStart.Repo): a unit's
-// own repository for a unit turn, empty (the project's first repository) for the flow's own turns.
-func turnInput(tx *store.Tx, flow domain.Item, sp Spec, turn string, t *Turn) (json.RawMessage, string, error) {
-	in := TurnInput{V: 1, Flow: flow.ID, Item: flow.ID, Turn: turn, Step: t.Step, Role: t.Role, Gen: t.Gen, Integration: sp.Integration, FlowBase: sp.Base, Repos: []string{}}
-	if sp.Base != "" {
-		in.V = 2
-	}
+// own repository for a unit turn, empty (the project's first repository) for the flow's own turns. project are the
+// repositories of the flow's project.
+func turnInput(tx *store.Tx, flow domain.Item, sp Spec, project []string, turn string, t *Turn) (json.RawMessage, string, error) {
+	in := TurnInput{V: 1, Flow: flow.ID, Item: flow.ID, Turn: turn, Step: t.Step, Role: t.Role, Gen: t.Gen, Integration: sp.Integration, Repos: []string{}}
 	if sp.ParentFlow != "" {
 		in.Flow = sp.ParentFlow
 	}
@@ -77,6 +79,11 @@ func turnInput(tx *store.Tx, flow domain.Item, sp Spec, turn string, t *Turn) (j
 				in.Repos = append(in.Repos, u.Repo)
 			}
 		}
+	}
+	if in.FlowBase = sp.BaseOf(repo); in.FlowBase != "" {
+		in.V = 2
+	} else if in.Unit == nil && len(sp.Bases) > 0 {
+		in.V, in.FlowBases = 3, sp.basesOf(append(slices.Clone(project), in.Repos...))
 	}
 	turns, err := items.TurnsOf(tx, flow.ID)
 	if err != nil {
