@@ -252,8 +252,8 @@ func TestCrossHostTurnAtTargetScale(t *testing.T) {
 	if b := read(priorFindingsFileName, nil); !strings.Contains(string(b), "CONFIRM-SUMMARY-TAIL") {
 		t.Errorf("prior-findings.json lacks the previous turn's whole summary")
 	}
-	if b := read(executors.ReportSchemaFile, nil); string(b) != string(ResultSchema) {
-		t.Errorf("report-schema.json differs from the result schema")
+	if b := read(executors.ReportSchemaFile, nil); string(b) != string(e.f.reportSchema(e.spec(y))) || !strings.Contains(string(b), "source_of_truth") {
+		t.Errorf("report-schema.json is not the result schema with the playbook's unit contract")
 	}
 	var vc OfflineValidationContext
 	read(validationFileName, &vc)

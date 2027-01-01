@@ -483,6 +483,34 @@ func (d *decider) planChangeAnswered(q *Pending, choice, text string, ev int64) 
 
 // ---- the ledger's side ----
 
+// packOf is the loaded pack of the flow's playbook; nil when there is none.
+func (s *Service) packOf(sp Spec) *packs.Pack {
+	if s.o.Packs == nil {
+		return nil
+	}
+	name, _, _ := strings.Cut(sp.Pack, "@")
+	pk, _ := s.o.Packs.Get(name)
+	return pk
+}
+
+// unitContract is the schema of the contract kind the expand step names; nil when it names none.
+func unitContract(pk *packs.Pack, step packs.Step) map[string]any {
+	if pk == nil || step.Expand == nil || step.Expand.Contract == "" {
+		return nil
+	}
+	m, _ := pk.MaterialKind(step.Expand.Contract)
+	return m.Schema
+}
+
+// reportSchema is the output schema of the flow's turns, with the unit contract its playbook declares.
+func (s *Service) reportSchema(sp Spec) json.RawMessage {
+	if sp.Graph == nil {
+		return ResultSchema(nil)
+	}
+	step, _ := sp.Graph.ExpandStep()
+	return ResultSchema(unitContract(s.packOf(sp), step))
+}
+
 // planRules reads what the flow's plan is checked against: the contract kind's schema from the loaded pack and the
 // material of each kind the expand step's checks read, resolved and decoded as artifact checks resolve them
 // (resolveCheckSource: the flow's own outputs first, then its basis, then the project's newest; JSON, YAML or the
@@ -497,16 +525,8 @@ func (s *Service) planRules(tx *store.Tx, it domain.Item, sp Spec) (PlanRules, e
 	if !ok {
 		return r, nil
 	}
-	var pk *packs.Pack
-	if s.o.Packs != nil {
-		name, _, _ := strings.Cut(sp.Pack, "@")
-		pk, _ = s.o.Packs.Get(name)
-	}
-	if k := step.Expand.Contract; k != "" && pk != nil {
-		if m, ok := pk.MaterialKind(k); ok {
-			r.Contract = m.Schema
-		}
-	}
+	pk := s.packOf(sp)
+	r.Contract = unitContract(pk, step)
 	for _, raw := range step.Expand.Checks {
 		pred, err := integrity.ParsePredicate(raw)
 		if err != nil { // checked when the pack loaded

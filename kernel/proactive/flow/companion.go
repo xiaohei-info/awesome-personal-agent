@@ -89,7 +89,7 @@ func (s *Service) companions(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, companion{name: executors.ReportSchemaFile, label: domain.T("回合结果的结构（JSON Schema）", "the turn result contract (JSON Schema)"), body: ResultSchema})
+	out = append(out, companion{name: executors.ReportSchemaFile, label: domain.T("回合结果的结构（JSON Schema）", "the turn result contract (JSON Schema)"), body: vc.ReportSchema})
 	if err := add(validationFileName, domain.T("自检用的校验上下文（apa flow validate-turn --context 读它）", "the validation context to check the result against (apa flow validate-turn --context reads it)"), vc); err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func priorFindings(tx *store.Tx, sp Spec) (*priorFindingsDoc, error) {
 // (resolved as flow.report resolves them), the derived obligation ids, the project's repositories and the plan's units.
 func (s *Service) validationContext(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, t *Turn, derived []DerivedObligation, ref *ObligationsRef, unitIDs []string) (OfflineValidationContext, error) {
 	vc := OfflineValidationContext{V: ValidationContextVersion, Flow: flow.ID, Turn: t.ID, Step: t.Step, Requires: sp.Requires,
-		ReportSchema: ResultSchema, Repos: facts.Repos, UnitIDs: unitIDs}
+		ReportSchema: s.reportSchema(sp), Repos: facts.Repos, UnitIDs: unitIDs}
 	vc.DecisionClasses = append(append([]domain.AskClass{}, domain.WorkClasses...), domain.AutonomyRows()...)
 	if p := sp.State.Plan; p != nil {
 		vc.PlanRev = p.Rev
@@ -251,11 +251,7 @@ func (s *Service) validationContext(tx *store.Tx, flow domain.Item, sp Spec, fac
 	if es, ok := sp.Graph.ExpandStep(); ok {
 		vc.PlanChecks = es.Expand.Checks
 	}
-	var pk *packs.Pack
-	if s.o.Packs != nil {
-		name, _, _ := strings.Cut(sp.Pack, "@")
-		pk, _ = s.o.Packs.Get(name)
-	}
+	pk := s.packOf(sp)
 	if pk == nil {
 		return vc, nil
 	}

@@ -76,7 +76,7 @@ func TestCrossHostLaunchThroughWrapperWithoutKeys(t *testing.T) {
 	// The run directory as APA leaves it for a cross-host turn: the prompt, the result schema and the companion files.
 	runDir := filepath.Join(root, "runs", "run_1")
 	files := map[string][]byte{
-		executors.ReportSchemaFile:          flow.ResultSchema,
+		executors.ReportSchemaFile:          flow.ResultSchema(nil),
 		"materials/plan-units.json":         []byte(`{"flow":"itm_f","rev":1,"units":[{"id":"u1","item":"itm_u1","title":"t","state":"running"}]}`),
 		"materials/validation-context.json": []byte(`{"v":1,"step":"review"}`),
 		"materials/mat_design.md":           []byte("DESIGN-HEAD\n" + strings.Repeat("设计正文。", 20000) + "\nDESIGN-TAIL\n"),
@@ -195,7 +195,7 @@ func TestCrossHostLaunchThroughWrapperWithoutKeys(t *testing.T) {
 	if err := json.Unmarshal(got, &r); err != nil || r.Conclusion != flow.ResAgain || len(r.Findings) != 1 || r.Findings[0].ID != "F2" {
 		t.Fatalf("await handed back the wrong object %s: %v", got, err)
 	}
-	ctx := flow.OfflineValidationContext{V: flow.ValidationContextVersion, Step: "review", Pass: []string{packs.GateFindingsClear}, ReportSchema: flow.ResultSchema}
+	ctx := flow.OfflineValidationContext{V: flow.ValidationContextVersion, Step: "review", Pass: []string{packs.GateFindingsClear}, ReportSchema: flow.ResultSchema(nil)}
 	if errs := flow.ValidateOffline(ctx, got); len(errs) != 0 {
 		t.Fatalf("the result await handed back is refused: %v", errs)
 	}

@@ -8,7 +8,6 @@ package task
 // a local run.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +21,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/inject"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/outcall/proc"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/store"
@@ -43,11 +43,18 @@ const remoteBudget = 64 << 10
 // get it whole does not mark them digested (settle): the next brief lists them again.
 const digestMaterial = "digest"
 
-// remoteSchema is the report structure of a cross-host task run (JSON Schema), passed through {report_schema}.
-var remoteSchema = json.RawMessage(`{"type":"object","properties":{"outcome":{"type":"string","enum":["done","blocked"]},` +
-	`"summary":{"type":"string"},"spec":{"type":"object"},"session_id":{"type":"string"},` +
-	`"ask":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"minItems":2},"free_text":{"type":"boolean"}},"required":["question","options"]}},` +
-	`"required":["outcome","summary"]}`)
+// remoteSchema is the report structure of a cross-host task run (an output schema, jsonschema.Object), passed through
+// {report_schema}. The fields of spec are the task template's to say, so it travels as JSON text.
+var remoteSchema = func() json.RawMessage {
+	str := map[string]any{"type": "string"}
+	b, _ := json.Marshal(jsonschema.Object(map[string]any{
+		"outcome": map[string]any{"type": "string", "enum": []string{"done", "blocked"}}, "summary": str, "session_id": str,
+		"spec": jsonschema.AsOutput(nil),
+		"ask": jsonschema.Object(map[string]any{"question": str, "options": map[string]any{"type": "array", "items": str, "description": "at least 2"},
+			"free_text": map[string]any{"type": "boolean"}}, "question", "options"),
+	}, "outcome", "summary")) // maps of strings and booleans always marshal
+	return b
+}()
 
 // remoteRefusal is why a cross-host run of template pr for t cannot start; empty when it can. A result that is a material
 // revision (the template's, or an instance asking for one besides the item, t.AlsoMaterial) cannot be handed back.
@@ -253,8 +260,8 @@ func (s *Service) applyRemote(ctx context.Context, run domain.Run, res proc.Resu
 		return it, remoteResult{failure: domain.T("跨机运行的回报带了问题，这类运行不问本人", "the cross-host report asks a question, which this run may not do"), code: remoteAsked, final: true, sessionID: rep.SessionID}, nil
 	}
 	upd := map[string]any{"id": it.ID, "summary": oneLine(rep.Summary), "reason": "cross-host run " + run.ID + " reported"}
-	if s := bytes.TrimSpace(rep.Spec); len(s) > 0 && !bytes.Equal(s, []byte("null")) {
-		upd["spec"] = rep.Spec
+	if spec := jsonschema.FromText(rep.Spec); len(spec) > 0 {
+		upd["spec"] = spec
 	}
 	if rep.Ask != nil {
 		opts := make([]domain.AskOption, len(rep.Ask.Options))

@@ -15,7 +15,7 @@ import (
 
 func reviewContext() OfflineValidationContext {
 	return OfflineValidationContext{V: ValidationContextVersion, Flow: "f", Turn: "t", Step: "review",
-		Pass: []string{packs.GateObligationsMet, packs.GateFindingsClear}, ReportSchema: ResultSchema,
+		Pass: []string{packs.GateObligationsMet, packs.GateFindingsClear}, ReportSchema: ResultSchema(nil),
 		Obligations: []string{"dimension:authority", "acceptance:checkout"}}
 }
 

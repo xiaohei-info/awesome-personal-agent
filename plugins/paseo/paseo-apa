@@ -84,6 +84,7 @@ CONFIG_TEXT = re.compile(r'\bunknown (option|provider|model|command)\b|\bunsuppo
                          r'|\bno such file or directory\b|\bnot a directory\b|\btoo many arguments\b|\bmissing required argument\b', re.I)
 # a provider's rate limit or quota (the declaration's exit_output.capacity matches the same errors on exit 1)
 CAPACITY_TEXT = re.compile(r'rate.?limit|too many requests|\b429\b|insufficient_quota|resource_exhausted|overloaded|quota exceeded', re.I)
+NO_REASON = ('Agent failed', 'Agent finished with error')  # what `paseo wait` says when it has no error to give
 PROMPT_INLINE_MAX = 64 * 1024  # bytes of one prompt argument; Linux refuses a single argument over 128 KiB (MAX_ARG_STRLEN)
 
 
@@ -166,6 +167,10 @@ REMOTE_LOCK = (
 
 class Unreachable(Exception):
     pass
+
+
+class Unreadable(Unreachable):
+    """The daemon answered, but the agent's timeline cannot be read."""
 
 
 class PrepFailed(Exception):
@@ -802,7 +807,7 @@ def last_message(agent_id, host):
     """The last user or assistant message of the agent ({} when there is none); `--filter text` also returns reasoning."""
     rc, out, err = paseo(['logs', agent_id, '--filter', 'text', '--tail', '30', '--json'], host)
     if rc != 0:
-        raise Unreachable(last_line(err) or 'paseo logs failed')
+        raise Unreadable(last_line(err) or 'paseo logs failed')
     messages = [i for i in json_of(out).get('items') or [] if i.get('type') in ('assistant_message', 'user_message')]
     return messages[-1] if messages else {}
 
@@ -852,11 +857,19 @@ def await_(run_id, host):
                 rapid_failures = 0
             time.sleep(backoff)
             backoff = min(backoff * 2, 10.0)
-    message = last_message(a['id'], host)
+    # an agent in error is never a quiet success: its error goes to stderr (a provider limit there is capacity on exit 1)
+    failed = a.get('status') == 'error'
+    reason = error_reason(a['id'], host) if failed else ''
+    try:
+        message = last_message(a['id'], host)
+    except Unreadable:
+        if not reason:
+            raise
+        message = {}  # an agent whose first turn failed may have no timeline to read: asking again cannot help
+    if failed:
+        reason = reason or 'paseo gives no error message for it'
     text = message.get('text', '')
     result = report_of(text)
-    # an agent in error is never a quiet success: its error goes to stderr (a provider limit there is capacity on exit 1)
-    reason = (error_reason(a['id'], host) or 'no error message in its timeline') if a.get('status') == 'error' else ''
     print(json.dumps({'agentId': a['id']}))
     if message.get('type') == 'user_message':
         print(f'paseo-apa: agent {a["id"]} stopped without answering its last input' + (f': {reason}' if reason else ''), file=sys.stderr)
@@ -872,15 +885,22 @@ def await_(run_id, host):
 
 
 def error_reason(agent_id, host):
-    """The last error in the agent's timeline (a provider's 429, an authentication failure, ...); '' when there is none
-    or it cannot be read."""
-    try:
-        rc, out, _ = paseo(['logs', agent_id, '--filter', 'errors', '--tail', '5', '--json'], host)
-        items = json_of(out).get('items') if rc == 0 else None
-    except (Unreachable, AttributeError):
-        return ''
-    errors = [' '.join(str(i.get('message') or '').split()) for i in items or [] if isinstance(i, dict)]
-    errors = [e for e in errors if e]
+    """Why an agent in error failed (a refused request, a provider's 429, an authentication failure, ...); '' when paseo
+    does not say. `paseo wait` answers at once for such an agent, with the error its last turn failed with. The timeline
+    has that one only as a message of the agent; its `error` items, read next, are what came before, such as retries."""
+    def ask(args):
+        try:
+            rc, out, _ = paseo(args + ['--json'], host)
+            v = json_of(out) if rc == 0 else None
+        except Unreachable:
+            return {}
+        return v if isinstance(v, dict) else {}
+    text = lambda v: error_summary(' '.join(str(v.get('message') or '').split()))  # out of its JSON: APA's ledger keeps 300 bytes
+    ended = ask(['wait', agent_id])
+    if ended.get('status') == 'error' and text(ended) not in ('',) + NO_REASON:
+        return text(ended)[:1000]
+    items = ask(['logs', agent_id, '--filter', 'errors', '--tail', '5']).get('items')
+    errors = [text(i) for i in items or [] if isinstance(i, dict) and text(i)]
     return errors[-1][:1000] if errors else ''
 
 
@@ -969,7 +989,7 @@ def selftest():
     def fake(table):
         def run(args, host=None, timeout=QUERY_TIMEOUT):
             key = 'errors' if args[0] == 'logs' and 'errors' in args else args[0]  # error_reason reads `logs --filter errors`
-            v = table.get(key, (0, '{"items": []}', '')) if key == 'errors' else table[key]
+            v = table.get(key, (0, '{"items": []}', '')) if key == 'errors' else table.get(key, (0, '', '')) if key == 'wait' else table[key]
             if isinstance(v, list):
                 v = v.pop(0) if len(v) > 1 else v[0]
             if isinstance(v, Exception):
@@ -1124,6 +1144,22 @@ def selftest():
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
                 assert await_('run_x', None) == want, text
             assert 'Invalid API key' in err.getvalue(), err.getvalue()
+        # a turn the provider refused: the timeline has no `error` item, only `paseo wait` has the error; it also stands in
+        # for a timeline that cannot be read, which is then no reason to ask the daemon again
+        refused = lambda m: (0, json.dumps({'agentId': 'a1', 'status': 'error', 'message': m}), '')
+        retry = (0, json.dumps({'items': [{'type': 'error', 'message': 'Provider retry (attempt 3)'}]}), '')
+        unread = (1, '', 'Error: Failed to get logs: no rollout found\n')
+        for wait, errors, log, want in ((refused('{"error": {"message": "Invalid schema:\\n Extra required key", "code": "invalid_json_schema"}}'), None,
+                                         logs('[System Error] x'), 'invalid_json_schema: Invalid schema: Extra required key'),
+                                        (refused('502 (no body)'), retry, logs('x'), '502 (no body)'),
+                                        (refused('401 token_revoked'), None, unread, '401 token_revoked'),
+                                        (refused('Agent failed'), retry, logs('x'), 'Provider retry (attempt 3)'),
+                                        ((0, json.dumps({'status': 'idle', 'message': 'Agent is idle.'}), ''), None, logs('x'), 'paseo gives no error message')):
+            paseo = fake({'ls': ls('error'), 'wait': wait, 'logs': log, **({'errors': errors} if errors else {})})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                assert await_('run_x', None) == 1, want
+            assert 'ended in error: ' + want in err.getvalue(), (want, err.getvalue())
         paseo = fake({'ls': ls('error'), 'logs': logs('x'), 'errors': Unreachable('logs timed out')})
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             assert await_('run_x', None) == 1  # an error that cannot be read is still a failure, not unreachable

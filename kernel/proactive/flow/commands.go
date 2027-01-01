@@ -20,6 +20,7 @@ import (
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/domain"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/executors"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/items"
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/jsonschema"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/packs"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/policy"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/projects"
@@ -599,7 +600,8 @@ func checkResult(raw json.RawMessage) (Result, []error) {
 	return r, checkFields(r)
 }
 
-// decodeResult reads a turn result: one JSON object of known fields within the size limits.
+// decodeResult reads a turn result: one JSON object of known fields within the size limits, null for a field not given
+// (ResultSchema) and a unit's contract possibly as JSON text (jsonschema.FromText).
 func decodeResult(raw json.RawMessage) (Result, error) {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
@@ -628,6 +630,16 @@ func decodeResult(raw json.RawMessage) (Result, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil {
 		return r, resultInvalid(err.Error())
+	}
+	if p := r.Plan; p != nil {
+		for i := range p.Units {
+			p.Units[i].Contract = jsonschema.FromText(p.Units[i].Contract)
+		}
+	}
+	if d := r.PlanDelta; d != nil {
+		for i := range d.Ops {
+			d.Ops[i].Contract = jsonschema.FromText(d.Ops[i].Contract)
+		}
 	}
 	return r, nil
 }
