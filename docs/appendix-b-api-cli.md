@@ -693,6 +693,14 @@ Envelopes of existing types are unchanged, with one exception: in the payload of
 
 ## B.6 Changes in v0.2.0 to existing contracts
 
+Project guideline in every flow step (2027-01-01, Decision 166; main document §7.3, §12.5, Appendix C.14): no ledger structure change, no migration, no new command, route or event.
+
+- **Additive**: the obligation `dimension:norms` of the built-in `flow` pack in `design_review`, `plan_review` and `unit-delivery`'s `review`; a line in every turn brief of a project's flow that names the guideline and the repository's AGENTS.md.
+- **Behavior changes**: the `review` step of `change-delivery` now has an obligation (`dimension:norms`) and passes `obligations_met` too; a review that reports `advance` without answering it is reworked. A plan no longer needs a separate assembly unit per runtime entry point; the expand checks are unchanged (each entry point is claimed by at least one unit).
+- **Existing flows**: flows already running keep their pinned playbook, so they get no new obligation; the new briefs apply to them from their next turn on.
+- **What callers need to change**: nothing. An executor that answers the obligations its brief lists answers this one too.
+- **Rollback**: nothing to undo; flows started meanwhile keep the obligation in their pinned playbook, and an older binary handles it as any other.
+
 Role settings of a running flow, by unit complexity (2027-01-01, Decision 165; main document §7.3 "Role settings"): no ledger structure change, no migration and no new event type; `flow.roles` records `flow.updated` with `{"field": "roles", "role_executor", "role_override", "units"}`.
 
 - **Additive**: the command `flow.roles` ("Organize items"), `POST /flows/{id}/roles`, `apa flow roles`; `role_override` in `POST /flows`, `apa flow start --model` and `--thinking`; keys `<role>@<complexity>` in a flow's own `role_executor`; `spec.flow.role_override`, `spec.flow.complexity`, `spec.unit.complexity`; `complexity` of a plan unit, the plan op `set_complexity`, `apa flow amend --complexity`, the finding `plan_invalid:complexity`; `roles` in `GET /flows/{id}` and `complexity` in `GET /flows/{id}/plan`.

@@ -14,6 +14,8 @@ A delivery flow takes a requirement from design to merged code: APA splits it in
 
 Each unit runs `unit-delivery`. Reviewers are always different executors from the planner and the implementer, and the verifier is never the implementer (separation of duties); if a role has no executor left that satisfies this, the flow hands back to you.
 
+Every step of a flow keeps your project's own rules: each turn is pointed at the project guideline and at the `AGENTS.md` of the repository it works on, and the design, plan and code reviews have to answer whether they were kept and whether the work is no bigger than it needs to be (no surplus units, parallel old and new paths or heavy test scaffolding). To have a rule followed in every flow, write it in the project guideline; nothing else needs to be set.
+
 To tell every verification and acceptance turn how your project is verified (commands, environment, what to look at), keep a project material of the kind `verify_guide` (*Verification guide*); it is optional.
 
 ## Before the first flow: executors
@@ -109,7 +111,7 @@ When a unit's review finds that the cause is in a unit it depends on, the unit i
 
 ## Runtime entry points and placeholders
 
-When a change has real runtime entry points (a service, a CLI, a web page), the acceptance document declares each with how it really starts, the production dependencies it must be wired to and the boundaries the final acceptance must cross; one unit of the plan claims it and does the wiring, the plan review checks the dependency chain is closed, and the final acceptance starts the assembled process from that entry point (running the repository's smoke command first), doubling only the outside world. A placeholder a unit has to leave for a later unit is registered as stub debt; while any is open the final acceptance and the merge do not pass, and the planner adds a unit to wire it. A placeholder a review or the final acceptance finds unregistered is sent back as an ordinary blocking finding.
+When a change has real runtime entry points (a service, a CLI, a web page), the acceptance document declares each with how it really starts, the production dependencies it must be wired to and the boundaries the final acceptance must cross; a unit of the plan claims it and does the wiring (usually the unit that builds it; one unit may take several), the plan review checks the dependency chain is closed, and the final acceptance starts the assembled process from that entry point (running the repository's smoke command first), doubling only the outside world. A placeholder a unit has to leave for a later unit is registered as stub debt; while any is open the final acceptance and the merge do not pass, and the planner adds a unit to wire it. A placeholder a review or the final acceptance finds unregistered is sent back as an ordinary blocking finding.
 
 ## Quotas and rate limits
 

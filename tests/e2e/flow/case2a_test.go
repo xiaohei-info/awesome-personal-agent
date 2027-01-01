@@ -141,8 +141,9 @@ func TestCase2AChangeDelivery(t *testing.T) {
 				`"change":{"files":14,"additions":600,"deletions":20,"paths":["kernel/orders/place.go"]},"verification":"go test ./kernel/orders/... ok","assumptions":["the order table is unchanged"],"rollback":"revert the pull request commit","evidence":["pr:o/r#7"]}`,
 			"review-1": `{"conclusion":"again","summary":"one blocker","progress":{"progressed":true},` +
 				`"findings":[{"id":"F1","severity":"blocker","evidence":"kernel/orders/place.go:42 double charge","status":"open"},{"id":"F2","severity":"nit","status":"open"}]}`,
-			"fix-1":     `{"conclusion":"advance","summary":"fixed F1","progress":{"progressed":true},"change":{"files":1,"additions":4,"deletions":1,"paths":["kernel/orders/place.go"]}}`,
-			"review-2":  `{"conclusion":"advance","summary":"clean","progress":{"progressed":true}}`,
+			"fix-1": `{"conclusion":"advance","summary":"fixed F1","progress":{"progressed":true},"change":{"files":1,"additions":4,"deletions":1,"paths":["kernel/orders/place.go"]}}`,
+			"review-2": `{"conclusion":"advance","summary":"clean","progress":{"progressed":true},` +
+				`"obligations":[{"id":"dimension:norms","status":"pass","locator":"file:kernel/orders/place.go:42"}]}`,
 			"merge-1":   `{"conclusion":"advance","summary":"merged","progress":{"progressed":true},"evidence":["commit:abc"]}`,
 			"deploy-1":  `{"conclusion":"advance","summary":"deployed","progress":{"progressed":true},"evidence":["commit:abc"]}`,
 			"verify-1":  `{"conclusion":"advance","summary":"verified","progress":{"progressed":true},"verification":"version = main HEAD; health ok; smoke ok"}`,

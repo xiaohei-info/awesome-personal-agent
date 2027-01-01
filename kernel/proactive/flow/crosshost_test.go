@@ -219,6 +219,43 @@ func TestCrossHostTurnRunsAndReportsThroughStdout(t *testing.T) {
 	}
 }
 
+// Every turn's brief names the project guideline as a hard constraint (§12.5): a turn on the APA host gets the command
+// that reads the material, a cross-host turn the section carried after its brief and no apa command; a project without
+// a guideline still points at the repository's AGENTS.md.
+func TestBriefPointsAtTheProjectGuideline(t *testing.T) {
+	e, l := setupCrossHost(t)
+	proj, _ := e.crossHostProject(l, "px.a")
+	if err := materials.RegisterWith(e.x, packMaterialSource{e.f.o.Packs}); err != nil {
+		t.Fatal(err)
+	}
+	const head = "项目规范是本流程每个环节的硬约束"
+	bare := e.projectItem(proj, "no guideline")
+	e.startPlaybook(bare, "change-delivery")
+	if body := e.item(e.current(bare).ID).Body; !strings.Contains(body, head+"，动手前先读：所改仓库根目录的 AGENTS.md") {
+		t.Fatalf("without a guideline the brief does not point at AGENTS.md:\n%s", body)
+	}
+	l.settle(e)
+
+	var m materials.Result
+	_ = json.Unmarshal(e.must(ownerID, "material.commit", map[string]any{"project": proj, "kind": "guideline", "title": "g",
+		"content": "## 约定\n\n- NO-NEW-DAEMONS", "reason": "r"}), &m)
+	e.must(ownerID, "revision.confirm", map[string]any{"id": m.Revision})
+	x := e.projectItem(proj, "x")
+	e.startPlaybook(x, "change-delivery")
+	if body := e.item(e.current(x).ID).Body; !strings.Contains(body, head) || !strings.Contains(body, "apa material show "+m.Material+" --full（rev="+m.Revision+"）") {
+		t.Fatalf("the brief does not say how to read the guideline:\n%s", body)
+	}
+	far := strings.Join(l.argv(t, l.settle(e).Run.ID), "\n")
+	for _, want := range []string{head + "，动手前先读：随附在最后的「项目规范」一节（rev=" + m.Revision + "）", "NO-NEW-DAEMONS"} {
+		if !strings.Contains(far, want) {
+			t.Fatalf("the cross-host prompt lacks %q:\n%s", want, far)
+		}
+	}
+	if strings.Contains(far, "apa material show") {
+		t.Fatalf("the cross-host prompt reads the ledger:\n%s", far)
+	}
+}
+
 // A cross-host turn that cannot be reached is passed on to the next executor of the pool on another host (a transient
 // fault, §7.3); one whose output carries no turn result ended without one and gets its supplementary turn, with the
 // reason on the run.

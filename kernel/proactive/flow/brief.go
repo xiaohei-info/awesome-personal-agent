@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/xiaohei-info/awesome-personal-agent/kernel/agentsmd"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/authz"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/background"
 	"github.com/xiaohei-info/awesome-personal-agent/kernel/decisions"
@@ -70,14 +71,16 @@ type planDraftDoc struct {
 type briefDoc struct {
 	flow               string
 	before, mid, after string
+	guide, guideRemote string // guidelineText for a turn on the APA host and for one elsewhere
 	focus              []focusMaterial
 	planDraft          *planDraftDoc
 	companions         []companion // cross-host turns only (Service.companions)
 }
 
-func (d briefDoc) render(focus, draft string) string {
+func (d briefDoc) render(guide, focus, draft string) string {
 	var b strings.Builder
 	b.WriteString(d.before)
+	b.WriteString(guide)
 	if focus != "" {
 		b.WriteString(focus)
 		b.WriteByte('\n')
@@ -112,7 +115,7 @@ func (d briefDoc) local() string {
 		draftText(&b, d.planDraft.draft, d.planDraft.units, "", 0)
 		draft = b.String()
 	}
-	return fillPointers(d.render(focusTextLocal(d.focus), draft), d.flow, false)
+	return fillPointers(d.render(d.guide, focusTextLocal(d.focus), draft), d.flow, false)
 }
 
 func (d briefDoc) remote(runDir string) string {
@@ -126,7 +129,7 @@ func (d briefDoc) remote(runDir string) string {
 		draftText(&b, d.planDraft.draft, d.planDraft.units, path, len(d.planDraft.raw))
 		draft = b.String()
 	}
-	return fillPointers(d.render(focusTextRemote(d.focus, runDir), draft), d.flow, true) + companionText(d.companions, runDir)
+	return fillPointers(d.render(d.guideRemote, focusTextRemote(d.focus, runDir), draft), d.flow, true) + companionText(d.companions, runDir)
 }
 
 func focusFileRel(id string) string {
@@ -163,6 +166,28 @@ func (s *Service) brief(tx *store.Tx, flow domain.Item, sp Spec, facts Facts, po
 		return "", nil, err
 	}
 	return doc.local(), delivered, nil
+}
+
+// guidelineText points every turn of a project's flow at the rules it must keep (§7.3, §12.5): the guideline in effect
+// (g, nil when there is none) and the repository's AGENTS.md. It gives no body: a turn on the APA host reads the material
+// with apa, a cross-host turn finds the guideline section background.StartTurn puts after the brief.
+func guidelineText(g *agentsmd.Guide, remote bool) string {
+	head := domain.T("项目规范是本流程每个环节的硬约束，动手前先读：", "The project guideline binds every step of this flow; read it before you start: ")
+	if g == nil {
+		return head + domain.T("所改仓库根目录的 AGENTS.md（有的话）。\n", "AGENTS.md at the root of the repository you work on (when it has one).\n")
+	}
+	from := domain.T("随附在最后的「项目规范」一节", `the "project guideline" part at the end`)
+	if !remote {
+		var cmds []string
+		for _, id := range []string{g.Global, g.Material} {
+			if id != "" {
+				cmds = append(cmds, "apa material show "+id+" --full")
+			}
+		}
+		from = strings.Join(cmds, domain.T("、", ", "))
+	}
+	return head + fmt.Sprintf(domain.T("%s（rev=%s），和所改仓库根目录的 AGENTS.md（有的话；文件头的 rev 相同时是同一份，读一份即可）。\n",
+		"%s (rev=%s), and AGENTS.md at the root of the repository you work on (when it has one; with the same rev in its header it is the same text, read one of them).\n"), from, g.Rev)
 }
 
 // finalTarget names where the final merge of a flow with an integration branch goes.
@@ -211,6 +236,14 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 	}
 	before := b.String()
 	b.Reset()
+	var guide, guideRemote string
+	if flow.Project != "" {
+		g, err := agentsmd.RemoteGuide(tx, flow.Project, "") // only for its ids and revision
+		if err != nil {
+			return briefDoc{}, nil, err
+		}
+		guide, guideRemote = guidelineText(g, false), guidelineText(g, true)
+	}
 	var step packs.Step
 	var focus []focusMaterial
 	if sp.Driver == DriverPlaybook && sp.Graph != nil {
@@ -413,7 +446,7 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 	if sum := decisions.Summary(pol, card, s.o.Now()); sum != "" {
 		b.WriteString("\n" + sum + "\n")
 	}
-	return briefDoc{flow: flow.ID, before: before, mid: mid, after: b.String(), focus: focus, planDraft: planDraft}, delivered, nil
+	return briefDoc{flow: flow.ID, before: before, guide: guide, guideRemote: guideRemote, mid: mid, after: b.String(), focus: focus, planDraft: planDraft}, delivered, nil
 }
 
 // draftText lists a plan draft not laid out yet: each unit with its brief and contract cut short, within draftBudget
