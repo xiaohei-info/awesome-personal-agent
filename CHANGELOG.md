@@ -2,6 +2,21 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.9
+
+Compared with 0.4.8:
+
+### Fixes
+
+- **Structured output schemas narrowed to the strict-mode subset (`kernel/jsonschema`, `kernel/proactive/flow`, `kernel/background`, `kernel/agents/task`, `packs`) (#776)**: the three outbound report schemas (flow turns, delegated tasks, cross-host tasks) now close every object, list every property in `required`, represent inapplicable fields as `null`, and omit schema constraints not universally accepted in strict mode (still enforced by the kernel). A unit's `contract` is inlined when the playbook declares a strict-compatible schema, and otherwise carried as JSON text and decoded back by the kernel. Omitted fields and object-form `contract`/`spec` inputs remain accepted for compatibility.
+- **Surface real failure reasons in `paseo-apa` (`plugins/paseo/paseo-apa`) (#776)**: `paseo-apa` now reads the error returned by `paseo wait --json` before falling back to timeline `error` items, condenses JSON errors into a single line, and reports a known failure instead of retrying as an unreachable daemon when the first turn fails before a timeline exists.
+
+### Upgrade notes
+
+- **Upgrade `paseo-apa` together with the main program.** It is installed separately from `apa`.
+- **Remote hosts running `apa flow validate-turn` should also upgrade `apa`** so they accept JSON-text `contract` values.
+- No ledger schema change.
+
 ## 0.4.8
 
 Compared with 0.4.7:
