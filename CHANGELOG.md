@@ -2,6 +2,23 @@
 
 All notable changes to APA are recorded here. Detailed, user-facing notes for each change are in [docs/user/changelog.md](docs/user/changelog.md); the design behind them is in [docs/solution-design.md](docs/solution-design.md) §20.
 
+## 0.4.12
+
+Compared with 0.4.11:
+
+### Fixes
+
+- **Blockers the owner waives now really release the gate, so final acceptance no longer loops with increment planning (`kernel/proactive/flow`, `docs`) (#783, Decision 167)**:
+  - What holds a flow (open blockers and failed obligations) is keyed and recorded; an `owner.accept.result` question states per option which keys it waives (`decision.waives[]`), and `flow.report` rejects the question if a blocker is in the way and none are listed. Such a question is always asked, regardless of autonomy settings.
+  - The answer is recorded as a waiver pointing at the `decision.resolved` event; `findings_clear` and `obligations_met` pass exactly the listed keys. When everything held is waived and the plan is unchanged, the flow advances from the blocked step (for example `final_accept` to `merge`) without re-verifying.
+  - A second return of the same step on the same plan version hands the flow back to the owner (`flow_idle`, `reason: unchanged`) with a `waive` option.
+
+### Upgrade notes
+
+- The same plan being returned a second time now asks the owner, where it used to wait for the rework limit.
+- Flows already running get the new behaviour after the upgrade. Hosts running `apa flow validate-turn` should upgrade `apa` too.
+- No ledger schema change.
+
 ## 0.4.11
 
 Compared with 0.4.10:
