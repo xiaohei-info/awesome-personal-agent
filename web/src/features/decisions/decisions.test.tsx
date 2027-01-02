@@ -252,6 +252,15 @@ describe("内核问题的类别码与旧格式", () => {
     await userEvent.click(within(card).getByRole("button", { name: "我知道了" }));
     await waitFor(() => expect(s.calls.find((c) => c.method === "POST")?.body).toEqual({ choice: "continue" }));
   });
+  it("豁免阻塞的问题：标题列出选项会豁免的键；同一版计划又被退回时列出挡住的键", async () => {
+    const options = [{ id: "waive", label: "接受" }, { id: "fix", label: "先修" }];
+    mount(server([
+      item("a", { ask: { code: "flow_decision", params: { class: "owner.accept.result", waives: "接受: final_accept/F1" }, options } }),
+      item("b", { ask: { code: "flow_idle", params: { reason: "unchanged", step: "final_accept", blockers: "final_accept/F2" }, options } }),
+    ]).impl);
+    expect(await screen.findByRole("heading", { name: /接受: final_accept\/F1/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /又被同样退回了（final_accept\/F2）/ })).toBeInTheDocument();
+  });
   it("flow_plan_change：不标仅限本人（决定 159），展示操作摘要与 delta 链接，支持应用/不应用并附说明", async () => {
     const s = server([
       item("flw_chg", {

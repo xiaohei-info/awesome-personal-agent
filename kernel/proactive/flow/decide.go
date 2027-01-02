@@ -118,6 +118,9 @@ func (d *decider) newGen(why string) {
 		st.Obligations = nil
 	}
 	st.CapacitySince, st.CapacityWaits = nil, 0
+	if why != "answered" { // other work or another criterion than the step that holds it judged
+		st.Held = nil
+	}
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {
 			delete(st.Fingerprints, k)
@@ -288,10 +291,8 @@ func (d *decider) fingerprints(step string, findings []Finding) []string {
 		st.Fingerprints = map[string]Fingerprint{}
 	}
 	open := map[string]bool{}
-	for _, f := range findings {
-		if isBlockingFinding(f) {
-			open[step+"/"+findingID(f)] = true
-		}
+	for _, f := range st.blockers(step, findings) {
+		open[findingKey(step, f)] = true
 	}
 	var again []string
 	for k := range open {
@@ -328,7 +329,8 @@ func (d *decider) finish() {
 }
 
 // route sends a turn's pending decision by its class (§7.2): work-internal and automatic rows are decided at once and
-// the flow goes on; the others become the flow's question.
+// the flow goes on; the others become the flow's question. One that waives blockers always asks: no autonomy row accepts
+// what a gate holds back.
 func (d *decider) route(turn string, dec *Decision) {
 	if dec == nil {
 		return
@@ -337,7 +339,7 @@ func (d *decider) route(turn string, dec *Decision) {
 	if choice == "" && len(dec.Options) > 0 {
 		choice = dec.Options[0].ID
 	}
-	if choice != "" && (dec.Class.Work() || d.in.Autonomy[dec.Class]) {
+	if choice != "" && len(dec.Waives) == 0 && (dec.Class.Work() || d.in.Autonomy[dec.Class]) {
 		via := "work"
 		if !dec.Class.Work() {
 			via = "autonomy"
@@ -347,8 +349,12 @@ func (d *decider) route(turn string, dec *Decision) {
 		d.act(Action{Kind: ActRoute, Route: &r, RouteOn: turn, Decision: dec})
 		return
 	}
+	params := map[string]string{"class": string(dec.Class)}
+	if len(dec.Waives) > 0 {
+		params["waives"] = waivesText(dec)
+	}
 	d.ask(Pending{Origin: FromDecision, Code: domain.AskFlowDecision, Class: dec.Class, Question: dec.Question, Options: dec.Options,
-		Recommend: dec.Recommend, FreeText: dec.FreeText || len(dec.Options) < 2, Params: map[string]string{"class": string(dec.Class)}})
+		Recommend: dec.Recommend, FreeText: dec.FreeText || len(dec.Options) < 2, Params: params, Waives: dec.Waives})
 }
 
 // wait starts a wait a turn asked for (B wait); a wait that is already satisfied wakes at once (A8, A9).
@@ -765,6 +771,9 @@ func (d *decider) answered(sig Signal) {
 	case FromHandBack:
 		d.handBackAnswer(q, choice, text)
 	}
+	if i := slices.IndexFunc(q.Waives, func(w Waive) bool { return w.Option == choice }); i >= 0 {
+		d.waive(q.Waives[i], sig.Ev)
+	}
 }
 
 // answeredHeld applies an answer to the flow's question while the owner holds the flow (A1): the answer decides as
@@ -819,7 +828,7 @@ func (d *decider) handBackAnswer(q *Pending, choice, text string) {
 			st.Fingerprints = nil
 		}
 		d.goOn(q) // the new executor gets turns to run, as "more turns" would
-	case "continue", "retry", "accept":
+	case "continue", "retry", "accept", ChoiceWaive:
 		st.Idle = 0
 		if q.Code == domain.AskFlowNotConverging {
 			st.Fingerprints = nil
@@ -1039,14 +1048,19 @@ func (d *decider) startTurn(t Turn) {
 }
 
 // handBack hands the flow back to the owner with a kernel code (§6.2 of the W29 design); only flow_violation is
-// person-only (Decision 159).
-func (d *decider) handBack(code domain.AskCode, params map[string]string) {
+// person-only (Decision 159). waives adds the option ChoiceWaive (handBackUnchanged).
+func (d *decider) handBack(code domain.AskCode, params map[string]string, waives ...Waive) {
 	if d.playbook() { // runner: how the current step's turn runs, so "change the executor" offers who can take it
 		if step, ok := d.step(); ok && step.Kind() == packs.StepKindTurn {
 			params["runner"] = runnerOf(d.s.Graph, step, d.stepRole(step))
 		}
 	}
-	d.ask(handBackPending(code, params))
+	p := handBackPending(code, params)
+	if len(waives) > 0 {
+		p.Waives = waives
+		p.Options = slices.Insert(p.Options, 1, domain.AskOption{ID: ChoiceWaive, Label: domain.T("接受这些问题，按通过继续", "Accept these blockers and go on as passed")})
+	}
+	d.ask(p)
 }
 
 func handBackPending(code domain.AskCode, params map[string]string) Pending {
@@ -1088,6 +1102,9 @@ func handBackQuestion(code domain.AskCode, params map[string]string) string {
 		}
 		return domain.T("这个流程的预算用完了，怎么继续？", "This flow used up its budget. How should it go on?")
 	case domain.AskFlowIdle:
+		if params["reason"] == ReasonUnchanged {
+			return domain.T("计划没有新改动，这一步又被同样退回了，怎么办？", "The plan has not changed and this step sent the work back again. What now?")
+		}
 		return domain.T("这个流程连续几回合没有进展，怎么办？", "This flow made no progress for several turns. What now?")
 	case domain.AskFlowNotConverging:
 		return domain.T("同一个问题修过又出现了，怎么办？", "The same blocker came back after it was fixed. What now?")

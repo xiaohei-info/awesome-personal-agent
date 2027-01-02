@@ -677,6 +677,19 @@ func checkFields(r Result) []error {
 		if err := domain.CheckAsk(domain.AskInput{Question: d.Question, Options: d.Options, FreeText: d.FreeText, Class: d.Class}); err != nil {
 			errs = append(errs, err)
 		}
+		if len(d.Waives) > 0 && d.Class != domain.ClassAcceptResult {
+			bad("decision.waives needs the class " + string(domain.ClassAcceptResult))
+		}
+		opts := map[string]bool{}
+		for _, o := range d.Options {
+			opts[o.ID] = true
+		}
+		for _, w := range d.Waives {
+			if !opts[w.Option] || len(w.Blockers) == 0 {
+				bad("decision.waives: every entry names one option of the decision, once, and the blockers it waives")
+			}
+			delete(opts, w.Option)
+		}
 	default:
 		bad("conclusion must be advance, again, done, wait, decide or fail")
 	}
@@ -685,10 +698,19 @@ func checkFields(r Result) []error {
 
 // checkStepResult checks a turn result against the rules of its playbook step that flow.report enforces (§7.3): a
 // review step (pass gate findings_clear) that sends the work back names at least one open blocker with evidence, so a
-// round of nits alone never starts a fix-and-review loop.
-func checkStepResult(pass []string, r Result) []error {
-	if r.Conclusion == ResAgain && slices.Contains(pass, packs.GateFindingsClear) && openBlockers(r.Findings) == 0 {
-		return []error{resultInvalid("again on a review step needs at least one open blocker with evidence; conclude advance when only nits or important findings remain")}
+// round of nits alone never starts a fix-and-review loop, no step sends work back for blockers the owner waived only, and
+// a decision waives what holds the flow (checkWaives).
+func checkStepResult(st *State, step packs.Step, r Result) []error {
+	if r.Conclusion == ResAgain && len(st.blockers(step.ID, r.Findings)) == 0 {
+		switch {
+		case len(blockingFindings(r.Findings)) > 0:
+			return []error{resultInvalid("the owner waived every open blocker of this result: conclude advance, or name a blocker that is not waived under its own id")}
+		case slices.Contains(step.Pass, packs.GateFindingsClear):
+			return []error{resultInvalid("again on a review step needs at least one open blocker with evidence; conclude advance when only nits or important findings remain")}
+		}
+	}
+	if err := checkWaives(st, step, r); err != nil {
+		return []error{err}
 	}
 	return nil
 }
@@ -706,10 +728,13 @@ func checkTurnStep(tx *store.Tx, turn string, r Result) error {
 	}
 	sp, ok := specOf(fi)
 	if !ok || sp.Graph == nil {
+		if r.Decision != nil && len(r.Decision.Waives) > 0 {
+			return resultInvalid("decision.waives: only a step of a playbook flow holds blockers to waive")
+		}
 		return nil
 	}
 	step, _, _ := sp.Graph.Step(ts.Step)
-	if errs := checkStepResult(step.Pass, r); len(errs) > 0 {
+	if errs := checkStepResult(&sp.State, step, r); len(errs) > 0 {
 		return errs[0]
 	}
 	n := len(sp.State.Stubs)

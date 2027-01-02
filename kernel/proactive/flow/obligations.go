@@ -556,6 +556,9 @@ func obligationsVerdict(derived []string, ref *ObligationsRef, answers []Obligat
 		case ObligationFail:
 			counts.Fail++
 			verdict.Failed++
+			if len(verdict.FailedIDs) < maxFailedIDs {
+				verdict.FailedIDs = append(verdict.FailedIDs, id)
+			}
 			addEx("failed:" + id)
 		case ObligationNA:
 			counts.NA++

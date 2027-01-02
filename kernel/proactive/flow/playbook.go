@@ -99,7 +99,7 @@ func (d *decider) toReview() {
 }
 
 // gate decides one gate predicate (Appendix C.6a), against res when a turn just reported, else the recorded state.
-// Missing input is false.
+// Missing input is false. A result is that of a turn of the current step; waived blockers do not count (waive.go).
 func (d *decider) gate(g string, res *Result) bool {
 	st := d.st()
 	switch {
@@ -107,7 +107,7 @@ func (d *decider) gate(g string, res *Result) bool {
 		return d.small()
 	case g == packs.GateFindingsClear:
 		if res != nil {
-			return openBlockers(res.Findings) == 0
+			return len(st.blockers(st.Step, res.Findings)) == 0
 		}
 		return st.Review != nil && st.Review.Gen == st.Gen && st.Review.Open == 0
 	case g == packs.GateHasVerification:
@@ -127,7 +127,7 @@ func (d *decider) gate(g string, res *Result) bool {
 		return st.Last != nil && st.Last.Gen == st.Gen && st.Last.HasRollback
 	case g == packs.GateObligationsMet:
 		if res != nil {
-			return res.ObligationsVerdict != nil && res.ObligationsVerdict.Met
+			return st.obligationsMet(st.Step, res.ObligationsVerdict)
 		}
 		return st.Obligations != nil && st.Obligations.Gen == st.Gen && st.Obligations.Met
 	case g == packs.GateStubsClear:
@@ -150,16 +150,6 @@ func (d *decider) gate(g string, res *Result) bool {
 // pre-existing defect never counts in either.
 func isBlockingFinding(f Finding) bool {
 	return !f.PreExisting && f.Severity == "blocker" && f.Status == "open"
-}
-
-func openBlockers(fs []Finding) int {
-	n := 0
-	for _, f := range fs {
-		if isBlockingFinding(f) {
-			n++
-		}
-	}
-	return n
 }
 
 // placeholders are the words that stand for "nothing" in a delivery note; the gates has_assumptions and has_rollback
@@ -230,7 +220,7 @@ func clipNote(as []string, rollback string) (kept []string, rb string) {
 // commit the delivering turn reported, else the one the previous round had.
 func (d *decider) reviewed(t *Turn, res *Result) *ReviewState {
 	st := d.st()
-	rs := ReviewState{Gen: st.Gen, Open: openBlockers(res.Findings), ReviewedTurn: t.ID, Round: 1}
+	rs := ReviewState{Gen: st.Gen, Open: len(st.blockers(t.Step, res.Findings)), ReviewedTurn: t.ID, Round: 1}
 	var prev, handoff string
 	if p := st.Review; p != nil {
 		prev, rs.Round = p.ReviewedCommit, p.Round+1
@@ -340,8 +330,9 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 		st.Change = res.Change
 	}
 	if res.ObligationsVerdict != nil {
-		st.Obligations = &ObligationsState{Gen: st.Gen, Turn: t.ID, Met: res.ObligationsVerdict.Met}
+		st.Obligations = &ObligationsState{Gen: st.Gen, Turn: t.ID, Met: st.obligationsMet(t.Step, res.ObligationsVerdict)}
 	}
+	d.hold(t, step, res)
 	switch {
 	case slices.Contains(step.Pass, packs.GateFindingsClear):
 		st.Review = d.reviewed(t, res)
@@ -350,7 +341,7 @@ func (d *decider) pbReported(t *Turn, res *Result, open map[string]bool) {
 		if st.Review != nil {
 			rs = *st.Review
 		}
-		rs.Gen, rs.Open = st.Gen, openBlockers(res.Findings)
+		rs.Gen, rs.Open = st.Gen, len(st.blockers(t.Step, res.Findings))
 		st.Review = &rs
 	}
 	if c, as, rb := commitOf(res.Evidence), res.Assumptions, res.Rollback; c != "" || len(as) > 0 || strings.TrimSpace(rb) != "" {
@@ -575,13 +566,21 @@ func (d *decider) gateFindings(gs []string, res *Result) []string {
 }
 
 // rework counts one more round of the step's work and goes where its again leads; past the step's rework budget the
-// flow is handed back (flow_budget_exhausted, limit again, the step).
+// flow is handed back (flow_budget_exhausted, limit again, the step), and so it is when the step sent the same plan
+// revision back before (flow_idle, reason unchanged).
 func (d *decider) rework(step string, findings []string) {
 	st := d.st()
 	st.Again[step]++
 	st.Gates = clipGates(findings)
 	d.move(d.s.Graph.Next(step, "again"))
-	if b := d.s.Budget.MaxAgain; b > 0 && st.Again[step] > b && !d.phase.Terminal() && d.phase != domain.PhaseReview {
+	if d.phase.Terminal() || d.phase == domain.PhaseReview {
+		return
+	}
+	if h := st.Held; h != nil && h.Step == step && h.Unchanged {
+		d.handBackUnchanged(h)
+		return
+	}
+	if b := d.s.Budget.MaxAgain; b > 0 && st.Again[step] > b {
 		d.handBack(domain.AskFlowBudgetExhausted, againParams(step, st.Again[step], b))
 	}
 }
