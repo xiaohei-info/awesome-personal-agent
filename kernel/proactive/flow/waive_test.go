@@ -18,14 +18,18 @@ import (
 const acceptedHead = "abcdef1234567"
 
 // atFinalAccept drives a design-plan flow with two acceptance flows (place, pay) to its final acceptance; the project
-// decides everything by itself except deploying, owner.accept.result included.
-func atFinalAccept(t *testing.T) (*env, string) {
+// decides everything by itself except deploying and the classes given, owner.accept.result included.
+func atFinalAccept(t *testing.T, owners ...domain.AskClass) (*env, string) {
 	e, proj := deliveryEnv(t)
 	pk, _ := packFS(t)
 	if err := materials.RegisterWith(e.x, packMaterialSource{multiPacks{ps: []*packs.Pack{pk}}}); err != nil {
 		t.Fatal(err)
 	}
-	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": map[string]string{"deploy": "owner", "owner.accept.result": "auto"},
+	autonomy := map[string]string{"deploy": "owner", "owner.accept.result": "auto"}
+	for _, c := range owners {
+		autonomy[string(c)] = "owner"
+	}
+	e.must(ownerID, "project.automation", map[string]any{"id": proj, "autonomy": autonomy,
 		"role_executor": map[string]string{"planner": "planner", "plan_reviewer": "rev", "acceptor": "ops", "implementer": "impl",
 			"verifier": "rev", "reviewer": "rev", "integrator": "ops"}})
 	y := e.projectItem(proj, "orders")
@@ -173,6 +177,9 @@ func TestUnchangedWorkSentBackAsksOwner(t *testing.T) {
 	if it.Ask == nil || it.Ask.Code != domain.AskFlowIdle || it.Ask.Params["reason"] != ReasonUnchanged || len(e.spec(y).State.Waivers) != 0 {
 		t.Fatalf("the same work sent back again: %s %+v", it.Phase, it.Ask)
 	}
+	if it.Ask.Params["waivable"] != "1" {
+		t.Fatalf("the waive option is not marked: %+v", it.Ask.Params)
+	}
 	e.answer(y, ChoiceWaive)
 	if tn := e.current(y); tn.Step != "merge" || len(e.spec(y).State.Waivers) != 1 {
 		t.Fatalf("after waiving: step %s, gates %v", tn.Step, e.spec(y).State.Gates)
@@ -195,7 +202,10 @@ func TestWaiverCoversNamedBlockersOnly(t *testing.T) {
 			FixOf: []string{"final_accept/not-run-place"}}}}})
 	e.deliver(e.unit(y, "fix-place").Item)
 
-	e.refused(y, notRun(ResAgain, "pay"), "the owner waived every open blocker")
+	e.refused(y, notRun(ResAgain, "pay"), "the owner waived every open blocker of this result: conclude advance")
+	unmet := notRun(ResAgain, "pay")
+	unmet.Obligations[slices.IndexFunc(unmet.Obligations, func(o ObligationAnswer) bool { return o.ID == "flow:place" })].Status = ObligationFail
+	e.refused(y, unmet, "these failed obligations are not waived: flow:place")
 	worse := notRun(ResAdvance, "pay")
 	worse.Findings = append(worse.Findings, Finding{ID: "double-charge", Severity: "blocker", Status: "open", Evidence: "pay.go:7"})
 	e.reaccept(y, worse)
@@ -211,6 +221,50 @@ func TestWaiverCoversNamedBlockersOnly(t *testing.T) {
 		t.Fatalf("waived keys reported again held the flow: step %s gates %v", st.Step, st.Gates)
 	}
 	e.verify()
+}
+
+// With merge_own the owner's, the merge asks before its turn, and a failed merge hands back. Each answer starts a generation,
+// and the turn input keeps the accepted acceptance's verified commit through them.
+func TestWaivedResultCarriedAcrossAnswers(t *testing.T) {
+	e, y := atFinalAccept(t, "merge_own")
+	e.play(y, "final_accept", notRun(ResAgain, "pay"))
+	e.play(y, "increment", askAccept(heldBy("pay")))
+	e.answer(y, "defer")
+	carried := func() {
+		t.Helper()
+		tn := e.current(y)
+		var in TurnInput
+		for _, s := range e.sp.starts {
+			if s.Turn == tn.ID {
+				_ = json.Unmarshal(s.TurnInput, &in)
+			}
+		}
+		if tn.Step != "merge" || in.Results["final_accept"].Verification != "walkthrough=fail@"+acceptedHead {
+			t.Fatalf("gen %d, turn in %s, results %+v", tn.Gen, tn.Step, in.Results)
+		}
+	}
+	e.answer(y, "yes") // the merge_own question
+	carried()
+	e.play(y, "merge", Result{Conclusion: ResFail})
+	e.answer(y, "retry")
+	carried()
+}
+
+// A new version of the subject while the question is open: the late answer waives nothing on the new version.
+func TestStaleAnswerWaivesNothing(t *testing.T) {
+	p, _ := setupPRPlaybook(t)
+	f := p.openReview(pr("pr-301-opened", "pr.opened", "o/r#301", "sha1", "alice", size(12, 400, 20)))
+	p.play(f, "ack", Result{Conclusion: ResAdvance, Change: reportedSmall})
+	p.play(f, "review", Result{Conclusion: ResAgain, Findings: []Finding{blocker("F1")}})
+	p.play(f, "reply", askAccept([]string{"review/F1"}))
+	if !p.attach(p.arriveWith(pr("pr-301-updated", "pr.updated", "o/r#301", "sha2", "", size(12, 400, 20)))) {
+		t.Fatal("pr.updated did not attach")
+	}
+	p.sync()
+	p.answer(f, "defer")
+	if st := p.spec(f).State; st.Subject != "sha2" || len(st.Waivers) != 0 {
+		t.Fatalf("subject %s, waivers %+v", st.Subject, st.Waivers)
+	}
 }
 
 // What a waiver does not reach: stub debt, obligations left unanswered, and blockers of a step with an outward effect

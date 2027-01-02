@@ -120,6 +120,15 @@ func (d *decider) newGen(why string) {
 	st.CapacitySince, st.CapacityWaits = nil, 0
 	if why != "answered" { // other work or another criterion than the step that holds it judged
 		st.Held = nil
+		// A question asked about that work waives nothing any more.
+		if st.Asked != nil {
+			st.Asked.Waives = nil
+		}
+		for i := range st.Pending {
+			st.Pending[i].Waives = nil
+		}
+	} else if h := st.Held; h != nil && h.Gen > 0 && h.Gen == st.Gen-1 && st.Step == d.s.Graph.Next(h.Step, "advance") {
+		h.Gen = st.Gen // still on the step the waiver led to: its turn input keeps the result carried there
 	}
 	for k, f := range st.Fingerprints { // closed fingerprints are trimmed; open ones keep counting
 		if !f.Open {

@@ -129,18 +129,14 @@ func (d *decider) hold(t *Turn, step packs.Step, res *Result) {
 // along the step's advance; otherwise it goes on where it is and the step judges the work again.
 func (d *decider) waive(w Waive, ev int64) {
 	st := d.st()
-	rec := Waiver{Keys: w.Blockers, Choice: w.Option, Event: ev}
+	h := st.Held
+	if h == nil { // what the question was about has changed since: the answer waives nothing
+		return
+	}
 	for _, k := range w.Blockers {
 		delete(st.Fingerprints, k)
 	}
-	h := st.Held
-	if h != nil {
-		rec.Turn = h.Turn
-	}
-	st.Waivers = append(st.Waivers, rec)
-	if h == nil {
-		return
-	}
+	st.Waivers = append(st.Waivers, Waiver{Keys: w.Blockers, Choice: w.Option, Event: ev, Turn: h.Turn})
 	h.Keys = slices.DeleteFunc(h.Keys, st.waived)
 	if len(h.Keys) > 0 || h.More > 0 {
 		return
@@ -172,8 +168,12 @@ func (d *decider) handBackUnchanged(h *HeldState) {
 	if h.More == 0 && keysLen(h.Keys)+keysLen(d.st().waivedKeys()) <= waivedBytes {
 		waives = []Waive{{Option: ChoiceWaive, Blockers: slices.Clone(h.Keys)}}
 	}
-	d.handBack(domain.AskFlowIdle, map[string]string{"reason": ReasonUnchanged, "step": h.Step, "blockers": clipJSON(oneLine(strings.Join(h.Keys, ", ")), waivesTextBytes),
-		"idle": strconv.Itoa(d.st().Idle)}, waives...)
+	params := map[string]string{"reason": ReasonUnchanged, "step": h.Step, "blockers": clipJSON(oneLine(strings.Join(h.Keys, ", ")), waivesTextBytes),
+		"idle": strconv.Itoa(d.st().Idle)}
+	if len(waives) > 0 {
+		params["waivable"] = "1" // the question offers ChoiceWaive
+	}
+	d.handBack(domain.AskFlowIdle, params, waives...)
 }
 
 // waivesText names for the owner what each option waives (ask params.waives), cut at waivesTextBytes; the keys are whole

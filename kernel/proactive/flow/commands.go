@@ -704,6 +704,17 @@ func checkStepResult(st *State, step packs.Step, r Result) []error {
 	if r.Conclusion == ResAgain && len(st.blockers(step.ID, r.Findings)) == 0 {
 		switch {
 		case len(blockingFindings(r.Findings)) > 0:
+			var failed []string
+			for _, o := range r.Obligations {
+				if o.Status == ObligationFail && !st.waived(obligationKey(step.ID, o.ID)) {
+					failed = append(failed, o.ID)
+				}
+			}
+			if len(failed) > 0 {
+				return []error{resultInvalid("the owner waived every open blocker of this result, but these failed obligations are not waived: " +
+					clip(oneLine(strings.Join(failed, ", ")), 1000) + ". Name an open blocker with evidence for them under its own id, " +
+					"or conclude advance: the gate obligations_met still sends the work back")}
+			}
 			return []error{resultInvalid("the owner waived every open blocker of this result: conclude advance, or name a blocker that is not waived under its own id")}
 		case slices.Contains(step.Pass, packs.GateFindingsClear):
 			return []error{resultInvalid("again on a review step needs at least one open blocker with evidence; conclude advance when only nits or important findings remain")}
