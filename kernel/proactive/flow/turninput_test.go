@@ -120,7 +120,7 @@ func TestLatestResults(t *testing.T) {
 	}
 	add(18, 2, "s05", Result{Conclusion: ResAgain, ReviewedCommit: "abc1234"})
 	add(19, 1, "s06", Result{Conclusion: ResAgain}) // an older generation
-	got := latestResults(turns, 2)
+	got := latestResults(turns, 2, "")
 	if len(got) != 16 || got["s01"].Conclusion != "" || got["s02"].Conclusion != ResAdvance {
 		t.Fatalf("steps %v", got)
 	}

@@ -233,6 +233,10 @@ func (s *Service) validationContext(tx *store.Tx, flow domain.Item, sp Spec, fac
 	if p := sp.State.Plan; p != nil {
 		vc.PlanRev = p.Rev
 	}
+	if h := sp.State.Held; h != nil {
+		vc.Held = h.Keys
+	}
+	vc.Waived = sp.State.waivedKeys()
 	if ref != nil {
 		vc.Obligations = make([]string, len(derived))
 		for i, d := range derived {

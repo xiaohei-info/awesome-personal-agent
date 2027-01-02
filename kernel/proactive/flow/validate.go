@@ -46,6 +46,9 @@ type OfflineValidationContext struct {
 	FlowBases   map[string]string `json:"flow_bases,omitempty"`
 	PlanRev     int               `json:"plan_rev"`
 	UnitIDs     []string          `json:"unit_ids,omitempty"`
+	// Held are the keys that hold the flow, what decision.waives may name; Waived those the owner accepted.
+	Held   []string `json:"held,omitempty"`
+	Waived []string `json:"waived,omitempty"`
 	// DecisionClasses are the classes a decide conclusion may carry.
 	DecisionClasses []domain.AskClass `json:"decision_classes"`
 }
@@ -65,8 +68,9 @@ func ValidateOffline(ctx OfflineValidationContext, raw json.RawMessage) []string
 	if err != nil {
 		return []string{errText(err)}
 	}
+	st := State{Gen: 1, Step: ctx.Step, Artifacts: map[string]ArtifactState{}, Held: &HeldState{Keys: ctx.Held}, Waivers: []Waiver{{Keys: ctx.Waived}}}
 	var out []string
-	for _, e := range append(checkFields(r), checkStepResult(ctx.Pass, r)...) {
+	for _, e := range append(checkFields(r), checkStepResult(&st, packs.Step{ID: ctx.Step, Pass: ctx.Pass}, r)...) {
 		out = append(out, errText(e))
 	}
 
@@ -85,7 +89,6 @@ func ValidateOffline(ctx OfflineValidationContext, raw json.RawMessage) []string
 		}
 	}
 
-	st := State{Gen: 1, Artifacts: map[string]ArtifactState{}}
 	batch := map[string]any{}
 	for _, a := range r.Artifacts {
 		if a.Revision != "" { // a revision is read on the APA host

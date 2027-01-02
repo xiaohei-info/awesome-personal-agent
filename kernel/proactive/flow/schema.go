@@ -49,7 +49,7 @@ func ResultSchema(contract map[string]any) json.RawMessage {
 		"wait": obj(map[string]any{"children": enum("all", "any"), "fact": obj(map[string]any{"type": str, "key": str}, "type"),
 			"until": map[string]any{"type": "string", "format": "date-time"}}),
 		"decision": obj(map[string]any{"class": enum(classes...), "question": str, "options": list(obj(map[string]any{"id": str, "label": str}, "id", "label")),
-			"recommend": str, "free_text": flag}, "class", "question"),
+			"recommend": str, "free_text": flag, "waives": list(obj(map[string]any{"option": str, "blockers": strs}, "option", "blockers"))}, "class", "question"),
 		"verification": str,
 		"plan":         obj(map[string]any{"units": list(obj(unit, "id", "title"))}, "units"),
 		"plan_delta": obj(map[string]any{"base_rev": num, "ops": most(MaxDeltaOps, obj(op, "op")),

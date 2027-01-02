@@ -57,12 +57,18 @@ func TestResultSchemaFields(t *testing.T) {
 		{"findings", at(top.Properties["findings"], true), Finding{}},
 		{"plan_delta", at(top.Properties["plan_delta"], false), PlanDelta{}},
 		{"plan_delta.ops", at(at(top.Properties["plan_delta"], false).Properties["ops"], true), PlanOp{}},
+		{"decision", at(top.Properties["decision"], false), Decision{}},
+		{"decision.waives", at(at(top.Properties["decision"], false).Properties["waives"], true), Waive{}},
 	} {
 		for _, f := range jsonFields(reflect.TypeOf(c.typ)) {
 			if _, ok := c.p.Properties[f]; !ok && !kernel[f] {
 				t.Errorf("%s: %s is not in the schema", c.name, f)
 			}
 		}
+	}
+	// ObligationsVerdict (what the gate obligations_met reads, failed_ids included) is the kernel's alone.
+	if _, ok := top.Properties["obligations_verdict"]; ok {
+		t.Error("result: obligations_verdict is in the schema")
 	}
 }
 

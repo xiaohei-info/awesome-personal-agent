@@ -113,6 +113,10 @@ When a unit's review finds that the cause is in a unit it depends on, the unit i
 
 When a change has real runtime entry points (a service, a CLI, a web page), the acceptance document declares each with how it really starts, the production dependencies it must be wired to and the boundaries the final acceptance must cross; a unit of the plan claims it and does the wiring (usually the unit that builds it; one unit may take several), the plan review checks the dependency chain is closed, and the final acceptance starts the assembled process from that entry point (running the repository's smoke command first), doubling only the outside world. A placeholder a unit has to leave for a later unit is registered as stub debt; while any is open the final acceptance and the merge do not pass, and the planner adds a unit to wire it. A placeholder a review or the final acceptance finds unregistered is sent back as an ordinary blocking finding.
 
+## Accepting a result that did not pass
+
+Some blockers cannot be fixed, for example acceptance flows that need a real outside environment nobody has here. The planner asks whether you accept them, and the question lists which blockers each option waives. Once you accept, those blockers (and only those) no longer hold a gate, and the flow goes straight on to the merge without judging the same change again; the flow keeps who answered and when. Blockers not listed, stub debt and merge conflicts are not affected. When a step sends the work back again although the plan has not changed, the flow also stops and asks you: accept what holds it, go on, change the executor or end the flow.
+
 ## Quotas and rate limits
 
 When an executor reports a quota or rate limit, the turn moves to another executor of the role's pool; when none is left, the flow waits until the reported reset time (or backs off up to 30 minutes) and tries again. After 12 hours in all it hands the flow back to you.

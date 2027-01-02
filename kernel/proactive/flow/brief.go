@@ -340,6 +340,14 @@ func (s *Service) buildBrief(tx *store.Tx, flow domain.Item, sp Spec, facts Fact
 		slices.Sort(fixed)
 		line(domain.T("\n修过的阻塞问题（复核时沿用这些 id；再报为 open 即判为不收敛）：%s", "\nFixed blockers (keep these ids when you review again; reported open again, the flow is not converging): %s"), strings.Join(fixed, ", "))
 	}
+	if h := st.Held; h != nil && len(h.Keys) > 0 {
+		line(domain.T("\n挡住环节 %s 的键（要本人接受其中一些时交 decide，类别 owner.accept.result，decision.waives 写哪个选项豁免哪些键）：%s", "\nKeys holding step %s (to have the owner accept some of them, report decide with the class owner.accept.result and say in decision.waives which option waives which keys): %s"),
+			h.Step, oneLine(strings.Join(h.Keys, ", ")))
+	}
+	if ks := st.waivedKeys(); len(ks) > 0 {
+		line(domain.T("\n本人已豁免（照实报告并沿用这些 id，不再挡住门禁，也不再修、不再问；另外的问题用新的 id）：%s", "\nWaived by the owner (report them as they are under the same ids; they no longer fail a gate and are neither fixed nor asked about again; another problem gets an id of its own): %s"),
+			oneLine(strings.Join(ks, ", ")))
+	}
 	if len(st.Gates) > 0 {
 		line(domain.T("\n内核发现（上一次没有过的门禁或不能执行的计划）：%s", "\nKernel findings (gates that did not hold, or a plan that cannot run): %s"), strings.Join(st.Gates, "; "))
 	}

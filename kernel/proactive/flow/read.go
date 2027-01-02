@@ -183,7 +183,7 @@ func (s *Service) Show(tx *store.Tx, id string) (View, error) {
 				tv.Assumptions, tv.Rollback, tv.Verification = res.Assumptions, res.Rollback, firstLine(res.Verification)
 				tv.Blockers = blockingFindings(res.Findings)
 				if reviewedTurnID != "" && k.ID == reviewedTurnID {
-					v.Blockers = tv.Blockers
+					v.Blockers = sp.State.blockers(ts.Step, res.Findings)
 				}
 			}
 			v.Turns = append(v.Turns, tv)
@@ -291,8 +291,8 @@ func (s *Service) unitView(tx *store.Tx, u UnitRow) (UnitView, error) {
 		uv.OpenBlockers = usp.State.Review.Open
 		if usp.State.Review.ReviewedTurn != "" {
 			if rt, err := items.Get(tx, usp.State.Review.ReviewedTurn); err == nil {
-				if _, res, ok := turnOf(rt); ok && res != nil {
-					uv.Blockers = blockingFindings(res.Findings)
+				if ts, res, ok := turnOf(rt); ok && res != nil {
+					uv.Blockers = usp.State.blockers(ts.Step, res.Findings)
 				}
 			} else if !notFound(err) {
 				return uv, err

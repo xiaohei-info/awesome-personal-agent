@@ -231,6 +231,7 @@ Source of truth for wording: the Web UI's English copy (`web/src/app/vocab.ts` e
 | 义务清单 / 义务 | Obligations / obligation | `obligations{static, each}` of a turn step; gate `obligations_met` |
 | 运行入口 | runtime entry point | `entrypoints` of the `acceptance_doc`; obligation `entrypoint:<id>`, claim kind `entrypoint` |
 | 占位债 | stub debt | a finding with `stub: true`; gate `stubs_clear`, fix unit `fix_of: stub:<id>` |
+| 豁免（阻塞） | waiver (of a blocker) | `decision.waives`, `state.held`, `state.waivers`; option `waive` of `flow_idle` with `reason: unchanged` |
 | 真实组装冒烟 | real-assembly smoke | a repository command that starts the assembled process from its real entry point, doubling only the outside world |
 | 职责分离 | separation of duties | role key `distinct_from` |
 | 确定性执行者 | deterministic executor | a headless executor without a model whose declaration sets `headless.report: stdout`; reference `plugins/apa-verify` |

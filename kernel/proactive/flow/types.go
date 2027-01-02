@@ -294,6 +294,36 @@ type State struct {
 	// Stubs are the stub debts this flow's turns reported, by finding id (§7.3): the gate stubs_clear reads them with
 	// those of the flow's done units. A new generation keeps them: the code they mark is still there.
 	Stubs map[string]StubDebt `json:"stubs,omitempty"`
+	// Held is what the latest step that sent the work back holds it with, and Waivers the blockers the owner accepted
+	// (waive.go). A new subject version or criterion drops Held; waivers stay for the whole flow.
+	Held    *HeldState `json:"held,omitempty"`
+	Waivers []Waiver   `json:"waivers,omitempty"`
+}
+
+// HeldState is what holds the work back at a step (§7.3): the keys of its open blockers (<step>/<finding id>) and failed
+// obligations (<step>/obligation:<id>) not waived, More counting those past heldBytes.
+type HeldState struct {
+	Step string   `json:"step"`
+	Turn string   `json:"turn"`
+	Keys []string `json:"keys,omitempty"`
+	More int      `json:"more,omitempty"`
+	Rev  int      `json:"rev,omitempty"` // the plan revision it judged
+	// Unchanged: the step held the same plan revision back before. Verified: the turn reported a verification. Answered:
+	// every obligation has a valid answer (failed ones included).
+	Unchanged bool `json:"unchanged,omitempty"`
+	Verified  bool `json:"verified,omitempty"`
+	Answered  bool `json:"answered,omitempty"`
+	// Gen is the generation in which waivers let the flow go on with this turn's result.
+	Gen int `json:"gen,omitempty"`
+}
+
+// Waiver is one answer that accepted blockers: their keys, the option chosen, the decision.resolved event (who answered,
+// the question and the note) and the turn that reported them.
+type Waiver struct {
+	Keys   []string `json:"keys"`
+	Choice string   `json:"choice"`
+	Event  int64    `json:"event"`
+	Turn   string   `json:"turn,omitempty"`
 }
 
 // ObligationsState records the latest turn with obligations in the current generation (N3, §7.3).
@@ -595,6 +625,7 @@ type Pending struct {
 	FreeText  bool               `json:"free_text,omitempty"`
 	Params    map[string]string  `json:"params,omitempty"`
 	Permit    string             `json:"permit,omitempty"`
+	Waives    []Waive            `json:"waives,omitempty"`
 }
 
 // Fingerprint is the state of one blocker fingerprint <step>/<finding id>.
@@ -704,6 +735,14 @@ type Decision struct {
 	Options   []domain.AskOption `json:"options,omitempty"`
 	Recommend string             `json:"recommend,omitempty"`
 	FreeText  bool               `json:"free_text,omitempty"`
+	// Waives are the blockers an option accepts (class owner.accept.result only); such a question always asks the owner.
+	Waives []Waive `json:"waives,omitempty"`
+}
+
+// Waive names the blockers (keys of state.held) the owner waives by choosing an option.
+type Waive struct {
+	Option   string   `json:"option"`
+	Blockers []string `json:"blockers"`
 }
 
 // Progress says whether the turn moved the work and what it did.
@@ -796,6 +835,8 @@ type ObligationsVerdict struct {
 	Failed   int      `json:"failed"`
 	Invalid  int      `json:"invalid"`
 	Examples []string `json:"examples,omitempty"`
+	// FailedIDs are the obligations answered fail (the first maxFailedIDs): Met counts them, the gate passes over waived ones.
+	FailedIDs []string `json:"failed_ids,omitempty"`
 }
 
 // PlanDelta is a plan revision: the revision it is made against, its ops (at most MaxDeltaOps) and why. In a turn result,

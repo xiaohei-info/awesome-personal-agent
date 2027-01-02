@@ -89,14 +89,19 @@ func turnInput(tx *store.Tx, flow domain.Item, sp Spec, project []string, turn s
 	if err != nil {
 		return nil, "", err
 	}
-	in.Results = latestResults(turns, t.Gen)
+	carried := ""
+	if h := sp.State.Held; h != nil && h.Gen == t.Gen {
+		carried = h.Turn
+	}
+	in.Results = latestResults(turns, t.Gen, carried)
 	raw, err := json.Marshal(in)
 	return raw, repo, err
 }
 
-// latestResults is the latest result of each step among the turns of generation gen, for the turnInputSteps steps
-// reported most recently, each with at most turnInputEvidence evidence entries.
-func latestResults(turns []domain.Item, gen int) map[string]TurnInputResult {
+// latestResults is the latest result of each step among the turns of generation gen and the turn carried into it (the
+// one whose result waivers let the flow go on with, "" for none: the merge checks the commit it verified), for the
+// turnInputSteps steps reported most recently, each with at most turnInputEvidence evidence entries.
+func latestResults(turns []domain.Item, gen int, carried string) map[string]TurnInputResult {
 	type latest struct {
 		no  int
 		res *Result
@@ -104,7 +109,7 @@ func latestResults(turns []domain.Item, gen int) map[string]TurnInputResult {
 	by := map[string]latest{}
 	for _, it := range turns {
 		ts, res, ok := turnOf(it)
-		if !ok || res == nil || ts.Gen != gen || ts.Step == "" {
+		if !ok || res == nil || ts.Gen != gen && (carried == "" || it.ID != carried) || ts.Step == "" {
 			continue
 		}
 		if l, seen := by[ts.Step]; !seen || ts.No > l.no {
